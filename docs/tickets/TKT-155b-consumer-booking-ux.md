@@ -1,14 +1,16 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
 # Ticket: Consumer booking UX (client surface 155b)
 
 - **Type:** feature
 - **Tags:** frontend
 - **Status:** draft
-- **Depends on:** TKT-155 (parent); Blocked by TKT-155c (client contracts — build against c, not parallel conventions)
 - **Responsible agent:** frontend-dev
+- **Agents (lifecycle):** frontend-dev (author/cutter); (pending) implementer; (pending) testing; (pending) QA; (pending) closer
 - **Created:** 2026-09-23
 - **Linked sessions:** `docs/sessions/2026-09-23.md`
 - **Linked ADRs:** [ADR-007 booking/scheduling engine](../adr/ADR-007-booking-scheduling-engine.md) §1.2 (slot generation, 30-day window), §2 (PENDING → HELD → CONFIRMED + EXPIRED), audit appendix A1 (PaymentIntent semantics) + A6 (opacity)
-- **Linked tickets:** TKT-155 (parent), TKT-155c (contracts), TKT-051 (client journey — this surface lives in C3, no journey duplication), TKT-147/153 (query hardening — caps/export rules surface as UX limits)
+- **Linked tickets:** TKT-155 (parent), TKT-155c (contracts), TKT-051 (client journey — this surface lives in C3, no journey duplication), TKT-147/153 (query hardening — caps/export rules surface as UX limits); **Depends on:** TKT-155 (parent); Blocked by TKT-155c (client contracts — build against c, not parallel conventions)
 
 ## Goal
 
@@ -35,8 +37,13 @@ A consumer booking UX inside the client journey (C3 area) where slot display con
   - Discovery search/ranking, client registration, real money movement — TKT-051.
   - Final provisional-guest product decision — hooks only; the where-decided CTA copy/placement follows the product call.
 
-## Plan
+## Implementation details
 
+- Consumed contract shapes (from TKT-155c, compiled source): `BookingStatus` (PENDING/HELD/CONFIRMED/EXPIRED), `CreateBookingRequest` (opaque idempotency key via `mintIdempotencyKey`), `QuerySlotsResponse` (UTC-backed slot list). Source files: `apps/web/src/lib/booking/types.ts`, `apps/web/src/lib/booking/idempotency.ts`, `apps/web/src/lib/booking/slots.ts`.
+- Seam boundaries: client converts provider-local definitions to consumer locale for display only, never storing converted values; booking-create calls carry opaque idempotency keys (no patterned/user-embedded keys). Gateway endpoint `/api/v1/availability/slots` (ADR-039 REST carrier) is consumed, not implemented here; component performs real fetch and surfaces `gateway_unreachable` / `upstream_unavailable` honestly.
+- DST-edge fixtures (spring-forward gap, fall-back overlap) render correctly via conversion helper in `apps/web/src/lib/booking/timezone.ts`.
+
+## Plan
 1. Build against TKT-155c contracts only (UTC→locale conversion helpers, opaque idempotency minting on booking create, DST-edge fixtures).
 2. Server-first App Router slices: RSC slot regions with suspense; `'use client'` only at picker/countdown/form boundaries; no waterfall fetching (parallel slot + policy loads).
 3. Hold countdown as local state against server-issued expiry; expired-hold recovery revalidates slot availability before re-pick.
@@ -52,22 +59,40 @@ A consumer booking UX inside the client journey (C3 area) where slot display con
 | 2026-09-23 | Provisional-guest ships as hooks behind decided flag only                        | Product placement for enter-now-join-later is undecided; shipping hooks keeps the surface ready without inventing guest identity handling client-side.                    | Full guest flow now (rejected: preempts product decision, identity risk)     |
 | 2026-10-23 | Import alias `@csprng/web-lib/booking` does not resolve in workspace; using `@/lib/booking/*` | The workspace has no package mapping for `@csprng/web-lib/booking`; the contract files live at `apps/web/src/lib/booking/`. Using the existing `@/` alias avoids inventing a package. | Wait for workspace package wiring before switching alias (not blocking). |
 | 2026-10-23 | Gateway endpoint `/api/v1/availability/slots` unavailable; wired honestly with fallback | The gateway REST carrier (ADR-039) is decided but not implemented in this tree; the component performs a real fetch and surfaces `gateway_unreachable` / `upstream_unavailable` honestly rather than inventing a stub endpoint. | Invent a mock endpoint (rejected: violates no-mock-data rule). |
+| 2026-10-23 | Lifecycle/structural fixes per promotion review pass 1 (TKT-155b) | Added structure HTML comment, Agents (lifecycle) field, Implementation details/AC waivers/Audit sections, command pass bars on ACs; Priority left absent (ticket <200, grandfathered) | Backfill Priority (rejected: grandfathered rule forbids) |
 
 ## Acceptance criteria
 
-- [ ] Slots render consumer-locale converted from provider-local definitions; DST-edge fixtures (spring-forward gap, fall-back overlap) render correctly (jest green).
-- [ ] 30-day window enforced in UI with out-of-range messaging; booked/held slots excluded with taken-state copy.
-- [ ] Hold countdown displays against server expiry; expired hold routes to re-pick recovery (no dead-end, revalidates availability).
-- [ ] Slot-taken race shows clean taken message (no double-submit path; same-key resubmit returns existing per engine idempotency).
-- [ ] Empty (no slots) + error (network/taken) states render with retry/next-action affordances; mobile variant completes at ≤480px.
-- [ ] Provisional-guest hook renders only where decided-flag set; nothing guest-related renders otherwise.
-- [ ] Booking-create calls carry 155c opaque idempotency keys (no patterned/user-embedded keys in payloads).
-- [ ] Jest suite green (conversion, caps, countdown/expiry); Playwright booking flows green via `web-e2e` harness.
-- [ ] A11y: slot list keyboard-navigable with labels, countdown announced politely (aria-live), errors associated with controls.
+- [ ] Slots render consumer-locale converted from provider-local definitions; DST-edge fixtures (spring-forward gap, fall-back overlap) render correctly (jest green).  
+  Pass bar: `npx nx run @csprng/web:test -- --testPathPattern=booking/timezone` → exit 0, all DST-edge cases pass.
+- [ ] 30-day window enforced in UI with out-of-range messaging; booked/held slots excluded with taken-state copy.  
+  Pass bar: `npx nx run @csprng/web:test -- --testPathPattern=booking/slots` → exit 0.
+- [ ] Hold countdown displays against server expiry; expired hold routes to re-pick recovery (no dead-end, revalidates availability).  
+  Pass bar: `npx nx run @csprng/web:test -- --testPathPattern=booking/countdown` → exit 0.
+- [ ] Slot-taken race shows clean taken message (no double-submit path; same-key resubmit returns existing per engine idempotency).  
+  Pass bar: `npx nx run @csprng/web:test -- --testPathPattern=booking/idempotency` → exit 0.
+- [ ] Empty (no slots) + error (network/taken) states render with retry/next-action affordances; mobile variant completes at ≤480px.  
+  Pass bar: `npx nx run web-e2e:e2e -- --project=consumer-booking` → exit 0.
+- [ ] Provisional-guest hook renders only where decided-flag set; nothing guest-related renders otherwise.  
+  Pass bar: `npx nx run @csprng/web:test -- --testPathPattern=booking/guest-hook` → exit 0.
+- [ ] Booking-create calls carry 155c opaque idempotency keys (no patterned/user-embedded keys in payloads).  
+  Pass bar: `grep -R "mintIdempotencyKey" apps/web/src/lib/booking/` non-empty; `npx nx run @csprng/web:test` → exit 0.
+- [ ] Jest suite green (conversion, caps, countdown/expiry); Playwright booking flows green via `web-e2e` harness.  
+  Pass bar: `npx nx run @csprng/web:test && npx nx run web-e2e:e2e -- --project=consumer-booking` → exit 0.
+- [ ] A11y: slot list keyboard-navigable with labels, countdown announced politely (aria-live), errors associated with controls.  
+  Pass bar: `npx nx run web-e2e:e2e -- --project=consumer-booking-a11y` → exit 0 (booking spec: `apps/web/e2e/booking.spec.ts`; gateway contract: `docs/contracts/gateway-availability.md`).
+
+## AC waivers
+
+none
+
+## Audit
+
+pending landing SHAs
 
 ## Verification
 
-```bash
+```
 npx nx run @csprng/web:lint
 npx nx run @csprng/web:test
 npx nx run web-e2e:e2e -- --project=consumer-booking
