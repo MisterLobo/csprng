@@ -9,7 +9,7 @@
 - **Responsible agent:** frontend-lead
 - **Agents (lifecycle):** project-manager (author/cutter); (pending) implementer; (pending) testing; (pending) QA; (pending) closer
 - **Created:** 2026-10-23
-- **Linked sessions:** none yet (ticket just cut)
+- **Linked sessions:** `docs/sessions/2026-10-23.md`
 - **Parent:** [TKT-051 Client journey implementation](TKT-051-client-journey-impl.md) (`draft`, blocked by TKT-050 — this is `TKT-051e`, a lettered slice of that parent).
 - **Depends on:** [TKT-051c](TKT-051c-provisional-entry.md) (done — backend provisional substrate: OTP issue/verify, TTL'd ephemeral store, Join upgrade). Consumes the core provisional package via gRPC; gateway REST exposure for OTP issue/verify must be added (new gateway controller or auth-proxy extension) — this is a prerequisite, not a given. No direct core calls (ADR-005).
 - **References:** [TKT-051](TKT-051-client-journey-impl.md) (parent goal); [TKT-051b](TKT-051b-c-pages.md) (C-pages, done — booking page carries the `ProvisionalGuestHook` stub); [TKT-051c](TKT-051c-provisional-entry.md) (backend substrate, OTP substrate owner); [TKT-045](TKT-045-auth-login-pages.md) (auth flows the Join upgrade reuses). Note: OTP substrate is TKT-051c (core provisional package), NOT TKT-051a (slots/booking gateway) — no gateway REST OTP routes exist today.
@@ -109,7 +109,7 @@ npx prettier --check → clean
 
 ## Risks / open questions
 
-- Gateway OTP endpoints may not be fully wired yet (TKT-051a delivered backend APIs but web-facing REST routes need verification).
+- Gateway OTP endpoints may not be fully wired yet (TKT-051c delivered the backend substrate; gateway REST exposure for OTP issue/verify must be added — no gateway OTP routes exist in the tree today).
 - Provisional session TTL must match core substrate (600s code, 24h session per TKT-051c).
 - Abuse controls (rate limits) are backend-owned; client only displays generic copy.
 path">
