@@ -6,7 +6,7 @@ import {
   Query,
   Inject,
 } from '@nestjs/common';
-import { AvailabilityServiceClient } from '../proto/csprng/availability/v1/availability';
+import type { AvailabilityServiceClient } from '../proto/csprng/availability/v1/availability';
 import { QuerySlotsRequest } from '../proto/csprng/availability/v1/availability';
 
 /**
@@ -64,17 +64,17 @@ export class AvailabilityRouteHandler {
       // CONSUMER BRANCH PROJECTION:
       // Emit only bookable slots carrying provider_id / start_utc / end_utc.
       // Never forward hold_id, name, or reason (ADR-039 D4a).
-      const slots = response.slots.map((slot: any) => ({
+      const slots = (response?.slots ?? []).map((slot: any) => ({
         provider_id: slot.providerId,
         start_utc: slot.startUtc,
         end_utc: slot.endUtc,
       }));
 
       return {
-        providerId: response.providerId,
+        providerId: response?.providerId,
         slots,
-        nextCursor: response.nextCursor,
-        windowAdjusted: response.windowAdjusted,
+        nextCursor: response?.nextCursor,
+        windowAdjusted: response?.windowAdjusted,
       };
     } catch (err: any) {
       // FAIL-CLOSED: gRPC failure or unexpected data refuses with 403

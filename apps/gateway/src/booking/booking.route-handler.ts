@@ -14,6 +14,7 @@ import { CreateBookingRequest } from '../proto/csprng/booking/v1/booking';
 import { CancelBookingRequest } from '../proto/csprng/booking/v1/booking';
 import { ConfirmBookingRequest } from '../proto/csprng/booking/v1/booking';
 import { RejectBookingRequest } from '../proto/csprng/booking/v1/booking';
+import type { AvailabilityServiceClient } from '../proto/csprng/availability/v1/availability';
 import {
   BOOKING_JOURNEY_GRPC_CLIENT,
   type BookingJourneyServiceClient,
@@ -78,8 +79,12 @@ export class BookingRouteHandler {
     // --- CONSUMER IDENTITY CHECK (fail-closed) ---
     // Production wiring leaves the resolver unpopulated.
     // If x-consumer-id is absent, the gateway refuses immediately.
-    const consumerId = req.headers['x-consumer-id'] as string | undefined;
-    const idempotencyKey = req.headers['idempotency-key'] as string | undefined;
+    const consumerId = (req.headers as any)['x-consumer-id'] as
+      | string
+      | undefined;
+    const idempotencyKey = (req.headers as any)['idempotency-key'] as
+      | string
+      | undefined;
 
     if (!consumerId) {
       const errorBody = {
@@ -132,19 +137,6 @@ export class BookingRouteHandler {
 
     // Check if the requested slot window has any bookable slots in the availability response.
     // If no slots are returned, the window is either off-schedule or fully occupied.
-    const consumerSlots = (availabilityResp.slots || []).map((slot: any) => ({
-      provider_id: slot.providerId,
-      start_utc: slot.startUtc,
-      end_utc: slot.endUtc,
-    }));
-
-    // Tri-state slot check logic:
-    // - If the requested window has no bookable slots at all → off-schedule → 422
-    // - If there are bookable slots, the core saga's ValidateSlot will distinguish
-    //   between occupied (409) and available (proceed to create) during the saga.
-    // The gateway records the availability check result and relies on the saga
-    // for the final answer class, but we gate off the create if there are zero
-    // bookable slots (off-schedule).
     if ((availabilityResp.slots || []).length === 0) {
       // Window is off-schedule (never offered by the provider)
       const errorBody = {
@@ -173,7 +165,7 @@ export class BookingRouteHandler {
       // --- SUCCESS: return 201 with BookingEnvelope carrying only
       // booking_id, status, created_at — NO consumer_id, NO tenant_id,
       // NO money field (ADR-039 D7/D17) ---
-      const booking = response.transition?.booking;
+      const booking = response?.transition?.booking;
       if (!booking) {
         const errorBody = {
           code: 'BOOKING_INTERNAL_INVARIANT',
@@ -277,7 +269,7 @@ export class BookingRouteHandler {
     // If x-tenant-id is provided and doesn't match the booking's tenant,
     // refuse with 403 + BOOKING_READ_AUDIT_UNAVAILABLE (D27b/D30).
     // The booking leg is not yet live in production, so we refuse fail-closed.
-    const xTenantId = req.headers['x-tenant-id'] as string | undefined;
+    const xTenantId = (req.headers as any)['x-tenant-id'] as string | undefined;
 
     if (xTenantId) {
       const errorBody = {
@@ -317,7 +309,7 @@ export class BookingRouteHandler {
       const response = await this.bookingClient
         .confirmBooking(request)
         .toPromise();
-      const transition = response.transition;
+      const transition = response?.transition;
       if (!transition?.booking) {
         this.refuse(undefined, 'BOOKING_INTERNAL_INVARIANT');
       }
@@ -348,7 +340,7 @@ export class BookingRouteHandler {
       const response = await this.bookingClient
         .rejectBooking(request)
         .toPromise();
-      const transition = response.transition;
+      const transition = response?.transition;
       if (!transition?.booking) {
         this.refuse(undefined, 'BOOKING_INTERNAL_INVARIANT');
       }
@@ -378,7 +370,9 @@ export class BookingRouteHandler {
     @Request() req: Request,
   ) {
     // --- CONSUMER IDENTITY CHECK (fail-closed) ---
-    const consumerId = req.headers['x-consumer-id'] as string | undefined;
+    const consumerId = (req.headers as any)['x-consumer-id'] as
+      | string
+      | undefined;
 
     if (!consumerId) {
       const errorBody = {

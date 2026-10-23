@@ -1,7 +1,6 @@
 import {
   Controller,
   HttpCode,
-  HttpException,
   HttpStatus,
   Inject,
   Post,
@@ -133,12 +132,12 @@ export class PaymentWebhookController {
         .applyPaymentSignal({ rawBody: raw, signature }, metadata)
         .toPromise();
 
-      const booking = response.booking;
+      const booking = response?.booking;
       return {
         booking_id: booking?.id,
         status: booking ? translateBookingStatus(booking.status) : undefined,
-        applied: response.applied,
-        duplicate: response.duplicate,
+        applied: response?.applied,
+        duplicate: response?.duplicate,
       };
     } catch (err) {
       // The FOUR attacker-reachable causes are indistinguishable; the
