@@ -112,6 +112,39 @@ _B1_PLATFORM_ROLES: Final[frozenset[str]] = frozenset({"b1.platform_admin"})
 _NIL_TENANT_ID: Final[str] = str(uuid.UUID(int=0))
 
 
+def _public_key_pem_from_env(env: Mapping[str, str]) -> str:
+    """Read the Core JWT public key (SPKI PEM) for RS256 verification.
+
+    When `CSPRNG_MINT_TRANSIT=1` is armed, Core mints RS256 tokens and caches
+    the public key in Valkey under `core:pubkey`. P reads it from Valkey
+    (REDIS_URL) so it matches ADR-037's caching contract. An explicit
+    `CSPRNG_JWT_PUBLIC_KEY` env override (PEM) takes precedence (used by
+    tests and air-gapped deployments). Returns "" when unarmed or unavailable
+    so P fails closed to the HS256 path only when a secret is configured.
+    """
+    override = env.get("CSPRNG_JWT_PUBLIC_KEY", "").strip()
+    if override:
+        return override
+    if env.get("CSPRNG_MINT_TRANSIT", "") != "1":
+        return ""
+    redis_url = env.get("REDIS_URL") or env.get("VALKEY_URL", "")
+    if not redis_url:
+        return ""
+    try:
+        import redis  # type: ignore[import-not-found]
+    except ImportError:
+        return ""
+    try:
+        client = redis.from_url(redis_url, socket_connect_timeout=5)
+        raw = client.get("core:pubkey")
+        if isinstance(raw, bytes | bytearray):
+            return bytes(raw).decode("utf-8", errors="replace").strip()
+        if isinstance(raw, str):
+            return raw.strip()
+    except Exception:  # noqa: BLE001 - fail closed, never accept
+        return ""
+    return ""
+
 def _leeway_from_env(env: Mapping[str, str]) -> int:
     """Read `CSPRNG_JWT_LEEWAY_SECONDS`; default 0 (G's own default)."""
     raw = env.get("CSPRNG_JWT_LEEWAY_SECONDS", "0")
@@ -163,6 +196,7 @@ class EmbeddingServicerConfig:
     """
 
     jwt_secret: str = ""
+    jwt_public_key_pem: str = ""
     jwt_issuer: str = _DEFAULT_JWT_ISSUER
     jwt_audience: str = _DEFAULT_JWT_AUDIENCE
     jwt_kid: str = _DEFAULT_JWT_KID
@@ -183,6 +217,7 @@ class EmbeddingServicerConfig:
         env: Mapping[str, str] = os.environ if environ is None else environ
         return cls(
             jwt_secret=env.get("CSPRNG_JWT_SECRET", ""),
+            jwt_public_key_pem=_public_key_pem_from_env(env),
             jwt_issuer=env.get("CSPRNG_JWT_ISSUER", _DEFAULT_JWT_ISSUER),
             jwt_audience=env.get("CSPRNG_JWT_AUDIENCE", _DEFAULT_JWT_AUDIENCE),
             jwt_kid=env.get("CSPRNG_JWT_KID", _DEFAULT_JWT_KID),
@@ -225,42 +260,70 @@ class EmbeddingAuthInterceptor(grpc.aio.ServerInterceptor):  # type: ignore[misc
         """
         if not bearer:
             return None, "no bearer"
-        if not self._config.jwt_secret:
+        if not self._config.jwt_secret and not self._config.jwt_public_key_pem:
             # Fail closed: an unconfigured P denies EVERY call. It never
             # skips validation and never falls back to accept.
             return None, "no verification key configured"
-        try:
-            claims = jwt.decode(
-                bearer,
-                self._config.jwt_secret,
-                algorithms=["HS256"],
-                issuer=self._config.jwt_issuer,
-                audience=self._config.jwt_audience,
-                leeway=self._config.jwt_leeway_seconds,
-                # The `require` option is load-bearing: a plain decode
-                # ACCEPTS a token with no `exp` claim, which would silently
-                # weaken G's accept set (G forbids it with
-                # `jwt.WithExpirationRequired()`).
-                options={"require": ["exp"]},
-            )
-        except jwt.ExpiredSignatureError:
-            return None, "expired"
-        except jwt.InvalidIssuerError:
-            return None, "issuer mismatch"
-        except jwt.InvalidAudienceError:
-            return None, "audience mismatch"
-        except jwt.MissingRequiredClaimError as exc:
-            if exc.claim == "exp":
-                return None, "missing exp"
-            if exc.claim == "iss":
+        claims = None
+        last_cause = "signature invalid"
+        # Try RS256 first when a public key is configured (armed path),
+        # then HS256 (unarmed path). A token verifies if either succeeds.
+        if self._config.jwt_public_key_pem:
+            try:
+                claims = jwt.decode(
+                    bearer,
+                    self._config.jwt_public_key_pem,
+                    algorithms=["RS256"],
+                    issuer=self._config.jwt_issuer,
+                    audience=self._config.jwt_audience,
+                    leeway=self._config.jwt_leeway_seconds,
+                    options={"require": ["exp"]},
+                )
+            except jwt.ExpiredSignatureError:
+                return None, "expired"
+            except jwt.InvalidIssuerError:
                 return None, "issuer mismatch"
-            if exc.claim == "aud":
+            except jwt.InvalidAudienceError:
                 return None, "audience mismatch"
-            return None, "missing claim"
-        except jwt.InvalidTokenError:
-            # A bad signature, an `alg: none` token, an RS256 token, a
-            # malformed body — all one indistinguishable denial.
-            return None, "signature invalid"
+            except jwt.MissingRequiredClaimError as exc:
+                if exc.claim == "exp":
+                    return None, "missing exp"
+                if exc.claim == "iss":
+                    return None, "issuer mismatch"
+                if exc.claim == "aud":
+                    return None, "audience mismatch"
+                return None, "missing claim"
+            except jwt.InvalidTokenError:
+                last_cause = "signature invalid"
+        if claims is None and self._config.jwt_secret:
+            try:
+                claims = jwt.decode(
+                    bearer,
+                    self._config.jwt_secret,
+                    algorithms=["HS256"],
+                    issuer=self._config.jwt_issuer,
+                    audience=self._config.jwt_audience,
+                    leeway=self._config.jwt_leeway_seconds,
+                    options={"require": ["exp"]},
+                )
+            except jwt.ExpiredSignatureError:
+                return None, "expired"
+            except jwt.InvalidIssuerError:
+                return None, "issuer mismatch"
+            except jwt.InvalidAudienceError:
+                return None, "audience mismatch"
+            except jwt.MissingRequiredClaimError as exc:
+                if exc.claim == "exp":
+                    return None, "missing exp"
+                if exc.claim == "iss":
+                    return None, "issuer mismatch"
+                if exc.claim == "aud":
+                    return None, "audience mismatch"
+                return None, "missing claim"
+            except jwt.InvalidTokenError:
+                last_cause = "signature invalid"
+        if claims is None:
+            return None, last_cause
 
         subject = claims.get("sub")
         if not isinstance(subject, str) or not subject:
