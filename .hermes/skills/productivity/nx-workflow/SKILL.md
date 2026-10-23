@@ -186,13 +186,42 @@ All Acceptance Criteria checkboxes MUST be verified and checked BEFORE submittin
 
 **User correction received:** Tickets were marked "done" and committed without ACs being checked or QA gates passing. The Supervisor does not own ticket status — team leads close tickets after verifying ACs. Do not mark done unilaterally.
 
-**Ticket review before proceeding:** When the user directs you to review a ticket (e.g., "review 128 first before proceeding"), read the ticket file, check its ACs against actual implementation state, and report gaps. Do NOT assume the ticket is accurate — verify against the codebase. If the ticket is stale, update it before opening.
+### Stub Detection in Code Review
+
+A page or component can pass every mechanical AC bar (render, existence, grep-based "no mock data") while containing **no real logic and no API calls** — only hardcoded data and comments saying "stubbed" / "unwired". A "no mock data" bar grepping `mock|fixture|hardcod` never sees `stubbed`. QA must verify the deliverable actually implements the Goal (real fetch calls, state transitions, error paths), not just that the bars are green.
+
+**Pitfall — Re-scope bars to fail on stub markers.** When reopening a ticket that shipped a stub, re-scope the bars to fail on stub markers (`grep -rn "stubbed\\|unwired\\|hardcoded"` returns zero) and require at least one real fetch call against the gateway contract. A ticket closed on mechanical bars alone is a stub in the tree.
+
+**Pitfall — Contract drift from hand-rolled fetch.** When a page hand-rolls `fetch` instead of consuming the shared api client (`querySlots`, `createBooking` from `lib/booking/api.ts`), snake_case/camelCase mismatches and other contract drift happen silently. Always consume the shared client; if the shared client lacks a method, add it there rather than inlining.
+
+**Pitfall — Never fabricate server-owned values client-side.** Expiry, IDs, and status must come from the server response. A client-fabricated 15-minute timer (`new Date(Date.now() + 15*60*1000)`) violates the "display over server-issued expiry" decision and produces incorrect countdowns. Fall back to client calculation only when the server omits the field, and mark it explicitly as a fallback.
+
+**Design preference — Provider identity comes from discovery, not manual entry.** Consumer-facing booking pages must NOT ask the user for a provider ID. The provider is selected via discovery cards (wired through `?provider_id=` URL param with auto-load). If no provider is selected, show a "Choose a provider" link back to discovery. Manual entry is a developer affordance, not a user flow.
+
+### AC Pass Bars Must Be Fail-Closed and Non-Vacuous
+
+A grep/rg pass bar that matches a comment, a stale artifact, or an unrelated occurrence is vacuous — it returns the expected count while evidencing the wrong thing (or nothing). Before ticking an AC, run the bar against the real tree and confirm it tests what its prose claims.
+
+- Name the file and the function, not just a directory: `grep -rn "transit/sign" apps/core/internal/authz/mint.go` is a real bar; `grep -rn "transit/sign" apps/core/internal/authz/` passes on a comment.
+- Scope the grep to the ticket's own paths. A corpus-wide gate (e.g. `gate-doc-integrity.mjs` exits 0) is unsatisfiable while another lane's in-flight state is red; scope to the ticket's own paths and disclose the foreign red in `## Audit`.
+- A scope claim ("no HS256 residual", "no HTTP route") must be verified against the tree before ticking — check every fallback path and dev-default placeholder; if a residual remains, either remove it or soften the claim and record a Decision log row.
+- "Record and stop if infra unreachable" must match the code's actual behaviour (warn-and-fallback vs hard stop); reconcile text and code, do not leave both.
+
+**Pitfall — A stub can satisfy every mechanical bar.** A page (or component) that contains no logic and no API calls — only hardcoded data and comments saying "stubbed" / "unwired" — can still pass render-based, existence-based, and grep-based bars (e.g. a "no mock data" bar grepping `mock|fixture|hardcod` never sees `stubbed`). QA must verify the deliverable actually implements the Goal (real fetch calls, state transitions, error paths), not just that the bars are green. When reopening such a ticket, re-scope the bars to fail on stub markers (`grep -rn "stubbed\\|unwired\\|hardcoded"`) and require at least one real fetch call against the gateway contract. A ticket closed on mechanical bars alone is a stub in the tree.
+
+### Ticket review before proceeding: When the user directs you to review a ticket (e.g., "review 128 first before proceeding"), read the ticket file, check its ACs against actual implementation state, and report gaps. Do NOT assume the ticket is accurate — verify against the codebase. If the ticket is stale, update it before opening.
 
 ### Ticket Index Synchronization
 
 After ANY ticket creation or status change, update `docs/tickets/README.md` IMMEDIATELY — same turn, not batched or deferred. The index must always reflect the current state of `docs/tickets/TKT-*.md` files.
 
 **Mechanism:** The ticket index drifts from reality when updates are deferred. A stale index leads to duplicate work, missed dependencies, and incorrect status reporting. Verify the index matches actual ticket files after every change with `grep` or `ls docs/tickets/ | sort`.
+
+**Placement rule for lettered children:** A lettered child ticket (TKT-NNNa, TKT-NNNb, …) MUST be placed in the index IMMEDIATELY AFTER its parent (TKT-NNN), not at the bottom or in sequential-number order. Lettered children are children of the parent, not siblings. Sequential tickets (TKT-NNN+1) follow after all of their predecessor's lettered children.
+
+**Build-child numbering:** When a ticket's "Build:" line references a child that has not yet been cut, the child ticket MUST be a lettered child of that ticket (TKT-NNNa), not the next sequential number (TKT-NNN+1). Sequential numbers are for independent tickets. Check `ls docs/tickets/ | grep -oE 'TKT-NNN[a-z]'` to find the next free letter before cutting.
+
+**User correction received:** TKT-289a was initially cut as TKT-294 (sequential) and placed at the bottom of the index; both had to be corrected. The index must always reflect the parent-child relationship.
 
 **User correction received:** The index was severely out of sync — wrong statuses, missing entries, out-of-order listing. This was flagged as unacceptable and required a full rebuild of the index.
 
@@ -227,6 +256,12 @@ When the user corrects an approach mid-phase (e.g., "tenant-scoped, not platform
 - You want to avoid the overhead of stopping and re-dispatching
 
 Use `action='stop'` + re-dispatch when the subagent's current task is fully invalidated and continuing would produce work that needs rollback.
+
+### Mockup Grounding for Discovery Cards
+
+When identifying which ticket owns a search-results / provider-card presentation, ground the card-shape contract in the design mockup (`docs/design/onboarding/client-discovery.html` — TKT-044), not only in backend endpoint tickets. The card-shape rule (provider name + availability indicator) lives in the mockup; the live render is TKT-290/290c; the pipeline wiring is TKT-106m. A page that shows only the search box with non-prominent cards is a mockup deviation, not just a contract gap.
+
+Pitfall — Do not conflate the Transit mount (`platform transit/`) with the mint/signing keys. TKT-289a creates `transit/keys/core-jwt` and `core-jwt-bootstrap` idempotently inside the ASSUMED mount; the mount itself is platform infra and is never created by the ticket. When describing key lifecycle, say: "mount assumed present; key creation idempotent."
 
 ### Platform-Level Tables (B1 / Cross-Tenant) Use the Same Outbox Pattern
 
@@ -662,6 +697,7 @@ When evaluating model swaps for browser inference, the constraint chain is: (1) 
 
 - `references/pii-at-rest-architecture.md` — two-tier encryption model, blind index construction, RLS enforcement, runtime ownership (Core vs Signal)
 - `references/audit-signing.md` — audit signing via OpenBao Transit, tenant-scoped pattern, file layout
+- `references/mockup-and-transit-idempotency.md` — mockup-grounding for card presentation; Transit mount vs idempotent key creation distinction
 
 ## With delegate_task
 
