@@ -112,7 +112,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-051b](TKT-051b-c-pages.md)                      | Client journey — C1–C4 pages (signup + discovery + booking)                | feature  | frontend, backend                | in-progress | P3 |
 | [TKT-051c](TKT-051c-provisional-entry.md)            | Client journey — provisional entry (OTP + ephemeral store)                 | feature  | backend, security                | done        | P3 |
 | [TKT-051d](TKT-051d-pii-wiring.md)                   | Client journey — per-tenant PII wiring (gated on TKT-125)                  | feature  | backend, security                | draft       | P3 |
-| [TKT-051e](TKT-051e-provisional-guest-web.md)        | Client journey — provisional guest web activation (enter-now-join-later)     | feature  | frontend                         | draft       | P3 |
+| [TKT-051e](TKT-051e-provisional-guest-web.md)        | Client journey — provisional guest web activation (enter-now-join-later)     | feature  | frontend                         | open        | P3 |
 | [TKT-052](TKT-052-rbac-rls-implementation.md)            | RBAC + RLS implementation                                                      | feature  | backend, security                | in-progress | — |
 | [TKT-053](TKT-053-hexagonal-rollout.md)                  | Hexagonal rollout (incremental, membership context)                            | feature  | architecture, backend, docs      | in-progress | — |
 | [TKT-054](TKT-054-graceful-shutdown-panic-recovery.md)   | Graceful shutdown + panic recovery                                             | feature  | backend, architecture, devops    | done        | — |
