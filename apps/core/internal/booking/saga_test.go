@@ -85,19 +85,25 @@ func (f *sagaFixture) sink() BookingEventSink {
 }
 
 // checkSlot is the injected advisory availability check.
-func (f *sagaFixture) checkSlot(_ context.Context, ref SlotRef) (bool, error) {
+func (f *sagaFixture) checkSlot(_ context.Context, ref SlotRef) (SlotOutcome, error) {
 	f.slotCalls++
 	if f.slotErr != nil {
-		return false, f.slotErr
+		return SlotOutcomeUnspecified, f.slotErr
 	}
 	if f.slotAvailable != nil {
-		return *f.slotAvailable, nil
+		if *f.slotAvailable {
+			return SlotOutcomeAvailable, nil
+		}
+		return SlotOutcomeOccupied, nil
 	}
 	_, found, err := f.store.FindSlotConflict(context.Background(), ref.TenantScope, ref.ProviderID, ref.Start, ref.End)
 	if err != nil {
-		return false, err
+		return SlotOutcomeUnspecified, err
 	}
-	return !found, nil
+	if found {
+		return SlotOutcomeOccupied, nil
+	}
+	return SlotOutcomeAvailable, nil
 }
 
 // args builds a valid CreationArgs for the fixture's consumer/provider.
@@ -242,6 +248,7 @@ func TestCreationArgs_CarryOpaqueIDsOnly(t *testing.T) {
 			"Expired": true, "AlreadyTerminal": true, "From": true, "To": true,
 			"Skipped": true, "Compensated": true, "Absent": true,
 			"DepositKnown": true,
+			"Outcome":      true,
 		}
 		for _, bound := range temporalBoundTypes() {
 			typ := reflect.TypeOf(bound)
@@ -628,12 +635,12 @@ func TestSagaExpirePendingReleasesSlotWithoutRefund(t *testing.T) {
 	}
 
 	// The slot is bookable again: the advisory read now finds no occupant.
-	available, err := f.checkSlot(t.Context(), SlotRef{
+	outcome, err := f.checkSlot(t.Context(), SlotRef{
 		TenantScope: fixtureKid, ProviderID: fixtureProvider,
 		Start: in.SlotStart, End: in.SlotEnd,
 	})
-	if err != nil || !available {
-		t.Fatalf("slot still occupied after expiry: available=%v err=%v", available, err)
+	if err != nil || outcome != SlotOutcomeAvailable {
+		t.Fatalf("slot still occupied after expiry: outcome=%v err=%v", outcome, err)
 	}
 	// And the state machine says the same thing.
 	rec, ok := f.store.Row(in.BookingID)
