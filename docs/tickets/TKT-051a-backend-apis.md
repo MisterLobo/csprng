@@ -214,6 +214,18 @@ node scripts/gate-doc-integrity.mjs
 | 2026-10-23 | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | exit 0; REGRESSION 0; HISTORICAL-DISCLOSED 264 |
 | 2026-10-23 | backend-lead | Close verdict + commits: auth fix 265e788b, allowlist fix d41c59c9, proto/buf/arch commit a028990c, plus prior commits (eac14235, bf96c254, 2e8ea66d) | ACs 24/24 ticked; QA + doc integrity cited; Status → done |
 
+## Files touched (TKT-051a)
+
+- apps/gateway/src/auth/auth.controller.ts — restore base64url framing on auth token body (265e788b)
+- apps/core/internal/booking/saga_test.go — add SlotCheck.Outcome to Temporal payload allowlist (d41c59c9)
+- docs/tickets/TKT-051a-backend-apis.md — decision log row for SlotCheck.Outcome allowlist (d41c59c9)
+- proto/csprng/availability/v1/availability.proto — lint-clean availability proto (a028990c)
+- proto/buf.yaml — proto lint configuration (a028990c)
+- docs/architecture/b2-tenant-analytics.md — correct retired route reference (a028990c)
+- docs/tickets/TKT-051a-backend-apis.md — close TKT-051a (4e6f9179)
+- docs/tickets/README.md — mirror TKT-051a status done (0c4a334c)
+- docs/sessions/2026-10-23.md — append TKT-051a close-out section (86d55623)
+
 ## Risks / open questions
 
 - **ADR gate: SATISFIED (2026-10-22).** [ADR-039](../adr/ADR-039-client-journey-booking-slots-transport.md) is **`accepted`** — the review loop closed at round 4 (backend-lead ACCEPT, buildability half, grade B; security ACCEPT, security half, grade B; overall **B**, floor `B−`) and the USER accepted it on 2026-10-22. This slice may implement. What it must implement is what the ADR says, including the fail-closed refusals: only the SLOTS leg is live at this slice's landing, the booking leg is refused until the identity seams land (owners outside this slice), and the payment leg is REFUSE-ONLY until a per-tenant secret exists — **no live deposit capture is claimed**. The acceptance is recorded in the ADR's decision log, in the ADR index, and here.
