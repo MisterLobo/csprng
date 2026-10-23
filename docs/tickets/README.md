@@ -473,7 +473,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-293b](TKT-293b-core-provider-journey-grpc-service.md) | TKT-293 child — Core's `csprng.provider.v1` gRPC service: the proto, the service, and the availability write ports' implementations | feature | backend, database | draft | P1 |
 | [TKT-293c](TKT-293c-web-provider-journey-transport.md) | TKT-293 child — the web's provider-journey transport: the same-origin server-side bearer proxy, the client rewrite, and the not-yet-served markers | feature | frontend | draft | P1 |
 | [TKT-289c](TKT-289c-p-runtime-asymmetric-jwt.md) | P (AI) runtime verifies the forwarded Core JWT with the new asymmetric key (RS256 via Valkey core:pubkey), HS256 fallback when unarmed | bugfix | backend, crypto, ai | done | P0 |
-| [TKT-289d](TKT-289d-gateway-auth-verify.md) | Gateway auth verifies RS256 via Valkey core:pubkey (same contract as 289c) — HS256 fallback when unarmed | bugfix | backend, crypto, gateway | in-progress | P0 |
+| [TKT-289d](TKT-289d-gateway-auth-verify.md) | Gateway auth verifies RS256 via Valkey core:pubkey (same contract as 289c) — HS256 fallback when unarmed | bugfix | backend, crypto, gateway | qa | P0 |
 | [TKT-294](TKT-294-adr-review-rubric-and-cap.md) | The ADR review rubric, the hard 10-round cap, the class ledger and the integrity gate — a repo-wide PROCESS rule owning the pass bar and the ceiling for every ADR's review | process | process, docs | in-progress | P2 |
 | [TKT-295](TKT-295-audit-relay-nats-tls-ca-trust-fix.md) | audit-relay NATS TLS CA trust: read NATS_TLS_CA (default dev CA) and pass nats.RootCAs so the relay connects to the TLS-enabled NATS server on localhost:4222 | bugfix | backend | open | P4 |
 
