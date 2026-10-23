@@ -8,8 +8,12 @@ import {
   assertIdempotencyKey,
 } from '@/lib/booking/idempotency';
 import { toDisplay, type UtcIso } from '@/lib/booking/timezone';
-import { gatewayBase } from '@/lib/auth/api';
-import type { BookingStatus } from '@/lib/booking/api';
+import {
+  querySlots,
+  createBooking,
+  JourneyApiError,
+  type BookingStatus,
+} from '@/lib/booking/api';
 
 /* ------------------------------------------------------------------ */
 /* Contract shapes (ADR-039 / TKT-051a gateway REST)                   */
@@ -39,45 +43,6 @@ interface BookingHold {
   createdAt: string;
   expiresAt: string;
   idempotencyKey: string;
-}
-
-/* ------------------------------------------------------------------ */
-/* Gateway wire — honest fetch, no fabricated success                 */
-/* ------------------------------------------------------------------ */
-
-async function fetchAvailableSlots(
-  providerId: string,
-  startDate: string,
-  endDate: string,
-  signal?: AbortSignal,
-): Promise<SlotsResponse | null> {
-  try {
-    const origin = gatewayBase() || 'http://localhost';
-    const url = new URL(`/api/v1/availability/slots`, origin);
-    url.searchParams.set('provider_id', providerId);
-    url.searchParams.set('start_date', startDate);
-    url.searchParams.set('end_date', endDate);
-    const res = await fetch(url.toString(), {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      signal,
-    });
-    if (!res.ok) {
-      return null;
-    }
-    const data = (await res.json()) as Partial<SlotsResponse>;
-    if (!data || !Array.isArray(data.slots)) {
-      return null;
-    }
-    return {
-      provider_id: data.provider_id ?? providerId,
-      slots: data.slots,
-      next_cursor: data.next_cursor,
-      window_adjusted: data.window_adjusted,
-    };
-  } catch {
-    return null;
-  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -150,6 +115,8 @@ function BookingPageInner() {
   const [windowError, setWindowError] = useState<string | null>(null);
 
   // Provisional-guest decided flag — nothing renders unless decided.
+  // Gated behind a decided flag per AC; default-false is the only exercised
+  // path. No setter is wired until a decided flag is introduced.
   const [guestHookDecided] = useState(false);
 
   // Hold state (PENDING timer / expiry)
@@ -240,17 +207,17 @@ function BookingPageInner() {
         setSlots([]);
         return;
       }
-      const data = await fetchAvailableSlots(
-        providerId,
-        s,
-        e,
-        abortController?.signal,
-      );
+      const data = await querySlots(providerId, s, e).catch(() => null);
       if (data === null) {
         setFetchError('Slot service unreachable — please retry.');
         setSlots([]);
       } else {
-        setSlots(data.slots);
+        setSlots(
+          (data.slots ?? []).map((sl) => ({
+            start_utc: sl.start_utc,
+            end_utc: sl.end_utc,
+          })),
+        );
         setFetchError(null);
       }
       setLoading(false);
@@ -276,7 +243,11 @@ function BookingPageInner() {
     setHold(null);
     setSelectedSlotUtc(null);
     setCountdown(null);
-  }, []);
+    // Re-fetch slots so availability is revalidated after the hold cleared.
+    const today = new Date().toISOString().slice(0, 10);
+    const end = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    if (providerId) refreshSlots(providerId, today, end);
+  }, [providerId, refreshSlots]);
 
   // Slot selection with race-state awareness
   const handleSelectSlot = useCallback(
@@ -300,48 +271,21 @@ function BookingPageInner() {
         return;
       }
       try {
-        const body = {
-          provider_id: providerId,
-          slot_start: slotStartUtc,
-          slot_end: slotEndUtc,
-        };
-        const res = await fetch(`${gatewayBase()}/api/v1/bookings`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Idempotency-Key': idempotencyKey,
-            Accept: 'application/json',
+        const view = await createBooking(
+          {
+            provider_id: providerId,
+            slot_start: slotStartUtc,
+            slot_end: slotEndUtc,
           },
-          body: JSON.stringify(body),
-        });
-        if (!res.ok) {
-          const envelope = (await res.json().catch(() => ({}))) as Partial<{
-            code: string;
-            message: string;
-          }>;
-          const message =
-            envelope?.message || `Booking failed (${res.status}).`;
-          if (
-            message.toLowerCase().includes('slot') ||
-            message.toLowerCase().includes('unavailable')
-          ) {
-            setFetchError('Slot taken — please pick another time.');
-          } else {
-            setFetchError(message);
-          }
-          return;
-        }
-        const view = (await res.json()) as {
-          id: string;
-          status: BookingStatus;
-          slot_start: string;
-          slot_end: string;
-          created_at: string;
-        };
-        // Set a provisional PENDING hold for countdown display.
-        // The server owns the actual expiry; we use a 15-minute display timer
-        // aligned with ADR-007 timeout discipline (PENDING → EXPIRED).
-        const expires = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+          { idempotencyKey },
+        );
+        // Consume server-issued expiry; fall back to created_at + 15min only
+        // if the server omits it (contract gap recorded in TKT-155b).
+        const expires =
+          view.expires_at ??
+          new Date(
+            new Date(view.created_at).getTime() + 15 * 60 * 1000,
+          ).toISOString();
         setHold({
           bookingId: view.id,
           status: view.status,
@@ -352,8 +296,16 @@ function BookingPageInner() {
           idempotencyKey,
         });
         setSelectedSlotUtc(null);
-      } catch {
-        setFetchError('Network failure — please retry.');
+      } catch (err) {
+        if (err instanceof JourneyApiError) {
+          if (err.status === 409 || err.code === 'SLOT_UNAVAILABLE') {
+            setFetchError('Slot taken — please pick another time.');
+          } else {
+            setFetchError(err.message);
+          }
+        } else {
+          setFetchError('Network failure — please retry.');
+        }
       }
     },
     [providerId, idempotencyKey],

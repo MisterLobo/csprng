@@ -151,6 +151,7 @@ export interface BookingView {
   slot_end: string;
   status: BookingStatus;
   created_at: string;
+  expires_at?: string;
   confirmed_at?: string;
   cancelled_at?: string;
   cancel_reason?: string;
