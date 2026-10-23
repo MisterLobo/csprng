@@ -46,6 +46,7 @@ import (
 	"github.com/csprng/core/internal/graph"
 	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/openbao"
+	"github.com/valkey-io/valkey-go"
 )
 
 // TemporalNamespaceTimeout bounds the Describe/Register RPCs in
@@ -778,6 +779,132 @@ func provisionValkeyPrefix(addr, slug string) error {
 		return fmt.Errorf("valkey set unexpected: %s", line)
 	}
 
+	return nil
+}
+
+// MintPubKeyCacheKey is the well-known Valkey key under which Core
+// caches its Core-credential mint public key for verifier provisioning
+// (TKT-289a, no HTTP route). Platform-scoped by design: it is
+// deliberately NOT a {slug}: key — ADR-011's offboard wipe boundary
+// covers tenant slugs only, never the platform trust root.
+const MintPubKeyCacheKey = "core:pubkey"
+
+// MintBootstrapPubKeyCacheKey is the Valkey key under which Core caches
+// the BOOTSTRAP-credential mint public key (TKT-289a). It is a separate
+// entry because ADR-037 gives each credential class its own keypair, so
+// each class has its own public key — one entry cannot hold both.
+// Platform-scoped for the same reason as MintPubKeyCacheKey.
+const MintBootstrapPubKeyCacheKey = "core:pubkey-bootstrap"
+
+// mintPubKeyClientOption builds the shared valkey-go option set for
+// the boot-time mint public-key cache. Credential + trust inputs
+// resolve via the same helpers provisionValkeyPrefix uses
+// (internal/config, TKT-169): explicit password precedence, CA
+// fail-closed (unset → system roots; set-but-bad → error). The option
+// kit mirrors the reviewed cache contract (ForceSingleClient,
+// DisableCache, DisableRetry, Username "default" per TKT-163 scope)
+// without binding a {slug}: key namespace: ADR-015 D4 keeps the
+// provision plane transport-coarse and the cache plane op-set-closed.
+func mintPubKeyClientOption(addr string) (valkey.ClientOption, error) {
+	caPool, err := config.LoadValkeyCACert()
+	if err != nil {
+		return valkey.ClientOption{}, fmt.Errorf("valkey tls ca: %w", err)
+	}
+	tlsConfig := &tls.Config{
+		InsecureSkipVerify: valkeyTLSInsecureSkipVerify,
+		ServerName:         "", // SNI not required for localhost/dev CA
+	}
+	if caPool != nil {
+		tlsConfig.RootCAs = caPool
+	}
+	return valkey.ClientOption{
+		InitAddress:       []string{addr},
+		Username:          "default",
+		Password:          config.ValkeyPassword(),
+		ClientName:        "csprng-mint-pubkey",
+		TLSConfig:         tlsConfig,
+		ForceSingleClient: true,
+		DisableCache:      true,
+		DisableRetry:      true,
+		Dialer:            net.Dialer{Timeout: 3 * time.Second},
+	}, nil
+}
+
+// ReadPubKeyFromValkey reads the cached mint public key at cacheKey from
+// Valkey for verifier provisioning (TKT-289a). The entries live under the
+// well-known platform keys MintPubKeyCacheKey (Core credential) and
+// MintBootstrapPubKeyCacheKey (bootstrap credential), written by
+// StorePubKeyInValkey on every Core boot — there is deliberately NO HTTP
+// route.
+//
+// Fail-closed: a miss is the caller's error to surface, never a
+// candidate key.
+func ReadPubKeyFromValkey(ctx context.Context, addr, cacheKey string) ([]byte, error) {
+	if strings.TrimSpace(cacheKey) == "" {
+		return nil, fmt.Errorf("valkey GET: empty cache key")
+	}
+	opt, err := mintPubKeyClientOption(addr)
+	if err != nil {
+		return nil, fmt.Errorf("pubkey cache client options: %w", err)
+	}
+	conn, err := valkey.NewClient(opt)
+	if err != nil {
+		return nil, fmt.Errorf("dial valkey: %w", err)
+	}
+	defer conn.Close()
+
+	res := conn.B().Get().Key(cacheKey).Build()
+	result := conn.Do(ctx, res)
+	if err := result.Error(); err != nil {
+		return nil, fmt.Errorf("valkey GET %s: %w", cacheKey, err)
+	}
+	v, err := result.ToString()
+	if err != nil {
+		return nil, fmt.Errorf("valkey GET %s result: %w", cacheKey, err)
+	}
+	if strings.TrimSpace(v) == "" {
+		return nil, fmt.Errorf("valkey GET %s: empty cached key", cacheKey)
+	}
+	return []byte(v), nil
+}
+
+// StorePubKeyInValkey caches the mint public key at cacheKey. Core calls it
+// on every boot (and rotation, once a rotation path exists — the write shape
+// is rotation-ready) so verifiers always have fresh trust material without an
+// HTTP route. One entry per credential class: MintPubKeyCacheKey for the Core
+// credential's key, MintBootstrapPubKeyCacheKey for the bootstrap
+// credential's (ADR-037's per-credential-type keypairs).
+//
+// No expiry: a TTL could strand verifiers between rotation and the next
+// boot with no key at all; overwriting on each boot keeps the cache
+// fresh-by-construction, and a rotation write replaces the value
+// wholesale.
+//
+// Fail-closed: an empty cache key, or an empty SPKI string, is refused
+// before the wire — caching a null key would read as a verifier-visible
+// "key present but useless" state instead of a "key absent" error.
+func StorePubKeyInValkey(ctx context.Context, addr, cacheKey string, pubKey []byte) error {
+	if strings.TrimSpace(cacheKey) == "" {
+		return fmt.Errorf("valkey SET: empty cache key")
+	}
+	if len(strings.TrimSpace(string(pubKey))) == 0 {
+		return fmt.Errorf("valkey SET %s: refusing to cache an empty public key", cacheKey)
+	}
+	opt, err := mintPubKeyClientOption(addr)
+	if err != nil {
+		return fmt.Errorf("pubkey cache client options: %w", err)
+	}
+	conn, err := valkey.NewClient(opt)
+	if err != nil {
+		return fmt.Errorf("dial valkey: %w", err)
+	}
+	defer conn.Close()
+
+	res := conn.B().Set().Key(cacheKey).Value(string(pubKey)).Build()
+	result := conn.Do(ctx, res)
+	if err := result.Error(); err != nil {
+		return fmt.Errorf("valkey SET %s: %w", cacheKey, err)
+	}
 	return nil
 }
 

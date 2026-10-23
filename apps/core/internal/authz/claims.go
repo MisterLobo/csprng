@@ -1,15 +1,12 @@
 package authz
 
 import (
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/csprng/core/internal/openbao"
+	"github.com/golang-jwt/jwt/v5"
 )
 
 // Claims is the Phase 1 core-minted JWT claim envelope for csprng/core,
@@ -378,14 +375,26 @@ func classifyJWTError(err error) error {
 	}
 }
 
-// MintClaims produces an HS256-signed compact JWS from a Claims
-// payload using github.com/golang-jwt/jwt/v5. It exists for tests
-// and for the Phase 1 core-minted JWT issuer; production code that
-// mints tokens can use the same library directly via this helper
-// to keep the wire format consistent across the codebase.
+// MintClaims produces a signed compact JWS from a Claims payload using
+// github.com/golang-jwt/jwt/v5. It exists for tests and for the Phase 1
+// core-minted JWT issuer; production code that mints tokens can use the
+// same library directly via this helper to keep the wire format consistent
+// across the codebase.
 //
 // kid is required so the validator can dispatch (Phase 2) but a
 // non-empty placeholder is accepted in Phase 1.
+//
+// TWO SIGNING PATHS, selected by transit (TKT-289a / ADR-037):
+//
+//   - transit != nil — OpenBao Transit asymmetric signing (RS256) with a
+//     non-exportable platform key. The signing call, the kid → key mapping
+//     and the Transit wire shapes live in mint.go (mintClaimsTransit); an
+//     unmapped kid or an unreachable Transit fails the mint — there is no
+//     downgrade to HS256 on this path.
+//   - transit == nil — the Phase 1 HS256 path over secret. This is the
+//     wave-1 mechanism ADR-037 replaces; it survives only for callers that
+//     wire no Transit client (hermetic tests, and the dev boot fallback —
+//     production refuses to boot without CSPRNG_MINT_TRANSIT=1).
 //
 // The function intentionally does NOT validate the claim fields:
 // the validator is the single source of truth for what makes a
@@ -395,7 +404,7 @@ func classifyJWTError(err error) error {
 // mints real tokens should validate the Claims struct before
 // calling MintClaims.
 func MintClaims(c Claims, secret []byte, transit *openbao.TransitClient) (string, error) {
-	// Transit path: asymmetric signing via OpenBao
+	// Transit path: asymmetric signing via OpenBao.
 	if transit != nil {
 		return mintClaimsTransit(c, transit)
 	}
@@ -412,67 +421,6 @@ func MintClaims(c Claims, secret []byte, transit *openbao.TransitClient) (string
 		tok.Header["kid"] = c.Kid
 	}
 	return tok.SignedString(secret)
-}
-
-// mintClaimsTransit signs claims via OpenBao Transit asymmetric key.
-// The key path is derived from the kid: kid "phase1-hs256" maps to
-// transit mount "core/jwt", algorithm RS256.
-//
-// The Transit client must be configured with a valid OpenBao address
-// and token, and the asymmetric key must exist at the key path before
-// this function is called. Boot and rotation wiring ensure this.
-// Signing uses the Transit logical API Write endpoint:
-//   POST /v1/<mount>/sign/<key-name> with { "": <data>, "algorithm": "RS256" }.
-func mintClaimsTransit(c Claims, transit *openbao.TransitClient) (string, error) {
-	// Derive the Transit key path from the kid.
-	var keyPath string
-	switch c.Kid {
-	case "phase1-hs256":
-		keyPath = "core/jwt"
-	default:
-		keyPath = strings.TrimPrefix(c.Kid, "transit/")
-	}
-
-	// Serialize claims to JSON
-	jsonClaims, err := json.Marshal(toJWT(c))
-	if err != nil {
-		return "", fmt.Errorf("marshal claims: %w", err)
-	}
-
-	// Sign via Transit logical API: Write to transit/sign/<keyPath>
-	input := map[string]interface{}{
-		"":      jsonClaims,
-		"algorithm": "RS256",
-	}
-	resp, err := transit.Logical().Write(keyPath+"/sign", input)
-	if err != nil {
-		return "", fmt.Errorf("transit sign: %w", err)
-	}
-
-	if resp == nil || resp.Data == nil {
-		return "", errors.New("transit sign: empty response")
-	}
-
-	// The Transit sign response contains the base64url-encoded signature
-	signedData, ok := resp.Data["signature"].(string)
-	if !ok {
-		return "", errors.New("transit sign: no signature in response")
-	}
-
-	// Build the JWT: header.payload.signature
-	// Header: {"alg":"RS256","kid":"<kid>"}
-	header := map[string]interface{}{
-		"alg": "RS256",
-		"kid": c.Kid,
-	}
-	headerJSON, _ := json.Marshal(header)
-	headerB64 := base64.RawURLEncoding.EncodeToString(headerJSON)
-
-	// Payload: the registered claims
-	payloadB64 := base64.RawURLEncoding.EncodeToString(jsonClaims)
-
-	// Return: header.payload.signature
-	return fmt.Sprintf("%s.%s.%s", headerB64, payloadB64, signedData), nil
 }
 
 // ---------------------------------------------------------------------------

@@ -355,16 +355,33 @@ func splitEnvList(raw string) []string {
 // asymmetric signing (TKT-289a).
 const mintTransitEnv = "CSPRNG_MINT_TRANSIT"
 
+// mintPubKeyTargets pairs each platform mint key with the Valkey key its
+// public half is cached under for verifier provisioning (TKT-289a). One entry
+// per credential class: ADR-037 gives each credential type its own keypair
+// ("blast-radius isolation: a compromised bootstrap key does not compromise
+// Core credential signing and vice versa"), so each has its own public key and
+// its own cache entry. Every key named here is DECLARED in
+// openbao/mint_signing.go and mapped from a kid in
+// authz.mintTransitKeyForKid — the two lists are the same two keys, so no
+// credential class is left without provisioned trust material.
+var mintPubKeyTargets = []struct {
+	keyName  string
+	cacheKey string
+}{
+	{openbao.MintSigningKeyName, provision.MintPubKeyCacheKey},
+	{openbao.MintBootstrapSigningKeyName, provision.MintBootstrapPubKeyCacheKey},
+}
+
 // bootMintTransitClient arms the Core JWT mint path and primes the
 // verifier pub-key cache — boot-time only, no HTTP route (TKT-289a):
 //
 //  1. build the OpenBao Transit client (platform mount; OPENBAO_ADDR /
 //     OPENBAO_TOKEN / OPENBAO_CACERT via the provision helper),
-//  2. ensure the non-exportable mint key exists at
-//     transit/keys/core-jwt and read its latest SPKI public key
+//  2. for EACH mint key (mintPubKeyTargets): ensure the non-exportable key
+//     exists at transit/keys/<key-name> and read its latest SPKI public key
 //     (PEM "PUBLIC KEY", stored verbatim — no re-serialization),
-//  3. cache that public key in Valkey for verifier provisioning
-//     (provision.MintPubKeyCacheKey), and
+//  3. cache each public key in Valkey under its own well-known key for
+//     verifier provisioning, and
 //  4. return the client so MintConfig.Transit routes signing through
 //     Transit instead of the HS256 secret.
 //
@@ -397,29 +414,36 @@ func bootMintTransitClient(env, openbaoAddr, valkeyAddr string) *openbao.Transit
 		log.Warn("server: mint transit client build failed; Core JWT minting falls back to the HS256 secret path (development only)", zap.Error(err))
 		return nil
 	}
-	pubKey, err := client.EnsureAndReadMintPublicKey(openbao.MintSigningKeyName)
-	if err != nil {
-		if prod {
-			log.Fatal("server: refusing production boot: mint public key ensure/read failed", zap.Error(err))
+	for _, target := range mintPubKeyTargets {
+		pubKey, err := client.EnsureAndReadMintPublicKey(target.keyName)
+		if err != nil {
+			if prod {
+				log.Fatal("server: refusing production boot: mint public key ensure/read failed",
+					zap.String("key", target.keyName), zap.Error(err))
+			}
+			log.Warn("server: mint public key ensure/read failed; Core JWT minting falls back to the HS256 secret path (development only)",
+				zap.String("key", target.keyName), zap.Error(err))
+			return nil
 		}
-		log.Warn("server: mint public key ensure/read failed; Core JWT minting falls back to the HS256 secret path (development only)", zap.Error(err))
-		return nil
-	}
-	// The store is bounded by its own dial budget (3s) plus this op
-	// deadline: 10s mirrors the cache-plane op-timeout posture. The
-	// Transit RPCs above are bounded by the client's own 30s HTTP
-	// timeout instead, so no ambient deadline is needed.
-	cacheCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := provision.StorePubKeyInValkey(cacheCtx, valkeyAddr, pubKey); err != nil {
-		if prod {
-			log.Fatal("server: refusing production boot: mint public key cache write failed", zap.Error(err))
+		// The store is bounded by its own dial budget (3s) plus this op
+		// deadline: 10s mirrors the cache-plane op-timeout posture. The
+		// Transit RPCs above are bounded by the client's own 30s HTTP
+		// timeout instead, so no ambient deadline is needed.
+		cacheCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err = provision.StorePubKeyInValkey(cacheCtx, valkeyAddr, target.cacheKey, pubKey)
+		cancel()
+		if err != nil {
+			if prod {
+				log.Fatal("server: refusing production boot: mint public key cache write failed",
+					zap.String("valkey_key", target.cacheKey), zap.Error(err))
+			}
+			log.Warn("server: mint public key cache write failed; Core JWT minting falls back to the HS256 secret path (development only)",
+				zap.String("valkey_key", target.cacheKey), zap.Error(err))
+			return nil
 		}
-		log.Warn("server: mint public key cache write failed; Core JWT minting falls back to the HS256 secret path (development only)", zap.Error(err))
-		return nil
+		log.Info("server: OpenBao mint public key cached for verifier provisioning",
+			zap.String("key", target.keyName), zap.String("valkey_key", target.cacheKey))
 	}
-	log.Info("server: OpenBao mint public key cached for verifier provisioning",
-		zap.String("valkey_key", provision.MintPubKeyCacheKey))
 	return client
 }
 
@@ -543,6 +567,20 @@ func newAuthService(repo authz.MembershipRepository, signalKey []byte) *AuthServ
 	mintTransit := bootMintTransitClient(env,
 		config.GetEnv("OPENBAO_ADDR", "https://localhost:8200"),
 		config.GetEnv("VALKEY_ADDR", "localhost:6380"))
+	// TKT-289a: when the Transit mint path is armed the mint config carries
+	// NO symmetric secret. The armed path must not hold the HS256 material
+	// at all — the residual TKT-289/TKT-106z F21 closes is a HOLDER-SET
+	// property, not only a code-path property — and MintClaims takes the
+	// Transit branch whenever Transit is non-nil, so a nil Secret changes
+	// nothing about behaviour while removing the key from the armed mint
+	// surface. coreSecret is still read above and still keys the VERIFIER
+	// map (Validate.KeyFunc) and the bootstrap credential's own config:
+	// those are the verification side and the (still-HS256) bootstrap mint
+	// path, both outside this ticket's mint-side migration.
+	mintSecret := coreSecret
+	if mintTransit != nil {
+		mintSecret = nil
+	}
 	return &AuthService{
 		Exchange: authz.ExchangeConfig{
 			AllowedIssuers:   signalIssuers,
@@ -554,7 +592,7 @@ func newAuthService(repo authz.MembershipRepository, signalKey []byte) *AuthServ
 			Issuer:   coreIssuer,
 			Audience: coreAudience,
 			Kid:      coreKid,
-			Secret:   coreSecret,
+			Secret:   mintSecret,
 			TTL:      authz.InterimAccessTTL,
 			Transit:  mintTransit,
 		},

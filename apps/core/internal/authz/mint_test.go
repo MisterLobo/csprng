@@ -2,12 +2,23 @@ package authz
 
 import (
 	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/csprng/core/internal/openbao"
 	"github.com/google/uuid"
 )
 
@@ -786,4 +797,441 @@ func assertErrIs(t *testing.T, err, target error, what string) {
 	if !errors.Is(err, target) {
 		t.Errorf("%s: want errors.Is(%v, %v)", what, err, target)
 	}
+}
+
+// TestMintCoreJWTRoundTripCustomKid pins the HS256 path end to end for a
+// caller-configured kid: MintCoreJWT signs with Keys-style kid dispatch and
+// ValidateClaims accepts the result, with the B1 (tenant-less) role shape.
+func TestMintCoreJWTRoundTripCustomKid(t *testing.T) {
+	sub := uuid.New().String()
+	tenantID := "b1"
+	roles := []string{"b1.platform_admin"}
+	audience := "csprng-core-test"
+	issuer := "csprng-core-test"
+
+	cfg := MintConfig{
+		Issuer:   issuer,
+		Audience: audience,
+		Kid:      "core-test-hs256",
+		Secret:   []byte("mint-test-core-secret-rotate-me"),
+		TTL:      45 * time.Minute,
+		Now:      time.Now,
+	}
+
+	token, err := MintCoreJWT(sub, tenantID, roles, cfg)
+	if err != nil {
+		t.Fatalf("MintCoreJWT error: %v", err)
+	}
+
+	validateCfg := ValidateConfig{
+		ExpectedAudience: audience,
+		ExpectedIssuer:   issuer,
+		KeyFunc:          KeyFuncForSecrets(map[string][]byte{"core-test-hs256": []byte("mint-test-core-secret-rotate-me")}),
+	}
+
+	claims, err := ValidateClaims(token, validateCfg)
+	if err != nil {
+		t.Fatalf("ValidateClaims error: %v", err)
+	}
+
+	// Assert expected values
+	if claims.Subject != sub {
+		t.Errorf("sub = %q, want %q", claims.Subject, sub)
+	}
+	if claims.TenantID != tenantID {
+		t.Errorf("tenant_id = %q, want %q", claims.TenantID, tenantID)
+	}
+	if len(claims.Roles) != 1 || claims.Roles[0] != "b1.platform_admin" {
+		t.Errorf("roles = %v, want [%q]", claims.Roles, "b1.platform_admin")
+	}
+	if claims.Audience[0] != audience {
+		t.Errorf("aud = %v, want [%q]", claims.Audience, audience)
+	}
+	if claims.Issuer != issuer {
+		t.Errorf("iss = %q, want %q", claims.Issuer, issuer)
+	}
+	// The caller-configured TTL is honoured: exp - iat is the configured
+	// window, not the InterimAccessTTL default. (This assertion is why the
+	// TTL above is a real duration: it was the literal 3600 — NANOSECONDS —
+	// so the token was already expired by the time it was validated, and the
+	// round trip failed.)
+	if want := int64((45 * time.Minute).Seconds()); claims.Expiry-claims.IssuedAt != want {
+		t.Errorf("exp - iat = %d, want %d (the configured TTL)", claims.Expiry-claims.IssuedAt, want)
+	}
+}
+
+// ---------------------------------------------------------------------
+// TKT-289a: OpenBao Transit asymmetric mint path
+// ---------------------------------------------------------------------
+//
+// transitSignFixture is a hermetic stand-in for OpenBao's sign endpoint
+// (transit/sign/:name). It ENFORCES the documented request contract — `input`
+// base64-encoded, the hash/signature algorithms Core pins — signs with a real
+// RSA-2048 test key using RSASSA-PKCS1-v1_5 over SHA-256 (i.e. RS256), and
+// answers with the documented response envelope
+// ("vault:v1:<standard-base64>", openbao/openbao
+// website/content/docs/api/secret/transit.mdx "Sign data" sample response).
+//
+// A token minted against it therefore verifies as RS256 with that key's public
+// half, which is what makes the mint path's wire shapes — logical path,
+// request body, response envelope, JWS assembly — testable end to end without
+// a live OpenBao (house rule 5 forbids an agent starting a service).
+type transitSignFixture struct {
+	srv *httptest.Server
+	key *rsa.PrivateKey
+
+	// requests records every sign request the fixture served, in order.
+	requests []transitSignRequest
+	// lastRawInput is the decoded `input` of the last successful sign.
+	lastRawInput []byte
+	// failNext makes the next request answer HTTP 500.
+	failNext bool
+	// omitSignature drops the `signature` field from the response.
+	omitSignature bool
+	// signatureOverride, when non-empty, is served as `signature` verbatim
+	// (envelope-shape tests).
+	signatureOverride string
+}
+
+// transitSignRequest is one captured sign request: the logical path with the
+// /v1 prefix stripped (so it can be compared to mintTransitSignPath's output)
+// and the decoded JSON body.
+type transitSignRequest struct {
+	Path string
+	Body map[string]interface{}
+}
+
+func newTransitSignFixture(t *testing.T) *transitSignFixture {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate RSA test key: %v", err)
+	}
+	f := &transitSignFixture{key: key}
+	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *transitSignFixture) handle(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	var payload map[string]interface{}
+	_ = json.Unmarshal(body, &payload)
+	f.requests = append(f.requests, transitSignRequest{
+		Path: strings.TrimPrefix(r.URL.Path, "/v1/"),
+		Body: payload,
+	})
+
+	switch {
+	case f.failNext:
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"errors":["injected transit failure"]}`))
+		return
+	case f.omitSignature:
+		writeTransitData(w, map[string]interface{}{"key_version": 1})
+		return
+	case f.signatureOverride != "":
+		writeTransitData(w, map[string]interface{}{"signature": f.signatureOverride})
+		return
+	}
+
+	rawInput, _ := payload["input"].(string)
+	msg, err := base64.StdEncoding.DecodeString(rawInput)
+	if err != nil {
+		// Live Transit rejects a non-base64 `input`; the fixture does too,
+		// so a caller that sends raw bytes cannot pass this test.
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"errors":["invalid base64 input"]}`))
+		return
+	}
+	f.lastRawInput = msg
+	digest := sha256.Sum256(msg)
+	sig, err := rsa.SignPKCS1v15(rand.Reader, f.key, crypto.SHA256, digest[:])
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	writeTransitData(w, map[string]interface{}{
+		"signature": "vault:v1:" + base64.StdEncoding.EncodeToString(sig),
+	})
+}
+
+func writeTransitData(w http.ResponseWriter, data map[string]interface{}) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{"data": data})
+}
+
+// client returns a real openbao.TransitClient pointed at the fixture, so the
+// mint path exercises the SDK client, the HTTP transport and the logical
+// Write/Read seam rather than a stub of any of them.
+func (f *transitSignFixture) client(t *testing.T) *openbao.TransitClient {
+	t.Helper()
+	c, err := openbao.NewTransitClient(openbao.TransitClientConfig{
+		Addr:    f.srv.URL,
+		Token:   "test-token",
+		Timeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewTransitClient: %v", err)
+	}
+	return c
+}
+
+// TestMintTransitSignPathMapsKidToDeclaredKey pins the kid → Transit key table:
+// each credential kid resolves to the transit/sign/<declared key> path, and
+// every kid outside the table is REFUSED. The last two cases are the defect
+// this table replaced — the old shape derived the path from the kid string, so
+// an unknown kid became "<kid>/sign" (never a Transit endpoint) and the
+// bootstrap kid became "bootstrap-phase1-hs256/sign".
+func TestMintTransitSignPathMapsKidToDeclaredKey(t *testing.T) {
+	cases := []struct {
+		kid     string
+		want    string
+		wantErr bool
+	}{
+		{DefaultCoreKid, "transit/sign/" + openbao.MintSigningKeyName, false},
+		{DefaultBootstrapKid, "transit/sign/" + openbao.MintBootstrapSigningKeyName, false},
+		{"", "", true},
+		{"unknown-kid", "", true},
+		{"transit/foo", "", true},
+		{"core/jwt", "", true},
+	}
+	for _, tc := range cases {
+		got, err := mintTransitSignPath(tc.kid)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("mintTransitSignPath(%q) = %q, want an error", tc.kid, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("mintTransitSignPath(%q) error: %v", tc.kid, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("mintTransitSignPath(%q) = %q, want %q", tc.kid, got, tc.want)
+		}
+	}
+}
+
+// TestMintTransitSignPathPrefixMatchesMount pins the two halves of the path
+// contract against drift: the literal prefix equals
+// openbao.SignalAssertionMount + "/sign/", and the kid table and the openbao
+// key declarations are the SAME set — no kid maps to nothing, and no declared
+// mint key is a dead key nothing can sign with.
+func TestMintTransitSignPathPrefixMatchesMount(t *testing.T) {
+	if want := openbao.SignalAssertionMount + "/sign/"; mintTransitSignPathPrefix != want {
+		t.Errorf("mintTransitSignPathPrefix = %q, want %q (the mount constant)", mintTransitSignPathPrefix, want)
+	}
+
+	declared := map[string]bool{}
+	for _, name := range openbao.MintSigningKeyNames {
+		declared[name] = true
+	}
+	reached := map[string]bool{}
+	for _, kid := range []string{DefaultCoreKid, DefaultBootstrapKid} {
+		key, err := mintTransitKeyForKid(kid)
+		if err != nil {
+			t.Fatalf("mintTransitKeyForKid(%q): %v", kid, err)
+		}
+		if !declared[key] {
+			t.Errorf("kid %q maps to key %q, which openbao.MintSigningKeyNames does not declare", kid, key)
+		}
+		reached[key] = true
+	}
+	for _, name := range openbao.MintSigningKeyNames {
+		if !reached[name] {
+			t.Errorf("openbao declares mint key %q, but no kid maps to it", name)
+		}
+	}
+}
+
+// TestMintClaimsTransitSignsViaTransit is the end-to-end proof of the mint
+// path: MintCoreJWT → MintClaims → Transit sign → JWS assembly → RS256
+// verification with the key's public half.
+//
+// It asserts the WIRE SHAPES, not just the outcome:
+//   - the logical path is transit/sign/core-jwt (the declared key, not a
+//     path derived from the kid);
+//   - `input` is base64 and decodes to exactly the JWS signing input;
+//   - hash_algorithm/signature_algorithm are pinned (sha2-256 + pkcs1v15, i.e.
+//     RS256 — NOT Transit's PSS default);
+//   - the JWS header is {"alg":"RS256","kid":...};
+//   - the third segment is the URL-safe re-encoding of the raw signature bytes
+//     (not the "vault:vN:..." envelope, which is not valid JWS);
+//   - the token then VALIDATES as RS256 under the public key, and carries the
+//     claims that were handed in.
+func TestMintClaimsTransitSignsViaTransit(t *testing.T) {
+	f := newTransitSignFixture(t)
+	sub := uuid.New().String()
+	tenant := uuid.New().String()
+
+	raw, err := MintCoreJWT(sub, tenant, []string{string(RoleOrgAdmin)}, MintConfig{
+		Issuer:   testMintCoreIssuer,
+		Audience: testMintCoreAudience,
+		Kid:      DefaultCoreKid,
+		Transit:  f.client(t),
+	})
+	if err != nil {
+		t.Fatalf("MintCoreJWT over Transit: %v", err)
+	}
+
+	if len(f.requests) != 1 {
+		t.Fatalf("transit sign requests = %d, want 1", len(f.requests))
+	}
+	req := f.requests[0]
+	if want := mintTransitSignPathPrefix + openbao.MintSigningKeyName; req.Path != want {
+		t.Errorf("sign path = %q, want %q", req.Path, want)
+	}
+	if got := req.Body["hash_algorithm"]; got != mintTransitHashAlgorithm {
+		t.Errorf("hash_algorithm = %v, want %q", got, mintTransitHashAlgorithm)
+	}
+	if got := req.Body["signature_algorithm"]; got != mintTransitSignatureAlgorithm {
+		t.Errorf("signature_algorithm = %v, want %q (PSS is not RS256)", got, mintTransitSignatureAlgorithm)
+	}
+
+	parts := strings.Split(raw, ".")
+	if len(parts) != 3 {
+		t.Fatalf("minted token has %d segments, want 3", len(parts))
+	}
+	if got := string(f.lastRawInput); got != parts[0]+"."+parts[1] {
+		t.Errorf("signed input = %q, want the JWS signing input %q", got, parts[0]+"."+parts[1])
+	}
+
+	headerJSON, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		t.Fatalf("decode JWS header: %v", err)
+	}
+	var header map[string]interface{}
+	if err := json.Unmarshal(headerJSON, &header); err != nil {
+		t.Fatalf("unmarshal JWS header: %v", err)
+	}
+	if header["alg"] != mintTransitJWSAlg {
+		t.Errorf("JWS alg = %v, want %q", header["alg"], mintTransitJWSAlg)
+	}
+	if header["kid"] != DefaultCoreKid {
+		t.Errorf("JWS kid = %v, want %q", header["kid"], DefaultCoreKid)
+	}
+	if strings.Contains(parts[2], "vault") {
+		t.Errorf("signature segment = %q, want the raw signature — the vault:vN: envelope is not valid JWS", parts[2])
+	}
+	if _, err := base64.RawURLEncoding.DecodeString(parts[2]); err != nil {
+		t.Errorf("signature segment is not URL-safe base64: %v", err)
+	}
+
+	got, err := ValidateClaims(raw, ValidateConfig{
+		ExpectedAudience: testMintCoreAudience,
+		ExpectedIssuer:   testMintCoreIssuer,
+		KeyFunc: func(kid string) (any, error) {
+			if kid != DefaultCoreKid {
+				return nil, fmt.Errorf("unexpected kid %q", kid)
+			}
+			return &f.key.PublicKey, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("ValidateClaims on the Transit-minted token: %v", err)
+	}
+	if got.Subject != sub {
+		t.Errorf("sub = %q, want %q", got.Subject, sub)
+	}
+	if got.TenantID != tenant {
+		t.Errorf("tenant_id = %q, want %q", got.TenantID, tenant)
+	}
+	if len(got.Roles) != 1 || got.Roles[0] != string(RoleOrgAdmin) {
+		t.Errorf("roles = %v, want [%q]", got.Roles, RoleOrgAdmin)
+	}
+}
+
+// TestMintClaimsTransitNeedsNoSymmetricSecret proves the armed path holds no
+// HS256 material: a Transit-armed config with NO Secret mints (MintCoreJWT
+// resolves a signing secret only on the HS256 path), and the resulting token is
+// NOT an HS256 token over the legacy secret — the validator refuses it on the
+// HMAC path. That is the "no HS256 residual on the armed mint path" property
+// stated as an executable assertion.
+func TestMintClaimsTransitNeedsNoSymmetricSecret(t *testing.T) {
+	f := newTransitSignFixture(t)
+	raw, err := MintCoreJWT(uuid.New().String(), uuid.New().String(), []string{string(RoleOrgAdmin)}, MintConfig{
+		Issuer:   testMintCoreIssuer,
+		Audience: testMintCoreAudience,
+		Kid:      DefaultCoreKid,
+		Transit:  f.client(t),
+	})
+	if err != nil {
+		t.Fatalf("MintCoreJWT with a Transit client and no secret: %v", err)
+	}
+	if _, err := ValidateClaims(raw, ValidateConfig{
+		ExpectedAudience: testMintCoreAudience,
+		ExpectedIssuer:   testMintCoreIssuer,
+		Secret:           []byte(testMintCoreSecret),
+	}); err == nil {
+		t.Error("a Transit-minted token validated against the HS256 secret — the armed path must not be symmetric")
+	}
+}
+
+// TestMintClaimsTransitFailsClosed pins every refusal on the armed path. None
+// of these may produce a token, and none may fall back to HS256.
+func TestMintClaimsTransitFailsClosed(t *testing.T) {
+	mintWith := func(t *testing.T, cfg MintConfig) (string, error) {
+		t.Helper()
+		return MintCoreJWT(uuid.New().String(), uuid.New().String(), []string{string(RoleOrgAdmin)}, cfg)
+	}
+	baseCfg := func() MintConfig {
+		return MintConfig{
+			Issuer:   testMintCoreIssuer,
+			Audience: testMintCoreAudience,
+			Kid:      DefaultCoreKid,
+		}
+	}
+
+	t.Run("unmapped kid never reaches the wire", func(t *testing.T) {
+		f := newTransitSignFixture(t)
+		cfg := baseCfg()
+		cfg.Kid = "no-such-kid"
+		cfg.Transit = f.client(t)
+		if tok, err := mintWith(t, cfg); err == nil {
+			t.Errorf("mint with an unmapped kid returned a token: %q", tok)
+		}
+		if len(f.requests) != 0 {
+			t.Errorf("transit sign requests = %d, want 0 (the kid must be refused before the wire)", len(f.requests))
+		}
+	})
+
+	t.Run("transit unreachable", func(t *testing.T) {
+		f := newTransitSignFixture(t)
+		f.failNext = true
+		cfg := baseCfg()
+		cfg.Transit = f.client(t)
+		if tok, err := mintWith(t, cfg); err == nil {
+			t.Errorf("mint against a failing Transit returned a token: %q", tok)
+		}
+	})
+
+	t.Run("response without a signature", func(t *testing.T) {
+		f := newTransitSignFixture(t)
+		f.omitSignature = true
+		cfg := baseCfg()
+		cfg.Transit = f.client(t)
+		if tok, err := mintWith(t, cfg); err == nil {
+			t.Errorf("mint against a signature-less response returned a token: %q", tok)
+		}
+	})
+
+	t.Run("signature envelope shapes", func(t *testing.T) {
+		for _, override := range []string{
+			"not-an-envelope",
+			"vault:v1:",
+			"vault:v1:!!!not-base64!!!",
+			"vault:1:AAAA",
+			"AAAA",
+		} {
+			f := newTransitSignFixture(t)
+			f.signatureOverride = override
+			cfg := baseCfg()
+			cfg.Transit = f.client(t)
+			if tok, err := mintWith(t, cfg); err == nil {
+				t.Errorf("signature %q was accepted; a non-vault:vN:base64 envelope must fail closed (token %q)", override, tok)
+			}
+		}
+	})
 }
