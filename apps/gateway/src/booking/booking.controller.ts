@@ -16,6 +16,10 @@ import { ConfirmBookingRequest } from '../proto/csprng/booking/v1/booking';
 import { RejectBookingRequest } from '../proto/csprng/booking/v1/booking';
 import type { AvailabilityServiceClient } from '../proto/csprng/availability/v1/availability';
 import {
+  QuerySlotsRequest,
+  QuerySlotsResponse,
+} from '../proto/csprng/availability/v1/availability';
+import {
   BOOKING_JOURNEY_GRPC_CLIENT,
   type BookingJourneyServiceClient,
 } from './booking-grpc-tokens';
@@ -76,16 +80,19 @@ export class BookingController {
    */
   @Post('bookings')
   @HttpCode(HttpStatus.CREATED)
-  async createBooking(@Body() body: any, @Request() req: Request) {
+  async createBooking(
+    @Body() body: CreateBookingRequest,
+    @Request() req: Request,
+  ) {
     // --- CONSUMER IDENTITY CHECK (fail-closed) ---
     // Production wiring leaves the resolver unpopulated.
     // If x-consumer-id is absent, the gateway refuses immediately.
-    const consumerId = (req.headers as any)['x-consumer-id'] as
-      | string
-      | undefined;
-    const idempotencyKey = (req.headers as any)['idempotency-key'] as
-      | string
-      | undefined;
+    const consumerId = (req.headers as Record<string, string | undefined>)[
+      'x-consumer-id'
+    ] as string | undefined;
+    const idempotencyKey = (req.headers as Record<string, string | undefined>)[
+      'idempotency-key'
+    ] as string | undefined;
 
     if (!consumerId) {
       const errorBody = {
@@ -114,20 +121,20 @@ export class BookingController {
 
     // Query availability to validate the window is on the provider's published schedule.
     // This gives us the consumer-projected slots (bookable only, no hold_id/name/reason).
-    const availabilityReq: any = {
+    const availabilityReq: QuerySlotsRequest = {
       providerId,
       startDate: '',
       endDate: '',
       cursor: '',
     };
 
-    let availabilityResp: any;
+    let availabilityResp: QuerySlotsResponse;
     try {
       // gRPC client returns Observable; bridge with firstValueFrom
       availabilityResp = await firstValueFrom(
         this.availabilityClient.querySlots(availabilityReq),
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
       // FAIL-CLOSED: gRPC failure refuses with 403 + BOOKING_READ_AUDIT_UNAVAILABLE
       const errorBody = {
         code: 'BOOKING_READ_AUDIT_UNAVAILABLE',
@@ -186,9 +193,10 @@ export class BookingController {
         // omitted per ADR-039 D7/D17/D18b — the browser contract never
         // receives them from Phase 0.
       };
-    } catch (err: any) {
+    } catch (err: unknown) {
       // Map core saga errors to gateway HTTP responses (fail-closed)
-      const errorCode = err.message || 'UNKNOWN_ERROR';
+      const errorCode =
+        err instanceof Error ? err.message || 'UNKNOWN_ERROR' : 'UNKNOWN_ERROR';
 
       // If consumer identity was unresolved, 403 + CONSUMER_IDENTITY_UNAVAILABLE
       // (this can happen if the resolver drops between the header check and the RPC)
@@ -270,7 +278,9 @@ export class BookingController {
     // If x-tenant-id is provided and doesn't match the booking's tenant,
     // refuse with 403 + BOOKING_READ_AUDIT_UNAVAILABLE (D27b/D30).
     // The booking leg is not yet live in production, so we refuse fail-closed.
-    const xTenantId = (req.headers as any)['x-tenant-id'] as string | undefined;
+    const xTenantId = (req.headers as Record<string, string | undefined>)[
+      'x-tenant-id'
+    ] as string | undefined;
 
     if (xTenantId) {
       const errorBody = {
@@ -371,9 +381,9 @@ export class BookingController {
     @Request() req: Request,
   ) {
     // --- CONSUMER IDENTITY CHECK (fail-closed) ---
-    const consumerId = (req.headers as any)['x-consumer-id'] as
-      | string
-      | undefined;
+    const consumerId = (req.headers as Record<string, string | undefined>)[
+      'x-consumer-id'
+    ] as string | undefined;
 
     if (!consumerId) {
       const errorBody = {
@@ -390,8 +400,9 @@ export class BookingController {
       await firstValueFrom(this.bookingClient.cancelBooking(cancelReq));
       // On success, return 200 with {}
       return {};
-    } catch (err: any) {
-      const errorCode = err.message || 'UNKNOWN_ERROR';
+    } catch (err: unknown) {
+      const errorCode =
+        err instanceof Error ? err.message || 'UNKNOWN_ERROR' : 'UNKNOWN_ERROR';
 
       // If consumer identity unresolved, 403 + CONSUMER_IDENTITY_UNAVAILABLE
       if (errorCode.includes('CONSUMER_IDENTITY_UNAVAILABLE')) {

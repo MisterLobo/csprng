@@ -7,7 +7,11 @@ import {
   Inject,
 } from '@nestjs/common';
 import type { AvailabilityServiceClient } from '../proto/csprng/availability/v1/availability';
-import { QuerySlotsRequest } from '../proto/csprng/availability/v1/availability';
+import {
+  QuerySlotsRequest,
+  QuerySlotsResponse,
+  TimeSlot,
+} from '../proto/csprng/availability/v1/availability';
 import { firstValueFrom } from 'rxjs';
 
 /**
@@ -58,14 +62,14 @@ export class AvailabilityController {
 
     try {
       // gRPC client returns Observable; bridge with firstValueFrom
-      const response = await firstValueFrom(
+      const response: QuerySlotsResponse = await firstValueFrom(
         this.availabilityClient.querySlots(request),
       );
 
       // CONSUMER BRANCH PROJECTION:
       // Emit only bookable slots carrying provider_id / start_utc / end_utc.
       // Never forward hold_id, name, or reason (ADR-039 D4a).
-      const slots = (response?.slots ?? []).map((slot: any) => ({
+      const slots = (response?.slots ?? []).map((slot: TimeSlot) => ({
         provider_id: slot.providerId,
         start_utc: slot.startUtc,
         end_utc: slot.endUtc,
@@ -77,7 +81,7 @@ export class AvailabilityController {
         nextCursor: response?.nextCursor,
         windowAdjusted: response?.windowAdjusted,
       };
-    } catch (err: any) {
+    } catch (err: unknown) {
       // FAIL-CLOSED: gRPC failure or unexpected data refuses with 403
       // and the documented audit message (ADR-039 D30/D30e).
       const errorBody = {
