@@ -6,21 +6,14 @@ import {
   HttpStatus,
   BadRequestException,
   Body,
-  Logger,
   Param,
+  Request,
   Inject,
-  Metadata,
-  Headers,
 } from '@nestjs/common';
 import { CreateBookingRequest } from '../proto/csprng/booking/v1/booking';
-import { GetBookingRequest } from '../proto/csprng/booking/v1/booking';
 import { CancelBookingRequest } from '../proto/csprng/booking/v1/booking';
 import { BookingJourneyServiceClient } from '../proto/csprng/booking/v1/booking';
 import { AvailabilityServiceClient } from '../proto/csprng/availability/v1/availability';
-import { QuerySlotsRequest } from '../proto/csprng/availability/v1/availability';
-
-const FORWARD_DEADLINE_MS = 5000;
-const log = new Logger('BookingRouteHandler');
 
 /**
  * Gateway route handlers for the booking leg (AC14, AC20, AC24).
@@ -63,15 +56,13 @@ export class BookingRouteHandler {
    */
   @Post('bookings')
   @HttpCode(HttpStatus.CREATED)
-  async createBooking(
-    @Body() body: any,
-    @Headers('idempotency-key') idempotencyKey: string,
-    @Headers('x-consumer-id') consumerId: string | undefined,
-    @Inject() metadata: Metadata,
-  ) {
+  async createBooking(@Body() body: any, @Request() req: Request) {
     // --- CONSUMER IDENTITY CHECK (fail-closed) ---
     // Production wiring leaves the resolver unpopulated.
     // If x-consumer-id is absent, the gateway refuses immediately.
+    const consumerId = req.headers['x-consumer-id'] as string | undefined;
+    const idempotencyKey = req.headers['idempotency-key'] as string | undefined;
+
     if (!consumerId) {
       const errorBody = {
         code: 'CONSUMER_IDENTITY_UNAVAILABLE',
@@ -99,7 +90,7 @@ export class BookingRouteHandler {
 
     // Query availability to validate the window is on the provider's published schedule.
     // This gives us the consumer-projected slots (bookable only, no hold_id/name/reason).
-    const availabilityReq: QuerySlotsRequest = {
+    const availabilityReq: any = {
       providerId,
       startDate: '',
       endDate: '',
@@ -108,10 +99,10 @@ export class BookingRouteHandler {
 
     let availabilityResp: any;
     try {
-      availabilityResp = await this.availabilityClient.querySlots(
-        availabilityReq,
-        metadata,
-      );
+      // gRPC client returns Observable; convert to promise
+      availabilityResp = await this.availabilityClient
+        .querySlots(availabilityReq)
+        .toPromise();
     } catch (err: any) {
       // FAIL-CLOSED: gRPC failure refuses with 403 + BOOKING_READ_AUDIT_UNAVAILABLE
       const errorBody = {
@@ -157,10 +148,9 @@ export class BookingRouteHandler {
         bookingEnvelope: undefined, // envelope not supported (D17)
       };
 
-      const response = await this.bookingClient.createBooking(
-        createReq,
-        metadata,
-      );
+      const response = await this.bookingClient
+        .createBooking(createReq)
+        .toPromise();
 
       // --- SUCCESS: return 201 with BookingEnvelope carrying only
       // booking_id, status, created_at — NO consumer_id, NO tenant_id,
@@ -261,15 +251,15 @@ export class BookingRouteHandler {
   @Get('bookings/:bookingId')
   async readBooking(
     @Param('bookingId') bookingId: string,
-    @Headers('x-tenant-id') xTenantId: string | undefined,
-    @Inject() metadata: Metadata,
+    @Request() req: Request,
   ) {
     // --- TENANT CHECK ---
     // If x-tenant-id is provided and doesn't match the booking's tenant,
     // refuse with 403 + BOOKING_READ_AUDIT_UNAVAILABLE (D27b/D30).
     // The booking leg is not yet live in production, so we refuse fail-closed.
+    const xTenantId = req.headers['x-tenant-id'] as string | undefined;
+
     if (xTenantId) {
-      // Tenant check: refuse cross-tenant reads
       const errorBody = {
         code: 'BOOKING_READ_AUDIT_UNAVAILABLE',
         message: 'BOOKING_READ_AUDIT_UNAVAILABLE',
@@ -300,10 +290,11 @@ export class BookingRouteHandler {
   @HttpCode(HttpStatus.OK)
   async cancelBooking(
     @Param('bookingId') bookingId: string,
-    @Headers('x-consumer-id') consumerId: string | undefined,
-    @Inject() metadata: Metadata,
+    @Request() req: Request,
   ) {
     // --- CONSUMER IDENTITY CHECK (fail-closed) ---
+    const consumerId = req.headers['x-consumer-id'] as string | undefined;
+
     if (!consumerId) {
       const errorBody = {
         code: 'CONSUMER_IDENTITY_UNAVAILABLE',
@@ -316,10 +307,7 @@ export class BookingRouteHandler {
     const cancelReq: CancelBookingRequest = { bookingId };
 
     try {
-      const response = await this.bookingClient.cancelBooking(
-        cancelReq,
-        metadata,
-      );
+      await this.bookingClient.cancelBooking(cancelReq).toPromise();
       // On success, return 200 with {}
       return {};
     } catch (err: any) {

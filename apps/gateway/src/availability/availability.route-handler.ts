@@ -5,12 +5,9 @@ import {
   HttpStatus,
   Query,
   Inject,
-  Metadata,
 } from '@nestjs/common';
 import { AvailabilityServiceClient } from '../proto/csprng/availability/v1/availability';
 import { QuerySlotsRequest } from '../proto/csprng/availability/v1/availability';
-
-const FORWARD_DEADLINE_MS = 5000;
 
 /**
  * Gateway route handler for `GET /v1/availability/slots` (AC13).
@@ -50,7 +47,6 @@ export class AvailabilityRouteHandler {
     @Query('start_date') startDate: string,
     @Query('end_date') endDate: string,
     @Query('cursor') cursor: string,
-    @Inject() metadata: Metadata,
   ) {
     const request: QuerySlotsRequest = {
       providerId: providerId || '',
@@ -60,10 +56,10 @@ export class AvailabilityRouteHandler {
     };
 
     try {
-      const response = await this.availabilityClient.querySlots(
-        request,
-        metadata,
-      );
+      // gRPC client returns Observable; use first().toPromise() to get the value
+      const response = await this.availabilityClient
+        .querySlots(request)
+        .toPromise();
 
       // CONSUMER BRANCH PROJECTION:
       // Emit only bookable slots carrying provider_id / start_utc / end_utc.
