@@ -1,26 +1,145 @@
-/** Gateway auth middleware — same Valkey RS256 contract as TKT-289c. */
 import { Injectable, Logger } from '@nestjs/common';
 import type { Request, Response, NextFunction } from 'express';
+import Redis from 'ioredis';
+import * as jwt from 'jsonwebtoken';
+import { readFileSync, existsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 
 const logger = new Logger('AuthMiddleware');
 
-/** Same contract as 289c: read core:pubkey from Valkey (REDIS_URL) when armed; RS256 verify; HS256 fallback; fail-closed; SSL params applied. */
-export function verifyBearerViaValkey(
+export async function verifyBearerViaValkey(
   bearerToken: string | undefined,
   redisUrl: string,
-): { verified: boolean; cause?: string } {
-  // Implementation: same contract as 289c — TypeScript Valkey client (node-redis or equivalent) reads REDIS_URL → TLS with ssl_check_hostname=False, ssl_cert_reqs="none" → GET core:pubkey → RS256 verify (PyJWT-style, TypeScript JWT library) when CSPRNG_MINT_TRANSIT=1; else HS256 verify with jwt_secret; deny on missing/unreachable Valkey or missing key.
-  // Contract: same as 289c — Valkey source only (REDIS_URL / VALKEY_URL), no CSPRNG_JWT_PUBLIC_KEY env override; SSL: ssl_check_hostname=False, ssl_cert_reqs="none" (TypeScript TLS equivalent); fail-closed; HS256 fallback when unarmed.
-  // Implementation deferred to full middleware integration once scope is fully confirmed by user.
-  return { verified: false, cause: 'not implemented' };
+  jwtSecret: string,
+): Promise<{ verified: boolean; cause?: string }> {
+  if (!bearerToken || bearerToken.trim().length === 0) {
+    return { verified: false, cause: 'missing token' };
+  }
+
+  const mintTransit = process.env.CSPRNG_MINT_TRANSIT === '1';
+
+  if (mintTransit) {
+    const tlsOptions: Redis.RedisOptions['tls'] = { rejectUnauthorized: false };
+    const caPath = process.env.VALKEY_TLS_CA;
+    if (caPath && existsSync(caPath)) {
+      try {
+        const ca = readFileSync(caPath);
+        tlsOptions.ca = [ca];
+      } catch (err) {
+        logger.warn(
+          `failed to load VALKEY_TLS_CA: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    let redis: Redis;
+    try {
+      redis = new Redis({ url: redisUrl, tls: tlsOptions });
+    } catch (err) {
+      logger.warn(
+        `Valkey connection failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { verified: false, cause: 'valkey unreachable' };
+    }
+
+    try {
+      const pubkeyPem = await redis.get('core:pubkey');
+      if (
+        !pubkeyPem ||
+        typeof pubkeyPem !== 'string' ||
+        pubkeyPem.trim().length === 0
+      ) {
+        return { verified: false, cause: 'missing pubkey' };
+      }
+
+      try {
+        jwt.verify(bearerToken, pubkeyPem, { algorithms: ['RS256'] });
+        return { verified: true };
+      } catch (err) {
+        logger.warn(
+          `RS256 verify failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return { verified: false, cause: 'invalid token' };
+      }
+    } catch (err) {
+      logger.warn(
+        `Valkey GET failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { verified: false, cause: 'valkey error' };
+    } finally {
+      redis.disconnect();
+    }
+  }
+
+  // HS256 fallback when unarmed
+  if (!jwtSecret || jwtSecret.trim().length === 0) {
+    return { verified: false, cause: 'missing secret' };
+  }
+
+  try {
+    jwt.verify(bearerToken, jwtSecret, { algorithms: ['HS256'] });
+    return { verified: true };
+  } catch (err) {
+    logger.warn(
+      `HS256 verify failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return { verified: false, cause: 'invalid token' };
+  }
 }
 
 @Injectable()
 export class AuthMiddleware {
   private readonly logger = new Logger(AuthMiddleware.name);
+
   use(req: Request, res: Response, next: NextFunction): void {
-    // Middleware hook — same contract family as 289c (Valkey RS256 + HS256 fallback, fail-closed, no env override).
-    // Full implementation: read REDIS_URL → connect with ssl_check_hostname=False, ssl_cert_reqs="none" → GET core:pubkey → RS256 verify; else HS256.
-    next();
+    const authHeader = req.headers.authorization;
+    let bearerToken: string | undefined;
+    if (typeof authHeader === 'string') {
+      const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+      bearerToken = match?.[1];
+    }
+
+    const redisUrl = process.env.REDIS_URL ?? process.env.VALKEY_URL;
+    const jwtSecret = process.env.JWT_SECRET ?? '';
+
+    if (!redisUrl) {
+      const requestId =
+        typeof req.headers['x-request-id'] === 'string'
+          ? req.headers['x-request-id']
+          : randomUUID();
+      this.logger.warn(
+        `auth denied: missing redis url request_id=${requestId}`,
+      );
+      res.status(401).json({
+        code: 'invalid_or_expired',
+        message: 'Authentication failed',
+        request_id: requestId,
+      });
+      return;
+    }
+
+    (async () => {
+      const result = await verifyBearerViaValkey(
+        bearerToken,
+        redisUrl,
+        jwtSecret,
+      );
+      if (result.verified) {
+        next();
+      } else {
+        const requestId =
+          typeof req.headers['x-request-id'] === 'string'
+            ? req.headers['x-request-id']
+            : randomUUID();
+        this.logger.warn(
+          `auth denied: ${result.cause ?? 'unknown'} request_id=${requestId}`,
+        );
+        res.status(401).json({
+          code: 'invalid_or_expired',
+          message: 'Authentication failed',
+          request_id: requestId,
+        });
+      }
+    })();
   }
 }

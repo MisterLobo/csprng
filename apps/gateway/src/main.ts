@@ -2,6 +2,8 @@ import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app/app.module';
 import { SubdomainMiddleware } from './subdomain.middleware';
+import { AuthMiddleware } from './auth/auth.middleware';
+import { TenantContextMiddleware } from './tenant-context.middleware';
 import { gatewayGrpcServerOptions } from './grpc/grpc-options';
 
 export const DEFAULT_HTTP_PORT = 3001;
@@ -28,6 +30,21 @@ async function bootstrap() {
   // extracts slug, attaches tenantSlug to request for DeriveTenancy hook.
   const subdomainMiddleware = new SubdomainMiddleware();
   app.use(subdomainMiddleware.use.bind(subdomainMiddleware));
+
+  // Auth middleware (TKT-289d): verifies Bearer tokens via Valkey RS256
+  // when CSPRNG_MINT_TRANSIT=1, falls back to HS256 when unarmed. Runs
+  // BEFORE TenantContextMiddleware so auth is enforced first.
+  const authMiddleware = new AuthMiddleware();
+  app.use(authMiddleware.use.bind(authMiddleware));
+
+  // Tenant context middleware (TKT-129 Gateway B): resolves tenantSlug to
+  // tenantId via Core (Core stays tenant authority — no local table/cache)
+  // and attaches it for downstream x-tenant-id gRPC metadata. Registered
+  // AFTER SubdomainMiddleware so tenantSlug is populated first. Runs in
+  // slug-forwarding mode until a TENANT_RESOLVER is wired (service-layer
+  // resolution via Core GetTenant); fail-closed throughout.
+  const tenantContextMiddleware = new TenantContextMiddleware(undefined);
+  app.use(tenantContextMiddleware.use.bind(tenantContextMiddleware));
 
   const port = parsePort(process.env.PORT, DEFAULT_HTTP_PORT);
   const grpcPort = parsePort(process.env.GRPC_PORT, DEFAULT_GRPC_PORT);

@@ -25,7 +25,7 @@ When `CSPRNG_MINT_TRANSIT=1` is armed, the gateway auth surface (`apps/gateway/s
 ## Implementation details
 
 - Consume ADR-037 contract: `REDIS_URL` points to Valkey; `GET core:pubkey` returns SPKI PEM when `CSPRNG_MINT_TRANSIT == "1"`.
-- Gateway auth surface uses `extractBearerToken` (existing JWT hook); verification applies the same RS256/HS256 branching as 289c (`jwt_public_key_pem` configured from Valkey; `jwt_secret` for HS256 fallback).
+- Gateway auth surface uses `extractBearerToken` (existing JWT hook); verification applies the same RS256/HS256 branching as 289c (`jwt_public_key_pem` configured from Valkey via TypeScript Valkey client; `jwt_secret` for HS256 fallback via TypeScript JWT library).
 - SSL connection: `ssl_check_hostname=False`, `ssl_cert_reqs="none"` (same fix as 289c; resolves `CERTIFICATE_VERIFY_FAILED` against localhost Valkey TLS).
 - No `CSPRNG_JWT_PUBLIC_KEY` env override (rejected: diverges from ADR-037 caching contract).
 
@@ -33,7 +33,7 @@ When `CSPRNG_MINT_TRANSIT=1` is armed, the gateway auth surface (`apps/gateway/s
 
 1. Create ticket (this file) linked to 289c.
 2. Read Valkey `core:pubkey` in gateway auth hook when armed.
-3. Apply RS256 verify with `jwt` (PyJWT) against PEM; HS256 fallback with `jwt_secret`.
+3. Apply RS256 verify (TypeScript JWT library against PEM); HS256 fallback with `jwt_secret`.
 4. Fail-closed: deny on empty PEM + unconfigured secret; deny on Valkey unreachable.
 5. No mock endpoint; no invented test fixtures beyond existing gateway auth harness.
 
@@ -48,7 +48,7 @@ When `CSPRNG_MINT_TRANSIT=1` is armed, the gateway auth surface (`apps/gateway/s
 - [ ] Gateway auth verifies RS256 token from Valkey `core:pubkey` when `CSPRNG_MINT_TRANSIT=1`.
   Pass bar: `curl -v -H "authorization: Bearer <RS256-token>" ...` against gateway auth endpoint → allowed (real Valkey, no stub).
 - [ ] HS256 path works when Transit unset (no regression against existing auth flow).
-  Pass bar: `.venv/bin/python -m pytest` gateway auth suite → exit 0.
+  Pass bar: `npx nx run gateway:test` → exit 0.
 - [ ] Fail-closed: unreachable Valkey or missing key denies every call (no silent accept).
   Pass bar: manual/test deny with empty `core:pubkey` or missing `REDIS_URL`.
 - [ ] No env override (`CSPRNG_JWT_PUBLIC_KEY`); only Valkey provides RS256 material.
@@ -66,9 +66,9 @@ none
 ## Verification
 
 ```
-.venv/bin/ruff check . → exit 0 (pending)
-.venv/bin/mypy src → exit 0 (pending)
-.venv/bin/python -m pytest apps/gateway/src/auth/ → exit 0 (pending)
+npx tsc --noEmit -p apps/gateway/tsconfig.json → exit 0 (pending)
+npx nx run gateway:lint → exit 0 (pending)
+npx nx run gateway:test → exit 0 (pending)
 node scripts/gate-doc-integrity.mjs → exit 0 (pending, no new REGRESSION expected)
 ```
 
