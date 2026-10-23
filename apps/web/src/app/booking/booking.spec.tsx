@@ -4,12 +4,12 @@ import BookingPage from './page';
 describe('Booking page (stubbed 051a endpoints)', () => {
   it('renders the booking page', () => {
     render(<BookingPage />);
-    expect(screen.getByText(/Booking/)).toBeInTheDocument();
+    expect(screen.getByText(/Booking/)).toBeTruthy();
   });
 
   it('shows confirmation after deposit', () => {
     render(<BookingPage />);
-    expect(screen.getByText(/UTC-backed/)).toBeInTheDocument();
+    expect(screen.getByText(/UTC-backed/)).toBeTruthy();
   });
 
   it('renders at viewport 480 (mobile variant)', () => {
@@ -17,6 +17,6 @@ describe('Booking page (stubbed 051a endpoints)', () => {
     global.innerWidth = 480;
     global.dispatchEvent(new Event('resize'));
     render(<BookingPage />);
-    expect(screen.getByText(/Booking/)).toBeInTheDocument();
+    expect(screen.getByText(/Booking/)).toBeTruthy();
   }, 30000);
 });
