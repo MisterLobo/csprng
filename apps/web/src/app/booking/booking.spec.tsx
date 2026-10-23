@@ -1,6 +1,10 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import BookingPage from './page';
 
+jest.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams('provider_id=provider-demo'),
+}));
+
 /* ------------------------------------------------------------------ */
 /* Spec-level stub only: no live endpoint required.                     */
 /* ------------------------------------------------------------------ */

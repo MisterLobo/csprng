@@ -69,6 +69,7 @@ export interface ProviderAvailability {
 export interface ProviderCard {
   readonly name: string;
   readonly availability: ProviderAvailability;
+  readonly provider_id: string;
 }
 
 /** Explicit empty state — a both-down page is never blank. */
@@ -168,11 +169,17 @@ export function toProviderCards(raw: unknown): ProviderCard[] {
     if (typeof entry !== 'object' || entry === null) continue;
     const name = (entry as { name?: unknown }).name;
     if (typeof name !== 'string' || name.trim() === '') continue;
+    const providerId =
+      typeof (entry as { provider_id?: unknown }).provider_id === 'string' &&
+      (entry as { provider_id: string }).provider_id.trim() !== ''
+        ? (entry as { provider_id: string }).provider_id
+        : '';
     cards.push({
       name,
       availability: toAvailability(
         (entry as { availability?: unknown }).availability,
       ),
+      provider_id: providerId,
     });
   }
   return cards;
@@ -255,6 +262,14 @@ export function ProviderCards({ cards }: ProviderCardsProps) {
           >
             {availabilityLine(card.availability)}
           </div>
+          {card.provider_id !== '' && (
+            <a
+              data-testid="provider-book"
+              href={`/booking?provider_id=${encodeURIComponent(card.provider_id)}`}
+            >
+              Book
+            </a>
+          )}
         </li>
       ))}
     </ul>

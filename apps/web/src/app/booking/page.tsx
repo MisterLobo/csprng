@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import {
   mintIdempotencyKey,
   isValidIdempotencyKey,
@@ -138,8 +139,9 @@ function ProvisionalGuestHook({ decided }: { decided: boolean }) {
 /* Main booking surface                                                 */
 /* ------------------------------------------------------------------ */
 
-export default function BookingPage() {
-  const [providerId] = useState('provider-demo');
+function BookingPageInner() {
+  const searchParams = useSearchParams();
+  const [providerId, setProviderId] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [slots, setSlots] = useState<TimeSlot[]>([]);
@@ -256,6 +258,19 @@ export default function BookingPage() {
     [],
   );
 
+  // Auto-load from ?provider_id= query param (discovery→booking wiring)
+  useEffect(() => {
+    const pid = searchParams.get('provider_id');
+    if (pid) {
+      setProviderId(pid);
+      const today = new Date().toISOString().slice(0, 10);
+      const end = new Date(Date.now() + 30 * 86400000)
+        .toISOString()
+        .slice(0, 10);
+      refreshSlots(pid, today, end);
+    }
+  }, [searchParams, refreshSlots]);
+
   // Expired-hold recovery: clear hold and allow re-pick
   const recoverFromExpiredHold = useCallback(() => {
     setHold(null);
@@ -347,6 +362,16 @@ export default function BookingPage() {
   // Date window validation message
   const windowValid =
     startDate && endDate ? enforceWindow(startDate, endDate).ok : true;
+
+  if (!providerId) {
+    return (
+      <main className="mx-auto px-4 py-8 max-w-xl">
+        <h1 className="text-2xl font-bold mb-2">Book a session</h1>
+        <p className="text-gray-600 mb-6 text-sm">Choose a provider to book.</p>
+        <a href="/">Choose a provider</a>
+      </main>
+    );
+  }
 
   return (
     <main
@@ -573,5 +598,13 @@ export default function BookingPage() {
         </p>
       )}
     </main>
+  );
+}
+
+export default function BookingPage() {
+  return (
+    <Suspense fallback={<div role="status">Loading…</div>}>
+      <BookingPageInner />
+    </Suspense>
   );
 }

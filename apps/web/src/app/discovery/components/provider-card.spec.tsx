@@ -56,18 +56,21 @@ const AVAILABLE_CARD: ProviderCard = {
     slot_count: 3,
     slots: [FIRST_SLOT, SECOND_SLOT],
   },
+  provider_id: '',
 };
 
 /** A verified negative — availability was read and nothing is free. */
 const UNAVAILABLE_CARD: ProviderCard = {
   name: 'James Chen',
   availability: { state: 'unavailable', slot_count: 0, slots: [] },
+  provider_id: '',
 };
 
 /** An absence of evidence — availability could not be read. */
 const UNKNOWN_CARD: ProviderCard = {
   name: 'Sarah Park',
   availability: { state: 'unknown', slot_count: 0, slots: [] },
+  provider_id: '',
 };
 
 const CARDS: ProviderCard[] = [AVAILABLE_CARD, UNAVAILABLE_CARD];
