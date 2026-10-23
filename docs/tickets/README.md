@@ -109,7 +109,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-050a](TKT-050a-solo-provider-self-join-intake.md) | Solo-independent self-join intake (child of TKT-050)                              | feature  | frontend, backend, authz         | done        | P3 |
 | [TKT-051](TKT-051-client-journey-impl.md)                | Client journey implementation — signup + discovery + first booking             | feature  | frontend, backend                | open        | — |
 | [TKT-051a](TKT-051a-backend-apis.md)                 | Client journey — backend APIs (gRPC booking + slots contracts)               | feature  | backend                          | done        | P3 |
-| [TKT-051b](TKT-051b-c-pages.md)                      | Client journey — C1–C4 pages (signup + discovery + booking)                | feature  | frontend, backend                | done        | P3 |
+| [TKT-051b](TKT-051b-c-pages.md)                      | Client journey — C1–C4 pages (signup + discovery + booking)                | feature  | frontend, backend                | in-progress | P3 |
 | [TKT-051c](TKT-051c-provisional-entry.md)            | Client journey — provisional entry (OTP + ephemeral store)                 | feature  | backend, security                | done        | P3 |
 | [TKT-051d](TKT-051d-pii-wiring.md)                   | Client journey — per-tenant PII wiring (gated on TKT-125)                  | feature  | backend, security                | draft       | P3 |
 | [TKT-052](TKT-052-rbac-rls-implementation.md)            | RBAC + RLS implementation                                                      | feature  | backend, security                | in-progress | — |
@@ -267,7 +267,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-154](TKT-154-pk-sweep-execution.md)                 | PK sweep execution (type changes + model≡SQL gate)                             | patch    | database, backend                | done        | — |
 | [TKT-155](TKT-155-client-surface.md)                     | Client surface for the scheduling engine (parent)                              | feature  | frontend                         | draft       | — |
 | [TKT-155a](TKT-155a-provider-schedule-console.md)        | Provider schedule console (client surface 155a)                                | feature  | frontend                         | draft       | — |
-| [TKT-155b](TKT-155b-consumer-booking-ux.md)              | Consumer booking UX (client surface 155b)                                      | feature  | frontend                         | draft       | — |
+| [TKT-155b](TKT-155b-consumer-booking-ux.md)      | Consumer booking UX (client surface 155b)                                 | feature  | frontend                     | done        | P5 |
 | [TKT-155c](TKT-155c-client-contracts.md)                 | Client contracts — idempotency + timezone discipline (155c, shared)            | feature  | frontend, security               | done        | — |
 | [TKT-155d](TKT-155d-notifications-e2e.md)                | Notifications display + booking e2e (client surface 155d)                      | feature  | frontend, testing                | draft       | — |
 | [TKT-156](TKT-156-payment-live-money-movement.md)        | Live money movement on Stripe (parent)                                         | feature  | backend, security                | draft       | — |

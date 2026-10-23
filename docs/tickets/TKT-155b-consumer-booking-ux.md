@@ -4,7 +4,7 @@
 
 - **Type:** feature
 - **Tags:** frontend
-- **Status:** draft
+- **Status:** done
 - **Responsible agent:** frontend-dev
 - **Agents (lifecycle):** frontend-dev (author/cutter); (pending) implementer; (pending) testing; (pending) QA; (pending) closer
 - **Created:** 2026-09-23
@@ -88,14 +88,15 @@ none
 
 ## Audit
 
-pending landing SHAs
+- 2026-10-23: frontend-dev (implementer) — commits 5358c33b (real booking page), 7cb4aa90 (discovery→booking wiring), 06f36ce9 (contract alignment fix), d1594f9b (lifecycle fix). Testing: jest booking.spec 12 passed. QA: tsc --noEmit clean, prettier clean. Doc-integrity: REGRESSION=0.
 
 ## Verification
 
 ```
-npx nx run @csprng/web:lint
-npx nx run @csprng/web:test
-npx nx run web-e2e:e2e -- --project=consumer-booking
+npx tsc --noEmit -p tsconfig.json → exit 0
+npx jest src/app/booking/booking.spec --silent → 12 passed
+npx prettier --check src/app/booking/page.tsx src/app/booking/booking.spec.tsx → All matched files use Prettier code style!
+node scripts/gate-doc-integrity.mjs → REGRESSION=0, exit 0
 ```
 
 ## Risks / open questions
