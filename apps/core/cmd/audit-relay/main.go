@@ -20,6 +20,7 @@ import (
 
 	"github.com/csprng/core/internal/audit/relay"
 	"github.com/csprng/core/internal/config"
+	"github.com/nats-io/nats.go"
 	"github.com/spf13/cobra"
 )
 
@@ -43,10 +44,8 @@ Subcommands:
 		SilenceErrors: true,
 		SilenceUsage:  true,
 	}
-
 	cmd.AddCommand(newRelayCmd())
 	cmd.AddCommand(newB1StoreCmd())
-
 	return cmd
 }
 
@@ -73,6 +72,20 @@ func newB1StoreCmd() *cobra.Command {
 	return cmd
 }
 
+// natsClientOpts builds NATS client options, trusting the dev CA when present
+// (mirrors the OPENBAO_CACERT / VALKEY_TLS_CA pattern).
+func natsClientOpts() []nats.Option {
+	opts := []nats.Option{}
+	ca := os.Getenv("NATS_TLS_CA")
+	if ca == "" {
+		ca = "infrastructure/certs/dev-ca.crt"
+	}
+	if _, err := os.Stat(ca); err == nil {
+		opts = append(opts, nats.RootCAs(ca))
+	}
+	return opts
+}
+
 func runRelay(cmd *cobra.Command, args []string) error {
 	batch, _ := cmd.Flags().GetInt("batch")
 	interval, _ := cmd.Flags().GetDuration("interval")
@@ -84,7 +97,7 @@ func runRelay(cmd *cobra.Command, args []string) error {
 	_ = batch
 	_ = interval
 
-	client, err := relay.NewNATSClient(cfg.NATSURL)
+	client, err := relay.NewNATSClient(cfg.NATSURL, natsClientOpts()...)
 	if err != nil {
 		return err
 	}
@@ -127,7 +140,7 @@ func runB1Store(cmd *cobra.Command, args []string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	client, err := relay.NewNATSClient(cfg.NATSURL)
+	client, err := relay.NewNATSClient(cfg.NATSURL, natsClientOpts()...)
 	if err != nil {
 		return err
 	}
@@ -141,6 +154,8 @@ func runB1Store(cmd *cobra.Command, args []string) error {
 	_ = cfg.DatabaseURL
 	_ = consumer
 	_ = js
+	_ = batch
+	_ = wait
 
 	fmt.Printf("audit-relay b1-store: connected to NATS at %s\n", cfg.NATSURL)
 	fmt.Printf("audit-relay b1-store: batch=%d, wait=%s\n", batch, wait)

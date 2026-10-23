@@ -76,7 +76,7 @@ TKT-051c delivered the backend substrate (`apps/core/internal/provisional/` — 
 
 ## Acceptance criteria
 
-- [ ] Web route exists for provisional entry (email + OTP collection) wired to gateway OTP endpoints.
+- [x] Web route exists for provisional entry (email + OTP collection) wired to gateway OTP endpoints.
   - Pass bar: `npx tsc --noEmit -p tsconfig.json` → exit 0; route renders at `/provisional`; spec `npx jest src/app/provisional/page.test.tsx` → all pass.
 - [ ] On successful OTP verify, provisional session token stored ephemerally.
   - Pass bar: `npx jest src/lib/provisional/api.test.ts` → all pass; asserts `sessionStorage.getItem('csprng_provisional_session')` non-null after verify.

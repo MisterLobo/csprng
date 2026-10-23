@@ -14,6 +14,7 @@ import { BookingModule } from '../booking/booking.module';
 import { AuthModule } from '../auth/auth.module';
 import { AuditModule } from '../audit/audit.module';
 import { DiscoveryModule } from '../discovery/discovery.module';
+import { ProvisionalModule } from '../provisional/provisional.module';
 import {
   ORACLE_DEPRECATION_ROUTE,
   OracleDeprecationMiddleware,
@@ -28,6 +29,7 @@ import {
     AuthModule,
     AuditModule,
     DiscoveryModule,
+    ProvisionalModule,
   ],
   controllers: [AppController, HealthController],
   providers: [AppService],
