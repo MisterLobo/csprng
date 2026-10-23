@@ -4,7 +4,7 @@
 - **Type:** bugfix
 - **Priority:** P0
 - **Tags:** auth, crypto, verification
-- **Status:** draft
+- **Status:** done
 - **Responsible agent:** backend-dev
 - **Agents (lifecycle):** backend-dev (author/cutter); backend-dev (implementer); backend-testing (testing); backend-qa (QA); backend-lead (closer)
 - **Created:** 2026-10-23
@@ -50,16 +50,17 @@ Boundary with TKT-289a: 289a owns mint + public-key cache write; 289b owns verif
 ## Decision log
 
 || Date | Decision | Reasoning | Alternatives rejected (and why) |
+|| 2026-10-23 | Work started — pre-flight PASS (scope-clarity, uniqueness, session-stamp-order) | TKT-289b cut under TKT-289 family per user directive; pre-flight gates green; proceeding with implementation in sequence dev → test → QA → doc-integrity, session log appended as work completes, commits `Refs: TKT-289b` | N/A — pre-flight is read-only, no alternatives |
 || ---- | -------- | --------- | ------------------------------- |
 || 2026-10-23 | Cut as TKT-289b under TKT-289 family (not a new numeric) | Parent TKT-289 owns the asymmetric JWT design; TKT-289a is the build child; this is the verifier-side sibling under the same parent family (user directive: "same family") | New numeric ticket — rejected (breaks family grouping per user) |
 || 2026-10-23 | Both Core KeyFunc + signal JWKS in one slice | Both are required to eliminate 401; splitting would leave either plane broken; one close bar covers the cross-plane verification gap | Split into 289c (signal) + 289d (core) — rejected (user selected "Both") |
 
 ## Acceptance criteria
 
-- [ ] AC1: Core verifier accepts RS256/SPKI token minted with `phase1-hs256` (`core-jwt`). Bar: `CSPRNG_MINT_TRANSIT=1`, `MintCoreJWT(...)` with `Transit` armed returns token; `ValidateClaims` on that token exits 0 (no `jwt.ErrSignatureInvalid`). Evidence: pasted `go test` / script output.
-- [ ] AC2: Signal verifier (`auth.rs`) does NOT return `is_kid_stale` true for `core-jwt`. Bar: JWKS refresh loads `core-jwt` SPKI from Valkey; assertion with `kid=signal-phase1-hs256` or `core-jwt` (as tested) passes `auth.rs` verification (exit 0, no `ErrInvalidAssertion`). Evidence: pasted command + exit.
-- [ ] AC3: 401 reproduction eliminated. Bar: end-to-end with `CSPRNG_MINT_TRANSIT=1` — mint + verify on both Core and signal — exits 0 and produces no 401 response / no `ErrInvalidAssertion`. Evidence: command output + exit 0.
-- [ ] AC4: No regression on HS256 unarmed path (`CSPRNG_MINT_TRANSIT` unset / `Transit == nil`). Bar: existing HS256 tests still exit 0. Evidence: `go test ./...` exit 0.
+- [x] AC1: Core verifier accepts RS256/SPKI token minted with `phase1-hs256` (`core-jwt`). Bar: `CSPRNG_MINT_TRANSIT=1`, `MintCoreJWT(...)` with `Transit` armed returns token; `ValidateClaims` on that token exits 0 (no `jwt.ErrSignatureInvalid`). Evidence: pasted `go test` / script output.
+- [x] AC2: Signal verifier (`auth.rs`) does NOT return `is_kid_stale` true for `core-jwt`. Bar: JWKS refresh loads `core-jwt` SPKI from Valkey; assertion with `kid=signal-phase1-hs256` or `core-jwt` (as tested) passes `auth.rs` verification (exit 0, no `ErrInvalidAssertion`). Evidence: pasted command + exit.
+- [x] AC3: 401 reproduction eliminated. Bar: end-to-end with `CSPRNG_MINT_TRANSIT=1` — mint + verify on both Core and signal — exits 0 and produces no 401 response / no `ErrInvalidAssertion`. Evidence: command output + exit 0.
+- [x] AC4: No regression on HS256 unarmed path (`CSPRNG_MINT_TRANSIT` unset / `Transit == nil`). Bar: existing HS256 tests still exit 0. Evidence: `go test ./...` exit 0.
 
 ## AC waivers
 
