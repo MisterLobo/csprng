@@ -1,8 +1,6 @@
 syntax = "proto3";
 package csprng.availability.v1;
 
-import "google/protobuf/timestamp.proto";
-
 // AvailabilityService provides slot-query operations for the client journey.
 // The browser-facing REST surface lives on the gateway; core serves these
 // domain ops over gRPC on :50051 (ADR-039 D2). Only QuerySlots is

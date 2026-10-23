@@ -10,14 +10,21 @@ lint:
   ignore_only:
     SERVICE_SUFFIX:
       - csprng/signal/v1/signal.proto
+      - csprng/rtc/v1/group.proto
+      - csprng/rtc/v1/rtc.proto
+      - csprng/search/v1/search.proto
       - grpc/health/v1/health.proto
     RPC_REQUEST_RESPONSE_UNIQUE:
+      - csprng/rtc/v1/group.proto
+      - csprng/rtc/v1/rtc.proto
       - grpc/health/v1/health.proto
     RPC_REQUEST_STANDARD_NAME:
       - csprng/signal/v1/signal.proto
+      - csprng/rtc/v1/group.proto
       - grpc/health/v1/health.proto
     RPC_RESPONSE_STANDARD_NAME:
       - csprng/signal/v1/signal.proto
+      - csprng/rtc/v1/group.proto
       - grpc/health/v1/health.proto
     ENUM_VALUE_PREFIX:
       - grpc/health/v1/health.proto
