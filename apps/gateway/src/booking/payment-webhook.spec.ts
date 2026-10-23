@@ -17,6 +17,7 @@ import {
   mapPaymentRefusal,
 } from './booking-error-allowlist';
 import { BookingStatus } from '../proto/csprng/booking/v1/booking';
+import { of, throwError } from 'rxjs';
 
 /**
  * Payment webhook hardening (TKT-051a AC20, ADR-039
@@ -37,24 +38,22 @@ interface CapturedCall {
 function fakeClient(options?: { reject?: Error }) {
   const calls: CapturedCall[] = [];
   const client = {
-    applyPaymentSignal: (request: any, metadata: Metadata) => ({
-      toPromise: () => {
-        calls.push({
-          rawBody: request.rawBody,
-          signature: request.signature,
-          metadata,
-        });
-        if (options?.reject) return Promise.reject(options.reject);
-        return Promise.resolve({
-          booking: {
-            id: 'bk-1',
-            status: BookingStatus.BOOKING_STATUS_HELD,
-          },
-          applied: true,
-          duplicate: false,
-        });
-      },
-    }),
+    applyPaymentSignal: (request: any, metadata: Metadata) => {
+      calls.push({
+        rawBody: request.rawBody,
+        signature: request.signature,
+        metadata,
+      });
+      if (options?.reject) return throwError(() => options.reject);
+      return of({
+        booking: {
+          id: 'bk-1',
+          status: BookingStatus.BOOKING_STATUS_HELD,
+        },
+        applied: true,
+        duplicate: false,
+      });
+    },
   };
   return { client: client as any, calls };
 }

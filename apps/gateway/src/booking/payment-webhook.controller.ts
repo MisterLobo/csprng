@@ -18,6 +18,7 @@ import {
   toHttpException,
 } from './booking-error-allowlist';
 import { translateBookingStatus } from './booking-status';
+import { firstValueFrom } from 'rxjs';
 import { WebhookRateLimiter } from './webhook-rate-limiter';
 
 /**
@@ -128,9 +129,12 @@ export class PaymentWebhookController {
       const metadata = new Metadata();
       metadata.set(PAYMENT_TENANT_HEADER, tenant);
 
-      const response = await this.bookingClient
-        .applyPaymentSignal({ rawBody: raw, signature }, metadata)
-        .toPromise();
+      const response = await firstValueFrom(
+        this.bookingClient.applyPaymentSignal(
+          { rawBody: raw, signature },
+          metadata,
+        ),
+      );
 
       const booking = response?.booking;
       return {

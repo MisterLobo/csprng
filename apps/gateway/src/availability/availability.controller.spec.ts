@@ -1,4 +1,5 @@
 import { AvailabilityController } from './availability.controller';
+import { of, throwError } from 'rxjs';
 
 /**
  * AC13 — GET /v1/availability/slots: the CONSUMER projection is the only
@@ -25,15 +26,13 @@ const privilegedSlot = {
 describe('AvailabilityController (TKT-051a AC13)', () => {
   it('projects only provider_id / start_utc / end_utc, dropping hold_id / name / reason', async () => {
     const client = {
-      querySlots: () => ({
-        toPromise: () =>
-          Promise.resolve({
-            providerId: 'prov-1',
-            slots: [privilegedSlot],
-            nextCursor: '',
-            windowAdjusted: false,
-          }),
-      }),
+      querySlots: () =>
+        of({
+          providerId: 'prov-1',
+          slots: [privilegedSlot],
+          nextCursor: '',
+          windowAdjusted: false,
+        }),
     } as any;
     const handler = new AvailabilityController(client);
 
@@ -58,9 +57,7 @@ describe('AvailabilityController (TKT-051a AC13)', () => {
 
   it('fails closed with BOOKING_READ_AUDIT_UNAVAILABLE when the gRPC call fails', async () => {
     const client = {
-      querySlots: () => ({
-        toPromise: () => Promise.reject(new Error('upstream down')),
-      }),
+      querySlots: () => throwError(() => new Error('upstream down')),
     } as any;
     const handler = new AvailabilityController(client);
 

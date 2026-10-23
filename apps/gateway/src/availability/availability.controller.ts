@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import type { AvailabilityServiceClient } from '../proto/csprng/availability/v1/availability';
 import { QuerySlotsRequest } from '../proto/csprng/availability/v1/availability';
+import { firstValueFrom } from 'rxjs';
 
 /**
  * Gateway route handler for `GET /v1/availability/slots` (AC13).
@@ -56,10 +57,10 @@ export class AvailabilityController {
     };
 
     try {
-      // gRPC client returns Observable; use first().toPromise() to get the value
-      const response = await this.availabilityClient
-        .querySlots(request)
-        .toPromise();
+      // gRPC client returns Observable; bridge with firstValueFrom
+      const response = await firstValueFrom(
+        this.availabilityClient.querySlots(request),
+      );
 
       // CONSUMER BRANCH PROJECTION:
       // Emit only bookable slots carrying provider_id / start_utc / end_utc.

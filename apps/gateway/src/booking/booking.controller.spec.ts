@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { BookingController } from './booking.controller';
+import { of, throwError } from 'rxjs';
 
 /**
  * AC14 / AC20 / AC24 — the booking leg fails closed.
@@ -16,54 +17,48 @@ function reqWith(headers: Record<string, string> = {}) {
 
 function rejectingClient(message: string) {
   return {
-    querySlots: () => ({ toPromise: () => Promise.reject(new Error(message)) }),
+    querySlots: () => throwError(() => new Error(message)),
   } as any;
 }
 
 describe('BookingController (TKT-051a AC14/AC20/AC24)', () => {
   const availabilityOk = {
-    querySlots: () => ({
-      toPromise: () =>
-        Promise.resolve({
-          providerId: 'prov-1',
-          slots: [
-            {
-              startUtc: '2026-11-01T09:00:00Z',
-              endUtc: '2026-11-01T09:30:00Z',
-            },
-          ],
-          nextCursor: '',
-          windowAdjusted: false,
-        }),
-    }),
+    querySlots: () =>
+      of({
+        providerId: 'prov-1',
+        slots: [
+          {
+            startUtc: '2026-11-01T09:00:00Z',
+            endUtc: '2026-11-01T09:30:00Z',
+          },
+        ],
+        nextCursor: '',
+        windowAdjusted: false,
+      }),
   } as any;
 
   const availabilityEmpty = {
-    querySlots: () => ({
-      toPromise: () =>
-        Promise.resolve({
-          providerId: 'prov-1',
-          slots: [],
-          nextCursor: '',
-          windowAdjusted: false,
-        }),
-    }),
+    querySlots: () =>
+      of({
+        providerId: 'prov-1',
+        slots: [],
+        nextCursor: '',
+        windowAdjusted: false,
+      }),
   } as any;
 
   const bookingOk = {
-    createBooking: () => ({
-      toPromise: () =>
-        Promise.resolve({
-          transition: {
-            booking: {
-              id: 'bk-1',
-              status: 'HELD',
-              createdAt: '2026-11-01T08:00:00Z',
-            },
+    createBooking: () =>
+      of({
+        transition: {
+          booking: {
+            id: 'bk-1',
+            status: 'HELD',
+            createdAt: '2026-11-01T08:00:00Z',
           },
-        }),
-    }),
-    cancelBooking: () => ({ toPromise: () => Promise.resolve({}) }),
+        },
+      }),
+    cancelBooking: () => of({}),
   } as any;
 
   describe('POST /v1/bookings (AC14)', () => {
@@ -93,10 +88,8 @@ describe('BookingController (TKT-051a AC14/AC20/AC24)', () => {
 
     it('returns the 409 occupied class when the saga answers occupied', async () => {
       const occupied = {
-        createBooking: () => ({
-          toPromise: () => Promise.reject(new Error('SLOT_OCCUPIED')),
-        }),
-        cancelBooking: () => ({ toPromise: () => Promise.resolve({}) }),
+        createBooking: () => throwError(() => new Error('SLOT_OCCUPIED')),
+        cancelBooking: () => of({}),
       } as any;
       const handler = new BookingController(occupied, availabilityOk);
       await expect(

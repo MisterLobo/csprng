@@ -25,6 +25,7 @@ import {
   toHttpException,
 } from './booking-error-allowlist';
 import { translateBookingStatus } from './booking-status';
+import { firstValueFrom } from 'rxjs';
 
 /**
  * Gateway route handlers for the booking leg (AC14, AC20, AC24).
@@ -122,10 +123,10 @@ export class BookingController {
 
     let availabilityResp: any;
     try {
-      // gRPC client returns Observable; convert to promise
-      availabilityResp = await this.availabilityClient
-        .querySlots(availabilityReq)
-        .toPromise();
+      // gRPC client returns Observable; bridge with firstValueFrom
+      availabilityResp = await firstValueFrom(
+        this.availabilityClient.querySlots(availabilityReq),
+      );
     } catch (err: any) {
       // FAIL-CLOSED: gRPC failure refuses with 403 + BOOKING_READ_AUDIT_UNAVAILABLE
       const errorBody = {
@@ -158,9 +159,9 @@ export class BookingController {
         bookingEnvelope: undefined, // envelope not supported (D17)
       };
 
-      const response = await this.bookingClient
-        .createBooking(createReq)
-        .toPromise();
+      const response = await firstValueFrom(
+        this.bookingClient.createBooking(createReq),
+      );
 
       // --- SUCCESS: return 201 with BookingEnvelope carrying only
       // booking_id, status, created_at — NO consumer_id, NO tenant_id,
@@ -306,9 +307,9 @@ export class BookingController {
   async confirmBooking(@Param('bookingId') bookingId: string) {
     try {
       const request: ConfirmBookingRequest = { bookingId };
-      const response = await this.bookingClient
-        .confirmBooking(request)
-        .toPromise();
+      const response = await firstValueFrom(
+        this.bookingClient.confirmBooking(request),
+      );
       const transition = response?.transition;
       if (!transition?.booking) {
         this.refuse(undefined, 'BOOKING_INTERNAL_INVARIANT');
@@ -337,9 +338,9 @@ export class BookingController {
   async rejectBooking(@Param('bookingId') bookingId: string) {
     try {
       const request: RejectBookingRequest = { bookingId };
-      const response = await this.bookingClient
-        .rejectBooking(request)
-        .toPromise();
+      const response = await firstValueFrom(
+        this.bookingClient.rejectBooking(request),
+      );
       const transition = response?.transition;
       if (!transition?.booking) {
         this.refuse(undefined, 'BOOKING_INTERNAL_INVARIANT');
@@ -386,7 +387,7 @@ export class BookingController {
     const cancelReq: CancelBookingRequest = { bookingId };
 
     try {
-      await this.bookingClient.cancelBooking(cancelReq).toPromise();
+      await firstValueFrom(this.bookingClient.cancelBooking(cancelReq));
       // On success, return 200 with {}
       return {};
     } catch (err: any) {
