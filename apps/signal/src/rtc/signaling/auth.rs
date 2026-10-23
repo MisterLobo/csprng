@@ -186,9 +186,9 @@ impl TicketValidator {
             return Err(AuthError::StaleKid);
         }
 
-        // Signature: HMAC-SHA256 over `header.payload` with the cached
+        // Signature: asymmetric or HS256 over `header.payload` with the cached
         // JWKS key, compared in constant time.
-        self.verify_signature(&kid, parts[0], parts[1], parts[2])?;
+        self.verify_signature(&header.alg, &kid, parts[0], parts[1], parts[2])?;
 
         // Parse the claims (payload).
         let claims = Self::parse_claims(parts[1])?;
@@ -254,21 +254,34 @@ impl TicketValidator {
         serde_json::from_slice(&payload).map_err(|e| AuthError::InvalidTicket(format!("json: {e}")))
     }
 
-    /// Verify the HS256 signature over `header_b64.payload_b64` against
+    /// Verify the signature over `header_b64.payload_b64` against
     /// the cached JWKS key for `kid`.
     ///
-    /// The comparison is constant-time (`Mac::verify_slice`). A key that
-    /// is not in the cache fails closed here even though the kid was
-    /// already passed through [`is_kid_stale`](Self::is_kid_stale) — the
-    /// staleness gate is the refresh trigger, this is the proof.
+    /// The algorithm is dispatched from the header's `alg` field.
+    /// Supported: HS256 (HMAC-SHA256), RS256 (RSA-PKCS1v15+SHA256),
+    /// ES256 (ECDSA P-256+SHA256), PS256 (RSA-PSS+SHA256).
+    ///
+    /// The comparison is constant-time for HMAC (`Mac::verify_slice`).
+    /// RSA/ECDSA verification uses constant-time operations from
+    /// the underlying crypto libraries. A key that is not in the cache
+    /// fails closed here even though the kid was already passed through
+    /// [`is_kid_stale`](Self::is_kid_stale) — the staleness gate is the
+    /// refresh trigger, this is the proof.
     fn verify_signature(
         &self,
+        alg: &str,
         kid: &str,
         header_b64: &str,
         payload_b64: &str,
         sig_b64: &str,
     ) -> Result<(), AuthError> {
         use base64::Engine;
+        // `rsa` re-exports `pkcs8` (`rsa::pkcs8`); the trait covers BOTH the
+        // RSA SPKI parse and the ECDSA SPKI parse (single pkcs8 0.10 crate
+        // version is unified across rsa/p256/ecdsa in the lockfile).
+        use ecdsa::{VerifyingKey, signature::Verifier};
+        use p256::NistP256;
+        use rsa::{Pss, RsaPublicKey, pkcs1v15, pkcs8::DecodePublicKey};
 
         let key_pem = self
             .jwks_key_for(kid)
@@ -277,12 +290,58 @@ impl TicketValidator {
             .decode(sig_b64)
             .map_err(|e| AuthError::InvalidTicket(format!("base64 decode: {e}")))?;
 
-        let mut mac = HmacSha256::new_from_slice(key_pem.as_bytes())
-            .map_err(|e| AuthError::InvalidTicket(format!("hmac key: {e}")))?;
-        mac.update(format!("{header_b64}.{payload_b64}").as_bytes());
+        let signing_input = format!("{header_b64}.{payload_b64}");
+        let signing_input_bytes = signing_input.as_bytes();
 
-        mac.verify_slice(&sig)
-            .map_err(|_| AuthError::InvalidTicket("signature verification failed".to_string()))
+        match alg {
+            "HS256" => {
+                let mut mac = Hmac::<Sha256>::new_from_slice(key_pem.as_bytes())
+                    .map_err(|e| AuthError::InvalidTicket(format!("hmac key: {e}")))?;
+                mac.update(signing_input_bytes);
+                mac.verify_slice(&sig).map_err(|_| {
+                    AuthError::InvalidTicket("signature verification failed".to_string())
+                })
+            }
+            "RS256" => {
+                // The cached key is OpenBao Transit's `public_key` PEM —
+                // SPKI ("PUBLIC KEY", MarshalPKIXPublicKey), never PKCS#1 —
+                // so parse with the SPKI decoder.
+                let key = RsaPublicKey::from_public_key_pem(&key_pem)
+                    .map_err(|e| AuthError::InvalidTicket(format!("rsa key parse: {e}")))?;
+                let pad = pkcs1v15::Pkcs1v15Sign::new::<Sha256>();
+                key.verify(pad, signing_input_bytes, &sig).map_err(|_| {
+                    AuthError::InvalidTicket("signature verification failed".to_string())
+                })
+            }
+            "PS256" => {
+                // Same SPKI shape as RS256 — see the branch comment above.
+                let key = RsaPublicKey::from_public_key_pem(&key_pem)
+                    .map_err(|e| AuthError::InvalidTicket(format!("rsa key parse: {e}")))?;
+                let pad = Pss::new::<Sha256>();
+                key.verify(pad, signing_input_bytes, &sig).map_err(|_| {
+                    AuthError::InvalidTicket("signature verification failed".to_string())
+                })
+            }
+            "ES256" => {
+                // Parse PEM manually using pem crate, then use from_public_key_der
+                let der = {
+                    let pem = pem::parse(&key_pem)
+                        .map_err(|e| AuthError::InvalidTicket(format!("pem parse: {e}")))?;
+                    if pem.tag() != "PUBLIC KEY" {
+                        return Err(AuthError::InvalidTicket("not a public key".to_string()));
+                    }
+                    pem.contents().to_vec()
+                };
+                let key = VerifyingKey::<NistP256>::from_public_key_der(&der)
+                    .map_err(|e| AuthError::InvalidTicket(format!("ecdsa key construct: {e}")))?;
+                let sig = ecdsa::Signature::from_der(&sig)
+                    .map_err(|e| AuthError::InvalidTicket(format!("ecdsa sig parse: {e}")))?;
+                key.verify(signing_input_bytes, &sig).map_err(|_| {
+                    AuthError::InvalidTicket("signature verification failed".to_string())
+                })
+            }
+            _ => Err(AuthError::InvalidTicket(format!("unsupported alg: {alg}"))),
+        }
     }
 
     /// Get the cached JWKS key material for `kid`, if present.

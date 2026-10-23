@@ -84,11 +84,19 @@ tower-http = { version = "0.6", features = ["trace", "cors"] }
 opaque-ke = { version = "4.0.0", features = ["argon2"] }
 argon2 = "0.5"
 rand = "0.8"
-sha2 = "0.10"
+# `oid` gates `Sha256: AssociatedOid` (digest 0.10 OID support), required by
+# rsa 0.9's `Pkcs1v15Sign::new::<Sha256>()` / `Pss::new::<Sha256>()` for the
+# JWT verifier's RS256/PS256 paths (TKT-289a). const-oid is already in the
+# lockfile via rsa/p256 — no new crates adopted.
+sha2 = { version = "0.10", features = ["oid"] }
 hmac = "0.12"
 sha1 = "0.10"
 zeroize = "1"
 hex = "0.4"
+rsa = "0.9"
+ecdsa = { version = "0.16", features = ["der", "pkcs8", "hazmat", "pem"] }
+p256 = { version = "0.13", features = ["pkcs8", "ecdsa", "pem"] }
+pem = "2.0"
 
 # gRPC (tonic)
 tonic = { version = "0.14", features = ["transport"] }
