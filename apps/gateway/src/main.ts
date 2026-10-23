@@ -13,7 +13,10 @@ export function parsePort(raw: string | undefined, fallback: number): number {
 }
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  // `rawBody: true` captures the exact request bytes for the payment webhook
+  // (ADR-039 D16b): the provider signature covers the bytes, so the route
+  // forwards `req.rawBody` unparsed.
+  const app = await NestFactory.create(AppModule, { rawBody: true });
   const globalPrefix = 'api';
   // Platform probe paths stay at root (core/signal parity); everything else
   // keeps the scaffold `api` prefix.

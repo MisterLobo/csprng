@@ -12,8 +12,18 @@ import {
 } from '@nestjs/common';
 import { CreateBookingRequest } from '../proto/csprng/booking/v1/booking';
 import { CancelBookingRequest } from '../proto/csprng/booking/v1/booking';
-import { BookingJourneyServiceClient } from '../proto/csprng/booking/v1/booking';
-import { AvailabilityServiceClient } from '../proto/csprng/availability/v1/availability';
+import { ConfirmBookingRequest } from '../proto/csprng/booking/v1/booking';
+import { RejectBookingRequest } from '../proto/csprng/booking/v1/booking';
+import {
+  BOOKING_JOURNEY_GRPC_CLIENT,
+  type BookingJourneyServiceClient,
+} from './booking-grpc-tokens';
+import { AVAILABILITY_GRPC_CLIENT } from '../availability/availability-grpc-tokens';
+import {
+  mapBookingMachineCode,
+  toHttpException,
+} from './booking-error-allowlist';
+import { translateBookingStatus } from './booking-status';
 
 /**
  * Gateway route handlers for the booking leg (AC14, AC20, AC24).
@@ -33,13 +43,21 @@ export class BookingRouteHandler {
   private readonly availabilityClient: AvailabilityServiceClient;
 
   constructor(
-    @Inject('BOOKING_JOURNEY_GRPC_CLIENT')
+    @Inject(BOOKING_JOURNEY_GRPC_CLIENT)
     bookingClient: BookingJourneyServiceClient,
-    @Inject('AVAILABILITY_GRPC_CLIENT')
+    @Inject(AVAILABILITY_GRPC_CLIENT)
     availabilityClient: AvailabilityServiceClient,
   ) {
     this.bookingClient = bookingClient;
     this.availabilityClient = availabilityClient;
+  }
+
+  /** Throw the closed booking-leg envelope for a downstream failure. */
+  private refuse(err: unknown, fallbackCode: string): never {
+    const message =
+      err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+    const mapped = mapBookingMachineCode(message || fallbackCode);
+    throw toHttpException(mapped);
   }
 
   /**
@@ -167,7 +185,9 @@ export class BookingRouteHandler {
       // Construct simplified envelope: only booking_id, status, created_at
       return {
         booking_id: booking.id,
-        status: booking.status,
+        // D6f: strip the proto prefix and emit the browser's bare union.
+        // An UNSPECIFIED/unknown status REFUSES the row rather than guessing.
+        status: translateBookingStatus(booking.status),
         created_at: booking.createdAt,
         // NOTE: org_id, consumer_id, and money fields are deliberately
         // omitted per ADR-039 D7/D17/D18b — the browser contract never
@@ -277,6 +297,71 @@ export class BookingRouteHandler {
       message: 'BOOKING_NOT_LIVE',
     };
     throw new Error(JSON.stringify(errorBody));
+  }
+
+  /**
+   * POST /v1/bookings/:bookingId/confirm (AC13).
+   *
+   * Provider confirms a PENDING booking → HELD via the BookingJourneyService
+   * ConfirmBooking RPC. The provider identity is resolved server-side by core
+   * (the gateway never carries an actor id); while that seam is unbuilt core
+   * refuses with FORBIDDEN_ROLE, which the closed allowlist renders as the
+   * single browser-visible `forbidden`. Success is 200 with the translated
+   * status (ADR-039 D6f/D16).
+   */
+  @Post('bookings/:bookingId/confirm')
+  @HttpCode(HttpStatus.OK)
+  async confirmBooking(@Param('bookingId') bookingId: string) {
+    try {
+      const request: ConfirmBookingRequest = { bookingId };
+      const response = await this.bookingClient
+        .confirmBooking(request)
+        .toPromise();
+      const transition = response.transition;
+      if (!transition?.booking) {
+        this.refuse(undefined, 'BOOKING_INTERNAL_INVARIANT');
+      }
+      return {
+        booking_id: transition.booking.id,
+        status: translateBookingStatus(transition.booking.status),
+        transitioned: transition.transitioned,
+        slot_released: transition.slotReleased,
+        refunded: transition.refunded,
+      };
+    } catch (err) {
+      this.refuse(err, 'BOOKING_INTERNAL_INVARIANT');
+    }
+  }
+
+  /**
+   * POST /v1/bookings/:bookingId/reject (AC13).
+   *
+   * Provider rejects a PENDING booking via the BookingJourneyService
+   * RejectBooking RPC. Same fail-closed / translated-status discipline as
+   * confirm.
+   */
+  @Post('bookings/:bookingId/reject')
+  @HttpCode(HttpStatus.OK)
+  async rejectBooking(@Param('bookingId') bookingId: string) {
+    try {
+      const request: RejectBookingRequest = { bookingId };
+      const response = await this.bookingClient
+        .rejectBooking(request)
+        .toPromise();
+      const transition = response.transition;
+      if (!transition?.booking) {
+        this.refuse(undefined, 'BOOKING_INTERNAL_INVARIANT');
+      }
+      return {
+        booking_id: transition.booking.id,
+        status: translateBookingStatus(transition.booking.status),
+        transitioned: transition.transitioned,
+        slot_released: transition.slotReleased,
+        refunded: transition.refunded,
+      };
+    } catch (err) {
+      this.refuse(err, 'BOOKING_INTERNAL_INVARIANT');
+    }
   }
 
   /**

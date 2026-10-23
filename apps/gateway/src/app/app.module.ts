@@ -9,6 +9,8 @@ import { AppService } from './app.service';
 import { HealthController } from '../health/health.controller';
 import { GrpcModule } from '../grpc/grpc.module';
 import { TenantJourneyModule } from '../tenant-journey/tenant-journey.module';
+import { AvailabilityModule } from '../availability/availability.module';
+import { BookingModule } from '../booking/booking.module';
 import { AuthModule } from '../auth/auth.module';
 import { AuditModule } from '../audit/audit.module';
 import { DiscoveryModule } from '../discovery/discovery.module';
@@ -21,6 +23,8 @@ import {
   imports: [
     GrpcModule,
     TenantJourneyModule,
+    AvailabilityModule,
+    BookingModule,
     AuthModule,
     AuditModule,
     DiscoveryModule,
