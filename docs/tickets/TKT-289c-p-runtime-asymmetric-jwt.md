@@ -42,6 +42,50 @@ The P runtime (`apps/ai`, `EmbeddingAuthInterceptor`) verifies the forwarded Cor
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 
+## Verification
+
+**Verdict: RED — AC3 is NOT met.** `mypy src` exits 1 on the two lines TKT-289c's
+own commit (`7a7d3ca0`) added, so the ticket's all-three AC3 bar fails. No pass
+is claimed. AC1 and AC2 are proven green by the probe below; AC3's `ruff` and
+`pytest` bars are green and its `mypy` bar is red. **The ticket stays
+`in-progress`; this section is the disclosure that blocks the tree, not a close.**
+
+```bash
+# AC1 — RS256 armed path (real: generated RSA-2048 keypair, RS256 token, P's _verify)
+$ PYTHONPATH=src:src/gen python probe.py
+AC1 RS256 armed -> tenant: 11111111-2222-3333-4444-555555555555 | cause: None
+AC1 result: PASS
+AC2 HS256 unarmed -> tenant: 11111111-2222-3333-4444-555555555555 | cause: None
+AC2 result: PASS
+FAIL-CLOSED wrong RS256 key -> tenant: None | cause: signature invalid
+FAIL-CLOSED result: PASS (denied)
+UNREACHABLE-REDIS public key repr: ''
+UNREACHABLE-REDIS result: PASS (empty, fail closed)
+
+# AC2 — the committed suite
+$ python -m pytest -q
+........................................................................ [ 75%]
+.......................                                                  [100%]
+95 passed in 1.73s          # exit 0
+
+# AC3 bar 1 of 3 — ruff, green
+$ ruff check .
+All checks passed!          # exit 0
+
+# AC3 bar 2 of 3 — mypy, RED (this is the failure)
+$ mypy src
+src/embedding_servicer.py:134: error: Unused "type: ignore" comment  [unused-ignore]
+src/embedding_servicer.py:138: error: Call to untyped function "from_url" in typed context  [no-untyped-call]
+Found 2 errors in 1 file (checked 9 source files)
+                            # exit 1
+```
+
+Root cause: redis-py 5.3.1 ships `py.typed` but its `redis.utils.from_url`
+is annotated `def from_url(url, **kwargs)` with no annotations, so under
+`strict = true` / `disallow_untyped_calls` P's `redis.from_url(...)` is an
+untyped call; and the `# type: ignore[import-not-found]` on the now-resolvable
+import is unused. Both are introduced by TKT-289c's own commit.
+
 ## Risks / open questions
 
 - `redis-py` and `cryptography` are new deps; license check required (both MIT/BSD, OSS-friendly).
