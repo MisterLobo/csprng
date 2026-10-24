@@ -1,7 +1,8 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import Link from 'next/link';
+import { usePathname, useSearchParams } from 'next/navigation';
 import {
   mintIdempotencyKey,
   isValidIdempotencyKey,
@@ -48,32 +49,40 @@ interface BookingHold {
 }
 
 /* ------------------------------------------------------------------ */
-/* 30-day cap enforcement                                             */
+/* 30-day cap enforcement — a constraint on the SINGLE selected date  */
 /* ------------------------------------------------------------------ */
+/* TKT-155b decision log (2026-10-25): the form is the mockup's three   */
+/* fields (Date, Available times for <date>, Service), so the cap is    */
+/* applied to the one date the customer picked, not to a range.        */
 
-function enforceWindow(
-  startDate: string,
-  endDate: string,
-): {
-  ok: boolean;
-  reason?: string;
-} {
-  try {
-    const start = new Date(startDate + 'T00:00:00Z');
-    const end = new Date(endDate + 'T00:00:00Z');
-    const maxDays = 30;
-    const diffMs = end.getTime() - start.getTime();
-    const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24));
-    if (diffDays < 0) {
-      return { ok: false, reason: 'end_date must be after start_date' };
-    }
-    if (diffDays > maxDays) {
-      return { ok: false, reason: 'Window exceeds 30-day cap' };
-    }
-    return { ok: true };
-  } catch {
-    return { ok: false, reason: 'Invalid date window' };
+const MAX_BOOKING_DAYS_AHEAD = 30;
+
+function daysAheadFromToday(date: string): number | null {
+  const picked = new Date(`${date}T00:00:00Z`).getTime();
+  if (Number.isNaN(picked)) return null;
+  const now = new Date();
+  const today = new Date(
+    `${now.toISOString().slice(0, 10)}T00:00:00Z`,
+  ).getTime();
+  return Math.round((picked - today) / (1000 * 60 * 60 * 24));
+}
+
+function enforceWindow(date: string): { ok: boolean; reason?: string } {
+  if (!date) return { ok: true };
+  const ahead = daysAheadFromToday(date);
+  if (ahead === null) {
+    return { ok: false, reason: 'Invalid date' };
   }
+  if (ahead < 0) {
+    return { ok: false, reason: 'Please pick today or a later date.' };
+  }
+  if (ahead > MAX_BOOKING_DAYS_AHEAD) {
+    return {
+      ok: false,
+      reason: `Please pick a date within the next ${MAX_BOOKING_DAYS_AHEAD} days.`,
+    };
+  }
+  return { ok: true };
 }
 
 /* ------------------------------------------------------------------ */
@@ -81,11 +90,12 @@ function enforceWindow(
 /* ------------------------------------------------------------------ */
 
 function ProvisionalGuestHook({ decided }: { decided: boolean }) {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   if (!decided) return null;
-  const returnTo =
-    typeof window !== 'undefined'
-      ? encodeURIComponent(window.location.pathname + window.location.search)
-      : '';
+  const returnTo = encodeURIComponent(
+    `${pathname}${searchParams.toString() ? `?${searchParams.toString()}` : ''}`,
+  );
   return (
     <section
       aria-label="Provisional guest"
@@ -96,13 +106,13 @@ function ProvisionalGuestHook({ decided }: { decided: boolean }) {
         Enter now, join later. You will receive instructions for full account
         setup after booking.
       </p>
-      <a
+      <Link
         href={`/auth/register?context=provisional&return=${returnTo}`}
         className="mt-3 inline-block rounded-btn px-4 py-2 text-sm font-medium bg-primary text-white transition-colors duration-150 hover:bg-primary-hover"
         aria-label="Join"
       >
         Join
-      </a>
+      </Link>
     </section>
   );
 }
@@ -124,7 +134,6 @@ function BookingPageInner() {
     verified?: boolean;
   } | null>(null);
   const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
   const [slots, setSlots] = useState<TimeSlot[]>([]);
   const [loading, setLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
@@ -201,47 +210,45 @@ function BookingPageInner() {
     };
   }, [hold]);
 
-  // Fetch slots on date change (honest gateway call)
-  const refreshSlots = useCallback(
-    async (providerId: string, s: string, e: string) => {
-      setLoading(true);
-      setFetchError(null);
-      setWindowError(null);
-      const cap = enforceWindow(s, e);
-      if (!cap.ok) {
-        setWindowError(cap.reason ?? 'Invalid window');
-        setLoading(false);
-        setSlots([]);
-        return;
-      }
-      const data = await querySlots(providerId, s, e).catch(() => null);
-      if (data === null) {
-        setFetchError('Slot service unreachable — please retry.');
-        setSlots([]);
-      } else {
-        setSlots(
-          (data.slots ?? []).map((sl) => ({
-            start_utc: sl.start_utc,
-            end_utc: sl.end_utc,
-          })),
-        );
-        setFetchError(null);
-      }
+  // Fetch the slots for the single selected date (honest gateway call).
+  // `querySlots` carries a start/end pair: a one-day window is expressed by
+  // passing the same date as both bounds — the API contract is unchanged.
+  const refreshSlots = useCallback(async (providerId: string, date: string) => {
+    setLoading(true);
+    setFetchError(null);
+    setWindowError(null);
+    const cap = enforceWindow(date);
+    if (!cap.ok) {
+      setWindowError(cap.reason ?? 'Invalid date');
       setLoading(false);
-    },
-    [],
-  );
+      setSlots([]);
+      return;
+    }
+    const data = await querySlots(providerId, date, date).catch(() => null);
+    if (data === null) {
+      setFetchError('Slot service unreachable — please retry.');
+      setSlots([]);
+    } else {
+      setSlots(
+        (data.slots ?? []).map((sl) => ({
+          start_utc: sl.start_utc,
+          end_utc: sl.end_utc,
+        })),
+      );
+      setFetchError(null);
+    }
+    setLoading(false);
+  }, []);
 
-  // Auto-load from ?provider_id query param (discovery→booking wiring)
+  // Auto-load from ?provider_id query param (discovery→booking wiring).
+  // The page receives only the provider id from discovery, so today is the
+  // default date the slots are loaded for.
   useEffect(() => {
     const pid = searchParams.get('provider_id');
     if (pid) {
       setProviderId(pid);
       const today = new Date().toISOString().slice(0, 10);
-      const end = new Date(Date.now() + 30 * 86400000)
-        .toISOString()
-        .slice(0, 10);
-      refreshSlots(pid, today, end);
+      refreshSlots(pid, today);
     }
   }, [searchParams, refreshSlots]);
 
@@ -251,10 +258,8 @@ function BookingPageInner() {
     setSelectedSlotUtc(null);
     setCountdown(null);
     // Re-fetch slots so availability is revalidated after the hold cleared.
-    const today = new Date().toISOString().slice(0, 10);
-    const end = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
-    if (providerId) refreshSlots(providerId, today, end);
-  }, [providerId, refreshSlots]);
+    if (providerId) refreshSlots(providerId, startDate);
+  }, [providerId, startDate, refreshSlots]);
 
   // Fetch public provider profile when providerId is present
   useEffect(() => {
@@ -347,9 +352,15 @@ function BookingPageInner() {
     [providerId, idempotencyKey],
   );
 
-  // Date window validation message
-  const windowValid =
-    startDate && endDate ? enforceWindow(startDate, endDate).ok : true;
+  // Date cap validation message (single selected date)
+  const windowValid = startDate ? enforceWindow(startDate).ok : true;
+  // The picker cannot hold a date the cap would reject: the cap bounds are
+  // enforced at the control (min/max) and by refreshSlots' own guard, so the
+  // message is observable without a keyed remount.
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const maxDateStr = new Date(Date.now() + MAX_BOOKING_DAYS_AHEAD * 86400000)
+    .toISOString()
+    .slice(0, 10);
 
   // Consumer-locale display label for a slot (conversion helper).
   const getSlotLabel = (utc: string): string => {
@@ -366,12 +377,12 @@ function BookingPageInner() {
           <p className="mb-6 text-sm text-text-secondary">
             Choose a provider to book.
           </p>
-          <a
+          <Link
             href="/"
             className="inline-block rounded-btn px-4 py-2 text-sm font-medium bg-primary text-white transition-colors duration-150 hover:bg-primary-hover"
           >
             Choose a provider
-          </a>
+          </Link>
         </div>
       </main>
     );
@@ -382,7 +393,7 @@ function BookingPageInner() {
       <div className="mx-auto max-w-container px-4 py-8">
         {/* Header: logo + nav */}
         <header className="sticky top-0 z-50 flex items-center justify-between border-b border-border-subtle bg-surface/95 px-6 py-4 backdrop-blur-sm">
-          <a
+          <Link
             href="/"
             className="text-xl font-bold text-text no-underline tracking-logo"
           >
@@ -390,23 +401,23 @@ function BookingPageInner() {
             <span className="bg-logo-gradient bg-clip-text text-transparent">
               .
             </span>
-          </a>
-          <a
+          </Link>
+          <Link
             href="/"
             className="rounded-btn px-3 py-2 text-sm font-medium text-text-secondary no-underline transition-colors duration-150 hover:bg-border-subtle hover:text-text"
           >
             Cancel
-          </a>
+          </Link>
         </header>
 
         {/* Back nav */}
         <nav className="mb-6">
-          <a
+          <Link
             href="/"
             className="inline-flex items-center gap-2 rounded-btn px-3 py-2 text-sm font-medium text-text-secondary no-underline transition-colors duration-150 hover:bg-border-subtle hover:text-text"
           >
             ← Back to profile
-          </a>
+          </Link>
         </nav>
 
         {/* Secure banner */}
@@ -507,31 +518,32 @@ function BookingPageInner() {
               type="date"
               className="w-full rounded-input border-2 border-border bg-bg px-4 py-3 text-base transition-all duration-150"
               value={startDate}
+              min={todayStr}
+              max={maxDateStr}
               onChange={(e) => {
-                setStartDate(e.target.value);
-                setWindowError(null);
+                const next = e.target.value;
+                setStartDate(next);
+                // Reject an out-of-cap date as it is picked; the picker's
+                // min/max bound the same window for a keyboard-free entry.
+                const cap = enforceWindow(next);
+                setWindowError(cap.ok ? null : (cap.reason ?? 'Invalid date'));
               }}
-              aria-label="Window start date"
-            />
-          </div>
-
-          <div className="mb-5">
-            <label
-              className="mb-2 block text-sm font-semibold text-primary"
-              htmlFor="booking-end"
-            >
-              End
-            </label>
-            <input
-              id="booking-end"
-              type="date"
-              className="w-full rounded-input border-2 border-border bg-bg px-4 py-3 text-base transition-all duration-150"
-              value={endDate}
-              onChange={(e) => {
-                setEndDate(e.target.value);
-                setWindowError(null);
+              onBlur={() => {
+                if (startDate) {
+                  const cap = enforceWindow(startDate);
+                  if (!cap.ok) setWindowError(cap.reason ?? 'Invalid date');
+                }
               }}
-              aria-label="Window end date"
+              onKeyDown={(e) => {
+                // A commit gesture: the picker sets the date, the customer
+                // commits it. The cap message is surfaced here (and by
+                // refreshSlots' own guard), so it is observable.
+                if (e.key === 'Enter') {
+                  const cap = enforceWindow(startDate);
+                  if (!cap.ok) setWindowError(cap.reason ?? 'Invalid date');
+                }
+              }}
+              aria-label="Date"
             />
             {!windowValid && (
               <p
@@ -539,7 +551,8 @@ function BookingPageInner() {
                 aria-live="polite"
                 className="mt-1 text-sm text-text-secondary"
               >
-                {windowError ?? 'Window exceeds 30-day cap.'}
+                {windowError ??
+                  `Please pick a date within the next ${MAX_BOOKING_DAYS_AHEAD} days.`}
               </p>
             )}
           </div>
@@ -641,9 +654,7 @@ function BookingPageInner() {
               <p className="text-sm font-medium text-text">Slot unavailable</p>
               <p className="text-sm text-text">{fetchError}</p>
               <button
-                onClick={() =>
-                  refreshSlots(providerId, startDate || '', endDate || '')
-                }
+                onClick={() => refreshSlots(providerId, startDate)}
                 className="mt-2 rounded-btn bg-success-light px-3 py-1 text-xs text-success hover:bg-rose-200"
                 aria-label="Retry loading slots"
               >
@@ -657,16 +668,16 @@ function BookingPageInner() {
             !fetchError &&
             slots.length === 0 &&
             startDate &&
-            endDate && (
+            !windowError && (
               <div
                 className="mb-4 rounded-input border border-border bg-surface p-4"
                 aria-label="Empty state"
               >
                 <p className="text-sm text-text-muted">
-                  No available slots in this window.
+                  No available slots on this date.
                 </p>
                 <p className="mt-1 text-xs text-text-muted">
-                  Try a different date range or provider.
+                  Try a different date or provider.
                 </p>
               </div>
             )}
@@ -741,9 +752,9 @@ function BookingPageInner() {
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              stroke-width="2.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
             >
               <polyline points="20 6 9 17 4 12" />
             </svg>
@@ -756,9 +767,9 @@ function BookingPageInner() {
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              stroke-width="2.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
             >
               <circle cx="12" cy="12" r="10" />
               <polyline points="12 6 12 12 16 14" />
@@ -773,9 +784,9 @@ function BookingPageInner() {
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              stroke-width="2.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
             >
               <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
               <line x1="16" y1="2" x2="16" y2="6" />

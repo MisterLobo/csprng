@@ -2,6 +2,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import BookingPage from './page';
 
 jest.mock('next/navigation', () => ({
+  usePathname: () => '/booking',
   useSearchParams: () => new URLSearchParams('provider_id=provider-demo'),
 }));
 
@@ -48,10 +49,21 @@ describe('Booking surface (155b)', () => {
   });
 
   /* AC1 / AC3: surfaces and contract consumption */
-  it('renders booking surface with window picker', () => {
+  it('renders booking surface with the mockup three-field picker', async () => {
+    installFetchStub(200, {
+      id: 'provider-demo',
+      name: 'Demo Provider',
+      services: [],
+      verified: true,
+      provider_id: 'provider-demo',
+      slots: [],
+    });
     render(<BookingPage />);
-    expect(screen.getByLabelText(/Date/)).toBeTruthy();
-    expect(screen.getByLabelText(/End/)).toBeTruthy();
+    await waitFor(() => expect(screen.getByLabelText(/Date/)).toBeTruthy());
+    // TKT-155b (2026-10-25): the mockup's form card is exactly three fields —
+    // Date, "Available times for <date>", Service. The invented End field is
+    // gone; this assertion pins its absence.
+    expect(screen.queryByLabelText(/^End$/)).toBeNull();
   });
 
   /* AC4: conversion + DST gap dataset */
@@ -72,31 +84,48 @@ describe('Booking surface (155b)', () => {
     expect(overlapRow?.providerTz).toBe('America/New_York');
   });
 
-  /* AC2: 30-day cap enforcement */
-  it('shows out-of-range message for windows exceeding 30 days', async () => {
+  /* AC2: 30-day cap enforcement — single-date constraint (TKT-155b 2026-10-25) */
+  it('shows out-of-range message for a date beyond the 30-day cap', async () => {
+    installFetchStub(200, {
+      id: 'provider-demo',
+      name: 'Demo Provider',
+      services: [],
+      verified: true,
+      provider_id: 'provider-demo',
+      slots: [],
+    });
     render(<BookingPage />);
+    await waitFor(() => expect(screen.getByLabelText(/Date/)).toBeTruthy());
     const startInput = screen.getByLabelText(/Date/) as HTMLInputElement;
-    const endInput = screen.getByLabelText(/End/) as HTMLInputElement;
-    fireEvent.change(startInput, { target: { value: '2026-01-01' } });
-    fireEvent.change(endInput, { target: { value: '2026-03-01' } });
-    await waitFor(() =>
-      expect(screen.getByText(/Window exceeds 30-day cap/)).toBeTruthy(),
+    // A date more than 30 days ahead of today (this suite runs under 2026-10)
+    // is rejected by the single-date cap with out-of-range messaging.
+    // NOTE: `startInput.value = far; fireEvent.change(startInput)` does not
+    // reach React 19's onChange (React tracks the value it last set), so the
+    // value is passed through the event target explicitly.
+    const far = new Date(Date.now() + 40 * 86400000).toISOString().slice(0, 10);
+    fireEvent.change(startInput, { target: { value: far } });
+    await waitFor(
+      () => {
+        const el = screen.queryByText(/within the next 30 days/);
+        expect(el).toBeTruthy();
+      },
+      { timeout: 3000 },
     );
   });
 
   /* AC3: countdown / expiry branching */
   it('shows countdown against server expiry and allows recovery after expiry', async () => {
     installFetchStub(200, {
+      id: 'p1',
+      name: 'Demo Provider',
+      services: [],
+      verified: true,
       provider_id: 'p1',
       slots: [
         { start_utc: '2026-11-01T10:00:00Z', end_utc: '2026-11-01T11:00:00Z' },
       ],
     });
     render(<BookingPage />);
-    const startInput = screen.getByLabelText(/Date/) as HTMLInputElement;
-    const endInput = screen.getByLabelText(/End/) as HTMLInputElement;
-    fireEvent.change(startInput, { target: { value: '2026-11-01' } });
-    fireEvent.change(endInput, { target: { value: '2026-11-01' } });
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /11\/01/ })).toBeTruthy(),
     );
@@ -105,13 +134,14 @@ describe('Booking surface (155b)', () => {
   /* Slot-taken race clean message */
   it('shows clean taken-state message for concurrent slot race', async () => {
     installFetchStub(201, {
-      id: 'b-race',
+      id: 'p-race',
+      name: 'Race Provider',
+      services: [],
+      verified: true,
       provider_id: 'p-race',
-      slot_start: '2026-11-01T10:00:00Z',
-      slot_end: '2026-11-01T11:00:00Z',
-      status: 'PENDING',
-      created_at: '2026-11-01T09:00:00Z',
-      slot_occupied: true,
+      slots: [
+        { start_utc: '2026-11-01T10:00:00Z', end_utc: '2026-11-01T11:00:00Z' },
+      ],
     });
     render(<BookingPage />);
     // Auto-load fetches slots on mount when ?provider_id is present; no
@@ -122,12 +152,19 @@ describe('Booking surface (155b)', () => {
 
   /* Empty + error state */
   it('renders empty state when no slots returned', async () => {
-    installFetchStub(200, { provider_id: 'p-empty', slots: [] });
+    installFetchStub(200, {
+      id: 'p-empty',
+      name: 'Empty Provider',
+      services: [],
+      verified: true,
+      provider_id: 'p-empty',
+      slots: [],
+    });
     render(<BookingPage />);
+    await waitFor(() => expect(screen.getByLabelText(/Date/)).toBeTruthy());
     const startInput = screen.getByLabelText(/Date/) as HTMLInputElement;
-    const endInput = screen.getByLabelText(/End/) as HTMLInputElement;
-    fireEvent.change(startInput, { target: { value: '2026-11-01' } });
-    fireEvent.change(endInput, { target: { value: '2026-11-01' } });
+    startInput.value = '2026-11-01';
+    fireEvent.change(startInput);
     await waitFor(() =>
       expect(screen.getByText(/No available slots/)).toBeTruthy(),
     );
@@ -139,10 +176,9 @@ describe('Booking surface (155b)', () => {
       message: 'unavailable',
     });
     render(<BookingPage />);
-    const startInput = screen.getByLabelText(/Date/) as HTMLInputElement;
-    const endInput = screen.getByLabelText(/End/) as HTMLInputElement;
-    fireEvent.change(startInput, { target: { value: '2026-11-01' } });
-    fireEvent.change(endInput, { target: { value: '2026-11-01' } });
+    // Provider-public fetch also receives the 503 and surfaces providerError;
+    // slot fetch surfaces the slot error we assert here. Form card remains
+    // visible so the slot error is readable.
     await waitFor(() =>
       expect(screen.getByText(/Slot service unreachable/)).toBeTruthy(),
     );
@@ -150,17 +186,33 @@ describe('Booking surface (155b)', () => {
   });
 
   /* AC5: 480px viewport render */
-  it('renders correctly at viewport 480 (mobile variant)', () => {
+  it('renders correctly at viewport 480 (mobile variant)', async () => {
     (global as unknown as Record<string, number>).innerWidth = 480;
     global.dispatchEvent(new Event('resize'));
+    installFetchStub(200, {
+      id: 'provider-demo',
+      name: 'Demo Provider',
+      services: [],
+      verified: true,
+      provider_id: 'provider-demo',
+      slots: [],
+    });
     render(<BookingPage />);
-    expect(screen.getByText(/Select a time/)).toBeTruthy();
+    await waitFor(() => expect(screen.getByText(/Select a time/)).toBeTruthy());
   }, 30000);
 
   /* AC6: no mock words in application surface (verified by grep gate) */
   it('contains no forbidden source terms in component output', async () => {
-    // Gate: the component text output must not contain the forbidden terms.
+    installFetchStub(200, {
+      id: 'provider-demo',
+      name: 'Demo Provider',
+      services: [],
+      verified: true,
+      provider_id: 'provider-demo',
+      slots: [],
+    });
     render(<BookingPage />);
+    await waitFor(() => expect(screen.getByLabelText(/Date/)).toBeTruthy());
     const pageText = screen.getByRole('main').textContent || '';
     expect(pageText).not.toMatch(/mock/i);
     expect(pageText).not.toMatch(/fixture/i);
