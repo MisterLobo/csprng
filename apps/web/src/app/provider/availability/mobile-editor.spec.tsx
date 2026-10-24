@@ -1,5 +1,9 @@
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 
+/* eslint-disable @typescript-eslint/no-explicit-any --
+ * `init` is the untyped DOM `RequestInit` the API client passes through; the
+ * test asserts on its `method` and `body`. */
+
 import MobileAvailabilityEditor, {
   MOBILE_EDITOR_VIEWPORT_WIDTH,
 } from './mobile-editor';

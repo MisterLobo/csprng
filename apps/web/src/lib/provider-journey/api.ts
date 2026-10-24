@@ -49,6 +49,7 @@ export interface RequestOptions {
   body?: unknown;
   bearer?: string | null;
   signal?: AbortSignal;
+  idempotencyKey?: string;
 }
 
 async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
@@ -56,6 +57,7 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
   if (opts.bearer) headers['Authorization'] = `Bearer ${opts.bearer}`;
+  if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
 
   let res: Response;
   try {
@@ -253,11 +255,15 @@ export const providerApi = {
       },
     );
   },
-  async createBlock(block: AvailabilityBlock): Promise<AvailabilityBlock> {
+  async createBlock(
+    block: AvailabilityBlock,
+    idempotencyKey?: string,
+  ): Promise<AvailabilityBlock> {
     return request<AvailabilityBlock>('/provider/availability/blocks', {
       method: 'POST',
       body: block,
       bearer: bearer(),
+      idempotencyKey,
     });
   },
   async createAvailabilityBlock(
@@ -271,6 +277,7 @@ export const providerApi = {
   async updateBlock(
     id: string,
     block: AvailabilityBlock,
+    idempotencyKey?: string,
   ): Promise<AvailabilityBlock> {
     return request<AvailabilityBlock>(
       `/provider/availability/blocks/${encode(id)}`,
@@ -278,6 +285,7 @@ export const providerApi = {
         method: 'PATCH',
         body: block,
         bearer: bearer(),
+        idempotencyKey,
       },
     );
   },
@@ -293,12 +301,16 @@ export const providerApi = {
   ): Promise<AvailabilityBlock> {
     return this.updateBlock(id, block);
   },
-  async deleteBlock(id: string): Promise<{ deleted: boolean }> {
+  async deleteBlock(
+    id: string,
+    idempotencyKey?: string,
+  ): Promise<{ deleted: boolean }> {
     return request<{ deleted: boolean }>(
       `/provider/availability/blocks/${encode(id)}`,
       {
         method: 'DELETE',
         bearer: bearer(),
+        idempotencyKey,
       },
     );
   },
@@ -312,16 +324,19 @@ export const providerApi = {
   // Overrides.
   async createOverride(
     ov: AvailabilityOverride,
+    idempotencyKey?: string,
   ): Promise<AvailabilityOverride> {
     return request<AvailabilityOverride>('/provider/availability/overrides', {
       method: 'POST',
       body: ov,
       bearer: bearer(),
+      idempotencyKey,
     });
   },
   async updateOverride(
     id: string,
     ov: AvailabilityOverride,
+    idempotencyKey?: string,
   ): Promise<AvailabilityOverride> {
     return request<AvailabilityOverride>(
       `/provider/availability/overrides/${encode(id)}`,
@@ -329,15 +344,20 @@ export const providerApi = {
         method: 'PATCH',
         body: ov,
         bearer: bearer(),
+        idempotencyKey,
       },
     );
   },
-  async deleteOverride(id: string): Promise<{ deleted: boolean }> {
+  async deleteOverride(
+    id: string,
+    idempotencyKey?: string,
+  ): Promise<{ deleted: boolean }> {
     return request<{ deleted: boolean }>(
       `/provider/availability/overrides/${encode(id)}`,
       {
         method: 'DELETE',
         bearer: bearer(),
+        idempotencyKey,
       },
     );
   },
