@@ -28,6 +28,17 @@ NO TICKET WORK WITHOUT A TICKET
 
 ## Workflow Steps
 
+### 0. Pre-Flight Gate (draft tickets only)
+
+Before ANY work on a `draft` ticket, run the promotion review-loop (`references/ticket-promotion-review.md`):
+
+1. Two read-only lanes (technical + lifecycle)
+2. Every AC pass bar executed
+3. Fix → re-review until ACCEPT, max 10 passes
+4. If all 10 reject → close permanently with rejection reasoning recorded
+
+No dev lane is dispatched against a draft ticket that has not cleared this loop. Pre-flight gates (scope-clarity, uniqueness, session-stamp-order) must also pass before starting work.
+
 ### 1. Ticket-First Check
 
 Before any work:
@@ -208,6 +219,28 @@ A grep/rg pass bar that matches a comment, a stale artifact, or an unrelated occ
 - "Record and stop if infra unreachable" must match the code's actual behaviour (warn-and-fallback vs hard stop); reconcile text and code, do not leave both.
 
 **Pitfall — A stub can satisfy every mechanical bar.** A page (or component) that contains no logic and no API calls — only hardcoded data and comments saying "stubbed" / "unwired" — can still pass render-based, existence-based, and grep-based bars (e.g. a "no mock data" bar grepping `mock|fixture|hardcod` never sees `stubbed`). QA must verify the deliverable actually implements the Goal (real fetch calls, state transitions, error paths), not just that the bars are green. When reopening such a ticket, re-scope the bars to fail on stub markers (`grep -rn "stubbed\\|unwired\\|hardcoded"`) and require at least one real fetch call against the gateway contract. A ticket closed on mechanical bars alone is a stub in the tree.
+
+### Unrunnable AC Pass Bars
+
+A pass bar that names a file, spec, or Playwright project that does not exist in the tree can never pass. Before ticking an AC, run the bar against the real tree and confirm every path, spec name, and project name resolves to an actual artifact. If a bar references a non-existent artifact, the ticket is not closable: either create the artifact first or re-pin the bar to an existing artifact and record the re-pin in the Decision log with reasoning.
+
+Mechanism: TKT-155b shipped with all 9 ACs ticked and Status done while its bars named booking/slots, booking/countdown, booking/guest-hook, web-e2e:e2e --project=consumer-booking, and web-e2e:e2e --project=consumer-booking-a11y — none of which existed. The close bypassed the gate because the gate only checks that ACs are ticked, not that the bars are runnable.
+
+### Corpus-Wide Gate Blocking
+
+Several gates are wired corpus-wide (e.g. gate-ticket-required-sections.mjs at .husky/pre-commit:162, gate-doc-integrity.mjs). When ANY ticket in the tree has a REGRESSION-class finding, every commit in the repo is blocked — including commits to unrelated files. A single defective ticket from another lane holds up all lanes.
+
+Rule: When your commit is refused by a corpus-wide gate, identify the offending ticket from the gate output, dispatch a repair lane for THAT ticket (do not touch it yourself), and wait for it to land before retrying your commit. Do not use --no-verify or Gate-Override: to bypass. Record the blocker and the repair lane in your ticket's Audit line so the handoff is traceable.
+
+**Mechanism:** The hook runs on the working tree, not on your staged set. Once the repair lands, the gate reads the tree (with the fix) and goes green — your commit can then proceed. A repair lane that commits the fix clears the finding for everyone.
+
+**Pitfall — Scope boundary for corpus-wide gates:** A REGRESSION finding that names a ticket or file you did not write is outside your lane. Do not rewrite, re-roll, re-order, or hand-pick that file — report the finding verbatim, dispatch a repair lane that owns it, record the blocker + the repair lane in your own ticket's Audit line, and wait for the lane to gate-clean. Do not re-run the gate in a loop to "see if it cleared on its own": a gate cannot clear on its own, and re-running only burns turns while the other lane commits.
+
+### Honest Verdict Reporting
+
+When reporting pre-flight or gate results, NEVER say "pass" if ANY gate shows REGRESSION findings — even pre-existing ones. A pre-existing REGRESSION is still a finding; report the exact totals line (`REGRESSION=N HISTORICAL-DISCLOSED=N`) and let the user decide whether to proceed. Saying "pass" when `REGRESSION=1` is a false claim that misleads the user about the corpus state.
+
+**Mechanism:** The doc-integrity gate is read-only and reports findings; a pre-existing REGRESSION blocks commits. Reporting "pass" on a non-zero REGRESSION count contradicts the gate's own verdict and erodes trust in the Supervisor's gate reporting.
 
 ### Ticket review before proceeding: When the user directs you to review a ticket (e.g., "review 128 first before proceeding"), read the ticket file, check its ACs against actual implementation state, and report gaps. Do NOT assume the ticket is accurate — verify against the codebase. If the ticket is stale, update it before opening.
 
@@ -402,6 +435,10 @@ When the user says "this should be a quick fix" or the task is a one-line change
 Session logs MUST be written to the correct date file. If work happens at 03:35 on September 20, it goes into `docs/sessions/2026-09-20.md`, NOT `2026-09-19.md`.
 
 **Mechanism:** The session start timestamp is when the Supervisor began the turn, not when individual tasks ran. If a task runs past midnight or into a new day, the session log for that work belongs in the file matching the actual work date. Check `date` before appending to a session file.
+
+**Pitfall — Never take the heading stamp from a `date` call made BEFORE composing the edit.** The stamp must be the file's own write time, and the gap between reading the clock and the write landing is the edit-composition time — 50-90 seconds for a long section, i.e. a backdate. Wrong: `date -Iseconds` → compose the section → write it with that stamp. Right: write the section, then `stat -c '%y' docs/sessions/YYYY-MM-DD.md`, then correct the stamp in place to that mtime and append a `**Format correction (action line):**` paragraph naming the file, the old and new stamp, and the content-preservation proof (the only diff is the stamp token; the order and future gates still PASS).
+
+**Mechanism:** The rule requires the exact local clock time at writing, never estimated. `gate-session-stamp-future.mjs` tolerates a 120s skew, so a 50-90s backdate passes the gate silently while still violating the rule — the gate cannot catch it, so the write-then-`stat` habit is the only control. Needing the same correction twice in one session is the signal that the stamp is being estimated rather than measured.
 
 ### Foundational Infrastructure Sequencing
 
@@ -679,6 +716,30 @@ When evaluating model swaps for browser inference, the constraint chain is: (1) 
 - Qwen2-0.5B Q4_K_M via FlareLLM: 380MB, garbage output (engine bug, not model)
 
 **Native-first validation pattern** (avoids wasm bridge fragility when testing new models): write a stripped-down copy of upstream m.rs in `apps/parser/tests/` that loads the model via `include_bytes!`, runs the real generate loop, and reports extraction quality. See the nx-workflow skill for the full pattern.
+
+### NestJS CORS Ordering
+
+Preflight OPTIONS requests must receive CORS headers before any auth middleware rejects them. `app.enableCors()` placement alone is not enough — use explicit `app.use(cors(...))` before `app.use(AuthMiddleware)` so the CORS middleware runs first. Skipping OPTIONS inside auth middleware is incorrect; the fix is ordering, not bypass.
+
+**Mechanism:** NestJS executes middleware in registration order. A custom auth middleware that rejects OPTIONS runs before `enableCors()` can emit `Access-Control-Allow-Origin` headers. The browser blocks the preflight before it ever reaches the route handler.
+
+### Public Route Exemption via Metadata
+
+Public auth endpoints must be exempted from bearer-token enforcement using `@Public()` metadata (decorator + `Reflector` check), not hardcoded path arrays in middleware.
+
+**Mechanism:** Hardcoded path arrays duplicate routing knowledge, drift when routes change, and don't compose with route guards. `SetMetadata('public', true)` on the handler plus `reflector.get('public', handler)` in middleware is the NestJS-native pattern — it stays with the route as it moves, and composes with guards.
+
+### Armed-Mode Auth is RS256-Only
+
+When `CSPRNG_MINT_TRANSIT=1`, `verifyBearerViaValkey` must not accept `jwtSecret` and must not include HS256 fallback logic. HS256 fallback exists only in unarmed mode (`CSPRNG_MINT_TRANSIT !== '1'`) outside the Valkey verification path.
+
+**Mechanism:** The point of the pubkey-verification ticket is to verify JWTs against Valkey's `core:pubkey` (RS256). Requiring a shared secret inside the same function reintroduces the very trust-on-first-use pattern the ticket removes. Fail-closed means Valkey failure → 401, not "try HS256 instead."
+
+### Foreign Ticket Defects Are Not Your Lane
+
+When a gate or subagent surfaces a defect in another ticket's file, dispatch a repair lane to the owning agent. Do not fix it yourself, and do not let it block your commit by trying to repair it in-line.
+
+**Mechanism:** Corpus-wide gates read the working tree, so a foreign finding blocks your commit. But repairing the foreign file yourself violates role separation and may conflict with the owner's in-flight work. The correct sequence: record the finding, dispatch repair to the owner, and either wait or commit your green slice scoped to your own paths.
 
 ## Quick Reference
 
