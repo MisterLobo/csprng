@@ -6,6 +6,7 @@
 - **Status:** done
 - **Parent:** [TKT-208](TKT-208-consumer-provider-pii-rows.md) (consumer + provider PII entity rows)
 - **Responsible agent:** architect (linkage ruling); security DRI (encryption layer per column)
+- **Agents (lifecycle):** supervisor (author/cutter, 2026-10-03); architect (researcher); security (reviewer); closer (team lead)
 - **Created:** 2026-10-03
 - **Linked sessions:** `docs/sessions/2026-10-03.md`
 - **Refs:** ADR-025 (tenant-isolated identity — the unlinkability property at `:98` equivalent in TKT-141), ADR-026 (`:306-311` — the key-placement ruling and the no-join finding), ADR-004 (RLS, `:26`), ADR-023, TKT-127 (`:158` L1 ruling, `:201` L1 scope, `:230-231` stale anchor path), TKT-125 (L1 CRK/booking PII), TKT-131 (PII inventory, age brackets `verify`), TKT-141 (`:98` Slice 1 display-name ruling, `:146` 000027 owed)
