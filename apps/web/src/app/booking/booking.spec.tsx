@@ -163,8 +163,11 @@ describe('Booking surface (155b)', () => {
     render(<BookingPage />);
     await waitFor(() => expect(screen.getByLabelText(/Date/)).toBeTruthy());
     const startInput = screen.getByLabelText(/Date/) as HTMLInputElement;
-    startInput.value = '2026-11-01';
-    fireEvent.change(startInput);
+    // The value is passed through the event target: assigning `input.value`
+    // directly does not update React 19's internal value tracker, so a bare
+    // `fireEvent.change(input)` sees no change and React never fires onChange
+    // (the input stays at `value=""`).
+    fireEvent.change(startInput, { target: { value: '2026-11-01' } });
     await waitFor(() =>
       expect(screen.getByText(/No available slots/)).toBeTruthy(),
     );

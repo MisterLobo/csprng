@@ -123,6 +123,12 @@ function ProvisionalGuestHook({ decided }: { decided: boolean }) {
 
 function BookingPageInner() {
   const searchParams = useSearchParams();
+  // Read the param once per render and depend on the STRING, not the
+  // `searchParams` object: `useSearchParams()` may return a fresh object per
+  // render, and depending on the object re-runs the effect below on every
+  // render — re-fetching slots and re-setting state, which re-renders again
+  // (an infinite-fetch loop). The string is stable for an unchanged URL.
+  const providerIdParam = searchParams.get('provider_id');
   const [providerId, setProviderId] = useState('');
   const [providerProfile, setProviderProfile] = useState<{
     providerId?: string;
@@ -244,13 +250,12 @@ function BookingPageInner() {
   // The page receives only the provider id from discovery, so today is the
   // default date the slots are loaded for.
   useEffect(() => {
-    const pid = searchParams.get('provider_id');
-    if (pid) {
-      setProviderId(pid);
+    if (providerIdParam) {
+      setProviderId(providerIdParam);
       const today = new Date().toISOString().slice(0, 10);
-      refreshSlots(pid, today);
+      refreshSlots(providerIdParam, today);
     }
-  }, [searchParams, refreshSlots]);
+  }, [providerIdParam, refreshSlots]);
 
   // Expired-hold recovery: clear hold and allow re-pick
   const recoverFromExpiredHold = useCallback(() => {
