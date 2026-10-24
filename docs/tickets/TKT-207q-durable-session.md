@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, architecture
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead (dispatch pointer; design W1 closed by TKT-207l / ADR-022b, W2 impl pointer pending TKT-207r creation / backend-dev / signal adapter seam)
 - **Agents (lifecycle):** supervisor (author/cutter, 2026-10-24); backend-dev (implementer, W1: pending — signal teardown design; W2: pending — TKT-207r creation, JetStream adapter seam); testing (pending, W1 scoped suite + W2 integration); QA (pending, W1 gate + W2 gate); closer (pending — team lead; W1 + W2)
 - **Created:** 2026-10-24
