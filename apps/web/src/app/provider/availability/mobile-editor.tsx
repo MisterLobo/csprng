@@ -6,6 +6,7 @@ import {
   providerApi,
   type AvailabilityBlock,
 } from '@/lib/provider-journey/api';
+import { mintIdempotencyKey } from '@/lib/booking/idempotency';
 
 export const MOBILE_EDITOR_VIEWPORT_WIDTH = 480;
 
@@ -56,10 +57,15 @@ export function MobileAvailabilityEditor() {
   async function onSubmit(event: React.FormEvent) {
     event.preventDefault();
     try {
+      const key = mintIdempotencyKey();
       if (editingId) {
-        await providerApi.updateBlock(editingId, { ...form, id: editingId });
+        await providerApi.updateBlock(
+          editingId,
+          { ...form, id: editingId },
+          key,
+        );
       } else {
-        await providerApi.createBlock(form);
+        await providerApi.createBlock(form, key);
       }
       setForm(emptyBlock());
       setEditingId(null);
@@ -73,7 +79,8 @@ export function MobileAvailabilityEditor() {
 
   async function onDelete(id?: string) {
     if (!id) return;
-    await providerApi.deleteBlock(id);
+    const key = mintIdempotencyKey();
+    await providerApi.deleteBlock(id, key);
     await reload();
   }
 
