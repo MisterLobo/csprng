@@ -2,7 +2,6 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import styles from './page.module.css';
 import {
   mintIdempotencyKey,
   isValidIdempotencyKey,
@@ -90,16 +89,16 @@ function ProvisionalGuestHook({ decided }: { decided: boolean }) {
   return (
     <section
       aria-label="Provisional guest"
-      className={`${styles.bookFormGroup} ${styles.bookErrorBar}`}
+      className="mb-5 rounded-input bg-error border border-border p-4"
     >
-      <h3 className="text-sm font-semibold text-[#6366f1]">Guest access</h3>
-      <p className="mb-6 text-sm text-[#4b5563]">
+      <h3 className="text-sm font-semibold text-primary">Guest access</h3>
+      <p className="mb-6 text-sm text-text-secondary">
         Enter now, join later. You will receive instructions for full account
         setup after booking.
       </p>
       <a
         href={`/auth/register?context=provisional&return=${returnTo}`}
-        className="mt-3 inline-block px-4 py-2 bg-[#6366f1] text-white rounded hover:bg-[#4f46e5] text-sm"
+        className="mt-3 inline-block rounded-btn px-4 py-2 text-sm font-medium bg-primary text-white transition-colors duration-150 hover:bg-primary-hover"
         aria-label="Join"
       >
         Join
@@ -361,17 +360,15 @@ function BookingPageInner() {
 
   if (!providerId) {
     return (
-      <main className={`${styles.bookContainer} mx-auto px-4 py-8`}>
-        <div className="bg-white border border-[#e5e7eb] rounded-[1.5rem] p-6 mb-6 shadow-[0_1px_2px_0_rgb(0,0,0,0.05)]">
-          <h1 className="text-[1.5rem] font-bold mb-[0.5rem]">
-            Book a session
-          </h1>
-          <p className="mb-6 text-sm text-[#4b5563]">
+      <main className="mx-auto max-w-container px-4 py-8">
+        <div className="mb-6 rounded-card border border-border bg-surface p-6 shadow-card">
+          <h1 className="mb-0.5 text-display-lg font-bold">Book a session</h1>
+          <p className="mb-6 text-sm text-text-secondary">
             Choose a provider to book.
           </p>
           <a
             href="/"
-            className="inline-block px-4 py-2 rounded-lg text-sm font-medium bg-[#6366f1] text-white hover:bg-[#4f46e5] transition-colors duration-150"
+            className="inline-block rounded-btn px-4 py-2 text-sm font-medium bg-primary text-white transition-colors duration-150 hover:bg-primary-hover"
           >
             Choose a provider
           </a>
@@ -381,19 +378,22 @@ function BookingPageInner() {
   }
 
   return (
-    <main className="bg-[#fafafa] font-[Inter] antialiased text-[#111827] leading-relaxed">
-      <div className="max-w-[600px] mx-auto px-4 py-8">
+    <main className="bg-bg font-sans text-text leading-relaxed antialiased">
+      <div className="mx-auto max-w-container px-4 py-8">
         {/* Header: logo + nav */}
-        <header className="flex items-center justify-between p-4 bg-white/95 border-b border-[#f3f4f6] sticky top-0 z-50 backdrop-blur-[8px]">
+        <header className="sticky top-0 z-50 flex items-center justify-between border-b border-border-subtle bg-surface/95 px-6 py-4 backdrop-blur-sm">
           <a
             href="/"
-            className="text-xl font-bold text-[#111827] tracking-[-0.025em] no-underline"
+            className="text-xl font-bold text-text no-underline tracking-logo"
           >
-            csprng<span>.</span>
+            csprng
+            <span className="bg-logo-gradient bg-clip-text text-transparent">
+              .
+            </span>
           </a>
           <a
             href="/"
-            className="text-sm font-medium text-[#4b5563] no-underline px-3 py-2 rounded-lg hover:text-[#111827] hover:bg-[#f3f4f6] transition-colors duration-150"
+            className="rounded-btn px-3 py-2 text-sm font-medium text-text-secondary no-underline transition-colors duration-150 hover:bg-border-subtle hover:text-text"
           >
             Cancel
           </a>
@@ -403,103 +403,101 @@ function BookingPageInner() {
         <nav className="mb-6">
           <a
             href="/"
-            className="inline-flex items-center gap-2 text-sm font-medium text-[#4b5563] no-underline px-3 py-2 rounded-lg hover:text-[#111827] hover:bg-[#f3f4f6] transition-colors duration-150"
+            className="inline-flex items-center gap-2 rounded-btn px-3 py-2 text-sm font-medium text-text-secondary no-underline transition-colors duration-150 hover:bg-border-subtle hover:text-text"
           >
             ← Back to profile
           </a>
         </nav>
 
         {/* Secure banner */}
-        <div className="flex items-center gap-4 p-5 bg-gradient-to-br from-[#ecfdf5] to-[#d1fae5] border border-[#059669]/20 rounded-[1.5rem] mb-6 shadow-[0_1px_2px_0_rgb(0,0,0,0.05)]">
-          <div className="w-12 h-12 bg-white/60 rounded-xl flex items-center justify-center flex-shrink-0">
+        <div className="mb-6 flex items-center gap-4 rounded-card border border-border/20 bg-gradient-to-br from-private-light to-emerald-100 p-5 shadow-card">
+          <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-input bg-surface/60">
             🔒
           </div>
           <div className="flex-1">
-            <div className="font-bold text-[#059669] mb-1 text-base">
+            <div className="mb-1 text-base font-bold text-private">
               Your booking is secure
             </div>
-            <div className="text-sm text-[#4b5563]">
+            <div className="text-sm text-text-secondary">
               Your booking details are protected and private.
             </div>
           </div>
         </div>
 
         {/* Summary card */}
-        <div className="bg-white border border-[#e5e7eb] rounded-[1.5rem] p-6 mb-6 shadow-[0_4px_6px_-1px_rgb(0,0,0,0.07),_0_2px_4px_-2px_rgb(0,0,0,0.05)]">
-          <div className="flex gap-4 pb-4 border-b border-[#f3f4f6] mb-4">
-            <div className="w-14 h-14 bg-gradient-to-br from-[#eef2ff] to-[#c7d2fe] rounded-xl flex items-center justify-center text-2xl flex-shrink-0 shadow-[0_1px_2px_0_rgb(0,0,0,0.05)]">
+        <div className="mb-6 rounded-card border border-border bg-surface p-5 shadow-card-raised">
+          <div className="mb-4 flex gap-4 border-b border-border-subtle pb-4">
+            <div className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-input bg-gradient-to-br from-primary-light to-indigo-200 text-2xl shadow-card">
               👩
             </div>
             <div className="flex-1">
-              <div className="font-semibold mb-1 flex items-center gap-2 flex-wrap">
+              <div className="mb-1 flex flex-wrap items-center gap-2 font-semibold">
                 {providerProfile?.displayName || 'Sarah Mitchell'}
-                <span className="text-xs px-2 py-0.5 bg-[#f3f4f6] rounded-full text-[#9ca3af] font-medium">
+                <span className="rounded-full bg-border-subtle px-2 py-0.5 text-xs font-medium text-text-muted">
                   Verified tutor
                 </span>
               </div>
-              <div className="text-sm text-[#4b5563]">
+              <div className="text-sm text-text-secondary">
                 {providerProfile?.serviceTypes?.join(' · ') ||
                   'Math Tutoring · Latin · Exam Prep'}
               </div>
             </div>
           </div>
           <div className="flex flex-col gap-3">
-            <div className="flex justify-between items-center text-sm">
-              <span className="text-[#9ca3af] flex items-center gap-2">
+            <div className="flex items-center justify-between text-sm">
+              <span className="flex items-center gap-2 text-text-muted">
                 Provider
               </span>
-              <span className="font-medium flex items-center gap-2 text-[#111827]">
+              <span className="flex items-center gap-2 font-medium text-text">
                 {providerProfile?.displayName || 'Sarah Mitchell'}
               </span>
             </div>
-            <div className="flex justify-between items-center text-sm">
-              <span className="text-[#9ca3af] flex items-center gap-2">
+            <div className="flex items-center justify-between text-sm">
+              <span className="flex items-center gap-2 text-text-muted">
                 Service
               </span>
-              <span className="font-medium flex items-center gap-2 text-[#111827]">
+              <span className="flex items-center gap-2 font-medium text-text">
                 {providerProfile?.serviceTypes?.[0] || 'Math Tutoring'}
               </span>
             </div>
-            <div className="flex justify-between items-center text-sm">
-              <span className="text-[#9ca3af] flex items-center gap-2">
+            <div className="flex items-center justify-between text-sm">
+              <span className="flex items-center gap-2 text-text-muted">
                 Date/Time
               </span>
-              <span className="font-medium flex items-center gap-2 text-[#111827]">
+              <span className="flex items-center gap-2 font-medium text-text">
                 {startDate ? 'Scheduled session' : 'Select a date and time'}
               </span>
             </div>
-            <div className="flex justify-between items-center text-sm">
-              <span className="text-[#9ca3af] flex items-center gap-2">
+            <div className="flex items-center justify-between text-sm">
+              <span className="flex items-center gap-2 text-text-muted">
                 Duration
               </span>
-              <span className="font-medium flex items-center gap-2 text-[#111827]">
+              <span className="flex items-center gap-2 font-medium text-text">
                 {providerProfile?.slotDurationMinutes
                   ? `${providerProfile.slotDurationMinutes} minutes`
                   : '60 minutes'}
               </span>
             </div>
-            <div className="pt-4 mt-3 border-t-2 border-[#f3f4f6]">
-              <span className="text-[#9ca3af] flex items-center gap-2">
+            <div className="mt-3 border-t-2 border-border-subtle pt-4">
+              <span className="flex items-center gap-2 text-text-muted">
                 Session total
               </span>
-              <span className="font-medium flex items-center gap-2 text-[#111827]">
+              <span className="flex items-center gap-2 font-medium text-text">
                 {providerProfile?.price
                   ? `$${providerProfile.price}`
-                  : providerProfile?.slotDurationMinutes
-                    ? `${providerProfile.slotDurationMinutes} min`
-                    : '$65.00'}
+                  : '$65.00'}
               </span>
             </div>
           </div>
         </div>
 
         {/* Form card */}
-        <div className="bg-white border border-[#e5e7eb] rounded-[1.5rem] p-6 mb-6 shadow-[0_1px_2px_0_rgb(0,0,0,0.05)]">
-          <h2 className="text-[1.5rem] font-bold mb-[0.5rem]">Select a time</h2>
+        <div className="mb-6 rounded-card border border-border bg-surface p-6 shadow-card">
+          <h2 className="mb-5 text-display-lg font-bold">Select a time</h2>
 
           <div className="mb-5">
             <label
-              className="text-sm font-semibold text-[#6366f1]"
+              className="mb-2 block text-sm font-semibold text-primary"
               htmlFor="booking-start"
             >
               Date
@@ -507,7 +505,7 @@ function BookingPageInner() {
             <input
               id="booking-start"
               type="date"
-              className="w-full px-4 py-3 border-2 border-[#e5e7eb] rounded-xl text-base bg-[#fafafa] transition-all duration-150"
+              className="w-full rounded-input border-2 border-border bg-bg px-4 py-3 text-base transition-all duration-150"
               value={startDate}
               onChange={(e) => {
                 setStartDate(e.target.value);
@@ -519,7 +517,7 @@ function BookingPageInner() {
 
           <div className="mb-5">
             <label
-              className="text-sm font-semibold text-[#6366f1]"
+              className="mb-2 block text-sm font-semibold text-primary"
               htmlFor="booking-end"
             >
               End
@@ -527,7 +525,7 @@ function BookingPageInner() {
             <input
               id="booking-end"
               type="date"
-              className="w-full px-4 py-3 border-2 border-[#e5e7eb] rounded-xl text-base bg-[#fafafa] transition-all duration-150"
+              className="w-full rounded-input border-2 border-border bg-bg px-4 py-3 text-base transition-all duration-150"
               value={endDate}
               onChange={(e) => {
                 setEndDate(e.target.value);
@@ -539,7 +537,7 @@ function BookingPageInner() {
               <p
                 role="alert"
                 aria-live="polite"
-                className="text-sm text-[#4b5563] mt-1"
+                className="mt-1 text-sm text-text-secondary"
               >
                 {windowError ?? 'Window exceeds 30-day cap.'}
               </p>
@@ -547,17 +545,17 @@ function BookingPageInner() {
           </div>
 
           <div className="mb-5">
-            <label className="text-sm font-semibold text-[#6366f1]">
+            <label className="mb-2 block text-sm font-semibold text-primary">
               Available times for {startDate}
             </label>
-            <div className={styles.bookTimeSlots}>
+            <div className="flex flex-wrap gap-3">
               {slots.map((slot) => (
                 <button
                   key={slot.start_utc}
-                  className={`${styles.bookTimeSlot} ${
+                  className={`inline-flex items-center gap-2 rounded-input border-2 px-4 py-3 text-sm font-medium transition-all duration-150 ${
                     selectedSlotUtc === slot.start_utc
-                      ? styles.bookTimeSlotSelected
-                      : ''
+                      ? 'border-primary bg-primary text-white shadow-slot-selected'
+                      : 'border-border bg-surface text-text-secondary hover:border-primary hover:bg-primary-light hover:text-primary'
                   }`}
                   onClick={() => handleSelectSlot(slot.start_utc)}
                   aria-pressed={selectedSlotUtc === slot.start_utc}
@@ -570,12 +568,15 @@ function BookingPageInner() {
 
           <div className="mb-5">
             <label
-              className="text-sm font-semibold text-[#6366f1]"
+              className="mb-2 block text-sm font-semibold text-primary"
               htmlFor="booking-service"
             >
               Service
             </label>
-            <select id="booking-service" className={styles.bookFormSelect}>
+            <select
+              id="booking-service"
+              className="w-full rounded-input border-2 border-border bg-bg px-4 py-3 text-base transition-all duration-150"
+            >
               <option>
                 {providerProfile?.serviceTypes?.[0] || 'Math Tutoring'} —{' '}
                 {providerProfile?.slotDurationMinutes
@@ -591,13 +592,13 @@ function BookingPageInner() {
           {hold && hold.status === 'PENDING' && (
             <section
               aria-label="Hold countdown"
-              className={`${styles.bookFormGroup} ${styles.bookCountdown}`}
+              className="mb-5 rounded-input border border-border bg-surface p-4"
             >
-              <h3 className="text-sm font-semibold text-[#6366f1]">
+              <h3 className="text-sm font-semibold text-primary">
                 Hold in progress
               </h3>
               <p
-                className="text-sm text-primary-700 mt-1"
+                className="mt-1 text-sm text-violet-700"
                 aria-live="polite"
                 aria-atomic="true"
               >
@@ -612,17 +613,17 @@ function BookingPageInner() {
           {hold && hold.status === 'EXPIRED' && (
             <section
               aria-label="Expired hold recovery"
-              className={`${styles.bookFormGroup} ${styles.bookCountdown}`}
+              className="mb-5 rounded-input border border-border bg-surface p-4"
             >
-              <h3 className="text-sm font-semibold text-[#6366f1]">
+              <h3 className="text-sm font-semibold text-primary">
                 Hold expired
               </h3>
-              <p className="mb-6 text-sm text-[#4b5563]">
+              <p className="mb-6 text-sm text-text-secondary">
                 The reserved time has been released.
               </p>
               <button
                 onClick={recoverFromExpiredHold}
-                className="mt-3 px-4 py-2 bg-[#6366f1] text-white rounded hover:bg-[#4f46e5] text-sm"
+                className="mt-3 rounded-btn px-4 py-2 text-sm font-medium bg-primary text-white hover:bg-primary-hover"
                 aria-label="Re-pick a slot after expiry"
               >
                 Re-pick a slot
@@ -633,19 +634,17 @@ function BookingPageInner() {
           {/* Error state */}
           {fetchError && (
             <div
-              className={styles.bookErrorBar}
+              className="mb-4 rounded-input border border-border bg-error p-4"
               role="alert"
               aria-live="assertive"
             >
-              <p className="text-[#111827] text-sm font-medium">
-                Slot unavailable
-              </p>
-              <p className="text-[#111827] text-sm">{fetchError}</p>
+              <p className="text-sm font-medium text-text">Slot unavailable</p>
+              <p className="text-sm text-text">{fetchError}</p>
               <button
                 onClick={() =>
                   refreshSlots(providerId, startDate || '', endDate || '')
                 }
-                className="mt-2 px-3 py-1 bg-[#d1fae5] text-[#10b981] rounded text-xs hover:bg-red-200"
+                className="mt-2 rounded-btn bg-success-light px-3 py-1 text-xs text-success hover:bg-rose-200"
                 aria-label="Retry loading slots"
               >
                 Retry
@@ -659,11 +658,14 @@ function BookingPageInner() {
             slots.length === 0 &&
             startDate &&
             endDate && (
-              <div className={styles.bookEmptyState} aria-label="Empty state">
-                <p className="text-gray-600 text-sm">
+              <div
+                className="mb-4 rounded-input border border-border bg-surface p-4"
+                aria-label="Empty state"
+              >
+                <p className="text-sm text-text-muted">
                   No available slots in this window.
                 </p>
-                <p className="text-gray-500 text-xs mt-1">
+                <p className="mt-1 text-xs text-text-muted">
                   Try a different date range or provider.
                 </p>
               </div>
@@ -671,19 +673,23 @@ function BookingPageInner() {
         </div>
 
         {/* Deposit info */}
-        <div className={styles.bookDepositInfo}>
-          <div className={styles.bookDepositLabel}>
-            <strong>Refundable deposit</strong>
+        <div className="mb-6 flex items-center justify-between rounded-input border border-primary/20 bg-gradient-to-br from-primary-light to-indigo-100 p-5">
+          <div className="text-sm text-text-secondary">
+            <strong className="font-semibold text-text">
+              Refundable deposit
+            </strong>
             <br />
             To confirm your slot
           </div>
-          <div className={styles.bookDepositAmount}>$20.00</div>
+          <div className="text-2xl font-bold text-primary">$20.00</div>
         </div>
 
         {/* Policy box */}
-        <div className={styles.bookPolicyBox}>
-          <div className={styles.bookPolicyTitle}>📝 Cancellation policy</div>
-          <p className={styles.bookPolicyText}>
+        <div className="mb-6 rounded-input border border-border bg-surface p-5">
+          <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-text">
+            📝 Cancellation policy
+          </div>
+          <p className="text-sm leading-relaxed text-text-secondary">
             Free cancellation up to 24 hours before your session. Cancellations
             within 24 hours are non-refundable. The deposit will be applied
             toward your session total.
@@ -691,22 +697,28 @@ function BookingPageInner() {
         </div>
 
         {/* Privacy note */}
-        <div className={styles.bookPrivacyNote}>
-          <div className={styles.bookPrivacyIcon}>🔒</div>
-          <p className={styles.bookPrivacyText}>
-            Your booking is <strong>private and secure</strong>. The provider
-            will only see your anonymous ID and the service booked. Contact
-            details are never shared without your explicit consent.
+        <div className="mb-6 flex items-start gap-4 rounded-input border border-private/15 bg-private-light p-5 text-sm">
+          <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-btn bg-surface/60 text-private">
+            🔒
+          </div>
+          <p className="leading-relaxed text-text-secondary">
+            Your booking is{' '}
+            <strong className="font-semibold text-private">
+              private and secure
+            </strong>
+            . The provider will only see your anonymous ID and the service
+            booked. Contact details are never shared without your explicit
+            consent.
           </p>
         </div>
 
         {/* Form actions */}
-        <div className={styles.bookFormActions}>
-          <button className={`${styles.bookBtn} ${styles.bookBtnOutline}`}>
+        <div className="flex justify-end gap-3">
+          <button className="rounded-input border-2 border-border px-6 py-3 text-base font-semibold text-text-secondary transition-all duration-150 hover:border-border hover:bg-border-subtle hover:text-text">
             Back
           </button>
           <button
-            className="inline-block px-4 py-2 rounded-lg text-sm font-medium bg-[#6366f1] text-white hover:bg-[#4f46e5] transition-colors duration-150"
+            className="inline-block rounded-input bg-gradient-to-br from-primary to-violet-600 px-6 py-3 text-base font-semibold text-white transition-all duration-150"
             onClick={() =>
               handleCreateBooking(
                 selectedSlotUtc!,
@@ -721,10 +733,8 @@ function BookingPageInner() {
         </div>
 
         {/* Status steps */}
-        <div className={styles.bookStatusSteps}>
-          <span
-            className={`${styles.bookStatusStep} ${styles.bookStatusStepCompleted}`}
-          >
+        <div className="mt-8 flex flex-wrap items-center justify-center gap-3 rounded-card border border-border-subtle bg-surface p-5 text-sm text-text-muted">
+          <span className="flex items-center gap-2 rounded-btn bg-success-light px-3 py-2 text-success">
             <svg
               width="14"
               height="14"
@@ -739,9 +749,7 @@ function BookingPageInner() {
             </svg>
             Booking submitted
           </span>
-          <span
-            className={`${styles.bookStatusStep} ${styles.bookStatusStepCurrent}`}
-          >
+          <span className="flex items-center gap-2 rounded-btn bg-primary-light px-3 py-2 font-semibold text-primary">
             <svg
               width="14"
               height="14"
@@ -757,8 +765,8 @@ function BookingPageInner() {
             </svg>
             Payment processing
           </span>
-          <span className={styles.bookStatusArrow}>→</span>
-          <span className={styles.bookStatusStep}>
+          <span className="text-text-muted">→</span>
+          <span className="flex items-center gap-2 rounded-btn px-3 py-2">
             <svg
               width="14"
               height="14"
@@ -784,7 +792,7 @@ function BookingPageInner() {
 
       {/* Mobile note for verification */}
       {isMobile && (
-        <p className="text-center text-xs text-[#9ca3af] mt-4">
+        <p className="mt-4 text-center text-xs text-text-muted">
           Mobile viewport (≤480px) active.
         </p>
       )}
