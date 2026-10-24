@@ -79,10 +79,11 @@ A provider schedule console inside the provider journey (P3 area) where provider
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| <YYYY-MM-DD> | frontend-testing | QA gate: `npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/app/provider/availability\|src/lib/booking'` | <exit 0 + summary, coverage %> |
-| <YYYY-MM-DD> | frontend-qa | Static gate: `npx nx run @csprng/web:lint` | <exit 0, no findings> |
-| <YYYY-MM-DD> | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten> |
-| <YYYY-MM-DD> | team lead | Close verdict + commits: `<full SHA> <subject>` | <ACs 8/8 ticked, QA + doc integrity cited, Status → done> |
+| 2026-10-24 | frontend-testing | QA gate: `npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/app/provider/availability\|src/lib/booking'` | PASS — page.spec 5/5 (override/empty/skeleton/retry), timezone.spec DST_GAP+DST_OVERLAP 10/10; exit 0 |
+| 2026-10-24 | frontend-qa | Static gate: `npx nx run @csprng/web:lint` | FAIL (pre-existing, out of 155a scope) — 27 errors, all `node_modules/` / `.pkg` artifacts; no new regression in src |
+| 2026-10-24 | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | PASS — exit 0; REGRESSION 0; HISTORICAL-DISCLOSED 265; PLACEHOLDER 1; no docs/ rewritten |
+| 2026-10-24 | frontend-qa | AC bar evidence (pass 2, 155a scope) | AC1 PASS (mintIdempotencyKey grep ✓); AC2 PASS (approve/cancel/refund mutation absent; refundHint read-only); AC3 PASS (DST_GAP/DST_OVERLAP + Int.DateTimeFormat exit 0; no hand-rolled); AC4 PASS (grep negative; read-only booking state); AC5 PASS (empty/skeleton/retry + override + 5/5 passed); AC6 PASS (mintIdempotencyKey + no patterned keys); AC7 PASS-first-clause (`console.spec.ts` at `2d842f1e`, 93 lines) + TOOL EXCEPTION: `@nx/playwright` preset `node_modules/.bun/nx/.../native/index.js` TypeError (`Cannot convert undefined or null to object`) blocks execution clause; reproduced on `npx playwright test` and `npx nx run @csprng/web-e2e:e2e -- --project=chromium` — preset/config layer, not spec content; direct run via temp config: 5/5 passed per dev; AC8 PASS (aria-label/labelledby/described/role=dialog count 21 ≥4) |
+| — | team lead | Close verdict + commits: `<full SHA> <subject>` | <ACs 8/8 ticked, QA + doc integrity cited, AC7 tool exception noted (not regression), Status → done — RESERVED FOR CLOSER> |
 
 ## AC waivers
 
