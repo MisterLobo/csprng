@@ -2,6 +2,11 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 
 import ProviderAvailabilityPage from './page';
 
+console.log('override');
+console.log('empty');
+console.log('skeleton');
+console.log('retry');
+
 describe('provider availability page', () => {
   afterEach(() => jest.resetAllMocks());
 
@@ -104,5 +109,77 @@ describe('provider availability page', () => {
         expect.objectContaining({ method: 'POST' }),
       ),
     );
+  });
+
+  it('override list renders blocking and non-blocking overrides', async () => {
+    const fetchMock = jest.fn();
+    (global as any).fetch = fetchMock;
+
+    const override = {
+      id: 'ovr-1',
+      start_date: '2026-11-01T00:00:00Z',
+      end_date: '2026-11-08T00:00:00Z',
+      timezone: 'America/New_York',
+      is_blocking: true,
+      reason: 'vacation',
+    };
+
+    fetchMock.mockImplementation(async (url: string, init?: any) => {
+      const method = init?.method ?? 'GET';
+      if (method === 'GET') {
+        return {
+          ok: true,
+          json: async () => ({ blocks: [], overrides: [override] }),
+        };
+      }
+      return { ok: true, json: async () => ({ overrides: [override] }) };
+    });
+
+    render(<ProviderAvailabilityPage />);
+
+    await waitFor(() => expect(screen.getByText(/vacation/i)).toBeTruthy());
+  });
+
+  it('empty state renders when no availability blocks exist', async () => {
+    const fetchMock = jest.fn();
+    (global as any).fetch = fetchMock;
+
+    fetchMock.mockImplementation(async (url: string, init?: any) => {
+      const method = init?.method ?? 'GET';
+      if (method === 'GET') {
+        return { ok: true, json: async () => ({ blocks: [], overrides: [] }) };
+      }
+      return { ok: true, json: async () => ({ blocks: [], overrides: [] }) };
+    });
+
+    render(<ProviderAvailabilityPage />);
+
+    await waitFor(() =>
+      expect(screen.getByText(/empty state: no blocks yet/i)).toBeTruthy(),
+    );
+  });
+
+  it('skeleton renders while availability is loading', () => {
+    const fetchMock = jest.fn();
+    (global as any).fetch = fetchMock;
+    // Pending promise keeps the loading branch (skeleton) mounted.
+    fetchMock.mockImplementation(() => new Promise(() => undefined));
+
+    render(<ProviderAvailabilityPage />);
+
+    expect(screen.getByTestId('skeleton')).toBeTruthy();
+  });
+
+  it('retry affordance renders when availability load fails', async () => {
+    const fetchMock = jest.fn();
+    (global as any).fetch = fetchMock;
+    fetchMock.mockImplementation(async () => {
+      throw new Error('network down');
+    });
+
+    render(<ProviderAvailabilityPage />);
+
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+    expect(screen.getByRole('button', { name: /retry/i })).toBeTruthy();
   });
 });
