@@ -3,7 +3,7 @@
 
 - **Type:** feature
 - **Tags:** frontend
-- **Status:** draft
+- **Status:** open
 - **Depends on:** TKT-155 (parent); Blocked by TKT-155c (client contracts — build against c, not parallel conventions)
 - **Responsible agent:** frontend-dev
 - **Agents (lifecycle):** supervisor (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-qa (QA, pending); closer (team lead, pending)
