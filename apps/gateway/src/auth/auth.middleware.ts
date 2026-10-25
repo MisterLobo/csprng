@@ -124,8 +124,27 @@ export class AuthMiddleware {
 
     (async () => {
       const result = await verifyBearerViaValkey(bearerToken, redisUrl);
-      if (result.verified) {
+      const succeed = () => {
+        // Resolve the consumer identity from the verified bearer (TKT-155b bug 4):
+        // the booking leg reads `x-consumer-id`, and the browser cannot mint
+        // it (it never holds the JWT). Decode the (already verified) token
+        // payload without re-verifying and stamp the subject onto the request.
+        if (bearerToken && !req.headers['x-consumer-id']) {
+          try {
+            const decoded = jwt.decode(bearerToken) as { sub?: unknown } | null;
+            const sub =
+              typeof decoded?.sub === 'string' ? decoded.sub : undefined;
+            if (sub) {
+              (req.headers as Record<string, string>)['x-consumer-id'] = sub;
+            }
+          } catch {
+            // leave unset — downstream fails closed
+          }
+        }
         next();
+      };
+      if (result.verified) {
+        succeed();
         return;
       }
 
@@ -134,7 +153,7 @@ export class AuthMiddleware {
       if (!mintTransit && jwtSecret) {
         try {
           jwt.verify(bearerToken ?? '', jwtSecret, { algorithms: ['HS256'] });
-          next();
+          succeed();
           return;
         } catch {
           // fall through to fail-closed below
