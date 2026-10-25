@@ -8,7 +8,6 @@ import {
   isValidIdempotencyKey,
   assertIdempotencyKey,
 } from '@/lib/booking/idempotency';
-import { toDisplay, type UtcIso } from '@/lib/booking/timezone';
 import {
   querySlots,
   createBooking,
@@ -413,11 +412,18 @@ function BookingPageInner() {
     .toISOString()
     .slice(0, 10);
 
-  // Consumer-locale display label for a slot (conversion helper).
+  // Consumer-locale display label for a slot (time only — the date is
+  // already shown by the "Available times for {date}" heading, matching the
+  // mockup's "5:00 PM" slot buttons).
   const getSlotLabel = (utc: string): string => {
     const consumerTz =
       Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-    return toDisplay(utc as UtcIso, consumerTz);
+    return new Intl.DateTimeFormat('en-US', {
+      timeZone: consumerTz,
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    }).format(new Date(utc));
   };
 
   if (!providerId) {

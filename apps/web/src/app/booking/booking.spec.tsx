@@ -127,7 +127,7 @@ describe('Booking surface (155b)', () => {
     });
     render(<BookingPage />);
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /11\/01/ })).toBeTruthy(),
+      expect(screen.getByRole('button', { name: /:/ })).toBeTruthy(),
     );
   });
 
