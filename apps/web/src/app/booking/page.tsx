@@ -17,7 +17,7 @@ import {
   type BookingStatus,
 } from '@/lib/booking/api';
 import { readProvisionalSession } from '@/lib/provisional/api';
-
+import { getCachedToken } from '@/lib/token-store';
 /* ------------------------------------------------------------------ */
 /* Contract shapes (ADR-039 / TKT-051a gateway REST)                   */
 /* ------------------------------------------------------------------ */
@@ -139,9 +139,12 @@ function BookingPageInner() {
     price?: number;
     verified?: boolean;
   } | null>(null);
-  const [startDate, setStartDate] = useState('');
+  const [startDate, setStartDate] = useState(() =>
+    new Date().toISOString().slice(0, 10),
+  );
   const [slots, setSlots] = useState<TimeSlot[]>([]);
   const [loading, setLoading] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [windowError, setWindowError] = useState<string | null>(null);
 
@@ -247,15 +250,22 @@ function BookingPageInner() {
   }, []);
 
   // Auto-load from ?provider_id query param (discovery→booking wiring).
-  // The page receives only the provider id from discovery, so today is the
-  // default date the slots are loaded for.
+  // The page receives only the provider id from discovery; the date picker
+  // is preselected to today and the slots effect below loads that date.
   useEffect(() => {
     if (providerIdParam) {
       setProviderId(providerIdParam);
-      const today = new Date().toISOString().slice(0, 10);
-      refreshSlots(providerIdParam, today);
     }
-  }, [providerIdParam, refreshSlots]);
+  }, [providerIdParam]);
+
+  // Fetch slots whenever the provider or the selected date changes. This
+  // keeps "Available times" in sync with the date picker (and with the slots
+  // the availability API returns for that date).
+  useEffect(() => {
+    if (providerId && startDate) {
+      refreshSlots(providerId, startDate);
+    }
+  }, [providerId, startDate, refreshSlots]);
 
   // Expired-hold recovery: clear hold and allow re-pick
   const recoverFromExpiredHold = useCallback(() => {
@@ -316,6 +326,11 @@ function BookingPageInner() {
         setFetchError('Invalid booking token. Please refresh the page.');
         return;
       }
+      if (!slotStartUtc) {
+        setFetchError('Please select a time slot first.');
+        return;
+      }
+      setCreating(true);
       try {
         const view = await createBooking(
           {
@@ -323,7 +338,7 @@ function BookingPageInner() {
             slot_start: slotStartUtc,
             slot_end: slotEndUtc,
           },
-          { idempotencyKey },
+          { idempotencyKey, bearer: getCachedToken() },
         );
         // Consume server-issued expiry; fall back to created_at + 15min only
         // if the server omits it (contract gap recorded in TKT-155b).
@@ -346,12 +361,16 @@ function BookingPageInner() {
         if (err instanceof JourneyApiError) {
           if (err.status === 409 || err.code === 'SLOT_UNAVAILABLE') {
             setFetchError('Slot taken — please pick another time.');
+          } else if (err.status === 401) {
+            setFetchError('Please sign in to complete your booking.');
           } else {
             setFetchError(err.message);
           }
         } else {
           setFetchError('Network failure — please retry.');
         }
+      } finally {
+        setCreating(false);
       }
     },
     [providerId, idempotencyKey],
@@ -734,17 +753,20 @@ function BookingPageInner() {
             Back
           </button>
           <button
-            className="inline-block rounded-input bg-gradient-to-br from-primary to-violet-600 px-6 py-3 text-base font-semibold text-white transition-all duration-150"
-            onClick={() =>
-              handleCreateBooking(
-                selectedSlotUtc!,
+            className="inline-block rounded-input bg-gradient-to-br from-primary to-violet-600 px-6 py-3 text-base font-semibold text-white transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={!selectedSlotUtc || creating || !!hold}
+            onClick={() => {
+              if (!selectedSlotUtc) return;
+              const slot = slots.find((s) => s.start_utc === selectedSlotUtc);
+              const endUtc =
+                slot?.end_utc ??
                 new Date(
-                  new Date(selectedSlotUtc!).getTime() + 60 * 60 * 1000,
-                ).toISOString(),
-              )
-            }
+                  new Date(selectedSlotUtc).getTime() + 60 * 60 * 1000,
+                ).toISOString();
+              handleCreateBooking(selectedSlotUtc, endUtc);
+            }}
           >
-            Confirm booking
+            {creating ? 'Booking…' : 'Confirm booking'}
           </button>
         </div>
 

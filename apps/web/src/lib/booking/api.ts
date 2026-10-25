@@ -39,7 +39,7 @@ import {
   type RequestOptions,
 } from '../tenant-journey/api';
 import { mintIdempotencyKey } from './idempotency';
-
+import { getCachedToken } from '@/lib/token-store';
 export { JourneyApiError };
 export type { RequestOptions };
 
@@ -183,7 +183,8 @@ async function bookingRequest<T>(
   const method = opts.method ?? 'GET';
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-  if (opts.bearer) headers['Authorization'] = `Bearer ${opts.bearer}`;
+  const bearer = opts.bearer ?? getCachedToken();
+  if (bearer) headers['Authorization'] = `Bearer ${bearer}`;
   if (method === 'POST') {
     headers['Idempotency-Key'] = opts.idempotencyKey ?? newIdempotencyKey();
   } else if (opts.idempotencyKey) {
