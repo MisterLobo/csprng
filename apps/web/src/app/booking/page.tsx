@@ -146,6 +146,7 @@ function BookingPageInner() {
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const [hasCarriedSlots, setHasCarriedSlots] = useState(false);
   const [windowError, setWindowError] = useState<string | null>(null);
 
   // Provisional-guest decided flag — true when a provisional session is active.
@@ -250,22 +251,48 @@ function BookingPageInner() {
   }, []);
 
   // Auto-load from ?provider_id query param (discovery→booking wiring).
-  // The page receives only the provider id from discovery; the date picker
-  // is preselected to today and the slots effect below loads that date.
+  // Discovery also carries the bookable slots on the provider card, so when
+  // a `slots` query param is present we use those directly and skip the
+  // availability API round-trip (the slots are already in hand).
   useEffect(() => {
     if (providerIdParam) {
       setProviderId(providerIdParam);
     }
-  }, [providerIdParam]);
+    const rawSlots = searchParams.get('slots');
+    if (rawSlots) {
+      try {
+        const parsed = JSON.parse(rawSlots) as Array<{
+          start_utc: string;
+          end_utc: string;
+        }>;
+        if (Array.isArray(parsed)) {
+          setSlots(
+            parsed.map((s) => ({
+              start_utc: s.start_utc,
+              end_utc: s.end_utc,
+            })),
+          );
+          setHasCarriedSlots(true);
+          if (parsed.length > 0 && parsed[0]?.start_utc) {
+            setStartDate(parsed[0].start_utc.slice(0, 10));
+          }
+          return;
+        }
+      } catch {
+        // Malformed slots param — fall through to the API path.
+      }
+    }
+    setHasCarriedSlots(false);
+  }, [providerIdParam, searchParams]);
 
-  // Fetch slots whenever the provider or the selected date changes. This
-  // keeps "Available times" in sync with the date picker (and with the slots
-  // the availability API returns for that date).
+  // Fetch slots from the availability API only when discovery did not carry
+  // them (fallback path). When slots are carried, no round-trip is needed.
   useEffect(() => {
+    if (hasCarriedSlots) return;
     if (providerId && startDate) {
       refreshSlots(providerId, startDate);
     }
-  }, [providerId, startDate, refreshSlots]);
+  }, [hasCarriedSlots, providerId, startDate, refreshSlots]);
 
   // Expired-hold recovery: clear hold and allow re-pick
   const recoverFromExpiredHold = useCallback(() => {
