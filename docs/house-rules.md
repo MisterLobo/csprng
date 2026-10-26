@@ -98,9 +98,23 @@ A `fix`-type ticket carries three extra requirements (user directive 2026-10-26)
 
 **The fix is scoped and narrow.** It touches only the defective code path — no drive-by refactors, no opportunistic features, no reformatting of untouched lines, no "while I'm here" cleanup. Criterion **B — Pragmatic** of the code review is where this is graded, and a fix that widens beyond its path is a REQUESTED-CHANGES finding even when the defect is genuinely fixed.
 
-**More than 5 lines of code → the full code review.** A bugfix whose production-code change is **5 lines or fewer** may close on the narrow path (tests + static analysis + the doc-integrity gate) **without** the QA-stage code review. **More than 5 lines takes the full review** — the `A` floor, the team-lead reviewer, the `## Audit` row, and `L8`. The count is `git diff --numstat` over the ticket's production paths, **excluding** tests, docs, migrations, generated code, lockfiles and formatting-only changes; when the count is ambiguous it is treated as **more than 5** — fail-closed, because the cheap error is a review that was not needed and the expensive one is a defect that shipped unreviewed.
+**More than 5 lines of code → the full code review.** A bugfix whose production-code change is **5 lines or fewer** may close on the narrow path (tests + static analysis + the doc-integrity gate) **without** the QA-stage code review. **More than 5 lines takes the full review** — the `A` floor, the team-lead reviewer, the `## Audit` row, and `L8`. The count is `git diff --numstat` over the ticket's production paths, **excluding** tests, docs, migrations, generated code, lockfiles and formatting-only changes. Two things about the number itself: it counts **added *and* removed** lines, so "5 lines" is really about **2–3 lines rewritten** — conservative on purpose, not a loophole to read the other way; and it is counted **per ticket, not per commit**, so splitting one fix across several small commits does not earn the exemption. When the count is ambiguous it is treated as **more than 5** — fail-closed, because the cheap error is a review that was not needed and the expensive one is a defect that shipped unreviewed.
 
-**Risk escalates regardless of size.** A fix of **any** size that touches authentication or authorization, crypto or key handling, tenant isolation / RLS, a schema or migration, or a PII path takes the **full** code review. Five lines inside an authz check is not a small change: the line count is a cheap mechanical proxy for **effort**, never for **blast radius**.
+**Risk escalates regardless of size.** A fix of **any** size that touches any of the following takes the **full** code review:
+
+- authentication or authorization
+- crypto or key handling
+- tenant isolation / RLS
+- a schema or migration
+- a PII path
+- **concurrency or locking** — goroutine/thread lifetime, lock ordering, atomics, channels
+- **resource limits** — timeouts, pool sizes, buffer sizes, retry counts, batch sizes
+- **serialization or a wire format** — JSON/DB column shape, proto, cache keys
+- **cache invalidation** — TTL, key derivation, staleness windows
+
+Five lines inside an authz check — or a one-line lock-order swap, or a `<=` → `<` in a retry bound — is not a small change. The line count is a cheap mechanical proxy for **effort**, never for **blast radius**.
+
+**Cause, not symptom.** A fix that makes the reproduction pass while leaving the cause in place is a **`C` under criterion `F` at best, regardless of size** — the narrow path is for small *correct* fixes, not small *concealing* ones. The reproduction record is what makes this checkable: if the fix's stated mechanism does not explain why the reproduction now passes, it is a symptom patch, not a fix.
 
 **The ticket records reproduction and fix.** A bugfix ticket MUST carry both, in a dedicated `## Reproduction` section or its `## Plan`:
 
