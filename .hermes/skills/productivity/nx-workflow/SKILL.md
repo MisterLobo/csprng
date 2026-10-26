@@ -147,6 +147,12 @@ Every material decision in a ticket MUST include: Decision, Reasoning, and Alter
 
 ## Pitfalls
 
+### Production-grade Means Two Modes, Not Hardening
+
+Criterion `D` is **deployability and mode parity, not hardening** — TLS/mTLS, rate limits, KMS-backed keys, retention and WAF are infrastructure and configuration, and a ticket is never graded down for not building infra it does not own. What `D` requires: at least **two running modes, both exercised** — a **no-infra dev/test mode** behind a seam (in-mem or fake adapters, which is what the suite runs on, so `go test ./...` passes with no DSN and no service) and a **prod mode** against the real datastore/infra. The seam is an **interface**, never `if env == "dev"` sprinkled through the logic. The dev mode must be **fail-closed against production**: explicit opt-in, refusing to boot when the environment is production. If the code genuinely needs infra, deploy a **scratch** instance for iteration — the sanctioned venue first (`pgtest` Postgres on **15432**, never 5432), else a disposable venue named in the ticket's `## Plan`. **Tests never require infra.**
+
+**Mechanism:** the failure this prevents is a dev-mode-only implementation whose prod adapter is dead code until deploy — and the worse one, an in-memory store that silently serves production traffic. Hardening graded inside `D` fails the other way: it makes a ticket own infrastructure it does not own, so the criterion is either waived wholesale or silently over-scoped.
+
 ### Bugfix Tickets: Narrow, and Reviewed Above 5 Lines
 
 A `fix` ticket touches only the defective code path — no drive-by refactors, no opportunistic features, no reformatting of untouched lines. **More than 5 lines** of production-code change takes the full QA code review (`A` floor); 5 lines or fewer may take the narrow path. Count with `git diff --numstat` over production paths, excluding tests, docs, migrations, generated code, lockfiles and formatting-only changes — and ambiguity counts as more than 5. Any size touching auth/authz, crypto or key handling, tenant isolation / RLS, schema or migrations, or a PII path takes the full review regardless. The ticket MUST record the reproduction steps (expected vs actual, where it reproduces) and the fix (steps taken or the snippet, with `file:line`).
