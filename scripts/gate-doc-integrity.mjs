@@ -44,7 +44,7 @@
 //   corpus proves ticket reference + date proximity, never that a section
 //   DESCRIBES a commit.
 //
-// WHAT THIS FILE CHECKS (13 checks, two families, ONE command)
+// WHAT THIS FILE CHECKS (14 checks, two families, ONE command)
 //   Log-history structure  S1 session-heading-conformance
 //                         S2 session-stamp-ordering
 //                         S3 session-stamp-vs-file-date
@@ -53,24 +53,39 @@
 //                         D3 decision-log-row-order
 //   Ticket lifecycle       L1 ticket-status-present-and-in-vocabulary   (C2 C3)
 //                         L2 index-row-resolves-and-no-orphan-ticket   (C4 C5 C6
-//                                                                    C13 C15 C16)
+//                                                                    C15 C16)
 //                         L3 agents-in-lifecycle-field-present         (C7 C8)
 //                         L4 acceptance-criteria-section-present       (C9)
 //                         L5 decision-log-section-present              (C10)
 //                         L6 priority-present-or-grandfathered         (C11 C14)
 //                         L7 audit-section-present                     (C12)
+//                         L8 done-ticket-code-review-record-present    (C13)
 //
 //   The `Cnn` labels are the project-manager lane's check ids (TKT-217
-//   decision row 18). They are carried in the output so the ticket's audit
-//   table reconciles against the gate's, and both id systems are stable.
+//   decision row 18), extended by TKT-297 for C13. They are carried in the
+//   output so the ticket's audit table reconciles against the gate's, and
+//   both id systems are stable.
 //
 // MERGED, NOT DELEGATED (decision row: "one gate command")
-//   The two lanes are merged: L1-L7 were implemented in THIS file, under
+//   The two lanes are merged: L1-L8 were implemented in THIS file, under
 //   this file's addFinding / class / exit-code machinery, rather than in a
 //   second parser. Two parsers of one corpus drift, and a drift between a
 //   green and a red answer is unactionable because nobody can say which is
 //   right. DELEGATED_CHECKS below is therefore EMPTY; the seam is kept only
 //   so the next out-of-scope assertion has an obvious, reported home.
+//   L8 follows the same merge: the code-review record is a ticket-lifecycle
+//   fact (does a `done` ticket carry its review?), checked in this file.
+//
+// THE QA-STAGE CODE REVIEW — WHAT ADOPTION BUYS (L8, TKT-297)
+//   L8 is green BY CONSTRUCTION at adoption: at cut time no ticket in the
+//   corpus was `Created` on or after 2026-10-25, so every one of the `done`
+//   tickets predates CODE_REVIEW_RULE_ADOPTED_FROM and is grandfather. A
+//   pre-anchor `done` ticket emits NO per-ticket finding; it is disclosed once,
+//   as a counted aggregate line in the summary, so the grandfathering is
+//   visible rather than silent. A `done` ticket created ON OR AFTER the anchor
+//   with no code-review record is a REGRESSION and blocks — the hard gate the
+//   user directive requires. No LIFECYCLE_BASELINE pin is needed: the anchor
+//   IS the pin, and it never covers a ticket the rule binds.
 //
 // LIFECYCLE BASELINE (fingerprint pin — stronger than the date freeze)
 //   S/D findings classify by the date stamp on the offending row. A
@@ -121,6 +136,20 @@ let ROOT = REPO_ROOT;
 
 /** First calendar day this gate is in force. See HISTORICAL CUTOFF above. */
 const GATE_ADOPTED_FROM = '2026-10-05';
+
+/**
+ * First calendar day the QA-stage code review (user directive 2026-10-26,
+ * TKT-297) is in force — L8's OWN anchor, deliberately NOT GATE_ADOPTED_FROM.
+ *
+ * L1-L7 classify against GATE_ADOPTED_FROM because their defects predate the
+ * corpus they were adopted into. L8 is a rule that did not exist until
+ * 2026-10-26, so the date that matters is when the RULE was adopted, not when
+ * this file was. Reusing GATE_ADOPTED_FROM would apply L8 to every ticket
+ * created on or after 2026-10-05 and light the gate red on adoption — the exact
+ * failure the adoption anchor exists to prevent. Compare
+ * gate-ticket-scope-clarity.mjs's RULE_ADOPTED_FROM for the same discipline.
+ */
+const CODE_REVIEW_RULE_ADOPTED_FROM = '2026-10-26';
 
 const SESSIONS_DIR_REL = join('docs', 'sessions');
 const TICKETS_DIR_REL = join('docs', 'tickets');
@@ -241,13 +270,15 @@ const RE_AC_TIER3 = /^#{2,4}[ \t]+acceptance criteria\b/i;
 const RE_DECISION_LOG_HEADING = /^#{2,4}[ \t]+decision log\b/i;
 const RE_AUDIT_HEADING = /^#{2,4}[ \t]+audit\b/i;
 
-// Ticket file name: `TKT-NNN-<slug>.md`, NNN optionally followed by one
-// letter for a subticket (106a, 188d). Two-character subtickets do not
-// exist in this corpus and are not silently accepted as one.
-const RE_TICKET_FILE = /^TKT-(\d+[a-z]?)-.+\.md$/;
+// Ticket file name: `TKT-NNN-<slug>.md`, where NNN is digits optionally
+// followed by up to 5 lowercase letters for a subticket (106a, 199abc,
+// 199abcde). The 5-letter bound is the contract; a longer or uppercase run is
+// not a ticket file and is reported as unnameable (L2/C4) instead of being
+// silently accepted.
+const RE_TICKET_FILE = /^TKT-(\d+[a-z]{0,5})-.+\.md$/;
 
 // Index row: `| [TKT-NNN](target.md) | Title | Type | Tags | Status | Priority |`
-const RE_INDEX_ROW = /^\|\s*\[(TKT-[0-9]+[a-z]?)\]\(([^)]+)\)/;
+const RE_INDEX_ROW = /^\|\s*\[(TKT-[0-9]+[a-z]{0,5})\]\(([^)]+)\)/;
 
 /**
  * Split a markdown table row into cells, counting ONLY unescaped pipes.
@@ -803,7 +834,7 @@ function checkDecisionLogs(files) {
 }
 
 // ---------------------------------------------------------------------------
-// ticket lifecycle (L1..L7) — merged from the project-manager lane
+// ticket lifecycle (L1..L8) — merged from the project-manager lane
 // ---------------------------------------------------------------------------
 
 /**
@@ -842,6 +873,9 @@ const l = {
   pre200: 0,
   pre200WithPriority: 0,
   audit: 0,
+  done: 0,
+  codeReviewRecord: 0,
+  preAnchorDone: 0,
 };
 
 /** Pin keys observed this run, so an unobserved pin can be reported HEALED. */
@@ -968,6 +1002,7 @@ function inventoryTickets(ticketFiles) {
       status,
       priority,
       created: created ? created.value.slice(0, 10) : null,
+      statusLine: status ? status.line : null,
       responsible,
       lifecycle,
       ac: { t1: acT1, t2: acT2, t3: acT3 },
@@ -1020,6 +1055,70 @@ function parseIndex(abs) {
 /** Strip backticks and case-fold a status token for vocabulary comparison. */
 function normalizeStatus(token) {
   return token.trim().replace(/`/g, '').toLowerCase();
+}
+
+/**
+ * Does a ticket's `## Audit` section carry a code-review row?
+ *
+ * A row SATISFIES the check only when it carries ALL THREE conjuncts, on the
+ * same row — not scattered across the section, because the rule is one
+ * reviewer, one grade, one row:
+ *   (a) the token `Code review` (case-insensitive) — the row is a code-review
+ *       record, not some other audit row (a close verdict, a gate row);
+ *   (b) a `-lead` owner token in the Owner cell — the reviewer-independence
+ *       carrier, `/\b[a-z]+-lead\b/`;
+ *   (c) a passing grade token — `/\bgrade\s*A(?:\+)?(?![−-])/i`, i.e. `grade A`
+ *       or `grade A+` and NOT `grade A−` / `grade A-`.
+ *
+ * (c) is anchored on the literal word `grade` on purpose. A row reading
+ * `Code review: grade A− (below the A floor) — reopened` contains a bare `A`
+ * in "the `A` floor"; a matcher that did not require the keyword would read
+ * that as a pass and let a FAILED review close a ticket. The negative
+ * lookahead (`−` U+2212 and `-`) rejects the failing grades the floor exists to
+ * catch, including the ASCII-hyphen spelling.
+ *
+ * The section is sliced from the `## Audit` heading to the next `##` heading
+ * (same boundary rule D1 uses), then scanned with the escape-aware splitRow
+ * D2 uses: a verdict cell holding an escaped `\|` is ONE cell, so it cannot
+ * shift the Owner cell out from under the `-lead` test. The owner test is run
+ * on the SECOND escape-aware cell only (cell 0 is the date, per the TEMPLATE's
+ * row shape `| date | owner | gate/commit | result |`).
+ */
+const RE_CODE_REVIEW_TOKEN = /code review/i;
+const RE_LEAD_OWNER = /\b[a-z]+-lead\b/;
+const RE_PASSING_GRADE = /\bgrade\s*A(?:\+)?(?![−-])/i;
+const AUDIT_OWNER_CELL = 1;
+
+function auditSection(lines) {
+  const start = lines.findIndex((x) => RE_AUDIT_HEADING.test(x));
+  if (start === -1) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (RE_H2.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(start + 1, end);
+}
+
+function codeReviewRecord(lines) {
+  const section = auditSection(lines);
+  if (!section) return false;
+  for (const row of section) {
+    if (!isPipeRow(row)) continue;
+    const cells = splitRow(row);
+    const owner =
+      cells.length > AUDIT_OWNER_CELL ? cells[AUDIT_OWNER_CELL] : '';
+    if (
+      RE_CODE_REVIEW_TOKEN.test(row) &&
+      RE_LEAD_OWNER.test(owner) &&
+      RE_PASSING_GRADE.test(row)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function checkTicketLifecycle(ticketFiles) {
@@ -1386,6 +1485,71 @@ function checkTicketLifecycle(ticketFiles) {
     }
   }
 
+  // ---- L8 — code-review record (C13) --------------------------------------
+  // The QA-stage code review (user directive 2026-10-26, TKT-297). A `done`
+  // ticket created on or after CODE_REVIEW_RULE_ADOPTED_FROM MUST carry a
+  // `## Audit` row that records ALL THREE of:
+  //   (a) the `Code review` token (case-insensitive) — the row exists;
+  //   (b) a `-lead` owner in the Owner cell — the reviewer-independence
+  //       carrier: the reviewer is the team lead or the owning lane's lead,
+  //       never the implementer and never the dev agent that wrote the change;
+  //   (c) a passing grade token `grade A` or `grade A+`, and NOT `grade A−`
+  //       or `grade A-`. The literal keyword `grade` is mandatory, so a prose
+  //       mention of "the `A` floor" cannot satisfy the check.
+  //
+  // The row is read escape-aware with the SAME splitter D2 uses, so a
+  // correctly escaped `\|` inside a verdict cell is one cell and does not
+  // shift the Owner cell out from under the `-lead` test.
+  //
+  // Exempt: `closed` tickets (canceled/superseded/merged — a legitimate close
+  // with no review) and every non-`done` state. The gate never flags in-flight
+  // work, and `done` is the only state the closure rule binds.
+  //
+  // Classification: pre-anchor `done` tickets are GRANDFATHERED — no
+  // per-ticket finding, ever. They are disclosed once, as a counted aggregate
+  // line in the summary (`l.preAnchorDone`), so the grandfathering is visible
+  // and reconcilable rather than silent. A post-anchor `done` ticket without
+  // the record is a REGRESSION and blocks. No LIFECYCLE_BASELINE pin applies:
+  // the anchor is L8's own pin and it never covers a ticket the rule binds.
+  for (const t of tickets) {
+    const status = t.status ? normalizeStatus(t.status.value) : null;
+    if (status !== 'done') continue;
+    l.done += 1;
+    // GRANDFATHERED: a pre-anchor `Created:` date, OR no parseable date at all.
+    // The no-date case is deliberate (TKT-297 decision log, 2026-10-26): a
+    // missing `Created:` header is a defect no gate owns — no L1-L7 check reads
+    // it — and fail-closing on it emits a factually FALSE REGRESSION against a
+    // ticket that demonstrably closed before this rule existed. Measured:
+    // TKT-106r and TKT-272 are `done` with no `Created:` line, and their own
+    // `- **Status:**` lines record closure on 2026-10-18, eight days before the
+    // 2026-10-26 anchor. L8's rule is "a ticket CLOSED after adoption must carry
+    // a review"; a ticket that cannot be SHOWN to have closed after adoption
+    // must not be treated as having done so.
+    if (!t.created || t.created < CODE_REVIEW_RULE_ADOPTED_FROM) {
+      l.preAnchorDone += 1;
+      continue;
+    }
+    if (codeReviewRecord(t.lines)) {
+      l.codeReviewRecord += 1;
+      continue;
+    }
+    addLifecycle(
+      'C13',
+      'L8',
+      t.abs,
+      t.statusLine ?? t.firstFieldLine,
+      `L8/C13:${t.tid}`,
+      t.tid,
+      `\`done\` ticket created ${t.created ?? '(no date)'} — on/after the ` +
+        `${CODE_REVIEW_RULE_ADOPTED_FROM} code-review rule — carries no ` +
+        '`## Audit` row recording the QA-stage code review: the row must ' +
+        'carry the `Code review` token, a `-lead` owner (the reviewer is ' +
+        'the team lead, NEVER the implementer), and a `grade A`/`grade A+` ' +
+        'token. `A−` and below FAIL the review and cannot satisfy it — ' +
+        'No row, no close (TKT-297, house-rules.md)',
+    );
+  }
+
   // ---- L2 — unnameable ticket files (reported, never a crash) ------------
   for (const bad of unnameableTickets) {
     addLifecycle(
@@ -1445,8 +1609,8 @@ const COVERAGE_COMMIT_SAMPLE = 10;
 /** How many uncovered TICKETS to roll up (highest uncovered count first). */
 const COVERAGE_TICKET_SAMPLE = 10;
 
-const RE_REFS_TICKET = /Refs:\s*(TKT-\d+[a-z]?)/g;
-const RE_TICKET_TOKEN = /TKT-\d+[a-z]?/g;
+const RE_REFS_TICKET = /Refs:\s*(TKT-\d+[a-z]{0,5})/g;
+const RE_TICKET_TOKEN = /TKT-\d+[a-z]{0,5}/g;
 
 /** Short SHA + ticket + date + subject for every work-carrying commit. */
 function readCommittedRefsCommits() {
@@ -1789,7 +1953,7 @@ function printFindings(cls, title, cap) {
 function printDelegated() {
   if (DELEGATED_CHECKS.length === 0) {
     console.log(
-      '\nDelegated checks: NONE — L1..L7 are implemented in this file',
+      '\nDelegated checks: NONE — L1..L8 are implemented in this file',
     );
     console.log('  (one gate command, one exit code, one baseline. The seam');
     console.log('   stays only so a genuinely out-of-scope assertion has a');
@@ -1876,12 +2040,13 @@ function parseArgs(argv) {
           '  S2 session-stamp-ordering           D2 decision-log-row-cell-count',
           '  S3 session-stamp-vs-file-date       D3 decision-log-row-order',
           '  L1 ticket-status-present-and-in-vocabulary   (C2 C3)',
-          '  L2 index-row-resolves-and-no-orphan-ticket   (C4 C5 C6 C13 C15 C16)',
+          '  L2 index-row-resolves-and-no-orphan-ticket   (C4 C5 C6 C15 C16)',
           '  L3 agents-in-lifecycle-field-present         (C7 C8)',
           '  L4 acceptance-criteria-section-present       (C9)',
           '  L5 decision-log-section-present              (C10)',
           '  L6 priority-present-or-grandfathered         (C11 C14)',
           '  L7 audit-section-present                     (C12)',
+          '  L8 done-ticket-code-review-record-present    (C13)',
           '',
           'REPORT-ONLY (cannot block, not a finding class):',
           '  session-log coverage probe (TKT-222) — enumerates committed',
@@ -2081,6 +2246,10 @@ function main() {
       `line on ${l.mirroredPriority}/${l.priorityMirrorsChecked} carriers.`,
     `L7: \`## Audit\` present on ${l.audit}/${l.tickets} — new as of ` +
       '2026-10-04, forward-only, never backfilled into historical tickets.',
+    `L8: ${l.preAnchorDone} pre-anchor done tickets grandfathered ` +
+      '(no code-review row required) — a `done` ticket created on or after ' +
+      `${CODE_REVIEW_RULE_ADOPTED_FROM} without a \`## Audit\` code-review row ` +
+      `is a REGRESSION; ${l.codeReviewRecord} done ticket(s) carry the row.`,
     `L1-L7 baseline: ${LIFECYCLE_BASELINE.size} lifecycle findings are pinned ` +
       `in LIFECYCLE_BASELINE and classify HISTORICAL-DISCLOSED, so ${healed.length} ` +
       'pin entries are unobserved (HEALED). Only an UNPINNED finding blocks.',
