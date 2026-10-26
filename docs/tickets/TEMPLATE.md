@@ -177,10 +177,12 @@
 
 1. ...
 2. ...
-3. QA gate (owner: testing + QA agents): run the ticket's scoped suite
-   with coverage (`go test ./... -coverprofile=coverage.out`,
-   `go tool cover -func=coverage.out`) and static analysis
-   (`go vet ./...`); record results in `## Audit`.
+3. QA gate (owner: testing + QA agents + team lead): run the ticket's scoped
+   suite with coverage (`go test ./... -coverprofile=coverage.out`,
+   `go tool cover -func=coverage.out`), run static analysis
+   (`go vet ./...`), and **have the team lead perform the code review** —
+   seven criteria, `A` floor, grade + per-criterion findings recorded in
+   `## Audit`.
 4. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits
    landed, QA green cited from `## Audit`; record the close verdict +
    commit SHAs in `## Audit` and flip `Status` in the same commit.
@@ -334,7 +336,7 @@ Commands run and their evidence (implementer pastes outputs at close):
   - QA result MUST be logged here, not only in `## Verification`.
     Each gate row names the owner agent, the exact command, the exit
     code / output summary, and the date.
-  - Row ORDER is the gate order: test → static → doc integrity → close.
+  - Row ORDER is the gate order: test → static → **code review** → doc integrity → close.
     The doc-integrity gate is the FINAL gate and always sits immediately
     above the close-verdict row. It is READ-ONLY: it reports, it never
     edits, and every finding is classed REGRESSION (blocks) vs
@@ -352,6 +354,7 @@ Commands run and their evidence (implementer pastes outputs at close):
 | ---- | ----- | ------------- | ------------- |
 | <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary, coverage %> |
 | <YYYY-MM-DD> | <qa agent> | Static gate: `go vet ./...` | <exit 0, no findings> |
+| <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings, each with its evidence> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `<doc-integrity command>`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten; `(est.)` sections untouched> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
 
