@@ -50,6 +50,7 @@ Quick reference for all agents. See [house-rules.md](./house-rules.md) for full 
 - ✅ Verify OSS license before adopting new tools
 - ✅ Include commit SHAs when closing tickets
 - ✅ Separate Dev, Testing agent, and QA roles
+- ✅ Code review (A floor): grade the delivered code in the QA stage — seven criteria, `A` floor, team lead, never the implementer
 - ✅ Follow best practices — lint, format, test, handle errors
 - ✅ Use existing code patterns as reference
 - ✅ Argue if a task violates architecture, security, or quality principles
@@ -96,6 +97,7 @@ Quick reference for all agents. See [house-rules.md](./house-rules.md) for full 
 - ❌ Don't push (all commits local; a remote IS configured, so the rule is unconditional — corrected 2026-10-02)
 - ❌ Don't bypass QA
 - ❌ Don't close a ticket without commit SHAs
+- ❌ Don't close a ticket without a recorded code-review grade of `A` or `A+`
 - ❌ Don't skip commitlint validation
 - ❌ Don't leave unchecked ACs on done tickets
 - ❌ Don't use `/tmp` paths in committed code
