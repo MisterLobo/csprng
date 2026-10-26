@@ -147,6 +147,12 @@ Every material decision in a ticket MUST include: Decision, Reasoning, and Alter
 
 ## Pitfalls
 
+### Bugfix Tickets: Narrow, and Reviewed Above 5 Lines
+
+A `fix` ticket touches only the defective code path — no drive-by refactors, no opportunistic features, no reformatting of untouched lines. **More than 5 lines** of production-code change takes the full QA code review (`A` floor); 5 lines or fewer may take the narrow path. Count with `git diff --numstat` over production paths, excluding tests, docs, migrations, generated code, lockfiles and formatting-only changes — and ambiguity counts as more than 5. Any size touching auth/authz, crypto or key handling, tenant isolation / RLS, schema or migrations, or a PII path takes the full review regardless. The ticket MUST record the reproduction steps (expected vs actual, where it reproduces) and the fix (steps taken or the snippet, with `file:line`).
+
+**Mechanism:** a "quick fix" that quietly becomes a refactor is the common failure. The narrow-scope bar plus the 5-line threshold make the boundary explicit, and the reproduction record is what lets a reviewer tell a real fix from a symptom patch.
+
 ### The Code Review's Precondition: No Uncommitted Work
 
 The code review does not start while anything in the ticket's paths is uncommitted. Two bars, not one: `git status --short -- <the ticket's paths>` must be empty, **and** every file in scope must have a landing commit carrying this ticket's own `Refs:` footer.
