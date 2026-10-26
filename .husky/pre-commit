@@ -1,5 +1,14 @@
 npx --no -- lint-staged
 
+# TKT-297a criterion `G` Go deprecation gate — asserts no new SA1019
+# (deprecated API) use enters the tree unpinned. Runs after lint-staged so it
+# judges formatted code. Fail-closed: unlike the atomic-commit gate this one
+# needs nothing the hook cannot supply, so advisory would mean 'prints a
+# finding and commits anyway' — a gate that never blocks. Read-only; its only
+# state is staticcheck's build cache under GOCACHE.
+# See scripts/gate-go-deprecated.sh.
+bash scripts/gate-go-deprecated.sh
+
 # TKT-219b commit-time gate. AFTER lint-staged, so it judges the post-format
 # staged set. Reports other lanes' dirty paths without blocking on them, and
 # fails OPEN on its own internal error, because this hook is shared by every
@@ -58,6 +67,18 @@ node scripts/gate-session-stamp-future.mjs
 # share the same calendar date (YYYY-MM-DD). A file named 2026-10-08.md must
 # not contain a section stamped 2026-10-07 or 2026-10-09. Fail-closed.
 node scripts/gate-session-stamp-same-date.mjs --staged
+
+# Session filename gate — asserts every session file is named with EXACTLY ONE
+# canonical date and nothing else: `YYYY-MM-DD.md`. Rule (user directive
+# 2026-10-24): `2026-10-14.md` is VALID; `2026-10-24abcd.md` is FORBIDDEN — extra
+# characters appended to the date are not permitted. The date is the file's own
+# date (house-rules.md:36 "file dated by completion date when work crosses
+# midnight"), so this asserts the SHAPE, not that it equals today: a past session
+# file is appended to, not renamed. Fail-closed on staged session files; the
+# corpus is green by measurement (51 .md files, 0 non-canonical stems, measured
+# 2026-10-24), so a block here is a real new violation, not a historical one.
+# Read-only. See scripts/gate-session-filename.mjs --help.
+node scripts/gate-session-filename.mjs --staged
 
 # Ticket uniqueness gate — asserts ticket numbers are unique.
 # Lettered subtickets (TKT-125a, TKT-125b, …) are excluded from the check.
