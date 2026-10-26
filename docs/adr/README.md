@@ -16,6 +16,8 @@ Status lifecycle: `draft` (being written) → `reviewed` (passed internal review
 
 The review loop above says "until the reviewers return ACCEPT". That is a STOPPING RULE, not a PASS BAR: it says when to stop but never what a reviewer is measuring, and it has no ceiling. A ticket's promotion review already has both (`AGENTS.md`'s rubric: an `A+ · A · A− · B+ · B · B− · C+ · C · C− · D+ · D · D− · F` scale with a `B−` floor, and a 10-pass cap under TKT-258). **An ADR's review has both too, and it uses the SAME scale and the SAME floor** — the ADR-039 lane already grades this way (`C+`, `B−`, "house floor B−"), so this section makes the practice explicit rather than inventing a parallel one.
 
+The QA-stage code review (user directive 2026-10-26, [TKT-297](../tickets/TKT-297-qa-code-review-a-floor.md)) reuses the **same scale** but floors at **`A`**, and its rubric is the code's, not the ADR's.
+
 ### The scale, and the floor
 
 `A+ · A · A− · B+ · B · B− · C+ · C · C− · D+ · D · D− · F` — the ticket rubric's scale, unchanged. **THE SCALE RUNS DESCENDING**: `A+` is the best and `F` the worst, and the letters are BANDS — `B−` is the BOTTOM of the B band, so the whole C band (`C+ · C · C−`) sits **BELOW** `B−`. **`B−` is the lowest acceptable grade**; below it the ADR is rejected and the reasons are recorded. The repo's own precedent settles the reading: ADR-039 graded **C+ → REQUEST-CHANGES** and **B− → ACCEPT**. **A bare letter with no per-criterion findings is not a grade**: the verdict carries the grade AND the evidence that set it, and the reviewer must **audit** the grade.
