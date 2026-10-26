@@ -149,10 +149,20 @@
   takes the FULL QA-stage code review (`A` floor, team lead, `## Audit`
   row, `L8`); 5 lines or fewer may close on the narrow path. The count is
   `git diff --numstat` over production paths, excluding tests, docs,
-  migrations, generated code, lockfiles and formatting-only changes, and
-  ambiguity counts as MORE than 5. Risk escalates regardless of size: any
-  fix touching auth/authz, crypto or key handling, tenant isolation / RLS,
-  schema or migrations, or a PII path takes the full review.
+  migrations, generated code, lockfiles and formatting-only changes. It
+  counts ADDED AND REMOVED lines, so "5" is really about 2-3 lines
+  rewritten, and it is counted PER TICKET, not per commit — splitting one
+  fix across several small commits does not earn the exemption. Ambiguity
+  counts as MORE than 5.
+
+  Risk escalates regardless of size — any fix touching auth/authz, crypto
+  or key handling, tenant isolation / RLS, schema or migrations, a PII
+  path, CONCURRENCY OR LOCKING, RESOURCE LIMITS (timeouts, pool/buffer/
+  retry sizes), SERIALIZATION OR A WIRE FORMAT, or CACHE INVALIDATION
+  takes the full review.
+
+  A fix that makes the reproduction pass while the cause survives is a
+  SYMPTOM PATCH — a `C` under criterion `F` at best, regardless of size.
   Source of truth: `docs/house-rules.md` -> "Bugfix tickets". -->
 
 **Steps to reproduce**
