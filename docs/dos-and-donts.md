@@ -51,6 +51,8 @@ Quick reference for all agents. See [house-rules.md](./house-rules.md) for full 
 - ✅ Include commit SHAs when closing tickets
 - ✅ Separate Dev, Testing agent, and QA roles
 - ✅ Code review (A floor): grade the delivered code in the QA stage — seven criteria, `A` floor, team lead, never the implementer
+- ✅ Bugfix: keep the fix narrow — only the defective path — and record the exact reproduction steps (expected vs actual, where it reproduces) plus the fix (steps or snippet, `file:line`) in `## Reproduction` or `## Plan`
+- ✅ Bugfix above 5 lines of production code: take the full QA code review (`A` floor); 5 lines or fewer may take the narrow path — but any size touching auth/authz, crypto, tenant isolation, schema/migrations or a PII path takes the full review
 - ✅ Follow best practices — lint, format, test, handle errors
 - ✅ Use existing code patterns as reference
 - ✅ Argue if a task violates architecture, security, or quality principles
@@ -78,6 +80,8 @@ Quick reference for all agents. See [house-rules.md](./house-rules.md) for full 
 - ❌ Use `SELECT *`
 - ❌ Commit binary artifacts (build outputs go to `tmp/` or `bin/`)
 - ❌ Use `go vet` failing code
+- ❌ Widen a bugfix beyond its defective path — drive-by refactors, opportunistic features, reformatting untouched lines
+- ❌ Close a bugfix ticket with no reproduction steps, or with the fix described only as "fixed it"
 - ❌ Use unauthenticated endpoints
 - ❌ Store plaintext secrets in logs
 - ❌ Bypass the QA gate
