@@ -10,7 +10,7 @@
 - **Agents (lifecycle):** supervisor (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-10-27
 - **Linked sessions:** `docs/sessions/2026-10-27.md`
-- **Linked tickets:** [TKT-051](TKT-051-client-journey-impl.md) (parent), [TKT-051a](TKT-051a-backend-apis.md) (gRPC contract + port owner), [TKT-051f](TKT-051f-booking-read-audit-emitter.md) (emitter dependency), [TKT-051h](TKT-051h-booking-caller-identity-seam.md) (identity dependency), [TKT-051i](TKT-051i-gateway-booking-read-leg.md) (gateway consumer), [ADR-039](../adr/ADR-039-client-journey-booking-slots-transport.md) (D9/D18b/D25/D30d/D30e)
+- **Linked tickets:** [TKT-051](TKT-051-client-journey-impl.md) (parent), [TKT-051a](TKT-051a-backend-apis.md) (gRPC contract + port owner), [TKT-051f](TKT-051f-booking-read-audit-emitter.md) (emitter dependency), [TKT-051h](TKT-051h-booking-caller-identity-seam.md) (identity dependency), [TKT-051i](TKT-051i-gateway-booking-read-leg.md) (gateway consumer), [TKT-051j](TKT-051j-availability-grpc-registration.md) (shares the `server.go` registration/auth block), [ADR-039](../adr/ADR-039-client-journey-booking-slots-transport.md) (D9/D18b/D25/D30d/D30e)
 
 ## Goal
 
@@ -132,6 +132,7 @@ cd apps/core && go test ./internal/server/ ./internal/booking/ -count=1
 
 ## Risks / open questions
 
+- **Risk (shared registration/auth block).** [TKT-051j](TKT-051j-availability-grpc-registration.md) owns the availability service registration in the same `server.go` block this ticket touches, while this ticket owns the enforced-set swap at `server.go:1122` (`NewAvailabilityBookingSearchEnforcedMethodSet()`). Sequence 051j first, or land the two together: registering availability without the widened enforced set leaves it unauthenticated, and widening the set before registration enforces a method that does not exist. An interleaved edit to the block is recorded, never reverted.
 - **Risk (dependency chain).** TKT-051f and TKT-051h must land before this ticket can emit the audit decision and resolve the caller. If either slips, the read path stays refused; this ticket does not stub either seam.
 - **Risk (ordering refactor).** Moving the audit decision ahead of `store.Get` touches `booking.Service.Get`, which other callers use. The refactor must preserve the existing authorization and projection semantics and add a test for the unchanged path, not just the new ordering.
 - **Risk (tenant id form).** `authz.TenantContext.TenantID` is a UUID string, not a slug. A parse failure must fail closed; falling back to a slug from the request would be a cross-tenant read.

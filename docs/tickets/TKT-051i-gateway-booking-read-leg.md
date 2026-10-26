@@ -10,7 +10,7 @@
 - **Agents (lifecycle):** supervisor (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-10-27
 - **Linked sessions:** `docs/sessions/2026-10-27.md`
-- **Linked tickets:** [TKT-051](TKT-051-client-journey-impl.md) (parent), [TKT-051g](TKT-051g-core-booking-read-transport.md) (core dependency), [TKT-051a](TKT-051a-backend-apis.md) (gateway module owner), [ADR-039](../adr/ADR-039-client-journey-booking-slots-transport.md) (D6/D6f/D11/D12a/D16/D30b)
+- **Linked tickets:** [TKT-051](TKT-051-client-journey-impl.md) (parent), [TKT-051g](TKT-051g-core-booking-read-transport.md) (core dependency), [TKT-051j](TKT-051j-availability-grpc-registration.md) (create path's availability dependency), [TKT-051a](TKT-051a-backend-apis.md) (gateway module owner), [ADR-039](../adr/ADR-039-client-journey-booking-slots-transport.md) (D6/D6f/D11/D12a/D16/D30b)
 
 ## Goal
 
@@ -124,6 +124,7 @@ cd apps/gateway && npx nx test gateway --runInBand
 
 ## Risks / open questions
 
+- **Risk (availability dependency on the create path).** The create path calls `querySlots` (`booking.controller.ts:135`), which fails today because core never registers `AvailabilityService`. [TKT-051j](TKT-051j-availability-grpc-registration.md) fixes that core-side cause; this ticket's read leg does not depend on it, but the create path's end-to-end success does. The gateway error mapping stays this ticket's scope — 051j changes core codes, not the filter.
 - **Risk (core dependency).** The gateway leg cannot return a booking until TKT-051g registers and serves `GetBooking`. If 051g slips, this ticket can land the call and filter but its HTTP success test needs a stubbed gRPC client; the test must inject a fake `BookingJourneyServiceClient`, never a live core.
 - **Risk (error mapping).** The gRPC error message carries the machine code in the `"<CODE>: ..."` form. A core error that does not follow that form becomes `upstream_error`/502. That is the fail-closed behavior; it must not be "fixed" by guessing a code.
 - **Risk (filter scope).** A module-scoped `APP_FILTER` on the booking module renders booking-leg errors only. If a future booking route is mounted outside `BookingModule`, it will not inherit the filter; the registration must stay in the module that owns the controller.

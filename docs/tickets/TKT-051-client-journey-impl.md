@@ -26,6 +26,7 @@ Ship a working client onboarding journey: self-registration → provider discove
 | [TKT-051g](TKT-051g-core-booking-read-transport.md) | Core booking read transport (`GetBooking` reachable, scoped and routed) | draft | — |
 | [TKT-051h](TKT-051h-booking-caller-identity-seam.md) | Booking caller-identity seam (`CallerIdentityResolver` + `SelectRole`) | draft | — |
 | [TKT-051i](TKT-051i-gateway-booking-read-leg.md) | Gateway booking read leg (`GET /api/v1/bookings/:id` calls `GetBooking`) | draft | — |
+| [TKT-051j](TKT-051j-availability-grpc-registration.md) | Availability gRPC registration (`QuerySlots` reachable and authenticated) | draft | — |
 
 - Handoff (TKT-051c closed `done` 2026-10-15): next TKT-051b C1 entry wiring; entry state: provisional session plus Join upgrade path; evidence: [TKT-051c](TKT-051c-provisional-entry.md) `## Audit` close verdict; landing SHAs `001e190b` impl, `00695ad6` testing, `17ce14d7` qa, `b8e272ee` doc-integrity, `39bd8c85` close.
 

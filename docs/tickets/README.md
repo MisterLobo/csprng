@@ -487,5 +487,6 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-051g](TKT-051g-core-booking-read-transport.md) | Core booking read transport — `GetBooking` reachable, scoped and routed through `booking.Service.Get` | feature  | backend, security | draft | P3 |
 | [TKT-051h](TKT-051h-booking-caller-identity-seam.md) | Booking caller-identity seam — concrete `CallerIdentityResolver` + `bookingconfig.SelectRole` | feature  | backend, security | draft | P3 |
 | [TKT-051i](TKT-051i-gateway-booking-read-leg.md) | Gateway booking read leg — `GET /api/v1/bookings/:id` calls `GetBooking` and renders the documented statuses | feature  | backend, security | draft | P3 |
+| [TKT-051j](TKT-051j-availability-grpc-registration.md) | Availability gRPC registration — `AvailabilityService.QuerySlots` registered and authenticated from the JWT tenant context | feature  | backend, security | draft | P3 |
 
 <!-- TKT-286 family (rows removed 2026-10-20): a short-lived join-ticket precursor family was cut 2026-10-20 in `1336688d`/`1ea3aa05`, closed `superseded` and FREED the same day per user direction (folded under TKT-207 as children TKT-207i/j/k/l — see TKT-207 row 20 and the parent, and docs/sessions/2026-10-20.md). The numbering is free for other purposes; the record lives in git history + the session log. -->
