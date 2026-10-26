@@ -86,8 +86,8 @@ Core operating principles and forbidden rules for all agents.
 
 | Runtime | Build / compiler | Deprecation | Lint |
 | --- | --- | --- | --- |
-| Go (`apps/core`, `apps/signal`, …) | `go build ./...` + `go vet ./...` — Go has no compiler-warning tier; `vet` is the analyzer | `staticcheck -checks SA1019 ./...` — **`go vet` does NOT detect deprecated identifiers** | `gofmt -l` for formatting; `staticcheck` for the rest |
-| TS (`apps/gateway`, `apps/web`) | `npx tsc --noEmit` | `@typescript-eslint/no-deprecated` — available at the installed `typescript-eslint` 8.70.0, **not yet enabled** in `eslint.config.mjs` | `npx eslint <paths>` / `nx run <project>:lint` |
+| Go (`apps/core`, `apps/signal`, …) | `go build ./...` + `go vet ./...` — Go has no compiler-warning tier; `vet` is the analyzer | `go tool staticcheck -checks SA1019 ./...` (wired fail-closed via `scripts/gate-go-deprecated.sh` in `.husky/pre-commit`; `go vet` does NOT detect deprecated identifiers) | `gofmt -l` for formatting; `go tool staticcheck` for the rest |
+| TS (`apps/gateway`, `apps/web`) | `npx tsc --noEmit` | `@typescript-eslint/no-deprecated` — enabled as `'error'` in root `eslint.config.mjs` with `projectService: true` | `npx eslint <paths>` / `nx run <project>:lint` |
 | Rust (`apps/parser`, …) | `cargo check` | `cargo check` emits `#[deprecated]` warnings natively | `cargo clippy` |
 
 **Scoping is load-bearing:** every instrument is run against the ticket's touched packages, never corpus-wide. A pre-existing warning in a file this ticket did not touch is not this ticket's finding — record it as a follow-up. (This is the corpus-wide-gate lesson applied to review: a bar that fails on someone else's drift is unsatisfiable.)
