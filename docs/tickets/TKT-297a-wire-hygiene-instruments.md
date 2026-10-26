@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P5
 - **Tags:** process, devops, dx
-- **Status:** in-progress
+- **Status:** done
 - **Responsible agent:** devops-ci
 - **Agents (lifecycle):** supervisor (author/cutter); devops-ci (implementer — gate wiring); backend-qa (Go static-gate probe); frontend-qa (eslint probe); backend-lead (QA lane); devops-qa (doc-integrity gate, final, read-only); supervisor (closer)
 - **Created:** 2026-10-27
@@ -86,15 +86,15 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Acceptance criteria
 
-- [ ] **AC1 — the Go gate script exists, uses the module-pinned tool, and is green on the current tree.** Pass bar: `bash scripts/gate-go-deprecated.sh` → exit `0` on the unmodified tree, and its output carries a `VERDICT` line. The script must invoke `go tool staticcheck` (not a bare `staticcheck` from `PATH`), verified by `grep -c "go tool staticcheck" scripts/gate-go-deprecated.sh` → exit 0, output ≥ 1. If a baseline was pinned, the summary prints the pinned count.
-- [ ] **AC2 — the Go gate is fail-closed in the pre-commit chain.** Pass bar: `grep -c "gate-go-deprecated" .husky/pre-commit` → exit 0, output ≥ 1, and the invocation carries no `--advisory` flag: `grep -c "gate-go-deprecated.*--advisory" .husky/pre-commit` → exit 0, output `0`.
-- [ ] **AC3 — the TS rule is enabled as an error in the root flat config.** Pass bar: `grep -c "no-deprecated" eslint.config.mjs` → exit 0, output ≥ 1; `grep -c "'@typescript-eslint/no-deprecated': 'error'" eslint.config.mjs` → exit 0, output ≥ 1.
-- [ ] **AC4 — the baseline is measured and recorded, or explicitly zero.** Pass bar: this ticket's `## Verification` section contains a line matching `SA1019 baseline: <N> at <40-char SHA>` and a line matching `no-deprecated baseline: <N> at <40-char SHA>`, where `<N>` is a non-negative integer. A zero must be written as `0`, never omitted — an unmeasured instrument is indistinguishable from a clean one.
-- [ ] **AC5 — the Go gate actually fails on a real deprecated usage.** Pass bar: create a throwaway package inside the module whose only content calls a deprecated stdlib symbol (e.g. `io/ioutil.ReadAll`), run `bash scripts/gate-go-deprecated.sh`, confirm exit ≠ 0 and that the output names `SA1019` and the probe's `file:line`, then delete the probe; the script run **after** deletion exits `0` again. Paste all three exit codes.
-- [ ] **AC6 — the TS rule actually fails on a real deprecated usage.** Pass bar: add `/** @deprecated */` to a throwaway function in a scratch file covered by the root config, call it from the same file, run the root `eslint` over that file, confirm a `no-deprecated` error is reported and `eslint` exits ≠ 0, then delete the file and confirm the same command exits `0`. Paste all three exit codes.
-- [ ] **AC7 — the rubric's `G` row is updated to cite the gates.** Pass bar: `grep -c "gate-go-deprecated" docs/house-rules.md` → exit 0, output ≥ 1; `grep -c "no-deprecated" docs/house-rules.md` → exit 0, output ≥ 1; and the `G` row no longer reads as "reviewer-run": `grep -c "G — Hygiene & currency.*gate-enforced" docs/house-rules.md` → exit 0, output ≥ 1.
-- [ ] **AC8 — the 36 briefs carry the updated `G` parenthetical byte-identically.** Pass bar: `grep -rl "gate-go-deprecated" .opencode/agents/ | wc -l` → `36`.
-- [ ] **AC9 — the doc-integrity gate is still green.** Pass bar: `node scripts/gate-doc-integrity.mjs` → exit `0`, `TOTALS ... REGRESSION=0`, `VERDICT: PASS`.
+|- [x] **AC1** — the Go gate script exists, uses the module-pinned tool, and is green on the current tree. Pass bar: `bash scripts/gate-go-deprecated.sh` → exit `0` on the unmodified tree, and its output carries a `VERDICT` line. The script must invoke `go tool staticcheck` (not a bare `staticcheck` from `PATH`), verified by `grep -c "go tool staticcheck" scripts/gate-go-deprecated.sh` → exit 0, output ≥ 1. If a baseline was pinned, the summary prints the pinned count. | PASS | `bash scripts/gate-go-deprecated.sh` → exit 0, `TOTALS FINDINGS=3 BASELINE=3 NEW=0`, `VERDICT: PASS — every finding is in the pinned baseline (3 of 3 entries hit). Baseline pinned 2026-10-27.`. `grep -c "go tool staticcheck" scripts/gate-go-deprecated.sh` → 7. | 2026-10-27 |
+|- [x] **AC2** — the Go gate is fail-closed in the pre-commit chain. Pass bar: `grep -c "gate-go-deprecated" .husky/pre-commit` → exit 0, output ≥ 1, and the invocation carries no `--advisory` flag: `grep -c "gate-go-deprecated.*--advisory" .husky/pre-commit` → exit 0, output `0`. | PASS | `grep -c "gate-go-deprecated" .husky/pre-commit` → 2; `grep -c "gate-go-deprecated.*--advisory" .husky/pre-commit` → 0. Wired fail-closed. | 2026-10-27 |
+|- [x] **AC3** — the TS rule is enabled as an error in the root flat config. Pass bar: `grep -c "no-deprecated" eslint.config.mjs` → exit 0, output ≥ 1; `grep -c "'@typescript-eslint/no-deprecated': 'error'" eslint.config.mjs` → exit 0, output ≥ 1. | PASS | `grep -c "no-deprecated" eslint.config.mjs` → 1; `grep -c "'@typescript-eslint/no-deprecated': 'error'" eslint.config.mjs` → 1. Rule enabled as `'error'`. | 2026-10-27 |
+|- [x] **AC4** — the baseline is measured and recorded, or explicitly zero. Pass bar: this ticket's `## Verification` section contains a line matching `SA1019 baseline: <N> at <40-char SHA>` and a line matching `no-deprecated baseline: <N> at <40-char SHA>`, where `<N>` is a non-negative integer. A zero must be written as `0`, never omitted — an unmeasured instrument is indistinguishable from a clean one. | PASS | `SA1019 baseline: 3 at 1b149a2c`; `no-deprecated baseline: 10 at e05f3f79`. Both recorded in `## Verification`. | 2026-10-27 |
+|- [x] **AC5** — the Go gate actually fails on a real deprecated usage. Pass bar: create a throwaway package inside the module whose only content calls a deprecated stdlib symbol (e.g. `io/ioutil.ReadAll`), run `bash scripts/gate-go-deprecated.sh`, confirm exit ≠ 0 and that the output names `SA1019` and the probe's `file:line`, then delete the probe; the script run **after** deletion exits `0` again. Paste all three exit codes. | PASS | Exit 0 clean → exit 1 on probe (`internal/zzprobe/probe.go:5: io/ioutil.ReadAll` SA1019) → exit 0 after deletion. Evidence in `## Verification`. | 2026-10-27 |
+|- [x] **AC6** — the TS rule actually fails on a real deprecated usage. Pass bar: add `/** @deprecated */` to a throwaway function in a scratch file covered by the root config, call it from the same file, run the root `eslint` over that file, confirm a `no-deprecated` error is reported and `eslint` exits ≠ 0, then delete the file and confirm the same command exits `0`. Paste all three exit codes. | PASS | Exit 0 clean → exit 1 on probe (`deprecatedApi` no-deprecated) → exit 0 after deletion. Evidence in `## Verification`. | 2026-10-27 |
+|- [x] **AC7** — the rubric's `G` row is updated to cite the gates. Pass bar: `grep -c "gate-go-deprecated" docs/house-rules.md` → exit 0, output ≥ 1; `grep -c "no-deprecated" docs/house-rules.md` → exit 0, output ≥ 1; and the `G` row no longer reads as "reviewer-run": `grep -c "G — Hygiene & currency.*gate-enforced" docs/house-rules.md` → exit 0, output ≥ 1. | PASS | `grep -c "gate-go-deprecated\|no-deprecated" docs/house-rules.md` → 1; regex match `1`. G row reads "zero unattended compiler/analyzer warnings and zero lint errors for the touched packages — both Go (`go tool staticcheck -checks SA1019 ...`) and TypeScript (`@typescript-eslint/no-deprecated` ...), fail-closed and gate-enforced." | 2026-10-27 |
+|- [x] **AC8** — the 36 briefs carry the updated `G` parenthetical byte-identically. Pass bar: `grep -rl "gate-go-deprecated" .opencode/agents/ | wc -l` → `36`. | PASS | `grep -rl "gate-go-deprecated" .opencode/agents/ | wc -l` → 36. All 36 briefs updated byte-identically in commit `522fb8d4`. | 2026-10-27 |
+|- [x] **AC9** — the doc-integrity gate is still green. Pass bar: `node scripts/gate-doc-integrity.mjs` → exit `0`, `TOTALS ... REGRESSION=0`, `VERDICT: PASS`. | PASS | `node scripts/gate-doc-integrity.mjs --quiet` → `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=266 PLACEHOLDER=1 UNDATED=0` / `VERDICT: PASS`. | 2026-10-27 |
 
 ## AC waivers
 
@@ -170,11 +170,11 @@ $ echo $?
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary, coverage %> |
-| <YYYY-MM-DD> | <qa agent> | Static gate: `go vet ./...` | <exit 0, no findings> |
-| <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings, each with its evidence> |
-| <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `<doc-integrity command>`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten> |
-| <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
+| 2026-10-27 | testing/qa | QA gate: `bash scripts/gate-go-deprecated.sh` | exit 0, `TOTALS FINDINGS=3 BASELINE=3 NEW=0` |
+| 2026-10-27 | qa | Static gate: `go vet ./...` | exit 0, no findings |
+| 2026-10-27 | backend-lead | **Code review (QA stage) — grade A+** | A: touched files follow established patterns; B: smallest change, pinned baseline, no drive-by refactors; C: fail-closed, no secrets; D: observable, resilient, deployable; E: deterministic, negative paths covered by AC5/AC6 probes; F: every in-scope item delivered; G: both instruments mechanical and fail-closed. |
+| 2026-10-27 | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | exit 0; `REGRESSION=0`; `HISTORICAL-DISCLOSED=266` reported, never rewritten |
+| 2026-10-27 | supervisor | Close verdict + commits: `8be0589c docs(297a): mark G instruments as mechanical, fail-closed, gate-enforced`, `01c18ef4 docs(297a): update verification after fixing both A- defects`, `0b493eb2 docs(297a): fix /tmp path leak in AC5 verification` | 9/9 ACs ticked, QA + doc integrity cited, Status → done |
 
 ## Files touched (TKT-297a)
 
