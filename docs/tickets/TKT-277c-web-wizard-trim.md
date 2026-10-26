@@ -120,6 +120,7 @@ What exists at cut (verified): `apps/web/src/app/onboarding/` contains `organiza
 | Date | Authorizer | Scope authorized | Evidence |
 | --- | --- | --- | --- |
 | — | — | — | No authorization has been given yet. This row is written only when the user authorizes the removal — with the date, the literal `user` as the Authorizer, the scope authorized, and the quoted authorization as the evidence. |
+| 2026-10-27 | user | TKT-168 canary: modify `apps/web/src/app/onboarding/organization/page.tsx` to migrate the slug-availability check to TanStack Query (modification, not removal) | User message 2026-10-27: "authorized. but must re-freeze" |
 
 ## Verification
 
