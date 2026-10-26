@@ -53,6 +53,8 @@ Quick reference for all agents. See [house-rules.md](./house-rules.md) for full 
 - ✅ Code review (A floor): grade the delivered code in the QA stage — seven criteria, `A` floor, team lead, never the implementer
 - ✅ Bugfix: keep the fix narrow — only the defective path — and record the exact reproduction steps (expected vs actual, where it reproduces) plus the fix (steps or snippet, `file:line`) in `## Reproduction` or `## Plan`
 - ✅ Bugfix above 5 lines of production code: take the full QA code review (`A` floor); 5 lines or fewer may take the narrow path — but any size touching auth/authz, crypto, tenant isolation, schema/migrations or a PII path takes the full review
+- ✅ Production-grade = **two running modes, both exercised**: a no-infra dev/test mode behind a seam (in-mem/fake adapters — what the test suite runs on) and a prod mode against real infra; the dev mode must refuse to boot when the environment is production
+- ✅ Code that genuinely needs infra: deploy a **scratch** instance for iteration — sanctioned venue first (`pgtest` on 15432, never 5432), else a disposable one named in the ticket's `## Plan` — and keep the suite infra-free with a fake adapter
 - ✅ Follow best practices — lint, format, test, handle errors
 - ✅ Use existing code patterns as reference
 - ✅ Argue if a task violates architecture, security, or quality principles
@@ -82,6 +84,8 @@ Quick reference for all agents. See [house-rules.md](./house-rules.md) for full 
 - ❌ Use `go vet` failing code
 - ❌ Widen a bugfix beyond its defective path — drive-by refactors, opportunistic features, reformatting untouched lines
 - ❌ Close a bugfix ticket with no reproduction steps, or with the fix described only as "fixed it"
+- ❌ Grade a ticket down for not building hardening infra (TLS/mTLS, rate limits, KMS-backed keys, retention, WAF) — that is infrastructure and configuration, not code
+- ❌ Let a dev/test mode serve production traffic, or point iteration at the durable cluster
 - ❌ Use unauthenticated endpoints
 - ❌ Store plaintext secrets in logs
 - ❌ Bypass the QA gate
