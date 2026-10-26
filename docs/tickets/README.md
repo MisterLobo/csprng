@@ -483,6 +483,6 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-297a](TKT-297a-wire-hygiene-instruments.md) | Wire the hygiene instruments so criterion `G` is gate-enforced — `staticcheck -checks SA1019` in the pre-commit chain and `@typescript-eslint/no-deprecated` as an error, adopted from a pinned baseline | feature | process, devops, dx | done | P5 |
 | [TKT-168a](TKT-168a-client-state-test-and-bundle-followup.md) | TKT-168 follow-up: abort/error-mapping tests and bundle-impact record | feature  | frontend, testing, performance | open | P5 |
 | [TKT-168b](TKT-168b-dev-only-react-query-devtools.md) | Dev-only TanStack Query Devtools for apps/web (no production devtools) | feature  | frontend, dx, tooling | open | P8 |
-| [TKT-298](TKT-298-booking-read-audit-emitter.md) | Booking read-audit emitter — concrete sink for `booking.ReadAuditSink` (ADR-039 D30d) | feature  | backend, audit, booking | open | P4 |
+| [TKT-051f](TKT-051f-booking-read-audit-emitter.md) | Booking read-audit emitter — concrete sink for `booking.ReadAuditSink` (ADR-039 D30d) | feature  | backend, audit, booking | draft | P4 |
 
 <!-- TKT-286 family (rows removed 2026-10-20): a short-lived join-ticket precursor family was cut 2026-10-20 in `1336688d`/`1ea3aa05`, closed `superseded` and FREED the same day per user direction (folded under TKT-207 as children TKT-207i/j/k/l — see TKT-207 row 20 and the parent, and docs/sessions/2026-10-20.md). The numbering is free for other purposes; the record lives in git history + the session log. -->

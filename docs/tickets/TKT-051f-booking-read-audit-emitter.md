@@ -1,11 +1,11 @@
 <!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
 
-# Ticket: Booking read-audit emitter (the sink for `booking.ReadAuditSink`)
+# Ticket: TKT-051f — Booking read-audit emitter (the sink for `booking.ReadAuditSink`)
 
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** backend, audit, booking
-- **Status:** open
+- **Status:** draft
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** supervisor (author/cutter)
 - **Created:** 2026-10-27
