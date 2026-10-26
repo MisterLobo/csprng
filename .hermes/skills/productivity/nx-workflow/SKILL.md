@@ -75,7 +75,7 @@ Use `delegate_task` with:
    - Minimum 60% for `internal/` packages
 3. **QA** runs static analysis (delegated)
    - `go vet`, `prettier --check`, `eslint`
-4. **Team lead performs the code review** (user directive 2026-10-26) — never the implementer, never the dev agent
+4. **The QA-stage code review is performed by the team lead** (user directive 2026-10-26) — never the implementer, never the dev agent
    - Seven criteria: **A Quality**, **B Pragmatic**, **C Secure**, **D Production-grade**, **E Testability**, **F Goal & Scope conformance**, **G Hygiene & currency**
    - **`A` is the hard floor** — `A` and `A+` pass, `A−` and below FAIL (REQUESTED-CHANGES/REJECTED) and the ticket does not close
    - **Preconditions:** nothing uncommitted in the ticket's paths; every file in scope committed under this ticket's own `Refs:` footer; the toolchain clean for the touched paths
@@ -146,6 +146,12 @@ Every material decision in a ticket MUST include: Decision, Reasoning, and Alter
 **Mechanism:** The ticket template requires a Decision log section. Tickets created without it (or with incomplete entries) fail to capture why a path was taken — future readers cannot distinguish deliberate choices from accidents. Every time a non-trivial choice is made during implementation, record it in the ticket's Decision log before moving on.
 
 ## Pitfalls
+
+### A Stub Passes Every Mechanical Bar — The QA-Stage Code Review Is What Catches It
+
+A ticket can satisfy every mechanical gate and still deliver nothing. The AC greps pass because the file contains the token; the doc-integrity gate passes because the required sections exist; the suite passes because the test asserts the stub's own behaviour. The **QA-stage code review** is the only step that reads the delivered code against the ticket's **Goal** and **Scope**, so skipping it — or running it as a rubber stamp — is exactly how a green pipeline ships an empty change. The reviewer must be a team lead or the owning lane's lead, **never the implementer and never the dev agent**, and the verdict must carry a grade plus the per-criterion findings that set it: a bare letter is not a grade.
+
+**Mechanism:** every other gate asks "does this shape exist?". Only the review asks "does this do what the ticket said, the way this repo builds things?" — which is precisely the question a stub is built to survive.
 
 ### Production-grade Means Two Modes, Not Hardening
 
