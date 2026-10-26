@@ -91,6 +91,21 @@ Core operating principles and forbidden rules for all agents.
 
 **Scoping is load-bearing:** every instrument is run against the ticket's touched packages, never corpus-wide. A pre-existing warning in a file this ticket did not touch is not this ticket's finding — record it as a follow-up. (This is the corpus-wide-gate lesson applied to review: a bar that fails on someone else's drift is unsatisfiable.)
 
+### Bugfix tickets — narrow, reviewed above 5 lines, reproducible from the ticket
+
+A `fix`-type ticket carries three extra requirements (user directive 2026-10-26).
+
+**The fix is scoped and narrow.** It touches only the defective code path — no drive-by refactors, no opportunistic features, no reformatting of untouched lines, no "while I'm here" cleanup. Criterion **B — Pragmatic** of the code review is where this is graded, and a fix that widens beyond its path is a REQUESTED-CHANGES finding even when the defect is genuinely fixed.
+
+**More than 5 lines of code → the full code review.** A bugfix whose production-code change is **5 lines or fewer** may close on the narrow path (tests + static analysis + the doc-integrity gate) **without** the QA-stage code review. **More than 5 lines takes the full review** — the `A` floor, the team-lead reviewer, the `## Audit` row, and `L8`. The count is `git diff --numstat` over the ticket's production paths, **excluding** tests, docs, migrations, generated code, lockfiles and formatting-only changes; when the count is ambiguous it is treated as **more than 5** — fail-closed, because the cheap error is a review that was not needed and the expensive one is a defect that shipped unreviewed.
+
+**Risk escalates regardless of size.** A fix of **any** size that touches authentication or authorization, crypto or key handling, tenant isolation / RLS, a schema or migration, or a PII path takes the **full** code review. Five lines inside an authz check is not a small change: the line count is a cheap mechanical proxy for **effort**, never for **blast radius**.
+
+**The ticket records reproduction and fix.** A bugfix ticket MUST carry both, in a dedicated `## Reproduction` section or its `## Plan`:
+
+- **Reproduction** — the exact steps that trigger the bug, the expected result, the actual result, and the environment/commit where it reproduces. "It doesn't work" is not a reproduction; a reproduction another engineer can follow without asking a question is.
+- **The fix** — the steps taken, or the code snippet that constitutes the fix, with `file:line`. This is what makes the 5-line threshold auditable, and what lets a later reader see the defect and its correction in one place.
+
 ### Test database venues
 
 A dedicated scratch Postgres **already exists** for test work. Creating a private venue is not a neutral convenience: it collides with parallel lanes, leaves residue nobody tracks, and — for an isolation test — can silently assert nothing.

@@ -129,6 +129,43 @@
   present. The TRUTH of the stated boundaries is graded by QA/review,
   never by the gate. -->
 
+## Reproduction (bugfix tickets — REQUIRED)
+
+<!-- BUGFIX RULE (user directive 2026-10-26, binding on `fix`-type tickets):
+  A bugfix ticket MUST record BOTH halves, here or in `## Plan`:
+
+  1. REPRODUCTION — the exact steps that trigger the bug, the expected
+     result, the actual result, and the environment/commit where it
+     reproduces. "It doesn't work" is not a reproduction; a reproduction
+     another engineer can follow without asking a question is.
+  2. THE FIX — the steps taken, or the code snippet that constitutes the
+     fix, with `file:line`. This is what makes the 5-line threshold
+     auditable, and what lets a later reader see the defect and its
+     correction in one place.
+
+  The fix must be SCOPED AND NARROW — only the defective code path, no
+  drive-by refactors, no opportunistic features, no reformatting of
+  untouched lines. A fix whose production-code change exceeds 5 lines
+  takes the FULL QA-stage code review (`A` floor, team lead, `## Audit`
+  row, `L8`); 5 lines or fewer may close on the narrow path. The count is
+  `git diff --numstat` over production paths, excluding tests, docs,
+  migrations, generated code, lockfiles and formatting-only changes, and
+  ambiguity counts as MORE than 5. Risk escalates regardless of size: any
+  fix touching auth/authz, crypto or key handling, tenant isolation / RLS,
+  schema or migrations, or a PII path takes the full review.
+  Source of truth: `docs/house-rules.md` -> "Bugfix tickets". -->
+
+**Steps to reproduce**
+
+1. ...
+2. ...
+
+**Expected:** <what should happen>
+**Actual:** <what happens instead>
+**Reproduces on:** <commit / environment>
+
+**The fix** — <the steps taken, or the code snippet, with `file:line`>
+
 ## Implementation details
 
 <!-- IMPL-DETAILS RULE (user directive 2026-10-15, binding on new tickets):
