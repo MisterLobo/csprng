@@ -75,7 +75,12 @@ Use `delegate_task` with:
    - Minimum 60% for `internal/` packages
 3. **QA** runs static analysis (delegated)
    - `go vet`, `prettier --check`, `eslint`
-4. **Done** only if tests pass AND static analysis clean
+4. **Team lead performs the code review** (user directive 2026-10-26) — never the implementer, never the dev agent
+   - Seven criteria: **A Quality**, **B Pragmatic**, **C Secure**, **D Production-grade**, **E Testability**, **F Goal & Scope conformance**, **G Hygiene & currency**
+   - **`A` is the hard floor** — `A` and `A+` pass, `A−` and below FAIL (REQUESTED-CHANGES/REJECTED) and the ticket does not close
+   - **Preconditions:** nothing uncommitted in the ticket's paths; every file in scope committed under this ticket's own `Refs:` footer; the toolchain clean for the touched paths
+   - Verdict → a `## Audit` row with a `-lead` owner and a `grade A`/`grade A+` token; without it `gate-doc-integrity.mjs` check `L8` reports a REGRESSION and blocks
+5. **Done** only if tests pass AND static analysis clean AND the code review graded `A`/`A+` AND the doc-integrity gate exits `0`
 
 ### Ticket Status Flow
 
@@ -141,6 +146,16 @@ Every material decision in a ticket MUST include: Decision, Reasoning, and Alter
 **Mechanism:** The ticket template requires a Decision log section. Tickets created without it (or with incomplete entries) fail to capture why a path was taken — future readers cannot distinguish deliberate choices from accidents. Every time a non-trivial choice is made during implementation, record it in the ticket's Decision log before moving on.
 
 ## Pitfalls
+
+### The Code Review's Precondition: No Uncommitted Work
+
+The code review does not start while anything in the ticket's paths is uncommitted. Two bars, not one: `git status --short -- <the ticket's paths>` must be empty, **and** every file in scope must have a landing commit carrying this ticket's own `Refs:` footer.
+
+**Mechanism:** a commit swept into another lane's commit is _clean_ — `git status` cannot see it — so a clean tree alone is not enough; the footer is how a misattributed landing is caught. And the reviewer cannot grade a state the tree does not fully hold. Commit your own slice **before** the review, never after.
+
+### A Stub Passes Every Mechanical Bar
+
+The code review is what catches a stub. A page or component can pass render-based, existence-based and grep-based AC bars while containing only hardcoded data and comments saying `stubbed`/`unwired` — a "no mock data" bar grepping `mock|fixture|hardcod` never sees `stubbed`. The reviewer verifies the deliverable actually implements the Goal: real fetch calls, state transitions, error paths.
 
 ### Load the Workflow Skill Before ANY Task
 

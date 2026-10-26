@@ -104,29 +104,29 @@ matters (each is a bar that is red or vacuous by construction):
    blocker.
 
 10. **Contract drift (implementation bypasses the established client).** A component
-   hand-rolls `fetch` instead of consuming the established API client module (e.g.
-   `querySlots`/`createBooking` from `api.ts`), producing a local response type whose
-   field casing (snake_case) disagrees with the client's types (camelCase). The AC bars
-   pass because the component renders, but the consumed contract ≠ compiled source — a
-   real blocker even when tests are green. Verify: grep the component for imports from the
-   established client module; if it imports only types (not functions), it is bypassing
-   the client and re-implementing transport.
+    hand-rolls `fetch` instead of consuming the established API client module (e.g.
+    `querySlots`/`createBooking` from `api.ts`), producing a local response type whose
+    field casing (snake_case) disagrees with the client's types (camelCase). The AC bars
+    pass because the component renders, but the consumed contract ≠ compiled source — a
+    real blocker even when tests are green. Verify: grep the component for imports from the
+    established client module; if it imports only types (not functions), it is bypassing
+    the client and re-implementing transport.
 
 11. **Client-fabricated value (server-authority violation).** A component invents a value
-   the server should own (e.g. `new Date(Date.now() + 15*60*1000)` for a hold expiry)
-   instead of consuming a server-issued field. The AC bar passes because the UI renders
-   a countdown, but the value is client-authoritative, violating the ticket's stated
-   decision. Verify: grep for `Date.now()` arithmetic in expiry/countdown logic; check
-   whether the consumed type carries the corresponding server field (e.g. `expires_at`).
-   If the field is absent from the type, that is a contract gap, not a feature.
+    the server should own (e.g. `new Date(Date.now() + 15*60*1000)` for a hold expiry)
+    instead of consuming a server-issued field. The AC bar passes because the UI renders
+    a countdown, but the value is client-authoritative, violating the ticket's stated
+    decision. Verify: grep for `Date.now()` arithmetic in expiry/countdown logic; check
+    whether the consumed type carries the corresponding server field (e.g. `expires_at`).
+    If the field is absent from the type, that is a contract gap, not a feature.
 
 12. **Stub passes mechanical bars ("prod not stubs").** A ticket is closed as `done`
-   with all ACs ticked, but the shipped code is a UI shell with no real logic or API
-   calls — hardcoded data, no fetch, comments saying "stubbed"/"unwired". The AC bars
-   (grep/existence/render-based) pass on the stub. Verify: read the shipped file; if it
-   contains "stubbed", "unwired", "TODO", or hardcoded sample data with no fetch call,
-   the ACs are vacuous regardless of test green. This is a class-level pitfall: mechanical
-   bars + a stub = a false `done`.
+    with all ACs ticked, but the shipped code is a UI shell with no real logic or API
+    calls — hardcoded data, no fetch, comments saying "stubbed"/"unwired". The AC bars
+    (grep/existence/render-based) pass on the stub. Verify: read the shipped file; if it
+    contains "stubbed", "unwired", "TODO", or hardcoded sample data with no fetch call,
+    the ACs are vacuous regardless of test green. This is a class-level pitfall: mechanical
+    bars + a stub = a false `done`.
 
 A HOLD verdict with five of six bars ungreenable-by-construction is a correct review: the
 ticket is not promotable because promoting would dispatch a lane whose close bar is a
@@ -172,6 +172,74 @@ carries the grade, the per-criterion findings that set it — each with the exec
 behind it — and enough of the audit trail that a reader can reconstruct why the grade is what
 it is and challenge it. A bare letter with no basis is not a grade; the grade is a finding
 like any other and is only as strong as the evidence recorded with it.
+
+## 2c. The QA-stage code review (the `A` floor)
+
+Every code-change ticket's QA stage includes a **code review** of the delivered code
+(user directive 2026-10-26), graded on the house scale
+`A+ · A · A− · B+ · B · B− · C+ · C · C− · D+ · D · D− · F`.
+Full protocol: `docs/house-rules.md` → "QA-stage code review". This summary is what a
+reviewer and a team lead need to run it.
+
+**Who performs it.** The team lead (`backend-lead` / `frontend-lead` / `database-lead` /
+`devops-lead`) or the owning lane's lead. **Never the implementer, and never the dev agent
+that wrote the change** — the author is never the acceptor.
+
+**Preconditions — the review does not start until all three hold.** A failure is
+REQUESTED-CHANGES with the precondition named and **no grade is issued** (a grade would imply
+the code was reviewed).
+
+1. **Nothing uncommitted.** `git status --short -- <the ticket's paths>` is empty. Uncommitted
+   work cannot be graded, and it is the exact hazard the concurrency protocol names: another
+   lane's commit can sweep it, or a revert can destroy it.
+2. **Committed under the ticket's own footer.** Every file in the ticket's scope has a landing
+   commit carrying this ticket's `Refs: TKT-NNN`. A swept commit is _clean_ — `git status`
+   cannot see it — so the footer is how a misattributed landing is caught.
+3. **The toolchain was run and is clean for the touched paths.** A review that grades code
+   whose build was never run is grading an intention.
+
+**What it grades — seven criteria.**
+
+| Criterion                        | A                                                                                                                                                                                                                      | B                                                                              | C                                                                                                    | F                                                                                                   |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| **A — Quality**                  | follows the repo's own patterns, lint/format/type-clean, error paths explicit, no dead code                                                                                                                            | one file departs from the established pattern with no recorded reason          | several files invent patterns, or dead code / debug leftovers are committed                          | the change does not build, or lint/type errors are committed                                        |
+| **B — Pragmatic**                | the smallest change that meets the Goal; no drive-by refactors, no speculative generality, no out-of-scope files                                                                                                       | one drive-by edit or one speculative abstraction                               | multiple out-of-scope edits, or an abstraction no caller needs                                       | the diff rewrites unrelated code, or implements a second solution to the same problem               |
+| **C — Secure**                   | fail-closed defaults, no secrets, no authz or tenant-isolation bypass, no PII in logs, least privilege                                                                                                                 | one control relies on a caller's discipline rather than the code's own default | a secret configurable but defaulting to a hardcoded value, or an unverified authz path               | a credential in code, an isolation bypass, or PII in a log                                          |
+| **D — Production-grade**         | observable, resilient, env-configurable, no hardcoded env-specific values, deployable as committed                                                                                                                     | one production concern unaddressed with no recorded reason                     | several concerns unaddressed, **or the reasoning for a deliberately non-production state is absent** | committed code that cannot run outside the author's machine, with no stated reasoning               |
+| **E — Testability**              | seams exist, tests deterministic, negative paths covered, assertions on behaviour; coverage for new logic                                                                                                              | one new path untested, or a test asserts implementation detail                 | several new paths untested, or tests are non-deterministic                                           | no tests for new logic, or tests cannot run                                                         |
+| **F — Goal & Scope conformance** | every in-scope item delivered and verified; no out-of-scope work; no stub; no contract drift                                                                                                                           | one in-scope item delivered but unverified, or one out-of-scope file touched   | a stub (hardcoded data / no real logic / `unwired`/`TODO`) or contract drift                         | the delivered code does not meet the ticket's `## Goal`                                             |
+| **G — Hygiene & currency**       | no deprecated API in the touched paths; zero unattended compiler/analyzer warnings and zero lint errors for the touched packages; every deliberate exception carries a recorded reason **and a named removal trigger** | one deliberate exception recorded with a reason but **no removal trigger**     | one unattended compiler warning or lint error in the touched paths                                   | a deprecated API in new code with no recorded reason, or a touched package that fails to build/lint |
+
+**The floor.** **`A` is the minimum pass bar.** `A` and `A+` pass; `A−` and below **FAIL**
+(REQUESTED-CHANGES or REJECTED) and the ticket does not close. This is deliberately stricter
+than the `B−` floor of §2b and of the ADR review rubric, which grade documents, not shipped
+code — those floors are unchanged.
+
+**The verdict is audited.** A bare letter is not a grade: the reviewer records the grade, the
+per-criterion findings that set it (each with its executed evidence — `file:line`, command
+output), and the reasoning.
+
+**Hard gate for closure.** A `done` ticket MUST carry a `## Audit` row recording the
+code-review grade `A` or `A+`, filed by a `-lead` owner. Enforced mechanically by
+`gate-doc-integrity.mjs` check `L8`: a `done` ticket created on or after **2026-10-26** whose
+`## Audit` carries no code-review row with a `-lead` owner and a `grade A`/`grade A+` token is
+a **REGRESSION** and blocks. `done` tickets created before that date are grandfathered, and a
+ticket with no parseable `Created:` date is grandfathered too.
+
+**Where it sits.** test → static → **code review** → doc integrity (final, read-only) → close.
+
+**Hygiene instruments, by runtime — named, because an unnamed instrument makes criterion `G`
+an eyeball check:**
+
+| Runtime          | Build / compiler                                                                    | Deprecation                                                                                                     | Lint                                           |
+| ---------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| Go               | `go build ./...` + `go vet ./...` — no compiler-warning tier; `vet` is the analyzer | `staticcheck -checks SA1019 ./...` — **`go vet` does NOT detect deprecated identifiers**                        | `gofmt -l`; `staticcheck` for the rest         |
+| TS (gateway/web) | `npx tsc --noEmit`                                                                  | `@typescript-eslint/no-deprecated` — available at the installed `typescript-eslint` 8.70.0, **not yet enabled** | `npx eslint <paths>` / `nx run <project>:lint` |
+| Rust             | `cargo check`                                                                       | `cargo check` emits `#[deprecated]` warnings natively                                                           | `cargo clippy`                                 |
+
+**Scoping is load-bearing:** run every instrument against the ticket's touched packages,
+never corpus-wide. A pre-existing warning in a file this ticket did not touch is not this
+ticket's finding — record it as a follow-up.
 
 ## 3. Metadata census — every pointer checked against the tree
 
