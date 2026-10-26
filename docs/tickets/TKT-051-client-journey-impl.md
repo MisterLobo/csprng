@@ -9,7 +9,7 @@
 - **Created:** 2026-09-07
 - **Linked sessions:** `docs/sessions/2026-09-07.md`
 - **Linked ADRs:** [ADR-007 booking/scheduling engine](../adr/ADR-007-booking-scheduling-engine.md) §§1–7 (availability, state machine, workflows, conflicts, refunds, idempotency), [ADR-011 tenant provisioning](../adr/ADR-011-tenant-provisioning.md) (tenant scope)
-- **Linked tickets:** [TKT-044](TKT-044-onboarding-ux.md) (mockups), [TKT-045](TKT-045-auth-login-pages.md) (auth pages), [TKT-049](TKT-049-tenant-journey-impl.md) (tenant journey — `done`), [TKT-050](TKT-050-provider-journey-impl.md) (provider journey — supply source — `done`); [TKT-155c](TKT-155c-client-contracts.md) (`done` — opaque idempotency mint + TZ discipline; 051a/051b consume these contracts); children [TKT-051a](TKT-051a-backend-apis.md), [TKT-051b](TKT-051b-c-pages.md), [TKT-051c](TKT-051c-provisional-entry.md), [TKT-051d](TKT-051d-pii-wiring.md)
+- **Linked tickets:** [TKT-044](TKT-044-onboarding-ux.md) (mockups), [TKT-045](TKT-045-auth-login-pages.md) (auth pages), [TKT-049](TKT-049-tenant-journey-impl.md) (tenant journey — `done`), [TKT-050](TKT-050-provider-journey-impl.md) (provider journey — supply source — `done`); [TKT-155c](TKT-155c-client-contracts.md) (`done` — opaque idempotency mint + TZ discipline; 051a/051b consume these contracts); children [TKT-051a](TKT-051a-backend-apis.md), [TKT-051b](TKT-051b-c-pages.md), [TKT-051c](TKT-051c-provisional-entry.md), [TKT-051d](TKT-051d-pii-wiring.md), [TKT-051e](TKT-051e-provisional-guest-web.md), [TKT-051f](TKT-051f-booking-read-audit-emitter.md), [TKT-051g](TKT-051g-core-booking-read-transport.md), [TKT-051h](TKT-051h-booking-caller-identity-seam.md), [TKT-051i](TKT-051i-gateway-booking-read-leg.md)
 
 ## Goal
 
@@ -17,10 +17,15 @@ Ship a working client onboarding journey: self-registration → provider discove
 
 | Child | Slice | Status | Landing SHA |
 | ----- | ----- | ------ | ----------- |
-| [TKT-051a](TKT-051a-backend-apis.md) | Backend APIs (gRPC booking + slots contracts + gateway REST proxy — carrier ruled by ADR-039; discovery leg withdrawn 2026-10-22, C2 rides the done 106 ranked surface) | open | to be filled at child close |
-| [TKT-051b](TKT-051b-c-pages.md) | C1–C4 pages (signup + discovery + booking + confirmation) | open | to be filled at child close |
+| [TKT-051a](TKT-051a-backend-apis.md) | Backend APIs (gRPC booking + slots contracts + gateway REST proxy — carrier ruled by ADR-039; discovery leg withdrawn 2026-10-22, C2 rides the done 106 ranked surface) | done | child `## Audit` (close 2026-10-23; commits listed there) |
+| [TKT-051b](TKT-051b-c-pages.md) | C1–C4 pages (signup + discovery + booking + confirmation) | done | `5358c33b` booking page, `32b2c81f` spec fix — child `## Audit` (close 2026-10-23) |
 | [TKT-051c](TKT-051c-provisional-entry.md) | Provisional entry (OTP + ephemeral store + abuse controls) | done | `001e190b` impl, `00695ad6` testing, `17ce14d7` qa, `b8e272ee` doc-integrity, `39bd8c85` close |
 | [TKT-051d](TKT-051d-pii-wiring.md) | Per-tenant PII wiring (gated on TKT-125 close) | draft | to be filled at child close |
+| [TKT-051e](TKT-051e-provisional-guest-web.md) | Provisional guest web activation (enter-now-join-later on the client surface) | in-progress | see child `## Audit` |
+| [TKT-051f](TKT-051f-booking-read-audit-emitter.md) | Booking read-audit emitter — signed sink for `booking.ReadAuditSink` (audit-only, ADR-039 D30d) | draft | — |
+| [TKT-051g](TKT-051g-core-booking-read-transport.md) | Core booking read transport (`GetBooking` reachable, scoped and routed) | draft | — |
+| [TKT-051h](TKT-051h-booking-caller-identity-seam.md) | Booking caller-identity seam (`CallerIdentityResolver` + `SelectRole`) | draft | — |
+| [TKT-051i](TKT-051i-gateway-booking-read-leg.md) | Gateway booking read leg (`GET /api/v1/bookings/:id` calls `GetBooking`) | draft | — |
 
 - Handoff (TKT-051c closed `done` 2026-10-15): next TKT-051b C1 entry wiring; entry state: provisional session plus Join upgrade path; evidence: [TKT-051c](TKT-051c-provisional-entry.md) `## Audit` close verdict; landing SHAs `001e190b` impl, `00695ad6` testing, `17ce14d7` qa, `b8e272ee` doc-integrity, `39bd8c85` close.
 
