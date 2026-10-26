@@ -101,6 +101,7 @@ W2 steps (numbered 1–12; final two are QA gate + lead close-out, identical tem
 Every material decision in this W2 cut must be recorded with its reasoning (not just the what — the why), alternatives rejected (with the reason), and exact evidence from the tree / session log / ADR.
 
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
 
 ## Acceptance criteria (W2)
 
