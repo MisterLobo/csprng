@@ -10,6 +10,7 @@ export default [
       '**/out-tsc',
       '**/test-output',
       'testdata/rtc/fixtures/deny/',
+      'eslint.config.mjs',
     ],
   },
   {
@@ -41,7 +42,15 @@ export default [
       '**/*.cjs',
       '**/*.mjs',
     ],
+    languageOptions: {
+      parserOptions: {
+        projectService: true,
+        allowDefaultProject: true,
+      },
+    },
     // Override or add rules here
-    rules: {},
+    rules: {
+      '@typescript-eslint/no-deprecated': 'error',
+    },
   },
 ];
