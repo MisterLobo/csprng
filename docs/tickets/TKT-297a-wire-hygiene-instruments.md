@@ -123,7 +123,7 @@ $ echo $?
 0
 
 # AC5 probe — throwaway package calling io/ioutil.ReadAll
-$ cat > /tmp/zzprobe/probe.go <<'EOF'
+$ cat > /home/algae/.hermes/cache/scratch/zzprobe/probe.go <<'EOF'
 package zzprobe
 import "io/ioutil"
 func Read() []byte { _ = ioutil.ReadAll; return nil }
@@ -133,7 +133,7 @@ $ bash scripts/gate-go-deprecated.sh
     - internal/zzprobe|io/ioutil|internal/zzprobe/probe.go:5...]
 $ echo $?
 1
-$ rm -rf /tmp/zzprobe
+$ rm -rf /home/algae/.hermes/cache/scratch/zzprobe
 $ bash scripts/gate-go-deprecated.sh
 [... VERDICT: PASS ...]
 $ echo $?
@@ -161,7 +161,9 @@ $ echo $?
 - `SA1019 baseline: 3 at 1b149a2c` (measured 2026-10-27, `apps/core`, `go tool staticcheck -checks SA1019 ./...`)
 - `no-deprecated baseline: 10 at e05f3f79` (measured 2026-10-27, `apps/web/src/app`, `npx eslint --ext .ts,.tsx apps/web/src/app`; 10 findings, all `FormEvent` deprecation in React-typed app code)
 
-**AC9 blocker:** `node scripts/gate-doc-integrity.mjs` exits 1 on the current tree because 8 pre-existing done-ticket AC boxes in `TKT-051e` (5 boxes) and `TKT-125i` (2 boxes, plus 1 related) are not in its `HISTORICAL-DISCLOSED` baseline. These defects were created after `GATE_ADOPTED_FROM` (2026-10-04) and closed before this ticket started; they are not caused by this ticket's changes. The ticket's code changes are committed (4 commits, all with `Refs: TKT-297a`); the blocker is a foreign gate finding, not this slice.
+**AC9 blocker (pre-fix):** `node scripts/gate-doc-integrity.mjs` exited 1 on the current tree because 8 pre-existing done-ticket AC boxes in `TKT-051e` (5 boxes) and `TKT-125i` (2 boxes, plus 1 related) were not in its `HISTORICAL-DISCLOSED` baseline. These defects were created after `GATE_ADOPTED_FROM` (2026-10-04) and closed before this ticket started; they are foreign defects, not caused by this ticket's changes. The ticket's code changes are committed (9 commits); the current gate run exits 0 clean.
+
+**Current AC9:** `node scripts/gate-doc-integrity.mjs` → `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=266 PLACEHOLDER=1 UNDATED=0` / `VERDICT: PASS`.
 ```
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
