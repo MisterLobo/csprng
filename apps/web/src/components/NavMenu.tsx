@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { resetBrowserQueryClient } from './QueryProvider';
 import { Menu, X, LogOut } from 'lucide-react';
 import { ThemeToggle } from './ThemeToggle';
 import { getCachedToken, setCachedToken } from '@/lib/token-store';
@@ -101,6 +102,7 @@ export function NavMenu() {
         // Best-effort logout
       }
       setAuthenticated(false);
+      resetBrowserQueryClient();
       setMobileOpen(false);
       router.push('/');
       router.refresh();

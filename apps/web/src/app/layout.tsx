@@ -1,6 +1,7 @@
 import './global.css';
 import { ThemeProviderClient } from '../components/ThemeToggle';
 import { NavMenu } from '../components/NavMenu';
+import { QueryProvider } from '../components/QueryProvider';
 
 export const metadata = {
   title: 'CSPRNG',
@@ -20,8 +21,10 @@ export default function RootLayout({
           attribute="class"
           enableSystem={false}
         >
-          <NavMenu />
-          {children}
+          <QueryProvider>
+            <NavMenu />
+            {children}
+          </QueryProvider>
         </ThemeProviderClient>
       </body>
     </html>

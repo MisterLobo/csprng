@@ -1,7 +1,9 @@
 'use client';
 
 import { useState } from 'react';
+import { useStore } from 'zustand';
 import { setTenantCookie } from '../lib/cookie-isolation';
+import { createWorkspaceSwitcherMenuStore } from '../lib/stores/workspace-switcher-menu';
 import styles from './WorkspaceSwitcher.module.css';
 
 /* Workspace / tenant switcher for multi-tenant same-user login (TKT-070 Phase 4).
@@ -12,7 +14,9 @@ import styles from './WorkspaceSwitcher.module.css';
  * deferred to prod subdomain transition.
  */
 export default function WorkspaceSwitcher() {
-  const [open, setOpen] = useState(false);
+  const [menuStore] = useState(() => createWorkspaceSwitcherMenuStore());
+  const open = useStore(menuStore, (s) => s.open);
+  const setOpen = useStore(menuStore, (s) => s.setOpen);
   // Stubbed tenant list — real data comes from DeriveTenancy(sub, repo)
   const tenants = [
     { slug: 'acme-corp', name: 'Acme Corp', role: 'Admin' },
