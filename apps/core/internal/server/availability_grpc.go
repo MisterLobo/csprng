@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 
+	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/availability"
 	"github.com/csprng/core/internal/bookingconfig"
 	availv1 "github.com/csprng/core/internal/grpc/pb/csprng/availability/v1"
@@ -45,10 +46,16 @@ func (s *AvailabilityGRPCServer) QuerySlots(ctx context.Context, req *availv1.Qu
 		Cursor:     req.Cursor,
 	}
 
-	// PageSize: non-nil means present, nil means absent.
+	// PageSize: non-nil means present, nil means absent. The proto contract
+	// (availability.proto:25) says absent means the domain default, so mirror
+	// ParseQueryInput (validation.go:82) and default here instead of handing
+	// the domain a zero page_size, which ValidateWindow rejects as
+	// PAGE_TOO_LARGE (D4c).
 	if req.PageSize != nil {
 		qreq.PageSize = int(*req.PageSize)
 		qreq.PageSizeSet = true
+	} else {
+		qreq.PageSize = availability.DefaultPageSize
 	}
 
 	// Cursor: presence-preserving semantics (D4c).
@@ -57,19 +64,28 @@ func (s *AvailabilityGRPCServer) QuerySlots(ctx context.Context, req *availv1.Qu
 		qreq.CursorSet = true
 	}
 
-	// Call the domain Query method.
-	resp, apiErr := s.service.Query(ctx, availability.Caller{}, qreq)
+	// Call the domain Query method. The caller is derived from the authz
+	// TenantContext the JWT-claims tenant interceptor injects upstream
+	// (NewJWTClaimsTenantInterceptor; QuerySlots is on its enforced set).
+	// An absent context yields an unauthenticated caller, which the domain
+	// maps to a 401 APIError — TKT-051j.
+	resp, apiErr := s.service.Query(ctx, callerFromTenantContext(ctx), qreq)
 	if apiErr != nil {
 		// The core-side error message is Code + ": " + Message
-		// (D11). Never APIError.Error().
+		// (D11). Never APIError.Error(). Map the domain HTTP-style
+		// status to a boundary gRPC code instead of collapsing every
+		// outcome to InvalidArgument (TKT-051j).
 		return nil, status.Errorf(
-			codes.InvalidArgument, "%s: %s", apiErr.Code, apiErr.Message,
+			apiErrToStatus(apiErr), "%s: %s", apiErr.Code, apiErr.Message,
 		)
 	}
 
 	// --- CONSUMER BRANCH PROJECTION ---
 	// Re-implement shapeSlots' consumer branch (query.go:1056-1103):
-	// 1. Filter to bookable slots only (Slot["bookable"] == true)
+	// 1. Filter to bookable-only: a slot carrying an explicit
+	//    bookable=false (privileged view, taken/hold) is dropped; a slot
+	//    with no flag is the consumer view, already filtered to
+	//    bookable-only by the domain, so it is kept.
 	// 2. Emit only provider_id / start_utc / end_utc for each bookable entry
 	// 3. Apply bookingconfig.ShapeFeedForConsumer reason stripper
 	// 4. Enforce the exact three-key allowlist: keep only
@@ -79,9 +95,15 @@ func (s *AvailabilityGRPCServer) QuerySlots(ctx context.Context, req *availv1.Qu
 	for _, slotRaw := range resp.Slots {
 		// slotRaw is already map[string]any from the domain, no type assertion needed
 		slot := slotRaw
-		// Filter to bookable slots only: the domain Slot struct has
-		// Bookable bool embedded in the slot map under the key "bookable".
-		bookable, _ := slot["bookable"].(bool)
+		// Filter to bookable slots only. The privileged domain view carries
+		// an explicit "bookable" flag (false for taken/hold slots); the
+		// consumer view this surface receives is already filtered to
+		// bookable-only and carries no flag, so a missing flag is treated
+		// as bookable rather than dropped as unknown (TKT-051j).
+		bookable := true
+		if flag, ok := slot["bookable"].(bool); ok {
+			bookable = flag
+		}
 		if !bookable {
 			continue
 		}
@@ -135,9 +157,62 @@ func (s *AvailabilityGRPCServer) QuerySlots(ctx context.Context, req *availv1.Qu
 	}
 
 	return &availv1.QuerySlotsResponse{
-		ProviderId:      resp.ProviderID,
-		Slots:           slots,
-		NextCursor:      nextCursor,
-		WindowAdjusted:  windowAdjusted,
+		ProviderId:     resp.ProviderID,
+		Slots:          slots,
+		NextCursor:     nextCursor,
+		WindowAdjusted: windowAdjusted,
 	}, nil
+}
+
+// callerFromTenantContext derives the availability.Caller (a bookingconfig.Caller
+// alias) from the authz.TenantContext that NewJWTClaimsTenantInterceptor
+// attaches to the request context when QuerySlots is on its enforced method set.
+//
+// QuerySlots is the CONSUMER projection (ADR-039 D4a/D4c): every authenticated
+// caller is mapped to the consumer role so the domain returns the consumer view,
+// which this adapter re-projects onto the wire allowlist
+// (provider_id / start_utc / end_utc only). A bearer that produced no
+// TenantContext yields an unauthenticated caller; the domain service answers
+// with a 401 APIError, which apiErrToStatus maps to codes.Unauthenticated.
+// Kid is the authenticated TenantContext.TenantID — never the JWT signing-key
+// id (availability/ports.go:18-19).
+func callerFromTenantContext(ctx context.Context) bookingconfig.Caller {
+	tc, ok := authz.TenantContextFrom(ctx)
+	if !ok || tc == nil {
+		return bookingconfig.Caller{Authenticated: false}
+	}
+	role, _ := bookingconfig.RoleFromAuthz(authz.RoleConsumer)
+	return bookingconfig.Caller{
+		Authenticated: true,
+		Role:          role,
+		UserID:        tc.UserID,
+		Kid:           tc.TenantID,
+	}
+}
+
+// apiErrToStatus maps a domain APIError's HTTP-style Status to the gRPC status
+// code carried over the mesh-internal boundary. The codes QuerySlots can
+// legitimately surface are mapped explicitly; any unanticipated status falls
+// back to codes.Internal so a domain error never leaks as a misleading
+// permissive or success code (TKT-051j).
+func apiErrToStatus(apiErr *availability.APIError) codes.Code {
+	if apiErr == nil {
+		return codes.Internal
+	}
+	switch apiErr.Status {
+	case 401:
+		return codes.Unauthenticated
+	case 403:
+		return codes.PermissionDenied
+	case 404:
+		return codes.NotFound
+	case 422:
+		return codes.InvalidArgument
+	case 429:
+		return codes.ResourceExhausted
+	case 503:
+		return codes.Unavailable
+	default:
+		return codes.Internal
+	}
 }

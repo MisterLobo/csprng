@@ -24,6 +24,7 @@ import (
 	"github.com/csprng/core/internal/config"
 	"github.com/csprng/core/internal/db"
 	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
+	availv1 "github.com/csprng/core/internal/grpc/pb/csprng/availability/v1"
 	bookingv1 "github.com/csprng/core/internal/grpc/pb/csprng/booking/v1"
 	providerv1 "github.com/csprng/core/internal/grpc/pb/csprng/provider/v1"
 	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
@@ -1053,7 +1054,7 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// the same validated JWT boundary. The service builder is
 	// deliberately non-dialing; an absent Cache becomes an explicit
 	// fail-closed counter rather than an allow-all limiter.
-	_, availabilityAudit, availabilityMetrics := buildAvailabilityServiceForEnv(deps, bunDBHandle, cfg.Env)
+	availabilitySvc, availabilityAudit, availabilityMetrics := buildAvailabilityServiceForEnv(deps, bunDBHandle, cfg.Env)
 	if availabilityAudit != nil {
 		log.Warn("availability routes disabled: no durable audit sink configured")
 	}
@@ -1277,6 +1278,16 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	providerv1.RegisterProviderReadServiceServer(grpcServer, &ProviderReadGRPCServer{
 		TenantDBOpener: tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir),
 	})
+
+	// TKT-051j: register AvailabilityService.QuerySlots on the mesh-internal
+	// gRPC server (:50051). The handler derives its caller from the authz
+	// TenantContext the JWT-claims interceptor injects (QuerySlots is on its
+	// enforced method set, see NewAvailabilityBookingSearchEnforcedMethodSet),
+	// so the boundary is a single validated Core bearer JWT. When no durable
+	// audit sink was available at boot the service is nil — QuerySlots fails
+	// closed (codes.Unavailable) via the nil-service guard rather than being
+	// left unwired.
+	availv1.RegisterAvailabilityServiceServer(grpcServer, NewAvailabilityGRPCServer(availabilitySvc))
 
 	// TKT-188e: BookingJourneyService (csprng.booking.v1) on :50051,
 	// mesh-internal only (same ADR-005 trust boundary as the other domain
