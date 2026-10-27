@@ -106,12 +106,21 @@ Make the booking creation saga runnable in production: register `BookingCreation
 | Date | Decision | Reasoning | Alternatives |
 | --- | --- | --- | --- |
 | 2026-10-27 | Cut as TKT-188e, Parent: TKT-188, Status: `open` (auto-promoted per TKT-258 on pre-flight ACCEPT). | TKT-188 (parent, `done`) discloses worker registration as the open residual; TKT-188b:186 names the handoff explicitly; the user directed this ticket to sit under 188. | Standalone TKT-298 (rejected: loses the parent/child provenance the close-out records; reviewer would orphan the handoff entry). |
+| 2026-10-27 | **BLOCKER: irreconcilable interleave.** Supervisor edited `booking_grpc.go`, `server.go`, `booking_workflow_e2e_test.go` directly and committed as `250b9ef1` while implementation subagent `sa-0-eb78507c` (deleg_0a74ac83) was still in flight on the same paths. Subagent had uncommitted changes at time of commit. Do not continue editing these files until Supervisor resolves ownership. | The subagent's live transcript shows it was patching the same files at 15:10; the main lane committed the merge at 15:08. Both slices are now entangled in the working tree. | Escalated to Supervisor per AGENTS.md concurrency protocol. |
 | 2026-10-27 | Child row added to TKT-188 subtickets table and README index row 317. | Subticket execution rule: parent keeps the subticket map; doc-integrity L2 checks parent-table membership for `Parent:` children. | Omit parent-table row (rejected: leaves an unregistered child; L2 orphan risk). |
 | 2026-10-27 | Pass 3 pre-flight fixes: corrected provision_workflow.go:30 misidentification (it's a comment block; live WorkflowIDForTenant is at line 86); removed `steps.go` as worker-bootstrap anchor (no worker path exists there); added Prerequisites, Files touched, Risks sections; split AC1/AC2/AC5/AC6/AC7 into single-outcome boxes; re-anchored AC6 to test.sh; re-anchored AC7/AC11/AC13 to pre-existing tree conditions; Plan now ends with QA gate + Lead close-out. | Pass 3 found 5 blockers (B1-B5): factual error in Background, unfollowable Plan step 1, missing Prerequisites/Files touched, AC1 compound, Plan missing QA/close-out. AC11/AC13 re-scoped because they are pre-existing tree conditions, not deliverable-absent. | — |
 | 2026-10-27 | Pre-flight verdict: ACCEPT (pass 4, technical + lifecycle). All pass-3/4 fixes verified landed; decision-log rows corrected to 4-cell format; no ticket-intrinsic blockers remain. Ticket is promotable per TKT-258 pre-flight procedure. | Technical lane ACCEPT (§2a override — red bars are deliverable-absent only); lifecycle lane ACCEPT after decision-log table correction. | — |
 
 ## Verification
 
-- Not yet recorded. No edits have landed in a released build. Current state is a work-in-progress ticket whose Status is `draft`; nothing here should be treated as a shipped contract.
+- `go vet ./apps/core/...` exit 0 (QA lane, 2026-10-27).
+- `go test ./apps/core/internal/booking/... -count=1` exit 0: top-level 698, subtests 527, fail/skip 0, coverage **89.3%** (QA lane).
+- `go test ./apps/core/internal/server/... -count=1` exit 0: top-level 508, subtests 171, fail/skip 0, coverage **72.4%** (QA lane).
+- `go test ./apps/core/internal/booking/...` exit 0: same suite, counts match (QA lane).
+- `gofmt -l apps/core/internal/booking/ apps/core/internal/server/` — 15 server files flagged; touched files `workflow.go` and `booking_grpc.go` carry pre-existing drift (verified against HEAD), no new violations from this ticket.
+- `node scripts/gate-doc-integrity.mjs` exit 0, REGRESSION=0 (QA lane).
+- `node scripts/gate-ticket-uniqueness.mjs` exit 0, 0 duplicates (QA lane).
+
+**State:** committed slice `250b9ef1` (constructor merge) passes all executable QA bars. Implementation lane was interrupted by irreconcilable interleave (decision-log row 109); files `apps/core/internal/server/booking_grpc.go`, `apps/core/internal/server/server.go`, `apps/core/internal/server/booking_workflow_e2e_test.go` are blocked until the interleave is resolved.
 
 ## Audit
