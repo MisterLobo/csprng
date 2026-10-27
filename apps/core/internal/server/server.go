@@ -52,6 +52,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.27.0"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/worker"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health/grpc_health_v1"
@@ -1284,11 +1285,51 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// handle the service is silently omitted (the gRPC method set is
 	// enforced by the JWT interceptor and a missing server returns
 	// UNIMPLEMENTED, not an internal error).
+	var bookingWorker worker.Worker
+	if deps.WorkflowClient == nil && cfg.TemporalAddr != "" {
+		// client.Dial is the non-deprecated entry point (NewClient
+		// is kept only for backward compat; see SA1019 gate).
+		temporalClient, tErr := client.Dial(client.Options{
+			HostPort:  cfg.TemporalAddr,
+			Namespace: "csprng-saga",
+		})
+		if tErr != nil {
+			log.Fatal("server: Temporal client creation failed", zap.Error(tErr))
+		}
+		deps.WorkflowClient = temporalClient
+	}
 	if bunDBHandle != nil && deps.WorkflowClient != nil {
 		bookingStore := booking.NewBunStore(bunDBHandle)
 		bookingSvc := booking.NewSagaService(bookingStore)
+
+		// Register and start the csprng-saga Temporal worker for the booking
+		// creation saga. DisableRegistrationAliasing is required: the workflow
+		// and activities are registered by string name (ActivityNamePrefix),
+		// per workflow.go:89-94 and the header comment.
+		bookingWorker = worker.New(
+			deps.WorkflowClient, booking.WorkflowTypeCreate,
+			worker.Options{DisableRegistrationAliasing: true},
+		)
+		booking.RegisterBookingCreationWorker(bookingWorker, bookingSvc)
+		go func() {
+			if wErr := bookingWorker.Run(nil); wErr != nil {
+				log.Error("booking Temporal worker stopped", zap.Error(wErr))
+			}
+		}()
+
+		// Production identity + read-audit seams (ADR-039 D25/D30a).
+		identity := &bookingIdentityResolver{
+			db:    bunDBHandle,
+			scope: deps.AvailabilityScopeResolver,
+		}
+		auditSink := &readAuditSink{
+			logger: log,
+			audit:  deps.PlatformAudit,
+		}
+
 		bookingv1.RegisterBookingJourneyServiceServer(grpcServer,
-			NewBookingGRPCServerWithSeams(bookingSvc, nil, nil, adaptWorkflowClient(deps.WorkflowClient)),
+			NewBookingGRPCServerWithSeams(bookingSvc, identity, auditSink,
+				adaptWorkflowClient(deps.WorkflowClient)),
 		)
 		log.Info("server: booking journey service registered with Temporal workflow client")
 	}
@@ -1361,6 +1402,12 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		if err := availabilityAudit.Close(); err != nil {
 			log.Warn("availability audit sink close error", zap.Error(err))
 		}
+	}
+
+	// TKT-188e: stop the booking Temporal worker before closing the
+	// DB pool it may still be draining work against.
+	if bookingWorker != nil {
+		bookingWorker.Stop()
 	}
 
 	if serverDB != nil {
