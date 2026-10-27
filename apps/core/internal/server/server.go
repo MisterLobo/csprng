@@ -20,9 +20,12 @@ import (
 	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/availability"
+	"github.com/csprng/core/internal/booking"
 	"github.com/csprng/core/internal/config"
 	"github.com/csprng/core/internal/db"
 	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
+	bookingv1 "github.com/csprng/core/internal/grpc/pb/csprng/booking/v1"
+	providerv1 "github.com/csprng/core/internal/grpc/pb/csprng/provider/v1"
 	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
 	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
@@ -48,6 +51,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.27.0"
+	"go.temporal.io/sdk/client"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health/grpc_health_v1"
@@ -323,6 +327,12 @@ type Deps struct {
 	// permitting a random process-local cursor key when no secret is
 	// supplied. It is ignored in production.
 	AvailabilityCursorEphemeral bool
+
+	// WorkflowClient, when non-nil, wires the Temporal client used by
+	// the BookingGRPCServer to start BookingCreationWorkflow for
+	// CreateBooking (TKT-188e). Nil disables the Temporal path and
+	// the booking gRPC server is not registered.
+	WorkflowClient client.Client
 }
 
 // Run starts the HTTP+gRPC server with production defaults.
@@ -1256,6 +1266,32 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		ScopeResolver:  scopeResolver,
 		TenantDBOpener: tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir),
 	})
+
+	// ProviderReadService (csprng.provider.v1) on :50051, mesh-internal
+	// only (same ADR-005 trust boundary as the other domain services).
+	// Thin adapter over tenant-scoped provider + provider_settings reads:
+	// only display_name, service_types, avatar_url, slot_duration_minutes
+	// are projected; key material, KYC status, and org_id are never
+	// emitted on this wire.
+	providerv1.RegisterProviderReadServiceServer(grpcServer, &ProviderReadGRPCServer{
+		TenantDBOpener: tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir),
+	})
+
+	// TKT-188e: BookingJourneyService (csprng.booking.v1) on :50051,
+	// mesh-internal only (same ADR-005 trust boundary as the other domain
+	// services). The handler runs BookingCreationWorkflow end-to-end via
+	// the Temporal client when one is supplied; without a client or DB
+	// handle the service is silently omitted (the gRPC method set is
+	// enforced by the JWT interceptor and a missing server returns
+	// UNIMPLEMENTED, not an internal error).
+	if bunDBHandle != nil && deps.WorkflowClient != nil {
+		bookingStore := booking.NewBunStore(bunDBHandle)
+		bookingSvc := booking.NewSagaService(bookingStore)
+		bookingv1.RegisterBookingJourneyServiceServer(grpcServer,
+			NewBookingGRPCServerWithSeams(bookingSvc, nil, nil, adaptWorkflowClient(deps.WorkflowClient)),
+		)
+		log.Info("server: booking journey service registered with Temporal workflow client")
+	}
 
 	go func() {
 		log.Info("gRPC server starting", zap.String("addr", grpcAddr))

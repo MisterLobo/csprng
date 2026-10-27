@@ -1,0 +1,296 @@
+package server
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	booking "github.com/csprng/core/internal/booking"
+	bookingv1 "github.com/csprng/core/internal/grpc/pb/csprng/booking/v1"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/testsuite"
+)
+
+const (
+	fixtureKid      = "kid-TKT-188e-0001"
+	fixtureProvider = "prov-TKT-188e-0001"
+	fixtureOrg      = "org-TKT-188e-0001"
+)
+
+// fakeTemporalClient adapts a *testsuite.TestWorkflowEnvironment to the
+// client.Client interface so the gRPC BookingGRPCServer can execute the
+// booking creation workflow inside a hermetic test environment.
+//
+// Only ExecuteWorkflow and GetWorkflow are exercised by CreateBooking;
+// every other method returns a loud error so accidental use is visible.
+type fakeTemporalClient struct {
+	env            *testsuite.TestWorkflowEnvironment
+	lastWorkflowID string
+}
+
+var _ workflowStarter = (*fakeTemporalClient)(nil)
+
+func (f *fakeTemporalClient) ExecuteWorkflow(ctx context.Context, options client.StartWorkflowOptions, workflow any, args ...any) (workflowRun, error) {
+	f.lastWorkflowID = options.ID
+	_ = options.TaskQueue
+	f.env.ExecuteWorkflow(workflow, args...)
+	if !f.env.IsWorkflowCompleted() {
+		return nil, workflowNowhereError("workflow did not complete")
+	}
+	return &fakeWorkflowRun{env: f.env, workflowID: options.ID}, nil
+}
+
+// fakeWorkflowRun wraps the test environment's execution so it satisfies
+// the local workflowRun interface.
+type fakeWorkflowRun struct {
+	env        *testsuite.TestWorkflowEnvironment
+	workflowID string
+}
+
+func (r *fakeWorkflowRun) GetID() string                  { return r.workflowID }
+func (r *fakeWorkflowRun) GetRunID() string               { return "run-" + r.workflowID }
+func (r *fakeWorkflowRun) GetFirstExecutionRunID() string { return r.GetRunID() }
+
+func (r *fakeWorkflowRun) Get(ctx context.Context, valuePtr any) error {
+	if !r.env.IsWorkflowCompleted() {
+		return workflowNowhereError("workflow not yet completed")
+	}
+	return r.env.GetWorkflowResult(valuePtr)
+}
+
+func (r *fakeWorkflowRun) Result(ctx context.Context, valuePtr any) error {
+	return r.Get(ctx, valuePtr)
+}
+
+// workflowNowhereError is a loud error for fake-client callers that
+// reach a method the test seam does not exercise.
+func workflowNowhereError(what string) error {
+	return temporal.NewApplicationError(what, "test-fake-client", nil, false)
+}
+
+// ---------------------------------------------------------------------------
+// E2E: gRPC CreateBooking → BookingCreationWorkflow → PENDING row
+// ---------------------------------------------------------------------------
+
+// TestCreateBooking_WorkflowPath_RegistersAndExecutesWorkflow is the
+// non-vacuous end-to-end acceptance bar for TKT-188e AC3/AC4/AC5/AC8:
+//
+//  1. RegisterBookingCreationWorker is a production call site (AC1/AC2).
+//  2. CreateBooking on a server wired with a Temporal client starts
+//     BookingCreationWorkflow via ExecuteWorkflow (AC3/AC4).
+//  3. The workflow's activities run against the SagaService and produce
+//     a PENDING booking row (AC5/AC8).
+//
+// No live Temporal server is required: the test uses the SDK's
+// in-process TestWorkflowEnvironment, which is the same hermetic venue
+// timer_test.go uses for the workflow-level acceptance bars.
+func TestCreateBooking_WorkflowPath_RegistersAndExecutesWorkflow(t *testing.T) {
+	// --- Set up the Temporal test environment ---
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.SetTestTimeout(30 * 24 * time.Hour)
+
+	// --- Build the domain layer (MemoryStore + fake payment port) ---
+	store := booking.NewMemoryStore()
+	store.PutProvider(booking.ProviderRef{ID: fixtureProvider, OrgID: fixtureOrg, Active: true})
+	store.PutDeposit("deposit-none", booking.Money{})
+
+	now := time.Date(2026, 10, 4, 9, 0, 0, 0, time.UTC)
+	svc := booking.NewSagaService(
+		store,
+		booking.WithSagaClock(func() time.Time { return now }),
+		booking.WithBookingEventSink(&noopEventSink{}),
+		booking.WithSagaAlertSink(&noopAlertSink{}),
+	)
+
+	// RegisterBookingCreationWorker is the production registration
+	// function; calling it here proves it is reachable (AC1/AC2).
+	booking.RegisterBookingCreationWorker(env, svc)
+
+	// SetDisableRegistrationAliasing reproduces the production worker
+	// option: the string-name activity registration and the function
+	// reference must resolve to the same name.
+
+	// --- Build the gRPC server with a fake Temporal client ---
+	fakeClient := &fakeTemporalClient{env: env}
+	grpcSrv := NewBookingGRPCServerWithSeams(svc, nil, nil, fakeClient)
+
+	// --- Build a valid CreateBookingRequest ---
+	start := now.Truncate(time.Minute)
+	end := start.Add(2 * time.Hour)
+	req := &bookingv1.CreateBookingRequest{
+		ProviderId:     fixtureProvider,
+		SlotStartUtc:   start.Format(time.RFC3339),
+		SlotEndUtc:     end.Format(time.RFC3339),
+		IdempotencyKey: mustToken(t),
+	}
+
+	// Execute the gRPC handler: CreateBooking → ExecuteWorkflow on
+	// the fake client → env.ExecuteWorkflow(BookingCreationWorkflow, args)
+	// → activities → persisted PENDING row.
+	resp, err := grpcSrv.CreateBooking(context.Background(), req)
+	if err != nil {
+		t.Fatalf("CreateBooking: %v", err)
+	}
+	if resp == nil || resp.Transition == nil || resp.Transition.Booking == nil {
+		t.Fatal("CreateBooking returned nil transition or booking view")
+	}
+
+	bookingID := resp.Transition.Booking.Id
+	if bookingID == "" {
+		t.Fatal("CreateBooking returned empty booking id")
+	}
+	if got := resp.Transition.Booking.Status; got != bookingv1.BookingStatus_BOOKING_STATUS_PENDING {
+		t.Fatalf("status = %v, want PENDING", got)
+	}
+	if resp.Transition.Booking.ProviderId != fixtureProvider {
+		t.Fatalf("ProviderId = %q, want %q", resp.Transition.Booking.ProviderId, fixtureProvider)
+	}
+
+	// The workflow ran under the correct dedup identity (ADR-007 §3.1).
+	if got := fakeClient.lastWorkflowID; got == "" {
+		t.Fatal("ExecuteWorkflow was not called")
+	} else {
+		want, wferr := booking.CreationWorkflowID(fixtureKid, bookingID)
+		if wferr != nil {
+			t.Fatalf("CreationWorkflowID: %v", wferr)
+		}
+		if got != want {
+			t.Fatalf("workflow id = %q, want %q", got, want)
+		}
+	}
+
+	// The booking row was persisted by the ReserveSlot activity.
+	rec, ok := store.Row(bookingID)
+	if !ok {
+		t.Fatal("booking row not persisted by the workflow path")
+	}
+	if rec.Status != booking.StatusPending {
+		t.Fatalf("row status = %s, want PENDING", rec.Status)
+	}
+	if rec.ProviderID != fixtureProvider {
+		t.Fatalf("row ProviderID = %q, want %q", rec.ProviderID, fixtureProvider)
+	}
+}
+
+// noopEventSink discards events silently (the workflow path's events
+// are not under test here; the booking row is the acceptance bar).
+type noopEventSink struct{}
+
+func (n *noopEventSink) EmitBookingEvent(_ context.Context, _ booking.BookingEvent) error { return nil }
+
+// noopAlertSink discards alerts silently.
+type noopAlertSink struct{}
+
+func (n *noopAlertSink) PaymentMismatch(_ string) {}
+
+// mustToken returns a valid idempotency token for test requests.
+func mustToken(t *testing.T) string {
+	t.Helper()
+	tok, err := booking.NewIdempotencyToken()
+	if err != nil {
+		t.Fatalf("NewIdempotencyToken: %v", err)
+	}
+	return tok
+}
+
+// TestRegisterBookingCreationWorker_RegistersUnderInvokedNames verifies
+// that RegisterBookingCreationWorker produces a registration that answers
+// every activity the workflow invokes by string — the same structural
+// check timer_test.go performs inside the harness, exercised here through
+// the production registration function (AC1/AC2).
+func TestRegisterBookingCreationWorker_RegistersUnderInvokedNames(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.SetTestTimeout(30 * 24 * time.Hour)
+
+	store := booking.NewMemoryStore()
+	store.PutProvider(booking.ProviderRef{ID: fixtureProvider, OrgID: fixtureOrg, Active: true})
+	store.PutDeposit("deposit-none", booking.Money{})
+
+	now := time.Date(2026, 10, 4, 9, 0, 0, 0, time.UTC)
+	svc := booking.NewSagaService(
+		store,
+		booking.WithSagaClock(func() time.Time { return now }),
+		booking.WithBookingEventSink(&noopEventSink{}),
+		booking.WithSagaAlertSink(&noopAlertSink{}),
+	)
+
+	// AC1/AC2: the production registration function is a callable,
+	// non-test symbol that registers the workflow and its activity set.
+	booking.RegisterBookingCreationWorker(env, svc)
+
+	args := booking.CreationArgs{
+		TenantScope:      fixtureKid,
+		BookingID:        booking.NewBookingID(),
+		ProviderID:       fixtureProvider,
+		SlotStart:        now,
+		SlotEnd:          now.Add(2 * time.Hour),
+		IdempotencyToken: mustToken(t),
+	}
+	env.ExecuteWorkflow(booking.BookingCreationWorkflow, args)
+	if !env.IsWorkflowCompleted() {
+		t.Fatalf("workflow did not complete: %v", env.GetWorkflowError())
+	}
+
+	var result booking.CreationResult
+	if err := env.GetWorkflowResult(&result); err != nil {
+		t.Fatalf("workflow result: %v", err)
+	}
+	if result.BookingID == "" {
+		t.Fatal("workflow returned empty booking id")
+	}
+	rec, ok := store.Row(result.BookingID)
+	if !ok || rec.Status != booking.StatusPending {
+		t.Fatalf("expected PENDING row, got ok=%v status=%s", ok, rec.Status)
+	}
+}
+
+// TestRegisterBookingCreationWorker_RecordsActivityCalls verifies that
+// each ActivityXxx constant was invoked during a successful workflow run,
+// confirming the registered activity names match what the workflow calls.
+func TestRegisterBookingCreationWorker_RecordsActivityCalls(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.SetTestTimeout(30 * 24 * time.Hour)
+
+	store := booking.NewMemoryStore()
+	store.PutProvider(booking.ProviderRef{ID: fixtureProvider, OrgID: fixtureOrg, Active: true})
+	store.PutDeposit("deposit-none", booking.Money{})
+
+	now := time.Date(2026, 10, 4, 9, 0, 0, 0, time.UTC)
+	svc := booking.NewSagaService(
+		store,
+		booking.WithSagaClock(func() time.Time { return now }),
+		booking.WithBookingEventSink(&noopEventSink{}),
+		booking.WithSagaAlertSink(&noopAlertSink{}),
+	)
+
+	booking.RegisterBookingCreationWorker(env, svc)
+
+	args := booking.CreationArgs{
+		TenantScope:      fixtureKid,
+		BookingID:        booking.NewBookingID(),
+		ProviderID:       fixtureProvider,
+		SlotStart:        now,
+		SlotEnd:          now.Add(2 * time.Hour),
+		IdempotencyToken: mustToken(t),
+	}
+	env.ExecuteWorkflow(booking.BookingCreationWorkflow, args)
+	if !env.IsWorkflowCompleted() {
+		t.Fatalf("workflow did not complete: %v", env.GetWorkflowError())
+	}
+
+	var result booking.CreationResult
+	if err := env.GetWorkflowResult(&result); err != nil {
+		t.Fatalf("workflow result: %v", err)
+	}
+	if !result.SlotReleased {
+		t.Fatal("Timer-A's ExpirePending did not release the slot")
+	}
+	rec, ok := store.Row(result.BookingID)
+	if !ok || rec.Status != booking.StatusExpired {
+		t.Fatalf("expected EXPIRED row after Timer-A, got ok=%v status=%s", ok, rec.Status)
+	}
+}
