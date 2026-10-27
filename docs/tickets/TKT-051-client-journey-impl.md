@@ -27,6 +27,8 @@ Ship a working client onboarding journey: self-registration → provider discove
 | [TKT-051h](TKT-051h-booking-caller-identity-seam.md) | Booking caller-identity seam (`CallerIdentityResolver` + `SelectRole`) | draft | — |
 | [TKT-051i](TKT-051i-gateway-booking-read-leg.md) | Gateway booking read leg (`GET /api/v1/bookings/:id` calls `GetBooking`) | draft | — |
 | [TKT-051j](TKT-051j-availability-grpc-registration.md) | Availability gRPC registration (`QuerySlots` reachable and authenticated) | draft | — |
+| [TKT-051k](TKT-051k-tenant-audit-signing-key-lifecycle.md) | Tenant audit-signing key lifecycle — rotate + offboard destroy for the L2 Ed25519 audit key | open | — |
+| [TKT-051l](TKT-051l-tenant-payment-webhook-secret.md) | Tenant payment webhook secret seam — per-tenant verifier resolver (ADR-039 D21), fail-closed, no shared-secret fallback | open | — |
 | [TKT-051m](TKT-051m-booking-crypto-envelope-persistence.md) | Booking crypto envelope persistence — transport + storage of the eight booking crypto columns | draft | — |
 | [TKT-051n](TKT-051n-ephemeral-consumer-wrapped-privkey.md) | Ephemeral consumer wrapped private key — pin the orphan wrap and produce it in the client ceremony | draft | — |
 | [TKT-051o](TKT-051o-provider-lt-keypair-provisioning.md) | Provider long-term keypair provisioning — real client-generated keypair, seed fake removed | draft | — |

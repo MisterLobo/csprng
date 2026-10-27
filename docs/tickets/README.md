@@ -488,6 +488,8 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-051h](TKT-051h-booking-caller-identity-seam.md) | Booking caller-identity seam — concrete `CallerIdentityResolver` + `bookingconfig.SelectRole` | feature  | backend, security | draft | P3 |
 | [TKT-051i](TKT-051i-gateway-booking-read-leg.md) | Gateway booking read leg — `GET /api/v1/bookings/:id` calls `GetBooking` and renders the documented statuses | feature  | backend, security | draft | P3 |
 | [TKT-051j](TKT-051j-availability-grpc-registration.md) | Availability gRPC registration — `AvailabilityService.QuerySlots` registered and authenticated from the JWT tenant context | feature  | backend, security | draft | P3 |
+| [TKT-051k](TKT-051k-tenant-audit-signing-key-lifecycle.md) | Tenant audit-signing key lifecycle — rotate + offboard destroy for the L2 Ed25519 audit key | feature  | crypto, backend, security | open | P4 |
+| [TKT-051l](TKT-051l-tenant-payment-webhook-secret.md) | Tenant payment webhook secret seam — per-tenant verifier resolver (ADR-039 D21), fail-closed, no shared-secret fallback | feature  | crypto, backend, security | open | P3 |
 | [TKT-051m](TKT-051m-booking-crypto-envelope-persistence.md) | Booking crypto envelope persistence — transport + storage of the eight booking crypto columns | feature  | crypto, backend | draft | P3 |
 | [TKT-051n](TKT-051n-ephemeral-consumer-wrapped-privkey.md) | Ephemeral consumer wrapped private key — pin the orphan wrap and produce it in the client ceremony | feature  | crypto, frontend | draft | P3 |
 | [TKT-051o](TKT-051o-provider-lt-keypair-provisioning.md) | Provider long-term keypair provisioning — real client-generated keypair, seed fake removed | feature  | crypto, backend | draft | P3 |
