@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P2
 - **Tags:** backend
-- **Status:** draft
+- **Status:** open
 - **Parent:** [TKT-188](TKT-188-booking-crud-saga.md) (Booking CRUD + Temporal saga)
 - **Depends on:** TKT-188b (Booking creation saga + expiry timers, `done`; the workflow and domain layer are the substrate this ticket wires), [docs/adr/ADR-007-booking-scheduling-engine.md](../docs/adr/ADR-007-booking-scheduling-engine.md) (accepted — §3 Temporal workflows; the schema it names is the handoff this ticket closes).
 - **Depends from:** TKT-141 (S4 close), TKT-150 (audit emitter wiring), TKT-143 (booking audit emitters) — these all block on "booking mutation/saga flows land" per their own tickets; this slice is the land.
@@ -105,7 +105,7 @@ Make the booking creation saga runnable in production: register `BookingCreation
 
 | Date | Decision | Reasoning | Alternatives |
 | --- | --- | --- | --- |
-| 2026-10-27 | Cut as TKT-188e, Parent: TKT-188, Status: `draft`. | TKT-188 (parent, `done`) discloses worker registration as the open residual; TKT-188b:186 names the handoff explicitly; the user directed this ticket to sit under 188. | Standalone TKT-298 (rejected: loses the parent/child provenance the close-out records; reviewer would orphan the handoff entry). |
+| 2026-10-27 | Cut as TKT-188e, Parent: TKT-188, Status: `open` (auto-promoted per TKT-258 on pre-flight ACCEPT). | TKT-188 (parent, `done`) discloses worker registration as the open residual; TKT-188b:186 names the handoff explicitly; the user directed this ticket to sit under 188. | Standalone TKT-298 (rejected: loses the parent/child provenance the close-out records; reviewer would orphan the handoff entry). |
 | 2026-10-27 | Child row added to TKT-188 subtickets table and README index row 317. | Subticket execution rule: parent keeps the subticket map; doc-integrity L2 checks parent-table membership for `Parent:` children. | Omit parent-table row (rejected: leaves an unregistered child; L2 orphan risk). |
 | 2026-10-27 | Pass 3 pre-flight fixes: corrected provision_workflow.go:30 misidentification (it's a comment block; live WorkflowIDForTenant is at line 86); removed `steps.go` as worker-bootstrap anchor (no worker path exists there); added Prerequisites, Files touched, Risks sections; split AC1/AC2/AC5/AC6/AC7 into single-outcome boxes; re-anchored AC6 to test.sh; re-anchored AC7/AC11/AC13 to pre-existing tree conditions; Plan now ends with QA gate + Lead close-out. | Pass 3 found 5 blockers (B1-B5): factual error in Background, unfollowable Plan step 1, missing Prerequisites/Files touched, AC1 compound, Plan missing QA/close-out. AC11/AC13 re-scoped because they are pre-existing tree conditions, not deliverable-absent. | — |
 | 2026-10-27 | Pre-flight verdict: ACCEPT (pass 4, technical + lifecycle). All pass-3/4 fixes verified landed; decision-log rows corrected to 4-cell format; no ticket-intrinsic blockers remain. Ticket is promotable per TKT-258 pre-flight procedure. | Technical lane ACCEPT (§2a override — red bars are deliverable-absent only); lifecycle lane ACCEPT after decision-log table correction. | — |
