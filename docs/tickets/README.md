@@ -314,7 +314,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-188b](TKT-188b-creation-saga-timers.md)          | Booking creation saga + expiry timers                                          | feature  | backend                          | done        | P2 |
 | [TKT-188c](TKT-188c-confirm-cancel-expiry.md)         | Booking confirm / cancel / expiry transitions                                  | feature  | backend                          | done        | P3 |
 | [TKT-188d](TKT-188d-adversarial-authz-hardening.md)   | Booking adversarial + authZ hardening                                          | feature  | backend                          | done        | P3 |
-| [TKT-188e](TKT-188e-booking-saga-temporal-worker-wiring.md) | Booking saga Temporal worker + gRPC production wiring (TKT-188 handoff)        | feature  | backend                          | qa         | P2 |
+| [TKT-188e](TKT-188e-booking-saga-temporal-worker-wiring.md) | Booking saga Temporal worker + gRPC production wiring (TKT-188 handoff)        | feature  | backend                          | done       | P2 |
 | [TKT-189](TKT-189-account-device-continuity.md)          | Account & device continuity (any-device login, device mgmt, E2EE portability)  | research | auth, security, architecture     | draft       | — |
 | [TKT-190](TKT-190-restore-bootstrap-sessions.md)         | Restore `public.bootstrap_sessions` (model registration + uncommitted 000008)  | bugfix   | database, backend, security      | done        | — |
 | [TKT-191](TKT-191-tenant-channel-wire-field.md)          | Tenant channel on the wire (S3a — proto field, codegen, wiring)                | feature  | backend, architecture, security  | done        | — |
@@ -488,12 +488,14 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-051g](TKT-051g-core-booking-read-transport.md) | Core booking read transport — `GetBooking` reachable, scoped and routed through `booking.Service.Get` | feature  | backend, security | draft | P3 |
 | [TKT-051h](TKT-051h-booking-caller-identity-seam.md) | Booking caller-identity seam — concrete `CallerIdentityResolver` + `bookingconfig.SelectRole` | feature  | backend, security | draft | P3 |
 | [TKT-051i](TKT-051i-gateway-booking-read-leg.md) | Gateway booking read leg — `GET /api/v1/bookings/:id` calls `GetBooking` and renders the documented statuses | feature  | backend, security | draft | P3 |
-| [TKT-051j](TKT-051j-availability-grpc-registration.md) | Availability gRPC registration — `AvailabilityService.QuerySlots` registered and authenticated from the JWT tenant context | feature  | backend, security | draft | P3 |
+| [TKT-051j](TKT-051j-availability-grpc-registration.md) | Availability gRPC registration — `AvailabilityService.QuerySlots` registered and authenticated from the JWT tenant context | feature  | backend, security | open | P3 |
 | [TKT-051k](TKT-051k-tenant-audit-signing-key-lifecycle.md) | Tenant audit-signing key lifecycle — rotate + offboard destroy for the L2 Ed25519 audit key | feature  | crypto, backend, security | draft | P4 |
 | [TKT-051l](TKT-051l-tenant-payment-webhook-secret.md) | Tenant payment webhook secret seam — per-tenant verifier resolver (ADR-039 D21), fail-closed, no shared-secret fallback | feature  | crypto, backend, security | draft | P3 |
 | [TKT-051m](TKT-051m-booking-crypto-envelope-persistence.md) | Booking crypto envelope persistence — transport + storage of the eight booking crypto columns | feature  | crypto, backend | draft | P3 |
 | [TKT-051n](TKT-051n-ephemeral-consumer-wrapped-privkey.md) | Ephemeral consumer wrapped private key — pin the orphan wrap and produce it in the client ceremony | feature  | crypto, frontend | draft | P3 |
+| [TKT-051q](TKT-051q-booking-envelope-read-projection.md) | Booking envelope read projection — core read projection + live-page wiring + wire-contract normalization | feature  | backend, frontend, api | draft | P3 |
 | [TKT-051o](TKT-051o-provider-lt-keypair-provisioning.md) | Provider long-term keypair provisioning — real client-generated keypair, seed fake removed | feature  | crypto, backend | draft | P3 |
 | [TKT-051p](TKT-051p-ciphertext-lt-producer.md) | `ciphertext_lt` producer — own-data-key seal in the client ceremony | feature  | crypto, frontend | draft | P3 |
+| [TKT-051r](TKT-051r-provider-lt-keypair-writer.md) | Provider long-term keypair writer — real provider write path, gated on TKT-125p | feature  | backend, security, crypto | draft | P4 |
 
 <!-- TKT-286 family (rows removed 2026-10-20): a short-lived join-ticket precursor family was cut 2026-10-20 in `1336688d`/`1ea3aa05`, closed `superseded` and FREED the same day per user direction (folded under TKT-207 as children TKT-207i/j/k/l — see TKT-207 row 20 and the parent, and docs/sessions/2026-10-20.md). The numbering is free for other purposes; the record lives in git history + the session log. -->
