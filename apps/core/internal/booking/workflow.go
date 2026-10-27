@@ -5,8 +5,10 @@ import (
 	"errors"
 	"time"
 
+	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 )
 
@@ -78,6 +80,19 @@ import (
 //	w.RegisterActivityWithOptions(&booking.CreationActivities{Saga: saga},
 //	    activity.RegisterOptions{Name: "Booking"})
 //
+// RegisterBookingCreationWorker registers the booking creation saga's
+// workflow and activity set on the provided worker. The caller supplies a
+// SagaService wired with the domain layer's real ports. The worker MUST
+// be created with worker.Options{DisableRegistrationAliasing: true} so the
+// string-name activity registration resolves correctly against the
+// ActivityXxx constants the workflow invokes by name.
+func RegisterBookingCreationWorker(w worker.Registry, saga *SagaService) {
+	w.RegisterWorkflowWithOptions(BookingCreationWorkflow,
+		workflow.RegisterOptions{Name: WorkflowTypeCreate})
+	w.RegisterActivityWithOptions(&CreationActivities{Saga: saga},
+		activity.RegisterOptions{Name: ActivityNamePrefix})
+}
+
 // The `Name: "Booking"` prefix is what makes the registered activity names
 // equal the ActivityXxx constants this workflow invokes by string.
 // DisableRegistrationAliasing is REQUIRED alongside it: with aliasing on,
@@ -630,6 +645,7 @@ type CreationActivities struct {
 // activity's attempt budget.
 const (
 	ErrorTypeSlotUnavailable      = "slot-unavailable"
+	ErrorTypeSlotOffSchedule      = "slot-off-schedule"
 	ErrorTypeTargetUnavailable    = "target-provider-unavailable"
 	ErrorTypeRefundPortMissing    = "refund-port-unavailable"
 	ErrorTypeDepositUnknown       = "deposit-expectation-unknown"
@@ -647,6 +663,9 @@ func activityError(err error) error {
 	case errors.Is(err, ErrSlotUnavailable):
 		return temporal.NewNonRetryableApplicationError(
 			"slot is not available", ErrorTypeSlotUnavailable, err)
+	case errors.Is(err, ErrSlotOffSchedule):
+		return temporal.NewNonRetryableApplicationError(
+			"requested slot is outside the provider schedule", ErrorTypeSlotOffSchedule, err)
 	case errors.Is(err, ErrTargetProviderUnavailable):
 		return temporal.NewNonRetryableApplicationError(
 			"target provider is not bookable", ErrorTypeTargetUnavailable, err)
