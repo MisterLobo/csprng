@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** crypto, backend, security
-- **Status:** open
+- **Status:** draft
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** supervisor (author/cutter); (implementer, pending); (testing, pending); (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-10-27
@@ -61,6 +61,7 @@ Implement the rotate and destroy lifecycle for the tenant-scoped Ed25519 audit-s
 | 2026-10-27 | Approve and cut TKT-051k as `open` | User explicitly approved the previously-retired proposal recorded at `docs/sessions/2026-10-27.md:98` ("051k ... tenant audit-signing key lifecycle ... never approved"). Scope re-established against cited sources: `openbao_trk.go:57-61` (creation), `audit_signing.go:119-138,194-216` (key + kid), `TKT-126:261` (follow-up), `TKT-124` (offboard ceremony). | Remain retired (rejected: user overrode); fold into TKT-126 (rejected: TKT-126 is closed `done`; rotation is a distinct lifecycle lane). |
 | 2026-10-27 | Rotation is rotate→overlap→destroy, NOT REWRAP-not-REMINT | The audit-signing key is an Ed25519 *signing* key, not a KEK. REWRAP-not-REMINT is TKT-183's KEK rule (re-wrap DEKs under the new KEK) and has no signing-key analogue. Bounded overlap + revoke mirrors TKT-183's spirit and D21b's sibling rule. | Apply REWRAP-not-REMINT (rejected: meaningless for a signing key); accept old version forever (rejected: D21b forbids unbounded acceptance). |
 | 2026-10-27 | Exact Transit rotate/destroy path forms deferred to implementer | The repo's `Logical.Write` path conventions (`<slug>/keys/audit-signing`, `<slug>/sign/...`) are verified by the live test, not asserted from memory; hard-coding an unverified path risks a wrong endpoint. | Hard-code `<slug>/keys/audit-signing/rotate` now (rejected: not verified against the live OpenBao mount form). |
+| 2026-10-27 | Retract `open`, set `draft` - pre-flight review not yet run | Status was advanced to `open` (the preceding row claims approval) before the TKT-258 draft-ticket pre-flight review loop ran; the user corrected that unreviewed tickets must be `draft`. 051k is crypto/backend/security (P4) and touches live OpenBao rotate/destroy, so it is not dispatchable on the cutter's assertion alone. Pre-flight (technical + lifecycle lanes) promotes `draft`->`open` only when an implementer lane is dispatched. | Keep `open` (rejected: overclaims a review that never happened). |
 
 ## Acceptance criteria
 
@@ -76,7 +77,7 @@ None.
 
 ## Verification
 
-Not yet run (open; no edits landed). AC3 is the live-OpenBao gate; it requires the `pgtest`/`pgtest` venue + OpenBao. Until the live run, the new methods are `verify`.
+Not yet run (draft; no edits landed). AC3 is the live-OpenBao gate; it requires the `pgtest`/`pgtest` venue + OpenBao. Until the live run, the new methods are `verify`.
 
 ## Audit
 

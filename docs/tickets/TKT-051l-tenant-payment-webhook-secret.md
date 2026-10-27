@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** crypto, backend, security
-- **Status:** open
+- **Status:** draft
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** supervisor (author/cutter); (implementer, pending); (testing, pending); (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-10-27
@@ -60,6 +60,7 @@ Replace the booking package's single shared payment-signing verifier with the te
 | 2026-10-27 | Approve and cut TKT-051l as `open` | User explicitly approved the previously-retired proposal at `docs/sessions/2026-10-27.md:98` ("051l ... per-tenant payment webhook secret ... ADR-039 D21"). The contract is **accepted** in ADR-039 D21/D21a/D21b (vetted by backend-lead + security, round 3 ACCEPT). Scope re-established against: `service.go:220-223` and `payment.go:149-163` (the shared verifier being replaced), `payment.go:294-297` (kid-is-tenant-scope rule), D9a/D10 (ApplyPaymentSignal is out of the JWT set). | Remain retired (rejected: user overrode); fold into TKT-051a (rejected: 051a owns the route/proto/handler wiring, not the booking-package verifier seam). |
 | 2026-10-27 | Live per-tenant secret source stays in the payment-port lane (ADR-008) | D21 states the production secret lookup belongs to the provider port, which is unbuilt. This ticket defines the seam the provider port fills; it does not invent a secret store. | Invent a per-tenant secret table now (rejected: the provider port is the authority; a speculative store would be superseded). |
 | 2026-10-27 | Rotation overlap is the provider-port lane's, not asserted as a booking-package feature | D21b's overlap window lives where the secret lives — the provider port. The booking seam exposes kid/version so overlap is observable, but the bounded swap is the port's. | Implement overlap bookkeeping in the booking package (rejected: the booking package must not own the secret lifecycle it does not store). |
+| 2026-10-27 | Retract `open`, set `draft` - pre-flight review not yet run | Status was advanced to `open` (the preceding row claims approval) before the TKT-258 draft-ticket pre-flight review loop ran; the user corrected that unreviewed tickets must be `draft`. 051l is crypto/backend/security (P3); its contract (ADR-039 D21) is accepted but the implementation seam is not dispatchable on the cutter's assertion alone. Pre-flight (technical + lifecycle lanes) promotes `draft`->`open` only when an implementer lane is dispatched. | Keep `open` (rejected: overclaims a review that never happened). |
 
 ## Acceptance criteria
 
@@ -77,7 +78,7 @@ None.
 
 ## Verification
 
-Not yet run (open; no edits landed). AC2–AC6 are hermetic (fake resolver, no live provider secret needed). The live per-tenant secret source (AC8-style rotation overlap) is the payment-port lane's (ADR-008 handoff, decision log).
+Not yet run (draft; no edits landed). AC2–AC6 are hermetic (fake resolver, no live provider secret needed). The live per-tenant secret source (AC8-style rotation overlap) is the payment-port lane's (ADR-008 handoff, decision log).
 
 ## Audit
 
