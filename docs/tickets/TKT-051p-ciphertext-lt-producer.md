@@ -68,6 +68,8 @@ Produce `ciphertext_lt` instead of requiring it. Today the booking call site tak
 | 2026-10-27 | Open the own-data key here, not in a separate ticket                                               | The producer has no key source otherwise. TKT-125u's follow-up explicitly scopes "open `wrapped_own_data_key` on the read path and produce `ciphertext_lt`" as one consumer; splitting it would leave an unusable producer. | Separate "open" ticket (rejected: two tickets for one consumer, and the producer would be untestable end to end); take the own-data key as a parameter (rejected: leaves the read path unbuilt, the exact gap this ticket closes) |
 | 2026-10-27 | Keep the Phase-0 degradation for a missing triplet                                                 | The NULL envelope is the ruled truthful Phase-0 state (`tenant.go:124`); blocking a create on a missing own-data key would make the encrypted path mandatory before the fetch/wiring lands.                  | Require the triplet (rejected: breaks the live Phase-0 create); silently seal under a random key (rejected: fabricates a recovery copy that cannot be opened)                                                          |
 | 2026-10-27 | Pin an independently computed vector                                                               | Round-trip alone cannot catch an AAD field-order or purpose-token drift; the vector pins the bytes against an independent implementation.                                                                  | Round-trip only (rejected: self-consistent but wrong constructions pass); vector from the implementation (rejected: self-fulfilling)                                                                                   |
+| 2026-10-27 | **Pre-flight pass 1 of max 10: HOLD** (two read-only lanes + Supervisor re-verification). Impl-details graded **B+**, above the B− floor, but the promotion bar still fails on executable-AC and scope-ownership grounds. Fix dispatch is deferred pending the user's go-ahead; `Status` stays `draft`. | A B+ impl-details grade does not rescue a ticket whose AC6 is already green at HEAD while its claim is false, whose three ACs have no command, and whose page wiring is unowned. Every blocker was re-verified by the Supervisor with executed commands (`rg`, `npx jest --version`, `npx nx show project`). | Promote on the grade alone (rejected: the bars are unsound); fix in-lane (rejected: the fix lane owns it and the user has not authorised dispatch); drop AC6 (rejected: changes the close bar without a ruling). |
+| 2026-10-27 | **Blockers B1–B7 (each Supervisor-re-verified):** B1 AC2/AC5 use the removed `--testPathPattern`; jest 30.2.0. B2 AC9 names the nonexistent `web:typecheck` target (target list verified above). B3 AC3, AC4 and AC7 have no executable command. B4 AC6 is already green at HEAD while its claim is false — `rg -n 'ciphertextLt' apps/web/src/lib/booking/create-booking.ts` → `:91` `readonly ciphertextLt: Uint8Array;`, `:92-93` the nonce, an INPUT, yet the bar exits 0. B5 `## Plan` merges QA and close-out. B6 page wiring is unowned (same evidence as 051m B8). B7 sequencing with 051n is undeclared. | Each blocker names the bar or premise it falsifies. B4 is the one that would let the ticket close while `create-booking.ts` still requires the blob; B6/B7 are the shared-tree collision risks. | Leave any blocker unaddressed (rejected: the pass-1 HOLD stands); keep AC6's grep bar (rejected: it is green on the false claim); dispatch the fix before the user's go-ahead (rejected: deferred by instruction). |
 
 ## Acceptance criteria
 
@@ -91,9 +93,9 @@ Not yet run (draft; no edits).
 
 ## Audit
 
-| Date       | Agent         | Grade | Verdict | Notes |
-| ---------- | ------------- | ----- | ------- | ----- |
-| (pending)  | frontend-lead |       |         |       |
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-10-27 | supervisor | Pre-flight pass 1 (promotion review): HOLD | Impl-details graded B+; blockers B1–B7 recorded in the decision log; fix dispatch deferred pending the user's go-ahead; `Status` stays `draft`. Not a QA gate. |
 
 ## Files touched
 
