@@ -488,5 +488,9 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-051h](TKT-051h-booking-caller-identity-seam.md) | Booking caller-identity seam — concrete `CallerIdentityResolver` + `bookingconfig.SelectRole` | feature  | backend, security | draft | P3 |
 | [TKT-051i](TKT-051i-gateway-booking-read-leg.md) | Gateway booking read leg — `GET /api/v1/bookings/:id` calls `GetBooking` and renders the documented statuses | feature  | backend, security | draft | P3 |
 | [TKT-051j](TKT-051j-availability-grpc-registration.md) | Availability gRPC registration — `AvailabilityService.QuerySlots` registered and authenticated from the JWT tenant context | feature  | backend, security | draft | P3 |
+| [TKT-051m](TKT-051m-booking-crypto-envelope-persistence.md) | Booking crypto envelope persistence — transport + storage of the eight booking crypto columns | feature  | crypto, backend | draft | P3 |
+| [TKT-051n](TKT-051n-ephemeral-consumer-wrapped-privkey.md) | Ephemeral consumer wrapped private key — pin the orphan wrap and produce it in the client ceremony | feature  | crypto, frontend | draft | P3 |
+| [TKT-051o](TKT-051o-provider-lt-keypair-provisioning.md) | Provider long-term keypair provisioning — real client-generated keypair, seed fake removed | feature  | crypto, backend | draft | P3 |
+| [TKT-051p](TKT-051p-ciphertext-lt-producer.md) | `ciphertext_lt` producer — own-data-key seal in the client ceremony | feature  | crypto, frontend | draft | P3 |
 
 <!-- TKT-286 family (rows removed 2026-10-20): a short-lived join-ticket precursor family was cut 2026-10-20 in `1336688d`/`1ea3aa05`, closed `superseded` and FREED the same day per user direction (folded under TKT-207 as children TKT-207i/j/k/l — see TKT-207 row 20 and the parent, and docs/sessions/2026-10-20.md). The numbering is free for other purposes; the record lives in git history + the session log. -->
