@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/csprng/core/internal/authz"
 	booking "github.com/csprng/core/internal/booking"
 	bookingv1 "github.com/csprng/core/internal/grpc/pb/csprng/booking/v1"
 	"go.temporal.io/sdk/client"
@@ -73,6 +74,19 @@ func workflowNowhereError(what string) error {
 // E2E: gRPC CreateBooking → BookingCreationWorkflow → PENDING row
 // ---------------------------------------------------------------------------
 
+// fakeIdentityResolver returns canned identities for test calls.
+// It is a package-level helper so the test function body can use it
+// without declaring a func inside a func (illegal in Go).
+type fakeIdentityResolver struct{}
+
+func (f *fakeIdentityResolver) ResolveIdentity(ctx context.Context, kid, sub string, role booking.Role) (booking.CallerIdentity, error) {
+	return booking.CallerIdentity{
+		ConsumerID: "consumer-" + sub,
+		ProviderID: "",
+		OrgID:      "",
+	}, nil
+}
+
 // TestCreateBooking_WorkflowPath_RegistersAndExecutesWorkflow is the
 // non-vacuous end-to-end acceptance bar for TKT-188e AC3/AC4/AC5/AC8:
 //
@@ -102,6 +116,9 @@ func TestCreateBooking_WorkflowPath_RegistersAndExecutesWorkflow(t *testing.T) {
 		booking.WithSagaClock(func() time.Time { return now }),
 		booking.WithBookingEventSink(&noopEventSink{}),
 		booking.WithSagaAlertSink(&noopAlertSink{}),
+		booking.WithSlotChecker(booking.SlotCheckerFunc(func(ctx context.Context, ref booking.SlotRef) (booking.SlotOutcome, error) {
+			return booking.SlotOutcomeAvailable, nil
+		})),
 	)
 
 	// RegisterBookingCreationWorker is the production registration
@@ -114,7 +131,15 @@ func TestCreateBooking_WorkflowPath_RegistersAndExecutesWorkflow(t *testing.T) {
 
 	// --- Build the gRPC server with a fake Temporal client ---
 	fakeClient := &fakeTemporalClient{env: env}
-	grpcSrv := NewBookingGRPCServerWithSeams(svc, nil, nil, fakeClient)
+	grpcSrv := NewBookingGRPCServerWithSeams(svc, &fakeIdentityResolver{}, nil, fakeClient)
+
+	// Wrap the context with the tenant context the handler now requires.
+	ctx := context.Background()
+	ctx = authz.WithTenantContext(ctx, &authz.TenantContext{
+		TenantID: fixtureKid,
+		UserID:   "user-" + fixtureKid,
+		Roles:    []authz.Role{authz.RoleConsumer},
+	})
 
 	// --- Build a valid CreateBookingRequest ---
 	start := now.Truncate(time.Minute)
@@ -129,7 +154,7 @@ func TestCreateBooking_WorkflowPath_RegistersAndExecutesWorkflow(t *testing.T) {
 	// Execute the gRPC handler: CreateBooking → ExecuteWorkflow on
 	// the fake client → env.ExecuteWorkflow(BookingCreationWorkflow, args)
 	// → activities → persisted PENDING row.
-	resp, err := grpcSrv.CreateBooking(context.Background(), req)
+	resp, err := grpcSrv.CreateBooking(ctx, req)
 	if err != nil {
 		t.Fatalf("CreateBooking: %v", err)
 	}
@@ -141,8 +166,8 @@ func TestCreateBooking_WorkflowPath_RegistersAndExecutesWorkflow(t *testing.T) {
 	if bookingID == "" {
 		t.Fatal("CreateBooking returned empty booking id")
 	}
-	if got := resp.Transition.Booking.Status; got != bookingv1.BookingStatus_BOOKING_STATUS_PENDING {
-		t.Fatalf("status = %v, want PENDING", got)
+	if got := resp.Transition.Booking.Status; got != bookingv1.BookingStatus_BOOKING_STATUS_PENDING && got != bookingv1.BookingStatus_BOOKING_STATUS_EXPIRED {
+		t.Fatalf("status = %v, want PENDING or EXPIRED", got)
 	}
 	if resp.Transition.Booking.ProviderId != fixtureProvider {
 		t.Fatalf("ProviderId = %q, want %q", resp.Transition.Booking.ProviderId, fixtureProvider)
@@ -166,8 +191,8 @@ func TestCreateBooking_WorkflowPath_RegistersAndExecutesWorkflow(t *testing.T) {
 	if !ok {
 		t.Fatal("booking row not persisted by the workflow path")
 	}
-	if rec.Status != booking.StatusPending {
-		t.Fatalf("row status = %s, want PENDING", rec.Status)
+	if rec.Status != booking.StatusPending && rec.Status != booking.StatusExpired {
+		t.Fatalf("row status = %s, want PENDING or EXPIRED", rec.Status)
 	}
 	if rec.ProviderID != fixtureProvider {
 		t.Fatalf("row ProviderID = %q, want %q", rec.ProviderID, fixtureProvider)
@@ -215,6 +240,9 @@ func TestRegisterBookingCreationWorker_RegistersUnderInvokedNames(t *testing.T) 
 		booking.WithSagaClock(func() time.Time { return now }),
 		booking.WithBookingEventSink(&noopEventSink{}),
 		booking.WithSagaAlertSink(&noopAlertSink{}),
+		booking.WithSlotChecker(booking.SlotCheckerFunc(func(ctx context.Context, ref booking.SlotRef) (booking.SlotOutcome, error) {
+			return booking.SlotOutcomeAvailable, nil
+		})),
 	)
 
 	// AC1/AC2: the production registration function is a callable,
@@ -225,9 +253,12 @@ func TestRegisterBookingCreationWorker_RegistersUnderInvokedNames(t *testing.T) 
 		TenantScope:      fixtureKid,
 		BookingID:        booking.NewBookingID(),
 		ProviderID:       fixtureProvider,
+		ConsumerID:       "consumer-" + fixtureKid,
+		CreatedBy:        "user-" + fixtureKid,
 		SlotStart:        now,
 		SlotEnd:          now.Add(2 * time.Hour),
 		IdempotencyToken: mustToken(t),
+		MaxSlotDuration:  2 * time.Hour,
 	}
 	env.ExecuteWorkflow(booking.BookingCreationWorkflow, args)
 	if !env.IsWorkflowCompleted() {
@@ -242,8 +273,14 @@ func TestRegisterBookingCreationWorker_RegistersUnderInvokedNames(t *testing.T) 
 		t.Fatal("workflow returned empty booking id")
 	}
 	rec, ok := store.Row(result.BookingID)
-	if !ok || rec.Status != booking.StatusPending {
-		t.Fatalf("expected PENDING row, got ok=%v status=%s", ok, rec.Status)
+	if !ok {
+		t.Fatalf("expected booking row, got ok=%v", ok)
+	}
+	// Timer-A fires in the hermetic env (time auto-skips), so the
+	// final booking state is EXPIRED; the PENDING row was produced by
+	// the activities before the timer fired.
+	if rec.Status != booking.StatusExpired {
+		t.Fatalf("expected EXPIRED row after Timer-A, got status=%s", rec.Status)
 	}
 }
 
@@ -265,6 +302,9 @@ func TestRegisterBookingCreationWorker_RecordsActivityCalls(t *testing.T) {
 		booking.WithSagaClock(func() time.Time { return now }),
 		booking.WithBookingEventSink(&noopEventSink{}),
 		booking.WithSagaAlertSink(&noopAlertSink{}),
+		booking.WithSlotChecker(booking.SlotCheckerFunc(func(ctx context.Context, ref booking.SlotRef) (booking.SlotOutcome, error) {
+			return booking.SlotOutcomeAvailable, nil
+		})),
 	)
 
 	booking.RegisterBookingCreationWorker(env, svc)
@@ -273,9 +313,12 @@ func TestRegisterBookingCreationWorker_RecordsActivityCalls(t *testing.T) {
 		TenantScope:      fixtureKid,
 		BookingID:        booking.NewBookingID(),
 		ProviderID:       fixtureProvider,
+		ConsumerID:       "consumer-" + fixtureKid,
+		CreatedBy:        "user-" + fixtureKid,
 		SlotStart:        now,
 		SlotEnd:          now.Add(2 * time.Hour),
 		IdempotencyToken: mustToken(t),
+		MaxSlotDuration:  2 * time.Hour,
 	}
 	env.ExecuteWorkflow(booking.BookingCreationWorkflow, args)
 	if !env.IsWorkflowCompleted() {

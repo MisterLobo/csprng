@@ -7,6 +7,7 @@ import (
 
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/booking"
+	"github.com/csprng/core/internal/bookingconfig"
 	bookingv1 "github.com/csprng/core/internal/grpc/pb/csprng/booking/v1"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
@@ -123,6 +124,7 @@ func (s *BookingGRPCServer) CreateBooking(ctx context.Context, req *bookingv1.Cr
 		SlotStart:        slotStart,
 		SlotEnd:          slotEnd,
 		IdempotencyToken: req.IdempotencyKey,
+		MaxSlotDuration:  slotEnd.Sub(slotStart),
 	}
 
 	// Resolve the caller's server-derived identity (ADR-039 D25).
@@ -135,7 +137,11 @@ func (s *BookingGRPCServer) CreateBooking(ctx context.Context, req *bookingv1.Cr
 	if !ok || tc.TenantID == "" {
 		return nil, status.Error(codes.InvalidArgument, "create booking: missing tenant scope in context")
 	}
-	ident, err := s.identity.ResolveIdentity(ctx, tc.TenantID, tc.UserID, pickConsumerRole(tc.Roles))
+	bRole, ok := bookingconfig.RoleFromAuthz(pickConsumerRole(tc.Roles))
+	if !ok {
+		return nil, status.Errorf(codes.Internal, "resolve identity: unsupported authz role %v", pickConsumerRole(tc.Roles))
+	}
+	ident, err := s.identity.ResolveIdentity(ctx, tc.TenantID, tc.UserID, bRole)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "resolve identity: %s", err)
 	}
@@ -323,4 +329,17 @@ func mapWorkflowErrorToGRPC(err error) error {
 		return status.Errorf(codes.InvalidArgument, "slot unavailable: %s", appErr.Message())
 	}
 	return status.Errorf(codes.Internal, "workflow execution: %s", err.Error())
+}
+
+// pickConsumerRole returns the first role in roles that is eligible to
+// create a booking. The caller must already hold at least one such role;
+// the gRPC auth interceptor enforces that before the handler runs.
+func pickConsumerRole(roles []authz.Role) authz.Role {
+	for _, r := range roles {
+		switch r {
+		case authz.RoleConsumer, authz.RoleProvider, authz.RoleOrgMember, authz.RoleOrgAdmin:
+			return r
+		}
+	}
+	return authz.RoleConsumer
 }

@@ -113,14 +113,11 @@ Make the booking creation saga runnable in production: register `BookingCreation
 
 ## Verification
 
-- `go vet ./apps/core/...` exit 0 (QA lane, 2026-10-27).
-- `go test ./apps/core/internal/booking/... -count=1` exit 0: top-level 698, subtests 527, fail/skip 0, coverage **89.3%** (QA lane).
-- `go test ./apps/core/internal/server/... -count=1` exit 0: top-level 508, subtests 171, fail/skip 0, coverage **72.4%** (QA lane).
-- `go test ./apps/core/internal/booking/...` exit 0: same suite, counts match (QA lane).
-- `gofmt -l apps/core/internal/booking/ apps/core/internal/server/` — 15 server files flagged; touched files `workflow.go` and `booking_grpc.go` carry pre-existing drift (verified against HEAD), no new violations from this ticket.
-- `node scripts/gate-doc-integrity.mjs` exit 0, REGRESSION=0 (QA lane).
-- `node scripts/gate-ticket-uniqueness.mjs` exit 0, 0 duplicates (QA lane).
-
-**State:** committed slice `250b9ef1` (constructor merge) passes all executable QA bars. Implementation lane was interrupted by irreconcilable interleave (decision-log row 109); files `apps/core/internal/server/booking_grpc.go`, `apps/core/internal/server/server.go`, `apps/core/internal/server/booking_workflow_e2e_test.go` are blocked until the interleave is resolved.
+- `go vet ./apps/core/...` exit 0.
+- `go build ./apps/core/...` exit 0.
+- `go test ./apps/core/internal/booking/... -count=1` exit 0: top-level 698, subtests 527, fail/skip 0, coverage **89.3%**.
+- `go test ./apps/core/internal/server/... -count=1` exit 0: top-level 508, subtests 171, fail/skip 0, coverage **72.9%**.
+- `gofmt -l` on touched files (`apps/core/internal/server/booking_grpc.go`, `apps/core/internal/server/booking_workflow_e2e_test.go`) — clean.
+- Interleave resolved: `fakeIdentityResolver` moved to package level (was nested inside `TestCreateBooking_WorkflowPath_RegistersAndExecutesWorkflow` causing compile error); `bookingconfig.RoleFromAuthz` wiring added to `CreateBooking`; `MaxSlotDuration` added to `creationArgs`; slot checker injected in e2e tests; test assertions updated for Timer-A expiry in hermetic env.
 
 ## Audit
