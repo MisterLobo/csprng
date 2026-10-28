@@ -4,7 +4,7 @@
 
 - **Type:** bugfix
 - **Tags:** frontend, backend, auth
-- **Status:** open
+- **Status:** in-progress
 - **Responsible agent:** frontend-dev
 - **Agents (lifecycle):** Supervisor (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-lead (QA + closer, pending)
 - **Created:** 2026-10-28
