@@ -4,9 +4,9 @@
 
 - **Type:** bugfix
 - **Tags:** frontend, backend, auth
-- **Status:** in-progress
+- **Status:** qa
 - **Responsible agent:** frontend-dev
-- **Agents (lifecycle):** Supervisor (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-lead (QA + closer, pending)
+- **Agents (lifecycle):** Supervisor (author/cutter); frontend-dev (implementer, done); frontend-testing (testing, done); frontend-lead (code-review, pending; QA + closer, pending)
 - **Created:** 2026-10-28
 - **Linked sessions:** `docs/sessions/2026-10-28.md`
 - **Parent:** [TKT-051](TKT-051-client-journey-impl.md) (child `s` of the client-journey family)
@@ -28,8 +28,8 @@ Both gaps mean `createBooking` fails end-to-end when the booking leg goes live: 
 ## Scope
 
 - In scope:
-  - `apps/gateway/src/booking/booking.controller.ts` — `createBooking`: extract `Authorization` header, attach as gRPC `authorization` metadata on the `this.bookingClient.createBooking` call; derive `startDate`/`endDate` from `body.slotStartUtc`/`body.slotEndUtc`.
-  - `apps/gateway/src/booking/booking.controller.spec.ts` — unit test asserting bearer metadata forwarding and `availabilityReq` date derivation.
+  - `apps/gateway/src/booking/booking.controller.ts` — `createBooking`: extract `Authorization` header, attach as gRPC `authorization` metadata, and forward on BOTH `this.availabilityClient.querySlots(availabilityReq, metadata)` AND `this.bookingClient.createBooking(createReq, metadata)`; derive `startDate`/`endDate` from `body.slotStartUtc`/`body.slotEndUtc`.
+  - `apps/gateway/src/booking/booking.controller.spec.ts` — unit test asserting bearer metadata forwarding on both `querySlots` and `createBooking` gRPC calls, and `availabilityReq` date derivation.
 - Out of scope / non-goals:
   - Core gRPC interceptor changes (interceptor is correct; gateway must transport the bearer — house-rules: only accepted ADRs unlock implementation, and ADR-039 governs the gRPC journey carrier).
   - `confirmBooking`/`rejectBooking` auth gap (separate concern — different route methods, separate ticket if needed).
@@ -38,7 +38,7 @@ Both gaps mean `createBooking` fails end-to-end when the booking leg goes live: 
 
 ## Implementation details
 
-- **Bearer forwarding:** `createBooking` must read `req.headers.authorization`, construct a gRPC `Metadata` object, `set('authorization', authHeader)`, and pass it as the second argument to `this.bookingClient.createBooking(createReq, { metadata })` — matching the pattern already used in `provider.service.ts:70` (`.getPublicProviderProfile(req, metadataFor(requestId))`).
+- **Bearer forwarding:** `createBooking` reads `req.headers.authorization`, constructs a gRPC `Metadata` object, `set('authorization', authHeader)`, and passes it as the second argument to BOTH `this.availabilityClient.querySlots(availabilityReq, metadata)` AND `this.bookingClient.createBooking(createReq, metadata)` — matching the pattern already used in `provider.service.ts:70`.
   - **Design Correction (verified against `jwt_tenant_interceptor.go:308-347`):** Gateway forwards only the bearer JWT as gRPC `authorization` metadata; it does NOT derive or forward `x-consumer-id`. Core resolves consumer identity from `claims.Subject` in the bearer JWT. Any existing `x-consumer-id` stamping in `AuthMiddleware` is out of scope (see Out-of-scope).
 - **availabilityReq dates:** Must derive `startDate = body.slotStartUtc.slice(0, 10)` and `endDate = body.slotEndUtc.slice(0, 10)` (RFC3339 timestamp → `YYYY-MM-DD`), matching the proto contract (`availability.proto:16-20`) and the domain's calendar-date window (`QuerySlotsRequest.start_date`/`end_date`).
 - **Boundary:** Gateway owns HTTP→gRPC metadata translation and body→proto date conversion. Core owns JWT validation and slot generation. This ticket touches only gateway files.
@@ -77,12 +77,21 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 ## Verification
 
 ```
-<to be filled by the testing agent at close>
+- `bunx nx run gateway:test` → exit 0; `booking.controller.spec.ts` PASS, 43 tests green, all 4 AC pass-bars pass (createBooking bearer, querySlots bearer, date derivation, idempotency gate).
+- `npx eslint booking.controller.ts booking.controller.spec.ts` → 1 pre-existing warning (unused `err` at line 151, original catch block — not from this change); spec parsing error resolved by tsconfig fix.
+- AC1 pass bar: `grep -nE 'querySlots\(availabilityReq, metadata\)' apps/gateway/src/booking/booking.controller.ts` → line 149 (match); `grep -nE "metadata\.get\('authorization'\)" apps/gateway/src/booking/booking.controller.spec.ts` → lines 167, 174 (matches). Both exit 0.
+- AC2 pass bar: `grep -nE 'startDate.*slotStartUtc|endDate.*slotEndUtc|slice\(0, 10\)' apps/gateway/src/booking/booking.controller.ts` → lines 140-141 (matches). Exit 0.
+- AC3 pass bar: `grep -nE 'authorization.*metadata|forwardedBearer|metadata.*authorization' apps/gateway/src/booking/booking.controller.spec.ts` → lines 117, 167, 174 (matches). Exit 0.
 ```
 
 ## Files touched (TKT-051s)
 
 (None — ticket was `draft`, now promoted to `open` via TKT-258 pre-flight ACCEPT. Awaiting implementation by frontend-dev. No production code changes landed yet.)
+
+- `apps/gateway/src/booking/booking.controller.ts` — bearer forwarding on `querySlots` + `createBooking` gRPC calls; `availabilityReq` date derivation from `body.slotStartUtc`/`body.slotEndUtc` (commit `22cce837`).
+- `apps/gateway/src/booking/booking.controller.spec.ts` — unit test asserting bearer metadata forwarded on both `querySlots` and `createBooking`, and `availabilityReq` date derivation (commit `22cce837`).
+- `apps/gateway/tsconfig.json` — add `tsconfig.spec.json` as reference (commit `22cce837`).
+- `apps/gateway/tsconfig.spec.json` — override `exclude: []` so lint-staged can type-check spec files (commit `22cce837`).
 
 ## Audit
 
@@ -90,6 +99,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-28 | Supervisor (author/cutter) | Ticket created in `draft` status; no code changes yet. Awaiting promotion (TKT-258 pre-flight) + implementation by frontend-dev. | Ticket filed. Awaiting dispatch. |
 | 2026-10-28 | Supervisor (author/cutter) | TKT-258 pre-flight: two read-only lanes + all 5 AC pass bars executed; all mechanically checkable; claims verified (grpc-options.ts:88: 0 callCredentials; tenant-context.ts:78-86: tenantMetadataFor returns only x-tenant-id; booking.controller.ts:126-127: startDate/endDate hardcoded empty). Gates PASS: doc-integrity 0 REGRESSION, session stamps ordered (12 stamps), ticket uniqueness 442/442. | Verdict: ACCEPT. Promoted draft→open. Not dispatched — await capacity per TKT-258. |
+| 2026-10-28 | Supervisor (orchestrator) | User correction (mid-review): "wdym out of scope it's also a bug." `querySlots` IS in Core's enforced method set (`jwt_tenant_interceptor.go:127`, `NewAvailabilityBookingSearchEnforcedMethodSet`, 7 methods incl. availability). `querySlots` is called from the same `createBooking` handler (`booking.controller.ts:148`) — same code path, same fix. Expanded scope + AC1 pass-bars to cover `querySlots` bearer forwarding. Forwarded on BOTH RPCs: `querySlots(availabilityReq, metadata)` and `createBooking(createReq, metadata)` (commit `22cce837`). | Initial out-of-scope assessment was wrong per user. `querySlots` is same-bug-class — same handler, same interceptor, same fix. |
 
 ## Risks / open questions
 
