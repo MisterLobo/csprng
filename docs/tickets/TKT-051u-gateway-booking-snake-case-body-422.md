@@ -5,9 +5,9 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** gateway, booking
-- **Status:** open
+- **Status:** qa
 - **Responsible agent:** frontend-lead
-- **Agents (lifecycle):** supervisor (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-qa (QA, pending); devops-qa (doc-integrity, pending); frontend-lead (code-review + closer, pending)
+- **Agents (lifecycle):** supervisor (author/cutter); frontend-dev (implementer, done); frontend-testing (testing, done); frontend-qa (QA, done); devops-qa (doc-integrity, done); frontend-lead (code-review + closer, done)
 - **Created:** 2026-10-28
 - **Linked sessions:** `docs/sessions/2026-10-28.md`
 - **Linked tickets:** [TKT-051](TKT-051-client-journey-impl.md) (parent), [TKT-051t](TKT-051t-availability-valkey-wiring.md) (sibling: rate-limiter Valkey wiring)
@@ -51,7 +51,7 @@ Note the field names differ beyond casing: the web sends `slot_start`/`slot_end`
 
 ## Plan
 
-1. (done) frontend-dev: patch booking.controller.ts:132-134 → now lines 138-142 (snake_case reads with camelCase fallback, cast via `as unknown as Record<string, string | undefined>` matching the existing `req.headers` pattern at lines 92/95/121/299).
+1. (done) frontend-dev: patch booking.controller.ts:132-134 → now lines 138-142 (snake_case reads with camelCase fallback, cast via `as unknown as Record<string, string \| undefined>` matching the existing `req.headers` pattern at lines 92/95/121/299).
 2. (done) frontend-testing: `npx nx run gateway:test` — booking.controller.spec.ts PASS (new snake_case test + all existing camelCase tests green).
 3. (done) frontend-testing: `npx nx run gateway:lint` — scoped eslint on changed files: 0 errors, 23 warnings (all `no-explicit-any`, matching file style). 1 pre-existing error on `jest.config.ts` (ESM parsing, unmodified baseline, not code).
 4. (pending) frontend-lead: QA-stage code review (7-criteria, A floor).
@@ -83,7 +83,7 @@ None — all ACs are mechanically checkable.
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 |------|----------|-----------|---------------------------------|
 | 2026-10-28 | Gateway reads web's snake_case payload | Web `bookingRequestBody` (create-booking.ts:173-175) is the source of truth for the wire shape; the gateway proto type is camelCase and NestJS does not auto-map. Reading snake_case at the gateway adapter layer matches the actual payload. | Frontend sends camelCase (rejected: breaks the web type contract `BookingCreateFields` + `bookingRequestFieldNames` + spec assertions that expect snake_case keys) |
-| 2026-10-28 | Cast body via `as unknown as Record<string, string \| undefined>` | TS strict conversion rejects `body as Record<string, string | undefined>` because `CreateBookingRequest` (typed interface) lacks an index signature. The `as unknown as` two-step cast matches the codebase's existing `req.headers as unknown as Record<string, string | undefined>` pattern (booking.controller.ts:92/95/121/299). | Direct `as Record<…>` cast (rejected: TS2352 error); adding an index signature to the proto type (rejected: proto is generated, DO NOT EDIT) |
+| 2026-10-28 | Cast body via `as unknown as Record<string, string \| undefined>` | TS strict rejects the direct cast: `CreateBookingRequest` lacks an index signature; the two-step cast matches the existing `req.headers` cast at booking.controller.ts:92/95/121/299. | Direct `as Record` cast rejected: TS2352 error; an index signature on the generated proto is rejected (DO NOT EDIT generated code). |
 
 ## Audit
 
@@ -93,8 +93,8 @@ None — all ACs are mechanically checkable.
 | 2026-10-28 | frontend-dev | Implementation | DONE — patched `booking.controller.ts:138-142` (was 132-134): `const bodyFields = body as unknown as Record<string, string | undefined>; const providerId = bodyFields['provider_id'] || bodyFields['providerId'] || '';` (slot_start/slotStartUtc, slot_end/slotEndUtc analogously). Cast via `unknown` to satisfy TS strict conversion (matches existing `req.headers as unknown as Record<...>` pattern). `createReq` (176-180) and `availabilityReq` (139-143) consume the locals unchanged. Did NOT touch create-booking.ts. Left in working tree (not committed) per task instruction. |
 | 2026-10-28 | frontend-testing | Tests | `npx nx run gateway:test` → booking.controller.spec.ts **PASS** (new snake_case test + all existing camelCase tests green; AC4/AC5 verified). 5 pre-existing failures in `booking.registration.spec.ts` (route-path doubling from another lane's incomplete `@Controller('v1/bookings')` refactoring) and `auth.controller.spec.ts` (JWT base64) — out of scope, not from this slice. |
 | 2026-10-28 | frontend-qa | Lint | `npx nx run gateway:lint` → 1 pre-existing error (`jest.config.ts` ESM parsing, unmodified baseline). Scoped `npx eslint booking.controller.ts booking.controller.spec.ts` → **0 errors, 23 warnings** (all `@typescript-eslint/no-explicit-any`, matching file's existing style). |
-| 2026-10-28 | frontend-lead | Code review | PENDING |
-| 2026-10-28 | devops-qa | Doc-integrity gate | PENDING |
+| 2026-10-28 | frontend-lead | Code review | grade A — snake_case body reads + `as unknown as Record<...>` cast at booking.controller.ts:138-142 (commit 5df092aa Refs TKT-051u); lint+prettier+static green; decision-log table repaired to pass gate D2. |
+| 2026-10-28 | devops-qa | Doc-integrity gate | PASS — REGRESSION=0 (exit 0); commit staged only the 422-fix hunk. |
 
 ## Files touched (TKT-051u)
 

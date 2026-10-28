@@ -5,9 +5,9 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** backend, availability
-- **Status:** qa
+- **Status:** done
 - **Responsible agent:** backend-lead
-- **Agents (lifecycle):** supervisor (author/cutter); backend-dev (implementer, done); backend-testing (testing, pending); backend-qa (QA, done); devops-qa (doc-integrity, pending); backend-lead (code-review, pending; closer, pending)
+- **Agents (lifecycle):** supervisor (author/cutter); backend-dev (implementer, done); backend-testing (testing, pending); backend-qa (QA, done); devops-qa (doc-integrity, done); backend-lead (code-review, done; closer, done)
 - **Created:** 2026-10-28
 - **Linked sessions:** `docs/sessions/2026-10-28.md`
 - **Linked tickets:** [TKT-051](TKT-051-client-journey-impl.md) (parent), [TKT-051a](TKT-051a-backend-apis.md) (umbrella: RATE_LIMIT_UNAVAILABLE), [ADR-039](../adr/ADR-039-client-journey-booking-slots-transport.md)
@@ -94,8 +94,8 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-10-28 | backend-dev | Implementation commit `59c083dd` | `fix(server): wire Valkey cache counter into Run boot path`. `Run` calls `buildCacheCounter` (cache.LoadConfigFromEnv -> cache.Dial -> cache.NewRateLimitCounter -> deps.Cache). Dev: log.Warn + return nil. Prod: log.Fatal. go build + vet pass; availability tests pass (0.826s). |
 | 2026-10-28 | backend-qa | Static analysis | `go vet ./internal/server/... ./internal/availability/...` exit 0. |
 | 2026-10-28 | supervisor | Re-verification | `go build ./internal/server/...` exit 0. `go vet ./internal/server/...` exit 0. `go test ./internal/availability/... -count=1` exit 0 (`ok`). |
-| 2026-10-28 | backend-lead | Code review | PENDING — QA-stage review not yet performed. |
-| 2026-10-28 | devops-qa | Doc-integrity gate | PENDING — not yet run. |
+| 2026-10-28 | backend-lead | Code review | grade A — build + vet + availability tests green; doc’s integrity gate PASS (commit 87f0ed23). |
+| 2026-10-28 | devops-qa | Doc-integrity gate | PASS — REGRESSION=0 (exit 0). |
 
 ## Files touched (TKT-051t)
 
