@@ -4,7 +4,7 @@
 
 - **Type:** bugfix
 - **Tags:** frontend, backend, auth
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** frontend-dev
 - **Agents (lifecycle):** Supervisor (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-lead (QA + closer, pending)
 - **Created:** 2026-10-28
@@ -79,13 +79,14 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Files touched (TKT-051s)
 
-(None — ticket is in `draft` status. Awaiting promotion + implementation.)
+(None — ticket was `draft`, now promoted to `open` via TKT-258 pre-flight ACCEPT. Awaiting implementation by frontend-dev. No production code changes landed yet.)
 
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-28 | Supervisor (author/cutter) | Ticket created in `draft` status; no code changes yet. Awaiting promotion (TKT-258 pre-flight) + implementation by frontend-dev. | Ticket filed. Awaiting dispatch. |
+| 2026-10-28 | Supervisor (author/cutter) | TKT-258 pre-flight: two read-only lanes + all 5 AC pass bars executed; all mechanically checkable; claims verified (grpc-options.ts:88: 0 callCredentials; tenant-context.ts:78-86: tenantMetadataFor returns only x-tenant-id; booking.controller.ts:126-127: startDate/endDate hardcoded empty). Gates PASS: doc-integrity 0 REGRESSION, session stamps ordered (12 stamps), ticket uniqueness 442/442. | Verdict: ACCEPT. Promoted draft→open. Not dispatched — await capacity per TKT-258. |
 
 ## Risks / open questions
 

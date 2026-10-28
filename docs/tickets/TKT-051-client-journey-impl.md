@@ -33,7 +33,7 @@ Ship a working client onboarding journey: self-registration → provider discove
 | [TKT-051n](TKT-051n-ephemeral-consumer-wrapped-privkey.md) | Ephemeral consumer wrapped private key — pin the orphan wrap and produce it in the client ceremony | draft | — |
 | [TKT-051o](TKT-051o-provider-lt-keypair-provisioning.md) | Provider long-term keypair provisioning — real client-generated keypair, seed fake removed | draft | — |
 | [TKT-051p](TKT-051p-ciphertext-lt-producer.md) | `ciphertext_lt` producer — own-data-key seal in the client ceremony | draft | — |
-| [TKT-051s](TKT-051s-gateway-booking-create-bearer-forwarding.md) | Gateway booking create route — bearer forwarding + availabilityReq date derivation | draft | — |
+| [TKT-051s](TKT-051s-gateway-booking-create-bearer-forwarding.md) | Gateway booking create route — bearer forwarding + availabilityReq date derivation | open | — |
 
 - Handoff (TKT-051c closed `done` 2026-10-15): next TKT-051b C1 entry wiring; entry state: provisional session plus Join upgrade path; evidence: [TKT-051c](TKT-051c-provisional-entry.md) `## Audit` close verdict; landing SHAs `001e190b` impl, `00695ad6` testing, `17ce14d7` qa, `b8e272ee` doc-integrity, `39bd8c85` close.
 

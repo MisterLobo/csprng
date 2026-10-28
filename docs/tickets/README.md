@@ -497,6 +497,6 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-051o](TKT-051o-provider-lt-keypair-provisioning.md) | Provider long-term keypair provisioning — real client-generated keypair, seed fake removed | feature  | crypto, backend | draft | P3 |
 | [TKT-051p](TKT-051p-ciphertext-lt-producer.md) | `ciphertext_lt` producer — own-data-key seal in the client ceremony | feature  | crypto, frontend | draft | P3 |
 | [TKT-051r](TKT-051r-provider-lt-keypair-writer.md) | Provider long-term keypair writer — real provider write path, gated on TKT-125p | feature  | backend, security, crypto | draft | P4 |
-| [TKT-051s](TKT-051s-gateway-booking-create-bearer-forwarding.md) | Gateway booking create route — bearer token forwarding to core gRPC + availabilityReq date derivation | bugfix | frontend, backend, auth | draft | P3 |
+| [TKT-051s](TKT-051s-gateway-booking-create-bearer-forwarding.md) | Gateway booking create route — bearer token forwarding to core gRPC + availabilityReq date derivation | bugfix | frontend, backend, auth | open | P3 |
 
 <!-- TKT-286 family (rows removed 2026-10-20): a short-lived join-ticket precursor family was cut 2026-10-20 in `1336688d`/`1ea3aa05`, closed `superseded` and FREED the same day per user direction (folded under TKT-207 as children TKT-207i/j/k/l — see TKT-207 row 20 and the parent, and docs/sessions/2026-10-20.md). The numbering is free for other purposes; the record lives in git history + the session log. -->
