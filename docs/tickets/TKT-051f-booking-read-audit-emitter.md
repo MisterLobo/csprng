@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** security, backend
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** supervisor (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-10-27
@@ -130,6 +130,8 @@ cd apps/core && go test ./internal/audit/ ./internal/booking/ -count=1
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-27 | supervisor | Pre-flight pass 1 (promotion review): HOLD | Impl-details graded C−; blockers T1–T9 and L1–L6 recorded in the decision log. Not a QA gate. |
 | 2026-10-27 | supervisor | Pre-flight pass 2 fix cut (this commit): retarget to audit-only | All T1–T9 and L1–L6 cleared in the decision log; `Status` stays `draft` for the pass-2 review. |
+| 2026-10-28 | supervisor | Pre-flight pass 2 review (promotion): ACCEPT | Lane 1 (ACs mechanically checkable): all 8 AC pass bars reference real files/packages, commands valid. Lane 2 (claims): all load-bearing claims confirmed against HEAD 5817d804 (ReadAuditSink/ReadAuditRecord identity_port.go:24-27; 10 booking actions emitter.go:44-53, no ActionBookingRead; event_type "audit.record_created" at logger.go:419; ResolveBookingActorID at emitter.go:254; SignedAuditTransitionSink at audit_adapter.go:137; booking imports audit at audit_adapter.go:11). AC7 `go vet ./...` exit 0; AC8 both pkgs pass. |
+| 2026-10-28 | supervisor | Promotion commit | Status draft→open; README index draft→open (README.md:487); parent TKT-051 subticket table draft→open (line 25). |
 
 ## Files touched (TKT-051f)
 

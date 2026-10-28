@@ -22,7 +22,7 @@ Ship a working client onboarding journey: self-registration → provider discove
 | [TKT-051c](TKT-051c-provisional-entry.md) | Provisional entry (OTP + ephemeral store + abuse controls) | done | `001e190b` impl, `00695ad6` testing, `17ce14d7` qa, `b8e272ee` doc-integrity, `39bd8c85` close |
 | [TKT-051d](TKT-051d-pii-wiring.md) | Per-tenant PII wiring (gated on TKT-125 close) | draft | to be filled at child close |
 | [TKT-051e](TKT-051e-provisional-guest-web.md) | Provisional guest web activation (enter-now-join-later on the client surface) | in-progress | see child `## Audit` |
-| [TKT-051f](TKT-051f-booking-read-audit-emitter.md) | Booking read-audit emitter — signed sink for `booking.ReadAuditSink` (audit-only, ADR-039 D30d) | draft | — |
+| [TKT-051f](TKT-051f-booking-read-audit-emitter.md) | Booking read-audit emitter — signed sink for `booking.ReadAuditSink` (audit-only, ADR-039 D30d) | open | — |
 | [TKT-051g](TKT-051g-core-booking-read-transport.md) | Core booking read transport (`GetBooking` reachable, scoped and routed) | draft | — |
 | [TKT-051h](TKT-051h-booking-caller-identity-seam.md) | Booking caller-identity seam (`CallerIdentityResolver` + `SelectRole`) | draft | — |
 | [TKT-051i](TKT-051i-gateway-booking-read-leg.md) | Gateway booking read leg (`GET /api/v1/bookings/:id` calls `GetBooking`) | draft | — |

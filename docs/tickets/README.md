@@ -484,7 +484,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-297a](TKT-297a-wire-hygiene-instruments.md) | Wire the hygiene instruments so criterion `G` is gate-enforced — `staticcheck -checks SA1019` in the pre-commit chain and `@typescript-eslint/no-deprecated` as an error, adopted from a pinned baseline | feature | process, devops, dx | done | P5 |
 | [TKT-168a](TKT-168a-client-state-test-and-bundle-followup.md) | TKT-168 follow-up: abort/error-mapping tests and bundle-impact record | feature  | frontend, testing, performance | open | P5 |
 | [TKT-168b](TKT-168b-dev-only-react-query-devtools.md) | Dev-only TanStack Query Devtools for apps/web (no production devtools) | feature  | frontend, dx, tooling | open | P8 |
-| [TKT-051f](TKT-051f-booking-read-audit-emitter.md) | Booking read-audit emitter — signed sink for `booking.ReadAuditSink` (audit-only, ADR-039 D30d) | feature  | security, backend | draft | P4 |
+| [TKT-051f](TKT-051f-booking-read-audit-emitter.md) | Booking read-audit emitter — signed sink for `booking.ReadAuditSink` (audit-only, ADR-039 D30d) | feature  | security, backend | open | P4 |
 | [TKT-051g](TKT-051g-core-booking-read-transport.md) | Core booking read transport — `GetBooking` reachable, scoped and routed through `booking.Service.Get` | feature  | backend, security | draft | P3 |
 | [TKT-051h](TKT-051h-booking-caller-identity-seam.md) | Booking caller-identity seam — concrete `CallerIdentityResolver` + `bookingconfig.SelectRole` | feature  | backend, security | draft | P3 |
 | [TKT-051i](TKT-051i-gateway-booking-read-leg.md) | Gateway booking read leg — `GET /api/v1/bookings/:id` calls `GetBooking` and renders the documented statuses | feature  | backend, security | draft | P3 |
