@@ -10,6 +10,7 @@ import {
   Request,
   Inject,
 } from '@nestjs/common';
+import { Metadata } from '@grpc/grpc-js';
 import type { CreateBookingRequest } from '../proto/csprng/booking/v1/booking';
 import type { CancelBookingRequest } from '../proto/csprng/booking/v1/booking';
 import type { ConfirmBookingRequest } from '../proto/csprng/booking/v1/booking';
@@ -111,6 +112,19 @@ export class BookingController {
       throw new Error(JSON.stringify(errorBody));
     }
 
+    // Forward the caller's bearer JWT as gRPC `authorization` metadata so
+    // Core's JWT-claims tenant interceptor authenticates BOTH RPCs
+    // (availability + booking). Core resolves consumer identity from the
+    // bearer's `sub` claim, so the gateway only transports the credential
+    // verbatim — it does NOT derive or forward `x-consumer-id`.
+    const authHeader = (
+      req.headers as unknown as Record<string, string | undefined>
+    )['authorization'] as string | undefined;
+    const metadata = new Metadata();
+    if (authHeader) {
+      metadata.set('authorization', authHeader);
+    }
+
     // --- SLOT AVAILABILITY TRI-STATE CHECK ---
     // Query availability to check the requested window is on-schedule.
     // The tri-state: Available / OffSchedule / Occupied.
@@ -123,8 +137,8 @@ export class BookingController {
     // This gives us the consumer-projected slots (bookable only, no hold_id/name/reason).
     const availabilityReq: QuerySlotsRequest = {
       providerId,
-      startDate: '',
-      endDate: '',
+      startDate: slotStartUtc.slice(0, 10),
+      endDate: slotEndUtc.slice(0, 10),
       cursor: '',
     };
 
@@ -132,7 +146,7 @@ export class BookingController {
     try {
       // gRPC client returns Observable; bridge with firstValueFrom
       availabilityResp = await firstValueFrom(
-        this.availabilityClient.querySlots(availabilityReq),
+        this.availabilityClient.querySlots(availabilityReq, metadata),
       );
     } catch (err: unknown) {
       // FAIL-CLOSED: gRPC failure refuses with 403 + BOOKING_READ_AUDIT_UNAVAILABLE
@@ -166,8 +180,10 @@ export class BookingController {
         bookingEnvelope: undefined, // envelope not supported (D17)
       };
 
+      // Bearer metadata was extracted above and forwarded on both the
+      // availability and createBooking gRPC calls (ADR-039 D6/D7).
       const response = await firstValueFrom(
-        this.bookingClient.createBooking(createReq),
+        this.bookingClient.createBooking(createReq, metadata),
       );
 
       // --- SUCCESS: return 201 with BookingEnvelope carrying only

@@ -6,5 +6,6 @@
     "noEmitOnError": false,
     "types": ["jest", "node"]
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts"],
+  "exclude": []
 }

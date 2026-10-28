@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { Metadata } from '@grpc/grpc-js';
 import { BookingController } from './booking.controller';
 import { of, throwError } from 'rxjs';
 
@@ -106,6 +107,76 @@ describe('BookingController (TKT-051a AC14/AC20/AC24)', () => {
         { providerId: 'prov-1', slotStartUtc: 'x', slotEndUtc: 'y' },
         reqWith({ 'x-consumer-id': 'c-1', 'idempotency-key': 'k1' }),
       );
+      expect(Object.keys(out as any).sort()).toEqual([
+        'booking_id',
+        'created_at',
+        'status',
+      ]);
+    });
+
+    it('forwards the bearer token as gRPC authorization metadata on createBooking', async () => {
+      const bookingCalls: Array<{ request: any; metadata: Metadata }> = [];
+      const queryCalls: Array<{ request: any; metadata: Metadata }> = [];
+      const capturedClient = {
+        createBooking: (request: any, metadata: Metadata) => {
+          bookingCalls.push({ request, metadata });
+          return of({
+            transition: {
+              booking: {
+                id: 'bk-1',
+                status: 'HELD',
+                createdAt: '2026-11-01T08:00:00Z',
+              },
+            },
+          });
+        },
+        cancelBooking: () => of({}),
+      } as any;
+      const capturedAvailability = {
+        querySlots: (request: any, metadata: Metadata) => {
+          queryCalls.push({ request, metadata });
+          return availabilityOk.querySlots();
+        },
+      } as any;
+      const handler = new BookingController(
+        capturedClient,
+        capturedAvailability,
+      );
+      const out = await handler.createBooking(
+        {
+          providerId: 'prov-1',
+          slotStartUtc: '2026-11-01T09:00:00Z',
+          slotEndUtc: '2026-11-01T10:00:00Z',
+        },
+        reqWith({
+          'x-consumer-id': 'c-1',
+          'idempotency-key': 'k1',
+          authorization: 'Bearer test-jwt',
+        }),
+      );
+
+      // availabilityReq dates are derived from the body's RFC3339 window,
+      // converted to YYYY-MM-DD (proto google.type.Date), not left empty.
+      expect(queryCalls).toHaveLength(1);
+      expect(queryCalls[0].request.providerId).toBe('prov-1');
+      expect(queryCalls[0].request.startDate).toBe('2026-11-01');
+      expect(queryCalls[0].request.endDate).toBe('2026-11-01');
+
+      // Bearer rides BOTH gRPC hops — availability (querySlots) AND booking
+      // (createBooking). Core's interceptor enforces bearer on both.
+      expect(queryCalls[0].metadata.get('authorization')).toEqual([
+        'Bearer test-jwt',
+      ]);
+
+      // The bearer rides the gRPC hop as `authorization` metadata; x-consumer-id
+      // is NOT forwarded — Core resolves identity from the bearer's `sub` claim.
+      expect(bookingCalls).toHaveLength(1);
+      expect(bookingCalls[0].metadata.get('authorization')).toEqual([
+        'Bearer test-jwt',
+      ]);
+      expect(bookingCalls[0].metadata.get('x-consumer-id')).toEqual([]);
+
+      // Success still returns the stripped envelope (no consumer_id/tenant_id/money).
       expect(Object.keys(out as any).sort()).toEqual([
         'booking_id',
         'created_at',
