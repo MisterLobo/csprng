@@ -1,0 +1,94 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: Gateway booking create route — bearer token forwarding + availabilityReq date derivation
+
+- **Type:** bugfix
+- **Tags:** frontend, backend, auth
+- **Status:** draft
+- **Responsible agent:** frontend-dev
+- **Agents (lifecycle):** Supervisor (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-lead (QA + closer, pending)
+- **Created:** 2026-10-28
+- **Linked sessions:** `docs/sessions/2026-10-28.md`
+- **Parent:** [TKT-051](TKT-051-client-journey-impl.md) (child `s` of the client-journey family)
+
+## Goal
+
+When the booking leg goes live, `POST /api/v1/bookings` (gateway `createBooking`) must forward the caller's `Authorization` bearer token as gRPC `authorization` metadata so the core's JWT-claims tenant interceptor authenticates the RPC, and must derive `availabilityReq.startDate`/`endDate` from `body.slotStartUtc`/`body.slotEndUtc` so the availability pre-flight checks the actual date window the caller requested — instead of returning all bookable slots regardless of the requested window.
+
+## Background / context
+
+User asked: "why booking controller has no auth and availabilityReq does not inherit values from body." Investigation (`booking.controller.ts:83-261`) found two concrete gaps in the same `createBooking` route:
+
+- **Bearer not forwarded:** `AuthMiddleware` (`auth/auth.middleware.ts:99-144`) verifies the bearer JWT and stamps `x-consumer-id` on the HTTP request, but never stores the bearer for forwarding. `createBooking` (`booking.controller.ts:90-95`) checks `x-consumer-id` + `idempotency-key`, then calls `this.bookingClient.createBooking(createReq)` (`booking.controller.ts:170-172`) with no gRPC `Metadata`. The gRPC client options (`grpc-options.ts:88-102`) carry no `callCredentials` or bearer-forwarding interceptor. `tenantMetadataFor()` (`tenant-context.middleware.ts:78-86`) returns only `{ 'x-tenant-id' }`. The only bearer-forwarding route is the tenant-journey wizard (`jwt-hook.ts:13-14`), not the booking controller.
+
+- **availabilityReq dates hardcoded:** `createBooking` (`booking.controller.ts:124-129`) constructs `availabilityReq` with `startDate: ''` / `endDate: ''`, ignoring `body.slotStartUtc` / `body.slotEndUtc` (RFC3339 timestamps extracted at lines 120-121). The proto (`availability.proto:16-20`) defines `start_date`/`end_date` as `google.type.Date` (YYYY-MM-DD). Without forwarding, the pre-flight returns all slots, bypassing the date-window filter.
+
+Both gaps mean `createBooking` fails end-to-end when the booking leg goes live: the core's JWT-claims tenant interceptor (`jwt_tenant_interceptor.go:127-351`) rejects the RPC with `codes.Unauthenticated` (line 275) because no bearer is present in gRPC metadata.
+
+## Scope
+
+- In scope:
+  - `apps/gateway/src/booking/booking.controller.ts` — `createBooking`: extract `Authorization` header, attach as gRPC `authorization` metadata on the `this.bookingClient.createBooking` call; derive `startDate`/`endDate` from `body.slotStartUtc`/`body.slotEndUtc`.
+  - `apps/gateway/src/booking/booking.controller.spec.ts` — unit test asserting bearer metadata forwarding and `availabilityReq` date derivation.
+- Out of scope / non-goals:
+  - Core gRPC interceptor changes (interceptor is correct; gateway must transport the bearer — house-rules: only accepted ADRs unlock implementation, and ADR-039 governs the gRPC journey carrier).
+  - `confirmBooking`/`rejectBooking` auth gap (separate concern — different route methods, separate ticket if needed).
+  - `cancelBooking`/`readBooking` (already have gateway-level auth checks).
+
+## Implementation details
+
+- **Bearer forwarding:** `createBooking` must read `req.headers.authorization`, construct a gRPC `Metadata` object, `set('authorization', authHeader)`, and pass it as the second argument to `this.bookingClient.createBooking(createReq, { metadata })` — matching the pattern already used in `provider.service.ts:70` (`.getPublicProviderProfile(req, metadataFor(requestId))`).
+- **availabilityReq dates:** Must derive `startDate = body.slotStartUtc.slice(0, 10)` and `endDate = body.slotEndUtc.slice(0, 10)` (RFC3339 timestamp → `YYYY-MM-DD`), matching the proto contract (`availability.proto:16-20`) and the domain's calendar-date window (`QuerySlotsRequest.start_date`/`end_date`).
+- **Boundary:** Gateway owns HTTP→gRPC metadata translation and body→proto date conversion. Core owns JWT validation and slot generation. This ticket touches only gateway files.
+
+## Plan
+
+1. **frontend-dev:** Extend `createBooking` in `booking.controller.ts` — forward `Authorization` as gRPC `authorization` metadata; derive `availabilityReq.startDate`/`endDate` from `body.slotStartUtc`/`body.slotEndUtc`.
+2. **frontend-dev:** Add/extend unit test in `booking.controller.spec.ts` — assert bearer metadata is forwarded on the gRPC call and `availabilityReq` dates are derived from body timestamps.
+3. QA gate (owner: frontend-testing + QA + frontend-lead): run gateway test suite with coverage (`npx nx run gateway:test` → exit 0), static analysis (`npx nx run gateway:lint` → exit 0), and code review (A floor).
+4. Lead close-out (owner: frontend-lead): verify 100% ACs ticked, commit landed, QA green cited in `## Audit`.
+
+## Decision log (reasoning required)
+
+The responsible agent must record every material decision here WITH its reasoning.
+A decision without reasoning is incomplete — explain the why, not just the what.
+
+| Date | Decision | Reasoning | Alternatives rejected |
+| ------------ | -------- | --------- | --------------------- |
+| 2026-10-28 | Bearer-forwarding gap is gateway-owned, not core | Core's JWT-claims tenant interceptor (`jwt_tenant_interceptor.go:127-351`) is correct and enforced (accepted ADR-039; house-rules: only accepted ADRs unlock implementation). The gateway is the HTTP→gRPC translation seam and must carry the bearer token forward. Core's job is to validate; gateway's job is to transport. Making core trust `x-consumer-id` would break defense-in-depth and violate the ADR-039 journey-carrier rule. | Making core trust `x-consumer-id` header from gateway (rejected: breaks defense-in-depth, core must validate the original bearer per ADR-039 §4; `x-consumer-id` is a derived header, not the bearer JWT) |
+| 2026-10-28 | availabilityReq dates must be converted in createBooking, not client-sent | Proto (`availability.proto:16-20`) defines `start_date`/`end_date` as `google.type.Date` (YYYY-MM-DD, inclusive-start/exclusive-end per D4c). The body provides RFC3339 timestamps. Gateway must convert. | Sending raw RFC3339 timestamps (rejected: proto field is `google.type.Date`); leaving empty (rejected: returns all slots, bypassing date-window filter — the existing bug) |
+| 2026-10-28 | Single ticket for both createBooking gaps | Both bugs are in the same method (`createBooking`), same route (`POST /api/v1/bookings`), same file – one fix touches lines 114-172. Splitting duplicates scope tracking for a single coherent fix. | Two separate tickets (rejected: single file, single method, single commit — violates nothing in "one logical change per commit" since both fix the same route) |
+
+## Acceptance criteria
+
+- [ ] **AC1 — bearer forwarding.** `createBooking` extracts `req.headers.authorization` and attaches it as gRPC `authorization` metadata on the `this.bookingClient.createBooking` call. Pass bar: `grep -qE 'authorization.*metadata|metadata\.set.*authorization|new Metadata' apps/gateway/src/booking/booking.controller.ts` → exit 0 (match printed).
+- [ ] **AC2 — availabilityReq dates.** `createBooking` derives `startDate` and `endDate` from `body.slotStartUtc`/`body.slotEndUtc` (not hardcoded empty). Pass bar: `grep -qE 'startDate.*slotStartUtc|endDate.*slotEndUtc|slice\(0, 10\)' apps/gateway/src/booking/booking.controller.ts` → exit 0 (match printed).
+- [ ] **AC3 — unit test.** `booking.controller.spec.ts` has a test asserting the bearer token is forwarded as gRPC `authorization` metadata. Pass bar: `grep -qE 'authorization.*metadata|forwardedBearer|metadata.*authorization' apps/gateway/src/booking/booking.controller.spec.ts` → exit 0 (match printed). If no spec file exists, `grep -qE 'booking.controller.*spec' apps/gateway/src/booking/*.ts` → exit 0 (spec exists).
+- [ ] **AC4 — test suite green.** Gateway test suite passes. Pass bar: `npx nx run gateway:test` → exit 0.
+- [ ] **AC5 — lint clean.** Gateway lint passes. Pass bar: `npx nx run gateway:lint` → exit 0.
+
+## AC waivers
+
+(None — all ACs are required and runnable.)
+
+## Verification
+
+```
+<to be filled by the testing agent at close>
+```
+
+## Files touched (TKT-051s)
+
+(None — ticket is in `draft` status. Awaiting promotion + implementation.)
+
+## Audit
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-10-28 | Supervisor (author/cutter) | Ticket created in `draft` status; no code changes yet. Awaiting promotion (TKT-258 pre-flight) + implementation by frontend-dev. | Ticket filed. Awaiting dispatch. |
+
+## Risks / open questions
+
+- **Risk (tenant scope):** Core's JWT-claims tenant interceptor resolves tenant from the bearer's `tenant_id` claim (`jwt_tenant_interceptor.go`). If the gateway forwards the bearer, core resolves tenant correctly — no `x-tenant-id` forwarding needed from the gateway. Verify at implement time against the interceptor's claims parsing.
+- **Open question:** Does the NestJS gRPC client API accept `{ metadata }` as the second argument in this codebase's client wrapper? Check one existing call that passes metadata (e.g., `provider.service.ts:70`) for the exact signature at implement time.
+- **Open question:** Should `idempotency-key` also be forwarded as gRPC metadata? Currently the gateway passes it in the message body (`createReq.idempotencyKey`). The core's idempotency key seam (TKT-155c) expects it server-side — verify whether it's in the message body or metadata.
