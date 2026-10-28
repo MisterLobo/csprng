@@ -1130,7 +1130,7 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 				Validate:       authSvc.Validate,
 				AllowedIssuers: authSvc.CoreIssuers,
 				Denied:         authSvc.IsDenied,
-				Enforced:       NewSearchEnforcedMethodSet(),
+				Enforced:       NewAvailabilityBookingSearchEnforcedMethodSet(),
 			}),
 		),
 		grpc.ChainStreamInterceptor(StreamRecoveryInterceptor()),
