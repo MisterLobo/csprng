@@ -24,9 +24,26 @@ type ReadAuditSink interface {
 	Record(ctx context.Context, rec ReadAuditRecord) error
 }
 
-// ReadAuditRecord is the read-audit record shape.
+// ReadAuditRecord is the read-audit record shape (ADR-039 D30a).
+// The port is declarative: Sub/TenantScope/ResourceID are populated by the
+// adapter before Record is called; Action defaults to booking.ActionBookingRead
+// in the sink when empty, so the action constant stays the single source of
+// truth.
 type ReadAuditRecord struct {
-	Action      string
-	ResourceID  string
+	// Action is the audit action. Defaults to booking.ActionBookingRead when
+	// empty (see SignedReadAuditSink.Record); left unset here so the port is
+	// declarative. A non-empty value that is not booking.read is refused by
+	// the emitter (booking.read is not a transition — ADR-039 D30c).
+	Action string
+	// ResourceID is the booking opaque id (canonical resource_id).
+	ResourceID string
+	// TenantScope is the server-resolved Kid (ADR-039 D30a: the record
+	// carries the server-resolved Kid, the causing actor's tenant-local Sub,
+	// and the ResourceID — no PII). Retained from TKT-051a for compatibility;
+	// it carries the same value the transition emitter passes as Kid.
 	TenantScope string
+	// Sub is the causing actor's tenant-local sub (ADR-039 D30a/D30e).
+	// Empty is a refusal, never a silent unattributed record: the sink
+	// refuses before any signing call — a missing sub never emits.
+	Sub string
 }

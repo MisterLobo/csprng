@@ -40,6 +40,10 @@ import (
 )
 
 // Booking lifecycle actions (TKT-143 matrix, emitting rows only).
+// ActionBookingRead is a read-audit action (TKT-051f): it is NOT a
+// transition and is intentionally absent from transitionMatrix. EmitBookingRead
+// is its dedicated emitter; EmitBookingTransition refuses booking.read as
+// out-of-matrix (ADR-039 D30c).
 const (
 	ActionBookingExpired        = "booking.expired"
 	ActionBookingHeld           = "booking.held"
@@ -51,6 +55,7 @@ const (
 	ActionBookingNoShowProc     = "booking.no_show_processed"
 	ActionBookingPaymentFailed  = "booking.payment_failed"
 	ActionBookingDenied         = "booking.transition.denied"
+	ActionBookingRead           = "booking.read"
 )
 
 // Booking lifecycle states (ADR-007 §2.3 vocabulary).
@@ -535,4 +540,71 @@ func EmitBookingDenied(ctx context.Context, logger AuditLogger, p DenialParams) 
 		Actor{Type: ActorTypeUser, ID: actorID},
 		Resource{Type: "booking", ID: p.ResourceID},
 		WithOutcome("denied"), WithFailureReason(p.Reason), WithMetadata(p.Metadata))
+}
+
+// ReadAuditParams is the validated input to EmitBookingRead (TKT-051f).
+//
+// A booking.read audit event is NOT a transition: a read has no from/to state,
+// so it does not route through EmitBookingTransition's matrix and is absent
+// from transitionMatrix (ADR-039 D30c). It carries the server-resolved tenant
+// Kid, the causing actor's tenant-local Sub, and the booking ResourceID — no
+// PII, no slot instants, no amount (D30a). No metadata map is required or
+// accepted: a read carries no tid/trigger/coords, and adding one would enter
+// the closed transition allowlist.
+type ReadAuditParams struct {
+	// Action is always ActionBookingRead; the emitter enforces the exact
+	// value (a non-empty mismatch is refused before any Log call).
+	Action string
+	// Kid is the server-resolved tenant scope (row kid == token kid,
+	// enforced upstream; the emitter refuses empty — 401 never emits).
+	Kid string
+	// Sub is the causing actor's tenant-local sub. The emitter refuses empty
+	// / email-shaped / canonical-UUID / overlong subs via
+	// ResolveBookingActorID (fail-closed, zero Log calls).
+	Sub string
+	// ResourceID is the booking opaque id (canonical resource_id).
+	ResourceID string
+}
+
+// EmitBookingRead emits exactly one booking.read audit record with
+// outcome=success (TKT-051f). It is the audit-layer emitter for the
+// booking.ReadAuditSink port (ADR-039 D30d); the signed adapter
+// (SignedReadAuditSink) lives in internal/booking beside
+// SignedAuditTransitionSink, because internal/booking already imports
+// internal/audit and the reverse import would be a cycle.
+//
+// Validation order, all before the single Log call (unknown-key-reject, no
+// partial write): non-nil logger; Action == ActionBookingRead; non-empty
+// ResourceID; non-empty Kid; non-empty Sub. The actor is derived through
+// ResolveBookingActorID (hex(sha256(kid + "\x00" + sub))) so one human's read
+// differs per tenancy. No metadata map is passed (ADR-039 D30a/D30c).
+//
+// booking.read is deliberately NOT added to EmitBookingTransition or the
+// transitionMatrix: a read has no state transition. The matrix's
+// lookupTransition returns ok=false for it, so EmitBookingTransition refuses
+// it as out-of-matrix before any Log call.
+func EmitBookingRead(ctx context.Context, logger AuditLogger, p ReadAuditParams) error {
+	if logger == nil {
+		return fmt.Errorf("audit: EmitBookingRead requires a non-nil AuditLogger")
+	}
+	if p.Action != ActionBookingRead {
+		return fmt.Errorf("audit: EmitBookingRead requires action %q, got %q", ActionBookingRead, p.Action)
+	}
+	if p.ResourceID == "" {
+		return fmt.Errorf("audit: EmitBookingRead requires a booking resource id")
+	}
+	if p.Kid == "" {
+		return fmt.Errorf("audit: EmitBookingRead requires a server-derived tenant kid")
+	}
+	if p.Sub == "" {
+		return fmt.Errorf("audit: EmitBookingRead requires an authenticated tenant-local sub (401 never emits)")
+	}
+	actorID, err := ResolveBookingActorID(p.Kid, p.Sub)
+	if err != nil {
+		return fmt.Errorf("audit: EmitBookingRead: %w", err)
+	}
+	return logger.Log(ctx, ActionBookingRead,
+		Actor{Type: ActorTypeUser, ID: actorID},
+		Resource{Type: "booking", ID: p.ResourceID},
+		WithOutcome("success"))
 }
