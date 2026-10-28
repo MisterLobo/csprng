@@ -21,6 +21,7 @@ import (
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/availability"
 	"github.com/csprng/core/internal/booking"
+	"github.com/csprng/core/internal/cache"
 	"github.com/csprng/core/internal/config"
 	"github.com/csprng/core/internal/db"
 	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
@@ -267,10 +268,13 @@ type Deps struct {
 	// network, and the pool lifecycle (Close) is owned here at
 	// shutdown. Nil means unconfigured: every counter op is
 	// unavailable, so consumers MUST treat a nil Cache as an error
-	// source (deny downstream, never allow). RunWithDeps does not
-	// construct a live client on this path — construction (Dial)
-	// stays with the owning consumer slice (TKT-153) so boot never
-	// dials Valkey implicitly.
+	// source (deny downstream, never allow). RunWithDeps itself
+	// does not construct a live client — the production entry point
+	// Run does (cache.LoadConfigFromEnv → cache.Dial →
+	// cache.NewRateLimitCounter) and passes the resolved counter
+	// through this field. Tests inject directly; production boot
+	// dials Valkey by design (fail-closed: deny on miss, never
+	// allow).
 	Cache availability.Counter
 
 	// Availability, when non-nil, injects a fully wired availability
@@ -344,7 +348,76 @@ type Deps struct {
 // environment and resolves every dependency to its production
 // default. Existing callers and tests keep calling Run.
 func Run(ctx context.Context) {
-	RunWithDeps(ctx, config.LoadConfig(), Deps{})
+	cfg := config.LoadConfig()
+	initLogger()
+	deps := Deps{}
+	deps.Cache = buildCacheCounter(ctx, cfg)
+	RunWithDeps(ctx, cfg, deps)
+}
+
+// coreCacheSlug is the Valkey key-namespace slug for the platform
+// rate-limit counter (ADR-023: core service binds all counter keys
+// under {slug}: — see cache.RateLimitKey). Platform-level, not
+// tenant-scoped: tenant scoping happens per-key inside the adapter.
+const coreCacheSlug = "csprng-core"
+
+// initLogger creates the package-level zap logger from the DEBUG env
+// var, mirroring RunWithDeps' convention. Called from Run before
+// cache construction so buildCacheCounter can emit diagnostics.
+// RunWithDeps re-initializes below (harmless — both write to stderr).
+func initLogger() {
+	var err error
+	if os.Getenv("DEBUG") == "1" {
+		log, err = zap.NewDevelopment()
+	} else {
+		log, err = zap.NewProduction()
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to create logger: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+// buildCacheCounter constructs the production Valkey rate-limit counter
+// for the platform-level availability limiter (TKT-163). Called from
+// Run before RunWithDeps' logger initialization takes over.
+//
+// Failure behavior:
+//   - Production: log.Fatal (os.Exit(1)) — Valkey must be reachable;
+//     a missing/unreachable cache is a hard boot gate, not fail-open.
+//   - Development: warn and return nil — RunWithDeps translates nil
+//     Cache into an explicit fail-closed DisabledCounter (deny, never
+//     allow).
+func buildCacheCounter(ctx context.Context, cfg *config.Config) availability.Counter {
+	cacheCfg, err := cache.LoadConfigFromEnv(coreCacheSlug)
+	if err != nil {
+		if isProductionEnvironment(cfg.Env) {
+			log.Fatal("server: refusing production boot without a valid Valkey cache configuration", zap.Error(err))
+		}
+		log.Warn("server: Valkey cache configuration invalid; rate limiting will fail closed (deny)", zap.Error(err))
+		return nil
+	}
+	client, err := cache.Dial(ctx, cacheCfg)
+	if err != nil {
+		if isProductionEnvironment(cfg.Env) {
+			log.Fatal("server: refusing production boot: Valkey cache dial failed", zap.Error(err))
+		}
+		log.Warn("server: Valkey cache dial failed; rate limiting will fail closed (deny)", zap.Error(err))
+		return nil
+	}
+	counter, err := cache.NewRateLimitCounter(client)
+	if err != nil {
+		if isProductionEnvironment(cfg.Env) {
+			log.Fatal("server: refusing production boot: rate-limit counter construction failed", zap.Error(err))
+		}
+		log.Warn("server: rate-limit counter construction failed; rate limiting will fail closed (deny)", zap.Error(err))
+		_ = client.Close()
+		return nil
+	}
+	log.Info("server: Valkey rate-limit counter configured",
+		zap.String("slug", cacheCfg.Slug),
+		zap.Bool("valkey_dev_fallback", cacheCfg.UsingDevDefault))
+	return counter
 }
 
 // ---------------------------------------------------------------------------
