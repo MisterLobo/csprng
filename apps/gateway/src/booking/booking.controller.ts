@@ -129,9 +129,16 @@ export class BookingController {
     // Query availability to check the requested window is on-schedule.
     // The tri-state: Available / OffSchedule / Occupied.
     // We query the availability service with the provider and window from the body.
-    const providerId = body.providerId || '';
-    const slotStartUtc = body.slotStartUtc || '';
-    const slotEndUtc = body.slotEndUtc || '';
+    // The web layer sends snake_case keys (web's CreateBookingRequest =
+    // BookingCreateFields & BookingEnvelopeFields, api.ts:122). The gateway
+    // proto type (booking.ts) is camelCase and NestJS does not auto-map,
+    // so read the raw body. CamelCase fallback preserves existing tests.
+    const bodyFields = body as unknown as Record<string, string | undefined>;
+    const providerId =
+      bodyFields['provider_id'] || bodyFields['providerId'] || '';
+    const slotStartUtc =
+      bodyFields['slot_start'] || bodyFields['slotStartUtc'] || '';
+    const slotEndUtc = bodyFields['slot_end'] || bodyFields['slotEndUtc'] || '';
 
     // Query availability to validate the window is on the provider's published schedule.
     // This gives us the consumer-projected slots (bookable only, no hold_id/name/reason).

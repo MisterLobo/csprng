@@ -114,6 +114,71 @@ describe('BookingController (TKT-051a AC14/AC20/AC24)', () => {
       ]);
     });
 
+    it('resolves snake_case body keys (provider_id/slot_start/slot_end) for the web payload', async () => {
+      // TKT-051u: the web layer sends snake_case keys (provider_id, slot_start,
+      // slot_end) per its CreateBookingRequest (api.ts BookingCreateFields).
+      // The gateway must read those keys and forward them as the proto's
+      // camelCase providerId/slotStartUtc/slotEndUtc to core.
+      const bookingCalls: Array<{ request: any; metadata: Metadata }> = [];
+      const queryCalls: Array<{ request: any; metadata: Metadata }> = [];
+      const capturedClient = {
+        createBooking: (request: any, metadata: Metadata) => {
+          bookingCalls.push({ request, metadata });
+          return of({
+            transition: {
+              booking: {
+                id: 'bk-1',
+                status: 'HELD',
+                createdAt: '2026-11-01T08:00:00Z',
+              },
+            },
+          });
+        },
+        cancelBooking: () => of({}),
+      } as any;
+      const capturedAvailability = {
+        querySlots: (request: any, metadata: Metadata) => {
+          queryCalls.push({ request, metadata });
+          return availabilityOk.querySlots();
+        },
+      } as any;
+      const handler = new BookingController(
+        capturedClient,
+        capturedAvailability,
+      );
+      const out = await handler.createBooking(
+        {
+          provider_id: 'prov-1',
+          slot_start: '2026-11-01T09:00:00Z',
+          slot_end: '2026-11-01T10:00:00Z',
+        } as any,
+        reqWith({
+          'x-consumer-id': 'c-1',
+          'idempotency-key': 'k1',
+          authorization: 'Bearer test-jwt',
+        }),
+      );
+
+      // snake_case provider_id is resolved and forwarded as camelCase
+      expect(queryCalls).toHaveLength(1);
+      expect(queryCalls[0].request.providerId).toBe('prov-1');
+      expect(queryCalls[0].request.startDate).toBe('2026-11-01');
+      expect(queryCalls[0].request.endDate).toBe('2026-11-01');
+
+      // the create RPC carries the resolved camelCase fields
+      expect(bookingCalls).toHaveLength(1);
+      expect(bookingCalls[0].request.providerId).toBe('prov-1');
+      expect(bookingCalls[0].request.slotStartUtc).toBe('2026-11-01T09:00:00Z');
+      expect(bookingCalls[0].request.slotEndUtc).toBe('2026-11-01T10:00:00Z');
+
+      // success envelope is still stripped to booking_id / status / created_at
+      expect(Object.keys(out as any).sort()).toEqual([
+        'booking_id',
+        'created_at',
+        'status',
+      ]);
+    });
+
     it('forwards the bearer token as gRPC authorization metadata on createBooking', async () => {
       const bookingCalls: Array<{ request: any; metadata: Metadata }> = [];
       const queryCalls: Array<{ request: any; metadata: Metadata }> = [];
