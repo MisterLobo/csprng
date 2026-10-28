@@ -5,12 +5,12 @@
 - **Type:** bugfix
 - **Priority:** P2
 - **Tags:** backend, workflow, booking
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** author/cutter: project-manager (research-backed cut); implementer(s): (pending); testing: (pending); QA: (pending); closer: (pending)
 - **Created:** 2026-10-29
 - **Linked sessions:** `docs/sessions/2026-10-29.md`
-- **Related:** TKT-188/TKT-188e (the booking saga + Temporal production wiring this defect ships with); TKT-125 family (the booking crypto this saga persists PENDING rows for)
+- **Related:** [TKT-188](TKT-188-booking-crud-saga.md) / [TKT-188e](TKT-188e-booking-saga-temporal-worker-wiring.md) (the booking saga + Temporal production wiring this defect ships with); [TKT-125](TKT-125-l1-client-root-key-booking-pii.md) family (the booking crypto this saga persists PENDING rows for)
 
 ## Goal
 
@@ -43,8 +43,9 @@ WorkflowType, WorkflowID, RunID, Attempt, and the exact Error string.)
    activity call with the wrong binding (workflow.go:96-100).
 2. **The only registered workflow type is `BookingCreation`** — `booking.WorkflowTypeCreate = "BookingCreation"`
    (workflow.go:90-91 registration with `Name: WorkflowTypeCreate`, `:104` the constant).
-3. **The production start call passes the FUNCTION symbol** — `apps/core/internal/server/booking_grpc.go:164-167`:
-   `s.workflowClient.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: workflowID, TaskQueue: booking.WorkflowTypeCreate}, booking.BookingCreationWorkflow, creationArgs)`.
+3. **The production start call passes the FUNCTION symbol** — `apps/core/internal/server/booking_grpc.go:159-162`:
+   `s.workflowClient.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: workflowID, TaskQueue: booking.WorkflowTypeCreate}, booking.BookingCreationWorkflow, creationArgs)`,
+   the function-symbol argument on line `:162`.
 4. **SDK start-time resolution** (go.temporal.io/sdk v1.49.0, `internal_worker.go:2823 GetWorkflowFunctionName`):
    a `reflect.Func` argument falls back to `getFunctionName()` = the runtime name `BookingCreationWorkflow`;
    it maps through `r.getWorkflowAlias(...)` only, and with the `disableAliasing` registry
@@ -72,7 +73,7 @@ stale comment at `booking_workflow_e2e_test.go:128-130` referencing a removed
 ## Scope
 
 - In scope:
-  - **The production start path in `CreateBooking`** (`apps/core/internal/server/booking_grpc.go:164-167`): start the workflow under the registered type `"BookingCreation"` — e.g. pass the string `booking.WorkflowTypeCreate` instead of the function symbol (SDK `GetWorkflowFunctionName` handles `reflect.String` verbatim, `internal_worker.go:2827-2829`). The chosen fix direction may be adjusted by the implementer (e.g. register the fn alias in production) but MUST keep `DisableRegistrationAliasing: true` on the worker unless its recorded rule (`workflow.go:75-108`) is formally revised in the same change.
+  - **The production start path in `CreateBooking`** (`apps/core/internal/server/booking_grpc.go:159-162`): start the workflow under the registered type `"BookingCreation"` — e.g. pass the string `booking.WorkflowTypeCreate` instead of the function symbol (SDK `GetWorkflowFunctionName` handles `reflect.String` verbatim, `internal_worker.go:2827-2829`). The chosen fix direction may be adjusted by the implementer (e.g. register the fn alias in production) but MUST keep `DisableRegistrationAliasing: true` on the worker unless its recorded rule (`workflow.go:75-108`) is formally revised in the same change.
   - **A test that reproduces the mismatch**: with `DisableRegistrationAliasing` set, a start-by-function MUST fail/type to `BookingCreationWorkflow` while a start-by-type-string resolves to `BookingCreation` — i.e. the e2e fake client asserts the exact workflow type the start would carry (not just the workflow ID).
   - **The e2e fake client bridge** (`booking_workflow_e2e_test.go:28-43`) aligned so it no longer diverges from the production start-call signature (string vs function symbol is asserted), and the stale comment at `:128-130` is corrected.
   - **Toolchain green for the touched paths** and the disposition of the existing zombie run recorded in the decision log.
@@ -81,18 +82,37 @@ stale comment at `booking_workflow_e2e_test.go:128-130` referencing a removed
   - **The saga's workflow code, activities, and PENDING-row persistence** (`booking.SagaService`, `CreationActivities`) — untouched; they are correct and were never executed.
   - **Other Temporal workflow types and their start sites** — the diagnosis and fix are scoped to the booking-creation creation path.
   - **Temporal server/CLI operational tooling** beyond the one terminate disposition of run `51d7a547`.
-  - **The other lane's uncommitted work** in `booking_grpc.go` / `booking_wiring.go` (see Risks).
+  - **The other lane's uncommitted work** in `booking_wiring.go` (see Risks — only that file is dirty as of the 2026-10-29 pass-1 write-time verification; `booking_grpc.go` is clean).
 
 **Interface boundary.** This ticket CONSUMES the Temporal Go SDK's start-time type-resolution rules
 (`GetWorkflowFunctionName` / the `disableAliasing` registry) and its own registered type contract.
 The SDK half is fixed upstream behaviour (cited, not modified — SDK v1.49.0); this ticket's half is
 the start-call argument shape in Core and the test bridge's fidelity to it.
 
+## Prerequisites
+
+- **Go toolchain** for AC4 (build + vet + test; added at the 2026-10-29 pass-1 review).
+- **`CSPRNG_RLS_TEST_DATABASE_URL` must be set to the sanctioned scratch venue** —
+  `postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable` — for `go test ./apps/core/internal/server/...`. The
+  venue-arming harness is `apps/core/scripts/test.sh:71-83`; without the env, the server suite's
+  `deny_path_telemetry_test.go:69-71` and `pipeline_wiring_observability_test.go:122-124` each
+  `t.Fatal` ("CSPRNG_RLS_TEST_DATABASE_URL is not set"), so unset-env is a hard failure, not a skip
+  (`tenant_db_opener_test.go:65` / `provider_embeddings_writer_test.go:318` additionally resolve their
+  row-backed handles against a venue with the `:15432` port assert).
+- **AC5 reachability:** the `temporal` CLI must reach the dev Temporal server at `localhost:7233`
+  (Tilt port-forwards the `temporal` resource there — Tiltfile:140-141; the in-cluster
+  `temporal` service is ClusterIP), namespace `csprng-saga`, for the zombie-run lookup/terminate of
+  AC5; `psql` access to the dev Postgres backing dev core — Tilt port-forwards the `postgres`
+  resource at `localhost:5432` (Tiltfile:59-60) — for the booking-row existence check of AC5/Plan step 4.
+- **STOP LINE:** if the dev Temporal server is unreachable, AC5 records the disposition as
+  "deferred with owner" (owner: backend-lead) and the ticket still closes on AC1-AC4; the
+  unreachable dev server does not block the ticket.
+
 ## Reproduction (bugfix tickets — REQUIRED)
 
 **Steps to reproduce**
 
-1. Deploy core in production mode (Temporal worker wired per `server.go:1385-1399` with `DisableRegistrationAliasing: true`) and call `CreateBooking` gRPC → the handler reaches `booking_grpc.go:164-167` and calls `s.workflowClient.ExecuteWorkflow(...)` passing the **function symbol** `booking.BookingCreationWorkflow`.
+1. Deploy core in production mode (Temporal worker wired per `server.go:1385-1399` with `DisableRegistrationAliasing: true`) and call `CreateBooking` gRPC → the handler reaches `booking_grpc.go:159-162` and calls `s.workflowClient.ExecuteWorkflow(...)` passing the **function symbol** `booking.BookingCreationWorkflow` (on the `:162` argument line).
 2. The SDK records the start request with workflow type `BookingCreationWorkflow` (start-by-function fallback name; no alias exists under `disableAliasing`).
 3. The worker polls the task, looks up `BookingCreationWorkflow` among its registered types (`[BookingCreation]`), and fails with `unable to find workflow type: BookingCreationWorkflow` (`internal_worker.go:1047`), logging the observed WARN.
 4. Temporal retries the unstartable task with backoff indefinitely (observed at Attempt 9); the run never executes and never terminates on its own.
@@ -101,7 +121,7 @@ the start-call argument shape in Core and the test bridge's fidelity to it.
 **Actual:** workflow task fails `unable to find workflow type: BookingCreationWorkflow. Supported types: [BookingCreation]`, retried indefinitely; no activity runs, no PENDING row written, worker poll slots consumed by a zombie run.
 **Reproduces on:** production wiring at the observed 2026-10-29 03:30:03 log (namespace `csprng-saga`, TaskQueue `BookingCreation`, RunID `51d7a547-f8cb-40cb-8280-3de21a261090`, Attempt 9). Environment: the local dev worker host (worker-host token redacted under gate-path-leak P3/P4). Does NOT reproduce under the testsuite environment (aliasing enabled), which is why the e2e suite is green.
 
-**The fix** — start-by-type-string direction (implementer may adjust per AC1): at `apps/core/internal/server/booking_grpc.go:167`, pass `booking.WorkflowTypeCreate` (`"BookingCreation"`) instead of the function symbol `booking.BookingCreationWorkflow`, so `GetWorkflowFunctionName` returns the string verbatim (`internal_worker.go:2827-2829`) and the start records the registered type. Exact snippet and final `file:line` recorded here at close.
+**The fix** — start-by-type-string direction (implementer may adjust per AC1): in `apps/core/internal/server/booking_grpc.go:159-162`, pass `booking.WorkflowTypeCreate` (`"BookingCreation"`) instead of the function symbol `booking.BookingCreationWorkflow` (the fn symbol sits on the `:162` argument line), so `GetWorkflowFunctionName` returns the string verbatim (`internal_worker.go:2827-2829`) and the start records the registered type. Exact snippet and final `file:line` recorded here at close.
 
 ## Implementation details
 
@@ -109,16 +129,16 @@ the start-call argument shape in Core and the test bridge's fidelity to it.
 - **The start-site detail this ticket commits to:** the `ExecuteWorkflow` call in `CreateBooking` carries either the string `booking.WorkflowTypeCreate` (preferred) or a production-registered fn alias — never a bare function symbol with `DisableRegistrationAliasing: true`. Whatever the implementer chooses, the start request's workflow type MUST equal the worker's registered type `"BookingCreation"`, asserted by test.
 - **Worker options are invariant:** `worker.New(deps.WorkflowClient, booking.WorkflowTypeCreate, worker.Options{DisableRegistrationAliasing: true})` (`server.go:1393-1396`) is unchanged unless `workflow.go:75-108`'s rule is formally revised in the same change.
 - **Test-bridge contract:** the e2e fake `workflowStarter` asserts the **workflow type the start request would carry** on the wire — with a `DisableRegistrationAliasing`-equivalent environment it must decree `BookingCreationWorkflow` (mismatch reproduction) and under the fixed start it must decree `BookingCreation` — not merely record the workflow ID. The stale `:128-130` comment is corrected in the same change.
-- **Try-time / result handling:** `run.Get(ctx, &result)` (`booking_grpc.go:171-172`) and the `CreationResult` shape are unchanged.
+- **Try-time / result handling:** `run.Get(ctx, &result)` (`booking_grpc.go:167-168`) and the `CreationResult` shape are unchanged.
 - **Zombie disposition:** run `51d7a547-f8cb-40cb-8280-3de21a261090` is terminated *after* the fix lands, only after verifying no booking row exists for `97729d10-e97a-4253-bf65-ba8342455677` (see Plan step 4 and decision log).
 
 ## Plan
 
 1. Record the fix-direction decision in the decision log (if not start-by-type-string, state it with reasoning and the `workflow.go:75-108` interaction).
-2. Implement the fix in `CreateBooking` (`booking_grpc.go:164-167`) per the recorded decision; keep `DisableRegistrationAliasing: true` standing.
+2. Implement the fix in `CreateBooking` (`booking_grpc.go:159-162`) per the recorded decision; keep `DisableRegistrationAliasing: true` standing.
 3. Write the reproducing assertion in the e2e bridge: the fake client records and asserts the exact workflow type the start carries; add the disable-aliasing mismatch case (start-by-function types `BookingCreationWorkflow`) and the start-by-type-string case (types `BookingCreation`); align the bridge to the production start-call signature and fix the stale `:128-130` comment.
 4. Disposition of the existing zombie run: verify no booking row exists for `97729d10-e97a-4253-bf65-ba8342455677`, then terminate run `51d7a547-f8cb-40cb-8280-3de21a261090` (WorkflowID `2320e7fc-1140-4be2-af6e-6640d76a3f2d:booking:create:97729d10-e97a-4253-bf65-ba8342455677`, namespace `csprng-saga`) via temporal CLI; record the outcome in the decision log.
-5. Respect the interleave rule: `booking_grpc.go` / `booking_wiring.go` carry another lane's UNCOMMITTED changes (see Risks). Do not stage or revert them; if the fix must edit the same lines, stop and escalate.
+5. Respect the interleave rule (re-verified at the 2026-10-29 pass-1 write time): `booking_grpc.go` is CLEAN at both HEAD and the worktree — the implementer stages it whole by explicit pathspec. `booking_wiring.go` alone still carries uncommitted foreign work (see Risks) — untouchable; if the fix must edit the same lines, stop and escalate.
 6. QA gate (owner: testing + QA agents + team lead): run the ticket's scoped suite with coverage (`go test ./... -coverprofile=coverage.out`, `go tool cover -func=coverage.out`), run static analysis (`go vet ./...`), and **have the team lead perform the code review** — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`. (Fix is expected under 5 production lines, but the wire-type/serialization surface makes the full review the safe default; the lead rules on the narrow path per the 2026-10-26 directive.)
 7. Doc-integrity gate (owner: devops-qa — the FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs` → exit 0 with REGRESSION 0; record in `## Audit`.
 8. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
@@ -132,18 +152,29 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-10-29 | Preferred fix is **start-by-type-string**: pass `booking.WorkflowTypeCreate` (`"BookingCreation"`) in `CreateBooking` instead of the function symbol. | A minimal single call-site change (`booking_grpc.go:167`); preserves the documented `DisableRegistrationAliasing` rule (`workflow.go:75-108`) and the wire name `BookingCreation` already in history; SDK `GetWorkflowFunctionName` handles `reflect.String` verbatim (`internal_worker.go:2827-2829`), so the start request records exactly the registered type. | Dropping `DisableRegistrationAliasing` (REJECTED: contradicts the workflow.go:75-108 recorded rule and re-exposes the wrong-binding alias risk it exists to prevent); renaming `WorkflowTypeCreate` to `"BookingCreationWorkflow"` (REJECTED: wire-history name churn for no benefit). |
 | 2026-10-29 | Old **zombie runs can never execute** and are terminated after the fix lands. | The recorded start type is immutable in a workflow run's history (`BookingCreationWorkflow`), and no worker ever registered that type — the run can never be picked up even after the fix; terminate run `51d7a547-f8cb-40cb-8280-3de21a261090` (namespace `csprng-saga`) via temporal CLI after verifying no booking row exists for `97729d10-e97a-4253-bf65-ba8342455677`. | Leaving the zombie retrying indefinitely (REJECTED: it consumes worker poll slots forever); deleting/compacting the namespace (REJECTED: disproportionate and destroys unrelated history). |
+| 2026-10-29 pass-1 review, rulings settled/adopted | **Pass-1 promotion review verdicts recorded:** TECHNICAL lane HOLD (2 blockers, impl-detail grade B− — acceptable, rises to A− after the fix set) + LIFECYCLE lane HOLD (4 blockers). All blockers are fixed in this pass-1→2 fix set; the `Status` promotion (draft → open) rides the SAME commit as the fixes. | The two read-only lanes converged: the ticket is technically and lifecycle-sound after the numbered fixes; promotion is not a separate act from the fixes because the fixes make the ticket committable and the gate runs on the commit. | Promoting before the fixes (REJECTED: the index and header would promise an implementable ticket the pre-flight has not cleared); retagging instead of fixing the taxonomy (REJECTED: adopted ruling below, R4). |
+| 2026-10-29 pass-1 review, rulings settled/adopted | **Anchor correction (superseding row for the anchors in decision row 1 above:** `booking_grpc.go:167`)** — the production start call is `apps/core/internal/server/booking_grpc.go:159-162`, with the function-symbol argument on the `:162` line (`}, booking.BookingCreationWorkflow, creationArgs)`), and `run.Get(ctx, &result)` sits at `:167-168`. All `:164-167` / `:167` (fix target) / `:171-172` occurrences in Background item 3, Reproduction step 1, Implementation details, Plan step 2 and the cut-time bar table are corrected in place to `:159-162` / `:162` / `:167-168`. | Byte-verified at the pass-1 write time against `git show HEAD:apps/core/internal/server/booking_grpc.go` and the worktree (identical): the cut-time anchors were taken against a tree that then still carried the other lane's debug block, which has since vanished; anchors drift under concurrent lanes, so every edit is re-verified byte-level immediately before writing. | Keeping the cut-time anchors as-is (REJECTED: stale anchors send the implementer to the wrong lines — the exact failure class this ticket exists to prevent). |
+| 2026-10-29 pass-1 review, rulings settled/adopted | **Interleave ruling settled (supersedes the cut-time interleave note):** `booking_grpc.go` is CLEAN at both HEAD and the worktree; only `booking_wiring.go` carries uncommitted foreign work (`bookingIdentityResolver` query change). The fix site is stageable whole by explicit pathspec; `booking_wiring.go` is untouchable. | Re-verified with `git status --short` + `git diff` at write time: `booking_grpc.go` shows no modifications; `booking_wiring.go` shows 1 file / 1 insertion / 1 deletion. The cut-time note named both files dirty — half-stale, because the debug block it described has landed or vanished elsewhere. | Treating both files as foreign (REJECTED: it would forbid staging the fix's own site in a clean file without cause); staging `booking_wiring.go` to "keep the tree consistent" (REJECTED: classic swept-index hazard under the concurrency rule). |
+| 2026-10-29 pass-1 review, rulings settled/adopted | **`## Prerequisites` added** (R3, lifecycle): (a) Go toolchain for AC4; (b) `CSPRNG_RLS_TEST_DATABASE_URL` pinned to the sanctioned venue (test.sh:71-83 arming; deny-path/observability tests hard-fail when unset); (c) AC5 needs the temporal CLI at `localhost:7233` (Tilt `temporal` resource port-forward, namespace `csprng-saga`) plus psql to the dev Postgres (`localhost:5432`, Tilt `postgres` resource) for the row check; (d) STOP LINE — unreachable dev Temporal server ⇒ AC5 records "deferred with owner", it does not block the ticket. | Lifecycle lane found the ticket lacking environment prerequisites a dispatching lane cannot guess; each item cites its verified carrier (test files, test.sh, Tiltfile), and the STOP LINE keeps an operational dependency from converting a code fix into a blocked ticket. | Leaving reachability implicit (REJECTED: the implementer would improvise the venue and the CLI target); making AC5 blocking on infra (REJECTED: one-way-door coupling of a code fix to environment availability). |
+| 2026-10-29 pass-1 review, rulings settled/adopted | **Tag-taxonomy ruling adopted (R4):** `docs/tickets/README.md`’s tag vocabulary line is AMENDED to include `booking` and `workflow` — the ticket is NOT retagged; its `backend, workflow, booking` header stays. | README:5’s vocabulary did not list them, but 3 corpus tickets already carry `booking` and 2 carry `workflow`; amending the taxonomy documents existing practice (sanctioned precedent: TKT-051f’s retag ruling showed amendment is the sanctioned alternative). | Retagging TKT-298 to fit the old vocabulary (REJECTED: it would strip specificity from a two-domain ticket); forbidding the tags (REJECTED: contradicts corpus reality already on the index). |
+| 2026-10-29 pass-1 review, rulings settled/adopted | **Housekeeping batch adopted (R5, non-blocking):** Related tokens converted to repository links (exact filenames globbed: TKT-188-booking-crud-saga.md, TKT-188e-booking-saga-temporal-worker-wiring.md, TKT-125-l1-client-root-key-booking-pii.md); Files-touched follow-up row appended naming cut commit `c14c965450ef97f18ef4ab9a8c2fbd73e3f28988`; AC1 Condition 3 deduped to "Condition 3 = AC4 green". | All three are readability/dedupe fixes with zero contract impact; they ride the same commit because the review loop already blessed the batch. | Landing housekeeping in a separate commit (REJECTED: review-loop overhead for no isolation benefit). |
+| 2026-10-29 pass-1 review, rulings settled/adopted | **Red-by-design classification confirmed by BOTH lanes:** AC1-Condition 1, AC2, AC3, AC5 are deliverable-absent bars red purely because the work has not been done; the §2a override applies (cut tickets may close cut-time bar runs without stabilisation helpers). | Both lanes checked each red bar against the tree and found no stabilisation helper required — the bars are self-executing `rg`/test commands with the deliverable simply missing yet; recorded so the implementer does not mistake a cut-time red for a blocker. | Treating any red bar as a gate failure at cut (REJECTED: the cut-time bar section exists precisely to prove runnability, not greenness). |
+| 2026-10-29 pass-1 review, rulings settled/adopted | **Venue-on-AC4 clause adopted (R6, technical advisory):** AC4's pass bar now REQUIRES `CSPRNG_RLS_TEST_DATABASE_URL` set to the sanctioned venue; the Verification commands block cites the venue, and the authoritative arming harness is `apps/core/scripts/test.sh:71-83`. | Without the env, 2 unrelated venue tests hard-fail (`deny_path_telemetry_test.go:69-71` and `pipeline_wiring_observability_test.go:122-124` each `t.Fatal` at unset) — so an otherwise-clean `go vet`/build is not "toolchain green" while the server suite is red; the venue pin belongs inside AC4's bar, not in prose. | Leaving the venue requirement implicit (REJECTED: a passing vet/build would mask 2 failing venue tests in the same suite invocation); moving it to `## Prerequisites` only (REJECTED: the done-bar must carry what the implementer must execute, prerequisites only note what must exist). |
 
 ## Acceptance criteria
 
-- [ ] AC1: **The production start path in `CreateBooking` starts the workflow under the registered type `"BookingCreation"`.** Pass bar: **Condition 1:** `rg -n "ExecuteWorkflow" apps/core/internal/server/booking_grpc.go` shows the start call passes the string `booking.WorkflowTypeCreate` as the workflow (or the implementer's recorded alternative); **Condition 2:** the worker option `DisableRegistrationAliasing: true` still stands at `apps/core/internal/server/server.go:1393-1396`, or `workflow.go:75-108`'s rule is formally revised in the same change; **Condition 3:** the build/test gates in AC4 are exit 0. Chosen fix direction may be adjusted by the implementer (e.g. register the fn alias in production) but MUST keep `DisableRegistrationAliasing: true` on the worker unless its recorded rule (`workflow.go:75-108`) is formally revised in the same change.
+- [ ] AC1: **The production start path in `CreateBooking` starts the workflow under the registered type `"BookingCreation"`.** Pass bar: **Condition 1:** `rg -n "ExecuteWorkflow" apps/core/internal/server/booking_grpc.go` shows the start call passes the string `booking.WorkflowTypeCreate` as the workflow (or the implementer's recorded alternative); **Condition 2:** the worker option `DisableRegistrationAliasing: true` still stands at `apps/core/internal/server/server.go:1393-1396`, or `workflow.go:75-108`'s rule is formally revised in the same change; **Condition 3 = AC4 green** (deduped at the 2026-10-29 pass-1 review — it restated AC4's bars verbatim). Chosen fix direction may be adjusted by the implementer (e.g. register the fn alias in production) but MUST keep `DisableRegistrationAliasing: true` on the worker unless its recorded rule (`workflow.go:75-108`) is formally revised in the same change.
 - [ ] AC2: **A test reproduces the mismatch.** Pass bar: with `DisableRegistrationAliasing` set (replicated in the test environment), a start-by-function types the request to `BookingCreationWorkflow` (the mismatch reproduction) while a start-by-type-string resolves to `BookingCreation` — i.e. the e2e fake client asserts the exact workflow type the start would carry (not just the workflow ID). The test command + the two asserted type strings are pinned in `## Verification`.
 - [ ] AC3: **The e2e fake client bridge no longer diverges from the production start-call signature** (string vs function symbol is asserted). Pass bar: `rg -n "lastWorkflowID|options.TaskQueue|workflowType" apps/core/internal/server/booking_workflow_e2e_test.go` shows the bridge records/asserts the workflow type from the start options; the stale `:128-130` comment referencing the removed `SetDisableRegistrationAliasing` call is gone or corrected.
-- [ ] AC4: **The toolchain is green for the touched paths.** Pass bar: `go vet ./apps/core/...` → exit 0; `go build ./apps/core/...` → exit 0; `go test ./apps/core/internal/server/... ./apps/core/internal/booking/...` → pass.
+- [ ] AC4: **The toolchain is green for the touched paths.** Pass bar: `go vet ./apps/core/...` → exit 0; `go build ./apps/core/...` → exit 0; `go test ./apps/core/internal/server/... ./apps/core/internal/booking/...` → pass — **the run REQUIRES `CSPRNG_RLS_TEST_DATABASE_URL` set to the sanctioned venue** (added at the 2026-10-29 pass-1 review): without it, 2 unrelated venue tests fail — `deny_path_telemetry_test.go:69-71` and `pipeline_wiring_observability_test.go:122-124` each `t.Fatal` when the env is unset — so the venue clause is part of this AC's bar, not incidental.
 - [ ] AC5: **Disposition of the existing zombie run recorded in the decision log.** Pass bar: a decision-log row names run `51d7a547-f8cb-40cb-8280-3de21a261090` (WorkflowID `2320e7fc-1140-4be2-af6e-6640d76a3f2d:booking:create:97729d10-e97a-4253-bf65-ba8342455677`, namespace `csprng-saga`), records that it executed nothing, verifies no booking row exists for `97729d10-e97a-4253-bf65-ba8342455677` before terminating, and reports the termination (or the recorded reason it is deferred with an owner).
 
 ## Verification
 
 Commands run and their evidence (implementer pastes outputs at close):
+The AC4 test command runs with the sanctioned venue exported first —
+`CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable`
+(the venue is armed by `apps/core/scripts/test.sh:71-83`):
 
 ```
 <command 1>  → <exit 0 + summary>
@@ -152,7 +183,7 @@ Commands run and their evidence (implementer pastes outputs at close):
 ### Cut-time bar runs — 2026-10-29 (the bars are proven RUNNABLE; a red bar here is red because the work has not been done)
 
 ```
-AC1  rg -n "ExecuteWorkflow" apps/core/internal/server/booking_grpc.go              → :167 still passes booking.BookingCreationWorkflow (RED BY DESIGN: start-by-function stands)
+AC1  rg -n "ExecuteWorkflow" apps/core/internal/server/booking_grpc.go              → :162 still passes booking.BookingCreationWorkflow (RED BY DESIGN: start-by-function stands)
 AC1  rg -n "DisableRegistrationAliasing" apps/core/internal/server/server.go       → :1395 present (GREEN: the rule is in place)
 AC2  (e2e type assertion)                                                          → DOES NOT EXIST (RED BY DESIGN): the bridge discards options.TaskQueue at booking_workflow_e2e_test.go:37 and asserts no type
 AC3  rg -n "lastWorkflowID|TaskQueue" apps/core/internal/server/booking_workflow_e2e_test.go → :36/:37 — only workflowID recorded; TaskQueue assigned to _ (RED BY DESIGN); stale comment at :128-130 present
@@ -167,6 +198,7 @@ One row per file, with the commit that introduced it. The section is append-only
 | File | Change | Commit |
 | ---- | ------ | ------ |
 | `docs/tickets/TKT-298-booking-workflow-type-alias-mismatch.md` | The cut — the research-backed fix ticket for the booking workflow type mismatch | `pending` |
+| `docs/tickets/TKT-298-booking-workflow-type-alias-mismatch.md` | Supersedes the `pending` row above — the cut commit's landed SHA | `c14c965450ef97f18ef4ab9a8c2fbd73e3f28988` |
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
@@ -178,5 +210,5 @@ One row per file, with the commit that introduced it. The section is append-only
 
 - **The fix direction is a two-way-door choice; the worker rule is (mostly) a one-way door.** Start-by-type-string vs a production fn alias is reversible and left to the implementer with reasoning. Touching the `DisableRegistrationAliasing` rule (`workflow.go:75-108`) is effectively one-way — it governs activity-binding safety in deployment — so it stays standing unless formally revised in the same change.
 - **Wire-history courtesy:** every existing run for this TaskQueue was started by function and carries `BookingCreationWorkflow` in its history; the fix does not touch those histories, and zombies from before the fix remain unexecutable by design (terminate per AC5).
-- **Working-tree interleave note for the implementer:** `apps/core/internal/server/booking_grpc.go` and `booking_wiring.go` currently carry UNCOMMITTED changes from another lane (debug `fmt.Println` in `CreateBooking` at ~:142/:148/:156, and a `bookingIdentityResolver` query change). Those belong to that lane, not this fix — the implementer may not stage or revert them; if the fix must edit the same function/lines, stop and escalate to the Supervisor.
+- **Working-tree interleave note for the implementer (corrected at the 2026-10-29 pass-1 review; supersedes the cut-time note):** `booking_grpc.go` was re-verified CLEAN at both HEAD and the worktree — the cut-time debug `fmt.Println` observation no longer holds, so the fix site is stageable whole (still by explicit pathspec). `booking_wiring.go` alone still carries UNCOMMITTED foreign work (a `bookingIdentityResolver` query change) belonging to another lane: the implementer may not stage or revert it; if the fix must edit the same function/lines, stop and escalate to the Supervisor.
 - **The Try-time zombie count is not enumerated.** Attempt 9 was observed for one run; other booking-create attempts before 2026-10-29 03:30:03 may have left additional zombie runs. AC5's disposition step should sweep the namespace for `BookingCreationWorkflow`-typed runs in flight and record each disposition.
