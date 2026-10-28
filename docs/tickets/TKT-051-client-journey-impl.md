@@ -35,6 +35,7 @@ Ship a working client onboarding journey: self-registration → provider discove
 | [TKT-051p](TKT-051p-ciphertext-lt-producer.md) | `ciphertext_lt` producer — own-data-key seal in the client ceremony | draft | — |
 | [TKT-051s](TKT-051s-gateway-booking-create-bearer-forwarding.md) | Gateway booking create route — bearer forwarding + availabilityReq date derivation | open | — |
 | [TKT-051t](TKT-051t-availability-valkey-wiring.md) | Availability rate-limit counter Valkey wiring — `Run` constructs Valkey cache, fixing `RATE_LIMIT_UNAVAILABLE` 429 on every `QuerySlots` | qa | — |
+| [TKT-051u](TKT-051u-gateway-booking-snake-case-body-422.md) | Booking controller snake_case body field mismatch — 422 provider_id | open | — |
 
 - Handoff (TKT-051c closed `done` 2026-10-15): next TKT-051b C1 entry wiring; entry state: provisional session plus Join upgrade path; evidence: [TKT-051c](TKT-051c-provisional-entry.md) `## Audit` close verdict; landing SHAs `001e190b` impl, `00695ad6` testing, `17ce14d7` qa, `b8e272ee` doc-integrity, `39bd8c85` close.
 
