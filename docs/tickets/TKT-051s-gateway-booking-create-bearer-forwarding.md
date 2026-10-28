@@ -4,9 +4,9 @@
 
 - **Type:** bugfix
 - **Tags:** frontend, backend, auth
-- **Status:** qa
+- **Status:** done
 - **Responsible agent:** frontend-dev
-- **Agents (lifecycle):** Supervisor (author/cutter); frontend-dev (implementer, done); frontend-testing (testing, done); frontend-lead (code-review, pending; QA + closer, pending)
+- **Agents (lifecycle):** Supervisor (author/cutter); frontend-dev (implementer, done); frontend-testing (testing, done); frontend-lead (code-review, done; QA + closer, done)
 - **Created:** 2026-10-28
 - **Linked sessions:** `docs/sessions/2026-10-28.md`
 - **Parent:** [TKT-051](TKT-051-client-journey-impl.md) (child `s` of the client-journey family)
@@ -64,11 +64,11 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Acceptance criteria
 
-- [ ] **AC1 — bearer forwarding.** `createBooking` extracts `req.headers.authorization` and attaches it as gRPC `authorization` metadata on the `this.bookingClient.createBooking` call. Pass bar: `grep -qE 'authorization.*metadata|metadata\.set.*authorization|new Metadata' apps/gateway/src/booking/booking.controller.ts` → exit 0 (match printed).
-- [ ] **AC2 — availabilityReq dates.** `createBooking` derives `startDate` and `endDate` from `body.slotStartUtc`/`body.slotEndUtc` (not hardcoded empty). Pass bar: `grep -qE 'startDate.*slotStartUtc|endDate.*slotEndUtc|slice\(0, 10\)' apps/gateway/src/booking/booking.controller.ts` → exit 0 (match printed).
-- [ ] **AC3 — unit test.** `booking.controller.spec.ts` has a test asserting the bearer token is forwarded as gRPC `authorization` metadata. Pass bar: `grep -qE 'authorization.*metadata|forwardedBearer|metadata.*authorization' apps/gateway/src/booking/booking.controller.spec.ts` → exit 0 (match printed). If no spec file exists, `grep -qE 'booking.controller.*spec' apps/gateway/src/booking/*.ts` → exit 0 (spec exists).
-- [ ] **AC4 — test suite green.** Gateway test suite passes. Pass bar: `npx nx run gateway:test` → exit 0.
-- [ ] **AC5 — lint clean.** Gateway lint passes. Pass bar: `npx nx run gateway:lint` → exit 0.
+- [x] **AC1 — bearer forwarding.** `createBooking` extracts `req.headers.authorization` and attaches it as gRPC `authorization` metadata on the `this.bookingClient.createBooking` call. Pass bar: `grep -qE 'authorization.*metadata|metadata\.set.*authorization|new Metadata' apps/gateway/src/booking/booking.controller.ts` → exit 0 (match printed).
+- [x] **AC2 — availabilityReq dates.** `createBooking` derives `startDate` and `endDate` from `body.slotStartUtc`/`body.slotEndUtc` (not hardcoded empty). Pass bar: `grep -qE 'startDate.*slotStartUtc|endDate.*slotEndUtc|slice\(0, 10\)' apps/gateway/src/booking/booking.controller.ts` → exit 0 (match printed).
+- [x] **AC3 — unit test.** `booking.controller.spec.ts` has a test asserting the bearer token is forwarded as gRPC `authorization` metadata. Pass bar: `grep -qE 'authorization.*metadata|forwardedBearer|metadata.*authorization' apps/gateway/src/booking/booking.controller.spec.ts` → exit 0 (match printed). If no spec file exists, `grep -qE 'booking.controller.*spec' apps/gateway/src/booking/*.ts` → exit 0 (spec exists).
+- [x] **AC4 — test suite green.** Gateway test suite passes. Pass bar: `npx nx run gateway:test` → exit 0.
+- [x] **AC5 — lint clean.** Gateway lint passes. Pass bar: `npx nx run gateway:lint` → exit 0.
 
 ## AC waivers
 
@@ -100,6 +100,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-10-28 | Supervisor (author/cutter) | Ticket created in `draft` status; no code changes yet. Awaiting promotion (TKT-258 pre-flight) + implementation by frontend-dev. | Ticket filed. Awaiting dispatch. |
 | 2026-10-28 | Supervisor (author/cutter) | TKT-258 pre-flight: two read-only lanes + all 5 AC pass bars executed; all mechanically checkable; claims verified (grpc-options.ts:88: 0 callCredentials; tenant-context.ts:78-86: tenantMetadataFor returns only x-tenant-id; booking.controller.ts:126-127: startDate/endDate hardcoded empty). Gates PASS: doc-integrity 0 REGRESSION, session stamps ordered (12 stamps), ticket uniqueness 442/442. | Verdict: ACCEPT. Promoted draft→open. Not dispatched — await capacity per TKT-258. |
 | 2026-10-28 | Supervisor (orchestrator) | User correction (mid-review): "wdym out of scope it's also a bug." `querySlots` IS in Core's enforced method set (`jwt_tenant_interceptor.go:127`, `NewAvailabilityBookingSearchEnforcedMethodSet`, 7 methods incl. availability). `querySlots` is called from the same `createBooking` handler (`booking.controller.ts:148`) — same code path, same fix. Expanded scope + AC1 pass-bars to cover `querySlots` bearer forwarding. Forwarded on BOTH RPCs: `querySlots(availabilityReq, metadata)` and `createBooking(createReq, metadata)` (commit `22cce837`). | Initial out-of-scope assessment was wrong per user. `querySlots` is same-bug-class — same handler, same interceptor, same fix. |
+| 2026-10-28 | frontend-lead | QA-stage code review of commit `22cce837`. 7 criteria: Quality A (follows provider.service.ts:100-104 Metadata pattern; type-correct per proto querySlots availability.ts:78 / createBooking booking.ts:257 signatures); Pragmatic A (smallest change; no refactors/scope creep); Secure A (fail-closed; no secrets; least-privilege metadata; defense-in-depth AuthMiddleware->controller->Core); Production-grade A (deployable; dev/test+prod modes); Testability A (gRPC client DI seam; deterministic; behavior assertions on both forwarding + non-forwarding x-consumer-id); Goal & Scope A (all 5 AC pass-bars pass; 4 files only; out-of-scope items untouched); Hygiene A (no deprecated API; no new warnings; lint clean; tsconfig.spec fix documented). | grade: A. All 7 criteria A. Proceed to close. |
 
 ## Risks / open questions
 
