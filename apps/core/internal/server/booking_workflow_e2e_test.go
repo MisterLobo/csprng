@@ -2,6 +2,9 @@ package server
 
 import (
 	"context"
+	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,15 +29,20 @@ const (
 // Only ExecuteWorkflow and GetWorkflow are exercised by CreateBooking;
 // every other method returns a loud error so accidental use is visible.
 type fakeTemporalClient struct {
-	env            *testsuite.TestWorkflowEnvironment
-	lastWorkflowID string
+	env              *testsuite.TestWorkflowEnvironment
+	lastWorkflowID   string
+	lastWorkflowType string
 }
 
 var _ workflowStarter = (*fakeTemporalClient)(nil)
 
 func (f *fakeTemporalClient) ExecuteWorkflow(ctx context.Context, options client.StartWorkflowOptions, workflow any, args ...any) (workflowRun, error) {
 	f.lastWorkflowID = options.ID
-	_ = options.TaskQueue
+	// The workflow argument is exactly what production's start request
+	/// would carry on the wire: decree its workflow type here (the SDK's
+	/// GetWorkflowFunctionName behavior, see workflowTypeArg) so the test
+	/// asserts the type, not just the workflow ID.
+	f.lastWorkflowType = workflowTypeArg(workflow)
 	f.env.ExecuteWorkflow(workflow, args...)
 	if !f.env.IsWorkflowCompleted() {
 		return nil, workflowNowhereError("workflow did not complete")
@@ -70,6 +78,34 @@ func workflowNowhereError(what string) error {
 	return temporal.NewApplicationError(what, "test-fake-client", nil, false)
 }
 
+// workflowTypeArg decrees the workflow type a StartWorkflowExecution
+// request would carry for the given ExecuteWorkflow workflow argument —
+// mirroring the SDK's start-time resolution
+// (go.temporal.io/sdk/internal.GetWorkflowFunctionName, v1.49.0,
+// internal_worker.go:2823): a string argument is used verbatim; a
+// function argument falls back to its runtime name's last "." segment
+// with the compiler's "-fm" suffix trimmed (method values). The alias
+// map lookup that GetWorkflowFunctionName additionally performs is NOT
+// mirrored here: the fake bridge asserts the type the start CARRIES,
+// which under the production disable-aliased registry has no alias to
+// resolve through. Tests must therefore pre-register/String-start under
+// the registered type (see booking_workflow_alias_test.go).
+func workflowTypeArg(workflow any) string {
+	fType := reflect.TypeOf(workflow)
+	switch fType.Kind() { // only reflect.String / reflect.Func are valid workflow targets per the SDK
+	case reflect.String:
+		return reflect.ValueOf(workflow).String()
+	case reflect.Func:
+		// Same derivation as the SDK's getFunctionName: runtime
+		// name, last "." segment, "-fm" suffix trimmed.
+		fullName := runtime.FuncForPC(reflect.ValueOf(workflow).Pointer()).Name()
+		elements := strings.Split(fullName, ".")
+		return strings.TrimSuffix(elements[len(elements)-1], "-fm")
+	default:
+		return ""
+	}
+}
+
 // ---------------------------------------------------------------------------
 // E2E: gRPC CreateBooking → BookingCreationWorkflow → PENDING row
 // ---------------------------------------------------------------------------
@@ -101,7 +137,15 @@ func (f *fakeIdentityResolver) ResolveIdentity(ctx context.Context, kid, sub str
 // timer_test.go uses for the workflow-level acceptance bars.
 func TestCreateBooking_WorkflowPath_RegistersAndExecutesWorkflow(t *testing.T) {
 	// --- Set up the Temporal test environment ---
+	//
+	// DisableRegistrationAliasing reproduces the production worker option
+	// (server.go worker.Options{DisableRegistrationAliasing: true}); it
+	// must be set BEFORE NewTestWorkflowEnvironment. With aliasing off,
+	// only the registered type string "BookingCreation" resolves — so the
+	// workflow argument reaching the fake bridge must carry exactly that
+	// type or the start cannot execute (the TKT-298 mismatch repro).
 	var suite testsuite.WorkflowTestSuite
+	suite.SetDisableRegistrationAliasing(true)
 	env := suite.NewTestWorkflowEnvironment()
 	env.SetTestTimeout(30 * 24 * time.Hour)
 
@@ -124,10 +168,6 @@ func TestCreateBooking_WorkflowPath_RegistersAndExecutesWorkflow(t *testing.T) {
 	// RegisterBookingCreationWorker is the production registration
 	// function; calling it here proves it is reachable (AC1/AC2).
 	booking.RegisterBookingCreationWorker(env, svc)
-
-	// SetDisableRegistrationAliasing reproduces the production worker
-	// option: the string-name activity registration and the function
-	// reference must resolve to the same name.
 
 	// --- Build the gRPC server with a fake Temporal client ---
 	fakeClient := &fakeTemporalClient{env: env}
@@ -184,6 +224,16 @@ func TestCreateBooking_WorkflowPath_RegistersAndExecutesWorkflow(t *testing.T) {
 		if got != want {
 			t.Fatalf("workflow id = %q, want %q", got, want)
 		}
+	}
+
+	// TKT-298: the start must carry the REGISTERED workflow type — the
+	// exact string a disable-aliased worker (production wiring) looks up.
+	// Under the disable-aliasing suite this test now runs in, a start
+	// carrying "BookingCreationWorkflow" (the start-by-function fallback
+	// name) would fail with "unable to find workflow type" — see
+	// booking_workflow_alias_test.go for the mismatch reproduction.
+	if got := fakeClient.lastWorkflowType; got != booking.WorkflowTypeCreate {
+		t.Fatalf("start workflow type = %q, want registered type %q", got, booking.WorkflowTypeCreate)
 	}
 
 	// The booking row was persisted by the ReserveSlot activity.

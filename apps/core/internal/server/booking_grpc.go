@@ -89,10 +89,11 @@ func NewBookingGRPCServerWithSeams(service *booking.SagaService, identity bookin
 
 // CreateBooking adapts the CreateBooking RPC. Two paths:
 //
-//   - Production (workflowClient != nil): ExecuteWorkflow runs the full
-//     BookingCreationWorkflow with opaque IDs only; the activity bodies
-//     hydrate PII inside the domain layer. The handler waits for the
-//     workflow to complete and returns its BookingID + FinalStatus.
+//   - Production (workflowClient != nil): ExecuteWorkflow runs the
+//     booking-creation saga under its registered type "BookingCreation"
+//     (booking.WorkflowTypeCreate) with opaque IDs only; the activity
+//     bodies hydrate PII inside the domain layer. The handler waits for
+//     the workflow to complete and returns its BookingID + FinalStatus.
 //   - Direct (workflowClient == nil): calls s.service.ReserveSlot directly,
 //     preserving the pre-wiring behaviour for hermetic tests and any
 //     deployment that has not yet wired Temporal.
@@ -159,7 +160,7 @@ func (s *BookingGRPCServer) CreateBooking(ctx context.Context, req *bookingv1.Cr
 		run, err := s.workflowClient.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 			ID:        workflowID,
 			TaskQueue: booking.WorkflowTypeCreate,
-		}, booking.BookingCreationWorkflow, creationArgs)
+		}, booking.WorkflowTypeCreate, creationArgs)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "workflow start: %s", err)
 		}
