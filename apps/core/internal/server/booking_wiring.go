@@ -64,7 +64,7 @@ func (r *bookingIdentityResolver) ResolveIdentity(ctx context.Context, kid, sub 
 		if e != nil {
 			return e
 		}
-		return tx.NewSelect().Model(&ti).Table("ident").Where("sub = ?", sub).Scan(ctx)
+		return tx.NewSelect().Model(&ti).Where("sub = ?", sub).Scan(ctx)
 	})
 	if err != nil {
 		return booking.CallerIdentity{}, fmt.Errorf("booking: resolve identity for sub %q: %w", sub, err)
