@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/csprng/core/internal/models"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/uptrace/bun"
@@ -35,12 +36,22 @@ func bunTestDB(t *testing.T) *bun.DB {
 	return bun.NewDB(sqldb, pgdialect.New())
 }
 
+// testSchemaResolver returns a SchemaResolver that derives the schema name
+// from the kid via models.SchemaName — the pre-TKT-299 derivation. Production
+// wiring uses the row-backed directory resolver instead; this helper exists so
+// existing hermetic tests keep their fixture contracts without a venue.
+func testSchemaResolver() SchemaResolver {
+	return func(_ context.Context, kid string) (string, error) {
+		return models.SchemaName(kid)
+	}
+}
+
 // TestBunStoreFailsClosed is the fail-closed contract for the durable
 // adapter: a nil handle and an unusable tenant scope both refuse, and the
 // scope refusal is NOT reported as infrastructure failure — a caller bug must
 // not become a 503.
 func TestBunStoreFailsClosed(t *testing.T) {
-	store := NewBunStore(nil)
+	store := NewBunStore(nil, WithSchemaResolver(testSchemaResolver()))
 	ctx := context.Background()
 	start := fixtureNow
 
@@ -81,7 +92,7 @@ func TestBunStoreFailsClosed(t *testing.T) {
 	// An empty kid cannot reach `SET search_path` at all, and it is a
 	// caller bug rather than an outage.
 	db := bunTestDB(t)
-	live := NewBunStore(db)
+	live := NewBunStore(db, WithSchemaResolver(testSchemaResolver()))
 	for _, scope := range []string{"", "tenant-x'; DROP TABLE bookings; --", "alpha.example.com", strings.Repeat("a", 65)} {
 		_, err := live.ResolveProvider(ctx, scope, NewBookingID())
 		if err == nil {
@@ -100,7 +111,7 @@ func TestBunStoreFailsClosed(t *testing.T) {
 // inlines `?` arguments as quoted literals, so a malformed key must be
 // refused before any statement is built.
 func TestBunStoreRefusesMalformedEntityKeys(t *testing.T) {
-	live := NewBunStore(bunTestDB(t))
+	live := NewBunStore(bunTestDB(t), WithSchemaResolver(testSchemaResolver()))
 	ctx := context.Background()
 	bad := []string{"", "not-a-uuid", "1 OR 1=1", "'; DELETE FROM bookings; --", strings.Repeat("a", 64)}
 	for _, key := range bad {
@@ -355,7 +366,7 @@ func TestBunStoreNullableColumnsRoundTrip(t *testing.T) {
 // read an amount from, and the answer must be a refusal the payment seam
 // reports — never "assume it matches".
 func TestBunStoreDepositExpectationRefusesWithoutAResolver(t *testing.T) {
-	store := NewBunStore(bunTestDB(t))
+	store := NewBunStore(bunTestDB(t), WithSchemaResolver(testSchemaResolver()))
 	if _, err := store.ExpectedDeposit(context.Background(), fixtureKid, NewBookingID()); !errors.Is(err, ErrDepositUnknown) {
 		t.Fatalf("ExpectedDeposit without a resolver = %v, want ErrDepositUnknown", err)
 	}
@@ -363,7 +374,8 @@ func TestBunStoreDepositExpectationRefusesWithoutAResolver(t *testing.T) {
 	// payment seam's refusal on ErrDepositUnknown is proven over a live store
 	// in saga_test.go; here the seam under test is the resolver wiring.)
 	bookingID := NewBookingID()
-	withResolver := NewBunStore(bunTestDB(t), WithDepositResolver(staticDeposits{Money{AmountMinor: 5000, Currency: "EUR"}}))
+	withResolver := NewBunStore(bunTestDB(t), WithSchemaResolver(testSchemaResolver()),
+		WithDepositResolver(staticDeposits{Money{AmountMinor: 5000, Currency: "EUR"}}))
 	m, err := withResolver.ExpectedDeposit(context.Background(), fixtureKid, bookingID)
 	if err != nil {
 		t.Fatalf("ExpectedDeposit with a resolver: %v", err)
@@ -373,11 +385,11 @@ func TestBunStoreDepositExpectationRefusesWithoutAResolver(t *testing.T) {
 	}
 	// A non-positive statement timeout is ignored rather than disabling the
 	// bound.
-	bounded := NewBunStore(bunTestDB(t), WithStatementTimeout(0), WithStatementTimeout(-time.Second))
+	bounded := NewBunStore(bunTestDB(t), WithSchemaResolver(testSchemaResolver()), WithStatementTimeout(0), WithStatementTimeout(-time.Second))
 	if bounded.statementTimeout != "2s" {
 		t.Fatalf("statement timeout = %q, want the default preserved", bounded.statementTimeout)
 	}
-	tuned := NewBunStore(bunTestDB(t), WithStatementTimeout(750*time.Millisecond))
+	tuned := NewBunStore(bunTestDB(t), WithSchemaResolver(testSchemaResolver()), WithStatementTimeout(750*time.Millisecond))
 	if tuned.statementTimeout != "750ms" {
 		t.Fatalf("statement timeout = %q", tuned.statementTimeout)
 	}
@@ -432,7 +444,7 @@ func TestMapStoreErrorFoldsUnknownFailures(t *testing.T) {
 // carries a statement timeout: an unbounded statement against the bookings
 // table is a worker slot held indefinitely.
 func TestBunStoreStatementTimeoutIsBounded(t *testing.T) {
-	store := NewBunStore(bunTestDB(t))
+	store := NewBunStore(bunTestDB(t), WithSchemaResolver(testSchemaResolver()))
 	if store.statementTimeout == "" {
 		t.Fatal("the default statement timeout is empty")
 	}
@@ -503,7 +515,7 @@ func TestRecordKeysRefuseMalformedRows(t *testing.T) {
 // TestInsertBookingRefusesAnUnknownStatus proves the write direction cannot
 // smuggle a state past the boundary.
 func TestInsertBookingRefusesAnUnknownStatus(t *testing.T) {
-	store := NewBunStore(bunTestDB(t))
+	store := NewBunStore(bunTestDB(t), WithSchemaResolver(testSchemaResolver()))
 	rec := Record{
 		ID: NewBookingID(), Kid: fixtureKid, OrgID: fixtureOrg,
 		ProviderID: NewBookingID(), ConsumerID: NewBookingID(),

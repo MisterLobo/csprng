@@ -1383,7 +1383,28 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		deps.WorkflowClient = temporalClient
 	}
 	if bunDBHandle != nil && deps.WorkflowClient != nil {
-		bookingStore := booking.NewBunStore(bunDBHandle)
+		// TKT-299: the booking store resolves the tenant schema through the
+		// SAME row/directory-backed seam the bookingIdentityResolver
+		// consumes below (deps.AvailabilityScopeResolver) — never a
+		// derivation from the kid. The kid here is a tenant UUID; the
+		// authoritative schema name is the tenants ROW's schema_name
+		// column. The adapter resolves verbatim (the store owns the
+		// empty/error classification), and the resolved schema value never
+		// leaves this call path: kid names in error text are opaque ids
+		// (ADR-039) and the schema string stays inside the store.
+		bookingStore := booking.NewBunStore(bunDBHandle, booking.WithSchemaResolver(
+			func(ctx context.Context, kid string) (string, error) {
+				if deps.AvailabilityScopeResolver == nil {
+					// Fail closed: no directory, no schema (mirrors the
+					// bookingIdentityResolver's own nil-scope guard).
+					return "", fmt.Errorf("booking: scope resolver not configured")
+				}
+				scope, err := deps.AvailabilityScopeResolver(ctx, kid)
+				if err != nil {
+					return "", fmt.Errorf("booking: resolve tenant scope for kid %s: %w", kid, err)
+				}
+				return scope.SchemaName, nil
+			}))
 		bookingSvc := booking.NewSagaService(bookingStore)
 
 		// Register and start the csprng-saga Temporal worker for the booking

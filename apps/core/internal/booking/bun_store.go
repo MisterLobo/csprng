@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/csprng/core/internal/models"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/uptrace/bun"
@@ -31,13 +30,17 @@ import (
 // no cross-schema foreign keys. Every call therefore runs inside a
 // transaction that (a) pins a statement timeout and (b) sets the tenant
 // schema as the search_path, both SET LOCAL so they revert with the
-// transaction. The kid comes from the caller as a PARAMETER, and it is
-// validated and mapped through models.SchemaName before it can reach
-// `SET search_path` — an unvalidated identifier in a DDL-adjacent statement
-// is an injection vector, and models.ValidateTenantID is the guard that has
-// been reviewed for that job. This mirrors internal/availability's
-// BunStore.withTenant, which is the same requirement solved the same way in
-// this repository.
+// The kid comes from the caller as a PARAMETER. It is first shape-validated
+// by ValidateTenantScope (the injection guard for any identifier entering a
+// SET LOCAL statement), then mapped to a schema name through the injected
+// SchemaResolver — NOT derived from the kid itself. Deriving `tenant_` + kid
+// is a latent bug (TKT-299): in production the kid is a UUID tenant id from the
+// auth claims, not the slug-shaped value the schema is named from, so the
+// derived schema does not exist and every query answers 42P01. The resolver
+// returns the tenant ROW's own schema name.
+//
+// This mirrors internal/availability's BunStore.withTenant, which is the same
+// requirement solved the same way in this repository.
 //
 // # The status mapping happens HERE, at the boundary
 //
@@ -68,7 +71,24 @@ type BunStore struct {
 	deposits DepositResolver
 	// statementTimeout bounds a single statement per transaction.
 	statementTimeout string
+	// schemaResolver maps a tenant kid to the authoritative schema name.
+	// Injected via WithSchemaResolver; nil fails closed as ErrSagaUnavailable.
+	schemaResolver SchemaResolver
 }
+
+// SchemaResolver maps a tenant kid to the tenant ROW's own schema name.
+//
+// The store does NOT derive the schema from the kid — `tenant_` + kid is a
+// latent bug (TKT-299): in production the kid is a UUID tenant id from the
+// auth claims, not the slug-shaped value the schema is named from, so the
+// derived schema does not exist and the query answers 42P01. The resolver
+// returns the schema name resolved through the tenant directory.
+//
+// A nil schema string returned without error is treated as ErrInvalidTenantScope
+// (the kid cannot address a schema: a caller-data bug, not an infra failure).
+// A resolver error is folded as ErrSagaUnavailable (directory health is an
+// infra fact).
+type SchemaResolver func(ctx context.Context, kid string) (string, error)
 
 // DepositResolver supplies the expected deposit for A1's amount assertion.
 //
@@ -113,6 +133,13 @@ func WithStatementTimeout(d time.Duration) BunStoreOption {
 		}
 		s.statementTimeout = d.String()
 	}
+}
+
+// WithSchemaResolver injects the tenant-scope resolver the store uses
+// instead of deriving a schema name from the kid. A nil resolver left
+// in place fails closed as ErrSagaUnavailable on every tenant call.
+func WithSchemaResolver(r SchemaResolver) BunStoreOption {
+	return func(s *BunStore) { s.schemaResolver = r }
 }
 
 // compile-time pins: the durable adapter satisfies the saga port, which
@@ -291,9 +318,23 @@ func (s *BunStore) withTenant(ctx context.Context, kid string, fn func(context.C
 		// its own sentinel precisely so that distinction survives the fold.
 		return fmt.Errorf("%w: %v", ErrInvalidTenantScope, err)
 	}
-	schema, err := models.SchemaName(kid)
+	if s.schemaResolver == nil {
+		// No resolver injected: fail closed rather than deriving a schema
+		// from the kid (which would address tenant_<kid>, a non-existent
+		// schema for a UUID kid — TKT-299).
+		return ErrSagaUnavailable
+	}
+	schema, err := s.schemaResolver(ctx, kid)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidTenantScope, err)
+		// A resolver error is an infrastructure fact (the tenant directory
+		// could not answer), not a caller-data bug: fold as ErrSagaUnavailable.
+		return fmt.Errorf("%w: %v", ErrSagaUnavailable, err)
+	}
+	if schema == "" {
+		// The directory answered but carried no schema name for this kid.
+		// That is a caller-data problem (the kid cannot address a schema),
+		// so it is ErrInvalidTenantScope, distinct from ErrSagaUnavailable.
+		return fmt.Errorf("%w: resolved tenant scope carries no schema name", ErrInvalidTenantScope)
 	}
 	quoted := `"` + strings.ReplaceAll(schema, `"`, `""`) + `"`
 	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {

@@ -54,7 +54,9 @@ CHECKS="SA1019"
 #
 # Entries are `package — symbol @ file:line`:
 #   github.com/csprng/core/internal/booking
-#     — github.com/uptrace/bun.In @ internal/booking/bun_store.go:758
+#     — github.com/uptrace/bun.In @ internal/booking/bun_store.go:799
+#     (moved :758 → :799 — TKT-299's resolver seam was inserted above the
+#     same pre-existing use; the symbol was not removed and no new use)
 #   github.com/csprng/core/internal/provisional
 #     — go/parser.ParseDir @ internal/provisional/imports_test.go:24
 #   github.com/csprng/core/internal/server
@@ -66,7 +68,7 @@ CHECKS="SA1019"
 # how a baseline rots; the gate fails on a missing entry, so the two must move
 # together.
 DEPRECATED_BASELINE=(
-  "github.com/csprng/core/internal/booking|github.com/uptrace/bun.In|internal/booking/bun_store.go:758"
+  "github.com/csprng/core/internal/booking|github.com/uptrace/bun.In|internal/booking/bun_store.go:799"
   "github.com/csprng/core/internal/provisional|go/parser.ParseDir|internal/provisional/imports_test.go:24"
   "github.com/csprng/core/internal/server|github.com/uptrace/bun.In|internal/server/provider_embeddings_writer.go:187"
 )

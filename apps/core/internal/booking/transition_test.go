@@ -124,7 +124,7 @@ func TestMemoryStore_TransitionRefusesTerminalSource(t *testing.T) {
 // still refuses. That is the property worth pinning — the refusal cannot
 // depend on a row being reachable.
 func TestBunStore_TransitionRefusesTerminalSource(t *testing.T) {
-	store := NewBunStore(bunTestDB(t))
+	store := NewBunStore(bunTestDB(t), WithSchemaResolver(testSchemaResolver()))
 	for _, terminal := range []Status{StatusExpired, StatusCancelled, StatusReleased, StatusCompleted} {
 		for _, to := range statusVocabulary() {
 			if to == terminal {

@@ -170,7 +170,14 @@ func dropTenantSchema(dsn, tenantID string) error {
 // itestFixture is one provisioned tenant with a provider, a consumer, and a
 // store over it.
 type itestFixture struct {
-	t          *testing.T
+	t *testing.T
+	// schemaName is the schema this fixture CREATED, exactly as the
+	// production birth path named it (models.NewTenantDB → SchemaName).
+	// The fixture's store resolves through it — never through a
+	// derivation (TKT-299: a reader that re-derives `tenant_<kid>` ignores
+	// the tenants ROW's schema_name and addresses a schema that was
+	// never born).
+	schemaName string
 	store      *BunStore
 	db         *bun.DB
 	tenantID   string
@@ -179,13 +186,33 @@ type itestFixture struct {
 	orgID      string
 }
 
+// resolver is the store's SchemaResolver over THIS fixture's own
+// provisioned schema: the kid is the fixture's tenant id and the answer
+// is the row value the birth path actually used for the created schema
+// — never a derivation from the kid. Any other kid addresses a schema
+// this fixture did not create, so it carries no answer (the same
+// fail-fast the store classifies as ErrInvalidTenantScope).
+func (f *itestFixture) resolver() SchemaResolver {
+	return func(_ context.Context, kid string) (string, error) {
+		if kid != f.tenantID {
+			return "", fmt.Errorf("itest: kid %s is not the fixture tenant", kid)
+		}
+		return f.schemaName, nil
+	}
+}
+
 // newItestFixture provisions a tenant and seeds the minimum the store needs:
 // one active provider with an org scope and one consumer. Everything is
 // written through the same tenant-scoped handle.
 func newItestFixture(t *testing.T) *itestFixture {
 	t.Helper()
 	db, tenantID := provisionTenantSchema(t)
-	f := &itestFixture{t: t, store: NewBunStore(db), db: db, tenantID: tenantID}
+	schemaName, err := models.SchemaName(tenantID)
+	if err != nil {
+		t.Fatalf("models.SchemaName(%q): %v", tenantID, err)
+	}
+	f := &itestFixture{t: t, db: db, tenantID: tenantID, schemaName: schemaName}
+	f.store = NewBunStore(db, WithSchemaResolver(f.resolver()))
 
 	providerID := uuid.New()
 	consumerID := uuid.New()
