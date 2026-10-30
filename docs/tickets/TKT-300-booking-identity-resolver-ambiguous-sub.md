@@ -9,7 +9,7 @@
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** author/cutter: Supervisor (investigation + fix + test already applied; ticket filed retroactively per user directive to investigate-and-fix); implementer(s): Supervisor (the one-line production change in `booking_wiring.go` + regression test); testing: (pending); QA: (pending); closer: (pending)
 - **Created:** 2026-10-30
-- **Linked sessions:** `docs/sessions/2026-10-30.md`
+- **Linked sessions:** `docs/sessions/2026-10-31.md`
 - **Related:** [TKT-299](TKT-299-booking-store-schema-derivation-mismatch.md) (the sibling booking store schema-derivation bug, already `done` — this ticket is a SEPARATE defect in the identity-read seam, not the saga-store seam); [TKT-051h](TKT-051h-booking-caller-identity-seam.md) (the identity seam this fix serves, still `draft`); [TKT-051g](TKT-051g-core-booking-read-transport.md) (the `GetBooking` transport that calls `ResolveIdentity`)
 
 ## Goal
@@ -126,19 +126,19 @@ go test ./internal/server/ -run 'TestBooking|TestCreateBooking|TestResolveIdenti
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| `apps/core/internal/server/booking_wiring.go` | Removed redundant `.Table("ident")` from the `ResolveIdentity` Bun SELECT query (1 line: `booking_wiring.go:67`), fixing the `FROM ident, ident` cross-join that made `sub` ambiguous | pending |
-| `apps/core/internal/server/booking_wiring_test.go` | NEW — `TestResolveIdentity_LiveVenue` regression test: provisions a tenant schema on 15432, seeds an `ident` row, calls the real `bookingIdentityResolver.ResolveIdentity`, asserts identity resolution succeeds | pending |
+| `apps/core/internal/server/booking_wiring.go` | Removed redundant `.Table("ident")` from the `ResolveIdentity` Bun SELECT query (1 line: `booking_wiring.go:67`), fixing the `FROM ident, ident` cross-join that made `sub` ambiguous | `d5e6c950` |
+| `apps/core/internal/server/booking_wiring_test.go` | NEW — `TestResolveIdentity_LiveVenue` regression test: provisions a tenant schema on 15432, seeds an `ident` row, calls the real `bookingIdentityResolver.ResolveIdentity`, asserts identity resolution succeeds | `d5e6c950` |
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| 2026-10-30 | Supervisor (implementer) | Dev + tests + static | Fix applied, build + vet exit 0, regression test PASS on 15432, existing booking tests PASS |
-| <pending> | testing agent | QA gate: `go test` + coverage | <pending> |
-| <pending> | QA agent | Static gate: `go vet ./...` | exit 0 |
-| <pending> | backend-lead | **Code review (QA stage)** | <pending — full review mandated (tenant isolation / PII path, house-rules.md:103-115)> |
-| <pending> | devops-qa | **Doc-integrity gate (FINAL, read-only)** | <pending> |
-| <pending> | backend-lead | Close verdict + commits | <pending> |
+| 2026-10-31 | Supervisor (implementer) | Dev + tests + static | Fix applied and committed; `go vet ./apps/core/internal/server/...` exit 0; `go build ./apps/core/...` exit 0; `TestResolveIdentity_LiveVenue` PASS on 15432 (0.05s); existing `TestBooking*` + `TestCreateBooking*` suites PASS, 0 FAIL |
+| <pending> | testing agent | QA gate: `go test` + coverage | <pending — full booking + server suite with coverage on the armed venue> |
+| <pending> | QA agent | Static gate: `go vet ./...` | <pending> |
+| <pending> | backend-lead | **Code review (QA stage)** | <pending — full review mandated: fix touches tenant isolation / RLS (`SET LOCAL search_path` + tenant-scoped `ident`) and a PII path (identity → user_id resolution); house-rules.md:103-115 escalate regardless of 1-line size> |
+| 2026-10-31 | Supervisor (implementer) | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs --root .`** | **PASS** — REGRESSION=0, exit 0. Coverage probe noted TKT-300 had no session section at commit time (filed retroactively in `docs/sessions/2026-10-31.md`). |
+| <pending> | backend-lead | Close verdict + commits: `d5e6c950 <subject>` | <pending — awaits code review grade A/A+>
 
 ## Risks / open questions
 
