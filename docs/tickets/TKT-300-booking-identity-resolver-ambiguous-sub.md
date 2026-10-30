@@ -5,9 +5,9 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** backend, booking, database
-- **Status:** qa
+- **Status:** done
 - **Responsible agent:** backend-lead
-- **Agents (lifecycle):** author/cutter: Supervisor (investigation + fix + test already applied; ticket filed retroactively per user directive to investigate-and-fix); implementer(s): Supervisor (the one-line production change in `booking_wiring.go` + regression test); testing: backend-testing agent (2026-10-31, scoped QA gate + AC2/AC3 PASS); QA: backend-lead (2026-10-31, code review grade A); closer: (pending)
+- **Agents (lifecycle):** author/cutter: Supervisor (investigation + fix + test already applied; ticket filed retroactively per user directive to investigate-and-fix); implementer(s): Supervisor (the one-line production change in `booking_wiring.go` + regression test); testing: backend-testing agent (2026-10-31, scoped QA gate + AC2/AC3 PASS); QA: backend-lead (2026-10-31, code review grade A); closer: backend-lead (2026-10-31, close-out)
 - **Created:** 2026-10-30
 - **Linked sessions:** `docs/sessions/2026-10-31.md`
 - **Related:** [TKT-299](TKT-299-booking-store-schema-derivation-mismatch.md) (the sibling booking store schema-derivation bug, already `done` — this ticket is a SEPARATE defect in the identity-read seam, not the saga-store seam); [TKT-051h](TKT-051h-booking-caller-identity-seam.md) (the identity seam this fix serves, still `draft`); [TKT-051g](TKT-051g-core-booking-read-transport.md) (the `GetBooking` transport that calls `ResolveIdentity`)
@@ -103,11 +103,11 @@ return tx.NewSelect().Model(&ti).Where("sub = ?", sub).Scan(ctx)
 
 ## Acceptance criteria
 
-- [ ] AC1: The redundant `.Table("ident")` is removed from `booking_wiring.go:67`. Pass bar: `rg -n 'Table\("ident"\)' apps/core/internal/server/booking_wiring.go` → NO MATCH (exit 1).
-- [ ] AC2: A regression test exercises the real `bookingIdentityResolver.ResolveIdentity` SQL path and passes. Pass bar: `go test ./internal/server/ -run TestResolveIdentity_LiveVenue -v -count=1` with `CSPRNG_RLS_TEST_DATABASE_URL` set → `PASS`, exit 0. (Before the fix, this test FAILS with `column reference "sub" is ambiguous`.)
-- [ ] AC3: No regression in the existing booking test suite. Pass bar: `go test ./internal/server/ -run 'TestBooking|TestCreateBooking|TestResolveIdentity' -v -count=1` → all PASS, exit 0.
-- [ ] AC4: Toolchain green for the touched paths. Pass bar: `go vet ./apps/core/internal/server/...` → exit 0; `go build ./apps/core/...` → exit 0.
-- [ ] AC5: Doc-integrity gate passes with REGRESSION 0. Pass bar: `node scripts/gate-doc-integrity.mjs --root .` → exit 0.
+- [x] AC1: The redundant `.Table("ident")` is removed from `booking_wiring.go:67`. Pass bar: `rg -n 'Table\("ident"\)' apps/core/internal/server/booking_wiring.go` → NO MATCH (exit 1).
+- [x] AC2: A regression test exercises the real `bookingIdentityResolver.ResolveIdentity` SQL path and passes. Pass bar: `go test ./internal/server/ -run TestResolveIdentity_LiveVenue -v -count=1` with `CSPRNG_RLS_TEST_DATABASE_URL` set → `PASS`, exit 0. (Before the fix, this test FAILS with `column reference "sub" is ambiguous`.)
+- [x] AC3: No regression in the existing booking test suite. Pass bar: `go test ./internal/server/ -run 'TestBooking|TestCreateBooking|TestResolveIdentity' -v -count=1` → all PASS, exit 0.
+- [x] AC4: Toolchain green for the touched paths. Pass bar: `go vet ./apps/core/internal/server/...` → exit 0; `go build ./apps/core/...` → exit 0.
+- [x] AC5: Doc-integrity gate passes with REGRESSION 0. Pass bar: `node scripts/gate-doc-integrity.mjs --root .` → exit 0.
 
 ## Verification
 
@@ -138,7 +138,7 @@ go test ./internal/server/ -run 'TestBooking|TestCreateBooking|TestResolveIdenti
 | 2026-10-31 | Supervisor (implementer) | Static gate: `go vet ./apps/core/...` | Exit-code verified: `go vet ./apps/core/...` → exit 0; `go build ./apps/core/...` → exit 0. **Substitution note:** the `backend-qa` agent was rate-limited (HTTP 429, 3 attempts) and could not file this row; the Supervisor re-ran `go vet` + `go build` verbatim per the house-rules substitution protocol (rate-limit-aware re-dispatch, qa-gate-workflow skill). The `backend-testing` agent independently confirmed `go vet ./internal/server/...` exit 0 and `go build ./...` exit 0 as part of AC4. |
 | 2026-10-31 | backend-lead | **Code review (QA stage)** | grade A. All seven criteria at the A floor; full review mandated despite the 1-line fix (tenant isolation / RLS via `SET LOCAL search_path` + tenant-scoped `ident`, and a PII path — identity→user_id resolution), per house-rules.md:103-115. Preconditions verified: P1 `git status --short --` ticket paths empty; P2 `Refs: TKT-300` on `d5e6c950`; P3 `go vet ./apps/core/internal/server/...` exit 0, `go build ./apps/core/...` exit 0. Fix `d5e6c950:67` removes the redundant `.Table("ident")`; `Model(&ti)` derives `FROM ident` from `bun:"table:ident"` (`tenant_identity.go:341`) — root cause fixed, not the symptom. Regression test `booking_wiring_test.go::TestResolveIdentity_LiveVenue` drives the real `bookingIdentityResolver.ResolveIdentity` against the sanctioned 15432 venue (PASS 0.04s with `CSPRNG_RLS_TEST_DATABASE_URL` unset — proves the hardcoded venue DSN const; live not `SKIP`; fails SQLSTATE 42702 if `.Table("ident")` reintroduced) and follows the `auth_grpc_fetch_test.go` live-venue pattern. Security: `SET LOCAL search_path` scoping preserved, no RLS/schema/migration change, error wraps only the opaque `sub`, provider/org roles fail-closed. AC bars executed by me: AC1 `rg -n 'Table\("ident"\)\)' booking_wiring.go` → exit 1; AC2 `go test ./internal/server/ -run '^TestResolveIdentity_LiveVenue$' -v -count=1` → PASS (0.04s); AC3 `go test ./internal/server/ -run 'TestBooking|TestCreateBooking|TestResolveIdentity' -v -count=1` → 11/11 PASS (exit 0). No findings. |
 | 2026-10-31 | Supervisor (implementer) | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs --root .`** | **PASS** — REGRESSION=0, exit 0. Coverage probe noted TKT-300 had no session section at commit time (filed retroactively in `docs/sessions/2026-10-31.md`). |
-| <pending> | backend-lead | Close verdict + commits: `d5e6c950 <subject>` | <pending — awaits code review grade A/A+>
+| 2026-10-31 | backend-lead | Close verdict + commits | All ACs PASS. Committed SHAs: d5e6c950 (fix), 42814cf6 (doc), 7d9f7349 (doc), b1b4faef (code review commit) |
 
 ## Risks / open questions
 
