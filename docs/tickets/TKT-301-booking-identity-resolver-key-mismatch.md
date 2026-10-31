@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** backend, booking, database
-- **Status:** in-progress
+- **Status:** qa
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** author/cutter: Supervisor (investigated root cause from the runtime error; filed ticket); implementer(s): Supervisor (production change + regression test, per user directive to investigate-and-fix, TKT-300 precedent); testing: (pending); QA: (pending); closer: (pending)
 - **Created:** 2026-11-01
@@ -119,14 +119,27 @@ The production change removes/rewrites that one WHERE line plus its comment, and
 Commands run and their evidence (implementer pastes outputs at close):
 
 ```
-(pending)
+(2026-11-01, HEAD 159c7430)
+gofmt -l booking_wiring.go booking_wiring_test.go        → clean (after -w on the test file)
+go build ./...                                          → exit 0
+go vet ./internal/server/...                            → exit 0
+go test ./internal/server/ -run '^TestResolveIdentity_LiveVenue$' -v -count=1
+  → PASS (0.03s) live on 15432 — production caller shape resolves
+Pre-fix refutation (WHERE back on sub, temp): the same test FAILS —
+  "a sub-only value must fail with the fail-closed uuid/no-rows class"—
+  the production-shape call misses; restored → PASS. Cause fixed, not symptom.
+go test ./internal/server/ -run 'TestBooking|TestCreateBooking|TestResolveIdentity' -count=1
+  → ok github.com/csprng/core/internal/server (exit 0)
 ```
 
 ## Files touched (TKT-301)
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| (pending) | | |
+| `apps/core/internal/server/booking_wiring.go` | `ResolveIdentity` WHERE re-keyed `sub = ?` → `user_id = ?`; doc comment records the subject-shape contract (JWT sub = `ident.user_id`, TKT-301) | `159c7430` |
+| `apps/core/internal/server/booking_wiring_test.go` | `TestResolveIdentity_LiveVenue` reshaped to the production caller: opaque login-id `sub` and `user_id` seeded distinct (as `prepTenantCeremony` builds them), the call passes the `user_id` UUID, and the negative path pins that a sub-only value fails closed (uuid parse / no-rows class) | `159c7430` |
+| `docs/tickets/TKT-301-booking-identity-resolver-key-mismatch.md` | NEW — this ticket | `27fa8d5f` |
+| `docs/tickets/README.md` | Index row for TKT-301 (status `in-progress` → later each gate) | `27fa8d5f` |
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
