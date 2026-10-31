@@ -39,6 +39,15 @@ func quoteIdentSafe(s string) string {
 // is an opaque TEXT with no FK to consumers.id — the ident.user_id is the
 // server-derived actor (ADR-025:159-162 confirms no stored join exists,
 // and client-side resolution by the authenticated sub is the contract).
+//
+// Subject shape (TKT-301): the `sub` argument is the JWT's `sub` claim,
+// which on the tenant-channel path the mint stamps as ident.user_id
+// (signal_envelope.go:317 — "the minted token carries the tenant-local
+// identity id as its sub"): a v5 UUID over the anchor id + channel scope.
+// It is NEVER ident.sub — that column holds the enrollment-minted opaque
+// login identifier (NewTenantLoginID), which appears in the token under
+// no name — so the lookup must grip user_id (UNIQUE per migration 000025),
+// the same key class the authz store's selectTenantIdentByUserSQL uses.
 // Provider and org roles are not yet wired: there is no stored join from
 // users.id to providers.id (the providers table carries no user_id column).
 // TKT-070 Phase 2 owns that mapping; for now a provider/org caller fails
@@ -64,7 +73,7 @@ func (r *bookingIdentityResolver) ResolveIdentity(ctx context.Context, kid, sub 
 		if e != nil {
 			return e
 		}
-		return tx.NewSelect().Model(&ti).Where("sub = ?", sub).Scan(ctx)
+		return tx.NewSelect().Model(&ti).Where("user_id = ?", sub).Scan(ctx)
 	})
 	if err != nil {
 		return booking.CallerIdentity{}, fmt.Errorf("booking: resolve identity for sub %q: %w", sub, err)
