@@ -102,11 +102,11 @@ The production change removes/rewrites that one WHERE line plus its comment, and
 
 ## Acceptance criteria
 
-- [ ] AC1: The booking identity lookup is keyed on `user_id`. Pass bar: `rg -n 'Where\("user_id = \?"' apps/core/internal/server/booking_wiring.go` → EXACTLY ONE match; and `rg -n 'Where\("sub = \?"' apps/core/internal/server/booking_wiring.go` → NO match (exit 1).
-- [ ] AC2: A regression test exercises the production caller shape — seeded row has opaque `sub` distinct from `user_id`, the call passes the `user_id` UUID, resolution succeeds — and passes against the live 15432 venue. Pass bar: `go test ./internal/server/ -run '^TestResolveIdentity_LiveVenue$' -v -count=1` (from `apps/core`, with `CSPRNG_RLS_TEST_DATABASE_URL` unset — the test carries the venue DSN) → `PASS`, exit 0; before the fix this test FAILS with `sql: no rows in result set`.
-- [ ] AC3: The negative path holds: a value matching only the opaque `ident.sub` does NOT resolve. Pass bar: within `TestResolveIdentity_LiveVenue`, the seeded `Sub`-keyed call asserts the no-rows failure and the test still passes; verified by the same AC2 command (the sub-keyed assertion is in the test body) with exit 0.
-- [ ] AC4: No regression in the existing booking test suite. Pass bar: `go test ./internal/server/ -run 'TestBooking|TestCreateBooking|TestResolveIdentity' -v -count=1` → all PASS, exit 0.
-- [ ] AC5: Toolchain green for the touched paths. Pass bar: `go vet ./internal/server/...` → exit 0; `go build ./...` (from `apps/core`) → exit 0.
+- [x] AC1: The booking identity lookup is keyed on `user_id`. Pass bar: `rg -n 'Where\("user_id = \?"' apps/core/internal/server/booking_wiring.go` → EXACTLY ONE match; and `rg -n 'Where\("sub = \?"' apps/core/internal/server/booking_wiring.go` → NO match (exit 1). (2026-11-01 backend-testing: 1 match at booking_wiring.go:76; sub-pattern exit 1.)
+- [x] AC2: A regression test exercises the production caller shape — seeded row has opaque `sub` distinct from `user_id`, the call passes the `user_id` UUID, resolution succeeds — and passes against the live 15432 venue. Pass bar: `go test ./internal/server/ -run '^TestResolveIdentity_LiveVenue$' -v -count=1` (from `apps/core`, with `CSPRNG_RLS_TEST_DATABASE_URL` unset — the test carries the venue DSN) → `PASS`, exit 0; before the fix this test FAILS with `sql: no rows in result set`. (2026-11-01 backend-testing: PASS 0.03s, exit 0, live 15432 venue.)
+- [x] AC3: The negative path holds: a value matching only the opaque `ident.sub` does NOT resolve. Pass bar: within `TestResolveIdentity_LiveVenue`, the seeded `Sub`-keyed call asserts the no-rows failure and the test still passes; verified by the same AC2 command (the sub-keyed assertion is in the test body) with exit 0. (2026-11-01 backend-testing: same command, exit 0.)
+- [x] AC4: No regression in the existing booking test suite. Pass bar: `go test ./internal/server/ -run 'TestBooking|TestCreateBooking|TestResolveIdentity' -v -count=1` → all PASS, exit 0. (2026-11-01 backend-testing: 11/11 PASS, exit 0.)
+- [x] AC5: Toolchain green for the touched paths. Pass bar: `go vet ./internal/server/...` → exit 0; `go build ./...` (from `apps/core`) → exit 0. (2026-11-01 backend-testing: vet exit 0; build exit 0.)
 - [ ] AC6: Doc-integrity gate passes with REGRESSION 0. Pass bar: `node scripts/gate-doc-integrity.mjs --root .` → exit 0.
 
 ## AC waivers
@@ -145,6 +145,7 @@ go test ./internal/server/ -run 'TestBooking|TestCreateBooking|TestResolveIdenti
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-11-01 | backend-testing agent | QA gate: scoped suite + coverage + AC1 bars | ALL GREEN. AC1: `rg 'Where\("user_id = \?"'` → exactly 1 match (booking_wiring.go:76); `rg 'Where\("sub = \?"'` → no match (exit 1). AC2/AC3: `go test -run '^TestResolveIdentity_LiveVenue$' -v -count=1` → PASS (0.03s), exit 0, live on 15432 (port probed OPEN; no SKIP). AC4: `go test -run 'TestBooking\|TestCreateBooking\|TestResolveIdentity' -v -count=1` → 11/11 PASS, exit 0. AC5: `go vet ./internal/server/...` exit 0; `go build ./...` exit 0 (from apps/core). Coverage (`go test ./internal/server/ -coverprofile`): package total 73.6% (≥60% internal/ gate holds), `ResolveIdentity` 63.6%. Note (environmental, out-of-scope packages' fixture requirement): the FIRST coverage run without `CSPRNG_RLS_TEST_DATABASE_URL` set had 2 FAILs — `TestComposedSearchDenialWritesOneDenyPathAuditRecord` + `TestComposedSearchWritesAuditRow`, both "URL is not set; cannot run" (71.5% partial); re-run with the AGENTS.md-sanctioned 15432 DSN → exit 0, 73.6%. No skip observed in the live-venue test. |
 
 ## Risks / open questions
 
