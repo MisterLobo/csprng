@@ -1,0 +1,140 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: Booking identity resolver keys on the wrong ident column (`WHERE sub` vs the JWT subject = `ident.user_id`)
+
+- **Type:** bugfix
+- **Priority:** P1
+- **Tags:** backend, booking, database
+- **Status:** in-progress
+- **Responsible agent:** backend-lead
+- **Agents (lifecycle):** author/cutter: Supervisor (investigated root cause from the runtime error; filed ticket); implementer(s): Supervisor (production change + regression test, per user directive to investigate-and-fix, TKT-300 precedent); testing: (pending); QA: (pending); closer: (pending)
+- **Created:** 2026-11-01
+- **Linked sessions:** `docs/sessions/2026-11-01.md`
+- **Related:** [TKT-300](TKT-300-booking-identity-resolver-ambiguous-sub.md) (sibling defect in the same seam — SQLSTATE 42702 already fixed `done`; this ticket is the NEXT defect the fixed query exposed); [TKT-051h](TKT-051h-booking-caller-identity-seam.md) (the identity seam design, still `draft`); [TKT-051g](TKT-051g-core-booking-read-transport.md) (the `GetBooking`/`CreateBooking` transport that calls `ResolveIdentity`)
+
+## Goal
+
+`bookingIdentityResolver.ResolveIdentity` runs at HEAD after TKT-300's fix (query is `SELECT ... FROM ident WHERE sub = ?`) and returns `13 INTERNAL: resolve identity: booking: resolve identity for sub "<uuid>": sql: no rows in result set` for every real consumer caller, because the value it is handed (the JWT `sub`) is the tenant-local `ident.user_id` UUID — never the opaque `ident.sub` login identifier the WHERE clause keys on. After this ticket: the resolver grips `ident.user_id`, the live-venue regression test seeds a row the way production enrollment does (opaque login id + derived user id) and resolves through the production caller shape, and `CreateBooking` resolves the caller identity.
+
+## Background / context
+
+The runtime error (user report, 2026-11-01):
+
+```
+Error: 13 INTERNAL: resolve identity: booking: resolve identity for sub "3d47467a-82ab-5d98-803d-273558bf724d": sql: no rows in result set
+```
+
+The chain, traced through the tree at HEAD ~`999c85f7`:
+
+1. **Enrollment builds the row with two distinct identifiers.** `prepTenantCeremony` (`apps/core/internal/authz/tenant_invite.go:256-273`) sets `UserID = DeriveTenantUserID(anchorID, ch)` — a deterministic **v5 UUID** over the anchor id + channel scope (SHA-1, `tenant_identity.go:414-423`) — and `LoginID = NewTenantLoginID()` — a **crypto-random opaque base64 value** (`tenant_identity.go:366-372`, "no email, tenant or timestamp structure"). `EnsureIdentity` inserts both: `ident.sub = LoginID`, `ident.user_id = UserID` (`tenant_identity_bun.go:209-213`). The two are never equal.
+
+2. **The mint stamps `sub = ident.UserID` into the JWT.** The C-side tenant-channel path (`MintForAssertion`, `apps/core/internal/authz/signal_envelope.go:292-328`) resolves `TenantIdentityInChannel` and stamps `sub = ident.UserID.String()` (line 317). `DeriveTenancy`'s contract says it in prose too: "the minted token carries the tenant-local identity id as its `sub` (never the anchor row id)". The reported error's sub — `3d47467a-82ab-5d98-803d-273558bf724d` reads as a version-5, RFC-variant UUID (third group starts `5`, fourth starts `8`) — is exactly `DeriveTenantUserID`'s output shape.
+
+3. **The booking handler passes the JWT subject into the resolver.** The JWT tenant interceptor builds `tc.UserID = claims.Subject` (`apps/core/internal/server/jwt_tenant_interceptor.go:309-313`), and `CreateBooking` calls `s.identity.ResolveIdentity(ctx, tc.TenantID, tc.UserID, bRole)` (`apps/core/internal/server/booking_grpc.go:145`).
+
+4. **The resolver queries the wrong column.** `ResolveIdentity` reaches the tenant schema (TKT-300 fixed the `FROM ident, ident` cross-join) and runs `tx.NewSelect().Model(&ti).Where("sub = ?", sub)` (`apps/core/internal/server/booking_wiring.go:67`) — but `sub` here is the tenant-local user UUID, and no `ident.sub` ever equals a user_id. Every consumer call misses → `sql.ErrNoRows` → wrapped as 13 INTERNAL.
+
+**Why the TKT-300 regression test did not catch it:** `booking_wiring_test.go:123` seeds the fixture row and then calls `resolver.ResolveIdentity(ctx, schema, sub, ...)` passing the SEEDED ROW'S OWN `sub` — a value that no production caller can ever hold (production hands it the row's `user_id`). The test proves the query executes, not that production's key matches.
+
+The same key convention already exists in the authz store: `selectTenantIdentByUserSQL` … `WHERE user_id = ?` (`tenant_identity_bun.go:96-100`), used by `LookupIdentityByUserID` — "finds the identity a derived user id already owns". The booking resolver must use the same grip.
+
+## Scope
+
+- In scope:
+  - **The WHERE-key fix** in `apps/core/internal/server/booking_wiring.go` (`ResolveIdentity`): query `user_id = ?` instead of `sub = ?`, with the comment updated to state the subject-shape contract (JWT sub on the tenant-channel path = `ident.user_id`).
+  - **The regression test** (`booking_wiring_test.go`) updated to seed and call the way production does: opaque `ident.sub` ≠ `user_id`, and the argument passed to `ResolveIdentity` is the seeded `user_id` (v5-shaped UUID), with a negative path asserting a value that matches only `ident.sub` does NOT resolve (fail-closed).
+- Out of scope / non-goals:
+  - No change to the mint path (`signal_envelope.go`), the JWT interceptor, `tenant_identity_bun.go`, or the enrollment ceremony — the JWT subject shape is correct and TKT-141-honored.
+  - No change to the `booking.CallerIdentityResolver` interface, `booking_grpc.go` error mapping (a missing-identity miss stays fail-closed; re-mapping its gRPC code would widen the defect path — recorded as a follow-up instead).
+  - No schema change, no migration, no RLS change.
+  - The seam design (TKT-051h) is not re-designed; only the lookup key is corrected.
+
+**Interface boundary.** This ticket CONSUMES the `availability.ScopeResolver` seam (injected as `bookingIdentityResolver.scope`, production wiring in `server.go`) and `models.TenantIdent`; it does NOT change either. The subject-shape contract it relies on is owned by the mint path (`signal_envelope.go:317`, TKT-100/TKT-141 verdicts) — this ticket only makes the reader match that contract, never redefines it.
+
+## Reproduction (bugfix tickets — REQUIRED)
+
+**Steps to reproduce**
+
+1. Provision a tenant, enroll a consumer (enrollment inserts `ident (sub = <opaque>, user_id = <v5 uuid>, record …)`).
+2. Authenticate on the tenant channel → Core JWT mints `sub = ident.user_id` (`signal_envelope.go:317`).
+3. Call `CreateBooking` → `booking_grpc.go:145` → `booking_wiring.go:67` queries `WHERE sub = <v5 uuid>` → no `ident.sub` holds a UUID → `sql.ErrNoRows`.
+
+**Expected:** ResolveIdentity returns `booking.CallerIdentity{ConsumerID: <user_id>}` (the row keyed by the caller's tenant-local user id).
+**Actual:** `Error: 13 INTERNAL: resolve identity: booking: resolve identity for sub "<user-id-uuid>": sql: no rows in result set` — every consumer, every call.
+**Reproduces on:** HEAD ≃ `999c85f7` with a live tenant schema (durable cluster 5432); the updated regression test reproduces on the sanctioned scratch venue at 15432.
+
+**The fix** — re-key the lookup onto the column the JWT subject carries, `booking_wiring.go` (`ResolveIdentity`, currently line 67):
+
+```go
+// before (buggy): the handler passes the JWT sub = ident.user_id,
+// but this grips ident.sub (the opaque login id) → no row ever matches
+return tx.NewSelect().Model(&ti).Where("sub = ?", sub).Scan(ctx)
+
+// after (fixed): grip the tenant-local user id the JWT subject IS
+return tx.NewSelect().Model(&ti).Where("user_id = ?", sub).Scan(ctx)
+```
+
+The production change removes/rewrites that one WHERE line plus its comment, and the regression test is reshaped to mirror the production caller (seed opaque sub + derived user_id; call with the user_id; assert a sub-only match does not resolve). Cause, not symptom: the query now keys on the same column the mint stamps (`user_id` UNIQUE per migration 000025's template), so the subject the caller presents and the key the resolver reads are the same identifier class.
+
+## Implementation details
+
+- `booking_wiring.go` (`ResolveIdentity`): the WHERE clause becomes `Where("user_id = ?", sub)`; the function's doc comment gains the subject-shape contract line: the co-sub (JWT sub on the tenant-channel path) is `ident.user_id` — the tenant-local, per-(human, tenant) UUID the mint stamps — never `ident.sub`, which is the opaque login identifier and is present in the token under no name. Nothing else in the function moves (scope resolution, `SET LOCAL search_path`, role switch stay byte-identical).
+- `booking_wiring_test.go` (`TestResolveIdentity_LiveVenue`): the seed keeps `Sub` (opaque, `NewTenantLoginID`-shaped — NOT the user UUID) and `UserID` distinct as they are at enrollment; the call passes `userID` (the production shape); a new negative assertion calls with the seeded opaque `Sub` and expects `sql.ErrNoRows` class failure wrapped by the resolver — a value matching only `ident.sub` must not resolve, keeping the lookup fail-closed against aliasing the two identifiers.
+- Route parity: the authz store's `LookupIdentityByUserID` (`tenant_identity_bun.go:96-100,536`) is the precedent for keying `ident` on `user_id`; the booking resolver keeps its raw Bun shape (single-table query behind the same `SET LOCAL search_path` transaction as TKT-300 left it) rather than gaining a second dependency.
+- The `sub` parameter name stays (it IS the JWT sub contract; callers of `booking.CallerIdentityResolver` are untouched) — only the column it grips changes, documented at the call site.
+
+## Plan
+
+1. Apply the fix in `booking_wiring.go` (WHERE sub → user_id, comment updated).
+2. Reshape `booking_wiring_test.go` to seed like production and add the negative path; run the live-venue test on 15432.
+3. QA gate (owner: testing + QA agents + team lead): run the ticket's scoped suite with coverage, `go vet`, `go build`, and have the team lead perform the code review — the change sits in the tenant-identity / PII path, so the full review applies regardless of line count.
+4. Doc-integrity gate (owner: devops-qa — the FINAL gate): `node scripts/gate-doc-integrity.mjs` → exit 0 with REGRESSION 0.
+5. Lead close-out (owner: team lead): commit SHAs recorded, ACs ticked, Status → done.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-01 | **Root cause: key-class mismatch between the JWT subject and the lookup column.** The handler passes the JWT `sub`, which the C-side mint stamps as `ident.UserID` (`signal_envelope.go:317`), while the resolver grips `ident.sub` — the opaque crypto-random login identifier (`tenant_invite.go:261`, `NewTenantLoginID`). No production row can ever make the WHERE true. | The value in the runtime error (`3d47467a-…-8…`) is a v5 UUID, which is `DeriveTenantUserID`'s exact output shape (SHA-1 v5 over `uuid.NameSpaceOID`, `tenant_identity.go:422`); the subject-stamping prose in `DeriveTenancy` ("the minted token carries the tenant-local identity id as its `sub`") and the code agree. TKT-300's live-venue test masked it by passing the row's own `sub` (a value only a test can synthesize). | Re-keying the MINT so the token sub carries `ident.sub` (REJECTED: that breaks the TKT-141 ruling the subject is the tenant-local identity id, forking every downstream consumer of the claim and every live token); joining through `users` by display name or email (REJECTED: no such stored link, and an email-based read is exactly what ADR-025's unlinkability discipline keeps out of the tenant path). |
+| 2026-11-01 | **Grip `user_id` (`WHERE user_id = ?`) rather than any new parameter or field rename.** `ident.user_id` is UNIQUE by construction (migration 000025 template; `selectTenantIdentByUserSQL` exists for exactly this read class, `tenant_identity_bun.go:96-100`), so the v5-UUID JWT subject resolves exactly one row. The parameter keeps its name (`sub` = the JWT sub contract) and the doc comment states the shape. | Smallest change that meets the Goal: one WHERE token, no interface change, no new dependency, and it matches the store's own by-user read precedent — the reader now matches the contract the mint owns, rather than the contract being redressed. | Adding a `CallerIdentityResolver` signature change (REJECTED: contract churn far beyond the defect, and TKT-051h owns that seam's design); resolving via `authz.BunTenantIdentityStore.LookupIdentityByUserID` (REJECTED for this ticket: it needs a `TenantChannel`, which this seam does not hold — the resolver's kid→schema ScopeResolver seam is the one it consumes; introducing a second identity dependency is TKT-051h redesign scope). |
+| 2026-11-01 | **Negative path in the regression test: the opaque `ident.sub` must NOT resolve.** The test now asserts a value matching only `ident.sub` fails with the no-rows class, so the two identifier classes stay non-aliasing and any future re-aliasing of the WHERE key is caught as a red test, not a silent behavior change. | The original defect is invisible to a positive-only test on both keys (the seeded sub resolves, so does the user id — a false pass). The negative bar is what pins WHICH key production uses. | Positive-only test on `user_id` (REJECTED: it would stay green even if someone re-keyed to `sub`, since the emitted SQL differs only in a token); fixture seeding `sub = user_id` (REJECTED: that state is unreachable in production and is exactly what let the bug ship — the test must mirror the ceremony, not the optionality). |
+| 2026-11-01 | **Missing-identity miss keeps its fail-closed error; gRPC code re-mapping is a follow-up, not this ticket.** An absent `ident` row for a validated token reaches the error path as before (13 INTERNAL via the existing wrap). | Changing `booking_grpc.go`'s status mapping widens the defect path beyond the one-line repair; a NOT_FOUND re-map needs its own product ruling about what the caller may learn. Recorded for TKT-051h/lang owner. | Mapping `sql.ErrNoRows` → `PermissionDenied` here (REJECTED as in-scope: it shifts the caller-visible error surface, which is a contract decision, inside a bugfix lane). |
+
+## Acceptance criteria
+
+- [ ] AC1: The booking identity lookup is keyed on `user_id`. Pass bar: `rg -n 'Where\("user_id = \?"' apps/core/internal/server/booking_wiring.go` → EXACTLY ONE match; and `rg -n 'Where\("sub = \?"' apps/core/internal/server/booking_wiring.go` → NO match (exit 1).
+- [ ] AC2: A regression test exercises the production caller shape — seeded row has opaque `sub` distinct from `user_id`, the call passes the `user_id` UUID, resolution succeeds — and passes against the live 15432 venue. Pass bar: `go test ./internal/server/ -run '^TestResolveIdentity_LiveVenue$' -v -count=1` (from `apps/core`, with `CSPRNG_RLS_TEST_DATABASE_URL` unset — the test carries the venue DSN) → `PASS`, exit 0; before the fix this test FAILS with `sql: no rows in result set`.
+- [ ] AC3: The negative path holds: a value matching only the opaque `ident.sub` does NOT resolve. Pass bar: within `TestResolveIdentity_LiveVenue`, the seeded `Sub`-keyed call asserts the no-rows failure and the test still passes; verified by the same AC2 command (the sub-keyed assertion is in the test body) with exit 0.
+- [ ] AC4: No regression in the existing booking test suite. Pass bar: `go test ./internal/server/ -run 'TestBooking|TestCreateBooking|TestResolveIdentity' -v -count=1` → all PASS, exit 0.
+- [ ] AC5: Toolchain green for the touched paths. Pass bar: `go vet ./internal/server/...` → exit 0; `go build ./...` (from `apps/core`) → exit 0.
+- [ ] AC6: Doc-integrity gate passes with REGRESSION 0. Pass bar: `node scripts/gate-doc-integrity.mjs --root .` → exit 0.
+
+## AC waivers
+
+<!-- Only for unticked ACs on a `done` ticket. Leave the table out entirely
+   when there are no waivers. -->
+
+## Verification
+
+Commands run and their evidence (implementer pastes outputs at close):
+
+```
+(pending)
+```
+
+## Files touched (TKT-301)
+
+| File | Change | Commit |
+| ---- | ------ | ------ |
+| (pending) | | |
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+
+## Risks / open questions
+
+- The `GetBooking` read path (`booking_grpc.go:147`) shares this resolver — the fix repairs both write and read transports with one change.
+- Missing-identity rows still surface as 13 INTERNAL (fail-closed) — follow-up: re-map the no-rows class to a caller-meaningful code (NOT_FOUND/PERMISSION_DENIED decision belongs to TKT-051h's seam design or its own product ruling).
+- If any deployment mints booking-relevant tokens OUTSIDE `MintForAssertion` (bootstrap journeys), verify their subject shape afterward — the change assumes the tenant-channel mint subject = `ident.user_id` everywhere.
