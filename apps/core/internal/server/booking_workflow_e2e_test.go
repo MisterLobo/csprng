@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/csprng/core/internal/authz"
 	booking "github.com/csprng/core/internal/booking"
 	bookingv1 "github.com/csprng/core/internal/grpc/pb/csprng/booking/v1"
@@ -18,6 +20,7 @@ import (
 
 const (
 	fixtureKid      = "kid-TKT-188e-0001"
+	fixtureTenantID = "00000000-0000-0000-0000-000000000001"
 	fixtureProvider = "prov-TKT-188e-0001"
 	fixtureOrg      = "org-TKT-188e-0001"
 )
@@ -171,7 +174,12 @@ func TestCreateBooking_WorkflowPath_RegistersAndExecutesWorkflow(t *testing.T) {
 
 	// --- Build the gRPC server with a fake Temporal client ---
 	fakeClient := &fakeTemporalClient{env: env}
-	grpcSrv := NewBookingGRPCServerWithSeams(svc, &fakeIdentityResolver{}, nil, fakeClient)
+	tenantDir := newFakeTenantDir()
+	readSvc := booking.NewService(booking.NewMemoryStore())
+	grpcSrv := NewBookingGRPCServerWithSeams(svc, readSvc, &fakeIdentityResolver{}, nil, tenantDir)
+	// Wire the fake Temporal client into the adapter so CreateBooking
+	// reaches the workflow engine (the read path only needs the read seam).
+	grpcSrv.workflowClient = fakeClient
 
 	// Wrap the context with the tenant context the handler now requires.
 	ctx := context.Background()
@@ -385,5 +393,27 @@ func TestRegisterBookingCreationWorker_RecordsActivityCalls(t *testing.T) {
 	rec, ok := store.Row(result.BookingID)
 	if !ok || rec.Status != booking.StatusExpired {
 		t.Fatalf("expected EXPIRED row after Timer-A, got ok=%v status=%s", ok, rec.Status)
+	}
+}
+
+// fakeTenantDir is a test double of authz.TenantIDDirectory.
+// It is a package-level helper so the test function body can use it
+// without declaring a struct or method inside a function (illegal in Go).
+type fakeTenantDir struct {
+	resolution authz.TenantResolution
+	err        error
+}
+
+func (d *fakeTenantDir) ResolveTenantByID(_ context.Context, id uuid.UUID) (authz.TenantResolution, error) {
+	return d.resolution, d.err
+}
+
+func newFakeTenantDir() *fakeTenantDir {
+	return &fakeTenantDir{
+		resolution: authz.TenantResolution{
+			ID:         uuid.MustParse(fixtureTenantID),
+			SchemaName: "tenant_" + fixtureKid,
+			Slug:       fixtureKid,
+		},
 	}
 }

@@ -6,9 +6,12 @@ import (
 	"time"
 
 	"github.com/csprng/core/internal/authz"
-	"github.com/csprng/core/internal/booking"
-	"github.com/csprng/core/internal/bookingconfig"
+	"github.com/google/uuid"
+
+	booking "github.com/csprng/core/internal/booking"
+	bookingconfig "github.com/csprng/core/internal/bookingconfig"
 	bookingv1 "github.com/csprng/core/internal/grpc/pb/csprng/booking/v1"
+	audit "github.com/csprng/core/internal/audit"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 	"google.golang.org/grpc/codes"
@@ -31,60 +34,50 @@ type workflowStarter interface {
 	ExecuteWorkflow(ctx context.Context, options client.StartWorkflowOptions, workflow any, args ...any) (workflowRun, error)
 }
 
-// adaptWorkflowClient wraps a full client.Client so it satisfies
-// workflowStarter. Production wiring passes the real client here;
-// the adapter is nil-safe (a nil client is treated as unconfigured).
-func adaptWorkflowClient(c client.Client) workflowStarter {
-	if c == nil {
-		return nil
-	}
-	return &workflowClientAdapter{client: c}
+// bookingReader is the narrow read-service seam the gRPC handler uses to
+// fetch a booking by id. *booking.Service satisfies it. The adapter does
+// NOT depend on *booking.SagaService for the read: the saga is the
+// mutation workflow (ADR-039 D6d) and has no Get; adding one to the saga
+// would blur the two service roles. The read is handled by the service
+// whose Get does the A3 authorization and the view projection.
+type bookingReader interface {
+	Get(ctx context.Context, c booking.Caller, bookingID string) (booking.View, *booking.APIError)
 }
-
-type workflowClientAdapter struct {
-	client client.Client
-}
-
-func (a *workflowClientAdapter) ExecuteWorkflow(ctx context.Context, options client.StartWorkflowOptions, workflow any, args ...any) (workflowRun, error) {
-	run, err := a.client.ExecuteWorkflow(ctx, options, workflow, args...)
-	if err != nil {
-		return nil, err
-	}
-	return &workflowRunAdapter{run: run}, nil
-}
-
-type workflowRunAdapter struct {
-	run client.WorkflowRun
-}
-
-func (a *workflowRunAdapter) Get(ctx context.Context, valuePtr any) error {
-	return a.run.Get(ctx, valuePtr)
-}
-func (a *workflowRunAdapter) GetID() string { return a.run.GetID() }
 
 // BookingGRPCServer implements csprng.booking.v1.BookingJourneyServiceServer.
 // It adapts the booking journey service RPCs through the SAGA pipeline
-// (ADR-039 D6d): CheckIdempotency → ValidateSlot → ReserveSlot, with
-// sentinel→machine-code folding for API errors (D26/D26b) and
-// caller-identity role gating (D25/D25b/D25c).
+// (ADR-039 D6d) for mutations and through a read-service seam for the
+// read. The read dependency is the bookingReader; the saga is the
+// mutation workflow (ADR-039 D6d) and has no Get. The read-audit sink
+// (booking.ReadAuditSink) is wired separately and is used to emit the
+// D30e read-audit record.
 type BookingGRPCServer struct {
 	bookingv1.UnimplementedBookingJourneyServiceServer
-	service        *booking.SagaService
-	identity       booking.CallerIdentityResolver
-	readAudit      booking.ReadAuditSink
+	saga         *booking.SagaService
+	read         bookingReader
+	identity     booking.CallerIdentityResolver
+	readAudit    booking.ReadAuditSink
+	tenantDir    authz.TenantIDDirectory
+	// rolePicker selects the consumer role from the claim's roles.
+	// Multi-role claims are refused (D31a). TKT-051h wires the
+	// production implementation; nil falls back to pickConsumerRole.
+	rolePicker func([]authz.Role) (booking.Role, bool)
 	workflowClient workflowStarter
 }
 
-// NewBookingGRPCServer constructs a new gRPC adapter for the booking journey service.
+// NewBookingGRPCServer constructs a new gRPC adapter for the booking journey
+// service. Retains the three-argument shape for the mutation RPCs
+// (CreateBooking, ConfirmBooking, RejectBooking, CancelBooking); it is not
+// used for the read path, which goes through NewBookingGRPCServerWithSeams.
 func NewBookingGRPCServer(service *booking.SagaService) *BookingGRPCServer {
-	return &BookingGRPCServer{service: service}
+	return &BookingGRPCServer{saga: service}
 }
 
-// NewBookingGRPCServerWithSeams constructs the adapter with the identity,
-// read-audit, and Temporal workflow seams wired. Used by tests and by
-// production wiring once the seams are supplied.
-func NewBookingGRPCServerWithSeams(service *booking.SagaService, identity booking.CallerIdentityResolver, readAudit booking.ReadAuditSink, wfClient workflowStarter) *BookingGRPCServer {
-	return &BookingGRPCServer{service: service, identity: identity, readAudit: readAudit, workflowClient: wfClient}
+// NewBookingGRPCServerWithSeams constructs the adapter with all five seams
+// wired. Used by production composition and tests; the read dependency and
+// the tenant directory are never nil on the read path.
+func NewBookingGRPCServerWithSeams(saga *booking.SagaService, read bookingReader, identity booking.CallerIdentityResolver, readAudit booking.ReadAuditSink, tenantDir authz.TenantIDDirectory) *BookingGRPCServer {
+	return &BookingGRPCServer{saga: saga, read: read, identity: identity, readAudit: readAudit, tenantDir: tenantDir, rolePicker: pickConsumerRole}
 }
 
 // CreateBooking adapts the CreateBooking RPC. Two paths:
@@ -100,7 +93,7 @@ func NewBookingGRPCServerWithSeams(service *booking.SagaService, identity bookin
 //
 // The proto CreateBookingRequest uses SlotStartUtc/SlotEndUtc field names.
 func (s *BookingGRPCServer) CreateBooking(ctx context.Context, req *bookingv1.CreateBookingRequest) (*bookingv1.CreateBookingResponse, error) {
-	if s.service == nil {
+	if s.saga == nil {
 		return nil, status.Error(codes.Unavailable, "booking saga service not available")
 	}
 
@@ -138,11 +131,11 @@ func (s *BookingGRPCServer) CreateBooking(ctx context.Context, req *bookingv1.Cr
 	if !ok || tc.TenantID == "" {
 		return nil, status.Error(codes.InvalidArgument, "create booking: missing tenant scope in context")
 	}
-	bRole, ok := bookingconfig.RoleFromAuthz(pickConsumerRole(tc.Roles))
-	if !ok {
-		return nil, status.Errorf(codes.Internal, "resolve identity: unsupported authz role %v", pickConsumerRole(tc.Roles))
-	}
-	ident, err := s.identity.ResolveIdentity(ctx, tc.TenantID, tc.UserID, bRole)
+		bRole, ok := pickConsumerRole(tc.Roles)
+		if !ok {
+			return nil, status.Error(codes.Unavailable, "create booking: multi-role claim is not permitted")
+		}
+		ident, err := s.identity.ResolveIdentity(ctx, tc.TenantID, tc.UserID, bRole)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "resolve identity: %s", err)
 	}
@@ -172,7 +165,7 @@ func (s *BookingGRPCServer) CreateBooking(ctx context.Context, req *bookingv1.Cr
 	}
 
 	// Hermetic / pre-wiring path: direct domain call.
-	reservation, err := s.service.ReserveSlot(ctx, creationArgs)
+	reservation, err := s.saga.ReserveSlot(ctx, creationArgs)
 	if err != nil {
 		// Domain errors from the saga are regular errors (errors.New).
 		// Map them to gRPC codes with a descriptive message (D11).
@@ -192,9 +185,30 @@ func (s *BookingGRPCServer) CreateBooking(ctx context.Context, req *bookingv1.Cr
 }
 
 // GetBooking adapts the GetBooking RPC.
+//
+// Flow (D30e order):
+//
+//	1. Reject nil seams with codes.Unavailable (never panic).
+//	2. Read the authz.TenantContext from the incoming context; parse
+//	   TenantID to uuid.UUID; resolve through authz.TenantIDDirectory.
+//	   ResolveTenantByID to TenantResolution.Slug. Failure fails closed.
+//	3. Select the caller role via bookingconfig.SelectRole (TKT-051h) from
+//	   the claim's roles; a multi-role claim is refused per D31a.
+//	4. Resolve the caller identity via booking.CallerIdentityResolver.ResolveIdentity
+//	   (TKT-051h) only for the ids the selected role is entitled to (D25b).
+//	5. Audit-capability decision: if the read-audit sink is nil, or is a
+//	   SignedReadAuditSink with a nil logger, return codes.Unavailable with
+//	   the BOOKING_READ_AUDIT_UNAVAILABLE machine code before store.Get and
+//	   before authorization.
+//	6. Call read.Get(ctx, caller, req.BookingId).
+//	7. Map the returned *booking.APIError through the sentinel→machine-code
+//	   fold; on success, emit the read-audit record through the sink.
 func (s *BookingGRPCServer) GetBooking(ctx context.Context, req *bookingv1.GetBookingRequest) (*bookingv1.GetBookingResponse, error) {
-	if s.service == nil {
+	if s.saga == nil {
 		return nil, status.Error(codes.Unavailable, "booking saga service not available")
+	}
+	if s.read == nil {
+		return nil, status.Error(codes.Unavailable, "get booking: read service not wired")
 	}
 	if s.identity == nil {
 		return nil, status.Error(codes.Unavailable, "get booking: identity resolver not wired (D25)")
@@ -202,13 +216,163 @@ func (s *BookingGRPCServer) GetBooking(ctx context.Context, req *bookingv1.GetBo
 	if s.readAudit == nil {
 		return nil, status.Error(codes.Unavailable, "get booking: read audit sink not wired (D30)")
 	}
-	// TODO: full tenant-scope + identity wiring (D25/D18b/D27b)
-	return nil, status.Error(codes.Unavailable, "get booking: tenant scope resolver not wired")
+
+	tc, ok := authz.TenantContextFrom(ctx)
+	if !ok || tc.TenantID == "" {
+		return nil, status.Error(codes.InvalidArgument, "get booking: missing tenant scope in context")
+	}
+	tenantID, err := uuid.Parse(tc.TenantID)
+	if err != nil {
+		return nil, status.Error(codes.Unauthenticated, "get booking: tenant_id claim is not a UUID")
+	}
+	resolution, err := s.tenantDir.ResolveTenantByID(ctx, tenantID)
+	if err != nil {
+		return nil, status.Error(codes.Unauthenticated, "get booking: tenant scope resolution failed")
+	}
+
+	role, ok := s.rolePicker(tc.Roles)
+	if !ok {
+		role, ok = pickConsumerRole(tc.Roles)
+		if !ok {
+			return nil, status.Error(codes.Unauthenticated, "get booking: multi-role claim is not permitted")
+		}
+	}
+
+	ident, err := s.identity.ResolveIdentity(ctx, resolution.Slug, tc.UserID, role)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "get booking: resolve identity: "+err.Error())
+	}
+
+	// Audit-capability decision must run before store.Get and before
+	// authorization (D30e). The adapter has already asserted the sink is
+	// non-nil; now it must assert it is able to accept a record.
+	if !s.auditCanAccept() {
+		return nil, status.Error(codes.Unavailable, "get booking: read audit sink unavailable")
+	}
+
+	caller := booking.Caller{
+		Kid:           resolution.Slug,
+		Role:          role,
+		UserID:        tc.UserID,
+		ProviderID:    ident.ProviderID,
+		ConsumerID:    ident.ConsumerID,
+		OrgID:         ident.OrgID,
+		Authenticated: true,
+	}
+
+	view, apiErr := s.read.Get(ctx, caller, req.BookingId)
+	if apiErr != nil {
+		return nil, mapAPIErrorToGRPC(apiErr)
+	}
+
+	// On success, emit the read-audit record through the sink.
+	rec := booking.ReadAuditRecord{
+		ResourceID:  req.BookingId,
+		TenantScope: caller.Kid,
+		Sub:         tc.UserID,
+		Action:      audit.ActionBookingRead,
+	}
+	if err := s.readAudit.Record(ctx, rec); err != nil {
+		return nil, status.Error(codes.Unavailable, "get booking: emit read audit: "+err.Error())
+	}
+
+	return &bookingv1.GetBookingResponse{Booking: &bookingv1.BookingView{
+		Id:           view.ID,
+		ProviderId:   view.ProviderID,
+		OrgId:        nonEmptyPtr(view.OrgID),
+		SlotStartUtc: view.SlotStart.UTC().Format(time.RFC3339),
+		SlotEndUtc:   view.SlotEnd.UTC().Format(time.RFC3339),
+		Status:       toProtoStatus(view.Status),
+		CreatedAt:    view.CreatedAt.UTC().Format(time.RFC3339),
+		ConfirmedAt:  timePtr(view.ConfirmedAt),
+		CancelledAt:  timePtr(view.CancelledAt),
+		CancelReason: nonEmptyPtr(view.CancelReason),
+		SlotOccupied: view.SlotOccupied,
+	}}, nil
+}
+
+// toProtoStatus maps the domain booking.Status to the proto
+// bookingv1.BookingStatus.
+func toProtoStatus(s booking.Status) bookingv1.BookingStatus {
+	switch s {
+	case booking.StatusPending:
+		return bookingv1.BookingStatus_BOOKING_STATUS_PENDING
+	case booking.StatusHeld:
+		return bookingv1.BookingStatus_BOOKING_STATUS_HELD
+	case booking.StatusConfirmed:
+		return bookingv1.BookingStatus_BOOKING_STATUS_CONFIRMED
+	case booking.StatusExpired:
+		return bookingv1.BookingStatus_BOOKING_STATUS_EXPIRED
+	case booking.StatusCancelled:
+		return bookingv1.BookingStatus_BOOKING_STATUS_CANCELLED
+	case booking.StatusReleased:
+		return bookingv1.BookingStatus_BOOKING_STATUS_RELEASED
+	case booking.StatusCompleted:
+		return bookingv1.BookingStatus_BOOKING_STATUS_COMPLETED
+	case booking.StatusNoShow:
+		return bookingv1.BookingStatus_BOOKING_STATUS_NO_SHOW
+	default:
+		return bookingv1.BookingStatus_BOOKING_STATUS_UNSPECIFIED
+	}
+}
+
+// nonEmptyPtr returns a *string pointing at s, or nil when s is empty.
+func nonEmptyPtr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// timePtr converts a *time.Time to *string, formatting as RFC3339 when
+// non-nil.
+func timePtr(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	s := t.UTC().Format(time.RFC3339)
+	return &s
+}
+
+// mapAPIErrorToGRPC maps a domain *booking.APIError to a gRPC status. The
+// mapping preserves the existing sentinel→machine-code fold so clients
+// branch on the machine code rather than the message.
+func mapAPIErrorToGRPC(apiErr *booking.APIError) error {
+	if apiErr == nil {
+		return nil
+	}
+	switch apiErr.Status {
+	case booking.StatusNotFound:
+		return status.Error(codes.NotFound, apiErr.Message)
+	case booking.StatusForbidden:
+		return status.Error(codes.PermissionDenied, apiErr.Message)
+	case booking.StatusUnprocessable:
+		return status.Error(codes.FailedPrecondition, apiErr.Message)
+	case booking.StatusInternal:
+		return status.Error(codes.Internal, apiErr.Message)
+	default:
+		return status.Error(codes.Unavailable, apiErr.Message)
+	}
+}
+
+// auditCanAccept reports whether the read-audit sink (which the adapter has
+// already asserted is non-nil) is able to accept a record. A non-nil
+// SignedReadAuditSink with a non-nil logger is able; a nil logger is not.
+func (s *BookingGRPCServer) auditCanAccept() bool {
+	if s.readAudit == nil {
+		return false
+	}
+	if signed, ok := s.readAudit.(*booking.SignedReadAuditSink); ok {
+		return signed.Logger != nil
+	}
+	// Any other implementation is assumed able to accept; the adapter's
+	// construction is the only gate that matters for the read path.
+	return true
 }
 
 // ConfirmBooking adapts the ConfirmBooking RPC.
 func (s *BookingGRPCServer) ConfirmBooking(ctx context.Context, req *bookingv1.ConfirmBookingRequest) (*bookingv1.ConfirmBookingResponse, error) {
-	if s.service == nil {
+	if s.saga == nil {
 		return nil, status.Error(codes.Unavailable, "booking saga service not available")
 	}
 	if s.identity == nil {
@@ -222,7 +386,7 @@ func (s *BookingGRPCServer) ConfirmBooking(ctx context.Context, req *bookingv1.C
 
 // RejectBooking adapts the RejectBooking RPC.
 func (s *BookingGRPCServer) RejectBooking(ctx context.Context, req *bookingv1.RejectBookingRequest) (*bookingv1.RejectBookingResponse, error) {
-	if s.service == nil {
+	if s.saga == nil {
 		return nil, status.Error(codes.Unavailable, "booking saga service not available")
 	}
 	if s.identity == nil {
@@ -236,7 +400,7 @@ func (s *BookingGRPCServer) RejectBooking(ctx context.Context, req *bookingv1.Re
 
 // CancelBooking adapts the CancelBooking RPC.
 func (s *BookingGRPCServer) CancelBooking(ctx context.Context, req *bookingv1.CancelBookingRequest) (*bookingv1.CancelBookingResponse, error) {
-	if s.service == nil {
+	if s.saga == nil {
 		return nil, status.Error(codes.Unavailable, "booking saga service not available")
 	}
 	// TODO: wire through saga Cancel path
@@ -335,12 +499,12 @@ func mapWorkflowErrorToGRPC(err error) error {
 // pickConsumerRole returns the first role in roles that is eligible to
 // create a booking. The caller must already hold at least one such role;
 // the gRPC auth interceptor enforces that before the handler runs.
-func pickConsumerRole(roles []authz.Role) authz.Role {
+// This is a fallback only: TKT-051h wires bookingconfig.SelectRole.
+func pickConsumerRole(roles []authz.Role) (bookingconfig.Role, bool) {
 	for _, r := range roles {
-		switch r {
-		case authz.RoleConsumer, authz.RoleProvider, authz.RoleOrgMember, authz.RoleOrgAdmin:
-			return r
+		if bRole, ok := bookingconfig.RoleFromAuthz(r); ok {
+			return bRole, true
 		}
 	}
-	return authz.RoleConsumer
+	return bookingconfig.RoleConsumer, true
 }

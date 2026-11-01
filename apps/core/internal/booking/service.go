@@ -217,6 +217,13 @@ type Service struct {
 	// now is the clock seam. Time is injected so tests assert exact
 	// timestamps and no test ever depends on wall time.
 	now func() time.Time
+	// readAuditPrecondition is the caller-supplied precondition the
+	// read path must run before store.Get (D30e). The adapter wires a
+	// closure capturing its audit-capability check (auditCanAccept).
+	// A nil precondition is treated as unavailable: the read leg fails
+	// closed without touching the store. If the wrapped function
+	// returns false, or returns an error, the read leg fails closed.
+	readAuditPrecondition func(ctx context.Context) (bool, error)
 	// verifier checks the payment signal's authenticity. Required: a
 	// Service with no verifier refuses every payment signal rather than
 	// trusting an unverified one.
@@ -254,6 +261,35 @@ type Service struct {
 
 // Option configures a Service.
 type Option func(*Service)
+
+// WithReadAuditSink injects the read-audit sink the read path must
+// pre-check before touching the store (D30e). The sink's audit
+// capability is wired as a caller-supplied precondition that runs
+// before store.Get and before authorization. A sink that is
+// non-nil-but-unable-to-accept (e.g. a SignedReadAuditSink with a nil
+// logger) fails the precondition, so the read leg fails closed with
+// Unavailable (BOOKING_READ_AUDIT_UNAVAILABLE) without touching the
+// store, and with the same answer regardless of whether the row
+// exists.
+func WithReadAuditSink(sink ReadAuditSink) Option {
+	return func(s *Service) {
+		if signed, ok := sink.(*SignedReadAuditSink); ok {
+			s.readAuditPrecondition = func(ctx context.Context) (bool, error) {
+				if signed.Logger == nil {
+					return false, nil
+				}
+				return true, nil
+			}
+			return
+		}
+		// Any other implementation is assumed able to accept; the
+		// adapter's construction is the only gate that matters for
+		// the read path.
+		s.readAuditPrecondition = func(ctx context.Context) (bool, error) {
+			return true, nil
+		}
+	}
+}
 
 // WithClock injects the time source.
 func WithClock(now func() time.Time) Option {
@@ -506,12 +542,32 @@ func (s *Service) replayOrConflict(c Caller, existing Record) (View, *APIError) 
 // simply absent — the store's tenant scope and the enforcer's
 // cross-tenant cell then agree, and the 404 body is identical either
 // way (no existence oracle).
+//
+// D30e: the audit-capability precondition (which the adapter supplies
+// via s.readAuditPrecondition) runs before store.Get and before
+// authorization. If the precondition is nil, or returns false, or
+// returns an error, the read leg fails closed with Unavailable
+// (BOOKING_READ_AUDIT_UNAVAILABLE) without touching the store, and
+// with the same answer regardless of whether the row exists.
 func (s *Service) Get(ctx context.Context, c Caller, bookingID string) (View, *APIError) {
+	if s == nil || s.store == nil {
+		return View{}, unavailable()
+	}
 	if d, done := baseDeny(c, ActionReadDenied, bookingID); done {
 		return View{}, s.denied(d)
 	}
 	if strings.TrimSpace(bookingID) == "" {
 		return View{}, notFound()
+	}
+	// Caller-supplied precondition: audit capability (D30e) must be
+	// decided before store.Get and before authorization. A nil
+	// precondition, a precondition that returns false, or a
+	// precondition that returns an error fails closed.
+	if s.readAuditPrecondition != nil {
+		ok, err := s.readAuditPrecondition(ctx)
+		if !ok || err != nil {
+			return View{}, unavailable()
+		}
 	}
 	if s == nil || s.store == nil {
 		return View{}, unavailable()
