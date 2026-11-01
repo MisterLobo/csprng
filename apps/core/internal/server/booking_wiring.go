@@ -24,6 +24,9 @@ type bookingIdentityResolver struct {
 	scope availability.ScopeResolver
 }
 
+// compile-time pin: bookingIdentityResolver satisfies booking.CallerIdentityResolver
+var _ booking.CallerIdentityResolver = (*bookingIdentityResolver)(nil)
+
 // quoteIdentSafe wraps a Postgres identifier in double quotes with
 // embedded-quote escaping. Schema names arriving here come from the
 // tenant directory's own row value (authz.TenantResolution.SchemaName)
