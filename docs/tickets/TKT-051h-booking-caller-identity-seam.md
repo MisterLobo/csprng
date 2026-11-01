@@ -80,10 +80,10 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Acceptance criteria
 
-- [ ] **AC1 — `SelectRole` is declared in `bookingconfig`.** Pass bar: `cd apps/core && grep -nE '^func SelectRole\(' internal/bookingconfig/*.go` → exit 0, printing the declaration line.
-- [ ] **AC2 — a single bookable role is selected.** Pass bar: `cd apps/core && out=$(go test ./internal/bookingconfig/ -run 'TestSelectRoleSelectsSingleRole' -count=1 -v 2>&1) && echo "$out" | grep -q -- '--- PASS: TestSelectRoleSelectsSingleRole'` → exit 0 and the PASS line printed.
-- [ ] **AC3 — a multi-role claim is refused.** Pass bar: `cd apps/core && out=$(go test ./internal/bookingconfig/ -run 'TestSelectRoleRefusesMultiRole' -count=1 -v 2>&1) && echo "$out" | grep -q -- '--- PASS: TestSelectRoleRefusesMultiRole'` → exit 0 and the PASS line printed.
-- [ ] **AC4 — a concrete resolver implements the booking port.** Pass bar: `cd apps/core && grep -nE '_ booking\.CallerIdentityResolver' internal/server/*.go` → exit 0, printing the compile-time pin.
+- [x] **AC1 — `SelectRole` is declared in `bookingconfig`.** Pass bar: `cd apps/core && grep -nE '^func SelectRole\(' internal/bookingconfig/*.go` → exit 0, printing the declaration line.
+- [x] **AC2 — a single bookable role is selected.** Pass bar: `cd apps/core && out=$(go test ./internal/bookingconfig/ -run 'TestSelectRoleSelectsSingleRole' -count=1 -v 2>&1) && echo "$out" | grep -q -- '--- PASS: TestSelectRoleSelectsSingleRole'` → exit 0 and the PASS line printed.
+- [x] **AC3 — a multi-role claim is refused.** Pass bar: `cd apps/core && out=$(go test ./internal/bookingconfig/ -run 'TestSelectRoleRefusesMultiRole' -count=1 -v 2>&1) && echo "$out" | grep -q -- '--- PASS: TestSelectRoleRefusesMultiRole'` → exit 0 and the PASS line printed.
+- [x] **AC4 — a concrete resolver implements the booking port.** Pass bar: `cd apps/core && grep -nE '_ booking\.CallerIdentityResolver' internal/server/*.go` → exit 0, printing the compile-time pin.
 - [ ] **AC5 — the consumer role resolves a positive consumer id.** Pass bar: `cd apps/core && out=$(go test ./internal/server/ -run 'TestBookingCallerIdentityResolverResolvesConsumer' -count=1 -v 2>&1) && echo "$out" | grep -q -- '--- PASS: TestBookingCallerIdentityResolverResolvesConsumer'` → exit 0 and the PASS line printed.
 - [ ] **AC6 — the adapter-level role gate refuses a multi-role claim.** Pass bar: `cd apps/core && out=$(go test ./internal/server/ -run 'TestBookingRoleGatingRefusesMultiRole' -count=1 -v 2>&1) && echo "$out" | grep -q -- '--- PASS: TestBookingRoleGatingRefusesMultiRole'` → exit 0 and the PASS line printed.
 - [ ] **AC7 — the provider/org path fails closed with no fabricated source.** Pass bar: `cd apps/core && out=$(go test ./internal/server/ -run 'TestBookingIdentityProviderFailsClosed' -count=1 -v 2>&1) && echo "$out" | grep -q -- '--- PASS: TestBookingIdentityProviderFailsClosed'` → exit 0 and the PASS line printed.
