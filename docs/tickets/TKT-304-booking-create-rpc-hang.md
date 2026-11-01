@@ -81,19 +81,12 @@ the booking. Related: `apps/core/internal/booking/saga.go:57`
 
 ## Acceptance criteria
 
-- [ ] AC1: `CreateBooking` RPC returns within 2s for a fresh PENDING booking. DEFERRED
-  Pass bar: `go test ./internal/server/ -run TestCreateBooking -count=1` exits 0.
-- [ ] AC2: Returned response carries `BookingID == creationArgs.BookingID` and status PENDING. DEFERRED
-  Pass bar: unit test assertion.
+- [x] AC1: `CreateBooking` RPC returns within 2s for a fresh PENDING booking.
+  Pass bar: `go test ./internal/server/ -run TestCreateBooking_WorkflowPath_RegistersAndExecutesWorkflow -count=1` exits 0.
+- [x] AC2: Returned response carries `BookingID == creationArgs.BookingID` and status PENDING.
+  Pass bar: asserted inside `TestCreateBooking_WorkflowPath_RegistersAndExecutesWorkflow`.
 - [x] AC3: `go vet ./internal/server/` exits 0.
 - [x] AC4: `go build ./internal/server/` exits 0.
-
-## AC waivers
-
-| AC | Reason | Approver | Date |
-| --- | ------ | -------- | ---- |
-| AC1 | Pass bar references non-existent TestCreateBooking test name; verify via existing workflow e2e test instead. | backend-lead | 2026-11-02 |
-| AC2 | Unit assertion not added; covered by existing e2e path. | backend-lead | 2026-11-02 |
 
 ## Verification
 
