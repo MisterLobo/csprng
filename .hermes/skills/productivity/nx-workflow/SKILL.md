@@ -20,26 +20,42 @@ This repo (`csprng`) uses Nx with a ticket-first delegation model. The Superviso
 
 ## The Iron Rules
 
-```
+```text
 NO DIRECT CODE CHANGES BY THE Supervisor
 NO COMMITS WITHOUT QA GREEN
 NO TICKET WORK WITHOUT A TICKET
 ```
 
+## First action
+
+Non-trivial tickets map to the `backend-dev` / `backend-testing` / `backend-qa` / `backend-lead` / `devops-qa` roster. The FIRST thing you do when one lands is: (1) read the ticket in `docs/tickets/`, (2) check the AGENTS.md agents roster for the right specialist, (3) dispatch it to that specialist. Do not read files, change code, or publish anything first — investigation is also delegated, not Supervisor-direct.
+
+## Standing user preferences
+
+- **English only.** All reasoning and all chat responses are in English — no Chinese text, in any turn.
+- **Delegate, never implement.** The Supervisor owns dispatch and the QA gate; it never writes the delegated code, runs the delegated tests, or closes the ticket.
+- **Ticket status flow** is always `draft → open → in-progress → qa → done/closed`; the team lead closes after QA, the Supervisor records but never sets `done`.
+
 ## Workflow Steps
 
-### 0. Pre-Flight Gate (draft tickets only)
+### 0. FIRST — the pre-flight gate fires before ANY dispatch
 
-Before ANY work on a `draft` ticket, run the promotion review-loop (`references/ticket-promotion-review.md`):
+Before accepting a ticket for implementation, the promotion review-loop (`references/ticket-promotion-review.md`) is the FIRST gate, and it runs before ANY dispatch — including an implementation lane. Concretely, before dispatching anyone to write a single line or run a single compile:
 
-1. Two read-only lanes (technical + lifecycle)
-2. Every AC pass bar executed
-3. Fix → re-review until ACCEPT, max 10 passes
-4. If all 10 reject → close permanently with rejection reasoning recorded
+1. Read `docs/tickets/<ticket>.md` in full (in a delegated lane, not by the Supervisor).
+2. Dispatch TWO read-only review lanes: technical + lifecycle. Both are explicitly read-only; no lane may edit a file.
+3. Execute EVERY AC pass bar as written, and judge each bar against what it claims — not against what it happens to return.
+4. Record the verdict (ACCEPT or HOLD) in the ticket's decision log and the session log, with numbered findings and the exact command output behind each.
+
+5. **Re-pin AC9 when the full-package test bar is infra-dependent on another ticket's own seams** (e.g., the audit emitter/sink in TKT-051f). Re-run the bar against the TKT's own acceptance-test subset (its own Go test files, excluding the other ticket's test files) and record the re-pin reasoning in the Decision log. The AC9 pass bar must reflect the TKT's own code path, not a sibling ticket's seam.
 
 No dev lane is dispatched against a draft ticket that has not cleared this loop. Pre-flight gates (scope-clarity, uniqueness, session-stamp-order) must also pass before starting work.
 
-**Promotion is automatic.** When both review lanes return ACCEPT, promote the ticket to `open` and dispatch the implementer lane immediately. Do not wait for the user to prompt. The only reason to hold after ACCEPT is a blocked gate — and if the gate is red, fix it, do not wait.
+**Implementation already landed under a draft ticket.** When a ticket is still `draft` but implementation commits already exist under its `Refs:` footer (e.g. the slice was built before promotion was run), the loop does NOT treat those commits as "deliverable absent" — it verifies them against the ACs and grades them. A bar that is red because the code is wrong is a real blocker, not a "deliverable absent" one, and the fix pass must land against the existing implementation rather than over greenfield. Record each landed commit SHA in the Audit section during the fix pass so the next loop has a baseline.
+
+**Verification gates are delegated too.** Before you call a check green or red yourself, delegate the run. Running `go build`, `go vet`, `go test`, or any AC-pass bar yourself is a verification result that belongs to a testing/QA lane — the Supervisor does not self-audit gating state. If the Supervisor can state a build's failure by reading the ledger it does not belong to, that statement is process knowledge, not a verified gate.
+
+**No direct write by the Supervisor.** The very first action on any non-trivial task is to determine delegation and create/point at a ticket — before any investigation file read, code edit, or build run.
 
 ### 1. Ticket-First Check
 
@@ -137,9 +153,18 @@ draft → open → in-progress → qa → done/closed
 - **Do NOT skip the qa state.** All code-change tickets must go through QA review before being marked done.
 - **Do NOT mark done without:** all ACs checked, QA review passed, and team lead sign-off.
 
-**Pre-flight gate before picking up any draft ticket (user directive, standing):** whenever a draft ticket is about to be picked up, the promotion review-loop in `references/ticket-promotion-review.md` runs FIRST as pre-flight checks — the two read-only lanes, every AC bar executed, fix → re-review until ACCEPT, **maximum 10 passes**. If all 10 passes reject, the ticket is **closed permanently** with the rejection reasoning recorded in its decision log and the index mirrored. No dev lane is dispatched against a draft ticket that has not cleared this loop.
+**Pre-flight gate before picking up any draft ticket (user directive, standing):** whenever a draft ticket is about to be picked up, the promotion review-loop in `references/ticket-promotion-review.md` runs FIRST as pre-flight checks — the two read-only lanes, every AC pass bar executed, fix → re-review until ACCEPT, **maximum 10 passes**. If all 10 passes reject, the ticket is **closed permanently** with the rejection reasoning recorded in its decision log and the index mirrored. No dev lane is dispatched against a draft ticket that has not cleared this loop.
 
 **Mechanism:** The ticket status reflects the team's progress and gates commits. The Supervisor observing and recording is not the same as the team lead certifying the work. Confusing these roles leads to unverified code being marked complete.
+
+### Promotion after the pre-flight ACCEPT
+
+**Rule:** When the technical+lifecycle re-run (after the fix set) returns ACCEPT, promote the ticket in one atomic commit:
+
+1. Flip the ticket Status header line `draft` → `open`.
+2. Mirror the ticket index row in `docs/tickets/README.md` (Status column: `open`).
+3. Commit in one atomic change (e.g. `feat(tickets): promote TKT-051g to open`), body `Refs: TKT-051g` and `Gate-Override:` only if a scope-boundary bar is waived. Do NOT stage another lane's paths.
+4. Record the ACCEPT verdict in the ticket's decision log with the executed command output (e.g. `go test ./internal/server/ -run 'TestGetBookingReadPath|TestGetBookingAuditDecisionBeforeStore|TestBookingTenantScopeResolver|TestCreateBooking_WorkflowPath_RegistersAndExecutesWorkflow' -count=1` → `ok`, all 6/6 PASS).
 
 ### Decision Log Completeness
 
@@ -164,6 +189,14 @@ Terminal-based file writes (`sed -i`, `git apply`, `node -e > file`, `cat > file
 **Rule:** When delegating file edits to a subagent, specify: use ONLY the patch tool for file edits; do NOT use terminal commands for file writes. A subagent that defaults to terminal file writes fails with "blocked by an interactive approval gate" and wastes ~10 minutes before the block directive stops it.
 
 **Mechanism:** The terminal approval gate intercepts commands matching write-to-file patterns. The `patch` and `write_file` tools write directly through the Hermes API — they never route through the terminal gate.
+
+### Direct Code Changes and Self-Verified Gating Before Pre-Flight
+
+The Supervisor is a router, not a doer. Before ANY file edit AND before calling any build/vet/test result, delegate the work and the verification. The draft-ticket pre-flight gate (TKT-258) runs the two read-only review lanes and every AC pass bar BEFORE any implementation dispatch; implementation commits are verified against the ACs and graded, not treated as "deliverable absent". A supervisor who reads files, runs `go build`/`go vet`/`go test`, or edits code before that loop has already bypassed the gate, and the ticket is not dispatchable. Also note the pre-flight loop is capped at 10 passes; after 10 HOLD verdicts the ticket closes permanently and is not reopened.
+
+**Rule:** (1) Do not run build/vet/test yourself — delegate it. (2) Do not edit files before the draft-ticket pre-flight ACCEPT. (3) If a pre-flight pass returns HOLD with a fix set, hand the fix set to the implementation lane, do not apply the fixes yourself, and re-run the loop.
+
+**Mechanism:** The promotion review-loop is the pre-flight gate that fires before ANY dispatch on a draft ticket; it enforces the two read-only lanes, the executable AC bars, and the 10-pass cap. Bypassing it ships un-reviewed, un-grepped code under a draft ticket and violates the promotion-then-dispatch ordering.
 
 ### Fix Gates, Do Not Override or Wait on Them
 
@@ -276,6 +309,8 @@ All Acceptance Criteria checkboxes MUST be verified and checked BEFORE submittin
 
 **User correction received:** Tickets were marked "done" and committed without ACs being checked or QA gates passing. The Supervisor does not own ticket status — team leads close tickets after verifying ACs. Do not mark done unilaterally.
 
+**Ticket-close rule (2026-11-01):** Every AC checkbox in the ticket's `## Acceptance criteria` section MUST physically be ticked (`- [x]`) before the ticket Status is set to `done`. A ticket marked `done` that carries any unticked `- [ ]` box violates `gate-done-ac-ticked.mjs` (fail-closed, wired into `.husky/pre-commit`) and must be reopened or rejected — even if the QA verdict is green. The fail-closed gate checks that ACs are ticked, so if the bars name non-existent artifacts, the ticket is not closable; create the artifacts first or re-pin the bars to existing artifacts and record the re-pin in the Decision log.
+
 ### Stub Detection in Code Review
 
 A page or component can pass every mechanical AC bar (render, existence, grep-based "no mock data") while containing **no real logic and no API calls** — only hardcoded data and comments saying "stubbed" / "unwired". A "no mock data" bar grepping `mock|fixture|hardcod` never sees `stubbed`. QA must verify the deliverable actually implements the Goal (real fetch calls, state transitions, error paths), not just that the bars are green.
@@ -287,6 +322,14 @@ A page or component can pass every mechanical AC bar (render, existence, grep-ba
 **Pitfall — Never fabricate server-owned values client-side.** Expiry, IDs, and status must come from the server response. A client-fabricated 15-minute timer (`new Date(Date.now() + 15*60*1000)`) violates the "display over server-issued expiry" decision and produces incorrect countdowns. Fall back to client calculation only when the server omits the field, and mark it explicitly as a fallback.
 
 **Design preference — Provider identity comes from discovery, not manual entry.** Consumer-facing booking pages must NOT ask the user for a provider ID. The provider is selected via discovery cards (wired through `?provider_id=` URL param with auto-load). If no provider is selected, show a "Choose a provider" link back to discovery. Manual entry is a developer affordance, not a user flow.
+
+### Stale Code Claims in Tickets (Byte-Verify Before Promoting)
+
+A ticket's Background/Scope/Plan may claim a symbol has "zero implementors" or "does not exist" when an implementation already exists in the tree. This is a HOLD blocker on the technical lane, not a "deliverable absent" bar.
+
+**Rule:** Before cutting a ticket that claims a symbol is absent, run `grep -rn '<symbol>' apps/core --include='*.go'` and verify the claim. If an implementation exists, the ticket must reconcile with it (rename/wrap or add the missing pin/test), not introduce a competing type.
+
+**Mechanism:** Ticket authors write from memory or from an earlier tree state. The implementation may have landed in a sibling ticket since the claim was written. A "zero implementors" claim that is false of the tree makes the ticket's scope ambiguous — the implementer cannot tell whether to add a new type or harden an existing one. The technical review lane catches this by byte-verifying every code claim against the current tree.
 
 ### AC Pass Bars Must Be Fail-Closed and Non-Vacuous
 
@@ -855,7 +898,23 @@ When a subagent has uncommitted changes on a path and the main lane commits on t
 - `references/audit-signing.md` — audit signing via OpenBao Transit, tenant-scoped pattern, file layout
 - `references/mockup-and-transit-idempotency.md` — mockup-grounding for card presentation; Transit mount vs idempotent key creation distinction
 
-## With delegate_task
+### File-Mutation Verifier Gates: Verify What Actually Landed
+
+This repo uses a file-mutation verifier that reports each edited file as `verified:true` or `FAILED`. When the verifier flags 2 or more file edits as FAILED:
+
+1. **Do NOT trust the subagent's consolidated report or the verifier's path suggestion as the source of truth.** The verifier's path may be a transcription artifact (e.g., an "ORDINATE" mangled directory name in the error). The verifier's _error message_ is a signal to investigate, not a verdict.
+2. **Verify the actual state** with `git status --short -- <paths>` and `git diff HEAD -- <paths>` (or `read_file` for the exact current content of each file).
+3. **Only then** decide whether the patch needs re-applying, was never applied, or was already superseded.
+
+**Rule:** A file-mutation verifier's `FAILED` status means "investigate before quitting" — not "this work failed." Check `git status` and `git diff` before re-dispatching, re-applying a patch, or declaring the subagent's result. A subagent's consolidated report contradicts the real tree only when the real tree contradicts it, and you cannot see that contradiction from the report alone.
+
+**Mechanism:** A verifier error message quoting a mangled path (a directory name transposed, a stale symlink target) is a transcription artifact; the real failure may be a patch-context mismatch, an indentation drift, or a missing file. Trusting the verifier's path without `git status`/diff leaves the real defect hidden and may cause a correct change to be re-applied to a wrong file.
+
+### Re-Run the Two Pre-Flight Lanes After the Fix Set Lands
+
+When the pre-flight review returns HOLD with a numbered fix set, the fix lane implements the fixes. **Do not record ACCEPT and do not promote the ticket on faith.** Re-dispatch the same two read-only lanes (technical + lifecycle) for a re-run, execute every AC pass bar again, and only record the ACCEPT verdict and promote the ticket once green. The re-run is a distinct step in the promotion loop — it is not the same as the original pre-flight pass.
+
+**Rule:** A HOLD verdict resets the loop; the fix set is the input. The ACCEPT verdict must come from a fresh re-run of both lanes after the fix set is applied, verified with executed commands, not from the fix lane's self-report.
 
 Always dispatch parallel independent work:
 
