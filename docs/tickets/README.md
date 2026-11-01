@@ -485,8 +485,8 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-168a](TKT-168a-client-state-test-and-bundle-followup.md) | TKT-168 follow-up: abort/error-mapping tests and bundle-impact record | feature  | frontend, testing, performance | open | P5 |
 | [TKT-168b](TKT-168b-dev-only-react-query-devtools.md) | Dev-only TanStack Query Devtools for apps/web (no production devtools) | feature  | frontend, dx, tooling | open | P8 |
 | [TKT-051f](TKT-051f-booking-read-audit-emitter.md) | Booking read-audit emitter — signed sink for `booking.ReadAuditSink` (audit-only, ADR-039 D30d) | feature  | security, backend | qa | P4 |
-| [TKT-051g](TKT-051g-core-booking-read-transport.md) | Core booking read transport — `GetBooking` reachable, scoped and routed through `booking.Service.Get` | feature  | backend, security | open | P3 |
-| [TKT-051h](TKT-051h-booking-caller-identity-seam.md) | Booking caller-identity seam — concrete `CallerIdentityResolver` + `bookingconfig.SelectRole` | feature  | backend, security | draft | P3 |
+| [TKT-051g](TKT-051g-core-booking-read-transport.md) | Core booking read transport — `GetBooking` reachable, scoped and routed through `booking.Service.Get` | feature  | backend, security | done | P3 |
+| [TKT-051h](TKT-051h-booking-caller-identity-seam.md) | Booking caller-identity seam — concrete `CallerIdentityResolver` + `bookingconfig.SelectRole` | feature  | backend, security | open | P3 |
 | [TKT-051i](TKT-051i-gateway-booking-read-leg.md) | Gateway booking read leg — `GET /api/v1/bookings/:id` calls `GetBooking` and renders the documented statuses | feature  | backend, security | draft | P3 |
 | [TKT-051j](TKT-051j-availability-grpc-registration.md) | Availability gRPC registration — `AvailabilityService.QuerySlots` registered and authenticated from the JWT tenant context | feature  | backend, security | done | P3 |
 | [TKT-051k](TKT-051k-tenant-audit-signing-key-lifecycle.md) | Tenant audit-signing key lifecycle — rotate + offboard destroy for the L2 Ed25519 audit key | feature  | crypto, backend, security | draft | P4 |
