@@ -5,12 +5,15 @@ import (
 	"errors"
 	"time"
 
+	"github.com/csprng/core/internal/authz"
+
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 )
+
 
 // The ADR-007 §3.1 booking-creation workflow (TKT-188b), on Temporal.
 //
@@ -733,6 +736,7 @@ func (a *CreationActivities) CheckIdempotency(ctx context.Context, args Creation
 	if a == nil || a.Saga == nil {
 		return IdempotencyOutcome{}, activityError(ErrSagaUnavailable)
 	}
+	ctx = authz.WithTenantContext(ctx, &authz.TenantContext{TenantID: args.TenantScope})
 	out, err := a.Saga.CheckIdempotency(ctx, args)
 	return out, activityError(err)
 }
@@ -742,6 +746,7 @@ func (a *CreationActivities) ValidateSlot(ctx context.Context, args CreationArgs
 	if a == nil || a.Saga == nil {
 		return SlotCheck{}, activityError(ErrSagaUnavailable)
 	}
+	ctx = authz.WithTenantContext(ctx, &authz.TenantContext{TenantID: args.TenantScope})
 	out, err := a.Saga.ValidateSlot(ctx, args)
 	return out, activityError(err)
 }
@@ -751,6 +756,7 @@ func (a *CreationActivities) ReserveSlot(ctx context.Context, args CreationArgs)
 	if a == nil || a.Saga == nil {
 		return Reservation{}, activityError(ErrSagaUnavailable)
 	}
+	ctx = authz.WithTenantContext(ctx, &authz.TenantContext{TenantID: args.TenantScope})
 	out, err := a.Saga.ReserveSlot(ctx, args)
 	return out, activityError(err)
 }

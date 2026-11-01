@@ -1451,10 +1451,10 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 
 				tenantDir := tenantDir.(authz.TenantIDDirectory)
 
-				bookingv1.RegisterBookingJourneyServiceServer(grpcServer,
-					NewBookingGRPCServerWithSeams(sagaSvc, readSvc, identity, auditSink, tenantDir),
-				)
-				log.Info("server: booking journey service registered with Temporal workflow client")
+						bookingv1.RegisterBookingJourneyServiceServer(grpcServer,
+												NewBookingGRPCServerWithSeams(sagaSvc, readSvc, identity, auditSink, tenantDir, adaptWorkflowClient(deps.WorkflowClient)),
+											)
+						log.Info("server: booking journey service registered with Temporal workflow client")
 	}
 
 	go func() {
