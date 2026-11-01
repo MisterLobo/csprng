@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P1
 - **Tags:** backend, booking, availability
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** supervisor (dispatch pointer; implementer named below)
 - **Agents (lifecycle):** supervisor (author/cutter, 2026-11-01); implementer (pending); testing (pending); QA (pending); closer (pending)
 - **Created:** 2026-11-01
