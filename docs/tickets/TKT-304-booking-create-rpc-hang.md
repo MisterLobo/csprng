@@ -112,4 +112,6 @@ go vet ./internal/server/     → exit 0
 
 ## Files touched (TKT-304)
 
-- `docs/tickets/TKT-304-booking-create-rpc-hang.md` — created (this ticket).
+- `apps/core/internal/server/booking_grpc.go` — CreateBooking production path no longer blocks on `run.Get`; returns booking id with PENDING status. Commit `6bd966b9`.
+- `docs/tickets/TKT-304-booking-create-rpc-hang.md` — ticket file. Commits `6bd966b9` (create), `a73255dd` (close).
+- `docs/tickets/README.md` — index row added. Commit `6bd966b9`.
