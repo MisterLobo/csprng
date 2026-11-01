@@ -1405,7 +1405,24 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 				}
 				return scope.SchemaName, nil
 			}))
-		bookingSvc := booking.NewSagaService(bookingStore)
+		// TKT-302 (ADR-039 D20b): the saga service gets the schedule-aware
+		// production SlotChecker, wired by construction through
+		// buildBookingSagaService. The checker store follows the same
+		// precedence as buildAvailabilityServiceForEnv so the saga and the
+		// slots endpoint read the same view: the injected
+		// deps.AvailabilityStore, else an availability.NewBunStore over the
+		// already-open handle.
+		checkerStore := deps.AvailabilityStore
+		if checkerStore == nil {
+			checkerStore = availability.NewBunStore(bunDBHandle, deps.AvailabilityScopeResolver)
+		}
+		sagaSvc := buildBookingSagaService(bookingStore, checkerStore)
+
+		// The READ leg is served by booking.NewService, not the saga service
+		// (ADR-039 D6d: the saga has no Get). The readService satisfies the
+		// bookingReader seam. The read-audit sink is wired here; the adapter's
+		// GetBooking runs the D30e audit-capability precondition before store.Get.
+		readSvc := booking.NewService(bookingStore)
 
 		// Register and start the csprng-saga Temporal worker for the booking
 		// creation saga. DisableRegistrationAliasing is required: the workflow
@@ -1415,7 +1432,7 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			deps.WorkflowClient, booking.WorkflowTypeCreate,
 			worker.Options{DisableRegistrationAliasing: true},
 		)
-		booking.RegisterBookingCreationWorker(bookingWorker, bookingSvc)
+		booking.RegisterBookingCreationWorker(bookingWorker, sagaSvc)
 		go func() {
 			if wErr := bookingWorker.Run(nil); wErr != nil {
 				log.Error("booking Temporal worker stopped", zap.Error(wErr))
@@ -1427,16 +1444,17 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			db:    bunDBHandle,
 			scope: deps.AvailabilityScopeResolver,
 		}
-		auditSink := &readAuditSink{
-			logger: log,
-			audit:  deps.PlatformAudit,
-		}
+				auditSink := &readAuditSink{
+					logger: log,
+					audit:  deps.PlatformAudit,
+				}
 
-		bookingv1.RegisterBookingJourneyServiceServer(grpcServer,
-			NewBookingGRPCServerWithSeams(bookingSvc, identity, auditSink,
-				adaptWorkflowClient(deps.WorkflowClient)),
-		)
-		log.Info("server: booking journey service registered with Temporal workflow client")
+				tenantDir := tenantDir.(authz.TenantIDDirectory)
+
+				bookingv1.RegisterBookingJourneyServiceServer(grpcServer,
+					NewBookingGRPCServerWithSeams(sagaSvc, readSvc, identity, auditSink, tenantDir),
+				)
+				log.Info("server: booking journey service registered with Temporal workflow client")
 	}
 
 	go func() {

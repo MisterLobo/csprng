@@ -112,3 +112,25 @@ func (s *readAuditSink) Record(ctx context.Context, rec booking.ReadAuditRecord)
 		zap.String("tenant_scope", rec.TenantScope))
 	return nil
 }
+
+// buildBookingSagaService constructs the production saga domain service
+// over the booking store, injecting the schedule-aware production
+// SlotChecker (TKT-302, ADR-039 D20b): the checker is wired BY
+// CONSTRUCTION, so a built service can never answer
+// ErrSlotCheckerUnconfigured — the bare NewSagaService construction this
+// builder replaced is exactly what made every create fail the
+// BookingValidateSlot activity.
+//
+// checkerStore follows the same precedence the availability read path
+// uses (resolved at the worker construction, mirroring
+// buildAvailabilityServiceForEnv): deps.AvailabilityStore, else an
+// availability.NewBunStore over the already-open handle. A nil
+// checkerStore is legal here and fails closed INSIDE the checker (a
+// per-call error, never an "available" outcome) — never a panic, never a
+// silent no-op.
+func buildBookingSagaService(bookingStore booking.SagaStore, checkerStore availability.Store) *booking.SagaService {
+	return booking.NewSagaService(
+		bookingStore,
+		booking.WithSlotChecker(NewBunSlotChecker(checkerStore)),
+	)
+}

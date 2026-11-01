@@ -31,8 +31,10 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/csprng/core/internal/authz"
+	"github.com/csprng/core/internal/availability"
 	"github.com/csprng/core/internal/booking"
 	"github.com/csprng/core/internal/models"
 	"github.com/google/uuid"
@@ -157,4 +159,88 @@ func TestResolveIdentity_LiveVenue(t *testing.T) {
 			errors.Is(err, sql.ErrNoRows) ||
 			strings.Contains(err.Error(), "no rows in result set"),
 		"a sub-only value must fail with the fail-closed uuid/no-rows class, got: %v", err)
+}
+
+// TestBuildBookingSagaService is TKT-302's AC2 wiring proof: the builder
+// constructs the PRODUCTION path — booking.NewMemoryStore as the SagaStore
+// (no venue needed) plus an injected availability.Store fake — and the
+// resulting saga answers the D20a TRI-STATE instead of the
+// ErrSlotCheckerUnconfigured the bare construction always returned.
+//
+// It runs through the real builder, never a parallel re-construction: the
+// test would prove nothing about production wiring otherwise.
+func TestBuildBookingSagaService(t *testing.T) {
+	ctx := context.Background()
+
+	// The deterministic window the shared checker fixtures use:
+	// 2026-11-02 is a Monday; the block publishes 09:00-17:00 UTC.
+	monBlock := availability.Block{
+		ID: "blk-1", ProviderID: "prov-1", Name: "mon-9-17",
+		DayOfWeek: 0, StartLocal: "09:00", EndLocal: "17:00",
+		Timezone: "UTC", IsActive: true,
+	}
+	windowSchedule := availability.Schedule{
+		Provider: availability.Provider{ID: "prov-1", Timezone: "UTC"},
+		Blocks:   []availability.Block{monBlock},
+	}
+	createArgs := func() booking.CreationArgs {
+		return booking.CreationArgs{
+			TenantScope:      "tkt302",
+			BookingID:        booking.NewBookingID(),
+			ProviderID:       "prov-1",
+			ConsumerID:       "consumer-1",
+			CreatedBy:        "user-1",
+			SlotStart:        time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC),
+			SlotEnd:          time.Date(2026, 11, 2, 11, 0, 0, 0, time.UTC),
+			IdempotencyToken: "tkt302-idem-key-0001",
+			MaxSlotDuration:  time.Hour,
+		}
+	}
+
+	t.Run("built saga answers available instead of ErrSlotCheckerUnconfigured", func(t *testing.T) {
+		svc := buildBookingSagaService(booking.NewMemoryStore(), &slotCheckerFakeStore{schedule: windowSchedule})
+		require.NotNil(t, svc, "the builder must return a usable saga service")
+
+		check, err := svc.ValidateSlot(ctx, createArgs())
+		require.NoError(t, err)
+		require.Equal(t, booking.SlotOutcomeAvailable, check.Outcome, "the injected checker answers the tri-state")
+		require.True(t, check.Available)
+	})
+
+	t.Run("built saga answers occupied via the same injected checker", func(t *testing.T) {
+		occupied := windowSchedule
+		occupied.Bookings = []availability.BookingMarker{{
+			ProviderID: "prov-1",
+			Start:      time.Date(2026, 11, 2, 10, 30, 0, 0, time.UTC),
+			End:        time.Date(2026, 11, 2, 11, 30, 0, 0, time.UTC),
+			Status:     "PENDING",
+		}}
+		svc := buildBookingSagaService(booking.NewMemoryStore(), &slotCheckerFakeStore{schedule: occupied})
+
+		check, err := svc.ValidateSlot(ctx, createArgs())
+		require.ErrorIs(t, err, booking.ErrSlotUnavailable)
+		require.Equal(t, booking.SlotOutcomeOccupied, check.Outcome)
+	})
+
+	t.Run("built saga answers off-schedule via the same injected checker", func(t *testing.T) {
+		svc := buildBookingSagaService(booking.NewMemoryStore(), &slotCheckerFakeStore{schedule: windowSchedule})
+		off := createArgs()
+		off.SlotStart = time.Date(2026, 11, 2, 20, 0, 0, 0, time.UTC) // outside 09:00-17:00
+		off.SlotEnd = time.Date(2026, 11, 2, 21, 0, 0, 0, time.UTC)
+
+		check, err := svc.ValidateSlot(ctx, off)
+		require.ErrorIs(t, err, booking.ErrSlotOffSchedule)
+		require.Equal(t, booking.SlotOutcomeOffSchedule, check.Outcome)
+	})
+
+	t.Run("nil checker store fails closed, not ErrSlotCheckerUnconfigured", func(t *testing.T) {
+		svc := buildBookingSagaService(booking.NewMemoryStore(), nil)
+		_, err := svc.ValidateSlot(ctx, createArgs())
+		// D20b's bar is "not the missing-configuration default": the
+		// checker IS wired (by construction) and its nil store
+		// refuses per call — never the zero-configuration sentinel.
+		require.Error(t, err)
+		require.False(t, errors.Is(err, booking.ErrSlotCheckerUnconfigured),
+			"a built service must never surface ErrSlotCheckerUnconfigured, got: %v", err)
+	})
 }
