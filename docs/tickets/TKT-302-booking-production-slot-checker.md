@@ -5,9 +5,9 @@
 - **Type:** feature
 - **Priority:** P1
 - **Tags:** backend, booking, availability
-- **Status:** open
+- **Status:** qa
 - **Responsible agent:** supervisor (dispatch pointer; implementer named below)
-- **Agents (lifecycle):** supervisor (author/cutter, 2026-11-01); implementer (pending); testing (pending); QA (pending); closer (pending)
+- **Agents (lifecycle):** supervisor (author/cutter, 2026-11-01); implementer (done, 2026-11-01); testing (done, 2026-11-01); QA (backend-lead, 2026-11-01, grade A); closer (pending)
 - **Created:** 2026-11-01
 - **Linked sessions:** `docs/sessions/2026-11-01.md`
 
@@ -153,6 +153,7 @@ Commands run and their evidence (implementer pastes outputs at close):
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-11-01 | backend-lead | QA code review / commit d20ed8fd9c728550500ba129c4c279d7fdec65bf | grade A. A Quality: explicit error handling, no dead code, established patterns (value receiver, compile-time pin, builder seam). B Pragmatic: focused slice — classifier + checker + builder + wiring; date/clock parsing mirrors slots.go by design with single truth via classifier. C Secure: fail-closed nil store, store errors passthrough, unknown provider maps to sentinel; no secrets/PII. D Production-grade: dev mode via fake store (slotCheckerFakeStore) + prod mode via Bun store (server.go:1415-1419); fail-closed against production. E Testability: real builder exercised by TestBuildBookingSagaService; deterministic fakes; negative paths covered (nil store, store error, unknown provider). F Goal & Scope: checker + classifier + builder + wiring delivered; AC4/AC5 runtime proof not yet recorded (tracking for closer). G Hygiene: go build ./... + go vet ./... clean; staticcheck SA1019 only in provider_embeddings_writer.go (pre-existing baseline, not this ticket's paths). Scoped tests PASS: TestBookingMarkerInactive, TestScheduleAwareSlotChecker (25 cases), TestBuildBookingSagaService (4), TestNilStoreCheckerFailsClosed; server package green with scratch venue port 15432. |
 
 ## Risks / open questions
 
