@@ -8,10 +8,10 @@ import (
 	"github.com/csprng/core/internal/authz"
 	"github.com/google/uuid"
 
+	audit "github.com/csprng/core/internal/audit"
 	booking "github.com/csprng/core/internal/booking"
 	bookingconfig "github.com/csprng/core/internal/bookingconfig"
 	bookingv1 "github.com/csprng/core/internal/grpc/pb/csprng/booking/v1"
-	audit "github.com/csprng/core/internal/audit"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 	"google.golang.org/grpc/codes"
@@ -53,15 +53,15 @@ type bookingReader interface {
 // D30e read-audit record.
 type BookingGRPCServer struct {
 	bookingv1.UnimplementedBookingJourneyServiceServer
-	saga         *booking.SagaService
-	read         bookingReader
-	identity     booking.CallerIdentityResolver
-	readAudit    booking.ReadAuditSink
-	tenantDir    authz.TenantIDDirectory
+	saga      *booking.SagaService
+	read      bookingReader
+	identity  booking.CallerIdentityResolver
+	readAudit booking.ReadAuditSink
+	tenantDir authz.TenantIDDirectory
 	// rolePicker selects the consumer role from the claim's roles.
 	// Multi-role claims are refused (D31a). TKT-051h wires the
 	// production implementation; nil falls back to pickConsumerRole.
-	rolePicker func([]authz.Role) (booking.Role, bool)
+	rolePicker     func([]authz.Role) (booking.Role, bool)
 	workflowClient workflowStarter
 }
 
@@ -131,11 +131,11 @@ func (s *BookingGRPCServer) CreateBooking(ctx context.Context, req *bookingv1.Cr
 	if !ok || tc.TenantID == "" {
 		return nil, status.Error(codes.InvalidArgument, "create booking: missing tenant scope in context")
 	}
-		bRole, ok := pickConsumerRole(tc.Roles)
-		if !ok {
-			return nil, status.Error(codes.Unavailable, "create booking: multi-role claim is not permitted")
-		}
-		ident, err := s.identity.ResolveIdentity(ctx, tc.TenantID, tc.UserID, bRole)
+	bRole, ok := pickConsumerRole(tc.Roles)
+	if !ok {
+		return nil, status.Error(codes.Unavailable, "create booking: multi-role claim is not permitted")
+	}
+	ident, err := s.identity.ResolveIdentity(ctx, tc.TenantID, tc.UserID, bRole)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "resolve identity: %s", err)
 	}
@@ -150,16 +150,16 @@ func (s *BookingGRPCServer) CreateBooking(ctx context.Context, req *bookingv1.Cr
 		if err != nil {
 			return nil, status.Errorf(codes.InvalidArgument, "invalid booking identity: %s", err)
 		}
-		run, err := s.workflowClient.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
+		_, err = s.workflowClient.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 			ID:        workflowID,
 			TaskQueue: booking.WorkflowTypeCreate,
 		}, booking.WorkflowTypeCreate, creationArgs)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "workflow start: %s", err)
 		}
-		var result booking.CreationResult
-		if err := run.Get(ctx, &result); err != nil {
-			return nil, mapWorkflowErrorToGRPC(err)
+		result := booking.CreationResult{
+			BookingID:   creationArgs.BookingID,
+			FinalStatus: booking.StatusPending,
 		}
 		return buildCreateBookingResponse(result, slotStart, slotEnd, req.ProviderId), nil
 	}
@@ -188,21 +188,21 @@ func (s *BookingGRPCServer) CreateBooking(ctx context.Context, req *bookingv1.Cr
 //
 // Flow (D30e order):
 //
-//	1. Reject nil seams with codes.Unavailable (never panic).
-//	2. Read the authz.TenantContext from the incoming context; parse
-//	   TenantID to uuid.UUID; resolve through authz.TenantIDDirectory.
-//	   ResolveTenantByID to TenantResolution.Slug. Failure fails closed.
-//	3. Select the caller role via bookingconfig.SelectRole (TKT-051h) from
-//	   the claim's roles; a multi-role claim is refused per D31a.
-//	4. Resolve the caller identity via booking.CallerIdentityResolver.ResolveIdentity
-//	   (TKT-051h) only for the ids the selected role is entitled to (D25b).
-//	5. Audit-capability decision: if the read-audit sink is nil, or is a
-//	   SignedReadAuditSink with a nil logger, return codes.Unavailable with
-//	   the BOOKING_READ_AUDIT_UNAVAILABLE machine code before store.Get and
-//	   before authorization.
-//	6. Call read.Get(ctx, caller, req.BookingId).
-//	7. Map the returned *booking.APIError through the sentinel→machine-code
-//	   fold; on success, emit the read-audit record through the sink.
+//  1. Reject nil seams with codes.Unavailable (never panic).
+//  2. Read the authz.TenantContext from the incoming context; parse
+//     TenantID to uuid.UUID; resolve through authz.TenantIDDirectory.
+//     ResolveTenantByID to TenantResolution.Slug. Failure fails closed.
+//  3. Select the caller role via bookingconfig.SelectRole (TKT-051h) from
+//     the claim's roles; a multi-role claim is refused per D31a.
+//  4. Resolve the caller identity via booking.CallerIdentityResolver.ResolveIdentity
+//     (TKT-051h) only for the ids the selected role is entitled to (D25b).
+//  5. Audit-capability decision: if the read-audit sink is nil, or is a
+//     SignedReadAuditSink with a nil logger, return codes.Unavailable with
+//     the BOOKING_READ_AUDIT_UNAVAILABLE machine code before store.Get and
+//     before authorization.
+//  6. Call read.Get(ctx, caller, req.BookingId).
+//  7. Map the returned *booking.APIError through the sentinel→machine-code
+//     fold; on success, emit the read-audit record through the sink.
 func (s *BookingGRPCServer) GetBooking(ctx context.Context, req *bookingv1.GetBookingRequest) (*bookingv1.GetBookingResponse, error) {
 	if s.saga == nil {
 		return nil, status.Error(codes.Unavailable, "booking saga service not available")
