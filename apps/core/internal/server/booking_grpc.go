@@ -76,8 +76,8 @@ func NewBookingGRPCServer(service *booking.SagaService) *BookingGRPCServer {
 // NewBookingGRPCServerWithSeams constructs the adapter with all five seams
 // wired. Used by production composition and tests; the read dependency and
 // the tenant directory are never nil on the read path.
-func NewBookingGRPCServerWithSeams(saga *booking.SagaService, read bookingReader, identity booking.CallerIdentityResolver, readAudit booking.ReadAuditSink, tenantDir authz.TenantIDDirectory) *BookingGRPCServer {
-	return &BookingGRPCServer{saga: saga, read: read, identity: identity, readAudit: readAudit, tenantDir: tenantDir, rolePicker: pickConsumerRole}
+func NewBookingGRPCServerWithSeams(saga *booking.SagaService, read bookingReader, identity booking.CallerIdentityResolver, readAudit booking.ReadAuditSink, tenantDir authz.TenantIDDirectory, workflowClient workflowStarter) *BookingGRPCServer {
+	return &BookingGRPCServer{saga: saga, read: read, identity: identity, readAudit: readAudit, tenantDir: tenantDir, workflowClient: workflowClient, rolePicker: pickConsumerRole}
 }
 
 // CreateBooking adapts the CreateBooking RPC. Two paths:
@@ -507,4 +507,19 @@ func pickConsumerRole(roles []authz.Role) (bookingconfig.Role, bool) {
 		}
 	}
 	return bookingconfig.RoleConsumer, true
+}
+
+func adaptWorkflowClient(c client.Client) workflowStarter {
+	if c == nil {
+		return nil
+	}
+	return &temporalWorkflowStarter{client: c}
+}
+
+type temporalWorkflowStarter struct {
+	client client.Client
+}
+
+func (t *temporalWorkflowStarter) ExecuteWorkflow(ctx context.Context, options client.StartWorkflowOptions, workflow any, args ...any) (workflowRun, error) {
+	return t.client.ExecuteWorkflow(ctx, options, workflow, args...)
 }

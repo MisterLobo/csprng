@@ -176,7 +176,7 @@ func TestCreateBooking_WorkflowPath_RegistersAndExecutesWorkflow(t *testing.T) {
 	fakeClient := &fakeTemporalClient{env: env}
 	tenantDir := newFakeTenantDir()
 	readSvc := booking.NewService(booking.NewMemoryStore())
-	grpcSrv := NewBookingGRPCServerWithSeams(svc, readSvc, &fakeIdentityResolver{}, nil, tenantDir)
+	grpcSrv := NewBookingGRPCServerWithSeams(svc, readSvc, &fakeIdentityResolver{}, nil, tenantDir, nil)
 	// Wire the fake Temporal client into the adapter so CreateBooking
 	// reaches the workflow engine (the read path only needs the read seam).
 	grpcSrv.workflowClient = fakeClient
