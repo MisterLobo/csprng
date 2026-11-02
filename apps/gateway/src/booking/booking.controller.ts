@@ -149,7 +149,6 @@ export class BookingController {
       endDate: slotEndUtc.slice(0, 10),
       cursor: '',
     };
-    console.log('req:', availabilityReq);
 
     let availabilityResp: QuerySlotsResponse;
     try {
@@ -158,7 +157,6 @@ export class BookingController {
         this.availabilityClient.querySlots(availabilityReq, metadata),
       );
     } catch (err: unknown) {
-      console.log('[createBooking] error:', err);
       // FAIL-CLOSED: gRPC failure refuses with 403 + BOOKING_READ_AUDIT_UNAVAILABLE
       const errorBody = {
         code: 'BOOKING_READ_AUDIT_UNAVAILABLE',
@@ -166,7 +164,6 @@ export class BookingController {
       };
       throw new Error(JSON.stringify(errorBody));
     }
-    console.log(availabilityResp);
 
     // Check if the requested slot window has any bookable slots in the availability response.
     // If no slots are returned, the window is either off-schedule or fully occupied.
@@ -189,14 +186,12 @@ export class BookingController {
         idempotencyKey,
         bookingEnvelope: undefined, // envelope not supported (D17)
       };
-      console.log('createReq:', createReq);
 
       // Bearer metadata was extracted above and forwarded on both the
       // availability and createBooking gRPC calls (ADR-039 D6/D7).
       const response = await firstValueFrom(
         this.bookingClient.createBooking(createReq, metadata),
       );
-      console.log('response:', response);
 
       // --- SUCCESS: return 201 with BookingEnvelope carrying only
       // booking_id, status, created_at — NO consumer_id, NO tenant_id,
@@ -222,7 +217,6 @@ export class BookingController {
         // receives them from Phase 0.
       };
     } catch (err: unknown) {
-      console.error('err:', err);
       // Map core saga errors to gateway HTTP responses (fail-closed)
       const errorCode =
         err instanceof Error ? err.message || 'UNKNOWN_ERROR' : 'UNKNOWN_ERROR';
@@ -295,12 +289,26 @@ export class BookingController {
    * (only booking_id, status, created_at).
    */
   @Get(':bookingId')
-  async readBooking(@Param('bookingId') bookingId: string) {
+  async readBooking(
+    @Param('bookingId') bookingId: string,
+    @Request() req?: Request,
+  ) {
+    // Forward the caller's bearer JWT as gRPC `authorization` metadata so
+    // Core's JWT-claims tenant interceptor authenticates the read RPC.
+    const authHeader = ((req?.headers as unknown as Record<
+      string,
+      string | undefined
+    >) ?? {})['authorization'] as string | undefined;
+    const metadata = new Metadata();
+    if (authHeader) {
+      metadata.set('authorization', authHeader);
+    }
+
     try {
       const response = await firstValueFrom(
-        this.bookingClient.getBooking({ bookingId } as any),
+        this.bookingClient.getBooking({ bookingId }, metadata),
       );
-      const booking = (response as any)?.booking;
+      const booking = response?.booking;
       if (!booking) {
         throw new Error('BOOKING_STORE_UNAVAILABLE: no booking');
       }
@@ -310,23 +318,16 @@ export class BookingController {
         created_at: booking.createdAt,
       };
     } catch (err) {
-      const code =
-        err instanceof Error ? err.message || 'UNKNOWN_ERROR' : 'UNKNOWN_ERROR';
-      const machine = code.includes(':')
-        ? code.split(':')[0].trim()
-        : code.trim();
-      // if status translation failed, map to generic
       if (
         err instanceof Error &&
         err.name === 'BookingStatusTranslationError'
       ) {
-        throw new Error('BOOKING_STORE_UNAVAILABLE: ' + err.message);
+        this.refuse(
+          new Error('BOOKING_STORE_UNAVAILABLE: ' + err.message),
+          'BOOKING_STORE_UNAVAILABLE',
+        );
       }
-      throw new Error(
-        machine
-          ? machine + ': ' + (code.split(':')[1]?.trim() ?? '')
-          : 'BOOKING_STORE_UNAVAILABLE',
-      );
+      this.refuse(err, 'BOOKING_STORE_UNAVAILABLE');
     }
   }
 
