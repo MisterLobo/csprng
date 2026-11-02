@@ -14,12 +14,14 @@ export class BookingHttpExceptionFilter implements ExceptionFilter {
     let code: string | undefined;
 
     if (exception instanceof HttpException) {
-      const res = exception.getResponse();
-      if (typeof res === 'object' && res !== null) {
-        code = (res as Record<string, unknown>).code as string | undefined;
-      } else if (typeof res === 'string') {
-        code = res;
-      }
+      // `refuse()` / `toHttpException()` already mapped the downstream code
+      // through `mapBookingMachineCode` (single renderer). Re-mapping the
+      // (lowercase) browser body code would collapse every refusal to the
+      // generic 502, so render the mapped envelope verbatim.
+      const status = exception.getStatus();
+      const body = exception.getResponse();
+      response.status(status).json(body);
+      return;
     } else if (exception instanceof Error) {
       try {
         const parsed = JSON.parse(exception.message);
