@@ -16,8 +16,10 @@
  * Validation is boundary-only (fail fast with 400 before any forward), per
  * the gateway thin-controller discipline.
  *
- * Time window (TKT-275): the envelope's `timeWindow` is composed server-side
- * from the server clock — see `composeTimeWindow` below for the two landed-code
+ * Time window (TKT-275, TKT-305): the envelope's `timeWindow` may be supplied
+ * by the client (TKT-305) and is forwarded verbatim when RFC 3339-valid;
+ * otherwise it is composed server-side from the server clock via
+ * `composeTimeWindow` (TKT-275) — see below for the two landed-code
  * constraints that fix its shape.
  */
 
@@ -73,7 +75,7 @@ export interface RankedPayload {
   audience: string;
   urgency: string;
   modelVersion: string;
-  /** Client-supplied time window (RFC 3339), when present and shape-valid. */
+  /** Client-supplied time window (shape-valid only; RFC-validity re-checked by isClientTimeWindowValid). */
   timeWindow?: TimeWindow;
 }
 
@@ -152,11 +154,50 @@ function isEnvelopeStringField(
 
 /** RFC 3339 shape (full-date T full-time with required tz offset). */
 const RFC3339_RE =
-  /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Round-trip validity check for a single RFC 3339 instant: parse it, then
+ * verify the instant's calendar components (in the input's own offset) match
+ * the input's components. This rejects rollover (e.g. Feb 30) that
+ * `Date.parse` silently accepts, keeping gateway validity a subset of Go's
+ * `time.Parse(time.RFC3339)`. Conservative: some Go-accepted forms may be
+ * rejected; that is safe because the caller falls back to the composed
+ * default.
+ */
+function isRfc3339InstantValid(s: string): boolean {
+  const m = s.match(
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.(\d{1,9}))?(Z|([+-])(\d{2}):(\d{2}))$/,
+  );
+  if (!m) return false;
+  const ms = Date.parse(s);
+  if (Number.isNaN(ms)) return false;
+  const offsetMinutes =
+    m[9] === 'Z' || m[9] === undefined
+      ? 0
+      : (m[10] === '-' ? -1 : 1) *
+        (parseInt(m[11]!, 10) * 60 + parseInt(m[12]!, 10));
+  // Instant shifted into the input's own offset; compare calendar components.
+  const local = new Date(ms + offsetMinutes * 60_000);
+  if (local.getUTCFullYear() !== parseInt(m[1]!, 10)) return false;
+  if (local.getUTCMonth() + 1 !== parseInt(m[2]!, 10)) return false;
+  if (local.getUTCDate() !== parseInt(m[3]!, 10)) return false;
+  if (local.getUTCHours() !== parseInt(m[4]!, 10)) return false;
+  if (local.getUTCMinutes() !== parseInt(m[5]!, 10)) return false;
+  if (local.getUTCSeconds() !== parseInt(m[6]!, 10)) return false;
+  // Millisecond round-trip (fractional beyond ms is truncated by Date.parse).
+  if (m[8] !== undefined) {
+    const fracMs = parseInt((m[8] + '000').slice(0, 3), 10);
+    if (local.getUTCMilliseconds() !== fracMs) return false;
+  } else if (local.getUTCMilliseconds() !== 0) {
+    return false;
+  }
+  return true;
+}
 
 /**
  * Validate a client-supplied time window: RFC 3339 shape on both bounds,
- * `Date.parse` validity, and `end > start`. Returns a type guard.
+ * round-trip validity (no rollover), and `end > start`. Returns a type guard.
  */
 export function isClientTimeWindowValid(value: unknown): value is TimeWindow {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -167,6 +208,9 @@ export function isClientTimeWindowValid(value: unknown): value is TimeWindow {
     return false;
   }
   if (!RFC3339_RE.test(o.start) || !RFC3339_RE.test(o.end)) {
+    return false;
+  }
+  if (!isRfc3339InstantValid(o.start) || !isRfc3339InstantValid(o.end)) {
     return false;
   }
   const startMs = Date.parse(o.start);
@@ -257,7 +301,12 @@ export function validateRankedPayload(
   const rawTw = envelope['timeWindow'];
   if (typeof rawTw === 'object' && rawTw !== null && !Array.isArray(rawTw)) {
     const o = rawTw as Record<string, unknown>;
-    if (typeof o.start === 'string' && typeof o.end === 'string') {
+    if (
+      typeof o.start === 'string' &&
+      typeof o.end === 'string' &&
+      o.start.length <= MAX_TEXT_FIELD_LENGTH &&
+      o.end.length <= MAX_TEXT_FIELD_LENGTH
+    ) {
       timeWindow = { start: o.start, end: o.end };
     }
   }
@@ -317,10 +366,12 @@ function composeTimeWindow(now: Date = new Date()): TimeWindow {
  * identity is set here — both come from the JWT via the gRPC
  * interceptor, never from the request body.
  *
- * `time_window` is composed server-side (TKT-275): the client's optional
- * expressed time is not consumed in v1, and an absent window fails G's
- * Gate 3 outright, so the default is supplied here rather than defaulted
- * downstream where a client defect would launder into a silent green 200.
+ * `time_window` prefers the client's expressed time (TKT-305) when it passes
+ * `isClientTimeWindowValid` (RFC 3339, no rollover, `end > start`); otherwise
+ * it falls back to the composed server-side default (TKT-275). An absent or
+ * invalid window never reaches core — the default is supplied here rather than
+ * defaulted downstream where a client defect would launder into a silent
+ * green 200.
  */
 export function toSearchRequest(payload: RankedPayload): SearchRequest {
   const window =
