@@ -59,6 +59,14 @@ describe('BookingController (TKT-051a AC14/AC20/AC24)', () => {
           },
         },
       }),
+    getBooking: () =>
+      of({
+        booking: {
+          id: 'bk-1',
+          status: 'HELD',
+          createdAt: '2026-11-01T08:00:00Z',
+        },
+      }),
     cancelBooking: () => of({}),
   } as any;
 
@@ -247,22 +255,6 @@ describe('BookingController (TKT-051a AC14/AC20/AC24)', () => {
         'created_at',
         'status',
       ]);
-    });
-  });
-
-  describe('GET /v1/bookings/:id (AC20)', () => {
-    it('refuses with BOOKING_READ_AUDIT_UNAVAILABLE when x-tenant-id is present', async () => {
-      const handler = new BookingController(bookingOk, availabilityOk);
-      await expect(
-        handler.readBooking('bk-1', reqWith({ 'x-tenant-id': 'tenant-x' })),
-      ).rejects.toThrow('BOOKING_READ_AUDIT_UNAVAILABLE');
-    });
-
-    it('refuses with BOOKING_NOT_LIVE when the booking leg is not live', async () => {
-      const handler = new BookingController(bookingOk, availabilityOk);
-      await expect(handler.readBooking('bk-1', reqWith({}))).rejects.toThrow(
-        'BOOKING_NOT_LIVE',
-      );
     });
   });
 

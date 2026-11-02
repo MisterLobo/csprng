@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { APP_FILTER } from '@nestjs/core';
 import { ClientsModule, type ClientGrpc } from '@nestjs/microservices';
 import { gatewayGrpcClientOptions } from '../grpc/grpc-options';
 import {
@@ -7,6 +8,7 @@ import {
 } from '../proto/csprng/booking/v1/booking';
 import { AvailabilityModule } from '../availability/availability.module';
 import { BookingController } from './booking.controller';
+import { BookingHttpExceptionFilter } from './booking-exception.filter';
 import { PaymentWebhookController } from './payment-webhook.controller';
 import { WebhookRateLimiter } from './webhook-rate-limiter';
 import {
@@ -54,6 +56,7 @@ export const DEFAULT_BOOKING_GRPC_URL =
       inject: [BOOKING_GRPC_CHANNEL],
     },
     WebhookRateLimiter,
+    { provide: APP_FILTER, useClass: BookingHttpExceptionFilter },
   ],
 })
 export class BookingModule {}

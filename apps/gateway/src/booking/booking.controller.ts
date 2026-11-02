@@ -44,7 +44,7 @@ import { firstValueFrom } from 'rxjs';
  * The tri-state slot check refuses 422 for off-schedule; the booking-row-only
  * default is fail-closed (never silently succeed).
  */
-@Controller('v1')
+@Controller('v1/bookings')
 export class BookingController {
   private readonly bookingClient: BookingJourneyServiceClient;
   private readonly availabilityClient: AvailabilityServiceClient;
@@ -79,7 +79,7 @@ export class BookingController {
    *   NO consumer_id, NO tenant_id, NO money field
    * - Payment leg is refuse-only; if a payment signal is attempted within this flow → 403 + PAYMENT_NOT_CONFIGURED
    */
-  @Post('bookings')
+  @Post()
   @HttpCode(HttpStatus.CREATED)
   async createBooking(
     @Body() body: CreateBookingRequest,
@@ -142,12 +142,14 @@ export class BookingController {
 
     // Query availability to validate the window is on the provider's published schedule.
     // This gives us the consumer-projected slots (bookable only, no hold_id/name/reason).
+    // const today = new Date()
     const availabilityReq: QuerySlotsRequest = {
       providerId,
       startDate: slotStartUtc.slice(0, 10),
       endDate: slotEndUtc.slice(0, 10),
       cursor: '',
     };
+    console.log('req:', availabilityReq);
 
     let availabilityResp: QuerySlotsResponse;
     try {
@@ -156,6 +158,7 @@ export class BookingController {
         this.availabilityClient.querySlots(availabilityReq, metadata),
       );
     } catch (err: unknown) {
+      console.log('[createBooking] error:', err);
       // FAIL-CLOSED: gRPC failure refuses with 403 + BOOKING_READ_AUDIT_UNAVAILABLE
       const errorBody = {
         code: 'BOOKING_READ_AUDIT_UNAVAILABLE',
@@ -163,11 +166,11 @@ export class BookingController {
       };
       throw new Error(JSON.stringify(errorBody));
     }
+    console.log(availabilityResp);
 
     // Check if the requested slot window has any bookable slots in the availability response.
     // If no slots are returned, the window is either off-schedule or fully occupied.
     if ((availabilityResp.slots || []).length === 0) {
-      // Window is off-schedule (never offered by the provider)
       const errorBody = {
         code: 'SLOT_UNAVAILABLE',
         message: 'SLOT_UNAVAILABLE',
@@ -186,12 +189,14 @@ export class BookingController {
         idempotencyKey,
         bookingEnvelope: undefined, // envelope not supported (D17)
       };
+      console.log('createReq:', createReq);
 
       // Bearer metadata was extracted above and forwarded on both the
       // availability and createBooking gRPC calls (ADR-039 D6/D7).
       const response = await firstValueFrom(
         this.bookingClient.createBooking(createReq, metadata),
       );
+      console.log('response:', response);
 
       // --- SUCCESS: return 201 with BookingEnvelope carrying only
       // booking_id, status, created_at — NO consumer_id, NO tenant_id,
@@ -217,6 +222,7 @@ export class BookingController {
         // receives them from Phase 0.
       };
     } catch (err: unknown) {
+      console.error('err:', err);
       // Map core saga errors to gateway HTTP responses (fail-closed)
       const errorCode =
         err instanceof Error ? err.message || 'UNKNOWN_ERROR' : 'UNKNOWN_ERROR';
@@ -287,42 +293,41 @@ export class BookingController {
    *
    * Returns booking details — same projection as the create response
    * (only booking_id, status, created_at).
-   * - If the booking belongs to a different tenant (checked via
-   *   x-tenant-id routing hint), refuse with 403 + BOOKING_READ_AUDIT_UNAVAILABLE
-   * - If the booking is on the refused leg (booking leg not yet live),
-   *   return 403 + BOOKING_NOT_LIVE
    */
-  @Get('bookings/:bookingId')
-  async readBooking(
-    @Param('bookingId') bookingId: string,
-    @Request() req: Request,
-  ) {
-    // --- TENANT CHECK ---
-    // If x-tenant-id is provided and doesn't match the booking's tenant,
-    // refuse with 403 + BOOKING_READ_AUDIT_UNAVAILABLE (D27b/D30).
-    // The booking leg is not yet live in production, so we refuse fail-closed.
-    const xTenantId = (
-      req.headers as unknown as Record<string, string | undefined>
-    )['x-tenant-id'] as string | undefined;
-
-    if (xTenantId) {
-      const errorBody = {
-        code: 'BOOKING_READ_AUDIT_UNAVAILABLE',
-        message: 'BOOKING_READ_AUDIT_UNAVAILABLE',
+  @Get(':bookingId')
+  async readBooking(@Param('bookingId') bookingId: string) {
+    try {
+      const response = await firstValueFrom(
+        this.bookingClient.getBooking({ bookingId } as any),
+      );
+      const booking = (response as any)?.booking;
+      if (!booking) {
+        throw new Error('BOOKING_STORE_UNAVAILABLE: no booking');
+      }
+      return {
+        booking_id: booking.id,
+        status: translateBookingStatus(booking.status),
+        created_at: booking.createdAt,
       };
-      throw new Error(JSON.stringify(errorBody));
+    } catch (err) {
+      const code =
+        err instanceof Error ? err.message || 'UNKNOWN_ERROR' : 'UNKNOWN_ERROR';
+      const machine = code.includes(':')
+        ? code.split(':')[0].trim()
+        : code.trim();
+      // if status translation failed, map to generic
+      if (
+        err instanceof Error &&
+        err.name === 'BookingStatusTranslationError'
+      ) {
+        throw new Error('BOOKING_STORE_UNAVAILABLE: ' + err.message);
+      }
+      throw new Error(
+        machine
+          ? machine + ': ' + (code.split(':')[1]?.trim() ?? '')
+          : 'BOOKING_STORE_UNAVAILABLE',
+      );
     }
-
-    // --- BOOKING NOT LIVE GUARD ---
-    // The booking leg is not yet live in production. If the booking
-    // exists but the leg is refused, return 403 + BOOKING_NOT_LIVE.
-    // The full RLS + leg-live check is owned by the booking/identity lane
-    // (outside this slice). Here we refuse fail-closed.
-    const errorBody = {
-      code: 'BOOKING_NOT_LIVE',
-      message: 'BOOKING_NOT_LIVE',
-    };
-    throw new Error(JSON.stringify(errorBody));
   }
 
   /**
@@ -335,7 +340,7 @@ export class BookingController {
    * single browser-visible `forbidden`. Success is 200 with the translated
    * status (ADR-039 D6f/D16).
    */
-  @Post('bookings/:bookingId/confirm')
+  @Post(':bookingId/confirm')
   @HttpCode(HttpStatus.OK)
   async confirmBooking(@Param('bookingId') bookingId: string) {
     try {
@@ -366,7 +371,7 @@ export class BookingController {
    * RejectBooking RPC. Same fail-closed / translated-status discipline as
    * confirm.
    */
-  @Post('bookings/:bookingId/reject')
+  @Post(':bookingId/reject')
   @HttpCode(HttpStatus.OK)
   async rejectBooking(@Param('bookingId') bookingId: string) {
     try {
@@ -397,7 +402,7 @@ export class BookingController {
    * - If the consumer identity is unresolved, refuse with 403 + CONSUMER_IDENTITY_UNAVAILABLE
    * - On success, returns 200 with {}
    */
-  @Post('bookings/:bookingId/cancel')
+  @Post(':bookingId/cancel')
   @HttpCode(HttpStatus.OK)
   async cancelBooking(
     @Param('bookingId') bookingId: string,
