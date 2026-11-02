@@ -130,6 +130,50 @@ describe('dto TKT-305 client timeWindow', () => {
       assertComposedFallback(window);
     });
 
+    it('lowercase t separator falls back (TKT-305 gap)', () => {
+      const payload = basePayload({
+        timeWindow: {
+          start: '2026-12-01t00:00:00Z',
+          end: VALID_END,
+        } as TimeWindow,
+      });
+      const window = toSearchRequest(payload).envelope.timeWindow;
+      assertComposedFallback(window);
+    });
+
+    it('rollover date 2026-02-30 falls back (TKT-305 gap)', () => {
+      const payload = basePayload({
+        timeWindow: {
+          start: '2026-02-30T00:00:00Z',
+          end: VALID_END,
+        } as TimeWindow,
+      });
+      const window = toSearchRequest(payload).envelope.timeWindow;
+      assertComposedFallback(window);
+    });
+
+    it('out-of-range time T24:00:00 falls back (TKT-305 gap)', () => {
+      const payload = basePayload({
+        timeWindow: {
+          start: '2026-12-01T24:00:00Z',
+          end: VALID_END,
+        } as TimeWindow,
+      });
+      const window = toSearchRequest(payload).envelope.timeWindow;
+      assertComposedFallback(window);
+    });
+
+    it('offset that does not round-trip falls back (TKT-305 gap)', () => {
+      const payload = basePayload({
+        timeWindow: {
+          start: '2026-12-01T00:00:00+25:00',
+          end: VALID_END,
+        } as TimeWindow,
+      });
+      const window = toSearchRequest(payload).envelope.timeWindow;
+      assertComposedFallback(window);
+    });
+
     it('validateRankedPayload drops a non-object timeWindow (bad shape) without failing', () => {
       const body = {
         PIIFilteredText: 'x',
@@ -252,6 +296,42 @@ describe('dto TKT-305 client timeWindow', () => {
       expect(
         isClientTimeWindowValid({
           start: '2026-13-40T25:99:99Z',
+          end: VALID_END,
+        }),
+      ).toBe(false);
+    });
+
+    it('returns false for lowercase t separator (TKT-305 gap)', () => {
+      expect(
+        isClientTimeWindowValid({
+          start: '2026-12-01t00:00:00Z',
+          end: VALID_END,
+        }),
+      ).toBe(false);
+    });
+
+    it('returns false for rollover date 2026-02-30 (TKT-305 gap)', () => {
+      expect(
+        isClientTimeWindowValid({
+          start: '2026-02-30T00:00:00Z',
+          end: VALID_END,
+        }),
+      ).toBe(false);
+    });
+
+    it('returns false for out-of-range time T24:00:00 (TKT-305 gap)', () => {
+      expect(
+        isClientTimeWindowValid({
+          start: '2026-12-01T24:00:00Z',
+          end: VALID_END,
+        }),
+      ).toBe(false);
+    });
+
+    it('returns false for offset that does not round-trip (TKT-305 gap)', () => {
+      expect(
+        isClientTimeWindowValid({
+          start: '2026-12-01T00:00:00+25:00',
           end: VALID_END,
         }),
       ).toBe(false);
