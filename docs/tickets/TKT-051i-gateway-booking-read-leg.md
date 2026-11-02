@@ -122,10 +122,16 @@ cd apps/gateway && npx nx test gateway --runInBand
 
 ## Files touched (TKT-051i)
 
-- `docs/tickets/TKT-051i-gateway-booking-read-leg.md` — created (this cut; commit SHA recorded at close).
-- `docs/tickets/TKT-051-client-journey-impl.md` — parent map updated in the same cut (commit SHA recorded at close).
-- `docs/tickets/README.md` — index row added in the same cut (commit SHA recorded at close).
-- **No code changes yet — cut only.** Expected implementation paths at open: `apps/gateway/src/booking/booking.controller.ts`, `apps/gateway/src/booking/booking-exception.filter.ts` (new), `apps/gateway/src/booking/booking.module.ts`, `apps/gateway/src/booking/booking.controller.spec.ts` (updated), and the two new specs.
+- `apps/gateway/src/booking/booking.controller.ts` — `readBooking` now calls `getBooking`, forwards bearer JWT as gRPC metadata, projects `BookingView` via `translateBookingStatus`, refuses on missing/untranslatable; removed `BOOKING_NOT_LIVE` branch and `console.*` debug logging (commits c869a70b, bce02cec).
+- `apps/gateway/src/booking/booking-exception.filter.ts` — new `BookingHttpExceptionFilter` (`@Catch()`), maps raw Errors via `mapBookingMachineCode`, renders carried `HttpException` envelopes verbatim (commit c869a70b, fixed 6cc527c1).
+- `apps/gateway/src/booking/booking.module.ts` — registered `{ provide: APP_FILTER, useClass: BookingHttpExceptionFilter }` (commit c869a70b).
+- `apps/gateway/src/booking/booking.controller.read.spec.ts` — new controller-level test (commit c869a70b).
+- `apps/gateway/src/booking/booking.read.http.spec.ts` — new HTTP-level test (`app.listen(0)` + `fetch`), including documented 503 (commit c869a70b).
+- `apps/gateway/src/booking/booking-exception.filter.spec.ts` — new filter test (raw Error, HttpException verbatim, unknown → 502) (commit 6cc527c1).
+- `apps/gateway/src/booking/booking.controller.spec.ts` — removed `BOOKING_NOT_LIVE` expectation (commit c869a70b).
+- `docs/tickets/TKT-051i-gateway-booking-read-leg.md` — ACs ticked, decision log, audit, status open → qa → done (commits 0377b147, 4dc20a7b).
+- `docs/tickets/README.md` — index status cell open → qa → done (commits 0377b147, 4dc20a7b).
+- `docs/sessions/2026-11-02.md` — session sections for the work (commits bce02cec, f9a920eb).
 
 ## Risks / open questions
 
