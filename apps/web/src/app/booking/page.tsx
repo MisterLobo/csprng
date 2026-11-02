@@ -43,7 +43,13 @@ interface BookingHold {
   slotStartUtc: string;
   slotEndUtc: string;
   createdAt: string;
-  expiresAt: string;
+  /**
+   * Server-issued expiry when the response carries one; ABSENT when neither
+   * the response nor a parseable `created_at` exists (TKT-304 fire-and-forget
+   * answers the create with `created_at: ""`). No timestamp is fabricated:
+   * the hold has no timer authority and the countdown stays suppressed.
+   */
+  expiresAt?: string;
   idempotencyKey: string;
 }
 
@@ -185,9 +191,12 @@ function BookingPageInner() {
     setIdempotencyKey(key);
   }, []);
 
-  // Countdown timer for PENDING holds
+  // Countdown timer for PENDING holds. A hold with no expiresAt (server
+  // omitted it and created_at was unparseable) has no timer to reference —
+  // the interval is never armed and the countdown stays null, so the section
+  // renders its stable no-timer state instead of dividing by an invalid date.
   useEffect(() => {
-    if (!hold || hold.status !== 'PENDING') {
+    if (!hold || hold.status !== 'PENDING' || !hold.expiresAt) {
       if (countdownRef.current) {
         clearInterval(countdownRef.current);
         countdownRef.current = null;
@@ -195,9 +204,11 @@ function BookingPageInner() {
       setCountdown(null);
       return;
     }
+    // Captured AFTER the guard so the closure uses a narrowed `string`.
+    const expiresAt = hold.expiresAt;
     const tick = () => {
       const now = Date.now();
-      const expires = new Date(hold.expiresAt).getTime();
+      const expires = new Date(expiresAt).getTime();
       const remaining = Math.max(0, Math.round((expires - now) / 1000));
       setCountdown(remaining);
       if (remaining <= 0) {
@@ -367,12 +378,25 @@ function BookingPageInner() {
           { idempotencyKey, bearer: getCachedToken() },
         );
         // Consume server-issued expiry; fall back to created_at + 15min only
-        // if the server omits it (contract gap recorded in TKT-155b).
+        // if the server omits it AND created_at parses to a finite date.
+        // Core's immediate create transition (TKT-304 fire-and-forget) answers
+        // with `created_at: ""` — a bare `new Date("")` is Invalid Date and
+        // `toISOString()` on it throws RangeError, which surfaced as a fake
+        // "Network failure" AFTER a successful server-side create (proven
+        // live, booking id dcb2c125). Faithful to the TKT-155b decision
+        // ("Hold countdown is display over server-issued expiry, not its own
+        // timer authority"): when neither source exists, expiresAt stays
+        // ABSENT from the hold — no timestamp is fabricated.
+        const created = view.created_at ? new Date(view.created_at) : null;
+        const createdMs =
+          created !== null && Number.isFinite(created.getTime())
+            ? created.getTime()
+            : null;
         const expires =
           view.expires_at ??
-          new Date(
-            new Date(view.created_at).getTime() + 15 * 60 * 1000,
-          ).toISOString();
+          (createdMs !== null
+            ? new Date(createdMs + 15 * 60 * 1000).toISOString()
+            : undefined);
         setHold({
           bookingId: view.id,
           status: view.status,
@@ -674,7 +698,9 @@ function BookingPageInner() {
               >
                 {countdown !== null
                   ? `Expires in ${countdown}s`
-                  : 'Referencing server expiry…'}
+                  : hold.expiresAt
+                    ? 'Referencing server expiry…'
+                    : 'Booking placed — no expiry timer available.'}
               </p>
             </section>
           )}

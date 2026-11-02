@@ -235,6 +235,121 @@ describe('Booking surface (155b)', () => {
     expect(key).not.toMatch(/consumer_|user-|tenant-|slug-/);
   });
 
+  /* ---------------------------------------------------------------- */
+  /* Hold-expiry fallback (TKT-155b slice, 2026-11-03): core's         */
+  /* fire-and-forget create transition (TKT-304) answers with          */
+  /* `created_at: ""` and no `expires_at`. The old fallback            */
+  /* `new Date(new Date("").getTime() + 15min).toISOString()` threw    */
+  /* RangeError inside the try and surfaced as "Network failure —      */
+  /* please retry." AFTER a successful server-side create (proven      */
+  /* live, booking id dcb2c125). These cases pin the null-safe        */
+  /* fallback: expiresAt ABSENT when no source parses, created+15min   */
+  /* when created_at parses.                                           */
+  /* ---------------------------------------------------------------- */
+
+  const HOLD_SECTION_LABEL = 'Hold countdown';
+
+  function installBookingJourneyFetch(
+    createResponse: unknown,
+    createStatus = 201,
+  ): jest.Mock {
+    const providerBody = {
+      providerId: 'provider-demo',
+      displayName: 'Demo Provider',
+      serviceTypes: ['Math Tutoring'],
+      avatarUrl: '',
+      slotDurationMinutes: 60,
+    };
+    const slotsBody = {
+      providerId: 'provider-demo',
+      slots: [
+        {
+          provider_id: 'provider-demo',
+          start_utc: '2026-11-01T10:00:00Z',
+          end_utc: '2026-11-01T11:00:00Z',
+        },
+      ],
+    };
+    const spy = jest.fn(async (input: unknown, init?: { method?: string }) => {
+      const url = String(input);
+      if (url.includes('/bookings') && (init?.method ?? 'GET') === 'POST') {
+        return stubFetchResponse(createStatus, createResponse);
+      }
+      if (url.includes('/availability/slots')) {
+        return stubFetchResponse(200, slotsBody);
+      }
+      if (url.includes('/providers/')) {
+        return stubFetchResponse(200, providerBody);
+      }
+      return stubFetchResponse(200, {});
+    });
+    (global as unknown as Record<string, unknown>).fetch = spy;
+    return spy;
+  }
+
+  it('does not throw on create with empty created_at and no expires_at; hold renders without a timer', async () => {
+    installBookingJourneyFetch({
+      id: 'bk-1',
+      provider_id: 'provider-demo',
+      consumer_id: 'c-1',
+      slot_start: '2026-11-01T10:00:00Z',
+      slot_end: '2026-11-01T11:00:00Z',
+      status: 'PENDING',
+      created_at: '', // TKT-304 fire-and-forget: created_at absent on the wire
+      slot_occupied: true,
+    });
+    render(<BookingPage />);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /:/ })).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /:/ }));
+    const confirm = await screen.findByRole('button', {
+      name: /Confirm booking/,
+    });
+    fireEvent.click(confirm);
+    await waitFor(() => {
+      expect(screen.getByLabelText(HOLD_SECTION_LABEL)).toBeTruthy();
+      expect(screen.queryByText(/Network failure/)).toBeNull();
+    });
+    // expiresAt stays ABSENT: no countdown ticks, the stable no-timer
+    // line renders instead of "Expires in …".
+    expect(screen.queryByText(/Expires in/)).toBeNull();
+    expect(screen.getByText(/no expiry timer available/)).toBeTruthy();
+  });
+
+  it('falls back to created_at + 15min when created_at parses and expires_at is absent', async () => {
+    installBookingJourneyFetch({
+      id: 'bk-2',
+      provider_id: 'provider-demo',
+      consumer_id: 'c-1',
+      slot_start: '2026-11-01T10:00:00Z',
+      slot_end: '2026-11-01T11:00:00Z',
+      status: 'PENDING',
+      // A finite created_at pinned to "now" so the derived expiry
+      // (created_at + 15min) is genuinely in the future: the capture-to-
+      // expire window of ~900s shows as "Expires in <n>s".
+      created_at: new Date().toISOString(),
+      slot_occupied: true,
+    });
+    render(<BookingPage />);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /:/ })).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /:/ }));
+    const confirm = await screen.findByRole('button', {
+      name: /Confirm booking/,
+    });
+    fireEvent.click(confirm);
+    // created_at "now" + 15min → expiry ~899s ahead; the hold section
+    // renders the ticking countdown, not the no-timer line.
+    await waitFor(() => {
+      expect(screen.getByLabelText(HOLD_SECTION_LABEL)).toBeTruthy();
+      expect(screen.getByText(/Expires in \d+s/)).toBeTruthy();
+      expect(screen.queryByText(/Network failure/)).toBeNull();
+    });
+    expect(screen.queryByText(/no expiry timer available/)).toBeNull();
+  });
+
   /* Provisional-guest hook — only behind decided flag */
   it('renders provisional-guest hook only when decided flag set', () => {
     render(<BookingPage />);
