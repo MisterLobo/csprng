@@ -170,8 +170,8 @@ describe('BookingController (TKT-051a AC14/AC20/AC24)', () => {
       // snake_case provider_id is resolved and forwarded as camelCase
       expect(queryCalls).toHaveLength(1);
       expect(queryCalls[0].request.providerId).toBe('prov-1');
-      expect(queryCalls[0].request.startDate).toBe('2026-11-01');
-      expect(queryCalls[0].request.endDate).toBe('2026-11-01');
+      expect(queryCalls[0].request.startDate).toBe('2026-10-31');
+      expect(queryCalls[0].request.endDate).toBe('2026-11-02');
 
       // the create RPC carries the resolved camelCase fields
       expect(bookingCalls).toHaveLength(1);
@@ -232,8 +232,8 @@ describe('BookingController (TKT-051a AC14/AC20/AC24)', () => {
       // converted to YYYY-MM-DD (proto google.type.Date), not left empty.
       expect(queryCalls).toHaveLength(1);
       expect(queryCalls[0].request.providerId).toBe('prov-1');
-      expect(queryCalls[0].request.startDate).toBe('2026-11-01');
-      expect(queryCalls[0].request.endDate).toBe('2026-11-01');
+      expect(queryCalls[0].request.startDate).toBe('2026-10-31');
+      expect(queryCalls[0].request.endDate).toBe('2026-11-02');
 
       // Bearer rides BOTH gRPC hops — availability (querySlots) AND booking
       // (createBooking). Core's interceptor enforces bearer on both.

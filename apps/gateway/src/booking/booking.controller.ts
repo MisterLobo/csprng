@@ -140,13 +140,27 @@ export class BookingController {
       bodyFields['slot_start'] || bodyFields['slotStartUtc'] || '';
     const slotEndUtc = bodyFields['slot_end'] || bodyFields['slotEndUtc'] || '';
 
-    // Query availability to validate the window is on the provider's published schedule.
-    // This gives us the consumer-projected slots (bookable only, no hold_id/name/reason).
-    // const today = new Date()
+    // TKT-051a regression: core's QuerySlots window is half-open
+    // [start_date, end_date) in provider-local calendar dates
+    // (apps/core/internal/availability/validation.go:162). A same-day
+    // query (start == end) is an EMPTY range by construction, so the
+    // pre-flight below always saw an empty slot list and refused with
+    // SLOT_UNAVAILABLE. Send a ±1-day calendar window so the chosen
+    // slot's provider-local day is always inside the read.
+    const slotDayMs = Date.parse(slotStartUtc.slice(0, 10));
+    const padMs = 24 * 60 * 60 * 1000;
+    // NaN-safe: malformed input falls back to the raw calendar strings
+    // rather than crashing on toISOString (downstream refuses it anyway).
+    const slotShift = (ms: number) => {
+      if (!Number.isFinite(slotDayMs) || slotDayMs === 0) {
+        return slotStartUtc.slice(0, 10);
+      }
+      return new Date(slotDayMs + ms).toISOString().slice(0, 10);
+    };
     const availabilityReq: QuerySlotsRequest = {
       providerId,
-      startDate: slotStartUtc.slice(0, 10),
-      endDate: slotEndUtc.slice(0, 10),
+      startDate: slotShift(-padMs),
+      endDate: slotShift(padMs),
       cursor: '',
     };
 
