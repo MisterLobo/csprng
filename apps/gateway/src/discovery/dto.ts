@@ -73,6 +73,8 @@ export interface RankedPayload {
   audience: string;
   urgency: string;
   modelVersion: string;
+  /** Client-supplied time window (RFC 3339), when present and shape-valid. */
+  timeWindow?: TimeWindow;
 }
 
 /**
@@ -148,6 +150,33 @@ function isEnvelopeStringField(
   return value === undefined || isBoundedString(value);
 }
 
+/** RFC 3339 shape (full-date T full-time with required tz offset). */
+const RFC3339_RE =
+  /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Validate a client-supplied time window: RFC 3339 shape on both bounds,
+ * `Date.parse` validity, and `end > start`. Returns a type guard.
+ */
+export function isClientTimeWindowValid(value: unknown): value is TimeWindow {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const o = value as Record<string, unknown>;
+  if (typeof o.start !== 'string' || typeof o.end !== 'string') {
+    return false;
+  }
+  if (!RFC3339_RE.test(o.start) || !RFC3339_RE.test(o.end)) {
+    return false;
+  }
+  const startMs = Date.parse(o.start);
+  const endMs = Date.parse(o.end);
+  if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
+    return false;
+  }
+  return endMs > startMs;
+}
+
 /**
  * Validate the ranked POST body (the TKT-106a `PipelinePayload`).
  *
@@ -221,6 +250,17 @@ export function validateRankedPayload(
     const value = envelope[key];
     return typeof value === 'string' ? value : '';
   };
+  // Client-supplied time window: shape check only at the boundary; malformed
+  // values are dropped (fail-safe) rather than rejected, so a bad window
+  // never 500s the search — toSearchRequest falls back to the composed default.
+  let timeWindow: TimeWindow | undefined;
+  const rawTw = envelope['timeWindow'];
+  if (typeof rawTw === 'object' && rawTw !== null && !Array.isArray(rawTw)) {
+    const o = rawTw as Record<string, unknown>;
+    if (typeof o.start === 'string' && typeof o.end === 'string') {
+      timeWindow = { start: o.start, end: o.end };
+    }
+  }
   return {
     input: {
       serviceType: str('serviceType'),
@@ -229,6 +269,7 @@ export function validateRankedPayload(
       audience: str('audience'),
       urgency: str('urgency'),
       modelVersion: req['modelVersion'] as string,
+      ...(timeWindow !== undefined ? { timeWindow } : {}),
     },
   };
 }
@@ -282,10 +323,15 @@ function composeTimeWindow(now: Date = new Date()): TimeWindow {
  * downstream where a client defect would launder into a silent green 200.
  */
 export function toSearchRequest(payload: RankedPayload): SearchRequest {
+  const window =
+    payload.timeWindow !== undefined &&
+    isClientTimeWindowValid(payload.timeWindow)
+      ? payload.timeWindow
+      : composeTimeWindow();
   const envelope: StructuredEnvelope = {
     serviceType: payload.serviceType,
     subjectTags: payload.subject ? [payload.subject] : [],
-    timeWindow: composeTimeWindow(),
+    timeWindow: window,
     language: payload.language,
     audience: payload.audience,
     urgency: payload.urgency,
