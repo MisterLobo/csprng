@@ -5,9 +5,9 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** gateway, booking, availability
-- **Status:** qa
+- **Status:** done
 - **Responsible agent:** backend-lead
-- **Agents (lifecycle):** supervisor (author/cutter); supervisor (implementer, user-directed reconciliation run); supervisor (testing)
+- **Agents (lifecycle):** supervisor (author/cutter); supervisor (implementer, user-directed reconciliation run); supervisor (testing); backend-lead (QA/code review); backend-lead (closer)
 - **Created:** 2026-11-02
 - **Linked sessions:** `docs/sessions/2026-11-02.md`
 
@@ -74,10 +74,10 @@ Related: TKT-302/TKT-303 (production slot checker fold), TKT-304 (create RPC han
 
 ## Acceptance criteria
 
-- [ ] AC1 — Gateway app typecheck is clean: `npx tsc --noEmit -p tsconfig.app.json` in `apps/gateway` exits 0.
-- [ ] AC2 — Gateway booking suite is green: `bunx jest src/booking` in `apps/gateway` exits 0 with all suites passing (33 tests across 8 suites at cut).
-- [ ] AC3 — The unit contract for the corrected window is asserted: `grep -n "request.startDate).toBe('2026-10-31')" src/booking/booking.controller.spec.ts` in `apps/gateway` returns exactly 2 matches, and `request.endDate` is asserted `'2026-11-02'` for both.
-- [ ] AC4 — No debug instrumentation ships: `grep -c "console.log" src/booking/booking.controller.ts` in `apps/gateway` prints `0`.
+- [x] AC1 — Gateway app typecheck is clean: `npx tsc --noEmit -p tsconfig.app.json` in `apps/gateway` exits 0. **Verified (backend-lead re-run at review, 2026-11-03):** exit 0.
+- [x] AC2 — Gateway booking suite is green: `bunx jest src/booking` in `apps/gateway` exits 0 with all suites passing (33 tests across 8 suites at cut). **Verified (backend-lead re-run at review, 2026-11-03):** 8 suites / 33 tests passed, exit 0.
+- [x] AC3 — The unit contract for the corrected window is asserted: `grep -n "request.startDate).toBe('2026-10-31')" src/booking/booking.controller.spec.ts` in `apps/gateway` returns exactly 2 matches, and `request.endDate` is asserted `'2026-11-02'` for both. **Verified (backend-lead re-run at review, 2026-11-03):** exactly 2 matches for startDate (`:173`, `:235`) and exactly 2 for endDate `2026-11-02` (`:174`, `:236`).
+- [x] AC4 — No debug instrumentation ships: `grep -c "console.log" src/booking/booking.controller.ts` in `apps/gateway` prints `0`. **Verified (backend-lead re-run at review, 2026-11-03):** prints `0`.
 
 ## Verification
 
@@ -96,11 +96,16 @@ grpcurl d-1..d+1                                     → all-day slot list incl.
 | ---- | ------ | ---- |
 | apps/gateway/src/booking/booking.controller.ts | ±1-day pre-flight window + NaN-safe slotShift fallback + comment block | `7ebd8ec5` |
 | apps/gateway/src/booking/booking.controller.spec.ts | Two derived-date assertions updated to −1/+1 contract | `7ebd8ec5` |
+| docs/tickets/TKT-306-gateway-preflight-half-open-window.md · docs/tickets/README.md · docs/sessions/2026-11-03.md | Ticket cut + index row + session section | `2319116c` |
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-11-03 | backend-lead (re-run at review; the original post-fix unit run is recorded by the supervisor testing lane in `docs/sessions/2026-11-03.md`) | QA/unit gate | `npx tsc --noEmit -p tsconfig.app.json` → exit 0; `bunx jest src/booking` → 8 suites / 33 tests PASS, exit 0; `npx eslint apps/gateway/src/booking` → 0 errors / 40 warnings, all pre-existing `@typescript-eslint/no-explicit-any` / `no-unused-vars` findings on lines this diff did not touch — scoped follow-up, not this ticket's finding; AC3 greps → exactly 2 matches each; AC4 → prints `0`. The audited grade is filed in the code-review row below. |
+| 2026-11-03 | backend-lead (team lead — QA-stage code review of `7ebd8ec5`; reviewer is not the implementer, never the dev agent; preconditions verified: ticket paths clean, `Refs: TKT-306` footer on the landing commit) | QA-stage code review (seven-criterion) | **Code review — grade A — ACCEPT (A floor met; REQUESTED: none).** **A Quality A:** contract-cited comment block `booking.controller.ts:144-150` names core's half-open contract; derivation is a single closure `slotShift` (:151-158); `slotEndUtc` remains live for the create leg (:198-199) — no dead code; tsc clean. **B Pragmatic A:** `git diff --numstat` → `19+/5−` confined to the defective derivation block + `4/4` spec assertion updates; no drive-by, no generality. **C Secure A:** fail-closed downstream — malformed input falls back to raw truncated strings, core refuses `INVALID_DATE` (contract verified at `apps/core/internal/availability/validation.go:133`); no secrets/PII; no authz path touched. **D Production-grade A:** both modes exercised — no-infra fakes behind the gRPC DI seam in the green 33-test suite, prod mode live-validated per ticket Verification (16 slots, `transition: true`); the NaN-fallback is the resilience seam. Two non-blocking notes: (1) the `slotDayMs === 0` guard (:156) classifies epoch-date `'1970-01-01'` slots as malformed — unreachable for future-dated provider schedules, harmless; (2) a slot on core's future ceiling would make `endDate = ceiling+1` → core `WINDOW_TOO_WIDE`, which the catch maps to `BOOKING_READ_AUDIT_UNAVAILABLE` (edge, peripheral; candidate follow-up if a window-tuning ticket opens). **E Testability A:** outbound-request-shape assertions are deterministic; `slotStartUtc: 'x'` negatives (spec `:92/:106/:115`) execute the NaN-fallback — they died `RangeError: Invalid time value` pre-guard — though the fallback's returned window strings are not explicitly asserted (micro-note). **F Goal & Scope A:** gateway-only, core semantics untouched per scope, no stub, no contract drift; all 4 AC bars green. **G Hygiene A:** no deprecated API; eslint 0 errors; warnings all pre-existing on untouched lines. |
+| 2026-11-03 | backend-lead (close-out run) | doc-integrity gate | `node scripts/gate-doc-integrity.mjs` → exit 0; `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=282 PLACEHOLDER=1 UNDATED=0` — `VERDICT: PASS`. First close-out run registered one REGRESSION (`[L2/C13] docs/tickets/README.md:511 — index status 'qa' does not mirror the ticket header 'done'`), which was the close-out's own index mirror drift; the TKT-306 index row's status cell was updated to `done` in the same close-out commit and the gate re-ran clean (exit 0). |
+| 2026-11-03 | backend-lead (closer) | Close verdict | **CLOSED.** All 4 ACs ticked with executed evidence; QA/unit gate green (row 1); code review grade A (row 2); doc-integrity PASS REGRESSION=0 (row 3). Commits: `7ebd8ec5` (fix), `2319116c` (ticket/index/session cut), and the close-out docs commit carrying these rows plus the TKT-306 index-row status mirror (`docs/tickets/README.md`, `qa` → `done`, required by the L2/C13 mirror check) (Refs: TKT-306). Status → done in the same commit as the close-verdict row. |
 
 ## Risks / open questions
 
