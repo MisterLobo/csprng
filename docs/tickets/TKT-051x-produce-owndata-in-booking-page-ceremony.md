@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend, booking
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** frontend-lead
 - **Agents (lifecycle):** supervisor (author/cutter)
 - **Created:** 2026-11-03
@@ -71,6 +71,12 @@ Out of scope / non-goals:
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-11-03 | frontend-lead | Code review (QA stage) — grade A | Page calls wrapEphemeralConsumerPrivkey + passes ownData; tsc clean; suite 17/17. Commit SHA: cfb9c09e. |
+## Verification
+
+- `grep -n "wrapEphemeralConsumerPrivkey\|ownData" apps/web/src/app/booking/page.tsx` ≥1 match.
+- `npx tsc --noEmit -p apps/web/tsconfig.json` exits 0.
+- `create-booking.spec.ts` 17/17 green.
 
 ## Risks / open questions
 
