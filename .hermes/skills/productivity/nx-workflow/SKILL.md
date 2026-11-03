@@ -190,6 +190,14 @@ Terminal-based file writes (`sed -i`, `git apply`, `node -e > file`, `cat > file
 
 **Mechanism:** The terminal approval gate intercepts commands matching write-to-file patterns. The `patch` and `write_file` tools write directly through the Hermes API — they never route through the terminal gate.
 
+### Go Staticcheck Deprecation Gate (SA1019)
+
+The pre-commit deprecation gate runs `staticcheck -checks SA1019` on `apps/core`. A commit that introduces a deprecated call (e.g. `bun.In`) is refused even when the call is pre-existing elsewhere — the gate treats the new site as a new finding.
+
+**Rule:** In Go core, never use deprecated Bun helpers such as `bun.In`; use `bun.List` or `bun.Tuple` instead. When the gate refuses a commit, replace the deprecated call rather than editing the baseline. Do not use `--no-verify`.
+
+**Mechanism:** The gate compares findings against a pinned baseline dated at adoption; a new deprecated call at a previously-clean line is a NEW finding and blocks. Replacing the call keeps the baseline untouched and the commit clean.
+
 ### Direct Code Changes and Self-Verified Gating Before Pre-Flight
 
 The Supervisor is a router, not a doer. Before ANY file edit AND before calling any build/vet/test result, delegate the work and the verification. The draft-ticket pre-flight gate (TKT-258) runs the two read-only review lanes and every AC pass bar BEFORE any implementation dispatch; implementation commits are verified against the ACs and graded, not treated as "deliverable absent". A supervisor who reads files, runs `go build`/`go vet`/`go test`, or edits code before that loop has already bypassed the gate, and the ticket is not dispatchable. Also note the pre-flight loop is capped at 10 passes; after 10 HOLD verdicts the ticket closes permanently and is not reopened.
@@ -197,6 +205,10 @@ The Supervisor is a router, not a doer. Before ANY file edit AND before calling 
 **Rule:** (1) Do not run build/vet/test yourself — delegate it. (2) Do not edit files before the draft-ticket pre-flight ACCEPT. (3) If a pre-flight pass returns HOLD with a fix set, hand the fix set to the implementation lane, do not apply the fixes yourself, and re-run the loop.
 
 **Mechanism:** The promotion review-loop is the pre-flight gate that fires before ANY dispatch on a draft ticket; it enforces the two read-only lanes, the executable AC bars, and the 10-pass cap. Bypassing it ships un-reviewed, un-grepped code under a draft ticket and violates the promotion-then-dispatch ordering.
+
+**Pitfall — Investigate-to-ticket, not investigate-to-patch.** Investigation of a reported bug ends at a ticket plus a report to the user. Do not apply a speculative fix "to see if it helps" and then revert; if a fix is warranted it is implemented by the owning specialist under the ticket. A patch made during investigation is a code change without a ticket, without QA, and without an owner — it is not a fix, it is a hazard.
+
+**Mechanism:** Two corrections in one session: a hang was diagnosed, a speculative patch was applied and reverted twice, and the user had to say "you should make a ticket first." The correct sequence is diagnose → file ticket → delegate; the patch step belongs to the implementation lane, never to the investigating Supervisor.
 
 ### Fix Gates, Do Not Override or Wait on Them
 
@@ -586,6 +598,10 @@ A build may fail on errors unrelated to your ticket (unused vars, missing deps).
 Next.js client components cannot use absolute filesystem path imports ("server relative imports not implemented"). Use relative paths in `next.config.js` aliases.
 
 **Mechanism:** Next.js resolves aliases starting with `/` or absolute paths as server-relative, which fails in client components. Relative paths like `'../parser/pkg/parser.js'` work.
+
+### Nx test target does not honor --testPathPattern / --testNamePattern
+
+`npx nx test <project>` ignores `--testPathPattern` and `--testNamePattern` in this repo and runs the whole suite, so pass bars written with those flags cannot exit 0 as written. Run the spec directly with `bunx jest <path/to/spec.ts>` (and `-t 'name'` for a named test) from the app directory instead, and re-pin the ticket's AC pass bar to that command with a Decision log row recording why.
 
 ### Nx Project Graph Breakage
 
