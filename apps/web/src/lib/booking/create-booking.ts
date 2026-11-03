@@ -48,7 +48,9 @@ import {
   type RequestOptions,
 } from './api';
 import { loadCryptoBackend } from '../crk/wasm-crypto';
+import { openOwnDataKey } from '../crk/ceremony';
 import {
+  sealOwnDataCiphertext,
   sealBookingPiiForProvider,
   toBookingHandoff,
   type BookingHandoff,
@@ -87,10 +89,15 @@ export interface BookingSealInput {
   readonly piiPlaintext: Uint8Array;
   /** 32 B provider long-term public key, caller-supplied. */
   readonly providerLongtermPubkey: Uint8Array;
-  /** The already-produced long-term ciphertext, retained verbatim. */
-  readonly ciphertextLt: Uint8Array;
-  /** 12 B nonce belonging to `ciphertextLt`, carried with it. */
-  readonly ciphertextLtNonce: Uint8Array;
+  /** Own-data recovery material. Absent → Phase-0 degradation. */
+  readonly ownData: {
+    readonly crk: Uint8Array;
+    readonly wrappedKey: Uint8Array;
+    readonly wrappedNonce: Uint8Array;
+    readonly kekSalt: Uint8Array;
+    readonly tenantId: string;
+    readonly sub: string;
+  };
 }
 
 /** What a booking-create caller supplies. */
@@ -118,6 +125,14 @@ async function sealHandoffForProvider(
   seal: BookingSealInput,
 ): Promise<BookingHandoff> {
   const backend = await loadCryptoBackend();
+  const ownDataKey = openOwnDataKey(backend, seal.ownData);
+  const sealedLt = sealOwnDataCiphertext(backend, {
+    ownDataKey,
+    piiPlaintext: seal.piiPlaintext,
+    tenantId: seal.ownData.tenantId,
+    sub: seal.ownData.sub,
+    bookingId: seal.bookingId,
+  });
   // Two of the four context fields are the ceremony's own OUTPUTS — the
   // fresh per-booking salt and the fresh ephemeral public — and the seal
   // produces both internally, ignoring the caller's values. They are passed
@@ -138,8 +153,8 @@ async function sealHandoffForProvider(
       providerLongtermPubkey: seal.providerLongtermPubkey,
     },
     piiPlaintext: seal.piiPlaintext,
-    ciphertextLt: seal.ciphertextLt,
-    ciphertextLtNonce: seal.ciphertextLtNonce,
+    ciphertextLt: sealedLt.ct,
+    ciphertextLtNonce: sealedLt.nonce,
   });
   // A CSPRNG draw of 32 B is never all zero, so this proves the seal minted
   // its own salt and ephemeral public instead of adopting the placeholders
