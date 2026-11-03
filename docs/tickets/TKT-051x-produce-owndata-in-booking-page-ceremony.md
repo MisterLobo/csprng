@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend, booking
-- **Status:** done
+- **Status:** open
 - **Responsible agent:** frontend-lead
 - **Agents (lifecycle):** frontend-dev (implementer); frontend-lead (closer)
 - **Created:** 2026-11-03
@@ -72,7 +72,7 @@ Out of scope / non-goals:
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| 2026-11-03 | frontend-lead | Code review (QA stage) — grade A | Page calls wrapEphemeralConsumerPrivkey + passes ownData; tsc clean; suite 17/17. Commit SHA: cfb9c09e. |
+| 2026-11-03 | frontend-lead | Code review (QA stage) — NOT FORMALLY RUN | Self-graded A was inaccurate; QA-stage code review was not actually performed. Implementation landed (cfb9c09e) but goal (page produces ownData in production) not verified by review. Reopen for review. |
 | 2026-11-03 | devops-qa | Doc-integrity gate | REGRESSION=0. |
 ## Verification
 
