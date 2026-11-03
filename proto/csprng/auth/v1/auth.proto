@@ -80,6 +80,21 @@ service AuthService {
   // row-existence oracle).
   rpc StoreWrappedKeys(StoreWrappedKeysRequest) returns (StoreWrappedKeysResponse);
 
+  // Provider long-term keypair store (TKT-051o): the provider client's
+  // X25519 keypair wraps, authenticated by the Core JWT in
+  // `authorization: *** metadata; the tenant is read from the JWT claims
+  // only, never from the request. The request carries NO provider id —
+  // the handler resolves the row solely from `claims.Subject`, so a
+  // caller cannot name another provider's row. The four blobs are
+  // opaque bytes exactly as sealed by the client ceremony; the server
+  // never interprets them (ADR-001 non-unwrap rule, ADR-026 §3). The
+  // response carries stored lengths only (no key bytes echoed). Until
+  // the provider-row ownership linkage lands (TKT-125p), the handler is
+  // a refusal shell: it validates shape and roles, then refuses with
+  // Unimplemented and writes nothing — the executing write is
+  // TKT-051r's.
+  rpc StoreProviderWrappedKeys(StoreProviderWrappedKeysRequest) returns (StoreProviderWrappedKeysResponse);
+
   // Caller-identity read (TKT-125n): the caller's own tenant users-row
   // id under the tenant-bound registration bootstrap credential. The
   // request carries no tenancy and no identity fields — identity is
@@ -91,6 +106,17 @@ service AuthService {
   // transport shape is INVALID_ARGUMENT; an unreachable tenant or DB
   // is UNAVAILABLE (never a denial).
   rpc ReadCallerIdentity(ReadCallerIdentityRequest) returns (ReadCallerIdentityResponse);
+
+  // Provider pubkey read (TKT-125v): return the provider's long-term
+  // X25519 public key (`providers.pubkey`) for a provider id inside the
+  // caller's tenant schema. Authenticated by the Core JWT in
+  // `authorization` metadata; the tenant comes from the JWT claims alone,
+  // so a caller addresses exactly its own tenant. A malformed provider id
+  // is INVALID_ARGUMENT (transport shape, not a verdict); a missing row
+  // or an unprovisioned pubkey (`'[]'` default or not exactly 32 bytes)
+  // collapses onto the generic miss (NotFound, no oracle). No wrapped or
+  // private key material crosses this wire.
+  rpc FetchProviderPubkey(FetchProviderPubkeyRequest) returns (FetchProviderPubkeyResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -358,6 +384,36 @@ message StoreWrappedKeysResponse {
 }
 
 // ---------------------------------------------------------------------------
+// StoreProviderWrappedKeys — TKT-051o: provider long-term keypair store.
+// ---------------------------------------------------------------------------
+//
+// The request carries no provider id: the row is resolved solely from the
+// validated claim (`claims.Subject`) by the handler. All four blobs are
+// required and non-empty; a missing/empty position is INVALID_ARGUMENT.
+// The response carries stored lengths only — no key bytes are echoed.
+
+message StoreProviderWrappedKeysRequest {
+  // Provider long-term X25519 public key, exactly 32 bytes, as generated
+  // by the client ceremony.
+  bytes pubkey = 1;
+  // The private half wrapped under the provider KEK (TKT-125d
+  // construction), exactly 48 bytes (32 B plaintext + 16 B AES-GCM tag).
+  bytes wrapped_privkey = 2;
+  // The wrap's first-class nonce, exactly 12 bytes.
+  bytes wrapped_privkey_nonce = 3;
+  // The KEK salt drawn fresh for this wrap, exactly 32 bytes.
+  bytes kek_salt = 4;
+}
+
+message StoreProviderWrappedKeysResponse {
+  // Stored lengths only — no key bytes cross back.
+  int64 pubkey_len = 1;
+  int64 wrapped_privkey_len = 2;
+  int64 wrapped_privkey_nonce_len = 3;
+  int64 kek_salt_len = 4;
+}
+
+// ---------------------------------------------------------------------------
 // ReadCallerIdentity — TKT-125n: the caller's own users-row id.
 // ---------------------------------------------------------------------------
 //
@@ -377,4 +433,22 @@ message ReadCallerIdentityResponse {
   // The caller's tenant users-row id (`users.id`, UUID string) inside
   // the credential-bound tenant — the value the store leg consumes.
   string user_id = 1;
+}
+
+// ---------------------------------------------------------------------------
+// FetchProviderPubkey — TKT-125v: provider long-term X25519 public key.
+// ---------------------------------------------------------------------------
+
+message FetchProviderPubkeyRequest {
+  // Provider-row id (`providers.id`, UUID string) inside the JWT tenant.
+  // Malformed ids are INVALID_ARGUMENT (transport shape, not a verdict);
+  // unknown ids collapse onto the generic miss (no row-existence oracle).
+  string provider_id = 1;
+}
+
+message FetchProviderPubkeyResponse {
+  // The 32-byte provider long-term X25519 public key exactly as stored
+  // (`providers.pubkey`). Empty only on the miss path, which returns the
+  // generic NotFound instead — a defined empty value is never served.
+  bytes pubkey = 1;
 }

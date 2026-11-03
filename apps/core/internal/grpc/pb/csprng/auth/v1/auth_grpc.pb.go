@@ -19,12 +19,14 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	AuthService_ExchangeAssertion_FullMethodName       = "/csprng.auth.v1.AuthService/ExchangeAssertion"
-	AuthService_RevokeToken_FullMethodName             = "/csprng.auth.v1.AuthService/RevokeToken"
-	AuthService_MintBootstrapCredential_FullMethodName = "/csprng.auth.v1.AuthService/MintBootstrapCredential"
-	AuthService_FetchWrappedKeys_FullMethodName        = "/csprng.auth.v1.AuthService/FetchWrappedKeys"
-	AuthService_StoreWrappedKeys_FullMethodName        = "/csprng.auth.v1.AuthService/StoreWrappedKeys"
-	AuthService_ReadCallerIdentity_FullMethodName      = "/csprng.auth.v1.AuthService/ReadCallerIdentity"
+	AuthService_ExchangeAssertion_FullMethodName        = "/csprng.auth.v1.AuthService/ExchangeAssertion"
+	AuthService_RevokeToken_FullMethodName              = "/csprng.auth.v1.AuthService/RevokeToken"
+	AuthService_MintBootstrapCredential_FullMethodName  = "/csprng.auth.v1.AuthService/MintBootstrapCredential"
+	AuthService_FetchWrappedKeys_FullMethodName         = "/csprng.auth.v1.AuthService/FetchWrappedKeys"
+	AuthService_StoreWrappedKeys_FullMethodName         = "/csprng.auth.v1.AuthService/StoreWrappedKeys"
+	AuthService_StoreProviderWrappedKeys_FullMethodName = "/csprng.auth.v1.AuthService/StoreProviderWrappedKeys"
+	AuthService_ReadCallerIdentity_FullMethodName       = "/csprng.auth.v1.AuthService/ReadCallerIdentity"
+	AuthService_FetchProviderPubkey_FullMethodName      = "/csprng.auth.v1.AuthService/FetchProviderPubkey"
 )
 
 // AuthServiceClient is the client API for AuthService service.
@@ -104,6 +106,20 @@ type AuthServiceClient interface {
 	// tenant; a missing row reads as the generic denial (no
 	// row-existence oracle).
 	StoreWrappedKeys(ctx context.Context, in *StoreWrappedKeysRequest, opts ...grpc.CallOption) (*StoreWrappedKeysResponse, error)
+	// Provider long-term keypair store (TKT-051o): the provider client's
+	// X25519 keypair wraps, authenticated by the Core JWT in
+	// `authorization: *** metadata; the tenant is read from the JWT claims
+	// only, never from the request. The request carries NO provider id —
+	// the handler resolves the row solely from `claims.Subject`, so a
+	// caller cannot name another provider's row. The four blobs are
+	// opaque bytes exactly as sealed by the client ceremony; the server
+	// never interprets them (ADR-001 non-unwrap rule, ADR-026 §3). The
+	// response carries stored lengths only (no key bytes echoed). Until
+	// the provider-row ownership linkage lands (TKT-125p), the handler is
+	// a refusal shell: it validates shape and roles, then refuses with
+	// Unimplemented and writes nothing — the executing write is
+	// TKT-051r's.
+	StoreProviderWrappedKeys(ctx context.Context, in *StoreProviderWrappedKeysRequest, opts ...grpc.CallOption) (*StoreProviderWrappedKeysResponse, error)
 	// Caller-identity read (TKT-125n): the caller's own tenant users-row
 	// id under the tenant-bound registration bootstrap credential. The
 	// request carries no tenancy and no identity fields — identity is
@@ -115,6 +131,16 @@ type AuthServiceClient interface {
 	// transport shape is INVALID_ARGUMENT; an unreachable tenant or DB
 	// is UNAVAILABLE (never a denial).
 	ReadCallerIdentity(ctx context.Context, in *ReadCallerIdentityRequest, opts ...grpc.CallOption) (*ReadCallerIdentityResponse, error)
+	// Provider pubkey read (TKT-125v): return the provider's long-term
+	// X25519 public key (`providers.pubkey`) for a provider id inside the
+	// caller's tenant schema. Authenticated by the Core JWT in
+	// `authorization` metadata; the tenant comes from the JWT claims alone,
+	// so a caller addresses exactly its own tenant. A malformed provider id
+	// is INVALID_ARGUMENT (transport shape, not a verdict); a missing row
+	// or an unprovisioned pubkey (`'[]'` default or not exactly 32 bytes)
+	// collapses onto the generic miss (NotFound, no oracle). No wrapped or
+	// private key material crosses this wire.
+	FetchProviderPubkey(ctx context.Context, in *FetchProviderPubkeyRequest, opts ...grpc.CallOption) (*FetchProviderPubkeyResponse, error)
 }
 
 type authServiceClient struct {
@@ -175,10 +201,30 @@ func (c *authServiceClient) StoreWrappedKeys(ctx context.Context, in *StoreWrapp
 	return out, nil
 }
 
+func (c *authServiceClient) StoreProviderWrappedKeys(ctx context.Context, in *StoreProviderWrappedKeysRequest, opts ...grpc.CallOption) (*StoreProviderWrappedKeysResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StoreProviderWrappedKeysResponse)
+	err := c.cc.Invoke(ctx, AuthService_StoreProviderWrappedKeys_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *authServiceClient) ReadCallerIdentity(ctx context.Context, in *ReadCallerIdentityRequest, opts ...grpc.CallOption) (*ReadCallerIdentityResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ReadCallerIdentityResponse)
 	err := c.cc.Invoke(ctx, AuthService_ReadCallerIdentity_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *authServiceClient) FetchProviderPubkey(ctx context.Context, in *FetchProviderPubkeyRequest, opts ...grpc.CallOption) (*FetchProviderPubkeyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FetchProviderPubkeyResponse)
+	err := c.cc.Invoke(ctx, AuthService_FetchProviderPubkey_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -262,6 +308,20 @@ type AuthServiceServer interface {
 	// tenant; a missing row reads as the generic denial (no
 	// row-existence oracle).
 	StoreWrappedKeys(context.Context, *StoreWrappedKeysRequest) (*StoreWrappedKeysResponse, error)
+	// Provider long-term keypair store (TKT-051o): the provider client's
+	// X25519 keypair wraps, authenticated by the Core JWT in
+	// `authorization: *** metadata; the tenant is read from the JWT claims
+	// only, never from the request. The request carries NO provider id —
+	// the handler resolves the row solely from `claims.Subject`, so a
+	// caller cannot name another provider's row. The four blobs are
+	// opaque bytes exactly as sealed by the client ceremony; the server
+	// never interprets them (ADR-001 non-unwrap rule, ADR-026 §3). The
+	// response carries stored lengths only (no key bytes echoed). Until
+	// the provider-row ownership linkage lands (TKT-125p), the handler is
+	// a refusal shell: it validates shape and roles, then refuses with
+	// Unimplemented and writes nothing — the executing write is
+	// TKT-051r's.
+	StoreProviderWrappedKeys(context.Context, *StoreProviderWrappedKeysRequest) (*StoreProviderWrappedKeysResponse, error)
 	// Caller-identity read (TKT-125n): the caller's own tenant users-row
 	// id under the tenant-bound registration bootstrap credential. The
 	// request carries no tenancy and no identity fields — identity is
@@ -273,6 +333,16 @@ type AuthServiceServer interface {
 	// transport shape is INVALID_ARGUMENT; an unreachable tenant or DB
 	// is UNAVAILABLE (never a denial).
 	ReadCallerIdentity(context.Context, *ReadCallerIdentityRequest) (*ReadCallerIdentityResponse, error)
+	// Provider pubkey read (TKT-125v): return the provider's long-term
+	// X25519 public key (`providers.pubkey`) for a provider id inside the
+	// caller's tenant schema. Authenticated by the Core JWT in
+	// `authorization` metadata; the tenant comes from the JWT claims alone,
+	// so a caller addresses exactly its own tenant. A malformed provider id
+	// is INVALID_ARGUMENT (transport shape, not a verdict); a missing row
+	// or an unprovisioned pubkey (`'[]'` default or not exactly 32 bytes)
+	// collapses onto the generic miss (NotFound, no oracle). No wrapped or
+	// private key material crosses this wire.
+	FetchProviderPubkey(context.Context, *FetchProviderPubkeyRequest) (*FetchProviderPubkeyResponse, error)
 	mustEmbedUnimplementedAuthServiceServer()
 }
 
@@ -298,8 +368,14 @@ func (UnimplementedAuthServiceServer) FetchWrappedKeys(context.Context, *FetchWr
 func (UnimplementedAuthServiceServer) StoreWrappedKeys(context.Context, *StoreWrappedKeysRequest) (*StoreWrappedKeysResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method StoreWrappedKeys not implemented")
 }
+func (UnimplementedAuthServiceServer) StoreProviderWrappedKeys(context.Context, *StoreProviderWrappedKeysRequest) (*StoreProviderWrappedKeysResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StoreProviderWrappedKeys not implemented")
+}
 func (UnimplementedAuthServiceServer) ReadCallerIdentity(context.Context, *ReadCallerIdentityRequest) (*ReadCallerIdentityResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReadCallerIdentity not implemented")
+}
+func (UnimplementedAuthServiceServer) FetchProviderPubkey(context.Context, *FetchProviderPubkeyRequest) (*FetchProviderPubkeyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method FetchProviderPubkey not implemented")
 }
 func (UnimplementedAuthServiceServer) mustEmbedUnimplementedAuthServiceServer() {}
 func (UnimplementedAuthServiceServer) testEmbeddedByValue()                     {}
@@ -412,6 +488,24 @@ func _AuthService_StoreWrappedKeys_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AuthService_StoreProviderWrappedKeys_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StoreProviderWrappedKeysRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AuthServiceServer).StoreProviderWrappedKeys(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AuthService_StoreProviderWrappedKeys_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AuthServiceServer).StoreProviderWrappedKeys(ctx, req.(*StoreProviderWrappedKeysRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AuthService_ReadCallerIdentity_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ReadCallerIdentityRequest)
 	if err := dec(in); err != nil {
@@ -426,6 +520,24 @@ func _AuthService_ReadCallerIdentity_Handler(srv interface{}, ctx context.Contex
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AuthServiceServer).ReadCallerIdentity(ctx, req.(*ReadCallerIdentityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AuthService_FetchProviderPubkey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FetchProviderPubkeyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AuthServiceServer).FetchProviderPubkey(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AuthService_FetchProviderPubkey_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AuthServiceServer).FetchProviderPubkey(ctx, req.(*FetchProviderPubkeyRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -458,8 +570,16 @@ var AuthService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _AuthService_StoreWrappedKeys_Handler,
 		},
 		{
+			MethodName: "StoreProviderWrappedKeys",
+			Handler:    _AuthService_StoreProviderWrappedKeys_Handler,
+		},
+		{
 			MethodName: "ReadCallerIdentity",
 			Handler:    _AuthService_ReadCallerIdentity_Handler,
+		},
+		{
+			MethodName: "FetchProviderPubkey",
+			Handler:    _AuthService_FetchProviderPubkey_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
