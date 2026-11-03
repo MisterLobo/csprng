@@ -7,7 +7,7 @@
 - **Tags:** frontend, backend, crypto
 - **Status:** draft
 - **Responsible agent:** backend-dev
-- **Agents (lifecycle):** supervisor (author/cutter)
+- **Agents (lifecycle):** project-manager (author/cutter)
 - **Created:** 2026-11-03
 - **Linked sessions:** `docs/sessions/2026-11-03.md`
 - **Parent:** [TKT-125](TKT-125-l1-client-root-key-booking-pii.md) (`in-progress`) — this is `TKT-125v`, a lettered slice of that parent. It closes the named handoff recorded on [TKT-125m:134](TKT-125m-booking-ephemeral-dhke-wiring.md) ("the provider long-term pubkey has no client fetch surface") and the matching out-of-scope line on [TKT-263:33](TKT-263-booking-create-live-route.md). It also delivers parent Phase 3 step 2 ("Fetch provider_pubkey from server", `TKT-125:166`), which is unbuilt today.
