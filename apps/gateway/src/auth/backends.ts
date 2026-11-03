@@ -188,6 +188,21 @@ export interface CoreAuthBackend {
     input: { providerId: string },
     ctx: BackendCallContext,
   ): Promise<{ pubkey: Buffer }>;
+  /** TKT-051o: store the provider long-term keypair wrap via Core
+   *  (`StoreProviderWrappedKeys`). Identity rides the bearer metadata
+   *  (Core resolves the row from the claim — the request carries NO
+   *  provider id); the four blobs cross as raw proto `bytes`,
+   *  opaque (never unwrapped/derived/logged). The response carries
+   *  stored lengths only (no key bytes echoed). */
+  storeProviderWrappedKeys(
+    input: { blobs: ProviderWrappedKeysBlobs },
+    ctx: BackendCallContext,
+  ): Promise<{
+    pubkeyLen: number;
+    wrappedPrivkeyLen: number;
+    wrappedPrivkeyNonceLen: number;
+    kekSaltLen: number;
+  }>;
 }
 
 /**
@@ -267,6 +282,20 @@ export interface WrappedKeysBlobs {
  * all, and leave the shape judgement to the Core writer — it never
  * substitutes a value for an absent position.
  */
+/**
+ * TKT-051o: the four opaque provider keypair blobs the client
+ * ceremony posts (pubkey, wrapped privkey, wrap nonce, KEK salt).
+ * Every field is ciphertext or non-secret salt/nonce bytes; the
+ * Gateway treats all four as opaque (never unwrapped, never logged,
+ * raw proto `bytes` on the Core leg, base64 only at the HTTP edge).
+ */
+export interface ProviderWrappedKeysBlobs {
+  pubkey: Buffer;
+  wrappedPrivkey: Buffer;
+  wrappedPrivkeyNonce: Buffer;
+  kekSalt: Buffer;
+}
+
 export interface StoreWrappedKeysBlobs {
   wrappedCrk: Buffer;
   wrappedCrkNonce: Buffer;
@@ -823,6 +852,51 @@ export class CoreAuthGrpcBackend
       return { pubkey: Buffer.from(response.pubkey) };
     } catch (err) {
       throw toBackendError('FetchProviderPubkey', ctx, err);
+    }
+  }
+
+  /**
+   * TKT-051o: Core `StoreProviderWrappedKeys` thin client
+   * (opaque-bytes proxy). The four blobs cross as raw proto `bytes`
+   * and are NEVER unwrapped, derived from, or interpreted here
+   * (ADR-001 non-unwrap rule) — forwarded verbatim, never logged.
+   * Identity rides the bearer metadata (Core resolves the row from
+   * the claim — the request carries NO provider id). The response
+   * carries stored lengths only (no key bytes echoed).
+   */
+  async storeProviderWrappedKeys(
+    input: { blobs: ProviderWrappedKeysBlobs },
+    ctx: BackendCallContext,
+  ): Promise<{
+    pubkeyLen: number;
+    wrappedPrivkeyLen: number;
+    wrappedPrivkeyNonceLen: number;
+    kekSaltLen: number;
+  }> {
+    try {
+      const response = await firstValueFrom(
+        this.auth
+          .storeProviderWrappedKeys(
+            {
+              pubkey: toProtoBytes(input.blobs.pubkey),
+              wrappedPrivkey: toProtoBytes(input.blobs.wrappedPrivkey),
+              wrappedPrivkeyNonce: toProtoBytes(
+                input.blobs.wrappedPrivkeyNonce,
+              ),
+              kekSalt: toProtoBytes(input.blobs.kekSalt),
+            },
+            metadataFor(ctx),
+          )
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return {
+        pubkeyLen: response.pubkeyLen,
+        wrappedPrivkeyLen: response.wrappedPrivkeyLen,
+        wrappedPrivkeyNonceLen: response.wrappedPrivkeyNonceLen,
+        kekSaltLen: response.kekSaltLen,
+      };
+    } catch (err) {
+      throw toBackendError('StoreProviderWrappedKeys', ctx, err);
     }
   }
 }

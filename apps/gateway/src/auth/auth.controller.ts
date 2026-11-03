@@ -19,6 +19,7 @@ import {
   parseValidateBody,
   parseEnrollBody,
   parseWrappedKeysBody,
+  parseProviderWrappedKeysBody,
   parseIdentityBody,
   toAuthEnvelope,
   toWrappedKeysResponse,
@@ -340,6 +341,55 @@ export class AuthController {
     }
     const blobs = await this.auth.fetchWrappedKeys(ctx);
     return { ...toWrappedKeysResponse(blobs) };
+  }
+
+  /**
+   * TKT-051o: `POST /api/v1/auth/provider-wrapped-keys` — store the
+   * caller's provider long-term keypair wrap via Core
+   * (`StoreProviderWrappedKeys`) and return the stored lengths.
+   * Thin-proxy: boundary validation only (400 — the four base64
+   * blobs, no kind, no provider id, no tenancy), identity is the
+   * bearer (Core resolves the row from the claim), the blobs are
+   * opaque/never logged, Core down surfaces as generic 503
+   * `upstream_unavailable`. The response carries stored lengths
+   * only (no key bytes echoed).
+   */
+  @Public()
+  @Post('provider-wrapped-keys')
+  @HttpCode(200)
+  async storeProviderWrappedKeys(
+    @Body() body: unknown,
+    @Headers('x-request-id') requestIdHeader?: string,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const requestId = requestIdHeader?.trim() || randomUUID();
+    const ctx = authContext(requestId, extractBearerToken(authorization));
+    const parsed = parseProviderWrappedKeysBody(body);
+    if ('failure' in parsed) {
+      this.fail(
+        parsed.failure.code,
+        parsed.failure.message,
+        requestId,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    const out = await this.auth.storeProviderWrappedKeys(
+      {
+        blobs: {
+          pubkey: parsed.input.pubkey,
+          wrappedPrivkey: parsed.input.wrappedPrivkey,
+          wrappedPrivkeyNonce: parsed.input.wrappedPrivkeyNonce,
+          kekSalt: parsed.input.kekSalt,
+        },
+      },
+      ctx,
+    );
+    return {
+      pubkey_len: out.pubkeyLen,
+      wrapped_privkey_len: out.wrappedPrivkeyLen,
+      wrapped_privkey_nonce_len: out.wrappedPrivkeyNonceLen,
+      kek_salt_len: out.kekSaltLen,
+    };
   }
 
   /**

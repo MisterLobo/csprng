@@ -22,6 +22,7 @@ import {
   type CoreAuthBackend,
   type CoreToken,
   type SignalAuthBackend,
+  type ProviderWrappedKeysBlobs,
   type StoreWrappedKeysBlobs,
   type WrappedKeysBlobs,
 } from './backends';
@@ -143,6 +144,10 @@ interface StubCalls {
   }>;
   mintBootstrap: Array<{ userId: string }>;
   identity: Array<{ bearer: string | undefined }>;
+  providerKeys: Array<{
+    blobs: ProviderWrappedKeysBlobs;
+    bearer: string | undefined;
+  }>;
 }
 
 function makeStubs(
@@ -246,6 +251,32 @@ function makeStubs(
           );
         }
         return { stored: true };
+      },
+      storeProviderWrappedKeys: async (input, ctx) => {
+        calls.providerKeys.push({
+          blobs: {
+            pubkey: Buffer.from(input.blobs.pubkey),
+            wrappedPrivkey: Buffer.from(input.blobs.wrappedPrivkey),
+            wrappedPrivkeyNonce: Buffer.from(input.blobs.wrappedPrivkeyNonce),
+            kekSalt: Buffer.from(input.blobs.kekSalt),
+          },
+          bearer: ctx.bearerToken,
+        });
+        maybeFail('storeProviderWrappedKeys');
+        // Same mock-Core validation posture as the other legs: no
+        // bearer means Core would deny UNAUTHENTICATED (generic 401).
+        if (!ctx.bearerToken) {
+          throw new BackendError(
+            status.UNAUTHENTICATED,
+            'StoreProviderWrappedKeys: missing credentials',
+          );
+        }
+        return {
+          pubkeyLen: input.blobs.pubkey.length,
+          wrappedPrivkeyLen: input.blobs.wrappedPrivkey.length,
+          wrappedPrivkeyNonceLen: input.blobs.wrappedPrivkeyNonce.length,
+          kekSaltLen: input.blobs.kekSalt.length,
+        };
       },
       mintBootstrapCredential: async (input) => {
         calls.mintBootstrap.push({ userId: input.userId });
@@ -368,6 +399,7 @@ describe('Auth thin-proxy gateway slice', () => {
       storeKeys: [],
       mintBootstrap: [],
       identity: [],
+      providerKeys: [],
     };
     const stubs = makeStubs(calls);
     const started = await startApp(stubs);
@@ -720,6 +752,7 @@ describe('Auth thin-proxy gateway slice', () => {
         storeKeys: [],
         mintBootstrap: [],
         identity: [],
+        providerKeys: [],
       };
       const stubs = makeStubs(localCalls, {
         fail: new BackendError(status.UNAVAILABLE, 'FetchWrappedKeys: down'),
@@ -875,6 +908,7 @@ describe('Auth thin-proxy gateway slice', () => {
         storeKeys: [],
         mintBootstrap: [],
         identity: [],
+        providerKeys: [],
       };
     }
 
@@ -1036,6 +1070,82 @@ describe('Auth thin-proxy gateway slice', () => {
     });
   });
 
+  describe('TKT-051o provider-wrapped-keys store leg', () => {
+    const PROVIDER_BEARER = { authorization: 'Bearer provider-core-jwt' };
+    const PROVIDER_BLOBS = {
+      pubkey: B64('provider-pubkey-32bytes-fixed-len-0000'),
+      wrapped_privkey: B64('provider-wrapped-privkey-48-byte-len-000'),
+      wrapped_privkey_nonce: B64('provider-nonce'),
+      kek_salt: B64('provider-kek-salt-32-byte-len-000000000'),
+    };
+
+    it('stores provider wrapped keys', async () => {
+      const before = calls.providerKeys.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/provider-wrapped-keys`,
+        { ...PROVIDER_BLOBS },
+        PROVIDER_BEARER,
+      );
+      expect(code).toBe(200);
+      expect(body).toEqual(
+        expect.objectContaining({
+          pubkey_len: Buffer.from('provider-pubkey-32bytes-fixed-len-0000')
+            .length,
+          wrapped_privkey_len: Buffer.from(
+            'provider-wrapped-privkey-48-byte-len-000',
+          ).length,
+          wrapped_privkey_nonce_len: Buffer.from('provider-nonce').length,
+          kek_salt_len: Buffer.from('provider-kek-salt-32-byte-len-000000000')
+            .length,
+        }),
+      );
+      // The four blobs rode to Core verbatim (base64 edge in,
+      // decoded bytes on the RPC leg, byte-identical), with no
+      // provider id — identity is the bearer.
+      expect(calls.providerKeys.length).toBe(before + 1);
+      const last = calls.providerKeys[calls.providerKeys.length - 1];
+      expect(last?.bearer).toBe('provider-core-jwt');
+      expect(
+        last?.blobs.pubkey.equals(
+          Buffer.from('provider-pubkey-32bytes-fixed-len-0000'),
+        ),
+      ).toBe(true);
+      expect(
+        last?.blobs.wrappedPrivkey.equals(
+          Buffer.from('provider-wrapped-privkey-48-byte-len-000'),
+        ),
+      ).toBe(true);
+      expect(
+        last?.blobs.wrappedPrivkeyNonce.equals(Buffer.from('provider-nonce')),
+      ).toBe(true);
+      expect(
+        last?.blobs.kekSalt.equals(
+          Buffer.from('provider-kek-salt-32-byte-len-000000000'),
+        ),
+      ).toBe(true);
+    });
+
+    it('rejects a missing blob (400)', async () => {
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/provider-wrapped-keys`,
+        { pubkey: PROVIDER_BLOBS.pubkey },
+        PROVIDER_BEARER,
+      );
+      expect(code).toBe(400);
+      expect(body['code']).toBe('validation_failed');
+    });
+
+    it('fails 503 upstream_unavailable with no backend wired', async () => {
+      const { status: code, body } = await postJson(
+        `${baseUrl}/api/v1/auth/provider-wrapped-keys`,
+        { ...PROVIDER_BLOBS },
+        PROVIDER_BEARER,
+      );
+      expect(code).toBe(503);
+      expect(body['code']).toBe('upstream_unavailable');
+    });
+  });
+
   describe('TKT-125k wrapped-keys store leg', () => {
     const STORE_BEARER = { authorization: 'Bearer bootstrap-for-bound-tenant' };
     const STORE_USER = '123e4567-e89b-12d3-a456-426614174000';
@@ -1154,6 +1264,7 @@ describe('Auth thin-proxy gateway slice', () => {
         storeKeys: [],
         mintBootstrap: [],
         identity: [],
+        providerKeys: [],
       };
       const stubs = makeStubs(localCalls, {
         fail: new BackendError(status.UNAVAILABLE, 'StoreWrappedKeys: down'),
@@ -1359,6 +1470,7 @@ describe('Auth thin-proxy gateway slice', () => {
         storeKeys: [],
         mintBootstrap: [],
         identity: [],
+        providerKeys: [],
       };
       const stubs = makeStubs(localCalls, {
         fail: new BackendError(status.UNAVAILABLE, 'ReadCallerIdentity: down'),
@@ -1494,6 +1606,7 @@ describe('Auth thin-proxy gateway slice', () => {
         storeKeys: [],
         mintBootstrap: [],
         identity: [],
+        providerKeys: [],
       };
       const stubs = makeStubs(localCalls, {
         fail: new BackendError(
@@ -1533,6 +1646,7 @@ describe('Auth thin-proxy gateway slice', () => {
         storeKeys: [],
         mintBootstrap: [],
         identity: [],
+        providerKeys: [],
       };
       const revokedCalls: StubCalls = {
         startLogin: [],
@@ -1544,6 +1658,7 @@ describe('Auth thin-proxy gateway slice', () => {
         storeKeys: [],
         mintBootstrap: [],
         identity: [],
+        providerKeys: [],
       };
       const reuseModule = await Test.createTestingModule({
         controllers: [AuthController],
@@ -1871,6 +1986,7 @@ describe('Auth thin-proxy gateway slice', () => {
         storeKeys: [],
         mintBootstrap: [],
         identity: [],
+        providerKeys: [],
       };
       const stubs = makeStubs(calls);
       stubs.core.fetchWrappedKeys = async (input, ctx) => {

@@ -677,6 +677,62 @@ export function toWrappedKeysResponse(blobs: {
 }
 
 /**
+ * TKT-051o provider keypair store: `POST /api/v1/auth/provider-wrapped-keys`.
+ *
+ * The edge body is lowercase snake_case, no `kind`, no provider id,
+ * no `user_id`: `{ pubkey, wrapped_privkey, wrapped_privkey_nonce,
+ * kek_salt }` — all four required, base64-decoded via
+ * `decodeBase64Field`, any missing/empty/undecodable value is a 400.
+ * The response carries stored lengths only (no key bytes echoed):
+ * `{ pubkey_len, wrapped_privkey_len, wrapped_privkey_nonce_len,
+ * kek_salt_len }`. Identity is the bearer (Core resolves the row
+ * from the claim); the blobs are opaque (never unwrapped/derived/
+ * logged), forwarded verbatim as raw proto `bytes` on the Core leg.
+ */
+export interface ProviderWrappedKeysStoreRequest {
+  pubkey: Buffer;
+  wrappedPrivkey: Buffer;
+  wrappedPrivkeyNonce: Buffer;
+  kekSalt: Buffer;
+}
+
+export function parseProviderWrappedKeysBody(
+  body: unknown,
+): { input: ProviderWrappedKeysStoreRequest } | { failure: ValidationFailure } {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return {
+      failure: { code: 'validation_failed', message: 'request body required' },
+    };
+  }
+  const record = body as Record<string, unknown>;
+  const pubkey = decodeBase64Field(record['pubkey']);
+  const wrappedPrivkey = decodeBase64Field(record['wrapped_privkey']);
+  const wrappedPrivkeyNonce = decodeBase64Field(
+    record['wrapped_privkey_nonce'],
+  );
+  const kekSalt = decodeBase64Field(record['kek_salt']);
+  if (!pubkey || !wrappedPrivkey || !wrappedPrivkeyNonce || !kekSalt) {
+    return {
+      failure: {
+        code: 'validation_failed',
+        message: 'provider wrapped key blobs must be base64 bytes',
+      },
+    };
+  }
+  return {
+    input: { pubkey, wrappedPrivkey, wrappedPrivkeyNonce, kekSalt },
+  };
+}
+
+/** `POST /api/v1/auth/provider-wrapped-keys` response: stored lengths only. */
+export interface ProviderWrappedKeysStoreResponse {
+  pubkey_len: number;
+  wrapped_privkey_len: number;
+  wrapped_privkey_nonce_len: number;
+  kek_salt_len: number;
+}
+
+/**
  * TKT-125n identity edge DTO: `POST /api/v1/auth/identity`.
  *
  * The request carries NO identity fields and NO tenancy — identity is

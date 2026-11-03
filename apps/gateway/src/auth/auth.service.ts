@@ -16,6 +16,7 @@ import {
   type BackendCallContext,
   type CoreAuthBackend,
   type CoreToken,
+  type ProviderWrappedKeysBlobs,
   type SignalAuthBackend,
   type StoreWrappedKeysBlobs,
   type WrappedKeysBlobs,
@@ -583,6 +584,58 @@ export class AuthProxyService {
     } catch (err) {
       if (err instanceof BackendError) {
         this.translate('wrapped_keys.store', ctx, err, Date.now() - started);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * TKT-051o: store the provider long-term keypair wrap via Core
+   * (`StoreProviderWrappedKeys`, once) and return the stored
+   * lengths verbatim. Thin-proxy discipline: the four blobs ride
+   * the request (no provider id — Core resolves the row from the
+   * bearer's claim), the Gateway holds no key material, never
+   * unwraps/derives/interprets the bytes (ADR-001 non-unwrap
+   * rule), and logs carry request_id/route/outcome/latency only —
+   * never blob bytes. Core UNAUTHENTICATED surfaces as the generic
+   * 401 `invalid_or_expired`; Core down surfaces as generic 503.
+   */
+  async storeProviderWrappedKeys(
+    input: { blobs: ProviderWrappedKeysBlobs },
+    ctx: AuthForwardContext,
+  ): Promise<{
+    pubkeyLen: number;
+    wrappedPrivkeyLen: number;
+    wrappedPrivkeyNonceLen: number;
+    kekSaltLen: number;
+  }> {
+    const started = Date.now();
+    this.logger.log(`provider_wrapped_keys.store request_id=${ctx.requestId}`);
+    if (!this.core) {
+      this.unavailable(
+        'provider_wrapped_keys.store',
+        ctx,
+        'Core Auth backend unreachable (StoreProviderWrappedKeys): gRPC client not wired',
+      );
+    }
+    try {
+      const out = await (this.core as CoreAuthBackend).storeProviderWrappedKeys(
+        input,
+        backendContext(ctx),
+      );
+      this.logger.log(
+        `provider_wrapped_keys.store request_id=${ctx.requestId} outcome=ok ` +
+          `latency_ms=${Date.now() - started}`,
+      );
+      return out;
+    } catch (err) {
+      if (err instanceof BackendError) {
+        this.translate(
+          'provider_wrapped_keys.store',
+          ctx,
+          err,
+          Date.now() - started,
+        );
       }
       throw err;
     }
