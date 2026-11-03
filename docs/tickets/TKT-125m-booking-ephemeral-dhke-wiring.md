@@ -136,3 +136,7 @@ Measured gate evidence (docs-only, 2026-10-12; code verification deferred to fro
 - **INHERITED, NOT HIDDEN — no verify-provider-pubkey-before-DH step.** The mechanism is an undecided security choice the parent parked (a `sign_kid`-mirror vs the stated MITM limit); 125b ships the provider side of DH without one and names the omission. This slice inherits that gap unchanged.
 - **Bounded forward secrecy.** `ciphertext_lt` is retained (TKT-146 R1 protects the row from full delete), so forward secrecy holds against ephemeral-key compromise only — the same bounded claim 125b records.
 - **Backend-absence honesty.** The gateway may be absent; per the no-mock-data rule the call site surfaces `JourneyApiError` (`isBackendAbsent`) and never fabricates a booking — the backend-absence case is one of the jest groups in Plan step 4, and the booking-local `request()` helper reproduces the founder module's mapping (`apps/web/src/lib/booking/api.ts`, importing its exported `gatewayBase()` / `JourneyApiError` rather than inventing a second origin or a second error class).
+
+## Handoff note (append-only, 2026-11-03)
+
+- TKT-125v records that the provider-pubkey fetch surface now exists (Core read + gateway route + `fetchProviderPubkey` helper in `apps/web/src/lib/booking/api.ts`), closing the named handoff at `TKT-125m:134`. The caller-supplied provider pubkey parameter on the booking call site stays accepted for backwards compatibility; wiring the fetch into the call site is a follow-up and is deliberately out of scope for TKT-125v. Refs: TKT-125v
