@@ -10,11 +10,11 @@ import {
 } from '@/lib/booking/idempotency';
 import {
   querySlots,
-  createBooking,
   fetchProviderPublic,
   JourneyApiError,
   type BookingStatus,
 } from '@/lib/booking/api';
+import { createBooking } from '@/lib/booking/create-booking';
 import { readProvisionalSession } from '@/lib/provisional/api';
 import { getCachedToken } from '@/lib/token-store';
 /* ------------------------------------------------------------------ */
@@ -371,9 +371,11 @@ function BookingPageInner() {
       try {
         const view = await createBooking(
           {
-            provider_id: providerId,
-            slot_start: slotStartUtc,
-            slot_end: slotEndUtc,
+            fields: {
+              providerId: providerId,
+              slotStart: slotStartUtc,
+              slotEnd: slotEndUtc,
+            },
           },
           { idempotencyKey, bearer: getCachedToken() },
         );

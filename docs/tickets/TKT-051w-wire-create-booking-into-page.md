@@ -38,9 +38,9 @@ Out of scope: ceremony module, producer function (051p), persistence (051m).
 
 ## Acceptance criteria
 
-- [ ] **AC1.** `grep -n "create-booking" apps/web/src/app/booking/page.tsx` returns at least one match.
-- [ ] **AC2.** `npx tsc --noEmit -p apps/web/tsconfig.json` exits 0.
-- [ ] **AC3.** Scoped suite `create-booking.spec.ts` still passes (no regression).
+- [x] **AC1.** `grep -n "create-booking" apps/web/src/app/booking/page.tsx` returns at least one match.
+- [x] **AC2.** `npx tsc --noEmit -p apps/web/tsconfig.json` exits 0.
+- [x] **AC3.** Scoped suite `create-booking.spec.ts` still passes (no regression).
 
 ## Files touched
 
