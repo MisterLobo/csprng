@@ -238,14 +238,26 @@ function recordFromPosted(body: Record<string, string>): BookingRecord {
 async function postSealedBooking(
   spy: GatewaySpy,
 ): Promise<Record<string, string>> {
+  const ceremony = (require as any)('../crk/ceremony');
+  const ownDataKey = seq(0x31, 32);
+  const crk = seq(0x11, 32);
+  const kekSalt = seq(0x44, 32);
+  const kek = ceremony.deriveOwnDataKek(backend, { crk, salt: kekSalt, tenantId: 't_test', sub: 'sub-test-01' });
+  const { ct, nonce } = ceremony.wrapOwnDataKey(backend, { ownDataKek: kek, ownDataKey, tenantId: 't_test', sub: 'sub-test-01' });
   await createBooking({
     fields: FIELDS,
     seal: {
       bookingId: BOOKING_ID,
       piiPlaintext: PII,
       providerLongtermPubkey: provider.pubkey,
-      ciphertextLt: LONG_TERM_CIPHERTEXT,
-      ciphertextLtNonce: LONG_TERM_NONCE,
+      ownData: {
+        crk,
+        wrappedKey: ct,
+        wrappedNonce: nonce,
+        kekSalt,
+        tenantId: 't_test',
+        sub: 'sub-test-01',
+      },
     },
   });
   return postedBody(spy);
@@ -552,8 +564,14 @@ describe('AC9: backend-absence honesty', () => {
         bookingId: BOOKING_ID,
         piiPlaintext: PII,
         providerLongtermPubkey: provider.pubkey,
-        ciphertextLt: LONG_TERM_CIPHERTEXT,
-        ciphertextLtNonce: LONG_TERM_NONCE,
+        ownData: {
+          crk: seq(0x11, 32),
+          wrappedKey: seq(0x22, 48),
+          wrappedNonce: seq(0x33, 12),
+          kekSalt: seq(0x44, 32),
+          tenantId: 't_test',
+          sub: 'sub-test-01',
+        },
       },
     }).catch((e: unknown) => e);
 
