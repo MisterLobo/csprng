@@ -60,7 +60,7 @@ Out of scope / non-goals:
 
 ## Acceptance criteria
 
-- [x] **AC1.** `grep -n "wrapEphemeralConsumerPrivkey" apps/web/src/app/booking/page.tsx` returns at least one match.
+- [ ] **AC1.** `grep -n "wrapEphemeralConsumerPrivkey(" apps/web/src/app/booking/page.tsx` returns ≥1 match (actual call expression, not just import or `void` reference); and the test asserts `ownData.wrappedKey` is non-empty and the sealed path is taken (not Phase-0 degraded).
 - [x] **AC2.** `grep -n "ownData" apps/web/src/app/booking/page.tsx` returns at least one match.
 - [x] **AC3.** `npx tsc --noEmit -p apps/web/tsconfig.json` exits 0.
 - [x] **AC4.** Scoped suite `create-booking.spec.ts` still passes (no regression).
