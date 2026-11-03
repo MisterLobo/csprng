@@ -182,6 +182,14 @@ The `patch` tool's fuzzy matcher silently changes `|` prefix to `||` (or vice ve
 
 **Mechanism:** The matcher inserts a phantom `|` rather than reporting a mismatch when the old_string's pipe prefix (`||`) differs from the file's (`|`). L2 checks single-pipe prefix on decision-log and index rows — a `||`-prefixed row fails. Use `write_file` for small files where the full content is known, or `patch` with a unique multi-line old_string that includes the table's structural context, not just the pipe prefix.
 
+### Markdown Table Blank Lines Break the Audit Table
+
+A blank line (`\\n\\n`) inside a markdown table (e.g., between two `|`-rows of an `## Audit` table) splits it into two separate tables. The doc-integrity gate may still pass if each row is individually well-formed, but the rendered table is broken and the L2 check can flag format errors.
+
+**Rule:** Audit tables, decision-log tables, and ticket index rows must be contiguous — no blank lines between rows. After any edit to a markdown table (especially via `patch`), verify contiguity with `grep -n '^$' docs/tickets/<ticket>.md` and check that blank lines only appear between sections, not inside tables.
+
+**Mechanism:** The `patch` tool's fuzzy matcher can insert a phantom blank line when the old_string's trailing context differs from the file's. A blank line inside a table breaks rendering and can cause the doc-integrity gate to misread the table structure.
+
 ### Terminal File Writes Blocked — Use patch Tool, Not Terminal
 
 Terminal-based file writes (`sed -i`, `git apply`, `node -e > file`, `cat > file`) are blocked by an interactive approval gate. A block directive then prevents retrying the same approach. The `patch` / `write_file` tools bypass the gate entirely.
