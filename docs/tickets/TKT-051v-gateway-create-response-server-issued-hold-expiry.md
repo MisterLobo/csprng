@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P1
 - **Tags:** backend, booking, gateway
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** supervisor
 - **Agents (lifecycle):** supervisor (author/cutter)
 - **Created:** 2026-11-03
