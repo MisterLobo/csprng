@@ -776,4 +776,4 @@ This section binds ADR text; it **does not edit `docs/tickets/`** (another lane 
 | The provider-side decrypt of `ciphertext_ephemeral` and the consumer recovery read path | TKT-051o / TKT-051p (provider LT keys, own-data producer) and the view-decrypt follow-up | an end-to-end encrypted booking read | when those tickets land |
 | Re-wrap / rotation of the persisted blobs | TKT-183 | rotation of the own-data key or CRK | when TKT-183 rules REWRAP-not-REMINT |
 
-**Status: PROPOSED — not in force.** No agent set `accepted`; the user's acceptance of this section is required before TKT-051m implements P1–P5 (`docs/adr/README.md:13`).
+**Status: ACCEPTED (2026-11-03, user directive).** D17 delta P1–P5 is now in force; TKT-051m may leave `draft` and implement persistence per the narrowed contract.
