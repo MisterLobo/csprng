@@ -494,7 +494,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-051l](TKT-051l-tenant-payment-webhook-secret.md) | Tenant payment webhook secret seam — per-tenant verifier resolver (ADR-039 D21), fail-closed, no shared-secret fallback | feature  | crypto, backend, security | draft | P3 |
 | [TKT-051m](TKT-051m-booking-crypto-envelope-persistence.md) | Booking crypto envelope persistence — transport + storage of the eight booking crypto columns | feature  | crypto, backend, frontend | done | P3 |
 | [TKT-051n](TKT-051n-ephemeral-consumer-wrapped-privkey.md) | Ephemeral consumer wrapped private key — pin the orphan wrap and produce it in the client ceremony | feature  | crypto, frontend | done | P3 |
-| [TKT-051q](TKT-051q-booking-envelope-read-projection.md) | Booking envelope read projection — core read projection + live-page wiring + wire-contract normalization | feature  | backend, frontend, api | draft | P3 |
+| [TKT-051q](TKT-051q-booking-envelope-read-projection.md) | Booking envelope read projection — core read projection + live-page wiring + wire-contract normalization | feature  | backend, frontend, booking | draft | P3 |
 | [TKT-051o](TKT-051o-provider-lt-keypair-provisioning.md) | Provider long-term keypair provisioning — real client-generated keypair, seed fake removed | feature  | crypto, frontend, backend | done | P3 |
 | [TKT-051p](TKT-051p-ciphertext-lt-producer.md) | `ciphertext_lt` producer (own-data leg consumer) | feature  | crypto, frontend | done | P3 |
 | [TKT-051r](TKT-051r-provider-lt-keypair-writer.md) | Provider long-term keypair writer — real provider write path, gated on TKT-125p | feature  | backend, security, crypto | draft | P4 |
