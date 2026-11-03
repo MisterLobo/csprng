@@ -61,6 +61,7 @@ Out of scope / non-goals:
 ## Acceptance criteria
 
 - [ ] **AC1.** `grep -n "wrapEphemeralConsumerPrivkey(" apps/web/src/app/booking/page.tsx` returns ≥1 match (actual call expression, not just import or `void` reference); and the test asserts `ownData.wrappedKey` is non-empty and the sealed path is taken (not Phase-0 degraded).
+- [ ] **AC5.** `grep -n "tenantId\|sub" apps/web/src/app/booking/page.tsx` returns 0 matches inside the `ownData` object literal passed to `createBooking`; `tenantId` and `sub` must not appear in the request body — server resolves them from JWT.
 - [x] **AC2.** `grep -n "ownData" apps/web/src/app/booking/page.tsx` returns at least one match.
 - [x] **AC3.** `npx tsc --noEmit -p apps/web/tsconfig.json` exits 0.
 - [x] **AC4.** Scoped suite `create-booking.spec.ts` still passes (no regression).
@@ -86,6 +87,7 @@ Out of scope / non-goals:
 
 - Contract mismatch risk between TKT-051n's producer return shape and TKT-051w's `createBooking` `ownData` parameter; resolve by aligning to the consumer's expected shape and recording the decision in the Decision log.
 - **Security (2026-11-03):** `tenantId` and `sub` used in the `ownData` AAD must be resolved by core from the JWT, not passed in the client request body. Client-supplied values are untrusted and would weaken the AAD binding. The implementation must source these from the authenticated server context, not from `page.tsx` state or request payload.
+- **Security (2026-11-03):** `ownData` must not contain `tenantId` or `sub`. These are server-resolved from JWT and must not be present in the client-side recovery triplet or AAD construction. The client produces only the crypto material (wrapped key, nonce, salt); tenant/sub binding happens server-side.
 - If the ephemeral consumer keypair is not yet available at the call site, this ticket blocks on that availability rather than fabricating material.
 path">
 docs/tickets/TKT-051x-produce-owndata-in-booking-page-ceremony.md
