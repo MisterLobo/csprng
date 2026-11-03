@@ -72,7 +72,7 @@ Out of scope / non-goals:
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| 2026-11-03 | frontend-lead | Code review (QA stage) — NOT FORMALLY RUN | Self-graded A was inaccurate; QA-stage code review was not actually performed. Implementation landed (cfb9c09e) but goal (page produces ownData in production) not verified by review. Reopen for review. |
+| 2026-11-03 | frontend-lead | Code review (QA stage) — FAIL | Independent review: AC1 not met — seal commented out at page.tsx:379-381; Phase-0 degraded path taken. No ownData binding. TKT-051x reopened for real implementation. Commit cfb9c09e does not satisfy goal. |
 | 2026-11-03 | devops-qa | Doc-integrity gate | REGRESSION=0. |
 ## Verification
 
