@@ -61,7 +61,8 @@ const (
 	CodeForbiddenTenantMismatch = "FORBIDDEN_TENANT_MISMATCH"
 	CodeForbiddenOrgMismatch    = "FORBIDDEN_ORG_MISMATCH"
 
-	CodeBookingNotFound = "BOOKING_NOT_FOUND"
+	CodeBookingNotFound            = "BOOKING_NOT_FOUND"
+	CodeBookingEnvelopeUnsupported = "BOOKING_ENVELOPE_UNSUPPORTED"
 
 	CodeIdempotencyKeyConflict  = "IDEMPOTENCY_KEY_CONFLICT"
 	CodeIdempotencyKeyNotOpaque = "IDEMPOTENCY_KEY_NOT_OPAQUE"

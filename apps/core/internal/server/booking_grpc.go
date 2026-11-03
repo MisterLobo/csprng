@@ -113,6 +113,11 @@ func (s *BookingGRPCServer) CreateBooking(ctx context.Context, req *bookingv1.Cr
 		)
 	}
 
+	// Validate envelope (closed set) if present.
+	if _, err := booking.ValidateEnvelope(req.BookingEnvelope); err != nil {
+		return nil, status.Errorf(codes.FailedPrecondition, "%s: %s", err.Code, err.Message)
+	}
+
 	creationArgs := booking.CreationArgs{
 		ProviderID:       req.ProviderId,
 		SlotStart:        slotStart,
