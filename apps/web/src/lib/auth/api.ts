@@ -253,6 +253,39 @@ export interface StoreWrappedKeysResponse {
   stored: boolean;
 }
 
+/**
+ * Store request for `POST /api/v1/auth/provider-wrapped-keys` (TKT-051o).
+ * All four blobs are required, base64 (standard alphabet, via
+ * `bytesToBase64` — no hex anywhere on this leg). The request carries NO
+ * provider id and NO `kind` field: the gateway resolves the provider row
+ * from the caller's own identity (the bearer), never from a
+ * caller-supplied field. The private key is never in this payload — the
+ * client posts the wrapped privkey, its nonce, the pubkey, and the
+ * non-secret `kek_salt` only.
+ */
+export interface StoreProviderWrappedKeysRequest {
+  /** 32 B provider long-term X25519 pubkey, base64. */
+  pubkey: string;
+  /** Privkey wrapped under the provider KEK (32 B + 16 B tag = 48 B), base64. */
+  wrapped_privkey: string;
+  /** The wrap's fresh 96-bit nonce (12 B), base64. */
+  wrapped_privkey_nonce: string;
+  /** The exact 32 B salt the provider-KEK derivation consumed, base64 (non-secret). */
+  kek_salt: string;
+}
+
+/**
+ * Store ack (TKT-051o): stored lengths only — no key bytes are echoed.
+ * `pubkey_len` is 32, `wrapped_privkey_len` is 48,
+ * `wrapped_privkey_nonce_len` is 12, and `kek_salt_len` is 32.
+ */
+export interface StoreProviderWrappedKeysResponse {
+  pubkey_len: number;
+  wrapped_privkey_len: number;
+  wrapped_privkey_nonce_len: number;
+  kek_salt_len: number;
+}
+
 export interface RequestOptions {
   method?: 'GET' | 'POST';
   body?: unknown;
@@ -465,5 +498,30 @@ export const authApi = {
       bearer,
       body: { kind: 'store', ...input },
     });
+  },
+
+  /**
+   * Store the caller's provider long-term wrapped key material
+   * (TKT-051o): `POST /api/v1/auth/provider-wrapped-keys`.
+   *
+   * `bearer` MUST be the post-login Core JWT: the gateway resolves the
+   * provider row solely from the validated claim (`claims.Subject`) — the
+   * request carries no field that selects a row. The body is `{ ...input }`
+   * with NO `kind` field (unlike `storeWrappedKeys` above): exactly the
+   * four base64 blobs, nothing else. The blobs are opaque bytes and are
+   * never logged.
+   */
+  async storeProviderWrappedKeys(
+    input: StoreProviderWrappedKeysRequest,
+    bearer: string | null,
+  ): Promise<StoreProviderWrappedKeysResponse> {
+    return request<StoreProviderWrappedKeysResponse>(
+      '/auth/provider-wrapped-keys',
+      {
+        method: 'POST',
+        bearer,
+        body: { ...input },
+      },
+    );
   },
 };

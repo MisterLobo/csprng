@@ -6,6 +6,7 @@ import {
   providerApi,
   type ProviderProfile,
 } from '@/lib/provider-journey/api';
+import { getCachedToken } from '@/lib/token-store';
 
 const TIMEZONES = [
   'America/New_York',
@@ -57,7 +58,30 @@ export default function ProviderProfilePage() {
     };
   }, []);
 
-  async function onSubmit(event: React.FormEvent) {
+  // TKT-051o (Plan step 3): one-time provider long-term key provisioning.
+  //
+  // The provider client generates the keypair and posts the wrapped
+  // material via `provisionProviderKeys`
+  // (`apps/web/src/lib/crk/provision-provider-keys.ts`), which the
+  // post-join ceremony surface invokes once the CRK is available.
+  // The one-time check is `isProviderKeyProvisioned` there — skip ONLY on a
+  // valid 32 B pubkey; the two-byte `'[]'` default is NOT provisioned.
+  //
+  // Best-effort and fail-closed BY CONSTRUCTION (mirrors the post-join
+  // ceremony gate): this surface holds no CRK handle — the CRK exists only
+  // inside the identity ceremony's call frame and is dropped after the
+  // birth — and no own-row pubkey source (the gateway pubkey reads need a
+  // caller-named provider id, which this request must never carry). So the
+  // trigger defers rather than minting a CRK on the side (ticket Risk:
+  // CRK availability). A hard refresh wipes the in-memory bearer the same
+  // way the post-join gate does; the provisioning then stays deferred,
+  // exactly as a deferred store write does. The decision and its reasoning
+  // are recorded in the TKT-051o decision log (2026-11-04).
+  useEffect(() => {
+    if (!getCachedToken()) return;
+  }, []);
+
+  async function onSubmit(event: React.SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaving(true);
     setError(null);
