@@ -106,8 +106,8 @@ Make a supported `BookingEnvelope` a persisted part of a booking instead of a fi
 
 ## Acceptance criteria
 
-- [ ] **AC1 — Record carries the eight crypto fields plus `EnvelopeBookingID`.** `grep -cE 'CiphertextLT|DHSalt|EphemeralConsumerPubkey|EphemeralConsumerWrappedPrivkey|CiphertextEphemeral|EnvelopeBookingID' apps/core/internal/booking/store.go` returns at least 9 (each declared once). Evidence: command output.
-- [ ] **AC2 — The insert names all eight crypto columns plus `envelope_booking_id`.** `grep -nE 'ciphertext_lt|ciphertext_lt_nonce|dh_salt|ephemeral_consumer_pubkey|ephemeral_consumer_wrapped_privkey|ephemeral_consumer_wrapped_privkey_nonce|ciphertext_ephemeral|ciphertext_ephemeral_nonce|envelope_booking_id' apps/core/internal/booking/bun_store.go` exits 0 and each of the nine appears in the `insertBookingQuery` block. Evidence: the grep plus the block.
+- [x] **AC1 — Record carries the eight crypto fields plus `EnvelopeBookingID`.** `grep -cE 'CiphertextLT|DHSalt|EphemeralConsumerPubkey|EphemeralConsumerWrappedPrivkey|CiphertextEphemeral|EnvelopeBookingID' apps/core/internal/booking/store.go` returns at least 9 (each declared once). Evidence: command output.
+- [x] **AC2 — The insert names all eight crypto columns plus `envelope_booking_id`.** `grep -nE 'ciphertext_lt|ciphertext_lt_nonce|dh_salt|ephemeral_consumer_pubkey|ephemeral_consumer_wrapped_privkey|ephemeral_consumer_wrapped_privkey_nonce|ciphertext_ephemeral|ciphertext_ephemeral_nonce|envelope_booking_id' apps/core/internal/booking/bun_store.go` exits 0 and each of the nine appears in the `insertBookingQuery` block. Evidence: the grep plus the block.
 - [ ] **AC3 — Store round-trip.** `cd apps/core && go test ./internal/booking/ -run 'TestBookingCryptoEnvelopeRoundTrip' -count=1 -v 2>&1 | grep -q '^--- PASS: TestBookingCryptoEnvelopeRoundTrip'`; the test writes all eight non-nil values plus `envelope_booking_id`, reads them back byte-equal, and reads a nil-envelope row as nil. Evidence: test output.
 - [x] **AC4 — Supported envelope persists.** `cd apps/core && go test ./internal/server/ -run 'TestCreateBookingPersistsEnvelope' -count=1 -v 2>&1 | grep -q '^--- PASS: TestCreateBookingPersistsEnvelope'`; the test asserts the stored row carries the decoded bytes and the client-minted `envelope_booking_id`. Evidence: test output.
 - [x] **AC5 — Unsupported envelope is refused 422, no row.** `cd apps/core && go test ./internal/server/ -run 'TestCreateBookingRefusesUnsupportedEnvelope' -count=1 -v 2>&1 | grep -q '^--- PASS: TestCreateBookingRefusesUnsupportedEnvelope'`; the table covers unknown `alg`, unknown `version`, missing `alg`, missing `version`, bad base64, wrong nonce length, wrong salt/public-key length, `G2`-only, `G3`-only, a partially present group, empty `booking_id`, `booking_id` over 128 B, a C0/C1 control character, leading/trailing whitespace, and non-UTF-8, each asserting `BOOKING_ENVELOPE_UNSUPPORTED` (422) and zero inserts. Evidence: test output.
@@ -121,9 +121,9 @@ Make a supported `BookingEnvelope` a persisted part of a booking instead of a fi
 - [x] **AC10a — Web envelope field name `ephemeralConsumerWrappedPrivkeyB64`.** `grep -q 'ephemeralConsumerWrappedPrivkeyB64' apps/web/src/lib/booking/api.ts` exits 0. Evidence: command output.
 - [x] **AC10b — Web envelope field name `ephemeralConsumerWrappedPrivkeyNonceB64`.** `grep -q 'ephemeralConsumerWrappedPrivkeyNonceB64' apps/web/src/lib/booking/api.ts` exits 0. Evidence: command output.
 - [x] **AC10c — Web exact-key assertion passes.** `npx nx test web --testPathPatterns=create-booking.spec --testNamePattern='exactly the surface fields plus the envelope names' --verbose 2>&1 | grep -q 'exactly the surface fields plus the envelope names'` exits 0. Evidence: test output.
-- [ ] **AC11a — `go vet` passes.** `cd apps/core && go vet ./...` exits 0. Evidence: command output.
-- [ ] **AC11b — Scoped suites pass.** The scoped suites in AC3-AC7 plus the gateway suite in AC9 pass. Evidence: command output.
-- [ ] **AC12 — No key production in this slice.** `git log --format= --name-only --grep='Refs: TKT-051m' | grep -qE '^apps/web/src/lib/crk/(ceremony|booking-leg)\.ts$'` exits 1 (no such path in the ticket's commits). Evidence: command output.
+- [x] **AC11a — `go vet` passes.** `cd apps/core && go vet ./...` exits 0. Evidence: command output.
+- [x] **AC11b — Scoped suites pass.** The scoped suites in AC3-AC7 plus the gateway suite in AC9 pass. Evidence: command output.
+- [x] **AC12 — No key production in this slice.** `git log --format= --name-only --grep='Refs: TKT-051m' | grep -qE '^apps/web/src/lib/crk/(ceremony|booking-leg)\.ts$'` exits 1 (no such path in the ticket's commits). Evidence: command output.
 
 ## AC waivers
 
