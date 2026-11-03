@@ -198,7 +198,7 @@ export class BookingController {
         slotStartUtc,
         slotEndUtc,
         idempotencyKey,
-        bookingEnvelope: undefined, // envelope not supported (D17)
+        bookingEnvelope: body.bookingEnvelope,
       };
 
       // Bearer metadata was extracted above and forwarded on both the

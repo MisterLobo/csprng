@@ -256,6 +256,49 @@ describe('BookingController (TKT-051a AC14/AC20/AC24)', () => {
         'status',
       ]);
     });
+
+    it('forwards the booking envelope', async () => {
+      const bookingCalls: Array<{ request: any; metadata: Metadata }> = [];
+      const capturedClient = {
+        createBooking: (request: any, metadata: Metadata) => {
+          bookingCalls.push({ request, metadata });
+          return of({
+            transition: {
+              booking: {
+                id: 'bk-1',
+                status: 'HELD',
+                createdAt: '2026-11-01T08:00:00Z',
+              },
+            },
+          });
+        },
+        cancelBooking: () => of({}),
+      } as any;
+      const capturedAvailability = {
+        querySlots: () => availabilityOk.querySlots(),
+      } as any;
+      const handler = new BookingController(
+        capturedClient,
+        capturedAvailability,
+      );
+      const envelope = {
+        alg: 'AES-256-GCM',
+        version: 1,
+        bookingId: 'client-bk-1',
+        ciphertextEphemeralB64: 'AAAA',
+      };
+      await handler.createBooking(
+        {
+          providerId: 'prov-1',
+          slotStartUtc: '2026-11-01T09:00:00Z',
+          slotEndUtc: '2026-11-01T10:00:00Z',
+          bookingEnvelope: envelope,
+        } as any,
+        reqWith({ 'x-consumer-id': 'c-1', 'idempotency-key': 'k1' }),
+      );
+      expect(bookingCalls).toHaveLength(1);
+      expect(bookingCalls[0].request.bookingEnvelope).toEqual(envelope);
+    });
   });
 
   describe('POST /v1/bookings/:id/cancel (AC24)', () => {
