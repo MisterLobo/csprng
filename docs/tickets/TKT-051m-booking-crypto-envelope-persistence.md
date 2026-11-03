@@ -140,7 +140,6 @@ Not yet run (draft; no edits).
 | 2026-10-27 | supervisor | Pre-flight pass 1 (promotion review): HOLD | Impl-details graded C+; blockers B1–B10 recorded in the decision log; fix dispatch deferred pending the user's go-ahead; `Status` stays `draft`. Not a QA gate. |
 | 2026-10-27 | supervisor | Pass-2 fix set (ticket text only) | Global instrumentation + S1–S9 applied; `Status` stays `draft`; promotion waits for a pass-2 ACCEPT. Not a QA gate. |
 | 2026-11-03 | backend-lead | **Code review (QA stage) — grade A** | **ACCEPT — all seven criteria at the A floor.** Preconditions verified: P1 `git status --short -- <ticket paths>` empty for committed scope; P2 all files committed under `Refs: TKT-051m`; P3 `go build`/`go vet` clean on `apps/core/internal/booking` + `internal/server` (exit 0). Evidence: store.go:79-87 (eight crypto fields + EnvelopeBookingID); bun_store.go insert (nine columns); envelope.go ValidateEnvelope closed set + no echo; booking_grpc.go wires persistence; tenant.go:159-166; migration 000039; proto fields 10/11; api.ts two names; gateway controller forwards. AC3 round-trip PASS, AC4/AC5 PASS, AC7 sentinel PASS, AC9 gateway PASS, AC10c exact-key PASS. Grade A. |
-
 | 2026-11-03 | backend-lead | Lead close-out | **CLOSED — all AC1–AC12 verified (AC3 round-trip PASS on re-check).** Commit SHAs: `68a6ca31`, `ecb9d9dc`, `6ddffbc9`, `32d974cd`, `97ee2517`, `b64eb18a`, `8183e6c1`, `268ff40c`, `be4eefe8`, `98011b8c`, `0ca6516d`, `53ca8114`, `0f2b52d4`. Status flipped to done. |
 
 ## Files touched
