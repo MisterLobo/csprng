@@ -17,7 +17,7 @@ import {
 import { createBooking } from '@/lib/booking/create-booking';
 import { readProvisionalSession } from '@/lib/provisional/api';
 import { getCachedToken } from '@/lib/token-store';
-import { getCrkStore } from '@/lib/crk/crk-store';
+import { getCrkStore } from '@/lib/stores/crk-store';
 import { wrapEphemeralConsumerPrivkey } from '@/lib/crk/booking-leg';
 /* ------------------------------------------------------------------ */
 /* Contract shapes (ADR-039 / TKT-051a gateway REST)                   */
