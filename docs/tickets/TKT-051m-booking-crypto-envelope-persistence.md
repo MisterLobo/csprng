@@ -4,7 +4,7 @@
 
 - **Type:** feature
 - **Priority:** P3
-- **Tags:** crypto, backend
+- **Tags:** crypto, backend, frontend
 - **Status:** open
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** supervisor (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
