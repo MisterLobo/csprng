@@ -114,7 +114,6 @@ Commands run and their evidence (implementer pastes outputs at close):
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| 2026-11-03 | supervisor | Ticket cut (draft) | `docs/tickets/TKT-125v-provider-pubkey-fetch-route.md` created; index row added |
 | 2026-11-03 | project-manager | Ownership taken / correctness review | Authorship corrected (cutter was supervisor, not PM); dependency status corrected (TKT-051o/r are draft, not done); named-handoff citations verified (TKT-125m:134, TKT-263:33, TKT-125:166) |
 
 ## Risks / open questions
