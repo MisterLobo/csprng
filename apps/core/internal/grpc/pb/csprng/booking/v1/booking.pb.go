@@ -203,8 +203,12 @@ type BookingEnvelope struct {
 	DhSaltB64 *string `protobuf:"bytes,8,opt,name=dh_salt_b64,json=dhSaltB64,proto3,oneof" json:"dh_salt_b64,omitempty"`
 	// base64url-encoded ephemeral consumer public key
 	EphemeralConsumerPubkeyB64 *string `protobuf:"bytes,9,opt,name=ephemeral_consumer_pubkey_b64,json=ephemeralConsumerPubkeyB64,proto3,oneof" json:"ephemeral_consumer_pubkey_b64,omitempty"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	// base64url-encoded ephemeral consumer wrapped private key (D17 P2)
+	EphemeralConsumerWrappedPrivkeyB64 *string `protobuf:"bytes,10,opt,name=ephemeral_consumer_wrapped_privkey_b64,json=ephemeralConsumerWrappedPrivkeyB64,proto3,oneof" json:"ephemeral_consumer_wrapped_privkey_b64,omitempty"`
+	// base64url-encoded nonce for the wrapped private key
+	EphemeralConsumerWrappedPrivkeyNonceB64 *string `protobuf:"bytes,11,opt,name=ephemeral_consumer_wrapped_privkey_nonce_b64,json=ephemeralConsumerWrappedPrivkeyNonceB64,proto3,oneof" json:"ephemeral_consumer_wrapped_privkey_nonce_b64,omitempty"`
+	unknownFields                           protoimpl.UnknownFields
+	sizeCache                               protoimpl.SizeCache
 }
 
 func (x *BookingEnvelope) Reset() {
@@ -296,6 +300,20 @@ func (x *BookingEnvelope) GetDhSaltB64() string {
 func (x *BookingEnvelope) GetEphemeralConsumerPubkeyB64() string {
 	if x != nil && x.EphemeralConsumerPubkeyB64 != nil {
 		return *x.EphemeralConsumerPubkeyB64
+	}
+	return ""
+}
+
+func (x *BookingEnvelope) GetEphemeralConsumerWrappedPrivkeyB64() string {
+	if x != nil && x.EphemeralConsumerWrappedPrivkeyB64 != nil {
+		return *x.EphemeralConsumerWrappedPrivkeyB64
+	}
+	return ""
+}
+
+func (x *BookingEnvelope) GetEphemeralConsumerWrappedPrivkeyNonceB64() string {
+	if x != nil && x.EphemeralConsumerWrappedPrivkeyNonceB64 != nil {
+		return *x.EphemeralConsumerWrappedPrivkeyNonceB64
 	}
 	return ""
 }
@@ -1056,7 +1074,7 @@ const file_csprng_booking_v1_booking_proto_rawDesc = "" +
 	"slotEndUtc\x12'\n" +
 	"\x0fidempotency_key\x18\x04 \x01(\tR\x0eidempotencyKey\x12R\n" +
 	"\x10booking_envelope\x18\x05 \x01(\v2\".csprng.booking.v1.BookingEnvelopeH\x00R\x0fbookingEnvelope\x88\x01\x01B\x13\n" +
-	"\x11_booking_envelope\"\x95\x05\n" +
+	"\x11_booking_envelope\"\xae\a\n" +
 	"\x0fBookingEnvelope\x12\x15\n" +
 	"\x03alg\x18\x01 \x01(\tH\x00R\x03alg\x88\x01\x01\x12\x1d\n" +
 	"\aversion\x18\x02 \x01(\x05H\x01R\aversion\x88\x01\x01\x12\"\n" +
@@ -1067,7 +1085,11 @@ const file_csprng_booking_v1_booking_proto_rawDesc = "" +
 	"\x11ciphertext_lt_b64\x18\x06 \x01(\tH\x05R\x0fciphertextLtB64\x88\x01\x01\x12:\n" +
 	"\x17ciphertext_lt_nonce_b64\x18\a \x01(\tH\x06R\x14ciphertextLtNonceB64\x88\x01\x01\x12#\n" +
 	"\vdh_salt_b64\x18\b \x01(\tH\aR\tdhSaltB64\x88\x01\x01\x12F\n" +
-	"\x1dephemeral_consumer_pubkey_b64\x18\t \x01(\tH\bR\x1aephemeralConsumerPubkeyB64\x88\x01\x01B\x06\n" +
+	"\x1dephemeral_consumer_pubkey_b64\x18\t \x01(\tH\bR\x1aephemeralConsumerPubkeyB64\x88\x01\x01\x12W\n" +
+	"&ephemeral_consumer_wrapped_privkey_b64\x18\n" +
+	" \x01(\tH\tR\"ephemeralConsumerWrappedPrivkeyB64\x88\x01\x01\x12b\n" +
+	",ephemeral_consumer_wrapped_privkey_nonce_b64\x18\v \x01(\tH\n" +
+	"R'ephemeralConsumerWrappedPrivkeyNonceB64\x88\x01\x01B\x06\n" +
 	"\x04_algB\n" +
 	"\n" +
 	"\b_versionB\r\n" +
@@ -1077,7 +1099,9 @@ const file_csprng_booking_v1_booking_proto_rawDesc = "" +
 	"\x12_ciphertext_lt_b64B\x1a\n" +
 	"\x18_ciphertext_lt_nonce_b64B\x0e\n" +
 	"\f_dh_salt_b64B \n" +
-	"\x1e_ephemeral_consumer_pubkey_b64\"2\n" +
+	"\x1e_ephemeral_consumer_pubkey_b64B)\n" +
+	"'_ephemeral_consumer_wrapped_privkey_b64B/\n" +
+	"-_ephemeral_consumer_wrapped_privkey_nonce_b64\"2\n" +
 	"\x11GetBookingRequest\x12\x1d\n" +
 	"\n" +
 	"booking_id\x18\x01 \x01(\tR\tbookingId\"N\n" +

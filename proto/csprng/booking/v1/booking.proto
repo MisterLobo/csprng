@@ -50,6 +50,10 @@ message BookingEnvelope {
 	optional string dh_salt_b64 = 8;
 	// base64url-encoded ephemeral consumer public key
 	optional string ephemeral_consumer_pubkey_b64 = 9;
+	// base64url-encoded ephemeral consumer wrapped private key (D17 P2)
+	optional string ephemeral_consumer_wrapped_privkey_b64 = 10;
+	// base64url-encoded nonce for the wrapped private key
+	optional string ephemeral_consumer_wrapped_privkey_nonce_b64 = 11;
 }
 
 // GetBookingRequest carries only booking_id (D6).
