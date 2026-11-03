@@ -9,7 +9,7 @@
 - **Responsible agent:** backend-dev
 - **Agents (lifecycle):** supervisor (author/cutter)
 - **Created:** 2026-11-03
-- **Linked sessions:** `—`
+- **Linked sessions:** `docs/sessions/2026-11-03.md`
 - **Parent:** [TKT-125](TKT-125-l1-client-root-key-booking-pii.md) (`in-progress`) — this is `TKT-125v`, a lettered slice of that parent. It closes the named handoff recorded on [TKT-125m:134](TKT-125m-booking-ephemeral-dhke-wiring.md) ("the provider long-term pubkey has no client fetch surface") and the matching out-of-scope line on [TKT-263:33](TKT-263-booking-create-live-route.md). It also delivers parent Phase 3 step 2 ("Fetch provider_pubkey from server", `TKT-125:166`), which is unbuilt today.
 - **Depends on:** [TKT-125b](TKT-125b-l1-booking-dhke-crypto.md) (`done` — defines the provider long-term X25519 keypair and the pubkey derivation); [TKT-051o](TKT-051o-provider-lt-keypair-provisioning.md) / [TKT-051r](TKT-051r-provider-lt-keypair-writer.md) (`draft` — the provider write path that populates `providers.pubkey`; status per index/ticket headers, not yet closed; the column itself exists in schema per migration `000021`); [TKT-125m](TKT-125m-booking-ephemeral-dhke-wiring.md) (`done` — the booking call site that consumes the pubkey as a caller-supplied parameter today); [TKT-125g](TKT-125g-gateway-key-fetch-route.md) (`done` — the thin-proxy precedent for the gateway edge).
 
