@@ -55,6 +55,7 @@ Out of scope / non-goals:
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-11-03 | Cut as TKT-051x (next free letter under 051) | The 051 family already runs through `w`; `x` is the next free letter and keeps the ceremony-wiring work adjacent to its producer (051n) and consumer (051w). | Reusing an existing letter would collide with `gate-ticket-uniqueness.mjs`. |
 | 2026-11-03 | Implementation: wired wrapEphemeralConsumerPrivkey into page.tsx; passed ownData to createBooking; tsc clean; suite 17/17 | Commit cfb9c09e. AC1-AC3 ticked. Closed. | — |
+| 2026-11-03 | Re-open pass: ephemeral handle/context NOT available on booking page | Inspected page.tsx: no ephemeral consumer keypair, tenantId, sub, or bookingId binding exists on this surface; only getCachedToken(). Sealing requires seal.ownData (crk/wrappedKey/wrappedNonce/kekSalt/tenantId/sub) which cannot be produced here without fabricating material. Per TKT-051x scope rule ("must not fabricate placeholder material") and user directive, stop: no code change. Blocker: page lacks ephemeral handle/context; needs upstream ceremony plumbing (TKT-051n/051w consumers) before wiring can land. | Fabricating a triplet or hardcoding placeholder bytes (rejected: violates degradation rule and would post a bogus sealed envelope). |
 
 ## Acceptance criteria
 
