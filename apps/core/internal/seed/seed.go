@@ -417,12 +417,12 @@ func GeneratePlan(slug string, tenantID uuid.UUID, count int, seedVal int64) (*P
 		providerDisplay := f.Company()
 		providerSlug := ProviderSlugForIndex(slug, i)
 		plan.Providers = append(plan.Providers, models.Provider{
-			ID:             providerID,
-			Slug:           providerSlug,
-			DisplayName:    providerDisplay,
-			Status:         ProviderStatusForIndex(i),
-			KYCStatus:      KYCStatusForIndex(i),
-			Credentials:    []byte("[]"),
+			ID:          providerID,
+			Slug:        providerSlug,
+			DisplayName: providerDisplay,
+			Status:      ProviderStatusForIndex(i),
+			KYCStatus:   KYCStatusForIndex(i),
+			Credentials: []byte("[]"),
 			// TKT-051o: no derived key material — the two-byte
 			// '[]' NOT NULL default only. A valid 32 B pubkey /
 			// 48 B wrap is written by the provisioning path

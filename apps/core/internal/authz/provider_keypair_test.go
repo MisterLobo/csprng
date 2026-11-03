@@ -8,9 +8,9 @@ import "testing"
 // provisioned, so the provisioning path never skips a seeded row.
 func TestProviderPubkeyProvisioned(t *testing.T) {
 	cases := []struct {
-		name    string
-		pubkey  []byte
-		want    bool
+		name   string
+		pubkey []byte
+		want   bool
 	}{
 		{"EmptyDefault", []byte("[]"), false},
 		{"Nil", nil, false},
