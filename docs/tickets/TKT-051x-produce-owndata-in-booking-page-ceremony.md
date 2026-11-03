@@ -40,6 +40,7 @@ Out of scope / non-goals:
 
 - In `apps/web/src/app/booking/page.tsx`, invoke `wrapEphemeralConsumerPrivkey` (from TKT-051n) at the point in the booking ceremony where the ephemeral consumer keypair is available, producing the own-data recovery triplet: wrapped ephemeral consumer privkey + nonce + salt.
 - Assemble the triplet into the `ownData` shape expected by `createBooking` (TKT-051w) and pass it as an argument to `createBooking`.
+- **Rescope (2026-11-03):** the crk and ephemeral handle are not threaded onto this page via props/context. Read them from a global in-memory store (module-level singleton in `@/lib/crk` populated by the login ceremony) so the page can call `wrapEphemeralConsumerPrivkey` without upstream prop drilling. Degradation to Phase-0 when the store is empty.
 - Boundary: this ticket owns the CALL SITE and argument plumbing in `page.tsx`. The producer (`wrapEphemeralConsumerPrivkey`, signature/return shape) is owned by TKT-051n; the consumer (`createBooking`'s `ownData` parameter contract) is owned by TKT-051w. Where the two contracts disagree, surface the mismatch in this ticket's Decision log and resolve by aligning to the consumer's expected shape (TKT-051w).
 - Degradation: if any element of the triplet is unavailable, pass `undefined`/omit `ownData` so `create-booking.ts` degrades to Phase-0 (per TKT-051w AC7 / TKT-051p AC7); this ticket must not fabricate placeholder material.
 
