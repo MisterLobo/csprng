@@ -1,0 +1,105 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: TKT-125v — Provider-pubkey fetch route for the booking flow
+
+- **Type:** feature
+- **Priority:** P3
+- **Tags:** frontend, backend, crypto
+- **Status:** draft
+- **Responsible agent:** backend-dev
+- **Agents (lifecycle):** project-manager (author/cutter)
+- **Created:** 2026-11-03
+- **Linked sessions:** `docs/sessions/2026-11-03.md`
+- **Parent:** [TKT-125](TKT-125-l1-client-root-key-booking-pii.md) (`in-progress`) — this is `TKT-125v`, a lettered slice of that parent. It closes the named handoff recorded on [TKT-125m:134](TKT-125m-booking-ephemeral-dhke-wiring.md) ("the provider long-term pubkey has no client fetch surface") and the matching out-of-scope line on [TKT-263:33](TKT-263-booking-create-live-route.md). It also delivers parent Phase 3 step 2 ("Fetch provider_pubkey from server", `TKT-125:166`), which is unbuilt today.
+- **Depends on:** [TKT-125b](TKT-125b-l1-booking-dhke-crypto.md) (`done` — defines the provider long-term X25519 keypair and the pubkey derivation); [TKT-051o](TKT-051o-provider-lt-keypair-provisioning.md) / [TKT-051r](TKT-051r-provider-lt-keypair-writer.md) (`done` — the real provider write path that populates `providers.pubkey`); [TKT-125m](TKT-125m-booking-ephemeral-dhke-wiring.md) (`done` — the booking call site that consumes the pubkey as a caller-supplied parameter today); [TKT-125g](TKT-125g-gateway-key-fetch-route.md) (`done` — the thin-proxy precedent for the gateway edge).
+
+## Goal
+
+A booking flow can obtain a provider's long-term X25519 public key on demand, end to end, instead of requiring the caller to hand it in. Concretely: a gateway-served read returns the 32-byte `providers.pubkey` for a provider identified by id, and `apps/web/src/lib/booking/api.ts` exposes a helper that fetches and decodes it into the bytes the booking DHKE call site (`TKT-125m`) already consumes. When done, the "NAMED HANDOFF" on `TKT-125m` is discharged and Phase 3 step 2 of `TKT-125` is built.
+
+## Background / context
+
+- **What exists today.** `tenant_{id}.providers.pubkey` (migration `000021`, model `Provider.Pubkey` at `apps/core/internal/models/tenant.go:210`) holds the provider long-term pubkey once provisioned (TKT-051r writes it). The booking crypto primitives (`TKT-125b`) derive and consume it. The booking call site (`TKT-125m`, `apps/web/src/lib/booking/create-booking.ts`) takes the pubkey as a **caller-supplied parameter**, because no client route fetches it (`TKT-125m:134`). The gateway already has a thin-proxy precedent for key-shaped reads (`TKT-125g`, `POST /api/v1/auth/wrapped-keys`).
+- **What does NOT exist.** No Core read RPC, no gateway route, and no web helper for `providers.pubkey`. `rg -n "providers.*pubkey" apps/gateway/src apps/web/src` returns zero route/helper hits (verified at cut time).
+- **Why a separate slice.** `TKT-125m` explicitly deferred this as a separate slice with its own owner (frontend-dev + backend-dev) so the booking wiring could land and be jest-provable without gateway plumbing. `TKT-263` likewise excludes it. Folding it into either would re-open a closed close bar.
+- **Posture.** The pubkey is public peer material, not a secret: it is safe to return to any authenticated caller in the same tenant. The gateway proxies opaque bytes only in the wrapped-key case; here it returns a single public 32-byte blob. No unwrap/derive/log of key material beyond that blob.
+
+## Scope
+
+- In scope:
+  - **Core read path:** a read that returns `providers.pubkey` for a provider id within the caller's tenant schema, returning a generic miss (no oracle) when the row is absent or the pubkey is not yet provisioned (`NULL` or the two-byte `'[]'` default).
+  - **Gateway route:** a thin authenticated read endpoint exposing that value as base64, following the `TKT-125g` proxy pattern (validate boundary, forward authenticated request, return bytes; no interpretation).
+  - **Web client helper:** a function in `apps/web/src/lib/booking/api.ts` that fetches and base64-decodes the pubkey into `Uint8Array` for the booking call site.
+  - **Tests:** Core unit test for the read (provisioned vs. unprovisioned vs. unknown provider), gateway test for auth + base64 + miss, and a web test for decode.
+  - **Handoff update:** record on `TKT-125m` that the fetch surface now exists (append-only note; the parameter stays accepted for backwards compatibility).
+
+- Out of scope / non-goals:
+  - **Provider key provisioning / writing.** Owned by [TKT-051o](TKT-051o-provider-lt-keypair-provisioning.md) and [TKT-051r](TKT-051r-provider-lt-keypair-writer.md) (`done`); this ticket only reads what they wrote.
+  - **Wrapped-key fetch (rootKEK/CRK/provider privkey).** Owned by [TKT-125f](TKT-125f-core-wrapped-key-fetch-endpoint.md) / [TKT-125g](TKT-125g-gateway-key-fetch-route.md) / [TKT-125o](TKT-125o-consumer-leg-wrapped-key-fetch.md) (`done`); those return owner-only wrapped blobs, not the public pubkey.
+  - **Booking create route.** Owned by [TKT-263](TKT-263-booking-create-live-route.md) (`draft`); this ticket is a read surface, not the create proxy.
+  - **Booking crypto / DHKE.** Owned by [TKT-125b](TKT-125b-l1-booking-dhke-crypto.md) (`done`); this ticket supplies bytes, it does not seal.
+  - **Changing the booking call site signature.** `TKT-125m`'s caller-supplied parameter stays accepted; wiring the fetch into it is a follow-up, not this slice.
+
+## Implementation details
+
+- **Storage (consumed, not changed).** `tenant_{id}.providers.pubkey` is `bytea`, 32 bytes when provisioned, `NULL` or the two-byte `'[]'` default (`apps/core/internal/models/tenant.go:210-212`) when not. This ticket reads only; it never writes or migrates.
+- **Core boundary (this ticket's half).** A read that takes a provider id (UUID) and returns the pubkey bytes, scoped to the caller's tenant schema via the existing tenant handle. A missing row, an unprovisioned pubkey (`NULL` / `'[]'` / not exactly 32 bytes), or a malformed id each resolve to a generic miss / `INVALID_ARGUMENT` before any cross-tenant read; no row existence is leaked. The read spends no wrapped-key or private material.
+- **Gateway boundary (this ticket's half).** An authenticated read endpoint following the `TKT-125g` proxy shape: parse the boundary (provider id), forward the bearer to Core, return `{ pubkey: "<base64>" }` (empty/absent encoded as `""` only if the Core read returns a defined empty value — it does not; an unprovisioned provider is a miss, not an empty blob). Generic 401 on bad/missing bearer, generic 404/miss on unknown or unprovisioned provider, generic 503 on Core outage. No oracle on cause.
+- **Web boundary (this ticket's half).** A helper in `apps/web/src/lib/booking/api.ts` that takes `(providerId, token)`, calls the gateway read, and returns `Uint8Array` (32 bytes) or throws a typed error the caller can branch on. It performs base64 decode only; no curve arithmetic, no key derivation (that is `TKT-125b`).
+- **Interfaces consumed.** `Provider.Pubkey` (`apps/core/internal/models/tenant.go:210`) is read-only input here; its writer is `TKT-051r`. The gateway reuses the existing auth proxy + backend adapter seams (`apps/gateway/src/auth/backends.ts`, `auth.service.ts`, `auth.controller.ts`, `dto.ts`) per `TKT-125g`. The web reuses `apps/web/src/lib/booking/api.ts` (the booking lane's own file, never `tenant-journey/api.ts`).
+
+## Plan
+
+1. backend-dev: add the Core read path (read `providers.pubkey` by id, scoped to tenant, generic miss on absent/unprovisioned, malformed-id `INVALID_ARGUMENT`).
+2. backend-dev: add the gateway authenticated read endpoint + DTO following the `TKT-125g` proxy pattern; wire the backend adapter method.
+3. frontend-dev: add `fetchProviderPubkey(providerId, token)` to `apps/web/src/lib/booking/api.ts` with base64 decode and a typed error.
+4. backend-testing / frontend-testing: run scoped suites with coverage; paste outputs in `## Verification`.
+5. security (non-author acceptor): review the miss posture and the no-oracle boundary; record dated verdict in `## Audit`.
+6. QA gate (owner: testing + QA agents + team lead): run the ticket's scoped suites with coverage, `go vet ./...`, and the team-lead code review (seven criteria, `A` floor).
+7. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-03 | Cut as `TKT-125v`, a lettered child of `TKT-125`, rather than a fresh top-level number or a fold into `TKT-125m`/`TKT-263` | The work is L1 crypto-adjacent (provider long-term pubkey is `TKT-125` Phase 3 material) and the corpus convention puts a scoped slice under its parent number (`TKT-125a`–`u` precedent); `TKT-125m` is closed and frozen, and `TKT-263` explicitly excludes this route, so neither can absorb it without rewriting a closed close bar | Fresh top-level number (rejected: loses the parent linkage and the phase-map entry); fold into `TKT-125m` (rejected: closed ticket, would rewrite its close bar); fold into `TKT-263` (rejected: that ticket's AC4 bars any crypto/extra route work and it is explicitly out of scope there) |
+| 2026-11-03 | Treat the pubkey as public peer material readable by any authenticated tenant caller, with a generic miss for unprovisioned providers | ADR-026 places the provider long-term *public* key on the party row as peer material (`TKT-125:78`); it is not a secret and is needed by consumers sealing PII, so restricting it to the provider owner would defeat the booking flow. The unprovisioned case (`NULL`/`'[]'`) must not be distinguishable from "no such provider" to avoid an oracle | Returning the wrapped privkey too (rejected: that is owner-only material, already served by `TKT-125f/g/o`); returning an empty blob for unprovisioned (rejected: indistinguishable from a real empty key and would let a caller seal to nothing) |
+
+## Acceptance criteria
+
+- [ ] **AC1** — Core read returns the provider pubkey for a provisioned provider and a generic miss otherwise. Pass bar: `cd apps/core && go test ./internal/... -run 'ProviderPubkey|Provider.*Pubkey' -count=1` exits 0, with at least one `=== RUN` line (non-vacuous), covering provisioned, unprovisioned (`NULL`/`'[]'`), and unknown-provider cases.
+- [ ] **AC2** — Gateway exposes an authenticated read route for the provider pubkey returning base64. Pass bar: `rg -n 'provider.*pubkey\|provider-pubkey\|ProviderPubkey' apps/gateway/src` returns at least one route registration, and `npx nx run gateway:test` exits 0 with the new route's auth + base64 + miss tests green.
+- [ ] **AC3** — Web helper fetches and decodes the pubkey. Pass bar: `rg -n 'fetchProviderPubkey' apps/web/src/lib/booking/api.ts` prints the helper, and the web test suite for `apps/web/src/lib/booking/` exits 0.
+- [ ] **AC4** — No wrapped/private key material is returned or logged by the new path. Pass bar: `rg -n 'wrapped_privkey\|wrapped_rootkek\|wrapped_crk\|rootKEK\|KEK_identity' apps/gateway/src apps/web/src/lib/booking` returns zero hits in the new code (rule-citing comments allowed), and a test asserts the response carries only the public 32-byte pubkey.
+- [ ] **AC5** — Static + doc gates green. Pass bar: `cd apps/core && go vet ./...` exits 0; `npx tsc --noEmit -p apps/gateway/tsconfig.app.json` and `npx tsc --noEmit -p apps/web/tsconfig.json` exit 0; `node scripts/gate-doc-integrity.mjs` exits 0 with `REGRESSION=0`.
+
+## AC waivers
+
+| AC | Reason | Approver | Date |
+| --- | ------ | -------- | ---- |
+
+## Verification
+
+Commands run and their evidence (implementer pastes outputs at close):
+
+```
+<to be filled at close>
+```
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-11-03 | project-manager | Ticket cut (draft) | `docs/tickets/TKT-125v-provider-pubkey-fetch-route.md` created; index row added |
+
+## Risks / open questions
+
+- **Provisioning gap.** A provider that has never run the `TKT-051r` write path carries `NULL`/`'[]'`; the read returns a generic miss, not an empty key. Consumers sealing PII to such a provider fail closed until provisioning runs. This is the intended posture; no fallback to a fabricated key.
+- **Tenant isolation.** The read is scoped to the caller's tenant schema via the existing tenant handle; a cross-tenant provider id must not resolve. The Core test must assert this (negative case).
+- **Caller-supplied parameter retained.** `TKT-125m` keeps accepting a caller-supplied pubkey for backwards compatibility; wiring the fetch in is a follow-up and is deliberately out of scope here so this slice stays one lane.
+- **Route shape TBD at implementation.** Whether the gateway read is `GET /api/v1/providers/:id/pubkey` or a query-style route is an implementation detail to be pinned in the first implementation commit's decision log, following the `TKT-125g` proxy shape. The ACs above are shape-agnostic on the path string.
+
+## Files touched (TKT-125v)
+
+- `docs/tickets/TKT-125v-provider-pubkey-fetch-route.md` — this ticket (cut)
+- `docs/tickets/README.md` — index row added
