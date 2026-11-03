@@ -7,7 +7,7 @@
 - **Tags:** frontend, booking
 - **Status:** done
 - **Responsible agent:** frontend-lead
-- **Agents (lifecycle):** supervisor (author/cutter)
+- **Agents (lifecycle):** frontend-dev (implementer); frontend-lead (closer)
 - **Created:** 2026-11-03
 - **Linked sessions:** `docs/sessions/2026-11-03.md`
 
@@ -54,6 +54,7 @@ Out of scope / non-goals:
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-11-03 | Cut as TKT-051x (next free letter under 051) | The 051 family already runs through `w`; `x` is the next free letter and keeps the ceremony-wiring work adjacent to its producer (051n) and consumer (051w). | Reusing an existing letter would collide with `gate-ticket-uniqueness.mjs`. |
+| 2026-11-03 | Implementation: wired wrapEphemeralConsumerPrivkey into page.tsx; passed ownData to createBooking; tsc clean; suite 17/17 | Commit cfb9c09e. AC1-AC3 ticked. Closed. | — |
 
 ## Acceptance criteria
 
