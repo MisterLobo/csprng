@@ -13,6 +13,8 @@ import { randomUUID } from 'node:crypto';
 import type { Request as ExpressRequest } from 'express';
 import { Public } from '../auth/decorators';
 import { ProviderReadService } from './provider.service';
+import { AuthProxyService, authContext } from '../auth/auth.service';
+import { extractBearerToken } from '../tenant-journey/jwt-hook';
 import type { GetPublicProviderProfileResponse } from '../proto/csprng/provider/v1/provider';
 
 /** Frozen error body shape (all endpoints, all 4xx/5xx). */
@@ -51,7 +53,10 @@ function toEnvelope(
 export class ProviderController {
   private readonly logger = new Logger(ProviderController.name);
 
-  constructor(private readonly providerRead: ProviderReadService) {}
+  constructor(
+    private readonly providerRead: ProviderReadService,
+    private readonly auth: AuthProxyService,
+  ) {}
 
   /**
    * GET /v1/providers/:provider_id/public → 200 with the public profile.
@@ -145,6 +150,68 @@ export class ProviderController {
           requestId,
         ),
         HttpStatus.BAD_GATEWAY,
+      );
+    }
+  }
+
+  /**
+   * TKT-125v: `GET /v1/providers/:providerId/pubkey` — return the provider's
+   * long-term X25519 public key as `{ pubkey: "<base64>" }`. Authenticated:
+   * the bearer is forwarded to Core, which resolves the tenant from its
+   * binding. Generic 401 on bad/missing bearer, generic 404 on miss, generic
+   * 503 on Core outage. No oracle on cause.
+   */
+  @Get(':providerId/pubkey')
+  @HttpCode(HttpStatus.OK)
+  async getProviderPubkey(
+    @Param('providerId') providerId: string,
+    @Headers('x-request-id') requestIdHeader: string | undefined,
+    @Headers('authorization') authorization: string | undefined,
+  ): Promise<{ pubkey: string }> {
+    const requestId = requestIdHeader?.trim() || randomUUID();
+    const bearer = extractBearerToken(authorization);
+    if (!bearer.hasCredentials) {
+      throw new HttpException(
+        toEnvelope('invalid_or_expired', 'Invalid or expired token', requestId),
+        HttpStatus.UNAUTHORIZED,
+      );
+    }
+    const ctx = authContext(requestId, bearer);
+    try {
+      const out = await this.auth.fetchProviderPubkey({ providerId }, ctx);
+      return { pubkey: out.pubkey.toString('base64') };
+    } catch (err: unknown) {
+      // AuthProxyService already maps BackendError -> HttpException for the
+      // other thin-proxy legs; rethrow those verbatim (map once).
+      if (err instanceof HttpException) {
+        throw err;
+      }
+      // A raw BackendError reaching here (e.g. a controller-level unit
+      // harness stubbing AuthProxyService directly) is mapped a single time
+      // by its gRPC code — no message-sniffing fallback, no second pass.
+      const grpcCode =
+        err instanceof Error && 'grpcCode' in err
+          ? (err as { grpcCode: number }).grpcCode
+          : undefined;
+      if (grpcCode === 5) {
+        throw new HttpException(
+          toEnvelope('provider_not_found', 'Provider not found', requestId),
+          HttpStatus.NOT_FOUND,
+        );
+      }
+      if (grpcCode === 16 || grpcCode === 7) {
+        throw new HttpException(
+          toEnvelope(
+            'invalid_or_expired',
+            'Invalid or expired token',
+            requestId,
+          ),
+          HttpStatus.UNAUTHORIZED,
+        );
+      }
+      throw new HttpException(
+        toEnvelope('upstream_unavailable', 'Upstream unavailable', requestId),
+        HttpStatus.SERVICE_UNAVAILABLE,
       );
     }
   }

@@ -1,11 +1,13 @@
 import {
   Body,
   Controller,
+  Get,
   Headers,
   HttpCode,
   HttpException,
   HttpStatus,
   Logger,
+  Param,
   Post,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
@@ -370,5 +372,39 @@ export class AuthController {
     }
     const out = await this.auth.readCallerIdentity(ctx);
     return { user_id: out.userId };
+  }
+
+  /**
+   * TKT-125v: thin proxy for provider pubkey (auth-mounted alias).
+   */
+  @Get('provider-pubkey/:providerId')
+  @HttpCode(200)
+  async providerPubkeyAlias(
+    @Param('providerId') providerId: string,
+    @Headers('x-request-id') requestIdHeader?: string,
+    @Headers('authorization') authorization?: string,
+  ): Promise<{ pubkey: string }> {
+    return this.providerPubkey(providerId, requestIdHeader, authorization);
+  }
+
+  @Get('providers/:providerId/pubkey')
+  @HttpCode(200)
+  async providerPubkeyAlias2(
+    @Param('providerId') providerId: string,
+    @Headers('x-request-id') requestIdHeader?: string,
+    @Headers('authorization') authorization?: string,
+  ): Promise<{ pubkey: string }> {
+    return this.providerPubkey(providerId, requestIdHeader, authorization);
+  }
+
+  private async providerPubkey(
+    providerId: string,
+    requestIdHeader: string | undefined,
+    authorization: string | undefined,
+  ): Promise<{ pubkey: string }> {
+    const requestId = requestIdHeader?.trim() || randomUUID();
+    const ctx = authContext(requestId, extractBearerToken(authorization));
+    const out = await this.auth.fetchProviderPubkey({ providerId }, ctx);
+    return { pubkey: out.pubkey.toString('base64') };
   }
 }

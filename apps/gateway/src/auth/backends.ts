@@ -178,6 +178,16 @@ export interface CoreAuthBackend {
     input: unknown,
     ctx: BackendCallContext,
   ): Promise<{ userId: string }>;
+  /** TKT-125v: fetch a provider's long-term X25519 public key from Core
+   *  (`FetchProviderPubkey`). Identity rides the bearer metadata (Core
+   *  resolves the tenant from its binding); the provider id names the row
+   *  inside that tenant. Returns the 32 raw bytes. A missing row or an
+   *  unprovisioned pubkey collapses onto the generic miss (NotFound → 404);
+   *  a malformed id is INVALID_ARGUMENT; infra is UNAVAILABLE. */
+  fetchProviderPubkey(
+    input: { providerId: string },
+    ctx: BackendCallContext,
+  ): Promise<{ pubkey: Buffer }>;
 }
 
 /**
@@ -715,7 +725,9 @@ export class CoreAuthGrpcBackend
               // can see the stored row the write would tear.
               ...(input.blobs.wrappedOwnDataKey
                 ? {
-                    wrappedOwnDataKey: toProtoBytes(input.blobs.wrappedOwnDataKey),
+                    wrappedOwnDataKey: toProtoBytes(
+                      input.blobs.wrappedOwnDataKey,
+                    ),
                   }
                 : {}),
               ...(input.blobs.wrappedOwnDataKeyNonce
@@ -786,6 +798,31 @@ export class CoreAuthGrpcBackend
       return { userId: response.userId };
     } catch (err) {
       throw toBackendError('ReadCallerIdentity', ctx, err);
+    }
+  }
+
+  /**
+   * TKT-125v: Core `FetchProviderPubkey` thin client (opaque-bytes proxy).
+   * The provider id rides the request; identity rides the bearer metadata
+   * (Core resolves the tenant from its binding). The returned pubkey is
+   * forwarded verbatim, never logged.
+   */
+  async fetchProviderPubkey(
+    input: { providerId: string },
+    ctx: BackendCallContext,
+  ): Promise<{ pubkey: Buffer }> {
+    try {
+      const response = await firstValueFrom(
+        this.auth
+          .fetchProviderPubkey(
+            { providerId: input.providerId },
+            metadataFor(ctx),
+          )
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return { pubkey: Buffer.from(response.pubkey) };
+    } catch (err) {
+      throw toBackendError('FetchProviderPubkey', ctx, err);
     }
   }
 }

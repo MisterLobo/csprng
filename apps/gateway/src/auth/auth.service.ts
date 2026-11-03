@@ -628,4 +628,61 @@ export class AuthProxyService {
       throw err;
     }
   }
+
+  /**
+   * TKT-125v: read a provider's long-term pubkey from Core
+   * (`FetchProviderPubkey`) and return the raw 32 bytes. Thin-proxy
+   * discipline: identity rides the bearer metadata (Core resolves the
+   * tenant from its binding); the provider id is forwarded verbatim;
+   * the bytes are never unwrapped/derived/logged. Core UNAUTHENTICATED
+   * surfaces as generic 401, NotFound as generic miss (404), UNAVAILABLE
+   * as generic 503.
+   */
+  async fetchProviderPubkey(
+    input: { providerId: string },
+    ctx: AuthForwardContext,
+  ): Promise<{ pubkey: Buffer }> {
+    const started = Date.now();
+    this.logger.log(`provider_pubkey.fetch request_id=${ctx.requestId}`);
+    if (!this.core) {
+      this.unavailable(
+        'provider_pubkey.fetch',
+        ctx,
+        'Core Auth backend unreachable (FetchProviderPubkey): gRPC client not wired',
+      );
+    }
+    try {
+      const out = await (this.core as CoreAuthBackend).fetchProviderPubkey(
+        { providerId: input.providerId },
+        backendContext(ctx),
+      );
+      this.logger.log(
+        `provider_pubkey.fetch request_id=${ctx.requestId} outcome=ok ` +
+          `latency_ms=${Date.now() - started}`,
+      );
+      return out;
+    } catch (err) {
+      if (err instanceof BackendError) {
+        if (err.grpcCode === status.NOT_FOUND) {
+          const codeName = status[err.grpcCode] ?? String(err.grpcCode);
+          this.logger.warn(
+            `provider_pubkey.fetch request_id=${ctx.requestId} ` +
+              `outcome=backend_error code=${codeName} ` +
+              `latency_ms=${Date.now() - started}`,
+          );
+          throw new HttpException(
+            toAuthEnvelope(
+              'provider_not_found',
+              'Provider pubkey not found',
+              ctx.requestId,
+            ),
+            HttpStatus.NOT_FOUND,
+            { cause: err },
+          );
+        }
+        this.translate('provider_pubkey.fetch', ctx, err, Date.now() - started);
+      }
+      throw err;
+    }
+  }
 }
