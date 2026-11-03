@@ -144,9 +144,19 @@ Not yet run (draft; no edits).
 
 ## Files touched
 
+- Implementation files touched:
+  - `apps/core/internal/booking/{store.go,bun_store.go,envelope.go,errors.go}`
+  - `apps/core/internal/booking/{bun_store_test.go,envelope_test.go}`
+  - `apps/core/internal/models/tenant.go`
+  - `apps/core/internal/provision/tenant_tables_test.go`
+  - `apps/core/internal/server/{booking_grpc.go,envelope_refusal_test.go}`
+  - `apps/core/internal/grpc/pb/csprng/booking/v1/booking.pb.go` (generated)
+  - `apps/core/migrations/000039_envelope_booking_id.{up,down}.sql`
+  - `proto/csprng/booking/v1/booking.proto`
+  - `apps/gateway/src/booking/{booking.controller.ts,booking.controller.spec.ts}`
+  - `apps/web/src/lib/booking/api.ts`
 - `docs/tickets/TKT-051m-booking-crypto-envelope-persistence.md` (this ticket; cut + pass-2 fix set).
 - `docs/tickets/README.md` and `docs/tickets/TKT-051-client-journey-impl.md` (index row and parent-map row for this cut).
-- Expected implementation paths: `apps/core/internal/booking/{store.go,bun_store.go,envelope.go}`, `apps/core/internal/server/booking_grpc.go`, `apps/core/internal/models/tenant.go`, a new `apps/core/migrations/000039_*.up.sql` + down, `apps/core/internal/provision/tenant_tables_test.go`, `proto/csprng/booking/v1/booking.proto`, `apps/gateway/src/booking/booking.controller.ts`, `apps/web/src/lib/booking/api.ts`, and their tests. No implementation file is changed by the cut or this fix set.
 
 ## Risks / open questions
 
