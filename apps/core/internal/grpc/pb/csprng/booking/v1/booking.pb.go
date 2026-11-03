@@ -875,9 +875,11 @@ type BookingView struct {
 	// Optional cancellation reason.
 	CancelReason *string `protobuf:"bytes,10,opt,name=cancel_reason,json=cancelReason,proto3,oneof" json:"cancel_reason,omitempty"`
 	// Derived: never stored, computed from the reached state.
-	SlotOccupied  bool `protobuf:"varint,11,opt,name=slot_occupied,json=slotOccupied,proto3" json:"slot_occupied,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SlotOccupied bool `protobuf:"varint,11,opt,name=slot_occupied,json=slotOccupied,proto3" json:"slot_occupied,omitempty"`
+	// Sealed booking envelope, read back verbatim (TKT-051q).
+	BookingEnvelope *BookingEnvelope `protobuf:"bytes,12,opt,name=booking_envelope,json=bookingEnvelope,proto3,oneof" json:"booking_envelope,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *BookingView) Reset() {
@@ -985,6 +987,13 @@ func (x *BookingView) GetSlotOccupied() bool {
 		return x.SlotOccupied
 	}
 	return false
+}
+
+func (x *BookingView) GetBookingEnvelope() *BookingEnvelope {
+	if x != nil {
+		return x.BookingEnvelope
+	}
+	return nil
 }
 
 // TransitionResponse is the answer the saga gives the gRPC create RPC:
@@ -1138,7 +1147,7 @@ const file_csprng_booking_v1_booking_proto_rawDesc = "" +
 	"\x1aApplyPaymentSignalResponse\x128\n" +
 	"\abooking\x18\x01 \x01(\v2\x1e.csprng.booking.v1.BookingViewR\abooking\x12\x18\n" +
 	"\aapplied\x18\x02 \x01(\bR\aapplied\x12\x1c\n" +
-	"\tduplicate\x18\x03 \x01(\bR\tduplicate\"\xd9\x03\n" +
+	"\tduplicate\x18\x03 \x01(\bR\tduplicate\"\xc2\x04\n" +
 	"\vBookingView\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vprovider_id\x18\x02 \x01(\tR\n" +
@@ -1154,11 +1163,13 @@ const file_csprng_booking_v1_booking_proto_rawDesc = "" +
 	"\fcancelled_at\x18\t \x01(\tH\x02R\vcancelledAt\x88\x01\x01\x12(\n" +
 	"\rcancel_reason\x18\n" +
 	" \x01(\tH\x03R\fcancelReason\x88\x01\x01\x12#\n" +
-	"\rslot_occupied\x18\v \x01(\bR\fslotOccupiedB\t\n" +
+	"\rslot_occupied\x18\v \x01(\bR\fslotOccupied\x12R\n" +
+	"\x10booking_envelope\x18\f \x01(\v2\".csprng.booking.v1.BookingEnvelopeH\x04R\x0fbookingEnvelope\x88\x01\x01B\t\n" +
 	"\a_org_idB\x0f\n" +
 	"\r_confirmed_atB\x0f\n" +
 	"\r_cancelled_atB\x10\n" +
-	"\x0e_cancel_reason\"\xb3\x01\n" +
+	"\x0e_cancel_reasonB\x13\n" +
+	"\x11_booking_envelope\"\xb3\x01\n" +
 	"\x12TransitionResponse\x128\n" +
 	"\abooking\x18\x01 \x01(\v2\x1e.csprng.booking.v1.BookingViewR\abooking\x12\"\n" +
 	"\ftransitioned\x18\x02 \x01(\bR\ftransitioned\x12#\n" +
@@ -1225,24 +1236,25 @@ var file_csprng_booking_v1_booking_proto_depIdxs = []int32{
 	15, // 5: csprng.booking.v1.CancelBookingResponse.transition:type_name -> csprng.booking.v1.TransitionResponse
 	14, // 6: csprng.booking.v1.ApplyPaymentSignalResponse.booking:type_name -> csprng.booking.v1.BookingView
 	0,  // 7: csprng.booking.v1.BookingView.status:type_name -> csprng.booking.v1.BookingStatus
-	14, // 8: csprng.booking.v1.TransitionResponse.booking:type_name -> csprng.booking.v1.BookingView
-	1,  // 9: csprng.booking.v1.BookingJourneyService.CreateBooking:input_type -> csprng.booking.v1.CreateBookingRequest
-	3,  // 10: csprng.booking.v1.BookingJourneyService.GetBooking:input_type -> csprng.booking.v1.GetBookingRequest
-	5,  // 11: csprng.booking.v1.BookingJourneyService.ConfirmBooking:input_type -> csprng.booking.v1.ConfirmBookingRequest
-	8,  // 12: csprng.booking.v1.BookingJourneyService.RejectBooking:input_type -> csprng.booking.v1.RejectBookingRequest
-	10, // 13: csprng.booking.v1.BookingJourneyService.CancelBooking:input_type -> csprng.booking.v1.CancelBookingRequest
-	12, // 14: csprng.booking.v1.BookingJourneyService.ApplyPaymentSignal:input_type -> csprng.booking.v1.ApplyPaymentSignalRequest
-	6,  // 15: csprng.booking.v1.BookingJourneyService.CreateBooking:output_type -> csprng.booking.v1.CreateBookingResponse
-	4,  // 16: csprng.booking.v1.BookingJourneyService.GetBooking:output_type -> csprng.booking.v1.GetBookingResponse
-	7,  // 17: csprng.booking.v1.BookingJourneyService.ConfirmBooking:output_type -> csprng.booking.v1.ConfirmBookingResponse
-	9,  // 18: csprng.booking.v1.BookingJourneyService.RejectBooking:output_type -> csprng.booking.v1.RejectBookingResponse
-	11, // 19: csprng.booking.v1.BookingJourneyService.CancelBooking:output_type -> csprng.booking.v1.CancelBookingResponse
-	13, // 20: csprng.booking.v1.BookingJourneyService.ApplyPaymentSignal:output_type -> csprng.booking.v1.ApplyPaymentSignalResponse
-	15, // [15:21] is the sub-list for method output_type
-	9,  // [9:15] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	2,  // 8: csprng.booking.v1.BookingView.booking_envelope:type_name -> csprng.booking.v1.BookingEnvelope
+	14, // 9: csprng.booking.v1.TransitionResponse.booking:type_name -> csprng.booking.v1.BookingView
+	1,  // 10: csprng.booking.v1.BookingJourneyService.CreateBooking:input_type -> csprng.booking.v1.CreateBookingRequest
+	3,  // 11: csprng.booking.v1.BookingJourneyService.GetBooking:input_type -> csprng.booking.v1.GetBookingRequest
+	5,  // 12: csprng.booking.v1.BookingJourneyService.ConfirmBooking:input_type -> csprng.booking.v1.ConfirmBookingRequest
+	8,  // 13: csprng.booking.v1.BookingJourneyService.RejectBooking:input_type -> csprng.booking.v1.RejectBookingRequest
+	10, // 14: csprng.booking.v1.BookingJourneyService.CancelBooking:input_type -> csprng.booking.v1.CancelBookingRequest
+	12, // 15: csprng.booking.v1.BookingJourneyService.ApplyPaymentSignal:input_type -> csprng.booking.v1.ApplyPaymentSignalRequest
+	6,  // 16: csprng.booking.v1.BookingJourneyService.CreateBooking:output_type -> csprng.booking.v1.CreateBookingResponse
+	4,  // 17: csprng.booking.v1.BookingJourneyService.GetBooking:output_type -> csprng.booking.v1.GetBookingResponse
+	7,  // 18: csprng.booking.v1.BookingJourneyService.ConfirmBooking:output_type -> csprng.booking.v1.ConfirmBookingResponse
+	9,  // 19: csprng.booking.v1.BookingJourneyService.RejectBooking:output_type -> csprng.booking.v1.RejectBookingResponse
+	11, // 20: csprng.booking.v1.BookingJourneyService.CancelBooking:output_type -> csprng.booking.v1.CancelBookingResponse
+	13, // 21: csprng.booking.v1.BookingJourneyService.ApplyPaymentSignal:output_type -> csprng.booking.v1.ApplyPaymentSignalResponse
+	16, // [16:22] is the sub-list for method output_type
+	10, // [10:16] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_csprng_booking_v1_booking_proto_init() }

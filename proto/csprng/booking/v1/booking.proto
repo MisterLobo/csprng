@@ -155,6 +155,8 @@ message BookingView {
 	optional string cancel_reason = 10;
 	// Derived: never stored, computed from the reached state.
 	bool slot_occupied = 11;
+	// Sealed booking envelope, read back verbatim (TKT-051q).
+	optional BookingEnvelope booking_envelope = 12;
 }
 
 // BookingStatus mirrors the domain's canonical UPPER_SNAKE vocabulary

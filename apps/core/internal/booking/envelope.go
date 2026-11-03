@@ -9,14 +9,14 @@ import (
 )
 
 type Envelope struct {
-	BookingID                          string
-	CiphertextEphemeral                 []byte
-	CiphertextEphemeralNonce           []byte
-	DHSalt                             []byte
-	EphemeralConsumerPubkey            []byte
-	CiphertextLT                       []byte
-	CiphertextLTNonce                  []byte
-	EphemeralConsumerWrappedPrivkey     []byte
+	BookingID                            string
+	CiphertextEphemeral                  []byte
+	CiphertextEphemeralNonce             []byte
+	DHSalt                               []byte
+	EphemeralConsumerPubkey              []byte
+	CiphertextLT                         []byte
+	CiphertextLTNonce                    []byte
+	EphemeralConsumerWrappedPrivkey      []byte
 	EphemeralConsumerWrappedPrivkeyNonce []byte
 }
 
@@ -25,10 +25,44 @@ const (
 	envVersion = 1
 )
 
+// EnvAlg / EnvVersion are the exported projection constants (TKT-051q):
+// Record carries no Alg/Version, so the read projection stamps them
+// from these constants, the single source for envelope alg/version.
+const (
+	EnvAlg     = envAlg
+	EnvVersion = envVersion
+)
+
 var unsupportedEnv = &APIError{
 	Status:  StatusUnprocessable,
 	Code:    CodeBookingEnvelopeUnsupported,
 	Message: "booking envelope unsupported",
+}
+
+// envelopeOf projects a Record's envelope columns into an Envelope.
+// It returns nil when the row carries no envelope, so View.Envelope
+// stays nil (omitted) for envelope-less bookings (TKT-051q). Alg/Version
+// are not stored on the row; they are stamped from EnvAlg/EnvVersion.
+func envelopeOf(r Record) *Envelope {
+	if r.EnvelopeBookingID == "" &&
+		len(r.CiphertextLT) == 0 && len(r.CiphertextLTNonce) == 0 &&
+		len(r.DHSalt) == 0 && len(r.EphemeralConsumerPubkey) == 0 &&
+		len(r.EphemeralConsumerWrappedPrivkey) == 0 &&
+		len(r.EphemeralConsumerWrappedPrivkeyNonce) == 0 &&
+		len(r.CiphertextEphemeral) == 0 && len(r.CiphertextEphemeralNonce) == 0 {
+		return nil
+	}
+	return &Envelope{
+		BookingID:                            r.EnvelopeBookingID,
+		CiphertextEphemeral:                  r.CiphertextEphemeral,
+		CiphertextEphemeralNonce:             r.CiphertextEphemeralNonce,
+		DHSalt:                               r.DHSalt,
+		EphemeralConsumerPubkey:              r.EphemeralConsumerPubkey,
+		CiphertextLT:                         r.CiphertextLT,
+		CiphertextLTNonce:                    r.CiphertextLTNonce,
+		EphemeralConsumerWrappedPrivkey:      r.EphemeralConsumerWrappedPrivkey,
+		EphemeralConsumerWrappedPrivkeyNonce: r.EphemeralConsumerWrappedPrivkeyNonce,
+	}
 }
 
 func strPtr(v *string) string {
@@ -142,11 +176,11 @@ func ValidateEnvelope(req *bookingv1.BookingEnvelope) (*Envelope, *APIError) {
 	}
 
 	env := &Envelope{
-		BookingID:               bookingID,
-		CiphertextEphemeral:     ce,
+		BookingID:                bookingID,
+		CiphertextEphemeral:      ce,
 		CiphertextEphemeralNonce: cen,
-		DHSalt:                  ds,
-		EphemeralConsumerPubkey: ep,
+		DHSalt:                   ds,
+		EphemeralConsumerPubkey:  ep,
 	}
 	if g2 {
 		cl, ok := dec(ltB64)

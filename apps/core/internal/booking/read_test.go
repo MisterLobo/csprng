@@ -29,6 +29,54 @@ func TestGet_OwnBooking(t *testing.T) {
 		}
 	})
 
+	t.Run("an envelope-bearing booking projects its envelope", func(t *testing.T) {
+		f := newFixture(t)
+		rec := Record{
+			ID:             NewBookingID(),
+			Kid:            fixtureKid,
+			OrgID:          fixtureOrg,
+			ProviderID:     fixtureProvider,
+			ConsumerID:     fixtureConsumer,
+			SlotStart:      fixtureNow.Add(24 * time.Hour),
+			SlotEnd:        fixtureNow.Add(25 * time.Hour),
+			Status:         StatusPending,
+			CreatedBy:      "sub-consumer-alpha",
+			CreatedAt:      fixtureNow,
+			IdempotencyKey: "booking:create:" + fixtureKid + ":envelopefixturetoken",
+			// Envelope columns (store.go L1 fields), seeded bytes.
+			EnvelopeBookingID:                    "env-booking-1",
+			CiphertextEphemeral:                  []byte("ct-eph-seeded"),
+			CiphertextEphemeralNonce:             []byte("nonce-eph-12"),
+			DHSalt:                               []byte("dh-salt-seeded-32-bytes-xxxxxxx"),
+			EphemeralConsumerPubkey:              []byte("eph-pubkey-seeded-32-bytes-xxxxx"),
+			CiphertextLT:                         []byte("ct-lt-seeded"),
+			CiphertextLTNonce:                    []byte("nonce-lt-12x"),
+			EphemeralConsumerWrappedPrivkey:      []byte("wrapped-priv-seeded"),
+			EphemeralConsumerWrappedPrivkeyNonce: []byte("nonce-wrap-12"),
+		}
+		f.store.SeedRow(rec)
+
+		got, apiErr := f.svc.Get(t.Context(), consumerCaller(), rec.ID)
+		if apiErr != nil {
+			t.Fatalf("get: unexpected error %v", apiErr)
+		}
+		if got.Envelope == nil {
+			t.Fatal("got.Envelope = nil, want the seeded envelope")
+		}
+		if got.Envelope.BookingID != "env-booking-1" {
+			t.Errorf("got.Envelope.BookingID = %q, want %q", got.Envelope.BookingID, "env-booking-1")
+		}
+		if string(got.Envelope.CiphertextEphemeral) != "ct-eph-seeded" {
+			t.Errorf("got.Envelope.CiphertextEphemeral = %q, want seeded bytes", got.Envelope.CiphertextEphemeral)
+		}
+		if string(got.Envelope.DHSalt) != "dh-salt-seeded-32-bytes-xxxxxxx" {
+			t.Errorf("got.Envelope.DHSalt = %q, want seeded bytes", got.Envelope.DHSalt)
+		}
+		if string(got.Envelope.EphemeralConsumerWrappedPrivkey) != "wrapped-priv-seeded" {
+			t.Errorf("got.Envelope.EphemeralConsumerWrappedPrivkey = %q, want seeded bytes", got.Envelope.EphemeralConsumerWrappedPrivkey)
+		}
+	})
+
 	t.Run("the owning provider reads the same booking", func(t *testing.T) {
 		f := newFixture(t)
 		view := f.create(consumerCaller())

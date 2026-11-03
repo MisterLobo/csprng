@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"time"
 
@@ -282,18 +283,51 @@ func (s *BookingGRPCServer) GetBooking(ctx context.Context, req *bookingv1.GetBo
 	}
 
 	return &bookingv1.GetBookingResponse{Booking: &bookingv1.BookingView{
-		Id:           view.ID,
-		ProviderId:   view.ProviderID,
-		OrgId:        nonEmptyPtr(view.OrgID),
-		SlotStartUtc: view.SlotStart.UTC().Format(time.RFC3339),
-		SlotEndUtc:   view.SlotEnd.UTC().Format(time.RFC3339),
-		Status:       toProtoStatus(view.Status),
-		CreatedAt:    view.CreatedAt.UTC().Format(time.RFC3339),
-		ConfirmedAt:  timePtr(view.ConfirmedAt),
-		CancelledAt:  timePtr(view.CancelledAt),
-		CancelReason: nonEmptyPtr(view.CancelReason),
-		SlotOccupied: view.SlotOccupied,
+		Id:              view.ID,
+		ProviderId:      view.ProviderID,
+		OrgId:           nonEmptyPtr(view.OrgID),
+		SlotStartUtc:    view.SlotStart.UTC().Format(time.RFC3339),
+		SlotEndUtc:      view.SlotEnd.UTC().Format(time.RFC3339),
+		Status:          toProtoStatus(view.Status),
+		CreatedAt:       view.CreatedAt.UTC().Format(time.RFC3339),
+		ConfirmedAt:     timePtr(view.ConfirmedAt),
+		CancelledAt:     timePtr(view.CancelledAt),
+		CancelReason:    nonEmptyPtr(view.CancelReason),
+		SlotOccupied:    view.SlotOccupied,
+		BookingEnvelope: toProtoEnvelope(view.Envelope),
 	}}, nil
+}
+
+// toProtoEnvelope maps the domain Envelope onto the proto BookingEnvelope
+// (TKT-051q). Byte fields are base64url (no padding) encoded, matching
+// ValidateEnvelope's decoder; alg/version are stamped from the domain
+// constants, the single source. Nil in, nil out.
+func toProtoEnvelope(env *booking.Envelope) *bookingv1.BookingEnvelope {
+	if env == nil {
+		return nil
+	}
+	alg := booking.EnvAlg
+	version := int32(booking.EnvVersion)
+	encode := func(b []byte) *string {
+		if len(b) == 0 {
+			return nil
+		}
+		s := base64.RawURLEncoding.EncodeToString(b)
+		return &s
+	}
+	return &bookingv1.BookingEnvelope{
+		Alg:                                     &alg,
+		Version:                                 &version,
+		BookingId:                               nonEmptyPtr(env.BookingID),
+		CiphertextEphemeralB64:                  encode(env.CiphertextEphemeral),
+		CiphertextEphemeralNonceB64:             encode(env.CiphertextEphemeralNonce),
+		CiphertextLtB64:                         encode(env.CiphertextLT),
+		CiphertextLtNonceB64:                    encode(env.CiphertextLTNonce),
+		DhSaltB64:                               encode(env.DHSalt),
+		EphemeralConsumerPubkeyB64:              encode(env.EphemeralConsumerPubkey),
+		EphemeralConsumerWrappedPrivkeyB64:      encode(env.EphemeralConsumerWrappedPrivkey),
+		EphemeralConsumerWrappedPrivkeyNonceB64: encode(env.EphemeralConsumerWrappedPrivkeyNonce),
+	}
 }
 
 // toProtoStatus maps the domain booking.Status to the proto

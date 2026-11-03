@@ -121,6 +121,9 @@ type View struct {
 	// transport knows it owes a log line even though this slice does not
 	// emit one (see the Wiring note in authz.go).
 	ReadAudit bool `json:"read_audit,omitempty"`
+	// Envelope is the sealed booking envelope read back from the Record
+	// (TKT-051q). Nil when the row carries no envelope columns.
+	Envelope *Envelope `json:"booking_envelope,omitempty"`
 }
 
 // viewOf renders a record FOR A NAMED CALLER. The status is carried through
@@ -154,6 +157,9 @@ func viewOf(r Record, c Caller) View {
 	}
 	if viewEntitledToOrg(c, r) {
 		view.OrgID = r.OrgID
+	}
+	if env := envelopeOf(r); env != nil {
+		view.Envelope = env
 	}
 	return view
 }
