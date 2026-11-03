@@ -13,7 +13,7 @@
 
 ## Goal
 
-Wire `wrapEphemeralConsumerPrivkey` (TKT-051n) into `apps/web/src/app/booking/page.tsx` so `createBooking` (TKT-051w) receives `ownData` and runs the sealed path instead of degrading to Phase-0.
+Wire the global zustand store (`apps/web/src/lib/stores/crk-store`) into `apps/web/src/app/booking/page.tsx` so `createBooking` (TKT-051w) receives `ownData` and runs the sealed path instead of degrading to Phase-0. The login page (`apps/web/src/app/auth/login/page.tsx`) populates the store with `wrappedKey`/`wrappedNonce`/`kekSalt`; the booking page reads the store and calls `wrapEphemeralConsumerPrivkey` to produce the sealed envelope. `ownData` in the request body contains only `crk`, `wrappedKey`, `wrappedNonce`, and `kekSalt` — no `tenantId` or `sub`.
 
 ## Background / context
 
@@ -27,8 +27,9 @@ Related tickets:
 ## Scope
 
 In scope:
-- `apps/web/src/app/booking/page.tsx` — call `wrapEphemeralConsumerPrivkey` during the booking ceremony and pass the resulting `ownData` into `createBooking`.
-- Any page-level state plumbing needed to carry the wrapped privkey/nonce/salt triplet into the `createBooking` call site.
+- `apps/web/src/lib/stores/crk-store.ts` — global zustand store; module-level singleton that holds the CRK ceremony triplet (`wrappedKey`, `wrappedNonce`, `kekSalt`) plus `crk`, `tenantId`, `sub`, and `ephemeralHandle`.
+- `apps/web/src/app/auth/login/page.tsx` — populates the global store with the unwrapped CRK and the own-data wrap material (`wrappedKey`, `wrappedNonce`, `kekSalt`) after a successful login.
+- `apps/web/src/app/booking/page.tsx` — reads the global store via `getCrkStore()`, calls `wrapEphemeralConsumerPrivkey` to produce the sealed envelope, and passes `ownData` (containing only `crk`, `wrappedKey`, `wrappedNonce`, `kekSalt`) into `createBooking`. Degradation to Phase-0 when the store is empty.
 
 Out of scope / non-goals:
 - The ceremony module itself (TKT-051n owns `wrapEphemeralConsumerPrivkey`).
@@ -38,11 +39,11 @@ Out of scope / non-goals:
 
 ## Implementation details
 
-- In `apps/web/src/app/booking/page.tsx`, invoke `wrapEphemeralConsumerPrivkey` (from TKT-051n) at the point in the booking ceremony where the ephemeral consumer keypair is available, producing the own-data recovery triplet: wrapped ephemeral consumer privkey + nonce + salt.
-- Assemble the triplet into the `ownData` shape expected by `createBooking` (TKT-051w) and pass it as an argument to `createBooking`.
-- **Rescope (2026-11-03):** the crk and ephemeral handle are not threaded onto this page via props/context. TKT-051x owns BOTH the global in-memory store (module-level singleton in `@/lib/crk`, populated by the login ceremony) AND the page wiring that reads from it and calls `wrapEphemeralConsumerPrivkey`. Degradation to Phase-0 when the store is empty.
-- Boundary: this ticket owns the CALL SITE and argument plumbing in `page.tsx`. The producer (`wrapEphemeralConsumerPrivkey`, signature/return shape) is owned by TKT-051n; the consumer (`createBooking`'s `ownData` parameter contract) is owned by TKT-051w. Where the two contracts disagree, surface the mismatch in this ticket's Decision log and resolve by aligning to the consumer's expected shape (TKT-051w).
-- Degradation: if any element of the triplet is unavailable, pass `undefined`/omit `ownData` so `create-booking.ts` degrades to Phase-0 (per TKT-051w AC7 / TKT-051p AC7); this ticket must not fabricate placeholder material.
+- **Global store:** `apps/web/src/lib/stores/crk-store.ts` is a module-level zustand singleton. It holds `crk`, `ephemeralHandle`, `tenantId`, `sub`, `wrappedKey`, `wrappedNonce`, and `kekSalt`. The store is in-memory and global to the client session.
+- **Login page populates the store:** `apps/web/src/app/auth/login/page.tsx` calls `setCrkStore(...)` after the login ceremony unwraps the CRK. The own-data wrap material (`wrappedKey`, `wrappedNonce`, `kekSalt`) is extracted from the `fetchWrappedKeys()` response and persisted in the store. Empty arrays mean "not wrapped" — the booking page degrades to Phase-0 rather than fabricating placeholder bytes.
+- **Booking page reads the store and calls `wrapEphemeralConsumerPrivkey`:** `apps/web/src/app/booking/page.tsx` calls `getCrkStore()` at the point in the booking ceremony where the ephemeral consumer keypair is available. It then calls `wrapEphemeralConsumerPrivkey` (from TKT-051n) to produce the sealed envelope. The resulting `ownData` object passed to `createBooking` contains **only** `crk`, `wrappedKey`, `wrappedNonce`, and `kekSalt` — no `tenantId` or `sub`. The server resolves `tenantId` and `sub` from the JWT.
+- **Boundary:** this ticket owns the store definition, the login-page population, and the call site / argument plumbing in `page.tsx`. The producer (`wrapEphemeralConsumerPrivkey`, signature/return shape) is owned by TKT-051n; the consumer (`createBooking`'s `ownData` parameter contract) is owned by TKT-051w.
+- **Degradation:** if any element of the triplet is unavailable (store is empty or any field is zero-length), pass `undefined` / omit `ownData` so `create-booking.ts` degrades to Phase-0 (per TKT-051w AC7 / TKT-051p AC7); this ticket must not fabricate placeholder material.
 
 ## Plan
 
@@ -61,10 +62,10 @@ Out of scope / non-goals:
 ## Acceptance criteria
 
 - [ ] **AC1.** `grep -n "wrapEphemeralConsumerPrivkey(" apps/web/src/app/booking/page.tsx` returns ≥1 match (actual call expression, not just import or `void` reference); and the test asserts `ownData.wrappedKey` is non-empty and the sealed path is taken (not Phase-0 degraded).
-- [ ] **AC5.** `grep -n "tenantId\|sub" apps/web/src/app/booking/page.tsx` returns 0 matches inside the `ownData` object literal passed to `createBooking`; `tenantId` and `sub` must not appear in the request body — server resolves them from JWT.
 - [x] **AC2.** `grep -n "ownData" apps/web/src/app/booking/page.tsx` returns at least one match.
 - [x] **AC3.** `npx tsc --noEmit -p apps/web/tsconfig.json` exits 0.
 - [x] **AC4.** Scoped suite `create-booking.spec.ts` still passes (no regression).
+- [ ] **AC5.** `grep -n "tenantId\|sub" apps/web/src/app/booking/page.tsx` returns 0 matches inside the `ownData` object literal passed to `createBooking`; `tenantId` and `sub` must not appear in the request body — server resolves them from JWT.
 
 ## Files touched
 
