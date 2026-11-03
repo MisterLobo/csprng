@@ -38,9 +38,9 @@
  *   TKT-125d — parent decision log line 254, ACCEPTED). The wrap is
  *   implemented in {@link wrapProviderLongTermPrivkey} and delegates to
  *   `provider-kek.ts` for the derivation and AEAD.
- * - `ciphertext_lt` is never produced here (its own-data key is row 8, also
- *   unpinned) and never dropped: it is carried through the flow untouched as
- *   the recovery copy TKT-146 R1 protects.
+ * - `ciphertext_lt` IS produced here (Phase 1 of TKT-051p) via
+ *   `sealOwnDataCiphertext`, using the row-8 own-data key; it is also
+ *   carried through the flow as the recovery copy TKT-146 R1 protects.
  * - There is no verify-provider-pubkey-before-DH step. The mechanism is an
  *   undecided security choice (the parent's Flow-3 step 2 says "security
  *   reviews"); shipping it without one is a NAMED gap, not an oversight.
@@ -841,12 +841,26 @@ function resolveOwnDataAadArgs(
   c?: unknown,
 ): { tenantId: string; sub: string; bookingId: string } {
   if (typeof a === 'string') {
-    return { tenantId: a, sub: String(b), bookingId: String(c) };
+    if (typeof b !== 'string' || typeof c !== 'string' || !a || !b || !c) {
+      throw new Error('crk: invalid AAD args');
+    }
+    return { tenantId: a, sub: b, bookingId: c };
   }
   const o = a as Record<string, unknown>;
-  const tenantId = (o.tenantId ?? o.tenant) as string;
-  const bookingId = (o.bookingId ?? o.booking) as string;
-  return { tenantId, sub: o.sub as string, bookingId };
+  const tenantId = (o?.tenantId ?? o?.tenant) as unknown;
+  const sub = o?.sub as unknown;
+  const bookingId = (o?.bookingId ?? o?.booking) as unknown;
+  if (
+    typeof tenantId !== 'string' ||
+    !tenantId ||
+    typeof sub !== 'string' ||
+    !sub ||
+    typeof bookingId !== 'string' ||
+    !bookingId
+  ) {
+    throw new Error('crk: invalid AAD args');
+  }
+  return { tenantId, sub, bookingId };
 }
 
 export function buildOwnDataCiphertextAad(
