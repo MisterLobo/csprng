@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend, booking
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** frontend-lead
 - **Agents (lifecycle):** supervisor (author/cutter)
 - **Created:** 2026-11-03
