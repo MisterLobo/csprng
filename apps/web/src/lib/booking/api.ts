@@ -40,6 +40,7 @@ import {
 } from '../tenant-journey/api';
 import { mintIdempotencyKey } from './idempotency';
 import { getCachedToken } from '@/lib/token-store';
+import { base64ToBytes } from '../crk/ceremony';
 export { JourneyApiError };
 export type { RequestOptions };
 
@@ -375,4 +376,49 @@ export function fetchProviderPublic(
     }
     return data as ProviderPublicView;
   });
+}
+
+/**
+ * Fetch a provider's long-term X25519 public key from the gateway and
+ * base64-decode it into the 32 raw bytes the booking DHKE call site
+ * (TKT-125m) consumes. The gateway returns `{ pubkey: "<base64>" }`;
+ * this helper performs the decode only — no curve arithmetic, no key
+ * derivation (that is TKT-125b).
+ *
+ * `token` is attached verbatim as the bearer; the caller owns its source.
+ * Typed errors (JourneyApiError) propagate on miss (404) and auth (401)
+ * so callers can branch on `code`/`status`.
+ */
+export interface ProviderPubkeyResponse {
+  pubkey: string;
+}
+
+export async function fetchProviderPubkey(
+  providerId: string,
+  token: string,
+): Promise<Uint8Array> {
+  const data = await bookingRequest<ProviderPubkeyResponse>(
+    `/providers/${encodeURIComponent(providerId)}/pubkey`,
+    { method: 'GET', bearer: token },
+  );
+  if (
+    !data ||
+    typeof data !== 'object' ||
+    typeof (data as { pubkey?: unknown }).pubkey !== 'string'
+  ) {
+    throw new JourneyApiError(
+      'invalid_provider_pubkey',
+      'Provider pubkey unavailable.',
+      502,
+    );
+  }
+  const bytes = base64ToBytes((data as ProviderPubkeyResponse).pubkey);
+  if (bytes.length !== 32) {
+    throw new JourneyApiError(
+      'invalid_provider_pubkey',
+      'Provider pubkey unavailable.',
+      502,
+    );
+  }
+  return bytes;
 }
