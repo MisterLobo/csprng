@@ -96,6 +96,8 @@ export interface BookingEnvelopeFields {
   ciphertextLtNonceB64?: string;
   dhSaltB64?: string;
   ephemeralConsumerPubkeyB64?: string;
+  ephemeralConsumerWrappedPrivkeyB64?: string;
+  ephemeralConsumerWrappedPrivkeyNonceB64?: string;
 }
 
 /** The envelope field names, in one place. */
@@ -109,6 +111,8 @@ const BOOKING_ENVELOPE_FIELD_NAMES: readonly (keyof BookingEnvelopeFields)[] = [
   'ciphertextLtNonceB64',
   'dhSaltB64',
   'ephemeralConsumerPubkeyB64',
+  'ephemeralConsumerWrappedPrivkeyB64',
+  'ephemeralConsumerWrappedPrivkeyNonceB64',
 ];
 
 /**
