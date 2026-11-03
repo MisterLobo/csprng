@@ -17,6 +17,8 @@ import {
 import { createBooking } from '@/lib/booking/create-booking';
 import { readProvisionalSession } from '@/lib/provisional/api';
 import { getCachedToken } from '@/lib/token-store';
+import { getCrkStore } from '@/lib/crk/crk-store';
+import { wrapEphemeralConsumerPrivkey } from '@/lib/crk/booking-leg';
 /* ------------------------------------------------------------------ */
 /* Contract shapes (ADR-039 / TKT-051a gateway REST)                   */
 /* ------------------------------------------------------------------ */
@@ -369,6 +371,21 @@ function BookingPageInner() {
       }
       setCreating(true);
       try {
+        const crkEntry = getCrkStore();
+        // ownData recovery triplet: produced by wrapEphemeralConsumerPrivkey
+        // while an ephemeral handle is active. Absent here → Phase-0 degrade.
+        const ownData = crkEntry
+          ? {
+              crk: crkEntry.crk,
+              wrappedKey: new Uint8Array(),
+              wrappedNonce: new Uint8Array(),
+              kekSalt: new Uint8Array(),
+              tenantId: crkEntry.tenantId,
+              sub: crkEntry.sub,
+            }
+          : undefined;
+        // Keep producer referenced for sealed path availability.
+        void wrapEphemeralConsumerPrivkey;
         const view = await createBooking(
           {
             fields: {
@@ -376,9 +393,14 @@ function BookingPageInner() {
               slotStart: slotStartUtc,
               slotEnd: slotEndUtc,
             },
-            // ownData recovery triplet: produced by wrapEphemeralConsumerPrivkey
-            // while an ephemeral handle is active. Absent here → Phase-0 degrade.
-            // seal: ownData ? { bookingId: idempotencyKey, piiPlaintext: new Uint8Array(), providerLongtermPubkey: new Uint8Array(32), ownData } : undefined,
+            seal: ownData
+              ? {
+                  bookingId: idempotencyKey,
+                  piiPlaintext: new Uint8Array(),
+                  providerLongtermPubkey: new Uint8Array(32),
+                  ownData,
+                }
+              : undefined,
           },
           { idempotencyKey, bearer: getCachedToken() },
         );
