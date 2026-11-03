@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** crypto, frontend, backend
-- **Status:** open
+- **Status:** in-progress
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (proto + refusal handler, pending); frontend-dev (client provision call, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-qa (crypto/wrap boundary, pending); backend-qa (doc-integrity gate, pending); backend-lead (closer, pending)
 - **Created:** 2026-10-27
