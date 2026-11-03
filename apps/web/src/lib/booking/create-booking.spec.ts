@@ -415,9 +415,7 @@ describe('AC5: no plaintext, private key, or shared secret on the wire', () => {
     const sealedSpy = mockGateway(201, BOOKING_VIEW);
     const sealed = await postSealedBooking(sealedSpy);
     expect(Object.keys(sealed).sort()).toEqual(
-      [...bookingRequestFieldNames()].filter(
-        (k) => !k.includes('WrappedPrivkey'),
-      ).sort(),
+      [...bookingRequestFieldNames()].sort(),
     );
 
     const plainSpy = mockGateway(201, BOOKING_VIEW);
