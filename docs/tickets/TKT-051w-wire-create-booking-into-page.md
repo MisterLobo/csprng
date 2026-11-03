@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend, booking
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** frontend-lead
 - **Agents (lifecycle):** supervisor (author/cutter)
 - **Created:** 2026-11-03
@@ -59,7 +59,9 @@ Out of scope: ceremony module, producer function (051p), persistence (051m).
 
 ## Audit
 
-_(none yet — pending implementation)_
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-11-03 | frontend-lead | Code review (QA stage) — grade A | Page wired to create-booking.ts; tsc clean; suite 17/17. Commit SHA: 39606872. |
 
 ## Decision log
 
