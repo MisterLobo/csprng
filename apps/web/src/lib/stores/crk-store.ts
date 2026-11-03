@@ -1,6 +1,4 @@
-// Module-level in-memory store for CRK ceremony material.
-// Populated by the login ceremony; read by the booking page.
-// Degrades to Phase-0 when empty.
+import { createStore } from 'zustand';
 
 export interface CrkStoreEntry {
   crk: Uint8Array;
@@ -9,16 +7,29 @@ export interface CrkStoreEntry {
   sub: string;
 }
 
-let store: CrkStoreEntry | null = null;
+export interface CrkStoreState {
+  entry: CrkStoreEntry | null;
+  setEntry: (entry: CrkStoreEntry | null) => void;
+  clear: () => void;
+}
+
+// Module-level (global) in-memory store for CRK ceremony material.
+// Populated by the login ceremony; read by the booking page.
+// Degrades to Phase-0 when empty.
+export const crkStore = createStore<CrkStoreState>((set) => ({
+  entry: null,
+  setEntry: (entry) => set({ entry }),
+  clear: () => set({ entry: null }),
+}));
 
 export function getCrkStore(): CrkStoreEntry | null {
-  return store;
+  return crkStore.getState().entry;
 }
 
 export function setCrkStore(entry: CrkStoreEntry | null): void {
-  store = entry;
+  crkStore.getState().setEntry(entry);
 }
 
 export function clearCrkStore(): void {
-  store = null;
+  crkStore.getState().clear();
 }
