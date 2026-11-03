@@ -5,12 +5,13 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** crypto, frontend
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** frontend-lead
 - **Agents (lifecycle):** supervisor (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); security (crypto vector acceptor, pending); devops-qa (doc-integrity, pending); frontend-lead (closer, pending)
 - **Created:** 2026-10-27
 - **Linked sessions:** `docs/sessions/2026-10-27.md`
-- **Linked tickets:** [TKT-051](TKT-051-client-journey-impl.md) (parent), [TKT-051m](TKT-051m-booking-crypto-envelope-persistence.md) (storage), [TKT-051n](TKT-051n-ephemeral-consumer-wrapped-privkey.md) (sibling wrap), [TKT-125u](TKT-125u-own-data-leg-ceremony.md) (own-data key + named follow-up), [TKT-125m](TKT-125m-booking-ephemeral-dhke-wiring.md) (call site), [TKT-125b](TKT-125b-l1-booking-dhke-crypto.md) (booking leg), [TKT-183](TKT-183-crk-rotation-ceremony.md) (rotation), [ADR-001](../adr/ADR-001-e2ee-key-hierarchy.md), [ADR-026](../adr/ADR-026-recording-key-hierarchy.md)
+- **Linked tickets:** [TKT-051](TKT-051-client-journey-impl.md) (parent), [TKT-051m](TKT-051m-booking-crypto-envelope-persistence.md) (storage), [TKT-051n](TKT-051n-ephemeral-consumer-wrapped-privkey.md) (sibling wrap), [TKT-051q](TKT-051q-booking-envelope-read-projection.md) (live-page wiring), [TKT-125u](TKT-125u-own-data-leg-ceremony.md) (own-data key + named follow-up), [TKT-125m](TKT-125m-booking-ephemeral-dhke-wiring.md) (call site), [TKT-125b](TKT-125b-l1-booking-dhke-crypto.md) (booking leg), [TKT-183](TKT-183-crk-rotation-ceremony.md) (rotation), [ADR-001](../adr/ADR-001-e2ee-key-hierarchy.md), [ADR-026](../adr/ADR-026-recording-key-hierarchy.md)
+- **Depends on:** [TKT-051m](TKT-051m-booking-crypto-envelope-persistence.md) (proto fields 10/11 and the persistence columns). This ticket lands **before** [TKT-051n](TKT-051n-ephemeral-consumer-wrapped-privkey.md): both edit `booking-leg.ts`, `create-booking.ts`, `create-booking.spec.ts`, and `BookingHandoff`, so 051p's handoff change lands first and 051n rebases onto it.
 
 ## Goal
 
@@ -22,7 +23,7 @@ Produce `ciphertext_lt` instead of requiring it. Today the booking call site tak
 - **The own-data machinery is landed.** `deriveOwnDataKek` (`apps/web/src/lib/crk/ceremony.ts:960`), `wrapOwnDataKey` (`:1005`), `unwrapOwnDataKey` (`:1035`, documented "Not yet consumed by any caller"), and `freshOwnDataKekSalt` (`:1059`). The fetch leg serves the triplet (`proto/csprng/auth/v1/auth.proto:266-268`; `apps/web/src/lib/auth/api.ts:145-149`).
 - **The AAD/encoding is explicitly unowned by 125u.** TKT-125u's 2026-10-12 row: "The `ciphertext_lt` AAD/AEAD ENCODING is OWNED BY TKT-125m's lane... TKT-125m's lane owns the encoding and MUST bind all four fields of ADR-026:336 — `booking_id` + tenant + purpose + version — under the §6 fresh-96-bit-nonce discipline" (`TKT-125u:90`). This ticket is that lane's producer; it pins the encoding.
 - **The own-data key is per-(person,tenant), used directly.** S5.4 ruled DIRECT USE with no per-booking subkey (`TKT-125u:81`), and the residual (one key decrypts every `ciphertext_lt` of that person in that tenant) is recorded at `TKT-125u:89`. This ticket consumes that ruling; it does not re-open it.
-- **The call site is not live yet.** The page imports `@/lib/booking/api`, not `create-booking.ts`; `create-booking.ts` is imported only by its spec (`create-booking.spec.ts:38`). This ticket makes the producer real and tested; the page wiring is TKT-125m's call-site work.
+- **The call site is not live yet.** The page imports `@/lib/booking/api`, not `create-booking.ts`; `create-booking.ts` is imported only by its spec (`create-booking.spec.ts:38`). This ticket makes the producer real and tested; the page wiring is [TKT-051q](TKT-051q-booking-envelope-read-projection.md)'s.
 - **Rotation interaction.** A CRK rotation that re-mints the own-data key strands every `ciphertext_lt`; TKT-183 must rule REWRAP-not-REMINT. This ticket records the dependency, not the ruling.
 
 ## Scope
@@ -36,7 +37,7 @@ Produce `ciphertext_lt` instead of requiring it. Today the booking call site tak
   - The proto fields and the server writer ([TKT-051m](TKT-051m-booking-crypto-envelope-persistence.md)).
   - The wrapped ephemeral private key ([TKT-051n](TKT-051n-ephemeral-consumer-wrapped-privkey.md)).
   - Provider LT keys ([TKT-051o](TKT-051o-provider-lt-keypair-provisioning.md)).
-  - Fetching the triplet and wiring the live page — TKT-125m's call-site; this ticket takes the triplet as an input.
+  - Fetching the triplet and wiring the live page — [TKT-051q](TKT-051q-booking-envelope-read-projection.md); this ticket takes the triplet as an input.
   - Rotation / re-wrap ([TKT-183](TKT-183-crk-rotation-ceremony.md)).
   - Any server-side unwrap or encryption.
 
@@ -57,7 +58,9 @@ Produce `ciphertext_lt` instead of requiring it. Today the booking call site tak
 2. Export `openOwnDataKey` from `ceremony.ts`; test derive → unwrap → seal → open round-trip through the real WASM backend.
 3. Change `BookingSealInput` and `sealHandoffForProvider` in `create-booking.ts`; test the sealed body carries the produced pair and the Phase-0 body carries no envelope.
 4. Add the malformed-triplet failure test and the missing-triplet degradation test.
-5. Run the web suite, typecheck, and the doc-integrity gate; security acceptor for the vector; frontend-lead QA-stage review (A floor). Close with commit SHAs.
+5. Add the absence/positive bars for `BookingSealInput` (no `readonly ciphertextLt` input) and re-run the call-site test.
+6. QA gate (owner: frontend-testing + frontend-lead): run the scoped web suite with coverage, run `npx tsc --noEmit -p apps/web/tsconfig.json`, and have **frontend-lead perform the QA-stage code review** — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit` with the literal `Code review` and a `-lead` owner; security accepts the vector.
+7. Lead close-out (owner: frontend-lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
 
 ## Decision log (reasoning required)
 
@@ -70,18 +73,20 @@ Produce `ciphertext_lt` instead of requiring it. Today the booking call site tak
 | 2026-10-27 | Pin an independently computed vector                                                               | Round-trip alone cannot catch an AAD field-order or purpose-token drift; the vector pins the bytes against an independent implementation.                                                                  | Round-trip only (rejected: self-consistent but wrong constructions pass); vector from the implementation (rejected: self-fulfilling)                                                                                   |
 | 2026-10-27 | **Pre-flight pass 1 of max 10: HOLD** (two read-only lanes + Supervisor re-verification). Impl-details graded **B+**, above the B− floor, but the promotion bar still fails on executable-AC and scope-ownership grounds. Fix dispatch is deferred pending the user's go-ahead; `Status` stays `draft`. | A B+ impl-details grade does not rescue a ticket whose AC6 is already green at HEAD while its claim is false, whose three ACs have no command, and whose page wiring is unowned. Every blocker was re-verified by the Supervisor with executed commands (`rg`, `npx jest --version`, `npx nx show project`). | Promote on the grade alone (rejected: the bars are unsound); fix in-lane (rejected: the fix lane owns it and the user has not authorised dispatch); drop AC6 (rejected: changes the close bar without a ruling). |
 | 2026-10-27 | **Blockers B1–B7 (each Supervisor-re-verified):** B1 AC2/AC5 use the removed `--testPathPattern`; jest 30.2.0. B2 AC9 names the nonexistent `web:typecheck` target (target list verified above). B3 AC3, AC4 and AC7 have no executable command. B4 AC6 is already green at HEAD while its claim is false — `rg -n 'ciphertextLt' apps/web/src/lib/booking/create-booking.ts` → `:91` `readonly ciphertextLt: Uint8Array;`, `:92-93` the nonce, an INPUT, yet the bar exits 0. B5 `## Plan` merges QA and close-out. B6 page wiring is unowned (same evidence as 051m B8). B7 sequencing with 051n is undeclared. | Each blocker names the bar or premise it falsifies. B4 is the one that would let the ticket close while `create-booking.ts` still requires the blob; B6/B7 are the shared-tree collision risks. | Leave any blocker unaddressed (rejected: the pass-1 HOLD stands); keep AC6's grep bar (rejected: it is green on the false claim); dispatch the fix before the user's go-ahead (rejected: deferred by instruction). |
+| 2026-10-27 | **Pass-2 fix set applied; every AC bar is executable.** B1 → `--testPathPatterns` (plural, Jest 30.2.0); B2 → `npx tsc --noEmit -p apps/web/tsconfig.json`; B3 → AC3, AC4, AC7 gain `--testNamePattern` + `grep -q` bars; B4 → AC6 becomes an absence bar (`rg 'readonly ciphertextLt' …` exits 1) plus a positive produced-pair assertion; B5 → Plan ends with QA review then lead close-out; B6 → page wiring moves to TKT-051q; B7 → `Depends on: TKT-051m` and "lands before 051n" declared. | A bar that is green at HEAD on a false claim, or that runs zero tests, cannot gate the ticket. The absence bar is the only shape that distinguishes "the producer replaced the input" from "the input still exists". Declaring the 051n ordering prevents the shared-file collision (`booking-leg.ts`, `create-booking.ts`, `create-booking.spec.ts`, `BookingHandoff`). | Keep AC6's `rg 'ciphertextLt'` bar (rejected: green on the false claim); keep `--testPathPattern` (rejected: removed in Jest 30); leave page wiring unowned (rejected: 051q owns it). |
+| 2026-10-27 | **Pin the 051n sequencing in the header, not only the Plan.** `Depends on: TKT-051m`; this ticket lands before TKT-051n, which rebases onto the `BookingSealInput` change. | Both tickets edit the same four files; without an explicit order the second lane either conflicts or silently reverts the first. | Land in parallel (rejected: guaranteed interleave); let 051n absorb the handoff change (rejected: it would carry an unrelated diff). |
 
 ## Acceptance criteria
 
 - [ ] **AC1 — Producer exists.** `rg -n 'function sealOwnDataCiphertext' apps/web/src/lib/crk/booking-leg.ts` exits 0; it asserts a 32 B own-data key, draws a 12 B nonce, and uses AES-256-GCM. Evidence: source + test output.
-- [ ] **AC2 — Known-answer vector.** `npx nx test web --testPathPattern=booking-leg.spec --testNamePattern='ciphertext_lt vector'` passes and asserts the 67 B AAD and 41 B CT+tag above byte-equal. Evidence: test output.
-- [ ] **AC3 — Round-trip.** The same suite's open case recovers the 25 B plaintext; a single-bit-flipped CT and a wrong nonce fail with the generic message. Evidence: test output.
-- [ ] **AC4 — AAD binds the context.** Wrong booking id, wrong tenant, wrong sub, and a wrong own-data key each fail to open; the test asserts no distinguishable oracle. Evidence: test output.
-- [ ] **AC5 — Open path works end to end.** `npx nx test web --testPathPattern=ceremony.spec --testNamePattern='own-data key open'` passes; the test derives the KEK from a fixed CRK + salt, unwraps the row-8 wrap, and uses the result to open the vector's ciphertext. Evidence: test output.
-- [ ] **AC6 — Call site produces, not requires.** `rg -n 'ciphertextLt' apps/web/src/lib/booking/create-booking.ts` shows the field only as an output/projection, not as a `BookingSealInput` input; the call-site test asserts a sealed create's body carries the produced base64 pair and a Phase-0 create omits it. Evidence: grep + test output.
-- [ ] **AC7 — Missing vs malformed.** The test asserts a missing triplet takes the Phase-0 path (no envelope keys) and a present-but-incomplete/malformed triplet throws the module's generic error, not a silent degradation. Evidence: test output.
+- [ ] **AC2 — Known-answer vector.** `npx nx test web --testPathPatterns=booking-leg.spec --testNamePattern='ciphertext_lt vector' --verbose 2>&1 | grep -q 'ciphertext_lt vector'` exits 0 and asserts the 67 B AAD and 41 B CT+tag above byte-equal. Evidence: test output.
+- [ ] **AC3 — Round-trip.** `npx nx test web --testPathPatterns=booking-leg.spec --testNamePattern='round-trips the vector plaintext' --verbose 2>&1 | grep -q 'round-trips the vector plaintext'` exits 0; the open case recovers the 25 B plaintext, and a single-bit-flipped CT and a wrong nonce fail with the generic message. Evidence: test output.
+- [ ] **AC4 — AAD binds the context.** `npx nx test web --testPathPatterns=booking-leg.spec --testNamePattern='AAD binds the context' --verbose 2>&1 | grep -q 'AAD binds the context'` exits 0; wrong booking id, wrong tenant, wrong sub, and a wrong own-data key each fail to open, and the test asserts no distinguishable oracle. Evidence: test output.
+- [ ] **AC5 — Open path works end to end.** `npx nx test web --testPathPatterns=ceremony.spec --testNamePattern='own-data key open' --verbose 2>&1 | grep -q 'own-data key open'` exits 0; the test derives the KEK from a fixed CRK + salt, unwraps the row-8 wrap, and uses the result to open the vector's ciphertext. Evidence: test output.
+- [ ] **AC6 — Call site produces, not requires.** `rg -n 'readonly ciphertextLt' apps/web/src/lib/booking/create-booking.ts` exits **1** (no input field); `rg -n 'ciphertextLt' apps/web/src/lib/booking/create-booking.ts` exits 0 (the produced pair is still referenced); `npx nx test web --testPathPatterns=create-booking.spec --testNamePattern='produces the long-term ciphertext' --verbose 2>&1 | grep -q 'produces the long-term ciphertext'` exits 0, and the test asserts a sealed create's body carries the produced base64 pair while a Phase-0 create omits it. Evidence: greps + test output.
+- [ ] **AC7 — Missing vs malformed.** `npx nx test web --testPathPatterns=create-booking.spec --testNamePattern='missing versus malformed' --verbose 2>&1 | grep -q 'missing versus malformed'` exits 0; the test asserts a missing triplet takes the Phase-0 path (no envelope keys) and a present-but-incomplete/malformed triplet throws the module's generic error, not a silent degradation. Evidence: test output.
 - [ ] **AC8 — No server path.** `git log --format= --name-only --grep='Refs: TKT-051p' | grep -qE '^(apps/core/|proto/)'` exits 1. Evidence: command output.
-- [ ] **AC9 — Static and scoped gates.** `npx nx run web:typecheck` (or the repo's equivalent target) exits 0; the scoped suites in AC2-AC7 pass. Evidence: command output.
+- [ ] **AC9 — Static and scoped gates.** `npx tsc --noEmit -p apps/web/tsconfig.json` exits 0; the scoped suites in AC2-AC7 pass. Evidence: command output.
 
 ## AC waivers
 
@@ -96,15 +101,20 @@ Not yet run (draft; no edits).
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-27 | supervisor | Pre-flight pass 1 (promotion review): HOLD | Impl-details graded B+; blockers B1–B7 recorded in the decision log; fix dispatch deferred pending the user's go-ahead; `Status` stays `draft`. Not a QA gate. |
+| 2026-10-27 | supervisor | Pass-2 fix set (ticket text only) | All seven blockers addressed: Jest flags, typecheck command, executable AC3/AC4/AC7 bars, AC6 absence + positive bars, Plan QA/close split, page wiring to TKT-051q, 051n sequencing declared; `Status` stays `draft`; promotion waits for a pass-2 ACCEPT. Not a QA gate. |
+
+The close row (filed only at close, never while `draft`) MUST be `| <date> | frontend-lead | Code review (QA stage) — grade A | ... |`, with a `-lead` owner and the literal `Code review`, followed by the doc-integrity row and the lead close verdict.
 
 ## Files touched
 
-- `docs/tickets/TKT-051p-ciphertext-lt-producer.md` (this cut only).
-- Implementation paths named in Scope; no file is changed by the cut.
+- `docs/tickets/TKT-051p-ciphertext-lt-producer.md` (this ticket; cut + pass-2 fix set).
+- `docs/tickets/README.md` and `docs/tickets/TKT-051-client-journey-impl.md` (index row and parent-map row for this cut).
+- Expected implementation paths: `apps/web/src/lib/crk/booking-leg.ts`, `apps/web/src/lib/crk/ceremony.ts`, `apps/web/src/lib/booking/create-booking.ts`, their specs, and `BookingHandoff`. No implementation file is changed by the cut or this fix set.
 
 ## Risks / open questions
 
-- **The live page still does not use `create-booking.ts`.** The producer is real and tested, but the page's create call bypasses it (TKT-125m's call-site). Do not claim an end-to-end encrypted create until that wiring lands.
+- **The live page still does not use `create-booking.ts`.** The producer is real and tested, but the page's create call bypasses it — [TKT-051q](TKT-051q-booking-envelope-read-projection.md) owns the wiring. Do not claim an end-to-end encrypted create until that lands.
+- **Sequencing with TKT-051n.** Both edit `booking-leg.ts`, `create-booking.ts`, `create-booking.spec.ts`, and `BookingHandoff`; this ticket lands first and 051n rebases. A parallel dispatch is an interleave, not a merge.
 - **Blast radius.** One own-data key decrypts every `ciphertext_lt` of that person in that tenant; S5.4 accepted this and `TKT-125u:89` records it. Do not re-open it here; a per-booking subkey is an additive future change, not a defect.
 - **Vector drift.** A changed purpose token or field order changes the vector and fails the test; that is the guard. Any change requires a decision-log row and a security re-review.
 - **Rotation.** A re-mint of the own-data key strands every `ciphertext_lt`; TKT-183 must rule REWRAP-not-REMINT. This ticket records the dependency.
