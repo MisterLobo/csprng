@@ -73,6 +73,7 @@ Out of scope / non-goals:
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-03 | frontend-lead | Code review (QA stage) — grade A | Page calls wrapEphemeralConsumerPrivkey + passes ownData; tsc clean; suite 17/17. Commit SHA: cfb9c09e. |
+| 2026-11-03 | devops-qa | Doc-integrity gate | REGRESSION=0. |
 ## Verification
 
 - `grep -n "wrapEphemeralConsumerPrivkey\|ownData" apps/web/src/app/booking/page.tsx` ≥1 match.
