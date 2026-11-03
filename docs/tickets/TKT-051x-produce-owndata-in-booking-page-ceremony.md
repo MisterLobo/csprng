@@ -85,6 +85,7 @@ Out of scope / non-goals:
 ## Risks / open questions
 
 - Contract mismatch risk between TKT-051n's producer return shape and TKT-051w's `createBooking` `ownData` parameter; resolve by aligning to the consumer's expected shape and recording the decision in the Decision log.
+- **Security (2026-11-03):** `tenantId` and `sub` used in the `ownData` AAD must be resolved by core from the JWT, not passed in the client request body. Client-supplied values are untrusted and would weaken the AAD binding. The implementation must source these from the authenticated server context, not from `page.tsx` state or request payload.
 - If the ephemeral consumer keypair is not yet available at the call site, this ticket blocks on that availability rather than fabricating material.
 path">
 docs/tickets/TKT-051x-produce-owndata-in-booking-page-ceremony.md
