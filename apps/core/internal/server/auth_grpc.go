@@ -74,6 +74,16 @@ type AuthGRPCServer struct {
 	// as a rejected caller. Wired by the server composition root from
 	// the configured database DSN; tests inject fakes or venue handles.
 	TenantDBOpener func(schema string) (*bun.DB, error)
+
+	// ProviderRowLookupOverride injects the provider-row lookup the
+	// StoreProviderWrappedKeys handler resolves through
+	// (authz.ProviderRowLookup). Nil in production: the handler then
+	// passes a nil lookup to authz.ResolveProviderRowForStore, which
+	// reads as ErrProviderLinkageAbsent — production reaches only the
+	// Unimplemented refusal, and NoRow/MultipleRows are reachable
+	// only through this override in tests. Wired by the server
+	// composition root (currently left nil); tests inject fakes.
+	ProviderRowLookupOverride authz.ProviderRowLookup
 }
 
 // grpcAuthDenied is the single generic denial for every invalid
@@ -866,6 +876,107 @@ func (a *AuthGRPCServer) StoreWrappedKeys(ctx context.Context, req *authv1.Store
 		zap.String("sub", subject),
 		zap.String("fingerprint", authz.TokenFingerprint(raw)))
 	return &authv1.StoreWrappedKeysResponse{Stored: true}, nil
+}
+
+// providerLinkageAbsentMessage is the named deployment message the
+// StoreProviderWrappedKeys refusal shell returns on
+// ErrProviderLinkageAbsent (and on the not-yet-writable one-row
+// resolution — the executing UPDATE is TKT-051r's, so in this ticket
+// every resolved path refuses and writes nothing).
+var providerLinkageAbsentMessage = "provider row ownership linkage not deployed"
+
+// StoreProviderWrappedKeys is the refusal shell for the provider
+// long-term keypair store (TKT-051o).
+//
+// The request carries NO provider id: the row is resolved solely from
+// the validated claim (`claims.Subject`) through
+// authz.ResolveProviderRowForStore. Order: validate the credential
+// and the subject, then the four length checks (INVALID_ARGUMENT,
+// before any I/O), then the authz seam. Roles conversion happens
+// HERE: claims.Roles ([]string) maps through authz.ParseRole,
+// skipping unknown strings (the tolerate-unknown pattern of the
+// fetch surface) — unknown roles never grant provider side.
+//
+// Fail-closed codes (none reveals which condition matched, no
+// row-existence oracle, no write on any path):
+//   - no provider role → generic PermissionDenied;
+//   - provider role, no row for claims.Subject → NotFound "not found"
+//     (the fetchWrappedKeysMiss shape);
+//   - linkage absent → Unimplemented with the named deployment
+//     message;
+//   - more than one row matches → the same generic NotFound, never a
+//     pick;
+//   - exactly one row resolves → still Unimplemented with the named
+//     message: this ticket lands no executing write (AC6); the
+//     UPDATE is TKT-051r's.
+//
+// The handler performs no database query and no UPDATE in 051o. The
+// lookup is ProviderRowLookupOverride when non-nil, else nil (which
+// ResolveProviderRowForStore reads as linkage-absent), so production
+// wiring reaches only LinkageAbsent. Lengths: pubkey 32 B,
+// wrapped_privkey 48 B (32 B plaintext + 16 B tag), nonce 12 B,
+// kek_salt 32 B — reject, never truncate or pad. Logs carry
+// fingerprints + sub only (never raw tokens, never blob bytes).
+func (a *AuthGRPCServer) StoreProviderWrappedKeys(ctx context.Context, req *authv1.StoreProviderWrappedKeysRequest) (*authv1.StoreProviderWrappedKeysResponse, error) {
+	if a == nil || a.Svc == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	raw := journeyBearerFromMetadata(ctx)
+	if raw == "" {
+		return nil, grpcAuthDenied
+	}
+	if a.Svc.IsDenied(raw) {
+		return nil, grpcAuthDenied
+	}
+	claims, err := authz.ValidateClaims(raw, a.Svc.Validate)
+	if err != nil {
+		authLogWarn("auth grpc provider store: token denied",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, grpcAuthDenied
+	}
+	if len(a.Svc.CoreIssuers) > 0 && !authz.IssuerAllowed(claims.Issuer, a.Svc.CoreIssuers) {
+		authLogWarn("auth grpc provider store: untrusted issuer",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, grpcAuthDenied
+	}
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	if len(req.GetPubkey()) != 32 ||
+		len(req.GetWrappedPrivkey()) != 48 ||
+		len(req.GetWrappedPrivkeyNonce()) != 12 ||
+		len(req.GetKekSalt()) != 32 {
+		// Transport shape, not a verdict — decided before any
+		// I/O, so a shape failure cannot be a connect
+		// failure in disguise. Never truncate or pad: a
+		// wrong-length blob is unopenable and must refuse.
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	var roles []authz.Role
+	for _, rs := range claims.Roles {
+		if parsed, perr := authz.ParseRole(rs); perr == nil {
+			roles = append(roles, parsed)
+		}
+	}
+	lookup := a.ProviderRowLookupOverride
+	_, rerr := authz.ResolveProviderRowForStore(ctx, claims.Subject, roles, lookup)
+	switch {
+	case rerr == nil:
+		// Exactly one row resolved — but this ticket lands no
+		// executing write (AC6). Refuse with the same named
+		// Unimplemented and write nothing; TKT-051r adds the
+		// UPDATE behind this seam.
+		return nil, status.Error(codes.Unimplemented, providerLinkageAbsentMessage)
+	case errors.Is(rerr, authz.ErrProviderRoleRequired):
+		return nil, status.Error(codes.PermissionDenied, "permission denied")
+	case errors.Is(rerr, authz.ErrProviderRowNotFound):
+		return nil, fetchWrappedKeysMiss
+	case errors.Is(rerr, authz.ErrProviderLinkageAbsent):
+		return nil, status.Error(codes.Unimplemented, providerLinkageAbsentMessage)
+	default:
+		authLogWarn("auth grpc provider store: lookup failed", zap.Error(rerr))
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
 }
 
 // ReadCallerIdentity returns the caller's own tenant users-row id
