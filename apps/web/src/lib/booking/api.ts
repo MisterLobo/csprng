@@ -145,6 +145,26 @@ export type BookingStatus =
   | 'COMPLETED'
   | 'NO_SHOW';
 
+/**
+ * The envelope read view (TKT-051q) — snake_case inner keys verbatim with
+ * the proto `BookingEnvelope` field names. This is the READ type; the
+ * create-side `BookingEnvelopeFields` above is a different (camelCase)
+ * surface for the web→gateway create request and is not edited here.
+ */
+export interface BookingEnvelopeView {
+  alg?: string;
+  version?: number;
+  booking_id?: string;
+  ciphertext_ephemeral_b64?: string;
+  ciphertext_ephemeral_nonce_b64?: string;
+  ciphertext_lt_b64?: string;
+  ciphertext_lt_nonce_b64?: string;
+  dh_salt_b64?: string;
+  ephemeral_consumer_pubkey_b64?: string;
+  ephemeral_consumer_wrapped_privkey_b64?: string;
+  ephemeral_consumer_wrapped_privkey_nonce_b64?: string;
+}
+
 /** The booking read seam's view, as a create echoes it back. */
 export interface BookingView {
   id: string;
@@ -161,6 +181,7 @@ export interface BookingView {
   cancelled_at?: string;
   cancel_reason?: string;
   slot_occupied: boolean;
+  booking_envelope?: BookingEnvelopeView;
 }
 
 /* ------------------------------------------------------------------ */
