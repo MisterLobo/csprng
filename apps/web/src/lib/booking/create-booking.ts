@@ -53,6 +53,7 @@ import {
   sealOwnDataCiphertext,
   sealBookingPiiForProvider,
   toBookingHandoff,
+  wrapEphemeralConsumerPrivkey,
   type BookingHandoff,
   type BookingKeyContext,
 } from '../crk/booking-leg';
@@ -167,9 +168,16 @@ async function sealHandoffForProvider(
   ) {
     throw new Error('booking: seal produced no fresh salt or ephemeral key');
   }
+  const wrapped = wrapEphemeralConsumerPrivkey(backend, {
+    ownDataKey,
+    ephemeralPrivkey: sealed.ephemeral.privateHalfForDerivation(),
+    tenantId: seal.ownData.tenantId,
+    sub: seal.ownData.sub,
+    bookingId: seal.bookingId,
+  });
   // The projection is the only encoder: the record's bytes become these
   // base64 strings exactly once, and this call site hands them on.
-  return toBookingHandoff(sealed.record);
+  return toBookingHandoff(sealed.record, wrapped);
 }
 
 /**
@@ -197,6 +205,10 @@ function bookingRequestBody(
     ciphertextLtNonceB64: handoff?.ciphertextLtNonceB64,
     dhSaltB64: handoff?.dhSaltB64,
     ephemeralConsumerPubkeyB64: handoff?.ephemeralConsumerPubkeyB64,
+    ephemeralConsumerWrappedPrivkeyB64:
+      handoff?.ephemeralConsumerWrappedPrivkeyB64,
+    ephemeralConsumerWrappedPrivkeyNonceB64:
+      handoff?.ephemeralConsumerWrappedPrivkeyNonceB64,
   } satisfies CreateBookingRequest;
 }
 

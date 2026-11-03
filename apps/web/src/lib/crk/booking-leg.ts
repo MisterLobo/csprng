@@ -55,6 +55,7 @@ import type { CryptoBackend } from './wasm-crypto';
 import {
   bytesToBase64,
   buildBookingKeyInfo,
+  buildWrapKid,
   concatBytes,
   freshNonce12,
   lp,
@@ -593,6 +594,8 @@ export interface BookingHandoff {
   readonly ciphertextLtNonceB64: string;
   readonly dhSaltB64: string;
   readonly ephemeralConsumerPubkeyB64: string;
+  readonly ephemeralConsumerWrappedPrivkeyB64?: string;
+  readonly ephemeralConsumerWrappedPrivkeyNonceB64?: string;
 }
 
 export interface SealBookingPiiInput {
@@ -706,12 +709,94 @@ export function openBookingPiiForProvider(
   );
 }
 
+export const EPHEMERAL_CONSUMER_WRAPPED_PRIVKEY_PURPOSE =
+  'ephemeral-consumer-privkey-wrap' as const;
+
+export function buildEphemeralConsumerWrappedPrivkeyAad(
+  tenantId: string,
+  sub: string,
+  bookingId: string,
+): Uint8Array {
+  const wrapKid = buildWrapKid(
+    tenantId,
+    EPHEMERAL_CONSUMER_WRAPPED_PRIVKEY_PURPOSE,
+  );
+  return concatBytes([
+    lp(wrapKid),
+    lp(EPHEMERAL_CONSUMER_WRAPPED_PRIVKEY_PURPOSE),
+    lp('v1'),
+    lp(tenantId),
+    lp(sub),
+    lp(bookingId),
+  ]);
+}
+
+export function wrapEphemeralConsumerPrivkey(
+  backend: CryptoBackend,
+  input: {
+    ownDataKey: Uint8Array;
+    ephemeralPrivkey: Uint8Array;
+    tenantId: string;
+    sub: string;
+    bookingId: string;
+  },
+): { ct: Uint8Array; nonce: Uint8Array } {
+  assertBytesLen('ownDataKey', input.ownDataKey, X25519_BYTES);
+  assertBytesLen('ephemeralPrivkey', input.ephemeralPrivkey, X25519_BYTES);
+  const aad = buildEphemeralConsumerWrappedPrivkeyAad(
+    input.tenantId,
+    input.sub,
+    input.bookingId,
+  );
+  const nonce = freshNonce12(backend);
+  try {
+    return {
+      ct: backend.aeadSeal(
+        input.ownDataKey,
+        nonce,
+        input.ephemeralPrivkey,
+        aad,
+      ),
+      nonce,
+    };
+  } catch {
+    throw new Error('booking: seal failed');
+  }
+}
+
+export function unwrapEphemeralConsumerPrivkey(
+  backend: CryptoBackend,
+  input: {
+    ownDataKey: Uint8Array;
+    ct: Uint8Array;
+    nonce: Uint8Array;
+    tenantId: string;
+    sub: string;
+    bookingId: string;
+  },
+): Uint8Array {
+  assertBytesLen('ownDataKey', input.ownDataKey, X25519_BYTES);
+  const aad = buildEphemeralConsumerWrappedPrivkeyAad(
+    input.tenantId,
+    input.sub,
+    input.bookingId,
+  );
+  try {
+    return backend.aeadOpen(input.ownDataKey, input.nonce, input.ct, aad);
+  } catch {
+    throw new Error('booking: open failed');
+  }
+}
+
 /**
  * Project a record onto the opaque handoff contract. Field-by-field, so the
  * absence of any secret is structural: there is no branch that could add one,
  * and no generic spread that could carry one in from a caller.
  */
-export function toBookingHandoff(record: BookingRecord): BookingHandoff {
+export function toBookingHandoff(
+  record: BookingRecord,
+  wrapped?: { ct: Uint8Array; nonce: Uint8Array },
+): BookingHandoff {
   return {
     alg: BOOKING_CIPHERTEXT_ALG,
     version: BOOKING_CIPHERTEXT_VERSION,
@@ -722,6 +807,12 @@ export function toBookingHandoff(record: BookingRecord): BookingHandoff {
     ciphertextLtNonceB64: bytesToBase64(record.ciphertextLtNonce),
     dhSaltB64: bytesToBase64(record.dhSalt),
     ephemeralConsumerPubkeyB64: bytesToBase64(record.ephemeralConsumerPubkey),
+    ephemeralConsumerWrappedPrivkeyB64: wrapped
+      ? bytesToBase64(wrapped.ct)
+      : undefined,
+    ephemeralConsumerWrappedPrivkeyNonceB64: wrapped
+      ? bytesToBase64(wrapped.nonce)
+      : undefined,
   };
 }
 
