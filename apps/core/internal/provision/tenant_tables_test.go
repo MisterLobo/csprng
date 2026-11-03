@@ -229,6 +229,7 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 		"000035_bootstrap_subject_link.up.sql",
 		"000037_l1_kek_identity_columns.up.sql",
 		"000038_provider_embeddings_dimension.up.sql",
+		"000039_envelope_booking_id.up.sql",
 	} {
 		contents, err := os.ReadFile(filepath.Join(migrationsDir, name))
 		if err != nil {

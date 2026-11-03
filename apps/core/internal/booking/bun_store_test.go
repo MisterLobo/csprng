@@ -548,3 +548,43 @@ func uniqueViolation() error {
 func pgError(code string) error {
 	return &pgconn.PgError{Code: code, Message: "driver detail that must not escape"}
 }
+
+func TestBookingCryptoEnvelopeRoundTrip(t *testing.T) {
+	row := bunBookingRow{
+		ID:               uuid.New(),
+		OrgID:            fixtureOrg,
+		Status:           MustStoredStatus(StatusPending),
+		CreatedBy:        "sub-consumer-alpha",
+		CiphertextLT:     []byte{1, 2, 3},
+		CiphertextLTNonce: []byte{4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
+		DHSalt:           make([]byte, 32),
+		EphemeralConsumerPubkey: make([]byte, 32),
+		EphemeralConsumerWrappedPrivkey: []byte{9},
+		EphemeralConsumerWrappedPrivkeyNonce: make([]byte, 12),
+		CiphertextEphemeral: []byte{7},
+		CiphertextEphemeralNonce: make([]byte, 12),
+		EnvelopeBookingID: sql.NullString{String: "bk-1", Valid: true},
+	}
+	rec, err := row.record()
+	if err != nil {
+		t.Fatalf("record(): %v", err)
+	}
+	if string(rec.CiphertextLT) != string([]byte{1, 2, 3}) {
+		t.Fatalf("ciphertext_lt mismatch")
+	}
+	if rec.EnvelopeBookingID != "bk-1" {
+		t.Fatalf("envelope_booking_id = %q", rec.EnvelopeBookingID)
+	}
+	nilRow := bunBookingRow{
+		ID:     uuid.New(),
+		OrgID:  fixtureOrg,
+		Status: MustStoredStatus(StatusPending),
+	}
+	nilRec, err := nilRow.record()
+	if err != nil {
+		t.Fatalf("record(): %v", err)
+	}
+	if nilRec.CiphertextLT != nil || nilRec.EnvelopeBookingID != "" {
+		t.Fatalf("nil envelope row not nil: %+v", nilRec)
+	}
+}

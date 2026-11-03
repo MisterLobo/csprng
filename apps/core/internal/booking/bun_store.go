@@ -166,18 +166,24 @@ WHERE p.id = ?
 LIMIT 1`
 
 	bookingByKeyQuery = `
-SELECT id, org_id, provider_id, consumer_id, status, slot_start, slot_end,
-       idempotency_key, created_by, created_at, confirmed_at, cancelled_at, cancel_reason
-FROM bookings
-WHERE idempotency_key = ?
-LIMIT 1`
+	SELECT id, org_id, provider_id, consumer_id, status, slot_start, slot_end,
+	       idempotency_key, created_by, created_at, confirmed_at, cancelled_at, cancel_reason,
+	       ciphertext_lt, ciphertext_lt_nonce, dh_salt, ephemeral_consumer_pubkey,
+	       ephemeral_consumer_wrapped_privkey, ephemeral_consumer_wrapped_privkey_nonce,
+	       ciphertext_ephemeral, ciphertext_ephemeral_nonce, envelope_booking_id
+	FROM bookings
+	WHERE idempotency_key = ?
+	LIMIT 1`
 
 	bookingByIDQuery = `
-SELECT id, org_id, provider_id, consumer_id, status, slot_start, slot_end,
-       idempotency_key, created_by, created_at, confirmed_at, cancelled_at, cancel_reason
-FROM bookings
-WHERE id = ?
-LIMIT 1`
+	SELECT id, org_id, provider_id, consumer_id, status, slot_start, slot_end,
+	       idempotency_key, created_by, created_at, confirmed_at, cancelled_at, cancel_reason,
+	       ciphertext_lt, ciphertext_lt_nonce, dh_salt, ephemeral_consumer_pubkey,
+	       ephemeral_consumer_wrapped_privkey, ephemeral_consumer_wrapped_privkey_nonce,
+	       ciphertext_ephemeral, ciphertext_ephemeral_nonce, envelope_booking_id
+	FROM bookings
+	WHERE id = ?
+	LIMIT 1`
 
 	// slotConflictQuery is the derived soft-lock read: a row in a
 	// slot-occupying state overlapping the CANDIDATE window, half-open.
@@ -235,8 +241,11 @@ RETURNING id, status`
 	insertBookingQuery = `
 INSERT INTO bookings (
     id, org_id, provider_id, consumer_id, session_id, status,
-    idempotency_key, slot_start, slot_end, created_by, created_at
-) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
+    idempotency_key, slot_start, slot_end, created_by, created_at,
+    ciphertext_lt, ciphertext_lt_nonce, dh_salt, ephemeral_consumer_pubkey,
+    ephemeral_consumer_wrapped_privkey, ephemeral_consumer_wrapped_privkey_nonce,
+    ciphertext_ephemeral, ciphertext_ephemeral_nonce, envelope_booking_id
+) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id`
 
 	paymentEventSeenQuery = `
@@ -267,6 +276,17 @@ type bunBookingRow struct {
 	ConfirmedAt    sql.NullTime
 	CancelledAt    sql.NullTime
 	CancelReason   sql.NullString
+
+	// L1 crypto fields
+	CiphertextLT                         []byte
+	CiphertextLTNonce                    []byte
+	DHSalt                               []byte
+	EphemeralConsumerPubkey              []byte
+	EphemeralConsumerWrappedPrivkey      []byte
+	EphemeralConsumerWrappedPrivkeyNonce []byte
+	CiphertextEphemeral                  []byte
+	CiphertextEphemeralNonce             []byte
+	EnvelopeBookingID                   sql.NullString
 }
 
 // recordFromRow maps a row onto the domain Record, crossing the status
@@ -299,6 +319,15 @@ func (b *bunBookingRow) record() (Record, error) {
 		rec.CancelledAt = &at
 	}
 	rec.CancelReason = b.CancelReason.String
+	rec.CiphertextLT = b.CiphertextLT
+	rec.CiphertextLTNonce = b.CiphertextLTNonce
+	rec.DHSalt = b.DHSalt
+	rec.EphemeralConsumerPubkey = b.EphemeralConsumerPubkey
+	rec.EphemeralConsumerWrappedPrivkey = b.EphemeralConsumerWrappedPrivkey
+	rec.EphemeralConsumerWrappedPrivkeyNonce = b.EphemeralConsumerWrappedPrivkeyNonce
+	rec.CiphertextEphemeral = b.CiphertextEphemeral
+	rec.CiphertextEphemeralNonce = b.CiphertextEphemeralNonce
+	rec.EnvelopeBookingID = b.EnvelopeBookingID.String
 	return rec, nil
 }
 
@@ -587,6 +616,9 @@ func insertBooking(ctx context.Context, tx bun.Tx, keys bookingKeys, storedStatu
 		keys.id, rec.OrgID, keys.providerID, keys.consumerID, storedStatus,
 		nullableText(rec.IdempotencyKey), rec.SlotStart.UTC(), rec.SlotEnd.UTC(),
 		rec.CreatedBy, rec.CreatedAt.UTC(),
+		rec.CiphertextLT, rec.CiphertextLTNonce, rec.DHSalt, rec.EphemeralConsumerPubkey,
+		rec.EphemeralConsumerWrappedPrivkey, rec.EphemeralConsumerWrappedPrivkeyNonce,
+		rec.CiphertextEphemeral, rec.CiphertextEphemeralNonce, nullableText(rec.EnvelopeBookingID),
 	).Scan(ctx, &returnedID)
 }
 
@@ -796,7 +828,7 @@ func (s *BunStore) FindSlotConflict(ctx context.Context, kid, providerID string,
 func slotConflictArgs(providerID uuid.UUID, occupying []string, start, end time.Time) []any {
 	return []any{
 		providerID,
-		bun.In(occupying),
+		bun.List(occupying),
 		// slot_start < ?  -> the CANDIDATE's end
 		end.UTC(),
 		// slot_end > ?    -> the CANDIDATE's start

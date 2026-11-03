@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
+
 	// Side-effect import: registers the "pg" database/sql driver so
 	// sql.Open("pg", dsn) keeps working for diagnostics and tests.
 	// Production tenant handles go through the pgx stdlib driver
@@ -163,6 +164,7 @@ type Booking struct {
 	EphemeralConsumerWrappedPrivkeyNonce []byte `bun:"ephemeral_consumer_wrapped_privkey_nonce,nullzero,type:bytea"`
 	CiphertextEphemeral                  []byte `bun:"ciphertext_ephemeral,nullzero,type:bytea"`
 	CiphertextEphemeralNonce             []byte `bun:"ciphertext_ephemeral_nonce,nullzero,type:bytea"`
+	EnvelopeBookingID                   *string `bun:"envelope_booking_id,nullzero,type:text"`
 }
 
 // Session is tenant.sessions.
@@ -332,6 +334,8 @@ type OrgSetting struct {
 // carries the matching template copies.
 func TenantModels() []any {
 	return []any{
+		// TKT-106b: pgvector embedding index for semantic retrieval.
+		(*ProviderEmbeddings)(nil),
 		(*Booking)(nil),
 		(*PaymentEvent)(nil), // TKT-188: A1 payment-event dedup ledger (see payment_event.go).
 		(*Session)(nil),
@@ -353,8 +357,6 @@ func TenantModels() []any {
 		// TKT-125n: subject-to-userID linkage the founder-seed path
 		// writes and the caller-identity read consumes.
 		(*BootstrapSubjectLink)(nil),
-		// TKT-106b: pgvector embedding index for semantic retrieval.
-		(*ProviderEmbeddings)(nil),
 		// TKT-106b: audit log for semantic retrieval queries.
 		(*SearchAuditLog)(nil),
 	}

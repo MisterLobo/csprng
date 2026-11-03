@@ -74,6 +74,17 @@ type Record struct {
 	ConfirmedAt  *time.Time
 	CancelledAt  *time.Time
 	CancelReason string
+
+	// L1 booking-leg crypto fields (TKT-051m).
+	CiphertextLT                         []byte `bun:"ciphertext_lt,nullzero,type:bytea"`
+	CiphertextLTNonce                    []byte `bun:"ciphertext_lt_nonce,nullzero,type:bytea"`
+	DHSalt                               []byte `bun:"dh_salt,nullzero,type:bytea"`
+	EphemeralConsumerPubkey              []byte `bun:"ephemeral_consumer_pubkey,nullzero,type:bytea"`
+	EphemeralConsumerWrappedPrivkey      []byte `bun:"ephemeral_consumer_wrapped_privkey,nullzero,type:bytea"`
+	EphemeralConsumerWrappedPrivkeyNonce []byte `bun:"ephemeral_consumer_wrapped_privkey_nonce,nullzero,type:bytea"`
+	CiphertextEphemeral                  []byte `bun:"ciphertext_ephemeral,nullzero,type:bytea"`
+	CiphertextEphemeralNonce             []byte `bun:"ciphertext_ephemeral_nonce,nullzero,type:bytea"`
+	EnvelopeBookingID                   string `bun:"envelope_booking_id,nullzero,type:text"`
 }
 
 // Transition is a state change request against a row.
