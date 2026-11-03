@@ -452,7 +452,11 @@ Subagents MUST record their own decisions with reasoning in the ticket's decisio
 
 ### Ticket Status Updates
 
-**Pitfall — Update ticket status to in-progress IMMEDIATELY when work starts.** When a subagent begins implementation on a ticket, change its status from `draft` or `open` to `in-progress` the same turn — do NOT leave it as `draft` while work is running. The user flagged TKT-049b still showing `draft` status after work started. The status must reflect actual progress so the index and board are accurate.
+**Pitfall — Update ticket status to in-progress IMMEDIATELY when work starts.** When a subagent begins implementation on a ticket, change its status from `draft` or `open` to `in-progress` the same turn — do NOT leave it as `draft` while work is running. The status must reflect actual progress so the index and board are accurate.
+
+**Pitfall — Close commit blocked by index mirror and session coverage.** Flipping a ticket to `done` (or any status change) requires TWO doc-integrity preconditions in the same commit: (1) the `docs/tickets/README.md` index row Status column must mirror the new header status (L2/C13 — `open` vs `done` is a REGRESSION), and (2) a session-log section naming the ticket must exist dated on/after the latest commit (session-coverage probe — a ticket with commits but no naming section blocks the close commit). The Supervisor owns the session section; the team lead owns the status flip and index mirror. Missing either turns the close commit red and strands the staged ticket file.
+
+**Mechanism:** the doc-integrity gate reads the working tree and blocks on REGRESSION. An index row out of sync with the header, or a commit with no covering session section, is a REGRESSION, not a historical finding. Fix both in the same commit; do not use `--no-verify`.
 
 **Rule:** Status flow: `draft → open → in-progress → qa → done/closed`. When a phase begins, the ticket becomes `in-progress`. When all phases complete and QA passes, it moves toward `done`/`closed`.
 
