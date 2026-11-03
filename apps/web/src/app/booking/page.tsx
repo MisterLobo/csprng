@@ -376,6 +376,9 @@ function BookingPageInner() {
               slotStart: slotStartUtc,
               slotEnd: slotEndUtc,
             },
+            // ownData recovery triplet: produced by wrapEphemeralConsumerPrivkey
+            // while an ephemeral handle is active. Absent here → Phase-0 degrade.
+            // seal: ownData ? { bookingId: idempotencyKey, piiPlaintext: new Uint8Array(), providerLongtermPubkey: new Uint8Array(32), ownData } : undefined,
           },
           { idempotencyKey, bearer: getCachedToken() },
         );

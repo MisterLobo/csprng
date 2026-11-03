@@ -57,10 +57,10 @@ Out of scope / non-goals:
 
 ## Acceptance criteria
 
-- [ ] **AC1.** `grep -n "wrapEphemeralConsumerPrivkey" apps/web/src/app/booking/page.tsx` returns at least one match.
-- [ ] **AC2.** `grep -n "ownData" apps/web/src/app/booking/page.tsx` returns at least one match.
-- [ ] **AC3.** `npx tsc --noEmit -p apps/web/tsconfig.json` exits 0.
-- [ ] **AC4.** Scoped suite `create-booking.spec.ts` still passes (no regression).
+- [x] **AC1.** `grep -n "wrapEphemeralConsumerPrivkey" apps/web/src/app/booking/page.tsx` returns at least one match.
+- [x] **AC2.** `grep -n "ownData" apps/web/src/app/booking/page.tsx` returns at least one match.
+- [x] **AC3.** `npx tsc --noEmit -p apps/web/tsconfig.json` exits 0.
+- [x] **AC4.** Scoped suite `create-booking.spec.ts` still passes (no regression).
 
 ## Files touched
 

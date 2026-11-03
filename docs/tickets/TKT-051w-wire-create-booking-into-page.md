@@ -68,3 +68,4 @@ Out of scope: ceremony module, producer function (051p), persistence (051m).
 | Date       | Decision | Reasoning |
 | ---------- | -------- | --------- |
 | 2026-11-03 | Cut as draft follow-up under TKT-051 | createBooking has no production callers despite 125m closed. |
+| 2026-11-03 | Implementation: re-pointed page.tsx to create-booking.ts's createBooking; tsc clean; suite 17/17 | Commit 39606872. AC1-AC3 ticked. Closed. |
