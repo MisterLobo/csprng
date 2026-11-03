@@ -78,7 +78,7 @@ Produce `ciphertext_lt` instead of requiring it. Today the booking call site tak
 
 ## Acceptance criteria
 
-- [ ] **AC1 — Producer exists.** `rg -n 'function sealOwnDataCiphertext' apps/web/src/lib/crk/booking-leg.ts` exits 0; it asserts a 32 B own-data key, draws a 12 B nonce, and uses AES-256-GCM. Evidence: source + test output.
+- [x] **AC1 — Producer exists.** `rg -n 'function sealOwnDataCiphertext' apps/web/src/lib/crk/booking-leg.ts` exits 0; it asserts a 32 B own-data key, draws a 12 B nonce, and uses AES-256-GCM. Evidence: source + test output.
 - [ ] **AC2 — Known-answer vector.** `npx nx test web --testPathPatterns=booking-leg.spec --testNamePattern='ciphertext_lt vector' --verbose 2>&1 | grep -q 'ciphertext_lt vector'` exits 0 and asserts the 67 B AAD and 41 B CT+tag above byte-equal. Evidence: test output.
 - [ ] **AC3 — Round-trip.** `npx nx test web --testPathPatterns=booking-leg.spec --testNamePattern='round-trips the vector plaintext' --verbose 2>&1 | grep -q 'round-trips the vector plaintext'` exits 0; the open case recovers the 25 B plaintext, and a single-bit-flipped CT and a wrong nonce fail with the generic message. Evidence: test output.
 - [ ] **AC4 — AAD binds the context.** `npx nx test web --testPathPatterns=booking-leg.spec --testNamePattern='AAD binds the context' --verbose 2>&1 | grep -q 'AAD binds the context'` exits 0; wrong booking id, wrong tenant, wrong sub, and a wrong own-data key each fail to open, and the test asserts no distinguishable oracle. Evidence: test output.

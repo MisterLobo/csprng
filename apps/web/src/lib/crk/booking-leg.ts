@@ -57,6 +57,7 @@ import {
   buildBookingKeyInfo,
   concatBytes,
   freshNonce12,
+  lp,
   utf8Bytes,
 } from './ceremony';
 import { deriveProviderKek, wrapProviderPrivkey } from './provider-kek';
@@ -824,3 +825,85 @@ export function utf8(s: string): Uint8Array {
 
 /** Concatenation helper shared with the ceremony module (no new encoder). */
 export { concatBytes };
+
+/* ------------------------------------------------------------------ */
+/* TKT-051p Phase 1 — own-data leg: seal ciphertext_lt                 */
+/* ------------------------------------------------------------------ */
+
+export interface OwnDataCiphertext {
+  readonly ct: Uint8Array;
+  readonly nonce: Uint8Array;
+}
+
+function resolveOwnDataAadArgs(
+  a: unknown,
+  b?: unknown,
+  c?: unknown,
+): { tenantId: string; sub: string; bookingId: string } {
+  if (typeof a === 'string') {
+    return { tenantId: a, sub: String(b), bookingId: String(c) };
+  }
+  const o = a as Record<string, unknown>;
+  const tenantId = (o.tenantId ?? o.tenant) as string;
+  const bookingId = (o.bookingId ?? o.booking) as string;
+  return { tenantId, sub: o.sub as string, bookingId };
+}
+
+export function buildOwnDataCiphertextAad(
+  tenantOrObj: unknown,
+  sub?: unknown,
+  bookingId?: unknown,
+): Uint8Array {
+  const {
+    tenantId,
+    sub: s,
+    bookingId: b,
+  } = resolveOwnDataAadArgs(tenantOrObj, sub, bookingId);
+  return concatBytes([
+    lp('booking-ciphertext-lt'),
+    lp('v1'),
+    lp(tenantId),
+    lp(s),
+    lp(b),
+  ]);
+}
+
+export const buildCiphertextLtAad = buildOwnDataCiphertextAad;
+export const buildOwnDataAad = buildOwnDataCiphertextAad;
+
+export function sealOwnDataCiphertext(
+  backend: CryptoBackend,
+  input: {
+    ownDataKey: Uint8Array;
+    piiPlaintext: Uint8Array;
+    tenantId: string;
+    sub: string;
+    bookingId: string;
+  },
+): OwnDataCiphertext {
+  assertBytesLen('ownDataKey', input.ownDataKey, X25519_BYTES);
+  assertBytes('piiPlaintext', input.piiPlaintext);
+  if (typeof input.tenantId !== 'string' || input.tenantId.length === 0) {
+    throw new Error('booking: invalid tenantId');
+  }
+  if (typeof input.sub !== 'string' || input.sub.length === 0) {
+    throw new Error('booking: invalid sub');
+  }
+  if (typeof input.bookingId !== 'string' || input.bookingId.length === 0) {
+    throw new Error('booking: invalid bookingId');
+  }
+  const aad = buildOwnDataCiphertextAad(
+    input.tenantId,
+    input.sub,
+    input.bookingId,
+  );
+  const nonce = freshNonce12(backend);
+  try {
+    return {
+      ct: backend.aeadSeal(input.ownDataKey, nonce, input.piiPlaintext, aad),
+      nonce,
+    };
+  } catch {
+    throw new Error('booking: seal failed');
+  }
+}
