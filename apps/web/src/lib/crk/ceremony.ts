@@ -1032,6 +1032,35 @@ export function wrapOwnDataKey(
  * TKT-125u follow-up (owner `frontend-dev`), so this exists as the
  * mechanism's counterpart rather than as a live path.
  */
+export interface OpenOwnDataKeyInput {
+  crk: Uint8Array;
+  wrappedKey: Uint8Array;
+  wrappedNonce: Uint8Array;
+  kekSalt: Uint8Array;
+  tenantId: string;
+  sub: string;
+}
+
+export function openOwnDataKey(
+  backend: CryptoBackend,
+  input: OpenOwnDataKeyInput,
+): Uint8Array {
+  const ownDataKek = deriveOwnDataKek(backend, {
+    crk: input.crk,
+    salt: input.kekSalt,
+    tenantId: input.tenantId,
+    sub: input.sub,
+  });
+  return unwrapOwnDataKey(
+    backend,
+    ownDataKek,
+    input.wrappedKey,
+    input.wrappedNonce,
+    input.tenantId,
+    input.sub,
+  );
+}
+
 export function unwrapOwnDataKey(
   backend: CryptoBackend,
   ownDataKek: Uint8Array,
