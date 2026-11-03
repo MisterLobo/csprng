@@ -11,6 +11,7 @@ import {
   Inject,
 } from '@nestjs/common';
 import { Metadata } from '@grpc/grpc-js';
+import type { BookingEnvelope } from '../proto/csprng/booking/v1/booking';
 import type { CreateBookingRequest } from '../proto/csprng/booking/v1/booking';
 import type { CancelBookingRequest } from '../proto/csprng/booking/v1/booking';
 import type { ConfirmBookingRequest } from '../proto/csprng/booking/v1/booking';
@@ -326,10 +327,17 @@ export class BookingController {
       if (!booking) {
         throw new Error('BOOKING_STORE_UNAVAILABLE: no booking');
       }
+      // The committed TS stub predates proto field 12 and the stub dir
+      // is gitignored/generated; read the envelope through a structural
+      // type so this compiles against either stub vintage (TKT-051q).
+      const envelope = (
+        booking as { bookingEnvelope?: BookingEnvelope | undefined }
+      ).bookingEnvelope;
       return {
         booking_id: booking.id,
         status: translateBookingStatus(booking.status),
         created_at: booking.createdAt,
+        booking_envelope: toSnakeBookingEnvelope(envelope),
       };
     } catch (err) {
       if (
@@ -464,4 +472,47 @@ export class BookingController {
       throw new Error(JSON.stringify(errorBody));
     }
   }
+}
+
+/**
+ * Projects the proto BookingEnvelope onto the REST read body with
+ * snake_case keys verbatim (TKT-051q read mapping rule: no case
+ * conversion on read — proto field `booking_envelope` and its inner
+ * snake_case names are emitted as-is). Accepts the ts-proto camelCase
+ * shape sent by the gRPC client and renames each inner key to its proto
+ * name. Nil envelope in, undefined out (key omitted from JSON).
+ */
+function toSnakeBookingEnvelope(
+  env:
+    | {
+        alg?: string;
+        version?: number;
+        bookingId?: string;
+        ciphertextEphemeralB64?: string;
+        ciphertextEphemeralNonceB64?: string;
+        ciphertextLtB64?: string;
+        ciphertextLtNonceB64?: string;
+        dhSaltB64?: string;
+        ephemeralConsumerPubkeyB64?: string;
+        ephemeralConsumerWrappedPrivkeyB64?: string;
+        ephemeralConsumerWrappedPrivkeyNonceB64?: string;
+      }
+    | undefined,
+) {
+  if (!env) return undefined;
+  return {
+    alg: env.alg,
+    version: env.version,
+    booking_id: env.bookingId,
+    ciphertext_ephemeral_b64: env.ciphertextEphemeralB64,
+    ciphertext_ephemeral_nonce_b64: env.ciphertextEphemeralNonceB64,
+    ciphertext_lt_b64: env.ciphertextLtB64,
+    ciphertext_lt_nonce_b64: env.ciphertextLtNonceB64,
+    dh_salt_b64: env.dhSaltB64,
+    ephemeral_consumer_pubkey_b64: env.ephemeralConsumerPubkeyB64,
+    ephemeral_consumer_wrapped_privkey_b64:
+      env.ephemeralConsumerWrappedPrivkeyB64,
+    ephemeral_consumer_wrapped_privkey_nonce_b64:
+      env.ephemeralConsumerWrappedPrivkeyNonceB64,
+  };
 }
