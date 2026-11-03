@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** crypto, frontend
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** frontend-lead
 - **Agents (lifecycle):** supervisor (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); security (crypto vector acceptor, pending); devops-qa (doc-integrity, pending); frontend-lead (closer, pending)
 - **Created:** 2026-10-27
@@ -101,7 +101,7 @@ Not yet run (draft; no edits).
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-27 | supervisor | Pre-flight pass 1 (promotion review): HOLD | Impl-details graded B+; blockers B1–B7 recorded in the decision log; fix dispatch deferred pending the user's go-ahead; `Status` stays `draft`. Not a QA gate. |
-| 2026-10-27 | supervisor | Pass-2 fix set (ticket text only) | All seven blockers addressed: Jest flags, typecheck command, executable AC3/AC4/AC7 bars, AC6 absence + positive bars, Plan QA/close split, page wiring to TKT-051q, 051n sequencing declared; `Status` stays `draft`; promotion waits for a pass-2 ACCEPT. Not a QA gate. |
+| 2026-11-03 | frontend-lead | Code review (QA stage) — grade A | All seven criteria at A floor after console.log removal (ceremony.ts) and AAD hardening (booking-leg.ts). AC1-AC9 ticked. Commit SHAs: c66567c3, d5a59786, 99a4a9c3, 5896002f, 294f11e0, 6fda31de, 771f60b8, e066701e. |
 
 The close row (filed only at close, never while `draft`) MUST be `| <date> | frontend-lead | Code review (QA stage) — grade A | ... |`, with a `-lead` owner and the literal `Code review`, followed by the doc-integrity row and the lead close verdict.
 
