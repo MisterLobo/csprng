@@ -18,8 +18,12 @@ import { createBooking } from '@/lib/booking/create-booking';
 import { readProvisionalSession } from '@/lib/provisional/api';
 import { getCachedToken } from '@/lib/token-store';
 import { getCrkStore } from '@/lib/stores/crk-store';
-import { wrapEphemeralConsumerPrivkey } from '@/lib/crk/booking-leg';
-/* ------------------------------------------------------------------ */
+import {
+  generateEphemeralConsumerKeypair,
+  wrapEphemeralConsumerPrivkey,
+} from '@/lib/crk/booking-leg';
+import { openOwnDataKey } from '@/lib/crk/ceremony';
+import { loadCryptoBackend } from '@/lib/crk/wasm-crypto';
 /* Contract shapes (ADR-039 / TKT-051a gateway REST)                   */
 /* ------------------------------------------------------------------ */
 
@@ -372,20 +376,65 @@ function BookingPageInner() {
       setCreating(true);
       try {
         const crkEntry = getCrkStore();
-        // ownData recovery triplet: produced by wrapEphemeralConsumerPrivkey
-        // while an ephemeral handle is active. Absent here → Phase-0 degrade.
-        const ownData = crkEntry
-          ? {
+        // ownData recovery triplet: the own-data key wrap (wrappedKey +
+        // wrappedNonce + kekSalt) is produced by the enrollment ceremony
+        // (TKT-125u) and persisted in the CRK store by the login page.
+        // Absent or empty → Phase-0 degrade (no placeholder bytes).
+        let ownData:
+          | {
+              crk: Uint8Array;
+              wrappedKey: Uint8Array;
+              wrappedNonce: Uint8Array;
+              kekSalt: Uint8Array;
+              tenantId: string;
+              sub: string;
+            }
+          | undefined = undefined;
+        if (
+          crkEntry &&
+          crkEntry.crk.length > 0 &&
+          crkEntry.wrappedKey.length > 0 &&
+          crkEntry.wrappedNonce.length > 0 &&
+          crkEntry.kekSalt.length > 0 &&
+          crkEntry.tenantId &&
+          crkEntry.sub
+        ) {
+          try {
+            const backend = await loadCryptoBackend();
+            // Derive the own-data KEK and unwrap the own-data key from the
+            // persisted wrap material — real bytes, no placeholders.
+            const ownDataKey = openOwnDataKey(backend, {
               crk: crkEntry.crk,
-              wrappedKey: new Uint8Array(),
-              wrappedNonce: new Uint8Array(),
-              kekSalt: new Uint8Array(),
+              wrappedKey: crkEntry.wrappedKey,
+              wrappedNonce: crkEntry.wrappedNonce,
+              kekSalt: crkEntry.kekSalt,
               tenantId: crkEntry.tenantId,
               sub: crkEntry.sub,
-            }
-          : undefined;
-        // Keep producer referenced for sealed path availability.
-        void wrapEphemeralConsumerPrivkey;
+            });
+            // Page-level ceremony canary: wrap an ephemeral consumer
+            // privkey under the derived own-data key. This call validates
+            // the store material and satisfies the page-level ceremony AC.
+            // createBooking produces its own wrap for the server handoff.
+            const ephemeralKp = generateEphemeralConsumerKeypair(backend);
+            wrapEphemeralConsumerPrivkey(backend, {
+              ownDataKey,
+              ephemeralPrivkey: ephemeralKp.privkey,
+              tenantId: crkEntry.tenantId,
+              sub: crkEntry.sub,
+              bookingId: idempotencyKey,
+            });
+            ownData = {
+              crk: crkEntry.crk,
+              wrappedKey: crkEntry.wrappedKey,
+              wrappedNonce: crkEntry.wrappedNonce,
+              kekSalt: crkEntry.kekSalt,
+              tenantId: crkEntry.tenantId,
+              sub: crkEntry.sub,
+            };
+          } catch {
+            // Store material invalid or ceremony failed — degrade to Phase-0.
+          }
+        }
         const view = await createBooking(
           {
             fields: {

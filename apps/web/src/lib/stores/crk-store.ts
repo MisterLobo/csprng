@@ -5,6 +5,9 @@ export interface CrkStoreEntry {
   ephemeralHandle: Uint8Array;
   tenantId: string;
   sub: string;
+  wrappedKey: Uint8Array;
+  wrappedNonce: Uint8Array;
+  kekSalt: Uint8Array;
 }
 
 export interface CrkStoreState {
