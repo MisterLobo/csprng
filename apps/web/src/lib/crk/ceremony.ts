@@ -1517,7 +1517,6 @@ export async function loginUnwrap(
 
   // Fetch wrapped blobs from the server.
   const blobs = await input.fetchWrappedBlobs(ctx);
-  console.log('blobs:', blobs);
 
   // TKT-257 F1: classify the provider leg BEFORE any key material is
   // derived or used. A half-served blob (real ciphertext with an empty
@@ -1537,21 +1536,18 @@ export async function loginUnwrap(
     blobs.wrappedRootKek,
     ctx,
   );
-  console.log('rootKEK:', rootKEK);
   const kekIdentity = unwrapKekIdentity(
     backend,
     rootKEK,
     blobs.wrappedKekIdentity,
     ctx,
   );
-  console.log('kekIdentity:', kekIdentity);
   const crk = unwrapCrkUnderKekIdentity(
     backend,
     kekIdentity,
     blobs.wrappedCrk,
     ctx,
   );
-  console.log('crk:', crk);
 
   // Provider leg (positions 6-8) is provider-only (TKT-125o). The leg was
   // classified BEFORE any key material was touched — a half-served blob
