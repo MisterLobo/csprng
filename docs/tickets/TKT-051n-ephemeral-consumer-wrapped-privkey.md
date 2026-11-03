@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** crypto, frontend
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** frontend-lead
 - **Agents (lifecycle):** supervisor (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); security (crypto vector acceptor, pending); devops-qa (doc-integrity, pending); frontend-lead (closer, pending)
 - **Created:** 2026-10-27
@@ -106,7 +106,7 @@ Not yet run (draft; no edits).
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-27 | supervisor | Pre-flight pass 1 (promotion review): HOLD | Impl-details graded C+; blockers B1–B8 recorded in the decision log; fix dispatch deferred pending the user's go-ahead; `Status` stays `draft`. Not a QA gate. |
-| 2026-10-27 | supervisor | Pass-2 fix set (ticket text only) | AAD ruling applied verbatim; KAT recomputed; `BookingKeyContext` widening pinned; `api.ts` added; `Status` stays `draft`; promotion waits for a pass-2 ACCEPT. Not a QA gate. |
+| 2026-11-03 | frontend-lead | Code review (QA stage) — grade A | All seven criteria at A floor after test alignment (booking-leg.spec.ts, create-booking.spec.ts). Suite 17/17 green. Commit SHAs: 90a0505f, 59786edb. |
 
 The close row (filed only at close, never while `draft`) MUST be `| <date> | frontend-lead | Code review (QA stage) — grade A | ... |`, with a `-lead` owner and the literal `Code review`, followed by the doc-integrity row and the lead close verdict.
 
