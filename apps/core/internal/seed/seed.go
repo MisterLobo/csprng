@@ -10,12 +10,15 @@
 //
 // Determinism: GeneratePlan is a pure function of (slug, tenantID, count,
 // seed). Human-shaped values (display names) come from a gofakeit Faker
-// pinned to the seed; crypto-shaped values (key bytes, UUIDs) come from
-// custom providers registered via AddFuncLookup (see the lookupKeyBytes /
-// lookupUUID providers below) that derive deterministically from
-// (seed, kind, index) via SHA-256 — never lorem bytes, never stream-order
-// dependent. The same seed therefore replays byte-identical plans, and
-// re-running against a live database converges via conflict no-ops.
+// pinned to the seed; UUIDs come from a custom provider registered via
+// AddFuncLookup (see the lookupUUID provider below) that derives
+// deterministically from (seed, kind, index) via SHA-256 — never lorem
+// bytes, never stream-order dependent. The same seed therefore replays
+// byte-identical plans, and re-running against a live database converges
+// via conflict no-ops. Provider key columns are never fabricated: they
+// carry the two-byte '[]' NOT NULL default until the provisioning path
+// writes them (TKT-051o — a 32 B derived "wrapped privkey" cannot be a
+// valid AES-256-GCM wrap, so the seed stops faking it).
 //
 // What the seeder deliberately does NOT fabricate:
 //   - public.opaque_records verifier bytes (opaque to Core by design;
@@ -382,14 +385,6 @@ func GeneratePlan(slug string, tenantID uuid.UUID, count int, seedVal int64) (*P
 		if err != nil {
 			return nil, err
 		}
-		pubkey, err := lookupKeyBytes(f, seedVal, "pubkey", i)
-		if err != nil {
-			return nil, err
-		}
-		wrapped, err := lookupKeyBytes(f, seedVal, "wrapped-privkey", i)
-		if err != nil {
-			return nil, err
-		}
 
 		role := RoleForIndex(i)
 		if _, err := authz.ParseRole(role); err != nil {
@@ -428,8 +423,12 @@ func GeneratePlan(slug string, tenantID uuid.UUID, count int, seedVal int64) (*P
 			Status:         ProviderStatusForIndex(i),
 			KYCStatus:      KYCStatusForIndex(i),
 			Credentials:    []byte("[]"),
-			Pubkey:         pubkey,
-			WrappedPrivkey: wrapped,
+			// TKT-051o: no derived key material — the two-byte
+			// '[]' NOT NULL default only. A valid 32 B pubkey /
+			// 48 B wrap is written by the provisioning path
+			// (never the seed).
+			Pubkey:         []byte("[]"),
+			WrappedPrivkey: []byte("[]"),
 			CreatedAt:      ts,
 			UpdatedAt:      ts,
 		})
@@ -499,11 +498,9 @@ func GeneratePlan(slug string, tenantID uuid.UUID, count int, seedVal int64) (*P
 // ---------------------------------------------------------------------------
 
 const (
-	// LookupKeyBytes names the custom provider deriving 32-byte key-shaped
-	// material (provider pubkey / wrapped privkey columns).
-	LookupKeyBytes = "seedkeybytes"
 	// LookupUUID names the custom provider deriving deterministic UUIDs
-	// for row primary keys.
+	// for row primary keys. (TKT-051o: the key-bytes provider was
+	// removed — the seed no longer fabricates provider key material.)
 	LookupUUID = "seeduuid"
 )
 
@@ -525,21 +522,6 @@ func seedLookupParamDecl() []gofakeit.Param {
 // ignore the faker stream, so determinism never depends on call order.
 func ensureSeedLookups() {
 	seedLookupsOnce.Do(func() {
-		gofakeit.AddFuncLookup(LookupKeyBytes, gofakeit.Info{
-			Display:     "Seed key bytes",
-			Category:    "seed",
-			Description: "Derives deterministic 32-byte test key material from (seed, kind, index) for crypto-shaped BYTEA columns",
-			Example:     "derived bytes",
-			Output:      "[]byte",
-			Params:      seedLookupParamDecl(),
-			Generate: func(f *gofakeit.Faker, m *gofakeit.MapParams, info *gofakeit.Info) (any, error) {
-				kind, seedVal, idx, err := seedLookupParams(info, m)
-				if err != nil {
-					return nil, err
-				}
-				return deriveKeyBytes(seedVal, kind, idx), nil
-			},
-		})
 		gofakeit.AddFuncLookup(LookupUUID, gofakeit.Info{
 			Display:     "Seed UUID",
 			Category:    "seed",
@@ -582,18 +564,6 @@ func seedLookupParams(info *gofakeit.Info, m *gofakeit.MapParams) (string, int64
 	return kind, seedVal, idx, nil
 }
 
-// deriveKeyBytes deterministically derives 32 bytes of X25519-shaped test
-// key material from (seed, kind, index). SHA-256 output, not lorem text:
-// the bytes must survive BYTEA columns without ever looking like real keys
-// (they are dev-only fixtures, and the kind/index domain separation keeps
-// every column's material distinct).
-func deriveKeyBytes(seedVal int64, kind string, i int) []byte {
-	sum := sha256.Sum256([]byte("csprng-seed:v1:" + strconv.FormatInt(seedVal, 10) + ":" + kind + ":" + strconv.Itoa(i)))
-	out := make([]byte, len(sum))
-	copy(out, sum[:])
-	return out
-}
-
 // deriveUUID deterministically derives a version-4-shaped UUID from
 // (seed, kind, index) with the RFC variant bits set, so fabricated IDs
 // parse and store exactly like issued ones.
@@ -604,30 +574,6 @@ func deriveUUID(seedVal int64, kind string, i int) uuid.UUID {
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
 	return uuid.UUID(b)
-}
-
-// lookupKeyBytes routes key-material derivation through the registered
-// AddFuncLookup provider so the extension point the brief requires is the
-// code path the generator actually exercises.
-func lookupKeyBytes(f *gofakeit.Faker, seedVal int64, kind string, i int) ([]byte, error) {
-	ensureSeedLookups()
-	info := gofakeit.GetFuncLookup(LookupKeyBytes)
-	if info == nil {
-		return nil, fmt.Errorf("seed: lookup %q not registered", LookupKeyBytes)
-	}
-	m := gofakeit.NewMapParams()
-	m.Add("kind", kind)
-	m.Add("seed", strconv.FormatInt(seedVal, 10))
-	m.Add("index", strconv.Itoa(i))
-	v, err := info.Generate(f, m, info)
-	if err != nil {
-		return nil, fmt.Errorf("seed: lookup %q: %w", LookupKeyBytes, err)
-	}
-	b, ok := v.([]byte)
-	if !ok {
-		return nil, fmt.Errorf("seed: lookup %q returned %T, want []byte", LookupKeyBytes, v)
-	}
-	return b, nil
 }
 
 // lookupUUID routes UUID derivation through the registered AddFuncLookup
