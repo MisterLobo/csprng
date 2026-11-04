@@ -513,5 +513,6 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-304](TKT-304-booking-create-rpc-hang.md) | Booking Create RPC hangs while saga arms 15-min timer | bugfix | backend, booking | done | P1 |
 | [TKT-305](TKT-305-discovery-search-ignores-client-timewindow.md) | Discovery search ignores client timeWindow (slots always current date) | bugfix | backend, search | done | P2 |
 | [TKT-306](TKT-306-gateway-preflight-half-open-window.md) | Gateway booking availability pre-flight sends a same-day `[start,end)` window that core reads as always-empty — every create false-409 `SLOT_UNAVAILABLE` | bugfix | gateway, booking, availability | done | P1 |
+| [TKT-307](TKT-307-calendar-bookings-list.md) | Calendar/bookings list page — mockup + frontend build | feature | frontend, booking | draft | P3 |
 
 <!-- TKT-286 family (rows removed 2026-10-20): a short-lived join-ticket precursor family was cut 2026-10-20 in `1336688d`/`1ea3aa05`, closed `superseded` and FREED the same day per user direction (folded under TKT-207 as children TKT-207i/j/k/l — see TKT-207 row 20 and the parent, and docs/sessions/2026-10-20.md). The numbering is free for other purposes; the record lives in git history + the session log. -->

@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Calendar &amp; Bookings — Mockup</title>
+    <!-- PLACEHOLDER DATA: all bookings, providers, dates, times and statuses below are invented for layout only. They are not production content and must not be read as real bookings. TKT-307. -->
+    <style>
+      :root {
+        --color-gray-50: #f9fafb;
+        --color-gray-100: #f2f4f7;
+        --color-gray-200: #eaecf0;
+        --color-gray-300: #d0d5dd;
+        --color-gray-500: #667085;
+        --color-gray-700: #344054;
+        --color-gray-900: #101828;
+        --color-primary-50: #eff4ff;
+        --color-primary-600: #3b82f6;
+        --color-primary-700: #1d4ed8;
+        --color-success-50: #ecfdf5;
+        --color-success-600: #059669;
+        --color-success-700: #047857;
+        --color-warning-50: #fffbeb;
+        --color-warning-700: #b45309;
+        --color-danger-50: #fef2f2;
+        --color-danger-600: #dc2626;
+        --color-purple-50: #f5f3ff;
+        --color-purple-600: #9333ea;
+      }
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          ui-sans-serif,
+          system-ui,
+          -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          Roboto,
+          Arial,
+          sans-serif;
+        font-size: 14px;
+        line-height: 1.5;
+        color: var(--color-gray-900);
+        background: var(--color-gray-50);
+        -webkit-font-smoothing: antialiased;
+      }
+      .page {
+        max-width: 800px;
+        margin: 0 auto;
+        padding: 24px;
+      }
+      .page-header {
+        margin-bottom: 24px;
+      }
+      .breadcrumb {
+        color: var(--color-primary-600);
+        font-size: 14px;
+        margin-bottom: 8px;
+        display: block;
+      }
+      .page-title-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 16px;
+      }
+      .page-title {
+        font-size: 24px;
+        font-weight: 600;
+        margin: 0;
+      }
+      .tenant-label {
+        color: var(--color-gray-500);
+        margin: 8px 0 0;
+        font-size: 14px;
+      }
+      .new-booking-btn {
+        padding: 10px 20px;
+        background: var(--color-primary-600);
+        color: white;
+        border: none;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 500;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-family: inherit;
+      }
+      .new-booking-btn:hover {
+        background: var(--color-primary-700);
+      }
+      .filter-tabs {
+        display: flex;
+        gap: 4px;
+        margin-bottom: 16px;
+        border-bottom: 1px solid var(--color-gray-200);
+      }
+      .filter-tab {
+        padding: 10px 16px;
+        font-size: 14px;
+        font-weight: 500;
+        color: var(--color-gray-500);
+        border-bottom: 2px solid transparent;
+        cursor: pointer;
+        background: none;
+        border: none;
+        font-family: inherit;
+        margin-bottom: -1px;
+      }
+      .filter-tab:hover {
+        color: var(--color-gray-700);
+      }
+      .filter-tab.active {
+        color: var(--color-primary-600);
+        border-bottom-color: var(--color-primary-600);
+      }
+      .view-bar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-bottom: 16px;
+      }
+      .section-title {
+        font-size: 16px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .section-title .count {
+        color: var(--color-gray-500);
+        font-weight: 400;
+        font-size: 14px;
+      }
+      .view-toggle {
+        display: inline-flex;
+        background: white;
+        border: 1px solid var(--color-gray-200);
+        border-radius: 8px;
+        padding: 2px;
+      }
+      .view-toggle button {
+        padding: 6px 14px;
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--color-gray-500);
+        background: none;
+        border: none;
+        border-radius: 6px;
+        cursor: pointer;
+        font-family: inherit;
+      }
+      .view-toggle button.active {
+        background: var(--color-primary-50);
+        color: var(--color-primary-700);
+      }
+      .calendar-strip {
+        background: white;
+        border: 1px solid var(--color-gray-200);
+        border-radius: 12px;
+        padding: 16px;
+        margin-bottom: 24px;
+      }
+      .calendar-strip h2 {
+        font-size: 14px;
+        font-weight: 600;
+        margin-bottom: 12px;
+      }
+      .calendar-grid {
+        display: grid;
+        grid-template-columns: repeat(7, 1fr);
+        gap: 6px;
+        text-align: center;
+        font-size: 12px;
+      }
+      .calendar-grid .dow {
+        color: var(--color-gray-500);
+        font-weight: 600;
+        padding: 4px 0;
+      }
+      .calendar-grid .day {
+        padding: 8px 0;
+        border-radius: 8px;
+        background: var(--color-gray-100);
+        color: var(--color-gray-700);
+      }
+      .calendar-grid .day.has-booking {
+        background: var(--color-primary-50);
+        color: var(--color-primary-700);
+        font-weight: 600;
+        border: 1px solid var(--color-primary-600);
+      }
+      .calendar-grid .day.muted {
+        background: none;
+        color: var(--color-gray-300);
+      }
+      .booking-list {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        margin-bottom: 32px;
+      }
+      .booking-card {
+        background: white;
+        border: 1px solid var(--color-gray-200);
+        border-radius: 12px;
+        padding: 16px;
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        cursor: pointer;
+        transition:
+          box-shadow 0.2s,
+          border-color 0.2s;
+      }
+      .booking-card:hover {
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+        border-color: var(--color-gray-300);
+      }
+      .booking-card.confirmed {
+        border-left: 4px solid var(--color-success-600);
+      }
+      .booking-card.pending {
+        border-left: 4px solid var(--color-warning-700);
+      }
+      .booking-card.cancelled {
+        border-left: 4px solid var(--color-danger-600);
+        opacity: 0.75;
+      }
+      .date-block {
+        flex-shrink: 0;
+        width: 56px;
+        text-align: center;
+        background: var(--color-gray-100);
+        border-radius: 8px;
+        padding: 8px 4px;
+      }
+      .date-block .month {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--color-gray-500);
+        text-transform: uppercase;
+      }
+      .date-block .daynum {
+        font-size: 20px;
+        font-weight: 700;
+      }
+      .date-block .dow {
+        font-size: 11px;
+        color: var(--color-gray-500);
+      }
+      .avatar {
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        font-weight: 600;
+        color: white;
+        flex-shrink: 0;
+      }
+      .booking-info {
+        flex: 1;
+        min-width: 0;
+      }
+      .booking-provider {
+        font-size: 16px;
+        font-weight: 600;
+        margin-bottom: 2px;
+      }
+      .booking-meta {
+        font-size: 13px;
+        color: var(--color-gray-500);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .service-badge {
+        display: inline-flex;
+        padding: 2px 8px;
+        background: var(--color-purple-50);
+        color: var(--color-purple-600);
+        border-radius: 4px;
+        font-size: 11px;
+      }
+      .booking-status {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 4px;
+      }
+      .status-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 9999px;
+        font-size: 12px;
+        font-weight: 500;
+      }
+      .status-confirmed {
+        background: var(--color-success-50);
+        color: var(--color-success-700);
+      }
+      .status-pending {
+        background: var(--color-warning-50);
+        color: var(--color-warning-700);
+      }
+      .status-cancelled {
+        background: var(--color-danger-50);
+        color: var(--color-danger-600);
+      }
+      .booking-time {
+        font-size: 12px;
+        color: var(--color-gray-500);
+      }
+      .empty-state {
+        text-align: center;
+        padding: 48px 24px;
+        background: white;
+        border: 1px dashed var(--color-gray-300);
+        border-radius: 12px;
+        margin-bottom: 32px;
+      }
+      .empty-icon {
+        font-size: 48px;
+        margin-bottom: 16px;
+        opacity: 0.5;
+      }
+      .empty-title {
+        font-size: 16px;
+        font-weight: 600;
+        margin-bottom: 8px;
+      }
+      .empty-desc {
+        font-size: 14px;
+        color: var(--color-gray-500);
+        margin-bottom: 16px;
+      }
+      .mock-note {
+        font-size: 12px;
+        color: var(--color-gray-500);
+        border-top: 1px solid var(--color-gray-200);
+        padding-top: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header class="page-header">
+        <span class="breadcrumb">&larr; Dashboard</span>
+        <div class="page-title-row">
+          <h1 class="page-title">Calendar &amp; Bookings</h1>
+          <button class="new-booking-btn">+ New Booking</button>
+        </div>
+        <p class="tenant-label">
+          PLACEHOLDER — mockup only, not production data
+        </p>
+      </header>
+
+      <div class="filter-tabs" role="tablist" aria-label="Booking filter">
+        <button class="filter-tab active">All</button>
+        <button class="filter-tab">Upcoming</button>
+        <button class="filter-tab">Past</button>
+        <button class="filter-tab">Cancelled</button>
+      </div>
+
+      <div class="view-bar">
+        <div class="section-title">
+          Bookings <span class="count">3 placeholder entries</span>
+        </div>
+        <div class="view-toggle" role="tablist" aria-label="Calendar view">
+          <button class="active">List</button>
+          <button>Week</button>
+          <button>Month</button>
+        </div>
+      </div>
+
+      <section
+        class="calendar-strip"
+        aria-label="Calendar preview (placeholder)"
+      >
+        <h2>November 2026 — placeholder preview</h2>
+        <div class="calendar-grid">
+          <div class="dow">Su</div>
+          <div class="dow">Mo</div>
+          <div class="dow">Tu</div>
+          <div class="dow">We</div>
+          <div class="dow">Th</div>
+          <div class="dow">Fr</div>
+          <div class="dow">Sa</div>
+          <div class="day muted">1</div>
+          <div class="day">2</div>
+          <div class="day">3</div>
+          <div class="day has-booking">4</div>
+          <div class="day">5</div>
+          <div class="day">6</div>
+          <div class="day">7</div>
+          <div class="day">8</div>
+          <div class="day has-booking">9</div>
+          <div class="day">10</div>
+          <div class="day">11</div>
+          <div class="day has-booking">12</div>
+          <div class="day">13</div>
+          <div class="day">14</div>
+          <div class="day">15</div>
+          <div class="day">16</div>
+          <div class="day">17</div>
+          <div class="day">18</div>
+          <div class="day">19</div>
+          <div class="day">20</div>
+          <div class="day">21</div>
+          <div class="day muted">22</div>
+          <div class="day muted">23</div>
+          <div class="day muted">24</div>
+          <div class="day muted">25</div>
+          <div class="day muted">26</div>
+          <div class="day muted">27</div>
+          <div class="day muted">28</div>
+        </div>
+      </section>
+
+      <div class="booking-list">
+        <article class="booking-card confirmed">
+          <div class="date-block">
+            <div class="month">Nov</div>
+            <div class="daynum">4</div>
+            <div class="dow">Wed</div>
+          </div>
+          <div
+            class="avatar"
+            style="background: linear-gradient(135deg, #9333ea, #ec4899)"
+          >
+            SM
+          </div>
+          <div class="booking-info">
+            <div class="booking-provider">
+              Placeholder Provider — S. Mitchell
+            </div>
+            <div class="booking-meta">
+              <span class="service-badge">Math Tutoring</span><span>&bull;</span
+              ><span>Placeholder service</span>
+            </div>
+          </div>
+          <div class="booking-status">
+            <span class="status-badge status-confirmed">Confirmed</span>
+            <span class="booking-time">5:00 PM &ndash; 6:00 PM</span>
+          </div>
+        </article>
+
+        <article class="booking-card pending">
+          <div class="date-block">
+            <div class="month">Nov</div>
+            <div class="daynum">9</div>
+            <div class="dow">Mon</div>
+          </div>
+          <div
+            class="avatar"
+            style="background: linear-gradient(135deg, #6366f1, #8b5cf6)"
+          >
+            JC
+          </div>
+          <div class="booking-info">
+            <div class="booking-provider">Placeholder Provider — J. Chen</div>
+            <div class="booking-meta">
+              <span class="service-badge">Career Coaching</span
+              ><span>&bull;</span><span>Hold pending — placeholder</span>
+            </div>
+          </div>
+          <div class="booking-status">
+            <span class="status-badge status-pending">Pending</span>
+            <span class="booking-time">10:00 AM &ndash; 11:00 AM</span>
+          </div>
+        </article>
+
+        <article class="booking-card cancelled">
+          <div class="date-block">
+            <div class="month">Nov</div>
+            <div class="daynum">12</div>
+            <div class="dow">Thu</div>
+          </div>
+          <div
+            class="avatar"
+            style="background: linear-gradient(135deg, #f59e0b, #ef4444)"
+          >
+            AP
+          </div>
+          <div class="booking-info">
+            <div class="booking-provider">Placeholder Provider — A. Patel</div>
+            <div class="booking-meta">
+              <span class="service-badge">Test Strategy</span><span>&bull;</span
+              ><span>Cancelled — placeholder</span>
+            </div>
+          </div>
+          <div class="booking-status">
+            <span class="status-badge status-cancelled">Cancelled</span>
+            <span class="booking-time">2:00 PM &ndash; 3:30 PM</span>
+          </div>
+        </article>
+      </div>
+
+      <div class="empty-state" aria-label="Empty state (placeholder)">
+        <div class="empty-icon">&#128197;</div>
+        <div class="empty-title">No bookings in this view</div>
+        <p class="empty-desc">
+          Placeholder empty state — a consumer with no bookings in the selected
+          filter would see this dashed block.
+        </p>
+        <button class="new-booking-btn">+ New Booking</button>
+      </div>
+
+      <p class="mock-note">
+        Mockup only (TKT-307): visual language follows
+        docs/design/session/index.html — gray-50 page, 800px max-width, filter
+        tabs, cards, status chips, dashed empty state. No production code, no
+        route, no real data. Booking flow itself lives at
+        apps/web/src/app/booking/page.tsx (C3, TKT-051b); this list surface is a
+        different page.
+      </p>
+    </div>
+  </body>
+</html>
