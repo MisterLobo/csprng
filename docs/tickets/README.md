@@ -161,7 +161,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-103](TKT-103-vertical-policy-approval.md)           | Vertical-keyed entry policy + approval workflow                                | feature  | backend, frontend                | open        | — |
 | [TKT-104](TKT-104-enrollment-wiring.md)                  | Wire enrollment unit into live register/login path                             | feature  | backend, security                | done        | — |
 | [TKT-103a](TKT-103a-policy-core.md)                  | Policy core — typed evidence, tenant-scoped verification, precedence engine | feature  | backend, security, architecture  | done        | P3       |
-| [TKT-103b](TKT-103b-console-inbox.md)                   | Tenant-admin console — verification inbox + policy management              | feature  | frontend, backend, devops        | open        | P8       |
+| [TKT-103b](TKT-103b-console-inbox.md)                   | Tenant-admin console — verification inbox + policy management              | feature  | frontend, backend, devops        | in-progress | P8       |
 | [TKT-103c](TKT-103c-t2-join-policy-review.md)            | T2 join-policy review — plain-language defaults beside invites             | feature  | frontend, design                 | open        | P8       |
 | [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md)   | Non-regulated entry — vertical resolution, requirement-driven intake, unregulated release | feature  | backend, security, architecture  | draft       | P3       |
 | [TKT-103e](TKT-103e-verification-columns.md)                      | Verification columns on `public.memberships` — the schema half TKT-103a held              | feature  | database, backend                | draft       | P3       |
@@ -515,5 +515,6 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-305](TKT-305-discovery-search-ignores-client-timewindow.md) | Discovery search ignores client timeWindow (slots always current date) | bugfix | backend, search | done | P2 |
 | [TKT-306](TKT-306-gateway-preflight-half-open-window.md) | Gateway booking availability pre-flight sends a same-day `[start,end)` window that core reads as always-empty — every create false-409 `SLOT_UNAVAILABLE` | bugfix | gateway, booking, availability | done | P1 |
 | [TKT-307](TKT-307-calendar-bookings-list.md) | Calendar/bookings list page — mockup + frontend build | feature | frontend, booking | draft | P3 |
+| [TKT-308](TKT-308-front-door-landing-pages.md) | Production front door + landing pages in apps/web (platform acquisition + tenant-local picker) | feature | frontend, design | draft | P3 |
 
 <!-- TKT-286 family (rows removed 2026-10-20): a short-lived join-ticket precursor family was cut 2026-10-20 in `1336688d`/`1ea3aa05`, closed `superseded` and FREED the same day per user direction (folded under TKT-207 as children TKT-207i/j/k/l — see TKT-207 row 20 and the parent, and docs/sessions/2026-10-20.md). The numbering is free for other purposes; the record lives in git history + the session log. -->
