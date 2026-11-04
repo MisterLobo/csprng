@@ -446,16 +446,21 @@ export class AuthController {
   /**
    * TKT-207x: `POST /api/v1/auth/join-ticket` — mint a wave-1 join ticket
    * via Core `IssueSessionTicket` and return `{ticket, expires_at}`
-   * unchanged in shape. Thin-proxy: boundary validation only (400 —
-   * `{room_id, peer_id}` only, never a tenant), the bearer rides the
-   * non-cookie `Authorization: Bearer ***` header and is forwarded opaquely
-   * as gRPC metadata (never interpreted/logged/echoed), the Gateway
-   * verifies nothing and holds no join-ticket key. Before any Core call,
-   * the fail-closed `Origin` allowlist (same `CORS_ORIGIN` parse as
-   * `main.ts:40`) drops absent/non-allowlisted callers with no Core call.
-   * Core refusal or hop failure errors with no ticket returned.
+   * unchanged in shape. Authenticated route (2026-11-05 ruling, option
+   * (b)): this handler is NOT `@Public()` — the gateway `AuthMiddleware`
+   * verifies the bearer pre-handler (RS256 pubkey verification via
+   * Valkey, with HS256 fallback in unarmed mode) because
+   * `/api/v1/auth/join-ticket` is absent from its `publicPaths`. The backend method itself holds no join-ticket key and
+   * verifies nothing; it forwards the bearer opaquely as gRPC metadata and
+   * Core re-validates the mint. Thin-proxy: boundary validation only
+   * (400 — `{room_id, peer_id}` only, never a tenant), the bearer rides
+   * the non-cookie `Authorization: Bearer *** header and is forwarded
+   * opaquely as gRPC metadata (never interpreted/logged/echoed). Before
+   * any Core call, the fail-closed `Origin` allowlist (same
+   * `CORS_ORIGIN` parse as `main.ts:40`) drops absent/non-allowlisted
+   * callers with no Core call. Core refusal or hop failure errors with no
+   * ticket returned.
    */
-  @Public()
   @Post('join-ticket')
   @HttpCode(200)
   async joinTicket(

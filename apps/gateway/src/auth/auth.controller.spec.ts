@@ -31,6 +31,7 @@ import type { ClientGrpc } from '@nestjs/microservices';
 import { extractBearerToken } from '../tenant-journey/jwt-hook';
 import { parseIdentityBody } from './dto';
 import { AuthModule } from './auth.module';
+import { AuthMiddleware } from './auth.middleware';
 
 /**
  * Auth thin-proxy gateway slice tests (TKT-070 Phase 3).
@@ -2311,6 +2312,51 @@ describe('Auth thin-proxy gateway slice', () => {
       }
       for (const value of Object.values(body)) {
         expect(String(value)).not.toContain(MINT_SENTINEL_BEARER);
+      }
+    });
+
+    it('TKT-207x mint: denies unauthenticated request at middleware (401, no handler)', async () => {
+      // No middleware harness exists in this repo; the exported
+      // AuthMiddleware class IS the seam (unit-level). With no bearer and
+      // no Redis/Valkey URL the middleware fails closed synchronously —
+      // the denial is at pre-handler verification, before any controller
+      // or Core call. Full bearer-verification coverage (real RS256 via
+      // Valkey) needs a scratch venue and is a recorded follow-up.
+      const savedRedis = process.env.REDIS_URL;
+      const savedValkey = process.env.VALKEY_URL;
+      const savedJwt = process.env.JWT_SECRET;
+      delete process.env.REDIS_URL;
+      delete process.env.VALKEY_URL;
+      process.env.JWT_SECRET = '';
+      try {
+        const middleware = new AuthMiddleware();
+        const next = jest.fn();
+        let statusCode = 0;
+        let responseBody: Record<string, unknown> = {};
+        const res = {
+          status: (code: number) => {
+            statusCode = code;
+            return {
+              json: (payload: Record<string, unknown>) => {
+                responseBody = payload;
+                return undefined;
+              },
+            };
+          },
+        };
+        const req = {
+          path: '/api/v1/auth/join-ticket',
+          method: 'POST',
+          headers: {} as Record<string, string>,
+        };
+        middleware.use(req as never, res as never, next as never);
+        expect(next).not.toHaveBeenCalled();
+        expect(statusCode).toBe(401);
+        expect(responseBody['code']).toBe('invalid_or_expired');
+      } finally {
+        if (savedRedis !== undefined) process.env.REDIS_URL = savedRedis;
+        if (savedValkey !== undefined) process.env.VALKEY_URL = savedValkey;
+        if (savedJwt !== undefined) process.env.JWT_SECRET = savedJwt;
       }
     });
   });
