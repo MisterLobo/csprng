@@ -41,11 +41,38 @@ Core can mint a wave-1 join ticket through one new `AuthService` RPC — `IssueS
 
 ## Implementation details
 
-- RPC shape (pinned): `IssueSessionTicket` on `AuthService`. Request carries exactly three fields: `tenant_id` (string — the tenant placeholder, sourced from the call's `x-tenant-id` metadata; never a client-supplied tenant in the body), `room_id` (string), `peer_id` (string — the fresh per-mint opaque handle minted at the mint edge). Response carries exactly two fields: `ticket` (string) and `expires_at` (int64, unix seconds). Nothing else — no tenant, no peer handle, no principal, no room id, no key material.
+- RPC shape (pinned): `IssueSessionTicket` on `AuthService`. Request carries exactly three fields: `tenant_id` (string — the tenant placeholder, sourced from the call's `x-tenant-id` metadata; never a client-supplied tenant in the body), `room_id` (string), `peer_id` (string — the fresh per-mint opaque handle minted at the mint edge). Response carries exactly two fields: `ticket` (string) and `expires_at` (int64, unix seconds). Nothing else — no tenant, no peer handle, no principal, no room id, no key material. The verbatim wire contract the implementer copies into `proto/csprng/auth/v1/auth.proto` is:
+
+```proto
+// IssueSessionTicket — Core mints a wave-1 join ticket (TKT-207t).
+// The mint + the standing check (principal's tenant + roles against
+// the request tenant) in one surface (ADR-022b D1, Deferred row 1).
+service AuthService {
+  rpc IssueSessionTicket(IssueSessionTicketRequest) returns (IssueSessionTicketResponse);
+}
+message IssueSessionTicketRequest {
+  // Tenant placeholder: the gateway-resolved tenant, sourced from
+  // the call's `x-tenant-id` metadata; never a client-supplied
+  // tenant in the body.
+  string tenant_id = 1;
+  // Room the peer joins (becomes the ticket's `aud`).
+  string room_id = 2;
+  // Fresh per-mint opaque peer handle (becomes the ticket's `sub`).
+  string peer_id = 3;
+}
+message IssueSessionTicketResponse {
+  // HS256 join ticket (kid `join-ticket-phase1-hs256`).
+  string ticket = 1;
+  // Ticket expiry, unix seconds.
+  int64 expires_at = 2;
+}
+```
+
+  Claim shape (pinned, matches signal's landed `TicketClaims` in `apps/signal/src/rtc/signaling/auth.rs:20-33`): `sub` = request `peer_id`; `aud` = request `room_id`; `tenant` = the validated principal's tenant (never the request body); `jti` = fresh v4 UUID per mint; `iat`/`exp` from the TKT-207v TTL. Error/denial semantics: every standing-check refusal (mismatch, absent tenant, empty/unknown roles, invalid/expired bearer) carries the surface's single generic denial (`UNAUTHENTICATED`, "invalid or expired token" — no enumeration by cause); a missing `CSPRNG_JOIN_TICKET_SECRET` fails closed (refuse to mint, never a default).
 - Standing check (pinned): validate the bearer from the call metadata (`journeyBearerFromMetadata` shape, `apps/core/internal/server/journey_grpc.go:253`); read the principal's tenant and roles from the validated claims only; compare the principal's tenant against the request's tenant. Three outcomes only: match → mint; mismatch → refuse; absent request tenant → refuse. The check is tenant + roles — never a roster read (Core owns no live-room participant store).
 - Ticket claims (pinned): `sub` = the request's `peer_id`; `aud` = the request's `room_id`; `tenant` = the validated principal's tenant (never the request body); `jti` = fresh v4 UUID per mint; `iat`/`exp` from the TKT-207v TTL; `kid` = `join-ticket-phase1-hs256` (in the kid grammar of `apps/core/internal/authz/mint.go:58`); HS256 with `CSPRNG_JOIN_TICKET_SECRET` from Core's env (no default — contrast Core's global secret, which still carries a source-controlled dev default at `apps/core/internal/server/server.go:616`; the join-ticket secret must not grow one).
 - Roles check (pinned): the standing check also requires the principal's roles from the validated claims to be non-empty and each a known role (`authz.ParseRole` shape) — an empty or unknown-role principal is refused on the same generic denial. Roles are read from the claims only, never from the request.
-- Request-tenant operand (pinned): the handler reads the request tenant from the `x-tenant-id` gRPC metadata (`metadata.FromIncomingContext` shape, the same incoming-context pattern as `journeyBearerFromMetadata` at `apps/core/internal/server/journey_grpc.go:253`); the gateway forwards the structurally resolved tenant as `x-tenant-id` (`apps/gateway/src/tenant-context.middleware.ts:83`). The proto request carries no tenant body field — a client-supplied tenant in the body is not a thing the wire can express.
+- Request-tenant operand (pinned): the handler reads the request tenant from the `x-tenant-id` gRPC metadata (`metadata.FromIncomingContext` shape, the same incoming-context pattern as `journeyBearerFromMetadata` at `apps/core/internal/server/journey_grpc.go:253`); the gateway forwards the structurally resolved tenant as `x-tenant-id` (`apps/gateway/src/tenant-context.middleware.ts:83`). The proto request's `tenant_id` (field 1) is the wire carrier of that metadata-sourced operand; the handler treats the metadata value as authoritative — a client-supplied body tenant is never trusted.
 - Mint-side decision record (pinned): the handler records principal, tenant, room and the verdict decided. In wave 1 the ticket itself is forgeable (signal holds the secret), so the record at Core — not the ticket — is the audit artefact. Seam: the existing `audit.AuditLogger` emitter (`apps/core/internal/audit`, `AuditLogger.Log`) — `AuthGRPCServer` gains an `Audit audit.AuditLogger` field mirroring `apps/core/internal/server/record_grpc.go:137` and `apps/core/internal/server/journey_grpc.go:74`; every outcome (mint, mismatch-refuse, absent-refuse) emits one entry with action `auth.join_ticket.<verdict>` (`minted` / `denied`), actor = the principal's subject, resource = the room id, and metadata carrying tenant + verdict. No new store, no new emitter family — `audit.EmitBookingTransition` is booking-scoped and is not used. A nil `Audit` logger is a no-op (the record/journey pattern), never a mint blocker.
 - Hygiene (pinned): the auth JWT is never logged, never persisted; the only credential Core reads is the bearer in call metadata.
 
@@ -85,6 +112,7 @@ Core can mint a wave-1 join ticket through one new `AuthService` RPC — `IssueS
 | 2026-11-04 | **F5 — Decision-record seam pinned; roles/kid/no-default/`x-tenant-id` bars added.** | `AuthGRPCServer` (`apps/core/internal/server/auth_grpc.go:40`) carries no audit field today; the existing emitter is `audit.AuditLogger.Log` (`apps/core/internal/audit`), wired as an `Audit` field on `record_grpc.go:137` / `journey_grpc.go:74` — so the seam is an `Audit audit.AuditLogger` field on `AuthGRPCServer` with action `auth.join_ticket.<verdict>` (AC7), no new store, `audit.EmitBookingTransition` explicitly not used (booking-scoped). Roles refusal (AC8), kid/HS256 (AC9), no-default-secret (AC10), and `x-tenant-id` metadata read (AC11) each get a single-outcome mechanical bar; the pinned details live in `## Implementation details`. | Leave the seam as "records the decision" (rejected: an unspecified seam is free to drift from the ACs); record via core log only (rejected: the audit artefact must outlive the ticket — a log line is not the audit record ADR-022b requires) |
 | 2026-11-04 | **F6 — Linked-sessions pointer: no 207t section exists; supervisor owes one.** | `grep -n 'TKT-207t' docs/sessions/2026-11-04.md` returns exactly one hit (line 706), inside a foreign lane's ADR-022c verification note — the file carries no TKT-207t session section, and no other session file names this ticket. The pointer is left as-is; this fix lane does not edit the supervisor-owned session log. | Edit the session file from this lane (rejected: session log is supervisor-owned) |
 | 2026-11-04 | **Migration policy read; not engaged.** | `docs/architecture/migration-policy.md` binds schema/model/migration change. This ticket touches proto + handler + tests only — no `apps/core/internal/models/`, no `apps/core/migrations/` — so the Go-first chain does not apply and no AC cites it. | n/a |
+| 2026-11-04 | **Verbatim proto contract added to `## Implementation details` (user directive).** | The wire contract is now written in the ticket word-for-word — service stub, request/response messages with field numbers, types and comments — so the implementer copies it and nothing about the wire is left to invention (claim shape + error/denial semantics already pinned, restated against signal's landed `TicketClaims`). | n/a |
 
 ## Acceptance criteria
 
