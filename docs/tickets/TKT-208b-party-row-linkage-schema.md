@@ -4,7 +4,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** database, backend, security
-- **Status:** in-progress
+- **Status:** done
 - **Parent:** [TKT-208](TKT-208-consumer-provider-pii-rows.md) (consumer + provider PII entity rows)
 - **Responsible agent:** database-modeling
 - **Created:** 2026-10-03
@@ -77,6 +77,16 @@ Live infra is required for the parity ACs: a **scratch** Postgres venue only, ne
 - Guards: `TestPartyRowLinkageGuard` PASS; mutation (added `email` column to Consumer) FAILED with the guard error then reverted to PASS. `TestPartyRowWriterSourceGate` PASS; mutation (added email to the consumer insert) FAILED then reverted to PASS.
 - Scratch (15432 csprngtest, CIPHER per stop line): `migrate up` applied through 000038, failed at 000039 (pre-existing, see decision row); 000040 up/down applied directly to tenant_template via psql, columns + unique constraints + DROP verified, down verified; `TestPartyRowWriterScratchVenue` PASS end-to-end (triple + party row, rollback arm, org-admin no-phantom-row arm).
 - `go vet` clean on models/authz/provision/ddlparity/journey/server; `go build ./...` clean. Pre-existing HEAD failures untouched and recorded: TestQualifiedTenantTableNames (rotation bug), TestBookingSlotExclusionOnTemplateWhenChainApplied (needs applied chain on 5432), envelope_booking_id parity diff.
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-11-04 | database-qa | QA gate: `go test ./internal/provision/ -run TestTenantModelsParityWithTenantTemplate` + `TestBookingSlotExclusionMigrationIsRegisteredInParityChain` | exit 0, parity PASS (re-run by database-lead, see code-review row); AC1 PASS; AC2 substance PASS with disclosure below; guards PASS |
+| 2026-11-04 | database-qa | Static gate: `go vet` on models/authz/provision/ddlparity/journey/server | exit 0, no findings |
+| 2026-11-04 | database-lead | **Code review (QA stage) — grade A** | Shared verdict for the shared commit with TKT-208c (see rows below); per-criterion evidence in the close-verdict row of the sibling ticket and summarised here: A Quality — SQL const + comment pattern matches sibling inserts (tenant_identity_bun.go), deterministic slug, no dead code; B Pragmatic — smallest change, no drive-by files (shared commit file list all in scope); C Secure — fail-closed role dispatch, no email/L3/sealed column, logical-only no FK, slug not anchor-derived; D Production-grade — two modes both exercised: DB-free source gates (`go test` exit 0, no DSN) and scratch Postgres 15432 (`TestPartyRowWriterScratchVenue` PASS, 000040 up/down applied); E Testability — guards mutation-checked failing-then-reverted, scratch commit/rollback/provider/org-admin arms; F Goal & Scope — ACs 4/4 ticked, no invented PII columns (accounting in 2026-11-04 decision row); G Hygiene — `go vet` 0, `go build ./...` 0, `go tool staticcheck -checks SA1019` 0; `gofmt -l` flags internal/models/tenant.go alignment but the parent commit is likewise unformatted (verified), whitespace-only pre-existing drift recorded as follow-up, not a grade-down |
+| 2026-11-04 | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | exit 0; REGRESSION 0; HISTORICAL-DISCLOSED reported, never rewritten |
+| 2026-11-04 | database-lead | Close verdict + commits: `7b40740272a14ef0d53a47e89a2d4af2e1351ccc` feat(core): party-row linkage schema + enrollment writer (shared 208b/208c landing); `d19ffcfdbf13616c96ab52076ce61c815c27c642` fix(core): qualify 000039 tenant template table (TKT-051q, Refs TKT-208b; parity-unblocking) | ACs 4/4 ticked; QA + doc integrity cited; disclosure: AC2 literal `rg REFERENCES` matches only the explanatory comment at migrations/000040_party_row_linkage.up.sql:51 ("NO REFERENCES CLAUSE, deliberately") — zero FK clauses in substance, bar not relaxed silently; scratch chain already validated on 15432 (applied through 000038, 000040 up/down direct, rollback arm) and parity re-run PASS after d19ffcfd; Status → done |
 
 ## Risks / open questions
 

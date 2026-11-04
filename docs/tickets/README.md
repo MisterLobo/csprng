@@ -347,8 +347,8 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-207h](TKT-207h-call-screen-ui.md)                   | Call-screen UI surface (owner placeholder, deferred past MVP loop)             | feature  | frontend                         | in-progress | P3 |
 | [TKT-208](TKT-208-consumer-provider-pii-rows.md)         | Consumer + provider PII entity rows — the party tables become the PII home     | feature  | database, security, backend      | in-progress | P3 |
 | [TKT-208a](TKT-208a-pii-row-linkage-ruling.md)           | PII-row linkage ruling + per-column encryption layer                           | research | architecture, security, database | done        | P4 |
-| [TKT-208b](TKT-208b-party-row-linkage-schema.md)         | Party-row linkage + ruled PII-column schema (one shared commit with TKT-208c)    | feature  | database, backend, security      | in-progress | P3 |
-| [TKT-208c](TKT-208c-party-row-enrollment-writer.md)      | Party-row enrollment writer (both parties, same transaction)                    | feature  | backend, database, security      | in-progress | P3 |
+| [TKT-208b](TKT-208b-party-row-linkage-schema.md)         | Party-row linkage + ruled PII-column schema (one shared commit with TKT-208c)    | feature  | database, backend, security      | done | P3 |
+| [TKT-208c](TKT-208c-party-row-enrollment-writer.md)      | Party-row enrollment writer (both parties, same transaction)                    | feature  | backend, database, security      | done | P3 |
 | [TKT-208d](TKT-208d-party-row-docs-reconciliation.md)    | Party-row docs reconciliation (no schema, no writer)                           | docs     | docs, architecture, security     | open        | P7 |
 | [TKT-209](TKT-209-ticket-priority-level.md)              | Ticket priority levels (P0–P10) + 200-and-up backfill                          | patch    | process, docs                    | done        | P7 |
 | [TKT-210](TKT-210-burst-enforcement-hardening.md)      | Burst enforcement hardening — production burst turn-on (nil → live)            | feature  | backend, security                | draft       | P4 |
