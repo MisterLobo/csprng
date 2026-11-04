@@ -497,7 +497,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-051q](TKT-051q-booking-envelope-read-projection.md) | Booking envelope read projection — core read projection + live-page wiring + wire-contract normalization | feature  | backend, frontend, booking | done | P3 |
 | [TKT-051o](TKT-051o-provider-lt-keypair-provisioning.md) | Provider long-term keypair provisioning — real client-generated keypair, seed fake removed | feature  | crypto, frontend, backend | done | P3 |
 | [TKT-051p](TKT-051p-ciphertext-lt-producer.md) | `ciphertext_lt` producer (own-data leg consumer) | feature  | crypto, frontend | done | P3 |
-| [TKT-051r](TKT-051r-provider-lt-keypair-writer.md) | Provider long-term keypair writer — real provider write path, gated on TKT-125p | feature  | backend, security, crypto | open  | — |
+| [TKT-051r](TKT-051r-provider-lt-keypair-writer.md) | Provider long-term keypair writer — real provider write path, gated on TKT-125p | feature  | backend, security, crypto | in-progress  | — |
 | [TKT-051s](TKT-051s-gateway-booking-create-bearer-forwarding.md) | Gateway booking create route — bearer token forwarding to core gRPC + availabilityReq date derivation | bugfix | frontend, backend, auth | done | P3 |
 | [TKT-051t](TKT-051t-availability-valkey-wiring.md) | Availability rate-limit counter Valkey wiring — `Run` constructs Valkey cache, fixing `RATE_LIMIT_UNAVAILABLE` 429 on every `QuerySlots` | bugfix | backend, availability | done | P1 |
 | [TKT-051u](TKT-051u-gateway-booking-snake-case-body-422.md) | Booking controller snake_case body field mismatch — 422 provider_id | bugfix | gateway, booking | qa | P1 |
