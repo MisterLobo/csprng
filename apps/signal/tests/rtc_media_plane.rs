@@ -43,10 +43,12 @@ fn opus_codec_parameters() -> mediasoup::prelude::RtpCodecParameters {
 #[tokio::test(flavor = "multi_thread")]
 async fn transport_created_with_ice_dtls_params() {
     let sfu = Sfu::new(test_config());
-    sfu.create_room("room-1").await.expect("room create");
+    sfu.create_room("tenant-1", "room-1")
+        .await
+        .expect("room create");
 
     let handle = sfu
-        .create_transport("room-1")
+        .create_transport("tenant-1", "room-1")
         .await
         .expect("transport create");
 
@@ -55,7 +57,7 @@ async fn transport_created_with_ice_dtls_params() {
     assert!(!handle.dtls_fingerprints().is_empty());
     assert!(handle.router_id() == handle.router_id());
 
-    let route = sfu.router_for("room-1").expect("router route");
+    let route = sfu.router_for("tenant-1", "room-1").expect("router route");
     let caps = route.router().rtp_capabilities();
     assert!(!caps.codecs.is_empty());
 
@@ -66,7 +68,7 @@ async fn transport_created_with_ice_dtls_params() {
 #[tokio::test(flavor = "multi_thread")]
 async fn unmapped_room_yields_no_transport() {
     let sfu = Sfu::new(test_config());
-    let result = sfu.create_transport("room-missing").await;
+    let result = sfu.create_transport("tenant-1", "room-missing").await;
     assert!(result.is_err(), "an unmapped room must yield no transport");
     println!("UNMAPPED_ROOM_YIELDS_NO_TRANSPORT");
 }
@@ -136,9 +138,11 @@ async fn clientmessage_tagged_enum_dispatch() {
 #[tokio::test(flavor = "multi_thread")]
 async fn produce_authorized_and_registered() {
     let sfu = Sfu::new(test_config());
-    sfu.create_room("room-p").await.expect("room create");
+    sfu.create_room("tenant-1", "room-p")
+        .await
+        .expect("room create");
     let transport = sfu
-        .create_transport("room-p")
+        .create_transport("tenant-1", "room-p")
         .await
         .expect("transport create");
     let producers = ProducerRegistry::new();
@@ -146,6 +150,7 @@ async fn produce_authorized_and_registered() {
     let auth = Authorizer::new(sfu.rooms(), sfu.transports(), &producers);
     let grant = auth
         .authorize_publish(
+            "tenant-1",
             "room-p",
             &transport.transport_id(),
             mediasoup::prelude::ProducerOptions::new(
@@ -165,7 +170,7 @@ async fn produce_authorized_and_registered() {
 
     assert_eq!(
         producers
-            .producers_in_room(&signal::rtc::room_map::RoomId::new("room-p"))
+            .producers_in_room("tenant-1", &signal::rtc::room_map::RoomId::new("room-p"))
             .len(),
         1
     );
@@ -178,18 +183,22 @@ async fn produce_authorized_and_registered() {
 #[tokio::test(flavor = "multi_thread")]
 async fn consume_authorized_same_room_and_cross_room_refused() {
     let sfu = Sfu::new(test_config());
-    sfu.create_room("room-c").await.expect("room create");
-    sfu.create_room("room-x").await.expect("room create");
+    sfu.create_room("tenant-1", "room-c")
+        .await
+        .expect("room create");
+    sfu.create_room("tenant-1", "room-x")
+        .await
+        .expect("room create");
     let producer_transport = sfu
-        .create_transport("room-c")
+        .create_transport("tenant-1", "room-c")
         .await
         .expect("transport create");
     let consumer_transport = sfu
-        .create_transport("room-c")
+        .create_transport("tenant-1", "room-c")
         .await
         .expect("transport create");
     let cross_transport = sfu
-        .create_transport("room-x")
+        .create_transport("tenant-1", "room-x")
         .await
         .expect("transport create");
     let producers = ProducerRegistry::new();
@@ -197,6 +206,7 @@ async fn consume_authorized_same_room_and_cross_room_refused() {
     let auth = Authorizer::new(sfu.rooms(), sfu.transports(), &producers);
     let grant = auth
         .authorize_publish(
+            "tenant-1",
             "room-c",
             &producer_transport.transport_id(),
             mediasoup::prelude::ProducerOptions::new(
@@ -219,6 +229,7 @@ async fn consume_authorized_same_room_and_cross_room_refused() {
     // capability so the router can map the producer onto it.
     let consumer = auth
         .authorize_consume(
+            "tenant-1",
             "room-c",
             &consumer_transport.transport_id(),
             &producer_id,
@@ -235,6 +246,7 @@ async fn consume_authorized_same_room_and_cross_room_refused() {
     // Cross-room consume: refused before the media path.
     let refused = auth
         .authorize_consume(
+            "tenant-1",
             "room-x",
             &cross_transport.transport_id(),
             &producer_id,
@@ -255,14 +267,18 @@ async fn consume_authorized_same_room_and_cross_room_refused() {
 #[tokio::test(flavor = "multi_thread")]
 async fn cross_room_connect_refused() {
     let sfu = Sfu::new(test_config());
-    sfu.create_room("room-conn").await.expect("room create");
-    sfu.create_room("room-conn-x").await.expect("room create");
+    sfu.create_room("tenant-1", "room-conn")
+        .await
+        .expect("room create");
+    sfu.create_room("tenant-1", "room-conn-x")
+        .await
+        .expect("room create");
     let own_transport = sfu
-        .create_transport("room-conn")
+        .create_transport("tenant-1", "room-conn")
         .await
         .expect("transport create");
     let foreign_transport = sfu
-        .create_transport("room-conn-x")
+        .create_transport("tenant-1", "room-conn-x")
         .await
         .expect("transport create");
     let producers = ProducerRegistry::new();
@@ -272,13 +288,14 @@ async fn cross_room_connect_refused() {
     // Same-room connect: the gate resolves the transport and hands back its
     // handle — the room the peer's validated identity names owns it.
     let handle = auth
-        .authorize_connect("room-conn", &own_transport.transport_id())
+        .authorize_connect("tenant-1", "room-conn", &own_transport.transport_id())
         .expect("same-room connect authorized");
     assert_eq!(handle.transport_id(), own_transport.transport_id());
 
     // Cross-room connect: refused by the same require-in-room gate the
     // produce/consume paths use, before the connect call is ever made.
-    let refused = auth.authorize_connect("room-conn", &foreign_transport.transport_id());
+    let refused =
+        auth.authorize_connect("tenant-1", "room-conn", &foreign_transport.transport_id());
     assert!(refused.is_err(), "cross-room connect must be refused");
     assert!(
         matches!(
@@ -295,13 +312,15 @@ async fn cross_room_connect_refused() {
 #[tokio::test(flavor = "multi_thread")]
 async fn transports_disposed_on_leave() {
     let sfu = Sfu::new(test_config());
-    sfu.create_room("room-l").await.expect("room create");
+    sfu.create_room("tenant-1", "room-l")
+        .await
+        .expect("room create");
     let producer = sfu
-        .create_transport("room-l")
+        .create_transport("tenant-1", "room-l")
         .await
         .expect("transport create");
     let consumer = sfu
-        .create_transport("room-l")
+        .create_transport("tenant-1", "room-l")
         .await
         .expect("transport create");
 
@@ -345,17 +364,17 @@ async fn disconnect_disposal_clears_peer_transports() {
     // two per-peer transports, recorded exactly as `join` records them.
     state
         .room_lifecycle
-        .join("room-d", "peer-1")
+        .join("tenant-d", "room-d", "peer-1")
         .await
         .expect("join");
     let producer = state
         .sfu
-        .create_transport("room-d")
+        .create_transport("tenant-d", "room-d")
         .await
         .expect("producer transport create");
     let consumer = state
         .sfu
-        .create_transport("room-d")
+        .create_transport("tenant-d", "room-d")
         .await
         .expect("consumer transport create");
     state
@@ -390,12 +409,12 @@ async fn disconnect_disposal_clears_peer_transports() {
         "no TransportRegistry entries survive the disconnect"
     );
     assert_eq!(
-        state.room_lifecycle.peer_count("room-d"),
+        state.room_lifecycle.peer_count("tenant-d", "room-d"),
         0,
         "the peer count is released"
     );
     assert!(
-        state.sfu.rooms().lookup("room-d").is_err(),
+        state.sfu.rooms().lookup("tenant-d", "room-d").is_err(),
         "the room and its router are destroyed"
     );
 

@@ -18,14 +18,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// Wait until the room's map entry is gone, bounded (poll every 25 ms).
-async fn wait_room_gone(lifecycle: &JetStreamRoomLifecycle, room: &str) -> bool {
+async fn wait_room_gone(lifecycle: &JetStreamRoomLifecycle, tenant: &str, room: &str) -> bool {
     for _ in 0..80 {
-        if lifecycle.sfu().rooms().lookup(room).is_err() {
+        if lifecycle.sfu().rooms().lookup(tenant, room).is_err() {
             return true;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    lifecycle.sfu().rooms().lookup(room).is_err()
+    lifecycle.sfu().rooms().lookup(tenant, room).is_err()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -39,37 +39,49 @@ async fn rejoin_within_grace_same_router_after_grace_new_router() {
 
     let sfu = Arc::new(Sfu::new(signal::rtc::RtcConfig::default()));
     let lifecycle = JetStreamRoomLifecycle::in_memory_with_grace(Arc::clone(&sfu), grace);
-    lifecycle.record_tenant("room-rejoin", "tenant-rejoin");
 
-    let router_first = lifecycle.join("room-rejoin", "peer-1").await.unwrap();
-    let last = lifecycle.leave("room-rejoin", "peer-1").unwrap();
+    let router_first = lifecycle
+        .join("tenant-rejoin", "room-rejoin", "peer-1")
+        .await
+        .unwrap();
+    let last = lifecycle
+        .leave("tenant-rejoin", "room-rejoin", "peer-1")
+        .unwrap();
     assert_eq!(last, LeaveResult::TeardownPending);
-    assert!(lifecycle.teardown_pending("room-rejoin"));
+    assert!(lifecycle.teardown_pending("tenant-rejoin", "room-rejoin"));
 
     // Rejoin within the grace window: same router_id, teardown cancelled.
-    let router_rejoin = lifecycle.join("room-rejoin", "peer-2").await.unwrap();
+    let router_rejoin = lifecycle
+        .join("tenant-rejoin", "room-rejoin", "peer-2")
+        .await
+        .unwrap();
     assert_eq!(
         router_first, router_rejoin,
         "a rejoin within the grace period must return the same router_id"
     );
-    assert_eq!(lifecycle.peer_count("room-rejoin"), 1);
-    assert!(!lifecycle.teardown_pending("room-rejoin"));
+    assert_eq!(lifecycle.peer_count("tenant-rejoin", "room-rejoin"), 1);
+    assert!(!lifecycle.teardown_pending("tenant-rejoin", "room-rejoin"));
 
     // Leave again and let the window elapse: teardown finalizes.
-    let last = lifecycle.leave("room-rejoin", "peer-2").unwrap();
+    let last = lifecycle
+        .leave("tenant-rejoin", "room-rejoin", "peer-2")
+        .unwrap();
     assert_eq!(last, LeaveResult::TeardownPending);
     assert!(
-        wait_room_gone(&lifecycle, "room-rejoin").await,
+        wait_room_gone(&lifecycle, "tenant-rejoin", "room-rejoin").await,
         "the room must be destroyed once the grace window elapses"
     );
 
     // Rejoin after grace: a NEW router_id.
-    let router_after = lifecycle.join("room-rejoin", "peer-3").await.unwrap();
+    let router_after = lifecycle
+        .join("tenant-rejoin", "room-rejoin", "peer-3")
+        .await
+        .unwrap();
     assert_ne!(
         router_first, router_after,
         "a rejoin after the grace period must produce a NEW router_id"
     );
-    assert_eq!(lifecycle.peer_count("room-rejoin"), 1);
+    assert_eq!(lifecycle.peer_count("tenant-rejoin", "room-rejoin"), 1);
 
     println!("JETSTREAM_REJOIN_WITHIN_GRACE_SAME_AFTER_GRACE_NEW");
 }
@@ -79,7 +91,6 @@ async fn post_grace_rejoin_fresh_mint_no_orphaned_worker() {
     let sfu = Arc::new(Sfu::new(signal::rtc::RtcConfig::default()));
     let lifecycle =
         JetStreamRoomLifecycle::in_memory_with_grace(Arc::clone(&sfu), Duration::from_millis(150));
-    lifecycle.record_tenant("room-fresh", "tenant-fresh");
 
     let config = SignalingConfig {
         turn_secret: "test-secret".to_string(),
@@ -87,7 +98,10 @@ async fn post_grace_rejoin_fresh_mint_no_orphaned_worker() {
     };
     let minter = TurnMinter::new(config);
 
-    let router_first = lifecycle.join("room-fresh", "peer-1").await.unwrap();
+    let router_first = lifecycle
+        .join("tenant-fresh", "room-fresh", "peer-1")
+        .await
+        .unwrap();
     let workers_before = lifecycle.sfu().worker_count();
     let cred_before = minter
         .mint(
@@ -99,15 +113,20 @@ async fn post_grace_rejoin_fresh_mint_no_orphaned_worker() {
         )
         .unwrap();
 
-    let last = lifecycle.leave("room-fresh", "peer-1").unwrap();
+    let last = lifecycle
+        .leave("tenant-fresh", "room-fresh", "peer-1")
+        .unwrap();
     assert_eq!(last, LeaveResult::TeardownPending);
     assert!(
-        wait_room_gone(&lifecycle, "room-fresh").await,
+        wait_room_gone(&lifecycle, "tenant-fresh", "room-fresh").await,
         "the room must be destroyed once the grace window elapses"
     );
 
     // Rejoin after grace: NEW router_id + FRESH TURN mint (fresh jti).
-    let router_after = lifecycle.join("room-fresh", "peer-1").await.unwrap();
+    let router_after = lifecycle
+        .join("tenant-fresh", "room-fresh", "peer-1")
+        .await
+        .unwrap();
     assert_ne!(router_first, router_after);
     let cred_after = minter
         .mint(
@@ -135,7 +154,7 @@ async fn post_grace_rejoin_fresh_mint_no_orphaned_worker() {
         "teardown must not orphan or leak a worker"
     );
     assert_eq!(lifecycle.sfu().rooms().room_count(), 1);
-    assert_eq!(lifecycle.peer_count("room-fresh"), 1);
+    assert_eq!(lifecycle.peer_count("tenant-fresh", "room-fresh"), 1);
 
     println!("JETSTREAM_REJOIN_FRESH_MINT_NO_ORPHAN");
 }

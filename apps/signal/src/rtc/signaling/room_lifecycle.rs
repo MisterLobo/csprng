@@ -19,10 +19,14 @@ use std::time::Duration;
 pub use super::RoomLifecyclePort;
 use crate::rtc::Sfu;
 
+/// Peer counts keyed by `((tenant_id, room_id), peer_id)` (TKT-207w).
+type PeerCountsMap = HashMap<((String, String), String), usize>;
+
 /// Final-teardown hook: runs once after `remove_room` when a grace-period
-/// teardown finalizes (the signaling plane wires the as-is
-/// `tombstone(room_id)` here).
-pub type TeardownHook = Arc<dyn Fn(&str) + Send + Sync>;
+/// teardown finalizes — `(tenant_id, room_id)`, tenant first (TKT-207w).
+/// The signaling plane wires the compound `tombstone(tenant_id, room_id)`
+/// here.
+pub type TeardownHook = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
 /// Errors from room lifecycle operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,18 +69,19 @@ impl std::error::Error for RoomLifecycleError {}
 /// leaving peer's own join, and a leave with no matching join is refused.
 pub struct RoomLifecycle {
     sfu: Arc<Sfu>,
-    /// Peer counts keyed by `(room_id, peer_id)`. `Arc`-wrapped so the
-    /// detached grace-period finalizer shares it without a runtime context.
-    peer_counts: Arc<Mutex<HashMap<(String, String), usize>>>,
+    /// Peer counts keyed by `((tenant_id, room_id), peer_id)`. `Arc`-wrapped
+    /// so the detached grace-period finalizer shares it without a runtime
+    /// context.
+    peer_counts: Arc<Mutex<PeerCountsMap>>,
     /// Grace period between the peer count reaching zero and the final
     /// `remove_room` + teardown hook. Zero = immediate teardown (TKT-207c
     /// AC8 parity). Never a hardcoded literal at the call site: the wiring
     /// reads `SignalingConfig::grace_period_duration_secs`.
     grace_period: Duration,
-    /// Pending teardowns keyed by `room_id`: the generation number of the
-    /// latest leave-to-zero. A rejoin removes the entry, so `finalize`
-    /// aborts when the generation no longer matches.
-    pending_teardowns: Arc<Mutex<HashMap<String, u64>>>,
+    /// Pending teardowns keyed by `(tenant_id, room_id)`: the generation
+    /// number of the latest leave-to-zero. A rejoin removes the entry, so
+    /// `finalize` aborts when the generation no longer matches.
+    pending_teardowns: Arc<Mutex<HashMap<(String, String), u64>>>,
     /// Final-teardown hook (the signaling plane wires the as-is
     /// `tombstone(room_id)` here). Runs after the grace window, after
     /// `remove_room`. Unset = no hook (plain lifecycle use).
@@ -127,13 +132,13 @@ impl RoomLifecycle {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hook);
     }
 
-    /// Whether a teardown for `room_id` is pending (in its grace window).
+    /// Whether a teardown for `(tenant_id, room_id)` is pending (in its grace window).
     #[must_use]
-    pub fn teardown_pending(&self, room_id: &str) -> bool {
+    pub fn teardown_pending(&self, tenant_id: &str, room_id: &str) -> bool {
         self.pending_teardowns
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .contains_key(room_id)
+            .contains_key(&(tenant_id.to_string(), room_id.to_string()))
     }
 
     /// A peer joins a room — create-or-get.
@@ -141,14 +146,19 @@ impl RoomLifecycle {
     /// On first join, creates the room and its `Router`. On subsequent joins,
     /// returns the existing `router_id`. Increments the peer count recorded
     /// for `(room_id, peer_id)` — the key its own leave decrements.
-    pub async fn join(&self, room_id: &str, peer_id: &str) -> Result<String, RoomLifecycleError> {
+    pub async fn join(
+        &self,
+        tenant_id: &str,
+        room_id: &str,
+        peer_id: &str,
+    ) -> Result<String, RoomLifecycleError> {
         // Create-or-get the room.
-        let route = match self.sfu.create_room(room_id).await {
+        let route = match self.sfu.create_room(tenant_id, room_id).await {
             Ok(route) => route,
             Err(crate::rtc::RoomError::AlreadyExists(_)) => {
                 // Room already exists — get the existing route.
                 self.sfu
-                    .router_for(room_id)
+                    .router_for(tenant_id, room_id)
                     .map_err(|e| RoomLifecycleError::CreateFailed(e.to_string()))?
             }
             Err(e) => return Err(RoomLifecycleError::CreateFailed(e.to_string())),
@@ -160,7 +170,10 @@ impl RoomLifecycle {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let count = counts
-            .entry((room_id.to_string(), peer_id.to_string()))
+            .entry((
+                (tenant_id.to_string(), room_id.to_string()),
+                peer_id.to_string(),
+            ))
             .or_insert(0);
         *count += 1;
         drop(counts);
@@ -170,7 +183,7 @@ impl RoomLifecycle {
         self.pending_teardowns
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(room_id);
+            .remove(&(tenant_id.to_string(), room_id.to_string()));
 
         Ok(route.router_id().to_string())
     }
@@ -183,13 +196,21 @@ impl RoomLifecycle {
     /// than allowed to drive the room's count to zero. When the departing
     /// peer was the room's last, the room, its `Router`, and its map entry
     /// are destroyed.
-    pub fn leave(&self, room_id: &str, peer_id: &str) -> Result<LeaveResult, RoomLifecycleError> {
+    pub fn leave(
+        &self,
+        tenant_id: &str,
+        room_id: &str,
+        peer_id: &str,
+    ) -> Result<LeaveResult, RoomLifecycleError> {
         let mut counts = self
             .peer_counts
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-        let key = (room_id.to_string(), peer_id.to_string());
+        let key = (
+            (tenant_id.to_string(), room_id.to_string()),
+            peer_id.to_string(),
+        );
         let Some(count) = counts.get_mut(&key) else {
             return Err(RoomLifecycleError::PeerNotInRoom {
                 room_id: room_id.to_string(),
@@ -203,7 +224,7 @@ impl RoomLifecycle {
             counts.remove(&key);
         }
 
-        let remaining = room_peer_count(&counts, room_id);
+        let remaining = room_peer_count(&counts, tenant_id, room_id);
 
         if remaining == 0 {
             drop(counts); // Release the lock before the SFU call.
@@ -211,8 +232,8 @@ impl RoomLifecycle {
             if self.grace_period.is_zero() {
                 // Immediate teardown (TKT-207c AC8 parity; 0 = immediate).
                 // Remove from the room→router map.
-                self.sfu.rooms().remove_room(room_id);
-                self.run_teardown_hook(room_id);
+                self.sfu.rooms().remove_room(tenant_id, room_id);
+                self.run_teardown_hook(tenant_id, room_id);
                 Ok(LeaveResult::RoomDestroyed)
             } else {
                 // Grace window (TKT-207q W1): the peer count has reached
@@ -225,11 +246,12 @@ impl RoomLifecycle {
                         .pending_teardowns
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    let generation = pending.get(room_id).copied().unwrap_or(0) + 1;
-                    pending.insert(room_id.to_string(), generation);
+                    let key = (tenant_id.to_string(), room_id.to_string());
+                    let generation = pending.get(&key).copied().unwrap_or(0) + 1;
+                    pending.insert(key, generation);
                     generation
                 };
-                self.spawn_teardown_finalize(room_id, generation);
+                self.spawn_teardown_finalize(tenant_id, room_id, generation);
                 Ok(LeaveResult::TeardownPending)
             }
         } else {
@@ -237,23 +259,24 @@ impl RoomLifecycle {
         }
     }
 
-    /// Run the final-teardown hook (the as-is `tombstone(room_id)`), if one
-    /// is installed.
-    fn run_teardown_hook(&self, room_id: &str) {
+    /// Run the final-teardown hook (the compound
+    /// `tombstone(tenant_id, room_id)`), if one is installed.
+    fn run_teardown_hook(&self, tenant_id: &str, room_id: &str) {
         let hook = self
             .teardown_hook
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
         if let Some(hook) = hook {
-            hook(room_id);
+            hook(tenant_id, room_id);
         }
     }
 
     /// Schedule `finalize_teardown` after the grace period without blocking
     /// the caller: a tokio timer when a runtime is present, a parked thread
     /// otherwise (hermetic tests and non-async callers).
-    fn spawn_teardown_finalize(&self, room_id: &str, generation: u64) {
+    fn spawn_teardown_finalize(&self, tenant_id: &str, room_id: &str, generation: u64) {
+        let tenant_id = tenant_id.to_string();
         let room_id = room_id.to_string();
         let grace_period = self.grace_period;
         match tokio::runtime::Handle::try_current() {
@@ -261,14 +284,14 @@ impl RoomLifecycle {
                 let this = self.pending_handle();
                 handle.spawn(async move {
                     tokio::time::sleep(grace_period).await;
-                    this.finalize_teardown(&room_id, generation);
+                    this.finalize_teardown(&tenant_id, &room_id, generation);
                 });
             }
             Err(_) => {
                 let this = self.pending_handle();
                 std::thread::spawn(move || {
                     std::thread::sleep(grace_period);
-                    this.finalize_teardown(&room_id, generation);
+                    this.finalize_teardown(&tenant_id, &room_id, generation);
                 });
             }
         }
@@ -288,12 +311,12 @@ impl RoomLifecycle {
 
     /// Get the current peer count for a room — the sum over its peer keys.
     #[must_use]
-    pub fn peer_count(&self, room_id: &str) -> usize {
+    pub fn peer_count(&self, tenant_id: &str, room_id: &str) -> usize {
         let counts = self
             .peer_counts
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        room_peer_count(&counts, room_id)
+        room_peer_count(&counts, tenant_id, room_id)
     }
 
     /// Get a reference to the SFU.
@@ -306,8 +329,8 @@ impl RoomLifecycle {
 /// Shared handle carried by the detached grace-period finalizer (TKT-207q W1).
 struct PendingTeardownHandle {
     sfu: Arc<Sfu>,
-    peer_counts: Arc<Mutex<HashMap<(String, String), usize>>>,
-    pending_teardowns: Arc<Mutex<HashMap<String, u64>>>,
+    peer_counts: Arc<Mutex<PeerCountsMap>>,
+    pending_teardowns: Arc<Mutex<HashMap<(String, String), u64>>>,
     teardown_hook: Arc<Mutex<Option<TeardownHook>>>,
 }
 
@@ -319,34 +342,35 @@ impl PendingTeardownHandle {
     /// again (belt-and-braces against a join racing the finalizer).
     /// Mirrors the pre-existing `leave` pattern of dropping the counts lock
     /// before the SFU `remove_room` call.
-    fn finalize_teardown(&self, room_id: &str, generation: u64) {
+    fn finalize_teardown(&self, tenant_id: &str, room_id: &str, generation: u64) {
+        let key = (tenant_id.to_string(), room_id.to_string());
         {
             let mut pending = self
                 .pending_teardowns
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if pending.get(room_id).copied() != Some(generation) {
+            if pending.get(&key).copied() != Some(generation) {
                 return;
             }
             let counts = self
                 .peer_counts
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if room_peer_count(&counts, room_id) != 0 {
-                pending.remove(room_id);
+            if room_peer_count(&counts, tenant_id, room_id) != 0 {
+                pending.remove(&key);
                 return;
             }
-            pending.remove(room_id);
+            pending.remove(&key);
         }
         // Remove from the room→router map, then run the teardown hook.
-        self.sfu.rooms().remove_room(room_id);
+        self.sfu.rooms().remove_room(tenant_id, room_id);
         let hook = self
             .teardown_hook
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
         if let Some(hook) = hook {
-            hook(room_id);
+            hook(tenant_id, room_id);
         }
     }
 }
@@ -367,16 +391,26 @@ pub enum LeaveResult {
 
 #[async_trait::async_trait]
 impl RoomLifecyclePort for RoomLifecycle {
-    async fn join(&self, room_id: &str, peer_id: &str) -> Result<String, RoomLifecycleError> {
-        RoomLifecycle::join(self, room_id, peer_id).await
+    async fn join(
+        &self,
+        tenant_id: &str,
+        room_id: &str,
+        peer_id: &str,
+    ) -> Result<String, RoomLifecycleError> {
+        RoomLifecycle::join(self, tenant_id, room_id, peer_id).await
     }
 
-    fn leave(&self, room_id: &str, peer_id: &str) -> Result<LeaveResult, RoomLifecycleError> {
-        RoomLifecycle::leave(self, room_id, peer_id)
+    fn leave(
+        &self,
+        tenant_id: &str,
+        room_id: &str,
+        peer_id: &str,
+    ) -> Result<LeaveResult, RoomLifecycleError> {
+        RoomLifecycle::leave(self, tenant_id, room_id, peer_id)
     }
 
-    fn peer_count(&self, room_id: &str) -> usize {
-        RoomLifecycle::peer_count(self, room_id)
+    fn peer_count(&self, tenant_id: &str, room_id: &str) -> usize {
+        RoomLifecycle::peer_count(self, tenant_id, room_id)
     }
 
     fn set_teardown_hook(&self, hook: TeardownHook) {
@@ -384,11 +418,12 @@ impl RoomLifecyclePort for RoomLifecycle {
     }
 }
 
-/// Total live peers in `room_id` — the sum over the room's peer keys.
-fn room_peer_count(counts: &HashMap<(String, String), usize>, room_id: &str) -> usize {
+/// Total live peers in `(tenant_id, room_id)` — the sum over its peer keys.
+fn room_peer_count(counts: &PeerCountsMap, tenant_id: &str, room_id: &str) -> usize {
+    let wanted = (tenant_id.to_string(), room_id.to_string());
     counts
         .iter()
-        .filter(|((room, _), _)| room == room_id)
+        .filter(|(key, _)| key.0 == wanted)
         .map(|(_, count)| *count)
         .sum()
 }

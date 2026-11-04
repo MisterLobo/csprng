@@ -11,15 +11,15 @@ fn offer_replaced_on_duplicate() {
     let state = OfferAnswerState::new();
 
     // First offer.
-    let replaced = state.submit_offer("room1", "peer1", "sdp-offer-v1");
+    let replaced = state.submit_offer("tenant-1", "room1", "peer1", "sdp-offer-v1");
     assert!(!replaced, "first offer should not be a replacement");
 
     // Duplicate offer replaces.
-    let replaced = state.submit_offer("room1", "peer1", "sdp-offer-v2");
+    let replaced = state.submit_offer("tenant-1", "room1", "peer1", "sdp-offer-v2");
     assert!(replaced, "duplicate offer should replace");
 
     // The latest offer wins.
-    let offer = state.take_offer("room1", "peer1");
+    let offer = state.take_offer("tenant-1", "room1", "peer1");
     assert_eq!(offer, Some("sdp-offer-v2".to_string()));
 
     println!("OFFER_REPLACED_ON_DUPLICATE");
@@ -33,11 +33,11 @@ fn join_returns_same_router_id() {
     let state = OfferAnswerState::new();
 
     // First join submits an offer.
-    state.submit_offer("room1", "peer1", "sdp-offer-v1");
+    state.submit_offer("tenant-1", "room1", "peer1", "sdp-offer-v1");
 
     // Second join (duplicate) returns the same state — no new offer created.
     // The offer from the first join is still there.
-    let offer = state.take_offer("room1", "peer1");
+    let offer = state.take_offer("tenant-1", "room1", "peer1");
     assert_eq!(offer, Some("sdp-offer-v1".to_string()));
 
     println!("JOIN_RETURNS_SAME_ROUTER_ID");

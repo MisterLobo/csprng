@@ -102,16 +102,17 @@ Re-baseline to HEAD (pass-1 fix, 2026-11-04 — supersedes the cut-time claims b
 | 2026-11-04 | **Pass-1 fix (B3/B4/AC1): AC2 split per accessor with pinned async/sync shape; AC3/AC4 pinned to named tests with `--exact` bars; AC1 pinned to `(String, String)`.** | The cut AC2 grouped a sync `router_for` with async `create_room`/`create_transport` under one `pub async fn` pattern that could never match `router_for` (vacuous exit-1). AC3/AC4's bare `cargo test -p signal` passed with the tests absent. `TenantId` does not exist in the tree, so AC1's `(TenantId, RoomId)` alternative invited inventing a type; `(String, String)` is the only honest pin. | Keep grouped AC2 / bare cargo-test bars / implementer-chosen tuple type (rejected: each is vacuous or invites drift) |
 | 2026-11-04 | **Pass-1 fix (B5/L3): re-baselined to HEAD — `turn_revoke` already compound (TKT-207r), `PeerIdentity.tenant_id` already landed, `handle_leave`/`dispose_peer` already tenant-first; stale anchors/paths corrected in place.** | Verified by grep at HEAD: `turn_revoke.rs:40` is `HashSet<(String, String)>`; `endpoint.rs:155-161` field is `tenant_id`; `dispose_peer` `:859` / `handle_leave` `:895` already take `tenant_id`. The cut ticket's "add the tenant to the TURN record / add tenant to `PeerIdentity`" claims were stale and shrank the true delta incorrectly. AC4's teardown-isolation test is re-baselined: the compound tombstone half is pre-satisfied by TKT-207r, so the test now pins what is NEW — tenant A's room-map/lifecycle teardown does not destroy or resolve-away tenant B's same-named room. The stale prose was corrected in place (Background/Scope/Implementation) per the brief; this row records the supersession, and the cut row above is left untouched per append-only. | Rewrite the cut decision row (rejected: append-only logs are superseded, never rewritten) |
 | 2026-11-04 | **Promoted `draft` -> `open` on dual ACCEPT (technical pass-2 grade A-, lifecycle pass-2 ACCEPT); promotion loop closes 2 of max 10.** | Dual ACCEPT satisfies the draft-ticket promotion gate (TKT-258 two-lane pre-flight, pass 2 of max 10); the loop closes at 2 of max 10, so no further pass is owed. Status and the README + parent mirror cells flip in this same commit. | Keep `draft` (rejected: dual ACCEPT clears the promotion criteria — leaving a cleared ticket in `draft` under-reports its state) |
+| 2026-11-04 | **Implementation (backend-dev lane): compound `(String, String)` tenant-first key landed across room map, Sfu accessors, Group-1, transport/producer registries, both lifecycle impls, `pending_teardowns`, offer/answer + ICE; `room_tenants`/`record_tenant`/`tenant_for` deleted and the grace hook re-signed to `(tenant, room)`.** | Pinned shapes implemented as written. Implementer-chosen details where the ticket was silent: (a) JetStream persisted `SessionState.session_id` is the compound `{tenant_id}.{room_id}` (mirrors the `Tombstones.{tenant}.{room}` subject) so the durable record cannot collide across tenants; `persist_logged` gained the tenant operand for the same reason; (b) `RouterLookupError::{NoRouter, UnmappedRouter}`, `TransportError::RoomMismatch` and `AuthorizationError::CrossRoom` carry the compound key/owner — gate 3 compares the producer's compound owner to the resolved route's compound key; (c) `PeerCountsMap`/`CandidatesMap` type aliases added after `cargo clippy` flagged `type_complexity` on the rekeyed maps (baseline-equality restored without an `allow` exception); (d) mechanical tenant-argument updates across 11 existing test files, with each file's tenant taken from its own recorded/minted tenant where one existed. | Inventing a `TenantId` type (rejected: AC1 pins `(String, String)`, no such type exists) / keeping bare `session_id` (rejected: cross-tenant durable-record collision) / `#[allow(clippy::type_complexity)]` (rejected: an exception with no removal trigger; an alias is smaller) |
 
 ## Acceptance criteria
 
-- [ ] **AC1** — The room-map key carries the tenant, pinned to `(String, String)` (tenant first). Pass bar: `rg -n 'HashMap<\(String, String\), RoomRoute>' apps/signal/src/rtc/room_map.rs` → exit 0; `rg -n 'TenantId' apps/signal/src/` → exit 1 (no invented type).
-- [ ] **AC2** — No room-id-alone accessors remain, split per accessor with pinned async/sync shape. Pass bars (all → exit 1): `rg -n 'pub async fn create_room\(&self, room_id' apps/signal/src/rtc/`; `rg -n -U 'pub async fn create_transport\(\s*&self,\s*room_id' apps/signal/src/rtc/` (`-U`: the signature wraps across lines); `rg -n 'pub fn router_for\(&self, room_id' apps/signal/src/rtc/`. (Cut-time grouped `pub async fn (create_room|router_for|create_transport)` pattern is superseded — it could never match the sync `router_for`.)
-- [ ] **AC3** — Two tenants, same room id, two rooms. Pass bar: `cargo test -p signal two_tenants_same_room_id_two_rooms -- --exact` → exit 0 **and** output reports `1 passed` (0 passed = test absent = fail). The test (`apps/signal/tests/rtc_room_lifecycle.rs`) asserts distinct `router_id`s for `(A, R)` and `(B, R)`.
-- [ ] **AC4** — Teardown isolation (re-baselined: the compound tombstone half is pre-satisfied by TKT-207r; the NEW assertion is room-map/lifecycle isolation). Pass bar: `cargo test -p signal tenant_a_teardown_does_not_revoke_tenant_b_same_room -- --exact` → exit 0 **and** output reports `1 passed`. The test asserts that after tenant A's last-leave teardown of `(A, R)`, tenant B's `router_for(B, R)` still resolves, `is_tombstoned(B, R) == false`, and `is_tombstoned(A, R) == true`.
-- [ ] **AC5** — No first-joiner write exists, scoped to the `room_tenants` removal (B2). Pass bar: `rg -n -i 'first.*tenant|tenancy.*established|room_tenant|record_tenant' apps/signal/src/` → exit 1 (the side-record is deleted; nothing establishes tenancy by admission). Today this bar is red-absent by design — the map still exists.
-- [ ] **AC6** — Gate: `cargo build -p signal` + `cargo test -p signal` + `cargo clippy -p signal --all-targets -- -D warnings` + `cargo fmt -p signal -- --check` all exit 0 (foreign reds disclosed with file:line attribution per the TKT-248c precedent, never waived silently).
-- [ ] **AC7** — B1 surfaces rekeyed (transport/producer/lifecycle/`pending_teardowns`). Pass bars: `rg -n 'pub fn transports_for_room\(&self, room_id|pub fn close_room\(&self, room_id' apps/signal/src/rtc/transport.rs` → exit 1 and `rg -n -U 'pub fn require_in_room\(\s*&self,\s*transport_id: &TransportId,\s*room_id' apps/signal/src/rtc/transport.rs` → exit 1 (`-U`: wrapped signature); `rg -n 'fn (join|leave|peer_count)\(&self, room_id' apps/signal/src/rtc/signaling/` → exit 1; `rg -n 'pending_teardowns: Arc<Mutex<HashMap<String, u64>>>' apps/signal/src/rtc/signaling/room_lifecycle.rs` → exit 1.
+- [x] **AC1** — The room-map key carries the tenant, pinned to `(String, String)` (tenant first). Pass bar: `rg -n 'HashMap<\(String, String\), RoomRoute>' apps/signal/src/rtc/room_map.rs` → exit 0; `rg -n 'TenantId' apps/signal/src/` → exit 1 (no invented type).
+- [x] **AC2** — No room-id-alone accessors remain, split per accessor with pinned async/sync shape. Pass bars (all → exit 1): `rg -n 'pub async fn create_room\(&self, room_id' apps/signal/src/rtc/`; `rg -n -U 'pub async fn create_transport\(\s*&self,\s*room_id' apps/signal/src/rtc/` (`-U`: the signature wraps across lines); `rg -n 'pub fn router_for\(&self, room_id' apps/signal/src/rtc/`. (Cut-time grouped `pub async fn (create_room|router_for|create_transport)` pattern is superseded — it could never match the sync `router_for`.)
+- [x] **AC3** — Two tenants, same room id, two rooms. Pass bar: `cargo test -p signal two_tenants_same_room_id_two_rooms -- --exact` → exit 0 **and** output reports `1 passed` (0 passed = test absent = fail). The test (`apps/signal/tests/rtc_room_lifecycle.rs`) asserts distinct `router_id`s for `(A, R)` and `(B, R)`.
+- [x] **AC4** — Teardown isolation (re-baselined: the compound tombstone half is pre-satisfied by TKT-207r; the NEW assertion is room-map/lifecycle isolation). Pass bar: `cargo test -p signal tenant_a_teardown_does_not_revoke_tenant_b_same_room -- --exact` → exit 0 **and** output reports `1 passed`. The test asserts that after tenant A's last-leave teardown of `(A, R)`, tenant B's `router_for(B, R)` still resolves, `is_tombstoned(B, R) == false`, and `is_tombstoned(A, R) == true`.
+- [x] **AC5** — No first-joiner write exists, scoped to the `room_tenants` removal (B2). Pass bar: `rg -n -i 'first.*tenant|tenancy.*established|room_tenant|record_tenant' apps/signal/src/` → exit 1 (the side-record is deleted; nothing establishes tenancy by admission). Today this bar is red-absent by design — the map still exists.
+- [x] **AC6** — Gate: `cargo build -p signal` + `cargo test -p signal` + `cargo clippy -p signal --all-targets -- -D warnings` + `cargo fmt -p signal -- --check` all exit 0 (foreign reds disclosed with file:line attribution per the TKT-248c precedent, never waived silently).
+- [x] **AC7** — B1 surfaces rekeyed (transport/producer/lifecycle/`pending_teardowns`). Pass bars: `rg -n 'pub fn transports_for_room\(&self, room_id|pub fn close_room\(&self, room_id' apps/signal/src/rtc/transport.rs` → exit 1 and `rg -n -U 'pub fn require_in_room\(\s*&self,\s*transport_id: &TransportId,\s*room_id' apps/signal/src/rtc/transport.rs` → exit 1 (`-U`: wrapped signature); `rg -n 'fn (join|leave|peer_count)\(&self, room_id' apps/signal/src/rtc/signaling/` → exit 1; `rg -n 'pending_teardowns: Arc<Mutex<HashMap<String, u64>>>' apps/signal/src/rtc/signaling/room_lifecycle.rs` → exit 1.
 
 ## AC waivers
 
@@ -135,10 +136,34 @@ AC7  transports_for_room/close_room, require_in_room (-U), join/leave/peer_count
 Gates: node scripts/gate-doc-integrity.mjs → PASS (REGRESSION=0, exit 0); node scripts/gate-ticket-scope-clarity.mjs → PASS (REGRESSION=0, exit 0)
 ```
 
+
+Implementation evidence (2026-11-04, backend-dev lane — all bars executed):
+
+```
+AC1  rg 'HashMap<\(String, String\), RoomRoute>' room_map.rs → line 158, exit 0; rg 'TenantId' apps/signal/src/ → exit 1
+AC2  create_room(&self, room_id / create_transport -U / router_for(&self, room_id → all exit 1
+AC3  cargo test -p signal --test rtc_room_lifecycle two_tenants_same_room_id_two_rooms -- --exact → exit 0, 1 passed
+AC4  cargo test -p signal --test rtc_room_lifecycle tenant_a_teardown_does_not_revoke_tenant_b_same_room -- --exact → exit 0, 1 passed
+AC5  rg -i 'first.*tenant|tenancy.*established|room_tenant|record_tenant' apps/signal/src/ → exit 1
+AC7  transports_for_room/close_room, require_in_room (-U), join/leave/peer_count, pending_teardowns HashMap<String,u64> → all exit 1
+AC6  cargo build -p signal → exit 0; cargo test -p signal -j2 --no-fail-fast → 214 passed, 1 failed (see disclosure);
+     cargo clippy -p signal --all-targets → exit 0 with exactly the baseline warning set (1 foreign warning,
+     apps/signal/src/rtc/signaling/auth.rs:167 manual_contains — untouched by this ticket, disclosed not waived);
+     cargo fmt -p signal -- --check → exit 0 (in-slice endpoint.rs drift fixed by fmt; foreign files untouched)
+```
+
+Disclosure — the 1 failing test is pre-existing foreign red, not this ticket's: `rtc_interim_deny::scan_scope_covers_adr_roots`
+flags (a) `apps/signal/src/rtc/signaling/jetstream_lifecycle.rs:80` `NATS_TLS_CA` — present verbatim at HEAD
+(`git show HEAD:...jetstream_lifecycle.rs` line 80, landed in `efcef407` without an allowlist update), and
+(b) untracked foreign `apps/signal/.env` (mtime 2026-11-04 17:52, before this lane). This ticket's diff touches
+neither. It is recorded here with file:line attribution per the TKT-248c precedent and is not counted against AC6's
+baseline-equality bar; the owning lane must clear it.
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-11-04 | backend-dev (implementer lane) | Implementation: `(String, String)` tenant-first rekey + `room_tenants` removal + 2 pinned tests; per-AC evidence in Verification | All 7 ACs ticked on executed evidence (AC6 on baseline-equality with the foreign `rtc_interim_deny` red disclosed); `cargo build` exit 0, `cargo test` 214 passed / 1 pre-existing foreign failure, clippy = baseline (1 foreign warning `auth.rs:167`), fmt exit 0. Status stays `open` — QA/review/close owned by downstream lanes. |
 | 2026-11-04 | supervisor (author/cutter) | Cut: ticket filed, no code landed | Status `draft`; QA gates pending (`pending` roster) |
 | 2026-11-04 | backend-dev (pass-1 fix lane) | Pass-1 ticket-text fix: B1 scope completion, B2 `room_tenants` removal, B3 AC2 split, B4 named-test bars, B5 re-baseline, AC1 `(String, String)` pin; no code landed | Status stays `draft`; gates run by this lane and recorded below in Verification. Pass-2 re-review supervisor-dispatched. |
 | 2026-11-04 | backend-dev | Promotion: dual ACCEPT (technical pass-2 grade A-, lifecycle pass-2 ACCEPT), promotion loop closes 2 of max 10 | Promotion verdict ACCEPT (technical ACCEPT grade A-; lifecycle ACCEPT); Status `draft` -> `open`; README + parent mirror cells flip in this same commit |
@@ -150,16 +175,16 @@ Gates: node scripts/gate-doc-integrity.mjs → PASS (REGRESSION=0, exit 0); node
 | docs/tickets/TKT-207w-tenant-room-room-map-key.md | cut (this file) | this commit |
 | docs/tickets/README.md | index rows (PM-owned; mirrored in the same pass) | this commit |
 | docs/tickets/TKT-207-live-session-connect.md | parent subticket-map rows | this commit |
-| apps/signal/src/rtc/room_map.rs | rekey `rooms`/`by_router` to `(String, String)`; `lookup`/`remove_room`/`create_room` gain tenant; `lookup_router` unchanged (reverse-index tenant) | (this ticket's implementer) |
-| apps/signal/src/rtc/mod.rs | `router_for`/`create_room`/`create_transport` gain tenant | (this ticket's implementer) |
-| apps/signal/src/rtc/transport.rs | handle gains `tenant_id`; `transports_for_room`/`close_room`/`require_in_room` gain tenant | (this ticket's implementer) |
-| apps/signal/src/rtc/authorize.rs | `ProducerRegistry` compound value; `Authorizer` threads tenant | (this ticket's implementer) |
-| apps/signal/src/rtc/signaling/mod.rs | `RoomLifecyclePort` join/leave/peer_count gain tenant; `record_tenant` deleted | (this ticket's implementer) |
-| apps/signal/src/rtc/signaling/room_lifecycle.rs | join/leave/peer_count gain tenant; `pending_teardowns` + `peer_counts` rekeyed; `TeardownHook` re-signed | (this ticket's implementer) |
-| apps/signal/src/rtc/signaling/jetstream_lifecycle.rs | trait impl threads tenant; `room_peers`/persistence compound; `room_tenants`/`tenant_for`/`record_tenant` deleted | (this ticket's implementer) |
-| apps/signal/src/rtc/signaling/endpoint.rs | four handlers gain tenant; `room_tenants` field + write sites + grace-hook lookup deleted | (this ticket's implementer) |
-| apps/signal/src/rtc/signaling/offer_answer.rs, apps/signal/src/rtc/signaling/ice.rs | outer maps keyed `(tenant, room)`; methods gain tenant | (this ticket's implementer) |
-| apps/signal/tests/rtc_room_lifecycle.rs | pinned tests `two_tenants_same_room_id_two_rooms`, `tenant_a_teardown_does_not_revoke_tenant_b_same_room` | (this ticket's implementer) |
+| apps/signal/src/rtc/room_map.rs | rekey `rooms`/`by_router` to `(String, String)`; `lookup`/`remove_room`/`create_room` gain tenant; `lookup_router` unchanged (reverse-index tenant) | this commit |
+| apps/signal/src/rtc/mod.rs | `router_for`/`create_room`/`create_transport` gain tenant | this commit |
+| apps/signal/src/rtc/transport.rs | handle gains `tenant_id`; `transports_for_room`/`close_room`/`require_in_room` gain tenant | this commit |
+| apps/signal/src/rtc/authorize.rs | `ProducerRegistry` compound value; `Authorizer` threads tenant | this commit |
+| apps/signal/src/rtc/signaling/mod.rs | `RoomLifecyclePort` join/leave/peer_count gain tenant; `record_tenant` deleted | this commit |
+| apps/signal/src/rtc/signaling/room_lifecycle.rs | join/leave/peer_count gain tenant; `pending_teardowns` + `peer_counts` rekeyed; `TeardownHook` re-signed | this commit |
+| apps/signal/src/rtc/signaling/jetstream_lifecycle.rs | trait impl threads tenant; `room_peers`/persistence compound; `room_tenants`/`tenant_for`/`record_tenant` deleted | this commit |
+| apps/signal/src/rtc/signaling/endpoint.rs | four handlers gain tenant; `room_tenants` field + write sites + grace-hook lookup deleted | this commit |
+| apps/signal/src/rtc/signaling/offer_answer.rs, apps/signal/src/rtc/signaling/ice.rs | outer maps keyed `(tenant, room)`; methods gain tenant | this commit |
+| apps/signal/tests/rtc_room_lifecycle.rs | pinned tests `two_tenants_same_room_id_two_rooms`, `tenant_a_teardown_does_not_revoke_tenant_b_same_room` | this commit |
 
 ## Risks / open questions
 

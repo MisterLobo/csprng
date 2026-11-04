@@ -482,14 +482,10 @@ pub struct JetStreamRoomLifecycle {
     /// Held so the production composition genuinely carries the
     /// `async_nats::jetstream::Context` the ticket pins.
     context: Option<async_nats::jetstream::Context>,
-    /// Tenant recorded per room at join time via [`Self::record_tenant`]
-    /// (the trait's `join` carries no tenant — the endpoint records the
-    /// Core-attested tenant from the validated join ticket here).
-    room_tenants: Mutex<HashMap<String, String>>,
-    /// Live membership per room, mirroring the delegate's peer-keyed
-    /// accounting: one entry per recorded join, one removal per leave.
-    /// The persisted [`SessionState`] carries this exact list.
-    room_peers: Mutex<HashMap<String, Vec<String>>>,
+    /// Live membership per `(tenant, room)`, mirroring the delegate's
+    /// peer-keyed accounting: one entry per recorded join, one removal per
+    /// leave. The persisted [`SessionState`] carries this exact list.
+    room_peers: Mutex<HashMap<(String, String), Vec<String>>>,
     /// Grace duration consumed from W1's `SignalingConfig` carrier.
     grace_period: Duration,
     /// Observability surface for durable-write failures that the
@@ -590,32 +586,10 @@ impl JetStreamRoomLifecycle {
             inner,
             store,
             context,
-            room_tenants: Mutex::new(HashMap::new()),
             room_peers: Mutex::new(HashMap::new()),
             grace_period,
             write_errors: Arc::new(Mutex::new(Vec::new())),
         }
-    }
-
-    /// Record the Core-attested tenant for a room (from the validated
-    /// join-ticket claims, via the endpoint). The trait's `join` carries no
-    /// tenant operand, so the endpoint records it here before/after join;
-    /// the persisted [`SessionState`] and tombstone writes carry it.
-    pub fn record_tenant(&self, room_id: &str, tenant_id: &str) {
-        self.room_tenants
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(room_id.to_string(), tenant_id.to_string());
-    }
-
-    /// The tenant recorded for a room, if any.
-    #[must_use]
-    pub fn tenant_for(&self, room_id: &str) -> Option<String> {
-        self.room_tenants
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(room_id)
-            .cloned()
     }
 
     /// The durable session-state store.
@@ -630,10 +604,10 @@ impl JetStreamRoomLifecycle {
         self.context.as_ref()
     }
 
-    /// Whether a teardown for `room_id` is pending (in its grace window).
+    /// Whether a teardown for `(tenant_id, room_id)` is pending (in its grace window).
     #[must_use]
-    pub fn teardown_pending(&self, room_id: &str) -> bool {
-        self.inner.teardown_pending(room_id)
+    pub fn teardown_pending(&self, tenant_id: &str, room_id: &str) -> bool {
+        self.inner.teardown_pending(tenant_id, room_id)
     }
 
     /// The SFU the delegate drives.
@@ -682,8 +656,13 @@ impl JetStreamRoomLifecycle {
     /// awaitable sibling of the spawned `leave` writes — the error path
     /// it exercises is the same `record_write_error` the spawned closures
     /// use (TKT-207r fix lane 2).
-    pub async fn persist_logged(&self, room_id: &str, router_id: &str) -> Result<(), StoreError> {
-        match self.persist(room_id, router_id, None).await {
+    pub async fn persist_logged(
+        &self,
+        tenant_id: &str,
+        room_id: &str,
+        router_id: &str,
+    ) -> Result<(), StoreError> {
+        match self.persist(tenant_id, room_id, router_id, None).await {
             Ok(()) => Ok(()),
             Err(e) => {
                 self.record_write_error(room_id, &e.to_string());
@@ -695,25 +674,30 @@ impl JetStreamRoomLifecycle {
     /// Persist the post-join/post-leave session record. Store failures are
     /// surfaced as [`RoomLifecycleError::CreateFailed`]-class errors by the
     /// caller; persistence must never be silently skipped.
+    ///
+    /// The persisted record is keyed by the compound `(tenant, room)`: the
+    /// `session_id` is `{tenant_id}.{room_id}` and `tenant_id` is carried
+    /// from the `join`/`leave` operand directly (TKT-207w — no side record).
     async fn persist(
         &self,
+        tenant_id: &str,
         room_id: &str,
         router_id: &str,
         grace_started_unix: Option<u64>,
     ) -> Result<(), StoreError> {
-        let tenant_id = self.tenant_for(room_id).unwrap_or_default();
+        let session_id = session_id_for(tenant_id, room_id);
         let peers = self
             .room_peers
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(room_id)
+            .get(&(tenant_id.to_string(), room_id.to_string()))
             .cloned()
             .unwrap_or_default();
         self.store
             .save_session_state(&SessionState {
-                session_id: room_id.to_string(),
+                session_id,
                 room_id: room_id.to_string(),
-                tenant_id,
+                tenant_id: tenant_id.to_string(),
                 router_id: router_id.to_string(),
                 peers,
                 turn_credential: None,
@@ -727,12 +711,19 @@ impl JetStreamRoomLifecycle {
     /// no `.await` needed, so the synchronous trait `leave` observes it
     /// before returning). The JetStream backend write is spawned instead
     /// (KV I/O must not block the caller).
-    fn persist_sync(&self, room_id: &str, router_id: &str, grace_started_unix: Option<u64>) {
+    fn persist_sync(
+        &self,
+        tenant_id: &str,
+        room_id: &str,
+        router_id: &str,
+        grace_started_unix: Option<u64>,
+    ) {
         // Preserve the router handle (and TURN credential) across leave
         // writes: the synchronous trait `leave` does not carry the router
         // id, so an empty `router_id` means "carry the persisted one".
+        let session_id = session_id_for(tenant_id, room_id);
         let (router_id, turn_credential) = if router_id.is_empty() {
-            match self.store.load_memory(room_id) {
+            match self.store.load_memory(&session_id) {
                 Some(existing) => (existing.router_id, existing.turn_credential),
                 None => (String::new(), None),
             }
@@ -740,15 +731,15 @@ impl JetStreamRoomLifecycle {
             (router_id.to_string(), None)
         };
         let state = SessionState {
-            session_id: room_id.to_string(),
+            session_id,
             room_id: room_id.to_string(),
-            tenant_id: self.tenant_for(room_id).unwrap_or_default(),
+            tenant_id: tenant_id.to_string(),
             router_id,
             peers: self
                 .room_peers
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .get(room_id)
+                .get(&(tenant_id.to_string(), room_id.to_string()))
                 .cloned()
                 .unwrap_or_default(),
             turn_credential,
@@ -773,20 +764,29 @@ impl JetStreamRoomLifecycle {
 
     /// Synchronous durable delete for the in-memory backend; spawned for
     /// the JetStream backend.
-    fn delete_sync(&self, room_id: &str) {
+    fn delete_sync(&self, tenant_id: &str, room_id: &str) {
+        let session_id = session_id_for(tenant_id, room_id);
         if self.is_memory_backed() {
-            self.store.delete_memory(room_id);
+            self.store.delete_memory(&session_id);
         } else {
             let store = self.store.clone();
             let errors = Arc::clone(&self.write_errors);
             let room_id = room_id.to_string();
             spawn_store_write(async move {
-                if let Err(e) = store.delete_session_state(&room_id).await {
+                if let Err(e) = store.delete_session_state(&session_id).await {
                     push_write_error(&errors, &room_id, &e.to_string());
                 }
             });
         }
     }
+}
+
+/// The persisted session record's key for a `(tenant, room)`: the compound
+/// `{tenant_id}.{room_id}` (TKT-207w), mirroring the tombstone subject
+/// shape — the same room id under two tenants never shares a record.
+#[must_use]
+pub fn session_id_for(tenant_id: &str, room_id: &str) -> String {
+    format!("{tenant_id}.{room_id}")
 }
 
 /// Append a durable-write failure to the write-error log with the
@@ -812,29 +812,39 @@ fn now_unix() -> u64 {
 
 #[async_trait::async_trait]
 impl RoomLifecyclePort for JetStreamRoomLifecycle {
-    async fn join(&self, room_id: &str, peer_id: &str) -> Result<String, RoomLifecycleError> {
-        let router_id = self.inner.join(room_id, peer_id).await?;
+    async fn join(
+        &self,
+        tenant_id: &str,
+        room_id: &str,
+        peer_id: &str,
+    ) -> Result<String, RoomLifecycleError> {
+        let router_id = self.inner.join(tenant_id, room_id, peer_id).await?;
         self.room_peers
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .entry(room_id.to_string())
+            .entry((tenant_id.to_string(), room_id.to_string()))
             .or_default()
             .push(peer_id.to_string());
-        self.persist(room_id, &router_id, None)
+        self.persist(tenant_id, room_id, &router_id, None)
             .await
             .map_err(|e| RoomLifecycleError::CreateFailed(e.to_string()))?;
         Ok(router_id)
     }
 
-    fn leave(&self, room_id: &str, peer_id: &str) -> Result<LeaveResult, RoomLifecycleError> {
-        let result = self.inner.leave(room_id, peer_id)?;
+    fn leave(
+        &self,
+        tenant_id: &str,
+        room_id: &str,
+        peer_id: &str,
+    ) -> Result<LeaveResult, RoomLifecycleError> {
+        let result = self.inner.leave(tenant_id, room_id, peer_id)?;
         // Mirror the delegate's peer-keyed accounting in our membership
         // list (one removal per honored leave).
         if let Some(peers) = self
             .room_peers
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get_mut(room_id)
+            .get_mut(&(tenant_id.to_string(), room_id.to_string()))
             && let Some(pos) = peers.iter().position(|p| p == peer_id)
         {
             peers.remove(pos);
@@ -843,27 +853,23 @@ impl RoomLifecyclePort for JetStreamRoomLifecycle {
             LeaveResult::RoomDestroyed => {
                 // Terminal: the durable record is deleted (a later join
                 // starts a fresh session record).
-                self.delete_sync(room_id);
+                self.delete_sync(tenant_id, room_id);
             }
             LeaveResult::TeardownPending => {
                 // Grace window running: persist the zero-peer record with
                 // the grace start so recovery can test within-grace.
-                self.persist_sync(room_id, "", Some(now_unix()));
+                self.persist_sync(tenant_id, room_id, "", Some(now_unix()));
             }
             LeaveResult::RoomSurvives { .. } => {
                 // Membership shrank; persist the updated record.
-                self.persist_sync(room_id, "", None);
+                self.persist_sync(tenant_id, room_id, "", None);
             }
         }
         Ok(result)
     }
 
-    fn peer_count(&self, room_id: &str) -> usize {
-        self.inner.peer_count(room_id)
-    }
-
-    fn record_tenant(&self, room_id: &str, tenant_id: &str) {
-        JetStreamRoomLifecycle::record_tenant(self, room_id, tenant_id);
+    fn peer_count(&self, tenant_id: &str, room_id: &str) -> usize {
+        self.inner.peer_count(tenant_id, room_id)
     }
 
     fn set_teardown_hook(&self, hook: super::room_lifecycle::TeardownHook) {

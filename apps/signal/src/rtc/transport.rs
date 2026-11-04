@@ -50,8 +50,12 @@ pub enum TransportError {
     },
     /// The transport exists but belongs to a different room.
     RoomMismatch {
+        /// The tenant the caller claimed.
+        claimed_tenant: String,
         /// The room the caller claimed.
         claimed_room: RoomId,
+        /// The tenant the transport actually belongs to.
+        actual_tenant: String,
         /// The room the transport actually belongs to.
         actual_room: RoomId,
     },
@@ -79,11 +83,13 @@ impl std::fmt::Display for TransportError {
                 write!(f, "transport \"{transport_id}\" is not registered")
             }
             TransportError::RoomMismatch {
+                claimed_tenant,
                 claimed_room,
+                actual_tenant,
                 actual_room,
             } => write!(
                 f,
-                "transport belongs to room \"{actual_room}\", not \"{claimed_room}\""
+                "transport belongs to room \"{actual_room}\" for tenant \"{actual_tenant}\", not \"{claimed_room}\" for tenant \"{claimed_tenant}\""
             ),
             TransportError::RouterMismatch {
                 transport_router,
@@ -109,6 +115,7 @@ impl std::error::Error for TransportError {}
 #[derive(Debug, Clone)]
 pub struct WebRtcTransportHandle {
     transport: WebRtcTransport,
+    tenant_id: String,
     room_id: RoomId,
     worker_id: WorkerId,
     router_id: RouterId,
@@ -119,6 +126,12 @@ impl WebRtcTransportHandle {
     #[must_use]
     pub fn transport_id(&self) -> TransportId {
         self.transport.id()
+    }
+
+    /// The tenant that owns this transport.
+    #[must_use]
+    pub fn tenant_id(&self) -> &str {
+        &self.tenant_id
     }
 
     /// The room that owns this transport.
@@ -229,10 +242,14 @@ impl TransportRegistry {
 
     /// Live transports belonging to a room.
     #[must_use]
-    pub fn transports_for_room(&self, room_id: &RoomId) -> Vec<WebRtcTransportHandle> {
+    pub fn transports_for_room(
+        &self,
+        tenant_id: &str,
+        room_id: &RoomId,
+    ) -> Vec<WebRtcTransportHandle> {
         lock(&self.inner)
             .values()
-            .filter(|handle| handle.room_id == *room_id)
+            .filter(|handle| handle.tenant_id == tenant_id && handle.room_id == *room_id)
             .cloned()
             .collect()
     }
@@ -272,6 +289,7 @@ impl TransportRegistry {
 
         let handle = WebRtcTransportHandle {
             transport,
+            tenant_id: route.tenant_id().to_string(),
             room_id: route.room_id().clone(),
             worker_id: route.worker_id(),
             router_id: route.router_id(),
@@ -291,11 +309,11 @@ impl TransportRegistry {
     }
 
     /// Drop every transport belonging to a room, closing them.
-    pub fn close_room(&self, room_id: &RoomId) -> usize {
+    pub fn close_room(&self, tenant_id: &str, room_id: &RoomId) -> usize {
         let mut inner = lock(&self.inner);
         let doomed: Vec<TransportId> = inner
             .values()
-            .filter(|handle| handle.room_id == *room_id)
+            .filter(|handle| handle.tenant_id == tenant_id && handle.room_id == *room_id)
             .map(WebRtcTransportHandle::transport_id)
             .collect();
         for transport_id in &doomed {
@@ -312,14 +330,17 @@ impl TransportRegistry {
     pub fn require_in_room(
         &self,
         transport_id: &TransportId,
+        tenant_id: &str,
         room_id: &RoomId,
     ) -> Result<WebRtcTransportHandle, TransportError> {
         let handle = self.get(transport_id).ok_or(TransportError::Unknown {
             transport_id: *transport_id,
         })?;
-        if handle.room_id != *room_id {
+        if handle.tenant_id != tenant_id || handle.room_id != *room_id {
             return Err(TransportError::RoomMismatch {
+                claimed_tenant: tenant_id.to_string(),
                 claimed_room: room_id.clone(),
+                actual_tenant: handle.tenant_id.clone(),
                 actual_room: handle.room_id.clone(),
             });
         }

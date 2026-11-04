@@ -26,11 +26,16 @@ async fn durable_state_survives_crash_and_restart() {
         let store = JetStreamSessionStore::in_memory_shared(Arc::clone(&backing));
         let lifecycle =
             JetStreamRoomLifecycle::in_memory_shared(Arc::clone(&sfu), store, Duration::ZERO);
-        lifecycle.record_tenant("room-restart", "tenant-restart");
-        router_id_before = lifecycle.join("room-restart", "peer-1").await.unwrap();
-        let second = lifecycle.join("room-restart", "peer-2").await.unwrap();
+        router_id_before = lifecycle
+            .join("tenant-restart", "room-restart", "peer-1")
+            .await
+            .unwrap();
+        let second = lifecycle
+            .join("tenant-restart", "room-restart", "peer-2")
+            .await
+            .unwrap();
         assert_eq!(router_id_before, second);
-        assert_eq!(lifecycle.peer_count("room-restart"), 2);
+        assert_eq!(lifecycle.peer_count("tenant-restart", "room-restart"), 2);
         // Crash-equivalent: drop the SFU, the store, and the lifecycle.
         // Only the durable backing (the KV bucket) survives.
     }
@@ -43,7 +48,7 @@ async fn durable_state_survives_crash_and_restart() {
 
     // The pre-crash durable record is readable after recovery.
     let loaded = store
-        .load_session_state("room-restart")
+        .load_session_state("tenant-restart.room-restart")
         .await
         .unwrap()
         .expect("durable session state must survive the restart");
@@ -59,12 +64,15 @@ async fn durable_state_survives_crash_and_restart() {
     assert!(loaded.grace_started_unix.is_none());
 
     // The recovered lifecycle is usable: a fresh join persists afresh.
-    let new_router = recovered.join("room-restart", "peer-3").await.unwrap();
+    let new_router = recovered
+        .join("tenant-restart", "room-restart", "peer-3")
+        .await
+        .unwrap();
     assert!(
         !new_router.is_empty(),
         "the recovered lifecycle must serve joins"
     );
-    assert_eq!(recovered.peer_count("room-restart"), 1);
+    assert_eq!(recovered.peer_count("tenant-restart", "room-restart"), 1);
 
     println!("JETSTREAM_RESTART_DURABLE_STATE_SURVIVES");
 }

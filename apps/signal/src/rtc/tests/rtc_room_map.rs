@@ -17,14 +17,16 @@ async fn a_mapped_room_resolves_to_its_router() {
     let sfu = Sfu::new(support::loopback_config(1));
 
     let route = sfu
-        .create_room("room-alpha")
+        .create_room("tenant-1", "room-alpha")
         .await
         .expect("room is created");
 
     assert_eq!(route.room_id().as_str(), "room-alpha");
     assert_eq!(sfu.rooms().room_count(), 1, "one room is mapped");
 
-    let looked_up = sfu.router_for("room-alpha").expect("the room resolves");
+    let looked_up = sfu
+        .router_for("tenant-1", "room-alpha")
+        .expect("the room resolves");
     assert_eq!(
         looked_up.router_id(),
         route.router_id(),
@@ -48,17 +50,18 @@ async fn a_mapped_room_resolves_to_its_router() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unmapped_room_yields_no_router() {
     let sfu = Sfu::new(support::loopback_config(1));
-    sfu.create_room("room-alpha")
+    sfu.create_room("tenant-1", "room-alpha")
         .await
         .expect("room is created");
 
     let refusal = sfu
-        .router_for("room-beta")
+        .router_for("tenant-1", "room-beta")
         .expect_err("an unmapped room must not yield a router");
 
     match &refusal {
-        RouterLookupError::NoRouter { room_id } => {
+        RouterLookupError::NoRouter { tenant_id, room_id } => {
             assert_eq!(room_id.as_str(), "room-beta", "the refusal names the room");
+            assert_eq!(tenant_id, "tenant-1", "the refusal names the tenant");
         }
         other => panic!("expected NoRouter, got {other:?}"),
     }
@@ -80,10 +83,13 @@ async fn an_unmapped_room_yields_no_router() {
 async fn an_unmapped_router_yields_no_handle() {
     let sfu = Sfu::new(support::loopback_config(1));
     let alpha = sfu
-        .create_room("room-alpha")
+        .create_room("tenant-1", "room-alpha")
         .await
         .expect("alpha is created");
-    let beta = sfu.create_room("room-beta").await.expect("beta is created");
+    let beta = sfu
+        .create_room("tenant-1", "room-beta")
+        .await
+        .expect("beta is created");
 
     // A router that is mapped resolves to its owning room.
     let owner = sfu
@@ -94,7 +100,7 @@ async fn an_unmapped_router_yields_no_handle() {
 
     // Remove the room: its router id is now owned by nobody.
     assert!(
-        sfu.rooms().remove_room("room-alpha"),
+        sfu.rooms().remove_room("tenant-1", "room-alpha"),
         "the room is removed from the map"
     );
 
@@ -120,12 +126,12 @@ async fn an_unmapped_router_yields_no_handle() {
         "the refusal is self-describing: {refusal}"
     );
     assert!(
-        sfu.router_for("room-alpha").is_err(),
+        sfu.router_for("tenant-1", "room-alpha").is_err(),
         "the removed room is gone from the forward map too"
     );
     assert_eq!(sfu.rooms().room_count(), 1, "beta is untouched");
     assert_eq!(
-        sfu.router_for("room-beta")
+        sfu.router_for("tenant-1", "room-beta")
             .expect("beta resolves")
             .router_id(),
         beta.router_id(),
@@ -140,10 +146,13 @@ async fn one_router_per_room() {
     let sfu = Sfu::new(support::loopback_config(1));
 
     let alpha = sfu
-        .create_room("room-alpha")
+        .create_room("tenant-1", "room-alpha")
         .await
         .expect("alpha is created");
-    let beta = sfu.create_room("room-beta").await.expect("beta is created");
+    let beta = sfu
+        .create_room("tenant-1", "room-beta")
+        .await
+        .expect("beta is created");
 
     assert_ne!(
         alpha.router_id(),
@@ -153,13 +162,13 @@ async fn one_router_per_room() {
     assert_eq!(sfu.rooms().room_count(), 2, "both rooms are mapped");
 
     let duplicate = sfu
-        .create_room("room-alpha")
+        .create_room("tenant-1", "room-alpha")
         .await
         .expect_err("re-creating a room must be refused");
     println!("unmapped_router=false duplicate_create={duplicate}");
 
     assert_eq!(
-        sfu.router_for("room-alpha")
+        sfu.router_for("tenant-1", "room-alpha")
             .expect("alpha still resolves")
             .router_id(),
         alpha.router_id(),
@@ -177,7 +186,10 @@ async fn rooms_pack_onto_one_worker_without_sharing_a_router() {
     let mut routers = Vec::new();
     for index in 0..3 {
         let room = format!("room-{index}");
-        let route = sfu.create_room(&room).await.expect("room is created");
+        let route = sfu
+            .create_room("tenant-1", &room)
+            .await
+            .expect("room is created");
         routers.push(route.router_id());
         println!(
             "router_not_found=false room={room} router={} worker={}",
@@ -207,7 +219,7 @@ async fn an_empty_map_refuses_every_lookup() {
 
     assert_eq!(map.room_count(), 0, "a new map holds nothing");
     let refusal = map
-        .lookup("room-alpha")
+        .lookup("tenant-1", "room-alpha")
         .expect_err("an empty map yields no router");
     assert!(
         matches!(refusal, RouterLookupError::NoRouter { .. }),
@@ -226,14 +238,14 @@ async fn duplicate_create_is_refused_and_original_mapping_survives() {
 
     let map = RoomRouterMap::new();
     let route = map
-        .create_room("room-alpha", &worker, worker_id)
+        .create_room("tenant-1", "room-alpha", &worker, worker_id)
         .await
         .expect("room is created");
     let original_router_id = route.router_id();
 
     // Direct duplicate create on the map must be refused.
     let duplicate = map
-        .create_room("room-alpha", &worker, worker_id)
+        .create_room("tenant-1", "room-alpha", &worker, worker_id)
         .await
         .expect_err("duplicate create must be refused");
     println!("unmapped_router=false duplicate_create={duplicate}");

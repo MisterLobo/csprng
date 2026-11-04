@@ -27,12 +27,12 @@ use signal::rtc::{RoomId, Sfu};
 #[tokio::test(flavor = "multi_thread")]
 async fn a_transport_carries_dtls_fingerprints() {
     let sfu = Sfu::new(support::loopback_config(1));
-    sfu.create_room("room-alpha")
+    sfu.create_room("tenant-1", "room-alpha")
         .await
         .expect("room is created");
 
     let handle = sfu
-        .create_transport("room-alpha")
+        .create_transport("tenant-1", "room-alpha")
         .await
         .expect("transport is created");
 
@@ -72,16 +72,16 @@ async fn a_transport_carries_dtls_fingerprints() {
 #[tokio::test(flavor = "multi_thread")]
 async fn transports_on_one_worker_share_the_worker_certificate() {
     let sfu = Sfu::new(support::loopback_config(1));
-    sfu.create_room("room-alpha")
+    sfu.create_room("tenant-1", "room-alpha")
         .await
         .expect("room is created");
 
     let first = sfu
-        .create_transport("room-alpha")
+        .create_transport("tenant-1", "room-alpha")
         .await
         .expect("first transport is created");
     let second = sfu
-        .create_transport("room-alpha")
+        .create_transport("tenant-1", "room-alpha")
         .await
         .expect("second transport is created");
 
@@ -123,17 +123,19 @@ async fn transports_on_different_workers_have_different_certificates() {
     sfu.spawn_worker().await.expect("second worker spawns");
     assert_eq!(sfu.worker_count(), 2, "both workers are live");
 
-    sfu.create_room("room-alpha")
+    sfu.create_room("tenant-1", "room-alpha")
         .await
         .expect("alpha is created");
-    sfu.create_room("room-beta").await.expect("beta is created");
+    sfu.create_room("tenant-1", "room-beta")
+        .await
+        .expect("beta is created");
 
     let alpha = sfu
-        .create_transport("room-alpha")
+        .create_transport("tenant-1", "room-alpha")
         .await
         .expect("alpha transport is created");
     let beta = sfu
-        .create_transport("room-beta")
+        .create_transport("tenant-1", "room-beta")
         .await
         .expect("beta transport is created");
 
@@ -188,12 +190,12 @@ fn no_dtls_certificate_is_read_from_or_written_to_disk() {
 #[tokio::test(flavor = "multi_thread")]
 async fn closing_a_transport_is_observable() {
     let sfu = Sfu::new(support::loopback_config(1));
-    sfu.create_room("room-alpha")
+    sfu.create_room("tenant-1", "room-alpha")
         .await
         .expect("room is created");
 
     let handle = sfu
-        .create_transport("room-alpha")
+        .create_transport("tenant-1", "room-alpha")
         .await
         .expect("transport is created");
     let transport_id = handle.transport_id();
@@ -228,17 +230,19 @@ async fn closing_a_transport_is_observable() {
 #[tokio::test(flavor = "multi_thread")]
 async fn closing_a_room_closes_only_its_transports() {
     let sfu = Sfu::new(support::loopback_config(1));
-    sfu.create_room("room-alpha")
+    sfu.create_room("tenant-1", "room-alpha")
         .await
         .expect("alpha is created");
-    sfu.create_room("room-beta").await.expect("beta is created");
+    sfu.create_room("tenant-1", "room-beta")
+        .await
+        .expect("beta is created");
 
     let alpha = sfu
-        .create_transport("room-alpha")
+        .create_transport("tenant-1", "room-alpha")
         .await
         .expect("alpha transport");
     let beta = sfu
-        .create_transport("room-beta")
+        .create_transport("tenant-1", "room-beta")
         .await
         .expect("beta transport");
 
@@ -248,7 +252,7 @@ async fn closing_a_room_closes_only_its_transports() {
     );
     assert_eq!(sfu.transports().len(), 2, "both transports are registered");
 
-    let closed = sfu.transports().close_room(alpha.room_id());
+    let closed = sfu.transports().close_room("tenant-1", alpha.room_id());
     assert_eq!(closed, 1, "exactly one transport belonged to room-alpha");
     assert_eq!(sfu.transports().len(), 1, "room-beta's transport survives");
     assert!(
@@ -267,7 +271,7 @@ async fn a_transport_cannot_be_created_for_an_unmapped_room() {
     let sfu = Sfu::new(support::loopback_config(1));
 
     let refusal = sfu
-        .create_transport("room-ghost")
+        .create_transport("tenant-1", "room-ghost")
         .await
         .expect_err("an unmapped room must not yield a transport");
 
@@ -292,13 +296,15 @@ async fn a_transport_cannot_be_created_for_an_unmapped_room() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_transport_id_from_another_room_is_refused() {
     let sfu = Sfu::new(support::loopback_config(1));
-    sfu.create_room("room-alpha")
+    sfu.create_room("tenant-1", "room-alpha")
         .await
         .expect("alpha is created");
-    sfu.create_room("room-beta").await.expect("beta is created");
+    sfu.create_room("tenant-1", "room-beta")
+        .await
+        .expect("beta is created");
 
     let alpha = sfu
-        .create_transport("room-alpha")
+        .create_transport("tenant-1", "room-alpha")
         .await
         .expect("alpha transport");
     println!(
@@ -308,15 +314,19 @@ async fn a_transport_id_from_another_room_is_refused() {
 
     let refusal = sfu
         .transports()
-        .require_in_room(&alpha.transport_id(), &RoomId::new("room-beta"))
+        .require_in_room(&alpha.transport_id(), "tenant-1", &RoomId::new("room-beta"))
         .expect_err("a transport id is scoped to its own room");
 
     match &refusal {
         TransportError::RoomMismatch {
+            claimed_tenant,
             claimed_room,
+            actual_tenant,
             actual_room,
         } => {
+            assert_eq!(claimed_tenant, "tenant-1");
             assert_eq!(claimed_room.as_str(), "room-beta");
+            assert_eq!(actual_tenant, "tenant-1");
             assert_eq!(actual_room.as_str(), "room-alpha");
         }
         other => panic!("expected RoomMismatch, got {other:?}"),

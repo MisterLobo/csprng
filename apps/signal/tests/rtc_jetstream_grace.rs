@@ -32,29 +32,44 @@ async fn jetstream_impl_honors_w1_grace_timer_before_teardown() {
 
     let sfu = Arc::new(Sfu::new(signal::rtc::RtcConfig::default()));
     let lifecycle = JetStreamRoomLifecycle::in_memory_with_grace(Arc::clone(&sfu), grace);
-    lifecycle.record_tenant("room-grace", "tenant-grace");
 
-    lifecycle.join("room-grace", "peer-1").await.unwrap();
-    lifecycle.join("room-grace", "peer-2").await.unwrap();
-    assert_eq!(lifecycle.peer_count("room-grace"), 2);
+    lifecycle
+        .join("tenant-grace", "room-grace", "peer-1")
+        .await
+        .unwrap();
+    lifecycle
+        .join("tenant-grace", "room-grace", "peer-2")
+        .await
+        .unwrap();
+    assert_eq!(lifecycle.peer_count("tenant-grace", "room-grace"), 2);
 
     // First leave: the room survives; the timer has not started.
-    let first = lifecycle.leave("room-grace", "peer-1").unwrap();
+    let first = lifecycle
+        .leave("tenant-grace", "room-grace", "peer-1")
+        .unwrap();
     assert_eq!(first, LeaveResult::RoomSurvives { remaining: 1 });
-    assert!(!lifecycle.teardown_pending("room-grace"));
+    assert!(!lifecycle.teardown_pending("tenant-grace", "room-grace"));
 
     // Last leave: the peer count reaches zero FIRST…
-    let last = lifecycle.leave("room-grace", "peer-2").unwrap();
+    let last = lifecycle
+        .leave("tenant-grace", "room-grace", "peer-2")
+        .unwrap();
     assert_eq!(last, LeaveResult::TeardownPending);
-    assert_eq!(lifecycle.peer_count("room-grace"), 0);
-    assert!(lifecycle.teardown_pending("room-grace"));
+    assert_eq!(lifecycle.peer_count("tenant-grace", "room-grace"), 0);
+    assert!(lifecycle.teardown_pending("tenant-grace", "room-grace"));
 
     // …then the W1 timer runs: remove_room is NOT invoked early, and the
     // durable record carries the grace start for recovery.
-    assert!(lifecycle.sfu().rooms().lookup("room-grace").is_ok());
+    assert!(
+        lifecycle
+            .sfu()
+            .rooms()
+            .lookup("tenant-grace", "room-grace")
+            .is_ok()
+    );
     let persisted = lifecycle
         .store()
-        .load_session_state("room-grace")
+        .load_session_state("tenant-grace.room-grace")
         .await
         .unwrap()
         .expect("the grace-window record must be durable");
@@ -67,14 +82,21 @@ async fn jetstream_impl_honors_w1_grace_timer_before_teardown() {
 
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(
-        lifecycle.sfu().rooms().lookup("room-grace").is_ok(),
+        lifecycle
+            .sfu()
+            .rooms()
+            .lookup("tenant-grace", "room-grace")
+            .is_ok(),
         "remove_room must still be deferred mid-window (W1 timer honored)"
     );
 
     // A rejoin within the window cancels the pending teardown.
-    let router_rejoin = lifecycle.join("room-grace", "peer-3").await.unwrap();
+    let router_rejoin = lifecycle
+        .join("tenant-grace", "room-grace", "peer-3")
+        .await
+        .unwrap();
     assert!(!router_rejoin.is_empty());
-    assert!(!lifecycle.teardown_pending("room-grace"));
+    assert!(!lifecycle.teardown_pending("tenant-grace", "room-grace"));
 
     println!("JETSTREAM_GRACE_HONORS_W1_TIMER");
 }
@@ -89,17 +111,26 @@ async fn zero_grace_is_immediate_teardown() {
     let sfu = Arc::new(Sfu::new(signal::rtc::RtcConfig::default()));
     let lifecycle = JetStreamRoomLifecycle::in_memory_with_grace(Arc::clone(&sfu), grace);
 
-    lifecycle.join("room-zero", "peer-1").await.unwrap();
-    let result = lifecycle.leave("room-zero", "peer-1").unwrap();
+    lifecycle
+        .join("tenant-zero", "room-zero", "peer-1")
+        .await
+        .unwrap();
+    let result = lifecycle
+        .leave("tenant-zero", "room-zero", "peer-1")
+        .unwrap();
     assert_eq!(result, LeaveResult::RoomDestroyed);
     assert!(
-        lifecycle.sfu().rooms().lookup("room-zero").is_err(),
+        lifecycle
+            .sfu()
+            .rooms()
+            .lookup("tenant-zero", "room-zero")
+            .is_err(),
         "with zero grace the map entry is gone immediately"
     );
     assert!(
         lifecycle
             .store()
-            .load_session_state("room-zero")
+            .load_session_state("tenant-zero.room-zero")
             .await
             .unwrap()
             .is_none(),

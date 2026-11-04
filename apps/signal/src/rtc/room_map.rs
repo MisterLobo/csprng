@@ -59,12 +59,16 @@ impl From<&str> for RoomId {
 pub enum RouterLookupError {
     /// The room has no entry in the map — `router_not_found`.
     NoRouter {
+        /// The tenant that was asked for.
+        tenant_id: String,
         /// The room that was asked for.
         room_id: RoomId,
     },
     /// The room has an entry, but the router behind it is not in the reverse
     /// map — `unmapped_router`.
     UnmappedRouter {
+        /// The tenant that was asked for.
+        tenant_id: String,
         /// The room whose entry is inconsistent.
         room_id: RoomId,
         /// The router id that has no owning room.
@@ -80,15 +84,17 @@ pub enum RouterLookupError {
 impl std::fmt::Display for RouterLookupError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RouterLookupError::NoRouter { room_id } => {
-                write!(
-                    f,
-                    "no_router: room \"{room_id}\" is not in the room→router map"
-                )
-            }
-            RouterLookupError::UnmappedRouter { room_id, router_id } => write!(
+            RouterLookupError::NoRouter { tenant_id, room_id } => write!(
                 f,
-                "unmapped_router: room \"{room_id}\" points at router \"{router_id}\", which no room owns"
+                "no_router: room \"{room_id}\" for tenant \"{tenant_id}\" is not in the room→router map"
+            ),
+            RouterLookupError::UnmappedRouter {
+                tenant_id,
+                room_id,
+                router_id,
+            } => write!(
+                f,
+                "unmapped_router: room \"{room_id}\" for tenant \"{tenant_id}\" points at router \"{router_id}\", which no room owns"
             ),
             RouterLookupError::RouterNotOwned { router_id } => {
                 write!(
@@ -106,12 +112,20 @@ impl std::error::Error for RouterLookupError {}
 /// module, and it always carries the room that authorized it.
 #[derive(Debug, Clone)]
 pub struct RoomRoute {
+    tenant_id: String,
     room_id: RoomId,
     worker_id: WorkerId,
     router: Router,
 }
 
 impl RoomRoute {
+    /// The tenant this route belongs to — the key's tenant is the room's
+    /// tenancy; there is no separate tenancy fact.
+    #[must_use]
+    pub fn tenant_id(&self) -> &str {
+        &self.tenant_id
+    }
+
     /// The room this route belongs to.
     #[must_use]
     pub fn room_id(&self) -> &RoomId {
@@ -137,10 +151,12 @@ impl RoomRoute {
     }
 }
 
-/// The server-authoritative room→router map.
+/// The server-authoritative room→router map, keyed by `(tenant, room_id)`
+/// (TKT-207w): the key's tenant is the room's tenancy, so the same room id
+/// under two tenants is two distinct rooms.
 pub struct RoomRouterMap {
-    rooms: Mutex<HashMap<RoomId, RoomRoute>>,
-    by_router: Mutex<HashMap<RouterId, RoomId>>,
+    rooms: Mutex<HashMap<(String, String), RoomRoute>>,
+    by_router: Mutex<HashMap<RouterId, (String, String)>>,
 }
 
 impl std::fmt::Debug for RoomRouterMap {
@@ -187,7 +203,10 @@ impl RoomRouterMap {
     /// Every mapped room id, sorted so callers get a stable order.
     #[must_use]
     pub fn room_ids(&self) -> Vec<RoomId> {
-        let mut ids: Vec<RoomId> = lock(&self.rooms).keys().cloned().collect();
+        let mut ids: Vec<RoomId> = lock(&self.rooms)
+            .keys()
+            .map(|(_, room_id)| RoomId::new(room_id))
+            .collect();
         ids.sort();
         ids
     }
@@ -197,18 +216,30 @@ impl RoomRouterMap {
     /// Both directions are checked: a room entry whose router is not in the
     /// reverse map is reported as [`RouterLookupError::UnmappedRouter`] rather
     /// than returning a handle the map cannot account for.
-    pub fn lookup(&self, room_id: &str) -> Result<RoomRoute, RouterLookupError> {
-        let room_id = RoomId::new(room_id);
-        let route = lock(&self.rooms).get(&room_id).cloned().ok_or_else(|| {
-            RouterLookupError::NoRouter {
-                room_id: room_id.clone(),
-            }
-        })?;
+    pub fn lookup(&self, tenant_id: &str, room_id: &str) -> Result<RoomRoute, RouterLookupError> {
+        let key = (tenant_id.to_string(), room_id.to_string());
+        let route =
+            lock(&self.rooms)
+                .get(&key)
+                .cloned()
+                .ok_or_else(|| RouterLookupError::NoRouter {
+                    tenant_id: tenant_id.to_string(),
+                    room_id: RoomId::new(room_id),
+                })?;
 
         let owner = lock(&self.by_router).get(&route.router_id()).cloned();
         match owner {
-            Some(owner) if owner == route.room_id => Ok(route),
+            Some(owner)
+                if owner
+                    == (
+                        route.tenant_id().to_string(),
+                        route.room_id().as_str().to_string(),
+                    ) =>
+            {
+                Ok(route)
+            }
             _ => Err(RouterLookupError::UnmappedRouter {
+                tenant_id: tenant_id.to_string(),
                 room_id: route.room_id.clone(),
                 router_id: route.router_id(),
             }),
@@ -216,13 +247,16 @@ impl RoomRouterMap {
     }
 
     /// Resolve a router id to the room that owns it, or refuse.
+    ///
+    /// No caller tenant operand: a `RouterId` is unique per `(tenant, room)`
+    /// router, so the reverse index's compound value carries the tenant.
     pub fn lookup_router(&self, router_id: &RouterId) -> Result<RoomRoute, RouterLookupError> {
-        let room_id = lock(&self.by_router).get(router_id).cloned().ok_or(
+        let (tenant_id, room_id) = lock(&self.by_router).get(router_id).cloned().ok_or(
             RouterLookupError::RouterNotOwned {
                 router_id: *router_id,
             },
         )?;
-        self.lookup(room_id.as_str())
+        self.lookup(&tenant_id, &room_id)
     }
 
     /// Create a router on `worker` and map `room_id` to it.
@@ -236,13 +270,15 @@ impl RoomRouterMap {
     /// caller holding the old router would resolve to the wrong route.
     pub async fn create_room(
         &self,
+        tenant_id: &str,
         room_id: &str,
         worker: &Worker,
         worker_id: WorkerId,
     ) -> Result<RoomRoute, crate::rtc::RoomError> {
         let room_id = RoomId::new(room_id);
+        let key = (tenant_id.to_string(), room_id.as_str().to_string());
 
-        if lock(&self.rooms).contains_key(&room_id) {
+        if lock(&self.rooms).contains_key(&key) {
             return Err(crate::rtc::RoomError::AlreadyExists(room_id));
         }
 
@@ -255,20 +291,21 @@ impl RoomRouterMap {
             })?;
 
         let route = RoomRoute {
+            tenant_id: tenant_id.to_string(),
             room_id: room_id.clone(),
             worker_id,
             router,
         };
         let router_id = route.router_id();
-        lock(&self.rooms).insert(room_id.clone(), route.clone());
-        lock(&self.by_router).insert(router_id, room_id);
+        lock(&self.rooms).insert(key.clone(), route.clone());
+        lock(&self.by_router).insert(router_id, key);
         Ok(route)
     }
 
     /// Drop a room and its reverse entry. Returns whether anything was removed.
-    pub fn remove_room(&self, room_id: &str) -> bool {
-        let room_id = RoomId::new(room_id);
-        let removed = lock(&self.rooms).remove(&room_id);
+    pub fn remove_room(&self, tenant_id: &str, room_id: &str) -> bool {
+        let key = (tenant_id.to_string(), room_id.to_string());
+        let removed = lock(&self.rooms).remove(&key);
         match removed {
             Some(route) => {
                 lock(&self.by_router).remove(&route.router_id());

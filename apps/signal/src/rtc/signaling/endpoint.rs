@@ -85,12 +85,6 @@ pub struct SignalingState {
     pub producers: Arc<ProducerRegistry>,
     /// Per-peer transport tracking for leave-time disposal.
     pub peer_transports: Arc<PeerTransports>,
-    /// Core-attested tenant per room, recorded at join from the validated
-    /// join-ticket claims (`PeerIdentity.tenant_id`). The grace-period
-    /// teardown hook (room_id only) resolves the tenant from here so the
-    /// deferred tombstone is the compound `(tenant, room)` record
-    /// (TKT-207r W2 M2).
-    pub room_tenants: Arc<Mutex<HashMap<String, String>>>,
 }
 
 impl std::fmt::Debug for SignalingState {
@@ -344,7 +338,9 @@ pub enum ServerMessage {
 /// the (cheap, clonable) `SocketRef`, reads its identity from the
 /// extensions, and dispatches to the named handler functions below.
 #[must_use]
-pub fn build_socketio_layer_full(state: SignalingState) -> (impl tower::Layer<axum::routing::Route>, SocketIo) {
+pub fn build_socketio_layer_full(
+    state: SignalingState,
+) -> (impl tower::Layer<axum::routing::Route>, SocketIo) {
     // The unauthenticated-socket deadline (AC16, 5 s by default) is the
     // socketioxide connect timeout: a socket that has not successfully
     // joined a namespace within this window is closed by the layer
@@ -466,7 +462,9 @@ async fn connect_handler(socket: SocketRef) {
                 .ok();
                 return;
             };
-            let response = handle_client_message(&state, &identity.room_id, message).await;
+            let response =
+                handle_client_message(&state, &identity.tenant_id, &identity.room_id, message)
+                    .await;
             ack.send(&response).ok();
         },
     );
@@ -485,7 +483,13 @@ async fn connect_handler(socket: SocketRef) {
                 .ok();
                 return;
             };
-            let response = handle_offer(&state, &identity.room_id, &identity.peer_id, &offer.sdp);
+            let response = handle_offer(
+                &state,
+                &identity.tenant_id,
+                &identity.room_id,
+                &identity.peer_id,
+                &offer.sdp,
+            );
             ack.send(&response).ok();
         },
     );
@@ -501,7 +505,12 @@ async fn connect_handler(socket: SocketRef) {
                 .ok();
                 return;
             };
-            let response = handle_answer(&state, &identity.room_id, &identity.peer_id);
+            let response = handle_answer(
+                &state,
+                &identity.tenant_id,
+                &identity.room_id,
+                &identity.peer_id,
+            );
             ack.send(&response).ok();
         },
     );
@@ -520,11 +529,16 @@ async fn connect_handler(socket: SocketRef) {
                 .ok();
                 return;
             };
-            let response = handle_ice(&state, &identity.room_id, &identity.peer_id, &ice);
+            let response = handle_ice(
+                &state,
+                &identity.tenant_id,
+                &identity.room_id,
+                &identity.peer_id,
+                &ice,
+            );
             ack.send(&response).ok();
         },
     );
-
 
     // Dev-only `get-router-caps`: exposes a router-capabilities payload so
     // the 207e client `RtcDevice` can load in dev mode; hermetic under
@@ -544,7 +558,8 @@ async fn connect_handler(socket: SocketRef) {
                     "codecs": [],
                     "headerExtensions": []
                 }
-            })).ok();
+            }))
+            .ok();
         },
     );
 
@@ -552,12 +567,9 @@ async fn connect_handler(socket: SocketRef) {
     // to the client. In-process dev path; same-origin plus CORS now both
     // reach signal. RTCPeerConnection media is NOT negotiated here — that
     // is 207b/server-side cond and tracked separately.
-    socket.on(
-        "transport-connect",
-        |ack: AckSender| async move {
-            ack.send(&serde_json::json!({"ok": true})).ok();
-        },
-    );
+    socket.on("transport-connect", |ack: AckSender| async move {
+        ack.send(&serde_json::json!({"ok": true})).ok();
+    });
 
     // Dev-only (per 207h in-process seam) transport readiness handlers backing
     // the surface UI join path; harmless under production because connect_handler
@@ -576,7 +588,8 @@ async fn connect_handler(socket: SocketRef) {
                     "codecs": [],
                     "headerExtensions": []
                 }
-            })).ok();
+            }))
+            .ok();
         },
     );
 
@@ -643,15 +656,7 @@ async fn handle_join(
     tenant_id: &str,
     jti: &str,
 ) -> ServerMessage {
-    // Record the Core-attested tenant for the deferred (grace-window)
-    // tombstone; the trait's `join` carries no tenant operand.
-    state
-        .room_tenants
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(room_id.to_string(), tenant_id.to_string());
-    state.room_lifecycle.record_tenant(room_id, tenant_id);
-    let router_id = match state.room_lifecycle.join(room_id, peer_id).await {
+    let router_id = match state.room_lifecycle.join(tenant_id, room_id, peer_id).await {
         Ok(router_id) => router_id,
         Err(e) => {
             return ServerMessage::Error {
@@ -674,7 +679,7 @@ async fn handle_join(
 
     // Media plane: one producer + one consumer WebRtcTransport per peer,
     // both through the room→router map.
-    let producer = match state.sfu.create_transport(room_id).await {
+    let producer = match state.sfu.create_transport(tenant_id, room_id).await {
         Ok(producer) => producer,
         Err(e) => {
             return ServerMessage::Error {
@@ -682,7 +687,7 @@ async fn handle_join(
             };
         }
     };
-    let consumer = match state.sfu.create_transport(room_id).await {
+    let consumer = match state.sfu.create_transport(tenant_id, room_id).await {
         Ok(consumer) => consumer,
         Err(e) => {
             return ServerMessage::Error {
@@ -700,7 +705,7 @@ async fn handle_join(
 
     let rtp_capabilities = state
         .sfu
-        .router_for(room_id)
+        .router_for(tenant_id, room_id)
         .ok()
         .map(|route| route.router().rtp_capabilities());
 
@@ -721,6 +726,7 @@ async fn handle_join(
 /// require-in-room gate refuses a `TransportId` this room did not create.
 async fn handle_client_message(
     state: &SignalingState,
+    tenant_id: &str,
     room_id: &str,
     message: ClientMessage,
 ) -> ServerMessage {
@@ -740,7 +746,7 @@ async fn handle_client_message(
             // `TransportId` exactly like produce/consume, so they resolve
             // through the map-scoped Authorizer first — a transport this
             // room did not create is refused before the connect call.
-            let handle = match auth.authorize_connect(room_id, &transport_id) {
+            let handle = match auth.authorize_connect(tenant_id, room_id, &transport_id) {
                 Ok(handle) => handle,
                 Err(e) => {
                     return ServerMessage::Error {
@@ -766,7 +772,7 @@ async fn handle_client_message(
         } => {
             let options = ProducerOptions::new(kind, rtp_parameters);
             match auth
-                .authorize_publish(room_id, &transport_id, options)
+                .authorize_publish(tenant_id, room_id, &transport_id, options)
                 .await
             {
                 Ok(grant) => ServerMessage::Produce {
@@ -783,7 +789,13 @@ async fn handle_client_message(
             producer_id,
             rtp_capabilities,
         } => match auth
-            .authorize_consume(room_id, &transport_id, &producer_id, rtp_capabilities)
+            .authorize_consume(
+                tenant_id,
+                room_id,
+                &transport_id,
+                &producer_id,
+                rtp_capabilities,
+            )
             .await
         {
             Ok(grant) => ServerMessage::Consume {
@@ -800,8 +812,16 @@ async fn handle_client_message(
 }
 
 /// The `offer` handler: idempotent submit via `OfferAnswerState`.
-fn handle_offer(state: &SignalingState, room_id: &str, peer_id: &str, sdp: &str) -> ServerMessage {
-    let replaced = state.offer_answer.submit_offer(room_id, peer_id, sdp);
+fn handle_offer(
+    state: &SignalingState,
+    tenant_id: &str,
+    room_id: &str,
+    peer_id: &str,
+    sdp: &str,
+) -> ServerMessage {
+    let replaced = state
+        .offer_answer
+        .submit_offer(tenant_id, room_id, peer_id, sdp);
     ServerMessage::OfferReplaced { replaced }
 }
 
@@ -810,13 +830,19 @@ fn handle_offer(state: &SignalingState, room_id: &str, peer_id: &str, sdp: &str)
 /// In a full implementation the answer would be forwarded to the offering
 /// peer; the plane acknowledges receipt and the forwarding path is a later
 /// concern (TKT-207e client contract).
-fn handle_answer(_state: &SignalingState, _room_id: &str, _peer_id: &str) -> ServerMessage {
+fn handle_answer(
+    _state: &SignalingState,
+    _tenant_id: &str,
+    _room_id: &str,
+    _peer_id: &str,
+) -> ServerMessage {
     ServerMessage::Ack
 }
 
 /// The `ice` handler: store a candidate for both directions via `IceTrickle`.
 fn handle_ice(
     state: &SignalingState,
+    tenant_id: &str,
     room_id: &str,
     peer_id: &str,
     ice: &IceData,
@@ -826,7 +852,9 @@ fn handle_ice(
         sdp_m_line_index: ice.sdp_m_line_index,
         sdp_mid: ice.sdp_mid.clone(),
     };
-    state.ice.trickle_from(room_id, peer_id, candidate);
+    state
+        .ice
+        .trickle_from(tenant_id, room_id, peer_id, candidate);
     ServerMessage::Ack
 }
 
@@ -869,16 +897,7 @@ pub fn dispose_peer(
         }
     }
 
-    // Record the Core-attested tenant so a deferred (grace-window)
-    // teardown tombstones the compound (tenant, room) record.
-    state
-        .room_tenants
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(room_id.to_string(), tenant_id.to_string());
-    state.room_lifecycle.record_tenant(room_id, tenant_id);
-
-    let room = state.room_lifecycle.leave(room_id, peer_id);
+    let room = state.room_lifecycle.leave(tenant_id, room_id, peer_id);
     if matches!(room, Ok(LeaveResult::RoomDestroyed)) {
         state.turn_revoker.tombstone(tenant_id, room_id);
     }
@@ -968,34 +987,18 @@ pub async fn create_signaling_state_jetstream(
 /// TKT-207q W1 grace-period timer sits inside the lifecycle between the
 /// peer count reaching zero and the final `remove_room`; the teardown
 /// hook tombstones the room only once the window elapses with no rejoin.
-/// The TKT-207r W2 hook resolves the room's Core-attested tenant from
-/// the shared `room_tenants` map (recorded at join/dispose) so the
-/// deferred tombstone is the compound (tenant, room) record; with no
-/// tenant recorded, a legacy bare tombstone is written — a bare
-/// revocation is safer than no revocation.
+/// The TKT-207w hook carries `(tenant, room)` directly from the
+/// lifecycle's tenant-carrying operands, so the deferred tombstone is
+/// the compound record with no lookup and no legacy-bare fallback.
 fn wire_signaling_state(
     config: SignalingConfig,
     sfu: Arc<Sfu>,
     lifecycle: Arc<dyn RoomLifecyclePort>,
 ) -> SignalingState {
     let turn_revoker = Arc::new(TurnRevoker::new());
-    let room_tenants: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
     let hook_revoker = Arc::clone(&turn_revoker);
-    let hook_tenants = Arc::clone(&room_tenants);
-    lifecycle.set_teardown_hook(Arc::new(move |room_id: &str| {
-        let tenant = hook_tenants
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(room_id)
-            .cloned();
-        match tenant {
-            Some(tenant_id) => {
-                hook_revoker.tombstone(&tenant_id, room_id);
-            }
-            None => {
-                hook_revoker.tombstone_legacy(room_id);
-            }
-        }
+    lifecycle.set_teardown_hook(Arc::new(move |tenant_id: &str, room_id: &str| {
+        hook_revoker.tombstone(tenant_id, room_id);
     }));
 
     SignalingState {
@@ -1010,7 +1013,6 @@ fn wire_signaling_state(
         sfu,
         producers: Arc::new(ProducerRegistry::new()),
         peer_transports: Arc::new(PeerTransports::default()),
-        room_tenants,
     }
 }
 

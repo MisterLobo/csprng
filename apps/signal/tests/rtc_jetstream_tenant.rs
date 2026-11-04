@@ -17,7 +17,7 @@ async fn dispose_peer_tombstones_only_the_disposing_tenant() {
 
     state
         .room_lifecycle
-        .join("room-tenant", "peer-1")
+        .join("tenant-a", "room-tenant", "peer-1")
         .await
         .unwrap();
 
@@ -51,7 +51,7 @@ async fn dispose_peer_records_tenant_for_deferred_teardown() {
 
     state
         .room_lifecycle
-        .join("room-deferred", "peer-1")
+        .join("tenant-a", "room-deferred", "peer-1")
         .await
         .unwrap();
 

@@ -230,8 +230,12 @@ impl Sfu {
     }
 
     /// The router for a room, or the map's refusal. The only router accessor.
-    pub fn router_for(&self, room_id: &str) -> Result<RoomRoute, RouterLookupError> {
-        self.rooms.lookup(room_id)
+    pub fn router_for(
+        &self,
+        tenant_id: &str,
+        room_id: &str,
+    ) -> Result<RoomRoute, RouterLookupError> {
+        self.rooms.lookup(tenant_id, room_id)
     }
 
     /// Create the router for a room and record it in the room→router map.
@@ -239,8 +243,12 @@ impl Sfu {
     /// The room is placed on the least-loaded live worker; a worker is spawned
     /// only when the pool is empty, so a bounded pool packs rooms onto workers
     /// instead of growing one worker per room.
-    pub async fn create_room(&self, room_id: &str) -> Result<RoomRoute, RoomError> {
-        if self.rooms.lookup(room_id).is_ok() {
+    pub async fn create_room(
+        &self,
+        tenant_id: &str,
+        room_id: &str,
+    ) -> Result<RoomRoute, RoomError> {
+        if self.rooms.lookup(tenant_id, room_id).is_ok() {
             return Err(RoomError::AlreadyExists(RoomId::new(room_id)));
         }
 
@@ -256,7 +264,9 @@ impl Sfu {
                 reason: format!("worker \"{worker_id}\" vanished from the pool"),
             })?;
 
-        self.rooms.create_room(room_id, &worker, worker_id).await
+        self.rooms
+            .create_room(tenant_id, room_id, &worker, worker_id)
+            .await
     }
 
     /// Create a `WebRtcTransport` for a room, through the room→router map.
@@ -265,11 +275,12 @@ impl Sfu {
     /// and an unmapped room yields no router and therefore no transport.
     pub async fn create_transport(
         &self,
+        tenant_id: &str,
         room_id: &str,
     ) -> Result<WebRtcTransportHandle, TransportError> {
         let route = self
             .rooms
-            .lookup(room_id)
+            .lookup(tenant_id, room_id)
             .map_err(TransportError::NoRoute)?;
         self.transports.create(&route, &self.config).await
     }

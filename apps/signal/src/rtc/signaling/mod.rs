@@ -53,28 +53,30 @@ pub trait RoomLifecyclePort: Send + Sync + std::fmt::Debug {
     ///
     /// On first join, creates the room and its `Router`. On subsequent joins,
     /// returns the existing `router_id`. Increments the peer count recorded
-    /// for `(room_id, peer_id)`.
-    async fn join(&self, room_id: &str, peer_id: &str) -> Result<String, RoomLifecycleError>;
+    /// for `((tenant_id, room_id), peer_id)`.
+    async fn join(
+        &self,
+        tenant_id: &str,
+        room_id: &str,
+        peer_id: &str,
+    ) -> Result<String, RoomLifecycleError>;
 
     /// A peer leaves a room — destroy on last leave.
     ///
     /// Keyed by the leaving peer's own identity: it decrements only the count
-    /// recorded for `(room_id, peer_id)`, and a leave with no matching join
-    /// is refused ([`RoomLifecycleError::PeerNotInRoom`]) — TKT-207c security
-    /// fix F1. When the departing peer was the room's last, the room, its
-    /// `Router`, and its map entry are destroyed.
-    fn leave(&self, room_id: &str, peer_id: &str) -> Result<LeaveResult, RoomLifecycleError>;
+    /// recorded for `((tenant_id, room_id), peer_id)`, and a leave with no
+    /// matching join is refused ([`RoomLifecycleError::PeerNotInRoom`]) —
+    /// TKT-207c security fix F1. When the departing peer was the room's last,
+    /// the room, its `Router`, and its map entry are destroyed.
+    fn leave(
+        &self,
+        tenant_id: &str,
+        room_id: &str,
+        peer_id: &str,
+    ) -> Result<LeaveResult, RoomLifecycleError>;
 
     /// Get the current peer count for a room — the sum over its peer keys.
-    fn peer_count(&self, room_id: &str) -> usize;
-
-    /// Record the Core-attested tenant for a room (TKT-207r W2).
-    ///
-    /// The trait's `join` carries no tenant operand, so the endpoint
-    /// records the tenant from the validated join-ticket claims here.
-    /// Default no-op; the JetStream impl keeps it for its persisted
-    /// `SessionState` and tombstone writes.
-    fn record_tenant(&self, _room_id: &str, _tenant_id: &str) {}
+    fn peer_count(&self, tenant_id: &str, room_id: &str) -> usize;
 
     /// Install the final-teardown hook (the signaling plane wires the
     /// tombstone here). Default no-op; both in-process impls forward it

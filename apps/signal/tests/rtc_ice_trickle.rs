@@ -16,11 +16,11 @@ fn ice_trickle_both_directions() {
     };
 
     // Trickle from peer1.
-    ice.trickle_from("room1", "peer1", candidate.clone());
-    assert_eq!(ice.candidate_count("room1", "peer1"), 1);
+    ice.trickle_from("tenant-1", "room1", "peer1", candidate.clone());
+    assert_eq!(ice.candidate_count("tenant-1", "room1", "peer1"), 1);
 
     // Trickle to peer2 (from peer1).
-    ice.trickle_to("room1", "peer2", candidate);
+    ice.trickle_to("tenant-1", "room1", "peer2", candidate);
 }
 
 #[test]

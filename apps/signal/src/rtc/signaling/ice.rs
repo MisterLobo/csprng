@@ -49,6 +49,9 @@ pub const FORBIDDEN_LOG_ITEMS: &[&str] = &[
     "transport=",
 ];
 
+/// Pending candidates keyed by `(tenant_id, room_id)`, then peer id.
+type CandidatesMap = HashMap<(String, String), HashMap<String, Vec<IceCandidate>>>;
+
 /// An ICE candidate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IceCandidate {
@@ -65,8 +68,8 @@ pub struct IceCandidate {
 /// All log output is checked against the forbidden set before being emitted.
 /// The test sink captures all log output for assertion.
 pub struct IceTrickle {
-    /// Pending candidates per room: peer_id → Vec<IceCandidate>.
-    candidates: Mutex<HashMap<String, HashMap<String, Vec<IceCandidate>>>>,
+    /// Pending candidates per `(tenant, room)`: peer_id → Vec<IceCandidate>.
+    candidates: Mutex<CandidatesMap>,
     /// The test log sink (captured output for assertion).
     log_sink: Mutex<Vec<String>>,
 }
@@ -88,12 +91,20 @@ impl IceTrickle {
     }
 
     /// Trickle a candidate from a peer.
-    pub fn trickle_from(&self, room_id: &str, peer_id: &str, candidate: IceCandidate) {
+    pub fn trickle_from(
+        &self,
+        tenant_id: &str,
+        room_id: &str,
+        peer_id: &str,
+        candidate: IceCandidate,
+    ) {
         let mut candidates = self
             .candidates
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let room_candidates = candidates.entry(room_id.to_string()).or_default();
+        let room_candidates = candidates
+            .entry((tenant_id.to_string(), room_id.to_string()))
+            .or_default();
         room_candidates
             .entry(peer_id.to_string())
             .or_default()
@@ -101,10 +112,16 @@ impl IceTrickle {
     }
 
     /// Trickle a candidate to a peer (from another peer).
-    pub fn trickle_to(&self, room_id: &str, peer_id: &str, candidate: IceCandidate) {
+    pub fn trickle_to(
+        &self,
+        tenant_id: &str,
+        room_id: &str,
+        peer_id: &str,
+        candidate: IceCandidate,
+    ) {
         // In a real implementation, this would send to the peer's socket.
         // For the hermetic test, we just record it.
-        let _ = (room_id, peer_id, candidate);
+        let _ = (tenant_id, room_id, peer_id, candidate);
     }
 
     /// Log a message through the D2 filter.
@@ -156,11 +173,11 @@ impl IceTrickle {
 
     /// Get the number of pending candidates for a peer in a room.
     #[must_use]
-    pub fn candidate_count(&self, room_id: &str, peer_id: &str) -> usize {
+    pub fn candidate_count(&self, tenant_id: &str, room_id: &str, peer_id: &str) -> usize {
         self.candidates
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(room_id)
+            .get(&(tenant_id.to_string(), room_id.to_string()))
             .and_then(|room| room.get(peer_id))
             .map_or(0, Vec::len)
     }

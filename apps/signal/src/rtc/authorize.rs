@@ -59,8 +59,9 @@ pub enum AuthorizationError {
     CrossRoom {
         /// The room the request claimed.
         room_id: RoomId,
-        /// The room that actually authorized the producer, when one did.
-        producer_room: Option<RoomId>,
+        /// The compound `(tenant, room)` that actually authorized the
+        /// producer, when one did.
+        producer_room: Option<(String, String)>,
         /// The producer the request named.
         producer_id: ProducerId,
     },
@@ -93,7 +94,9 @@ impl std::fmt::Display for AuthorizationError {
                 producer_id,
             } => {
                 let owner = match producer_room {
-                    Some(room) => format!("was authorized in room \"{room}\""),
+                    Some((tenant, room)) => {
+                        format!("was authorized in room \"{room}\" for tenant \"{tenant}\"")
+                    }
                     None => "was never authorized by any room".to_string(),
                 };
                 write!(
@@ -159,7 +162,7 @@ pub struct ConsumeGrant {
 /// authorized media path, whatever else is true of it.
 #[derive(Debug, Default)]
 pub struct ProducerRegistry {
-    inner: Mutex<HashMap<ProducerId, RoomId>>,
+    inner: Mutex<HashMap<ProducerId, (String, String)>>,
 }
 
 impl ProducerRegistry {
@@ -181,25 +184,28 @@ impl ProducerRegistry {
         self.len() == 0
     }
 
-    /// The room that authorized a producer, if any.
+    /// The compound `(tenant, room)` that authorized a producer, if any.
     #[must_use]
-    pub fn room_of(&self, producer_id: &ProducerId) -> Option<RoomId> {
+    pub fn tenant_room_of(&self, producer_id: &ProducerId) -> Option<(String, String)> {
         lock(&self.inner).get(producer_id).cloned()
     }
 
     /// Producers authorized in a room.
     #[must_use]
-    pub fn producers_in_room(&self, room_id: &RoomId) -> Vec<ProducerId> {
+    pub fn producers_in_room(&self, tenant_id: &str, room_id: &RoomId) -> Vec<ProducerId> {
         lock(&self.inner)
             .iter()
-            .filter(|(_, owner)| *owner == room_id)
+            .filter(|(_, owner)| owner.0 == tenant_id && owner.1 == room_id.as_str())
             .map(|(producer_id, _)| *producer_id)
             .collect()
     }
 
     /// Record a producer as authorized in a room.
-    pub fn record(&self, producer_id: ProducerId, room_id: RoomId) {
-        lock(&self.inner).insert(producer_id, room_id);
+    pub fn record(&self, producer_id: ProducerId, tenant_id: &str, room_id: RoomId) {
+        lock(&self.inner).insert(
+            producer_id,
+            (tenant_id.to_string(), room_id.as_str().to_string()),
+        );
     }
 
     /// Drop a producer from the registry.
@@ -245,13 +251,14 @@ impl<'a> Authorizer<'a> {
     /// to it.
     fn resolve(
         &self,
+        tenant_id: &str,
         room_id: &str,
         transport_id: &TransportId,
     ) -> Result<(RoomRoute, WebRtcTransportHandle), AuthorizationError> {
-        let route = self.rooms.lookup(room_id)?;
+        let route = self.rooms.lookup(tenant_id, room_id)?;
         let handle = self
             .transports
-            .require_in_room(transport_id, route.room_id())?;
+            .require_in_room(transport_id, tenant_id, route.room_id())?;
         Ok((route, handle))
     }
 
@@ -265,10 +272,11 @@ impl<'a> Authorizer<'a> {
     /// refused here, before any media path is touched.
     pub fn authorize_connect(
         &self,
+        tenant_id: &str,
         room_id: &str,
         transport_id: &TransportId,
     ) -> Result<WebRtcTransportHandle, AuthorizationError> {
-        let (_route, handle) = self.resolve(room_id, transport_id)?;
+        let (_route, handle) = self.resolve(tenant_id, room_id, transport_id)?;
         Ok(handle)
     }
 
@@ -280,11 +288,12 @@ impl<'a> Authorizer<'a> {
     /// because the map authorized it and for no other reason.
     pub async fn authorize_publish(
         &self,
+        tenant_id: &str,
         room_id: &str,
         transport_id: &TransportId,
         producer_options: ProducerOptions,
     ) -> Result<PublishGrant, AuthorizationError> {
-        let (route, handle) = self.resolve(room_id, transport_id)?;
+        let (route, handle) = self.resolve(tenant_id, room_id, transport_id)?;
 
         let producer = handle
             .transport()
@@ -296,7 +305,8 @@ impl<'a> Authorizer<'a> {
             })?;
 
         let producer_id = producer.id();
-        self.producers.record(producer_id, route.room_id().clone());
+        self.producers
+            .record(producer_id, route.tenant_id(), route.room_id().clone());
 
         Ok(PublishGrant {
             room_id: route.room_id().clone(),
@@ -316,15 +326,20 @@ impl<'a> Authorizer<'a> {
     /// means "authorized but not negotiable", not "unauthorized".
     pub async fn authorize_consume(
         &self,
+        tenant_id: &str,
         room_id: &str,
         transport_id: &TransportId,
         producer_id: &ProducerId,
         rtp_capabilities: RtpCapabilities,
     ) -> Result<ConsumeGrant, AuthorizationError> {
-        let (route, handle) = self.resolve(room_id, transport_id)?;
+        let (route, handle) = self.resolve(tenant_id, room_id, transport_id)?;
 
-        let producer_room = self.producers.room_of(producer_id);
-        if producer_room.as_ref() != Some(route.room_id()) {
+        let producer_room = self.producers.tenant_room_of(producer_id);
+        let route_key = (
+            route.tenant_id().to_string(),
+            route.room_id().as_str().to_string(),
+        );
+        if producer_room.as_ref() != Some(&route_key) {
             return Err(AuthorizationError::CrossRoom {
                 room_id: route.room_id().clone(),
                 producer_room,

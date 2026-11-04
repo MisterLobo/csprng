@@ -63,17 +63,18 @@ fn audio_consumer_capabilities() -> RtpCapabilities {
 async fn an_authorized_publish_creates_a_producer() {
     let sfu = Sfu::new(support::loopback_config(1));
     let producers = ProducerRegistry::new();
-    sfu.create_room("room-alpha")
+    sfu.create_room("tenant-1", "room-alpha")
         .await
         .expect("room is created");
     let transport = sfu
-        .create_transport("room-alpha")
+        .create_transport("tenant-1", "room-alpha")
         .await
         .expect("transport is created");
 
     let authorizer = Authorizer::new(sfu.rooms(), sfu.transports(), &producers);
     let grant = authorizer
         .authorize_publish(
+            "tenant-1",
             "room-alpha",
             &transport.transport_id(),
             audio_producer_options(),
@@ -85,11 +86,9 @@ async fn an_authorized_publish_creates_a_producer() {
     assert_eq!(grant.router_id, transport.router_id());
     assert_eq!(grant.transport_id, transport.transport_id());
     assert_eq!(
-        producers
-            .room_of(&grant.producer.id())
-            .map(|room| room.to_string()),
-        Some("room-alpha".to_string()),
-        "the producer is recorded against the room that authorized it"
+        producers.tenant_room_of(&grant.producer.id()),
+        Some(("tenant-1".to_string(), "room-alpha".to_string())),
+        "the producer is recorded against the (tenant, room) that authorized it"
     );
     println!(
         "unauthorized=false authorized=true room={} producer={}",
@@ -103,17 +102,18 @@ async fn an_authorized_publish_creates_a_producer() {
 async fn an_unauthorized_publish_is_refused() {
     let sfu = Sfu::new(support::loopback_config(1));
     let producers = ProducerRegistry::new();
-    sfu.create_room("room-alpha")
+    sfu.create_room("tenant-1", "room-alpha")
         .await
         .expect("room is created");
     let transport = sfu
-        .create_transport("room-alpha")
+        .create_transport("tenant-1", "room-alpha")
         .await
         .expect("transport is created");
 
     let authorizer = Authorizer::new(sfu.rooms(), sfu.transports(), &producers);
     let refusal = authorizer
         .authorize_publish(
+            "tenant-1",
             "room-ghost",
             &transport.transport_id(),
             audio_producer_options(),
@@ -141,18 +141,21 @@ async fn an_unauthorized_publish_is_refused() {
 async fn a_publish_on_another_rooms_transport_is_refused() {
     let sfu = Sfu::new(support::loopback_config(1));
     let producers = ProducerRegistry::new();
-    sfu.create_room("room-alpha")
+    sfu.create_room("tenant-1", "room-alpha")
         .await
         .expect("alpha is created");
-    sfu.create_room("room-beta").await.expect("beta is created");
+    sfu.create_room("tenant-1", "room-beta")
+        .await
+        .expect("beta is created");
     let alpha_transport = sfu
-        .create_transport("room-alpha")
+        .create_transport("tenant-1", "room-alpha")
         .await
         .expect("alpha transport");
 
     let authorizer = Authorizer::new(sfu.rooms(), sfu.transports(), &producers);
     let refusal = authorizer
         .authorize_publish(
+            "tenant-1",
             "room-beta",
             &alpha_transport.transport_id(),
             audio_producer_options(),
@@ -177,17 +180,19 @@ async fn a_publish_on_another_rooms_transport_is_refused() {
 async fn a_cross_room_consume_is_rejected() {
     let sfu = Sfu::new(support::loopback_config(1));
     let producers = ProducerRegistry::new();
-    sfu.create_room("room-alpha")
+    sfu.create_room("tenant-1", "room-alpha")
         .await
         .expect("alpha is created");
-    sfu.create_room("room-beta").await.expect("beta is created");
+    sfu.create_room("tenant-1", "room-beta")
+        .await
+        .expect("beta is created");
 
     let alpha_transport = sfu
-        .create_transport("room-alpha")
+        .create_transport("tenant-1", "room-alpha")
         .await
         .expect("alpha transport");
     let beta_transport = sfu
-        .create_transport("room-beta")
+        .create_transport("tenant-1", "room-beta")
         .await
         .expect("beta transport");
 
@@ -196,6 +201,7 @@ async fn a_cross_room_consume_is_rejected() {
     // Room A publishes a producer, authorized against room A.
     let publish = authorizer
         .authorize_publish(
+            "tenant-1",
             "room-alpha",
             &alpha_transport.transport_id(),
             audio_producer_options(),
@@ -209,6 +215,7 @@ async fn a_cross_room_consume_is_rejected() {
     // different room: refused.
     let refusal = authorizer
         .authorize_consume(
+            "tenant-1",
             "room-beta",
             &beta_transport.transport_id(),
             &producer_id,
@@ -226,9 +233,9 @@ async fn a_cross_room_consume_is_rejected() {
             assert_eq!(room_id.as_str(), "room-beta", "the refusing room is named");
             assert_eq!(*named, producer_id, "the producer is named");
             assert_eq!(
-                producer_room.as_ref().map(ToString::to_string),
-                Some("room-alpha".to_string()),
-                "the refusal names the room that actually authorized the producer"
+                producer_room.clone(),
+                Some(("tenant-1".to_string(), "room-alpha".to_string())),
+                "the refusal names the (tenant, room) that actually authorized the producer"
             );
         }
         other => panic!("expected CrossRoom, got {other:?}"),
@@ -250,6 +257,7 @@ async fn a_cross_room_consume_is_rejected() {
     // unusable.
     let grant = authorizer
         .authorize_consume(
+            "tenant-1",
             "room-alpha",
             &alpha_transport.transport_id(),
             &producer_id,
@@ -270,11 +278,11 @@ async fn a_cross_room_consume_is_rejected() {
 async fn a_consume_of_an_unknown_producer_is_rejected() {
     let sfu = Sfu::new(support::loopback_config(1));
     let producers = ProducerRegistry::new();
-    sfu.create_room("room-alpha")
+    sfu.create_room("tenant-1", "room-alpha")
         .await
         .expect("room is created");
     let transport = sfu
-        .create_transport("room-alpha")
+        .create_transport("tenant-1", "room-alpha")
         .await
         .expect("transport is created");
 
@@ -289,6 +297,7 @@ async fn a_consume_of_an_unknown_producer_is_rejected() {
     let authorizer = Authorizer::new(sfu.rooms(), sfu.transports(), &producers);
     let refusal = authorizer
         .authorize_consume(
+            "tenant-1",
             "room-alpha",
             &transport.transport_id(),
             &ghost,
@@ -312,17 +321,18 @@ async fn a_consume_of_an_unknown_producer_is_rejected() {
 async fn a_consume_in_an_unmapped_room_is_refused() {
     let sfu = Sfu::new(support::loopback_config(1));
     let producers = ProducerRegistry::new();
-    sfu.create_room("room-alpha")
+    sfu.create_room("tenant-1", "room-alpha")
         .await
         .expect("room is created");
     let transport = sfu
-        .create_transport("room-alpha")
+        .create_transport("tenant-1", "room-alpha")
         .await
         .expect("transport is created");
 
     let authorizer = Authorizer::new(sfu.rooms(), sfu.transports(), &producers);
     let publish = authorizer
         .authorize_publish(
+            "tenant-1",
             "room-alpha",
             &transport.transport_id(),
             audio_producer_options(),
@@ -332,6 +342,7 @@ async fn a_consume_in_an_unmapped_room_is_refused() {
 
     let refusal = authorizer
         .authorize_consume(
+            "tenant-1",
             "room-ghost",
             &transport.transport_id(),
             &publish.producer.id(),
@@ -353,23 +364,26 @@ async fn a_consume_in_an_unmapped_room_is_refused() {
 async fn a_consume_on_another_rooms_transport_is_refused() {
     let sfu = Sfu::new(support::loopback_config(1));
     let producers = ProducerRegistry::new();
-    sfu.create_room("room-alpha")
+    sfu.create_room("tenant-1", "room-alpha")
         .await
         .expect("alpha is created");
-    sfu.create_room("room-beta").await.expect("beta is created");
+    sfu.create_room("tenant-1", "room-beta")
+        .await
+        .expect("beta is created");
 
     let alpha_transport = sfu
-        .create_transport("room-alpha")
+        .create_transport("tenant-1", "room-alpha")
         .await
         .expect("alpha transport");
     let beta_transport = sfu
-        .create_transport("room-beta")
+        .create_transport("tenant-1", "room-beta")
         .await
         .expect("beta transport");
 
     let authorizer = Authorizer::new(sfu.rooms(), sfu.transports(), &producers);
     let publish = authorizer
         .authorize_publish(
+            "tenant-1",
             "room-alpha",
             &alpha_transport.transport_id(),
             audio_producer_options(),
@@ -380,6 +394,7 @@ async fn a_consume_on_another_rooms_transport_is_refused() {
     // Room A's producer, room A's room id, but room B's transport.
     let refusal = authorizer
         .authorize_consume(
+            "tenant-1",
             "room-alpha",
             &beta_transport.transport_id(),
             &publish.producer.id(),
@@ -401,17 +416,18 @@ async fn a_consume_on_another_rooms_transport_is_refused() {
 async fn removing_a_room_revokes_its_authorization() {
     let sfu = Sfu::new(support::loopback_config(1));
     let producers = ProducerRegistry::new();
-    sfu.create_room("room-alpha")
+    sfu.create_room("tenant-1", "room-alpha")
         .await
         .expect("room is created");
     let transport = sfu
-        .create_transport("room-alpha")
+        .create_transport("tenant-1", "room-alpha")
         .await
         .expect("transport is created");
 
     let authorizer = Authorizer::new(sfu.rooms(), sfu.transports(), &producers);
     let publish = authorizer
         .authorize_publish(
+            "tenant-1",
             "room-alpha",
             &transport.transport_id(),
             audio_producer_options(),
@@ -422,6 +438,7 @@ async fn removing_a_room_revokes_its_authorization() {
 
     authorizer
         .authorize_consume(
+            "tenant-1",
             "room-alpha",
             &transport.transport_id(),
             &producer_id,
@@ -430,9 +447,13 @@ async fn removing_a_room_revokes_its_authorization() {
         .await
         .expect("the consume is authorized while the room is mapped");
 
-    assert!(sfu.rooms().remove_room("room-alpha"), "the room is removed");
+    assert!(
+        sfu.rooms().remove_room("tenant-1", "room-alpha"),
+        "the room is removed"
+    );
     let refusal = authorizer
         .authorize_consume(
+            "tenant-1",
             "room-alpha",
             &transport.transport_id(),
             &producer_id,

@@ -43,11 +43,16 @@ async fn production_composition_is_jetstream_adapter() {
 
     let router_id = state
         .room_lifecycle
-        .join("room-wiring", "peer-1")
+        .join("tenant-wiring", "room-wiring", "peer-1")
         .await
         .unwrap();
     assert!(!router_id.is_empty(), "join must return a router_id");
-    assert_eq!(state.room_lifecycle.peer_count("room-wiring"), 1);
+    assert_eq!(
+        state
+            .room_lifecycle
+            .peer_count("tenant-wiring", "room-wiring"),
+        1
+    );
 
     // The trait chain records the tenant on the adapter and disposal
     // tombstones the compound record under the owning tenant only.
@@ -78,7 +83,7 @@ async fn composition_grace_and_tenant_flow_through_deferred_tombstone() {
     assert!(state.room_lifecycle.is_jetstream());
     state
         .room_lifecycle
-        .join("room-wiring-grace", "peer-1")
+        .join("tenant-wiring", "room-wiring-grace", "peer-1")
         .await
         .unwrap();
 
@@ -127,7 +132,7 @@ async fn spawned_write_failures_surface_on_the_write_error_log() {
     // The awaitable persist path surfaces the failure on the same
     // `record_write_error` surface the spawned `leave` closures use.
     let err = lifecycle
-        .persist_logged("room-fault", "router-fault")
+        .persist_logged("tenant-fault", "room-fault", "router-fault")
         .await
         .expect_err("a failing store must surface the write error");
     assert_eq!(err.to_string(), "store_backend: injected write failure");
@@ -144,7 +149,7 @@ async fn spawned_write_failures_surface_on_the_write_error_log() {
     let sfu2 = Arc::new(Sfu::new(signal::rtc::RtcConfig::default()));
     let healthy = JetStreamRoomLifecycle::in_memory(Arc::clone(&sfu2));
     healthy
-        .persist_logged("room-ok", "router-ok")
+        .persist_logged("tenant-ok", "room-ok", "router-ok")
         .await
         .expect("in-memory write must succeed");
     assert!(
