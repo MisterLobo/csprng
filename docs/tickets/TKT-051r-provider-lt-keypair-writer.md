@@ -125,6 +125,10 @@ The **linkage (`providers.user_id`)** is the responsibility of TKT-125p; until T
 | 2026-11-04 | Pass-3 verdict AC4: no-write bar now requires an executable unchanged-row assertion, not only PASS lines | AC4's bar previously passed on two `--- PASS` lines plus an `ErrProviderRowNotFound` source hit, which a test could satisfy while still writing. Fix: AC4 now pins the assertion mechanism — snapshot the provider row (all four blobs) before the `NoRow`/`MultipleRows` call, re-read the row after the call and assert equality, and assert the fake store's `updateCallCount == 0` — and its bar adds a source scan for `updateCallCount` in the test file in addition to the PASS lines, so a comment-only or PASS-only claim does not pass. Status stays `draft`; no AC is ticked. | Leave AC4 as PASS-lines only (rejected: vacuous green — a writing implementation passes it); require a comment asserting no-write (rejected: comments are not executable evidence). |
 | 2026-11-04 | Pass-4 verdict: dual ACCEPT, promotion loop closed at 4 passes (max 10) | Promotion pass 4 returned dual ACCEPT — technical lane ACCEPT with no blockers (impl grade B-, floor met) and lifecycle lane ACCEPT with no defects. The pass-4 verdicts were not previously recorded in this decision log, so this dated row appends them; the loop is closed at 4 passes, within the max-10 cap, and the log remains append-only with no prior row rewritten. Status flips draft to open in this commit. | Keep draft (rejected: dual ACCEPT with no blockers or defects leaves no HOLD basis to stay draft); record verdict in Audit only (rejected: decision log is the append-only record for promotion verdicts); continue to a 5th pass (rejected: loop closed at 4, within max 10, no defects to fix). |
 | 2026-11-04 | Implementation start (backend-dev): Status open → in-progress | User authorized 2026-11-04 dispatch of TKT-051r to backend-dev. Flip records implementer ownership of the slice (executing UPDATE + row-write proof + fail-closed extensions) before any code commit, per ticket-first workflow; README index mirrors the status. No scope change: AC1–AC6 as pinned. | Stay open during implementation (rejected: open means awaiting pickup; the slice is now being built). |
+| 2026-11-04 | Production lookup built in-handler: Bun lookup over the tenant handle opened from claims.TenantID | The Bun lookup needs a tenant-scoped *bun.DB, and no seam field carries one: AuthGRPCServer has TenantDBOpener + Tenants only. The handler therefore opens the handle via providerStoreTenantHandle (same claims-only tenancy as FetchProviderPubkey) and constructs authz.BunProviderRowLookup{DB: tdb} when ProviderRowLookupOverride is nil; injected fakes bypass the DB entirely, so the in-mem AC3/AC4 subtests need no venue. An unaddressable tenant returns the UNIMPLEMENTED linkage refusal (fail closed, no query) rather than UNAVAILABLE, so the refusal table's codes are unchanged. | Persist the DB handle on the lookup struct at composition time (rejected: the tenant differs per request; the handle is request-scoped). Open the handle before resolution in all paths (rejected: breaks the in-mem fail-closed subtests, which carry no tenant wiring). |
+| 2026-11-04 | Counted write fake connected via authz.ProviderKeysWriter seam | AC4 requires updateCallCount to observe the actual write path (promotion pass-4 non-blocking QA note: an orphan counter would pass the rg bar vacuously). The handler calls ProviderKeysWriterOverride when non-nil (fake) else authz.BunProviderKeysWriter{DB: tdb} (production), and calls it only after successful resolution; the fake's UpdateProviderLongTermKeys increments updateCallCount and row-overwrites its stored four blobs, so any write on a refusal path moves both the counter and the row snapshot. | Counter on the lookup fake (rejected: the lookup runs on refusal paths too — a counter there proves nothing about the write). Inline Bun UPDATE in the handler with no seam (rejected: leaves AC4 with no testable write-path hook). |
+| 2026-11-04 | AC4 before/after row snapshot rides the fake store's row (in-mem), not a venue read | Prerequisites already pin AC3/AC4 as in-mem ("ProviderRowLookupOverride fakes and a fake store and do NOT require the venue"), while AC4 pins an executable before/after row re-read on all four blobs. The fake store therefore holds a providers-row snapshot (the four blobs) seeded with sentinel bytes; the subtests clone it before the call and assert byte-equality after, alongside updateCallCount == 0. The same row-equality shape is additionally proven against the real venue in auth_grpc_provider_keypair_write_test.go (target row + untouched second row). | Venue-backed AC4 subtests (rejected: contradicts the pinned in-mem prerequisite and makes the refusal table depend on pgtest scheduling). Snapshot-only assertion without the counter (rejected: AC4 pins both). |
+| 2026-11-04 | Bun chain keeps NewUpdate().Model(...) on one line so the ticket's own rg bar matches | rg -U does not make `.` match newlines in ripgrep 15.2.0 (verified: a two-line NewUpdate()/Model() chain matches nothing, exit 1). The AC1 Bun-aware bar as pinned (rg -U 'NewUpdate\(\).*?Model...') can only pass if the chain head shares a line; the Set calls stay on following lines, which the ticket explicitly allows ("the Set calls may appear on following lines of the same chain"). No raw SQL is introduced — the strict UPDATE-text bar does not apply to a Bun builder, and the Bun-aware bar is the one satisfied. | Multi-line chain head (rejected: the ticket's pinned bar exits 1 on it — the bar is the contract). Raw UPDATE string to satisfy the strict bar (rejected: duplicates the Bun query in text; house migration/code rule is Bun for runtime queries). |
 
 ## Acceptance criteria
 
@@ -137,17 +141,46 @@ The **linkage (`providers.user_id`)** is the responsibility of TKT-125p; until T
 
 ## Verification
 
-Commands run and their evidence (implementer pastes outputs at close):
+Commands run and their evidence (implementer, backend-dev, 2026-11-04; QA gate and lead close pending — AC boxes left unticked):
 
 ```text
-cd apps/core && go test ./internal/server/ -run 'TestStoreProviderWrappedKeysWritesProviderKeys' -count=1 -v  → exit 0, --- PASS
-cd apps/core && go test ./internal/server/ -run 'TestProviderRowReadbackAfterStoreProviderWrappedKeys' -count=1 -v  → exit 0, --- PASS
-cd apps/core && go test ./internal/server/ -run 'TestStoreProviderWrappedKeysFailClosed/LinkageAbsent' -count=1 -v  → exit 0, --- PASS
-cd apps/core && go test ./internal/server/ -run 'TestStoreProviderWrappedKeysFailClosed/(NoRow|MultipleRows)' -count=1 -v  → exit 0, --- PASS
-rg -n 'updateCallCount' apps/core/internal/server/auth_grpc_provider_store_test.go  → exit 0 (AC4 unchanged-row assertion: updateCallCount == 0 plus before/after row re-read equality)
-rg -n "UPDATE.*providers.*pubkey.*wrapped_privkey.*wrapped_privkey_nonce.*kek_salt" apps/core/internal/server/ apps/core/internal/authz/ apps/core/internal/models/ --glob '!*_test.go'  → exit 0 (or Bun-aware rg -U NewUpdate().*?Model((*models.Provider)(nil)) alternative, multi-line tolerant)
-cd apps/core && go vet ./internal/server/ ./internal/authz/ ./internal/models/  → exit 0
-node scripts/gate-doc-integrity.mjs --quiet  → exit 0, REGRESSION 0 (docs-only fix verified at fix commit)
+$ cd apps/core && go test ./internal/server/ -run 'TestStoreProviderWrappedKeysWritesProviderKeys' -count=1 -v
+=== RUN   TestStoreProviderWrappedKeysWritesProviderKeys
+--- PASS: TestStoreProviderWrappedKeysWritesProviderKeys (0.06s)
+ok  github.com/csprng/core/internal/server  0.073s          (exit 0; AC1/AC5, live venue 15432)
+
+$ cd apps/core && go test ./internal/server/ -run 'TestProviderRowReadbackAfterStoreProviderWrappedKeys' -count=1 -v
+--- PASS: TestProviderRowReadbackAfterStoreProviderWrappedKeys (0.07s)
+ok  github.com/csprng/core/internal/server  0.087s          (exit 0; AC2)
+
+$ cd apps/core && go test ./internal/server/ -run 'TestStoreProviderWrappedKeysFailClosed/LinkageAbsent' -count=1 -v
+--- PASS: TestStoreProviderWrappedKeysFailClosed/LinkageAbsent (0.00s)   (exit 0; AC3)
+
+$ cd apps/core && go test ./internal/server/ -run 'TestStoreProviderWrappedKeysFailClosed/(NoRow|MultipleRows)' -count=1 -v
+--- PASS: TestStoreProviderWrappedKeysFailClosed/NoRow (0.00s)
+--- PASS: TestStoreProviderWrappedKeysFailClosed/MultipleRows (0.00s)   (exit 0; AC4)
+
+$ rg -n 'updateCallCount' apps/core/internal/server/auth_grpc_provider_store_test.go
+47:  updateCallCount int
+62:  f.updateCallCount++
+132:  require.Equal(t, 0, writer.updateCallCount, ... NoRow ...)
+181:  require.Equal(t, 0, writer.updateCallCount, ... MultipleRows ...)   (exit 0; AC4, plus before/after row re-read equality on all four blobs in the test body)
+
+$ rg -U -n 'NewUpdate\(\).*?Model\(\(\*models\.Provider\)\(nil\)\)' apps/core/internal/server/ apps/core/internal/authz/ --glob '!*_test.go'
+apps/core/internal/authz/provider_keypair.go:171:  res, err := w.DB.NewUpdate().Model((*models.Provider)(nil)).   (exit 0; AC1 Bun-aware bar; the Set calls with all four blobs follow on the next lines of the same chain; the strict raw-SQL UPDATE-text bar does not apply to the Bun builder and is not claimed)
+
+$ cd apps/core && go vet ./internal/server/ ./internal/authz/ ./internal/models/
+(exit 0, no findings; AC6)   +  go build ./... (exit 0)
+
+$ cd apps/core && go test ./internal/authz/ -count=1  → ok (10.9s)
+Pre-existing, out-of-slice (untouched paths, foreign-lane dirt in tree):
+$ cd apps/core && go test ./internal/models/ -count=1  → FAIL on
+  TestBookingSlotExclusionOnTemplateWhenChainApplied ("read the template
+  exclusion constraint: sql: no rows in result set") and
+  TestQualifiedTenantTableNames (tenant_abc qualified-name drift).
+  No file under apps/core/internal/models was modified by this slice;
+  these failures predate it (other lanes' in-flight models changes).
+  Recorded as an open follow-up for the models owner; not ticket scope.
 ```
 
 ## Audit
@@ -155,7 +188,8 @@ node scripts/gate-doc-integrity.mjs --quiet  → exit 0, REGRESSION 0 (docs-only
 | Phase | Owner | Gate | Result | Evidence |
 | ----- | ----- | ---- | ------ | -------- |
 | Draft | backend-lead | Promotion review pass 1 (technical + lifecycle, read-only) | HOLD | Both lanes returned HOLD (technical C+, lifecycle findings, 10 findings total). Fix set applied docs-only 2026-11-04; re-review required before dispatch. |
-| Implementation | (pending) | QA gate (testing + static) | (pending) | To be filled when implementation lands. |
+| Implementation | backend-dev | AC suites (AC1–AC5) + static (AC6) + build, implementer-run | PASS (pending QA gate + lead close) | All bars green on live venue 15432 (venue probed open before use; tests auto-skip if the pgtest pod were unscheduled — they ran, not skipped). WritesProviderKeys PASS (four blobs on caller's own row; second row unchanged); Readback PASS (FetchProviderPubkey + Bun re-read); FailClosed LinkageAbsent/NoRow/MultipleRows PASS with updateCallCount==0 + four-blob before/after equality; Bun-aware rg bar exit 0 (provider_keypair.go:171); go vet scoped exit 0; go build ./... exit 0; authz package ok. Ticket stays in-progress: AC boxes unticked by implementer; backend-testing + backend-qa + lead close + doc-integrity gate remain. |
+| Implementation | (pending) | QA gate (testing + static) | (pending) | To be filled by backend-testing/backend-qa; implementer evidence above, not a QA verdict. |
 
 ## Risks / open questions
 
@@ -172,15 +206,17 @@ node scripts/gate-doc-integrity.mjs --quiet  → exit 0, REGRESSION 0 (docs-only
 
 ## Files touched (TKT-051r)
 
-Census (verified by read/search 2026-11-04 — no implementation yet): no executing `UPDATE providers ... pubkey/wrapped_privkey/wrapped_privkey_nonce/kek_salt` (all four blobs) exists anywhere in `apps/core/internal/`; the only `UPDATE … providers` hit is the test-only schedule update (`default_schedule_id`, `apps/core/internal/models/tenant_integration_test.go:376`), which must not count toward AC1; no Go test named for the provider key write exists (`TestStoreProviderWrappedKeysWritesProviderKeys` is new); the authz seam and refusal shell from TKT-051o are landed and present. Expected implementation paths:
+Census (verified by read/search 2026-11-04 — no implementation yet): no executing `UPDATE providers ... pubkey/wrapped_privkey/wrapped_privkey_nonce/kek_salt` (all four blobs) existed anywhere in `apps/core/internal/`; the only `UPDATE … providers` hit was the test-only schedule update (`default_schedule_id`, `apps/core/internal/models/tenant_integration_test.go:376`), which did not count toward AC1; no Go test named for the provider key write existed (`TestStoreProviderWrappedKeysWritesProviderKeys` was new); the authz seam and refusal shell from TKT-051o were landed and present.
 
-| Path | Census / expected change |
-| ---- | ------------------------ |
-| `apps/core/internal/authz/provider_keypair.go` | Present (landed by TKT-051o): `ProviderRowLookup`, `ResolveProviderRowForStore`, sentinels. Expected: consumed as-is for row resolution; no change unless the seam needs a write-side hook. |
-| `apps/core/internal/server/auth_grpc.go` | Present: `StoreProviderWrappedKeys` refusal shell. Expected: executing `UPDATE` added behind successful resolution. |
-| `apps/core/internal/models/tenant.go` | Present: `Provider` model `Pubkey`/`WrappedPrivkey`/`WrappedPrivkeyNonce`/`KEKSalt` (all four blobs). Expected: used as the write target; no schema change. |
-| `apps/core/internal/server/auth_grpc_provider_store_test.go` | Present (landed by TKT-051o): `TestStoreProviderWrappedKeysFailClosed` with `LinkageAbsent`/`NoRow`/`MultipleRows`/`NoProviderRole` subtests and a four-blob `providerStoreReq()` fixture. Expected: consumed as-is for the AC3/AC4 subtest bars; the AC4 no-write assertion is added executably by this ticket via the pinned mechanism (fake store `updateCallCount == 0` plus before/after row re-read equality on all four blobs). |
-| `apps/core/internal/server/booking_workflow_read_test.go` | Present: `TestGetBookingReadPath` (Id-only, line 93) over an in-memory booking store. Expected: not touched by this ticket; AC2 does not use `GetBooking` (051r does not read-project — `GetBooking` returns only the booking `Envelope`, not the provider LT keypair). |
-| `apps/core/internal/server/auth_grpc_provider_keypair_write_test.go` | Absent (new, real spec). Expected: `TestStoreProviderWrappedKeysWritesProviderKeys` write-proof test (with the AC1 ownership behaviour assertion) and `TestProviderRowReadbackAfterStoreProviderWrappedKeys` AC2 provider-row readback (`FetchProviderPubkey` returns `pubkey`; row re-read asserts all four blobs). |
-| `docs/tickets/TKT-051r-provider-lt-keypair-writer.md` | Present (this ticket). Pass-3 fix set applied docs-only 2026-11-04; no implementation yet. |
-| `docs/tickets/README.md` | Present: TKT-051r index row priority cell `P4` → `—` (grandfathered, mismatch corrected). |
+**Final census (implementer, backend-dev, 2026-11-04 — all rows verified against the landed diff):**
+
+| Path | Final state |
+| ---- | ----------- |
+| `apps/core/internal/authz/provider_keypair.go` | **Modified:** added `BunProviderRowLookup` (production `ProviderIDsForUser` over `providers.user_id` on the tenant handle), `ProviderKeysWriter` interface, `BunProviderKeysWriter` (executing four-blob `NewUpdate().Model((*models.Provider)(nil))` + four `Set` + `Where("id = ?")`); updated stale 051o "stub" comments. No schema change. |
+| `apps/core/internal/server/auth_grpc.go` | **Modified:** handler now resolves the tenant handle from claims, builds the Bun lookup when no override is injected, executes the write via `ProviderKeysWriterOverride` (fake) or `BunProviderKeysWriter` (production) after successful resolution, returns the lengths-only response; `fetchWrappedKeysMiss` on 0 rows; `ProviderKeysWriterOverride` seam field; `providerStoreTenantHandle` helper. |
+| `apps/core/internal/models/tenant.go` | **Untouched** (read-only): `Provider` `Pubkey`/`WrappedPrivkey`/`WrappedPrivkeyNonce`/`KEKSalt` are the write target; no schema change, no migration. |
+| `apps/core/internal/server/auth_grpc_provider_store_test.go` | **Modified (extended):** counted `fakeProviderKeysWriter` implementing `authz.ProviderKeysWriter` (`updateCallCount` + row snapshot); `NoRow`/`MultipleRows` subtests now snapshot the four-blob row before the call, re-read after, assert equality, and assert `updateCallCount == 0` (AC4). |
+| `apps/core/internal/server/booking_workflow_read_test.go` | **Untouched** — AC2 does not use `GetBooking` (051r does not read-project). |
+| `apps/core/internal/server/auth_grpc_provider_keypair_write_test.go` | **New:** `TestStoreProviderWrappedKeysWritesProviderKeys` (AC1/AC5, ownership behaviour: target row is caller's own, second row's four blobs unchanged) and `TestProviderRowReadbackAfterStoreProviderWrappedKeys` (AC2: `FetchProviderPubkey` + Bun lookup + row re-read). |
+| `docs/tickets/TKT-051r-provider-lt-keypair-writer.md` | **This ticket:** implementation decisions (4 rows), Verification evidence, Audit implementer row; Status `in-progress`; AC boxes untouched (QA/lead own the tick). |
+| `docs/tickets/README.md` | **Modified:** index row mirrored `open` → `in-progress` (first commit). |
