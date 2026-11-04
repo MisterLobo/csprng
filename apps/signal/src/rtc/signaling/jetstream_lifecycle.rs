@@ -66,10 +66,22 @@ pub fn jetstream_client_name() -> String {
 /// Connect to a NATS server and return its JetStream context, naming the
 /// client `signal-${process_id}`. Production entry point; the hermetic
 /// suite never calls this (no live venue in tests).
+///
+/// If `NATS_TLS_CA` is set, the PEM bundle at that path is
+/// loaded as additional root certificates (the in-cluster NATS serves TLS
+/// signed by the private `nats-tls` CA — `infrastructure/kustomize/infra/
+/// nats/nats.yaml`, which the system trust store does not know). Unset
+/// means the async-nats default root store only. A set-but-unreadable
+/// path fails the connect closed rather than falling back to plaintext.
 pub async fn connect_jetstream(
     server: &str,
 ) -> Result<async_nats::jetstream::Context, async_nats::Error> {
-    let options = async_nats::ConnectOptions::new().name(jetstream_client_name());
+    let mut options = async_nats::ConnectOptions::new().name(jetstream_client_name());
+    if let Ok(ca_file) = std::env::var("NATS_TLS_CA")
+        && !ca_file.is_empty()
+    {
+        options = options.add_root_certificates(ca_file.into());
+    }
     let client = async_nats::connect_with_options(server, options).await?;
     Ok(async_nats::jetstream::new(client))
 }
