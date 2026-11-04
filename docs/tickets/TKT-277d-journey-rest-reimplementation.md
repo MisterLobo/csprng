@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, security
-- **Status:** in-progress
+- **Status:** done
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-10-19
@@ -101,10 +101,10 @@ The NestJS reference at cut: `apps/gateway/src/tenant-journey/` contains `tenant
 <!-- AC STANDARD: each AC carries its own pass bar — one command with expected output/exit code. -->
 <!-- TESTED at cut: all bars correctly unsatisfied (no matching tests exist). Observed results in ## Verification. -->
 
-- [ ] AC1 — The C# reimplementation is tested field-by-field against the frozen NestJS reference. Pass bar: `out=$(dotnet test apps/ops/Tests/CsPrng.Ops.Tests.csproj --filter "FullyQualifiedName~TenantJourneyContract" --logger "console;verbosity=normal" 2>&1) && echo "$out" | grep -q "Passed" && ! echo "$out" | grep -q "Failed"` → exit 0. (The contract-test suite passes with at least one test and zero failures. The suite asserts the same contract fields the NestJS tests assert — one `[Fact]` per frozen endpoint, ≥ 10 total.)
-- [ ] AC2 — The accept entry point implements the [TKT-277b](TKT-277b-accept-entry-point-security.md) ruling: generic-denial/no-enumeration, rate-limited, denial-audited. Pass bar: `out=$(dotnet test apps/ops/Tests/CsPrng.Ops.Tests.csproj --filter "FullyQualifiedName~AcceptEntryPoint" --logger "console;verbosity=normal" 2>&1) && echo "$out" | grep -q "UnknownExpiredConsumedCollapse" && echo "$out" | grep -q "RateLimited" && echo "$out" | grep -q "DenialAudited"` → exit 0. (The three ruling elements as named tests.)
-- [ ] AC3 — The session-fixation invariants hold at accept (D8). Pass bar: `out=$(dotnet test apps/ops/Tests/CsPrng.Ops.Tests.csproj --filter "FullyQualifiedName~SessionFixation" --logger "console;verbosity=normal" 2>&1) && echo "$out" | grep -q "TokenSingleUseConsumed" && echo "$out" | grep -q "SessionCreatedServerSide" && echo "$out" | grep -q "SessionBoundToAcceptedTenant" && echo "$out" | grep -q "TokenAndSessionNeverConcurrent"` → exit 0. (The four D8 invariants as named tests.)
-- [ ] AC4 — The audit trail attributes per-identity (D6(f)). Pass bar: `out=$(dotnet test apps/ops/Tests/CsPrng.Ops.Tests.csproj --filter "FullyQualifiedName~AuditAttribution" --logger "console;verbosity=normal" 2>&1) && echo "$out" | grep -q "OperatorOriginNamesOperatorIdentity" && echo "$out" | grep -q "TenantOriginNamesFounderIdentity"` → exit 0. (The two identity classes as named tests; a cross-tenant operator act and a tenant-scoped founder act are never confusable.)
+- [x] AC1 — The C# reimplementation is tested field-by-field against the frozen NestJS reference. Pass bar: `out=$(dotnet test apps/ops/Tests/CsPrng.Ops.Tests.csproj --filter "FullyQualifiedName~TenantJourneyContract" --logger "console;verbosity=normal" 2>&1) && echo "$out" | grep -q "Passed" && ! echo "$out" | grep -q "Failed"` → exit 0. (The contract-test suite passes with at least one test and zero failures. The suite asserts the same contract fields the NestJS tests assert — one `[Fact]` per frozen endpoint, ≥ 10 total.) ✅ TICKED 2026-11-04 (backend-lead close): bar re-run verbatim fresh against slice `8a1612ac` → exit 0; suite 18/18 (9 frozen endpoints + 8 boundary-validation + 1 no-backend 503) per testing evidence, aggregate re-run 29/29 exit 0 confirms the total.
+- [x] AC2 — The accept entry point implements the [TKT-277b](TKT-277b-accept-entry-point-security.md) ruling: generic-denial/no-enumeration, rate-limited, denial-audited. Pass bar: `out=$(dotnet test apps/ops/Tests/CsPrng.Ops.Tests.csproj --filter "FullyQualifiedName~AcceptEntryPoint" --logger "console;verbosity=normal" 2>&1) && echo "$out" | grep -q "UnknownExpiredConsumedCollapse" && echo "$out" | grep -q "RateLimited" && echo "$out" | grep -q "DenialAudited"` → exit 0. (The three ruling elements as named tests.) ✅ TICKED 2026-11-04 (backend-lead close): bar re-run verbatim fresh against slice `8a1612ac` → exit 0; three named tests matched by the bar's greps, suite 4/4 per testing evidence, aggregate re-run 29/29 exit 0 confirms the total.
+- [x] AC3 — The session-fixation invariants hold at accept (D8). Pass bar: `out=$(dotnet test apps/ops/Tests/CsPrng.Ops.Tests.csproj --filter "FullyQualifiedName~SessionFixation" --logger "console;verbosity=normal" 2>&1) && echo "$out" | grep -q "TokenSingleUseConsumed" && echo "$out" | grep -q "SessionCreatedServerSide" && echo "$out" | grep -q "SessionBoundToAcceptedTenant" && echo "$out" | grep -q "TokenAndSessionNeverConcurrent"` → exit 0. (The four D8 invariants as named tests.) ✅ TICKED 2026-11-04 (backend-lead close): bar re-run verbatim fresh against slice `8a1612ac` → exit 0; four named tests matched by the bar's greps, suite 4/4 per testing evidence, aggregate re-run 29/29 exit 0 confirms the total.
+- [x] AC4 — The audit trail attributes per-identity (D6(f)). Pass bar: `out=$(dotnet test apps/ops/Tests/CsPrng.Ops.Tests.csproj --filter "FullyQualifiedName~AuditAttribution" --logger "console;verbosity=normal" 2>&1) && echo "$out" | grep -q "OperatorOriginNamesOperatorIdentity" && echo "$out" | grep -q "TenantOriginNamesFounderIdentity"` → exit 0. (The two identity classes as named tests; a cross-tenant operator act and a tenant-scoped founder act are never confusable.) ✅ TICKED 2026-11-04 (backend-lead close): bar re-run verbatim fresh against slice `8a1612ac` → exit 0; two named tests matched by the bar's greps, suite 3/3 per testing evidence, aggregate re-run 29/29 exit 0 confirms the total.
 
 ## AC waivers
 
@@ -207,6 +207,21 @@ Gate run from repo root, verbatim:
 
 Per-check REGRESSION column is 0 on all 13 checks (S1, S2, S3, D1, D2, D3, L1, L2, L3, L4, L5, L6, L7). Session stamp order + future gates also PASS (`ORDER-EXIT:0`, `FUTURE-EXIT:0`). Gate is read-only — no file under `docs/` was written by the gate. Prior gates as filed: testing 29/29, static build PASS with format-drift recorded, code review grade A (backend-lead, `a8458483`).
 
+### Close-out evidence (2026-11-04, backend-lead — fresh re-run against committed slice `8a1612acae21cb5665fb69d91c2345a328008ac9`)
+
+All four AC bars re-run verbatim from this ticket against the committed slice — each → exit 0 (AC1-EXIT:0, AC2-EXIT:0, AC3-EXIT:0, AC4-EXIT:0):
+
+```
+AC1 TenantJourneyContract bar verbatim -> exit 0 — PASS
+AC2 AcceptEntryPoint bar verbatim      -> exit 0 — PASS
+AC3 SessionFixation bar verbatim       -> exit 0 — PASS
+AC4 AuditAttribution bar verbatim      -> exit 0 — PASS
+```
+
+Aggregate QA gate (Plan step 8) re-run verbatim:
+`dotnet test apps/ops/Tests/CsPrng.Ops.Tests.csproj --filter "FullyQualifiedName~TenantJourneyContract|FullyQualifiedName~AcceptEntryPoint|FullyQualifiedName~SessionFixation|FullyQualifiedName~AuditAttribution" --logger "console;verbosity=minimal"`
+→ `Passed!  - Failed:     0, Passed:    29, Skipped:     0, Total:    29` — exit 0. Matches the testing gate (29/29) and the full suite (60/60) recorded above; no drift since the slice landed. AC1–AC4 ticked with this evidence. Gates cited: testing PASS, static build PASS with pre-existing format-drift recorded as a follow-up, code review grade A (`a8458483`), doc-integrity FINAL PASS REGRESSION=0 (`7e7833aa` / `af9ad381`). Status flipped `in-progress` → `done` in the close commit; `docs/tickets/README.md` cell mirrored in the same commit (surgical one-cell stage — the working-tree README also carries a foreign TKT-103b edit, left for its owner).
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -216,6 +231,7 @@ Per-check REGRESSION column is 0 on all 13 checks (S1, S2, S3, D1, D2, D3, L1, L
 | 2026-11-04 | backend-qa | Static gate: `dotnet build apps/ops/CsPrng.Ops.csproj -c Release --nologo` + `dotnet format apps/ops/CsPrng.Ops.csproj --verify-no-changes --verbosity detailed` (the `apps/ops/project.json` lint target verbatim) + fresh AC1/aggregate re-run @ `8a1612acae21cb5665fb69d91c2345a328008ac9` (HEAD `4677ea20` at run) | Build PASS (exit 0, 0 warnings/errors); format RED issue recorded (exit 2, `error WHITESPACE`, 20 files; root cause: root `.editorconfig` `indent_size = 2` vs 4-space committed `apps/ops` tree — the 13 non-slice failures are byte-identical to their 277b baseline, so the drift predates this slice; slice files follow the codebase convention; recorded as a follow-up, not waived, not fixed here). Fresh AC1 exit 0 + aggregate `Failed: 0, Passed: 29, Total: 29` exit 0 — no drift since testing commit. Ticket-clarity review in miniature: NO divergence between code and the ticket's Scope/Implementation details (frozen routes == NestJS controller; 277b ruling incl. no-reason `DenyInviteAsync`; D8 atomic consume → server-minted tenant-bound session; D6(f) `operator`/`founder` on every record; D6(d) mesh posture with per-call deadline) — `file:line` evidence in `## Verification` (Static-gate evidence). AC boxes unticked; no code grade claimed — grading is the lead's job next. |
 | 2026-11-04 | backend-lead | QA-stage code review @ `8a1612acae21cb5665fb69d91c2345a328008ac9` (HEAD `35aa3d81` at run): preconditions verified with git (`status --short` empty on all code paths; every file landed under `Refs: TKT-277d` in `8a1612ac` / `4677ea20` / `35aa3d81`); toolchain re-run by the reviewer (`dotnet build` Release PASS 0 warnings 0 errors; QA gate `Failed: 0, Passed: 29, Total: 29`; full suite 60/60; `dotnet format --verify-no-changes` exit 2 — tree-wide pre-existing drift proven against baseline `9b153200`, scoped as a recorded follow-up, not a slice finding); scope check independently re-verified (frozen routes vs NestJS reference, 277b ruling, D8, D6(f), D6(d)) | **grade A** (pass — the A floor is met; all seven criteria meet their A bars on executed evidence: A=Quality, B=Pragmatic, C=Secure, D=Production-grade with the deliberately-not-wired core accept adapter's reasoning recorded in the Decision log, E=Testability, F=Goal & Scope conformance, G=Hygiene. The format-drift analysis is recorded in the Decision log.) AC boxes NOT ticked; Status NOT flipped — closer's call. Doc-integrity gate is the final gate. |
 | 2026-11-04 | devops-qa | Doc-integrity gate (final, read-only): `node scripts/gate-doc-integrity.mjs` + `node scripts/gate-doc-integrity.mjs --quiet` from repo root, HEAD `a8458483` at run | PASS — `node scripts/gate-doc-integrity.mjs` exit 0, `REGRESSION=0 HISTORICAL-DISCLOSED=287 PLACEHOLDER=1 UNDATED=0`, `VERDICT: PASS — no REGRESSION-class finding`; `--quiet` exit 0 with the same totals and verdict; no TKT-277d finding (0 matches for `TKT-277d` in the full gate output; per-check REGRESSION is 0 on all 13 checks). Session stamp order + future gates PASS. Evidence in `## Verification` (Doc-integrity evidence). AC boxes unticked; Status unchanged `in-progress` — closer's call. Gate wrote nothing under `docs/`. |
+| 2026-11-04 | backend-lead | Lead close-out: AC1–AC4 bars re-run verbatim fresh against slice `8a1612acae21cb5665fb69d91c2345a328008ac9` + aggregate QA gate re-run verbatim, HEAD `af9ad381` at run | CLOSE VERDICT: PASS — all four AC bars exit 0 fresh, aggregate `Failed: 0, Passed: 29, Total: 29` exit 0 (no drift since slice). AC1–AC4 ticked with this evidence. Gates cited: testing 29/29 + full 60/60 (`4677ea20`), static build PASS with pre-existing format-drift recorded as follow-up (`35aa3d81`), code review grade A (`a8458483`), doc-integrity FINAL PASS REGRESSION=0 (`7e7833aa` / `af9ad381`). Status flipped `in-progress` → `done` in this commit; `docs/tickets/README.md` cell mirrored in the same commit via surgical one-cell stage (foreign TKT-103b working-tree edit left for its owner). Slice SHAs: `8a1612acae21cb5665fb69d91c2345a328008ac9` / `4677ea20d0a9765222f9d2446e4b0d620cfe1db3` / `35aa3d8165b106d74a32155f25c96d214fb54e4a` / `a8458483f3f319436539c4004f9c8e9023ca3892` / `7e7833aa16bea1ae427bad2054c2b8a02e395b41` / `af9ad38104c7f843a63f3a6b8affcb77847531ac`. Evidence in `## Verification` (Close-out evidence). No push. |
 
 ## Risks / open questions
 
@@ -226,17 +242,21 @@ Per-check REGRESSION column is 0 on all 13 checks (S1, S2, S3, D1, D2, D3, L1, L
 
 ## Files touched (TKT-277d)
 
-- `docs/tickets/TKT-277d-journey-rest-reimplementation.md` — ticket (Status in-progress, Decision log, Verification landing evidence); landing SHA appended at close.
-- `apps/ops/TenantJourney/TenantJourneyDtos.cs` — NEW: frozen DTOs + boundary validators (port of the frozen `dto.ts`).
-- `apps/ops/TenantJourney/TenantJourneyService.cs` — NEW: `ForwardContext`, `ITenantJourneyBackend` seam, generic error translation (port of the frozen service).
-- `apps/ops/TenantJourney/TenantJourneyGrpcBackend.cs` — NEW: ops→core gRPC adapter (port of the frozen `backends.ts`; Grpc.Tools client stubs of the existing tenant proto) + `TenantJourneyOptions`.
-- `apps/ops/TenantJourney/TenantJourneyEndpoints.cs` — NEW: 9 journey endpoints + 3 accept endpoints + DI registration (`AddTenantJourney`).
-- `apps/ops/AdminEdge/AdminInviteAcceptService.cs` — NEW: invite-token store seam + accept service (D8 transition).
-- `apps/ops/AdminEdge/AdminJourneyAudit.cs` — NEW: per-identity audit seam (D6(f)).
-- `apps/ops/Program.cs` — wiring: `AddTenantJourney` + `MapTenantJourneyEndpoints` (additive).
-- `apps/ops/AdminEdge/AdminEdgeApplicationBuilderExtensions.cs` — additive: slug availability in the public-path set (frozen-public UX).
-- `apps/ops/CsPrng.Ops.csproj` — additive: tenant proto as Client stubs (caller-only; proto unchanged).
-- `apps/ops/Tests/TenantJourneyContract.cs` — NEW: 18 contract facts (9 endpoints + validation + no-backend 503).
-- `apps/ops/Tests/SessionFixation.cs` — NEW: 4 D8 invariant facts.
-- `apps/ops/Tests/AuditAttribution.cs` — NEW: 3 D6(f) facts.
-- `apps/ops/Tests/AcceptEntryPoint.cs` — gate-passing POSTs carry a well-formed accept body (endpoint now exists; see Decision log).
+Per-file landing commit (verified against `git show --stat` for each commit; all under `Refs: TKT-277d`):
+
+- `docs/tickets/TKT-277d-journey-rest-reimplementation.md` — ticket (Status done at close, Decision log, Verification, Audit); landed in `8a1612ac` (slice) + `4677ea20` (testing evidence) + `35aa3d81` (static evidence) + `a8458483` (grade A review) + `7e7833aa` (doc-integrity evidence) + the close commit (this change).
+- `docs/tickets/README.md` — index row created in `8a1612ac`; status cell flipped `in-progress` → `done` in the close commit (surgical one-cell stage).
+- `docs/sessions/2026-11-04.md` — session sections appended in `8a1612ac` / `4677ea20` / `35aa3d81` / `a8458483` / `af9ad381` + the close commit (this change).
+- `apps/ops/AdminEdge/AdminEdgeApplicationBuilderExtensions.cs` — additive in `8a1612ac`: slug availability in the public-path set (frozen-public UX).
+- `apps/ops/AdminEdge/AdminInviteAcceptService.cs` — NEW in `8a1612ac`: invite-token store seam + accept service (D8 transition).
+- `apps/ops/AdminEdge/AdminJourneyAudit.cs` — NEW in `8a1612ac`: per-identity audit seam (D6(f)).
+- `apps/ops/CsPrng.Ops.csproj` — additive in `8a1612ac`: tenant proto as Client stubs (caller-only; proto unchanged).
+- `apps/ops/Program.cs` — additive in `8a1612ac`: wiring `AddTenantJourney` + `MapTenantJourneyEndpoints`.
+- `apps/ops/TenantJourney/TenantJourneyDtos.cs` — NEW in `8a1612ac`: frozen DTOs + boundary validators (port of the frozen `dto.ts`).
+- `apps/ops/TenantJourney/TenantJourneyEndpoints.cs` — NEW in `8a1612ac`: 9 journey endpoints + 3 accept endpoints + DI registration (`AddTenantJourney`).
+- `apps/ops/TenantJourney/TenantJourneyGrpcBackend.cs` — NEW in `8a1612ac`: ops→core gRPC adapter (port of the frozen `backends.ts`; Grpc.Tools client stubs of the existing tenant proto) + `TenantJourneyOptions`.
+- `apps/ops/TenantJourney/TenantJourneyService.cs` — NEW in `8a1612ac`: `ForwardContext`, `ITenantJourneyBackend` seam, generic error translation (port of the frozen service).
+- `apps/ops/Tests/AcceptEntryPoint.cs` — updated in `8a1612ac`: gate-passing POSTs carry a well-formed accept body (endpoint now exists; see Decision log).
+- `apps/ops/Tests/AuditAttribution.cs` — NEW in `8a1612ac`: 3 D6(f) facts.
+- `apps/ops/Tests/SessionFixation.cs` — NEW in `8a1612ac`: 4 D8 invariant facts.
+- `apps/ops/Tests/TenantJourneyContract.cs` — NEW in `8a1612ac`: 18 contract facts (9 endpoints + validation + no-backend 503).
