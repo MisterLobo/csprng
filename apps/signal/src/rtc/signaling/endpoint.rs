@@ -47,13 +47,14 @@ use socketioxide::handler::ConnectHandler;
 
 use crate::rtc::Sfu;
 use crate::rtc::authorize::{Authorizer, ProducerRegistry};
+use crate::rtc::signaling::jetstream_lifecycle::JetStreamRoomLifecycle;
 use crate::rtc::signaling::{
     SignalingConfig,
     auth::{TicketValidator, now_secs},
     ice::{IceCandidate as TrickleCandidate, IceTrickle},
     offer_answer::OfferAnswerState,
     origin::OriginAllowlist,
-    room_lifecycle::{LeaveResult, RoomLifecycle, RoomLifecycleError, RoomLifecyclePort},
+    room_lifecycle::{LeaveResult, RoomLifecycleError, RoomLifecyclePort},
     turn_mint::TurnMinter,
     turn_revoke::TurnRevoker,
 };
@@ -649,6 +650,7 @@ async fn handle_join(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .insert(room_id.to_string(), tenant_id.to_string());
+    state.room_lifecycle.record_tenant(room_id, tenant_id);
     let router_id = match state.room_lifecycle.join(room_id, peer_id).await {
         Ok(router_id) => router_id,
         Err(e) => {
@@ -874,6 +876,7 @@ pub fn dispose_peer(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .insert(room_id.to_string(), tenant_id.to_string());
+    state.room_lifecycle.record_tenant(room_id, tenant_id);
 
     let room = state.room_lifecycle.leave(room_id, peer_id);
     if matches!(room, Ok(LeaveResult::RoomDestroyed)) {
@@ -925,27 +928,61 @@ fn handle_leave(
 }
 
 /// Create the signaling state from the config.
+///
+/// TKT-207r W2 production composition: the `Arc<dyn RoomLifecyclePort>`
+/// is the `JetStreamRoomLifecycle` adapter (hermetic in-memory mode —
+/// the no-infra dev/test backing behind the prod seam; live JetStream
+/// KV is the `create_signaling_state_jetstream` composition below).
+/// The in-process `RoomLifecycle` is consumed as the adapter's delegate
+/// (SFU/router lifetime + W1 grace timer, unchanged), never constructed
+/// directly here.
 #[must_use]
 pub fn create_signaling_state(config: SignalingConfig) -> SignalingState {
     let sfu = Arc::new(crate::rtc::Sfu::new(crate::rtc::RtcConfig::default()));
-    let turn_revoker = Arc::new(TurnRevoker::new());
-    // TKT-207q W1: the grace-period timer sits inside the lifecycle between
-    // the peer count reaching zero and the final `remove_room`; the teardown
-    // hook tombstones the room only once the window elapses with no rejoin.
-    // The duration comes from the config carrier — never a literal here.
-    // TKT-207r W2: the hook resolves the room's Core-attested tenant from
-    // the shared `room_tenants` map (recorded at join/dispose) so the
-    // deferred tombstone is the compound (tenant, room) record; with no
-    // tenant recorded, a legacy bare tombstone is written — a bare
-    // revocation is safer than no revocation.
-    let lifecycle_impl = RoomLifecycle::with_grace_period(
-        Arc::clone(&sfu),
-        std::time::Duration::from_secs(u64::from(config.grace_period_duration_secs)),
+    let grace_period = std::time::Duration::from_secs(u64::from(config.grace_period_duration_secs));
+    let lifecycle: Arc<dyn RoomLifecyclePort> = Arc::new(
+        JetStreamRoomLifecycle::in_memory_with_grace(Arc::clone(&sfu), grace_period),
     );
+    wire_signaling_state(config, sfu, lifecycle)
+}
+
+/// Production composition with live JetStream KV: connect to the NATS
+/// server (client name `signal-${process_id}`) and build the
+/// `JetStreamRoomLifecycle` over the real `async_nats::jetstream::Context`
+/// (`Tombstones/Sessions` KV buckets). Construction failure is surfaced,
+/// never silently replaced with the in-memory mode — a production boot
+/// that cannot reach JetStream must fail closed, not serve volatile
+/// session state (criterion D: the dev mode refuses to be the prod mode).
+pub async fn create_signaling_state_jetstream(
+    config: SignalingConfig,
+    nats_server: &str,
+) -> Result<SignalingState, async_nats::Error> {
+    let sfu = Arc::new(crate::rtc::Sfu::new(crate::rtc::RtcConfig::default()));
+    let grace_period = std::time::Duration::from_secs(u64::from(config.grace_period_duration_secs));
+    let lifecycle =
+        JetStreamRoomLifecycle::connect(nats_server, Arc::clone(&sfu), grace_period).await?;
+    Ok(wire_signaling_state(config, sfu, Arc::new(lifecycle)))
+}
+
+/// Assemble the shared signaling state around a room lifecycle: the
+/// TKT-207q W1 grace-period timer sits inside the lifecycle between the
+/// peer count reaching zero and the final `remove_room`; the teardown
+/// hook tombstones the room only once the window elapses with no rejoin.
+/// The TKT-207r W2 hook resolves the room's Core-attested tenant from
+/// the shared `room_tenants` map (recorded at join/dispose) so the
+/// deferred tombstone is the compound (tenant, room) record; with no
+/// tenant recorded, a legacy bare tombstone is written — a bare
+/// revocation is safer than no revocation.
+fn wire_signaling_state(
+    config: SignalingConfig,
+    sfu: Arc<Sfu>,
+    lifecycle: Arc<dyn RoomLifecyclePort>,
+) -> SignalingState {
+    let turn_revoker = Arc::new(TurnRevoker::new());
     let room_tenants: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
     let hook_revoker = Arc::clone(&turn_revoker);
     let hook_tenants = Arc::clone(&room_tenants);
-    lifecycle_impl.set_teardown_hook(Arc::new(move |room_id: &str| {
+    lifecycle.set_teardown_hook(Arc::new(move |room_id: &str| {
         let tenant = hook_tenants
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -960,7 +997,6 @@ pub fn create_signaling_state(config: SignalingConfig) -> SignalingState {
             }
         }
     }));
-    let lifecycle: Arc<dyn RoomLifecyclePort> = Arc::new(lifecycle_impl);
 
     SignalingState {
         validator: Arc::new(TicketValidator::new(&config)),

@@ -151,6 +151,18 @@ impl std::error::Error for StoreError {}
 enum StoreBacking {
     Memory(Arc<Mutex<HashMap<String, SessionState>>>),
     JetStream(Box<async_nats::jetstream::Context>),
+    /// Hermetic fault-injection backend (dev/test only): every CRUD op
+    /// fails with a `StoreError::Backend`. Exists so the write-error
+    /// surfacing path (TKT-207r fix lane 2) is exercised without a live
+    /// NATS venue. Never used in the production composition.
+    Unavailable(String),
+}
+
+impl StoreBacking {
+    /// Whether this backing is the no-infra in-memory dev/test mode.
+    fn is_memory(&self) -> bool {
+        matches!(self, Self::Memory(_))
+    }
 }
 
 impl std::fmt::Debug for StoreBacking {
@@ -158,6 +170,7 @@ impl std::fmt::Debug for StoreBacking {
         match self {
             Self::Memory(_) => write!(f, "Memory"),
             Self::JetStream(_) => write!(f, "JetStream"),
+            Self::Unavailable(_) => write!(f, "Unavailable"),
         }
     }
 }
@@ -198,6 +211,17 @@ impl JetStreamSessionStore {
         Arc::new(Mutex::new(HashMap::new()))
     }
 
+    /// Hermetic fault-injection mode (dev/test only): every CRUD op
+    /// fails with `StoreError::Backend(reason)`. Lets tests prove the
+    /// write-error surfacing path without a live NATS venue. Never used
+    /// by the production composition.
+    #[must_use]
+    pub fn unavailable(reason: impl Into<String>) -> Self {
+        Self {
+            backing: StoreBacking::Unavailable(reason.into()),
+        }
+    }
+
     /// Prod mode: JetStream KV behind the real `async_nats` context.
     #[must_use]
     pub fn with_context(context: async_nats::jetstream::Context) -> Self {
@@ -212,6 +236,12 @@ impl JetStreamSessionStore {
         matches!(self.backing, StoreBacking::JetStream(_))
     }
 
+    /// Whether this store is the no-infra in-memory dev/test mode.
+    #[must_use]
+    pub fn is_memory_backed(&self) -> bool {
+        self.backing.is_memory()
+    }
+
     /// Synchronous save for the in-memory backend (the synchronous trait
     /// `leave` cannot `.await`). No-op returning `false` on the JetStream
     /// backend, where callers must use [`Self::save_session_state`].
@@ -223,7 +253,7 @@ impl JetStreamSessionStore {
                     .insert(state.session_id.clone(), state.clone());
                 true
             }
-            StoreBacking::JetStream(_) => false,
+            StoreBacking::JetStream(_) | StoreBacking::Unavailable(_) => false,
         }
     }
 
@@ -236,7 +266,7 @@ impl JetStreamSessionStore {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .get(session_id)
                 .cloned(),
-            StoreBacking::JetStream(_) => None,
+            StoreBacking::JetStream(_) | StoreBacking::Unavailable(_) => None,
         }
     }
 
@@ -249,7 +279,7 @@ impl JetStreamSessionStore {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .remove(session_id)
                 .is_some(),
-            StoreBacking::JetStream(_) => false,
+            StoreBacking::JetStream(_) | StoreBacking::Unavailable(_) => false,
         }
     }
 
@@ -271,6 +301,7 @@ impl JetStreamSessionStore {
                     .map_err(|e| StoreError::Backend(e.to_string()))?;
                 Ok(())
             }
+            StoreBacking::Unavailable(reason) => Err(StoreError::Backend(reason.clone())),
         }
     }
 
@@ -298,6 +329,7 @@ impl JetStreamSessionStore {
                     None => Ok(None),
                 }
             }
+            StoreBacking::Unavailable(reason) => Err(StoreError::Backend(reason.clone())),
         }
     }
 
@@ -316,6 +348,7 @@ impl JetStreamSessionStore {
                     .await
                     .map_err(|e| StoreError::Backend(e.to_string()))
             }
+            StoreBacking::Unavailable(reason) => Err(StoreError::Backend(reason.clone())),
         }
     }
 
@@ -352,6 +385,7 @@ impl JetStreamSessionStore {
                 .map(|_| ())
                 .map_err(|e| StoreError::Backend(e.to_string()))
             }
+            StoreBacking::Unavailable(reason) => Err(StoreError::Backend(reason.clone())),
         }
     }
 
@@ -383,6 +417,7 @@ impl JetStreamSessionStore {
                     .map_err(|e| StoreError::Backend(e.to_string()))?
                     .is_some())
             }
+            StoreBacking::Unavailable(reason) => Err(StoreError::Backend(reason.clone())),
         }
     }
 }
@@ -445,6 +480,13 @@ pub struct JetStreamRoomLifecycle {
     room_peers: Mutex<HashMap<String, Vec<String>>>,
     /// Grace duration consumed from W1's `SignalingConfig` carrier.
     grace_period: Duration,
+    /// Observability surface for durable-write failures that the
+    /// synchronous trait methods cannot return (TKT-207r fix lane 2):
+    /// every failed spawned save/delete lands here with its `room_id`
+    /// context, is traced at error level, and is returned by
+    /// [`Self::write_errors`]. Pre-fix behavior (`let _ = …`) swallowed
+    /// these errors silently.
+    write_errors: Arc<Mutex<Vec<String>>>,
 }
 
 impl std::fmt::Debug for JetStreamRoomLifecycle {
@@ -539,6 +581,7 @@ impl JetStreamRoomLifecycle {
             room_tenants: Mutex::new(HashMap::new()),
             room_peers: Mutex::new(HashMap::new()),
             grace_period,
+            write_errors: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -589,7 +632,52 @@ impl JetStreamRoomLifecycle {
 
     /// Whether the store is the in-memory (test) backend.
     fn is_memory_backed(&self) -> bool {
-        !self.store.is_jetstream_backed()
+        self.store.is_memory_backed()
+    }
+
+    /// Whether the durable store is backed by live JetStream KV.
+    #[must_use]
+    pub fn is_live_kv(&self) -> bool {
+        self.store.is_jetstream_backed()
+    }
+
+    /// Install the final-teardown hook on the delegate's W1 grace timer
+    /// (the signaling plane wires the tombstone here).
+    pub fn set_teardown_hook(&self, hook: super::room_lifecycle::TeardownHook) {
+        self.inner.set_teardown_hook(hook);
+    }
+
+    /// Record a durable-write failure on the write-error surface: the
+    /// entry carries `room_id` context, is traced at error level, and is
+    /// returned by [`Self::write_errors`]. This is the surface the
+    /// spawned save/delete closures report through — a failed durable
+    /// write is observable, never swallowed.
+    pub fn record_write_error(&self, room_id: &str, detail: &str) {
+        push_write_error(&self.write_errors, room_id, detail);
+    }
+
+    /// Snapshot of durable-write failures recorded by this lifecycle.
+    #[must_use]
+    pub fn write_errors(&self) -> Vec<String> {
+        self.write_errors
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// Persist the current session snapshot for `room_id` and surface any
+    /// store failure on the write-error log before returning it. The
+    /// awaitable sibling of the spawned `leave` writes — the error path
+    /// it exercises is the same `record_write_error` the spawned closures
+    /// use (TKT-207r fix lane 2).
+    pub async fn persist_logged(&self, room_id: &str, router_id: &str) -> Result<(), StoreError> {
+        match self.persist(room_id, router_id, None).await {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                self.record_write_error(room_id, &e.to_string());
+                Err(e)
+            }
+        }
     }
 
     /// Persist the post-join/post-leave session record. Store failures are
@@ -656,11 +744,17 @@ impl JetStreamRoomLifecycle {
             grace_duration_secs: self.grace_period.as_secs() as u32,
         };
         if self.is_memory_backed() {
-            self.store.save_memory(&state);
+            if !self.store.save_memory(&state) {
+                self.record_write_error(room_id, "save_memory returned false");
+            }
         } else {
             let store = self.store.clone();
+            let errors = Arc::clone(&self.write_errors);
+            let room_id = room_id.to_string();
             spawn_store_write(async move {
-                let _ = store.save_session_state(&state).await;
+                if let Err(e) = store.save_session_state(&state).await {
+                    push_write_error(&errors, &room_id, &e.to_string());
+                }
             });
         }
     }
@@ -672,12 +766,29 @@ impl JetStreamRoomLifecycle {
             self.store.delete_memory(room_id);
         } else {
             let store = self.store.clone();
+            let errors = Arc::clone(&self.write_errors);
             let room_id = room_id.to_string();
             spawn_store_write(async move {
-                let _ = store.delete_session_state(&room_id).await;
+                if let Err(e) = store.delete_session_state(&room_id).await {
+                    push_write_error(&errors, &room_id, &e.to_string());
+                }
             });
         }
     }
+}
+
+/// Append a durable-write failure to the write-error log with the
+/// `room_id` context and trace it at error level. Shared by the spawned
+/// save/delete closures and every awaitable persist path — a failed
+/// durable write is observable on two surfaces (log + traced error),
+/// never swallowed.
+fn push_write_error(errors: &Arc<Mutex<Vec<String>>>, room_id: &str, detail: &str) {
+    let entry = format!("room={room_id} durable write failed: {detail}");
+    tracing::error!(room_id, "jetstream durable write failed: {detail}");
+    errors
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push(entry);
 }
 
 fn now_unix() -> u64 {
@@ -737,6 +848,18 @@ impl RoomLifecyclePort for JetStreamRoomLifecycle {
 
     fn peer_count(&self, room_id: &str) -> usize {
         self.inner.peer_count(room_id)
+    }
+
+    fn record_tenant(&self, room_id: &str, tenant_id: &str) {
+        JetStreamRoomLifecycle::record_tenant(self, room_id, tenant_id);
+    }
+
+    fn set_teardown_hook(&self, hook: super::room_lifecycle::TeardownHook) {
+        JetStreamRoomLifecycle::set_teardown_hook(self, hook);
+    }
+
+    fn is_jetstream(&self) -> bool {
+        true
     }
 }
 

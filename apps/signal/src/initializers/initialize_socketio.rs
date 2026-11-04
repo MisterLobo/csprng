@@ -74,9 +74,33 @@ impl Initializer for SocketioServerInitializer {
 
         tokio::spawn(async move {
             // Signaling state (state contains Arc<TicketValidator> custom).
-            let state = crate::rtc::signaling::endpoint::create_signaling_state(
-                crate::rtc::signaling::SignalingConfig::default(),
-            );
+            // TKT-207r W2 production composition: with `SIGNAL_JETSTREAM_URL`
+            // set, the lifecycle is backed by live JetStream KV; a connect
+            // failure is fail-closed (refuse to serve with the volatile
+            // in-memory mode — the dev mode must not be the prod mode).
+            // Unset (default/empty): the hermetic in-memory-backed
+            // JetStream composition above.
+            let state = match std::env::var("SIGNAL_JETSTREAM_URL") {
+                Ok(url) if !url.is_empty() => {
+                    match crate::rtc::signaling::endpoint::create_signaling_state_jetstream(
+                        crate::rtc::signaling::SignalingConfig::default(),
+                        &url,
+                    )
+                    .await
+                    {
+                        Ok(state) => state,
+                        Err(e) => {
+                            eprintln!(
+                                "signal jetstream connect failed ({e}); refusing to serve with in-memory lifecycle"
+                            );
+                            return;
+                        }
+                    }
+                }
+                _ => crate::rtc::signaling::endpoint::create_signaling_state(
+                    crate::rtc::signaling::SignalingConfig::default(),
+                ),
+            };
             if std::env::var("CSPRNG_DEV_ISSUER").as_deref() == Ok("1") {
                 use crate::rtc::signaling::auth::{re_stamp_test_jwks, seed_test_jwks};
                 let now = std::time::SystemTime::now()

@@ -22,7 +22,7 @@ use crate::rtc::Sfu;
 /// Final-teardown hook: runs once after `remove_room` when a grace-period
 /// teardown finalizes (the signaling plane wires the as-is
 /// `tombstone(room_id)` here).
-type TeardownHook = Arc<dyn Fn(&str) + Send + Sync>;
+pub type TeardownHook = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// Errors from room lifecycle operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -377,6 +377,10 @@ impl RoomLifecyclePort for RoomLifecycle {
 
     fn peer_count(&self, room_id: &str) -> usize {
         RoomLifecycle::peer_count(self, room_id)
+    }
+
+    fn set_teardown_hook(&self, hook: TeardownHook) {
+        RoomLifecycle::set_teardown_hook(self, hook);
     }
 }
 

@@ -224,6 +224,10 @@ path = "tests/rtc_jetstream_tenant.rs"
 name = "rtc_jetstream_grace"
 path = "tests/rtc_jetstream_grace.rs"
 
+[[test]]
+name = "rtc_jetstream_wiring"
+path = "tests/rtc_jetstream_wiring.rs"
+
 [build-dependencies]
 tonic-prost-build = "0.14"
 

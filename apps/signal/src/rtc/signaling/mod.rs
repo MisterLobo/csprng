@@ -37,7 +37,7 @@ pub use jetstream_lifecycle::{
     JetStreamRoomLifecycle, JetStreamSessionStore, SessionState, StoreError, jetstream_client_name,
 };
 pub use origin::{OriginAllowlist, OriginError};
-pub use room_lifecycle::{LeaveResult, RoomLifecycle, RoomLifecycleError};
+pub use room_lifecycle::{LeaveResult, RoomLifecycle, RoomLifecycleError, TeardownHook};
 pub use turn_mint::{TurnCredential, TurnMinter, TurnMinterError};
 pub use turn_revoke::{TurnRevoker, TurnRevokerError};
 
@@ -67,6 +67,28 @@ pub trait RoomLifecyclePort: Send + Sync + std::fmt::Debug {
 
     /// Get the current peer count for a room — the sum over its peer keys.
     fn peer_count(&self, room_id: &str) -> usize;
+
+    /// Record the Core-attested tenant for a room (TKT-207r W2).
+    ///
+    /// The trait's `join` carries no tenant operand, so the endpoint
+    /// records the tenant from the validated join-ticket claims here.
+    /// Default no-op; the JetStream impl keeps it for its persisted
+    /// `SessionState` and tombstone writes.
+    fn record_tenant(&self, _room_id: &str, _tenant_id: &str) {}
+
+    /// Install the final-teardown hook (the signaling plane wires the
+    /// tombstone here). Default no-op; both in-process impls forward it
+    /// to the W1 grace timer they delegate to.
+    fn set_teardown_hook(&self, _hook: TeardownHook) {}
+
+    /// Whether this composition is the JetStream durable-persistence
+    /// adapter (TKT-207r W2). Default `false` (in-process). The
+    /// hermetic in-memory mode of the JetStream class still returns
+    /// `true` — the adapter class is wired; live KV is the store's
+    /// `is_jetstream_backed` distinction.
+    fn is_jetstream(&self) -> bool {
+        false
+    }
 }
 
 /// Configuration for the signaling plane.
