@@ -5,9 +5,9 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, architecture
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** backend-lead (dispatch pointer; design W1 closed by TKT-207l / ADR-022b, W2 impl pointer pending TKT-207r creation / backend-dev / signal adapter seam)
-- **Agents (lifecycle):** supervisor (author/cutter, 2026-10-24); backend-dev (implementer, W1: in-progress 2026-11-04 — grace-period timer + teardown hook + hermetic suite; W2: pending — TKT-207r creation, JetStream adapter seam); backend-testing (W1 scoped cargo gate, 2026-11-04); backend-qa (W1 static gate, 2026-11-04); devops-qa (W1 doc-integrity gate, 2026-11-04); backend-lead (QA-stage code review, 2026-11-04 — REQUESTED-CHANGES precondition 1 fails, no grade; RE-RUN 2026-11-04 — grade A, see Audit row); QA (pending — item to ticket: team-lead QA-stage code review grade A/A+ for W1, blocker on close); closer (pending — team lead; W1 + W2)
+- **Agents (lifecycle):** supervisor (author/cutter, 2026-10-24); backend-dev (implementer, W1: in-progress 2026-11-04 — grace-period timer + teardown hook + hermetic suite; W2: pending — TKT-207r creation, JetStream adapter seam); backend-testing (W1 scoped cargo gate, 2026-11-04); backend-qa (W1 static gate, 2026-11-04); devops-qa (W1 doc-integrity gate, 2026-11-04); backend-lead (QA-stage code review, 2026-11-04 — REQUESTED-CHANGES precondition 1 fails, no grade; RE-RUN 2026-11-04 — grade A, see Audit row); QA (pending — item to ticket: team-lead QA-stage code review grade A/A+ for W1, blocker on close); closer (backend-lead team lead; **CLOSED 2026-11-04 — Status done, close verdict below**; W2 handoff to TKT-207r, not started in this delegation)
 - **Created:** 2026-10-24
 - **Linked sessions:** `docs/sessions/2026-10-22.md` (TKT-207l close + `ADR-022b` acceptance — scoped to what that log actually carries: `rg TKT-207q docs/sessions/2026-10-22.md` → 0 hits, so no W1-cut or durable-session naming is claimed from it); `docs/sessions/2026-10-24.md` (W1 cut, plus the promotion review-loop record — the pass-1 review-loop section was appended AFTER the cut)
 
@@ -155,15 +155,28 @@ node scripts/gate-session-stamp-order.mjs → PASS (1450 stamps, 0 violations); 
 migration-policy check: git show 4a8fc362 --stat → no migration/model files (AC5 no-schema-change holds)
 ```
 
+**Close evidence (backend-lead team lead, 2026-11-04 — my own executions; prior evidence above is NOT deleted, and the "Close blocker" paragraph above it is CLEARED by this verdict):**
+```
+cargo build -p signal → exit 0 (AC3 compile half)
+cargo test -p signal --test rtc_graceful_teardown → exit 0, 6/6 (grace_timer_honored_remove_room_deferred, zero_grace_immediate_teardown, rejoin_within_window_same_router, post_teardown_rejoin_new_router_fresh_mint_no_orphan, dispose_peer_honors_configured_grace, room_survives_first_leave_with_grace_configured) (AC1: (a)(b)(c)(d) + AC2: (a)(b)(c))
+cargo test -p signal --test rtc_room_lifecycle → exit 0, 6/6 (207c parity unbroken)
+cargo test -p signal --test rtc_turn_revoke → exit 0, 2/2
+cargo clippy -p signal → exit 0; 1 warning, pre-existing auth.rs:167 manual_contains (untouched file — follow-up, not slice finding)
+cargo fmt -p signal -- --check → exit 1; all 5 diffs at endpoint.rs:337/518/537/545/569 — OUTSIDE slice hunks (865+), byte-identical at 4a8fc362 → pre-existing foreign drift, follow-up for the owning lane; slice hunks fmt-clean. (Implementer's recorded "fmt exit 0" not reproduced under this rustfmt; no slice line is implicated.)
+rg -c 'room_peer_count|remove_room|dispose_peer' room_lifecycle.rs → 13 exit 0; rg -c 'pub struct RoomRouterMap' room_map.rs → 1 (AC3)
+rg -n 'GRACE_PERIOD_DURATION_SECONDS' apps/signal/src apps/signal/env.example → exit 0 (mod.rs:95, env.example:46,48) (AC4)
+rg -n 'provider_id|consumer_id' → exit 0; rg -in 'room_id|participant' (migrations+tenant.go) → exit 1 expected ABSENCE (AC5); rg 'lobby_entered_at' → exit 0 (000001_init.up.sql:121, tenant.go:182) (AC8)
+sed AC-section | rg -i '(jetstream adapter|livesessionworkflow)...(landed|committed|implemented|active|required)' → exit 1 expected-zero (AC6); sed AC-section | rg -i '[l]ive.run|[p]roduction.traffic|[l]ive venue' → exit 1 expected-zero (AC7)
+git show 4a8fc362 --stat → no migration/model files (migration-policy not engaged; AC5 no-schema-change holds)
+node scripts/gate-session-stamp-order.mjs → PASS (1451 stamps, 0 violations); gate-session-stamp-future.mjs → PASS (AHEAD=0) — run before the session append
+node scripts/gate-doc-integrity.mjs → exit 0, REGRESSION=0 (HISTORICAL-DISCLOSED 287, reported only) (FINAL gate)
+```
+
 
 ## Audit (W1, QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary, coverage %> |
-| <YYYY-MM-DD> | <qa agent> | Static gate: `cargo clippy -p signal --all-targets -- -D warnings` + `cargo fmt -p signal -- --check` | <exit 0, no findings> |
-| <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `<doc-integrity command>`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten; `(est.)` sections untouched> |
-| <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
 | 2026-11-04 | backend-testing | QA gate: `cargo build -p signal` + `cargo test -p signal --test rtc_graceful_teardown` + `--test rtc_room_lifecycle` + `--test rtc_turn_revoke` + `--test rtc_media_plane` | exit 0 — 6/6 new W1 tests pass, 6/6 lifecycle parity, 2/2 turn-revoke, 8/8 media-plane; non-vacuous (0 passed = fail satisfied) |
 | 2026-11-04 | backend-qa | Static gate: `cargo clippy -p signal` + `cargo fmt -p signal -- --check` | exit 0 — fmt clean; clippy clean for touched paths (2 pre-existing warnings outside the slice: foreign-lane `pi` in endpoint.rs, auth.rs `manual_contains`; this slice's `type_complexity` fixed via `TeardownHook` alias) |
 | 2026-11-04 | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | exit 0; REGRESSION 0; HISTORICAL-DISCLOSED 287 reported, never rewritten; `(est.)` sections untouched |
@@ -171,10 +184,12 @@ migration-policy check: git show 4a8fc362 --stat → no migration/model files (A
 | 2026-11-04 | backend-lead | QA-stage code review (precondition gate, commit `4a8fc3620997f73bf04e965230e604ebb8307d7a`) | **REQUESTED-CHANGES, no grade** — precondition 1 FAILS: `git status --short` on the ticket's paths shows `M apps/signal/env.example` + `M apps/signal/src/rtc/signaling/endpoint.rs` (foreign-lane hunks landed after `4a8fc362`; OpenBao HTTPS in env.example, ping handler + debug `println!`s + `turn_revoker` refactor in endpoint.rs). Precondition 2 HOLDS (all 7 paths landed in `4a8fc362` with `Refs: TKT-207q`); precondition 3 deferred (cargo re-run would test the dirty tree). Per house-rules, a precondition failure is REQUESTED-CHANGES with no grade; Status stays `open`, AC ticks unchanged. Re-review owed once the two paths are clean. |
 
 | 2026-11-04 | backend-lead | QA-stage code review RE-RUN (commit `4a8fc3620997f73bf04e965230e604ebb8307d7a`; reviewer re-executed cargo + AC bars, see Verification) | **grade A — PASS (A floor met).** All 3 preconditions HOLD (paths clean; `4a8fc362` Refs TKT-207q on all 7 paths; cargo build/test/clippy exit 0). Criteria A–G each meet the A bar (per-criterion reasoning in Decision log 2026-11-04 re-run rows). Recorded follow-ups (not grade findings, per scoping rule): fmt diffs on pre-existing foreign endpoint.rs lines 337/518/537/545/569; clippy `manual_contains` in untouched auth.rs:167. Status stays `open` — lead close-out still owed. |
+| 2026-11-04 | backend-lead | Close verdict + commits: `4a8fc3620997f73bf04e965230e604ebb8307d7a` feat(signal): graceful teardown with rejoin grace period; `ed96c83d823dc5a642fa98aa3280ce8b3df6767c` docs(ticket): tkt-207q qa-stage code review rerun grade A; close commit (this commit, `Refs: TKT-207q`) | **CLOSE — Status → done; AC1–AC8 8/8 ticked with close evidence in Verification** (cargo build exit 0; rtc_graceful_teardown 6/6; rtc_room_lifecycle 6/6; rtc_turn_revoke 2/2; clippy exit 0 with 1 pre-existing warning in untouched auth.rs:167; fmt exit 1 confined to 5 pre-existing foreign endpoint.rs lines 337/518/537/545/569, byte-identical at `4a8fc362`, follow-up for the owning lane). Grade A cited from the backend-lead QA-stage code review RE-RUN row above (commit `ed96c83d`). Doc-integrity FINAL gate `node scripts/gate-doc-integrity.mjs` exit 0, REGRESSION=0. Index mirrored: `docs/tickets/README.md` 207q row open → done in this same commit. Session section appended to `docs/sessions/2026-11-04.md` in this same commit. W2 handoff: TKT-207r dispatch gate (207q done) clears — W2 implementation NOT started in this delegation. |
 
 ## AC waivers (W1)
 
 | AC | Reason | Approver | Date |
+| --- | --- | --- | --- |
 
 ## Files touched (TKT-207q / W1)
 
@@ -196,15 +211,16 @@ Created ticket file: `docs/tickets/TKT-207q-durable-session.md` (this file) — 
 - Pass-1 review-loop HOLD verdict decision-log row (this file): commit `e3aab1b7`.
 - Pass-1 fix applying rulings R1–R14 (this file only, one commit): SHA `this fix commit` — the fix lane cannot know its own SHA before committing; recorded here verbatim pending the lead close-out, which fills the resolved SHA.
 
-W1 implementation entries (2026-11-04; commit `Refs: TKT-207q` — SHAs filled at commit time by the committing lane):
+W1 implementation entries (2026-11-04; commit `4a8fc3620997f73bf04e965230e604ebb8307d7a` carry `Refs: TKT-207q` on all 7 paths; review ticket/session commit `ed96c83d823dc5a642fa98aa3280ce8b3df6767c`; close commit = this commit, `Refs: TKT-207q`):
 
-- `apps/signal/src/rtc/signaling/mod.rs` — `SignalingConfig::grace_period_duration_secs: u32` carrier (default `0` = immediate; pinned carrier name in doc).
-- `apps/signal/src/rtc/signaling/room_lifecycle.rs` — grace timer in `leave` (zero → immediate 207c AC8 parity; non-zero → `TeardownPending` + detached generation-guarded finalizer), `with_grace_period` / `set_teardown_hook` / `teardown_pending`, join-cancels-pending, `PendingTeardownHandle::finalize_teardown` (`remove_room` + hook after the window).
-- `apps/signal/src/rtc/signaling/endpoint.rs` — `TeardownPending` ack arm (`Leave{revoked:false}`) and `create_signaling_state` wiring (grace from config carrier; teardown hook = as-is `tombstone(room_id)`).
-- `apps/signal/env.example` — `GRACE_PERIOD_DURATION_SECONDS=0` entry (TBD/product-owned; 0 = immediate).
-- `apps/signal/tests/rtc_graceful_teardown.rs` — NEW hermetic suite (6 tests: AC1 a–d + parity, AC2 new-router/fresh-mint/no-orphan, config→`dispose_peer` wiring). No venue-level marker strings.
-- `docs/tickets/TKT-207q-durable-session.md` — this file (ticks, decision rows, Verification, Audit, Files touched).
-- `docs/sessions/2026-11-04.md` — session section appended (exact local stamp at write time).
+- `apps/signal/src/rtc/signaling/mod.rs` — `SignalingConfig::grace_period_duration_secs: u32` carrier (default `0` = immediate; pinned carrier name in doc). SHA: `4a8fc3620997f73bf04e965230e604ebb8307d7a`.
+- `apps/signal/src/rtc/signaling/room_lifecycle.rs` — grace timer in `leave` (zero → immediate 207c AC8 parity; non-zero → `TeardownPending` + detached generation-guarded finalizer), `with_grace_period` / `set_teardown_hook` / `teardown_pending`, join-cancels-pending, `PendingTeardownHandle::finalize_teardown` (`remove_room` + hook after the window). SHA: `4a8fc3620997f73bf04e965230e604ebb8307d7a`.
+- `apps/signal/src/rtc/signaling/endpoint.rs` — `TeardownPending` ack arm (`Leave{revoked:false}`) and `create_signaling_state` wiring (grace from config carrier; teardown hook = as-is `tombstone(room_id)`). SHA: `4a8fc3620997f73bf04e965230e604ebb8307d7a`.
+- `apps/signal/env.example` — `GRACE_PERIOD_DURATION_SECONDS=0` entry (TBD/product-owned; 0 = immediate). SHA: `4a8fc3620997f73bf04e965230e604ebb8307d7a`.
+- `apps/signal/tests/rtc_graceful_teardown.rs` — NEW hermetic suite (6 tests: AC1 a–d + parity, AC2 new-router/fresh-mint/no-orphan, config→`dispose_peer` wiring). No venue-level marker strings. SHA: `4a8fc3620997f73bf04e965230e604ebb8307d7a`.
+- `docs/tickets/TKT-207q-durable-session.md` — this file (ticks, decision rows, Verification, Audit, Files touched). SHAs: `4a8fc3620997f73bf04e965230e604ebb8307d7a` (impl), `ed96c83d823dc5a642fa98aa3280ce8b3df6767c` (grade-A review rerun), close commit (this commit, `Refs: TKT-207q`).
+- `docs/sessions/2026-11-04.md` — session sections appended (exact local stamps at write time). SHAs: `4a8fc3620997f73bf04e965230e604ebb8307d7a` (impl), `ed96c83d823dc5a642fa98aa3280ce8b3df6767c` (review rerun), close commit (this commit, `Refs: TKT-207q`).
+- `docs/tickets/README.md` — 207q index row `open` → `done`, mirrored in the close commit (this commit, `Refs: TKT-207q`).
 
 When W2 is created (TKT-207r), its `## Files touched` will list the adapter seam changes separately.
 
