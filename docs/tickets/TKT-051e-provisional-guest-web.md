@@ -111,6 +111,10 @@ none
 
 pending landing SHAs
 
+| Date | Owner | Gate commands | Result |
+| --- | --- | --- | --- |
+| 2026-11-04 | frontend-testing | `npx jest src/app/provisional/page.spec.tsx` (from apps/web); `npx jest src/lib/provisional/api.spec.ts`; `npx jest src/app/booking/provisional-hook.spec.tsx`; combined AC7 bar (all three files); `npx tsc --noEmit -p tsconfig.json` | AC1/AC5/AC6 spec: exit 0, 6 passed. AC2 spec: exit 0, 7 passed. AC3/AC4 spec: exit 0, 5 passed. AC7 combined: exit 0, 18 passed (3 suites). tsc: exit 0. Coverage: repo jest config (`apps/web/jest.config.cts` + root `jest.preset.js` = @nx/jest preset) sets `coverageDirectory` only — no `coverageThreshold`, no enforced `collectCoverageFrom`, so the AC7 'coverage ≥ threshold' bar has no numeric threshold to gate against. Scoped `--coverage` run (3 files, collectCoverageFrom the 3 touched sources): `src/app/provisional/page.tsx` 45/45 lines (100%), 9/9 functions; `src/lib/provisional/api.ts` 41/45 lines (91.1%), 6/6 functions; `src/app/booking/page.tsx` 15/199 lines (7.5%) — whole booking page, hook spec exercises only `ProvisionalGuestHook`, so the low figure is the untouched booking surface, not a 051e gap. No test-harness fix needed; no production code touched. |
+
 ## Verification
 
 ```
