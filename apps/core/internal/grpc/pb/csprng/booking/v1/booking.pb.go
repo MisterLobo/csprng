@@ -878,8 +878,11 @@ type BookingView struct {
 	SlotOccupied bool `protobuf:"varint,11,opt,name=slot_occupied,json=slotOccupied,proto3" json:"slot_occupied,omitempty"`
 	// Sealed booking envelope, read back verbatim (TKT-051q).
 	BookingEnvelope *BookingEnvelope `protobuf:"bytes,12,opt,name=booking_envelope,json=bookingEnvelope,proto3,oneof" json:"booking_envelope,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Derived: engine-issued instant at which the PENDING/HELD hold expires
+	// (Timer-A/B value); absent when no expiry timer applies. Never stored.
+	HoldExpiresAt *string `protobuf:"bytes,13,opt,name=hold_expires_at,json=holdExpiresAt,proto3,oneof" json:"hold_expires_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BookingView) Reset() {
@@ -994,6 +997,13 @@ func (x *BookingView) GetBookingEnvelope() *BookingEnvelope {
 		return x.BookingEnvelope
 	}
 	return nil
+}
+
+func (x *BookingView) GetHoldExpiresAt() string {
+	if x != nil && x.HoldExpiresAt != nil {
+		return *x.HoldExpiresAt
+	}
+	return ""
 }
 
 // TransitionResponse is the answer the saga gives the gRPC create RPC:
@@ -1147,7 +1157,7 @@ const file_csprng_booking_v1_booking_proto_rawDesc = "" +
 	"\x1aApplyPaymentSignalResponse\x128\n" +
 	"\abooking\x18\x01 \x01(\v2\x1e.csprng.booking.v1.BookingViewR\abooking\x12\x18\n" +
 	"\aapplied\x18\x02 \x01(\bR\aapplied\x12\x1c\n" +
-	"\tduplicate\x18\x03 \x01(\bR\tduplicate\"\xc2\x04\n" +
+	"\tduplicate\x18\x03 \x01(\bR\tduplicate\"\x83\x05\n" +
 	"\vBookingView\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vprovider_id\x18\x02 \x01(\tR\n" +
@@ -1164,12 +1174,14 @@ const file_csprng_booking_v1_booking_proto_rawDesc = "" +
 	"\rcancel_reason\x18\n" +
 	" \x01(\tH\x03R\fcancelReason\x88\x01\x01\x12#\n" +
 	"\rslot_occupied\x18\v \x01(\bR\fslotOccupied\x12R\n" +
-	"\x10booking_envelope\x18\f \x01(\v2\".csprng.booking.v1.BookingEnvelopeH\x04R\x0fbookingEnvelope\x88\x01\x01B\t\n" +
+	"\x10booking_envelope\x18\f \x01(\v2\".csprng.booking.v1.BookingEnvelopeH\x04R\x0fbookingEnvelope\x88\x01\x01\x12+\n" +
+	"\x0fhold_expires_at\x18\r \x01(\tH\x05R\rholdExpiresAt\x88\x01\x01B\t\n" +
 	"\a_org_idB\x0f\n" +
 	"\r_confirmed_atB\x0f\n" +
 	"\r_cancelled_atB\x10\n" +
 	"\x0e_cancel_reasonB\x13\n" +
-	"\x11_booking_envelope\"\xb3\x01\n" +
+	"\x11_booking_envelopeB\x12\n" +
+	"\x10_hold_expires_at\"\xb3\x01\n" +
 	"\x12TransitionResponse\x128\n" +
 	"\abooking\x18\x01 \x01(\v2\x1e.csprng.booking.v1.BookingViewR\abooking\x12\"\n" +
 	"\ftransitioned\x18\x02 \x01(\bR\ftransitioned\x12#\n" +

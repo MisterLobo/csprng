@@ -157,6 +157,9 @@ message BookingView {
 	bool slot_occupied = 11;
 	// Sealed booking envelope, read back verbatim (TKT-051q).
 	optional BookingEnvelope booking_envelope = 12;
+	// Derived: engine-issued instant at which the PENDING/HELD hold expires
+	// (Timer-A/B value); absent when no expiry timer applies. Never stored.
+	optional string hold_expires_at = 13;
 }
 
 // BookingStatus mirrors the domain's canonical UPPER_SNAKE vocabulary
