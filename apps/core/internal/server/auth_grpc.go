@@ -91,6 +91,13 @@ type AuthGRPCServer struct {
 	// invokes only on the write path, so the fail-closed no-write
 	// assertions observe the actual path.
 	ProviderKeysWriterOverride authz.ProviderKeysWriter
+
+	// ProviderKeyRowReaderOverride injects the pre-write re-read the
+	// idempotency guard compares against incoming material
+	// (authz.ProviderKeyRowReader). Nil in production: the handler
+	// uses authz.BunProviderKeyRowReader on the tenant handle.
+	// Tests inject a fake seeded with the stored row.
+	ProviderKeyRowReaderOverride authz.ProviderKeyRowReader
 }
 
 // grpcAuthDenied is the single generic denial for every invalid
@@ -862,10 +869,12 @@ func (a *AuthGRPCServer) StoreWrappedKeys(ctx context.Context, req *authv1.Store
 }
 
 // providerLinkageAbsentMessage is the named deployment message the
-// StoreProviderWrappedKeys refusal shell returns on
-// ErrProviderLinkageAbsent (and on the not-yet-writable one-row
-// resolution — the executing UPDATE is TKT-051r's, so in this ticket
-// every resolved path refuses and writes nothing).
+// StoreProviderWrappedKeys handler returns on
+// ErrProviderLinkageAbsent (and on the not-yet-writable tenant
+// handle). Resolved rows execute the TKT-051r UPDATE, subject to
+// the idempotency guard described on the handler — this message
+// covers only the unresolved/linkage-absent paths, never a
+// resolved write.
 var providerLinkageAbsentMessage = "provider row ownership linkage not deployed"
 
 // providerStoreTenantHandle resolves the caller's tenant (from the
@@ -926,7 +935,21 @@ func (a *AuthGRPCServer) providerStoreTenantHandle(ctx context.Context, claims *
 //     pick;
 //   - exactly one row resolves → the executing UPDATE
 //     (TKT-051r): all four blobs written WHERE id = the resolved
-//     row id, with the response carrying lengths only.
+//     row id, with the response carrying lengths only — subject
+//     to the idempotency guard below.
+//
+// Idempotency (Compliance: duplicate calls must not overwrite the
+// key with different material): before writing, the handler
+// re-reads the resolved row's four blobs. If the row is not yet
+// provisioned (any blob not at its exact 32/48/12/32 length,
+// e.g. the '[]' seed default), the write proceeds as the first
+// provisioning. If it is already fully provisioned: identical
+// incoming material is an idempotent replay — success with the
+// lengths-only response and NO write; any differing blob refuses
+// with the generic NotFound miss (fetchWrappedKeysMiss), the same
+// shape as no-row/multiple-row, and NO write — never AlreadyExists
+// or Unimplemented, which would leak provisioned state or imply a
+// deployment gap.
 //
 // The lookup is ProviderRowLookupOverride when non-nil (tests),
 // else authz.BunProviderRowLookup over the tenant handle opened from
@@ -1004,8 +1027,11 @@ func (a *AuthGRPCServer) StoreProviderWrappedKeys(ctx context.Context, req *auth
 	switch {
 	case rerr == nil:
 		// Exactly one row resolved: execute the four-blob
-		// UPDATE (TKT-051r) on that row id.
-		if tdb == nil {
+		// UPDATE (TKT-051r) on that row id. A tenant handle is
+		// only needed for the production reader/writer; injected
+		// overrides (tests) need no handle, so opening is skipped
+		// when both seams are overridden.
+		if tdb == nil && a.ProviderKeysWriterOverride == nil && a.ProviderKeyRowReaderOverride == nil {
 			handle, herr := a.providerStoreTenantHandle(ctx, claims)
 			if herr != nil {
 				return nil, herr
@@ -1021,6 +1047,53 @@ func (a *AuthGRPCServer) StoreProviderWrappedKeys(ctx context.Context, req *auth
 		}
 		pid, perr := uuid.Parse(rowID)
 		if perr != nil {
+			return nil, status.Error(codes.Unavailable, "internal error")
+		}
+		// Idempotency guard (TKT-051r lead B): re-read the resolved
+		// row before writing. Already fully provisioned + identical
+		// material → idempotent replay success, no write. Already
+		// fully provisioned + any differing blob → generic miss, no
+		// write (never overwrite with different material). Not yet
+		// provisioned → fall through to the first write below.
+		reader := a.ProviderKeyRowReaderOverride
+		if reader == nil {
+			if tdb == nil {
+				handle, herr := a.providerStoreTenantHandle(ctx, claims)
+				if herr != nil {
+					return nil, herr
+				}
+				tdb = handle
+				if tdb == nil {
+					return nil, status.Error(codes.Unimplemented, providerLinkageAbsentMessage)
+				}
+			}
+			reader = &authz.BunProviderKeyRowReader{DB: tdb}
+		}
+		existing, exerr := reader.ProviderKeyRow(ctx, pid)
+		switch {
+		case exerr == nil:
+			if authz.ProviderKeyMaterialProvisioned(existing.Pubkey, existing.WrappedPrivkey, existing.WrappedPrivkeyNonce, existing.KEKSalt) {
+				if authz.ProviderKeyMaterialEqual(existing, req.GetPubkey(), req.GetWrappedPrivkey(), req.GetWrappedPrivkeyNonce(), req.GetKekSalt()) {
+					// Same-material replay: idempotent success, no write.
+					authLogInfo("auth grpc provider store: stored",
+						zap.String("sub", claims.Subject),
+						zap.String("fingerprint", authz.TokenFingerprint(raw)))
+					return &authv1.StoreProviderWrappedKeysResponse{
+						PubkeyLen:              int64(len(req.GetPubkey())),
+						WrappedPrivkeyLen:      int64(len(req.GetWrappedPrivkey())),
+						WrappedPrivkeyNonceLen: int64(len(req.GetWrappedPrivkeyNonce())),
+						KekSaltLen:             int64(len(req.GetKekSalt())),
+					}, nil
+				}
+				// Different material on a provisioned row: the
+				// generic miss, no write, no oracle.
+				return nil, fetchWrappedKeysMiss
+			}
+		case errors.Is(exerr, authz.ErrProviderRowNotFound):
+			// Resolved row vanished before the write: generic miss.
+			return nil, fetchWrappedKeysMiss
+		default:
+			authLogWarn("auth grpc provider store: re-read failed", zap.Error(exerr))
 			return nil, status.Error(codes.Unavailable, "internal error")
 		}
 		writer := a.ProviderKeysWriterOverride

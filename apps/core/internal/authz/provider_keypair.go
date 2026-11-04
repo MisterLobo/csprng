@@ -1,6 +1,7 @@
 package authz
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -137,6 +138,75 @@ func (l *BunProviderRowLookup) ProviderIDsForUser(ctx context.Context, userID st
 		ids = append(ids, r.String())
 	}
 	return ids, nil
+}
+
+// ProviderKeyRowSnapshot is the four provider long-term blobs as
+// stored on one providers row, re-read before a write for the
+// idempotency guard (TKT-051r lead B finding). The handler compares
+// this snapshot against the incoming material before writing.
+type ProviderKeyRowSnapshot struct {
+	Pubkey              []byte
+	WrappedPrivkey      []byte
+	WrappedPrivkeyNonce []byte
+	KEKSalt             []byte
+}
+
+// ProviderKeyRowReader re-reads the four stored blobs for one
+// resolved provider row. ErrProviderRowNotFound means the resolved
+// row no longer exists; the handler maps it onto the generic miss.
+// Tests inject a fake seeded with the row the guard must see.
+type ProviderKeyRowReader interface {
+	ProviderKeyRow(ctx context.Context, providerID uuid.UUID) (ProviderKeyRowSnapshot, error)
+}
+
+// ProviderKeyMaterialProvisioned reports whether all four stored
+// blobs count as provisioned key material: exact 32/48/12/32
+// lengths. The column default '[]' (two bytes) and any other
+// length are NOT provisioned, so a first write onto a seeded row
+// is allowed; only a fully provisioned row engages the guard.
+func ProviderKeyMaterialProvisioned(pubkey, wrappedPrivkey, wrappedPrivkeyNonce, kekSalt []byte) bool {
+	return len(pubkey) == 32 && len(wrappedPrivkey) == 48 && len(wrappedPrivkeyNonce) == 12 && len(kekSalt) == 32
+}
+
+// ProviderKeyMaterialEqual reports whether the stored snapshot
+// equals the incoming material blob-for-blob.
+func ProviderKeyMaterialEqual(stored ProviderKeyRowSnapshot, pubkey, wrappedPrivkey, wrappedPrivkeyNonce, kekSalt []byte) bool {
+	return bytes.Equal(stored.Pubkey, pubkey) &&
+		bytes.Equal(stored.WrappedPrivkey, wrappedPrivkey) &&
+		bytes.Equal(stored.WrappedPrivkeyNonce, wrappedPrivkeyNonce) &&
+		bytes.Equal(stored.KEKSalt, kekSalt)
+}
+
+// BunProviderKeyRowReader is the production ProviderKeyRowReader:
+// it selects the four blobs for the resolved row id on the tenant
+// handle. Explicit column list (never SELECT *).
+type BunProviderKeyRowReader struct {
+	DB *bun.DB
+}
+
+// ProviderKeyRow re-reads the four stored blobs for providerID.
+func (r *BunProviderKeyRowReader) ProviderKeyRow(ctx context.Context, providerID uuid.UUID) (ProviderKeyRowSnapshot, error) {
+	if r == nil || r.DB == nil {
+		return ProviderKeyRowSnapshot{}, ErrTenancyUnavailable
+	}
+	if providerID == uuid.Nil {
+		return ProviderKeyRowSnapshot{}, ErrEnrollmentInvalid
+	}
+	var row models.Provider
+	if err := r.DB.NewSelect().Model(&row).
+		Column("pubkey", "wrapped_privkey", "wrapped_privkey_nonce", "kek_salt").
+		Where("id = ?", providerID).Scan(ctx); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ProviderKeyRowSnapshot{}, ErrProviderRowNotFound
+		}
+		return ProviderKeyRowSnapshot{}, err
+	}
+	return ProviderKeyRowSnapshot{
+		Pubkey:              append([]byte(nil), row.Pubkey...),
+		WrappedPrivkey:      append([]byte(nil), row.WrappedPrivkey...),
+		WrappedPrivkeyNonce: append([]byte(nil), row.WrappedPrivkeyNonce...),
+		KEKSalt:             append([]byte(nil), row.KEKSalt...),
+	}, nil
 }
 
 // ProviderKeysWriter is the executing-write seam (TKT-051r). It

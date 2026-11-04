@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/uptrace/bun"
+	"google.golang.org/grpc/codes"
 )
 
 // providerWriteBlobs returns distinct, non-trivial fixture bytes per
@@ -255,4 +256,62 @@ func TestProviderRowReadbackAfterStoreProviderWrappedKeys(t *testing.T) {
 	require.Equal(t, wrapped, row.WrappedPrivkey, "readback wrapped_privkey")
 	require.Equal(t, nonce, row.WrappedPrivkeyNonce, "readback wrapped_privkey_nonce")
 	require.Equal(t, salt, row.KEKSalt, "readback kek_salt")
+}
+
+// TestStoreProviderWrappedKeysIdempotencyVenue (TKT-051r lead B)
+// proves the guard on the production Bun path: a same-material
+// replay succeeds without a write, and differing material refuses
+// with the generic miss without overwriting the provisioned row.
+func TestStoreProviderWrappedKeysIdempotencyVenue(t *testing.T) {
+	ctx := context.Background()
+	tenantDB, slug, tenant := setupProviderWriteVenue(t, ctx)
+	schema := "tenant_" + slug
+
+	subject := uuid.New()
+	providerID := uuid.New()
+	seeded := models.Provider{
+		ID: providerID, UserID: &subject, Slug: "p_idem",
+		DisplayName: "idempotency fixture", Status: "active",
+		Credentials: []byte("[]"), Pubkey: []byte("[]"),
+	}
+	_, err := tenantDB.NewInsert().Model(&seeded).Exec(ctx)
+	require.NoError(t, err)
+
+	svc, _ := testAuthService()
+	srv := grpcTestServer(svc)
+	srv.Tenants = seedFetchDirectory(slug, tenant)
+	srv.TenantDBOpener = func(gotSchema string) (*bun.DB, error) {
+		require.Equal(t, schema, gotSchema)
+		return models.NewSchemaScopedDB(fetchVenueDSN, gotSchema)
+	}
+	token := mintFetchJWT(t, svc, subject.String(), tenant.String(),
+		[]string{string(authz.RoleProvider)})
+
+	pubkey, wrapped, nonce, salt := providerWriteBlobs()
+	_, err = srv.StoreProviderWrappedKeys(fetchCtx(token), providerWriteReq(pubkey, wrapped, nonce, salt))
+	require.NoError(t, err, "first provisioning must succeed")
+
+	// Same-material replay: idempotent success, row unchanged.
+	resp, err := srv.StoreProviderWrappedKeys(fetchCtx(token), providerWriteReq(pubkey, wrapped, nonce, salt))
+	require.NoError(t, err, "same-material replay must succeed idempotently")
+	require.NotNil(t, resp)
+	require.Equal(t, int64(32), resp.GetPubkeyLen())
+	got := readProviderRow(t, ctx, tenantDB, providerID)
+	require.Equal(t, pubkey, got.Pubkey)
+	require.Equal(t, wrapped, got.WrappedPrivkey)
+	require.Equal(t, nonce, got.WrappedPrivkeyNonce)
+	require.Equal(t, salt, got.KEKSalt)
+
+	// Differing material: generic miss, row unchanged (no overwrite).
+	otherSalt := append([]byte(nil), salt...)
+	otherSalt[0] ^= 0xFF
+	_, err = srv.StoreProviderWrappedKeys(fetchCtx(token), providerWriteReq(pubkey, wrapped, nonce, otherSalt))
+	code, msg := fetchErr(t, err)
+	require.Equal(t, codes.NotFound, code, "differing material must refuse with the generic miss")
+	require.Equal(t, "not found", msg)
+	got = readProviderRow(t, ctx, tenantDB, providerID)
+	require.Equal(t, pubkey, got.Pubkey, "provisioned row must not be overwritten")
+	require.Equal(t, wrapped, got.WrappedPrivkey)
+	require.Equal(t, nonce, got.WrappedPrivkeyNonce)
+	require.Equal(t, salt, got.KEKSalt, "kek_salt must not be overwritten with different material")
 }

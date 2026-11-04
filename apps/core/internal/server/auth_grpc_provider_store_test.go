@@ -69,6 +69,27 @@ func (f *fakeProviderKeysWriter) UpdateProviderLongTermKeys(_ context.Context, _
 	return 1, nil
 }
 
+// fakeProviderKeyRowReader is the re-read double for the
+// idempotency guard: it returns the seeded stored row (or err)
+// regardless of the write fake, so the guard's decision is
+// observable via updateCallCount on the writer.
+type fakeProviderKeyRowReader struct {
+	row fakeProviderRowSnapshot
+	err error
+}
+
+func (f *fakeProviderKeyRowReader) ProviderKeyRow(_ context.Context, _ uuid.UUID) (authz.ProviderKeyRowSnapshot, error) {
+	if f.err != nil {
+		return authz.ProviderKeyRowSnapshot{}, f.err
+	}
+	return authz.ProviderKeyRowSnapshot{
+		Pubkey:              append([]byte(nil), f.row.Pubkey...),
+		WrappedPrivkey:      append([]byte(nil), f.row.WrappedPrivkey...),
+		WrappedPrivkeyNonce: append([]byte(nil), f.row.WrappedPrivkeyNonce...),
+		KEKSalt:             append([]byte(nil), f.row.KEKSalt...),
+	}, nil
+}
+
 // snapshot clones the fake store's row for the before/after
 // unchanged-row comparison.
 func (f *fakeProviderKeysWriter) snapshot() fakeProviderRowSnapshot {
@@ -188,5 +209,155 @@ func TestStoreProviderWrappedKeysFailClosed(t *testing.T) {
 		require.Equal(t, before.WrappedPrivkey, after.WrappedPrivkey, "providers row wrapped_privkey must be unchanged after MultipleRows")
 		require.Equal(t, before.WrappedPrivkeyNonce, after.WrappedPrivkeyNonce, "providers row wrapped_privkey_nonce must be unchanged after MultipleRows")
 		require.Equal(t, before.KEKSalt, after.KEKSalt, "providers row kek_salt must be unchanged after MultipleRows")
+	})
+}
+
+// TestStoreProviderWrappedKeysWrongLength (TKT-051r lead B): every
+// blob at short/long/empty lengths must refuse InvalidArgument
+// before any I/O, with no write (updateCallCount == 0).
+func TestStoreProviderWrappedKeysWrongLength(t *testing.T) {
+	subject := uuid.NewString()
+	tenant := uuid.NewString()
+	cases := []struct {
+		name string
+		req  *authv1.StoreProviderWrappedKeysRequest
+	}{
+		{"PubkeyShort", &authv1.StoreProviderWrappedKeysRequest{Pubkey: make([]byte, 31), WrappedPrivkey: make([]byte, 48), WrappedPrivkeyNonce: make([]byte, 12), KekSalt: make([]byte, 32)}},
+		{"PubkeyLong", &authv1.StoreProviderWrappedKeysRequest{Pubkey: make([]byte, 33), WrappedPrivkey: make([]byte, 48), WrappedPrivkeyNonce: make([]byte, 12), KekSalt: make([]byte, 32)}},
+		{"PubkeyEmpty", &authv1.StoreProviderWrappedKeysRequest{Pubkey: nil, WrappedPrivkey: make([]byte, 48), WrappedPrivkeyNonce: make([]byte, 12), KekSalt: make([]byte, 32)}},
+		{"WrappedPrivkeyShort", &authv1.StoreProviderWrappedKeysRequest{Pubkey: make([]byte, 32), WrappedPrivkey: make([]byte, 47), WrappedPrivkeyNonce: make([]byte, 12), KekSalt: make([]byte, 32)}},
+		{"WrappedPrivkeyLong", &authv1.StoreProviderWrappedKeysRequest{Pubkey: make([]byte, 32), WrappedPrivkey: make([]byte, 49), WrappedPrivkeyNonce: make([]byte, 12), KekSalt: make([]byte, 32)}},
+		{"WrappedPrivkeyEmpty", &authv1.StoreProviderWrappedKeysRequest{Pubkey: make([]byte, 32), WrappedPrivkey: nil, WrappedPrivkeyNonce: make([]byte, 12), KekSalt: make([]byte, 32)}},
+		{"WrappedPrivkeyNonceShort", &authv1.StoreProviderWrappedKeysRequest{Pubkey: make([]byte, 32), WrappedPrivkey: make([]byte, 48), WrappedPrivkeyNonce: make([]byte, 11), KekSalt: make([]byte, 32)}},
+		{"WrappedPrivkeyNonceLong", &authv1.StoreProviderWrappedKeysRequest{Pubkey: make([]byte, 32), WrappedPrivkey: make([]byte, 48), WrappedPrivkeyNonce: make([]byte, 13), KekSalt: make([]byte, 32)}},
+		{"WrappedPrivkeyNonceEmpty", &authv1.StoreProviderWrappedKeysRequest{Pubkey: make([]byte, 32), WrappedPrivkey: make([]byte, 48), WrappedPrivkeyNonce: nil, KekSalt: make([]byte, 32)}},
+		{"KekSaltShort", &authv1.StoreProviderWrappedKeysRequest{Pubkey: make([]byte, 32), WrappedPrivkey: make([]byte, 48), WrappedPrivkeyNonce: make([]byte, 12), KekSalt: make([]byte, 31)}},
+		{"KekSaltLong", &authv1.StoreProviderWrappedKeysRequest{Pubkey: make([]byte, 32), WrappedPrivkey: make([]byte, 48), WrappedPrivkeyNonce: make([]byte, 12), KekSalt: make([]byte, 33)}},
+		{"KekSaltEmpty", &authv1.StoreProviderWrappedKeysRequest{Pubkey: make([]byte, 32), WrappedPrivkey: make([]byte, 48), WrappedPrivkeyNonce: make([]byte, 12), KekSalt: nil}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := testAuthService()
+			srv := grpcTestServer(svc)
+			srv.ProviderRowLookupOverride = &fakeProviderRowLookup{ids: []string{uuid.NewString()}}
+			writer := &fakeProviderKeysWriter{row: fakeProviderRowSnapshot{
+				Pubkey: []byte("[]"), WrappedPrivkey: []byte("[]"),
+				WrappedPrivkeyNonce: []byte("[]"), KEKSalt: []byte("[]"),
+			}}
+			srv.ProviderKeysWriterOverride = writer
+			srv.ProviderKeyRowReaderOverride = &fakeProviderKeyRowReader{row: writer.snapshot()}
+			before := writer.snapshot()
+			token := mintFetchJWT(t, svc, subject, tenant, []string{string(authz.RoleProvider)})
+			_, err := srv.StoreProviderWrappedKeys(fetchCtx(token), tc.req)
+			code, msg := fetchErr(t, err)
+			require.Equal(t, codes.InvalidArgument, code, "%s", tc.name)
+			require.Equal(t, "invalid request", msg, "%s", tc.name)
+			require.Equal(t, 0, writer.updateCallCount, "updateCallCount must be 0 on wrong-length %s — no write", tc.name)
+			after := writer.snapshot()
+			require.Equal(t, before.Pubkey, after.Pubkey, "row must be unchanged on %s", tc.name)
+			require.Equal(t, before.WrappedPrivkey, after.WrappedPrivkey, "row must be unchanged on %s", tc.name)
+			require.Equal(t, before.WrappedPrivkeyNonce, after.WrappedPrivkeyNonce, "row must be unchanged on %s", tc.name)
+			require.Equal(t, before.KEKSalt, after.KEKSalt, "row must be unchanged on %s", tc.name)
+		})
+	}
+}
+
+// TestStoreProviderWrappedKeysIdempotency (TKT-051r lead B):
+// provisioned row + same material → idempotent success, no write;
+// provisioned row + different material → generic NotFound miss, no
+// write; unprovisioned row → first write proceeds.
+func TestStoreProviderWrappedKeysIdempotency(t *testing.T) {
+	subject := uuid.NewString()
+	tenant := uuid.NewString()
+
+	provisioned := fakeProviderRowSnapshot{
+		Pubkey:              make([]byte, 32),
+		WrappedPrivkey:      make([]byte, 48),
+		WrappedPrivkeyNonce: make([]byte, 12),
+		KEKSalt:             make([]byte, 32),
+	}
+	for i := range provisioned.Pubkey {
+		provisioned.Pubkey[i] = 0xA0 + byte(i)
+	}
+	for i := range provisioned.WrappedPrivkey {
+		provisioned.WrappedPrivkey[i] = 0xB0 + byte(i)
+	}
+	for i := range provisioned.WrappedPrivkeyNonce {
+		provisioned.WrappedPrivkeyNonce[i] = 0xC0 + byte(i)
+	}
+	for i := range provisioned.KEKSalt {
+		provisioned.KEKSalt[i] = 0xD0 + byte(i)
+	}
+	sameReq := &authv1.StoreProviderWrappedKeysRequest{
+		Pubkey:              append([]byte(nil), provisioned.Pubkey...),
+		WrappedPrivkey:      append([]byte(nil), provisioned.WrappedPrivkey...),
+		WrappedPrivkeyNonce: append([]byte(nil), provisioned.WrappedPrivkeyNonce...),
+		KekSalt:             append([]byte(nil), provisioned.KEKSalt...),
+	}
+	differentReq := &authv1.StoreProviderWrappedKeysRequest{
+		Pubkey:              append([]byte(nil), provisioned.Pubkey...),
+		WrappedPrivkey:      append([]byte(nil), provisioned.WrappedPrivkey...),
+		WrappedPrivkeyNonce: append([]byte(nil), provisioned.WrappedPrivkeyNonce...),
+		KekSalt:             append([]byte(nil), provisioned.KEKSalt...),
+	}
+	differentReq.KekSalt[0] ^= 0xFF
+
+	setup := func(t *testing.T, stored fakeProviderRowSnapshot) (*AuthGRPCServer, *fakeProviderKeysWriter, string) {
+		svc, _ := testAuthService()
+		srv := grpcTestServer(svc)
+		srv.ProviderRowLookupOverride = &fakeProviderRowLookup{ids: []string{uuid.NewString()}}
+		writer := &fakeProviderKeysWriter{row: stored}
+		srv.ProviderKeysWriterOverride = writer
+		srv.ProviderKeyRowReaderOverride = &fakeProviderKeyRowReader{row: stored}
+		token := mintFetchJWT(t, svc, subject, tenant, []string{string(authz.RoleProvider)})
+		return srv, writer, token
+	}
+
+	t.Run("SameMaterialReplay", func(t *testing.T) {
+		srv, writer, token := setup(t, provisioned)
+		before := writer.snapshot()
+		resp, err := srv.StoreProviderWrappedKeys(fetchCtx(token), sameReq)
+		require.NoError(t, err)
+		require.NotNil(t, resp)
+		require.Equal(t, int64(32), resp.GetPubkeyLen())
+		require.Equal(t, int64(48), resp.GetWrappedPrivkeyLen())
+		require.Equal(t, int64(12), resp.GetWrappedPrivkeyNonceLen())
+		require.Equal(t, int64(32), resp.GetKekSaltLen())
+		require.Equal(t, 0, writer.updateCallCount, "same-material replay must not write")
+		after := writer.snapshot()
+		require.Equal(t, before.Pubkey, after.Pubkey)
+		require.Equal(t, before.WrappedPrivkey, after.WrappedPrivkey)
+		require.Equal(t, before.WrappedPrivkeyNonce, after.WrappedPrivkeyNonce)
+		require.Equal(t, before.KEKSalt, after.KEKSalt)
+	})
+	t.Run("DifferentMaterialRefused", func(t *testing.T) {
+		srv, writer, token := setup(t, provisioned)
+		before := writer.snapshot()
+		_, err := srv.StoreProviderWrappedKeys(fetchCtx(token), differentReq)
+		code, msg := fetchErr(t, err)
+		require.Equal(t, codes.NotFound, code, "differing material must refuse with the generic miss")
+		require.Equal(t, "not found", msg)
+		require.Equal(t, 0, writer.updateCallCount, "differing material must not overwrite — updateCallCount must be 0")
+		after := writer.snapshot()
+		require.Equal(t, before.Pubkey, after.Pubkey, "provisioned row must be unchanged on differing material")
+		require.Equal(t, before.WrappedPrivkey, after.WrappedPrivkey)
+		require.Equal(t, before.WrappedPrivkeyNonce, after.WrappedPrivkeyNonce)
+		require.Equal(t, before.KEKSalt, after.KEKSalt)
+	})
+	t.Run("UnprovisionedFirstWrite", func(t *testing.T) {
+		unprovisioned := fakeProviderRowSnapshot{
+			Pubkey: []byte("[]"), WrappedPrivkey: []byte("[]"),
+			WrappedPrivkeyNonce: []byte("[]"), KEKSalt: []byte("[]"),
+		}
+		srv, writer, token := setup(t, unprovisioned)
+		resp, err := srv.StoreProviderWrappedKeys(fetchCtx(token), sameReq)
+		require.NoError(t, err)
+		require.NotNil(t, resp)
+		require.Equal(t, 1, writer.updateCallCount, "first write onto an unprovisioned row must proceed")
+		after := writer.snapshot()
+		require.Equal(t, provisioned.Pubkey, after.Pubkey)
+		require.Equal(t, provisioned.WrappedPrivkey, after.WrappedPrivkey)
+		require.Equal(t, provisioned.WrappedPrivkeyNonce, after.WrappedPrivkeyNonce)
+		require.Equal(t, provisioned.KEKSalt, after.KEKSalt)
 	})
 }
