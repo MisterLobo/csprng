@@ -1,0 +1,595 @@
+// TenantJourneyEndpoints.cs — admin-side journey REST endpoints (TKT-277d)
+//
+// The admin-side endpoints from TKT-049's frozen endpoint table,
+// reimplemented in C# in apps/ops (ADR-027 D4; placement only, D7 — every
+// contract field stands), plus the admin-surface accept endpoints (D5)
+// built to the TKT-277b ruling and the D8 session-fixation invariants.
+//
+// Thin-endpoint discipline (the frozen controller's): validate input at the
+// boundary (400/409/422 envelopes), resolve request/caller context, delegate
+// everything else to TenantJourneyService. Success semantics per the frozen
+// matrix: POST create/invite → 201, POST complete/retry → 202, else → 200.
+//
+// Auth posture: the edge is default-deny (TKT-277a) — journey endpoints
+// (except the frozen-public slug availability) require a server-side
+// session; the accept endpoints are UNAUTHENTICATED and token-authorized
+// (D6(e), 277b ruling R1) and are already in the auth layer's public-path
+// set. Per-identity audit attribution (D6(f)): every authenticated journey
+// act and every accept writes an audit record naming BOTH origin and
+// identity class.
+
+using System;
+using System.Text.Json;
+using System.Threading.Tasks;
+using CsPrng.Ops.AdminEdge;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+
+namespace CsPrng.Ops.TenantJourney;
+
+/// <summary>DI registration for the journey REST surface (TKT-277d).</summary>
+public static class TenantJourneyServiceCollectionExtensions
+{
+    /// <summary>
+    /// Registers the journey surface: the tenant-journey gRPC backend (the
+    /// ops→core hop, D6(d) mesh posture — see TenantJourneyGrpcBackend), the
+    /// thin service, the invite-token store + accept service, and the
+    /// per-identity audit sink. TryAdd for the backend so test venues can
+    /// replace it wholesale (RemoveAll + AddSingleton stub).
+    /// </summary>
+    public static IServiceCollection AddTenantJourney(this IServiceCollection services)
+    {
+        var options = TenantJourneyOptions.FromEnvironment();
+        services.AddSingleton(options);
+        services.TryAddSingleton<ITenantJourneyBackend>(sp => new TenantJourneyGrpcBackend(
+            sp.GetRequiredService<TenantJourneyOptions>(),
+            sp.GetRequiredService<ILogger<TenantJourneyGrpcBackend>>()));
+        services.AddSingleton<TenantJourneyService>(sp => new TenantJourneyService(
+            sp.GetService<ITenantJourneyBackend>(),
+            sp.GetRequiredService<ILogger<TenantJourneyService>>()));
+
+        services.AddSingleton<InMemoryAdminInviteTokenStore>();
+        services.AddSingleton<IAdminInviteTokenStore>(
+            sp => sp.GetRequiredService<InMemoryAdminInviteTokenStore>());
+        services.AddSingleton<AdminInviteAcceptService>();
+        services.AddSingleton<InMemoryAdminJourneyAuditSink>();
+        services.AddSingleton<IAdminJourneyAuditSink>(
+            sp => sp.GetRequiredService<InMemoryAdminJourneyAuditSink>());
+        return services;
+    }
+}
+
+/// <summary>
+/// Maps the journey REST endpoints + the admin-surface accept endpoints.
+/// </summary>
+public static class TenantJourneyEndpoints
+{
+    /// <summary>
+    /// Maps the admin-side journey endpoints (frozen /v1/* paths — no
+    /// gateway api prefix, per the ticket's path recommendation) and the
+    /// invite-entry accept endpoints (D5, TKT-277b surface).
+    /// </summary>
+    public static IEndpointRouteBuilder MapTenantJourneyEndpoints(this IEndpointRouteBuilder endpoints)
+    {
+        endpoints.MapGet("/v1/slugs/{slug}/available", GetSlugAvailability);
+        endpoints.MapPost("/v1/tenants", CreateTenant);
+        endpoints.MapGet("/v1/tenants/{slug}", GetTenant);
+        endpoints.MapPatch("/v1/tenants/{slug}", PatchTenant);
+        endpoints.MapGet("/v1/tenants/{slug}/status", GetTenantStatus);
+        endpoints.MapPost("/v1/tenants/{slug}/complete", CompleteTenant);
+        endpoints.MapPost("/v1/tenants/{slug}/retry", RetryTenant);
+        endpoints.MapPost("/v1/tenants/{slug}/invitations", CreateInvitation);
+        endpoints.MapGet("/v1/tenants/{slug}/invitations", ListInvitations);
+
+        endpoints.MapGet("/v1/invitations/{token}", GetInvitationView);
+        endpoints.MapPost("/v1/invitations/{token}/accept", AcceptInvitation);
+        endpoints.MapPost("/v1/invitations/{token}/decline", DeclineInvitation);
+        return endpoints;
+    }
+
+    // -- context / envelope helpers (frozen controller ports) -----------------
+
+    private static ForwardContext Context(HttpContext context, string? idempotencyKey)
+    {
+        // context(): requestIdHeader?.trim() || randomUUID() (frozen controller).
+        var requestId = context.Request.Headers["x-request-id"].ToString().Trim();
+        if (string.IsNullOrEmpty(requestId))
+        {
+            requestId = Guid.NewGuid().ToString();
+        }
+        var authorization = context.Request.Headers.Authorization.ToString();
+        var caller = CallerContexts.ExtractBearerToken(
+            string.IsNullOrEmpty(authorization) ? null : authorization);
+        return new ForwardContext(
+            requestId,
+            caller,
+            idempotencyKey,
+            TenantJourneyService.ForwardDeadlineMs);
+    }
+
+    private static string? Header(HttpContext context, string name)
+    {
+        var value = context.Request.Headers[name].ToString();
+        return string.IsNullOrEmpty(value) ? null : value;
+    }
+
+    private static IResult Fail(ValidationFailure failure, string requestId, int statusCode) =>
+        Results.Json(
+            new ErrorEnvelope(failure.Code, failure.Message, requestId),
+            statusCode: statusCode);
+
+    private static async Task<IResult> Forward<T>(
+        HttpContext context,
+        Task<T> forward,
+        int successStatus,
+        string action,
+        string detail,
+        IAdminJourneyAuditSink audit,
+        AdminEdgeOptions edgeOptions)
+    {
+        try
+        {
+            var result = await forward;
+            Audit(context, edgeOptions, audit, action, detail);
+            return Results.Json(result, statusCode: successStatus);
+        }
+        catch (JourneyHttpException ex)
+        {
+            return Results.Json(ex.Envelope, statusCode: ex.StatusCode);
+        }
+    }
+
+    /// <summary>
+    /// D6(f) per-identity audit write: BOTH origin and identity class.
+    /// Operator origin → operator-allowlist identity; tenant origin →
+    /// founder tenant-scope identity. Fire-and-forget (the sink never
+    /// throws into the act's outcome).
+    /// </summary>
+    private static void Audit(
+        HttpContext context,
+        AdminEdgeOptions edgeOptions,
+        IAdminJourneyAuditSink audit,
+        string action,
+        string detail)
+    {
+        var origin = AdminSurfaceOrigins.ForHost(context.Request.Host.Host, edgeOptions);
+        if (origin is null)
+        {
+            return;
+        }
+        var session = SessionOf(context);
+        if (session is null)
+        {
+            return;
+        }
+        var identityClass = origin.Value == AdminSurfaceOrigin.Operator
+            ? AdminJourneyAuditIdentity.Operator
+            : AdminJourneyAuditIdentity.Founder;
+        audit.Record(new AdminJourneyAuditRecord(
+            DateTimeOffset.UtcNow,
+            origin.Value,
+            identityClass,
+            session.Identity,
+            action,
+            detail));
+    }
+
+    private static AdminSessionEntry? SessionOf(HttpContext context) =>
+        context.Items.TryGetValue(AdminEdgeEndpoints.AdminSessionItemKey, out var raw)
+        && raw is AdminSessionEntry session
+            ? session
+            : null;
+
+    /// <summary>
+    /// Reads the JSON body WITHOUT the framework's content-type check
+    /// (ReadFromJsonAsync throws InvalidOperationException on a missing
+    /// content type — the accept entry point's no-body shape violation
+    /// must be the ruled 400 invalid_request, not a 500). A missing,
+    /// empty, or malformed body is null → the handler's shape denial.
+    /// </summary>
+    private static async Task<JsonElement?> ReadBodyAsync(HttpContext context)
+    {
+        try
+        {
+            using var doc = await JsonDocument.ParseAsync(context.Request.Body);
+            return doc.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    // -- slug availability (public: fail-fast UX per ADR-011, no auth) --------
+
+    private static async Task<IResult> GetSlugAvailability(
+        HttpContext context,
+        string slug,
+        TenantJourneyService journey,
+        IAdminJourneyAuditSink audit,
+        AdminEdgeOptions edgeOptions)
+    {
+        var ctx = Context(context, idempotencyKey: null);
+        var failure = TenantJourneyValidators.ValidateSlugParam(slug);
+        if (failure is not null)
+        {
+            return Fail(failure, ctx.RequestId, StatusCodes.Status400BadRequest);
+        }
+        return await Forward(
+            context,
+            journey.GetSlugAvailabilityAsync(slug, ctx),
+            StatusCodes.Status200OK,
+            "SlugAvailable",
+            $"slug={slug}",
+            audit,
+            edgeOptions);
+    }
+
+    // -- wizard session (create / read / update) ------------------------------
+
+    private static async Task<IResult> CreateTenant(
+        HttpContext context,
+        TenantJourneyService journey,
+        IAdminJourneyAuditSink audit,
+        AdminEdgeOptions edgeOptions)
+    {
+        var ctx = Context(context, Header(context, "idempotency-key"));
+        var body = await ReadBodyAsync(context);
+        if (body is null)
+        {
+            return Fail(
+                new ValidationFailure("validation_failed", "request body must be an object"),
+                ctx.RequestId,
+                StatusCodes.Status400BadRequest);
+        }
+        var failure = TenantJourneyValidators.ValidateCreateTenant(body.Value, out var request);
+        if (failure is not null || request is null)
+        {
+            return Fail(failure ?? new ValidationFailure("validation_failed", "request body must be an object"), ctx.RequestId, StatusCodes.Status400BadRequest);
+        }
+        return await Forward(
+            context,
+            journey.CreateTenantAsync(request, ctx),
+            StatusCodes.Status201Created,
+            "CreateTenant",
+            $"slug={request.Slug}",
+            audit,
+            edgeOptions);
+    }
+
+    private static async Task<IResult> GetTenant(
+        HttpContext context,
+        string slug,
+        TenantJourneyService journey,
+        IAdminJourneyAuditSink audit,
+        AdminEdgeOptions edgeOptions)
+    {
+        var ctx = Context(context, idempotencyKey: null);
+        var failure = TenantJourneyValidators.ValidateSlugParam(slug);
+        if (failure is not null)
+        {
+            return Fail(failure, ctx.RequestId, StatusCodes.Status400BadRequest);
+        }
+        return await Forward(
+            context,
+            journey.GetTenantAsync(slug, ctx),
+            StatusCodes.Status200OK,
+            "GetTenant",
+            $"slug={slug}",
+            audit,
+            edgeOptions);
+    }
+
+    private static async Task<IResult> PatchTenant(
+        HttpContext context,
+        string slug,
+        TenantJourneyService journey,
+        IAdminJourneyAuditSink audit,
+        AdminEdgeOptions edgeOptions)
+    {
+        var ctx = Context(context, Header(context, "idempotency-key"));
+        var slugFailure = TenantJourneyValidators.ValidateSlugParam(slug);
+        if (slugFailure is not null)
+        {
+            return Fail(slugFailure, ctx.RequestId, StatusCodes.Status400BadRequest);
+        }
+        var body = await ReadBodyAsync(context);
+        if (body is null)
+        {
+            return Fail(
+                new ValidationFailure("validation_failed", "request body must be an object"),
+                ctx.RequestId,
+                StatusCodes.Status422UnprocessableEntity);
+        }
+        var failure = TenantJourneyValidators.ValidatePatchTenant(body.Value, out var request);
+        if (failure is not null || request is null)
+        {
+            var f = failure ?? new ValidationFailure("validation_failed", "request body must be an object");
+            var status = f.Code == "slug_locked"
+                ? StatusCodes.Status409Conflict
+                : StatusCodes.Status422UnprocessableEntity;
+            return Fail(f, ctx.RequestId, status);
+        }
+        return await Forward(
+            context,
+            journey.PatchTenantAsync(slug, request, ctx),
+            StatusCodes.Status200OK,
+            "PatchTenant",
+            $"slug={slug}",
+            audit,
+            edgeOptions);
+    }
+
+    // -- provisioning status / completion / retry -----------------------------
+
+    private static async Task<IResult> GetTenantStatus(
+        HttpContext context,
+        string slug,
+        TenantJourneyService journey,
+        IAdminJourneyAuditSink audit,
+        AdminEdgeOptions edgeOptions)
+    {
+        var ctx = Context(context, idempotencyKey: null);
+        var failure = TenantJourneyValidators.ValidateSlugParam(slug);
+        if (failure is not null)
+        {
+            return Fail(failure, ctx.RequestId, StatusCodes.Status400BadRequest);
+        }
+        return await Forward(
+            context,
+            journey.GetTenantStatusAsync(slug, ctx),
+            StatusCodes.Status200OK,
+            "GetStatus",
+            $"slug={slug}",
+            audit,
+            edgeOptions);
+    }
+
+    private static async Task<IResult> CompleteTenant(
+        HttpContext context,
+        string slug,
+        TenantJourneyService journey,
+        IAdminJourneyAuditSink audit,
+        AdminEdgeOptions edgeOptions)
+    {
+        var ctx = Context(context, Header(context, "idempotency-key"));
+        var failure = TenantJourneyValidators.ValidateSlugParam(slug);
+        if (failure is not null)
+        {
+            return Fail(failure, ctx.RequestId, StatusCodes.Status400BadRequest);
+        }
+        return await Forward(
+            context,
+            journey.CompleteTenantAsync(slug, ctx),
+            StatusCodes.Status202Accepted,
+            "Complete",
+            $"slug={slug}",
+            audit,
+            edgeOptions);
+    }
+
+    private static async Task<IResult> RetryTenant(
+        HttpContext context,
+        string slug,
+        TenantJourneyService journey,
+        IAdminJourneyAuditSink audit,
+        AdminEdgeOptions edgeOptions)
+    {
+        var ctx = Context(context, Header(context, "idempotency-key"));
+        var failure = TenantJourneyValidators.ValidateSlugParam(slug);
+        if (failure is not null)
+        {
+            return Fail(failure, ctx.RequestId, StatusCodes.Status400BadRequest);
+        }
+        return await Forward(
+            context,
+            journey.RetryTenantAsync(slug, ctx),
+            StatusCodes.Status202Accepted,
+            "Retry",
+            $"slug={slug}",
+            audit,
+            edgeOptions);
+    }
+
+    // -- team invites (issue + list; accept is the D5 surface below) ----------
+
+    private static async Task<IResult> CreateInvitation(
+        HttpContext context,
+        string slug,
+        TenantJourneyService journey,
+        IAdminJourneyAuditSink audit,
+        AdminEdgeOptions edgeOptions)
+    {
+        var ctx = Context(context, Header(context, "idempotency-key"));
+        var slugFailure = TenantJourneyValidators.ValidateSlugParam(slug);
+        if (slugFailure is not null)
+        {
+            return Fail(slugFailure, ctx.RequestId, StatusCodes.Status400BadRequest);
+        }
+        var body = await ReadBodyAsync(context);
+        if (body is null)
+        {
+            return Fail(
+                new ValidationFailure("validation_failed", "request body must be an object"),
+                ctx.RequestId,
+                StatusCodes.Status422UnprocessableEntity);
+        }
+        var failure = TenantJourneyValidators.ValidateCreateInvitation(body.Value, out var request);
+        if (failure is not null || request is null)
+        {
+            var f = failure ?? new ValidationFailure("validation_failed", "request body must be an object");
+            var status = f.Code == "invalid_role"
+                ? StatusCodes.Status400BadRequest
+                : StatusCodes.Status422UnprocessableEntity;
+            return Fail(f, ctx.RequestId, status);
+        }
+        return await Forward(
+            context,
+            journey.CreateInvitationAsync(slug, request, ctx),
+            StatusCodes.Status201Created,
+            "CreateInvitation",
+            $"slug={slug} role={request.Role}",
+            audit,
+            edgeOptions);
+    }
+
+    private static async Task<IResult> ListInvitations(
+        HttpContext context,
+        string slug,
+        TenantJourneyService journey,
+        IAdminJourneyAuditSink audit,
+        AdminEdgeOptions edgeOptions)
+    {
+        var ctx = Context(context, idempotencyKey: null);
+        var failure = TenantJourneyValidators.ValidateSlugParam(slug);
+        if (failure is not null)
+        {
+            return Fail(failure, ctx.RequestId, StatusCodes.Status400BadRequest);
+        }
+        return await Forward(
+            context,
+            journey.ListInvitationsAsync(slug, ctx),
+            StatusCodes.Status200OK,
+            "ListInvitations",
+            $"slug={slug}",
+            audit,
+            edgeOptions);
+    }
+
+    // -- admin-surface accept endpoints (D5; TKT-277b ruling R1-R5) -----------
+    //
+    // UNAUTHENTICATED and TOKEN-AUTHORIZED (R1): the invite token IS the
+    // capability. Per-audience (D5): b2.org_admin / b2.org_member / B1
+    // first-admin accept HERE; c.provider accepts on the gateway (unchanged).
+    // Every capability rejection routes through AdminAcceptDenials (R2 — the
+    // ONE generic responder, no reason parameter). The tenant-scoped session
+    // is CREATED at accept on the tenant origin (D8 invariants 1-4; see
+    // AdminInviteAcceptService).
+
+    private static async Task<IResult> GetInvitationView(
+        HttpContext context,
+        string token,
+        AdminInviteAcceptService accept,
+        AdminAcceptDenials denials,
+        AdminEdgeOptions edgeOptions)
+    {
+        var origin = AdminSurfaceOrigins.ForHost(context.Request.Host.Host, edgeOptions);
+        if (origin is null || origin.Value != AdminSurfaceOrigin.Tenant)
+        {
+            // The accept entry point lives on the tenant origin only (D8).
+            return Results.StatusCode(StatusCodes.Status404NotFound);
+        }
+        if (!accept.TryView(token, out var record))
+        {
+            await denials.DenyInviteAsync(context, origin.Value, token);
+            return Results.Empty;
+        }
+        return Results.Json(new
+        {
+            role = record.Role,
+            status = "pending",
+            expires_at = record.ExpiresAt.ToString("yyyy-MM-ddTHH:mm:ss.fff'Z'"),
+        });
+    }
+
+    private static async Task<IResult> AcceptInvitation(
+        HttpContext context,
+        string token,
+        AdminInviteAcceptService accept,
+        AdminAcceptDenials denials,
+        AdminSessionStore sessions,
+        AdminEdgeOptions edgeOptions,
+        IAdminJourneyAuditSink audit,
+        ILoggerFactory loggerFactory)
+    {
+        var logger = loggerFactory.CreateLogger("AdminJourney.Accept");
+        var origin = AdminSurfaceOrigins.ForHost(context.Request.Host.Host, edgeOptions);
+        if (origin is null || origin.Value != AdminSurfaceOrigin.Tenant)
+        {
+            // No accept entry point on the operator origin (D8): routing 404.
+            return Results.StatusCode(StatusCodes.Status404NotFound);
+        }
+
+        var body = await ReadBodyAsync(context);
+        var email = body is { ValueKind: JsonValueKind.Object } doc
+            && doc.TryGetProperty("email", out var emailElement)
+            && emailElement.ValueKind == JsonValueKind.String
+            ? emailElement.GetString()
+            : null;
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            // Public-shape violation (R2's shape class): constant 400.
+            await denials.DenyInvalidRequestAsync(context, origin.Value, token);
+            return Results.Empty;
+        }
+
+        // D8 order is load-bearing: consume the token FIRST (invariant 1),
+        // then create the session (invariant 4 — no window where both
+        // authorize). The session id is server-minted (invariant 2 — no
+        // client-supplied identifier is read anywhere in this handler) and
+        // bound to the tenant the accept materializes (invariant 3).
+        if (!accept.TryAccept(token, email, out var record))
+        {
+            await denials.DenyInviteAsync(context, origin.Value, token);
+            return Results.Empty;
+        }
+
+        var founderIdentity = AdminInviteAcceptService.FounderIdentityFor(record);
+        var session = sessions.Create(AdminSurfaceOrigin.Tenant, founderIdentity);
+        AdminSessionCookies.Append(context, edgeOptions, AdminSurfaceOrigin.Tenant, session);
+
+        audit.Record(new AdminJourneyAuditRecord(
+            DateTimeOffset.UtcNow,
+            AdminSurfaceOrigin.Tenant,
+            AdminJourneyAuditIdentity.Founder,
+            founderIdentity,
+            "InviteAccept",
+            $"role={record.Role}"));
+
+        logger.LogInformation(
+            "Invite accepted: tenant={TenantId} role={Role} origin={Origin}",
+            record.TenantId, record.Role, origin.Value);
+        return Results.Json(new
+        {
+            status = "accepted",
+            role = record.Role,
+            tenant_id = record.TenantId,
+        });
+    }
+
+    private static async Task<IResult> DeclineInvitation(
+        HttpContext context,
+        string token,
+        AdminInviteAcceptService accept,
+        AdminAcceptDenials denials,
+        AdminEdgeOptions edgeOptions)
+    {
+        var origin = AdminSurfaceOrigins.ForHost(context.Request.Host.Host, edgeOptions);
+        if (origin is null || origin.Value != AdminSurfaceOrigin.Tenant)
+        {
+            return Results.StatusCode(StatusCodes.Status404NotFound);
+        }
+
+        var body = await ReadBodyAsync(context);
+        var email = body is { ValueKind: JsonValueKind.Object } doc
+            && doc.TryGetProperty("email", out var emailElement)
+            && emailElement.ValueKind == JsonValueKind.String
+            ? emailElement.GetString()
+            : null;
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            await denials.DenyInvalidRequestAsync(context, origin.Value, token);
+            return Results.Empty;
+        }
+
+        if (!accept.TryDecline(token, email, out _))
+        {
+            await denials.DenyInviteAsync(context, origin.Value, token);
+            return Results.Empty;
+        }
+        return Results.Json(new { status = "declined" });
+    }
+}

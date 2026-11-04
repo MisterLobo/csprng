@@ -79,6 +79,14 @@ public sealed class AcceptEntryPoint : IClassFixture<WebApplicationFactory<Progr
         request.Headers.Remove("Cookie");
         request.Headers.Add("Cookie", $"{csrfCookieName}={token}");
         request.Headers.Add("X-CSRF-Token", token);
+        // TKT-277d: the accept endpoint exists now — gate-passing requests
+        // carry a well-formed accept body ({email}) so the endpoint's
+        // capability denial (404 invite_not_found for an unknown token) is
+        // the ruled response, not the pre-endpoint routing fallback.
+        if (request.Method == System.Net.Http.HttpMethod.Post)
+        {
+            request.Content = System.Net.Http.Json.JsonContent.Create(new { email = "invitee@example.com" });
+        }
         return request;
     }
 

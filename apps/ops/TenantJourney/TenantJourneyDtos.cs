@@ -1,0 +1,410 @@
+// TenantJourneyDtos.cs — frozen journey DTOs + boundary validators (TKT-277d)
+//
+// Field-by-field port of apps/gateway/src/tenant-journey/dto.ts (the frozen
+// NestJS reference, TKT-049, read at implement time). The C# reimplementation
+// pins the SAME contract fields the NestJS tests assert (controller spec +
+// dto validators). Placement only (ADR-027 D7): no contract field changes —
+// slug rule, idempotency keys, token-free views, state machine, error codes,
+// status-code translation, ErrorEnvelope shapes all stand.
+
+using System;
+using System.Collections.Generic;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+
+namespace CsPrng.Ops.TenantJourney;
+
+/// <summary>Frozen slug rule (contracts_draft.go): 1–63 chars, DNS label safe.</summary>
+public static class TenantJourneyContract
+{
+    public const int MaxSlugLength = 63;
+
+    /// <summary>
+    /// Frozen slug shape: start with a lowercase letter (ADR-011). The JS
+    /// source (dto.ts) is /^[a-z][a-z0-9-]{0,61}[a-z0-9]$|^[a-z]$/ — the same
+    /// alternation is used here verbatim ($ in both languages matches at end
+    /// or before a final newline; a URL path segment cannot carry one).
+    /// </summary>
+    public static readonly Regex SlugPattern = new(
+        "^[a-z][a-z0-9-]{0,61}[a-z0-9]$|^[a-z]$",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Step-2 issuable roles (contracts_draft.go): the wire type reuses the
+    /// RBAC matrix entries c.provider, b2.org_admin, b2.org_member.
+    /// b1.platform_admin is NEVER issuable here → 400 invalid_role.
+    /// </summary>
+    public static readonly IReadOnlyList<string> IssuableInviteRoles = new[]
+    {
+        "c.provider",
+        "b2.org_admin",
+        "b2.org_member",
+    };
+
+    /// <summary>Step-3 plan labels (TKT-044 mockup: Free/Pro/Enterprise selector).</summary>
+    public static readonly IReadOnlyList<string> KnownPlans = new[]
+    {
+        "Free",
+        "Pro",
+        "Enterprise",
+    };
+}
+
+/// <summary>Boundary validation failure: becomes an ErrorEnvelope at the endpoint.</summary>
+public sealed record ValidationFailure(string Code, string Message);
+
+/// <summary>Frozen error body (all endpoints, all 4xx/5xx).</summary>
+public sealed record ErrorEnvelope(
+    [property: JsonPropertyName("code")] string Code,
+    [property: JsonPropertyName("message")] string Message,
+    [property: JsonPropertyName("request_id")] string RequestId);
+
+/// <summary>GET /v1/slugs/{slug}/available → 200.</summary>
+public sealed record SlugAvailabilityResponse(
+    [property: JsonPropertyName("slug")] string Slug,
+    [property: JsonPropertyName("available")] bool Available,
+    [property: JsonPropertyName("reserved_until"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReservedUntil,
+    [property: JsonPropertyName("reservation_ttl")] string ReservationTtl);
+
+/// <summary>POST /v1/tenants request (201; 200 on Idempotency-Key replay).</summary>
+public sealed record CreateTenantRequest(
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("slug")] string Slug,
+    [property: JsonPropertyName("admin_email")] string AdminEmail,
+    [property: JsonPropertyName("industry"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Industry,
+    [property: JsonPropertyName("timezone"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Timezone,
+    [property: JsonPropertyName("currency"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Currency,
+    [property: JsonPropertyName("website"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Website);
+
+/// <summary>POST /v1/tenants → 201.</summary>
+public sealed record CreateTenantResponse(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("slug")] string Slug,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("status")] string Status);
+
+/// <summary>GET /v1/tenants/{slug} → 200.</summary>
+public sealed record TenantDetail(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("slug")] string Slug,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("plan")] string Plan,
+    [property: JsonPropertyName("industry"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Industry,
+    [property: JsonPropertyName("timezone"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Timezone,
+    [property: JsonPropertyName("currency"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Currency,
+    [property: JsonPropertyName("website"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Website,
+    [property: JsonPropertyName("schema_name")] string SchemaName,
+    [property: JsonPropertyName("created_at")] string CreatedAt,
+    [property: JsonPropertyName("updated_at")] string UpdatedAt);
+
+/// <summary>PATCH /v1/tenants/{slug} request. Plan persists the step-3 selection only.</summary>
+public sealed record PatchTenantRequest(
+    [property: JsonPropertyName("name"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name,
+    [property: JsonPropertyName("industry"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Industry,
+    [property: JsonPropertyName("timezone"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Timezone,
+    [property: JsonPropertyName("currency"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Currency,
+    [property: JsonPropertyName("website"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Website,
+    [property: JsonPropertyName("plan"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Plan);
+
+/// <summary>One infra artifact's progress line on the T4 page.</summary>
+public sealed record ProvisioningStep(
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("error"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error);
+
+/// <summary>GET /v1/tenants/{slug}/status → 200 (polled by the T4 page).</summary>
+public sealed record TenantStatusResponse(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("slug")] string Slug,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("steps"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ProvisioningStep>? Steps);
+
+/// <summary>POST /v1/tenants/{slug}/complete → 202 (200 no-op when active).</summary>
+public sealed record CompleteTenantResponse(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("slug")] string Slug,
+    [property: JsonPropertyName("status")] string Status);
+
+/// <summary>POST /v1/tenants/{slug}/retry → 202.</summary>
+public sealed record RetryTenantResponse(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("slug")] string Slug,
+    [property: JsonPropertyName("status")] string Status);
+
+/// <summary>POST /v1/tenants/{slug}/invitations request.</summary>
+public sealed record CreateInvitationRequest(
+    [property: JsonPropertyName("email")] string Email,
+    [property: JsonPropertyName("role")] string Role);
+
+/// <summary>Token-free listing shape (the invite token travels via email/SMS only).</summary>
+public sealed record InvitationView(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("email")] string Email,
+    [property: JsonPropertyName("role")] string Role,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("expires_at")] string ExpiresAt,
+    [property: JsonPropertyName("created_at")] string CreatedAt);
+
+/// <summary>POST /v1/tenants/{slug}/invitations → 201.</summary>
+public sealed record CreateInvitationResponse(
+    [property: JsonPropertyName("invitation")] InvitationView Invitation);
+
+/// <summary>GET /v1/tenants/{slug}/invitations → 200.</summary>
+public sealed record ListInvitationsResponse(
+    [property: JsonPropertyName("invitations")] IReadOnlyList<InvitationView> Invitations);
+
+/// <summary>
+/// Boundary validation (hand-rolled, as in the frozen reference — no new
+/// validation dependency). Verbatim port of dto.ts's validators: same codes,
+/// same status mapping at the endpoint (slug_locked → 409, invalid_role →
+/// 400, everything else → 422 for patch/invite; create → 400).
+/// </summary>
+public static class TenantJourneyValidators
+{
+    private const int MaxNameLength = 200;
+    private const int MaxFieldLength = 120;
+
+    private static readonly Regex EmailPattern = new(
+        "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>Validate a {slug} path segment. Failure → 400 invalid_slug.</summary>
+    public static ValidationFailure? ValidateSlugParam(string? slug)
+    {
+        if (string.IsNullOrEmpty(slug) || slug.Length > TenantJourneyContract.MaxSlugLength)
+        {
+            return new ValidationFailure(
+                "invalid_slug",
+                $"slug must be 1-{TenantJourneyContract.MaxSlugLength} chars matching {TenantJourneyContract.SlugPattern}");
+        }
+        if (!TenantJourneyContract.SlugPattern.IsMatch(slug))
+        {
+            return new ValidationFailure(
+                "invalid_slug",
+                $"slug must start with a lowercase letter and match {TenantJourneyContract.SlugPattern}");
+        }
+        return null;
+    }
+
+    /// <summary>Validate POST /v1/tenants. Failure → 400 invalid_slug/validation_failed.</summary>
+    public static ValidationFailure? ValidateCreateTenant(
+        JsonElement body,
+        out CreateTenantRequest? request)
+    {
+        request = null;
+        if (body.ValueKind != JsonValueKind.Object)
+        {
+            return new ValidationFailure("validation_failed", "request body must be an object");
+        }
+
+        var name = GetStringNull(body, "name");
+        if (!IsNonEmptyString(name, MaxNameLength))
+        {
+            return new ValidationFailure("validation_failed", $"name is required (1-{MaxNameLength} chars)");
+        }
+
+        var slug = GetStringNull(body, "slug");
+        var slugFailure = ValidateSlugParam(slug);
+        if (slugFailure is not null)
+        {
+            return slugFailure;
+        }
+
+        var adminEmail = GetStringNull(body, "admin_email");
+        if (!IsValidEmail(adminEmail))
+        {
+            return new ValidationFailure("validation_failed", "admin_email must be a valid email");
+        }
+
+        foreach (var field in new[] { "industry", "timezone", "currency" })
+        {
+            if (HasNonNull(body, field) && !IsNonEmptyString(GetStringNull(body, field), MaxFieldLength))
+            {
+                return new ValidationFailure(
+                    "validation_failed",
+                    $"{field} must be a non-empty string (max {MaxFieldLength} chars)");
+            }
+        }
+
+        if (HasNonNull(body, "website") && !IsValidWebsite(GetStringNull(body, "website")))
+        {
+            return new ValidationFailure("validation_failed", "website must be a valid http(s) URL");
+        }
+
+        request = new CreateTenantRequest(
+            Name: name!,
+            Slug: slug!,
+            AdminEmail: adminEmail!,
+            Industry: GetStringNull(body, "industry"),
+            Timezone: GetStringNull(body, "timezone"),
+            Currency: GetStringNull(body, "currency"),
+            Website: GetStringNull(body, "website"));
+        return null;
+    }
+
+    /// <summary>
+    /// Validate PATCH /v1/tenants/{slug}.
+    /// - A slug key in the body → 409 slug_locked (frozen subdomain-lock rule:
+    ///   slug is immutable once status ≠ wizard_in_progress).
+    /// - Unknown keys / bad values → 422 validation_failed.
+    /// </summary>
+    public static ValidationFailure? ValidatePatchTenant(
+        JsonElement body,
+        out PatchTenantRequest? request)
+    {
+        request = null;
+        if (body.ValueKind != JsonValueKind.Object)
+        {
+            return new ValidationFailure("validation_failed", "request body must be an object");
+        }
+
+        // dto.ts: 'slug' in req → slug_locked. Key PRESENCE is the signal
+        // (even a null/undefined value counts — the field must not be there).
+        if (body.TryGetProperty("slug", out _))
+        {
+            return new ValidationFailure(
+                "slug_locked",
+                "slug is immutable after the wizard reservation (subdomain lock)");
+        }
+
+        var patchFields = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "name", "industry", "timezone", "currency", "website", "plan",
+        };
+
+        // dto.ts counts keys whose value !== undefined. In JSON there is no
+        // undefined — null is the explicit absence; a null-valued key is
+        // treated as absent for the emptiness check but still names a known
+        // field if it is one (dto.ts would reject a null name via the
+        // isNonEmptyString check below). Non-null keys must all be known.
+        var presentKeys = new List<string>();
+        foreach (var property in body.EnumerateObject())
+        {
+            if (property.Value.ValueKind == JsonValueKind.Null)
+            {
+                continue;
+            }
+            presentKeys.Add(property.Name);
+        }
+        if (presentKeys.Count == 0)
+        {
+            return new ValidationFailure("validation_failed", "at least one field must be provided");
+        }
+        foreach (var key in presentKeys)
+        {
+            if (!patchFields.Contains(key))
+            {
+                return new ValidationFailure("validation_failed", $"unknown field: {key}");
+            }
+        }
+
+        if (HasNonNull(body, "name") && !IsNonEmptyString(GetStringNull(body, "name"), MaxNameLength))
+        {
+            return new ValidationFailure("validation_failed", $"name must be 1-{MaxNameLength} chars");
+        }
+        foreach (var field in new[] { "industry", "timezone", "currency" })
+        {
+            if (HasNonNull(body, field) && !IsNonEmptyString(GetStringNull(body, field), MaxFieldLength))
+            {
+                return new ValidationFailure(
+                    "validation_failed",
+                    $"{field} must be a non-empty string (max {MaxFieldLength} chars)");
+            }
+        }
+        if (HasNonNull(body, "website") && !IsValidWebsite(GetStringNull(body, "website")))
+        {
+            return new ValidationFailure("validation_failed", "website must be a valid http(s) URL");
+        }
+        if (HasNonNull(body, "plan"))
+        {
+            var plan = GetStringNull(body, "plan");
+            if (plan is null || !Contains(TenantJourneyContract.KnownPlans, plan))
+            {
+                return new ValidationFailure(
+                    "validation_failed",
+                    $"plan must be one of: {string.Join(", ", TenantJourneyContract.KnownPlans)}");
+            }
+        }
+
+        request = new PatchTenantRequest(
+            Name: GetStringNull(body, "name"),
+            Industry: GetStringNull(body, "industry"),
+            Timezone: GetStringNull(body, "timezone"),
+            Currency: GetStringNull(body, "currency"),
+            Website: GetStringNull(body, "website"),
+            Plan: GetStringNull(body, "plan"));
+        return null;
+    }
+
+    /// <summary>
+    /// Validate POST /v1/tenants/{slug}/invitations.
+    /// - Non-issuable role (incl. b1.platform_admin) → 400 invalid_role.
+    /// - Bad email → 422 validation_failed.
+    /// </summary>
+    public static ValidationFailure? ValidateCreateInvitation(
+        JsonElement body,
+        out CreateInvitationRequest? request)
+    {
+        request = null;
+        if (body.ValueKind != JsonValueKind.Object)
+        {
+            return new ValidationFailure("validation_failed", "request body must be an object");
+        }
+
+        var role = GetStringNull(body, "role");
+        if (role is null || !Contains(TenantJourneyContract.IssuableInviteRoles, role))
+        {
+            return new ValidationFailure(
+                "invalid_role",
+                $"role must be one of: {string.Join(", ", TenantJourneyContract.IssuableInviteRoles)}");
+        }
+
+        var email = GetStringNull(body, "email");
+        if (!IsValidEmail(email))
+        {
+            return new ValidationFailure("validation_failed", "email must be a valid email");
+        }
+
+        request = new CreateInvitationRequest(Email: email!, Role: role);
+        return null;
+    }
+
+    private static bool IsNonEmptyString(string? value, int max) =>
+        value is { Length: > 0 } && value.Length <= max;
+
+    private static bool IsValidEmail(string? value) =>
+        value is not null && EmailPattern.IsMatch(value);
+
+    private static bool IsValidWebsite(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+        return Uri.TryCreate(value, UriKind.Absolute, out var url)
+            && (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps);
+    }
+
+    private static bool Contains(IReadOnlyList<string> values, string candidate)
+    {
+        foreach (var value in values)
+        {
+            if (string.Equals(value, candidate, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool HasNonNull(JsonElement body, string name) =>
+        body.TryGetProperty(name, out var value) && value.ValueKind != JsonValueKind.Null;
+
+    /// <summary>String-typed property value, or null when absent/null/non-string.</summary>
+    private static string? GetStringNull(JsonElement body, string name) =>
+        body.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+}

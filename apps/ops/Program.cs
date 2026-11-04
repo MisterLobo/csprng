@@ -9,6 +9,7 @@ using System;
 using System.Threading;
 using CsPrng.Ops;
 using CsPrng.Ops.AdminEdge;
+using CsPrng.Ops.TenantJourney;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -58,6 +59,11 @@ builder.Services.AddAdminEdge();
 // sink for the unauthenticated, token-authorized invite-entry surface.
 builder.Services.AddAdminAcceptGate();
 
+// TKT-277d — admin-side journey REST APIs (D4): the frozen-contract endpoints
+// + the D5 admin-surface accept endpoints, forwarding to core's
+// TenantJourneyService over the ops→core gRPC hop (D6(d)).
+builder.Services.AddTenantJourney();
+
 // HTTP minimal API services
 builder.Services.AddEndpointsApiExplorer();
 
@@ -89,6 +95,11 @@ app.MapGet("/metrics", () => Results.Text(
 // TKT-277a — admin auth surface + default-deny fallback. The journey REST APIs
 // (TKT-277d) extend this surface on the hardened edge.
 app.MapAdminEdgeEndpoints();
+
+// TKT-277d — admin-side journey REST endpoints + admin-surface accept
+// endpoints (frozen /v1/* paths; the accept endpoints sit behind the 277b
+// gate registered above).
+app.MapTenantJourneyEndpoints();
 
 // gRPC service endpoints
 app.MapOpsGrpcServices();

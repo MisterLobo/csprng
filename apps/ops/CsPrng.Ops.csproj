@@ -18,6 +18,9 @@
     <PackageReference Include="Google.Protobuf" Version="3.36.1" />
     <Protobuf Include="..\..\proto\csprng\signal\v1\signal.proto" GrpcServices="Both" />
     <Protobuf Include="..\..\proto\grpc\health\v1\health.proto" GrpcServices="Both" />
+    <!-- TKT-277d: the ops→core TenantJourney hop (D6(d)) — client stubs only;
+         the proto itself is unchanged (caller-only consumption). -->
+    <Protobuf Include="..\..\proto\csprng\tenant\v1\tenant.proto" GrpcServices="Client" />
   </ItemGroup>
 
   <!-- Exclude gen/ folder (buf-generated) and Tests/ from main project compilation -->

@@ -1,0 +1,238 @@
+// TenantJourneyService.cs — thin translating proxy to core (TKT-277d)
+//
+// Port of apps/gateway/src/tenant-journey/tenant-journey.service.ts (the
+// frozen NestJS reference). The ops edge owns NO domain: boundary validation
+// lives in the endpoints, every state decision lives in core, and the service
+// only forwards + translates downstream failures into generic upstream HTTP
+// errors (TKT-070 Phase 3 cause-chain discipline, unchanged): the downstream
+// code + machine detail ride along as the exception cause while the HTTP body
+// is always generic (no oracle, no envelope internals echoed, no token value
+// logged). Non-backend errors pass through untouched.
+//
+// The bootstrap-forward discipline (TKT-080) is preserved: the caller's
+// Authorization: Bearer travels in ForwardContext.Caller untouched —
+// extract-only, never verified locally — and the backend adapter forwards it
+// as downstream gRPC authorization metadata. A missing bearer is forwarded
+// as-absent: ops invents no 4xx for it and Core decides.
+// The token value is never logged (presence only).
+
+using System;
+using System.Threading.Tasks;
+using Grpc.Core;
+using Microsoft.Extensions.Logging;
+
+namespace CsPrng.Ops.TenantJourney;
+
+/// <summary>Caller identity resolved at the boundary (extract-only, never trusted).</summary>
+public sealed record CallerContext(string? BearerToken, bool HasCredentials)
+{
+    public static readonly CallerContext Anonymous = new(null, false);
+}
+
+/// <summary>Bearer extraction (jwt-hook.ts `extractBearerToken`, verbatim).</summary>
+public static class CallerContexts
+{
+    public static CallerContext ExtractBearerToken(string? authorizationHeader)
+    {
+        if (string.IsNullOrEmpty(authorizationHeader))
+        {
+            return CallerContext.Anonymous;
+        }
+        var match = System.Text.RegularExpressions.Regex.Match(
+            authorizationHeader.Trim(),
+            "^Bearer (.+)$");
+        if (!match.Success)
+        {
+            return CallerContext.Anonymous;
+        }
+        return new CallerContext(match.Groups[1].Value, HasCredentials: true);
+    }
+}
+
+/// <summary>Forward context attached to every backend invocation.</summary>
+public sealed record ForwardContext(
+    string RequestId,
+    CallerContext Caller,
+    string? IdempotencyKey,
+    int DeadlineMs);
+
+/// <summary>
+/// Downstream journey failure with the gRPC canonical code and the backend's
+/// machine-code detail preserved distinctly (the frozen service's
+/// JourneyBackendError). Carried as the cause of the generic upstream HTTP
+/// error so HTTP bodies stay generic while the downstream distinction is
+/// never collapsed.
+/// </summary>
+public sealed class JourneyBackendError : Exception
+{
+    public StatusCode GrpcCode { get; }
+    public string Detail { get; }
+
+    public JourneyBackendError(StatusCode grpcCode, string detail)
+        : base($"journey backend failed (code={grpcCode})")
+    {
+        GrpcCode = grpcCode;
+        Detail = detail;
+    }
+}
+
+/// <summary>
+/// Backend seam: one generic invoke per journey operation (the frozen
+/// service's TenantJourneyBackend). Method strings match the proto RPC names
+/// so the adapter stays a mechanical translation. The production adapter
+/// (TenantJourneyGrpcBackend) translates (method, payload) pairs into typed
+/// core gRPC calls.
+/// </summary>
+public interface ITenantJourneyBackend
+{
+    Task<T> InvokeAsync<T>(string method, object payload, ForwardContext ctx);
+}
+
+/// <summary>
+/// The thin proxy's HTTP failure: status + frozen ErrorEnvelope, mirroring
+/// the NestJS service's HttpException(toEnvelope(...), status) translation.
+/// </summary>
+public sealed class JourneyHttpException : Exception
+{
+    public int StatusCode { get; }
+    public ErrorEnvelope Envelope { get; }
+
+    public JourneyHttpException(int statusCode, ErrorEnvelope envelope)
+        : base($"{envelope.Code}: {envelope.Message}")
+    {
+        StatusCode = statusCode;
+        Envelope = envelope;
+    }
+}
+
+/// <summary>
+/// Thin translating proxy to the core TenantJourney runtime (TKT-277d).
+/// No silent mocks — while no backend is provided, every forward fails with
+/// 503 upstream_unavailable (never a fabricated entity), mirroring the
+/// Signal-proxy UNAVAILABLE discipline.
+/// </summary>
+public sealed class TenantJourneyService
+{
+    /// <summary>Per-call deadline for forwarded requests (fail fast, don't hang callers).</summary>
+    public const int ForwardDeadlineMs = 5000;
+
+    private static ErrorEnvelope ToEnvelope(string code, string message, string requestId) =>
+        new(code, message, requestId);
+
+    private readonly ITenantJourneyBackend? _backend;
+    private readonly ILogger<TenantJourneyService> _logger;
+
+    public TenantJourneyService(ITenantJourneyBackend? backend, ILogger<TenantJourneyService> logger)
+    {
+        _backend = backend;
+        _logger = logger;
+        if (backend is null)
+        {
+            _logger.LogWarning(
+                "No ITenantJourneyBackend provided: all forwards fail with 503 upstream_unavailable until a backend is wired.");
+        }
+    }
+
+    private async Task<T> ForwardAsync<T>(string method, object payload, ForwardContext ctx)
+    {
+        var started = DateTime.UtcNow;
+        _logger.LogInformation(
+            "forward {Method} request_id={RequestId} auth={Auth} idempotency={Idempotency}",
+            method,
+            ctx.RequestId,
+            ctx.Caller.HasCredentials ? "bearer" : "none",
+            ctx.IdempotencyKey is not null ? "present" : "absent");
+
+        if (_backend is null)
+        {
+            throw new JourneyHttpException(
+                503,
+                ToEnvelope(
+                    "upstream_unavailable",
+                    $"core TenantJourney backend unreachable ({method}): no backend wired for ITenantJourneyBackend",
+                    ctx.RequestId));
+        }
+
+        try
+        {
+            return await _backend.InvokeAsync<T>(method, payload, ctx);
+        }
+        catch (JourneyBackendError err)
+        {
+            throw MapError(method, ctx, err, started);
+        }
+    }
+
+    /// <summary>
+    /// Translate a downstream JourneyBackendError to a generic upstream HTTP
+    /// error: the downstream code + machine detail ride along as the cause
+    /// while the HTTP body is always generic. Non-backend errors pass
+    /// through untouched (they are not caught above).
+    /// </summary>
+    private static JourneyHttpException MapError(
+        string method,
+        ForwardContext ctx,
+        JourneyBackendError err,
+        DateTime started)
+    {
+        var requestId = ctx.RequestId;
+        return err.GrpcCode switch
+        {
+            StatusCode.Unauthenticated => new JourneyHttpException(
+                401,
+                ToEnvelope("invalid_or_expired", "Authentication failed", requestId)),
+            StatusCode.InvalidArgument => new JourneyHttpException(
+                400,
+                ToEnvelope("invalid_argument", "Invalid tenant journey request", requestId)),
+            StatusCode.Unavailable or StatusCode.DeadlineExceeded => new JourneyHttpException(
+                503,
+                ToEnvelope("upstream_unavailable", "TenantJourney backend unreachable", requestId)),
+            _ => new JourneyHttpException(
+                502,
+                ToEnvelope("upstream_error", "TenantJourney backend error", requestId)),
+        };
+    }
+
+    public Task<SlugAvailabilityResponse> GetSlugAvailabilityAsync(string slug, ForwardContext ctx) =>
+        ForwardAsync<SlugAvailabilityResponse>("SlugAvailable", new JourneySlugPayload(slug), ctx);
+
+    public Task<CreateTenantResponse> CreateTenantAsync(CreateTenantRequest body, ForwardContext ctx) =>
+        ForwardAsync<CreateTenantResponse>("CreateTenant", body, ctx);
+
+    public Task<TenantDetail> GetTenantAsync(string slug, ForwardContext ctx) =>
+        ForwardAsync<TenantDetail>("GetTenant", new JourneySlugPayload(slug), ctx);
+
+    public Task<TenantDetail> PatchTenantAsync(string slug, PatchTenantRequest body, ForwardContext ctx) =>
+        ForwardAsync<TenantDetail>("PatchTenant", new JourneyPatchPayload(slug, body), ctx);
+
+    public Task<TenantStatusResponse> GetTenantStatusAsync(string slug, ForwardContext ctx) =>
+        ForwardAsync<TenantStatusResponse>("GetStatus", new JourneySlugPayload(slug), ctx);
+
+    public Task<CompleteTenantResponse> CompleteTenantAsync(string slug, ForwardContext ctx) =>
+        ForwardAsync<CompleteTenantResponse>("Complete", new JourneySlugPayload(slug), ctx);
+
+    public Task<RetryTenantResponse> RetryTenantAsync(string slug, ForwardContext ctx) =>
+        ForwardAsync<RetryTenantResponse>("Retry", new JourneySlugPayload(slug), ctx);
+
+    public Task<CreateInvitationResponse> CreateInvitationAsync(
+        string slug, CreateInvitationRequest body, ForwardContext ctx) =>
+        ForwardAsync<CreateInvitationResponse>(
+            "CreateInvitation",
+            new JourneyInvitationPayload(slug, body),
+            ctx);
+
+    public Task<ListInvitationsResponse> ListInvitationsAsync(string slug, ForwardContext ctx) =>
+        ForwardAsync<ListInvitationsResponse>("ListInvitations", new JourneySlugPayload(slug), ctx);
+}
+
+/// <summary>Slug-only forward payload (SlugAvailable/GetTenant/GetStatus/Complete/Retry/ListInvitations).</summary>
+public sealed record JourneySlugPayload(string Slug);
+
+/// <summary>
+/// Flattened PATCH payload (service shape: slug + body — mirrors the frozen
+/// service's `{ slug, ...body }` forward payload).
+/// </summary>
+public sealed record JourneyPatchPayload(string Slug, PatchTenantRequest Body);
+
+/// <summary>Flattened invitation payload (service shape: slug + body).</summary>
+public sealed record JourneyInvitationPayload(string Slug, CreateInvitationRequest Body);
