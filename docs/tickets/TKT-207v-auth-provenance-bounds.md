@@ -135,7 +135,7 @@ Implementation slice (2026-11-04), run by backend-auth (implementer lane):
 AC1 -> exit 0 printing '5 bound rows'
 AC2 -> exit 0 printing 'statuses ok'
 AC3 -> exit 0 printing 'source measurements ok'
-AC4 -> run after landing commit; exit 0 expected (census = README + parent + this ticket only)
+AC4 -> exit 0 (post-commit census = README + parent + this ticket only; landing commit 7383fdc41858eac66016b2b51c336b2d778a9359)
 node scripts/gate-doc-integrity.mjs -> exit 0 (REGRESSION=0; the single transient L2 finding during the slice — README status still draft vs ticket open — cleared once the README/parent mirrors landed in the same change)
 node scripts/gate-ticket-uniqueness.mjs -> exit 0 (466 ticket files, 300 unique numeric IDs, 0 duplicates)
 ```
@@ -155,7 +155,7 @@ node scripts/gate-ticket-uniqueness.mjs -> exit 0 (466 ticket files, 300 unique 
 | docs/tickets/TKT-207v-auth-provenance-bounds.md | cut (this file) | this commit |
 | docs/tickets/README.md | index rows (PM-owned; mirrored in the same pass) | this commit |
 | docs/tickets/TKT-207-live-session-connect.md | parent subticket-map rows | this commit |
-| docs/tickets/TKT-207v-auth-provenance-bounds.md + docs/tickets/README.md + docs/tickets/TKT-207-live-session-connect.md | implementation slice: five-row bounds table, decision-log rows, AC1–AC4 ticks on executed evidence, Verification + Audit rows, Status draft→open + index mirrors | landing commit (Refs: TKT-207v); SHA recorded in the follow-up SHA-record commit |
+| docs/tickets/TKT-207v-auth-provenance-bounds.md + docs/tickets/README.md + docs/tickets/TKT-207-live-session-connect.md | implementation slice: five-row bounds table, decision-log rows, AC1–AC4 ticks on executed evidence, Verification + Audit rows, Status draft→open + index mirrors | landing commit `7383fdc41858eac66016b2b51c336b2d778a9359` (Refs: TKT-207v); this row records that SHA |
 
 ## Risks / open questions
 
