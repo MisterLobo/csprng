@@ -465,36 +465,32 @@ func (s *BookingGRPCServer) ApplyPaymentSignal(ctx context.Context, req *booking
 // buildCreateBookingResponseFromReservation builds a CreateBookingResponse
 // from the direct-domain Reservation result. Shared with the workflow
 // path so both execution routes return the same gRPC shape.
+//
+// created_at is stamped at the transition instant (TKT-051v): the
+// fire-and-forget leg answers before persistence, so the build instant
+// is the anchor. hold_expires_at derives from that anchor —
+// +TimerAPendingExpiry (PENDING) / +TimerBHoldExpiry (HELD), absent
+// otherwise. A replay answered from a persisted record carries the
+// record's stamp as its anchor, never re-stamped.
 func buildCreateBookingResponseFromReservation(reservation booking.Reservation, slotStart, slotEnd time.Time, providerID string) *bookingv1.CreateBookingResponse {
-	transition := &bookingv1.TransitionResponse{
-		Booking:      &bookingv1.BookingView{},
-		Transitioned: true,
-	}
-	transition.Booking.Id = reservation.BookingID
-	statusMap := map[string]bookingv1.BookingStatus{
-		"PENDING":   bookingv1.BookingStatus_BOOKING_STATUS_PENDING,
-		"HELD":      bookingv1.BookingStatus_BOOKING_STATUS_HELD,
-		"CONFIRMED": bookingv1.BookingStatus_BOOKING_STATUS_CONFIRMED,
-		"EXPIRED":   bookingv1.BookingStatus_BOOKING_STATUS_EXPIRED,
-		"CANCELLED": bookingv1.BookingStatus_BOOKING_STATUS_CANCELLED,
-		"RELEASED":  bookingv1.BookingStatus_BOOKING_STATUS_RELEASED,
-		"COMPLETED": bookingv1.BookingStatus_BOOKING_STATUS_COMPLETED,
-		"NO_SHOW":   bookingv1.BookingStatus_BOOKING_STATUS_NO_SHOW,
-	}
-	if s, ok := statusMap[reservation.Status.String()]; ok {
-		transition.Booking.Status = s
-	} else {
-		transition.Booking.Status = bookingv1.BookingStatus_BOOKING_STATUS_UNSPECIFIED
-	}
-	transition.Booking.SlotStartUtc = slotStart.UTC().Format(time.RFC3339)
-	transition.Booking.SlotEndUtc = slotEnd.UTC().Format(time.RFC3339)
-	transition.Booking.ProviderId = providerID
-	return &bookingv1.CreateBookingResponse{Transition: transition}
+	return buildCreateBookingResponseWith(booking.CreationResult{
+		BookingID:   reservation.BookingID,
+		FinalStatus: reservation.Status,
+	}, slotStart, slotEnd, providerID)
 }
 
 // buildCreateBookingResponse builds a CreateBookingResponse from a
-// CreationResult (the workflow path's return value).
+// CreationResult (the workflow path's return value). The fresh stamp
+// is taken at build time (TKT-051v); see
+// buildCreateBookingResponseFromReservation for the derivation rule.
 func buildCreateBookingResponse(result booking.CreationResult, slotStart, slotEnd time.Time, providerID string) *bookingv1.CreateBookingResponse {
+	return buildCreateBookingResponseWith(result, slotStart, slotEnd, providerID)
+}
+
+// buildCreateBookingResponseWith is the shared assembler for the two
+// create-response builders. It stamps created_at at the build instant
+// and derives hold_expires_at from that anchor per the answered status.
+func buildCreateBookingResponseWith(result booking.CreationResult, slotStart, slotEnd time.Time, providerID string) *bookingv1.CreateBookingResponse {
 	transition := &bookingv1.TransitionResponse{
 		Booking:      &bookingv1.BookingView{},
 		Transitioned: true,
@@ -518,7 +514,27 @@ func buildCreateBookingResponse(result booking.CreationResult, slotStart, slotEn
 	transition.Booking.SlotStartUtc = slotStart.UTC().Format(time.RFC3339)
 	transition.Booking.SlotEndUtc = slotEnd.UTC().Format(time.RFC3339)
 	transition.Booking.ProviderId = providerID
+	anchor := time.Now().UTC()
+	transition.Booking.CreatedAt = anchor.Format(time.RFC3339)
+	transition.Booking.HoldExpiresAt = holdExpiryPtr(anchor, transition.Booking.Status)
 	return &bookingv1.CreateBookingResponse{Transition: transition}
+}
+
+// holdExpiryPtr derives hold_expires_at from the anchor (the answer's
+// created_at) per the answered status: Timer-A for PENDING, Timer-B
+// for HELD, nil when no expiry timer applies (TKT-051v).
+func holdExpiryPtr(anchor time.Time, status bookingv1.BookingStatus) *string {
+	var expiry time.Time
+	switch status {
+	case bookingv1.BookingStatus_BOOKING_STATUS_PENDING:
+		expiry = anchor.Add(booking.TimerAPendingExpiry)
+	case bookingv1.BookingStatus_BOOKING_STATUS_HELD:
+		expiry = anchor.Add(booking.TimerBHoldExpiry)
+	default:
+		return nil
+	}
+	s := expiry.UTC().Format(time.RFC3339)
+	return &s
 }
 
 // mapWorkflowErrorToGRPC converts a Temporal workflow error to an
