@@ -156,11 +156,39 @@ Full-suite regression (277a/277b baselines):
 `dotnet test apps/ops/Tests/CsPrng.Ops.Tests.csproj --logger "console;verbosity=minimal"`
 → `Passed!  - Failed:     0, Passed:    60, Skipped:     0, Total:    60` — exit 0. No regressions.
 
+### Testing evidence (2026-11-04, backend-testing — independent re-run against slice `8a1612acae21cb5665fb69d91c2345a328008ac9`; AC boxes NOT ticked — closer's call)
+
+QA gate (Plan step 8), run verbatim:
+`dotnet test apps/ops/Tests/CsPrng.Ops.Tests.csproj --filter "FullyQualifiedName~TenantJourneyContract|FullyQualifiedName~AcceptEntryPoint|FullyQualifiedName~SessionFixation|FullyQualifiedName~AuditAttribution" --logger "console;verbosity=minimal"`
+→ `Passed!  - Failed:     0, Passed:    29, Skipped:     0, Total:    29` — exit 0.
+
+AC bars, each run verbatim from this ticket — each → exit 0:
+
+```
+out=$(dotnet test apps/ops/Tests/CsPrng.Ops.Tests.csproj --filter "FullyQualifiedName~TenantJourneyContract" --logger "console;verbosity=normal" 2>&1) && echo "$out" | grep -q "Passed" && ! echo "$out" | grep -q "Failed"
+  → exit 0 — PASS [AC1] (Total tests: 18 / Passed: 18)
+
+out=$(dotnet test apps/ops/Tests/CsPrng.Ops.Tests.csproj --filter "FullyQualifiedName~AcceptEntryPoint" --logger "console;verbosity=normal" 2>&1) && echo "$out" | grep -q "UnknownExpiredConsumedCollapse" && echo "$out" | grep -q "RateLimited" && echo "$out" | grep -q "DenialAudited"
+  → exit 0 — PASS [AC2] (Total tests: 4 / Passed: 4)
+
+out=$(dotnet test apps/ops/Tests/CsPrng.Ops.Tests.csproj --filter "FullyQualifiedName~SessionFixation" --logger "console;verbosity=normal" 2>&1) && echo "$out" | grep -q "TokenSingleUseConsumed" && echo "$out" | grep -q "SessionCreatedServerSide" && echo "$out" | grep -q "SessionBoundToAcceptedTenant" && echo "$out" | grep -q "TokenAndSessionNeverConcurrent"
+  → exit 0 — PASS [AC3] (Total tests: 4 / Passed: 4)
+
+out=$(dotnet test apps/ops/Tests/CsPrng.Ops.Tests.csproj --filter "FullyQualifiedName~AuditAttribution" --logger "console;verbosity=normal" 2>&1) && echo "$out" | grep -q "OperatorOriginNamesOperatorIdentity" && echo "$out" | grep -q "TenantOriginNamesFounderIdentity"
+  → exit 0 — PASS [AC4] (Total tests: 3 / Passed: 3)
+```
+
+Full-suite regression (re-run at testing gate):
+`dotnet test apps/ops/Tests/CsPrng.Ops.Tests.csproj --logger "console;verbosity=minimal"`
+→ `Passed!  - Failed:     0, Passed:    60, Skipped:     0, Total:    60` — exit 0. Zero failures, so no diff triage was required (slice diff `9b153200..8a1612ac` is exactly the 16 files listed in `## Files touched` + the ticket/session/README — no failures inside or outside the slice).
+Note: one `MSB3026` file-copy retry warning during the full-suite build (concurrent-lane build artifact, `MvcTestingAppManifest.json`) — build succeeded, all 60 tests ran and passed; not a slice defect.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-19 | project-manager | Ticket cut: scope + command-based ACs + owner stated | gates run pre-commit; see `## Verification`; landing SHA appended at close |
+| 2026-11-04 | backend-testing | QA gate (Plan step 8): `dotnet test apps/ops/Tests/CsPrng.Ops.Tests.csproj --filter "FullyQualifiedName~TenantJourneyContract\|FullyQualifiedName~AcceptEntryPoint\|FullyQualifiedName~SessionFixation\|FullyQualifiedName~AuditAttribution" --logger "console;verbosity=minimal"` @ `8a1612acae21cb5665fb69d91c2345a328008ac9` | PASS — exit 0, `Failed: 0, Passed: 29, Total: 29`; AC1–AC4 bars each exit 0 (18/4/4/3); full suite 60/60 green. Evidence in `## Verification` (Testing evidence). AC boxes unticked — closer's call. No grade claimed. |
 
 ## Risks / open questions
 
