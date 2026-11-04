@@ -5,6 +5,51 @@ use axum::routing::get;
 use loco_rs::prelude::*;
 use std::net::SocketAddr;
 
+/// Wave-1 join-ticket kid (TKT-207u, ADR-022b D2).
+pub const JOIN_TICKET_KID: &str = "join-ticket-phase1-hs256";
+
+/// Dev-issuer gate, exact semantics (TKT-207u F7): the flag counts as
+/// set ONLY when `CSPRNG_DEV_ISSUER` equals exactly `"1"`.
+#[must_use]
+pub fn dev_issuer_enabled() -> bool {
+    std::env::var("CSPRNG_DEV_ISSUER").as_deref() == Ok("1")
+}
+
+/// Read the wave-1 join-ticket key material from the environment.
+/// No fallback value: unset or empty yields `None`.
+#[must_use]
+pub fn read_join_ticket_secret() -> Option<String> {
+    match std::env::var("CSPRNG_JOIN_TICKET_SECRET") {
+        Ok(v) if !v.is_empty() => Some(v),
+        _ => None,
+    }
+}
+
+/// Fail-closed unset posture (TKT-207u): a non-dev composition
+/// (`dev_enabled == false`) with no key material present refuses
+/// startup. With the dev flag exactly `=1` the dev posture is
+/// unchanged — no refusal, regardless of key material.
+#[must_use]
+pub fn startup_refused(dev_enabled: bool, secret_present: bool) -> bool {
+    !dev_enabled && !secret_present
+}
+
+/// Dev-route registration gate (TKT-207u): the dev mint route is
+/// registered only when the dev flag is exactly `=1`.
+#[must_use]
+pub fn dev_route_registered(dev_enabled: bool) -> bool {
+    dev_enabled
+}
+
+/// Seed the wave-1 join-ticket kid into the validator's kid-cache.
+pub fn seed_join_ticket_kid(
+    validator: &crate::rtc::signaling::auth::TicketValidator,
+    material: &str,
+    now: u64,
+) {
+    validator.cache_kid(JOIN_TICKET_KID, material, now);
+}
+
 async fn mint_dev_ticket(
     axum::extract::RawQuery(raw): axum::extract::RawQuery,
     axum::extract::State(state): axum::extract::State<
@@ -101,7 +146,20 @@ impl Initializer for SocketioServerInitializer {
                     crate::rtc::signaling::SignalingConfig::default(),
                 ),
             };
-            if std::env::var("CSPRNG_DEV_ISSUER").as_deref() == Ok("1") {
+            let dev_enabled = dev_issuer_enabled();
+            let join_ticket_material = read_join_ticket_secret();
+            if startup_refused(dev_enabled, join_ticket_material.is_some()) {
+                eprintln!("refusing to serve: missing required join-ticket key material");
+                std::process::exit(1);
+            }
+            if let Some(material) = join_ticket_material.as_deref() {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                seed_join_ticket_kid(state.validator.as_ref(), material, now);
+            }
+            if dev_enabled {
                 use crate::rtc::signaling::auth::{re_stamp_test_jwks, seed_test_jwks};
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -142,11 +200,11 @@ impl Initializer for SocketioServerInitializer {
             crate::rtc::signaling::endpoint::attach_signal_handlers(io, state.clone());
 
             let cors = tower_http::cors::CorsLayer::permissive();
-            let app = AxumRouter::new()
-                .route("/mint", get(mint_dev_ticket))
-                .layer(layer)
-                .layer(cors)
-                .with_state(state);
+            let mut app = AxumRouter::new();
+            if dev_route_registered(dev_enabled) {
+                app = app.route("/mint", get(mint_dev_ticket));
+            }
+            let app = app.layer(layer).layer(cors).with_state(state);
 
             let addr = SocketAddr::from(([0, 0, 0, 0], socketio_port));
             println!("socket.io server listening on {socketio_port}");
