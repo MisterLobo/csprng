@@ -117,6 +117,11 @@ service AuthService {
   // collapses onto the generic miss (NotFound, no oracle). No wrapped or
   // private key material crosses this wire.
   rpc FetchProviderPubkey(FetchProviderPubkeyRequest) returns (FetchProviderPubkeyResponse);
+
+  // IssueSessionTicket — Core mints a wave-1 join ticket (TKT-207t).
+  // The mint + the standing check (principal's tenant + roles against
+  // the request tenant) in one surface (ADR-022b D1, Deferred row 1).
+  rpc IssueSessionTicket(IssueSessionTicketRequest) returns (IssueSessionTicketResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -439,4 +444,31 @@ message FetchProviderPubkeyResponse {
   // (`providers.pubkey`). Empty only on the miss path, which returns the
   // generic NotFound instead — a defined empty value is never served.
   bytes pubkey = 1;
+}
+
+// ---------------------------------------------------------------------------
+// IssueSessionTicket — TKT-207t: Core mints a wave-1 join ticket. The mint
+// + the standing check (principal's tenant + roles against the request
+// tenant) in one surface (ADR-022b D1, Deferred row 1). Error/denial
+// semantics: every standing-check refusal (mismatch, absent tenant,
+// empty/unknown roles, invalid/expired bearer) carries the surface's
+// single generic denial (UNAUTHENTICATED, "invalid or expired token" —
+// no enumeration by cause); a missing signing secret fails closed.
+// ---------------------------------------------------------------------------
+
+message IssueSessionTicketRequest {
+  // Tenant placeholder: the gateway-resolved tenant, sourced from
+  // the call's `x-tenant-id` metadata; never a client-supplied
+  // tenant in the body.
+  string tenant_id = 1;
+  // Room the peer joins (becomes the ticket's `aud`).
+  string room_id = 2;
+  // Fresh per-mint opaque peer handle (becomes the ticket's `sub`).
+  string peer_id = 3;
+}
+message IssueSessionTicketResponse {
+  // HS256 join ticket (kid `join-ticket-phase1-hs256`).
+  string ticket = 1;
+  // Ticket expiry, unix seconds.
+  int64 expires_at = 2;
 }
