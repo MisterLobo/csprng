@@ -910,7 +910,7 @@ pub fn create_signaling_state(config: SignalingConfig) -> SignalingState {
         offer_answer: Arc::new(OfferAnswerState::new()),
         ice: Arc::new(IceTrickle::new()),
         turn_minter: Arc::new(TurnMinter::new(config.clone())),
-        turn_revoker: Arc::new(TurnRevoker::new()),
+        turn_revoker,
         config: Arc::new(config),
         sfu,
         producers: Arc::new(ProducerRegistry::new()),
