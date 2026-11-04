@@ -1,0 +1,106 @@
+/**
+ * TKT-307 — bookings list page spec.
+ *
+ * The data source is stubbed ONLY at the adapter seam
+ * (`listBookings` in `@/lib/booking/list-bookings`): the real filter /
+ * status-label helpers run unmocked (via `requireActual`), and the page
+ * renders from the seam's pinned `BookingListEntry` shape. No backend
+ * listing RPC exists yet, so the seam's production body fails closed;
+ * that body is not exercised here beyond the error-state case.
+ */
+import { render, screen, fireEvent } from '@testing-library/react';
+
+const mockListBookings = jest.fn();
+
+jest.mock('@/lib/booking/list-bookings', () => {
+  const actual = jest.requireActual('@/lib/booking/list-bookings');
+  return {
+    ...actual,
+    listBookings: (...args: unknown[]) => mockListBookings(...args),
+  };
+});
+
+import BookingsPage from './page';
+import type { BookingListEntry } from '@/lib/booking/list-bookings';
+
+const PAST: BookingListEntry = {
+  id: 'past-1',
+  providerDisplayName: 'Past Provider',
+  serviceLabel: 'Math Tutoring',
+  slotStartUtc: '2020-01-01T10:00:00Z',
+  slotEndUtc: '2020-01-01T11:00:00Z',
+  status: 'CONFIRMED',
+};
+
+const FUTURE: BookingListEntry = {
+  id: 'future-1',
+  providerDisplayName: 'Future Provider',
+  serviceLabel: 'Career Coaching',
+  slotStartUtc: '2099-01-01T10:00:00Z',
+  slotEndUtc: '2099-01-01T11:00:00Z',
+  status: 'CONFIRMED',
+};
+
+const CANCELLED: BookingListEntry = {
+  id: 'cancelled-1',
+  providerDisplayName: 'Cancelled Provider',
+  serviceLabel: 'Test Strategy',
+  slotStartUtc: '2099-02-01T10:00:00Z',
+  slotEndUtc: '2099-02-01T11:00:00Z',
+  status: 'CANCELLED',
+};
+
+beforeEach(() => {
+  mockListBookings.mockReset();
+});
+
+describe('TKT-307 — bookings list page', () => {
+  it('renders filter tabs, view toggle, empty state and New Booking link on an empty list', async () => {
+    mockListBookings.mockResolvedValue([]);
+    render(<BookingsPage />);
+
+    for (const tab of ['All', 'Upcoming', 'Past', 'Cancelled']) {
+      expect(screen.getByRole('tab', { name: tab })).toBeDefined();
+    }
+    for (const view of ['List', 'Week', 'Month']) {
+      expect(screen.getByRole('tab', { name: view })).toBeDefined();
+    }
+    expect(await screen.findByText('No bookings in this view')).toBeDefined();
+    const newBookings = screen.getAllByRole('link', { name: '+ New Booking' });
+    expect(newBookings.length).toBeGreaterThanOrEqual(1);
+    expect(newBookings[0]?.getAttribute('href')).toBe('/booking');
+  });
+
+  it('renders booking cards and filters client-side by tab', async () => {
+    mockListBookings.mockResolvedValue([PAST, FUTURE, CANCELLED]);
+    render(<BookingsPage />);
+
+    expect(await screen.findByText('Past Provider')).toBeDefined();
+    expect(screen.getByText('Future Provider')).toBeDefined();
+    expect(screen.getByText('Cancelled Provider')).toBeDefined();
+    expect(screen.getAllByText('Confirmed')).toHaveLength(2);
+    expect(screen.getAllByText('Cancelled').length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Upcoming' }));
+    expect(screen.getByText('Future Provider')).toBeDefined();
+    expect(screen.queryByText('Past Provider')).toBeNull();
+    expect(screen.queryByText('Cancelled Provider')).toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Past' }));
+    expect(screen.getByText('Past Provider')).toBeDefined();
+    expect(screen.queryByText('Future Provider')).toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Cancelled' }));
+    expect(screen.getByText('Cancelled Provider')).toBeDefined();
+    expect(screen.queryByText('Future Provider')).toBeNull();
+  });
+
+  it('renders the error state with retry when the seam fails', async () => {
+    mockListBookings.mockRejectedValue(new Error('unavailable'));
+    render(<BookingsPage />);
+
+    expect(await screen.findByRole('alert')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeDefined();
+    expect(screen.queryByText('No bookings in this view')).toBeNull();
+  });
+});

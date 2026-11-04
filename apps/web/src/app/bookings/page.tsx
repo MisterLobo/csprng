@@ -1,0 +1,285 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import {
+  filterBookings,
+  listBookings,
+  statusLabel,
+  type BookingFilter,
+  type BookingListEntry,
+  type BookingView,
+} from '@/lib/booking/list-bookings';
+import { getCachedToken } from '@/lib/token-store';
+
+const FILTERS: BookingFilter[] = ['All', 'Upcoming', 'Past', 'Cancelled'];
+const VIEWS: BookingView[] = ['List', 'Week', 'Month'];
+
+function formatDayParts(utc: string): {
+  month: string;
+  day: string;
+  dow: string;
+} {
+  const date = new Date(utc);
+  return {
+    month: new Intl.DateTimeFormat('en-US', { month: 'short' }).format(date),
+    day: String(date.getDate()),
+    dow: new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(date),
+  };
+}
+
+function formatTimeRange(entry: BookingListEntry): string {
+  const fmt = (utc: string) =>
+    new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    }).format(new Date(utc));
+  return `${fmt(entry.slotStartUtc)} – ${fmt(entry.slotEndUtc)}`;
+}
+
+const STATUS_STYLES: Record<string, string> = {
+  Confirmed: 'bg-success-light text-success',
+  Pending: 'bg-violet-100 text-violet-700',
+  Cancelled: 'bg-error text-rose-600',
+};
+
+/** Full month grid (placeholder layout, no calendar engine — TKT-307). */
+function CalendarGrid({ entries }: { entries: BookingListEntry[] }) {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const firstDay = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const bookedDays = new Set(
+    entries.map((e) => new Date(e.slotStartUtc).getDate()),
+  );
+  const cells: (number | null)[] = [
+    ...Array.from({ length: firstDay }, () => null),
+    ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
+  ];
+  return (
+    <section
+      aria-label="Calendar preview"
+      className="mb-6 rounded-card border border-border bg-surface p-4"
+    >
+      <h2 className="mb-3 text-sm font-semibold">
+        {new Intl.DateTimeFormat('en-US', {
+          month: 'long',
+          year: 'numeric',
+        }).format(now)}
+      </h2>
+      <div className="grid grid-cols-7 gap-1.5 text-center text-xs">
+        {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((dow) => (
+          <div key={dow} className="py-1 font-semibold text-text-muted">
+            {dow}
+          </div>
+        ))}
+        {cells.map((day, i) => (
+          <div
+            key={i}
+            className={
+              day === null
+                ? 'py-2'
+                : bookedDays.has(day)
+                  ? 'rounded-input border border-primary bg-primary-light py-2 font-semibold text-primary'
+                  : 'rounded-input bg-bg py-2 text-text-secondary'
+            }
+          >
+            {day ?? ''}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export default function BookingsPage() {
+  const [filter, setFilter] = useState<BookingFilter>('All');
+  const [view, setView] = useState<BookingView>('List');
+  const [entries, setEntries] = useState<BookingListEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setEntries(await listBookings(getCachedToken()));
+    } catch {
+      setError('Bookings list is not available yet. Please try again later.');
+      setEntries([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const visible = filterBookings(entries, filter);
+
+  return (
+    <main className="bg-bg font-sans text-text leading-relaxed antialiased">
+      <div className="mx-auto max-w-container px-4 py-8">
+        <header className="mb-6">
+          <Link
+            href="/"
+            className="mb-2 inline-block text-sm text-primary no-underline"
+          >
+            ← Dashboard
+          </Link>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <h1 className="text-display-lg font-bold">
+              Calendar &amp; Bookings
+            </h1>
+            <Link
+              href="/booking"
+              className="inline-flex items-center gap-2 rounded-btn bg-primary px-5 py-2.5 text-sm font-medium text-white no-underline transition-colors duration-150 hover:bg-primary-hover"
+            >
+              + New Booking
+            </Link>
+          </div>
+        </header>
+
+        <div
+          role="tablist"
+          aria-label="Booking filter"
+          className="mb-4 flex gap-1 border-b border-border"
+        >
+          {FILTERS.map((tab) => (
+            <button
+              key={tab}
+              role="tab"
+              aria-selected={filter === tab}
+              onClick={() => setFilter(tab)}
+              className={
+                filter === tab
+                  ? 'mb-[-1px] border-b-2 border-primary px-4 py-2.5 text-sm font-medium text-primary'
+                  : 'mb-[-1px] border-b-2 border-transparent px-4 py-2.5 text-sm font-medium text-text-muted hover:text-text'
+              }
+            >
+              {tab}
+            </button>
+          ))}
+        </div>
+
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-base font-semibold">
+            Bookings{' '}
+            <span className="text-sm font-normal text-text-muted">
+              {visible.length} entries
+            </span>
+          </h2>
+          <div
+            role="tablist"
+            aria-label="Calendar view"
+            className="inline-flex rounded-input border border-border bg-surface p-0.5"
+          >
+            {VIEWS.map((v) => (
+              <button
+                key={v}
+                role="tab"
+                aria-selected={view === v}
+                onClick={() => setView(v)}
+                className={
+                  view === v
+                    ? 'rounded-btn bg-primary-light px-3.5 py-1.5 text-[13px] font-medium text-primary'
+                    : 'rounded-btn px-3.5 py-1.5 text-[13px] font-medium text-text-muted'
+                }
+              >
+                {v}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {view !== 'List' && <CalendarGrid entries={visible} />}
+
+        {loading ? (
+          <p role="status" className="py-8 text-center text-sm text-text-muted">
+            Loading bookings…
+          </p>
+        ) : error ? (
+          <div
+            role="alert"
+            className="mb-4 rounded-card border border-border bg-surface p-4"
+          >
+            <p className="text-sm font-medium">{error}</p>
+            <button
+              onClick={() => void load()}
+              className="mt-2 rounded-btn bg-primary px-3 py-1 text-xs font-medium text-white"
+            >
+              Retry
+            </button>
+          </div>
+        ) : visible.length === 0 ? (
+          <div
+            aria-label="Empty state"
+            className="mb-8 rounded-card border border-dashed border-border bg-surface px-6 py-12 text-center"
+          >
+            <div className="mb-4 text-5xl opacity-50" aria-hidden="true">
+              📅
+            </div>
+            <h3 className="mb-2 text-base font-semibold">
+              No bookings in this view
+            </h3>
+            <p className="mb-4 text-sm text-text-muted">
+              You have no bookings in the {filter} filter.
+            </p>
+            <Link
+              href="/booking"
+              className="inline-flex items-center gap-2 rounded-btn bg-primary px-5 py-2.5 text-sm font-medium text-white no-underline transition-colors duration-150 hover:bg-primary-hover"
+            >
+              + New Booking
+            </Link>
+          </div>
+        ) : (
+          <div className="mb-8 flex flex-col gap-3">
+            {visible.map((entry) => {
+              const label = statusLabel(entry.status);
+              const parts = formatDayParts(entry.slotStartUtc);
+              return (
+                <article
+                  key={entry.id}
+                  className="flex items-center gap-4 rounded-card border border-border bg-surface p-4"
+                >
+                  <div className="w-14 flex-shrink-0 rounded-input bg-bg px-1 py-2 text-center">
+                    <div className="text-[11px] font-semibold uppercase text-text-muted">
+                      {parts.month}
+                    </div>
+                    <div className="text-xl font-bold">{parts.day}</div>
+                    <div className="text-[11px] text-text-muted">
+                      {parts.dow}
+                    </div>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="mb-0.5 text-base font-semibold">
+                      {entry.providerDisplayName}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[13px] text-text-muted">
+                      <span className="inline-flex rounded bg-primary-light px-2 py-0.5 text-[11px] font-medium text-primary">
+                        {entry.serviceLabel}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex flex-col items-end gap-1">
+                    <span
+                      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${STATUS_STYLES[label] ?? 'bg-bg text-text-secondary'}`}
+                    >
+                      {label}
+                    </span>
+                    <span className="text-xs text-text-muted">
+                      {formatTimeRange(entry)}
+                    </span>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}

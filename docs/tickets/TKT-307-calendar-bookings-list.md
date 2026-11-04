@@ -61,6 +61,10 @@ The existing booking surface is the C3 book-now page at [apps/web/src/app/bookin
 | 2026-11-04 | No backend listing RPC is specified or invented; the page build is declared backend-blocked for real data | Verified at cut time: the booking read surface in the tree is single-booking only — `GET /api/v1/bookings/:id` via [TKT-051i](TKT-051i-gateway-booking-read-leg.md) (`done`); [TKT-051a](TKT-051a-backend-apis.md) carries create/confirm/reject/slots, no list. Inventing a list endpoint name/shape in this ticket would send the implementer against a fiction (the exact failure mode TKT-051b's decision log records for its own pre-backend period). The honest pin is the adapter seam + entry shape, with the RPC owned by a separate backend ticket. | Specifying `GET /api/v1/bookings` here (rejected: no ruled contract exists; an invented path would drift from whatever the backend ticket rules, including tenant-scoping semantics). Blocking the mockup on the RPC (rejected: layout review does not need real data; placeholder data is marked as such). |
 | 2026-11-04 | Filter/view/card vocabulary pinned exactly as in the mockup (All/Upcoming/Past/Cancelled; List/Week/Month; Confirmed/Pending/Cancelled) | The ticket-clarity rule (house-rules 2026-10-15): details a ticket does not fix drift from its own ACs. Unevaluated tab labels or status strings would let the implementer invent the vocabulary the mockup already approved. Statuses map from the smart-booking saga states, so the chip set cannot grow without a backend ruling. | Leaving labels to the implementer (rejected: unreviewable drift). Deriving chips 1:1 from raw saga states (rejected: PENDING/HELD/EXPIRED are engine vocabulary; consumers see Confirmed/Pending/Cancelled, matching the C3 page's hold display). |
 | 2026-11-04 | Gates run before commit: doc-integrity ran `node scripts/gate-doc-integrity.mjs` exit 0 with REGRESSION=0; ticket-uniqueness ran `node scripts/gate-ticket-uniqueness.mjs` exit 0; stamp gates `gate-session-stamp-order.mjs` exit 0 and `gate-session-stamp-future.mjs` exit 0 (AHEAD=0) before the session append | House-rules: the doc-integrity gate is the final gate and stamps must be exact and ordered; the brief requires both exit codes verbatim in this log. Recording the codes here (not only in the session log) keeps the evidence with the ticket. | Committing without the runs (rejected: committing red/unrun is forbidden). Recording codes only in the session log (rejected: the ticket must stand alone for a later closer). |
+| 2026-11-04 | Production slice built against the seam only: `apps/web/src/lib/booking/list-bookings.ts` exports the pinned `BookingListEntry` shape + `listBookings(bearer: string \| null)`; the production body throws 501 `bookings_list_not_ruled` (no invented endpoint) and `apps/web/src/app/bookings/page.tsx` renders loading / error / empty / cards from the seam | The backend listing RPC is a separate ticket and not ruled; an invented fetch URL would ship a fiction (the TKT-051b failure mode). Fail-closed is the honest degraded state and matches the ticket Boundary. The spec stubs only `listBookings` (permitted pattern) while real `filterBookings` / `statusLabel` helpers run. | Real fetch to a guessed `/api/v1/bookings` list path (rejected: no ruled contract; drift guaranteed). Fake data in prod (rejected: stub violates criterion F). Env-branch in page logic (rejected: ticket two-mode rule forbids it). |
+| 2026-11-04 | Status chip vocabulary pinned via `statusLabel`: CONFIRMED → Confirmed; PENDING/HELD → Pending; CANCELLED/EXPIRED → Cancelled; any other saga state throws fail-closed | Ticket Card shape pins exactly these mappings and forbids other status strings until the backend ticket rules them. A silent default chip would invent vocabulary. | Mapping COMPLETED/RELEASED/NO_SHOW to chips (rejected: unruled). Hiding them (rejected: silent data loss). |
+| 2026-11-04 | Week/Month views render a hand-rolled static calendar grid (current month, booked days highlighted); no calendar library added | Scope: no FullCalendar or any new dependency; engine choice is an open question for product + frontend-lead. The grid proves layout only, matching the mockup placeholder. | Adding a library (rejected: out of scope, new dependency). Hiding the toggle (rejected: pinned view labels must exist). |
+| 2026-11-04 | Ticket left OPEN (draft) after the build slice: build gates green but close blocked — no frontend-lead grade A Audit row, and the page is backend-blocked for real data (adapter-only, prod shows the honest error state) | Brief close rule: close only with every AC ticked + gates green + grade A + doc gate 0. The implementer cannot self-grade (QA-stage review owner is the lead, never the author). Claiming production readiness while data is adapter-only would be false. | Closing on green tests alone (rejected: no lead grade, L8). Ticking design-cut ACs as build ACs (rejected: build bars live in Plan step 4, not the AC list). |
 
 ## Acceptance criteria
 
@@ -86,10 +90,44 @@ node scripts/gate-session-stamp-order.mjs  → exit 0, PASS — all stamps order
 node scripts/gate-session-stamp-future.mjs → exit 0, AHEAD=0
 ```
 
+### Build slice (frontend-dev, 2026-11-04) — evidence, ticket remains OPEN
+
+Design-cut AC bars re-run verbatim on the committed tree (all pass; boxes stay unticked because the build ACs are not in the AC list — see blockers):
+
+```
+test -f docs/design/calendar-bookings-list/index.html → exit 0 (AC1)
+grep -c "filter-tab" docs/design/calendar-bookings-list/index.html → 9 (AC2 ≥ 4)
+grep -c "Upcoming" → 1 ; grep -c "Cancelled" → 3 (AC3 ≥ 1 each)
+grep -c "empty-state" → 2 (AC4 ≥ 1)
+grep -c "PLACEHOLDER DATA" → 1 (AC5 ≥ 1)
+grep -c "New Booking" → 2 (AC6 ≥ 1)
+test -f docs/tickets/TKT-307-calendar-bookings-list.md && grep -c "TKT-307" docs/tickets/README.md → 1 (AC7)
+node scripts/gate-doc-integrity.mjs --quiet → exit 0, REGRESSION=0, HISTORICAL-DISCLOSED=287 (AC8)
+node scripts/gate-ticket-uniqueness.mjs → exit 0, PASS 458 files / 299 IDs / 0 duplicates (AC9)
+git log --format=%s -1 9aa27f36 → "docs(frontend): calendar bookings list mockup + TKT-307" (AC10 — cut commit footer; build commit carries its own Refs: TKT-307 footer)
+```
+
+Build bars:
+
+```
+cd apps/web && npx jest src/app/bookings --silent → Test Suites: 1 passed, Tests: 3 passed, exit 0
+npx tsc --noEmit -p apps/web/tsconfig.json → exit 0, no output
+npx eslint src/app/bookings/page.tsx src/app/bookings/page.spec.tsx src/lib/booking/list-bookings.ts → exit 0, 0 problems
+node scripts/gate-session-stamp-order.mjs → exit 0, PASS 1458 stamps
+node scripts/gate-session-stamp-future.mjs → exit 0, AHEAD=0
+node scripts/gate-doc-integrity.mjs --quiet → exit 0, REGRESSION=0 (HISTORICAL-DISCLOSED=287)
+```
+
+Migration policy: read and confirmed not engaged — read-only list page, no schema/model/migration change (`docs/architecture/migration-policy.md` §0 out of scope).
+
+Blockers to close (precise): (1) QA-stage code review grade A / A+ Audit row by frontend-lead outstanding — implementer cannot self-grade; (2) backend listing RPC not landed — page is adapter-only and renders the honest error state in prod (deliberately not production-ready for real data); (3) build-slice ACs are not in this ticket's AC list (Plan step 4 bars) — lead must add/tick them before any close verdict.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | --- | --- | ------------- | ------------- |
+| 2026-11-04 | frontend-dev | Testing gate (`npx jest src/app/bookings --silent`) + static gate (`npx tsc --noEmit -p tsconfig.json`, `npx eslint` on touched paths) for the build slice | PASS — 1 suite / 3 tests passed (tabs + view toggle + empty state + New Booking link; card rendering + client-side filter; error state + retry); tsc exit 0; eslint exit 0, 0 problems. No commit SHA yet (this commit). |
+| 2026-11-04 | frontend-dev | Doc-integrity gate (read-only) `node scripts/gate-doc-integrity.mjs --quiet` + `gate-ticket-uniqueness.mjs` + stamp gates, re-run after ticket edits | PASS — doc gate exit 0 REGRESSION=0 (HISTORICAL-DISCLOSED=287); uniqueness exit 0 (458 files, 299 IDs); stamp order exit 0 (1458 stamps), stamp future exit 0 (AHEAD=0). No code-review grade claimed — review owed by frontend-lead, ticket stays OPEN. |
 
 ## Files touched (TKT-307)
 
@@ -99,6 +137,11 @@ node scripts/gate-session-stamp-future.mjs → exit 0, AHEAD=0
 | `docs/tickets/TKT-307-calendar-bookings-list.md` | New ticket (this file) | `Refs: TKT-307` (cut commit) |
 | `docs/tickets/README.md` | Index mirror row for TKT-307 | `Refs: TKT-307` (cut commit) |
 | `docs/sessions/2026-11-04.md` | Session-log section for this cut | `Refs: TKT-307` (cut commit) |
+| `apps/web/src/lib/booking/list-bookings.ts` | New adapter seam: pinned `BookingListEntry`, `listBookings` (fail-closed 501 until the listing RPC is ruled), `filterBookings`, `statusLabel` | `Refs: TKT-307` (build commit) |
+| `apps/web/src/app/bookings/page.tsx` | New `/bookings` list page: filter tabs, List/Week/Month toggle, cards, dashed empty state, New Booking → `/booking` | `Refs: TKT-307` (build commit) |
+| `apps/web/src/app/bookings/page.spec.tsx` | New spec: tabs + view toggle + empty state + New Booking link; card rendering + client-side filter; error state + retry (stub only at the seam) | `Refs: TKT-307` (build commit) |
+| `docs/tickets/TKT-307-calendar-bookings-list.md` | Decision rows + Verification build evidence + Audit testing/static/doc rows (this build slice); Status stays draft | `Refs: TKT-307` (build commit) |
+| `docs/sessions/2026-11-04.md` | Session-log section for this build slice | `Refs: TKT-307` (build commit) |
 
 ## Risks / open questions
 
