@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** project-manager (next action: dispatch)
 - **Agents (lifecycle):** supervisor (author/cutter, 2026-11-04); backend-dev (implementer lane, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-04
@@ -101,6 +101,7 @@ Re-baseline to HEAD (pass-1 fix, 2026-11-04 — supersedes the cut-time claims b
 | 2026-11-04 | **Pass-1 fix (B2): `room_tenants` / `record_tenant` are REMOVED, not grandfathered; AC5 is scoped to the removal.** | Verified before choosing: `lookup_router` (`room_map.rs:219`) resolves the tenant from the `by_router` reverse index internally, so no caller-side tenancy record is needed for reverse resolution; the only consumers of `room_tenants` were the endpoint write sites, the grace hook, and the JetStream persistence (`tenant_for` at `:704/:745`) — all three are re-sourced from the `join`/`leave` tenant operand once the trait carries it. Keeping a bare `room → tenant` map alongside the compound key would preserve exactly the first-joiner-shaped fact D1 forbids, and AC5's bar (`room_tenant` → exit 1) can only be sound if the map is gone. AC5 is therefore scoped to true no-first-joiner + this removal (not narrowed to a "first-joiner pattern" carve-out). | Narrow AC5 to a true first-joiner pattern + grandfather `room_tenants` (rejected: grandfathering keeps a tenancy-establishment write in the tree and makes AC5 vacuous) |
 | 2026-11-04 | **Pass-1 fix (B3/B4/AC1): AC2 split per accessor with pinned async/sync shape; AC3/AC4 pinned to named tests with `--exact` bars; AC1 pinned to `(String, String)`.** | The cut AC2 grouped a sync `router_for` with async `create_room`/`create_transport` under one `pub async fn` pattern that could never match `router_for` (vacuous exit-1). AC3/AC4's bare `cargo test -p signal` passed with the tests absent. `TenantId` does not exist in the tree, so AC1's `(TenantId, RoomId)` alternative invited inventing a type; `(String, String)` is the only honest pin. | Keep grouped AC2 / bare cargo-test bars / implementer-chosen tuple type (rejected: each is vacuous or invites drift) |
 | 2026-11-04 | **Pass-1 fix (B5/L3): re-baselined to HEAD — `turn_revoke` already compound (TKT-207r), `PeerIdentity.tenant_id` already landed, `handle_leave`/`dispose_peer` already tenant-first; stale anchors/paths corrected in place.** | Verified by grep at HEAD: `turn_revoke.rs:40` is `HashSet<(String, String)>`; `endpoint.rs:155-161` field is `tenant_id`; `dispose_peer` `:859` / `handle_leave` `:895` already take `tenant_id`. The cut ticket's "add the tenant to the TURN record / add tenant to `PeerIdentity`" claims were stale and shrank the true delta incorrectly. AC4's teardown-isolation test is re-baselined: the compound tombstone half is pre-satisfied by TKT-207r, so the test now pins what is NEW — tenant A's room-map/lifecycle teardown does not destroy or resolve-away tenant B's same-named room. The stale prose was corrected in place (Background/Scope/Implementation) per the brief; this row records the supersession, and the cut row above is left untouched per append-only. | Rewrite the cut decision row (rejected: append-only logs are superseded, never rewritten) |
+| 2026-11-04 | **Promoted `draft` -> `open` on dual ACCEPT (technical pass-2 grade A-, lifecycle pass-2 ACCEPT); promotion loop closes 2 of max 10.** | Dual ACCEPT satisfies the draft-ticket promotion gate (TKT-258 two-lane pre-flight, pass 2 of max 10); the loop closes at 2 of max 10, so no further pass is owed. Status and the README + parent mirror cells flip in this same commit. | Keep `draft` (rejected: dual ACCEPT clears the promotion criteria — leaving a cleared ticket in `draft` under-reports its state) |
 
 ## Acceptance criteria
 
@@ -140,6 +141,7 @@ Gates: node scripts/gate-doc-integrity.mjs → PASS (REGRESSION=0, exit 0); node
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-04 | supervisor (author/cutter) | Cut: ticket filed, no code landed | Status `draft`; QA gates pending (`pending` roster) |
 | 2026-11-04 | backend-dev (pass-1 fix lane) | Pass-1 ticket-text fix: B1 scope completion, B2 `room_tenants` removal, B3 AC2 split, B4 named-test bars, B5 re-baseline, AC1 `(String, String)` pin; no code landed | Status stays `draft`; gates run by this lane and recorded below in Verification. Pass-2 re-review supervisor-dispatched. |
+| 2026-11-04 | backend-dev | Promotion: dual ACCEPT (technical pass-2 grade A-, lifecycle pass-2 ACCEPT), promotion loop closes 2 of max 10 | Promotion verdict ACCEPT (technical ACCEPT grade A-; lifecycle ACCEPT); Status `draft` -> `open`; README + parent mirror cells flip in this same commit |
 
 ## Files touched (TKT-207w)
 
