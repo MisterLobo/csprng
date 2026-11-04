@@ -457,6 +457,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-207q](TKT-207q-durable-session.md) | Durable session — graceful teardown with rejoin grace period (W1: dev-only) | feature | backend, architecture | done | P3 |
 | [TKT-207r](TKT-207r-jetstream-adapter.md) | JetStream adapter — durable session persistence across signal restarts (W2: production adapter seam) | feature | backend, architecture | done | P3 |
 | [TKT-207s](TKT-207s-signal-jetstream-ca-loader.md) | Signal JetStream CA loader: `NATS_TLS_CA` → `add_root_certificates` so the TLS in-cluster NATS connects (child of TKT-207r wiring) | bugfix | backend, devops, security | done | P2 |
+| [TKT-207t](TKT-207t-core-join-ticket-rpc.md) | Core join-ticket mint surface: `IssueSessionTicket` RPC (standing check + decision record; response ticket + expires_at only) | feature | backend, security | draft | P3 |
 | [TKT-285](TKT-285-adr034-client-state-architecture.md) | ADR-034 client-state architecture (owning design-only ticket) | docs | architecture, frontend, security | done | P3 |
 | [TKT-286](TKT-286-corpus-sweep-ripgrep-escaped-alternation.md) | Corpus sweep: ripgrep close bars whose alternation is written `\|` — three unfalsifiable bars on closed tickets, plus a guard | bugfix | process, docs, devops | draft | P7 |
 | [TKT-287](TKT-287-consolidate-threat-model.md) | Consolidate the threat model into one owning document (the gap: nothing owns it) | docs | architecture, security, docs | draft | P3 |
