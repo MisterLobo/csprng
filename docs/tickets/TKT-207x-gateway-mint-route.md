@@ -7,11 +7,11 @@
 - **Tags:** backend, security
 - **Status:** draft
 - **Responsible agent:** project-manager (next action: dispatch)
-- **Agents (lifecycle):** supervisor (author/cutter, 2026-11-04); backend-dev (implementer lane, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
+- **Agents (lifecycle):** project-manager (author/cutter, 2026-11-04); backend-dev (implementer lane, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-04
-- **Linked sessions:** `docs/sessions/2026-11-04.md`
+- **Linked sessions:** (none yet) — the cut pointer to `docs/sessions/2026-11-04.md` was phantom (no section there names TKT-207x); a cut section cannot land in this commit because `scripts/gate-path-leak.mjs` blocks `docs/` commits on a foreign machine-specific path at `docs/sessions/2026-11-04.md:601` (foreign lane's line, not edited here) — see the 2026-11-05 Decision-log row. Supervisor to land the session section once that line is fixed by its owner.
 - **Parent:** [TKT-207](TKT-207-live-session-connect.md)
-- **Depends:** [ADR-022b](../adr/ADR-022b-join-ticket-mint-authority.md) `accepted` 2026-10-22 (Deferred row 11); [TKT-207t](TKT-207t-core-join-ticket-rpc.md) (the RPC this route calls); [ADR-022b](../adr/ADR-022b-join-ticket-mint-authority.md) Deferred row 4 carrier contract (the encoding that must land before the DTO); TKT-129 Deferred row 13 (the resolved `x-tenant-id`)
+- **Depends:** [ADR-022b](../adr/ADR-022b-join-ticket-mint-authority.md) `accepted` 2026-10-22 (Deferred row 11); [TKT-207t](TKT-207t-core-join-ticket-rpc.md) (the RPC this route calls); [ADR-022b](../adr/ADR-022b-join-ticket-mint-authority.md) Deferred row 4 carrier contract (the encoding that must land before the DTO); [TKT-129](TKT-129-rls-enforcement.md) Deferred row 13 (the resolved `x-tenant-id`)
 
 ## Goal
 
@@ -19,33 +19,25 @@ A browser-facing mint edge at the gateway calls Core's `IssueSessionTicket` RPC 
 
 ## Background / context
 
-Deferred row 11: "The gateway's mint route + one new method on the existing `CoreAuthGrpcBackend`" — one new route on the gateway's auth surface (the shape `apps/gateway/src/auth/auth.controller.ts:41` already models: `POST /api/v1/auth/identity` → Core `ReadCallerIdentity` → `{user_id}`) and one new method on `CoreAuthGrpcBackend` (`apps/gateway/src/auth/backends.ts:488-503`) "which calls the row-1 surface and returns the ticket to the client. The bearer is forwarded opaquely (`:283-287` — `authorization: Bearer ***`)". Under M2 the edge does not verify locally — "giving it one (a join-ticket key) would make it a third mint-capable holder". Row 4's four carrier properties are this row's acceptance criteria: (1) non-cookie carrier, (2) fail-closed `Origin` allowlist (missing or non-allowlisted dropped; the only legitimate caller — TKT-207y's app route — sets an explicit `Origin` naming the web app's origin, D1's RC-2 mechanism), (3) no `CorsLayer::permissive()`, (4) the carrier's wire encoding (the one row-4 element this ADR does not decide — it must land before the route DTO is written).
+Deferred row 11: "The gateway's mint route + one new method on the existing `CoreAuthGrpcBackend`" — one new route on the gateway's auth surface (the shape `apps/gateway/src/auth/auth.controller.ts:405` already models: `POST /api/v1/auth/identity` → Core `ReadCallerIdentity` → `{user_id}`) and one new method on `CoreAuthGrpcBackend` (`apps/gateway/src/auth/backends.ts:527` — `CoreAuthGrpcBackend`) "which calls the row-1 surface and returns the ticket to the client. The bearer is forwarded opaquely (`backends.ts:322-329` — `authorization: Bearer ***`)". Under M2 the edge does not verify locally — "giving it one (a join-ticket key) would make it a third mint-capable holder". Row 4's four carrier properties are this row's acceptance criteria: (1) non-cookie carrier, (2) fail-closed `Origin` allowlist (missing or non-allowlisted dropped; the only legitimate caller — TKT-207y's app route — sets an explicit `Origin` naming the web app's origin, D1's RC-2 mechanism), (3) no `CorsLayer::permissive()`, (4) the carrier's wire encoding (the one row-4 element this ADR does not decide — it must land before the route DTO is written).
 
 ## Scope
 
 - In scope:
-  - One new route on `apps/gateway/src/auth/auth.controller.ts` (POST, following the `v1/auth` surface shape): accepts room id + peer handle, forwards to the new backend method, returns the RPC's `{ticket, expires_at}` to the caller unchanged in shape.
+  - One new route on `apps/gateway/src/auth/auth.controller.ts` (POST, following the `v1/auth` surface shape): accepts room id + peer handle, forwards to the new backend method (following `readCallerIdentity` at `apps/gateway/src/auth/backends.ts:810`), returns the RPC's `{ticket, expires_at}` to the caller unchanged in shape.
   - One new method on `CoreAuthGrpcBackend` calling `IssueSessionTicket` (TKT-207t) via the existing `CORE_AUTH_GRPC_CLIENT` (`apps/gateway/src/auth/auth.module.ts:42-47`).
-  - Outgoing gRPC metadata: `authorization` (opaque bearer forward via `metadataFor`, `backends.ts:283-287`) + `x-tenant-id` from `tenantMetadataFor` + `x-request-id`. The bearer is forwarded, never interpreted; the auth JWT never appears in any log or response.
+  - Outgoing gRPC metadata: `authorization` (opaque bearer forward via `metadataFor`, `backends.ts:322-329`) + `x-tenant-id` from `tenantMetadataFor` + `x-request-id`. The bearer is forwarded, never interpreted; the auth JWT never appears in any log or response.
   - The four row-4 carrier properties as acceptance criteria (above), including the explicit-`Origin` mechanism (row 12's app route sets the header; the allowlist admits the web app's origin).
   - Tests: route shape (ticket returned), bearer opaque (never echoed), absent `Origin` dropped, non-allowlisted `Origin` dropped, absent `x-tenant-id` → Core refuses (the absent-operand rule fires downstream — asserted as the no-mint outcome, never a pass).
 - Out of scope / non-goals:
-  - The RPC itself (TKT-207t), the tenant resolution producing `x-tenant-id` (TKT-129, Deferred row 13), the browser-facing app route (TKT-207y — the caller that sets the explicit `Origin`), signal's room keying (TKT-207w), key provisioning (TKT-207u).
+  - The RPC itself (TKT-207t), the tenant resolution producing `x-tenant-id` ([TKT-129](TKT-129-rls-enforcement.md), Deferred row 13), the browser-facing app route (TKT-207y — the caller that sets the explicit `Origin`), signal's room keying (TKT-207w), key provisioning (TKT-207u).
   - Row 4's carrier-encoding decision itself (a named handoff — someone must land the encoding before the DTO; if it has not landed, this ticket stops at the DTO stub and records the missing path, never invents the encoding).
   - Any gateway-side JWT verification or client-identity assertion — the gateway holds no join-ticket key and asserts no identity (J1's standing rule).
 - Boundary statements:
-  - `CoreAuthGrpcBackend` — this ticket owns the one new mint method; `metadataFor`'s opaque bearer forwarding is consumed unchanged (never widened into interpretation).
-  - `tenantMetadataFor` / `x-tenant-id` — this ticket owns assembling the metadata on the mint call; the resolution that populates it is TKT-129's (Deferred row 13). Until it resolves, every mint fails closed at Core — the gateway does not synthesize, cache, or guess a tenant.
+  - `CoreAuthGrpcBackend` — this ticket owns the one new mint method; `metadataFor` (`apps/gateway/src/auth/backends.ts:322-329`) opaque bearer forwarding is consumed unchanged (never widened into interpretation).
+  - `tenantMetadataFor` / `x-tenant-id` — this ticket owns assembling the metadata on the mint call; the resolution that populates it is [TKT-129](TKT-129-rls-enforcement.md)'s (Deferred row 13). Until it resolves, every mint fails closed at Core — the gateway does not synthesize, cache, or guess a tenant.
   - Gateway proto client — regenerated via `npm run proto:generate` (the repo-root module: `apps/gateway/buf.gen.yaml` declares `inputs: - directory: ../../proto`); no new proto-dependency build. The regeneration is this ticket's; the RPC's design is TKT-207t's.
   - The browser-facing hop (TKT-207y) and the handshake allowlist (Deferred row 15, signal's) — neither discharges this route's allowlist nor is discharged by it; three surfaces, three owners.
-
-## Implementation details
-
-- Route shape (pinned): `POST /api/v1/auth/join-ticket` on the existing `v1/auth` controller surface (the `POST /api/v1/auth/identity` precedent). Request body: `{ room_id: string, peer_id: string }` — echoing the RPC's three-field request minus the tenant (the tenant arrives as `x-tenant-id` metadata, never in the body). Response: `{ ticket: string, expires_at: number }` — exactly the RPC's two fields.
-- Backend method shape (pinned): `issueSessionTicket` (or the repo's existing naming convention for `CoreAuthGrpcBackend` methods) — takes `{ room_id, peer_id }`, attaches `authorization` + `x-tenant-id` + `x-request-id` metadata, returns `{ ticket, expires_at }`.
-- Carrier (pinned per row 4): the caller's bearer arrives on the non-cookie carrier and is forwarded as `authorization: Bearer *** exactly; missing or non-allowlisted `Origin` → dropped (the route's own check, before any Core call); no permissive CORS anywhere on the path.
-- Pass-through (pinned): the route returns the RPC's `ticket` and `expires_at` to the caller; it does not verify the ticket, does not parse its claims, and does not hold any join-ticket key. The auth JWT never appears in the response, in logs, or in any persisted store.
-- Errors (pinned): any Core refusal or hop failure → the route errors, no ticket is returned, the caller is not admitted (D1 step 6, fail-closed).
 
 ## Reproduction
 
@@ -62,6 +54,20 @@ Deferred row 11: "The gateway's mint route + one new method on the existing `Cor
 
 **The build** — the route + backend method described above, with `Refs: TKT-207x` on the landing commit.
 
+## Implementation details
+
+- Route shape (pinned): `POST /api/v1/auth/join-ticket` on the existing `v1/auth` controller surface (the `POST /api/v1/auth/identity` precedent). Request body: `{ room_id: string, peer_id: string }` — echoing the RPC's three-field request minus the tenant (the tenant arrives as `x-tenant-id` metadata, never in the body). Response: `{ ticket: string, expires_at: number }` — exactly the RPC's two fields.
+- Backend method shape (pinned): `issueSessionTicket` (or the repo's existing naming convention for `CoreAuthGrpcBackend` methods) — takes `{ room_id, peer_id }`, attaches `authorization` + `x-tenant-id` + `x-request-id` metadata, returns `{ ticket, expires_at }`.
+- Carrier (pinned per row 4): the caller's bearer arrives on the non-cookie carrier and is forwarded as `authorization: Bearer *** exactly; missing or non-allowlisted `Origin` → dropped (the route's own check, before any Core call); no permissive CORS anywhere on the path.
+- Pass-through (pinned): the route returns the RPC's `ticket` and `expires_at` to the caller; it does not verify the ticket, does not parse its claims, and does not hold any join-ticket key. The auth JWT never appears in the response, in logs, or in any persisted store.
+- Errors (pinned): any Core refusal or hop failure → the route errors, no ticket is returned, the caller is not admitted (D1 step 6, fail-closed).
+- Contract pins (pass-1, 2026-11-05):
+  - **Origin allowlist source (pinned):** the gateway's existing convention — env var `CORS_ORIGIN` (comma-separated, default `http://localhost:3000`), parsed in `apps/gateway/src/main.ts:40-44`. The mint route's own fail-closed check reuses that same var/parse at the mint route handler in `apps/gateway/src/auth/auth.controller.ts`, before any Core call. `enableCors` in `main.ts:45-51` is the separate CORS surface and does NOT discharge this route check (and vice versa). The allowlist admits the web app's origin, which the only legitimate caller (TKT-207y) sets as an explicit `Origin` (ADR-022b D1 RC-2 mechanism).
+  - **Tenant body-field (pinned):** the gateway HTTP body carries `{ room_id, peer_id }` only — never a `tenant_id`. The backend method sends the proto `IssueSessionTicketRequest.tenant_id` (`proto/csprng/auth/v1/auth.proto:463`) as the resolved tenant id, or `''` (empty string) when unresolved — resolved-or-empty, consistently, never synthesized. Core reads the request tenant from `x-tenant-id` gRPC metadata (`apps/core/internal/server/auth_grpc_join_ticket.go:71-88`, `joinTicketTenantFromMetadata`) and ignores the proto `tenant_id` field (never trusted, never a bypass); absent metadata → Core's absent-operand rule refuses the mint.
+  - **Metadata-merge seam (pinned):** `metadataFor(ctx)` (`apps/gateway/src/auth/backends.ts:322-329`) builds the per-call `Metadata` with `x-request-id` + `authorization: Bearer <bearer>`; `tenantMetadataFor(req)` (`apps/gateway/src/tenant-context.middleware.ts:78-85`) returns `{ 'x-tenant-id': tenantId }` when a resolved tenant UUID is present, else `{}`. The mint method merges by starting from `metadataFor(ctx)` and then `metadata.set` for every entry of `tenantMetadataFor(req)` — that is the only metadata assembly on the mint call; there is no other metadata source and `tenantMetadataFor` gains its first auth-backend call site here.
+  - **Row-4 carrier encoding handoff (entry condition, pinned):** owner `backend-dev` (gateway lane) per ADR-022b Deferred row 4 (checked: ADR-022b row 4's Owner cell; TKT-207y/207x named no other owner for the encoding), trigger = this ticket's route DTO may be written only once the encoding is pinned — pinned here as: the bearer travels as the `Authorization: Bearer <token>` request header (non-cookie carrier; the gateway's existing convention — `extractBearerToken` in `auth.controller.ts`, `metadataFor` at `backends.ts:322-329` sets `authorization`). If ADR-022b row 4's encoding later lands in a different wire form, this DTO is revised before implementation; this ticket never invents a second encoding.
+
+
 ## Plan
 
 1. Regenerate gateway proto clients (`npm run proto:generate`); confirm `IssueSessionTicket` is in the generated `AuthService` client.
@@ -76,15 +82,19 @@ Deferred row 11: "The gateway's mint route + one new method on the existing `Cor
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-11-04 | **Cut as TKT-207x under TKT-207: ADR-022b Deferred row 11 (gateway mint route + one backend method).** | M2 puts the mint edge on the gateway's existing Core-auth seam; the route is the build that lands the decided shape (D1's trigger). One route + one method, not a new edge. Lettered child per the family convention. | Number it 313 (rejected: the family's children are lettered) / merge into TKT-207y (rejected: the gateway route and the app route are two hops with three-owner boundaries; merging would collapse the CSRF boundary this ticket's Origin allowlist shares) |
+| 2026-11-05 | **Promotion pre-flight pass-1 fix set (dual HOLD, impl grade C+).** AC3 re-scoped to the mint path with a positive sentinel test (corpus-wide negative grep dropped — it false-failed on comments/spec text at `apps/gateway/src/auth/`); AC6 re-worded to "the mint route/method performs no verification" and scoped to the two mint files (middleware verify at `auth.middleware.ts:55`/`:155` is load-bearing and out of scope — the old corpus bar false-failed on it); AC4/AC5 split into single-outcome named tests in `apps/gateway/src/auth/auth.controller.spec.ts` with the mandatory awk passed-count form (bare `jest -t` exits 0 all-skipped when absent, verified); contract pins landed (Origin allowlist = `CORS_ORIGIN` at `main.ts:40`, tenant body-field = resolved-or-empty with Core ignoring proto `tenant_id`, metadata-merge seam `metadataFor` + `tenantMetadataFor`, row-4 encoding pinned as `Authorization: Bearer` header with owner backend-dev gateway lane / trigger row-11 DTO); citations corrected (`auth.controller.ts:405`, `backends.ts:527`, `:322-329`, `:810`); roster supervisor dropped (project-manager author/cutter); Reproduction moved before Implementation details; Linked sessions marked `(none yet)` (phantom pointer — session commit blocked by foreign gate-path-leak hunk at `docs/sessions/2026-11-04.md:601`, foreign lines unedited); bare TKT-129 cite linked. Status stays draft. | Pass-1 dual HOLD blockers 1-5 + lifecycle 1-9 (merged fix set, brief in scratch cache). | Leaving the corpus greps (rejected: red-by-construction on comments and load-bearing middleware); leaving AC4/AC5 compound prose (rejected: unmechanical); appending a session section to 2026-11-04.md (rejected: gate-path-leak foreign hunk blocks the commit and the stamp would be backdated — marked `(none yet)` instead) |
 
 ## Acceptance criteria
 
 - [ ] **AC1** — Route exists on the gateway's auth surface. Pass bar: `rg -n 'join-ticket' apps/gateway/src/auth/auth.controller.ts` → exit 0, one match.
-- [ ] **AC2** — One new backend method, existing class. Pass bar: `rg -n 'issueSessionTicket|IssueSessionTicket' apps/gateway/src/auth/backends.ts` → exit 0 with a match inside `CoreAuthGrpcBackend`.
-- [ ] **AC3** — Bearer forwarded opaquely. Pass bar: `rg -n -i 'jwt.*log|log.*jwt|console.*[Tt]oken' apps/gateway/src/auth/` → exit 1 (no credential-logging line on the auth surface); plus the route never returns the bearer (covered by the AC5 test).
-- [ ] **AC4** — Missing/non-allowlisted `Origin` dropped. Pass bar: `npx tsc --noEmit && npx eslint apps/gateway/src/auth/` → exit 0 (types/lint clean); the Origin-drop test asserts no Core call is made when the header is absent or foreign.
-- [ ] **AC5** — Response is ticket + expires_at only. Pass bar: the route test asserts the response body has exactly two keys (`ticket`, `expires_at`) and the bearer is not among them.
-- [ ] **AC6** — No join-ticket key held: the gateway still has no JWT verification. Pass bar: `rg -n -i 'jwt.*verify|verify.*jwt' apps/gateway/src/` → exit 1 (no verify-shaped code on the gateway's mint path).
+- [ ] **AC2** — One new backend method, existing class. Pass bar: `rg -n 'issueSessionTicket|IssueSessionTicket' apps/gateway/src/auth/backends.ts` → exit 0 with a match inside `CoreAuthGrpcBackend` (`apps/gateway/src/auth/backends.ts:527`).
+- [ ] **AC3** — Bearer forwarded opaquely (mint path only). The implementer adds a named test to the existing spec `apps/gateway/src/auth/auth.controller.spec.ts` (no new spec file): `TKT-207x mint: forwards bearer opaquely and never echoes it`. The test sends a sentinel bearer, asserts the stub Core call's `authorization` metadata equals `Bearer <sentinel>`, the response body does not contain the sentinel, and captured logger output does not contain the sentinel. Pass bar: `cd apps/gateway && npx jest src/auth/auth.controller.spec.ts -t 'TKT-207x mint: forwards bearer opaquely and never echoes it' --silent 2>&1 | awk '/^Tests: / && /[1-9][0-9]* passed/ && !/failed/ {found=1} END {exit !found}'` → exit 0 (the awk form is mandatory: bare `jest -t` exits 0 with all-skipped when the test is absent, verified 2026-11-05).
+- [ ] **AC4a** — Absent `Origin` dropped, no Core call. Named test in `apps/gateway/src/auth/auth.controller.spec.ts`: `TKT-207x mint: drops absent Origin with no Core call` — asserts the stub Core mint call count is 0 / unchanged and no ticket is returned. Pass bar: `cd apps/gateway && npx jest src/auth/auth.controller.spec.ts -t 'TKT-207x mint: drops absent Origin with no Core call' --silent 2>&1 | awk '/^Tests: / && /[1-9][0-9]* passed/ && !/failed/ {found=1} END {exit !found}'` → exit 0.
+- [ ] **AC4b** — Non-allowlisted `Origin` dropped, no Core call. Named test in `apps/gateway/src/auth/auth.controller.spec.ts`: `TKT-207x mint: drops non-allowlisted Origin with no Core call` — asserts the stub Core mint call count is 0 / unchanged and no ticket is returned. Pass bar: `cd apps/gateway && npx jest src/auth/auth.controller.spec.ts -t 'TKT-207x mint: drops non-allowlisted Origin with no Core call' --silent 2>&1 | awk '/^Tests: / && /[1-9][0-9]* passed/ && !/failed/ {found=1} END {exit !found}'` → exit 0.
+- [ ] **AC4c** — Types/lint clean on the touched auth surface. Pass bar: `npx tsc --noEmit && npx eslint apps/gateway/src/auth/` → exit 0.
+- [ ] **AC5a** — Response keys exactly `ticket` + `expires_at`. Named test in `apps/gateway/src/auth/auth.controller.spec.ts`: `TKT-207x mint: response keys are exactly ticket and expires_at` — asserts `Object.keys(body).sort()` equals `['expires_at','ticket']`. Pass bar: `cd apps/gateway && npx jest src/auth/auth.controller.spec.ts -t 'TKT-207x mint: response keys are exactly ticket and expires_at' --silent 2>&1 | awk '/^Tests: / && /[1-9][0-9]* passed/ && !/failed/ {found=1} END {exit !found}'` → exit 0.
+- [ ] **AC5b** — Bearer not among the response keys/values. Named test in `apps/gateway/src/auth/auth.controller.spec.ts`: `TKT-207x mint: bearer is not among response keys` — asserts the sentinel bearer appears in no response key or value. Pass bar: `cd apps/gateway && npx jest src/auth/auth.controller.spec.ts -t 'TKT-207x mint: bearer is not among response keys' --silent 2>&1 | awk '/^Tests: / && /[1-9][0-9]* passed/ && !/failed/ {found=1} END {exit !found}'` → exit 0.
+- [ ] **AC6** — No join-ticket key held: the mint route/method performs no verification. Pass bar (scoped to the mint path files this ticket touches — the middleware verify at `apps/gateway/src/auth/auth.middleware.ts:55`/`:155` is load-bearing, out of scope, and not probed): `rg -n 'jwt\.verify|verifyBearerViaValkey|jsonwebtoken' apps/gateway/src/auth/auth.controller.ts apps/gateway/src/auth/backends.ts` → exit 1 (no verification-shaped code in the route or backend method).
 
 ## AC waivers
 
@@ -96,11 +106,24 @@ Cut-time baseline (2026-11-04), run by the cutter:
 rg -n 'join-ticket|issueSessionTicket' apps/gateway/src/auth/ → exit 1 (absent, as expected)
 ```
 
+Pass-1 fix evidence (2026-11-05, run by the fix lane — old wrong bars executed, then new bars checked for vacuous green):
+
+```
+rg -n 'join-ticket' apps/gateway/src/auth/auth.controller.ts → exit 1 (AC1 RED pre-impl, as expected)
+rg -n 'issueSessionTicket|IssueSessionTicket' apps/gateway/src/auth/backends.ts → exit 1 (AC2 RED pre-impl, as expected)
+rg -n -i 'jwt.*log|log.*jwt|console.*[Tt]oken' apps/gateway/src/auth/ → exit 0, 7 hits incl. comments/spec text (old AC3 false-FAIL — red by construction)
+rg -n -i 'jwt.*verify|verify.*jwt' apps/gateway/src/ → exit 0, hits at apps/gateway/src/auth/auth.middleware.ts:55 and :155 (old AC6 false-FAIL — load-bearing middleware verify, out of mint scope)
+rg -n 'jwt\.verify|verifyBearerViaValkey|jsonwebtoken' apps/gateway/src/auth/auth.controller.ts apps/gateway/src/auth/backends.ts → exit 1 (new AC6 scoped bar: green-by-absence pre-impl, gains meaning only with AC1/AC2 green)
+cd apps/gateway && npx jest src/auth/auth.controller.spec.ts -t 'TKT-207x mint: forwards bearer opaquely and never echoes it' --silent → exit 0, Tests: 74 skipped, 74 total (bare -t is VACUOUS GREEN when absent — hence the mandatory awk form)
+same command piped to awk '/^Tests: / && /[1-9][0-9]* passed/ && !/failed/ {found=1} END {exit !found}' → exit 1 (new AC3 bar RED pre-impl, as expected); the same awk form on an existing test ('rejects a missing token on refresh') → exit 0
+```
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-04 | supervisor (author/cutter) | Cut: ticket filed, no code landed | Status `draft`; QA gates pending (`pending` roster) |
+| 2026-11-05 | backend-dev (pass-1 fix lane) | Promotion pre-flight pass-1 fix: ticket text only, no code landed | Status stays `draft`; gates: doc-integrity + scope-clarity + old/new AC bars executed (see Verification) |
 
 ## Files touched (TKT-207x)
 
@@ -113,5 +136,5 @@ rg -n 'join-ticket|issueSessionTicket' apps/gateway/src/auth/ → exit 1 (absent
 ## Risks / open questions
 
 - **Row 4's encoding handoff may be unlanded.** The DTO cannot be written without it; this ticket stops at the stub and records the missing path rather than inventing the encoding.
-- **Absent `x-tenant-id` fails every mint until TKT-129 lands.** Named handoff only (AC STANDARD rule 3) — the gateway must never synthesize a tenant.
+- **Absent `x-tenant-id` fails every mint until [TKT-129](TKT-129-rls-enforcement.md) lands.** Named handoff only (AC STANDARD rule 3) — the gateway must never synthesize a tenant.
 - **Gateway compromise now carries a Core credential.** Under M2 the gateway edge sits on the Core-bearer transit path; bearer handling (opaque, no log, no persistence) is load-bearing — the encoding handoff and the Origin backstop bound it.
