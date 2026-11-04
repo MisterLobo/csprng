@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** project-manager (next action: dispatch)
 - **Agents (lifecycle):** supervisor (author/cutter, 2026-11-04); backend-lead (implementer lane, pending); backend-auth (consulted on surface shape, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-04
@@ -113,6 +113,7 @@ message IssueSessionTicketResponse {
 | 2026-11-04 | **F6 — Linked-sessions pointer: no 207t section exists; supervisor owes one.** | `grep -n 'TKT-207t' docs/sessions/2026-11-04.md` returns exactly one hit (line 706), inside a foreign lane's ADR-022c verification note — the file carries no TKT-207t session section, and no other session file names this ticket. The pointer is left as-is; this fix lane does not edit the supervisor-owned session log. | Edit the session file from this lane (rejected: session log is supervisor-owned) |
 | 2026-11-04 | **Migration policy read; not engaged.** | `docs/architecture/migration-policy.md` binds schema/model/migration change. This ticket touches proto + handler + tests only — no `apps/core/internal/models/`, no `apps/core/migrations/` — so the Go-first chain does not apply and no AC cites it. | n/a |
 | 2026-11-04 | **Verbatim proto contract added to `## Implementation details` (user directive).** | The wire contract is now written in the ticket word-for-word — service stub, request/response messages with field numbers, types and comments — so the implementer copies it and nothing about the wire is left to invention (claim shape + error/denial semantics already pinned, restated against signal's landed `TicketClaims`). | n/a |
+| 2026-11-04 | **Promoted `draft` -> `open` on pass-2 dual ACCEPT (technical grade A, lifecycle ACCEPT); promotion loop closes 2 of max 10.** | Pass-2 review is dual ACCEPT: technical lane ACCEPT grade A and lifecycle lane ACCEPT, satisfying the draft-ticket promotion gate (TKT-258 two-lane pre-flight); the loop closes at 2 of max 10, so no further pass is owed. Supervisor's session-section condition applies: the supervisor's promotion-review section in `docs/sessions/2026-11-04.md` is the record of this promotion. | Keep `draft` (rejected: pass-2 dual ACCEPT clears the promotion criteria — leaving a cleared ticket in `draft` under-reports its state) |
 
 ## Acceptance criteria
 
@@ -145,6 +146,7 @@ rg -n 'JoinTicket' apps/core apps/gateway → exit 1 (absent, as expected)
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-04 | supervisor (author/cutter) | Cut: ticket filed, no code landed | Status `draft`; QA gates pending (`pending` roster) |
+| 2026-11-04 | backend-lead | Promotion: pass-2 dual ACCEPT, promotion loop closes 2 of max 10 | Promotion verdict ACCEPT (technical ACCEPT grade A; lifecycle ACCEPT); Status `draft` -> `open`; supervisor session section condition recorded |
 
 ## Files touched (TKT-207t)
 
