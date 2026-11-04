@@ -30,6 +30,11 @@ spec:
                 configMapKeyRef:
                   name: signal-config
                   key: PORT
+            - name: CSPRNG_JOIN_TICKET_SECRET
+              valueFrom:
+                configMapKeyRef:
+                  name: signal-config
+                  key: CSPRNG_JOIN_TICKET_SECRET
           livenessProbe:
             httpGet:
               path: /health
