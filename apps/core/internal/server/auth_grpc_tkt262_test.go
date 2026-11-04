@@ -73,9 +73,9 @@ func TestStoreWrappedKeysConvergesPre000037Schema(t *testing.T) {
 	// plus a second pre-existing sealed row that must survive.
 	userID := uuid.New()
 	otherID := uuid.New()
-	_, err = tenantDB.NewInsert().Model(&models.TenantUser{ID: userID, DisplayName: "birth fixture"}).Exec(ctx)
+	_, err = tenantDB.NewInsert().Model(&models.TenantUser{ID: userID, }).Exec(ctx)
 	require.NoError(t, err)
-	other := models.TenantUser{ID: otherID, DisplayName: "pre-existing row"}
+	other := models.TenantUser{ID: otherID, }
 	other.WrappedCRK = []byte("other-crk")
 	_, err = tenantDB.NewInsert().Model(&other).Exec(ctx)
 	require.NoError(t, err)
@@ -126,7 +126,6 @@ func TestStoreWrappedKeysConvergesPre000037Schema(t *testing.T) {
 	var gotOther models.TenantUser
 	require.NoError(t, tenantDB.NewSelect().Model(&gotOther).Where("id = ?", otherID).Scan(ctx))
 	require.Equal(t, []byte("other-crk"), gotOther.WrappedCRK, "pre-existing row bytes survive convergence")
-	require.Equal(t, "pre-existing row", gotOther.DisplayName)
 
 	// Idempotence at the leg level: a second birth stores again with
 	// zero catalog delta (the probe is clean forever after).
@@ -171,7 +170,7 @@ func TestFetchWrappedKeysConvergesPre000037Schema(t *testing.T) {
 	userBlobs.KekIdentity = nil
 	userBlobs.KekIdentityNonce = nil
 	userID := uuid.New()
-	user := models.TenantUser{ID: userID, DisplayName: "fetch converge fixture"}
+	user := models.TenantUser{ID: userID, }
 	user.SetFetchBundle(userBlobs)
 	_, err = tenantDB.NewInsert().Model(&user).Exec(ctx)
 	require.NoError(t, err)

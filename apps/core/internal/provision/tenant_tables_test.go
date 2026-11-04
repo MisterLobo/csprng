@@ -230,6 +230,7 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 		"000037_l1_kek_identity_columns.up.sql",
 		"000038_provider_embeddings_dimension.up.sql",
 		"000039_envelope_booking_id.up.sql",
+		"000040_party_row_linkage.up.sql",
 	} {
 		contents, err := os.ReadFile(filepath.Join(migrationsDir, name))
 		if err != nil {
@@ -327,6 +328,89 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 	}
 	if strings.Contains(up037Statements, "DEFAULT") {
 		t.Error("000037 up must not carry a DEFAULT on the identity-wrap columns")
+	}
+
+	// The 000040 party-linkage migration needs the same explicit up/down
+	// coverage the 000037 block above provides: the down direction is
+	// invisible to the model≡SQL diff (the catalog never applies
+	// .down.sql files), so without this block its reverse statements and
+	// WHY comments would be asserted nowhere. The up direction IS in the
+	// cumulative catalog above (000040 is in the applied list), and the
+	// bidirectional Compare there already fails on: a missing user_id
+	// ADD, a NOT NULL / DEFAULT slip on it, a surviving users.display_name
+	// (the model's TenantUser no longer declares it — the DROP COLUMN
+	// case in ddlparity.catalog is what lets the up file's DROP reach
+	// the catalog at all), or any REFERENCES clause (logical-only pin).
+	up040Bytes, err := os.ReadFile(filepath.Join(migrationsDir, "000040_party_row_linkage.up.sql"))
+	if err != nil {
+		t.Fatalf("read 000040 up: %v", err)
+	}
+	down040Bytes, err := os.ReadFile(filepath.Join(migrationsDir, "000040_party_row_linkage.down.sql"))
+	if err != nil {
+		t.Fatalf("read 000040 down: %v", err)
+	}
+	up040 := normalizeSQLWhitespace(string(up040Bytes))
+	down040 := normalizeSQLWhitespace(string(down040Bytes))
+	if !strings.Contains(up040, "WHY") || !strings.Contains(down040, "WHY") {
+		t.Fatal("000040 up/down must both carry WHY comments")
+	}
+	if !strings.Contains(up040, "GENERATION") {
+		t.Error("000040 up must record the engine path in its GENERATION header (migration-policy §1 stage 4)")
+	}
+	// The exact statements, in the engine's own up order, and the exact
+	// reverse in the down — pinned so a hand-written or reordered file
+	// fails here. The up DROP of users.display_name is the Q3 home move.
+	for _, upWant := range []string{
+		`ALTER TABLE tenant_template.consumers ADD COLUMN "user_id" uuid UNIQUE;`,
+		`ALTER TABLE tenant_template.providers ADD COLUMN "user_id" uuid UNIQUE;`,
+		`ALTER TABLE tenant_template.users DROP COLUMN "display_name";`,
+	} {
+		if !strings.Contains(up040, upWant) {
+			t.Errorf("000040 up missing statement %q", upWant)
+		}
+	}
+	for _, downWant := range []string{
+		`ALTER TABLE tenant_template.users ADD COLUMN "display_name" text NOT NULL DEFAULT 'pending';`,
+		`ALTER TABLE tenant_template.providers DROP COLUMN "user_id";`,
+		`ALTER TABLE tenant_template.consumers DROP COLUMN "user_id";`,
+	} {
+		if !strings.Contains(down040, downWant) {
+			t.Errorf("000040 down missing reverse statement %q", downWant)
+		}
+	}
+	// NULLABLE, NO DEFAULT on the linkage columns — the nullability
+	// ruling restated for the party leg. A NOT NULL would force a
+	// phantom party row for every member who is not a consumer /
+	// provider; a DEFAULT would fabricate a linkage value. Applied to
+	// STATEMENTS (comments stripped from the RAW text first — the
+	// whitespace-normalized form is one line, so stripping after
+	// normalizing would drop the whole file), for the same reason as
+	// 000037.
+	up040Statements := normalizeSQLWhitespace(stripLineComments(string(up040Bytes)))
+	for _, table := range []string{"consumers", "providers"} {
+		needle := "ALTER TABLE tenant_template." + table + " ADD COLUMN \"user_id\""
+		idx := strings.Index(up040Statements, needle)
+		if idx < 0 {
+			t.Errorf("000040 up missing %s ADD COLUMN statement", table)
+			continue
+		}
+		rest := up040Statements[idx:]
+		if end := strings.Index(rest, ";"); end >= 0 {
+			rest = rest[:end]
+		}
+		if strings.Contains(rest, "NOT NULL") {
+			t.Errorf("000040 up must not carry NOT NULL on %s.user_id", table)
+		}
+		if strings.Contains(rest, "DEFAULT") {
+			t.Errorf("000040 up must not carry a DEFAULT on %s.user_id", table)
+		}
+	}
+	// LOGICAL-ONLY: no REFERENCES anywhere in the up statements (the
+	// bidirectional Compare already fails this via the ForeignKeys
+	// inventory, but a file-level pin keeps the pin readable without
+	// running the whole gate).
+	if strings.Contains(strings.ToUpper(up040Statements), "REFERENCES") {
+		t.Error("000040 up must carry no REFERENCES clause — the party linkage is logical-only")
 	}
 }
 

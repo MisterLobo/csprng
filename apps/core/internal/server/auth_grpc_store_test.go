@@ -331,10 +331,11 @@ func TestStoreWrappedKeysLiveVenue(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = tenantDB.Close() })
 
-	// The enrollment writer's row shape: id + display name only, all
+	// The enrollment writer's row shape: id only (users.display_name
+	// is gone — TKT-208a Q3 moved the profile name to the party row), all
 	// seven positions empty (NULL) until the ceremony seals them.
 	userID := uuid.New()
-	enrolled := models.TenantUser{ID: userID, DisplayName: "store fixture"}
+	enrolled := models.TenantUser{ID: userID}
 	_, err = tenantDB.NewInsert().Model(&enrolled).Exec(ctx)
 	require.NoError(t, err)
 
@@ -370,7 +371,7 @@ func TestStoreWrappedKeysLiveVenue(t *testing.T) {
 		"the identity wrap stores and reads back byte-equal")
 	require.Equal(t, sealed.KekIdentityNonce, ub.KekIdentityNonce,
 		"the identity nonce stores and reads back byte-equal")
-	require.Equal(t, "store fixture", got.DisplayName,
+	require.Empty(t, got.WrappedOwnDataKey,
 		"the UPDATE is exactly the seven positions — no other column moves")
 
 	// Re-store is idempotent: the same positions land again, still acked.
@@ -408,7 +409,7 @@ func TestStoreWrappedKeysAbsentIdentityPositionsDoNotClobber(t *testing.T) {
 	t.Cleanup(func() { _ = tenantDB.Close() })
 
 	userID := uuid.New()
-	enrolled := models.TenantUser{ID: userID, DisplayName: "clobber fixture"}
+	enrolled := models.TenantUser{ID: userID}
 	_, err = tenantDB.NewInsert().Model(&enrolled).Exec(ctx)
 	require.NoError(t, err)
 
@@ -491,7 +492,7 @@ func TestFetchWrappedKeysNullIdentityPositionsServedOutsideGate(t *testing.T) {
 	userBlobs.KekIdentity = nil
 	userBlobs.KekIdentityNonce = nil
 	userID, providerID := uuid.New(), uuid.New()
-	user := models.TenantUser{ID: userID, DisplayName: "null-identity fixture"}
+	user := models.TenantUser{ID: userID}
 	user.SetFetchBundle(userBlobs)
 	provider := models.Provider{
 		ID:          providerID,

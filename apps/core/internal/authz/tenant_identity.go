@@ -126,9 +126,14 @@ type TenantEnrollment struct {
 	Role Role
 	// Record is the tenant-local OPAQUE verifier envelope.
 	Record []byte
-	// DisplayName is the tenant-side profile name (the Slice 0
-	// anchor drop left this column without a home; tenant users is its
-	// home per ADR-025 §5).
+	// DisplayName is the tenant-side profile name. Its home is the
+	// PARTY row (consumers.display_name / providers.display_name —
+	// TKT-208a Q3), NOT tenant.users: the enrollment ceremony carries
+	// it in flight and the TKT-208c party-row writer lands it in the
+	// same transaction as the identity triple. Empty means the
+	// ceremony does not know it yet and the writer stores the
+	// "pending" placeholder the dropped users.display_name writer
+	// used; the profile surface (TKT-103) replaces it.
 	DisplayName string
 	// BoundEmail is the normalized email the ceremony is running FOR.
 	// It is NEVER written to a tenant table — no tenant identity table

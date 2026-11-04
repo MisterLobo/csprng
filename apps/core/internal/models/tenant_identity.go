@@ -49,10 +49,16 @@ import (
 //     routes B2 global-start login via pick-tenant-then-authenticate
 //     and C-side login via the tenant channel — never via a stored
 //     join column.
-//   - display_name home: tenant users.display_name (TEXT NOT NULL),
-//     beside the provider/consumer display_names. Slice 0 dropped the
-//     anchor display_name precisely because profile names live
-//     tenant-side; the enrollment identity row is their home.
+//   - display_name home: the PARTY ROW (TKT-208a Q3, superseding the
+//     Slice 1 home recorded here before): consumer
+//     consumers.display_name, provider providers.display_name — both
+//     already TEXT NOT NULL in the template. tenant.users.display_name
+//     was a placeholder, not a home: its only writer stored the literal
+//     "pending" ("the name arrives with the profile surface, TKT-103")
+//     and no reader selected it, so 000040 DROPs it with no data move
+//     (TKT-141 owner concurrence 2026-10-08, TKT-141:162). The profile
+//     name now lands on the party row via the enrollment writer
+//     (TKT-208c, same shared commit).
 //   - timestamps: created_at/updated_at on users/ident/invitations
 //     (TIMESTAMPTZ NOT NULL DEFAULT now(), the tenant-table
 //     convention); memberships mirrors public.memberships exactly
@@ -113,9 +119,8 @@ import (
 type TenantUser struct {
 	bun.BaseModel `bun:"table:users"`
 
-	ID          uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
-	DisplayName string    `bun:"display_name,notnull,type:text"`
-	WrappedCRK  []byte    `bun:"wrapped_crk,nullzero,type:bytea"`
+	ID         uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
+	WrappedCRK []byte    `bun:"wrapped_crk,nullzero,type:bytea"`
 	CreatedAt   time.Time `bun:"created_at,notnull,default:now()"`
 	UpdatedAt   time.Time `bun:"updated_at,notnull,default:now()"`
 

@@ -183,6 +183,18 @@ func (c *Catalog) applyAlter(table, operation string) error {
 			columns[column.name] = column.contract
 		}
 		return nil
+	case strings.HasPrefix(upper, "DROP COLUMN"):
+		definition := strings.TrimSpace(operation[len("DROP COLUMN"):])
+		definition = regexp.MustCompile(`(?i)^IF\s+EXISTS\s+`).ReplaceAllString(definition, "")
+		name := columnName(strings.TrimSpace(definition))
+		if name == "" {
+			return fmt.Errorf("%s: malformed DROP COLUMN %q", table, operation)
+		}
+		if _, exists := columns[name]; !exists {
+			return fmt.Errorf("%s DROP COLUMN references unknown column %q", table, name)
+		}
+		delete(columns, name)
+		return nil
 	case strings.HasPrefix(upper, "ADD CONSTRAINT"):
 		definition := strings.TrimSpace(operation[len("ADD CONSTRAINT"):])
 		fields := strings.Fields(definition)

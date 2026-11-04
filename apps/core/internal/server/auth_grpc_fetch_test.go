@@ -282,7 +282,7 @@ func TestFetchWrappedKeysLiveVenue(t *testing.T) {
 
 	userBlobs, provBlobs := fetchSeedBundles()
 	userID, providerID := uuid.New(), uuid.New()
-	user := models.TenantUser{ID: userID, DisplayName: "fetch fixture"}
+	user := models.TenantUser{ID: userID}
 	user.SetFetchBundle(userBlobs)
 	provider := models.Provider{
 		ID:          providerID,
@@ -365,7 +365,7 @@ func TestFetchWrappedKeysLiveVenue(t *testing.T) {
 	// bearer's sub IS that row's id (identity binding), as the gateway
 	// transcribes it.
 	emptyUserID := uuid.New()
-	emptyUser := models.TenantUser{ID: emptyUserID, DisplayName: "empty fixture"}
+	emptyUser := models.TenantUser{ID: emptyUserID, }
 	_, err = tenantDB.NewInsert().Model(&emptyUser).Exec(ctx)
 	require.NoError(t, err)
 	_, err = srv.FetchWrappedKeys(

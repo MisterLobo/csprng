@@ -86,8 +86,7 @@ func storeSeedRow(t *testing.T, ctx context.Context, tenantDB *bun.DB) uuid.UUID
 	t.Helper()
 	rowID := uuid.New()
 	_, err := tenantDB.NewInsert().Model(&models.TenantUser{
-		ID:          rowID,
-		DisplayName: "jwt store fixture",
+		ID: rowID,
 	}).Exec(ctx)
 	require.NoError(t, err)
 	return rowID
@@ -242,7 +241,7 @@ func TestStoreWrappedKeysJWTLiveVenueStores(t *testing.T) {
 
 	var row models.TenantUser
 	require.NoError(t, tenantDB.NewSelect().Model(&row).Where("id = ?", rowID).Scan(ctx))
-	require.Equal(t, "jwt store fixture", row.DisplayName,
+	require.Empty(t, row.WrappedOwnDataKey,
 		"the write is exactly the five positions — no other column moves")
 
 	// Re-store is idempotent: the same positions land again, still acked.

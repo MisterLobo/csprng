@@ -202,7 +202,17 @@ type Session struct {
 type Provider struct {
 	bun.BaseModel `bun:"table:providers"`
 
-	ID             uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
+	ID uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
+	// UserID is the ruled tenant-local linkage to tenant.users.id
+	// (TKT-208a Q1, TKT-208b): UUID NULL UNIQUE, LOGICAL-ONLY — no SQL
+	// FK. Nullability is load-bearing: org-owned provider rows have no
+	// single owning identity, so a NOT NULL here would force a phantom
+	// row. nullzero with NO default: a fabricated zero UUID would be a
+	// lie and a cross-row correlator. Uniqueness is enforced by the
+	// `unique` tag (rendered as a UNIQUE constraint) plus the
+	// tenantEntityReferences orphan preflight — the same enforcement
+	// shape as every other tenant-table relation (logical, no FK).
+	UserID         *uuid.UUID `bun:"user_id,unique,nullzero,type:uuid"`
 	Slug           string    `bun:"slug,unique,notnull,type:text"`
 	OrgID          *string   `bun:"org_id,nullzero,type:text"` // NULL for independent providers
 	DisplayName    string    `bun:"display_name,notnull,type:text"`
@@ -283,7 +293,17 @@ func (p *Provider) SetFetchBundle(b ProviderFetchBundle) {
 type Consumer struct {
 	bun.BaseModel `bun:"table:consumers"`
 
-	ID          uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
+	ID uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
+	// UserID is the ruled tenant-local linkage to tenant.users.id
+	// (TKT-208a Q1, TKT-208b): UUID NULL UNIQUE, LOGICAL-ONLY — no SQL
+	// FK. Nullability is load-bearing: not every tenant member is a
+	// consumer (B2 org members hold no party row), so a NOT NULL here
+	// would force a phantom row. nullzero with NO default: a fabricated
+	// zero UUID would be a lie and a cross-row correlator. Uniqueness
+	// is enforced by the `unique` tag plus the tenantEntityReferences
+	// orphan preflight — the same logical-only shape as every other
+	// tenant-table relation.
+	UserID      *uuid.UUID `bun:"user_id,unique,nullzero,type:uuid"`
 	DisplayName string    `bun:"display_name,notnull,type:text"`
 	Status      string    `bun:"status,notnull,default:'active',type:text"`
 	CreatedAt   time.Time `bun:"created_at,notnull,default:now()"`

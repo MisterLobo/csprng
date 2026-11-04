@@ -84,7 +84,7 @@ func TestFetchWrappedKeysConsumerLegServesOwnDataKey(t *testing.T) {
 	// Row 1: fully sealed, own-data positions included.
 	userBlobs, _ := fetchSeedBundles()
 	userID := uuid.New()
-	user := models.TenantUser{ID: userID, DisplayName: "consumer fixture"}
+	user := models.TenantUser{ID: userID, }
 	user.SetFetchBundle(userBlobs)
 	_, err = tenantDB.NewInsert().Model(&user).Exec(ctx)
 	require.NoError(t, err)
@@ -92,7 +92,7 @@ func TestFetchWrappedKeysConsumerLegServesOwnDataKey(t *testing.T) {
 	// Row 2: positions 1-5 sealed, own-data NOT yet wrapped (NULL) —
 	// the "enrolled, own-data key not yet wrapped" state.
 	unwrappedID := uuid.New()
-	unwrapped := models.TenantUser{ID: unwrappedID, DisplayName: "unwrapped fixture"}
+	unwrapped := models.TenantUser{ID: unwrappedID, }
 	unwrapped.SetFetchBundle(models.UserFetchBundle{
 		Crk:          []byte("fixture-id-blob-01"),
 		CrkNonce:     []byte("fixture-id-nonce-02"),
@@ -219,7 +219,7 @@ func TestFetchWrappedKeysProviderLegRowResolution(t *testing.T) {
 
 	userBlobs, provBlobs := fetchSeedBundles()
 	userID := uuid.New()
-	user := models.TenantUser{ID: userID, DisplayName: "resolution fixture"}
+	user := models.TenantUser{ID: userID, }
 	user.SetFetchBundle(userBlobs)
 	_, err = tenantDB.NewInsert().Model(&user).Exec(ctx)
 	require.NoError(t, err)
@@ -370,13 +370,13 @@ func TestFetchWrappedKeysSubjectMismatchIsDenied(t *testing.T) {
 	// path) and a victim row the cross-user request names.
 	userBlobs, _ := fetchSeedBundles()
 	callerID := uuid.New()
-	caller := models.TenantUser{ID: callerID, DisplayName: "caller fixture"}
+	caller := models.TenantUser{ID: callerID, }
 	caller.SetFetchBundle(userBlobs)
 	_, err = tenantDB.NewInsert().Model(&caller).Exec(ctx)
 	require.NoError(t, err)
 
 	victimID := uuid.New()
-	victim := models.TenantUser{ID: victimID, DisplayName: "victim fixture"}
+	victim := models.TenantUser{ID: victimID, }
 	victim.SetFetchBundle(userBlobs)
 	_, err = tenantDB.NewInsert().Model(&victim).Exec(ctx)
 	require.NoError(t, err)

@@ -99,10 +99,67 @@ FROM ident
 WHERE user_id = ?
 `
 
+	// insertTenantUserSQL materializes the tenant-local identity row.
+	// NO display_name column (TKT-208a Q3, TKT-208b): the profile
+	// name's home is the PARTY row (consumers.display_name /
+	// providers.display_name), written by the enrollment party-row
+	// insert in ensureTenantIdentityTx in this same transaction — the
+	// shared atomic commit (parent RULING 1b) is what keeps the DROP
+	// of tenant.users.display_name (000040) and the replacement write
+	// from opening an inter-landing window where the name has no home.
 	insertTenantUserSQL = `
-INSERT INTO users (id, display_name, created_at, updated_at)
-VALUES (?, ?, NOW(), NOW())
+INSERT INTO users (id, created_at, updated_at)
+VALUES (?, NOW(), NOW())
 ON CONFLICT (id) DO NOTHING
+`
+
+	// insertConsumerPartyRowSQL / insertProviderPartyRowSQL are the
+	// TKT-208c enrollment writer: the party row materializes in the
+	// SAME transaction as the identity triple (users → ident →
+	// memberships → party row), so a rollback removes all four and a
+	// commit lands all four — the umbrella AC's atomicity bar. Both
+	// are unqualified tenant tables on the tenant-scoped handle, like
+	// every other statement in this file.
+	//
+	// What the writer carries per row (the ruled field list, parent
+	// :106, as far as a ruled storage shape exists — see TKT-208b's
+	// 2026-11-04 decision row for the full accounting):
+	//   - user_id: the ruled linkage (TKT-208a Q1), logical-only. The
+	//     ON CONFLICT (user_id) DO NOTHING keeps a concurrent or
+	//     re-run ceremony idempotent at the party leg too (user_id is
+	//     UNIQUE on both party tables, so one identity holds at most
+	//     one party row per party).
+	//   - display_name: the Q3 home. The enrollment request carries
+	//     the profile name in flight (TenantEnrollment.DisplayName);
+	//     the "pending" placeholder is the same honesty rule the
+	//     dropped users.display_name writer used — the column is NOT
+	//     NULL, so an unnamed enrollment still lands a row, and the
+	//     profile surface replaces the placeholder with the real name.
+	//   - provider slug: minted by providerSlugForUser below —
+	//     deterministic from the derived tenant-local user id, so a
+	//     re-run ceremony derives the same slug and the UNIQUE slug
+	//     constraint can never collide with itself.
+	//
+	// What the writer deliberately does NOT carry: no email /
+	// email_lookup (the anchor owns blind-index routing; a per-tenant
+	// tag would be a cross-tenant correlator at rest), no L3 column
+	// (forbidden as a class on party rows), no sealed blob (nothing
+	// may be sealed until the L1 root resolves — TKT-181/TKT-189),
+	// and no title/bio/avatar or Terms column (none has a ruled
+	// storage shape: signup-fields §6 routes bio to
+	// provider_embeddings, avatar to an object reference TBD, and the
+	// Terms record is "shape TBD" — no column is cut against an
+	// undetermined set).
+	insertConsumerPartyRowSQL = `
+INSERT INTO consumers (id, user_id, display_name, status, created_at, updated_at)
+VALUES (gen_random_uuid(), ?, ?, 'active', NOW(), NOW())
+ON CONFLICT (user_id) DO NOTHING
+`
+
+	insertProviderPartyRowSQL = `
+INSERT INTO providers (id, user_id, slug, display_name, status, created_at, updated_at)
+VALUES (gen_random_uuid(), ?, ?, ?, 'active', NOW(), NOW())
+ON CONFLICT (user_id) DO NOTHING
 `
 
 	// updateTenantUserWrappedKeysSQL stores the enrollment ceremony's
@@ -286,6 +343,23 @@ DELETE FROM public.pending_admin_invites
 WHERE id = ? AND token = ?
 `
 )
+
+// providerSlugForUser mints the provider row's slug from the derived
+// tenant-local user id: `p_` + the first 12 hex digits of the id.
+// Deterministic (a re-run ceremony for the same identity derives the
+// same slug, and user_id is UNIQUE per tenant, so no two rows in a
+// tenant can derive the same slug). The slug is a
+// deliberately-published identifier (tenant.go:192-194), never a
+// capability — it is not derived from any anchor value, so it carries
+// no cross-tenant identity.
+func providerSlugForUser(userID uuid.UUID) string {
+	const digits = "0123456789abcdef"
+	var hex []byte
+	for _, b := range userID {
+		hex = append(hex, digits[b>>4], digits[b&0x0f])
+	}
+	return "p_" + string(hex[:12])
+}
 
 // UpdateTenantUserWrappedKeys stores the opaque L1 fetch-bundle
 // positions onto one tenant.users row (TKT-125k, the StoreWrappedKeys
@@ -860,8 +934,10 @@ func validateTenantRole(role Role) error {
 //     bytes → resume onto the established identity (its login id is
 //     kept); different → deny (a credential change is the clobber
 //     class, not a silent overwrite).
-//  3. Fresh materialization, ordered users → ident → memberships, so
-//     the row every other row references exists first.
+//  3. Fresh materialization, ordered users → ident → memberships →
+//     party row (consumers for RoleConsumer, providers for
+//     RoleProvider / RoleIndependent, none otherwise), so the row
+//     every other row references exists first.
 //
 // The role gate lives HERE as well as in the self-serve pre-check: this
 // function is the only code that turns a Role into a `memberships`
@@ -908,17 +984,20 @@ func ensureTenantIdentityTx(ctx context.Context, tx bun.Tx, req TenantEnrollment
 		return TenantIdentity{}, false, fmt.Errorf("%w: tenant ident convergence lookup: %v", ErrTenancyUnavailable, err)
 	}
 
+	// The profile name's home is the PARTY row (TKT-208a Q3), so the
+	// identity row is written bare: users carries no display_name any
+	// more (000040 DROPs it), and the same transaction writes the
+	// party row below. A tenant user row's display_name used to be
+	// NOT NULL with a "pending" placeholder (the name arrives with
+	// the profile surface, TKT-103); that placeholder logic now
+	// guards the PARTY row's NOT NULL display_name instead, for the
+	// same honesty reason: no authorization or audit decision reads
+	// display_name, and the profile write later replaces it.
 	displayName := req.DisplayName
 	if displayName == "" {
-		// A tenant user row's display_name is NOT NULL, and the
-		// enrollment request carries no name field (the name arrives
-		// with the profile surface, TKT-103). A placeholder keeps the
-		// ceremony honest about not knowing it yet; the profile write
-		// later replaces it. It is NOT a lie about identity: no
-		// authorization or audit decision reads display_name.
 		displayName = "pending"
 	}
-	if _, err := tx.NewRaw(insertTenantUserSQL, req.UserID, displayName).Exec(ctx); err != nil {
+	if _, err := tx.NewRaw(insertTenantUserSQL, req.UserID).Exec(ctx); err != nil {
 		return TenantIdentity{}, false, fmt.Errorf("%w: insert tenant user: %v", ErrTenancyUnavailable, err)
 	}
 	if _, err := tx.NewRaw(insertTenantIdentSQL, req.LoginID, req.UserID, req.Record).Exec(ctx); err != nil {
@@ -926,6 +1005,33 @@ func ensureTenantIdentityTx(ctx context.Context, tx bun.Tx, req TenantEnrollment
 	}
 	if _, err := tx.NewRaw(insertTenantMembershipSQL, req.UserID, string(req.Role)).Exec(ctx); err != nil {
 		return TenantIdentity{}, false, fmt.Errorf("%w: insert tenant membership: %v", ErrTenancyUnavailable, err)
+	}
+	// The party row (TKT-208c, same transaction as the triple): a
+	// consumer enrollment materializes a consumers row, a provider
+	// enrollment (solo self-serve or org-managed accept — both reach
+	// this core with the role bound from the invite row) a providers
+	// row, each linked by user_id to the identity just written. Any
+	// other role (B2 org_admin / org_member / org_viewer) holds NO
+	// party row: org-owned memberships have no single owning party,
+	// and a phantom row would be a lie (TKT-208c AC3). The replay
+	// arms above return before this point, so a re-run ceremony never
+	// double-writes; ON CONFLICT (user_id) DO NOTHING covers the
+	// concurrent-ceremony race. A failure here fails the whole
+	// transaction — the triple and the party row commit or roll back
+	// together (parent RULING 1b: no interval where the dropped
+	// users.display_name value has no home).
+	var partySQL string
+	var partyArgs []any
+	switch req.Role {
+	case RoleConsumer:
+		partySQL, partyArgs = insertConsumerPartyRowSQL, []any{req.UserID, displayName}
+	case RoleProvider, RoleIndependent:
+		partySQL, partyArgs = insertProviderPartyRowSQL, []any{req.UserID, providerSlugForUser(req.UserID), displayName}
+	}
+	if partySQL != "" {
+		if _, err := tx.NewRaw(partySQL, partyArgs...).Exec(ctx); err != nil {
+			return TenantIdentity{}, false, fmt.Errorf("%w: insert party row: %v", ErrTenancyUnavailable, err)
+		}
 	}
 	_ = now
 	// Re-read the grants so the caller reports the STORED role set (the

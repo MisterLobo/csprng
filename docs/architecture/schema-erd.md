@@ -271,6 +271,7 @@ erDiagram
     }
     tenant_providers {
         UUID id PK
+        UUID user_id "NULL UNIQUE, logical, no FK (TKT-208b)"
         TEXT slug "UNIQUE NN"
         TEXT org_id "NULL=independent"
         TEXT display_name "NN"
@@ -287,6 +288,7 @@ erDiagram
     }
     tenant_consumers {
         UUID id PK
+        UUID user_id "NULL UNIQUE, logical, no FK (TKT-208b)"
         TEXT display_name "NN"
         TEXT status "NN, DEFAULT active"
         TIMESTAMPTZ created_at "NN"
@@ -414,7 +416,6 @@ erDiagram
     tenant_audit_log ||--|| tenant_audit_log_outbox : "logical 1:1, UNIQUE, no FK"
     tenant_users {
         UUID id PK
-        TEXT display_name "NN"
         BYTEA wrapped_crk "NULL=enrolled-unwrapped"
         TIMESTAMPTZ created_at "NN"
         TIMESTAMPTZ updated_at "NN"
@@ -466,6 +467,8 @@ erDiagram
     tenant_users ||--o{ tenant_memberships : "logical via user_id UUID, no FK"
     tenant_users ||--o{ tenant_invitations : "logical via accepted_by/created_by UUID, no FK"
     tenant_users ||--o{ tenant_bootstrap_subject_links : "logical via user_id UUID, no FK"
+    tenant_users ||--o{ tenant_consumers : "logical via user_id UUID NULL UNIQUE, no FK (TKT-208b)"
+    tenant_users ||--o{ tenant_providers : "logical via user_id UUID NULL UNIQUE, no FK (TKT-208b)"
 ```
 
 Notes on the tenant group:

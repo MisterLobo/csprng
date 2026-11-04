@@ -156,7 +156,7 @@ func (s *FounderSeeder) SeedOrgAdmin(ctx context.Context, req provision.SeedRequ
 	}
 	defer func() { _ = tdb.Close() }()
 
-	user := &models.TenantUser{ID: userID, DisplayName: "pending"}
+	user := &models.TenantUser{ID: userID}
 	if _, err := tdb.NewInsert().Model(user).On("CONFLICT (id) DO NOTHING").Exec(ctx); err != nil {
 		return fmt.Errorf("founder seed: insert tenant user: %w", err)
 	}

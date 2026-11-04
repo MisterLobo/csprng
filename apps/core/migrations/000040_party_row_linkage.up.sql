@@ -1,0 +1,95 @@
+-- 000040_party_row_linkage — TKT-208b: the ruled tenant-local party
+-- linkage (consumers.user_id, providers.user_id) plus the Q3
+-- display_name DROP on tenant_template.users.
+--
+-- WHY (naming the TKT-208a sections per migration-policy §1): Q1 rules
+-- a tenant-local consumers.user_id / providers.user_id → users.id
+-- linkage LAWFUL under ADR-025 (value-identity across schemas, not
+-- join presence, is the discriminating test) — COUPLED on no path
+-- resolving tenant.users.id back to the anchor. Shape, ruled with the
+-- lawful finding: ONE nullable, UNIQUE, tenant-local UUID column per
+-- party table, LOGICAL-ONLY with no SQL FOREIGN KEY (Bun cannot render
+-- one and ddlparity fails a SQL-side FK with no model counterpart —
+-- the same shape as every existing tenant-table relation, and the
+-- enforcement is the tenantEntityReferences orphan preflight plus the
+-- `unique` model tag). Q3 rules ONE display_name home per party, on
+-- the party row (consumers.display_name / providers.display_name, both
+-- already TEXT NOT NULL in the template), and DROP of
+-- tenant.users.display_name — whose only writer stored the literal
+-- "pending" and no reader selected it, so there is no data to move
+-- (TKT-141 owner concurrence 2026-10-08, TKT-141:162). This migration
+-- lands in ONE shared atomic commit with TKT-208c's enrollment writer
+-- (parent RULING 1b, 2026-10-11): the DROP and the party-row insert
+-- that replaces the dropped value must not be separated, so the
+-- inter-landing display-name window never opens.
+--
+-- GENERATION (migration-policy §1 Go-first chain, stage 4): the model
+-- fields are the Go-first source of truth
+-- (apps/core/internal/models/tenant.go Consumer.UserID /
+-- Provider.UserID, `bun:"user_id,unique,nullzero,type:uuid"`;
+-- apps/core/internal/models/tenant_identity.go TenantUser with the
+-- DisplayName field removed). The statements below are transcribed
+-- from that single-sourced Go — Bun's migrate.NewAutoMigrator
+-- (CreateSQLMigrations) rendering of the model delta against the
+-- reviewed chain state, with the schema qualifier addressed as bare
+-- `tenant_template` (the executable form per the 000020 header).
+-- TKT-149's adjudicated chain (2026-09-23 close-out) is the authority:
+-- Bun models → TenantModels() → disclosed render-and-transcribe from
+-- single-sourced Go → reviewed .up.sql / .down.sql. The `migrate diff`
+-- subcommand named by migration-policy §1 does not exist in the
+-- binary (TKT-149's disclosed tooling gap) — this transcription is
+-- the sanctioned chain, not a hand-written deviation.
+--
+-- NULLABILITY IS LOAD-BEARING AND GATED: user_id carries no NOT NULL
+-- and no DEFAULT. Nullable because not every tenant member holds a
+-- party row (B2 org members hold none; org-owned provider rows have
+-- no single owning identity) — a NOT NULL would force a phantom row.
+-- No DEFAULT because a fabricated zero UUID would be a lie and a
+-- cross-row correlator. TestTenantModelsParityWithTenantTemplate
+-- compares nullability, so a NOT NULL or default slip fails the gate.
+--
+-- NO REFERENCES CLAUSE, deliberately: the linkage is logical-only
+-- (TKT-208a Q1). A SQL FOREIGN KEY here would fail the parity gate
+-- (ddlparity.Compare flags SQL FKs with no model counterpart, and
+-- FromBun never populates ForeignKeys). Integrity is enforced by the
+-- unique model tag and the tenantEntityReferences orphan preflight at
+-- EnsureTenantSchema time.
+--
+-- NO L3, NO email / email_lookup COLUMN (TKT-208b scope pins): the
+-- ruled field list (parent :106) names provider display_name +
+-- title/bio/avatar shapes and consumer display_name + email
+-- transitional + Terms record, but every one of those except the two
+-- display_name homes is either `verify`-qualified with no ruled
+-- storage shape (title/bio → provider_embeddings per signup-fields
+-- §6, avatar → object reference TBD, Terms record → shape TBD) or
+-- forbidden on the party row (email is the anchor's job — the
+-- TKT-208b out-of-scope pin). No column is cut against an
+-- undetermined set (AC standard rule 1); the recorded decision is in
+-- TKT-208b's decision log (2026-11-04).
+--
+-- NO RLS POLICY: schema-per-tenant boundary (ADR-004:26) — tenant
+-- tables carry no tenant_id column and need no policy. ADD COLUMN
+-- with UNIQUE is not idempotent by itself; the chain runs in order
+-- inside a transaction, so re-running is not a scenario (the 000037
+-- precedent). No data is written by this migration.
+--
+-- Naming note: the template schema is addressed as bare
+-- `tenant_template` (the executable form per the 000020 header;
+-- three-part names are rejected by Postgres).
+
+---------------------------------------------------------------------
+-- 1. consumers / providers — the ruled linkage column (TKT-208a Q1)
+--    (Bun model delta order, transcribed from single-sourced Go)
+---------------------------------------------------------------------
+
+ALTER TABLE tenant_template.consumers ADD COLUMN "user_id" uuid UNIQUE;
+ALTER TABLE tenant_template.providers ADD COLUMN "user_id" uuid UNIQUE;
+
+---------------------------------------------------------------------
+-- 2. users — Q3: the display_name home moves to the party row, so
+--    the identity row's placeholder column is dropped. No data move:
+--    every existing value is the literal "pending" and no reader
+--    selects the column.
+---------------------------------------------------------------------
+
+ALTER TABLE tenant_template.users DROP COLUMN "display_name";

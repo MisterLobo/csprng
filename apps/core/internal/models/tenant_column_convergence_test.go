@@ -149,13 +149,13 @@ func TestT262FailingShapeReproAndConvergence(t *testing.T) {
 	// bare enrollment row. Seeded BEFORE the downgrade so the DROP
 	// preserves them exactly as history would.
 	sealedID, bareID := uuid.New(), uuid.New()
-	sealed := TenantUser{ID: sealedID, DisplayName: "sealed before 125r"}
+	sealed := TenantUser{ID: sealedID}
 	sealed.WrappedCRK = []byte("pre125r-crk")
 	sealed.WrappedCRKNonce = []byte("pre125r-crk-nonce")
 	sealed.WrappedRootKEK = []byte("pre125r-root")
 	sealed.WrappedRootKEKNonce = []byte("pre125r-root-nonce")
 	sealed.RootKEKWrapSalt = []byte("pre125r-salt")
-	bare := TenantUser{ID: bareID, DisplayName: "bare enrollment"}
+	bare := TenantUser{ID: bareID}
 	_, err = tenantDB.NewInsert().Model(&sealed).Exec(ctx)
 	require.NoError(t, err)
 	_, err = tenantDB.NewInsert().Model(&bare).Exec(ctx)
@@ -216,12 +216,13 @@ WHERE id = ?`,
 	require.Equal(t, "YES", nullable)
 	require.Empty(t, def)
 
-	// Pre-existing rows intact: count, display names, and the sealed
-	// positions byte-equal with the identity still NULL.
+	// Pre-existing rows intact: count and the sealed positions
+	// byte-equal with the identity still NULL. (users.display_name is
+	// gone — TKT-208a Q3 dropped it in 000040; the profile name lives
+	// on the party row now, so there is no name assertion to make here.)
 	require.Equal(t, 2, t262RowCount(t, ctx, admin, schema, "users"))
 	var gotSealed TenantUser
 	require.NoError(t, tenantDB.NewSelect().Model(&gotSealed).Where("id = ?", sealedID).Scan(ctx))
-	require.Equal(t, "sealed before 125r", gotSealed.DisplayName)
 	require.Equal(t, []byte("pre125r-crk"), gotSealed.WrappedCRK)
 	require.Equal(t, []byte("pre125r-crk-nonce"), gotSealed.WrappedCRKNonce)
 	require.Equal(t, []byte("pre125r-root"), gotSealed.WrappedRootKEK)
@@ -231,7 +232,6 @@ WHERE id = ?`,
 	require.Empty(t, gotSealed.WrappedKekIdentityNonce)
 	var gotBare TenantUser
 	require.NoError(t, tenantDB.NewSelect().Model(&gotBare).Where("id = ?", bareID).Scan(ctx))
-	require.Equal(t, "bare enrollment", gotBare.DisplayName)
 
 	// The previously-failing store now lands, and the full bundle —
 	// all ten positions — reads back byte-equal through the model.
@@ -257,7 +257,7 @@ WHERE id = ?`,
 	require.Equal(t, []byte("x5"), ub.RootKekSalt)
 	require.Equal(t, []byte("sealed-identity"), ub.KekIdentity)
 	require.Equal(t, []byte("sealed-identity-nonce"), ub.KekIdentityNonce)
-	require.Equal(t, "bare enrollment", gotStored.DisplayName,
+	require.Empty(t, gotStored.WrappedOwnDataKey,
 		"the UPDATE is exactly the seven positions — no other column moves")
 }
 
@@ -290,7 +290,7 @@ func TestT262ConvergenceIdempotentAndNotUsersOnly(t *testing.T) {
 	// Rows predate the aging on both tables.
 	sealedID := uuid.New()
 	_, err = admin.ExecContext(ctx, `INSERT INTO `+quoted+`."users"
-		(id, display_name, wrapped_crk) VALUES (?, 'aged user', ?)`, sealedID, []byte("aged-crk"))
+		(id, wrapped_crk) VALUES (?, ?)`, sealedID, []byte("aged-crk"))
 	require.NoError(t, err)
 	providerID := uuid.New()
 	_, err = admin.ExecContext(ctx, `INSERT INTO `+quoted+`."providers"
