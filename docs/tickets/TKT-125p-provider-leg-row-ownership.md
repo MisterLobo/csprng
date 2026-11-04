@@ -205,14 +205,14 @@ Backend-dev evidence (2026-11-04, implementer slice; venue 15432 UP — `pgtest`
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| docs/tickets/TKT-125p-provider-leg-row-ownership.md | Status in-progress, decision rows, AC ticks, Verification, this census | 59d9f81f (status) + implementation commit below |
+| docs/tickets/TKT-125p-provider-leg-row-ownership.md | Status in-progress, decision rows, AC ticks, Verification, this census | 59d9f81fe872630b882196776bf5d4f118ee0be7 (status) + 927da7412d55494d0469007ab13ae32c8f130c41 (implementation) |
 | docs/tickets/README.md | TKT-125p row open → in-progress | 59d9f81f |
-| proto/csprng/auth/v1/auth.proto | `provider_id` field 2 removed from `FetchWrappedKeysRequest`, `reserved 2;` declared, comment rewritten (C4) | implementation commit |
-| apps/core/internal/server/auth_grpc.go | `FetchWrappedKeys` provider leg rewritten: `WHERE user_id = claims.Subject` (C1-C2), no-row → `fetchWrappedKeysMiss` (C4); exactly-one `Count(ctx)` branch, `provider_id` parse/validation, malformed path deleted | implementation commit |
-| apps/core/internal/grpc/pb/csprng/auth/v1/auth.pb.go | Regenerated via `buf generate` (cwd apps/core): `GetProviderId` gone from `FetchWrappedKeysRequest` | implementation commit |
-| apps/core/internal/server/auth_grpc_fetch_test.go | `providerIDPtr` deleted, all `ProviderId` fixtures removed, live-venue test re-fixtured to claims-derived resolution | implementation commit |
-| apps/core/internal/server/auth_grpc_fetch_consumer_test.go | `TestFetchWrappedKeysProviderLegOwnership` + `TestFetchWrappedKeysProviderLegNoRow` added; `TestFetchWrappedKeysProviderLegRowResolution` + `TestFetchWrappedKeysConsumerLegMalformedProviderID` deleted; `ProviderId` fixtures removed | implementation commit |
-| apps/core/internal/server/auth_grpc_store_test.go | `ProviderId` fixture removed (2 lines; file otherwise foreign-lane dirty — only these hunks are this slice's) | implementation commit (partial pathspec) |
+| proto/csprng/auth/v1/auth.proto | `provider_id` field 2 removed from `FetchWrappedKeysRequest`, `reserved 2;` declared, comment rewritten (C4) | 927da7412d55494d0469007ab13ae32c8f130c41 |
+| apps/core/internal/server/auth_grpc.go | `FetchWrappedKeys` provider leg rewritten: `WHERE user_id = claims.Subject` (C1-C2), no-row → `fetchWrappedKeysMiss` (C4); exactly-one `Count(ctx)` branch, `provider_id` parse/validation, malformed path deleted | 927da7412d55494d0469007ab13ae32c8f130c41 |
+| apps/core/internal/grpc/pb/csprng/auth/v1/auth.pb.go | Regenerated via `buf generate` (cwd apps/core): `GetProviderId` gone from `FetchWrappedKeysRequest` | 927da7412d55494d0469007ab13ae32c8f130c41 |
+| apps/core/internal/server/auth_grpc_fetch_test.go | `providerIDPtr` deleted, all `ProviderId` fixtures removed, live-venue test re-fixtured to claims-derived resolution | 927da7412d55494d0469007ab13ae32c8f130c41 |
+| apps/core/internal/server/auth_grpc_fetch_consumer_test.go | `TestFetchWrappedKeysProviderLegOwnership` + `TestFetchWrappedKeysProviderLegNoRow` added; `TestFetchWrappedKeysProviderLegRowResolution` + `TestFetchWrappedKeysConsumerLegMalformedProviderID` deleted; `ProviderId` fixtures removed | 927da7412d55494d0469007ab13ae32c8f130c41 |
+| apps/core/internal/server/auth_grpc_store_test.go | `ProviderId` fixture removed (2 lines; file otherwise foreign-lane dirty — only these hunks are this slice's) | 927da7412d55494d0469007ab13ae32c8f130c41 (partial pathspec) |
 | apps/gateway/src/proto/csprng/auth/v1/auth.ts | Regenerated via `npm run proto:generate` (cwd apps/gateway) — gitignored, regenerated not committed | — (gitignored) |
 | docs/sessions/2026-11-04.md | Session log, TKT-125p implementer slice | session commit |
 
