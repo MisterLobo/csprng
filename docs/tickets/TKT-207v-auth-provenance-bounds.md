@@ -15,7 +15,7 @@
 
 ## Goal
 
-Backend-auth records the re-derived `G-SIGNAL-AUTH-PROVENANCE` numeric bounds for the wave-1 join-ticket plane — `jwks-max-age` against the wave-1 kid-cache, the carried-over revocation-propagation (60 s) and unauthenticated-socket deadline (5 s), and the NEW join-ticket TTL and skew inputs — so TKT-207t (mint), TKT-207u (provisioning) and TKT-207w (verification) consume numbers instead of inventing them.
+Backend-auth records the re-derived `G-SIGNAL-AUTH-PROVENANCE` numeric bounds for the wave-1 join-ticket plane — `jwks-max-age` against the wave-1 kid-cache, the carried-over revocation-propagation (60 s) and unauthenticated-socket deadline (5 s), and the NEW join-ticket TTL and skew inputs — so TKT-207t (mint), TKT-207u (provisioning) and signal `validate_ticket` (TKT-207c lineage, the verification consumer) consume numbers instead of inventing them. TKT-207w is tenant-room-room-map-key, not a verification consumer.
 
 ## Background / context
 
@@ -26,7 +26,7 @@ Deferred row 5: "`G-SIGNAL-AUTH-PROVENANCE` re-derivation — `jwks-max-age` aga
 - In scope:
   - The re-derivation record: the five numbers — `jwks-max-age` (against wave 1's kid-cache), revocation-propagation 60 s (carried), unauthenticated-socket deadline 5 s (carried), join-ticket TTL (new), clock-skew tolerance (new) — each with its unit, its source measurement, and whether it is carried or new.
   - The `jwks-max-age` derivation against the wave-1 kid-cache semantics (the `jwks_max_age_secs` govern, the fail-closed unknown-kid rule) — the bound is re-derived against that mechanism, not inherited from a vacuous reading.
-  - Recording the numbers where the consumers (TKT-207t/207u/207w) can read them: this ticket's record + the `## G-SIGNAL-AUTH-PROVENANCE` bounds table it owns (TKT-207a's table, amended by reference — never rewritten history).
+  - Recording the numbers where the consumers (TKT-207t/207u and signal `validate_ticket`, TKT-207c lineage) can read them: this ticket's record + the `## G-SIGNAL-AUTH-PROVENANCE` bounds table it owns (TKT-207a's table, amended by reference — never rewritten history).
 - Out of scope / non-goals:
   - Any code change: no constants landed, no cache wired, no RPC stamped — this ticket produces the record; the three consumers apply the numbers.
   - Re-litigating the carried 60 s/5 s values (consumed, not re-set), wave-2 bounds (the public-key cache's rotation bound rides wave 2), and the prod-profile marker (Deferred row 16).
@@ -39,20 +39,20 @@ Deferred row 5: "`G-SIGNAL-AUTH-PROVENANCE` re-derivation — `jwks-max-age` aga
 ## Implementation details
 
 - Record shape (pinned): a bounds table — Bound | Value | Unit | Status (carried / re-derived / new) | Source measurement | Consumer — with exactly the five rows: `jwks-max-age`, revocation-propagation, unauthenticated-socket deadline, join-ticket TTL, clock-skew tolerance.
-- The `jwks-max-age` row states its mechanism: wave 1's kid-cache (`auth.rs:101`) governed by `jwks_max_age_secs`, fail-closed unknown-kid (`:320` `unwrap_or(true)`) — the bound is on stale-kid refusal latency, not on a fetch cycle (no HTTP fetch exists in wave 1).
-- TTL/skew rows name their freshness basis: TTL is the join ticket's `exp − iat` lifetime (the reconnect window ADR-022:145's "fetch a fresh ticket" form bounds); skew is the signer/verifier clock tolerance `validate_ticket` applies before TTL evaluation.
+- The `jwks-max-age` row states its mechanism: wave 1's kid-cache (`auth.rs:101`) governed by `jwks_max_age_secs` (field `auth.rs:95`; config defaults `apps/signal/src/rtc/signaling/mod.rs:132-134`: `jwks_max_age_secs` 3600, `revocation_propagation_secs` 60, `unauth_socket_deadline_secs` 5; `jti_cache_ttl_secs` 660 at `mod.rs:140`), fail-closed unknown-kid (`:391` `unwrap_or(true)`, comment at `auth.rs:177-178`) — the bound is on stale-kid refusal latency, not on a fetch cycle (no production JWKS fetch exists in wave 1; the dev issuer re-stamps the seeded kid every `jwks_max_age_secs/2` at `apps/signal/src/initializers/initialize_socketio.rs:117-122`, dev-gated by `CSPRNG_DEV_ISSUER=1` only, and the re-derivation names that cadence).
+- TTL/skew rows name their freshness basis: TTL is the join ticket's `exp − iat` lifetime (the reconnect window ADR-022:145's "fetch a fresh ticket" form bounds); skew is the signer/verifier clock tolerance `validate_ticket` applies AFTER expiry — expiry is checked first (`auth.rs:202-204`, `now > claims.exp`) and skew second (`auth.rs:208-211`, `skew_allowance=60`, `claims.iat > now + skew`).
 - No value is set without a one-line derivation (compression budget, staleness window, reconnect cadence) — a bare number is not a bound.
 
 ## Reproduction
 
 **Steps to reproduce**
 
-1. `rg -n 'TTL|skew' docs/tickets/TKT-207v-auth-provenance-bounds.md` → exit 1 (the record does not exist).
+1. `rg -n '^\| `(jwks-max-age|revocation-propagation|unauthenticated-socket|join-ticket TTL|clock-skew)`' docs/tickets/TKT-207v-auth-provenance-bounds.md` → exit 1 (no bounds-table rows exist yet; the unscoped prose probe `rg -n 'TTL|skew'` instead exits 0 on prose mentions, so it cannot carry the exit-1 premise).
 2. The consumers' freshness numbers today: `rg -n 'exp|ttl' apps/signal/src/rtc/signaling/auth.rs` shows evaluator code but no recorded bound it derives from.
 
 **Expected:** after this ticket, the five-number record exists with derivations; the same probe finds the TTL and skew rows.
 
-**Actual:** the production gate `G-SIGNAL-AUTH-PROVENANCE` cannot be evaluated for the wave-1 plane — two of its inputs (TTL, skew) exist nowhere in the corpus, and `jwks-max-age` still reads as vacuous from the paper posture.
+**Actual:** the production gate `G-SIGNAL-AUTH-PROVENANCE` cannot be evaluated for the wave-1 plane — TTL and skew are unrecorded AS join-ticket bounds (the underlying numbers already exist in code: `skew_allowance=60` at `auth.rs:208`, `jti_cache_ttl_secs` 660 at `apps/signal/src/rtc/signaling/mod.rs:140`, dev-mint `exp=now+3600` at `auth.rs:535`, `jwks_max_age_secs` 3600 at `mod.rs:132`; the derivation must reconcile with these existing numbers rather than invent fresh ones), and `jwks-max-age` still reads as vacuous from the paper posture.
 
 **Reproduces on:** HEAD at cut (2026-11-04).
 
@@ -61,7 +61,7 @@ Deferred row 5: "`G-SIGNAL-AUTH-PROVENANCE` re-derivation — `jwks-max-age` aga
 ## Plan
 
 1. Re-derive `jwks-max-age` against the wave-1 kid-cache mechanism (above); confirm the 60 s and 5 s carried values against the TKT-207a record.
-2. Derive the join-ticket TTL and clock-skew tolerance with one-line derivations each.
+2. Derive the join-ticket TTL and clock-skew tolerance with one-line derivations each, reconciling with the existing numbers (`skew_allowance=60`, `jti_cache_ttl_secs` 660, dev-mint `exp=now+3600`, `jwks_max_age_secs` 3600) rather than inventing fresh ones.
 3. Write the five-row bounds table (shape pinned above) into this ticket; cite it from TKT-207t's handoff line (a line, not an AC of this ticket).
 4. QA gate (owner: testing + QA agents + team lead): the ticket is doc-only — QA runs the mechanical probes in the ACs; the static gate is the doc-integrity gate (`node scripts/gate-doc-integrity.mjs`), and the team-lead code review applies to any constant or code this ticket touches (none planned — if constants land, the full seven-criteria review with `A` floor applies and the grade is recorded in `## Audit`).
 5. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
@@ -72,13 +72,23 @@ Deferred row 5: "`G-SIGNAL-AUTH-PROVENANCE` re-derivation — `jwks-max-age` aga
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-11-04 | **Cut as TKT-207v under TKT-207: ADR-022b Deferred row 5 (`G-SIGNAL-AUTH-PROVENANCE` re-derivation).** | Production signaling-auth admission (ADR-022:151) is gated on these bounds, and two of the five inputs exist nowhere; backend-auth owns the derivation per D3. Lettered child per the family convention. | Fold into TKT-207t (rejected: the RPC's lane cannot set its own freshness bounds — the bounds are the pre-production admission gate's inputs, owned by backend-auth, not by the build they gate) / number it 311 (rejected: the family's children are lettered) |
 | 2026-11-04 | **Type `docs` — no code lands here — and Priority P3 at cut.** | The deliverable is the record; consumers apply the numbers (README P3: enabling work on an accepted decision). Folding constant-landing into this ticket would blur the value/application boundary the Scope pins. | Type `research` (rejected: the record is a decision artefact other tickets cite, not an open question) |
+| 2026-11-04 | **Pass-1 fix F1: AC1-AC3 rewritten to anchor mechanically to the five-row bounds table.** | Old bars were vacuous (any prose mention passed, AC2's second half was an eyeball check). New bars require the exact header, exactly five data rows under it, and per-row Status and Source-measurement on the row's own line. RED at draft (no table yet), GREEN only with the table; scratch-table check demonstrated both, table not landed. | Keep old rg bars (rejected: vacuous greens cannot fail) |
+| 2026-11-04 | **Pass-1 fix F2: Reproduction and Verification probes re-scoped to table rows; baseline corrected.** | `rg -n 'TTL\|skew'` executed exit 0 (prose matches), not the claimed exit 1, so the exit-1 premise was false. The scoped probe anchored to bound-row lines executes exit 1 at draft, which is true. | Keep prose probe (rejected: false baseline) |
+| 2026-11-04 | **Pass-1 fix F3: AC4 re-scoped to this ticket's own Refs-footer census, docs-only.** | `git diff --stat HEAD -- apps/ proto/` prints foreign files in the shared dirty tree and goes vacuous after landing. The census over `Refs: TKT-207v` commits against the Files-touched set is owned by this ticket and cannot be polluted by other lanes. | Keep tree diff (rejected: foreign-lane pollution, vacuous after landing) |
+| 2026-11-04 | **Pass-1 fix F4: citation `:320` corrected to `:391`; config citations added.** | Verified against HEAD: `unwrap_or(true)` is `auth.rs:391` (`is_kid_stale`, comment at `auth.rs:177-178`); `jwks_max_age_secs` field is `auth.rs:95`; defaults are `mod.rs:132-134` (3600/60/5) and `mod.rs:140` (660). `auth.rs:101` (`jwks_cache`) was already correct and is kept. | Keep `:320` (rejected: false citation) |
+| 2026-11-04 | **Pass-1 fix F5: skew/TTL order corrected to expiry-then-skew.** | `validate_ticket` checks expiry FIRST (`auth.rs:202-204`, `now > claims.exp`) and skew SECOND (`auth.rs:208-211`, `skew_allowance=60`, `claims.iat > now + skew`). Impl details and Risks now state that order. | Keep skew-first (rejected: backwards vs the tree) |
+| 2026-11-04 | **Pass-1 fix F6: no-fetch claim qualified for the dev re-stamp.** | The dev issuer re-stamps the seeded kid every `jwks_max_age_secs/2` (`initialize_socketio.rs:117-122`, dev-gated). Claim now reads: no production JWKS fetch in wave 1; the dev re-stamp exists on that cadence and the re-derivation names it. | Keep absolute no-fetch (rejected: overstated vs the dev path) |
+| 2026-11-04 | **Pass-1 fix F7: TKT-207w dropped as verification consumer.** | TKT-207w is tenant-room-room-map-key, not verification. The real verification consumer is signal `validate_ticket` (TKT-207c lineage), now named in Goal, Scope, and Risks. The TKT-207t handoff line stays in Plan, not an AC. | Keep 207w (rejected: misnamed consumer) |
+| 2026-11-04 | **Pass-1 fix F8: exist-nowhere claim corrected; derivation must reconcile with existing numbers.** | `skew_allowance=60` (`auth.rs:208`), `jti_cache_ttl_secs` 660 (`mod.rs:140`), dev-mint `exp=now+3600` (`auth.rs:535`), and `jwks_max_age_secs` 3600 (`mod.rs:132`) already exist. Correct claim: TTL/skew are unrecorded AS join-ticket bounds; the derivation reconciles with these numbers instead of inventing fresh ones. | Keep exist-nowhere (rejected: false vs the tree) |
+| 2026-11-04 | **Pass-1 dual-HOLD verdict recorded: technical C+ (impl-details grade below the B- floor) and lifecycle HOLD.** | AC bars were vacuous and several code claims disagreed with the tree (F1-F8); a draft whose bars cannot run mechanically fails pre-flight. Per promotion-review section 7 the verdict, blockers, and grade are recorded here in the repo. Status stays draft; promotion rides the fix commit per section 6 only once re-review accepts. | Promote now (rejected: below B- floor) |
+| 2026-11-04 | **Promotion-loop pass count: pass 1 of max 10. Migration policy not engaged.** | This pass is the first fix/re-review pass. The ticket is docs-only and touches no schema, model, or migration path, so `docs/architecture/migration-policy.md` binds nothing here (confirmed). | — |
 
 ## Acceptance criteria
 
-- [ ] **AC1** — The bounds table exists with all five rows. Pass bar: `rg -n 'jwks-max-age|revocation-propagation|unauthenticated-socket|TTL|skew' docs/tickets/TKT-207v-auth-provenance-bounds.md` → exit 0 with five matched row lines.
-- [ ] **AC2** — Each row carries its status. Pass bar: `rg -n -i 'carried|re-derived|new' docs/tickets/TKT-207v-auth-provenance-bounds.md` → exit 0; the 60 s and 5 s rows read as carried, the TTL and skew rows as new.
-- [ ] **AC3** — Each row carries its source measurement. Pass bar: `python3 -c "import re; t=open('docs/tickets/TKT-207v-auth-provenance-bounds.md').read(); assert t.count('Source measurement')>=1"` → exit 0.
-- [ ] **AC4** — No code changed. Pass bar: `git diff --stat HEAD -- apps/ proto/` → empty output (docs-only diff).
+- [ ] **AC1** — The bounds table exists with exactly all five bound rows. Pass bar: `python3 -c "from itertools import takewhile; ls=open('docs/tickets/TKT-207v-auth-provenance-bounds.md').read().splitlines(); h=[i for i,l in enumerate(ls) if l=='| Bound | Value | Unit | Status | Source measurement | Consumer |']; assert len(h)==1, h; rows=list(takewhile(lambda l: l.startswith('|'), ls[h[0]+2:])); assert len(rows)==5, rows; print('5 bound rows')"` → exit 0 printing `5 bound rows`.
+- [ ] **AC2** — Each bound row carries its Status on that row's line (jwks-max-age re-derived; revocation-propagation carried; unauthenticated-socket carried; join-ticket TTL new; clock-skew new). Pass bar: `python3 -c "from itertools import takewhile; ls=open('docs/tickets/TKT-207v-auth-provenance-bounds.md').read().splitlines(); h=[i for i,l in enumerate(ls) if l=='| Bound | Value | Unit | Status | Source measurement | Consumer |']; assert len(h)==1, h; rows=list(takewhile(lambda l: l.startswith('|'), ls[h[0]+2:])); exp={'jwks-max-age':'re-derived','revocation-propagation':'carried','unauthenticated-socket':'carried','join-ticket TTL':'new','clock-skew':'new'}; assert all(any(n in r and s in r for r in rows) for n,s in exp.items()), 'status mismatch'; print('statuses ok')"` → exit 0 printing `statuses ok`.
+- [ ] **AC3** — Each bound row carries a non-empty Source measurement on that row's line (cell 5 of the six-column row). Pass bar: `python3 -c "from itertools import takewhile; ls=open('docs/tickets/TKT-207v-auth-provenance-bounds.md').read().splitlines(); h=[i for i,l in enumerate(ls) if l=='| Bound | Value | Unit | Status | Source measurement | Consumer |']; assert len(h)==1, h; rows=list(takewhile(lambda l: l.startswith('|'), ls[h[0]+2:])); assert len(rows)==5 and all(len(r.split('|'))>=7 and r.split('|')[5].strip() for r in rows), rows; print('source measurements ok')"` → exit 0 printing `source measurements ok`.
+- [ ] **AC4** — Docs-only landing for this ticket: every commit carrying `Refs: TKT-207v` touches only the Files-touched set (ticket, README index, parent subticket-map). Pass bar: `test "$(git log --name-only --format='' --grep='Refs: TKT-207v' | grep -v '^$' | sort -u | tr '\n' ' ')" = "docs/tickets/README.md docs/tickets/TKT-207-live-session-connect.md docs/tickets/TKT-207v-auth-provenance-bounds.md "` → exit 0.
 
 ## AC waivers
 
@@ -87,7 +97,18 @@ Deferred row 5: "`G-SIGNAL-AUTH-PROVENANCE` re-derivation — `jwks-max-age` aga
 Cut-time baseline (2026-11-04), run by the cutter:
 
 ```
-rg -n 'TTL|skew' docs/tickets/TKT-207v-auth-provenance-bounds.md → exit 1 (absent, as expected)
+rg -n 'TTL|skew' docs/tickets/TKT-207v-auth-provenance-bounds.md → exit 0 (prose mentions present; the cut-time claim of exit 1 was false — see pass-1 row F2 below)
+rg -n '^\| `(jwks-max-age|revocation-propagation|unauthenticated-socket|join-ticket TTL|clock-skew)`' docs/tickets/TKT-207v-auth-provenance-bounds.md → exit 1 (no bounds-table rows yet, as expected at draft)
+```
+
+Pass-1 fix run (2026-11-04), rewritten AC bars as written at draft:
+
+```
+AC1 → exit 1 (no header/table yet — RED, sound at draft)
+AC2 → exit 1 (no table rows — RED, sound at draft)
+AC3 → exit 1 (no table rows — RED, sound at draft)
+AC4 → exit 0 (Refs: TKT-207v census = README.md + parent + this ticket only)
+Scratch-table check (table inserted in a scratch copy, not landed): AC1 exit 0, AC2 exit 0, AC3 exit 0 — GREEN only with the table
 ```
 
 ## Audit (QA result + close-out)
@@ -107,4 +128,4 @@ rg -n 'TTL|skew' docs/tickets/TKT-207v-auth-provenance-bounds.md → exit 1 (abs
 ## Risks / open questions
 
 - **A paper posture until consumers apply it.** The gate that matters is consumers reading the record — TKT-207t's handoff line is where this becomes load-bearing, never an AC here (AC STANDARD rule 3).
-- **Skew interacts with TTL enforcement at signal.** A TTL shorter than the skew window is unusable; the record should note the ordering (validate skew, then TTL) so TKT-207w's verifier does not stack them.
+- **Skew interacts with TTL enforcement at signal.** A TTL shorter than the skew window is unusable; the record should note the ordering (expiry first, then skew — `auth.rs:202-204` before `auth.rs:208-211`) so signal `validate_ticket` (TKT-207c lineage) does not stack them.
