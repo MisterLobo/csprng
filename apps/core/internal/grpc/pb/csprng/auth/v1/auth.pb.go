@@ -1183,6 +1183,125 @@ func (x *FetchProviderPubkeyResponse) GetPubkey() []byte {
 	return nil
 }
 
+type IssueSessionTicketRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Tenant placeholder: the gateway-resolved tenant, sourced from
+	// the call's `x-tenant-id` metadata; never a client-supplied
+	// tenant in the body.
+	TenantId string `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	// Room the peer joins (becomes the ticket's `aud`).
+	RoomId string `protobuf:"bytes,2,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
+	// Fresh per-mint opaque peer handle (becomes the ticket's `sub`).
+	PeerId        string `protobuf:"bytes,3,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IssueSessionTicketRequest) Reset() {
+	*x = IssueSessionTicketRequest{}
+	mi := &file_csprng_auth_v1_auth_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IssueSessionTicketRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IssueSessionTicketRequest) ProtoMessage() {}
+
+func (x *IssueSessionTicketRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_auth_v1_auth_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IssueSessionTicketRequest.ProtoReflect.Descriptor instead.
+func (*IssueSessionTicketRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_auth_v1_auth_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *IssueSessionTicketRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *IssueSessionTicketRequest) GetRoomId() string {
+	if x != nil {
+		return x.RoomId
+	}
+	return ""
+}
+
+func (x *IssueSessionTicketRequest) GetPeerId() string {
+	if x != nil {
+		return x.PeerId
+	}
+	return ""
+}
+
+type IssueSessionTicketResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// HS256 join ticket (kid `join-ticket-phase1-hs256`).
+	Ticket string `protobuf:"bytes,1,opt,name=ticket,proto3" json:"ticket,omitempty"`
+	// Ticket expiry, unix seconds.
+	ExpiresAt     int64 `protobuf:"varint,2,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IssueSessionTicketResponse) Reset() {
+	*x = IssueSessionTicketResponse{}
+	mi := &file_csprng_auth_v1_auth_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IssueSessionTicketResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IssueSessionTicketResponse) ProtoMessage() {}
+
+func (x *IssueSessionTicketResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_auth_v1_auth_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IssueSessionTicketResponse.ProtoReflect.Descriptor instead.
+func (*IssueSessionTicketResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_auth_v1_auth_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *IssueSessionTicketResponse) GetTicket() string {
+	if x != nil {
+		return x.Ticket
+	}
+	return ""
+}
+
+func (x *IssueSessionTicketResponse) GetExpiresAt() int64 {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return 0
+}
+
 var File_csprng_auth_v1_auth_proto protoreflect.FileDescriptor
 
 const file_csprng_auth_v1_auth_proto_rawDesc = "" +
@@ -1274,7 +1393,15 @@ const file_csprng_auth_v1_auth_proto_rawDesc = "" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\"5\n" +
 	"\x1bFetchProviderPubkeyResponse\x12\x16\n" +
-	"\x06pubkey\x18\x01 \x01(\fR\x06pubkey2\xf5\x06\n" +
+	"\x06pubkey\x18\x01 \x01(\fR\x06pubkey\"j\n" +
+	"\x19IssueSessionTicketRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x17\n" +
+	"\aroom_id\x18\x02 \x01(\tR\x06roomId\x12\x17\n" +
+	"\apeer_id\x18\x03 \x01(\tR\x06peerId\"S\n" +
+	"\x1aIssueSessionTicketResponse\x12\x16\n" +
+	"\x06ticket\x18\x01 \x01(\tR\x06ticket\x12\x1d\n" +
+	"\n" +
+	"expires_at\x18\x02 \x01(\x03R\texpiresAt2\xe2\a\n" +
 	"\vAuthService\x12h\n" +
 	"\x11ExchangeAssertion\x12(.csprng.auth.v1.ExchangeAssertionRequest\x1a).csprng.auth.v1.ExchangeAssertionResponse\x12V\n" +
 	"\vRevokeToken\x12\".csprng.auth.v1.RevokeTokenRequest\x1a#.csprng.auth.v1.RevokeTokenResponse\x12z\n" +
@@ -1283,7 +1410,8 @@ const file_csprng_auth_v1_auth_proto_rawDesc = "" +
 	"\x10StoreWrappedKeys\x12'.csprng.auth.v1.StoreWrappedKeysRequest\x1a(.csprng.auth.v1.StoreWrappedKeysResponse\x12}\n" +
 	"\x18StoreProviderWrappedKeys\x12/.csprng.auth.v1.StoreProviderWrappedKeysRequest\x1a0.csprng.auth.v1.StoreProviderWrappedKeysResponse\x12k\n" +
 	"\x12ReadCallerIdentity\x12).csprng.auth.v1.ReadCallerIdentityRequest\x1a*.csprng.auth.v1.ReadCallerIdentityResponse\x12n\n" +
-	"\x13FetchProviderPubkey\x12*.csprng.auth.v1.FetchProviderPubkeyRequest\x1a+.csprng.auth.v1.FetchProviderPubkeyResponseB\xb8\x01\n" +
+	"\x13FetchProviderPubkey\x12*.csprng.auth.v1.FetchProviderPubkeyRequest\x1a+.csprng.auth.v1.FetchProviderPubkeyResponse\x12k\n" +
+	"\x12IssueSessionTicket\x12).csprng.auth.v1.IssueSessionTicketRequest\x1a*.csprng.auth.v1.IssueSessionTicketResponseB\xb8\x01\n" +
 	"\x12com.csprng.auth.v1B\tAuthProtoP\x01Z=github.com/csprng/core/internal/grpc/pb/csprng/auth/v1;authv1\xa2\x02\x03CAX\xaa\x02\x0eCsprng.Auth.V1\xca\x02\x0eCsprng\\Auth\\V1\xe2\x02\x1aCsprng\\Auth\\V1\\GPBMetadata\xea\x02\x10Csprng::Auth::V1b\x06proto3"
 
 var (
@@ -1298,7 +1426,7 @@ func file_csprng_auth_v1_auth_proto_rawDescGZIP() []byte {
 	return file_csprng_auth_v1_auth_proto_rawDescData
 }
 
-var file_csprng_auth_v1_auth_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_csprng_auth_v1_auth_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_csprng_auth_v1_auth_proto_goTypes = []any{
 	(*ExchangeAssertionRequest)(nil),         // 0: csprng.auth.v1.ExchangeAssertionRequest
 	(*ExchangeAssertionResponse)(nil),        // 1: csprng.auth.v1.ExchangeAssertionResponse
@@ -1316,6 +1444,8 @@ var file_csprng_auth_v1_auth_proto_goTypes = []any{
 	(*ReadCallerIdentityResponse)(nil),       // 13: csprng.auth.v1.ReadCallerIdentityResponse
 	(*FetchProviderPubkeyRequest)(nil),       // 14: csprng.auth.v1.FetchProviderPubkeyRequest
 	(*FetchProviderPubkeyResponse)(nil),      // 15: csprng.auth.v1.FetchProviderPubkeyResponse
+	(*IssueSessionTicketRequest)(nil),        // 16: csprng.auth.v1.IssueSessionTicketRequest
+	(*IssueSessionTicketResponse)(nil),       // 17: csprng.auth.v1.IssueSessionTicketResponse
 }
 var file_csprng_auth_v1_auth_proto_depIdxs = []int32{
 	0,  // 0: csprng.auth.v1.AuthService.ExchangeAssertion:input_type -> csprng.auth.v1.ExchangeAssertionRequest
@@ -1326,16 +1456,18 @@ var file_csprng_auth_v1_auth_proto_depIdxs = []int32{
 	10, // 5: csprng.auth.v1.AuthService.StoreProviderWrappedKeys:input_type -> csprng.auth.v1.StoreProviderWrappedKeysRequest
 	12, // 6: csprng.auth.v1.AuthService.ReadCallerIdentity:input_type -> csprng.auth.v1.ReadCallerIdentityRequest
 	14, // 7: csprng.auth.v1.AuthService.FetchProviderPubkey:input_type -> csprng.auth.v1.FetchProviderPubkeyRequest
-	1,  // 8: csprng.auth.v1.AuthService.ExchangeAssertion:output_type -> csprng.auth.v1.ExchangeAssertionResponse
-	3,  // 9: csprng.auth.v1.AuthService.RevokeToken:output_type -> csprng.auth.v1.RevokeTokenResponse
-	5,  // 10: csprng.auth.v1.AuthService.MintBootstrapCredential:output_type -> csprng.auth.v1.MintBootstrapCredentialResponse
-	7,  // 11: csprng.auth.v1.AuthService.FetchWrappedKeys:output_type -> csprng.auth.v1.FetchWrappedKeysResponse
-	9,  // 12: csprng.auth.v1.AuthService.StoreWrappedKeys:output_type -> csprng.auth.v1.StoreWrappedKeysResponse
-	11, // 13: csprng.auth.v1.AuthService.StoreProviderWrappedKeys:output_type -> csprng.auth.v1.StoreProviderWrappedKeysResponse
-	13, // 14: csprng.auth.v1.AuthService.ReadCallerIdentity:output_type -> csprng.auth.v1.ReadCallerIdentityResponse
-	15, // 15: csprng.auth.v1.AuthService.FetchProviderPubkey:output_type -> csprng.auth.v1.FetchProviderPubkeyResponse
-	8,  // [8:16] is the sub-list for method output_type
-	0,  // [0:8] is the sub-list for method input_type
+	16, // 8: csprng.auth.v1.AuthService.IssueSessionTicket:input_type -> csprng.auth.v1.IssueSessionTicketRequest
+	1,  // 9: csprng.auth.v1.AuthService.ExchangeAssertion:output_type -> csprng.auth.v1.ExchangeAssertionResponse
+	3,  // 10: csprng.auth.v1.AuthService.RevokeToken:output_type -> csprng.auth.v1.RevokeTokenResponse
+	5,  // 11: csprng.auth.v1.AuthService.MintBootstrapCredential:output_type -> csprng.auth.v1.MintBootstrapCredentialResponse
+	7,  // 12: csprng.auth.v1.AuthService.FetchWrappedKeys:output_type -> csprng.auth.v1.FetchWrappedKeysResponse
+	9,  // 13: csprng.auth.v1.AuthService.StoreWrappedKeys:output_type -> csprng.auth.v1.StoreWrappedKeysResponse
+	11, // 14: csprng.auth.v1.AuthService.StoreProviderWrappedKeys:output_type -> csprng.auth.v1.StoreProviderWrappedKeysResponse
+	13, // 15: csprng.auth.v1.AuthService.ReadCallerIdentity:output_type -> csprng.auth.v1.ReadCallerIdentityResponse
+	15, // 16: csprng.auth.v1.AuthService.FetchProviderPubkey:output_type -> csprng.auth.v1.FetchProviderPubkeyResponse
+	17, // 17: csprng.auth.v1.AuthService.IssueSessionTicket:output_type -> csprng.auth.v1.IssueSessionTicketResponse
+	9,  // [9:18] is the sub-list for method output_type
+	0,  // [0:9] is the sub-list for method input_type
 	0,  // [0:0] is the sub-list for extension type_name
 	0,  // [0:0] is the sub-list for extension extendee
 	0,  // [0:0] is the sub-list for field type_name
@@ -1353,7 +1485,7 @@ func file_csprng_auth_v1_auth_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_csprng_auth_v1_auth_proto_rawDesc), len(file_csprng_auth_v1_auth_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   16,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

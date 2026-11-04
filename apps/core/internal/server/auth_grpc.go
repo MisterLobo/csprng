@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
 	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
 	"github.com/csprng/core/internal/models"
@@ -98,6 +99,15 @@ type AuthGRPCServer struct {
 	// uses authz.BunProviderKeyRowReader on the tenant handle.
 	// Tests inject a fake seeded with the stored row.
 	ProviderKeyRowReaderOverride authz.ProviderKeyRowReader
+
+	// Audit is the structured audit logger (TKT-049b). Nil-safe:
+	// if nil, audit calls are no-ops (the record/journey pattern),
+	// never a mint blocker. IssueSessionTicket records its mint-side
+	// decision (principal, tenant, room, verdict) through this seam
+	// (TKT-207t): in wave 1 the ticket itself is forgeable (signal
+	// holds the secret), so the record at Core — not the ticket —
+	// is the audit artefact.
+	Audit audit.AuditLogger
 }
 
 // grpcAuthDenied is the single generic denial for every invalid

@@ -27,6 +27,7 @@ const (
 	AuthService_StoreProviderWrappedKeys_FullMethodName = "/csprng.auth.v1.AuthService/StoreProviderWrappedKeys"
 	AuthService_ReadCallerIdentity_FullMethodName       = "/csprng.auth.v1.AuthService/ReadCallerIdentity"
 	AuthService_FetchProviderPubkey_FullMethodName      = "/csprng.auth.v1.AuthService/FetchProviderPubkey"
+	AuthService_IssueSessionTicket_FullMethodName       = "/csprng.auth.v1.AuthService/IssueSessionTicket"
 )
 
 // AuthServiceClient is the client API for AuthService service.
@@ -141,6 +142,10 @@ type AuthServiceClient interface {
 	// collapses onto the generic miss (NotFound, no oracle). No wrapped or
 	// private key material crosses this wire.
 	FetchProviderPubkey(ctx context.Context, in *FetchProviderPubkeyRequest, opts ...grpc.CallOption) (*FetchProviderPubkeyResponse, error)
+	// IssueSessionTicket — Core mints a wave-1 join ticket (TKT-207t).
+	// The mint + the standing check (principal's tenant + roles against
+	// the request tenant) in one surface (ADR-022b D1, Deferred row 1).
+	IssueSessionTicket(ctx context.Context, in *IssueSessionTicketRequest, opts ...grpc.CallOption) (*IssueSessionTicketResponse, error)
 }
 
 type authServiceClient struct {
@@ -225,6 +230,16 @@ func (c *authServiceClient) FetchProviderPubkey(ctx context.Context, in *FetchPr
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FetchProviderPubkeyResponse)
 	err := c.cc.Invoke(ctx, AuthService_FetchProviderPubkey_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *authServiceClient) IssueSessionTicket(ctx context.Context, in *IssueSessionTicketRequest, opts ...grpc.CallOption) (*IssueSessionTicketResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(IssueSessionTicketResponse)
+	err := c.cc.Invoke(ctx, AuthService_IssueSessionTicket_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -343,6 +358,10 @@ type AuthServiceServer interface {
 	// collapses onto the generic miss (NotFound, no oracle). No wrapped or
 	// private key material crosses this wire.
 	FetchProviderPubkey(context.Context, *FetchProviderPubkeyRequest) (*FetchProviderPubkeyResponse, error)
+	// IssueSessionTicket — Core mints a wave-1 join ticket (TKT-207t).
+	// The mint + the standing check (principal's tenant + roles against
+	// the request tenant) in one surface (ADR-022b D1, Deferred row 1).
+	IssueSessionTicket(context.Context, *IssueSessionTicketRequest) (*IssueSessionTicketResponse, error)
 	mustEmbedUnimplementedAuthServiceServer()
 }
 
@@ -376,6 +395,9 @@ func (UnimplementedAuthServiceServer) ReadCallerIdentity(context.Context, *ReadC
 }
 func (UnimplementedAuthServiceServer) FetchProviderPubkey(context.Context, *FetchProviderPubkeyRequest) (*FetchProviderPubkeyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method FetchProviderPubkey not implemented")
+}
+func (UnimplementedAuthServiceServer) IssueSessionTicket(context.Context, *IssueSessionTicketRequest) (*IssueSessionTicketResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method IssueSessionTicket not implemented")
 }
 func (UnimplementedAuthServiceServer) mustEmbedUnimplementedAuthServiceServer() {}
 func (UnimplementedAuthServiceServer) testEmbeddedByValue()                     {}
@@ -542,6 +564,24 @@ func _AuthService_FetchProviderPubkey_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AuthService_IssueSessionTicket_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(IssueSessionTicketRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AuthServiceServer).IssueSessionTicket(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AuthService_IssueSessionTicket_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AuthServiceServer).IssueSessionTicket(ctx, req.(*IssueSessionTicketRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AuthService_ServiceDesc is the grpc.ServiceDesc for AuthService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -580,6 +620,10 @@ var AuthService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "FetchProviderPubkey",
 			Handler:    _AuthService_FetchProviderPubkey_Handler,
+		},
+		{
+			MethodName: "IssueSessionTicket",
+			Handler:    _AuthService_IssueSessionTicket_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
