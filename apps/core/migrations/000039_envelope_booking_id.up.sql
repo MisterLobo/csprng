@@ -1,1 +1,21 @@
-ALTER TABLE bookings ADD COLUMN envelope_booking_id text;
+-- 000039_envelope_booking_id — TKT-051q: envelope booking id on the
+-- tenant bookings row.
+--
+-- WHY: models.Booking.EnvelopeBookingID
+-- (`bun:"envelope_booking_id,nullzero,type:text"` in
+-- apps/core/internal/models/tenant.go) is the booking identity the
+-- booking envelope read projection returns (envelopeOf in
+-- apps/core/internal/booking/envelope.go). Without the column the
+-- model≡SQL parity gate cannot see it and the projection cannot
+-- re-identify the envelope's booking. Nullable text (nullzero): an
+-- envelope-less booking carries no envelope booking id.
+--
+-- The ALTER is qualified `tenant_template.bookings` — bookings is a
+-- tenant-template table materialised per tenant, and an unqualified
+-- `bookings` resolves via search_path instead of the template, so
+-- the chain cannot apply past 000038 on a venue whose search_path
+-- does not name tenant_template. Model≡SQL: the Go model is the
+-- source of truth (migration-policy §1); TestTenantModelsParityWithTenantTemplate
+-- applies this file against the reviewed chain and compares it.
+
+ALTER TABLE tenant_template.bookings ADD COLUMN envelope_booking_id text;
