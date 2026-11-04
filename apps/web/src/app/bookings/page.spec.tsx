@@ -21,7 +21,10 @@ jest.mock('@/lib/booking/list-bookings', () => {
 });
 
 import BookingsPage from './page';
-import type { BookingListEntry } from '@/lib/booking/list-bookings';
+import {
+  filterBookings,
+  type BookingListEntry,
+} from '@/lib/booking/list-bookings';
 
 const PAST: BookingListEntry = {
   id: 'past-1',
@@ -50,6 +53,15 @@ const CANCELLED: BookingListEntry = {
   status: 'CANCELLED',
 };
 
+const EXPIRED: BookingListEntry = {
+  id: 'expired-1',
+  providerDisplayName: 'Expired Provider',
+  serviceLabel: 'Test Strategy',
+  slotStartUtc: '2099-02-01T10:00:00Z',
+  slotEndUtc: '2099-02-01T11:00:00Z',
+  status: 'EXPIRED',
+};
+
 beforeEach(() => {
   mockListBookings.mockReset();
 });
@@ -72,12 +84,13 @@ describe('TKT-307 — bookings list page', () => {
   });
 
   it('renders booking cards and filters client-side by tab', async () => {
-    mockListBookings.mockResolvedValue([PAST, FUTURE, CANCELLED]);
+    mockListBookings.mockResolvedValue([PAST, FUTURE, CANCELLED, EXPIRED]);
     render(<BookingsPage />);
 
     expect(await screen.findByText('Past Provider')).toBeDefined();
     expect(screen.getByText('Future Provider')).toBeDefined();
     expect(screen.getByText('Cancelled Provider')).toBeDefined();
+    expect(screen.getByText('Expired Provider')).toBeDefined();
     expect(screen.getAllByText('Confirmed')).toHaveLength(2);
     expect(screen.getAllByText('Cancelled').length).toBeGreaterThanOrEqual(1);
 
@@ -85,14 +98,39 @@ describe('TKT-307 — bookings list page', () => {
     expect(screen.getByText('Future Provider')).toBeDefined();
     expect(screen.queryByText('Past Provider')).toBeNull();
     expect(screen.queryByText('Cancelled Provider')).toBeNull();
+    expect(screen.queryByText('Expired Provider')).toBeNull();
 
     fireEvent.click(screen.getByRole('tab', { name: 'Past' }));
     expect(screen.getByText('Past Provider')).toBeDefined();
     expect(screen.queryByText('Future Provider')).toBeNull();
+    expect(screen.queryByText('Expired Provider')).toBeNull();
 
     fireEvent.click(screen.getByRole('tab', { name: 'Cancelled' }));
     expect(screen.getByText('Cancelled Provider')).toBeDefined();
+    expect(screen.getByText('Expired Provider')).toBeDefined();
     expect(screen.queryByText('Future Provider')).toBeNull();
+  });
+
+  it('filterBookings treats EXPIRED as Cancelled and pins the now boundary', () => {
+    const now = new Date('2026-01-01T00:00:00Z');
+    const atNow: BookingListEntry = {
+      ...FUTURE,
+      id: 'at-now',
+      slotStartUtc: '2026-01-01T00:00:00Z',
+    };
+
+    // EXPIRED is cancelled-like under every date filter (matches statusLabel).
+    expect(
+      filterBookings([EXPIRED], 'Cancelled', now).map((e) => e.id),
+    ).toEqual(['expired-1']);
+    expect(filterBookings([EXPIRED], 'Upcoming', now)).toEqual([]);
+    expect(filterBookings([EXPIRED], 'Past', now)).toEqual([]);
+
+    // Boundary: starting exactly now has already started — Past, never Upcoming.
+    expect(filterBookings([atNow], 'Upcoming', now)).toEqual([]);
+    expect(filterBookings([atNow], 'Past', now).map((e) => e.id)).toEqual([
+      'at-now',
+    ]);
   });
 
   it('renders the error state with retry when the seam fails', async () => {

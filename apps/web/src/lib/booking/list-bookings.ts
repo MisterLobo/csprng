@@ -55,10 +55,15 @@ export function statusLabel(status: BookingStatus): string {
 }
 
 /**
- * Client-side filter predicate (TKT-307): Upcoming = slot start in the
- * future and status not Cancelled; Past = slot start in the past and
- * status not Cancelled; Cancelled = status Cancelled regardless of
- * date; All = union. Pure — no per-tab network call.
+ * Client-side filter predicate (TKT-307): Upcoming = slot start
+ * strictly in the future (`startMs > nowMs`) and status not
+ * Cancelled-like; Past = slot start at or before now
+ * (`startMs <= nowMs`) and status not Cancelled-like; Cancelled =
+ * status CANCELLED or EXPIRED regardless of date (matches the
+ * `statusLabel` chip mapping); All = union. The boundary is pinned:
+ * a booking starting exactly now has already started, so it is Past,
+ * never Upcoming — every non-cancelled entry lands in exactly one of
+ * Upcoming/Past with no gap or overlap. Pure — no per-tab network call.
  */
 export function filterBookings(
   entries: BookingListEntry[],
@@ -68,7 +73,8 @@ export function filterBookings(
   const nowMs = now.getTime();
   return entries.filter((entry) => {
     const startMs = new Date(entry.slotStartUtc).getTime();
-    const isCancelled = entry.status === 'CANCELLED';
+    const isCancelled =
+      entry.status === 'CANCELLED' || entry.status === 'EXPIRED';
     switch (filter) {
       case 'All':
         return true;
