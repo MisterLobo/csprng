@@ -4,10 +4,8 @@ package server
 //
 // The ruled shape (architect, 2026-10-11, decision-log rows (i)-(iii)):
 // one RPC; the caller's leg comes from the forwarded JWT `roles[]`
-// claim, never from a request field; `provider_id` is optional and
-// provider-leg-only (explicit well-formed id resolves that row, an
-// absent id resolves only when the tenant holds exactly one `providers`
-// row, else the generic miss — never the first row, never an error);
+// claim, never from a request field; the provider leg (TKT-125p)
+// resolves the caller's own row via `claims.Subject` -> `providers.user_id`;
 // positions 9-11 (own-data key, nonce, salt) are TRANSPORTED on both
 // legs from the same users row, OUTSIDE the completeness gate, because
 // NULL there legitimately means "enrolled, own-data key not yet
@@ -84,7 +82,7 @@ func TestFetchWrappedKeysConsumerLegServesOwnDataKey(t *testing.T) {
 	// Row 1: fully sealed, own-data positions included.
 	userBlobs, _ := fetchSeedBundles()
 	userID := uuid.New()
-	user := models.TenantUser{ID: userID, }
+	user := models.TenantUser{ID: userID}
 	user.SetFetchBundle(userBlobs)
 	_, err = tenantDB.NewInsert().Model(&user).Exec(ctx)
 	require.NoError(t, err)
@@ -92,7 +90,7 @@ func TestFetchWrappedKeysConsumerLegServesOwnDataKey(t *testing.T) {
 	// Row 2: positions 1-5 sealed, own-data NOT yet wrapped (NULL) —
 	// the "enrolled, own-data key not yet wrapped" state.
 	unwrappedID := uuid.New()
-	unwrapped := models.TenantUser{ID: unwrappedID, }
+	unwrapped := models.TenantUser{ID: unwrappedID}
 	unwrapped.SetFetchBundle(models.UserFetchBundle{
 		Crk:          []byte("fixture-id-blob-01"),
 		CrkNonce:     []byte("fixture-id-nonce-02"),
@@ -159,179 +157,110 @@ func TestFetchWrappedKeysConsumerLegServesOwnDataKey(t *testing.T) {
 	require.Equal(t, "not found", msg)
 }
 
-// TestFetchWrappedKeysConsumerLegMalformedProviderID proves a malformed
-// non-empty `provider_id` is still INVALID_ARGUMENT (transport shape,
-// not a verdict) on the consumer leg, decided before any I/O — the
-// opener points at an unreachable DSN, so a lazy handle that never
-// dials is the proof the shape check precedes any connect.
-func TestFetchWrappedKeysConsumerLegMalformedProviderID(t *testing.T) {
-	svc, _ := testAuthService()
-	tenant := uuid.New()
-	// The bearer's sub IS the requested user_id (TKT-125o identity
-	// binding): a foreign id would now deny before the provider_id
-	// shape check, and this test is about the shape check.
-	userID := uuid.NewString()
-	token := mintFetchJWT(t, svc, userID, tenant.String(),
-		[]string{string(authz.RoleConsumer)})
-	srv := grpcTestServer(svc)
-	srv.Tenants = seedFetchDirectory("shaped-tenant", tenant)
-	srv.TenantDBOpener = func(schema string) (*bun.DB, error) {
-		return models.NewSchemaScopedDB("postgres://invalid:***@127.0.0.1:1/invalid?sslmode=disable", schema)
-	}
-	_, err := srv.FetchWrappedKeys(fetchCtx(token), &authv1.FetchWrappedKeysRequest{
-		UserId: userID, ProviderId: providerIDPtr("not-a-uuid"),
-	})
-	code, _ := fetchErr(t, err)
-	require.Equal(t, codes.InvalidArgument, code)
-}
-
-// TestFetchWrappedKeysProviderLegRowResolution is AC2's proof for the
-// ruled row-resolution rule: on the provider leg an explicit well-formed
-// `provider_id` resolves that row exactly as before, while an ABSENT id
-// resolves only when the tenant holds exactly one `providers` row —
-// zero or many is the generic miss, never the first row and never an
-// error. It also proves a multi-role caller takes the provider leg
-// (provider-side grant wins) and that a consumer-role caller never
-// receives provider-position bytes even when a provider row exists.
-func TestFetchWrappedKeysProviderLegRowResolution(t *testing.T) {
+// TestFetchWrappedKeysProviderLegOwnership is AC1's proof (TKT-125p):
+// two provider rows with distinct bundles, each caller receives only
+// their own row, in both directions. A multi-role caller takes the
+// provider leg; a consumer caller never receives provider bytes.
+func TestFetchWrappedKeysProviderLegOwnership(t *testing.T) {
 	ctx := context.Background()
 	pingFetchVenue(t, ctx)
 	admin, _ := openFetchAdmin(t)
-
 	slug := fetchScratchSlug(t)
 	schema := "tenant_" + slug
-	t.Cleanup(func() {
-		_, _ = admin.ExecContext(ctx, `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`)
-	})
+	t.Cleanup(func() { _, _ = admin.ExecContext(ctx, `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`) })
 	_, err := admin.ExecContext(ctx, `CREATE SCHEMA "`+schema+`"`)
 	require.NoError(t, err)
 	quoted := `"` + schema + `"`
-	_, err = admin.NewCreateTable().Model((*models.TenantUser)(nil)).
-		ModelTableExpr(quoted + `."users"`).IfNotExists().Exec(ctx)
+	_, err = admin.NewCreateTable().Model((*models.TenantUser)(nil)).ModelTableExpr(quoted + `."users"`).IfNotExists().Exec(ctx)
 	require.NoError(t, err)
-	_, err = admin.NewCreateTable().Model((*models.Provider)(nil)).
-		ModelTableExpr(quoted + `."providers"`).IfNotExists().Exec(ctx)
+	_, err = admin.NewCreateTable().Model((*models.Provider)(nil)).ModelTableExpr(quoted + `."providers"`).IfNotExists().Exec(ctx)
 	require.NoError(t, err)
-
 	tenantDB, err := models.NewSchemaScopedDB(fetchVenueDSN, schema)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = tenantDB.Close() })
 
-	userBlobs, provBlobs := fetchSeedBundles()
-	userID := uuid.New()
-	user := models.TenantUser{ID: userID, }
-	user.SetFetchBundle(userBlobs)
-	_, err = tenantDB.NewInsert().Model(&user).Exec(ctx)
-	require.NoError(t, err)
+	userBlobs, provA := fetchSeedBundles()
+	provB := models.ProviderFetchBundle{Priv: []byte("fixture-pv-blob-B6"), PrivNonce: []byte("fixture-pv-nonce-B7"), Salt: []byte("fixture-pv-salt-B8")}
 
-	// Two provider rows, distinct bundles: a swapped-row or
-	// first-row bug fails loudly.
-	providerA := models.Provider{
-		ID: uuid.New(), Slug: "p_res_a", DisplayName: "provider A",
-		Status: "active", Credentials: []byte("[]"), Pubkey: []byte("[]"),
+	userA, userB := uuid.New(), uuid.New()
+	for _, uid := range []uuid.UUID{userA, userB} {
+		u := models.TenantUser{ID: uid}
+		u.SetFetchBundle(userBlobs)
+		_, err = tenantDB.NewInsert().Model(&u).Exec(ctx)
+		require.NoError(t, err)
 	}
-	providerA.SetFetchBundle(provBlobs)
-	_, err = tenantDB.NewInsert().Model(&providerA).Exec(ctx)
+	pa := models.Provider{ID: uuid.New(), UserID: &userA, Slug: "p_own_a", DisplayName: "A", Status: "active", Credentials: []byte("[]"), Pubkey: []byte("[]")}
+	pa.SetFetchBundle(provA)
+	_, err = tenantDB.NewInsert().Model(&pa).Exec(ctx)
 	require.NoError(t, err)
-
-	provB := models.ProviderFetchBundle{
-		Priv: []byte("fixture-pv-blob-B6"), PrivNonce: []byte("fixture-pv-nonce-B7"),
-		Salt: []byte("fixture-pv-salt-B8"),
-	}
-	providerB := models.Provider{
-		ID: uuid.New(), Slug: "p_res_b", DisplayName: "provider B",
-		Status: "active", Credentials: []byte("[]"), Pubkey: []byte("[]"),
-	}
-	providerB.SetFetchBundle(provB)
-	_, err = tenantDB.NewInsert().Model(&providerB).Exec(ctx)
+	pb := models.Provider{ID: uuid.New(), UserID: &userB, Slug: "p_own_b", DisplayName: "B", Status: "active", Credentials: []byte("[]"), Pubkey: []byte("[]")}
+	pb.SetFetchBundle(provB)
+	_, err = tenantDB.NewInsert().Model(&pb).Exec(ctx)
 	require.NoError(t, err)
 
 	srv, tenant := fetchWireServer(t, ctx, slug, nil)
+	tokenA := mintFetchJWT(t, srv.Svc, userA.String(), tenant.String(), []string{string(authz.RoleProvider)})
+	tokenB := mintFetchJWT(t, srv.Svc, userB.String(), tenant.String(), []string{string(authz.RoleProvider)})
+	multiA := mintFetchJWT(t, srv.Svc, userA.String(), tenant.String(), []string{string(authz.RoleConsumer), string(authz.RoleProvider)})
+	consumerA := mintFetchJWT(t, srv.Svc, userA.String(), tenant.String(), []string{string(authz.RoleConsumer)})
 
-	// Multi-role caller (c.consumer AND c.provider): provider-side wins.
-	multiToken := mintFetchJWT(t, srv.Svc, userID.String(), tenant.String(),
-		[]string{string(authz.RoleConsumer), string(authz.RoleProvider)})
-	providerToken := mintFetchJWT(t, srv.Svc, userID.String(), tenant.String(),
-		[]string{string(authz.RoleProvider)})
-	consumerToken := mintFetchJWT(t, srv.Svc, userID.String(), tenant.String(),
-		[]string{string(authz.RoleConsumer)})
+	resp, err := srv.FetchWrappedKeys(fetchCtx(tokenA), &authv1.FetchWrappedKeysRequest{UserId: userA.String()})
+	require.NoError(t, err)
+	require.Equal(t, provA.Priv, resp.GetWrappedPrivkey(), "caller A gets only A's bundle")
+	require.Equal(t, userBlobs.OwnDataKey, resp.GetWrappedOwnDataKey())
 
-	t.Run("explicit id resolves that row exactly as before", func(t *testing.T) {
-		resp, err := srv.FetchWrappedKeys(fetchCtx(providerToken),
-			&authv1.FetchWrappedKeysRequest{
-				UserId: userID.String(), ProviderId: providerIDPtr(providerA.ID.String()),
-			})
-		require.NoError(t, err)
-		require.Equal(t, provBlobs.Priv, resp.GetWrappedPrivkey())
-		require.Equal(t, provBlobs.PrivNonce, resp.GetWrappedPrivkeyNonce())
-		require.Equal(t, provBlobs.Salt, resp.GetKekSalt())
-		// Positions 9-11 ride the same users row on the provider leg.
-		require.Equal(t, userBlobs.OwnDataKey, resp.GetWrappedOwnDataKey())
-	})
+	resp, err = srv.FetchWrappedKeys(fetchCtx(tokenB), &authv1.FetchWrappedKeysRequest{UserId: userB.String()})
+	require.NoError(t, err)
+	require.Equal(t, provB.Priv, resp.GetWrappedPrivkey(), "caller B gets only B's bundle")
 
-	t.Run("multi-role caller takes the provider leg", func(t *testing.T) {
-		resp, err := srv.FetchWrappedKeys(fetchCtx(multiToken),
-			&authv1.FetchWrappedKeysRequest{
-				UserId: userID.String(), ProviderId: providerIDPtr(providerA.ID.String()),
-			})
-		require.NoError(t, err)
-		require.Equal(t, provBlobs.Priv, resp.GetWrappedPrivkey(),
-			"a provider-side grant wins over c.consumer for a multi-role caller")
-	})
+	resp, err = srv.FetchWrappedKeys(fetchCtx(multiA), &authv1.FetchWrappedKeysRequest{UserId: userA.String()})
+	require.NoError(t, err)
+	require.Equal(t, provA.Priv, resp.GetWrappedPrivkey(), "multi-role takes provider leg")
 
-	t.Run("absent id with many provider rows is the generic miss", func(t *testing.T) {
-		_, err := srv.FetchWrappedKeys(fetchCtx(providerToken),
-			&authv1.FetchWrappedKeysRequest{UserId: userID.String()})
-		code, msg := fetchErr(t, err)
-		require.Equal(t, codes.NotFound, code)
-		require.Equal(t, "not found", msg,
-			"never the first row: many provider rows must not resolve one")
-	})
+	resp, err = srv.FetchWrappedKeys(fetchCtx(consumerA), &authv1.FetchWrappedKeysRequest{UserId: userA.String()})
+	require.NoError(t, err)
+	require.Empty(t, resp.GetWrappedPrivkey(), "consumer leg never receives provider bytes")
+}
 
-	t.Run("consumer leg never receives provider positions", func(t *testing.T) {
-		resp, err := srv.FetchWrappedKeys(fetchCtx(consumerToken),
-			&authv1.FetchWrappedKeysRequest{UserId: userID.String()})
-		require.NoError(t, err)
-		require.Equal(t, userBlobs.Crk, resp.GetWrappedCrk())
-		require.Equal(t, userBlobs.OwnDataKey, resp.GetWrappedOwnDataKey())
-		require.Empty(t, resp.GetWrappedPrivkey(),
-			"a consumer-role caller never reads providers and never gets its bytes")
-	})
-
-	// Delete one provider row: the tenant now holds exactly one.
-	_, err = tenantDB.NewDelete().Model(&providerB).Where("id = ?", providerB.ID).Exec(ctx)
+// TestFetchWrappedKeysProviderLegNoRow is AC2's proof (TKT-125p):
+// a provider-role caller with no provider row gets fetchWrappedKeysMiss.
+func TestFetchWrappedKeysProviderLegNoRow(t *testing.T) {
+	ctx := context.Background()
+	pingFetchVenue(t, ctx)
+	admin, _ := openFetchAdmin(t)
+	slug := fetchScratchSlug(t)
+	schema := "tenant_" + slug
+	t.Cleanup(func() { _, _ = admin.ExecContext(ctx, `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`) })
+	_, err := admin.ExecContext(ctx, `CREATE SCHEMA "`+schema+`"`)
+	require.NoError(t, err)
+	quoted := `"` + schema + `"`
+	_, err = admin.NewCreateTable().Model((*models.TenantUser)(nil)).ModelTableExpr(quoted + `."users"`).IfNotExists().Exec(ctx)
+	require.NoError(t, err)
+	_, err = admin.NewCreateTable().Model((*models.Provider)(nil)).ModelTableExpr(quoted + `."providers"`).IfNotExists().Exec(ctx)
+	require.NoError(t, err)
+	tenantDB, err := models.NewSchemaScopedDB(fetchVenueDSN, schema)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tenantDB.Close() })
+	userBlobs, _ := fetchSeedBundles()
+	userID := uuid.New()
+	u := models.TenantUser{ID: userID}
+	u.SetFetchBundle(userBlobs)
+	_, err = tenantDB.NewInsert().Model(&u).Exec(ctx)
+	require.NoError(t, err)
+	// A provider row owned by someone else exists: must not leak.
+	other := uuid.New()
+	_, provBlobs := fetchSeedBundles()
+	p := models.Provider{ID: uuid.New(), UserID: &other, Slug: "p_other", DisplayName: "Other", Status: "active", Credentials: []byte("[]"), Pubkey: []byte("[]")}
+	p.SetFetchBundle(provBlobs)
+	_, err = tenantDB.NewInsert().Model(&p).Exec(ctx)
 	require.NoError(t, err)
 
-	t.Run("absent id with exactly one provider row resolves it", func(t *testing.T) {
-		resp, err := srv.FetchWrappedKeys(fetchCtx(providerToken),
-			&authv1.FetchWrappedKeysRequest{UserId: userID.String()})
-		require.NoError(t, err)
-		require.Equal(t, provBlobs.Priv, resp.GetWrappedPrivkey(),
-			"the exactly-one rule resolves the sole providers row")
-		require.Equal(t, provBlobs.Salt, resp.GetKekSalt())
-	})
-
-	// Delete the last one: the tenant holds zero.
-	_, err = tenantDB.NewDelete().Model(&providerA).Where("id = ?", providerA.ID).Exec(ctx)
-	require.NoError(t, err)
-
-	t.Run("absent id with zero provider rows is the generic miss", func(t *testing.T) {
-		_, err := srv.FetchWrappedKeys(fetchCtx(providerToken),
-			&authv1.FetchWrappedKeysRequest{UserId: userID.String()})
-		code, msg := fetchErr(t, err)
-		require.Equal(t, codes.NotFound, code)
-		require.Equal(t, "not found", msg)
-	})
-
-	t.Run("unknown explicit provider id is the generic miss", func(t *testing.T) {
-		_, err := srv.FetchWrappedKeys(fetchCtx(providerToken),
-			&authv1.FetchWrappedKeysRequest{
-				UserId: userID.String(), ProviderId: providerIDPtr(uuid.NewString()),
-			})
-		code, msg := fetchErr(t, err)
-		require.Equal(t, codes.NotFound, code)
-		require.Equal(t, "not found", msg)
-	})
+	srv, tenant := fetchWireServer(t, ctx, slug, nil)
+	token := mintFetchJWT(t, srv.Svc, userID.String(), tenant.String(), []string{string(authz.RoleProvider)})
+	_, err = srv.FetchWrappedKeys(fetchCtx(token), &authv1.FetchWrappedKeysRequest{UserId: userID.String()})
+	code, msg := fetchErr(t, err)
+	require.Equal(t, codes.NotFound, code, "no own row is the generic miss (C4), never grpcAuthDenied")
+	require.Equal(t, "not found", msg)
 }
 
 // TestFetchWrappedKeysSubjectMismatchIsDenied proves the fetch leg binds
@@ -370,13 +299,13 @@ func TestFetchWrappedKeysSubjectMismatchIsDenied(t *testing.T) {
 	// path) and a victim row the cross-user request names.
 	userBlobs, _ := fetchSeedBundles()
 	callerID := uuid.New()
-	caller := models.TenantUser{ID: callerID, }
+	caller := models.TenantUser{ID: callerID}
 	caller.SetFetchBundle(userBlobs)
 	_, err = tenantDB.NewInsert().Model(&caller).Exec(ctx)
 	require.NoError(t, err)
 
 	victimID := uuid.New()
-	victim := models.TenantUser{ID: victimID, }
+	victim := models.TenantUser{ID: victimID}
 	victim.SetFetchBundle(userBlobs)
 	_, err = tenantDB.NewInsert().Model(&victim).Exec(ctx)
 	require.NoError(t, err)
@@ -408,7 +337,7 @@ func TestFetchWrappedKeysSubjectMismatchIsDenied(t *testing.T) {
 		before := calls
 		_, err := srv.FetchWrappedKeys(fetchCtx(providerToken),
 			&authv1.FetchWrappedKeysRequest{
-				UserId: victimID.String(), ProviderId: providerIDPtr(victimID.String()),
+				UserId: victimID.String(),
 			})
 		code, msg := fetchErr(t, err)
 		require.Equal(t, codes.Unauthenticated, code,

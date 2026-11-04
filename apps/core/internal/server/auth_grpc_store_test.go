@@ -496,6 +496,7 @@ func TestFetchWrappedKeysNullIdentityPositionsServedOutsideGate(t *testing.T) {
 	user.SetFetchBundle(userBlobs)
 	provider := models.Provider{
 		ID:          providerID,
+		UserID:      &userID,
 		Slug:        "p_nullid1",
 		DisplayName: "null-identity fixture",
 		Status:      "active",
@@ -519,7 +520,7 @@ func TestFetchWrappedKeysNullIdentityPositionsServedOutsideGate(t *testing.T) {
 		[]string{string(authz.RoleProvider)})
 
 	resp, err := srv.FetchWrappedKeys(fetchCtx(token), &authv1.FetchWrappedKeysRequest{
-		UserId: userID.String(), ProviderId: providerIDPtr(providerID.String()),
+		UserId: userID.String(),
 	})
 	require.NoError(t, err,
 		"a row NULL on positions 12-13 still returns the bundle — never the generic miss")

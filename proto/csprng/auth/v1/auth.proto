@@ -250,23 +250,11 @@ message FetchWrappedKeysRequest {
   // collapse onto the generic miss with empty positions (no
   // row-existence oracle).
   string user_id = 1;
-  // Provider-row id (`providers.id`, UUID string) inside the JWT
-  // tenant. OPTIONAL and provider-leg-only (TKT-125o): the caller's leg
-  // is selected by its forwarded `roles[]` grant, never by this field.
-  // On the provider leg an explicit well-formed id resolves that row
-  // exactly as before; an ABSENT id resolves only when the tenant holds
-  // exactly one `providers` row, otherwise the generic miss (never the
-  // first row, never an error). A malformed non-empty id is
-  // INVALID_ARGUMENT before any I/O, on either leg; the field is inert
-  // on the consumer leg. Same miss contract as user_id.
-  //
-  // Declared `optional`: the field is presence-tracked, so generated types
-  // distinguish absent from empty-string at the contract level (Go: *string
-  // with the unchanged getter; ts-proto: `providerId?: string`). The
-  // wire is unchanged — an unset field is simply not serialized — and
-  // Core still reads a trimmed empty string as "not named" (not
-  // malformed), per ruling (ii).
-  optional string provider_id = 2;
+  // TKT-125p: field 2 (`provider_id`) removed — the provider leg
+  // resolves the caller's own provider row from `claims.Subject` ->
+  // `providers.user_id`, never a request-carried id (name-any-row
+  // hole closed). Reserved so the number cannot be recycled.
+  reserved 2;
 }
 
 message FetchWrappedKeysResponse {
