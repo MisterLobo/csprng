@@ -11,12 +11,14 @@ import {
 import {
   querySlots,
   fetchProviderPublic,
+  fetchProviderPubkey,
   JourneyApiError,
   type BookingStatus,
 } from '@/lib/booking/api';
-import { createBooking } from '@/lib/booking/create-booking';
+import { createBooking, type OwnData } from '@/lib/booking/create-booking';
 import { readProvisionalSession } from '@/lib/provisional/api';
 import { getCachedToken } from '@/lib/token-store';
+import { getCrkStore } from '@/lib/stores/crk-store';
 /* Contract shapes (ADR-039 / TKT-051a gateway REST)                   */
 /* ------------------------------------------------------------------ */
 
@@ -368,21 +370,49 @@ function BookingPageInner() {
       }
       setCreating(true);
       try {
-        // TKT-051x — the sealed path is NOT wired on this surface yet.
-        // The booking form collects no PII (no name/contact/notes inputs
-        // exist), so there is no honest `piiPlaintext` to seal; and an
-        // all-zero provider public key makes the X25519 agreement
-        // non-contributory (`was_contributory()` rejects), so a seal built
-        // from placeholder bytes THROWS mid-ceremony and the booking fails
-        // for exactly the logged-in users who would have hit the sealed
-        // path. The provider long-term pubkey IS fetchable
-        // (`fetchProviderPubkey`, TKT-125v) and the own-data triplet IS
-        // persisted in the CRK store by the login page (TKT-125u) — but
-        // without a PII source there is nothing for the envelope to carry.
-        // Passing placeholder bytes would fabricate a sealed-looking
-        // booking; degrading to the Phase-0 plaintext row is the honest
-        // path until the PII surface lands. See the ticket's Decision log
-        // (2026-11-04): blocked on the booking-PII product ruling.
+        // TKT-051x — restore the Flow-2 wiring with REAL inputs only:
+        // store triplet (crk/wrappedKey/wrappedNonce/kekSalt) + a live
+        // `fetchProviderPubkey` call (TKT-125v). The booking-PII field
+        // set is NOT ruled anywhere in the corpus (checked 2026-11-04:
+        // no ADR, architecture doc, ticket, or contract names it), so
+        // v1 seals an EMPTY payload by explicit decision, recorded in
+        // the ticket — never placeholder bytes. An all-zero public key
+        // would make the X25519 agreement non-contributory and throw
+        // mid-ceremony, so the pubkey is fetched, never faked; on a
+        // fetch failure the booking degrades to Phase-0 (a sealed
+        // envelope is impossible without the provider key — the same
+        // degrade semantics as a missing triplet, not a fabrication).
+        const crkEntry = getCrkStore();
+        let ownData: OwnData | undefined;
+        let sealCtx: { tenantId: string; sub: string } | undefined;
+        let providerLongtermPubkey: Uint8Array | undefined;
+        if (
+          crkEntry &&
+          crkEntry.crk.length > 0 &&
+          crkEntry.wrappedKey.length > 0 &&
+          crkEntry.wrappedNonce.length > 0 &&
+          crkEntry.kekSalt.length > 0
+        ) {
+          try {
+            providerLongtermPubkey = await fetchProviderPubkey(
+              providerId,
+              getCachedToken() ?? '',
+            );
+            ownData = {
+              crk: crkEntry.crk,
+              wrappedKey: crkEntry.wrappedKey,
+              wrappedNonce: crkEntry.wrappedNonce,
+              kekSalt: crkEntry.kekSalt,
+            };
+            sealCtx = { tenantId: crkEntry.tenantId, sub: crkEntry.sub };
+          } catch {
+            // Pubkey fetch failed or store material unusable — the
+            // sealed path is impossible; degrade to Phase-0.
+            ownData = undefined;
+            sealCtx = undefined;
+            providerLongtermPubkey = undefined;
+          }
+        }
         const view = await createBooking(
           {
             fields: {
@@ -390,8 +420,22 @@ function BookingPageInner() {
               slotStart: slotStartUtc,
               slotEnd: slotEndUtc,
             },
+            seal:
+              ownData && providerLongtermPubkey
+                ? {
+                    bookingId: idempotencyKey,
+                    // v1 seals an empty payload by explicit decision
+                    // (2026-11-04): the booking-PII field set is
+                    // unruled in the corpus. Real payload rides the
+                    // PII product-ruling follow-up.
+                    piiPlaintext: new Uint8Array(0),
+                    providerLongtermPubkey,
+                    ownData,
+                  }
+                : undefined,
           },
           { idempotencyKey, bearer: getCachedToken() },
+          sealCtx,
         );
         // Consume server-issued expiry; fall back to created_at + 15min only
         // if the server omits it AND created_at parses to a finite date.
