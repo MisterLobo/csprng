@@ -220,8 +220,18 @@ export class BookingController {
         throw new Error(JSON.stringify(errorBody));
       }
 
-      // Construct simplified envelope: only booking_id, status, created_at
-      return {
+      // Construct simplified envelope: only booking_id, status, created_at,
+      // and expires_at (TKT-051v: the server-issued hold expiry forwarded
+      // verbatim — ADR-039 D7/D17 minimal-exposure rationale; TKT-155b's
+      // contract-gap record authorises the pass-through; absent when the
+      // answered state has no expiry timer, keeping the no-timer fallback
+      // intact).
+      const envelope: {
+        booking_id: string;
+        status: string;
+        created_at: string;
+        expires_at?: string;
+      } = {
         booking_id: booking.id,
         // D6f: strip the proto prefix and emit the browser's bare union.
         // An UNSPECIFIED/unknown status REFUSES the row rather than guessing.
@@ -231,6 +241,10 @@ export class BookingController {
         // omitted per ADR-039 D7/D17/D18b — the browser contract never
         // receives them from Phase 0.
       };
+      if (booking.holdExpiresAt) {
+        envelope.expires_at = booking.holdExpiresAt;
+      }
+      return envelope;
     } catch (err: unknown) {
       // Map core saga errors to gateway HTTP responses (fail-closed)
       const errorCode =

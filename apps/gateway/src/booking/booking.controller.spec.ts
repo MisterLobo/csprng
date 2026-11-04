@@ -89,7 +89,7 @@ describe('BookingController (TKT-051a AC14/AC20/AC24)', () => {
       const handler = new BookingController(bookingOk, availabilityEmpty);
       await expect(
         handler.createBooking(
-          { providerId: 'prov-1', slotStartUtc: 'x', slotEndUtc: 'y' },
+          { providerId: 'prov-1', slotStartUtc: 'x', slotEndUtc: 'y' } as any,
           reqWith({ 'x-consumer-id': 'c-1', 'idempotency-key': 'k1' }),
         ),
       ).rejects.toThrow('SLOT_UNAVAILABLE');
@@ -103,7 +103,7 @@ describe('BookingController (TKT-051a AC14/AC20/AC24)', () => {
       const handler = new BookingController(occupied, availabilityOk);
       await expect(
         handler.createBooking(
-          { providerId: 'prov-1', slotStartUtc: 'x', slotEndUtc: 'y' },
+          { providerId: 'prov-1', slotStartUtc: 'x', slotEndUtc: 'y' } as any,
           reqWith({ 'x-consumer-id': 'c-1', 'idempotency-key': 'k1' }),
         ),
       ).rejects.toBeInstanceOf(BadRequestException);
@@ -314,6 +314,41 @@ describe('BookingController (TKT-051a AC14/AC20/AC24)', () => {
       await expect(
         handler.cancelBooking('bk-1', reqWith({ 'x-consumer-id': 'c-1' })),
       ).resolves.toEqual({});
+    });
+  });
+
+  describe('expires_at (hold expiry forwarding)', () => {
+    const bookingWithExpiry = {
+      createBooking: () =>
+        of({
+          transition: {
+            booking: {
+              id: 'bk-1',
+              status: 'PENDING',
+              createdAt: '2026-11-04T10:00:00Z',
+              holdExpiresAt: '2026-11-04T10:15:00Z',
+            },
+          },
+        }),
+      cancelBooking: () => of({}),
+    } as any;
+
+    it('includes expires_at verbatim when the immediate response carries hold_expires_at', async () => {
+      const handler = new BookingController(bookingWithExpiry, availabilityOk);
+      const out = (await handler.createBooking(
+        { providerId: 'prov-1', slotStartUtc: 'x', slotEndUtc: 'y' } as any,
+        reqWith({ 'x-consumer-id': 'c-1', 'idempotency-key': 'k1' }),
+      )) as any;
+      expect(out.expires_at).toBe('2026-11-04T10:15:00Z');
+    });
+
+    it('omits expires_at entirely when the immediate response carries no hold_expires_at', async () => {
+      const handler = new BookingController(bookingOk, availabilityOk);
+      const out = (await handler.createBooking(
+        { providerId: 'prov-1', slotStartUtc: 'x', slotEndUtc: 'y' } as any,
+        reqWith({ 'x-consumer-id': 'c-1', 'idempotency-key': 'k1' }),
+      )) as any;
+      expect('expires_at' in out).toBe(false);
     });
   });
 });
