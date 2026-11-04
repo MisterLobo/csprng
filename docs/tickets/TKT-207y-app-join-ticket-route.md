@@ -1,0 +1,115 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: TKT-207y — App-side route (browser → web app API route → gateway)
+
+- **Type:** feature
+- **Priority:** P3
+- **Tags:** frontend, security
+- **Status:** draft
+- **Responsible agent:** project-manager (next action: dispatch)
+- **Agents (lifecycle):** supervisor (author/cutter, 2026-11-04); frontend-dev (implementer lane, pending); frontend-testing (testing, pending); frontend-qa (QA, pending); devops-qa (doc-integrity, pending); frontend-lead (closer, pending)
+- **Created:** 2026-11-04
+- **Linked sessions:** `docs/sessions/2026-11-04.md`
+- **Parent:** [TKT-207](TKT-207-live-session-connect.md)
+- **Depends:** [ADR-022b](../adr/ADR-022b-join-ticket-mint-authority.md) `accepted` 2026-10-22 (Deferred row 12); [TKT-207x](TKT-207x-gateway-mint-route.md) (the gateway route this app route calls)
+
+## Goal
+
+A browser can obtain a prod join ticket through the web app's API route — browser holds no bearer (token cache is in-memory and lost on hard refresh), so the app route bridges the session cookie to the gateway mint route server-side — with the hop's own CSRF boundary (inbound `Origin` allowlist + preflight-forcing `Content-Type`; outbound explicit `Origin` naming the web app's origin), so the state-changing mint that rides an automatically-attached cookie is not a blind-CSRF mint.
+
+## Background / context
+
+Deferred row 12: "The app-side route — browser → the web app's API route → the gateway." The browser holds no bearer reliably: "the web app's token cache is in-memory (`apps/web/src/lib/token-store.ts` — `let cachedToken: string | null = null`), so a hard refresh loses it." The precedent is the TKT-290a cookie→bearer server-side proxy at `apps/web/src/app/api/discovery/providers/route.ts` (the `HttpOnly` session cookie read server-side, the bearer attached upstream). D1's RC-1 paragraph states this hop's boundary: the credential is the session cookie (`HttpOnly`, `Path=/`, `SameSite=Lax` — `apps/web/src/app/api/auth/session/route.ts:83` and `:184`), which the browser attaches automatically; `SameSite=Lax` blocks cross-site but NOT same-site cross-origin requests (ADR-022:130's per-tenant subdomain topology), so a cross-origin POST would cause a mint; the response is unreadable to the attacker (the ticket binds the victim's tenant/principal), but the bound is not zero — "the hop does not rely on the cookie's `SameSite` attribute alone". Row 4's allowlist is the gateway hop's and does NOT discharge this hop's.
+
+## Scope
+
+- In scope:
+  - One new web app API route (e.g. `apps/web/src/app/api/rtc/join-ticket/route.ts`): POST; reads the session cookie server-side; attaches the bearer to the upstream call to TKT-207x's gateway mint route; returns `{ ticket, expires_at }` to the browser.
+  - This hop's inbound carrier/CSRF boundary: own fail-closed `Origin` allowlist (web app's own origin(s) only; missing or non-allowlisted dropped) + a `Content-Type` requirement forcing a CORS preflight for any cross-origin POST.
+  - The outbound explicit `Origin`: the route sets an `Origin` header naming the web app's own origin on its server-to-server call, which row 4's gateway allowlist admits (D1's RC-2 mechanism; a server-side `fetch` sends no `Origin` of its own).
+  - The precedent's shape only: cookie→bearer server-side proxy — NEVER its CSRF exemption (a GET with no state-changing effect). This route is a state-changing POST issuing the room-admission credential.
+  - Tests: session-cookie → bearer bridge; inbound missing/foreign `Origin` dropped; cross-origin POST refused at the preflight/content-type check; response carries ticket + expires_at, never the bearer.
+- Out of scope / non-goals:
+  - The gateway route, its backend method, and the gateway's carrier contract (TKT-207x and ADR-022b Deferred row 4 — this row does NOT own the gateway route, the gateway method or the gateway's carrier contract).
+  - The RPC (TKT-207t), key provisioning (TKT-207u), the room key (TKT-207w), the jwt issuance that populates the cookie, and the handshake's `Origin` allowlist (signal's existing boundary — row 15; neither discharges the other).
+  - Any change to the cookie's attributes (`HttpOnly`, `Path=/`, `SameSite=Lax` — untouched).
+- Boundary statements:
+  - Gateway mint route (TKT-207x) — consumed here: this route is its only legitimate caller and sets the explicit `Origin` the allowlist admits; the gateway's allowlist and carrier hygiene are TKT-207x's, never this ticket's.
+  - The session cookie (`apps/web/src/app/api/auth/session/route.ts`) — read server-side only; never forwarded to the browser, never a request header the caller chooses.
+  - The `discovery/providers` precedent — shape consumed, exemption NOT transferred (stated in D1 and pinned in this ticket's Scope).
+  - The browser hop itself — this ticket owns the app route's inbound check (the hop the browser actually reaches); row 4's allowlist sits on the gateway hop the browser never reaches and discharges nothing here.
+
+## Implementation details
+
+- Route shape (pinned): `POST /api/rtc/join-ticket` in the web app (Next.js App Router route handler, following the `apps/web/src/app/api/` convention). Request body (browser-supplied): `{ room_id: string, peer_id: string }`. Response: `{ ticket: string, expires_at: number }` — exactly the gateway's two fields.
+- Inbound check (pinned): request `Origin` must name one of the web app's own origin(s) — missing or non-allowlisted → dropped before any upstream call. `Content-Type` must be `application/json` (a cross-origin page can only produce it after a successful CORS preflight).
+- Cookie→bearer (pinned): the session cookie is read in server code only; the bearer is attached to the upstream gateway call server-side (the TKT-290a precedent's shape — exactly the upstream headers the precedent forwards, plus this ticket's explicit `Origin` that row 4's allowlist admits). The cookie is never written to any response header, log, or body.
+- Outbound note (pinned): the upstream call carries `Origin: <web-app-origin>` explicitly — the RC-2 mechanism that makes row 4's "missing `Origin` is dropped" rule satisfiable by this route's server-to-server fetch.
+- Fail-closed (pinned): any upstream refusal → the route errors, no ticket returned, the browser is not admitted (D1 step 6).
+
+## Reproduction
+
+**Steps to reproduce**
+
+1. `ls apps/web/src/app/api/rtc/` (or `rg -n 'join-ticket' apps/web/src/app/api/`) → no route file / exit 1.
+2. The browser today cannot present a bearer after a hard refresh: `apps/web/src/lib/token-store.ts` caches the token in-memory only (`let cachedToken: string | null = null`).
+
+**Expected:** after this ticket, `POST /api/rtc/join-ticket` bridges the session cookie to the gateway mint route and returns ticket + expires_at under the hop's own CSRF boundary.
+
+**Actual:** no app-side mint route exists; the only bearer source is the in-memory token cache, so a refreshed browser session has no way to obtain a prod join ticket.
+
+**Reproduces on:** HEAD at cut (2026-11-04).
+
+**The build** — the app route + CSRF boundary described above, with `Refs: TKT-207y` on the landing commit.
+
+## Plan
+
+1. Add the route handler: server-side session-cookie read, bearer attach upstream, `{ room_id, peer_id }` pass-through, `{ ticket, expires_at }` response.
+2. Apply this hop's boundary: inbound fail-closed `Origin` allowlist, `application/json` Content-Type requirement, outbound explicit `Origin` naming the web app's origin.
+3. Tests: cookie→bearer bridge; inbound `Origin` drops; preflight-forcing Content-Type; no bearer in the response.
+4. QA gate (owner: testing + QA agents + team lead): `npx tsc --noEmit` + `npx eslint <touched paths>` + the web test suite (`npx nx run @csprng/web:test --skip-nx-cache`), and the team-lead code review (seven criteria, `A` floor, grade + per-criterion findings in `## Audit`).
+5. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-04 | **Cut as TKT-207y under TKT-207: ADR-022b Deferred row 12 (the app-side route).** | The browser reaches the app route, not the gateway's; without it the prod mint path ends at a hop the browser cannot hold a credential for. The hop carries the real CSRF surface (automatically-attached cookie), so it must be its own lane, not a half of TKT-207x. Lettered child per the family convention. | Number it 314 (rejected: the family's children are lettered) / fold into TKT-207x (rejected: the gateway half is row 11's and this row explicitly does not own it; the app→gateway boundary — the explicit `Origin` mechanism — sits between the two and belongs to neither alone) |
+
+## Acceptance criteria
+
+- [ ] **AC1** — App route exists. Pass bar: `ls apps/web/src/app/api/rtc/join-ticket/route.ts` → exit 0.
+- [ ] **AC2** — Cookie→bearer bridge: the route reads the session cookie server-side. Pass bar: `rg -n 'cookies\(\)|session.*cookie|auth.*session' apps/web/src/app/api/rtc/join-ticket/route.ts` → exit 0 with a match in the handler.
+- [ ] **AC3** — Inbound CSRF boundary: missing/foreign `Origin` dropped. Pass bar: `npx tsc --noEmit && npx eslint apps/web/src/app/api/rtc/` → exit 0 (types/lint clean); the route test asserts a request with no `Origin` or a foreign `Origin` never reaches the upstream call.
+- [ ] **AC4** — Outbound explicit `Origin`: the upstream call sets it. Pass bar: `rg -n "Origin" apps/web/src/app/api/rtc/join-ticket/route.ts` → exit 0 (the header is set on the server-side call).
+- [ ] **AC5** — Response carries ticket + expires_at only. Pass bar: the route test asserts the response body has exactly two keys and the session cookie/bearer appears in no response header or body.
+
+## AC waivers
+
+## Verification
+
+Cut-time baseline (2026-11-04), run by the cutter:
+
+```
+rg -n 'join-ticket' apps/web/src/app/api/ → exit 1 (absent, as expected)
+rg -n 'cachedToken' apps/web/src/lib/token-store.ts → matches (in-memory-only token cache, as expected)
+```
+
+## Audit (QA result + close-out)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-11-04 | supervisor (author/cutter) | Cut: ticket filed, no code landed | Status `draft`; QA gates pending (`pending` roster) |
+
+## Files touched (TKT-207y)
+
+| File | Change | Commit SHA |
+| ---- | ------ | ---------- |
+| docs/tickets/TKT-207y-app-join-ticket-route.md | cut (this file) | this commit |
+| docs/tickets/README.md | index rows (PM-owned; mirrored in the same pass) | this commit |
+| docs/tickets/TKT-207-live-session-connect.md | parent subticket-map rows | this commit |
+
+## Risks / open questions
+
+- **A blind-CSRF mint is bounded, not zero.** A same-site cross-origin POST would cause a mint on the victim's session; the attacker cannot read the ticket (it binds the victim's tenant/principal) — but the hop does not rely on that alone, hence the inbound allowlist + preflight-forcing Content-Type.
+- **The precedent's exemption must not be copied.** `discovery/providers` rests on "a GET with no body and no state-changing effect"; this route is state-changing. The exemption stays out.
