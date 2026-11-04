@@ -116,18 +116,18 @@ function isAllZero(bytes: Uint8Array): boolean {
   return true;
 }
 
-/**
- * Run the Flow-2 ceremony for one booking and project the opaque handoff.
- *
- * The backend is loaded here, on the sealed path only: a Phase-0 create has
- * no reason to initialize a WASM module it will not use.
- */
 /** Internal seal options — server-resolved identity, never from client body. */
 interface SealCtx {
   readonly tenantId: string;
   readonly sub: string;
 }
 
+/**
+ * Run the Flow-2 ceremony for one booking and project the opaque handoff.
+ *
+ * The backend is loaded here, on the sealed path only: a Phase-0 create has
+ * no reason to initialize a WASM module it will not use.
+ */
 async function sealHandoffForProvider(
   seal: BookingSealInput,
   ctx: SealCtx,

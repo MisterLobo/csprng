@@ -408,6 +408,9 @@ function BookingPageInner() {
           } catch {
             // Pubkey fetch failed or store material unusable — the
             // sealed path is impossible; degrade to Phase-0.
+            console.warn(
+              'booking: sealed path unavailable (provider pubkey fetch or store material failed) — posting Phase-0 booking',
+            );
             ownData = undefined;
             sealCtx = undefined;
             providerLongtermPubkey = undefined;

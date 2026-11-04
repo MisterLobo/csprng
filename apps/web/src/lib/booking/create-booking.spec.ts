@@ -237,6 +237,7 @@ function recordFromPosted(body: Record<string, string>): BookingRecord {
 /** The shared sealed-path call, posted through the mocked gateway. */
 async function postSealedBooking(
   spy: GatewaySpy,
+  piiPlaintext: Uint8Array = PII,
 ): Promise<Record<string, string>> {
   const ceremony = (require as any)('../crk/ceremony');
   const ownDataKey = seq(0x31, 32);
@@ -259,7 +260,7 @@ async function postSealedBooking(
       fields: FIELDS,
       seal: {
         bookingId: BOOKING_ID,
-        piiPlaintext: PII,
+        piiPlaintext,
         providerLongtermPubkey: provider.pubkey,
         ownData: {
           crk,
@@ -647,5 +648,69 @@ describe('AC9: backend-absence honesty', () => {
     expect(err).toBeInstanceOf(JourneyApiError);
     expect((err as JourneyApiError).code).toBe('upstream_unavailable');
     expect((err as JourneyApiError).isBackendAbsent).toBe(true);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* QA-stage review asks (TKT-051x, frontend-lead REQUESTED-CHANGES)    */
+/* ------------------------------------------------------------------ */
+
+describe('QA-stage fixes: sealCtx fail-closed and the empty-payload pin', () => {
+  it('throws the sealCtx-required error when seal is present but sealCtx is omitted', async () => {
+    const spy = mockGateway(201, BOOKING_VIEW);
+    const ceremony = (require as any)('../crk/ceremony');
+    const crk = seq(0x11, 32);
+    const kekSalt = seq(0x44, 32);
+    const kek = ceremony.deriveOwnDataKek(backend, {
+      crk,
+      salt: kekSalt,
+      tenantId: 't_test',
+      sub: 'sub-test-01',
+    });
+    const ownDataKey = seq(0x31, 32);
+    const { ct, nonce } = ceremony.wrapOwnDataKey(backend, {
+      ownDataKek: kek,
+      ownDataKey,
+      tenantId: 't_test',
+      sub: 'sub-test-01',
+    });
+
+    // NO third sealCtx argument — the sealed path must fail closed.
+    await expect(
+      createBooking(
+        {
+          fields: FIELDS,
+          seal: {
+            bookingId: BOOKING_ID,
+            piiPlaintext: PII,
+            providerLongtermPubkey: provider.pubkey,
+            ownData: { crk, wrappedKey: ct, wrappedNonce: nonce, kekSalt },
+          },
+        },
+        {},
+      ),
+    ).rejects.toThrow(
+      'booking: sealCtx (tenantId, sub) required for sealed path',
+    );
+    // The throw happens before any post: nothing crossed the wire.
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('an empty payload seals by decision: posts alg/version with a tag-only ciphertext', async () => {
+    const spy = mockGateway(201, BOOKING_VIEW);
+    // piiPlaintext: new Uint8Array(0) — the v1 empty-payload-by-decision
+    // property (2026-11-04) must not regress silently.
+    const body = await postSealedBooking(spy, new Uint8Array(0));
+
+    expect(body['alg']).toBe('AES-256-GCM');
+    expect(body['version']).toBe(1);
+    // AES-256-GCM: ciphertext = plaintext + 16 B tag, so an empty payload
+    // posts exactly the tag — and the call still succeeds end to end.
+    const record = recordFromPosted(body);
+    expect(record.ciphertextEphemeral).toHaveLength(16);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(openBookingPiiForProvider(backend, provider, record)).toEqual(
+      new Uint8Array(0),
+    );
   });
 });
