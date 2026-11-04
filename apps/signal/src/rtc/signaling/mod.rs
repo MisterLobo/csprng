@@ -90,6 +90,14 @@ pub struct SignalingConfig {
     pub turn_realm: String,
     /// Consumed-jti cache TTL in seconds.
     pub jti_cache_ttl_secs: u64,
+    /// Grace-period duration in seconds before final room teardown after
+    /// the last peer leaves (TKT-207q W1). Carrier name:
+    /// `GRACE_PERIOD_DURATION_SECONDS`; `u32`; default `TBD` (product-
+    /// capacity input, owner `product`) — the current default is `0`: 0
+    /// means immediate teardown, matching TKT-207c AC8 last-leave behavior.
+    /// Never a hardcoded literal at the call site: every consumer reads
+    /// this carrier.
+    pub grace_period_duration_secs: u32,
 }
 
 impl Default for SignalingConfig {
@@ -104,6 +112,7 @@ impl Default for SignalingConfig {
             turn_secret: String::new(),
             turn_realm: "rtc.example.com".to_string(),
             jti_cache_ttl_secs: 660,
+            grace_period_duration_secs: 0,
         }
     }
 }

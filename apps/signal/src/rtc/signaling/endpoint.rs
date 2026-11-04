@@ -865,6 +865,13 @@ fn handle_leave(state: &SignalingState, room_id: &str, peer_id: &str) -> ServerM
             remaining: 0,
             transports_disposed,
         },
+        // Grace window running (TKT-207q W1): the room is not yet destroyed
+        // and its TURN credentials are not yet tombstoned.
+        Ok(LeaveResult::TeardownPending) => ServerMessage::Leave {
+            revoked: false,
+            remaining: 0,
+            transports_disposed,
+        },
         Ok(LeaveResult::RoomSurvives { remaining }) => ServerMessage::Leave {
             revoked: false,
             remaining,
@@ -880,7 +887,21 @@ fn handle_leave(state: &SignalingState, room_id: &str, peer_id: &str) -> ServerM
 #[must_use]
 pub fn create_signaling_state(config: SignalingConfig) -> SignalingState {
     let sfu = Arc::new(crate::rtc::Sfu::new(crate::rtc::RtcConfig::default()));
-    let lifecycle: Arc<dyn RoomLifecyclePort> = Arc::new(RoomLifecycle::new(Arc::clone(&sfu)));
+    let turn_revoker = Arc::new(TurnRevoker::new());
+    // TKT-207q W1: the grace-period timer sits inside the lifecycle between
+    // the peer count reaching zero and the final `remove_room`; the teardown
+    // hook tombstones the room (as-is `tombstone(room_id)`) only once the
+    // window elapses with no rejoin. The duration comes from the config
+    // carrier — never a literal here.
+    let lifecycle_impl = RoomLifecycle::with_grace_period(
+        Arc::clone(&sfu),
+        std::time::Duration::from_secs(u64::from(config.grace_period_duration_secs)),
+    );
+    let hook_revoker = Arc::clone(&turn_revoker);
+    lifecycle_impl.set_teardown_hook(Arc::new(move |room_id: &str| {
+        hook_revoker.tombstone(room_id);
+    }));
+    let lifecycle: Arc<dyn RoomLifecyclePort> = Arc::new(lifecycle_impl);
 
     SignalingState {
         validator: Arc::new(TicketValidator::new(&config)),
