@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, architecture
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** backend-dev (implementer; W2 JetStream adapter seam)
 - **Agents (lifecycle):** supervisor (promotion gate oversight); backend-dev (implementer, W2 JetStream adapter seam — delegated dispatch 2026-11-04, gates executed in this lane: testing gate = cargo suite, static gate = clippy/fmt, doc-integrity gate); backend-lead (fix-lane reviewer, pass 1 grade C-; QA-stage code review 2026-11-04, verdict REQUESTED-CHANGES, no grade issued; QA-stage code review RE-RUN 2026-11-04, verdict PASS grade A); architect (review lane, pass 1 grade C); testing (integration, W2 scoped suite + W1 consumption proofs); QA (production-gate, W2 gate); closer (team lead; W1 + W2 close verdict + commit SHAs)
 - **Created:** 2026-10-24
@@ -230,14 +230,40 @@ node scripts/gate-doc-integrity.mjs                          → exit 0, REGRESS
 
 Verdict (reviewer RE-RUN): PASS, grade A — per-criterion A=A, B=A, C=A, D=A, E=A, F=A, G=A (see Decision log for per-criterion evidence). Status stays open (close is the lead's separate act); AC boxes untouched by this lane; no production code rewritten.
 
+Close evidence (backend-lead team lead, 2026-11-04; every command executed by the closer on delivered tree 2c1ce2c7):
+
+```
+cargo test -p signal --test rtc_jetstream_seam               → exit 0, 2 passed (AC1)
+cargo test -p signal --test rtc_jetstream_crud               → exit 0, 2 passed (AC2)
+cargo test -p signal --test rtc_jetstream_restart            → exit 0, 2 passed (AC3)
+cargo test -p signal --test rtc_jetstream_rejoin             → exit 0, 2 passed (AC4)
+cargo test -p signal --test rtc_jetstream_tombstone          → exit 0, 3 passed (AC5)
+cargo test -p signal --test rtc_jetstream_tenant             → exit 0, 2 passed (AC6)
+rg -n 'GRACE_PERIOD_DURATION_SECONDS' apps/signal/src apps/signal/env.example → exit 0, 4 hits (AC7)
+cargo test -p signal --test rtc_jetstream_grace              → exit 0, 2 passed (AC8)
+rg -n 'ADR-022a.*Deferred row 6' docs/tickets/TKT-207r-jetstream-adapter.md → exit 0, hits incl. lines 17,45,48 (AC9)
+sed -n '/^## Acceptance criteria/,/^## Verification/p' docs/tickets/TKT-207r-jetstream-adapter.md | rg -in '(jetstream|LiveSessionWorkflow)[^|]*(landed|committed|implemented|active)' → exit 1 (expected-zero, AC10)
+rg -n 'JetStream production adoption trigger' docs/tickets/TKT-207r-jetstream-adapter.md → exit 0 (AC10 paired bar)
+cargo test -p signal --test rtc_jetstream_wiring             → exit 0, 3 passed (production wiring, F finding closure)
+cargo build -p signal                                        → exit 0 (Finished dev profile)
+cargo test -p signal (full gate class)                     → exit 0, 37 test binaries, every result ok, 0 failed
+cargo clippy -p signal                                     → exit 0, 1 warning (pre-existing manual_contains at untouched auth.rs:167; zero in touched files)
+cargo fmt -p signal -- --check                             → exit 1, diffs only at endpoint.rs lines 344, 525, 544, 552, 576 (verified present at HEAD via rustfmt on HEAD copy; foreign to this slice's hunks; zero diffs in touched files — fmt caveat disposition: verified foreign, recorded as follow-up for the owning lane, not fixed here)
+node scripts/gate-session-stamp-order.mjs                  → exit 0 (PASS, 1456 stamps before close append)
+node scripts/gate-session-stamp-future.mjs                 → exit 0 (PASS, AHEAD=0 before close append)
+node scripts/gate-doc-integrity.mjs                        → exit 0, REGRESSION=0 (run AFTER close edits; see Audit close row)
+```
+
+AC verdict (closer): AC1–AC10 10/10 ticked with evidence above. Grade A cited from the backend-lead QA-stage code review RE-RUN Audit row (commit 2c1ce2c774ace57cbee8b02a9936af139da3da86). Status flipped open → done in the same commit as this verdict; index mirrored in the same commit.
+
 ## Audit (W2, QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| <YYYY-MM-DD> | <testing/qa agent> | QA gate: `cargo build -p signal && cargo test -p signal && cargo clippy -p signal && cargo fmt -p signal -- --check` | <exit 0 + summary> |
-| <YYYY-MM-DD> | <qa agent> | Static gate: `cargo clippy -p signal` | <exit 0, no findings> |
-| <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten; `(est.)` sections untouched> |
-| <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
+| 2026-11-04 | backend-lead (closer re-run) | QA gate: `cargo build -p signal && cargo test -p signal` + AC bars individually | exit 0: build Finished dev profile; full suite 37 binaries ok, 0 failed; AC bars seam 2, crud 2, restart 2, rejoin 2, tombstone 3, tenant 2, grace 2, wiring 3 passed |
+| 2026-11-04 | backend-lead (closer re-run) | Static gate: `cargo clippy -p signal` | exit 0, 1 warning (pre-existing `manual_contains` at untouched auth.rs:167; zero in touched files) |
+| 2026-11-04 | backend-lead (closer re-run) | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | exit 0; REGRESSION=0 HISTORICAL-DISCLOSED=287 PLACEHOLDER=1 UNDATED=0; `(est.)` sections untouched |
+| 2026-11-04 | backend-lead | Close verdict + commits: `e6d5fddad2cc0e7a19097bda4f2830ce3b131144` feat(signal): jetstream room lifecycle adapter with durable sessions; `3b381a711c619500ecd5eb58af1dbe435af3ffa5` fix(signal): wire JetStream adapter into production composition; `2c1ce2c774ace57cbee8b02a9936af139da3da86` docs(ticket): tkt-207r qa-stage code review rerun grade A; close commit (this commit, `Refs: TKT-207r`) | AC1–AC10 10/10 ticked with close evidence in Verification; grade A cited from the RE-RUN row above; Status → done, index mirrored in this commit |
 | 2026-11-04 | project-manager | Promotion draft to open (promotion pre-flight pass 2 ACCEPT at 2/10; fix commit decd3536 baseline; Lane 1 backend-lead ACCEPT grade B-, Lane 2 architect ACCEPT grade B) | Status draft to open with index mirror in this commit; no implementation, no AC boxes ticked, no QA green claimed; W1 207q done gate stays an AC-side gate before W2 dispatch |
 | 2026-11-04 | backend-dev (testing gate, this lane) | QA gate (cargo): `cargo build -p signal` + `cargo test -p signal` + the 7 AC bars individually | exit 0 everywhere: full suite 36 binaries all ok 0 failed; AC bars seam 2, crud 2, restart 2, rejoin 2, tombstone 3, tenant 2, grace 2 passed; build Finished dev profile |
 | 2026-11-04 | backend-dev (static gate, this lane) | Static gate: `cargo clippy -p signal` + `cargo fmt -p signal -- --check` | clippy exit 0 with 1 pre-existing warning in untouched auth.rs:167 (manual_contains), zero in touched files; fmt exit 1 on 5 pre-existing endpoint.rs drift spots verified at HEAD (lines 343, 524, 543, 551, 575), zero fmt diffs in touched files — recorded follow-up, not waived |
@@ -247,10 +273,12 @@ Verdict (reviewer RE-RUN): PASS, grade A — per-criterion A=A, B=A, C=A, D=A, E
 | 2026-11-04 | backend-dev (fix lane 2, implementer) | Fix commit for the 8ada8c4f REQUESTED-CHANGES findings D/F (Refs: TKT-207r): production wiring (create_signaling_state composes JetStreamRoomLifecycle; wire_signaling_state shared by the live-KV `create_signaling_state_jetstream` composition; `SIGNAL_JETSTREAM_URL` env gate in initialize_socketio.rs, fail-closed) + hermetic wiring/error test `rtc_jetstream_wiring` (3 passed) + spawned-write error surfacing (`write_errors` log + tracing, shared `push_write_error` helper) + deliberate non-production KV-boot record with adoption trigger; cargo gates: build exit 0, full test exit 0 (37 binaries ok, 0 failed), clippy exit 0 (1 pre-existing auth.rs:167 warning), fmt exit 1 confined to the 5 pre-existing foreign endpoint.rs drift spots (zero diffs in touched files). Status stays open; no grade claimed; the final Audit grade row belongs to the re-review team lead. |
 
 | 2026-11-04 | backend-lead (QA-stage code review RE-RUN, reviewer not the implementer) | Code review of 3b381a7 on 7 criteria A-G with reviewer re-run toolchain (build exit 0, test exit 0 37 binaries ok, clippy exit 0, fmt exit 1 confined to the 5 pre-existing foreign endpoint.rs lines only) | PASS, grade A: per-criterion A=A B=A C=A D=A E=A F=A G=A. The pass-1 findings are closed — F: production wiring delivered (create_signaling_state composes JetStreamRoomLifecycle; create_signaling_state_jetstream + SIGNAL_JETSTREAM_URL fail-closed gate; hermetic wiring test 3 passed); D: spawned-write errors surfaced on the write_errors log + tracing with room_id context (fault-injection test proves it), and live KV is deliberately unbooted with a recorded adoption trigger (scratch NATS venue) per house rule 5 — the reviewer states that reasoning here. Status stays open; AC boxes untouched; the closing lead files the close verdict citing this row (L8). |
+| 2026-11-04 | backend-lead | Close verdict + commits: `e6d5fddad2cc0e7a19097bda4f2830ce3b131144` feat(signal): jetstream room lifecycle adapter with durable sessions; `3b381a711c619500ecd5eb58af1dbe435af3ffa5` fix(signal): wire JetStream adapter into production composition; `2c1ce2c774ace57cbee8b02a9936af139da3da86` docs(ticket): tkt-207r qa-stage code review rerun grade A; close commit (this commit, `Refs: TKT-207r`) | **CLOSE — Status → done; AC1–AC10 10/10 ticked with close evidence in Verification** (closer re-ran every bar: seam 2, crud 2, restart 2, rejoin 2, tombstone 3, tenant 2, grace 2, wiring 3 passed exit 0; AC7 rg 4 hits exit 0; AC9 rg exit 0; AC10 expected-zero exit 1 + trigger exit 0; full suite 37 binaries ok 0 failed; clippy exit 0 with 1 pre-existing warning in untouched auth.rs:167; fmt exit 1 confined to 5 pre-existing foreign endpoint.rs lines 344/525/544/552/576 verified present at HEAD — verified foreign, follow-up for the owning lane, not fixed here). Grade A cited from the backend-lead QA-stage code review RE-RUN row above (commit `2c1ce2c774ace57cbee8b02a9936af139da3da86`, L8). Doc-integrity FINAL gate `node scripts/gate-doc-integrity.mjs` exit 0, REGRESSION=0 (run after close edits). Index mirrored: `docs/tickets/README.md` 207r row open → done in this same commit. Session section appended to `docs/sessions/2026-11-04.md` in this same commit. Parent TKT-207 handoff recorded as done per brief; parent Status flip left for the parent owner. No LiveSessionWorkflow claim (stays deferred per ADR-022a Deferred row 6). |
 
 ## AC waivers (W2)
 
 | AC | Reason | Approver | Date |
+| --- | --- | --- | --- |
 
 ## Files touched (TKT-207r / W2)
 
@@ -290,6 +318,22 @@ W2 fix lane 2 (2026-11-04, fix commit `Refs: TKT-207r`; the ticket's own slice o
 - `apps/signal/tests/rtc_jetstream_wiring.rs` (NEW) — production-composition wiring test (JetStream adapter identity, join persistence, grace + tenant deferred compound tombstone) and spawned-write failure surfacing test (fault-injection store, `write_errors` log asserts room_id context)
 - `docs/tickets/TKT-207r-jetstream-adapter.md` (this file) — 2 Decision-log rows, Verification fix-lane-2 evidence block, Audit fix row
 - `docs/sessions/2026-11-04.md` — timestamped fix-lane-2 section
+
+Close-out (2026-11-04, close commit = this commit; full 40-char SHAs, no dupes):
+
+- `apps/signal/src/rtc/signaling/jetstream_lifecycle.rs` (NEW) — SHAs: `e6d5fddad2cc0e7a19097bda4f2830ce3b131144` (impl), `3b381a711c619500ecd5eb58af1dbe435af3ffa5` (fix lane 2), close commit (this commit).
+- `apps/signal/src/rtc/signaling/turn_revoke.rs` — SHA: `e6d5fddad2cc0e7a19097bda4f2830ce3b131144`; close commit (this commit).
+- `apps/signal/src/rtc/signaling/endpoint.rs` — SHAs: `e6d5fddad2cc0e7a19097bda4f2830ce3b131144`, `3b381a711c619500ecd5eb58af1dbe435af3ffa5`; close commit (this commit).
+- `apps/signal/src/rtc/signaling/mod.rs` — SHAs: `e6d5fddad2cc0e7a19097bda4f2830ce3b131144`, `3b381a711c619500ecd5eb58af1dbe435af3ffa5`; close commit (this commit).
+- `apps/signal/src/rtc/signaling/room_lifecycle.rs` — SHA: `3b381a711c619500ecd5eb58af1dbe435af3ffa5`; close commit (this commit).
+- `apps/signal/src/initializers/initialize_socketio.rs` — SHA: `3b381a711c619500ecd5eb58af1dbe435af3ffa5`; close commit (this commit).
+- `apps/signal/Cargo.toml` — SHAs: `e6d5fddad2cc0e7a19097bda4f2830ce3b131144` (kv feature + 7 [[test]] targets), `3b381a711c619500ecd5eb58af1dbe435af3ffa5` (wiring target); foreign mediasoup hunk unstaged, not this slice; close commit (this commit).
+- `apps/signal/tests/rtc_jetstream_seam.rs`, `rtc_jetstream_crud.rs`, `rtc_jetstream_restart.rs`, `rtc_jetstream_rejoin.rs`, `rtc_jetstream_tombstone.rs`, `rtc_jetstream_tenant.rs`, `rtc_jetstream_grace.rs` (NEW) — SHA: `e6d5fddad2cc0e7a19097bda4f2830ce3b131144`; close commit (this commit).
+- `apps/signal/tests/rtc_jetstream_wiring.rs` (NEW) — SHA: `3b381a711c619500ecd5eb58af1dbe435af3ffa5`; close commit (this commit).
+- `apps/signal/tests/rtc_turn_revoke.rs`, `rtc_graceful_teardown.rs`, `rtc_media_plane.rs` — SHA: `e6d5fddad2cc0e7a19097bda4f2830ce3b131144`; close commit (this commit).
+- `docs/tickets/TKT-207r-jetstream-adapter.md` (this file) — SHAs: `e6d5fddad2cc0e7a19097bda4f2830ce3b131144`, `3b381a711c619500ecd5eb58af1dbe435af3ffa5`, `2c1ce2c774ace57cbee8b02a9936af139da3da86`, close commit (this commit).
+- `docs/sessions/2026-11-04.md` — SHAs: `e6d5fddad2cc0e7a19097bda4f2830ce3b131144`, `3b381a711c619500ecd5eb58af1dbe435af3ffa5`, `2c1ce2c774ace57cbee8b02a9936af139da3da86`, close commit (this commit).
+- `docs/tickets/README.md` — 207r index row open → done, close commit (this commit).
 
 ## Risks / open questions (W2)
 
