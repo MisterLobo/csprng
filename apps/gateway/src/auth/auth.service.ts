@@ -22,6 +22,7 @@ import {
   type WrappedKeysBlobs,
 } from './backends';
 import type { CallerContext } from '../tenant-journey/jwt-hook';
+import type { Request } from 'express';
 import {
   extractBearerToken,
   readCallerSubject,
@@ -734,6 +735,49 @@ export class AuthProxyService {
           );
         }
         this.translate('provider_pubkey.fetch', ctx, err, Date.now() - started);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * TKT-207x: mint a join ticket via Core `IssueSessionTicket` (once) and
+   * return `{ticket, expiresAt}` verbatim. Thin-proxy discipline: the
+   * bearer rides as opaque gRPC metadata (never interpreted/logged), the
+   * resolved tenant rides as `x-tenant-id` metadata via the backend method's
+   * `tenantMetadataFor` merge (Core fails closed when it is absent), and
+   * the Gateway verifies nothing locally and holds no join-ticket key.
+   * Logs carry request_id/route/outcome/latency only — never the bearer
+   * and never the ticket.
+   */
+  async issueSessionTicket(
+    input: { roomId: string; peerId: string },
+    ctx: AuthForwardContext,
+    req?: Request,
+  ): Promise<{ ticket: string; expiresAt: number }> {
+    const started = Date.now();
+    this.logger.log(`join_ticket.mint request_id=${ctx.requestId}`);
+    if (!this.core) {
+      this.unavailable(
+        'join_ticket.mint',
+        ctx,
+        'Core Auth backend unreachable (IssueSessionTicket): gRPC client not wired',
+      );
+    }
+    try {
+      const out = await (this.core as CoreAuthBackend).issueSessionTicket(
+        input,
+        backendContext(ctx),
+        req,
+      );
+      this.logger.log(
+        `join_ticket.mint request_id=${ctx.requestId} outcome=ok ` +
+          `latency_ms=${Date.now() - started}`,
+      );
+      return out;
+    } catch (err) {
+      if (err instanceof BackendError) {
+        this.translate('join_ticket.mint', ctx, err, Date.now() - started);
       }
       throw err;
     }

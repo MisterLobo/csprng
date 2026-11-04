@@ -8,6 +8,8 @@ import {
 import { Metadata, status } from '@grpc/grpc-js';
 import { firstValueFrom, TimeoutError, timeout } from 'rxjs';
 import type { ClientGrpc } from '@nestjs/microservices';
+import type { Request } from 'express';
+import { tenantMetadataFor } from '../tenant-context.middleware';
 import {
   AUTH_SERVICE_NAME,
   type AuthServiceClient,
@@ -203,6 +205,16 @@ export interface CoreAuthBackend {
     wrappedPrivkeyNonceLen: number;
     kekSaltLen: number;
   }>;
+  /** TKT-207x: mint a wave-1 join ticket via Core `IssueSessionTicket`.
+   *  The bearer rides `authorization: Bearer *** `tenantMetadataFor`
+   *  carries the resolved `x-tenant-id` (Core ignores the proto
+   *  `tenant_id` body field and fails closed when metadata is absent).
+   *  The ticket is forwarded verbatim, never verified/parsed/logged. */
+  issueSessionTicket(
+    input: { roomId: string; peerId: string },
+    ctx: BackendCallContext,
+    req?: Request,
+  ): Promise<{ ticket: string; expiresAt: number }>;
 }
 
 /**
@@ -897,6 +909,46 @@ export class CoreAuthGrpcBackend
       };
     } catch (err) {
       throw toBackendError('StoreProviderWrappedKeys', ctx, err);
+    }
+  }
+
+  /**
+   * TKT-207x: Core `IssueSessionTicket` thin client (opaque-ticket proxy).
+   * Metadata is `metadataFor(ctx)` (x-request-id + authorization opaque
+   * bearer forward) merged with `tenantMetadataFor(req)` via `metadata.set`
+   * — the only metadata assembly on the mint call, and the first auth-backend
+   * call site for `tenantMetadataFor`. The proto `tenant_id` body field is
+   * the resolved tenant or empty when unresolved; Core ignores it and reads
+   * the tenant from `x-tenant-id` metadata, refusing the mint fail-closed
+   * when that metadata is absent. The ticket is forwarded verbatim, never
+   * verified, parsed, or logged by the Gateway.
+   */
+  async issueSessionTicket(
+    input: { roomId: string; peerId: string },
+    ctx: BackendCallContext,
+    req?: Request,
+  ): Promise<{ ticket: string; expiresAt: number }> {
+    const tenantEntries = req ? tenantMetadataFor(req) : {};
+    const metadata = metadataFor(ctx);
+    for (const [key, value] of Object.entries(tenantEntries)) {
+      metadata.set(key, value);
+    }
+    try {
+      const response = await firstValueFrom(
+        this.auth
+          .issueSessionTicket(
+            {
+              tenantId: tenantEntries['x-tenant-id'] ?? '',
+              roomId: input.roomId,
+              peerId: input.peerId,
+            },
+            metadata,
+          )
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return { ticket: response.ticket, expiresAt: response.expiresAt };
+    } catch (err) {
+      throw toBackendError('IssueSessionTicket', ctx, err);
     }
   }
 }

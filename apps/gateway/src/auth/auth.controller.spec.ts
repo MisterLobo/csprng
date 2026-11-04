@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { status } from '@grpc/grpc-js';
+import type { Metadata } from '@grpc/grpc-js';
 import { AddressInfo } from 'net';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -146,6 +147,11 @@ interface StubCalls {
   identity: Array<{ bearer: string | undefined }>;
   providerKeys: Array<{
     blobs: ProviderWrappedKeysBlobs;
+    bearer: string | undefined;
+  }>;
+  mintTicket: Array<{
+    roomId: string;
+    peerId: string;
     bearer: string | undefined;
   }>;
 }
@@ -301,6 +307,27 @@ function makeStubs(
         }
         return { userId: IDENTITY_USER_ID };
       },
+      issueSessionTicket: async (input, ctx) => {
+        calls.mintTicket.push({
+          roomId: input.roomId,
+          peerId: input.peerId,
+          bearer: ctx.bearerToken,
+        });
+        maybeFail('issueSessionTicket');
+        // Same mock-Core validation posture: no bearer means Core would
+        // deny UNAUTHENTICATED (generic 401 upstream). The ticket is a
+        // sentinel opaque value, never derived from the bearer.
+        if (!ctx.bearerToken) {
+          throw new BackendError(
+            status.UNAUTHENTICATED,
+            'IssueSessionTicket: missing credentials',
+          );
+        }
+        return {
+          ticket: 'sentinel-join-ticket-tkt207x',
+          expiresAt: 1700000000,
+        };
+      },
     },
   };
 }
@@ -400,6 +427,7 @@ describe('Auth thin-proxy gateway slice', () => {
       mintBootstrap: [],
       identity: [],
       providerKeys: [],
+      mintTicket: [],
     };
     const stubs = makeStubs(calls);
     const started = await startApp(stubs);
@@ -753,6 +781,7 @@ describe('Auth thin-proxy gateway slice', () => {
         mintBootstrap: [],
         identity: [],
         providerKeys: [],
+        mintTicket: [],
       };
       const stubs = makeStubs(localCalls, {
         fail: new BackendError(status.UNAVAILABLE, 'FetchWrappedKeys: down'),
@@ -909,6 +938,7 @@ describe('Auth thin-proxy gateway slice', () => {
         mintBootstrap: [],
         identity: [],
         providerKeys: [],
+        mintTicket: [],
       };
     }
 
@@ -1265,6 +1295,7 @@ describe('Auth thin-proxy gateway slice', () => {
         mintBootstrap: [],
         identity: [],
         providerKeys: [],
+        mintTicket: [],
       };
       const stubs = makeStubs(localCalls, {
         fail: new BackendError(status.UNAVAILABLE, 'StoreWrappedKeys: down'),
@@ -1471,6 +1502,7 @@ describe('Auth thin-proxy gateway slice', () => {
         mintBootstrap: [],
         identity: [],
         providerKeys: [],
+        mintTicket: [],
       };
       const stubs = makeStubs(localCalls, {
         fail: new BackendError(status.UNAVAILABLE, 'ReadCallerIdentity: down'),
@@ -1607,6 +1639,7 @@ describe('Auth thin-proxy gateway slice', () => {
         mintBootstrap: [],
         identity: [],
         providerKeys: [],
+        mintTicket: [],
       };
       const stubs = makeStubs(localCalls, {
         fail: new BackendError(
@@ -1647,6 +1680,7 @@ describe('Auth thin-proxy gateway slice', () => {
         mintBootstrap: [],
         identity: [],
         providerKeys: [],
+        mintTicket: [],
       };
       const revokedCalls: StubCalls = {
         startLogin: [],
@@ -1659,6 +1693,7 @@ describe('Auth thin-proxy gateway slice', () => {
         mintBootstrap: [],
         identity: [],
         providerKeys: [],
+        mintTicket: [],
       };
       const reuseModule = await Test.createTestingModule({
         controllers: [AuthController],
@@ -1987,6 +2022,7 @@ describe('Auth thin-proxy gateway slice', () => {
         mintBootstrap: [],
         identity: [],
         providerKeys: [],
+        mintTicket: [],
       };
       const stubs = makeStubs(calls);
       stubs.core.fetchWrappedKeys = async (input, ctx) => {
@@ -2138,6 +2174,143 @@ describe('Auth thin-proxy gateway slice', () => {
         expect(body['wrapped_own_data_key']).toBe('');
       } finally {
         await app.close();
+      }
+    });
+  });
+
+  describe('TKT-207x join-ticket mint route', () => {
+    const MINT_ALLOWED_ORIGIN = 'http://localhost:3000';
+    const MINT_SENTINEL_BEARER = 'sentinel-mint-bearer-7f3a-tkt207x';
+
+    it('TKT-207x mint: forwards bearer opaquely and never echoes it', async () => {
+      // Drive the REAL CoreAuthGrpcBackend against a fake gRPC client so
+      // the captured value is the actual `authorization` metadata
+      // metadataFor assembles (not just the service-layer ctx token).
+      const captured: Array<{
+        request: Record<string, unknown>;
+        metadata: Metadata;
+      }> = [];
+      const mintBackend = new CoreAuthGrpcBackend({
+        getService: <T>(): T =>
+          ({
+            issueSessionTicket: (
+              request: Record<string, unknown>,
+              metadata: Metadata,
+            ) => {
+              captured.push({ request, metadata });
+              return of({
+                ticket: 'sentinel-join-ticket-tkt207x',
+                expiresAt: 1700000000,
+              });
+            },
+          }) as unknown as T,
+        getClientByServiceName: () => ({ close: () => undefined }),
+      } as unknown as ClientGrpc);
+      mintBackend.onModuleInit();
+      const localCalls: StubCalls = {
+        startLogin: [],
+        finishLogin: [],
+        startRegistration: [],
+        finishRegistration: [],
+        exchange: [],
+        fetchKeys: [],
+        storeKeys: [],
+        mintBootstrap: [],
+        identity: [],
+        providerKeys: [],
+        mintTicket: [],
+      };
+      const stubs = makeStubs(localCalls);
+      const { app: mintApp, baseUrl: mintUrl } = await startApp({
+        signal: stubs.signal,
+        core: mintBackend,
+      });
+      let mintBody: Record<string, unknown> = {};
+      let mintStatus = 0;
+      const logged = await captureLogs(async () => {
+        const res = await postJson(
+          `${mintUrl}/api/v1/auth/join-ticket`,
+          { room_id: 'room-1', peer_id: 'peer-1' },
+          {
+            authorization: `Bearer ${MINT_SENTINEL_BEARER}`,
+            origin: MINT_ALLOWED_ORIGIN,
+          },
+        );
+        mintStatus = res.status;
+        mintBody = res.body;
+      });
+      try {
+        expect(mintStatus).toBe(200);
+        expect(captured.length).toBe(1);
+        expect(captured[0]?.metadata.get('authorization')).toEqual([
+          `Bearer ${MINT_SENTINEL_BEARER}`,
+        ]);
+        expect(JSON.stringify(mintBody)).not.toContain(MINT_SENTINEL_BEARER);
+        for (const line of logged) {
+          expect(line).not.toContain(MINT_SENTINEL_BEARER);
+        }
+      } finally {
+        await mintApp.close();
+      }
+    });
+
+    it('TKT-207x mint: drops absent Origin with no Core call', async () => {
+      const before = calls.mintTicket.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/join-ticket`,
+        { room_id: 'room-1', peer_id: 'peer-1' },
+        { authorization: 'Bearer some-jwt' },
+      );
+      expect(code).not.toBe(200);
+      expect(body['ticket']).toBeUndefined();
+      expect(calls.mintTicket.length).toBe(before);
+    });
+
+    it('TKT-207x mint: drops non-allowlisted Origin with no Core call', async () => {
+      const before = calls.mintTicket.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/join-ticket`,
+        { room_id: 'room-1', peer_id: 'peer-1' },
+        {
+          authorization: 'Bearer some-jwt',
+          origin: 'http://evil.example',
+        },
+      );
+      expect(code).not.toBe(200);
+      expect(body['ticket']).toBeUndefined();
+      expect(calls.mintTicket.length).toBe(before);
+    });
+
+    it('TKT-207x mint: response keys are exactly ticket and expires_at', async () => {
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/join-ticket`,
+        { room_id: 'room-1', peer_id: 'peer-1' },
+        {
+          authorization: 'Bearer some-jwt',
+          origin: MINT_ALLOWED_ORIGIN,
+        },
+      );
+      expect(code).toBe(200);
+      expect(Object.keys(body).sort()).toEqual(['expires_at', 'ticket']);
+    });
+
+    it('TKT-207x mint: bearer is not among response keys', async () => {
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/join-ticket`,
+        { room_id: 'room-1', peer_id: 'peer-1' },
+        {
+          authorization: `Bearer ${MINT_SENTINEL_BEARER}`,
+          origin: MINT_ALLOWED_ORIGIN,
+        },
+      );
+      expect(code).toBe(200);
+      const flat = JSON.stringify(body);
+      expect(flat).not.toContain(MINT_SENTINEL_BEARER);
+      for (const key of Object.keys(body)) {
+        expect(key).not.toContain(MINT_SENTINEL_BEARER);
+      }
+      for (const value of Object.values(body)) {
+        expect(String(value)).not.toContain(MINT_SENTINEL_BEARER);
       }
     });
   });

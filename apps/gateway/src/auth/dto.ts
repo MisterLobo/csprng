@@ -750,6 +750,57 @@ export interface IdentityRequest {
 }
 
 /**
+ * TKT-207x join-ticket edge DTO: `POST /api/v1/auth/join-ticket`.
+ *
+ * The request carries `{ room_id, peer_id }` only — never a `tenant_id`
+ * (the tenant arrives as `x-tenant-id` gRPC metadata, never in the body).
+ * Both fields are opaque wire strings (room join target / fresh per-mint
+ * peer handle); the Gateway never interprets them, only forwards them
+ * verbatim to Core `IssueSessionTicket`. Boundary check only: object body,
+ * both fields non-empty strings. Anything else is a 400.
+ *
+ * The response carries exactly the RPC's two fields as
+ * `{ ticket, expires_at }` — echoing the bearer never happens here;
+ * the bearer travels on the non-cookie `Authorization: Bearer ***`
+ * header (row-4 pinned encoding) and is forwarded as gRPC metadata only.
+ */
+
+export interface JoinTicketRequest {
+  roomId: string;
+  peerId: string;
+}
+
+export function parseJoinTicketBody(
+  body: unknown,
+): { input: JoinTicketRequest } | { failure: ValidationFailure } {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return {
+      failure: { code: 'validation_failed', message: 'request body required' },
+    };
+  }
+  const record = body as Record<string, unknown>;
+  const roomId = record['room_id'];
+  const peerId = record['peer_id'];
+  if (typeof roomId !== 'string' || roomId.length === 0) {
+    return {
+      failure: {
+        code: 'validation_failed',
+        message: 'room_id must be a non-empty string',
+      },
+    };
+  }
+  if (typeof peerId !== 'string' || peerId.length === 0) {
+    return {
+      failure: {
+        code: 'validation_failed',
+        message: 'peer_id must be a non-empty string',
+      },
+    };
+  }
+  return { input: { roomId, peerId } };
+}
+
+/**
  * Parse `POST /api/v1/auth/identity`. Boundary check only: the body
  * must be an empty object (Nest always parses one for POST with a JSON
  * payload). Absent (undefined/null), non-object, array, and non-empty

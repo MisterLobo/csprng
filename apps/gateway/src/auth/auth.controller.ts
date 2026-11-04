@@ -9,8 +9,10 @@ import {
   Logger,
   Param,
   Post,
+  Req,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import type { Request } from 'express';
 import { AuthProxyService, authContext } from './auth.service';
 import type { CoreToken } from './backends';
 import {
@@ -18,6 +20,7 @@ import {
   parseRefreshBody,
   parseValidateBody,
   parseEnrollBody,
+  parseJoinTicketBody,
   parseWrappedKeysBody,
   parseProviderWrappedKeysBody,
   parseIdentityBody,
@@ -42,6 +45,22 @@ import { Public } from './decorators';
  * Gateway holds no JWT state: `logout` is a stateless client-clear ack and
  * revocation itself is Core-side (`AuthService.RevokeToken`).
  */
+/**
+ * TKT-207x: fail-closed `Origin` allowlist for the mint route.
+ * Parses the same `CORS_ORIGIN` source as `main.ts:40-44`
+ * (comma-separated, default `http://localhost:3000`). This is NOT the
+ * `enableCors` surface — it is the route's own check, before any Core
+ * call. An absent or non-allowlisted `Origin` is dropped with no Core call;
+ * the only legitimate caller (TKT-207y) sets an explicit `Origin` naming
+ * the web app's origin.
+ */
+function mintAllowedOrigins(): string[] {
+  return (process.env.CORS_ORIGIN ?? 'http://localhost:3000')
+    .split(',')
+    .map((o) => o.trim())
+    .filter((o) => o.length > 0);
+}
+
 @Controller('v1/auth')
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);
@@ -422,6 +441,51 @@ export class AuthController {
     }
     const out = await this.auth.readCallerIdentity(ctx);
     return { user_id: out.userId };
+  }
+
+  /**
+   * TKT-207x: `POST /api/v1/auth/join-ticket` — mint a wave-1 join ticket
+   * via Core `IssueSessionTicket` and return `{ticket, expires_at}`
+   * unchanged in shape. Thin-proxy: boundary validation only (400 —
+   * `{room_id, peer_id}` only, never a tenant), the bearer rides the
+   * non-cookie `Authorization: Bearer ***` header and is forwarded opaquely
+   * as gRPC metadata (never interpreted/logged/echoed), the Gateway
+   * verifies nothing and holds no join-ticket key. Before any Core call,
+   * the fail-closed `Origin` allowlist (same `CORS_ORIGIN` parse as
+   * `main.ts:40`) drops absent/non-allowlisted callers with no Core call.
+   * Core refusal or hop failure errors with no ticket returned.
+   */
+  @Public()
+  @Post('join-ticket')
+  @HttpCode(200)
+  async joinTicket(
+    @Body() body: unknown,
+    @Req() req: Request,
+    @Headers('x-request-id') requestIdHeader?: string,
+    @Headers('authorization') authorization?: string,
+    @Headers('origin') origin?: string,
+  ): Promise<Record<string, unknown>> {
+    const requestId = requestIdHeader?.trim() || randomUUID();
+    if (!origin || !mintAllowedOrigins().includes(origin)) {
+      this.fail(
+        'origin_not_allowed',
+        'Origin not allowed',
+        requestId,
+        HttpStatus.FORBIDDEN,
+      );
+    }
+    const ctx = authContext(requestId, extractBearerToken(authorization));
+    const parsed = parseJoinTicketBody(body);
+    if ('failure' in parsed) {
+      this.fail(
+        parsed.failure.code,
+        parsed.failure.message,
+        requestId,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    const out = await this.auth.issueSessionTicket(parsed.input, ctx, req);
+    return { ticket: out.ticket, expires_at: out.expiresAt };
   }
 
   /**
