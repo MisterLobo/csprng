@@ -242,24 +242,36 @@ async function postSealedBooking(
   const ownDataKey = seq(0x31, 32);
   const crk = seq(0x11, 32);
   const kekSalt = seq(0x44, 32);
-  const kek = ceremony.deriveOwnDataKek(backend, { crk, salt: kekSalt, tenantId: 't_test', sub: 'sub-test-01' });
-  const { ct, nonce } = ceremony.wrapOwnDataKey(backend, { ownDataKek: kek, ownDataKey, tenantId: 't_test', sub: 'sub-test-01' });
-  await createBooking({
-    fields: FIELDS,
-    seal: {
-      bookingId: BOOKING_ID,
-      piiPlaintext: PII,
-      providerLongtermPubkey: provider.pubkey,
-      ownData: {
-        crk,
-        wrappedKey: ct,
-        wrappedNonce: nonce,
-        kekSalt,
-        tenantId: 't_test',
-        sub: 'sub-test-01',
+  const kek = ceremony.deriveOwnDataKek(backend, {
+    crk,
+    salt: kekSalt,
+    tenantId: 't_test',
+    sub: 'sub-test-01',
+  });
+  const { ct, nonce } = ceremony.wrapOwnDataKey(backend, {
+    ownDataKek: kek,
+    ownDataKey,
+    tenantId: 't_test',
+    sub: 'sub-test-01',
+  });
+  await createBooking(
+    {
+      fields: FIELDS,
+      seal: {
+        bookingId: BOOKING_ID,
+        piiPlaintext: PII,
+        providerLongtermPubkey: provider.pubkey,
+        ownData: {
+          crk,
+          wrappedKey: ct,
+          wrappedNonce: nonce,
+          kekSalt,
+        },
       },
     },
-  });
+    {},
+    { tenantId: 't_test', sub: 'sub-test-01' },
+  );
   return postedBody(spy);
 }
 
@@ -347,7 +359,9 @@ describe('AC3: the posted envelope is byte-faithful', () => {
       body['ephemeralConsumerPubkeyB64'],
     );
     // The retained copy is produced internally; only its presence is asserted.
-    expect(retainedCiphertextLt(recordFromPosted(body)).length).toBeGreaterThan(0);
+    expect(retainedCiphertextLt(recordFromPosted(body)).length).toBeGreaterThan(
+      0,
+    );
   });
 });
 
@@ -505,15 +519,33 @@ describe('AC7: per-booking freshness at the call site', () => {
         const ceremony = (require as any)('../crk/ceremony');
         const crk = seq(0x11, 32);
         const kekSalt = seq(0x44, 32);
-        const kek = ceremony.deriveOwnDataKek(backend, { crk, salt: kekSalt, tenantId: 't_test', sub: 'sub-test-01' });
+        const kek = ceremony.deriveOwnDataKek(backend, {
+          crk,
+          salt: kekSalt,
+          tenantId: 't_test',
+          sub: 'sub-test-01',
+        });
         const ownDataKey = seq(0x31, 32);
-        const { ct, nonce } = ceremony.wrapOwnDataKey(backend, { ownDataKek: kek, ownDataKey, tenantId: 't_test', sub: 'sub-test-01' });
-        return { crk, wrappedKey: ct, wrappedNonce: nonce, kekSalt, tenantId: 't_test', sub: 'sub-test-01' };
+        const { ct, nonce } = ceremony.wrapOwnDataKey(backend, {
+          ownDataKek: kek,
+          ownDataKey,
+          tenantId: 't_test',
+          sub: 'sub-test-01',
+        });
+        return { crk, wrappedKey: ct, wrappedNonce: nonce, kekSalt };
       })(),
     };
 
-    await createBooking({ fields, seal });
-    await createBooking({ fields, seal });
+    await createBooking(
+      { fields, seal },
+      {},
+      { tenantId: 't_test', sub: 'sub-test-01' },
+    );
+    await createBooking(
+      { fields, seal },
+      {},
+      { tenantId: 't_test', sub: 'sub-test-01' },
+    );
 
     expect(spy).toHaveBeenCalledTimes(2);
     const first = postedBody(spy, 0);
@@ -562,23 +594,37 @@ describe('AC9: backend-absence honesty', () => {
   it('connection refusal surfaces as isBackendAbsent, never a booking', async () => {
     const spy = mockGatewayUnreachable();
 
-    const err = await createBooking({
-      fields: FIELDS,
-      seal: {
-        bookingId: BOOKING_ID,
-        piiPlaintext: PII,
-        providerLongtermPubkey: provider.pubkey,
-        ownData: (() => {
-        const ceremony = (require as any)('../crk/ceremony');
-        const crk = seq(0x11, 32);
-        const kekSalt = seq(0x44, 32);
-        const kek = ceremony.deriveOwnDataKek(backend, { crk, salt: kekSalt, tenantId: 't_test', sub: 'sub-test-01' });
-        const ownDataKey = seq(0x31, 32);
-        const { ct, nonce } = ceremony.wrapOwnDataKey(backend, { ownDataKek: kek, ownDataKey, tenantId: 't_test', sub: 'sub-test-01' });
-        return { crk, wrappedKey: ct, wrappedNonce: nonce, kekSalt, tenantId: 't_test', sub: 'sub-test-01' };
-      })(),
+    const err = await createBooking(
+      {
+        fields: FIELDS,
+        seal: {
+          bookingId: BOOKING_ID,
+          piiPlaintext: PII,
+          providerLongtermPubkey: provider.pubkey,
+          ownData: (() => {
+            const ceremony = (require as any)('../crk/ceremony');
+            const crk = seq(0x11, 32);
+            const kekSalt = seq(0x44, 32);
+            const kek = ceremony.deriveOwnDataKek(backend, {
+              crk,
+              salt: kekSalt,
+              tenantId: 't_test',
+              sub: 'sub-test-01',
+            });
+            const ownDataKey = seq(0x31, 32);
+            const { ct, nonce } = ceremony.wrapOwnDataKey(backend, {
+              ownDataKek: kek,
+              ownDataKey,
+              tenantId: 't_test',
+              sub: 'sub-test-01',
+            });
+            return { crk, wrappedKey: ct, wrappedNonce: nonce, kekSalt };
+          })(),
+        },
       },
-    }).catch((e: unknown) => e);
+      {},
+      { tenantId: 't_test', sub: 'sub-test-01' },
+    ).catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(JourneyApiError);
     expect((err as JourneyApiError).code).toBe('gateway_unreachable');

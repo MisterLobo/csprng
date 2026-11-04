@@ -91,14 +91,14 @@ export interface BookingSealInput {
   /** 32 B provider long-term public key, caller-supplied. */
   readonly providerLongtermPubkey: Uint8Array;
   /** Own-data recovery material. Absent → Phase-0 degradation. */
-  readonly ownData: {
-    readonly crk: Uint8Array;
-    readonly wrappedKey: Uint8Array;
-    readonly wrappedNonce: Uint8Array;
-    readonly kekSalt: Uint8Array;
-    readonly tenantId: string;
-    readonly sub: string;
-  };
+  readonly ownData: OwnData;
+}
+
+export interface OwnData {
+  readonly crk: Uint8Array;
+  readonly wrappedKey: Uint8Array;
+  readonly wrappedNonce: Uint8Array;
+  readonly kekSalt: Uint8Array;
 }
 
 /** What a booking-create caller supplies. */
@@ -122,16 +122,27 @@ function isAllZero(bytes: Uint8Array): boolean {
  * The backend is loaded here, on the sealed path only: a Phase-0 create has
  * no reason to initialize a WASM module it will not use.
  */
+/** Internal seal options — server-resolved identity, never from client body. */
+interface SealCtx {
+  readonly tenantId: string;
+  readonly sub: string;
+}
+
 async function sealHandoffForProvider(
   seal: BookingSealInput,
+  ctx: SealCtx,
 ): Promise<BookingHandoff> {
   const backend = await loadCryptoBackend();
-  const ownDataKey = openOwnDataKey(backend, seal.ownData);
+  const ownDataKey = openOwnDataKey(backend, {
+    ...seal.ownData,
+    tenantId: ctx.tenantId,
+    sub: ctx.sub,
+  });
   const sealedLt = sealOwnDataCiphertext(backend, {
     ownDataKey,
     piiPlaintext: seal.piiPlaintext,
-    tenantId: seal.ownData.tenantId,
-    sub: seal.ownData.sub,
+    tenantId: ctx.tenantId,
+    sub: ctx.sub,
     bookingId: seal.bookingId,
   });
   // Two of the four context fields are the ceremony's own OUTPUTS — the
@@ -171,8 +182,8 @@ async function sealHandoffForProvider(
   const wrapped = wrapEphemeralConsumerPrivkey(backend, {
     ownDataKey,
     ephemeralPrivkey: sealed.ephemeral.privateHalfForDerivation(),
-    tenantId: seal.ownData.tenantId,
-    sub: seal.ownData.sub,
+    tenantId: ctx.tenantId,
+    sub: ctx.sub,
     bookingId: seal.bookingId,
   });
   // The projection is the only encoder: the record's bytes become these
@@ -226,11 +237,17 @@ function bookingRequestBody(
 export async function createBooking(
   input: CreateBookingInput,
   opts: RequestOptions = {},
+  sealCtx?: SealCtx,
 ): Promise<BookingView> {
   const seal = input.seal;
   if (!seal) {
     return postBooking(bookingRequestBody(input.fields, null), opts);
   }
-  const handoff = await sealHandoffForProvider(seal);
+  if (!sealCtx) {
+    throw new Error(
+      'booking: sealCtx (tenantId, sub) required for sealed path',
+    );
+  }
+  const handoff = await sealHandoffForProvider(seal, sealCtx);
   return postBooking(bookingRequestBody(input.fields, handoff), opts);
 }
