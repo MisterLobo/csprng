@@ -7,7 +7,7 @@
 - **Tags:** backend, booking, gateway
 - **Status:** open
 - **Responsible agent:** supervisor
-- **Agents (lifecycle):** supervisor (author/cutter)
+- **Agents (lifecycle):** supervisor (author/cutter), backend-dev (implementer)
 - **Created:** 2026-11-03
 - **Linked sessions:** `docs/sessions/2026-11-03.md`
 - **Parent:** TKT-051 (booking journey family; this child rides the same lane as TKT-051s/TKT-051u — gateway create-leg contract shape)
@@ -61,6 +61,13 @@ Pinned contract decisions (implementer does not re-derive these):
 | 2026-11-03 | Gateway emits `expires_at` mapped from `hold_expires_at`, absent when absent. | The web's consumed type names the field `expires_at`; renaming the wire key would force a 155b follow-up. Absent-not-null keeps the no-timer fallback intact on any non-PENDING/HELD edge. | Emitting always with a sentinel (rejected: fabricates a countdown on states without timers — splits brain with the engine). |
 | 2026-11-03 | `created_at` stamped at transition-build time in the immediate response. | Fire-and-forget means no persisted row yet; the saga stamps the row at persistence — same source of truth materially. | Leaving `created_at` empty until persistence (rejected: that is the defect being fixed). |
 | 2026-11-03 | Replay semantics: the anchor for `hold_expires_at` is the answer's `created_at` (build instant on a fresh transition, the persisted record's stamp on an idempotent replay) — never the replay's build instant. | The saga returns the EXISTING record on a same-key replay (saga.go:878), so a replay can answer HELD/CONFIRMED/EXPIRED long after the original create; deriving from the replay's now would yield `now + 48h` while the engine's real Timer-B is anchored at the original creation — the split-brain this ticket exists to prevent. The timers themselves stay 188b's lane; this row only pins which instant the derived value anchors to. | Re-stamping on replay (rejected: fabricates a fresh 48h window on every replayed response). |
+| 2026-11-04 | Field number 13 supersedes the pinned 12: `hold_expires_at = 13` on BookingView, not 12. | Field 12 was taken by `booking_envelope = 12` (TKT-051q) after this ticket was cut — the Risks section's "field 12 unoccupied, verified at cut" no longer held at implementation time, and 13 is the next free number on the message; wire semantics, comment, and everything else follow the pinned shape unchanged. | Keeping 12 (rejected: reuses a live wire number and corrupts decoding of existing responses). |
+| 2026-11-04 | The two create-response builders share one assembler (`buildCreateBookingResponseWith`) plus a `holdExpiryPtr` helper, instead of duplicating the stamp+derive logic in both. | Both builders performed byte-identical view assembly and the derivation rule is identical per answered status; one implementation removes builder drift between the fire-and-forget and direct legs (the exact drift class this ticket exists to close). | Duplicating the rule in both builders (rejected: two copies of the same anchor arithmetic to keep in sync). |
+| 2026-11-04 | Gateway envelope built as a typed object with `expires_at` added conditionally, never emitted as always-present. | Absent-not-null keeps the pre-existing exact-keys spec and the web no-timer fallback green, and declaring the optional key at the construction site documents the wire shape where the next reader looks. | Emitting `expires_at` unconditionally (rejected: undefined leak on the JSON body, or a fabricated value on states without a timer). |
+| 2026-11-04 | Gateway TS stub regenerated in the working tree only, not committed. | `src/proto/` is a gitignored build artifact under TKT-058 (only the two legacy TKT-051a files are tracked) and the staged-blob commit attempt tripped lint-staged's hide-unstaged-changes flow twice; the committed slice is proto source + Go stub + core + gateway controller, matching the TKT-290 stub-policy precedent. AC3's grep runs against the working tree and passes there. | Committing the regenerated TS (rejected: sweeps another lane's formatting churn and misattributes TKT-051q's `booking_envelope` lines, and never lands through the hook). |
+| 2026-11-04 | AC2 bar-form mismatch recorded, bar NOT edited by the implementer. | The filtered jest summary reads `Tests: 34 skipped, 2 passed` — skipped-first ordering cannot match the bar's `^Tests:\s+[2-9]` anchor, so the bar as written exits 1 although both hold-expiry cases pass (`bunx jest src/booking -t "hold expiry forwarding"` → 2 passed, 0 failed). Bar edits belong to the testing/QA/lead lanes; a disclosed red bar beats a fabricated green one. | Silently editing the pinned bar (rejected: the implementer does not re-derive pinned terms). |
+| 2026-11-04 | No migration: derived field only — migration-policy §0 scope review confirms out-of-scope. | The diff touches no models, no migration files, no stores: `hold_expires_at` is computed at response-build time from the engine's Timer constants and never persisted, so the Go-first chain never triggers. | Persisted column (rejected: already decided against at cut — schema churn for a computable fact). |
+| 2026-11-04 | Two lint-staged automatic-backup stashes (767f8c5f, 35004f67) left in place, holding the whole dirty tree from the two failed `booking.ts` commit attempts; nothing dropped. | The backups duplicate live worktree state at capture time and `booking.ts` was restored from the backup byte-for-byte, but deleting a tree-sized snapshot that includes other lanes' uncommitted work, without its owners, is riskier than leaving a named stash entry. | Dropping the stashes (rejected: unrecoverable deletion of other lanes' work on my lane's unverified assumption of completeness). |
 
 ## Acceptance criteria
 
@@ -76,11 +83,17 @@ Commands above are complete as written from the repo root or the named app direc
 
 ## Verification
 
-Commands run and their evidence (implementer pastes outputs at close):
+Implementer scoped runs (2026-11-04; testing/QA/lead lanes re-run and adjudicate at close):
 
-```
-<each AC bar, pasted with exit code and summary>
-```
+AC1 (core derivation): `go test ./internal/server/ -run ImmediateCreateResponse -v -count=1` from `apps/core` → exit 0; PASS lines: 4 (`--- PASS` count 4). Tests: FreshCreateStampsCreatedAt (both builders), PendingYieldsTimerAExpiry, HeldYieldsTimerBExpiry, ExcludesExpiryOnNonHoldStatus.
+
+AC2 (gateway forwarding): `grep -c "expires_at (hold expiry forwarding)" src/booking/booking.controller.spec.ts` → 1. `bunx jest src/booking -t "hold expiry forwarding"` → 2 passed, 0 failed; full file suite `bunx jest src/booking/booking.controller.spec.ts` → 12 passed, 12 total. DISCLOSED BAR-FORM MISMATCH: the bar's `grep -E '^Tests:\s+[2-9][0-9]* passed'` exits 1 because jest's filtered summary prints `Tests: 34 skipped, 2 passed, 36 total` (skipped-first ordering never matches the anchor). The cases themselves pass; see decision row 2026-11-04 (bar not edited by the implementer — testing/QA/lead adjudicate).
+
+AC3 (wire + staging hygiene): `grep -rln "holdExpiresAt" apps/gateway/src/proto/` → `src/proto/csprng/booking/v1/booking.ts`, exit 0. `npx tsc --noEmit -p tsconfig.app.json` in `apps/gateway` → exit 0. `npx eslint` on touched paths → 0 errors (pre-existing style warnings only). NOTE: gateway TS stub regenerated in the working tree only (gitignored build artifact per TKT-058); the committed slice is proto source + Go stub + core + gateway controller (decision row 2026-11-04).
+
+AC4 (core static + suite gates): `go build ./...` exit 0, `go vet ./...` exit 0, `gofmt -l` on touched Go files empty, `go test ./internal/booking/... -count=1` → ok (`github.com/csprng/core/internal/booking 0.091s`). Codegen: `buf generate --template buf.gen.yaml --path ../../proto/csprng/booking/v1/booking.proto` (cwd `apps/core`) exit 0; pb.go diff limited to the new field + descriptor bytes. Migration-policy scope review: no model/migration/store touched (decision row 2026-11-04).
+
+Commits (this slice): `4456abf9` proto + Go stub (Gate-Override: one logical contract change), `1d53dcd7` core derivation + tests, `cddb4ba7` gateway forwarding + specs. AC5 live-contract probe: not run (bench not probed by this lane; left for lead close, waivable per ticket).
 
 ## Files touched (TKT-051v)
 
