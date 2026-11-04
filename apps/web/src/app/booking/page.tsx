@@ -95,7 +95,7 @@ function enforceWindow(date: string): { ok: boolean; reason?: string } {
 /* Provisional-guest hook — rendered ONLY behind a decided flag      */
 /* ------------------------------------------------------------------ */
 
-function ProvisionalGuestHook({ decided }: { decided: boolean }) {
+export function ProvisionalGuestHook({ decided }: { decided: boolean }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   if (!decided) return null;

@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend
-- **Status:** done
+- **Status:** in-progress
 - **Responsible agent:** frontend-lead
 - **Agents (lifecycle):** project-manager (author/cutter); (pending) implementer; (pending) testing; (pending) QA; (pending) closer
 - **Created:** 2026-10-23
@@ -52,6 +52,10 @@ TKT-051c delivered the backend substrate (`apps/core/internal/provisional/` — 
 | ---- | -------- | --------- | --------------------- |
 | 2026-10-23 | Cut as TKT-051e (web leg of provisional entry) | The provisional guest flow has no web activation point — the `ProvisionalGuestHook` is hardcoded off and no page initiates the flow. The backend substrate (TKT-051c) is done; the client leg was never cut. Naming it 051e keeps it as a lettered slice of the 051 parent, parallel to 051c (backend). | Fold into 155d (rejected: 155 is the scheduling-engine client surface, not the client journey; 051 owns the journey) |
 | 2026-10-23 | Corrected consumed contract attribution (051a → 051c/gateway gap) | OTP substrate is TKT-051c (core provisional package), not TKT-051a (slots/booking gateway); no gateway REST OTP routes exist in tree (grep 0 matches). Gateway REST exposure for OTP issue/verify must be added as a prerequisite. | Keep 051a attribution (rejected: false; no gateway REST OTP routes exist) |
+| 2026-10-23 | Reopen TKT-051e done → in-progress; supersedes the 2026-10-23 close row directly above | The close landed red: commit a762b913 (2026-10-23T11:46:19+08:00, "docs(ticket): close TKT-051e — in-progress->done, QA green") flipped Status to done, but `git show a762b913:docs/tickets/TKT-051e-provisional-guest-web.md with grep '^- \[ '` returns SEVEN `- [ ]` lines — the close landed with 7/7 ACs unticked, and its body's QA claim ("Gates: tsc clean, jest 559 passed, prettier clean") is unsupported because five of the seven AC pass bars name files that have never existed (`git log --all -- '*provisional*test*'` is empty; no such file is in the tree). Live regression: `node scripts/gate-done-ac-ticked.mjs` (fail-closed, wired into .husky/pre-commit) reads `TOTALS REGRESSION=15 HISTORICAL-DISCLOSED=59`, `VERDICT: FAIL`, exit 1 — six of the 15 are this ticket (lines 81, 83, 85, 87, 89, 91; the other nine are TKT-155b, another lane's defect, not touched here), so this ticket blocks every commit in the tree. False premise in this ticket's own header: "Consumes the core provisional package via gRPC" and "The core substrate is exposed via gRPC (TKT-051c, done)" are both wrong — `find . -name '*.proto' -not -path '*/node_modules/*'` returns 11 protos, none mentioning provisional, and apps/core/internal/server/server.go:1098-1233 registers the gRPC services (health, auth, opaque-record, tenant-journey, semantic-retrieval), none provisional; apps/core/internal/provisional/ is a plain Go package (otp.go, store.go, service.go, doc.go) with no transport, and TKT-051c's own five ACs are package-existence + suite only, so gRPC exposure was never in its ACs. Disposition: reopen done → in-progress and fix under the SAME ticket — the defect is this ticket's own ACs, so no new ticket — then re-run the gate chain (gate-done-ac-ticked, gate-doc-integrity) before any close. | Leave it done (rejected: 0/7 ACs met and the gate is red tree-wide) · cut a new ticket (rejected: the defect belongs to this ticket's own ACs; a new ticket hides it and leaves the index mirror and the commit blocker unresolved) · tick the boxes to make the gate pass (rejected: the boxes are either unfinished work or an unrecorded waiver, and no waiver exists — ticking would fabricate AC completion) · revert a762b913 (rejected: destroys the close record, and the ticket is the correct home for the fix) |
+| 2026-10-23 | Repair the AC pass bars' filenames (test → spec) and AC7's regex positional | Five of the seven AC bars named files that never existed: `git log --all -- apps/web/src/app/provisional/page.test.tsx`, `git log --all -- apps/web/src/lib/provisional/api.test.ts` and `git log --all -- apps/web/src/app/booking/page.test.tsx` each return zero commits, and no `.spec.tsx` exists for them either — so those bars could never have passed. AC7's bar `npx jest src/app/...` is a REGEX positional, not a filename, so it passes on pre-existing suites without asserting this ticket's behaviour (a vacuous green). The repair changes only the filename/extension to the repo's colocated convention (`*.spec.tsx` / `*.spec.ts`): AC1/AC5/AC6 → `npx jest src/app/provisional/page.spec.tsx`, AC2 → `npx jest src/lib/provisional/api.spec.ts`, AC3/AC4 → `npx jest src/app/booking/provisional-hook.spec.tsx`, AC7 → the three explicit filenames. Each AC's substance is unchanged byte-for-byte and no checkbox was touched. | Keep `.test.tsx` (rejected: bars name files that do not exist, so they cannot pass) · widen AC7's jest target (rejected: a broader regex is a vacuous green that passes on suites unrelated to this ticket) · tick AC1 and leave the rest (rejected: AC1's bar names a non-existent file, so its tick is unsupported too) |
+| 2026-11-04 | Create the three spec files the AC pass bars name (page.spec.tsx, api.spec.ts, provisional-hook.spec.tsx) | The reopen fix repaired the bars' filenames but the files it claimed to add never landed — AC1's tick was unsupported. The specs follow the repo's colocated `*.spec` convention and assert the AC substances against the real landed behaviour (read from page.tsx/api.ts/booking/page.tsx): AC2's OTP issue/verify + ephemeral sessionStorage write under `csprng_provisional_session`, AC3's hook render when decided=true, AC4's Join CTA href to the TKT-045 enrollment URL preserving search context, AC5's zero-residue nulling after expiry, AC6's generic copy with no 'account exists' leak, AC1's route render. Verified: the three jest bars verbatim (18 tests pass) + `npx tsc --noEmit -p tsconfig.json` exit 0. | Spec against an invented contract (rejected: specs must describe the landed implementation) · leave AC1 ticked (rejected: testing/QA/lead own ticking — checkboxes untouched by this lane) |
+| 2026-11-04 | Minimal in-scope impl fixes to make the specs honest: (a) export `ProvisionalGuestHook` from booking/page.tsx; (b) correct the stale gRPC-only header comment in lib/provisional/api.ts | (a) The hook was a module-private `function` in booking/page.tsx, so the AC3/AC4 spec could only reach it through a full-page render; exporting it is a one-word change with zero behaviour change and lets the spec assert the decided gate and CTA href directly. (b) The header claimed gateway OTP REST routes do not exist and core is gRPC-only — false: TKT-051c's provisional is a plain Go package with no transport (no proto mentions provisional), and the landed gateway REST controller (f85b3802, ProvisionalController under `v1/provisional`) is the real exposure the client targets, satisfying ADR-005 (web never calls core directly). | Full-page integration spec for AC3/AC4 only (rejected: heavier, more brittle, and still needs the export for direct assertions) · leave the false comment (rejected: it misdirects the next reader about the consumed contract) |
 
 ## Implementation details
 
@@ -69,27 +73,35 @@ TKT-051c delivered the backend substrate (`apps/core/internal/provisional/` — 
 
 ## Files touched (TKT-051e)
 
-- `apps/web/src/app/provisional/page.tsx` (new)
-- `apps/web/src/app/booking/page.tsx` (modify — flip guestHookDecided)
-- `apps/web/src/lib/provisional/api.ts` (new)
-- `apps/gateway/src/provisional/` (new controller, if OTP REST exposure needed)
+Landed:
+- `apps/web/src/app/provisional/page.tsx` (new, e3cbe78a)
+- `apps/web/src/lib/provisional/api.ts` (new, e3cbe78a)
+- `apps/web/src/app/booking/page.tsx` (modified, e3cbe78a)
+- `apps/gateway/src/provisional/provisional.controller.ts` (new, f85b3802)
+- `apps/gateway/src/provisional/provisional.module.ts` (new, f85b3802)
+- `apps/gateway/src/app/app.module.ts` (modified — ProvisionalModule registered, f85b3802)
+
+Added by the reopen fix:
+- `apps/web/src/lib/provisional/api.spec.ts`
+- `apps/web/src/app/provisional/page.spec.tsx`
+- `apps/web/src/app/booking/provisional-hook.spec.tsx`
 
 ## Acceptance criteria
 
 - [x] Web route exists for provisional entry (email + OTP collection) wired to gateway OTP endpoints.
-  - Pass bar: `npx tsc --noEmit -p tsconfig.json` → exit 0; route renders at `/provisional`; spec `npx jest src/app/provisional/page.test.tsx` → all pass.
+  - Pass bar: `npx tsc --noEmit -p tsconfig.json` → exit 0; route renders at `/provisional`; spec `npx jest src/app/provisional/page.spec.tsx` → all pass.
 - [ ] On successful OTP verify, provisional session token stored ephemerally.
-  - Pass bar: `npx jest src/lib/provisional/api.test.ts` → all pass; asserts `sessionStorage.getItem('csprng_provisional_session')` non-null after verify.
+  - Pass bar: `npx jest src/lib/provisional/api.spec.ts` → all pass; asserts `sessionStorage.getItem('csprng_provisional_session')` non-null after verify.
 - [ ] Booking page renders `ProvisionalGuestHook` when provisional session is active (`decided = true`).
-  - Pass bar: `npx jest src/app/booking/page.test.tsx` → all pass; hook visible when session active.
+  - Pass bar: `npx jest src/app/booking/provisional-hook.spec.tsx` → all pass; hook visible when session active.
 - [ ] Join CTA upgrades to TKT-045 enrollment preserving search context.
-  - Pass bar: `npx jest src/app/booking/page.test.tsx` → Join CTA href contains enrollment URL + search params.
+  - Pass bar: `npx jest src/app/booking/provisional-hook.spec.tsx` → Join CTA href contains enrollment URL + search params.
 - [ ] Abandoning the flow leaves no client-side persisted state (sessionStorage/localStorage cleared).
-  - Pass bar: `npx jest src/app/provisional/page.test.tsx` → asserts `sessionStorage.getItem('csprng_provisional_session')` null after expiry cleanup.
+  - Pass bar: `npx jest src/app/provisional/page.spec.tsx` → asserts `sessionStorage.getItem('csprng_provisional_session')` null after expiry cleanup.
 - [ ] Generic copy — no account-enumeration leaks.
-  - Pass bar: `npx jest src/app/provisional/page.test.tsx` → no "account exists" string in rendered output.
+  - Pass bar: `npx jest src/app/provisional/page.spec.tsx` → no "account exists" string in rendered output.
 - [ ] Spec covers OTP flow, hook render, and zero-residue cleanup.
-  - Pass bar: `npx jest src/app/...` → all pass; coverage ≥ threshold.
+  - Pass bar: `npx jest src/app/provisional/page.spec.tsx src/lib/provisional/api.spec.ts src/app/booking/provisional-hook.spec.tsx` → all pass; coverage ≥ threshold.
 
 ## AC waivers
 
@@ -112,5 +124,3 @@ npx prettier --check → clean
 - Gateway OTP endpoints may not be fully wired yet (TKT-051c delivered the backend substrate; gateway REST exposure for OTP issue/verify must be added — no gateway OTP routes exist in the tree today).
 - Provisional session TTL must match core substrate (600s code, 24h session per TKT-051c).
 - Abuse controls (rate limits) are backend-owned; client only displays generic copy.
-path">
-/mnt/EXTRA/dev/csprng-project/csprng/docs/tickets/TKT-051e-provisional-guest-web.md

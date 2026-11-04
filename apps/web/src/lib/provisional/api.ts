@@ -1,9 +1,10 @@
 /**
  * Provisional-guest API client (TKT-051e).
  *
- * OTP issue/verify via gateway REST. Note: gateway OTP REST routes do not
- * exist yet (core provisional is gRPC-only); this client targets the
- * assumed paths and is a dependency on the gateway controller work.
+ * OTP issue/verify via gateway REST (apps/gateway/src/provisional/,
+ * ProvisionalController). The core provisional package (TKT-051c) is a plain
+ * Go package with no transport; the gateway REST controller is the exposure
+ * this client targets — web never calls core directly (ADR-005).
  */
 
 import {
