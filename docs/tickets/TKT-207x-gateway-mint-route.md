@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** project-manager (next action: dispatch)
 - **Agents (lifecycle):** project-manager (author/cutter, 2026-11-04); backend-dev (implementer lane, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-04
@@ -83,6 +83,7 @@ Deferred row 11: "The gateway's mint route + one new method on the existing `Cor
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-11-04 | **Cut as TKT-207x under TKT-207: ADR-022b Deferred row 11 (gateway mint route + one backend method).** | M2 puts the mint edge on the gateway's existing Core-auth seam; the route is the build that lands the decided shape (D1's trigger). One route + one method, not a new edge. Lettered child per the family convention. | Number it 313 (rejected: the family's children are lettered) / merge into TKT-207y (rejected: the gateway route and the app route are two hops with three-owner boundaries; merging would collapse the CSRF boundary this ticket's Origin allowlist shares) |
 | 2026-11-05 | **Promotion pre-flight pass-1 fix set (dual HOLD, impl grade C+).** AC3 re-scoped to the mint path with a positive sentinel test (corpus-wide negative grep dropped — it false-failed on comments/spec text at `apps/gateway/src/auth/`); AC6 re-worded to "the mint route/method performs no verification" and scoped to the two mint files (middleware verify at `auth.middleware.ts:55`/`:155` is load-bearing and out of scope — the old corpus bar false-failed on it); AC4/AC5 split into single-outcome named tests in `apps/gateway/src/auth/auth.controller.spec.ts` with the mandatory awk passed-count form (bare `jest -t` exits 0 all-skipped when absent, verified); contract pins landed (Origin allowlist = `CORS_ORIGIN` at `main.ts:40`, tenant body-field = resolved-or-empty with Core ignoring proto `tenant_id`, metadata-merge seam `metadataFor` + `tenantMetadataFor`, row-4 encoding pinned as `Authorization: Bearer` header with owner backend-dev gateway lane / trigger row-11 DTO); citations corrected (`auth.controller.ts:405`, `backends.ts:527`, `:322-329`, `:810`); roster supervisor dropped (project-manager author/cutter); Reproduction moved before Implementation details; Linked sessions marked `(none yet)` (phantom pointer — session commit blocked by foreign gate-path-leak hunk at `docs/sessions/2026-11-04.md:601`, foreign lines unedited); bare TKT-129 cite linked. Status stays draft. | Pass-1 dual HOLD blockers 1-5 + lifecycle 1-9 (merged fix set, brief in scratch cache). | Leaving the corpus greps (rejected: red-by-construction on comments and load-bearing middleware); leaving AC4/AC5 compound prose (rejected: unmechanical); appending a session section to 2026-11-04.md (rejected: gate-path-leak foreign hunk blocks the commit and the stamp would be backdated — marked `(none yet)` instead) |
+| 2026-11-05 | **Promotion draft to open (dual ACCEPT, pass 2).** Technical grade B and lifecycle ACCEPT close promotion pass 2, so the loop closes 2 of max 10 and Status moves draft to open; README and parent TKT-207 map cells mirror open in the same atomic commit. | Dual ACCEPT is the promotion entry condition; both verdicts were already recorded in the brief at HEAD 711e81cd, so this lane only mirrors them, it does not re-grade. | Holding at draft (rejected: would strand an accepted ticket below its decided state) / promoting on a single verdict (rejected: the loop requires dual ACCEPT) |
 
 ## Acceptance criteria
 
@@ -124,6 +125,7 @@ same command piped to awk '/^Tests: / && /[1-9][0-9]* passed/ && !/failed/ {foun
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-04 | supervisor (author/cutter) | Cut: ticket filed, no code landed | Status `draft`; QA gates pending (`pending` roster) |
 | 2026-11-05 | backend-dev (pass-1 fix lane) | Promotion pre-flight pass-1 fix: ticket text only, no code landed | Status stays `draft`; gates: doc-integrity + scope-clarity + old/new AC bars executed (see Verification) |
+| 2026-11-05 | backend-dev (promotion lane) | Promotion: dual ACCEPT, pass 2 - technical grade B, lifecycle ACCEPT | Status `draft` -> `open`; promotion loop closes 2 of max 10 |
 
 ## Files touched (TKT-207x)
 

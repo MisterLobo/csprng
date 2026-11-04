@@ -461,7 +461,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-207u](TKT-207u-join-ticket-key-provisioning.md) | Wave-1 join-ticket key provisioning: `CSPRNG_JOIN_TICKET_SECRET` into signal's kid-cache (kid `join-ticket-phase1-hs256`) | feature | backend, security | done | P3 |
 | [TKT-207v](TKT-207v-auth-provenance-bounds.md) | `G-SIGNAL-AUTH-PROVENANCE` re-derivation: wave-1 kid-cache bound + carried 60s/5s + new join-ticket TTL/skew | docs | backend, security, docs | done | P3 |
 | [TKT-207w](TKT-207w-tenant-room-room-map-key.md) | Signal's room map keyed by `(tenant, room_id)` — tenant-blind room → Router path + TURN revocation record, no first-joiner rule | feature | backend, security | done | P3 |
-| [TKT-207x](TKT-207x-gateway-mint-route.md) | Gateway mint route + one new `CoreAuthGrpcBackend` method (opaque bearer forward, no local verify) | feature | backend, security | draft | P3 |
+| [TKT-207x](TKT-207x-gateway-mint-route.md) | Gateway mint route + one new `CoreAuthGrpcBackend` method (opaque bearer forward, no local verify) | feature | backend, security | open | P3 |
 | [TKT-207y](TKT-207y-app-join-ticket-route.md) | App-side route: browser → web app API route → gateway (cookie→bearer bridge + hop's own CSRF boundary) | feature | frontend, security | draft | P3 |
 | [TKT-285](TKT-285-adr034-client-state-architecture.md) | ADR-034 client-state architecture (owning design-only ticket) | docs | architecture, frontend, security | done | P3 |
 | [TKT-286](TKT-286-corpus-sweep-ripgrep-escaped-alternation.md) | Corpus sweep: ripgrep close bars whose alternation is written `\|` — three unfalsifiable bars on closed tickets, plus a guard | bugfix | process, docs, devops | draft | P7 |
