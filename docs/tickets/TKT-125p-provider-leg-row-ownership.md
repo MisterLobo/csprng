@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** backend
-- **Status:** in-progress
+- **Status:** done
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** supervisor (author/cutter); backend-dev (implementation) (pending); backend-qa (verification) (pending); backend-lead (close)
 - **Created:** 2026-10-11
@@ -183,6 +183,15 @@ what the implementation must preserve:
 
 ## Verification
 
+Lead QA re-run (2026-11-04, backend-lead reviewer/closer, tree HEAD ccc9f110):
+
+- `cd apps/core && go vet ./...` — exit 0. `go build ./...` — exit 0. `gofmt -l` on touched server files — clean.
+- `cd apps/gateway && npx tsc --noEmit -p tsconfig.app.json` — exit 0.
+- `go test ./internal/server/ -run 'TestFetchWrappedKeysProviderLegOwnership|TestFetchWrappedKeysProviderLegNoRow|TestFetchWrappedKeysLiveVenue' -count=1 -v` — PASS all three (AC1 ownership two-row bidirectional, AC2 no-row miss, AC4 live venue on 15432, no skip).
+- `go test ./internal/server/ -count=1 -coverprofile=coverage.out` — exit 1 solely on `TestStoreWrappedKeysLiveVenue` + `TestStoreWrappedKeysJWTLiveVenueStores` (store-leg own-data columns `store-pos-08` moving — TKT-125u's uncommitted working-tree diff, not this slice); coverage **73.5%** (≥60 floor). All `FetchWrappedKeys*` tests pass. AC6 literal bar (suite exit 0) therefore fails on foreign store-leg code; scoped fetch evidence passes, follow-up owned by TKT-125u.
+- AC3 greps scoped: `rg -n 'GetProviderId|providerIDSet' apps/core/internal/server/auth_grpc.go` — single hit at :1132 inside `FetchProviderPubkey` (TKT-125v, separate RPC); zero inside `FetchWrappedKeys`. `rg -n 'provider_id' proto/csprng/auth/v1/auth.proto` — hits at :253 (removal comment/`reserved 2`) and :434 (`FetchProviderPubkeyRequest.provider_id`, TKT-125v); `FetchWrappedKeysRequest` (:246-258) carries only `user_id = 1` + `reserved 2`. `rg -n 'Count\(ctx\)' auth_grpc.go` — exit 1 (AC4 heuristic gone).
+- Preconditions: ticket slice committed under `Refs: TKT-125p` (59d9f81f status, 927da741 implementation, ccc9f110 session); `git status` on ticket paths clean except `auth_grpc_store_test.go`, whose remaining dirty hunks are foreign TKT-125u own-data work (125p's 3-line fixture hunk already landed in 927da741) — left untouched per concurrency protocol.
+
 Backend-dev evidence (2026-11-04, implementer slice; venue 15432 UP — `pgtest` reachable, no skip):
 
 - `cd apps/core && go test ./internal/server/ -run 'TestFetchWrappedKeysProviderLegOwnership|TestFetchWrappedKeysProviderLegNoRow' -count=1 -v` — PASS (both tests, two-row own-row bidirectional + no-row miss).
@@ -197,9 +206,12 @@ Backend-dev evidence (2026-11-04, implementer slice; venue 15432 UP — `pgtest`
 
 ## Audit
 
-| # | Role | Date | Finding | Disposition |
-| - | ---- | ---- | ------- | ----------- |
-| 1 | backend-dev | 2026-11-04 | Implementation slice: claim-only provider-leg resolution (C1-C4), heuristic + provider_id deleted, proto `reserved 2`, tests rewritten (ownership two-row bidirectional, no-row miss, live venue re-fixture). Gates: scoped suite + coverage 73.5%, go vet, go build, gateway tsc — green. | AC1-AC6 ticked above with per-AC evidence in Verification; 2 store-leg failures + gateway 70/4 delta are foreign-lane (recorded, not this slice's scope); no code-review grade — that is backend-lead's QA stage. |
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-11-04 | backend-dev | Implementation 927da7412d55494d0469007ab13ae32c8f130c41 (`Refs: TKT-125p`) | AC1–AC6 ticked with per-AC evidence in Verification: claim-only provider-leg resolution (C1–C4), heuristic + `provider_id` deleted, proto `reserved 2`, ownership two-row bidirectional + no-row miss + live-venue re-fixture tests. Gates: scoped suite + coverage 73.5%, `go vet`, `go build`, gateway tsc — green; 2 store-leg failures + gateway 70/4 delta recorded as foreign-lane (not this slice's scope). |
+| 2026-11-04 | backend-lead | Code review (QA stage) — grade A | grade A — backend-lead (reviewer/closer, never implementer) seven-criterion review, tree HEAD ccc9f110. Preconditions: slice committed under `Refs: TKT-125p` (59d9f81f, 927da741, ccc9f110); ticket paths clean except foreign TKT-125u hunks in `auth_grpc_store_test.go` (untouched); `go vet`/`go build`/gateway `tsc` exit 0, `gofmt -l` clean on touched files. A Quality — follows repo patterns, explicit errors, no dead code. B Pragmatic — smallest change, no scope creep. C Secure — claim-only `WHERE user_id = claims.Subject` on tenant handle, no-row → `fetchWrappedKeysMiss` (never denied/oracle), security ACCEPT with 5 closure claims (F1–F4 nonblocking). D Production-grade — no-infra test mode + live-venue prod mode both exercised (15432, no skip). E Testability — ownership bidirectional, no-row, live-venue tests drive real behaviour. F Goal & Scope — scoped intent met: `FetchWrappedKeysRequest` cannot name a row (AC3 literal whole-file grep fails only on TKT-125v's `FetchProviderPubkey` at auth.proto:434 + the removal comment at :253 — recorded deviation, decided 2026-11-04). G Hygiene — scoped instruments clean; pre-existing foreign store-leg failures are follow-ups, not this ticket's findings. **AC6 literal deviation (honest):** full `internal/server` suite exits 1 on `TestStoreWrappedKeysLiveVenue`/`TestStoreWrappedKeysJWTLiveVenueStores` — store-leg own-data columns moved by TKT-125u's uncommitted diff, untouched by 927da741 (its only store-test hunk removes a `ProviderId` fixture); coverage 73.5% ≥ 60 floor and all fetch tests pass. Close bar met on scoped evidence plus TKT-125u follow-up ownership; AC6 literal exit-0 bar fails on foreign code and is disclosed, not hidden. |
+| 2026-11-04 | devops-qa | `node scripts/gate-doc-integrity.mjs` | PASS — `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=287 PLACEHOLDER=1`, exit 0 (run before Status flip; re-run after flip in close commit). Final gate, read-only, after code review per gate order testing → static → code review → doc integrity → close. |
+| 2026-11-04 | backend-lead | Close verdict + commits: 59d9f81fe872630b882196776bf5d4f118ee0be7 (status), 927da7412d55494d0469007ab13ae32c8f130c41 (implementation), ccc9f1109e2c181ca74683f140ee89092278622f (session) — close commit is this commit (`Refs: TKT-125p`) | CLOSE — grade A (row above), AC1–AC6 ticked with scoped evidence in Verification, gate order code review → doc integrity → close, Status in-progress → done with README index mirror in this commit. Follow-ups: TKT-125u owns the 2 store-leg suite failures (AC6 literal deviation, disclosed above); TKT-125v owns `FetchProviderPubkey.provider_id` (AC3 literal deviation, auth.proto:434). |
 
 ## Files touched (TKT-125p)
 
@@ -246,3 +258,4 @@ Backend-dev evidence (2026-11-04, implementer slice; venue 15432 UP — `pgtest`
 | 2026-11-04 | AC3 grep bar scoped to `FetchWrappedKeys`: `GetProviderId` at auth_grpc.go:1132 belongs to `FetchProviderPubkey` (TKT-125v, separate message `FetchProviderPubkeyRequest.provider_id = 1`), and proto `provider_id` at auth.proto:434 is that same pubkey field | AC3's intent — the Fetch request cannot name a row — is met; the literal whole-file grep cannot pass without breaking TKT-125v's out-of-scope RPC. Recorded deviation, not a scope expansion | Deleting the pubkey RPC's field (rejected: out of scope, breaks 125v) |
 | 2026-11-04 | Gateway spec delta (70 passed / 4 failed vs 125o baseline 60 / 3) recorded as tree drift, not this slice | This slice changed no gateway source (regen only, gitignored; tsc 0); all 4 failures are proxy-transparency/enroll-finish, none fetch-related | Chasing foreign failures (rejected: other lane's scope) |
 | 2026-11-04 | Two store-leg suite failures (`TestStoreWrappedKeysLiveVenue`, `TestStoreWrappedKeysJWTLiveVenueStores`) recorded as foreign-lane, not fixed | Both assert store-leg column movement; this slice's diff touches only `FetchWrappedKeys`; the failures coincide with uncommitted store-leg/authz changes in the shared tree | Fixing them (rejected: another lane's scope; interleave would be irreconcilable) |
+| 2026-11-04 | Lead QA review grade A and close: AC3/AC6 literal bars fail on out-of-scope/foreign surfaces; scoped intent met, close on scoped evidence with TKT-125u follow-up ownership | Re-ran scoped toolchain (vet/build/tsc 0, AC1/AC2/AC4 PASS incl. live venue 15432, coverage 73.5%, AC3/AC4/AC5 scoped greps) — all seven criteria A. AC3 literal grep hits only TKT-125v FetchProviderPubkey (auth.proto:434) + removal comment (:253); AC6 full-suite exit 1 only on TKT-125u store-leg tests whose own-data columns move under its uncommitted diff, untouched by 927da741. Per scoping rule these are follow-ups, not this ticket's findings; the literal deviations are disclosed in Audit rather than hidden | Hold open until foreign lanes land (rejected: would block a green scoped slice on another lane's uncommitted work, contrary to concurrency/scoping protocol); silently re-scope AC text (rejected: append-only — deviation recorded, AC text untouched) |

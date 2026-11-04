@@ -233,7 +233,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-125o](TKT-125o-consumer-leg-wrapped-key-fetch.md) | TKT-125o — Consumer-leg wrapped-key fetch contract (provider_id made optional or split leg) | feature | backend, frontend | done | P4 |
 | [TKT-125q](TKT-125q-consumer-login-ceremony-e2e.md) | TKT-125q — Consumer login ceremony end-to-end unblocking (gateway delivery + bundle-state semantics + e2e proof) | feature | frontend, backend | done | P3 |
 | [TKT-125r](TKT-125r-kekidentity-leg-storage-transport.md) | TKT-125r — KEK_identity leg: storage, transport, and unwrap wiring | feature | crypto, backend, frontend | done | P1 |
-| [TKT-125p](TKT-125p-provider-leg-row-ownership.md) | TKT-125p — Provider-leg row ownership on the fetch path (gated on TKT-208b linkage) | feature | backend | in-progress | P4 |
+| [TKT-125p](TKT-125p-provider-leg-row-ownership.md) | TKT-125p — Provider-leg row ownership on the fetch path (gated on TKT-208b linkage) | feature | backend | done | P4 |
 | [TKT-125s](TKT-125s-rootkek-random-genesis.md) | TKT-125s — rootKEK random genesis at birth (replace the placeholder zeros with backend.random32(), ADR-026 R2) | feature | crypto, frontend | done | P1 |
 | [TKT-125t](TKT-125t-purpose-kek-pinnings.md) | TKT-125t — session + storage purpose-KEK pinnings (registry rows 9/10, vectors W4/W5) + audit-KEK reconciliation strike in key-hierarchy-auth.md against ADR-024/TKT-126 | docs | crypto, architecture | open | P3 |
 | [TKT-125u](TKT-125u-own-data-leg-ceremony.md) | TKT-125u — own-data leg ceremony implementation (salt → CRK-derived KEK per S5.1 → wrap per row 8 → store), closing TKT-125m's ciphertext_lt input gap | feature | crypto, frontend, backend | done | P3 |
