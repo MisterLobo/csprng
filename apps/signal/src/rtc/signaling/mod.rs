@@ -24,6 +24,7 @@
 pub mod auth;
 pub mod endpoint;
 pub mod ice;
+pub mod jetstream_lifecycle;
 pub mod offer_answer;
 pub mod origin;
 pub mod room_lifecycle;
@@ -32,6 +33,9 @@ pub mod turn_revoke;
 
 pub use auth::{AuthError, TicketClaims, TicketValidator};
 pub use endpoint::SignalingState;
+pub use jetstream_lifecycle::{
+    JetStreamRoomLifecycle, JetStreamSessionStore, SessionState, StoreError, jetstream_client_name,
+};
 pub use origin::{OriginAllowlist, OriginError};
 pub use room_lifecycle::{LeaveResult, RoomLifecycle, RoomLifecycleError};
 pub use turn_mint::{TurnCredential, TurnMinter, TurnMinterError};
@@ -41,8 +45,8 @@ pub use turn_revoke::{TurnRevoker, TurnRevokerError};
 /// and JetStream (production) implementations.
 ///
 /// The in-process impl ([`RoomLifecycle`]) is the default for dev/test.
-/// The JetStream impl is deferred — the seam exists now so switching is a
-/// DI change, not a rewrite.
+/// The JetStream impl ([`JetStreamRoomLifecycle`], TKT-207r W2) is the
+/// production composition — switching is a DI change, not a rewrite.
 #[async_trait::async_trait]
 pub trait RoomLifecyclePort: Send + Sync + std::fmt::Debug {
     /// A peer joins a room — create-or-get.

@@ -34,7 +34,12 @@ redis = { version = "1.2.0", features = [
   "rust_decimal",
   "uuid"
 ] }
-async-nats = { version = "0.50.0", features = ["jetstream"] }
+# async-nats 0.50.0 (TKT-207r W2): the `jetstream` feature is the pinned
+# dependency; `kv` is a feature of the SAME crate (not a new adoption) that
+# gates `jetstream::Context::create_key_value` — the durable session-state
+# KV the JetStream adapter persists through. License Apache-2.0 verified
+# via `cargo metadata` (TKT-207r F2).
+async-nats = { version = "0.50.0", features = ["jetstream", "kv"] }
 # OpenBao readonly surface (TKT-133): exact pin; default-features off so the
 # admin/operator/auth-method surface is never compiled in. Enabled: kv2
 # (secret reads), transit (datum HMAC + key-metadata probe), rustls-tls
@@ -187,6 +192,37 @@ path = "tests/rtc_turn_revoke.rs"
 [[test]]
 name = "rtc_auth_provenance"
 path = "tests/rtc_auth_provenance.rs"
+
+# TKT-207r W2 JetStream adapter suites (AC1-AC6, AC8). Each is a named
+# target so the AC pass bars can run exactly one of them; every target
+# fails closed (exit 101) when absent.
+[[test]]
+name = "rtc_jetstream_seam"
+path = "tests/rtc_jetstream_seam.rs"
+
+[[test]]
+name = "rtc_jetstream_crud"
+path = "tests/rtc_jetstream_crud.rs"
+
+[[test]]
+name = "rtc_jetstream_restart"
+path = "tests/rtc_jetstream_restart.rs"
+
+[[test]]
+name = "rtc_jetstream_rejoin"
+path = "tests/rtc_jetstream_rejoin.rs"
+
+[[test]]
+name = "rtc_jetstream_tombstone"
+path = "tests/rtc_jetstream_tombstone.rs"
+
+[[test]]
+name = "rtc_jetstream_tenant"
+path = "tests/rtc_jetstream_tenant.rs"
+
+[[test]]
+name = "rtc_jetstream_grace"
+path = "tests/rtc_jetstream_grace.rs"
 
 [build-dependencies]
 tonic-prost-build = "0.14"

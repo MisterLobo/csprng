@@ -84,6 +84,12 @@ pub struct SignalingState {
     pub producers: Arc<ProducerRegistry>,
     /// Per-peer transport tracking for leave-time disposal.
     pub peer_transports: Arc<PeerTransports>,
+    /// Core-attested tenant per room, recorded at join from the validated
+    /// join-ticket claims (`PeerIdentity.tenant_id`). The grace-period
+    /// teardown hook (room_id only) resolves the tenant from here so the
+    /// deferred tombstone is the compound `(tenant, room)` record
+    /// (TKT-207r W2 M2).
+    pub room_tenants: Arc<Mutex<HashMap<String, String>>>,
 }
 
 impl std::fmt::Debug for SignalingState {
@@ -591,7 +597,12 @@ async fn connect_handler(socket: SocketRef) {
                 .ok();
                 return;
             };
-            let response = handle_leave(&state, &identity.room_id, &identity.peer_id);
+            let response = handle_leave(
+                &state,
+                &identity.tenant_id,
+                &identity.room_id,
+                &identity.peer_id,
+            );
             ack.send(&response).ok();
         },
     );
@@ -609,7 +620,12 @@ async fn connect_handler(socket: SocketRef) {
     socket.on_disconnect(
         |state: State<SignalingState>, socket: SocketRef| async move {
             if let Some(identity) = socket.extensions.get::<PeerIdentity>() {
-                dispose_peer(&state, &identity.room_id, &identity.peer_id);
+                dispose_peer(
+                    &state,
+                    &identity.tenant_id,
+                    &identity.room_id,
+                    &identity.peer_id,
+                );
             }
         },
     );
@@ -626,6 +642,13 @@ async fn handle_join(
     tenant_id: &str,
     jti: &str,
 ) -> ServerMessage {
+    // Record the Core-attested tenant for the deferred (grace-window)
+    // tombstone; the trait's `join` carries no tenant operand.
+    state
+        .room_tenants
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(room_id.to_string(), tenant_id.to_string());
     let router_id = match state.room_lifecycle.join(room_id, peer_id).await {
         Ok(router_id) => router_id,
         Err(e) => {
@@ -831,7 +854,12 @@ pub struct PeerDisposal {
 /// disconnect firing after a `leave`, or a replayed `leave` — finds no
 /// transports to take and no join to match, so it disposes nothing and the
 /// room leave is refused rather than driving another room's count to zero.
-pub fn dispose_peer(state: &SignalingState, room_id: &str, peer_id: &str) -> PeerDisposal {
+pub fn dispose_peer(
+    state: &SignalingState,
+    tenant_id: &str,
+    room_id: &str,
+    peer_id: &str,
+) -> PeerDisposal {
     let mut transports_disposed = 0usize;
     for transport_id in state.peer_transports.take(room_id, peer_id) {
         if state.sfu.transports().close(&transport_id) {
@@ -839,9 +867,17 @@ pub fn dispose_peer(state: &SignalingState, room_id: &str, peer_id: &str) -> Pee
         }
     }
 
+    // Record the Core-attested tenant so a deferred (grace-window)
+    // teardown tombstones the compound (tenant, room) record.
+    state
+        .room_tenants
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(room_id.to_string(), tenant_id.to_string());
+
     let room = state.room_lifecycle.leave(room_id, peer_id);
     if matches!(room, Ok(LeaveResult::RoomDestroyed)) {
-        state.turn_revoker.tombstone(room_id);
+        state.turn_revoker.tombstone(tenant_id, room_id);
     }
 
     PeerDisposal {
@@ -853,11 +889,16 @@ pub fn dispose_peer(state: &SignalingState, room_id: &str, peer_id: &str) -> Pee
 /// The `leave` handler: dispose the peer's transports first — so the peer
 /// holds no live media path after it acknowledges — then room destroy on last
 /// peer and TURN revoke (AC20).
-fn handle_leave(state: &SignalingState, room_id: &str, peer_id: &str) -> ServerMessage {
+fn handle_leave(
+    state: &SignalingState,
+    tenant_id: &str,
+    room_id: &str,
+    peer_id: &str,
+) -> ServerMessage {
     let PeerDisposal {
         transports_disposed,
         room,
-    } = dispose_peer(state, room_id, peer_id);
+    } = dispose_peer(state, tenant_id, room_id, peer_id);
 
     match room {
         Ok(LeaveResult::RoomDestroyed) => ServerMessage::Leave {
@@ -890,16 +931,34 @@ pub fn create_signaling_state(config: SignalingConfig) -> SignalingState {
     let turn_revoker = Arc::new(TurnRevoker::new());
     // TKT-207q W1: the grace-period timer sits inside the lifecycle between
     // the peer count reaching zero and the final `remove_room`; the teardown
-    // hook tombstones the room (as-is `tombstone(room_id)`) only once the
-    // window elapses with no rejoin. The duration comes from the config
-    // carrier — never a literal here.
+    // hook tombstones the room only once the window elapses with no rejoin.
+    // The duration comes from the config carrier — never a literal here.
+    // TKT-207r W2: the hook resolves the room's Core-attested tenant from
+    // the shared `room_tenants` map (recorded at join/dispose) so the
+    // deferred tombstone is the compound (tenant, room) record; with no
+    // tenant recorded, a legacy bare tombstone is written — a bare
+    // revocation is safer than no revocation.
     let lifecycle_impl = RoomLifecycle::with_grace_period(
         Arc::clone(&sfu),
         std::time::Duration::from_secs(u64::from(config.grace_period_duration_secs)),
     );
+    let room_tenants: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
     let hook_revoker = Arc::clone(&turn_revoker);
+    let hook_tenants = Arc::clone(&room_tenants);
     lifecycle_impl.set_teardown_hook(Arc::new(move |room_id: &str| {
-        hook_revoker.tombstone(room_id);
+        let tenant = hook_tenants
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(room_id)
+            .cloned();
+        match tenant {
+            Some(tenant_id) => {
+                hook_revoker.tombstone(&tenant_id, room_id);
+            }
+            None => {
+                hook_revoker.tombstone_legacy(room_id);
+            }
+        }
     }));
     let lifecycle: Arc<dyn RoomLifecyclePort> = Arc::new(lifecycle_impl);
 
@@ -915,6 +974,7 @@ pub fn create_signaling_state(config: SignalingConfig) -> SignalingState {
         sfu,
         producers: Arc::new(ProducerRegistry::new()),
         peer_transports: Arc::new(PeerTransports::default()),
+        room_tenants,
     }
 }
 

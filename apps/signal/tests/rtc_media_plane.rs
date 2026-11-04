@@ -367,7 +367,8 @@ async fn disconnect_disposal_clears_peer_transports() {
     assert_eq!(state.sfu.transports().len(), 2, "both transports live");
 
     // The abrupt close: the disconnect handler's disposal.
-    let disposal = dispose_peer(&state, "room-d", "peer-1");
+    // (TKT-207r W2: dispose_peer takes the Core-attested tenant.)
+    let disposal = dispose_peer(&state, "tenant-d", "room-d", "peer-1");
     assert_eq!(
         disposal.transports_disposed, 2,
         "both tracked transports closed"
@@ -401,7 +402,7 @@ async fn disconnect_disposal_clears_peer_transports() {
     // A second disposal — the disconnect firing after a leave already ran —
     // is a safe no-op: nothing left to take, and the room leave is refused
     // rather than double-counted.
-    let replay = dispose_peer(&state, "room-d", "peer-1");
+    let replay = dispose_peer(&state, "tenant-d", "room-d", "peer-1");
     assert_eq!(replay.transports_disposed, 0);
     assert!(
         matches!(replay.room, Err(RoomLifecycleError::PeerNotInRoom { .. })),

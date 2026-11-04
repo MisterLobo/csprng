@@ -132,15 +132,15 @@ async fn rejoin_within_window_same_router() {
 
 /// AC2 — post-teardown rejoin contract (hermetic, in-process): a NEW
 /// `router_id`, a FRESH TURN mint, and no orphaned transport/worker.
-/// The tombstone hook runs after the window (as-is `tombstone(room_id)`),
-/// so the dead room mints nothing.
+/// The tombstone hook runs after the window (TKT-207r W2 compound
+/// `tombstone(tenant, room)`), so the dead room mints nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn post_teardown_rejoin_new_router_fresh_mint_no_orphan() {
     let (lifecycle, _sfu) = lifecycle_with_grace(150);
     let revoker = Arc::new(TurnRevoker::new());
     let hook_revoker = Arc::clone(&revoker);
     lifecycle.set_teardown_hook(Arc::new(move |room_id: &str| {
-        hook_revoker.tombstone(room_id);
+        hook_revoker.tombstone("tenant1", room_id);
     }));
 
     let config = SignalingConfig {
@@ -165,7 +165,7 @@ async fn post_teardown_rejoin_new_router_fresh_mint_no_orphan() {
     let last = lifecycle.leave("room-post", "peer-1").unwrap();
     assert_eq!(last, LeaveResult::TeardownPending);
     assert!(
-        !revoker.is_tombstoned("room-post"),
+        !revoker.is_tombstoned("tenant1", "room-post"),
         "the tombstone must not be written before the window elapses"
     );
     assert!(
@@ -174,7 +174,7 @@ async fn post_teardown_rejoin_new_router_fresh_mint_no_orphan() {
     );
     // (b) the dead room mints nothing: the tombstone is the revocation record.
     assert!(
-        revoker.is_tombstoned("room-post"),
+        revoker.is_tombstoned("tenant1", "room-post"),
         "after teardown the room must be tombstoned (dead room mints nothing)"
     );
 
@@ -233,14 +233,16 @@ async fn dispose_peer_honors_configured_grace() {
         .unwrap();
     assert!(!router_id.is_empty());
 
-    let disposal = dispose_peer(&state, "room-wired", "peer-1");
+    let disposal = dispose_peer(&state, "tenant-wired", "room-wired", "peer-1");
     assert_eq!(disposal.room, Ok(LeaveResult::TeardownPending));
     assert!(
         state.sfu.rooms().lookup("room-wired").is_ok(),
         "the room must survive during the configured grace window"
     );
     assert!(
-        !state.turn_revoker.is_tombstoned("room-wired"),
+        !state
+            .turn_revoker
+            .is_tombstoned("tenant-wired", "room-wired"),
         "the tombstone must be deferred until the window elapses"
     );
 
@@ -252,7 +254,11 @@ async fn dispose_peer_honors_configured_grace() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(state.sfu.rooms().lookup("room-wired").is_err());
-    assert!(state.turn_revoker.is_tombstoned("room-wired"));
+    assert!(
+        state
+            .turn_revoker
+            .is_tombstoned("tenant-wired", "room-wired")
+    );
 
     println!("DISPOSE_PEER_HONORS_CONFIGURED_GRACE");
 }
