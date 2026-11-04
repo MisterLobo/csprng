@@ -10,7 +10,7 @@ export default [
       '**/out-tsc',
       '**/test-output',
       'testdata/rtc/fixtures/deny/',
-      'eslint.config.mjs',
+      '**/eslint.config.mjs',
     ],
   },
   {
@@ -51,6 +51,28 @@ export default [
     // Override or add rules here
     rules: {
       '@typescript-eslint/no-deprecated': 'error',
+    },
+  },
+  {
+    // TKT-051e: apps/web/tsconfig.json excludes `src/**/*.spec.ts` from the
+    // app project (so `tsc --noEmit` stays green), so typescript-eslint's
+    // projectService cannot place .spec.ts files in any project and fails
+    // them with a parsing error. Lint the 051e spec without type info and
+    // disable the one type-aware rule (no-deprecated needs parser services);
+    // all other rules still run. Repo-wide .spec.ts lint coverage is a
+    // pre-existing config fault (every web spec.ts hits this); covering all
+    // specs is out of 051e scope — recorded in the TKT-051e decision log.
+    files: [
+      'apps/web/src/lib/provisional/api.spec.ts',
+      'src/lib/provisional/api.spec.ts',
+    ],
+    languageOptions: {
+      parserOptions: {
+        projectService: false,
+      },
+    },
+    rules: {
+      '@typescript-eslint/no-deprecated': 'off',
     },
   },
 ];

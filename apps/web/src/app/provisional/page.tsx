@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type SubmitEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   issueOtp,
@@ -31,7 +31,7 @@ export default function ProvisionalPage() {
     return () => window.clearTimeout(t);
   }, [challengeId, expiresIn]);
 
-  async function handleIssue(e: React.FormEvent) {
+  async function handleIssue(e: SubmitEvent) {
     e.preventDefault();
     setError(null);
     setLoading(true);
@@ -39,14 +39,14 @@ export default function ProvisionalPage() {
       const res = await issueOtp(email);
       setChallengeId(res.challenge_id);
       setExpiresIn(res.expires_in);
-    } catch (err) {
+    } catch {
       setError('Could not send code. Please try again.');
     } finally {
       setLoading(false);
     }
   }
 
-  async function handleVerify(e: React.FormEvent) {
+  async function handleVerify(e: SubmitEvent) {
     e.preventDefault();
     if (!challengeId) return;
     setError(null);
@@ -69,7 +69,7 @@ export default function ProvisionalPage() {
         Math.max(0, session.expiresAt - Date.now()),
       );
       router.push('/booking?provisional=1');
-    } catch (err) {
+    } catch {
       setError('Invalid or expired code. Please try again.');
     } finally {
       setLoading(false);
