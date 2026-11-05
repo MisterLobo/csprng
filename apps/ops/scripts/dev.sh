@@ -63,6 +63,10 @@ dotnet --list-sdks >/dev/null 2>&1 || printf 'dev-native: [ops] warning: `dotnet
 : "${OPENBAO_ADDR:=http://localhost:8200}"
 : "${VALKEY_ADDR:=localhost:6379}"
 : "${OTEL_EXPORTER_OTLP_ENDPOINT:=http://localhost:4317}"
+# Native HTTP dev only: browsers will not store Secure cookies over plain
+# HTTP, so the CSRF cookie must be non-Secure here (production keeps true).
+: "${ADMIN_SESSION_COOKIE_SECURE:=false}"
+export ADMIN_SESSION_COOKIE_SECURE
 export DATABASE_URL NATS_URL OPENBAO_ADDR VALKEY_ADDR OTEL_EXPORTER_OTLP_ENDPOINT
 
 cd "$APP_DIR"

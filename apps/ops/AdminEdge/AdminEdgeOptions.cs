@@ -55,8 +55,11 @@ public sealed record AdminEdgeOptions
     public bool SessionCookieHttpOnly { get; init; } = true;
 
     /// <summary>
-    /// Session cookies are ALWAYS Secure (D6(c)) — TLS terminates at the admin
-    /// path in production; the test venue exercises the same configuration.
+    /// Session cookies carry the Secure flag (D6(c)) — TLS terminates at the
+    /// admin path in production; the test venue exercises the same
+    /// configuration. Env-driven via <c>ADMIN_SESSION_COOKIE_SECURE</c>
+    /// (default true) so native HTTP dev can serve the cookie storable
+    /// over plain HTTP; production/deployed paths keep the Secure default.
     /// </summary>
     public bool SessionCookieSecure { get; init; } = true;
 
@@ -74,6 +77,7 @@ public sealed record AdminEdgeOptions
             OperatorOrigin = Environment.GetEnvironmentVariable("ADMIN_OPERATOR_ORIGIN") ?? "https://admin.csprng.io",
             TenantOrigin = Environment.GetEnvironmentVariable("ADMIN_TENANT_ORIGIN") ?? "https://tenant.csprng.io",
             OperatorAllowlist = ParseAllowlist(Environment.GetEnvironmentVariable("ADMIN_OPERATOR_ALLOWLIST")),
+            SessionCookieSecure = ParseBool("ADMIN_SESSION_COOKIE_SECURE", true),
             SessionLifetime = TimeSpan.FromMinutes(ParseInt("ADMIN_SESSION_LIFETIME_MINUTES", 30)),
             RateLimitPermits = ParseInt("ADMIN_EDGE_RATE_LIMIT_PERMITS", 100),
             RateLimitWindow = TimeSpan.FromSeconds(ParseInt("ADMIN_EDGE_RATE_LIMIT_WINDOW_SECONDS", 60)),
@@ -98,5 +102,11 @@ public sealed record AdminEdgeOptions
     {
         var raw = Environment.GetEnvironmentVariable(name);
         return int.TryParse(raw, out var parsed) && parsed > 0 ? parsed : fallback;
+    }
+
+    private static bool ParseBool(string name, bool fallback)
+    {
+        var raw = Environment.GetEnvironmentVariable(name);
+        return bool.TryParse(raw, out var parsed) ? parsed : fallback;
     }
 }
