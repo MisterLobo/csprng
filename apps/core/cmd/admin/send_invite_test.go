@@ -89,16 +89,17 @@ func (f *fakeSendDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Ro
 		}
 		slug, email, tag := args[0].(string), args[1].(string), args[2].(string)
 		ct, token := args[3].([]byte), args[5].(string)
+		role := args[4].(string)
 		expiresAt := args[6].(time.Time)
 		inv := &fakePendingInvite{
 			id:             "33333333-3333-4333-8333-333333333333",
 			slug:           slug,
-			role:           sendInviteRole,
+			role:           role,
 			token:          token,
 			expiresAt:      expiresAt,
 			encryptedEmail: append([]byte(nil), ct...),
 		}
-		f.invites[sendKey(slug, tag, sendInviteRole)] = inv
+		f.invites[sendKey(slug, tag, role)] = inv
 		_ = email
 		return fakeRow{scan: func(dest ...any) error {
 			*(dest[0].(*string)) = inv.id
@@ -512,6 +513,64 @@ func TestSendInviteRoleMismatchDefense(t *testing.T) {
 	mustContain(t, err, "is not b2.org_admin")
 	if len(mail.calls) != 0 {
 		t.Errorf("sends = %d, want 0", len(mail.calls))
+	}
+}
+
+func TestSendInviteRoleDefaultAbsentAccepted(t *testing.T) {
+	// Absent --role (empty Role) defaults to b2.org_admin.
+	db := newFakeSendDB()
+	mail := &fakeMailer{}
+	opts := sendOpts("acme", "admin@acme.example")
+	opts.Role = ""
+	res, err := sendPendingInvite(context.Background(), db, opts, stubB1Sealer{}, happyCipher(), mail, sendTestNow)
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if res.Role != "b2.org_admin" {
+		t.Errorf("role = %q, want b2.org_admin (default)", res.Role)
+	}
+	if len(db.invites) != 1 || len(mail.calls) != 1 {
+		t.Errorf("rows=%d sends=%d, want 1/1", len(db.invites), len(mail.calls))
+	}
+}
+
+func TestSendInviteRoleExplicitB2OrgAdminAccepted(t *testing.T) {
+	db := newFakeSendDB()
+	mail := &fakeMailer{}
+	opts := sendOpts("acme", "admin@acme.example")
+	opts.Role = "b2.org_admin"
+	res, err := sendPendingInvite(context.Background(), db, opts, stubB1Sealer{}, happyCipher(), mail, sendTestNow)
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if res.Role != "b2.org_admin" || res.Status != sendStatusCreated {
+		t.Errorf("result = %+v, want created b2.org_admin", res)
+	}
+	if len(db.invites) != 1 || len(mail.calls) != 1 {
+		t.Errorf("rows=%d sends=%d, want 1/1", len(db.invites), len(mail.calls))
+	}
+}
+
+func TestSendInviteRoleRefused(t *testing.T) {
+	for _, role := range []string{"c.provider", "c.consumer", "c.independent", "b1.platform_admin", "not-a-role", "b2.org_member", "b2.org_viewer"} {
+		db := newFakeSendDB()
+		mail := &fakeMailer{}
+		opts := sendOpts("acme", "admin@acme.example")
+		opts.Role = role
+		_, err := sendPendingInvite(context.Background(), db, opts, stubB1Sealer{}, happyCipher(), mail, sendTestNow)
+		if err == nil {
+			t.Errorf("role %q: expected refusal error, got nil", role)
+			continue
+		}
+		if !strings.Contains(err.Error(), "--role") {
+			t.Errorf("role %q: error %q does not mention --role", role, err)
+		}
+		if len(db.invites) != 0 {
+			t.Errorf("role %q: rows = %d, want 0 (refused before any write)", role, len(db.invites))
+		}
+		if len(mail.calls) != 0 {
+			t.Errorf("role %q: sends = %d, want 0", role, len(mail.calls))
+		}
 	}
 }
 

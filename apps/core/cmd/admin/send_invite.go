@@ -65,9 +65,16 @@ func newSendInviteCmd() *cobra.Command {
   - no pending row (never issued, or already accepted — accepted rows
     are destroyed) → a fresh invite is created.
 
-Looks the row up by (--tenant-slug, sealed --email tag, role
-b2.org_admin) and sends the invite accept email to the bound
+Look the row up by (--tenant-slug, sealed --email tag, role)
+and sends the invite accept email to the bound
 address through the journey EmailSender seam.
+
+The --role flag (default b2.org_admin) selects the invite role.
+It is validated fail-closed against a b2-admin-only allowlist
+containing exactly {b2.org_admin}: any other value, including
+c.provider, c.consumer, c.independent, b1.platform_admin, and
+any unknown value, is refused with a non-zero exit, no pending
+row written, and no email sent.
 
 The token and the recipient's plaintext email never appear on stdout
 or stderr; the token travels only inside the email body. In
@@ -76,11 +83,13 @@ prod send delivers nothing until real email transport lands.
 
 Examples:
   admin b1 send-invite --tenant-slug acme --email admin@acme.example
+  admin b1 send-invite --tenant-slug acme --email admin@acme.example --role b2.org_admin
   admin b1 send-invite --tenant-slug acme --email admin@acme.example --app-base-url https://app.example`,
 		RunE: runSendInvite,
 	}
 	cmd.Flags().String("tenant-slug", "", "Tenant slug the pending invite addresses (required)")
 	cmd.Flags().String("email", "", "Invitee email (required; folded, then sealed to the email_lookup blind index)")
+	cmd.Flags().String("role", sendInviteRole, "Invite role; only b2.org_admin is allowed (default b2.org_admin)")
 	cmd.Flags().String("app-base-url", "", "Accept-link origin (empty: CSPRNG_APP_BASE_URL, then the journey default)")
 	return cmd
 }
@@ -88,8 +97,9 @@ Examples:
 func runSendInvite(cmd *cobra.Command, args []string) error {
 	slug, _ := cmd.Flags().GetString("tenant-slug")
 	email, _ := cmd.Flags().GetString("email")
+	role, _ := cmd.Flags().GetString("role")
 	baseURL, _ := cmd.Flags().GetString("app-base-url")
-	opts := sendInviteOptions{TenantSlug: slug, Email: email, AppBaseURL: sendAppBaseURL(baseURL)}
+	opts := sendInviteOptions{TenantSlug: slug, Email: email, Role: role, AppBaseURL: sendAppBaseURL(baseURL)}
 	if err := validateSendInviteOptions(opts); err != nil {
 		return err
 	}
@@ -135,8 +145,27 @@ const sendQDeletePendingInvite = `DELETE FROM public.pending_admin_invites WHERE
 const sendQInsertPendingInvite = `INSERT INTO public.pending_admin_invites (id, tenant_slug, email, email_lookup, encrypted_email, role, token, expires_at, created_by, created_at) VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, NULL, NOW()) ON CONFLICT (email_lookup) DO NOTHING RETURNING id::text, token, expires_at, encrypted_email`
 
 // sendInviteRole is the only role this tool sends: the B2 org-admin
-// seat the pending table addresses.
+// seat the pending table addresses. It is also the default for
+// --role and the sole entry in the fail-closed allowlist.
 const sendInviteRole = string(authz.RoleOrgAdmin)
+
+// sendInviteAllowedRoles is the b2-admin-only allowlist for --role:
+// exactly {b2.org_admin}. Deliberately excludes b2.org_member and
+// b2.org_viewer (non-admin seats) and every other role.
+var sendInviteAllowedRoles = map[string]bool{sendInviteRole: true}
+
+// validatedSendInviteRole returns the effective role for opts:
+// empty means the default, any other value must be on the allowlist.
+func validatedSendInviteRole(opts sendInviteOptions) (string, error) {
+	role := strings.TrimSpace(opts.Role)
+	if role == "" {
+		return sendInviteRole, nil
+	}
+	if !sendInviteAllowedRoles[role] {
+		return "", fmt.Errorf("send-invite: --role %q is not allowed: only %s is permitted (refusing)", role, sendInviteRole)
+	}
+	return role, nil
+}
 
 // sendInviteTTL is the lifetime of a freshly created invite,
 // mirroring the issuance door's pendingInviteTTL (7 days).
@@ -160,6 +189,7 @@ type emailCipher interface {
 type sendInviteOptions struct {
 	TenantSlug string
 	Email      string
+	Role       string
 	AppBaseURL string
 }
 
@@ -190,6 +220,9 @@ func validateSendInviteOptions(opts sendInviteOptions) error {
 	}
 	if !strings.Contains(email, "@") {
 		return fmt.Errorf("send-invite: invalid --email %q: must contain \"@\"", opts.Email)
+	}
+	if _, err := validatedSendInviteRole(opts); err != nil {
+		return err
 	}
 	return nil
 }
@@ -225,6 +258,10 @@ func sendPendingInvite(ctx context.Context, db b1DB, opts sendInviteOptions, bli
 	}
 	slug := strings.TrimSpace(opts.TenantSlug)
 	email := authz.NormalizeEmail(opts.Email)
+	role, err := validatedSendInviteRole(opts)
+	if err != nil {
+		return sendInviteResult{}, err
+	}
 
 	tag, err := blind.BlindIndexEmailLookup(ctx, email)
 	if err != nil {
@@ -234,14 +271,14 @@ func sendPendingInvite(ctx context.Context, db b1DB, opts sendInviteOptions, bli
 		return sendInviteResult{}, fmt.Errorf("send-invite: blind index returned an empty tag (fail-closed)")
 	}
 
-	row, found, err := lookupPendingInvite(ctx, db, slug, tag)
+	row, found, err := lookupPendingInvite(ctx, db, slug, tag, role)
 	if err != nil {
 		return sendInviteResult{}, err
 	}
 	status := sendStatusCreated
 	if found {
-		if row.Role != sendInviteRole {
-			return sendInviteResult{}, fmt.Errorf("send-invite: pending invite role %q is not %s (refusing)", row.Role, sendInviteRole)
+		if row.Role != role {
+			return sendInviteResult{}, fmt.Errorf("send-invite: pending invite role %q is not %s (refusing)", row.Role, role)
 		}
 		if now.Before(row.ExpiresAt) {
 			// Live pending invite: reuse it — no duplicate row,
@@ -257,7 +294,7 @@ func sendPendingInvite(ctx context.Context, db b1DB, opts sendInviteOptions, bli
 		}
 	}
 	if status != sendStatusReused {
-		fresh, err := createPendingInvite(ctx, db, slug, email, tag, cipher, now)
+		fresh, err := createPendingInvite(ctx, db, slug, email, tag, role, cipher, now)
 		if err != nil {
 			// A lost insert race (ON CONFLICT) means another
 			// writer's live row won — reuse it instead of
@@ -265,11 +302,11 @@ func sendPendingInvite(ctx context.Context, db b1DB, opts sendInviteOptions, bli
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return sendInviteResult{}, err
 			}
-			winner, found, lerr := lookupPendingInvite(ctx, db, slug, tag)
+			winner, found, lerr := lookupPendingInvite(ctx, db, slug, tag, role)
 			if lerr != nil {
 				return sendInviteResult{}, lerr
 			}
-			if !found || !now.Before(winner.ExpiresAt) {
+			if !found || !now.Before(winner.ExpiresAt) || winner.Role != role {
 				return sendInviteResult{}, fmt.Errorf("send-invite: invite insert lost a race and no live pending invite is visible (fail-closed)")
 			}
 			row, status = winner, sendStatusReused
@@ -319,9 +356,9 @@ type pendingInviteRow struct {
 	EncryptedEmail []byte
 }
 
-func lookupPendingInvite(ctx context.Context, db b1DB, slug, tag string) (pendingInviteRow, bool, error) {
+func lookupPendingInvite(ctx context.Context, db b1DB, slug, tag, role string) (pendingInviteRow, bool, error) {
 	var row pendingInviteRow
-	err := db.QueryRow(ctx, sendQPendingInvite, slug, tag, sendInviteRole).
+	err := db.QueryRow(ctx, sendQPendingInvite, slug, tag, role).
 		Scan(&row.ID, &row.Slug, &row.Role, &row.Token, &row.ExpiresAt, &row.EncryptedEmail)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -336,7 +373,7 @@ func lookupPendingInvite(ctx context.Context, db b1DB, slug, tag string) (pendin
 // expiry now+sendInviteTTL) sealed from the folded email. It returns
 // pgx.ErrNoRows when ON CONFLICT suppresses the insert (a racing
 // writer already holds the email_lookup UNIQUE slot).
-func createPendingInvite(ctx context.Context, db b1DB, slug, email, tag string, cipher emailCipher, now time.Time) (pendingInviteRow, error) {
+func createPendingInvite(ctx context.Context, db b1DB, slug, email, tag, role string, cipher emailCipher, now time.Time) (pendingInviteRow, error) {
 	if cipher == nil {
 		return pendingInviteRow{}, fmt.Errorf("send-invite: email encryptor unavailable (refusing tagless invite create)")
 	}
@@ -353,10 +390,10 @@ func createPendingInvite(ctx context.Context, db b1DB, slug, email, tag string, 
 	}
 	expiresAt := now.Add(sendInviteTTL)
 	var row pendingInviteRow
-	row.Slug, row.Role = slug, sendInviteRole
+	row.Slug, row.Role = slug, role
 	row.Token, row.ExpiresAt = token, expiresAt
 	row.EncryptedEmail = []byte(ciphertext)
-	err = db.QueryRow(ctx, sendQInsertPendingInvite, slug, email, tag, row.EncryptedEmail, sendInviteRole, token, expiresAt).
+	err = db.QueryRow(ctx, sendQInsertPendingInvite, slug, email, tag, row.EncryptedEmail, role, token, expiresAt).
 		Scan(&row.ID, &row.Token, &row.ExpiresAt, &row.EncryptedEmail)
 	if err != nil {
 		return pendingInviteRow{}, fmt.Errorf("send-invite: insert pending invite: %w", err)
