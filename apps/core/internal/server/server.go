@@ -301,6 +301,20 @@ type Deps struct {
 	// with no schema name, fails the read closed (ErrStoreUnavailable).
 	AvailabilityScopeResolver availability.ScopeResolver
 
+	// ProfileStore is the tenant-scoped provider-profile persistence
+	// seam (TKT-050b). Carried by composition for the profile routes'
+	// consumers (TKT-293/TKT-293b): the durable Bun store over the
+	// providers table's profile columns.
+	//
+	// Nil selects the production build when a database handle is
+	// available (the router over the tenant opener in
+	// profile_wiring.go). With no database, development/test boots
+	// with a nil store — consumers fail closed, and the in-memory
+	// store is never constructed on this path, so it can never serve
+	// production traffic — while a production boot without a
+	// database-backed store is refused loudly (criterion D).
+	ProfileStore authz.ProfileStore
+
 	// AvailabilityAudit is an optional downstream sink for the service's
 	// async sampled query audit queue. When nil, buildAvailabilityService
 	// prefers the durable PlatformAudit logger and falls back to the
@@ -1385,6 +1399,18 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	providerv1.RegisterProviderReadServiceServer(grpcServer, &ProviderReadGRPCServer{
 		TenantDBOpener: tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir),
 	})
+
+	// TKT-050b: select the production durable ProfileStore (router
+	// over the same tenant opener) when a database handle is
+	// available; refuse a production boot with no database-backed
+	// store (criterion D — the no-infra mode never serves
+	// production). Carried on deps for the profile routes'
+	// consumers (TKT-293/TKT-293b).
+	profileStore, profileStoreErr := resolveProfileStore(deps.ProfileStore, bunDBHandle != nil, cfg.Env, tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir))
+	if profileStoreErr != nil {
+		log.Fatal("server: refusing production boot without a durable profile store", zap.Error(profileStoreErr))
+	}
+	deps.ProfileStore = profileStore
 
 	// TKT-051j: register AvailabilityService.QuerySlots on the mesh-internal
 	// gRPC server (:50051). The handler derives its caller from the authz

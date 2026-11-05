@@ -242,6 +242,22 @@ type Provider struct {
 	WrappedPrivkeyNonce []byte `bun:"wrapped_privkey_nonce,nullzero,type:bytea"`
 	KEKSalt             []byte `bun:"kek_salt,nullzero,type:bytea"`
 
+	// ---- Provider profile columns (TKT-050b) ----
+	//
+	// The 1:1 profile attribute bundle (display_name above is the
+	// landed fifth field): URL references only for the avatar (never
+	// inline bytes, TKT-050 2026-10-14 avatar decision), service types
+	// as the Credentials JSONB idiom (a JSON array of strings — no
+	// text[] precedent exists in this package and the ddlparity gate
+	// cannot see an array rendering), IANA timezone matching
+	// AvailabilityBlock.Timezone. nullzero = not yet set; completeness
+	// is TKT-103's predicate over these stored fields, not a default
+	// here.
+	Bio          string `bun:"bio,nullzero,type:text"`
+	AvatarURL    string `bun:"avatar_url,nullzero,type:text"`
+	ServiceTypes []byte `bun:"service_types,notnull,default:'[]',type:jsonb"`
+	Timezone     string `bun:"timezone,nullzero,type:text"`
+
 	DefaultSchedule *uuid.UUID `bun:"default_schedule_id,nullzero,type:uuid"`
 	CreatedAt       time.Time  `bun:"created_at,notnull,default:now()"`
 	UpdatedAt       time.Time  `bun:"updated_at,notnull,default:now()"`

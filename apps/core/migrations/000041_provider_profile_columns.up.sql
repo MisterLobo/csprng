@@ -1,0 +1,82 @@
+-- 000041_provider_profile_columns — TKT-050b: the durable provider-profile
+-- columns on tenant_template.providers (bio, avatar_url, service_types,
+-- timezone — the 1:1 profile bundle alongside the landed display_name).
+--
+-- WHY (naming the deferral per migration-policy §1): TKT-050's
+-- 2026-10-14 decision row left profile persistence on the in-memory
+-- ProfileStore seam "pending the Go-first migration decision", and
+-- TKT-293 contracts 4/5 (GET/PUT /provider/profile) are wave-2 deferred
+-- for lack of a durable store. Without these columns the other four
+-- fields the web client already calls (api.ts ProviderProfile) are
+-- unstored and every profile write vanishes on restart. This migration
+-- is the storage half only: the Bun ProfileStore and its wiring land in
+-- the same commit, and the profile_complete predicate (TKT-103) and
+-- supply query (TKT-051a) remain their owners' halves over these
+-- columns.
+--
+-- GENERATION (migration-policy §1 Go-first chain, stage 4): the four
+-- statements below are transcribed from Bun's own schema-diff engine —
+-- migrate.NewAutoMigrator(...).CreateSQLMigrations (bun v1.2.18,
+-- migrate/auto.go:239) — run with models.Provider as the target state
+-- against its reviewed chain-state table (000001 + 000021 + 000033 +
+-- 000040 providers statements) in a throwaway schema (t050b_prov) on the
+-- pgtest venue (postgres://…@localhost:15432/csprngtest), 2026-11-05,
+-- exactly the 000033 method. Nothing is hand-written: Bun emitted these
+-- exact statements, and the model fields are the Go-first source of
+-- truth (apps/core/internal/models/tenant.go Provider.Bio / .AvatarURL /
+-- .ServiceTypes / .Timezone).
+--
+-- THREE DISCLOSED TRANSCRIPTION EDITS (the only deviations from Bun's raw
+-- output):
+--   (1) Schema qualifier: Bun emitted "t050b_prov"."providers" (the
+--       throwaway schema, because the model-side inspector filters by
+--       schema and the untagged model carries the dialect default —
+--       pairing against the shared tenant_template name is mechanically
+--       impossible, 000033 precedent). Remapped to bare
+--       tenant_template.providers, the executable template form (000020
+--       header: three-part names are rejected by Postgres).
+--   (2) service_types default quoting: Bun rendered
+--       `jsonb DEFAULT []` — Postgres rejects it (`syntax error at or
+--       near "["`, verified on the pgtest venue before landing). Quoted
+--       to `DEFAULT '[]'`, the 000021 `SET DEFAULT '[]'` form, matching
+--       the model's `default:'[]'` tag and the Credentials idiom on the
+--       same struct. Verified: the four statements above apply cleanly
+--       to a fresh chain-state copy on pgtest.
+--   (3) service_types NOT NULL: Bun's ALTER rendering omitted the
+--       NOT NULL its own CREATE TABLE rendering carries (verified:
+--       NewCreateTable renders `"service_types" JSONB NOT NULL`, and
+--       the model tag is `notnull`). Restored here because the
+--       model≡SQL parity gate compares nullability and the model's
+--       NOT NULL is the pinned contract (the Credentials idiom).
+--
+-- ARTIFACTS EXCLUDED (diff-engine noise, the 000033 class):
+-- Bun additionally emitted, on the providers run,
+-- `ADD CONSTRAINT "providers_slug_key" UNIQUE (slug)` and
+-- `ALTER COLUMN "pubkey"/"wrapped_privkey" SET DEFAULT []`. Neither is
+-- this ticket's scope: the slug uniqueness and the wrap-default repairs
+-- are pre-existing model≡chain drift owned by their lanes, and landing
+-- them here would smuggle a uniqueness behavior change into a
+-- profile-columns migration. The model tags are untouched by this
+-- exclusion (ddlparity compares type/nullability/default/PK, not
+-- unique constraints — the slug tag predates this ticket).
+--
+-- NULLABILITY IS LOAD-BEARING: bio / avatar_url / timezone are nullable
+-- (nullzero = not yet set — no fabricated empty-string default, the
+-- TKT-208b nullzero lesson); service_types is NOT NULL DEFAULT '[]'
+-- (the Credentials JSONB idiom — a new provider row always has a
+-- service-type set, possibly empty). No data is written by this
+-- migration; existing rows take the column defaults.
+--
+-- NO RLS POLICY: schema-per-tenant boundary (ADR-004:26) — tenant
+-- tables carry no tenant_id column and need no policy. ADD COLUMN is
+-- not idempotent by itself; the chain runs in order inside a
+-- transaction, so re-running is not a scenario (the 000040 precedent).
+--
+-- Naming note: the template schema is addressed as bare
+-- `tenant_template` (the executable form per the 000020 header;
+-- three-part names are rejected by Postgres).
+
+ALTER TABLE tenant_template.providers ADD COLUMN "service_types" jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE tenant_template.providers ADD COLUMN "avatar_url" text;
+ALTER TABLE tenant_template.providers ADD COLUMN "bio" text;
+ALTER TABLE tenant_template.providers ADD COLUMN "timezone" text;
