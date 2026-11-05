@@ -5,8 +5,8 @@
 - **Type:** feature
 - **Priority:** P2
 - **Tags:** backend, security
-- **Status:** draft
-- **Responsible agent:** backend-lead
+- **Status:** open
+- **Responsible agent:** backend-dev
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-05
 - **Linked sessions:** `docs/sessions/2026-11-05.md`
@@ -97,6 +97,7 @@ TKT-309 mint side — **prerequisite satisfied:** TKT-309 is `done` (close commi
 | 2026-11-05 | Promotion pass 2: AC9 scoped to `apps/gateway/src/auth/auth.middleware.ts` with explicit `grep -c` counts (exactly 1 of each cache-key literal) plus the exact pre-existing `process.env` name set | The pass-1 second bar grepped the whole `auth/` dir, so a `core:pubkey-bootstrap` literal or new env read in any sibling file (service, backends, dto) would satisfy or refute the bar for reasons outside this ticket. Pinning the middleware file with counts makes the bar a true statement about the code this ticket changes: at HEAD the counts are `'core:pubkey'` 1 / `'core:pubkey-bootstrap'` 0 and the env-name set is exactly the five pre-existing vars (verified). | Whole-dir grep (unattributable to this ticket), bare `grep -rn` prose without counts (not mechanical). |
 | 2026-11-05 | Promotion pass 2: stale TKT-309 claim fixed — Background/Prerequisites now read TKT-309 `done`, close `1ffb3fc9` (2026-11-05, verified in `git log`); prerequisite marked satisfied | TKT-309 closed on 2026-11-05 (close commit `1ffb3fc9`); leaving `(draft)` made TKT-310 look blocked on work that already landed and would mislead both promotion lanes into judging a false dependency state. | Leaving `(draft)` (false state), treating the stale claim as a promotion blocker requiring TKT-309's close first (already satisfied). |
 | 2026-11-05 | Fake-Valkey seam committed in Implementation details: `jest.mock('ioredis')` → default `FakeRedis { get, disconnect }` over a `mock`-prefixed `Map` | `verifyBearerViaValkey` constructs `new Redis(url, { tls })` internally and touches exactly `get` + `disconnect`; a module mock with that exact shape covers every AC1–AC7 case (hit, missing key, wrong-key PEM) with no live Valkey, no production-signature change, and no new mock pattern to reconcile (verified: no gateway spec mocks `ioredis` today). | Injectable Redis-GET parameter on `verifyBearerViaValkey` — changes the production signature solely for tests (a larger prod surface than the mock), and the internal constructor site cannot accept injection without refactoring it. |
+| 2026-11-05 | Promotion pass 2 ACCEPT (both lanes: technical A- / lifecycle B+); Status `draft` -> `open`; Responsible agent -> backend-dev | The pass-2 fix resolved all pass-1 HOLD blockers (fail-closed AC bars, AC8/AC9 scoping, stale TKT-309 claim, fake-Valkey seam); both read-only lanes returned ACCEPT on the pass-2 text. Implementation dispatch is now unblocked. | Keeping `draft` (would stall implementation past an ACCEPT verdict), leaving Responsible agent on backend-lead (backend-dev is the implementer and next action). |
 
 ## Acceptance criteria
 
@@ -132,6 +133,7 @@ Pass-2 bar calibration (mechanical, run verbatim at HEAD during the fix pass, 20
 |---|---|---|---|
 | — | — | — | Pending implementation; QA gate, code review, doc-integrity gate, and close verdict to be recorded here in gate order (test → static → code review → doc integrity → close). |
 | 2026-11-05 | promotion pre-flight (lifecycle + technical lanes) | pass 1 | HOLD both lanes; impl-details grade B- (per lane). Findings: AC1–AC7 bars vacuous-green via bare `-t` exit-0; AC8 unmeetable (`tsconfig.spec.json` includes every spec, 39 pre-existing foreign errors at HEAD); AC9 second bar grepped the whole `auth/` dir; stale TKT-309 `(draft)` claim (TKT-309 closed `1ffb3fc9` 2026-11-05); no fake-Valkey seam stated for the ioredis construct-then-`get` in `verifyBearerViaValkey`. Fixed in pass 2 (bars rewritten fail-closed, AC8 re-scoped to touched paths, AC9 scoped to `auth.middleware.ts` with explicit counts, TKT-309 → done noted, `jest.mock('ioredis')` seam committed). Re-review required before promotion; Status stays draft. |
+| 2026-11-05 | promotion pre-flight (lifecycle + technical lanes) | pass 2 | ACCEPT both lanes (technical A- / lifecycle B+). Status `draft` -> `open`; Responsible agent backend-lead -> backend-dev (implementer next action); index `docs/tickets/README.md` mirrored draft -> open. Implementation dispatch unblocked. |
 
 ## Risks / open questions
 
