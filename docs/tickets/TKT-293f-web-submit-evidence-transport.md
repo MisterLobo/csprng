@@ -1,14 +1,14 @@
 <!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
 
-# Ticket: TKT-319 — Web transport for the deferred provider self-join evidence contract (child of TKT-293)
+# Ticket: TKT-293f — Web transport for the deferred provider self-join evidence contract (child of TKT-293)
 
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend
 - **Status:** draft
 - **Parent:** [TKT-293](TKT-293-provider-journey-transport.md) (provider-journey transport)
-- **Depends on:** [TKT-318](TKT-318-gateway-submit-evidence-route.md) (the gateway route this transport proxies); [TKT-293c](TKT-293c-web-provider-journey-transport.md) (the same-origin bearer proxy, the client rewrite, and the `NOT_YET_SERVED` markers this ticket extends)
-- **Blocked on:** the storage/policy prerequisites of [TKT-317](TKT-317-core-submit-evidence-rpc.md) / [TKT-318](TKT-318-gateway-submit-evidence-route.md) — [TKT-103e](TKT-103e-verification-columns.md), [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) / [TKT-103f](TKT-103f-requirement-driven-intake-form.md), [ADR-038](../adr/ADR-038-vertical-policy-subject.md) status as recorded in those tickets (`draft`, not `accepted`) — and the **promotion review-loop** ([TKT-258](TKT-258-draft-ticket-preflight-agent-clause.md)). The `NOT_YET_SERVED` marker for evidence is removed only when the route behind it serves.
+- **Depends on:** [TKT-293e](TKT-293e-gateway-submit-evidence-route.md) (the gateway route this transport proxies); [TKT-293c](TKT-293c-web-provider-journey-transport.md) (the same-origin bearer proxy, the client rewrite, and the `NOT_YET_SERVED` markers this ticket extends)
+- **Blocked on:** the storage/policy prerequisites of [TKT-293d](TKT-293d-core-submit-evidence-rpc.md) / [TKT-293e](TKT-293e-gateway-submit-evidence-route.md) — [TKT-103e](TKT-103e-verification-columns.md), [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) / [TKT-103f](TKT-103f-requirement-driven-intake-form.md), [ADR-038](../adr/ADR-038-vertical-policy-subject.md) status as recorded in those tickets (`draft`, not `accepted`) — and the **promotion review-loop** ([TKT-258](TKT-258-draft-ticket-preflight-agent-clause.md)). The `NOT_YET_SERVED` marker for evidence is removed only when the route behind it serves.
 - **Blocks:** [TKT-293](TKT-293-provider-journey-transport.md) contract 16 close; the `apps/web/src/app/provider/join/page.tsx` self-join page's live submit path
 - **Refs:** [TKT-290a](TKT-290a-web-discovery-refresh-safe-transport.md) (the same-origin bearer-proxy pattern), [TKT-115](TKT-115-dashboard-refresh-session.md) (the HttpOnly-cookie ruling), [TKT-050a](TKT-050a-solo-provider-self-join-intake.md) (the no-token intake the page serves)
 - **Responsible agent:** frontend-lead
@@ -18,7 +18,7 @@
 
 ## Goal
 
-Make the provider self-join page's evidence submission live end-to-end (browser → web → gateway → Core) by extending the provider-journey transport [TKT-293c](TKT-293c-web-provider-journey-transport.md) builds: route the `submitEvidence` call through the same-origin server-side proxy to [TKT-318](TKT-318-gateway-submit-evidence-route.md)'s `POST /api/v1/providers/join/evidence`, rewrite the client call to the [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) / [TKT-103f](TKT-103f-requirement-driven-intake-form.md) `{evidence: Record<string,string>}` shape, and **remove the `NOT_YET_SERVED` marker for evidence only** — the other five deferred markers stay, so the client still names what it cannot serve. The proxy must carry this one unauthenticated contract without a bearer and without 401-ing a cookieless caller.
+Make the provider self-join page's evidence submission live end-to-end (browser → web → gateway → Core) by extending the provider-journey transport [TKT-293c](TKT-293c-web-provider-journey-transport.md) builds: route the `submitEvidence` call through the same-origin server-side proxy to [TKT-293e](TKT-293e-gateway-submit-evidence-route.md)'s `POST /api/v1/providers/join/evidence`, rewrite the client call to the [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) / [TKT-103f](TKT-103f-requirement-driven-intake-form.md) `{evidence: Record<string,string>}` shape, and **remove the `NOT_YET_SERVED` marker for evidence only** — the other five deferred markers stay, so the client still names what it cannot serve. The proxy must carry this one unauthenticated contract without a bearer and without 401-ing a cookieless caller.
 
 ## Background / context
 
@@ -34,12 +34,12 @@ Make the provider self-join page's evidence submission live end-to-end (browser 
 
 - The same-origin proxy at `apps/web/src/app/api/provider-journey/[...path]/route.ts` (293c's file): allow `POST …/providers/join/evidence` to reach the gateway **with no cookie and no bearer** (no 401), while every other path keeps the existing cookie-attach-or-401 behaviour. The proxy forwards the method, path, body, and `x-request-id` (generated if absent) to the gateway for this path exactly as for the authed paths.
 - The client rewrite in `apps/web/src/lib/provider-journey/api.ts`: `submitEvidence(evidence: Record<string, string>)` posting `{ evidence }` to the same-origin proxy; the response `{ membershipId }` parsed through the existing single envelope parser.
-- **Removing the `NOT_YET_SERVED` marker for `submitEvidence` only**, with a comment naming [TKT-318](TKT-318-gateway-submit-evidence-route.md) / [TKT-317](TKT-317-core-submit-evidence-rpc.md) as landed. The other five markers stay, byte-identical.
+- **Removing the `NOT_YET_SERVED` marker for `submitEvidence` only**, with a comment naming [TKT-293e](TKT-293e-gateway-submit-evidence-route.md) / [TKT-293d](TKT-293d-core-submit-evidence-rpc.md) as landed. The other five markers stay, byte-identical.
 - Tests: `npx nx run @csprng/web:test -- --testPathPatterns='lib/provider-journey|api/provider-journey'` (the suite 293c owns, extended by this ticket's cases).
 
 ### Out of scope / non-goals
 
-- **The gateway route and the Core RPC** — [TKT-318](TKT-318-gateway-submit-evidence-route.md), [TKT-317](TKT-317-core-submit-evidence-rpc.md).
+- **The gateway route and the Core RPC** — [TKT-293e](TKT-293e-gateway-submit-evidence-route.md), [TKT-293d](TKT-293d-core-submit-evidence-rpc.md).
 - **The intake form's requirement-driven rendering** — [TKT-103f](TKT-103f-requirement-driven-intake-form.md) owns rendering the typed fields from the server's requirement list; **the intake contract** — [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) owns the `{evidence}` shape this ticket consumes. This ticket rewrites the transport call to the fixed shape; it does not re-derive the shape or render the fields.
 - **The other five deferred contracts** — their markers stay; their server sides land with their blockers.
 - **Changing the cookie's attributes** — [TKT-115](TKT-115-dashboard-refresh-session.md) / [TKT-112](TKT-112-login-redirect-dashboard.md).
@@ -51,7 +51,7 @@ Make the provider self-join page's evidence submission live end-to-end (browser 
 | Interface | This ticket's half | The owning ticket's half |
 | --- | --- | --- |
 | The same-origin proxy + `NOT_YET_SERVED` markers ([TKT-293c](TKT-293c-web-provider-journey-transport.md)) | drives **only** the evidence path (the no-cookie exception) and the evidence marker's removal; the ten wave-1 calls and the other five markers stay 293c's | 293c owns the proxy, the client rewrite, and the marker set |
-| The gateway route ([TKT-318](TKT-318-gateway-submit-evidence-route.md)) | **calls** it through the proxy; the `{evidence}` → `{membershipId}` contract is consumed as fixed | 318 owns the route, the DTO, and the status mapping |
+| The gateway route ([TKT-293e](TKT-293e-gateway-submit-evidence-route.md)) | **calls** it through the proxy; the `{evidence}` → `{membershipId}` contract is consumed as fixed | 293e owns the route, the DTO, and the status mapping |
 | The intake contract + typed keys (103d / 103f) | **consumes** `{evidence: Record<string,string>}` as the fixed submit shape | 103d owns the contract; 103f owns the requirement-list-driven field rendering |
 | The `provider/join` page ([TKT-050a](TKT-050a-solo-provider-self-join-intake.md)) | rewires its submit call to the rewritten client function; the page's intake UX and routing stay 050a's | 050a owns the intake surface; 103f owns its requirement-driven form |
 | The envelope `{code, message, request_id?}` | parses it with the existing single parser; the proxy relays it unchanged | the gateway owns the envelope; a second parser is nobody's |
@@ -79,7 +79,7 @@ export async function submitEvidence(evidence: Record<string, string>): Promise<
 - The call goes to the **same-origin proxy** (293c's base-URL rewrite), not to `/api/v1` directly and not to `NEXT_PUBLIC_GATEWAY_URL` — the proxy is what makes the call reachable after a hard refresh.
 - The body is `{ evidence }` — the map the form collected, keys untouched, no key added, renamed, or dropped client-side, and **no vertical/industry key ever sent**.
 - The response `{ membershipId }` is parsed by the existing single envelope parser; no second parser is added.
-- The `NOT_YET_SERVED` marker on this function is **removed**, replaced by a comment naming [TKT-318](TKT-318-gateway-submit-evidence-route.md) / [TKT-317](TKT-317-core-submit-evidence-rpc.md). The other five markers are untouched.
+- The `NOT_YET_SERVED` marker on this function is **removed**, replaced by a comment naming [TKT-293e](TKT-293e-gateway-submit-evidence-route.md) / [TKT-293d](TKT-293d-core-submit-evidence-rpc.md). The other five markers are untouched.
 
 ### 3. The page call site
 
@@ -116,6 +116,7 @@ export async function submitEvidence(evidence: Record<string, string>): Promise<
 | 2026-11-05 | Cut as `TKT-319`, a draft child of `TKT-293`, at **P3**, mirroring 293c's web-layer slice for the single deferred evidence contract. Ticket number 319 verified as the next free sequential number (`node scripts/gate-ticket-uniqueness.mjs` → PASS before creating; max existing numeric ID 316 in the tree). | The parent names contract 16 and defers it; 293c marks it `NOT_YET_SERVED` and expressly does not serve it, so the deferred contract needs its own web slice exactly as the wave-1 contracts have. P3 matches [TKT-317](TKT-317-core-submit-evidence-rpc.md) / [TKT-318](TKT-318-gateway-submit-evidence-route.md): enabling work on a decided-but-blocked contract. | **293f lettered child** (rejected: the cut instruction requires the next free sequential numbers, verified against the uniqueness gate); **P8** (rejected: 103f's P8 is the *form's* rendering priority; this is the transport that makes the contract live, and it blocks the page's submit path); **folding into 293c** (rejected: 293c's scope is the wave-1 transport + the six markers, and one ticket = one lane, one close bar). |
 | 2026-11-05 | The proxy exception is **keyed on the exact path + method** (`POST providers/join/evidence`), skips the cookie for auth, and forwards **no bearer**; every other path is byte-identical to 293c. | The contract's auth is `none`, so a cookieless caller is the normal case, not an error — 401-ing it would make the contract unreachable for the exact applicant it serves. Keying on path+method (not a client-set header) means no caller can opt an authed path out of auth. Not attaching a bearer even when a cookie exists keeps the contract's authority honest: an applicant who happens to hold a session is still submitting as a no-token applicant. | **A client-set "anonymous" header/flag** (rejected: any caller could set it on any path and bypass auth — the exception must be server-keyed); **attaching the bearer when a cookie exists** (rejected: it asserts an authority the `none`-auth contract does not carry, and couples the no-token intake to session state); **a separate proxy route for evidence** (rejected: two proxy files for one transport — the client would carry two base URLs for one journey, and 293c's single-proxy shape is the pattern). |
 | 2026-11-05 | The client call is rewritten to `{evidence}` and **only the evidence marker is removed** (count ≥6 → exactly 5); the response parsed is `{membershipId}` via the existing single parser. | `{evidence}` is the 103d/103f shape and the shipped triple is recorded as wrong by 103f. Removing only the evidence marker is what makes the deferral set auditable: the other five contracts are still not served, and their markers must keep saying so — a ticket that removed all six would claim five contracts it does not serve. | **Removing all six markers** (rejected: five contracts would then fail silently again — the exact silence the markers exist to prevent); **keeping the triple** (rejected: 103f records it as the wrong shape); **a second envelope parser for the new response** (rejected: the gateway already emits the one shape the client parses). |
+| 2026-11-05 | Renumbered TKT-319 to TKT-293f, a lettered child of TKT-293 (supersedes the numbering rationale in the cut row above, left intact as append-only history) | Lettered children share the parent numeric ID per AGENTS.md, following the TKT-293a / 293b / 293c pattern; a sequential top-level number would orphan this web slice from its parent | Keeping TKT-319 (rejected: a top-level number misstates the family and orphans the slice from TKT-293) |
 
 ## Acceptance criteria
 
@@ -140,7 +141,7 @@ _(implementer pastes command outputs at close; the cut-time RED state — `submi
 
 _(QA + doc-integrity verdicts and the close evidence are recorded here at close)_
 
-## Files touched (TKT-319)
+## Files touched (TKT-293f)
 
 | File | Change the implementation will make |
 | ---- | ----------------------------------- |
@@ -151,7 +152,7 @@ _(QA + doc-integrity verdicts and the close evidence are recorded here at close)
 
 ## Risks / open questions
 
-- **BLOCKED on [TKT-318](TKT-318-gateway-submit-evidence-route.md) landing** (the route must serve before the marker comes off), and transitively on [TKT-317](TKT-317-core-submit-evidence-rpc.md), [TKT-103e](TKT-103e-verification-columns.md), [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) / [TKT-103f](TKT-103f-requirement-driven-intake-form.md), and [ADR-038](../adr/ADR-038-vertical-policy-subject.md) `accepted` (user's decision). Removing the marker early would re-create the silent failure the markers exist to prevent.
+- **BLOCKED on [TKT-293e](TKT-293e-gateway-submit-evidence-route.md) landing** (the route must serve before the marker comes off), and transitively on [TKT-293d](TKT-293d-core-submit-evidence-rpc.md), [TKT-103e](TKT-103e-verification-columns.md), [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) / [TKT-103f](TKT-103f-requirement-driven-intake-form.md), and [ADR-038](../adr/ADR-038-vertical-policy-subject.md) `accepted` (user's decision). Removing the marker early would re-create the silent failure the markers exist to prevent.
 - **The form's requirement-driven rendering is 103f's, not this ticket's.** Until 103f lands, the page collects whatever map it has; this ticket does not hardcode field names to fill the gap.
-- **The response-shape discrepancy is the 103d owner's to reconcile** ([TKT-317](TKT-317-core-submit-evidence-rpc.md) §Risks): `{membershipId}` (parent) vs `{vertical, requirements, missing, attached}` (103f's quote of 103d §2). This ticket parses `{membershipId}` per the parent contract table.
+- **The response-shape discrepancy is the 103d owner's to reconcile** ([TKT-293d](TKT-293d-core-submit-evidence-rpc.md) §Risks): `{membershipId}` (parent) vs `{vertical, requirements, missing, attached}` (103f's quote of 103d §2). This ticket parses `{membershipId}` per the parent contract table.
 - **The proxy must not become a token endpoint** — it forwards the cookie-derived bearer on authed paths and never returns the token to JS; on the evidence path it forwards no bearer at all.

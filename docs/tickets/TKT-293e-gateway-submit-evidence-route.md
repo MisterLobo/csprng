@@ -1,15 +1,15 @@
 <!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
 
-# Ticket: TKT-318 — Gateway route for the deferred provider self-join evidence contract (child of TKT-293)
+# Ticket: TKT-293e — Gateway route for the deferred provider self-join evidence contract (child of TKT-293)
 
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend
 - **Status:** draft
 - **Parent:** [TKT-293](TKT-293-provider-journey-transport.md) (provider-journey transport)
-- **Depends on:** [TKT-317](TKT-317-core-submit-evidence-rpc.md) (the `SubmitEvidence` RPC this route calls); [TKT-293a](TKT-293a-gateway-provider-journey-transport.md) (the provider-journey module, seam, envelope, and status mapping this route extends)
-- **Blocked on:** the storage/policy prerequisites of [TKT-317](TKT-317-core-submit-evidence-rpc.md) — [TKT-103e](TKT-103e-verification-columns.md) (verification columns), [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) / [TKT-103f](TKT-103f-requirement-driven-intake-form.md) (intake policy), [ADR-038](../adr/ADR-038-vertical-policy-subject.md) status as recorded in those tickets (`draft`, not `accepted`) — and the **promotion review-loop** ([TKT-258](TKT-258-draft-ticket-preflight-agent-clause.md)). The route must not be registered before the RPC behind it can succeed: a route that accepts a bundle and drops it is the false success the parent forbids.
-- **Blocks:** [TKT-319](TKT-319-web-submit-evidence-transport.md) (the web transport proxies this route); [TKT-293](TKT-293-provider-journey-transport.md) contract 16 close
+- **Depends on:** [TKT-293d](TKT-293d-core-submit-evidence-rpc.md) (the `SubmitEvidence` RPC this route calls); [TKT-293a](TKT-293a-gateway-provider-journey-transport.md) (the provider-journey module, seam, envelope, and status mapping this route extends)
+- **Blocked on:** the storage/policy prerequisites of [TKT-293d](TKT-293d-core-submit-evidence-rpc.md) — [TKT-103e](TKT-103e-verification-columns.md) (verification columns), [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) / [TKT-103f](TKT-103f-requirement-driven-intake-form.md) (intake policy), [ADR-038](../adr/ADR-038-vertical-policy-subject.md) status as recorded in those tickets (`draft`, not `accepted`) — and the **promotion review-loop** ([TKT-258](TKT-258-draft-ticket-preflight-agent-clause.md)). The route must not be registered before the RPC behind it can succeed: a route that accepts a bundle and drops it is the false success the parent forbids.
+- **Blocks:** [TKT-293f](TKT-293f-web-submit-evidence-transport.md) (the web transport proxies this route); [TKT-293](TKT-293-provider-journey-transport.md) contract 16 close
 - **Refs:** [TKT-050a](TKT-050a-solo-provider-self-join-intake.md) (the no-token intake semantics this route's contract carries); [TKT-115](TKT-115-dashboard-refresh-session.md) (the HttpOnly-cookie ruling the web proxy follows)
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer); backend-lead (API contract review); backend-testing (testing); backend-qa (QA); devops-qa (doc-integrity); backend-lead (closer)
@@ -18,7 +18,7 @@
 
 ## Goal
 
-Serve the one deferred provider-journey contract this ticket owns — `POST /api/v1/providers/join/evidence` (parent [TKT-293](TKT-293-provider-journey-transport.md) surface-map contract 16) — from the gateway by extending the provider-journey module [TKT-293a](TKT-293a-gateway-provider-journey-transport.md) builds: one controller route, one DTO, one backend-seam method, one gRPC adapter call to [TKT-317](TKT-317-core-submit-evidence-rpc.md)'s `SubmitEvidence` RPC, through the family's envelope normalization and fail-closed status mapping — with **no bearer required** (the contract's auth is `none`, the no-token solo intake), no fabricated success, and no policy decision in the gateway.
+Serve the one deferred provider-journey contract this ticket owns — `POST /api/v1/providers/join/evidence` (parent [TKT-293](TKT-293-provider-journey-transport.md) surface-map contract 16) — from the gateway by extending the provider-journey module [TKT-293a](TKT-293a-gateway-provider-journey-transport.md) builds: one controller route, one DTO, one backend-seam method, one gRPC adapter call to [TKT-293d](TKT-293d-core-submit-evidence-rpc.md)'s `SubmitEvidence` RPC, through the family's envelope normalization and fail-closed status mapping — with **no bearer required** (the contract's auth is `none`, the no-token solo intake), no fabricated success, and no policy decision in the gateway.
 
 ## Background / context
 
@@ -26,7 +26,7 @@ Serve the one deferred provider-journey contract this ticket owns — `POST /api
 - **The contract's auth is `none` — deliberately.** Parent surface map contract 16: auth **none**, consumed by `apps/web/src/app/provider/join/page.tsx`. This is the no-token solo intake [TKT-050a](TKT-050a-solo-provider-self-join-intake.md) owns: no invite token is the authority, and a no-token submission never attaches to any tenant scope. A gateway route that demanded a bearer here would change the contract's auth posture, not serve it.
 - **The request shape has changed under the route.** The client today posts `{licenseNumber, certificationBody, expiryDate}` (camelCase) to `/providers/join/evidence` (`api.ts:398-406`); [TKT-103f](TKT-103f-requirement-driven-intake-form.md) records that shape as wrong and fixes the submit body as `{evidence: Record<string,string>}` keyed by requirement key, with **no vertical or industry key ever sent**. This ticket's DTO pins the 103d/103f shape; the shipped client triple is not accepted.
 - **The envelope and status mapping already exist and are not re-decided.** The gateway emits `{code, message, request_id?}`; the parent §5 table maps Core gRPC statuses to HTTP statuses and envelope codes (`UNAUTHENTICATED`→401 `invalid_or_expired`, `INVALID_ARGUMENT`→400 `invalid_argument`, `NOT_FOUND`→404 `not_found`, `FAILED_PRECONDITION`→422 `unprocessable`, `UNAVAILABLE`/`DEADLINE_EXCEEDED`→503 `upstream_unavailable`, else→502 `upstream_error`; **no backend wired → 503, never a fabricated entity**). The four codes the client's `isBackendAbsent` recognises are exactly the ones this mapping produces.
-- **The gateway's TS stubs are generated, not committed** (`apps/gateway/.gitignore` — `src/proto/`). Regenerate locally with `npx nx run gateway:proto-generate` after [TKT-317](TKT-317-core-submit-evidence-rpc.md)'s proto lands.
+- **The gateway's TS stubs are generated, not committed** (`apps/gateway/.gitignore` — `src/proto/`). Regenerate locally with `npx nx run gateway:proto-generate` after [TKT-293d](TKT-293d-core-submit-evidence-rpc.md)'s proto lands.
 
 ## Scope
 
@@ -42,8 +42,8 @@ Serve the one deferred provider-journey contract this ticket owns — `POST /api
 
 ### Out of scope / non-goals
 
-- **The Core RPC and the verification-state write** — [TKT-317](TKT-317-core-submit-evidence-rpc.md).
-- **The web transport** — [TKT-319](TKT-319-web-submit-evidence-transport.md). The client rewrite, the case conversion, and the proxy are not this ticket's.
+- **The Core RPC and the verification-state write** — [TKT-293d](TKT-293d-core-submit-evidence-rpc.md).
+- **The web transport** — [TKT-293f](TKT-293f-web-submit-evidence-transport.md). The client rewrite, the case conversion, and the proxy are not this ticket's.
 - **The other five deferred contracts** — invitations ×3 (ceremony ruling + `x-app-slug`), profile ×2 (no durable store). This ticket registers no invitation or profile route.
 - **Any policy decision** — which keys are required, whether the bundle satisfies them, whether the provider is released, which vertical applies. [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) / [TKT-103f](TKT-103f-requirement-driven-intake-form.md) own those; the DTO carries keys, the Core seam validates them.
 - **Rate limiting / abuse control** — the anonymous surface's limiter is the intake seam's (050a reuses the landed rate-limit + audit ports); this ticket does not add a second limiter, and does not invent one in the gateway.
@@ -55,10 +55,10 @@ Serve the one deferred provider-journey contract this ticket owns — `POST /api
 | Interface | This ticket's half | The owning ticket's half |
 | --- | --- | --- |
 | The provider-journey module + seam + envelope + status mapping ([TKT-293a](TKT-293a-gateway-provider-journey-transport.md)) | drives **only** the evidence route/method/DTO; the ten wave-1 routes and the module skeleton stay 293a's | 293a owns the module, the `PROVIDER_JOURNEY_BACKEND` seam, the envelope, the status table, and CORS |
-| The `SubmitEvidence` RPC ([TKT-317](TKT-317-core-submit-evidence-rpc.md)) | **calls** it through the seam; maps its statuses through the parent §5 table | 317 owns the proto, the handler, the state transition, and the persistence write-through |
-| The intake contract `{evidence}` → `{membershipId}` (parent surface map; 103d §2 / 103f) | pins the DTO to the 103d/103f `{evidence}` shape; serves the parent's `{membershipId}` response | 103d owns the contract; 103f owns the typed key vocabulary; the response-shape discrepancy ([TKT-317](TKT-317-core-submit-evidence-rpc.md) §Risks) is the 103d owner's to reconcile |
+| The `SubmitEvidence` RPC ([TKT-293d](TKT-293d-core-submit-evidence-rpc.md)) | **calls** it through the seam; maps its statuses through the parent §5 table | 293d owns the proto, the handler, the state transition, and the persistence write-through |
+| The intake contract `{evidence}` → `{membershipId}` (parent surface map; 103d §2 / 103f) | pins the DTO to the 103d/103f `{evidence}` shape; serves the parent's `{membershipId}` response | 103d owns the contract; 103f owns the typed key vocabulary; the response-shape discrepancy ([TKT-293d](TKT-293d-core-submit-evidence-rpc.md) §Risks) is the 103d owner's to reconcile |
 | The no-token intake semantics ([TKT-050a](TKT-050a-solo-provider-self-join-intake.md)) | **carries** them (no bearer, no token, attaches nowhere) without re-deciding them | 050a owns the intake; this route changes no auth posture |
-| The client's `submitEvidence` call ([TKT-319](TKT-319-web-submit-evidence-transport.md)) | serves the route it calls; the client rewrite (case conversion, proxy) is not this ticket's | 319 owns the client and the same-origin proxy |
+| The client's `submitEvidence` call ([TKT-293f](TKT-293f-web-submit-evidence-transport.md)) | serves the route it calls; the client rewrite (case conversion, proxy) is not this ticket's | 293f owns the client and the same-origin proxy |
 
 ## Implementation details
 
@@ -83,7 +83,7 @@ export class SubmitEvidenceDto {
 }
 ```
 
-- Only `evidence`. Extra keys in the body are **not** forwarded as fields — the adapter passes exactly the `evidence` map to the RPC. (Whether extra keys are rejected at the DTO layer or ignored is fixed here: **ignored** — the requirement-list validation that rejects unknown *evidence* keys is Core's, per [TKT-317](TKT-317-core-submit-evidence-rpc.md) §4 `INVALID_ARGUMENT`; the body-level extra keys are transport noise, not policy.)
+- Only `evidence`. Extra keys in the body are **not** forwarded as fields — the adapter passes exactly the `evidence` map to the RPC. (Whether extra keys are rejected at the DTO layer or ignored is fixed here: **ignored** — the requirement-list validation that rejects unknown *evidence* keys is Core's, per [TKT-293d](TKT-293d-core-submit-evidence-rpc.md) §4 `INVALID_ARGUMENT`; the body-level extra keys are transport noise, not policy.)
 - The map's keys are requirement keys; the gateway never inspects, renames, or validates them.
 
 ### 3. The seam and the adapter
@@ -119,12 +119,12 @@ export class SubmitEvidenceDto {
 ## Prerequisites
 
 - **No live infrastructure.** Every bar is a scoped jest run, `tsc --noEmit`, or a grep. The stub harness stands in for Core; no Core process is dialed by any bar.
-- **The gateway's TS stubs are generated, not committed.** Regenerate locally with `npx nx run gateway:proto-generate` (both plugins are local) after [TKT-317](TKT-317-core-submit-evidence-rpc.md)'s proto lands.
+- **The gateway's TS stubs are generated, not committed.** Regenerate locally with `npx nx run gateway:proto-generate` (both plugins are local) after [TKT-293d](TKT-293d-core-submit-evidence-rpc.md)'s proto lands.
 - **The STOP LINE** — if `buf`/`ts-proto` is missing, record the missing path and stop; never commit a generated gateway stub, never hand-write one.
 
 ## Plan
 
-1. Add the route, DTO, seam method, and adapter call against [TKT-317](TKT-317-core-submit-evidence-rpc.md)'s `SubmitEvidence` RPC (regenerate the TS stubs locally).
+1. Add the route, DTO, seam method, and adapter call against [TKT-293d](TKT-293d-core-submit-evidence-rpc.md)'s `SubmitEvidence` RPC (regenerate the TS stubs locally).
 2. Wire the §4 status mapping and the no-bearer posture; confirm no auth guard on the route.
 3. Add the §5 tests to the provider-journey suite.
 4. Run the scoped jest suite `npx nx run gateway:test -- --testPathPatterns=provider-journey`, the typecheck target, and the doc-integrity gate.
@@ -138,6 +138,7 @@ export class SubmitEvidenceDto {
 | 2026-11-05 | Cut as `TKT-318`, a draft child of `TKT-293`, at **P3**, mirroring 293a's gateway-layer slice for the single deferred evidence contract. Ticket number 318 verified as the next free sequential number (`node scripts/gate-ticket-uniqueness.mjs` → PASS before creating; max existing numeric ID 316 in the tree). | The parent names contract 16's route and defers its server side; 293a expressly excludes the evidence route, so the deferred contract needs its own gateway slice exactly as the wave-1 contracts have. P3 matches [TKT-317](TKT-317-core-submit-evidence-rpc.md): enabling work on a decided-but-blocked contract, not a live wrong answer on this slice's surface. | **293e lettered child** (rejected: the cut instruction requires the next free sequential numbers, verified against the uniqueness gate); **P1** (rejected: the route is absent and policy-blocked, not returning a wrong answer to a live caller on this layer); **folding into 293a** (rejected: 293a's scope expressly excludes evidence, and one ticket = one lane, one close bar). |
 | 2026-11-05 | The route carries **no bearer and no auth guard**; the DTO pins `{evidence}` and forwards exactly that map; extra top-level body keys are ignored at the DTO layer. | The contract's auth is `none` by the parent surface map — that is the no-token solo intake [TKT-050a](TKT-050a-solo-provider-self-join-intake.md) owns, and adding a guard would change the contract's auth posture rather than serve it. `{evidence}` is the 103d/103f shape; the shipped client triple is recorded as wrong by 103f. Ignoring extra body keys keeps the gateway out of policy: unknown *evidence* keys are Core's `INVALID_ARGUMENT`, and body-level noise is not a policy event. | **Requiring a bearer** (rejected: changes the contract's `none` auth to authenticated, breaking the no-token intake); **accepting the client triple** (rejected: 103f records it as the wrong shape); **rejecting extra body keys with 400** (rejected: it makes the gateway a policy surface for a validation Core owns, and 400 on noise would break the client's forward-compatible body); **accepting a vertical/industry field** (rejected: ADR-038 D1/D3 — the applicant names no vertical). |
 | 2026-11-05 | The route is **blocked on [TKT-317](TKT-317-core-submit-evidence-rpc.md) landing**, not merely on its proto: it is not registered until the RPC behind it can succeed. | The family's rule is symmetric — a route the family registers has a server behind it. Registering the route while Core cannot persist `evidence_submitted` (103e unlanded) or cannot validate the bundle (103d unlanded) would ship exactly the false success (accept, drop, answer `membershipId`) the parent §9 forbids. The block is therefore on the RPC's *success*, not on its existence. | **Registering the route against a stub RPC** (rejected: a route that accepts and drops is a lie in the response); **serving a shape-only handler** (rejected: parent §9's own rejected alternative, unchanged). |
+| 2026-11-05 | Renumbered TKT-318 to TKT-293e, a lettered child of TKT-293 (supersedes the numbering rationale in the cut row above, left intact as append-only history) | Lettered children share the parent numeric ID per AGENTS.md, following the TKT-293a / 293b / 293c pattern; a sequential top-level number would orphan this gateway slice from its parent | Keeping TKT-318 (rejected: a top-level number misstates the family and orphans the slice from TKT-293) |
 
 ## Acceptance criteria
 
@@ -162,7 +163,7 @@ _(implementer pastes command outputs at close; the cut-time RED state — `apps/
 
 _(QA + doc-integrity verdicts and the close evidence are recorded here at close)_
 
-## Files touched (TKT-318)
+## Files touched (TKT-293e)
 
 | File | Change the implementation will make |
 | ---- | ----------------------------------- |
@@ -174,7 +175,7 @@ _(QA + doc-integrity verdicts and the close evidence are recorded here at close)
 
 ## Risks / open questions
 
-- **BLOCKED on [TKT-317](TKT-317-core-submit-evidence-rpc.md) landing** (the RPC must succeed, not merely exist), and transitively on [TKT-103e](TKT-103e-verification-columns.md), [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) / [TKT-103f](TKT-103f-requirement-driven-intake-form.md), and [ADR-038](../adr/ADR-038-vertical-policy-subject.md) `accepted` (user's decision). Owner: those tickets + the user.
+- **BLOCKED on [TKT-293d](TKT-293d-core-submit-evidence-rpc.md) landing** (the RPC must succeed, not merely exist), and transitively on [TKT-103e](TKT-103e-verification-columns.md), [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) / [TKT-103f](TKT-103f-requirement-driven-intake-form.md), and [ADR-038](../adr/ADR-038-vertical-policy-subject.md) `accepted` (user's decision). Owner: those tickets + the user.
 - **Anonymous-surface abuse control is not this ticket's.** The route is unauthenticated by contract; the landed rate-limit + audit ports are the intake seam's (050a). If the gateway needs its own limiter, that is a separate, named decision — not an improvisation in this diff.
-- **The response-shape discrepancy is the 103d owner's to reconcile** ([TKT-317](TKT-317-core-submit-evidence-rpc.md) §Risks): `{membershipId}` (parent) vs `{vertical, requirements, missing, attached}` (103f's quote of 103d §2). This ticket serves `{membershipId}` per the parent contract table and must be updated in the same pass that reconciles the two.
+- **The response-shape discrepancy is the 103d owner's to reconcile** ([TKT-293d](TKT-293d-core-submit-evidence-rpc.md) §Risks): `{membershipId}` (parent) vs `{vertical, requirements, missing, attached}` (103f's quote of 103d §2). This ticket serves `{membershipId}` per the parent contract table and must be updated in the same pass that reconciles the two.
 - **The route must not become a policy surface** — it carries keys and maps statuses. Any validation of *which* keys, in the gateway, is a boundary violation.

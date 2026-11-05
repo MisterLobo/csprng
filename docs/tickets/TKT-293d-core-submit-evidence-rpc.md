@@ -1,6 +1,6 @@
 <!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
 
-# Ticket: TKT-317 — Core SubmitEvidence gRPC surface for the deferred provider self-join evidence contract (child of TKT-293)
+# Ticket: TKT-293d — Core SubmitEvidence gRPC surface for the deferred provider self-join evidence contract (child of TKT-293)
 
 - **Type:** feature
 - **Priority:** P3
@@ -9,7 +9,7 @@
 - **Parent:** [TKT-293](TKT-293-provider-journey-transport.md) (provider-journey transport)
 - **Depends on:** [TKT-293b](TKT-293b-core-provider-journey-grpc-service.md) (the `ProviderJourneyService` in `csprng.provider.v1` and its registration); [TKT-103e](TKT-103e-verification-columns.md) (the six verification columns on the tenant-scoped `tenant_{tid}.memberships` row — the persistence this RPC writes through); [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) (the intake contract and the vertical-aware release seam); [TKT-103f](TKT-103f-requirement-driven-intake-form.md) (the typed evidence keys the form submits)
 - **Blocked on:** [ADR-038](../adr/ADR-038-vertical-policy-subject.md) status as recorded in [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) / [TKT-103f](TKT-103f-requirement-driven-intake-form.md) (`draft`, not `accepted`; only the user's `accepted` decision unlocks implementation) and the **promotion review-loop** ([TKT-258](TKT-258-draft-ticket-preflight-agent-clause.md) — two read-only lanes, max 10 passes). This ticket is `draft` and undispatchable until that loop returns ACCEPT.
-- **Blocks:** [TKT-318](TKT-318-gateway-submit-evidence-route.md) (the gateway codes against this RPC); [TKT-293](TKT-293-provider-journey-transport.md) contract 16 close (the parent's composed proof)
+- **Blocks:** [TKT-293e](TKT-293e-gateway-submit-evidence-route.md) (the gateway codes against this RPC); [TKT-293](TKT-293-provider-journey-transport.md) contract 16 close (the parent's composed proof)
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer); backend-lead (proto owner/reviewer); backend-testing (testing); backend-qa (QA); devops-qa (doc-integrity); backend-lead (closer)
 - **Created:** 2026-11-05
@@ -45,7 +45,7 @@ Serve the one deferred provider-journey contract this family has not served — 
 - **Any policy decision** — which vertical, which requirement list, whether the bundle satisfies it, whether the provider is released, which tenancy's list applies. All of that is [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md)'s (vertical resolution + release seam) and [TKT-103f](TKT-103f-requirement-driven-intake-form.md)'s (typed fields). The handler consumes the resolved `RequirementSet`; it never resolves a vertical and never reads an applicant-declared vertical or industry field.
 - **The org-member invite-accept path** — [TKT-050](TKT-050-provider-journey-impl.md) / parent open question #1 (authoritative ceremony). This RPC is the no-token solo path only.
 - **Evidence storage** — no upload, no object storage, no per-object key wrapping, no retention, no revocation-on-rejection (parent [TKT-293](TKT-293-provider-journey-transport.md) Out of scope, unchanged). Evidence values are validated against the requirement list and then discarded; only the verification *state* is persisted.
-- **The gateway route** — [TKT-318](TKT-318-gateway-submit-evidence-route.md). **The web transport** — [TKT-319](TKT-319-web-submit-evidence-transport.md).
+- **The gateway route** — [TKT-293e](TKT-293e-gateway-submit-evidence-route.md). **The web transport** — [TKT-293f](TKT-293f-web-submit-evidence-transport.md).
 - **The `ProviderReadService` public profile** (`GetPublicProviderProfile`) — untouched, per 293b's boundary.
 
 ### Boundary rule for every interface this ticket consumes
@@ -102,7 +102,7 @@ rpc SubmitEvidence(SubmitEvidenceRequest) returns (SubmitEvidenceResponse);
 | Downstream store unavailable | `UNAVAILABLE` |
 | Anything else | `INTERNAL` |
 
-The gateway ([TKT-318](TKT-318-gateway-submit-evidence-route.md)) maps these through the parent §5 table; this ticket does not re-decide that mapping.
+The gateway ([TKT-293e](TKT-293e-gateway-submit-evidence-route.md)) maps these through the parent §5 table; this ticket does not re-decide that mapping.
 
 ### 5. The tests
 
@@ -137,6 +137,7 @@ The gateway ([TKT-318](TKT-318-gateway-submit-evidence-route.md)) maps these thr
 | 2026-11-05 | Cut as `TKT-317`, a draft child of `TKT-293`, at **P3**, mirroring 293b's Core-layer slice for the single deferred evidence contract. Ticket number 317 verified as the next free sequential number (`node scripts/gate-ticket-uniqueness.mjs` → PASS before creating; max existing numeric ID 316 in the tree). | The parent names `SubmitEvidence` as contract 16 and defers it; 293a/293b/293c expressly exclude evidence, so the deferred contract needs its own three-layer family exactly as the wave-1 contracts have. P3 is the README band for enabling work where the repo has decided and nothing is live-broken *on this slice's own surface* — the route is absent (not leaking), the policy is undecided, and the ticket is blocked, so it must not jump the dispatch queue ahead of the wave-1 slices that can actually land. | **293d lettered child** (rejected: the cut instruction requires the next free sequential numbers, verified against the uniqueness gate, not guessed letter suffixes); **P1** (rejected: P1 is a live-path wrong answer with a real caller today — this route is absent and policy-blocked, and P1 would outrank landable wave-1 work); **P0/P2** (rejected: nothing is exposed or corruptible — there is no storage home at all, so nothing can be lost); **folding into 293b** (rejected: 293b's scope expressly excludes evidence, and one ticket = one lane, one close bar — reopening it would rewrite its scope). |
 | 2026-11-05 | The handler **delegates to the [TKT-050a](TKT-050a-solo-provider-self-join-intake.md) seam** and adds no enrollment path of its own; evidence values are validated and discarded, only `VerificationState` is persisted, and **`evidence_ref` stays forbidden**. | 050a (`done`) already owns the no-token intake, the `ind_` scope derivation, and the `SubmitEvidence`→`BeginReview` transition, and its AC3 forbids the opaque column. A second intake path in the transport would split one concept across two owners and re-litigate a closed ticket's ruling. `VerificationState` carrying no evidence values is what makes "validate then discard" the only honest implementation. | **A new `evidence_ref` column** (rejected: 050a AC3's grep bar forbids it, and the parent §9 records that the column does not exist — inventing it here would be a schema decision in a transport ticket); **storing the bundle as JSON** (rejected: no column is ruled for it, and 103e's six columns are state-only by the 103a ruling); **implementing the intake inside this ticket** (rejected: 050a owns it and is `done` — reopening it is forbidden). |
 | 2026-11-05 | The RPC takes `map<string,string> evidence` and **no vertical/industry/provider-id field**; the requirement list is consumed as a 103d-resolved input. The `{membershipId}` vs `{vertical, requirements, missing, attached}` response discrepancy is recorded as a named open item, not decided here. | ADR-038 D1/D3 makes the tenancy — not the applicant — the policy subject, so any applicant-declared vertical field on this RPC would be a policy decision smuggled into the wire. The response discrepancy is real (parent surface map vs 103f's quote of 103d §2) and only the 103d owner can settle it; freezing either shape here would invent a contract. | **The shipped client triple** (`licenseNumber`/`certificationBody`/`expiryDate`) (rejected: 103f records it as the wrong shape — the hardcoded regulated form); **an applicant-declared vertical field** (rejected: ADR-038 D1/D3); **picking the response shape in this ticket** (rejected: the shape belongs to the 103d contract, and this ticket's ACs pin only what the parent owns). |
+| 2026-11-05 | Renumbered TKT-317 to TKT-293d, a lettered child of TKT-293 (supersedes the numbering rationale in the cut row above, left intact as append-only history) | Lettered children share the parent numeric ID per AGENTS.md, following the TKT-293a / 293b / 293c pattern; a sequential top-level number would orphan this Core slice from its parent | Keeping TKT-317 (rejected: a top-level number misstates the family and orphans the slice from TKT-293) |
 
 ## Acceptance criteria
 
@@ -148,7 +149,7 @@ The gateway ([TKT-318](TKT-318-gateway-submit-evidence-route.md)) maps these thr
 - [ ] **AC6 — the state tests pass.** Bar: `cd apps/core && go test ./internal/providerjourney/ -run 'TestSubmitEvidence' -count=1` → exit 0.
 - [ ] **AC7 — no `evidence_ref` anywhere on the evidence path.** Bar: `grep -rniE 'evidence_ref' apps/core/internal/providerjourney/ apps/core/internal/policy/ apps/core/internal/models/ apps/core/migrations/` → exit 1, output 0.
 - [ ] **AC8 — the handler never approves.** Bar: `grep -cF 'policy.Approve' apps/core/internal/providerjourney/evidence.go` → exit 1, output 0.
-- [ ] **AC9 — this ticket changes no migration and no model.** Bar: `test "$(git log --grep='Refs: TKT-317' --format='%H' | wc -l)" -ge 1 && git log --grep='Refs: TKT-317' --format='%H' | xargs -r -I{} git diff-tree --no-commit-id --name-only -r {} | grep -E '^apps/core/(migrations|internal/models)/'` → exit 1, zero matches.
+- [ ] **AC9 — this ticket changes no migration and no model.** Bar: `test "$(git log --grep='Refs: TKT-293d' --format='%H' | wc -l)" -ge 1 && git log --grep='Refs: TKT-293d' --format='%H' | xargs -r -I{} git diff-tree --no-commit-id --name-only -r {} | grep -E '^apps/core/(migrations|internal/models)/'` → exit 1, zero matches.
 - [ ] **AC10 — static analysis and coverage are green, fail-closed per leg.** Bar: `cd apps/core && go vet ./internal/providerjourney/ ./internal/policy/ ./internal/authz/ && go test ./internal/providerjourney/ -count=1 -coverprofile=cover-pj.out && go tool cover -func=cover-pj.out | awk '/^total:/{v=$NF; sub(/%/,"",v); exit !(v>=60)}'` → exit 0.
 - [ ] **AC11 — the doc-integrity gate is green.** Bar: `node scripts/gate-doc-integrity.mjs` → exit 0.
 
@@ -165,7 +166,7 @@ _(implementer pastes command outputs at close; the cut-time RED state — `Submi
 
 _(QA + doc-integrity verdicts and the close evidence are recorded here at close)_
 
-## Files touched (TKT-317)
+## Files touched (TKT-293d)
 
 | File | Change the implementation will make |
 | ---- | ----------------------------------- |
