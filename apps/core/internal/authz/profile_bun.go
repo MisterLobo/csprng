@@ -130,8 +130,10 @@ func (s *BunProfileStore) Get(ctx context.Context, tenantID string, providerID u
 		return ProviderProfile{}, err
 	}
 	var row models.Provider
+	selectColumns := append([]string{"id"}, profileColumns...)
+	selectColumns = append(selectColumns, "service_types")
 	err := s.db.NewSelect().Model(&row).
-		Column(append([]string{"id"}, append(profileColumns, "service_types")...)...).
+		Column(selectColumns...).
 		Where("id = ?", providerID).
 		Scan(ctx)
 	if err != nil {
