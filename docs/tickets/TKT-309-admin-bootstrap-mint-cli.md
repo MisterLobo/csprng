@@ -5,11 +5,11 @@
 - **Type:** feature
 - **Priority:** P2
 - **Tags:** backend, security
-- **Status:** draft
-- **Responsible agent:** backend-lead
+- **Status:** open
+- **Responsible agent:** backend-dev
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-05
-- **Promotion pass:** 2 (pass 1 HOLD, both lanes, 2026-11-05)
+- **Promotion pass:** 2 (pass 2 ACCEPT, both lanes, 2026-11-05; pass 1 HOLD, both lanes, 2026-11-05)
 - **Linked sessions:** `docs/sessions/2026-11-05.md`
 
 <!-- Draft-ticket pre-flight rule: this ticket is `draft`, not `open`. Before implementation dispatch it must pass the draft-ticket promotion review (TKT-258 loop: exactly two read-only lanes per pass — lifecycle + technical — fix → re-review until ACCEPT, max 10 passes; AC pass bars below are the loop's executable checklist and must be mechanically runnable). No implementation work starts until promotion to `open`. -->
@@ -119,6 +119,7 @@ No live infra beyond the operator's existing DB DSN + OpenBao Transit (same as `
 | 2026-11-05 | All go test bars (AC1–AC5, AC6 test half, AC10, AC11) anchored fail-closed: `-v` + `grep -q "--- PASS: TestName"` | Bare `go test -run` exits 0 with `[no tests to run]` when the test is absent — vacuous green. The grep anchor makes an absent test fail; each new bar was run at HEAD and returned non-zero. | Bare `-run` bars — a missing test passes promotion. |
 | 2026-11-05 | Added `VerificationKeyFunc` to BootstrapConfig (mirroring MintConfig mint.go:99) in Scope/Plan/Implementation details, with TKT-289b landing order as a Scope gating condition (289b-first or same stack) | The ticket said verification consumes the TKT-289b seam / VerificationKeyFunc, but BootstrapConfig had no such field (only MintConfig.VerificationKeyFunc at mint.go:99) — an implementer could not wire it. Gating stated in Scope (not only Risks) so the promotion loop grades it as a condition. | Risk-only mention — not implementable, not gradeable. |
 | 2026-11-05 | Citation drift corrected: provisioner.go MintBootstrapPubKeyCacheKey :797 (was :790/792); server.go still-HS256 comment :665-667 (was :672-677 / :660-677) | Verified against HEAD: const at provisioner.go:797, comment at server.go:665-667. Wrong lines misdirect the implementer and fail spot-checks. | Leaving drift — reviewers re-derive line numbers every pass. |
+| 2026-11-05 | Promotion pass 2 verdict: ACCEPT (both lanes) — Status `draft` -> `open`; Responsible agent -> `backend-dev` (implementer, next action) | Technical lane ACCEPT (impl-details grade A-, all bars fail-closed/sound; §2a deliverable-absent reds expected pre-implementation) and lifecycle lane ACCEPT (template/index/session all green, grade A-); evidence in delegation transcripts `deleg_7e1ff0bd`, 2026-11-05. Both lanes ACCEPT at pass 2 closes the TKT-258 promotion loop, so implementation dispatch is authorised and the next accountable owner is the implementer. | Staying `draft` — would re-run a satisfied loop with no blocker left. Opening without recording the verdict — the promotion decision would be unauditable. `backend-lead` as responsible — the lead owns close, not the next implementation action. |
 
 ## Acceptance criteria
 
@@ -151,6 +152,7 @@ node scripts/gate-doc-integrity.mjs                                   → exit 0
 | Date | Owner | Gate / commit | Result + refs |
 |---|---|---|---|
 | 2026-11-05 | project-manager | Promotion pass 1 (tech + lifecycle lanes) | HOLD (both lanes) — AC7 unmeetable, AC9 foreign-contaminated, vacuous-green test bars, missing BootstrapConfig verifier field. Pass-2 fix in this commit; re-review pending. Status stays draft. |
+| 2026-11-05 | project-manager | Promotion pass 2 (tech + lifecycle lanes, `deleg_7e1ff0bd`) | ACCEPT (both lanes) — technical lane ACCEPT, impl-details grade A- (all bars fail-closed/sound; §2a deliverable-absent reds expected pre-implementation); lifecycle lane ACCEPT, grade A- (template/index/session all green). Status `draft` -> `open`; Responsible agent -> `backend-dev` (implementer, next action). |
 | — | — | — | Pending implementation; QA gate, code review, doc-integrity gate, and close verdict to be recorded here in gate order (test → static → code review → doc integrity → close). |
 
 ## Risks / open questions
