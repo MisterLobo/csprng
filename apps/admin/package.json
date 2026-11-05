@@ -1,0 +1,22 @@
+{
+  "name": "@csprng/admin",
+  "version": "0.0.1",
+  "private": true,
+  "nx": {
+    "name": "admin",
+    "sourceRoot": "apps/admin/src"
+  },
+  "dependencies": {
+    "@tailwindcss/postcss": "^4.3.3",
+    "@tanstack/react-query": "5.103.2",
+    "clsx": "^2.1.1",
+    "next": "~16.1.6",
+    "postcss": "^8.5.28",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tailwindcss": "^4.3.3"
+  },
+  "devDependencies": {
+    "@nx/react": "23.2.0"
+  }
+}

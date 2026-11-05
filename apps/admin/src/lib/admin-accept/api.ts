@@ -1,0 +1,119 @@
+/**
+ * Admin-surface invite-accept client (ADR-027 D2/D5/D6(e), TKT-277e).
+ *
+ * The provider accept (`c.provider`) stays on the marketplace surface
+ * (`apps/web/src/app/auth/provider-invite-accept/page.tsx`) and is NOT
+ * duplicated here. This client serves only the admin-surface audiences:
+ * `b2.org_admin`, `b2.org_member`, and the B1 first-admin invitee
+ * (pre-provisioning; no tenant exists yet, ADR-025 §5).
+ *
+ * Entry discipline (D6(e)): UNAUTHENTICATED, token-authorized. The invite
+ * token IS the capability — no pre-existing session is required or
+ * accepted; accept creates the tenant-scoped session server-side, on this
+ * (tenant) origin, and the token is consumed at accept (D8
+ * accept-to-session transition). All failures collapse to one generic
+ * denial (no enumeration): callers render a single message.
+ *
+ * Endpoints are the frozen-contract sketch (`POST /v1/invitations/{token}
+/ * accept`, see `lib/tenant-journey/invite-link.ts`) served by `apps/ops`
+ * after TKT-277d; the invite-context read (`GET /v1/invitations/{token}`)
+ * returns the token-free view (tenant name + audience role) the accept
+ * page renders. Exact paths are verified against TKT-277d at integration —
+ * if 277d's contract differs, this client follows it (recorded in
+ * TKT-277e's decision log).
+ */
+
+import { JourneyApiError } from '../tenant-journey/api';
+import { opsBase } from '../tenant-journey/api';
+
+export type AdminInviteAudience =
+  | 'b2.org_admin'
+  | 'b2.org_member'
+  | 'first_admin';
+
+export interface AdminInviteContext {
+  tenant_name: string;
+  role: string;
+  audience: AdminInviteAudience;
+}
+
+export interface AcceptResult {
+  tenant_slug: string;
+}
+
+/** Generic denial — the ONLY message rendered for any accept failure. */
+export const GENERIC_ACCEPT_DENIAL =
+  'This invite is invalid, expired, or already used. Ask your administrator for a new invite.';
+
+function newIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+}
+
+/**
+ * Load the token-free invite context (tenant name + audience role).
+ * Throws JourneyApiError on failure; pages collapse it to the generic
+ * denial (unknown/expired/consumed are indistinguishable, D6(e)).
+ */
+export async function getAdminInviteContext(
+  token: string,
+  signal?: AbortSignal,
+): Promise<AdminInviteContext> {
+  let res: Response;
+  try {
+    res = await fetch(
+      `${opsBase()}/v1/invitations/${encodeURIComponent(token)}`,
+      { signal, credentials: 'same-origin' },
+    );
+  } catch {
+    throw new JourneyApiError('gateway_unreachable', 'backend unreachable', 0);
+  }
+  if (!res.ok) {
+    throw new JourneyApiError(
+      'invalid_or_expired',
+      GENERIC_ACCEPT_DENIAL,
+      res.status,
+    );
+  }
+  return (await res.json()) as AdminInviteContext;
+}
+
+/**
+ * Accept the invite. The response sets the tenant-scoped session cookie
+ * same-origin (server-side session creation, D8); the client only reads
+ * the tenant slug it is redirected to. No session identifier is ever
+ * sent by or accepted from the client — fixation-safe by construction.
+ */
+export async function acceptAdminInvite(
+  token: string,
+  signal?: AbortSignal,
+): Promise<AcceptResult> {
+  let res: Response;
+  try {
+    res = await fetch(
+      `${opsBase()}/v1/invitations/${encodeURIComponent(token)}/accept`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': newIdempotencyKey(),
+        },
+        body: JSON.stringify({}),
+        signal,
+        credentials: 'same-origin',
+      },
+    );
+  } catch {
+    throw new JourneyApiError('gateway_unreachable', 'backend unreachable', 0);
+  }
+  if (!res.ok) {
+    throw new JourneyApiError(
+      'invalid_or_expired',
+      GENERIC_ACCEPT_DENIAL,
+      res.status,
+    );
+  }
+  return (await res.json()) as AcceptResult;
+}
