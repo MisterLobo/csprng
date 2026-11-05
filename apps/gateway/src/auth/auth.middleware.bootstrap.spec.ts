@@ -211,6 +211,67 @@ describe('TKT-310 gateway bootstrap acceptance', () => {
     expect(result.statusCode).toBe(0);
   });
 
+  it('accepts bootstrap token on GET /v1/tenants/:slug/status', async () => {
+    armTransit();
+    mockValkey.set('core:pubkey-bootstrap', bootstrapKeys.publicPem);
+    const token = signBootstrap(bootstrapKeys.privatePem);
+
+    const result = await runMiddleware({
+      method: 'GET',
+      path: '/api/v1/tenants/acme/status',
+      token,
+    });
+
+    expect(result.next).toHaveBeenCalled();
+    expect(result.statusCode).toBe(0);
+  });
+
+  it('accepts bootstrap token on GET /v1/tenants/:slug', async () => {
+    armTransit();
+    mockValkey.set('core:pubkey-bootstrap', bootstrapKeys.publicPem);
+    const token = signBootstrap(bootstrapKeys.privatePem);
+
+    const result = await runMiddleware({
+      method: 'GET',
+      path: '/api/v1/tenants/acme',
+      token,
+    });
+
+    expect(result.next).toHaveBeenCalled();
+    expect(result.statusCode).toBe(0);
+  });
+
+  it('accepts bootstrap token on GET /v1/tenants/:slug/invitations', async () => {
+    armTransit();
+    mockValkey.set('core:pubkey-bootstrap', bootstrapKeys.publicPem);
+    const token = signBootstrap(bootstrapKeys.privatePem);
+
+    const result = await runMiddleware({
+      method: 'GET',
+      path: '/api/v1/tenants/acme/invitations',
+      token,
+    });
+
+    expect(result.next).toHaveBeenCalled();
+    expect(result.statusCode).toBe(0);
+  });
+
+  it('denies bootstrap token on GET /v1/slugs/:slug/available', async () => {
+    armTransit();
+    mockValkey.set('core:pubkey-bootstrap', bootstrapKeys.publicPem);
+    const token = signBootstrap(bootstrapKeys.privatePem);
+
+    const result = await runMiddleware({
+      method: 'GET',
+      path: '/api/v1/slugs/acme/available',
+      token,
+    });
+
+    expect(result.next).not.toHaveBeenCalled();
+    expect(result.statusCode).toBe(401);
+    expect(result.body['code']).toBe('invalid_or_expired');
+  });
+
   it('denies bootstrap token on non-wizard route', async () => {
     armTransit();
     mockValkey.set('core:pubkey-bootstrap', bootstrapKeys.publicPem);

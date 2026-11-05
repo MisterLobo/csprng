@@ -30,12 +30,13 @@ function tokenKid(bearerToken: string | undefined): string | undefined {
 }
 
 /**
- * Wizard / tenant-journey own-row write routes on which a bootstrap
- * credential is accepted (TKT-080 own-row set, TKT-310 route scoping).
- * Matched against the normalised `req.path` form the middleware sees
- * (`/api/v1/...`, the same form `publicPaths` uses). Bootstrap tokens on
- * any other route get the generic 401 — no distinct denial that would let
- * a caller enumerate which routes accept bootstrap credentials.
+ * Wizard / tenant-journey own-row routes on which a bootstrap credential
+ * is accepted (TKT-080 own-row set, TKT-310 route scoping, plus the
+ * reopened own-row GET reads). Matched against the normalised `req.path`
+ * form the middleware sees (`/api/v1/...`, the same form `publicPaths`
+ * uses). Bootstrap tokens on any other route get the generic 401 — no
+ * distinct denial that would let a caller enumerate which routes accept
+ * bootstrap credentials.
  */
 function isBootstrapWizardRoute(method: string, path: string): boolean {
   const m = method.toUpperCase();
@@ -46,6 +47,11 @@ function isBootstrapWizardRoute(method: string, path: string): boolean {
   if (m === 'POST' && /^\/api\/v1\/tenants\/[^/]+\/retry$/.test(path))
     return true;
   if (m === 'POST' && /^\/api\/v1\/tenants\/[^/]+\/invitations$/.test(path))
+    return true;
+  if (m === 'GET' && /^\/api\/v1\/tenants\/[^/]+$/.test(path)) return true;
+  if (m === 'GET' && /^\/api\/v1\/tenants\/[^/]+\/status$/.test(path))
+    return true;
+  if (m === 'GET' && /^\/api\/v1\/tenants\/[^/]+\/invitations$/.test(path))
     return true;
   return false;
 }
