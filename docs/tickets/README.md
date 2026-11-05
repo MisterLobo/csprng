@@ -442,6 +442,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-277h](TKT-277h-tenant-onboarding-freeze-enforcement.md) | Tenant-onboarding freeze enforcement                                                  | feature | devops                           | open        | P3 |
 | [TKT-277i](TKT-277i-oracle-deprecation-warning-and-retirement.md) | Oracle deprecation warning + retirement (gateway tenant-journey)                    | feature | backend                          | open        | P3 |
 | [TKT-277j](TKT-277j-ops-token-store-production-adapter.md) | Ops token-store production adapter reading Core pending admin invites | feature | backend, security | done | P3 |
+| [TKT-277k](TKT-277k-accept-password-opaque-registration.md) | accept page password setup and OPAQUE registration step | feature | frontend, backend, security | draft | P3 |
 | [TKT-278](TKT-278-frozen-gate-matcher.md) | gate-onboarding-frozen.mjs over-broad matcher — scope to frozen paths or retire | bugfix | devops, security | done        | P4 |
 | [TKT-279](TKT-279-openbao-cli-mounts-keys-crypto.md) | OpenBao CLI — mounts, keys, and crypto operations | feature | backend, security, dev-tooling | draft | P3 |
 | [TKT-280](TKT-280-coturn-infra-only-deploy.md) | Deploy durable coturn in infra-only mode | feature | devops, coturn, tilt, infra-only | done | P3 |
