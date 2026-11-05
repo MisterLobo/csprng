@@ -28,6 +28,7 @@ Usage:
   admin tenant rm <tid>     Remove a tenant and all its data
   admin tenant seed         Seed deterministic dev rows for a tenant
   admin b1 grant            Grant B1 platform admin to a user
+  admin b1 resend-invite    Re-deliver a pending b2.org_admin invite email
   admin db stats            Show database connection stats
   admin db checkpoint       Force a WAL checkpoint`,
 		SilenceErrors: true,
