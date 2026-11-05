@@ -441,6 +441,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-277g](TKT-277g-end-to-end-verification.md)      | End-to-end composed verification                                                           | feature | backend, frontend, security      | open        | P3 |
 | [TKT-277h](TKT-277h-tenant-onboarding-freeze-enforcement.md) | Tenant-onboarding freeze enforcement                                                  | feature | devops                           | open        | P3 |
 | [TKT-277i](TKT-277i-oracle-deprecation-warning-and-retirement.md) | Oracle deprecation warning + retirement (gateway tenant-journey)                    | feature | backend                          | open        | P3 |
+| [TKT-277j](TKT-277j-ops-token-store-production-adapter.md) | Ops token-store production adapter reading Core pending admin invites | feature | backend, security | draft | P3 |
 | [TKT-278](TKT-278-frozen-gate-matcher.md) | gate-onboarding-frozen.mjs over-broad matcher — scope to frozen paths or retire | bugfix | devops, security | done        | P4 |
 | [TKT-279](TKT-279-openbao-cli-mounts-keys-crypto.md) | OpenBao CLI — mounts, keys, and crypto operations | feature | backend, security, dev-tooling | draft | P3 |
 | [TKT-280](TKT-280-coturn-infra-only-deploy.md) | Deploy durable coturn in infra-only mode | feature | devops, coturn, tilt, infra-only | done | P3 |
@@ -537,4 +538,3 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-316b](TKT-316b-tenant-admin-integrations-build.md) | Tenant-admin onboard Slice B build — integrations config UI only, secrets masked, backend stubbed (child of TKT-316) | feature | frontend, security | open | P4 |
 | [TKT-316c](TKT-316c-tenant-admin-branding-cert-directory-build.md) | Tenant-admin onboard Slice C build — branding/certifications/public-directory (child of TKT-316) | feature | frontend | open | P5 |
 | [TKT-316d](TKT-316d-tenant-admin-consent-dashboard-build.md) | Tenant-admin onboard Slice D build — consent stub + dashboard shell, static mock data labeled (child of TKT-316) | feature | frontend | open | P5 |
-| [TKT-317](TKT-317-ops-token-store-production-adapter.md) | Ops token-store production adapter reading Core pending admin invites | feature | backend, security | draft | P3 |

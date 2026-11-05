@@ -1,6 +1,6 @@
 <!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
 
-# Ticket: Ops token-store production adapter reading Core pending admin invites
+# Ticket: TKT-277j — Ops token-store production adapter reading Core pending admin invites
 
 - **Type:** feature
 - **Priority:** P3
@@ -10,7 +10,7 @@
 - **Agents (lifecycle):** project-manager (author/cutter); backend-lead (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-05
 - **Linked sessions:** `docs/sessions/2026-11-05.md`
-- **Parent:** [ADR-027 B1 admin web surface separation](../adr/ADR-027-b1-admin-surface-separation.md), [TKT-277 ADR-027 admin-surface separation](TKT-277-adr027-admin-surface-replacement.md)
+- **Parent:** [TKT-277 ADR-027 admin-surface separation](TKT-277-adr027-admin-surface-replacement.md)
 - **Blocks:** [TKT-277g end-to-end verification](TKT-277g-end-to-end-verification.md) (its composed-accept proof assumes a wired store)
 
 ## Goal
@@ -69,6 +69,7 @@ The Ops admin accept endpoints resolve a CLI-issued `b2.org_admin` invite token 
 | 2026-11-05 | Cut as TKT-317, Type feature, P3, child of the ADR-027 / TKT-277 family, Blocks TKT-277g | The gap is owned by no ticket ([TKT-277d](TKT-277d-journey-rest-reimplementation.md) deferred it, [TKT-277g](TKT-277g-end-to-end-verification.md) assumes it), the accepted-decision work is otherwise blocked, and P3 (enabling work on an accepted decision) matches the family's P3 level with nothing currently broken for a live caller. | Extending [TKT-277d](TKT-277d-journey-rest-reimplementation.md) (rejected: done — append-only records forbid rewriting); filing inside [TKT-315](TKT-315-admin-b1-resend-invite-cli.md) (rejected: CLI issuance is done; the acceptance side is a different lane) |
 | 2026-11-05 | Issuance-time registration via `Add` over the populated store, sync `TryPeek`/`TryConsumeIf` unchanged | The seam's read methods are synchronous; a read-through adapter would force sync-over-async DB reads into the request path or a seam re-shape. Registration keeps `AdminInviteAcceptService` untouched and preserves the `D8` atomic check-and-consume under one lock. | Read-through per request (rejected: async DB read behind a sync interface); seeding from Core at issuance via a new hook (rejected: touches Core issuance/CLI, both out of scope) |
 | 2026-11-05 | Direct read-only Postgres seam for the adapter (no gRPC read surface) | Verified in tree: no Core gRPC accept surface exists in any proto, and adding one is a proto change that widens this ticket to Core. The adapter only READS pending rows — a narrow read-only seam is the smallest honest read. The row's `tenant_slug` (not `tenant_id`) is resolved to `tenants.id` at registration, which is exactly the fact `AdminInviteRecord.TenantId` requires. | New gRPC `GetPendingInvite` RPC (rejected: proto + Core server work — a second lane, not an adapter); adapter calling Core `AcceptInvite` (rejected: that function materializes identity — it is the backend accept, not a read) |
+| 2026-11-05 | Renumbered TKT-317 → TKT-277j (supersedes the "Cut as TKT-317" row above; file moved via `git mv`, ticket content otherwise unchanged) | User ruling: the Ops token-store adapter is a child of the TKT-277 family, so it must be lettered under 277 — next letter j, as a–i exist — not a top-level number. Lettered subtickets share the parent numeric ID and the ticket-uniqueness gate excludes lettered subtickets by design, so the rename is gate-clean. | Keeping TKT-317 (rejected: a top-level number misstates the family the ticket belongs to) |
 
 ## Acceptance criteria
 
@@ -101,9 +102,9 @@ Commands run and their evidence (implementer pastes outputs at close):
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-05 | project-manager | Ticket cut: scope + command-based ACs + owner stated | Status draft; AC boxes unticked; gates run pre-commit — see `## Verification`; landing SHA appended at close |
 
-## Files touched (TKT-317)
+## Files touched (TKT-277j)
 
-- `docs/tickets/TKT-317-ops-token-store-production-adapter.md` — this ticket (created 2026-11-05).
+- `docs/tickets/TKT-277j-ops-token-store-production-adapter.md` — this ticket (created 2026-11-05 as TKT-317, renumbered 2026-11-05; see Decision log).
 - `docs/tickets/README.md` — one index row for this ticket.
 
 ## Risks / open questions
