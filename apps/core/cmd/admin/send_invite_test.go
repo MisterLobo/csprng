@@ -34,10 +34,27 @@ type fakePendingInvite struct {
 
 type fakeSendDB struct {
 	invites map[string]*fakePendingInvite // key: slug + "|" + tag + "|" + role
+	tenants map[string]*fakeTenant        // key: slug
 	// conflictOnce makes the next insert behave as if a racing
 	// writer won the email_lookup UNIQUE slot (ON CONFLICT DO
 	// NOTHING → no row returned).
 	conflictOnce bool
+}
+
+// fakeTenant is the public.tenants origin slice the fake serves
+// on sendQTenantsOrigin (explicit columns subdomain, website).
+type fakeTenant struct {
+	subdomain string
+	website   *string
+}
+
+func strPtr(s string) *string { return &s }
+
+func (f *fakeSendDB) seedTenant(slug, subdomain string, website *string) {
+	if f.tenants == nil {
+		f.tenants = map[string]*fakeTenant{}
+	}
+	f.tenants[slug] = &fakeTenant{subdomain: subdomain, website: website}
 }
 
 func sendKey(slug, tag, role string) string { return slug + "|" + tag + "|" + role }
@@ -59,6 +76,17 @@ func (f *fakeSendDB) seed(slug, email, role, token string, expiresAt time.Time, 
 
 func (f *fakeSendDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 	switch sql {
+	case sendQTenantsOrigin:
+		slug := args[0].(string)
+		ten, ok := f.tenants[slug]
+		if !ok {
+			return noRows()
+		}
+		return fakeRow{scan: func(dest ...any) error {
+			*(dest[0].(*string)) = ten.subdomain
+			*(dest[1].(**string)) = ten.website
+			return nil
+		}}
 	case sendQPendingInvite:
 		slug, tag, role := args[0].(string), args[1].(string), args[2].(string)
 		inv, ok := f.invites[sendKey(slug, tag, role)]
@@ -178,13 +206,27 @@ func sendOpts(slug, email string) sendInviteOptions {
 // expectedSendAcceptURL is the test oracle for the admin accept
 // link: <base>/accept/invite?token=<url-escaped token>. It is
 // independent of journey.InviteAcceptURL (the TKT-050 provider
-// path /providers/invite/accept) on purpose.
+// path /providers/invite/accept) on purpose. It deliberately has
+// no localhost fallback: the base is always the resolved
+// tenant-derived or explicit origin.
 func expectedSendAcceptURL(baseURL, token string) string {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if base == "" {
-		base = journey.DefaultInviteAppBaseURL
-	}
 	return base + "/accept/invite?token=" + url.QueryEscape(token)
+}
+
+// usePlatformDomain overrides the platform-domain seam for one
+// test (the host of CSPRNG_APP_BASE_URL in production).
+func usePlatformDomain(t *testing.T, domain string) {
+	t.Helper()
+	orig := sendPlatformDomain
+	t.Cleanup(func() { sendPlatformDomain = orig })
+	sendPlatformDomain = func() string { return domain }
+}
+
+// noOverrideOpts avoids the explicit --app-base-url override so
+// the tenant record must supply the origin.
+func noOverrideOpts(slug, email string) sendInviteOptions {
+	return sendInviteOptions{TenantSlug: slug, Email: email}
 }
 
 func liveDB() *fakeSendDB {
@@ -646,6 +688,97 @@ func TestSendInviteAcceptLinkUsesAdminAcceptPage(t *testing.T) {
 
 var _ authz.BlindIndexer = stubB1Sealer{}
 var _ emailCipher = fakeEmailCipher{}
+
+// Tenant-derived origin: the tenant row provides the subdomain;
+// with no explicit override the body uses the derived origin
+// https://<subdomain>.<platform-domain>/accept/invite?token=.
+func TestSendInviteTenantDerivedOriginFromSubdomain(t *testing.T) {
+	usePlatformDomain(t, "platform.example.com")
+	db := liveDB()
+	db.seedTenant("acme", "acme", strPtr("https://www.ignored.example"))
+	mail := &fakeMailer{}
+	if _, err := sendPendingInvite(context.Background(), db, noOverrideOpts("acme", "admin@acme.example"),
+		stubB1Sealer{}, happyCipher(), mail, sendTestNow); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if len(mail.calls) != 1 {
+		t.Fatalf("sends = %d, want exactly 1", len(mail.calls))
+	}
+	wantURL := "https://acme.platform.example.com/accept/invite?token=tok-secret-123"
+	if !strings.Contains(mail.calls[0].body, wantURL) {
+		t.Errorf("body does not contain tenant-derived accept URL %q:\n%s", wantURL, mail.calls[0].body)
+	}
+	if strings.Contains(mail.calls[0].body, "www.ignored.example") {
+		t.Errorf("subdomain derivation must win over website fallback:\n%s", mail.calls[0].body)
+	}
+	if strings.Contains(mail.calls[0].body, "localhost") {
+		t.Errorf("body must never carry a localhost link:\n%s", mail.calls[0].body)
+	}
+}
+
+// Website fallback: the tenant row provides only a website
+// (no subdomain); the body uses the website origin. The
+// platform-domain seam is empty so subdomain derivation is
+// unavailable, exercising the website path alone.
+func TestSendInviteTenantDerivedOriginFromWebsiteOnly(t *testing.T) {
+	usePlatformDomain(t, "")
+	db := liveDB()
+	db.seedTenant("acme", "", strPtr("https://www.acme-corp.example/about?x=1"))
+	mail := &fakeMailer{}
+	if _, err := sendPendingInvite(context.Background(), db, noOverrideOpts("acme", "admin@acme.example"),
+		stubB1Sealer{}, happyCipher(), mail, sendTestNow); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if len(mail.calls) != 1 {
+		t.Fatalf("sends = %d, want exactly 1", len(mail.calls))
+	}
+	wantURL := "https://www.acme-corp.example/accept/invite?token=tok-secret-123"
+	if !strings.Contains(mail.calls[0].body, wantURL) {
+		t.Errorf("body does not contain website accept URL %q:\n%s", wantURL, mail.calls[0].body)
+	}
+}
+
+// Fail closed: the tenant row has neither a usable subdomain
+// base nor a website, and no override is given — non-zero
+// exit, zero sends, zero rows.
+func TestSendInviteNoOriginFailsClosed(t *testing.T) {
+	usePlatformDomain(t, "")
+	db := newFakeSendDB()
+	db.seedTenant("acme", "", nil)
+	mail := &fakeMailer{}
+	_, err := sendPendingInvite(context.Background(), db, noOverrideOpts("acme", "admin@acme.example"),
+		stubB1Sealer{}, happyCipher(), mail, sendTestNow)
+	mustContain(t, err, "fail-closed")
+	if len(mail.calls) != 0 {
+		t.Errorf("sends = %d, want 0", len(mail.calls))
+	}
+	if len(db.invites) != 0 {
+		t.Errorf("rows = %d, want 0 (origin refusal must not write a pending row)", len(db.invites))
+	}
+}
+
+// Explicit override wins over a tenant row that would derive a
+// different origin.
+func TestSendInviteExplicitOverrideWinsOverTenant(t *testing.T) {
+	usePlatformDomain(t, "platform.example.com")
+	db := liveDB()
+	db.seedTenant("acme", "acme", nil)
+	mail := &fakeMailer{}
+	if _, err := sendPendingInvite(context.Background(), db, sendOpts("acme", "admin@acme.example"),
+		stubB1Sealer{}, happyCipher(), mail, sendTestNow); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if len(mail.calls) != 1 {
+		t.Fatalf("sends = %d, want exactly 1", len(mail.calls))
+	}
+	wantURL := expectedSendAcceptURL("https://app.test", "tok-secret-123")
+	if !strings.Contains(mail.calls[0].body, wantURL) {
+		t.Errorf("body does not contain the override accept URL %q:\n%s", wantURL, mail.calls[0].body)
+	}
+	if strings.Contains(mail.calls[0].body, "acme.platform.example.com") {
+		t.Errorf("override must win over tenant derivation:\n%s", mail.calls[0].body)
+	}
+}
 
 func TestSendInviteCmdWiring(t *testing.T) {
 	db := liveDB()

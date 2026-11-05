@@ -74,6 +74,19 @@ The email body links to /accept/invite on the admin surface:
 accept page, not the TKT-050 provider path
 /providers/invite/accept).
 
+Accept-link origin precedence: an explicit --app-base-url
+wins; otherwise the origin is derived at send time from the
+tenant record (public.tenants, resolved by --tenant-slug
+only) — the tenant subdomain joined with the platform
+domain (the host of CSPRNG_APP_BASE_URL, the only
+deployment-configured host in this CLI's seams) as
+<subdomain>.<platform-domain> over HTTPS (http only for a
+localhost platform domain), falling back to the tenant
+website origin when set and parseable. When neither the
+tenant record nor an explicit override yields an origin,
+the command fails closed: non-zero exit, no pending row
+written, no email sent (never a localhost link).
+
 The --role flag (default b2.org_admin) selects the invite role.
 It is validated fail-closed against a b2-admin-only allowlist
 containing exactly {b2.org_admin}: any other value, including
@@ -95,7 +108,7 @@ Examples:
 	cmd.Flags().String("tenant-slug", "", "Tenant slug the pending invite addresses (required)")
 	cmd.Flags().String("email", "", "Invitee email (required; folded, then sealed to the email_lookup blind index)")
 	cmd.Flags().String("role", sendInviteRole, "Invite role; only b2.org_admin is allowed (default b2.org_admin)")
-	cmd.Flags().String("app-base-url", "", "Accept-link origin (empty: CSPRNG_APP_BASE_URL, then the journey default)")
+	cmd.Flags().String("app-base-url", "", "Accept-link origin override (empty: derived from the tenant record; CSPRNG_APP_BASE_URL supplies only the platform domain)")
 	return cmd
 }
 
@@ -104,7 +117,7 @@ func runSendInvite(cmd *cobra.Command, args []string) error {
 	email, _ := cmd.Flags().GetString("email")
 	role, _ := cmd.Flags().GetString("role")
 	baseURL, _ := cmd.Flags().GetString("app-base-url")
-	opts := sendInviteOptions{TenantSlug: slug, Email: email, Role: role, AppBaseURL: sendAppBaseURL(baseURL)}
+	opts := sendInviteOptions{TenantSlug: slug, Email: email, Role: role, AppBaseURL: strings.TrimSpace(baseURL)}
 	if err := validateSendInviteOptions(opts); err != nil {
 		return err
 	}
@@ -136,6 +149,13 @@ func runSendInvite(cmd *cobra.Command, args []string) error {
 // no other role's row can be sent by this tool. The email_lookup
 // argument is the blind-index tag of the folded --email.
 const sendQPendingInvite = `SELECT id::text, tenant_slug, role, token, expires_at, encrypted_email FROM public.pending_admin_invites WHERE tenant_slug = $1 AND email_lookup = $2 AND role = $3`
+
+// sendQTenantsOrigin reads only the two tenant columns the
+// accept-link origin is derived from. The tenant row is
+// resolved by slug alone (the operator's --tenant-slug), never
+// from a client-supplied tenant id; no other tenant column is
+// read.
+const sendQTenantsOrigin = `SELECT subdomain, website FROM public.tenants WHERE slug = $1`
 
 // sendQDeletePendingInvite removes one expired pending row by id
 // before its replacement is inserted (the email_lookup UNIQUE
@@ -191,15 +211,98 @@ const sendInviteTTL = 7 * 24 * time.Hour
 const sendInviteAcceptPath = "/accept/invite"
 
 // sendInviteAcceptURL builds the token-bearing admin accept link:
-// <base>/accept/invite?token=<url-escaped token>. Base semantics
-// mirror journey.InviteAcceptURL: trim and strip trailing slashes,
-// empty selects journey.DefaultInviteAppBaseURL.
+// <base>/accept/invite?token=<url-escaped token>. The base is the
+// resolved origin (resolveSendInviteBaseURL); it is never empty
+// on the send path and there is deliberately no localhost
+// fallback — journey.DefaultInviteAppBaseURL is not used here.
 func sendInviteAcceptURL(baseURL, token string) string {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if base == "" {
-		base = journey.DefaultInviteAppBaseURL
-	}
 	return base + sendInviteAcceptPath + "?token=" + url.QueryEscape(token)
+}
+
+// tenantOriginRow is the slice of public.tenants the origin
+// derivation reads: the unique subdomain label and the website.
+// Website is nullable (000006), so it is scanned as *string.
+type tenantOriginRow struct {
+	Subdomain string
+	Website   *string
+}
+
+// resolveSendInviteBaseURL resolves the accept-link origin with
+// the tenant-derived precedence: (1) an explicit override
+// (--app-base-url) wins; (2) otherwise the tenant origin is
+// derived from the public.tenants row read at send time —
+// subdomain joined with the platform domain as
+// <subdomain>.<platform-domain> over HTTPS (http only when the
+// platform domain is localhost); (3) tenants.website is the
+// fallback when set and parseable; (4) fail closed. A subdomain
+// that is already dotted (a full host label, e.g.
+// acme.csprng.app) is used as the host as-is.
+// The platform domain is the host of CSPRNG_APP_BASE_URL — the
+// only deployment-configured host in this CLI's seams
+// (sendPlatformDomain); no new config surface is invented.
+func resolveSendInviteBaseURL(ctx context.Context, db b1DB, slug, override string) (string, error) {
+	if v := strings.TrimSpace(override); v != "" {
+		if origin, ok := parseSendOrigin(v); ok {
+			return origin, nil
+		}
+		return "", fmt.Errorf("send-invite: --app-base-url %q is not a valid origin (fail-closed)", v)
+	}
+	var row tenantOriginRow
+	err := db.QueryRow(ctx, sendQTenantsOrigin, slug).Scan(&row.Subdomain, &row.Website)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", fmt.Errorf("send-invite: tenant %q not found in public.tenants (fail-closed: no tenant-derived origin and no --app-base-url override)", slug)
+	case err != nil:
+		return "", fmt.Errorf("send-invite: lookup tenant %q: %w", slug, err)
+	}
+	if sub := strings.TrimSpace(row.Subdomain); sub != "" {
+		if platform := sendPlatformDomain(); platform != "" {
+			host := sub
+			if !strings.Contains(sub, ".") {
+				host = sub + "." + platform
+			}
+			scheme := "https"
+			if isSendLocalhost(platform) {
+				scheme = "http"
+			}
+			return scheme + "://" + host, nil
+		}
+	}
+	if row.Website != nil {
+		if origin, ok := parseSendOrigin(strings.TrimSpace(*row.Website)); ok {
+			return origin, nil
+		}
+	}
+	return "", fmt.Errorf("send-invite: tenant %q has no usable subdomain base or website and no --app-base-url override given (fail-closed: refusing to send a localhost link)", slug)
+}
+
+// parseSendOrigin parses a free-text value (override or
+// tenants.website) into a bare origin (scheme://host[:port]),
+// dropping any path/query/fragment. A missing scheme is treated
+// as https. ok is false when no http/https host is present.
+func parseSendOrigin(v string) (string, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "", false
+	}
+	if !strings.Contains(v, "://") {
+		v = "https://" + v
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", false
+	}
+	return u.Scheme + "://" + u.Host, true
+}
+
+// isSendLocalhost reports whether a platform-domain host is a
+// localhost dev host, where http is permitted; production
+// derivation is https-only.
+func isSendLocalhost(host string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	return host == "localhost" || strings.HasSuffix(host, ".localhost") ||
+		host == "127.0.0.1" || host == "::1" || host == "[::1]"
 }
 
 // emailDecryptor is the SMTP-boundary decrypt seam (TKT-128 posture):
@@ -294,6 +397,14 @@ func sendPendingInvite(ctx context.Context, db b1DB, opts sendInviteOptions, bli
 		return sendInviteResult{}, err
 	}
 
+	// Resolve the accept-link origin BEFORE any pending-row
+	// lookup, delete, or insert: a fail-closed origin refusal
+	// must write zero rows and send nothing.
+	baseURL, err := resolveSendInviteBaseURL(ctx, db, slug, opts.AppBaseURL)
+	if err != nil {
+		return sendInviteResult{}, err
+	}
+
 	tag, err := blind.BlindIndexEmailLookup(ctx, email)
 	if err != nil {
 		return sendInviteResult{}, fmt.Errorf("send-invite: seal email to blind index: %w", err)
@@ -366,7 +477,7 @@ func sendPendingInvite(ctx context.Context, db b1DB, opts sendInviteOptions, bli
 		return sendInviteResult{}, fmt.Errorf("send-invite: email sender unavailable")
 	}
 
-	acceptURL := sendInviteAcceptURL(opts.AppBaseURL, row.Token)
+	acceptURL := sendInviteAcceptURL(baseURL, row.Token)
 	subject := "Invitation to join " + row.Slug
 	body := "You have been invited to join " + row.Slug + " as " + row.Role + ".\n\n" +
 		"Accept your invitation:\n" + acceptURL + "\n\n" +
@@ -475,14 +586,28 @@ var (
 		}
 		return &b1TransitEncryptor{client: client}
 	}
-)
-
-// sendAppBaseURL resolves the accept-link origin for production: the
-// --app-base-url flag first, then CSPRNG_APP_BASE_URL, then the journey
-// default (journey.InviteAcceptURL's own fallback).
-func sendAppBaseURL(flagValue string) string {
-	if v := strings.TrimSpace(flagValue); v != "" {
-		return v
+	// sendPlatformDomain returns the platform domain the tenant
+	// subdomain is joined with: the host of CSPRNG_APP_BASE_URL,
+	// the only deployment-configured host in this CLI's seams.
+	// Empty when the env value is unset/unparseable (subdomain
+	// derivation then falls through to tenants.website).
+	// Tests override it for hermetic runs.
+	sendPlatformDomain = func() string {
+		v := strings.TrimSpace(os.Getenv("CSPRNG_APP_BASE_URL"))
+		if v == "" {
+			return ""
+		}
+		u, err := url.Parse(v)
+		if err != nil {
+			return ""
+		}
+		if u.Host == "" {
+			// Schemeless env value (e.g. a bare host).
+			if u2, err2 := url.Parse("https://" + v); err2 == nil {
+				return u2.Hostname()
+			}
+			return ""
+		}
+		return u.Hostname()
 	}
-	return strings.TrimSpace(os.Getenv("CSPRNG_APP_BASE_URL"))
-}
+)
