@@ -7,6 +7,7 @@
 // denial, no enumeration).
 
 using System;
+using System.Linq;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.RateLimiting;
@@ -35,7 +36,7 @@ public static class AdminEdgeServiceCollectionExtensions
 
         services.AddCors(cors => cors.AddPolicy(CorsPolicyName, policy =>
             policy
-                .WithOrigins(options.OperatorOrigin, options.TenantOrigin)
+                .WithOrigins(options.AllowedOrigins.ToArray())
                 .AllowCredentials()
                 .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD")
                 .WithHeaders("Content-Type", "X-CSRF-Token", "Authorization", "Idempotency-Key")

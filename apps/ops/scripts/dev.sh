@@ -63,6 +63,7 @@ dotnet --list-sdks >/dev/null 2>&1 || printf 'dev-native: [ops] warning: `dotnet
 : "${OPENBAO_ADDR:=http://localhost:8200}"
 : "${VALKEY_ADDR:=localhost:6379}"
 : "${OTEL_EXPORTER_OTLP_ENDPOINT:=http://localhost:4317}"
+: "${ADMIN_TENANT_ORIGIN:=http://ggwp.csprng.io:3002,http://localhost:3002}"
 # Native HTTP dev only: browsers will not store Secure cookies over plain
 # HTTP, so the CSRF cookie must be non-Secure here (production keeps true).
 : "${ADMIN_SESSION_COOKIE_SECURE:=false}"

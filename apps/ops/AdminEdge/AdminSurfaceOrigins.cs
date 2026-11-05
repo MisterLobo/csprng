@@ -8,6 +8,7 @@
 // cookie, or session valid on one origin is meaningless on the other.
 
 using System;
+using System.Linq;
 
 namespace CsPrng.Ops.AdminEdge;
 
@@ -55,11 +56,14 @@ public static class AdminSurfaceOrigins
         {
             return null;
         }
-        if (MatchesOrigin(host, options.OperatorOrigin))
+        // Each surface names a SET of origins (comma-separated env var); the host
+        // matches the surface when it exact-matches (port/case ignored, never
+        // prefix/wildcard) ANY entry in that surface's set.
+        if (options.OperatorOrigin.Any(origin => MatchesOrigin(host, origin)))
         {
             return AdminSurfaceOrigin.Operator;
         }
-        if (MatchesOrigin(host, options.TenantOrigin))
+        if (options.TenantOrigin.Any(origin => MatchesOrigin(host, origin)))
         {
             return AdminSurfaceOrigin.Tenant;
         }

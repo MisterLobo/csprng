@@ -9,6 +9,7 @@
 // (admin.csprng.io / tenant.csprng.io — NOT pinned, per the amendment).
 
 using System;
+using System.Linq;
 using Microsoft.AspNetCore.Http;
 
 namespace CsPrng.Ops.AdminEdge;
@@ -19,11 +20,19 @@ namespace CsPrng.Ops.AdminEdge;
 /// </summary>
 public sealed record AdminEdgeOptions
 {
-    /// <summary>Operator origin (recommendation note, not pinned — ADR-027 amendment D3).</summary>
-    public required string OperatorOrigin { get; init; }
+    /// <summary>
+    /// Operator origins (recommendation note, not pinned — ADR-027 amendment D3).
+    /// A SET: the env var is comma-separated so a deployment can name several
+    /// origins for one surface (e.g. dev names the deployed host plus localhost).
+    /// </summary>
+    public required IReadOnlySet<string> OperatorOrigin { get; init; }
 
-    /// <summary>Tenant-founder origin (recommendation note, not pinned — ADR-027 amendment D8).</summary>
-    public required string TenantOrigin { get; init; }
+    /// <summary>
+    /// Tenant-founder origins (recommendation note, not pinned — ADR-027 amendment D8).
+    /// A SET: the env var is comma-separated so dev can name localhost alongside
+    /// the deployed tenant host simultaneously.
+    /// </summary>
+    public required IReadOnlySet<string> TenantOrigin { get; init; }
 
     /// <summary>
     /// Operator identities (emails) permitted on the operator origin (ADR-025 §1
@@ -42,14 +51,12 @@ public sealed record AdminEdgeOptions
     public required TimeSpan RateLimitWindow { get; init; }
 
     /// <summary>
-    /// Origins permitted to make cross-origin calls to the admin edge — the two
-    /// admin-surface origins only (D6(b); every other origin is rejected).
+    /// Origins permitted to make cross-origin calls to the admin edge — the union
+    /// of the operator-origin and tenant-origin sets only (D6(b); every other
+    /// origin is rejected).
     /// </summary>
-    public IReadOnlySet<string> AllowedOrigins => new HashSet<string>(StringComparer.Ordinal)
-    {
-        OperatorOrigin,
-        TenantOrigin
-    };
+    public IReadOnlySet<string> AllowedOrigins => new HashSet<string>(
+        OperatorOrigin.Concat(TenantOrigin), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Session cookies are ALWAYS HttpOnly (D6(c) — fixed posture, not a deployment dial).</summary>
     public bool SessionCookieHttpOnly { get; init; } = true;
@@ -74,14 +81,28 @@ public sealed record AdminEdgeOptions
     {
         return new AdminEdgeOptions
         {
-            OperatorOrigin = Environment.GetEnvironmentVariable("ADMIN_OPERATOR_ORIGIN") ?? "https://admin.csprng.io",
-            TenantOrigin = Environment.GetEnvironmentVariable("ADMIN_TENANT_ORIGIN") ?? "https://tenant.csprng.io",
+            OperatorOrigin = ParseOrigins("ADMIN_OPERATOR_ORIGIN", "https://admin.csprng.io"),
+            TenantOrigin = ParseOrigins("ADMIN_TENANT_ORIGIN", "https://tenant.csprng.io"),
             OperatorAllowlist = ParseAllowlist(Environment.GetEnvironmentVariable("ADMIN_OPERATOR_ALLOWLIST")),
             SessionCookieSecure = ParseBool("ADMIN_SESSION_COOKIE_SECURE", true),
             SessionLifetime = TimeSpan.FromMinutes(ParseInt("ADMIN_SESSION_LIFETIME_MINUTES", 30)),
             RateLimitPermits = ParseInt("ADMIN_EDGE_RATE_LIMIT_PERMITS", 100),
             RateLimitWindow = TimeSpan.FromSeconds(ParseInt("ADMIN_EDGE_RATE_LIMIT_WINDOW_SECONDS", 60)),
         };
+    }
+
+    /// <summary>
+    /// Parses a comma-separated origin env var into the surface's origin set
+    /// (same per-entry convention as <see cref="ParseAllowlist"/>: comma-split,
+    /// trimmed). Falls back to the single default origin when the env var is
+    /// unset or carries no entries, so the defaults stay single-origin.
+    /// </summary>
+    private static IReadOnlySet<string> ParseOrigins(string name, string defaultOrigin)
+    {
+        var parsed = ParseAllowlist(Environment.GetEnvironmentVariable(name));
+        return parsed.Count > 0
+            ? parsed
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase) { defaultOrigin };
     }
 
     private static HashSet<string> ParseAllowlist(string? raw)
