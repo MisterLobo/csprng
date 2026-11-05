@@ -29,17 +29,17 @@ if mode not in ('fullstack', 'infra-only'):
 # runs apps natively on the host reaching it via the port-forwards below.
 # =============================================================================
 
-# pgtest image: Percona 18.4 + Apache AGE compiled from source.
-# Built locally and pushed to the k3d registry so Tilt shows build logs
-# in real time. The image preserves pg_tde (L4) and adds AGE for graph testing.
-docker_build(
-    'localhost:5000/csprng/pgtest',
-    context='infrastructure/kustomize/infra/pgtest',
-    dockerfile='infrastructure/kustomize/infra/pgtest/Dockerfile',
-    live_update=[
-        sync('infrastructure/kustomize/infra/pgtest/Dockerfile', '/tmp/Dockerfile'),
-    ],
-)
+# pgtest image: Percona 18.4 + Apache AGE compiled from source (preserves
+# pg_tde (L4), adds AGE for graph testing). NOT built by Tilt: Tilt's
+# docker_build pushes to host localhost:5000 while manifests pull
+# 10.43.109.94:5000/csprng/pgtest, so Tilt warned "Image not used in any
+# Kubernetes config" and skipped it. Rebuild via the in-cluster Kaniko
+# path (committed ed8c1b41):
+#   infrastructure/kustomize/infra/registry/pgtest-kaniko-job.yaml
+#     (destination 10.43.109.94:5000/csprng/pgtest:latest)
+#   ConfigMap: pgtest-dockerfile (from
+#   infrastructure/kustomize/infra/pgtest/Dockerfile)
+# See that file's header for the full rebuild commands.
 
 # WARNING (TKT-071): Tilt deletes everything it applies on `tilt down`.
 # Never add a PVC to this Tilt-managed kustomize set — wiped PVCs come back
@@ -56,9 +56,10 @@ k8s_yaml(kustomize('infrastructure/kustomize/overlays/infra'))
 # manifests now use 10.43.109.94:5000/csprng/pgtest:latest
 # (pinned in-cluster registry ClusterIP — kubelet/containerd has no DNS for
 # *.svc.cluster.local, so image refs must not depend on it; see
-# infrastructure/kustomize/infra/registry/), and
-# docker_build above is localhost:5000/csprng/pgtest with default_registry
-# host_from_cluster mapping it to that in-cluster name for cluster pulls.
+# infrastructure/kustomize/infra/registry/).
+# default_registry (above) maps host localhost:5000 to that in-cluster name
+# for the gateway/core/signal/ai/ops docker_builds below (registry +
+# '/csprng/...'); it is no longer used by pgtest.
 # Kaniko (infrastructure/kustomize/infra/registry/pgtest-kaniko-job.yaml)
 # is the in-cluster build path pushing directly to the Service DNS.
 # No 5001/5002/5005 refs remain for this image.
