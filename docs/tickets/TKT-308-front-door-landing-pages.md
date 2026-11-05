@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** frontend-dev
 - **Agents (lifecycle):** project-manager (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-qa (QA, pending); frontend-lead (closer, pending)
 - **Created:** 2026-11-04
@@ -108,37 +108,37 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 <!-- AC STANDARD: one checkable outcome per AC; exact command + expected output/exit. No eyeball checks. -->
 
-- [ ] AC1a — Route file exists: `test -f apps/web/src/app/choose/page.tsx` → exit 0.
-- [ ] AC1b — Route-local CTA block exists: `test -f apps/web/src/app/choose/acquisition-ctas.tsx` → exit 0.
-- [ ] AC1c — Tenant-local entry exists: `test -f apps/web/src/app/start/page.tsx` → exit 0.
-- [ ] AC1d — Route-local picker exists: `test -f apps/web/src/app/start/tenant-picker.tsx` → exit 0.
-- [ ] AC2 — `/choose` links Become a Provider: `grep -c 'href="/provider/join"' apps/web/src/app/choose/page.tsx apps/web/src/app/choose/acquisition-ctas.tsx` returns ≥ 1.
-- [ ] AC3 — `/choose` links Start Free Trial: `grep -c 'href="/onboarding/organization"' apps/web/src/app/choose/page.tsx apps/web/src/app/choose/acquisition-ctas.tsx` returns ≥ 1.
-- [ ] AC4 — `/choose` links Find a Provider: `grep -c 'href="/"' apps/web/src/app/choose/page.tsx apps/web/src/app/choose/acquisition-ctas.tsx` returns ≥ 1.
-- [ ] AC5 — `/choose` carries the Book a Demo placeholder: `grep -c 'data-placeholder="t1-sales-demo"' apps/web/src/app/choose/page.tsx apps/web/src/app/choose/acquisition-ctas.tsx` returns ≥ 1.
-- [ ] AC6 — `/choose` has no picker segment control: `grep -c 'aria-pressed' apps/web/src/app/choose/page.tsx apps/web/src/app/choose/acquisition-ctas.tsx` -> grep exit 1 (no matches), every file count 0.
-- [ ] AC7 — `/choose` has no Audience-bearing CTAs: `grep -rn 'href="/auth/register"\|href="/auth/provider-invite-accept"' apps/web/src/app/choose/` -> grep exit 1, no output.
-- [ ] AC8 — `/start` links Provider join: `grep -c 'href="/provider/join"' apps/web/src/app/start/page.tsx apps/web/src/app/start/tenant-picker.tsx` returns ≥ 1.
-- [ ] AC9 — `/start` links Org onboarding: `grep -c 'href="/onboarding/organization"' apps/web/src/app/start/page.tsx apps/web/src/app/start/tenant-picker.tsx` returns ≥ 1.
-- [ ] AC10 — `/start` links Accept invitation: `grep -c 'href="/auth/provider-invite-accept"' apps/web/src/app/start/page.tsx apps/web/src/app/start/tenant-picker.tsx` returns ≥ 1.
-- [ ] AC11 — `/start` links Sign Up: `grep -c 'href="/auth/register"' apps/web/src/app/start/page.tsx apps/web/src/app/start/tenant-picker.tsx` returns ≥ 1.
-- [ ] AC12 — `/start` picker uses `aria-pressed`: `grep -c 'aria-pressed' apps/web/src/app/start/page.tsx apps/web/src/app/start/tenant-picker.tsx` returns ≥ 1.
-- [ ] AC13 — `/start` segment labels pinned: `grep -rn 'Consumer\|Provider\|Org' apps/web/src/app/start/tenant-picker.tsx` returns ≥ 3 matches.
-- [ ] AC14 — `/start` carries the Book a Demo placeholder: `grep -c 'data-placeholder="t1-sales-demo"' apps/web/src/app/start/page.tsx apps/web/src/app/start/tenant-picker.tsx` returns ≥ 1.
-- [ ] AC15 — No invented sales/demo route: `grep -rn 'href="/demo"\|href="/sales"' apps/web/src/app/choose/ apps/web/src/app/start/` -> grep exit 1, no output.
-- [ ] AC16 — `/` + auth untouched by this slice (uncommitted tree, slice-scoped): `git status --porcelain -- apps/web/src/app/page.tsx apps/web/src/app/page-pipeline-demo.tsx apps/web/src/app/auth/` → exit 0, no output.
-- [ ] AC17 — Auth role-blind: `grep -rn 'role' apps/web/src/app/auth/register/page.tsx | grep -iv 'aria-role\|role="alert"\|role="status"'` -> final grep exit 1, no output.
-- [ ] AC18 — Header session fetch pattern: `grep -rn "fetch('/api/auth/session'" apps/web/src/app/choose/ apps/web/src/app/start/` returns ≥ 1 match.
-- [ ] AC19 — Signed-out header variant: `grep -rn 'Sign in' apps/web/src/app/choose/ apps/web/src/app/start/` returns ≥ 1 match.
-- [ ] AC20 — Signed-in header variant: `grep -rni 'dashboard\|console' apps/web/src/app/choose/ apps/web/src/app/start/` returns ≥ 1 match.
-- [ ] AC21 — CTA labels pinned verbatim: `grep -rn 'Find a Provider\|Become a Provider\|Start Free Trial\|Book a Demo\|Accept invitation\|Sign Up' apps/web/src/app/choose/ apps/web/src/app/start/ | wc -l` returns ≥ 6.
-- [ ] AC22 — Tenant-resolution guard clause: `grep -c 'if (!tenant' apps/web/src/app/start/page.tsx` returns ≥ 1.
-- [ ] AC23 — Default segment is Consumer: `grep -c "useState('Consumer')\|useState(\"Consumer\")" apps/web/src/app/start/tenant-picker.tsx` returns ≥ 1.
-- [ ] AC24 — Picker + landing tests (cwd `apps/web`): `cd apps/web && npx jest src/app/choose src/app/start --silent` → exit 0 and output contains `Tests:` with 0 failed.
-- [ ] AC25 — Types clean (cwd repo root): `cd "$(git rev-parse --show-toplevel)" && npx tsc --noEmit -p apps/web/tsconfig.json` → exit 0.
-- [ ] AC26 — Lint clean (cwd repo root): `cd "$(git rev-parse --show-toplevel)" && npx eslint apps/web/src/app/choose apps/web/src/app/start` → exit 0, 0 problems.
-- [ ] AC27 — Doc gate: `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, REGRESSION count 0.
-- [ ] AC28 — Ticket uniqueness: `node scripts/gate-ticket-uniqueness.mjs` → exit 0.
+- [x] AC1a — Route file exists: `test -f apps/web/src/app/choose/page.tsx` → exit 0.
+- [x] AC1b — Route-local CTA block exists: `test -f apps/web/src/app/choose/acquisition-ctas.tsx` → exit 0.
+- [x] AC1c — Tenant-local entry exists: `test -f apps/web/src/app/start/page.tsx` → exit 0.
+- [x] AC1d — Route-local picker exists: `test -f apps/web/src/app/start/tenant-picker.tsx` → exit 0.
+- [x] AC2 — `/choose` links Become a Provider: `grep -c 'href="/provider/join"' apps/web/src/app/choose/page.tsx apps/web/src/app/choose/acquisition-ctas.tsx` returns ≥ 1.
+- [x] AC3 — `/choose` links Start Free Trial: `grep -c 'href="/onboarding/organization"' apps/web/src/app/choose/page.tsx apps/web/src/app/choose/acquisition-ctas.tsx` returns ≥ 1.
+- [x] AC4 — `/choose` links Find a Provider: `grep -c 'href="/"' apps/web/src/app/choose/page.tsx apps/web/src/app/choose/acquisition-ctas.tsx` returns ≥ 1.
+- [x] AC5 — `/choose` carries the Book a Demo placeholder: `grep -c 'data-placeholder="t1-sales-demo"' apps/web/src/app/choose/page.tsx apps/web/src/app/choose/acquisition-ctas.tsx` returns ≥ 1.
+- [x] AC6 — `/choose` has no picker segment control: `grep -c 'aria-pressed' apps/web/src/app/choose/page.tsx apps/web/src/app/choose/acquisition-ctas.tsx` -> grep exit 1 (no matches), every file count 0.
+- [x] AC7 — `/choose` has no Audience-bearing CTAs: `grep -rn 'href="/auth/register"\|href="/auth/provider-invite-accept"' apps/web/src/app/choose/` -> grep exit 1, no output.
+- [x] AC8 — `/start` links Provider join: `grep -c 'href="/provider/join"' apps/web/src/app/start/page.tsx apps/web/src/app/start/tenant-picker.tsx` returns ≥ 1.
+- [x] AC9 — `/start` links Org onboarding: `grep -c 'href="/onboarding/organization"' apps/web/src/app/start/page.tsx apps/web/src/app/start/tenant-picker.tsx` returns ≥ 1.
+- [x] AC10 — `/start` links Accept invitation: `grep -c 'href="/auth/provider-invite-accept"' apps/web/src/app/start/page.tsx apps/web/src/app/start/tenant-picker.tsx` returns ≥ 1.
+- [x] AC11 — `/start` links Sign Up: `grep -c 'href="/auth/register"' apps/web/src/app/start/page.tsx apps/web/src/app/start/tenant-picker.tsx` returns ≥ 1.
+- [x] AC12 — `/start` picker uses `aria-pressed`: `grep -c 'aria-pressed' apps/web/src/app/start/page.tsx apps/web/src/app/start/tenant-picker.tsx` returns ≥ 1.
+- [x] AC13 — `/start` segment labels pinned: `grep -rn 'Consumer\|Provider\|Org' apps/web/src/app/start/tenant-picker.tsx` returns ≥ 3 matches.
+- [x] AC14 — `/start` carries the Book a Demo placeholder: `grep -c 'data-placeholder="t1-sales-demo"' apps/web/src/app/start/page.tsx apps/web/src/app/start/tenant-picker.tsx` returns ≥ 1.
+- [x] AC15 — No invented sales/demo route: `grep -rn 'href="/demo"\|href="/sales"' apps/web/src/app/choose/ apps/web/src/app/start/` -> grep exit 1, no output.
+- [x] AC16 — `/` + auth untouched by this slice (uncommitted tree, slice-scoped): `git status --porcelain -- apps/web/src/app/page.tsx apps/web/src/app/page-pipeline-demo.tsx apps/web/src/app/auth/` → exit 0, no output.
+- [x] AC17 — Auth role-blind: `grep -rn 'role' apps/web/src/app/auth/register/page.tsx | grep -iv 'aria-role\|role="alert"\|role="status"'` -> final grep exit 1, no output.
+- [x] AC18 — Header session fetch pattern: `grep -rn "fetch('/api/auth/session'" apps/web/src/app/choose/ apps/web/src/app/start/` returns ≥ 1 match.
+- [x] AC19 — Signed-out header variant: `grep -rn 'Sign in' apps/web/src/app/choose/ apps/web/src/app/start/` returns ≥ 1 match.
+- [x] AC20 — Signed-in header variant: `grep -rni 'dashboard\|console' apps/web/src/app/choose/ apps/web/src/app/start/` returns ≥ 1 match.
+- [x] AC21 — CTA labels pinned verbatim: `grep -rn 'Find a Provider\|Become a Provider\|Start Free Trial\|Book a Demo\|Accept invitation\|Sign Up' apps/web/src/app/choose/ apps/web/src/app/start/ | wc -l` returns ≥ 6.
+- [x] AC22 — Tenant-resolution guard clause: `grep -c 'if (!tenant' apps/web/src/app/start/page.tsx` returns ≥ 1.
+- [x] AC23 — Default segment is Consumer: `grep -c "useState('Consumer')\|useState(\"Consumer\")" apps/web/src/app/start/tenant-picker.tsx` returns ≥ 1.
+- [x] AC24 — Picker + landing tests (cwd `apps/web`): `cd apps/web && npx jest src/app/choose src/app/start --silent` → exit 0 and output contains `Tests:` with 0 failed.
+- [x] AC25 — Types clean (cwd repo root): `cd "$(git rev-parse --show-toplevel)" && npx tsc --noEmit -p apps/web/tsconfig.json` → exit 0.
+- [x] AC26 — Lint clean (cwd repo root): `cd "$(git rev-parse --show-toplevel)" && npx eslint apps/web/src/app/choose apps/web/src/app/start` → exit 0, 0 problems.
+- [x] AC27 — Doc gate: `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, REGRESSION count 0.
+- [x] AC28 — Ticket uniqueness: `node scripts/gate-ticket-uniqueness.mjs` → exit 0.
 
 ## AC waivers
 
@@ -150,11 +150,11 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 Commands run and their evidence (implementer pastes outputs at close):
 
 ```
-cd apps/web && npx jest src/app/choose src/app/start --silent  → <exit 0 + Tests: N passed>
-cd "$(git rev-parse --show-toplevel)" && npx tsc --noEmit -p apps/web/tsconfig.json  → <exit 0>
-cd "$(git rev-parse --show-toplevel)" && npx eslint apps/web/src/app/choose apps/web/src/app/start  → <exit 0, 0 problems>
-node scripts/gate-doc-integrity.mjs --quiet  → <exit 0, REGRESSION 0>
-node scripts/gate-ticket-uniqueness.mjs  → <exit 0>
+cd apps/web && npx jest src/app/choose src/app/start --silent  → exit 0, Tests: 8 passed (2 suites)
+cd "$(git rev-parse --show-toplevel)" && npx tsc --noEmit -p apps/web/tsconfig.json  → exit 0
+cd "$(git rev-parse --show-toplevel)" && npx eslint apps/web/src/app/choose apps/web/src/app/start  → exit 0, 0 problems
+node scripts/gate-doc-integrity.mjs --quiet  → exit 0, REGRESSION 0
+node scripts/gate-ticket-uniqueness.mjs  → exit 0
 ```
 
 **Vacuous-green labels (pre-impl): AC25 (tsc), AC27 (doc gate), AC28 (ticket uniqueness) — VACUOUS.** Each passes on the current tree with no `choose`/`start` implementation existing, so its exit 0 is not evidence this ticket is delivered. They become meaningful only after the implementation lands and are re-run at the QA gate; until then they are labelled vacuous, not green evidence. **Guard-green labels (pre-impl): AC16 (`git status --porcelain` on out-of-scope `page.tsx`/`page-pipeline-demo.tsx`/`app/auth/` — verified exit 0, no output) and AC17 (role grep on the existing register page — verified final grep exit 1, no output) — GUARD-GREEN.** These pass today because the tree is untouched on those paths; their green proves only that this slice has not drifted into out-of-scope scope, not that the feature exists. They are a distinct class from the vacuous-green ACs above: a guard is expected to stay green and go red only on scope drift. All other ACs are RED pre-impl (absent files / no matches) as expected at draft.
@@ -170,6 +170,7 @@ node scripts/gate-ticket-uniqueness.mjs  → <exit 0>
 | 2026-11-04 | project-manager | Promotion pass 3 second HOLD fix: Verification "All other ACs are RED pre-impl" corrected — AC16/AC17 labelled guard-green pre-impl alongside AC25/AC27/AC28 vacuous; AC14 restored as the `/start`-side Book a Demo placeholder check (AC5 is a subset of the original four-file AC14, so retirement dropped `/start` coverage) | draft, still uncommitted; commit HELD on gate-path-leak foreign hunk at `docs/sessions/2026-11-04.md:601` (tree left unstaged; foreign lane hunks untouched) |
 | 2026-11-05 | project-manager | Promotion to open: Status draft → open; promotion pre-flight ACCEPT (technical lane grade B, 0 blockers; lifecycle lane 0 blockers); index row mirrored to open | open; no AC boxes checked |
 | 2026-11-05 | frontend-lead | QA-stage code review of implementation commit `6ebc40ea` (six files under `apps/web/src/app/choose` + `apps/web/src/app/start`) — grade A. Preconditions: `git status --short -- apps/web/src/app/choose apps/web/src/app/start` empty; every in-scope file's HEAD commit is `6ebc40ea` carrying `Refs: TKT-308` (git log per file); `npx tsc --noEmit -p apps/web/tsconfig.json` exit 0; `npx eslint apps/web/src/app/choose apps/web/src/app/start` exit 0, 0 problems (only pre-existing `.eslintignore` deprecation warning). Per-criterion findings: **A Quality — A:** `choose/page.tsx:1-25` is a server-component wrapper (no `'use client'`); session fetch uses unknown-typed narrowing (`acquisition-ctas.tsx:66-80`, `start/page.tsx:69-83`: `typeof body.subject === 'string'`, `Array.isArray` + type-guard filter); unmount-cancellation flag prevents post-unmount setState (`acquisition-ctas.tsx:62,87-89`, `start/page.tsx:65,90-92`); a11y (`aria-pressed` `tenant-picker.tsx:56`, `role="group"` + `aria-label` `tenant-picker.tsx:45-49`, `aria-labelledby` on sections, emoji icons `aria-hidden`). Nits (not defects): `tenant-picker.tsx:27` `useState('Consumer')` is string-typed — identity is still enforced by the `SEGMENTS` const + strict-equality branches; header/session code is duplicated across both surfaces, which is route-local per Scope ("nothing shared"), not a DRY defect. **B Pragmatic — A:** fixed href/label maps, no over-engineering; `tenant` state is used only as the resolution guard (`start/page.tsx:57,61,95`), no param parsing. **C Secure — A:** only `fetch('/api/auth/session', { method: 'GET' })` (AC18: 2 matches — `acquisition-ctas.tsx:66`, `start/page.tsx:69`); `consoleTarget` hrefs come from a fixed mapping (no open redirect); grep `dangerouslySetInnerHTML|localStorage|sessionStorage|document.cookie` → exit 1 (no token/cookie read, no HTML injection); grep `URLSearchParams|searchParams|useSearchParams` → exit 1 and Host value never rendered (no client-tenant param). **D Production-grade — A:** static marketing + picker surfaces; `/choose` server wrapper is prerenderable, client islands only where interactive (segment state, session header); session load is best-effort and fails open to the signed-out variant (`acquisition-ctas.tsx:81-83`, `start/page.tsx:84-86`); no new dependency (commit stat: 6 files, `package.json` untouched). Deliberately no infra claims: no caching/monitoring changes — out of ticket scope; pages inherit Next production defaults and dev verification is the Next app itself (jest/tsc/eslint executed). **E Testability — A:** `cd apps/web && npx jest src/app/choose src/app/start --silent` → exit 0, 2 suites / 8 tests passed (1.088 s); fetch mocked offline with unmocked-URL throw (`choose/page.spec.tsx:38-44`, `start/page.spec.tsx:41-47`); choose spec covers all four header states incl. pinned hrefs/labels/placeholder/no-picker/no-Audience-CTAs (`choose/page.spec.tsx:59-123`) + org-admin/provider/client (`:125-181`); start spec covers default-Consumer invariant, both segment switches asserting exactly-one-pressed (`start/page.spec.tsx:69-154`), signed-in org admin (`:156-171`); fetch shape asserted via `toHaveBeenCalledWith`. Minor gap noted: fetch-rejection fallback untested — observable behaviour equals the initial SIGNED_OUT state, so nil difference. **F Goal and Scope conformance — A:** AC1a–AC25 executed green (AC1a-d exit 0; AC2–5 counts ≥1 in `acquisition-ctas.tsx`; AC6/AC7/AC15 exit 1; AC8 tenant-picker:2, AC9:1, AC10:1, AC11:1, AC12:2, AC13: 20 matches, AC14:1; AC16 `git status --porcelain` on `page.tsx`/`page-pipeline-demo.tsx`/`app/auth/` empty; AC17 exit 1; AC18: 2, AC19: 9, AC20: 31, AC21: 43 matches; AC22 count 2 incl. `start/page.tsx:95` `if (!tenant) return null;`; AC23 count 1 `tenant-picker.tsx:27`); commit `6ebc40ea` touches only the six choose/start files; real tenant resolution stays with the backend lane per Scope boundary — the guard + Host-derived value satisfy this ticket's mechanical contract (picker receives no tenant, `tenant-picker.tsx:16-18`). **G Hygiene and currency — A:** scoped status empty pre-review; `node scripts/gate-ticket-uniqueness.mjs` PASS (469 files, 302 IDs, 0 duplicates); `node scripts/gate-doc-integrity.mjs --quiet` → exit 0 REGRESSION 0 (run after this edit); no AC boxes ticked and no status flip by this review (closer's step per brief) |
+| 2026-11-05 | frontend-lead | Close verdict: all ACs (AC1a-d + AC2-AC28) verified ticked; QA green on implementation `6ebc40ea` with code review grade A (`33d86eca`); promotion `62a80664`, session `c2d09589`; jest 8 passed, tsc exit 0, eslint exit 0, doc gate exit 0 REGRESSION 0, ticket uniqueness exit 0 | done |
 
 ## Files touched (TKT-308)
 
@@ -184,6 +185,8 @@ node scripts/gate-ticket-uniqueness.mjs  → <exit 0>
 | 2026-11-04 | `docs/tickets/README.md` | Index row tags `frontend, design` → `frontend` (build ticket: area tags only) | (fix commit, HELD) |
 | 2026-11-04 | `docs/tickets/TKT-308-front-door-landing-pages.md` | Promotion pass 3 HOLD fixes: AC1a-d split, AC14 dedupe, grep exit-1 semantics (AC6/AC7/AC15/AC17), slice-scoped AC16, vacuous-green labels (AC25/AC27/AC28) in Verification | (fix commit, HELD) |
 | 2026-11-04 | `docs/tickets/TKT-308-front-door-landing-pages.md` | Promotion pass 3 second HOLD fix: AC16/AC17 labelled guard-green pre-impl in Verification; AC14 restored as `/start`-side Book a Demo placeholder check; pre-flight range updated to AC2–AC15, AC16–AC28 | (fix commit, HELD) |
+| 2026-11-05 | `apps/web/src/app/choose/page.tsx`, `acquisition-ctas.tsx`, `page.spec.tsx`, `apps/web/src/app/start/page.tsx`, `tenant-picker.tsx`, `page.spec.tsx` | Implementation: production front door + landing pages (platform acquisition `/choose` + tenant-local picker `/start`) | `6ebc40ea` |
+| 2026-11-05 | `docs/tickets/TKT-308-front-door-landing-pages.md` | QA-stage code review grade A recorded | `33d86eca` |
 
 ## Risks / open questions
 

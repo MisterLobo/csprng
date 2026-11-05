@@ -521,7 +521,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-305](TKT-305-discovery-search-ignores-client-timewindow.md) | Discovery search ignores client timeWindow (slots always current date) | bugfix | backend, search | done | P2 |
 | [TKT-306](TKT-306-gateway-preflight-half-open-window.md) | Gateway booking availability pre-flight sends a same-day `[start,end)` window that core reads as always-empty — every create false-409 `SLOT_UNAVAILABLE` | bugfix | gateway, booking, availability | done | P1 |
 | [TKT-307](TKT-307-calendar-bookings-list.md) | Calendar/bookings list page — mockup + frontend build | feature | frontend, booking | open | P3 |
-| [TKT-308](TKT-308-front-door-landing-pages.md) | Production front door + landing pages in apps/web (platform acquisition + tenant-local picker) | feature | frontend | open | P3 |
+| [TKT-308](TKT-308-front-door-landing-pages.md) | Production front door + landing pages in apps/web (platform acquisition + tenant-local picker) | feature | frontend | done | P3 |
 | [TKT-309](TKT-309-admin-bootstrap-mint-cli.md) | Admin CLI `mint-bootstrap` — operator subcommand to mint bootstrap credentials for b1 admins / founders, with the bootstrap mint moved to asymmetric Transit signing | feature | backend, security | done | P2 |
 | [TKT-310](TKT-310-gateway-bootstrap-acceptance.md) | Gateway acceptance of bootstrap-minted RS256 JWTs (wizard / tenant-journey routes) | feature | backend, security | done | P2 |
 
