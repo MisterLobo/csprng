@@ -7,10 +7,53 @@ import { randomUUID } from 'node:crypto';
 
 const logger = new Logger('AuthMiddleware');
 
+const BOOTSTRAP_KID = 'bootstrap-phase1-hs256';
+const CORE_KID = 'phase1-hs256';
+const BOOTSTRAP_AUDIENCE = 'csprng-bootstrap';
+const BOOTSTRAP_PURPOSE = 'tenant-bootstrap';
+
+/**
+ * Read the (unverified) JOSE header `kid` of a bearer token. The kid is
+ * only used to select which cached public key verifies the signature —
+ * verification always follows against a server-cached SPKI PEM, so a forged
+ * kid can at most pick the wrong key and fail verification.
+ */
+function tokenKid(bearerToken: string | undefined): string | undefined {
+  if (!bearerToken) return undefined;
+  try {
+    const decoded = jwt.decode(bearerToken, { complete: true });
+    const kid = decoded?.header?.kid;
+    return typeof kid === 'string' ? kid : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Wizard / tenant-journey own-row write routes on which a bootstrap
+ * credential is accepted (TKT-080 own-row set, TKT-310 route scoping).
+ * Matched against the normalised `req.path` form the middleware sees
+ * (`/api/v1/...`, the same form `publicPaths` uses). Bootstrap tokens on
+ * any other route get the generic 401 — no distinct denial that would let
+ * a caller enumerate which routes accept bootstrap credentials.
+ */
+function isBootstrapWizardRoute(method: string, path: string): boolean {
+  const m = method.toUpperCase();
+  if (m === 'POST' && path === '/api/v1/tenants') return true;
+  if (m === 'PATCH' && /^\/api\/v1\/tenants\/[^/]+$/.test(path)) return true;
+  if (m === 'POST' && /^\/api\/v1\/tenants\/[^/]+\/complete$/.test(path))
+    return true;
+  if (m === 'POST' && /^\/api\/v1\/tenants\/[^/]+\/retry$/.test(path))
+    return true;
+  if (m === 'POST' && /^\/api\/v1\/tenants\/[^/]+\/invitations$/.test(path))
+    return true;
+  return false;
+}
+
 export async function verifyBearerViaValkey(
   bearerToken: string | undefined,
   redisUrl: string,
-): Promise<{ verified: boolean; cause?: string }> {
+): Promise<{ verified: boolean; cause?: string; bootstrap?: boolean }> {
   if (!bearerToken || bearerToken.trim().length === 0) {
     return { verified: false, cause: 'missing token' };
   }
@@ -42,7 +85,13 @@ export async function verifyBearerViaValkey(
     }
 
     try {
-      const pubkeyPem = await redis.get('core:pubkey');
+      const kid = tokenKid(bearerToken);
+      const isBootstrap = kid === BOOTSTRAP_KID;
+      if (!isBootstrap && kid !== CORE_KID) {
+        return { verified: false, cause: 'invalid token' };
+      }
+      const cacheKey = isBootstrap ? 'core:pubkey-bootstrap' : 'core:pubkey';
+      const pubkeyPem = await redis.get(cacheKey);
       if (
         !pubkeyPem ||
         typeof pubkeyPem !== 'string' ||
@@ -52,13 +101,27 @@ export async function verifyBearerViaValkey(
       }
 
       try {
-        jwt.verify(bearerToken, pubkeyPem, { algorithms: ['RS256'] });
-        return { verified: true };
+        if (isBootstrap) {
+          const payload = jwt.verify(bearerToken, pubkeyPem, {
+            algorithms: ['RS256'],
+            audience: BOOTSTRAP_AUDIENCE,
+          }) as { purpose?: unknown };
+          if (payload.purpose !== BOOTSTRAP_PURPOSE) {
+            return { verified: false, cause: 'invalid token', bootstrap: true };
+          }
+        } else {
+          jwt.verify(bearerToken, pubkeyPem, { algorithms: ['RS256'] });
+        }
+        return { verified: true, bootstrap: isBootstrap };
       } catch (err) {
         logger.warn(
           `RS256 verify failed: ${err instanceof Error ? err.message : String(err)}`,
         );
-        return { verified: false, cause: 'invalid token' };
+        return {
+          verified: false,
+          cause: 'invalid token',
+          bootstrap: isBootstrap,
+        };
       }
     } catch (err) {
       logger.warn(
@@ -124,6 +187,7 @@ export class AuthMiddleware {
 
     (async () => {
       const result = await verifyBearerViaValkey(bearerToken, redisUrl);
+      let denialCause = result.cause;
       const succeed = () => {
         // Resolve the consumer identity from the verified bearer (TKT-155b bug 4):
         // the booking leg reads `x-consumer-id`, and the browser cannot mint
@@ -144,19 +208,36 @@ export class AuthMiddleware {
         next();
       };
       if (result.verified) {
-        succeed();
-        return;
-      }
-
-      // HS256 fallback only when mint transit is NOT armed
-      const mintTransit = process.env.CSPRNG_MINT_TRANSIT === '1';
-      if (!mintTransit && jwtSecret) {
-        try {
-          jwt.verify(bearerToken ?? '', jwtSecret, { algorithms: ['HS256'] });
+        // Bootstrap credentials are accepted only on the wizard own-row
+        // write routes; anywhere else they get the generic 401 below —
+        // no HS256 fallback either (the bootstrap kid is excluded from
+        // it categorically, armed or not).
+        if (!result.bootstrap || isBootstrapWizardRoute(req.method, req.path)) {
           succeed();
           return;
-        } catch {
-          // fall through to fail-closed below
+        }
+        // Verified bootstrap credential on a non-wizard route: denied
+        // with the same generic cause as any invalid token.
+        denialCause = 'invalid token';
+      } else {
+        // HS256 fallback only when mint transit is NOT armed, and never
+        // for the bootstrap kid (ADR-037: no HS256 residual for any
+        // Core-minted token, including the founder-bootstrap credential).
+        const mintTransit = process.env.CSPRNG_MINT_TRANSIT === '1';
+        if (
+          !mintTransit &&
+          jwtSecret &&
+          tokenKid(bearerToken) !== BOOTSTRAP_KID
+        ) {
+          try {
+            jwt.verify(bearerToken ?? '', jwtSecret, {
+              algorithms: ['HS256'],
+            });
+            succeed();
+            return;
+          } catch {
+            // fall through to fail-closed below
+          }
         }
       }
 
@@ -165,7 +246,7 @@ export class AuthMiddleware {
           ? req.headers['x-request-id']
           : randomUUID();
       this.logger.warn(
-        `auth denied: ${result.cause ?? 'unknown'} request_id=${requestId}`,
+        `auth denied: ${denialCause ?? 'unknown'} request_id=${requestId}`,
       );
       res.status(401).json({
         code: 'invalid_or_expired',
