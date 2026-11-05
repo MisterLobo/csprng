@@ -119,23 +119,24 @@ node scripts/gate-ticket-scope-clarity.mjs        → exit 0, REGRESSION 0
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-05 | backend-dev | Implementation: `go test ./cmd/admin/...` + `go vet ./cmd/admin/...` | exit 0 / exit 0; 12 new TestResendInvite* cases PASS; doc-integrity + uniqueness + scope-clarity gates exit 0 read-only (final gates remain with QA/devops-qa) |
-| — | (pending) testing | QA gate: scoped suite + coverage | pending |
-| — | (pending) QA | Static gate: `go vet ./cmd/admin/...` | pending |
+| 2026-11-05 | backend-dev | Landing commit: `9308a694b305dd1b587378bfbde7b909652f0ab0 feat(admin): add b1 resend-invite CLI for pending b2.org_admin invites` | 7 files, atomic, explicit pathspec, Refs: TKT-315; hooks green (atomic-commit, stamp gates, doc-integrity, scope-clarity) |
+| — | (pending) testing | QA gate: scoped suite + coverage | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
+| — | (pending) QA | Static gate: `go vet ./cmd/admin/...` | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
 | — | (pending) backend-lead | **Code review (QA stage) — grade pending** | pending — seven criteria, `A` floor |
-| — | (pending) devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | pending |
-| — | (pending) team lead | Close verdict + commits | pending |
+| — | (pending) devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
+| — | (pending) team lead | Close verdict + commits | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
 
 ## Files touched (TKT-315)
 
 | Date | File | Change | Commit |
 | ---- | ---- | ------ | ------ |
-| 2026-11-05 | `docs/tickets/TKT-315-admin-b1-resend-invite-cli.md` | This ticket | pending |
-| 2026-11-05 | `docs/tickets/README.md` | Index row for TKT-315 | pending |
-| 2026-11-05 | `apps/core/cmd/admin/resend_invite.go` | New: `admin b1 resend-invite` cobra command + `resendPendingInvite` core | pending |
-| 2026-11-05 | `apps/core/cmd/admin/resend_invite_test.go` | New: hermetic fake-DB/email-seam tests | pending |
-| 2026-11-05 | `apps/core/cmd/admin/b1.go` | Add `DecryptEmail` to `b1TransitEncryptor`; register `newResendInviteCmd()` under `b1` | pending |
-| 2026-11-05 | `apps/core/cmd/admin/admin.go` | Root help line for `admin b1 resend-invite` | pending |
-| 2026-11-05 | `docs/sessions/2026-11-05.md` | Session section appended at completion | pending |
+| 2026-11-05 | `docs/tickets/TKT-315-admin-b1-resend-invite-cli.md` | This ticket | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
+| 2026-11-05 | `docs/tickets/README.md` | Index row for TKT-315 | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
+| 2026-11-05 | `apps/core/cmd/admin/resend_invite.go` | New: `admin b1 resend-invite` cobra command + `resendPendingInvite` core | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
+| 2026-11-05 | `apps/core/cmd/admin/resend_invite_test.go` | New: hermetic fake-DB/email-seam tests | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
+| 2026-11-05 | `apps/core/cmd/admin/b1.go` | Add `DecryptEmail` to `b1TransitEncryptor`; register `newResendInviteCmd()` under `b1` | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
+| 2026-11-05 | `apps/core/cmd/admin/admin.go` | Root help line for `admin b1 resend-invite` | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
+| 2026-11-05 | `docs/sessions/2026-11-05.md` | Session section appended at completion | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
 
 ## Risks / open questions
 
