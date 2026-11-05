@@ -124,3 +124,28 @@ Corpus grounding (file:line; anything not cited here is VERIFY):
 | Calendar/bookings list is the consumer bookings surface; slots are the provider calendar surface             | `docs/tickets/TKT-307-calendar-bookings-list.md:16,20`                                    |
 
 Pre-configured (B1/platform) vs tenant-admin supplied split per page: Stripe mode = pre-configured (test), account/keys/webhook/capture/payout = tenant-supplied (masked); Calendar Add-to-Calendar toggles = tenant-supplied, sync source + public-slots-only visibility + timezone = pre-configured (timezone from the TKT-311 settings contract); generic page = pattern only, provider undecided (VERIFY). Live Stripe mode and any real provider selection for the generic slot belong to TKT-156c / a future provider ticket respectively — this design fixes neither.
+
+## Branding + stubs extension (TKT-313, 2026-11-05)
+
+Added by [TKT-313](../../tickets/TKT-313-tenant-admin-branding-stubs-mockups.md) — by addition only; the TKT-311 six pages and TKT-312 four pages above are unchanged. Five new pages, same family style, same perimeter (all `b2.org_admin`, tenant session, tenant origin):
+
+- `tenant-admin-onboard-branding.html` — tenant logo: mock file input (no real upload), accepted formats PNG/SVG, suggested sizes 256×256 primary / 64×64 small, static preview, platform placeholder default (pre-configured) until supplied; brand colors (primary/secondary, tenant-supplied; platform palette as pre-configured fallback).
+- `tenant-admin-onboard-certifications.html` — certification badges/list (SOC2, HIPAA rows) with verified vs unverified states; unverified claims are hidden from public surfaces. Verification mechanism, claimable set, and expiry/renewal are VERIFY (corpus silent beyond customer-dependence).
+- `tenant-admin-onboard-public-directory.html` — explicit opt-in toggle, default off; private vs public visibility; pre-consent public data is blind-indexed only (aggregate reviews/ratings/availability), no PII until mutual consent / confirmed booking.
+- `tenant-admin-onboard-consent.html` — STUB (not implemented): consent receipt list, grant/revoke placeholders (buttons disabled), per-artifact scope. Revocation handling is ADR-001-owned, not designed here.
+- `tenant-admin-onboard-dashboard.html` — STUB (placeholder cards only): bookings summary, anonymized earnings, read-only system health. No real metrics; no numbers invented.
+
+Corpus grounding (file:line; anything not cited here is VERIFY):
+
+| Claim                                                                                       | Source                                                                                             |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Pro tier offers custom branding / own logo and colors                                       | `docs/design/tenant-admin-onboard/tenant-admin-onboard-billing.html` (plan select + Branding step) |
+| Compliance certifications (SOC2, HIPAA) are customer-dependent                              | `docs/architecture/single-tenant-deployment.md` (compliance row)                                   |
+| Opt-in storage applies to L1 artifacts (recordings, transcripts, AI prompts) once consented | `docs/architecture/tenancy-data.md` (§5 opt-in storage)                                            |
+| Disclosure of session content only by explicit client consent; per-artifact receipts        | `docs/architecture/tenancy-data.md` (§8 Disclosure and consent)                                    |
+| Multi-party consent / revocation deferred to ADR-001                                        | `docs/architecture/tenancy-data.md` (§8 footer)                                                    |
+| Pre-consent public data is blind-indexed, no PII until both parties consent to a booking    | `docs/design/wireframes.md` (search-first + provider-profile pre-consent)                          |
+| Dashboard earnings anonymized; exact figures on payout page                                 | `docs/design/wireframes.md` (earnings privacy rows)                                                |
+| System health is a read-only status dashboard; no tenant data accessed                      | `docs/design/wireframes.md` (system-health row)                                                    |
+
+Pre-configured (B1/platform) vs tenant-admin supplied split per page: branding logo placeholder + platform palette = pre-configured, logo file + brand colors = tenant-supplied; certifications = tenant-supplied claims with platform-defined verification (VERIFY); directory opt-in = tenant-supplied, default off, pre-consent data rules = pre-configured; consent/dashboard stubs = no live data, placeholder only. The build of these pages is a follow-up frontend ticket; certification verification and consent/revocation behavior belong to future compliance/ADR-001 tickets — this design fixes neither.
