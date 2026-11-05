@@ -139,9 +139,15 @@ const sendQDeletePendingInvite = `DELETE FROM public.pending_admin_invites WHERE
 
 // sendQInsertPendingInvite is the fresh-invite insert, mirroring the
 // issuance door's column list (tenant_identity_bun.go
-// insertPendingAdminInviteSQL). ON CONFLICT (email_lookup) DO NOTHING
-// keeps the insert idempotent under a lookup-to-insert race: a lost
-// race inserts no row and the caller re-reads the winner's row.
+// insertPendingAdminInviteSQL), except the plaintext email column
+// ($2) is always written as the empty string: plaintext email is
+// never stored by this CLI. The empty value satisfies NOT NULL; the
+// accept flow resolves the recipient from encrypted_email (decrypted
+// at the send boundary), never from email. email_lookup,
+// encrypted_email, and all other columns are carried as-is.
+// ON CONFLICT (email_lookup) DO NOTHING keeps the insert idempotent
+// under a lookup-to-insert race: a lost race inserts no row and the
+// caller re-reads the winner's row.
 const sendQInsertPendingInvite = `INSERT INTO public.pending_admin_invites (id, tenant_slug, email, email_lookup, encrypted_email, role, token, expires_at, created_by, created_at) VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, NULL, NOW()) ON CONFLICT (email_lookup) DO NOTHING RETURNING id::text, token, expires_at, encrypted_email`
 
 // sendInviteRole is the only role this tool sends: the B2 org-admin
@@ -393,7 +399,9 @@ func createPendingInvite(ctx context.Context, db b1DB, slug, email, tag, role st
 	row.Slug, row.Role = slug, role
 	row.Token, row.ExpiresAt = token, expiresAt
 	row.EncryptedEmail = []byte(ciphertext)
-	err = db.QueryRow(ctx, sendQInsertPendingInvite, slug, email, tag, row.EncryptedEmail, role, token, expiresAt).
+	// $2 (plaintext email column) is intentionally empty: plaintext
+	// is never stored; encrypted_email carries the recipient.
+	err = db.QueryRow(ctx, sendQInsertPendingInvite, slug, "", tag, row.EncryptedEmail, role, token, expiresAt).
 		Scan(&row.ID, &row.Token, &row.ExpiresAt, &row.EncryptedEmail)
 	if err != nil {
 		return pendingInviteRow{}, fmt.Errorf("send-invite: insert pending invite: %w", err)

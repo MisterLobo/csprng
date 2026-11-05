@@ -24,6 +24,7 @@ var sendTestNow = time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
 type fakePendingInvite struct {
 	id             string
 	slug           string
+	email          string // plaintext email column ($2) as written by the insert
 	role           string
 	token          string
 	expiresAt      time.Time
@@ -88,19 +89,24 @@ func (f *fakeSendDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Ro
 			return noRows()
 		}
 		slug, email, tag := args[0].(string), args[1].(string), args[2].(string)
+		if email != "" {
+			return fakeRow{scan: func(dest ...any) error {
+				return fmt.Errorf("fakeSendDB: plaintext email column must be empty, got %q", email)
+			}}
+		}
 		ct, token := args[3].([]byte), args[5].(string)
 		role := args[4].(string)
 		expiresAt := args[6].(time.Time)
 		inv := &fakePendingInvite{
 			id:             "33333333-3333-4333-8333-333333333333",
 			slug:           slug,
+			email:          email,
 			role:           role,
 			token:          token,
 			expiresAt:      expiresAt,
 			encryptedEmail: append([]byte(nil), ct...),
 		}
 		f.invites[sendKey(slug, tag, role)] = inv
-		_ = email
 		return fakeRow{scan: func(dest ...any) error {
 			*(dest[0].(*string)) = inv.id
 			*(dest[1].(*string)) = inv.token
@@ -254,6 +260,33 @@ func TestSendInviteCreatesFreshInvite(t *testing.T) {
 	}
 	if mail.calls[0].to != "admin@acme.example" {
 		t.Errorf("recipient = %q, want admin@acme.example", mail.calls[0].to)
+	}
+}
+
+// Insert skips the plaintext email column: the fresh row carries
+// the empty string for email (never the folded plaintext), while
+// email_lookup and encrypted_email are still written.
+func TestSendInviteInsertSkipsPlaintextEmail(t *testing.T) {
+	db := newFakeSendDB()
+	mail := &fakeMailer{}
+	// Pass a mixed-case input so the folded plaintext is distinct
+	// from the caller-supplied value.
+	if _, err := sendPendingInvite(context.Background(), db, sendOpts("acme", "ADMIN@acme.example"),
+		stubB1Sealer{}, happyCipher(), mail, sendTestNow); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	stored := db.invites[sendKey("acme", stubB1Tag("admin@acme.example"), "b2.org_admin")]
+	if stored == nil {
+		t.Fatalf("no stored row")
+	}
+	if stored.email != "" {
+		t.Errorf("stored plaintext email = %q, want empty string (plaintext never stored)", stored.email)
+	}
+	if stored.email == "admin@acme.example" || stored.email == "ADMIN@acme.example" {
+		t.Errorf("folded plaintext was passed as a plaintext write: %q", stored.email)
+	}
+	if string(stored.encryptedEmail) != "ct:admin@acme.example" {
+		t.Errorf("stored encrypted_email = %q, want ct:admin@acme.example (recipient still sealed)", stored.encryptedEmail)
 	}
 }
 
