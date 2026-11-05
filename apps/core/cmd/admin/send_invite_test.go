@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -174,6 +175,18 @@ func sendOpts(slug, email string) sendInviteOptions {
 	return sendInviteOptions{TenantSlug: slug, Email: email, AppBaseURL: "https://app.test"}
 }
 
+// expectedSendAcceptURL is the test oracle for the admin accept
+// link: <base>/accept/invite?token=<url-escaped token>. It is
+// independent of journey.InviteAcceptURL (the TKT-050 provider
+// path /providers/invite/accept) on purpose.
+func expectedSendAcceptURL(baseURL, token string) string {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		base = journey.DefaultInviteAppBaseURL
+	}
+	return base + "/accept/invite?token=" + url.QueryEscape(token)
+}
+
 func liveDB() *fakeSendDB {
 	db := newFakeSendDB()
 	db.seed("acme", "admin@acme.example", "b2.org_admin", "tok-secret-123", sendTestNow.Add(24*time.Hour), []byte("ct:admin@acme.example"))
@@ -214,7 +227,7 @@ func TestSendInviteReusesLiveInvite(t *testing.T) {
 	if call.to != "admin@acme.example" {
 		t.Errorf("recipient = %q, want decrypted admin@acme.example", call.to)
 	}
-	wantURL := journey.InviteAcceptURL("https://app.test", "tok-secret-123")
+	wantURL := expectedSendAcceptURL("https://app.test", "tok-secret-123")
 	if !strings.Contains(call.body, wantURL) {
 		t.Errorf("body does not contain accept URL %q:\n%s", wantURL, call.body)
 	}
@@ -254,7 +267,7 @@ func TestSendInviteCreatesFreshInvite(t *testing.T) {
 	if len(mail.calls) != 1 {
 		t.Fatalf("sends = %d, want exactly 1", len(mail.calls))
 	}
-	wantURL := journey.InviteAcceptURL("https://app.test", stored.token)
+	wantURL := expectedSendAcceptURL("https://app.test", stored.token)
 	if !strings.Contains(mail.calls[0].body, wantURL) {
 		t.Errorf("body does not contain the fresh token's accept URL %q:\n%s", wantURL, mail.calls[0].body)
 	}
@@ -337,7 +350,7 @@ func TestSendInviteRegeneratesExpiredInvite(t *testing.T) {
 	if len(mail.calls) != 1 {
 		t.Fatalf("sends = %d, want exactly 1", len(mail.calls))
 	}
-	wantURL := journey.InviteAcceptURL("https://app.test", stored.token)
+	wantURL := expectedSendAcceptURL("https://app.test", stored.token)
 	if !strings.Contains(mail.calls[0].body, wantURL) {
 		t.Errorf("body does not contain the fresh token's accept URL %q", wantURL)
 	}
@@ -396,7 +409,7 @@ func TestSendInviteInsertRaceReusesWinner(t *testing.T) {
 	if len(db.invites) != 1 {
 		t.Fatalf("rows = %d, want exactly 1 (the winner's row)", len(db.invites))
 	}
-	wantURL := journey.InviteAcceptURL("https://app.test", "tok-winner")
+	wantURL := expectedSendAcceptURL("https://app.test", "tok-winner")
 	if len(mail.calls) != 1 || !strings.Contains(mail.calls[0].body, wantURL) {
 		t.Errorf("sends = %d, want 1 send carrying the winner token's accept URL %q", len(mail.calls), wantURL)
 	}
@@ -604,6 +617,30 @@ func TestSendInviteRoleRefused(t *testing.T) {
 		if len(mail.calls) != 0 {
 			t.Errorf("role %q: sends = %d, want 0", role, len(mail.calls))
 		}
+	}
+}
+
+func TestSendInviteAcceptLinkUsesAdminAcceptPage(t *testing.T) {
+	// B2-admin invite email must link to the admin accept page
+	// (/accept/invite), never the TKT-050 provider path.
+	db := liveDB()
+	mail := &fakeMailer{}
+	if _, err := sendPendingInvite(context.Background(), db, sendOpts("acme", "admin@acme.example"),
+		stubB1Sealer{}, happyCipher(), mail, sendTestNow); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if len(mail.calls) != 1 {
+		t.Fatalf("sends = %d, want exactly 1", len(mail.calls))
+	}
+	body := mail.calls[0].body
+	if !strings.Contains(body, "/accept/invite?token=tok-secret-123") {
+		t.Errorf("body does not contain admin accept link /accept/invite?token=tok-secret-123:\n%s", body)
+	}
+	if !strings.Contains(body, expectedSendAcceptURL("https://app.test", "tok-secret-123")) {
+		t.Errorf("body does not contain expected admin accept URL %q:\n%s", expectedSendAcceptURL("https://app.test", "tok-secret-123"), body)
+	}
+	if strings.Contains(body, "/providers/invite/accept") {
+		t.Errorf("body contains provider accept path /providers/invite/accept:\n%s", body)
 	}
 }
 

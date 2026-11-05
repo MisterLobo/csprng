@@ -35,6 +35,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -68,6 +69,10 @@ func newSendInviteCmd() *cobra.Command {
 Look the row up by (--tenant-slug, sealed --email tag, role)
 and sends the invite accept email to the bound
 address through the journey EmailSender seam.
+The email body links to /accept/invite on the admin surface:
+<base>/accept/invite?token=<url-escaped token> (the admin
+accept page, not the TKT-050 provider path
+/providers/invite/accept).
 
 The --role flag (default b2.org_admin) selects the invite role.
 It is validated fail-closed against a b2-admin-only allowlist
@@ -176,6 +181,26 @@ func validatedSendInviteRole(opts sendInviteOptions) (string, error) {
 // sendInviteTTL is the lifetime of a freshly created invite,
 // mirroring the issuance door's pendingInviteTTL (7 days).
 const sendInviteTTL = 7 * 24 * time.Hour
+
+// sendInviteAcceptPath is the admin-surface landing for B2-admin
+// invites (apps/admin/src/app/accept/invite/page.tsx, TKT-277e).
+// It MUST NOT be journey.DefaultInviteAcceptPath: that is the
+// TKT-050 provider path (/providers/invite/accept) for journey
+// org-member invites (internal/journey/service.go), which is
+// untouched by this CLI.
+const sendInviteAcceptPath = "/accept/invite"
+
+// sendInviteAcceptURL builds the token-bearing admin accept link:
+// <base>/accept/invite?token=<url-escaped token>. Base semantics
+// mirror journey.InviteAcceptURL: trim and strip trailing slashes,
+// empty selects journey.DefaultInviteAppBaseURL.
+func sendInviteAcceptURL(baseURL, token string) string {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		base = journey.DefaultInviteAppBaseURL
+	}
+	return base + sendInviteAcceptPath + "?token=" + url.QueryEscape(token)
+}
 
 // emailDecryptor is the SMTP-boundary decrypt seam (TKT-128 posture):
 // resolves the row's encrypted_email ciphertext to the recipient
@@ -341,7 +366,7 @@ func sendPendingInvite(ctx context.Context, db b1DB, opts sendInviteOptions, bli
 		return sendInviteResult{}, fmt.Errorf("send-invite: email sender unavailable")
 	}
 
-	acceptURL := journey.InviteAcceptURL(opts.AppBaseURL, row.Token)
+	acceptURL := sendInviteAcceptURL(opts.AppBaseURL, row.Token)
 	subject := "Invitation to join " + row.Slug
 	body := "You have been invited to join " + row.Slug + " as " + row.Role + ".\n\n" +
 		"Accept your invitation:\n" + acceptURL + "\n\n" +
