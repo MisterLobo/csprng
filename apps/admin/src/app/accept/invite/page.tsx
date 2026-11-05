@@ -15,7 +15,7 @@
  * generic denial.
  */
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   GENERIC_ACCEPT_DENIAL,
@@ -60,19 +60,31 @@ function AcceptInner() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [email, setEmail] = useState('');
-  const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const emailValid = useMemo(
+    () => /^\S+@\S+\.\S+$/.test(email.trim()),
+    [email],
+  );
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   // The password step renders only after the token context loaded and
   // the email input is well-formed (verify-before-register).
-  const emailVerified = !loading && !error && audience !== null && emailValid;
+  const emailVerified = useMemo(
+    () => !loading && !error && audience !== null && emailValid,
+    [loading, error, audience, emailValid],
+  );
   // Local-only validation (TKT-277k): minimum 8 characters + confirm
   // equality. No server policy exists in this slice — OPAQUE never sees
   // one — so this client rule is the whole rule; it blocks submit with
   // no network call. The plaintext is never transmitted.
-  const passwordValid = password.length >= 8;
-  const confirmMatches = password !== '' && password === confirmPassword;
-  const passwordStepValid = passwordValid && confirmMatches;
+  const passwordValid = useMemo(() => password.length >= 8, [password]);
+  const confirmMatches = useMemo(
+    () => password !== '' && password === confirmPassword,
+    [password, confirmPassword],
+  );
+  const passwordStepValid = useMemo(
+    () => passwordValid && confirmMatches,
+    [passwordValid, confirmMatches],
+  );
 
   useEffect(() => {
     let active = true;

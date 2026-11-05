@@ -145,6 +145,17 @@ Commands run and their evidence (implementer pastes outputs at close):
 | `apps/ops/TenantJourney/TenantJourneyEndpoints.cs` (+ regenerated C# stubs) | Ops accept endpoint accepts `{ email, record }` (base64) and forwards `{ token, email, record }` via `AcceptInvitation` | <SHA at commit> |
 | `apps/admin/src/lib/admin-accept/api.spec.ts` | Test suite for Plan step 4 — AC1 (non-empty `Record` from email + password), AC2 (POST body `record` + email), AC4 (no plaintext password on wire), AC8 (400 envelope rejection → generic denial) | <SHA at commit> |
 | `apps/admin/src/app/accept/invite/page.spec.tsx` | Test suite for Plan step 4 — AC5 (password step gated on email verification pass), AC6 (verification failure: no password step, no `Record`), AC7 (confirm/strength local validation) | <SHA at commit> |
+| `apps/core/internal/server/pending_admin_invite_grpc.go` | Pending B1 admin invite seam backing the Core `AcceptInvitation` delegation | ae39bd25 |
+| `apps/core/internal/server/pending_admin_invite_grpc_test.go` | Test for the pending B1 admin invite seam | ae39bd25 |
+| `apps/core/internal/server/server.go` | Service registration wiring for the Core `AcceptInvitation` handler | ae39bd25 |
+| `apps/core/internal/grpc/pb/csprng/tenant/v1/tenant.pb.go` (+ `tenant_grpc.pb.go`) | Regenerated stubs via `buf generate` for the `AcceptInvitation` RPC | ae39bd25 |
+| `apps/ops/TenantJourney/TenantJourneyGrpcBackend.cs` | Ops gRPC backend client for the `AcceptInvitation` RPC | ae39bd25 |
+| `apps/ops/TenantJourney/TenantJourneyService.cs` | Ops service forwarding `{ token, email, record }` to Core `AcceptInvitation` | ae39bd25 |
+| `apps/ops/Tests/AcceptEntryPoint.cs` | Ops test updated to the `{ email, record }` accept body shape | ae39bd25 |
+| `apps/ops/Tests/AuditAttribution.cs` | Ops test updated to the `{ email, record }` accept body shape | ae39bd25 |
+| `apps/ops/Tests/SessionFixation.cs` | Ops test updated to the `{ email, record }` accept body shape (stub journey backend wired) | ae39bd25 |
+| `apps/ops/Tests/TenantJourneyContract.cs` | Ops contract test updated to the `{ email, record }` accept body shape | ae39bd25 |
+| `package-lock.json` | Lockfile regenerated for the `@serenity-kit/opaque` addition (see `apps/admin/package.json`) | ae39bd25 |
 
 ## Risks / open questions
 
