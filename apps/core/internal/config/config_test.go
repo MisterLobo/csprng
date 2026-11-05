@@ -104,3 +104,16 @@ func TestLoadConfigBootstrapSessionTTL(t *testing.T) {
 		require.Equal(t, authz.BootstrapSessionTTL, cfg.BootstrapSessionTTL)
 	})
 }
+
+// TestDefaultTenantSlugFromEnv pins the TKT-262a env plumbing:
+// CSPRNG_DEFAULT_TENANT_SLUG set -> LoadConfig carries it; unset ->
+// empty (no boot backfill).
+func TestDefaultTenantSlugFromEnv(t *testing.T) {
+	t.Setenv("CSPRNG_DEFAULT_TENANT_SLUG", "acme")
+	cfg := LoadConfig()
+	require.Equal(t, "acme", cfg.DefaultTenantSlug)
+
+	os.Unsetenv("CSPRNG_DEFAULT_TENANT_SLUG")
+	cfg = LoadConfig()
+	require.Empty(t, cfg.DefaultTenantSlug)
+}

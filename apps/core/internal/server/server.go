@@ -941,6 +941,30 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		}
 	}
 
+	// TKT-262a dev tenant backfill. Immediately after the
+	// CSPRNG_AUTO_MIGRATE block it converges the default tenant's
+	// schema (CSPRNG_DEFAULT_TENANT_SLUG) through the same models
+	// pass the admin CLI calls. Dev-only: production refuses loudly
+	// (unversioned DDL at boot is the migration-policy
+	// anti-pattern; the CLI is the production door), and a dev
+	// failure warns and continues — a dev convenience never blocks
+	// boot.
+	if cfg.DefaultTenantSlug != "" {
+		if shouldRunDevTenantBackfill(os.Getenv("CSPRNG_AUTO_MIGRATE"), cfg.Env, cfg.DefaultTenantSlug) {
+			if err := runDevTenantBackfill(ctx, cfg.DatabaseURL, cfg.DefaultTenantSlug); err != nil {
+				log.Warn("dev tenant backfill failed; continuing without convergence",
+					zap.String("slug", cfg.DefaultTenantSlug),
+					zap.Error(err))
+			} else {
+				log.Info("dev tenant backfill complete",
+					zap.String("slug", cfg.DefaultTenantSlug))
+			}
+		} else if isProductionEnvironment(cfg.Env) {
+			log.Warn("dev tenant backfill skipped in production environment",
+				zap.String("slug", cfg.DefaultTenantSlug))
+		}
+	}
+
 	// TKT-054 readiness drain flag. Flipped the moment shutdown
 	// begins (after the select below); the /readyz wrapper
 	// short-circuits to 503 from then on.
@@ -1679,6 +1703,42 @@ func autoMigratorOptions(dir string) []migrate.AutoMigratorOption {
 		migrate.WithModel(models.PublicModels()...),
 		migrate.WithMigrationsDirectoryAuto(dir),
 	}
+}
+
+// shouldRunDevTenantBackfill is the pure gate for the TKT-262a dev
+// boot auto-backfill: it runs only when CSPRNG_AUTO_MIGRATE=1, a
+// default slug is configured, and the environment is not
+// production. Pure (no I/O, no globals) so unit tests can pin every
+// arm of the gate.
+func shouldRunDevTenantBackfill(autoMigrate, env, slug string) bool {
+	return autoMigrate == "1" && slug != "" && !isProductionEnvironment(env)
+}
+
+// runDevTenantBackfill converges one tenant's schema at dev boot
+// through the same models pass the admin CLI calls
+// (models.EnsureTenantColumns — one implementation, two callers).
+// It opens a fresh handle per call, mirroring runDevAutoMigrate, so
+// a transient DB outage during dev hot-reload does not cascade
+// into the long-running server. Errors are returned wrapped; the
+// caller warns and continues — a dev convenience never blocks boot.
+func runDevTenantBackfill(ctx context.Context, databaseURL, slug string) error {
+	if databaseURL == "" {
+		return fmt.Errorf("DATABASE_URL is not set")
+	}
+	sqldb, err := sql.Open("pgx", databaseURL)
+	if err != nil {
+		return fmt.Errorf("open: %w", err)
+	}
+	defer sqldb.Close()
+
+	if err := sqldb.PingContext(ctx); err != nil {
+		return fmt.Errorf("ping: %w", err)
+	}
+
+	db := bun.NewDB(sqldb, pgdialect.New())
+	defer db.Close()
+
+	return models.EnsureTenantColumns(ctx, db, slug)
 }
 
 func runDevAutoMigrate(ctx context.Context, databaseURL string) error {

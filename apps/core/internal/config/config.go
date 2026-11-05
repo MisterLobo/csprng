@@ -37,6 +37,11 @@ type Config struct {
 	// (30m); dev overrides via CSPRNG_BOOTSTRAP_SESSION_TTL
 	// (dev.sh exports 8760h ≈ 1y). Parsed once in LoadConfig.
 	BootstrapSessionTTL time.Duration
+	// DefaultTenantSlug is the tenant slug whose schema the dev
+	// boot auto-backfill converges (TKT-262a), read from
+	// CSPRNG_DEFAULT_TENANT_SLUG through the house GetEnv helper.
+	// Empty (the default) means no boot backfill.
+	DefaultTenantSlug string
 }
 
 // LoadConfig returns a new Config populated from environment variables.
@@ -71,6 +76,9 @@ func LoadConfig() *Config {
 		// Empty/unset → prod default; garbage/zero/negative fail
 		// closed to it (never to a longer lifetime, never panic).
 		BootstrapSessionTTL: GetDurationEnv("CSPRNG_BOOTSTRAP_SESSION_TTL", authz.BootstrapSessionTTL),
+		// TKT-262a: the default tenant slug for the dev boot
+		// auto-backfill. Empty means no boot backfill.
+		DefaultTenantSlug: GetEnv("CSPRNG_DEFAULT_TENANT_SLUG", ""),
 	}
 }
 
