@@ -23,7 +23,9 @@ jest.mock('@serenity-kit/opaque', () => ({
 
 import {
   acceptAdminInvite,
+  enrollChallenge,
   GENERIC_ACCEPT_DENIAL,
+  gatewayBase,
   getAdminInviteContext,
   produceRegistrationRecord,
 } from './api';
@@ -216,6 +218,34 @@ describe('admin-accept client', () => {
     expect(body.sub).toBe('dev@acme.example');
     expect(body.registration_request).toBe('registration-request-bytes');
     expect(body.password).toBeUndefined();
+  });
+
+  it('fetches the enroll challenge same-origin even when NEXT_PUBLIC_GATEWAY_URL is set', async () => {
+    const prior = process.env['NEXT_PUBLIC_GATEWAY_URL'];
+    process.env['NEXT_PUBLIC_GATEWAY_URL'] = 'http://localhost:3001';
+    try {
+      const fetchSpy = jest.fn(async () =>
+        jsonResponse(200, { registration_response: 'registration-response' }),
+      );
+      global.fetch = fetchSpy as unknown as typeof fetch;
+
+      expect(gatewayBase()).toBe('');
+      const out = await enrollChallenge(
+        'dev@acme.example',
+        'registration-request-bytes',
+      );
+      expect(out.registration_response).toBe('registration-response');
+      const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe('/api/v1/auth/enroll');
+      expect(url).not.toContain('http://localhost:3001');
+      expect(init.credentials).toBe('same-origin');
+    } finally {
+      if (prior === undefined) {
+        delete process.env['NEXT_PUBLIC_GATEWAY_URL'];
+      } else {
+        process.env['NEXT_PUBLIC_GATEWAY_URL'] = prior;
+      }
+    }
   });
 
   it('sends Record and email in the accept POST body', async () => {

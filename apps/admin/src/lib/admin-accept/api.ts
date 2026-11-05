@@ -46,9 +46,16 @@ export interface AcceptResult {
   tenant_slug: string;
 }
 
-/** Gateway origin override for dev (`:3001`); same-origin by default. */
+/** Gateway base; same-origin by construction. */
 export function gatewayBase(): string {
-  return process.env['NEXT_PUBLIC_GATEWAY_URL'] ?? '';
+  // Same-origin by construction (enroll challenge fix, TKT-277): the client
+  // always fetches relative paths ('' + '/api/v1/auth/enroll') from the page
+  // origin. The NEXT_PUBLIC_GATEWAY_URL value, when set, is the server-side
+  // rewrite target in next.config.js (`gatewayRewriteTarget`) — never a
+  // client fetch base, so the browser never calls the Gateway cross-origin
+  // (Gateway CORS blocks it). Empty/'' NEXT_PUBLIC_GATEWAY_URL means
+  // relative fetch to the page origin with no proxy rewrite.
+  return '';
 }
 
 /** Generic denial — the ONLY message rendered for any accept failure. */

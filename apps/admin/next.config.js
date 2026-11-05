@@ -32,8 +32,10 @@ const nextConfig = {
   // cross-origin.
   // - `gatewayRewriteTarget` (this file, server-side only): the Gateway
   //   base URL, taken from NEXT_PUBLIC_GATEWAY_URL (dev
-  //   http://localhost:3001). Same env the client honors in
-  //   gatewayBase() — unset means same-origin with no proxy.
+  //   http://localhost:3001). The env is purely the internal rewrite
+  //   target; the client never uses it as a fetch base (gatewayBase()
+  //   always returns ''), so the browser calls the Gateway only
+  //   same-origin via this rewrite. Unset means same-origin with no proxy.
   // - Rewrite source `/api/v1/auth/enroll`: the single Gateway path this
   //   surface needs.
   async rewrites() {
