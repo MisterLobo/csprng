@@ -1322,7 +1322,17 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// detached context inside the journey executor; attach the platform
 	// audit emission here where deps.PlatformAudit is in scope.
 	attachJourneySettleAudit(journeySvc, deps.PlatformAudit)
-	tenantv1.RegisterTenantJourneyServiceServer(grpcServer, &JourneyGRPCServer{Svc: journeySvc, Bootstrap: authSvc.Bootstrap, Audit: deps.PlatformAudit, PendingDB: bunDBHandle})
+	// TKT-277k: AcceptInvitation delegates to authz.AcceptInvite over
+	// the production enrollment deps (nil when the enrollment wiring is
+	// unavailable — the RPC then fails closed Unavailable).
+	var acceptInviteFn func(ctx context.Context, token, email string, record []byte) (*authz.InviteAcceptResult, error)
+	if enrollWire != nil {
+		acceptDeps := enrollWire.Deps
+		acceptInviteFn = func(ctx context.Context, token, email string, record []byte) (*authz.InviteAcceptResult, error) {
+			return authz.AcceptInvite(ctx, acceptDeps, authz.InviteAcceptRequest{Token: token, Email: email, Record: record})
+		}
+	}
+	tenantv1.RegisterTenantJourneyServiceServer(grpcServer, &JourneyGRPCServer{Svc: journeySvc, Bootstrap: authSvc.Bootstrap, Audit: deps.PlatformAudit, PendingDB: bunDBHandle, AcceptInviteFn: acceptInviteFn})
 
 	// TKT-106j: SemanticRetrieval (csprng.search.v1) on :50051,
 	// mesh-internal only (same ADR-005 trust boundary as AuthService

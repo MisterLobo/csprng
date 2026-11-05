@@ -85,7 +85,7 @@ public sealed class AcceptEntryPoint : IClassFixture<WebApplicationFactory<Progr
         // the ruled response, not the pre-endpoint routing fallback.
         if (request.Method == System.Net.Http.HttpMethod.Post)
         {
-            request.Content = System.Net.Http.Json.JsonContent.Create(new { email = "invitee@example.com" });
+            request.Content = System.Net.Http.Json.JsonContent.Create(new { email = "invitee@example.com", record = "AQID" });
         }
         return request;
     }

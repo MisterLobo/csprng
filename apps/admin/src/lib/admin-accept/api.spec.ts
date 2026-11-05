@@ -6,10 +6,26 @@
  * Idempotency-Key on accept, and the single generic denial for every
  * failure (unknown / expired / consumed indistinguishable).
  */
+jest.mock('@serenity-kit/opaque', () => ({
+  ready: Promise.resolve(),
+  client: {
+    startRegistration: ({ password }: { password: string }) => ({
+      clientRegistrationState: `state-for-${password.length}`,
+      registrationRequest: 'registration-request-bytes',
+    }),
+    finishRegistration: () => ({
+      registrationRecord: 'opaque-record-envelope',
+      exportKey: 'export-key',
+      serverStaticPublicKey: 'server-key',
+    }),
+  },
+}));
+
 import {
   acceptAdminInvite,
   GENERIC_ACCEPT_DENIAL,
   getAdminInviteContext,
+  produceRegistrationRecord,
 } from './api';
 import { CSRF_COOKIE_NAME, JourneyApiError } from '../tenant-journey/api';
 
@@ -63,13 +79,22 @@ describe('admin-accept client', () => {
     );
     global.fetch = fetchSpy as unknown as typeof fetch;
 
-    const out = await acceptAdminInvite('tok-123', ' Dev@Acme.Example ');
+    const out = await acceptAdminInvite(
+      'tok-123',
+      ' Dev@Acme.Example ',
+      'opaque-record-envelope',
+    );
     expect(out.tenant_slug).toBe('acme');
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/v1/invitations/tok-123/accept');
     expect(init.method).toBe('POST');
     expect(init.credentials).toBe('same-origin');
-    expect(init.body).toBe(JSON.stringify({ email: 'dev@acme.example' }));
+    expect(init.body).toBe(
+      JSON.stringify({
+        email: 'dev@acme.example',
+        record: 'opaque-record-envelope',
+      }),
+    );
     const headers = init.headers as Record<string, string>;
     expect(typeof headers['Idempotency-Key']).toBe('string');
     expect(headers['Idempotency-Key'].length).toBeGreaterThan(0);
@@ -84,9 +109,11 @@ describe('admin-accept client', () => {
     );
     global.fetch = fetchSpy as unknown as typeof fetch;
 
-    const err = await acceptAdminInvite('tok-123', 'dev@acme.example').catch(
-      (e: unknown) => e,
-    );
+    const err = await acceptAdminInvite(
+      'tok-123',
+      'dev@acme.example',
+      'rec',
+    ).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(JourneyApiError);
     expect((err as JourneyApiError).message).toBe(GENERIC_ACCEPT_DENIAL);
     expect((err as JourneyApiError).code).toBe('invalid_or_expired');
@@ -131,7 +158,7 @@ describe('admin-accept client', () => {
       jsonResponse(404, { code: 'not_found', message: 'missing' }),
     ) as unknown as typeof fetch;
 
-    const err = await acceptAdminInvite('', 'dev@acme.example').catch(
+    const err = await acceptAdminInvite('', 'dev@acme.example', 'rec').catch(
       (e: unknown) => e,
     );
     expect(err).toBeInstanceOf(JourneyApiError);
@@ -144,9 +171,11 @@ describe('admin-accept client', () => {
       throw new TypeError('fetch failed');
     }) as unknown as typeof fetch;
 
-    const err = await acceptAdminInvite('tok-123', 'dev@acme.example').catch(
-      (e: unknown) => e,
-    );
+    const err = await acceptAdminInvite(
+      'tok-123',
+      'dev@acme.example',
+      'rec',
+    ).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(JourneyApiError);
     expect((err as JourneyApiError).code).toBe('gateway_unreachable');
     expect((err as JourneyApiError).isBackendAbsent).toBe(true);
@@ -165,5 +194,80 @@ describe('admin-accept client', () => {
     await getAdminInviteContext('a/b?c=d');
     const [url] = fetchSpy.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/v1/invitations/a%2Fb%3Fc%3Dd');
+  });
+
+  it('produces a non-empty Record from email and password', async () => {
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, { registration_response: 'registration-response' }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    const record = await produceRegistrationRecord(
+      'Dev@Acme.Example',
+      'correct-horse-9',
+    );
+    expect(typeof record).toBe('string');
+    expect(record.length).toBeGreaterThan(0);
+    // The enroll challenge carries the normalized sub + registration
+    // request, in that order — never the password.
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/v1/auth/enroll');
+    const body = JSON.parse(init.body as string) as Record<string, string>;
+    expect(body.sub).toBe('dev@acme.example');
+    expect(body.registration_request).toBe('registration-request-bytes');
+    expect(body.password).toBeUndefined();
+  });
+
+  it('sends Record and email in the accept POST body', async () => {
+    setCsrfCookie('csrf-token-record');
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, { tenant_slug: 'acme' }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    await acceptAdminInvite(
+      'tok-123',
+      'dev@acme.example',
+      'opaque-record-envelope',
+    );
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    const body = JSON.parse(init.body as string) as Record<string, string>;
+    expect(body.email).toBe('dev@acme.example');
+    expect(body.record).toBe('opaque-record-envelope');
+  });
+
+  it('never sends the plaintext password', async () => {
+    setCsrfCookie('csrf-token-nopw');
+    const bodies: string[] = [];
+    global.fetch = jest.fn(async (_url: string, init?: RequestInit) => {
+      bodies.push(String(init?.body ?? ''));
+      return jsonResponse(200, { tenant_slug: 'acme' });
+    }) as unknown as typeof fetch;
+
+    await acceptAdminInvite(
+      'tok-123',
+      'dev@acme.example',
+      'opaque-record-envelope',
+    );
+    const [body] = bodies;
+    expect(body).not.toContain('correct-horse-9');
+    expect(JSON.parse(body)).not.toHaveProperty('password');
+  });
+
+  it('collapses a 400 envelope rejection to the generic denial', async () => {
+    setCsrfCookie('csrf-token-400');
+    global.fetch = jest.fn(async () =>
+      jsonResponse(400, { code: 'envelope_rejected', message: 'bad record' }),
+    ) as unknown as typeof fetch;
+
+    const err = await acceptAdminInvite(
+      'tok-123',
+      'dev@acme.example',
+      'bad-record',
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(JourneyApiError);
+    expect((err as JourneyApiError).message).toBe(GENERIC_ACCEPT_DENIAL);
+    expect((err as JourneyApiError).code).toBe('invalid_or_expired');
+    expect((err as JourneyApiError).message).not.toContain('envelope');
   });
 });

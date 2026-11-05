@@ -7,6 +7,7 @@
     "sourceRoot": "apps/admin/src"
   },
   "dependencies": {
+    "@serenity-kit/opaque": "^1.1.0",
     "@tailwindcss/postcss": "^4.3.3",
     "@tanstack/react-query": "5.103.2",
     "clsx": "^2.1.1",

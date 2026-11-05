@@ -515,6 +515,7 @@ public static class TenantJourneyEndpoints
         HttpContext context,
         string token,
         AdminInviteAcceptService accept,
+        TenantJourneyService journey,
         AdminAcceptDenials denials,
         AdminSessionStore sessions,
         AdminEdgeOptions edgeOptions,
@@ -530,15 +531,63 @@ public static class TenantJourneyEndpoints
         }
 
         var body = await ReadBodyAsync(context);
-        var email = body is { ValueKind: JsonValueKind.Object } doc
-            && doc.TryGetProperty("email", out var emailElement)
-            && emailElement.ValueKind == JsonValueKind.String
-            ? emailElement.GetString()
-            : null;
-        if (string.IsNullOrWhiteSpace(email))
+        string? email = null;
+        string? recordBase64 = null;
+        if (body is { ValueKind: JsonValueKind.Object } doc)
         {
-            // Public-shape violation (R2's shape class): constant 400.
+            if (doc.TryGetProperty("email", out var emailElement)
+                && emailElement.ValueKind == JsonValueKind.String)
+            {
+                email = emailElement.GetString();
+            }
+            if (doc.TryGetProperty("record", out var recordElement)
+                && recordElement.ValueKind == JsonValueKind.String)
+            {
+                recordBase64 = recordElement.GetString();
+            }
+        }
+        // TKT-277k: the accept POST carries { email, record } — both
+        // fields, record base64. A submission missing either is never
+        // forwarded (public-shape violation, R2's shape class).
+        byte[]? opaqueRecord = null;
+        if (!string.IsNullOrWhiteSpace(recordBase64))
+        {
+            try
+            {
+                opaqueRecord = Convert.FromBase64String(recordBase64);
+            }
+            catch (FormatException)
+            {
+                opaqueRecord = null;
+            }
+        }
+        if (string.IsNullOrWhiteSpace(email) || opaqueRecord is null || opaqueRecord.Length == 0)
+        {
             await denials.DenyInvalidRequestAsync(context, origin.Value, token);
+            return Results.Empty;
+        }
+
+        // Capability peek WITHOUT consuming: unknown/expired/consumed
+        // tokens deny here without a Core hop (same generic 404).
+        if (!accept.TryView(token, out _))
+        {
+            await denials.DenyInviteAsync(context, origin.Value, token);
+            return Results.Empty;
+        }
+
+        // TKT-277k forward BEFORE the Ops consume: a Core denial (envelope
+        // or email mismatch) must not burn the single-use Ops token.
+        // Every forward failure collapses to the ONE generic denial — no
+        // envelope internals echoed, the token and record never logged.
+        try
+        {
+            await journey.AcceptInvitationAsync(
+                new AcceptInvitationPayload(token, email.Trim().ToLowerInvariant(), opaqueRecord),
+                Context(context, Header(context, "idempotency-key")));
+        }
+        catch (JourneyHttpException)
+        {
+            await denials.DenyInviteAsync(context, origin.Value, token);
             return Results.Empty;
         }
 

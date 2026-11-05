@@ -30,6 +30,7 @@ const (
 	TenantJourneyService_ListInvitations_FullMethodName        = "/csprng.tenant.v1.TenantJourneyService/ListInvitations"
 	TenantJourneyService_ResolvePendingInvite_FullMethodName   = "/csprng.tenant.v1.TenantJourneyService/ResolvePendingInvite"
 	TenantJourneyService_GetPendingAdminInvites_FullMethodName = "/csprng.tenant.v1.TenantJourneyService/GetPendingAdminInvites"
+	TenantJourneyService_AcceptInvitation_FullMethodName       = "/csprng.tenant.v1.TenantJourneyService/AcceptInvitation"
 )
 
 // TenantJourneyServiceClient is the client API for TenantJourneyService service.
@@ -98,6 +99,8 @@ type TenantJourneyServiceClient interface {
 	// keying only (never persisted or logged); Email is decrypted
 	// server-side per row. No Consumed field: absence IS consumed.
 	GetPendingAdminInvites(ctx context.Context, in *GetPendingAdminInvitesRequest, opts ...grpc.CallOption) (*GetPendingAdminInvitesResponse, error)
+	// TKT-277k: forward the client-produced OPAQUE envelope to Core accept.
+	AcceptInvitation(ctx context.Context, in *AcceptInvitationRequest, opts ...grpc.CallOption) (*AcceptInvitationResponse, error)
 }
 
 type tenantJourneyServiceClient struct {
@@ -218,6 +221,16 @@ func (c *tenantJourneyServiceClient) GetPendingAdminInvites(ctx context.Context,
 	return out, nil
 }
 
+func (c *tenantJourneyServiceClient) AcceptInvitation(ctx context.Context, in *AcceptInvitationRequest, opts ...grpc.CallOption) (*AcceptInvitationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AcceptInvitationResponse)
+	err := c.cc.Invoke(ctx, TenantJourneyService_AcceptInvitation_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // TenantJourneyServiceServer is the server API for TenantJourneyService service.
 // All implementations must embed UnimplementedTenantJourneyServiceServer
 // for forward compatibility.
@@ -284,6 +297,8 @@ type TenantJourneyServiceServer interface {
 	// keying only (never persisted or logged); Email is decrypted
 	// server-side per row. No Consumed field: absence IS consumed.
 	GetPendingAdminInvites(context.Context, *GetPendingAdminInvitesRequest) (*GetPendingAdminInvitesResponse, error)
+	// TKT-277k: forward the client-produced OPAQUE envelope to Core accept.
+	AcceptInvitation(context.Context, *AcceptInvitationRequest) (*AcceptInvitationResponse, error)
 	mustEmbedUnimplementedTenantJourneyServiceServer()
 }
 
@@ -326,6 +341,9 @@ func (UnimplementedTenantJourneyServiceServer) ResolvePendingInvite(context.Cont
 }
 func (UnimplementedTenantJourneyServiceServer) GetPendingAdminInvites(context.Context, *GetPendingAdminInvitesRequest) (*GetPendingAdminInvitesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetPendingAdminInvites not implemented")
+}
+func (UnimplementedTenantJourneyServiceServer) AcceptInvitation(context.Context, *AcceptInvitationRequest) (*AcceptInvitationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AcceptInvitation not implemented")
 }
 func (UnimplementedTenantJourneyServiceServer) mustEmbedUnimplementedTenantJourneyServiceServer() {}
 func (UnimplementedTenantJourneyServiceServer) testEmbeddedByValue()                              {}
@@ -546,6 +564,24 @@ func _TenantJourneyService_GetPendingAdminInvites_Handler(srv interface{}, ctx c
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TenantJourneyService_AcceptInvitation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AcceptInvitationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantJourneyServiceServer).AcceptInvitation(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantJourneyService_AcceptInvitation_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantJourneyServiceServer).AcceptInvitation(ctx, req.(*AcceptInvitationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // TenantJourneyService_ServiceDesc is the grpc.ServiceDesc for TenantJourneyService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -596,6 +632,10 @@ var TenantJourneyService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetPendingAdminInvites",
 			Handler:    _TenantJourneyService_GetPendingAdminInvites_Handler,
+		},
+		{
+			MethodName: "AcceptInvitation",
+			Handler:    _TenantJourneyService_AcceptInvitation_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -21,6 +21,7 @@ import {
   GENERIC_ACCEPT_DENIAL,
   acceptAdminInvite,
   getAdminInviteContext,
+  produceRegistrationRecord,
   type AdminInviteAudience,
 } from '@/lib/admin-accept/api';
 import {
@@ -60,6 +61,18 @@ function AcceptInner() {
   const [submitting, setSubmitting] = useState(false);
   const [email, setEmail] = useState('');
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  // The password step renders only after the token context loaded and
+  // the email input is well-formed (verify-before-register).
+  const emailVerified = !loading && !error && audience !== null && emailValid;
+  // Local-only validation (TKT-277k): minimum 8 characters + confirm
+  // equality. No server policy exists in this slice — OPAQUE never sees
+  // one — so this client rule is the whole rule; it blocks submit with
+  // no network call. The plaintext is never transmitted.
+  const passwordValid = password.length >= 8;
+  const confirmMatches = password !== '' && password === confirmPassword;
+  const passwordStepValid = passwordValid && confirmMatches;
 
   useEffect(() => {
     let active = true;
@@ -90,10 +103,12 @@ function AcceptInner() {
   }, [token]);
 
   async function onAccept() {
+    if (!emailVerified || !passwordStepValid) return;
     setSubmitting(true);
     setError(null);
     try {
-      const result = await acceptAdminInvite(token, email);
+      const record = await produceRegistrationRecord(email, password);
+      const result = await acceptAdminInvite(token, email, record);
       // The tenant-scoped session now exists (set same-origin by ops).
       // First-admin invitees land at the start of the wizard; existing
       // tenants land at tenant settings.
@@ -153,12 +168,49 @@ function AcceptInner() {
                   disabled={submitting}
                 />
               </div>
+              {emailVerified ? (
+                <>
+                  <div className={wzField}>
+                    <label className={wzLabel} htmlFor="accept-password">
+                      Password
+                    </label>
+                    <input
+                      id="accept-password"
+                      className={wzInput}
+                      type="password"
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      disabled={submitting}
+                    />
+                  </div>
+                  <div className={wzField}>
+                    <label
+                      className={wzLabel}
+                      htmlFor="accept-password-confirm"
+                    >
+                      Confirm password
+                    </label>
+                    <input
+                      id="accept-password-confirm"
+                      className={wzInput}
+                      type="password"
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      disabled={submitting}
+                    />
+                  </div>
+                </>
+              ) : null}
               <div className={wzBtnGroup}>
                 <button
                   type="button"
                   className={`${wzBtn} ${wzBtnPrimary} ${wzBtnGroupBtn}`}
                   onClick={onAccept}
-                  disabled={submitting || !token || !emailValid}
+                  disabled={
+                    submitting || !token || !emailVerified || !passwordStepValid
+                  }
                 >
                   {submitting ? 'Accepting…' : 'Accept invitation'}
                 </button>

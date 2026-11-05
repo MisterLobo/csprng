@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/csprng/core/internal/audit"
+	"github.com/csprng/core/internal/authz"
 	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
 	"github.com/csprng/core/internal/journey"
 	"github.com/google/uuid"
@@ -111,4 +112,71 @@ func TestResolvePendingInvite_TokenNotLogged(t *testing.T) {
 	for _, e := range rec.entries {
 		require.NotContains(t, e, secretToken)
 	}
+}
+
+// TKT-277k — AcceptInvitation: delegation to AcceptInvite via the
+// injected seam, shape validation, and fail-closed posture.
+func TestAcceptInvitation_DelegatesAndReturnsChannel(t *testing.T) {
+	tenantID := uuid.New()
+	var gotToken, gotEmail string
+	var gotRecord []byte
+	srv := &JourneyGRPCServer{
+		Svc: &journey.Service{Tenants: journey.NewMemTenantStore()},
+		AcceptInviteFn: func(ctx context.Context, token, email string, record []byte) (*authz.InviteAcceptResult, error) {
+			gotToken, gotEmail, gotRecord = token, email, record
+			return &authz.InviteAcceptResult{
+				Identity: authz.TenantIdentity{TenantID: tenantID},
+				Channel:  authz.TenantChannel{Slug: "acme", TenantID: tenantID},
+			}, nil
+		},
+	}
+	resp, err := srv.AcceptInvitation(context.Background(), &tenantv1.AcceptInvitationRequest{
+		Token: "tok", Email: " Bob@Acme.Example ", Record: []byte{1, 2, 3},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "accepted", resp.GetStatus())
+	require.Equal(t, tenantID.String(), resp.GetTenantId())
+	require.Equal(t, "acme", resp.GetTenantSlug())
+	require.Equal(t, "tok", gotToken)
+	require.Equal(t, "bob@acme.example", gotEmail) // normalized server-side
+	require.Equal(t, []byte{1, 2, 3}, gotRecord)
+}
+
+func TestAcceptInvitation_RejectsEmptyRecordAndFailsClosed(t *testing.T) {
+	srv := &JourneyGRPCServer{Svc: &journey.Service{Tenants: journey.NewMemTenantStore()}}
+	// Nil seam: fail closed Unavailable, never a fabricated accept.
+	_, err := srv.AcceptInvitation(context.Background(), &tenantv1.AcceptInvitationRequest{
+		Token: "tok", Email: "bob@acme.example", Record: []byte{1},
+	})
+	st, ok := status.FromError(err)
+	require.True(t, ok)
+	require.Equal(t, codes.Unavailable, st.Code())
+
+	srv.AcceptInviteFn = func(ctx context.Context, token, email string, record []byte) (*authz.InviteAcceptResult, error) {
+		t.Fatal("must not be called for an empty record")
+		return nil, nil
+	}
+	// Empty record: shape violation before any store touch.
+	_, err = srv.AcceptInvitation(context.Background(), &tenantv1.AcceptInvitationRequest{
+		Token: "tok", Email: "bob@acme.example", Record: nil,
+	})
+	st, ok = status.FromError(err)
+	require.True(t, ok)
+	require.Equal(t, codes.InvalidArgument, st.Code())
+}
+
+func TestAcceptInvitation_DenialCollapsesToInvalidArgument(t *testing.T) {
+	srv := &JourneyGRPCServer{
+		Svc: &journey.Service{Tenants: journey.NewMemTenantStore()},
+		AcceptInviteFn: func(ctx context.Context, token, email string, record []byte) (*authz.InviteAcceptResult, error) {
+			return nil, authz.ErrEnrollmentDenied
+		},
+	}
+	_, err := srv.AcceptInvitation(context.Background(), &tenantv1.AcceptInvitationRequest{
+		Token: "tok", Email: "bob@acme.example", Record: []byte{1},
+	})
+	st, ok := status.FromError(err)
+	require.True(t, ok)
+	require.Equal(t, codes.InvalidArgument, st.Code())
+	require.NotContains(t, st.Message(), "tok")
 }

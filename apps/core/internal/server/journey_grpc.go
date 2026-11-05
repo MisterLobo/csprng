@@ -93,6 +93,12 @@ type JourneyGRPCServer struct {
 	// over PendingDB. Production leaves them nil.
 	PendingList func(ctx context.Context) ([]pendingAdminInviteRow, error)
 	PendingPeek func(ctx context.Context, token string) (*pendingAdminInviteRow, error)
+
+	// AcceptInviteFn is the TKT-277k hermetic seam for AcceptInvitation:
+	// production wires it to authz.AcceptInvite over the enrollment
+	// deps; tests inject a fake capturing (token, email, record).
+	// Nil fails closed (Unavailable) — never a fabricated accept.
+	AcceptInviteFn func(ctx context.Context, token, email string, record []byte) (*authz.InviteAcceptResult, error)
 }
 
 // newJourneyService builds the process-local journey stack for

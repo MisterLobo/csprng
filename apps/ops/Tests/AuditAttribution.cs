@@ -171,7 +171,7 @@ public sealed class AuditAttribution : IClassFixture<WebApplicationFactory<Progr
         const string csrf = "audit-csrf";
         request.Headers.Add("Cookie", $"{AdminSurfaceOrigins.TenantCsrfCookieName}={csrf}");
         request.Headers.Add("X-CSRF-Token", csrf);
-        request.Content = JsonContent.Create(new { email = "founder@acme.example" });
+        request.Content = JsonContent.Create(new { email = "founder@acme.example", record = "AQID" });
 
         var response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);

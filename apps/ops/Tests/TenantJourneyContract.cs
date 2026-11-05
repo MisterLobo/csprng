@@ -67,6 +67,7 @@ public sealed class StubJourneyBackend : ITenantJourneyBackend
             {
                 new InvitationView("inv-1", "dev@acme.example", "c.provider", "pending", Stamp, Stamp),
             }),
+            "AcceptInvitation" => new AcceptInvitationResponse(TenantId, "acme", "accepted"),
             _ => throw new JourneyBackendError(StatusCode.Internal, $"stub: unknown method {method}"),
         };
         return Task.FromResult((T)result);

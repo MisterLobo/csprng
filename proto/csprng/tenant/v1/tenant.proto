@@ -76,6 +76,9 @@ service TenantJourneyService {
   // keying only (never persisted or logged); Email is decrypted
   // server-side per row. No Consumed field: absence IS consumed.
   rpc GetPendingAdminInvites(GetPendingAdminInvitesRequest) returns (GetPendingAdminInvitesResponse);
+
+  // TKT-277k: forward the client-produced OPAQUE envelope to Core accept.
+  rpc AcceptInvitation(AcceptInvitationRequest) returns (AcceptInvitationResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -320,4 +323,31 @@ message PendingAdminInvite {
 
 message GetPendingAdminInvitesResponse {
   repeated PendingAdminInvite invites = 1;
+}
+
+// ---------------------------------------------------------------------------
+// TKT-277k — AcceptInvitation: Ops→Core forward of the client-produced
+// OPAQUE envelope. The admin accept page produces the tenant-local Record
+// client-side (OPAQUE registration); Ops accepts {email, record}
+// (record base64 on the REST edge) and forwards {token, email, record}
+// here. Core delegates to authz.AcceptInvite, which requires a non-empty
+// Record and resolves the channel from the pending row (B1 branch —
+// Ops' token store is populated from the pending enumeration only).
+// No bootstrap session: mesh-internal ops→core hop, token is the
+// capability (same posture as the pending-invite RPCs above).
+// ---------------------------------------------------------------------------
+
+// AcceptInvitationRequest carries the raw token over the mesh-internal
+// ops→core channel plus the presented email and the client-produced
+// OPAQUE envelope. The token and record are never logged.
+message AcceptInvitationRequest {
+  string token = 1;
+  string email = 2;
+  bytes record = 3;
+}
+
+message AcceptInvitationResponse {
+  string tenant_id = 1;   // channel tenant id the identity materialized into
+  string tenant_slug = 2; // channel slug (redirect target)
+  string status = 3;      // "accepted"
 }

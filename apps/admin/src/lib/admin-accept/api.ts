@@ -25,6 +25,11 @@
 
 import { JourneyApiError } from '../tenant-journey/api';
 import { attachCsrfToken, opsBase } from '../tenant-journey/api';
+import {
+  finishOpaqueRegistration,
+  initOpaque,
+  startOpaqueRegistration,
+} from '../opaque-client';
 
 export type AdminInviteAudience =
   | 'b2.org_admin'
@@ -39,6 +44,11 @@ export interface AdminInviteContext {
 
 export interface AcceptResult {
   tenant_slug: string;
+}
+
+/** Gateway origin override for dev (`:3001`); same-origin by default. */
+export function gatewayBase(): string {
+  return process.env['NEXT_PUBLIC_GATEWAY_URL'] ?? '';
 }
 
 /** Generic denial — the ONLY message rendered for any accept failure. */
@@ -96,9 +106,77 @@ export async function getAdminInviteContext(
  * POST is never sent — the failure collapses to the one generic denial,
  * never to a silent/rejected request.
  */
+/**
+ * Enroll challenge (TKT-277k): POST the OPAQUE `registration_request`
+ * to the Gateway `/api/v1/auth/enroll` (same-origin by default; the
+ * admin `next.config.js` rewrite proxies `/api/v1/auth/enroll` to the
+ * Gateway). Body `{ sub, registration_request }` — `sub` is the
+ * normalized bound email, presented verbatim (Gateway `validateSub`
+ * is length-only). Returns the `registration_response` the finish step
+ * consumes. Unauthenticated (token-authorized surface; no session).
+ */
+export async function enrollChallenge(
+  sub: string,
+  registrationRequest: string,
+  signal?: AbortSignal,
+): Promise<{ registration_response: string }> {
+  let res: Response;
+  try {
+    res = await fetch(`${gatewayBase()}/api/v1/auth/enroll`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sub, registration_request: registrationRequest }),
+      signal,
+      credentials: 'same-origin',
+    });
+  } catch {
+    throw new JourneyApiError('gateway_unreachable', 'backend unreachable', 0);
+  }
+  if (!res.ok) {
+    throw new JourneyApiError(
+      'invalid_or_expired',
+      GENERIC_ACCEPT_DENIAL,
+      res.status,
+    );
+  }
+  return (await res.json()) as { registration_response: string };
+}
+
+/**
+ * Produce the tenant-local OPAQUE `Record` from email + password
+ * (TKT-277k): WASM `startRegistration` → Gateway enroll challenge →
+ * `finishRegistration`. The plaintext password never leaves the client
+ * and is never transmitted — only the envelope is returned.
+ */
+export async function produceRegistrationRecord(
+  email: string,
+  password: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const sub = email.trim().toLowerCase();
+  await initOpaque();
+  const { clientRegistrationState, registrationRequest } =
+    startOpaqueRegistration(password);
+  const { registration_response } = await enrollChallenge(
+    sub,
+    registrationRequest,
+    signal,
+  );
+  const finishResult = finishOpaqueRegistration(
+    clientRegistrationState,
+    registration_response,
+    password,
+  );
+  if (!finishResult?.registrationRecord) {
+    throw new Error('Opaque finishRegistration failed');
+  }
+  return finishResult.registrationRecord;
+}
+
 export async function acceptAdminInvite(
   token: string,
   email: string,
+  record: string,
   signal?: AbortSignal,
 ): Promise<AcceptResult> {
   const headers: Record<string, string> = {
@@ -117,7 +195,10 @@ export async function acceptAdminInvite(
       {
         method: 'POST',
         headers,
-        body: JSON.stringify({ email: email.trim().toLowerCase() }),
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          record,
+        }),
         signal,
         credentials: 'same-origin',
       },

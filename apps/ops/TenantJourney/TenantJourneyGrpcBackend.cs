@@ -77,6 +77,7 @@ public sealed class TenantJourneyGrpcBackend : ITenantJourneyBackend, IDisposabl
             "Retry" => Retry(payload, ctx),
             "CreateInvitation" => CreateInvitation(payload, ctx),
             "ListInvitations" => ListInvitations(payload, ctx),
+            "AcceptInvitation" => AcceptInvitation(payload, ctx),
             _ => throw new JourneyBackendError(
                 StatusCode.Internal,
                 $"invoke: unknown journey method {method}"),
@@ -302,6 +303,27 @@ public sealed class TenantJourneyGrpcBackend : ITenantJourneyBackend, IDisposabl
         catch (Exception err)
         {
             throw ToJourneyBackendError("ListInvitations", err);
+        }
+    }
+
+    private async Task<AcceptInvitationResponse> AcceptInvitation(object payload, ForwardContext ctx)
+    {
+        var body = (AcceptInvitationPayload)payload;
+        try
+        {
+            var response = await _journey.AcceptInvitationAsync(
+                new Proto.AcceptInvitationRequest
+                {
+                    Token = body.Token,
+                    Email = body.Email,
+                    Record = Google.Protobuf.ByteString.CopyFrom(body.Record),
+                },
+                Call(ctx));
+            return new AcceptInvitationResponse(response.TenantId, response.TenantSlug, response.Status);
+        }
+        catch (Exception err)
+        {
+            throw ToJourneyBackendError("AcceptInvitation", err);
         }
     }
 

@@ -223,6 +223,9 @@ public sealed class TenantJourneyService
 
     public Task<ListInvitationsResponse> ListInvitationsAsync(string slug, ForwardContext ctx) =>
         ForwardAsync<ListInvitationsResponse>("ListInvitations", new JourneySlugPayload(slug), ctx);
+
+    public Task<AcceptInvitationResponse> AcceptInvitationAsync(AcceptInvitationPayload payload, ForwardContext ctx) =>
+        ForwardAsync<AcceptInvitationResponse>("AcceptInvitation", payload, ctx);
 }
 
 /// <summary>Slug-only forward payload (SlugAvailable/GetTenant/GetStatus/Complete/Retry/ListInvitations).</summary>
@@ -236,3 +239,13 @@ public sealed record JourneyPatchPayload(string Slug, PatchTenantRequest Body);
 
 /// <summary>Flattened invitation payload (service shape: slug + body).</summary>
 public sealed record JourneyInvitationPayload(string Slug, CreateInvitationRequest Body);
+
+/// <summary>AcceptInvitation forward payload (TKT-277k): the raw token,
+/// the presented email, and the client-produced OPAQUE envelope already
+/// decoded from base64. The token and envelope are never logged.</summary>
+public sealed record AcceptInvitationPayload(string Token, string Email, byte[] Record);
+
+/// <summary>AcceptInvitation forward result (TKT-277k): the channel the
+/// identity materialized into. Ops keeps its own token-store record for
+/// the session binding; this proves Core accepted.</summary>
+public sealed record AcceptInvitationResponse(string TenantId, string TenantSlug, string Status);

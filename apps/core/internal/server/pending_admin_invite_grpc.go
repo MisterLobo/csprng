@@ -36,6 +36,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/csprng/core/internal/authz"
 	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
 	"github.com/csprng/core/internal/journey"
 	"github.com/csprng/core/internal/openbao"
@@ -228,4 +229,43 @@ func (s *JourneyGRPCServer) GetPendingAdminInvites(ctx context.Context, req *ten
 		})
 	}
 	return &tenantv1.GetPendingAdminInvitesResponse{Invites: out}, nil
+}
+
+// AcceptInvitation forwards the client-produced OPAQUE envelope to
+// authz.AcceptInvite (TKT-277k). The request carries no channel: with
+// Channel nil, AcceptInvite takes the B1 pending branch and resolves
+// the channel from the pending row's tenant slug — Ops' token store is
+// populated from the pending enumeration only, so every forwarded token
+// is a pending B1 token. No bootstrap session (mesh-internal,
+// token-authorized, same posture as ResolvePendingInvite). The token and
+// record are never logged. Shape violations (empty token/email/record)
+// are InvalidArgument; authz denials collapse onto InvalidArgument with
+// the generic code; infrastructure failures are Unavailable.
+func (s *JourneyGRPCServer) AcceptInvitation(ctx context.Context, req *tenantv1.AcceptInvitationRequest) (*tenantv1.AcceptInvitationResponse, error) {
+	if s == nil || s.Svc == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	if s.AcceptInviteFn == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	token, email := "", ""
+	var record []byte
+	if req != nil {
+		token, email, record = req.GetToken(), req.GetEmail(), req.GetRecord()
+	}
+	if strings.TrimSpace(token) == "" || strings.TrimSpace(email) == "" || len(record) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "invalid_or_expired: invite not accepted")
+	}
+	out, err := s.AcceptInviteFn(ctx, token, authz.NormalizeEmail(email), record)
+	if err != nil {
+		if errors.Is(err, authz.ErrEnrollmentDenied) || errors.Is(err, authz.ErrEnrollmentInvalid) {
+			return nil, status.Error(codes.InvalidArgument, "invalid_or_expired: invite not accepted")
+		}
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	return &tenantv1.AcceptInvitationResponse{
+		TenantId:   out.Identity.TenantID.String(),
+		TenantSlug: out.Channel.Slug,
+		Status:     "accepted",
+	}, nil
 }

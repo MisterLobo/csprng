@@ -24,17 +24,39 @@ const nextConfig = {
   // Ops' WithOrigins CORS behavior is untouched: a same-origin /v1 request
   // needs no CORS at all, and Ops keeps its existing allowed-origins policy
   // for any direct cross-origin callers.
+  //
+  // Gateway enroll challenge (TKT-277k): the accept page produces the
+  // OPAQUE `Record` via the Gateway `/api/v1/auth/enroll` challenge
+  // (`enrollChallenge` in src/lib/admin-accept/api.ts). Same-origin
+  // discipline as the Ops leg: the browser never calls the Gateway
+  // cross-origin.
+  // - `gatewayRewriteTarget` (this file, server-side only): the Gateway
+  //   base URL, taken from NEXT_PUBLIC_GATEWAY_URL (dev
+  //   http://localhost:3001). Same env the client honors in
+  //   gatewayBase() — unset means same-origin with no proxy.
+  // - Rewrite source `/api/v1/auth/enroll`: the single Gateway path this
+  //   surface needs.
   async rewrites() {
+    const rewrites = [];
     const opsRewriteTarget = (process.env.NEXT_PUBLIC_OPS_URL ?? '')
       .replace(/\/+$/, '')
       .trim();
-    if (!opsRewriteTarget) return [];
-    return [
-      {
+    if (opsRewriteTarget) {
+      rewrites.push({
         source: '/v1/:path*',
         destination: `${opsRewriteTarget}/v1/:path*`,
-      },
-    ];
+      });
+    }
+    const gatewayRewriteTarget = (process.env.NEXT_PUBLIC_GATEWAY_URL ?? '')
+      .replace(/\/+$/, '')
+      .trim();
+    if (gatewayRewriteTarget) {
+      rewrites.push({
+        source: '/api/v1/auth/enroll',
+        destination: `${gatewayRewriteTarget}/api/v1/auth/enroll`,
+      });
+    }
+    return rewrites;
   },
 };
 

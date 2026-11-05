@@ -15,9 +15,11 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
 using CsPrng.Ops.AdminEdge;
+using CsPrng.Ops.TenantJourney;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
 
 namespace CsPrng.Ops.Tests;
@@ -36,12 +38,24 @@ public sealed class SessionFixation : IClassFixture<WebApplicationFactory<Progra
 
     private static int _counter;
 
+    // TKT-277k: accept forwards to Core AcceptInvitation first — the stub
+    // backend proves the forward without a live Core.
+    private readonly StubJourneyBackend _stub = new();
+
     public SessionFixation(WebApplicationFactory<Program> factory)
     {
         Environment.SetEnvironmentVariable("ADMIN_OPERATOR_ORIGIN", "https://admin.csprng.io");
         Environment.SetEnvironmentVariable("ADMIN_TENANT_ORIGIN", "https://" + TenantHost);
 
-        _factory = factory.WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        _factory = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<ITenantJourneyBackend>();
+                services.AddSingleton<ITenantJourneyBackend>(_stub);
+            });
+        });
     }
 
     private HttpClient CreateEdgeClient() =>
@@ -75,7 +89,7 @@ public sealed class SessionFixation : IClassFixture<WebApplicationFactory<Progra
         }
         request.Headers.Add("Cookie", cookies);
         request.Headers.Add("X-CSRF-Token", csrf);
-        request.Content = JsonContent.Create(new { email = InviteeEmail });
+        request.Content = JsonContent.Create(new { email = InviteeEmail, record = "AQID" });
         return request;
     }
 
