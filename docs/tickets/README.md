@@ -523,7 +523,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-307](TKT-307-calendar-bookings-list.md) | Calendar/bookings list page — mockup + frontend build | feature | frontend, booking | open | P3 |
 | [TKT-308](TKT-308-front-door-landing-pages.md) | Production front door + landing pages in apps/web (platform acquisition + tenant-local picker) | feature | frontend | draft | P3 |
 | [TKT-309](TKT-309-admin-bootstrap-mint-cli.md) | Admin CLI `mint-bootstrap` — operator subcommand to mint bootstrap credentials for b1 admins / founders, with the bootstrap mint moved to asymmetric Transit signing | feature | backend, security | done | P2 |
-| [TKT-310](TKT-310-gateway-bootstrap-acceptance.md) | Gateway acceptance of bootstrap-minted RS256 JWTs (wizard / tenant-journey routes) | feature | backend, security | in-progress | P2 |
+| [TKT-310](TKT-310-gateway-bootstrap-acceptance.md) | Gateway acceptance of bootstrap-minted RS256 JWTs (wizard / tenant-journey routes) | feature | backend, security | done | P2 |
 
 | [TKT-207z](TKT-207z-live-session-workflow.md) | Temporal LiveSessionWorkflow — session lifecycle as the sessions-table writer | feature | backend, workflow, booking | draft | P3 |
 <!-- TKT-286 family (rows removed 2026-10-20): a short-lived join-ticket precursor family was cut 2026-10-20 in `1336688d`/`1ea3aa05`, closed `superseded` and FREED the same day per user direction (folded under TKT-207 as children TKT-207i/j/k/l — see TKT-207 row 20 and the parent, and docs/sessions/2026-10-20.md). The numbering is free for other purposes; the record lives in git history + the session log. -->
