@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend, backend, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** frontend-lead
 - **Agents (lifecycle):** project-manager (author/cutter); frontend-lead (implementer, pending); frontend-testing (testing, pending); frontend-qa (QA, pending); devops-qa (doc-integrity, pending); frontend-lead (closer, pending)
 - **Created:** 2026-11-05
@@ -92,6 +92,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-11-05 | Email-compare citation corrected: Ops `TryAccept` + Core row compare are the invite compares; `BlindIndexEmailLookup` is the user-directory lookup | `BlindIndexEmailLookup` ([enrollment_bun.go](../../apps/core/internal/authz/enrollment_bun.go#L184)) feeds anchor `GetOrCreateUser` by blind tag, never reads an invite row; the invite compares are `string.Equals(candidate.Email, email)` ([AdminInviteAcceptService.cs](../../apps/ops/AdminEdge/AdminInviteAcceptService.cs#L217)) and `EqualFold(row.Email, req.BoundEmail)` ([tenant_identity_bun.go](../../apps/core/internal/authz/tenant_identity_bun.go#L700)) | Keeping the misdescription (a reviewer checking the cited line finds a directory lookup, not a compare) |
 | 2026-11-05 | QA instruments replaced with the TS set (`npx tsc --noEmit`, eslint on touched paths, scoped jest) | The touched paths are TS (page/client/config); `go test`/`go vet` cannot typecheck or lint them and gave a vacuous green | Go instruments (wrong runtime for the slice) |
 | 2026-11-05 | AC bars gain positive-run assertions (named test passes + non-zero run count) | A `-t` filter that matches nothing exits 0 in jest, so the old bars were vacuous without a run-count assertion | Exit-code-only bars (pass with zero tests run) |
+| 2026-11-05 | SUPERSEDES decision-log row 2 ("Page + client-submit half only; Core/Signal/Ops halves named out of scope") — Ops-forwarding is now in scope: Ops accepts `{ email, record }` and forwards `{ token, email, record }` to Core via the new `AcceptInvitation` RPC delegating to Core `AcceptInvite` | Without the forward, a client-produced `Record` is stranded at Ops and Core `AcceptInvite`'s non-empty-envelope check ([tenant_invite.go](../../apps/core/internal/authz/tenant_invite.go#L144)) is never reached, so the real accept path still fails closed; the RPC reuses the existing `:50051` `TenantJourneyService` rather than a new service, and Core verification internals remain consumed unchanged. Row 2 is superseded by this row, not edited. Also recorded: the dev Gateway origin is env-honored — `gatewayBase()` defaults to `''` (same-origin) and honors `NEXT_PUBLIC_GATEWAY_URL` when set ([api.ts](../../apps/web/src/lib/auth/api.ts#L53)) — so no hard-coded dev origin is introduced | Page-only submit (envelope stranded at Ops); a new Core service (second port/registration to own); hard-coded `http://localhost:3001` (breaks non-dev deploys) |
 
 ## Acceptance criteria
 
@@ -139,6 +140,8 @@ Commands run and their evidence (implementer pastes outputs at close):
 | `proto/csprng/tenant/v1/tenant.proto` | New `AcceptInvitation` RPC on `TenantJourneyService` | <SHA at commit> |
 | `apps/core/internal/server/journey_grpc.go` (+ regenerated stubs via `buf generate`) | Core `AcceptInvitation` service delegating to `AcceptInvite`, registered on `:50051` | <SHA at commit> |
 | `apps/ops/TenantJourney/TenantJourneyEndpoints.cs` (+ regenerated C# stubs) | Ops accept endpoint accepts `{ email, record }` (base64) and forwards `{ token, email, record }` via `AcceptInvitation` | <SHA at commit> |
+| `apps/admin/src/lib/admin-accept/api.spec.ts` | Test suite for Plan step 4 — AC1 (non-empty `Record` from email + password), AC2 (POST body `record` + email), AC4 (no plaintext password on wire), AC8 (400 envelope rejection → generic denial) | <SHA at commit> |
+| `apps/admin/src/app/accept/invite/page.spec.tsx` | Test suite for Plan step 4 — AC5 (password step gated on email verification pass), AC6 (verification failure: no password step, no `Record`), AC7 (confirm/strength local validation) | <SHA at commit> |
 
 ## Risks / open questions
 
