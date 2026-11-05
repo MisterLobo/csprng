@@ -1,0 +1,125 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: Tenant-admin onboard mockup family (parent)
+
+- **Type:** docs
+- **Priority:** P6
+- **Tags:** design, frontend
+- **Status:** open
+- **Responsible agent:** project-manager
+- **Agents (lifecycle):** project-manager (author/cutter); project-manager (implementer); (pending) testing; (pending) QA; (pending) closer
+- **Created:** 2026-11-05
+- **Linked sessions:** `docs/sessions/2026-11-05.md`
+
+## Goal
+
+The tenant-admin onboard mockup family in `docs/design/tenant-admin-onboard/` (15 HTML mockups + `tenant-admin-onboard-spec.md`) is governed by ONE parent ticket — this one — decomposed into four page-slice child tickets: [TKT-311](TKT-311-tenant-admin-onboard-mockups.md) (welcome/organization/team/billing/settings/complete), [TKT-312](TKT-312-tenant-admin-integrations-mockups.md) (integrations index/Stripe/Calendar/generic), [TKT-313](TKT-313-tenant-admin-branding-stubs-mockups.md) (branding/certifications/public directory/consent stub/dashboard stub), and [TKT-314](TKT-314-tenant-admin-dashboard-dummy-mockup.md) (dashboard dummy redesign). Future page additions extend this parent (new child slices, or pages within an existing slice) instead of spawning a new top-level ticket each time. No production code in `apps/` changes in this ticket; no mockup, spec section, AC box, or existing Decision-log row in any child is rewritten, reordered, or deleted.
+
+## Background / context
+
+- The family was cut as four individual top-level tickets on 2026-11-05, each forced into a new ticket because its predecessor's ACs hardcode a mockup file count (TKT-311 AC3–AC6 expect 6 files; TKT-312 AC3–AC5 expect 4; TKT-313's bars expect 5 more) and append-only rules forbid rewriting those ACs. The user correction of 2026-11-05 (binding) states this cut shape was wrong: the work should have been ONE parent ticket decomposed into page slices, so future additions fall in the same family instead of spawning a new top-level ticket each time.
+- Parent context: [TKT-277](TKT-277-adr027-admin-surface-replacement.md) (ADR-027 admin-surface separation), [TKT-277e](TKT-277e-admin-nextjs-ui.md) (apps/admin Next.js UI). The tenant-admin perimeter (actor `b2.org_admin`, tenant session, tenant origin; bootstrap credential never used) is fixed by TKT-311 and inherited unchanged by every slice.
+- Ticket-number uniqueness: verified 2026-11-05 — `node scripts/gate-ticket-uniqueness.mjs` PASS (474 files, 307 unique numeric IDs, 0 duplicates); TKT-316 is the next free number (TKT-315 exists, no TKT-316 file).
+
+## Scope
+
+- In scope:
+  - This parent ticket: goal + per-page decomposition table + family-wide ACs + subticket tracking map, cut from `docs/tickets/TEMPLATE.md`.
+  - One append-only Decision-log row appended to each of TKT-311, TKT-312, TKT-313, TKT-314 naming this parent ticket and that ticket's child-slice role. No existing row is rewritten, reordered, or deleted; no AC box is ticked/unticked; no Status changes.
+  - `docs/tickets/README.md`: one index row for this parent ticket; the TKT-311/312/313/314 rows gain the parent/child relationship (child-of note), one row per ticket, statuses/priorities/tags unchanged.
+  - `docs/design/tenant-admin-onboard/tenant-admin-onboard-spec.md`: one appended family/ticket-map section naming this parent and the slice decomposition, by addition only.
+  - One appended session section to `docs/sessions/2026-11-05.md` recording the restructure and its reasoning.
+  - Doc-integrity gate (`node scripts/gate-doc-integrity.mjs`) and ticket-uniqueness gate (`node scripts/gate-ticket-uniqueness.mjs`) run; both must PASS (exit 0).
+- Out of scope / non-goals:
+  - No renumbering or renaming of TKT-311/312/313/314 files (lettered subticket convention exists in repo, but renaming landed files breaks inbound Refs links from mockups and spec; recorded as a Decision-log row below).
+  - No edit to any mockup HTML file, any spec section, any child AC box, or any existing Decision-log row in TKT-311–314.
+  - No production code, route, component, or API change in `apps/`.
+  - No ticking of child ACs and no child Status change — child close-outs remain with their own QA/lead owners.
+- Scope boundary vs consumed interfaces: this ticket consumes the four child tickets and the spec as read-only records. This ticket's half: the family structure (parent + slice map + index/spec pointers). The children's half: per-slice scope, ACs, and close bars. Nothing here fixes a page design, field name, or validation rule — any future page is designed in its own slice ticket, and this parent only tracks it.
+
+## Implementation details
+
+- File naming: `TKT-316-<short-slug>`, continuing the repo's numeric convention; the four children keep their landed numeric filenames (see Decision log for why no lettered rename).
+- Decomposition table (the parent's load-bearing map; landing commit SHAs are appended here per the template's TRACKING rule):
+
+| Slice | Child ticket | Pages (files in `docs/design/tenant-admin-onboard/`) | Status | Landing commits |
+| ----- | ------------ | ----------------------------------------------------- | ------ | --------------- |
+| 1 | [TKT-311](TKT-311-tenant-admin-onboard-mockups.md) | `tenant-admin-onboard-welcome.html`, `tenant-admin-onboard-organization.html`, `tenant-admin-onboard-team.html`, `tenant-admin-onboard-billing.html`, `tenant-admin-onboard-settings.html`, `tenant-admin-onboard-complete.html` + `tenant-admin-onboard-spec.md` (created) | open | (child-owned; see child Audit) |
+| 2 | [TKT-312](TKT-312-tenant-admin-integrations-mockups.md) | `tenant-admin-onboard-integrations.html`, `tenant-admin-onboard-integrations-stripe.html`, `tenant-admin-onboard-integrations-calendar.html`, `tenant-admin-onboard-integrations-generic.html` + spec extension | open | (child-owned; see child Audit) |
+| 3 | [TKT-313](TKT-313-tenant-admin-branding-stubs-mockups.md) | `tenant-admin-onboard-branding.html`, `tenant-admin-onboard-certifications.html`, `tenant-admin-onboard-public-directory.html`, `tenant-admin-onboard-consent.html`, `tenant-admin-onboard-dashboard.html` (stub origin) + spec extension | open | (child-owned; see child Audit) |
+| 4 | [TKT-314](TKT-314-tenant-admin-dashboard-dummy-mockup.md) | `tenant-admin-onboard-dashboard.html` redesigned in place (same path) + spec extension | open | (child-owned; see child Audit) |
+
+- Family facts the decomposition rests on (verified, not assumed): 15 `tenant-admin-onboard-*.html` files exist, all in `docs/design/tenant-admin-onboard/` (not the frozen `docs/design/onboarding/`); the spec exists at `tenant-admin-onboard-spec.md`; all four children are `open` / P3 / design+frontend.
+- Child re-parenting is by ADDITION ONLY: exactly one new Decision-log row appended at the end of each child's existing table, naming TKT-316 and the child's slice role. The row is the last row of the table; no blank line is introduced inside any table (gate D1) and every row keeps the table's 4-cell shape (gate D2).
+- Index surgery is additive to cells, not structural: the parent row is appended where its number sorts with the 311–315 block; each child row's Title cell gains a ` (child of TKT-316)` suffix. The suffix keeps exactly one `TKT-NNN` occurrence per child row, so child AC bars of the form `grep -c "TKT-311" docs/tickets/README.md` → `1` stay true, and the parent row's Title deliberately avoids naming any child number for the same reason.
+- Spec surgery is a single appended section at the end of the spec naming TKT-316 and the four slices; no existing spec section is edited.
+- Future-addition rule (the point of the restructure): a new page in this family is added as a new child slice of THIS parent (or inside an existing slice), with its own ACs and one index row — never as a new top-level ticket, and never by appending ACs to a child whose count bars would then fail.
+
+## Plan
+
+1. Read `docs/house-rules.md`, `docs/dos-and-donts.md`, `docs/tickets/README.md`, `docs/tickets/TEMPLATE.md`, all four child tickets, and the spec; verify TKT-316 is free and gates baseline (`node scripts/gate-ticket-uniqueness.mjs` → PASS; session stamp gates → PASS).
+2. Cut this parent ticket from `docs/tickets/TEMPLATE.md` with the decomposition table, family-wide mechanical ACs, and Decision log below.
+3. Append one re-parenting Decision-log row to each of TKT-311, TKT-312, TKT-313, TKT-314 (addition only; existing rows, AC boxes, and Status untouched).
+4. Update `docs/tickets/README.md` (parent row + child-of suffixes on the four child rows) and append the family/ticket-map section to the spec.
+5. Append the session section to `docs/sessions/2026-11-05.md` (stamp gates re-run immediately before appending); run `node scripts/gate-doc-integrity.mjs` and `node scripts/gate-ticket-uniqueness.mjs` — both must PASS (exit 0).
+6. QA gate (owner: testing + QA agents + team lead): run the ticket's scoped checks — family file existence, child↔parent cross-reference greps, index-row greps, and the doc-integrity gate (`node scripts/gate-doc-integrity.mjs`) — and **have the team lead perform the code review** — for this docs-only restructure the review grades the ticket's implementation-detail quality (house scale, B− floor) rather than shipped code; grade + per-criterion findings recorded in `## Audit`.
+7. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit. Parent closes only when the four child slices have closed (or defer explicitly with follow-ups).
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-05 | New parent ticket TKT-316, with TKT-311–314 re-parented as child slices by appended Decision-log rows — not replaced, closed, or superseded | User correction 2026-11-05 (binding): the family should have been one parent decomposed into page slices so future additions extend the family instead of spawning new top-level tickets. Append-only rules forbid rewriting the children's ACs or Decision logs, and closing/superseding landed, still-open tickets would orphan their ACs and mockup Refs lines; re-parenting by addition preserves every child's own close bar while giving the family a single governor. | Closing TKT-311–314 as `superseded` and cutting four fresh child tickets (rejected: destroys four live close bars and their evidence for zero gain; the slices' scopes are exactly what the children already are). Folding everything into TKT-311 alone (rejected: TKT-311 AC3–AC6 hardcode 6 files; a 15-file family on that ticket stays incoherent). |
+| 2026-11-05 | No renumbering to the lettered subticket convention (TKT-316a–d); children keep their landed filenames | The template prefers lettered children, but TKT-311–314 already landed with inbound references: every mockup's Refs line, the spec's extension sections, the two inter-child Decision-log pointers, and the index links all name the numeric files. Renaming landed files breaks those links and violates append-only records that cite them; the parent-child relationship is fully expressed by this decomposition table, the child Decision-log rows, the index suffixes, and the spec map — the lettering would add nothing but broken links. | Renaming to TKT-316a–d (rejected: breaks landed Refs/AC greps in 15 mockups + spec + inter-child rows; a re-link sweep across append-only records is exactly what append-only forbids). |
+| 2026-11-05 | Priority P6 (record correctness) | This ticket changes no runtime behaviour; it repairs the family record so the ticket/doc trail is trustworthy — the P6 definition. The child slices keep their own P3. | P3 (rejected: nothing here builds product surface; priority must not inflate a bookkeeping restructure above live work) or P10 (rejected: the family is a live, user-corrected structure, not parked work). |
+| 2026-11-05 | Parent Status `open`, not `in-progress` or `done` | The decomposition is cut and the re-parenting lands in this slice, but the parent's close bar is defined over the children closing — and all four children are still `open` with unticked ACs. `open` states that honestly; the parent follows the children per the template's parent-follows-children rule and flips as slices land. | `in-progress` (rejected: no child has landed a green slice under this parent yet; claiming it would misstate the lifecycle). `draft` (rejected: scope, ACs, and decomposition are settled in this cut). |
+
+## Acceptance criteria
+
+- [ ] AC1 — Ticket structure: `test -f docs/tickets/TKT-316-tenant-admin-onboard-mockup-family.md && grep -c "^<!-- Structure: docs/tickets/TEMPLATE.md" docs/tickets/TKT-316-tenant-admin-onboard-mockup-family.md` prints `1` and `grep -c '\*\*Priority:\*\* P6' docs/tickets/TKT-316-tenant-admin-onboard-mockup-family.md` prints `1`.
+- [ ] AC2 — Family files exist: `ls docs/design/tenant-admin-onboard/tenant-admin-onboard-*.html | wc -l` prints `15` and `test -f docs/design/tenant-admin-onboard/tenant-admin-onboard-spec.md && echo spec-ok` prints `spec-ok`.
+- [ ] AC3 — Decomposition table complete: `grep -c "TKT-311" docs/tickets/TKT-316-tenant-admin-onboard-mockup-family.md` prints `>= 1`, and the same grep for `TKT-312`, `TKT-313`, `TKT-314` each prints `>= 1`.
+- [ ] AC4 — Children re-parented by addition: `grep -c "TKT-316" docs/tickets/TKT-311-tenant-admin-onboard-mockups.md` prints `>= 1`, and the same grep for each of `TKT-312-tenant-admin-integrations-mockups.md`, `TKT-313-tenant-admin-branding-stubs-mockups.md`, `TKT-314-tenant-admin-dashboard-dummy-mockup.md` prints `>= 1`.
+- [ ] AC5 — Child records untouched: `grep -c "^- \[ \]" docs/tickets/TKT-311-tenant-admin-onboard-mockups.md` prints `9`, `grep -c "^- \[ \]" docs/tickets/TKT-312-tenant-admin-integrations-mockups.md` prints `11`, `grep -c "^- \[ \]" docs/tickets/TKT-313-tenant-admin-branding-stubs-mockups.md` prints `11`, `grep -c "^- \[ \]" docs/tickets/TKT-314-tenant-admin-dashboard-dummy-mockup.md` prints `10`.
+- [ ] AC6 — Index rows: `grep -c "TKT-316" docs/tickets/README.md` prints `>= 1`; `grep -c "TKT-311" docs/tickets/README.md` prints `1`, `grep -c "TKT-312" docs/tickets/README.md` prints `1`, `grep -c "TKT-313" docs/tickets/README.md` prints `1`, `grep -c "TKT-314" docs/tickets/README.md` prints `1`.
+- [ ] AC7 — Spec family map present: `grep -c "TKT-316" docs/design/tenant-admin-onboard/tenant-admin-onboard-spec.md` prints `>= 1`.
+- [ ] AC8 — No production code: this ticket's commit touches no path under `apps/`: `git show --name-only --format= HEAD | grep -c "^apps/" || true` prints `0` on the landing commit.
+- [ ] AC9 — Doc-integrity gate green: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION 0` (HISTORICAL-DISCLOSED counts are reported, never rewritten).
+- [ ] AC10 — Ticket uniqueness green: `node scripts/gate-ticket-uniqueness.mjs` exits `0` with `0 duplicates`.
+
+## Verification
+
+```bash
+test -f docs/tickets/TKT-316-tenant-admin-onboard-mockup-family.md && grep -c "Structure: docs/tickets/TEMPLATE.md" docs/tickets/TKT-316-tenant-admin-onboard-mockup-family.md  → 1
+ls docs/design/tenant-admin-onboard/tenant-admin-onboard-*.html | wc -l  → 15
+grep -c "TKT-316" docs/tickets/TKT-311-tenant-admin-onboard-mockups.md  → >= 1
+grep -c "TKT-316" docs/tickets/TKT-312-tenant-admin-integrations-mockups.md  → >= 1
+grep -c "TKT-316" docs/tickets/TKT-313-tenant-admin-branding-stubs-mockups.md  → >= 1
+grep -c "TKT-316" docs/tickets/TKT-314-tenant-admin-dashboard-dummy-mockup.md  → >= 1
+grep -c "TKT-311" docs/tickets/README.md  → 1
+grep -c "TKT-316" docs/design/tenant-admin-onboard/tenant-admin-onboard-spec.md  → >= 1
+node scripts/gate-doc-integrity.mjs --quiet  → exit 0, REGRESSION 0
+node scripts/gate-ticket-uniqueness.mjs  → exit 0
+```
+
+## Audit
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+
+## Risks / open questions
+
+- The children's count-based ACs (TKT-311 expecting 6 files, TKT-312 expecting 4, TKT-313 expecting 5) predate the full 15-file family; they are not rewritten (append-only). Their close-outs should cite this parent's decomposition table as the family record — the same handoff the children already record for each other.
+- Future pages added to the family must be cut as slices of THIS parent; a lane that cuts a new top-level ticket for a family page repeats the exact defect this restructure corrects.
+- The parent ticket does not close until the four child slices close (or defer explicitly with follow-ups); its own end-to-end bar is the family-wide file/index/gate state, not any single slice's ACs.
+
+## Files touched (TKT-316)
+
+- `docs/tickets/TKT-316-tenant-admin-onboard-mockup-family.md` — this parent ticket (created).
+- `docs/tickets/TKT-311-tenant-admin-onboard-mockups.md` — one appended Decision-log row (append-only).
+- `docs/tickets/TKT-312-tenant-admin-integrations-mockups.md` — one appended Decision-log row (append-only).
+- `docs/tickets/TKT-313-tenant-admin-branding-stubs-mockups.md` — one appended Decision-log row (append-only).
+- `docs/tickets/TKT-314-tenant-admin-dashboard-dummy-mockup.md` — one appended Decision-log row (append-only).
+- `docs/tickets/README.md` — one parent index row + child-of suffixes on the four child rows.
+- `docs/design/tenant-admin-onboard/tenant-admin-onboard-spec.md` — appended family/ticket-map section.
+- `docs/sessions/2026-11-05.md` — appended session section (append-only).
