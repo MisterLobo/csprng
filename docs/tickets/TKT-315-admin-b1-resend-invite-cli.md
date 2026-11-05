@@ -47,6 +47,24 @@ No schema or migration change: the table, columns and UNIQUE
 constraints already exist, so the migration-policy chain is not
 triggered.
 
+## Role option addendum (2026-11-05 — `--role` flag, b2-admin-only)
+
+User ruling 2026-11-05: the send-invite CLI should have an option to
+specify the invitee, but the invite is ONLY for b2 admins. This slice
+supersedes the current hardcode in `apps/core/cmd/admin/send_invite.go`
+(`sendInviteRole` const pinning `b2.org_admin`) as follows: `admin b1
+send-invite` gains a `--role` flag (string, optional, default
+`b2.org_admin`). The flag value is validated fail-closed against a
+b2-admin-only allowlist containing exactly `{b2.org_admin}` before any
+lookup, insert, seal, or send: any other value — including
+`c.provider`, `c.consumer`, `c.independent`, `b1.platform_admin`, and
+any unknown value — is refused with a non-zero exit, no pending row
+written, and no email sent. The allowlist deliberately excludes
+`b2.org_member` and `b2.org_viewer`: they are non-admin seats, and
+admitting them would let this B1 first-admin tool mint non-admin
+invites outside the user ruling. When `--role` is absent, behaviour is
+unchanged from the current default (`b2.org_admin`).
+
 ## Background / context
 
 - User instruction 2026-11-05: "add admin cli cmd that resends invite to b2.admin then add the audit layer afterwards" — this slice is ONLY the resend CLI; the audit layer is a deferred follow-up (see Risks).
@@ -122,6 +140,7 @@ triggered.
 | 2026-11-05 | Fresh invite shape mirrors the issuance door exactly: same column list as insertPendingAdminInviteSQL (id, tenant_slug, email, email_lookup, encrypted_email, role, token, expires_at, created_by, created_at), 32-byte crypto-rand base64-raw-url token (membership newInvitationToken shape), expiry now+7d (pendingInviteTTL), encrypted_email sealed from the folded --email via the Transit pii-email key | Converging on the issuance door's shape keeps one invite-row contract: accept, peek, and any future audit read the same columns with the same semantics; inventing a second shape would fork the pending-invite contract across two writers | Write a minimal row (skip the plaintext email column or the ciphertext): rejected — email is NOT NULL and encrypted_email is the only recipient resolution the send path accepts (TKT-128 boundary), so both are mandatory |
 | 2026-11-05 | Insert race handled by ON CONFLICT (email_lookup) DO NOTHING + re-lookup reuse, and expired-row replacement is delete-then-insert (not UPDATE in place) | email_lookup is UNIQUE platform-wide, so a concurrent send for the same (slug, email) can win between lookup and insert; DO NOTHING turns the loser into a reuse of the winner's live row instead of a unique-violation crash. Delete-then-insert (vs UPDATE token/expires_at in place) keeps row identity honest: the stale row's token dies with the row, and the new row is indistinguishable from a provisioning-door issuance | Plain INSERT without conflict handling: rejected — a duplicate-key error under concurrency, violating idempotency; UPDATE-in-place on expiry: rejected — silently mutates a capability row instead of issuing a fresh one, and masks the regeneration in audit |
 | 2026-11-05 | Live-row degradation preserved: live row with empty encrypted_email, undecryptable ciphertext, or empty token still fails closed (no send, no regeneration) | Regeneration is only for expired/missing rows: a live row whose ciphertext is backfill-pending must not be silently re-sealed from the operator's --email because that would bypass the TKT-128 decrypt-boundary decision the original ticket recorded; an undeliverable live invite is an operator-visible error, not a silent rotation | Re-seal/replace a live-but-undeliverable row: rejected — rotates a live capability without an expiry trigger and bypasses the ciphertext control |
+| 2026-11-05 | Add `--role` flag to `admin b1 send-invite` (default `b2.org_admin`), validated fail-closed against a b2-admin-only allowlist containing exactly `{b2.org_admin}`; all other values refused with non-zero exit, no row written, no send | User ruling 2026-11-05: the operator may specify the invitee, but the invite is ONLY for b2 admins. The flag makes the invitee explicit (default preserves current `sendInviteRole` behaviour) while the allowlist enforces the ruling mechanically — the smallest allowlist that satisfies it is the single admin role already hardcoded. `b2.org_member` and `b2.org_viewer` are deliberately NOT admitted: they are non-admin seats, so admitting them would let this B1 first-admin tool mint invites outside the ruling the flag exists to honour. Validation runs before any lookup/insert/seal/send so a refusal can never write a row or deliver mail | No flag (hardcoded `sendInviteRole` only): rejected — user explicitly directed an option to specify the invitee. Allowlist including `b2.org_member`/`b2.org_viewer`: rejected — non-admin roles, outside the "ONLY for b2 admins" ruling. Silent defaulting or coercing an unsupported role to `b2.org_admin`: rejected — an operator typo must fail loudly with no row written, not issue an invite for a role nobody asked for |
 
 ## Acceptance criteria
 
@@ -136,6 +155,9 @@ triggered.
 - [ ] AC9 — `cd apps/core && go run ./cmd/admin b1 send-invite --help` → exit 0, output contains `send-invite` and `--tenant-slug`; `go run ./cmd/admin b1 resend-invite --help` → the old name no longer resolves.
 - [ ] AC10 — `cd apps/core && go test ./cmd/admin/... -count=1` → exit 0, all tests PASS; `go vet ./cmd/admin/...` → exit 0; `gofmt -l cmd/admin/send_invite.go cmd/admin/send_invite_test.go cmd/admin/b1.go cmd/admin/admin.go` → empty output.
 - [ ] AC11 — `node scripts/gate-doc-integrity.mjs` → exit 0, REGRESSION 0; `node scripts/gate-ticket-uniqueness.mjs` → exit 0 (315 still maps to exactly one non-lettered file).
+- [ ] AC12 — `cd apps/core && go run ./cmd/admin b1 send-invite --help` → exit 0, output contains `--role` with default `b2.org_admin`.
+- [ ] AC13 — `cd apps/core && go test ./cmd/admin/ -run 'TestSendInvite' -v -count=1` → exit 0; PASS lines include role cases: default/absent `--role` issues `b2.org_admin`, explicit `--role b2.org_admin` accepted, and each of `--role c.provider`, `--role c.consumer`, `--role c.independent`, `--role b1.platform_admin`, and an unknown `--role` value exits non-zero with zero rows written and zero sends.
+- [ ] AC14 — `cd apps/core && go test ./cmd/admin/... -count=1` → exit 0, all tests PASS; `go vet ./cmd/admin/...` → exit 0; `gofmt -l cmd/admin/send_invite.go cmd/admin/send_invite_test.go cmd/admin/b1.go cmd/admin/admin.go` → empty output.
 
 ## AC waivers
 
