@@ -1,0 +1,100 @@
+# Tenant Admin Onboard — Flow Spec
+
+Design-only spec for the tenant-admin onboard flow. Ticket: [TKT-311](../../tickets/TKT-311-tenant-admin-onboard-mockups.md).
+Mockups: this directory, `tenant-admin-onboard-*.html`. No production code; the build is a follow-up frontend ticket.
+
+## Actors and perimeter
+
+|            | B1 wizard (existing)                                                         | Tenant-admin onboard (this design)                                                                      |
+| ---------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Actor      | Founder = first-admin = `b1.platform_admin` person                           | Tenant admin, `b2.org_admin`, tenant-scoped session                                                     |
+| Auth       | Bootstrap credential (`getBootstrapCredential` bearer)                       | Tenant session cookie on the tenant origin                                                              |
+| Enrollment | Closed set, manual CLI grant (`admin b1 grant`, TKT-082); no public B1 pages | Invite accept at `/accept/invite` creates the session                                                   |
+| Paths      | `apps/admin` `/onboarding/*`                                                 | New tenant-origin surface (route name TBD by the build ticket; must NOT reuse `/onboarding/*`)          |
+| Gating     | Bootstrap-credential logic in each step                                      | Session-gated like `/settings` + `/provisioning` (`apps/admin/src/middleware.ts:39`, redirect at 67–73) |
+
+The bootstrap credential never appears in this flow. The welcome mockup carries the contrast callout naming it as B1/founder-only.
+
+## Flow
+
+```
+B1 wizard (bootstrap)            accept/invite (existing)          this flow (tenant session)
+─────────────────────            ──────────────────────            ─────────────────────────
+organization/team/billing ──►    session created ──►              welcome ──► organization
+provisioner completes             tenant lands at                  ──► team ──► billing
+tenant = active                   /settings/tenant                 ──► settings ──► complete
+                                                                      │
+                                                    continuation: /settings/tenant (getTenant/patchTenant)
+                                                    status: /provisioning/status
+```
+
+Each page may be skipped; pre-configured values persist as confirmed-as-is. Completion records confirms vs overrides against the tenant session.
+
+## Per-page fields
+
+### 1. Welcome (`tenant-admin-onboard-welcome.html`)
+
+| Field                                                     | Source                                                            |
+| --------------------------------------------------------- | ----------------------------------------------------------------- |
+| Tenant slug, org name, industry, plan, timezone, currency | Pre-configured (B1 wizard), shown read-only as the starting point |
+| Remaining-steps checklist                                 | Derived (session + wizard state)                                  |
+
+### 2. Organization (`tenant-admin-onboard-organization.html`)
+
+| Field             | Source                                                |
+| ----------------- | ----------------------------------------------------- |
+| Organization name | Pre-configured; tenant admin may override             |
+| Industry          | Pre-configured; tenant admin may override             |
+| Tenant slug       | Locked — only the founder renames it in the B1 wizard |
+
+### 3. Team (`tenant-admin-onboard-team.html`)
+
+| Field                                                   | Source                                               |
+| ------------------------------------------------------- | ---------------------------------------------------- |
+| Existing members (founder/admin, providers)             | Pre-configured (wizard + prior accepts)              |
+| Invitee email + role (`b2.org_member` / `b2.org_admin`) | Tenant-supplied; invitee accepts at `/accept/invite` |
+
+### 4. Billing (`tenant-admin-onboard-billing.html`)
+
+| Field                      | Source                                                                                                                                        |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plan (Free/Pro/Enterprise) | Pre-configured (wizard selection); tenant admin confirms or changes; effective next cycle                                                     |
+| Card/payment details       | Out of scope — no payment interface exists in the referenced surfaces; the build ticket must name its owner before any card field is designed |
+
+### 5. Settings (`tenant-admin-onboard-settings.html`)
+
+| Field    | Source                                |
+| -------- | ------------------------------------- |
+| Timezone | Pre-configured; confirm/override      |
+| Currency | Pre-configured; confirm/override      |
+| Website  | Tenant-supplied (wizard leaves blank) |
+
+Continuation contract (owned by TKT-277d, not this ticket): `getTenant(slug)` / `patchTenant(slug, { timezone?, currency?, website? })`, same fields the existing `/settings/tenant` page edits.
+
+### 6. Complete (`tenant-admin-onboard-complete.html`)
+
+Summary of confirmed vs overridden vs outstanding, then handoff to the tenant dashboard. Outstanding items (e.g. missing website) link to `/settings/tenant`.
+
+## Session/origin perimeter
+
+- Tenant origin only; tenant session cookie required. Without it, the middleware redirects to `/accept/invite` (same rule as `/settings`, `/provisioning`).
+- No cross-tenant visibility: every field is scoped to the session's tenant.
+- No bootstrap credential is requested, accepted, or stored on any page in this flow.
+
+## AC mapping (spec → TKT-311)
+
+| Spec section                               | Ticket AC                                            |
+| ------------------------------------------ | ---------------------------------------------------- |
+| Perimeter table + welcome contrast callout | AC5 (bootstrap appears only in the welcome contrast) |
+| Flow + per-page presence                   | AC3 (six mockups), AC4 (design-only footer)          |
+| Refs to the ticket on every page           | AC6                                                  |
+| This spec file + ticket file structure     | AC1, AC2                                             |
+| Index row                                  | AC8                                                  |
+| No `apps/` paths in the landing commit     | AC7                                                  |
+| Doc-integrity gate green                   | AC9                                                  |
+
+## Handoffs for the build ticket
+
+1. Route name for the tenant-admin onboard surface (must not be `/onboarding/*`).
+2. Payment-capture owner if card fields are ever designed (billing page currently excludes them).
+3. Whether the summary on Complete is persisted server-side or derived (this design records confirms/overrides against the session; the build owns the mechanism).
