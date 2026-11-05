@@ -18,5 +18,8 @@
   },
   "devDependencies": {
     "@nx/react": "23.2.0"
+  },
+  "scripts": {
+    "test": "jest"
   }
 }

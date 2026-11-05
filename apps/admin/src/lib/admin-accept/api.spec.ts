@@ -1,0 +1,119 @@
+/**
+ * TKT-277e — admin-accept client request shapes (ADR-027 D2/D5/D6(e)).
+ *
+ * Behaviour assertions with a stubbed fetch: no network, no wall clock.
+ * Covers the frozen invitation paths, same-origin credentials, the
+ * Idempotency-Key on accept, and the single generic denial for every
+ * failure (unknown / expired / consumed indistinguishable).
+ */
+import {
+  acceptAdminInvite,
+  GENERIC_ACCEPT_DENIAL,
+  getAdminInviteContext,
+} from './api';
+import { JourneyApiError } from '../tenant-journey/api';
+
+function jsonResponse(status: number, body: unknown): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  } as Response;
+}
+
+describe('admin-accept client', () => {
+  const realFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = realFetch;
+    jest.restoreAllMocks();
+  });
+
+  it('loads the token-free context from GET /v1/invitations/{token}', async () => {
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, {
+        tenant_name: 'Acme',
+        role: 'b2.org_admin',
+        audience: 'b2.org_admin',
+      }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    const ctx = await getAdminInviteContext('tok-123');
+    expect(ctx.tenant_name).toBe('Acme');
+    expect(ctx.audience).toBe('b2.org_admin');
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/v1/invitations/tok-123');
+    expect(init.credentials).toBe('same-origin');
+  });
+
+  it('accepts via POST /v1/invitations/{token}/accept with an Idempotency-Key', async () => {
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, { tenant_slug: 'acme' }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    const out = await acceptAdminInvite('tok-123');
+    expect(out.tenant_slug).toBe('acme');
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/v1/invitations/tok-123/accept');
+    expect(init.method).toBe('POST');
+    expect(init.credentials).toBe('same-origin');
+    const headers = init.headers as Record<string, string>;
+    expect(typeof headers['Idempotency-Key']).toBe('string');
+    expect(headers['Idempotency-Key'].length).toBeGreaterThan(0);
+    // The client never sends a session identifier (fixation-safe).
+    expect(headers['Authorization']).toBeUndefined();
+  });
+
+  it('collapses every failure to the single generic denial (no enumeration)', async () => {
+    for (const status of [401, 403, 404, 410, 500]) {
+      global.fetch = jest.fn(async () =>
+        jsonResponse(status, { code: 'whatever', message: 'leak?' }),
+      ) as unknown as typeof fetch;
+      const err = await getAdminInviteContext('bad-token').catch(
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(JourneyApiError);
+      expect((err as JourneyApiError).message).toBe(GENERIC_ACCEPT_DENIAL);
+      expect((err as JourneyApiError).code).toBe('invalid_or_expired');
+      expect((err as JourneyApiError).status).toBe(status);
+    }
+  });
+
+  it('rejects a malformed/unknown accept token with the generic denial (negative path)', async () => {
+    global.fetch = jest.fn(async () =>
+      jsonResponse(404, { code: 'not_found', message: 'missing' }),
+    ) as unknown as typeof fetch;
+
+    const err = await acceptAdminInvite('').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(JourneyApiError);
+    expect((err as JourneyApiError).message).toBe(GENERIC_ACCEPT_DENIAL);
+  });
+
+  it('surfaces network failure as gateway_unreachable, never as success', async () => {
+    global.fetch = jest.fn(async () => {
+      throw new TypeError('fetch failed');
+    }) as unknown as typeof fetch;
+
+    const err = await acceptAdminInvite('tok-123').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(JourneyApiError);
+    expect((err as JourneyApiError).code).toBe('gateway_unreachable');
+    expect((err as JourneyApiError).isBackendAbsent).toBe(true);
+  });
+
+  it('encodes the token so it cannot break out of the path segment', async () => {
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, {
+        tenant_name: 'Acme',
+        role: 'first_admin',
+        audience: 'first_admin',
+      }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    await getAdminInviteContext('a/b?c=d');
+    const [url] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/v1/invitations/a%2Fb%3Fc%3Dd');
+  });
+});
