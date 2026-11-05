@@ -120,11 +120,11 @@ node scripts/gate-ticket-scope-clarity.mjs        → exit 0, REGRESSION 0
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-05 | backend-dev | Implementation: `go test ./cmd/admin/...` + `go vet ./cmd/admin/...` | exit 0 / exit 0; 12 new TestResendInvite* cases PASS; doc-integrity + uniqueness + scope-clarity gates exit 0 read-only (final gates remain with QA/devops-qa) |
 | 2026-11-05 | backend-dev | Landing commit: `9308a694b305dd1b587378bfbde7b909652f0ab0 feat(admin): add b1 resend-invite CLI for pending b2.org_admin invites` | 7 files, atomic, explicit pathspec, Refs: TKT-315; hooks green (atomic-commit, stamp gates, doc-integrity, scope-clarity) |
-| — | (pending) testing | QA gate: scoped suite + coverage | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
-| — | (pending) QA | Static gate: `go vet ./cmd/admin/...` | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
+| — | (pending) testing | QA gate: scoped suite + coverage | pending |
+| — | (pending) QA | Static gate: `go vet ./cmd/admin/...` | pending |
 | — | (pending) backend-lead | **Code review (QA stage) — grade pending** | pending — seven criteria, `A` floor |
-| — | (pending) devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
-| — | (pending) team lead | Close verdict + commits | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
+| — | (pending) devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | pending |
+| — | (pending) team lead | Close verdict + commits | pending |
 
 ## Files touched (TKT-315)
 
