@@ -38,7 +38,7 @@ public static class AdminEdgeServiceCollectionExtensions
                 .WithOrigins(options.OperatorOrigin, options.TenantOrigin)
                 .AllowCredentials()
                 .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD")
-                .WithHeaders("Content-Type", "X-CSRF-Token", "Authorization")
+                .WithHeaders("Content-Type", "X-CSRF-Token", "Authorization", "Idempotency-Key")
                 .SetPreflightMaxAge(TimeSpan.FromMinutes(10))));
 
         services.AddRateLimiter(rateLimiter =>

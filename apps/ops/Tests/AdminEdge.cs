@@ -185,6 +185,17 @@ public sealed class AdminEdge : IClassFixture<WebApplicationFactory<Program>>
             preflightResponse.Headers.GetValues("Access-Control-Allow-Methods"),
             methods => methods.Contains("POST", StringComparison.Ordinal));
 
+        // Preflight requesting Idempotency-Key (admin accept POST): allowed.
+        var idemPreflight = WithOrigin(CreateRequest(HttpMethod.Options, "/auth/login", OperatorHost), "https://" + OperatorHost);
+        idemPreflight.Headers.Add("Access-Control-Request-Method", "POST");
+        idemPreflight.Headers.Add("Access-Control-Request-Headers", "Idempotency-Key");
+        var idemPreflightResponse = await client.SendAsync(idemPreflight);
+        Assert.True(idemPreflightResponse.StatusCode is HttpStatusCode.OK or HttpStatusCode.NoContent);
+        Assert.True(idemPreflightResponse.Headers.TryGetValues("Access-Control-Allow-Headers", out var idemHeaders));
+        Assert.Contains(
+            idemHeaders,
+            headers => headers.Split(',').Select(h => h.Trim()).Contains("Idempotency-Key", StringComparer.OrdinalIgnoreCase));
+
         // Preflight against any other origin is rejected without CORS headers.
         var evilPreflight = WithOrigin(CreateRequest(HttpMethod.Options, "/auth/login", OperatorHost), "https://evil.example.com");
         evilPreflight.Headers.Add("Access-Control-Request-Method", "POST");
