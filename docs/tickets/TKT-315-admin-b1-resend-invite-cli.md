@@ -176,7 +176,7 @@ cd apps/core && go run ./cmd/admin b1 resend-invite --help  → old name no long
 | 2026-11-05 | devops-qa | Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs` and `node scripts/gate-doc-integrity.mjs --quiet` | PASS — VERDICT: PASS, exit 0; REGRESSION=0, HISTORICAL-DISCLOSED=287, PLACEHOLDER=1, UNDATED=0; no findings naming TKT-315 |
 | 2026-11-05 | backend-lead | Close verdict (team-lead close) | VERDICT: CLOSE — 100% ACs ticked (7/7, AC1–AC7; evidence in ## Verification and the testing/QA/code-review rows); landing commits with full SHAs: 9308a694b305dd1b587378bfbde7b909652f0ab0 feat(admin) 7 files Refs TKT-315, 2499b3d752929e354c48437b1a619c6a7ddbc64e SHA recorded in Files touched and Audit, 6f88c5f846d650d916ae4e3a7b36a809dc919699 pending cells restored; testing QA PASS (41/41, 12/12 resend, coverage 61.2%), QA static PASS (go vet, gofmt, staticcheck SA1019 exit 0), backend-lead code review grade A (PASS, A floor), devops-qa doc-integrity FINAL PASS (exit 0, REGRESSION=0); audit layer remains a deferred follow-up per Risks and Decision log and does not block close. Status flipped to done and index mirrored in this commit. Never pushed. |
 | 2026-11-05 | backend-dev | Reopen: rename + idempotent ensure implemented; `go test ./cmd/admin/... -count=1` + `go vet ./cmd/admin/...` + `go build ./cmd/admin/` | exit 0 / exit 0 / exit 0; 15 TestSendInvite* cases PASS (AC8, AC10 evidence); help verified for send-invite and old-name removal (AC9); gates re-run read-only below — final QA gates remain with testing/QA/devops-qa |
-| 2026-11-05 | backend-dev | Landing commit: (pending — recorded after commit) `feat(admin): rename b1 resend-invite to idempotent send-invite` | Atomic commit with explicit pathspec and Refs: TKT-315; SHA appended to this row and Files touched once landed |
+| 2026-11-05 | backend-dev | Landing commit: 013ba493399d565c100b826e8ec6b570b4fd8441 `feat(admin): rename b1 resend-invite to idempotent send-invite` | Atomic commit with explicit pathspec and Refs: TKT-315; SHA appended to this row and Files touched once landed |
 
 ## Files touched (TKT-315)
 
@@ -189,13 +189,13 @@ cd apps/core && go run ./cmd/admin b1 resend-invite --help  → old name no long
 | 2026-11-05 | `apps/core/cmd/admin/b1.go` | Add `DecryptEmail` to `b1TransitEncryptor`; register `newResendInviteCmd()` under `b1` | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
 | 2026-11-05 | `apps/core/cmd/admin/admin.go` | Root help line for `admin b1 resend-invite` | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
 | 2026-11-05 | `docs/sessions/2026-11-05.md` | Session section appended at completion | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
-| 2026-11-05 | `apps/core/cmd/admin/send_invite.go` | Renamed from resend_invite.go: `admin b1 send-invite` cobra command + idempotent `sendPendingInvite` (reuse live / delete+replace expired / create missing, ON CONFLICT insert) | (pending — recorded after commit) |
-| 2026-11-05 | `apps/core/cmd/admin/send_invite_test.go` | Renamed from resend_invite_test.go: 15 hermetic TestSendInvite* cases incl. reuse/create/accepted/regenerate/idempotent-across-runs/insert-race | (pending — recorded after commit) |
-| 2026-11-05 | `apps/core/cmd/admin/b1.go` | Register newSendInviteCmd() under b1; send-invite error prefixes in DecryptEmail | (pending — recorded after commit) |
-| 2026-11-05 | `apps/core/cmd/admin/admin.go` | Root help line: admin b1 send-invite | (pending — recorded after commit) |
-| 2026-11-05 | `docs/tickets/TKT-315-admin-b1-resend-invite-cli.md` | Reopened (done → in-progress): addendum, decision-log rows, AC8–AC12, verification/audit/files-touched appends | (pending — recorded after commit) |
-| 2026-11-05 | `docs/tickets/README.md` | Index status mirrored done → in-progress for TKT-315 | (pending — recorded after commit) |
-| 2026-11-05 | `docs/sessions/2026-11-05.md` | Session section appended for the reopened slice | (pending — recorded after commit) |
+| 2026-11-05 | `apps/core/cmd/admin/send_invite.go` | Renamed from resend_invite.go: `admin b1 send-invite` cobra command + idempotent `sendPendingInvite` (reuse live / delete+replace expired / create missing, ON CONFLICT insert) | 013ba493399d565c100b826e8ec6b570b4fd8441 |
+| 2026-11-05 | `apps/core/cmd/admin/send_invite_test.go` | Renamed from resend_invite_test.go: 15 hermetic TestSendInvite* cases incl. reuse/create/accepted/regenerate/idempotent-across-runs/insert-race | 013ba493399d565c100b826e8ec6b570b4fd8441 |
+| 2026-11-05 | `apps/core/cmd/admin/b1.go` | Register newSendInviteCmd() under b1; send-invite error prefixes in DecryptEmail | 013ba493399d565c100b826e8ec6b570b4fd8441 |
+| 2026-11-05 | `apps/core/cmd/admin/admin.go` | Root help line: admin b1 send-invite | 013ba493399d565c100b826e8ec6b570b4fd8441 |
+| 2026-11-05 | `docs/tickets/TKT-315-admin-b1-resend-invite-cli.md` | Reopened (done → in-progress): addendum, decision-log rows, AC8–AC12, verification/audit/files-touched appends | 013ba493399d565c100b826e8ec6b570b4fd8441 |
+| 2026-11-05 | `docs/tickets/README.md` | Index status mirrored done → in-progress for TKT-315 | 013ba493399d565c100b826e8ec6b570b4fd8441 |
+| 2026-11-05 | `docs/sessions/2026-11-05.md` | Session section appended for the reopened slice | 013ba493399d565c100b826e8ec6b570b4fd8441 |
 
 ## Risks / open questions
 
