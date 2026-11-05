@@ -64,49 +64,50 @@ Otherwise, the Supervisor **delegates** to the appropriate specialized agent.
 
 ### Specialist agents
 
-| Agent                 | Domain        | Use for                                                             |
-| --------------------- | ------------- | ------------------------------------------------------------------- |
-| `architect`           | Architecture  | Module boundaries, ADRs, cross-team contracts, structural decisions |
-| `product`             | Product       | Canonical vocabulary, audience taxonomy, policy numbers, priority   |
-| `security`            | Security      | Threat-models, auth reviews, vulnerability fixes, hardening         |
-| `performance`         | Performance   | Budgets, profiling, Core Web Vitals, optimization                   |
-| `ci-monitor-subagent` | CI            | Fetch CI status, self-healing fixes, monitor-ci commands            |
-| `research-analyst`    | Research      | Tech evaluations, CVE triage, benchmark spikes                      |
-| `research-doc`        | Research docs | Tech-radar entries, CVE advisories, practice guides                 |
+| Agent                 | Domain        | Use for                                                                         |
+| --------------------- | ------------- | ------------------------------------------------------------------------------- |
+| `architect`           | Architecture  | Module boundaries, ADRs, cross-team contracts, structural decisions             |
+| `product`             | Product       | Product facts, vocabulary, policies, numbers; blocked product decisions         |
+| `security`            | Security      | Threat-models, auth reviews, vulnerability fixes, hardening                     |
+| `performance`         | Performance   | Budgets, profiling, Core Web Vitals, optimization                               |
+| `ci-monitor-subagent` | CI            | Fetch CI status, self-healing fixes, monitor-ci commands                        |
+| `research-analyst`    | Research      | Research spikes, benchmarks, CVE repro, evidence gathering                      |
+| `research-doc`        | Research docs | Tech-radar entries, CVE advisories, practice guides                             |
+| `ui-ux-design`        | UI/UX design  | Flows, wireframes-in-words, interaction specs; user journeys, layout, usability |
 
 ### Backend agents
 
-| Agent             | Domain          | Use for                                        |
-| ----------------- | --------------- | ---------------------------------------------- |
-| `backend-dev`     | Backend         | Route handlers, services, business logic in Go |
-| `backend-lead`    | Backend         | Work breakdown, API contracts, review          |
-| `backend-qa`      | Backend QA      | API testing, contract tests, negative cases    |
-| `backend-testing` | Backend testing | Run test suites, gate on green                 |
-| `backend-doc`     | Backend docs    | ADRs, API references, runbooks                 |
-| `backend-auth`    | Backend auth    | Sessions, OAuth, cookies, CSRF, access control |
-| `backend-api`     | Backend API     | Route handlers, validation, error envelopes    |
+| Agent             | Domain          | Use for                                                                     |
+| ----------------- | --------------- | --------------------------------------------------------------------------- |
+| `backend-dev`     | Backend         | Next.js Route Handlers, Server Actions, services under apps/web/src/app/api |
+| `backend-lead`    | Backend         | Work breakdown, API contracts, review                                       |
+| `backend-qa`      | Backend QA      | Tests APIs with Jest, contract tests, negative cases                        |
+| `backend-testing` | Backend testing | Runs backend suites, gates code-change tickets on green                     |
+| `backend-doc`     | Backend docs    | ADRs, API references, runbooks                                              |
+| `backend-auth`    | Backend auth    | Sessions, OAuth/OIDC, cookies, CSRF, access control                         |
+| `backend-api`     | Backend API     | Route handlers, validation, error envelopes                                 |
 
 ### Frontend agents
 
-| Agent              | Domain           | Use for                                     |
-| ------------------ | ---------------- | ------------------------------------------- |
-| `frontend-dev`     | Frontend         | App Router pages, components, data fetching |
-| `frontend-lead`    | Frontend         | Work breakdown, App Router patterns, review |
-| `frontend-qa`      | Frontend QA      | UI tests, a11y, regression coverage         |
-| `frontend-testing` | Frontend testing | Run UI/e2e suites, gate on green            |
-| `frontend-doc`     | Frontend docs    | Component docs, UX flows                    |
-| `frontend-nextjs`  | Next.js          | Pages, layouts, RSC, forms, caching         |
-| `frontend-styling` | Frontend styling | CSS Modules, design tokens, responsive UI   |
+| Agent              | Domain           | Use for                                                            |
+| ------------------ | ---------------- | ------------------------------------------------------------------ |
+| `frontend-dev`     | Frontend         | App Router pages, components, data fetching under apps/web/src/app |
+| `frontend-lead`    | Frontend         | Work breakdown, App Router patterns, review                        |
+| `frontend-qa`      | Frontend QA      | Tests UI with Jest and Playwright, incl. a11y                      |
+| `frontend-testing` | Frontend testing | Runs UI/e2e suites, gates code-change tickets on green             |
+| `frontend-doc`     | Frontend docs    | Component docs, UX flows                                           |
+| `frontend-nextjs`  | Next.js          | Pages, layouts, RSC, forms, caching                                |
+| `frontend-styling` | Frontend styling | CSS Modules, design tokens, responsive UI                          |
 
 ### Database agents
 
-| Agent                  | Domain        | Use for                                      |
-| ---------------------- | ------------- | -------------------------------------------- |
-| `database-lead`        | Database      | Schema strategy, migrations, data integrity  |
-| `database-modeling`    | Data modeling | Entities, relations, constraints, seeds      |
-| `database-performance` | Database perf | Indexing, query plans, N+1 elimination       |
-| `database-qa`          | Database QA   | Constraint verification, migration integrity |
-| `database-doc`         | Database docs | Schemas, dictionaries, migration runbooks    |
+| Agent                  | Domain        | Use for                                                |
+| ---------------------- | ------------- | ------------------------------------------------------ |
+| `database-lead`        | Database      | Schema strategy, migrations, data integrity            |
+| `database-modeling`    | Data modeling | Entities, relations, constraints, seeds                |
+| `database-performance` | Database perf | Indexing, query plans, N+1 elimination                 |
+| `database-qa`          | Database QA   | Constraints, migrations, seeds, integrity verification |
+| `database-doc`         | Database docs | Schemas, dictionaries, migration runbooks              |
 
 ### DevOps agents
 
@@ -114,17 +115,17 @@ Otherwise, the Supervisor **delegates** to the appropriate specialized agent.
 | --------------- | ------------- | ------------------------------------------------ |
 | `devops-lead`   | DevOps        | CI/CD strategy, environments, release readiness  |
 | `devops-ci`     | DevOps CI     | Affected pipelines, caching, flaky-test handling |
-| `devops-deploy` | DevOps deploy | Docker, K8s, Caddy, release wiring               |
+| `devops-deploy` | DevOps deploy | Docker, Next.js standalone output, env promotion |
 | `devops-qa`     | DevOps QA     | Artifacts, smoke tests, rollback readiness       |
 | `devops-doc`    | DevOps docs   | Environments, releases, incident runbooks        |
 
 ### Other agents
 
-| Agent             | Domain        | Use for                                            |
-| ----------------- | ------------- | -------------------------------------------------- |
-| `project-manager` | PM            | Ticket creation, work breakdown, index maintenance |
-| `research-lead`   | Research lead | Research assignments, tech evaluation, review      |
-| `research-qa`     | Research QA   | Source quality, repro, severity accuracy           |
+| Agent             | Domain        | Use for                                                          |
+| ----------------- | ------------- | ---------------------------------------------------------------- |
+| `project-manager` | PM            | Scoped plans, milestones, status; ticket index and creation      |
+| `research-lead`   | Research lead | Research assignments, tech radar, CVE triage, practices/patterns |
+| `research-qa`     | Research QA   | Source quality, repro, severity accuracy                         |
 
 ## Ticket-first workflow (all agents must follow)
 
