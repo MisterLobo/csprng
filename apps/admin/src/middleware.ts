@@ -36,7 +36,11 @@ import {
  *   origin-appropriate UI without re-deriving the classification.
  */
 
-const TENANT_SESSION_GATED_PATHS = ['/provisioning', '/settings'];
+const TENANT_SESSION_GATED_PATHS = [
+  '/provisioning',
+  '/settings',
+  '/tenant-onboard',
+];
 
 function hasPrefix(pathname: string, prefixes: string[]): boolean {
   return prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));

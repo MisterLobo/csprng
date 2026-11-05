@@ -211,6 +211,30 @@ describe('middleware perimeter (TKT-277e, D8)', () => {
       );
     });
 
+    it('gates tenant-onboard routes on the tenant session cookie (TKT-316a)', () => {
+      expectRedirect(
+        middleware(req('/tenant-onboard/welcome', { host: TENANT_HOST })),
+        '/accept/invite',
+        `https://${TENANT_HOST}/tenant-onboard/welcome`,
+      );
+      expectRedirect(
+        middleware(
+          req('/tenant-onboard/complete?slug=x', { host: TENANT_HOST }),
+        ),
+        '/accept/invite',
+        `https://${TENANT_HOST}/tenant-onboard/complete`,
+      );
+      expectNext(
+        middleware(
+          req('/tenant-onboard/organization?slug=x', {
+            host: TENANT_HOST,
+            cookie: `${TENANT_SESSION}=abc`,
+          }),
+        ),
+        'tenant',
+      );
+    });
+
     it('negative: an operator cookie alone does NOT authorize (cross-origin isolation)', () => {
       // The core D8 isolation case: a tenant-origin request carrying
       // only an operator-namespace cookie must not be treated as

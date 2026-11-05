@@ -1,0 +1,193 @@
+'use client';
+
+/**
+ * Tenant-admin onboard organization (TKT-316a Slice A). Edits only
+ * the fields this page owns; the tenant identifier is locked and
+ * rendered read-only.
+ */
+
+import { Suspense, useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import {
+  JourneyApiError,
+  tenantJourneyApi,
+  type TenantDetail,
+} from '@/lib/tenant-journey/api';
+import {
+  wzAlert,
+  wzAlertError,
+  wzAlertInfo,
+  wzAlertSuccess,
+  wzBody,
+  wzBtn,
+  wzBtnPrimary,
+  wzContainer,
+  wzField,
+  wzHeader,
+  wzHeaderSub,
+  wzHeaderTitle,
+  wzInput,
+  wzLabel,
+  wzPage,
+} from '@/app/onboarding/wizard-ui';
+
+async function saveOrganization(key: string, name: string, industry: string) {
+  const ind = industry || undefined;
+  return tenantJourneyApi.patchTenant(key, { name, industry: ind });
+}
+
+function OrganizationInner() {
+  const searchParams = useSearchParams();
+  const key = searchParams.get('slug') ?? '';
+  const [tenant, setTenant] = useState<TenantDetail | null>(null);
+  const [name, setName] = useState('');
+  const [industry, setIndustry] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!key) {
+      setError(
+        'Missing tenant slug. Open this page from provisioning status or the tenant settings page.',
+      );
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const detail = await tenantJourneyApi.getTenant(key);
+      setTenant(detail);
+      setName(detail.name);
+      setIndustry(detail.industry ?? '');
+    } catch (err) {
+      setError(
+        err instanceof JourneyApiError
+          ? err.message
+          : 'Unable to load your tenant.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [key]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function onSave() {
+    if (!tenant) return;
+    setSaving(true);
+    setError(null);
+    setSaved(false);
+    try {
+      const updated = await saveOrganization(key, name, industry);
+      setTenant(updated);
+      setSaved(true);
+    } catch (err) {
+      setError(
+        err instanceof JourneyApiError
+          ? err.message
+          : 'Unable to save your organization.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className={wzPage}>
+      <div className={wzContainer}>
+        <div className={wzHeader}>
+          <h1 className={wzHeaderTitle}>Organization</h1>
+          <p className={wzHeaderSub}>
+            {tenant
+              ? `${tenant.name} · ${tenant.slug} · status: ${tenant.status}`
+              : 'Confirm or override your organization details.'}
+          </p>
+        </div>
+        <div className={wzBody}>
+          {error ? (
+            <div className={`${wzAlert} ${wzAlertError}`} role="alert">
+              {error}
+            </div>
+          ) : null}
+          {saved ? (
+            <div className={`${wzAlert} ${wzAlertSuccess}`} role="status">
+              Organization saved.
+            </div>
+          ) : null}
+          {loading ? (
+            <div
+              className={`${wzAlert} ${wzAlertInfo}`}
+              role="status"
+              aria-live="polite"
+            >
+              Loading your tenant…
+            </div>
+          ) : tenant ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void onSave();
+              }}
+            >
+              <div className={wzField}>
+                <label className={wzLabel} htmlFor="org-slug">
+                  Tenant slug (locked)
+                </label>
+                <input
+                  id="org-slug"
+                  className={wzInput}
+                  value={tenant.slug}
+                  readOnly
+                  disabled
+                />
+              </div>
+              <div className={wzField}>
+                <label className={wzLabel} htmlFor="org-name">
+                  Organization name
+                </label>
+                <input
+                  id="org-name"
+                  className={wzInput}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
+                />
+              </div>
+              <div className={wzField}>
+                <label className={wzLabel} htmlFor="org-industry">
+                  Industry
+                </label>
+                <input
+                  id="org-industry"
+                  className={wzInput}
+                  value={industry}
+                  onChange={(e) => setIndustry(e.target.value)}
+                />
+              </div>
+              <button
+                type="submit"
+                className={`${wzBtn} ${wzBtnPrimary}`}
+                disabled={saving}
+              >
+                {saving ? 'Saving…' : 'Save organization'}
+              </button>
+            </form>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function TenantOnboardOrganizationPage() {
+  return (
+    <Suspense fallback={null}>
+      <OrganizationInner />
+    </Suspense>
+  );
+}
