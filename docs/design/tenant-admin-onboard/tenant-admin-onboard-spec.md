@@ -98,3 +98,29 @@ Summary of confirmed vs overridden vs outstanding, then handoff to the tenant da
 1. Route name for the tenant-admin onboard surface (must not be `/onboarding/*`).
 2. Payment-capture owner if card fields are ever designed (billing page currently excludes them).
 3. Whether the summary on Complete is persisted server-side or derived (this design records confirms/overrides against the session; the build owns the mechanism).
+
+## Integrations extension (TKT-312, 2026-11-05)
+
+Added by [TKT-312](../../tickets/TKT-312-tenant-admin-integrations-mockups.md) — by addition only; the six pages above are unchanged. Four new pages, same family style, same perimeter (all `b2.org_admin`, tenant session, tenant origin; secrets masked, never plaintext):
+
+- `tenant-admin-onboard-integrations.html` — index listing integrations with connected/not-connected status.
+- `tenant-admin-onboard-integrations-stripe.html` — Stripe config: test/live mode, masked connected account + keys, webhook endpoint URL + masked signing secret, deposit/capture settings, payout/settlement, connect/disconnect + test-webhook mock buttons.
+- `tenant-admin-onboard-integrations-calendar.html` — Calendar config: Google/Apple/Outlook Add to Calendar toggles, availability sync settings, public calendar visibility, timezone.
+- `tenant-admin-onboard-integrations-generic.html` — generic/other slot pattern (email/SMTP and analytics shown as pattern examples), every undecided item marked VERIFY.
+
+Corpus grounding (file:line; anything not cited here is VERIFY):
+
+| Claim                                                                                                        | Source                                                                                    |
+| ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| Stripe is the ONLY adopted payment provider; Paddle/Lightning/Kill Bill rejected                             | `docs/adr/ADR-008-payment-provider.md:8,27,41-52`                                         |
+| Deposit = PaymentIntent `capture_method: manual`; refunds via cancellation saga; PCI scope on Stripe         | `docs/adr/ADR-008-payment-provider.md:45-52`                                              |
+| Payment providers exempt from self-hosted requirement                                                        | `docs/architecture/license-policy.md:194` — also `docs/adr/ADR-008-payment-provider.md:8` |
+| PENDING → HELD on `charge.succeeded`; 48h confirmation; full refund on RELEASED/EXPIRED                      | `docs/adr/ADR-007-booking-scheduling-engine.md:170,174-175,189`                           |
+| Port dev-fake mirrors Stripe-testmode semantics; 4 ops + webhook ingress verify-first                        | `docs/tickets/TKT-156a-payment-port-devfake.md:13,22,34`                                  |
+| Manual-capture PaymentIntents, refunds, payouts, signature-verified webhook with persistent `event.id` dedup | `docs/tickets/TKT-156b-stripe-adapter-live.md:13,25-28,39`                                |
+| Live keys rotated into platform secret store at cutover (TKT-156c-owned)                                     | `docs/tickets/TKT-156c-cutover-decommission.md:13,22`                                     |
+| Add to Calendar Google/Apple/Outlook                                                                         | `docs/design/wireframes.md:540`                                                           |
+| Slots preview: public availability only, no personal data                                                    | `docs/design/wireframes.md:174`                                                           |
+| Calendar/bookings list is the consumer bookings surface; slots are the provider calendar surface             | `docs/tickets/TKT-307-calendar-bookings-list.md:16,20`                                    |
+
+Pre-configured (B1/platform) vs tenant-admin supplied split per page: Stripe mode = pre-configured (test), account/keys/webhook/capture/payout = tenant-supplied (masked); Calendar Add-to-Calendar toggles = tenant-supplied, sync source + public-slots-only visibility + timezone = pre-configured (timezone from the TKT-311 settings contract); generic page = pattern only, provider undecided (VERIFY). Live Stripe mode and any real provider selection for the generic slot belong to TKT-156c / a future provider ticket respectively — this design fixes neither.
