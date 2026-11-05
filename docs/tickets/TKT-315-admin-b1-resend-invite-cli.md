@@ -5,9 +5,9 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, security
-- **Status:** done
+- **Status:** in-progress
 - **Responsible agent:** backend-dev
-- **Agents (lifecycle):** backend-dev (author/cutter); backend-dev (implementer); (pending) testing; (pending) QA; (pending) closer; backend-dev (implementer, reopened slice 2026-11-05)
+- **Agents (lifecycle):** backend-dev (author/cutter); backend-dev (implementer); (pending) testing; (pending) QA; (pending) closer; backend-dev (implementer, reopened slice 2026-11-05); backend-dev (implementer, reopened slice 2026-11-05, b2 accept link fix)
 - **Created:** 2026-11-05
 - **Linked sessions:** `docs/sessions/2026-11-05.md`
 
@@ -64,6 +64,22 @@ written, and no email sent. The allowlist deliberately excludes
 admitting them would let this B1 first-admin tool mint non-admin
 invites outside the user ruling. When `--role` is absent, behaviour is
 unchanged from the current default (`b2.org_admin`).
+
+## B2 accept link fix addendum (2026-11-05 — `/accept/invite` on the admin surface)
+
+This ticket is REOPENED (was `done` at close verdict 2026-11-05, reopened
+slice). The original sections above are preserved verbatim for history; the
+reopened slice SUPERSEDES the email-body accept URL as follows — the
+B2-admin invite email built by this CLI currently links to
+`/providers/invite/accept` (`journey.DefaultInviteAcceptPath`, the TKT-050
+provider path), but the invite is for b2 admins. The correct landing is
+`/accept/invite` on the admin surface
+(`apps/admin/src/app/accept/invite/page.tsx`, TKT-277e — verified present
+2026-11-05; it serves `b2.org_admin` and the first-admin audiences). The
+exact fix: the CLI builds the accept URL with the `/accept/invite` path;
+the journey service provider flow (`apps/core/internal/journey/service.go`,
+TKT-050 org-member invites) is untouched — this CLI's
+`pending_admin_invites` flow must not reuse the provider path.
 
 ## Background / context
 
@@ -142,6 +158,7 @@ unchanged from the current default (`b2.org_admin`).
 | 2026-11-05 | Live-row degradation preserved: live row with empty encrypted_email, undecryptable ciphertext, or empty token still fails closed (no send, no regeneration) | Regeneration is only for expired/missing rows: a live row whose ciphertext is backfill-pending must not be silently re-sealed from the operator's --email because that would bypass the TKT-128 decrypt-boundary decision the original ticket recorded; an undeliverable live invite is an operator-visible error, not a silent rotation | Re-seal/replace a live-but-undeliverable row: rejected — rotates a live capability without an expiry trigger and bypasses the ciphertext control |
 | 2026-11-05 | Add `--role` flag to `admin b1 send-invite` (default `b2.org_admin`), validated fail-closed against a b2-admin-only allowlist containing exactly `{b2.org_admin}`; all other values refused with non-zero exit, no row written, no send | User ruling 2026-11-05: the operator may specify the invitee, but the invite is ONLY for b2 admins. The flag makes the invitee explicit (default preserves current `sendInviteRole` behaviour) while the allowlist enforces the ruling mechanically — the smallest allowlist that satisfies it is the single admin role already hardcoded. `b2.org_member` and `b2.org_viewer` are deliberately NOT admitted: they are non-admin seats, so admitting them would let this B1 first-admin tool mint invites outside the ruling the flag exists to honour. Validation runs before any lookup/insert/seal/send so a refusal can never write a row or deliver mail | No flag (hardcoded `sendInviteRole` only): rejected — user explicitly directed an option to specify the invitee. Allowlist including `b2.org_member`/`b2.org_viewer`: rejected — non-admin roles, outside the "ONLY for b2 admins" ruling. Silent defaulting or coercing an unsupported role to `b2.org_admin`: rejected — an operator typo must fail loudly with no row written, not issue an invite for a role nobody asked for |
 | 2026-11-05 | Email-skip slice: the fresh-invite insert writes the empty string to the plaintext `email` column ($2) instead of the folded plaintext address; recipient resolution is exclusively via `encrypted_email` plus the `email_lookup` sealed tag | Plaintext email must never be stored by this CLI: the empty string satisfies the column's NOT NULL constraint with no schema or migration change, so the migration-policy chain is not triggered, while `encrypted_email` (Transit-sealed from the folded --email) and `email_lookup` (blind-index tag) carry everything the send and accept flows need. This supersedes the earlier minimal-row rejection in the fresh-invite-shape row, which treated writing the plaintext column as mandatory; writing empty preserves NOT NULL without storing the address. The accept flow resolves the recipient from `encrypted_email` at the send boundary, never from `email`, so no behaviour is lost | Write the folded plaintext to `email`: rejected — stores exactly the PII this slice exists to keep out of the column. Write NULL: rejected — violates NOT NULL and would require a schema change. Drop the `email` column from the insert: rejected — breaks the NOT NULL column and the issuance-door column shape |
+| 2026-11-05 | REOPENED: this done ticket is reopened for the b2 accept link fix slice (status done → in-progress, index mirrored) | The B2-admin invite email links to `/providers/invite/accept` (`journey.DefaultInviteAcceptPath`), which belongs to the TKT-050 provider path — the journey service's org-member invite flow (`apps/core/internal/journey/service.go`); the CLI's `pending_admin_invites` flow invites b2 admins, whose accept landing is `/accept/invite` on the admin surface (`apps/admin/src/app/accept/invite/page.tsx`, TKT-277e, verified present 2026-11-05, serving `b2.org_admin` and first-admin audiences). The CLI must build its accept URL with the `/accept/invite` path and must not reuse the provider path; the journey service provider flow is untouched | Cut a new ticket: rejected — same reopen precedent as the rename slice; the CLI send-invite flow already owns this email body. Change the journey `DefaultInviteAcceptPath` constant: rejected — that path is correct for TKT-050 provider org-member invites and changing it would break the provider flow |
 
 ## Acceptance criteria
 
@@ -159,6 +176,9 @@ unchanged from the current default (`b2.org_admin`).
 - [x] AC12 — `cd apps/core && go run ./cmd/admin b1 send-invite --help` → exit 0, output contains `--role` with default `b2.org_admin`.
 - [x] AC13 — `cd apps/core && go test ./cmd/admin/ -run 'TestSendInvite' -v -count=1` → exit 0; PASS lines include role cases: default/absent `--role` issues `b2.org_admin`, explicit `--role b2.org_admin` accepted, and each of `--role c.provider`, `--role c.consumer`, `--role c.independent`, `--role b1.platform_admin`, and an unknown `--role` value exits non-zero with zero rows written and zero sends.
 - [x] AC14 — `cd apps/core && go test ./cmd/admin/... -count=1` → exit 0, all tests PASS; `go vet ./cmd/admin/...` → exit 0; `gofmt -l cmd/admin/send_invite.go cmd/admin/send_invite_test.go cmd/admin/b1.go cmd/admin/admin.go` → empty output.
+- [ ] AC15 — `cd apps/core && go run ./cmd/admin b1 send-invite --help` → exit 0, output shows the admin accept path `/accept/invite` in the CLI email-body description, and the CLI email body built for a b2 invite contains `/accept/invite?token=` and does NOT contain `/providers/invite/accept`.
+- [ ] AC16 — `cd apps/core && go test ./cmd/admin/ -run 'TestSendInvite' -v -count=1` → exit 0; a `TestSendInvite` case asserts the sent body contains `/accept/invite?token=` and does NOT contain `/providers/invite/accept`.
+- [ ] AC17 — `cd apps/core && go test ./cmd/admin/... -count=1` → exit 0, all tests PASS; `go vet ./cmd/admin/...` → exit 0; `gofmt -l cmd/admin/send_invite.go cmd/admin/send_invite_test.go cmd/admin/b1.go cmd/admin/admin.go` → empty output.
 
 ## AC waivers
 
