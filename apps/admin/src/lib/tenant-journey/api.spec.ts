@@ -6,7 +6,14 @@
  * Behaviour assertions with a stubbed fetch: no network, no wall clock.
  * opsBase() defaults to same-origin (''), so asserted URLs are `/v1/...`.
  */
-import { JourneyApiError, opsBase, tenantJourneyApi } from './api';
+import {
+  attachCsrfToken,
+  CSRF_COOKIE_NAME,
+  JourneyApiError,
+  opsBase,
+  readCsrfToken,
+  tenantJourneyApi,
+} from './api';
 
 function jsonResponse(status: number, body: unknown): Response {
   return {
@@ -19,9 +26,18 @@ function jsonResponse(status: number, body: unknown): Response {
 describe('tenantJourneyApi (ops origin, /v1/*)', () => {
   const realFetch = global.fetch;
 
+  function setCsrfCookie(token: string): void {
+    document.cookie = `${CSRF_COOKIE_NAME}=${token}; Path=/`;
+  }
+
+  function clearCsrfCookie(): void {
+    document.cookie = `${CSRF_COOKIE_NAME}=; Max-Age=0; Path=/`;
+  }
+
   afterEach(() => {
     global.fetch = realFetch;
     jest.restoreAllMocks();
+    clearCsrfCookie();
   });
 
   it('opsBase is same-origin by default', () => {
@@ -126,5 +142,100 @@ describe('tenantJourneyApi (ops origin, /v1/*)', () => {
       .catch((e: unknown) => e);
     expect((err as JourneyApiError).code).toBe('slug_taken');
     expect((err as JourneyApiError).isBackendAbsent).toBe(false);
+  });
+
+  it('echoes the CSRF cookie as X-CSRF-Token on POSTs (double-submit)', async () => {
+    setCsrfCookie('csrf-token-abc');
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(201, {
+        id: 'x',
+        slug: 'acme',
+        name: 'Acme',
+        status: 'wizard_in_progress',
+      }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    await tenantJourneyApi.createTenant(
+      { name: 'Acme', slug: 'acme', admin_email: 'a@b.co' },
+      { bearer: 'bootstrap-token' },
+    );
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    const headers = init.headers as Record<string, string>;
+    expect(headers['X-CSRF-Token']).toBe('csrf-token-abc');
+    expect(headers['Authorization']).toBe('Bearer bootstrap-token');
+    expect(init.credentials).toBe('same-origin');
+  });
+
+  it('echoes the CSRF cookie on PATCH (state-changing)', async () => {
+    setCsrfCookie('csrf-token-patch');
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, {
+        id: 'x',
+        slug: 'acme',
+        name: 'Acme',
+        status: 'active',
+        plan: 'pro',
+        schema_name: 's',
+        created_at: 'now',
+        updated_at: 'now',
+      }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    await tenantJourneyApi.patchTenant('acme', { name: 'Acme 2' });
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(init.method).toBe('PATCH');
+    expect((init.headers as Record<string, string>)['X-CSRF-Token']).toBe(
+      'csrf-token-patch',
+    );
+  });
+
+  it('never sends X-CSRF-Token on GET (safe method that issues the cookie)', async () => {
+    setCsrfCookie('csrf-token-get');
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, {
+        slug: 'acme',
+        available: true,
+        reservation_ttl: '24h',
+      }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    await tenantJourneyApi.slugAvailable('acme');
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(
+      (init.headers as Record<string, string>)['X-CSRF-Token'],
+    ).toBeUndefined();
+    expect(init.credentials).toBe('same-origin');
+  });
+
+  it('omits the CSRF header when no cookie is present (server rejects fail-closed)', async () => {
+    expect(readCsrfToken()).toBeNull();
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(400, { error: 'csrf-validation-failed' }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    const err = await tenantJourneyApi
+      .createTenant({ name: 'Acme', slug: 'acme', admin_email: 'a@b.co' })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(JourneyApiError);
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(
+      (init.headers as Record<string, string>)['X-CSRF-Token'],
+    ).toBeUndefined();
+  });
+
+  it('attachCsrfToken only attaches for state-changing methods', () => {
+    setCsrfCookie('csrf-token-unit');
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      const headers: Record<string, string> = {};
+      expect(attachCsrfToken(headers, method)).toBe('csrf-token-unit');
+      expect(headers['X-CSRF-Token']).toBe('csrf-token-unit');
+    }
+    const getHeaders: Record<string, string> = {};
+    expect(attachCsrfToken(getHeaders, 'GET')).toBeNull();
+    expect(getHeaders['X-CSRF-Token']).toBeUndefined();
   });
 });

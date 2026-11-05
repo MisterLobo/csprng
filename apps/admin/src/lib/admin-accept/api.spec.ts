@@ -11,7 +11,7 @@ import {
   GENERIC_ACCEPT_DENIAL,
   getAdminInviteContext,
 } from './api';
-import { JourneyApiError } from '../tenant-journey/api';
+import { CSRF_COOKIE_NAME, JourneyApiError } from '../tenant-journey/api';
 
 function jsonResponse(status: number, body: unknown): Response {
   return {
@@ -24,9 +24,18 @@ function jsonResponse(status: number, body: unknown): Response {
 describe('admin-accept client', () => {
   const realFetch = global.fetch;
 
+  function setCsrfCookie(token: string): void {
+    document.cookie = `${CSRF_COOKIE_NAME}=${token}; Path=/`;
+  }
+
+  function clearCsrfCookie(): void {
+    document.cookie = `${CSRF_COOKIE_NAME}=; Max-Age=0; Path=/`;
+  }
+
   afterEach(() => {
     global.fetch = realFetch;
     jest.restoreAllMocks();
+    clearCsrfCookie();
   });
 
   it('loads the token-free context from GET /v1/invitations/{token}', async () => {
@@ -48,6 +57,7 @@ describe('admin-accept client', () => {
   });
 
   it('accepts via POST /v1/invitations/{token}/accept with an Idempotency-Key', async () => {
+    setCsrfCookie('csrf-token-accept');
     const fetchSpy = jest.fn(async () =>
       jsonResponse(200, { tenant_slug: 'acme' }),
     );
@@ -63,8 +73,41 @@ describe('admin-accept client', () => {
     const headers = init.headers as Record<string, string>;
     expect(typeof headers['Idempotency-Key']).toBe('string');
     expect(headers['Idempotency-Key'].length).toBeGreaterThan(0);
+    expect(headers['X-CSRF-Token']).toBe('csrf-token-accept');
     // The client never sends a session identifier (fixation-safe).
     expect(headers['Authorization']).toBeUndefined();
+  });
+
+  it('fails with the generic denial and never sends POST when the CSRF cookie is missing', async () => {
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, { tenant_slug: 'acme' }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    const err = await acceptAdminInvite('tok-123', 'dev@acme.example').catch(
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(JourneyApiError);
+    expect((err as JourneyApiError).message).toBe(GENERIC_ACCEPT_DENIAL);
+    expect((err as JourneyApiError).code).toBe('invalid_or_expired');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not send X-CSRF-Token on the GET context load (issues the cookie)', async () => {
+    setCsrfCookie('csrf-token-get');
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, {
+        tenant_name: 'Acme',
+        role: 'b2.org_admin',
+        audience: 'b2.org_admin',
+      }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    await getAdminInviteContext('tok-123');
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(init.headers).toBeUndefined();
+    expect(init.credentials).toBe('same-origin');
   });
 
   it('collapses every failure to the single generic denial (no enumeration)', async () => {
@@ -83,6 +126,7 @@ describe('admin-accept client', () => {
   });
 
   it('rejects a malformed/unknown accept token with the generic denial (negative path)', async () => {
+    setCsrfCookie('csrf-token-malformed');
     global.fetch = jest.fn(async () =>
       jsonResponse(404, { code: 'not_found', message: 'missing' }),
     ) as unknown as typeof fetch;
@@ -95,6 +139,7 @@ describe('admin-accept client', () => {
   });
 
   it('surfaces network failure as gateway_unreachable, never as success', async () => {
+    setCsrfCookie('csrf-token-network');
     global.fetch = jest.fn(async () => {
       throw new TypeError('fetch failed');
     }) as unknown as typeof fetch;

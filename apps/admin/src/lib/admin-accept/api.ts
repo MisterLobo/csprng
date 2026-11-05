@@ -24,7 +24,7 @@
  */
 
 import { JourneyApiError } from '../tenant-journey/api';
-import { opsBase } from '../tenant-journey/api';
+import { attachCsrfToken, opsBase } from '../tenant-journey/api';
 
 export type AdminInviteAudience =
   | 'b2.org_admin'
@@ -56,6 +56,10 @@ function newIdempotencyKey(): string {
  * Load the token-free invite context (tenant name + audience role).
  * Throws JourneyApiError on failure; pages collapse it to the generic
  * denial (unknown/expired/consumed are indistinguishable, D6(e)).
+ *
+ * Same wrapper posture as the tenant-journey client (TKT-277): same-origin
+ * fetch, GET (safe method) so no X-CSRF-Token is sent — this response is
+ * what issues the csprng.tenant.csrf cookie the accept POST must echo.
  */
 export async function getAdminInviteContext(
   token: string,
@@ -85,22 +89,34 @@ export async function getAdminInviteContext(
  * same-origin (server-side session creation, D8); the client only reads
  * the tenant slug it is redirected to. No session identifier is ever
  * sent by or accepted from the client — fixation-safe by construction.
+ *
+ * CSRF (TKT-277, pre-auth double-submit): the accept POST must echo the
+ * csprng.tenant.csrf cookie the GET context load issued in the
+ * X-CSRF-Token header. If no cookie was issued (missing client-side), the
+ * POST is never sent — the failure collapses to the one generic denial,
+ * never to a silent/rejected request.
  */
 export async function acceptAdminInvite(
   token: string,
   email: string,
   signal?: AbortSignal,
 ): Promise<AcceptResult> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'Idempotency-Key': newIdempotencyKey(),
+  };
+  // Echo the issued CSRF cookie; attachCsrfToken returns the token, or
+  // null when state-changing with no cookie present.
+  if (attachCsrfToken(headers, 'POST') === null) {
+    throw new JourneyApiError('invalid_or_expired', GENERIC_ACCEPT_DENIAL, 400);
+  }
   let res: Response;
   try {
     res = await fetch(
       `${opsBase()}/v1/invitations/${encodeURIComponent(token)}/accept`,
       {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Idempotency-Key': newIdempotencyKey(),
-        },
+        headers,
         body: JSON.stringify({ email: email.trim().toLowerCase() }),
         signal,
         credentials: 'same-origin',

@@ -159,11 +159,73 @@ export class JourneyApiError extends Error {
 
 /** Ops origin override for dev; same-origin by default. */
 export function opsBase(): string {
-  return process.env['NEXT_PUBLIC_OPS_URL'] ?? '';
+  // Same-origin by construction (CSRF fix, TKT-277): the client always
+  // fetches relative paths ('' + '/v1/...') from the page origin. The
+  // NEXT_PUBLIC_OPS_URL value, when set, is the server-side rewrite target
+  // in next.config.js (`opsRewriteTarget`) — never a client fetch base, so
+  // the browser can receive the csprng.tenant.csrf cookie Ops sets on
+  // safe-method GET responses. Empty/'' NEXT_PUBLIC_OPS_URL means relative
+  // fetch to the page origin with no proxy rewrite.
+  return '';
+}
+
+/** Tenant-origin CSRF cookie name (D8 namespace; see AdminSurfaceOrigins). */
+export const CSRF_COOKIE_NAME = 'csprng.tenant.csrf';
+
+/** Header Ops' AdminCsrfMiddleware expects to echo the CSRF cookie value. */
+export const CSRF_HEADER_NAME = 'X-CSRF-Token';
+
+/** Methods Ops treats as state-changing and requires CSRF validation for. */
+const STATE_CHANGING_METHODS: ReadonlySet<string> = new Set([
+  'POST',
+  'PUT',
+  'PATCH',
+  'DELETE',
+]);
+
+/**
+ * Read the CSRF token from the (non-HttpOnly) CSRF cookie via
+ * `document.cookie`. Returns null outside the browser (SSR/tests) or when
+ * the cookie is absent — callers decide whether absence is fatal (the
+ * pre-auth invite-accept POST fails closed) or simply "no header to echo"
+ * (session-bound wizard mutations, where a session token also validates).
+ */
+export function readCsrfToken(): string | null {
+  if (typeof document === 'undefined' || !document.cookie) return null;
+  for (const part of document.cookie.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    if (part.slice(0, eq).trim() !== CSRF_COOKIE_NAME) continue;
+    const raw = part.slice(eq + 1).trim();
+    if (!raw) return null;
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  }
+  return null;
+}
+
+/**
+ * Attach `X-CSRF-Token` to `headers` when `method` is state-changing and a
+ * CSRF cookie is present. Safe (GET) methods never carry the header, so
+ * the GET context load that issues the cookie stays header-free. Returns
+ * the echoed token (or null) so strict callers (invite accept) can fail
+ * closed before sending when no cookie was issued.
+ */
+export function attachCsrfToken(
+  headers: Record<string, string>,
+  method: string,
+): string | null {
+  if (!STATE_CHANGING_METHODS.has(method.toUpperCase())) return null;
+  const token = readCsrfToken();
+  if (token) headers[CSRF_HEADER_NAME] = token;
+  return token;
 }
 
 export interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   /** Bootstrap credential value; attached verbatim, never logged. */
   bearer?: string | null;
@@ -193,6 +255,11 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   } else if (opts.idempotencyKey) {
     headers['Idempotency-Key'] = opts.idempotencyKey;
   }
+  // CSRF double-submit echo (TKT-277): Ops requires X-CSRF-Token to equal
+  // the issued csprng.tenant.csrf cookie on POST/PUT/PATCH/DELETE. Safe
+  // (GET) methods never carry the header; when no cookie has been issued
+  // the request goes without it and Ops rejects it (fail-closed server-side).
+  attachCsrfToken(headers, method);
 
   let res: Response;
   try {
@@ -201,6 +268,7 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
       headers,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
       signal: opts.signal,
+      credentials: 'same-origin',
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err;
