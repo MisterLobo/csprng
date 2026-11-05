@@ -485,6 +485,42 @@ public static class TenantJourneyEndpoints
     // is CREATED at accept on the tenant origin (D8 invariants 1-4; see
     // AdminInviteAcceptService).
 
+    /// <summary>
+    /// Decodes an opaque record forgivingly: the @serenity-kit/opaque WASM
+    /// client emits base64url (URL-safe alphabet, padding optional), while
+    /// <see cref="Convert.FromBase64String(string)"/> accepts only the
+    /// standard alphabet with padding. Normalizes -_ to +/ and pads to a
+    /// multiple of 4; empty/invalid still maps to null (the generic
+    /// invalid_request denial at the call site).
+    /// </summary>
+    public static byte[]? DecodeOpaqueRecord(string? recordBase64)
+    {
+        if (string.IsNullOrWhiteSpace(recordBase64))
+        {
+            return null;
+        }
+        var normalized = recordBase64.Trim().Replace('-', '+').Replace('_', '/');
+        switch (normalized.Length % 4)
+        {
+            case 2:
+                normalized += "==";
+                break;
+            case 3:
+                normalized += "=";
+                break;
+            case 1:
+                return null;
+        }
+        try
+        {
+            return Convert.FromBase64String(normalized);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+
     private static async Task<IResult> GetInvitationView(
         HttpContext context,
         string token,
@@ -549,18 +585,7 @@ public static class TenantJourneyEndpoints
         // TKT-277k: the accept POST carries { email, record } — both
         // fields, record base64. A submission missing either is never
         // forwarded (public-shape violation, R2's shape class).
-        byte[]? opaqueRecord = null;
-        if (!string.IsNullOrWhiteSpace(recordBase64))
-        {
-            try
-            {
-                opaqueRecord = Convert.FromBase64String(recordBase64);
-            }
-            catch (FormatException)
-            {
-                opaqueRecord = null;
-            }
-        }
+        var opaqueRecord = DecodeOpaqueRecord(recordBase64);
         if (string.IsNullOrWhiteSpace(email) || opaqueRecord is null || opaqueRecord.Length == 0)
         {
             await denials.DenyInvalidRequestAsync(context, origin.Value, token);

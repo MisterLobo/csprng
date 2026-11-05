@@ -76,7 +76,7 @@ public sealed class SessionFixation : IClassFixture<WebApplicationFactory<Progra
             Consumed: false));
     }
 
-    private static HttpRequestMessage AcceptRequest(string token, string? forgedSessionId = null)
+    private static HttpRequestMessage AcceptRequest(string token, string? forgedSessionId = null, string record = "AQID")
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/v1/invitations/{token}/accept");
         request.Headers.Host = TenantHost;
@@ -89,7 +89,7 @@ public sealed class SessionFixation : IClassFixture<WebApplicationFactory<Progra
         }
         request.Headers.Add("Cookie", cookies);
         request.Headers.Add("X-CSRF-Token", csrf);
-        request.Content = JsonContent.Create(new { email = InviteeEmail, record = "AQID" });
+        request.Content = JsonContent.Create(new { email = InviteeEmail, record });
         return request;
     }
 
@@ -219,5 +219,45 @@ public sealed class SessionFixation : IClassFixture<WebApplicationFactory<Progra
         var retry = await client.SendAsync(AcceptRequest(token));
         Assert.Equal(HttpStatusCode.NotFound, retry.StatusCode);
         Console.WriteLine($"Passed {nameof(TokenAndSessionNeverConcurrent)}");
+    }
+
+    // ---------- base64url opaque records (opaque WASM client) ----------
+
+    [Theory]
+    [InlineData("AQID", "010203")]               // standard, padded-equivalent
+    [InlineData("-__-", "FBFFFE")]                // URL-safe alphabet
+    [InlineData("AQ", "01")]                     // unpadded (was "AQ==")
+    [InlineData("AQI", "0102")]                  // unpadded (was "AQI=")
+    [InlineData("-w", "FB")]                     // URL-safe + unpadded
+    public void DecodeOpaqueRecordAcceptsBase64Url(string record, string expectedHex)
+    {
+        Assert.Equal(
+            Convert.FromHexString(expectedHex),
+            TenantJourneyEndpoints.DecodeOpaqueRecord(record));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("!!!")]
+    [InlineData("A")]                                          // length % 4 == 1: never valid
+    public void DecodeOpaqueRecordRejectsInvalid(string? record)
+    {
+        Assert.Null(TenantJourneyEndpoints.DecodeOpaqueRecord(record));
+    }
+
+    [Theory]
+    [InlineData("-__-")]
+    [InlineData("AQI")]
+    public async Task AcceptSucceedsWithBase64UrlOrUnpaddedRecord(string record)
+    {
+        var token = UniqueToken();
+        SeedInvite(token);
+        using var client = CreateEdgeClient();
+
+        var response = await client.SendAsync(AcceptRequest(token, record: record));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.NotNull(ExtractSessionCookie(response));
     }
 }
