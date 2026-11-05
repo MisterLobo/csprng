@@ -537,3 +537,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-316b](TKT-316b-tenant-admin-integrations-build.md) | Tenant-admin onboard Slice B build — integrations config UI only, secrets masked, backend stubbed (child of TKT-316) | feature | frontend, security | open | P4 |
 | [TKT-316c](TKT-316c-tenant-admin-branding-cert-directory-build.md) | Tenant-admin onboard Slice C build — branding/certifications/public-directory (child of TKT-316) | feature | frontend | open | P5 |
 | [TKT-316d](TKT-316d-tenant-admin-consent-dashboard-build.md) | Tenant-admin onboard Slice D build — consent stub + dashboard shell, static mock data labeled (child of TKT-316) | feature | frontend | open | P5 |
+| [TKT-317](TKT-317-ops-token-store-production-adapter.md) | Ops token-store production adapter reading Core pending admin invites | feature | backend, security | draft | P3 |
