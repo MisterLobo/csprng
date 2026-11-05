@@ -69,6 +69,7 @@ TKT-207r wired the production composition: `SIGNAL_JETSTREAM_URL` set → `creat
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-11-04 | **AC bars re-barred onto executable evidence (supersedes the cut AC1-AC3 bars).** | The test file rtc_jetstream_ca named at the cut never landed, so those bars are un-runnable. AC1-AC3 now pass on: cargo build -p signal exit 0, grep for NATS_TLS_CA/add_root_certificates (proves the env read + fail-closed shape), and the TKT-207r hermetic wiring suite rtc_jetstream_wiring (3 passed) as the no-regression proof. | Land a new rtc_jetstream_ca integration test here (rejected: env reads do not serialize across tests in one binary; the options seam + build are the honest hermetic evidence for a 6-line change) |
 | 2026-11-04 | **Cut as TKT-207s under the 207 family: the `NATS_TLS_CA` loader is a child of TKT-207r's wiring, not a 207r amendment.** | The defect (no CA loading) is in 207r's wired code, but 207r is `done` and closed — reopening it would rewrite a closed slice; a new lettered child keeps the fix narrow and auditable, and the parent roll-up records it. | Amend 207r in place (rejected: closed tickets are not rewritten; a child is the honest record) |
+| 2026-11-05 | **SHA backfill (PM sweep): `## Files touched` `this commit` rows superseded by dated rows above with the real SHA.** | Cut, implementation and close landed in one commit `efcef4071868781d8c0f24b8dd950c3bf35d329d` (4 files, `git show --stat` verified: `jetstream_lifecycle.rs`, ticket, README, parent). Existing rows left standing per append-only. | Rewrite in place (rejected: append-only) |
 
 ## Acceptance criteria
 
@@ -106,6 +107,10 @@ Executed 2026-11-04 (fix lane, working tree before commit):
 | docs/tickets/TKT-207s-signal-jetstream-ca-loader.md | cut + close evidence (this file) | this commit |
 | docs/tickets/README.md | index row (PM-owned; mirrored here in the same pass) | this commit |
 | docs/tickets/TKT-207-live-session-connect.md | parent subticket-map row | this commit |
+| apps/signal/src/rtc/signaling/jetstream_lifecycle.rs | `connect_jetstream`: `NATS_TLS_CA` env read - SHA backfill: single cut+impl+close commit, verified `git show --stat` | efcef4071868781d8c0f24b8dd950c3bf35d329d |
+| docs/tickets/TKT-207s-signal-jetstream-ca-loader.md | cut + close evidence (this file) - SHA backfill: single cut+impl+close commit, verified `git show --stat` | efcef4071868781d8c0f24b8dd950c3bf35d329d |
+| docs/tickets/README.md | index row (PM-owned; mirrored here in the same pass) - SHA backfill: single cut+impl+close commit, verified `git show --stat` | efcef4071868781d8c0f24b8dd950c3bf35d329d |
+| docs/tickets/TKT-207-live-session-connect.md | parent subticket-map row - SHA backfill: single cut+impl+close commit, verified `git show --stat` | efcef4071868781d8c0f24b8dd950c3bf35d329d |
 
 ## Risks / open questions
 
