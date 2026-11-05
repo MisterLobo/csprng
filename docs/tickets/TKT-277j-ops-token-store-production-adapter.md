@@ -60,6 +60,88 @@ The Ops admin accept endpoints resolve a CLI-issued `b2.org_admin` invite token 
 - **SUPERSEDES the direct-Postgres read seam above (2026-11-05): restated read seam (RPC fields, Ops-side keying unchanged).** The production adapter polls the `GetPendingAdminInvites` enumeration RPC at startup and every 5 minutes and calls `IAdminInviteTokenStore.Add` with `AdminInviteRecord(TokenHash = AdminAcceptDenial.HashToken(item.Token), TenantId = item.TenantId, Role = item.Role, Email = normalized item.Email, ExpiresAt = item.ExpiresAt, Consumed = false)` for each listed item (supersedes the per-token `ResolvePendingInvite` polling shape, 2026-11-05 pass 4). Ops-side keying is unchanged — records are keyed ONLY by `AdminAcceptDenial.HashToken` and no plaintext token is stored ([AdminAcceptDenialAudit.cs](../../apps/ops/AdminEdge/AdminAcceptDenialAudit.cs#L63)). The explicit Postgres column list (`… email …`) is replaced by the RPC field set; there is no direct Ops read of the `pending_admin_invites` table for email. Fail-closed is unchanged: unknown/expired/consumed (= absent from the enumeration list) or undecryptable rows register nothing, `TryView`/`TryAccept` return false onto the ONE generic `invite_not_found` denial, and registration failures surface as an empty store — never a fabricated accept. Supersedes Plan step 1's "direct read-only Postgres seam" phrasing.
 - **Registration cadence (2026-11-05, sufficiency criterion; wording corrected 2026-11-05 pass 4 — ~~registers at issuance~~ struck): startup + 5-min polling via `Add`, refreshed at startup and every 5 minutes.** The adapter polls `GetPendingAdminInvites` at startup, then every 5 minutes (and on demand via the same refresh entry point). A token issued after the last sync denies generic inside the window — correct but confusing — so the staleness window is capped at 5 minutes and recorded here and in `## Risks`.
 
+## New-RPC contract (TKT-277j, committed before implementation)
+
+The full contracts for the two new RPCs on `TenantJourneyService`
+(`proto/csprng/tenant/v1/tenant.proto`, served on core `:50051`
+alongside the existing journey RPCs). Proto, Core service, and the Ops
+client are implemented to match this section exactly; contract detail
+is not at implementer discretion — an unstated RPC shape is a
+pre-flight failure. Transport: mesh-internal ops→core hop,
+GrpcChannel insecure, no app-layer TLS, mesh-managed mTLS per D6(d)
+(same posture as `TenantJourneyGrpcBackend`); no bootstrap session is
+required on these RPCs. Email in every response is decrypted
+server-side via Transit `pii-email` from `encrypted_email` and
+trimmed + lowercased; the row plaintext `email` column (always the
+empty string from the CLI) is never returned. `TenantId` is
+`tenants.id` resolved server-side from the row `tenant_slug`.
+
+### Service additions
+
+```proto
+service TenantJourneyService {
+  rpc ResolvePendingInvite(ResolvePendingInviteRequest)
+      returns (ResolvePendingInviteResponse);
+  rpc GetPendingAdminInvites(GetPendingAdminInvitesRequest)
+      returns (GetPendingAdminInvitesResponse);
+}
+```
+
+### ResolvePendingInvite (per-token resolution)
+
+```proto
+message ResolvePendingInviteRequest {
+  string token = 1; // RAW token over the mesh-internal channel;
+                    // never logged; plaintext equality lookup
+                    // (tenant_identity_bun lookup shape)
+}
+
+message ResolvePendingInviteResponse {
+  string tenant_id = 1;
+  string role = 2;       // e.g. b2.org_admin
+  string email = 3;      // bound email, decrypted server-side
+  google.protobuf.Timestamp expires_at = 4;
+}
+```
+
+- No `Token` and no `Consumed` field in the response (consumed rows
+  are destroyed at accept, so absence is consumed).
+- Error semantics: unknown, expired, or slug-unresolvable token →
+  `NotFound` with the generic `invite_not_found: invite not found`
+  message (no oracle, token never echoed). Undecryptable row or
+  unwired store → `Unavailable` with the generic `internal error`
+  message. Fail-closed throughout.
+
+### GetPendingAdminInvites (enumeration; the adapter's poll source)
+
+```proto
+message GetPendingAdminInvitesRequest {
+  // No input: the adapter polls the whole list at startup + every
+  // 5 minutes and registers each item via IAdminInviteTokenStore.Add.
+}
+
+message PendingAdminInvite {
+  string token = 1; // for Ops-side HashToken keying only;
+                    // never persisted or logged there
+  string tenant_id = 2;
+  string role = 3;
+  string email = 4; // decrypted server-side per row
+  google.protobuf.Timestamp expires_at = 5;
+}
+
+message GetPendingAdminInvitesResponse {
+  repeated PendingAdminInvite invites = 1;
+}
+```
+
+- No `Consumed` field anywhere in the contract: pending rows are
+  destroyed on accept, so absence from the list IS consumed.
+- Listing semantics: unconsumed, unexpired rows only (`expires_at`
+  in the future); undecryptable or slug-unresolvable rows are skipped
+  (fail-closed — they register nothing downstream); an unwired store
+  is `Unavailable`/`internal error`. A failed poll registers nothing
+  in the Ops store.
+
 ## Plan
 
 1. backend-lead: implement the production adapter (`apps/ops/AdminEdge/` or its sibling registration file) polling the Core `GetPendingAdminInvites` enumeration RPC at startup + every 5 minutes and registering hashed records via `IAdminInviteTokenStore.Add`; wire it in `AddTenantJourney` behind production composition, keeping the in-memory store for tests. — ~~reading `public.pending_admin_invites` via the read-only seam~~ (direct read superseded 2026-11-05); ~~resolving via per-token `ResolvePendingInvite` polling~~ (superseded 2026-11-05 pass 4 by enumeration).
@@ -89,6 +171,7 @@ The Ops admin accept endpoints resolve a CLI-issued `b2.org_admin` invite token 
 | 2026-11-05 | Pass-5 enumeration reconciliation F2 (supersedes per-token ResolvePendingInvite remnants in the Implementation Read seam line, the Files touched adapter description, and the Risks supersession notes; struck in place with evidence preserved, Decision-log history rows untouched): each remnant is now annotated to the GetPendingAdminInvites enumeration RPC (ResolvePendingInvite family) — the adapter polls that list RPC at startup and every 5 minutes and registers each listed item, TenantId comes per item from that list, and the gRPC client for that list RPC replaces the direct Postgres read. | Pass-4 moved the operative seam to enumeration but left those three operative sections still naming single-token ResolvePendingInvite resolution, so an implementer reading them would wire the wrong RPC shape. | Rewriting the supersession notes outright (rejected: evidence must survive strikethrough); leaving the remnants as historical only (rejected: they sit in operative sections, not the Decision log) |
 | 2026-11-05 | Pass-5 cleanup F3 (cleans the Implementation bound-email bullet mid-text; pass-4 corrections kept): the remaining unstruck pass-2 Core hashes server-side wording in that bullet is struck in place, consistent with the pass-4 plaintext lookup correction that follows it in the same bullet and with the Keying and hygiene bullet. | The unstruck pass-2 wording contradicted the pass-4 correction in the same bullet and the plaintext tenant_identity_bun lookup shape, leaving two operative mechanisms in one bullet. | Deleting the pass-2 clause outright (rejected: strikethrough preserves the evidence trail); editing the pass-4 correction text (rejected: it is already correct) |
 | 2026-11-05 | Promotion pre-flight ACCEPT (pass 6, terminal) + the two non-blocking wording nits landed in this same commit: Status draft to open. (a) The per-token Lookup remnants flagged as a conflicting presented-token contract — the unstruck Core plaintext-token-lookup where-token sentence in the Implementation Keying and hygiene bullet and the same sentence in the B1 bullet pass-4 corrections — are struck in place with strikethrough preserved. (b) The issuance-time registration phrasing in the Risks FIXED line is struck in place and replaced with startup + 5-min polling registration wording. | Pass 6 verdicts were both ACCEPT: technical lane grade B, lifecycle PASS, across 6 passes, so the pre-flight bar for promotion is met. The B1 supersession chain stands in a straight line: direct Postgres reading of the row's empty-string email (rejected as binding an empty email), renamed to the per-token ResolvePendingInvite decrypt RPC, renamed to the GetPendingAdminInvites enumeration RPC (pass 4, with the Consumed field dropped since absence from the list IS consumed). The disclosed frozen pass-3 cell edit — the struck-in-place only word inside the B1 Decision-log row, acknowledged in the pass-3 row and disclosed as a frozen defect in the pass-4 row — stands unchanged; this pass makes no Decision-log cell edits. The Lookup remnants conflicted with the operative enumeration contract (no-input RPC, no presented token on the polling path), and issuance-time registration misstates the fixed startup + poll cadence, so both were struck with evidence preserved. | Rewriting the old Decision-log rows (rejected: append-only logs forbid rewriting); deleting the struck text outright (rejected: evidence must survive); changing any AC, reordering any section, or touching any other operative text (rejected: brief freezes those — nits only, no AC changes, no section reordering) |
+| 2026-11-05 | New-RPC contract committed in-ticket before proto/codegen: full message and RPC definitions for GetPendingAdminInvites and ResolvePendingInvite (names, field numbers/types, request/response, error semantics) added as the New-RPC contract section; proto/codegen/Core/Ops implemented to match it exactly. No deviation from the declared field set: enumeration items are Token/TenantId/Role/Email/ExpiresAt, Resolve returns TenantId/Role/Email/ExpiresAt, and no Consumed field exists anywhere — the section formalizes message and field-number detail the declared set left unstated, it does not change any declared field. | An unstated RPC shape is a pre-flight failure and contract detail is not at implementer discretion, so the message names (PendingAdminInvite item, ResolvePendingInviteRequest/Response, GetPendingAdminInvitesRequest/Response), field numbers, and the NotFound/Unavailable error semantics are now fixed in the ticket that owns them, with the implementation verified against that section. | Leaving the shape to implementer discretion (rejected: pre-flight failure); silently changing a declared field (rejected: would be recorded here as a dated decision instead — none was needed) |
 
 ## Acceptance criteria
 

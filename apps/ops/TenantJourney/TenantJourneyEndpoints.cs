@@ -26,6 +26,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace CsPrng.Ops.TenantJourney;
@@ -52,8 +53,23 @@ public static class TenantJourneyServiceCollectionExtensions
             sp.GetRequiredService<ILogger<TenantJourneyService>>()));
 
         services.AddSingleton<InMemoryAdminInviteTokenStore>();
+        // TKT-277j: the production adapter replaces the empty
+        // in-memory singleton registration behind IAdminInviteTokenStore.
+        // It delegates to the SAME InMemory instance (so tests seeding
+        // via the concrete store stay visible), and as IHostedService
+        // it polls Core GetPendingAdminInvites at startup + every
+        // 5 minutes, registering hashed records. Fail-closed: a failed
+        // poll registers nothing.
+        services.AddSingleton<CorePendingAdminInviteClient>(sp => new CorePendingAdminInviteClient(
+            sp.GetRequiredService<TenantJourneyOptions>()));
+        services.AddSingleton<ProductionAdminInviteTokenStoreAdapter>(sp => new ProductionAdminInviteTokenStoreAdapter(
+            sp.GetRequiredService<InMemoryAdminInviteTokenStore>(),
+            sp.GetRequiredService<CorePendingAdminInviteClient>(),
+            sp.GetRequiredService<ILogger<ProductionAdminInviteTokenStoreAdapter>>()));
         services.AddSingleton<IAdminInviteTokenStore>(
-            sp => sp.GetRequiredService<InMemoryAdminInviteTokenStore>());
+            sp => sp.GetRequiredService<ProductionAdminInviteTokenStoreAdapter>());
+        services.AddSingleton<IHostedService>(
+            sp => sp.GetRequiredService<ProductionAdminInviteTokenStoreAdapter>());
         services.AddSingleton<AdminInviteAcceptService>();
         services.AddSingleton<InMemoryAdminJourneyAuditSink>();
         services.AddSingleton<IAdminJourneyAuditSink>(

@@ -61,6 +61,21 @@ service TenantJourneyService {
 
   // GET /v1/tenants/{slug}/invitations. Token-free views.
   rpc ListInvitations(ListInvitationsRequest) returns (ListInvitationsResponse);
+
+  // TKT-277j: resolve one pending admin invite by its raw token.
+  // Core decrypts the bound email server-side via Transit `pii-email`
+  // and returns the record fields; the plaintext token is never logged
+  // and is not present in this response. Unknown/expired tokens are
+  // NOT_FOUND (consumed rows are destroyed at accept, so absence is
+  // consumed). Mesh-internal ops→core hop only.
+  rpc ResolvePendingInvite(ResolvePendingInviteRequest) returns (ResolvePendingInviteResponse);
+
+  // TKT-277j: enumerate all unconsumed, unexpired pending admin invites
+  // so the Ops adapter can poll and register them at startup + every
+  // 5 minutes. Each item carries the raw Token for Ops-side HashToken
+  // keying only (never persisted or logged); Email is decrypted
+  // server-side per row. No Consumed field: absence IS consumed.
+  rpc GetPendingAdminInvites(GetPendingAdminInvitesRequest) returns (GetPendingAdminInvitesResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -265,4 +280,44 @@ message ListInvitationsRequest {
 
 message ListInvitationsResponse {
   repeated InvitationView invitations = 1;
+}
+
+// ---------------------------------------------------------------------------
+// TKT-277j — ResolvePendingInvite / GetPendingAdminInvites
+// (public.pending_admin_invites, models.PendingAdminInvite; email decrypted
+// server-side via Transit `pii-email` from encrypted_email — the row's
+// plaintext `email` column is always '' from the CLI, so it is never used).
+// ---------------------------------------------------------------------------
+
+// ResolvePendingInviteRequest carries the RAW token over the mesh-internal
+// ops→core channel. Core looks it up by plaintext token equality
+// (tenant_identity_bun lookup shape); the token is never logged.
+message ResolvePendingInviteRequest {
+  string token = 1;
+}
+
+message ResolvePendingInviteResponse {
+  string tenant_id = 1; // tenants.id resolved from the row's tenant_slug
+  string role = 2;      // e.g. b2.org_admin
+  string email = 3;     // bound email, decrypted server-side
+  google.protobuf.Timestamp expires_at = 4;
+}
+
+// GetPendingAdminInvitesRequest takes no input: the adapter polls the whole
+// unconsumed, unexpired list at startup + every 5 minutes.
+message GetPendingAdminInvitesRequest {
+}
+
+// PendingAdminInvite is one enumerated item. Token is returned for
+// Ops-side HashToken keying only and is never persisted or logged there.
+message PendingAdminInvite {
+  string token = 1;
+  string tenant_id = 2;
+  string role = 3;
+  string email = 4; // decrypted server-side per row
+  google.protobuf.Timestamp expires_at = 5;
+}
+
+message GetPendingAdminInvitesResponse {
+  repeated PendingAdminInvite invites = 1;
 }

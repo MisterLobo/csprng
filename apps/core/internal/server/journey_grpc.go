@@ -72,6 +72,27 @@ type JourneyGRPCServer struct {
 	// if nil, audit calls are no-ops and the legacy ad-hoc log
 	// lines remain as a fallback.
 	Audit audit.AuditLogger
+
+	// PendingDB is the shared Bun handle used ONLY for the
+	// platform-global public.pending_admin_invites reads (TKT-277j).
+	// Nil in hermetic tests, which inject the Pending* seams below
+	// instead — the RPCs fail closed (Unavailable) when no source
+	// is wired, never fabricating a record.
+	PendingDB *bun.DB
+
+	// PendingDecrypt decrypts L3 `pii-email` ciphertext server-side
+	// (TKT-277j). Nil selects production: OpenBao Transit `pii-email`
+	// via the env-built client (fail-closed, same shape as
+	// journey.Service.decryptEmail). Tests inject a fake that
+	// reverses `fake:<email>` ciphertext. Never logged.
+	PendingDecrypt func(ctx context.Context, ciphertext string) (string, error)
+
+	// PendingList / PendingPeek are the hermetic seams for the
+	// TKT-277j RPCs: they return pending rows (explicit shape, no DB)
+	// so unit tests run with no infra. When set they take precedence
+	// over PendingDB. Production leaves them nil.
+	PendingList func(ctx context.Context) ([]pendingAdminInviteRow, error)
+	PendingPeek func(ctx context.Context, token string) (*pendingAdminInviteRow, error)
 }
 
 // newJourneyService builds the process-local journey stack for

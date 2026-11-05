@@ -19,15 +19,17 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	TenantJourneyService_SlugAvailable_FullMethodName    = "/csprng.tenant.v1.TenantJourneyService/SlugAvailable"
-	TenantJourneyService_CreateTenant_FullMethodName     = "/csprng.tenant.v1.TenantJourneyService/CreateTenant"
-	TenantJourneyService_GetTenant_FullMethodName        = "/csprng.tenant.v1.TenantJourneyService/GetTenant"
-	TenantJourneyService_PatchTenant_FullMethodName      = "/csprng.tenant.v1.TenantJourneyService/PatchTenant"
-	TenantJourneyService_GetStatus_FullMethodName        = "/csprng.tenant.v1.TenantJourneyService/GetStatus"
-	TenantJourneyService_Complete_FullMethodName         = "/csprng.tenant.v1.TenantJourneyService/Complete"
-	TenantJourneyService_Retry_FullMethodName            = "/csprng.tenant.v1.TenantJourneyService/Retry"
-	TenantJourneyService_CreateInvitation_FullMethodName = "/csprng.tenant.v1.TenantJourneyService/CreateInvitation"
-	TenantJourneyService_ListInvitations_FullMethodName  = "/csprng.tenant.v1.TenantJourneyService/ListInvitations"
+	TenantJourneyService_SlugAvailable_FullMethodName          = "/csprng.tenant.v1.TenantJourneyService/SlugAvailable"
+	TenantJourneyService_CreateTenant_FullMethodName           = "/csprng.tenant.v1.TenantJourneyService/CreateTenant"
+	TenantJourneyService_GetTenant_FullMethodName              = "/csprng.tenant.v1.TenantJourneyService/GetTenant"
+	TenantJourneyService_PatchTenant_FullMethodName            = "/csprng.tenant.v1.TenantJourneyService/PatchTenant"
+	TenantJourneyService_GetStatus_FullMethodName              = "/csprng.tenant.v1.TenantJourneyService/GetStatus"
+	TenantJourneyService_Complete_FullMethodName               = "/csprng.tenant.v1.TenantJourneyService/Complete"
+	TenantJourneyService_Retry_FullMethodName                  = "/csprng.tenant.v1.TenantJourneyService/Retry"
+	TenantJourneyService_CreateInvitation_FullMethodName       = "/csprng.tenant.v1.TenantJourneyService/CreateInvitation"
+	TenantJourneyService_ListInvitations_FullMethodName        = "/csprng.tenant.v1.TenantJourneyService/ListInvitations"
+	TenantJourneyService_ResolvePendingInvite_FullMethodName   = "/csprng.tenant.v1.TenantJourneyService/ResolvePendingInvite"
+	TenantJourneyService_GetPendingAdminInvites_FullMethodName = "/csprng.tenant.v1.TenantJourneyService/GetPendingAdminInvites"
 )
 
 // TenantJourneyServiceClient is the client API for TenantJourneyService service.
@@ -83,6 +85,19 @@ type TenantJourneyServiceClient interface {
 	CreateInvitation(ctx context.Context, in *CreateInvitationRequest, opts ...grpc.CallOption) (*CreateInvitationResponse, error)
 	// GET /v1/tenants/{slug}/invitations. Token-free views.
 	ListInvitations(ctx context.Context, in *ListInvitationsRequest, opts ...grpc.CallOption) (*ListInvitationsResponse, error)
+	// TKT-277j: resolve one pending admin invite by its raw token.
+	// Core decrypts the bound email server-side via Transit `pii-email`
+	// and returns the record fields; the plaintext token is never logged
+	// and is not present in this response. Unknown/expired tokens are
+	// NOT_FOUND (consumed rows are destroyed at accept, so absence is
+	// consumed). Mesh-internal ops→core hop only.
+	ResolvePendingInvite(ctx context.Context, in *ResolvePendingInviteRequest, opts ...grpc.CallOption) (*ResolvePendingInviteResponse, error)
+	// TKT-277j: enumerate all unconsumed, unexpired pending admin invites
+	// so the Ops adapter can poll and register them at startup + every
+	// 5 minutes. Each item carries the raw Token for Ops-side HashToken
+	// keying only (never persisted or logged); Email is decrypted
+	// server-side per row. No Consumed field: absence IS consumed.
+	GetPendingAdminInvites(ctx context.Context, in *GetPendingAdminInvitesRequest, opts ...grpc.CallOption) (*GetPendingAdminInvitesResponse, error)
 }
 
 type tenantJourneyServiceClient struct {
@@ -183,6 +198,26 @@ func (c *tenantJourneyServiceClient) ListInvitations(ctx context.Context, in *Li
 	return out, nil
 }
 
+func (c *tenantJourneyServiceClient) ResolvePendingInvite(ctx context.Context, in *ResolvePendingInviteRequest, opts ...grpc.CallOption) (*ResolvePendingInviteResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolvePendingInviteResponse)
+	err := c.cc.Invoke(ctx, TenantJourneyService_ResolvePendingInvite_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tenantJourneyServiceClient) GetPendingAdminInvites(ctx context.Context, in *GetPendingAdminInvitesRequest, opts ...grpc.CallOption) (*GetPendingAdminInvitesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPendingAdminInvitesResponse)
+	err := c.cc.Invoke(ctx, TenantJourneyService_GetPendingAdminInvites_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // TenantJourneyServiceServer is the server API for TenantJourneyService service.
 // All implementations must embed UnimplementedTenantJourneyServiceServer
 // for forward compatibility.
@@ -236,6 +271,19 @@ type TenantJourneyServiceServer interface {
 	CreateInvitation(context.Context, *CreateInvitationRequest) (*CreateInvitationResponse, error)
 	// GET /v1/tenants/{slug}/invitations. Token-free views.
 	ListInvitations(context.Context, *ListInvitationsRequest) (*ListInvitationsResponse, error)
+	// TKT-277j: resolve one pending admin invite by its raw token.
+	// Core decrypts the bound email server-side via Transit `pii-email`
+	// and returns the record fields; the plaintext token is never logged
+	// and is not present in this response. Unknown/expired tokens are
+	// NOT_FOUND (consumed rows are destroyed at accept, so absence is
+	// consumed). Mesh-internal ops→core hop only.
+	ResolvePendingInvite(context.Context, *ResolvePendingInviteRequest) (*ResolvePendingInviteResponse, error)
+	// TKT-277j: enumerate all unconsumed, unexpired pending admin invites
+	// so the Ops adapter can poll and register them at startup + every
+	// 5 minutes. Each item carries the raw Token for Ops-side HashToken
+	// keying only (never persisted or logged); Email is decrypted
+	// server-side per row. No Consumed field: absence IS consumed.
+	GetPendingAdminInvites(context.Context, *GetPendingAdminInvitesRequest) (*GetPendingAdminInvitesResponse, error)
 	mustEmbedUnimplementedTenantJourneyServiceServer()
 }
 
@@ -272,6 +320,12 @@ func (UnimplementedTenantJourneyServiceServer) CreateInvitation(context.Context,
 }
 func (UnimplementedTenantJourneyServiceServer) ListInvitations(context.Context, *ListInvitationsRequest) (*ListInvitationsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListInvitations not implemented")
+}
+func (UnimplementedTenantJourneyServiceServer) ResolvePendingInvite(context.Context, *ResolvePendingInviteRequest) (*ResolvePendingInviteResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResolvePendingInvite not implemented")
+}
+func (UnimplementedTenantJourneyServiceServer) GetPendingAdminInvites(context.Context, *GetPendingAdminInvitesRequest) (*GetPendingAdminInvitesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPendingAdminInvites not implemented")
 }
 func (UnimplementedTenantJourneyServiceServer) mustEmbedUnimplementedTenantJourneyServiceServer() {}
 func (UnimplementedTenantJourneyServiceServer) testEmbeddedByValue()                              {}
@@ -456,6 +510,42 @@ func _TenantJourneyService_ListInvitations_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TenantJourneyService_ResolvePendingInvite_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolvePendingInviteRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantJourneyServiceServer).ResolvePendingInvite(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantJourneyService_ResolvePendingInvite_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantJourneyServiceServer).ResolvePendingInvite(ctx, req.(*ResolvePendingInviteRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TenantJourneyService_GetPendingAdminInvites_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPendingAdminInvitesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantJourneyServiceServer).GetPendingAdminInvites(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantJourneyService_GetPendingAdminInvites_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantJourneyServiceServer).GetPendingAdminInvites(ctx, req.(*GetPendingAdminInvitesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // TenantJourneyService_ServiceDesc is the grpc.ServiceDesc for TenantJourneyService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -498,6 +588,14 @@ var TenantJourneyService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListInvitations",
 			Handler:    _TenantJourneyService_ListInvitations_Handler,
+		},
+		{
+			MethodName: "ResolvePendingInvite",
+			Handler:    _TenantJourneyService_ResolvePendingInvite_Handler,
+		},
+		{
+			MethodName: "GetPendingAdminInvites",
+			Handler:    _TenantJourneyService_GetPendingAdminInvites_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

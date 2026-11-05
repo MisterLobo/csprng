@@ -1,0 +1,231 @@
+package server
+
+// TKT-277j — ResolvePendingInvite / GetPendingAdminInvites on
+// TenantJourneyService (core :50051, mesh-internal only).
+//
+// The Ops admin accept endpoints need CLI-issued b2.org_admin invites
+// (public.pending_admin_invites, models.PendingAdminInvite) keyed by
+// token hash in the edge store. The row's plaintext `email` column is
+// always empty (the CLI writes it empty; send_invite.go) — plaintext lives
+// only in `encrypted_email` (L3 `pii-email` ciphertext). Core therefore
+// decrypts server-side via Transit and returns only plaintext fields:
+//
+//	ResolvePendingInvite:    { TenantId, Role, Email, ExpiresAt }
+//	GetPendingAdminInvites:  { Token, TenantId, Role, Email, ExpiresAt }[]
+//
+// No Consumed field: pending rows are destroyed on accept, so absence
+// from the enumeration IS consumed. TenantId is resolved from the row's
+// tenant_slug via Svc.Tenants.FindBySlug; an unresolvable slug fails
+// closed (the row is skipped / NotFound — never a fabricated id).
+// The raw token is never logged and, for ResolvePendingInvite, is not
+// present in the response at all. Ops keys records solely by
+// AdminAcceptDenial.HashToken(token) on its side.
+//
+// Transport posture matches TenantJourneyGrpcBackend (D6(d)):
+// mesh-internal, GrpcChannel insecure, no app-layer TLS, mesh-managed
+// mTLS. No bootstrap session is required here: this is a mesh-internal
+// enumeration/resolution surface for the Ops adapter, not a tenant
+// journey act, and the adapter presents no bootstrap bearer.
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
+	"github.com/csprng/core/internal/journey"
+	"github.com/csprng/core/internal/openbao"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+// pendingAdminInviteRow is the explicit-shape read of one
+// public.pending_admin_invites row (never SELECT *; the plaintext
+// Email column is carried only to mirror the model — it is always empty
+// from the CLI and is NEVER returned; the bound email comes from
+// decrypting EncryptedEmail).
+type pendingAdminInviteRow struct {
+	ID             string
+	TenantSlug     string
+	Email          string
+	EncryptedEmail []byte
+	Role           string
+	Token          string
+	ExpiresAt      time.Time
+}
+
+const selectPendingAdminInvitesSQL = `
+SELECT id::text, tenant_slug, email, encrypted_email, role, token, expires_at
+FROM public.pending_admin_invites
+WHERE expires_at > NOW()
+`
+
+const selectPendingAdminInviteByTokenSQL = `
+SELECT id::text, tenant_slug, email, encrypted_email, role, token, expires_at
+FROM public.pending_admin_invites
+WHERE token = ? AND expires_at > NOW()
+`
+
+func (s *JourneyGRPCServer) pendingRows(ctx context.Context) ([]pendingAdminInviteRow, error) {
+	if s.PendingList != nil {
+		return s.PendingList(ctx)
+	}
+	if s.PendingDB == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	var rows []pendingAdminInviteRow
+	err := s.PendingDB.NewRaw(selectPendingAdminInvitesSQL).Scan(ctx, &rows)
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	return rows, nil
+}
+
+func (s *JourneyGRPCServer) pendingByToken(ctx context.Context, token string) (*pendingAdminInviteRow, error) {
+	if token == "" {
+		return nil, status.Error(codes.NotFound, "invite_not_found: invite not found")
+	}
+	if s.PendingPeek != nil {
+		row, err := s.PendingPeek(ctx, token)
+		if err != nil {
+			// Seams signal a miss with any error; collapse to the
+			// generic NotFound (no oracle, token never echoed).
+			return nil, status.Error(codes.NotFound, "invite_not_found: invite not found")
+		}
+		if row == nil || row.ExpiresAt.Before(time.Now()) {
+			return nil, status.Error(codes.NotFound, "invite_not_found: invite not found")
+		}
+		return row, nil
+	}
+	if s.PendingDB == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	var rows []pendingAdminInviteRow
+	if err := s.PendingDB.NewRaw(selectPendingAdminInviteByTokenSQL, token).Scan(ctx, &rows); err != nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	if len(rows) == 0 {
+		return nil, status.Error(codes.NotFound, "invite_not_found: invite not found")
+	}
+	return &rows[0], nil
+}
+
+// decryptPendingEmail resolves ciphertext through the injected seam or,
+// in production, OpenBao Transit `pii-email` (env-built client,
+// fail-closed, same shape as journey.Service.decryptEmail). Empty
+// ciphertext is a failure (no plaintext fallback to row.Email, which
+// the CLI writes as empty).
+func (s *JourneyGRPCServer) decryptPendingEmail(ctx context.Context, ciphertext string) (string, error) {
+	if strings.TrimSpace(ciphertext) == "" {
+		return "", fmt.Errorf("pending invite: missing encrypted email")
+	}
+	if s.PendingDecrypt != nil {
+		return s.PendingDecrypt(ctx, ciphertext)
+	}
+	cfg := openbao.TransitClientConfig{
+		Addr:       os.Getenv("OPENBAO_ADDR"),
+		Token:      os.Getenv("OPENBAO_TOKEN"),
+		CACertPath: os.Getenv("OPENBAO_CACERT"),
+		Timeout:    10 * time.Second,
+	}
+	client, err := openbao.NewTransitClient(cfg)
+	if err != nil {
+		return "", fmt.Errorf("pending invite decrypt: build transit client: %w", err)
+	}
+	pt, err := client.DecryptEmail(ciphertext)
+	if err != nil {
+		return "", fmt.Errorf("pending invite decrypt: %w", err)
+	}
+	return string(pt), nil
+}
+
+func (s *JourneyGRPCServer) tenantIDForSlug(ctx context.Context, slug string) (string, error) {
+	if s == nil || s.Svc == nil || s.Svc.Tenants == nil {
+		return "", fmt.Errorf("pending invite: tenant store unavailable")
+	}
+	t, err := s.Svc.Tenants.FindBySlug(ctx, slug)
+	if err != nil {
+		return "", err
+	}
+	if t == nil || t.ID == "" {
+		return "", journey.ErrTenantNotFound
+	}
+	return t.ID, nil
+}
+
+// ResolvePendingInvite implements the per-token RPC. The token travels
+// only in the request; it is never logged and never returned.
+func (s *JourneyGRPCServer) ResolvePendingInvite(ctx context.Context, req *tenantv1.ResolvePendingInviteRequest) (*tenantv1.ResolvePendingInviteResponse, error) {
+	if s == nil || s.Svc == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	token := ""
+	if req != nil {
+		token = req.GetToken()
+	}
+	row, err := s.pendingByToken(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	tenantID, err := s.tenantIDForSlug(ctx, row.TenantSlug)
+	if err != nil {
+		if errors.Is(err, journey.ErrTenantNotFound) || errors.Is(err, sql.ErrNoRows) {
+			return nil, status.Error(codes.NotFound, "invite_not_found: invite not found")
+		}
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	email, err := s.decryptPendingEmail(ctx, string(row.EncryptedEmail))
+	if err != nil {
+		// Undecryptable: fail closed, generic — never the row's
+		// empty plaintext email, never a fabricated record.
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	return &tenantv1.ResolvePendingInviteResponse{
+		TenantId:  tenantID,
+		Role:      row.Role,
+		Email:     strings.ToLower(strings.TrimSpace(email)),
+		ExpiresAt: timestamppb.New(row.ExpiresAt),
+	}, nil
+}
+
+// GetPendingAdminInvites implements the enumeration RPC the Ops adapter
+// polls at startup + every 5 minutes. Undecryptable or slug-unresolvable
+// rows are skipped (fail-closed: they register nothing downstream);
+// expired rows are excluded by the EXISTS/query predicate, and consumed
+// rows are absent by destroy-on-accept semantics.
+func (s *JourneyGRPCServer) GetPendingAdminInvites(ctx context.Context, req *tenantv1.GetPendingAdminInvitesRequest) (*tenantv1.GetPendingAdminInvitesResponse, error) {
+	if s == nil || s.Svc == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	rows, err := s.pendingRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*tenantv1.PendingAdminInvite, 0, len(rows))
+	for _, row := range rows {
+		if !row.ExpiresAt.After(time.Now()) {
+			continue
+		}
+		tenantID, terr := s.tenantIDForSlug(ctx, row.TenantSlug)
+		if terr != nil {
+			continue
+		}
+		email, derr := s.decryptPendingEmail(ctx, string(row.EncryptedEmail))
+		if derr != nil {
+			continue
+		}
+		out = append(out, &tenantv1.PendingAdminInvite{
+			Token:     row.Token,
+			TenantId:  tenantID,
+			Role:      row.Role,
+			Email:     strings.ToLower(strings.TrimSpace(email)),
+			ExpiresAt: timestamppb.New(row.ExpiresAt),
+		})
+	}
+	return &tenantv1.GetPendingAdminInvitesResponse{Invites: out}, nil
+}

@@ -1322,7 +1322,7 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// detached context inside the journey executor; attach the platform
 	// audit emission here where deps.PlatformAudit is in scope.
 	attachJourneySettleAudit(journeySvc, deps.PlatformAudit)
-	tenantv1.RegisterTenantJourneyServiceServer(grpcServer, &JourneyGRPCServer{Svc: journeySvc, Bootstrap: authSvc.Bootstrap, Audit: deps.PlatformAudit})
+	tenantv1.RegisterTenantJourneyServiceServer(grpcServer, &JourneyGRPCServer{Svc: journeySvc, Bootstrap: authSvc.Bootstrap, Audit: deps.PlatformAudit, PendingDB: bunDBHandle})
 
 	// TKT-106j: SemanticRetrieval (csprng.search.v1) on :50051,
 	// mesh-internal only (same ADR-005 trust boundary as AuthService
