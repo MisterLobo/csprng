@@ -4,8 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>
-      Tenant Admin Onboarding — Dashboard (stub) · Tenant Admin Onboard · CSPRNG
+      Tenant Admin Onboarding — Dashboard (dummy mockup) · Tenant Admin Onboard
+      · CSPRNG
     </title>
+    <!--
+      MOCK DATA: every number, name, booking, and activity row on this page is
+      invented sample filler for a design-only dummy dashboard. Nothing here
+      is live data, nothing is fetched, and no control works. Earnings stay
+      anonymized (wireframes earnings-privacy rule); exact figures belong on
+      the payout page, never here.
+    -->
     <style>
       :root {
         --color-primary-600: #667eea;
@@ -38,13 +46,120 @@
         min-height: 100vh;
         line-height: 1.5;
       }
+      .layout {
+        display: flex;
+        min-height: 100vh;
+      }
+      /* Sidebar chrome (family tokens, layout-only addition) */
+      .sidebar {
+        width: 232px;
+        flex-shrink: 0;
+        background: var(--color-gray-900);
+        color: var(--color-gray-200);
+        padding: 24px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+      }
+      .sidebar .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-weight: 700;
+        font-size: 15px;
+        color: #fff;
+      }
+      .sidebar .brand-mark {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600),
+          var(--color-primary-700)
+        );
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+      }
+      .sidebar nav ul {
+        list-style: none;
+      }
+      .sidebar nav a {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 9px 12px;
+        border-radius: 8px;
+        color: var(--color-gray-300);
+        text-decoration: none;
+        font-size: 14px;
+        font-weight: 500;
+      }
+      .sidebar nav a.active {
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600),
+          var(--color-primary-700)
+        );
+        color: #fff;
+      }
+      .sidebar .side-user {
+        margin-top: auto;
+        border-top: 1px solid var(--color-gray-700);
+        padding-top: 16px;
+        font-size: 13px;
+      }
+      /* Topbar chrome */
+      .topbar {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        background: #fff;
+        border-bottom: 1px solid var(--color-gray-200);
+        padding: 12px 28px;
+      }
+      .topbar input[type='search'] {
+        flex: 1;
+        max-width: 380px;
+        padding: 8px 12px;
+        border: 1px solid var(--color-gray-300);
+        border-radius: 8px;
+        font-size: 14px;
+        background: var(--color-gray-50);
+      }
+      .topbar .spacer {
+        flex: 1;
+      }
+      .btn {
+        padding: 8px 16px;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 600;
+        border: 1px solid var(--color-gray-300);
+        background: #fff;
+        color: var(--color-gray-700);
+        cursor: not-allowed;
+      }
+      .btn-primary {
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600),
+          var(--color-primary-700)
+        );
+        color: #fff;
+        border: none;
+      }
+      /* Main shell (family classes below) */
       .app-shell {
+        flex: 1;
         max-width: 1200px;
         margin: 0 auto;
         padding: 32px 24px;
       }
       .header {
-        margin-bottom: 32px;
+        margin-bottom: 24px;
       }
       .header h1 {
         font-size: 28px;
@@ -85,39 +200,74 @@
         background: #f3f4f6;
         color: #4b5563;
       }
-      .steps {
-        display: flex;
-        gap: 6px;
-        margin: 24px 0 8px;
-        flex-wrap: wrap;
+      .badge-mock {
+        background: #fef3c7;
+        color: #92400e;
       }
-      .steps span {
-        padding: 6px 12px;
-        border-radius: 999px;
+      .dummy-banner {
+        background: #fff7ed;
+        border: 1px solid var(--color-warning);
+        border-left: 4px solid var(--color-warning);
+        padding: 12px 16px;
+        border-radius: 8px;
+        margin-bottom: 24px;
+        font-size: 13px;
+        color: #78350f;
+      }
+      .dummy-banner strong {
+        color: #92400e;
+      }
+      .mock-note {
         font-size: 12px;
-        font-weight: 600;
+        color: var(--color-gray-500);
+        margin-top: 8px;
+      }
+      .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 16px;
+        margin-bottom: 24px;
+      }
+      .kpi {
         background: #fff;
         border: 1px solid var(--color-gray-200);
+        border-radius: 14px;
+        padding: 20px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+      }
+      .kpi .kpi-label {
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
         color: var(--color-gray-500);
       }
-      .steps span.now {
-        background: linear-gradient(
-          135deg,
-          var(--color-primary-600),
-          var(--color-primary-700)
-        );
-        color: #fff;
-        border: none;
+      .kpi .kpi-value {
+        font-size: 30px;
+        font-weight: 700;
+        color: var(--color-gray-900);
+        margin-top: 4px;
       }
-      .steps span.done {
-        background: #ecfdf5;
+      .kpi .kpi-delta {
+        font-size: 13px;
+        margin-top: 2px;
+      }
+      .delta-up {
         color: #047857;
-        border: none;
+      }
+      .delta-down {
+        color: #b91c1c;
       }
       .grid {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
         gap: 24px;
+      }
+      .grid-2 {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 24px;
+        margin-top: 24px;
       }
       .card {
         background: #fff;
@@ -156,38 +306,6 @@
         font-size: 14px;
         color: var(--color-gray-600);
       }
-      .card-body p {
-        margin-bottom: 12px;
-      }
-      .field {
-        margin-bottom: 16px;
-      }
-      .field label {
-        display: block;
-        font-size: 13px;
-        font-weight: 600;
-        color: var(--color-gray-800);
-        margin-bottom: 4px;
-      }
-      .field .hint {
-        font-size: 12px;
-        color: var(--color-gray-500);
-        margin-top: 4px;
-      }
-      .field input,
-      .field select {
-        width: 100%;
-        padding: 10px 12px;
-        border: 1px solid var(--color-gray-300);
-        border-radius: 8px;
-        font-size: 14px;
-        color: var(--color-gray-800);
-        background: #fff;
-      }
-      .field input[readonly] {
-        background: var(--color-gray-50);
-        color: var(--color-gray-500);
-      }
       .tag {
         display: inline-block;
         font-size: 11px;
@@ -198,64 +316,118 @@
         margin-left: 8px;
         vertical-align: middle;
       }
-      .tag-pre {
-        background: #eef2ff;
-        color: var(--color-primary-700);
-      }
-      .tag-you {
-        background: #ecfdf5;
-        color: #047857;
-      }
       .tag-lock {
         background: #fef3c7;
         color: #92400e;
       }
-      .step-list {
+      .chip {
+        display: inline-block;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        padding: 2px 8px;
+        border-radius: 999px;
+      }
+      .chip-confirmed {
+        background: #ecfdf5;
+        color: #047857;
+      }
+      .chip-pending {
+        background: #fef3c7;
+        color: #92400e;
+      }
+      .chip-held {
+        background: #eef2ff;
+        color: var(--color-primary-700);
+      }
+      .chip-cancelled {
+        background: #fef2f2;
+        color: #b91c1c;
+      }
+      table.data {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+      table.data th {
+        text-align: left;
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--color-gray-500);
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--color-gray-200);
+      }
+      table.data td {
+        padding: 10px;
+        border-bottom: 1px solid var(--color-gray-100);
+        color: var(--color-gray-700);
+      }
+      table.data tr:last-child td {
+        border-bottom: none;
+      }
+      .activity {
         list-style: none;
       }
-      .step-list li {
+      .activity li {
         padding: 10px 0;
         border-bottom: 1px solid var(--color-gray-100);
         display: flex;
-        gap: 14px;
-        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 13px;
       }
-      .step-list li:last-child {
+      .activity li:last-child {
         border-bottom: none;
       }
-      .step-num {
-        width: 28px;
-        height: 28px;
-        border-radius: 50%;
+      .activity .when {
+        color: var(--color-gray-400);
+        white-space: nowrap;
+      }
+      .progress-row {
+        margin-bottom: 16px;
+      }
+      .progress-row .progress-head {
+        display: flex;
+        justify-content: space-between;
+        font-size: 13px;
+        color: var(--color-gray-700);
+        margin-bottom: 6px;
+      }
+      .progress-track {
+        height: 8px;
+        border-radius: 999px;
+        background: var(--color-gray-100);
+        overflow: hidden;
+      }
+      .progress-fill {
+        height: 100%;
+        border-radius: 999px;
         background: linear-gradient(
           135deg,
           var(--color-primary-600),
           var(--color-primary-700)
         );
-        color: #fff;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        font-weight: 700;
-        font-size: 12px;
-        flex-shrink: 0;
       }
-      .step-label {
-        font-weight: 600;
-        color: var(--color-gray-800);
-        font-size: 14px;
-        margin-bottom: 2px;
+      .health-dot {
+        display: inline-block;
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        margin-right: 8px;
       }
-      .step-desc {
-        color: var(--color-gray-500);
-        font-size: 13px;
+      .dot-ok {
+        background: var(--color-success);
+      }
+      .dot-warn {
+        background: var(--color-warning);
       }
       .callout {
         background: #fff7ed;
         border-left: 4px solid var(--color-warning);
         padding: 16px 16px 16px 20px;
         border-radius: 8px;
-        margin-top: 8px;
+        margin-top: 24px;
       }
       .callout-title {
         font-weight: 600;
@@ -277,48 +449,6 @@
       .callout-info p {
         color: #3730a3;
       }
-      .snippet {
-        background: var(--color-gray-900);
-        color: #e5e7eb;
-        border-radius: 8px;
-        padding: 14px 16px;
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        font-size: 12px;
-        overflow-x: auto;
-        margin-top: 8px;
-      }
-      .snippet .key {
-        color: #60a5fa;
-      }
-      .snippet .str {
-        color: #a3e635;
-      }
-      .snippet .comment {
-        color: var(--color-gray-400);
-      }
-      .btn-row {
-        display: flex;
-        gap: 12px;
-        margin-top: 24px;
-      }
-      .btn {
-        padding: 10px 20px;
-        border-radius: 8px;
-        font-size: 14px;
-        font-weight: 600;
-        border: 1px solid var(--color-gray-300);
-        background: #fff;
-        color: var(--color-gray-700);
-      }
-      .btn-primary {
-        background: linear-gradient(
-          135deg,
-          var(--color-primary-600),
-          var(--color-primary-700)
-        );
-        color: #fff;
-        border: none;
-      }
       .footer-bar {
         margin-top: 48px;
         padding-top: 20px;
@@ -329,10 +459,13 @@
         font-size: 12px;
         color: var(--color-gray-400);
       }
-      .footer-bar a {
-        color: var(--color-primary-600);
-        text-decoration: none;
-        font-weight: 500;
+      @media (max-width: 860px) {
+        .sidebar {
+          display: none;
+        }
+        .grid-2 {
+          grid-template-columns: 1fr;
+        }
       }
       @media (max-width: 640px) {
         .app-shell {
@@ -348,100 +481,453 @@
     </style>
   </head>
   <body>
-    <div class="app-shell">
-      <div class="header">
-        <h1>Tenant Admin Onboarding — Dashboard (stub)</h1>
-        <div class="subtitle">
-          STUB — placeholder cards only. Tenant-admin dashboard preview:
-          bookings summary, anonymized earnings, and read-only system health. No
-          real metrics are shown.
+    <div class="layout">
+      <!-- Sidebar chrome — inert navigation (dummy dashboard) -->
+      <aside class="sidebar" aria-label="Tenant admin navigation (mock)">
+        <div class="brand"><span class="brand-mark">C</span> CSPRNG Tenant</div>
+        <nav>
+          <ul>
+            <li><a href="#" class="active">▦ Dashboard</a></li>
+            <li><a href="#">▤ Bookings</a></li>
+            <li><a href="#">◷ Calendar</a></li>
+            <li><a href="#">◈ Team</a></li>
+            <li><a href="#">▣ Billing</a></li>
+            <li><a href="#">✎ Branding</a></li>
+            <li><a href="#">⚙ Settings</a></li>
+            <li><a href="#">♥ System health</a></li>
+          </ul>
+        </nav>
+        <div class="side-user">
+          <div>Mock Tenant Admin</div>
+          <span class="badge badge-admin">b2.org_admin</span>
         </div>
-        <div class="badge-row">
-          <span class="badge badge-platform">B2 Organization Admin</span
-          ><span class="badge badge-admin">Tenant Admin / Ops</span
-          ><span class="badge badge-neutral">Dashboard · Stub</span>
-        </div>
-      </div>
-      <div class="steps">
-        <span class="done">1 · Welcome</span
-        ><span class="done">2 · Organization</span
-        ><span class="done">3 · Team</span><span class="done">4 · Billing</span
-        ><span class="done">5 · Settings</span
-        ><span class="done">6 · Complete</span
-        ><span class="now">7 · Branding</span>
-      </div>
-      <div class="grid">
-        <div class="card">
-          <h2>
-            <span class="card-icon">▤</span>Bookings summary
-            <span class="tag tag-lock">STUB — placeholder</span>
-          </h2>
-          <div class="card-body">
-            <div class="snippet">
-              <span class="comment"
-                ># placeholder cards — NO real metrics are shown in this
-                mockup</span
-              ><br />
-              [ upcoming bookings&nbsp;&nbsp;: — ]<br />
-              [ past bookings&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;: — ]<br />
-              [ pending holds&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;: — ]
+      </aside>
+
+      <div style="flex: 1; min-width: 0">
+        <!-- Topbar chrome — inert controls (dummy dashboard) -->
+        <header class="topbar">
+          <input
+            type="search"
+            placeholder="Search bookings, clients… (mock)"
+            readonly
+          />
+          <span class="badge badge-mock">Mock data</span>
+          <span class="spacer"></span>
+          <button class="btn" disabled>Export</button>
+          <button class="btn btn-primary" disabled>New booking</button>
+        </header>
+
+        <main class="app-shell">
+          <div class="dummy-banner">
+            <strong>Dummy dashboard — no functionality.</strong> This page is a
+            design-only visual mockup: every control is inert, nothing is
+            fetched, and all values are invented mock data (see the
+            <code>MOCK DATA</code> note in the page source).
+          </div>
+
+          <div class="header">
+            <h1>Tenant Admin — Dashboard (dummy mockup)</h1>
+            <div class="subtitle">
+              Tenant-admin dashboard preview: bookings summary, anonymized
+              earnings, and read-only system health. STUB — no real metrics are
+              shown; sample values below are invented mock data.
             </div>
-            <div class="hint">
-              Placeholder cards only; no invented numbers, rates, or counts
-              appear anywhere on this page.
+            <div class="badge-row">
+              <span class="badge badge-platform">B2 Organization Admin</span
+              ><span class="badge badge-admin">Tenant Admin / Ops</span
+              ><span class="badge badge-neutral">Dashboard · Stub</span
+              ><span class="badge badge-mock">Mock data</span>
             </div>
           </div>
-        </div>
-        <div class="card">
-          <h2>
-            <span class="card-icon">◈</span>Earnings (anonymized)
-            <span class="tag tag-lock">STUB — placeholder</span>
-          </h2>
-          <div class="card-body">
-            <div class="snippet">
-              <span class="comment"
-                ># anonymized on dashboards per wireframes; exact figures on
-                payout page</span
-              ><br />
-              [ anonymized earnings card — no amount shown ]
+
+          <!-- KPI cards — invented sample values, labeled mock -->
+          <section class="kpi-grid" aria-label="Key metrics (mock)">
+            <div class="kpi">
+              <div class="kpi-label">Bookings (30d)</div>
+              <div class="kpi-value">128</div>
+              <div class="kpi-delta delta-up">▲ 12% vs prior period</div>
             </div>
-            <div class="hint">
-              Earnings are anonymized in dashboards; detailed statements live on
-              the payout page (wireframes). No amounts are invented here.
+            <div class="kpi">
+              <div class="kpi-label">Upcoming this week</div>
+              <div class="kpi-value">24</div>
+              <div class="kpi-delta">3 pending holds</div>
             </div>
-          </div>
-        </div>
-        <div class="card">
-          <h2>
-            <span class="card-icon">♥</span>System health (read-only)
-            <span class="tag tag-lock">STUB — placeholder</span>
-          </h2>
-          <div class="card-body">
-            <div class="snippet">
-              <span class="comment"
-                ># read-only status — no tenant data accessed</span
-              ><br />
-              [ system health — read-only placeholder ]
+            <div class="kpi">
+              <div class="kpi-label">Earnings (anonymized)</div>
+              <div class="kpi-value">•••</div>
+              <div class="kpi-delta">
+                Anonymized on dashboards; exact on payout page
+              </div>
             </div>
-            <div class="hint">
-              Read-only status view; it accesses no tenant data (wireframes
-              system-health row).
+            <div class="kpi">
+              <div class="kpi-label">Utilization</div>
+              <div class="kpi-value">76%</div>
+              <div class="kpi-delta delta-down">▼ 4% vs prior period</div>
             </div>
-          </div>
-        </div>
-        <div class="callout callout-info">
-          <div class="callout-title">Tenant-session perimeter</div>
-          <p>
-            Operated by <code>b2.org_admin</code> on the tenant origin with the
-            tenant session cookie (same gating as <code>/settings</code> and
-            <code>/provisioning</code>). The bootstrap credential is
-            B1/founder-only and is never used here.
+          </section>
+          <p class="mock-note">
+            Mock data — dummy dashboard, no functionality. KPI values above are
+            invented samples; earnings amount is deliberately not shown
+            (anonymized per wireframes).
           </p>
-        </div>
-      </div>
-      <div class="footer-bar">
-        <span>UI Mockup · Design-only · Not a production route</span>
-        <span>Refs: TKT-313 · docs/design/tenant-admin-onboard/</span>
+
+          <!-- Charts — pure inline SVG, no JS -->
+          <div class="grid">
+            <div class="card">
+              <h2>
+                <span class="card-icon">▤</span>Bookings by day
+                <span class="tag tag-lock">MOCK DATA</span>
+              </h2>
+              <svg
+                viewBox="0 0 320 140"
+                width="100%"
+                height="140"
+                role="img"
+                aria-label="Mock bar chart: bookings by day"
+              >
+                <rect
+                  x="10"
+                  y="70"
+                  width="28"
+                  height="60"
+                  rx="3"
+                  fill="#667eea"
+                />
+                <rect
+                  x="52"
+                  y="50"
+                  width="28"
+                  height="80"
+                  rx="3"
+                  fill="#667eea"
+                />
+                <rect
+                  x="94"
+                  y="30"
+                  width="28"
+                  height="100"
+                  rx="3"
+                  fill="#764ba2"
+                />
+                <rect
+                  x="136"
+                  y="60"
+                  width="28"
+                  height="70"
+                  rx="3"
+                  fill="#667eea"
+                />
+                <rect
+                  x="178"
+                  y="20"
+                  width="28"
+                  height="110"
+                  rx="3"
+                  fill="#764ba2"
+                />
+                <rect
+                  x="220"
+                  y="45"
+                  width="28"
+                  height="85"
+                  rx="3"
+                  fill="#667eea"
+                />
+                <rect
+                  x="262"
+                  y="35"
+                  width="28"
+                  height="95"
+                  rx="3"
+                  fill="#764ba2"
+                />
+                <line
+                  x1="0"
+                  y1="130"
+                  x2="320"
+                  y2="130"
+                  stroke="#e5e7eb"
+                  stroke-width="1"
+                />
+              </svg>
+              <p class="mock-note">
+                Mon–Sun, invented sample shape. Mock data.
+              </p>
+            </div>
+
+            <div class="card">
+              <h2>
+                <span class="card-icon">◈</span>Weekly trend
+                <span class="tag tag-lock">MOCK DATA</span>
+              </h2>
+              <svg
+                viewBox="0 0 320 140"
+                width="100%"
+                height="140"
+                role="img"
+                aria-label="Mock area chart: weekly trend"
+              >
+                <path
+                  d="M0,110 C40,95 60,60 100,70 C140,80 160,40 200,45 C240,50 270,30 320,25 L320,140 L0,140 Z"
+                  fill="#eef2ff"
+                  stroke="#667eea"
+                  stroke-width="2"
+                />
+                <line
+                  x1="0"
+                  y1="130"
+                  x2="320"
+                  y2="130"
+                  stroke="#e5e7eb"
+                  stroke-width="1"
+                />
+              </svg>
+              <p class="mock-note">
+                Last 8 weeks, invented sample shape. Mock data.
+              </p>
+            </div>
+
+            <div class="card">
+              <h2>
+                <span class="card-icon">◐</span>Booking status mix
+                <span class="tag tag-lock">MOCK DATA</span>
+              </h2>
+              <svg
+                viewBox="0 0 160 160"
+                width="160"
+                height="160"
+                role="img"
+                aria-label="Mock donut chart: booking status mix"
+              >
+                <circle
+                  cx="80"
+                  cy="80"
+                  r="60"
+                  fill="none"
+                  stroke="#e5e7eb"
+                  stroke-width="22"
+                />
+                <circle
+                  cx="80"
+                  cy="80"
+                  r="60"
+                  fill="none"
+                  stroke="#667eea"
+                  stroke-width="22"
+                  stroke-dasharray="226 377"
+                  transform="rotate(-90 80 80)"
+                />
+                <circle
+                  cx="80"
+                  cy="80"
+                  r="60"
+                  fill="none"
+                  stroke="#764ba2"
+                  stroke-width="22"
+                  stroke-dasharray="94 377"
+                  stroke-dashoffset="-226"
+                  transform="rotate(-90 80 80)"
+                />
+                <circle
+                  cx="80"
+                  cy="80"
+                  r="60"
+                  fill="none"
+                  stroke="#f59e0b"
+                  stroke-width="22"
+                  stroke-dasharray="57 377"
+                  stroke-dashoffset="-320"
+                  transform="rotate(-90 80 80)"
+                />
+                <text
+                  x="80"
+                  y="76"
+                  text-anchor="middle"
+                  font-size="15"
+                  font-weight="700"
+                  fill="#111827"
+                >
+                  128
+                </text>
+                <text
+                  x="80"
+                  y="94"
+                  text-anchor="middle"
+                  font-size="10"
+                  fill="#6b7280"
+                >
+                  mock total
+                </text>
+              </svg>
+              <p class="mock-note">
+                Confirmed 60% · Held 25% · Pending 15% (mock). Mock data.
+              </p>
+            </div>
+
+            <div class="card">
+              <h2>
+                <span class="card-icon">♥</span>System health (read-only)
+                <span class="tag tag-lock">MOCK DATA</span>
+              </h2>
+              <div class="card-body">
+                <p>
+                  <span class="health-dot dot-ok"></span>Booking engine —
+                  operational
+                </p>
+                <p>
+                  <span class="health-dot dot-ok"></span>Calendar sync —
+                  operational
+                </p>
+                <p>
+                  <span class="health-dot dot-warn"></span>Payment webhooks —
+                  degraded (mock)
+                </p>
+                <p class="mock-note">
+                  Read-only status view; it accesses no tenant data (wireframes
+                  system-health row). Status shown is mock.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tables / lists -->
+          <div class="grid-2">
+            <div class="card">
+              <h2>
+                <span class="card-icon">▤</span>Upcoming bookings
+                <span class="tag tag-lock">MOCK DATA</span>
+              </h2>
+              <table class="data">
+                <thead>
+                  <tr>
+                    <th>Client</th>
+                    <th>Service</th>
+                    <th>When</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Mock Client A</td>
+                    <td>Initial consult</td>
+                    <td>Mon 10:00</td>
+                    <td><span class="chip chip-confirmed">Confirmed</span></td>
+                  </tr>
+                  <tr>
+                    <td>Mock Client B</td>
+                    <td>Follow-up</td>
+                    <td>Mon 14:30</td>
+                    <td><span class="chip chip-confirmed">Confirmed</span></td>
+                  </tr>
+                  <tr>
+                    <td>Mock Client C</td>
+                    <td>Assessment</td>
+                    <td>Tue 09:00</td>
+                    <td><span class="chip chip-pending">Pending</span></td>
+                  </tr>
+                  <tr>
+                    <td>Mock Client D</td>
+                    <td>Review session</td>
+                    <td>Wed 11:00</td>
+                    <td><span class="chip chip-held">Held</span></td>
+                  </tr>
+                  <tr>
+                    <td>Mock Client E</td>
+                    <td>Initial consult</td>
+                    <td>Thu 16:00</td>
+                    <td><span class="chip chip-cancelled">Cancelled</span></td>
+                  </tr>
+                </tbody>
+              </table>
+              <p class="mock-note">
+                Invented sample rows. Mock data — dummy dashboard, no
+                functionality.
+              </p>
+            </div>
+
+            <div class="card">
+              <h2>
+                <span class="card-icon">◷</span>Recent activity
+                <span class="tag tag-lock">MOCK DATA</span>
+              </h2>
+              <ul class="activity">
+                <li>
+                  <span>Booking confirmed — Mock Client A</span
+                  ><span class="when">2h ago</span>
+                </li>
+                <li>
+                  <span>Hold placed — Mock Client D</span
+                  ><span class="when">5h ago</span>
+                </li>
+                <li>
+                  <span>Team invite accepted (mock)</span
+                  ><span class="when">Yesterday</span>
+                </li>
+                <li>
+                  <span>Payout statement ready (mock)</span
+                  ><span class="when">Yesterday</span>
+                </li>
+                <li>
+                  <span>Calendar sync completed (mock)</span
+                  ><span class="when">2d ago</span>
+                </li>
+              </ul>
+              <p class="mock-note">Invented sample rows. Mock data.</p>
+            </div>
+          </div>
+
+          <!-- Progress bars -->
+          <div class="card" style="margin-top: 24px">
+            <h2>
+              <span class="card-icon">▦</span>Setup &amp; utilization
+              <span class="tag tag-lock">MOCK DATA</span>
+            </h2>
+            <div class="progress-row">
+              <div class="progress-head">
+                <span>Onboarding checklist</span><span>6 / 7 steps</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" style="width: 86%"></div>
+              </div>
+            </div>
+            <div class="progress-row">
+              <div class="progress-head">
+                <span>Weekly slot utilization</span><span>76%</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" style="width: 76%"></div>
+              </div>
+            </div>
+            <div class="progress-row" style="margin-bottom: 0">
+              <div class="progress-head">
+                <span>Profile completeness</span><span>92%</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" style="width: 92%"></div>
+              </div>
+            </div>
+            <p class="mock-note">
+              Percentages are invented sample values. Mock data.
+            </p>
+          </div>
+
+          <div class="callout callout-info">
+            <div class="callout-title">Tenant-session perimeter</div>
+            <p>
+              Operated by <code>b2.org_admin</code> on the tenant origin with
+              the tenant session cookie (same gating as
+              <code>/settings</code> and <code>/provisioning</code>). The
+              bootstrap credential is B1/founder-only and is never used here.
+            </p>
+          </div>
+
+          <div class="footer-bar">
+            <span>UI Mockup · Design-only · Not a production route</span>
+            <span
+              >Refs: TKT-313 · TKT-314 · docs/design/tenant-admin-onboard/</span
+            >
+          </div>
+        </main>
       </div>
     </div>
   </body>
