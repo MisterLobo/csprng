@@ -110,6 +110,7 @@ node scripts/gate-doc-integrity.mjs --quiet  → exit 0, REGRESSION 0
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-11-05 | frontend-testing | Testing gate: AC1-AC11 verbatim + scoped jest with coverage + tsc/eslint (HEAD a03e475d5a72bd44ea69d983417ba6ae00247976) | PASS — AC1 routes-ok, AC2 0, AC3 middleware 1/spec 6, AC4 exactly 5 frozen-client methods, AC5 3 patch shapes (org {name, industry: ind} via tenantKey, billing {plan}, settings {timezone, currency, website}; org patch-line slug 0), AC6 0, AC7 roster 2/forbidden 0, AC8 jest 2 suites/32 tests exit 0, AC9 tsc exit 0, AC10 doc-integrity exit 0 REGRESSION=0, AC11 0 backend paths (base de7fdb9e); coverage 87.92% lines/85.81% stmts/88.23% funcs/59% branch (tenant-onboard + middleware); eslint apps/admin scoped exit 0; no material issues, no Decision-log row |
 
 ## Risks / open questions
 
