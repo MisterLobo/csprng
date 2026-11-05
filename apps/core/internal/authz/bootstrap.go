@@ -573,7 +573,7 @@ type BootstrapRegistry struct {
 	// BootstrapConfig.Now) so hermetic tests can time-travel
 	// past TTL horizons. Set once before serving; never
 	// mutate while serving.
-	Now             func() time.Time
+	Now func() time.Time
 	// SessionTTL is the record lifetime horizon (TKT-088): expiry
 	// bumps on bind, unknown-JTI tombstones, and the subject-
 	// revocation horizon all derive from it. Zero or negative
