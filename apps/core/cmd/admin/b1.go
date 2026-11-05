@@ -70,7 +70,7 @@ Examples:
 	grantCmd.Flags().String("granted-by", "", "Granter user id (UUID of an active b1 admin; omit only for the root bootstrap on an empty table)")
 	b1Cmd.AddCommand(grantCmd)
 	b1Cmd.AddCommand(newMintBootstrapCmd())
-	b1Cmd.AddCommand(newResendInviteCmd())
+	b1Cmd.AddCommand(newSendInviteCmd())
 	return b1Cmd
 }
 
@@ -197,15 +197,15 @@ func (e *b1TransitEncryptor) EncryptEmail(_ context.Context, email string) (stri
 
 // DecryptEmail opens L3 ciphertext back to plaintext via the same
 // pii-email Transit key (the SMTP-boundary direction, TKT-128). It
-// satisfies the resend-invite emailDecryptor seam; callers must pass
+// satisfies the send-invite emailDecryptor seam; callers must pass
 // ciphertext only and never log or cache the plaintext.
 func (e *b1TransitEncryptor) DecryptEmail(_ context.Context, ciphertext string) (string, error) {
 	if e == nil || e.client == nil {
-		return "", fmt.Errorf("resend-invite: email decryptor has no Transit client")
+		return "", fmt.Errorf("send-invite: email decryptor has no Transit client")
 	}
 	pt, err := e.client.DecryptEmail(ciphertext)
 	if err != nil {
-		return "", fmt.Errorf("resend-invite: decrypt email: %w", err)
+		return "", fmt.Errorf("send-invite: decrypt email: %w", err)
 	}
 	return string(pt), nil
 }

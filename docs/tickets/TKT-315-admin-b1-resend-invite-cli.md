@@ -5,15 +5,47 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, security
-- **Status:** done
+- **Status:** in-progress
 - **Responsible agent:** backend-dev
-- **Agents (lifecycle):** backend-dev (author/cutter); backend-dev (implementer); (pending) testing; (pending) QA; (pending) closer
+- **Agents (lifecycle):** backend-dev (author/cutter); backend-dev (implementer); (pending) testing; (pending) QA; (pending) closer; backend-dev (implementer, reopened slice 2026-11-05)
 - **Created:** 2026-11-05
 - **Linked sessions:** `docs/sessions/2026-11-05.md`
 
 ## Goal
 
 An operator can re-deliver an existing, still-valid pending B1 first-admin invite (`public.pending_admin_invites`, role `b2.org_admin`) to its bound email by running `admin b1 resend-invite --tenant-slug <slug> --email <email>` from the admin CLI, reusing the row's existing bearer token and the journey email-delivery seam — with no new token store, no token rotation, and fail-closed refusal when the invite is missing, expired, or already accepted (destroyed).
+
+## Reopen addendum (2026-11-05 — rename to send-invite + idempotent ensure)
+
+This ticket is REOPENED (was `done` at close verdict 2026-11-05).
+The original sections above are preserved verbatim for history; the
+reopened slice SUPERSEDES the original Goal semantics as follows —
+the command is renamed from `resend-invite` to `send-invite` and its
+behaviour changes from re-deliver-only to idempotent ensure:
+
+- Pending row exists and is not expired → REUSED: the existing token
+  is re-delivered, no duplicate row is created (the `email_lookup`
+  UNIQUE constraint is respected; the fresh insert carries
+  `ON CONFLICT (email_lookup) DO NOTHING` so a lookup→insert race
+  reuses the winner's row instead of failing).
+- Pending row exists but is expired → the expired row is DELETED and
+  replaced by a fresh invite (new crypto-random 32-byte token in the
+  membership-token shape, expiry `now + 7d` mirroring the issuance
+  door's `pendingInviteTTL`).
+- No pending row (never issued, or already accepted — accepted rows
+  are destroyed at accept) → a fresh invite is created.
+
+Flags are unchanged (`--tenant-slug`, `--email`, `--app-base-url`).
+Files `resend_invite.go` / `resend_invite_test.go` are renamed to
+`send_invite.go` / `send_invite_test.go`; core symbols are renamed
+(`newSendInviteCmd`, `runSendInvite`, `sendPendingInvite`,
+`sendInviteOptions`, `sendInviteResult`, `sendQ*` constants); the
+result gains a `Status` field (`created` / `reused` / `regenerated`)
+and the stdout line becomes
+`invite sent: tenant_slug=<slug> role=b2.org_admin status=<status> expires_at=<RFC3339>`.
+No schema or migration change: the table, columns and UNIQUE
+constraints already exist, so the migration-policy chain is not
+triggered.
 
 ## Background / context
 
@@ -84,6 +116,12 @@ An operator can re-deliver an existing, still-valid pending B1 first-admin invit
 | 2026-11-05 | Role fixed to `b2.org_admin` with no `--role` flag | The task targets the B2 org-admin seat; a flag would let an operator resend invites for roles this tool's contract does not cover (e.g. member invites live in tenant schemas, not this table). The `$3` predicate pins it in SQL | `--role` flag: rejected — widens the contract beyond the tasked seat and invites querying the wrong population |
 | 2026-11-05 | Audit layer deferred to a follow-up ticket (not in this slice) | User instruction 2026-11-05 sequences it AFTER the resend CLI ("then add the audit layer afterwards"); bundling it here would widen the slice and delay the operator tool. Recorded in Risks as a named handoff | Include audit rows now: rejected — explicitly sequenced after this slice by the user; also the audit substrate is its own design surface |
 | 2026-11-05 | AC3 bar superseded: scoped to this ticket's touched files | `gofmt -l cmd/admin/` is NOT empty at HEAD — `b1_test.go` is gofmt-dirty in the committed tree (zero working-tree diff, untouched by this lane). Holding this ticket to a directory-wide clean bar would either fail a true implementation or force a drive-by reformat of another lane's file. The bar is therefore scoped to the four files this ticket touches; the pre-existing dirt is recorded here as a follow-up, not swept into this commit | Directory-wide bar (original AC3): rejected — unsatisfiable without drive-by churn; format b1_test.go inside this commit: rejected — out-of-slice file, own commit/follow-up |
+| 2026-11-05 | REOPENED: this done ticket is reopened for the send-invite rename + idempotent ensure slice (status done → in-progress, index mirrored) | The user correction 2026-11-05 directs reopening the existing ticket rather than cutting a new one, so no new TKT number exists and no TKT-317 was invented; the original done verdict and its AC1–AC7 evidence remain in history below and the reopened slice is proven by the new AC8–AC12 appended to the criteria list | Cut a new ticket: rejected — the user correction forbids inventing a new TKT number when the existing ticket covers resend-invite/send-invite |
+| 2026-11-05 | Command renamed `resend-invite` → `send-invite` (files, cobra Use, help text, error prefixes, symbols, root help line in admin.go, b1.go registration) | The user asked for the simpler name; `resend` described a re-delivery-only tool that this slice supersedes — the tool now ensures an invite exists, so the old name misleads operators into expecting a missing/expired invite to fail | Keep `resend-invite` as an alias: rejected — two names for one operator tool is ambiguity, and no caller in the tree references the old name (verified by grep over apps/core) |
+| 2026-11-05 | Idempotent ensure SUPERSEDES the original 're-issuance belongs to the B1 provisioning door' and 'expired → fail closed' decisions: live row reused as-is; expired row deleted then replaced; missing row (never issued / already accepted-and-destroyed) created fresh | The original contract forced operators into a second tool for the two shapes that dominate real use (invite never sent; invite expired) — an operator CLI that fails on both is not idempotent and not simple: one command that always leaves a live invite and delivers it matches the user's stated intent. Reuse still never rotates a live token and never extends a live expiry — the original no-rotation reasoning stands for the live path and is only superseded for expired/missing rows, where there is no live capability to protect | Keep fail-closed for missing/expired and point operators at CreatePendingAdminInvite: rejected — that door is not an operator CLI, and the reopen instruction explicitly requires create/reuse/regenerate semantics |
+| 2026-11-05 | Fresh invite shape mirrors the issuance door exactly: same column list as insertPendingAdminInviteSQL (id, tenant_slug, email, email_lookup, encrypted_email, role, token, expires_at, created_by, created_at), 32-byte crypto-rand base64-raw-url token (membership newInvitationToken shape), expiry now+7d (pendingInviteTTL), encrypted_email sealed from the folded --email via the Transit pii-email key | Converging on the issuance door's shape keeps one invite-row contract: accept, peek, and any future audit read the same columns with the same semantics; inventing a second shape would fork the pending-invite contract across two writers | Write a minimal row (skip the plaintext email column or the ciphertext): rejected — email is NOT NULL and encrypted_email is the only recipient resolution the send path accepts (TKT-128 boundary), so both are mandatory |
+| 2026-11-05 | Insert race handled by ON CONFLICT (email_lookup) DO NOTHING + re-lookup reuse, and expired-row replacement is delete-then-insert (not UPDATE in place) | email_lookup is UNIQUE platform-wide, so a concurrent send for the same (slug, email) can win between lookup and insert; DO NOTHING turns the loser into a reuse of the winner's live row instead of a unique-violation crash. Delete-then-insert (vs UPDATE token/expires_at in place) keeps row identity honest: the stale row's token dies with the row, and the new row is indistinguishable from a provisioning-door issuance | Plain INSERT without conflict handling: rejected — a duplicate-key error under concurrency, violating idempotency; UPDATE-in-place on expiry: rejected — silently mutates a capability row instead of issuing a fresh one, and masks the regeneration in audit |
+| 2026-11-05 | Live-row degradation preserved: live row with empty encrypted_email, undecryptable ciphertext, or empty token still fails closed (no send, no regeneration) | Regeneration is only for expired/missing rows: a live row whose ciphertext is backfill-pending must not be silently re-sealed from the operator's --email because that would bypass the TKT-128 decrypt-boundary decision the original ticket recorded; an undeliverable live invite is an operator-visible error, not a silent rotation | Re-seal/replace a live-but-undeliverable row: rejected — rotates a live capability without an expiry trigger and bypasses the ciphertext control |
 
 ## Acceptance criteria
 
@@ -94,6 +132,10 @@ An operator can re-deliver an existing, still-valid pending B1 first-admin invit
 - [x] AC5 — `cd apps/core && go test ./cmd/admin/ -run 'TestResendInvite' -v` → exit 0; PASS lines include happy-path (exactly one send, body contains the accept URL), missing-row refusal, expired refusal, decrypt-failure refusal, send-error failure, and nil-seam refusal — each asserting zero sends where refusal is required.
 - [x] AC6 — `cd apps/core && go build ./cmd/admin/` → exit 0.
 - [x] AC7 — `node scripts/gate-ticket-uniqueness.mjs` (repo root) → exit 0, PASS (315 maps to exactly one non-lettered file).
+- [ ] AC8 — `cd apps/core && go test ./cmd/admin/ -run 'TestSendInvite' -v -count=1` → exit 0; PASS lines include ReusesLiveInvite (status reused, stored token unchanged, exactly one row), CreatesFreshInvite (status created, expiry now+7d), AlreadyAcceptedCreatesFresh (destroyed row → created), RegeneratesExpiredInvite (status regenerated, stale token gone, one row), IdempotentAcrossRuns (created then reused, one row, identical bodies), and InsertRaceReusesWinner (status reused with the winner's token).
+- [ ] AC9 — `cd apps/core && go run ./cmd/admin b1 send-invite --help` → exit 0, output contains `send-invite` and `--tenant-slug`; `go run ./cmd/admin b1 resend-invite --help` → the old name no longer resolves.
+- [ ] AC10 — `cd apps/core && go test ./cmd/admin/... -count=1` → exit 0, all tests PASS; `go vet ./cmd/admin/...` → exit 0; `gofmt -l cmd/admin/send_invite.go cmd/admin/send_invite_test.go cmd/admin/b1.go cmd/admin/admin.go` → empty output.
+- [ ] AC11 — `node scripts/gate-doc-integrity.mjs` → exit 0, REGRESSION 0; `node scripts/gate-ticket-uniqueness.mjs` → exit 0 (315 still maps to exactly one non-lettered file).
 
 ## AC waivers
 
@@ -112,6 +154,12 @@ cd apps/core && go build ./cmd/admin/             → exit 0
 node scripts/gate-ticket-uniqueness.mjs           → exit 0, PASS (474 files, 307 unique IDs, 0 duplicates)
 node scripts/gate-doc-integrity.mjs --quiet       → exit 0, REGRESSION 0 (HISTORICAL-DISCLOSED 287 reported, untouched) — run read-only as implementer evidence; final gate remains with devops-qa
 node scripts/gate-ticket-scope-clarity.mjs        → exit 0, REGRESSION 0
+cd apps/core && go test ./cmd/admin/ -run 'TestSendInvite' -v -count=1 → exit 0, 15/15 PASS (ReusesLiveInvite, CreatesFreshInvite, AlreadyAcceptedCreatesFresh, RegeneratesExpiredInvite, IdempotentAcrossRuns, InsertRaceReusesWinner, WrongRoleUnreachable, EmptyCiphertextLiveRow, DecryptError, SendError, NilSeams, InvalidOptions, EmptyTokenLiveRow, RoleMismatchDefense, CmdWiring)
+cd apps/core && go test ./cmd/admin/... -count=1     → exit 0 (ok github.com/csprng/core/cmd/admin 6.484s)
+cd apps/core && go vet ./cmd/admin/...               → exit 0, no findings
+cd apps/core && go build ./cmd/admin/                → exit 0
+cd apps/core && go run ./cmd/admin b1 send-invite --help    → exit 0, shows Use/flags/examples with send-invite semantics
+cd apps/core && go run ./cmd/admin b1 resend-invite --help  → old name no longer resolves (prints b1 parent help)
 ```
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
@@ -127,6 +175,8 @@ node scripts/gate-ticket-scope-clarity.mjs        → exit 0, REGRESSION 0
 | — | (pending) devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | pending |
 | 2026-11-05 | devops-qa | Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs` and `node scripts/gate-doc-integrity.mjs --quiet` | PASS — VERDICT: PASS, exit 0; REGRESSION=0, HISTORICAL-DISCLOSED=287, PLACEHOLDER=1, UNDATED=0; no findings naming TKT-315 |
 | 2026-11-05 | backend-lead | Close verdict (team-lead close) | VERDICT: CLOSE — 100% ACs ticked (7/7, AC1–AC7; evidence in ## Verification and the testing/QA/code-review rows); landing commits with full SHAs: 9308a694b305dd1b587378bfbde7b909652f0ab0 feat(admin) 7 files Refs TKT-315, 2499b3d752929e354c48437b1a619c6a7ddbc64e SHA recorded in Files touched and Audit, 6f88c5f846d650d916ae4e3a7b36a809dc919699 pending cells restored; testing QA PASS (41/41, 12/12 resend, coverage 61.2%), QA static PASS (go vet, gofmt, staticcheck SA1019 exit 0), backend-lead code review grade A (PASS, A floor), devops-qa doc-integrity FINAL PASS (exit 0, REGRESSION=0); audit layer remains a deferred follow-up per Risks and Decision log and does not block close. Status flipped to done and index mirrored in this commit. Never pushed. |
+| 2026-11-05 | backend-dev | Reopen: rename + idempotent ensure implemented; `go test ./cmd/admin/... -count=1` + `go vet ./cmd/admin/...` + `go build ./cmd/admin/` | exit 0 / exit 0 / exit 0; 15 TestSendInvite* cases PASS (AC8, AC10 evidence); help verified for send-invite and old-name removal (AC9); gates re-run read-only below — final QA gates remain with testing/QA/devops-qa |
+| 2026-11-05 | backend-dev | Landing commit: (pending — recorded after commit) `feat(admin): rename b1 resend-invite to idempotent send-invite` | Atomic commit with explicit pathspec and Refs: TKT-315; SHA appended to this row and Files touched once landed |
 
 ## Files touched (TKT-315)
 
@@ -139,6 +189,13 @@ node scripts/gate-ticket-scope-clarity.mjs        → exit 0, REGRESSION 0
 | 2026-11-05 | `apps/core/cmd/admin/b1.go` | Add `DecryptEmail` to `b1TransitEncryptor`; register `newResendInviteCmd()` under `b1` | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
 | 2026-11-05 | `apps/core/cmd/admin/admin.go` | Root help line for `admin b1 resend-invite` | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
 | 2026-11-05 | `docs/sessions/2026-11-05.md` | Session section appended at completion | 9308a694b305dd1b587378bfbde7b909652f0ab0 |
+| 2026-11-05 | `apps/core/cmd/admin/send_invite.go` | Renamed from resend_invite.go: `admin b1 send-invite` cobra command + idempotent `sendPendingInvite` (reuse live / delete+replace expired / create missing, ON CONFLICT insert) | (pending — recorded after commit) |
+| 2026-11-05 | `apps/core/cmd/admin/send_invite_test.go` | Renamed from resend_invite_test.go: 15 hermetic TestSendInvite* cases incl. reuse/create/accepted/regenerate/idempotent-across-runs/insert-race | (pending — recorded after commit) |
+| 2026-11-05 | `apps/core/cmd/admin/b1.go` | Register newSendInviteCmd() under b1; send-invite error prefixes in DecryptEmail | (pending — recorded after commit) |
+| 2026-11-05 | `apps/core/cmd/admin/admin.go` | Root help line: admin b1 send-invite | (pending — recorded after commit) |
+| 2026-11-05 | `docs/tickets/TKT-315-admin-b1-resend-invite-cli.md` | Reopened (done → in-progress): addendum, decision-log rows, AC8–AC12, verification/audit/files-touched appends | (pending — recorded after commit) |
+| 2026-11-05 | `docs/tickets/README.md` | Index status mirrored done → in-progress for TKT-315 | (pending — recorded after commit) |
+| 2026-11-05 | `docs/sessions/2026-11-05.md` | Session section appended for the reopened slice | (pending — recorded after commit) |
 
 ## Risks / open questions
 
