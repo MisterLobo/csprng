@@ -53,12 +53,13 @@ describe('admin-accept client', () => {
     );
     global.fetch = fetchSpy as unknown as typeof fetch;
 
-    const out = await acceptAdminInvite('tok-123');
+    const out = await acceptAdminInvite('tok-123', ' Dev@Acme.Example ');
     expect(out.tenant_slug).toBe('acme');
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/v1/invitations/tok-123/accept');
     expect(init.method).toBe('POST');
     expect(init.credentials).toBe('same-origin');
+    expect(init.body).toBe(JSON.stringify({ email: 'dev@acme.example' }));
     const headers = init.headers as Record<string, string>;
     expect(typeof headers['Idempotency-Key']).toBe('string');
     expect(headers['Idempotency-Key'].length).toBeGreaterThan(0);
@@ -86,7 +87,9 @@ describe('admin-accept client', () => {
       jsonResponse(404, { code: 'not_found', message: 'missing' }),
     ) as unknown as typeof fetch;
 
-    const err = await acceptAdminInvite('').catch((e: unknown) => e);
+    const err = await acceptAdminInvite('', 'dev@acme.example').catch(
+      (e: unknown) => e,
+    );
     expect(err).toBeInstanceOf(JourneyApiError);
     expect((err as JourneyApiError).message).toBe(GENERIC_ACCEPT_DENIAL);
   });
@@ -96,7 +99,9 @@ describe('admin-accept client', () => {
       throw new TypeError('fetch failed');
     }) as unknown as typeof fetch;
 
-    const err = await acceptAdminInvite('tok-123').catch((e: unknown) => e);
+    const err = await acceptAdminInvite('tok-123', 'dev@acme.example').catch(
+      (e: unknown) => e,
+    );
     expect(err).toBeInstanceOf(JourneyApiError);
     expect((err as JourneyApiError).code).toBe('gateway_unreachable');
     expect((err as JourneyApiError).isBackendAbsent).toBe(true);

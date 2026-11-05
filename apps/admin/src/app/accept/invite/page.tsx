@@ -34,9 +34,12 @@ import {
   wzBtnPrimary,
   wzBtnSecondary,
   wzContainer,
+  wzField,
   wzHeader,
   wzHeaderSub,
   wzHeaderTitle,
+  wzInput,
+  wzLabel,
   wzPage,
 } from '@/app/onboarding/wizard-ui';
 
@@ -55,6 +58,8 @@ function AcceptInner() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [email, setEmail] = useState('');
+  const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
   useEffect(() => {
     let active = true;
@@ -88,7 +93,7 @@ function AcceptInner() {
     setSubmitting(true);
     setError(null);
     try {
-      const result = await acceptAdminInvite(token);
+      const result = await acceptAdminInvite(token, email);
       // The tenant-scoped session now exists (set same-origin by ops).
       // First-admin invitees land at the start of the wizard; existing
       // tenants land at tenant settings.
@@ -133,24 +138,40 @@ function AcceptInner() {
               Checking your invite…
             </div>
           ) : (
-            <div className={wzBtnGroup}>
-              <button
-                type="button"
-                className={`${wzBtn} ${wzBtnPrimary} ${wzBtnGroupBtn}`}
-                onClick={onAccept}
-                disabled={submitting || !token}
-              >
-                {submitting ? 'Accepting…' : 'Accept invitation'}
-              </button>
-              <button
-                type="button"
-                className={`${wzBtn} ${wzBtnSecondary} ${wzBtnGroupBtn}`}
-                onClick={() => router.push('/')}
-                disabled={submitting}
-              >
-                Not now
-              </button>
-            </div>
+            <>
+              <div className={wzField}>
+                <label className={wzLabel} htmlFor="accept-email">
+                  Email
+                </label>
+                <input
+                  id="accept-email"
+                  className={wzInput}
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  disabled={submitting}
+                />
+              </div>
+              <div className={wzBtnGroup}>
+                <button
+                  type="button"
+                  className={`${wzBtn} ${wzBtnPrimary} ${wzBtnGroupBtn}`}
+                  onClick={onAccept}
+                  disabled={submitting || !token || !emailValid}
+                >
+                  {submitting ? 'Accepting…' : 'Accept invitation'}
+                </button>
+                <button
+                  type="button"
+                  className={`${wzBtn} ${wzBtnSecondary} ${wzBtnGroupBtn}`}
+                  onClick={() => router.push('/')}
+                  disabled={submitting}
+                >
+                  Not now
+                </button>
+              </div>
+            </>
           )}
         </div>
       </div>

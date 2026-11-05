@@ -88,6 +88,7 @@ export async function getAdminInviteContext(
  */
 export async function acceptAdminInvite(
   token: string,
+  email: string,
   signal?: AbortSignal,
 ): Promise<AcceptResult> {
   let res: Response;
@@ -100,7 +101,7 @@ export async function acceptAdminInvite(
           'Content-Type': 'application/json',
           'Idempotency-Key': newIdempotencyKey(),
         },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ email: email.trim().toLowerCase() }),
         signal,
         credentials: 'same-origin',
       },
