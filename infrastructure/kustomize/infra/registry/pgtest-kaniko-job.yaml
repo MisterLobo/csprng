@@ -1,6 +1,6 @@
 # Kaniko Job — builds the percona+AGE pgtest image INSIDE the cluster and
 # pushes it straight to the in-cluster registry Service DNS:
-#   registry.csprng.svc.cluster.local:5000/csprng/pgtest:latest
+#   10.43.109.94:5000/csprng/pgtest:latest
 #
 # NOT in infrastructure/kustomize/infra/kustomization.yaml resources: this is
 # a one-shot build Job, not a long-running workload; Tilt must not recreate
@@ -59,7 +59,7 @@ spec:
           args:
             - --context=/workspace
             - --dockerfile=/workspace/Dockerfile
-            - --destination=registry.csprng.svc.cluster.local:5000/csprng/pgtest:latest
+            - --destination=10.43.109.94:5000/csprng/pgtest:latest
             - --insecure
             - --verbosity=info
           volumeMounts:

@@ -9,7 +9,7 @@
 k3d_cluster = 'csprng'
 registry = 'localhost:5000'
 
-default_registry(host='localhost:5000', host_from_cluster='registry.csprng.svc.cluster.local:5000')
+default_registry(host='localhost:5000', host_from_cluster='10.43.109.94:5000')
 
 # =============================================================================
 # Config flag: --mode=fullstack (default) or --mode=infra-only
@@ -53,9 +53,10 @@ k8s_yaml(kustomize('infrastructure/kustomize/overlays/infra'))
 # pod_readiness='ignore' (user directive 2026-10-09): Tilt must not wait for
 # this pod. Historically the durable postgres rolled to an image the k3d
 # node could not pull (localhost:5005/csprng/pgtest:latest). Fixed:
-# manifests now use registry.csprng.svc.cluster.local:5000/csprng/pgtest:latest
-# (in-cluster registry, pulled via node mirror to pinned ClusterIP
-# 10.43.109.94:5000; see infrastructure/kustomize/infra/registry/), and
+# manifests now use 10.43.109.94:5000/csprng/pgtest:latest
+# (pinned in-cluster registry ClusterIP — kubelet/containerd has no DNS for
+# *.svc.cluster.local, so image refs must not depend on it; see
+# infrastructure/kustomize/infra/registry/), and
 # docker_build above is localhost:5000/csprng/pgtest with default_registry
 # host_from_cluster mapping it to that in-cluster name for cluster pulls.
 # Kaniko (infrastructure/kustomize/infra/registry/pgtest-kaniko-job.yaml)

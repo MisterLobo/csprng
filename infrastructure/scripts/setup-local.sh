@@ -34,11 +34,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 
 # k3d node registry mirrors (in-cluster registry pull). The k3d node kubelet
-# cannot resolve *.svc.cluster.local and defaults to HTTPS, so the node must
-# mirror registry.csprng.svc.cluster.local:5000 -> http://10.43.109.94:5000
-# (the pinned ClusterIP in infra/registry/registry.yaml). --registry-config
-# only applies at cluster create; an existing cluster needs one manual node
-# mirror application until the next recreate. See k3d-registries.yaml header.
+# cannot resolve *.svc.cluster.local and defaults to HTTPS, so image refs use
+# the pinned ClusterIP directly (10.43.109.94:5000, infra/registry/registry.yaml)
+# and the node mirrors 10.43.109.94:5000 -> http://10.43.109.94:5000.
+# --registry-config only applies at cluster create; an existing cluster needs
+# one manual node mirror application until the next recreate (a live node that
+# predates the IP mirror entry will try HTTPS to the IP and fail; apply the
+# k3d-registries.yaml stanza to the node and restart k3s/containerd).
+# See k3d-registries.yaml header.
 REGISTRIES_CONFIG="$SCRIPT_DIR/k3d-registries.yaml"
 
 CLUSTER_NAME="${CLUSTER_NAME:-csprng}"

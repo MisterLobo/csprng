@@ -3,14 +3,16 @@
 #
 # WHY THIS EXISTS:
 #   The in-cluster registry (infrastructure/kustomize/infra/registry/registry.yaml)
-#   serves plain HTTP at registry.csprng.svc.cluster.local:5000 (ClusterIP
-#   10.43.109.94:5000, pinned in that manifest). Kaniko pushes straight to the
-#   Service DNS from inside the cluster, but kubelet (running in the k3d node
-#   container) cannot resolve *.svc.cluster.local — node DNS does not know
+#   serves plain HTTP at its pinned ClusterIP 10.43.109.94:5000. Kaniko pushes
+#   straight to that IP from inside the cluster, but kubelet (running in the k3d
+#   node container) cannot resolve *.svc.cluster.local — node DNS does not know
 #   cluster DNS — and kubelet defaults to HTTPS, so pulls fail with
-#   https + DNS errors. The `mirrors` stanza below tells the node's
-#   containerd/kubelet: for registry.csprng.svc.cluster.local:5000, pull over
-#   plain HTTP from 10.43.109.94:5000 instead.
+#   https + DNS errors. Image refs therefore use the ClusterIP directly
+#   (10.43.109.94:5000/csprng/pgtest:latest — no DNS), and the `mirrors`
+#   stanza below tells the node's containerd/kubelet: for
+#   10.43.109.94:5000 (and, for any legacy svc-name refs, for
+#   registry.csprng.svc.cluster.local:5000), pull over plain HTTP from
+#   10.43.109.94:5000 instead.
 #
 #   The localhost:5000 entry preserves the pre-existing host-registry mirror
 #   (k3d --registry-create localhost:5000 wires the node to the host registry
@@ -32,6 +34,9 @@
 #   10.43.109.94). If that IP is ever reassigned, update both or kubelet
 #   pulls break silently.
 mirrors:
+  10.43.109.94:5000:
+    endpoint:
+      - http://10.43.109.94:5000
   registry.csprng.svc.cluster.local:5000:
     endpoint:
       - http://10.43.109.94:5000

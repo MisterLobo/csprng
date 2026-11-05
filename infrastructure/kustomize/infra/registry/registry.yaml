@@ -22,7 +22,7 @@
 # pgtest venue (emptyDir reset).
 #
 # ENDPOINTS (name the layer — ports.md rule 2):
-#   cluster-pull / Kaniko push: registry.csprng.svc.cluster.local:5000
+#   cluster-pull / Kaniko push: 10.43.109.94:5000 (pinned ClusterIP, no DNS)
 #   host inspection only: `kubectl port-forward svc/registry -n csprng 5000:5000`
 #     then http://localhost:5000/v2/_catalog
 apiVersion: apps/v1

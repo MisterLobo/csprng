@@ -38,7 +38,7 @@ spec:
         # Secret volumes are mounted read-only by the kubelet, so we copy
         # the files to an emptyDir and set correct perms there.
         - name: fix-tls-perms
-          image: registry.csprng.svc.cluster.local:5000/csprng/pgtest:latest
+          image: 10.43.109.94:5000/csprng/pgtest:latest
           command:
             - sh
             - -c
@@ -56,7 +56,7 @@ spec:
               mountPath: /tls-copy
       containers:
         - name: postgres
-          image: registry.csprng.svc.cluster.local:5000/csprng/pgtest:latest
+          image: 10.43.109.94:5000/csprng/pgtest:latest
           ports:
             - containerPort: 5432
               name: postgres
