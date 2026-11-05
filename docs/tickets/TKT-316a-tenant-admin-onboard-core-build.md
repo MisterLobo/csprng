@@ -1,0 +1,117 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: Tenant-admin onboard — Slice A core pages build (welcome/organization/team/billing/settings/complete)
+
+- **Type:** feature
+- **Priority:** P3
+- **Tags:** frontend
+- **Status:** open
+- **Responsible agent:** frontend-lead
+- **Agents (lifecycle):** project-manager (author/cutter); (pending) frontend-dev (implementer); (pending) frontend-testing (testing); (pending) frontend-qa (QA); (pending) frontend-lead (closer)
+- **Created:** 2026-11-05
+- **Linked sessions:** `docs/sessions/2026-11-05.md`
+
+## Goal
+
+Production pages for the six core tenant-admin onboard pages (welcome, organization, team, billing, settings, complete) exist in `apps/admin` on the tenant origin behind the tenant-session gate, driven only by the frozen tenant-journey client against `apps/ops`, with every service that has no API honestly stubbed rather than fabricated.
+
+## Background / context
+
+- Parent: [TKT-316](TKT-316-tenant-admin-onboard-mockup-family.md) (family governor; this ticket is build Slice A, a child of TKT-316). Mockup slice source: [TKT-311](TKT-311-tenant-admin-onboard-mockups.md) (design-only, six mockups) and the spec in [tenant-admin-onboard-spec.md](../design/tenant-admin-onboard/tenant-admin-onboard-spec.md).
+- Existing surfaces this slice reuses, not replaces: `apps/admin/src/middleware.ts` (session gating, `TENANT_SESSION_GATED_PATHS`), `apps/admin/src/lib/origin.ts` (tenant origin classification), `apps/admin/src/lib/tenant-journey/api.ts` (frozen client: `getTenant`/`patchTenant`/`createTenant`/`getStatus`/`completeTenant`/`createInvitation`/`listInvitations`), `apps/admin/src/app/settings/tenant/page.tsx` (existing continuation page using the same client), `apps/admin/src/app/onboarding/*` (B1 wizard; route prefix `/onboarding/*` is forbidden for this flow per the spec).
+- Perimeter inherited from TKT-311: actor `b2.org_admin`, tenant session on the tenant origin, bootstrap credential never requested; no card/payment fields (no payment owner exists yet).
+
+## Scope
+
+- In scope:
+  - Six production routes under `apps/admin/src/app/tenant-onboard/`: `welcome`, `organization`, `team`, `billing`, `settings`, `complete` (each `page.tsx`, client components following `settings/tenant/page.tsx`).
+  - Adding `/tenant-onboard` to `TENANT_SESSION_GATED_PATHS` in `apps/admin/src/middleware.ts` (plus its spec) so unauthenticated tenant-origin visits redirect to `/accept/invite`.
+  - Reads/writes through `tenantJourneyApi` only, for the fields each page owns (see boundary table).
+- Out of scope / non-goals:
+  - Any new API contract, ops/core endpoint, or schema change — no invented contract.
+  - `createTenant` usage: tenant creation belongs to the B1 wizard; this flow starts from the accepted session. The client function is available but not called.
+  - Card/payment capture, team roster beyond invitations, and any service without an API (stubbed per page below).
+  - Integrations (Slice B), branding/certifications/directory (Slice C), consent/dashboard (Slice D) pages.
+
+### Per-interface boundary table
+
+| Interface | This slice's half | Owner of the other half |
+| --------- | ----------------- | ----------------------- |
+| `tenantJourneyApi.getTenant(slug)` (`GET /v1/tenants/{slug}`) | Read-only load for all six pages; field mapping to form state | `apps/ops` + TKT-277d contract (frozen); this slice never changes shapes |
+| `tenantJourneyApi.patchTenant(slug, body)` (`PATCH /v1/tenants/{slug}`) | Writes `organization`: `{name?, industry?}`; `billing`: `{plan?}`; `settings`: `{timezone?, currency?, website?}` only | Same frozen contract owner; slug is never patched (locked) |
+| `tenantJourneyApi.listInvitations` / `createInvitation` | `team` page list + invite form `{email, role}` (`b2.org_member`/`b2.org_admin`) | Ops invitation endpoints; accept flow at `/accept/invite` is existing |
+| `tenantJourneyApi.getStatus(slug)` | `complete` page summary (status + provisioning steps) | Ops status endpoint (existing `/provisioning/status` consumer) |
+| `tenantJourneyApi.createTenant` / `completeTenant` | Not called (B1 wizard owns creation; completion summary is derived, not persisted here) | B1 wizard `apps/admin/src/app/onboarding/*` |
+| Middleware session gate | Add `/tenant-onboard` prefix to `TENANT_SESSION_GATED_PATHS` + spec case | `apps/admin/src/middleware.ts` owner lane (this slice edits it) |
+| Team roster (existing members beyond invitations) | Stub: show invitations list only, plus an honest "roster unavailable" note; no fabricated members | Future roster API ticket (named in Risks) |
+| Billing card details | No fields rendered; plan select only | Future payment-owner ticket (spec handoff 2) |
+
+## Implementation details
+
+- Route base: `apps/admin/src/app/tenant-onboard/` (committed; never `/onboarding/*`). Slug selection: `?slug=` search param, exactly as `settings/tenant/page.tsx`; missing slug renders the same honest error, never a guessed tenant.
+- Components: one `page.tsx` per page, `'use client'`, following `settings/tenant/page.tsx` structure (`useSearchParams` + `useCallback` load + `JourneyApiError` handling + `wizard-ui` classes from `@/app/onboarding/wizard-ui`). No new UI library, no new fetch layer.
+- Per page (source → stub):
+  - `welcome`: `getTenant` read-only fields (slug, name, industry, plan, timezone, currency) + remaining-steps checklist derived from `getStatus` status; no writes.
+  - `organization`: `getTenant` → form; `patchTenant {name?, industry?}` on save; slug rendered locked/read-only.
+  - `team`: `listInvitations` list + `createInvitation {email, role}` form; roster stub note as above.
+  - `billing`: `getTenant.plan` → plan select (Free/Pro/Enterprise from `PLAN_OPTIONS` in `tenant-journey/validation.ts`); `patchTenant {plan?}` on save with "effective next cycle" note; no card inputs anywhere.
+  - `settings`: `getTenant` → `{timezone, currency, website}` form; `patchTenant` same three fields (mirrors `/settings/tenant`).
+  - `complete`: `getTenant` + `getStatus` → derived confirmed/overridden/outstanding summary; outstanding website links to `/settings/tenant?slug=`; no persistence call, no `completeTenant`.
+- Backend-absent behaviour: `JourneyApiError.isBackendAbsent` (503/unreachable) renders the client's honest error message; success is never fabricated (same rule as the frozen client header comment).
+
+## Plan
+
+1. Add `/tenant-onboard` to the middleware gate + spec case; confirm existing gating specs still pass.
+2. Build the six pages per the per-page table above, reusing `tenant-journey/api`, `validation.ts`, and `wizard-ui`.
+3. Add/extend Jest specs under `apps/admin/src/app/tenant-onboard/` (and middleware spec) covering: gate redirect, slug-missing error, getTenant→form mapping, patchTenant field subsets, invitation create, backend-absent error, no card inputs, slug locked.
+4. QA gate (owner: testing + QA agents + team lead): run the ticket's scoped suite with coverage (`cd apps/admin && npx jest --runInBand --coverage`), static analysis (`npx tsc --noEmit` from `apps/admin`), and **have the team lead perform the code review** — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`.
+5. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-05 | Route base `/tenant-onboard/*` in `apps/admin/src/app/tenant-onboard/` | The spec forbids reusing `/onboarding/*` (B1 wizard, bootstrap-credential perimeter); a distinct, self-describing prefix keeps the two perimeters from ever sharing a gate by accident. | `/settings/*` extension (rejected: onboarding is a distinct flow with its own completeness state; folding it into settings hides the checklist). |
+| 2026-11-05 | `?slug=` selection, identical to `settings/tenant/page.tsx` | The existing continuation surface already establishes this convention and the session-to-tenant binding; a second convention would fork tenant resolution. | Session-derived slug lookup (rejected: no such API exists in the frozen client; inventing one is a new contract). |
+| 2026-11-05 | Team roster and card fields stubbed/absent rather than mocked client-side | The frozen client has no roster endpoint and the spec excludes card fields until a payment owner is named; fabricated members or a card form would violate the no-mock-data rule and the spec's explicit exclusion. | Mock roster data behind a flag (rejected: indistinguishable-from-real risk on a tenant surface; the spec's VERIFY discipline forbids it). |
+| 2026-11-05 | `createTenant`/`completeTenant` not called | This flow begins post-accept with an existing tenant; creation is B1-owned and completeness is derived from `getTenant` + `getStatus`. Calling either would duplicate B1 behaviour under a different auth perimeter. | Calling `completeTenant` on the complete page (rejected: it mutates provisioning state; the spec records confirms/overrides against the session, it does not complete provisioning). |
+
+## Acceptance criteria
+
+- [ ] AC1 — Routes exist: `test -f apps/admin/src/app/tenant-onboard/welcome/page.tsx && test -f apps/admin/src/app/tenant-onboard/organization/page.tsx && test -f apps/admin/src/app/tenant-onboard/team/page.tsx && test -f apps/admin/src/app/tenant-onboard/billing/page.tsx && test -f apps/admin/src/app/tenant-onboard/settings/page.tsx && test -f apps/admin/src/app/tenant-onboard/complete/page.tsx && echo routes-ok` prints `routes-ok`.
+- [ ] AC2 — No wrong prefix: `grep -rn "onboarding/" apps/admin/src/app/tenant-onboard/ | grep -v "wizard-ui" | wc -l` prints `0`.
+- [ ] AC3 — Session gate wired: `grep -c "tenant-onboard" apps/admin/src/middleware.ts` prints `>= 1` and `grep -c "tenant-onboard" apps/admin/src/middleware.spec.ts` prints `>= 1`.
+- [ ] AC4 — Frozen client only: `grep -rho "tenantJourneyApi\.[a-zA-Z]*" apps/admin/src/app/tenant-onboard/ | sort -u` prints only lines from the set `tenantJourneyApi.createInvitation`, `tenantJourneyApi.getStatus`, `tenantJourneyApi.getTenant`, `tenantJourneyApi.listInvitations`, `tenantJourneyApi.patchTenant` (exactly those five, no `createTenant`, no `completeTenant`, no other client).
+- [ ] AC5 — Patch field subsets exact: `grep -rho "patchTenant([^)]*)" apps/admin/src/app/tenant-onboard/ | sort -u` prints exactly three call shapes whose bodies reference only `{name, industry}`, `{plan}`, `{timezone, currency, website}` respectively (no `slug` in any patch body): `grep -rn "slug" apps/admin/src/app/tenant-onboard/organization/page.tsx | grep -i "patch" | wc -l` prints `0`.
+- [ ] AC6 — No card fields: `grep -rni "card\|credit\|payment" apps/admin/src/app/tenant-onboard/billing/page.tsx | wc -l` prints `0`.
+- [ ] AC7 — No fabricated roster: `grep -rn "roster" apps/admin/src/app/tenant-onboard/team/page.tsx | wc -l` prints `>= 1` and `grep -rni "example\|john\|acme" apps/admin/src/app/tenant-onboard/team/page.tsx | wc -l` prints `0`.
+- [ ] AC8 — Scoped tests green: `(cd apps/admin && npx jest --runInBand src/app/tenant-onboard src/middleware.spec.ts)` exits `0`.
+- [ ] AC9 — Typecheck green: `(cd apps/admin && npx tsc --noEmit)` exits `0`.
+- [ ] AC10 — Doc-integrity gate green: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION 0`.
+- [ ] AC11 — No new contract: `git diff --name-only <base> HEAD -- apps/ops apps/core | wc -l` prints `0` (no backend paths touched by this slice's landing commits).
+
+## Verification
+
+```bash
+test -f apps/admin/src/app/tenant-onboard/welcome/page.tsx && echo routes-ok  → routes-ok
+grep -c "tenant-onboard" apps/admin/src/middleware.ts  → >= 1
+grep -rho "tenantJourneyApi\.[a-zA-Z]*" apps/admin/src/app/tenant-onboard/ | sort -u  → five frozen-client methods only
+(cd apps/admin && npx jest --runInBand src/app/tenant-onboard src/middleware.spec.ts)  → exit 0
+(cd apps/admin && npx tsc --noEmit)  → exit 0
+node scripts/gate-doc-integrity.mjs --quiet  → exit 0, REGRESSION 0
+```
+
+## Audit
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+
+## Risks / open questions
+
+- Team roster beyond invitations has no API; the stub note is the honest surface until a roster endpoint is ticketed (owner: future backend ticket, not this slice).
+- `?slug=` trust: the existing settings surface accepts the param; this slice inherits that trust model and does not weaken or strengthen it (session binding enforced ops-side).
+- Billing plan change semantics ("effective next cycle") are display-only until a billing engine ticket owns them.
+
+## Files touched (TKT-316a)
+
+- `docs/tickets/TKT-316a-tenant-admin-onboard-core-build.md` — this ticket (created, docs-only cut; no `apps/` paths in this commit).

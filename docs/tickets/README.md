@@ -533,3 +533,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-314](TKT-314-tenant-admin-dashboard-dummy-mockup.md) | Tenant-admin dashboard — realistic dummy mockup (design-only) (child of TKT-316) | docs | design, frontend | open | P3 |
 | [TKT-315](TKT-315-admin-b1-resend-invite-cli.md) | admin b1 resend-invite CLI — re-deliver a pending b2.org_admin invite | feature | backend, security | done | P3 |
 | [TKT-316](TKT-316-tenant-admin-onboard-mockup-family.md) | Tenant-admin onboard mockup family (parent) | docs | design, frontend | open | P6 |
+| [TKT-316a](TKT-316a-tenant-admin-onboard-core-build.md) | Tenant-admin onboard Slice A build — welcome/organization/team/billing/settings/complete production pages (child of TKT-316) | feature | frontend | open | P3 |
+| [TKT-316b](TKT-316b-tenant-admin-integrations-build.md) | Tenant-admin onboard Slice B build — integrations config UI only, secrets masked, backend stubbed (child of TKT-316) | feature | frontend, security | open | P4 |
+| [TKT-316c](TKT-316c-tenant-admin-branding-cert-directory-build.md) | Tenant-admin onboard Slice C build — branding/certifications/public-directory (child of TKT-316) | feature | frontend | open | P5 |
+| [TKT-316d](TKT-316d-tenant-admin-consent-dashboard-build.md) | Tenant-admin onboard Slice D build — consent stub + dashboard shell, static mock data labeled (child of TKT-316) | feature | frontend | open | P5 |
