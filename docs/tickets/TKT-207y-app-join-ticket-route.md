@@ -105,7 +105,7 @@ rg -n 'cachedToken' apps/web/src/lib/token-store.ts → matches (in-memory-only 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-04 | supervisor (author/cutter) | Cut: ticket filed, no code landed | Status `draft`; QA gates pending (`pending` roster) |
-| 2026-11-05 | frontend-dev (verify lane) | `feat(web): add TKT-207y app join-ticket route` — commit `9841eda7e8745899434a01397a631e3dd201913c` | `npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/app/api/rtc/join-ticket/route.test'` → exit 0, 5 tests passed; `npx tsc --noEmit` → exit 0; `npx eslint apps/web/src/app/api/rtc/join-ticket/route.ts` → clean, directory run's one parsing error is the pre-existing tsconfig exclusion of `*.test.ts` (reproduces on the landed TKT-290a `route.spec.ts`); AC1–AC6 ticked with evidence; Status left `open` per brief |
+| 2026-11-05 | frontend-dev (verify lane) | `feat(web): add TKT-207y app join-ticket route` — commit `6ba3a8f177cab3b44ece52be763715f6bd62ca57` | `npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/app/api/rtc/join-ticket/route.test'` → exit 0, 5 tests passed; `npx tsc --noEmit` → exit 0; `npx eslint apps/web/src/app/api/rtc/join-ticket/route.ts` → clean, directory run's one parsing error is the pre-existing tsconfig exclusion of `*.test.ts` (reproduces on the landed TKT-290a `route.spec.ts`); AC1–AC6 ticked with evidence; Status left `open` per brief |
 
 ## Files touched (TKT-207y)
 
