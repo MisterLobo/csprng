@@ -69,6 +69,7 @@ Examples:
 	grantCmd.Flags().String("user-id", "", "User id for the users insert when the email is new (UUID; rejected if the email already belongs to a different id)")
 	grantCmd.Flags().String("granted-by", "", "Granter user id (UUID of an active b1 admin; omit only for the root bootstrap on an empty table)")
 	b1Cmd.AddCommand(grantCmd)
+	b1Cmd.AddCommand(newMintBootstrapCmd())
 	return b1Cmd
 }
 

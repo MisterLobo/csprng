@@ -668,6 +668,28 @@ func newAuthService(repo authz.MembershipRepository, signalKey []byte) *AuthServ
 	if mintTransit != nil {
 		mintSecret = nil
 	}
+	// TKT-309: the bootstrap mint rides the SAME armed Transit client
+	// (same core-jwt-bootstrap keypair, ensured + cached by
+	// bootMintTransitClient above). When armed the bootstrap config
+	// carries NO symmetric mint secret, mirroring mintSecret above;
+	// verification of new RS256 credentials goes through the
+	// TKT-289b Valkey seam (core:pubkey-bootstrap), and HS256 remains
+	// only as a legacy verify fallback for in-flight tokens minted
+	// before this wiring landed.
+	bootstrapMintSecret := bootstrapSecret
+	if mintTransit != nil {
+		bootstrapMintSecret = nil
+	}
+	var bootstrapVerificationKeyFunc func(kid string) (any, error)
+	if mintTransit != nil {
+		bootstrapVerificationKeyFunc = func(kid string) (any, error) {
+			pem, err := provision.ReadPubKeyFromValkey(context.Background(), config.GetEnv("VALKEY_ADDR", "localhost:6380"), provision.MintBootstrapPubKeyCacheKey)
+			if err != nil {
+				return nil, err
+			}
+			return jwt.ParseRSAPublicKeyFromPEM(pem)
+		}
+	}
 	return &AuthService{
 		Exchange: authz.ExchangeConfig{
 			AllowedIssuers:   signalIssuers,
@@ -727,11 +749,13 @@ func newAuthService(repo authz.MembershipRepository, signalKey []byte) *AuthServ
 		Denied:      authz.NewDenylist(),
 		Seen:        authz.NewSeenJTIs(),
 		Bootstrap: authz.BootstrapConfig{
-			Issuer:   coreIssuer,
-			Audience: bootstrapAudience,
-			Kid:      authz.DefaultBootstrapKid,
-			Secret:   bootstrapSecret,
-			TTL:      bootstrapTTL,
+			Issuer:              coreIssuer,
+			Audience:            bootstrapAudience,
+			Kid:                 authz.DefaultBootstrapKid,
+			Secret:              bootstrapMintSecret,
+			TTL:                 bootstrapTTL,
+			Transit:             mintTransit,
+			VerificationKeyFunc: bootstrapVerificationKeyFunc,
 		},
 		BootstrapSessions: bootstrapSessions,
 	}

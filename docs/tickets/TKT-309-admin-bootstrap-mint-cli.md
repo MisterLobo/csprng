@@ -5,9 +5,9 @@
 - **Type:** feature
 - **Priority:** P2
 - **Tags:** backend, security
-- **Status:** open
+- **Status:** in-progress
 - **Responsible agent:** backend-dev
-- **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
+- **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, in-progress); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-05
 - **Promotion pass:** 2 (pass 2 ACCEPT, both lanes, 2026-11-05; pass 1 HOLD, both lanes, 2026-11-05)
 - **Linked sessions:** `docs/sessions/2026-11-05.md`
@@ -120,6 +120,9 @@ No live infra beyond the operator's existing DB DSN + OpenBao Transit (same as `
 | 2026-11-05 | Added `VerificationKeyFunc` to BootstrapConfig (mirroring MintConfig mint.go:99) in Scope/Plan/Implementation details, with TKT-289b landing order as a Scope gating condition (289b-first or same stack) | The ticket said verification consumes the TKT-289b seam / VerificationKeyFunc, but BootstrapConfig had no such field (only MintConfig.VerificationKeyFunc at mint.go:99) — an implementer could not wire it. Gating stated in Scope (not only Risks) so the promotion loop grades it as a condition. | Risk-only mention — not implementable, not gradeable. |
 | 2026-11-05 | Citation drift corrected: provisioner.go MintBootstrapPubKeyCacheKey :797 (was :790/792); server.go still-HS256 comment :665-667 (was :672-677 / :660-677) | Verified against HEAD: const at provisioner.go:797, comment at server.go:665-667. Wrong lines misdirect the implementer and fail spot-checks. | Leaving drift — reviewers re-derive line numbers every pass. |
 | 2026-11-05 | Promotion pass 2 verdict: ACCEPT (both lanes) — Status `draft` -> `open`; Responsible agent -> `backend-dev` (implementer, next action) | Technical lane ACCEPT (impl-details grade A-, all bars fail-closed/sound; §2a deliverable-absent reds expected pre-implementation) and lifecycle lane ACCEPT (template/index/session all green, grade A-); evidence in delegation transcripts `deleg_7e1ff0bd`, 2026-11-05. Both lanes ACCEPT at pass 2 closes the TKT-258 promotion loop, so implementation dispatch is authorised and the next accountable owner is the implementer. | Staying `draft` — would re-run a satisfied loop with no blocker left. Opening without recording the verdict — the promotion decision would be unauditable. `backend-lead` as responsible — the lead owns close, not the next implementation action. |
+| 2026-11-05 | Implementation slice design: duplicate the `mintClaimsTransit` wire contract inside `bootstrap.go` (new `mintBootstrapTransit`) rather than refactoring `mint.go`; CLI core `mintBootstrap(ctx, db, opts, blind, cfg)` takes a prebuilt `authz.BootstrapConfig`, with the cobra layer owning env/transit-build/ensure/output | `mintClaimsTransit` is typed on the Core `Claims` struct, and `mint.go` is outside this ticket's Files touched list. The bootstrap claim profile (`bootstrapJWTClaims`) differs, so a shared helper would force either a `mint.go` refactor or an `any`-typed seam — both widen scope. Duplicating the ~30-line wire contract (path via `mintTransitSignPath`, `input`/`hash_algorithm`/`signature_algorithm` pins, `vault:v<N>:` unwrap via the existing `decodeTransitSignature`) keeps the change inside the ticket's declared files and mirrors the established pattern verbatim. The CLI core taking a prebuilt config (not a Transit client) lets tests inject the fake Transit fixture, the fake DB, and the stub sealer without any env or network, and keeps the dev-HS256/production-gate decisions in the cobra layer where env is read. | Refactor `mintClaimsTransit` into a generic helper shared by Core and bootstrap mints — cleaner long-term but touches `mint.go` (outside Files touched) and risks behaviour drift in the TKT-289a path this ticket must not alter. Interface-typed Transit seam in `authz` — the concrete `*openbao.TransitClient` + httptest fixture is the landed TKT-289a test idiom; an interface would be a second seam for one caller. |
+| 2026-11-05 | `ValidateBootstrapCredential` dispatches on the token's signing method: RS256 → `VerificationKeyFunc` (fail-closed when nil), HS256 → existing `bootstrapKeyFunc` (Secret/Keys legacy path); server arms `Transit` on the Bootstrap config and nils its secret when armed, per Plan step 2 | Dispatching on `t.Method` (not on config state) keeps a single config able to verify BOTH an in-flight HS256 token and a new RS256 token during the ≤30m legacy window — the ticket's committed "HS256 verify-only" posture. Nil-ing the mint secret when armed follows Plan step 2 verbatim (mirror `mintSecret = nil`); the legacy HS256 verify path then fails closed on servers where Transit is armed, which is the same direction as the Core mint (no symmetric material held on the armed path). The 30m TTL bounds any in-flight HS256 token, so no operator action is needed when the window closes. | Config-state dispatch (armed → RS256 only) — would break HS256 legacy verify for a dev server that arms Transit mid-window and complicate the config contract. Keeping `bootstrapSecret` set when armed — violates Plan step 2's "carries NO symmetric secret" and re-opens the holder-set residual ADR-037 closes. |
+| 2026-11-05 | Ticket index TKT-309 row status mirrored `open` -> `in-progress` in the same change as the ticket header status flip | The doc-integrity gate (L2) requires the index row to mirror the ticket header; a status change that does not mirror is a REGRESSION. The implementer's own status flip owns its mirror line (the PM owns index sequencing/accuracy overall, but the lane that changes a status updates that row in the same commit). | Leaving the index for the PM — leaves the gate red on a mechanical mirror and blocks the implementation commit. |
 
 ## Acceptance criteria
 
@@ -140,12 +143,46 @@ No live infra beyond the operator's existing DB DSN + OpenBao Transit (same as `
 Commands run and their evidence (implementer pastes outputs at close):
 
 ```
+(pre-implementation commit — evidence recorded below after implementation)
 go test ./apps/core/cmd/admin -run TestMintBootstrap -count=1        → exit 0 + named tests pass
 go test ./apps/core/internal/authz -run TestMintBootstrapAsymmetric -count=1  → exit 0
 go vet ./apps/core/cmd/admin/... ./apps/core/internal/authz/...      → exit 0, no findings
 gofmt -l apps/core/cmd/admin/mint_bootstrap.go apps/core/cmd/admin/mint_bootstrap_test.go apps/core/internal/authz/bootstrap.go apps/core/internal/authz/bootstrap_transit_test.go → empty
 node scripts/gate-doc-integrity.mjs                                   → exit 0, REGRESSION 0
 ```
+
+Implementation evidence (backend-dev, 2026-11-05, scoped suites run from `apps/core`):
+
+```
+go test ./cmd/admin/ -run 'TestMintBootstrap' -count=1 -v   → all 7 pass
+  (TestMintBootstrapUserID, TestMintBootstrapEmail, TestMintBootstrapFlagValidation,
+   TestMintBootstrapTTLBounds, TestMintBootstrapTransitUnavailable,
+   TestMintBootstrapNeverLogged, TestMintBootstrapProductionRefusal)
+go test ./internal/authz/ -run 'TestMintBootstrap' -count=1 -v → PASS
+  (TestMintBootstrapAsymmetric, TestMintBootstrapTransitFailsClosed + 3 subtests)
+go test ./cmd/admin/ ./internal/authz/ -count=1 -skip TestSharedMembershipCensusIsClosedWorldAndNonVacuous → ok (both)
+go test ./internal/server/ -run 'TestAuth|TestBootstrap|TestJourney|TestExchange|TestMint|TestValidate' → all PASS
+go vet ./cmd/admin/... ./internal/authz/... ./internal/server/... → exit 0
+gofmt -l <4 deliverables> → empty
+grep -rn 'log\.|os.WriteFile|os.Create' mint_bootstrap.go → exit 1 (no matches)
+grep -rn 'INSERT|UPDATE|DELETE' mint_bootstrap.go → exit 1 (no matches)
+go run ./cmd/admin b1 --help | grep -c mint-bootstrap → 1
+coverage (new logic): MintBootstrapCredential 93.5%, mintBootstrapTransit 83.9%,
+  ValidateBootstrapCredential 82.3%; cmd/admin mint_bootstrap funcs 54.5–100%
+  (cmd package exempt per brief; buildMintBootstrapConfig 54.5% recorded)
+```
+
+Pre-existing failures (not this slice, recorded so QA does not re-litigate):
+`TestSharedMembershipCensusIsClosedWorldAndNonVacuous` (authz) fails at HEAD too
+(verified in a clean HEAD worktree): scratch-DB setup, role `csprng_rls_test`
+does not exist — venue state, unrelated to bootstrap. Four
+`internal/server` failures are likewise environmental/foreign:
+`TestComposedSearchWritesAuditRow` + `TestComposedSearchDenialWritesOneDenyPathAuditRecord`
+fail with `CSPRNG_RLS_TEST_DATABASE_URL is not set`; `TestStoreWrappedKeysLiveVenue` +
+`TestStoreWrappedKeysJWTLiveVenueStores` live in the foreign-modified
+`auth_grpc_store_test.go` (another lane's dirty tree; failure is about store
+UPDATE positions, not bootstrap wiring). All Auth/Bootstrap/Journey server
+tests pass with this slice.
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
@@ -170,10 +207,10 @@ node scripts/gate-doc-integrity.mjs                                   → exit 0
 
 | File | Change | Commit |
 |---|---|---|
-| `apps/core/cmd/admin/mint_bootstrap.go` | New: `admin b1 mint-bootstrap` cobra subcommand (planned) | — (pending) |
-| `apps/core/cmd/admin/mint_bootstrap_test.go` | New: infra-free tests via fake DB + fake Transit signer seams (planned) | — (pending) |
-| `apps/core/cmd/admin/b1.go` | Wiring only: register `mint-bootstrap` under `newB1Cmd()` (planned) | — (pending) |
-| `apps/core/internal/authz/bootstrap.go` | Modify: `BootstrapConfig.Transit` field + RS256/Transit signing branch + local public-key verification (planned) | — (pending) |
-| `apps/core/internal/authz/bootstrap_transit_test.go` | New: AC10 asymmetric proof, Transit-unavailable fail-closed (planned) | — (pending) |
-| `apps/core/internal/server/server.go` | Modify: thread armed Transit client into the bootstrap config; nil the symmetric secret when armed (planned) | — (pending) |
+| `apps/core/cmd/admin/mint_bootstrap.go` | New: `admin b1 mint-bootstrap` cobra subcommand (implemented 2026-11-05) | — (see Verification evidence; lead records SHA at close) |
+| `apps/core/cmd/admin/mint_bootstrap_test.go` | New: 7 AC-named infra-free tests via fake DB + httptest Transit fixture (implemented 2026-11-05) | — (see Verification evidence; lead records SHA at close) |
+| `apps/core/cmd/admin/b1.go` | Wiring only: register `mint-bootstrap` under `newB1Cmd()` (implemented 2026-11-05) | — (see Verification evidence; lead records SHA at close) |
+| `apps/core/internal/authz/bootstrap.go` | Modify: `BootstrapConfig.Transit` + `VerificationKeyFunc` fields, RS256/Transit signing branch (`mintBootstrapTransit`), method-dispatched RS256 verification (implemented 2026-11-05) | — (see Verification evidence; lead records SHA at close) |
+| `apps/core/internal/authz/bootstrap_transit_test.go` | New: `TestMintBootstrapAsymmetric` (AC10) + `TestMintBootstrapTransitFailsClosed` (implemented 2026-11-05) | — (see Verification evidence; lead records SHA at close) |
+| `apps/core/internal/server/server.go` | Modify: thread armed Transit client into the bootstrap config; nil secret + Valkey `core:pubkey-bootstrap` VerificationKeyFunc when armed (implemented 2026-11-05) | — (see Verification evidence; lead records SHA at close) |
 | `docs/tickets/TKT-309-admin-bootstrap-mint-cli.md` | This ticket (cut 2026-11-05) | — (cut commit) |

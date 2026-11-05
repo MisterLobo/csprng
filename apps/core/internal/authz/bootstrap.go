@@ -2,12 +2,16 @@ package authz
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/csprng/core/internal/models"
+	"github.com/csprng/core/internal/openbao"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
@@ -90,6 +94,20 @@ const (
 // Secret and Keys are mutually exclusive key sources: when Keys is
 // non-empty the signing/verification key is Keys[Kid] (fail-closed
 // on unknown kid); otherwise Secret is used.
+//
+// Transit is the OpenBao client for asymmetric JWT signing (TKT-309).
+// When non-nil, MintBootstrapCredential signs via the Transit sign
+// endpoint rather than HS256; the caller must ensure the Transit key
+// exists at the configured key path before calling (boot wiring does:
+// see server.bootMintTransitClient). An armed config needs NO
+// Secret/Keys — the key lives in Transit and is never consulted on
+// this path — and the kid must be DefaultBootstrapKid because the kid
+// selects the Transit key (authz.mintTransitKeyForKid); any other kid
+// fails the mint. VerificationKeyFunc carries the SPKI PEM lookup
+// for ValidateBootstrapCredential's RS256 verification, sourced from
+// the TKT-289b seam (ReadPubKeyFromValkey, core:pubkey-bootstrap);
+// HS256 verification falls back to Secret/Keys only for legacy tokens
+// minted before the asymmetric mint landed.
 type BootstrapConfig struct {
 	Issuer   string
 	Audience string
@@ -99,6 +117,13 @@ type BootstrapConfig struct {
 	TTL      time.Duration
 	Now      func() time.Time
 	Leeway   time.Duration
+	Transit  *openbao.TransitClient
+	// VerificationKeyFunc returns the verification key for the
+	// credential's `kid` header, used by ValidateBootstrapCredential
+	// for RS256 tokens when the Transit asymmetric path is armed
+	// (TKT-289b seam). It defaults to the production SPKI/Valkey
+	// KeyFunc when set by server wiring.
+	VerificationKeyFunc func(kid string) (any, error)
 }
 
 func (c BootstrapConfig) resolveIssuer() string {
@@ -264,10 +289,6 @@ func MintBootstrapCredential(sub string, cfg BootstrapConfig) (token, jti string
 	issuer := cfg.resolveIssuer()
 	audience := cfg.resolveAudience()
 	kid := cfg.resolveKid()
-	secret, err := cfg.bootstrapSigningKey(kid)
-	if err != nil {
-		return "", "", err
-	}
 	ttl := cfg.resolveTTL()
 	n := cfg.resolveNow()()
 	bc := bootstrapJWTClaims{
@@ -279,6 +300,22 @@ func MintBootstrapCredential(sub string, cfg BootstrapConfig) (token, jti string
 		IssuedAt: n.Unix(),
 		JTI:      uuid.NewString(),
 	}
+	// The signing key is resolved ONLY for the HS256 path: when a Transit
+	// client is wired (TKT-309) the secret is never consulted — Transit
+	// holds the key — so an armed mint config needs no symmetric material
+	// at all. Requiring one here would force the armed path to keep holding
+	// the HS256 secret the migration exists to remove.
+	if cfg.Transit != nil {
+		raw, err := mintBootstrapTransit(bc, kid, cfg.Transit)
+		if err != nil {
+			return "", "", err
+		}
+		return raw, bc.JTI, nil
+	}
+	secret, err := cfg.bootstrapSigningKey(kid)
+	if err != nil {
+		return "", "", err
+	}
 	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, bc)
 	tok.Header["kid"] = kid
 	raw, err := tok.SignedString(secret)
@@ -286,6 +323,65 @@ func MintBootstrapCredential(sub string, cfg BootstrapConfig) (token, jti string
 		return "", "", fmt.Errorf("%w: %v", ErrBootstrapUnavailable, err)
 	}
 	return raw, bc.JTI, nil
+}
+
+// mintBootstrapTransit signs bc via OpenBao Transit's sign endpoint and
+// returns a compact JWS. The signing input (base64url header + "." +
+// base64url payload) is built here, exactly as a JWS defines it, and
+// handed to Transit to sign — Transit returns a signature, never key
+// material. This mirrors mintClaimsTransit (mint.go) for the bootstrap
+// claim profile, which carries purpose instead of tenant_id/roles.
+//
+// Fail-closed on every step: an unmapped kid, a marshal failure, a
+// transport error, an empty response, a missing signature, or a signature
+// whose envelope is not Transit's documented shape all return
+// ErrBootstrapUnavailable. There is no fallback to HS256 — a
+// Transit-configured mint that cannot reach Transit must fail rather
+// than silently downgrade.
+func mintBootstrapTransit(bc bootstrapJWTClaims, kid string, transit *openbao.TransitClient) (string, error) {
+	signPath, err := mintTransitSignPath(kid)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrBootstrapUnavailable, err)
+	}
+
+	headerJSON, err := json.Marshal(map[string]interface{}{
+		"alg": mintTransitJWSAlg,
+		"kid": kid,
+	})
+	if err != nil {
+		return "", fmt.Errorf("%w: marshal jwt header: %v", ErrBootstrapUnavailable, err)
+	}
+	payloadJSON, err := json.Marshal(bc)
+	if err != nil {
+		return "", fmt.Errorf("%w: marshal claims: %v", ErrBootstrapUnavailable, err)
+	}
+	signingInput := base64.RawURLEncoding.EncodeToString(headerJSON) + "." +
+		base64.RawURLEncoding.EncodeToString(payloadJSON)
+
+	// Transit's documented sign contract: `input` is base64-encoded,
+	// `hash_algorithm` is sha2-256 and `signature_algorithm` is
+	// pkcs1v15 (RS256), pinned exactly as mintClaimsTransit pins them.
+	input := map[string]interface{}{
+		"input":               base64.StdEncoding.EncodeToString([]byte(signingInput)),
+		"hash_algorithm":      mintTransitHashAlgorithm,
+		"signature_algorithm": mintTransitSignatureAlgorithm,
+	}
+	resp, err := transit.Logical().Write(signPath, input)
+	if err != nil {
+		return "", fmt.Errorf("%w: transit sign %s: %v", ErrBootstrapUnavailable, signPath, err)
+	}
+	if resp == nil || resp.Data == nil {
+		return "", fmt.Errorf("%w: transit sign %s: empty response", ErrBootstrapUnavailable, signPath)
+	}
+	sig, ok := resp.Data["signature"].(string)
+	if !ok || strings.TrimSpace(sig) == "" {
+		return "", fmt.Errorf("%w: transit sign %s: no signature in response", ErrBootstrapUnavailable, signPath)
+	}
+	rawSig, err := decodeTransitSignature(sig)
+	if err != nil {
+		return "", fmt.Errorf("%w: transit sign %s: %v", ErrBootstrapUnavailable, signPath, err)
+	}
+	return signingInput + "." + base64.RawURLEncoding.EncodeToString(rawSig), nil
 }
 
 // BootstrapSession is the validated bootstrap credential: the
@@ -328,6 +424,22 @@ func ValidateBootstrapCredential(raw string, cfg BootstrapConfig, reg *Bootstrap
 	keyFunc := cfg.bootstrapKeyFunc()
 	jwtKeyFunc := func(t *jwt.Token) (any, error) {
 		kid, _ := t.Header["kid"].(string)
+		// RS256 tokens verify locally against the bootstrap public
+		// key (SPKI PEM from the TKT-289b Valkey seam, carried on
+		// VerificationKeyFunc) — never via Transit, and never via
+		// the HS256 secret. An RS256 token with no public key wired
+		// fails closed: falling back to the HMAC key would be a
+		// key-confusion downgrade.
+		if _, ok := t.Method.(*jwt.SigningMethodRSA); ok {
+			if cfg.VerificationKeyFunc == nil {
+				return nil, errors.New("authz: no bootstrap verification key configured")
+			}
+			return cfg.VerificationKeyFunc(kid)
+		}
+		// HS256 is retained only as a legacy verify fallback for
+		// tokens minted before the asymmetric mint landed (bounded
+		// by the 30m TTL, so the window closes on its own); the
+		// mint path never produces HS256 once Transit is armed.
 		return keyFunc(kid)
 	}
 
