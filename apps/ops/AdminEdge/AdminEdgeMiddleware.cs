@@ -211,7 +211,9 @@ public sealed class AdminCsrfMiddleware
 /// <summary>
 /// CORS policy enforcement at the edge (D6(b) bounded replication). Only the
 /// two admin-surface origins may make cross-origin calls; every other Origin
-/// is rejected outright (403, no Access-Control-Allow-Origin header). This
+/// is rejected outright (403, no Access-Control-Allow-Origin header).
+/// Dev-only exception: <c>AllowAnyOrigin</c> (ADMIN_EDGE_ALLOW_ANY_ORIGIN)
+/// accepts and reflects any Origin — production never sets it. This
 /// middleware runs FIRST so disallowed origins never reach the built-in CORS
 /// middleware (registered by <see cref="AdminEdgeServiceCollectionExtensions"/>),
 /// which emits the allow-credentials headers and short-circuits preflight for
@@ -240,6 +242,36 @@ public sealed class AdminCorsPolicyMiddleware
         if (string.IsNullOrEmpty(origin))
         {
             // Non-browser / same-origin request — no CORS semantics apply.
+            await _next(context);
+            return;
+        }
+
+        if (_options.AllowAnyOrigin)
+        {
+            // Dev-only allow-any-origin (ADMIN_EDGE_ALLOW_ANY_ORIGIN): accept
+            // any requesting origin and reflect it in permissive CORS headers
+            // (the built-in policy below only knows the configured origins, so
+            // reflect here for origins it would not emit). Session/auth/CSRF
+            // checks downstream are untouched. Origins the built-in policy
+            // already allows are left to it (no duplicate header).
+            if (!_options.AllowedOrigins.Contains(origin))
+            {
+                var headers = context.Response.Headers;
+                headers["Access-Control-Allow-Origin"] = origin;
+                headers["Access-Control-Allow-Credentials"] = "true";
+                headers["Vary"] = "Origin";
+                if (string.Equals(context.Request.Method, "OPTIONS", StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrEmpty(context.Request.Headers["Access-Control-Request-Method"]))
+                {
+                    headers["Access-Control-Allow-Methods"] =
+                        context.Request.Headers["Access-Control-Request-Method"].ToString();
+                    var requestedHeaders = context.Request.Headers["Access-Control-Request-Headers"].ToString();
+                    headers["Access-Control-Allow-Headers"] = string.IsNullOrEmpty(requestedHeaders)
+                        ? "Content-Type, X-CSRF-Token, Authorization, Idempotency-Key"
+                        : requestedHeaders;
+                    headers["Access-Control-Max-Age"] = "600";
+                }
+            }
             await _next(context);
             return;
         }

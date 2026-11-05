@@ -57,7 +57,13 @@ public sealed class AdminAcceptGateMiddleware
             return;
         }
 
-        var origin = AdminSurfaceOrigins.ForHost(context.Request.Host.Host, _edgeOptions);
+        // Dev-only allow-any-origin (ADMIN_EDGE_ALLOW_ANY_ORIGIN): accept any
+        // Host as the tenant entry point so the gate below (token shape +
+        // rate limits) still runs for dev hosts; production keeps the
+        // tenant-origin-only check. Token/rate-limit checks are never skipped.
+        var origin = _edgeOptions.AllowAnyOrigin
+            ? AdminSurfaceOrigin.Tenant
+            : AdminSurfaceOrigins.ForHost(context.Request.Host.Host, _edgeOptions);
         if (origin is null || origin.Value != AdminSurfaceOrigin.Tenant)
         {
             // The accept entry point lives on the tenant origin only (D8).

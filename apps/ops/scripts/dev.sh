@@ -67,7 +67,11 @@ dotnet --list-sdks >/dev/null 2>&1 || printf 'dev-native: [ops] warning: `dotnet
 # Native HTTP dev only: browsers will not store Secure cookies over plain
 # HTTP, so the CSRF cookie must be non-Secure here (production keeps true).
 : "${ADMIN_SESSION_COOKIE_SECURE:=false}"
-export ADMIN_SESSION_COOKIE_SECURE
+# Native HTTP dev only: the origin check (CORS + Host gate) is cumbersome in
+# dev, so allow any Origin/Host here (production never sets this — the
+# origin gate only; session/auth/token checks are unchanged).
+: "${ADMIN_EDGE_ALLOW_ANY_ORIGIN:=true}"
+export ADMIN_SESSION_COOKIE_SECURE ADMIN_EDGE_ALLOW_ANY_ORIGIN
 export DATABASE_URL NATS_URL OPENBAO_ADDR VALKEY_ADDR OTEL_EXPORTER_OTLP_ENDPOINT
 
 cd "$APP_DIR"

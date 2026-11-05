@@ -62,6 +62,17 @@ public sealed record AdminEdgeOptions
     public bool SessionCookieHttpOnly { get; init; } = true;
 
     /// <summary>
+    /// Dev-only allow-any-origin switch (env <c>ADMIN_EDGE_ALLOW_ANY_ORIGIN</c>,
+    /// default <c>false</c>). When true, the origin gate (CORS in
+    /// <c>AdminCorsPolicyMiddleware</c> and the tenant-host check in
+    /// <c>AdminAcceptGateMiddleware</c>) accepts any Origin/Host — it weakens
+    /// ONLY that origin gate, never the session/allowlist/token checks.
+    /// Production never sets this: the fail-closed default keeps the
+    /// multi-origin sets above as the only permitted origins.
+    /// </summary>
+    public bool AllowAnyOrigin { get; init; } = false;
+
+    /// <summary>
     /// Session cookies carry the Secure flag (D6(c)) — TLS terminates at the
     /// admin path in production; the test venue exercises the same
     /// configuration. Env-driven via <c>ADMIN_SESSION_COOKIE_SECURE</c>
@@ -84,6 +95,7 @@ public sealed record AdminEdgeOptions
             OperatorOrigin = ParseOrigins("ADMIN_OPERATOR_ORIGIN", "https://admin.csprng.io"),
             TenantOrigin = ParseOrigins("ADMIN_TENANT_ORIGIN", "https://tenant.csprng.io"),
             OperatorAllowlist = ParseAllowlist(Environment.GetEnvironmentVariable("ADMIN_OPERATOR_ALLOWLIST")),
+            AllowAnyOrigin = ParseBool("ADMIN_EDGE_ALLOW_ANY_ORIGIN", false),
             SessionCookieSecure = ParseBool("ADMIN_SESSION_COOKIE_SECURE", true),
             SessionLifetime = TimeSpan.FromMinutes(ParseInt("ADMIN_SESSION_LIFETIME_MINUTES", 30)),
             RateLimitPermits = ParseInt("ADMIN_EDGE_RATE_LIMIT_PERMITS", 100),
