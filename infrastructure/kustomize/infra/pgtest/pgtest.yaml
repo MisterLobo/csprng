@@ -52,7 +52,7 @@ spec:
     spec:
       containers:
         - name: postgres
-          image: localhost:5002/csprng/pgtest:latest
+          image: registry.csprng.svc.cluster.local:5000/csprng/pgtest:latest
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 5432

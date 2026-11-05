@@ -12,6 +12,7 @@ namespace: csprng
 
 resources:
   - namespace.yaml
+  - registry/registry.yaml
   - percona/deployment.yaml
   - percona/service.yaml
   # Ephemeral RLS venue — throwaway postgres on emptyDir, reset by pod recreate.

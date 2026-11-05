@@ -1,0 +1,40 @@
+# k3d node containerd registry mirrors — consumed via `k3d cluster create --registry-config`
+# (wired in setup-local.sh:create_cluster()).
+#
+# WHY THIS EXISTS:
+#   The in-cluster registry (infrastructure/kustomize/infra/registry/registry.yaml)
+#   serves plain HTTP at registry.csprng.svc.cluster.local:5000 (ClusterIP
+#   10.43.109.94:5000, pinned in that manifest). Kaniko pushes straight to the
+#   Service DNS from inside the cluster, but kubelet (running in the k3d node
+#   container) cannot resolve *.svc.cluster.local — node DNS does not know
+#   cluster DNS — and kubelet defaults to HTTPS, so pulls fail with
+#   https + DNS errors. The `mirrors` stanza below tells the node's
+#   containerd/kubelet: for registry.csprng.svc.cluster.local:5000, pull over
+#   plain HTTP from 10.43.109.94:5000 instead.
+#
+#   The localhost:5000 entry preserves the pre-existing host-registry mirror
+#   (k3d --registry-create localhost:5000 wires the node to the host registry
+#   over HTTP). Its exact node-side form cannot be read without privilege
+#   ( /etc/rancher/k3s/registries.yaml inside the node container is
+#   root-owned), so it is kept in the canonical insecure form to avoid
+#   breaking existing pulls. If the live node uses a different endpoint for
+#   localhost:5000, update that one line to match.
+#
+# OPERATIONS NOTE — existing clusters:
+#   --registry-config only applies at `k3d cluster create` time. An already-
+#   running cluster does NOT pick this up automatically; until the next
+#   recreate it needs one manual application of the same mirror to the node
+#   (user-run, root-owned path — agents do not sudo). See the report / note
+#   in setup-local.sh:create_cluster().
+#
+# SYNC RULE: the endpoint below MUST match the pinned ClusterIP in
+#   infrastructure/kustomize/infra/registry/registry.yaml (currently
+#   10.43.109.94). If that IP is ever reassigned, update both or kubelet
+#   pulls break silently.
+mirrors:
+  registry.csprng.svc.cluster.local:5000:
+    endpoint:
+      - http://10.43.109.94:5000
+  localhost:5000:
+    endpoint:
+      - http://localhost:5000

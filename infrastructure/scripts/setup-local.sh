@@ -33,6 +33,14 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 
+# k3d node registry mirrors (in-cluster registry pull). The k3d node kubelet
+# cannot resolve *.svc.cluster.local and defaults to HTTPS, so the node must
+# mirror registry.csprng.svc.cluster.local:5000 -> http://10.43.109.94:5000
+# (the pinned ClusterIP in infra/registry/registry.yaml). --registry-config
+# only applies at cluster create; an existing cluster needs one manual node
+# mirror application until the next recreate. See k3d-registries.yaml header.
+REGISTRIES_CONFIG="$SCRIPT_DIR/k3d-registries.yaml"
+
 CLUSTER_NAME="${CLUSTER_NAME:-csprng}"
 REGISTRY_NAME="${REGISTRY_NAME:-localhost:5000}"
 
@@ -139,8 +147,12 @@ echo
 # cluster (skip), delete + create only with --recreate.
 echo "[1/9] Ensuring k3d cluster..."
 create_cluster() {
+  # --registry-config injects the node-side insecure mirror (see
+  # k3d-registries.yaml) at cluster-create time; existing clusters reuse the
+  # create path only on --recreate, otherwise this is skipped.
   k3d cluster create "$CLUSTER_NAME" \
     --registry-create "$REGISTRY_NAME" \
+    --registry-config "$REGISTRIES_CONFIG" \
     --k3s-arg "--disable=traefik@server:0" \
     --port "80:80@loadbalancer" \
     --port "443:443@loadbalancer" \
@@ -238,6 +250,19 @@ ROLE_INIT_SQL="$(cd "$SCRIPT_DIR/../kustomize/infra/percona" && pwd)/role-init.s
 kubectl exec -i -n csprng deploy/postgres -- env PGPASSWORD=csprng-dev psql -h localhost -U csprng -d csprng -v ON_ERROR_STOP=1 -f /dev/stdin < "$ROLE_INIT_SQL"
 echo "Dev app role re-asserted from $ROLE_INIT_SQL."
 
+# Step 6b-2: Re-assert extensions (same L2 pattern as the role above).
+# L1 (the ConfigMap-mounted 20-extensions.sql) fires only on empty PGDATA, so
+# an existing PVC never gets age/pgvector/pg_tde created — the exact gap that
+# left the cluster with pg_available_extensions listing them and
+# installed_version NULL. Runs the SAME idempotent SQL
+# (infrastructure/kustomize/infra/percona/ext-init.sql — the single source)
+# against the live postgres Deployment, same stdin-pipe shape as the role.
+# Idempotent (IF NOT EXISTS); pg_tde needs its shared_preload args, which the
+# deployment already carries.
+EXT_INIT_SQL="$(cd "$SCRIPT_DIR/../kustomize/infra/percona" && pwd)/ext-init.sql"
+kubectl exec -i -n csprng deploy/postgres -- env PGPASSWORD=csprng-dev psql -h localhost -U csprng -d csprng -v ON_ERROR_STOP=1 -f /dev/stdin < "$EXT_INIT_SQL"
+echo "Extensions (age/pgvector/pg_tde) re-asserted from $EXT_INIT_SQL."
+
 # Step 7: Observability stack (loki, tempo, mimir, grafana) — only if requested.
 if [ "$OBSERVABILITY" = "true" ]; then
   echo "[7/9] Applying observability stack..."
@@ -267,6 +292,7 @@ fi
 # Tiltfile lives at the repo root; this script may be invoked from any CWD.
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
+DOCKER_HOST="unix:///run/user/1001/docker.sock"
 if [ "${EUID:-$(id -u)}" -eq 0 ]; then
   INVOKING_USER="${SUDO_USER:-}"
   if [ -z "$INVOKING_USER" ] || [ "$INVOKING_USER" = "root" ]; then
@@ -289,7 +315,7 @@ if [ "${EUID:-$(id -u)}" -eq 0 ]; then
   echo "Running from $REPO_ROOT: tilt up -- --mode=$TILT_MODE"
   cd "$REPO_ROOT" || exit 1
   if command -v runuser >/dev/null 2>&1; then
-    exec runuser -u "$INVOKING_USER" -- env "HOME=$TILT_HOME" tilt up -- --mode="$TILT_MODE"
+    exec runuser -u "$INVOKING_USER" -- env "HOME=$TILT_HOME" env "DOCKER_HOST=$DOCKER_HOST" tilt up -- --mode="$TILT_MODE"
   else
     exec sudo -u "$INVOKING_USER" env "HOME=$TILT_HOME" tilt up -- --mode="$TILT_MODE"
   fi

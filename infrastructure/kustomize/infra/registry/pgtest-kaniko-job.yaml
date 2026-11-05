@@ -1,0 +1,79 @@
+# Kaniko Job — builds the percona+AGE pgtest image INSIDE the cluster and
+# pushes it straight to the in-cluster registry Service DNS:
+#   registry.csprng.svc.cluster.local:5000/csprng/pgtest:latest
+#
+# NOT in infrastructure/kustomize/infra/kustomization.yaml resources: this is
+# a one-shot build Job, not a long-running workload; Tilt must not recreate
+# it on every `tilt up`. Apply it manually when a rebuild is needed:
+#
+#   kubectl create configmap pgtest-dockerfile -n csprng \
+#     --from-file=Dockerfile=infrastructure/kustomize/infra/pgtest/Dockerfile \
+#     --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl delete job pgtest-kaniko -n csprng --ignore-not-found
+#   kubectl apply -f infrastructure/kustomize/infra/registry/pgtest-kaniko-job.yaml
+#   kubectl wait --for=condition=complete job/pgtest-kaniko -n csprng --timeout=30m
+#   kubectl logs job/pgtest-kaniko -n csprng
+#
+# BUILD CONTEXT: the pgtest Dockerfile is a single self-contained file — its
+# only COPY instructions are `COPY --from=builder` (multi-stage), so the
+# build context is just the Dockerfile itself, delivered as a ConfigMap
+# volume at /workspace/Dockerfile (no hostPath — unavailable in k3d — and
+# no tarball plumbing). --context=/workspace.
+#
+# WHY KANIKO (vs BuildKit/DinD, prior evaluation): daemonless and
+# rootless-friendly; pushes directly to the registry Service DNS with no
+# host dockerd in the path (the rootless/root dockerd split is the whole
+# problem). BuildKit remote buildkitd is the fallback if Kaniko cannot
+# execute this Dockerfile's RUN steps (dnf/gcc/git clone/make) — test and
+# report; DinD is not viable (privileged, rebuilds the rootful problem).
+#
+# PRIVILEGED: Kaniko snapshots the filesystem and chroots into layers; in
+# this dev cluster it runs privileged. Do not copy this Job to a
+# restricted cluster without re-evaluating.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: pgtest-kaniko
+  namespace: csprng
+  labels:
+    environment: dev
+    app: pgtest-kaniko
+    runtime: infra
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        environment: dev
+        app: pgtest-kaniko
+        runtime: infra
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: kaniko
+          image: gcr.io/kaniko-project/executor:latest
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            privileged: true
+          args:
+            - --context=/workspace
+            - --dockerfile=/workspace/Dockerfile
+            - --destination=registry.csprng.svc.cluster.local:5000/csprng/pgtest:latest
+            - --insecure
+            - --verbosity=info
+          volumeMounts:
+            - name: dockerfile
+              mountPath: /workspace/Dockerfile
+              subPath: Dockerfile
+          resources:
+            requests:
+              cpu: '500m'
+              memory: 2Gi
+            limits:
+              cpu: '4'
+              memory: 8Gi
+      volumes:
+        - name: dockerfile
+          configMap:
+            name: pgtest-dockerfile

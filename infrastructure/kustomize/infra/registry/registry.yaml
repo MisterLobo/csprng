@@ -1,0 +1,100 @@
+# In-cluster container registry (dev) — registry:2 over plain HTTP on the
+# ClusterIP port 5000 (reserved in docs/architecture/ports.md).
+#
+# WHY: host `localhost:*` registry ports are in the HOST network namespace;
+# the k3d node (and therefore kubelet) is a container with its own loopback,
+# so it dials https://[::1]:5001 and is refused regardless of which host
+# dockerd published the port (corrected topology, 2026-11-05: the root
+# dockerd owns the k3s server/containerd of the node; a separate rootless
+# dockerd is what the current shell's DOCKER_HOST resolves to;
+# no Tilt process was running at probe time, and setup-local.sh in the tree
+# re-execs Tilt as the invoking user with DOCKER_HOST pinned to the rootless
+# socket). A registry INSIDE the cluster is reachable by both builders
+# (Kaniko pushes straight to the Service DNS) and by kubelet (once the node
+# mirrors this DNS as insecure — see the Kaniko Job below and the
+# node-registries blocker note in the build report).
+#
+# STORAGE: emptyDir, deliberately NOT a PVC. This Deployment is in the
+# Tilt-managed infra set, and Tilt deletes everything it applies on
+# `tilt down` (Tiltfile storage rule, TKT-071) — a PVC here would come back
+# empty. Consequence: registry contents are lost when the pod is recreated;
+# rebuild/push again (Kaniko Job) after a recreate. Same trade-off as the
+# pgtest venue (emptyDir reset).
+#
+# ENDPOINTS (name the layer — ports.md rule 2):
+#   cluster-pull / Kaniko push: registry.csprng.svc.cluster.local:5000
+#   host inspection only: `kubectl port-forward svc/registry -n csprng 5000:5000`
+#     then http://localhost:5000/v2/_catalog
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: registry
+  namespace: csprng
+  labels:
+    environment: dev
+    app: registry
+    runtime: infra
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: registry
+  template:
+    metadata:
+      labels:
+        environment: dev
+        app: registry
+        runtime: infra
+    spec:
+      containers:
+        - name: registry
+          image: registry:2
+          ports:
+            - containerPort: 5000
+              name: http
+          env:
+            - name: REGISTRY_STORAGE_DELETE_ENABLED
+              value: 'true'
+          volumeMounts:
+            - name: registry-data
+              mountPath: /var/lib/registry
+          readinessProbe:
+            httpGet:
+              path: /v2/
+              port: 5000
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /v2/
+              port: 5000
+            initialDelaySeconds: 10
+            periodSeconds: 15
+      volumes:
+        - name: registry-data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: registry
+  namespace: csprng
+  labels:
+    environment: dev
+    app: registry
+    runtime: infra
+spec:
+  type: ClusterIP
+  # Pinned so the k3s node-side insecure mirror for kubelet pulls
+  # (registries.yaml endpoint http://10.43.109.94:5000 — kubelet/containerd
+  # in the node container cannot resolve *.svc.cluster.local) stays valid
+  # across Service recreates. If this IP is ever taken by another Service,
+  # the mirror must be updated to the new ClusterIP.
+  clusterIP: 10.43.109.94
+  ports:
+    - port: 5000
+      targetPort: 5000
+      protocol: TCP
+      name: http
+  selector:
+    app: registry

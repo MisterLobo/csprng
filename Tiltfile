@@ -9,6 +9,8 @@
 k3d_cluster = 'csprng'
 registry = 'localhost:5000'
 
+default_registry(host='localhost:5000', host_from_cluster='registry.csprng.svc.cluster.local:5000')
+
 # =============================================================================
 # Config flag: --mode=fullstack (default) or --mode=infra-only
 #   fullstack  = watch-build runtime images into k8s (default)
@@ -31,7 +33,7 @@ if mode not in ('fullstack', 'infra-only'):
 # Built locally and pushed to the k3d registry so Tilt shows build logs
 # in real time. The image preserves pg_tde (L4) and adds AGE for graph testing.
 docker_build(
-    'localhost:5005/csprng/pgtest',
+    'localhost:5000/csprng/pgtest',
     context='infrastructure/kustomize/infra/pgtest',
     dockerfile='infrastructure/kustomize/infra/pgtest/Dockerfile',
     live_update=[
@@ -49,12 +51,16 @@ k8s_yaml(kustomize('infrastructure/kustomize/overlays/infra'))
 # Ordering: postgres -> nats/openbao/valkey (all gate on postgres).
 # Port-forwards expose the host endpoints native apps dial by default.
 # pod_readiness='ignore' (user directive 2026-10-09): Tilt must not wait for
-# this pod. The durable postgres deployment currently rolls to an image the
-# k3d node cannot pull (localhost:5005/csprng/pgtest:latest — the 5005
-# registry is not reachable from inside the node; k3d's registry is
-# localhost:5001). Waiting on that rollout hangs `tilt up` indefinitely.
-# Downstream resource_deps now proceed while postgres is down; that trade-off
-# is accepted per the directive. Revisit when the image ref is fixed.
+# this pod. Historically the durable postgres rolled to an image the k3d
+# node could not pull (localhost:5005/csprng/pgtest:latest). Fixed:
+# manifests now use registry.csprng.svc.cluster.local:5000/csprng/pgtest:latest
+# (in-cluster registry, pulled via node mirror to pinned ClusterIP
+# 10.43.109.94:5000; see infrastructure/kustomize/infra/registry/), and
+# docker_build above is localhost:5000/csprng/pgtest with default_registry
+# host_from_cluster mapping it to that in-cluster name for cluster pulls.
+# Kaniko (infrastructure/kustomize/infra/registry/pgtest-kaniko-job.yaml)
+# is the in-cluster build path pushing directly to the Service DNS.
+# No 5001/5002/5005 refs remain for this image.
 k8s_resource(
     workload='postgres',
     port_forwards='5432',
