@@ -4,7 +4,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, booking, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead (dispatch next action; implementation pending promotion)
 - **Agents (lifecycle):** backend-doc (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-06
@@ -78,6 +78,7 @@ Parent [TKT-307](TKT-307-calendar-bookings-list.md) (`open`, P3) built the `/boo
 | 2026-11-06 | Pre-flight pass-1 fix (technical fixes 2-4 + lifecycle fixes 1-3): AC5 bar greps the full kid-first signature; AC6/AC8 require named `--- PASS:` lines under `-v`; AC7 is armed (`CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1`), `-v`-anchored with a PASS/no-SKIP guard, and uses the sanctioned-venue env form | A `-run` pattern matching zero tests exits 0 with `[no tests to run]` (verified live at HEAD), and an unarmed venue suite skips to exit 0 — both are vacuous-green bars that cannot fail before the deliverable exists. The bare `ListByConsumer` name cannot prove the kid-first signature the AC asserts. The `***` DSN is house masking, not a runnable credential: the sanctioned-venue env form + run-time substitution keeps the bar executable without committing a secret. | Bare exit-code bars (rejected: pass vacuously at HEAD, so the promotion loop cannot distinguish built from unbuilt). `-list` count anchors alone (rejected: listing proves existence, not that the test ran and passed; the PASS line proves both). Embedding the real pgtest password in AC7 (rejected: credential in a ticket committed to the tree). |
 | 2026-11-06 | Pre-flight pass-1 fix (technical fix 5 + lifecycle fix 4): `## Prerequisites` section added (pgtest 15432 WHAT/HOW/WHO/STOP LINE) | TEMPLATE.md requires a `## Prerequisites` section or prereq subticket for live-infra proofs; the venue facts were scattered across Scope/Implementation/AC7/Risks with no owning lane and no stop line. The venue already exists (house-rules § Test database venues), so no prereq subticket is owed — the section names backend-testing as the probing/owning lane and pins record-and-stop, never 5432. | A prereq subticket (rejected: the venue is sanctioned and pre-provisioned; a subticket would provision what already exists). Leaving venue facts scattered (rejected: that was the HOLD). |
 | 2026-11-06 | Pre-flight pass-1 fix (lifecycle fix 5): parent TKT-307 gains a subticket tracking map for 307a/307b (guest edit, additive-only) | TEMPLATE.md TRACKING requires the parent to keep a subticket table (child, status, landing SHAs) so linkage is bidirectional and reverting is traceable. The parent had no map for either child. The map is added to TKT-307 by this lane as a guest (additive decision row + map, existing rows untouched; parent owner frontend-lead may correct it). Statuses mirror the children at this date (`draft`/`draft`); landing SHAs are appended by each child lane at close per the tracking rule. | Recording the map only in the child (rejected: one-directional linkage is the gap the lifecycle lane flagged). A new top-level ticket for tracking (rejected: the parent is the tracking owner by rule). |
+| 2026-11-06 | Promotion draft→open on dual-ACCEPT verdicts (technical ACCEPT grade A-, lifecycle ACCEPT, pass 2, HEAD 24956388) | TKT-258 promotion requires both lanes ACCEPT before dispatch; pass-2 re-reviews recorded technical ACCEPT (grade A-, no fix items) and lifecycle ACCEPT (no fix items) with all pass-1 fixes verified coherent at HEAD 24956388. Status flips to `open`, the README index row mirrors `open`, and this row + one Audit row record the verdicts. No code is implemented by this promotion step. | Promoting on a single lane's ACCEPT (rejected: overall verdict is the worse lane). Implementing in the promotion commit (rejected: doc-lane step only; dev lane dispatches after promotion). |
 
 ## Acceptance criteria
 
@@ -114,6 +115,7 @@ Migration policy: read and confirmed not engaged — read path over the existing
 | --- | --- | ------------- | ------------- |
 | 2026-11-06 | backend-doc | Cut: uniqueness + doc-integrity + stamp gates (draft, no code) | PASS — `gate-ticket-uniqueness.mjs` exit 0; `gate-doc-integrity.mjs --quiet` exit 0 REGRESSION=0; stamp order/future exit 0. No code-review grade claimed; ticket stays draft. |
 | 2026-11-06 | backend-doc | Pre-flight pass-1 fix (docs-only, 6-item fix set) | PASS — `slot_start` pin, AC5/6/7/8 anchors, `## Prerequisites`, parent map; doc-integrity + stamp gates run before commit (exit codes in commit report). Status stays draft. |
+| 2026-11-06 | backend-doc | Promotion draft→open (dual-ACCEPT pass 2) | VERDICT: ACCEPT — technical lane ACCEPT (grade A-, no fix items), lifecycle lane ACCEPT (no fix items), both at HEAD 24956388; Status draft→open, README index mirror, doc-integrity exit 0 REGRESSION=0 (see promotion commit). No code implemented. |
 
 ## Files touched (TKT-307a)
 
@@ -125,6 +127,7 @@ Migration policy: read and confirmed not engaged — read path over the existing
 
 | `docs/tickets/TKT-307a-consumer-bookings-list-rpc.md` | Pre-flight pass-1 fix: `slot_start` column pin, armed AC7 + PASS anchors (AC5/6/7/8), `## Prerequisites`, decision rows | `Refs: TKT-307a` (fix commit) |
 | `docs/tickets/TKT-307-calendar-bookings-list.md` | Parent subticket tracking map for 307a/307b (guest edit, additive-only: decision row + map) | `Refs: TKT-307a` (fix commit) |
+| `docs/tickets/TKT-307a-consumer-bookings-list-rpc.md` + `docs/tickets/README.md` | Promotion: Status draft→open, one Decision-log row + one Audit row recording dual-ACCEPT verdicts (technical grade A-, lifecycle ACCEPT), README index mirror | `Refs: TKT-307a` (promotion commit) |
 
 ## Risks / open questions
 
