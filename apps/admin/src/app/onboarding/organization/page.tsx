@@ -88,7 +88,7 @@ export default function OrganizationStep() {
   const [slugTouched, setSlugTouched] = useState(false);
   const [slug, setSlug] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
-  const [industry, setIndustry] = useState('Tutoring');
+  const [industry, setIndustry] = useState('general');
   const [timezone, setTimezone] = useState('America/New_York');
   const [currency, setCurrency] = useState('USD');
   const [website, setWebsite] = useState('');
@@ -108,6 +108,27 @@ export default function OrganizationStep() {
 
   // Debounced slug used as the query key (preserves the 400 ms debounce).
   const [debouncedSlug, setDebouncedSlug] = useState('');
+  // The platform default is sourced from the catalogue endpoint's
+  // default_vertical field (TKT-103g AC1b); until it loads, 'general'
+  // (the catalogue's non-empty default) stands in.
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/v1/policy/catalogue')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((p) => {
+        if (
+          !cancelled &&
+          p &&
+          typeof p.default_vertical === 'string' &&
+          p.default_vertical
+        )
+          setIndustry(p.default_vertical);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSlug(normalizedSlug), 400);
     return () => clearTimeout(timer);
