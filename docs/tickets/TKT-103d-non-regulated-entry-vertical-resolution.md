@@ -269,7 +269,14 @@ node scripts/gate-doc-integrity.mjs
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| (filled at close, with the 40-char SHAs) | | |
+| `apps/core/internal/policy/release.go`, `release_test.go`, `intake.go`, `intake_test.go`, `resolution_test.go` (new) | ReleaseInput/ReleaseDecision/AutoRelease, ValidateEvidence/AssessIntake, engine-level resolution floor + tests | f6d579b38c31abe467c0adbe74540596fe217c32 |
+| `apps/core/internal/policy/verification.go`, `precedence.go`, `policy_test.go`, `sweep_test.go` | Consequence-4 removal (TenantID/ResolveForTenant/AuthorizeBooking retired), NewEngine, AC10 test replacement | f6d579b38c31abe467c0adbe74540596fe217c32 |
+| `apps/core/internal/authz/vertical_resolution.go`, `vertical_resolution_test.go` (new) | ResolveVerticalForTenancy (pinned industryReader), AC2/AC5/AC6/AC6b/AC6c/AC9 tests | f6d579b38c31abe467c0adbe74540596fe217c32 |
+| `apps/core/internal/authz/enrollment.go`, `enrollment_bun.go`, `policy_verification_hook.go`, `solo_intake.go`, `tenant_identity_bun.go`, `solo_self_join_test.go` | VerticalAwareStatusHook + EnrollmentDeps.Policy, org-path consult before grant + per-provider record, SoloRoutingEvent triple + OrgReleaseAction, Bun IndustryForTenant, AC6c revoke/regrant SQL + RevokeTenantMembership, D6g 'registered' party row | f6d579b38c31abe467c0adbe74540596fe217c32 |
+| `apps/core/internal/availability/ports.go`, `solo_audit_adapter.go`, `solo_audit_adapter_test.go` | AuditEvent triple fields + field-for-field forwarding | f6d579b38c31abe467c0adbe74540596fe217c32 |
+| `apps/core/internal/server/enrollment_wiring.go`, `enrollment_wiring_test.go` | Production wiring carries PolicyVerificationHook + policy.NewEngine() | f6d579b38c31abe467c0adbe74540596fe217c32 |
+| `apps/core/internal/seed/seed_test.go` | AC9 seed-exemption test | f6d579b38c31abe467c0adbe74540596fe217c32 |
+| `docs/tickets/TKT-103d-non-regulated-entry-vertical-resolution.md`, `docs/sessions/2026-11-06.md` | AC boxes ticked with evidence, decision rows, ADR citation fixes, industryReader pin, session | 523ef8088702a59d0557917eab58420459320f2e |
 
 ## Risks / open questions
 
