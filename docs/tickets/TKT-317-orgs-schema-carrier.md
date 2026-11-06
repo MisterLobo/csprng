@@ -109,8 +109,21 @@ The responsible agent must record every material decision here WITH its reasonin
 Commands run and their evidence (implementer pastes outputs at close):
 
 ```
-<command 1>  → <exit 0 + summary>
-<command 2>  → <exit 0 + summary>
+cd apps/core && grep -n '(\*Orgs)(nil)' internal/models/tenant.go && ! go test ./internal/provision/ -run TestTenantModelsParityWithTenantTemplate -count=1 -v 2>&1 | grep -i 'orgs'  → exit 0 (AC1; registration line printed, no orgs line in parity output)
+go test ./internal/models/ -run TestOrgsFKSetNull -count=1 -v 2>&1 | grep -F -- '--- PASS: TestOrgsFKSetNull'  → exit 0 (AC2)
+go test ./internal/models/ -run TestOrgsDetachAudit -count=1 -v 2>&1 | grep -F -- '--- PASS: TestOrgsDetachAudit'  → exit 0 (AC3)
+go test ./internal/models/ -run TestOrgsDetachReevaluatesStatus -count=1 -v 2>&1 | grep -F -- '--- PASS: TestOrgsDetachReevaluatesStatus'  → exit 0 (AC4)
+go test ./internal/models/ -run TestOrgsSentinelOnlyForOrgAsTenants -count=1 -v 2>&1 | grep -F -- '--- PASS: TestOrgsSentinelOnlyForOrgAsTenants'  → exit 0 (AC5)
+go test ./internal/models/ -run TestOrgsTenantIDCheckRejectsThirdValue -count=1 -v 2>&1 | grep -F -- '--- PASS: TestOrgsTenantIDCheckRejectsThirdValue'  → exit 0 (AC6)
+go test ./internal/models/ -run TestOrgsNoOrgWithoutRow -count=1 -v 2>&1 | grep -F -- '--- PASS: TestOrgsNoOrgWithoutRow'  → exit 0 (AC7)
+go test ./internal/booking/ -run TestIndependentBookableAtBothLayers -count=1 -v 2>&1 | grep -F -- '--- PASS: TestIndependentBookableAtBothLayers'  → exit 0 (AC8)
+go test ./internal/booking/ -run TestInactiveRefusedRegardlessOfOrg -count=1 -v 2>&1 | grep -F -- '--- PASS: TestInactiveRefusedRegardlessOfOrg'  → exit 0 (AC9)
+go test ./internal/models/ -run TestOrgsSentinelDoorRefused -count=1 -v 2>&1 | grep -F -- '--- PASS: TestOrgsSentinelDoorRefused'  → exit 0 (AC10)
+go vet ./internal/models/ ./internal/booking/ ./internal/provision/  → exit 0
+go test ./internal/booking/ -count=1  → ok (exit 0)
+go test ./internal/models/ -count=1 -coverprofile=…  → 75.7% statements; orgs.go 100%/85.7%, orgs_detach.go DeleteOrg 72.9%; only FAIL is pre-existing TestQualifiedTenantTableNames (order drift at HEAD, recorded above)
+go test ./internal/provision/ -count=1  → only FAIL is TestTenantModelsParityWithTenantTemplate overall on pre-existing providers drift (excluded from AC1 by R1); TestProvisionPostgresSchemaCreatesTablesLive ok
+Venue: pgtest 15432 probed OPEN before the run; CSPRNG_RLS_TEST_DATABASE_URL exported to the 15432 DSN for the venue-backed tests; never 5432.
 ```
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
@@ -133,10 +146,10 @@ Commands run and their evidence (implementer pastes outputs at close):
 
 | File | Change | Commit SHA |
 | ---- | ------ | ---------- |
-| `apps/core/internal/models/` (new `orgs` Bun model) | New model struct (`id` TEXT, `tenant_id` UUID nullable, `created_at`), registered in `TenantModels()` | (pending) |
-| `apps/core/migrations/` (new `migrate diff` migration) | `orgs` table, sentinel CHECK, `providers.org_id` FK `ON DELETE SET NULL` | (pending) |
-| `apps/core/internal/provision/tenant_tables_test.go` | Parity-list entry for `orgs` in `TestTenantModelsParityWithTenantTemplate` | (pending) |
-| `apps/core/internal/booking/saga.go` | OrgID clause relaxed at :1006 (refuse on `!provider.Active` only) | (pending) |
-| `apps/core/internal/booking/service.go` | OrgID refusal relaxed at :491 (refuse on `!provider.Active` only) | (pending) |
-| `apps/core/internal/models/` and `apps/core/internal/booking/` tests | AC1–AC10 test bars | (pending) |
-| `docs/architecture/schema-erd.md` | ERD update naming `orgs` and the `providers.org_id` FK | (pending) |
+| `apps/core/internal/models/` (new `orgs` Bun model) | New model struct (`id` TEXT, `tenant_id` UUID nullable, `created_at`), registered in `TenantModels()`, sentinel `OrgsChecks` + `OrgsForeignKeys` single-source descriptors | `8710b35283347414a3f44cf14a0ff4cf65ea0b07` |
+| `apps/core/migrations/` (new `migrate diff` migration) | `orgs` table + sentinel CHECK in template SQL; `providers.org_id` FK ON DELETE SET NULL applied at runtime by `EnsureTenantSchema` from the same descriptor (supersession recorded in Decision log) | `8710b35283347414a3f44cf14a0ff4cf65ea0b07` |
+| `apps/core/internal/provision/tenant_tables_test.go` | Parity-list entry for `orgs` in `TestTenantModelsParityWithTenantTemplate` | `8710b35283347414a3f44cf14a0ff4cf65ea0b07` |
+| `apps/core/internal/booking/saga.go` | OrgID clause relaxed at :1006 (refuse on `!provider.Active` only) — FOREIGN uncommitted diff, NOT swept or claimed by this ticket (see Decision log) | (foreign, uncommitted) |
+| `apps/core/internal/booking/service.go` | OrgID refusal relaxed at :491 (refuse on `!provider.Active` only) | `8710b35283347414a3f44cf14a0ff4cf65ea0b07` |
+| `apps/core/internal/models/` and `apps/core/internal/booking/` tests | AC1–AC10 test bars (`orgs_detach_test.go`, `orgs_gate_test.go`) | `8710b35283347414a3f44cf14a0ff4cf65ea0b07` |
+| `docs/architecture/schema-erd.md` | ERD update naming `orgs` and the `providers.org_id` FK | `31768147e63b43be4f7285d85f71776373249079` |
