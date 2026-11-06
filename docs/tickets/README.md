@@ -551,3 +551,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-317](TKT-317-orgs-schema-carrier.md) | Orgs schema carrier — orgs table, uuid.Nil sentinel, providers.org_id FK, OrgID guard removal (child of TKT-103) | feature | backend, database, security | done | P3 |
 | [TKT-318](TKT-318-pending-invite-accept-blind-index.md) | Pending-admin invite accept compares the bound email via the blind index | bugfix | backend | done | P1 |
 | [TKT-319](TKT-319-hunk-owner-tkt317-unblock.md) | Own and land the dirty hunks blocking TKT-317's code review | patch | backend, process | done | P3 |
+| [TKT-320](TKT-320-ops-admin-bootstrap-401.md) | Ops AdminAuthMiddleware bootstrap exempt missing — valid bootstrap credential 401s on `POST /v1/tenants` | bugfix | backend, security, frontend | draft | P1 |
