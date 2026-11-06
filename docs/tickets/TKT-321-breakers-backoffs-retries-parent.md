@@ -10,7 +10,7 @@
 - **Agents (lifecycle):** author/cutter: project-manager; implementer(s): (pending); testing: (pending); QA: (pending); closer: (pending)
 - **Created:** 2026-11-06
 - **Linked sessions:** `docs/sessions/2026-11-06.md`
-- **Children:** [TKT-321a](TKT-321a-openbao-transit-retry-breaker.md), [TKT-321b](TKT-321b-core-db-percona-breaker.md), [TKT-321c](TKT-321c-gateway-grpc-deadline-breaker.md), [TKT-321d](TKT-321d-temporal-breaker-on-retry.md), [TKT-321e](TKT-321e-payments-readiness-breaker-prep.md)
+- **Children:** [TKT-321a](TKT-321a-openbao-transit-retry-breaker.md), [TKT-321b](TKT-321b-core-db-percona-breaker.md), [TKT-321c](TKT-321c-gateway-grpc-deadline-breaker.md), [TKT-321d](TKT-321d-temporal-breaker-on-retry.md), [TKT-321e](TKT-321e-payments-readiness-breaker-prep.md), [TKT-321f](TKT-321f-service-to-service-deadlines.md)
 - **Related:** [TKT-292a](TKT-292a-p-side-embed-hop-deadline-and-admission.md) (AI admission/bulkhead — already ticketed, not duplicated), [TKT-156b](TKT-156b-stripe-adapter-live.md) (Stripe adapter — payments child depends on it, does not duplicate it), [TKT-292](TKT-292-g-p-embed-hop-degradation.md) (G→P parent — gateway child coordinates, does not duplicate)
 
 ## Goal
@@ -28,9 +28,10 @@ Architect survey found the resilience package exists (`breaker.go`, `backoff.go`
 | Gateway gRPC deadline propagation, then breaker | [TKT-321c](TKT-321c-gateway-grpc-deadline-breaker.md) | draft |
 | Temporal SDK breaker on top of Temporal retry | [TKT-321d](TKT-321d-temporal-breaker-on-retry.md) | draft |
 | Payments idempotency+breaker readiness (TKT-156b-dependent prep) | [TKT-321e](TKT-321e-payments-readiness-breaker-prep.md) | draft |
+| Service-to-service deadlines, missing timeouts, dead-edge removal | [TKT-321f](TKT-321f-service-to-service-deadlines.md) | draft |
 | AI Python admission/bulkhead | [TKT-292a](TKT-292a-p-side-embed-hop-deadline-and-admission.md) — already ticketed | referenced |
 
-**Non-goals (recorded for the family):** Web retry:0 intentional; health probes excluded (`apps/core/internal/resilience/doc.go:15-18` — probes are a visibility layer, never breaker-wrapped); parser WASM offline (no network retry surface); Valkey reference implementation untouched; NATS async relay covered by JetStream redelivery (`reliable-resilient-durable.md` §2 retries table).
+**Non-goals (recorded for the family):** Web retry:0 intentional; health probes excluded (`apps/core/internal/resilience/doc.go:15-18` — probes are a visibility layer, never breaker-wrapped); parser WASM offline (no network retry surface); Valkey reference implementation untouched; NATS async relay covered by JetStream redelivery (`reliable-resilient-durable.md` §2 retries table). **Non-goals added by the service-to-service survey (2026-11-06, see Decision log):** Core→Temporal `ExecuteWorkflow` — Temporal is the retry layer, breaker-on-retry is TKT-321d's lane (the call runs on the inbound `ctx`); Core→NATS outbox relay — `Nats-Msg-Id` dedup plus JetStream redelivery own it; dead contracts `proto/csprng/rtc/v1/rtc.proto` / `group.proto` — noted only, no slice unless removal proves trivial; request-id/bearer propagation to Signal — explicit non-goal stated in the Signal proxy itself.
 
 ## Scope
 
@@ -66,10 +67,11 @@ Architect survey found the resilience package exists (`breaker.go`, `backoff.go`
 | 2026-11-06 | Family is an umbrella parent (TKT-321) with lettered children 321a–321e, not sequential TKT-NNN children. | Template mandates lettered subtickets under a parent number; the uniqueness gate excludes lettered children by design, and the parent map gives reverse-chronological revert traceability. | Sequential numbers (REJECTED: loses the family grouping and the parent map the template requires); one big ticket (REJECTED: violates one-lane-one-close-bar). |
 | 2026-11-06 | No child cut for AI Python admission/bulkhead; TKT-292a is referenced as the owner. | TKT-292a already covers the exact anchors (upstream timeout derivation at `embedding_service.py:304-305,356-358`, admission limit, bounded executor, shed status). Cutting a duplicate would double-implement the same seam. | A 321 AI child (REJECTED: duplicates TKT-292a); leaving the item unmentioned (REJECTED: a reader would think it was dropped, not owned). |
 | 2026-11-06 | Payments slice is a dependent prep ticket (321e), not a build ticket. | TKT-156b already owns the Stripe adapter, its webhook dedup table and idempotency keys; the missing piece is the breaker/readiness wrapper that must exist when payments are built, which 156b does not carry. | Building payments here (REJECTED: duplicates 156b); omitting payments (REJECTED: the architect survey lists `payments/payments.go:229-230` as needing idempotency+breaker when built). |
+| 2026-11-06 | Family extended with a sixth child, 321f (service-to-service), from the architect survey deleg_6500e01b; one ticket, no 321g split. | The survey covered hops the first cut did not (Signal, OpaqueAuth, AI double proxy, ops C#, embedding bulkhead remainder, dead AuditService) — one more lettered child keeps the family map complete, and the dead edge is a single fix-or-remove branch with a mechanical either/or AC inside that lane, so a second close bar would be bureaucracy. The scope boundary with 321c is recorded in both tickets (321c = transport deadline + Core breaker; 321f = the call-site half). Survey citations were re-verified and corrected at cut time (corrected lines are recorded in 321f's Decision log). | A 321g dead-edge ticket (REJECTED: one branch decision, not a lane); folding the findings into 321c (REJECTED: too broad for 321c's close bar, and would rewrite its scope). |
 
 ## Acceptance criteria
 
-- [ ] AC1: **The five children are filed, indexed, and the map above matches the index.** Pass bar: `node scripts/gate-ticket-uniqueness.mjs` → exit 0; `rg -n "TKT-321" docs/tickets/README.md` → exit 0 with 6 rows (parent + 5 children).
+- [ ] AC1: **The children are filed, indexed, and the map above matches the index.** Pass bar: `node scripts/gate-ticket-uniqueness.mjs` → exit 0; `rg -n "TKT-321" docs/tickets/README.md` → exit 0 with 7 rows (parent + 6 children).
 - [ ] AC2: **The non-goals are recorded in this parent.** Pass bar: `rg -n "Web retry:0|probes excluded|JetStream redelivery" docs/tickets/TKT-321-breakers-backoffs-retries-parent.md` → exit 0.
 - [ ] AC3: **Existing overlapping tickets are referenced, not duplicated.** Pass bar: `rg -n "TKT-292a|TKT-156b" docs/tickets/TKT-321-breakers-backoffs-retries-parent.md` → exit 0.
 - [ ] AC4: **All children closed, then this parent's composed proof is recorded.** Pass bar: the map above shows 321a–321e `done`, and `## Verification` carries the combined child-suite run with exit 0.
@@ -85,6 +87,7 @@ Architect survey found the resilience package exists (`breaker.go`, `backoff.go`
 | File | Change | Commit |
 | ---- | ------ | ------ |
 | `docs/tickets/TKT-321-breakers-backoffs-retries-parent.md` | The cut — Breakers, backoffs and retries — family parent | `pending` |
+| `docs/tickets/TKT-321-breakers-backoffs-retries-parent.md` | Family extension — sixth child 321f registered, map + non-goals + AC1 row count updated | `pending` |
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
