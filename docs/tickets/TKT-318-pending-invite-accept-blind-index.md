@@ -4,7 +4,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** backend
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** project-manager
 - **Agents (lifecycle):** project-manager (author/cutter); (pending) implementer; (pending) testing; (pending) QA; (pending) closer
 - **Created:** 2026-11-06
@@ -124,12 +124,8 @@ node scripts/gate-doc-integrity.mjs --quiet  → exit 0; TOTALS REGRESSION=0 HIS
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary, coverage %> |
-| <YYYY-MM-DD> | <qa agent> | Static gate: `go vet ./...` | <exit 0, no findings> |
-| <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings, each with its evidence> |
-| <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `<doc-integrity command>`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten; `(est.)` sections untouched> |
-| <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
 | 2026-11-06 | backend-lead | **Code review (QA stage) — grade A** | Preconditions: touched Go paths + ticket file clean (git status --short empty); impl commit 357aa77c05b549262c368462869a58deb6de1dd9 + follow-up a904144e965e7147f2482adb7840986c74b93561 both carry Refs: TKT-318; toolchain re-verified (go vet ./internal/authz/... ./internal/server/... exit 0, go build exit 0, gofmt -l empty, staticcheck SA1019 scoped to authz exit 0). A Quality: shared matchPendingInviteEmail (pii.go:300) follows the field-injection precedent, explicit branches, no dead code. B Pragmatic: prod diff confined to accept path + wiring, no out-of-scope files. C Secure: blind-index-only on tagged rows, constant-time compare, all misses collapse to ErrInvitationNotFound, no PII logs; tag-less fallback per recorded backfill decision. D Production-grade: InMemory (suite) + Bun (enrollment_wiring.go:250) behind BlindIndexer seam, nil sealer fails closed in both modes. E Testability: 5 tests re-run PASS (AC1/AC2/AC3 + nil-indexer + legacy fallback), behaviour assertions. F Goal & Scope: cause fixed (comparison via blind index), CLI writer/sealing/Ops untouched. G Hygiene: clean on touched paths; SA1019 hit in untouched server/provider_embeddings_writer.go:187 recorded as follow-up. |
+| 2026-11-06 | backend-lead | Close verdict + commits: 357aa77c05b549262c368462869a58deb6de1dd9 fix(authz): pending invite accept via blind index; a904144e965e7147f2482adb7840986c74b93561 docs(sessions): record TKT-318 implementation evidence; a94fc787cab53ce556b383c2d02389ed921c1ae9 docs(tickets): record tkt-318 code review; e29e03197a1ec231264a743ff67ca407d145ca3d docs(tickets): record tkt-318 pass two accept | ACs 6/6 ticked with evidence (AC1-AC6); testing 5/5 targeted PASS re-verified + full unit-scope coverage 71.6% ≥ 60% (AC5 awk bar exit 0); QA static PASS (go vet ./internal/authz/... exit 0); code review grade A (backend-lead Audit row above); doc-integrity exit 0 REGRESSION=0 (re-run at close). Status open → done. |
 
 ## Files touched (TKT-318)
 
