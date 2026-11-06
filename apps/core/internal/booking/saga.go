@@ -1003,7 +1003,7 @@ func (s *SagaService) ReserveSlot(ctx context.Context, in CreationArgs) (Reserva
 		}
 		return Reservation{}, err
 	}
-	if !provider.Active || provider.OrgID == "" {
+	if !provider.Active {
 		return Reservation{}, ErrTargetProviderUnavailable
 	}
 	now := s.clock()
