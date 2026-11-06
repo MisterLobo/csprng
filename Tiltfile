@@ -40,6 +40,15 @@ if mode not in ('fullstack', 'infra-only'):
 #   ConfigMap: pgtest-dockerfile (from
 #   infrastructure/kustomize/infra/pgtest/Dockerfile)
 # See that file's header for the full rebuild commands.
+#
+# AUTO-REPOPULATION (registry is emptyDir-backed, so a registry pod
+# recreate wipes the image and postgres goes ImagePullBackOff): the
+# `pgtest-image` local_resource below (infrastructure/scripts/
+# ensure-pgtest-image.sh) runs after the registry Deployment is Ready,
+# probes /v2/csprng/pgtest/manifests/latest, and ONLY on 404 creates/
+# updates the ConfigMap, recreates the Kaniko Job, and waits for it.
+# On 200 it is a no-op — a warm tilt up never rebuilds. The Job stays
+# OUT of the kustomize resources on purpose (see that file's header).
 
 # WARNING (TKT-071): Tilt deletes everything it applies on `tilt down`.
 # Never add a PVC to this Tilt-managed kustomize set — wiped PVCs come back
@@ -63,10 +72,65 @@ k8s_yaml(kustomize('infrastructure/kustomize/overlays/infra'))
 # Kaniko (infrastructure/kustomize/infra/registry/pgtest-kaniko-job.yaml)
 # is the in-cluster build path pushing directly to the Service DNS.
 # No 5001/5002/5005 refs remain for this image.
+# Registry must be Ready before pgtest-image probes it; postgres gates on
+# pgtest-image so it is not expected to pull until the image is present.
+k8s_resource(workload='registry')
+
+# pgtest image repopulation: no-op when csprng/pgtest:latest is already in
+# the registry (probe 200); Kaniko rebuild only when absent (404). If a
+# manual rebuild Job is already Running, the script waits for it instead
+# of deleting it. One-shot at Tilt up / script change, like openbao-token.
+local_resource('pgtest-image', cmd='./infrastructure/scripts/ensure-pgtest-image.sh', labels=['infra'], resource_deps=['registry'])
+
+# Kaniko Job log visibility: the Job is applied on demand BY the hook
+# above, never by Tilt (it stays out of the kustomize resources on
+# purpose — see pgtest-kaniko-job.yaml's header). The former
+# k8s_custom_deploy block was removed (TKT-322): its apply_cmd only
+# echoed the Job YAML, so on a warm tilt up (no Job exists) Tilt
+# could not resolve a live UID and failed with
+# 'Build Failed: Resource missing uid: pgtest-kaniko'.
+# A local_resource needs no UID and cannot hit that error: the
+# watcher script (infrastructure/scripts/watch-pgtest-kaniko-logs.sh)
+# is READ-ONLY — it never applies, deletes, or waits on the Job, so
+# `tilt down` deletes nothing and a Running build is never touched.
+# Job absent -> prints 'pgtest-kaniko Job not present' and exits 0
+# (warm tilt up is a clean no-op); Job present -> streams
+# `kubectl logs -f` for the Job's pod, shown as this resource's log
+# output in the UI.
+# NO resource_deps at all (no gate on registry or pgtest-image): the
+# watcher starts immediately on `tilt up`, in parallel with pgtest-image,
+# so it can attach to the Job the moment the hook applies it and stream
+# `kubectl logs -f` LIVE during the build. Why no deps: Tilt serialises
+# local_resources on a shared registry gate, and any dep on pgtest-image
+# creates the circular appearance (pgtest-image waits on the Job that
+# the watcher is waiting for) — no-deps is how live streaming avoids
+# waiting on the Job it is waiting for. The watcher is a read-only
+# poller (watch-pgtest-kaniko-logs.sh polls for the Job to appear), so
+# it needs no registry gate. Tradeoff vs the former pgtest-image
+# gating (retained-only): that gating was
+# correct for retained logs — the watcher started with the Job state
+# final and never raced the hook, and `kubectl logs` on a completed pod
+# prints its retained logs, so no log content was lost — but it traded
+# away the live tail, so the resource looked empty for the whole build.
+# Live streaming reverses that trade: the watcher is long-lived
+# (PGTEST_KANIKO_WATCH_SECONDS=3600, generous enough to cover the
+# hook worst case — 120s wait-available + 60s /v2/ poll +
+# ConfigMap/delete/apply at ensure-pgtest-image.sh:58,64-73,110-113 —
+# plus the Job's own 30m completion wait at
+# ensure-pgtest-image.sh:100,114), polls for the Job to appear,
+# attaches whenever it does, and keeps re-attaching until the Job
+# completes (success or failure). A manual UI re-run therefore still
+# catches a late-appearing Job, and a warm tilt up (image present,
+# hook no-ops, no Job ever appears) ends as a clean no-op after the
+# window. Nothing gates on this resource, so its exit code never fails
+# `tilt up`.
+local_resource('pgtest-kaniko-logs', cmd='PGTEST_KANIKO_WATCH_SECONDS=3600 ./infrastructure/scripts/watch-pgtest-kaniko-logs.sh', labels=['infra'])
+
 k8s_resource(
     workload='postgres',
     port_forwards='5432',
     pod_readiness='ignore',
+    resource_deps=['pgtest-image'],
 )
 
 # Ephemeral RLS venue (throwaway postgres, emptyDir — NOT a PVC, per the
