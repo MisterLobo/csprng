@@ -68,6 +68,7 @@ type Tenant struct {
 	Timezone   string     `bun:"timezone,nullable"`
 	Currency   string     `bun:"currency,nullable"`
 	Website    string     `bun:"website,nullable"`
+	AdminEmail string     `bun:"admin_email,nullzero,type:text"`
 	CreatedAt  time.Time  `bun:"created_at,notnull,default:now()"`
 	UpdatedAt  time.Time  `bun:"updated_at,notnull,default:now()"`
 	DeletedAt  *time.Time `bun:"deleted_at,soft_delete,nullzero"`
