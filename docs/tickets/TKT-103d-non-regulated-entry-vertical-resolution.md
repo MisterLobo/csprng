@@ -265,7 +265,7 @@ node scripts/gate-doc-integrity.mjs
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-06 | backend-doc | Fix pass 1 (12 items, both lanes) + promotion draft to open | 12/12 landed; doc-integrity gate exit 0 for this ticket (see session log); README index mirrored same commit; commit SHA in summary |
 | 2026-11-06 | backend-auth | Implementation AC2-AC10 + AC6c (bars green; Status left open for testing/QA) | Evidence in Verification above; AC8 legs 1-4 green (leg-4 foreign-FAIL attribution in Decision log); SHAs in Files touched below |
-| 2026-11-06 | backend-auth (gofmt fix) | gofmt fix on enrollment.go and enrollment_wiring.go with re-verify (gofmt -l empty, go vet clean, go build ./... exit 0, AC2 and AC5 bars green) | Commit GOFMT_SHA_PLACEHOLDER; builds green in the current tree only via sibling-lane untracked provider_grpc.go — clean HEAD still fails to build server (pre-existing ProviderReadGRPCServer undefined) |
+| 2026-11-06 | backend-auth (gofmt fix) | gofmt fix on enrollment.go and enrollment_wiring.go with re-verify (gofmt -l empty, go vet clean, go build ./... exit 0, AC2 and AC5 bars green) | Commit 053a2f3ccfaf15f4e10a75925ab2bf97f4afa469; builds green in the current tree only via sibling-lane untracked provider_grpc.go — clean HEAD still fails to build server (pre-existing ProviderReadGRPCServer undefined) |
 
 ## Files touched (TKT-103d)
 
