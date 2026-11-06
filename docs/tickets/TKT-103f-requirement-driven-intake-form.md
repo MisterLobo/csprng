@@ -198,12 +198,12 @@ node scripts/gate-doc-integrity.mjs
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| `apps/web/src/app/provider/join/page.tsx` | Requirement-list rendering (no hard-coded fields, no vertical field) | (this commit) |
-| `apps/web/src/app/provider/join/page.intake.spec.tsx` | NEW: 7 named contract tests (AC1–AC5+AC7) | (this commit) |
-| `apps/web/src/app/provider/join/page.spec.tsx` | Updated to new client pair (disposition in Decision log) | (this commit) |
-| `apps/web/src/lib/provider-journey/api.ts` | `INTAKE_PATH` + `fetchIntakeRequirements`/`submitIntakeEvidence` + intake types; replaces `submitEvidence` | (this commit) |
-| `apps/web/src/lib/provider-journey/api.spec.ts` | Marker list + call-site count 16→17 | (this commit) |
-| `docs/tickets/TKT-103f-requirement-driven-intake-form.md` | Decision log + Verification evidence + AC boxes | (this commit) |
+| `apps/web/src/app/provider/join/page.tsx` | Requirement-list rendering (no hard-coded fields, no vertical field) | 9e1d4cc7e2016ab14d1ff438600000ed785ab1ee |
+| `apps/web/src/app/provider/join/page.intake.spec.tsx` | NEW: 7 named contract tests (AC1–AC5+AC7) | 9e1d4cc7e2016ab14d1ff438600000ed785ab1ee |
+| `apps/web/src/app/provider/join/page.spec.tsx` | Updated to new client pair (disposition in Decision log) | 9e1d4cc7e2016ab14d1ff438600000ed785ab1ee |
+| `apps/web/src/lib/provider-journey/api.ts` | `INTAKE_PATH` + `fetchIntakeRequirements`/`submitIntakeEvidence` + intake types; replaces `submitEvidence` | 9e1d4cc7e2016ab14d1ff438600000ed785ab1ee |
+| `apps/web/src/lib/provider-journey/api.spec.ts` | Marker list + call-site count 16→17 | 9e1d4cc7e2016ab14d1ff438600000ed785ab1ee |
+| `docs/tickets/TKT-103f-requirement-driven-intake-form.md` | Decision log + Verification evidence + AC boxes | 9e1d4cc7e2016ab14d1ff438600000ed785ab1ee |
 
 ## Risks / open questions
 
