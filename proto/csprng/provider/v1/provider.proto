@@ -1,0 +1,231 @@
+syntax = "proto3";
+
+package csprng.provider.v1;
+
+// ProviderReadService exposes public, consumer-facing provider profile
+// reads for the booking page. All RPCs are read-only and return only
+// non-sensitive fields: display_name, service_types, avatar_url,
+// slot_duration_minutes. No key material, KYC status, org_id, or
+// credentials are ever emitted on this wire.
+//
+// Trust boundary (ADR-005): this service is served on core :50051
+// (mesh-internal, mTLS). The gateway is the sole HTTP caller; the
+// browser never dials core directly.
+service ProviderReadService {
+  // GetPublicProviderProfile returns the public profile for one provider.
+  //
+  // The caller supplies the provider_id (UUID) and the tenant_id (UUID)
+  // that scopes the read. Tenant resolution is the gateway's job: the
+  // gateway extracts the tenant from the subdomain (or an explicit
+  // query parameter) and forwards it here. Core never derives tenant
+  // scope from the request body.
+  //
+  // Missing provider or tenant → NOT_FOUND. gRPC transport failure →
+  // UNAVAILABLE.
+  rpc GetPublicProviderProfile(GetPublicProviderProfileRequest) returns (GetPublicProviderProfileResponse);
+}
+
+message GetPublicProviderProfileRequest {
+  // Opaque provider identifier (UUID).
+  string provider_id = 1;
+
+  // Opaque tenant identifier (UUID) that scopes the read.
+  string tenant_id = 2;
+}
+
+message GetPublicProviderProfileResponse {
+  // Opaque provider identifier, echoed for routing.
+  string provider_id = 1;
+
+  // Provider display name (consumer-facing, from ProviderProfile).
+  string display_name = 2;
+
+  // Service types the provider offers (e.g. ["SAT Prep", "Math"]).
+  repeated string service_types = 3;
+
+  // Avatar image URL (may be empty when the provider has not set one).
+  string avatar_url = 4;
+
+  // Default slot duration in minutes (from ProviderSettings).
+  int32 slot_duration_minutes = 5;
+
+  // Optional price; null when the tenant has not configured one.
+  // No money amount is exposed on this wire — the field is reserved
+  // for future use and is always null in v1.
+  optional double price = 6;
+}
+
+// ProviderJourneyService serves the wave-1 provider-journey contracts
+// (TKT-293b): the availability reader, the settings reader/writer, and
+// the block/override writers. It lives in the same package/file as
+// ProviderReadService; the public profile above is untouched.
+//
+// Trust boundary (ADR-005): served on core :50051 (mesh-internal,
+// mTLS). The gateway is the sole HTTP caller; the browser never
+// dials core directly.
+//
+// Tenancy: every RPC takes the caller's tenancy from the request
+// context (the JWT-claims tenant interceptor resolves it once these
+// RPCs are in the enforced method set). No RPC accepts a provider
+// id from the request — the caller's provider row is resolved
+// server-side by subject binding (WHERE providers.user_id =
+// claims.Subject, per auth_grpc.go FetchWrappedKeys).
+service ProviderJourneyService {
+  // ListAvailability returns the caller's availability blocks and
+  // overrides (plus settings when present).
+  rpc ListAvailability(ListAvailabilityRequest) returns (ListAvailabilityResponse);
+  // GetProviderSettings returns the caller's provider settings.
+  rpc GetProviderSettings(GetProviderSettingsRequest) returns (GetProviderSettingsResponse);
+  // PutProviderSettings upserts the caller's provider settings.
+  rpc PutProviderSettings(PutProviderSettingsRequest) returns (PutProviderSettingsResponse);
+  // CreateAvailabilityBlock creates a weekly availability block.
+  rpc CreateAvailabilityBlock(CreateAvailabilityBlockRequest) returns (CreateAvailabilityBlockResponse);
+  // GetAvailabilityBlock returns one block by id.
+  rpc GetAvailabilityBlock(GetAvailabilityBlockRequest) returns (GetAvailabilityBlockResponse);
+  // UpdateAvailabilityBlock updates one block by id.
+  rpc UpdateAvailabilityBlock(UpdateAvailabilityBlockRequest) returns (UpdateAvailabilityBlockResponse);
+  // DeleteAvailabilityBlock deletes one block by id.
+  rpc DeleteAvailabilityBlock(DeleteAvailabilityBlockRequest) returns (DeleteAvailabilityBlockResponse);
+  // CreateAvailabilityOverride creates an ad-hoc override.
+  rpc CreateAvailabilityOverride(CreateAvailabilityOverrideRequest) returns (CreateAvailabilityOverrideResponse);
+  // UpdateAvailabilityOverride updates one override by id.
+  rpc UpdateAvailabilityOverride(UpdateAvailabilityOverrideRequest) returns (UpdateAvailabilityOverrideResponse);
+  // DeleteAvailabilityOverride deletes one override by id.
+  rpc DeleteAvailabilityOverride(DeleteAvailabilityOverrideRequest) returns (DeleteAvailabilityOverrideResponse);
+}
+
+message AvailabilityBlock {
+  string id = 1;
+  string name = 2;
+  int32 day_of_week = 3;
+  string start_local = 4;
+  string end_local = 5;
+  string timezone = 6;
+  int32 buffer_minutes = 7;
+  bool is_active = 8;
+}
+
+message AvailabilityOverride {
+  string id = 1;
+  string start_date = 2;
+  string end_date = 3;
+  optional string start_local = 4;
+  optional string end_local = 5;
+  string timezone = 6;
+  bool is_blocking = 7;
+  optional string reason = 8;
+}
+
+message ProviderSettings {
+  int32 slot_duration_minutes = 1;
+  int32 booking_pending_timeout_minutes = 2;
+  int32 confirmation_timeout_hours = 3;
+  string timezone = 4;
+}
+
+message ListAvailabilityRequest {}
+
+message ListAvailabilityResponse {
+  repeated AvailabilityBlock blocks = 1;
+  repeated AvailabilityOverride overrides = 2;
+  ProviderSettings settings = 3;
+}
+
+message GetProviderSettingsRequest {}
+
+message GetProviderSettingsResponse {
+  ProviderSettings settings = 1;
+}
+
+message PutProviderSettingsRequest {
+  int32 slot_duration_minutes = 1;
+  int32 booking_pending_timeout_minutes = 2;
+  int32 confirmation_timeout_hours = 3;
+  string timezone = 4;
+}
+
+message PutProviderSettingsResponse {
+  ProviderSettings settings = 1;
+}
+
+message CreateAvailabilityBlockRequest {
+  string name = 1;
+  int32 day_of_week = 2;
+  string start_local = 3;
+  string end_local = 4;
+  string timezone = 5;
+  int32 buffer_minutes = 6;
+  bool is_active = 7;
+}
+
+message CreateAvailabilityBlockResponse {
+  AvailabilityBlock block = 1;
+}
+
+message GetAvailabilityBlockRequest {
+  string block_id = 1;
+}
+
+message GetAvailabilityBlockResponse {
+  AvailabilityBlock block = 1;
+}
+
+message UpdateAvailabilityBlockRequest {
+  string block_id = 1;
+  string name = 2;
+  int32 day_of_week = 3;
+  string start_local = 4;
+  string end_local = 5;
+  string timezone = 6;
+  int32 buffer_minutes = 7;
+  bool is_active = 8;
+}
+
+message UpdateAvailabilityBlockResponse {
+  AvailabilityBlock block = 1;
+}
+
+message DeleteAvailabilityBlockRequest {
+  string block_id = 1;
+}
+
+message DeleteAvailabilityBlockResponse {
+  bool deleted = 1;
+}
+
+message CreateAvailabilityOverrideRequest {
+  string start_date = 1;
+  string end_date = 2;
+  optional string start_local = 3;
+  optional string end_local = 4;
+  string timezone = 5;
+  bool is_blocking = 6;
+  optional string reason = 7;
+}
+
+message CreateAvailabilityOverrideResponse {
+  AvailabilityOverride override = 1;
+}
+
+message UpdateAvailabilityOverrideRequest {
+  string override_id = 1;
+  string start_date = 2;
+  string end_date = 3;
+  optional string start_local = 4;
+  optional string end_local = 5;
+  string timezone = 6;
+  bool is_blocking = 7;
+  optional string reason = 8;
+}
+
+message UpdateAvailabilityOverrideResponse {
+  AvailabilityOverride override = 1;
+}
+
+message DeleteAvailabilityOverrideRequest {
+  string override_id = 1;
+}
+
+message DeleteAvailabilityOverrideResponse {
+  bool deleted = 1;
+}

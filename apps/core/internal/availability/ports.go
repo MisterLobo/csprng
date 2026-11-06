@@ -246,10 +246,82 @@ var (
 	ErrProviderNotFound            = errors.New("availability: provider not found")
 	ErrOverrideNotFound            = errors.New("availability: override not found")
 	ErrBlockNotFound               = errors.New("availability: block not found")
+	ErrSettingsNotFound            = errors.New("availability: provider settings not found")
 	ErrStoreUnavailable            = errors.New("availability: store unavailable")
 	ErrScheduleTooLarge            = errors.New("availability: schedule input exceeds row cap")
 	ErrSnapshotIdentityUnavailable = errors.New("availability: snapshot identity resolver unavailable")
 )
+
+// ValidationError marks a write rejected by a domain validator
+// (ValidateBlock / ValidateAvailabilityBlock / CheckWriteScope).
+// Callers map it to a client error (INVALID_ARGUMENT), never INTERNAL.
+type ValidationError struct {
+	Msg string
+}
+
+func (e *ValidationError) Error() string { return "availability: invalid write: " + e.Msg }
+
+// IsValidationError reports whether err is a validator rejection.
+func IsValidationError(err error) bool {
+	var ve *ValidationError
+	return errors.As(err, &ve)
+}
+
+func validationErrorf(format string, args ...any) error {
+	return &ValidationError{Msg: fmt.Sprintf(format, args...)}
+}
+
+// Settings is the provider-settings write/read value (TKT-293b).
+// ProviderID is server-derived (subject-binding); it is never taken
+// from a request body.
+type Settings struct {
+	ProviderID                   string
+	SlotDurationMinutes          int
+	BookingPendingTimeoutMinutes int
+	ConfirmationTimeoutHours     int
+	Timezone                     string
+}
+
+// BlockWriter is the availability-block write port (TKT-293b). Every
+// method runs inside the tenant handle, calls ValidateBlock and
+// CheckWriteScope before writing, and returns a typed error the
+// service maps to a gRPC status: *ValidationError (client error),
+// ErrBlockNotFound (generic miss), ErrCrossTenantWrite (denied),
+// ErrStoreUnavailable (backend failure). slotDurationMinutes is the
+// provider's configured slot duration the block window must divide.
+type BlockWriter interface {
+	InsertBlock(ctx context.Context, callerTenant string, block Block, slotDurationMinutes int) (Block, error)
+	UpdateBlock(ctx context.Context, callerTenant, providerID string, block Block, slotDurationMinutes int) (Block, error)
+	DeleteBlock(ctx context.Context, callerTenant, providerID, blockID string) error
+}
+
+// OverrideWriter is the availability-override write port (TKT-293b).
+// Same contract as BlockWriter; InsertOverride/UpdateOverride call
+// ValidateAvailabilityBlock for the local-time window plus the
+// calendar-date and timezone checks.
+type OverrideWriter interface {
+	InsertOverride(ctx context.Context, callerTenant string, override Override, slotDurationMinutes int) (Override, error)
+	UpdateOverride(ctx context.Context, callerTenant, providerID string, override Override, slotDurationMinutes int) (Override, error)
+	DeleteOverride(ctx context.Context, callerTenant, providerID, overrideID string) error
+}
+
+// SettingsWriter is the provider-settings write port (TKT-293b).
+type SettingsWriter interface {
+	PutSettings(ctx context.Context, callerTenant string, settings Settings) (Settings, error)
+}
+
+// SettingsReader is the provider-settings read port (TKT-293b).
+type SettingsReader interface {
+	GetSettings(ctx context.Context, providerID string) (Settings, error)
+}
+
+// SubjectProviderResolver resolves the caller's provider row by
+// subject binding (TKT-293b): WHERE providers.user_id = subject,
+// per auth_grpc.go FetchWrappedKeys. A subject with no row is the
+// generic miss (ErrProviderNotFound), never an oracle.
+type SubjectProviderResolver interface {
+	ResolveProviderBySubject(ctx context.Context, subject string) (Provider, error)
+}
 
 // resolveCallerInSnapshot applies the server-derived ownership fields only
 // after the caller has been authenticated. The resolver is invoked while

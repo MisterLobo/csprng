@@ -10,6 +10,7 @@ import (
 	"github.com/csprng/core/internal/db"
 	availv1 "github.com/csprng/core/internal/grpc/pb/csprng/availability/v1"
 	bookingv1 "github.com/csprng/core/internal/grpc/pb/csprng/booking/v1"
+	providerv1 "github.com/csprng/core/internal/grpc/pb/csprng/provider/v1"
 	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -428,7 +429,7 @@ func TestEnforcedSetCoversSearchService(t *testing.T) {
 
 func TestEnforcedSetCoversEachService(t *testing.T) {
 	set := NewAvailabilityBookingSearchEnforcedMethodSet()
-	require.Len(t, set, 7)
+	require.Len(t, set, 17)
 
 	mustContain := []string{
 		availv1.AvailabilityService_QuerySlots_FullMethodName,
@@ -438,6 +439,16 @@ func TestEnforcedSetCoversEachService(t *testing.T) {
 		bookingv1.BookingJourneyService_RejectBooking_FullMethodName,
 		bookingv1.BookingJourneyService_CancelBooking_FullMethodName,
 		searchv1.SemanticRetrieval_Search_FullMethodName,
+		providerv1.ProviderJourneyService_ListAvailability_FullMethodName,
+		providerv1.ProviderJourneyService_GetProviderSettings_FullMethodName,
+		providerv1.ProviderJourneyService_PutProviderSettings_FullMethodName,
+		providerv1.ProviderJourneyService_CreateAvailabilityBlock_FullMethodName,
+		providerv1.ProviderJourneyService_GetAvailabilityBlock_FullMethodName,
+		providerv1.ProviderJourneyService_UpdateAvailabilityBlock_FullMethodName,
+		providerv1.ProviderJourneyService_DeleteAvailabilityBlock_FullMethodName,
+		providerv1.ProviderJourneyService_CreateAvailabilityOverride_FullMethodName,
+		providerv1.ProviderJourneyService_UpdateAvailabilityOverride_FullMethodName,
+		providerv1.ProviderJourneyService_DeleteAvailabilityOverride_FullMethodName,
 	}
 	for _, m := range mustContain {
 		_, ok := set[m]
@@ -446,4 +457,26 @@ func TestEnforcedSetCoversEachService(t *testing.T) {
 
 	_, ok := set[bookingv1.BookingJourneyService_ApplyPaymentSignal_FullMethodName]
 	require.False(t, ok, "ApplyPaymentSignal must be OUT of enforced set")
+}
+
+// TestProviderJourneyEnforcedSet pins the ten wave-1 provider-journey
+// RPCs in the enforced set (TKT-293b R11): without them the service's
+// TenantContext read would be dead code.
+func TestProviderJourneyEnforcedSet(t *testing.T) {
+	set := NewAvailabilityBookingSearchEnforcedMethodSet()
+	for _, m := range []string{
+		providerv1.ProviderJourneyService_ListAvailability_FullMethodName,
+		providerv1.ProviderJourneyService_GetProviderSettings_FullMethodName,
+		providerv1.ProviderJourneyService_PutProviderSettings_FullMethodName,
+		providerv1.ProviderJourneyService_CreateAvailabilityBlock_FullMethodName,
+		providerv1.ProviderJourneyService_GetAvailabilityBlock_FullMethodName,
+		providerv1.ProviderJourneyService_UpdateAvailabilityBlock_FullMethodName,
+		providerv1.ProviderJourneyService_DeleteAvailabilityBlock_FullMethodName,
+		providerv1.ProviderJourneyService_CreateAvailabilityOverride_FullMethodName,
+		providerv1.ProviderJourneyService_UpdateAvailabilityOverride_FullMethodName,
+		providerv1.ProviderJourneyService_DeleteAvailabilityOverride_FullMethodName,
+	} {
+		_, ok := set[m]
+		require.True(t, ok, "provider journey RPC %s must be enforced", m)
+	}
 }

@@ -34,6 +34,7 @@ import (
 	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/observability"
 	"github.com/csprng/core/internal/openbao"
+	"github.com/csprng/core/internal/providerjourney"
 	"github.com/csprng/core/internal/provision"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
@@ -1423,6 +1424,58 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	providerv1.RegisterProviderReadServiceServer(grpcServer, &ProviderReadGRPCServer{
 		TenantDBOpener: tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir),
 	})
+
+	// TKT-293b: ProviderJourneyService (csprng.provider.v1) on :50051,
+	// mesh-internal only (same ADR-005 trust boundary as the other
+	// domain services). The ten wave-1 RPCs are on the JWT-claims
+	// enforced method set, so tenancy arrives via the authz
+	// TenantContext; the caller's provider row is subject-bound
+	// (providers.user_id = claims.Subject). The store follows the
+	// same precedence as the availability surface: the injected
+	// deps.AvailabilityStore, else an availability.NewBunStore over
+	// the already-open handle. A nil handle leaves the service
+	// registered but fail-closed (UNAVAILABLE), never unwired.
+	pjStore := deps.AvailabilityStore
+	if pjStore == nil && bunDBHandle != nil {
+		pjStore = availability.NewBunStore(bunDBHandle, deps.AvailabilityScopeResolver)
+	}
+	var pjDeps providerjourney.Deps
+	{
+		var store providerjourney.Store
+		if pjStore != nil {
+			store, _ = pjStore.(providerjourney.Store)
+		}
+		var blocks availability.BlockWriter
+		if pjStore != nil {
+			blocks, _ = pjStore.(availability.BlockWriter)
+		}
+		var overrides availability.OverrideWriter
+		if pjStore != nil {
+			overrides, _ = pjStore.(availability.OverrideWriter)
+		}
+		var settings interface {
+			availability.SettingsReader
+			availability.SettingsWriter
+		}
+		if pjStore != nil {
+			settings, _ = pjStore.(interface {
+				availability.SettingsReader
+				availability.SettingsWriter
+			})
+		}
+		var subject availability.SubjectProviderResolver
+		if pjStore != nil {
+			subject, _ = pjStore.(availability.SubjectProviderResolver)
+		}
+		pjDeps = providerjourney.Deps{
+			Store:     store,
+			Blocks:    blocks,
+			Overrides: overrides,
+			Settings:  settings,
+			Subject:   subject,
+		}
+	}
+	providerv1.RegisterProviderJourneyServiceServer(grpcServer, providerjourney.NewService(pjDeps))
 
 	// TKT-050b: select the production durable ProfileStore (router
 	// over the same tenant opener) when a database handle is
