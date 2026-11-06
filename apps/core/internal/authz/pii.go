@@ -273,3 +273,40 @@ func blindIndexDummy(start time.Time) *RecordResolution {
 	}
 	return &RecordResolution{Outcome: RecordNotFound, Elapsed: time.Since(start)}
 }
+
+// matchPendingInviteEmail reports whether a pending-admin invite
+// row's bound email matches the presented ceremony email (TKT-318).
+//
+// The comparison rule, shared by the Bun store and the InMemory
+// mirror so the two can never drift:
+//
+//   - Tag present (rowTag != ""): the blind index is authoritative.
+//     The tag for NormalizeEmail(boundEmail) is derived through
+//     idx and compared constant-time against rowTag. A nil indexer,
+//     an indexer error, an empty computed tag, or a mismatch all
+//     report no-match — the caller collapses every no-match onto
+//     ErrInvitationNotFound, so "no row" and "tag mismatch" are
+//     indistinguishable (no oracle). The plaintext column is never
+//     consulted on this branch: CLI-issued rows carry email=""
+//     (sealed encrypted_email carries the address), so a plaintext
+//     compare could only ever miss.
+//   - Tag absent (rowTag == ""): the legacy EqualFold fallback
+//     applies. Tag-less rows are a designed reachable shape — the
+//     provisioning door writes the tag only when the caller sets it
+//     and no backfill covers pending_admin_invites (TKT-318
+//     Decision log, backfill check) — so they keep their accept
+//     path. A CLI-shaped tag-less row (email="") still misses here,
+//     and the sealer is never invoked on this branch.
+func matchPendingInviteEmail(ctx context.Context, idx BlindIndexer, rowEmail, rowTag, boundEmail string) bool {
+	if rowTag != "" {
+		if idx == nil {
+			return false
+		}
+		tag, err := idx.BlindIndexEmailLookup(ctx, NormalizeEmail(boundEmail))
+		if err != nil || tag == "" {
+			return false
+		}
+		return subtle.ConstantTimeCompare([]byte(tag), []byte(rowTag)) == 1
+	}
+	return strings.EqualFold(strings.TrimSpace(rowEmail), boundEmail)
+}

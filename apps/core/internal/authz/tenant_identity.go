@@ -444,6 +444,13 @@ type InMemoryTenantIdentityStore struct {
 	now       func() time.Time
 	NewUserID func() uuid.UUID // test hook; default uuid.New (row ids)
 	NewID     func() uuid.UUID
+	// BlindIndex is the HMAC blind-index sealer the pending-invite
+	// accept paths derive the bound-email tag through (field
+	// injection, set post-construction; the same field shape as
+	// BunTenantIdentityStore, TKT-318). A nil BlindIndex fails
+	// closed on tagged rows; tag-less legacy rows keep the
+	// EqualFold fallback and never reach the sealer.
+	BlindIndex BlindIndexer
 }
 
 type tenantSchemaBucket struct {
@@ -853,7 +860,7 @@ func (s *InMemoryTenantIdentityStore) PeekPendingAdminInvite(_ context.Context, 
 // separately (identity materialized, then row destroyed) while the Bun
 // adapter runs both inside ONE transaction. The retry contract is the
 // same either way, which is what the crash-safety argument rests on.
-func (s *InMemoryTenantIdentityStore) ConsumePendingAdminInvite(_ context.Context, token, email string, now time.Time) (PendingAdminInvite, error) {
+func (s *InMemoryTenantIdentityStore) ConsumePendingAdminInvite(ctx context.Context, token, email string, now time.Time) (PendingAdminInvite, error) {
 	if s == nil {
 		return PendingAdminInvite{}, fmt.Errorf("%w: no pending invite store", ErrTenancyUnavailable)
 	}
@@ -869,7 +876,10 @@ func (s *InMemoryTenantIdentityStore) ConsumePendingAdminInvite(_ context.Contex
 	if row.IsExpired(now) {
 		return PendingAdminInvite{}, ErrInvitationExpired
 	}
-	if row.Email != NormalizeEmail(email) {
+	// Same rule as the Bun store (TKT-318): blind index when the
+	// row carries a tag, legacy EqualFold fallback when it does
+	// not — a CLI-shaped row (email="") can only match via its tag.
+	if !matchPendingInviteEmail(ctx, s.BlindIndex, row.Email, row.EmailLookup, email) {
 		return PendingAdminInvite{}, ErrInvitationNotFound
 	}
 	// Consume AND destroy: the row leaves no trace (ADR-025:51).
@@ -895,7 +905,10 @@ func (s *InMemoryTenantIdentityStore) AcceptPendingAdminInvite(ctx context.Conte
 	if row.IsExpired(now) {
 		return TenantIdentity{}, ErrInvitationExpired
 	}
-	if row.Email != NormalizeEmail(reqEmail(req)) {
+	// Same rule as the Bun store (TKT-318): blind index when the
+	// row carries a tag, legacy EqualFold fallback when it does
+	// not — CLI-shaped rows (email="") match only via their tag.
+	if !matchPendingInviteEmail(ctx, s.BlindIndex, row.Email, row.EmailLookup, reqEmail(req)) {
 		return TenantIdentity{}, ErrInvitationNotFound
 	}
 	if !row.Role.IsValid() || row.Role.IsB1Platform() {

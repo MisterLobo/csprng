@@ -477,10 +477,19 @@ func ownDataBundlePresent(bundle models.UserFetchBundle) (bool, error) {
 // OpenTenant produces the tenant-scoped handles every identity
 // statement runs on. A nil DB or a nil opener fails closed
 // (ErrTenancyUnavailable) — never a silent denial.
+//
+// BlindIndex is the HMAC blind-index sealer AcceptPendingAdminInvite
+// derives the bound-email tag through (field injection, set
+// post-construction by the wiring — the BunMembershipRepository /
+// BunUserDirectory precedent; NewBunTenantIdentityStore keeps its
+// (db, openTenant) signature). A nil BlindIndex fails closed on
+// tagged rows (generic ErrInvitationNotFound); tag-less legacy rows
+// keep the EqualFold fallback and never reach the sealer (TKT-318).
 type BunTenantIdentityStore struct {
 	DB         *bun.DB
 	OpenTenant TenantDBOpener
 	Now        func() time.Time
+	BlindIndex BlindIndexer
 }
 
 // NewBunTenantIdentityStore wires the store. db is the platform handle
@@ -764,7 +773,20 @@ func (s *BunTenantIdentityStore) AcceptPendingAdminInvite(ctx context.Context, c
 			if !now.Before(row.ExpiresAt) {
 				return ErrInvitationExpired
 			}
-			if !strings.EqualFold(strings.TrimSpace(row.Email), req.BoundEmail) {
+			// The bound email is compared via the blind index
+			// (row.EmailLookup) whenever the row carries a tag —
+			// CLI-issued rows write email="" (sealed
+			// encrypted_email carries the address), so the old
+			// plaintext EqualFold could only miss. Tag-less
+			// legacy rows keep the plaintext fallback. The rule
+			// is shared with the InMemory mirror
+			// (matchPendingInviteEmail, pii.go) and fails closed
+			// onto the generic miss: no oracle (TKT-318).
+			rowTag := ""
+			if row.EmailLookup != nil {
+				rowTag = *row.EmailLookup
+			}
+			if !matchPendingInviteEmail(ctx, s.BlindIndex, row.Email, rowTag, req.BoundEmail) {
 				return ErrInvitationNotFound
 			}
 			// The addressed tenant IS the invite's tenant: a channel

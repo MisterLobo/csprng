@@ -8,7 +8,7 @@
 - **Responsible agent:** project-manager
 - **Agents (lifecycle):** project-manager (author/cutter); (pending) implementer; (pending) testing; (pending) QA; (pending) closer
 - **Created:** 2026-11-06
-- **Linked sessions:** none — no session file covers this ticket's cutting
+- **Linked sessions:** docs/sessions/2026-11-06.md (implementation lane section)
 
 ## Goal
 
@@ -91,15 +91,16 @@ Pending-admin invite accept (`AcceptPendingAdminInvite`) compares the bound emai
 | 2026-11-06 | F6 settled: Status `draft` → `open` in the ticket header and the README Status cell, in the same commit as the fixes | Promotion rides in the fix commit per procedure §6; the index mirror carries the same Status and the F1 Type change. | Separate promotion commit: rejected — splits the fix set from the verdict it answers. |
 | 2026-11-06 | F2 corrected (supersedes the `-short` mechanism in the F2 row above): AC5 now unit-scopes with `-skip 'Live\|Census'` | Executed proof: under `-short` the census test still ran and failed on the venue role (`role "csprng_rls_test" does not exist`), so `-short` does not exclude the venue tests in this package (no `testing.Short` checks). `-skip 'Live\|Census'` names them mechanically — every live-venue test ends in `Live`, plus the `...Census...` census, grep-verified across the three `*_integration_test.go` files. Coverage total and awk enforcement unchanged. | Keeping `-short` as the mechanism: rejected — executed evidence shows the census under `-short`. `-run` inclusion list: rejected — fragile against new unit tests; `-skip` exclusion is additive-safe. |
 | 2026-11-06 | PASS 2 FINAL ACCEPT - technical ACCEPT (grade B+), lifecycle ACCEPT (no blockers), promotion loop complete in 2 passes, Status open stands, next step backend-dev implementation | Both lanes ACCEPT on pass 2 on the pass-1 fix set F1-F6 as corrected; no blockers remain, so the promotion loop closes in 2 passes with Status open standing for backend-dev implementation. Append-only — pre-existing rows byte-identical. | Reopening the pass-1 fix set: rejected — both lanes ACCEPTed it. Holding for a third pass: rejected — no blockers remain. |
+| 2026-11-06 | Backfill check (Plan step 2): KEEP the plaintext fallback for tag-less rows; the blind index is authoritative whenever row.EmailLookup is present | Check query named: SELECT id FROM public.pending_admin_invites WHERE email_lookup IS NULL. In-tree evidence only (no venue improvised, no DB state fabricated): migration 000026 creates email_lookup nullable UNIQUE and no later migration backfills pending_admin_invites; cmd/backfill-pii covers only public.users, public.invitations and opaque_records, not this table; CreatePendingAdminInvite writes the tag only when the caller sets EmailLookup (tenant_identity_bun.go:849-852, tenant_identity.go:975+) and no production caller in the tree sets it, while the CLI send-invite writes email empty with a tag. NULL-tag rows are therefore a designed reachable shape with no backfill, so dropping the fallback would orphan provisioning-door rows at accept. Fail-closed shape: tag present means blind-index only (nil indexer, indexer error, empty computed tag or mismatch all return ErrInvitationNotFound, no oracle); tag absent means the legacy EqualFold fallback, and a CLI-shaped tag-less row (email empty) still misses without invoking the sealer, which AC3 pins. | Drop the fallback: rejected, it orphans tag-less provisioning rows the tree shows are issuable. Query a live venue for the NULL count: rejected, the brief forbids improvising DB state and the tree evidence already decides the rule. |
 
 ## Acceptance criteria
 
-- [ ] AC1 — CLI-shaped row accept succeeds: a fixture row with `email=""` and a populated `email_lookup` tag accepts via the blind-index comparison. Bar: `cd apps/core && go test ./internal/authz/ -run TestAcceptPendingAdminInviteBlindIndex -count=1 -v 2>&1 | grep -F -- '--- PASS: TestAcceptPendingAdminInviteBlindIndex'` → exit 0, literal PASS line printed.
-- [ ] AC2 — Wrong email is a generic miss: a fixture row accepted with a non-bound email returns `ErrInvitationNotFound` (no distinguishable variant). Bar: `cd apps/core && go test ./internal/authz/ -run TestAcceptPendingAdminInviteWrongEmailGenericMiss -count=1 -v 2>&1 | grep -F -- '--- PASS: TestAcceptPendingAdminInviteWrongEmailGenericMiss'` → exit 0, literal PASS line printed.
-- [ ] AC3 — Tag-less row fails closed: a row with empty `email_lookup` returns the generic miss without calling the sealer into an oracle. Bar: `cd apps/core && go test ./internal/authz/ -run TestAcceptPendingAdminInviteTaglessFailsClosed -count=1 -v 2>&1 | grep -F -- '--- PASS: TestAcceptPendingAdminInviteTaglessFailsClosed'` → exit 0, literal PASS line printed.
-- [ ] AC4 — `go vet` clean over the touched packages. Bar: `cd apps/core && go vet ./internal/authz/...` → exit 0, no findings.
-- [ ] AC5 — Coverage ≥ 60% on the touched package, unit-scoped off the venue-dependent census/integration tests. Bar: `cd apps/core && go test ./internal/authz/ -count=1 -skip 'Live|Census' -coverprofile=coverage.out && go tool cover -func=coverage.out | awk '/^total:/ {gsub(/%/,"",$NF); ok=($NF+0>=60)} END {exit ok?0:1}'` → exit 0 only when the `total:` line reads ≥ 60%; any lower value or a missing `total:` line exits non-zero (fail-closed). `-skip 'Live|Census'` unit-scopes the run off the venue-dependent tests (every live-venue test in the package ends in `Live`, plus the `...Census...` census — verified by grep of `func Test` in the three `*_integration_test.go` files); `-short` alone does not exclude them (executed: the census ran under `-short` and failed on the venue role). The profile is `coverage.out` (gitignored; remove it after the run — it must never be committed).
-- [ ] AC6 — Doc-integrity gate exit 0. Bar: `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, REGRESSION 0.
+- [x] AC1 — CLI-shaped row accept succeeds: a fixture row with `email=""` and a populated `email_lookup` tag accepts via the blind-index comparison. Bar: `cd apps/core && go test ./internal/authz/ -run TestAcceptPendingAdminInviteBlindIndex -count=1 -v 2>&1 | grep -F -- '--- PASS: TestAcceptPendingAdminInviteBlindIndex'` → exit 0, literal PASS line printed.
+- [x] AC2 — Wrong email is a generic miss: a fixture row accepted with a non-bound email returns `ErrInvitationNotFound` (no distinguishable variant). Bar: `cd apps/core && go test ./internal/authz/ -run TestAcceptPendingAdminInviteWrongEmailGenericMiss -count=1 -v 2>&1 | grep -F -- '--- PASS: TestAcceptPendingAdminInviteWrongEmailGenericMiss'` → exit 0, literal PASS line printed.
+- [x] AC3 — Tag-less row fails closed: a row with empty `email_lookup` returns the generic miss without calling the sealer into an oracle. Bar: `cd apps/core && go test ./internal/authz/ -run TestAcceptPendingAdminInviteTaglessFailsClosed -count=1 -v 2>&1 | grep -F -- '--- PASS: TestAcceptPendingAdminInviteTaglessFailsClosed'` → exit 0, literal PASS line printed.
+- [x] AC4 — `go vet` clean over the touched packages. Bar: `cd apps/core && go vet ./internal/authz/...` → exit 0, no findings.
+- [x] AC5 — Coverage ≥ 60% on the touched package, unit-scoped off the venue-dependent census/integration tests. Bar: `cd apps/core && go test ./internal/authz/ -count=1 -skip 'Live|Census' -coverprofile=coverage.out && go tool cover -func=coverage.out | awk '/^total:/ {gsub(/%/,"",$NF); ok=($NF+0>=60)} END {exit ok?0:1}'` → exit 0 only when the `total:` line reads ≥ 60%; any lower value or a missing `total:` line exits non-zero (fail-closed). `-skip 'Live|Census'` unit-scopes the run off the venue-dependent tests (every live-venue test in the package ends in `Live`, plus the `...Census...` census — verified by grep of `func Test` in the three `*_integration_test.go` files); `-short` alone does not exclude them (executed: the census ran under `-short` and failed on the venue role). The profile is `coverage.out` (gitignored; remove it after the run — it must never be committed).
+- [x] AC6 — Doc-integrity gate exit 0. Bar: `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, REGRESSION 0.
 
 ## AC waivers
 
@@ -109,8 +110,12 @@ Pending-admin invite accept (`AcceptPendingAdminInvite`) compares the bound emai
 ## Verification
 
 ```
-<command 1>  → <exit 0 + summary>
-<command 2>  → <exit 0 + summary>
+cd apps/core && go test ./internal/authz/ -run TestAcceptPendingAdminInviteBlindIndex -count=1 -v 2>&1 | grep -F -- '--- PASS: TestAcceptPendingAdminInviteBlindIndex'  → exit 0; --- PASS: TestAcceptPendingAdminInviteBlindIndex (0.00s)
+cd apps/core && go test ./internal/authz/ -run TestAcceptPendingAdminInviteWrongEmailGenericMiss -count=1 -v 2>&1 | grep -F -- '--- PASS: TestAcceptPendingAdminInviteWrongEmailGenericMiss'  → exit 0; --- PASS: TestAcceptPendingAdminInviteWrongEmailGenericMiss (0.00s)
+cd apps/core && go test ./internal/authz/ -run TestAcceptPendingAdminInviteTaglessFailsClosed -count=1 -v 2>&1 | grep -F -- '--- PASS: TestAcceptPendingAdminInviteTaglessFailsClosed'  → exit 0; --- PASS: TestAcceptPendingAdminInviteTaglessFailsClosed (0.00s)
+cd apps/core && go vet ./internal/authz/...  → exit 0, no findings (also vet ./internal/server/... clean; go build ./... exit 0)
+cd apps/core && go test ./internal/authz/ -count=1 -skip 'Live|Census' -coverprofile=coverage.out  → ok github.com/csprng/core/internal/authz 9.535s coverage: 71.6% of statements; awk bar exit 0; total: 71.6% ≥ 60%; coverage.out removed, never committed
+gofmt -l on the five touched Go files  → no output (clean)
 ```
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
@@ -129,6 +134,12 @@ Pending-admin invite accept (`AcceptPendingAdminInvite`) compares the bound emai
 | ---- | ---- | ------ | ------ |
 | 2026-11-06 | `docs/tickets/TKT-318-pending-invite-accept-blind-index.md` | This ticket | pending |
 | 2026-11-06 | `docs/tickets/README.md` | Index row for TKT-318 | pending |
+| 2026-11-06 | `apps/core/internal/authz/pii.go` | matchPendingInviteEmail shared comparison rule (blind index authoritative on tagged rows, legacy EqualFold fallback on tag-less rows) | this commit |
+| 2026-11-06 | `apps/core/internal/authz/tenant_identity_bun.go` | BunTenantIdentityStore gains BlindIndex field; AcceptPendingAdminInvite compares via matchPendingInviteEmail | this commit |
+| 2026-11-06 | `apps/core/internal/authz/tenant_identity.go` | InMemoryTenantIdentityStore gains BlindIndex field; Consume + Accept use matchPendingInviteEmail | this commit |
+| 2026-11-06 | `apps/core/internal/server/enrollment_wiring.go` | tenantIdent.BlindIndex = blind field injection at construction | this commit |
+| 2026-11-06 | `apps/core/internal/authz/tenant_identity_blindindex_test.go` | CLI-shaped fixtures: AC1 blind-index accept, AC2 wrong-email generic miss, AC3 tag-less fail-closed without sealer, nil-indexer fail-closed, legacy plaintext fallback pin | this commit |
+| 2026-11-06 | `docs/sessions/2026-11-06.md` | Implementation-lane session section (follow-up docs commit: the shared session file held another lane's staged section at commit time, so this lane committed only its own paths) | follow-up commit |
 
 ## Risks / open questions
 

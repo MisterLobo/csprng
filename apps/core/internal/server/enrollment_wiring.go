@@ -241,6 +241,14 @@ func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.M
 		log.Warn("server: tenant identity store unavailable; enrollment will fail closed UNAVAILABLE",
 			zap.Error(tenantErr))
 	}
+	if tenantIdent != nil {
+		// TKT-318: field injection, the BunUserDirectory /
+		// BunMembershipRepository precedent — the pending-invite
+		// accept compares the bound email via this sealer. A nil
+		// sealer (Transit unavailable) fails closed on tagged
+		// rows; tag-less legacy rows keep the plaintext fallback.
+		tenantIdent.BlindIndex = blind
+	}
 	if bunRepo, ok := repo.(*authz.BunMembershipRepository); ok {
 		bunRepo.BlindIndex = blind
 		// The channel-scoped exchange path (mint.go's
