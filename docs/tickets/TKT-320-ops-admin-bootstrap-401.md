@@ -117,15 +117,52 @@ The responsible agent must record every material decision here WITH its reasonin
 
 ## Verification
 
-Commands run and their evidence (implementer pastes outputs at close):
+Commands run and their evidence (testing lane, 2026-11-06, on current tree at HEAD `4bf35be4`; no implementation files edited):
 
 ```
-cd apps/ops && dotnet test Tests/CsPrng.Ops.Tests.csproj -c Release  → <exit 0 + summary>
-cd apps/admin && npx jest <touched spec>                              → <exit 0 + summary>
-grep -rn "setBootstrapCredential" apps/admin/src --include="*.ts" --include="*.tsx" | grep -v "bootstrap-credential.ts"  → <call site(s)>
+$ cd apps/ops && dotnet test Tests/CsPrng.Ops.Tests.csproj -c Release --list-tests 2>&1 | grep -c Bootstrap
+11
+    CsPrng.Ops.Tests.BootstrapExemptTests.Bootstrap_PostTenants_Not401
+    CsPrng.Ops.Tests.BootstrapExemptTests.Bootstrap_PatchTenant_Not401
+    CsPrng.Ops.Tests.BootstrapExemptTests.Bootstrap_PostComplete_Not401
+    CsPrng.Ops.Tests.BootstrapExemptTests.Bootstrap_PostRetry_Not401
+    CsPrng.Ops.Tests.BootstrapExemptTests.Bootstrap_PostInvitations_Not401
+    CsPrng.Ops.Tests.BootstrapExemptTests.Bootstrap_GetTenant_Not401
+    CsPrng.Ops.Tests.BootstrapExemptTests.Bootstrap_GetStatus_Not401
+    CsPrng.Ops.Tests.BootstrapExemptTests.Bootstrap_GetInvitations_Not401
+    CsPrng.Ops.Tests.BootstrapExemptTests.Bootstrap_GetPolicyCatalogue_Not401
+    CsPrng.Ops.Tests.BootstrapExemptTests.Bootstrap_PostTenants_NoCsrf400
+    CsPrng.Ops.Tests.BootstrapExemptTests.Bootstrap_GetTenantWithoutBearer_Returns401
+(exit 0; count 11 >= 9)
+
+$ cd apps/ops && dotnet test Tests/CsPrng.Ops.Tests.csproj -c Release --filter "FullyQualifiedName~Bootstrap"
+Passed!  - Failed:     0, Passed:    11, Skipped:     0, Total:    11, Duration: 1 m 8 s - CsPrng.Ops.Tests.dll (net10.0)
+(exit 0; verbatim run incl. build)
+
+$ cd apps/ops && dotnet test Tests/CsPrng.Ops.Tests.csproj -c Release --filter "FullyQualifiedName~Unauthenticated_Returns401"
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 15 s - CsPrng.Ops.Tests.dll (net10.0)
+(exit 0; verbatim attempts twice timed out at the 420s tool cap inside the build's MSB3026 nested-copy retry loop — same flake the QA lane hit, see Audit row — so this bar was re-run with --no-build against the dll produced by the verbatim builds above; same test result)
+
+$ cd apps/ops && dotnet test Tests/CsPrng.Ops.Tests.csproj -c Release
+Passed!  - Failed:     0, Passed:   100, Skipped:     0, Total:   100, Duration: 31 s - CsPrng.Ops.Tests.dll (net10.0)
+(exit 0; re-run with --no-build after the verbatim build, per the note above)
+
+$ cd apps/admin && npx jest src/lib/admin-accept/api.spec.ts
+Test Suites: 1 passed, 1 total
+Tests:       14 passed, 14 total
+(exit 0; 13 existing + 1 new positive-equality sessionStorage case)
+
+$ grep -rn "setBootstrapCredential" apps/admin/src --include="*.ts" --include="*.tsx" | grep -v "bootstrap-credential.ts"
+apps/admin/src/lib/admin-accept/api.ts:28:import { setBootstrapCredential } from '../tenant-journey/bootstrap-credential';
+apps/admin/src/lib/admin-accept/api.ts:232:      setBootstrapCredential(result.bootstrap_credential);
+(exit 0; 2 lines, 1 call site >= 1)
 ```
 
-No Go code is touched by this ticket, so `go vet ./...` is not applicable; the C# build (`TreatWarningsAsErrors=true` in `CsPrng.Ops.Tests.csproj`) and the jest run are the static/test gates for the touched paths.
+Per-AC verdicts (testing lane): AC1 PASS (11 >= 9, all 9 route cases listed by name); AC2 PASS (`Bootstrap_PostTenants_Not401` in the 11/11 run); AC3 PASS (`Bootstrap_PatchTenant_Not401`); AC4 PASS (`Bootstrap_PostComplete_Not401`); AC5 PASS (`Bootstrap_PostRetry_Not401`); AC6 PASS (`Bootstrap_PostInvitations_Not401`); AC7 PASS (`Bootstrap_GetTenant_Not401`); AC8 PASS (`Bootstrap_GetStatus_Not401`); AC9 PASS (`Bootstrap_GetInvitations_Not401`); AC10 PASS (`Bootstrap_GetPolicyCatalogue_Not401`, NOT-401 as specified); AC11 PASS (1/1 `Unauthenticated_Returns401`); AC12 PASS (full suite 100/100, exit 0); AC13 PASS (`Bootstrap_PostTenants_NoCsrf400` in the 11/11 run — asserts not the CSRF 400 and 201); AC14 PASS (call site at `api.ts:232`); AC15 PASS (14 passed, 14 total, exit 0).
+
+Build cleanliness: `TreatWarningsAsErrors=true` is set in both `apps/ops/CsPrng.Ops.csproj:8` and `apps/ops/Tests/CsPrng.Ops.Tests.csproj:8`; every verbatim build above succeeded with 0 errors, so no compiler warning was promoted. The only build warning observed is MSB3026 (MSBuild file-copy retry for `MvcTestingAppManifest.json` under a pre-existing nested `Tests/bin/Release/net10.0/Tests/...` directory) — a copy retry on test-host manifest artefacts, not a compiler warning in touched code; the QA lane's `-m:1` rebuild (`4bf35be4`) reported 0 warnings / 0 errors on the same projects. Cited as clean under TreatWarningsAsErrors with that one pre-existing copy-retry warning disclosed.
+
+No Go code is touched by this ticket, so `go vet ./...` is N/A (not run — no Go files in either landing commit `6d616a32` or `88bb9c57`); the C# build (`TreatWarningsAsErrors=true` in `CsPrng.Ops.Tests.csproj`) and the jest run are the static/test gates for the touched paths.
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
@@ -134,6 +171,7 @@ No Go code is touched by this ticket, so `go vet ./...` is not applicable; the C
 | | | | |
 | 2026-11-06 | backend-doc | Promotion draft to open (dual-ACCEPT pass 2) | VERDICT: ACCEPT — technical lane ACCEPT (Impl-details grade A, no fix items), lifecycle lane ACCEPT (Impl-details grade A, no fix items), both at fix SHA 44ea9557; Status draft to open with README index mirror, doc-integrity exit 0 REGRESSION=0 (see promotion commit). No code implemented. Refs: TKT-320 |
 | 2026-11-06 | backend-qa | QA static + narrow-fix/cause-vs-symptom (impl 6d616a32 + 88bb9c57, ticket fix 44ea9557) | STATIC PASS: `dotnet build CsPrng.Ops.csproj -c Release` + `dotnet build Tests/CsPrng.Ops.Tests.csproj -c Release` both Build succeeded, 0 Warning(s) 0 Error(s) (TreatWarningsAsErrors); `npx tsc --noEmit` exit 0, `npx eslint src/lib/admin-accept/api.ts src/lib/admin-accept/api.spec.ts` exit 0 (only npm config warn, no lint findings). Preconditions: `git status --short` on all 5 touched prod/test paths empty; both landing commits carry `Refs: TKT-320`. NARROW PASS: prod diff is +69 predicate, +49 auth-passthrough/CSRF-skip/bearer-presence, +16/-1 credential staging only — no drive-by refactors, no unrelated files. CAUSE-vs-SYMPTOM PASS: bearer forwarded untouched (`await _next(context)`), no edge parse/verify/log — Core `ValidateBootstrapCredential` remains sole verifier; reproduction (`POST /v1/tenants` bearer, no session → 401 at `AdminEdgeMiddleware.cs:68-72`) is exactly the path exempted, CSRF skip covers the state-changing follow-on failure. Impl-details quality grade: **A** (B− floor met) — per-criterion: (1) Sufficiency A: 9-route method+path table, placement, bearer-gated fall-through, CSRF skip, admin surfacing all fixed with `file:line`; implementer needed no contract invention. (2) Boundary truth A: edge-pass-through vs Core-verifies boundary holds in the diff (no `ValidateBootstrapCredential` at edge; safe-method CSRF issuance untouched). (3) AC agreement A: AC1–AC15 single-outcome bars name exact commands/counts the delivered code satisfies. NOTE: this QA row is NOT the §QA-stage-code-review (A floor, -lead owner, L8) — that review remains owed by the team lead, who must issue grade A/A+ for close. No AC boxes ticked, Status untouched (in-progress). Refs: TKT-320 |
+| 2026-11-06 | backend-testing | Testing lane: exact AC1–AC15 bars on current tree at HEAD `4bf35be4` (impl `6d616a32` + `88bb9c57`; no implementation files edited) | TESTING PASS — per-AC: AC1 PASS (list count 11 >= 9); AC2–AC10 PASS (filtered Bootstrap run 11/11 exit 0 incl. all 9 named route cases); AC11 PASS (`Unauthenticated_Returns401` 1/1); AC12 PASS (full suite 100/100 exit 0); AC13 PASS (`Bootstrap_PostTenants_NoCsrf400` in the 11/11 run); AC14 PASS (call site `api.ts:232`); AC15 PASS (jest 14 passed / 14 total exit 0). Build cleanliness: verbatim builds exit 0 with 0 errors under `TreatWarningsAsErrors=true` (both ops csprojs); sole warning MSB3026 is a pre-existing test-host manifest copy retry under nested `Tests/bin/...`, not a compiler warning (QA `-m:1` rebuild: 0 warnings/0 errors). `go vet` N/A — no Go touched in either landing commit. Disclosure: two verbatim build-included runs (AC11/AC12 bars) hit the 420s tool cap inside that same MSB3026 copy-retry loop (same flake QA recorded: default-parallelism build OOM/137); those two bars were re-run `--no-build` on the verbatim-built dll with the results above (1/1, 100/100) — no result depends on the build step. Full evidence in `## Verification`. Refs: TKT-320 |
 
 ## Files touched (TKT-320)
 
@@ -151,6 +189,7 @@ New tickets carry this section from the outset; it is filled as work lands (appe
 | 2026-11-06 | `docs/tickets/TKT-320-ops-admin-bootstrap-401.md` + `docs/tickets/README.md` | Item 1: Status open→in-progress (index mirrored), Agents roster append backend-dev, 4 Decision-log rows (segment matching, bearer-gated CSRF, presence-only bearer check, catalogue NOT-401 + 11-case suite) and these Files-touched rows | Refs: TKT-320 (this commit; SHA row appended after landing) |
 | 2026-11-06 | `apps/ops/AdminEdge/AdminEdgeApplicationBuilderExtensions.cs`, `apps/ops/AdminEdge/AdminEdgeMiddleware.cs`, `apps/ops/Tests/BootstrapExemptTests.cs`, `docs/tickets/TKT-320-ops-admin-bootstrap-401.md`, `docs/tickets/README.md`, `docs/sessions/2026-11-06.md` | Item 1 landing commit (predicate + bearer-gated auth/CSRF passthrough + 11 Bootstrap tests + ticket/session/index updates) | `6d616a322066b1b2a453ab821d34f87f542c10f8` (Refs: TKT-320) |
 | 2026-11-06 | `docs/tickets/TKT-320-ops-admin-bootstrap-401.md` + `docs/sessions/2026-11-06.md` | QA static lane: one Audit row (static PASS, narrow-fix PASS, cause-vs-symptom PASS, impl-details grade A with per-criterion findings, -lead code review explicitly noted as still owed) + this Files-touched row + session section; no AC ticked, Status untouched | Refs: TKT-320 (this commit) |
+| 2026-11-06 | `docs/tickets/TKT-320-ops-admin-bootstrap-401.md` + `docs/sessions/2026-11-06.md` | Testing lane: one Audit row (backend-testing TESTING PASS, per-AC PASS AC1–AC15, TreatWarningsAsErrors cleanliness, `go vet` N/A, MSB3026 tool-cap disclosure) + full `## Verification` evidence paste + this Files-touched row + session section; no AC boxes ticked, Status untouched (`in-progress`), no implementation files edited | Refs: TKT-320 (this commit) |
 
 ## Risks / open questions
 
