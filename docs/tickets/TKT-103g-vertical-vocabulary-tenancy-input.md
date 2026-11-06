@@ -251,6 +251,7 @@ node scripts/gate-doc-integrity.mjs
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-06 | backend-auth | AC bars + AC11 Leg1-3 + doc-gate (finisher) | PASS except AC10 by design (see Decision log 2026-11-06 finisher row); AC13_SHIP_SHA = commit landing this slice (AC10_SHIP_SHA pending — sweep not landed) |
 | 2026-11-06 | backend-auth | AC10 Leg A+Leg B + AC12b persistence leg (sweep, interim-refusal deletion, journey empty-tier door fix) | PASS (evidence: Verification AC10 note above); AC13_SHIP_SHA = `405dafbbfcce32bb407a3645e799d82a90195621`, AC10_SHIP_SHA = `0b6781ee707b2ac86835fd3bf61da81324bcce0c` |
+| 2026-11-06 | backend-qa | QA static lane: go vet / go build / gofmt / staticcheck SA1019 + impl-detail grading + Audit verification (implementation `0b6781ee`, tree clean on ticket paths) | vet PASS (exit 0, no diagnostics); build PASS (exit 0); gofmt FAIL — `gofmt -l` flags 12/24 touched Go files (10 new/pre-clean at parent `405dafbb^`, 2 pre-flagged: `models/tenant.go`, `models/tenants_bun.go`); `go tool staticcheck -checks SA1019` PASS (exit 0, no output); impl-detail grade **A−** (≥ B− floor, PASS — see Decision log); Audit: AC13_SHIP_SHA `405dafbbfcce32bb407a3645e799d82a90195621` + AC10_SHIP_SHA `0b6781ee707b2ac86835fd3bf61da81324bcce0c` both recorded here and in Files touched; AC10 commit removed 0 decision-log rows (removed only the roster line + AC10 checkbox, both disclosed); gofmt FAIL is a code-review criterion A/G finding for the lead lane, not waived here |
 
 ## Files touched (TKT-103g)
 
