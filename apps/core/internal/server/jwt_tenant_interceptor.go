@@ -137,12 +137,12 @@ func NewSearchEnforcedMethodSet() map[string]struct{} {
 // provider-journey tenancy resolves through this interceptor (R11).
 func NewAvailabilityBookingSearchEnforcedMethodSet() map[string]struct{} {
 	return map[string]struct{}{
-		availv1.AvailabilityService_QuerySlots_FullMethodName:                       {},
-		bookingv1.BookingJourneyService_CreateBooking_FullMethodName:                {},
-		bookingv1.BookingJourneyService_GetBooking_FullMethodName:                   {},
+		availv1.AvailabilityService_QuerySlots_FullMethodName:        {},
+		bookingv1.BookingJourneyService_CreateBooking_FullMethodName: {},
+		bookingv1.BookingJourneyService_GetBooking_FullMethodName:    {},
 		// TKT-307a: ListBookings joins the enforced set so the tenant
 		// context its handler resolves is actually populated in prod.
-		bookingv1.BookingJourneyService_ListBookings_FullMethodName:                {},
+		bookingv1.BookingJourneyService_ListBookings_FullMethodName:                 {},
 		bookingv1.BookingJourneyService_ConfirmBooking_FullMethodName:               {},
 		bookingv1.BookingJourneyService_RejectBooking_FullMethodName:                {},
 		bookingv1.BookingJourneyService_CancelBooking_FullMethodName:                {},

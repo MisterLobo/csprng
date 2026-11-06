@@ -84,6 +84,7 @@ Parent [TKT-307](TKT-307-calendar-bookings-list.md) (`open`, P3) built the `/boo
 | 2026-11-06 | Implementation: `ListBookings` joins the JWT-tenant enforced-method set (18 entries; pinned test updated) | Without it the interceptor never populates `TenantContext` for this RPC and the handler's `TenantContextFrom` fails closed in production — the exact unowned-interface gap house-rules 2026-10-15 warns against. The ticket pinned the handler; the enforced set is the wiring that makes it reachable. | Handler-only landing (rejected: dead in prod). |
 | 2026-11-06 | Implementation: venue fixture repair in `bun_store_integration_test.go` (seed `orgs` row before the provider) | TKT-317 added `providers_org_id_fk → orgs(id)`; the shared itest fixture seeds a provider with an org id but no org row, so every venue-backed booking test failed at `seed provider: FK violation` (verified: existing `TestBunStoreItest_PendingRowIsWritable` fails identically at HEAD state). AC7's isolation proof cannot run until the fixture seeds the org. 5-line test-only repair, no production change. | Leave fixture broken and mark AC7 blocked (rejected: the repair is trivial, test-scoped, and unblocks AC7 + the whole venue suite, which now passes). |
 | 2026-11-06 | Implementation: `GetBooking`'s view projection extracted to `toProtoBookingView`, shared by both reads | Two copies of the same 13-field projection would drift (the envelope/status mapping is exactly the drift-prone surface). Extraction is behavior-preserving; `TestGetBookingReadPath` still passes. | Duplicated projection in the new handler (rejected: drift). |
+| 2026-11-06 | gofmt fix: `gofmt -w` on `jwt_tenant_interceptor.go` only (formatting-only, 4+/4- re-alignment of the enforced-method map block after the `ListBookings` line; no semantic change) | QA static lane flagged it in-scope (clean at `a1a08487^`, dirty at `a1a08487` from 307a's added line). Only this file is touched — the pre-existing dirty `store.go` (dirty at `a1a08487^`, outside 307a's 7-line touch) is left untouched and stays a named foreign follow-up per house-rules touched-path scoping, not swept into this fix. | Reformatting `store.go` in the same commit (rejected: broadens the fix beyond 307a's defect path and mixes a foreign file into this atomic commit). Hand-aligning the map (rejected: `gofmt -w` is the canonical formatter; hand alignment drifts again). |
 
 ## Acceptance criteria
 
@@ -144,6 +145,7 @@ Migration policy: read and confirmed not engaged — read path over the existing
 | 2026-11-06 | backend-doc | Cut: uniqueness + doc-integrity + stamp gates (draft, no code) | PASS — `gate-ticket-uniqueness.mjs` exit 0; `gate-doc-integrity.mjs --quiet` exit 0 REGRESSION=0; stamp order/future exit 0. No code-review grade claimed; ticket stays draft. |
 | 2026-11-06 | backend-doc | Pre-flight pass-1 fix (docs-only, 6-item fix set) | PASS — `slot_start` pin, AC5/6/7/8 anchors, `## Prerequisites`, parent map; doc-integrity + stamp gates run before commit (exit codes in commit report). Status stays draft. |
 | 2026-11-06 | backend-doc | Promotion draft→open (dual-ACCEPT pass 2) | VERDICT: ACCEPT — technical lane ACCEPT (grade A-, no fix items), lifecycle lane ACCEPT (no fix items), both at HEAD 24956388; Status draft→open, README index mirror, doc-integrity exit 0 REGRESSION=0 (see promotion commit). No code implemented. |
+| 2026-11-06 | backend-dev | gofmt fix on `jwt_tenant_interceptor.go` (formatting-only, 4+/4-) | PASS — `gofmt -l` on the file now empty (clean); `go vet ./...` from `apps/core` exit 0, no findings. `store.go` gofmt dirt left untouched: pre-existing (dirty at `a1a08487^`), outside 307a's touch — recorded as a foreign follow-up for its owner, not a 307a finding. Status stays `open`, not closed: lead code review (A floor) + doc-integrity FINAL gate still owed. |
 
 ## Files touched (TKT-307a)
 
@@ -172,6 +174,9 @@ Migration policy: read and confirmed not engaged — read path over the existing
 | `apps/gateway/src/booking/booking.controller.list.spec.ts` | Controller spec (4 tests) | `Refs: TKT-307a` (implementation commit) |
 | `docs/tickets/TKT-307a-consumer-bookings-list-rpc.md` | Implementation: ACs ticked with evidence, 4 Decision-log rows, Verification evidence block; Status stays `open` (QA gate owns close) | `Refs: TKT-307a` (implementation commit) |
 | `docs/sessions/2026-11-06.md` | Session-log section for this implementation | `Refs: TKT-307a` (implementation commit) |
+| `apps/core/internal/server/jwt_tenant_interceptor.go` | gofmt fix: formatting-only re-alignment of the enforced-method map block (4+/4-, no semantic change) | `Refs: TKT-307a` (gofmt fix commit) |
+| `docs/tickets/TKT-307a-consumer-bookings-list-rpc.md` | gofmt fix: one Decision-log row + one Audit row (gofmt clean, `go vet` PASS, `store.go` foreign follow-up; status stays `open`) | `Refs: TKT-307a` (gofmt fix commit) |
+| `docs/sessions/2026-11-06.md` | Session-log section for this gofmt fix | `Refs: TKT-307a` (gofmt fix commit) |
 
 ## Risks / open questions
 
