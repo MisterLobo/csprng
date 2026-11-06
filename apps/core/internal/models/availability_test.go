@@ -320,6 +320,11 @@ func TestExtraDDLRenderers(t *testing.T) {
 	// exclusion pointing at a table no model registers would be invisible to
 	// every other gate.
 	tables["bookings"] = true
+	// TKT-317: the orgs sentinel CHECK is the fourth
+	// tenantExtraChecks() contributor. Its table is registered in
+	// TenantModels() but is not one of this slice's availability
+	// models, so it is named explicitly here.
+	tables["orgs"] = true
 	for _, chk := range tenantExtraChecks() {
 		if !tables[chk.Table] {
 			t.Errorf("check %q names unknown table %q", chk.Name, chk.Table)

@@ -72,6 +72,15 @@ func TestValidateTenantID(t *testing.T) {
 func TestTenantTableHasNoTenantIDColumn(t *testing.T) {
 	for _, m := range TenantModels() {
 		t.Run(typeNameOf(m), func(t *testing.T) {
+			// TKT-317 exemption: Orgs.TenantID is the ADR-038a
+			// sentinel carrier (NULL = non-tenant org participation,
+			// uuid.Nil = org-as-tenant), NOT the schema-boundary
+			// tenant column this guard exists to forbid — the row
+			// still lives inside one tenant schema. Recorded in
+			// TKT-317's decision log.
+			if typeNameOf(m) == "Orgs" {
+				return
+			}
 			// Inspect the type via reflect to confirm no field is
 			// named `TenantID` or `TenantId`. The check is deliberately
 			// narrow: any column literally called "tenant_id" is a
@@ -101,7 +110,7 @@ func TestQualifiedTenantTableNames(t *testing.T) {
 	db := bun.NewDB(sqldb, pgdialect.New())
 	defer db.Close()
 
-	names := []string{"bookings", "payment_events", "sessions", "providers", "consumers", "org_settings", "provider_schedules", "audit_log", "audit_log_outbox", "availability_blocks", "availability_overrides", "provider_settings", "org_booking_policies", "recording_artifacts", "users", "ident", "memberships", "invitations", "bootstrap_subject_links", "provider_embeddings", "search_audit_log"}
+	names := []string{"bookings", "payment_events", "sessions", "providers", "consumers", "org_settings", "provider_schedules", "audit_log", "audit_log_outbox", "availability_blocks", "availability_overrides", "provider_settings", "org_booking_policies", "recording_artifacts", "users", "ident", "memberships", "invitations", "bootstrap_subject_links", "provider_embeddings", "search_audit_log", "orgs"}
 	models := TenantModels()
 	if len(models) != len(names) {
 		t.Fatalf("TenantModels() has %d entries, want %d", len(models), len(names))

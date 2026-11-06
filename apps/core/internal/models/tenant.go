@@ -395,6 +395,10 @@ func TenantModels() []any {
 		(*BootstrapSubjectLink)(nil),
 		// TKT-106b: audit log for semantic retrieval queries.
 		(*SearchAuditLog)(nil),
+		// TKT-317: tenant-local orgs carrier (ADR-038a D7–D9); the
+		// sentinel CHECK and the providers.org_id FK ride the
+		// tag-inexpressible registries below, not struct tags.
+		(*Orgs)(nil),
 	}
 }
 
@@ -644,6 +648,14 @@ func EnsureTenantSchema(ctx context.Context, db *bun.DB, tenantID string) error 
 		if err := ensureTenantExclusions(ctx, tx, schema, quotedSchema); err != nil {
 			return err
 		}
+		// Fourth tag-inexpressible seam (TKT-317): the providers→orgs
+		// FOREIGN KEY in orgs.go, which needs a schema-qualified
+		// same-schema REFERENCES with ON DELETE SET NULL. Applied last,
+		// after every table exists, for the same reason the CHECKs run
+		// after the table loop.
+		if err := ensureTenantForeignKeys(ctx, tx, schema, quotedSchema); err != nil {
+			return err
+		}
 		return nil
 	})
 }
@@ -651,10 +663,20 @@ func EnsureTenantSchema(ctx context.Context, db *bun.DB, tenantID string) error 
 // tenantExtraChecks returns every CHECK constraint applied at runtime by
 // EnsureTenantSchema: the availability slice (the only tenant tables with
 // tag-inexpressible constraints before TKT-180) plus the TKT-180
-// recording consent_status CHECK. The indirection keeps
-// EnsureTenantSchema generic as further tables gain extras.
+// recording consent_status CHECK and the TKT-317 orgs sentinel CHECK.
+// The indirection keeps EnsureTenantSchema generic as further tables
+// gain extras.
 func tenantExtraChecks() []TableCheck {
-	return append(append([]TableCheck{}, AvailabilityChecks...), RecordingConsentChecks...)
+	return append(append(append([]TableCheck{}, AvailabilityChecks...), RecordingConsentChecks...), OrgsChecks...)
+}
+
+// tenantExtraForeignKeys returns every FOREIGN KEY applied at runtime by
+// EnsureTenantSchema: its single current contributor is OrgsForeignKeys
+// (TKT-317, providers.org_id → orgs.id ON DELETE SET NULL). It exists
+// as a registry rather than a direct call so EnsureTenantSchema stays
+// generic as further tables gain FKs.
+func tenantExtraForeignKeys() []TableForeignKey {
+	return append([]TableForeignKey{}, OrgsForeignKeys...)
 }
 
 // tenantExtraIndexes returns every secondary index applied at runtime by
@@ -841,6 +863,43 @@ func ensureTenantExclusions(ctx context.Context, tx bun.Tx, schema, quotedSchema
 		}
 		if _, err := tx.ExecContext(ctx, exclusionConstraintSQL(quotedSchema, ex)); err != nil {
 			return fmt.Errorf("add exclusion constraint %q in %q: %w", ex.Name, schema, err)
+		}
+	}
+	return nil
+}
+
+// foreignKeyConstraintSQL renders the ALTER TABLE that enforces fk on
+// the schema-qualified table. Both the source and the referenced table
+// are schema-qualified into the SAME schema (TKT-317's same-schema
+// tenant_{tid} FK): the reference must resolve inside the tenant, never
+// into public or another tenant. fk's fields are code-defined (never
+// user input), so interpolation is safe; identifiers ride quoteIdent.
+func foreignKeyConstraintSQL(quotedSchema string, fk TableForeignKey) string {
+	return "ALTER TABLE " + quotedSchema + "." + quoteIdent(fk.Table) +
+		" ADD CONSTRAINT " + quoteIdent(fk.Name) +
+		" FOREIGN KEY " + fk.Columns +
+		" REFERENCES " + quotedSchema + "." + quoteIdent(fk.RefTable) + " " + fk.RefColumns +
+		" ON DELETE " + fk.OnDelete
+}
+
+// ensureTenantForeignKeys adds every tenantExtraForeignKeys()
+// constraint missing from the schema. Postgres has no ADD CONSTRAINT
+// IF NOT EXISTS, so the probe against pg_constraint is the idempotency
+// mechanism, exactly as it is for the CHECK and EXCLUDE paths, and the
+// whole function runs inside EnsureTenantSchema's transaction.
+func ensureTenantForeignKeys(ctx context.Context, tx bun.Tx, schema, quotedSchema string) error {
+	for _, fk := range tenantExtraForeignKeys() {
+		var n int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT count(*) FROM pg_constraint WHERE conname = ? AND connamespace = to_regnamespace(?)`,
+			fk.Name, schema).Scan(&n); err != nil {
+			return fmt.Errorf("probe foreign key %q in %q: %w", fk.Name, schema, err)
+		}
+		if n > 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, foreignKeyConstraintSQL(quotedSchema, fk)); err != nil {
+			return fmt.Errorf("add foreign key %q in %q: %w", fk.Name, schema, err)
 		}
 	}
 	return nil

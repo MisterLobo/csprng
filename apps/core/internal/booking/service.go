@@ -488,12 +488,12 @@ func (s *Service) Create(ctx context.Context, c Caller, in CreateInput) (View, *
 	if !provider.Active {
 		return View{}, unprocessable(CodeProviderInactive, "booking target provider is not accepting bookings")
 	}
-	if provider.OrgID == "" {
-		// An org-less provider cannot produce a server-derived org scope.
-		// Refusing is the fail-closed choice; inventing an empty-org
-		// booking would make every org-scope comparison vacuous.
-		return View{}, internalInvariant(errors.New("booking: provider row has no org scope"))
-	}
+	// TKT-317 (ADR-038a): an empty OrgID is the legitimate independent
+	// state, not a refusal — independents are C-side actors inside a
+	// marketplace tenancy and are bookable. The refusal above on
+	// !provider.Active is the only gate: an org-less provider produces
+	// an empty server-derived org scope (Record.OrgID = ""), which is
+	// carried, never invented.
 
 	now := s.clock()
 	rec := Record{
