@@ -227,7 +227,7 @@ MTLS="$MTLS" bash "${SCRIPT_DIR}/generate-certs.sh" ${MTLS:+"--mtls"}
 echo "[6/9] Applying infra overlay..."
 kubectl apply -k infrastructure/kustomize/overlays/infra --force
 
-# Step 6b: Re-assert the dev app role (TKT-196 durability L2).
+# Step 6b: Re-assert the dev app role (TKT-196 durability L2) — NON-BLOCKING.
 # L1 (the ConfigMap-mounted init script) fires only on empty PGDATA, so it
 # covers the from-scratch re-apply but never re-asserts on a live cluster and
 # cannot correct drift. This step runs the SAME idempotent SQL
@@ -238,33 +238,42 @@ kubectl apply -k infrastructure/kustomize/overlays/infra --force
 # belong to the Plan 6 swap window), no state change beyond ensuring the role
 # exists with its declared attributes. PGPASSWORD is dev-only parity with the
 # committed dev manifests (never printed); `env` keeps it out of argv.
-echo "[6b/9] Re-asserting dev app role (TKT-196 L2)..."
-kubectl rollout status deploy/postgres -n csprng --timeout=300s
-READY_TRIES=0
-until kubectl exec -n csprng deploy/postgres -- pg_isready -h localhost -U csprng >/dev/null 2>&1; do
-  READY_TRIES=$((READY_TRIES + 1))
-  if [ "$READY_TRIES" -ge 60 ]; then
-    echo "Error: postgres did not become ready within 300s; inspect: kubectl logs -n csprng -l app=postgres" >&2
-    exit 1
-  fi
-  sleep 5
-done
-ROLE_INIT_SQL="$(cd "$SCRIPT_DIR/../kustomize/infra/percona" && pwd)/role-init.sql"
-kubectl exec -i -n csprng deploy/postgres -- env PGPASSWORD=csprng-dev psql -h localhost -U csprng -d csprng -v ON_ERROR_STOP=1 -f /dev/stdin < "$ROLE_INIT_SQL"
-echo "Dev app role re-asserted from $ROLE_INIT_SQL."
+#
+# Non-blocking contract: this step does NOT wait on postgres. A single quick
+# probe (seconds) checks deploy/postgres readyReplicas. If postgres is not
+# Ready — e.g. ImagePullBackOff because the in-cluster registry is still
+# empty and csprng/pgtest:latest has not been repopulated yet — both L2
+# re-asserts (role-init.sql, ext-init.sql) are DEFERRED, never failed, and
+# setup-local proceeds to step 9 (Tilt handoff). Image repopulation is
+# handled by Tilt's pgtest-image local_resource
+# (infrastructure/scripts/ensure-pgtest-image.sh), gated before postgres via
+# resource_deps, so Tilt itself repopulates the image before postgres is
+# expected to run. Re-run setup-local (or the psql steps below) after Tilt
+# reports postgres Ready to complete the L2 re-asserts.
+echo "[6b/9] Re-asserting dev app role (TKT-196 L2, non-blocking)..."
+POSTGRES_READY_REPLICAS="$(kubectl get deploy/postgres -n csprng -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)"
+if [ -z "${POSTGRES_READY_REPLICAS:-}" ] || [ "$POSTGRES_READY_REPLICAS" = "0" ] || ! [ "$POSTGRES_READY_REPLICAS" -ge 1 ] 2>/dev/null; then
+  echo "Warning: postgres not ready yet; skipping L2 re-asserts (role-init.sql, ext-init.sql)."
+  echo "Warning: image repopulation is handled by Tilt pgtest-image hook / ensure-pgtest-image.sh."
+  echo "Warning: re-run setup-local or the psql steps after Tilt reports postgres Ready."
+else
+  ROLE_INIT_SQL="$(cd "$SCRIPT_DIR/../kustomize/infra/percona" && pwd)/role-init.sql"
+  kubectl exec -i -n csprng deploy/postgres -- env PGPASSWORD=csprng-dev psql -h localhost -U csprng -d csprng -v ON_ERROR_STOP=1 -f /dev/stdin < "$ROLE_INIT_SQL"
+  echo "Dev app role re-asserted from $ROLE_INIT_SQL."
 
-# Step 6b-2: Re-assert extensions (same L2 pattern as the role above).
-# L1 (the ConfigMap-mounted 20-extensions.sql) fires only on empty PGDATA, so
-# an existing PVC never gets age/pgvector/pg_tde created — the exact gap that
-# left the cluster with pg_available_extensions listing them and
-# installed_version NULL. Runs the SAME idempotent SQL
-# (infrastructure/kustomize/infra/percona/ext-init.sql — the single source)
-# against the live postgres Deployment, same stdin-pipe shape as the role.
-# Idempotent (IF NOT EXISTS); pg_tde needs its shared_preload args, which the
-# deployment already carries.
-EXT_INIT_SQL="$(cd "$SCRIPT_DIR/../kustomize/infra/percona" && pwd)/ext-init.sql"
-kubectl exec -i -n csprng deploy/postgres -- env PGPASSWORD=csprng-dev psql -h localhost -U csprng -d csprng -v ON_ERROR_STOP=1 -f /dev/stdin < "$EXT_INIT_SQL"
-echo "Extensions (age/pgvector/pg_tde) re-asserted from $EXT_INIT_SQL."
+  # Step 6b-2: Re-assert extensions (same L2 pattern as the role above).
+  # L1 (the ConfigMap-mounted 20-extensions.sql) fires only on empty PGDATA, so
+  # an existing PVC never gets age/pgvector/pg_tde created — the exact gap that
+  # left the cluster with pg_available_extensions listing them and
+  # installed_version NULL. Runs the SAME idempotent SQL
+  # (infrastructure/kustomize/infra/percona/ext-init.sql — the single source)
+  # against the live postgres Deployment, same stdin-pipe shape as the role.
+  # Idempotent (IF NOT EXISTS); pg_tde needs its shared_preload args, which the
+  # deployment already carries.
+  EXT_INIT_SQL="$(cd "$SCRIPT_DIR/../kustomize/infra/percona" && pwd)/ext-init.sql"
+  kubectl exec -i -n csprng deploy/postgres -- env PGPASSWORD=csprng-dev psql -h localhost -U csprng -d csprng -v ON_ERROR_STOP=1 -f /dev/stdin < "$EXT_INIT_SQL"
+  echo "Extensions (age/pgvector/pg_tde) re-asserted from $EXT_INIT_SQL."
+fi
 
 # Step 7: Observability stack (loki, tempo, mimir, grafana) — only if requested.
 if [ "$OBSERVABILITY" = "true" ]; then
