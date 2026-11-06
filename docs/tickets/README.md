@@ -552,3 +552,9 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-318](TKT-318-pending-invite-accept-blind-index.md) | Pending-admin invite accept compares the bound email via the blind index | bugfix | backend | done | P1 |
 | [TKT-319](TKT-319-hunk-owner-tkt317-unblock.md) | Own and land the dirty hunks blocking TKT-317's code review | patch | backend, process | done | P3 |
 | [TKT-320](TKT-320-ops-admin-bootstrap-401.md) | Ops AdminAuthMiddleware bootstrap exempt missing — valid bootstrap credential 401s on `POST /v1/tenants` | bugfix | backend, security, frontend | done | P1 |
+| [TKT-321](TKT-321-breakers-backoffs-retries-parent.md) | Breakers, backoffs and retries — family parent | feature | architecture, backend, security | draft | P3 |
+| [TKT-321a](TKT-321a-openbao-transit-retry-breaker.md) | OpenBao Transit retry+breaker (child of TKT-321) | feature | backend, security | draft | P3 |
+| [TKT-321b](TKT-321b-core-db-percona-breaker.md) | Core DB / Percona breaker + pool limits (child of TKT-321) | feature | backend, database | draft | P3 |
+| [TKT-321c](TKT-321c-gateway-grpc-deadline-breaker.md) | Gateway gRPC deadline propagation, then breaker (child of TKT-321) | feature | backend, architecture | draft | P3 |
+| [TKT-321d](TKT-321d-temporal-breaker-on-retry.md) | Temporal breaker on top of Temporal retry (child of TKT-321) | feature | backend, architecture | draft | P4 |
+| [TKT-321e](TKT-321e-payments-readiness-breaker-prep.md) | Payments readiness — idempotency + breaker prep, TKT-156b-dependent (child of TKT-321) | feature | backend, security | draft | P4 |
