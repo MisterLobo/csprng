@@ -367,6 +367,20 @@ type TenantMembership struct {
 	GrantedBy *uuid.UUID `bun:"granted_by,type:uuid,nullzero"`
 	RevokedAt *time.Time `bun:"revoked_at,nullzero"`
 	RevokedBy *uuid.UUID `bun:"revoked_by,type:uuid,nullzero"`
+
+	// Verification state (TKT-103e; the shape ruled by TKT-103a 2026-10-13,
+	// the TABLE re-ruled by ADR-038 revision round 1). Current-state only:
+	// the transition history rides the audit trail, not a second table. All
+	// six are NULLABLE — a membership that predates verification, or whose
+	// tenancy never required it, carries no value. The vocabulary lives in
+	// apps/core/internal/policy/verification.go; the field is a plain string
+	// so the models package does not depend on policy.
+	VerificationStatus      *string    `bun:"verification_status,nullzero"`
+	VerifiedAt              *time.Time `bun:"verified_at,nullzero"`
+	VerificationExpiresAt   *time.Time `bun:"verification_expires_at,nullzero"`
+	VerifiedBy              *uuid.UUID `bun:"verified_by,type:uuid,nullzero"`
+	RejectionReason         *string    `bun:"rejection_reason,nullzero"`
+	VerifiedRequirementList *string    `bun:"verified_requirement_list,nullzero"`
 }
 
 // IsActive reports whether the tenant membership row is currently

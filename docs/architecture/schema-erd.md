@@ -453,6 +453,12 @@ erDiagram
         UUID granted_by
         TIMESTAMPTZ revoked_at
         UUID revoked_by
+        VARCHAR verification_status "NULL = never verified (TKT-103e)"
+        TIMESTAMPTZ verified_at
+        TIMESTAMPTZ verification_expires_at
+        UUID verified_by
+        VARCHAR rejection_reason
+        VARCHAR verified_requirement_list "catalogue key, ADR-038 D6h"
     }
     tenant_invitations {
         UUID id PK
