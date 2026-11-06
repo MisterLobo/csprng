@@ -92,6 +92,13 @@ type Engine struct {
 	Now       func() time.Time
 }
 
+// NewEngine returns an empty tenancy-bound engine: no B1 defaults
+// beyond the catalogue, no overrides (the caller hydrates the
+// resolving tenancy's overrides before resolving).
+func NewEngine() *Engine {
+	return &Engine{}
+}
+
 func (e *Engine) clock() time.Time {
 	if e.Now != nil {
 		return e.Now()

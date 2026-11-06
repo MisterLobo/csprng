@@ -1021,3 +1021,34 @@ func TestBlindIndexB1FoundReadAudited(t *testing.T) {
 	require.Equal(t, "record.accessed", calls[0].Action)
 	require.Equal(t, authz.TokenFingerprint(opEmail), calls[0].Resource.ID)
 }
+
+// TestProductionEnrollmentWiringCarriesThePolicyHook is the TKT-103d
+// AC5 production-wiring bar (ADR-038 Deferred item 7): a non-nil
+// Policy on the deps does NOT make the gate live — the production
+// wiring must supply BOTH the policy hook AND the engine, so the
+// gate cannot be shipped unwired. Construction only (stub handle,
+// never queried).
+func TestProductionEnrollmentWiringCarriesThePolicyHook(t *testing.T) {
+	sqldb, err := sql.Open("pgx", "postgres://localhost:1/postgres?sslmode=disable")
+	require.NoError(t, err)
+	defer sqldb.Close()
+	db := bun.NewDB(sqldb, pgdialect.New())
+	defer db.Close()
+	store := authz.NewInMemoryOpaqueRecordStore()
+	repo := authz.NewInMemoryMembershipRepository()
+
+	w := newEnrollmentWiring(db, store, repo, "acme", nil, nil)
+	require.NotNil(t, w, "full handles must yield wiring")
+	require.NotNil(t, w.Deps.Policy, "production wiring must carry the tenancy-bound engine")
+	_, isPolicyHook := w.Deps.StatusHook.(authz.PolicyVerificationHook)
+	require.True(t, isPolicyHook, "production wiring must carry PolicyVerificationHook, got %T", w.Deps.StatusHook)
+	_, isVerticalAware := w.Deps.StatusHook.(authz.VerticalAwareStatusHook)
+	require.True(t, isVerticalAware, "production hook must implement VerticalAwareStatusHook")
+
+	// The directory must implement industryReader so the org path can
+	// resolve the tenancy's stored industry server-side.
+	_, readsIndustry := w.Deps.Tenants.(interface {
+		IndustryForTenant(uuid.UUID) (string, error)
+	})
+	require.True(t, readsIndustry, "production tenant directory must implement industryReader")
+}

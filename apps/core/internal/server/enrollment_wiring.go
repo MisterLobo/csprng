@@ -36,6 +36,7 @@ import (
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/availability"
 	"github.com/csprng/core/internal/config"
+	"github.com/csprng/core/internal/policy"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
 	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/openbao"
@@ -316,7 +317,18 @@ func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.M
 			// Invite seam as-is (TKT-103 owns production wiring for
 			// the legacy global invites).
 			Invites: authz.NewInMemoryInviteDirectory(),
-			// StatusHook nil selects ActiveMembershipHook; Idempotency nil
+			// TKT-103d §3 (ADR-038 Deferred item 7): production carries
+			// the policy hook AND the tenancy-bound engine, so the
+			// org path's vertical-aware seam is live — a non-nil
+			// Policy alone never made the gate live (StatusHook nil
+			// selected ActiveMembershipHook and every provider started
+			// active). PolicyVerificationHook implements
+			// VerticalAwareStatusHook; the Bun directory implements
+			// industryReader, so ResolveVerticalForTenancy reads the
+			// tenancy's stored industry server-side.
+			StatusHook: authz.PolicyVerificationHook{},
+			Policy:     policy.NewEngine(),
+			// Idempotency nil
 			// keeps natural replay (PutRecord carries no idempotency key on
 			// the wire — metadata may supply one per-call when forwarded).
 			// SoloAudit is the TKT-050a solo routing record, wired above:

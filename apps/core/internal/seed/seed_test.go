@@ -7,7 +7,10 @@ package seed
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -779,6 +782,64 @@ func TestSummaryStringStable(t *testing.T) {
 	for _, want := range []string{"slug=acme", "seed=42", tenantID.String(), "writes=18"} {
 		if !strings.Contains(a.String(), want) {
 			t.Fatalf("summary missing %q: %s", want, a.String())
+		}
+	}
+}
+
+// TestOverriddenSeedProvidersCarryNoTenantScopedVerificationRow is
+// the TKT-103d AC9 seed-exemption bar: a run past the guards (the
+// explicit override --allow-non-dev / CSPRNG_ALLOW_SEED=1) writes
+// provider rows that carry NO tenant-scoped verification row, so
+// they are fixture rows out of the sweep's reach and are never
+// released. The guards' own refusal is already enforced by
+// TestGuardDeployEnv / TestGuardDatabaseURL; this bar covers only
+// the overridden run's rows.
+func TestOverriddenSeedProvidersCarryNoTenantScopedVerificationRow(t *testing.T) {
+	// The overridden run passes the guards and writes the full graph.
+	if err := GuardDeployEnv("production", true); err != nil {
+		t.Fatalf("overridden deploy-env guard must pass: %v", err)
+	}
+	if err := GuardDatabaseURL("postgres://u:p@db.example.com:5432/x", true); err != nil {
+		t.Fatalf("overridden DSN guard must pass: %v", err)
+	}
+	f := newFakeStore()
+	if _, err := Run(context.Background(), f, Options{Slug: "acme", Count: 4, Seed: 1234}); err != nil {
+		t.Fatalf("overridden Run: %v", err)
+	}
+	if len(f.providers) == 0 {
+		t.Fatal("overridden run must write provider rows")
+	}
+	// The rows the seed writes are the LEGACY public.memberships
+	// model, which structurally carries no verification column: a
+	// tenant-scoped verification row can never be written by the
+	// seed, so the sweep never reaches these fixtures.
+	typ := reflect.TypeOf(models.Membership{})
+	for i := 0; i < typ.NumField(); i++ {
+		name := strings.ToLower(typ.Field(i).Name)
+		if strings.Contains(name, "verification") || strings.Contains(name, "verified") {
+			t.Fatalf("legacy membership model must carry no verification column, found %s", typ.Field(i).Name)
+		}
+	}
+	// And the seed package never references the tenant-scoped
+	// membership model at all.
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	entries, err := os.ReadDir(filepath.Dir(thisFile))
+	if err != nil {
+		t.Fatalf("read seed dir: %v", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		content, err := os.ReadFile(filepath.Join(filepath.Dir(thisFile), e.Name()))
+		if err != nil {
+			t.Fatalf("read %s: %v", e.Name(), err)
+		}
+		if strings.Contains(string(content), "models.TenantMembership") {
+			t.Errorf("seed package must never write tenant-scoped memberships, found in %s", e.Name())
 		}
 	}
 }

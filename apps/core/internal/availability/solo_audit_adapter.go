@@ -31,11 +31,14 @@ func (a SoloAuditAdapter) Record(event authz.SoloRoutingEvent) {
 		return
 	}
 	a.Sink.Record(SanitizeAuditEvent(AuditEvent{
-		Action:   event.Action,
-		Reason:   event.Reason,
-		TenantID: event.TenantID,
-		IPHash:   event.IPHash,
-		Outcome:  SoloRoutingOutcome,
+		Action:          event.Action,
+		Reason:          event.Reason,
+		TenantID:        event.TenantID,
+		IPHash:          event.IPHash,
+		Outcome:         SoloRoutingOutcome,
+		Vertical:        event.Vertical,
+		RequirementKeys: event.RequirementKeys,
+		ReleaseReason:   event.ReleaseReason,
 	}))
 }
 

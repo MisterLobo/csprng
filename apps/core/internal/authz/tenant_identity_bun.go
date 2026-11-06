@@ -156,9 +156,14 @@ VALUES (gen_random_uuid(), ?, ?, 'active', NOW(), NOW())
 ON CONFLICT (user_id) DO NOTHING
 `
 
+	// TKT-103d D6g: the release decision is the ONLY writer of
+	// providers.status = 'active'. The enrollment party-row creation
+	// therefore creates the row NON-active ('registered'); only the
+	// release decision (the auto-release edge / the human approval
+	// edge) may write 'active'.
 	insertProviderPartyRowSQL = `
 INSERT INTO providers (id, user_id, slug, display_name, status, created_at, updated_at)
-VALUES (gen_random_uuid(), ?, ?, ?, 'active', NOW(), NOW())
+VALUES (gen_random_uuid(), ?, ?, ?, 'registered', NOW(), NOW())
 ON CONFLICT (user_id) DO NOTHING
 `
 
@@ -272,11 +277,46 @@ ON CONFLICT (sub) DO NOTHING
 	// insertTenantMembershipSQL mirrors AssignRole's re-grant
 	// semantics (a re-grant after a revocation clears revoked_at)
 	// so an offboard/onboard cycle behaves identically tenant-side.
+	//
+	// TKT-103d AC6c: the ON CONFLICT arm also RESETS the verification
+	// state. A revoked-and-re-granted membership must never return
+	// with its verified mark intact: the re-grant starts at
+	// registered (verification_status = 'registered'), clears the
+	// verification fields, and clears the recorded requirement list —
+	// the provider must re-prove against the list now in force.
 	insertTenantMembershipSQL = `
-INSERT INTO memberships (user_id, role, granted_at, revoked_at, revoked_by)
-VALUES (?, ?, NOW(), NULL, NULL)
+INSERT INTO memberships (user_id, role, granted_at, revoked_at, revoked_by, verification_status)
+VALUES (?, ?, NOW(), NULL, NULL, 'registered')
 ON CONFLICT (user_id, role) DO UPDATE
-    SET revoked_at = NULL, revoked_by = NULL
+    SET revoked_at = NULL, revoked_by = NULL,
+        verification_status = 'registered',
+        verified_at = NULL, verification_expires_at = NULL,
+        verified_by = NULL, verified_requirement_list = NULL
+`
+
+	// revokeTenantMembershipSQL is the TKT-103d AC6c revocation
+	// writer: it voids the verification state (verification_status
+	// NULL, verification fields cleared) so a revoked membership
+	// holds NOTHING bookable. The providers.status = 'inactive'
+	// write lives in revokeTenantProviderSQL below (same tx).
+	revokeTenantMembershipSQL = `
+UPDATE memberships
+SET revoked_at = NOW(), revoked_by = ?,
+    verification_status = NULL,
+    verified_at = NULL, verification_expires_at = NULL,
+    verified_by = NULL, verified_requirement_list = NULL
+WHERE user_id = ? AND role = ? AND revoked_at IS NULL
+`
+
+	// revokeTenantProviderSQL closes the D6g gate on revocation: the
+	// provider identity row is located through providers.user_id
+	// (000040_party_row_linkage) and written 'inactive', so the
+	// booking gate stays closed. It runs in the same transaction as
+	// revokeTenantMembershipSQL.
+	revokeTenantProviderSQL = `
+UPDATE providers
+SET status = 'inactive', updated_at = NOW()
+WHERE user_id = ?
 `
 
 	// selectTenantRolesSQL reads the identity's ACTIVE grants. Revoked
@@ -834,6 +874,34 @@ func (s *BunTenantIdentityStore) PeekPendingAdminInvite(ctx context.Context, tok
 		return PendingAdminInvite{}, fmt.Errorf("%w: pending invite peek: %v", ErrTenancyUnavailable, err)
 	}
 	return pendingInviteToDomain(row), nil
+}
+
+// RevokeTenantMembership revokes a tenant-scoped grant (TKT-103d
+// AC6c): one transaction voids the verification state (membership
+// verification_status NULL, verification fields cleared — the row
+// holds nothing bookable) and writes the provider identity row
+// 'inactive' through the providers.user_id linkage, so the D6g gate
+// stays closed. It is the only tenant-side revocation writer; the
+// re-grant (insertTenantMembershipSQL's ON CONFLICT arm) resets a
+// revoked row back to registered, never to verified.
+func (s *BunTenantIdentityStore) RevokeTenantMembership(ctx context.Context, ch TenantChannel, userID uuid.UUID, role Role, by uuid.UUID) error {
+	if !role.IsValid() {
+		return fmt.Errorf("%w: %q", ErrInvalidRole, string(role))
+	}
+	if userID == uuid.Nil {
+		return fmt.Errorf("%w: revocation needs a user id", ErrEnrollmentInvalid)
+	}
+	return s.withTenantHandle(ctx, ch, func(handle *bun.DB) error {
+		return handle.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+			if _, err := tx.NewRaw(revokeTenantMembershipSQL, by, userID, string(role)).Exec(ctx); err != nil {
+				return fmt.Errorf("%w: revoke membership: %v", ErrTenancyUnavailable, err)
+			}
+			if _, err := tx.NewRaw(revokeTenantProviderSQL, userID).Exec(ctx); err != nil {
+				return fmt.Errorf("%w: deactivate provider: %v", ErrTenancyUnavailable, err)
+			}
+			return nil
+		})
+	})
 }
 
 // CreatePendingAdminInvite implements PendingAdminInviteStore: the B1

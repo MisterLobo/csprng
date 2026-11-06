@@ -54,3 +54,43 @@ func TestSoloAuditAdapterForwardsRouting(t *testing.T) {
 func TestSoloAuditAdapterNilSinkNeverPanics(t *testing.T) {
 	SoloAuditAdapter{}.Record(authz.SoloRoutingEvent{Action: authz.SoloRoutingAction})
 }
+
+// TestSoloRoutingAdapterForwardsAllFields is the TKT-103d AC6 bar
+// (adapter half): the availability adapter forwards the vertical /
+// requirement / release triple field-for-field onto
+// availability.AuditEvent.
+func TestSoloRoutingAdapterForwardsAllFields(t *testing.T) {
+	recording := &RecordingAuditSink{}
+	adapter := SoloAuditAdapter{Sink: recording}
+
+	adapter.Record(authz.SoloRoutingEvent{
+		Action:          authz.SoloRoutingAction,
+		Reason:          "registered",
+		TenantID:        "11111111-2222-3333-4444-555555555555",
+		IPHash:          "iph-test-source",
+		Vertical:        "healthcare",
+		RequirementKeys: []string{"license_number", "certification_body", "license_expiry"},
+		ReleaseReason:   "registered",
+	})
+
+	events := recording.Events()
+	if len(events) != 1 {
+		t.Fatalf("forwarded events = %d, want exactly 1", len(events))
+	}
+	got := events[0]
+	if got.Vertical != "healthcare" {
+		t.Errorf("Vertical = %q, want %q", got.Vertical, "healthcare")
+	}
+	wantKeys := []string{"license_number", "certification_body", "license_expiry"}
+	if len(got.RequirementKeys) != len(wantKeys) {
+		t.Fatalf("RequirementKeys = %v, want %v", got.RequirementKeys, wantKeys)
+	}
+	for i := range wantKeys {
+		if got.RequirementKeys[i] != wantKeys[i] {
+			t.Errorf("RequirementKeys[%d] = %q, want %q", i, got.RequirementKeys[i], wantKeys[i])
+		}
+	}
+	if got.ReleaseReason != "registered" {
+		t.Errorf("ReleaseReason = %q, want %q", got.ReleaseReason, "registered")
+	}
+}

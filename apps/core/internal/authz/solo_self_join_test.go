@@ -24,8 +24,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/csprng/core/internal/policy"
 )
 
@@ -161,7 +159,7 @@ func TestSelfJoinVerificationPending(t *testing.T) {
 	// evidence_submitted → pending_review. The unit under test never
 	// persists this state (no pending row); the transitions prove the
 	// evidence half of the bar moves on typed refs alone.
-	evidence := policy.VerificationState{TenantID: uuid.New(), Status: policy.VerificationRegistered}
+	evidence := policy.VerificationState{Status: policy.VerificationRegistered}
 	var err error
 	if evidence, err = policy.SubmitEvidence(evidence); err != nil {
 		t.Fatalf("SubmitEvidence: %v", err)

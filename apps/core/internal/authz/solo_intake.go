@@ -29,11 +29,23 @@ import (
 // result itself, not by a second action.
 const SoloRoutingAction = "enrollment.solo.routing"
 
+// OrgReleaseAction is the audit action recorded for an org-path
+// per-provider release record (TKT-103d §5 / AC6b): the org path's
+// release is recorded per provider, naming the requirement set and
+// the release reason, exactly as the solo path's routing record does.
+const OrgReleaseAction = "enrollment.org.release"
+
 // SoloRoutingEvent is the auditable routing decision for one solo
 // self-join intake submission. Every field is server-derived: the
 // hook's audit note (MembershipInitialState.Reason), the derived
 // `ind_` scope id, and the edge-supplied source-IP hash. Nothing
 // here is caller-presented authority.
+//
+// The vertical / requirement / release triple (TKT-103d §5) names
+// what was required of this provider and why it was released: the
+// tenancy's RESOLVED vertical, the effective requirement keys
+// demanded, and the release reason. The existing Reason field keeps
+// carrying the hook's audit note.
 type SoloRoutingEvent struct {
 	// Action is always SoloRoutingAction.
 	Action string
@@ -46,6 +58,14 @@ type SoloRoutingEvent struct {
 	// IPHash is the edge-supplied source-IP hash (opaque to the
 	// unit: carried, never interpreted).
 	IPHash string
+	// Vertical is the tenancy's RESOLVED vertical (policy.Vertical
+	// as a string; empty for non-vertical paths).
+	Vertical string
+	// RequirementKeys are the tenancy's resolved requirement keys
+	// demanded of this applicant (empty for an unregulated tenancy).
+	RequirementKeys []string
+	// ReleaseReason is the reason from policy.ReleaseDecision.
+	ReleaseReason string
 }
 
 // SoloAuditSink receives solo-intake routing decisions. Production

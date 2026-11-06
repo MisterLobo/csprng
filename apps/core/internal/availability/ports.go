@@ -385,6 +385,15 @@ type AuditEvent struct {
 	// fingerprint) and is never serialized into a client response.
 	TenantID string
 	IPHash   string
+	// Vertical is the tenancy's RESOLVED vertical (TKT-103d §5).
+	Vertical string
+	// RequirementKeys are the tenancy's resolved requirement keys
+	// demanded of the applicant (TKT-103d §5); empty for an
+	// unregulated tenancy.
+	RequirementKeys []string
+	// ReleaseReason is the reason from policy.ReleaseDecision
+	// (TKT-103d §5).
+	ReleaseReason string
 }
 
 // AuditSink receives query hits and authorization denials. Production

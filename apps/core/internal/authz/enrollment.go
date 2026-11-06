@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/csprng/core/internal/policy"
 )
 
 // Enrollment completion (TKT-102; behavior switched to per-tenant
@@ -299,6 +301,10 @@ func IndependentProviderIDForTest(anchorID uuid.UUID) string {
 type MembershipInitialState struct {
 	Active bool
 	Reason string // audit note, e.g. "active"
+	// Vertical is the tenancy's RESOLVED vertical when the
+	// vertical-aware extension answered (TKT-103d); empty on the
+	// default path. It is carried, never client-presented.
+	Vertical policy.Vertical
 }
 
 // MembershipStatusHook is the seam TKT-103 drives: industry defaults,
@@ -308,6 +314,17 @@ type MembershipInitialState struct {
 // (nothing written) until TKT-103 wires the pending states.
 type MembershipStatusHook interface {
 	InitialState(ctx context.Context, tenantID uuid.UUID, role Role) (MembershipInitialState, error)
+}
+
+// VerticalAwareStatusHook is the opt-in extension of MembershipStatusHook:
+// it resolves the membership's initial state from the EFFECTIVE requirement
+// set rather than from the role alone. When EnrollmentDeps.Policy is
+// non-nil AND the hook implements this interface, the org-provider path
+// resolves the tenancy's requirement set (ResolveVerticalForTenancy)
+// and consults this extension BEFORE the grant is written; otherwise
+// the existing InitialState path is used unchanged.
+type VerticalAwareStatusHook interface {
+	InitialStateForRequirementSet(ctx context.Context, tenantID uuid.UUID, role Role, rs policy.RequirementSet) (MembershipInitialState, error)
 }
 
 // ActiveMembershipHook is the default hook: every membership starts
@@ -585,11 +602,12 @@ func (d *InMemoryUserDirectory) Count() int {
 // {id, schema, active}. Resolve denies unknown and inactive
 // identically.
 type InMemoryTenantDirectory struct {
-	mu      sync.Mutex
-	ids     map[string]uuid.UUID
-	schemas map[string]string // the schema the ROW claims (TKT-141 F3)
-	active  map[string]bool
-	failAll error // when non-nil, every call fails closed with it
+	mu        sync.Mutex
+	ids       map[string]uuid.UUID
+	schemas   map[string]string // the schema the ROW claims (TKT-141 F3)
+	active    map[string]bool
+	industries map[uuid.UUID]string // tenancy id → stored industry text (TKT-103d)
+	failAll   error // when non-nil, every call fails closed with it
 }
 
 // NewInMemoryTenantDirectory returns an empty directory.
@@ -636,6 +654,36 @@ func (d *InMemoryTenantDirectory) FailAll(err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.failAll = err
+}
+
+// SeedIndustry records the stored industry text for a tenancy id
+// (test helper; the TKT-103d industryReader seam).
+func (d *InMemoryTenantDirectory) SeedIndustry(id uuid.UUID, industry string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.industries == nil {
+		d.industries = map[uuid.UUID]string{}
+	}
+	d.industries[id] = industry
+}
+
+// IndustryForTenant implements industryReader: it returns the seeded
+// stored industry for the tenancy, or an error when the tenancy is
+// unknown (unresolvable → refusal, never an empty list).
+func (d *InMemoryTenantDirectory) IndustryForTenant(id uuid.UUID) (string, error) {
+	if d == nil {
+		return "", fmt.Errorf("%w: no tenant directory", ErrEnrollmentUnavailable)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failAll != nil {
+		return "", d.failAll
+	}
+	industry, ok := d.industries[id]
+	if !ok {
+		return "", fmt.Errorf("%w: unknown tenancy", ErrEnrollmentDenied)
+	}
+	return industry, nil
 }
 
 // ResolveTenant implements TenantDirectory. Unknown and inactive
@@ -939,6 +987,13 @@ type EnrollmentDeps struct {
 	// self-serve Enroll path does not read it.
 	Pending    PendingAdminInviteStore
 	StatusHook MembershipStatusHook
+	// Policy is the OPTIONAL tenancy-bound policy engine (TKT-103d).
+	// When non-nil AND StatusHook implements VerticalAwareStatusHook,
+	// the org-provider path resolves the tenancy's requirement set and
+	// consults the extension before the grant is written. When nil,
+	// the ceremony behaves exactly as today (the existing InitialState
+	// path, no vertical branch) — opt-in wiring, not a default change.
+	Policy *policy.Engine
 	// SoloAudit receives the routing decision for every
 	// AudienceIndependent (solo) submission (TKT-050a AC2).
 	// REQUIRED on the solo path: nil fails closed with
@@ -1184,9 +1239,14 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 	// ---- 4. Approval seam (TKT-103 hook; active-only today). ----
 	// The org path's role is unknown until its invite row is read, so
 	// the seam is consulted here for the consumer and independent
-	// paths; the accept (step 7) re-checks the same hook for the org
-	// path with the invite's role — the only place that path learns
-	// it.
+	// paths; the org path consults the vertical-aware extension in
+	// step 6/7, BEFORE AcceptTenantInvitation writes any grant (the
+	// invite row's role is bound inside that transaction — the seam
+	// consults with RoleProvider, the path's defining role, and a
+	// non-active answer refuses with nothing written). The consumer
+	// never resolves a requirement set (provider paths only), and the
+	// independent path does not consult the seam for a release
+	// decision: it has no tenancy, and its release happens at attach.
 	if req.Audience != AudienceOrgProvider {
 		st, err := deps.hook().InitialState(ctx, ch.TenantID, role)
 		if err != nil {
@@ -1200,15 +1260,35 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 			// the scope derivation above already ran, but nothing is
 			// written and nothing is returned until the route is
 			// recorded.
+			//
+			// TKT-103d §5: the record carries the tenancy's resolved
+			// vertical, the effective requirement keys, and the
+			// release reason. The independent path has no tenancy of
+			// its own, so resolution runs only when the directory can
+			// resolve this scope (the attach context); a resolution
+			// failure records the no-tenancy refusal, never a release.
 			if deps.SoloAudit == nil {
 				return nil, fmt.Errorf("%w: solo audit sink is required", ErrEnrollmentUnavailable)
 			}
-			deps.SoloAudit.Record(SoloRoutingEvent{
-				Action:   SoloRoutingAction,
-				Reason:   st.Reason,
-				TenantID: ch.TenantID.String(),
-				IPHash:   req.IPHash,
-			})
+			event := SoloRoutingEvent{
+				Action:        SoloRoutingAction,
+				Reason:        st.Reason,
+				TenantID:      ch.TenantID.String(),
+				IPHash:        req.IPHash,
+				ReleaseReason: policy.ReleaseReasonNoTenancy,
+			}
+			if deps.Policy != nil {
+				if reader, ok := deps.Tenants.(industryReader); ok {
+					if v, rs, rerr := ResolveVerticalForTenancy(ch.TenantID, deps.Policy, reader); rerr == nil {
+						event.Vertical = string(v)
+						for _, req := range rs.Requirements {
+							event.RequirementKeys = append(event.RequirementKeys, req.Key)
+						}
+						_, event.ReleaseReason = policy.ReleaseDecision(policy.ReleaseInput{Attached: true, Requirements: rs})
+					}
+				}
+			}
+			deps.SoloAudit.Record(event)
 		}
 		if !st.Active {
 			return nil, ErrEnrollmentPendingApproval
@@ -1306,6 +1386,51 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 		// takes the role from that row (never from the request), and
 		// consumes the capability — one store call, one transaction
 		// (ADR-025:112; TKT-050 invite-only).
+		//
+		// TKT-103d §3 (D6d): the org path MUST consult the vertical-
+		// aware seam BEFORE the grant is written. The invite row's
+		// role is bound inside the accept transaction, so the seam
+		// consults with RoleProvider, the path's defining role; a
+		// non-active answer refuses with ErrEnrollmentPendingApproval
+		// and no grant is ever written. Without Policy (or without
+		// the extension) the ceremony behaves exactly as before.
+		if deps.Policy != nil {
+			if vaHook, ok := deps.hook().(VerticalAwareStatusHook); ok {
+				reader, ok := deps.Tenants.(industryReader)
+				if !ok {
+					return nil, fmt.Errorf("%w: no tenancy industry reader wired", ErrEnrollmentUnavailable)
+				}
+				_, rs, rerr := ResolveVerticalForTenancy(ch.TenantID, deps.Policy, reader)
+				if rerr != nil {
+					return nil, fmt.Errorf("%w: vertical resolution: %v", ErrEnrollmentUnavailable, rerr)
+				}
+				st2, hookErr := vaHook.InitialStateForRequirementSet(ctx, ch.TenantID, RoleProvider, rs)
+				if hookErr != nil {
+					return nil, fmt.Errorf("%w: status hook: %v", ErrEnrollmentUnavailable, hookErr)
+				}
+				if !st2.Active {
+					return nil, ErrEnrollmentPendingApproval
+				}
+				// TKT-103d §5 / AC6b: every path that produces a
+				// release must produce a per-provider release
+				// record — until the record exists, the path may
+				// produce no release (interim fail-closed rule).
+				if deps.SoloAudit == nil {
+					return nil, fmt.Errorf("%w: per-provider release record sink is required", ErrEnrollmentUnavailable)
+				}
+				event := SoloRoutingEvent{
+					Action:        OrgReleaseAction,
+					Reason:        st2.Reason,
+					TenantID:      ch.TenantID.String(),
+					Vertical:      string(rs.Vertical),
+					ReleaseReason: st2.Reason,
+				}
+				for _, req := range rs.Requirements {
+					event.RequirementKeys = append(event.RequirementKeys, req.Key)
+				}
+				deps.SoloAudit.Record(event)
+			}
+		}
 		ident, err = deps.TenantIdent.AcceptTenantInvitation(ctx, ch, strings.TrimSpace(req.InviteToken), ceremony, now)
 		if err != nil {
 			return nil, mapTenantCeremonyError(err)

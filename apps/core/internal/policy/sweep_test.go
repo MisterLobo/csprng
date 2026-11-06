@@ -13,7 +13,7 @@ func verifiedRow(t *testing.T, recorded RequirementListKey) SweepRow {
 	now := time.Now().UTC()
 	by := uuid.New()
 	tenant := uuid.New()
-	s := VerificationState{TenantID: tenant, Status: VerificationEvidenceSubmitted}
+	s := VerificationState{Status: VerificationEvidenceSubmitted}
 	var err error
 	if s, err = BeginReview(s); err != nil {
 		t.Fatalf("begin review: %v", err)

@@ -40,35 +40,37 @@ func TestVerticalEvidenceRequirements(t *testing.T) {
 	}
 }
 
-// TestVerificationIsTenantScoped is the AC2 pass bar: a provider verified
-// in tenancy A is NOT verified when read as tenancy B, and the negative is
-// an explicit DENIAL, not a silent absence.
-func TestVerificationIsTenantScoped(t *testing.T) {
-	tenantA := uuid.New()
-	tenantB := uuid.New()
+// TestVerificationReadsTheTenantScopedRow is the AC10 replacement: the
+// verification state is read from the tenant-scoped membership row
+// (ADR-038 D6c) — the schema binds the tenancy, so there is no per-row
+// tenancy argument to compare. A verified state read from tenancy A's
+// handle is bookable there; the same state VALUE read through tenancy
+// B's handle is a different row (absent), and IsBookable on an absent
+// row refuses. The old TestVerificationIsTenantScoped, which compared
+// a TenantID field ResolveForTenant consumed, is gone (AC10).
+func TestVerificationReadsTheTenantScopedRow(t *testing.T) {
 	by := uuid.New()
 	now := time.Now().UTC()
 
-	st := VerificationState{TenantID: tenantA, Status: VerificationPendingReview}
+	// Tenancy A's tenant-scoped row: pending_review → verified.
+	st := VerificationState{Status: VerificationPendingReview}
 	var err error
 	st, err = Approve(st, by, now, time.Hour)
 	if err != nil {
 		t.Fatalf("approve: %v", err)
 	}
-	states := []VerificationState{st}
+	if !IsBookable(st, now) {
+		t.Fatal("verified state read from the tenancy's own row must be bookable")
+	}
 
-	if _, err := ResolveForTenant(states, tenantA); err != nil {
-		t.Fatalf("same-tenancy read must succeed: %v", err)
+	// Tenancy B's row for the same provider is ABSENT (no row in B's
+	// schema): the zero state is not bookable. There is no cross-tenant
+	// carry — the row itself is the tenancy's.
+	absent := VerificationState{}
+	if IsBookable(absent, now) {
+		t.Fatal("an absent row in another tenancy's schema must not be bookable")
 	}
-	got, err := ResolveForTenant(states, tenantB)
-	if !errors.Is(err, ErrVerificationNotInTenant) {
-		t.Fatalf("cross-tenant read must be DENIED with ErrVerificationNotInTenant, got %v (%+v)", err, got)
-	}
-	t.Logf("cross-tenant read denied (not merely absent): %v", err)
-
-	if err := AuthorizeBooking(st, tenantB, now); !errors.Is(err, ErrVerificationNotInTenant) {
-		t.Fatalf("booking authorize with foreign state must deny: %v", err)
-	}
+	t.Logf("tenant-scoped row: verified in A is bookable, absent in B refuses")
 }
 
 // countingStore is the zero-row-proof fake: every write increments.
@@ -80,20 +82,23 @@ func (c *countingStore) Write() { c.writes++ }
 // distinct from verification, an evidence_submitted provider is NOT
 // bookable, and the refusal wrote zero rows.
 func TestVerificationStateMachine(t *testing.T) {
-	tenant := uuid.New()
 	by := uuid.New()
 	now := time.Now().UTC()
 	store := &countingStore{}
 
-	attempt := func(s VerificationState, at time.Time) error {
-		if err := AuthorizeBooking(s, tenant, at); err != nil {
-			return err
+	// authorize is the booking-path gate over the tenant-scoped row:
+	// IsBookable refuses anything not verified-and-unexpired, writing
+	// nothing (the AC10 replacement for AuthorizeBooking — the row's
+	// schema carries the tenancy, so no per-row argument is compared).
+	authorize := func(s VerificationState, at time.Time) error {
+		if !IsBookable(s, at) {
+			return ErrProviderNotVerified
 		}
 		store.Write()
 		return nil
 	}
 
-	s := VerificationState{TenantID: tenant, Status: VerificationRegistered}
+	s := VerificationState{Status: VerificationRegistered}
 	s, err := SubmitEvidence(s)
 	if err != nil {
 		t.Fatalf("submit: %v", err)
@@ -101,7 +106,7 @@ func TestVerificationStateMachine(t *testing.T) {
 	if s.Status != VerificationEvidenceSubmitted {
 		t.Fatalf("want evidence_submitted, got %q", s.Status)
 	}
-	if err := attempt(s, now); !errors.Is(err, ErrProviderNotVerified) {
+	if err := authorize(s, now); !errors.Is(err, ErrProviderNotVerified) {
 		t.Fatalf("evidence_submitted provider must NOT be bookable, got %v", err)
 	}
 	t.Logf("evidence_submitted refused: %v (writes=%d)", ErrProviderNotVerified, store.writes)
@@ -113,7 +118,7 @@ func TestVerificationStateMachine(t *testing.T) {
 	if s.Status == VerificationEvidenceSubmitted {
 		t.Fatal("pending_review must be distinct from evidence_submitted")
 	}
-	if err := attempt(s, now); !errors.Is(err, ErrProviderNotVerified) {
+	if err := authorize(s, now); !errors.Is(err, ErrProviderNotVerified) {
 		t.Fatalf("pending_review provider must NOT be bookable, got %v", err)
 	}
 
@@ -121,7 +126,7 @@ func TestVerificationStateMachine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("approve: %v", err)
 	}
-	if err := attempt(s, now); err != nil {
+	if err := authorize(s, now); err != nil {
 		t.Fatalf("verified provider must be bookable: %v", err)
 	}
 	if store.writes != 1 {
@@ -129,7 +134,7 @@ func TestVerificationStateMachine(t *testing.T) {
 	}
 
 	// Expiry forces re-verification: the same row lapses.
-	if err := attempt(s, now.Add(2*time.Hour)); !errors.Is(err, ErrProviderNotVerified) {
+	if err := authorize(s, now.Add(2*time.Hour)); !errors.Is(err, ErrProviderNotVerified) {
 		t.Fatalf("expired verification must refuse, writes=%d", store.writes)
 	}
 	if !NeedsReverification(s, now.Add(2*time.Hour)) {
@@ -140,7 +145,7 @@ func TestVerificationStateMachine(t *testing.T) {
 	}
 
 	// Illegal edges fail closed with state unchanged.
-	if _, err := Approve(VerificationState{TenantID: tenant, Status: VerificationRegistered}, by, now, time.Hour); !errors.Is(err, ErrIllegalTransition) {
+	if _, err := Approve(VerificationState{Status: VerificationRegistered}, by, now, time.Hour); !errors.Is(err, ErrIllegalTransition) {
 		t.Fatalf("approving a registered provider must fail closed: %v", err)
 	}
 }
@@ -188,9 +193,8 @@ func TestPrecedenceAudit(t *testing.T) {
 // TestVerificationRejectionCycle asserts rejection records a reason and
 // re-application re-enters as attestation, never as verified.
 func TestVerificationRejectionCycle(t *testing.T) {
-	tenant := uuid.New()
 	now := time.Now().UTC()
-	s := VerificationState{TenantID: tenant, Status: VerificationEvidenceSubmitted}
+	s := VerificationState{Status: VerificationEvidenceSubmitted}
 	var err error
 	if s, err = BeginReview(s); err != nil {
 		t.Fatalf("begin review: %v", err)

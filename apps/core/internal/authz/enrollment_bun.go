@@ -102,6 +102,17 @@ FROM public.tenants
 WHERE id = ? AND status = 'active'
 `
 
+	// selectTenantIndustrySQL is the TKT-103d industryReader read: the
+	// tenancy's stored industry, verbatim, behind the same frozen
+	// 'active' gate. Unknown and inactive collapse onto the same
+	// refusal — the caller learns nothing about tenants it cannot
+	// already resolve.
+	selectTenantIndustrySQL = `
+SELECT industry
+FROM public.tenants
+WHERE id = ? AND status = 'active'
+`
+
 	// updateUserLookupSQL is the TKT-127 dual-write tag fill:
 	// stores the Transit HMAC tag on an existing users row. The
 	// enrollment insert stays plaintext-only (source of truth);
@@ -411,4 +422,35 @@ func (d *BunTenantDirectory) ResolveTenantByID(ctx context.Context, id uuid.UUID
 	default:
 		return TenantResolution{}, fmt.Errorf("authz: multiple tenants share one id")
 	}
+}
+
+// IndustryForTenant implements industryReader (TKT-103d): it returns
+// the tenancy's stored industry verbatim, behind the frozen 'active'
+// gate. Unknown and inactive collapse onto the same generic refusal.
+// The industryReader method set carries no ctx (pinned signature), so
+// the read runs on context.Background().
+func (d *BunTenantDirectory) IndustryForTenant(id uuid.UUID) (string, error) {
+	if d == nil || d.DB == nil {
+		return "", fmt.Errorf("authz: BunTenantDirectory has no *bun.DB")
+	}
+	if id == uuid.Nil {
+		return "", ErrEnrollmentDenied
+	}
+	var industry string
+	_, err := recordRetry(context.Background(), func() (struct{}, error) {
+		if err := d.DB.NewRaw(selectTenantIndustrySQL, id).Scan(context.Background(), &industry); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return struct{}{}, ErrEnrollmentDenied
+			}
+			return struct{}{}, fmt.Errorf("authz: read tenant industry: %w", err)
+		}
+		if industry == "" {
+			return struct{}{}, ErrEnrollmentDenied
+		}
+		return struct{}{}, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return industry, nil
 }

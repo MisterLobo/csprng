@@ -32,16 +32,19 @@ const (
 // provider-side membership that starts non-active.
 const ReasonRegistered = "registered"
 
-// VerificationState is the tenant-scoped verification row state. It mirrors
-// the ruled persistence shape field-for-field (database-lead ruling,
-// TKT-103a 2026-10-05...2026-10-13: nullable columns verification_status,
-// verified_at, verification_expires_at, verified_by, rejection_reason on
-// public.memberships, inheriting the tenant_isolation_memberships
-// predicate): Status, VerifiedAt, ExpiresAt, VerifiedBy, RejectionReason,
-// keyed by TenantID. A provider verified in tenancy A carries no state in
-// tenancy B — there is no cross-tenant read path, only ResolveForTenant.
+// VerificationState is the tenant-scoped verification row state. It
+// mirrors the ruled persistence shape field-for-field (database-lead
+// ruling, TKT-103a 2026-10-05...2026-10-13: nullable columns
+// verification_status, verified_at, verification_expires_at,
+// verified_by, rejection_reason on tenant_{tid}.memberships, the
+// table schema isolation binds to the tenancy): Status, VerifiedAt,
+// ExpiresAt, VerifiedBy, RejectionReason. The row's own schema carries
+// the tenancy — a state read from tenancy A's row carries no state in
+// tenancy B, because the caller's handle is schema-scoped, not because
+// a per-row key is compared. The seam consumes the state plus an
+// explicit attachment claim (ReleaseInput); no per-row tenancy field
+// stands between them.
 type VerificationState struct {
-	TenantID        uuid.UUID
 	Status          VerificationStatus
 	VerifiedAt      *time.Time
 	ExpiresAt       *time.Time
@@ -53,13 +56,9 @@ var (
 	// ErrIllegalTransition is an attempt to move the machine along an edge
 	// that does not exist. Fail-closed: the state is returned unchanged.
 	ErrIllegalTransition = errors.New("policy: illegal verification transition")
-	// ErrVerificationNotInTenant is the cross-tenant denial: no
-	// verification row exists for the reading tenancy. It is an explicit
-	// DENIAL, never a silent absence — the AC2 negative asserts this error.
-	ErrVerificationNotInTenant = errors.New("policy: no verification state in this tenancy")
 	// ErrProviderNotVerified refuses booking/discovery/payout for anything
-	// that is not verified-and-unexpired in the reading tenancy.
-	ErrProviderNotVerified = errors.New("policy: provider is not verified in this tenancy")
+	// that is not verified-and-unexpired.
+	ErrProviderNotVerified = errors.New("policy: provider is not verified")
 )
 
 // SubmitEvidence moves registered or rejected to evidence_submitted
@@ -152,35 +151,9 @@ func NeedsReverification(s VerificationState, now time.Time) bool {
 }
 
 // IsBookable is the gate: verified AND unexpired. Every other status —
-// including evidence_submitted — is not bookable.
+// including evidence_submitted — is not bookable. The caller reads the
+// state from the tenancy's own schema-scoped handle, so no per-row
+// tenancy check stands here: the row IS the tenancy's row.
 func IsBookable(s VerificationState, now time.Time) bool {
 	return s.Status == VerificationVerified && !IsExpired(s, now)
-}
-
-// ResolveForTenant returns the verification state readable in tenancy
-// tenantID. A state keyed to another tenancy is NOT returned: the caller
-// gets ErrVerificationNotInTenant (denied), never a foreign row and never a
-// silent zero value.
-func ResolveForTenant(states []VerificationState, tenantID uuid.UUID) (VerificationState, error) {
-	for _, s := range states {
-		if s.TenantID == tenantID {
-			return s, nil
-		}
-	}
-	return VerificationState{}, ErrVerificationNotInTenant
-}
-
-// AuthorizeBooking is the booking-path gate for one tenancy: the state must
-// belong to tenantID and be bookable now. Anything else refuses with
-// ErrProviderNotVerified (or ErrVerificationNotInTenant when the state is
-// foreign), writing nothing — callers must authorize BEFORE any store
-// write, following the ErrEnrollmentPendingApproval pattern.
-func AuthorizeBooking(s VerificationState, tenantID uuid.UUID, now time.Time) error {
-	if s.TenantID != tenantID {
-		return ErrVerificationNotInTenant
-	}
-	if !IsBookable(s, now) {
-		return ErrProviderNotVerified
-	}
-	return nil
 }
