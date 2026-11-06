@@ -3,7 +3,7 @@
 -- Pre-requisites (verified before apply): fixed-000013 live; dry-run
 -- zero backlog (users 0/0 invitations 0/0 records 0/2 errors 0); live
 -- re-run exit 0 with zero 23505; CSPRNG_PII_READ_SWITCH=1 canary;
--- TKT-129 RLS green; snapshot (/tmp/opencode/) taken.
+-- TKT-129 RLS green; snapshot taken.
 -- Scope: users + opaque only (invitations.email + bootstrap.sub
 -- deferred per session decision). Dev-only; rollback unrecoverable.
 
