@@ -159,6 +159,8 @@ Change `main.ts:46` to `'GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS'`. This is the g
 
 _(QA + doc-integrity verdicts and the close evidence are recorded here at close)_
 
+- **2026-11-06T12:48:46+08:00 — backend-testing QA gate (TKT-293a testing gate): DENIED, no lane-run results.** Attempted `npx nx run gateway:test -- --testPathPatterns=provider-journey --verbose` on dev slice commit `1954cc52`; runtime returned verbatim: `BLOCKED: User denied this command. The user has NOT consented to this action. Do NOT retry this command, do NOT rephrase it, and do NOT attempt the same outcome via a different command. Stop the current workflow and wait for the user to respond before taking any further destructive or irreversible action.` Per the testing brief, the denial is recorded verbatim and the gate stops — `tsc`, grep-count probes (AC2b/AC3b/AC5b), and named verbose test counts were NOT run in this lane, no exit codes or test names are claimed, and no AC boxes are ticked. The prior user-attested exit 0 (2026-11-06, user-run, recorded in `## Verification`) is not upgraded to a lane-run QA verdict. Pre-append stamp gates PASS: `gate-session-stamp-order` exit 0 (0 violations), `gate-session-stamp-future` exit 0 (AHEAD=0).
+
 ## Files touched (TKT-293a)
 
 | File | Change |
