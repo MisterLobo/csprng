@@ -44,12 +44,20 @@ func (s *recordingReadAuditSink) Record(_ context.Context, _ booking.ReadAuditRe
 // ordering can be asserted: the read service is only called once the
 // read-audit sink is accepted and able to accept a record.
 type recordingStore struct {
-	calls int
+	calls     int
+	listCalls int
 }
 
 func (s *recordingStore) Get(_ context.Context, _ booking.Caller, _ string) (booking.View, *booking.APIError) {
 	s.calls++
 	return booking.View{ID: "bk-1", Status: booking.StatusPending}, nil
+}
+
+// List implements the TKT-307a bookingReader seam, counted separately
+// so Get-path call counts are unchanged.
+func (s *recordingStore) List(_ context.Context, _ booking.Caller, _ booking.ListInput) ([]booking.View, string, *booking.APIError) {
+	s.listCalls++
+	return []booking.View{{ID: "bk-1", Status: booking.StatusPending}}, "", nil
 }
 
 // testIdentityResolver is a CallerIdentityResolver double that returns a
@@ -110,7 +118,7 @@ func TestGetBookingReadPath(t *testing.T) {
 		readSvc,
 		&testIdentityResolver{identity: booking.CallerIdentity{ConsumerID: "cons-alpha"}},
 		&recordingReadAuditSink{},
-		testTenantDirWithSlug("kid-TKT-188e-0001"),
+		testTenantDirWithSlug("kid-TKT-188e-0001"), nil,
 	)
 
 	ctx := testTenantContext(t, testTenantUUID)
@@ -134,7 +142,7 @@ func TestGetBookingAuditDecisionBeforeStore(t *testing.T) {
 			store,
 			&testIdentityResolver{},
 			nil,
-			testTenantDirWithSlug("kid-TKT-188e-0001"),
+			testTenantDirWithSlug("kid-TKT-188e-0001"), nil,
 		)
 
 		resp, err := srv.GetBooking(
@@ -155,7 +163,7 @@ func TestGetBookingAuditDecisionBeforeStore(t *testing.T) {
 			store,
 			&testIdentityResolver{},
 			&recordingReadAuditSink{},
-			testTenantDirWithSlug("kid-TKT-188e-0001"),
+			testTenantDirWithSlug("kid-TKT-188e-0001"), nil,
 		)
 
 		resp, err := srv.GetBooking(
@@ -209,6 +217,7 @@ func TestBookingTenantScopeResolver(t *testing.T) {
 		&testIdentityResolver{identity: booking.CallerIdentity{ConsumerID: "cons-alpha"}},
 		&recordingReadAuditSink{},
 		dir,
+		nil,
 	)
 
 	ctx := testTenantContext(t, testTenantUUID)

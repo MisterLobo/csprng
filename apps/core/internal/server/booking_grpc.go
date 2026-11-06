@@ -43,6 +43,9 @@ type workflowStarter interface {
 // whose Get does the A3 authorization and the view projection.
 type bookingReader interface {
 	Get(ctx context.Context, c booking.Caller, bookingID string) (booking.View, *booking.APIError)
+	// List is the consumer-scoped list read (TKT-307a). *booking.Service
+	// satisfies it; read stays off the saga (ADR-039 D6d).
+	List(ctx context.Context, c booking.Caller, in booking.ListInput) ([]booking.View, string, *booking.APIError)
 }
 
 // BookingGRPCServer implements csprng.booking.v1.BookingJourneyServiceServer.
@@ -282,7 +285,13 @@ func (s *BookingGRPCServer) GetBooking(ctx context.Context, req *bookingv1.GetBo
 		return nil, status.Error(codes.Unavailable, "get booking: emit read audit: "+err.Error())
 	}
 
-	return &bookingv1.GetBookingResponse{Booking: &bookingv1.BookingView{
+	return &bookingv1.GetBookingResponse{Booking: toProtoBookingView(view)}, nil
+}
+
+// toProtoBookingView projects a domain View onto the proto BookingView
+// (shared by GetBooking and ListBookings so the two reads cannot drift).
+func toProtoBookingView(view booking.View) *bookingv1.BookingView {
+	return &bookingv1.BookingView{
 		Id:              view.ID,
 		ProviderId:      view.ProviderID,
 		OrgId:           nonEmptyPtr(view.OrgID),
@@ -295,7 +304,97 @@ func (s *BookingGRPCServer) GetBooking(ctx context.Context, req *bookingv1.GetBo
 		CancelReason:    nonEmptyPtr(view.CancelReason),
 		SlotOccupied:    view.SlotOccupied,
 		BookingEnvelope: toProtoEnvelope(view.Envelope),
-	}}, nil
+	}
+}
+
+// ListBookings adapts the ListBookings RPC (TKT-307a), following
+// GetBooking's exact order: nil seams → codes.Unavailable;
+// TenantContextFrom → UUID parse → ResolveTenantByID (failure fails
+// closed); role pick via pickConsumerRole (multi-role refused);
+// ResolveIdentity; audit-capability check before the store call;
+// read.List; mapAPIErrorToGRPC on error. One read-audit record per
+// list call (ResourceID "bookings-list"), emitted after a successful
+// list; emit failure → codes.Unavailable.
+func (s *BookingGRPCServer) ListBookings(ctx context.Context, req *bookingv1.ListBookingsRequest) (*bookingv1.ListBookingsResponse, error) {
+	if s.saga == nil {
+		return nil, status.Error(codes.Unavailable, "booking saga service not available")
+	}
+	if s.read == nil {
+		return nil, status.Error(codes.Unavailable, "list bookings: read service not wired")
+	}
+	if s.identity == nil {
+		return nil, status.Error(codes.Unavailable, "list bookings: identity resolver not wired (D25)")
+	}
+	if s.readAudit == nil {
+		return nil, status.Error(codes.Unavailable, "list bookings: read audit sink not wired (D30)")
+	}
+	if s.tenantDir == nil {
+		return nil, status.Error(codes.Unavailable, "list bookings: tenant directory not wired")
+	}
+
+	tc, ok := authz.TenantContextFrom(ctx)
+	if !ok || tc.TenantID == "" {
+		return nil, status.Error(codes.InvalidArgument, "list bookings: missing tenant scope in context")
+	}
+	tenantID, err := uuid.Parse(tc.TenantID)
+	if err != nil {
+		return nil, status.Error(codes.Unauthenticated, "list bookings: tenant_id claim is not a UUID")
+	}
+	resolution, err := s.tenantDir.ResolveTenantByID(ctx, tenantID)
+	if err != nil {
+		return nil, status.Error(codes.Unauthenticated, "list bookings: tenant scope resolution failed")
+	}
+
+	role, ok := s.rolePicker(tc.Roles)
+	if !ok {
+		role, ok = pickConsumerRole(tc.Roles)
+		if !ok {
+			return nil, status.Error(codes.Unauthenticated, "list bookings: multi-role claim is not permitted")
+		}
+	}
+
+	ident, err := s.identity.ResolveIdentity(ctx, resolution.Slug, tc.UserID, role)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "list bookings: resolve identity: "+err.Error())
+	}
+
+	if !s.auditCanAccept() {
+		return nil, status.Error(codes.Unavailable, "list bookings: read audit sink unavailable")
+	}
+
+	caller := booking.Caller{
+		Kid:           resolution.Slug,
+		Role:          role,
+		UserID:        tc.UserID,
+		ProviderID:    ident.ProviderID,
+		ConsumerID:    ident.ConsumerID,
+		OrgID:         ident.OrgID,
+		Authenticated: true,
+	}
+
+	views, next, apiErr := s.read.List(ctx, caller, booking.ListInput{
+		Cursor:   req.Cursor,
+		PageSize: int(req.PageSize),
+	})
+	if apiErr != nil {
+		return nil, mapAPIErrorToGRPC(apiErr)
+	}
+
+	rec := booking.ReadAuditRecord{
+		ResourceID:  "bookings-list",
+		TenantScope: caller.Kid,
+		Sub:         tc.UserID,
+		Action:      audit.ActionBookingRead,
+	}
+	if err := s.readAudit.Record(ctx, rec); err != nil {
+		return nil, status.Error(codes.Unavailable, "list bookings: emit read audit: "+err.Error())
+	}
+
+	out := make([]*bookingv1.BookingView, 0, len(views))
+	for _, view := range views {
+		out = append(out, toProtoBookingView(view))
+	}
+	return &bookingv1.ListBookingsResponse{Bookings: out, NextCursor: next}, nil
 }
 
 // toProtoEnvelope maps the domain Envelope onto the proto BookingEnvelope

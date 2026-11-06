@@ -161,6 +161,13 @@ type Store interface {
 	// Get returns a row by id within the tenant scope.
 	Get(ctx context.Context, kid, bookingID string) (Record, error)
 
+	// ListByConsumer returns one page of a consumer's bookings within
+	// the tenant scope, ordered slot_start DESC, id ASC (TKT-307a).
+	// cursor is opaque (encoded slot_start + id of the last row); an
+	// empty cursor reads from the head. limit is the page size; the
+	// returned next_cursor is empty when the page is exhausted.
+	ListByConsumer(ctx context.Context, kid, consumerID string, cursor string, limit int) ([]Record, string, error)
+
 	// Transition moves a row from t.From to t.To, stamping t.At. It
 	// returns ErrIllegalTransition (with the current row) when the row
 	// is not in t.From, and ErrNotFound when it is absent.

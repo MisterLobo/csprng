@@ -203,7 +203,7 @@ func TestJWTClaimsTenantInterceptorDenies(t *testing.T) {
 		Expiry:   time.Now().Add(time.Hour).Unix(),
 		IssuedAt: time.Now().Unix(),
 		Kid:      "test-kid",
-	}, []byte("not-the-test-secret"))
+	}, []byte("not-the-test-secret"), nil)
 	require.NoError(t, err, "mint bad-signature fixture")
 
 	cases := []struct {
@@ -429,12 +429,13 @@ func TestEnforcedSetCoversSearchService(t *testing.T) {
 
 func TestEnforcedSetCoversEachService(t *testing.T) {
 	set := NewAvailabilityBookingSearchEnforcedMethodSet()
-	require.Len(t, set, 17)
+	require.Len(t, set, 18)
 
 	mustContain := []string{
 		availv1.AvailabilityService_QuerySlots_FullMethodName,
 		bookingv1.BookingJourneyService_CreateBooking_FullMethodName,
 		bookingv1.BookingJourneyService_GetBooking_FullMethodName,
+		bookingv1.BookingJourneyService_ListBookings_FullMethodName,
 		bookingv1.BookingJourneyService_ConfirmBooking_FullMethodName,
 		bookingv1.BookingJourneyService_RejectBooking_FullMethodName,
 		bookingv1.BookingJourneyService_CancelBooking_FullMethodName,

@@ -131,6 +131,22 @@ message ApplyPaymentSignalResponse {
 	bool duplicate = 3;
 }
 
+// ListBookingsRequest carries only cursor + page_size (TKT-307a). No
+// tenant/consumer field: scope is resolved server-side from the JWT claim
+// (D25/D18b precedent). Empty cursor reads from the head.
+message ListBookingsRequest {
+	string cursor = 1;
+	int32 page_size = 2;
+}
+
+// ListBookingsResponse is the consumer's bookings page: the existing
+// BookingView projection (not a new shape), ordered slot_start DESC,
+// id ASC. next_cursor is empty when the page is exhausted.
+message ListBookingsResponse {
+	repeated BookingView bookings = 1;
+	string next_cursor = 2;
+}
+
 // BookingView is a proto projection of booking.View, not a
 // re-serialization of the record (D6).
 message BookingView {
@@ -211,6 +227,10 @@ service BookingJourneyService {
 	// Read a booking by its ID. No caller-identity field is carried; the
 	// tenant scope is resolved server-side from the JWT claim (D25/D18b).
 	rpc GetBooking(GetBookingRequest) returns (GetBookingResponse);
+
+	// List the signed-in consumer's own bookings, cursor-paginated
+	// (TKT-307a). Consumer-role only; scope is server-derived.
+	rpc ListBookings(ListBookingsRequest) returns (ListBookingsResponse);
 
 	// Provider confirms a PENDING booking → HELD.
 	rpc ConfirmBooking(ConfirmBookingRequest) returns (ConfirmBookingResponse);

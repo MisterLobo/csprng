@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	BookingJourneyService_CreateBooking_FullMethodName      = "/csprng.booking.v1.BookingJourneyService/CreateBooking"
 	BookingJourneyService_GetBooking_FullMethodName         = "/csprng.booking.v1.BookingJourneyService/GetBooking"
+	BookingJourneyService_ListBookings_FullMethodName       = "/csprng.booking.v1.BookingJourneyService/ListBookings"
 	BookingJourneyService_ConfirmBooking_FullMethodName     = "/csprng.booking.v1.BookingJourneyService/ConfirmBooking"
 	BookingJourneyService_RejectBooking_FullMethodName      = "/csprng.booking.v1.BookingJourneyService/RejectBooking"
 	BookingJourneyService_CancelBooking_FullMethodName      = "/csprng.booking.v1.BookingJourneyService/CancelBooking"
@@ -46,6 +47,9 @@ type BookingJourneyServiceClient interface {
 	// Read a booking by its ID. No caller-identity field is carried; the
 	// tenant scope is resolved server-side from the JWT claim (D25/D18b).
 	GetBooking(ctx context.Context, in *GetBookingRequest, opts ...grpc.CallOption) (*GetBookingResponse, error)
+	// List the signed-in consumer's own bookings, cursor-paginated
+	// (TKT-307a). Consumer-role only; scope is server-derived.
+	ListBookings(ctx context.Context, in *ListBookingsRequest, opts ...grpc.CallOption) (*ListBookingsResponse, error)
 	// Provider confirms a PENDING booking → HELD.
 	ConfirmBooking(ctx context.Context, in *ConfirmBookingRequest, opts ...grpc.CallOption) (*ConfirmBookingResponse, error)
 	// Provider rejects a PENDING booking.
@@ -79,6 +83,16 @@ func (c *bookingJourneyServiceClient) GetBooking(ctx context.Context, in *GetBoo
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetBookingResponse)
 	err := c.cc.Invoke(ctx, BookingJourneyService_GetBooking_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *bookingJourneyServiceClient) ListBookings(ctx context.Context, in *ListBookingsRequest, opts ...grpc.CallOption) (*ListBookingsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListBookingsResponse)
+	err := c.cc.Invoke(ctx, BookingJourneyService_ListBookings_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -144,6 +158,9 @@ type BookingJourneyServiceServer interface {
 	// Read a booking by its ID. No caller-identity field is carried; the
 	// tenant scope is resolved server-side from the JWT claim (D25/D18b).
 	GetBooking(context.Context, *GetBookingRequest) (*GetBookingResponse, error)
+	// List the signed-in consumer's own bookings, cursor-paginated
+	// (TKT-307a). Consumer-role only; scope is server-derived.
+	ListBookings(context.Context, *ListBookingsRequest) (*ListBookingsResponse, error)
 	// Provider confirms a PENDING booking → HELD.
 	ConfirmBooking(context.Context, *ConfirmBookingRequest) (*ConfirmBookingResponse, error)
 	// Provider rejects a PENDING booking.
@@ -168,6 +185,9 @@ func (UnimplementedBookingJourneyServiceServer) CreateBooking(context.Context, *
 }
 func (UnimplementedBookingJourneyServiceServer) GetBooking(context.Context, *GetBookingRequest) (*GetBookingResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetBooking not implemented")
+}
+func (UnimplementedBookingJourneyServiceServer) ListBookings(context.Context, *ListBookingsRequest) (*ListBookingsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListBookings not implemented")
 }
 func (UnimplementedBookingJourneyServiceServer) ConfirmBooking(context.Context, *ConfirmBookingRequest) (*ConfirmBookingResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ConfirmBooking not implemented")
@@ -234,6 +254,24 @@ func _BookingJourneyService_GetBooking_Handler(srv interface{}, ctx context.Cont
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(BookingJourneyServiceServer).GetBooking(ctx, req.(*GetBookingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _BookingJourneyService_ListBookings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListBookingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(BookingJourneyServiceServer).ListBookings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: BookingJourneyService_ListBookings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(BookingJourneyServiceServer).ListBookings(ctx, req.(*ListBookingsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -324,6 +362,10 @@ var BookingJourneyService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetBooking",
 			Handler:    _BookingJourneyService_GetBooking_Handler,
+		},
+		{
+			MethodName: "ListBookings",
+			Handler:    _BookingJourneyService_ListBookings_Handler,
 		},
 		{
 			MethodName: "ConfirmBooking",

@@ -217,6 +217,11 @@ func newItestFixture(t *testing.T) *itestFixture {
 	providerID := uuid.New()
 	consumerID := uuid.New()
 	orgID := "org-" + tenantID
+	// TKT-307a: providers.org_id now FKs orgs(id) (TKT-317), so the
+	// org row must exist before the provider that names it.
+	if _, err := db.NewInsert().Model(&models.Orgs{ID: orgID}).Exec(t.Context()); err != nil {
+		t.Fatalf("seed org: %v", err)
+	}
 	if _, err := db.NewInsert().Model(&models.Provider{
 		ID:          providerID,
 		Slug:        "p-" + strings.ReplaceAll(providerID.String(), "-", "")[:12],

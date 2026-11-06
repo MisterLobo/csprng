@@ -7,6 +7,7 @@ import {
   BadRequestException,
   Body,
   Param,
+  Query,
   Request,
   Inject,
 } from '@nestjs/common';
@@ -308,6 +309,69 @@ export class BookingController {
         message: 'booking request could not be completed',
       };
       throw new Error(JSON.stringify(errorBody));
+    }
+  }
+
+  /**
+   * GET /v1/bookings (TKT-307a): the signed-in consumer's own bookings.
+   *
+   * Forwards the caller's bearer JWT as `authorization` gRPC metadata
+   * (same as readBooking), calls listBookings, maps each BookingView
+   * through translateBookingStatus (an UNSPECIFIED/unknown status
+   * refuses the row via BookingStatusTranslationError →
+   * BOOKING_STORE_UNAVAILABLE, never a guessed chip), and returns the
+   * minimal list projection with snake_case wire keys (org_id and the
+   * envelope are omitted — the page's pinned entry carries neither).
+   * Errors go through refuse() (closed envelope, fail-closed).
+   * Query params: cursor, page_size (parsed as int, absent → 0; the
+   * RPC applies the default/clamp).
+   */
+  @Get()
+  async listBookings(
+    @Query() query: { cursor?: string; page_size?: string },
+    @Request() req?: Request,
+  ) {
+    const authHeader = ((req?.headers as unknown as Record<
+      string,
+      string | undefined
+    >) ?? {})['authorization'] as string | undefined;
+    const metadata = new Metadata();
+    if (authHeader) {
+      metadata.set('authorization', authHeader);
+    }
+
+    const parsedPageSize = Number.parseInt(query?.page_size ?? '', 10);
+
+    try {
+      const response = await firstValueFrom(
+        this.bookingClient.listBookings(
+          {
+            cursor: query?.cursor ?? '',
+            pageSize: Number.isNaN(parsedPageSize) ? 0 : parsedPageSize,
+          },
+          metadata,
+        ),
+      );
+      const bookings = (response?.bookings ?? []).map((booking) => ({
+        booking_id: booking.id,
+        provider_id: booking.providerId,
+        status: translateBookingStatus(booking.status),
+        slot_start_utc: booking.slotStartUtc,
+        slot_end_utc: booking.slotEndUtc,
+        created_at: booking.createdAt,
+      }));
+      return { bookings, next_cursor: response?.nextCursor ?? '' };
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        err.name === 'BookingStatusTranslationError'
+      ) {
+        this.refuse(
+          new Error('BOOKING_STORE_UNAVAILABLE: ' + err.message),
+          'BOOKING_STORE_UNAVAILABLE',
+        );
+      }
+      this.refuse(err, 'BOOKING_STORE_UNAVAILABLE');
     }
   }
 

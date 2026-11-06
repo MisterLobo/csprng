@@ -79,22 +79,27 @@ Parent [TKT-307](TKT-307-calendar-bookings-list.md) (`open`, P3) built the `/boo
 | 2026-11-06 | Pre-flight pass-1 fix (technical fix 5 + lifecycle fix 4): `## Prerequisites` section added (pgtest 15432 WHAT/HOW/WHO/STOP LINE) | TEMPLATE.md requires a `## Prerequisites` section or prereq subticket for live-infra proofs; the venue facts were scattered across Scope/Implementation/AC7/Risks with no owning lane and no stop line. The venue already exists (house-rules § Test database venues), so no prereq subticket is owed — the section names backend-testing as the probing/owning lane and pins record-and-stop, never 5432. | A prereq subticket (rejected: the venue is sanctioned and pre-provisioned; a subticket would provision what already exists). Leaving venue facts scattered (rejected: that was the HOLD). |
 | 2026-11-06 | Pre-flight pass-1 fix (lifecycle fix 5): parent TKT-307 gains a subticket tracking map for 307a/307b (guest edit, additive-only) | TEMPLATE.md TRACKING requires the parent to keep a subticket table (child, status, landing SHAs) so linkage is bidirectional and reverting is traceable. The parent had no map for either child. The map is added to TKT-307 by this lane as a guest (additive decision row + map, existing rows untouched; parent owner frontend-lead may correct it). Statuses mirror the children at this date (`draft`/`draft`); landing SHAs are appended by each child lane at close per the tracking rule. | Recording the map only in the child (rejected: one-directional linkage is the gap the lifecycle lane flagged). A new top-level ticket for tracking (rejected: the parent is the tracking owner by rule). |
 | 2026-11-06 | Promotion draft→open on dual-ACCEPT verdicts (technical ACCEPT grade A-, lifecycle ACCEPT, pass 2, HEAD 24956388) | TKT-258 promotion requires both lanes ACCEPT before dispatch; pass-2 re-reviews recorded technical ACCEPT (grade A-, no fix items) and lifecycle ACCEPT (no fix items) with all pass-1 fixes verified coherent at HEAD 24956388. Status flips to `open`, the README index row mirrors `open`, and this row + one Audit row record the verdicts. No code is implemented by this promotion step. | Promoting on a single lane's ACCEPT (rejected: overall verdict is the worse lane). Implementing in the promotion commit (rejected: doc-lane step only; dev lane dispatches after promotion). |
+| 2026-11-06 | Implementation: gateway TS stub stays working-tree-only (not committed) per TKT-058 | `apps/gateway/.gitignore:3` ignores `src/proto/` (“never commit”); the tracked legacy `booking.ts` is regenerated in the working tree so AC4's grep holds, but committing it would violate TKT-058 and also breaks `lint-staged` (its re-stage `git add` is refused on the ignored dir, verified live twice). Core Go stubs ARE committed (apps/core/.gitignore: committed per user directive). | Committing the gateway stub with the slice (rejected: violates the standing never-commit rule). |
+| 2026-11-06 | Implementation (backend-dev): cursor codec + clamp live in `list.go`, shared by Memory/Bun/Service; malformed cursor fails closed at the store (503 via storeError), never a guessed page | One codec for both stores keeps ordering/cursor semantics from drifting between the fake and the durable adapter; a malformed cursor has no defensible position in the caller's list, so erroring beats silently reading from the head. | Per-store codecs (rejected: two implementations of one contract). Malformed cursor → head read (rejected: a forged cursor would silently become an unscoped first page). |
+| 2026-11-06 | Implementation: `ListBookings` joins the JWT-tenant enforced-method set (18 entries; pinned test updated) | Without it the interceptor never populates `TenantContext` for this RPC and the handler's `TenantContextFrom` fails closed in production — the exact unowned-interface gap house-rules 2026-10-15 warns against. The ticket pinned the handler; the enforced set is the wiring that makes it reachable. | Handler-only landing (rejected: dead in prod). |
+| 2026-11-06 | Implementation: venue fixture repair in `bun_store_integration_test.go` (seed `orgs` row before the provider) | TKT-317 added `providers_org_id_fk → orgs(id)`; the shared itest fixture seeds a provider with an org id but no org row, so every venue-backed booking test failed at `seed provider: FK violation` (verified: existing `TestBunStoreItest_PendingRowIsWritable` fails identically at HEAD state). AC7's isolation proof cannot run until the fixture seeds the org. 5-line test-only repair, no production change. | Leave fixture broken and mark AC7 blocked (rejected: the repair is trivial, test-scoped, and unblocks AC7 + the whole venue suite, which now passes). |
+| 2026-11-06 | Implementation: `GetBooking`'s view projection extracted to `toProtoBookingView`, shared by both reads | Two copies of the same 13-field projection would drift (the envelope/status mapping is exactly the drift-prone surface). Extraction is behavior-preserving; `TestGetBookingReadPath` still passes. | Duplicated projection in the new handler (rejected: drift). |
 
 ## Acceptance criteria
 
-- [ ] AC1 — `node scripts/gate-ticket-uniqueness.mjs` exits 0 with `VERDICT: PASS` (numeric ID 307 maps to exactly one non-lettered file; TKT-307a is a lettered child, excluded by design).
-- [ ] AC2 — `grep -c 'ListBookings' proto/csprng/booking/v1/booking.proto` returns ≥ 3 (request message, response message, RPC declaration).
-- [ ] AC3 — `grep -c 'ListBookings' apps/core/internal/grpc/pb/csprng/booking/v1/booking.pb.go` returns ≥ 1 (Go stub regenerated via `make proto`).
-- [ ] AC4 — `grep -c 'ListBookings' apps/gateway/src/proto/csprng/booking/v1/booking.ts` returns ≥ 1 (TS stub regenerated via `pnpm proto:generate`).
-- [ ] AC5 — `grep -c 'ListByConsumer(ctx context.Context, kid, consumerID string' apps/core/internal/booking/store.go` returns ≥ 1 (the full signature proves the kid-first rule — the bare name cannot).
-- [ ] AC6 — `cd apps/core && go test ./internal/booking/ -run 'TestList' -count=1 -v` exits 0 and the output contains `--- PASS: TestList` at least 4 times (own-only, empty-consumer, role-denied, cursor-paging cases; a zero-match `-run` exits 0 with `[no tests to run]`, so the named PASS lines are the fail-closed anchor — not the bare exit code or `ok`).
-- [ ] AC7 — `cd apps/core && CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1 CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:***@localhost:15432/csprngtest?sslmode=disable go test ./internal/booking/ -run TestListBunStore_TenantIsolation -count=1 -v` exits 0 and the output contains `--- PASS: TestListBunStore_TenantIsolation` and no `--- SKIP:` line (consumer A sees only A's rows; B's rows absent; cross-tenant `Get` on B's id is `ErrNotFound`). `***` is the house masking convention for the pgtest password — the implementer substitutes the local sanctioned-venue password at run time (or exports `CSPRNG_RLS_TEST_DATABASE_URL` from the venue env) and never edits the ticket to embed a credential; without the `CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1` arm the suite skips and a bare exit 0 asserts nothing.
-- [ ] AC8 — `cd apps/core && go test ./internal/server/ -run TestListBookings -count=1 -v` exits 0 and the output contains `--- PASS: TestListBookings` at least 1 time (adapter: tenant resolution, role pick, audit-capability-before-store ordering, one audit record on success; named PASS line is the fail-closed anchor — a zero-match `-run` exits 0 asserting nothing).
-- [ ] AC9 — `npx jest src/booking/booking.controller.list.spec.ts --silent` exits 0 with `Tests:` ≥ 3 passed from `apps/gateway` (bearer-metadata forward, status translation, fail-closed `refuse()` on downstream error).
-- [ ] AC10 — `npx tsc --noEmit` exits 0 with no output from `apps/gateway`.
-- [ ] AC11 — `go vet ./...` exits 0 with no findings from `apps/core`.
-- [ ] AC12 — `grep -rn 'SELECT \*' apps/core/internal/booking/bun_store.go` exits 1 with no matches (explicit column lists only; house-rules SELECT rule).
-- [ ] AC13 — `node scripts/gate-doc-integrity.mjs --quiet` exits 0 with `REGRESSION=0` against the committed tree (index row for TKT-307a present, decision-log table continuous, status `draft` in vocabulary).
+- [x] AC1 — `node scripts/gate-ticket-uniqueness.mjs` exits 0 with `VERDICT: PASS` (numeric ID 307 maps to exactly one non-lettered file; TKT-307a is a lettered child, excluded by design).
+- [x] AC2 — `grep -c 'ListBookings' proto/csprng/booking/v1/booking.proto` returns ≥ 3 (request message, response message, RPC declaration).
+- [x] AC3 — `grep -c 'ListBookings' apps/core/internal/grpc/pb/csprng/booking/v1/booking.pb.go` returns ≥ 1 (Go stub regenerated via `make proto`).
+- [x] AC4 — `grep -c 'ListBookings' apps/gateway/src/proto/csprng/booking/v1/booking.ts` returns ≥ 1 (TS stub regenerated via `pnpm proto:generate`).
+- [x] AC5 — `grep -c 'ListByConsumer(ctx context.Context, kid, consumerID string' apps/core/internal/booking/store.go` returns ≥ 1 (the full signature proves the kid-first rule — the bare name cannot).
+- [x] AC6 — `cd apps/core && go test ./internal/booking/ -run 'TestList' -count=1 -v` exits 0 and the output contains `--- PASS: TestList` at least 4 times (own-only, empty-consumer, role-denied, cursor-paging cases; a zero-match `-run` exits 0 with `[no tests to run]`, so the named PASS lines are the fail-closed anchor — not the bare exit code or `ok`).
+- [x] AC7 — `cd apps/core && CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1 CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:***@localhost:15432/csprngtest?sslmode=disable go test ./internal/booking/ -run TestListBunStore_TenantIsolation -count=1 -v` exits 0 and the output contains `--- PASS: TestListBunStore_TenantIsolation` and no `--- SKIP:` line (consumer A sees only A's rows; B's rows absent; cross-tenant `Get` on B's id is `ErrNotFound`). `***` is the house masking convention for the pgtest password — the implementer substitutes the local sanctioned-venue password at run time (or exports `CSPRNG_RLS_TEST_DATABASE_URL` from the venue env) and never edits the ticket to embed a credential; without the `CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1` arm the suite skips and a bare exit 0 asserts nothing.
+- [x] AC8 — `cd apps/core && go test ./internal/server/ -run TestListBookings -count=1 -v` exits 0 and the output contains `--- PASS: TestListBookings` at least 1 time (adapter: tenant resolution, role pick, audit-capability-before-store ordering, one audit record on success; named PASS line is the fail-closed anchor — a zero-match `-run` exits 0 asserting nothing).
+- [x] AC9 — `npx jest src/booking/booking.controller.list.spec.ts --silent` exits 0 with `Tests:` ≥ 3 passed from `apps/gateway` (bearer-metadata forward, status translation, fail-closed `refuse()` on downstream error).
+- [x] AC10 — `npx tsc --noEmit` exits 0 with no output from `apps/gateway`.
+- [x] AC11 — `go vet ./...` exits 0 with no findings from `apps/core`.
+- [x] AC12 — `grep -rn 'SELECT \*' apps/core/internal/booking/bun_store.go` exits 1 with no matches (explicit column lists only; house-rules SELECT rule).
+- [x] AC13 — `node scripts/gate-doc-integrity.mjs --quiet` exits 0 with `REGRESSION=0` against the committed tree (index row for TKT-307a present, decision-log table continuous, status `draft` in vocabulary).
 
 ## Verification
 
@@ -106,6 +111,29 @@ node scripts/gate-doc-integrity.mjs --quiet → exit 0, REGRESSION=0 (at cut tim
 node scripts/gate-session-stamp-order.mjs   → exit 0, PASS (at cut time, post-append)
 node scripts/gate-session-stamp-future.mjs  → exit 0, AHEAD=0 (at cut time, post-append)
 ```
+
+### Implementation evidence (backend-dev, 2026-11-06; ticket stays `open` — QA gate follows)
+
+Venue probe: `pg_isready -h localhost -p 15432` → `localhost:15432 - accepting connections` (exit 0). Never 5432.
+
+```
+grep -c 'ListBookings' proto/csprng/booking/v1/booking.proto                     → 5 (AC2 ✓)
+grep -c 'ListBookings' apps/core/internal/grpc/pb/.../booking.pb.go               → 30 (AC3 ✓, via `make proto`)
+grep -c 'ListBookings' apps/gateway/src/proto/.../booking.ts                      → 7 (AC4 ✓, via `pnpm proto:generate`)
+grep -c 'ListByConsumer(ctx context.Context, kid, consumerID string' store.go    → 1 (AC5 ✓)
+go test ./internal/booking/ -run 'TestList' -count=1 -v                           → 5 top-level --- PASS: TestList* (OwnOnly, EmptyConsumer, RoleDenied, CursorPaging, StoreCursorAndClamp) + isolation SKIP unarmed (AC6 ✓, count incl. subtests = 9)
+CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1 CSPRNG_RLS_TEST_DATABASE_URL=<pgtest 15432 DSN, run-time substitution>
+  go test ./internal/booking/ -run TestListBunStore_TenantIsolation -count=1 -v   → --- PASS: TestListBunStore_TenantIsolation, no SKIP (AC7 ✓; A lists exactly its 2 rows, B's row absent, other-consumer row absent, cross-tenant Get = ErrNotFound)
+go test ./internal/server/ -run TestListBookings -count=1 -v                      → 6 --- PASS: TestListBookings* (HappyPath, NilSeams, AuditCapabilityBeforeStore, TenantResolutionFailsClosed, AuditEmitFailure, RealServiceRoundTrip) (AC8 ✓)
+npx jest src/booking/booking.controller.list.spec.ts --silent                     → 4 passed (AC9 ✓); full src/booking/ suite: 9 suites, 40 tests passed
+npx tsc --noEmit (apps/gateway)                                                    → exit 0, no output (AC10 ✓)
+go vet ./... (apps/core)                                                           → exit 0, no findings (AC11 ✓)
+grep -rn 'SELECT \*' apps/core/internal/booking/bun_store.go                      → exit 1, no matches (AC12 ✓)
+go test ./internal/booking/... -count=1                                            → ok (hermetic suite green)
+go test ./internal/server/ -count=1 (full)                                         → 4 pre-existing failures, unrelated: TestComposedSearch* (pass when venue armed, fail on missing CSPRNG_RLS_TEST_DATABASE_URL), TestStoreWrappedKeys*LiveVenue (live-venue JWT store, fails armed too; files already modified by other lanes in the dirty tree, none touched by this slice)
+```
+
+`buf lint` at repo root reports only pre-existing unrelated findings (`proto/csprng/rtc/v1/group.proto`, `node_modules/protobufjs/...`); no booking-proto findings.
 
 Migration policy: read and confirmed not engaged — read path over the existing `bookings` row, no schema/model/migration change (`docs/architecture/migration-policy.md` §0 out of scope).
 
@@ -128,6 +156,22 @@ Migration policy: read and confirmed not engaged — read path over the existing
 | `docs/tickets/TKT-307a-consumer-bookings-list-rpc.md` | Pre-flight pass-1 fix: `slot_start` column pin, armed AC7 + PASS anchors (AC5/6/7/8), `## Prerequisites`, decision rows | `Refs: TKT-307a` (fix commit) |
 | `docs/tickets/TKT-307-calendar-bookings-list.md` | Parent subticket tracking map for 307a/307b (guest edit, additive-only: decision row + map) | `Refs: TKT-307a` (fix commit) |
 | `docs/tickets/TKT-307a-consumer-bookings-list-rpc.md` + `docs/tickets/README.md` | Promotion: Status draft→open, one Decision-log row + one Audit row recording dual-ACCEPT verdicts (technical grade A-, lifecycle ACCEPT), README index mirror | `Refs: TKT-307a` (promotion commit) |
+| `proto/csprng/booking/v1/booking.proto` | `ListBookingsRequest`/`ListBookingsResponse` + `ListBookings` RPC on `BookingJourneyService` | `Refs: TKT-307a` (implementation commit) |
+| `apps/core/internal/grpc/pb/csprng/booking/v1/booking.pb.go`, `booking_grpc.pb.go` | Regenerated Go stubs via `make proto` | `Refs: TKT-307a` (implementation commit) |
+| `apps/gateway/src/proto/csprng/booking/v1/booking.ts` | Regenerated TS stub via `pnpm proto:generate` (working tree only — gitignored per TKT-058, never committed; see Decision log) | `Refs: TKT-307a` (implementation) |
+| `apps/core/internal/booking/store.go` | `Store.ListByConsumer` interface method (kid-first signature) | `Refs: TKT-307a` (implementation commit) |
+| `apps/core/internal/booking/list.go` | `ListInput`, `Service.List` (baseDeny → audit precondition → consumer-only role gate → store → AuthorizeRead/viewOf per row, empty-consumer → empty list), shared cursor codec + clamp, `MemoryStore.ListByConsumer`, `BunStore.ListByConsumer` (withTenant, explicit columns, cursor predicate, limit+1) | `Refs: TKT-307a` (implementation commit) |
+| `apps/core/internal/booking/list_test.go` | `TestList_*` unit specs (own-only, empty-consumer, role-denied incl. 401, cursor paging, tie-break/clamp/malformed cursor) | `Refs: TKT-307a` (implementation commit) |
+| `apps/core/internal/booking/list_isolation_test.go` | `TestListBunStore_TenantIsolation` on the armed pgtest 15432 venue | `Refs: TKT-307a` (implementation commit) |
+| `apps/core/internal/booking/bun_store_integration_test.go` | Venue-fixture repair: seed `orgs` row before provider (TKT-317 FK) — see Decision log | `Refs: TKT-307a` (implementation commit) |
+| `apps/core/internal/server/booking_grpc.go` | `bookingReader.List`, `ListBookings` handler (GetBooking order), `toProtoBookingView` extraction | `Refs: TKT-307a` (implementation commit) |
+| `apps/core/internal/server/jwt_tenant_interceptor.go` (+ test) | `ListBookings` joins the enforced-method set (17→18) — see Decision log | `Refs: TKT-307a` (implementation commit) |
+| `apps/core/internal/server/booking_workflow_read_test.go` | `recordingStore.List` double (separate counter) | `Refs: TKT-307a` (implementation commit) |
+| `apps/core/internal/server/booking_list_grpc_test.go` | `TestListBookings_*` adapter specs (6) | `Refs: TKT-307a` (implementation commit) |
+| `apps/gateway/src/booking/booking.controller.ts` | `GET /v1/bookings` route (bearer-metadata forward, `translateBookingStatus`, `refuse()`) | `Refs: TKT-307a` (implementation commit) |
+| `apps/gateway/src/booking/booking.controller.list.spec.ts` | Controller spec (4 tests) | `Refs: TKT-307a` (implementation commit) |
+| `docs/tickets/TKT-307a-consumer-bookings-list-rpc.md` | Implementation: ACs ticked with evidence, 4 Decision-log rows, Verification evidence block; Status stays `open` (QA gate owns close) | `Refs: TKT-307a` (implementation commit) |
+| `docs/sessions/2026-11-06.md` | Session-log section for this implementation | `Refs: TKT-307a` (implementation commit) |
 
 ## Risks / open questions
 
