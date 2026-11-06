@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** backend, security, frontend
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** backend-doc (author/cutter); (pending) implementer; (pending) testing; (pending) QA; (pending) closer
 - **Created:** 2026-11-06
@@ -88,6 +88,7 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-11-06 | Every ops Bootstrap box (AC1–AC10, AC13) pairs the filtered run bar with a fail-closed list/count guard: `dotnet test … --list-tests 2>&1 | grep -c Bootstrap` prints integer `>= 9`; the filtered run stays the second bar proving pass | Pass-1 blocker (3): at HEAD 19efc1ec the filtered run exits 0 printing `No test matches the given testcase filter FullyQualifiedName~Bootstrap` — vacuous green with zero Bootstrap tests (`grep -rn Bootstrap apps/ops/Tests/*.cs` exits 1; count command prints `0`, verified 2026-11-06). The count bar is red at HEAD for the right reason (deliverable absent) and green once the 9 route cases exist; the catalogue case (AC10) is one of the 9, and the CSRF box (AC13) adapts by asserting not-the-CSRF-400 in its run bar. | Per-route test-name pinning (e.g. exact method names per box) rejected: over-pins implementer naming; the `Bootstrap` substring count covers all 9 routes as the brief's example specified. Threshold `>= 10` for a distinct CSRF case rejected: the implementer may assert the CSRF non-400 inside the POST case, keeping the count at 9. |
 | 2026-11-06 | AC15 jest bar pinned to ONE exact command (`cd apps/admin && npx jest src/lib/admin-accept/api.spec.ts`), no parenthetical alternative; the new sessionStorage assertion must be positive equality on the stored credential value | Pass-1 blocker (4): old AC6 allowed two commands via a parenthetical spec alternative — removal verified at byte level (byte grep of the parenthetical text counts 0 after this fix); the spec file exists at HEAD with 13 cases passing (verified 2026-11-06) and the bar now expects `14 passed, 14 total`, so it is red at HEAD on count even though the suite is green; positive equality (not absence) is what makes the credential-stored claim checkable, avoiding the negative-assertion vacuity in the review taxonomy. | Keeping the parenthetical rejected: two admissible commands is an uncheckable bar. Letting the spec path stay generic (`<touched spec>`) rejected: Plan/Verification left as references to this single named spec. |
 | 2026-11-06 | Status stays draft after this fix pass; promotion to open rides ONLY on a later both-lanes ACCEPT (TKT-258), not on this doc fix | This lane lands only the 4 numbered pass-1 blockers; the promotion decision belongs to the pass-2 review loop, and flipping to open here would skip the two-lane pre-flight gate. | Flipping to open in this commit rejected: it would bypass the re-review the fix set exists to enable. |
+| 2026-11-06 | Promotion pass 2 dual ACCEPT — Status draft to open (Technical ACCEPT Impl-details grade A, Lifecycle ACCEPT Impl-details grade A) at fix SHA 44ea9557 | Dual ACCEPT satisfies the TKT-258 promotion loop ruling dual ACCEPT equals open, so the draft is promotable and the loop closes at pass 2 of max 10 with no further pass owed | Holding at draft (rejected: dual ACCEPT clears the promotion criteria, leaving a cleared ticket in draft under-reports its state); promoting on a single lane verdict (rejected: the loop requires dual ACCEPT under TKT-258) |
 
 ## Acceptance criteria
 
@@ -126,6 +127,7 @@ No Go code is touched by this ticket, so `go vet ./...` is not applicable; the C
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | | | | |
+| 2026-11-06 | backend-doc | Promotion draft to open (dual-ACCEPT pass 2) | VERDICT: ACCEPT — technical lane ACCEPT (Impl-details grade A, no fix items), lifecycle lane ACCEPT (Impl-details grade A, no fix items), both at fix SHA 44ea9557; Status draft to open with README index mirror, doc-integrity exit 0 REGRESSION=0 (see promotion commit). No code implemented. Refs: TKT-320 |
 
 ## Files touched (TKT-320)
 
