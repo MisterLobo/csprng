@@ -116,6 +116,7 @@ cd apps/core && go test ./internal/authz/ -run TestAcceptPendingAdminInviteTagle
 cd apps/core && go vet ./internal/authz/...  → exit 0, no findings (also vet ./internal/server/... clean; go build ./... exit 0)
 cd apps/core && go test ./internal/authz/ -count=1 -skip 'Live|Census' -coverprofile=coverage.out  → ok github.com/csprng/core/internal/authz 9.535s coverage: 71.6% of statements; awk bar exit 0; total: 71.6% ≥ 60%; coverage.out removed, never committed
 gofmt -l on the five touched Go files  → no output (clean)
+node scripts/gate-doc-integrity.mjs --quiet  → exit 0; TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=288 PLACEHOLDER=1; VERDICT: PASS
 ```
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
