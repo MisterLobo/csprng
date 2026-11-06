@@ -15,6 +15,7 @@ import { AuthModule } from '../auth/auth.module';
 import { AuditModule } from '../audit/audit.module';
 import { DiscoveryModule } from '../discovery/discovery.module';
 import { ProvisionalModule } from '../provisional/provisional.module';
+import { ProviderJourneyModule } from '../provider-journey/provider-journey.module';
 import {
   ORACLE_DEPRECATION_ROUTE,
   OracleDeprecationMiddleware,
@@ -30,6 +31,7 @@ import {
     AuditModule,
     DiscoveryModule,
     ProvisionalModule,
+    ProviderJourneyModule,
   ],
   controllers: [AppController, HealthController],
   providers: [AppService],

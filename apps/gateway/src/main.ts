@@ -61,7 +61,7 @@ async function bootstrap() {
     .filter((o) => o.length > 0);
   app.enableCors({
     origin: corsOrigins,
-    methods: 'GET,HEAD,POST,PATCH,OPTIONS',
+    methods: 'GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS',
     allowedHeaders: 'Content-Type,Authorization,Idempotency-Key,x-request-id',
     maxAge: 86400,
   });

@@ -1,0 +1,539 @@
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
+import { Metadata, status } from '@grpc/grpc-js';
+import { firstValueFrom, TimeoutError, timeout } from 'rxjs';
+import type { ClientGrpc } from '@nestjs/microservices';
+import {
+  PROVIDER_JOURNEY_SERVICE_NAME,
+  type AvailabilityBlock as ProtoAvailabilityBlock,
+  type AvailabilityOverride as ProtoAvailabilityOverride,
+  type CreateAvailabilityBlockRequest as ProtoCreateBlockRequest,
+  type CreateAvailabilityBlockResponse as ProtoCreateBlockResponse,
+  type CreateAvailabilityOverrideRequest as ProtoCreateOverrideRequest,
+  type CreateAvailabilityOverrideResponse as ProtoCreateOverrideResponse,
+  type DeleteAvailabilityBlockRequest as ProtoDeleteBlockRequest,
+  type DeleteAvailabilityBlockResponse as ProtoDeleteBlockResponse,
+  type DeleteAvailabilityOverrideRequest as ProtoDeleteOverrideRequest,
+  type DeleteAvailabilityOverrideResponse as ProtoDeleteOverrideResponse,
+  type GetAvailabilityBlockRequest as ProtoGetBlockRequest,
+  type GetAvailabilityBlockResponse as ProtoGetBlockResponse,
+  type ProviderJourneyServiceClient,
+  type ProviderSettings as ProtoProviderSettings,
+  type PutProviderSettingsRequest as ProtoPutSettingsRequest,
+  type PutProviderSettingsResponse as ProtoPutSettingsResponse,
+  type UpdateAvailabilityBlockRequest as ProtoUpdateBlockRequest,
+  type UpdateAvailabilityBlockResponse as ProtoUpdateBlockResponse,
+  type UpdateAvailabilityOverrideRequest as ProtoUpdateOverrideRequest,
+  type UpdateAvailabilityOverrideResponse as ProtoUpdateOverrideResponse,
+} from '../proto/csprng/provider/v1/provider';
+import type {
+  AvailabilityBlock,
+  AvailabilityOverride,
+  ProviderSettings,
+} from './dto';
+import type { ProviderJourneyCallContext } from './provider-journey.service';
+
+/**
+ * ProviderJourney gRPC backend seam (TKT-293a).
+ *
+ * Mirrors the `TenantJourneyGrpcBackend` adapter pattern on the generated
+ * `ProviderJourneyService` Observable stub: insecure mesh-internal
+ * credentials, per-call 5s deadline, `x-request-id`/bearer `Metadata`,
+ * code-preserving errors. Proxy-only: no policy, no JWT state, no local
+ * verification — the presented bearer is forwarded as downstream
+ * `authorization` metadata verbatim and Core decides.
+ *
+ * Where the endpoint is unreachable the call still fails closed —
+ * transport failures map to `UNAVAILABLE` and the service translates
+ * that to 503 `upstream_unavailable`, never mock success.
+ */
+
+/** `ClientsModule` token for the Core `ProviderJourneyService` gRPC client. */
+export const PROVIDER_JOURNEY_GRPC_CLIENT = 'PROVIDER_JOURNEY_GRPC_CLIENT';
+
+/** Default Core endpoint (journey RPCs served mesh-internally on `:50051`). */
+export const DEFAULT_PROVIDER_JOURNEY_GRPC_URL = 'localhost:50051';
+
+/**
+ * Downstream failure with the gRPC canonical code and the backend's
+ * machine detail preserved distinctly. The service chains this as the
+ * `cause` of the generic upstream HTTP error, so HTTP bodies stay
+ * generic while the downstream distinction is never collapsed.
+ */
+export class ProviderJourneyBackendError extends Error {
+  readonly grpcCode: status;
+  readonly detail: string;
+
+  constructor(grpcCode: status, detail: string) {
+    super(
+      `provider journey backend failed (code=${status[grpcCode] ?? grpcCode})`,
+    );
+    this.name = 'ProviderJourneyBackendError';
+    this.grpcCode = grpcCode;
+    this.detail = detail;
+  }
+}
+
+/**
+ * Downstream gRPC metadata for one forwarded call. The bearer is attached
+ * when present and omitted entirely when absent (never an empty header).
+ * Request-id travels as `x-request-id`; the companion keys travel when
+ * present. No local verification happens here.
+ */
+export function metadataForProviderJourney(
+  ctx: ProviderJourneyCallContext,
+): Metadata {
+  const metadata = new Metadata();
+  metadata.set('x-request-id', ctx.requestId);
+  if (ctx.bearerToken) {
+    metadata.set('authorization', `Bearer ${ctx.bearerToken}`);
+  }
+  if (ctx.appSlug) {
+    metadata.set('x-app-slug', ctx.appSlug);
+  }
+  if (ctx.enrollAudience) {
+    metadata.set('x-enroll-audience', ctx.enrollAudience);
+  }
+  if (ctx.inviteToken) {
+    metadata.set('x-invite-token', ctx.inviteToken);
+  }
+  if (ctx.idempotencyKey) {
+    metadata.set('x-idempotency-key', ctx.idempotencyKey);
+  }
+  return metadata;
+}
+
+function grpcCodeOf(err: unknown): status {
+  if (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    typeof err.code === 'number'
+  ) {
+    return err.code as status;
+  }
+  return status.UNAVAILABLE;
+}
+
+function toProviderJourneyBackendError(
+  method: string,
+  ctx: ProviderJourneyCallContext,
+  err: unknown,
+): ProviderJourneyBackendError {
+  if (err instanceof TimeoutError) {
+    return new ProviderJourneyBackendError(
+      status.DEADLINE_EXCEEDED,
+      `${method}: deadline exceeded after ${ctx.deadlineMs}ms`,
+    );
+  }
+  const raw = err instanceof Error ? err.message : 'unknown error';
+  return new ProviderJourneyBackendError(grpcCodeOf(err), `${method}: ${raw}`);
+}
+
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function asNumber(value: unknown): number {
+  return typeof value === 'number' ? value : 0;
+}
+
+function asBoolean(value: unknown): boolean {
+  return typeof value === 'boolean' ? value : false;
+}
+
+function asOptionalString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function toRestBlock(block: ProtoAvailabilityBlock): AvailabilityBlock {
+  return {
+    id: block.id,
+    name: block.name,
+    day_of_week: block.dayOfWeek,
+    start_local: block.startLocal,
+    end_local: block.endLocal,
+    timezone: block.timezone,
+    buffer_minutes: block.bufferMinutes,
+    is_active: block.isActive,
+  };
+}
+
+function toRestOverride(ov: ProtoAvailabilityOverride): AvailabilityOverride {
+  return {
+    id: ov.id,
+    start_date: ov.startDate,
+    end_date: ov.endDate,
+    ...(ov.startLocal ? { start_local: ov.startLocal } : {}),
+    ...(ov.endLocal ? { end_local: ov.endLocal } : {}),
+    timezone: ov.timezone,
+    is_blocking: ov.isBlocking,
+    ...(ov.reason ? { reason: ov.reason } : {}),
+  };
+}
+
+function toRestSettings(s: ProtoProviderSettings): ProviderSettings {
+  return {
+    slot_duration_minutes: s.slotDurationMinutes,
+    booking_pending_timeout_minutes: s.bookingPendingTimeoutMinutes,
+    confirmation_timeout_hours: s.confirmationTimeoutHours,
+    timezone: s.timezone,
+  };
+}
+
+/**
+ * Tot-inform for the service-layer generic `invoke` dispatch. Kept for the
+ * adapter below; service `forward` maps method strings to this dispatch.
+ */
+export function providerJourneyMethodNames(): string[] {
+  return [
+    'ListAvailability',
+    'GetProviderSettings',
+    'PutProviderSettings',
+    'CreateAvailabilityBlock',
+    'GetAvailabilityBlock',
+    'UpdateAvailabilityBlock',
+    'DeleteAvailabilityBlock',
+    'CreateAvailabilityOverride',
+    'UpdateAvailabilityOverride',
+    'DeleteAvailabilityOverride',
+  ];
+}
+
+/**
+ * NestJS adapter for Core `ProviderJourneyService`. Method strings match
+ * the proto RPC names; responses are translated from proto (camelCase)
+ * to the REST DTOs (snake_case).
+ */
+@Injectable()
+export class ProviderJourneyGrpcBackend
+  implements OnModuleInit, OnModuleDestroy
+{
+  private readonly logger = new Logger(ProviderJourneyGrpcBackend.name);
+  private journey!: ProviderJourneyServiceClient;
+
+  constructor(
+    @Inject(PROVIDER_JOURNEY_GRPC_CLIENT) private readonly grpc: ClientGrpc,
+  ) {
+    const endpoint =
+      process.env.PROVIDER_JOURNEY_GRPC_URL ||
+      process.env.CORE_GRPC_URL ||
+      DEFAULT_PROVIDER_JOURNEY_GRPC_URL;
+    this.logger.log(`ProviderJourney backend target: ${endpoint}`);
+  }
+
+  onModuleInit() {
+    this.journey = this.grpc.getService<ProviderJourneyServiceClient>(
+      PROVIDER_JOURNEY_SERVICE_NAME,
+    );
+  }
+
+  onModuleDestroy() {
+    this.grpc
+      .getClientByServiceName<{ close(): void }>(PROVIDER_JOURNEY_SERVICE_NAME)
+      .close();
+  }
+
+  invoke<T>(
+    method: string,
+    payload: unknown,
+    ctx: ProviderJourneyCallContext,
+  ): Promise<T> {
+    switch (method) {
+      case 'ListAvailability':
+        return this.listAvailability(payload, ctx) as Promise<T>;
+      case 'GetProviderSettings':
+        return this.getProviderSettings(payload, ctx) as Promise<T>;
+      case 'PutProviderSettings':
+        return this.putProviderSettings(payload, ctx) as Promise<T>;
+      case 'CreateAvailabilityBlock':
+        return this.createAvailabilityBlock(payload, ctx) as Promise<T>;
+      case 'GetAvailabilityBlock':
+        return this.getAvailabilityBlock(payload, ctx) as Promise<T>;
+      case 'UpdateAvailabilityBlock':
+        return this.updateAvailabilityBlock(payload, ctx) as Promise<T>;
+      case 'DeleteAvailabilityBlock':
+        return this.deleteAvailabilityBlock(payload, ctx) as Promise<T>;
+      case 'CreateAvailabilityOverride':
+        return this.createAvailabilityOverride(payload, ctx) as Promise<T>;
+      case 'UpdateAvailabilityOverride':
+        return this.updateAvailabilityOverride(payload, ctx) as Promise<T>;
+      case 'DeleteAvailabilityOverride':
+        return this.deleteAvailabilityOverride(payload, ctx) as Promise<T>;
+      default:
+        throw new ProviderJourneyBackendError(
+          status.INTERNAL,
+          `invoke: unknown provider journey method ${method}`,
+        );
+    }
+  }
+
+  private async call<R>(
+    method: string,
+    ctx: ProviderJourneyCallContext,
+    action: (metadata: Metadata) => Promise<R>,
+  ): Promise<R> {
+    try {
+      return await action(metadataForProviderJourney(ctx));
+    } catch (err) {
+      if (err instanceof ProviderJourneyBackendError) {
+        throw err;
+      }
+      throw toProviderJourneyBackendError(method, ctx, err);
+    }
+  }
+
+  private async listAvailability(
+    payload: unknown,
+    ctx: ProviderJourneyCallContext,
+  ) {
+    void payload;
+    return this.call('ListAvailability', ctx, async (metadata) => {
+      const response = await firstValueFrom(
+        this.journey
+          .listAvailability({}, metadata)
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return {
+        blocks: (response.blocks ?? []).map(toRestBlock),
+        overrides: (response.overrides ?? []).map(toRestOverride),
+        ...(response.settings
+          ? { settings: toRestSettings(response.settings) }
+          : {}),
+      };
+    });
+  }
+
+  private async getProviderSettings(
+    payload: unknown,
+    ctx: ProviderJourneyCallContext,
+  ) {
+    void payload;
+    return this.call('GetProviderSettings', ctx, async (metadata) => {
+      const response = await firstValueFrom(
+        this.journey
+          .getProviderSettings({}, metadata)
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      if (!response.settings) {
+        throw new ProviderJourneyBackendError(
+          status.INTERNAL,
+          'GetProviderSettings: backend returned no settings',
+        );
+      }
+      return { settings: toRestSettings(response.settings) };
+    });
+  }
+
+  private async putProviderSettings(
+    payload: unknown,
+    ctx: ProviderJourneyCallContext,
+  ) {
+    const body = (payload ?? {}) as Record<string, unknown>;
+    const request: ProtoPutSettingsRequest = {
+      slotDurationMinutes: asNumber(body['slot_duration_minutes']),
+      bookingPendingTimeoutMinutes: asNumber(
+        body['booking_pending_timeout_minutes'],
+      ),
+      confirmationTimeoutHours: asNumber(body['confirmation_timeout_hours']),
+      timezone: asString(body['timezone']),
+    };
+    return this.call('PutProviderSettings', ctx, async (metadata) => {
+      const response: ProtoPutSettingsResponse = await firstValueFrom(
+        this.journey
+          .putProviderSettings(request, metadata)
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      if (!response.settings) {
+        throw new ProviderJourneyBackendError(
+          status.INTERNAL,
+          'PutProviderSettings: backend returned no settings',
+        );
+      }
+      return { settings: toRestSettings(response.settings) };
+    });
+  }
+
+  private async createAvailabilityBlock(
+    payload: unknown,
+    ctx: ProviderJourneyCallContext,
+  ) {
+    const body = (payload ?? {}) as Record<string, unknown>;
+    const request: ProtoCreateBlockRequest = {
+      name: asString(body['name']),
+      dayOfWeek: asNumber(body['day_of_week']),
+      startLocal: asString(body['start_local']),
+      endLocal: asString(body['end_local']),
+      timezone: asString(body['timezone']),
+      bufferMinutes: asNumber(body['buffer_minutes']),
+      isActive: asBoolean(body['is_active']),
+    };
+    return this.call('CreateAvailabilityBlock', ctx, async (metadata) => {
+      const response: ProtoCreateBlockResponse = await firstValueFrom(
+        this.journey
+          .createAvailabilityBlock(request, metadata)
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      if (!response.block) {
+        throw new ProviderJourneyBackendError(
+          status.INTERNAL,
+          'CreateAvailabilityBlock: backend returned no block',
+        );
+      }
+      return { block: toRestBlock(response.block) };
+    });
+  }
+
+  private async getAvailabilityBlock(
+    payload: unknown,
+    ctx: ProviderJourneyCallContext,
+  ) {
+    const body = (payload ?? {}) as Record<string, unknown>;
+    const request: ProtoGetBlockRequest = { blockId: asString(body['id']) };
+    return this.call('GetAvailabilityBlock', ctx, async (metadata) => {
+      const response: ProtoGetBlockResponse = await firstValueFrom(
+        this.journey
+          .getAvailabilityBlock(request, metadata)
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      if (!response.block) {
+        throw new ProviderJourneyBackendError(
+          status.INTERNAL,
+          'GetAvailabilityBlock: backend returned no block',
+        );
+      }
+      return { block: toRestBlock(response.block) };
+    });
+  }
+
+  private async updateAvailabilityBlock(
+    payload: unknown,
+    ctx: ProviderJourneyCallContext,
+  ) {
+    const body = (payload ?? {}) as Record<string, unknown>;
+    const request: ProtoUpdateBlockRequest = {
+      blockId: asString(body['id']),
+      name: asString(body['name']),
+      dayOfWeek: asNumber(body['day_of_week']),
+      startLocal: asString(body['start_local']),
+      endLocal: asString(body['end_local']),
+      timezone: asString(body['timezone']),
+      bufferMinutes: asNumber(body['buffer_minutes']),
+      isActive: asBoolean(body['is_active']),
+    };
+    return this.call('UpdateAvailabilityBlock', ctx, async (metadata) => {
+      const response: ProtoUpdateBlockResponse = await firstValueFrom(
+        this.journey
+          .updateAvailabilityBlock(request, metadata)
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      if (!response.block) {
+        throw new ProviderJourneyBackendError(
+          status.INTERNAL,
+          'UpdateAvailabilityBlock: backend returned no block',
+        );
+      }
+      return { block: toRestBlock(response.block) };
+    });
+  }
+
+  private async deleteAvailabilityBlock(
+    payload: unknown,
+    ctx: ProviderJourneyCallContext,
+  ) {
+    const body = (payload ?? {}) as Record<string, unknown>;
+    const request: ProtoDeleteBlockRequest = { blockId: asString(body['id']) };
+    return this.call('DeleteAvailabilityBlock', ctx, async (metadata) => {
+      const response: ProtoDeleteBlockResponse = await firstValueFrom(
+        this.journey
+          .deleteAvailabilityBlock(request, metadata)
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return { deleted: response.deleted };
+    });
+  }
+
+  private async createAvailabilityOverride(
+    payload: unknown,
+    ctx: ProviderJourneyCallContext,
+  ) {
+    const body = (payload ?? {}) as Record<string, unknown>;
+    const request: ProtoCreateOverrideRequest = {
+      startDate: asString(body['start_date']),
+      endDate: asString(body['end_date']),
+      startLocal: asOptionalString(body['start_local']),
+      endLocal: asOptionalString(body['end_local']),
+      timezone: asString(body['timezone']),
+      isBlocking: asBoolean(body['is_blocking']),
+      reason: asOptionalString(body['reason']),
+    };
+    return this.call('CreateAvailabilityOverride', ctx, async (metadata) => {
+      const response: ProtoCreateOverrideResponse = await firstValueFrom(
+        this.journey
+          .createAvailabilityOverride(request, metadata)
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      if (!response.override) {
+        throw new ProviderJourneyBackendError(
+          status.INTERNAL,
+          'CreateAvailabilityOverride: backend returned no override',
+        );
+      }
+      return { override: toRestOverride(response.override) };
+    });
+  }
+
+  private async updateAvailabilityOverride(
+    payload: unknown,
+    ctx: ProviderJourneyCallContext,
+  ) {
+    const body = (payload ?? {}) as Record<string, unknown>;
+    const request: ProtoUpdateOverrideRequest = {
+      overrideId: asString(body['id']),
+      startDate: asString(body['start_date']),
+      endDate: asString(body['end_date']),
+      startLocal: asOptionalString(body['start_local']),
+      endLocal: asOptionalString(body['end_local']),
+      timezone: asString(body['timezone']),
+      isBlocking: asBoolean(body['is_blocking']),
+      reason: asOptionalString(body['reason']),
+    };
+    return this.call('UpdateAvailabilityOverride', ctx, async (metadata) => {
+      const response: ProtoUpdateOverrideResponse = await firstValueFrom(
+        this.journey
+          .updateAvailabilityOverride(request, metadata)
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      if (!response.override) {
+        throw new ProviderJourneyBackendError(
+          status.INTERNAL,
+          'UpdateAvailabilityOverride: backend returned no override',
+        );
+      }
+      return { override: toRestOverride(response.override) };
+    });
+  }
+
+  private async deleteAvailabilityOverride(
+    payload: unknown,
+    ctx: ProviderJourneyCallContext,
+  ) {
+    const body = (payload ?? {}) as Record<string, unknown>;
+    const request: ProtoDeleteOverrideRequest = {
+      overrideId: asString(body['id']),
+    };
+    return this.call('DeleteAvailabilityOverride', ctx, async (metadata) => {
+      const response: ProtoDeleteOverrideResponse = await firstValueFrom(
+        this.journey
+          .deleteAvailabilityOverride(request, metadata)
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return { deleted: response.deleted };
+    });
+  }
+}

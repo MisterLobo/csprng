@@ -1,0 +1,151 @@
+/**
+ * Provider-journey DTOs (TKT-293a, gateway slice).
+ *
+ * Wire shapes are snake_case REST matching the web transport
+ * (`apps/web/src/lib/provider-journey/api.ts`) and the Core proto
+ * (`proto/csprng/provider/v1/provider.proto`, ProviderJourneyService).
+ * The gateway owns NO policy: every state decision lives in Core.
+ */
+
+/** Frozen error body (all endpoints, all 4xx/5xx). */
+export interface ErrorEnvelope {
+  code: string;
+  message: string;
+  request_id?: string;
+}
+
+/** One weekly availability block (snake_case REST). */
+export interface AvailabilityBlock {
+  id: string;
+  name: string;
+  day_of_week: number;
+  start_local: string;
+  end_local: string;
+  timezone: string;
+  buffer_minutes: number;
+  is_active: boolean;
+}
+
+/** One ad-hoc override (snake_case REST). */
+export interface AvailabilityOverride {
+  id: string;
+  start_date: string;
+  end_date: string;
+  start_local?: string;
+  end_local?: string;
+  timezone: string;
+  is_blocking: boolean;
+  reason?: string;
+}
+
+/** Provider settings (snake_case REST). */
+export interface ProviderSettings {
+  slot_duration_minutes: number;
+  booking_pending_timeout_minutes: number;
+  confirmation_timeout_hours: number;
+  timezone: string;
+}
+
+/** GET /v1/provider/availability → 200. */
+export interface ListAvailabilityResponse {
+  blocks: AvailabilityBlock[];
+  overrides: AvailabilityOverride[];
+  settings?: ProviderSettings;
+}
+
+/** GET /v1/provider/settings → 200. */
+export interface GetProviderSettingsResponse {
+  settings: ProviderSettings;
+}
+
+/** PUT /v1/provider/settings request body. */
+export interface PutProviderSettingsRequest {
+  slot_duration_minutes: number;
+  booking_pending_timeout_minutes: number;
+  confirmation_timeout_hours: number;
+  timezone: string;
+}
+
+/** PUT /v1/provider/settings → 200. */
+export interface PutProviderSettingsResponse {
+  settings: ProviderSettings;
+}
+
+/** POST /v1/provider/availability/blocks request body. */
+export interface CreateAvailabilityBlockRequest {
+  name: string;
+  day_of_week: number;
+  start_local: string;
+  end_local: string;
+  timezone: string;
+  buffer_minutes: number;
+  is_active: boolean;
+}
+
+/** POST /v1/provider/availability/blocks → 201. */
+export interface CreateAvailabilityBlockResponse {
+  block: AvailabilityBlock;
+}
+
+/** GET /v1/provider/availability/blocks/{id} → 200. */
+export interface GetAvailabilityBlockResponse {
+  block: AvailabilityBlock;
+}
+
+/** PATCH /v1/provider/availability/blocks/{id} request body. */
+export interface UpdateAvailabilityBlockRequest {
+  name: string;
+  day_of_week: number;
+  start_local: string;
+  end_local: string;
+  timezone: string;
+  buffer_minutes: number;
+  is_active: boolean;
+}
+
+/** PATCH /v1/provider/availability/blocks/{id} → 200. */
+export interface UpdateAvailabilityBlockResponse {
+  block: AvailabilityBlock;
+}
+
+/** DELETE /v1/provider/availability/blocks/{id} → 200. */
+export interface DeleteAvailabilityBlockResponse {
+  deleted: boolean;
+}
+
+/** POST /v1/provider/availability/overrides request body. */
+export interface CreateAvailabilityOverrideRequest {
+  start_date: string;
+  end_date: string;
+  start_local?: string;
+  end_local?: string;
+  timezone: string;
+  is_blocking: boolean;
+  reason?: string;
+}
+
+/** POST /v1/provider/availability/overrides → 201. */
+export interface CreateAvailabilityOverrideResponse {
+  override: AvailabilityOverride;
+}
+
+/** PATCH /v1/provider/availability/overrides/{id} request body. */
+export interface UpdateAvailabilityOverrideRequest {
+  start_date: string;
+  end_date: string;
+  start_local?: string;
+  end_local?: string;
+  timezone: string;
+  is_blocking: boolean;
+  reason?: string;
+}
+
+/** PATCH /v1/provider/availability/overrides/{id} → 200. */
+export interface UpdateAvailabilityOverrideResponse {
+  override: AvailabilityOverride;
+}
+
+/** DELETE /v1/provider/availability/overrides/{id} → 200. */
+export interface DeleteAvailabilityOverrideResponse {
+  deleted: boolean;
+}
