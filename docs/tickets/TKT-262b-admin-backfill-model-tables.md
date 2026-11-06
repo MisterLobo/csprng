@@ -5,9 +5,9 @@
 - **Type:** feature
 - **Priority:** P1
 - **Tags:** backend, database
-- **Status:** open
+- **Status:** qa
 - **Responsible agent:** backend-lead
-- **Agents (lifecycle):** author/cutter: project-manager; implementer: backend-lead (pending); testing: (pending); QA: (pending); closer: backend-lead (pending)
+- **Agents (lifecycle):** author/cutter: project-manager; implementer: backend-lead (implemented 2026-11-06, code commit `67d2e259`); testing: (pending — backend-testing QA gate); QA: (pending); closer: backend-lead (pending)
 - **Created:** 2026-11-06
 - **Linked sessions:** `docs/sessions/2026-11-06.md`
 
@@ -89,21 +89,26 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-11-06 | **Priority re-levelled P3 → P1** (header line + README index mirrored in the same commit). | The Goal is a live-path correctness defect, not enabling work: a committed tenant born before a table-adding migration fails at runtime with `42P01 undefined_table` on a real caller path today, and this ticket is the route to stopping it — the README P1 band (parent TKT-262 is P1 for the same 42P01 family). P3 ("nothing is currently broken") was false of the tree. | Keeping P3 — rejected: mislabels a live 42P01 failure as enabling work and under-orders it against the P1 parent. P0/P2 — rejected: nothing is exposed, lost, or moved; failure is closed, not corrupting, so not P0 (breach) or P2 (data-integrity loss). |
 | 2026-11-06 | **Lifecycle lane: compound ACs split, waivers table emptied.** AC4–AC8 are now single-outcome ACs (AC4 models venue convergence, AC5 backfill-loop venue convergence, AC6 idempotency, AC7 dry-run, AC8 missing-schema exit-1, AC9 privilege grep, AC10 no-DDL greps, AC11 PII pin), each with a named test or exact command; the placeholder `## AC waivers` row is removed (template: leave the table out / header-only when there are no waivers — a row naming no unticked box is a finding). Status stays `draft` for pass-2 re-review; no promotion in this change. | The AC standard (one checkable outcome per box, runnable pass bar) is the promotion criterion; compound boxes and waiver placeholders are exactly what pass-1 HOLD named. | Leaving the compound boxes and placeholder row — rejected: re-fails the same pre-flight. |
 | 2026-11-06 | **Pass-2 lifecycle HOLD fix: AC9/AC10/AC11 split into single-outcome ACs AC9–AC12; Status stays `draft` for pass-3 re-review.** This row supersedes the preceding 2026-11-06 lifecycle row's claim that AC4–AC11 are single-outcome — that claim was inaccurate: AC9 compounded the `CREATE EXTENSION` grep with a future models file named only at close (no exact path at cut time) and an AC4/AC5 venue cross-reference; AC10 compounded the DDL grep with the `information_schema` count; AC11 compounded a `go build` (duplicate of AC1) with the `pii` grep. Now: AC9 is the single `CREATE EXTENSION` grep (future-file clause and AC4/AC5 cross-ref dropped — venue privilege is already proved by the AC4/AC5 venue tests themselves); AC10 is the DDL grep alone and AC11 is the `information_schema` count alone (exactly `2` already entails no other match); AC12 is the `pii` grep alone (build half dropped as AC1 duplicate). Everything else unchanged; no code implemented. | Each AC must be one checkable outcome with a runnable pass bar whose artifact exists at cut time; a compound box can pass on one half and fail on the other, and a future-file grep has no exact path to run. Splitting keeps every bar mechanically runnable now and leaves the privilege story intact via AC4/AC5. | Keeping AC9–AC11 compound — rejected: re-fails the same pass-2 pre-flight. Renumbering AC1–AC8 or touching prose outside the AC list and this row — rejected: out of scope for this HOLD fix, everything else stays unchanged. |
+| 2026-11-06 | **Implementation: new exported `EnsureTenantMissingTables` + `TenantMissingTables` probe, composed by `internal/backfill` alongside `EnsureTenantColumns` (not an extension of `EnsureTenantColumns`).** | The ticket's preferred shape. `EnsureTenantColumns` stays untouched, so the TKT-262 request-path invariant (missing table ⇒ probe false, stays loud) cannot regress; the backfill loop — the one operator caller allowed to create tables — composes table-creation then column-convergence per slug. The alternative (extending `EnsureTenantColumns` to also create tables) would have changed the request-path trigger's pass behind the error-gated probe, widening blast radius for no privilege gain. | Extend `EnsureTenantColumns` — rejected: request-path coupling above. |
+| 2026-11-06 | **Registries applied schema-wide, not created-tables-only.** | All four registries are idempotent (pg_constraint probe / `IF NOT EXISTS`), so schema-wide application is equally safe and additionally converges registry drift on pre-existing tables for free. Order is `EnsureTenantSchema` order (checks → indexes → exclusions → FKs) with FKs last. | Created-only application — rejected: would leave registry drift on pre-existing tables behind while converging tables beside them. |
+| 2026-11-06 | **Two sequential per-pass transactions (table pass tx, then column pass tx), not one shared transaction.** | Each exported pass owns its `RunInTx` exactly like `EnsureTenantColumns` already does; the ticket's composition clause ("composed alongside") is the operative shape, and both passes are idempotent, so a failure between them leaves a half-converged schema that a re-run converges — no correctness loss, and the privilege story stays identical (schema `CREATE` + own-table `ALTER`/`CREATE`, no `CREATE EXTENSION`). | One shared transaction — rejected: would need a new combined exported entry or shared-tx plumbing across the two passes for no behavioral gain. |
+| 2026-11-06 | **Dry-run line gains `missing-tables=<sorted,comma-joined>`; summary-line format unchanged.** | The ticket allows format changes only when recorded here and reflected in tests: `TestBackfillDryRunReportsMissingTables` pins the new field, and all pre-existing summary assertions pass byte-for-byte, so the summary shape is untouched. | Summary-line change — rejected: no need; the per-slug line carries the table names. |
+| 2026-11-06 | **Venue evidence: `vector` (0.8.6) and `btree_gist` (1.8) are already installed in the 15432 venue's `pg_extension`, so full convergence runs on the NOSUPERUSER role.** | The older `tenant_column_convergence_test.go` header comment (vector uninstallable, measured 2026-10-12) is stale for this venue; measured 2026-11-06 the extensions are present, which is why AC4/AC5 converge to the full 22-table count rather than failing diagnosably. The stale comment is recorded as a follow-up, not edited here (out of this ticket's scope). | Treating the venue as extension-less — rejected: contradicted by `pg_extension` on the sanctioned venue. |
 
 ## Acceptance criteria
 
-- [ ] AC1: `cd apps/core && go build ./...` exits 0.
-- [ ] AC2: `cd apps/core && go vet ./internal/models/... ./internal/backfill/... ./cmd/admin/...` exits 0 with no findings.
-- [ ] AC3: Scoped touched-test suite (corpus-wide `go test ./...` is NOT the bar — see the known pre-existing red in `## Prerequisites`): `cd apps/core && go test ./internal/models/ ./internal/backfill/ -run 'TestEnsureTenantMissingTables|TestBackfill|TestT262|TestValidate|TestSummary|TestDryRun' -count=1` exits 0, and `TestQualifiedTenantTableNames` is the only known exclusion (red at HEAD, prerequisite defect, not this ticket's fix).
-- [ ] AC4: Models venue convergence: `cd apps/core && go test ./internal/models/ -count=1 -v -run TestEnsureTenantMissingTablesConvergesScratchSchema` reports `--- PASS` and no `--- SKIP`; the test provisions an existing tenant schema missing ≥1 `TenantModels()` table on the 15432 venue and asserts every `TenantModels()` table then exists in the schema (`information_schema.tables` count equals the `TenantModels()` count).
-- [ ] AC5: Backfill-loop venue convergence: `cd apps/core && go test ./internal/backfill/ -count=1 -v -run TestBackfillCreatesMissingTablesLive` reports `--- PASS` and no `--- SKIP`; the test registers a scratch slug in `public.tenants` whose schema lacks ≥1 `TenantModels()` table, runs `backfill.Run` (apply), and asserts the schema converges to the full `TenantModels()` table count.
-- [ ] AC6: Idempotency: `cd apps/core && go test ./internal/backfill/ -count=1 -v -run TestBackfillMissingTablesIdempotent` reports `--- PASS` and no `--- SKIP`; the test applies the backfill twice to the same scratch tenant and asserts the second run reports converged with missing-tables = 0 / missing-columns = 0 and row counts in pre-existing tables are unchanged between runs.
-- [ ] AC7: Dry-run probe: `cd apps/core && go test ./internal/backfill/ -count=1 -v -run TestBackfillDryRunReportsMissingTables` reports `--- PASS` and no `--- SKIP`; the test runs `backfill.Run` with `DryRun: true` against a missing-table tenant and asserts the output names the missing table(s), reports `needs-convergence`, and the schema's table count is unchanged.
-- [ ] AC8: Missing schema stays loud: `cd apps/core && go test ./internal/backfill/ -count=1 -v -run TestBackfillMissingSchemaFailsLoud` reports `--- PASS` and no `--- SKIP`; the precondition is a `public.tenants` row for a slug whose `tenant_<slug>` schema does not exist (so slug resolution succeeds), and the test asserts the apply run returns an error naming the schema (CLI mapping: exit 1 runtime — contrast an unknown slug, which wraps `ErrUsage` and exits 2 at `cmd/admin/backfill.go:67-85`) and creates no schema.
-- [ ] AC9: Privilege split (no extension install): `grep -rn "CREATE EXTENSION" apps/core/internal/backfill apps/core/cmd/admin/backfill.go --include='*.go' | grep -v _test.go` exits 1 (no matches) — the backfill path issues no `CREATE EXTENSION`.
-- [ ] AC10: No DDL outside `models` in the ticket's files: `grep -rn "CREATE TABLE\|ADD COLUMN" apps/core/cmd/admin/backfill.go apps/core/internal/backfill --include='*.go' | grep -v _test.go` exits 1 (no matches).
-- [ ] AC11: Single grandfathered `information_schema` probe: `grep -rn "information_schema" apps/core/cmd/admin/backfill.go apps/core/internal/backfill --include='*.go' | grep -v _test.go | wc -l` prints exactly `2` — the doc comment and the code line of the single grandfathered `schemaExists` probe (`apps/core/internal/backfill/backfill.go:245` comment, `:250` code).
-- [ ] AC12: `backfill-pii` behavior unchanged: `grep -rni "pii" apps/core/internal/backfill --include='*.go' | grep -v _test.go` exits 1 (no matches) — the backfill door carries no PII handling and the separate `backfill-pii` command is untouched.
+- [x] AC1: `cd apps/core && go build ./...` exits 0.
+- [x] AC2: `cd apps/core && go vet ./internal/models/... ./internal/backfill/... ./cmd/admin/...` exits 0 with no findings.
+- [x] AC3: Scoped touched-test suite (corpus-wide `go test ./...` is NOT the bar — see the known pre-existing red in `## Prerequisites`): `cd apps/core && go test ./internal/models/ ./internal/backfill/ -run 'TestEnsureTenantMissingTables|TestBackfill|TestT262|TestValidate|TestSummary|TestDryRun' -count=1` exits 0, and `TestQualifiedTenantTableNames` is the only known exclusion (red at HEAD, prerequisite defect, not this ticket's fix).
+- [x] AC4: Models venue convergence: `cd apps/core && go test ./internal/models/ -count=1 -v -run TestEnsureTenantMissingTablesConvergesScratchSchema` reports `--- PASS` and no `--- SKIP`; the test provisions an existing tenant schema missing ≥1 `TenantModels()` table on the 15432 venue and asserts every `TenantModels()` table then exists in the schema (`information_schema.tables` count equals the `TenantModels()` count).
+- [x] AC5: Backfill-loop venue convergence: `cd apps/core && go test ./internal/backfill/ -count=1 -v -run TestBackfillCreatesMissingTablesLive` reports `--- PASS` and no `--- SKIP`; the test registers a scratch slug in `public.tenants` whose schema lacks ≥1 `TenantModels()` table, runs `backfill.Run` (apply), and asserts the schema converges to the full `TenantModels()` table count.
+- [x] AC6: Idempotency: `cd apps/core && go test ./internal/backfill/ -count=1 -v -run TestBackfillMissingTablesIdempotent` reports `--- PASS` and no `--- SKIP`; the test applies the backfill twice to the same scratch tenant and asserts the second run reports converged with missing-tables = 0 / missing-columns = 0 and row counts in pre-existing tables are unchanged between runs.
+- [x] AC7: Dry-run probe: `cd apps/core && go test ./internal/backfill/ -count=1 -v -run TestBackfillDryRunReportsMissingTables` reports `--- PASS` and no `--- SKIP`; the test runs `backfill.Run` with `DryRun: true` against a missing-table tenant and asserts the output names the missing table(s), reports `needs-convergence`, and the schema's table count is unchanged.
+- [x] AC8: Missing schema stays loud: `cd apps/core && go test ./internal/backfill/ -count=1 -v -run TestBackfillMissingSchemaFailsLoud` reports `--- PASS` and no `--- SKIP`; the precondition is a `public.tenants` row for a slug whose `tenant_<slug>` schema does not exist (so slug resolution succeeds), and the test asserts the apply run returns an error naming the schema (CLI mapping: exit 1 runtime — contrast an unknown slug, which wraps `ErrUsage` and exits 2 at `cmd/admin/backfill.go:67-85`) and creates no schema.
+- [x] AC9: Privilege split (no extension install): `grep -rn "CREATE EXTENSION" apps/core/internal/backfill apps/core/cmd/admin/backfill.go --include='*.go' | grep -v _test.go` exits 1 (no matches) — the backfill path issues no `CREATE EXTENSION`.
+- [x] AC10: No DDL outside `models` in the ticket's files: `grep -rn "CREATE TABLE\|ADD COLUMN" apps/core/cmd/admin/backfill.go apps/core/internal/backfill --include='*.go' | grep -v _test.go` exits 1 (no matches).
+- [x] AC11: Single grandfathered `information_schema` probe: `grep -rn "information_schema" apps/core/cmd/admin/backfill.go apps/core/internal/backfill --include='*.go' | grep -v _test.go | wc -l` prints exactly `2` — the doc comment and the code line of the single grandfathered `schemaExists` probe (`apps/core/internal/backfill/backfill.go:245` comment, `:250` code).
+- [x] AC12: `backfill-pii` behavior unchanged: `grep -rni "pii" apps/core/internal/backfill --include='*.go' | grep -v _test.go` exits 1 (no matches) — the backfill door carries no PII handling and the separate `backfill-pii` command is untouched.
 
 ## AC waivers
 
@@ -112,12 +117,23 @@ The responsible agent must record every material decision here WITH its reasonin
 
 ## Verification
 
-Commands run and their evidence (implementer pastes outputs at close):
+Commands run and their evidence (implementer, 2026-11-06, venue 15432 probed OPEN before the run):
 
 ```
-cd apps/core && go build ./...  → <exit 0>
-cd apps/core && go vet ./internal/models/... ./internal/backfill/... ./cmd/admin/...  → <exit 0, no findings>
-cd apps/core && go test ./internal/models/ ./internal/backfill/ -run 'TestEnsureTenantMissingTables|TestBackfill|TestT262|TestValidate|TestSummary|TestDryRun' -count=1  → <exit 0; TestQualifiedTenantTableNames excluded per the known pre-existing red in Prerequisites>
+cd apps/core && go build ./...  → exit 0
+cd apps/core && go vet ./internal/models/... ./internal/backfill/... ./cmd/admin/...  → exit 0, no findings
+cd apps/core && go tool staticcheck -checks SA1019 ./internal/models/... ./internal/backfill/... ./cmd/admin/...  → exit 0
+cd apps/core && go test ./internal/models/ ./internal/backfill/ -run 'TestEnsureTenantMissingTables|TestBackfill|TestT262|TestValidate|TestSummary|TestDryRun' -count=1  → ok models (coverage 39.2% of statements), ok backfill (63.9%) — all 12 AC bars green, zero --- SKIP
+AC4: go test ./internal/models/ -count=1 -v -run TestEnsureTenantMissingTablesConvergesScratchSchema  → --- PASS (0.18s), no SKIP; tables count == len(TenantModels()) == 22, exclusion + FK present, row preserved
+AC5: go test ./internal/backfill/ -count=1 -v -run TestBackfillCreatesMissingTablesLive  → --- PASS (0.17s), no SKIP; converged=1, table count == 22
+AC6: go test ./internal/backfill/ -count=1 -v -run TestBackfillMissingTablesIdempotent  → --- PASS (0.16s), no SKIP; second run already-converged=1, missing 0/0, rows unchanged
+AC7: go test ./internal/backfill/ -count=1 -v -run TestBackfillDryRunReportsMissingTables  → --- PASS (0.06s), no SKIP; output names missing-tables incl. orgs, table count unchanged
+AC8: go test ./internal/backfill/ -count=1 -v -run TestBackfillMissingSchemaFailsLoud  → --- PASS (0.02s), no SKIP; error names the schema, no schema created
+AC9: grep CREATE EXTENSION over internal/backfill + cmd/admin/backfill.go (non-test)  → exit 1 (no matches)
+AC10: grep CREATE TABLE|ADD COLUMN over the ticket's files (non-test)  → exit 1 (no matches)
+AC11: grep information_schema over the ticket's files (non-test) | wc -l  → 2 (grandfathered schemaExists only)
+AC12: grep -rni pii over internal/backfill (non-test)  → exit 1 (no matches)
+TestQualifiedTenantTableNames excluded per the known pre-existing red in Prerequisites (not this ticket's fix).
 ```
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
@@ -129,11 +145,19 @@ cd apps/core && go test ./internal/models/ ./internal/backfill/ -run 'TestEnsure
 | <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings, each with its evidence> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `<doc-integrity command>`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten; `(est.)` sections untouched> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
+| 2026-11-06 | backend-lead (implementer) | Implementer test gate (scoped): `cd apps/core && go test ./internal/models/ ./internal/backfill/ -run 'TestEnsureTenantMissingTables|TestBackfill|TestT262|TestValidate|TestSummary|TestDryRun' -count=1` | exit 0 — ok models (coverage 39.2%), ok backfill (63.9%); AC4–AC8 venue tests each `--- PASS`, zero `--- SKIP`; code commit `67d2e259` |
+| 2026-11-06 | backend-lead (implementer) | Static gate (scoped): `cd apps/core && go vet ./internal/models/... ./internal/backfill/... ./cmd/admin/...` + `go tool staticcheck -checks SA1019` (same paths) | exit 0, no findings |
+| 2026-11-06 | backend-lead (implementer) | Privilege/boundary greps (AC9–AC12) | CREATE EXTENSION exit 1; CREATE TABLE/ADD COLUMN exit 1; information_schema count 2 (grandfathered `schemaExists` only); pii exit 1 |
 
 ## Files touched (TKT-262b)
 
-- `docs/tickets/TKT-262b-admin-backfill-model-tables.md` — this ticket (cut by project-manager, 2026-11-06).
-- `docs/tickets/README.md` — index row for TKT-262b (PM ownership, same commit as the cut).
+- `docs/tickets/TKT-262b-admin-backfill-model-tables.md` — this ticket (cut by project-manager, 2026-11-06; promoted draft→open `df720ba0`, implemented + moved to qa by backend-lead, 2026-11-06).
+- `docs/tickets/README.md` — index row for TKT-262b (PM ownership, same commit as the cut; status mirrored open→qa by backend-lead in the same commit as the implementation record).
+- `apps/core/internal/models/tenant_missing_tables.go` — `EnsureTenantMissingTables` + `TenantMissingTables` probe + `information_schema.tables` reader (all DDL stays in `models`).
+- `apps/core/internal/models/tenant_missing_tables_test.go` — AC4 venue convergence + missing-schema loud + extension-error wrapper unit test.
+- `apps/core/internal/backfill/backfill.go` — loop composes table pass + column pass; dry-run names missing tables.
+- `apps/core/internal/backfill/backfill_test.go` — AC5–AC8 venue tests.
+- `apps/core/cmd/admin/backfill.go` — CLI long-help updated to the table+column shape (flags/exit codes unchanged).
 
 ## Risks / open questions
 
