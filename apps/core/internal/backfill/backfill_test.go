@@ -294,3 +294,139 @@ func TestDryRunMissingSchema(t *testing.T) {
 	require.Equal(t, 1, sum.NeedsConvergence)
 	require.Equal(t, 0, sum.Failed)
 }
+
+// backfillTableCount counts BASE TABLEs in schema.
+func backfillTableCount(t *testing.T, ctx context.Context, db *bun.DB, schema string) int {
+	t.Helper()
+	var n int
+	require.NoError(t, db.QueryRowContext(ctx,
+		`SELECT count(*) FROM information_schema.tables WHERE table_schema = ? AND table_type = 'BASE TABLE'`,
+		schema).Scan(&n))
+	return n
+}
+
+// TestBackfillCreatesMissingTablesLive (AC5): a users-only
+// tenant schema converges to the full TenantModels() table
+// count through backfill.Run, with the pre-existing row intact.
+func TestBackfillCreatesMissingTablesLive(t *testing.T) {
+	ctx := context.Background()
+	pingBackfillVenue(t, ctx)
+	admin := openBackfillAdmin(t)
+
+	slug := backfillScratchSlug(t)
+	schema, err := models.SchemaName(slug)
+	require.NoError(t, err)
+	backfillRegisterTenant(t, ctx, admin, slug, schema)
+	backfillAgedSchema(t, ctx, admin, slug, schema)
+	require.Equal(t, 1, backfillTableCount(t, ctx, admin, schema),
+		"fixture must start with only the users table")
+
+	var out bytes.Buffer
+	sum, err := Run(ctx, admin, Options{Slug: slug}, &out)
+	require.NoError(t, err)
+	require.Contains(t, out.String(), "slug="+slug+" result=converged")
+	require.Equal(t, 1, sum.Converged)
+	require.Equal(t, len(models.TenantModels()), backfillTableCount(t, ctx, admin, schema),
+		"every TenantModels() table must exist after the backfill run")
+
+	// The aged row survived, and the 125r pair converged too
+	// (the composed column pass ran after table creation).
+	var n int
+	require.NoError(t, admin.QueryRowContext(ctx,
+		`SELECT count(*) FROM "`+schema+`"."users" WHERE wrapped_crk = ?`, []byte("aged-crk")).Scan(&n))
+	require.Equal(t, 1, n, "the pre-existing row must survive the composed run")
+	require.Equal(t, 1, backfillColumnCount(t, ctx, admin, schema, "users", "wrapped_kek_identity"),
+		"the column pass must still converge the aged users table")
+}
+
+// TestBackfillMissingTablesIdempotent (AC6): a second apply is
+// already-converged, reports zero missing tables/columns, and
+// moves no rows.
+func TestBackfillMissingTablesIdempotent(t *testing.T) {
+	ctx := context.Background()
+	pingBackfillVenue(t, ctx)
+	admin := openBackfillAdmin(t)
+
+	slug := backfillScratchSlug(t)
+	schema, err := models.SchemaName(slug)
+	require.NoError(t, err)
+	backfillRegisterTenant(t, ctx, admin, slug, schema)
+	backfillAgedSchema(t, ctx, admin, slug, schema)
+
+	_, err = Run(ctx, admin, Options{Slug: slug}, &bytes.Buffer{})
+	require.NoError(t, err)
+	tablesAfterFirst := backfillTableCount(t, ctx, admin, schema)
+
+	var out bytes.Buffer
+	sum, err := Run(ctx, admin, Options{Slug: slug}, &out)
+	require.NoError(t, err)
+	require.Contains(t, out.String(), "backfill done: tenants=1 already-converged=1 converged=0 needs-convergence=0 failed=0")
+	require.Equal(t, 1, sum.AlreadyConverged)
+
+	missing, err := models.TenantMissingTables(ctx, admin, schema)
+	require.NoError(t, err)
+	require.Empty(t, missing, "missing-tables must be 0 after convergence")
+	needs, err := models.TenantSchemaNeedsColumnConvergence(ctx, admin, schema)
+	require.NoError(t, err)
+	require.False(t, needs, "missing-columns must be 0 after convergence")
+	require.Equal(t, tablesAfterFirst, backfillTableCount(t, ctx, admin, schema),
+		"the second run must not change the table count")
+	var n int
+	require.NoError(t, admin.QueryRowContext(ctx,
+		`SELECT count(*) FROM "`+schema+`"."users" WHERE wrapped_crk = ?`, []byte("aged-crk")).Scan(&n))
+	require.Equal(t, 1, n, "the second run must not move rows")
+}
+
+// TestBackfillDryRunReportsMissingTables (AC7): a dry run
+// against a missing-table tenant names the missing tables,
+// reports needs-convergence, and writes nothing.
+func TestBackfillDryRunReportsMissingTables(t *testing.T) {
+	ctx := context.Background()
+	pingBackfillVenue(t, ctx)
+	admin := openBackfillAdmin(t)
+
+	slug := backfillScratchSlug(t)
+	schema, err := models.SchemaName(slug)
+	require.NoError(t, err)
+	backfillRegisterTenant(t, ctx, admin, slug, schema)
+	backfillAgedSchema(t, ctx, admin, slug, schema)
+	before := backfillTableCount(t, ctx, admin, schema)
+
+	var out bytes.Buffer
+	sum, err := Run(ctx, admin, Options{Slug: slug, DryRun: true}, &out)
+	require.NoError(t, err)
+	require.Contains(t, out.String(), "slug="+slug+" result=needs-convergence")
+	require.Contains(t, out.String(), "missing-tables=",
+		"the dry-run line must name the missing tables")
+	require.Contains(t, out.String(), "orgs",
+		"orgs (the TKT-317 table) must be named among the missing tables")
+	require.Equal(t, 1, sum.NeedsConvergence)
+	require.Equal(t, before, backfillTableCount(t, ctx, admin, schema),
+		"dry-run must not write: the table count is unchanged")
+}
+
+// TestBackfillMissingSchemaFailsLoud (AC8): a registered slug
+// whose schema does not exist fails with an error naming the
+// schema and creates no schema.
+func TestBackfillMissingSchemaFailsLoud(t *testing.T) {
+	ctx := context.Background()
+	pingBackfillVenue(t, ctx)
+	admin := openBackfillAdmin(t)
+
+	slug := backfillScratchSlug(t) + "-noschema"
+	schema, err := models.SchemaName(slug)
+	require.NoError(t, err)
+	backfillRegisterTenant(t, ctx, admin, slug, schema)
+	// The schema is deliberately never created.
+
+	var out bytes.Buffer
+	_, err = Run(ctx, admin, Options{Slug: slug}, &out)
+	require.Error(t, err, "apply against a missing schema must fail (the CLI maps it to exit 1)")
+	require.Contains(t, err.Error(), schema,
+		"the failure must name the missing schema, got: %v", err)
+	require.Contains(t, out.String(), "slug="+slug+" result=failed")
+
+	exists, err := schemaExists(ctx, admin, schema)
+	require.NoError(t, err)
+	require.False(t, exists, "the failed run must not create the schema")
+}

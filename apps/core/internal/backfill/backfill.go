@@ -2,13 +2,14 @@
 // `admin tenant backfill-columns` (TKT-262a).
 //
 // Both operator entry points — the admin CLI and the core dev boot
-// auto-backfill — converge tenant schemas through the single models
-// pass (models.EnsureTenantColumns, with the probe
-// models.TenantSchemaNeedsColumnConvergence for dry-run). This package
-// is only the loop around that call: slug resolution, the --all
+// auto-backfill — converge tenant schemas through the models
+// passes (models.EnsureTenantMissingTables for absent tables,
+// models.EnsureTenantColumns for missing columns, with the
+// models probes for dry-run; TKT-262b). This package
+// is only the loop around those calls: slug resolution, the --all
 // listing from public.tenants, per-slug output lines, and the
-// exit-code mapping. It contains no additive-column logic of its
-// own — no additive-column rendering, no catalog diff,
+// exit-code mapping. It contains no table/column logic of its
+// own — no table/column rendering, no catalog diff,
 // no column-catalog reader.
 package backfill
 
@@ -18,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/csprng/core/internal/models"
 	"github.com/uptrace/bun"
@@ -164,8 +166,12 @@ func processSlug(ctx context.Context, db *bun.DB, slug string, dryRun bool, out 
 }
 
 // probeSlug prints the dry-run verdict for one slug: probe the
-// models pass (write nothing) and report needs-convergence,
-// converged, or missing-schema.
+// models passes (write nothing) and report needs-convergence,
+// converged, or missing-schema. Needs-convergence covers BOTH
+// drift shapes (TKT-262b): missing TenantModels() tables
+// (named in the line, sorted) and missing model columns on
+// present tables — a tenant with only missing tables reports
+// needs-convergence here, never converged.
 func probeSlug(ctx context.Context, db *bun.DB, slug, schema string, out io.Writer, sum *Summary) error {
 	exists, err := schemaExists(ctx, db, schema)
 	if err != nil {
@@ -178,14 +184,24 @@ func probeSlug(ctx context.Context, db *bun.DB, slug, schema string, out io.Writ
 		sum.NeedsConvergence++
 		return nil
 	}
-	needs, err := models.TenantSchemaNeedsColumnConvergence(ctx, db, schema)
+	missingTables, err := models.TenantMissingTables(ctx, db, schema)
 	if err != nil {
 		fmt.Fprintf(out, "slug=%s result=failed err=%v\n", slug, err)
 		sum.Failed++
 		return err
 	}
-	if needs {
-		fmt.Fprintf(out, "slug=%s result=needs-convergence\n", slug)
+	needsColumns, err := models.TenantSchemaNeedsColumnConvergence(ctx, db, schema)
+	if err != nil {
+		fmt.Fprintf(out, "slug=%s result=failed err=%v\n", slug, err)
+		sum.Failed++
+		return err
+	}
+	if len(missingTables) > 0 || needsColumns {
+		if len(missingTables) > 0 {
+			fmt.Fprintf(out, "slug=%s result=needs-convergence missing-tables=%s\n", slug, strings.Join(missingTables, ","))
+		} else {
+			fmt.Fprintf(out, "slug=%s result=needs-convergence\n", slug)
+		}
 		sum.NeedsConvergence++
 		return nil
 	}
@@ -194,13 +210,14 @@ func probeSlug(ctx context.Context, db *bun.DB, slug, schema string, out io.Writ
 	return nil
 }
 
-// applySlug converges one slug through models.EnsureTenantColumns.
-// The probe runs first only to count already-converged versus
-// newly-converged; the pass itself is the single models call. A
-// missing schema probes false (the probe treats missing tables as
-// broken provisioning, never drift), so existence is checked first:
-// an apply against a missing schema reports failed, never
-// converged.
+// applySlug converges one slug through the two models passes,
+// composed (TKT-262b): EnsureTenantMissingTables first (creates
+// absent TenantModels() tables + registries), then
+// EnsureTenantColumns (adds missing columns to present tables).
+// The probes run first only to count already-converged versus
+// newly-converged; the passes are the only writers. A missing
+// schema is checked first: an apply against it reports failed
+// via the table pass's schema-naming error, never converged.
 func applySlug(ctx context.Context, db *bun.DB, slug, schema string, out io.Writer, sum *Summary) error {
 	exists, err := schemaExists(ctx, db, schema)
 	if err != nil {
@@ -211,7 +228,7 @@ func applySlug(ctx context.Context, db *bun.DB, slug, schema string, out io.Writ
 	if !exists {
 		// Let the models pass produce the error so the failure
 		// line carries the real cause, not a paraphrase.
-		applyErr := models.EnsureTenantColumns(ctx, db, slug)
+		applyErr := models.EnsureTenantMissingTables(ctx, db, slug)
 		if applyErr == nil {
 			applyErr = fmt.Errorf("backfill: schema %q missing", schema)
 		}
@@ -219,16 +236,27 @@ func applySlug(ctx context.Context, db *bun.DB, slug, schema string, out io.Writ
 		sum.Failed++
 		return applyErr
 	}
-	needs, err := models.TenantSchemaNeedsColumnConvergence(ctx, db, schema)
+	missingTables, err := models.TenantMissingTables(ctx, db, schema)
 	if err != nil {
 		fmt.Fprintf(out, "slug=%s result=failed err=%v\n", slug, err)
 		sum.Failed++
 		return err
 	}
-	if !needs {
+	needsColumns, err := models.TenantSchemaNeedsColumnConvergence(ctx, db, schema)
+	if err != nil {
+		fmt.Fprintf(out, "slug=%s result=failed err=%v\n", slug, err)
+		sum.Failed++
+		return err
+	}
+	if len(missingTables) == 0 && !needsColumns {
 		fmt.Fprintf(out, "slug=%s result=converged\n", slug)
 		sum.AlreadyConverged++
 		return nil
+	}
+	if err := models.EnsureTenantMissingTables(ctx, db, slug); err != nil {
+		fmt.Fprintf(out, "slug=%s result=failed err=%v\n", slug, err)
+		sum.Failed++
+		return err
 	}
 	if err := models.EnsureTenantColumns(ctx, db, slug); err != nil {
 		fmt.Fprintf(out, "slug=%s result=failed err=%v\n", slug, err)

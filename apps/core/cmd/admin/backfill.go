@@ -1,11 +1,13 @@
 // admin tenant backfill-columns — operator CLI for converging an
 // existing tenant schema (or every tenant schema) to the model
-// column shape.
+// table + column shape.
 //
 // The handler here is thin by design (flag parsing, validation,
 // dial, exit codes) — the loop lives in internal/backfill, and the
-// convergence itself is the single models pass
-// (models.EnsureTenantColumns, with the models probe for --dry-run).
+// convergence itself is the two models passes composed
+// (models.EnsureTenantMissingTables for absent tables,
+// models.EnsureTenantColumns for missing columns, with the models
+// probes for --dry-run; TKT-262b).
 // No DDL is rendered here.
 //
 // Exit codes: 0 = complete (every addressed tenant converged, or
@@ -31,14 +33,20 @@ import (
 func newBackfillCmd() *cobra.Command {
 	backfillCmd := &cobra.Command{
 		Use:   "backfill-columns",
-		Short: "Converge tenant schema columns to the model shape",
-		Long: `Converge existing tenant schemas to the model column shape.
+		Short: "Converge tenant schema tables + columns to the model shape",
+		Long: `Converge existing tenant schemas to the model table + column shape.
 
-Runs the models additive-column pass (models.EnsureTenantColumns)
-for one tenant (--slug) or every tenant in public.tenants (--all).
+Runs the models passes composed (models.EnsureTenantMissingTables
+for absent TenantModels() tables, then
+models.EnsureTenantColumns for missing model columns) for one
+tenant (--slug) or every tenant in public.tenants (--all).
 Idempotent: re-runs report already-converged and change nothing.
+A missing schema is never created (broken provisioning stays
+loud); database extensions are never installed by this door.
 
---dry-run probes and prints the plan without writing. --all
+--dry-run probes and prints the plan without writing; a tenant
+with missing tables reports needs-convergence and names them
+(missing-tables=...). --all
 continues past a failing tenant, prints the summary, and exits 1
 if any tenant failed.
 
