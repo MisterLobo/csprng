@@ -100,16 +100,17 @@ describe('provider-journey client (TKT-293c)', () => {
       'declineInvite',
       'getProfile',
       'saveProfile',
-      'submitEvidence',
+      'fetchIntakeRequirements',
+      'submitIntakeEvidence',
     ]) {
       expect(apiSource).toContain(method);
     }
   });
 
-  it('TestClientHasSixteenContracts — the call-site count is 16', () => {
+  it('TestClientHasSeventeenContracts — the call-site count is 17', () => {
     const callSites = apiSource
       .split('\n')
-      .filter((line) => /return (await )?request</.test(line));
-    expect(callSites.length).toBe(16);
+      .filter((line) => /return (await )?request/.test(line));
+    expect(callSites.length).toBe(17);
   });
 });

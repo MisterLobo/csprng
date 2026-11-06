@@ -403,18 +403,40 @@ export const providerClient = providerApi;
 export const apiClient = providerApi;
 export const client = providerApi;
 
-/** Submit an evidence bundle for a self‑join applicant.
- *  NOT_YET_SERVED — no evidence_ref column + the intake's policy; blocked by TKT-103d / TKT-103f.
- *  The backend stores the reference (URL‑string) in the membership's
- *  `evidence_ref` column and returns the newly‑created membership id.
+export const INTAKE_PATH = '/providers/join/evidence';
+
+export interface IntakeRequirements {
+  key: string;
+  label: string;
+  expires: boolean;
+}
+
+export interface IntakeResponse {
+  vertical: string;
+  requirements: IntakeRequirements[];
+  missing: string[];
+  attached: boolean;
+}
+
+export interface IntakeRequest {
+  evidence: Record<string, string>;
+}
+
+/** Fetch the effective intake requirement list (TKT-103f, TKT-103d §2).
+ *  NOT_YET_SERVED — TKT-103f: the intake route is the uncut transport ticket's slice.
  */
-export async function submitEvidence(evidence: {
-  licenseNumber: string;
-  certificationBody: string;
-  expiryDate: string;
-}): Promise<{ membershipId: string }> {
-  return await request<{ membershipId: string }>('/providers/join/evidence', {
+export async function fetchIntakeRequirements(): Promise<IntakeResponse> {
+  return request<IntakeResponse>(INTAKE_PATH, { method: 'GET' });
+}
+
+/** Submit typed evidence keyed by requirement key (TKT-103f, TKT-103d §2).
+ *  NOT_YET_SERVED — TKT-103f: the intake route is the uncut transport ticket's slice.
+ */
+export async function submitIntakeEvidence(
+  intakeRequest: IntakeRequest,
+): Promise<IntakeResponse> {
+  return request<IntakeResponse>(INTAKE_PATH, {
     method: 'POST',
-    body: evidence,
+    body: intakeRequest,
   });
 }

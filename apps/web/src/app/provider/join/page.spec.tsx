@@ -1,7 +1,11 @@
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { useRouter } from 'next/navigation';
 import SelfJoinPage from './page';
-import { JourneyApiError, submitEvidence } from '@/lib/provider-journey/api';
+import {
+  JourneyApiError,
+  fetchIntakeRequirements,
+  submitIntakeEvidence,
+} from '@/lib/provider-journey/api';
 import { MOBILE_EDITOR_VIEWPORT_WIDTH } from '../availability/mobile-editor';
 
 jest.mock('next/navigation', () => ({
@@ -12,12 +16,25 @@ jest.mock('@/lib/provider-journey/api', () => {
   const actual = jest.requireActual('@/lib/provider-journey/api');
   return {
     ...actual,
-    submitEvidence: jest.fn(),
+    fetchIntakeRequirements: jest.fn(),
+    submitIntakeEvidence: jest.fn(),
   };
 });
 
 const mockPush = jest.fn();
-const mockSubmitEvidence = submitEvidence as jest.Mock;
+const mockFetch = fetchIntakeRequirements as jest.Mock;
+const mockSubmit = submitIntakeEvidence as jest.Mock;
+
+const regulated = {
+  vertical: 'healthcare',
+  requirements: [
+    { key: 'license_number', label: 'License number', expires: false },
+    { key: 'certification_body', label: 'Certification body', expires: false },
+    { key: 'license_expiry', label: 'Expiry date', expires: true },
+  ],
+  missing: [],
+  attached: true,
+};
 
 beforeEach(() => {
   // Ensure jsdom viewport is set to the constant used by AC6
@@ -27,8 +44,10 @@ beforeEach(() => {
     replace: jest.fn(),
   });
   mockPush.mockClear();
-  mockSubmitEvidence.mockReset();
-  mockSubmitEvidence.mockResolvedValue({ membershipId: 'm-1' });
+  mockFetch.mockReset();
+  mockSubmit.mockReset();
+  mockFetch.mockResolvedValue(regulated);
+  mockSubmit.mockResolvedValue({ ...regulated, missing: [] });
 });
 
 afterEach(() => {
@@ -47,8 +66,9 @@ function fillEvidenceBundle() {
   });
 }
 
-test('AC1 – self‑join renders without an invite token', () => {
+test('AC1 – self‑join renders without an invite token', async () => {
   render(<SelfJoinPage />);
+  await waitFor(() => expect(mockFetch).toHaveBeenCalled());
   // page has no token input; just verify it mounts
   screen.getByRole('heading', { name: 'Self‑join intake' });
   expect(screen.queryByLabelText(/token/i)).toBeNull();
@@ -62,13 +82,16 @@ test('AC6 – viewport constant ≤480 is asserted', () => {
 
 test('AC1 – submit sends the evidence bundle and routes to profile on accept', async () => {
   render(<SelfJoinPage />);
+  await screen.findByLabelText(/license number/i);
   fillEvidenceBundle();
   fireEvent.click(screen.getByRole('button', { name: /submit/i }));
   await waitFor(() =>
-    expect(mockSubmitEvidence).toHaveBeenCalledWith({
-      licenseNumber: 'LIC-123',
-      certificationBody: 'Board of Examples',
-      expiryDate: '2027-01-31',
+    expect(mockSubmit).toHaveBeenCalledWith({
+      evidence: {
+        license_number: 'LIC-123',
+        certification_body: 'Board of Examples',
+        license_expiry: '2027-01-31',
+      },
     }),
   );
   await waitFor(() =>
@@ -78,18 +101,20 @@ test('AC1 – submit sends the evidence bundle and routes to profile on accept',
 
 test('AC1 – empty submit shows the required-fields error without calling the API', async () => {
   render(<SelfJoinPage />);
+  await screen.findByLabelText(/license number/i);
   fireEvent.click(screen.getByRole('button', { name: /submit/i }));
   const alert = await screen.findByRole('alert');
   expect(alert.textContent).toBe('All fields are required.');
-  expect(mockSubmitEvidence).not.toHaveBeenCalled();
+  expect(mockSubmit).not.toHaveBeenCalled();
   expect(mockPush).not.toHaveBeenCalled();
 });
 
 test('AC1 – JourneyApiError message surfaces on reject', async () => {
-  mockSubmitEvidence.mockRejectedValueOnce(
+  mockSubmit.mockRejectedValueOnce(
     new JourneyApiError('denied', 'Submission denied.', 403),
   );
   render(<SelfJoinPage />);
+  await screen.findByLabelText(/license number/i);
   fillEvidenceBundle();
   fireEvent.click(screen.getByRole('button', { name: /submit/i }));
   const alert = await screen.findByRole('alert');
@@ -98,8 +123,9 @@ test('AC1 – JourneyApiError message surfaces on reject', async () => {
 });
 
 test('AC1 – unknown failures surface a generic message', async () => {
-  mockSubmitEvidence.mockRejectedValueOnce(new Error('boom'));
+  mockSubmit.mockRejectedValueOnce(new Error('boom'));
   render(<SelfJoinPage />);
+  await screen.findByLabelText(/license number/i);
   fillEvidenceBundle();
   fireEvent.click(screen.getByRole('button', { name: /submit/i }));
   const alert = await screen.findByRole('alert');

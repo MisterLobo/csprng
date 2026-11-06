@@ -1,26 +1,55 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { JourneyApiError, submitEvidence } from '@/lib/provider-journey/api';
+import {
+  JourneyApiError,
+  fetchIntakeRequirements,
+  submitIntakeEvidence,
+  type IntakeResponse,
+} from '@/lib/provider-journey/api';
 
 export default function SelfJoinPage() {
   const router = useRouter();
-  const [licenseNumber, setLicenseNumber] = useState('');
-  const [certificationBody, setCertificationBody] = useState('');
-  const [expiryDate, setExpiryDate] = useState('');
+  const [intake, setIntake] = useState<IntakeResponse | null>(null);
+  const [values, setValues] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
 
-  const handleSubmit = async (evidence: {
-    licenseNumber: string;
-    certificationBody: string;
-    expiryDate: string;
-  }) => {
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetchIntakeRequirements();
+        if (!cancelled) setIntake(res);
+      } catch (e) {
+        if (!cancelled) {
+          setErrors([
+            e instanceof JourneyApiError ? e.message : 'Unknown error',
+          ]);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const requirements = intake?.requirements ?? [];
+  const missing = intake?.missing ?? [];
+
+  const handleSubmit = async (evidence: Record<string, string>) => {
     setLoading(true);
     setErrors([]);
     try {
-      await submitEvidence(evidence);
+      const res = await submitIntakeEvidence({ evidence });
+      if (res.missing && res.missing.length > 0) {
+        setIntake(res);
+        setErrors(
+          res.missing.map((key) => `Missing required evidence: ${key}`),
+        );
+        return;
+      }
       router.push('/provider/profile');
     } catch (e) {
       setErrors([e instanceof JourneyApiError ? e.message : 'Unknown error']);
@@ -34,64 +63,71 @@ export default function SelfJoinPage() {
       <h2 className="text-xl font-semibold">Self‑join intake</h2>
       <p className="text-sm text-muted-foreground">
         No invite token is required. Provide the evidence requested by the
-        platform (license, certification body, expiry date). After submission
-        you will be routed to the provider profile page.
+        platform. After submission you will be routed to the provider profile
+        page.
       </p>
 
       <form
         noValidate
         onSubmit={(e) => {
           e.preventDefault();
-          const license = licenseNumber.trim();
-          const certBody = certificationBody.trim();
-          const expDate = expiryDate.trim();
-          if (!license || !certBody || !expDate) {
-            setErrors(['All fields are required.']);
-            return;
+          const evidence: Record<string, string> = {};
+          for (const req of requirements) {
+            const val = (values[req.key] ?? '').trim();
+            if (!val) {
+              setErrors(['All fields are required.']);
+              return;
+            }
+            evidence[req.key] = val;
           }
-          handleSubmit({
-            licenseNumber: license,
-            certificationBody: certBody,
-            expiryDate: expDate,
-          });
+          handleSubmit(evidence);
         }}
         className="space-y-4"
       >
-        <div className="space-y-2">
-          <label className="block text-sm font-medium">
-            License number
-            <input
-              type="text"
-              name="license"
-              required
-              value={licenseNumber}
-              onChange={(e) => setLicenseNumber(e.target.value)}
-              className="mt-1 block w-full rounded border px-3 py-2"
-            />
-          </label>
-          <label className="block text-sm font-medium">
-            Certification body
-            <input
-              type="text"
-              name="cert-body"
-              required
-              value={certificationBody}
-              onChange={(e) => setCertificationBody(e.target.value)}
-              className="mt-1 block w-full rounded border px-3 py-2"
-            />
-          </label>
-          <label className="block text-sm font-medium">
-            Expiry date (YYYY‑MM‑DD)
-            <input
-              type="date"
-              name="exp-date"
-              required
-              value={expiryDate}
-              onChange={(e) => setExpiryDate(e.target.value)}
-              className="mt-1 block w-full rounded border px-3 py-2"
-            />
-          </label>
-        </div>
+        {intake && requirements.length > 0 ? (
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">Evidence requested</legend>
+            {requirements.map((req) => (
+              <div key={req.key} className="space-y-2">
+                <label
+                  htmlFor={`evidence-${req.key}`}
+                  className="block text-sm font-medium"
+                >
+                  {req.label}
+                  <input
+                    id={`evidence-${req.key}`}
+                    type={req.expires ? 'date' : 'text'}
+                    name={req.key}
+                    required
+                    value={values[req.key] ?? ''}
+                    onChange={(e) =>
+                      setValues((prev) => ({
+                        ...prev,
+                        [req.key]: e.target.value,
+                      }))
+                    }
+                    className="mt-1 block w-full rounded border px-3 py-2"
+                  />
+                </label>
+              </div>
+            ))}
+          </fieldset>
+        ) : null}
+
+        {intake && requirements.length === 0 && intake.attached ? (
+          <p className="text-sm text-muted-foreground">
+            No documents are required. You can confirm your details without
+            additional evidence.
+          </p>
+        ) : null}
+
+        {intake && requirements.length === 0 && !intake.attached ? (
+          <p className="text-sm text-muted-foreground">
+            The marketplace&rsquo;s requirements are asked once the provider
+            joins a marketplace. You can continue now; we will ask for any
+            required evidence at attach, not now.
+          </p>
+        ) : null}
 
         <div>
           <button
@@ -114,11 +150,17 @@ export default function SelfJoinPage() {
         </p>
       ) : null}
 
-      {errors.length > 0 && (
+      {missing.length > 0 ? (
+        <div role="alert" className="text-sm text-red-600">
+          {missing.join(', ')}
+        </div>
+      ) : null}
+
+      {errors.length > 0 ? (
         <div role="alert" className="text-sm text-red-600">
           {errors.join(', ')}
         </div>
-      )}
+      ) : null}
     </section>
   );
 }

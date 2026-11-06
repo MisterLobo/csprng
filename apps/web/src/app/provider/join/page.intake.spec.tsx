@@ -1,0 +1,195 @@
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { useRouter } from 'next/navigation';
+import SelfJoinPage from './page';
+import {
+  fetchIntakeRequirements,
+  submitIntakeEvidence,
+  type IntakeResponse,
+} from '@/lib/provider-journey/api';
+
+jest.mock('next/navigation', () => ({
+  useRouter: jest.fn(),
+}));
+
+jest.mock('@/lib/provider-journey/api', () => {
+  const actual = jest.requireActual('@/lib/provider-journey/api');
+  return {
+    ...actual,
+    fetchIntakeRequirements: jest.fn(),
+    submitIntakeEvidence: jest.fn(),
+  };
+});
+
+const mockPush = jest.fn();
+const mockFetch = fetchIntakeRequirements as jest.Mock;
+const mockSubmit = submitIntakeEvidence as jest.Mock;
+
+function intakeResponse(
+  overrides: Partial<IntakeResponse> = {},
+): IntakeResponse {
+  return {
+    vertical: 'general',
+    requirements: [],
+    missing: [],
+    attached: true,
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  (useRouter as jest.Mock).mockReturnValue({
+    push: mockPush,
+    replace: jest.fn(),
+  });
+  mockPush.mockClear();
+  mockFetch.mockReset();
+  mockSubmit.mockReset();
+  mockSubmit.mockResolvedValue(intakeResponse());
+});
+
+afterEach(() => {
+  jest.resetAllMocks();
+});
+
+test('renders no vertical input and submits only the evidence key', async () => {
+  mockFetch.mockResolvedValue(
+    intakeResponse({
+      requirements: [
+        {
+          key: 'license_number',
+          label: 'Professional license number',
+          expires: false,
+        },
+      ],
+    }),
+  );
+  render(<SelfJoinPage />);
+  const input = await screen.findByLabelText('Professional license number');
+  expect(input.getAttribute('name')).toBe('license_number');
+  expect(screen.queryByRole('textbox', { name: /vertical/i })).toBeNull();
+  for (const el of document.querySelectorAll('input')) {
+    expect(el.getAttribute('name')).not.toBe('vertical');
+    expect(el.getAttribute('name')).not.toBe('industry');
+  }
+  fireEvent.change(input, { target: { value: 'LIC-123' } });
+  fireEvent.click(screen.getByRole('button', { name: /submit/i }));
+  await waitFor(() => expect(mockSubmit).toHaveBeenCalled());
+  const body = mockSubmit.mock.calls[0][0];
+  expect(Object.keys(body)).toEqual(['evidence']);
+  expect(body.evidence).toEqual({ license_number: 'LIC-123' });
+});
+
+test('renders requirement list inputs by key and label', async () => {
+  mockFetch.mockResolvedValue(
+    intakeResponse({
+      requirements: [
+        {
+          key: 'license_number',
+          label: 'Professional license number',
+          expires: true,
+        },
+      ],
+    }),
+  );
+  render(<SelfJoinPage />);
+  const input = await screen.findByLabelText('Professional license number');
+  expect(input.getAttribute('name')).toBe('license_number');
+  const fieldset = input.closest('fieldset');
+  expect(fieldset).not.toBeNull();
+  expect(fieldset?.querySelector('legend')).not.toBeNull();
+});
+
+test('renders date input for expiring requirement', async () => {
+  mockFetch.mockResolvedValue(
+    intakeResponse({
+      requirements: [
+        { key: 'license_expiry', label: 'License expiry', expires: true },
+      ],
+    }),
+  );
+  render(<SelfJoinPage />);
+  const input = await screen.findByLabelText('License expiry');
+  expect(input.getAttribute('type')).toBe('date');
+});
+
+test('renders self-attestation copy when attached with empty requirements', async () => {
+  mockFetch.mockResolvedValue(
+    intakeResponse({ requirements: [], attached: true }),
+  );
+  render(<SelfJoinPage />);
+  const copy = await screen.findByText(/No documents are required/);
+  expect(copy).not.toBeNull();
+  expect(document.querySelectorAll('input')).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: /submit/i }));
+  await waitFor(() =>
+    expect(mockSubmit).toHaveBeenCalledWith({ evidence: {} }),
+  );
+});
+
+test('renders unattached copy when unattached with empty requirements', async () => {
+  mockFetch.mockResolvedValue(
+    intakeResponse({ requirements: [], attached: false }),
+  );
+  render(<SelfJoinPage />);
+  const copy = await screen.findByText(
+    /requirements are asked once the provider joins a marketplace/,
+  );
+  expect(copy).not.toBeNull();
+  expect(document.querySelectorAll('input')).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: /submit/i }));
+  await waitFor(() =>
+    expect(mockSubmit).toHaveBeenCalledWith({ evidence: {} }),
+  );
+});
+
+test('submits evidence keyed by requirement key', async () => {
+  mockFetch.mockResolvedValue(
+    intakeResponse({
+      requirements: [
+        {
+          key: 'license_number',
+          label: 'Professional license number',
+          expires: false,
+        },
+        {
+          key: 'certification_body',
+          label: 'Certification body',
+          expires: false,
+        },
+      ],
+    }),
+  );
+  render(<SelfJoinPage />);
+  fireEvent.change(
+    await screen.findByLabelText('Professional license number'),
+    {
+      target: { value: 'LIC-123' },
+    },
+  );
+  fireEvent.change(screen.getByLabelText('Certification body'), {
+    target: { value: 'Board of Examples' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: /submit/i }));
+  await waitFor(() =>
+    expect(mockSubmit).toHaveBeenCalledWith({
+      evidence: {
+        license_number: 'LIC-123',
+        certification_body: 'Board of Examples',
+      },
+    }),
+  );
+});
+
+test('renders missing key in alert region', async () => {
+  mockFetch.mockResolvedValue(
+    intakeResponse({
+      requirements: [
+        { key: 'license_expiry', label: 'License expiry', expires: true },
+      ],
+      missing: ['license_expiry'],
+    }),
+  );
+  render(<SelfJoinPage />);
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toContain('license_expiry');
+});
