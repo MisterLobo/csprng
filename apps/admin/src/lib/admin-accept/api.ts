@@ -25,6 +25,7 @@
 
 import { JourneyApiError } from '../tenant-journey/api';
 import { attachCsrfToken, opsBase } from '../tenant-journey/api';
+import { setBootstrapCredential } from '../tenant-journey/bootstrap-credential';
 import {
   finishOpaqueRegistration,
   initOpaque,
@@ -44,6 +45,7 @@ export interface AdminInviteContext {
 
 export interface AcceptResult {
   tenant_slug: string;
+  bootstrap_credential?: string;
 }
 
 /** Gateway base; same-origin by construction. */
@@ -220,5 +222,18 @@ export async function acceptAdminInvite(
       res.status,
     );
   }
-  return (await res.json()) as AcceptResult;
+  const result = (await res.json()) as AcceptResult;
+  // Stage the bootstrap credential (TKT-320 Item 2), mirroring the web
+  // register call site: guarded, best-effort — accept success never
+  // depends on staging, and this runs before the caller redirects into
+  // the onboarding wizard, which reads via getBootstrapCredential().
+  try {
+    if (result.bootstrap_credential) {
+      setBootstrapCredential(result.bootstrap_credential);
+    }
+  } catch {
+    // Staging failed — the wizard reads find nothing and proceed; the
+    // accept itself has already succeeded server-side.
+  }
+  return result;
 }

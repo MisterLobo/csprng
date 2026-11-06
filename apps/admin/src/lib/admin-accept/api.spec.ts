@@ -30,6 +30,7 @@ import {
   produceRegistrationRecord,
 } from './api';
 import { CSRF_COOKIE_NAME, JourneyApiError } from '../tenant-journey/api';
+import { getBootstrapCredential } from '../tenant-journey/bootstrap-credential';
 
 function jsonResponse(status: number, body: unknown): Response {
   return {
@@ -299,5 +300,30 @@ describe('admin-accept client', () => {
     expect((err as JourneyApiError).message).toBe(GENERIC_ACCEPT_DENIAL);
     expect((err as JourneyApiError).code).toBe('invalid_or_expired');
     expect((err as JourneyApiError).message).not.toContain('envelope');
+  });
+
+  it('stores the accept-response bootstrap credential in sessionStorage (TKT-320 Item 2)', async () => {
+    setCsrfCookie('csrf-token-bootstrap');
+    window.sessionStorage.clear();
+    global.fetch = jest.fn(async () =>
+      jsonResponse(200, {
+        tenant_slug: 'acme',
+        bootstrap_credential: 'bootstrap-cred-abc123',
+      }),
+    ) as unknown as typeof fetch;
+
+    const out = await acceptAdminInvite(
+      'tok-123',
+      'dev@acme.example',
+      'opaque-record-envelope',
+    );
+    expect(out.bootstrap_credential).toBe('bootstrap-cred-abc123');
+    // Positive equality: the exact credential value is readable via the
+    // same helper the onboarding wizard reads through.
+    expect(window.sessionStorage.getItem('csprng.bootstrap_credential')).toBe(
+      'bootstrap-cred-abc123',
+    );
+    expect(getBootstrapCredential()).toBe('bootstrap-cred-abc123');
+    window.sessionStorage.clear();
   });
 });
