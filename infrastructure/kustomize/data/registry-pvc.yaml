@@ -1,0 +1,34 @@
+# In-cluster registry storage — lives in data/ (outside Tilt management),
+# applied by setup-local.sh step 4 (`kubectl apply -k
+# infrastructure/kustomize/data`) BEFORE the overlay/Tilt step, so
+# `tilt down` cannot delete it and pushed images survive registry pod
+# recreates, Tilt cycles, and node/cluster restarts. It does NOT survive
+# `k3d delete` / cluster delete (local-path volumes are node-local) —
+# after a cluster delete the PVC binds empty and the Tilt pgtest-image
+# hook repopulates csprng/pgtest:latest via Kaniko, as before.
+# Plain apply only, never --force (setup-local.sh step 4): a force-replace
+# would wipe the bound volume. Re-apply of the identical spec is a no-op.
+#
+# SIZE: 10Gi. postgres-data is 5Gi for a single dev database; the registry
+# caches the pgtest image (Percona 18.4 + AGE, several Gi of layers
+# uncompressed in registry storage) AND every Tilt docker_build push
+# (gateway/core/signal/ai/ops) — a local dev image cache, not prod
+# artifact storage, so 10Gi (2x postgres-data) is headroom, not a cap.
+# No storageClassName: resolves to the cluster default `local-path`
+# (rancher.io/local-path), exactly like every other PVC in this directory
+# (all bound as local-path in the live cluster).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: registry-data
+  namespace: csprng
+  labels:
+    environment: dev
+    app: registry
+    runtime: infra
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi

@@ -18,3 +18,4 @@ resources:
   - seaweedfs-filer-pvc.yaml
   - valkey-pvc.yaml
   - openbao-pvc.yaml
+  - registry-pvc.yaml

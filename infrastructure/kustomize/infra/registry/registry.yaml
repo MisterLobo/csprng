@@ -14,12 +14,18 @@
 # mirrors this DNS as insecure — see the Kaniko Job below and the
 # node-registries blocker note in the build report).
 #
-# STORAGE: emptyDir, deliberately NOT a PVC. This Deployment is in the
-# Tilt-managed infra set, and Tilt deletes everything it applies on
-# `tilt down` (Tiltfile storage rule, TKT-071) — a PVC here would come back
-# empty. Consequence: registry contents are lost when the pod is recreated;
-# rebuild/push again (Kaniko Job) after a recreate. Same trade-off as the
-# pgtest venue (emptyDir reset).
+# STORAGE: PVC `registry-data` (infrastructure/kustomize/data/registry-pvc.yaml,
+# 10Gi, RWO) — NOT emptyDir. The PVC lives OUTSIDE Tilt management (applied
+# by setup-local.sh step 4 via `kubectl apply -k infrastructure/kustomize/data`,
+# before the overlay/Tilt step), so `tilt down` cannot delete it: pushed
+# images survive registry pod recreates, Tilt cycles, and node/cluster
+# restarts. They do NOT survive cluster delete (local-path volumes are
+# node-local) — after `k3d delete` the PVC binds empty and the Tilt
+# pgtest-image hook (ensure-pgtest-image.sh + Kaniko Job) repopulates
+# csprng/pgtest:latest on the next tilt up, as before. The hook is a cheap
+# no-op (probe 200) whenever the PVC is warm. Unlike pgtest (emptyDir by
+# design — recreate IS the reset), the registry is a cache of expensive
+# rebuilds, so durability is the point here.
 #
 # ENDPOINTS (name the layer — ports.md rule 2):
 #   cluster-pull / Kaniko push: 10.43.109.94:5000 (pinned ClusterIP, no DNS)
@@ -72,7 +78,8 @@ spec:
             periodSeconds: 15
       volumes:
         - name: registry-data
-          emptyDir: {}
+          persistentVolumeClaim:
+            claimName: registry-data
 ---
 apiVersion: v1
 kind: Service
