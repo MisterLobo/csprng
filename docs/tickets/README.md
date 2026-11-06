@@ -560,3 +560,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-321e](TKT-321e-payments-readiness-breaker-prep.md) | Payments readiness — idempotency + breaker prep, TKT-156b-dependent (child of TKT-321) | feature | backend, security | draft | P4 |
 | [TKT-321f](TKT-321f-service-to-service-deadlines.md) | Service-to-service deadlines, missing timeouts, and dead-edge removal (child of TKT-321) | feature | backend, architecture, security | draft | P3 |
 | [TKT-322](TKT-322-registry-durability.md) | Registry durability + pgtest-image automation | feature | devops, database, dx | draft | P5 |
+| [TKT-323](TKT-323-cli-provider-invite-sender.md) | CLI command for sending tenant-local provider invite links (admin CLI wrapper over the journey invitation service) | feature | backend, security | draft | P3 |
