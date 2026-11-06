@@ -39,7 +39,9 @@ erDiagram
         TEXT schema_name "NN"
         TEXT status "NN, 7-value CHECK"
         TEXT plan "NN"
-        TEXT industry
+        TEXT industry "NN, CHECK 8 canonical keys (TKT-103g)"
+        TEXT industry_source "NULL=pre-migration, server-only (TKT-103g)"
+        TEXT requirement_list "NULL=no selected list (TKT-103g)"
         TEXT timezone
         TEXT currency
         TEXT website
@@ -411,6 +413,13 @@ erDiagram
         TEXT last_error
     }
 
+    tenant_policy_overrides {
+        UUID tenant_id PK
+        TEXT vertical PK
+        TEXT requirement_list "NN"
+        TEXT actor "NN"
+        TIMESTAMPTZ created_at "NN"
+    }
     tenant_bookings ||--o{ tenant_sessions : "logical booking_id UUID, no FK"
     tenant_bookings ||--o{ tenant_payment_events : "logical via booking_id UUID, no FK"
     tenant_providers ||--o{ tenant_bookings : "logical via provider_id UUID, no FK"
