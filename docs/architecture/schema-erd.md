@@ -273,7 +273,7 @@ erDiagram
         UUID id PK
         UUID user_id "NULL UNIQUE, logical, no FK (TKT-208b)"
         TEXT slug "UNIQUE NN"
-        TEXT org_id "NULL=independent"
+        TEXT org_id "NULL=independent; FK->orgs.id ON DELETE SET NULL (TKT-317, runtime-applied)"
         TEXT display_name "NN"
         TEXT bio "NULL=unset (TKT-050b)"
         TEXT avatar_url "NULL=unset, URL ref only (TKT-050b)"
@@ -360,6 +360,11 @@ erDiagram
         TIMESTAMPTZ created_at "NN"
         TIMESTAMPTZ updated_at "NN"
     }
+    tenant_orgs {
+        TEXT id PK
+        UUID tenant_id "NULL=non-tenant org; uuid.Nil=org-as-tenant; CHECK forbids any third value (TKT-317)"
+        TIMESTAMPTZ created_at "NN"
+    }
     tenant_search_audit_log {
         UUID id PK
         TEXT envelope_hash "NN"
@@ -417,6 +422,7 @@ erDiagram
     tenant_providers ||--o{ tenant_availability_blocks : "logical via provider_id UUID, no FK"
     tenant_providers ||--o{ tenant_availability_overrides : "logical via provider_id UUID, no FK"
     tenant_providers ||--|| tenant_provider_settings : "logical 1:1 via provider_id UUID, no FK"
+    tenant_orgs ||--o{ tenant_providers : "FK via org_id TEXT ON DELETE SET NULL (TKT-317)"
     tenant_audit_log ||--|| tenant_audit_log_outbox : "logical 1:1, UNIQUE, no FK"
     tenant_users {
         UUID id PK
