@@ -1,8 +1,12 @@
 /**
- * Provider-journey API client (TKT-050 org-member path).
+ * Provider-journey API client (TKT-050 org-member path; TKT-293c transport).
  *
- * Gateway is the only backend origin. Every function performs a real fetch;
- * backend-absent surfaces as a `JourneyApiError`.
+ * Calls go to the same-origin proxy at `/api/provider-journey` (which reads
+ * the `HttpOnly` `csprng_auth_token` cookie server-side and attaches the
+ * bearer), so a hard refresh no longer strands every authed call. A
+ * `NEXT_PUBLIC_GATEWAY_URL` override still targets the gateway directly
+ * (`<override>/api/v1`) for direct-gateway deployments. Every function
+ * performs a real fetch; backend-absent surfaces as a `JourneyApiError`.
  */
 
 export interface ErrorEnvelope {
@@ -40,8 +44,28 @@ export class JourneyApiError extends Error {
   }
 }
 
+/** Gateway-origin override for direct-gateway deployments (empty = proxy). */
 export function gatewayBase(): string {
   return process.env['NEXT_PUBLIC_GATEWAY_URL'] ?? '';
+}
+
+/**
+ * Base URL for provider-journey calls (TKT-293c). Defaults to the
+ * same-origin proxy; a `NEXT_PUBLIC_GATEWAY_URL` override targets the
+ * gateway directly.
+ */
+export function baseUrl(): string {
+  const override = process.env['NEXT_PUBLIC_GATEWAY_URL'];
+  return override ? `${override}/api/v1` : '/api/provider-journey';
+}
+
+/** Generate a per-call correlation id (`x-request-id`). */
+function newRequestId(): string {
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj && typeof cryptoObj.randomUUID === 'function') {
+    return cryptoObj.randomUUID();
+  }
+  return `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
 export interface RequestOptions {
@@ -50,18 +74,21 @@ export interface RequestOptions {
   bearer?: string | null;
   signal?: AbortSignal;
   idempotencyKey?: string;
+  requestId?: string;
 }
 
 async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const method = opts.method ?? 'GET';
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = {
+    'x-request-id': opts.requestId ?? newRequestId(),
+  };
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
   if (opts.bearer) headers['Authorization'] = `Bearer ${opts.bearer}`;
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
 
   let res: Response;
   try {
-    res = await fetch(`${gatewayBase()}/api/v1${path}`, {
+    res = await fetch(`${baseUrl()}${path}`, {
       method,
       headers,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
@@ -159,52 +186,47 @@ export interface AvailabilityList {
   settings?: ProviderSettings;
 }
 
-import { getCachedToken } from '@/lib/token-store';
-
-function bearer(): string | null {
-  return getCachedToken();
-}
-
 export const providerApi = {
   // Invite accept (org-member path).
+  // NOT_YET_SERVED — invitations wave-2 deferral owned by TKT-293 (ceremony ruling + x-app-slug; parent Risks open questions #1 and #2, wave 2 only).
   async getInviteContext(token: string): Promise<InviteContext> {
     return request<InviteContext>(`/invitations/${encode(token)}`, {
       method: 'GET',
     });
   },
+  // NOT_YET_SERVED — invitations wave-2 deferral owned by TKT-293 (ceremony ruling + x-app-slug; parent Risks open questions #1 and #2, wave 2 only).
   async acceptInvite(token: string): Promise<{ accepted: boolean }> {
     return request<{ accepted: boolean }>(
       `/invitations/${encode(token)}/accept`,
       {
         method: 'POST',
         body: {},
-        bearer: bearer(),
       },
     );
   },
+  // NOT_YET_SERVED — invitations wave-2 deferral owned by TKT-293 (ceremony ruling + x-app-slug; parent Risks open questions #1 and #2, wave 2 only).
   async declineInvite(token: string): Promise<{ declined: boolean }> {
     return request<{ declined: boolean }>(
       `/invitations/${encode(token)}/decline`,
       {
         method: 'POST',
         body: {},
-        bearer: bearer(),
       },
     );
   },
 
   // Profile.
+  // NOT_YET_SERVED — wave-2 scope choice, not absence of a store (profile store landed via TKT-050b; deferral recorded in TKT-293 P22).
   async getProfile(): Promise<ProviderProfile> {
     return request<ProviderProfile>('/provider/profile', {
       method: 'GET',
-      bearer: bearer(),
     });
   },
+  // NOT_YET_SERVED — wave-2 scope choice, not absence of a store (profile store landed via TKT-050b; deferral recorded in TKT-293 P22).
   async saveProfile(profile: ProviderProfile): Promise<ProviderProfile> {
     return request<ProviderProfile>('/provider/profile', {
       method: 'PUT',
       body: profile,
-      bearer: bearer(),
     });
   },
   async upsertProfile(profile: ProviderProfile): Promise<ProviderProfile> {
@@ -221,20 +243,17 @@ export const providerApi = {
   async listAvailability(): Promise<AvailabilityList> {
     return request<AvailabilityList>('/provider/availability', {
       method: 'GET',
-      bearer: bearer(),
     });
   },
   async getSettings(): Promise<ProviderSettings> {
     return request<ProviderSettings>('/provider/settings', {
       method: 'GET',
-      bearer: bearer(),
     });
   },
   async saveSettings(settings: ProviderSettings): Promise<ProviderSettings> {
     return request<ProviderSettings>('/provider/settings', {
       method: 'PUT',
       body: settings,
-      bearer: bearer(),
     });
   },
 
@@ -251,7 +270,6 @@ export const providerApi = {
       `/provider/availability/blocks/${encode(id)}`,
       {
         method: 'GET',
-        bearer: bearer(),
       },
     );
   },
@@ -262,7 +280,6 @@ export const providerApi = {
     return request<AvailabilityBlock>('/provider/availability/blocks', {
       method: 'POST',
       body: block,
-      bearer: bearer(),
       idempotencyKey,
     });
   },
@@ -284,7 +301,6 @@ export const providerApi = {
       {
         method: 'PATCH',
         body: block,
-        bearer: bearer(),
         idempotencyKey,
       },
     );
@@ -309,7 +325,6 @@ export const providerApi = {
       `/provider/availability/blocks/${encode(id)}`,
       {
         method: 'DELETE',
-        bearer: bearer(),
         idempotencyKey,
       },
     );
@@ -329,7 +344,6 @@ export const providerApi = {
     return request<AvailabilityOverride>('/provider/availability/overrides', {
       method: 'POST',
       body: ov,
-      bearer: bearer(),
       idempotencyKey,
     });
   },
@@ -343,7 +357,6 @@ export const providerApi = {
       {
         method: 'PATCH',
         body: ov,
-        bearer: bearer(),
         idempotencyKey,
       },
     );
@@ -356,7 +369,6 @@ export const providerApi = {
       `/provider/availability/overrides/${encode(id)}`,
       {
         method: 'DELETE',
-        bearer: bearer(),
         idempotencyKey,
       },
     );
@@ -392,6 +404,7 @@ export const apiClient = providerApi;
 export const client = providerApi;
 
 /** Submit an evidence bundle for a self‑join applicant.
+ *  NOT_YET_SERVED — no evidence_ref column + the intake's policy; blocked by TKT-103d / TKT-103f.
  *  The backend stores the reference (URL‑string) in the membership's
  *  `evidence_ref` column and returns the newly‑created membership id.
  */

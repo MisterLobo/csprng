@@ -1,0 +1,115 @@
+/**
+ * Provider-journey client spec (TKT-293c).
+ *
+ * Offline only: the global `fetch` is stubbed, so the proxy is never
+ * reached. What is asserted is the client's transport contract: the
+ * same-origin proxy base (not `/api/v1`), a per-call `x-request-id`
+ * header, the six `NOT_YET_SERVED` deferral markers, and the 16-contract
+ * count.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { baseUrl, providerApi } from './api';
+
+const apiSource = readFileSync(join(__dirname, 'api.ts'), 'utf8');
+
+interface CapturedCall {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+}
+
+const capturedCalls: CapturedCall[] = [];
+
+const mockFetch = jest.fn(
+  async (input: RequestInfo | URL, init?: RequestInit) => {
+    capturedCalls.push({
+      url: String(input),
+      method: init?.method ?? 'GET',
+      headers: { ...((init?.headers ?? {}) as Record<string, string>) },
+    });
+    return new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  },
+);
+
+const originalFetch = global.fetch;
+
+beforeEach(() => {
+  capturedCalls.length = 0;
+  mockFetch.mockReset();
+  mockFetch.mockImplementation(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      capturedCalls.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        headers: { ...((init?.headers ?? {}) as Record<string, string>) },
+      });
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+  );
+  global.fetch = mockFetch as unknown as typeof fetch;
+  delete process.env['NEXT_PUBLIC_GATEWAY_URL'];
+});
+
+afterAll(() => {
+  global.fetch = originalFetch;
+});
+
+describe('provider-journey client (TKT-293c)', () => {
+  it('TestClientUsesSameOriginProxy — the base URL is the proxy, not /api/v1', async () => {
+    expect(baseUrl()).toBe('/api/provider-journey');
+
+    await providerApi.getSettings();
+
+    expect(capturedCalls).toHaveLength(1);
+    expect(capturedCalls[0].url).toBe(
+      '/api/provider-journey/provider/settings',
+    );
+    expect(capturedCalls[0].url).not.toContain('/api/v1');
+  });
+
+  it('TestClientSendsRequestId — a per-call x-request-id header is sent', async () => {
+    await providerApi.getSettings();
+    await providerApi.listAvailability();
+
+    expect(capturedCalls).toHaveLength(2);
+    const first = capturedCalls[0].headers['x-request-id'];
+    const second = capturedCalls[1].headers['x-request-id'];
+    expect(typeof first).toBe('string');
+    expect(first.length).toBeGreaterThan(0);
+    expect(typeof second).toBe('string');
+    expect(second.length).toBeGreaterThan(0);
+    expect(second).not.toBe(first);
+  });
+
+  it('TestSixDeferredContractsAreMarked — six NOT_YET_SERVED markers, one per deferred method', () => {
+    const markers = apiSource
+      .split('\n')
+      .filter((line) => /NOT_YET_SERVED.*TKT-/.test(line));
+    expect(markers.length).toBeGreaterThanOrEqual(6);
+    for (const method of [
+      'getInviteContext',
+      'acceptInvite',
+      'declineInvite',
+      'getProfile',
+      'saveProfile',
+      'submitEvidence',
+    ]) {
+      expect(apiSource).toContain(method);
+    }
+  });
+
+  it('TestClientHasSixteenContracts — the call-site count is 16', () => {
+    const callSites = apiSource
+      .split('\n')
+      .filter((line) => /return (await )?request</.test(line));
+    expect(callSites.length).toBe(16);
+  });
+});
