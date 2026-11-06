@@ -11,7 +11,7 @@ import (
 )
 
 func mustPipe(t *testing.T, p *string) *string { t.Helper(); return p }
-func sp(s string) *string { return &s }
+func sp(s string) *string                      { return &s }
 
 // --- AC1b: the write path substitutes the platform default ---
 
@@ -96,7 +96,6 @@ func TestJourneyWriteDoorRefusesRelaxationOntoTheEmptyTier(t *testing.T) {
 	}
 }
 
-
 // --- AC12b: actor binding + class gate at the doors ---
 
 func TestClassGateRequiredAtAllThreeDoors(t *testing.T) {
@@ -148,4 +147,3 @@ func TestJourneyWriteDoorBindsTheCallersTenancy(t *testing.T) {
 	}
 	_ = row
 }
-

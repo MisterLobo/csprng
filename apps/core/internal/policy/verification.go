@@ -184,4 +184,3 @@ func AuthorizeBooking(s VerificationState, tenantID uuid.UUID, now time.Time) er
 	}
 	return nil
 }
-

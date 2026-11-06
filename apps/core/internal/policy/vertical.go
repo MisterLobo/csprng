@@ -243,11 +243,11 @@ func ValidKeysString() string {
 
 // CatalogueEntry is the tenant-facing catalogue row served by the endpoint.
 type CatalogueEntry struct {
-	Key           Vertical              `json:"key"`
-	Label         string                `json:"label"`
-	Requirements  []EvidenceRequirement `json:"requirements"`
-	Strictness    int                   `json:"strictness"`
-	Consequence   string                `json:"consequence"`
+	Key          Vertical              `json:"key"`
+	Label        string                `json:"label"`
+	Requirements []EvidenceRequirement `json:"requirements"`
+	Strictness   int                   `json:"strictness"`
+	Consequence  string                `json:"consequence"`
 }
 
 // CataloguePayload is the read-only catalogue endpoint payload.

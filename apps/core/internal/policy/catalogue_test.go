@@ -31,13 +31,13 @@ func TestVerticalCatalogueHasEightVerticals(t *testing.T) {
 
 func TestCatalogueRequirementListsMatchTheRuling(t *testing.T) {
 	want := map[Vertical][]string{
-		VerticalGeneral:    {"business_registration", "registering_authority", "registered_practitioner_name"},
-		VerticalTutoring:   {},
-		VerticalCoaching:   {},
-		VerticalConsulting: {},
-		VerticalRecruiting: {},
-		VerticalHealthcare: {"license_number", "certification_body", "license_expiry"},
-		VerticalLegal:      {"license_number", "certification_body", "license_expiry"},
+		VerticalGeneral:     {"business_registration", "registering_authority", "registered_practitioner_name"},
+		VerticalTutoring:    {},
+		VerticalCoaching:    {},
+		VerticalConsulting:  {},
+		VerticalRecruiting:  {},
+		VerticalHealthcare:  {"license_number", "certification_body", "license_expiry"},
+		VerticalLegal:       {"license_number", "certification_body", "license_expiry"},
 		VerticalCounselling: {"credential_type", "credential_number", "credential_body"},
 	}
 	for v, ks := range want {

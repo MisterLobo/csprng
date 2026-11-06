@@ -32,15 +32,15 @@ func CanonicaliseIndustry(raw string) (string, error) {
 // or requirement-list change (actor, vertical/list before and after,
 // permission class, timestamp).
 type PolicyChangeAudit struct {
-	At            time.Time
-	Actor         string
-	Class         policy.PermissionClass
-	TenantID      uuid.UUID
-	Action        string
+	At             time.Time
+	Actor          string
+	Class          policy.PermissionClass
+	TenantID       uuid.UUID
+	Action         string
 	VerticalBefore string
 	VerticalAfter  string
-	ListBefore    string
-	ListAfter     string
+	ListBefore     string
+	ListAfter      string
 }
 
 // TenancyAuditSink receives audit records (the caller persists to the

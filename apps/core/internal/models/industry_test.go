@@ -32,12 +32,12 @@ func TestTenantIndustryRejectsUnknownValue(t *testing.T) {
 
 func TestTenantIndustryAcceptsRetiredAlias(t *testing.T) {
 	for alias, want := range map[string]policy.Vertical{
-		"Other":                  "general",
-		"fitness":                "general",
-		"language learning":      "tutoring",
-		"music tutoring":         "tutoring",
-		"hr/career coaching":     "coaching",
-		"real estate":            "general",
+		"Other":                   "general",
+		"fitness":                 "general",
+		"language learning":       "tutoring",
+		"music tutoring":          "tutoring",
+		"hr/career coaching":      "coaching",
+		"real estate":             "general",
 		"veterinary/pet services": "general",
 	} {
 		v, ok := policy.ParseVertical(alias)

@@ -57,23 +57,23 @@ import (
 type Tenant struct {
 	bun.BaseModel `bun:"table:public.tenants"`
 
-	ID         uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
-	Subdomain  string     `bun:"subdomain,unique,notnull"`
-	Slug       string     `bun:"slug,unique,notnull"`
-	Name       string     `bun:"name,notnull"`
-	SchemaName string     `bun:"schema_name,notnull"`
-	Status     string     `bun:"status,notnull,default:'active'"`
-	Plan       string     `bun:"plan,notnull,default:'starter'"`
-	Industry   string     `bun:"industry,notnull,type:text"`
-	IndustrySource string `bun:"industry_source,nullzero,type:text"`
-	RequirementList string `bun:"requirement_list,nullzero,type:text"`
-	Timezone   string     `bun:"timezone,nullable"`
-	Currency   string     `bun:"currency,nullable"`
-	Website    string     `bun:"website,nullable"`
-	AdminEmail string     `bun:"admin_email,nullzero,type:text"`
-	CreatedAt  time.Time  `bun:"created_at,notnull,default:now()"`
-	UpdatedAt  time.Time  `bun:"updated_at,notnull,default:now()"`
-	DeletedAt  *time.Time `bun:"deleted_at,soft_delete,nullzero"`
+	ID              uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
+	Subdomain       string     `bun:"subdomain,unique,notnull"`
+	Slug            string     `bun:"slug,unique,notnull"`
+	Name            string     `bun:"name,notnull"`
+	SchemaName      string     `bun:"schema_name,notnull"`
+	Status          string     `bun:"status,notnull,default:'active'"`
+	Plan            string     `bun:"plan,notnull,default:'starter'"`
+	Industry        string     `bun:"industry,notnull,type:text"`
+	IndustrySource  string     `bun:"industry_source,nullzero,type:text"`
+	RequirementList string     `bun:"requirement_list,nullzero,type:text"`
+	Timezone        string     `bun:"timezone,nullable"`
+	Currency        string     `bun:"currency,nullable"`
+	Website         string     `bun:"website,nullable"`
+	AdminEmail      string     `bun:"admin_email,nullzero,type:text"`
+	CreatedAt       time.Time  `bun:"created_at,notnull,default:now()"`
+	UpdatedAt       time.Time  `bun:"updated_at,notnull,default:now()"`
+	DeletedAt       *time.Time `bun:"deleted_at,soft_delete,nullzero"`
 }
 
 // PublicModels returns the Bun model instances that live in the public

@@ -105,7 +105,6 @@ func TestRelaxationWithoutTheClassIsRefused(t *testing.T) {
 	}
 }
 
-
 func TestRelaxationOntoEmptyListIsRefused(t *testing.T) {
 	liftRefusal(t)
 	eng := &Engine{}

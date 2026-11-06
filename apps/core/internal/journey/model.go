@@ -16,19 +16,19 @@ import (
 // ID is the canonical identity (UUID string); Slug is the
 // user-facing lookup key resolved at the boundary, never joined by.
 type Tenant struct {
-	ID         string
-	Slug       string
-	Subdomain  string
-	Name       string
-	SchemaName string
-	Status     TenantStatus
-	Plan       string
-	Industry   string
+	ID              string
+	Slug            string
+	Subdomain       string
+	Name            string
+	SchemaName      string
+	Status          TenantStatus
+	Plan            string
+	Industry        string
 	RequirementList string
-	IndustrySource string
-	Timezone   string
-	Currency   string
-	Website    string
+	IndustrySource  string
+	Timezone        string
+	Currency        string
+	Website         string
 	// AdminEmail is the wizard founder's contact address (000036,
 	// TKT-125n): validated at CreateTenant, persisted on the row, and
 	// carried onto the TenantRef seam by Complete/RetryTenant as the
