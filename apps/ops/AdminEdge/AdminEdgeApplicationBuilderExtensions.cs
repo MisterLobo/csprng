@@ -179,4 +179,73 @@ internal static class AdminEdgeEndpoints
         path.StartsWith("/healthz", StringComparison.Ordinal) ||
         path.StartsWith("/readyz", StringComparison.Ordinal) ||
         path.StartsWith("/metrics", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Bootstrap-journey predicate (TKT-320 Item 1): the ops-edge equivalent
+    /// of the gateway's <c>isBootstrapWizardRoute</c>
+    /// (apps/gateway/src/auth/auth.middleware.ts:41-57), matched against the
+    /// ops path form (<c>/v1/…</c>, no <c>/api</c> prefix). Exactly 9
+    /// method+path routes: the gateway's 8 tenant-journey own-row routes
+    /// plus <c>GET /v1/policy/catalogue</c> (the onboarding organisation
+    /// page's pre-read). Method matters — an arbitrary method on an
+    /// otherwise exempt path is NOT exempt. The predicate alone does not
+    /// authenticate: callers must also present an
+    /// <c>Authorization: Bearer …</c> header (see
+    /// <see cref="AdminEdgeHttp.HasBootstrapBearer"/>); Core
+    /// ValidateBootstrapCredential stays the sole verifier.
+    /// </summary>
+    internal static bool IsBootstrapJourney(string method, string path)
+    {
+        if (string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(path, "/v1/tenants", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(path, "/v1/policy/catalogue", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        // /v1/tenants/{slug} and /v1/tenants/{slug}/{action}: split into
+        // non-empty segments so {slug} is exactly one path segment
+        // ([^/]+ in the gateway regexes).
+        var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length < 3
+            || !string.Equals(segments[0], "v1", StringComparison.Ordinal)
+            || !string.Equals(segments[1], "tenants", StringComparison.Ordinal)
+            || string.IsNullOrEmpty(segments[2]))
+        {
+            return false;
+        }
+
+        var isPost = string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase);
+        var isPatch = string.Equals(method, "PATCH", StringComparison.OrdinalIgnoreCase);
+        var isGet = string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase);
+
+        if (segments.Length == 3)
+        {
+            return isPatch || isGet;
+        }
+
+        if (segments.Length == 4)
+        {
+            var action = segments[3];
+            if (isPost)
+            {
+                return string.Equals(action, "complete", StringComparison.Ordinal)
+                    || string.Equals(action, "retry", StringComparison.Ordinal)
+                    || string.Equals(action, "invitations", StringComparison.Ordinal);
+            }
+
+            if (isGet)
+            {
+                return string.Equals(action, "status", StringComparison.Ordinal)
+                    || string.Equals(action, "invitations", StringComparison.Ordinal);
+            }
+        }
+
+        return false;
+    }
 }
