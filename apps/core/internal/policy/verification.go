@@ -117,6 +117,23 @@ func Reject(s VerificationState, reason string) (VerificationState, error) {
 	return s, nil
 }
 
+// DemoteVerifiedToRegistered moves verified back to registered (AC10 —
+// the re-verification sweep's edge, ADR-038 D6h): the tenancy's resolved
+// list CHANGED under a provider verified against a different recorded
+// list key, so the provider must re-prove against the list now in force.
+// Verification fields clear: a demoted provider holds no verification.
+func DemoteVerifiedToRegistered(s VerificationState) (VerificationState, error) {
+	if s.Status != VerificationVerified {
+		return s, ErrIllegalTransition
+	}
+	s.Status = VerificationRegistered
+	s.VerifiedAt = nil
+	s.ExpiresAt = nil
+	s.VerifiedBy = nil
+	s.RejectionReason = nil
+	return s, nil
+}
+
 // IsExpired reports whether a verified state has lapsed at now and needs
 // re-verification (SubmitEvidence from the expired state is illegal by
 // design — expiry re-enters via resubmission only after the tenant clears

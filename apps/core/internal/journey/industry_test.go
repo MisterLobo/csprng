@@ -59,13 +59,8 @@ func TestOnboardingWritePathSubstitutesThePlatformDefault(t *testing.T) {
 
 func TestJourneyWriteDoorRefusesRelaxationOntoTheEmptyTier(t *testing.T) {
 	// Door 3 via PatchTenant: a change that lowers the resolved list onto
-	// the empty tier is refused. While the interim refusal is in force,
-	// every resolved-list change is refused (this test holds either era:
-	// with the refusal the change is refused; post-sweep the empty-tier
-	// rule itself refuses it).
+	// the empty tier is refused by the empty-tier rule.
 	f := newFixture()
-	policy.InterimRefusalInForce = true
-	t.Cleanup(func() { policy.InterimRefusalInForce = true })
 	// Seed a tenant declared healthcare through the FIRST declaration.
 	_, _, err := f.svc.CreateTenant(context.Background(), unboundSess(), CreateTenantRequest{
 		Name: "Acme", Slug: "acme", AdminEmail: "admin@acme.test", Industry: "healthcare",
@@ -73,9 +68,21 @@ func TestJourneyWriteDoorRefusesRelaxationOntoTheEmptyTier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The fixture mint (id-1, non-UUID) exercises the door's non-UUID
+	// canonicalisation branch, which never runs the tier rules; put a
+	// UUID-keyed clone in the store so PatchTenant reaches door 3's
+	// empty-tier rule through CheckIndustryChange.
+	src, _ := f.tn.FindBySlug(context.Background(), "acme")
+	seed := *src
+	seed.ID = uuid.New().String()
+	seed.Slug = "acme-uuid"
+	seed.Subdomain = "acme-uuid"
+	seed.SchemaName = "tenant_acme-uuid"
+	if err := f.tn.Insert(context.Background(), &seed); err != nil {
+		t.Fatal(err)
+	}
 	// Change to tutoring (empty-list vertical): a relaxation onto empty.
-	row1, _ := f.tn.FindBySlug(context.Background(), "acme")
-	detail, err := f.svc.PatchTenant(context.Background(), boundSess(row1.ID), "acme", PatchTenantInput{PatchTenantRequest: PatchTenantRequest{Industry: sp("tutoring")}})
+	detail, err := f.svc.PatchTenant(context.Background(), boundSess(seed.ID), "acme-uuid", PatchTenantInput{PatchTenantRequest: PatchTenantRequest{Industry: sp("tutoring")}})
 	if err == nil {
 		t.Fatalf("relaxation onto the empty tier must be refused, got %+v", detail)
 	}
@@ -106,8 +113,8 @@ func TestClassGateRequiredAtAllThreeDoors(t *testing.T) {
 	if _, err := CheckIndustryChange("healthcare", "general", "b2:"+tenant.String(), "", tenant, sink2); err == nil {
 		t.Fatal("door 3 relaxation without the class must be refused")
 	}
-	// Door 1 (engine): covered in the policy package; while the interim
-	// refusal is in force each of these is refused outright either way.
+	// Door 1 (engine): covered in the policy package
+	// (TestSwapRequiresTheClassImpliedByTheTierInForce, AC10).
 }
 
 func TestActorIsBoundAtTheDirectDoors(t *testing.T) {
@@ -140,28 +147,5 @@ func TestJourneyWriteDoorBindsTheCallersTenancy(t *testing.T) {
 		t.Fatal("a foreign caller's patch must be refused (bound to the caller's tenancy)")
 	}
 	_ = row
-}
-
-// --- AC13: the refusal at the direct door ---
-
-func TestJourneyWriteDoorRefusesResolvedListChangeWhileInterimRefusalInForce(t *testing.T) {
-	if !policy.InterimRefusalInForce {
-		t.Fatal("AC13 era requires the interim refusal in force")
-	}
-	f := newFixture()
-	_, _, err := f.svc.CreateTenant(context.Background(), unboundSess(), CreateTenantRequest{
-		Name: "Acme", Slug: "acme", AdminEmail: "admin@acme.test", Industry: "healthcare",
-	}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	row, _ := f.tn.FindBySlug(context.Background(), "acme")
-	// PatchTenant's industry branch (change door) is refused while the
-	// refusal is in force, under the row's own bound session.
-	_, err = f.svc.PatchTenant(context.Background(), boundSess(row.ID), "acme", PatchTenantInput{PatchTenantRequest: PatchTenantRequest{Industry: sp("legal")}})
-	if err == nil {
-		t.Fatal("the direct CHANGE door must be refused while the interim refusal is in force")
-	}
-	// CreateTenant's FIRST declaration is PERMITTED (above).
 }
 

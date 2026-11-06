@@ -32,14 +32,7 @@ var (
 	ErrUnknownRequirementList = errors.New("policy: requirement list is not one of the shipped named lists")
 	// ErrRelaxationOntoEmpty denies a relaxation landing on the empty tier.
 	ErrRelaxationOntoEmpty = errors.New("policy: relaxation onto the empty requirement list is refused")
-	// ErrInterimRefusal is the interim refusal while the sweep has not
-	// landed (AC13). Deleted with the sweep (AC10).
-	ErrInterimRefusal = errors.New("policy: resolved list change refused while the interim refusal is in force")
 )
-
-// InterimRefusalInForce is true until the sweep lands. It is the flip
-// point AC10 deletes (AC13) — see TestInterimRefusalIsDeletedWithTheSweep.
-var InterimRefusalInForce = true
 
 // OverrideUnreachableFromRequests records the interim rule: until the grant
 // procedure exists, SetOverride must not be reachable from any request path.
@@ -223,18 +216,14 @@ func (e *Engine) HydrateOverrides(tenantID uuid.UUID, rows []Override) {
 
 // SetOverride writes Overrides[key] with the requirement set DERIVED from
 // the named list key (never caller-supplied). Rules, in order:
-// interim refusal (AC13), pinned actor form, actor bound to key.TenantID,
-// shipped list only, no relaxation onto the empty tier, class gate on
-// relaxation/swap by the tier IN FORCE. Every refusal is audited.
+// pinned actor form, actor bound to key.TenantID, shipped list only, no
+// relaxation onto the empty tier, class gate on relaxation/swap by the
+// tier IN FORCE. Every refusal is audited.
 func (e *Engine) SetOverride(actor string, class PermissionClass, key OverrideKey, selected RequirementListKey, list RequirementListKey) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	prev, _ := e.resolveLocked(key, selected)
 
-	if InterimRefusalInForce {
-		e.audit(actor, class, key, "override_refused_interim", prev, prev)
-		return ErrInterimRefusal
-	}
 	parsed, ok := ParseActor(actor)
 	if !ok {
 		e.audit(actor, class, key, "override_denied_unparseable_actor", prev, prev)

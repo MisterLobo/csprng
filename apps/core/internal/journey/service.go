@@ -832,24 +832,10 @@ func (s *Service) validateIndustryChange(t *Tenant, raw string) (string, error) 
 		if cerr != nil {
 			return "", errValidationf("invalid industry: %v", cerr)
 		}
-		if t.Industry == "" {
-			return canon, nil
-		}
-		if t.Industry == canon {
-			return canon, nil
-		}
-		// With no uuid tenancy to bind, refuse non-first changes while the
-		// interim refusal is in force (fail-closed), else allow.
-		if policy.InterimRefusalInForce {
-			return "", &JourneyError{Code: CodeInvalidTransition, Message: "resolved list changes are refused until the sweep lands", HTTPStatus: 409}
-		}
 		return canon, nil
 	}
 	canon, derr := CheckIndustryChange(t.Industry, raw, "b2:"+tenantID.String(), s.PolicyClass, tenantID, s.PolicyAudit)
 	if derr != nil {
-		if derr == policy.ErrInterimRefusal {
-			return "", &JourneyError{Code: CodeInvalidTransition, Message: "resolved list changes are refused until the sweep lands", HTTPStatus: 409}
-		}
 		return "", errValidationf("industry change refused: %v", derr)
 	}
 	return canon, nil

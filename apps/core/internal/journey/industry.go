@@ -58,7 +58,7 @@ func (s *TenancyAuditSink) Record(r PolicyChangeAudit) {
 
 // CheckIndustryChange validates a tenants.industry WRITE (door 3):
 // actor binding is the bound session (authorizeRow); this gate applies
-// the tier in force ordering, the empty-tier rule and the interim refusal.
+// the tier in force ordering and the empty-tier rule.
 // current "" is a FIRST declaration (permitted). class is the caller's
 // self-asserted parameter.
 func CheckIndustryChange(currentRaw, newRaw, actor string, class policy.PermissionClass, tenantID uuid.UUID, sink *TenancyAuditSink) (string, error) {
@@ -77,10 +77,6 @@ func CheckIndustryChange(currentRaw, newRaw, actor string, class policy.Permissi
 	next, _ := policy.ParseVertical(canon)
 	if cur == next {
 		return canon, nil
-	}
-	if policy.InterimRefusalInForce {
-		record("industry_change_refused_interim", currentRaw, canon)
-		return "", policy.ErrInterimRefusal
 	}
 	prevKey := policy.ListKeyForVertical(cur)
 	nextKey := policy.ListKeyForVertical(next)
@@ -107,8 +103,8 @@ func CheckIndustryChange(currentRaw, newRaw, actor string, class policy.Permissi
 }
 
 // SetRequirementList is the tenants.requirement_list writer (door 2):
-// the shipped list only, no relaxation onto the empty tier, the class
-// gate by the tier in force, and the interim refusal. NULL/empty newKey
+// the shipped list only, no relaxation onto the empty tier, and the class
+// gate by the tier in force. NULL/empty newKey
 // means "no selected list" (never "the empty list").
 func SetRequirementList(currentKey, newKey, actor string, class policy.PermissionClass, tenantID uuid.UUID, vertical policy.Vertical, sink *TenancyAuditSink) (string, error) {
 	record := func(action string, before, after string) {
@@ -126,10 +122,6 @@ func SetRequirementList(currentKey, newKey, actor string, class policy.Permissio
 	inForce := policy.RequirementListKey(currentKey)
 	if inForce == "" {
 		inForce = policy.ListKeyForVertical(vertical)
-	}
-	if policy.InterimRefusalInForce {
-		record("requirement_list_refused_interim", currentKey, newKey)
-		return "", policy.ErrInterimRefusal
 	}
 	prevTier, _ := policy.Strictness(inForce)
 	targetTier, _ := policy.Strictness(policy.RequirementListKey(newKey))

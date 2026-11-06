@@ -7,13 +7,11 @@ import (
 	"github.com/google/uuid"
 )
 
-// liftRefusal runs the body with the interim refusal lifted (post-sweep
-// state; AC10's landing). AC13's tests assert the refused era without it.
+// liftRefusal is a post-sweep no-op (AC10 deleted the interim refusal):
+// the override paths run against the live rules with no refusal to lift.
+// Kept so the AC4/AC5/AC12b tests read unchanged.
 func liftRefusal(t *testing.T) {
 	t.Helper()
-	prev := InterimRefusalInForce
-	InterimRefusalInForce = false
-	t.Cleanup(func() { InterimRefusalInForce = prev })
 }
 
 // --- AC4: the engine is tenancy-bound ---
@@ -238,56 +236,5 @@ func TestOverrideRefusalWritesTenancyLevelAuditRow(t *testing.T) {
 		if !seen {
 			t.Fatalf("refusal kind %q must be audited and distinguishable (audit=%+v)", action, eng.Audit)
 		}
-	}
-}
-
-// --- AC13: the interim refusal (deletes with the sweep, AC10) ---
-
-func TestTighteningIsRefusedWhileInterimRefusalInForce(t *testing.T) {
-	if !InterimRefusalInForce {
-		t.Fatal("AC13 era requires the interim refusal in force")
-	}
-	eng := &Engine{}
-	tenant := uuid.New()
-	key := OverrideKey{TenantID: tenant, Vertical: VerticalGeneral}
-	if err := eng.SetOverride("b2:"+tenant.String(), "", key, "", ListProfessionalLicense); !errors.Is(err, ErrInterimRefusal) {
-		t.Fatalf("tightening must be refused while the interim refusal is in force: %v", err)
-	}
-	found := false
-	for _, a := range eng.Audit {
-		if a.Action == "override_refused_interim" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("refusal must be audited: %+v", eng.Audit)
-	}
-}
-
-func TestEveryResolvedListChangeIsRefusedWhileInterimRefusalInForce(t *testing.T) {
-	if !InterimRefusalInForce {
-		t.Fatal("AC13 era requires the interim refusal in force")
-	}
-	eng := &Engine{}
-	tenant := uuid.New()
-	key := OverrideKey{TenantID: tenant, Vertical: VerticalHealthcare}
-	actor := "b2:" + tenant.String()
-	// Relaxation and swap are refused too.
-	for _, list := range []RequirementListKey{ListBusiness, ListLegalAdmission} {
-		if err := eng.SetOverride(actor, PermissionClassRegulatedEvidence, key, "", list); !errors.Is(err, ErrInterimRefusal) {
-			t.Fatalf("change onto %q must be refused: %v", list, err)
-		}
-	}
-}
-
-func TestOverrideRefusedWhileInterimRefusalInForce(t *testing.T) {
-	if !InterimRefusalInForce {
-		t.Fatal("AC13 era requires the interim refusal in force")
-	}
-	eng := &Engine{}
-	tenant := uuid.New()
-	key := OverrideKey{TenantID: tenant, Vertical: VerticalCounselling}
-	if err := eng.SetOverride("b2:"+tenant.String(), "", key, "", ListProfessionalCredential); !errors.Is(err, ErrInterimRefusal) {
-		t.Fatalf("override path must be refused while the refusal is in force: %v", err)
 	}
 }

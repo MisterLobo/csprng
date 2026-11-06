@@ -146,13 +146,8 @@ func TestVerificationStateMachine(t *testing.T) {
 }
 
 // TestPrecedenceAudit (updated for TKT-103g): tenancy-bound engine with
-// actor binding and class-by-tier-in-force. Runs only with the interim
-// refusal lifted (the sweep's landing state; AC13 covers the refused era).
+// actor binding and class-by-tier-in-force.
 func TestPrecedenceAudit(t *testing.T) {
-	prev := InterimRefusalInForce
-	InterimRefusalInForce = false
-	t.Cleanup(func() { InterimRefusalInForce = prev })
-
 	eng := &Engine{}
 	tenant := uuid.New()
 	eng.SetDefault(VerticalHealthcare, Requirements(VerticalHealthcare))
