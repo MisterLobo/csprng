@@ -546,4 +546,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-316d](TKT-316d-tenant-admin-consent-dashboard-build.md) | Tenant-admin onboard Slice D build — consent stub + dashboard shell, static mock data labeled (child of TKT-316) | feature | frontend | open | P5 |
 | [TKT-317](TKT-317-orgs-schema-carrier.md) | Orgs schema carrier — orgs table, uuid.Nil sentinel, providers.org_id FK, OrgID guard removal (child of TKT-103) | feature | backend, database, security | open | P3 |
 | [TKT-318](TKT-318-pending-invite-accept-blind-index.md) | Pending-admin invite accept compares the bound email via the blind index | bugfix | backend | open | P1 |
-| [TKT-319](TKT-319-hunk-owner-tkt317-unblock.md) | Own and land the dirty hunks blocking TKT-317's code review | patch | backend, process | draft | P3 |
+| [TKT-319](TKT-319-hunk-owner-tkt317-unblock.md) | Own and land the dirty hunks blocking TKT-317's code review | patch | backend, process | open | P3 |
