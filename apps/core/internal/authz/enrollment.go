@@ -602,12 +602,12 @@ func (d *InMemoryUserDirectory) Count() int {
 // {id, schema, active}. Resolve denies unknown and inactive
 // identically.
 type InMemoryTenantDirectory struct {
-	mu        sync.Mutex
-	ids       map[string]uuid.UUID
-	schemas   map[string]string // the schema the ROW claims (TKT-141 F3)
-	active    map[string]bool
+	mu         sync.Mutex
+	ids        map[string]uuid.UUID
+	schemas    map[string]string // the schema the ROW claims (TKT-141 F3)
+	active     map[string]bool
 	industries map[uuid.UUID]string // tenancy id → stored industry text (TKT-103d)
-	failAll   error // when non-nil, every call fails closed with it
+	failAll    error                // when non-nil, every call fails closed with it
 }
 
 // NewInMemoryTenantDirectory returns an empty directory.
