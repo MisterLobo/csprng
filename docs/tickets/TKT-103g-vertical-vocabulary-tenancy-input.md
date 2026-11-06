@@ -250,13 +250,23 @@ node scripts/gate-doc-integrity.mjs
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-06 | backend-auth | AC bars + AC11 Leg1-3 + doc-gate (finisher) | PASS except AC10 by design (see Decision log 2026-11-06 finisher row); AC13_SHIP_SHA = commit landing this slice (AC10_SHIP_SHA pending — sweep not landed) |
-| 2026-11-06 | backend-auth | AC10 Leg A+Leg B + AC12b persistence leg (sweep, interim-refusal deletion, journey empty-tier door fix) | PASS (evidence: Verification AC10 note above); AC13_SHIP_SHA = `405dafbbfcce32bb407a3645e799d82a90195621`, AC10_SHIP_SHA = this slice's feat commit (40-char SHA recorded in Files touched below) |
+| 2026-11-06 | backend-auth | AC10 Leg A+Leg B + AC12b persistence leg (sweep, interim-refusal deletion, journey empty-tier door fix) | PASS (evidence: Verification AC10 note above); AC13_SHIP_SHA = `405dafbbfcce32bb407a3645e799d82a90195621`, AC10_SHIP_SHA = `0b6781ee707b2ac86835fd3bf61da81324bcce0c` |
 
 ## Files touched (TKT-103g)
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| (filled at close, with the 40-char SHAs) | | |
+| `apps/core/internal/policy/sweep.go` (new) | Sweep: recorded-list-key predicate + both-rows demotion; subsumption ships empty | `0b6781ee707b2ac86835fd3bf61da81324bcce0c` |
+| `apps/core/internal/policy/sweep_test.go` (new) | AC10 seven tests (`sweep_test.go:35-190`); AC12b persistence discharges via existing test | `0b6781ee707b2ac86835fd3bf61da81324bcce0c` |
+| `apps/core/internal/policy/verification.go` | `DemoteVerifiedToRegistered` edge at `:125` (verified -> registered, clears fields) | `0b6781ee707b2ac86835fd3bf61da81324bcce0c` |
+| `apps/core/internal/policy/precedence.go` | Deleted `ErrInterimRefusal` + `InterimRefusalInForce` + the SetOverride refusal branch | `0b6781ee707b2ac86835fd3bf61da81324bcce0c` |
+| `apps/core/internal/policy/engine_test.go` | Deleted 3 AC13 behaviour tests; `liftRefusal` is now a no-op (post-sweep tree) | `0b6781ee707b2ac86835fd3bf61da81324bcce0c` |
+| `apps/core/internal/policy/policy_test.go` | `TestPrecedenceAudit` no longer lifts a refusal | `0b6781ee707b2ac86835fd3bf61da81324bcce0c` |
+| `apps/core/internal/journey/industry.go` | Deleted both interim-refusal door branches (`CheckIndustryChange`, `SetRequirementList`) | `0b6781ee707b2ac86835fd3bf61da81324bcce0c` |
+| `apps/core/internal/journey/service.go` | Deleted the interim-refusal branch + 409 mapping (`validateIndustryChange` at `:825`) | `0b6781ee707b2ac86835fd3bf61da81324bcce0c` |
+| `apps/core/internal/journey/industry_test.go` | Deleted AC13 journey test; empty-tier door test seeds a UUID-keyed clone | `0b6781ee707b2ac86835fd3bf61da81324bcce0c` |
+| `docs/tickets/TKT-103g-vertical-vocabulary-tenancy-input.md` | Roster conformance + 4 dated Decision rows + AC10 ticked + Verification AC10 evidence + split-SHA Audit row | `0b6781ee707b2ac86835fd3bf61da81324bcce0c` |
+| AC13 interim refusal (landed first, deleted by AC10) | Prior slice (finisher) | AC13_SHIP_SHA `405dafbbfcce32bb407a3645e799d82a90195621` |
 
 
 ## Risks / open questions
