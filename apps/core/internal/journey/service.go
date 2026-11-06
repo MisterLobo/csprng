@@ -25,6 +25,7 @@ import (
 
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/openbao"
+	"github.com/csprng/core/internal/policy"
 )
 
 // DefaultReservationTTL is the frozen slug-reservation TTL (ADR-011
@@ -124,6 +125,13 @@ type Service struct {
 	// inject a fake that reverses the memstore's `fake:` ciphertext
 	// (see memstore.go); production constructors leave this nil.
 	DecryptEmail func(ctx context.Context, ciphertext string) (string, error)
+	// PolicyClass is the caller's self-asserted permission class for
+	// industry / requirement_list writes (doors 2-3). Interim rule: until
+	// the grant procedure exists a relaxation is refused outright.
+	PolicyClass policy.PermissionClass
+	// PolicyAudit receives the tenancy-level audit records for policy
+	// writes (in-memory seam; production persists to the audit log).
+	PolicyAudit *TenancyAuditSink
 }
 
 // decryptEmail resolves ciphertext through the L3 `pii-email` Transit
@@ -373,6 +381,12 @@ func (s *Service) CreateTenant(ctx context.Context, sess *authz.BootstrapSession
 	if _, err := s.Tenants.FindBySlug(ctx, req.Slug); err == nil {
 		return empty, 0, &JourneyError{Code: CodeSlugTaken, Message: "slug is already taken", HTTPStatus: 409}
 	}
+	// Controlled industry (TKT-103g): canonicalise, never store an alias;
+	// the empty value substitutes the platform default (FIRST declaration).
+	canonIndustry, err := CanonicaliseIndustry(req.Industry)
+	if err != nil {
+		return empty, 0, errValidationf("invalid industry: %v", err)
+	}
 	now := s.clock()
 	t := &Tenant{
 		ID:         s.Cfg.newID(),
@@ -382,7 +396,7 @@ func (s *Service) CreateTenant(ctx context.Context, sess *authz.BootstrapSession
 		SchemaName: "tenant_" + req.Slug, // mirrors provision.SchemaNameForSlug
 		Status:     StatusWizardInProgress,
 		Plan:       "starter",
-		Industry:   req.Industry,
+		Industry:   canonIndustry,
 		Timezone:   req.Timezone,
 		Currency:   req.Currency,
 		Website:    req.Website,
@@ -468,7 +482,11 @@ func (s *Service) PatchTenant(ctx context.Context, sess *authz.BootstrapSession,
 		t.Name = strings.TrimSpace(*in.Name)
 	}
 	if in.Industry != nil {
-		t.Industry = *in.Industry
+		canon, err := s.validateIndustryChange(t, *in.Industry)
+		if err != nil {
+			return empty, err
+		}
+		t.Industry = canon
 	}
 	if in.Timezone != nil {
 		t.Timezone = *in.Timezone
@@ -799,4 +817,40 @@ func (s *Service) ListInvitations(ctx context.Context, sess *authz.BootstrapSess
 		views = append(views, inv.View(now))
 	}
 	return ListInvitationsResponse{Invitations: views}, nil
+}
+
+// validateIndustryChange applies door 3 (CheckIndustryChange) with the
+// service's self-asserted class. The actor is the bound session's
+// tenancy (authorizeRow has already bound it).
+func (s *Service) validateIndustryChange(t *Tenant, raw string) (string, error) {
+	tenantID, err := uuid.Parse(t.ID)
+	if err != nil {
+		// Non-UUID test tenants have no uuid tenancy; the canonicalisation
+		// still applies (first-declaration permitted, changes pass through
+		// the same tier rules once a uuid tenancy is bound).
+		canon, cerr := CanonicaliseIndustry(raw)
+		if cerr != nil {
+			return "", errValidationf("invalid industry: %v", cerr)
+		}
+		if t.Industry == "" {
+			return canon, nil
+		}
+		if t.Industry == canon {
+			return canon, nil
+		}
+		// With no uuid tenancy to bind, refuse non-first changes while the
+		// interim refusal is in force (fail-closed), else allow.
+		if policy.InterimRefusalInForce {
+			return "", &JourneyError{Code: CodeInvalidTransition, Message: "resolved list changes are refused until the sweep lands", HTTPStatus: 409}
+		}
+		return canon, nil
+	}
+	canon, derr := CheckIndustryChange(t.Industry, raw, "b2:"+tenantID.String(), s.PolicyClass, tenantID, s.PolicyAudit)
+	if derr != nil {
+		if derr == policy.ErrInterimRefusal {
+			return "", &JourneyError{Code: CodeInvalidTransition, Message: "resolved list changes are refused until the sweep lands", HTTPStatus: 409}
+		}
+		return "", errValidationf("industry change refused: %v", derr)
+	}
+	return canon, nil
 }

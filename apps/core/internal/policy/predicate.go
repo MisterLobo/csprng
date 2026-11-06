@@ -1,40 +1,52 @@
 package policy
 
-import "github.com/google/uuid"
+import (
+	"errors"
 
-// PredicateClause is the read-path predicate as a stated contract, tenant
-// scope in the same clause (TKT-103a AC6): only a verified, unexpired
-// membership row in the READING tenancy satisfies it. Discovery (TKT-051)
-// and payout (TKT-093) own their implementations; this string is what they
-// must honor, quoted into both tickets.
+	"github.com/google/uuid"
+)
+
+// PredicateClause is the read-path predicate as a stated contract
+// (TKT-103g AC8): only a verified, unexpired membership row satisfies it.
+// Discovery (TKT-051) and payout (TKT-093) own their implementations; this
+// string is what they must honor, quoted into both tickets.
+//
+// The target is the tenant-scoped membership row (tenant_{tid}.memberships):
+// the tenant scope is carried by the relation's SCHEMA, so the clause is a
+// single-row read by primary key with no join and no bound argument. It is
+// valid only inside a TenantHandle (see below); a handle whose tenancy is
+// not the caller's is refused, not read.
 //
 // The clause reads the ruled persistence shape (verification_status,
-// verification_expires_at on public.memberships, tenant_id equality under
-// the tenant_isolation_memberships predicate) — a single-row read, no join.
-const PredicateClause = "verification_state = 'verified'" +
-	" AND (verification_expires_at IS NULL OR verification_expires_at > now())" +
-	" AND tenant_id = $1"
+// verification_expires_at on the tenant-scoped membership row).
+const PredicateClause = "verification_status = 'verified'" +
+	" AND (verification_expires_at IS NULL OR verification_expires_at > now())"
 
-// PredicateForTenant binds the contract clause to one tenancy.
-func PredicateForTenant(tenantID uuid.UUID) (clause string, args []any) {
-	return PredicateClause, []any{tenantID}
+// ErrMisScopedHandle is a read attempted through a handle whose tenancy is
+// not the caller's. Fail-closed. (No non-handle caller may reference
+// PredicateClause — see RequireTenantHandle.)
+var ErrMisScopedHandle = errors.New("policy: tenant handle does not match the caller's tenancy")
+
+// TenantHandle is the tenant handle a read path must hold before the
+// clause is evaluated. The schema boundary alone is a naming convention,
+// not a privilege boundary, so the handle carries the binding.
+type TenantHandle struct {
+	TenantID uuid.UUID
+}
+
+// RequireTenantHandle refuses a handle whose tenancy is not the caller's.
+// Read paths hold a handle BEFORE the clause is evaluated.
+func RequireTenantHandle(handle TenantHandle, callerTenantID uuid.UUID) error {
+	if handle.TenantID != callerTenantID {
+		return ErrMisScopedHandle
+	}
+	return nil
 }
 
 // FilterByVerification is the ADOPTED BIND-NOW seam for ranking Layer 4
 // (architect lane 2026-10-13, verdict BIND-NOW): the predicate above,
 // expressed as a pure filter the ranking lane can call without changing
 // ranking behavior today.
-//
-// Binding points, named now so TKT-106f/106g cannot entrench list-only
-// semantics silently (ranking files UNTOUCHED by this slice — that lane
-// owns them):
-//   - ranking/stubs.go Policy gains RequireVerification bool (default
-//     false) plus Verified func(providerID string, tenantID uuid.UUID)
-//     bool;
-//   - ranking/stubs.go TenantPolicyFilter consults Verified when
-//     RequireVerification is set, after the Deny/Allow lists;
-//   - ranking audit dims gain a verification dimension answering "what did
-//     this tenant require" (the TKT-103:56 boolean rejection).
 //
 // Neutral default: a nil isVerified predicate returns items UNCHANGED
 // (order and membership preserved) — additive, no behavior change either

@@ -393,6 +393,8 @@ func TenantModels() []any {
 		// TKT-125n: subject-to-userID linkage the founder-seed path
 		// writes and the caller-identity read consumes.
 		(*BootstrapSubjectLink)(nil),
+		// TKT-103g: persisted tenancy-bound overrides (tenant.policy_overrides).
+		(*PolicyOverride)(nil),
 		// TKT-106b: audit log for semantic retrieval queries.
 		(*SearchAuditLog)(nil),
 		// TKT-317: tenant-local orgs carrier (ADR-038a D7–D9); the

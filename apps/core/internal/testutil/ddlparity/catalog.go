@@ -36,6 +36,10 @@ type ForeignKey struct {
 type Catalog struct {
 	Tables      map[string]map[string]Column
 	ForeignKeys map[string][]ForeignKey
+	// Public reports the public-table mode (TKT-103g AC7): the catalog
+	// accepts public.* tables (e.g. public.tenants). The zero value is
+	// the shipped tenant-template mode.
+	Public bool
 }
 
 func NewCatalog() Catalog {
@@ -43,6 +47,15 @@ func NewCatalog() Catalog {
 		Tables:      make(map[string]map[string]Column),
 		ForeignKeys: make(map[string][]ForeignKey),
 	}
+}
+
+// NewPublicCatalog returns a Catalog in public-table mode: it accepts
+// public.* CREATE/ALTER statements (schema stripped, matching Bun's
+// schema-qualified model key bun:"table:public.tenants").
+func NewPublicCatalog() Catalog {
+	c := NewCatalog()
+	c.Public = true
+	return c
 }
 
 var (
@@ -78,7 +91,7 @@ func (c *Catalog) applyStatement(statement string) error {
 		if match == nil {
 			return fmt.Errorf("parse CREATE TABLE statement: %q", statement)
 		}
-		if !isTemplateTable(match[1]) {
+		if !c.acceptTable(match[1]) {
 			return nil
 		}
 		table := tableIdentifier(match[1])
@@ -97,7 +110,7 @@ func (c *Catalog) applyStatement(statement string) error {
 		if match == nil {
 			return fmt.Errorf("parse ALTER TABLE statement: %q", statement)
 		}
-		if !isTemplateTable(match[1]) {
+		if !c.acceptTable(match[1]) {
 			return nil
 		}
 		return c.applyAlter(tableIdentifier(match[1]), match[2])
@@ -483,6 +496,25 @@ func NormalizeDefault(value string) string {
 		return "now()"
 	}
 	return normalized
+}
+
+// acceptTable reports whether the catalog accepts this qualified table:
+// template mode accepts tenant_template.* only; public mode accepts
+// public.* only.
+func (c *Catalog) acceptTable(qualified string) bool {
+	if c.Public {
+		return isPublicTable(qualified)
+	}
+	return isTemplateTable(qualified)
+}
+
+func isPublicTable(qualified string) bool {
+	for _, part := range strings.Split(qualified, ".") {
+		if strings.EqualFold(unquoteIdentifier(part), "public") {
+			return true
+		}
+	}
+	return false
 }
 
 func isTemplateTable(qualified string) bool {

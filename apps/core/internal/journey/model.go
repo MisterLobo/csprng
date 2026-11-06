@@ -24,6 +24,8 @@ type Tenant struct {
 	Status     TenantStatus
 	Plan       string
 	Industry   string
+	RequirementList string
+	IndustrySource string
 	Timezone   string
 	Currency   string
 	Website    string

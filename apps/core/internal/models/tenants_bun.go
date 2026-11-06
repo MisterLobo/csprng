@@ -9,16 +9,18 @@ import (
 // TenantBun — Bun-aware model for public.tenants (includes profile columns from 000006
 // and the wizard admin email from 000036).
 type TenantBun struct {
-	bun.BaseModel `bun:"table:tenants"`
+	bun.BaseModel `bun:"table:public.tenants"`
 
 	ID         uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
 	Subdomain  string    `bun:"subdomain,unique,notnull"`
 	Slug       string    `bun:"slug,unique,notnull"`
 	Name       string    `bun:"name,notnull"`
 	SchemaName string    `bun:"schema_name,notnull"`
-	Status     string    `bun:"status,notnull,default:'wizard_in_progress'"`
+	Status     string    `bun:"status,notnull,default:'active'"`
 	Plan       string    `bun:"plan,notnull,default:'starter'"`
-	Industry   string    `bun:"industry,nullzero"`
+	Industry   string    `bun:"industry,notnull,type:text"`
+	IndustrySource string `bun:"industry_source,nullzero,type:text"`
+	RequirementList string `bun:"requirement_list,nullzero,type:text"`
 	Timezone   string    `bun:"timezone,nullzero"`
 	Currency   string    `bun:"currency,nullzero"`
 	Website    string    `bun:"website,nullzero"`

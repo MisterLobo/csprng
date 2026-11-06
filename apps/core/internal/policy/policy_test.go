@@ -2,7 +2,6 @@ package policy
 
 import (
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -29,11 +28,15 @@ func TestVerticalEvidenceRequirements(t *testing.T) {
 			t.Fatalf("healthcare requirements missing %q: %+v", want, reg)
 		}
 	}
-	if got := Requirements(VerticalGeneral); len(got) != 0 {
-		t.Fatalf("general (unregulated) must return an empty list, got %+v", got)
+	// TKT-103g: general carries the generic-proof triple (IsRegulated TRUE).
+	if got := Requirements(VerticalGeneral); len(got) != 3 {
+		t.Fatalf("general must return the generic-proof triple, got %+v", got)
 	}
-	if !IsRegulated(VerticalHealthcare) || IsRegulated(VerticalGeneral) {
-		t.Fatal("IsRegulated must derive from the data table")
+	if !IsRegulated(VerticalHealthcare) || !IsRegulated(VerticalGeneral) {
+		t.Fatal("IsRegulated must derive from the effective list (general is regulated)")
+	}
+	if IsRegulated(VerticalTutoring) {
+		t.Fatal("tutoring (empty list) must not be regulated")
 	}
 }
 
@@ -142,46 +145,43 @@ func TestVerificationStateMachine(t *testing.T) {
 	}
 }
 
-// TestPrecedenceAudit is the AC4 pass bar: the engine records who set each
-// value and which permission class was used, and a regulated relaxation is
-// distinguishable from a non-regulated one in the audit.
+// TestPrecedenceAudit (updated for TKT-103g): tenancy-bound engine with
+// actor binding and class-by-tier-in-force. Runs only with the interim
+// refusal lifted (the sweep's landing state; AC13 covers the refused era).
 func TestPrecedenceAudit(t *testing.T) {
+	prev := InterimRefusalInForce
+	InterimRefusalInForce = false
+	t.Cleanup(func() { InterimRefusalInForce = prev })
+
 	eng := &Engine{}
+	tenant := uuid.New()
 	eng.SetDefault(VerticalHealthcare, Requirements(VerticalHealthcare))
+	actor := "b2:" + tenant.String()
+	key := OverrideKey{TenantID: tenant, Vertical: VerticalHealthcare}
 
-	// B2 override with the general class on a regulated vertical: denied.
-	if err := eng.SetOverride("b2:tenant-1", PermissionClassGeneralEvidence, VerticalHealthcare, nil); !errors.Is(err, ErrInsufficientPermissionClass) {
-		t.Fatalf("regulated relaxation with general class must be denied: %v", err)
+	// Relaxation from the credential-bearing default with the wrong class: denied.
+	if err := eng.SetOverride(actor, PermissionClassGeneralEvidence, key, "", ListBusiness); !errors.Is(err, ErrInsufficientPermissionClass) {
+		t.Fatalf("relaxation without the class implied by the tier in force must be denied: %v", err)
 	}
-
-	// B2 override with the regulated class: allowed, who-set-it recorded.
-	relaxed := []EvidenceRequirement{{Key: "license_number", Label: "Professional license number", Expires: true}}
-	if err := eng.SetOverride("b2:tenant-1", PermissionClassRegulatedEvidence, VerticalHealthcare, relaxed); err != nil {
-		t.Fatalf("regulated relaxation with regulated class must succeed: %v", err)
+	// With the regulated class: allowed, who-set-it recorded.
+	if err := eng.SetOverride(actor, PermissionClassRegulatedEvidence, key, "", ListBusiness); err != nil {
+		t.Fatalf("relaxation with the regulated class must succeed: %v", err)
 	}
-	res := eng.Resolve(VerticalHealthcare)
-	if res.SetBy != "b2:tenant-1" {
-		t.Fatalf("override must win and record who set it, got %q", res.SetBy)
+	res, hit := eng.Resolve(key, "")
+	if !hit || res.SetBy != actor {
+		t.Fatalf("override must win and record who set it (hit=%v setBy=%q)", hit, res.SetBy)
 	}
-
-	// Non-regulated relaxation with the general class: allowed.
-	if err := eng.SetOverride("b2:tenant-1", PermissionClassGeneralEvidence, VerticalGeneral, []EvidenceRequirement{{Key: "code_of_conduct", Label: "Code of conduct pledge"}}); err != nil {
-		t.Fatalf("non-regulated relaxation must succeed: %v", err)
-	}
-
-	var denied, regulated, general int
+	var denied, set int
 	for _, a := range eng.Audit {
-		switch {
-		case a.Action == "override_denied":
+		switch a.Action {
+		case "override_denied_class_gate":
 			denied++
-		case a.Class == PermissionClassRegulatedEvidence && a.Action == "set_override":
-			regulated++
-		case a.Class == PermissionClassGeneralEvidence && a.Action == "set_override":
-			general++
+		case "set_override":
+			set++
 		}
 	}
-	if denied != 1 || regulated != 1 || general != 1 {
-		t.Fatalf("audit must distinguish the three acts (denied=%d regulated=%d general=%d): %+v", denied, regulated, general, eng.Audit)
+	if denied != 1 || set != 1 {
+		t.Fatalf("audit must record the denial and the set (denied=%d set=%d): %+v", denied, set, eng.Audit)
 	}
 	for _, a := range eng.Audit {
 		if a.Actor == "" || a.Class == "" {
@@ -217,22 +217,6 @@ func TestVerificationRejectionCycle(t *testing.T) {
 	}
 	if IsBookable(s, now) {
 		t.Fatal("resubmitted provider must not be bookable before review")
-	}
-}
-
-// TestPredicateBindsTenantScope asserts the AC6 contract clause carries the
-// tenant scope and the verification_state vocabulary in one clause.
-func TestPredicateBindsTenantScope(t *testing.T) {
-	tenant := uuid.New()
-	clause, args := PredicateForTenant(tenant)
-	if !strings.Contains(clause, "verification_state") {
-		t.Fatalf("predicate must name verification_state: %q", clause)
-	}
-	if !strings.Contains(clause, "tenant_id") {
-		t.Fatalf("predicate must carry the tenant scope: %q", clause)
-	}
-	if len(args) != 1 || args[0] != tenant {
-		t.Fatalf("predicate must bind exactly the reading tenancy: %+v", args)
 	}
 }
 

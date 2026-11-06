@@ -64,7 +64,9 @@ type Tenant struct {
 	SchemaName string     `bun:"schema_name,notnull"`
 	Status     string     `bun:"status,notnull,default:'active'"`
 	Plan       string     `bun:"plan,notnull,default:'starter'"`
-	Industry   string     `bun:"industry,nullable"`
+	Industry   string     `bun:"industry,notnull,type:text"`
+	IndustrySource string `bun:"industry_source,nullzero,type:text"`
+	RequirementList string `bun:"requirement_list,nullzero,type:text"`
 	Timezone   string     `bun:"timezone,nullable"`
 	Currency   string     `bun:"currency,nullable"`
 	Website    string     `bun:"website,nullable"`

@@ -69,8 +69,8 @@ func TestTenantMembershipStillInTenantModels(t *testing.T) {
 	if found != 1 {
 		t.Errorf("TenantMembership registered %d times in TenantModels(), want exactly 1", found)
 	}
-	if got := len(TenantModels()); got != 22 {
-		t.Errorf("TenantModels() has %d entries, want 22 (this slice adds no model)", got)
+	if got := len(TenantModels()); got != 23 {
+		t.Errorf("TenantModels() has %d entries, want 23 (TKT-103g: +policy_overrides)", got)
 	}
 	if got := len(PublicModels()); got != 12 {
 		t.Errorf("PublicModels() has %d entries, want 12 (this slice adds no model)", got)
