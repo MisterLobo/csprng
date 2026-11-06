@@ -48,10 +48,11 @@ TKT-125 Phase 0 ships booking flow with a deposit-step stub. This ticket replace
 | 2026-09-23 | Reject PAN-shaped data (13–19 digit runs, Luhn-shaped) at every port entry with an error, never log it | ADR-008 PCI posture ("our servers never see PANs") must be enforced in code, not assumed from using Stripe.js upstream | Accept-and-forward (rejected: widens PCI scope to our logs/DB) |
 | 2026-11-06 | Pass 1 promotion pre-flight: HOLD, impl-detail grade C (below B- floor) | ACs were compound and descriptive with no exact pass bar, and struct-level contract details (method signatures, webhook crypto, scenario values, package paths) were left to implementer invention per ticket-promotion-review.md section 2b | Promote as-is (rejected: draft whose ACs are not mechanically checkable cannot dispatch per house-rules:36) |
 | 2026-11-06 | Pass 2 fix: commit struct fields, authorize idempotency derivation, delayed delay value, ctx type, fake file/tag, refusal message, and dedup/mismatch AC bars | Technical lane C+ blockers (circular authorize key, wrong booking-key claim vs settlement.go:249, build-tag vacuity, non-mechanical clauses, missing concrete values) and lifecycle blockers (impossible sk_live bar, compound AC74/AC76) must be fixed in one ticket-file pass before pass-3 re-review | Partial fix (rejected: leaving any numbered item open repeats HOLD at pass 3) |
+| 2026-11-06 | Pass 3 fix: tag `payments_test.go` with `//go:build devfake` and add `-tags=devfake` to every test and vet AC pass bar and Verification command (option a) | `devfake.go` is tag-excluded under default tags, so untagged test commands cannot build or reference the fake and the contract suite could not go green as written; tagging the test file with the same tag is the smallest coherent seam and keeps prod exclusion true, since default and prod builds contain neither the fake nor its tests | Untagging the fake to run under default tags (rejected: prod exclusion depends on the `devfake` build tag) |
 
 ## Implementation details
 
-- Port package: `apps/core/internal/payments/`, Go package `payments`. This is a new package; it does not live inside `apps/core/internal/booking/` and must not import booking, so there is no import cycle. File layout inside the package: `payments.go` (port interface, request/result types, sentinel, clock) holds no build tag and compiles in all builds; `devfake.go` holds the dev-fake implementation and its first line is exactly `//go:build devfake` (verified by the devfake positive-listing bar); `payments_test.go` holds the contract, clock, selection, PAN, dedup, and mismatch tests and also has no build tag so the suite runs under default tags.
+- Port package: `apps/core/internal/payments/`, Go package `payments`. This is a new package; it does not live inside `apps/core/internal/booking/` and must not import booking, so there is no import cycle. File layout inside the package: `payments.go` (port interface, request/result types, sentinel, clock) holds no build tag and compiles in all builds; `devfake.go` holds the dev-fake implementation and its first line is exactly `//go:build devfake` (verified by the devfake positive-listing bar); `payments_test.go` holds the contract, clock, selection, PAN, dedup, and mismatch tests and its first line is also exactly `//go:build devfake`, matching the fake it references: under default tags the package builds with neither the fake nor its tests, so every test or vet command that exercises either must pass `-tags=devfake` (all AC pass bars and Verification commands below do).
 - Port interface (commit exactly): `PaymentPort` with five methods — `AuthorizeDeposit(ctx context.Context, AuthorizeRequest) (AuthorizeResult, error)`, `CaptureDeposit(ctx context.Context, CaptureRequest) (CaptureResult, error)`, `RefundPayment(ctx context.Context, RefundRequest) (RefundResult, error)`, `Status(ctx context.Context, StatusRequest) (StatusResult, error)`, `IngestWebhook(ctx context.Context, RawEvent) (Transition, error)`. The `ctx` type on every method is `context.Context`.
 - Request/result/transition fields (commit exactly; implementer must not add or remove fields):
   - `AuthorizeRequest`: `IdempotencyKey string`, `BookingRef string`, `AmountMinor int64`, `Currency string`, `CustomerRef string`
@@ -74,35 +75,35 @@ TKT-125 Phase 0 ships booking flow with a deposit-step stub. This ticket replace
 
 ## Acceptance criteria
 
-- [ ] Port defined with the 4 ops + webhook ingress — pass bar: `go test ./internal/payments -run TestPaymentPort -count=1` exits 0 and asserts all five methods exist with the committed signatures.
-- [ ] Webhook path verifies signature and timestamp before any state mutation (ADR-007 A1 ordering) — pass bar: `go test ./internal/payments -run TestWebhookVerifyFirst -count=1` exits 0, proving a bad-signature event fails with zero state change.
-- [ ] Dev-fake deterministic — pass bar: `go test ./internal/payments -run TestDevFakeDeterministic -count=2` exits 0 across both runs.
-- [ ] Test clock travels holds without wall-clock waits — pass bar: `go test ./internal/payments -run TestFakeClockAdvance -count=1` exits 0, and `grep -rn "time.Sleep" apps/core/internal/payments/payments_test.go` exits 1 (no matches).
+- [ ] Port defined with the 4 ops + webhook ingress — pass bar: `go test -tags=devfake ./internal/payments -run TestPaymentPort -count=1` exits 0 and asserts all five methods exist with the committed signatures.
+- [ ] Webhook path verifies signature and timestamp before any state mutation (ADR-007 A1 ordering) — pass bar: `go test -tags=devfake ./internal/payments -run TestWebhookVerifyFirst -count=1` exits 0, proving a bad-signature event fails with zero state change.
+- [ ] Dev-fake deterministic — pass bar: `go test -tags=devfake ./internal/payments -run TestDevFakeDeterministic -count=2` exits 0 across both runs.
+- [ ] Test clock travels holds without wall-clock waits — pass bar: `go test -tags=devfake ./internal/payments -run TestFakeClockAdvance -count=1` exits 0, and `grep -rn "time.Sleep" apps/core/internal/payments/payments_test.go` exits 1 (no matches).
 - [ ] Prod binary cannot contain the fake — pass bar: `go list -f '{{.GoFiles}}' -tags=prod ./internal/payments` run from apps/core exits 0 and contains no `fake` file.
 - [ ] Devfake build tag lists the fake file — pass bar: `go list -f '{{.GoFiles}}' -tags=devfake ./internal/payments` run from apps/core exits 0 and lists `devfake.go`.
-- [ ] `APP_ENV=prod` plus devfake selection refuses boot with a loud error — pass bar: `go test ./internal/payments -run TestSelection -count=1` exits 0, proving non-zero exit plus refusal containing the exact substring `not allowed when APP_ENV=prod`, and `grep -rn "not allowed when APP_ENV=prod" apps/core/internal/payments/payments.go` exits 0.
-- [ ] Contract suite green against the fake — pass bar: `go test ./internal/payments -run TestContract -count=1` exits 0.
+- [ ] `APP_ENV=prod` plus devfake selection refuses boot with a loud error — pass bar: `go test -tags=devfake ./internal/payments -run TestSelection -count=1` exits 0, proving non-zero exit plus refusal containing the exact substring `not allowed when APP_ENV=prod`, and `grep -rn "not allowed when APP_ENV=prod" apps/core/internal/payments/payments.go` exits 0.
+- [ ] Contract suite green against the fake — pass bar: `go test -tags=devfake ./internal/payments -run TestContract -count=1` exits 0.
 - [ ] Suite asserts `fake_` fingerprints so fake artifacts cannot be mistaken for live — pass bar: the `TestContract` run exits 0 and `grep -rn "fake_" apps/core/internal/payments/payments_test.go` exits 0 and lists at least one assertion that fails if any returned ref lacks the `fake_` prefix.
-- [ ] Duplicate-webhook dedup behaviour — pass bar: `go test ./internal/payments -run TestDedup -count=1` exits 0, proving a second delivery of the same `event.id` returns the same `Transition` with no second state change.
-- [ ] Amount/currency mismatch refusal — pass bar: `go test ./internal/payments -run TestMismatch -count=1` exits 0, proving a capture or refund whose `AmountMinor` or `Currency` differs from the authorized values is refused with an error and no state change.
-- [ ] PAN-shaped input rejected at every entry point — pass bar: `go test ./internal/payments -run TestDenyPAN -count=1` exits 0.
+- [ ] Duplicate-webhook dedup behaviour — pass bar: `go test -tags=devfake ./internal/payments -run TestDedup -count=1` exits 0, proving a second delivery of the same `event.id` returns the same `Transition` with no second state change.
+- [ ] Amount/currency mismatch refusal — pass bar: `go test -tags=devfake ./internal/payments -run TestMismatch -count=1` exits 0, proving a capture or refund whose `AmountMinor` or `Currency` differs from the authorized values is refused with an error and no state change.
+- [ ] PAN-shaped input rejected at every entry point — pass bar: `go test -tags=devfake ./internal/payments -run TestDenyPAN -count=1` exits 0.
 - [ ] No PAN sentinel echo — pass bar (a): `grep -rn ErrPANRejected apps/core/internal/payments/payments.go` exits 0 and lists the sentinel definition.
 - [ ] No PAN echo in errors or logs — pass bar (b): `grep -rn ErrPANRejected apps/core/internal/payments/payments_test.go` exits 0 and lists the `TestDenyPAN` assertion, and that test asserts the error text contains no 13 to 19 digit run.
 - [ ] No live credentials in repo code or env examples — pass bar: `grep -R sk_live apps/core` exits 1 (no matches). This scan is narrowed to apps/core (which contains `apps/core/env.example`) because a docs scan can never exit 1 — prose in tickets names `sk_live` — and no `.env.example` file exists at the repository root, so any command naming one exits 2.
-- [ ] QA gate: unit tests pass — pass bar: `go test ./... -coverprofile=coverage.out` run from apps/core exits 0. This command generates `coverage.out` itself for the coverage bar below.
-- [ ] QA gate: static analysis clean — pass bar: `go vet ./...` run from apps/core exits 0 with no findings.
+- [ ] QA gate: unit tests pass — pass bar: `go test -tags=devfake ./... -coverprofile=coverage.out` run from apps/core exits 0. This command generates `coverage.out` itself for the coverage bar below.
+- [ ] QA gate: static analysis clean — pass bar: `go vet -tags=devfake ./...` run from apps/core exits 0 with no findings.
 - [ ] QA gate: coverage threshold — pass bar: `go tool cover -func=coverage.out` run from apps/core exits 0 and reports coverage of 60% or more for the touched `internal/payments` package.
 - [ ] Schema: no new tables in this phase — pass bar: `git status --porcelain -- apps/core/internal/models apps/core/migrations` is empty, proving no model or migration file was created or modified.
 
 ## Verification
 
 ```
-cd apps/core && go test ./... -coverprofile=coverage.out  → exit 0 (generates coverage.out)
+cd apps/core && go test -tags=devfake ./... -coverprofile=coverage.out  → exit 0 (generates coverage.out)
 cd apps/core && go tool cover -func=coverage.out  → exit 0, reports >=60% for internal/payments
-cd apps/core && go vet ./...  → exit 0, no findings
+cd apps/core && go vet -tags=devfake ./...  → exit 0, no findings
 cd apps/core && go list -f '{{.GoFiles}}' -tags=prod ./internal/payments  → exit 0, no fake file listed
 cd apps/core && go list -f '{{.GoFiles}}' -tags=devfake ./internal/payments  → exit 0, devfake.go listed
-cd apps/core && go test ./internal/payments -run 'TestPaymentPort|TestWebhookVerifyFirst|TestDevFakeDeterministic|TestFakeClockAdvance|TestSelection|TestContract|TestDedup|TestMismatch|TestDenyPAN' -count=1  → exit 0
+cd apps/core && go test -tags=devfake ./internal/payments -run 'TestPaymentPort|TestWebhookVerifyFirst|TestDevFakeDeterministic|TestFakeClockAdvance|TestSelection|TestContract|TestDedup|TestMismatch|TestDenyPAN' -count=1  → exit 0
 grep -rn "time.Sleep" apps/core/internal/payments/payments_test.go  → exit 1 (no matches)
 grep -rn "fake_" apps/core/internal/payments/payments_test.go  → exit 0, lists fake_ prefix assertion
 grep -rn "not allowed when APP_ENV=prod" apps/core/internal/payments/payments.go  → exit 0, lists refusal message
