@@ -3,11 +3,11 @@
 
 - **Type:** feature
 - **Tags:** backend, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead
 - **Created:** 2026-09-23
 - **Depends on:** `docs/tickets/TKT-156-payment-live-money-movement.md` (parent phase map), `docs/adr/ADR-008-payment-provider.md` (Stripe-only semantics to mirror), `docs/tickets/TKT-125-l1-client-root-key-booking-pii.md` Phase 0 (deposit-step stub boundary being replaced)
-- **Linked sessions:** `docs/sessions/2026-09-23.md`
+- **Linked sessions:** `docs/sessions/2026-09-23.md`, `docs/sessions/2026-11-06.md`
 
 ## Goal
 
@@ -49,6 +49,7 @@ TKT-125 Phase 0 ships booking flow with a deposit-step stub. This ticket replace
 | 2026-11-06 | Pass 1 promotion pre-flight: HOLD, impl-detail grade C (below B- floor) | ACs were compound and descriptive with no exact pass bar, and struct-level contract details (method signatures, webhook crypto, scenario values, package paths) were left to implementer invention per ticket-promotion-review.md section 2b | Promote as-is (rejected: draft whose ACs are not mechanically checkable cannot dispatch per house-rules:36) |
 | 2026-11-06 | Pass 2 fix: commit struct fields, authorize idempotency derivation, delayed delay value, ctx type, fake file/tag, refusal message, and dedup/mismatch AC bars | Technical lane C+ blockers (circular authorize key, wrong booking-key claim vs settlement.go:249, build-tag vacuity, non-mechanical clauses, missing concrete values) and lifecycle blockers (impossible sk_live bar, compound AC74/AC76) must be fixed in one ticket-file pass before pass-3 re-review | Partial fix (rejected: leaving any numbered item open repeats HOLD at pass 3) |
 | 2026-11-06 | Pass 3 fix: tag `payments_test.go` with `//go:build devfake` and add `-tags=devfake` to every test and vet AC pass bar and Verification command (option a) | `devfake.go` is tag-excluded under default tags, so untagged test commands cannot build or reference the fake and the contract suite could not go green as written; tagging the test file with the same tag is the smallest coherent seam and keeps prod exclusion true, since default and prod builds contain neither the fake nor its tests | Untagging the fake to run under default tags (rejected: prod exclusion depends on the `devfake` build tag) |
+| 2026-11-06 | Pass 4 ACCEPT: promote Status draft → open | Both review lanes returned ACCEPT at HEAD 8e06dd50 (technical grade B+, lifecycle ACCEPT) after the pass 3 build-tag fix closed the last blocker, so the AC pass bars are now mechanically checkable and the ticket is dispatchable to backend-lead implementation | Staying draft (rejected: every pass 3 blocker is closed and both lanes ACCEPT, so a further draft cycle adds no signal and blocks dispatch) |
 
 ## Implementation details
 
@@ -112,6 +113,12 @@ grep -rn ErrPANRejected apps/core/internal/payments/payments_test.go  → exit 0
 grep -R sk_live apps/core  → exit 1 (no matches)
 git status --porcelain -- apps/core/internal/models apps/core/migrations  → empty output
 ```
+
+## Audit
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-11-06 | Supervisor (two-lane promotion pre-flight, pass 4) | Green review at HEAD 8e06dd50 | ACCEPT on both lanes — technical grade B+, lifecycle ACCEPT. Promotion verdict: Status draft → open; review evidence recorded in `docs/sessions/2026-11-06.md` (pass 4 section). |
 
 ## Risks / open questions
 
