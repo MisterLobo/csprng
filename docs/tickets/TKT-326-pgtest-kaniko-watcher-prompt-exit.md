@@ -79,12 +79,12 @@ On a warm `tilt up` (pgtest image already in the registry, the `pgtest-image` ho
 
 ## Acceptance criteria
 
-- [ ] AC1: `bash -n infrastructure/scripts/watch-pgtest-kaniko-logs.sh` exits 0.
-- [ ] AC2: `grep -n 3600 Tiltfile infrastructure/scripts/watch-pgtest-kaniko-logs.sh` exits 1 (no match — no 3600 remains in either live file).
-- [ ] AC3: `grep -n "PGTEST_KANIKO_WATCH_SECONDS=3600" Tiltfile` exits 1 (no match) and `grep -n "watch-pgtest-kaniko-logs.sh" Tiltfile` shows `local_resource('pgtest-kaniko-logs', cmd='./infrastructure/scripts/watch-pgtest-kaniko-logs.sh'` with no env prefix.
-- [ ] AC4: with a fake `kubectl` on PATH in notfound mode (prints `Error from server (NotFound): jobs.batch "pgtest-kaniko" not found` to stderr, exit 1) and **no** `PGTEST_KANIKO_WATCH_SECONDS` env set, `timeout 20 ./infrastructure/scripts/watch-pgtest-kaniko-logs.sh` exits 0, `grep -c NotFound` over stdout+stderr returns 0, stdout contains `pgtest-kaniko Job not present — nothing to stream (no-op).`, and the run completes well under 20s (prompt exit, not a 3600s hold).
-- [ ] AC5: `node scripts/gate-doc-integrity.mjs --quiet` exits 0 with `REGRESSION=0`.
-- [ ] AC6: the landing commit touches only the slice paths — `git show --stat <landing SHA>` lists only `Tiltfile`, `infrastructure/scripts/watch-pgtest-kaniko-logs.sh`, `docs/tickets/TKT-326-*.md`, `docs/tickets/README.md`, and `docs/sessions/2026-11-07.md`.
+- [x] AC1: `bash -n infrastructure/scripts/watch-pgtest-kaniko-logs.sh` exits 0.
+- [x] AC2: `grep -n 3600 Tiltfile infrastructure/scripts/watch-pgtest-kaniko-logs.sh` exits 1 (no match — no 3600 remains in either live file).
+- [x] AC3: `grep -n "PGTEST_KANIKO_WATCH_SECONDS=3600" Tiltfile` exits 1 (no match) and `grep -n "watch-pgtest-kaniko-logs.sh" Tiltfile` shows `local_resource('pgtest-kaniko-logs', cmd='./infrastructure/scripts/watch-pgtest-kaniko-logs.sh'` with no env prefix.
+- [x] AC4: with a fake `kubectl` on PATH in notfound mode (prints `Error from server (NotFound): jobs.batch "pgtest-kaniko" not found` to stderr, exit 1) and **no** `PGTEST_KANIKO_WATCH_SECONDS` env set, `timeout 20 ./infrastructure/scripts/watch-pgtest-kaniko-logs.sh` exits 0, `grep -c NotFound` over stdout+stderr returns 0, stdout contains `pgtest-kaniko Job not present — nothing to stream (no-op).`, and the run completes well under 20s (prompt exit, not a 3600s hold).
+- [x] AC5: `node scripts/gate-doc-integrity.mjs --quiet` exits 0 with `REGRESSION=0`.
+- [x] AC6: the landing commit touches only the slice paths — `git show --stat <landing SHA>` lists only `Tiltfile`, `infrastructure/scripts/watch-pgtest-kaniko-logs.sh`, `docs/tickets/TKT-326-*.md`, `docs/tickets/README.md`, and `docs/sessions/2026-11-07.md`.
 
 ## Verification
 
@@ -116,6 +116,20 @@ EOF
 chmod +x "$SCRATCH/fakebin/kubectl"
 ```
 
+### Testing lane re-run (2026-11-07, owner: testing)
+
+Fake kubectl on PATH only (same scratch harness as TKT-324; no real kubectl/tilt/cluster - Hard Rule 5). Re-ran all test/run AC bars verbatim:
+
+- `bash -n infrastructure/scripts/watch-pgtest-kaniko-logs.sh` -> exit 0 [AC1 PASS]
+- `grep -n 3600 Tiltfile infrastructure/scripts/watch-pgtest-kaniko-logs.sh` -> exit 1 (no match) [AC2 PASS]
+- `grep -n "PGTEST_KANIKO_WATCH_SECONDS=3600" Tiltfile` -> exit 1 AND `grep -n "watch-pgtest-kaniko-logs.sh" Tiltfile` -> 117:local_resource('pgtest-kaniko-logs', cmd='./infrastructure/scripts/watch-pgtest-kaniko-logs.sh', labels=['infra']) no env prefix [AC3 PASS]
+- fake-kubectl notfound mode, NO PGTEST_KANIKO_WATCH_SECONDS env, `timeout 20` watcher -> rc=0, elapsed 0.0s; stdout 'pgtest-kaniko Job not present - nothing to stream (no-op).'; NotFound count stdout+stderr=0 [AC4 PASS]
+- `node scripts/gate-doc-integrity.mjs --quiet` -> exit 0; TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=289 PLACEHOLDER=1; VERDICT: PASS [AC5 PASS]
+- `git show --stat 938515b48` -> 5 files: Tiltfile, docs/sessions/2026-11-07.md, docs/tickets/README.md, docs/tickets/TKT-326-*.md, infrastructure/scripts/watch-pgtest-kaniko-logs.sh only [AC6 PASS]
+- live-path sweep grep 3600 -> only pgtest-kaniko-job.yaml:44 ttlSecondsAfterFinished: 3600 (Job TTL, unrelated, untouched)
+
+All AC1-AC6 executed and passed by testing. No static-analysis grading, code review, or close performed (later lanes).
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -125,6 +139,8 @@ chmod +x "$SCRATCH/fakebin/kubectl"
 | 2026-11-07 | (pending) team lead | **Code review (QA stage) — grade (pending)** | (pending) |
 | 2026-11-07 | (pending) devops-qa | **Doc-integrity gate (FINAL gate, read-only)** | (pending) |
 | 2026-11-07 | (pending) team lead | Close verdict + commits | (pending) |
+
+| 2026-11-07 | testing | Testing lane: re-ran AC1-AC6 (bash -n, greps, fake-kubectl prompt-exit, doc-integrity, landing-commit stat) | All PASS - see Testing lane re-run in Verification. ACs ticked only for bars personally executed and passed. No close; Status unchanged. |
 
 ## Risks / open questions
 
