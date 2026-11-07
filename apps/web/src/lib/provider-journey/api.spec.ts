@@ -29,10 +29,11 @@ const mockFetch = jest.fn(
       method: init?.method ?? 'GET',
       headers: { ...((init?.headers ?? {}) as Record<string, string>) },
     });
-    return new Response(JSON.stringify({}), {
+    return {
+      ok: true,
       status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
+      json: async () => ({}) as Record<string, unknown>,
+    } as unknown as Response;
   },
 );
 
@@ -48,10 +49,11 @@ beforeEach(() => {
         method: init?.method ?? 'GET',
         headers: { ...((init?.headers ?? {}) as Record<string, string>) },
       });
-      return new Response(JSON.stringify({}), {
+      return {
+        ok: true,
         status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
+        json: async () => ({}) as Record<string, unknown>,
+      } as unknown as Response;
     },
   );
   global.fetch = mockFetch as unknown as typeof fetch;
