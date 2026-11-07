@@ -429,7 +429,7 @@ func TestEnforcedSetCoversSearchService(t *testing.T) {
 
 func TestEnforcedSetCoversEachService(t *testing.T) {
 	set := NewAvailabilityBookingSearchEnforcedMethodSet()
-	require.Len(t, set, 18)
+	require.Len(t, set, 19)
 
 	mustContain := []string{
 		availv1.AvailabilityService_QuerySlots_FullMethodName,
