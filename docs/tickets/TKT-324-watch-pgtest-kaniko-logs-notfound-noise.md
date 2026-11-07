@@ -77,12 +77,12 @@ The Tilt `pgtest-kaniko-logs` local_resource no longer prints `Error from server
 
 ## Acceptance criteria
 
-- [ ] AC1: `bash -n infrastructure/scripts/watch-pgtest-kaniko-logs.sh` exits 0.
-- [ ] AC2: with a fake `kubectl` on PATH emitting `Error from server (NotFound): jobs.batch "pgtest-kaniko" not found` on stderr with exit 1, `FAKE_KUBECTL_MODE=notfound PGTEST_KANIKO_WATCH_SECONDS=6 PGTEST_KANIKO_POLL_INTERVAL=3 ./infrastructure/scripts/watch-pgtest-kaniko-logs.sh` exits 0, `grep -c NotFound` over stdout+stderr returns 0, and stdout contains `pgtest-kaniko Job not present — nothing to stream (no-op).`. (Fake kubectl used for this evidence, mode `notfound`: prints the NotFound line to stderr, exit 1. Full fake heredoc is recorded in `## Verification` so the pass bar is self-contained.)
-- [ ] AC3: with a fake `kubectl` emitting `error: error validating "x.yaml": dial tcp 10.0.0.1:6443: connect: connection refused` on stderr with exit 1, the same watcher invocation exits 0 and stderr contains `connection refused` (grep count ≥ 1) — real failures are visible, never silently swallowed.
-- [ ] AC4: with a fake `kubectl` reporting the Job present (get job exit 0 with a table, get pods returns a pod name, logs prints a line, job status `1/0/0`), the watcher exits 0 and stdout contains `Job pgtest-kaniko completed successfully — logs streamed.` — present-Job behaviour is unchanged.
-- [ ] AC5: `node scripts/gate-doc-integrity.mjs --quiet` exits 0 with `REGRESSION=0`.
-- [ ] AC6: the landing commit touches only the slice paths — `git show --stat <landing SHA>` lists only `infrastructure/scripts/watch-pgtest-kaniko-logs.sh`, `docs/tickets/TKT-324-*.md`, `docs/tickets/README.md`, and `docs/sessions/2026-11-07.md`.
+- [x] AC1: `bash -n infrastructure/scripts/watch-pgtest-kaniko-logs.sh` exits 0.
+- [x] AC2: with a fake `kubectl` on PATH emitting `Error from server (NotFound): jobs.batch "pgtest-kaniko" not found` on stderr with exit 1, `FAKE_KUBECTL_MODE=notfound PGTEST_KANIKO_WATCH_SECONDS=6 PGTEST_KANIKO_POLL_INTERVAL=3 ./infrastructure/scripts/watch-pgtest-kaniko-logs.sh` exits 0, `grep -c NotFound` over stdout+stderr returns 0, and stdout contains `pgtest-kaniko Job not present — nothing to stream (no-op).`. (Fake kubectl used for this evidence, mode `notfound`: prints the NotFound line to stderr, exit 1. Full fake heredoc is recorded in `## Verification` so the pass bar is self-contained.)
+- [x] AC3: with a fake `kubectl` emitting `error: error validating "x.yaml": dial tcp 10.0.0.1:6443: connect: connection refused` on stderr with exit 1, the same watcher invocation exits 0 and stderr contains `connection refused` (grep count ≥ 1) — real failures are visible, never silently swallowed.
+- [x] AC4: with a fake `kubectl` reporting the Job present (get job exit 0 with a table, get pods returns a pod name, logs prints a line, job status `1/0/0`), the watcher exits 0 and stdout contains `Job pgtest-kaniko completed successfully — logs streamed.` — present-Job behaviour is unchanged.
+- [x] AC5: `node scripts/gate-doc-integrity.mjs --quiet` exits 0 with `REGRESSION=0`.
+- [x] AC6: the landing commit touches only the slice paths — `git show --stat <landing SHA>` lists only `infrastructure/scripts/watch-pgtest-kaniko-logs.sh`, `docs/tickets/TKT-324-*.md`, `docs/tickets/README.md`, and `docs/sessions/2026-11-07.md`.
 
 ## Verification
 
@@ -129,6 +129,19 @@ Case C (present, AC4) → `rc=0`; stdout: header, job table, `Job pgtest-kaniko 
 
 Note: an early harness run used a syntactically invalid fake kubectl (a `;;` after an `elif` line); its output was discarded and all three cases above were re-run against the corrected fake. No real `kubectl`/`tilt` was ever invoked (house-rules Hard Rule 5).
 
+### Testing lane re-run (2026-11-07, owner: testing)
+
+Fake kubectl on PATH only (scratch harness, never committed; no real kubectl/tilt/cluster - Hard Rule 5). Re-ran all test/run AC bars verbatim:
+
+- `bash -n infrastructure/scripts/watch-pgtest-kaniko-logs.sh` -> exit 0 (no output) [AC1 PASS]
+- FAKE_KUBECTL_MODE=notfound PGTEST_KANIKO_WATCH_SECONDS=6 PGTEST_KANIKO_POLL_INTERVAL=3 watcher -> rc=0, elapsed 6.0s; stdout header + 'pgtest-kaniko Job not present - nothing to stream (no-op).'; stderr empty; NotFound count stdout+stderr=0 [AC2 PASS]
+- FAKE_KUBECTL_MODE=connerror same invocation -> rc=0; stderr 'connection refused' count=3 (once per poll) [AC3 PASS]
+- present-Job mode same invocation -> rc=0, elapsed 0.0s; stdout contains 'Job pgtest-kaniko completed successfully - logs streamed.' [AC4 PASS]
+- `node scripts/gate-doc-integrity.mjs --quiet` -> exit 0; TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=289 PLACEHOLDER=1; VERDICT: PASS [AC5 PASS]
+- `git show --stat 593ee5bec` -> 4 files: docs/sessions/2026-11-07.md, docs/tickets/README.md, docs/tickets/TKT-324-*.md, infrastructure/scripts/watch-pgtest-kaniko-logs.sh only [AC6 PASS]
+
+All AC1-AC6 executed and passed by testing. No static-analysis grading, code review, or close performed (later lanes).
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -143,6 +156,8 @@ Note: an early harness run used a syntactically invalid fake kubectl (a `;;` aft
 - `docs/tickets/TKT-324-watch-pgtest-kaniko-logs-notfound-noise.md` — this ticket. Same landing commit as above.
 - `docs/tickets/README.md` — index row for TKT-324 (PM to mirror/verify; see Decision log 2026-11-07). Same landing commit as above.
 - `docs/sessions/2026-11-07.md` — session section for this slice (ticket, decisions with reasoning, verification evidence, open follow-ups). Same landing commit as above.
+
+| 2026-11-07 | testing | Testing lane: re-ran AC1-AC6 (bash -n, fake-kubectl notfound/connerror/present, doc-integrity, landing-commit stat) | All PASS - see Testing lane re-run in Verification. ACs ticked only for bars personally executed and passed. No close; Status unchanged. |
 
 ## Risks / open questions
 
