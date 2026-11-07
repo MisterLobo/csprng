@@ -41,8 +41,9 @@ if mode not in ('fullstack', 'infra-only'):
 #   infrastructure/kustomize/infra/pgtest/Dockerfile)
 # See that file's header for the full rebuild commands.
 #
-# AUTO-REPOPULATION (registry is emptyDir-backed, so a registry pod
-# recreate wipes the image and postgres goes ImagePullBackOff): the
+# AUTO-REPOPULATION (registry is PVC-backed registry-data, durable across
+# pod/Tilt/node restarts but NOT k3d/cluster delete, so a fresh cluster
+# binds empty, the image is absent, and postgres goes ImagePullBackOff): the
 # `pgtest-image` local_resource below (infrastructure/scripts/
 # ensure-pgtest-image.sh) runs after the registry Deployment is Ready,
 # probes /v2/csprng/pgtest/manifests/latest, and ONLY on 404 creates/

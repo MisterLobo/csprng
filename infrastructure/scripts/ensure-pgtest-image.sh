@@ -1,9 +1,13 @@
 #!/bin/bash
 # ensure-pgtest-image.sh - Idempotent pgtest image repopulation (Tilt hook).
 #
-# The in-cluster registry (infra/registry/registry.yaml) is emptyDir-backed,
-# so a registry pod recreate wipes csprng/pgtest:latest and the durable
-# postgres Deployment (imagePullPolicy Always) goes ImagePullBackOff.
+# The in-cluster registry (infra/registry/registry.yaml) is PVC-backed
+# (registry-data, 10Gi RWO) — durable across registry pod recreates, Tilt
+# cycles, and node restarts; NOT durable across k3d/cluster delete
+# (local-path, node-local). After a cluster delete the PVC binds empty, so
+# csprng/pgtest:latest is absent (404) and the durable postgres Deployment
+# (imagePullPolicy Always) goes ImagePullBackOff until this hook repopulates
+# it; on a warm PVC the hook is a no-op.
 # The Kaniko Job is deliberately NOT in the kustomize resources (Tilt must
 # not recreate it on every tilt up), so this script is the Tilt-side hook:
 #
