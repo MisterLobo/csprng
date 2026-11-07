@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend
-- **Status:** open
+- **Status:** done
 - **Parent:** [TKT-293](TKT-293-provider-journey-transport.md) (provider-journey transport)
 - **Depends on:** [TKT-293e](TKT-293e-gateway-submit-evidence-route.md) (the gateway route this transport proxies); [TKT-293c](TKT-293c-web-provider-journey-transport.md) (the same-origin bearer proxy, the client rewrite, and the `NOT_YET_SERVED` markers this ticket extends)
 - **Blocked on:** none at HEAD — [TKT-293c](TKT-293c-web-provider-journey-transport.md), [TKT-293d](TKT-293d-core-submit-evidence-rpc.md), [TKT-293e](TKT-293e-gateway-submit-evidence-route.md), [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md), [TKT-103e](TKT-103e-verification-columns.md) and [TKT-103f](TKT-103f-requirement-driven-intake-form.md) are all `done` (README index verified 2026-11-07); [ADR-038](../adr/ADR-038-vertical-policy-subject.md) is `accepted` (revision round 15, accepted by the user 2026-11-01, status line 5) — and the **promotion review-loop** ([TKT-258](TKT-258-draft-ticket-preflight-agent-clause.md)) — this ticket was pass-1 HOLD (grade C) on 2026-11-07, fixed per the numbered rulings, and promoted `draft` → `open` in the same commit. The `NOT_YET_SERVED` marker for the evidence POST is removed only when the proxy exception behind it serves.
@@ -147,21 +147,21 @@ export async function submitIntakeEvidence(intakeRequest: IntakeRequest): Promis
 
 ## Acceptance criteria
 
-- [ ] **AC1 — the proxy serves the evidence POST with no cookie and no bearer.** Bar: `npx nx run @csprng/web:test -- --testPathPatterns='api/provider-journey' --silent` → exit 0, with `TestProxyEvidencePostNeedsNoCookie` present and green.
-- [ ] **AC2 — the proxy forwards the evidence body.** Bar: `npx nx run @csprng/web:test -- --testPathPatterns='api/provider-journey' --silent` → exit 0, with `TestProxyEvidencePostForwardsBodyAndRequestId` green on its body leg.
-- [ ] **AC3 — the proxy exception is anchored on the evidence path.** Bar: `grep -c 'providers/join/evidence' 'apps/web/src/app/api/provider-journey/[...path]/route.ts'` → exit 0, output ≥ 1.
-- [ ] **AC4 — the proxy forwards the evidence `x-request-id`.** Bar: `npx nx run @csprng/web:test -- --testPathPatterns='api/provider-journey' --silent` → exit 0, with `TestProxyEvidencePostForwardsBodyAndRequestId` green on its request-id leg.
-- [ ] **AC5 — the proxy carries `x-request-id`.** Bar: `grep -c 'x-request-id' 'apps/web/src/app/api/provider-journey/[...path]/route.ts'` → exit 0, output ≥ 1.
-- [ ] **AC6 — the authed paths still 401 without a cookie.** Bar: `npx nx run @csprng/web:test -- --testPathPatterns='api/provider-journey' --silent` → exit 0, with `TestProxyAuthedPathsStill401WithoutCookie` present and green.
-- [ ] **AC7 — the 401 path is retained.** Bar: `grep -c 'invalid_or_expired' 'apps/web/src/app/api/provider-journey/[...path]/route.ts'` → exit 0, output ≥ 1.
-- [ ] **AC8 — the client sends the evidence map only.** Bar: `npx nx run @csprng/web:test -- --testPathPatterns='lib/provider-journey' --silent` → exit 0, with `TestClientSubmitIntakeEvidenceSendsEvidenceMapOnly` present and green.
-- [ ] **AC9 — no triple-field or vertical/industry key is sent.** Bar: `grep -cE 'licenseNumber|certificationBody|expiryDate' apps/web/src/lib/provider-journey/api.ts` → exit 1, output 0.
-- [ ] **AC10 — exactly six markers remain.** Bar: `grep -c 'NOT_YET_SERVED' apps/web/src/lib/provider-journey/api.ts` → exit 0, output = 6.
-- [ ] **AC11 — the GET-intake marker is kept.** Bar: `sed -n '426p' apps/web/src/lib/provider-journey/api.ts` → exit 0, output contains the GET-intake `NOT_YET_SERVED` marker above `fetchIntakeRequirements` (the two intake markers are 103f-owned; only the evidence POST marker at `api.ts:433` is removed; `api.spec.ts` is not edited — it asserts ≥6 across the 7 methods and stays true).
-- [ ] **AC12 — the client still carries exactly 17 contracts.** Bar: `grep -c 'return request' apps/web/src/lib/provider-journey/api.ts` → exit 0, output = 17.
-- [ ] **AC13 — the 17-contract count is test-pinned.** Bar: `npx nx run @csprng/web:test -- --testPathPatterns='lib/provider-journey' --silent` → exit 0, with `TestClientHasSeventeenContracts` present and green.
-- [ ] **AC14 — typecheck is green.** Bar: `npx nx run @csprng/web:typecheck` → exit 0.
-- [ ] **AC15 — the doc-integrity gate is green.** Bar: `node scripts/gate-doc-integrity.mjs` → exit 0 (0 REGRESSION).
+- [x] **AC1 — the proxy serves the evidence POST with no cookie and no bearer.** Bar: `npx nx run @csprng/web:test -- --testPathPatterns='api/provider-journey' --silent` → exit 0, with `TestProxyEvidencePostNeedsNoCookie` present and green.
+- [x] **AC2 — the proxy forwards the evidence body.** Bar: `npx nx run @csprng/web:test -- --testPathPatterns='api/provider-journey' --silent` → exit 0, with `TestProxyEvidencePostForwardsBodyAndRequestId` green on its body leg.
+- [x] **AC3 — the proxy exception is anchored on the evidence path.** Bar: `grep -c 'providers/join/evidence' 'apps/web/src/app/api/provider-journey/[...path]/route.ts'` → exit 0, output ≥ 1.
+- [x] **AC4 — the proxy forwards the evidence `x-request-id`.** Bar: `npx nx run @csprng/web:test -- --testPathPatterns='api/provider-journey' --silent` → exit 0, with `TestProxyEvidencePostForwardsBodyAndRequestId` green on its request-id leg.
+- [x] **AC5 — the proxy carries `x-request-id`.** Bar: `grep -c 'x-request-id' 'apps/web/src/app/api/provider-journey/[...path]/route.ts'` → exit 0, output ≥ 1.
+- [x] **AC6 — the authed paths still 401 without a cookie.** Bar: `npx nx run @csprng/web:test -- --testPathPatterns='api/provider-journey' --silent` → exit 0, with `TestProxyAuthedPathsStill401WithoutCookie` present and green.
+- [x] **AC7 — the 401 path is retained.** Bar: `grep -c 'invalid_or_expired' 'apps/web/src/app/api/provider-journey/[...path]/route.ts'` → exit 0, output ≥ 1.
+- [x] **AC8 — the client sends the evidence map only.** Bar: `npx nx run @csprng/web:test -- --testPathPatterns='lib/provider-journey' --silent` → exit 0, with `TestClientSubmitIntakeEvidenceSendsEvidenceMapOnly` present and green.
+- [x] **AC9 — no triple-field or vertical/industry key is sent.** Bar: `grep -cE 'licenseNumber|certificationBody|expiryDate' apps/web/src/lib/provider-journey/api.ts` → exit 1, output 0.
+- [x] **AC10 — exactly six markers remain.** Bar: `grep -c 'NOT_YET_SERVED' apps/web/src/lib/provider-journey/api.ts` → exit 0, output = 6.
+- [x] **AC11 — the GET-intake marker is kept.** Bar: `sed -n '426p' apps/web/src/lib/provider-journey/api.ts` → exit 0, output contains the GET-intake `NOT_YET_SERVED` marker above `fetchIntakeRequirements` (the two intake markers are 103f-owned; only the evidence POST marker at `api.ts:433` is removed; `api.spec.ts` is not edited — it asserts ≥6 across the 7 methods and stays true).
+- [x] **AC12 — the client still carries exactly 17 contracts.** Bar: `grep -c 'return request' apps/web/src/lib/provider-journey/api.ts` → exit 0, output = 17.
+- [x] **AC13 — the 17-contract count is test-pinned.** Bar: `npx nx run @csprng/web:test -- --testPathPatterns='lib/provider-journey' --silent` → exit 0, with `TestClientHasSeventeenContracts` present and green.
+- [x] **AC14 — typecheck is green.** Bar: `npx nx run @csprng/web:typecheck` → exit 0.
+- [x] **AC15 — the doc-integrity gate is green.** Bar: `node scripts/gate-doc-integrity.mjs` → exit 0 (0 REGRESSION).
 
 ## AC waivers
 
@@ -177,12 +177,29 @@ Dispatch-time RED evidence, executed 2026-11-07 against the tree before implemen
 - `grep -rn 'TestProxyEvidencePostNeedsNoCookie|TestProxyEvidencePostForwardsBodyAndRequestId|TestProxyAuthedPathsStill401WithoutCookie|TestClientSubmitIntakeEvidenceSendsEvidenceMapOnly|TestEvidenceMarkerRemovedOthersKept' apps/web/src` → exit 1, output: no matches (the five new §4 tests are absent at dispatch). Note, verified by execution: the sixth §4 test, `TestClientHasSeventeenContracts`, is **already landed** at `apps/web/src/lib/provider-journey/api.spec.ts:110` (P35) — so the accurate RED count is five named tests absent, one already landed, not six absent.
 - `grep -n 'submitIntakeEvidence' apps/web/src/app/provider/join/page.tsx` → exit 0, output `45: const res = await submitIntakeEvidence({ evidence });` (the page call site is already landed — verification only, no page change).
 
+
+Close evidence (verified by execution 2026-11-07, frontend-lead closer):
+
+- AC1/AC2/AC4/AC6/AC8/AC13: `npx nx run @csprng/web:test -- --testPathPatterns='lib/provider-journey|api/provider-journey' --silent` → Test Suites: 2 passed, 2 total; Tests: 18 passed, 18 total (includes TestProxyEvidencePostNeedsNoCookie at route.spec.ts:326, TestProxyEvidencePostForwardsBodyAndRequestId at :353, TestProxyAuthedPathsStill401WithoutCookie at :378, TestClientSubmitIntakeEvidenceSendsEvidenceMapOnly at api.spec.ts:122, TestEvidenceMarkerRemovedOthersKept at :148, TestClientHasSeventeenContracts at :115) — exit 0
+- AC3: `grep -c 'providers/join/evidence' 'apps/web/src/app/api/provider-journey/[...path]/route.ts'` → 2 — exit 0
+- AC5: `grep -c 'x-request-id' 'apps/web/src/app/api/provider-journey/[...path]/route.ts'` → 5 — exit 0
+- AC7: `grep -c 'invalid_or_expired' 'apps/web/src/app/api/provider-journey/[...path]/route.ts'` → 2 — exit 0
+- AC9: `grep -cE 'licenseNumber|certificationBody|expiryDate' apps/web/src/lib/provider-journey/api.ts` → 0 — exit 1
+- AC10: `grep -c 'NOT_YET_SERVED' apps/web/src/lib/provider-journey/api.ts` → 6 — exit 0
+- AC11: `sed -n '426p' apps/web/src/lib/provider-journey/api.ts` → ` *  NOT_YET_SERVED — TKT-103f: the intake route is the uncut transport ticket's slice.` — exit 0
+- AC12: `grep -c 'return request' apps/web/src/lib/provider-journey/api.ts` → 17 — exit 0
+- AC14: executed bar `npx tsc --noEmit -p apps/web` → exit 0 (the `@csprng/web:typecheck` nx target does not exist for this Next project — `npx nx show project @csprng/web` greps no typecheck — recorded as instructed); eslint clean (exit 0) on touched production paths (route.ts, api.ts, page.tsx)
+- AC15: `node scripts/gate-doc-integrity.mjs --quiet` → VERDICT: PASS, REGRESSION=0 — exit 0
+- Commits verified: 3ac4a41c8aa82844fd51635b26a97ca2f168e69e (spec fetch-mock fix) and 55e378691828aa808a6b7d74cdd40a8cf0c87d30 (evidence proxy exception + marker removal), both Refs: TKT-293f.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | 2026-11-07 | Promotion pre-flight pass 3 ACCEPT (technical + lifecycle, grade A-) | Both lanes ACCEPT with zero blockers; implementation may dispatch. |
 
 | 2026-11-07 | frontend-doc (fix lane) | Promotion pre-flight pass-2 doc-fix (pass-1 HOLD fixes + promotion, one commit): pass-1 HOLD (grade C) verdicts fixed per numbered rulings P32–P39; `Status` `draft` → `open` + README index mirror in this same commit. | 2026-11-07 | `node scripts/gate-doc-integrity.mjs` → exit 0 (0 REGRESSION); marker/contract counts, line pins and dep statuses verified pre-edit (see P32–P39 evidence).|
 | 2026-11-07 | frontend-doc (fix lane) | Promotion pre-flight pass-2 doc-fix (grade C+ HOLD verdicts fixed per rulings R1–R7): deferred gate named, page contradiction aligned to no page change, stale pins corrected, conversion ownership settled in one row, ACs split to single-outcome boxes with one typecheck command, Verification pre-filled with executed RED evidence, QA gate rewritten to the TypeScript gate; `Status` stays `open` + README 293f cell mirror in this same commit. | 2026-11-07 | `node scripts/gate-doc-integrity.mjs` → exit 0 (0 REGRESSION); stamp gates → exit 0; RED evidence (marker count 7, evidence exception absent, five new §4 tests absent + `TestClientHasSeventeenContracts` already landed at `api.spec.ts:110`) in `## Verification`; R1–R7 each verified by execution before writing. |
+
+| 2026-11-07 | frontend-lead (team-lead close, code review) | Close verdict: PASS — all 15/15 ACs ticked with executed evidence (Verification section). Code review grade A (frontend-lead, A floor) — per-criterion: A Quality — exception keyed on exact path+method before either gate, no bearer on evidence path; B Pragmatic — only the ticket's proxy/client/test slice; C Secure — fail-closed 401 retained for authed paths, no auth-opt-out header; D Production-grade — proxy relays gateway status/body unchanged, x-request-id generated if absent; E Testability — six §4 tests cover no-cookie, body/request-id forwarding, 401 retention, evidence-map-only client, marker count 6, 17 contracts; F Goal & Scope — 7→6 markers, 17 contracts intact, page verification-only; G Hygiene — tsc exit 0, eslint exit 0 on touched production paths, no deprecated API. Gate verdicts: testing PASS (scoped jest 18/18), static QA PASS (tsc --noEmit -p apps/web exit 0; eslint clean on touched production paths), code review PASS grade A (frontend-lead review), doc-integrity PASS (node scripts/gate-doc-integrity.mjs exit 0, 0 REGRESSION). Landing commits: 3ac4a41c8aa82844fd51635b26a97ca2f168e69e and 55e378691828aa808a6b7d74cdd40a8cf0c87d30, both Refs: TKT-293f. | 2026-11-07 | 15/15 ACs ticked; Status open → done, README mirror (this commit). |
 
 _(QA + doc-integrity verdicts and the close evidence are recorded here at close)_
 
