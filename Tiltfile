@@ -99,33 +99,22 @@ local_resource('pgtest-image', cmd='./infrastructure/scripts/ensure-pgtest-image
 # `kubectl logs -f` for the Job's pod, shown as this resource's log
 # output in the UI.
 # NO resource_deps at all (no gate on registry or pgtest-image): the
-# watcher starts immediately on `tilt up`, in parallel with pgtest-image,
-# so it can attach to the Job the moment the hook applies it and stream
-# `kubectl logs -f` LIVE during the build. Why no deps: Tilt serialises
-# local_resources on a shared registry gate, and any dep on pgtest-image
-# creates the circular appearance (pgtest-image waits on the Job that
-# the watcher is waiting for) — no-deps is how live streaming avoids
-# waiting on the Job it is waiting for. The watcher is a read-only
-# poller (watch-pgtest-kaniko-logs.sh polls for the Job to appear), so
-# it needs no registry gate. Tradeoff vs the former pgtest-image
-# gating (retained-only): that gating was
-# correct for retained logs — the watcher started with the Job state
-# final and never raced the hook, and `kubectl logs` on a completed pod
-# prints its retained logs, so no log content was lost — but it traded
-# away the live tail, so the resource looked empty for the whole build.
-# Live streaming reverses that trade: the watcher is long-lived
-# (PGTEST_KANIKO_WATCH_SECONDS=3600, generous enough to cover the
-# hook worst case — 120s wait-available + 60s /v2/ poll +
-# ConfigMap/delete/apply at ensure-pgtest-image.sh:58,64-73,110-113 —
-# plus the Job's own 30m completion wait at
-# ensure-pgtest-image.sh:100,114), polls for the Job to appear,
-# attaches whenever it does, and keeps re-attaching until the Job
-# completes (success or failure). A manual UI re-run therefore still
-# catches a late-appearing Job, and a warm tilt up (image present,
-# hook no-ops, no Job ever appears) ends as a clean no-op after the
-# window. Nothing gates on this resource, so its exit code never fails
+# watcher starts immediately on `tilt up`, in parallel with pgtest-image.
+# It does a single immediate check (script default
+# PGTEST_KANIKO_WATCH_SECONDS=0 — the Tiltfile sets no override): Job
+# absent (warm tilt up, image present, hook no-ops) -> prints the
+# no-op line and exits 0 promptly, so the resource never holds Tilt
+# for an hour; Job present at check time -> streams its retained
+# logs until the Job completes. Trade-off (TKT-326, explicit user
+# ruling): live streaming of a late-appearing Job is sacrificed — a
+# short window would not cover the hook's worst-case pre-apply
+# latency anyway (120s wait-available + 60s /v2/ poll at
+# ensure-pgtest-image.sh), so it would buy no live-stream value.
+# Retained logs remain available whenever the Job is present at
+# check time. The watcher is read-only and needs no registry gate.
+# Nothing gates on this resource, so its exit code never fails
 # `tilt up`.
-local_resource('pgtest-kaniko-logs', cmd='PGTEST_KANIKO_WATCH_SECONDS=3600 ./infrastructure/scripts/watch-pgtest-kaniko-logs.sh', labels=['infra'])
+local_resource('pgtest-kaniko-logs', cmd='./infrastructure/scripts/watch-pgtest-kaniko-logs.sh', labels=['infra'])
 
 k8s_resource(
     workload='postgres',

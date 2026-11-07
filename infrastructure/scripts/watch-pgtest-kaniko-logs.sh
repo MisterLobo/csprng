@@ -9,11 +9,15 @@
 # 'Build Failed: Resource missing uid: pgtest-kaniko' when the Job
 # does not exist yet (or ever, on a warm tilt up).
 #
-#   - Job absent  -> poll (long-lived, see below) so the watcher
-#                    attaches whenever the Job appears; only after a
-#                    generous window with no Job at all does it print
+#   - Job absent  -> a single immediate check (TKT-326: the Tilt
+#                    local_resource sets no watch window, so a warm
+#                    tilt up exits promptly); it prints
 #                    "pgtest-kaniko Job not present", exit 0 (clean
-#                    no-op; a warm tilt up never rebuilds).
+#                    no-op; a warm tilt up never rebuilds). Live
+#                    streaming of a late-appearing Job is the
+#                    accepted loss (see Tiltfile); retained logs
+#                    remain available when the Job is present at
+#                    check time.
 #   - Job present -> stream `kubectl logs -f` for the Job's pod LIVE
 #                    to stdout, which Tilt shows as the local_resource's
 #                    log output in the UI. If the stream ends before
@@ -32,12 +36,12 @@
 #        JOB_NAME (default pgtest-kaniko)
 #        PGTEST_KANIKO_WATCH_SECONDS (default 0): how long to poll for
 #          the Job to appear before giving up as a no-op. The Tilt
-#          local_resource sets this to 3600 (long-lived: covers the
-#          hook worst case — 120s wait-available + 60s /v2/ poll +
-#          ConfigMap/delete/apply — plus the Job's own 30m completion
-#          wait, so the watcher attaches whenever the Job appears and
-#          streams it live); a manual run defaults to a single
-#          immediate check (set 3600 for the long-lived behaviour).
+#          local_resource sets no override, so under Tilt the watcher
+#          does a single immediate check and exits promptly (TKT-326:
+#          a warm tilt up is a prompt no-op; live streaming of a
+#          late-appearing Job is the accepted loss — a short window
+#          cannot cover the hook's 120s+60s pre-apply latency anyway).
+#          A manual run may set this explicitly for a longer poll.
 #          Once the Job is found the watch window no longer applies:
 #          the script keeps streaming/re-attaching until the Job
 #          completes (success or failure). The expected absent-Job
@@ -60,8 +64,9 @@ POLL_INTERVAL="${PGTEST_KANIKO_POLL_INTERVAL:-5}"
 
 echo "=== watch-pgtest-kaniko-logs (namespace: $NAMESPACE, job: $JOB_NAME) ==="
 
-# Poll (long-lived under Tilt) for the Job to appear, then stream its
-# pod's logs live until the Job completes. The expected absent-Job
+# Single immediate check for the Job to appear (default window 0
+# under Tilt), then stream its pod's logs live until the Job
+# completes. The expected absent-Job
 # NotFound is captured and treated as silently absent; ANY other
 # kubectl failure is echoed to stderr so a cluster/kubeconfig error
 # stays visible and distinguishable from a genuinely absent Job.

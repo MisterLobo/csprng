@@ -563,3 +563,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-323](TKT-323-cli-provider-invite-sender.md) | `admin tenant send-invite` CLI — tenant-scoped provider invite (tenant-schema `tenant.invitations` via `TenantDBOpener` + new writer, `--tenant-slug`/`--email`, authenticated b1 admin, idempotent ensure) | feature | backend, security | draft | P3 |
 | [TKT-324](TKT-324-watch-pgtest-kaniko-logs-notfound-noise.md) | Silence expected NotFound in pgtest-kaniko log watcher (keep real kubectl errors visible) | bugfix | devops, dx | in-progress | P5 |
 | [TKT-325](TKT-325-fix-stale-registry-emptydir-claim.md) | Fix stale registry emptyDir claim in live headers | docs | devops, dx | draft | P5 |
+| [TKT-326](TKT-326-pgtest-kaniko-watcher-prompt-exit.md) | Make pgtest-kaniko watcher exit promptly on warm tilt up (duration-idempotent) | patch | devops, dx | draft | P5 |
