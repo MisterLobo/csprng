@@ -83,19 +83,34 @@ No live script/manifest header states that the in-cluster registry is `emptyDir`
 
 ## Acceptance criteria
 
-- [ ] AC1 — Stale claim gone from `ensure-pgtest-image.sh`: `grep -n "emptyDir" infrastructure/scripts/ensure-pgtest-image.sh` exits 1 (no match) AND `grep -n "registry-data" infrastructure/scripts/ensure-pgtest-image.sh` exits 0.
-- [ ] AC2 — Stale claim gone from `Tiltfile`: `grep -n "registry is emptyDir" Tiltfile` exits 1 AND `grep -n "PVC-backed registry-data" Tiltfile` exits 0.
-- [ ] AC3 — pgtest `emptyDir` claims untouched: `grep -n "emptyDir" infrastructure/kustomize/infra/pgtest/pgtest.yaml` exits 0 AND `grep -n "emptyDir" Tiltfile` exits 0 (the pgtest-venue comment at Tiltfile:136 remains).
-- [ ] AC4 — Script still parses: `bash -n infrastructure/scripts/ensure-pgtest-image.sh` exits 0.
-- [ ] AC5 — Doc-integrity gate green: `node scripts/gate-doc-integrity.mjs --quiet` exits 0 with REGRESSION=0.
-- [ ] AC6 — Index mirrored: `grep -c "TKT-325" docs/tickets/README.md` returns 1 and the row's Status column matches this ticket's Status.
-- [ ] AC7 — Session log appended: `grep -c "TKT-325" docs/sessions/2026-11-07.md` returns >= 1, in a section stamped with the exact `date -Iseconds` value at append time, and `node scripts/gate-session-stamp-order.mjs` + `node scripts/gate-session-stamp-future.mjs` both exit 0.
+- [x] AC1 — Stale claim gone from `ensure-pgtest-image.sh`: `grep -n "emptyDir" infrastructure/scripts/ensure-pgtest-image.sh` exits 1 (no match) AND `grep -n "registry-data" infrastructure/scripts/ensure-pgtest-image.sh` exits 0.
+- [x] AC2 — Stale claim gone from `Tiltfile`: `grep -n "registry is emptyDir" Tiltfile` exits 1 AND `grep -n "PVC-backed registry-data" Tiltfile` exits 0.
+- [x] AC3 — pgtest `emptyDir` claims untouched: `grep -n "emptyDir" infrastructure/kustomize/infra/pgtest/pgtest.yaml` exits 0 AND `grep -n "emptyDir" Tiltfile` exits 0 (the pgtest-venue comment at Tiltfile:136 remains).
+- [x] AC4 — Script still parses: `bash -n infrastructure/scripts/ensure-pgtest-image.sh` exits 0.
+- [x] AC5 — Doc-integrity gate green: `node scripts/gate-doc-integrity.mjs --quiet` exits 0 with REGRESSION=0.
+- [x] AC6 — Index mirrored: `grep -c "TKT-325" docs/tickets/README.md` returns 1 and the row's Status column matches this ticket's Status.
+- [x] AC7 — Session log appended: `grep -c "TKT-325" docs/sessions/2026-11-07.md` returns >= 1, in a section stamped with the exact `date -Iseconds` value at append time, and `node scripts/gate-session-stamp-order.mjs` + `node scripts/gate-session-stamp-future.mjs` both exit 0.
 
 ## Verification
 
 ```
 <implementer pastes command outputs at QA gate>
 ```
+
+### Testing lane re-run (2026-11-07, owner: testing)
+
+- `grep -n "emptyDir" infrastructure/scripts/ensure-pgtest-image.sh` -> exit 1 AND `grep -n "registry-data" infrastructure/scripts/ensure-pgtest-image.sh` -> exit 0 (line 5) [AC1 PASS]
+- `grep -n "registry is emptyDir" Tiltfile` -> exit 1 AND `grep -n "PVC-backed registry-data" Tiltfile` -> exit 0 (line 44) [AC2 PASS]
+- `grep -n "emptyDir" infrastructure/kustomize/infra/pgtest/pgtest.yaml` -> exit 0 (lines 12,38,93,120,124) AND `grep -n "emptyDir" Tiltfile` -> exit 0 (line 126 pgtest-venue comment) [AC3 PASS]
+- `bash -n infrastructure/scripts/ensure-pgtest-image.sh` -> exit 0 [AC4 PASS]
+- `node scripts/gate-doc-integrity.mjs --quiet` -> exit 0; TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=289 PLACEHOLDER=1; VERDICT: PASS [AC5 PASS]
+- `grep -c "TKT-325" docs/tickets/README.md` -> 1; row Status 'draft' matches ticket Status draft [AC6 PASS]
+- `grep -c "TKT-325" docs/sessions/2026-11-07.md` -> 6 (>=1) [AC7 PASS]
+- `node scripts/gate-session-stamp-order.mjs` -> PASS exit 0 AND `node scripts/gate-session-stamp-future.mjs` -> PASS AHEAD=0 exit 0 [AC7 PASS]
+
+Note: Plan step-4 sweep grep over infrastructure/ returned exit 2 due to unreadable cert files under infrastructure/certs/ (Permission denied, 6 files) with no matches in stdout - environment/permissions artefact, not a stale-claim hit; AC1-AC3 greps on exact live paths are binding and passed. No real kubectl/tilt/cluster (Hard Rule 5).
+
+All AC1-AC7 executed and passed by testing. No static-analysis grading, code review, or close performed (later lanes).
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
@@ -104,6 +119,8 @@ No live script/manifest header states that the in-cluster registry is `emptyDir`
 | 2026-11-07 | subagent (implementer) | Implementer slice: `bash -n`, grep evidence, doc-integrity gate | <paste exit codes; QA re-runs read-only> |
 | <YYYY-MM-DD> | <testing/qa agent> | QA gate: re-run AC1-AC7 bars read-only | <exit 0 + summary> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status -> done> |
+
+| 2026-11-07 | testing | Testing lane: re-ran AC1-AC7 (greps, bash -n, doc-integrity, index, session grep, stamp gates) | All PASS - see Testing lane re-run in Verification. No close; Status unchanged. |
 
 ## Files touched (TKT-325)
 
