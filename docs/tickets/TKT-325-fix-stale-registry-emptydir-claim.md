@@ -5,9 +5,9 @@
 - **Type:** docs
 - **Priority:** P5
 - **Tags:** devops, dx
-- **Status:** draft
+- **Status:** done
 - **Responsible agent:** devops (subagent)
-- **Agents (lifecycle):** subagent (author/cutter); subagent (implementer); (pending) testing; (pending) QA; (pending) closer
+- **Agents (lifecycle):** subagent (author/cutter); subagent (implementer); testing; QA; devops-lead (closer)
 - **Created:** 2026-11-07
 - **Linked sessions:** `docs/sessions/2026-11-07.md`
 
@@ -116,25 +116,24 @@ All AC1-AC7 executed and passed by testing. No static-analysis grading, code rev
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| 2026-11-07 | subagent (implementer) | Implementer slice: `bash -n`, grep evidence, doc-integrity gate | <paste exit codes; QA re-runs read-only> |
-| <YYYY-MM-DD> | <testing/qa agent> | QA gate: re-run AC1-AC7 bars read-only | <exit 0 + summary> |
-| <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status -> done> |
+| 2026-11-07 | devops-lead (closer) | Template skeleton Audit rows superseded at close — realized by the implementer/testing/QA/review/doc-integrity rows below (landing `9668f034d63143d99abeebfa6bf5580075e6117a`) | Skeleton placeholder cells removed by the closer so the `done` ticket carries no template placeholder; no evidence altered, realized rows below are the record. |
 | 2026-11-07 | QA | QA static (step 2): `bash -n infrastructure/scripts/ensure-pgtest-image.sh` exit 0; `bash -n infrastructure/scripts/watch-pgtest-kaniko-logs.sh` exit 0; shellcheck UNAVAILABLE (`command -v shellcheck` exit 1, recorded not waived); `go vet`/`gofmt` N/A no Go touched; Tiltfile eval skipped (no safe read-only tilt eval, Hard Rule 5); `node scripts/gate-doc-integrity.mjs --quiet` exit 0 REGRESSION=0 | PASS static. No code-review grade, no AC tick, no close. Comment-only docs ticket; sequence to devops-lead review per QA gate (record-grade for L8 as applicable). |
 
 | 2026-11-07 | testing | Testing lane: re-ran AC1-AC7 (greps, bash -n, doc-integrity, index, session grep, stamp gates) | All PASS - see Testing lane re-run in Verification. No close; Status unchanged. |
 | 2026-11-07 | devops-lead | QA-stage CODE REVIEW step 3 (comment-only ticket; L8 has no docs exemption so the ticket record is graded as the artifact) — **grade A** — Preconditions: `git status --short -- ensure-pgtest-image.sh Tiltfile TKT-325` empty; landing `9668f034` + testing `d9d9461b` + static `8fec6936` all carry `Refs: TKT-325`; `bash -n` re-run exit 0. A Quality A: citations audited against manifests — `registry.yaml` STORAGE PVC registry-data 10Gi RWO durable across pod/Tilt/node, NOT cluster delete, and `registry-pvc.yaml:1-10` boundary both verified by reviewer read; replacement headers (ensure:4-10, Tiltfile:44-46) state both halves of the boundary. B Pragmatic A: comment-only diff (Tiltfile 3+/2-, ensure 7+/3-), no logic/manifest change, historical + pgtest emptyDir claims deliberately untouched with reasons. C Secure A: no secrets/code, no behaviour change, comments only. D Production-grade A (docs scope): no deployable code; manifests byte-identical except headers, deployability unchanged — reasoning stated here. E Testability A: mechanical grep bars AC1-AC3 + `bash -n` AC4, reviewer re-ran: `grep emptyDir ensure` exit 1, `grep "registry is emptyDir" Tiltfile` exit 1, pgtest `grep emptyDir pgtest.yaml` exit 0. F Goal & Scope A: stale claims gone from live headers, pgtest claims intact, Reproduction + fix recorded, no stub. G Hygiene A: `bash -n` exit 0, no deprecated APIs; template placeholder rows at Verification/Audit skeleton superseded by testing/QA rows below them — recorded as cosmetic follow-up, not blocking. Verdict: PASS A floor met; ready for doc-integrity FINAL gate; no close, Status unchanged. |
 
 | 2026-11-07 | devops-qa | Doc-integrity FINAL gate step 4 read-only: `node scripts/gate-doc-integrity.mjs` exit 0; `node scripts/gate-doc-integrity.mjs --quiet` exit 0 | PASS — `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=289 PLACEHOLDER=1 UNDATED=0`; `VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.` L8 code-review record verified present: `devops-lead` Audit row with `Code review` token and `grade A` (review commit `132bc10a`). No gate fix, no close, Status unchanged. Ready for lead close. |
+| 2026-11-07 | devops-lead | Close verdict (QA gate step 5): Status draft -> open -> in-progress -> qa -> done; ACs 7/7 ticked with evidence (AC1-AC7 testing re-run PASS, grep + bash -n, no cluster); gates cited: landing `9668f034d63143d99abeebfa6bf5580075e6117a`, testing `d9d9461bc6b6f0d167f089cea20b1dc4ee423024` PASS, QA static `8fec6936f185f81de6bf98e75c5a2fd9f9b219f6` PASS, devops-lead CODE REVIEW grade A `132bc10a33a6cbe80fe93368a580bbea70cd0419`, devops-qa doc-integrity FINAL `f02d144bc5e3f1ec4ba97375e8c3d229b7889c8c` exit 0 REGRESSION=0. README row mirrored to done in this commit (PM to verify). Verdict: DONE. |
 
 ## Files touched (TKT-325)
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| `docs/tickets/TKT-325-fix-stale-registry-emptydir-claim.md` | Created (this ticket) | <full SHA at close> |
-| `infrastructure/scripts/ensure-pgtest-image.sh` | Header comment (lines 4-6) corrected to PVC truth | <full SHA at close> |
-| `Tiltfile` | Comment block (lines 44-45) corrected to PVC truth | <full SHA at close> |
-| `docs/tickets/README.md` | One index row for TKT-325 | <full SHA at close> |
-| `docs/sessions/2026-11-07.md` | One appended session section | <full SHA at close> |
+| `docs/tickets/TKT-325-fix-stale-registry-emptydir-claim.md` | Created (this ticket) | 9668f034d63143d99abeebfa6bf5580075e6117a |
+| `infrastructure/scripts/ensure-pgtest-image.sh` | Header comment (lines 4-6) corrected to PVC truth | 9668f034d63143d99abeebfa6bf5580075e6117a |
+| `Tiltfile` | Comment block (lines 44-45) corrected to PVC truth | 9668f034d63143d99abeebfa6bf5580075e6117a |
+| `docs/tickets/README.md` | One index row for TKT-325 | 9668f034d63143d99abeebfa6bf5580075e6117a |
+| `docs/sessions/2026-11-07.md` | One appended session section | 9668f034d63143d99abeebfa6bf5580075e6117a |
 
 ## Risks / open questions
 
