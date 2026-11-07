@@ -34,6 +34,7 @@ import (
 	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/observability"
 	"github.com/csprng/core/internal/openbao"
+	"github.com/csprng/core/internal/policy"
 	"github.com/csprng/core/internal/providerjourney"
 	"github.com/csprng/core/internal/provision"
 	"github.com/gofiber/fiber/v3"
@@ -1265,8 +1266,14 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			NewJWTClaimsTenantInterceptor(JWTClaimsInterceptorConfig{
 				Validate:       authSvc.Validate,
 				AllowedIssuers: authSvc.CoreIssuers,
-				Denied:         authSvc.IsDenied,
-				Enforced:       NewAvailabilityBookingSearchEnforcedMethodSet(),
+				// TKT-293g: the SubmitEvidence service-identity
+				// issuer allowlist, config-supplied (env
+				// CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS,
+				// default the mesh gateway identity) — the
+				// interceptor itself carries no literal.
+				ServiceIdentityIssuers: splitEnvList(config.GetEnv("CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS", "spiffe://mesh/gateway")),
+				Denied:                 authSvc.IsDenied,
+				Enforced:               NewAvailabilityBookingSearchEnforcedMethodSet(),
 			}),
 		),
 		grpc.ChainStreamInterceptor(StreamRecoveryInterceptor()),
@@ -1468,11 +1475,14 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			subject, _ = pjStore.(availability.SubjectProviderResolver)
 		}
 		pjDeps = providerjourney.Deps{
-			Store:     store,
-			Blocks:    blocks,
-			Overrides: overrides,
-			Settings:  settings,
-			Subject:   subject,
+			Store:        store,
+			Blocks:       blocks,
+			Overrides:    overrides,
+			Settings:     settings,
+			Subject:      subject,
+			Verification: &providerjourney.BunVerificationWriter{},
+			Engine:       policy.NewEngine(),
+			OpenTenant:   tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir),
 		}
 	}
 	providerv1.RegisterProviderJourneyServiceServer(grpcServer, providerjourney.NewService(pjDeps))

@@ -85,6 +85,23 @@ type JWTClaimsInterceptorConfig struct {
 	// still enforces ExpectedIssuer when that is set.
 	AllowedIssuers []string
 
+	// ServiceIdentityIssuers is the service-identity issuer
+	// allowlist for SubmitEvidence only (TKT-293g, ruling option
+	// (a)): a service-identity JWT whose iss is listed here is
+	// validated exactly like a user JWT and carries the tenancy
+	// through the same JWT-claims attach. Supplied via Core config
+	// (server.go reads CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS with
+	// the mesh-gateway identity as its default, mirroring the record
+	// service's peer-allowlist default) — never a hardcoded literal
+	// in this interceptor. Empty means the exemption is not armed:
+	// SubmitEvidence then takes the ordinary JWT path below.
+	// An empty or unlisted identity never matches (fail-closed),
+	// mirroring RecordService.peerAllowed (record_grpc.go:198);
+	// the identity here is the validated JWT iss claim, because
+	// ruling (a) carries tenancy in the service-identity JWT
+	// rather than in an mTLS peer cert (peerIdentityFromTLS).
+	ServiceIdentityIssuers []string
+
 	// Denied is the denylist fast path — a revoked token is denied
 	// before any crypto is paid, exactly as middleware.go:207-218
 	// orders it. Wired from authSvc.IsDenied (server.go:773). Nil
@@ -229,6 +246,23 @@ func extractBearerFromMetadata(md metadata.MD) (string, error) {
 	return tok, nil
 }
 
+// serviceIdentityAllowed reports whether a SubmitEvidence
+// service-identity JWT's validated iss may use the exemption:
+// listed identities pass; an empty identity never matches
+// (fail-closed), exactly as RecordService.peerAllowed treats an
+// empty mTLS peer identity (record_grpc.go:198-208).
+func serviceIdentityAllowed(identity string, allowlist []string) bool {
+	if identity == "" {
+		return false
+	}
+	for _, allowed := range allowlist {
+		if identity == allowed {
+			return true
+		}
+	}
+	return false
+}
+
 // NewJWTClaimsTenantInterceptor returns a gRPC unary server
 // interceptor that authenticates the ENFORCED method set with the
 // caller's Core bearer JWT and attaches the tenant context BOTH ways
@@ -314,7 +348,19 @@ func NewJWTClaimsTenantInterceptor(cfg JWTClaimsInterceptorConfig) grpc.UnarySer
 		// (4) Issuer allowlist. Skipped when the allowlist is empty,
 		// matching middleware.go:239; ValidateClaims has already
 		// enforced ExpectedIssuer when that is configured.
-		if len(cfg.AllowedIssuers) > 0 && !authz.IssuerAllowed(claims.Issuer, cfg.AllowedIssuers) {
+		//
+		// TKT-293g service-identity exemption (ruling option (a),
+		// SubmitEvidence only): a bearer whose validated iss is on
+		// the config-supplied service-identity allowlist skips the
+		// user-JWT allowlist and proceeds through the identical
+		// claims-to-tenancy attach below. Every other enforced
+		// method, and any SubmitEvidence bearer whose iss is on
+		// neither list, takes this ordinary JWT rule unchanged —
+		// an unlisted or empty identity still denies with the
+		// single generic refusal, handler never invoked.
+		serviceIdentity := method == providerv1.ProviderJourneyService_SubmitEvidence_FullMethodName &&
+			serviceIdentityAllowed(claims.Issuer, cfg.ServiceIdentityIssuers)
+		if !serviceIdentity && len(cfg.AllowedIssuers) > 0 && !authz.IssuerAllowed(claims.Issuer, cfg.AllowedIssuers) {
 			return nil, jwtTenantUnauthenticated(method, "issuer is not on the allowlist", zap.String("issuer", claims.Issuer))
 		}
 
