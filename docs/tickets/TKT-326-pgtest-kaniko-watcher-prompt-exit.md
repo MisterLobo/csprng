@@ -5,9 +5,9 @@
 - **Type:** patch
 - **Priority:** P5
 - **Tags:** devops, dx
-- **Status:** draft
+- **Status:** done
 - **Responsible agent:** devops (subagent)
-- **Agents (lifecycle):** subagent (author/cutter); subagent (implementer); (pending) testing; (pending) QA; (pending) closer
+- **Agents (lifecycle):** subagent (author/cutter); subagent (implementer); testing; QA; devops-lead (closer)
 - **Created:** 2026-11-07
 - **Linked sessions:** `docs/sessions/2026-11-07.md`
 
@@ -145,6 +145,7 @@ All AC1-AC6 executed and passed by testing. No static-analysis grading, code rev
 | 2026-11-07 | devops-lead | QA-stage CODE REVIEW step 3 (Tiltfile cmd + header comments; script logic untouched) — **grade A** — Preconditions: `git status --short -- Tiltfile watch-pgtest-kaniko-logs.sh TKT-326` empty; landing `938515b4` + testing `68099d50` + static `64bd4b6b` all carry `Refs: TKT-326`; `bash -n` re-run exit 0. A Quality A: Tiltfile:117 plain cmd, no env override, single source of truth (script `:-0` default watcher:62); comment block Tiltfile:101-116 and header watcher:12-20,37-44 agree, trade-off + 120s+60s latency reasoning recorded. B Pragmatic A: removal-not-duplication (`=3600` prefix deleted, no `=0` copy), smallest change, no logic edit. C Secure A: read-only watcher, no secrets, exit-0 never fails `tilt up` Tiltfile:115-116. D Production-grade A (shell-script scope): dev-only visibility resource; fake-kubectl no-infra mode exercised, real-kubectl mode same PATH seam; deliberately not a prod service — reasoning stated here. E Testability A: reviewer re-ran no-env fake notfound under `timeout 20` — rc0 in 0.005s, NotFound count 0, no-op line present; grep bars re-ran: `grep 3600 Tiltfile watcher` exit 1, sweep only `pgtest-kaniko-job.yaml:44 ttlSecondsAfterFinished: 3600` (unrelated Job TTL). F Goal & Scope A: prompt-exit on warm tilt up delivered, present-Job retained-log streaming unchanged, Reproduction + fix recorded, no stub. G Hygiene A: `bash -n` exit 0, no deprecated APIs; shellcheck unavailable recorded — hence A not A+. Verdict: PASS A floor met; ready for doc-integrity FINAL gate; no close, Status unchanged. |
 
 | 2026-11-07 | devops-qa | Doc-integrity FINAL gate step 4 read-only: `node scripts/gate-doc-integrity.mjs` exit 0; `node scripts/gate-doc-integrity.mjs --quiet` exit 0 | PASS — `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=289 PLACEHOLDER=1 UNDATED=0`; `VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.` L8 code-review record verified present: `devops-lead` Audit row with `Code review` token and `grade A` (review commit `bb02eef7`). No gate fix, no close, Status unchanged. Ready for lead close. |
+| 2026-11-07 | devops-lead | Close verdict (QA gate step 5): Status draft -> open -> in-progress -> qa -> done; ACs 6/6 ticked with evidence (AC1-AC6 testing re-run PASS, fake-kubectl prompt exit, no cluster); gates cited: landing `938515b4858cfd5a175aebd9aff0e4cdf1e7f7c3`, testing `68099d504eccfc6169e467e7513758e7d3479f76` PASS, QA static `64bd4b6bc9ee944df023674cf7bdd99b3cb665af` PASS, devops-lead CODE REVIEW grade A `bb02eef761d584240203cea1a9730431676161c7`, devops-qa doc-integrity FINAL `4055569934c2a3cf82c41e808e1051bdf14943e7` exit 0 REGRESSION=0. README row mirrored to done in this commit (PM to verify). Verdict: DONE. |
 
 ## Risks / open questions
 
