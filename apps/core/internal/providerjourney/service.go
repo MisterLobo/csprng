@@ -17,6 +17,8 @@ import (
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/availability"
 	providerv1 "github.com/csprng/core/internal/grpc/pb/csprng/provider/v1"
+	"github.com/csprng/core/internal/policy"
+	"github.com/uptrace/bun"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -39,6 +41,36 @@ type Deps struct {
 	}
 	// Subject resolves the caller → provider row (subject-binding).
 	Subject availability.SubjectProviderResolver
+	// Verification is the verification-state seam for SubmitEvidence
+	// (TKT-293d §6.2). A nil Verification fails SubmitEvidence closed
+	// (UNAVAILABLE), never as a miss and never as a silent no-op.
+	Verification VerificationWriter
+	// Engine is the single global tenancy-bound policy engine whose
+	// resolved RequirementSet SubmitEvidence validates against
+	// (TKT-293d §6.3). A nil Engine fails SubmitEvidence closed
+	// (UNAVAILABLE).
+	Engine *policy.Engine
+	// OpenTenant opens a fresh tenant-scoped *bun.DB for the
+	// interceptor-resolved tenancy (schema tenant_{tid}), closed after
+	// the call. A nil OpenTenant fails SubmitEvidence closed
+	// (UNAVAILABLE). SubmitEvidence never writes through a
+	// public/shared handle.
+	OpenTenant func(tenantID string) (*bun.DB, error)
+}
+
+// VerificationWriter is the verification-state persistence seam
+// (TKT-293d §6.2): state fields only, on the tenant-scoped
+// memberships row keyed by (user_id, role), through the TKT-103e
+// columns. It never writes any evidence value (there is no such
+// column). LoadVerification reads the current state the transitions
+// advance from and returns the membership identifier the RPC echoes;
+// a caller in a different tenancy than the row's own schema surfaces
+// ErrVerificationNotInTenant. SaveVerification writes the state the
+// transition produced. Tests inject a fake recording the states it
+// was handed.
+type VerificationWriter interface {
+	LoadVerification(ctx context.Context, handle *bun.DB, userID, role string) (state policy.VerificationState, membershipID string, err error)
+	SaveVerification(ctx context.Context, handle *bun.DB, userID, role string, state policy.VerificationState) error
 }
 
 // Service implements providerv1.ProviderJourneyServiceServer.

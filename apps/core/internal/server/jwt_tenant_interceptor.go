@@ -157,6 +157,9 @@ func NewAvailabilityBookingSearchEnforcedMethodSet() map[string]struct{} {
 		providerv1.ProviderJourneyService_CreateAvailabilityOverride_FullMethodName: {},
 		providerv1.ProviderJourneyService_UpdateAvailabilityOverride_FullMethodName: {},
 		providerv1.ProviderJourneyService_DeleteAvailabilityOverride_FullMethodName: {},
+		// TKT-293d: SubmitEvidence joins the enforced set so the
+		// tenant context its handler resolves is actually populated.
+		providerv1.ProviderJourneyService_SubmitEvidence_FullMethodName: {},
 	}
 }
 

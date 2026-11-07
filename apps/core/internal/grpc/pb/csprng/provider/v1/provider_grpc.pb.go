@@ -171,6 +171,7 @@ const (
 	ProviderJourneyService_CreateAvailabilityOverride_FullMethodName = "/csprng.provider.v1.ProviderJourneyService/CreateAvailabilityOverride"
 	ProviderJourneyService_UpdateAvailabilityOverride_FullMethodName = "/csprng.provider.v1.ProviderJourneyService/UpdateAvailabilityOverride"
 	ProviderJourneyService_DeleteAvailabilityOverride_FullMethodName = "/csprng.provider.v1.ProviderJourneyService/DeleteAvailabilityOverride"
+	ProviderJourneyService_SubmitEvidence_FullMethodName             = "/csprng.provider.v1.ProviderJourneyService/SubmitEvidence"
 )
 
 // ProviderJourneyServiceClient is the client API for ProviderJourneyService service.
@@ -214,6 +215,13 @@ type ProviderJourneyServiceClient interface {
 	UpdateAvailabilityOverride(ctx context.Context, in *UpdateAvailabilityOverrideRequest, opts ...grpc.CallOption) (*UpdateAvailabilityOverrideResponse, error)
 	// DeleteAvailabilityOverride deletes one override by id.
 	DeleteAvailabilityOverride(ctx context.Context, in *DeleteAvailabilityOverrideRequest, opts ...grpc.CallOption) (*DeleteAvailabilityOverrideResponse, error)
+	// SubmitEvidence validates the caller's evidence bundle against the
+	// resolved requirement list and advances the caller's verification
+	// state evidence_submitted -> pending_review (TKT-293d). Evidence
+	// values are validated and discarded; only verification state is
+	// persisted. No vertical/industry/provider-id arrives on the wire:
+	// tenancy and the requirement list are resolved server-side.
+	SubmitEvidence(ctx context.Context, in *SubmitEvidenceRequest, opts ...grpc.CallOption) (*SubmitEvidenceResponse, error)
 }
 
 type providerJourneyServiceClient struct {
@@ -324,6 +332,16 @@ func (c *providerJourneyServiceClient) DeleteAvailabilityOverride(ctx context.Co
 	return out, nil
 }
 
+func (c *providerJourneyServiceClient) SubmitEvidence(ctx context.Context, in *SubmitEvidenceRequest, opts ...grpc.CallOption) (*SubmitEvidenceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SubmitEvidenceResponse)
+	err := c.cc.Invoke(ctx, ProviderJourneyService_SubmitEvidence_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ProviderJourneyServiceServer is the server API for ProviderJourneyService service.
 // All implementations must embed UnimplementedProviderJourneyServiceServer
 // for forward compatibility.
@@ -365,6 +383,13 @@ type ProviderJourneyServiceServer interface {
 	UpdateAvailabilityOverride(context.Context, *UpdateAvailabilityOverrideRequest) (*UpdateAvailabilityOverrideResponse, error)
 	// DeleteAvailabilityOverride deletes one override by id.
 	DeleteAvailabilityOverride(context.Context, *DeleteAvailabilityOverrideRequest) (*DeleteAvailabilityOverrideResponse, error)
+	// SubmitEvidence validates the caller's evidence bundle against the
+	// resolved requirement list and advances the caller's verification
+	// state evidence_submitted -> pending_review (TKT-293d). Evidence
+	// values are validated and discarded; only verification state is
+	// persisted. No vertical/industry/provider-id arrives on the wire:
+	// tenancy and the requirement list are resolved server-side.
+	SubmitEvidence(context.Context, *SubmitEvidenceRequest) (*SubmitEvidenceResponse, error)
 	mustEmbedUnimplementedProviderJourneyServiceServer()
 }
 
@@ -404,6 +429,9 @@ func (UnimplementedProviderJourneyServiceServer) UpdateAvailabilityOverride(cont
 }
 func (UnimplementedProviderJourneyServiceServer) DeleteAvailabilityOverride(context.Context, *DeleteAvailabilityOverrideRequest) (*DeleteAvailabilityOverrideResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteAvailabilityOverride not implemented")
+}
+func (UnimplementedProviderJourneyServiceServer) SubmitEvidence(context.Context, *SubmitEvidenceRequest) (*SubmitEvidenceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SubmitEvidence not implemented")
 }
 func (UnimplementedProviderJourneyServiceServer) mustEmbedUnimplementedProviderJourneyServiceServer() {
 }
@@ -607,6 +635,24 @@ func _ProviderJourneyService_DeleteAvailabilityOverride_Handler(srv interface{},
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ProviderJourneyService_SubmitEvidence_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SubmitEvidenceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ProviderJourneyServiceServer).SubmitEvidence(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ProviderJourneyService_SubmitEvidence_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ProviderJourneyServiceServer).SubmitEvidence(ctx, req.(*SubmitEvidenceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ProviderJourneyService_ServiceDesc is the grpc.ServiceDesc for ProviderJourneyService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -653,6 +699,10 @@ var ProviderJourneyService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteAvailabilityOverride",
 			Handler:    _ProviderJourneyService_DeleteAvailabilityOverride_Handler,
+		},
+		{
+			MethodName: "SubmitEvidence",
+			Handler:    _ProviderJourneyService_SubmitEvidence_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

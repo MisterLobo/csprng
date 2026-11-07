@@ -92,6 +92,13 @@ service ProviderJourneyService {
   rpc UpdateAvailabilityOverride(UpdateAvailabilityOverrideRequest) returns (UpdateAvailabilityOverrideResponse);
   // DeleteAvailabilityOverride deletes one override by id.
   rpc DeleteAvailabilityOverride(DeleteAvailabilityOverrideRequest) returns (DeleteAvailabilityOverrideResponse);
+  // SubmitEvidence validates the caller's evidence bundle against the
+  // resolved requirement list and advances the caller's verification
+  // state evidence_submitted -> pending_review (TKT-293d). Evidence
+  // values are validated and discarded; only verification state is
+  // persisted. No vertical/industry/provider-id arrives on the wire:
+  // tenancy and the requirement list are resolved server-side.
+  rpc SubmitEvidence(SubmitEvidenceRequest) returns (SubmitEvidenceResponse);
 }
 
 message AvailabilityBlock {
@@ -228,4 +235,17 @@ message DeleteAvailabilityOverrideRequest {
 
 message DeleteAvailabilityOverrideResponse {
   bool deleted = 1;
+}
+
+message SubmitEvidenceRequest {
+  // Evidence bundle keyed by policy.EvidenceRequirement.Key (the
+  // TKT-103d/103f {evidence: Record<string,string>} shape). Values are
+  // validated against the resolved requirement list and discarded.
+  map<string, string> evidence = 1;
+}
+
+message SubmitEvidenceResponse {
+  // The caller's membership identifier (parent contract 16
+  // {membershipId} in proto snake_case).
+  string membership_id = 1;
 }
