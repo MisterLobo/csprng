@@ -119,6 +119,7 @@ All AC1-AC7 executed and passed by testing. No static-analysis grading, code rev
 | 2026-11-07 | subagent (implementer) | Implementer slice: `bash -n`, grep evidence, doc-integrity gate | <paste exit codes; QA re-runs read-only> |
 | <YYYY-MM-DD> | <testing/qa agent> | QA gate: re-run AC1-AC7 bars read-only | <exit 0 + summary> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status -> done> |
+| 2026-11-07 | QA | QA static (step 2): `bash -n infrastructure/scripts/ensure-pgtest-image.sh` exit 0; `bash -n infrastructure/scripts/watch-pgtest-kaniko-logs.sh` exit 0; shellcheck UNAVAILABLE (`command -v shellcheck` exit 1, recorded not waived); `go vet`/`gofmt` N/A no Go touched; Tiltfile eval skipped (no safe read-only tilt eval, Hard Rule 5); `node scripts/gate-doc-integrity.mjs --quiet` exit 0 REGRESSION=0 | PASS static. No code-review grade, no AC tick, no close. Comment-only docs ticket; sequence to devops-lead review per QA gate (record-grade for L8 as applicable). |
 
 | 2026-11-07 | testing | Testing lane: re-ran AC1-AC7 (greps, bash -n, doc-integrity, index, session grep, stamp gates) | All PASS - see Testing lane re-run in Verification. No close; Status unchanged. |
 
