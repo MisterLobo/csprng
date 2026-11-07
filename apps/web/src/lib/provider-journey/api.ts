@@ -430,7 +430,7 @@ export async function fetchIntakeRequirements(): Promise<IntakeResponse> {
 }
 
 /** Submit typed evidence keyed by requirement key (TKT-103f, TKT-103d §2).
- *  NOT_YET_SERVED — TKT-103f: the intake route is the uncut transport ticket's slice.
+ *  Served — TKT-293e (gateway route) / TKT-293d (Core RPC) landed, via the TKT-293f proxy exception.
  */
 export async function submitIntakeEvidence(
   intakeRequest: IntakeRequest,

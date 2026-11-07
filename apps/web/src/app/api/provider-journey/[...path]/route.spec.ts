@@ -322,4 +322,73 @@ describe('provider-journey proxy (TKT-293c)', () => {
     expect(mockFetch).not.toHaveBeenCalled();
     expect(capturedCalls).toHaveLength(0);
   });
+
+  it('TestProxyEvidencePostNeedsNoCookie — POST providers/join/evidence with no cookie reaches upstream, no Authorization header', async () => {
+    upstreamPlan = {
+      status: 200,
+      body: {
+        vertical: 'travel',
+        requirements: [],
+        missing: [],
+        attached: true,
+      },
+    };
+    const { request, context } = journeyRequest(
+      'POST',
+      '/providers/join/evidence',
+      { body: { evidence: { license: 'LIC-1' } } },
+    );
+
+    const response = await POST(request, context);
+
+    expect(response.status).toBe(200);
+    expect(capturedCalls).toHaveLength(1);
+    expect(capturedCalls[0].url).toBe(
+      `${GATEWAY_ORIGIN}/api/v1/providers/join/evidence`,
+    );
+    expect(capturedCalls[0].method).toBe('POST');
+    expect(capturedCalls[0].headers['Authorization']).toBeUndefined();
+  });
+
+  it('TestProxyEvidencePostForwardsBodyAndRequestId — evidence body and x-request-id reach upstream; gateway body returns unchanged', async () => {
+    const upstreamBody = {
+      vertical: 'travel',
+      requirements: [{ key: 'license', label: 'License', expires: false }],
+      missing: [],
+      attached: true,
+    };
+    upstreamPlan = { status: 200, body: upstreamBody };
+    const evidenceBody = { evidence: { license: 'LIC-1' } };
+    const { request, context } = journeyRequest(
+      'POST',
+      '/providers/join/evidence',
+      { requestId: 'evidence-req-1', body: evidenceBody },
+    );
+
+    const response = await POST(request, context);
+
+    expect(capturedCalls).toHaveLength(1);
+    expect(capturedCalls[0].body).toBe(JSON.stringify(evidenceBody));
+    expect(capturedCalls[0].headers['x-request-id']).toBe('evidence-req-1');
+    expect(response.headers.get('x-request-id')).toBe('evidence-req-1');
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual(upstreamBody);
+  });
+
+  it('TestProxyAuthedPathsStill401WithoutCookie — wave-1 path with no cookie still 401 invalid_or_expired', async () => {
+    const { request, context } = journeyRequest(
+      'GET',
+      '/provider/availability',
+    );
+
+    const response = await GET(request, context);
+
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toEqual({
+      code: 'invalid_or_expired',
+      message: 'Authentication failed',
+    });
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(capturedCalls).toHaveLength(0);
+  });
 });

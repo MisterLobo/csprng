@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { baseUrl, providerApi } from './api';
+import { baseUrl, providerApi, submitIntakeEvidence } from './api';
 
 const apiSource = readFileSync(join(__dirname, 'api.ts'), 'utf8');
 
@@ -18,6 +18,7 @@ interface CapturedCall {
   url: string;
   method: string;
   headers: Record<string, string>;
+  body: string | undefined;
 }
 
 const capturedCalls: CapturedCall[] = [];
@@ -28,9 +29,10 @@ const mockFetch = jest.fn(
       url: String(input),
       method: init?.method ?? 'GET',
       headers: { ...((init?.headers ?? {}) as Record<string, string>) },
+      body: typeof init?.body === 'string' ? init.body : undefined,
     });
     return {
-      ok: true,
+      ok: true as const,
       status: 200,
       json: async () => ({}) as Record<string, unknown>,
     } as unknown as Response;
@@ -48,9 +50,10 @@ beforeEach(() => {
         url: String(input),
         method: init?.method ?? 'GET',
         headers: { ...((init?.headers ?? {}) as Record<string, string>) },
+        body: typeof init?.body === 'string' ? init.body : undefined,
       });
       return {
-        ok: true,
+        ok: true as const,
         status: 200,
         json: async () => ({}) as Record<string, unknown>,
       } as unknown as Response;
@@ -114,5 +117,56 @@ describe('provider-journey client (TKT-293c)', () => {
       .split('\n')
       .filter((line) => /return (await )?request/.test(line));
     expect(callSites.length).toBe(17);
+  });
+
+  it('TestClientSubmitIntakeEvidenceSendsEvidenceMapOnly — submitIntakeEvidence posts {evidence} only, no vertical/industry/triple keys', async () => {
+    const evidence = { license: 'LIC-1' };
+    await submitIntakeEvidence({ evidence });
+
+    expect(capturedCalls).toHaveLength(1);
+    expect(capturedCalls[0].url).toBe(
+      '/api/provider-journey/providers/join/evidence',
+    );
+    expect(capturedCalls[0].method).toBe('POST');
+    expect(capturedCalls[0].body).toBe(JSON.stringify({ evidence }));
+    const parsed = JSON.parse(capturedCalls[0].body ?? '{}') as Record<
+      string,
+      unknown
+    >;
+    expect(Object.keys(parsed)).toEqual(['evidence']);
+    for (const forbidden of [
+      'licenseNumber',
+      'certificationBody',
+      'expiryDate',
+      'vertical',
+      'industry',
+    ]) {
+      expect(capturedCalls[0].body).not.toContain(forbidden);
+    }
+  });
+
+  it('TestEvidenceMarkerRemovedOthersKept — NOT_YET_SERVED count is 6, evidence marker gone, GET-intake marker kept', () => {
+    const markers = apiSource
+      .split('\n')
+      .filter((line) => /NOT_YET_SERVED/.test(line));
+    expect(markers.length).toBe(6);
+
+    const lines = apiSource.split('\n');
+    const fetchIdx = lines.findIndex((line) =>
+      /export async function fetchIntakeRequirements/.test(line),
+    );
+    const submitIdx = lines.findIndex((line) =>
+      /export async function submitIntakeEvidence/.test(line),
+    );
+    expect(fetchIdx).toBeGreaterThanOrEqual(0);
+    expect(submitIdx).toBeGreaterThanOrEqual(0);
+    const fetchContext = lines
+      .slice(Math.max(0, fetchIdx - 3), fetchIdx + 1)
+      .join('\n');
+    const submitContext = lines
+      .slice(Math.max(0, submitIdx - 3), submitIdx + 1)
+      .join('\n');
+    expect(fetchContext).toContain('NOT_YET_SERVED');
+    expect(submitContext).not.toContain('NOT_YET_SERVED');
   });
 });
