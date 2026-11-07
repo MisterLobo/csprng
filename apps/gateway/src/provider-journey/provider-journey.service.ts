@@ -19,6 +19,8 @@ import type {
   ListAvailabilityResponse,
   PutProviderSettingsRequest,
   PutProviderSettingsResponse,
+  SubmitEvidenceRequest,
+  SubmitEvidenceResponse,
   UpdateAvailabilityBlockRequest,
   UpdateAvailabilityOverrideRequest,
 } from './dto';
@@ -302,5 +304,23 @@ export class ProviderJourneyService {
     ctx: ProviderJourneyCallContext,
   ): Promise<DeleteAvailabilityOverrideResponse> {
     return this.forward('DeleteAvailabilityOverride', { id }, ctx);
+  }
+
+  /**
+   * Submit the no-token intake evidence bundle (TKT-293e).
+   *
+   * Forwards exactly the `{evidence}` map on the generic `invoke` seam —
+   * extra top-level body keys never reach the backend (the controller
+   * already narrows the body; this picks the map again so the seam's
+   * payload is exactly `{evidence}` regardless of caller). The caller's
+   * context carries `bearerToken: undefined` (no bearer on this route),
+   * so the adapter sets `x-request-id` and omits `authorization`
+   * entirely. No policy lives here: which keys are required is Core's.
+   */
+  submitEvidence(
+    body: SubmitEvidenceRequest,
+    ctx: ProviderJourneyCallContext,
+  ): Promise<SubmitEvidenceResponse> {
+    return this.forward('SubmitEvidence', { evidence: body.evidence }, ctx);
   }
 }

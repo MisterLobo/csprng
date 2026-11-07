@@ -26,6 +26,8 @@ import {
   type ProviderSettings as ProtoProviderSettings,
   type PutProviderSettingsRequest as ProtoPutSettingsRequest,
   type PutProviderSettingsResponse as ProtoPutSettingsResponse,
+  type SubmitEvidenceRequest as ProtoSubmitEvidenceRequest,
+  type SubmitEvidenceResponse as ProtoSubmitEvidenceResponse,
   type UpdateAvailabilityBlockRequest as ProtoUpdateBlockRequest,
   type UpdateAvailabilityBlockResponse as ProtoUpdateBlockResponse,
   type UpdateAvailabilityOverrideRequest as ProtoUpdateOverrideRequest,
@@ -35,6 +37,8 @@ import type {
   AvailabilityBlock,
   AvailabilityOverride,
   ProviderSettings,
+  SubmitEvidenceRequest,
+  SubmitEvidenceResponse,
 } from './dto';
 import type { ProviderJourneyCallContext } from './provider-journey.service';
 
@@ -202,6 +206,7 @@ export function providerJourneyMethodNames(): string[] {
     'CreateAvailabilityOverride',
     'UpdateAvailabilityOverride',
     'DeleteAvailabilityOverride',
+    'SubmitEvidence',
   ];
 }
 
@@ -265,6 +270,8 @@ export class ProviderJourneyGrpcBackend
         return this.updateAvailabilityOverride(payload, ctx) as Promise<T>;
       case 'DeleteAvailabilityOverride':
         return this.deleteAvailabilityOverride(payload, ctx) as Promise<T>;
+      case 'SubmitEvidence':
+        return this.submitEvidence(payload, ctx) as Promise<T>;
       default:
         throw new ProviderJourneyBackendError(
           status.INTERNAL,
@@ -534,6 +541,32 @@ export class ProviderJourneyGrpcBackend
           .pipe(timeout({ each: ctx.deadlineMs })),
       );
       return { deleted: response.deleted };
+    });
+  }
+
+  /**
+   * `SubmitEvidence` on `csprng.provider.v1` (TKT-293e): forwards exactly
+   * the `{evidence}` map and converts the generated proto response field
+   * `membershipId` → REST `membership_id`, mirroring
+   * `toRestBlock`/`toRestSettings`. The caller's context carries no
+   * bearer, so `metadataForProviderJourney` sets `x-request-id` and omits
+   * `authorization` entirely.
+   */
+  private async submitEvidence(
+    payload: unknown,
+    ctx: ProviderJourneyCallContext,
+  ): Promise<SubmitEvidenceResponse> {
+    const body = (payload ?? {}) as SubmitEvidenceRequest;
+    const request: ProtoSubmitEvidenceRequest = {
+      evidence: body.evidence ?? {},
+    };
+    return this.call('SubmitEvidence', ctx, async (metadata) => {
+      const response: ProtoSubmitEvidenceResponse = await firstValueFrom(
+        this.journey
+          .submitEvidence(request, metadata)
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return { membership_id: response.membershipId };
     });
   }
 }

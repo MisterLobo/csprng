@@ -6,6 +6,7 @@ import {
   ProviderJourneyGrpcBackend,
 } from './backends';
 import { ProviderJourneyController } from './provider-journey.controller';
+import { ProviderJoinEvidenceController } from './provider-join-evidence.controller';
 import {
   PROVIDER_JOURNEY_BACKEND,
   ProviderJourneyService,
@@ -43,7 +44,7 @@ import {
       },
     ]),
   ],
-  controllers: [ProviderJourneyController],
+  controllers: [ProviderJourneyController, ProviderJoinEvidenceController],
   providers: [
     ProviderJourneyService,
     {

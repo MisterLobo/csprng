@@ -149,3 +149,29 @@ export interface UpdateAvailabilityOverrideResponse {
 export interface DeleteAvailabilityOverrideResponse {
   deleted: boolean;
 }
+
+/**
+ * POST /api/v1/providers/join/evidence request body (TKT-293e).
+ *
+ * The `{evidence}` bundle shape (TKT-103d/103f): the map is keyed by
+ * requirement key. No `vertical`, `industry`, or `provider_id` ever
+ * travels — tenancy and the requirement list resolve server-side in
+ * Core. The gateway never inspects, renames, or validates the keys;
+ * extra top-level body keys are transport noise, ignored here, and
+ * never forwarded.
+ */
+export interface SubmitEvidenceRequest {
+  evidence: Record<string, string>;
+}
+
+/**
+ * POST /api/v1/providers/join/evidence → 200 (TKT-293e).
+ *
+ * snake_case REST: the adapter converts the generated proto field
+ * `membershipId` → `membership_id`. TKT-293f's web transport converts
+ * `membership_id` → its client-facing `membershipId` (not this
+ * ticket's file).
+ */
+export interface SubmitEvidenceResponse {
+  membership_id: string;
+}

@@ -7,6 +7,7 @@ import {
   metadataForProviderJourney,
 } from './backends';
 import { ProviderJourneyController } from './provider-journey.controller';
+import { ProviderJoinEvidenceController } from './provider-join-evidence.controller';
 import {
   FORWARD_DEADLINE_MS,
   PROVIDER_JOURNEY_BACKEND,
@@ -177,5 +178,214 @@ describe('provider-journey gateway module (TKT-293a)', () => {
     expect(headers['x-enroll-audience']).toBe('aud-1');
     expect(headers['x-invite-token']).toBe('inv-1');
     expect(headers['x-idempotency-key']).toBe('idem-1');
+  });
+});
+
+describe('provider-journey evidence route (TKT-293e)', () => {
+  /** Boot both provider-journey controllers with a capturing fake backend. */
+  async function startApp(
+    handler: (
+      method: string,
+      payload: unknown,
+      ctx: ProviderJourneyCallContext,
+    ) => Promise<unknown>,
+  ) {
+    const calls: Array<{
+      method: string;
+      payload: unknown;
+      ctx: ProviderJourneyCallContext;
+    }> = [];
+    const fakeBackend: ProviderJourneyBackend = {
+      async invoke(method, payload, ctx) {
+        calls.push({ method, payload, ctx });
+        return handler(method, payload, ctx);
+      },
+    };
+    const builder = Test.createTestingModule({
+      controllers: [ProviderJourneyController, ProviderJoinEvidenceController],
+      providers: [
+        ProviderJourneyService,
+        { provide: PROVIDER_JOURNEY_BACKEND, useValue: fakeBackend },
+      ],
+    });
+    builder.setLogger(new ConsoleLogger({ json: false, colors: false }));
+    const moduleRef = await builder.compile();
+    const app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api');
+    await app.listen(0);
+    const address = app.getHttpServer().address() as AddressInfo;
+    const base = `http://127.0.0.1:${address.port}/api/v1`;
+    return { app, base, calls };
+  }
+
+  const postEvidence = (
+    base: string,
+    body: unknown,
+    headers: Record<string, string> = {},
+  ) =>
+    fetch(`${base}/providers/join/evidence`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    });
+
+  // TestEvidenceRouteExistsWithPostMethod — POST providers/join/evidence is
+  // registered; no other method on that path.
+  it('TestEvidenceRouteExistsWithPostMethod', async () => {
+    const { app, base } = await startApp(async () => ({
+      membership_id: 'm-1',
+    }));
+    try {
+      const res = await postEvidence(base, { evidence: { k: 'v' } });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ membership_id: 'm-1' });
+      for (const method of ['GET', 'PUT', 'PATCH', 'DELETE']) {
+        const other = await fetch(`${base}/providers/join/evidence`, {
+          method,
+        });
+        expect(other.status).toBe(404);
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
+  // TestEvidenceDtoForwardsOnlyTheEvidenceMap — a body with extra top-level
+  // keys reaches the seam as exactly { evidence }.
+  it('TestEvidenceDtoForwardsOnlyTheEvidenceMap', async () => {
+    const { app, base, calls } = await startApp(async () => ({
+      membership_id: 'm-1',
+    }));
+    try {
+      const res = await postEvidence(base, {
+        evidence: { license: 'L-1' },
+        vertical: 'should-not-forward',
+        industry: 'should-not-forward',
+        provider_id: 'should-not-forward',
+      });
+      expect(res.status).toBe(200);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.method).toBe('SubmitEvidence');
+      expect(calls[0]?.payload).toEqual({ evidence: { license: 'L-1' } });
+    } finally {
+      await app.close();
+    }
+  });
+
+  // TestEvidenceRouteRequiresNoBearer — a request with no Authorization
+  // header reaches the seam (not 401).
+  it('TestEvidenceRouteRequiresNoBearer', async () => {
+    const { app, base, calls } = await startApp(async () => ({
+      membership_id: 'm-1',
+    }));
+    try {
+      const res = await postEvidence(base, { evidence: { k: 'v' } });
+      expect(res.status).toBe(200);
+      expect(calls[0]?.ctx.bearerToken).toBeUndefined();
+    } finally {
+      await app.close();
+    }
+  });
+
+  // TestEvidenceEnvelopeNeverRelaysDownstreamBody — a downstream error body
+  // with internal fields is not surfaced verbatim.
+  it('TestEvidenceEnvelopeNeverRelaysDownstreamBody', async () => {
+    const err = new ProviderJourneyBackendError(
+      status.UNAVAILABLE,
+      'SubmitEvidence: INTERNAL_REDACTED_BODY {"internal_field":"secret"}',
+    );
+    const service = new ProviderJourneyService({
+      async invoke() {
+        throw err;
+      },
+    } as ProviderJourneyBackend);
+    try {
+      await service.submitEvidence({ evidence: { k: 'v' } }, ctx());
+      throw new Error('should have thrown');
+    } catch (e) {
+      const httpErr = e as HttpException;
+      expect(httpErr.getStatus()).toBe(503);
+      const body = httpErr.getResponse() as Record<string, unknown>;
+      expect(body['code']).toBe('upstream_unavailable');
+      expect(String(body['message'])).not.toContain('INTERNAL_REDACTED_BODY');
+      expect(String(body['message'])).not.toContain('internal_field');
+      expect(String(body['message'])).not.toContain('secret');
+    }
+  });
+
+  // TestEvidenceStatusMapping — each §4 row maps to its HTTP status and code.
+  it('TestEvidenceStatusMapping', async () => {
+    const rows: Array<[status, number, string]> = [
+      [status.UNAUTHENTICATED, 401, 'invalid_or_expired'],
+      [status.PERMISSION_DENIED, 403, 'permission_denied'],
+      [status.INVALID_ARGUMENT, 400, 'invalid_argument'],
+      [status.NOT_FOUND, 404, 'not_found'],
+      [status.FAILED_PRECONDITION, 422, 'unprocessable'],
+      [status.UNAVAILABLE, 503, 'upstream_unavailable'],
+      [status.DEADLINE_EXCEEDED, 503, 'upstream_unavailable'],
+      [status.INTERNAL, 502, 'upstream_error'],
+    ];
+    for (const [grpcCode, httpStatus, code] of rows) {
+      const service = new ProviderJourneyService({
+        async invoke() {
+          throw new ProviderJourneyBackendError(grpcCode, 'x');
+        },
+      } as ProviderJourneyBackend);
+      try {
+        await service.submitEvidence({ evidence: { k: 'v' } }, ctx());
+        throw new Error('should have thrown');
+      } catch (e) {
+        const httpErr = e as HttpException;
+        expect(httpErr.getStatus()).toBe(httpStatus);
+        const body = httpErr.getResponse() as Record<string, unknown>;
+        expect(body['code']).toBe(code);
+        expect(body).toHaveProperty('request_id');
+      }
+    }
+  });
+
+  // TestEvidenceMissingBackendIs503 — no backend ⇒ 503 upstream_unavailable,
+  // never a fabricated membership_id.
+  it('TestEvidenceMissingBackendIs503', async () => {
+    const service = new ProviderJourneyService(null);
+    try {
+      await service.submitEvidence({ evidence: { k: 'v' } }, ctx());
+      throw new Error('should have thrown');
+    } catch (e) {
+      const httpErr = e as HttpException;
+      expect(httpErr.getStatus()).toBe(503);
+      const body = httpErr.getResponse() as Record<string, unknown>;
+      expect(body['code']).toBe('upstream_unavailable');
+      expect(body).not.toHaveProperty('membership_id');
+    }
+  });
+
+  // TestEvidenceRequestIdPropagates — a supplied x-request-id reaches the
+  // adapter; an absent one is resolved (non-empty).
+  it('TestEvidenceRequestIdPropagates', async () => {
+    const { app, base, calls } = await startApp(async () => ({
+      membership_id: 'm-1',
+    }));
+    try {
+      const supplied = await postEvidence(
+        base,
+        { evidence: { k: 'v' } },
+        { 'x-request-id': 'req-supplied' },
+      );
+      expect(supplied.status).toBe(200);
+      expect(calls[0]?.ctx.requestId).toBe('req-supplied');
+      const md = metadataForProviderJourney(
+        calls[0]?.ctx as ProviderJourneyCallContext,
+      );
+      const headers = md.getMap();
+      expect(headers['x-request-id']).toBe('req-supplied');
+      expect(headers['authorization']).toBeUndefined();
+
+      const absent = await postEvidence(base, { evidence: { k: 'v' } });
+      expect(absent.status).toBe(200);
+      expect(calls[1]?.ctx.requestId.trim()).not.toBe('');
+    } finally {
+      await app.close();
+    }
   });
 });
