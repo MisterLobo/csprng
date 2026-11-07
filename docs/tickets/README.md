@@ -561,3 +561,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-321f](TKT-321f-service-to-service-deadlines.md) | Service-to-service deadlines, missing timeouts, and dead-edge removal (child of TKT-321) | feature | backend, architecture, security | draft | P3 |
 | [TKT-322](TKT-322-registry-durability.md) | Registry durability + pgtest-image automation | feature | devops, database, dx | draft | P5 |
 | [TKT-323](TKT-323-cli-provider-invite-sender.md) | `admin tenant send-invite` CLI — tenant-scoped provider invite (tenant-schema `tenant.invitations` via `TenantDBOpener` + new writer, `--tenant-slug`/`--email`, authenticated b1 admin, idempotent ensure) | feature | backend, security | draft | P3 |
+| [TKT-324](TKT-324-watch-pgtest-kaniko-logs-notfound-noise.md) | Silence expected NotFound in pgtest-kaniko log watcher (keep real kubectl errors visible) | bugfix | devops, dx | in-progress | P5 |

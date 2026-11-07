@@ -40,10 +40,13 @@
 #          immediate check (set 3600 for the long-lived behaviour).
 #          Once the Job is found the watch window no longer applies:
 #          the script keeps streaming/re-attaching until the Job
-#          completes (success or failure). kubectl errors are NOT
-#          hidden (no >/dev/null 2>&1): a kubeconfig/cluster error
-#          must be distinguishable from a genuinely absent Job in
-#          the logs.
+#          completes (success or failure). The expected absent-Job
+#          NotFound (`jobs.batch "pgtest-kaniko" not found`) is
+#          treated as silently absent — it is the normal case here,
+#          not an error — while ANY other kubectl failure (connection
+#          refused, forbidden, kubeconfig missing, …) is still printed
+#          to stderr: it must stay distinguishable from a genuinely
+#          absent Job in the logs.
 #        PGTEST_KANIKO_POLL_INTERVAL (default 5): seconds between polls.
 #   Exit 0 in all cases: this resource is visibility only and must
 #   never fail `tilt up` (a missing or already-finished Job is not
@@ -58,14 +61,21 @@ POLL_INTERVAL="${PGTEST_KANIKO_POLL_INTERVAL:-5}"
 echo "=== watch-pgtest-kaniko-logs (namespace: $NAMESPACE, job: $JOB_NAME) ==="
 
 # Poll (long-lived under Tilt) for the Job to appear, then stream its
-# pod's logs live until the Job completes. kubectl errors stay on
-# stderr (no redirection) so a cluster/kubeconfig failure is visible
-# and distinguishable from a genuinely absent Job.
+# pod's logs live until the Job completes. The expected absent-Job
+# NotFound is captured and treated as silently absent; ANY other
+# kubectl failure is echoed to stderr so a cluster/kubeconfig error
+# stays visible and distinguishable from a genuinely absent Job.
 ELAPSED=0
 while true; do
-  if kubectl -n "$NAMESPACE" get job "$JOB_NAME"; then
+  JOB_OUT="$(kubectl -n "$NAMESPACE" get job "$JOB_NAME" 2>&1)"
+  if [ $? -eq 0 ]; then
+    echo "$JOB_OUT"
     break
   fi
+  case "$JOB_OUT" in
+    *NotFound*|*"\"$JOB_NAME\" not found"*) ;;
+    *) printf '%s\n' "$JOB_OUT" >&2 ;;
+  esac
   if [ "$ELAPSED" -ge "$WATCH_SECONDS" ]; then
     echo "pgtest-kaniko Job not present — nothing to stream (no-op)."
     exit 0
