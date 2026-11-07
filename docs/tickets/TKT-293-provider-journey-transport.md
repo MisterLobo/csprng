@@ -7,10 +7,10 @@
 - **Tags:** backend, frontend, architecture
 - **Status:** open
 - **Responsible agent:** supervisor
-- **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending — TKT-293a); backend-dev (implementer, open — TKT-293b); frontend-dev (implementer, pending — TKT-293c); backend-dev (implementer, pending — TKT-293d); backend-dev (implementer, pending — TKT-293e); frontend-dev (implementer, pending — TKT-293f); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (QA, pending); backend-lead (closer, pending)
+- **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending — TKT-293a); backend-dev (implementer, open — TKT-293b); frontend-dev (implementer, pending — TKT-293c); backend-dev (implementer, pending — TKT-293d); backend-dev (implementer, pending — TKT-293e); frontend-dev (implementer, pending — TKT-293f); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (QA, pending); backend-lead (closer, pending); backend-doc (author/cutter — TKT-293g); backend-doc (author/cutter — TKT-293h)
 - **Created:** 2026-10-22
 - **Linked sessions:** `docs/sessions/2026-10-22.md`, `docs/sessions/2026-11-05.md`
-- **Build:** children — [TKT-293a](TKT-293a-gateway-provider-journey-transport.md) (the gateway's provider-journey module), [TKT-293b](TKT-293b-core-provider-journey-grpc-service.md) (Core's `csprng.provider.v1` gRPC service and the availability writers), [TKT-293c](TKT-293c-web-provider-journey-transport.md) (the web's provider-journey transport); deferred evidence contract 16 — [TKT-293d](TKT-293d-core-submit-evidence-rpc.md) (Core `SubmitEvidence` RPC), [TKT-293e](TKT-293e-gateway-submit-evidence-route.md) (gateway `POST /api/v1/providers/join/evidence`), [TKT-293f](TKT-293f-web-submit-evidence-transport.md) (web evidence transport)
+- **Build:** children — [TKT-293a](TKT-293a-gateway-provider-journey-transport.md) (the gateway's provider-journey module), [TKT-293b](TKT-293b-core-provider-journey-grpc-service.md) (Core's `csprng.provider.v1` gRPC service and the availability writers), [TKT-293c](TKT-293c-web-provider-journey-transport.md) (the web's provider-journey transport); deferred evidence contract 16 — [TKT-293d](TKT-293d-core-submit-evidence-rpc.md) (Core `SubmitEvidence` RPC), [TKT-293e](TKT-293e-gateway-submit-evidence-route.md) (gateway `POST /api/v1/providers/join/evidence`), [TKT-293f](TKT-293f-web-submit-evidence-transport.md) (web evidence transport); production-wiring evidence children — [TKT-293g](TKT-293g-core-submit-evidence-pjdeps-wiring.md) (Core `SubmitEvidence` production wiring: pjDeps Verification/Engine/OpenTenant + service-identity interceptor exemption), [TKT-293h](TKT-293h-submit-evidence-response-shape-e2e.md) (submit-evidence response-shape reconciliation + live e2e proof); both `draft`, cut 2026-11-07 in commit `be35b5a132ccd31ef1f4a8de8e52667be607989e`
 - **Blocks:** [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md), [TKT-103f](TKT-103f-requirement-driven-intake-form.md), [TKT-103g](TKT-103g-vertical-vocabulary-tenancy-input.md) — the transport is the ROUTE these three carry their handlers on, and none of them can be reached until it lands
 - **Blocked on:** the **promotion review-loop** (TKT-258 — two read-only lanes, max 10 passes) and the **two named open questions** in `## Risks / open questions` (both are POLICY questions this family must not answer for itself; **they scope wave 2 only — wave-1 promotion is unblocked, per the 2026-11-05 superseding row and the 293b R3 precedent**)
 
@@ -264,6 +264,8 @@ The client's bearer is an **in-memory** cache ([`token-store.ts:11-21`](../../ap
 | [TKT-293d](TKT-293d-core-submit-evidence-rpc.md) | Deferred contract 16, Core layer — the `SubmitEvidence` RPC on `ProviderJourneyService`, delegating to the TKT-050a seam, state write-through, no `evidence_ref` | backend-dev | draft | — |
 | [TKT-293e](TKT-293e-gateway-submit-evidence-route.md) | Deferred contract 16, gateway layer — `POST /api/v1/providers/join/evidence`, no bearer, `{evidence}` DTO, seam + adapter, envelope + status mapping | backend-dev | draft | — |
 | [TKT-293f](TKT-293f-web-submit-evidence-transport.md) | Deferred contract 16, web layer — the proxy's no-cookie exception, `submitEvidence` → `{evidence}`, the evidence `NOT_YET_SERVED` marker removed only | frontend-dev | draft | — |
+| [TKT-293g](TKT-293g-core-submit-evidence-pjdeps-wiring.md) | Core `SubmitEvidence` production wiring — pjDeps (Verification/Engine/OpenTenant) + service-identity interceptor exemption | backend-dev | draft | — |
+| [TKT-293h](TKT-293h-submit-evidence-response-shape-e2e.md) | Submit-evidence response-shape reconciliation + live e2e proof (web-client `membership_id` → `IntakeResponse` conversion pinned in `submitIntakeEvidence`, stale gateway comment corrected) | frontend-dev + backend-dev | draft | — |
 
 **Sequencing.** 293b lands first (the proto is the contract the other two code against). 293a and 293c are independent of each other and may run in parallel once 293b's proto is merged. Wave 2's evidence children (TKT-293d/e/f) **ARE in this family's close bar by AC7-12** — AC7-AC12 require each evidence child closed with its landing SHA recorded — stated explicitly as the ruling, superseding the earlier *not in this family's close bar* sentence. The remaining wave-2 routes (invitations ×3, profile ×2) are not in this family's close bar; each lands with the ticket that owns its blocker.
 
@@ -413,6 +415,18 @@ The responsible agent must record every material decision here WITH its reasonin
 - [ ] **AC28 — the doc-integrity row is cited in `## Audit`.**
   - Bar: `test "$(awk '/^## Audit/,/^## Risks/' docs/tickets/TKT-293-provider-journey-transport.md | grep -cE 'doc-integrity.*exit 0')" -ge 1` → exit 0.
   - **RED today**: `## Audit` carries only its placeholder row → **0**, exit **1**.
+- [ ] **AC29 — child [TKT-293g](TKT-293g-core-submit-evidence-pjdeps-wiring.md) is closed.**
+  - Bar: `grep -c 'Status:\*\* done' docs/tickets/TKT-293g-core-submit-evidence-pjdeps-wiring.md` = 1 → exit 0.
+  - **RED today**: the child is `draft` → **0**, exit **1**.
+- [ ] **AC30 — child TKT-293g's landing commit SHA is recorded in this ticket's child map.**
+  - Bar: `grep -E '^\| \[TKT-293g\]' docs/tickets/TKT-293-provider-journey-transport.md | grep -cE '[0-9a-f]{40}'` = 1 → exit 0.
+  - **RED today**: the child-map row carries `—` in place of a SHA → **0**, exit **1**.
+- [ ] **AC31 — child [TKT-293h](TKT-293h-submit-evidence-response-shape-e2e.md) is closed.**
+  - Bar: `grep -c 'Status:\*\* done' docs/tickets/TKT-293h-submit-evidence-response-shape-e2e.md` = 1 → exit 0.
+  - **RED today**: the child is `draft` → **0**, exit **1**.
+- [ ] **AC32 — child TKT-293h's landing commit SHA is recorded in this ticket's child map.**
+  - Bar: `grep -E '^\| \[TKT-293h\]' docs/tickets/TKT-293-provider-journey-transport.md | grep -cE '[0-9a-f]{40}'` = 1 → exit 0.
+  - **RED today**: the child-map row carries `—` → **0**, exit **1**.
 
 ## AC waivers
 
@@ -534,7 +548,9 @@ grep -n "CREATE TABLE IF NOT EXISTS tenant_template.providers" -A 9 apps/core/mi
 | `docs/tickets/TKT-293d-core-submit-evidence-rpc.md` | The deferred-evidence Core child ticket | (filled at close, with the 40-char SHAs) |
 | `docs/tickets/TKT-293e-gateway-submit-evidence-route.md` | The deferred-evidence gateway child ticket | (filled at close, with the 40-char SHAs) |
 | `docs/tickets/TKT-293f-web-submit-evidence-transport.md` | The deferred-evidence web child ticket | (filled at close, with the 40-char SHAs) |
-| `docs/tickets/README.md` | The seven index rows for the family (parent + 293a–f) | (filled at close, with the 40-char SHAs) |
+| `docs/tickets/TKT-293g-core-submit-evidence-pjdeps-wiring.md` | The Core production-wiring child ticket (pjDeps Verification/Engine/OpenTenant + service-identity interceptor exemption) | (filled at close, with the 40-char SHAs) |
+| `docs/tickets/TKT-293h-submit-evidence-response-shape-e2e.md` | The submit-evidence response-shape reconciliation + live e2e proof child ticket | (filled at close, with the 40-char SHAs) |
+| `docs/tickets/README.md` | The nine index rows for the family (parent + 293a–h) | (filled at close, with the 40-char SHAs) |
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
