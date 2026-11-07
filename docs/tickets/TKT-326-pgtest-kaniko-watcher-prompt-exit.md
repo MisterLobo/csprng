@@ -139,6 +139,7 @@ All AC1-AC6 executed and passed by testing. No static-analysis grading, code rev
 | 2026-11-07 | (pending) team lead | **Code review (QA stage) — grade (pending)** | (pending) |
 | 2026-11-07 | (pending) devops-qa | **Doc-integrity gate (FINAL gate, read-only)** | (pending) |
 | 2026-11-07 | (pending) team lead | Close verdict + commits | (pending) |
+| 2026-11-07 | QA | QA static (step 2): `bash -n infrastructure/scripts/watch-pgtest-kaniko-logs.sh` exit 0; `bash -n infrastructure/scripts/ensure-pgtest-image.sh` exit 0; shellcheck UNAVAILABLE (`command -v shellcheck` exit 1, recorded not waived); `go vet`/`gofmt` N/A no Go touched; Tiltfile eval skipped (no safe read-only tilt eval, Hard Rule 5); `node scripts/gate-doc-integrity.mjs --quiet` exit 0 REGRESSION=0 | PASS static. No code-review grade, no AC tick, no close. Ready for devops-lead code review per QA gate (Plan step 4). |
 
 | 2026-11-07 | testing | Testing lane: re-ran AC1-AC6 (bash -n, greps, fake-kubectl prompt-exit, doc-integrity, landing-commit stat) | All PASS - see Testing lane re-run in Verification. ACs ticked only for bars personally executed and passed. No close; Status unchanged. |
 
