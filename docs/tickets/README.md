@@ -571,4 +571,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-327](TKT-327-native-ops-build-baseline.md) | Native Ops build baseline and capacity diagnosis (measurement-first, no fixes) | research | devops, dx, research | done | P3 |
 | [TKT-328](TKT-328-tenant-admin-journey-adr.md) | Tenant-admin journey transport ADR — ADR-041 draft: admin UI over ops REST, ops-to-core gRPC, tenant-session authority | docs | architecture, backend, security | draft | P3 |
 | [TKT-329](TKT-329-admin-tenant-automigrate.md) | `admin tenant automigrate` CLI — Bun AutoMigrate against one tenant schema (`--slug`, dev-gated) | feature | backend, database, dx | done | P4 |
-| [TKT-330](TKT-330-accept-redirect-contract-session-cookie.md) | accept redirect contract + session cookie | bugfix | frontend, backend | draft | P1 |
+| [TKT-330](TKT-330-accept-redirect-contract-session-cookie.md) | accept redirect contract + session cookie | bugfix | frontend, backend | open | P1 |
