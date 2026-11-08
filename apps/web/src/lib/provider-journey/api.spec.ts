@@ -4,7 +4,7 @@
  * Offline only: the global `fetch` is stubbed, so the proxy is never
  * reached. What is asserted is the client's transport contract: the
  * same-origin proxy base (not `/api/v1`), a per-call `x-request-id`
- * header, the six `NOT_YET_SERVED` deferral markers, and the 16-contract
+ * header, the five `NOT_YET_SERVED` deferral markers, and the 17-contract
  * count.
  */
 import { readFileSync } from 'node:fs';

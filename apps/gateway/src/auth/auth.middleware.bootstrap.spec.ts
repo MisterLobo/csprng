@@ -426,3 +426,38 @@ describe('TKT-310 gateway bootstrap acceptance', () => {
     }
   });
 });
+
+describe('TKT-293i gateway evidence-path public exemption', () => {
+  it('allows cookieless GET on /api/v1/providers/join/evidence', async () => {
+    const result = await runMiddleware({
+      method: 'GET',
+      path: '/api/v1/providers/join/evidence',
+    });
+
+    expect(result.next).toHaveBeenCalled();
+    expect(result.statusCode).toBe(0);
+  });
+
+  it('allows cookieless POST on /api/v1/providers/join/evidence', async () => {
+    const result = await runMiddleware({
+      method: 'POST',
+      path: '/api/v1/providers/join/evidence',
+    });
+
+    expect(result.next).toHaveBeenCalled();
+    expect(result.statusCode).toBe(0);
+  });
+
+  it('still 401s a cookieless call on a non-exempt path', async () => {
+    armTransit();
+
+    const result = await runMiddleware({
+      method: 'GET',
+      path: '/api/v1/provider/settings',
+    });
+
+    expect(result.next).not.toHaveBeenCalled();
+    expect(result.statusCode).toBe(401);
+    expect(result.body['code']).toBe('invalid_or_expired');
+  });
+});

@@ -148,7 +148,9 @@ export class AuthMiddleware {
 
   use(req: Request, res: Response, next: NextFunction): void {
     // Middleware runs before routing; Reflector can't access the controller
-    // decorator. Fall back to path-based exemption for public auth routes.
+    // decorator. Fall back to path-based exemption for public auth routes
+    // and for the no-token solo provider-join intake evidence route
+    // (GET+POST, auth: none by design, TKT-050a).
     const publicPaths = [
       '/api/v1/auth/login',
       '/api/v1/auth/enroll',
@@ -157,6 +159,7 @@ export class AuthMiddleware {
       '/api/v1/auth/refresh',
       '/api/v1/auth/wrapped-keys',
       '/api/v1/auth/identity',
+      '/api/v1/providers/join/evidence',
     ];
     const isPublic = publicPaths.includes(req.path);
 
