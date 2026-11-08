@@ -5,12 +5,12 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, security
-- **Status:** open
+- **Status:** done
 - **Parent:** [TKT-293](TKT-293-provider-journey-transport.md) (provider-journey transport)
 - **Depends on:** [TKT-293g](TKT-293g-core-submit-evidence-pjdeps-wiring.md) (Core acceptance of the service-identity JWT — iss allowlist, mirrored `spiffe://mesh/gateway` naming, ruling (a): the service JWT carries tenancy, the interceptor reuses the JWT-claims attach, `SubmitEvidence` only)
 - **Blocks:** [TKT-293h](TKT-293h-submit-evidence-response-shape-e2e.md) live bar (a domain `400` on the live chain is unreachable while the gateway presents no identity — today it answers `Unauthenticated`)
 - **Responsible agent:** backend-lead
-- **Agents (lifecycle):** backend-doc (author/cutter); backend-dev (implementer) (pending); gateway/frontend lanes (pending); backend-testing (testing) (pending); backend-qa (QA) (pending); backend-lead (closer) (pending)
+- **Agents (lifecycle):** backend-doc (author/cutter); backend-dev (implementer); gateway/frontend lanes; backend-testing (testing); backend-qa (QA); backend-lead (closer)
 - **Created:** 2026-11-07
 - **Linked sessions:** `docs/sessions/2026-11-07.md`
 
@@ -129,6 +129,7 @@ The gateway presents a Core-accepted service identity when it calls `SubmitEvide
 ## AC waivers
 
 | AC | Reason | Approver | Date |
+| -- | ------ | -------- | ---- |
 
 ## Verification
 
@@ -162,25 +163,27 @@ Implementation pass (backend-dev, 2026-11-08; cwd `apps/core` for all Go command
 | 2026-11-08 | backend-lead | QA-stage code review (grade A) of implementation commit `255dbc6ae9ffd436649b46ea24243b4c67865148`, testing gate `a210e964c`, QA static gate `7e5d4a2ba`; this row + session log are this stage's commit | **Verdict: ACCEPT — grade A** (A is the floor; every criterion at A). **Preconditions (verified by execution):** P1 `git status --short --` over the ticket's code paths (6 Go files + generated pb + proto + `apps/gateway/src/provider-journey/`) → empty (exit 0). P2 `git log --grep='Refs: TKT-293j'` over the scoped implementation paths → `255dbc6ae9ffd436649b46ea24243b4c67865148` only. P3 cited from the backend-qa row above (`7e5d4a2ba`): vet/gofmt/tsc/eslint exit 0 on touched paths; staticcheck exit 1 solely on untouched `provider_embeddings_writer.go:187` (pre-existing follow-up). **Pinned rulings verified in `git show 255dbc6ae`:** token never logged (gateway logs carry only present/absent strings — `service-identity.ts` warns; handler logs fingerprint + sub only — `auth_grpc.go` MintServiceIdentity); no-token fail-closed (controller `:56` `bearerToken: await this.serviceIdentity.getToken()`, GET site keeps `bearerToken: undefined` at `:82`); cache rule `exp` minus `min(30s, 10% TTL)` with discard-at-cutoff + never-stale + fail-closed (`cacheCutoffMs`/`getToken` in `service-identity.ts`); `SubmitEvidence`-only attachment (only the POST path acquires the token; other provider-journey calls untouched); `MintServiceIdentity` forces `cfg.Issuer` with empty-issuer fail-closed (`mint.go`); `authorizeSubmitEvidence` scoped to SubmitEvidence only with the other nine RPCs keeping `s.authorize(ctx)` (`service.go:128–337`, ten call sites unchanged); error mapping INVALID_ARGUMENT (shape) / UNAVAILABLE (key misconfig, "no signing key" gate in handler). **Per-criterion:** A Quality — patterns mirror sibling `MintBootstrapCredential`; vet/gofmt/tsc/eslint clean; explicit errors, no dead code. B Pragmatic — smallest change meeting the Goal; 16 files are mint+authorize+proto+generated pb+docs rulings, no drive-bys. C Secure — fail-closed at every layer (empty issuer, unconfigured, mint failure, expired token all yield no `authorization` metadata); no secrets in code, no PII in logs, tenancy from validated claims; unverified JWT parse is cache-expiry only (Core verifies). D Production-grade — two modes behind a seam: no-infra test mode (fake mint client in specs, `@Optional` injection) and prod mode (real `AuthService.MintServiceIdentity` RPC over the existing mesh channel, exercised by the 100%-covered handler tests); 5s mint timeout, inflight dedup, env-configurable, fail-closed when unconfigured; live-cluster boot is 293h's owned bar (explicitly out of scope), not a missing prod concern. E Testability — jest 19/19, new seams 90.9–100% cover, negative paths (empty issuer, shape, misconfig, expired, unconfigured) covered. F Goal & Scope — AC1–AC7 all PASS executed verbatim; interceptor untouched; GET site unchanged. G Hygiene & currency — zero SA1019 in touched files; the one SA1019 is a recorded pre-existing follow-up in an untouched file. **Foreign holds (not slice findings):** census test needs `csprng_rls_test` on 5432 (environmental); `go test ./internal/server/` 2 failures from the foreign uncommitted `auth_grpc_store_test.go` edit; SA1019 in untouched `provider_embeddings_writer.go`. |
 | 2026-11-08 | devops-qa | Documentation-integrity FINAL gate (read-only) `node scripts/gate-doc-integrity.mjs` + `--quiet`, stamp gates `node scripts/gate-session-stamp-order.mjs` + `node scripts/gate-session-stamp-future.mjs` | **PASS — exit 0**, totals verbatim `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=289  PLACEHOLDER=1  UNDATED=0`, verdict `PASS — no REGRESSION-class finding`. Per-finding grep for `TKT-293j` on the full run returned no lines (no finding names this ticket file; pre-existing HISTORICAL-DISCLOSED=289 reported-never-rewritten). Stamp gates: order exit 0, future exit 0 (AHEAD=0). L8 evidence: `## Audit` carries backend-lead code-review row `Verdict: ACCEPT — grade A` on implementation `255dbc6ae9ffd436649b46ea24243b4c67865148` (commit `1e687cccc`). Index/Status evidence: `docs/tickets/README.md` line 497 carries the 293j row with status open and priority P3; ticket header `- **Status:** open`. Read-only gate wrote nothing under docs/; this Audit row + session section are this stage's slice, ticket not closed (backend-lead closes). |
 
+| 2026-11-08 | backend-lead | Lead close-out (closer): 100% ACs PASS re-verified by execution (AC1 scoped 0/whole-file 3, AC2 serviceIdentity+IDENTITY env counts >=1, AC3 MintServiceIdentity count 1, AC7 scoped Refs:TKT-293j count 1 at HEAD; AC4/AC5/AC6 cited from backend-testing row `a210e964c2d9241fd0ec0933cdb21347ae23d2b3`); all commits landed (`255dbc6ae9ffd436649b46ea24243b4c67865148`, `a210e964c2d9241fd0ec0933cdb21347ae23d2b3`, `7e5d4a2ba53349ed8e2e50fff49003063beffb52`, `1e687cccc0fa1f7d1f7d0f2d92f7ac1277bd93f2`, `7da65a9fd5f4979ea0d3219e5faec106b4abf1cd`); QA green cited (testing Slice GREEN, static gate GREEN P1-P3, code-review Verdict ACCEPT grade A, doc-integrity exit 0 REGRESSION=0); code paths clean; Status open->done; this row + index flip + session log are this close commit | **CLOSED — done.** All ACs pass, QA green, gates cited verbatim above. |
+
 ## Files touched (TKT-293j)
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| `docs/tickets/TKT-293j-gateway-service-identity-presentation.md` | This ticket (draft) | _pending_ |
-| `docs/tickets/README.md` | Index row adjacent to 293h | _pending_ |
-| `apps/core/internal/authz/mint.go` | `MintServiceIdentity` wrapper over `MintCoreJWT` (forces configured issuer, inherits signing/TTL/Transit) | _pending_ |
-| `apps/core/internal/authz/mint_service_identity_test.go` | Unit tests (issuer override, empty-issuer fail-closed, inherited validation, no-literal) | _pending_ |
-| `proto/csprng/auth/v1/auth.proto` | `MintServiceIdentity` RPC + request/response messages | _pending_ |
-| `apps/core/internal/grpc/pb/csprng/auth/v1/auth.pb.go`, `auth_grpc.pb.go` | `buf generate` output for the new RPC | _pending_ |
-| `apps/core/internal/server/auth_grpc.go` | `AuthGRPCServer.MintServiceIdentity` handler (mesh-internal, no repo, INVALID_ARGUMENT / UNAVAILABLE mapping) | _pending_ |
-| `apps/core/internal/server/mint_service_identity_test.go` | Handler tests (mint, shape fail-closed, unavailable) | _pending_ |
-| `apps/core/internal/providerjourney/evidence.go` | `authorizeSubmitEvidence` (§5 ruling (ii), SubmitEvidence-only) | _pending_ |
-| `apps/core/internal/providerjourney/service_identity_test.go` | AC4/AC5 tests (authorize passes; mis-match denied without oracle) | _pending_ |
-| `apps/gateway/src/provider-journey/service-identity.ts` | `ServiceIdentityProvider` — §6 pinned acquisition (fetch at call time, cache to `exp − min(30s, 10% TTL)`, fail-closed, never stale) | _pending_ |
-| `apps/gateway/src/provider-journey/service-identity.spec.ts` | Cache-rule tests (margin math, re-mint, fail-closed, unconfigured) | _pending_ |
-| `apps/gateway/src/provider-journey/provider-journey.module.ts` | Named `serviceIdentity` seam: mint client + env reads (`PROVIDER_JOURNEY_SERVICE_IDENTITY`, subject/tenant/roles, mint URL) | _pending_ |
-| `apps/gateway/src/provider-journey/provider-join-evidence.controller.ts` | POST acquires the service token as `bearerToken`; GET keeps `undefined` | _pending_ |
-| `apps/gateway/src/provider-journey/provider-journey.service.spec.ts` | Fake identity provider wired; POST assertions now expect the presented token | _pending_ |
+| `docs/tickets/TKT-293j-gateway-service-identity-presentation.md` | This ticket (draft) | `255dbc6ae9ffd436649b46ea24243b4c67865148` |
+| `docs/tickets/README.md` | Index row adjacent to 293h | `255dbc6ae9ffd436649b46ea24243b4c67865148` |
+| `apps/core/internal/authz/mint.go` | `MintServiceIdentity` wrapper over `MintCoreJWT` (forces configured issuer, inherits signing/TTL/Transit) | `255dbc6ae9ffd436649b46ea24243b4c67865148` |
+| `apps/core/internal/authz/mint_service_identity_test.go` | Unit tests (issuer override, empty-issuer fail-closed, inherited validation, no-literal) | `255dbc6ae9ffd436649b46ea24243b4c67865148` |
+| `proto/csprng/auth/v1/auth.proto` | `MintServiceIdentity` RPC + request/response messages | `255dbc6ae9ffd436649b46ea24243b4c67865148` |
+| `apps/core/internal/grpc/pb/csprng/auth/v1/auth.pb.go`, `auth_grpc.pb.go` | `buf generate` output for the new RPC | `255dbc6ae9ffd436649b46ea24243b4c67865148` |
+| `apps/core/internal/server/auth_grpc.go` | `AuthGRPCServer.MintServiceIdentity` handler (mesh-internal, no repo, INVALID_ARGUMENT / UNAVAILABLE mapping) | `255dbc6ae9ffd436649b46ea24243b4c67865148` |
+| `apps/core/internal/server/mint_service_identity_test.go` | Handler tests (mint, shape fail-closed, unavailable) | `255dbc6ae9ffd436649b46ea24243b4c67865148` |
+| `apps/core/internal/providerjourney/evidence.go` | `authorizeSubmitEvidence` (§5 ruling (ii), SubmitEvidence-only) | `255dbc6ae9ffd436649b46ea24243b4c67865148` |
+| `apps/core/internal/providerjourney/service_identity_test.go` | AC4/AC5 tests (authorize passes; mis-match denied without oracle) | `255dbc6ae9ffd436649b46ea24243b4c67865148` |
+| `apps/gateway/src/provider-journey/service-identity.ts` | `ServiceIdentityProvider` — §6 pinned acquisition (fetch at call time, cache to `exp − min(30s, 10% TTL)`, fail-closed, never stale) | `255dbc6ae9ffd436649b46ea24243b4c67865148` |
+| `apps/gateway/src/provider-journey/service-identity.spec.ts` | Cache-rule tests (margin math, re-mint, fail-closed, unconfigured) | `255dbc6ae9ffd436649b46ea24243b4c67865148` |
+| `apps/gateway/src/provider-journey/provider-journey.module.ts` | Named `serviceIdentity` seam: mint client + env reads (`PROVIDER_JOURNEY_SERVICE_IDENTITY`, subject/tenant/roles, mint URL) | `255dbc6ae9ffd436649b46ea24243b4c67865148` |
+| `apps/gateway/src/provider-journey/provider-join-evidence.controller.ts` | POST acquires the service token as `bearerToken`; GET keeps `undefined` | `255dbc6ae9ffd436649b46ea24243b4c67865148` |
+| `apps/gateway/src/provider-journey/provider-journey.service.spec.ts` | Fake identity provider wired; POST assertions now expect the presented token | `255dbc6ae9ffd436649b46ea24243b4c67865148` |
 
 ## Risks / open questions
 
