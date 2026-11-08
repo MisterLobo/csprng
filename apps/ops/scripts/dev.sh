@@ -7,10 +7,12 @@
 # Runnable from any CWD. No sudo, no secrets, no hardcoded K8s names.
 #
 # Usage:
-#   ./apps/ops/scripts/dev.sh [--help]
+#   ./apps/ops/scripts/dev.sh [--watch] [--help]
 #
 # NOTE: PORT is a placeholder until a real server lands.
-# Live-reload alternative: dotnet watch run --project CsPrng.Ops.csproj
+# Default is `dotnet run --project CsPrng.Ops.csproj`; `--watch` is opt-in
+# live reload (dotnet watch run --project CsPrng.Ops.csproj --no-restore)
+# and is off by default.
 
 set -euo pipefail
 
@@ -21,9 +23,11 @@ usage() {
   cat <<'EOF'
 Usage: apps/ops/scripts/dev.sh [OPTIONS]
 
-Run the ops service natively (dotnet run --project CsPrng.Ops.csproj, CWD apps/ops).
+Run the ops service natively (CWD apps/ops). Default: dotnet run --project CsPrng.Ops.csproj.
+--watch is opt-in live reload (dotnet watch run --project CsPrng.Ops.csproj --no-restore), off by default.
 
 Options:
+  --watch         Opt-in live reload via dotnet watch (off by default).
   -h, --help      Show this help and exit.
 
 Env (localhost defaults, override by exporting before running):
@@ -38,8 +42,12 @@ Env (localhost defaults, override by exporting before running):
 EOF
 }
 
+WATCH=0
 for arg in "$@"; do
   case "$arg" in
+    --watch)
+      WATCH=1
+      ;;
     -h|--help)
       usage
       exit 0
@@ -75,7 +83,17 @@ export ADMIN_SESSION_COOKIE_SECURE ADMIN_EDGE_ALLOW_ANY_ORIGIN
 export DATABASE_URL NATS_URL OPENBAO_ADDR VALKEY_ADDR OTEL_EXPORTER_OTLP_ENDPOINT
 
 cd "$APP_DIR"
-PORT=8083 \
-ASPNETCORE_URLS=http://localhost:8083 \
-OTEL_SERVICE_NAME=csprng-ops \
-  dotnet run --project CsPrng.Ops.csproj
+if [ "$WATCH" -eq 1 ]; then
+  # Watch path only: managed-heap cap (2 Gi). Bounds the managed heap, not
+  # process-tree RSS, which also includes native VBCSCompiler/Roslyn.
+  export DOTNET_GCHeapHardLimit=2147483648
+  PORT=8083 \
+  ASPNETCORE_URLS=http://localhost:8083 \
+  OTEL_SERVICE_NAME=csprng-ops \
+    dotnet watch run --project CsPrng.Ops.csproj --no-restore
+else
+  PORT=8083 \
+  ASPNETCORE_URLS=http://localhost:8083 \
+  OTEL_SERVICE_NAME=csprng-ops \
+    dotnet run --project CsPrng.Ops.csproj
+fi
