@@ -70,6 +70,7 @@ A measured, reproducible baseline of the native Ops developer path (`apps/ops/sc
 | 2026-11-08 | Measurement-only scope: no fixes, no code changes under this ticket. | The brief is explicit — approval to cut the ticket and run a measured baseline, not authorization to implement fixes, change code, or invent results. A measurement lane that also edits the system it measures cannot produce an honest baseline. | Including the suspected fixes (GC tuning, bounded stores, invite-refresh unblock): each belongs to its owning lane's follow-up ticket with its own close bar, and bundling them here would break one-lane/one-close-bar. |
 | 2026-11-08 | Status `draft` at cut; no AC ticked. | The lifecycle reserves `open` for scope agreed and dispatched, and the measured evidence does not exist yet; `draft` honestly reflects a cut ticket awaiting Workstream B measurement. | `open`: implies dispatch readiness that the unmeasured targets do not yet support. Ticking ACs: forbidden — no AC has been verified. |
 | 2026-11-08 | AC5 reworded from a worktree-diff check to a commit-scoped check (`git show --stat <landing SHA>`). | At cut time `git diff --name-only HEAD -- apps/ops/scripts/dev.sh` shows that file dirty from another lane's uncommitted work; a worktree-diff AC would fail on foreign state and could never be honestly ticked by this lane. The commit-scoped form checks exactly what this ticket owns: its own landing commit leaves the measured files byte-identical. | Worktree-diff AC5: unsatisfiable without touching another lane's dirty file, which the concurrency protocol forbids. |
+| 2026-11-08 | Re-ratification against measured baseline (Workstream B): the 10Gi toolchain-memory claim is NOT reproduced and the suspected cause it was built on is refuted for this run; invite-token refresh blocking startup is REFUTED for this run; cold-build vs server-start conflation is CONFIRMED as a measurement hazard (two cold Release builds were 4.71s–6.61s while the no-build start reached health in ~1.22s and watch took ~8.85s — three distinct numbers that must stay separate); toolchain memory without a GC ceiling remains STILL-OPEN (no GC ceiling exists in the project profile, but measured peaks were only 0.458 Gi cold-build / 0.615 Gi watch, so the ceiling's absence did not produce the suspected 10Gi peak on this host); unbounded in-memory stores remain STILL-OPEN (the short baseline runs cannot observe steady-state growth). Targets re-ratified without silent adjustment: peak at or below 1.5 Gi, ready at or below 30 s cold and 8 s warm — none contradicted (measured peak 0.615 Gi watch; cold build 4.71s–6.61s; warm no-build health 1.215s), but host-specific (warm NuGet cache, MSBuild/VBCSCompiler reuse) and not universal. | The measurements are the first evidence this ticket has; the seat of the 10Gi report must be re-sourced from the 0.458–0.615 Gi measured peaks, not asserted. Re-ratification inherits the numbers verbatim rather than re-typing them, because silent adjustment is the failure mode the ticket forbids. | Silently adjusting targets to the measured values (hides the host-specific caveat); treating the unrefuted 10Gi claim as confirmed (contradicted by 0.458–0.615 Gi direct measurement); confirming the still-open causes from short-run data (cannot observe steady-state growth without a long run). |
 
 ## Acceptance criteria
 
@@ -82,11 +83,46 @@ A measured, reproducible baseline of the native Ops developer path (`apps/ops/sc
 
 ## Verification
 
-Commands run and their evidence (implementer pastes outputs at close):
+Measured baseline (Workstream B, measurement-only — no code changed, no AC ticked):
 
-```
-<measurement commands with exit codes, wall times, and outputs — Workstream B lane fills>
-```
+Host, environment, and artifacts:
+
+- Host: dev host, Linux 7.2.5-1-cachyos, 16 cores / 31GiB RAM, .NET SDK 10.0.300.
+- Environment: dev.sh defaults, `PORT=8083`, `ASPNETCORE_URLS=http://localhost:8083`, `OTEL_SERVICE_NAME=csprng-ops`, `ADMIN_EDGE_ALLOW_ANY_ORIGIN=true`.
+- Port note: 8082 occupied by an unrelated python3 process; gRPC 50054.
+- Scratch artifacts (filenames only): `ops-baseline-results.json`, `ops-baseline-results2.json`, `ops-baseline-build.log`, `ops-baseline-build2.log`, `ops-baseline-nobuild.log`, `ops-baseline-nobuild2.log`, `ops-baseline-watch.log`.
+
+Measured baseline table:
+
+| Mode | Exact command | Cold / warm | Result |
+| ---- | ------------- | ----------- | ------ |
+| Release build, cold pass 1 | `dotnet build CsPrng.Ops.csproj -c Release --nologo` (cwd `apps/ops`) | cold pass 1 | elapsed 6.61s, MSBuild 6.34s, exit 0. Peak process-tree RSS 0.494 Gi (506MiB). |
+| Release build, cold pass 2 | `dotnet build CsPrng.Ops.csproj -c Release --nologo` (cwd `apps/ops`, `bin`/`obj` removed first, 30ms sampling) | cold (bin/obj removed) | elapsed 4.71s, MSBuild 4.47s, exit 0. Peak process-tree RSS 0.458 Gi (469MiB: dotnet 205MB + VBCSCompiler 275MB). Build log: `Restored in 253ms`, `CsPrng.Ops -> bin/Release/net10.0/CsPrng.Ops.dll`, `Build succeeded. 0 warnings, 0 errors.` |
+| No-build warm Release start | `dotnet run --project CsPrng.Ops.csproj -c Release --no-build` (cwd `apps/ops`) | warm (no-build) | Health at 1.22s. `/healthz` 1.215s, `/readyz` 1.218s, body `{"status":"ok"}`. Peak process-tree RSS 0.254 Gi (260MiB: dotnet-run parent 151MB + app 115MB). |
+| Watch start via dev.sh | `dotnet watch run --project CsPrng.Ops.csproj --no-restore` (cwd `apps/ops`, Debug build inside, via `apps/ops/scripts/dev.sh`) | warm (watch) | 8.85s to health. `/healthz` 8.844s, `/readyz` 8.847s, body `{"status":"ok"}`. Peak process-tree RSS 0.615 Gi (630MiB, 4 processes). |
+
+Caveats:
+
+- The proposed 1.5GiB / 30s-cold / 8s-warm targets were not contradicted, but the 10Gi toolchain claim was **NOT reproduced** on this host.
+- The NuGet cache was warm and MSBuild/VBCSCompiler reuse may lower peaks; results are host-specific, not universal.
+- Startup did not block on Core: the log shows the Pending admin invite poll registered 2 invites and health in about 1.2s with no Core running — invite-refresh blocking is refuted for this run.
+- The watch-mode RSS (0.615 Gi) is the highest measured tree peak; the cold-build RSS does not approach 10Gi on this host.
+
+Shutdown bug (found during measurement, not fixed here):
+
+- On SIGTERM the app logs `Application is shutting down` then crashes: unhandled `ObjectDisposedException` "Cannot access a disposed object. 'IServiceProvider'" at `Program.cs:134` (`app.WaitForShutdown` after `RunAsync`), exit 134.
+- Watch had to be SIGKILLed (`-9`) because watch survives the child crash.
+
+Kestrel warnings:
+
+- `Overriding address(es) 'http://localhost:8083'` (Program ConfigureKestrel wins over ASPNETCORE_URLS), plus an HTTP/2-over-cleartext warning on 8083.
+
+Cleanup verification:
+
+- No dotnet/CsPrng.Ops/VBCSCompiler processes left; ports 8083/50054 free.
+- No repo files modified by measurement; `bin`/`obj` are gitignored.
+
+Status remains `draft`; all AC boxes remain unchecked — the testing/QA lanes re-run the AC pass bars before any AC is claimed met.
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
