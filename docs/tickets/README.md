@@ -568,4 +568,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-324](TKT-324-watch-pgtest-kaniko-logs-notfound-noise.md) | Silence expected NotFound in pgtest-kaniko log watcher (keep real kubectl errors visible) | bugfix | devops, dx | done | P5 |
 | [TKT-325](TKT-325-fix-stale-registry-emptydir-claim.md) | Fix stale registry emptyDir claim in live headers | docs | devops, dx | done | P5 |
 | [TKT-326](TKT-326-pgtest-kaniko-watcher-prompt-exit.md) | Make pgtest-kaniko watcher exit promptly on warm tilt up (duration-idempotent) | patch | devops, dx | done | P5 |
-| [TKT-327](TKT-327-native-ops-build-baseline.md) | Native Ops build baseline and capacity diagnosis (measurement-first, no fixes) | research | devops, dx, research | draft | P3 |
+| [TKT-327](TKT-327-native-ops-build-baseline.md) | Native Ops build baseline and capacity diagnosis (measurement-first, no fixes) | research | devops, dx, research | open | P3 |

@@ -4,7 +4,7 @@
 - **Type:** research
 - **Priority:** P3
 - **Tags:** devops, dx, research
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** devops-lead
 - **Agents (lifecycle):** project-manager (author/cutter); devops-lead (pending implementer); (pending) testing; (pending) QA; (pending) closer
 - **Created:** 2026-11-08
@@ -88,6 +88,7 @@ Amended direction (user direction 2026-11-08): `dotnet run` works fine, but live
 | 2026-11-08 | Fix pass 1 (4): `apps/ops/scripts/dev.sh` added to Files touched as a follow-up-slice row, so Scope, Plan, and Files touched agree. | Scope and Plan already put the launcher change in scope as follow-up work, but Files touched omitted the file, so the three sections disagreed about what the ticket touches. | Leaving Files touched unchanged: reviewers could not reconcile the stated scope against the file list. |
 | 2026-11-08 | Fix pass 1 (5): AC5 placeholder replaced with a `git log` sweep on the `Refs: TKT-327` footer plus `git show --stat` on every returned SHA, requiring only a subset of the three TKT-327 paths. | An unbound placeholder cannot be run mechanically, and naming a future landing SHA in advance is impossible before the commit exists; the footer sweep binds the same invariant to real commits (verified: it returns exactly the three TKT-327 commits, each listing only a subset of the three paths). | Naming an intended SHA: unknowable pre-commit and would go stale on the first rewrite. A path-based sweep over the shared session file: it would return other lanes' commits and fail on foreign state. |
 | 2026-11-08 | Fix pass 1 (6): the optional pre-built Release pairing marked explicitly out of scope / deferred in Scope and Plan, since no AC covers it. | An in-scope item with no AC bar is unclosable and ungradeable; deferring it keeps the close bar equal to what AC7–AC9 actually verify. | Leaving it in scope without an AC: the ticket could never be honestly closed or could be closed while silently skipping it. |
+| 2026-11-08 | Promotion draft -> open: technical ACCEPT (implementation-detail quality A-) and lifecycle ACCEPT, both read-only at HEAD 94d878c09 (fix commit 94d878c0901e34f5b796572bc1d31647e97b624f). Per-criterion: Goal/Background scope is coherent and matches the amended direction (run default, opt-in watch, GC cap) — passes; AC1–AC9 bars are mechanical (grep/sed/git-show checks with explicit pass conditions, pre-cap peak excluded from AC9) — passes; Implementation details prescribe verbatim capped-run method and corrected GC-cap semantics (managed heap, not process-tree RSS) — passes; Scope/Plan/Files touched agree (`dev.sh` as follow-up slice only, Release pairing deferred) — passes; no AC ticked and no code changed in the fix pass — passes, hence A- rather than A (two harmless phrasings remain, see nits). Lifecycle: Status transition, roster, Priority P3, and append-only logs conform — passes. Non-blocking nits: (1) Release-pairing phrasing in Goal/Background still mentions pairing as an option while Scope/Plan mark it deferred — no AC depends on that phrasing, so it cannot affect the close bar; (2) sweep-count wording in one decision row describes the `Refs: TKT-327` sweep qualitatively — the count is not itself an AC bar (AC5 checks the sweep result, not the row's wording), so it cannot affect verification. Neither nit changes scope, a bar, or a file boundary, so neither blocks promotion. | Promoting on two ACCEPT verdicts records that scope, bars, method, and lifecycle are dispatch-ready; the nits are editorial and are left for the implementing lane to tidy if it wishes. | Holding at draft over editorial nits: would block dispatch without changing any measurable bar. Ticking ACs at promotion: no implementation evidence exists for AC7–AC9 yet. |
 
 ## Acceptance criteria
 
@@ -153,6 +154,7 @@ Status remains `draft`; all AC boxes remain unchecked — the testing/QA lanes r
 | 2026-11-08 | (pending) team lead | **Code review (QA stage) — grade (pending)** | (pending) |
 | 2026-11-08 | (pending) devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | (pending) |
 | 2026-11-08 | (pending) team lead | Close verdict + commits | (pending) |
+| 2026-11-08 | (pending) testing/QA + (pending) team lead | Promotion draft -> open: technical ACCEPT (quality A-) and lifecycle ACCEPT, read-only at HEAD 94d878c09; fix commit 94d878c0901e34f5b796572bc1d31647e97b624f; two non-blocking nits recorded in Decision log; doc-integrity REGRESSION=0 | Promotion verdicts recorded; Status `open`; no AC ticked |
 
 ## Risks / open questions
 
