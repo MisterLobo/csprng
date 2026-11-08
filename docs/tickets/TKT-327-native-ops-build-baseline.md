@@ -1,0 +1,113 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+# Ticket: Native Ops build baseline and capacity diagnosis (measurement-first, no fixes)
+
+- **Type:** research
+- **Priority:** P3
+- **Tags:** devops, dx, research
+- **Status:** draft
+- **Responsible agent:** devops-lead
+- **Agents (lifecycle):** project-manager (author/cutter); devops-lead (pending implementer); (pending) testing; (pending) QA; (pending) closer
+- **Created:** 2026-11-08
+- **Linked sessions:** `docs/sessions/2026-11-08.md`
+
+## Goal
+
+A measured, reproducible baseline of the native Ops developer path (`apps/ops/scripts/dev.sh`) exists, with build/start timings and process-tree memory recorded per mode, a diagnosis of the suspected toolchain memory peak grounded in that evidence, and the proposed capacity targets (peak at or below 1.5 Gi; ready at or below 30 s cold / 8 s warm) confirmed or re-ratified against measurement. No code fixes land under this ticket.
+
+## Background / context
+
+- Native path: [apps/ops/scripts/dev.sh](../..//apps/ops/scripts/dev.sh) runs `dotnet watch run --project CsPrng.Ops.csproj --no-restore` from `apps/ops` (`dev.sh:82`). The script is the only dev entry for the Ops service; it records no timing or memory instrumentation.
+- Project profile: [apps/ops/CsPrng.Ops.csproj](../..//apps/ops/CsPrng.Ops.csproj) targets `net10.0`, carries no GC tuning (`ServerGC`, `ConcurrentGC`, heap caps, `DOTNET_GC_*` settings), and uses Grpc.Tools code generation for the signal, health, tenant protos.
+- Suspected diagnosis (unmeasured, pending Workstream B evidence): `dotnet watch` + MSBuild + Roslyn + file watcher can explain the reported ~10 Gi toolchain peak; no GC ceiling exists; cold build time and server start time are conflated in current reports; invite-token refresh blocks startup on Core; several in-memory stores are unbounded.
+- Proposed targets (suspected, unmeasured — proposals until measured): peak process-tree memory at or below 1.5 Gi, and ready at or below 30 s cold / 8 s warm. These numbers are the ticket's initial close bar and must be re-ratified by a dated decision-log row once measured.
+- User approval (2026-11-08): cut this ticket and run a measured native baseline. This approval is not authorization to implement fixes, change code, or invent results.
+
+## Scope
+
+- In scope:
+  - This ticket, its `docs/tickets/README.md` index row, and the session-log section.
+  - A measured baseline of the native Ops path, distinguishing three modes with separate timings: (a) a Release build, (b) a no-build server start, (c) a `dotnet watch` start via `apps/ops/scripts/dev.sh`. Records build time, time to health endpoint, total process-tree RSS, and elapsed time, each with the exact command, environment, and output.
+  - A diagnosis note grounded in the measured evidence, covering each suspected cause (toolchain memory without a GC ceiling, cold-build vs server-start conflation, invite-token refresh blocking startup on Core, unbounded in-memory stores) and marking each as confirmed, refuted, or still-open by measurement.
+  - A dated decision-log row confirming or re-ratifying the proposed capacity targets (peak at or below 1.5 Gi; ready at or below 30 s cold / 8 s warm) once measured.
+- Out of scope / non-goals:
+  - Any fix under this ticket — **boundary:** this ticket owns measurement and diagnosis only; tuning GC settings, bounding stores, or unblocking invite-token refresh belongs to follow-up tickets in the owning lanes (Core, Ops). The consumed interface (`apps/ops/scripts/dev.sh`, `apps/ops/CsPrng.Ops.csproj`) is driven read-only; this ticket owns no half of either file.
+  - Any change to `apps/ops/CsPrng.Ops.csproj`, `apps/ops/scripts/dev.sh`, Core startup, or the in-memory stores — **boundary:** those files belong to their owning lanes; this ticket cites them as evidence and must leave them byte-identical.
+  - Re-litigating the proposed targets before measurement — the numbers stand as proposals on the record until Workstream B evidence lands and the re-ratification row is appended.
+  - Marking any acceptance criterion complete at cut time, or flipping `Status` past `draft` before the measured evidence is recorded.
+
+## Prerequisites
+
+- .NET 10 SDK on the measuring host: probe with `dotnet --list-sdks` (exit 0, a `10.`-band SDK listed) before any measurement.
+- The script's localhost dependency surface (`apps/ops/scripts/dev.sh:61-72`): Postgres on `localhost:5432`, NATS on `localhost:4222`, OpenBao on `localhost:8200`, Valkey on `localhost:6379`, OTLP collector on `localhost:4317`, and Ops itself on `localhost:8083`. Owner lane for those services is the infra/Core lane; this ticket only consumes them read-only at start time.
+- Stop line: if the SDK probe fails or a required port is unreachable, record the missing path in `## Verification` and stop. Never provision infra inline, never touch the durable or scratch database venues as a fallback, never install the SDK with elevated privileges.
+
+## Implementation details
+
+- Measurement procedure (exact commands the Workstream B measurement lane executes; each with exit code and wall time recorded):
+  1. `dotnet build apps/ops/CsPrng.Ops.csproj -c Release` — Release-build time.
+  2. `dotnet run --project apps/ops/CsPrng.Ops.csproj -c Release --no-build` (or the repo's supported no-build start equivalent, recorded verbatim) — no-build server start time to health endpoint.
+  3. `apps/ops/scripts/dev.sh` — watch-mode start time to health endpoint.
+- Each mode records: exact command line, environment variables in effect, time to the health endpoint (`/health` on `localhost:8083`), total process-tree RSS (peak, Gi), and total elapsed time. Cold vs warm is stated explicitly per run (clean `obj/`/`bin/` vs reused build).
+- Consumed interface boundary: [apps/ops/scripts/dev.sh](../..//apps/ops/scripts/dev.sh) — this ticket owns only the act of running it and reading its stdout; the script's content (env defaults, watch invocation) belongs to the Ops lane and is not modified. [apps/ops/CsPrng.Ops.csproj](../..//apps/ops/CsPrng.Ops.csproj) — read-only. Core's invite-token refresh — this ticket records whether it blocks the measured start; unblocking it belongs to the Core lane.
+- Cleanup: every process the measurement starts is killed immediately after its run; the lane verifies `pgrep -f CsPrng.Ops` returns nothing before closing the slice.
+- Measurement results live in this ticket's `## Verification` section; the ticket is not overwritten until baseline results are supplied in code (per the brief).
+
+## Plan
+
+1. Cut this ticket from `docs/tickets/TEMPLATE.md` (next free number TKT-327 verified against `ls docs/tickets/` — TKT-326 is the highest), set Priority P3, add the structured scope boundaries, decision log, mechanical ACs with proposed-but-unmeasured targets, and QA gate plan; add the `docs/tickets/README.md` index row; append the session-log section. No fixes, no AC ticked.
+2. Run the Workstream B measured baseline (owner: devops-lead): probe prerequisites, then capture the three modes' build time, time-to-health, process-tree RSS, and elapsed time with exact commands and environment; record the diagnosis and the target re-ratification row; clean up every process immediately. Report failures and timeouts honestly; if the baseline reveals a dangerous or dirty tree state, stop and hand back to the Supervisor.
+3. Commit the slice atomically by explicit pathspec (`git add -- <paths>`), conventional message with `Refs: TKT-327`. Never push.
+4. QA gate (owner: testing + QA agents + team lead): re-run the ticket's AC pass bars with the recorded measurement, run static analysis for the touched paths (no code touched — recorded as N/A with reason), run the doc-integrity gate (final, read-only), and **have the team lead perform the review** of the measurement record — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`.
+5. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-08 | New ticket TKT-327 (next free number verified against `ls docs/tickets/`: TKT-326 is the highest present, no TKT-327 file exists). | Ticket-first rule: the measurement work needs a ticket before it starts; TKT-327 is the next unused numeric identifier. | Reusing an existing Ops ticket: none carries a measurement-first close bar; each existing Ops ticket's bar is its own implementation concern. |
+| 2026-11-08 | Priority P3. | README band P3 = enabling work on an accepted decision (user approval 2026-11-08) where nothing is currently broken; other Ops work waits on the measured baseline. | P5 would fit build/CI enablement narrowly, but the user directed this ticket's cut as enabling work on the accepted baseline decision, and P3 is the brief's explicit instruction; P1/P2 require a live broken path, which this is not. |
+| 2026-11-08 | The capacity numbers (peak at or below 1.5 Gi; ready at or below 30 s cold / 8 s warm) are recorded as proposed targets, labeled as proposals until measured, and carried as the ticket's initial AC bars. | The brief states these are proposals until measured; writing them as unqualified bars would claim evidence that does not exist yet, while writing no bars would leave the ACs uncheckable. The honest form is bars with a mandatory re-ratification row once measured. | Asserting the numbers as already-met facts (fabricated evidence); leaving the bars out (uncheckable ACs that fail the draft pre-flight). |
+| 2026-11-08 | Measurement-only scope: no fixes, no code changes under this ticket. | The brief is explicit — approval to cut the ticket and run a measured baseline, not authorization to implement fixes, change code, or invent results. A measurement lane that also edits the system it measures cannot produce an honest baseline. | Including the suspected fixes (GC tuning, bounded stores, invite-refresh unblock): each belongs to its owning lane's follow-up ticket with its own close bar, and bundling them here would break one-lane/one-close-bar. |
+| 2026-11-08 | Status `draft` at cut; no AC ticked. | The lifecycle reserves `open` for scope agreed and dispatched, and the measured evidence does not exist yet; `draft` honestly reflects a cut ticket awaiting Workstream B measurement. | `open`: implies dispatch readiness that the unmeasured targets do not yet support. Ticking ACs: forbidden — no AC has been verified. |
+| 2026-11-08 | AC5 reworded from a worktree-diff check to a commit-scoped check (`git show --stat <landing SHA>`). | At cut time `git diff --name-only HEAD -- apps/ops/scripts/dev.sh` shows that file dirty from another lane's uncommitted work; a worktree-diff AC would fail on foreign state and could never be honestly ticked by this lane. The commit-scoped form checks exactly what this ticket owns: its own landing commit leaves the measured files byte-identical. | Worktree-diff AC5: unsatisfiable without touching another lane's dirty file, which the concurrency protocol forbids. |
+
+## Acceptance criteria
+
+- [ ] AC1: `grep -c 'dotnet watch run --project CsPrng.Ops.csproj --no-restore' docs/tickets/TKT-327-native-ops-build-baseline.md` returns `>= 1` (the native path is recorded verbatim).
+- [ ] AC2: `grep -E 'Peak.*process-tree RSS.*[0-9]+\.[0-9]+ Gi|process-tree RSS.*[0-9]+\.[0-9]+ Gi' docs/tickets/TKT-327-native-ops-build-baseline.md` exits 0 with a numeric Gi value recorded (peak process-tree RSS is measured, not asserted).
+- [ ] AC3: `grep -E 'cold.*[0-9]+.*s|warm.*[0-9]+.*s' docs/tickets/TKT-327-native-ops-build-baseline.md` exits 0, and `## Verification` records separate cold and warm times to the health endpoint with exact commands and environments for all three modes (Release build, no-build start, watch start).
+- [ ] AC4: `grep -E '((<=|at or below) 1\.5 Gi)|((<=|at or below) 30 s)|((<=|at or below) 8 s)' docs/tickets/TKT-327-native-ops-build-baseline.md` exits 0, and the decision log carries a dated row re-ratifying or replacing the proposed targets (peak at or below 1.5 Gi; ready at or below 30 s cold / 8 s warm) against measurement.
+- [ ] AC5: `git show --stat <landing SHA>` lists only `docs/tickets/TKT-327-native-ops-build-baseline.md`, `docs/tickets/README.md`, and `docs/sessions/2026-11-08.md` (the ticket's landing commit leaves `apps/ops/CsPrng.Ops.csproj` and `apps/ops/scripts/dev.sh` byte-identical).
+- [ ] AC6: `node scripts/gate-doc-integrity.mjs --quiet` exits 0 with `REGRESSION=0` in its output.
+
+## Verification
+
+Commands run and their evidence (implementer pastes outputs at close):
+
+```
+<measurement commands with exit codes, wall times, and outputs — Workstream B lane fills>
+```
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-11-08 | project-manager | Ticket cut (TKT-327): this file + `docs/tickets/README.md` index row + session-log section | ACs stated with pass bars; no AC ticked; Status `draft` |
+| 2026-11-08 | (pending) testing/QA | QA gate: re-run AC1–AC6 pass bars | (pending) |
+| 2026-11-08 | (pending) team lead | **Code review (QA stage) — grade (pending)** | (pending) |
+| 2026-11-08 | (pending) devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | (pending) |
+| 2026-11-08 | (pending) team lead | Close verdict + commits | (pending) |
+
+## Risks / open questions
+
+- The proposed targets may be wrong in either direction once measured; the mandatory re-ratification row absorbs that, but the lane must not silently adjust them mid-measurement.
+- The invite-token refresh block on Core may make the no-build start measurement fail locally (Core unreachable); the honest outcome is a recorded failure, not a skipped run.
+- Unbounded in-memory stores may grow during a long watch session; a short baseline run could understate steady-state RSS — the diagnosis note should state the run length so later readers can judge.
+
+## Files touched (TKT-327)
+
+| File | Change | Commit |
+| ---- | ------ | ------ |
+| `docs/tickets/TKT-327-native-ops-build-baseline.md` | New ticket (this file) | `Refs: TKT-327` (SHA at close-out) |
+| `docs/tickets/README.md` | Index row for TKT-327 | `Refs: TKT-327` (SHA at close-out) |
+| `docs/sessions/2026-11-08.md` | Session section for the ticket-cut slice | `Refs: TKT-327` (SHA at close-out) |
