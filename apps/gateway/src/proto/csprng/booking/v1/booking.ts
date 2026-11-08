@@ -80,6 +80,10 @@ export interface BookingEnvelope {
   dhSaltB64?: string | undefined;
   /** base64url-encoded ephemeral consumer public key */
   ephemeralConsumerPubkeyB64?: string | undefined;
+  /** base64url-encoded ephemeral consumer wrapped private key (D17 P2) */
+  ephemeralConsumerWrappedPrivkeyB64?: string | undefined;
+  /** base64url-encoded nonce for the wrapped private key */
+  ephemeralConsumerWrappedPrivkeyNonceB64?: string | undefined;
 }
 
 /** GetBookingRequest carries only booking_id (D6). */
@@ -165,6 +169,26 @@ export interface ApplyPaymentSignalResponse {
 }
 
 /**
+ * ListBookingsRequest carries only cursor + page_size (TKT-307a). No
+ * tenant/consumer field: scope is resolved server-side from the JWT claim
+ * (D25/D18b precedent). Empty cursor reads from the head.
+ */
+export interface ListBookingsRequest {
+  cursor: string;
+  pageSize: number;
+}
+
+/**
+ * ListBookingsResponse is the consumer's bookings page: the existing
+ * BookingView projection (not a new shape), ordered slot_start DESC,
+ * id ASC. next_cursor is empty when the page is exhausted.
+ */
+export interface ListBookingsResponse {
+  bookings: BookingView[];
+  nextCursor: string;
+}
+
+/**
  * BookingView is a proto projection of booking.View, not a
  * re-serialization of the record (D6).
  */
@@ -190,6 +214,13 @@ export interface BookingView {
   cancelReason?: string | undefined;
   /** Derived: never stored, computed from the reached state. */
   slotOccupied: boolean;
+  /** Sealed booking envelope, read back verbatim (TKT-051q). */
+  bookingEnvelope?: BookingEnvelope | undefined;
+  /**
+   * Derived: engine-issued instant at which the PENDING/HELD hold expires
+   * (Timer-A/B value); absent when no expiry timer applies. Never stored.
+   */
+  holdExpiresAt?: string | undefined;
 }
 
 /**
@@ -240,6 +271,16 @@ export interface BookingJourneyServiceClient {
     request: GetBookingRequest,
     metadata?: Metadata,
   ): Observable<GetBookingResponse>;
+
+  /**
+   * List the signed-in consumer's own bookings, cursor-paginated
+   * (TKT-307a). Consumer-role only; scope is server-derived.
+   */
+
+  listBookings(
+    request: ListBookingsRequest,
+    metadata?: Metadata,
+  ): Observable<ListBookingsResponse>;
 
   /** Provider confirms a PENDING booking → HELD. */
 
@@ -311,6 +352,19 @@ export interface BookingJourneyServiceController {
     | Observable<GetBookingResponse>
     | GetBookingResponse;
 
+  /**
+   * List the signed-in consumer's own bookings, cursor-paginated
+   * (TKT-307a). Consumer-role only; scope is server-derived.
+   */
+
+  listBookings(
+    request: ListBookingsRequest,
+    metadata?: Metadata,
+  ):
+    | Promise<ListBookingsResponse>
+    | Observable<ListBookingsResponse>
+    | ListBookingsResponse;
+
   /** Provider confirms a PENDING booking → HELD. */
 
   confirmBooking(
@@ -360,6 +414,7 @@ export function BookingJourneyServiceControllerMethods() {
     const grpcMethods: string[] = [
       'createBooking',
       'getBooking',
+      'listBookings',
       'confirmBooking',
       'rejectBooking',
       'cancelBooking',
