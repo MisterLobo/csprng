@@ -28,13 +28,18 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"strings"
 
 	"github.com/csprng/core/internal/config"
 	"github.com/csprng/core/internal/models"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/spf13/cobra"
+	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/dialect/pgdialect"
 	"github.com/uptrace/bun/migrate"
 )
 
@@ -108,6 +113,43 @@ func guardAutoMigrateDeployEnv(env string, allowProd bool) error {
 	return nil
 }
 
+// tenantSchemaDialect is a pgdialect that reports the tenant schema as
+// its default schema. The tenant models are declared without a schema
+// qualifier, so bun resolves their table schema from the dialect's
+// default (public for the stock pgdialect). The migrator's model
+// inspector filters models whose table schema does not equal the
+// schema-name option, so with the stock dialect every tenant model is
+// filtered out, the plan is empty, and a migrate run silently does
+// nothing while reporting success. Reporting the tenant schema here
+// aligns the model registry with the schema-name option so the
+// migrator actually plans the tenant tables.
+type tenantSchemaDialect struct {
+	*pgdialect.Dialect
+	schema string
+}
+
+// DefaultSchema returns the tenant schema this dialect is bound to.
+func (d tenantSchemaDialect) DefaultSchema() string { return d.schema }
+
+// openAutoMigrateDB opens the handle the migrator runs on: same pgx
+// startup search_path discipline as the schema-scoped handle, with
+// public appended so extension-provided types (pgvector's vector)
+// and other public-schema types resolve. Tables are still qualified
+// by the migrator's schema-name option, so the public fallback is
+// type resolution only, never a write target. Caller must Close it.
+func openAutoMigrateDB(dsn, schema string) (*bun.DB, error) {
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return nil, fmt.Errorf("parse dsn: %w", err)
+	}
+	if cfg.RuntimeParams == nil {
+		cfg.RuntimeParams = make(map[string]string)
+	}
+	cfg.RuntimeParams["search_path"] = schema + ",public"
+	sqldb := sql.OpenDB(stdlib.GetConnector(*cfg))
+	return bun.NewDB(sqldb, tenantSchemaDialect{Dialect: pgdialect.New(), schema: schema}), nil
+}
+
 func runAdminTenantAutomigrate(cmd *cobra.Command, _ []string) {
 	slug, _ := cmd.Flags().GetString("slug")
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
@@ -174,7 +216,23 @@ func runAdminTenantAutomigrate(cmd *cobra.Command, _ []string) {
 	}
 	defer os.RemoveAll(autoDir)
 
-	am, err := migrate.NewAutoMigrator(tenantDB,
+	// The schema must exist before the migrator plans against it:
+	// table creation in a nonexistent schema fails, and the migrator
+	// does not create schemas. The schema name is derived from the
+	// validated slug (safe alphabet only), so %q quoting is exact.
+	if _, err := tenantDB.ExecContext(ctx, fmt.Sprintf("CREATE SCHEMA IF NOT EXISTS %q", schema)); err != nil {
+		fmt.Fprintf(os.Stderr, "automigrate failed: %v\n", err)
+		os.Exit(1)
+	}
+
+	migrateDB, err := openAutoMigrateDB(cfg.DatabaseURL, schema)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "automigrate failed: %v\n", err)
+		os.Exit(1)
+	}
+	defer migrateDB.Close()
+
+	am, err := migrate.NewAutoMigrator(migrateDB,
 		migrate.WithSchemaName(schema),
 		migrate.WithModel(models.TenantModels()...),
 		migrate.WithMigrationsDirectoryAuto(autoDir),
@@ -185,6 +243,18 @@ func runAdminTenantAutomigrate(cmd *cobra.Command, _ []string) {
 	}
 	if _, err := am.Migrate(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "automigrate failed: %v\n", err)
+		os.Exit(1)
+	}
+	// Fail closed: a migrate that leaves tables missing must not
+	// report success (the migrator reports an empty plan as success,
+	// so "done" is only true once the probe agrees).
+	missing, err := models.TenantMissingTables(ctx, tenantDB, schema)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "automigrate failed: %v\n", err)
+		os.Exit(1)
+	}
+	if len(missing) != 0 {
+		fmt.Fprintf(os.Stderr, "automigrate failed: schema=%s still missing tables=%s\n", schema, strings.Join(missing, ","))
 		os.Exit(1)
 	}
 	fmt.Printf("automigrate done: schema=%s\n", schema)

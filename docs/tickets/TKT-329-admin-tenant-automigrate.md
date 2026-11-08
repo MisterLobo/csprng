@@ -69,6 +69,7 @@ An operator can run `admin tenant automigrate --slug <slug>` to converge the tab
 | 2026-11-08 | Run verb is `AutoMigrator.Migrate(ctx)`, not `.Run(ctx)` | The vendored bun v1.2.18 `migrate.AutoMigrator` has no `Run` method; `Migrate` is the create-and-apply verb and matches the server dev path (`internal/server/server.go`) | `.Run(ctx)` from the ticket sketch — does not exist in the vendored API |
 | 2026-11-08 | Ephemeral `os.MkdirTemp` dir via `WithMigrationsDirectoryAuto` | `Migrate` writes `*_auto.{up,down}.sql`; without an explicit directory bun defaults to the package source tree (TKT-086), the same hazard the server path guards with `newAutoMigrateTempDir` | Relying on bun's default directory — pollutes the source tree with generated SQL |
 | 2026-11-08 | `--dry-run` probes via `models.TenantMissingTables` | The ticket's fallback ("probe via pg_catalog table-existence check and print missing tables") is exactly this exported probe; it renders the same plan the backfill door prints and never invokes the migrator | `CreateSQLMigrations` for the plan — writes files even for a read-only probe |
+| 2026-11-08 | Real-DB run on pgtest (15432) revealed the migrate call was a silent no-op; fixed narrowly in `apps/core/cmd/admin/automigrate.go` | Tenant models are declared without a schema qualifier, so bun resolves their table schema from the dialect default (`public`); the migrator's model inspector filters out every model whose table schema != the schema-name option, so the plan was empty and `Migrate` returned success having created nothing (`automigrate.go:177` pre-fix). Fix: `tenantSchemaDialect` (`automigrate.go:126`) reports the tenant schema as the dialect default, `openAutoMigrateDB` (`automigrate.go:140`) opens the migrator handle with `search_path=<tenant>,public` (pgvector's `vector` type lives in `public`; tenant-only search_path fails `type "vector" does not exist`), the handler creates the schema first (`CREATE SCHEMA IF NOT EXISTS`, `automigrate.go:223` — the migrator never creates schemas), and a post-migrate `TenantMissingTables` check (`automigrate.go:251`) fails closed instead of printing `done` when tables are still missing. Venue: sanctioned pgtest DSN on 15432 only (never 5432); scratch slug `tkt329fix`. Cleanup: attempted `DROP SCHEMA tenant_tkt329fix` — the attempt was blocked by the operator and not retried; the schema remains on the disposable pgtest venue (pod-scoped emptyDir, recreating the pod wipes it) for the owner to drop. Rerun limitation recorded in `## Verification` for the re-review: vendored bun's diff generates spurious ALTERs on converged schemas (`SET DEFAULT []` is invalid SQL) — inherent to the vendored diff vs this model set, reproduced on an `EnsureTenantSchema`-converged schema, not patched here | Treating the pre-fix `done` output as evidence — false: 0 tables after exit 0. Adding a missing-tables skip guard before the migrator — rejected: it would drop the column/type convergence the ticket's Risks promise; the rerun limitation is flagged for the re-review instead |
 
 ## Acceptance criteria
 
@@ -124,6 +125,63 @@ cd apps/core && go test ./... (broader module check) → exit 1
   Recorded plainly in ## Audit; fix belongs to backend-dev, not this lane.
 ```
 
+### pgtest real-DB run (2026-11-08, backend-dev slice for the B review)
+
+Venue probe: port 15432 OPEN; `psql -h localhost -p 15432 -U csprngtest_app -d csprngtest -c 'SELECT version();'` → `PostgreSQL 18.6 - Percona Server for PostgreSQL 18.6.1`, exit 0. DSN used: `postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable&client_encoding=UTF8` via `DATABASE_URL`, `ENV=development`. Never 5432. Binary: `go build -o bin/admin-tkt329 ./cmd/admin` (exit 0; gitignored build output).
+
+Pre-fix run (scratch slug `tkt329dry`, schema absent) — BUG EVIDENCE:
+
+```
+admin tenant automigrate --slug tkt329dry --dry-run
+→ automigrate dry-run: schema=tenant_tkt329dry missing-tables=audit_log,audit_log_outbox,availability_blocks,availability_overrides,bookings,bootstrap_subject_links,consumers,ident,invitations,memberships,org_booking_policies,org_settings,orgs,payment_events,policy_overrides,provider_embeddings,provider_schedules,provider_settings,providers,recording_artifacts,search_audit_log,sessions,users  (exit 0; schema still absent afterwards — dry-run wrote nothing)
+admin tenant automigrate --slug tkt329dry
+→ automigrate done: schema=tenant_tkt329dry  (exit 0)
+information_schema: schema tenant_tkt329dry absent; table_count for tenant_tkt329dry = 0
+dry-run after migrate → same 23 missing-tables (nothing was created)
+```
+
+Root cause (vendored bun v1.2.18): tenant models carry no schema qualifier, so bun resolves their table schema from `pgdialect.Dialect.DefaultSchema()` = `public` (probe program printed `table="users" schema="public"` etc. for all 23 tenant models). `BunModelInspector.Inspect` skips any table whose `t.Schema != SchemaName`, so `WithSchemaName("tenant_<slug>")` yields an empty want-state, `changes.Len() == 0`, `Migrate` returns `errNothingToMigrate` as success. Fixed narrowly in `apps/core/cmd/admin/automigrate.go` (see Decision log 2026-11-08).
+
+Post-fix run (scratch slug `tkt329fix`, schema absent):
+
+```
+### PRE-CHECK: schema absent
+psql ... -c "SELECT schema_name FROM information_schema.schemata WHERE schema_name='tenant_tkt329fix';" → (0 rows)
+### DRY-RUN
+bin/admin-tkt329 tenant automigrate --slug tkt329fix --dry-run
+→ automigrate dry-run: schema=tenant_tkt329fix missing-tables=audit_log,audit_log_outbox,availability_blocks,availability_overrides,bookings,bootstrap_subject_links,consumers,ident,invitations,memberships,org_booking_policies,org_settings,orgs,payment_events,policy_overrides,provider_embeddings,provider_schedules,provider_settings,providers,recording_artifacts,search_audit_log,sessions,users
+dry-run exit: 0
+psql schemata check → (0 rows)  (dry-run created no schema)
+### REAL MIGRATE
+bin/admin-tkt329 tenant automigrate --slug tkt329fix
+→ automigrate done: schema=tenant_tkt329fix
+migrate exit: 0
+### TABLES AFTER MIGRATE (pg_tables, schemaname='tenant_tkt329fix', 25 rows)
+audit_log, audit_log_outbox, availability_blocks, availability_overrides, bookings,
+bootstrap_subject_links, bun_migration_locks, bun_migrations, consumers, ident,
+invitations, memberships, org_booking_policies, org_settings, orgs, payment_events,
+policy_overrides, provider_embeddings, provider_schedules, provider_settings,
+providers, recording_artifacts, search_audit_log, sessions, users
+### DRY-RUN AFTER MIGRATE
+→ automigrate dry-run: schema=tenant_tkt329fix already-converged  (exit 0)
+### PUBLIC UNTOUCHED
+pg_tables schemaname='public' → idempotency_records, tenants (unchanged, 2 rows)
+```
+
+Rerun / idempotency — READ VERBATIM (re-review input, not patched):
+First rerun in the batch above returned `automigrate done` exit 0; two further reruns returned exit 1:
+
+```
+automigrate failed: auto migrate: 20261108152157_tenant_tkt329fix_auto: up: apply changes: ERROR: syntax error at or near "[" (SQLSTATE 42601)
+rerun exit: 1   (same for the following rerun, timestamp ...2158)
+```
+
+Cause: vendored bun's diff plans spurious ALTERs on a converged schema for this model set — `ALTER COLUMN "embedding" SET DATA TYPE vector(768)`, `SET DATA TYPE time` (DB stores `time without time zone`), and `ALTER COLUMN "pubkey" SET DEFAULT []` (invalid SQL; bytea default rendered unquoted). Reproduced outside this command: a probe calling `CreateSQLMigrations` on the `EnsureTenantSchema`-converged `tenant_ac9audit` produced the same spurious ALTER set. Inherent to vendored bun v1.2.18 diff vs this model set; not patched in this slice. Table count stayed 25 through the failed reruns (no tables dropped). Flagged for the backend-lead re-review to disposition the ticket's "idempotent / no-op on converged schema" claim and help text.
+
+Toolchain after the fix: `go build ./cmd/admin/` OK; `go vet ./cmd/admin/` OK; `gofmt -l cmd/admin/automigrate.go` clean; `go test ./cmd/admin/ -run TestAdminTenantAutomigrate -v` → 5/5 PASS.
+
+Cleanup: `DROP SCHEMA tenant_tkt329fix` was attempted and blocked by the operator; per instruction it was not retried via any other command. The schema remains on the disposable pgtest venue for the owner to drop (pod-scoped emptyDir — recreating the pod wipes it). Probe/scratch artifacts outside the DB (the built binary under the gitignored `bin/` dir, probe dir under `apps/core/cmd/probe-tkt329-tmp`) were removed.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -155,7 +213,7 @@ Per-criterion findings (evidence executed by this lane):
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| apps/core/cmd/admin/automigrate.go | New command file (`newAutoMigrateCmd` + `runAdminTenantAutomigrate` + hermetic validators) | this commit |
+| apps/core/cmd/admin/automigrate.go | New command file (`newAutoMigrateCmd` + `runAdminTenantAutomigrate` + hermetic validators); pgtest real-DB run 2026-11-08 added the narrow silent-no-op fix (`tenantSchemaDialect`/`openAutoMigrateDB`, schema creation, post-migrate fail-closed probe) | this commit |
 | apps/core/cmd/admin/automigrate_test.go | New tests (`TestAdminTenantAutomigrate*`, 5 tests) | this commit |
 | apps/core/cmd/admin/admin.go | Register `tenantCmd.AddCommand(newAutoMigrateCmd())` + root Long usage line | this commit |
 | docs/tickets/TKT-329-admin-tenant-automigrate.md | Status draft→in-progress, Decision log +3 rows, ACs ticked, Verification filled | this commit |
