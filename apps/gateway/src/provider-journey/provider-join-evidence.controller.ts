@@ -1,4 +1,4 @@
-import { Body, Controller, Headers, HttpCode, Post } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Post } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { SubmitEvidenceRequest } from './dto';
 import {
@@ -47,5 +47,31 @@ export class ProviderJoinEvidenceController {
       deadlineMs: FORWARD_DEADLINE_MS,
     };
     return this.journey.submitEvidence({ evidence: dto.evidence }, ctx);
+  }
+
+  /**
+   * GET /api/v1/providers/join/evidence (TKT-293i): read the
+   * platform-default intake requirement list for the
+   * unauthenticated provider-join page.
+   *
+   * Auth: none, mirroring the POST — no bearer required, none
+   * verified, the `Authorization` header never consulted as
+   * authority (`bearerToken: undefined`). `x-request-id` is
+   * resolved and forwarded as gRPC metadata. Thin controller:
+   * resolve context, delegate to
+   * `ProviderJourneyService.getIntakeRequirements`; the landed
+   * `mapError` envelope applies on failure, and a missing
+   * backend is 503 `upstream_unavailable`. No request body, no
+   * query params.
+   */
+  @Get('providers/join/evidence')
+  @HttpCode(200)
+  getIntakeRequirements(@Headers() headers: Record<string, string>) {
+    const ctx: ProviderJourneyCallContext = {
+      requestId: headers['x-request-id']?.trim() || randomUUID(),
+      bearerToken: undefined,
+      deadlineMs: FORWARD_DEADLINE_MS,
+    };
+    return this.journey.getIntakeRequirements(ctx);
   }
 }

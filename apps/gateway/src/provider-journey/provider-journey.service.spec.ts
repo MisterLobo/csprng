@@ -230,7 +230,8 @@ describe('provider-journey evidence route (TKT-293e)', () => {
     });
 
   // TestEvidenceRouteExistsWithPostMethod — POST providers/join/evidence is
-  // registered; no other method on that path.
+  // registered; no other write method on that path. (TKT-293i adds the
+  // GET read on the same path; PUT/PATCH/DELETE remain unregistered.)
   it('TestEvidenceRouteExistsWithPostMethod', async () => {
     const { app, base } = await startApp(async () => ({
       membership_id: 'm-1',
@@ -239,7 +240,7 @@ describe('provider-journey evidence route (TKT-293e)', () => {
       const res = await postEvidence(base, { evidence: { k: 'v' } });
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ membership_id: 'm-1' });
-      for (const method of ['GET', 'PUT', 'PATCH', 'DELETE']) {
+      for (const method of ['PUT', 'PATCH', 'DELETE']) {
         const other = await fetch(`${base}/providers/join/evidence`, {
           method,
         });
@@ -384,6 +385,83 @@ describe('provider-journey evidence route (TKT-293e)', () => {
       const absent = await postEvidence(base, { evidence: { k: 'v' } });
       expect(absent.status).toBe(200);
       expect(calls[1]?.ctx.requestId.trim()).not.toBe('');
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('provider-journey intake GET route (TKT-293i)', () => {
+  /** Boot both provider-journey controllers with a capturing fake backend. */
+  async function startApp(
+    handler: (
+      method: string,
+      payload: unknown,
+      ctx: ProviderJourneyCallContext,
+    ) => Promise<unknown>,
+  ) {
+    const calls: Array<{
+      method: string;
+      payload: unknown;
+      ctx: ProviderJourneyCallContext;
+    }> = [];
+    const fakeBackend: ProviderJourneyBackend = {
+      async invoke(method, payload, ctx) {
+        calls.push({ method, payload, ctx });
+        return handler(method, payload, ctx);
+      },
+    };
+    const builder = Test.createTestingModule({
+      controllers: [ProviderJourneyController, ProviderJoinEvidenceController],
+      providers: [
+        ProviderJourneyService,
+        { provide: PROVIDER_JOURNEY_BACKEND, useValue: fakeBackend },
+      ],
+    });
+    builder.setLogger(new ConsoleLogger({ json: false, colors: false }));
+    const moduleRef = await builder.compile();
+    const app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api');
+    await app.listen(0);
+    const address = app.getHttpServer().address() as AddressInfo;
+    const base = `http://127.0.0.1:${address.port}/api/v1`;
+    return { app, base, calls };
+  }
+
+  const intakeBody = {
+    vertical: 'general',
+    requirements: [
+      {
+        key: 'business_registration',
+        label: 'Business registration number',
+        expires: false,
+      },
+    ],
+    missing: ['business_registration'],
+    attached: true,
+  };
+
+  // TestGatewayIntakeGetRouteExists — GET /providers/join/evidence on
+  // the gateway returns 200 with the four wire fields.
+  it('TestGatewayIntakeGetRouteExists', async () => {
+    const { app, base, calls } = await startApp(async () => intakeBody);
+    try {
+      const res = await fetch(`${base}/providers/join/evidence`, {
+        method: 'GET',
+      });
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as Record<string, unknown>;
+      expect(json).toEqual(intakeBody);
+      expect(Object.keys(json).sort()).toEqual([
+        'attached',
+        'missing',
+        'requirements',
+        'vertical',
+      ]);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.method).toBe('GetIntakeRequirements');
+      expect(calls[0]?.payload).toEqual({});
+      expect(calls[0]?.ctx.bearerToken).toBeUndefined();
     } finally {
       await app.close();
     }

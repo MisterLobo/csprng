@@ -1640,6 +1640,171 @@ func (x *SubmitEvidenceResponse) GetMembershipId() string {
 	return ""
 }
 
+type GetIntakeRequirementsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetIntakeRequirementsRequest) Reset() {
+	*x = GetIntakeRequirementsRequest{}
+	mi := &file_csprng_provider_v1_provider_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetIntakeRequirementsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetIntakeRequirementsRequest) ProtoMessage() {}
+
+func (x *GetIntakeRequirementsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_provider_v1_provider_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetIntakeRequirementsRequest.ProtoReflect.Descriptor instead.
+func (*GetIntakeRequirementsRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_provider_v1_provider_proto_rawDescGZIP(), []int{27}
+}
+
+type EvidenceRequirement struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	Expires       bool                   `protobuf:"varint,3,opt,name=expires,proto3" json:"expires,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EvidenceRequirement) Reset() {
+	*x = EvidenceRequirement{}
+	mi := &file_csprng_provider_v1_provider_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EvidenceRequirement) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EvidenceRequirement) ProtoMessage() {}
+
+func (x *EvidenceRequirement) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_provider_v1_provider_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EvidenceRequirement.ProtoReflect.Descriptor instead.
+func (*EvidenceRequirement) Descriptor() ([]byte, []int) {
+	return file_csprng_provider_v1_provider_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *EvidenceRequirement) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *EvidenceRequirement) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *EvidenceRequirement) GetExpires() bool {
+	if x != nil {
+		return x.Expires
+	}
+	return false
+}
+
+type GetIntakeRequirementsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The IntakeResponse wire fields, proto snake_case.
+	Vertical      string                 `protobuf:"bytes,1,opt,name=vertical,proto3" json:"vertical,omitempty"`
+	Requirements  []*EvidenceRequirement `protobuf:"bytes,2,rep,name=requirements,proto3" json:"requirements,omitempty"`
+	Missing       []string               `protobuf:"bytes,3,rep,name=missing,proto3" json:"missing,omitempty"`
+	Attached      bool                   `protobuf:"varint,4,opt,name=attached,proto3" json:"attached,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetIntakeRequirementsResponse) Reset() {
+	*x = GetIntakeRequirementsResponse{}
+	mi := &file_csprng_provider_v1_provider_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetIntakeRequirementsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetIntakeRequirementsResponse) ProtoMessage() {}
+
+func (x *GetIntakeRequirementsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_provider_v1_provider_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetIntakeRequirementsResponse.ProtoReflect.Descriptor instead.
+func (*GetIntakeRequirementsResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_provider_v1_provider_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *GetIntakeRequirementsResponse) GetVertical() string {
+	if x != nil {
+		return x.Vertical
+	}
+	return ""
+}
+
+func (x *GetIntakeRequirementsResponse) GetRequirements() []*EvidenceRequirement {
+	if x != nil {
+		return x.Requirements
+	}
+	return nil
+}
+
+func (x *GetIntakeRequirementsResponse) GetMissing() []string {
+	if x != nil {
+		return x.Missing
+	}
+	return nil
+}
+
+func (x *GetIntakeRequirementsResponse) GetAttached() bool {
+	if x != nil {
+		return x.Attached
+	}
+	return false
+}
+
 var File_csprng_provider_v1_provider_proto protoreflect.FileDescriptor
 
 const file_csprng_provider_v1_provider_proto_rawDesc = "" +
@@ -1783,9 +1948,19 @@ const file_csprng_provider_v1_provider_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"=\n" +
 	"\x16SubmitEvidenceResponse\x12#\n" +
-	"\rmembership_id\x18\x01 \x01(\tR\fmembershipId2\x9d\x01\n" +
+	"\rmembership_id\x18\x01 \x01(\tR\fmembershipId\"\x1e\n" +
+	"\x1cGetIntakeRequirementsRequest\"W\n" +
+	"\x13EvidenceRequirement\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\x18\n" +
+	"\aexpires\x18\x03 \x01(\bR\aexpires\"\xbe\x01\n" +
+	"\x1dGetIntakeRequirementsResponse\x12\x1a\n" +
+	"\bvertical\x18\x01 \x01(\tR\bvertical\x12K\n" +
+	"\frequirements\x18\x02 \x03(\v2'.csprng.provider.v1.EvidenceRequirementR\frequirements\x12\x18\n" +
+	"\amissing\x18\x03 \x03(\tR\amissing\x12\x1a\n" +
+	"\battached\x18\x04 \x01(\bR\battached2\x9d\x01\n" +
 	"\x13ProviderReadService\x12\x85\x01\n" +
-	"\x18GetPublicProviderProfile\x123.csprng.provider.v1.GetPublicProviderProfileRequest\x1a4.csprng.provider.v1.GetPublicProviderProfileResponse2\x94\v\n" +
+	"\x18GetPublicProviderProfile\x123.csprng.provider.v1.GetPublicProviderProfileRequest\x1a4.csprng.provider.v1.GetPublicProviderProfileResponse2\x92\f\n" +
 	"\x16ProviderJourneyService\x12m\n" +
 	"\x10ListAvailability\x12+.csprng.provider.v1.ListAvailabilityRequest\x1a,.csprng.provider.v1.ListAvailabilityResponse\x12v\n" +
 	"\x13GetProviderSettings\x12..csprng.provider.v1.GetProviderSettingsRequest\x1a/.csprng.provider.v1.GetProviderSettingsResponse\x12v\n" +
@@ -1797,7 +1972,8 @@ const file_csprng_provider_v1_provider_proto_rawDesc = "" +
 	"\x1aCreateAvailabilityOverride\x125.csprng.provider.v1.CreateAvailabilityOverrideRequest\x1a6.csprng.provider.v1.CreateAvailabilityOverrideResponse\x12\x8b\x01\n" +
 	"\x1aUpdateAvailabilityOverride\x125.csprng.provider.v1.UpdateAvailabilityOverrideRequest\x1a6.csprng.provider.v1.UpdateAvailabilityOverrideResponse\x12\x8b\x01\n" +
 	"\x1aDeleteAvailabilityOverride\x125.csprng.provider.v1.DeleteAvailabilityOverrideRequest\x1a6.csprng.provider.v1.DeleteAvailabilityOverrideResponse\x12g\n" +
-	"\x0eSubmitEvidence\x12).csprng.provider.v1.SubmitEvidenceRequest\x1a*.csprng.provider.v1.SubmitEvidenceResponseB\xd8\x01\n" +
+	"\x0eSubmitEvidence\x12).csprng.provider.v1.SubmitEvidenceRequest\x1a*.csprng.provider.v1.SubmitEvidenceResponse\x12|\n" +
+	"\x15GetIntakeRequirements\x120.csprng.provider.v1.GetIntakeRequirementsRequest\x1a1.csprng.provider.v1.GetIntakeRequirementsResponseB\xd8\x01\n" +
 	"\x16com.csprng.provider.v1B\rProviderProtoP\x01ZEgithub.com/csprng/core/internal/grpc/pb/csprng/provider/v1;providerv1\xa2\x02\x03CPX\xaa\x02\x12Csprng.Provider.V1\xca\x02\x12Csprng\\Provider\\V1\xe2\x02\x1eCsprng\\Provider\\V1\\GPBMetadata\xea\x02\x14Csprng::Provider::V1b\x06proto3"
 
 var (
@@ -1812,7 +1988,7 @@ func file_csprng_provider_v1_provider_proto_rawDescGZIP() []byte {
 	return file_csprng_provider_v1_provider_proto_rawDescData
 }
 
-var file_csprng_provider_v1_provider_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_csprng_provider_v1_provider_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
 var file_csprng_provider_v1_provider_proto_goTypes = []any{
 	(*GetPublicProviderProfileRequest)(nil),    // 0: csprng.provider.v1.GetPublicProviderProfileRequest
 	(*GetPublicProviderProfileResponse)(nil),   // 1: csprng.provider.v1.GetPublicProviderProfileResponse
@@ -1841,7 +2017,10 @@ var file_csprng_provider_v1_provider_proto_goTypes = []any{
 	(*DeleteAvailabilityOverrideResponse)(nil), // 24: csprng.provider.v1.DeleteAvailabilityOverrideResponse
 	(*SubmitEvidenceRequest)(nil),              // 25: csprng.provider.v1.SubmitEvidenceRequest
 	(*SubmitEvidenceResponse)(nil),             // 26: csprng.provider.v1.SubmitEvidenceResponse
-	nil,                                        // 27: csprng.provider.v1.SubmitEvidenceRequest.EvidenceEntry
+	(*GetIntakeRequirementsRequest)(nil),       // 27: csprng.provider.v1.GetIntakeRequirementsRequest
+	(*EvidenceRequirement)(nil),                // 28: csprng.provider.v1.EvidenceRequirement
+	(*GetIntakeRequirementsResponse)(nil),      // 29: csprng.provider.v1.GetIntakeRequirementsResponse
+	nil,                                        // 30: csprng.provider.v1.SubmitEvidenceRequest.EvidenceEntry
 }
 var file_csprng_provider_v1_provider_proto_depIdxs = []int32{
 	2,  // 0: csprng.provider.v1.ListAvailabilityResponse.blocks:type_name -> csprng.provider.v1.AvailabilityBlock
@@ -1854,36 +2033,39 @@ var file_csprng_provider_v1_provider_proto_depIdxs = []int32{
 	2,  // 7: csprng.provider.v1.UpdateAvailabilityBlockResponse.block:type_name -> csprng.provider.v1.AvailabilityBlock
 	3,  // 8: csprng.provider.v1.CreateAvailabilityOverrideResponse.override:type_name -> csprng.provider.v1.AvailabilityOverride
 	3,  // 9: csprng.provider.v1.UpdateAvailabilityOverrideResponse.override:type_name -> csprng.provider.v1.AvailabilityOverride
-	27, // 10: csprng.provider.v1.SubmitEvidenceRequest.evidence:type_name -> csprng.provider.v1.SubmitEvidenceRequest.EvidenceEntry
-	0,  // 11: csprng.provider.v1.ProviderReadService.GetPublicProviderProfile:input_type -> csprng.provider.v1.GetPublicProviderProfileRequest
-	5,  // 12: csprng.provider.v1.ProviderJourneyService.ListAvailability:input_type -> csprng.provider.v1.ListAvailabilityRequest
-	7,  // 13: csprng.provider.v1.ProviderJourneyService.GetProviderSettings:input_type -> csprng.provider.v1.GetProviderSettingsRequest
-	9,  // 14: csprng.provider.v1.ProviderJourneyService.PutProviderSettings:input_type -> csprng.provider.v1.PutProviderSettingsRequest
-	11, // 15: csprng.provider.v1.ProviderJourneyService.CreateAvailabilityBlock:input_type -> csprng.provider.v1.CreateAvailabilityBlockRequest
-	13, // 16: csprng.provider.v1.ProviderJourneyService.GetAvailabilityBlock:input_type -> csprng.provider.v1.GetAvailabilityBlockRequest
-	15, // 17: csprng.provider.v1.ProviderJourneyService.UpdateAvailabilityBlock:input_type -> csprng.provider.v1.UpdateAvailabilityBlockRequest
-	17, // 18: csprng.provider.v1.ProviderJourneyService.DeleteAvailabilityBlock:input_type -> csprng.provider.v1.DeleteAvailabilityBlockRequest
-	19, // 19: csprng.provider.v1.ProviderJourneyService.CreateAvailabilityOverride:input_type -> csprng.provider.v1.CreateAvailabilityOverrideRequest
-	21, // 20: csprng.provider.v1.ProviderJourneyService.UpdateAvailabilityOverride:input_type -> csprng.provider.v1.UpdateAvailabilityOverrideRequest
-	23, // 21: csprng.provider.v1.ProviderJourneyService.DeleteAvailabilityOverride:input_type -> csprng.provider.v1.DeleteAvailabilityOverrideRequest
-	25, // 22: csprng.provider.v1.ProviderJourneyService.SubmitEvidence:input_type -> csprng.provider.v1.SubmitEvidenceRequest
-	1,  // 23: csprng.provider.v1.ProviderReadService.GetPublicProviderProfile:output_type -> csprng.provider.v1.GetPublicProviderProfileResponse
-	6,  // 24: csprng.provider.v1.ProviderJourneyService.ListAvailability:output_type -> csprng.provider.v1.ListAvailabilityResponse
-	8,  // 25: csprng.provider.v1.ProviderJourneyService.GetProviderSettings:output_type -> csprng.provider.v1.GetProviderSettingsResponse
-	10, // 26: csprng.provider.v1.ProviderJourneyService.PutProviderSettings:output_type -> csprng.provider.v1.PutProviderSettingsResponse
-	12, // 27: csprng.provider.v1.ProviderJourneyService.CreateAvailabilityBlock:output_type -> csprng.provider.v1.CreateAvailabilityBlockResponse
-	14, // 28: csprng.provider.v1.ProviderJourneyService.GetAvailabilityBlock:output_type -> csprng.provider.v1.GetAvailabilityBlockResponse
-	16, // 29: csprng.provider.v1.ProviderJourneyService.UpdateAvailabilityBlock:output_type -> csprng.provider.v1.UpdateAvailabilityBlockResponse
-	18, // 30: csprng.provider.v1.ProviderJourneyService.DeleteAvailabilityBlock:output_type -> csprng.provider.v1.DeleteAvailabilityBlockResponse
-	20, // 31: csprng.provider.v1.ProviderJourneyService.CreateAvailabilityOverride:output_type -> csprng.provider.v1.CreateAvailabilityOverrideResponse
-	22, // 32: csprng.provider.v1.ProviderJourneyService.UpdateAvailabilityOverride:output_type -> csprng.provider.v1.UpdateAvailabilityOverrideResponse
-	24, // 33: csprng.provider.v1.ProviderJourneyService.DeleteAvailabilityOverride:output_type -> csprng.provider.v1.DeleteAvailabilityOverrideResponse
-	26, // 34: csprng.provider.v1.ProviderJourneyService.SubmitEvidence:output_type -> csprng.provider.v1.SubmitEvidenceResponse
-	23, // [23:35] is the sub-list for method output_type
-	11, // [11:23] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	30, // 10: csprng.provider.v1.SubmitEvidenceRequest.evidence:type_name -> csprng.provider.v1.SubmitEvidenceRequest.EvidenceEntry
+	28, // 11: csprng.provider.v1.GetIntakeRequirementsResponse.requirements:type_name -> csprng.provider.v1.EvidenceRequirement
+	0,  // 12: csprng.provider.v1.ProviderReadService.GetPublicProviderProfile:input_type -> csprng.provider.v1.GetPublicProviderProfileRequest
+	5,  // 13: csprng.provider.v1.ProviderJourneyService.ListAvailability:input_type -> csprng.provider.v1.ListAvailabilityRequest
+	7,  // 14: csprng.provider.v1.ProviderJourneyService.GetProviderSettings:input_type -> csprng.provider.v1.GetProviderSettingsRequest
+	9,  // 15: csprng.provider.v1.ProviderJourneyService.PutProviderSettings:input_type -> csprng.provider.v1.PutProviderSettingsRequest
+	11, // 16: csprng.provider.v1.ProviderJourneyService.CreateAvailabilityBlock:input_type -> csprng.provider.v1.CreateAvailabilityBlockRequest
+	13, // 17: csprng.provider.v1.ProviderJourneyService.GetAvailabilityBlock:input_type -> csprng.provider.v1.GetAvailabilityBlockRequest
+	15, // 18: csprng.provider.v1.ProviderJourneyService.UpdateAvailabilityBlock:input_type -> csprng.provider.v1.UpdateAvailabilityBlockRequest
+	17, // 19: csprng.provider.v1.ProviderJourneyService.DeleteAvailabilityBlock:input_type -> csprng.provider.v1.DeleteAvailabilityBlockRequest
+	19, // 20: csprng.provider.v1.ProviderJourneyService.CreateAvailabilityOverride:input_type -> csprng.provider.v1.CreateAvailabilityOverrideRequest
+	21, // 21: csprng.provider.v1.ProviderJourneyService.UpdateAvailabilityOverride:input_type -> csprng.provider.v1.UpdateAvailabilityOverrideRequest
+	23, // 22: csprng.provider.v1.ProviderJourneyService.DeleteAvailabilityOverride:input_type -> csprng.provider.v1.DeleteAvailabilityOverrideRequest
+	25, // 23: csprng.provider.v1.ProviderJourneyService.SubmitEvidence:input_type -> csprng.provider.v1.SubmitEvidenceRequest
+	27, // 24: csprng.provider.v1.ProviderJourneyService.GetIntakeRequirements:input_type -> csprng.provider.v1.GetIntakeRequirementsRequest
+	1,  // 25: csprng.provider.v1.ProviderReadService.GetPublicProviderProfile:output_type -> csprng.provider.v1.GetPublicProviderProfileResponse
+	6,  // 26: csprng.provider.v1.ProviderJourneyService.ListAvailability:output_type -> csprng.provider.v1.ListAvailabilityResponse
+	8,  // 27: csprng.provider.v1.ProviderJourneyService.GetProviderSettings:output_type -> csprng.provider.v1.GetProviderSettingsResponse
+	10, // 28: csprng.provider.v1.ProviderJourneyService.PutProviderSettings:output_type -> csprng.provider.v1.PutProviderSettingsResponse
+	12, // 29: csprng.provider.v1.ProviderJourneyService.CreateAvailabilityBlock:output_type -> csprng.provider.v1.CreateAvailabilityBlockResponse
+	14, // 30: csprng.provider.v1.ProviderJourneyService.GetAvailabilityBlock:output_type -> csprng.provider.v1.GetAvailabilityBlockResponse
+	16, // 31: csprng.provider.v1.ProviderJourneyService.UpdateAvailabilityBlock:output_type -> csprng.provider.v1.UpdateAvailabilityBlockResponse
+	18, // 32: csprng.provider.v1.ProviderJourneyService.DeleteAvailabilityBlock:output_type -> csprng.provider.v1.DeleteAvailabilityBlockResponse
+	20, // 33: csprng.provider.v1.ProviderJourneyService.CreateAvailabilityOverride:output_type -> csprng.provider.v1.CreateAvailabilityOverrideResponse
+	22, // 34: csprng.provider.v1.ProviderJourneyService.UpdateAvailabilityOverride:output_type -> csprng.provider.v1.UpdateAvailabilityOverrideResponse
+	24, // 35: csprng.provider.v1.ProviderJourneyService.DeleteAvailabilityOverride:output_type -> csprng.provider.v1.DeleteAvailabilityOverrideResponse
+	26, // 36: csprng.provider.v1.ProviderJourneyService.SubmitEvidence:output_type -> csprng.provider.v1.SubmitEvidenceResponse
+	29, // 37: csprng.provider.v1.ProviderJourneyService.GetIntakeRequirements:output_type -> csprng.provider.v1.GetIntakeRequirementsResponse
+	25, // [25:38] is the sub-list for method output_type
+	12, // [12:25] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_csprng_provider_v1_provider_proto_init() }
@@ -1901,7 +2083,7 @@ func file_csprng_provider_v1_provider_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_csprng_provider_v1_provider_proto_rawDesc), len(file_csprng_provider_v1_provider_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   28,
+			NumMessages:   31,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

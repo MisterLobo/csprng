@@ -28,6 +28,7 @@ import {
   type PutProviderSettingsResponse as ProtoPutSettingsResponse,
   type SubmitEvidenceRequest as ProtoSubmitEvidenceRequest,
   type SubmitEvidenceResponse as ProtoSubmitEvidenceResponse,
+  type GetIntakeRequirementsResponse as ProtoGetIntakeRequirementsResponse,
   type UpdateAvailabilityBlockRequest as ProtoUpdateBlockRequest,
   type UpdateAvailabilityBlockResponse as ProtoUpdateBlockResponse,
   type UpdateAvailabilityOverrideRequest as ProtoUpdateOverrideRequest,
@@ -39,6 +40,7 @@ import type {
   ProviderSettings,
   SubmitEvidenceRequest,
   SubmitEvidenceResponse,
+  GetIntakeRequirementsResponse,
 } from './dto';
 import type { ProviderJourneyCallContext } from './provider-journey.service';
 
@@ -207,6 +209,7 @@ export function providerJourneyMethodNames(): string[] {
     'UpdateAvailabilityOverride',
     'DeleteAvailabilityOverride',
     'SubmitEvidence',
+    'GetIntakeRequirements',
   ];
 }
 
@@ -272,6 +275,8 @@ export class ProviderJourneyGrpcBackend
         return this.deleteAvailabilityOverride(payload, ctx) as Promise<T>;
       case 'SubmitEvidence':
         return this.submitEvidence(payload, ctx) as Promise<T>;
+      case 'GetIntakeRequirements':
+        return this.getIntakeRequirements(payload, ctx) as Promise<T>;
       default:
         throw new ProviderJourneyBackendError(
           status.INTERNAL,
@@ -567,6 +572,39 @@ export class ProviderJourneyGrpcBackend
           .pipe(timeout({ each: ctx.deadlineMs })),
       );
       return { membership_id: response.membershipId };
+    });
+  }
+
+  /**
+   * `GetIntakeRequirements` on `csprng.provider.v1` (TKT-293i):
+   * forwards `{}` (no caller-supplied tenancy or vertical) and
+   * converts the proto response verbatim to the snake_case
+   * `GetIntakeRequirementsResponse` DTO — no key inspection,
+   * rename, or filter beyond the adapter's existing
+   * camelCase field mapping (the proto fields are already
+   * snake_case names in ts-proto output).
+   */
+  private async getIntakeRequirements(
+    payload: unknown,
+    ctx: ProviderJourneyCallContext,
+  ): Promise<GetIntakeRequirementsResponse> {
+    void payload;
+    return this.call('GetIntakeRequirements', ctx, async (metadata) => {
+      const response: ProtoGetIntakeRequirementsResponse = await firstValueFrom(
+        this.journey
+          .getIntakeRequirements({}, metadata)
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return {
+        vertical: response.vertical,
+        requirements: (response.requirements ?? []).map((r) => ({
+          key: r.key,
+          label: r.label,
+          expires: r.expires,
+        })),
+        missing: response.missing ?? [],
+        attached: response.attached,
+      };
     });
   }
 }

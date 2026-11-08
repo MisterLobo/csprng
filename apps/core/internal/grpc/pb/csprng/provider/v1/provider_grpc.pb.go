@@ -172,6 +172,7 @@ const (
 	ProviderJourneyService_UpdateAvailabilityOverride_FullMethodName = "/csprng.provider.v1.ProviderJourneyService/UpdateAvailabilityOverride"
 	ProviderJourneyService_DeleteAvailabilityOverride_FullMethodName = "/csprng.provider.v1.ProviderJourneyService/DeleteAvailabilityOverride"
 	ProviderJourneyService_SubmitEvidence_FullMethodName             = "/csprng.provider.v1.ProviderJourneyService/SubmitEvidence"
+	ProviderJourneyService_GetIntakeRequirements_FullMethodName      = "/csprng.provider.v1.ProviderJourneyService/GetIntakeRequirements"
 )
 
 // ProviderJourneyServiceClient is the client API for ProviderJourneyService service.
@@ -222,6 +223,11 @@ type ProviderJourneyServiceClient interface {
 	// persisted. No vertical/industry/provider-id arrives on the wire:
 	// tenancy and the requirement list are resolved server-side.
 	SubmitEvidence(ctx context.Context, in *SubmitEvidenceRequest, opts ...grpc.CallOption) (*SubmitEvidenceResponse, error)
+	// GetIntakeRequirements returns the platform-default intake
+	// requirement list for the unauthenticated provider-join page
+	// (TKT-293i). Read-only: it resolves the platform-default set
+	// server-side and never validates evidence or advances state.
+	GetIntakeRequirements(ctx context.Context, in *GetIntakeRequirementsRequest, opts ...grpc.CallOption) (*GetIntakeRequirementsResponse, error)
 }
 
 type providerJourneyServiceClient struct {
@@ -342,6 +348,16 @@ func (c *providerJourneyServiceClient) SubmitEvidence(ctx context.Context, in *S
 	return out, nil
 }
 
+func (c *providerJourneyServiceClient) GetIntakeRequirements(ctx context.Context, in *GetIntakeRequirementsRequest, opts ...grpc.CallOption) (*GetIntakeRequirementsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetIntakeRequirementsResponse)
+	err := c.cc.Invoke(ctx, ProviderJourneyService_GetIntakeRequirements_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ProviderJourneyServiceServer is the server API for ProviderJourneyService service.
 // All implementations must embed UnimplementedProviderJourneyServiceServer
 // for forward compatibility.
@@ -390,6 +406,11 @@ type ProviderJourneyServiceServer interface {
 	// persisted. No vertical/industry/provider-id arrives on the wire:
 	// tenancy and the requirement list are resolved server-side.
 	SubmitEvidence(context.Context, *SubmitEvidenceRequest) (*SubmitEvidenceResponse, error)
+	// GetIntakeRequirements returns the platform-default intake
+	// requirement list for the unauthenticated provider-join page
+	// (TKT-293i). Read-only: it resolves the platform-default set
+	// server-side and never validates evidence or advances state.
+	GetIntakeRequirements(context.Context, *GetIntakeRequirementsRequest) (*GetIntakeRequirementsResponse, error)
 	mustEmbedUnimplementedProviderJourneyServiceServer()
 }
 
@@ -432,6 +453,9 @@ func (UnimplementedProviderJourneyServiceServer) DeleteAvailabilityOverride(cont
 }
 func (UnimplementedProviderJourneyServiceServer) SubmitEvidence(context.Context, *SubmitEvidenceRequest) (*SubmitEvidenceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SubmitEvidence not implemented")
+}
+func (UnimplementedProviderJourneyServiceServer) GetIntakeRequirements(context.Context, *GetIntakeRequirementsRequest) (*GetIntakeRequirementsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetIntakeRequirements not implemented")
 }
 func (UnimplementedProviderJourneyServiceServer) mustEmbedUnimplementedProviderJourneyServiceServer() {
 }
@@ -653,6 +677,24 @@ func _ProviderJourneyService_SubmitEvidence_Handler(srv interface{}, ctx context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ProviderJourneyService_GetIntakeRequirements_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetIntakeRequirementsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ProviderJourneyServiceServer).GetIntakeRequirements(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ProviderJourneyService_GetIntakeRequirements_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ProviderJourneyServiceServer).GetIntakeRequirements(ctx, req.(*GetIntakeRequirementsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ProviderJourneyService_ServiceDesc is the grpc.ServiceDesc for ProviderJourneyService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -703,6 +745,10 @@ var ProviderJourneyService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SubmitEvidence",
 			Handler:    _ProviderJourneyService_SubmitEvidence_Handler,
+		},
+		{
+			MethodName: "GetIntakeRequirements",
+			Handler:    _ProviderJourneyService_GetIntakeRequirements_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -175,3 +175,23 @@ export interface SubmitEvidenceRequest {
 export interface SubmitEvidenceResponse {
   membership_id: string;
 }
+
+/**
+ * GET /api/v1/providers/join/evidence → 200 (TKT-293i).
+ *
+ * snake_case REST matching the web client's `IntakeResponse`
+ * (TKT-103f): the platform-default requirement list, resolved
+ * server-side in Core. The gateway forwards the Core response's
+ * fields verbatim (converting the generated proto field names to
+ * snake_case where the adapter already does so) and never
+ * inspects, renames, or filters the requirement keys; extra
+ * top-level keys are never introduced. No request body on GET,
+ * no query params (no `vertical`, `industry`, or `tenant_id` —
+ * the applicant names nothing).
+ */
+export interface GetIntakeRequirementsResponse {
+  vertical: string;
+  requirements: Array<{ key: string; label: string; expires: boolean }>;
+  missing: string[];
+  attached: boolean;
+}

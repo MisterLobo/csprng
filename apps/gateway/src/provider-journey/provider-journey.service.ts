@@ -21,6 +21,7 @@ import type {
   PutProviderSettingsResponse,
   SubmitEvidenceRequest,
   SubmitEvidenceResponse,
+  GetIntakeRequirementsResponse,
   UpdateAvailabilityBlockRequest,
   UpdateAvailabilityOverrideRequest,
 } from './dto';
@@ -322,5 +323,22 @@ export class ProviderJourneyService {
     ctx: ProviderJourneyCallContext,
   ): Promise<SubmitEvidenceResponse> {
     return this.forward('SubmitEvidence', { evidence: body.evidence }, ctx);
+  }
+
+  /**
+   * Read the platform-default intake requirement list (TKT-293i).
+   *
+   * No query params, no gateway-side policy, no second error
+   * parser: the `{}` payload carries no caller-supplied tenancy
+   * or vertical, and the landed `mapError` envelope applies on
+   * failure (a missing backend is 503 `upstream_unavailable`
+   * via `forward`). The caller's context carries
+   * `bearerToken: undefined` (no bearer on this route), so the
+   * adapter sets `x-request-id` and omits `authorization`.
+   */
+  getIntakeRequirements(
+    ctx: ProviderJourneyCallContext,
+  ): Promise<GetIntakeRequirementsResponse> {
+    return this.forward('GetIntakeRequirements', {}, ctx);
   }
 }

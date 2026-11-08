@@ -99,6 +99,11 @@ service ProviderJourneyService {
   // persisted. No vertical/industry/provider-id arrives on the wire:
   // tenancy and the requirement list are resolved server-side.
   rpc SubmitEvidence(SubmitEvidenceRequest) returns (SubmitEvidenceResponse);
+  // GetIntakeRequirements returns the platform-default intake
+  // requirement list for the unauthenticated provider-join page
+  // (TKT-293i). Read-only: it resolves the platform-default set
+  // server-side and never validates evidence or advances state.
+  rpc GetIntakeRequirements(GetIntakeRequirementsRequest) returns (GetIntakeRequirementsResponse);
 }
 
 message AvailabilityBlock {
@@ -248,4 +253,23 @@ message SubmitEvidenceResponse {
   // The caller's membership identifier (parent contract 16
   // {membershipId} in proto snake_case).
   string membership_id = 1;
+}
+
+message GetIntakeRequirementsRequest {
+  // No caller-supplied tenancy or vertical: the read resolves the
+  // platform-default set server-side (this ticket's §3 construction).
+}
+
+message EvidenceRequirement {
+  string key = 1;
+  string label = 2;
+  bool expires = 3;
+}
+
+message GetIntakeRequirementsResponse {
+  // The IntakeResponse wire fields, proto snake_case.
+  string vertical = 1;
+  repeated EvidenceRequirement requirements = 2;
+  repeated string missing = 3;
+  bool attached = 4;
 }
