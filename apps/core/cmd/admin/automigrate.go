@@ -20,7 +20,12 @@
 //   - the migrator writes generated *_auto.{up,down}.sql to an ephemeral
 //     temp dir (TKT-086), never into the source tree, and this command
 //     never generates versioned migrations.
-//   - idempotent: re-runs on a converged schema are no-ops.
+//   - first-run convergence: the run is guaranteed to converge an
+//     absent/partial schema. Re-runs on a converged schema are NOT
+//     guaranteed no-ops — vendored bun plans spurious ALTERs there
+//     (e.g. `SET DEFAULT []`) and a rerun may fail exit 1. Use
+//     --dry-run (already-converged) or backfill-columns to check a
+//     converged schema instead of re-running automigrate.
 //
 // Exit codes: 0 = complete; 1 = runtime failure; 2 = usage error
 // (missing --slug, invalid slug, or production refusal).
@@ -70,8 +75,14 @@ core migrate up. Never run this in CI, staging, or prod. This
 command never generates versioned migrations.
 
 --dry-run probes the schema and prints the plan (missing tables)
-without writing. Idempotent: re-runs on a converged schema are
-no-ops and print the schema name.
+without writing. First-run convergence: this command is guaranteed
+to converge an absent/partial schema. It is NOT idempotent on a
+converged schema — do not re-run automigrate there. The vendored
+bun diff plans spurious ALTERs on converged schemas for this model
+set (e.g. SET DEFAULT [], which is invalid SQL), so a rerun on a
+converged schema may fail exit 1. To check whether a schema is
+already converged, use --dry-run (prints already-converged) or
+admin tenant backfill-columns instead of re-running automigrate.
 
 Exit codes: 0 = complete; 1 = runtime failure; 2 = usage error
 (missing --slug, invalid slug, or production refusal).
