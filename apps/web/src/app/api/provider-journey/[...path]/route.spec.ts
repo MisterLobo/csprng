@@ -304,12 +304,8 @@ describe('provider-journey proxy (TKT-293c)', () => {
     await expect(response.json()).resolves.toEqual(override);
   });
 
-  it('TestProxyDeferredPathIs404WithoutForwarding — invitations/evidence/profile ⇒ 404 not-yet-served, no upstream call', async () => {
-    const deferredPaths = [
-      '/invitations/tok123',
-      '/providers/join/evidence',
-      '/provider/profile',
-    ];
+  it('TestProxyDeferredPathIs404WithoutForwarding — invitations/profile ⇒ 404 not-yet-served, no upstream call', async () => {
+    const deferredPaths = ['/invitations/tok123', '/provider/profile'];
     for (const clientPath of deferredPaths) {
       const { request, context } = journeyRequest('GET', clientPath, {
         cookie: COOKIE_VALUE,
@@ -390,5 +386,64 @@ describe('provider-journey proxy (TKT-293c)', () => {
     });
     expect(mockFetch).not.toHaveBeenCalled();
     expect(capturedCalls).toHaveLength(0);
+  });
+
+  it('TestProxyIntakeGetNeedsNoCookie — GET providers/join/evidence with no cookie reaches upstream, no Authorization header', async () => {
+    upstreamPlan = {
+      status: 200,
+      body: {
+        vertical: 'general',
+        requirements: [{ key: 'license', label: 'License', expires: false }],
+        missing: ['license'],
+        attached: true,
+      },
+    };
+    const { request, context } = journeyRequest(
+      'GET',
+      '/providers/join/evidence',
+    );
+
+    const response = await GET(request, context);
+
+    expect(response.status).toBe(200);
+    expect(capturedCalls).toHaveLength(1);
+    expect(capturedCalls[0].url).toBe(
+      `${GATEWAY_ORIGIN}/api/v1/providers/join/evidence`,
+    );
+    expect(capturedCalls[0].method).toBe('GET');
+    expect(capturedCalls[0].headers['Authorization']).toBeUndefined();
+
+    // Even with a cookie present, the GET forwards no bearer (auth `none`).
+    capturedCalls.length = 0;
+    const withCookie = journeyRequest('GET', '/providers/join/evidence', {
+      cookie: COOKIE_VALUE,
+    });
+    const authedResponse = await GET(withCookie.request, withCookie.context);
+    expect(authedResponse.status).toBe(200);
+    expect(capturedCalls).toHaveLength(1);
+    expect(capturedCalls[0].headers['Authorization']).toBeUndefined();
+  });
+
+  it('TestProxyIntakeGetForwardsRequestId — GET intake x-request-id reaches upstream and gateway body returns unchanged', async () => {
+    const upstreamBody = {
+      vertical: 'general',
+      requirements: [{ key: 'license', label: 'License', expires: false }],
+      missing: ['license'],
+      attached: true,
+    };
+    upstreamPlan = { status: 200, body: upstreamBody };
+    const { request, context } = journeyRequest(
+      'GET',
+      '/providers/join/evidence',
+      { requestId: 'intake-req-1' },
+    );
+
+    const response = await GET(request, context);
+
+    expect(capturedCalls).toHaveLength(1);
+    expect(capturedCalls[0].headers['x-request-id']).toBe('intake-req-1');
+    expect(response.headers.get('x-request-id')).toBe('intake-req-1');
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual(upstreamBody);
   });
 });

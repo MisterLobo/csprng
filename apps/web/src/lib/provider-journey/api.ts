@@ -423,7 +423,8 @@ export interface IntakeRequest {
 }
 
 /** Fetch the effective intake requirement list (TKT-103f, TKT-103d §2).
- *  NOT_YET_SERVED — TKT-103f: the intake route is the uncut transport ticket's slice.
+ *  Served — TKT-293i: the Core GetIntakeRequirements read and the gateway
+ *  GET /api/v1/providers/join/evidence route landed behind this client.
  */
 export async function fetchIntakeRequirements(): Promise<IntakeResponse> {
   return request<IntakeResponse>(INTAKE_PATH, { method: 'GET' });

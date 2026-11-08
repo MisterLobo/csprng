@@ -65,11 +65,12 @@ const NOT_YET_SERVED = {
  * silent/misleading gateway 404 into an auditable not-yet-served envelope.
  */
 /**
- * The one no-auth contract (TKT-293f): `POST providers/join/evidence`
- * carries auth `none`, so it bypasses BOTH early gates (cookie 401 and
- * deferred-path 404) and forwards with no `Authorization` header.
+ * The one no-auth contract (TKT-293f POST, TKT-293i GET):
+ * `providers/join/evidence` carries auth `none` for both methods, so it
+ * bypasses BOTH early gates (cookie 401 and deferred-path 404) and
+ * forwards with no `Authorization` header.
  */
-const EVIDENCE_POST_PATH = '/providers/join/evidence';
+const EVIDENCE_PATH = '/providers/join/evidence';
 
 function isDeferredPath(clientPath: string): boolean {
   return (
@@ -127,23 +128,25 @@ async function forward(
 
   const { path } = await context.params;
   const clientPath = `/${path.join('/')}`;
-  const isEvidencePost = method === 'POST' && clientPath === EVIDENCE_POST_PATH;
+  const isEvidencePost = method === 'POST' && clientPath === EVIDENCE_PATH;
+  const isIntakeGet = method === 'GET' && clientPath === EVIDENCE_PATH;
+  const isNoAuthException = isEvidencePost || isIntakeGet;
 
-  const token = isEvidencePost
+  const token = isNoAuthException
     ? ''
     : (request.cookies.get(SESSION_COOKIE)?.value ?? '');
-  if (!isEvidencePost && token.length === 0) {
+  if (!isNoAuthException && token.length === 0) {
     return respond(UNAUTHENTICATED, 401);
   }
 
-  if (!isEvidencePost && isDeferredPath(clientPath)) {
+  if (!isNoAuthException && isDeferredPath(clientPath)) {
     return respond({ ...NOT_YET_SERVED, request_id: requestId }, 404);
   }
 
   const headers: Record<string, string> = {
     'x-request-id': requestId,
   };
-  if (!isEvidencePost) {
+  if (!isNoAuthException) {
     headers['Authorization'] = `Bearer ${token}`;
   }
   const idempotencyKey = request.headers.get('idempotency-key');
