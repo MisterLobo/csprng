@@ -94,11 +94,11 @@ describe('provider-journey client (TKT-293c)', () => {
     expect(second).not.toBe(first);
   });
 
-  it('TestSixDeferredContractsAreMarked — six NOT_YET_SERVED markers, one per deferred method', () => {
+  it('TestFiveDeferredContractsAreMarked — five NOT_YET_SERVED markers, one per deferred method', () => {
     const markers = apiSource
       .split('\n')
       .filter((line) => /NOT_YET_SERVED.*TKT-/.test(line));
-    expect(markers.length).toBeGreaterThanOrEqual(6);
+    expect(markers.length).toBeGreaterThanOrEqual(5);
     for (const method of [
       'getInviteContext',
       'acceptInvite',
@@ -145,11 +145,11 @@ describe('provider-journey client (TKT-293c)', () => {
     }
   });
 
-  it('TestEvidenceMarkerRemovedOthersKept — NOT_YET_SERVED count is 6, evidence marker gone, GET-intake marker kept', () => {
+  it('TestIntakeMarkerRemovedOthersKept — NOT_YET_SERVED count is 5, GET-intake marker removed, wave-2 markers kept', () => {
     const markers = apiSource
       .split('\n')
       .filter((line) => /NOT_YET_SERVED/.test(line));
-    expect(markers.length).toBe(6);
+    expect(markers.length).toBe(5);
 
     const lines = apiSource.split('\n');
     const fetchIdx = lines.findIndex((line) =>
@@ -166,7 +166,21 @@ describe('provider-journey client (TKT-293c)', () => {
     const submitContext = lines
       .slice(Math.max(0, submitIdx - 3), submitIdx + 1)
       .join('\n');
-    expect(fetchContext).toContain('NOT_YET_SERVED');
+    expect(fetchContext).not.toContain('NOT_YET_SERVED');
+    expect(fetchContext).toContain('Served — TKT-293i');
     expect(submitContext).not.toContain('NOT_YET_SERVED');
+    // The five wave-2 markers are untouched (api.ts:191/197/207/219/225).
+    for (const method of [
+      'getInviteContext',
+      'acceptInvite',
+      'declineInvite',
+      'getProfile',
+      'saveProfile',
+    ]) {
+      const idx = lines.findIndex((line) => line.includes(method));
+      expect(idx).toBeGreaterThanOrEqual(0);
+      const context = lines.slice(Math.max(0, idx - 2), idx + 1).join('\n');
+      expect(context).toContain('NOT_YET_SERVED');
+    }
   });
 });
