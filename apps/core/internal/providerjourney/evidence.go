@@ -55,13 +55,22 @@ func providerRole(tc *authz.TenantContext) string {
 func (s *Service) SubmitEvidence(ctx context.Context, req *providerv1.SubmitEvidenceRequest) (*providerv1.SubmitEvidenceResponse, error) {
 	// Tenancy first: no interceptor tenancy is the generic
 	// NOT_FOUND miss (§4), never the interceptor's unauthenticated
-	// oracle. authorize() below re-checks the same context for the
-	// provider leg and the subject binding.
+	// oracle.
 	tc, ok := authz.TenantContextFrom(ctx)
 	if !ok || tc == nil || tc.TenantID == "" {
 		return nil, status.Error(codes.NotFound, "not found")
 	}
-	p, err := s.authorize(ctx)
+	// TKT-293j §5 ruling (ii): the provider-row binding leg is NOT
+	// required on this RPC. The caller may be the gateway's service
+	// identity (no provider row binds the service sub), so
+	// resolving the subject would deny every service call before
+	// evidence validation — the live domain `400` 293h's bar needs
+	// would be unreachable. Tenancy + provider-side role still gate
+	// (see authorizeSubmitEvidence); the provider-row lookup the
+	// other RPCs keep is skipped here only. No oracle is introduced:
+	// downstream misses stay the generic NOT_FOUND through the same
+	// Verification seam (see the decision-log oracle analysis).
+	p, err := s.authorizeSubmitEvidence(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -149,6 +158,34 @@ func validateEvidence(evidence map[string]string, requirements []policy.Evidence
 		}
 	}
 	return nil
+}
+
+// authorizeSubmitEvidence is SubmitEvidence's provider leg
+// (TKT-293j §5 ruling (ii)): identical tenancy + provider-role
+// checks to authorize(), but WITHOUT the Subject.ResolveProviderBySubject
+// binding. The service-identity caller has no provider row, and the
+// evidence seam below keys state on (tenant, subject, role) through
+// the Verification writer — an unresolvable subject therefore reads
+// as the same generic NOT_FOUND miss authorize() would have produced
+// via ErrProviderNotFound, with no new distinguishable error (see the
+// ticket's decision log for the full oracle analysis). Every other
+// RPC keeps the landed authorize() rule unchanged.
+func (s *Service) authorizeSubmitEvidence(ctx context.Context) (*principal, error) {
+	tc, ok := authz.TenantContextFrom(ctx)
+	if !ok || tc == nil || tc.TenantID == "" {
+		return nil, status.Error(codes.Unauthenticated, "unauthenticated")
+	}
+	providerLeg := false
+	for _, role := range tc.Roles {
+		if role.IsProviderSide() {
+			providerLeg = true
+			break
+		}
+	}
+	if !providerLeg {
+		return nil, status.Error(codes.PermissionDenied, "provider role required")
+	}
+	return &principal{tc: tc}, nil
 }
 
 // mapVerificationErr maps the verification seam's errors to the §4

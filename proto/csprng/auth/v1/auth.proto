@@ -122,6 +122,19 @@ service AuthService {
   // The mint + the standing check (principal's tenant + roles against
   // the request tenant) in one surface (ADR-022b D1, Deferred row 1).
   rpc IssueSessionTicket(IssueSessionTicketRequest) returns (IssueSessionTicketResponse);
+
+  // MintServiceIdentity — Core mints a service-identity JWT for a
+  // mesh caller (TKT-293j §1): the gateway's SubmitEvidence identity.
+  // Mesh-internal only (same trust boundary as MintBootstrapCredential
+  // — the RPC is callable by mesh peers, never a public Core HTTP
+  // route). The request carries the CONFIGURED mint parameters
+  // (issuer = the service-identity allowlist value, subject, tenant,
+  // roles); the mint consults no repository and derives no tenancy —
+  // the values come from the caller's deployment configuration, so no
+  // existence oracle exists. Missing/empty issuer, subject, tenant, or
+  // roles is INVALID_ARGUMENT (transport shape, not a verdict);
+  // signing-key misconfiguration is UNAVAILABLE (never a verdict).
+  rpc MintServiceIdentity(MintServiceIdentityRequest) returns (MintServiceIdentityResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -471,4 +484,42 @@ message IssueSessionTicketResponse {
   string ticket = 1;
   // Ticket expiry, unix seconds.
   int64 expires_at = 2;
+}
+
+// ---------------------------------------------------------------------------
+// MintServiceIdentity — TKT-293j §1: Core mints a service-identity JWT
+// for a mesh caller (the gateway's SubmitEvidence identity). A thin
+// wrapper over authz.MintServiceIdentity: the issuer is forced to the
+// request's configured identity name (never a literal, never the Core
+// user-JWT issuer), and signing/TTL/Transit discipline is inherited.
+// Mesh-internal only; no repository is consulted, so no existence
+// oracle exists. The minted JWT carries tenancy (293g ruling (a)).
+// ---------------------------------------------------------------------------
+
+message MintServiceIdentityRequest {
+  // The configured service-identity name (the issuer Core's
+  // CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS allowlist expects).
+  // Required; empty fails closed as INVALID_ARGUMENT.
+  string issuer = 1;
+  // The service subject (opaque deployment-configured identity).
+  string subject = 2;
+  // The tenancy the minted JWT carries (tenant id, UUID string).
+  string tenant_id = 3;
+  // The roles the minted JWT carries (e.g. the provider-side role).
+  repeated string roles = 4;
+}
+
+message MintServiceIdentityResponse {
+  // The minted service-identity JWT (Core JWT profile v1 with the
+  // service issuer).
+  bytes token = 1;
+  string token_type = 2;
+  // Lifetime the minter applied, seconds (the minting authority —
+  // the gateway uses it for its cache-expiry margin).
+  int64 expires_in = 3;
+  // Echo of the minted claims (no re-parse on either side).
+  string subject = 4;
+  string tenant_id = 5;
+  repeated string roles = 6;
+  string issuer = 7;
 }

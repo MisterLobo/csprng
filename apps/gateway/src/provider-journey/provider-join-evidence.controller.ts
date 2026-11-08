@@ -6,6 +6,7 @@ import {
   ProviderJourneyService,
   type ProviderJourneyCallContext,
 } from './provider-journey.service';
+import { ServiceIdentityProvider } from './service-identity';
 
 /**
  * Browser-facing deferred provider self-join evidence REST surface
@@ -17,11 +18,17 @@ import {
  * `ProviderJourneyController` (`v1/provider`) because a route there
  * would serve `/api/v1/provider/providers/join/evidence`.
  *
- * Auth: none. The contract is the no-token solo intake (TKT-050a): no
- * bearer is required, no token is verified, and the `Authorization`
- * header — present or not — is never consulted as authority; the
- * forwarded context carries `bearerToken: undefined` so the adapter
- * omits `authorization` metadata entirely. `x-request-id` is resolved
+ * Auth: the Core service identity (TKT-293j). The contract stays the
+ * no-token solo intake (TKT-050a) — no browser bearer is required,
+ * no token is verified, and the caller's `Authorization` header —
+ * present or not — is never consulted as authority. What changes is
+ * what the gateway PRESENTS downstream: `submitEvidence` acquires the
+ * Core service JWT via `ServiceIdentityProvider` and forwards it as
+ * `bearerToken` so the adapter sets `authorization` metadata on the
+ * `SubmitEvidence` call only; when no valid service token can be
+ * obtained the context carries `bearerToken: undefined` (no
+ * `authorization` metadata — Core denies `Unauthenticated`, the
+ * fail-closed default). `x-request-id` is resolved
  * (`headers['x-request-id']?.trim() || randomUUID()`) and forwarded as
  * gRPC metadata `x-request-id`, the existing controllers' rule.
  *
@@ -33,17 +40,20 @@ import {
  */
 @Controller('v1')
 export class ProviderJoinEvidenceController {
-  constructor(private readonly journey: ProviderJourneyService) {}
+  constructor(
+    private readonly journey: ProviderJourneyService,
+    private readonly serviceIdentity: ServiceIdentityProvider,
+  ) {}
 
   @Post('providers/join/evidence')
   @HttpCode(200)
-  submitEvidence(
+  async submitEvidence(
     @Body() dto: SubmitEvidenceRequest,
     @Headers() headers: Record<string, string>,
   ) {
     const ctx: ProviderJourneyCallContext = {
       requestId: headers['x-request-id']?.trim() || randomUUID(),
-      bearerToken: undefined,
+      bearerToken: await this.serviceIdentity.getToken(),
       deadlineMs: FORWARD_DEADLINE_MS,
     };
     return this.journey.submitEvidence({ evidence: dto.evidence }, ctx);

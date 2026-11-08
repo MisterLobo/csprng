@@ -1407,3 +1407,60 @@ func (a *AuthGRPCServer) MintBootstrapCredential(ctx context.Context, req *authv
 		Jti:       jti,
 	}, nil
 }
+
+// MintServiceIdentity mints a service-identity JWT for a mesh caller
+// (TKT-293j §1): the gateway's SubmitEvidence identity. Mesh-internal
+// only — same trust boundary as MintBootstrapCredential (the RPC is
+// the sole mint surface for service identities; never a public Core
+// HTTP route). The mint consults no repository by design (see
+// authz.MintServiceIdentity): issuer/subject/tenant/roles come from
+// the caller's deployment configuration, so no existence oracle
+// exists. Error mapping mirrors the bootstrap mint: empty or
+// malformed parameters are INVALID_ARGUMENT (transport shape, not a
+// verdict); signing-key misconfiguration is UNAVAILABLE (never a
+// verdict a probe could mistake for a denial). Logs carry the
+// fingerprint + sub only (never raw tokens).
+func (a *AuthGRPCServer) MintServiceIdentity(_ context.Context, req *authv1.MintServiceIdentityRequest) (*authv1.MintServiceIdentityResponse, error) {
+	if a == nil || a.Svc == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	issuer := strings.TrimSpace(req.GetIssuer())
+	sub := strings.TrimSpace(req.GetSubject())
+	tenantID := strings.TrimSpace(req.GetTenantId())
+	roles := append([]string(nil), req.GetRoles()...)
+	if issuer == "" || sub == "" || tenantID == "" || len(roles) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	token, err := authz.MintServiceIdentity(sub, tenantID, roles, issuer, a.Svc.Mint)
+	if err != nil {
+		// Shape denial (unknown role, missing tenant for a
+		// non-B1 role) vs misconfiguration (no signing key):
+		// the former is caller error, the latter is ours — a
+		// probe learns nothing about any tenant either way,
+		// since no repository is consulted.
+		if strings.Contains(err.Error(), "no signing key") {
+			authLogWarn("auth grpc service identity: mint unavailable")
+			return nil, status.Error(codes.Unavailable, "internal error")
+		}
+		authLogWarn("auth grpc service identity: bad request",
+			zap.String("fingerprint", authz.TokenFingerprint(sub)))
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	ttl := a.Svc.Mint.TTL
+	if ttl <= 0 {
+		ttl = authz.InterimAccessTTL
+	}
+	authLogInfo("auth grpc service identity: minted",
+		zap.String("sub", sub),
+		zap.String("issuer", issuer),
+		zap.String("fingerprint", authz.TokenFingerprint(token)))
+	return &authv1.MintServiceIdentityResponse{
+		Token:     []byte(token),
+		TokenType: "Bearer",
+		ExpiresIn: int64(ttl.Seconds()),
+		Subject:   sub,
+		TenantId:  tenantID,
+		Roles:     roles,
+		Issuer:    issuer,
+	}, nil
+}

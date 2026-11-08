@@ -184,6 +184,34 @@ func MintCoreJWT(sub, tenantID string, roles []string, cfg MintConfig) (string, 
 	return MintClaims(c, secret, cfg.Transit)
 }
 
+// MintServiceIdentity mints a service-identity JWT for a mesh caller
+// (TKT-293j §1, the gateway's SubmitEvidence identity). It is a thin
+// wrapper over MintCoreJWT: the only difference is that cfg.Issuer is
+// FORCED to the caller-supplied `issuer` — the CONFIGURED service
+// identity name (Core's CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS
+// allowlist value, mirrored on the gateway as
+// PROVIDER_JOURNEY_SERVICE_IDENTITY) — never a literal in this
+// package and never the Core user-JWT issuer. The issuer is REQUIRED:
+// an empty issuer fails closed rather than falling back to
+// DefaultCoreIssuer, because a service token that silently carried
+// the user-JWT issuer would pass the user allowlist and mask the
+// misconfiguration. Everything else (signing key, TTL, Transit
+// asymmetric path, role shape) is inherited from MintCoreJWT
+// unchanged.
+//
+// The tenancy contract is 293g ruling (a): the minted JWT carries
+// tenant_id + roles, and the interceptor reuses the JWT-claims
+// attach. The caller (the AuthService MintServiceIdentity RPC)
+// supplies sub/tenantID/roles from gateway configuration — mesh-
+// internal only, never from a browser caller.
+func MintServiceIdentity(sub, tenantID string, roles []string, issuer string, cfg MintConfig) (string, error) {
+	if strings.TrimSpace(issuer) == "" {
+		return "", errors.New("authz: cannot mint service identity: missing issuer")
+	}
+	cfg.Issuer = issuer
+	return MintCoreJWT(sub, tenantID, roles, cfg)
+}
+
 // ---------------------------------------------------------------------------
 // TKT-289a: OpenBao Transit asymmetric mint path (ADR-037)
 // ---------------------------------------------------------------------------

@@ -8,6 +8,7 @@ import {
 } from './backends';
 import { ProviderJourneyController } from './provider-journey.controller';
 import { ProviderJoinEvidenceController } from './provider-join-evidence.controller';
+import { ServiceIdentityProvider } from './service-identity';
 import {
   FORWARD_DEADLINE_MS,
   PROVIDER_JOURNEY_BACKEND,
@@ -15,6 +16,12 @@ import {
   type ProviderJourneyBackend,
   type ProviderJourneyCallContext,
 } from './provider-journey.service';
+
+function fakeServiceIdentity(): ServiceIdentityProvider {
+  return {
+    getToken: async () => 'test-service-token',
+  } as ServiceIdentityProvider;
+}
 
 function ctx(
   partial: Partial<ProviderJourneyCallContext> = {},
@@ -206,6 +213,10 @@ describe('provider-journey evidence route (TKT-293e)', () => {
       providers: [
         ProviderJourneyService,
         { provide: PROVIDER_JOURNEY_BACKEND, useValue: fakeBackend },
+        {
+          provide: ServiceIdentityProvider,
+          useValue: fakeServiceIdentity(),
+        },
       ],
     });
     builder.setLogger(new ConsoleLogger({ json: false, colors: false }));
@@ -274,7 +285,8 @@ describe('provider-journey evidence route (TKT-293e)', () => {
   });
 
   // TestEvidenceRouteRequiresNoBearer — a request with no Authorization
-  // header reaches the seam (not 401).
+  // header reaches the seam (not 401), and the gateway presents its
+  // service identity as the bearer (TKT-293j).
   it('TestEvidenceRouteRequiresNoBearer', async () => {
     const { app, base, calls } = await startApp(async () => ({
       membership_id: 'm-1',
@@ -282,7 +294,7 @@ describe('provider-journey evidence route (TKT-293e)', () => {
     try {
       const res = await postEvidence(base, { evidence: { k: 'v' } });
       expect(res.status).toBe(200);
-      expect(calls[0]?.ctx.bearerToken).toBeUndefined();
+      expect(calls[0]?.ctx.bearerToken).toBe('test-service-token');
     } finally {
       await app.close();
     }
@@ -380,7 +392,7 @@ describe('provider-journey evidence route (TKT-293e)', () => {
       );
       const headers = md.getMap();
       expect(headers['x-request-id']).toBe('req-supplied');
-      expect(headers['authorization']).toBeUndefined();
+      expect(headers['authorization']).toBe('Bearer test-service-token');
 
       const absent = await postEvidence(base, { evidence: { k: 'v' } });
       expect(absent.status).toBe(200);
@@ -416,6 +428,10 @@ describe('provider-journey intake GET route (TKT-293i)', () => {
       providers: [
         ProviderJourneyService,
         { provide: PROVIDER_JOURNEY_BACKEND, useValue: fakeBackend },
+        {
+          provide: ServiceIdentityProvider,
+          useValue: fakeServiceIdentity(),
+        },
       ],
     });
     builder.setLogger(new ConsoleLogger({ json: false, colors: false }));

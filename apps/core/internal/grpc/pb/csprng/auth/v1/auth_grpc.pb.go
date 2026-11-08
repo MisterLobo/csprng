@@ -28,6 +28,7 @@ const (
 	AuthService_ReadCallerIdentity_FullMethodName       = "/csprng.auth.v1.AuthService/ReadCallerIdentity"
 	AuthService_FetchProviderPubkey_FullMethodName      = "/csprng.auth.v1.AuthService/FetchProviderPubkey"
 	AuthService_IssueSessionTicket_FullMethodName       = "/csprng.auth.v1.AuthService/IssueSessionTicket"
+	AuthService_MintServiceIdentity_FullMethodName      = "/csprng.auth.v1.AuthService/MintServiceIdentity"
 )
 
 // AuthServiceClient is the client API for AuthService service.
@@ -146,6 +147,18 @@ type AuthServiceClient interface {
 	// The mint + the standing check (principal's tenant + roles against
 	// the request tenant) in one surface (ADR-022b D1, Deferred row 1).
 	IssueSessionTicket(ctx context.Context, in *IssueSessionTicketRequest, opts ...grpc.CallOption) (*IssueSessionTicketResponse, error)
+	// MintServiceIdentity — Core mints a service-identity JWT for a
+	// mesh caller (TKT-293j §1): the gateway's SubmitEvidence identity.
+	// Mesh-internal only (same trust boundary as MintBootstrapCredential
+	// — the RPC is callable by mesh peers, never a public Core HTTP
+	// route). The request carries the CONFIGURED mint parameters
+	// (issuer = the service-identity allowlist value, subject, tenant,
+	// roles); the mint consults no repository and derives no tenancy —
+	// the values come from the caller's deployment configuration, so no
+	// existence oracle exists. Missing/empty issuer, subject, tenant, or
+	// roles is INVALID_ARGUMENT (transport shape, not a verdict);
+	// signing-key misconfiguration is UNAVAILABLE (never a verdict).
+	MintServiceIdentity(ctx context.Context, in *MintServiceIdentityRequest, opts ...grpc.CallOption) (*MintServiceIdentityResponse, error)
 }
 
 type authServiceClient struct {
@@ -240,6 +253,16 @@ func (c *authServiceClient) IssueSessionTicket(ctx context.Context, in *IssueSes
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(IssueSessionTicketResponse)
 	err := c.cc.Invoke(ctx, AuthService_IssueSessionTicket_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *authServiceClient) MintServiceIdentity(ctx context.Context, in *MintServiceIdentityRequest, opts ...grpc.CallOption) (*MintServiceIdentityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MintServiceIdentityResponse)
+	err := c.cc.Invoke(ctx, AuthService_MintServiceIdentity_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -362,6 +385,18 @@ type AuthServiceServer interface {
 	// The mint + the standing check (principal's tenant + roles against
 	// the request tenant) in one surface (ADR-022b D1, Deferred row 1).
 	IssueSessionTicket(context.Context, *IssueSessionTicketRequest) (*IssueSessionTicketResponse, error)
+	// MintServiceIdentity — Core mints a service-identity JWT for a
+	// mesh caller (TKT-293j §1): the gateway's SubmitEvidence identity.
+	// Mesh-internal only (same trust boundary as MintBootstrapCredential
+	// — the RPC is callable by mesh peers, never a public Core HTTP
+	// route). The request carries the CONFIGURED mint parameters
+	// (issuer = the service-identity allowlist value, subject, tenant,
+	// roles); the mint consults no repository and derives no tenancy —
+	// the values come from the caller's deployment configuration, so no
+	// existence oracle exists. Missing/empty issuer, subject, tenant, or
+	// roles is INVALID_ARGUMENT (transport shape, not a verdict);
+	// signing-key misconfiguration is UNAVAILABLE (never a verdict).
+	MintServiceIdentity(context.Context, *MintServiceIdentityRequest) (*MintServiceIdentityResponse, error)
 	mustEmbedUnimplementedAuthServiceServer()
 }
 
@@ -398,6 +433,9 @@ func (UnimplementedAuthServiceServer) FetchProviderPubkey(context.Context, *Fetc
 }
 func (UnimplementedAuthServiceServer) IssueSessionTicket(context.Context, *IssueSessionTicketRequest) (*IssueSessionTicketResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method IssueSessionTicket not implemented")
+}
+func (UnimplementedAuthServiceServer) MintServiceIdentity(context.Context, *MintServiceIdentityRequest) (*MintServiceIdentityResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method MintServiceIdentity not implemented")
 }
 func (UnimplementedAuthServiceServer) mustEmbedUnimplementedAuthServiceServer() {}
 func (UnimplementedAuthServiceServer) testEmbeddedByValue()                     {}
@@ -582,6 +620,24 @@ func _AuthService_IssueSessionTicket_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AuthService_MintServiceIdentity_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MintServiceIdentityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AuthServiceServer).MintServiceIdentity(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AuthService_MintServiceIdentity_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AuthServiceServer).MintServiceIdentity(ctx, req.(*MintServiceIdentityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AuthService_ServiceDesc is the grpc.ServiceDesc for AuthService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -624,6 +680,10 @@ var AuthService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "IssueSessionTicket",
 			Handler:    _AuthService_IssueSessionTicket_Handler,
+		},
+		{
+			MethodName: "MintServiceIdentity",
+			Handler:    _AuthService_MintServiceIdentity_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
