@@ -5,6 +5,7 @@
 //   RateLimited                    [AC2] excessive requests rejected with 429
 //   OperatorAuthEnforced           [AC3] unauthenticated requests to protected endpoints rejected (OPAQUE-first per ADR-017)
 //   SessionCookieSecure            [AC4] session cookies carry HttpOnly, Secure, SameSite
+//   SessionCookieInsecureDevPosture[TKT-330] dev posture: tenant cookie without Secure
 //   CsrfEnforced                   [AC5] missing/invalid CSRF token on state-changing methods rejected
 //   AllowlistEnforced              [AC6] non-allowlist operator rejected
 //   SeparateSessionStoresPerOrigin [AC7] a session created on one origin is not valid on the other (D8)
@@ -22,8 +23,10 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
 using CsPrng.Ops.AdminEdge;
+using CsPrng.Ops.TenantJourney;
 
 namespace CsPrng.Ops.Tests;
 
@@ -306,6 +309,82 @@ public sealed class AdminEdge : IClassFixture<WebApplicationFactory<Program>>
         Assert.Contains("SameSite=Strict", setCookie, StringComparison.OrdinalIgnoreCase);
 
         Console.WriteLine($"Passed {nameof(SessionCookieSecure)}");
+    }
+
+    // ---------- TKT-330 AC5(b) — Dev (insecure) cookie posture ----------
+
+    [Fact]
+    public async Task SessionCookieInsecureDevPosture()
+    {
+        // Plain-HTTP dev posture (ADMIN_SESSION_COOKIE_SECURE=false): the
+        // tenant session cookie is emitted WITHOUT Secure so the browser
+        // stores it over HTTP, while HttpOnly + SameSite=Strict stay. A
+        // dedicated factory carries the insecure option; the shared fixture
+        // keeps the secure default (SessionCookieSecure above).
+        Environment.SetEnvironmentVariable("ADMIN_OPERATOR_ORIGIN", "https://admin.csprng.io");
+        Environment.SetEnvironmentVariable("ADMIN_TENANT_ORIGIN", "https://" + TenantHost);
+
+        var stub = new StubJourneyBackend();
+        using var insecureFactory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<ITenantJourneyBackend>();
+                services.AddSingleton<ITenantJourneyBackend>(stub);
+                services.RemoveAll<AdminEdgeOptions>();
+                services.AddSingleton(
+                    AdminEdgeOptions.FromEnvironment() with { SessionCookieSecure = false });
+            });
+        });
+
+        using var scope = insecureFactory.Services.CreateScope();
+        var options = scope.ServiceProvider.GetRequiredService<AdminEdgeOptions>();
+        Assert.False(options.SessionCookieSecure, "dev posture must not be Secure");
+
+        const string token = "insecure-dev-posture-token-330";
+        const string tenantId = "33333333-3333-3333-3333-333333333333";
+        const string email = "founder@acme.example";
+        var store = scope.ServiceProvider.GetRequiredService<InMemoryAdminInviteTokenStore>();
+        store.Add(new AdminInviteRecord(
+            AdminAcceptDenial.HashToken(token),
+            tenantId,
+            "b2.org_admin",
+            email,
+            DateTimeOffset.UtcNow.AddHours(1),
+            Consumed: false));
+
+        using var client = new HttpClient(insecureFactory.Server.CreateHandler())
+        {
+            BaseAddress = new Uri("https://localhost"),
+        };
+        const string csrf = "insecure-dev-csrf";
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/v1/invitations/{token}/accept");
+        request.Headers.Host = TenantHost;
+        request.Headers.Add("Cookie", $"{AdminSurfaceOrigins.TenantCsrfCookieName}={csrf}");
+        request.Headers.Add("X-CSRF-Token", csrf);
+        request.Content = JsonContent.Create(new { email, record = "AQID" });
+
+        var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var setCookie = Assert.Single(
+            SetCookieHeaders(response),
+            header => header.StartsWith(
+                AdminSurfaceOrigins.TenantSessionCookieName + "=", StringComparison.Ordinal));
+        Assert.Contains("HttpOnly", setCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("SameSite=Strict", setCookie, StringComparison.OrdinalIgnoreCase);
+        var attributes = setCookie.Split(';').Skip(1).Select(attribute => attribute.Trim());
+        Assert.DoesNotContain(
+            attributes,
+            attribute => string.Equals(attribute, "Secure", StringComparison.OrdinalIgnoreCase));
+
+        // The same accept emits the tenant_slug the frontend consumes (AC1).
+        var body = await response.Content.ReadFromJsonAsync<Dictionary<string, object?>>();
+        Assert.NotNull(body);
+        Assert.Equal("acme", body["tenant_slug"]?.ToString());
+
+        Console.WriteLine($"Passed {nameof(SessionCookieInsecureDevPosture)}");
     }
 
     // ---------- AC5 — CSRF ----------

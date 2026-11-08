@@ -604,9 +604,12 @@ public static class TenantJourneyEndpoints
         // or email mismatch) must not burn the single-use Ops token.
         // Every forward failure collapses to the ONE generic denial — no
         // envelope internals echoed, the token and record never logged.
+        // TKT-330: the forward result carries the tenant slug the frontend
+        // consumes (tenant_slug); it is captured, not re-derived.
+        AcceptInvitationResponse accepted;
         try
         {
-            await journey.AcceptInvitationAsync(
+            accepted = await journey.AcceptInvitationAsync(
                 new AcceptInvitationPayload(token, email.Trim().ToLowerInvariant(), opaqueRecord),
                 Context(context, Header(context, "idempotency-key")));
         }
@@ -647,6 +650,7 @@ public static class TenantJourneyEndpoints
             status = "accepted",
             role = record.Role,
             tenant_id = record.TenantId,
+            tenant_slug = accepted.TenantSlug,
         });
     }
 

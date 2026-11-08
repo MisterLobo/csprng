@@ -127,6 +127,12 @@ function AcceptInner() {
       if (audience === 'first_admin') {
         router.push('/onboarding/organization');
       } else {
+        // Fail closed (TKT-330): a missing/blank tenant_slug must never
+        // become a `slug=undefined` push — render the generic denial.
+        if (!result.tenant_slug?.trim()) {
+          setError(GENERIC_ACCEPT_DENIAL);
+          return;
+        }
         router.push(
           `/settings/tenant?slug=${encodeURIComponent(result.tenant_slug)}`,
         );
