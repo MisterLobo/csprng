@@ -116,7 +116,7 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | [ADR-034](ADR-034-client-state-architecture.md) | Client state architecture: TanStack Query for remote state, bounded Zustand for ephemeral UI state, and the provider/key contract that enforces it | architecture, frontend, security | accepted |
 | [ADR-039](ADR-039-client-journey-booking-slots-transport.md) | Client-journey booking and slots transport — a gRPC contract on core, REST on the gateway, and the retirement of the Fiber availability routes | architecture, backend, security | reviewed |
 | [ADR-022c](ADR-022c-signal-core-action-validation.md) | Signal → Core in-session action validation — scoped amendment to ADR-022b's never-transits-signal rule | security, backend | reviewed |
-| [ADR-040](ADR-040-unauthenticated-provider-intake.md) | Unauthenticated provider intake — anonymous end-to-end, gateway-config-forced tenancy, pre-attach pending submission record, approval as sole producer of the membership row | security, backend | reviewed |
+| [ADR-040](ADR-040-unauthenticated-provider-intake.md) | Unauthenticated provider intake — anonymous end-to-end, gateway-config-forced tenancy, pre-attach pending submission record, approval as sole producer of the membership row | security, backend | draft |
 | [ADR-041](ADR-041-tenant-admin-journey-transport.md) | Tenant-admin journey transport — admin UI over ops REST, ops-to-core gRPC, and tenant-session authority | architecture, backend, security | draft |
 
 Note (ADR-002 file): present as `ADR-002-temporal-workflows.md`; no missing-file gap.
