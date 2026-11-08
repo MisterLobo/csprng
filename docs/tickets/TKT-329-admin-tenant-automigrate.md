@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** backend, database, dx
-- **Status:** in-progress
+- **Status:** done
 - **Responsible agent:** backend-dev
 - **Agents (lifecycle):** supervisor (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-08
@@ -195,6 +195,7 @@ Cleanup: `DROP SCHEMA tenant_tkt329fix` was attempted and blocked by the operato
 
 | 2026-11-08 | backend-lead | QA-stage code re-review (third) of `343ec7ef` atop `b44768f76` (supersedes the prior `05a176b2` grade-B row for `b44768f76`); preconditions verified (see detail below) | **grade A — passes, ticket may proceed to doc-integrity + close-out (NOT closed by this lane).** Per-criterion: A=A, B=A, C=A, D=A, E=A, F=A, G=A. The blocking F=B from the second review is disposed: the amended operator-facing claim (code header + `Long` help + ticket Scope/Risks/Decision-log) now states first-run convergence, the vendored-bun rerun caveat (`SET DEFAULT []`, may fail exit 1), and `--dry-run` (`already-converged`)/`backfill-columns` as the converged-schema check, and matches the executed behaviour on pgtest (15432) in this lane. Full per-criterion evidence below. |
 | 2026-11-08 | devops-qa | `node scripts/gate-doc-integrity.mjs` from repo root (final gate, read-only; gate writes nothing under docs) | Exit 0, VERDICT PASS. TOTALS REGRESSION=0, HISTORICAL-DISCLOSED=289, PLACEHOLDER=1, UNDATED=0. No REGRESSION finding for this ticket. Also fixed in this commit the residual ticket-internal prose at Implementation details line 49 (idempotent to first-run convergence, per the grade-A review F note) and re-ran the gate on the amended ticket with the same PASS totals. Ticket NOT closed by this lane; close-out remains with the owning team lead. |
+| 2026-11-08 | backend-lead | Lead close-out: AC verification + commit landing check against `git log --format='%H %s' --grep TKT-329` | **ACs 5/5 ticked and verified** (AC1 registration, AC2 missing-slug exit 2, AC3 prod guard, AC4 5/5 tests + vet clean, AC5 single-schema construction 3 hits). QA green: testing `82f5bc15` 5/5, static `96b5e3b2` clean, QA-stage Code review **grade A** `e0d5a41e`, doc-integrity gate PASS REGRESSION=0 exit 0 `db2f6489`. All commits landed: `25eb328f538a270877669520ab87d83b070ec4b7` (initial), `b44768f7696eaa9b5c7f6dfa56ec95e56147803c` (silent-no-op fix), `343ec7ef920076efbabb0483bfe350fb8f0da88e` (idempotency amend). **Verdict: DONE — ticket closed, Status flipped to done and index mirrored in this commit.** |
 
 ### backend-lead third re-review detail (2026-11-08) — grade A (343ec7ef)
 
