@@ -438,9 +438,14 @@ func (w *EnrollmentWiring) resolveEnrollmentRequest(ctx context.Context, sub str
 // UNAUTHENTICATED "Authentication failed" (no oracle); shape violations share the
 // existing INVALID_ARGUMENT string; outages share UNAVAILABLE. Pending-approval is
 // the interim TKT-103 mapping (FAILED_PRECONDITION, generic body) — TKT-103 owns
-// the final wire mapping for that state.
+// the final wire mapping for that state. The cross-identity duplicate is the one
+// named exception (TKT-331i user ruling): ErrEmailAlreadyTaken maps onto
+// ALREADY_EXISTS "email is already taken" so the gateway can answer 409 — never
+// the generic denial, never the invite NotFound miss.
 func enrollmentGRPCError(err error) error {
 	switch {
+	case errors.Is(err, authz.ErrEmailAlreadyTaken):
+		return status.Error(codes.AlreadyExists, "email is already taken")
 	case errors.Is(err, authz.ErrEnrollmentInvalid):
 		return recordInvalidRequest
 	case errors.Is(err, authz.ErrEnrollmentDenied):
@@ -457,6 +462,8 @@ func enrollOutcomeName(err error) string {
 	switch {
 	case err == nil:
 		return "enrolled"
+	case errors.Is(err, authz.ErrEmailAlreadyTaken):
+		return "email_taken"
 	case errors.Is(err, authz.ErrEnrollmentInvalid):
 		return "invalid"
 	case errors.Is(err, authz.ErrEnrollmentDenied):

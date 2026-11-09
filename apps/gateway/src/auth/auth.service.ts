@@ -134,6 +134,17 @@ export class AuthProxyService {
           HttpStatus.BAD_REQUEST,
           { cause: err },
         );
+      case status.ALREADY_EXISTS:
+        // Cross-identity email duplicate (TKT-331i user ruling): Core
+        // answers ALREADY_EXISTS 'email is already taken' when a
+        // second, different-credential identity presents an email
+        // whose (tenant, blind tag) identity is established — a
+        // named 409 conflict, never the generic denial or 502.
+        throw new HttpException(
+          toAuthEnvelope('email_taken', 'Email is already taken', requestId),
+          HttpStatus.CONFLICT,
+          { cause: err },
+        );
       case status.UNAVAILABLE:
       case status.DEADLINE_EXCEEDED:
         throw new HttpException(

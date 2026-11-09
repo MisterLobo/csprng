@@ -824,11 +824,14 @@ func TestTenantIdentityStoreConvergenceAndClobber(t *testing.T) {
 	}
 
 	// Different bytes for an established identity is the CLOBBER class:
-	// denied, and the established credential survives.
+	// refused with the distinct cross-identity shape (TKT-331i user
+	// ruling), and the established credential survives.
 	forged, _ := prepTenantCeremony(ch, anchor, "a@example.com", testRecordBytes("forged"), "Alice")
 	forged.Role = RoleConsumer
-	if _, _, err := store.EnsureIdentity(ctx, forged); !errors.Is(err, ErrEnrollmentDenied) {
-		t.Errorf("credential change must deny, got %v", err)
+	if _, _, err := store.EnsureIdentity(ctx, forged); !errors.Is(err, ErrEmailAlreadyTaken) {
+		t.Errorf("credential change must refuse as email already taken, got %v", err)
+	} else if errors.Is(err, ErrEnrollmentDenied) {
+		t.Errorf("cross-identity refusal must not collapse onto the generic denial, got %v", err)
 	}
 	survivor, err := store.LookupIdentity(ctx, ch, ident.LoginID)
 	if err != nil {

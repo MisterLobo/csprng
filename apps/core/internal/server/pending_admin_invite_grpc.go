@@ -258,6 +258,11 @@ func (s *JourneyGRPCServer) AcceptInvitation(ctx context.Context, req *tenantv1.
 	}
 	out, err := s.AcceptInviteFn(ctx, token, authz.NormalizeEmail(email), record)
 	if err != nil {
+		if errors.Is(err, authz.ErrEmailAlreadyTaken) {
+			// Cross-identity duplicate (TKT-331i user ruling): the
+			// named conflict, never the generic InvalidArgument.
+			return nil, status.Error(codes.AlreadyExists, "email is already taken")
+		}
 		if errors.Is(err, authz.ErrEnrollmentDenied) || errors.Is(err, authz.ErrEnrollmentInvalid) {
 			return nil, status.Error(codes.InvalidArgument, "invalid_or_expired: invite not accepted")
 		}

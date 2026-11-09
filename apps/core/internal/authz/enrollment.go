@@ -87,7 +87,14 @@ import (
 //     clobber attempts ALL collapse onto ErrEnrollmentDenied with a
 //     single message — a probe learns nothing beyond "denied", and in
 //     particular nothing about the subject's OTHER tenants
-//     (ADR-025:35 unlinkability).
+//     (ADR-025:35 unlinkability). The ONE distinct exception is
+//     ErrEmailAlreadyTaken (TKT-331i user ruling): a second,
+//     different-credential identity presenting an email whose
+//     (tenant, blind tag) identity is already established in THIS
+//     tenant is refused with that named shape instead of the generic
+//     denial, so the legitimate second attempt is visible as a
+//     conflict rather than hidden as a miss. Same-credential repeats
+//     stay idempotent successes and are never this error.
 //
 // Normalization (TKT-102's rule, unchanged): the unit stores
 // NormalizeEmail(email) (TrimSpace+ToLower) as the anchor's lookup key
@@ -124,7 +131,9 @@ import (
 // Enrollment errors. Handlers map these onto the enrollment surface;
 // the messages are deliberately generic — they carry no email, slug,
 // token, tenant, or reason-site information, so every deny path is
-// indistinguishable on the wire.
+// indistinguishable on the wire. ErrEmailAlreadyTaken is the one
+// named exception: its message names the conflict class only, never
+// the address or the tenant.
 var (
 	// ErrEnrollmentDenied is the single generic denial every deny
 	// path collapses onto (unknown/inactive slug, missing/invalid
@@ -153,6 +162,22 @@ var (
 	// Nothing is written when this fires. TKT-103 owns its wire
 	// mapping and the pending-state storage/transitions.
 	ErrEnrollmentPendingApproval = errors.New("authz: enrollment pending approval")
+
+	// ErrEmailAlreadyTaken is the distinct cross-identity refusal
+	// (TKT-331i user ruling): the presented email's (tenant, blind
+	// tag) identity is ALREADY established in this tenant under a
+	// DIFFERENT credential (subject), so this second identity is
+	// refused with a named conflict instead of the generic denial —
+	// never silent success (converging onto the first identity) and
+	// never the generic invite miss (which would hide the duplicate
+	// from the legitimate second attempt). Same-credential repeats
+	// of the same identity are idempotent resumes and never return
+	// this. Scoped per tenant: the same email in ANOTHER tenant is
+	// an ordinary fresh success (ADR-025:105), never this error.
+	// No invite/token row is consumed when this fires (the ceremony
+	// refuses before any consume step). Handlers map it onto gRPC
+	// AlreadyExists ("email is already taken") → HTTP 409.
+	ErrEmailAlreadyTaken = errors.New("authz: email is already taken")
 )
 
 // MaxOpaqueRecordBytes mirrors the migration's
@@ -1502,13 +1527,18 @@ func requireActiveIdentity(ident TenantIdentity) (Role, error) {
 // unit's vocabulary: a denial stays the single generic denial (so an
 // invite failure, a credential conflict and an established identity in
 // another tenant are indistinguishable on the wire); a REQUEST
-// violation stays invalid; everything else — including a lookup
+// violation stays invalid; ErrEmailAlreadyTaken is PRESERVED distinct
+// (TKT-331i user ruling — the cross-identity duplicate must stay a
+// named conflict, never collapse onto the generic denial or the
+// invite miss); everything else — including a lookup
 // failure — is an outage (fail-closed, never a denial). Mirrors
 // mapEnrollmentStoreError for the anchor directory.
 func mapTenantCeremonyError(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, ErrEmailAlreadyTaken):
+		return err
 	case errors.Is(err, ErrEnrollmentDenied):
 		return ErrEnrollmentDenied
 	case errors.Is(err, ErrEnrollmentInvalid):

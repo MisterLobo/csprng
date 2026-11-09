@@ -193,9 +193,12 @@ type TenantIdentityStore interface {
 	//     ceremony): equal Record bytes → resume, converge onto the
 	//     established identity and keep its LoginID (one identity,
 	//     one credential — never a second account in one tenant);
-	//     different bytes → ErrEnrollmentDenied (a credential change
-	//     for an established identity is the clobber class; per-tenant
-	//     rotation is a separate surface, ADR-025:119).
+	//     different bytes → ErrEmailAlreadyTaken (TKT-331i user
+	//     ruling: the derived UserID comes from the anchor, i.e. the
+	//     validated (tenant, blind tag) of the presented email, so a
+	//     different credential presenting it is a DIFFERENT subject
+	//     claiming an established identity — a named cross-identity
+	//     conflict, not the generic denial; no row is consumed).
 	//   - no rows: insert users, then ident, then memberships.
 	EnsureIdentity(ctx context.Context, req TenantEnrollment) (TenantIdentity, bool, error)
 
@@ -709,14 +712,16 @@ func (s *InMemoryTenantIdentityStore) EnsureIdentity(_ context.Context, req Tena
 	// derived user id already carries an identity, so converge onto it
 	// and KEEP its login identifier (one identity, one credential).
 	// Equal bytes are the resume case (a crashed ceremony re-presents
-	// the same envelope); DIFFERENT bytes are a credential change for
-	// an established identity, which the TKT-102 clobber rule denies —
-	// per-tenant rotation/recovery is a separate surface (ADR-025:119
-	// N-credential UX, Deferred) and must not arrive as a silent
-	// overwrite of a live credential.
+	// the same envelope); DIFFERENT bytes are a different subject
+	// presenting the established (tenant, blind tag) identity — the
+	// TKT-331i cross-identity refusal (ErrEmailAlreadyTaken): a
+	// credential change for an established identity is the clobber
+	// class, and per-tenant rotation/recovery is a separate surface
+	// (ADR-025:119 N-credential UX, Deferred) that must not arrive
+	// as a silent overwrite of a live credential.
 	if established, ok := b.byUserID[req.UserID]; ok {
 		if subtle.ConstantTimeCompare(b.records[established], req.Record) != 1 {
-			return TenantIdentity{}, false, ErrEnrollmentDenied
+			return TenantIdentity{}, false, ErrEmailAlreadyTaken
 		}
 		roles := b.roles[req.UserID]
 		out := TenantIdentity{

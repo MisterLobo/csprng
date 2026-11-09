@@ -1022,8 +1022,11 @@ func validateTenantRole(role Role) error {
 //     deny (one identity, one credential).
 //  2. `ident` by derived user id: the re-run-ceremony case. Equal
 //     bytes → resume onto the established identity (its login id is
-//     kept); different → deny (a credential change is the clobber
-//     class, not a silent overwrite).
+//     kept); different → ErrEmailAlreadyTaken (TKT-331i: the derived
+//     id encodes the presented email's (tenant, blind tag), so a
+//     different credential is a different subject claiming the
+//     established identity — a named cross-identity conflict, not a
+//     silent overwrite and not the generic denial).
 //  3. Fresh materialization, ordered users → ident → memberships →
 //     party row (consumers for RoleConsumer, providers for
 //     RoleProvider / RoleIndependent, none otherwise), so the row
@@ -1061,7 +1064,7 @@ func ensureTenantIdentityTx(ctx context.Context, tx bun.Tx, req TenantEnrollment
 	switch {
 	case err == nil:
 		if subtle.ConstantTimeCompare(byUser.Record, req.Record) != 1 {
-			return TenantIdentity{}, false, ErrEnrollmentDenied
+			return TenantIdentity{}, false, ErrEmailAlreadyTaken
 		}
 		roles, rerr := tenantActiveRoles(ctx, tx, byUser.UserID)
 		if rerr != nil {

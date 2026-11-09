@@ -806,7 +806,9 @@ func TestEnrollPartialFailureResumes(t *testing.T) {
 }
 
 // Established tenant identities resist clobber: same email + same
-// tenant + different bytes denies and the original credential survives.
+// tenant + different bytes refuses with the distinct cross-identity
+// shape (TKT-331i user ruling) and the original credential survives.
+// Same email + same tenant + SAME bytes stays an idempotent resume.
 func TestEnrollClobberAttemptDenied(t *testing.T) {
 	h := newEnrollHarness()
 	_, ch := h.seedTenant("acme")
@@ -818,12 +820,29 @@ func TestEnrollClobberAttemptDenied(t *testing.T) {
 	if err != nil {
 		t.Fatalf("setup enroll: %v", err)
 	}
+	// Same identity, same bytes: idempotent resume, same login id.
+	again, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
+		Email: "victim@example.com", Audience: AudienceConsumer,
+		AppSlug: "acme", Record: original,
+	})
+	if err != nil {
+		t.Fatalf("same-identity repeat: %v", err)
+	}
+	if again.LoginID != first.LoginID {
+		t.Errorf("same-identity repeat forked the login id: %q vs %q", again.LoginID, first.LoginID)
+	}
+	// Different subject (different credential bytes) for the same
+	// email in the same tenant: the distinct 'email already taken'
+	// refusal — never the generic denial, never silent success.
 	_, err = Enroll(h.ctx, h.deps, EnrollmentRequest{
 		Email: "victim@example.com", Audience: AudienceConsumer,
 		AppSlug: "acme", Record: testRecordBytes("forged"),
 	})
-	if !errors.Is(err, ErrEnrollmentDenied) {
-		t.Fatalf("clobber: want denied, got %v", err)
+	if !errors.Is(err, ErrEmailAlreadyTaken) {
+		t.Fatalf("clobber: want email already taken, got %v", err)
+	}
+	if errors.Is(err, ErrEnrollmentDenied) {
+		t.Fatalf("clobber: cross-identity refusal must not be the generic denial, got %v", err)
 	}
 	ident, err := h.ident.LookupIdentity(h.ctx, ch, first.LoginID)
 	if err != nil {
@@ -834,6 +853,46 @@ func TestEnrollClobberAttemptDenied(t *testing.T) {
 	}
 	if got := h.ident.IdentityCount(ch); got != 1 {
 		t.Errorf("clobber attempt created a second identity: %d", got)
+	}
+}
+
+// TKT-331i user ruling, org-provider leg: Alice's invite accept lands
+// her established identity for user@example.com in the tenant; Bob's
+// own valid invite for the SAME email with a different credential is
+// refused as 'email already taken', and Bob's token is NOT consumed
+// (the ceremony refuses before the consume step, so his row stays
+// unaccepted).
+func TestEnrollCrossIdentityInviteTakenTokenNotConsumed(t *testing.T) {
+	h := newEnrollHarness()
+	_, ch := h.seedTenant("acme")
+	aliceToken := h.seedTenantInvite(ch, RoleProvider, "user@example.com", 24*time.Hour)
+	if _, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
+		Email: "user@example.com", Audience: AudienceOrgProvider,
+		AppSlug: "acme", InviteToken: aliceToken, Record: testRecordBytes("alice"),
+	}); err != nil {
+		t.Fatalf("alice enroll: %v", err)
+	}
+	bobToken := h.seedTenantInvite(ch, RoleProvider, "user@example.com", 24*time.Hour)
+	_, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
+		Email: "user@example.com", Audience: AudienceOrgProvider,
+		AppSlug: "acme", InviteToken: bobToken, Record: testRecordBytes("bob"),
+	})
+	if !errors.Is(err, ErrEmailAlreadyTaken) {
+		t.Fatalf("bob enroll: want email already taken, got %v", err)
+	}
+	if errors.Is(err, ErrEnrollmentDenied) || errors.Is(err, ErrInvitationNotFound) {
+		t.Fatalf("bob enroll: refusal must be the distinct taken shape, not generic: %v", err)
+	}
+	// Bob's token row was NOT consumed by the refused attempt.
+	row, lerr := h.ident.LookupTenantInvitation(h.ctx, ch, bobToken)
+	if lerr != nil {
+		t.Fatalf("bob token row lookup: %v", lerr)
+	}
+	if row.IsAccepted() {
+		t.Error("bob's invite token was consumed by the refused cross-identity attempt")
+	}
+	if got := h.ident.IdentityCount(ch); got != 1 {
+		t.Errorf("identities in tenant = %d, want 1 (only alice)", got)
 	}
 }
 

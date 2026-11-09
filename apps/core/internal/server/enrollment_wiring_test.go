@@ -601,6 +601,7 @@ func TestEnrollmentWiringErrorMapping(t *testing.T) {
 	}{
 		"invalid": {authz.ErrEnrollmentInvalid, codes.InvalidArgument, "invalid request"},
 		"denied":  {authz.ErrEnrollmentDenied, codes.Unauthenticated, "Authentication failed"},
+		"taken":   {authz.ErrEmailAlreadyTaken, codes.AlreadyExists, "email is already taken"},
 		"pending": {authz.ErrEnrollmentPendingApproval, codes.FailedPrecondition, "Authentication failed"},
 		" outage": {authz.ErrEnrollmentUnavailable, codes.Unavailable, "Authentication failed"},
 		"unknown": {errors.New("boom"), codes.Unavailable, "Authentication failed"},
