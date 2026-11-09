@@ -110,7 +110,7 @@ func TestQualifiedTenantTableNames(t *testing.T) {
 	db := bun.NewDB(sqldb, pgdialect.New())
 	defer db.Close()
 
-	names := []string{"bookings", "payment_events", "sessions", "providers", "consumers", "org_settings", "provider_schedules", "audit_log", "audit_log_outbox", "availability_blocks", "availability_overrides", "provider_settings", "org_booking_policies", "recording_artifacts", "users", "ident", "memberships", "invitations", "bootstrap_subject_links", "policy_overrides", "provider_embeddings", "search_audit_log", "orgs"}
+	names := []string{"provider_embeddings", "bookings", "payment_events", "sessions", "providers", "consumers", "org_settings", "provider_schedules", "audit_log", "audit_log_outbox", "availability_blocks", "availability_overrides", "provider_settings", "org_booking_policies", "recording_artifacts", "users", "ident", "memberships", "invitations", "bootstrap_subject_links", "policy_overrides", "search_audit_log", "orgs", "provider_evidence_submissions"}
 	models := TenantModels()
 	if len(models) != len(names) {
 		t.Fatalf("TenantModels() has %d entries, want %d", len(models), len(names))

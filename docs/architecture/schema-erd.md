@@ -420,6 +420,17 @@ erDiagram
         TEXT actor "NN"
         TIMESTAMPTZ created_at "NN"
     }
+    tenant_provider_evidence_submissions {
+        UUID id PK "DEFAULT gen_random_uuid()"
+        TEXT submission_key "NN UNIQUE, D6 dedup key"
+        TEXT email_lookup "NULL, no UNIQUE by design (ADR-040 D3 r9)"
+        BYTEA encrypted_email "NULL, tenant-KEK ciphertext"
+        TEXT requirement_set_key "NN"
+        TEXT status "NN, DEFAULT pending_review; pending_review|rejected only"
+        TEXT rejection_reason "NULL, set only on rejected"
+        TIMESTAMPTZ created_at "NN"
+        TIMESTAMPTZ updated_at "NN"
+    }
     tenant_bookings ||--o{ tenant_sessions : "logical booking_id UUID, no FK"
     tenant_bookings ||--o{ tenant_payment_events : "logical via booking_id UUID, no FK"
     tenant_providers ||--o{ tenant_bookings : "logical via provider_id UUID, no FK"

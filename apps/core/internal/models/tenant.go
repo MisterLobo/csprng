@@ -401,6 +401,9 @@ func TenantModels() []any {
 		// sentinel CHECK and the providers.org_id FK ride the
 		// tag-inexpressible registries below, not struct tags.
 		(*Orgs)(nil),
+		// TKT-331a: ADR-040 D3 pre-attach pending submission record
+		// (tenant.provider_evidence_submissions).
+		(*ProviderEvidenceSubmission)(nil),
 	}
 }
 
