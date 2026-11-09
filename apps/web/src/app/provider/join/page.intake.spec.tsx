@@ -209,3 +209,43 @@ test('renders missing key in alert region', async () => {
   const alert = await screen.findByRole('alert');
   expect(alert.textContent).toContain('license_expiry');
 });
+
+test('auto-release response token routes to the link page with ?token=', async () => {
+  mockFetch.mockResolvedValue(
+    intakeResponse({ requirements: [], attached: true }),
+  );
+  mockSubmit.mockResolvedValue(
+    intakeResponse({
+      requirements: [],
+      attached: true,
+      redemption_token: 'tok auto/1',
+    }),
+  );
+  render(<SelfJoinPage />);
+  fireEvent.change(await screen.findByLabelText(/email/i), {
+    target: { value: 'provider@example.com' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: /submit/i }));
+  await waitFor(() =>
+    expect(mockPush).toHaveBeenCalledWith(
+      '/auth/provider-invite-accept?token=tok%20auto%2F1',
+    ),
+  );
+});
+
+test('general response without a token keeps the profile route', async () => {
+  mockFetch.mockResolvedValue(
+    intakeResponse({ requirements: [], attached: true }),
+  );
+  mockSubmit.mockResolvedValue(
+    intakeResponse({ requirements: [], attached: true }),
+  );
+  render(<SelfJoinPage />);
+  fireEvent.change(await screen.findByLabelText(/email/i), {
+    target: { value: 'provider@example.com' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: /submit/i }));
+  await waitFor(() =>
+    expect(mockPush).toHaveBeenCalledWith('/provider/profile'),
+  );
+});

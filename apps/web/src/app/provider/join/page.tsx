@@ -54,6 +54,16 @@ export default function SelfJoinPage() {
         );
         return;
       }
+      // Auto-release (user ruling, TKT-331 parent): the minted
+      // redemption token rides the same response; consume it in
+      // this session at the link page (?token=). Absent on the
+      // general path, which keeps the profile route.
+      if (res.redemption_token) {
+        router.push(
+          `/auth/provider-invite-accept?token=${encodeURIComponent(res.redemption_token)}`,
+        );
+        return;
+      }
       router.push('/provider/profile');
     } catch (e) {
       setErrors([e instanceof JourneyApiError ? e.message : 'Unknown error']);

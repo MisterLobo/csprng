@@ -103,8 +103,12 @@ func approvalFixture(t *testing.T, mail *recordingMailer) (*Service, *fakeApprov
 func TestSendApprovalLinkMintsOneToken(t *testing.T) {
 	mail := &recordingMailer{}
 	svc, toks, _ := approvalFixture(t, mail)
-	if err := svc.SendApprovalLink(context.Background(), "key-1"); err != nil {
+	tok, err := svc.SendApprovalLink(context.Background(), "key-1")
+	if err != nil {
 		t.Fatalf("SendApprovalLink: %v", err)
+	}
+	if tok != "test-token-abc123" {
+		t.Errorf("returned token = %q, want the minted bare token (auto-release carries it in the response)", tok)
 	}
 	rows, _ := toks.TokensForSubmission(context.Background(), "key-1")
 	if len(rows) != 1 {
@@ -138,8 +142,8 @@ func TestSendApprovalLinkDecryptFailureFailsClosed(t *testing.T) {
 	svc.DecryptEmail = func(_ context.Context, _ string) (string, error) {
 		return "", errors.New("transit down")
 	}
-	if err := svc.SendApprovalLink(context.Background(), "key-1"); err == nil {
-		t.Fatal("SendApprovalLink: want a decrypt error, got nil")
+	if tok, err := svc.SendApprovalLink(context.Background(), "key-1"); err == nil || tok != "" {
+		t.Fatal("SendApprovalLink: want a decrypt error and no token, got nil/empty-violation")
 	}
 	rows, _ := toks.TokensForSubmission(context.Background(), "key-1")
 	if len(rows) != 0 {
@@ -159,8 +163,8 @@ func TestSendApprovalLinkDecryptFailureFailsClosed(t *testing.T) {
 func TestSendApprovalLinkSMTPFailureFailsClosed(t *testing.T) {
 	mail := &recordingMailer{err: errors.New("smtp down")}
 	svc, toks, _ := approvalFixture(t, mail)
-	if err := svc.SendApprovalLink(context.Background(), "key-1"); err == nil {
-		t.Fatal("SendApprovalLink: want an SMTP error, got nil")
+	if tok, err := svc.SendApprovalLink(context.Background(), "key-1"); err == nil || tok != "" {
+		t.Fatal("SendApprovalLink: want an SMTP error and no token, got nil/empty-violation")
 	}
 	rows, _ := toks.TokensForSubmission(context.Background(), "key-1")
 	if len(rows) != 0 {
@@ -183,10 +187,10 @@ func TestSendApprovalLinkRotation(t *testing.T) {
 		return "token-" + string(rune('0'+n)), nil
 	}
 	ctx := context.Background()
-	if err := svc.SendApprovalLink(ctx, "key-1"); err != nil {
+	if _, err := svc.SendApprovalLink(ctx, "key-1"); err != nil {
 		t.Fatalf("first send: %v", err)
 	}
-	if err := svc.SendApprovalLink(ctx, "key-1"); err != nil {
+	if _, err := svc.SendApprovalLink(ctx, "key-1"); err != nil {
 		t.Fatalf("second send: %v", err)
 	}
 	rows, _ := toks.TokensForSubmission(ctx, "key-1")
@@ -208,7 +212,7 @@ func TestSendApprovalLinkRotation(t *testing.T) {
 func TestSendApprovalLinkLogStripsToken(t *testing.T) {
 	mail := &recordingMailer{}
 	svc, _, logs := approvalFixture(t, mail)
-	if err := svc.SendApprovalLink(context.Background(), "key-1"); err != nil {
+	if _, err := svc.SendApprovalLink(context.Background(), "key-1"); err != nil {
 		t.Fatalf("SendApprovalLink: %v", err)
 	}
 	if len(*logs) == 0 {

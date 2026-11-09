@@ -97,13 +97,17 @@ type Deps struct {
 	// record (requiring pending_review) and the release deletes
 	// that record — the ADR's pinned order. A send failure
 	// fails the submission closed with the pending row intact
-	// and no grant minted (fail-closed, retryable). Nil skips
+	// and no grant minted (fail-closed, retryable). It returns
+	// the minted bare token for the auto-release caller to carry
+	// in the SAME SubmitEvidence response (user ruling, TKT-331
+	// parent); the plaintext lives only in that call's scope.
+	// Nil skips
 	// the send: production has no Bun adapter for the
 	// approval-send stores yet (journey approval_send.go is
 	// wired only in tests), so a nil hook degrades to
 	// release-without-notification rather than refusing the
 	// release.
-	SendApprovalLink func(ctx context.Context, submissionKey string) error
+	SendApprovalLink func(ctx context.Context, submissionKey string) (string, error)
 }
 
 // TenantIndustryReader is the tenant-vertical read seam for

@@ -176,6 +176,14 @@ export interface SubmitEvidenceRequest {
  */
 export interface SubmitEvidenceResponse {
   submission_id: string;
+  /**
+   * Bare redemption token minted at auto-release, present only on
+   * the EMPTY-set automatic-release path (user ruling, TKT-331
+   * parent). Omitted on the general pending_review path, whose
+   * response is unchanged. The web client consumes it in the same
+   * session at the link page (`?token=`).
+   */
+  redemption_token?: string;
 }
 
 /**

@@ -256,6 +256,15 @@ message SubmitEvidenceResponse {
   // ADR-040 D6; the value is the record's id, never a membership id —
   // no membership row exists pre-approval).
   string submission_id = 1;
+  // The bare redemption token minted by the approval-send on the
+  // EMPTY-set automatic-release path only (user ruling, TKT-331
+  // parent): the token minted at auto-release is sent along in the
+  // SAME response so the applicant's session can consume it at the
+  // link page (?token=) without waiting for the email. Empty on
+  // every other path (pending_review included) — the general path
+  // response is unchanged. The bare token is never persisted or
+  // logged; only its SHA-256 hash is stored (TKT-331e).
+  string redemption_token = 2;
 }
 
 message GetIntakeRequirementsRequest {

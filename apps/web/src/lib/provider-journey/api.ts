@@ -416,6 +416,13 @@ export interface IntakeResponse {
   requirements: IntakeRequirements[];
   missing: string[];
   attached: boolean;
+  /**
+   * Bare redemption token minted at auto-release (user ruling,
+   * TKT-331 parent). Present only on the SubmitEvidence POST
+   * response for the EMPTY-set automatic-release path; absent
+   * on the GET and on the general pending_review POST.
+   */
+  redemption_token?: string;
 }
 
 export interface IntakeRequest {

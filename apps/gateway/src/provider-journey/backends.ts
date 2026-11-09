@@ -597,7 +597,16 @@ export class ProviderJourneyGrpcBackend
           .submitEvidence(request, metadata)
           .pipe(timeout({ each: ctx.deadlineMs })),
       );
-      return { submission_id: response.submissionId };
+      return {
+        submission_id: response.submissionId,
+        // Auto-release only (user ruling, TKT-331 parent): the
+        // minted token rides the same response; empty on the
+        // general path, so the field is omitted there and that
+        // response is byte-unchanged.
+        ...(response.redemptionToken
+          ? { redemption_token: response.redemptionToken }
+          : {}),
+      };
     });
   }
 

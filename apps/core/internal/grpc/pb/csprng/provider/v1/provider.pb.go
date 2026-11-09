@@ -1608,9 +1608,18 @@ type SubmitEvidenceResponse struct {
 	// The pending submission record identifier (TKT-331c rename per
 	// ADR-040 D6; the value is the record's id, never a membership id —
 	// no membership row exists pre-approval).
-	SubmissionId  string `protobuf:"bytes,1,opt,name=submission_id,json=submissionId,proto3" json:"submission_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SubmissionId string `protobuf:"bytes,1,opt,name=submission_id,json=submissionId,proto3" json:"submission_id,omitempty"`
+	// The bare redemption token minted by the approval-send on the
+	// EMPTY-set automatic-release path only (user ruling, TKT-331
+	// parent): the token minted at auto-release is sent along in the
+	// SAME response so the applicant's session can consume it at the
+	// link page (?token=) without waiting for the email. Empty on
+	// every other path (pending_review included) — the general path
+	// response is unchanged. The bare token is never persisted or
+	// logged; only its SHA-256 hash is stored (TKT-331e).
+	RedemptionToken string `protobuf:"bytes,2,opt,name=redemption_token,json=redemptionToken,proto3" json:"redemption_token,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *SubmitEvidenceResponse) Reset() {
@@ -1646,6 +1655,13 @@ func (*SubmitEvidenceResponse) Descriptor() ([]byte, []int) {
 func (x *SubmitEvidenceResponse) GetSubmissionId() string {
 	if x != nil {
 		return x.SubmissionId
+	}
+	return ""
+}
+
+func (x *SubmitEvidenceResponse) GetRedemptionToken() string {
+	if x != nil {
+		return x.RedemptionToken
 	}
 	return ""
 }
@@ -1957,9 +1973,10 @@ const file_csprng_provider_v1_provider_proto_rawDesc = "" +
 	"\x05email\x18\x02 \x01(\tR\x05email\x1a;\n" +
 	"\rEvidenceEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"=\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"h\n" +
 	"\x16SubmitEvidenceResponse\x12#\n" +
-	"\rsubmission_id\x18\x01 \x01(\tR\fsubmissionId\"\x1e\n" +
+	"\rsubmission_id\x18\x01 \x01(\tR\fsubmissionId\x12)\n" +
+	"\x10redemption_token\x18\x02 \x01(\tR\x0fredemptionToken\"\x1e\n" +
 	"\x1cGetIntakeRequirementsRequest\"W\n" +
 	"\x13EvidenceRequirement\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +

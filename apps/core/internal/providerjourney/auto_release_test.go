@@ -2,9 +2,13 @@ package providerjourney
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"testing"
+	"time"
 
+	"github.com/csprng/core/internal/authz"
 	providerv1 "github.com/csprng/core/internal/grpc/pb/csprng/provider/v1"
 	"github.com/uptrace/bun"
 	"google.golang.org/grpc/codes"
@@ -55,6 +59,31 @@ func (f *fakeAutoRelease) AutoRelease(_ context.Context, _ *bun.DB, in AutoRelea
 	return nil
 }
 
+// fakeRedemptionStore is the in-memory authz.RedemptionTokenStore
+// for the accept-seam assertion: it serves the hash the
+// approval-send would have committed and consumes it once.
+type fakeRedemptionStore struct {
+	rows map[string]*authz.RedemptionTokenRecord
+}
+
+func (f *fakeRedemptionStore) FindTokenByHash(_ context.Context, hash string) (*authz.RedemptionTokenRecord, error) {
+	rec, ok := f.rows[hash]
+	if !ok {
+		return nil, nil
+	}
+	cp := *rec
+	return &cp, nil
+}
+
+func (f *fakeRedemptionStore) ConsumeToken(_ context.Context, hash string, now time.Time) error {
+	rec, ok := f.rows[hash]
+	if !ok {
+		return errors.New("fake: unknown hash")
+	}
+	rec.ConsumedAt = &now
+	return nil
+}
+
 // TestSubmitEvidenceTutoringAutoReleases — unregulated (empty
 // tutoring) POST auto-releases inline: membership verified with
 // the requirement-set key copied, provider active (the bookable
@@ -70,9 +99,9 @@ func TestSubmitEvidenceTutoringAutoReleases(t *testing.T) {
 	rel := newFakeAutoRelease(store)
 	s.deps.AutoRelease = rel
 	var sends []string
-	s.deps.SendApprovalLink = func(_ context.Context, key string) error {
+	s.deps.SendApprovalLink = func(_ context.Context, key string) (string, error) {
 		sends = append(sends, key)
-		return nil
+		return "minted-token-auto-1", nil
 	}
 
 	resp, err := s.SubmitEvidence(anonymousCtx(anonTenantA), &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: map[string]string{}})
@@ -81,6 +110,26 @@ func TestSubmitEvidenceTutoringAutoReleases(t *testing.T) {
 	}
 	if resp.GetSubmissionId() == "" {
 		t.Fatal("response id is empty, want the consumed record id")
+	}
+	// The minted redemption token rides the SAME response (user
+	// ruling): it is the bare token the approval-send committed
+	// as a hash, valid exactly once at the accept seam.
+	if got := resp.GetRedemptionToken(); got != "minted-token-auto-1" {
+		t.Fatalf("redemption_token = %q, want the minted token", got)
+	}
+	sum := sha256.Sum256([]byte("minted-token-auto-1"))
+	hash := hex.EncodeToString(sum[:])
+	redeemStore := &fakeRedemptionStore{rows: map[string]*authz.RedemptionTokenRecord{
+		hash: {TokenHash: hash, ExpiresAt: time.Now().Add(time.Hour)},
+	}}
+	prev := authz.ProviderRedemptionStore
+	authz.ProviderRedemptionStore = redeemStore
+	defer func() { authz.ProviderRedemptionStore = prev }()
+	if err := authz.RedeemProviderSubmission(context.Background(), hash); err != nil {
+		t.Fatalf("first redeem of the response token: %v", err)
+	}
+	if err := authz.RedeemProviderSubmission(context.Background(), hash); err == nil {
+		t.Fatal("second redeem succeeded, want the token valid exactly once")
 	}
 	if len(rel.calls) != 1 {
 		t.Fatalf("auto-release calls = %d, want exactly 1", len(rel.calls))
@@ -126,10 +175,15 @@ func TestSubmitEvidenceGeneralStaysPending(t *testing.T) {
 	rel := newFakeAutoRelease(store)
 	s.deps.AutoRelease = rel
 	sends := 0
-	s.deps.SendApprovalLink = func(_ context.Context, _ string) error { sends++; return nil }
+	s.deps.SendApprovalLink = func(_ context.Context, _ string) (string, error) { sends++; return "should-not-be-used", nil }
 
-	if _, err := s.SubmitEvidence(anonymousCtx(anonTenantA), &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: validBundle()}); err != nil {
+	genResp, err := s.SubmitEvidence(anonymousCtx(anonTenantA), &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: validBundle()})
+	if err != nil {
 		t.Fatalf("SubmitEvidence general: %v", err)
+	}
+	// General path response unchanged: no token field populated.
+	if tok := genResp.GetRedemptionToken(); tok != "" {
+		t.Errorf("redemption_token = %q, want empty on the pending_review path", tok)
 	}
 	if len(rel.calls) != 0 {
 		t.Errorf("auto-release calls = %d, want 0 on a non-empty set", len(rel.calls))
@@ -205,8 +259,8 @@ func TestSubmitEvidenceAutoSendFailureLeavesPending(t *testing.T) {
 	s := evidenceSvcSealIndustry(f, v, opener, &fakeSeal{}, &fakeIndustryReader{industry: "tutoring"})
 	rel := newFakeAutoRelease(store)
 	s.deps.AutoRelease = rel
-	s.deps.SendApprovalLink = func(_ context.Context, _ string) error {
-		return errors.New("fake: smtp down")
+	s.deps.SendApprovalLink = func(_ context.Context, _ string) (string, error) {
+		return "", errors.New("fake: smtp down")
 	}
 
 	_, err := s.SubmitEvidence(anonymousCtx(anonTenantA), &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: map[string]string{}})

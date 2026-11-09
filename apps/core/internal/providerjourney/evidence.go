@@ -257,11 +257,22 @@ func (s *Service) SubmitEvidence(ctx context.Context, req *providerv1.SubmitEvid
 	// submission stays reviewable, never half-released. The
 	// response id is the consumed record's id — byte-identical
 	// shape to the pending path (D6).
+	//
+	// The minted redemption token rides the SAME response on
+	// this path (user ruling): the send-before-release order
+	// means the bare token — committed to the store as a hash
+	// only — is carried in this call's scope only, never
+	// persisted or logged, and handed to the caller for the
+	// link page (?token=) in this session. A nil hook (prod:
+	// no Bun adapter yet) leaves the field empty.
+	redemptionToken := ""
 	if released {
 		if s.deps.SendApprovalLink != nil {
-			if err := s.deps.SendApprovalLink(ctx, submissionKey); err != nil {
+			tok, err := s.deps.SendApprovalLink(ctx, submissionKey)
+			if err != nil {
 				return nil, status.Error(codes.Unavailable, "verification store unavailable")
 			}
+			redemptionToken = tok
 		}
 		if err := s.deps.AutoRelease.AutoRelease(ctx, handle, AutoReleaseInput{
 			TenantID:          tc.TenantID,
@@ -272,7 +283,7 @@ func (s *Service) SubmitEvidence(ctx context.Context, req *providerv1.SubmitEvid
 			return nil, status.Error(codes.Unavailable, "verification store unavailable")
 		}
 	}
-	return &providerv1.SubmitEvidenceResponse{SubmissionId: record.ID.String()}, nil
+	return &providerv1.SubmitEvidenceResponse{SubmissionId: record.ID.String(), RedemptionToken: redemptionToken}, nil
 }
 
 // firstMetadataValueForEvidence returns the first non-empty

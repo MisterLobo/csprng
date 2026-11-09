@@ -25,8 +25,15 @@
 // validity: the commit consumes every prior unconsumed row for the
 // submission_key in the same step that inserts the one fresh row.
 //
-// The bare token is never persisted, never logged, never returned.
-// Log events pass through stripTokenFromLog before write.
+// The bare token is never persisted and never logged. Log events
+// pass through stripTokenFromLog before write. The ONE caller that
+// receives the bare token back is the empty-set automatic-release
+// path (user ruling, TKT-331 parent): SendApprovalLink returns it
+// so SubmitEvidence can carry it in the SAME response — the
+// plaintext lives only in that call's scope, between the send and
+// the response construction, and is committed to the store as a
+// hash only. Every other caller discards it (the email is the
+// delivery).
 package journey
 
 import (
@@ -111,34 +118,37 @@ func (s *Service) emitApprovalLog(event string) {
 
 // SendApprovalLink implements the D7 Step 2 approval-send unit.
 // A submission_key that names no pending_review record is a no-op
-// (nil error, no send, no token). A decrypt or SMTP failure aborts
-// with an error and retains no token row (fail-closed).
-func (s *Service) SendApprovalLink(ctx context.Context, submissionKey string) error {
+// (empty token, nil error, no send, no token). A decrypt or SMTP
+// failure aborts with an error and retains no token row
+// (fail-closed). On success it returns the minted bare token —
+// the auto-release caller carries it in its response; other
+// callers discard it.
+func (s *Service) SendApprovalLink(ctx context.Context, submissionKey string) (string, error) {
 	if s == nil || s.ApprovalSubmissions == nil || s.ApprovalTokens == nil {
-		return errors.New("journey: approval-send store unavailable")
+		return "", errors.New("journey: approval-send store unavailable")
 	}
 	pending, err := s.ApprovalSubmissions.FindPendingSubmission(ctx, submissionKey)
 	if err != nil {
-		return fmt.Errorf("journey: approval-send read pending: %w", err)
+		return "", fmt.Errorf("journey: approval-send read pending: %w", err)
 	}
 	if pending == nil || pending.Status != "pending_review" {
 		// Rejected or already-consumed record: no-op, never a send.
-		return nil
+		return "", nil
 	}
 	if len(pending.EncryptedEmail) == 0 {
 		// Fail-closed: no ciphertext, no send, no plaintext fallback.
-		return errors.New("journey: approval-send missing encrypted_email")
+		return "", errors.New("journey: approval-send missing encrypted_email")
 	}
 	// Decrypt at the SMTP boundary only; plaintext is discarded
 	// after Send and never cached or logged.
 	recipient, err := s.decryptEmail(ctx, string(pending.EncryptedEmail))
 	if err != nil {
 		s.emitApprovalLog("approval-send decrypt failed submission_key=" + submissionKey)
-		return fmt.Errorf("journey: approval-send decrypt: %w", err)
+		return "", fmt.Errorf("journey: approval-send decrypt: %w", err)
 	}
 	token, err := s.Cfg.newToken()
 	if err != nil {
-		return fmt.Errorf("journey: approval-send mint token: %w", err)
+		return "", fmt.Errorf("journey: approval-send mint token: %w", err)
 	}
 	now := s.clock()
 	sum := sha256.Sum256([]byte(token))
@@ -153,15 +163,15 @@ func (s *Service) SendApprovalLink(ctx context.Context, submissionKey string) er
 		"This link expires on " + row.ExpiresAt.UTC().Format(time.RFC3339) + ".\n"
 	if err := s.mailer().Send(ctx, recipient, "Invitation to join", body); err != nil {
 		s.emitApprovalLog("approval-send send failed submission_key=" + submissionKey)
-		return fmt.Errorf("journey: approval-send send: %w", err)
+		return "", fmt.Errorf("journey: approval-send send: %w", err)
 	}
 	// Commit: rotation consumes prior unconsumed rows and the one
 	// fresh row lands, atomically per the store contract. A store
 	// error here surfaces fail-closed; the email already sent is
 	// retryable via rotation re-issue.
 	if err := s.ApprovalTokens.CommitApprovalToken(ctx, row, now); err != nil {
-		return fmt.Errorf("journey: approval-send commit: %w", err)
+		return "", fmt.Errorf("journey: approval-send commit: %w", err)
 	}
 	s.emitApprovalLog("approval-send sent submission_key=" + submissionKey + " link=" + acceptURL)
-	return nil
+	return token, nil
 }
