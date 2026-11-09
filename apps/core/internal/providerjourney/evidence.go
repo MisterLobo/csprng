@@ -124,26 +124,36 @@ func (s *Service) SubmitEvidence(ctx context.Context, req *providerv1.SubmitEvid
 	// pending-record write goes through OpenTenant, and the
 	// membership-row seam it backs is not read on this leg (D6).
 	// The field stays wired (AC8 pins the production literal).
-	if s.deps.Engine == nil || s.deps.OpenTenant == nil {
+	// The industry reader is required for tenant-vertical
+	// resolution (TKT-331k follow-up): without it the vertical
+	// cannot be resolved fail-closed.
+	if s.deps.Engine == nil || s.deps.OpenTenant == nil || s.deps.TenantIndustry == nil {
 		return nil, status.Error(codes.Unavailable, "evidence intake unavailable")
 	}
 
-	// Resolve the requirement list from the tenancy-bound engine
-	// before any evidence validation. The server-selected vertical
-	// is the platform default; no applicant-declared vertical or
+	// Resolve the requirement list from the attached tenancy
+	// before any evidence validation: the vertical is the
+	// tenant row's declared vertical (authz.ResolveVerticalForTenancy
+	// + tenancy-bound Engine.Resolve, TKT-331k GET pattern), never
+	// the platform default. No applicant-declared vertical or
 	// industry is ever read. The landed Resolve's bool is the
 	// override HIT signal (precedence.go resolveLocked): false still
 	// carries a fully resolved set (selected/default/catalogue), so
-	// the set is consumed either way — but an empty requirement list
-	// is never accepted here, because the empty list is the
-	// automatic-release trigger and this transport must not fire it.
+	// the set is consumed either way. An unresolvable tenancy is the
+	// generic NOT_FOUND miss, byte-identical to the no-tenancy case.
+	// An empty resolved set (tutoring / ListNone) means NO evidence
+	// is required: validateEvidence is skipped and the submission
+	// proceeds on email alone. A non-empty set still validates the
+	// bundle strictly.
 	tenantID, _ := uuid.Parse(tc.TenantID)
-	set, _ := s.deps.Engine.Resolve(policy.OverrideKey{TenantID: tenantID, Vertical: policy.DefaultVertical}, "")
-	if len(set.Requirements) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "no requirement list in force")
+	_, set, err := authz.ResolveVerticalForTenancy(tenantID, s.deps.Engine, s.deps.TenantIndustry)
+	if err != nil {
+		return nil, status.Error(codes.NotFound, "not found")
 	}
-	if err := validateEvidence(req.GetEvidence(), set.Requirements); err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
+	if len(set.Requirements) > 0 {
+		if err := validateEvidence(req.GetEvidence(), set.Requirements); err != nil {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
 	}
 
 	// Open the tenant-scoped handle for the attached tenancy; it

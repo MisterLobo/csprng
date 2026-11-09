@@ -253,15 +253,20 @@ func evidenceSvc(f *fakeStore, v *fakeVerification, opener func(string) (*bun.DB
 	return evidenceSvcSeal(f, v, opener, &fakeSeal{})
 }
 
-func evidenceSvcSeal(f *fakeStore, v *fakeVerification, opener func(string) (*bun.DB, error), seal *fakeSeal) *Service {
+func evidenceSvcSealIndustry(f *fakeStore, v *fakeVerification, opener func(string) (*bun.DB, error), seal *fakeSeal, reader *fakeIndustryReader) *Service {
 	return NewService(Deps{
-		Store:        f,
-		Subject:      f,
-		Verification: v,
-		Engine:       policy.NewEngine(),
-		OpenTenant:   opener,
-		SealEmail:    seal.fn(),
+		Store:          f,
+		Subject:        f,
+		Verification:   v,
+		Engine:         policy.NewEngine(),
+		OpenTenant:     opener,
+		SealEmail:      seal.fn(),
+		TenantIndustry: reader,
 	})
+}
+
+func evidenceSvcSeal(f *fakeStore, v *fakeVerification, opener func(string) (*bun.DB, error), seal *fakeSeal) *Service {
+	return evidenceSvcSealIndustry(f, v, opener, seal, &fakeIndustryReader{industry: "general"})
 }
 
 const testEmail = "Applicant@Example.COM"
@@ -721,12 +726,13 @@ func TestSubmitEvidenceNilSealFailsClosed(t *testing.T) {
 	v := newFakeVerification()
 	store, opener, _ := newFakePending(t)
 	s := NewService(Deps{
-		Store:        f,
-		Subject:      f,
-		Verification: v,
-		Engine:       policy.NewEngine(),
-		OpenTenant:   opener,
-		SealEmail:    nil,
+		Store:          f,
+		Subject:        f,
+		Verification:   v,
+		Engine:         policy.NewEngine(),
+		OpenTenant:     opener,
+		SealEmail:      nil,
+		TenantIndustry: &fakeIndustryReader{industry: "general"},
 	})
 
 	_, err := s.SubmitEvidence(anonymousCtx(anonTenantA), &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: validBundle()})
@@ -769,4 +775,66 @@ func TestSubmitEvidenceDuplicateDoesNotReseal(t *testing.T) {
 	if store.inserts != 1 {
 		t.Errorf("inserts = %d, want exactly 1", store.inserts)
 	}
+}
+
+// TestSubmitEvidenceTutoringEmptySucceeds — unregulated (empty
+// tutoring) POST with no evidence succeeds: submission row is
+// created and email is sealed. Empty set means NO evidence
+// required; validateEvidence is skipped.
+func TestSubmitEvidenceTutoringEmptySucceeds(t *testing.T) {
+	f := seededFake()
+	v := newFakeVerification()
+	store, opener, opened := newFakePending(t)
+	seal := &fakeSeal{}
+	reader := &fakeIndustryReader{industry: "tutoring"}
+	s := evidenceSvcSealIndustry(f, v, opener, seal, reader)
+
+	resp, err := s.SubmitEvidence(anonymousCtx(anonTenantA), &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: map[string]string{}})
+	if err != nil {
+		t.Fatalf("SubmitEvidence tutoring empty: %v", err)
+	}
+	if resp.GetSubmissionId() == "" {
+		t.Fatal("response id is empty, want the pending record id")
+	}
+	if store.inserts != 1 {
+		t.Fatalf("inserts = %d, want exactly 1 pending record", store.inserts)
+	}
+	rec := store.rows[store.inserted[0][1].(string)]
+	if rec.status != "pending_review" {
+		t.Errorf("pending status = %q, want pending_review", rec.status)
+	}
+	if len(seal.calls) != 1 || seal.calls[0] != testEmailNormalized {
+		t.Fatalf("seal calls = %v, want exactly [%q]", seal.calls, testEmailNormalized)
+	}
+	if len(*opened) != 1 || (*opened)[0] != anonTenantA {
+		t.Errorf("OpenTenant tenants = %v, want [%s]", *opened, anonTenantA)
+	}
+	assertMembershipUntouched(t, v)
+}
+
+// TestSubmitEvidenceUnknownTenancyGenericDeny — an unresolvable
+// industry (unknown tenant) keeps the generic NOT_FOUND deny,
+// zero inserts, zero seals.
+func TestSubmitEvidenceUnknownTenancyGenericDeny(t *testing.T) {
+	f := seededFake()
+	v := newFakeVerification()
+	store, opener, _ := newFakePending(t)
+	seal := &fakeSeal{}
+	reader := &fakeIndustryReader{err: errors.New("row missing")}
+	s := evidenceSvcSealIndustry(f, v, opener, seal, reader)
+
+	_, err := s.SubmitEvidence(anonymousCtx(anonTenantA), &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: map[string]string{}})
+	if status.Code(err) != codes.NotFound {
+		t.Fatalf("unknown-tenancy code = %v, want NotFound", status.Code(err))
+	}
+	if status.Convert(err).Message() != "not found" {
+		t.Errorf("unknown-tenancy message = %q, want %q", status.Convert(err).Message(), "not found")
+	}
+	if store.inserts != 0 {
+		t.Errorf("inserts = %d, want zero writes", store.inserts)
+	}
+	if len(seal.calls) != 0 {
+		t.Errorf("seal calls = %v, want zero", seal.calls)
+	}
+	assertMembershipUntouched(t, v)
 }
