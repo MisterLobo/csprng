@@ -580,4 +580,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-331e](TKT-331e-redemption-token-store.md) | TKT-331e — Redemption-token store (Go-first) | feature | backend, database, security | done | P3 |
 | [TKT-331f](TKT-331f-approval-send-redemption-link-page.md) | TKT-331f — Approval-send + redemption + link page + admin view | feature | backend, security, frontend | done | P3 |
 | [TKT-331g](TKT-331g-async-post-activation-sync.md) | Async post-activation embeddings+graph sync — ProviderActivated outbox worker | feature | backend, database, architecture | open | P3 |
-| [TKT-332](TKT-332-anonymous-submit-evidence-slug-resolution.md) | Anonymous SubmitEvidence — Core-side in-process slug resolution (no new RPC) | bugfix | backend, security, architecture | draft | P1 |
+| [TKT-332](TKT-332-anonymous-submit-evidence-slug-resolution.md) | Anonymous SubmitEvidence — Core-side in-process slug resolution (no new RPC) | bugfix | backend, security, architecture | open | P1 |

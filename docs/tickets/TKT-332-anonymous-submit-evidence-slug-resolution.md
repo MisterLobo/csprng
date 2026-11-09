@@ -5,8 +5,8 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** backend, security, architecture
-- **Status:** draft
-- **Responsible agent:** project-manager
+- **Status:** open
+- **Responsible agent:** backend-lead
 - **Agents (lifecycle):** project-manager (PM, author/cutter); backend-lead (pending, implementer); backend-testing (pending, testing); devops-qa (pending, QA); backend-lead (pending, closer)
 - **Created:** 2026-11-09
 - **Linked sessions:** `docs/sessions/2026-11-09.md`
@@ -94,6 +94,7 @@ ADR-040 (accepted, 2026-11-08) rules the intake anonymous end-to-end (D1) with g
 | 2026-11-09 | Pass 2 fix 8 — `evidence_test.go:381` rewrite covered by a bar | Plan promised the rewrite but no AC grepped it, so it could be skipped silently. AC5 now bars `grep -c "x-tenant-slug" evidence_test.go` = 0 after (delete surface 4, renumber surface 5→4) | Uncovered promise (rejected: shipped test would keep asserting the old spoof surface) |
 | 2026-11-09 | Pass 2 fix 9 — `tenantSlug?` field + `server.go:1266` adapter pinned | The call-context field and the `FindBySlug`→`TenantSlugResolver` adapter shape were unwritten contract details. Pinned: `tenantSlug?: string \| undefined` at `service.ts:54-58`; adapter returns `("", false)` on not-found AND on any error (fail-closed, error logged not surfaced) | Leaving both to implementer discretion (rejected: drift between gateway field and Core seam is how the original seam broke) |
 | 2026-11-09 | Pass 2 fix 10 — Files touched populated with actual impl files | The table held only the ticket itself, so scope was ungradeable. Now lists every impl/spec file this ticket changes, plus the two explicitly-unchanged files (`main.ts`, `tenant-context.middleware.ts`) | Ticket-only table (rejected: reviewers cannot bound the change) |
+| 2026-11-09 | Pass 2 dual ACCEPT — promote draft to open | Technical ACCEPT grade B and Lifecycle ACCEPT at fix 46ff64411 (verdicts deleg_b7000ac0); 0 of 7 ACs ticked, no code; pass counter 2 of 10 | Hold (rejected: both lanes ACCEPT, floor is B-minus) |
 
 ## Acceptance criteria
 
@@ -126,6 +127,7 @@ Commands run and their evidence (implementer pastes outputs at close):
 | <YYYY-MM-DD> | <qa agent> | Static gate: `go vet ./...` | <exit 0, no findings> |
 | <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings, each with its evidence> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `<doc-integrity command>`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten; `(est.)` sections untouched> |
+| 2026-11-09 | project-manager | Promotion pre-flight pass 2 — technical ACCEPT grade B, lifecycle ACCEPT | Overall ACCEPT; fix 46ff64411, cut f7aaa4899; Status draft to open; pass 2 of 10 |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
 
 ## Risks / open questions
