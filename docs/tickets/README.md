@@ -579,4 +579,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-331d](TKT-331d-293j-removal-mint-web-rename.md) | TKT-331d — 293j supersession + 293g removal + mint removal + web rename | feature | backend, security, frontend | open | P3 |
 | [TKT-331e](TKT-331e-redemption-token-store.md) | TKT-331e — Redemption-token store (Go-first) | feature | backend, database, security | in-progress | P3 |
 | [TKT-331f](TKT-331f-approval-send-redemption-link-page.md) | TKT-331f — Approval-send + redemption + link page + admin view | feature | backend, security, frontend | in-progress | P3 |
-| [TKT-331g](TKT-331g-async-post-activation-sync.md) | Async post-activation embeddings+graph sync — ProviderActivated outbox worker | feature | backend, database, architecture | draft | P3 |
+| [TKT-331g](TKT-331g-async-post-activation-sync.md) | Async post-activation embeddings+graph sync — ProviderActivated outbox worker | feature | backend, database, architecture | open | P3 |

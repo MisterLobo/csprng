@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, database, architecture
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-dev
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer) (pending); backend-testing (pending); backend-qa (pending); backend-lead (closer) (pending)
 - **Created:** 2026-11-09
@@ -93,6 +93,7 @@ Committed verdicts (each carries `file:function` or NOT PRESENT with owner; no i
 | 2026-11-09 | Pass-2 fix: AC8 re-pinned to model/migration grep bars + hermetic worker-dedupe (option (a)); AC2 placeholder replaced with executable globs; AC1 split per file; AC9 given a `--- PASS` count ≥ 61; new AC11–AC14 close the ERD / `.down.sql`+binary / not-active-processed / payload-default coverage gaps | A hermetic fake-DB insert test proves the fake's `ON CONFLICT`, not the SQL constraint (fake-only circularity); AC2's `<that file>` was not executable; AC1's combined `rg` could pass with one file missing; AC9's bare `go test` passes on a deleted suite | pgtest venue-backed constraint test naming port 15432 (option (b), rejected for this slice: it makes the AC suite venue-dependent and contradicts Plan step 4's hermetic rule — recorded as a deferred follow-up instead) |
 | 2026-11-09 | Pass-2 fix: added the test-files row to Files touched (`internal/providersync/*_test.go`) | Plan step 4 promises hermetic tests and AC3–AC8/AC13 name them, but no Files-touched row owned them | Leaving the gap (rejected: an unowned promised artifact fails the Files-touched↔Plan consistency check) |
 | 2026-11-09 | Reparented TKT-332 → TKT-331g, lettered child of parent TKT-331 (file rename `TKT-331g-async-post-activation-sync.md`; Status stays draft, no AC ticked, no code, ADR-040 untouched) | User-agreed that the 331 family is not ADR-exclusive: the async post-activation sync rides the D4 release transaction inside the family, so it takes the 331g letter, shares numeric 331 by design (the uniqueness gate excludes lettered children, so 331g/331 coexist), and 332 is gone. This row supersedes the "Cut as TKT-332" row above (kept, append-only) | Top-level TKT-332 — rejected: it sits outside the family whose D4 release transaction produces its trigger event, losing family sequencing and the parent's composed close bar. Rewriting the cut rows or the historical cut commit 59a008f9a (which keeps `Refs: TKT-332`) — rejected: decision logs and landed history are append-only; the reparenting is recorded here and in the parent's subticket map + README instead |
+| 2026-11-09 | Promoted draft to open on pass-2 dual ACCEPT (promotion pass 2 of max 10): technical ACCEPT grade B+, lifecycle ACCEPT at HEAD e5fcf5cf, fix SHAs 59a008f9 / 819f799b3 / e5fcf5cf | Both lanes verified all pass-1 fixes by execution at HEAD (re-pins :473 and :84-87 and :100-104, int32 to float32 conversion, Deps.Persist adapter, status re-read select list, PollOnce marking, tenant discovery, per-batch CreateGraph, AC8 option a) and the worse-lane rule governs, so dual ACCEPT promotes; Responsible agent backend-dev per Plan, no AC ticked, no code | Holding in draft (rejected: both lanes ACCEPT and the B-minus floor is met); promoting without the audit verdict row (rejected: the header alone cannot show the pre-flight happened) |
 
 ## Acceptance criteria
 
@@ -126,6 +127,7 @@ go vet ./...  → <exit 0>
 | Date | Owner | Gate / commit | Result + refs |
 | --- | ----- | ------------- | ------------- |
 | 2026-11-09 | project-manager | Ticket cut (draft, no code) | Next free number 332 verified by `ls docs/tickets`; anchors verified by grep; no AC ticked, no promotion |
+| 2026-11-09 | project-manager | Promotion: pass-2 dual ACCEPT at HEAD e5fcf5cf | Technical ACCEPT grade B+ and lifecycle ACCEPT; cut 59a008f9, pass-2 fix 819f799b3, reparent e5fcf5cf; Status draft to open, README mirrored, no AC ticked, no code |
 | <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary, coverage %> |
 | <YYYY-MM-DD> | <qa agent> | Static gate: `go vet ./...` | <exit 0, no findings> |
 | <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings, each with its evidence> |
