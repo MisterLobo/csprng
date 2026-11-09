@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>
+      Error / Empty / Offline States — Flutter Mobile DR · CSPRNG Design
+    </title>
+    <style>
+      :root {
+        --p600: #667eea;
+        --p700: #764ba2;
+        --g50: #f9fafb;
+        --g100: #f3f4f6;
+        --g200: #e5e7eb;
+        --g300: #d1d5db;
+        --g500: #6b7280;
+        --g700: #374151;
+        --g800: #1f2937;
+        --g900: #111827;
+        --ok: #059669;
+        --warn: #b45309;
+        --err: #dc2626;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: var(--g100);
+        color: var(--g800);
+        line-height: 1.5;
+        padding: 32px 16px;
+      }
+      .shell {
+        max-width: 420px;
+        margin: 0 auto;
+      }
+      .phone {
+        background: #fff;
+        border: 1px solid var(--g200);
+        border-radius: 20px;
+        padding: 20px 16px 24px;
+        min-height: 640px;
+      }
+      .skip {
+        font-size: 12px;
+        color: var(--p600);
+      }
+      h1 {
+        font-size: 22px;
+        color: var(--g900);
+        margin: 8px 0 4px;
+      }
+      .state {
+        border: 1px solid var(--g200);
+        border-radius: 12px;
+        padding: 16px;
+        margin-bottom: 12px;
+      }
+      .state h2 {
+        font-size: 14px;
+        color: var(--g900);
+        margin-bottom: 4px;
+      }
+      .state p {
+        font-size: 13px;
+        color: var(--g700);
+      }
+      .state .act {
+        margin-top: 10px;
+      }
+      .btn {
+        display: inline-block;
+        padding: 10px 16px;
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 700;
+        text-decoration: none;
+        cursor: pointer;
+        min-height: 44px;
+        border: none;
+        font-family: inherit;
+      }
+      .primary {
+        background: linear-gradient(135deg, var(--p600), var(--p700));
+        color: #fff;
+      }
+      .ghost {
+        background: #fff;
+        color: var(--p600);
+        border: 1px solid var(--p600);
+      }
+      .btn:focus-visible {
+        outline: 2px solid var(--p600);
+        outline-offset: 2px;
+      }
+      .banner {
+        background: #fffbeb;
+        border: 1px solid #fcd34d;
+        color: #78350f;
+        border-radius: 10px;
+        padding: 10px 12px;
+        font-size: 13px;
+        margin-bottom: 12px;
+      }
+      .err {
+        background: #fef2f2;
+        border-color: #fecaca;
+      }
+      .err p {
+        color: #7f1d1d;
+      }
+      .spec {
+        margin-top: 20px;
+        font-size: 13px;
+      }
+      .spec h2 {
+        font-size: 15px;
+        color: var(--g900);
+        margin: 16px 0 6px;
+      }
+      .spec ul {
+        padding-left: 20px;
+      }
+      .note {
+        font-size: 12px;
+        color: var(--g500);
+      }
+      footer {
+        font-size: 12px;
+        color: var(--g500);
+        margin-top: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <a class="skip" href="#main">Skip to content</a>
+      <main class="phone" id="main">
+        <p class="note">
+          06 · Error / empty / offline · <a href="overview.html">← Overview</a>
+        </p>
+        <h1>When things go wrong</h1>
+        <p class="note" style="margin-bottom: 16px">
+          Each card below is a distinct state on an existing surface — not a
+          separate screen.
+        </p>
+
+        <div class="banner" role="status">
+          You’re offline. Messages you send will be queued and encrypted on
+          reconnect.
+        </div>
+
+        <div class="state">
+          <h2>Empty — no conversations yet</h2>
+          <p>
+            No chats to show. Invite a contact or start from a booking — new 1:1
+            threads appear here once their encrypted session is established.
+          </p>
+          <div class="act">
+            <a class="btn primary" href="chat-list.html">Browse contacts</a>
+          </div>
+        </div>
+
+        <div class="state">
+          <h2>Offline — queued sends</h2>
+          <p>
+            Composer stays usable. Queued messages show a clock marker (not a
+            sent tick) and seal in order when connectivity returns. Nothing is
+            sent in plaintext as a fallback.
+          </p>
+          <div class="act">
+            <span class="btn ghost">3 queued · will send on reconnect</span>
+          </div>
+        </div>
+
+        <div class="state err">
+          <h2>Couldn’t decrypt a message</h2>
+          <p>
+            This message couldn’t be opened. It has not been shown or stored in
+            readable form. Retry after the session rekeys, or report it — never
+            fall back to an unencrypted copy.
+          </p>
+          <div class="act">
+            <button class="btn primary" type="button">Retry</button>
+            <button class="btn ghost" type="button">Report a problem</button>
+          </div>
+        </div>
+
+        <div class="state err">
+          <h2>Verification mismatch</h2>
+          <p>
+            The peer’s key changed unexpectedly. Sending is paused for this
+            conversation until you re-verify. This is the correct fail-closed
+            behaviour — not an error to dismiss.
+          </p>
+          <div class="act">
+            <a class="btn primary" href="chat-1to1.html">Re-verify now</a>
+          </div>
+        </div>
+
+        <div class="state err">
+          <h2>Native layer not ready / session ended</h2>
+          <p>
+            The secure session is still initialising, or has ended and its keys
+            have been zeroized. Wait for it to be ready, or start a new session
+            — old keys are never reused.
+          </p>
+          <div class="act">
+            <button class="btn ghost" type="button">Try again</button>
+          </div>
+        </div>
+
+        <section class="spec" aria-label="Wireframe and interaction spec">
+          <h2>Wireframe-in-words</h2>
+          <ul>
+            <li>
+              Offline = banner + queued markers on the thread. Empty = centred
+              message + one primary action on the list. Decrypt/verify/init
+              failures = inline card in the affected thread (or list row), each
+              with exactly one primary recovery action.
+            </li>
+          </ul>
+          <h2>Interaction spec</h2>
+          <ul>
+            <li>
+              Every failure state names the next action in plain words; none
+              shows raw crypto errors, stack traces, or key material.
+            </li>
+            <li>
+              Decrypt failure never offers plaintext fallback. Verification
+              mismatch pauses sending until re-verified (fail-closed).
+              Session-ended never reuses zeroized keys (ADR-033 Revised D9).
+            </li>
+            <li>
+              Offline queue preserves send order; on reconnect, queued frames
+              seal through the same DR path (AC2) before their ticks appear.
+            </li>
+          </ul>
+          <h2>Layout &amp; usability</h2>
+          <ul>
+            <li>
+              Same 420px column; recovery actions are full-width where space
+              allows, ≥44px targets, text-first (icon never carries meaning
+              alone).
+            </li>
+          </ul>
+          <p class="note">
+            Traceability: AC2 failure paths (seal/open, DH rotation) and the AC4
+            interop failure mode (frame that does not reproduce the web DR).
+            Reconnect posture follows ADR-033 Revised D7 (fresh keys on
+            reconnect, session persists).
+          </p>
+        </section>
+      </main>
+      <footer>
+        Design-only mockup · TKT-249c UI slice ·
+        <a href="overview.html">Overview</a> · No production code.
+      </footer>
+    </div>
+  </body>
+</html>

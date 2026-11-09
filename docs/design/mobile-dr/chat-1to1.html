@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>1:1 Chat + Verification — Flutter Mobile DR · CSPRNG Design</title>
+    <style>
+      :root {
+        --p600: #667eea;
+        --p700: #764ba2;
+        --g50: #f9fafb;
+        --g100: #f3f4f6;
+        --g200: #e5e7eb;
+        --g300: #d1d5db;
+        --g500: #6b7280;
+        --g700: #374151;
+        --g800: #1f2937;
+        --g900: #111827;
+        --ok: #059669;
+        --warn: #b45309;
+        --err: #dc2626;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: var(--g100);
+        color: var(--g800);
+        line-height: 1.5;
+        padding: 32px 16px;
+      }
+      .shell {
+        max-width: 420px;
+        margin: 0 auto;
+      }
+      .phone {
+        background: #fff;
+        border: 1px solid var(--g200);
+        border-radius: 20px;
+        padding: 16px 16px 20px;
+        min-height: 680px;
+        display: flex;
+        flex-direction: column;
+      }
+      .skip {
+        font-size: 12px;
+        color: var(--p600);
+      }
+      .top {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--g100);
+      }
+      .back {
+        font-size: 20px;
+        color: var(--p600);
+        text-decoration: none;
+        padding: 8px;
+      }
+      .who {
+        flex: 1;
+      }
+      .who b {
+        color: var(--g900);
+        display: block;
+        font-size: 15px;
+      }
+      .who span {
+        font-size: 12px;
+        color: var(--ok);
+      }
+      .dr {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        background: var(--g50);
+        border: 1px solid var(--g200);
+        border-radius: 10px;
+        padding: 10px 12px;
+        font-size: 12.5px;
+        margin: 10px 0;
+      }
+      .dr b {
+        color: var(--g900);
+      }
+      .dr button {
+        background: #fff;
+        border: 1px solid var(--p600);
+        color: var(--p600);
+        border-radius: 8px;
+        padding: 6px 12px;
+        font-weight: 700;
+        font-size: 12px;
+        min-height: 36px;
+        cursor: pointer;
+        font-family: inherit;
+      }
+      .dr button:focus-visible,
+      .verify button:focus-visible,
+      .composer input:focus-visible,
+      .composer button:focus-visible {
+        outline: 2px solid var(--p600);
+        outline-offset: 2px;
+      }
+      .msgs {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 6px 0;
+      }
+      .msg {
+        max-width: 78%;
+        padding: 10px 12px;
+        border-radius: 16px;
+        font-size: 14px;
+      }
+      .them {
+        background: var(--g100);
+        color: var(--g900);
+        border-bottom-left-radius: 4px;
+        align-self: flex-start;
+      }
+      .me {
+        background: linear-gradient(135deg, var(--p600), var(--p700));
+        color: #fff;
+        border-bottom-right-radius: 4px;
+        align-self: flex-end;
+      }
+      .meta {
+        font-size: 10.5px;
+        color: var(--g500);
+        align-self: flex-start;
+      }
+      .meta.me {
+        align-self: flex-end;
+      }
+      .composer {
+        display: flex;
+        gap: 8px;
+        padding-top: 10px;
+        border-top: 1px solid var(--g100);
+      }
+      .composer input {
+        flex: 1;
+        padding: 10px 14px;
+        border: 1px solid var(--g300);
+        border-radius: 999px;
+        font-size: 14px;
+        min-height: 44px;
+        font-family: inherit;
+      }
+      .composer button {
+        width: 44px;
+        height: 44px;
+        border: none;
+        border-radius: 50%;
+        background: linear-gradient(135deg, var(--p600), var(--p700));
+        color: #fff;
+        font-size: 16px;
+        cursor: pointer;
+      }
+      .verify {
+        border: 1px solid var(--g200);
+        border-radius: 12px;
+        padding: 14px;
+        margin-top: 12px;
+        background: #fff;
+      }
+      .verify h2 {
+        font-size: 14px;
+        color: var(--g900);
+        margin-bottom: 6px;
+      }
+      .verify code {
+        display: block;
+        background: var(--g50);
+        border: 1px dashed var(--g300);
+        border-radius: 8px;
+        padding: 10px;
+        font-size: 12px;
+        word-break: break-all;
+        margin: 8px 0;
+      }
+      .verify .row {
+        display: flex;
+        gap: 8px;
+      }
+      .verify button {
+        flex: 1;
+        padding: 10px;
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+        min-height: 44px;
+        font-family: inherit;
+      }
+      .verify .okb {
+        background: var(--ok);
+        color: #fff;
+        border: none;
+      }
+      .verify .badb {
+        background: #fff;
+        color: var(--err);
+        border: 1px solid var(--err);
+      }
+      .spec {
+        margin-top: 20px;
+        font-size: 13px;
+      }
+      .spec h2 {
+        font-size: 15px;
+        color: var(--g900);
+        margin: 16px 0 6px;
+      }
+      .spec ul {
+        padding-left: 20px;
+      }
+      .note {
+        font-size: 12px;
+        color: var(--g500);
+      }
+      footer {
+        font-size: 12px;
+        color: var(--g500);
+        margin-top: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <a class="skip" href="#main">Skip to content</a>
+      <main class="phone" id="main">
+        <p class="note">
+          03 · 1:1 chat + verification · <a href="overview.html">← Overview</a>
+        </p>
+        <div class="top">
+          <a class="back" href="chat-list.html" aria-label="Back to chat list"
+            >←</a
+          >
+          <div class="who">
+            <b>Alice Chen</b><span>● Verified · epoch 12</span>
+          </div>
+          <a
+            href="session-setup.html"
+            style="
+              font-size: 13px;
+              font-weight: 700;
+              color: var(--p600);
+              text-decoration: none;
+              padding: 8px;
+            "
+            >Call</a
+          >
+        </div>
+
+        <div class="dr" role="status">
+          <span><b>Encrypted</b> · DR epoch 12 · verified with web client</span>
+          <button type="button">Verify</button>
+        </div>
+
+        <div class="msgs">
+          <div class="msg them">Can you confirm the booking details?</div>
+          <div class="meta">09:38</div>
+          <div class="msg me">Yes — Tuesday 3pm, as discussed.</div>
+          <div class="meta me">09:39 · sealed</div>
+          <div class="msg them">Perfect. Talk then.</div>
+          <div class="meta">09:40</div>
+        </div>
+
+        <div class="composer">
+          <input type="text" placeholder="Message…" aria-label="Message" />
+          <button type="button" aria-label="Send">➤</button>
+        </div>
+
+        <section class="verify" aria-label="Verification sheet">
+          <h2>Verify this conversation</h2>
+          <p style="font-size: 13px">
+            Compare this fingerprint with Alice on another channel (in person or
+            a known-good device). It must match exactly.
+          </p>
+          <code
+            >sign_pub fingerprint — display format TBD by TKT-249a (not invented
+            here)</code
+          >
+          <div class="row">
+            <button class="okb" type="button">They match</button>
+            <button class="badb" type="button">Report a problem</button>
+          </div>
+          <p class="note" style="margin-top: 8px">
+            “They match” pins the peer’s per-session verify key for this
+            session. “Report a problem” stops sending and flags the thread — it
+            never retries silently on a mismatch.
+          </p>
+        </section>
+
+        <section class="spec" aria-label="Wireframe and interaction spec">
+          <h2>Wireframe-in-words</h2>
+          <ul>
+            <li>
+              Header (back, name, presence), DR-status strip (encrypted · epoch
+              · Verify), message column, composer. Verification sheet expands
+              below the strip (or as a sheet on the real app) without covering
+              the composer.
+            </li>
+          </ul>
+          <h2>Interaction spec</h2>
+          <ul>
+            <li>
+              Strip states: <i>Establishing…</i> →
+              <i>Encrypted · unverified</i> → <i>Verified · epoch N</i>;
+              transient <i>Rekeying…</i> during DH rotation;
+              <i>Needs attention</i> on open failure (states.html). Epoch
+              advances quietly — no toast per epoch.
+            </li>
+            <li>
+              Verify sheet: shows the pinned per-session
+              <code>sign_pub</code> fingerprint (TOFU — first-seen key pinned
+              for the OPAQUE-authenticated session, per ADR-033 Revised D1).
+              Fingerprint <i>encoding</i> is TBD by TKT-249a; this mock
+              deliberately does not invent one.
+            </li>
+            <li>
+              “Verified with web client” in the strip is the visible outcome of
+              TKT-249c AC4 byte-exact interop — it asserts a state, never shows
+              vectors or keys.
+            </li>
+          </ul>
+          <h2>Layout &amp; usability</h2>
+          <ul>
+            <li>
+              Composer stays pinned at the bottom with ≥44px targets; strip is
+              one line, wraps on narrow screens; verification actions are
+              full-width stacked on small widths. Status by text, not colour
+              alone.
+            </li>
+          </ul>
+          <p class="note">
+            Traceability: AC2 (seal/open, epoch advance, DH rotation) and AC4
+            (web interop state). ADR-033 Revised D1/D2 concepts shown
+            generically; chat-leg parameters are a separate ADR and are not
+            stated here.
+          </p>
+        </section>
+      </main>
+      <footer>
+        Design-only mockup · TKT-249c UI slice ·
+        <a href="overview.html">Overview</a> · No production code.
+      </footer>
+    </div>
+  </body>
+</html>
