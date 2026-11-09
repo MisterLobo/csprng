@@ -292,7 +292,7 @@ test('ceremony success -> profile enabled when cached token present', async () =
   render(<SelfJoinPage />);
   await waitFor(() => expect(screen.getByDisplayValue('Maya')).toBeTruthy());
   expect(getCachedToken()).toBe('minted-jwt');
-  expect(mockGetProfile).toHaveBeenCalled();
+  expect(mockGetProfile).toHaveBeenCalledWith('minted-jwt');
   // Profile saves through the API client from the wizard stage.
   mockSaveProfile.mockResolvedValue({
     ...profile,
@@ -305,6 +305,7 @@ test('ceremony success -> profile enabled when cached token present', async () =
   await waitFor(() =>
     expect(mockSaveProfile).toHaveBeenCalledWith(
       expect.objectContaining({ display_name: 'Maya Updated' }),
+      'minted-jwt',
     ),
   );
   await screen.findByText(/^Saved$/i);

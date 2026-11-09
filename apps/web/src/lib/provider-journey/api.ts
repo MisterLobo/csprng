@@ -216,25 +216,39 @@ export const providerApi = {
   },
 
   // Profile.
-  async getProfile(): Promise<ProviderProfile> {
+  async getProfile(bearer?: string | null): Promise<ProviderProfile> {
     return request<ProviderProfile>('/provider/profile', {
       method: 'GET',
+      bearer,
     });
   },
-  async saveProfile(profile: ProviderProfile): Promise<ProviderProfile> {
+  async saveProfile(
+    profile: ProviderProfile,
+    bearer?: string | null,
+  ): Promise<ProviderProfile> {
     return request<ProviderProfile>('/provider/profile', {
       method: 'PUT',
       body: profile,
+      bearer,
     });
   },
-  async upsertProfile(profile: ProviderProfile): Promise<ProviderProfile> {
-    return this.saveProfile(profile);
+  async upsertProfile(
+    profile: ProviderProfile,
+    bearer?: string | null,
+  ): Promise<ProviderProfile> {
+    return this.saveProfile(profile, bearer);
   },
-  async updateProfile(profile: ProviderProfile): Promise<ProviderProfile> {
-    return this.saveProfile(profile);
+  async updateProfile(
+    profile: ProviderProfile,
+    bearer?: string | null,
+  ): Promise<ProviderProfile> {
+    return this.saveProfile(profile, bearer);
   },
-  async createProfile(profile: ProviderProfile): Promise<ProviderProfile> {
-    return this.saveProfile(profile);
+  async createProfile(
+    profile: ProviderProfile,
+    bearer?: string | null,
+  ): Promise<ProviderProfile> {
+    return this.saveProfile(profile, bearer);
   },
 
   // Availability list/settings.

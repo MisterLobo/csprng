@@ -94,6 +94,28 @@ describe('provider-journey client (TKT-293c)', () => {
     expect(second).not.toBe(first);
   });
 
+  it('TestProfileCallsSendBearer — getProfile/saveProfile attach Authorization: Bearer', async () => {
+    const profile = {
+      display_name: 'Maya',
+      bio: 'Hello bio',
+      avatar_url: '',
+      service_types: [],
+      timezone: 'America/Los_Angeles',
+    };
+
+    await providerApi.getProfile('core-jwt-1');
+    await providerApi.saveProfile(profile, 'core-jwt-1');
+
+    expect(capturedCalls).toHaveLength(2);
+    expect(capturedCalls[0].url).toBe('/api/provider-journey/provider/profile');
+    expect(capturedCalls[0].method).toBe('GET');
+    expect(capturedCalls[0].headers['Authorization']).toBe('Bearer core-jwt-1');
+    expect(capturedCalls[1].url).toBe('/api/provider-journey/provider/profile');
+    expect(capturedCalls[1].method).toBe('PUT');
+    expect(capturedCalls[1].headers['Authorization']).toBe('Bearer core-jwt-1');
+    expect(capturedCalls[1].body).toBe(JSON.stringify(profile));
+  });
+
   it('TestFiveDeferredContractsAreServed — zero NOT_YET_SERVED markers, the five wave-2 methods present with no marker in context', () => {
     const markers = apiSource
       .split('\n')

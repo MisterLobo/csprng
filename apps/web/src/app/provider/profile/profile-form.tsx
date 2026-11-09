@@ -6,6 +6,7 @@ import {
   providerApi,
   type ProviderProfile,
 } from '@/lib/provider-journey/api';
+import { getCachedToken } from '@/lib/token-store';
 
 const TIMEZONES = [
   'America/New_York',
@@ -90,8 +91,14 @@ export function ProfileForm({
     async function load() {
       setLoading(true);
       setError(null);
+      // The bearer lives only in the in-memory token cache; after a hard
+      // refresh it is null and the route redirects to the wizard
+      // (profile/page.tsx) — never send an unauthenticated profile
+      // request, it can only 401.
+      const bearer = getCachedToken();
+      if (!bearer) return;
       try {
-        const data = await providerApi.getProfile();
+        const data = await providerApi.getProfile(bearer);
         if (!active) return;
         // Preserve the saved timezone; the detected zone is only the
         // fallback when the server has none.
@@ -132,8 +139,14 @@ export function ProfileForm({
         .map((s) => s.trim())
         .filter(Boolean),
     };
+    const bearer = getCachedToken();
+    if (!bearer) {
+      setSaving(false);
+      setError('Unable to save profile.');
+      return;
+    }
     try {
-      const out = await providerApi.saveProfile(next);
+      const out = await providerApi.saveProfile(next, bearer);
       setProfile(out);
       setServiceTypesText((out.service_types ?? []).join(', '));
       setSaved(true);

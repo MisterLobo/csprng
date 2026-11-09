@@ -1,6 +1,7 @@
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 
 import ProviderProfilePage from './page';
+import { setCachedToken } from '@/lib/token-store';
 
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -8,6 +9,7 @@ jest.mock('next/navigation', () => ({
 
 describe('provider profile', () => {
   beforeEach(() => {
+    setCachedToken('core-jwt-1');
     (global as any).fetch = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -23,7 +25,10 @@ describe('provider profile', () => {
     );
     (global as any).URL.revokeObjectURL = jest.fn();
   });
-  afterEach(() => jest.resetAllMocks());
+  afterEach(() => {
+    jest.resetAllMocks();
+    setCachedToken(null);
+  });
 
   // Pin the detected zone to Asia/Tokyo — deliberately outside the
   // curated TIMEZONES list — to prove the detected zone is used and
@@ -151,11 +156,19 @@ describe('provider profile', () => {
 
     await waitFor(() => {
       const calls = ((global as any).fetch as jest.Mock).mock.calls;
+      const read = calls.find(
+        (c: any[]) =>
+          String(c[0]).includes('/provider/profile') &&
+          (c[1]?.method ?? 'GET') === 'GET',
+      );
+      expect(read).toBeTruthy();
+      expect(read[1].headers['Authorization']).toBe('Bearer core-jwt-1');
       const write = calls.find(
         (c: any[]) =>
           String(c[0]).includes('/provider/profile') && c[1]?.method === 'PUT',
       );
       expect(write).toBeTruthy();
+      expect(write[1].headers['Authorization']).toBe('Bearer core-jwt-1');
       const body = JSON.parse(write[1].body);
       expect(body.display_name).toBe('Maya Updated');
       expect(body.bio).toBe('New bio');
@@ -165,5 +178,14 @@ describe('provider profile', () => {
       expect(body.service_types).toEqual(['Math', 'Science']);
       expect(body.timezone).toBe('America/Los_Angeles');
     });
+  });
+
+  it('sends no profile request when the cached token is null (redirect owns the route)', async () => {
+    setCachedToken(null);
+    render(<ProviderProfilePage />);
+    // The form stays on its loading state and never reaches fetch: the
+    // route-level redirect to /provider/join handles the null token.
+    expect(screen.getByText(/loading profile/i)).toBeTruthy();
+    expect((global as any).fetch).not.toHaveBeenCalled();
   });
 });
