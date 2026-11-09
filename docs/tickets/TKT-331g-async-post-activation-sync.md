@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, database, architecture
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** backend-dev
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer) (pending); backend-testing (pending); backend-qa (pending); backend-lead (closer) (pending)
 - **Created:** 2026-11-09
@@ -155,11 +155,11 @@ E2E (pgtest :15432, throwaway, deleted after run): manually inserted outbox row
 | 2026-11-10 | backend-dev | Implementation landed (Plan steps 1–4 + wiring steer) | `597a885e44928861a286071f41d674d0f22b9046` (outbox model+migration+extraction+poller+hermetic tests), `08929f17b1bf3adfcbf0f9802157ce65f4afd01b` (deploy wiring); AC1–AC14 ticked against the pass bars in Verification; venue e2e drain proven (manually inserted row, producer out of scope) |
 | 2026-11-10 | backend-dev | QA gate (dev-run): `go test ./internal/providersync/... ./cmd/sync/... -coverprofile=coverage.out` + `go vet ./...` | exit 0 both; coverage providersync 46.3%, cmd/sync 92.9% (combined 80.4%); cmd/sync 70 `--- PASS` ≥ 61 (AC9); parity gate exit 0; staticcheck SA1019 exit 0; `gofmt -l` on touched files clean except pre-existing drift in `internal/models/tenant.go` (untouched lines, left alone) |
 | 2026-11-10 | backend-dev | Doc-integrity (pre-commit, own slice): `node scripts/gate-doc-integrity.mjs --quiet` | Run at docs-commit time (see session log); REGRESSION 0 required before commit |
-| <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary, coverage %> |
-| <YYYY-MM-DD> | <qa agent> | Static gate: `go vet ./...` | <exit 0, no findings> |
-| <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings, each with its evidence> |
-| <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | <exit 0; REGRESSION 0> |
-| <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
+| 2026-11-10 | backend-testing | QA gate (lead re-run): `go test ./internal/providersync/... ./cmd/sync/... -coverprofile=coverage.out -count=1` | exit 0; providersync 46.3% (Bun adapters venue-exercised, see e2e row), cmd/sync 92.9%, combined 80.4% |
+| 2026-11-10 | backend-qa | Static gate (lead re-run): `go vet ./...` + `go tool staticcheck -checks SA1019` (scoped) + `gofmt -l` (touched) | exit 0 all; no findings; gofmt clean on touched paths |
+| 2026-11-10 | backend-lead | **Code review (QA stage) — grade A** | A-Quality: audit-relay pattern mirrored (main.go tenant discovery), explicit sentinel errors syncer.go:27/32, no TODO/dead code, gofmt clean. B-Pragmatic: extraction-only in cmd/sync, minimal wiring diff (3 files). C-Secure: no secrets/SELECT *, tenant-scoped queries, active-gate syncer.go:117-126, fail-closed skip legs. D-Production: two modes exercised — hermetic fake-deps suite (no infra) + prod binary with Bun adapters venue-drained (processed=true, second poll no-op, SIGTERM clean); env-configured (PROVIDER_SYNC_POLL_INTERVAL main.go:77, DatabaseURL via config.LoadConfig), 30s embedding timeout, no hardcoded service names; Dockerfile:15/22/31 builds provider-sync, core.yaml:56-76 Deployment renders via kubectl kustomize, Tiltfile:324-327 tracks it. E-Testability: 7 AC-named hermetic tests incl. negative paths (non-active, embedding-failure, dead-letter, not-active-no-retry, dedupe), cmd/sync 92.9%. F-Goal/Scope: AC1–AC14 bars re-verified by execution (rg counts, PASS lines, parity gate exit 0); producer correctly left as pinned obligation (boundary table). G-Hygiene: go build/vet/staticcheck SA1019/gofmt all exit 0 on touched packages. Precondition note: index carries a foreign 2317-path staged-deletion artifact from another lane; worktree content sha256-matches HEAD for every ticket path — not touched by this lane, recorded here. |
+| 2026-11-10 | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | exit 0; REGRESSION 0 (HISTORICAL-DISCLOSED 290, pre-existing) |
+| 2026-11-10 | backend-lead | Close verdict + commits: `597a885e44928861a286071f41d674d0f22b9046` feat(providersync), `08929f17b1bf3adfcbf0f9802157ce65f4afd01b` feat(deploy), `d65e7ccd189626cac8355aa326ef27714c008b43` docs(tkt-331g) | ACs 14/14 ticked, code review grade A, QA + static + doc-integrity green cited above, Status → done (this commit mirrors README) |
 
 ## Files touched (TKT-331g)
 

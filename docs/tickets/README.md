@@ -580,7 +580,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-331d](TKT-331d-293j-removal-mint-web-rename.md) | TKT-331d — 293j supersession + 293g removal + mint removal + web rename | feature | backend, security, frontend | open | P3 |
 | [TKT-331e](TKT-331e-redemption-token-store.md) | TKT-331e — Redemption-token store (Go-first) | feature | backend, database, security | done | P3 |
 | [TKT-331f](TKT-331f-approval-send-redemption-link-page.md) | TKT-331f — Approval-send + redemption + link page + admin view | feature | backend, security, frontend | done | P3 |
-| [TKT-331g](TKT-331g-async-post-activation-sync.md) | Async post-activation embeddings+graph sync — ProviderActivated outbox worker | feature | backend, database, architecture | open | P3 |
+| [TKT-331g](TKT-331g-async-post-activation-sync.md) | Async post-activation embeddings+graph sync — ProviderActivated outbox worker | feature | backend, database, architecture | done | P3 |
 | [TKT-331h](TKT-331h-collect-seal-email-at-intake.md) | Collect + seal email at anonymous intake (proto + gateway + Core) | feature | backend, security | in-progress | P3 |
 | [TKT-331i](TKT-331i-provider-redemption-transport.md) | TKT-331i — Provider redemption transport (OPAQUE layering + gateway redemption route) | feature | backend, frontend | done | P3 |
 | [TKT-331j](TKT-331j-wave2-invitations-profile-transport.md) | TKT-331j — Wave-2 invitations + provider profile transport | feature | backend, frontend | in-progress | P3 |
@@ -594,4 +594,6 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-333](TKT-333-provider-enroll-cors.md) | Provider enroll step CORS — gateway allowlist missing x-enroll-audience | bugfix | gateway, web, cors | closed | P2 |
 | [TKT-334](TKT-334-provider-profile-get-403-diagnosis.md) | Provider profile GET 403 diagnosis — GET legs pinned, root cause in login-mint role derivation (onboarding lane) | bugfix | provider-journey, authz, diagnosis | done | P2 |
 | [TKT-335](TKT-335-independent-login-derivation.md) | Independent login derivation restores c.independent — derived-channel fallback to the deterministic ind_ scope on both login legs (TKT-334 fix) | bugfix | authz, provider-journey, login | done | P2 |
-| [TKT-336](TKT-336-availability-bearer-threading.md) | Availability blocks/overrides 401 — thread cached bearer (direct-gateway mode) | bugfix | provider-journey, availability, web | in-progress | P2 |
+| [TKT-336](TKT-336-availability-bearer-threading.md) | Availability blocks/overrides 401 — thread cached bearer (direct-gateway mode) | bugfix | provider-journey, availability, web | done | P2 |
+| [TKT-337](TKT-337-signal-assertion-asymmetric-design.md) | Signal assertion verification/minting migration HS256+HMAC → asymmetric (design) (child of TKT-289 family; supersedes the TKT-289a wave-2 deferral) | design | security, crypto, architecture | draft | P4 |
+| [TKT-338](TKT-338-join-ticket-asymmetric-migration-design.md) | Join-ticket HS256 → asymmetric migration (design) (child of TKT-289 family; discharges ADR-022b Deferred row 6) | design | security, crypto, architecture | draft | P4 |
