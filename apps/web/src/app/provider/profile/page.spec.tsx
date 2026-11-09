@@ -25,6 +25,18 @@ describe('provider profile', () => {
   });
   afterEach(() => jest.resetAllMocks());
 
+  // Pin the detected zone to Asia/Tokyo — deliberately outside the
+  // curated TIMEZONES list — to prove the detected zone is used and
+  // still shown by the select.
+  const DETECTED_ZONE = 'Asia/Tokyo';
+  let resolvedOptionsSpy: jest.SpyInstance | undefined;
+  beforeEach(() => {
+    resolvedOptionsSpy = jest
+      .spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+      .mockReturnValue({ timeZone: DETECTED_ZONE } as any);
+  });
+  afterEach(() => resolvedOptionsSpy?.mockRestore());
+
   it('renders saved values on remount', async () => {
     const { unmount } = render(<ProviderProfilePage />);
     await waitFor(() =>
@@ -66,6 +78,37 @@ describe('provider profile', () => {
     );
     expect(screen.getByText('new-avatar.png')).toBeTruthy();
     expect((global as any).URL.createObjectURL).toHaveBeenCalledWith(file);
+  });
+
+  it('defaults the timezone select to the detected zone when the saved profile has none', async () => {
+    (global as any).fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        display_name: 'Maya',
+        bio: 'Hello bio',
+        avatar_url: '',
+        service_types: [],
+        timezone: '',
+      }),
+    });
+    render(<ProviderProfilePage />);
+    await waitFor(() => expect(screen.getByDisplayValue('Maya')).toBeTruthy());
+
+    const select = screen.getByLabelText(/timezone/i) as HTMLSelectElement;
+    expect(select.value).toBe(DETECTED_ZONE);
+    // The detected zone is outside the curated list, so it must still
+    // be present as an option for the select to show it.
+    expect(
+      Array.from(select.options).some((o) => o.value === DETECTED_ZONE),
+    ).toBe(true);
+  });
+
+  it('preserves the saved timezone over the detected zone', async () => {
+    render(<ProviderProfilePage />);
+    await waitFor(() => expect(screen.getByDisplayValue('Maya')).toBeTruthy());
+
+    const select = screen.getByLabelText(/timezone/i) as HTMLSelectElement;
+    expect(select.value).toBe('America/Los_Angeles');
   });
 
   it('writes all fields through API client on submit', async () => {
