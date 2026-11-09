@@ -1683,6 +1683,15 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		log.Info("server: booking journey service registered with Temporal workflow client")
 	}
 
+	// TKT-331q: ProviderActivated relay + consumer goroutines in this
+	// process (durable consumer provider-activated-core on the PROVIDER
+	// stream), reusing the already-built embedding gRPC client as the
+	// generation seam. Best-effort startup: a nil DB handle or
+	// unreachable NATS logs a warning and the server boots without them
+	// (outbox rows stay unprocessed until the relay runs — delayed,
+	// never lost).
+	providerActivatedStop := startProviderActivated(ctx, cfg, bunDBHandle, embeddingClient)
+
 	go func() {
 		log.Info("gRPC server starting", zap.String("addr", grpcAddr))
 		if err := grpcServer.Serve(mustListen(grpcAddr)); err != nil {
@@ -1758,6 +1767,11 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	if bookingWorker != nil {
 		bookingWorker.Stop()
 	}
+
+	// TKT-331q: close the ProviderActivated NATS connection after the
+	// servers drain; the relay/consumer goroutines observe ctx
+	// cancellation and exit before this runs.
+	providerActivatedStop()
 
 	if serverDB != nil {
 		_ = serverDB.Close()

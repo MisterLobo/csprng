@@ -31,8 +31,10 @@ package providerjourney
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/csprng/core/internal/authz"
@@ -100,7 +102,53 @@ WHERE user_id = ?
 DELETE FROM provider_evidence_submissions
 WHERE submission_key = ? AND status = 'pending_review'
 `
+
+	// TKT-331q producer (the outbox-insert obligation TKT-331g left
+	// to the release transaction): one provider_activation_outbox row
+	// in the SAME transaction as the 'active' write, so commit and
+	// event are atomic — a failed release rolls the row back with it
+	// and the event can never fire for an uncommitted activation.
+	// ON CONFLICT (provider_id) DO NOTHING mirrors
+	// UNIQUE(provider_id): one activation sync per provider, ever.
+	// Explicit column list; id/event_type/attempts/processed/
+	// dead_letter/created_at take their model defaults.
+	autoReleaseInsertActivationOutboxSQL = `
+INSERT INTO provider_activation_outbox (provider_id, tenant_id, payload)
+VALUES (?, ?, ?::jsonb)
+ON CONFLICT (provider_id) DO NOTHING
+`
 )
+
+// activationOutboxPayload builds the TKT-331g wire contract for one
+// provider.activated event, byte-identical to the shape the relay
+// publishes verbatim: {"provider_id": "<uuid>", "tenant_id": "<slug>"}.
+// tenant_id is the tenant SLUG (the TKT-331g poller semantics: tenant
+// schemas are tenant_<slug> and the relay/consumer chain resolves the
+// schema from it).
+func activationOutboxPayload(providerID uuid.UUID, tenantSlug string) ([]byte, error) {
+	payload, err := json.Marshal(map[string]string{
+		"provider_id": providerID.String(),
+		"tenant_id":   tenantSlug,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("providerjourney: marshal provider.activated payload: %w", err)
+	}
+	return payload, nil
+}
+
+// slugFromTenantSchema recovers the tenant slug from the release
+// transaction handle's own schema (tenancy is the schema, never a
+// column): current_schema() on the tenant-scoped handle is
+// tenant_<slug>. A schema without the tenant_ prefix is refused fail-
+// closed — the outbox tenant_id must be a slug or the relay/consumer
+// chain resolves the wrong schema.
+func slugFromTenantSchema(schema string) (string, error) {
+	slug := strings.TrimPrefix(strings.TrimSpace(schema), "tenant_")
+	if slug == schema || slug == "" {
+		return "", fmt.Errorf("providerjourney: release handle schema %q is not a tenant schema", schema)
+	}
+	return slug, nil
+}
 
 // DeriveAutoReleaseUserID derives the tenant-local user id for an
 // auto-released submission from (tenant, email_lookup). The tag is
@@ -178,6 +226,31 @@ func (w *BunAutoReleaseWriter) AutoRelease(ctx context.Context, handle *bun.DB, 
 	// transaction is the sole writer of 'active' on this path.
 	if _, err := tx.NewRaw(autoReleaseActivateProviderSQL, userID).Exec(ctx); err != nil {
 		return fmt.Errorf("providerjourney: auto-release activate: %w", err)
+	}
+	// TKT-331q producer: the outbox row in the SAME transaction.
+	// The provider id is read back on the handle (the insert above
+	// mints it via gen_random_uuid); the slug comes from the handle's
+	// own schema (tenancy is the schema). Either read failing rolls
+	// the whole release back — an activation without its event
+	// carrier must never commit.
+	var handleSchema string
+	if err := tx.NewRaw(`SELECT current_schema()`).Scan(ctx, &handleSchema); err != nil {
+		return fmt.Errorf("providerjourney: auto-release tenant schema: %w", err)
+	}
+	tenantSlug, err := slugFromTenantSchema(handleSchema)
+	if err != nil {
+		return err
+	}
+	var providerID uuid.UUID
+	if err := tx.NewRaw(`SELECT id FROM providers WHERE user_id = ?`, userID).Scan(ctx, &providerID); err != nil {
+		return fmt.Errorf("providerjourney: auto-release provider id: %w", err)
+	}
+	payload, err := activationOutboxPayload(providerID, tenantSlug)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.NewRaw(autoReleaseInsertActivationOutboxSQL, providerID, tenantSlug, string(payload)).Exec(ctx); err != nil {
+		return fmt.Errorf("providerjourney: auto-release activation outbox: %w", err)
 	}
 	res, err := tx.NewRaw(autoReleaseDeletePendingSQL, in.SubmissionKey).Exec(ctx)
 	if err != nil {

@@ -2,8 +2,8 @@
 // (TKT-331g): embedding generate+upsert and graph vertex+edge sync for
 // one provider, extracted from the batch CLI in cmd/sync so both the
 // batch CLI and the async provider-sync worker share one per-provider
-// body. SyncProvider never marks outbox rows processed — the poller
-// (poller.go) owns all row marking. All collaborators are seams so the
+// body. SyncProvider never marks outbox rows processed — the NATS relay
+// (nats.go) owns all row marking. All collaborators are seams so the
 // package is testable hermetically with fakes and no infra.
 package providersync
 
@@ -22,7 +22,7 @@ import (
 )
 
 // ErrProviderNotActive is the sentinel SyncProvider returns when the
-// provider row is missing or its status is not 'active'. The poller
+// provider row is missing or its status is not 'active'. The consumer
 // treats it as processed-no-retry.
 var ErrProviderNotActive = errors.New("provider not active")
 
@@ -32,7 +32,7 @@ var ErrProviderNotActive = errors.New("provider not active")
 var ErrAgeUnavailable = errors.New("age extension not available")
 
 // MaxAttempts is the retry/dead-letter bound: at attempts >= MaxAttempts
-// the poller sets dead_letter + processed and stops polling the row.
+// the consumer terms the message (dead-letter, MaxDeliver) and stops.
 const MaxAttempts = 3
 
 // ProviderInfo is the minimal provider row the sync needs.
@@ -91,9 +91,9 @@ type GraphBatch interface {
 	PrepareGraph(ctx context.Context, tenantID string) error
 }
 
-// Deps carries every collaborator SyncProvider and PollOnce need.
-// TenantID is the tenant the outbox rows belong to (PollOnce takes no
-// tenant argument, so the tenant travels on Deps).
+// Deps carries every collaborator SyncProvider and the consumer need.
+// TenantID is the tenant the provider belongs to (the consumer builds
+// per-tenant Deps from the message's tenant_id).
 type Deps struct {
 	TenantID     string
 	Providers    ProviderStore
@@ -113,7 +113,8 @@ func logLine(format string, args ...interface{}) {
 // SyncProvider runs the embedding and graph legs for one provider.
 // It returns nil on success or skip, ErrProviderNotActive when the
 // provider is missing or not 'active', and any other error for the
-// poller to retry. It never marks outbox rows — the poller owns that.
+// consumer to nack for redelivery. It never marks outbox rows — the
+// relay (nats.go) owns produced-row marking, the consumer owns acking.
 func SyncProvider(ctx context.Context, deps Deps, tenantID string, providerID uuid.UUID) error {
 	if deps.Providers == nil {
 		return errors.New("provider store is nil")
@@ -127,7 +128,7 @@ func SyncProvider(ctx context.Context, deps Deps, tenantID string, providerID uu
 	}
 
 	// Embedding leg: a nil generator or a generate error skips only
-	// this leg; a persist error is a leg error for the poller.
+	// this leg; a persist error is a leg error for the consumer.
 	if _, err := SyncEmbedding(ctx, deps, tenantID, *p); err != nil {
 		return err
 	}
@@ -214,7 +215,7 @@ func int32SliceToFloat32(in []int32) []float32 {
 }
 
 // ---------------------------------------------------------------------------
-// Production Bun adapters (used by cmd/provider-sync and cmd/sync)
+// Production Bun adapters (used by cmd/sync and the Core-service consumer)
 // ---------------------------------------------------------------------------
 
 // BunProviderStore re-reads providers over a tenant-scoped *bun.DB,

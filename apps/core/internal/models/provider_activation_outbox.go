@@ -25,8 +25,8 @@ import (
 // insert time instead of queueing a redundant sync.
 //
 // The columns mirror AuditLogOutbox (models/audit_bun.go) plus the
-// dead_letter flag the retry rule needs: at attempts >= 3 the poller
-// sets dead_letter + processed so a poison provider stops polling.
+// dead_letter flag the retry rule needs: at attempts >= 3 the row is
+// dead-lettered so a poison provider stops (consumer Term at MaxDeliver).
 type ProviderActivationOutbox struct {
 	bun.BaseModel `bun:"table:provider_activation_outbox"`
 
