@@ -358,14 +358,16 @@ func TestSubmitEvidenceUnresolvableTenantFailsClosed(t *testing.T) {
 	assertMembershipUntouched(t, v)
 }
 
-// AC5 — Spoof refused: each of the five enumerated surfaces
+// AC5 — Spoof refused: each of the four enumerated surfaces
 // declaring a tenant is refused INVALID_ARGUMENT. Surfaces (3)
-// gRPC metadata keys and (5) evidence-map keys are checked
-// directly by Core; (1) REST body members, (2) HTTP headers and
-// (4) URL path/query reach Core only in translated form (as
-// metadata keys / evidence keys — the gateway refuses the raw
-// forms before forwarding, TKT-331c), so each subtest carries
-// the surface's translated representation.
+// gRPC metadata keys and (4) evidence-map keys are checked
+// directly by Core; (1) REST body members and (2) HTTP headers
+// reach Core only in translated form (as metadata keys / evidence
+// keys — the gateway refuses the raw forms before forwarding,
+// TKT-331c), so each subtest carries the surface's translated
+// representation. (TKT-332: the former surface-4 slug-metadata
+// case is deleted — the slug is now the legitimate gateway-set
+// tenancy carrier, not a spoof surface.)
 func TestSubmitEvidenceSpoofTenantRefused(t *testing.T) {
 	cases := []struct {
 		name string
@@ -378,9 +380,7 @@ func TestSubmitEvidenceSpoofTenantRefused(t *testing.T) {
 			&providerv1.SubmitEvidenceRequest{Evidence: validBundle()}},
 		{"surface 3 gRPC metadata tenantId", anonymousCtx(anonTenantA, "tenantid", anonTenantB),
 			&providerv1.SubmitEvidenceRequest{Evidence: validBundle()}},
-		{"surface 4 URL query x-tenant-slug", anonymousCtx(anonTenantA, "x-tenant-slug", "some-slug"),
-			&providerv1.SubmitEvidenceRequest{Evidence: validBundle()}},
-		{"surface 5 evidence key tenantSlug", anonymousCtx(anonTenantA),
+		{"surface 4 evidence key tenantSlug", anonymousCtx(anonTenantA),
 			&providerv1.SubmitEvidenceRequest{Evidence: withKey(validBundle(), "tenantSlug", anonTenantB)}},
 	}
 	for _, tc := range cases {

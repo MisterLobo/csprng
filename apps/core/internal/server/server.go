@@ -4,6 +4,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -31,6 +32,7 @@ import (
 	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
 	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
+	"github.com/csprng/core/internal/journey"
 	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/observability"
 	"github.com/csprng/core/internal/openbao"
@@ -1274,6 +1276,26 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 				ServiceIdentityIssuers: splitEnvList(config.GetEnv("CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS", "spiffe://mesh/gateway")),
 				Denied:                 authSvc.IsDenied,
 				Enforced:               NewAvailabilityBookingSearchEnforcedMethodSet(),
+				// TKT-332: anonymous SubmitEvidence slug → tenant id,
+				// resolved in-process against public.tenants via
+				// BunTenantStore.FindBySlug (never GetTenant, which
+				// requires a bootstrap bearer the anonymous path
+				// lacks). Not-found and any error both fail closed
+				// to ("", false); the error is logged, never surfaced.
+				TenantSlugResolver: func(ctx context.Context, slug string) (string, bool) {
+					if bunDBHandle == nil {
+						return "", false
+					}
+					t, err := journey.NewBunTenantStore(bunDBHandle).FindBySlug(ctx, slug)
+					if errors.Is(err, journey.ErrTenantNotFound) {
+						return "", false
+					}
+					if err != nil {
+						log.Warn("tenant slug resolution failed", zap.String("slug", slug), zap.Error(err))
+						return "", false
+					}
+					return t.ID, true
+				},
 			}),
 		),
 		grpc.ChainStreamInterceptor(StreamRecoveryInterceptor()),

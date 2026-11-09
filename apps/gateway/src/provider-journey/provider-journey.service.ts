@@ -56,6 +56,8 @@ export interface ProviderJourneyCallContext {
   bearerToken: string | undefined;
   /** Middleware-resolved tenant UUID for `x-tenant-id` (TKT-331c, ADR-040 D2a). Never a caller value. */
   tenantId?: string | undefined;
+  /** Host-derived tenant slug for `x-tenant-slug` (TKT-332). Never a caller value. */
+  tenantSlug?: string | undefined;
   appSlug?: string | undefined;
   enrollAudience?: string | undefined;
   inviteToken?: string | undefined;

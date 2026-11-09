@@ -129,6 +129,12 @@ export function metadataForProviderJourney(
   for (const [key, value] of Object.entries(tenantEntries)) {
     metadata.set(key, value);
   }
+  // TKT-332: the Host-derived slug travels on its own key, set
+  // LAST (overwrite-last) from ctx.tenantSlug only — never from a
+  // caller header, which is never read here.
+  if (ctx.tenantSlug) {
+    metadata.set('x-tenant-slug', ctx.tenantSlug);
+  }
   return metadata;
 }
 

@@ -1,7 +1,7 @@
 // TKT-293g — SubmitEvidence production wiring + interceptor
 // anonymous-attach tests (re-modelled by ADR-040 D1/D2,
 // TKT-331b: the service-identity exemption is deleted and the
-// anonymous x-tenant-id branch owns tenancy).
+// anonymous slug branch owns tenancy).
 //
 // The production pjDeps construction lives inline in RunWithDeps
 // (server.go), which binds listeners and serves until ctx cancel
@@ -64,13 +64,21 @@ func (p *probeProviderJourneyServer) SubmitEvidence(ctx context.Context, _ *prov
 
 // newSubmitEvidenceClient stands up the production unary chain
 // over bufconn with the enlarged enforced set (SubmitEvidence is
-// no longer in it — ADR-040 D1) and the anonymous branch armed.
+// no longer in it — ADR-040 D1) and the anonymous branch armed
+// with a fake slug resolver (TKT-332): the known slug "acme"
+// resolves to testSlugTenantID; every other slug fails closed.
 func newSubmitEvidenceClient(t *testing.T) (providerv1.ProviderJourneyServiceClient, *probeProviderJourneyServer) {
 	t.Helper()
 	t.Setenv("CSPRNG_DEFAULT_APP_SLUG", "")
 
 	cfg := newJWTTestConfig()
 	cfg.Enforced = NewAvailabilityBookingSearchEnforcedMethodSet()
+	cfg.TenantSlugResolver = func(_ context.Context, slug string) (string, bool) {
+		if slug == testKnownSlug {
+			return testSlugTenantID, true
+		}
+		return "", false
+	}
 
 	probe := &probeProviderJourneyServer{}
 	lis := bufconn.Listen(1024 * 1024)
@@ -135,30 +143,30 @@ func pjDepsLiteral(t *testing.T, src string) string {
 
 // TestSubmitEvidenceAnonymousAttached proves the ADR-040 D2(b)
 // anonymous branch: a no-bearer call carrying the gateway-set
-// x-tenant-id metadata reaches the handler with the constructed
+// x-tenant-slug metadata reaches the handler with the constructed
 // anonymous TenantContext{UserID:"", Roles:[]} — no JWT is
-// presented or required (D1).
+// presented or required (D1). (TKT-332: the slug replaced the
+// former tenant-id metadata as the tenancy source.)
 func TestSubmitEvidenceAnonymousAttached(t *testing.T) {
 	client, probe := newSubmitEvidenceClient(t)
 
-	tenantID := uuid.New()
-	ctx := metadata.AppendToOutgoingContext(context.Background(), "x-tenant-id", tenantID.String())
+	ctx := metadata.AppendToOutgoingContext(context.Background(), "x-tenant-slug", testKnownSlug)
 	ctx = metadata.AppendToOutgoingContext(ctx, "x-request-id", "req-331b")
 	resp, err := client.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{})
-	require.NoError(t, err, "an anonymous SubmitEvidence call with x-tenant-id must reach the handler")
+	require.NoError(t, err, "an anonymous SubmitEvidence call with x-tenant-slug must reach the handler")
 	require.NotNil(t, resp)
 
 	require.Equal(t, 1, probe.invocations, "the handler must have been invoked exactly once")
 	require.True(t, probe.authzSeen, "authz tenant context must be present on the anonymous path")
 	require.Equal(t, "", probe.authzTC.UserID, "the anonymous context carries no caller identity")
 	require.Empty(t, probe.authzTC.Roles, "the anonymous context carries no roles")
-	require.Equal(t, tenantID.String(), probe.authzTC.TenantID)
+	require.Equal(t, testSlugTenantID, probe.authzTC.TenantID)
 	require.Equal(t, "req-331b", probe.authzTC.RequestID, "the correlation id rides through from x-request-id")
 }
 
 // TestSubmitEvidenceAbsentTenantAttachesNothing proves the
 // fail-closed half of D2(b): a no-bearer call with no
-// x-tenant-id reaches the handler with NO tenant context
+// x-tenant-slug reaches the handler with NO tenant context
 // attached, so the handler denies generically (the real
 // handler's NOT_FOUND is pinned in providerjourney; the probe
 // here records only the attach state).
@@ -168,18 +176,18 @@ func TestSubmitEvidenceAbsentTenantAttachesNothing(t *testing.T) {
 	_, err := client.SubmitEvidence(context.Background(), &providerv1.SubmitEvidenceRequest{})
 	require.NoError(t, err, "the anonymous branch must pass the call through (the handler denies, the interceptor does not)")
 	require.Equal(t, 1, probe.invocations, "the handler must have been invoked")
-	require.False(t, probe.authzSeen, "no tenant context may be attached when x-tenant-id is absent")
+	require.False(t, probe.authzSeen, "no tenant context may be attached when x-tenant-slug is absent")
 }
 
 // TestSubmitEvidenceUnresolvableTenantAttachesNothing proves an
-// x-tenant-id that is not a UUID is unresolvable: nothing is
-// attached, exactly like the absent case.
+// unknown slug is unresolvable: nothing is attached, exactly like
+// the absent case.
 func TestSubmitEvidenceUnresolvableTenantAttachesNothing(t *testing.T) {
 	client, probe := newSubmitEvidenceClient(t)
 
-	ctx := metadata.AppendToOutgoingContext(context.Background(), "x-tenant-id", "not-a-uuid")
+	ctx := metadata.AppendToOutgoingContext(context.Background(), "x-tenant-slug", "unknown-slug-xyz")
 	_, err := client.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{})
 	require.NoError(t, err, "the anonymous branch must pass the call through (the handler denies, the interceptor does not)")
 	require.Equal(t, 1, probe.invocations, "the handler must have been invoked")
-	require.False(t, probe.authzSeen, "no tenant context may be attached when x-tenant-id is unresolvable")
+	require.False(t, probe.authzSeen, "no tenant context may be attached when the slug is unknown")
 }

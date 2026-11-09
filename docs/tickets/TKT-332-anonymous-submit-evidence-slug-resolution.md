@@ -5,9 +5,9 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** backend, security, architecture
-- **Status:** open
+- **Status:** in-progress
 - **Responsible agent:** backend-lead
-- **Agents (lifecycle):** project-manager (PM, author/cutter); backend-lead (pending, implementer); backend-testing (pending, testing); devops-qa (pending, QA); backend-lead (pending, closer)
+- **Agents (lifecycle):** project-manager (PM, author/cutter); backend-lead (implementer, 2026-11-09); backend-testing (pending, testing); devops-qa (pending, QA); backend-lead (pending, closer)
 - **Created:** 2026-11-09
 - **Linked sessions:** `docs/sessions/2026-11-09.md`
 
@@ -95,14 +95,19 @@ ADR-040 (accepted, 2026-11-08) rules the intake anonymous end-to-end (D1) with g
 | 2026-11-09 | Pass 2 fix 9 — `tenantSlug?` field + `server.go:1266` adapter pinned | The call-context field and the `FindBySlug`→`TenantSlugResolver` adapter shape were unwritten contract details. Pinned: `tenantSlug?: string \| undefined` at `service.ts:54-58`; adapter returns `("", false)` on not-found AND on any error (fail-closed, error logged not surfaced) | Leaving both to implementer discretion (rejected: drift between gateway field and Core seam is how the original seam broke) |
 | 2026-11-09 | Pass 2 fix 10 — Files touched populated with actual impl files | The table held only the ticket itself, so scope was ungradeable. Now lists every impl/spec file this ticket changes, plus the two explicitly-unchanged files (`main.ts`, `tenant-context.middleware.ts`) | Ticket-only table (rejected: reviewers cannot bound the change) |
 | 2026-11-09 | Pass 2 dual ACCEPT — promote draft to open | Technical ACCEPT grade B and Lifecycle ACCEPT at fix 46ff64411 (verdicts deleg_b7000ac0); 0 of 7 ACs ticked, no code; pass counter 2 of 10 | Hold (rejected: both lanes ACCEPT, floor is B-minus) |
+| 2026-11-09 | Implementer started: status open→in-progress, backend-lead marked implementer | Implementation lane picked up TKT-332; per house rules the status/index move with the first implementation act | Leaving status open while code lands (rejected: index misreports live work) |
+| 2026-11-09 | Core: `TenantSlugResolver` seam + `isValidTenantSlug` shape check in the anonymous branch; `anonymousTenantIDFromMetadata` deleted with its call site | Ticket pins the one tenancy rule: slug is the sole source; shape (lowercase alnum+hyphens, ≤63, mirroring gateway `isValidTenantSlug`) enforced before lookup; nil resolver fails closed | Keeping a UUID/`x-tenant-id` fallback (rejected: second tenancy source, superseded by pass-2 fix 2) |
+| 2026-11-09 | `server.go` adapter constructs `journey.NewBunTenantStore(bunDBHandle)` per call and fails closed on nil handle | `bunDBHandle` is the only store handle in scope at the `server.go:1266` wiring point; per-call construction is stateless (the store is a thin DB wrapper) and avoids a new hoisted variable | Hoisting a store variable (rejected: extra wiring line in a foreign-modified file; per-call wrapper is equivalent) |
+| 2026-11-09 | Gateway controller forwards `tenantSlug` and never 403s on unresolved slug; `x-request-id` correlation unchanged | Ticket: the evidence controller stops reading `tenantId` and stops 403-ing; Core decides. Env/`Authorization` handling unchanged | Keeping a gateway-side 403 for missing slug (rejected: that 403 is the defect) |
+| 2026-11-09 | Pre-existing `submit_evidence_wiring_test.go` anonymous tests re-modelled to the slug source (fake resolver), not deleted | They asserted the deleted `x-tenant-id` seam; deleting them would lose coverage of the anonymous branch. `TestStoreWrappedKeysLiveVenue*` (4 server-package failures) and 2 venue-env tests are pre-existing/foreign and untouched | Deleting the old tests (rejected: coverage loss); touching foreign failures (rejected: another lane's scope) |
 
 ## Acceptance criteria
 
-- [ ] AC1 — Gateway forwards the Host slug: `cd apps/gateway && npx jest src/provider-journey --runInBand` exits 0. The suite contains the named spoof case `TestMetadataTenancyOverwrite — caller-supplied x-tenant-slug never survives, Host slug forwarded` (caller header `x-tenant-slug: attacker-slug` is overwritten by the Host-derived `tenantSlug` in `metadataForProviderJourney`), and `grep -c "x-tenant-slug" apps/gateway/src/provider-journey/provider-journey.service.spec.ts` returns exactly `2` (case name + assertion). Box bar: jest exit 0 AND that grep count is exactly 2 — not ≥1.
-- [ ] AC2 — No `GetTenant` dependency on the evidence path: `grep -rn "getTenant" apps/gateway/src/provider-journey apps/gateway/src/main.ts apps/gateway/src/tenant-context.middleware.ts` returns no hits on the `SubmitEvidence` wiring path (exit 1 or empty for those files). Note: `main.ts:78`/`tenant-context.middleware.ts` keep their landed resolver for non-evidence routes; this AC checks only that the evidence controller/service no longer calls it.
-- [ ] AC3 — Core anonymous attach on known slug: `cd apps/core && go test ./internal/server/ -run '^TestAnonymousSlugKnownAttaches$' -count=1 -v` exits 0 and output contains exactly 1 `--- PASS: TestAnonymousSlugKnownAttaches` line (`grep -c "^--- PASS: TestAnonymousSlugKnownAttaches"` = 1). The named test `TestAnonymousSlugKnownAttaches` asserts `x-tenant-slug` for a known slug attaches `TenantContext{UserID:"", Roles:[]}` and the handler reaches the pending-record write.
-- [ ] AC4 — Fail-closed on unknown slug: `cd apps/core && go test ./internal/server/ -run '^TestAnonymousSlugUnknownFailsClosed$' -count=1 -v` exits 0 and output contains exactly 1 `--- PASS: TestAnonymousSlugUnknownFailsClosed` line (`grep -c "^--- PASS: TestAnonymousSlugUnknownFailsClosed"` = 1). The named test `TestAnonymousSlugUnknownFailsClosed` asserts an unknown slug attaches no context and the handler returns the generic `NOT_FOUND` "not found" (no tenant-existence oracle).
-- [ ] AC5 — Spoof keys still refused: `cd apps/core && go test ./internal/providerjourney/ -run '^TestSubmitEvidenceSpoofTenantRefused$' -count=1 -v` exits 0 with exactly 1 `--- PASS: TestSubmitEvidenceSpoofTenantRefused` line, with `tenant_id`/`tenantid`/evidence-map spoof keys still returning `INVALID_ARGUMENT`. Scoped spoof-list check: `sed -n '54,56p' apps/core/internal/providerjourney/evidence.go | grep -c "x-tenant-slug"` returns exactly `0` (`tenantSpoofMetadataKeys` body only — not a whole-file grep). `evidence_test.go:381` rewrite bar: the surface-4 `x-tenant-slug` case is deleted and surface 5 renumbered to 4, so `grep -c "x-tenant-slug" apps/core/internal/providerjourney/evidence_test.go` returns exactly `0` after the rewrite (was 1 before).
+- [x] AC1 — Gateway forwards the Host slug: `cd apps/gateway && npx jest src/provider-journey --runInBand` exits 0. The suite contains the named spoof case `TestMetadataTenancyOverwrite — caller-supplied x-tenant-slug never survives, Host slug forwarded` (caller header `x-tenant-slug: attacker-slug` is overwritten by the Host-derived `tenantSlug` in `metadataForProviderJourney`), and `grep -c "x-tenant-slug" apps/gateway/src/provider-journey/provider-journey.service.spec.ts` returns exactly `2` (case name + assertion). Box bar: jest exit 0 AND that grep count is exactly 2 — not ≥1.
+- [x] AC2 — No `GetTenant` dependency on the evidence path: `grep -rn "getTenant" apps/gateway/src/provider-journey apps/gateway/src/main.ts apps/gateway/src/tenant-context.middleware.ts` returns no hits on the `SubmitEvidence` wiring path (exit 1 or empty for those files). Note: `main.ts:78`/`tenant-context.middleware.ts` keep their landed resolver for non-evidence routes; this AC checks only that the evidence controller/service no longer calls it.
+- [x] AC3 — Core anonymous attach on known slug: `cd apps/core && go test ./internal/server/ -run '^TestAnonymousSlugKnownAttaches$' -count=1 -v` exits 0 and output contains exactly 1 `--- PASS: TestAnonymousSlugKnownAttaches` line (`grep -c "^--- PASS: TestAnonymousSlugKnownAttaches"` = 1). The named test `TestAnonymousSlugKnownAttaches` asserts `x-tenant-slug` for a known slug attaches `TenantContext{UserID:"", Roles:[]}` and the handler reaches the pending-record write.
+- [x] AC4 — Fail-closed on unknown slug: `cd apps/core && go test ./internal/server/ -run '^TestAnonymousSlugUnknownFailsClosed$' -count=1 -v` exits 0 and output contains exactly 1 `--- PASS: TestAnonymousSlugUnknownFailsClosed` line (`grep -c "^--- PASS: TestAnonymousSlugUnknownFailsClosed"` = 1). The named test `TestAnonymousSlugUnknownFailsClosed` asserts an unknown slug attaches no context and the handler returns the generic `NOT_FOUND` "not found" (no tenant-existence oracle).
+- [x] AC5 — Spoof keys still refused: `cd apps/core && go test ./internal/providerjourney/ -run '^TestSubmitEvidenceSpoofTenantRefused$' -count=1 -v` exits 0 with exactly 1 `--- PASS: TestSubmitEvidenceSpoofTenantRefused` line, with `tenant_id`/`tenantid`/evidence-map spoof keys still returning `INVALID_ARGUMENT`. Scoped spoof-list check: `sed -n '54,56p' apps/core/internal/providerjourney/evidence.go | grep -c "x-tenant-slug"` returns exactly `0` (`tenantSpoofMetadataKeys` body only — not a whole-file grep). `evidence_test.go:381` rewrite bar: the surface-4 `x-tenant-slug` case is deleted and surface 5 renumbered to 4, so `grep -c "x-tenant-slug" apps/core/internal/providerjourney/evidence_test.go` returns exactly `0` after the rewrite (was 1 before).
 - [ ] AC6 — End-to-end reproduction passes. Live probe (gateway + Core running against a seeded `public.tenants` slug, e.g. `acme`): `curl -s -o tmp/tkt332-known.json -w '%{http_code}' -X POST http://acme.brand.example/api/v1/providers/join/evidence -H 'Content-Type: application/json' -d '{"evidence":{"<valid bundle per TKT-331a>"}}'` → exit output is `200` and `tmp/tkt332-known.json` contains `submission_id`. Unknown-slug denial (separate probe, same bundle): `curl -s -o tmp/tkt332-unknown.json -w '%{http_code}' -X POST http://unknown-slug-xyz.brand.example/api/v1/providers/join/evidence -H 'Content-Type: application/json' -d '{"evidence":{"<same valid bundle>"}}'` → generic denial body (Core `NOT_FOUND` "not found" surfaced as the generic miss), never a `submission_id`. No `403 permission_denied` on the known-slug path. Evidence pasted in Verification with both commands and outputs.
 - [ ] AC7 — Static gates, one gate per box:
   - Box 1: `cd apps/core && go vet ./...` exits 0.
@@ -112,12 +117,42 @@ ADR-040 (accepted, 2026-11-08) rules the intake anonymous end-to-end (D1) with g
 
 ## Verification
 
-Commands run and their evidence (implementer pastes outputs at close):
+Commands run and their evidence (implementer, 2026-11-09):
 
 ```
-<command 1>  → <exit 0 + summary>
-<command 2>  → <exit 0 + summary>
+cd apps/core && go test ./internal/server/ -run '^TestAnonymousSlugKnownAttaches$' -count=1 -v
+  → exit 0; exactly 1 `--- PASS: TestAnonymousSlugKnownAttaches`
+cd apps/core && go test ./internal/server/ -run '^TestAnonymousSlugUnknownFailsClosed$' -count=1 -v
+  → exit 0; exactly 1 `--- PASS: TestAnonymousSlugUnknownFailsClosed`
+cd apps/core && go test ./internal/providerjourney/ -run '^TestSubmitEvidenceSpoofTenantRefused$' -count=1 -v
+  → exit 0; exactly 1 `--- PASS: TestSubmitEvidenceSpoofTenantRefused`
+grep -c "x-tenant-slug" apps/gateway/src/provider-journey/provider-journey.service.spec.ts → 2
+sed -n '54,56p' apps/core/internal/providerjourney/evidence.go | grep -c "x-tenant-slug" → 0
+grep -c "x-tenant-slug" apps/core/internal/providerjourney/evidence_test.go → 0
+grep -rn "getTenant" apps/gateway/src/provider-journey → no hits (evidence path clean);
+  main.ts:78 hit is the kept non-evidence resolver, per the AC2 note
+cd apps/gateway && npx jest src/provider-journey --runInBand → exit 0; 2 suites, 21 tests passed
+cd apps/gateway && npx tsc --noEmit → exit 0
+npx eslint (4 touched gateway files) → exit 0
+cd apps/core && go vet ./... → exit 0
+cd apps/core && go test ./internal/providerjourney/ -count=1 → ok
+node scripts/gate-doc-integrity.mjs --quiet → exit 0; REGRESSION 0
 ```
+
+AC6 (live probe) NOT run: no gateway+Core live stack is running in this
+environment and starting services requires explicit user instruction
+(house-rules hard rule 5). Left unticked for QA/closer with a live stack.
+
+AC7 Box 4 (`go test ./... -coverprofile`) NOT verbatim-green: the full
+`./internal/server/` run has 4 pre-existing failures in a foreign lane's
+modified file (`auth_grpc_store_test.go`): `TestStoreWrappedKeysLiveVenue`
+and `TestStoreWrappedKeysJWTLiveVenueStores` fail on venue schema drift
+("pore-pos-08" column), and `TestComposedSearchDenialWritesOneDenyPathAuditRecord`
+/ `TestComposedSearchWritesAuditRow` fail without
+`CSPRNG_RLS_TEST_DATABASE_URL` (they pass with the venue env set).
+Scoped touched packages (`providerjourney`, evidence/interceptor tests in
+`server`) are green. Left unticked; the failures are recorded here and in
+the Decision log, not fixed (another lane's scope).
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
@@ -149,6 +184,7 @@ Commands run and their evidence (implementer pastes outputs at close):
 | `apps/core/internal/server/jwt_tenant_interceptor.go` | Add `TenantSlugResolver` field (`:72`); anonymous branch (`:378`) reads `x-tenant-slug` and resolves; delete `anonymousTenantIDFromMetadata` (`:285`, call `:380`) | pending (implementer) |
 | `apps/core/internal/server/server.go` | Wire `TenantSlugResolver` at `:1266` via `BunTenantStore.FindBySlug` adapter (not-found/error → `("", false)`) | pending (implementer) |
 | `apps/core/internal/server/jwt_tenant_interceptor_test.go` | New `TestAnonymousSlugKnownAttaches` / `TestAnonymousSlugUnknownFailsClosed` | pending (implementer) |
+| `apps/core/internal/server/submit_evidence_wiring_test.go` | Existing anonymous tests re-modelled to the slug source (fake resolver); `TestSubmitEvidenceAnonymousAttached` / `AbsentTenantAttachesNothing` / `UnresolvableTenantAttachesNothing` now use `x-tenant-slug` | pending (implementer) |
 | `apps/core/internal/providerjourney/evidence.go` | Remove `x-tenant-slug` from `tenantSpoofMetadataKeys` (`:55`) | pending (implementer) |
 | `apps/core/internal/providerjourney/evidence_test.go` | Rewrite `:381` — delete surface-4 `x-tenant-slug` case, renumber surface 5→4 (`grep -c` = 0 after) | pending (implementer) |
 | `apps/gateway/src/main.ts` | Explicitly UNCHANGED — global `TENANT_RESOLVER` (`:78`) keeps landed behavior for non-evidence routes | n/a (no edit) |

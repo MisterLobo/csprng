@@ -5,7 +5,8 @@
 // (POST /providers/join/evidence, Core half): no bearer, no
 // service identity, no provider-role gate. Tenancy comes from
 // the anonymous TenantContext the JWT-claims interceptor attaches
-// from the gateway-set x-tenant-id metadata key. The caller's
+// from the gateway-set x-tenant-slug metadata key (resolved
+// in-process by the interceptor, TKT-332). The caller's
 // evidence bundle is validated against the 103d-resolved
 // RequirementSet the policy engine resolves for that tenancy and
 // then discarded — evidence values are never written to any
@@ -48,11 +49,12 @@ var (
 )
 
 // tenantSpoofMetadataKeys are the metadata keys that declare a
-// tenant other than the gateway-set x-tenant-id. gRPC metadata
-// keys are lowercased by the transport, so tenantId arrives as
-// tenantid.
+// tenant other than the gateway-set x-tenant-slug (TKT-332: the
+// slug is the legitimate tenancy carrier for SubmitEvidence).
+// gRPC metadata keys are lowercased by the transport, so tenantId
+// arrives as tenantid.
 var tenantSpoofMetadataKeys = []string{
-	"x-tenant-slug", "tenant_id", "tenantid", "tenant-slug", "tenant_slug",
+	"tenant_id", "tenantid", "tenant-slug", "tenant_slug",
 }
 
 // tenantSpoofEvidenceKeys are the evidence-map keys that name a

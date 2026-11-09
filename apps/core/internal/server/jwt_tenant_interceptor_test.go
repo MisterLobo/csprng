@@ -467,7 +467,7 @@ func TestEnforcedSetCoversEachService(t *testing.T) {
 // RPCs in the enforced set (TKT-293b R11): without them the
 // service's TenantContext read would be dead code. SubmitEvidence
 // is the one deliberate exclusion (ADR-040 D1, TKT-331b): it is
-// anonymous and takes the x-tenant-id branch, never the JWT path.
+// anonymous and takes the slug branch, never the JWT path.
 func TestProviderJourneyEnforcedSet(t *testing.T) {
 	set := NewAvailabilityBookingSearchEnforcedMethodSet()
 	for _, m := range []string{
@@ -487,4 +487,47 @@ func TestProviderJourneyEnforcedSet(t *testing.T) {
 	}
 	_, ok := set[providerv1.ProviderJourneyService_SubmitEvidence_FullMethodName]
 	require.False(t, ok, "SubmitEvidence must be OUT of the enforced set (ADR-040 D1 anonymous)")
+}
+
+// TKT-332 fixtures: the fake slug resolver (submit_evidence_wiring_test.go)
+// knows exactly this one slug.
+const (
+	testKnownSlug    = "acme"
+	testSlugTenantID = "22222222-2222-2222-2222-222222222222"
+)
+
+// TestAnonymousSlugKnownAttaches proves the TKT-332 anonymous
+// branch: a no-bearer SubmitEvidence carrying the gateway-set
+// x-tenant-slug for a known slug reaches the handler with the
+// constructed anonymous TenantContext{UserID:"", Roles:[]} under
+// the resolved tenant id (D2(c)) — no JWT presented or required.
+func TestAnonymousSlugKnownAttaches(t *testing.T) {
+	client, probe := newSubmitEvidenceClient(t)
+
+	ctx := metadata.AppendToOutgoingContext(context.Background(), "x-tenant-slug", testKnownSlug)
+	ctx = metadata.AppendToOutgoingContext(ctx, "x-request-id", "req-332-known")
+	resp, err := client.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{})
+	require.NoError(t, err, "an anonymous SubmitEvidence call with a known slug must reach the handler")
+	require.NotNil(t, resp)
+	require.Equal(t, 1, probe.invocations, "the handler must have been invoked exactly once")
+	require.True(t, probe.authzSeen, "authz tenant context must be present on the anonymous path")
+	require.Equal(t, "", probe.authzTC.UserID, "the anonymous context carries no caller identity")
+	require.Empty(t, probe.authzTC.Roles, "the anonymous context carries no roles")
+	require.Equal(t, testSlugTenantID, probe.authzTC.TenantID)
+	require.Equal(t, "req-332-known", probe.authzTC.RequestID, "the correlation id rides through from x-request-id")
+}
+
+// TestAnonymousSlugUnknownFailsClosed proves the fail-closed half
+// of TKT-332: an unknown slug attaches NO tenant context, exactly
+// like the absent case, so the handler denies generically (the
+// real handler's NOT_FOUND "not found" is pinned in
+// providerjourney; the probe records only the attach state).
+func TestAnonymousSlugUnknownFailsClosed(t *testing.T) {
+	client, probe := newSubmitEvidenceClient(t)
+
+	ctx := metadata.AppendToOutgoingContext(context.Background(), "x-tenant-slug", "unknown-slug-xyz")
+	_, err := client.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{})
+	require.NoError(t, err, "the anonymous branch must pass the call through (the handler denies, the interceptor does not)")
+	require.Equal(t, 1, probe.invocations, "the handler must have been invoked")
+	require.False(t, probe.authzSeen, "no tenant context may be attached for an unknown slug")
 }

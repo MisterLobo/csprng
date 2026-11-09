@@ -4,19 +4,15 @@ import {
   Get,
   Headers,
   HttpCode,
-  HttpException,
-  HttpStatus,
   Post,
   Request,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Request as ExpressRequest } from 'express';
-import { isValidTenantId } from '../tenant-context.middleware';
 import type { SubmitEvidenceRequest } from './dto';
 import {
   FORWARD_DEADLINE_MS,
   ProviderJourneyService,
-  toEnvelope,
   type ProviderJourneyCallContext,
 } from './provider-journey.service';
 
@@ -37,14 +33,14 @@ import {
  * identity downstream either (the TKT-293j `ServiceIdentityProvider`
  * acquisition is removed from this path; the provider/env surface is
  * TKT-331d's removal). Tenancy is forced by the gateway origin instead:
- * this controller takes the middleware-resolved `req.tenantId`
- * (`TenantContextMiddleware`, wired with the Core-backed `TENANT_RESOLVER`
- * so `main.ts` is no longer slug-forwarding for this route), threads it
- * through `ProviderJourneyCallContext`, and the adapter merges it as
- * `x-tenant-id` via `tenantMetadataFor` — the resolved value is always
- * set last and any caller-supplied `x-tenant-id` is never read. When no
- * resolved tenant is available the controller fails closed with a
- * generic denial, never forwarding a caller value. `x-request-id` is
+ * this controller takes the Host-derived `req.tenantSlug` written by
+ * `SubdomainMiddleware` (validated by `TenantContextMiddleware`),
+ * threads it through `ProviderJourneyCallContext`, and the adapter
+ * merges it as `x-tenant-slug` last — the value is always set from the
+ * Host-derived slug and any caller-supplied `x-tenant-slug` is never
+ * read. Core resolves slug → tenant id in-process and fails closed
+ * generically on an unknown slug (TKT-332), so the controller never
+ * 403s for a merely-unresolved slug. `x-request-id` is
  * resolved (`headers['x-request-id']?.trim() || randomUUID()`) and
  * forwarded as gRPC metadata `x-request-id`, the existing controllers'
  * rule.
@@ -67,21 +63,12 @@ export class ProviderJoinEvidenceController {
     @Request() req: ExpressRequest,
   ) {
     const requestId = headers['x-request-id']?.trim() || randomUUID();
-    const rawTenant = (req as unknown as Record<string, unknown>)['tenantId'];
-    const tenantId =
-      typeof rawTenant === 'string' && isValidTenantId(rawTenant)
-        ? rawTenant
-        : undefined;
-    if (tenantId === undefined) {
-      throw new HttpException(
-        toEnvelope('permission_denied', 'Permission denied', requestId),
-        HttpStatus.FORBIDDEN,
-      );
-    }
+    const rawSlug = (req as unknown as Record<string, unknown>)['tenantSlug'];
+    const tenantSlug = typeof rawSlug === 'string' ? rawSlug : undefined;
     const ctx: ProviderJourneyCallContext = {
       requestId,
       bearerToken: undefined,
-      tenantId,
+      tenantSlug,
       deadlineMs: FORWARD_DEADLINE_MS,
     };
     return this.journey.submitEvidence({ evidence: dto.evidence }, ctx);

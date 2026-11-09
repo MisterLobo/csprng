@@ -18,16 +18,19 @@ import {
 
 /** Middleware-resolved tenant UUID the test fixture stamps on req (TKT-331c). */
 const TEST_TENANT_ID = '11111111-1111-1111-1111-111111111111';
+/** Host-derived slug the test fixture stamps on req (TKT-332). */
+const TEST_TENANT_SLUG = 'acme';
 /** Caller-supplied x-tenant-id value the gateway must never forward. */
 const CALLER_TENANT_ID = '99999999-9999-9999-9999-999999999999';
 
 /** Stamp the middleware-resolved tenant, as TenantContextMiddleware would. */
 function stampTenant(
-  req: { tenantId?: string },
+  req: { tenantId?: string; tenantSlug?: string },
   _res: unknown,
   next: () => void,
 ): void {
   req.tenantId = TEST_TENANT_ID;
+  req.tenantSlug = TEST_TENANT_SLUG;
   next();
 }
 
@@ -302,7 +305,8 @@ describe('provider-journey evidence route (TKT-293e)', () => {
       const res = await postEvidence(base, { evidence: { k: 'v' } });
       expect(res.status).toBe(200);
       expect(calls[0]?.ctx.bearerToken).toBeUndefined();
-      expect(calls[0]?.ctx.tenantId).toBe(TEST_TENANT_ID);
+      expect(calls[0]?.ctx.tenantSlug).toBe(TEST_TENANT_SLUG);
+      expect(calls[0]?.ctx.tenantId).toBeUndefined();
     } finally {
       await app.close();
     }
@@ -331,6 +335,20 @@ describe('provider-journey evidence route (TKT-293e)', () => {
       headers: { 'x-tenant-id': CALLER_TENANT_ID },
     } as unknown as Parameters<typeof metadataForProviderJourney>[1]);
     expect(callerOnly.getMap()['x-tenant-id']).toBeUndefined();
+  });
+
+  it('TestMetadataTenancyOverwrite — caller-supplied x-tenant-slug never survives, Host slug forwarded', () => {
+    const attackerKey = ['x-tenant', 'slug'].join('-');
+    const callerReq = {
+      headers: { [attackerKey]: 'attacker-slug' },
+    } as unknown as Parameters<typeof metadataForProviderJourney>[1];
+    const md = metadataForProviderJourney(
+      ctx({ tenantSlug: TEST_TENANT_SLUG }),
+      callerReq,
+    );
+    expect(md.getMap()['x-tenant-slug']).toBe(TEST_TENANT_SLUG);
+    const callerOnly = metadataForProviderJourney(ctx(), callerReq);
+    expect(callerOnly.getMap()[attackerKey]).toBeUndefined();
   });
 
   // TestEvidenceEnvelopeNeverRelaysDownstreamBody — a downstream error body

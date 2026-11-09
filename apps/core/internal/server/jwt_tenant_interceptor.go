@@ -109,6 +109,13 @@ type JWTClaimsInterceptorConfig struct {
 	// Fiber path).
 	Denied func(string) bool
 
+	// TenantSlugResolver resolves a Host-derived tenant slug to a
+	// tenant id for the anonymous SubmitEvidence branch (TKT-332).
+	// Wired at server.go from BunTenantStore.FindBySlug against
+	// public.tenants. Nil, a not-found result, or any error means
+	// no tenancy is attached (fail-closed).
+	TenantSlugResolver func(ctx context.Context, slug string) (string, bool)
+
 	// Enforced is the method set (keys are grpc full-method names)
 	// this interceptor guards. Nil or EMPTY IS A WIRING ERROR: the
 	// constructor then returns an interceptor that refuses EVERY
@@ -177,7 +184,7 @@ func NewAvailabilityBookingSearchEnforcedMethodSet() map[string]struct{} {
 		// the set, so provider-journey tenancy resolves through
 		// this interceptor (R11). SubmitEvidence is NOT here: ADR-040
 		// D1/D2 makes it anonymous (TKT-331b) — it takes the
-		// anonymous x-tenant-id branch in NewJWTClaimsTenantInterceptor
+		// anonymous slug branch in NewJWTClaimsTenantInterceptor
 		// below and is deliberately absent from the enforced set.
 		providerv1.ProviderJourneyService_DeleteAvailabilityOverride_FullMethodName: {},
 	}
@@ -273,32 +280,23 @@ func serviceIdentityAllowed(identity string, allowlist []string) bool {
 	return false
 }
 
-// anonymousTenantIDFromMetadata returns the tenant id carried by
-// the gateway-set x-tenant-id metadata key, or "" when the key is
-// absent, empty, or unresolvable. Resolvable here means a UUID:
-// the gateway resolves the Host-derived slug to a tenant UUID via
-// Core GetTenant before setting the key (ADR-040 D2(a), produced
-// by TKT-331c), so a non-UUID value cannot be a tenant the
-// gateway forced. Core imposes no second lookup — there is no
-// tenant directory on this interceptor — and never reads tenancy
-// from any other key.
-func anonymousTenantIDFromMetadata(md metadata.MD) string {
-	for _, v := range md.Get("x-tenant-id") {
-		v = strings.TrimSpace(v)
-		if v == "" {
-			continue
-		}
-		if _, err := uuid.Parse(v); err != nil {
-			return ""
-		}
-		return v
+// isValidTenantSlug reports whether slug has the gateway's
+// isValidTenantSlug shape (lowercase alphanumerics + hyphens, ≤63).
+func isValidTenantSlug(slug string) bool {
+	if len(slug) < 1 || len(slug) > 63 {
+		return false
 	}
-	return ""
+	for _, r := range slug {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 // firstMetadataValue returns the first non-empty value for key,
-// or "" when absent. Used for the correlation id only — never for
-// tenancy, which has exactly one key (anonymousTenantIDFromMetadata).
+// or "" when absent. Used for the correlation id and (TKT-332)
+// the anonymous tenant slug — never for any other tenancy.
 func firstMetadataValue(md metadata.MD, key string) string {
 	for _, v := range md.Get(key) {
 		if v = strings.TrimSpace(v); v != "" {
@@ -362,29 +360,32 @@ func NewJWTClaimsTenantInterceptor(cfg JWTClaimsInterceptorConfig) grpc.UnarySer
 		if info != nil {
 			method = info.FullMethod
 		}
-		// ADR-040 D2(b) anonymous branch (TKT-331b): SubmitEvidence
-		// is unauthenticated end-to-end (D1) and deliberately not
-		// in the enforced set, so it would otherwise pass through
-		// with no tenancy at all. Tenancy on this leg is forced by
-		// the gateway's origin and arrives as the gateway-set
-		// x-tenant-id gRPC metadata key (TKT-331c produces it).
-		// If the key is present and resolvable (a UUID — the
-		// gateway already resolved the Host-derived slug to a
-		// tenant id via Core GetTenant), attach the constructed
-		// anonymous TenantContext{UserID:"", Roles:[]} (D2(c)):
-		// there is no caller identity to carry. If the key is
-		// absent or unresolvable, attach nothing and let the
-		// handler deny generically (fail-closed, D2(b)).
+		// ADR-040 D2(b) anonymous branch (TKT-331b, re-modelled by
+		// TKT-332): SubmitEvidence is unauthenticated end-to-end (D1)
+		// and deliberately not in the enforced set, so it would
+		// otherwise pass through with no tenancy at all. Tenancy on
+		// this leg is forced by the gateway's origin: the gateway
+		// forwards the Host-derived slug as the x-tenant-slug gRPC
+		// metadata key, and Core resolves it in-process (the slug is
+		// the sole tenancy source for this RPC — the x-tenant-id
+		// read is deleted). On a resolved slug, attach the
+		// constructed anonymous TenantContext{UserID:"", Roles:[]}
+		// (D2(c)): there is no caller identity to carry. On an absent,
+		// malformed, unknown, or unresolvable slug, attach nothing
+		// and let the handler deny generically (fail-closed, D2(b)).
 		if method == providerv1.ProviderJourneyService_SubmitEvidence_FullMethodName {
 			md, _ := metadata.FromIncomingContext(ctx)
-			if tenantID := anonymousTenantIDFromMetadata(md); tenantID != "" {
-				tc := &authz.TenantContext{
-					UserID:    "",
-					TenantID:  tenantID,
-					Roles:     []authz.Role{},
-					RequestID: firstMetadataValue(md, "x-request-id"),
+			slug := firstMetadataValue(md, "x-tenant-slug")
+			if slug != "" && isValidTenantSlug(slug) && cfg.TenantSlugResolver != nil {
+				if tenantID, ok := cfg.TenantSlugResolver(ctx, slug); ok && tenantID != "" {
+					tc := &authz.TenantContext{
+						UserID:    "",
+						TenantID:  tenantID,
+						Roles:     []authz.Role{},
+						RequestID: firstMetadataValue(md, "x-request-id"),
+					}
+					ctx = authz.WithTenantContext(ctx, tc)
 				}
-				ctx = authz.WithTenantContext(ctx, tc)
 			}
 			return handler(ctx, req)
 		}
@@ -423,7 +424,7 @@ func NewJWTClaimsTenantInterceptor(cfg JWTClaimsInterceptorConfig) grpc.UnarySer
 		// ADR-040 D1 (TKT-331b): the TKT-293g service-identity
 		// exemption is deleted. SubmitEvidence is no longer in the
 		// enforced set, so this interceptor never reaches this
-		// branch for it; the anonymous x-tenant-id branch below
+		// branch for it; the anonymous slug branch below
 		// owns its tenancy. Every method that reaches here keeps
 		// the ordinary JWT rule unchanged.
 		if len(cfg.AllowedIssuers) > 0 && !authz.IssuerAllowed(claims.Issuer, cfg.AllowedIssuers) {
