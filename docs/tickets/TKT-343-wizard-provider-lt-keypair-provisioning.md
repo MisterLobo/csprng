@@ -1,0 +1,122 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+# Ticket: TKT-343 — Wizard-enrolled providers never get a provider long-term keypair (NULL wrapped_privkey_nonce / kek_salt)
+
+- **Type:** bugfix
+- **Priority:** P2
+- **Tags:** frontend, crypto, bugfix
+- **Status:** draft
+- **Responsible agent:** frontend-dev
+- **Agents (lifecycle):** project-manager (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-qa (QA, pending); frontend-lead (closer, pending)
+- **Created:** 2026-11-10
+- **Linked sessions:** `docs/sessions/2026-11-10.md`
+
+## Goal
+
+A provider enrolled through the join wizard ends up with a stored provider long-term keypair (`providers.pubkey`, `wrapped_privkey`, `wrapped_privkey_nonce`, `kek_salt` all non-NULL / provisioned) without any change to the wizard's flow, stage machine, or deferral contract — or with the documented deferred posture when provisioning cannot run, never a blocked flow and never a half-written row.
+
+## Background / context
+
+- **The store + writer are landed and `done`:** TKT-051o landed the client helper `provisionProviderKeys(backend, crk, tenantId, sub)` (`apps/web/src/lib/crk/provision-provider-keys.ts:68`), the gateway route, and the fail-closed `StoreProviderWrappedKeys` handler; TKT-051r landed the executing `UPDATE providers SET pubkey, wrapped_privkey, wrapped_privkey_nonce, kek_salt WHERE id = ?` behind the claim-only resolution seam (`apps/core/internal/authz/provider_keypair.go`), with the idempotency guard (same-material replay succeeds with no write; differing material refuses with the generic `NotFound` miss, no overwrite).
+- **The helper has no production caller.** Verified by search at cut: `provisionProviderKeys` is referenced only by its own spec (`provision-provider-keys.spec.ts`) and a comment in `apps/web/src/app/provider/profile/page.tsx:24`. That page's second `useEffect` (`:40-42`) is an explicit deferral stub — it reads the cached token and returns; its own comment records that the surface holds no CRK handle and defers rather than minting one. TKT-051o's Plan step 3 ("wire it into the provider onboarding page") was therefore never completed.
+- **TKT-331p provisioned the wrong bundle for this symptom.** The wizard now stages the export key at enroll-finish and fires `runPostJoinCeremonyAndStore` after `acceptInvite` (`provider-join-wizard-component.tsx:477-481`), but that helper stores only the consumer wrapped-keys bundle (`storeWrappedKeys`, `post-join-ceremony.ts:199`) — the `users`-row positions `wrapped_crk` / `wrapped_rootkek` / … — not the provider long-term keypair on the `providers` row. The two bundles are separate: the 331p helper coverage (wrapped-keys bundle) and the 051o/051r provider LT keypair are different columns on different rows, written by different store calls. A wizard-enrolled provider today has a sealed `users` row and a `providers` row with `wrapped_privkey_nonce` / `kek_salt` NULL.
+- **The CRK exists at exactly one moment:** inside `runPostEnrollmentCeremony`'s call frame, returned as `CrkCeremonyResult.keys.crk` (`ceremony.ts:751,894`). `runPostJoinCeremonyAndStore` currently discards the return value. After the helper returns, no surface holds a CRK handle (the profile page comment says so), so the wizard post-accept call-site — the only place that can reach the CRK — is the correct call-site.
+
+## Scope
+
+- In scope:
+  - `runPostJoinCeremonyAndStore` (`apps/web/src/lib/auth/post-join-ceremony.ts`): an opt-in provider leg — when the caller supplies the new `provisionProviderKeys: true` input flag, the helper calls the landed `provisionProviderKeys(backend, crk, tenantId, sub)` with the ceremony-returned CRK, the login-echoed `tenantId` (AAD/kid hint only), and the staged enroll `sub` (the same `sub` the ceremony consumed at `post-join-ceremony.ts:175`), AFTER the consumer `storeWrappedKeys` succeeds, inside the helper's existing catch-and-defer. Flag absent/false (register page, dashboard, and every existing caller): behaviour byte-identical to today.
+  - The wizard call-site (`provider-join-wizard-component.tsx:477-481`): pass `provisionProviderKeys: true` in the existing fire-and-forget invocation. No return-shape, stage-machine, or token-handling change.
+  - Jest coverage in `post-join-ceremony.spec.ts`: provider flag on → `provisionProviderKeys` called once with `(backend, ceremony CRK, tenantId, staged sub)` and the consumer store still runs first; provider flag absent → never called; provider provisioning failure → helper still resolves (deferred), consumer store already landed; sealed row → neither birth nor provisioning runs.
+- Out of scope / non-goals:
+  - The ceremony crypto, the store RPC/handler/route, the idempotency guard, and the seed — all landed (`done`) and consumed unchanged.
+  - The standalone `/provider/profile` page's deferral stub — left as-is; the wizard is the call-site (it is the only surface where the CRK is in scope). A later ticket may retire the stub comment.
+  - Onboarding (`apps/web/src/app/onboarding/`) — untouched, directly per the commissioning brief.
+  - Backfilling already-enrolled providers with NULL key columns — a separate data-repair decision (re-enrolment vs. re-ceremony), not a code fix; recorded in Risks.
+
+### Scope boundary (interfaces consumed)
+
+| Interface | This ticket owns | Other ticket owns |
+|---|---|---|
+| `runPostJoinCeremonyAndStore` (`post-join-ceremony.ts:132`) | The opt-in provider leg inside it (flag, post-store call, deferral) | TKT-125l owns the helper's consumer contract (read-before-write, salt, deferral); this ticket never re-implements it |
+| Wizard invocation (`provider-join-wizard-component.tsx:477-481`) | The `provisionProviderKeys: true` flag in the existing call | TKT-331i owns the ceremony order + `acceptInvite`; this ticket never resequences them |
+| `provisionProviderKeys` (`provision-provider-keys.ts:68`) | Consumed unchanged (signature, call order, base64 transport) | TKT-051o owns the helper |
+| `StoreProviderWrappedKeys` handler + 051r writer | Consumed unchanged | TKT-051o / TKT-051r own them |
+| Register page + dashboard invocations | Nothing (flag defaults off) | TKT-125l owns them |
+
+## Reproduction
+
+**Steps to reproduce**
+
+1. Enrol a provider through the join wizard (enroll → login mint → `acceptInvite` → profile → availability).
+2. Wait for the 331p post-accept provisioning to run (consumer bundle sealed on the `users` row).
+3. Read the provider row: `SELECT pubkey, wrapped_privkey, wrapped_privkey_nonce, kek_salt FROM providers WHERE user_id = '<subject>'` (tenant schema, explicit columns).
+
+**Expected:** all four blobs provisioned — `pubkey` is a valid 32 B key (`isProviderKeyProvisioned` true), `wrapped_privkey_nonce` is 12 B, `kek_salt` is 32 B.
+
+**Actual:** `wrapped_privkey_nonce` and `kek_salt` are NULL (and `pubkey` is the two-byte `'[]'` default) — the provider LT keypair was never written, because no production code calls `provisionProviderKeys`.
+
+**Reproduces on:** HEAD at cut (2026-11-10, `3afa3e437` + dirty tree); verified by source search, not by a live enrolment (no live venue in this lane): zero production callers of `provisionProviderKeys` outside its spec.
+
+**The fix** — wire the landed helper at the one call-site where the CRK is in scope:
+
+- `apps/web/src/lib/auth/post-join-ceremony.ts`: capture `const ceremonyResult = await runPostEnrollmentCeremony(...)` (was discarded); after the `storeWrappedKeys` block, `if (input.provisionProviderKeys) { await provisionProviderKeys(backend, ceremonyResult.keys.crk, input.tenantId, stagedExportKey.sub); }` — inside the existing try/catch, so any failure defers exactly like every other leg. New input field `provisionProviderKeys?: boolean` (absent = consumer behaviour unchanged). Idempotency: the helper's own read-before-write (`hasStoredBlobs`) means a second run never re-births, so it never re-provisions; the server guard (051r) refuses differing material with no overwrite.
+- `apps/web/src/app/provider/join/provider-join-wizard-component.tsx:477-481`: add `provisionProviderKeys: true` to the existing fire-and-forget call.
+
+## Implementation details
+
+- New `PostJoinCeremonyInput` field (pinned name `provisionProviderKeys`, boolean, optional, default off). The wizard is the only caller that sets it.
+- Call order inside the flag branch: consumer `storeWrappedKeys` first (landed, unchanged), then `provisionProviderKeys`. A provider-leg failure therefore never un-stores the consumer bundle; it is caught by the outer catch and deferred.
+- `sub` for the provider wrap is `stagedExportKey.sub` (the ceremony ctx `sub`), NOT `input.subject` (the users-row id) — the AAD must match the login-unwrap ctx, mirroring the ceremony at `post-join-ceremony.ts:175`.
+- Bearer: `provisionProviderKeys` reads the cached Core JWT via `getCachedToken()` (its pinned contract, 051o). The wizard caches the minted token at `provider-join-wizard-component.tsx:460` (`setCachedToken(tokenResult.token)`) before the invocation at `:477`, so the bearer is present; if it were absent the store call fails and defers — never a blocked wizard.
+- No new storage, no persisted key material, no new page, no ceremony change. The private half is consumed only as the wrap input inside the landed helper (051o's no-leak property, already spec'd).
+
+## Plan
+
+1. Add the `provisionProviderKeys?: boolean` input field; capture the ceremony result; add the post-store provider leg inside the existing defer scope (`post-join-ceremony.ts`).
+2. Pass `provisionProviderKeys: true` at the wizard call-site (`provider-join-wizard-component.tsx:477-481`).
+3. Jest coverage in `post-join-ceremony.spec.ts` (mock `../crk/provision-provider-keys` at the module boundary, bare factory per the file's TKT-255 note): (1) flag on → called once with `(backend, ceremony CRK, tenantId, staged sub)`, consumer store first; (2) flag absent → never called; (3) provisioning rejection → helper resolves, consumer store landed; (4) sealed row → neither birth nor provisioning.
+4. QA gate (owner: testing + QA agents + team lead): run the ticket's scoped suite with coverage (`npx jest src/lib/auth/post-join-ceremony.spec.ts src/lib/crk/provision-provider-keys.spec.ts` from `apps/web`, `npx tsc --noEmit` from `apps/web`), run static analysis (`npx eslint` on the touched paths), and **have the team lead perform the code review** — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`. This fix touches crypto/key handling, so it takes the full review regardless of line count.
+5. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-10 | Root cause: the 051o/051r provider LT keypair write path is complete server-side but has no production client caller; 331p provisioned only the consumer bundle | Search at cut shows `provisionProviderKeys` referenced only by its spec and the profile page's deferral comment; the wizard's post-accept helper stores `users`-row blobs only; `providers.wrapped_privkey_nonce`/`kek_salt` have no other writer | Server-side writer missing — rejected: 051r is `done` with the executing UPDATE + idempotency guard. 331p incomplete — rejected: 331p's contract is the consumer bundle; the provider bundle is a different row/columns (brief's 331p-helper-coverage note) |
+| 2026-11-10 | Wire inside `runPostJoinCeremonyAndStore` behind an opt-in flag, not at the profile page or wizard component directly | The CRK is in scope only as `CrkCeremonyResult.keys.crk` inside the helper; the profile page holds no CRK handle (its own comment), and the wizard component never holds one either — only the helper can consume it | Profile-page trigger — rejected: no CRK handle, would mint one on the side (forbidden by 051o's Risk ruling). Wizard-local ceremony — rejected: duplicates the read-before-write guard and salt composition (331p's rejected alternative) |
+| 2026-11-10 | Opt-in flag (`provisionProviderKeys?: boolean`, default off) rather than unconditional provisioning | The helper is shared with the C-side register/dashboard path (consumers have no provider row; an unconditional store call would 404-defer on every consumer enrolment — harmless but noisy and out of scope). The wizard is the only provider call-site, so the flag makes the provider leg explicit | Unconditional provisioning — rejected: consumer-path noise + scope widening. Separate provider-only helper — rejected: duplicates the guard/salt/defer logic 125l already owns |
+
+## Acceptance criteria
+
+- [ ] AC1 — Provider flag on provisions: `npx jest src/lib/auth/post-join-ceremony.spec.ts` (from `apps/web`) → exit 0, and the spec contains a case asserting `provisionProviderKeys` is called exactly once with the backend, the ceremony-returned CRK, `tenantId`, and the staged sub, after `storeWrappedKeys`. Pass bar: `npx jest src/lib/auth/post-join-ceremony.spec.ts --verbose --reporters=default 2>&1 | grep -c 'provider LT keypair provisions'` → count ≥ 1, exit 0 (`pipefail` so a jest failure also fails the bar).
+- [ ] AC2 — Flag absent never provisions: same suite → a case asserting `provisionProviderKeys` is not called when the flag is absent, passing. Pass bar: `npx jest src/lib/auth/post-join-ceremony.spec.ts --verbose --reporters=default 2>&1 | grep -c 'provider leg skipped when flag absent'` → count ≥ 1, exit 0.
+- [ ] AC3 — Provider failure defers: same suite → a case where the mocked `provisionProviderKeys` rejects and `runPostJoinCeremonyAndStore` still resolves with `storeWrappedKeys` already called. Pass bar: `npx jest src/lib/auth/post-join-ceremony.spec.ts --verbose --reporters=default 2>&1 | grep -c 'provider provisioning failure defers'` → count ≥ 1, exit 0.
+- [ ] AC4 — Wizard passes the flag: `grep -n 'provisionProviderKeys: true' apps/web/src/app/provider/join/provider-join-wizard-component.tsx` → exit 0, ≥ 1 match.
+- [ ] AC5 — Static gates: `npx tsc --noEmit` (from `apps/web`) → exit 0; `npx eslint src/lib/auth/post-join-ceremony.ts src/lib/auth/post-join-ceremony.spec.ts src/app/provider/join/provider-join-wizard-component.tsx` → exit 0 (0 errors).
+- [ ] AC6 — Existing suites unbroken: `npx jest src/lib/crk/provision-provider-keys.spec.ts src/app/provider/join/page.wizard.spec.tsx` (from `apps/web`) → exit 0, all tests PASS (no regression in the helper spec or the wizard spec).
+
+## Verification
+
+```
+<commands run and their evidence, e.g. `npx nx run @csprng/web:test` — output summary.>
+```
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+
+## Risks / open questions
+
+- **Already-enrolled providers stay NULL.** This fix provisions at enrolment time only. Re-provisioning a live provider needs the CRK, which exists only in the ceremony frame; a data-repair path (re-ceremony at login) is a separate ticket/decision, not smuggled into this fix.
+- **Bearer timing.** `provisionProviderKeys` reads `getCachedToken()`; the wizard caches at `:460` before invoking at `:477`, but a future resequencing that moves the invocation before the cache would silently defer every provisioning. The deferral is the designed posture, so this fails safe, not loud — noted so a reader does not mistake a green wizard for a provisioned row.
+
+## Files touched (TKT-343)
+
+| File | Change | Commit |
+| ---- | ------ | ------ |
+| `docs/tickets/TKT-343-wizard-provider-lt-keypair-provisioning.md` | This ticket | — |
+| `docs/tickets/README.md` | Index row (draft) | — |
+| `apps/web/src/lib/auth/post-join-ceremony.ts` | Opt-in provider leg (planned) | — |
+| `apps/web/src/lib/auth/post-join-ceremony.spec.ts` | Jest coverage (planned) | — |
+| `apps/web/src/app/provider/join/provider-join-wizard-component.tsx` | Wizard flag (planned) | — |

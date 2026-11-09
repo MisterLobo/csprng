@@ -603,3 +603,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-340](TKT-340-providersync-embedding-service-identity.md) | providersync embedding leg Unauthenticated: service-identity bearer for the consumer's G→P generation call | bugfix | backend, security, bugfix | in-progress | P1 |
 | [TKT-341](TKT-341-flutter-mobile-dr-design.md) | Flutter mobile DR design mockups — overview + six screens traced to TKT-249c AC1–AC4 (design-only, child of TKT-249) | docs | docs, design, frontend | draft | P5 |
 | [TKT-342](TKT-342-list-availability-settings-sentinel.md) | ListAvailability 503: GetSettings missing-row sentinel swallowed by mapStoreError | bugfix | backend, availability, bugfix | in-progress | P2 |
+| [TKT-343](TKT-343-wizard-provider-lt-keypair-provisioning.md) | Wizard-enrolled providers never get a provider long-term keypair (NULL wrapped_privkey_nonce / kek_salt) | bugfix | frontend, crypto, bugfix | draft | P2 |
