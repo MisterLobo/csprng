@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import {
   JourneyApiError,
   fetchIntakeRequirements,
@@ -14,8 +14,10 @@ import {
   initOpaque,
   startOpaqueRegistration,
   finishOpaqueRegistration,
+  startOpaqueLogin,
+  finishOpaqueLogin,
 } from '@/lib/opaque-client';
-import { getCachedToken } from '@/lib/token-store';
+import { getCachedToken, setCachedToken } from '@/lib/token-store';
 import { ProfileForm } from '../profile/profile-form';
 import { AvailabilityForm } from '../availability/availability-form';
 
@@ -37,12 +39,14 @@ import { AvailabilityForm } from '../availability/availability-form';
  *   `?token=` caller entry) — set the password inline via the OPAQUE
  *   enroll ceremony under the accept flow (ADR-040 D7 Step 3; no
  *   dedicated register page — unified login, Step 4).
- * - `profile`: `getCachedToken()` is non-null. The enroll ceremony does
- *   NOT mint a JWT (`EnrollFinishResponse` carries only a
- *   `bootstrap_credential`), so after the ceremony + `acceptInvite` this
- *   stage is reached only after the unified `/auth/login` page mints the
- *   JWT and sets the cached token — the wizard hands off there with
- *   `?redirect=/provider/join` and resumes at this stage on return.
+ * - `profile`: `getCachedToken()` is non-null. The enroll finish
+ *   does NOT mint a JWT (`EnrollFinishResponse` carries only a
+ *   `bootstrap_credential`), so the wizard mints the Core JWT
+ *   through the existing OPAQUE login seam right after the enroll
+ *   ceremony (same call order as the unified `/auth/login` page),
+ *   caches it, and then runs `acceptInvite` authenticated as
+ *   established. On success the wizard advances in-page to this
+ *   stage; a post-login return with a cached JWT also resumes here.
  *   Saving the profile marks this stage done (`ProfileForm`'s `onSaved`)
  *   and enables the continue affordance.
  * - `availability`: profile stage done in this session AND
@@ -58,8 +62,22 @@ import { AvailabilityForm } from '../availability/availability-form';
  */
 type WizardStage = 'intake' | 'password' | 'profile' | 'availability';
 
+/** Plant the session cookie server-side (HttpOnly requires Set-Cookie). */
+async function establishServerSession(
+  token: string,
+  maxAge: number,
+): Promise<void> {
+  const res = await fetch('/api/auth/session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, maxAge }),
+  });
+  if (!res.ok) {
+    throw new Error('Session could not be established.');
+  }
+}
+
 export function ProviderJoinWizard() {
-  const router = useRouter();
   const searchParams = useSearchParams();
 
   const [stage, setStage] = useState<WizardStage>('intake');
@@ -168,11 +186,17 @@ export function ProviderJoinWizard() {
 
   // Password stage: the OPAQUE enroll ceremony under the accept flow,
   // mirroring `/auth/register`'s call order (start → enrollStart →
-  // finish → enrollFinish), then `acceptInvite`. A ceremony failure
-  // aborts before `acceptInvite` is called. On success the wizard hands
-  // off to the unified login page (ADR-040 D7 Step 4 — no second login
-  // surface); the login page mints the JWT and sets the cached token,
-  // and the `?redirect=` return resumes the wizard at the profile stage.
+  // finish → enrollFinish), then the session/JWT mint via the existing
+  // OPAQUE login seam (startOpaqueLogin → authLoginStart →
+  // finishOpaqueLogin → authLoginFinish, mirroring the unified
+  // `/auth/login` page), then `acceptInvite`. A ceremony failure
+  // aborts before `acceptInvite` is called. `EnrollFinishResponse`
+  // carries only a `bootstrap_credential` and mints no JWT, so the
+  // mint is performed here — reusing the login page's call order
+  // rather than inventing a new mint path — and the JWT is cached
+  // (`setCachedToken`) before `acceptInvite`, which is therefore
+  // authenticated as established. On success the wizard advances
+  // in-page to the profile stage (`getCachedToken()` non-null).
   const handleSetPassword = async (
     e: React.SyntheticEvent<HTMLFormElement>,
   ) => {
@@ -215,9 +239,40 @@ export function ProviderJoinWizard() {
         finishResult.registrationRecord,
       );
 
+      // Session/JWT handoff (TKT-331i amendment): the enroll finish
+      // mints no JWT (`bootstrap_credential` only), so mint the Core
+      // JWT through the existing OPAQUE login seam — the same call
+      // order the unified login page uses — before `acceptInvite`.
+      // No new mint path is invented; the bootstrap credential is
+      // never treated as a JWT.
+      const { clientLoginState, startLoginRequest } =
+        startOpaqueLogin(password);
+
+      const loginStartResult = await authApi.authLoginStart(
+        email.trim(),
+        startLoginRequest,
+      );
+
+      const loginFinishResult = finishOpaqueLogin(
+        clientLoginState,
+        loginStartResult.credential_response,
+        password,
+      );
+      if (!loginFinishResult) {
+        throw new Error('Failed to finalize OPAQUE login.');
+      }
+
+      const tokenResult = await authApi.authLoginFinish(
+        loginStartResult.attempt_id,
+        loginFinishResult.finishLoginRequest,
+      );
+
+      setCachedToken(tokenResult.token);
+      await establishServerSession(tokenResult.token, tokenResult.expires_in);
+
       await providerApi.acceptInvite(redemptionToken);
 
-      router.push('/auth/login?redirect=/provider/join');
+      setStage('profile');
     } catch (err) {
       setErrors([
         err instanceof JourneyApiError

@@ -11,6 +11,8 @@ import { authApi } from '@/lib/auth/api';
 import {
   startOpaqueRegistration,
   finishOpaqueRegistration,
+  startOpaqueLogin,
+  finishOpaqueLogin,
 } from '@/lib/opaque-client';
 import { setCachedToken, getCachedToken } from '@/lib/token-store';
 
@@ -23,6 +25,8 @@ jest.mock('@/lib/opaque-client', () => ({
   initOpaque: () => Promise.resolve(),
   startOpaqueRegistration: jest.fn(),
   finishOpaqueRegistration: jest.fn(),
+  startOpaqueLogin: jest.fn(),
+  finishOpaqueLogin: jest.fn(),
 }));
 
 jest.mock('@/lib/provider-journey/api', () => {
@@ -50,6 +54,8 @@ jest.mock('@/lib/auth/api', () => ({
   authApi: {
     authEnrollStart: jest.fn(),
     authEnrollFinish: jest.fn(),
+    authLoginStart: jest.fn(),
+    authLoginFinish: jest.fn(),
   },
 }));
 
@@ -62,8 +68,12 @@ const mockListAvailability = providerApi.listAvailability as jest.Mock;
 const mockSaveProfile = providerApi.saveProfile as jest.Mock;
 const mockEnrollStart = authApi.authEnrollStart as jest.Mock;
 const mockEnrollFinish = authApi.authEnrollFinish as jest.Mock;
+const mockLoginStart = authApi.authLoginStart as jest.Mock;
+const mockLoginFinish = authApi.authLoginFinish as jest.Mock;
 const mockStartOpaque = startOpaqueRegistration as jest.Mock;
 const mockFinishOpaque = finishOpaqueRegistration as jest.Mock;
+const mockStartLogin = startOpaqueLogin as jest.Mock;
+const mockFinishLogin = finishOpaqueLogin as jest.Mock;
 
 function intakeResponse(
   overrides: Partial<IntakeResponse> = {},
@@ -99,12 +109,19 @@ beforeEach(() => {
   mockSaveProfile.mockReset();
   mockEnrollStart.mockReset();
   mockEnrollFinish.mockReset();
+  mockLoginStart.mockReset();
+  mockLoginFinish.mockReset();
   mockStartOpaque.mockReset();
   mockFinishOpaque.mockReset();
+  mockStartLogin.mockReset();
+  mockFinishLogin.mockReset();
   setCachedToken(null);
   mockFetch.mockResolvedValue(intakeResponse());
   mockGetProfile.mockResolvedValue(profile);
   mockListAvailability.mockResolvedValue({ blocks: [], overrides: [] });
+  global.fetch = jest
+    .fn()
+    .mockResolvedValue({ ok: true }) as unknown as typeof fetch;
   mockStartOpaque.mockReturnValue({
     clientRegistrationState: 'crs',
     registrationRequest: 'req',
@@ -116,6 +133,24 @@ beforeEach(() => {
     sub: 'sub-1',
     tenant_id: '',
     bootstrap_credential: 'boot-cred',
+    expires_in: 3600,
+  });
+  mockStartLogin.mockReturnValue({
+    clientLoginState: 'cls',
+    startLoginRequest: 'lreq',
+  });
+  mockLoginStart.mockResolvedValue({
+    attempt_id: 'att-1',
+    credential_response: 'lresp',
+  });
+  mockFinishLogin.mockReturnValue({
+    finishLoginRequest: 'lfin',
+    exportKey: 'a2V5',
+  });
+  mockLoginFinish.mockResolvedValue({
+    token: 'core-jwt-1',
+    subject: 'sub-1',
+    tenant_id: 'tenant-1',
     expires_in: 3600,
   });
   mockAcceptInvite.mockResolvedValue({ accepted: true });
@@ -208,10 +243,15 @@ test('does not call acceptInvite when enroll fails', async () => {
   expect(screen.getByLabelText(/password/i)).toBeTruthy();
 });
 
-test('ceremony success hands off to unified login with redirect back', async () => {
+test('enroll finish establishes cached JWT before acceptInvite', async () => {
   mockSubmit.mockResolvedValue(
     intakeResponse({ redemption_token: 'redemption-tok-1' }),
   );
+  const tokenBeforeAccept: string[] = [];
+  mockAcceptInvite.mockImplementation(async () => {
+    tokenBeforeAccept.push(getCachedToken() ?? '');
+    return { accepted: true };
+  });
   render(<SelfJoinPage />);
   fireEvent.change(await screen.findByLabelText(/email/i), {
     target: { value: 'provider@example.com' },
@@ -222,11 +262,26 @@ test('ceremony success hands off to unified login with redirect back', async () 
   });
   fireEvent.click(screen.getByRole('button', { name: /set password/i }));
 
-  await waitFor(() =>
-    expect(mockPush).toHaveBeenCalledWith(
-      '/auth/login?redirect=/provider/join',
-    ),
+  // The OPAQUE login seam mints the JWT after the enroll finish and
+  // before the accept leg.
+  await waitFor(() => expect(mockLoginFinish).toHaveBeenCalled());
+  expect(mockEnrollFinish).toHaveBeenCalled();
+  expect(mockLoginStart).toHaveBeenCalledWith('provider@example.com', 'lreq');
+  expect(mockLoginFinish).toHaveBeenCalledWith('att-1', 'lfin');
+  expect(getCachedToken()).toBe('core-jwt-1');
+  await waitFor(() => expect(mockAcceptInvite).toHaveBeenCalled());
+  expect(mockAcceptInvite).toHaveBeenCalledWith('redemption-tok-1');
+  expect(tokenBeforeAccept).toEqual(['core-jwt-1']);
+  expect(mockEnrollFinish.mock.invocationCallOrder[0]).toBeLessThan(
+    mockLoginFinish.mock.invocationCallOrder[0],
   );
+  expect(mockLoginFinish.mock.invocationCallOrder[0]).toBeLessThan(
+    mockAcceptInvite.mock.invocationCallOrder[0],
+  );
+  // On success the wizard advances in-page to the profile stage and
+  // does not push to the unified login page.
+  await waitFor(() => expect(screen.getByDisplayValue('Maya')).toBeTruthy());
+  expect(mockPush).not.toHaveBeenCalled();
 });
 
 test('ceremony success -> profile enabled when cached token present', async () => {
