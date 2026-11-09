@@ -96,6 +96,7 @@ AC3  curl POST same path with tenant_id body member  → exit 0, body contains I
 | TKT-331d | 293j/293g removal + web rename | draft | — |
 | TKT-331e | Redemption-token store (D7 Step 1) | draft | — |
 | TKT-331f | Approval-send + redemption + link page (D7 Steps 1–2) | draft | — |
+| TKT-331g | Async post-activation embeddings+graph sync — ProviderActivated outbox worker (reparented from TKT-332; rides the D4 release transaction inside the family) | draft | — |
 
 ## Files touched (TKT-331)
 

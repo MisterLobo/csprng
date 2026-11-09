@@ -92,6 +92,7 @@ Committed verdicts (each carries `file:function` or NOT PRESENT with owner; no i
 | 2026-11-09 | Pass-2 fix: `CreateGraph`/`EnsureSchema` run once per `PollOnce` batch (after `checkAgeExtension`), never per provider | In `cmd/sync` they run once per run at main.go:453-461; per-provider placement would re-run graph DDL per row with byte-identical results but N× the statements and a new failure surface | Per-provider placement inside `SyncProvider` (rejected: wasteful DDL churn per row, and diverges from the batch placement the extraction must preserve) |
 | 2026-11-09 | Pass-2 fix: AC8 re-pinned to model/migration grep bars + hermetic worker-dedupe (option (a)); AC2 placeholder replaced with executable globs; AC1 split per file; AC9 given a `--- PASS` count ≥ 61; new AC11–AC14 close the ERD / `.down.sql`+binary / not-active-processed / payload-default coverage gaps | A hermetic fake-DB insert test proves the fake's `ON CONFLICT`, not the SQL constraint (fake-only circularity); AC2's `<that file>` was not executable; AC1's combined `rg` could pass with one file missing; AC9's bare `go test` passes on a deleted suite | pgtest venue-backed constraint test naming port 15432 (option (b), rejected for this slice: it makes the AC suite venue-dependent and contradicts Plan step 4's hermetic rule — recorded as a deferred follow-up instead) |
 | 2026-11-09 | Pass-2 fix: added the test-files row to Files touched (`internal/providersync/*_test.go`) | Plan step 4 promises hermetic tests and AC3–AC8/AC13 name them, but no Files-touched row owned them | Leaving the gap (rejected: an unowned promised artifact fails the Files-touched↔Plan consistency check) |
+| 2026-11-09 | Reparented TKT-332 → TKT-331g, lettered child of parent TKT-331 (file rename `TKT-331g-async-post-activation-sync.md`; Status stays draft, no AC ticked, no code, ADR-040 untouched) | User-agreed that the 331 family is not ADR-exclusive: the async post-activation sync rides the D4 release transaction inside the family, so it takes the 331g letter, shares numeric 331 by design (the uniqueness gate excludes lettered children, so 331g/331 coexist), and 332 is gone. This row supersedes the "Cut as TKT-332" row above (kept, append-only) | Top-level TKT-332 — rejected: it sits outside the family whose D4 release transaction produces its trigger event, losing family sequencing and the parent's composed close bar. Rewriting the cut rows or the historical cut commit 59a008f9a (which keeps `Refs: TKT-332`) — rejected: decision logs and landed history are append-only; the reparenting is recorded here and in the parent's subticket map + README instead |
 
 ## Acceptance criteria
 
@@ -131,11 +132,11 @@ go vet ./...  → <exit 0>
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
 
-## Files touched (TKT-332)
+## Files touched (TKT-331g)
 
 | File | Change | Commit |
 | --- | ------ | ------ |
-| `docs/tickets/TKT-332-async-post-activation-sync.md` | New draft ticket (this file) | pending (draft cut commit) |
+| `docs/tickets/TKT-331g-async-post-activation-sync.md` | New draft ticket (this file; reparented from TKT-332, see reparenting row below) | pending (draft cut commit) |
 | `docs/tickets/README.md` | Index row mirrored (draft, P3) | pending (draft cut commit) |
 | `docs/sessions/2026-11-09.md` | Cut section appended | pending (draft cut commit) |
 | `apps/core/internal/models/provider_activation_outbox.go` | New outbox Bun model (planned) | pending |
