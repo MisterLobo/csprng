@@ -583,7 +583,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-331g](TKT-331g-async-post-activation-sync.md) | Async post-activation embeddings+graph sync — ProviderActivated outbox worker | feature | backend, database, architecture | done | P3 |
 | [TKT-331h](TKT-331h-collect-seal-email-at-intake.md) | Collect + seal email at anonymous intake (proto + gateway + Core) | feature | backend, security | in-progress | P3 |
 | [TKT-331i](TKT-331i-provider-redemption-transport.md) | TKT-331i — Provider redemption transport (OPAQUE layering + gateway redemption route) | feature | backend, frontend | done | P3 |
-| [TKT-331j](TKT-331j-wave2-invitations-profile-transport.md) | TKT-331j — Wave-2 invitations + provider profile transport | feature | backend, frontend | in-progress | P3 |
+| [TKT-331j](TKT-331j-wave2-invitations-profile-transport.md) | TKT-331j — Wave-2 invitations + provider profile transport | feature | backend, frontend | done | P3 |
 | [TKT-332](TKT-332-anonymous-submit-evidence-slug-resolution.md) | Anonymous SubmitEvidence — Core-side in-process slug resolution (no new RPC) | bugfix | backend, security, architecture | in-progress | P1 |
 | [TKT-331k](TKT-331k-tenant-vertical-get-intake-requirements.md) | Tenant-vertical GetIntakeRequirements (mirror POST tenant resolution) | bugfix | backend, security, architecture | in-progress | P1 |
 | [TKT-331l](TKT-331l-general-release-transaction.md) | TKT-331l — General (non-empty) D4 release transaction carrier | feature | backend, security, architecture | draft | P3 |
