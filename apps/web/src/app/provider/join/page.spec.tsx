@@ -10,6 +10,13 @@ import { MOBILE_EDITOR_VIEWPORT_WIDTH } from '../availability/mobile-editor';
 
 jest.mock('next/navigation', () => ({
   useRouter: jest.fn(),
+  useSearchParams: () => new URLSearchParams(),
+}));
+
+jest.mock('@/lib/opaque-client', () => ({
+  initOpaque: () => Promise.resolve(),
+  startOpaqueRegistration: jest.fn(),
+  finishOpaqueRegistration: jest.fn(),
 }));
 
 jest.mock('@/lib/provider-journey/api', () => {
@@ -91,7 +98,7 @@ test('AC6 – viewport constant ≤480 is asserted', () => {
   expect(MOBILE_EDITOR_VIEWPORT_WIDTH).toBeLessThanOrEqual(480);
 });
 
-test('AC1 – submit sends the evidence bundle and routes to profile on accept', async () => {
+test('AC1 – submit without a token shows the pending-review terminal state', async () => {
   render(<SelfJoinPage />);
   await screen.findByLabelText(/license number/i);
   fillEvidenceBundle();
@@ -106,9 +113,10 @@ test('AC1 – submit sends the evidence bundle and routes to profile on accept',
       },
     }),
   );
-  await waitFor(() =>
-    expect(mockPush).toHaveBeenCalledWith('/provider/profile'),
-  );
+  // Wizard amendment (TKT-331i): no redemption token → no profile route;
+  // the general pending_review path is a terminal in-page state.
+  await screen.findByText(/pending review/i);
+  expect(mockPush).not.toHaveBeenCalledWith('/provider/profile');
 });
 
 test('AC1 – empty submit shows the required-fields error without calling the API', async () => {

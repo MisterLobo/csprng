@@ -56,7 +56,10 @@ function P1Inner() {
       // address bar after redemption so it never lingers in history
       // or is re-emitted on the post-redemption navigation.
       window.history.replaceState(null, '', window.location.pathname);
-      router.push('/provider/profile');
+      // Wizard amendment (TKT-331i): the provider-join wizard at
+      // /provider/join is the single flow — this page is a caller into
+      // it, never a parallel profile redirect.
+      router.push('/provider/join');
     } catch {
       setError('Unable to accept invite.');
     } finally {

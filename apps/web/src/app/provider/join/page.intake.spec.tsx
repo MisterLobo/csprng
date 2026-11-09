@@ -9,6 +9,13 @@ import {
 
 jest.mock('next/navigation', () => ({
   useRouter: jest.fn(),
+  useSearchParams: () => new URLSearchParams(),
+}));
+
+jest.mock('@/lib/opaque-client', () => ({
+  initOpaque: () => Promise.resolve(),
+  startOpaqueRegistration: jest.fn(),
+  finishOpaqueRegistration: jest.fn(),
 }));
 
 jest.mock('@/lib/provider-journey/api', () => {
@@ -210,7 +217,7 @@ test('renders missing key in alert region', async () => {
   expect(alert.textContent).toContain('license_expiry');
 });
 
-test('auto-release response token routes to the link page with ?token=', async () => {
+test('auto-release response token advances to the password stage in-page', async () => {
   mockFetch.mockResolvedValue(
     intakeResponse({ requirements: [], attached: true }),
   );
@@ -226,14 +233,16 @@ test('auto-release response token routes to the link page with ?token=', async (
     target: { value: 'provider@example.com' },
   });
   fireEvent.click(screen.getByRole('button', { name: /submit/i }));
-  await waitFor(() =>
-    expect(mockPush).toHaveBeenCalledWith(
-      '/auth/provider-invite-accept?token=tok%20auto%2F1',
-    ),
+  // Wizard amendment (TKT-331i): the token advances the wizard in-page;
+  // the link page is no longer the redemption surface for this flow.
+  await screen.findByRole('heading', { name: 'Set your password' });
+  expect(screen.getByLabelText(/password/i)).toBeTruthy();
+  expect(mockPush).not.toHaveBeenCalledWith(
+    expect.stringContaining('/auth/provider-invite-accept'),
   );
 });
 
-test('general response without a token keeps the profile route', async () => {
+test('general response without a token shows the pending-review state', async () => {
   mockFetch.mockResolvedValue(
     intakeResponse({ requirements: [], attached: true }),
   );
@@ -245,7 +254,6 @@ test('general response without a token keeps the profile route', async () => {
     target: { value: 'provider@example.com' },
   });
   fireEvent.click(screen.getByRole('button', { name: /submit/i }));
-  await waitFor(() =>
-    expect(mockPush).toHaveBeenCalledWith('/provider/profile'),
-  );
+  await screen.findByText(/pending review/i);
+  expect(mockPush).not.toHaveBeenCalledWith('/provider/profile');
 });
