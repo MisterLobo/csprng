@@ -6,6 +6,14 @@ import {
   ProviderJourneyGrpcBackend,
 } from './backends';
 import { ProviderJourneyController } from './provider-journey.controller';
+import { ProviderInvitationController } from './provider-invitation.controller';
+import { ProviderInvitationService } from './provider-invitation.service';
+import { ProviderProfileController } from './provider-profile.controller';
+import {
+  TENANT_INVITATION_GRPC_CLIENT,
+  DEFAULT_TENANT_INVITATION_GRPC_URL,
+  TenantInvitationGrpcBackend,
+} from './tenant-invitation-backend';
 import { ProviderJoinEvidenceController } from './provider-join-evidence.controller';
 import { ProviderRedemptionController } from './provider-redemption.controller';
 import {
@@ -96,15 +104,37 @@ function serviceIdentityConfigFromEnv(): ServiceIdentityConfig {
               DEFAULT_CORE_AUTH_GRPC_URL,
           ),
       },
+      {
+        // TKT-331j: token-scoped invitation client — the SAME Core
+        // mesh endpoint and tenant package the frozen
+        // tenant-journey lane dials (TENANT_JOURNEY_GRPC_URL →
+        // CORE_GRPC_URL → localhost:50051). The tenant-journey
+        // lane is FROZEN (user directive 2026-10-22), so this
+        // ticket dials through its own client here instead of
+        // editing the frozen module.
+        name: TENANT_INVITATION_GRPC_CLIENT,
+        useFactory: () =>
+          gatewayGrpcClientOptions(
+            GATEWAY_GRPC_PACKAGES.tenantJourney,
+            ['csprng', 'tenant', 'v1', 'tenant.proto'],
+            process.env.TENANT_JOURNEY_GRPC_URL ||
+              process.env.CORE_GRPC_URL ||
+              DEFAULT_TENANT_INVITATION_GRPC_URL,
+          ),
+      },
     ]),
   ],
   controllers: [
     ProviderJourneyController,
     ProviderJoinEvidenceController,
     ProviderRedemptionController,
+    ProviderProfileController,
+    ProviderInvitationController,
   ],
   providers: [
     ProviderJourneyService,
+    ProviderInvitationService,
+    TenantInvitationGrpcBackend,
     {
       provide: PROVIDER_JOURNEY_BACKEND,
       useClass: ProviderJourneyGrpcBackend,

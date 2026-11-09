@@ -40,6 +40,7 @@ import (
 	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
 	"github.com/csprng/core/internal/journey"
 	"github.com/csprng/core/internal/openbao"
+	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -146,17 +147,27 @@ func (s *JourneyGRPCServer) decryptPendingEmail(ctx context.Context, ciphertext 
 }
 
 func (s *JourneyGRPCServer) tenantIDForSlug(ctx context.Context, slug string) (string, error) {
-	if s == nil || s.Svc == nil || s.Svc.Tenants == nil {
-		return "", fmt.Errorf("pending invite: tenant store unavailable")
-	}
-	t, err := s.Svc.Tenants.FindBySlug(ctx, slug)
+	t, err := s.tenantForSlug(ctx, slug)
 	if err != nil {
 		return "", err
 	}
-	if t == nil || t.ID == "" {
-		return "", journey.ErrTenantNotFound
-	}
 	return t.ID, nil
+}
+
+// tenantForSlug resolves the tenant row for a pending-invite slug.
+// Unresolvable rows fail closed (never a fabricated id or name).
+func (s *JourneyGRPCServer) tenantForSlug(ctx context.Context, slug string) (*journey.Tenant, error) {
+	if s == nil || s.Svc == nil || s.Svc.Tenants == nil {
+		return nil, fmt.Errorf("pending invite: tenant store unavailable")
+	}
+	t, err := s.Svc.Tenants.FindBySlug(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if t == nil || t.ID == "" {
+		return nil, journey.ErrTenantNotFound
+	}
+	return t, nil
 }
 
 // ResolvePendingInvite implements the per-token RPC. The token travels
@@ -173,7 +184,7 @@ func (s *JourneyGRPCServer) ResolvePendingInvite(ctx context.Context, req *tenan
 	if err != nil {
 		return nil, err
 	}
-	tenantID, err := s.tenantIDForSlug(ctx, row.TenantSlug)
+	tenant, err := s.tenantForSlug(ctx, row.TenantSlug)
 	if err != nil {
 		if errors.Is(err, journey.ErrTenantNotFound) || errors.Is(err, sql.ErrNoRows) {
 			return nil, status.Error(codes.NotFound, "invite_not_found: invite not found")
@@ -187,10 +198,11 @@ func (s *JourneyGRPCServer) ResolvePendingInvite(ctx context.Context, req *tenan
 		return nil, status.Error(codes.Unavailable, "internal error")
 	}
 	return &tenantv1.ResolvePendingInviteResponse{
-		TenantId:  tenantID,
-		Role:      row.Role,
-		Email:     strings.ToLower(strings.TrimSpace(email)),
-		ExpiresAt: timestamppb.New(row.ExpiresAt),
+		TenantId:   tenant.ID,
+		TenantName: tenant.Name,
+		Role:       row.Role,
+		Email:      strings.ToLower(strings.TrimSpace(email)),
+		ExpiresAt:  timestamppb.New(row.ExpiresAt),
 	}, nil
 }
 
@@ -273,4 +285,59 @@ func (s *JourneyGRPCServer) AcceptInvitation(ctx context.Context, req *tenantv1.
 		TenantSlug: out.Channel.Slug,
 		Status:     "accepted",
 	}, nil
+}
+
+// DeclineInvitation is the TKT-331j decline carrier over
+// authz.DeclineInvite (landed semantics, consumed unchanged). The
+// request carries no channel: the handler resolves it from the
+// pending row's tenant slug — tenantForSlug + the row's own
+// SchemaName, the same channel shape ResolveTenantChannel builds
+// (deny on mismatch never arises here: the channel is constructed
+// from the directory row itself, never from caller input). An
+// unresolvable slug fails closed generic, never a fabricated
+// channel. The token is never logged. Shape violations and authz
+// denials collapse to InvalidArgument; infrastructure failures are
+// Unavailable. The handler stays OUT of the JWT enforced set
+// (anonymous, token-authorized — same posture as
+// ResolvePendingInvite / AcceptInvitation).
+func (s *JourneyGRPCServer) DeclineInvitation(ctx context.Context, req *tenantv1.DeclineInvitationRequest) (*tenantv1.DeclineInvitationResponse, error) {
+	if s == nil || s.Svc == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	if s.DeclineInviteFn == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	token, email := "", ""
+	if req != nil {
+		token, email = req.GetToken(), req.GetEmail()
+	}
+	if strings.TrimSpace(token) == "" || strings.TrimSpace(email) == "" {
+		return nil, status.Error(codes.InvalidArgument, "invalid_or_expired: invite not declined")
+	}
+	row, err := s.pendingByToken(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	tenant, err := s.tenantForSlug(ctx, row.TenantSlug)
+	if err != nil {
+		if errors.Is(err, journey.ErrTenantNotFound) || errors.Is(err, sql.ErrNoRows) {
+			return nil, status.Error(codes.NotFound, "invite_not_found: invite not found")
+		}
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	tenantID, err := uuid.Parse(tenant.ID)
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	ch := authz.TenantChannel{Slug: row.TenantSlug, TenantID: tenantID, Schema: tenant.SchemaName}
+	if ch.IsZero() {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	if err := s.DeclineInviteFn(ctx, ch, token, authz.NormalizeEmail(email)); err != nil {
+		if errors.Is(err, authz.ErrEnrollmentDenied) || errors.Is(err, authz.ErrEnrollmentInvalid) {
+			return nil, status.Error(codes.InvalidArgument, "invalid_or_expired: invite not declined")
+		}
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	return &tenantv1.DeclineInvitationResponse{Declined: true}, nil
 }

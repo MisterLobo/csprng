@@ -119,6 +119,16 @@ service ProviderJourneyService {
   // set atomically on success. Every refusal — unknown, used, or
   // expired token — is the one generic NotFound shape.
   rpc AcceptRedemption(AcceptRedemptionRequest) returns (AcceptRedemptionResponse);
+  // GetProviderProfile returns the caller's own provider profile
+  // (TKT-331j wave-2 transport over the TKT-050b store). No tenant
+  // or provider id arrives on the wire: tenancy comes from the
+  // JWT-claims TenantContext and the provider row from subject
+  // binding, exactly like the other ProviderJourneyService RPCs.
+  rpc GetProviderProfile(GetProviderProfileRequest) returns (ProviderProfileResponse);
+  // SaveProviderProfile upserts the caller's own provider profile
+  // (TKT-331j). The request carries only the client ProviderProfile
+  // fields; the ProviderID is bound server-side at Upsert.
+  rpc SaveProviderProfile(SaveProviderProfileRequest) returns (ProviderProfileResponse);
 }
 
 message AvailabilityBlock {
@@ -314,4 +324,26 @@ message AcceptRedemptionRequest {
 
 message AcceptRedemptionResponse {
   bool accepted = 1;
+}
+
+// TKT-331j — wave-2 provider-profile carrier over the TKT-050b
+// authz.ProfileStore. Field mapping to the client ProviderProfile
+// is field-for-field with exactly one rename: avatar_url <-> Avatar.
+// ProviderID is never on the wire (derived server-side).
+message GetProviderProfileRequest {}
+
+message SaveProviderProfileRequest {
+  string display_name = 1;
+  string bio = 2;
+  string avatar_url = 3;
+  repeated string service_types = 4;
+  string timezone = 5;
+}
+
+message ProviderProfileResponse {
+  string display_name = 1;
+  string bio = 2;
+  string avatar_url = 3;
+  repeated string service_types = 4;
+  string timezone = 5;
 }

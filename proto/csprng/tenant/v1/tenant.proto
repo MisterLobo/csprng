@@ -79,6 +79,15 @@ service TenantJourneyService {
 
   // TKT-277k: forward the client-produced OPAQUE envelope to Core accept.
   rpc AcceptInvitation(AcceptInvitationRequest) returns (AcceptInvitationResponse);
+
+  // TKT-331j: record an invite decline for the org-member path.
+  // Thin carrier over authz.DeclineInvite (existing semantics,
+  // unchanged): the channel is resolved from the pending row's tenant
+  // slug server-side, never supplied by the caller. No bootstrap
+  // session: mesh-internal, token-authorized (same posture as
+  // ResolvePendingInvite / AcceptInvitation). The token is never
+  // logged. Denial collapses to InvalidArgument.
+  rpc DeclineInvitation(DeclineInvitationRequest) returns (DeclineInvitationResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -304,6 +313,11 @@ message ResolvePendingInviteResponse {
   string role = 2;      // e.g. b2.org_admin
   string email = 3;     // bound email, decrypted server-side
   google.protobuf.Timestamp expires_at = 4;
+  // TKT-331j: the addressed tenant's display name, resolved
+  // server-side from the row's tenant_slug (never the tenant_id,
+  // never the slug itself). Lets the gateway serve the client
+  // InviteContext without a second lookup.
+  string tenant_name = 5;
 }
 
 // GetPendingAdminInvitesRequest takes no input: the adapter polls the whole
@@ -350,4 +364,16 @@ message AcceptInvitationResponse {
   string tenant_id = 1;   // channel tenant id the identity materialized into
   string tenant_slug = 2; // channel slug (redirect target)
   string status = 3;      // "accepted"
+}
+
+// TKT-331j — DeclineInvitationRequest carries the raw token plus the
+// bound email (resolved server-side upstream by the gateway via
+// ResolvePendingInvite, never client-asserted). Token never logged.
+message DeclineInvitationRequest {
+  string token = 1;
+  string email = 2;
+}
+
+message DeclineInvitationResponse {
+  bool declined = 1;
 }

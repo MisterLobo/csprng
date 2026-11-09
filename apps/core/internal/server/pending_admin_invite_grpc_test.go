@@ -180,3 +180,93 @@ func TestAcceptInvitation_DenialCollapsesToInvalidArgument(t *testing.T) {
 	require.Equal(t, codes.InvalidArgument, st.Code())
 	require.NotContains(t, st.Message(), "tok")
 }
+
+// TKT-331j — DeclineInvitation: delegation via the seam with the
+// channel resolved from the pending row's tenant slug, denial
+// collapse, and fail-closed posture.
+func newDeclineFx(t *testing.T) (*JourneyGRPCServer, string) {
+	t.Helper()
+	tenantID := uuid.NewString()
+	tenants := journey.NewMemTenantStore()
+	require.NoError(t, tenants.Insert(context.Background(), &journey.Tenant{
+		ID: tenantID, Slug: "acme", Name: "Acme", SchemaName: "tenant_acme", Status: journey.StatusActive,
+	}))
+	row := pendingAdminInviteRow{
+		ID:             uuid.NewString(),
+		TenantSlug:     "acme",
+		EncryptedEmail: []byte("fake:bob@acme.example"),
+		Role:           "b2.org_admin",
+		Token:          "raw-token-abc",
+		ExpiresAt:      time.Now().Add(24 * time.Hour),
+	}
+	return &JourneyGRPCServer{
+		Svc:            &journey.Service{Tenants: tenants},
+		PendingDecrypt: fakePendingDecrypt,
+		PendingPeek: func(ctx context.Context, tok string) (*pendingAdminInviteRow, error) {
+			if tok != "raw-token-abc" {
+				return nil, fmt.Errorf("miss")
+			}
+			cp := row
+			return &cp, nil
+		},
+	}, tenantID
+}
+
+func TestDeclineInvitation_DelegatesWithResolvedChannel(t *testing.T) {
+	srv, tenantID := newDeclineFx(t)
+	var gotCh authz.TenantChannel
+	var gotToken, gotEmail string
+	srv.DeclineInviteFn = func(ctx context.Context, ch authz.TenantChannel, token, email string) error {
+		gotCh, gotToken, gotEmail = ch, token, email
+		return nil
+	}
+	resp, err := srv.DeclineInvitation(context.Background(), &tenantv1.DeclineInvitationRequest{
+		Token: "raw-token-abc", Email: " Bob@Acme.Example ",
+	})
+	require.NoError(t, err)
+	require.True(t, resp.GetDeclined())
+	require.Equal(t, "acme", gotCh.Slug)
+	require.Equal(t, tenantID, gotCh.TenantID.String())
+	require.Equal(t, "tenant_acme", gotCh.Schema)
+	require.Equal(t, "raw-token-abc", gotToken)
+	require.Equal(t, "bob@acme.example", gotEmail) // normalized server-side
+}
+
+func TestDeclineInvitation_DenialCollapsesAndFailsClosed(t *testing.T) {
+	srv, _ := newDeclineFx(t)
+	// Nil seam: fail closed Unavailable, never a fabricated decline.
+	_, err := srv.DeclineInvitation(context.Background(), &tenantv1.DeclineInvitationRequest{
+		Token: "raw-token-abc", Email: "bob@acme.example",
+	})
+	st, ok := status.FromError(err)
+	require.True(t, ok)
+	require.Equal(t, codes.Unavailable, st.Code())
+
+	srv.DeclineInviteFn = func(ctx context.Context, ch authz.TenantChannel, token, email string) error {
+		return authz.ErrEnrollmentDenied
+	}
+	_, err = srv.DeclineInvitation(context.Background(), &tenantv1.DeclineInvitationRequest{
+		Token: "raw-token-abc", Email: "bob@acme.example",
+	})
+	st, ok = status.FromError(err)
+	require.True(t, ok)
+	require.Equal(t, codes.InvalidArgument, st.Code())
+	require.NotContains(t, st.Message(), "raw-token-abc")
+
+	// Unknown token: generic NotFound (no oracle, token never echoed).
+	_, err = srv.DeclineInvitation(context.Background(), &tenantv1.DeclineInvitationRequest{
+		Token: "unknown-raw-token-abc", Email: "bob@acme.example",
+	})
+	st, ok = status.FromError(err)
+	require.True(t, ok)
+	require.Equal(t, codes.NotFound, st.Code())
+	require.NotContains(t, st.Message(), "raw-token-abc")
+}
+
+func TestResolvePendingInvite_IncludesTenantName(t *testing.T) {
+	srv := newPendingFx(t, "raw-token-abc", "bob@acme.example")
+	resp, err := srv.ResolvePendingInvite(context.Background(), &tenantv1.ResolvePendingInviteRequest{Token: "raw-token-abc"})
+	require.NoError(t, err)
+	require.Equal(t, "Acme", resp.GetTenantName())
+	require.NotEqual(t, resp.GetTenantName(), resp.GetTenantId())
+}

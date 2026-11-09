@@ -31,6 +31,7 @@ const (
 	TenantJourneyService_ResolvePendingInvite_FullMethodName   = "/csprng.tenant.v1.TenantJourneyService/ResolvePendingInvite"
 	TenantJourneyService_GetPendingAdminInvites_FullMethodName = "/csprng.tenant.v1.TenantJourneyService/GetPendingAdminInvites"
 	TenantJourneyService_AcceptInvitation_FullMethodName       = "/csprng.tenant.v1.TenantJourneyService/AcceptInvitation"
+	TenantJourneyService_DeclineInvitation_FullMethodName      = "/csprng.tenant.v1.TenantJourneyService/DeclineInvitation"
 )
 
 // TenantJourneyServiceClient is the client API for TenantJourneyService service.
@@ -101,6 +102,14 @@ type TenantJourneyServiceClient interface {
 	GetPendingAdminInvites(ctx context.Context, in *GetPendingAdminInvitesRequest, opts ...grpc.CallOption) (*GetPendingAdminInvitesResponse, error)
 	// TKT-277k: forward the client-produced OPAQUE envelope to Core accept.
 	AcceptInvitation(ctx context.Context, in *AcceptInvitationRequest, opts ...grpc.CallOption) (*AcceptInvitationResponse, error)
+	// TKT-331j: record an invite decline for the org-member path.
+	// Thin carrier over authz.DeclineInvite (existing semantics,
+	// unchanged): the channel is resolved from the pending row's tenant
+	// slug server-side, never supplied by the caller. No bootstrap
+	// session: mesh-internal, token-authorized (same posture as
+	// ResolvePendingInvite / AcceptInvitation). The token is never
+	// logged. Denial collapses to InvalidArgument.
+	DeclineInvitation(ctx context.Context, in *DeclineInvitationRequest, opts ...grpc.CallOption) (*DeclineInvitationResponse, error)
 }
 
 type tenantJourneyServiceClient struct {
@@ -231,6 +240,16 @@ func (c *tenantJourneyServiceClient) AcceptInvitation(ctx context.Context, in *A
 	return out, nil
 }
 
+func (c *tenantJourneyServiceClient) DeclineInvitation(ctx context.Context, in *DeclineInvitationRequest, opts ...grpc.CallOption) (*DeclineInvitationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeclineInvitationResponse)
+	err := c.cc.Invoke(ctx, TenantJourneyService_DeclineInvitation_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // TenantJourneyServiceServer is the server API for TenantJourneyService service.
 // All implementations must embed UnimplementedTenantJourneyServiceServer
 // for forward compatibility.
@@ -299,6 +318,14 @@ type TenantJourneyServiceServer interface {
 	GetPendingAdminInvites(context.Context, *GetPendingAdminInvitesRequest) (*GetPendingAdminInvitesResponse, error)
 	// TKT-277k: forward the client-produced OPAQUE envelope to Core accept.
 	AcceptInvitation(context.Context, *AcceptInvitationRequest) (*AcceptInvitationResponse, error)
+	// TKT-331j: record an invite decline for the org-member path.
+	// Thin carrier over authz.DeclineInvite (existing semantics,
+	// unchanged): the channel is resolved from the pending row's tenant
+	// slug server-side, never supplied by the caller. No bootstrap
+	// session: mesh-internal, token-authorized (same posture as
+	// ResolvePendingInvite / AcceptInvitation). The token is never
+	// logged. Denial collapses to InvalidArgument.
+	DeclineInvitation(context.Context, *DeclineInvitationRequest) (*DeclineInvitationResponse, error)
 	mustEmbedUnimplementedTenantJourneyServiceServer()
 }
 
@@ -344,6 +371,9 @@ func (UnimplementedTenantJourneyServiceServer) GetPendingAdminInvites(context.Co
 }
 func (UnimplementedTenantJourneyServiceServer) AcceptInvitation(context.Context, *AcceptInvitationRequest) (*AcceptInvitationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method AcceptInvitation not implemented")
+}
+func (UnimplementedTenantJourneyServiceServer) DeclineInvitation(context.Context, *DeclineInvitationRequest) (*DeclineInvitationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeclineInvitation not implemented")
 }
 func (UnimplementedTenantJourneyServiceServer) mustEmbedUnimplementedTenantJourneyServiceServer() {}
 func (UnimplementedTenantJourneyServiceServer) testEmbeddedByValue()                              {}
@@ -582,6 +612,24 @@ func _TenantJourneyService_AcceptInvitation_Handler(srv interface{}, ctx context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TenantJourneyService_DeclineInvitation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeclineInvitationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantJourneyServiceServer).DeclineInvitation(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantJourneyService_DeclineInvitation_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantJourneyServiceServer).DeclineInvitation(ctx, req.(*DeclineInvitationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // TenantJourneyService_ServiceDesc is the grpc.ServiceDesc for TenantJourneyService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -636,6 +684,10 @@ var TenantJourneyService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AcceptInvitation",
 			Handler:    _TenantJourneyService_AcceptInvitation_Handler,
+		},
+		{
+			MethodName: "DeclineInvitation",
+			Handler:    _TenantJourneyService_DeclineInvitation_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

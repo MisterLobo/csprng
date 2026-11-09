@@ -23,6 +23,7 @@ import type {
   SubmitEvidenceResponse,
   AcceptRedemptionResponse,
   GetIntakeRequirementsResponse,
+  ProviderProfile,
   UpdateAvailabilityBlockRequest,
   UpdateAvailabilityOverrideRequest,
 } from './dto';
@@ -369,5 +370,23 @@ export class ProviderJourneyService {
     ctx: ProviderJourneyCallContext,
   ): Promise<GetIntakeRequirementsResponse> {
     return this.forward('GetIntakeRequirements', {}, ctx);
+  }
+
+  /**
+   * Read the caller's own provider profile (TKT-331j wave-2
+   * transport). Authenticated: tenant + provider derived Core-side
+   * from the bearer; the gateway forwards the bearer as metadata
+   * and never supplies a tenant or provider id.
+   */
+  getProfile(ctx: ProviderJourneyCallContext): Promise<ProviderProfile> {
+    return this.forward('GetProviderProfile', {}, ctx);
+  }
+
+  /** Upsert the caller's own provider profile (TKT-331j). */
+  saveProfile(
+    body: ProviderProfile,
+    ctx: ProviderJourneyCallContext,
+  ): Promise<ProviderProfile> {
+    return this.forward('SaveProviderProfile', body, ctx);
   }
 }

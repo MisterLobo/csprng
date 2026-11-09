@@ -1469,11 +1469,16 @@ func (x *ResolvePendingInviteRequest) GetToken() string {
 }
 
 type ResolvePendingInviteResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"` // tenants.id resolved from the row's tenant_slug
-	Role          string                 `protobuf:"bytes,2,opt,name=role,proto3" json:"role,omitempty"`                         // e.g. b2.org_admin
-	Email         string                 `protobuf:"bytes,3,opt,name=email,proto3" json:"email,omitempty"`                       // bound email, decrypted server-side
-	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	TenantId  string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"` // tenants.id resolved from the row's tenant_slug
+	Role      string                 `protobuf:"bytes,2,opt,name=role,proto3" json:"role,omitempty"`                         // e.g. b2.org_admin
+	Email     string                 `protobuf:"bytes,3,opt,name=email,proto3" json:"email,omitempty"`                       // bound email, decrypted server-side
+	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	// TKT-331j: the addressed tenant's display name, resolved
+	// server-side from the row's tenant_slug (never the tenant_id,
+	// never the slug itself). Lets the gateway serve the client
+	// InviteContext without a second lookup.
+	TenantName    string `protobuf:"bytes,5,opt,name=tenant_name,json=tenantName,proto3" json:"tenant_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1534,6 +1539,13 @@ func (x *ResolvePendingInviteResponse) GetExpiresAt() *timestamppb.Timestamp {
 		return x.ExpiresAt
 	}
 	return nil
+}
+
+func (x *ResolvePendingInviteResponse) GetTenantName() string {
+	if x != nil {
+		return x.TenantName
+	}
+	return ""
 }
 
 // GetPendingAdminInvitesRequest takes no input: the adapter polls the whole
@@ -1819,6 +1831,105 @@ func (x *AcceptInvitationResponse) GetStatus() string {
 	return ""
 }
 
+// TKT-331j — DeclineInvitationRequest carries the raw token plus the
+// bound email (resolved server-side upstream by the gateway via
+// ResolvePendingInvite, never client-asserted). Token never logged.
+type DeclineInvitationRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Token         string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	Email         string                 `protobuf:"bytes,2,opt,name=email,proto3" json:"email,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeclineInvitationRequest) Reset() {
+	*x = DeclineInvitationRequest{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeclineInvitationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeclineInvitationRequest) ProtoMessage() {}
+
+func (x *DeclineInvitationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeclineInvitationRequest.ProtoReflect.Descriptor instead.
+func (*DeclineInvitationRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *DeclineInvitationRequest) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *DeclineInvitationRequest) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
+}
+
+type DeclineInvitationResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Declined      bool                   `protobuf:"varint,1,opt,name=declined,proto3" json:"declined,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeclineInvitationResponse) Reset() {
+	*x = DeclineInvitationResponse{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeclineInvitationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeclineInvitationResponse) ProtoMessage() {}
+
+func (x *DeclineInvitationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeclineInvitationResponse.ProtoReflect.Descriptor instead.
+func (*DeclineInvitationResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *DeclineInvitationResponse) GetDeclined() bool {
+	if x != nil {
+		return x.Declined
+	}
+	return false
+}
+
 var File_csprng_tenant_v1_tenant_proto protoreflect.FileDescriptor
 
 const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
@@ -1933,13 +2044,15 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x17ListInvitationsResponse\x12B\n" +
 	"\vinvitations\x18\x01 \x03(\v2 .csprng.tenant.v1.InvitationViewR\vinvitations\"3\n" +
 	"\x1bResolvePendingInviteRequest\x12\x14\n" +
-	"\x05token\x18\x01 \x01(\tR\x05token\"\xa0\x01\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\"\xc1\x01\n" +
 	"\x1cResolvePendingInviteResponse\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x12\n" +
 	"\x04role\x18\x02 \x01(\tR\x04role\x12\x14\n" +
 	"\x05email\x18\x03 \x01(\tR\x05email\x129\n" +
 	"\n" +
-	"expires_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"\x1f\n" +
+	"expires_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x1f\n" +
+	"\vtenant_name\x18\x05 \x01(\tR\n" +
+	"tenantName\"\x1f\n" +
 	"\x1dGetPendingAdminInvitesRequest\"\xac\x01\n" +
 	"\x12PendingAdminInvite\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12\x1b\n" +
@@ -1958,7 +2071,12 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1f\n" +
 	"\vtenant_slug\x18\x02 \x01(\tR\n" +
 	"tenantSlug\x12\x16\n" +
-	"\x06status\x18\x03 \x01(\tR\x06status*\x89\x02\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\"F\n" +
+	"\x18DeclineInvitationRequest\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\x12\x14\n" +
+	"\x05email\x18\x02 \x01(\tR\x05email\"7\n" +
+	"\x19DeclineInvitationResponse\x12\x1a\n" +
+	"\bdeclined\x18\x01 \x01(\bR\bdeclined*\x89\x02\n" +
 	"\fTenantStatus\x12\x1d\n" +
 	"\x19TENANT_STATUS_UNSPECIFIED\x10\x00\x12$\n" +
 	" TENANT_STATUS_WIZARD_IN_PROGRESS\x10\x01\x12\x1e\n" +
@@ -1967,7 +2085,8 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"!TENANT_STATUS_PROVISIONING_FAILED\x10\x04\x12\x1b\n" +
 	"\x17TENANT_STATUS_SUSPENDED\x10\x05\x12\x19\n" +
 	"\x15TENANT_STATUS_DELETED\x10\x06\x12\x1b\n" +
-	"\x17TENANT_STATUS_ABANDONED\x10\a2\xae\t\n" +
+	"\x17TENANT_STATUS_ABANDONED\x10\a2\x9c\n" +
+	"\n" +
 	"\x14TenantJourneyService\x12`\n" +
 	"\rSlugAvailable\x12&.csprng.tenant.v1.SlugAvailableRequest\x1a'.csprng.tenant.v1.SlugAvailableResponse\x12]\n" +
 	"\fCreateTenant\x12%.csprng.tenant.v1.CreateTenantRequest\x1a&.csprng.tenant.v1.CreateTenantResponse\x12T\n" +
@@ -1980,7 +2099,8 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x0fListInvitations\x12(.csprng.tenant.v1.ListInvitationsRequest\x1a).csprng.tenant.v1.ListInvitationsResponse\x12u\n" +
 	"\x14ResolvePendingInvite\x12-.csprng.tenant.v1.ResolvePendingInviteRequest\x1a..csprng.tenant.v1.ResolvePendingInviteResponse\x12{\n" +
 	"\x16GetPendingAdminInvites\x12/.csprng.tenant.v1.GetPendingAdminInvitesRequest\x1a0.csprng.tenant.v1.GetPendingAdminInvitesResponse\x12i\n" +
-	"\x10AcceptInvitation\x12).csprng.tenant.v1.AcceptInvitationRequest\x1a*.csprng.tenant.v1.AcceptInvitationResponseB\xc8\x01\n" +
+	"\x10AcceptInvitation\x12).csprng.tenant.v1.AcceptInvitationRequest\x1a*.csprng.tenant.v1.AcceptInvitationResponse\x12l\n" +
+	"\x11DeclineInvitation\x12*.csprng.tenant.v1.DeclineInvitationRequest\x1a+.csprng.tenant.v1.DeclineInvitationResponseB\xc8\x01\n" +
 	"\x14com.csprng.tenant.v1B\vTenantProtoP\x01ZAgithub.com/csprng/core/internal/grpc/pb/csprng/tenant/v1;tenantv1\xa2\x02\x03CTX\xaa\x02\x10Csprng.Tenant.V1\xca\x02\x10Csprng\\Tenant\\V1\xe2\x02\x1cCsprng\\Tenant\\V1\\GPBMetadata\xea\x02\x12Csprng::Tenant::V1b\x06proto3"
 
 var (
@@ -1996,7 +2116,7 @@ func file_csprng_tenant_v1_tenant_proto_rawDescGZIP() []byte {
 }
 
 var file_csprng_tenant_v1_tenant_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_csprng_tenant_v1_tenant_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_csprng_tenant_v1_tenant_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_csprng_tenant_v1_tenant_proto_goTypes = []any{
 	(TenantStatus)(0),                      // 0: csprng.tenant.v1.TenantStatus
 	(*TenantDetail)(nil),                   // 1: csprng.tenant.v1.TenantDetail
@@ -2027,15 +2147,17 @@ var file_csprng_tenant_v1_tenant_proto_goTypes = []any{
 	(*GetPendingAdminInvitesResponse)(nil), // 26: csprng.tenant.v1.GetPendingAdminInvitesResponse
 	(*AcceptInvitationRequest)(nil),        // 27: csprng.tenant.v1.AcceptInvitationRequest
 	(*AcceptInvitationResponse)(nil),       // 28: csprng.tenant.v1.AcceptInvitationResponse
-	(*timestamppb.Timestamp)(nil),          // 29: google.protobuf.Timestamp
+	(*DeclineInvitationRequest)(nil),       // 29: csprng.tenant.v1.DeclineInvitationRequest
+	(*DeclineInvitationResponse)(nil),      // 30: csprng.tenant.v1.DeclineInvitationResponse
+	(*timestamppb.Timestamp)(nil),          // 31: google.protobuf.Timestamp
 }
 var file_csprng_tenant_v1_tenant_proto_depIdxs = []int32{
 	0,  // 0: csprng.tenant.v1.TenantDetail.status:type_name -> csprng.tenant.v1.TenantStatus
-	29, // 1: csprng.tenant.v1.TenantDetail.created_at:type_name -> google.protobuf.Timestamp
-	29, // 2: csprng.tenant.v1.TenantDetail.updated_at:type_name -> google.protobuf.Timestamp
-	29, // 3: csprng.tenant.v1.InvitationView.expires_at:type_name -> google.protobuf.Timestamp
-	29, // 4: csprng.tenant.v1.InvitationView.created_at:type_name -> google.protobuf.Timestamp
-	29, // 5: csprng.tenant.v1.SlugAvailableResponse.reserved_until:type_name -> google.protobuf.Timestamp
+	31, // 1: csprng.tenant.v1.TenantDetail.created_at:type_name -> google.protobuf.Timestamp
+	31, // 2: csprng.tenant.v1.TenantDetail.updated_at:type_name -> google.protobuf.Timestamp
+	31, // 3: csprng.tenant.v1.InvitationView.expires_at:type_name -> google.protobuf.Timestamp
+	31, // 4: csprng.tenant.v1.InvitationView.created_at:type_name -> google.protobuf.Timestamp
+	31, // 5: csprng.tenant.v1.SlugAvailableResponse.reserved_until:type_name -> google.protobuf.Timestamp
 	0,  // 6: csprng.tenant.v1.CreateTenantResponse.status:type_name -> csprng.tenant.v1.TenantStatus
 	1,  // 7: csprng.tenant.v1.GetTenantResponse.tenant:type_name -> csprng.tenant.v1.TenantDetail
 	1,  // 8: csprng.tenant.v1.PatchTenantResponse.tenant:type_name -> csprng.tenant.v1.TenantDetail
@@ -2045,8 +2167,8 @@ var file_csprng_tenant_v1_tenant_proto_depIdxs = []int32{
 	0,  // 12: csprng.tenant.v1.RetryResponse.status:type_name -> csprng.tenant.v1.TenantStatus
 	3,  // 13: csprng.tenant.v1.CreateInvitationResponse.invitation:type_name -> csprng.tenant.v1.InvitationView
 	3,  // 14: csprng.tenant.v1.ListInvitationsResponse.invitations:type_name -> csprng.tenant.v1.InvitationView
-	29, // 15: csprng.tenant.v1.ResolvePendingInviteResponse.expires_at:type_name -> google.protobuf.Timestamp
-	29, // 16: csprng.tenant.v1.PendingAdminInvite.expires_at:type_name -> google.protobuf.Timestamp
+	31, // 15: csprng.tenant.v1.ResolvePendingInviteResponse.expires_at:type_name -> google.protobuf.Timestamp
+	31, // 16: csprng.tenant.v1.PendingAdminInvite.expires_at:type_name -> google.protobuf.Timestamp
 	25, // 17: csprng.tenant.v1.GetPendingAdminInvitesResponse.invites:type_name -> csprng.tenant.v1.PendingAdminInvite
 	4,  // 18: csprng.tenant.v1.TenantJourneyService.SlugAvailable:input_type -> csprng.tenant.v1.SlugAvailableRequest
 	6,  // 19: csprng.tenant.v1.TenantJourneyService.CreateTenant:input_type -> csprng.tenant.v1.CreateTenantRequest
@@ -2060,20 +2182,22 @@ var file_csprng_tenant_v1_tenant_proto_depIdxs = []int32{
 	22, // 27: csprng.tenant.v1.TenantJourneyService.ResolvePendingInvite:input_type -> csprng.tenant.v1.ResolvePendingInviteRequest
 	24, // 28: csprng.tenant.v1.TenantJourneyService.GetPendingAdminInvites:input_type -> csprng.tenant.v1.GetPendingAdminInvitesRequest
 	27, // 29: csprng.tenant.v1.TenantJourneyService.AcceptInvitation:input_type -> csprng.tenant.v1.AcceptInvitationRequest
-	5,  // 30: csprng.tenant.v1.TenantJourneyService.SlugAvailable:output_type -> csprng.tenant.v1.SlugAvailableResponse
-	7,  // 31: csprng.tenant.v1.TenantJourneyService.CreateTenant:output_type -> csprng.tenant.v1.CreateTenantResponse
-	9,  // 32: csprng.tenant.v1.TenantJourneyService.GetTenant:output_type -> csprng.tenant.v1.GetTenantResponse
-	11, // 33: csprng.tenant.v1.TenantJourneyService.PatchTenant:output_type -> csprng.tenant.v1.PatchTenantResponse
-	13, // 34: csprng.tenant.v1.TenantJourneyService.GetStatus:output_type -> csprng.tenant.v1.GetStatusResponse
-	15, // 35: csprng.tenant.v1.TenantJourneyService.Complete:output_type -> csprng.tenant.v1.CompleteResponse
-	17, // 36: csprng.tenant.v1.TenantJourneyService.Retry:output_type -> csprng.tenant.v1.RetryResponse
-	19, // 37: csprng.tenant.v1.TenantJourneyService.CreateInvitation:output_type -> csprng.tenant.v1.CreateInvitationResponse
-	21, // 38: csprng.tenant.v1.TenantJourneyService.ListInvitations:output_type -> csprng.tenant.v1.ListInvitationsResponse
-	23, // 39: csprng.tenant.v1.TenantJourneyService.ResolvePendingInvite:output_type -> csprng.tenant.v1.ResolvePendingInviteResponse
-	26, // 40: csprng.tenant.v1.TenantJourneyService.GetPendingAdminInvites:output_type -> csprng.tenant.v1.GetPendingAdminInvitesResponse
-	28, // 41: csprng.tenant.v1.TenantJourneyService.AcceptInvitation:output_type -> csprng.tenant.v1.AcceptInvitationResponse
-	30, // [30:42] is the sub-list for method output_type
-	18, // [18:30] is the sub-list for method input_type
+	29, // 30: csprng.tenant.v1.TenantJourneyService.DeclineInvitation:input_type -> csprng.tenant.v1.DeclineInvitationRequest
+	5,  // 31: csprng.tenant.v1.TenantJourneyService.SlugAvailable:output_type -> csprng.tenant.v1.SlugAvailableResponse
+	7,  // 32: csprng.tenant.v1.TenantJourneyService.CreateTenant:output_type -> csprng.tenant.v1.CreateTenantResponse
+	9,  // 33: csprng.tenant.v1.TenantJourneyService.GetTenant:output_type -> csprng.tenant.v1.GetTenantResponse
+	11, // 34: csprng.tenant.v1.TenantJourneyService.PatchTenant:output_type -> csprng.tenant.v1.PatchTenantResponse
+	13, // 35: csprng.tenant.v1.TenantJourneyService.GetStatus:output_type -> csprng.tenant.v1.GetStatusResponse
+	15, // 36: csprng.tenant.v1.TenantJourneyService.Complete:output_type -> csprng.tenant.v1.CompleteResponse
+	17, // 37: csprng.tenant.v1.TenantJourneyService.Retry:output_type -> csprng.tenant.v1.RetryResponse
+	19, // 38: csprng.tenant.v1.TenantJourneyService.CreateInvitation:output_type -> csprng.tenant.v1.CreateInvitationResponse
+	21, // 39: csprng.tenant.v1.TenantJourneyService.ListInvitations:output_type -> csprng.tenant.v1.ListInvitationsResponse
+	23, // 40: csprng.tenant.v1.TenantJourneyService.ResolvePendingInvite:output_type -> csprng.tenant.v1.ResolvePendingInviteResponse
+	26, // 41: csprng.tenant.v1.TenantJourneyService.GetPendingAdminInvites:output_type -> csprng.tenant.v1.GetPendingAdminInvitesResponse
+	28, // 42: csprng.tenant.v1.TenantJourneyService.AcceptInvitation:output_type -> csprng.tenant.v1.AcceptInvitationResponse
+	30, // 43: csprng.tenant.v1.TenantJourneyService.DeclineInvitation:output_type -> csprng.tenant.v1.DeclineInvitationResponse
+	31, // [31:44] is the sub-list for method output_type
+	18, // [18:31] is the sub-list for method input_type
 	18, // [18:18] is the sub-list for extension type_name
 	18, // [18:18] is the sub-list for extension extendee
 	0,  // [0:18] is the sub-list for field type_name
@@ -2091,7 +2215,7 @@ func file_csprng_tenant_v1_tenant_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_csprng_tenant_v1_tenant_proto_rawDesc), len(file_csprng_tenant_v1_tenant_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   28,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

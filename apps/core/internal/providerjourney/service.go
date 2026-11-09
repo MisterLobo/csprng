@@ -43,6 +43,11 @@ type Deps struct {
 	}
 	// Subject resolves the caller → provider row (subject-binding).
 	Subject availability.SubjectProviderResolver
+	// Profiles is the tenant-scoped provider-profile store
+	// (TKT-331j carrier seam over the TKT-050b authz.ProfileStore).
+	// A nil Profiles fails GetProfile/SaveProfile closed
+	// (UNAVAILABLE), never as a miss.
+	Profiles authz.ProfileStore
 	// Verification is the verification-state seam for SubmitEvidence
 	// (TKT-293d §6.2). A nil Verification fails SubmitEvidence closed
 	// (UNAVAILABLE), never as a miss and never as a silent no-op.

@@ -99,6 +99,16 @@ type JourneyGRPCServer struct {
 	// deps; tests inject a fake capturing (token, email, record).
 	// Nil fails closed (Unavailable) — never a fabricated accept.
 	AcceptInviteFn func(ctx context.Context, token, email string, record []byte) (*authz.InviteAcceptResult, error)
+
+	// DeclineInviteFn is the TKT-331j hermetic seam for
+	// DeclineInvitation, mirroring AcceptInviteFn: the handler
+	// resolves the channel from the pending row's tenant slug and
+	// passes it in, so the seam is exactly authz.DeclineInvite's
+	// own argument order (ch, token, email); production wires it
+	// to authz.DeclineInvite over the enrollment deps; tests
+	// inject a fake capturing (ch, token, email). Nil fails closed
+	// (Unavailable).
+	DeclineInviteFn func(ctx context.Context, ch authz.TenantChannel, token, email string) error
 }
 
 // newJourneyService builds the process-local journey stack for

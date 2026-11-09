@@ -1403,7 +1403,19 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			return authz.AcceptInvite(ctx, acceptDeps, authz.InviteAcceptRequest{Token: token, Email: email, Record: record})
 		}
 	}
-	tenantv1.RegisterTenantJourneyServiceServer(grpcServer, &JourneyGRPCServer{Svc: journeySvc, Bootstrap: authSvc.Bootstrap, Audit: deps.PlatformAudit, PendingDB: bunDBHandle, AcceptInviteFn: acceptInviteFn})
+	// TKT-331j: DeclineInvitation delegates to authz.DeclineInvite
+	// over the same production enrollment deps (nil when the
+	// enrollment wiring is unavailable — the RPC then fails closed
+	// Unavailable). The channel arrives pre-resolved from the
+	// pending row's tenant slug (handler-side).
+	var declineInviteFn func(ctx context.Context, ch authz.TenantChannel, token, email string) error
+	if enrollWire != nil {
+		declineDeps := enrollWire.Deps
+		declineInviteFn = func(ctx context.Context, ch authz.TenantChannel, token, email string) error {
+			return authz.DeclineInvite(ctx, declineDeps, ch, token, email)
+		}
+	}
+	tenantv1.RegisterTenantJourneyServiceServer(grpcServer, &JourneyGRPCServer{Svc: journeySvc, Bootstrap: authSvc.Bootstrap, Audit: deps.PlatformAudit, PendingDB: bunDBHandle, AcceptInviteFn: acceptInviteFn, DeclineInviteFn: declineInviteFn})
 
 	// TKT-106j: SemanticRetrieval (csprng.search.v1) on :50051,
 	// mesh-internal only (same ADR-005 trust boundary as AuthService
@@ -1467,6 +1479,20 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// deps.AvailabilityStore, else an availability.NewBunStore over
 	// the already-open handle. A nil handle leaves the service
 	// registered but fail-closed (UNAVAILABLE), never unwired.
+	// TKT-331j: select the production durable ProfileStore BEFORE
+	// the pjDeps literal so the wave-2 profile carrier
+	// (providerjourney.Deps.Profiles) is wired at construction.
+	// TKT-050b selection semantics unchanged: router over the same
+	// tenant opener when a database handle is available; refuse a
+	// production boot with no database-backed store (criterion D —
+	// the no-infra mode never serves production). Carried on deps
+	// for the profile routes' consumers (TKT-293/TKT-293b).
+	profileStore, profileStoreErr := resolveProfileStore(deps.ProfileStore, bunDBHandle != nil, cfg.Env, tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir))
+	if profileStoreErr != nil {
+		log.Fatal("server: refusing production boot without a durable profile store", zap.Error(profileStoreErr))
+	}
+	deps.ProfileStore = profileStore
+
 	pjStore := deps.AvailabilityStore
 	if pjStore == nil && bunDBHandle != nil {
 		pjStore = availability.NewBunStore(bunDBHandle, deps.AvailabilityScopeResolver)
@@ -1533,6 +1559,8 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			OpenTenant:     tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir),
 			SealEmail:      sealEmail,
 			TenantIndustry: tenantIndustry,
+			// TKT-331j: wave-2 profile carrier over the TKT-050b store.
+			Profiles: profileStore,
 			// TKT-331 parent: empty-set automatic release.
 			// SendApprovalLink is the production hook
 			// (TKT-331k): it resolves the tenant from the
@@ -1549,18 +1577,6 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		}
 	}
 	providerv1.RegisterProviderJourneyServiceServer(grpcServer, providerjourney.NewService(pjDeps))
-
-	// TKT-050b: select the production durable ProfileStore (router
-	// over the same tenant opener) when a database handle is
-	// available; refuse a production boot with no database-backed
-	// store (criterion D — the no-infra mode never serves
-	// production). Carried on deps for the profile routes'
-	// consumers (TKT-293/TKT-293b).
-	profileStore, profileStoreErr := resolveProfileStore(deps.ProfileStore, bunDBHandle != nil, cfg.Env, tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir))
-	if profileStoreErr != nil {
-		log.Fatal("server: refusing production boot without a durable profile store", zap.Error(profileStoreErr))
-	}
-	deps.ProfileStore = profileStore
 
 	// TKT-051j: register AvailabilityService.QuerySlots on the mesh-internal
 	// gRPC server (:50051). The handler derives its caller from the authz

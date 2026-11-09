@@ -174,6 +174,8 @@ const (
 	ProviderJourneyService_SubmitEvidence_FullMethodName             = "/csprng.provider.v1.ProviderJourneyService/SubmitEvidence"
 	ProviderJourneyService_GetIntakeRequirements_FullMethodName      = "/csprng.provider.v1.ProviderJourneyService/GetIntakeRequirements"
 	ProviderJourneyService_AcceptRedemption_FullMethodName           = "/csprng.provider.v1.ProviderJourneyService/AcceptRedemption"
+	ProviderJourneyService_GetProviderProfile_FullMethodName         = "/csprng.provider.v1.ProviderJourneyService/GetProviderProfile"
+	ProviderJourneyService_SaveProviderProfile_FullMethodName        = "/csprng.provider.v1.ProviderJourneyService/SaveProviderProfile"
 )
 
 // ProviderJourneyServiceClient is the client API for ProviderJourneyService service.
@@ -244,6 +246,16 @@ type ProviderJourneyServiceClient interface {
 	// set atomically on success. Every refusal — unknown, used, or
 	// expired token — is the one generic NotFound shape.
 	AcceptRedemption(ctx context.Context, in *AcceptRedemptionRequest, opts ...grpc.CallOption) (*AcceptRedemptionResponse, error)
+	// GetProviderProfile returns the caller's own provider profile
+	// (TKT-331j wave-2 transport over the TKT-050b store). No tenant
+	// or provider id arrives on the wire: tenancy comes from the
+	// JWT-claims TenantContext and the provider row from subject
+	// binding, exactly like the other ProviderJourneyService RPCs.
+	GetProviderProfile(ctx context.Context, in *GetProviderProfileRequest, opts ...grpc.CallOption) (*ProviderProfileResponse, error)
+	// SaveProviderProfile upserts the caller's own provider profile
+	// (TKT-331j). The request carries only the client ProviderProfile
+	// fields; the ProviderID is bound server-side at Upsert.
+	SaveProviderProfile(ctx context.Context, in *SaveProviderProfileRequest, opts ...grpc.CallOption) (*ProviderProfileResponse, error)
 }
 
 type providerJourneyServiceClient struct {
@@ -384,6 +396,26 @@ func (c *providerJourneyServiceClient) AcceptRedemption(ctx context.Context, in 
 	return out, nil
 }
 
+func (c *providerJourneyServiceClient) GetProviderProfile(ctx context.Context, in *GetProviderProfileRequest, opts ...grpc.CallOption) (*ProviderProfileResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ProviderProfileResponse)
+	err := c.cc.Invoke(ctx, ProviderJourneyService_GetProviderProfile_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *providerJourneyServiceClient) SaveProviderProfile(ctx context.Context, in *SaveProviderProfileRequest, opts ...grpc.CallOption) (*ProviderProfileResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ProviderProfileResponse)
+	err := c.cc.Invoke(ctx, ProviderJourneyService_SaveProviderProfile_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ProviderJourneyServiceServer is the server API for ProviderJourneyService service.
 // All implementations must embed UnimplementedProviderJourneyServiceServer
 // for forward compatibility.
@@ -452,6 +484,16 @@ type ProviderJourneyServiceServer interface {
 	// set atomically on success. Every refusal — unknown, used, or
 	// expired token — is the one generic NotFound shape.
 	AcceptRedemption(context.Context, *AcceptRedemptionRequest) (*AcceptRedemptionResponse, error)
+	// GetProviderProfile returns the caller's own provider profile
+	// (TKT-331j wave-2 transport over the TKT-050b store). No tenant
+	// or provider id arrives on the wire: tenancy comes from the
+	// JWT-claims TenantContext and the provider row from subject
+	// binding, exactly like the other ProviderJourneyService RPCs.
+	GetProviderProfile(context.Context, *GetProviderProfileRequest) (*ProviderProfileResponse, error)
+	// SaveProviderProfile upserts the caller's own provider profile
+	// (TKT-331j). The request carries only the client ProviderProfile
+	// fields; the ProviderID is bound server-side at Upsert.
+	SaveProviderProfile(context.Context, *SaveProviderProfileRequest) (*ProviderProfileResponse, error)
 	mustEmbedUnimplementedProviderJourneyServiceServer()
 }
 
@@ -500,6 +542,12 @@ func (UnimplementedProviderJourneyServiceServer) GetIntakeRequirements(context.C
 }
 func (UnimplementedProviderJourneyServiceServer) AcceptRedemption(context.Context, *AcceptRedemptionRequest) (*AcceptRedemptionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method AcceptRedemption not implemented")
+}
+func (UnimplementedProviderJourneyServiceServer) GetProviderProfile(context.Context, *GetProviderProfileRequest) (*ProviderProfileResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetProviderProfile not implemented")
+}
+func (UnimplementedProviderJourneyServiceServer) SaveProviderProfile(context.Context, *SaveProviderProfileRequest) (*ProviderProfileResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SaveProviderProfile not implemented")
 }
 func (UnimplementedProviderJourneyServiceServer) mustEmbedUnimplementedProviderJourneyServiceServer() {
 }
@@ -757,6 +805,42 @@ func _ProviderJourneyService_AcceptRedemption_Handler(srv interface{}, ctx conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ProviderJourneyService_GetProviderProfile_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetProviderProfileRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ProviderJourneyServiceServer).GetProviderProfile(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ProviderJourneyService_GetProviderProfile_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ProviderJourneyServiceServer).GetProviderProfile(ctx, req.(*GetProviderProfileRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ProviderJourneyService_SaveProviderProfile_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SaveProviderProfileRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ProviderJourneyServiceServer).SaveProviderProfile(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ProviderJourneyService_SaveProviderProfile_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ProviderJourneyServiceServer).SaveProviderProfile(ctx, req.(*SaveProviderProfileRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ProviderJourneyService_ServiceDesc is the grpc.ServiceDesc for ProviderJourneyService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -815,6 +899,14 @@ var ProviderJourneyService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AcceptRedemption",
 			Handler:    _ProviderJourneyService_AcceptRedemption_Handler,
+		},
+		{
+			MethodName: "GetProviderProfile",
+			Handler:    _ProviderJourneyService_GetProviderProfile_Handler,
+		},
+		{
+			MethodName: "SaveProviderProfile",
+			Handler:    _ProviderJourneyService_SaveProviderProfile_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
