@@ -321,12 +321,6 @@ if mode == 'fullstack':
         port_forwards='8080',
     )
 
-    # provider-sync (TKT-331g) — async post-activation worker, same image
-    # as core, different command (see infrastructure/kustomize/base/core.yaml).
-    k8s_resource(
-        workload='provider-sync',
-    )
-
     k8s_resource(
         workload='signal',
         port_forwards='8081',

@@ -50,41 +50,6 @@ spec:
               cpu: 1000m
               memory: 1Gi
 ---
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: provider-sync
-  namespace: csprng
-  labels:
-    app: provider-sync
-    runtime: provider-sync
-spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app: provider-sync
-  template:
-    metadata:
-      labels:
-        app: provider-sync
-        runtime: provider-sync
-    spec:
-      containers:
-        - name: provider-sync
-          image: csprng/core:latest
-          imagePullPolicy: IfNotPresent
-          command: ['/app/provider-sync']
-          env:
-            - name: PROVIDER_SYNC_POLL_INTERVAL
-              value: '30s'
-          resources:
-            requests:
-              cpu: 50m
-              memory: 64Mi
-            limits:
-              cpu: 500m
-              memory: 512Mi
----
 apiVersion: v1
 kind: Service
 metadata:
