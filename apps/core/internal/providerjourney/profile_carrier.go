@@ -14,10 +14,13 @@ package providerjourney
 
 import (
 	"context"
+	"fmt"
+	"os"
 
 	"github.com/csprng/core/internal/authz"
 	providerv1 "github.com/csprng/core/internal/grpc/pb/csprng/provider/v1"
 	"github.com/google/uuid"
+	"github.com/uptrace/bun"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -89,5 +92,56 @@ func (s *Service) SaveProviderProfile(ctx context.Context, req *providerv1.SaveP
 	if err := s.deps.Profiles.Upsert(ctx, p.tc.TenantID, profile); err != nil {
 		return nil, status.Error(codes.Unavailable, "profile store unavailable")
 	}
+	// TKT-344: re-arm the activation sync so the embedding (and graph
+	// vertex) are regenerated from the SAVED profile. The activation
+	// sync embeds providers.display_name exactly once, at activation
+	// time — when auto-release has just written 'pending' — and the
+	// outbox's UNIQUE(provider_id) means the activation event can
+	// never fire again. Without this re-arm the only embedding row
+	// is the embedding of 'pending' and the provider is not
+	// searchable under its real name. Best-effort BY CONSTRUCTION:
+	// the profile write has already succeeded, and SyncProvider is
+	// idempotent, so a failed re-arm degrades to today's posture
+	// (logged, retried on the next save) — never to a failed save.
+	if s.deps.OpenTenant != nil {
+		if handle, openErr := s.deps.OpenTenant(p.tc.TenantID); openErr == nil {
+			rearmErr := rearmActivationOutbox(ctx, handle, p.tc.TenantID, providerID)
+			_ = handle.Close()
+			if rearmErr != nil {
+				fmt.Fprintf(os.Stderr, "providerjourney: profile-save sync re-arm for provider %s failed (deferred): %v\n", providerID, rearmErr)
+			}
+		} else {
+			fmt.Fprintf(os.Stderr, "providerjourney: profile-save sync re-arm for provider %s failed (deferred): %v\n", providerID, openErr)
+		}
+	}
 	return profileToProto(profile), nil
+}
+
+// rearmActivationOutbox (re)creates the provider_activation_outbox row
+// for one provider in the pending state, so the relay publishes a
+// fresh provider.activated event and the providersync consumer
+// re-runs SyncProvider against the current provider row. One
+// statement, explicit columns, unqualified table on the tenant-scoped
+// handle (the convention auto_release.go's raw SQL uses): the
+// INSERT arm covers providers that never got an activation row (the
+// consumer's active-gate keeps a non-active row a no-op); the
+// ON CONFLICT arm resets a processed or dead-lettered row to pending.
+// The payload is byte-identical to the auto-release producer's
+// (activationOutboxPayload) — the relay publishes it verbatim.
+func rearmActivationOutbox(ctx context.Context, handle *bun.DB, tenantID string, providerID uuid.UUID) error {
+	if handle == nil {
+		return fmt.Errorf("providerjourney: re-arm needs a tenant handle")
+	}
+	payload, err := activationOutboxPayload(providerID, tenantID)
+	if err != nil {
+		return err
+	}
+	_, err = handle.NewRaw(
+		`INSERT INTO provider_activation_outbox (provider_id, tenant_id, payload) VALUES (?, ?, ?::jsonb)
+ON CONFLICT (provider_id) DO UPDATE SET processed = false, attempts = 0, dead_letter = false, processed_at = NULL, last_error = NULL`,
+		providerID, tenantID, string(payload)).Exec(ctx)
+	if err != nil {
+		return fmt.Errorf("providerjourney: re-arm activation outbox: %w", err)
+	}
+	return nil
 }
