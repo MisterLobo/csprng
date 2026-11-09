@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-dev
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer) (pending); backend-testing (pending); backend-qa (pending); backend-lead (closer) (pending)
 - **Created:** 2026-11-09
@@ -95,6 +95,7 @@ Committed verdicts (each carries `file:function` — no invented contracts):
 | 2026-11-09 | Pass 2 fix 8: pin drift corrected to ValidateEmail model.go:144, backends.ts:589-592, insert evidence.go:190 call with definition at 246, pjDeps literal server.go:1502-1511 | Each pin re-verified by grep and sed at HEAD 25618c2ad during pass 2: model.go:144 is func ValidateEmail, backends.ts:589-592 is the ProtoSubmitEvidenceRequest construction, evidence.go:190 is the insert call and 246 the definition, server.go:1502 is the pjDeps literal start | Keeping the stale pins — rejected: stale pins send the implementer to the wrong gate, table, and branch |
 | 2026-11-09 | Pass 2 fix 9: AC10 prose corrected so the count of 2 is comment line 24 plus submission_key tag line 33 | Executed rg minus c unique on provider_evidence_submission.go returns 2 from line 24 comment word uniqueness and line 33 submission_key tag, so the old prose attributing both to submission_key was wrong even though EmailLookup still carries no unique tag | Changing the count threshold — rejected: the count 2 is correct, only its attribution was false, and a new threshold would be vaguer not truer |
 | 2026-11-09 | Pass 2 fix 10: Verification pinned to three package commands with expected counts, gateway 2 suites and 21 tests | Counted at HEAD: provider-journey.service.spec.ts has 15 it blocks and service-identity.spec.ts has 6 for gateway 2 suites and 21 tests, api.spec.ts has 6 it blocks for web 1 suite and 6 tests, providerjourney has 18 Test funcs plus 6 new AC4 through AC9 tests for 24 PASS. Placeholders cannot fail, so the Verification section now states numbers an implementer can miss | Leaving placeholders — rejected: a placeholder Verification section is a HOLD ground because it cannot go red |
+| 2026-11-09 | Promoted draft to open on pass-2 dual ACCEPT (promotion pass 2 of max 10): technical ACCEPT grade B+, lifecycle ACCEPT at HEAD 632c4e9a8, fix SHAs 0d3cfd09 / 632c4e9a8, transcripts deleg_e24c4a59 | Both lanes verified all pass-1 fixes by execution at HEAD (seal after duplicate return, pjDeps startup SealEmail, AC15/AC10 re-pins, renamed gateway test, explicit empty check, tracked pb.go regen, one key order, Verification counts) and the worse-lane rule governs, so dual ACCEPT promotes; Responsible agent backend-dev per roster implementer, no AC ticked, no code | Holding in draft (rejected: both lanes ACCEPT and the B-minus floor is met); promoting without the audit verdict row (rejected: the header alone cannot show the pre-flight happened) |
 
 ## Acceptance criteria
 
@@ -131,6 +132,7 @@ npx tsc --noEmit  → <exit 0, both apps>
 | Date | Owner | Gate / commit | Result + refs |
 | --- | ----- | ------------- | ------------- |
 | 2026-11-09 | project-manager | Ticket cut (draft, no code) | Next free letter h verified by `ls docs/tickets`; anchors verified by grep; no AC ticked, no promotion |
+| 2026-11-09 | project-manager | Promotion: pass-2 dual ACCEPT at HEAD 632c4e9a8 | Technical ACCEPT grade B+ and lifecycle ACCEPT, transcripts deleg_e24c4a59; cut 0d3cfd09, pass-2 fix 632c4e9a8; Status draft to open, README mirrored, no AC ticked, no code |
 | <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary, coverage %> |
 | <YYYY-MM-DD> | <qa agent> | Static gate: `go vet ./...` | <exit 0, no findings> |
 | <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings, each with its evidence> |
