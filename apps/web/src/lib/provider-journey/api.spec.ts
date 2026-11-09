@@ -119,21 +119,22 @@ describe('provider-journey client (TKT-293c)', () => {
     expect(callSites.length).toBe(17);
   });
 
-  it('TestClientSubmitIntakeEvidenceSendsEvidenceMapOnly — submitIntakeEvidence posts {evidence} only, no vertical/industry/triple keys', async () => {
+  it('TestClientSubmitIntakeEvidenceSendsEmailAndEvidence — submitIntakeEvidence posts {email, evidence} only, no vertical/industry/triple keys', async () => {
     const evidence = { license: 'LIC-1' };
-    await submitIntakeEvidence({ evidence });
+    const email = 'applicant@example.com';
+    await submitIntakeEvidence({ email, evidence });
 
     expect(capturedCalls).toHaveLength(1);
     expect(capturedCalls[0].url).toBe(
       '/api/provider-journey/providers/join/evidence',
     );
     expect(capturedCalls[0].method).toBe('POST');
-    expect(capturedCalls[0].body).toBe(JSON.stringify({ evidence }));
+    expect(capturedCalls[0].body).toBe(JSON.stringify({ email, evidence }));
     const parsed = JSON.parse(capturedCalls[0].body ?? '{}') as Record<
       string,
       unknown
     >;
-    expect(Object.keys(parsed)).toEqual(['evidence']);
+    expect(Object.keys(parsed)).toEqual(['email', 'evidence']);
     for (const forbidden of [
       'licenseNumber',
       'certificationBody',

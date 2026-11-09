@@ -71,7 +71,10 @@ export class ProviderJoinEvidenceController {
       tenantSlug,
       deadlineMs: FORWARD_DEADLINE_MS,
     };
-    return this.journey.submitEvidence({ evidence: dto.evidence }, ctx);
+    return this.journey.submitEvidence(
+      { email: dto.email, evidence: dto.evidence },
+      ctx,
+    );
   }
 
   /**

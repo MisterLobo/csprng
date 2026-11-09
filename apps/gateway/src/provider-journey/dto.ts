@@ -161,6 +161,7 @@ export interface DeleteAvailabilityOverrideResponse {
  * never forwarded.
  */
 export interface SubmitEvidenceRequest {
+  email: string;
   evidence: Record<string, string>;
 }
 

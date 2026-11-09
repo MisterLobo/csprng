@@ -588,6 +588,7 @@ export class ProviderJourneyGrpcBackend
   ): Promise<SubmitEvidenceResponse> {
     const body = (payload ?? {}) as SubmitEvidenceRequest;
     const request: ProtoSubmitEvidenceRequest = {
+      email: body.email,
       evidence: body.evidence ?? {},
     };
     return this.call('SubmitEvidence', ctx, async (metadata) => {

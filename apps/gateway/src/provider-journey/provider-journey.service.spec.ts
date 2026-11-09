@@ -271,14 +271,15 @@ describe('provider-journey evidence route (TKT-293e)', () => {
     }
   });
 
-  // TestEvidenceDtoForwardsOnlyTheEvidenceMap — a body with extra top-level
-  // keys reaches the seam as exactly { evidence }.
-  it('TestEvidenceDtoForwardsOnlyTheEvidenceMap', async () => {
+  // TestEvidenceDtoForwardsEvidenceAndEmail — a body with extra top-level
+  // keys reaches the seam as exactly { email, evidence }.
+  it('TestEvidenceDtoForwardsEvidenceAndEmail', async () => {
     const { app, base, calls } = await startApp(async () => ({
       submission_id: 's-1',
     }));
     try {
       const res = await postEvidence(base, {
+        email: 'applicant@example.com',
         evidence: { license: 'L-1' },
         vertical: 'should-not-forward',
         industry: 'should-not-forward',
@@ -287,7 +288,10 @@ describe('provider-journey evidence route (TKT-293e)', () => {
       expect(res.status).toBe(200);
       expect(calls).toHaveLength(1);
       expect(calls[0]?.method).toBe('SubmitEvidence');
-      expect(calls[0]?.payload).toEqual({ evidence: { license: 'L-1' } });
+      expect(calls[0]?.payload).toEqual({
+        email: 'applicant@example.com',
+        evidence: { license: 'L-1' },
+      });
     } finally {
       await app.close();
     }
@@ -364,7 +368,10 @@ describe('provider-journey evidence route (TKT-293e)', () => {
       },
     } as ProviderJourneyBackend);
     try {
-      await service.submitEvidence({ evidence: { k: 'v' } }, ctx());
+      await service.submitEvidence(
+        { email: 'a@b.co', evidence: { k: 'v' } },
+        ctx(),
+      );
       throw new Error('should have thrown');
     } catch (e) {
       const httpErr = e as HttpException;
@@ -396,7 +403,10 @@ describe('provider-journey evidence route (TKT-293e)', () => {
         },
       } as ProviderJourneyBackend);
       try {
-        await service.submitEvidence({ evidence: { k: 'v' } }, ctx());
+        await service.submitEvidence(
+          { email: 'a@b.co', evidence: { k: 'v' } },
+          ctx(),
+        );
         throw new Error('should have thrown');
       } catch (e) {
         const httpErr = e as HttpException;
@@ -413,7 +423,10 @@ describe('provider-journey evidence route (TKT-293e)', () => {
   it('TestEvidenceMissingBackendIs503', async () => {
     const service = new ProviderJourneyService(null);
     try {
-      await service.submitEvidence({ evidence: { k: 'v' } }, ctx());
+      await service.submitEvidence(
+        { email: 'a@b.co', evidence: { k: 'v' } },
+        ctx(),
+      );
       throw new Error('should have thrown');
     } catch (e) {
       const httpErr = e as HttpException;

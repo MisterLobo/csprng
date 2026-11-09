@@ -326,7 +326,11 @@ export class ProviderJourneyService {
     body: SubmitEvidenceRequest,
     ctx: ProviderJourneyCallContext,
   ): Promise<SubmitEvidenceResponse> {
-    return this.forward('SubmitEvidence', { evidence: body.evidence }, ctx);
+    return this.forward(
+      'SubmitEvidence',
+      { email: body.email, evidence: body.evidence },
+      ctx,
+    );
   }
 
   /**

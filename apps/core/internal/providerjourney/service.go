@@ -65,6 +65,13 @@ type Deps struct {
 	// boundary (TKT-331f). Nil selects production: the OpenBao
 	// Transit `pii-email` client, fail-closed. Tests inject a fake.
 	DecryptEmail func(ctx context.Context, ciphertext string) (string, error)
+	// SealEmail seals a normalized email at intake (TKT-331h):
+	// returns the blind HMAC tag for email_lookup and the
+	// tenant-KEK ciphertext for encrypted_email. One seam, both
+	// artifacts, so a seal failure writes neither column. Nil
+	// fails SubmitEvidence closed (UNAVAILABLE). Tests inject a
+	// fake; production wires Transit + BlindIndex once in server.go.
+	SealEmail func(ctx context.Context, email string) (emailLookup string, encryptedEmail string, err error)
 	// Audit receives the one submission.email.read per admin view
 	// (TKT-331f). Nil fails ViewSubmissionEmail closed — an
 	// unaudited plaintext view must never succeed.

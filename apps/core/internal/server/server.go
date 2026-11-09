@@ -1499,6 +1499,25 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		if pjStore != nil {
 			subject, _ = pjStore.(availability.SubjectProviderResolver)
 		}
+		// TKT-331h: build the seal seam ONCE at startup (never
+		// per-request). A construction error leaves SealEmail
+		// nil and SubmitEvidence fails closed (UNAVAILABLE).
+		var sealEmail func(ctx context.Context, email string) (emailLookup string, encryptedEmail string, err error)
+		if transitClient, tErr := openbao.NewTransitClient(openbao.TransitClientConfig{Addr: os.Getenv("OPENBAO_ADDR"), Token: os.Getenv("OPENBAO_TOKEN"), CACertPath: os.Getenv("OPENBAO_CACERT"), Timeout: 10 * time.Second}); tErr == nil {
+			if blindSvc, bErr := openbao.NewBlindIndexService(); bErr == nil {
+				sealEmail = func(ctx context.Context, normalized string) (string, string, error) {
+					ciphertext, eErr := transitClient.EncryptEmail([]byte(normalized))
+					if eErr != nil {
+						return "", "", eErr
+					}
+					tag, bErr := blindSvc.BlindIndexEmailLookup(ctx, normalized)
+					if bErr != nil {
+						return "", "", bErr
+					}
+					return tag, ciphertext, nil
+				}
+			}
+		}
 		pjDeps = providerjourney.Deps{
 			Store:        store,
 			Blocks:       blocks,
@@ -1508,6 +1527,7 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			Verification: &providerjourney.BunVerificationWriter{},
 			Engine:       policy.NewEngine(),
 			OpenTenant:   tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir),
+			SealEmail:    sealEmail,
 		}
 	}
 	providerv1.RegisterProviderJourneyServiceServer(grpcServer, providerjourney.NewService(pjDeps))
@@ -1616,17 +1636,17 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			db:    bunDBHandle,
 			scope: deps.AvailabilityScopeResolver,
 		}
-				auditSink := &readAuditSink{
-					logger: log,
-					audit:  deps.PlatformAudit,
-				}
+		auditSink := &readAuditSink{
+			logger: log,
+			audit:  deps.PlatformAudit,
+		}
 
-				tenantDir := tenantDir.(authz.TenantIDDirectory)
+		tenantDir := tenantDir.(authz.TenantIDDirectory)
 
-						bookingv1.RegisterBookingJourneyServiceServer(grpcServer,
-												NewBookingGRPCServerWithSeams(sagaSvc, readSvc, identity, auditSink, tenantDir, adaptWorkflowClient(deps.WorkflowClient)),
-											)
-						log.Info("server: booking journey service registered with Temporal workflow client")
+		bookingv1.RegisterBookingJourneyServiceServer(grpcServer,
+			NewBookingGRPCServerWithSeams(sagaSvc, readSvc, identity, auditSink, tenantDir, adaptWorkflowClient(deps.WorkflowClient)),
+		)
+		log.Info("server: booking journey service registered with Temporal workflow client")
 	}
 
 	go func() {

@@ -247,6 +247,8 @@ message SubmitEvidenceRequest {
   // TKT-103d/103f {evidence: Record<string,string>} shape). Values are
   // validated against the resolved requirement list and discarded.
   map<string, string> evidence = 1;
+  // Caller-supplied email, sealed server-side by Core (TKT-331h).
+  string email = 2;
 }
 
 message SubmitEvidenceResponse {

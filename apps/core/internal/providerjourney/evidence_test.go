@@ -75,7 +75,7 @@ func (f *fakeVerification) SaveVerification(ctx context.Context, _ *bun.DB, user
 // pendingRecord is one row of the fake provider_evidence_submissions
 // table.
 type pendingRecord struct {
-	id, key, setKey, status string
+	id, key, setKey, status, emailLookup, encryptedEmail string
 }
 
 // fakePendingDriver is a hermetic database/sql driver standing in
@@ -138,11 +138,11 @@ func (s *pendingStmt) Exec(args []driver.Value) (driver.Result, error) {
 	// so the driver receives no args: parse the VALUES literals
 	// (in the explicit Column order) back out.
 	vals := quotedLiterals(s.query)
-	if len(vals) < 4 {
+	if len(vals) < 6 {
 		return nil, fmt.Errorf("fake: cannot parse insert values from %q", s.query)
 	}
-	s.store.inserted = append(s.store.inserted, []driver.Value{vals[0], vals[1], vals[2], vals[3]})
-	s.store.rows[vals[1]] = pendingRecord{id: vals[0], key: vals[1], setKey: vals[2], status: vals[3]}
+	s.store.inserted = append(s.store.inserted, []driver.Value{vals[0], vals[1], vals[2], vals[3], vals[4], vals[5]})
+	s.store.rows[vals[1]] = pendingRecord{id: vals[0], key: vals[1], setKey: vals[2], status: vals[3], emailLookup: vals[4], encryptedEmail: vals[5]}
 	return fakeResult{n: 1}, nil
 }
 
@@ -232,15 +232,40 @@ func newFakePending(t *testing.T) (*fakePendingDriver, func(string) (*bun.DB, er
 // evidenceSvc wires a Service for the anonymous slice: the
 // Verification seam is the (asserted-untouched) fake, Engine is
 // real, OpenTenant is the caller's opener.
+// fakeSeal records the normalized email it received and returns
+// deterministic tag + ciphertext (never containing the plaintext).
+type fakeSeal struct {
+	calls []string
+	err   error
+}
+
+func (f *fakeSeal) fn() func(ctx context.Context, email string) (string, string, error) {
+	return func(_ context.Context, email string) (string, string, error) {
+		f.calls = append(f.calls, email)
+		if f.err != nil {
+			return "", "", f.err
+		}
+		return "hmac-tag", "vault:v1:fake-ciphertext", nil
+	}
+}
+
 func evidenceSvc(f *fakeStore, v *fakeVerification, opener func(string) (*bun.DB, error)) *Service {
+	return evidenceSvcSeal(f, v, opener, &fakeSeal{})
+}
+
+func evidenceSvcSeal(f *fakeStore, v *fakeVerification, opener func(string) (*bun.DB, error), seal *fakeSeal) *Service {
 	return NewService(Deps{
 		Store:        f,
 		Subject:      f,
 		Verification: v,
 		Engine:       policy.NewEngine(),
 		OpenTenant:   opener,
+		SealEmail:    seal.fn(),
 	})
 }
+
+const testEmail = "Applicant@Example.COM"
+const testEmailNormalized = "applicant@example.com"
 
 // validBundle satisfies the resolved list for the platform default
 // vertical (the business triple).
@@ -290,7 +315,7 @@ func TestSubmitEvidenceAnonymousHappyPath(t *testing.T) {
 	s := evidenceSvc(f, v, opener)
 
 	ctx := anonymousCtx(anonTenantA, "x-tenant-id", anonTenantA)
-	resp, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Evidence: validBundle()})
+	resp, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: validBundle()})
 	if err != nil {
 		t.Fatalf("SubmitEvidence: %v", err)
 	}
@@ -321,7 +346,7 @@ func TestSubmitEvidenceAbsentTenantFailsClosed(t *testing.T) {
 	store, opener, _ := newFakePending(t)
 	s := evidenceSvc(f, v, opener)
 
-	_, err := s.SubmitEvidence(context.Background(), &providerv1.SubmitEvidenceRequest{Evidence: validBundle()})
+	_, err := s.SubmitEvidence(context.Background(), &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: validBundle()})
 	if status.Code(err) != codes.NotFound {
 		t.Fatalf("absent-tenant code = %v, want NotFound (generic miss)", status.Code(err))
 	}
@@ -345,7 +370,7 @@ func TestSubmitEvidenceUnresolvableTenantFailsClosed(t *testing.T) {
 	s := evidenceSvc(f, v, opener)
 
 	ctx := anonymousCtx("not-a-tenant-uuid")
-	_, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Evidence: validBundle()})
+	_, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: validBundle()})
 	if status.Code(err) != codes.NotFound {
 		t.Fatalf("unresolvable-tenant code = %v, want NotFound (generic miss)", status.Code(err))
 	}
@@ -375,13 +400,13 @@ func TestSubmitEvidenceSpoofTenantRefused(t *testing.T) {
 		req  *providerv1.SubmitEvidenceRequest
 	}{
 		{"surface 1 REST body member tenant_id", anonymousCtx(anonTenantA),
-			&providerv1.SubmitEvidenceRequest{Evidence: withKey(validBundle(), "tenant_id", anonTenantB)}},
+			&providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: withKey(validBundle(), "tenant_id", anonTenantB)}},
 		{"surface 2 HTTP header tenant_id", anonymousCtx(anonTenantA, "tenant_id", anonTenantB),
-			&providerv1.SubmitEvidenceRequest{Evidence: validBundle()}},
+			&providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: validBundle()}},
 		{"surface 3 gRPC metadata tenantId", anonymousCtx(anonTenantA, "tenantid", anonTenantB),
-			&providerv1.SubmitEvidenceRequest{Evidence: validBundle()}},
+			&providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: validBundle()}},
 		{"surface 4 evidence key tenantSlug", anonymousCtx(anonTenantA),
-			&providerv1.SubmitEvidenceRequest{Evidence: withKey(validBundle(), "tenantSlug", anonTenantB)}},
+			&providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: withKey(validBundle(), "tenantSlug", anonTenantB)}},
 	}
 	for _, tc := range cases {
 		f := seededFake()
@@ -418,11 +443,11 @@ func TestSubmitEvidenceDuplicateIdempotent(t *testing.T) {
 	s := evidenceSvc(f, v, opener)
 
 	ctx := anonymousCtx(anonTenantA, "x-tenant-id", anonTenantA, "x-idempotency-key", "key-abc")
-	first, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Evidence: validBundle()})
+	first, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: validBundle()})
 	if err != nil {
 		t.Fatalf("first SubmitEvidence: %v", err)
 	}
-	second, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Evidence: validBundle()})
+	second, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: validBundle()})
 	if err != nil {
 		t.Fatalf("second SubmitEvidence: %v", err)
 	}
@@ -442,11 +467,11 @@ func TestSubmitEvidenceKeylessAlwaysMintsNew(t *testing.T) {
 	s := evidenceSvc(f, v, opener)
 
 	ctx := anonymousCtx(anonTenantA)
-	first, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Evidence: validBundle()})
+	first, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: validBundle()})
 	if err != nil {
 		t.Fatalf("first SubmitEvidence: %v", err)
 	}
-	second, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Evidence: validBundle()})
+	second, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: validBundle()})
 	if err != nil {
 		t.Fatalf("second SubmitEvidence: %v", err)
 	}
@@ -481,7 +506,7 @@ func TestSubmitEvidenceRejectsUnknownAndMissingKeys(t *testing.T) {
 			store, opener, _ := newFakePending(t)
 			s := evidenceSvc(f, v, opener)
 
-			_, err := s.SubmitEvidence(anonymousCtx(anonTenantA), &providerv1.SubmitEvidenceRequest{Evidence: tc.bundle})
+			_, err := s.SubmitEvidence(anonymousCtx(anonTenantA), &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: tc.bundle})
 			if status.Code(err) != codes.InvalidArgument {
 				t.Fatalf("%s code = %v, want InvalidArgument", tc.name, status.Code(err))
 			}
@@ -499,7 +524,7 @@ func TestSubmitEvidenceStoresNoEvidenceValue(t *testing.T) {
 	store, opener, _ := newFakePending(t)
 	s := evidenceSvc(f, v, opener)
 
-	if _, err := s.SubmitEvidence(anonymousCtx(anonTenantA), &providerv1.SubmitEvidenceRequest{Evidence: validBundle()}); err != nil {
+	if _, err := s.SubmitEvidence(anonymousCtx(anonTenantA), &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: validBundle()}); err != nil {
 		t.Fatalf("SubmitEvidence: %v", err)
 	}
 	// The handler + writer sources carry no evidence_ref
@@ -516,13 +541,18 @@ func TestSubmitEvidenceStoresNoEvidenceValue(t *testing.T) {
 	}
 	// And the persisted row carries no evidence value: the insert
 	// args are exactly (id, submission_key, requirement_set_key,
-	// status).
+	// status, email_lookup, encrypted_email).
 	if len(store.inserted) != 1 {
 		t.Fatalf("inserted = %d, want 1", len(store.inserted))
 	}
 	args := store.inserted[0]
-	if len(args) != 4 {
-		t.Fatalf("insert args = %v, want exactly 4 columns", args)
+	if len(args) != 6 {
+		t.Fatalf("insert args = %v, want exactly 6 columns", args)
+	}
+	for _, arg := range args {
+		if s, ok := arg.(string); ok && strings.Contains(s, testEmailNormalized) {
+			t.Errorf("insert carried plaintext email %q", s)
+		}
 	}
 	for _, value := range validBundle() {
 		for _, arg := range args {
@@ -542,7 +572,7 @@ func TestSubmitEvidenceIsTenantScoped(t *testing.T) {
 	// The same anonymous caller arriving through tenancy B gets
 	// its own pending row under B's handle — never a read or
 	// write against tenancy A's.
-	if _, err := s.SubmitEvidence(anonymousCtx(anonTenantB), &providerv1.SubmitEvidenceRequest{Evidence: validBundle()}); err != nil {
+	if _, err := s.SubmitEvidence(anonymousCtx(anonTenantB), &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: validBundle()}); err != nil {
 		t.Fatalf("SubmitEvidence B: %v", err)
 	}
 	if len(*opened) != 1 || (*opened)[0] != anonTenantB {
@@ -563,7 +593,7 @@ func TestSubmitEvidenceNoTokenAttachesNowhere(t *testing.T) {
 	// No interceptor tenancy: the generic denial, no opener, no
 	// insert — nothing attaches to any (ind_ or tenant) scope and
 	// no verification state is written.
-	_, err := s.SubmitEvidence(context.Background(), &providerv1.SubmitEvidenceRequest{Evidence: validBundle()})
+	_, err := s.SubmitEvidence(context.Background(), &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: validBundle()})
 	if status.Code(err) != codes.NotFound {
 		t.Fatalf("no-token SubmitEvidence code = %v, want NotFound (generic miss)", status.Code(err))
 	}
@@ -571,4 +601,172 @@ func TestSubmitEvidenceNoTokenAttachesNowhere(t *testing.T) {
 		t.Errorf("opened=%v inserts=%d, want zero writes with no tenancy", *opened, store.inserts)
 	}
 	assertMembershipUntouched(t, v)
+}
+
+// AC4 — Happy path seals and populates both columns: the fake
+// seal received the normalized (not raw) email, the row carries
+// the fake tag + ciphertext, and the plaintext appears nowhere
+// in the stored row.
+func TestSubmitEvidenceSealsEmail(t *testing.T) {
+	f := seededFake()
+	v := newFakeVerification()
+	store, opener, _ := newFakePending(t)
+	seal := &fakeSeal{}
+	s := evidenceSvcSeal(f, v, opener, seal)
+
+	resp, err := s.SubmitEvidence(anonymousCtx(anonTenantA), &providerv1.SubmitEvidenceRequest{Email: "  Applicant@Example.COM  ", Evidence: validBundle()})
+	if err != nil {
+		t.Fatalf("SubmitEvidence: %v", err)
+	}
+	if resp.GetSubmissionId() == "" {
+		t.Fatal("response id is empty")
+	}
+	if len(seal.calls) != 1 || seal.calls[0] != testEmailNormalized {
+		t.Fatalf("seal calls = %v, want exactly [%q] (normalized, not raw)", seal.calls, testEmailNormalized)
+	}
+	if store.inserts != 1 {
+		t.Fatalf("inserts = %d, want 1", store.inserts)
+	}
+	args := store.inserted[0]
+	if len(args) != 6 {
+		t.Fatalf("insert args = %v, want exactly 6 columns", args)
+	}
+	if args[4] != "hmac-tag" {
+		t.Errorf("email_lookup = %v, want the fake tag", args[4])
+	}
+	cipher := fmt.Sprintf("%v", args[5])
+	if cipher != "vault:v1:fake-ciphertext" && !strings.Contains(cipher, "7661756c74") {
+		t.Errorf("encrypted_email = %v, want the fake ciphertext", args[5])
+	}
+	for _, arg := range args {
+		str := fmt.Sprintf("%v", arg)
+		if strings.Contains(str, testEmailNormalized) || strings.Contains(str, testEmail) {
+			t.Errorf("stored row carries plaintext email in %v", arg)
+		}
+	}
+	assertMembershipUntouched(t, v)
+}
+
+// AC5 — Blank email fails closed: INVALID_ARGUMENT
+// "email is required", zero inserts, zero seal calls.
+func TestSubmitEvidenceRejectsBlankEmail(t *testing.T) {
+	f := seededFake()
+	v := newFakeVerification()
+	store, opener, _ := newFakePending(t)
+	seal := &fakeSeal{}
+	s := evidenceSvcSeal(f, v, opener, seal)
+
+	_, err := s.SubmitEvidence(anonymousCtx(anonTenantA), &providerv1.SubmitEvidenceRequest{Email: "   ", Evidence: validBundle()})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("blank-email code = %v, want InvalidArgument", status.Code(err))
+	}
+	if status.Convert(err).Message() != "email is required" {
+		t.Errorf("blank-email message = %q, want %q", status.Convert(err).Message(), "email is required")
+	}
+	if store.inserts != 0 {
+		t.Errorf("inserts = %d, want zero writes on blank email", store.inserts)
+	}
+	if len(seal.calls) != 0 {
+		t.Errorf("seal calls = %v, want zero", seal.calls)
+	}
+}
+
+// AC6 — Malformed email fails closed: INVALID_ARGUMENT
+// "email is invalid", zero inserts, zero seal calls.
+func TestSubmitEvidenceRejectsMalformedEmail(t *testing.T) {
+	f := seededFake()
+	v := newFakeVerification()
+	store, opener, _ := newFakePending(t)
+	seal := &fakeSeal{}
+	s := evidenceSvcSeal(f, v, opener, seal)
+
+	_, err := s.SubmitEvidence(anonymousCtx(anonTenantA), &providerv1.SubmitEvidenceRequest{Email: "not-an-email", Evidence: validBundle()})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("malformed-email code = %v, want InvalidArgument", status.Code(err))
+	}
+	if status.Convert(err).Message() != "email is invalid" {
+		t.Errorf("malformed-email message = %q, want %q", status.Convert(err).Message(), "email is invalid")
+	}
+	if store.inserts != 0 {
+		t.Errorf("inserts = %d, want zero writes on malformed email", store.inserts)
+	}
+	if len(seal.calls) != 0 {
+		t.Errorf("seal calls = %v, want zero", seal.calls)
+	}
+}
+
+// AC7 — Seal failure fails closed: UNAVAILABLE, zero inserts.
+func TestSubmitEvidenceSealFailureFailsClosed(t *testing.T) {
+	f := seededFake()
+	v := newFakeVerification()
+	store, opener, _ := newFakePending(t)
+	seal := &fakeSeal{err: errors.New("fake: transit down")}
+	s := evidenceSvcSeal(f, v, opener, seal)
+
+	_, err := s.SubmitEvidence(anonymousCtx(anonTenantA), &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: validBundle()})
+	if status.Code(err) != codes.Unavailable {
+		t.Fatalf("seal-failure code = %v, want Unavailable", status.Code(err))
+	}
+	if store.inserts != 0 {
+		t.Errorf("inserts = %d, want zero writes on seal failure", store.inserts)
+	}
+	if len(seal.calls) != 1 {
+		t.Errorf("seal calls = %v, want exactly 1 attempt", seal.calls)
+	}
+}
+
+// AC8 — Nil seal seam fails closed: UNAVAILABLE, zero inserts.
+func TestSubmitEvidenceNilSealFailsClosed(t *testing.T) {
+	f := seededFake()
+	v := newFakeVerification()
+	store, opener, _ := newFakePending(t)
+	s := NewService(Deps{
+		Store:        f,
+		Subject:      f,
+		Verification: v,
+		Engine:       policy.NewEngine(),
+		OpenTenant:   opener,
+		SealEmail:    nil,
+	})
+
+	_, err := s.SubmitEvidence(anonymousCtx(anonTenantA), &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: validBundle()})
+	if status.Code(err) != codes.Unavailable {
+		t.Fatalf("nil-seal code = %v, want Unavailable", status.Code(err))
+	}
+	if store.inserts != 0 {
+		t.Errorf("inserts = %d, want zero writes with nil SealEmail", store.inserts)
+	}
+}
+
+// AC9 — Duplicate keyed re-submission does not re-seal: same
+// id, zero seal calls on the duplicate, exactly 1 total.
+func TestSubmitEvidenceDuplicateDoesNotReseal(t *testing.T) {
+	f := seededFake()
+	v := newFakeVerification()
+	store, opener, _ := newFakePending(t)
+	seal := &fakeSeal{}
+	s := evidenceSvcSeal(f, v, opener, seal)
+
+	ctx := anonymousCtx(anonTenantA, "x-tenant-id", anonTenantA, "x-idempotency-key", "key-seal")
+	first, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: validBundle()})
+	if err != nil {
+		t.Fatalf("first SubmitEvidence: %v", err)
+	}
+	callsAfterFirst := len(seal.calls)
+	second, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: validBundle()})
+	if err != nil {
+		t.Fatalf("second SubmitEvidence: %v", err)
+	}
+	if first.GetSubmissionId() != second.GetSubmissionId() {
+		t.Errorf("duplicate id = %q, first id = %q, want the same id", second.GetSubmissionId(), first.GetSubmissionId())
+	}
+	if len(seal.calls)-callsAfterFirst != 0 {
+		t.Errorf("duplicate sealed %d times, want zero", len(seal.calls)-callsAfterFirst)
+	}
+	if len(seal.calls) != 1 {
+		t.Errorf("total seal calls = %d, want exactly 1 across first insert plus duplicate", len(seal.calls))
+	}
+	if store.inserts != 1 {
+		t.Errorf("inserts = %d, want exactly 1", store.inserts)
+	}
 }

@@ -1552,7 +1552,9 @@ type SubmitEvidenceRequest struct {
 	// Evidence bundle keyed by policy.EvidenceRequirement.Key (the
 	// TKT-103d/103f {evidence: Record<string,string>} shape). Values are
 	// validated against the resolved requirement list and discarded.
-	Evidence      map[string]string `protobuf:"bytes,1,rep,name=evidence,proto3" json:"evidence,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Evidence map[string]string `protobuf:"bytes,1,rep,name=evidence,proto3" json:"evidence,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Caller-supplied email, sealed server-side by Core (TKT-331h).
+	Email         string `protobuf:"bytes,2,opt,name=email,proto3" json:"email,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1592,6 +1594,13 @@ func (x *SubmitEvidenceRequest) GetEvidence() map[string]string {
 		return x.Evidence
 	}
 	return nil
+}
+
+func (x *SubmitEvidenceRequest) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
 }
 
 type SubmitEvidenceResponse struct {
@@ -1942,9 +1951,10 @@ const file_csprng_provider_v1_provider_proto_rawDesc = "" +
 	"\voverride_id\x18\x01 \x01(\tR\n" +
 	"overrideId\">\n" +
 	"\"DeleteAvailabilityOverrideResponse\x12\x18\n" +
-	"\adeleted\x18\x01 \x01(\bR\adeleted\"\xa9\x01\n" +
+	"\adeleted\x18\x01 \x01(\bR\adeleted\"\xbf\x01\n" +
 	"\x15SubmitEvidenceRequest\x12S\n" +
-	"\bevidence\x18\x01 \x03(\v27.csprng.provider.v1.SubmitEvidenceRequest.EvidenceEntryR\bevidence\x1a;\n" +
+	"\bevidence\x18\x01 \x03(\v27.csprng.provider.v1.SubmitEvidenceRequest.EvidenceEntryR\bevidence\x12\x14\n" +
+	"\x05email\x18\x02 \x01(\tR\x05email\x1a;\n" +
 	"\rEvidenceEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"=\n" +

@@ -13,6 +13,7 @@ export default function SelfJoinPage() {
   const router = useRouter();
   const [intake, setIntake] = useState<IntakeResponse | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
+  const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
 
@@ -38,11 +39,14 @@ export default function SelfJoinPage() {
   const requirements = intake?.requirements ?? [];
   const missing = intake?.missing ?? [];
 
-  const handleSubmit = async (evidence: Record<string, string>) => {
+  const handleSubmit = async (
+    email: string,
+    evidence: Record<string, string>,
+  ) => {
     setLoading(true);
     setErrors([]);
     try {
-      const res = await submitIntakeEvidence({ evidence });
+      const res = await submitIntakeEvidence({ email, evidence });
       if (res.missing && res.missing.length > 0) {
         setIntake(res);
         setErrors(
@@ -80,13 +84,27 @@ export default function SelfJoinPage() {
             }
             evidence[req.key] = val;
           }
-          handleSubmit(evidence);
+          handleSubmit(email, evidence);
         }}
         className="space-y-4"
       >
         {intake && requirements.length > 0 ? (
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">Evidence requested</legend>
+            <div className="space-y-2">
+              <label className="block text-sm font-medium">
+                Email
+                <input
+                  id="evidence-email"
+                  type="email"
+                  name="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="mt-1 block w-full rounded border px-3 py-2"
+                />
+              </label>
+            </div>
             {requirements.map((req) => (
               <div key={req.key} className="space-y-2">
                 <label

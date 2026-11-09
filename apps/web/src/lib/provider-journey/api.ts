@@ -419,6 +419,7 @@ export interface IntakeResponse {
 }
 
 export interface IntakeRequest {
+  email: string;
   evidence: Record<string, string>;
 }
 

@@ -27,6 +27,7 @@ import (
 
 	"github.com/csprng/core/internal/authz"
 	providerv1 "github.com/csprng/core/internal/grpc/pb/csprng/provider/v1"
+	"github.com/csprng/core/internal/journey"
 	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/policy"
 	"github.com/google/uuid"
@@ -177,6 +178,27 @@ func (s *Service) SubmitEvidence(ctx context.Context, req *providerv1.SubmitEvid
 		}
 	}
 
+	// Seal the email AFTER the duplicate early-return (AC9): a
+	// duplicate returns above and seals zero times. Normalize,
+	// then the explicit empty check (ValidateEmail reports empty
+	// as "invalid", so the required message needs its own gate),
+	// then the landed validator. Plaintext lives only in the
+	// local normalized variable and is never logged or stored.
+	normalized := authz.NormalizeEmail(req.GetEmail())
+	if normalized == "" {
+		return nil, status.Error(codes.InvalidArgument, "email is required")
+	}
+	if err := journey.ValidateEmail(normalized); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "email is invalid")
+	}
+	if s.deps.SealEmail == nil {
+		return nil, status.Error(codes.Unavailable, "evidence intake unavailable")
+	}
+	tag, ciphertext, err := s.deps.SealEmail(ctx, normalized)
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "verification store unavailable")
+	}
+
 	requirementSetKey := string(set.ListKey)
 	if requirementSetKey == "" {
 		requirementSetKey = string(policy.ListKeyForVertical(set.Vertical))
@@ -184,6 +206,8 @@ func (s *Service) SubmitEvidence(ctx context.Context, req *providerv1.SubmitEvid
 	record := &models.ProviderEvidenceSubmission{
 		ID:                uuid.New(),
 		SubmissionKey:     submissionKey,
+		EmailLookup:       &tag,
+		EncryptedEmail:    []byte(ciphertext),
 		RequirementSetKey: requirementSetKey,
 		Status:            "pending_review",
 	}
@@ -246,7 +270,7 @@ func findPendingSubmission(ctx context.Context, handle *bun.DB, submissionKey st
 func insertPendingSubmission(ctx context.Context, handle *bun.DB, record *models.ProviderEvidenceSubmission) error {
 	_, err := handle.NewInsert().
 		Model(record).
-		Column("id", "submission_key", "requirement_set_key", "status").
+		Column("id", "submission_key", "requirement_set_key", "status", "email_lookup", "encrypted_email").
 		Exec(ctx)
 	return err
 }
