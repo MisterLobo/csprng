@@ -105,3 +105,34 @@ func TestProviderProfileRPCWiring(t *testing.T) {
 	require.NoError(t, err, "GetProviderProfile must not return UNIMPLEMENTED")
 	require.Equal(t, saved, got)
 }
+
+// TestProfileCarrier_WizardRoleLegs pins the SaveProviderProfile
+// PERMISSION_DENIED reproduction (request_id f1c0a3a8): the
+// wizard-authenticated caller carries the provider-side role its
+// enroll audience minted (RoleIndependent), so the carrier
+// authorizes; a consumer-shaped token is denied at authorize()
+// with PermissionDenied "provider role required" — the exact
+// gateway backend_error observed. The fix is the enroll audience
+// on the wizard path, never a relaxation of this check.
+func TestProfileCarrier_WizardRoleLegs(t *testing.T) {
+	svc, _ := carrierSvc(t, authz.NewInMemoryProfileStore())
+
+	// Wizard caller: independent audience -> provider-side leg.
+	saved, err := svc.SaveProviderProfile(
+		ctxFor("tenant-a", "user-1", authz.RoleIndependent),
+		&providerv1.SaveProviderProfileRequest{DisplayName: "Dr. Ada"},
+	)
+	require.NoError(t, err)
+	require.Equal(t, "Dr. Ada", saved.GetDisplayName())
+
+	// Consumer-shaped caller (the pre-fix wizard enroll default):
+	// denied, never a silent pass.
+	_, err = svc.SaveProviderProfile(
+		ctxFor("tenant-a", "user-2", authz.RoleConsumer),
+		&providerv1.SaveProviderProfileRequest{DisplayName: "Dr. Ada"},
+	)
+	st, ok := status.FromError(err)
+	require.True(t, ok)
+	require.Equal(t, codes.PermissionDenied, st.Code())
+	require.Equal(t, "provider role required", st.Message())
+}

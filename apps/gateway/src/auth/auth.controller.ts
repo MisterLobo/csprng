@@ -139,9 +139,14 @@ export class AuthController {
     @Body() body: unknown,
     @Headers('x-request-id') requestIdHeader?: string,
     @Headers('authorization') authorization?: string,
+    @Headers('x-enroll-audience') enrollAudience?: string,
   ): Promise<Record<string, unknown>> {
     const requestId = requestIdHeader?.trim() || randomUUID();
-    const ctx = authContext(requestId, extractBearerToken(authorization));
+    const ctx = authContext(
+      requestId,
+      extractBearerToken(authorization),
+      enrollAudience?.trim() || undefined,
+    );
     const parsed = parseEnrollBody(body);
     if ('failure' in parsed) {
       this.fail(

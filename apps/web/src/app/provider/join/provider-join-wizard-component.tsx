@@ -601,6 +601,7 @@ export function ProviderJoinWizardComponent() {
       const startResult = await authApi.authEnrollStart(
         email.trim(),
         registrationRequest,
+        'independent',
       );
 
       const finishResult = finishOpaqueRegistration(
@@ -615,6 +616,7 @@ export function ProviderJoinWizardComponent() {
       await authApi.authEnrollFinish(
         email.trim(),
         finishResult.registrationRecord,
+        'independent',
       );
 
       // Session/JWT handoff (TKT-331i amendment): the enroll finish
