@@ -589,7 +589,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-331l](TKT-331l-general-release-transaction.md) | TKT-331l — General (non-empty) D4 release transaction carrier | feature | backend, security, architecture | draft | P3 |
 | [TKT-331m](TKT-331m-anonymous-intake-abuse-controls-ttl.md) | TKT-331m — Anonymous-intake abuse controls + pending-record TTL decision | feature | security, backend | draft | P4 |
 | [TKT-331n](TKT-331n-step6-profile-availability-obligation.md) | TKT-331n — D7 Step 6 profile/availability pre-booking obligation (product decision + proof) | feature | frontend, backend, architecture | draft | P3 |
-| [TKT-331o](TKT-331o-forced-tenant-config-key-landing.md) | TKT-331o — Forced-tenant config key name + CLI/config surface (Deferred row 2) | feature | backend, architecture | draft | P5 |
+| [TKT-331o](TKT-331o-forced-tenant-config-key-landing.md) | TKT-331o — Forced-tenant config key name + CLI/config surface (Deferred row 2) | feature | backend, architecture | closed | P5 |
 | [TKT-331p](TKT-331p-wizard-wrapped-keys-provisioning.md) | TKT-331p — Wizard enroll call-site wrapped-keys provisioning (deferred, stage-and-stop) | feature | frontend, crypto | done | P3 |
 | [TKT-331q](TKT-331q-provider-activated-nats-migration.md) | TKT-331q — ProviderActivated NATS migration (retire poller) | feature | backend, database, architecture | done | P3 |
 | [TKT-331r](TKT-331r-provider-schedule-template-step.md) | TKT-331r — Provider-join wizard schedule-template step — provider_schedules weekly config create/edit (child of TKT-331, reparented from TKT-343) | feature | frontend, backend, availability | closed | P3 |
