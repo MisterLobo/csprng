@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
 import {
   JourneyApiError,
   providerApi,
@@ -75,11 +76,66 @@ interface BookingsRegionState {
  * data source is unavailable (TKT-155a).
  */
 export function AvailabilityForm() {
-  const [blocks, setBlocks] = useState<AvailabilityBlock[]>([]);
-  const [overrides, setOverrides] = useState<AvailabilityOverride[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const queryClient = useQueryClient();
+  // Server state (TanStack Query, TKT-331i zustand finish): the
+  // availability list. Writes invalidate the query, so a saved row only
+  // reappears because the re-read after the mutation returned it.
+  const availabilityQuery = useQuery({
+    queryKey: ['provider', 'availability'],
+    queryFn: () => providerApi.listAvailability(),
+  });
+  const blocks = availabilityQuery.data?.blocks ?? [];
+  const overrides = availabilityQuery.data?.overrides ?? [];
+  const loading = availabilityQuery.isPending;
+  const reload = () => availabilityQuery.refetch();
+  const invalidate = () =>
+    queryClient.invalidateQueries({ queryKey: ['provider', 'availability'] });
+
+  const blockMutation = useMutation({
+    mutationFn: async (
+      args:
+        | { kind: 'create'; block: AvailabilityBlock }
+        | { kind: 'update'; id: string; block: AvailabilityBlock }
+        | { kind: 'delete'; id: string },
+    ) => {
+      const key = mintIdempotencyKey();
+      if (args.kind === 'create')
+        return providerApi.createBlock(args.block, key);
+      if (args.kind === 'update')
+        return providerApi.updateBlock(args.id, args.block, key);
+      return providerApi.deleteBlock(args.id, key);
+    },
+    onSuccess: invalidate,
+  });
+  const overrideMutation = useMutation({
+    mutationFn: async (
+      args:
+        | { kind: 'create'; override: AvailabilityOverride }
+        | { kind: 'update'; id: string; override: AvailabilityOverride }
+        | { kind: 'delete'; id: string },
+    ) => {
+      const key = mintIdempotencyKey();
+      if (args.kind === 'create')
+        return providerApi.createOverride(args.override, key);
+      if (args.kind === 'update')
+        return providerApi.updateOverride(args.id, args.override, key);
+      return providerApi.deleteOverride(args.id, key);
+    },
+    onSuccess: invalidate,
+  });
+  const saving = blockMutation.isPending;
+  const savingOverride = overrideMutation.isPending;
+  const mutationError = blockMutation.error ?? overrideMutation.error;
+  const error = availabilityQuery.isError
+    ? availabilityQuery.error instanceof JourneyApiError
+      ? availabilityQuery.error.message
+      : 'Unable to load availability.'
+    : mutationError
+      ? mutationError instanceof JourneyApiError
+        ? mutationError.message
+        : 'Unable to save.'
+      : null;
+
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<AvailabilityBlock>(emptyBlock());
   const [overrideForm, setOverrideForm] =
@@ -87,60 +143,25 @@ export function AvailabilityForm() {
   const [editingOverrideId, setEditingOverrideId] = useState<string | null>(
     null,
   );
-  const [savingOverride, setSavingOverride] = useState(false);
   const [bookings] = useState<BookingsRegionState>({ status: 'unavailable' });
-
-  const reload = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await providerApi.listAvailability();
-      setBlocks(data.blocks ?? []);
-      setOverrides(data.overrides ?? []);
-      // AC1/AC2: persistence is evidenced by re-reading the saved rows. The
-      // console is not a mock surface — a saved row only reappears because the
-      // GET issued after the mutation returned it.
-      return data;
-    } catch (err) {
-      setError(
-        err instanceof JourneyApiError
-          ? err.message
-          : 'Unable to load availability.',
-      );
-      return null;
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void reload();
-  }, [reload]);
 
   async function onSubmit(event: React.SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
-    setSaving(true);
-    setError(null);
-    const key = mintIdempotencyKey();
     try {
       if (editingId) {
-        await providerApi.updateBlock(
-          editingId,
-          { ...form, id: editingId },
-          key,
-        );
+        await blockMutation.mutateAsync({
+          kind: 'update',
+          id: editingId,
+          block: { ...form, id: editingId },
+        });
       } else {
-        await providerApi.createBlock(form, key);
+        await blockMutation.mutateAsync({ kind: 'create', block: form });
       }
       setForm(emptyBlock());
       setEditingId(null);
-      await reload();
-    } catch (err) {
-      setError(
-        err instanceof JourneyApiError ? err.message : 'Unable to save block.',
-      );
-    } finally {
-      setSaving(false);
+    } catch {
+      // Surfaced via `error` (from blockMutation) above; invalidation
+      // (onSuccess) performs the re-read.
     }
   }
 
@@ -151,17 +172,10 @@ export function AvailabilityForm() {
 
   async function onDelete(id?: string) {
     if (!id) return;
-    setError(null);
-    const key = mintIdempotencyKey();
     try {
-      await providerApi.deleteBlock(id, key);
-      await reload();
-    } catch (err) {
-      setError(
-        err instanceof JourneyApiError
-          ? err.message
-          : 'Unable to delete block.',
-      );
+      await blockMutation.mutateAsync({ kind: 'delete', id });
+    } catch {
+      // Surfaced via `error` (from blockMutation) above.
     }
   }
 
@@ -169,30 +183,24 @@ export function AvailabilityForm() {
     event: React.SyntheticEvent<HTMLFormElement>,
   ) {
     event.preventDefault();
-    setSavingOverride(true);
-    setError(null);
-    const key = mintIdempotencyKey();
     try {
       if (editingOverrideId) {
-        await providerApi.updateOverride(
-          editingOverrideId,
-          { ...overrideForm, id: editingOverrideId },
-          key,
-        );
+        await overrideMutation.mutateAsync({
+          kind: 'update',
+          id: editingOverrideId,
+          override: { ...overrideForm, id: editingOverrideId },
+        });
       } else {
-        await providerApi.createOverride(overrideForm, key);
+        await overrideMutation.mutateAsync({
+          kind: 'create',
+          override: overrideForm,
+        });
       }
       setOverrideForm(emptyOverride());
       setEditingOverrideId(null);
-      await reload();
-    } catch (err) {
-      setError(
-        err instanceof JourneyApiError
-          ? err.message
-          : 'Unable to save override.',
-      );
-    } finally {
-      setSavingOverride(false);
+    } catch {
+      // Surfaced via `error` (from overrideMutation) above; invalidation
+      // (onSuccess) performs the re-read.
     }
   }
 
@@ -203,17 +211,10 @@ export function AvailabilityForm() {
 
   async function onDeleteOverride(id?: string) {
     if (!id) return;
-    setError(null);
-    const key = mintIdempotencyKey();
     try {
-      await providerApi.deleteOverride(id, key);
-      await reload();
-    } catch (err) {
-      setError(
-        err instanceof JourneyApiError
-          ? err.message
-          : 'Unable to delete override.',
-      );
+      await overrideMutation.mutateAsync({ kind: 'delete', id });
+    } catch {
+      // Surfaced via `error` (from overrideMutation) above.
     }
   }
 

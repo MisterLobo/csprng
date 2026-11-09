@@ -1,4 +1,12 @@
+import { useState, type ReactNode } from 'react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { makeQueryClient } from '@/lib/query/query-client';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+
+function TestProviders({ children }: { children: ReactNode }) {
+  const [client] = useState(() => makeQueryClient());
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
 
 import ProviderAvailabilityPage from './page';
 
@@ -61,7 +69,11 @@ describe('provider availability page (TKT-155a)', () => {
     );
     global.fetch = fetchMock as unknown as typeof fetch;
 
-    render(<ProviderAvailabilityPage />);
+    render(
+      <TestProviders>
+        <ProviderAvailabilityPage />
+      </TestProviders>,
+    );
 
     await waitFor(() => expect(screen.getByTestId('block-row')).toBeTruthy());
     const row = screen.getByTestId('block-row');
@@ -87,7 +99,11 @@ describe('provider availability page (TKT-155a)', () => {
       return jsonResponse({ blocks: [block], overrides: [] });
     });
 
-    render(<ProviderAvailabilityPage />);
+    render(
+      <TestProviders>
+        <ProviderAvailabilityPage />
+      </TestProviders>,
+    );
     await waitFor(() => expect(screen.getByTestId('block-row')).toBeTruthy());
 
     // Edit: the row is repopulated into the form, then PATCHed.
@@ -157,7 +173,11 @@ describe('provider availability page (TKT-155a)', () => {
     );
     global.fetch = fetchMock as unknown as typeof fetch;
 
-    render(<ProviderAvailabilityPage />);
+    render(
+      <TestProviders>
+        <ProviderAvailabilityPage />
+      </TestProviders>,
+    );
     await waitFor(() =>
       expect(screen.getByText(/no weekly blocks yet/i)).toBeTruthy(),
     );
@@ -199,7 +219,11 @@ describe('provider availability page (TKT-155a)', () => {
     );
     global.fetch = fetchMock as unknown as typeof fetch;
 
-    render(<ProviderAvailabilityPage />);
+    render(
+      <TestProviders>
+        <ProviderAvailabilityPage />
+      </TestProviders>,
+    );
 
     await waitFor(() =>
       expect(screen.getAllByTestId('override-row')).toHaveLength(2),
@@ -227,7 +251,11 @@ describe('provider availability page (TKT-155a)', () => {
       return jsonResponse({ blocks: [], overrides: [] });
     });
 
-    render(<ProviderAvailabilityPage />);
+    render(
+      <TestProviders>
+        <ProviderAvailabilityPage />
+      </TestProviders>,
+    );
     await waitFor(() =>
       expect(screen.getByText(/no overrides yet/i)).toBeTruthy(),
     );
@@ -256,7 +284,11 @@ describe('provider availability page (TKT-155a)', () => {
     );
     global.fetch = fetchMock as unknown as typeof fetch;
 
-    render(<ProviderAvailabilityPage />);
+    render(
+      <TestProviders>
+        <ProviderAvailabilityPage />
+      </TestProviders>,
+    );
 
     await waitFor(() =>
       expect(screen.getByText(/no weekly blocks yet/i)).toBeTruthy(),
@@ -275,7 +307,11 @@ describe('provider availability page (TKT-155a)', () => {
     const fetchMock = jest.fn(() => new Promise(() => undefined));
     global.fetch = fetchMock as unknown as typeof fetch;
 
-    render(<ProviderAvailabilityPage />);
+    render(
+      <TestProviders>
+        <ProviderAvailabilityPage />
+      </TestProviders>,
+    );
 
     expect(screen.getByTestId('skeleton')).toBeTruthy();
     expect(screen.getByLabelText(/loading availability/i)).toBeTruthy();
@@ -287,7 +323,11 @@ describe('provider availability page (TKT-155a)', () => {
     );
     global.fetch = fetchMock as unknown as typeof fetch;
 
-    render(<ProviderAvailabilityPage />);
+    render(
+      <TestProviders>
+        <ProviderAvailabilityPage />
+      </TestProviders>,
+    );
 
     await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
     expect(screen.getByRole('button', { name: /retry/i })).toBeTruthy();
@@ -300,7 +340,11 @@ describe('provider availability page (TKT-155a)', () => {
     );
     global.fetch = fetchMock as unknown as typeof fetch;
 
-    render(<ProviderAvailabilityPage />);
+    render(
+      <TestProviders>
+        <ProviderAvailabilityPage />
+      </TestProviders>,
+    );
     await waitFor(() =>
       expect(screen.getByText(/no weekly blocks yet/i)).toBeTruthy(),
     );
@@ -320,7 +364,11 @@ describe('provider availability page (TKT-155a)', () => {
     );
     global.fetch = fetchMock as unknown as typeof fetch;
 
-    render(<ProviderAvailabilityPage />);
+    render(
+      <TestProviders>
+        <ProviderAvailabilityPage />
+      </TestProviders>,
+    );
     await waitFor(() => expect(screen.getByTestId('block-row')).toBeTruthy());
 
     for (const label of [
@@ -356,7 +404,11 @@ describe('provider availability page (TKT-155a)', () => {
     );
     global.fetch = fetchMock as unknown as typeof fetch;
 
-    render(<ProviderAvailabilityPage />);
+    render(
+      <TestProviders>
+        <ProviderAvailabilityPage />
+      </TestProviders>,
+    );
 
     await waitFor(() =>
       expect(screen.getAllByTestId('override-row')).toHaveLength(1),

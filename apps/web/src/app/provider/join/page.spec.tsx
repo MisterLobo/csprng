@@ -1,4 +1,12 @@
+import { useState, type ReactNode } from 'react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { makeQueryClient } from '@/lib/query/query-client';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+
+function TestProviders({ children }: { children: ReactNode }) {
+  const [client] = useState(() => makeQueryClient());
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
 import { useRouter } from 'next/navigation';
 import SelfJoinPage from './page';
 import {
@@ -77,7 +85,11 @@ function fillEvidenceBundle() {
 }
 
 test('AC1 – self‑join renders without an invite token', async () => {
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   await waitFor(() => expect(mockFetch).toHaveBeenCalled());
   // page has no token input; just verify it mounts
   screen.getByRole('heading', { name: 'Self‑join intake' });
@@ -85,7 +97,11 @@ test('AC1 – self‑join renders without an invite token', async () => {
 });
 
 test('email field renders with requirements (non-empty unchanged)', async () => {
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   const email = await screen.findByLabelText(/email/i);
   expect(email.getAttribute('id')).toBe('evidence-email');
   expect(email.getAttribute('type')).toBe('email');
@@ -99,7 +115,11 @@ test('AC6 – viewport constant ≤480 is asserted', () => {
 });
 
 test('AC1 – submit without a token shows the pending-review terminal state', async () => {
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   await screen.findByLabelText(/license number/i);
   fillEvidenceBundle();
   fireEvent.click(screen.getByRole('button', { name: /submit/i }));
@@ -120,7 +140,11 @@ test('AC1 – submit without a token shows the pending-review terminal state', a
 });
 
 test('AC1 – empty submit shows the required-fields error without calling the API', async () => {
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   await screen.findByLabelText(/license number/i);
   fireEvent.click(screen.getByRole('button', { name: /submit/i }));
   const alert = await screen.findByRole('alert');
@@ -133,7 +157,11 @@ test('AC1 – JourneyApiError message surfaces on reject', async () => {
   mockSubmit.mockRejectedValueOnce(
     new JourneyApiError('denied', 'Submission denied.', 403),
   );
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   await screen.findByLabelText(/license number/i);
   fillEvidenceBundle();
   fireEvent.click(screen.getByRole('button', { name: /submit/i }));
@@ -144,7 +172,11 @@ test('AC1 – JourneyApiError message surfaces on reject', async () => {
 
 test('AC1 – unknown failures surface a generic message', async () => {
   mockSubmit.mockRejectedValueOnce(new Error('boom'));
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   await screen.findByLabelText(/license number/i);
   fillEvidenceBundle();
   fireEvent.click(screen.getByRole('button', { name: /submit/i }));

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   JourneyApiError,
   providerApi,
@@ -50,9 +51,6 @@ export function ProfileForm({
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
   });
   const [serviceTypesText, setServiceTypesText] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   // No storage upload transport (object store / signed URL) exists at HEAD
   // for avatar files, and `providerApi.saveProfile` only accepts the JSON
@@ -62,6 +60,55 @@ export function ProfileForm({
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [avatarFileName, setAvatarFileName] = useState<string | null>(null);
   const avatarPreviewRef = useRef<string | null>(null);
+
+  // Server state (TanStack Query, TKT-331i zustand finish): the profile
+  // GET/PUT. The bearer lives only in the in-memory token cache; after a
+  // hard refresh it is null and the route redirects to the wizard
+  // (profile/page.tsx) — never send an unauthenticated profile request,
+  // it can only 401 (hence `enabled`).
+  const bearer = getCachedToken();
+  const profileQuery = useQuery({
+    queryKey: ['provider', 'profile'],
+    queryFn: () => providerApi.getProfile(bearer),
+    enabled: Boolean(bearer),
+  });
+  const saveMutation = useMutation({
+    mutationFn: (next: ProviderProfile) =>
+      providerApi.saveProfile(next, bearer),
+    onSuccess: (out) => {
+      setProfile(out);
+      setServiceTypesText((out.service_types ?? []).join(', '));
+      setSaved(true);
+      onSaved?.();
+    },
+  });
+  const loading = profileQuery.isPending;
+  const saving = saveMutation.isPending;
+  const error = profileQuery.isError
+    ? profileQuery.error instanceof JourneyApiError
+      ? profileQuery.error.message
+      : 'Unable to load profile.'
+    : saveMutation.isError
+      ? saveMutation.error instanceof JourneyApiError
+        ? saveMutation.error.message
+        : 'Unable to save profile.'
+      : null;
+
+  // Seed the form values from the server profile (once per load). The
+  // saved timezone is preserved; the detected zone is only the fallback
+  // when the server has none.
+  const profileData = profileQuery.data;
+  useEffect(() => {
+    if (!profileData) return;
+    setProfile({
+      ...profileData,
+      timezone:
+        profileData.timezone ||
+        Intl.DateTimeFormat().resolvedOptions().timeZone ||
+        'UTC',
+    });
+    setServiceTypesText((profileData.service_types ?? []).join(', '));
+  }, [profileData]);
 
   useEffect(() => {
     return () => {
@@ -86,51 +133,8 @@ export function ProfileForm({
     setAvatarFileName(file.name);
   }
 
-  useEffect(() => {
-    let active = true;
-    async function load() {
-      setLoading(true);
-      setError(null);
-      // The bearer lives only in the in-memory token cache; after a hard
-      // refresh it is null and the route redirects to the wizard
-      // (profile/page.tsx) — never send an unauthenticated profile
-      // request, it can only 401.
-      const bearer = getCachedToken();
-      if (!bearer) return;
-      try {
-        const data = await providerApi.getProfile(bearer);
-        if (!active) return;
-        // Preserve the saved timezone; the detected zone is only the
-        // fallback when the server has none.
-        setProfile({
-          ...data,
-          timezone:
-            data.timezone ||
-            Intl.DateTimeFormat().resolvedOptions().timeZone ||
-            'UTC',
-        });
-        setServiceTypesText((data.service_types ?? []).join(', '));
-      } catch (err) {
-        if (!active) return;
-        setError(
-          err instanceof JourneyApiError
-            ? err.message
-            : 'Unable to load profile.',
-        );
-      } finally {
-        if (active) setLoading(false);
-      }
-    }
-    load();
-    return () => {
-      active = false;
-    };
-  }, []);
-
   async function onSubmit(event: React.SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
-    setSaving(true);
-    setError(null);
     setSaved(false);
     const next: ProviderProfile = {
       ...profile,
@@ -139,26 +143,14 @@ export function ProfileForm({
         .map((s) => s.trim())
         .filter(Boolean),
     };
-    const bearer = getCachedToken();
     if (!bearer) {
-      setSaving(false);
-      setError('Unable to save profile.');
+      saveMutation.reset();
       return;
     }
     try {
-      const out = await providerApi.saveProfile(next, bearer);
-      setProfile(out);
-      setServiceTypesText((out.service_types ?? []).join(', '));
-      setSaved(true);
-      onSaved?.();
-    } catch (err) {
-      setError(
-        err instanceof JourneyApiError
-          ? err.message
-          : 'Unable to save profile.',
-      );
-    } finally {
-      setSaving(false);
+      await saveMutation.mutateAsync(next);
+    } catch {
+      // Surfaced via `error` (from saveMutation) above.
     }
   }
 

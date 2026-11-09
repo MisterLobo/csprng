@@ -1,4 +1,12 @@
+import { useState, type ReactNode } from 'react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { makeQueryClient } from '@/lib/query/query-client';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+
+function TestProviders({ children }: { children: ReactNode }) {
+  const [client] = useState(() => makeQueryClient());
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
 import { useRouter } from 'next/navigation';
 import SelfJoinPage from './page';
 import {
@@ -70,7 +78,11 @@ test('renders no vertical input and submits only the evidence key', async () => 
       ],
     }),
   );
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   const input = await screen.findByLabelText('Professional license number');
   expect(input.getAttribute('name')).toBe('license_number');
   expect(screen.queryByRole('textbox', { name: /vertical/i })).toBeNull();
@@ -102,7 +114,11 @@ test('renders requirement list inputs by key and label', async () => {
       ],
     }),
   );
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   const input = await screen.findByLabelText('Professional license number');
   expect(input.getAttribute('name')).toBe('license_number');
   const fieldset = input.closest('fieldset');
@@ -118,7 +134,11 @@ test('renders date input for expiring requirement', async () => {
       ],
     }),
   );
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   const input = await screen.findByLabelText('License expiry');
   expect(input.getAttribute('type')).toBe('date');
 });
@@ -127,7 +147,11 @@ test('renders self-attestation copy when attached with empty requirements', asyn
   mockFetch.mockResolvedValue(
     intakeResponse({ requirements: [], attached: true }),
   );
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   const copy = await screen.findByText(/No documents are required/);
   expect(copy).not.toBeNull();
   const email = screen.getByLabelText(/email/i);
@@ -149,7 +173,11 @@ test('renders unattached copy when unattached with empty requirements', async ()
   mockFetch.mockResolvedValue(
     intakeResponse({ requirements: [], attached: false }),
   );
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   const copy = await screen.findByText(
     /requirements are asked once the provider joins a marketplace/,
   );
@@ -178,7 +206,11 @@ test('submits evidence keyed by requirement key', async () => {
       ],
     }),
   );
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   fireEvent.change(await screen.findByLabelText(/email/i), {
     target: { value: 'provider@example.com' },
   });
@@ -212,7 +244,11 @@ test('renders missing key in alert region', async () => {
       missing: ['license_expiry'],
     }),
   );
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   const alert = await screen.findByRole('alert');
   expect(alert.textContent).toContain('license_expiry');
 });
@@ -228,7 +264,11 @@ test('auto-release response token advances to the password stage in-page', async
       redemption_token: 'tok auto/1',
     }),
   );
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   fireEvent.change(await screen.findByLabelText(/email/i), {
     target: { value: 'provider@example.com' },
   });
@@ -249,7 +289,11 @@ test('general response without a token shows the pending-review state', async ()
   mockSubmit.mockResolvedValue(
     intakeResponse({ requirements: [], attached: true }),
   );
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   fireEvent.change(await screen.findByLabelText(/email/i), {
     target: { value: 'provider@example.com' },
   });

@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useReducer } from 'react';
+import { useEffect } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useStore } from 'zustand';
 import { useSearchParams } from 'next/navigation';
 import {
   JourneyApiError,
@@ -18,6 +20,7 @@ import {
   finishOpaqueLogin,
 } from '@/lib/opaque-client';
 import { getCachedToken, setCachedToken } from '@/lib/token-store';
+import { providerJoinWizardStore } from '@/lib/stores/provider-join-wizard';
 import { ProfileForm } from '../profile/profile-form';
 import { AvailabilityForm } from '../availability/availability-form';
 
@@ -25,10 +28,19 @@ import { AvailabilityForm } from '../availability/availability-form';
  * Provider-join wizard component (TKT-331i wizard amendment, refactor).
  *
  * One component owns the wizard's internal step state as an explicit
- * named state machine (`useReducer`): intake -> token -> password ->
+ * named state machine (zustand store `providerJoinWizardStore` in
+ * `lib/stores/provider-join-wizard.ts`): intake -> token -> password ->
  * profile -> availability. Each stage renders through a named pure
  * sub-component (IntakeStage, TokenStage, PasswordStage, ProfileStage,
  * AvailabilityStage); there is no stage if-chain.
+ *
+ * State ownership (TKT-331i zustand finish): the store owns ONLY
+ * client/internal state (stage, token, form values, ceremony flags).
+ * TanStack Query owns ALL server state: the intake GET
+ * (`useQuery(['provider-join', 'intake'])`), the intake submit POST and
+ * the enroll/accept ceremony (`useMutation`), and (in the shared
+ * `ProfileForm` / `AvailabilityForm`) the profile and availability
+ * reads/writes. The store holds no server response.
  *
  * User rulings preserved 1:1 (no functional change):
  * - password is an inline OPAQUE ceremony, no new page;
@@ -38,118 +50,6 @@ import { AvailabilityForm } from '../availability/availability-form';
  * - the link page is a pure caller pushing `/provider/join?token=`;
  * - the token is stripped from the URL after capture.
  */
-
-export const WIZARD_STAGES = [
-  'intake',
-  'token',
-  'password',
-  'profile',
-  'availability',
-] as const;
-
-export type WizardStage = (typeof WIZARD_STAGES)[number];
-
-export interface WizardState {
-  stage: WizardStage;
-  redemptionToken: string | null;
-  intake: IntakeResponse | null;
-  values: Record<string, string>;
-  email: string;
-  loading: boolean;
-  errors: string[];
-  submitted: boolean;
-  opaqueReady: boolean;
-  password: string;
-  settingPassword: boolean;
-  profileDone: boolean;
-}
-
-export type WizardAction =
-  | { type: 'CALLER_TOKEN_CAPTURED'; token: string }
-  | { type: 'CACHED_TOKEN_FOUND' }
-  | { type: 'TOKEN_ADVANCED' }
-  | { type: 'OPAQUE_READY' }
-  | { type: 'INTAKE_LOADED'; intake: IntakeResponse }
-  | { type: 'INTAKE_LOAD_FAILED'; errors: string[] }
-  | { type: 'EMAIL_CHANGED'; email: string }
-  | { type: 'VALUES_CHANGED'; values: Record<string, string> }
-  | { type: 'PASSWORD_CHANGED'; password: string }
-  | { type: 'SUBMIT_STARTED' }
-  | { type: 'SUBMIT_MISSING'; intake: IntakeResponse; errors: string[] }
-  | { type: 'TOKEN_RECEIVED'; token: string }
-  | { type: 'INTAKE_SUBMITTED' }
-  | { type: 'SUBMIT_FAILED'; errors: string[] }
-  | { type: 'SUBMIT_FINISHED' }
-  | { type: 'PASSWORD_STARTED' }
-  | { type: 'PASSWORD_SUCCEEDED' }
-  | { type: 'PASSWORD_FAILED'; errors: string[] }
-  | { type: 'PROFILE_SAVED' }
-  | { type: 'CONTINUE_TO_AVAILABILITY' };
-
-export const initialWizardState: WizardState = {
-  stage: 'intake',
-  redemptionToken: null,
-  intake: null,
-  values: {},
-  email: '',
-  loading: false,
-  errors: [],
-  submitted: false,
-  opaqueReady: false,
-  password: '',
-  settingPassword: false,
-  profileDone: false,
-};
-
-export function wizardReducer(
-  state: WizardState,
-  action: WizardAction,
-): WizardState {
-  switch (action.type) {
-    case 'CALLER_TOKEN_CAPTURED':
-      return { ...state, redemptionToken: action.token, stage: 'token' };
-    case 'TOKEN_RECEIVED':
-      return { ...state, redemptionToken: action.token, stage: 'token' };
-    case 'TOKEN_ADVANCED':
-      return state.stage === 'token' ? { ...state, stage: 'password' } : state;
-    case 'CACHED_TOKEN_FOUND':
-      return { ...state, stage: 'profile' };
-    case 'OPAQUE_READY':
-      return { ...state, opaqueReady: true };
-    case 'INTAKE_LOADED':
-      return { ...state, intake: action.intake };
-    case 'INTAKE_LOAD_FAILED':
-      return { ...state, errors: action.errors };
-    case 'EMAIL_CHANGED':
-      return { ...state, email: action.email };
-    case 'VALUES_CHANGED':
-      return { ...state, values: action.values };
-    case 'PASSWORD_CHANGED':
-      return { ...state, password: action.password };
-    case 'SUBMIT_STARTED':
-      return { ...state, loading: true, errors: [] };
-    case 'SUBMIT_MISSING':
-      return { ...state, intake: action.intake, errors: action.errors };
-    case 'INTAKE_SUBMITTED':
-      return { ...state, submitted: true };
-    case 'SUBMIT_FAILED':
-      return { ...state, errors: action.errors };
-    case 'SUBMIT_FINISHED':
-      return { ...state, loading: false };
-    case 'PASSWORD_STARTED':
-      return { ...state, settingPassword: true, errors: [] };
-    case 'PASSWORD_SUCCEEDED':
-      return { ...state, settingPassword: false, stage: 'profile' };
-    case 'PASSWORD_FAILED':
-      return { ...state, settingPassword: false, errors: action.errors };
-    case 'PROFILE_SAVED':
-      return { ...state, profileDone: true };
-    case 'CONTINUE_TO_AVAILABILITY':
-      return { ...state, stage: 'availability' };
-    default:
-      return state;
-  }
-}
 
 /** Plant the session cookie server-side (HttpOnly requires Set-Cookie). */
 async function establishServerSession(
@@ -450,11 +350,94 @@ export function AvailabilityStage() {
 
 export function ProviderJoinWizardComponent() {
   const searchParams = useSearchParams();
-  const [state, dispatch] = useReducer(wizardReducer, initialWizardState);
+  // Global zustand store (see lib/stores/provider-join-wizard.ts): each
+  // action method mirrors one former `wizardReducer` case 1:1, including
+  // the `token` stage guard on `tokenAdvanced`. Reset per mount so each
+  // mount starts from the initial state, exactly as a fresh `useReducer`
+  // did.
+  // Server-state mutation (TanStack Query): the intake evidence submit
+  // POST. Its response (`missing` / `redemption_token`) is read from the
+  // mutation result — never cached in the store.
+  const submitMutation = useMutation({
+    mutationFn: (vars: { email: string; evidence: Record<string, string> }) =>
+      submitIntakeEvidence(vars),
+  });
+
+  // Server-state mutation (TanStack Query): the OPAQUE enroll -> login
+  // mint -> accept ceremony. The OPAQUE crypto between the network legs
+  // stays inside the mutation function; only the outcome (success /
+  // failure) reaches the store's client flags.
+  const ceremonyMutation = useMutation({
+    mutationFn: async (vars: {
+      email: string;
+      password: string;
+      redemptionToken: string;
+    }) => {
+      const {
+        email: ceremonyEmail,
+        password: ceremonyPassword,
+        redemptionToken: token,
+      } = vars;
+      const { clientRegistrationState, registrationRequest } =
+        startOpaqueRegistration(ceremonyPassword);
+
+      const startResult = await authApi.authEnrollStart(
+        ceremonyEmail,
+        registrationRequest,
+        'independent',
+      );
+
+      const finishResult = finishOpaqueRegistration(
+        clientRegistrationState,
+        startResult.registration_response,
+        ceremonyPassword,
+      );
+      if (!finishResult) {
+        throw new Error('Failed to complete registration.');
+      }
+
+      await authApi.authEnrollFinish(
+        ceremonyEmail,
+        finishResult.registrationRecord,
+        'independent',
+      );
+
+      const { clientLoginState, startLoginRequest } =
+        startOpaqueLogin(ceremonyPassword);
+
+      const loginStartResult = await authApi.authLoginStart(
+        ceremonyEmail,
+        startLoginRequest,
+      );
+
+      const loginFinishResult = finishOpaqueLogin(
+        clientLoginState,
+        loginStartResult.credential_response,
+        ceremonyPassword,
+      );
+      if (!loginFinishResult) {
+        throw new Error('Failed to finalize OPAQUE login.');
+      }
+
+      const tokenResult = await authApi.authLoginFinish(
+        loginStartResult.attempt_id,
+        loginFinishResult.finishLoginRequest,
+      );
+
+      setCachedToken(tokenResult.token);
+      await establishServerSession(tokenResult.token, tokenResult.expires_in);
+
+      return providerApi.acceptInvite(
+        token,
+        finishResult.registrationRecord,
+        tokenResult.token,
+      );
+    },
+  });
+
   const {
     stage,
     redemptionToken,
-    intake,
     values,
     email,
     loading,
@@ -464,8 +447,56 @@ export function ProviderJoinWizardComponent() {
     password,
     settingPassword,
     profileDone,
-  } = state;
-  const missing = intake?.missing ?? [];
+    captureCallerToken,
+    cachedTokenFound,
+    tokenAdvanced,
+    markOpaqueReady,
+    intakeLoadFailed,
+    emailChanged,
+    valuesChanged,
+    passwordChanged,
+    submitStarted,
+    tokenReceived,
+    intakeSubmitted,
+    submitFailed,
+    submitFinished,
+    passwordStarted,
+    passwordSucceeded,
+    passwordFailed,
+    profileSaved,
+    continueToAvailability,
+    resetWizard,
+  } = useStore(providerJoinWizardStore);
+
+  // Server state (TanStack Query, not the store): the intake requirement
+  // list. `submitted`/`missing` derive from the submit mutation below.
+  const intakeQuery = useQuery({
+    queryKey: ['provider-join', 'intake'],
+    queryFn: fetchIntakeRequirements,
+  });
+  const intake = intakeQuery.data ?? null;
+  // Before any submit: the GET intake response's missing list. After a
+  // submit: the POST response's (reducer semantics: SUBMIT_MISSING
+  // overwrote the stored intake with the submit response).
+  const missing = submitMutation.data
+    ? (submitMutation.data.missing ?? [])
+    : (intake?.missing ?? []);
+
+  // Surface an intake GET failure through the store's client error list.
+  useEffect(() => {
+    if (intakeQuery.isError) {
+      intakeLoadFailed([
+        intakeQuery.error instanceof JourneyApiError
+          ? intakeQuery.error.message
+          : 'Unknown error',
+      ]);
+    }
+  }, [intakeQuery.isError]);
+
+  // Per-mount freshness: reset the global store before any other effect.
+  useEffect(() => {
+    resetWizard();
+  }, []);
 
   // Caller entry: an emailed `?token=` link lands here (or via the
   // accept page redirect). Capture it into state and strip it from the
@@ -474,7 +505,7 @@ export function ProviderJoinWizardComponent() {
   useEffect(() => {
     const token = searchParams.get('token');
     if (token) {
-      dispatch({ type: 'CALLER_TOKEN_CAPTURED', token });
+      captureCallerToken(token);
       window.history.replaceState(null, '', window.location.pathname);
     }
   }, []);
@@ -483,83 +514,58 @@ export function ProviderJoinWizardComponent() {
   // completed — resume at the profile stage.
   useEffect(() => {
     if (getCachedToken()) {
-      dispatch({ type: 'CACHED_TOKEN_FOUND' });
+      cachedTokenFound();
     }
   }, []);
 
   // Token stage is a pure transition: token captured -> password.
   useEffect(() => {
     if (stage === 'token') {
-      dispatch({ type: 'TOKEN_ADVANCED' });
+      tokenAdvanced();
     }
   }, [stage]);
 
   useEffect(() => {
     initOpaque()
-      .then(() => dispatch({ type: 'OPAQUE_READY' }))
+      .then(() => markOpaqueReady())
       .catch(() => {
         // OPAQUE init failure is non-fatal; the password button stays
         // disabled and the error surfaces on submit.
       });
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetchIntakeRequirements();
-        if (!cancelled) dispatch({ type: 'INTAKE_LOADED', intake: res });
-      } catch (e) {
-        if (!cancelled) {
-          dispatch({
-            type: 'INTAKE_LOAD_FAILED',
-            errors: [
-              e instanceof JourneyApiError ? e.message : 'Unknown error',
-            ],
-          });
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const handleSubmit = async (
     submitEmail: string,
     evidence: Record<string, string>,
   ) => {
-    dispatch({ type: 'SUBMIT_STARTED' });
+    submitStarted();
     try {
-      const res = await submitIntakeEvidence({
+      const res = await submitMutation.mutateAsync({
         email: submitEmail,
         evidence,
       });
       if (res.missing && res.missing.length > 0) {
-        dispatch({
-          type: 'SUBMIT_MISSING',
-          intake: res,
-          errors: res.missing.map((key) => `Missing required evidence: ${key}`),
-        });
+        submitFailed(
+          res.missing.map((key) => `Missing required evidence: ${key}`),
+        );
         return;
       }
       // Auto-release (user ruling, TKT-331 parent): the minted
       // redemption token rides the same response; it advances the
       // wizard to the password stage in-page (no route change).
       if (res.redemption_token) {
-        dispatch({ type: 'TOKEN_RECEIVED', token: res.redemption_token });
+        tokenReceived(res.redemption_token);
         return;
       }
       // General path (pending_review): no token, no redemption — the
       // submission is complete for now; the wizard stops here.
-      dispatch({ type: 'INTAKE_SUBMITTED' });
+      intakeSubmitted();
     } catch (e) {
-      dispatch({
-        type: 'SUBMIT_FAILED',
-        errors: [e instanceof JourneyApiError ? e.message : 'Unknown error'],
-      });
+      submitFailed([
+        e instanceof JourneyApiError ? e.message : 'Unknown error',
+      ]);
     } finally {
-      dispatch({ type: 'SUBMIT_FINISHED' });
+      submitFinished();
     }
   };
 
@@ -580,7 +586,7 @@ export function ProviderJoinWizardComponent() {
     e: React.SyntheticEvent<HTMLFormElement>,
   ) => {
     e.preventDefault();
-    dispatch({ type: 'PASSWORD_STARTED' });
+    passwordStarted();
     try {
       if (!opaqueReady) {
         throw new Error('Authentication module is still loading.');
@@ -595,79 +601,21 @@ export function ProviderJoinWizardComponent() {
         throw new Error('Redemption token is missing.');
       }
 
-      const { clientRegistrationState, registrationRequest } =
-        startOpaqueRegistration(password);
-
-      const startResult = await authApi.authEnrollStart(
-        email.trim(),
-        registrationRequest,
-        'independent',
-      );
-
-      const finishResult = finishOpaqueRegistration(
-        clientRegistrationState,
-        startResult.registration_response,
+      await ceremonyMutation.mutateAsync({
+        email: email.trim(),
         password,
-      );
-      if (!finishResult) {
-        throw new Error('Failed to complete registration.');
-      }
-
-      await authApi.authEnrollFinish(
-        email.trim(),
-        finishResult.registrationRecord,
-        'independent',
-      );
-
-      // Session/JWT handoff (TKT-331i amendment): the enroll finish
-      // mints no JWT (`bootstrap_credential` only), so mint the Core
-      // JWT through the existing OPAQUE login seam — the same call
-      // order the unified login page uses — before `acceptInvite`.
-      // No new mint path is invented; the bootstrap credential is
-      // never treated as a JWT.
-      const { clientLoginState, startLoginRequest } =
-        startOpaqueLogin(password);
-
-      const loginStartResult = await authApi.authLoginStart(
-        email.trim(),
-        startLoginRequest,
-      );
-
-      const loginFinishResult = finishOpaqueLogin(
-        clientLoginState,
-        loginStartResult.credential_response,
-        password,
-      );
-      if (!loginFinishResult) {
-        throw new Error('Failed to finalize OPAQUE login.');
-      }
-
-      const tokenResult = await authApi.authLoginFinish(
-        loginStartResult.attempt_id,
-        loginFinishResult.finishLoginRequest,
-      );
-
-      setCachedToken(tokenResult.token);
-      await establishServerSession(tokenResult.token, tokenResult.expires_in);
-
-      await providerApi.acceptInvite(
         redemptionToken,
-        finishResult.registrationRecord,
-        tokenResult.token,
-      );
-
-      dispatch({ type: 'PASSWORD_SUCCEEDED' });
-    } catch (err) {
-      dispatch({
-        type: 'PASSWORD_FAILED',
-        errors: [
-          err instanceof JourneyApiError
-            ? err.message
-            : err instanceof Error
-              ? err.message
-              : 'Unable to set password.',
-        ],
       });
+
+      passwordSucceeded();
+    } catch (err) {
+      passwordFailed([
+        err instanceof JourneyApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Unable to set password.',
+      ]);
     }
   };
 
@@ -684,13 +632,9 @@ export function ProviderJoinWizardComponent() {
           submitted={submitted}
           missing={missing}
           errors={errors}
-          onEmailChange={(v) => dispatch({ type: 'EMAIL_CHANGED', email: v })}
-          onValuesChange={(v) =>
-            dispatch({ type: 'VALUES_CHANGED', values: v })
-          }
-          onValidationError={(errs) =>
-            dispatch({ type: 'SUBMIT_FAILED', errors: errs })
-          }
+          onEmailChange={(v) => emailChanged(v)}
+          onValuesChange={(v) => valuesChanged(v)}
+          onValidationError={(errs) => submitFailed(errs)}
           onSubmit={handleSubmit}
         />
       );
@@ -704,10 +648,8 @@ export function ProviderJoinWizardComponent() {
           opaqueReady={opaqueReady}
           settingPassword={settingPassword}
           errors={errors}
-          onEmailChange={(v) => dispatch({ type: 'EMAIL_CHANGED', email: v })}
-          onPasswordChange={(v) =>
-            dispatch({ type: 'PASSWORD_CHANGED', password: v })
-          }
+          onEmailChange={(v) => emailChanged(v)}
+          onPasswordChange={(v) => passwordChanged(v)}
           onSubmit={handleSetPassword}
         />
       );
@@ -715,8 +657,8 @@ export function ProviderJoinWizardComponent() {
       return (
         <ProfileStage
           profileDone={profileDone}
-          onSaved={() => dispatch({ type: 'PROFILE_SAVED' })}
-          onContinue={() => dispatch({ type: 'CONTINUE_TO_AVAILABILITY' })}
+          onSaved={() => profileSaved()}
+          onContinue={() => continueToAvailability()}
         />
       );
     case 'availability':

@@ -1,4 +1,12 @@
+import { useState, type ReactNode } from 'react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { makeQueryClient } from '@/lib/query/query-client';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+
+function TestProviders({ children }: { children: ReactNode }) {
+  const [client] = useState(() => makeQueryClient());
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
 
 import ProviderProfilePage from './page';
 import { setCachedToken } from '@/lib/token-store';
@@ -43,14 +51,22 @@ describe('provider profile', () => {
   afterEach(() => resolvedOptionsSpy?.mockRestore());
 
   it('renders saved values on remount', async () => {
-    const { unmount } = render(<ProviderProfilePage />);
+    const { unmount } = render(
+      <TestProviders>
+        <ProviderProfilePage />
+      </TestProviders>,
+    );
     await waitFor(() =>
       expect((screen.getByDisplayValue('Maya') as HTMLInputElement).value).toBe(
         'Maya',
       ),
     );
     unmount();
-    render(<ProviderProfilePage />);
+    render(
+      <TestProviders>
+        <ProviderProfilePage />
+      </TestProviders>,
+    );
     await waitFor(() =>
       expect((screen.getByDisplayValue('Maya') as HTMLInputElement).value).toBe(
         'Maya',
@@ -59,7 +75,11 @@ describe('provider profile', () => {
   });
 
   it('avatar is a file upload input with local preview and deferred-save note', async () => {
-    render(<ProviderProfilePage />);
+    render(
+      <TestProviders>
+        <ProviderProfilePage />
+      </TestProviders>,
+    );
     await waitFor(() => expect(screen.getByDisplayValue('Maya')).toBeTruthy());
 
     const avatarInput = screen.getByLabelText(/avatar/i) as HTMLInputElement;
@@ -96,7 +116,11 @@ describe('provider profile', () => {
         timezone: '',
       }),
     });
-    render(<ProviderProfilePage />);
+    render(
+      <TestProviders>
+        <ProviderProfilePage />
+      </TestProviders>,
+    );
     await waitFor(() => expect(screen.getByDisplayValue('Maya')).toBeTruthy());
 
     const select = screen.getByLabelText(/timezone/i) as HTMLSelectElement;
@@ -109,7 +133,11 @@ describe('provider profile', () => {
   });
 
   it('preserves the saved timezone over the detected zone', async () => {
-    render(<ProviderProfilePage />);
+    render(
+      <TestProviders>
+        <ProviderProfilePage />
+      </TestProviders>,
+    );
     await waitFor(() => expect(screen.getByDisplayValue('Maya')).toBeTruthy());
 
     const select = screen.getByLabelText(/timezone/i) as HTMLSelectElement;
@@ -139,7 +167,11 @@ describe('provider profile', () => {
           timezone: 'America/New_York',
         }),
       });
-    render(<ProviderProfilePage />);
+    render(
+      <TestProviders>
+        <ProviderProfilePage />
+      </TestProviders>,
+    );
     await waitFor(() => expect(screen.getByDisplayValue('Maya')).toBeTruthy());
 
     fireEvent.change(screen.getByDisplayValue('Maya'), {
@@ -182,7 +214,11 @@ describe('provider profile', () => {
 
   it('sends no profile request when the cached token is null (redirect owns the route)', async () => {
     setCachedToken(null);
-    render(<ProviderProfilePage />);
+    render(
+      <TestProviders>
+        <ProviderProfilePage />
+      </TestProviders>,
+    );
     // The form stays on its loading state and never reaches fetch: the
     // route-level redirect to /provider/join handles the null token.
     expect(screen.getByText(/loading profile/i)).toBeTruthy();

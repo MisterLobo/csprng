@@ -1,4 +1,12 @@
+import { useState, type ReactNode } from 'react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { makeQueryClient } from '@/lib/query/query-client';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+
+function TestProviders({ children }: { children: ReactNode }) {
+  const [client] = useState(() => makeQueryClient());
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
 import { useRouter } from 'next/navigation';
 import SelfJoinPage from './page';
 import {
@@ -162,7 +170,11 @@ afterEach(() => {
 });
 
 test('no token → intake only (password/profile/availability steps not rendered)', async () => {
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   await screen.findByRole('heading', { name: 'Self‑join intake' });
   expect(screen.queryByLabelText(/password/i)).toBeNull();
   expect(screen.queryByText(/Provider Profile/)).toBeNull();
@@ -178,7 +190,11 @@ test('token in response → password step rendered, intake gone', async () => {
   mockSubmit.mockResolvedValue(
     intakeResponse({ redemption_token: 'redemption-tok-1' }),
   );
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   fireEvent.change(await screen.findByLabelText(/email/i), {
     target: { value: 'provider@example.com' },
   });
@@ -197,7 +213,11 @@ test('enrolls before acceptInvite', async () => {
   mockSubmit.mockResolvedValue(
     intakeResponse({ redemption_token: 'redemption-tok-1' }),
   );
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   fireEvent.change(await screen.findByLabelText(/email/i), {
     target: { value: 'provider@example.com' },
   });
@@ -235,7 +255,11 @@ test('does not call acceptInvite when enroll fails', async () => {
     intakeResponse({ redemption_token: 'redemption-tok-1' }),
   );
   mockEnrollStart.mockRejectedValueOnce(new Error('enroll unavailable'));
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   fireEvent.change(await screen.findByLabelText(/email/i), {
     target: { value: 'provider@example.com' },
   });
@@ -261,7 +285,11 @@ test('enroll finish establishes cached JWT before acceptInvite', async () => {
     tokenBeforeAccept.push(getCachedToken() ?? '');
     return { accepted: true };
   });
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   fireEvent.change(await screen.findByLabelText(/email/i), {
     target: { value: 'provider@example.com' },
   });
@@ -302,7 +330,11 @@ test('ceremony success -> profile enabled when cached token present', async () =
   // JWT and set the cached token; the wizard resumes at the profile
   // stage on mount.
   setCachedToken('minted-jwt');
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   await waitFor(() => expect(screen.getByDisplayValue('Maya')).toBeTruthy());
   expect(getCachedToken()).toBe('minted-jwt');
   expect(mockGetProfile).toHaveBeenCalledWith('minted-jwt');
@@ -325,7 +357,11 @@ test('ceremony success -> profile enabled when cached token present', async () =
 });
 
 test('no cached token → profile stage never renders', async () => {
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   await screen.findByRole('heading', { name: 'Self‑join intake' });
   expect(screen.queryByText('Provider Profile')).toBeNull();
   expect(mockGetProfile).not.toHaveBeenCalled();
@@ -333,7 +369,11 @@ test('no cached token → profile stage never renders', async () => {
 
 test('token present but profile not saved → availability stage never renders', async () => {
   setCachedToken('minted-jwt');
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   await waitFor(() => expect(screen.getByDisplayValue('Maya')).toBeTruthy());
   // Profile stage is done only after a save: no continue affordance yet,
   // and the availability form never mounts (no listAvailability call).
@@ -347,7 +387,11 @@ test('token present but profile not saved → availability stage never renders',
 test('profile saved → continue to availability renders the shared availability form', async () => {
   setCachedToken('minted-jwt');
   mockSaveProfile.mockResolvedValue(profile);
-  render(<SelfJoinPage />);
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
   await waitFor(() => expect(screen.getByDisplayValue('Maya')).toBeTruthy());
   fireEvent.click(screen.getByRole('button', { name: /save profile/i }));
   fireEvent.click(
@@ -357,7 +401,9 @@ test('profile saved → continue to availability renders the shared availability
   // heading/empty states as the /provider/availability route) and loads
   // through providerApi.listAvailability.
   await screen.findByRole('heading', { name: 'Availability' });
-  expect(screen.getByText(/no weekly blocks yet/i)).toBeTruthy();
+  // Wait for the availability GET (TanStack Query) to land — the heading
+  // exists in the skeleton state already.
+  await screen.findByText(/no weekly blocks yet/i);
   expect(mockListAvailability).toHaveBeenCalled();
   expect(screen.queryByText('Provider Profile')).toBeNull();
 });
