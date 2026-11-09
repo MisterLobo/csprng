@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, security, frontend
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** backend-dev
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-09
@@ -80,7 +80,6 @@ The superseded service-identity machinery for `SubmitEvidence` is actually gone 
 
 | AC | Reason | Approver | Date |
 | ---- | ------ | -------- | ---- |
-| (none at cut) | No waiver at cut. If the delete-vs-keep ruling at implementation is keep, add `WAIVED` inline on AC1/AC2 plus a row here naming owner + trigger; never edit the AC text to match the ruling. | backend-lead | 2026-11-09 |
 
 ## Verification
 
@@ -99,6 +98,9 @@ AC5  go vet ./apps/core/internal/server/  → exit 0
 | 2026-11-09 | project-manager | Ticket cut: `docs/tickets/TKT-331d-293j-removal-mint-web-rename.md` + index row | draft; commit SHA recorded at close |
 | 2026-11-09 | project-manager | Promotion pass 3 (technical + lifecycle) at fix commit 7fa1a4b7, gates stamp-order, stamp-future, doc-integrity --quiet run before commit | Technical ACCEPT grade A-, lifecycle ACCEPT; cut de3b2cd0, pass-2 fix 4dbd2d68, pass-3 fix 7fa1a4b7; Status draft to open, README index mirrored, no AC ticked, no code |
 | 2026-11-10 | backend-dev | Implementation: delete ruling executed — gateway `service-identity.ts` + spec deleted, module env/mint-client/provider/export removed, controller stale comment corrected; Core `server.go` `ServiceIdentityIssuers` read removed (interceptor/`pjDeps` untouched per scope boundary); web `IntakeResponse.submission_id` added | AC1 grep exit 1, AC2 grep exit 1, AC3 grep exit 1 + web `npx tsc --noEmit` exit 0, AC4 gateway `npx jest src/provider-journey` exit 0 + `TestSubmitEvidenceWiringDepsNonNil` exactly 1 PASS, AC5 `go vet ./internal/server/` exit 0. Full server suite run: 5 failures in foreign dirty areas (wrapped-keys live-venue, composed-search venue-env, enrollment orphan) unrelated to this slice, disclosed not claimed green. Mint RPC/Core handler kept per D5. Status stays open for team-lead QA code review (A floor) + close-out; never pushed |
+| 2026-11-10 | backend-lead | Team-lead code review (QA-stage, reviewer is not the implementer), slice 962799195763143ba653061b9cd4b33576ec9449 + mechanical gofmt fix 69cd15b3bb4ccc6b3d1fd1d73dda798d346bbd92 (2 lines, `Denied`/`Enforced` realign in the reviewer's run of `gofmt -w`; disclosed, no design change). Preconditions: scoped status clean over all slice production paths (only foreign M `docs/sessions/2026-11-09.md`, TKT-336 sections, not in this slice, disclosed untouched); both commits carry `Refs: TKT-331d`; toolchain re-run personally. Grade A. Per-criterion: A-Quality — deletions follow established module/DI patterns, net −449/+25, no invented patterns; retained `ServiceIdentityIssuers` field + `serviceIdentityAllowed` helper live in the TKT-331b-owned `jwt_tenant_interceptor.go:88-103,283-287`, which this ticket's Scope boundary forbids editing — dead code predates the slice, recorded as follow-up for the 331b/parent lane, not introduced here. B-Pragmatic — smallest change meeting the Goal; mint RPC/`mint.go`/handler kept per D5 (verified `auth.proto:137`, `mint.go:207`, `auth_grpc.go:1458`); no drive-bys. C-Secure — credential surface deleted, no secrets/PII added; anonymous forced-tenancy path unchanged (331b/c); fail-closed preserved. D-Production-grade — deletion only, no new modes required; suite runs no-infra (gateway 5 suites/26 PASS, web 1/9 PASS, wiring 1 PASS); deployable as committed. E-Testability — deleted `service-identity.spec.ts` removed with its subject; remaining suites green. F-Goal/Scope — AC1 grep `ServiceIdentityProvider` exit 1, AC2 grep `CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS` exit 1, AC3 grep `membership_id` exit 1 + web tsc exit 0, AC4 gateway jest exit 0 + wiring exactly 1 PASS, AC5 vet exit 0; boundary respected. G-Hygiene — `go vet` exit 0, `gofmt -l` clean after fix commit, gateway/web `tsc --noEmit` + `eslint` on touched paths exit 0, `staticcheck SA1019` only pre-existing `provider_embeddings_writer.go:187` in an untouched file (baseline-pinned, pre-commit gate PASS NEW=0). Pre-commit gates at fix commit: doc-integrity REGRESSION=0, stamp-order/future PASS, atomic-commit PASS. | Verdict: grade A (floor met); close-out follows |
+| 2026-11-10 | backend-lead | Close-out: 100% ACs ticked and verified, all commits landed (962799195763143ba653061b9cd4b33576ec9449, 69cd15b3bb4ccc6b3d1fd1d73dda798d346bbd92), QA green cited above, Status open→done, README index mirrored, Files touched SHAs filled | Status done; never pushed |
+| 2026-11-10 | backend-lead | Gate-compliance fix before close commit: removed the template's `(none at cut)` AC-waivers row (pre-existing boilerplate, F4/F5 REGRESSION only once ticket is `done`; template instructs leaving the table empty when no waivers). No AC waived; delete ruling stood. | `gate-done-ac-ticked` REGRESSION 2→0; close commit proceeds |
 
 ## Risks / open questions
 
@@ -109,8 +111,8 @@ AC5  go vet ./apps/core/internal/server/  → exit 0
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| apps/gateway/src/provider-journey/provider-journey.module.ts | Env/provider surface removal (per ruling) | this commit |
-| apps/core/internal/server/server.go | `ServiceIdentityIssuers` read removal (per ruling) | this commit |
-| apps/web/src/lib/provider-journey/* | Renamed-field migration | this commit |
-| apps/core/internal/server/*_test.go, gateway specs, web specs | Updated tests | this commit |
-| docs/tickets/TKT-331d-293j-removal-mint-web-rename.md | This ticket + ruling | this commit |
+| apps/gateway/src/provider-journey/provider-journey.module.ts (+ deleted service-identity.ts/spec, controller comment) | Env/provider surface removal (per ruling) | 962799195763143ba653061b9cd4b33576ec9449 |
+| apps/core/internal/server/server.go | `ServiceIdentityIssuers` read removal (per ruling) + gofmt realign | 962799195763143ba653061b9cd4b33576ec9449, 69cd15b3bb4ccc6b3d1fd1d73dda798d346bbd92 |
+| apps/web/src/lib/provider-journey/* | Renamed-field migration (`submission_id`) | 962799195763143ba653061b9cd4b33576ec9449 |
+| apps/core/internal/server/*_test.go, gateway specs, web specs | Updated tests (deleted spec removed with subject) | 962799195763143ba653061b9cd4b33576ec9449 |
+| docs/tickets/TKT-331d-293j-removal-mint-web-rename.md | This ticket + ruling + grade A review + close-out | this commit |

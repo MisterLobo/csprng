@@ -577,7 +577,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-331a](TKT-331a-provider-evidence-submission-schema.md) | TKT-331a — ProviderEvidenceSubmission pending record (Go-first) | feature | backend, database, security | done | P3 |
 | [TKT-331b](TKT-331b-core-anonymous-submit-evidence.md) | TKT-331b — Core anonymous SubmitEvidence (interceptor + handler + pjDeps) | feature | backend, security | done | P3 |
 | [TKT-331c](TKT-331c-gateway-forced-tenancy-rename.md) | TKT-331c — Gateway forced tenancy + response rename ripple | feature | backend, frontend | done | P3 |
-| [TKT-331d](TKT-331d-293j-removal-mint-web-rename.md) | TKT-331d — 293j supersession + 293g removal + mint removal + web rename | feature | backend, security, frontend | open | P3 |
+| [TKT-331d](TKT-331d-293j-removal-mint-web-rename.md) | TKT-331d — 293j supersession + 293g removal + mint removal + web rename | feature | backend, security, frontend | done | P3 |
 | [TKT-331e](TKT-331e-redemption-token-store.md) | TKT-331e — Redemption-token store (Go-first) | feature | backend, database, security | done | P3 |
 | [TKT-331f](TKT-331f-approval-send-redemption-link-page.md) | TKT-331f — Approval-send + redemption + link page + admin view | feature | backend, security, frontend | done | P3 |
 | [TKT-331g](TKT-331g-async-post-activation-sync.md) | Async post-activation embeddings+graph sync — ProviderActivated outbox worker | feature | backend, database, architecture | done | P3 |
@@ -600,3 +600,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-338](TKT-338-join-ticket-asymmetric-migration-design.md) | Join-ticket HS256 → asymmetric migration (design) (child of TKT-289 family; discharges ADR-022b Deferred row 6) | design | security, crypto, architecture | draft | P4 |
 | [TKT-339](TKT-339-provider-activated-pull-subscribe-fix.md) | provider.activated consumer pull-subscribe fix (child of TKT-331q) | bugfix | backend, nats, bugfix | done | P2 |
 | [TKT-340](TKT-340-providersync-embedding-service-identity.md) | providersync embedding leg Unauthenticated: service-identity bearer for the consumer's G→P generation call | bugfix | backend, security, bugfix | in-progress | P1 |
+| [TKT-341](TKT-341-flutter-mobile-dr-design.md) | Flutter mobile DR design mockups — overview + six screens traced to TKT-249c AC1–AC4 (design-only, child of TKT-249) | docs | docs, design, frontend | draft | P5 |
