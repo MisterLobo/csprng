@@ -17,12 +17,14 @@ import {
 } from '@/lib/opaque-client';
 import { getCachedToken } from '@/lib/token-store';
 import { ProfileForm } from '../profile/profile-form';
+import { AvailabilityForm } from '../availability/availability-form';
 
 /**
  * Provider-join wizard (TKT-331i wizard amendment).
  *
  * One flow on `/provider/join` replacing the separate link-page route +
- * profile redirect: intake → token → password → profile. Journey state
+ * profile redirect: intake → token → password → profile → availability.
+ * Journey state
  * lives in component state inside this single page; the minted Core JWT
  * is the GLOBAL state, consumed from the existing in-memory token store
  * (`@/lib/token-store` — `getCachedToken`/`setCachedToken`). No new state
@@ -41,13 +43,20 @@ import { ProfileForm } from '../profile/profile-form';
  *   stage is reached only after the unified `/auth/login` page mints the
  *   JWT and sets the cached token — the wizard hands off there with
  *   `?redirect=/provider/join` and resumes at this stage on return.
+ *   Saving the profile marks this stage done (`ProfileForm`'s `onSaved`)
+ *   and enables the continue affordance.
+ * - `availability`: profile stage done in this session AND
+ *   `getCachedToken()` non-null. Renders the same `AvailabilityForm`
+ *   the `/provider/availability` route renders; the availability page
+ *   itself stays a caller that redirects unauthenticated visits into
+ *   this wizard (mirrors the profile route).
  *
  * A submission with no redemption token (general `pending_review` path)
  * is a terminal "submitted" state: there is no token to redeem, so the
  * wizard stops at intake rather than pushing to a profile route it
  * cannot authenticate against.
  */
-type WizardStage = 'intake' | 'password' | 'profile';
+type WizardStage = 'intake' | 'password' | 'profile' | 'availability';
 
 export function ProviderJoinWizard() {
   const router = useRouter();
@@ -64,6 +73,10 @@ export function ProviderJoinWizard() {
   const [opaqueReady, setOpaqueReady] = useState(false);
   const [password, setPassword] = useState('');
   const [settingPassword, setSettingPassword] = useState(false);
+  // Profile stage done: set only by a successful profile save in this
+  // session (ProfileForm's onSaved). Together with a non-null cached
+  // token it gates the availability stage.
+  const [profileDone, setProfileDone] = useState(false);
 
   // Caller entry: an emailed `?token=` link lands here (or via the
   // accept page redirect). Capture it into state and strip it from the
@@ -218,8 +231,29 @@ export function ProviderJoinWizard() {
     }
   };
 
+  if (stage === 'availability') {
+    // Gating: this stage is reached only via the profile stage's
+    // continue affordance, which requires profileDone + a cached token.
+    return <AvailabilityForm />;
+  }
+
   if (stage === 'profile') {
-    return <ProfileForm />;
+    return (
+      <>
+        <ProfileForm onSaved={() => setProfileDone(true)} />
+        {profileDone && getCachedToken() ? (
+          <div className="mx-auto max-w-2xl px-6 pb-6">
+            <button
+              type="button"
+              onClick={() => setStage('availability')}
+              className="rounded border px-4 py-2 hover:bg-primary/10 focus-visible:outline focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              Continue to availability
+            </button>
+          </div>
+        ) : null}
+      </>
+    );
   }
 
   if (stage === 'password') {

@@ -27,7 +27,16 @@ const TIMEZONES = [
  * transport exists at HEAD), and the timezone defaults to the detected
  * local zone until a saved zone loads.
  */
-export function ProfileForm() {
+export function ProfileForm({
+  onSaved,
+}: {
+  /**
+   * Fired after a successful save. The provider-join wizard uses it to
+   * mark the profile stage done and enable the availability stage;
+   * the standalone `/provider/profile` route omits it.
+   */
+  onSaved?: () => void;
+}) {
   const [profile, setProfile] = useState<ProviderProfile>({
     display_name: '',
     bio: '',
@@ -128,6 +137,7 @@ export function ProfileForm() {
       setProfile(out);
       setServiceTypesText((out.service_types ?? []).join(', '));
       setSaved(true);
+      onSaved?.();
     } catch (err) {
       setError(
         err instanceof JourneyApiError

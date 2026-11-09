@@ -2,6 +2,10 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 
 import ProviderAvailabilityPage from './page';
 
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+}));
+
 /**
  * TKT-155a AC1–AC6, AC8 — the console's real rendering path.
  *

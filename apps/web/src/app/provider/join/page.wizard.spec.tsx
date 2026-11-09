@@ -35,6 +35,13 @@ jest.mock('@/lib/provider-journey/api', () => {
       getProfile: jest.fn(),
       saveProfile: jest.fn(),
       acceptInvite: jest.fn(),
+      listAvailability: jest.fn(),
+      createBlock: jest.fn(),
+      updateBlock: jest.fn(),
+      deleteBlock: jest.fn(),
+      createOverride: jest.fn(),
+      updateOverride: jest.fn(),
+      deleteOverride: jest.fn(),
     },
   };
 });
@@ -51,6 +58,7 @@ const mockFetch = fetchIntakeRequirements as jest.Mock;
 const mockSubmit = submitIntakeEvidence as jest.Mock;
 const mockAcceptInvite = providerApi.acceptInvite as jest.Mock;
 const mockGetProfile = providerApi.getProfile as jest.Mock;
+const mockListAvailability = providerApi.listAvailability as jest.Mock;
 const mockSaveProfile = providerApi.saveProfile as jest.Mock;
 const mockEnrollStart = authApi.authEnrollStart as jest.Mock;
 const mockEnrollFinish = authApi.authEnrollFinish as jest.Mock;
@@ -87,6 +95,7 @@ beforeEach(() => {
   mockSubmit.mockReset();
   mockAcceptInvite.mockReset();
   mockGetProfile.mockReset();
+  mockListAvailability.mockReset();
   mockSaveProfile.mockReset();
   mockEnrollStart.mockReset();
   mockEnrollFinish.mockReset();
@@ -95,6 +104,7 @@ beforeEach(() => {
   setCachedToken(null);
   mockFetch.mockResolvedValue(intakeResponse());
   mockGetProfile.mockResolvedValue(profile);
+  mockListAvailability.mockResolvedValue({ blocks: [], overrides: [] });
   mockStartOpaque.mockReturnValue({
     clientRegistrationState: 'crs',
     registrationRequest: 'req',
@@ -116,12 +126,17 @@ afterEach(() => {
   setCachedToken(null);
 });
 
-test('no token → intake only (password/profile steps not rendered)', async () => {
+test('no token → intake only (password/profile/availability steps not rendered)', async () => {
   render(<SelfJoinPage />);
   await screen.findByRole('heading', { name: 'Self‑join intake' });
   expect(screen.queryByLabelText(/password/i)).toBeNull();
   expect(screen.queryByText(/Provider Profile/)).toBeNull();
   expect(screen.queryByRole('button', { name: /set password/i })).toBeNull();
+  expect(screen.queryByText('Availability')).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: /continue to availability/i }),
+  ).toBeNull();
+  expect(mockListAvailability).not.toHaveBeenCalled();
 });
 
 test('token in response → password step rendered, intake gone', async () => {
@@ -245,4 +260,35 @@ test('no cached token → profile stage never renders', async () => {
   await screen.findByRole('heading', { name: 'Self‑join intake' });
   expect(screen.queryByText('Provider Profile')).toBeNull();
   expect(mockGetProfile).not.toHaveBeenCalled();
+});
+
+test('token present but profile not saved → availability stage never renders', async () => {
+  setCachedToken('minted-jwt');
+  render(<SelfJoinPage />);
+  await waitFor(() => expect(screen.getByDisplayValue('Maya')).toBeTruthy());
+  // Profile stage is done only after a save: no continue affordance yet,
+  // and the availability form never mounts (no listAvailability call).
+  expect(
+    screen.queryByRole('button', { name: /continue to availability/i }),
+  ).toBeNull();
+  expect(screen.queryByText('Availability')).toBeNull();
+  expect(mockListAvailability).not.toHaveBeenCalled();
+});
+
+test('profile saved → continue to availability renders the shared availability form', async () => {
+  setCachedToken('minted-jwt');
+  mockSaveProfile.mockResolvedValue(profile);
+  render(<SelfJoinPage />);
+  await waitFor(() => expect(screen.getByDisplayValue('Maya')).toBeTruthy());
+  fireEvent.click(screen.getByRole('button', { name: /save profile/i }));
+  fireEvent.click(
+    await screen.findByRole('button', { name: /continue to availability/i }),
+  );
+  // The availability stage renders the extracted shared form (same
+  // heading/empty states as the /provider/availability route) and loads
+  // through providerApi.listAvailability.
+  await screen.findByRole('heading', { name: 'Availability' });
+  expect(screen.getByText(/no weekly blocks yet/i)).toBeTruthy();
+  expect(mockListAvailability).toHaveBeenCalled();
+  expect(screen.queryByText('Provider Profile')).toBeNull();
 });
