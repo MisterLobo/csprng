@@ -5,9 +5,9 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, database, security
-- **Status:** open
+- **Status:** in-progress
 - **Responsible agent:** backend-dev
-- **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
+- **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-09
 - **Linked sessions:** `docs/sessions/2026-11-09.md`
 
@@ -65,23 +65,28 @@ The D7 Step 1 redemption token has a tenant-scoped store (`tenant_template.provi
 | 2026-11-09 | Pass-2 fix: parity bar re-pinned to TestTenantModelsParityWithTenantTemplate at tenant_tables_test.go:193 with an exact PASS count; bun_repo.go:829 pin corrected (that line is the generateInvitationToken helper, not the 32-byte token form; the form is pinned to journey/service.go:88-94 defaultToken and authz/membership.go:994 newInvitationToken, both verified); filename committed as provider_redemption_token.go | The draft cited bun_repo.go:829 as the token-form precedent, but execution shows that line sits in a different helper and does not carry the pinned form. Citing a wrong anchor teaches the next lane to copy the wrong precedent. The parity name fix matches TKT-331a. | Keeping bun_repo.go:829 — rejected: false anchor, verified by execution. Leaving the filename open — rejected: invented-if-built drift. |
 | 2026-11-09 | Pass-3 fix (technical #2): AC1+AC3 kept demanding PASS from TestQualifiedTenantTableNames and TestTenantModelsParityWithTenantTemplate, both red at HEAD for foreign-lane reasons; choice (a) taken — prerequisite named explicitly as Plan step 0 owned by the landed-commit lane (repair 000044 parity entry + models_test.go order list in one commit); this ticket's Plan step 1 inherited the defect and is corrected by step 0 | Both failures trace to one landed commit `405dafbbf` (verified by execution at HEAD: order shift at `PolicyOverride`, `policy_overrides expected="table" actual="<missing>"`), not to this ticket's slice. Step 1's "update models_test.go" assumed a green order list that does not exist at HEAD. The repair is small and single-commit; re-scoping the bars to grep-only (option b) would surrender the order/parity coverage these bars exist to give. | Re-scoping bars to grep/registration checks (option b) — rejected: weakens coverage to route around another lane's broken commit. |
 | 2026-11-09 | Pass-3 promotion: dual ACCEPT (technical ACCEPT grade A-, lifecycle ACCEPT) at fix commit 7fa1a4b7; family promoted draft to open, pass 3 of max 10 | Both lanes accepted at HEAD after the pass-3 residual fixes landed (AC4 escape probe, Plan step 0 precondition, 331c superseding row); B-minus floor met, status flip is the promotion step itself and dev dispatch follows separately | Staying draft — rejected: dual ACCEPT is the promotion condition and draft blocks dispatch. Promoting on a single lane — rejected: worse lane governs, both lanes accepted. Promoting without the gate run — rejected: gates must be green before commit |
+| 2026-11-09 | Implementation: slot 000046 verified free at HEAD (000045 taken by TKT-331a landed 303e1ef36); step-0 precondition already landed inside 331a's commit (parity list carries 000044+000045, models_test.go order green — both AC tests exit 0 before this slice) | Slot is next-free after 331a by landing order per the Scope boundary; no hand-numbering past a collision. | Hand-numbering 000045 or a higher guess — rejected: collision with 331a's file. |
+| 2026-11-09 | Count-pool bumps taken in-slice (331a precedent): membership_verification_test.go 24→25, itestTenantTables + stepItestTenantTables append provider_redemption_tokens | Those three pins assert the full TenantModels() set; a new model without them fails them — they are this slice's own registration bookkeeping, not foreign-lane scope. | Leaving them — rejected: new model would land red. |
+| 2026-11-09 | AC4 absence grep counts comment prose too, so the model's comment says "NO second requirement-set carrier column" instead of the literal column name | AC4 demands grep exit 1 for that literal in the model file; the pin's intent (no such column) is unchanged and now the file is literally clean. | Keeping the literal in a comment — rejected: AC4 would fail on prose, not schema. |
+| 2026-11-09 | gofmt on tenant.go: pre-existing complaints at lines 156/213 left untouched | Drive-by reformat is out of scope (criterion B); the complaint predates this slice (noted the same way by 331a). | Reformatting — rejected: widens the diff into another lane's lines. |
 
 ## Acceptance criteria
 
-- [ ] AC1 — Registration: `go test ./apps/core/internal/models/ -run '^TestQualifiedTenantTableNames$' -count=1 -v` → exit 0 with exactly 1 `--- PASS: TestQualifiedTenantTableNames` line; `grep -n 'ProviderRedemptionToken' apps/core/internal/models/tenant.go` → exit 0 with ≥1 match.
-- [ ] AC2 — Migration: `ls apps/core/migrations/ | grep -c 'provider_redemption_tokens'` → exit 0 with output exactly `2` (one `.up.sql`, one `.down.sql`); `grep -c 'WHY' apps/core/migrations/*provider_redemption_tokens.up.sql` → exit 0 with output ≥1.
-- [ ] AC3 — Parity: `grep -n 'provider_redemption_tokens' apps/core/internal/provision/tenant_tables_test.go` → exit 0 with ≥1 match; `go test ./apps/core/internal/provision/ -run '^TestTenantModelsParityWithTenantTemplate$' -count=1 -v` → exit 0 with exactly 1 `--- PASS: TestTenantModelsParityWithTenantTemplate` line.
-- [ ] AC4 — Column exactness: `grep -n 'requirement_set_key' apps/core/internal/models/provider_redemption_token.go` → exit 1; `grep -n 'token_hash' apps/core/internal/models/provider_redemption_token.go` → exit 0 with ≥1 match.
-- [ ] AC5 — Static gate: `go vet ./apps/core/internal/models/ ./apps/core/internal/provision/` run from the repo root → exit 0.
+- [x] AC1 — Registration: `go test ./apps/core/internal/models/ -run '^TestQualifiedTenantTableNames$' -count=1 -v` → exit 0 with exactly 1 `--- PASS: TestQualifiedTenantTableNames` line; `grep -n 'ProviderRedemptionToken' apps/core/internal/models/tenant.go` → exit 0 with ≥1 match.
+- [x] AC2 — Migration: `ls apps/core/migrations/ | grep -c 'provider_redemption_tokens'` → exit 0 with output exactly `2` (one `.up.sql`, one `.down.sql`); `grep -c 'WHY' apps/core/migrations/*provider_redemption_tokens.up.sql` → exit 0 with output ≥1.
+- [x] AC3 — Parity: `grep -n 'provider_redemption_tokens' apps/core/internal/provision/tenant_tables_test.go` → exit 0 with ≥1 match; `go test ./apps/core/internal/provision/ -run '^TestTenantModelsParityWithTenantTemplate$' -count=1 -v` → exit 0 with exactly 1 `--- PASS: TestTenantModelsParityWithTenantTemplate` line.
+- [x] AC4 — Column exactness: `grep -n 'requirement_set_key' apps/core/internal/models/provider_redemption_token.go` → exit 1; `grep -n 'token_hash' apps/core/internal/models/provider_redemption_token.go` → exit 0 with ≥1 match.
+- [x] AC5 — Static gate: `go vet ./apps/core/internal/models/ ./apps/core/internal/provision/` run from the repo root → exit 0.
 
 ## Verification
 
 ```
-AC1  go test ./apps/core/internal/models/ -run '^TestQualifiedTenantTableNames$' -count=1 -v  → exit 0, exactly 1 PASS line
-AC2  ls grep -c provider_redemption_tokens  → output exactly 2; grep -c WHY up.sql  → output ≥1
-AC3  go test ./apps/core/internal/provision/ -run '^TestTenantModelsParityWithTenantTemplate$' -count=1 -v  → exit 0, exactly 1 PASS line
-AC4  grep requirement_set_key  → exit 1; grep token_hash  → ≥1 match
+AC1  go test ./apps/core/internal/models/ -run '^TestQualifiedTenantTableNames$' -count=1 -v  → exit 0, exactly 1 PASS line; grep ProviderRedemptionToken tenant.go → exit 0, 1 match (tenant.go:409)
+AC2  ls grep -c provider_redemption_tokens  → output exactly 2; grep -c WHY up.sql  → output 1
+AC3  go test ./apps/core/internal/provision/ -run '^TestTenantModelsParityWithTenantTemplate$' -count=1 -v  → exit 0, exactly 1 PASS line; grep parity entry → exit 0 (tenant_tables_test.go:239)
+AC4  grep requirement_set_key  → exit 1; grep token_hash  → 2 matches (comment + struct tag)
 AC5  go vet ./apps/core/internal/models/ ./apps/core/internal/provision/  → exit 0
+Scoped suites: go test ./apps/core/internal/models/ ./apps/core/internal/provision/ -coverprofile=coverage.out → ok (models 76.2%, provision 83.2%, total 79.5%)
 ```
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
@@ -90,6 +95,7 @@ AC5  go vet ./apps/core/internal/models/ ./apps/core/internal/provision/  → ex
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-09 | project-manager | Ticket cut: `docs/tickets/TKT-331e-redemption-token-store.md` + index row | draft; commit SHA recorded at close |
 | 2026-11-09 | project-manager | Promotion pass 3 (technical + lifecycle) at fix commit 7fa1a4b7, gates stamp-order, stamp-future, doc-integrity --quiet run before commit | Technical ACCEPT grade A-, lifecycle ACCEPT; cut de3b2cd0, pass-2 fix 4dbd2d68, pass-3 fix 7fa1a4b7; Status draft to open, README index mirrored, no AC ticked, no code |
+| 2026-11-09 | backend-dev | Implementation slice: AC1–AC5 executed green verbatim (PASS counts 1/1, migration count 2, WHY 1, absence exit 1, vet exit 0); scoped suites models/provision ok (76.2%/83.2%, total 79.5%); slot 000046 recorded; Status open to in-progress | Model provider_redemption_token.go + TenantModels registration + rendered SQL 000046 (Bun-renderer probe, deleted after run) + parity entry + ERD block + count-pool bumps (membership 24→25, itestTenantTables, stepItestTenantTables); pre-existing gofmt complaints in tenant.go:156/213 untouched; commit SHA recorded at close |
 
 ## Risks / open questions
 
@@ -106,4 +112,9 @@ AC5  go vet ./apps/core/internal/models/ ./apps/core/internal/provision/  → ex
 | apps/core/migrations/*provider_redemption_tokens.up.sql / .down.sql | Rendered SQL | this commit |
 | apps/core/internal/provision/tenant_tables_test.go | Parity entry | this commit |
 | docs/architecture/schema-erd.md | ERD refresh | this commit |
+| apps/core/internal/models/membership_verification_test.go | Count-pool bump 24→25 | this commit |
+| apps/core/internal/models/tenant_integration_test.go | itestTenantTables append | this commit |
+| apps/core/internal/provision/postgres_step_integration_test.go | stepItestTenantTables append | this commit |
 | docs/tickets/TKT-331e-redemption-token-store.md | This ticket | this commit |
+| docs/tickets/README.md | Status mirror open→in-progress | this commit |
+| docs/sessions/2026-11-09.md | ONE session section (exact stamp) | this commit |

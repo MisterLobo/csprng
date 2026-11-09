@@ -404,6 +404,9 @@ func TenantModels() []any {
 		// TKT-331a: ADR-040 D3 pre-attach pending submission record
 		// (tenant.provider_evidence_submissions).
 		(*ProviderEvidenceSubmission)(nil),
+		// TKT-331e: ADR-040 D7 Step 1 redemption token store
+		// (tenant.provider_redemption_tokens).
+		(*ProviderRedemptionToken)(nil),
 	}
 }
 

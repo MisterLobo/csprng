@@ -431,6 +431,15 @@ erDiagram
         TIMESTAMPTZ created_at "NN"
         TIMESTAMPTZ updated_at "NN"
     }
+    tenant_provider_redemption_tokens {
+        UUID id PK "DEFAULT gen_random_uuid()"
+        TEXT submission_key "NN, copied at mint (TKT-331f)"
+        TEXT email_lookup "NN, blind HMAC tag copied at mint"
+        TEXT token_hash "NN UNIQUE, SHA-256 hex — never plaintext"
+        TIMESTAMPTZ expires_at "NN"
+        TIMESTAMPTZ consumed_at "NULL, the single-use invalidator"
+        TIMESTAMPTZ created_at "NN"
+    }
     tenant_bookings ||--o{ tenant_sessions : "logical booking_id UUID, no FK"
     tenant_bookings ||--o{ tenant_payment_events : "logical via booking_id UUID, no FK"
     tenant_providers ||--o{ tenant_bookings : "logical via provider_id UUID, no FK"

@@ -236,6 +236,7 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 		"000043_membership_verification_columns.up.sql",
 		"000044_tenant_industry_controlled.up.sql",
 		"000045_provider_evidence_submissions.up.sql",
+		"000046_provider_redemption_tokens.up.sql",
 	} {
 		contents, err := os.ReadFile(filepath.Join(migrationsDir, name))
 		if err != nil {
