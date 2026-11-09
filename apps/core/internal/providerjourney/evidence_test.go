@@ -778,9 +778,12 @@ func TestSubmitEvidenceDuplicateDoesNotReseal(t *testing.T) {
 }
 
 // TestSubmitEvidenceTutoringEmptySucceeds — unregulated (empty
-// tutoring) POST with no evidence succeeds: submission row is
-// created and email is sealed. Empty set means NO evidence
-// required; validateEvidence is skipped.
+// tutoring) POST with no evidence succeeds via the automatic
+// release: the pending record is created, email sealed, then
+// consumed inline (membership verified + provider active). The
+// release assertions live in auto_release_test.go
+// (TestSubmitEvidenceTutoringAutoReleases); this test keeps the
+// intake-side bars (seal + response id).
 func TestSubmitEvidenceTutoringEmptySucceeds(t *testing.T) {
 	f := seededFake()
 	v := newFakeVerification()
@@ -788,20 +791,20 @@ func TestSubmitEvidenceTutoringEmptySucceeds(t *testing.T) {
 	seal := &fakeSeal{}
 	reader := &fakeIndustryReader{industry: "tutoring"}
 	s := evidenceSvcSealIndustry(f, v, opener, seal, reader)
+	s.deps.AutoRelease = newFakeAutoRelease(store)
 
 	resp, err := s.SubmitEvidence(anonymousCtx(anonTenantA), &providerv1.SubmitEvidenceRequest{Email: testEmail, Evidence: map[string]string{}})
 	if err != nil {
 		t.Fatalf("SubmitEvidence tutoring empty: %v", err)
 	}
 	if resp.GetSubmissionId() == "" {
-		t.Fatal("response id is empty, want the pending record id")
+		t.Fatal("response id is empty, want the consumed record id")
 	}
 	if store.inserts != 1 {
-		t.Fatalf("inserts = %d, want exactly 1 pending record", store.inserts)
+		t.Fatalf("inserts = %d, want exactly 1 pending record (created then consumed)", store.inserts)
 	}
-	rec := store.rows[store.inserted[0][1].(string)]
-	if rec.status != "pending_review" {
-		t.Errorf("pending status = %q, want pending_review", rec.status)
+	if len(store.rows) != 0 {
+		t.Errorf("pending rows = %d, want 0 (consumed by the automatic release)", len(store.rows))
 	}
 	if len(seal.calls) != 1 || seal.calls[0] != testEmailNormalized {
 		t.Fatalf("seal calls = %v, want exactly [%q]", seal.calls, testEmailNormalized)
@@ -809,7 +812,6 @@ func TestSubmitEvidenceTutoringEmptySucceeds(t *testing.T) {
 	if len(*opened) != 1 || (*opened)[0] != anonTenantA {
 		t.Errorf("OpenTenant tenants = %v, want [%s]", *opened, anonTenantA)
 	}
-	assertMembershipUntouched(t, v)
 }
 
 // TestSubmitEvidenceUnknownTenancyGenericDeny — an unresolvable

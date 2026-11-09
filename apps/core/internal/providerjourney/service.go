@@ -82,6 +82,28 @@ type Deps struct {
 	// (TKT-331k). A nil reader fails the GET closed
 	// (UNAVAILABLE), never as a miss.
 	TenantIndustry TenantIndustryReader
+	// AutoRelease is the empty-requirement-set release seam
+	// (TKT-331 parent): SubmitEvidence on an EMPTY resolved set
+	// auto-releases inline through it (one transaction:
+	// membership verified + provider active + pending consumed).
+	// A nil writer fails the empty-set path closed
+	// (UNAVAILABLE), never as a lingering pending_review.
+	// A NON-empty set never touches it (pending_review as before).
+	AutoRelease AutoReleaseWriter
+	// SendApprovalLink is the approval-send hook (ADR-040 D7
+	// Step 2, journey.SendApprovalLink: decrypt → compose link →
+	// send → commit token). On the empty-set path it runs BEFORE
+	// the release transaction, because it reads the pending
+	// record (requiring pending_review) and the release deletes
+	// that record — the ADR's pinned order. A send failure
+	// fails the submission closed with the pending row intact
+	// and no grant minted (fail-closed, retryable). Nil skips
+	// the send: production has no Bun adapter for the
+	// approval-send stores yet (journey approval_send.go is
+	// wired only in tests), so a nil hook degrades to
+	// release-without-notification rather than refusing the
+	// release.
+	SendApprovalLink func(ctx context.Context, submissionKey string) error
 }
 
 // TenantIndustryReader is the tenant-vertical read seam for

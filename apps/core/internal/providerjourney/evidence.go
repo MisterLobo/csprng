@@ -12,11 +12,14 @@
 // then discarded — evidence values are never written to any
 // column. The only persistence is one pending-review record
 // (models.ProviderEvidenceSubmission, TKT-331a) in the tenant's
-// own schema, keyed by submission_key for the D6 idempotent
-// return. No memberships row is created or advanced here: the
-// membership/provider rows are approval's alone to mint (D4,
-// deferred carrier). Absence of any row is the expected
-// pre-release state, never an oracle (D6).
+// keyed by submission_key for the D6 idempotent
+// return. On an EMPTY resolved set (unregulated verticals) the
+// record is consumed inline by the automatic release
+// (auto_release.go: membership verified + provider active +
+// pending hard-deleted, one transaction) — the only path that
+// mints rows here, and only because no evidence exists to
+// review. Absence of any row is the expected pre-release state,
+// never an oracle (D6).
 package providerjourney
 
 import (
@@ -155,6 +158,17 @@ func (s *Service) SubmitEvidence(ctx context.Context, req *providerv1.SubmitEvid
 			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
 	}
+	// Automatic release (policy.ReleaseDecision: attached +
+	// EMPTY set → released, no human review). The attached
+	// branch is taken because tenancy resolved above; the
+	// decision is the empty-list trigger, not a re-derivation
+	// of it. A nil AutoRelease writer fails the empty-set path
+	// closed here — BEFORE the pending insert — so an unwired
+	// release can never mint a lingering pending_review row.
+	released, _ := policy.ReleaseDecision(policy.ReleaseInput{Attached: true, Requirements: set})
+	if released && s.deps.AutoRelease == nil {
+		return nil, status.Error(codes.Unavailable, "evidence intake unavailable")
+	}
 
 	// Open the tenant-scoped handle for the attached tenancy; it
 	// is closed after the call and is the only handle the pending
@@ -231,6 +245,32 @@ func (s *Service) SubmitEvidence(ctx context.Context, req *providerv1.SubmitEvid
 			}
 		}
 		return nil, status.Error(codes.Unavailable, "verification store unavailable")
+	}
+	// Empty-set automatic release (user ruling, TKT-331 parent):
+	// the just-inserted pending record is consumed inline —
+	// approval-send first (ADR-040 D7 Step 2 order: the send
+	// reads the pending_review row the release deletes), then
+	// the single-transaction release (membership verified +
+	// provider active + pending hard-deleted). A send or
+	// release failure fails closed: the pending row survives
+	// (release rolls back / send never ran the release), so the
+	// submission stays reviewable, never half-released. The
+	// response id is the consumed record's id — byte-identical
+	// shape to the pending path (D6).
+	if released {
+		if s.deps.SendApprovalLink != nil {
+			if err := s.deps.SendApprovalLink(ctx, submissionKey); err != nil {
+				return nil, status.Error(codes.Unavailable, "verification store unavailable")
+			}
+		}
+		if err := s.deps.AutoRelease.AutoRelease(ctx, handle, AutoReleaseInput{
+			TenantID:          tc.TenantID,
+			SubmissionKey:     submissionKey,
+			RequirementSetKey: requirementSetKey,
+			EmailLookup:       tag,
+		}); err != nil {
+			return nil, status.Error(codes.Unavailable, "verification store unavailable")
+		}
 	}
 	return &providerv1.SubmitEvidenceResponse{SubmissionId: record.ID.String()}, nil
 }

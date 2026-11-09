@@ -1533,6 +1533,12 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			OpenTenant:     tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir),
 			SealEmail:      sealEmail,
 			TenantIndustry: tenantIndustry,
+			// TKT-331 parent: empty-set automatic release.
+			// SendApprovalLink stays nil: journey's
+			// approval-send stores have no production Bun
+			// adapter yet (wired only in tests), so the hook
+			// skips rather than refusing the release.
+			AutoRelease: &providerjourney.BunAutoReleaseWriter{},
 		}
 	}
 	providerv1.RegisterProviderJourneyServiceServer(grpcServer, providerjourney.NewService(pjDeps))
