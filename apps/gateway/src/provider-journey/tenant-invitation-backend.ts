@@ -11,7 +11,6 @@ import type { ClientGrpc } from '@nestjs/microservices';
 import type { Timestamp } from '../proto/google/protobuf/timestamp';
 import {
   TENANT_JOURNEY_SERVICE_NAME,
-  type AcceptInvitationRequest,
   type DeclineInvitationRequest,
   type ResolvePendingInviteRequest,
   type TenantJourneyServiceClient,
@@ -163,31 +162,6 @@ export class TenantInvitationGrpcBackend
       };
     } catch (err) {
       throw toBackendError('ResolvePendingInvite', ctx, err);
-    }
-  }
-
-  async acceptInvitation(
-    token: string,
-    email: string,
-    record: string,
-    ctx: ProviderJourneyCallContext,
-  ): Promise<{ accepted: boolean }> {
-    const request: AcceptInvitationRequest = {
-      token,
-      email,
-      // The OPAQUE record arrives base64 on the REST edge and is
-      // decoded to bytes here (same edge framing as the auth slice).
-      record: record ? Buffer.from(record, 'base64') : new Uint8Array(0),
-    };
-    try {
-      const response = await firstValueFrom(
-        this.journey
-          .acceptInvitation(request, this.metadata(ctx))
-          .pipe(timeout({ each: ctx.deadlineMs })),
-      );
-      return { accepted: response.status === 'accepted' };
-    } catch (err) {
-      throw toBackendError('AcceptInvitation', ctx, err);
     }
   }
 

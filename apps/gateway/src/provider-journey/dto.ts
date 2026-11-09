@@ -46,6 +46,20 @@ export interface ProviderSettings {
   timezone: string;
 }
 
+/**
+ * Provider profile (TKT-331j wave-2 transport). Mirrors the web
+ * client's ProviderProfile field-for-field: avatar_url is the one
+ * rename vs Core's Avatar. No provider_id/tenant_id on the wire —
+ * both are derived server-side at Core.
+ */
+export interface ProviderProfile {
+  display_name: string;
+  bio: string;
+  avatar_url: string;
+  service_types: string[];
+  timezone: string;
+}
+
 /** GET /v1/provider/availability → 200. */
 export interface ListAvailabilityResponse {
   blocks: AvailabilityBlock[];

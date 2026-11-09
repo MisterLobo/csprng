@@ -304,8 +304,8 @@ describe('provider-journey proxy (TKT-293c)', () => {
     await expect(response.json()).resolves.toEqual(override);
   });
 
-  it('TestProxyDeferredPathIs404WithoutForwarding — invitations/profile ⇒ 404 not-yet-served, no upstream call', async () => {
-    const deferredPaths = ['/invitations/tok123', '/provider/profile'];
+  it('TestProxyDeferredPathIs404WithoutForwarding — /providers/* ⇒ 404 not-yet-served, no upstream call', async () => {
+    const deferredPaths = ['/providers/some-route'];
     for (const clientPath of deferredPaths) {
       const { request, context } = journeyRequest('GET', clientPath, {
         cookie: COOKIE_VALUE,
@@ -317,6 +317,45 @@ describe('provider-journey proxy (TKT-293c)', () => {
     }
     expect(mockFetch).not.toHaveBeenCalled();
     expect(capturedCalls).toHaveLength(0);
+  });
+
+  it('forwards wave-2 paths — context/decline anonymous, profile authenticated', async () => {
+    // Context GET + decline POST: anonymous (no cookie), forwarded,
+    // no Authorization header upstream.
+    for (const [method, clientPath] of [
+      ['GET', '/invitations/tok123'],
+      ['POST', '/invitations/tok123/decline'],
+    ] as const) {
+      capturedCalls.length = 0;
+      const { request, context } = journeyRequest(method, clientPath);
+      const handler = method === 'GET' ? GET : POST;
+      const response = await handler(request, context);
+      expect(response.status).toBe(200);
+      expect(capturedCalls).toHaveLength(1);
+      expect(capturedCalls[0].headers['Authorization']).toBeUndefined();
+    }
+    // Profile GET/PUT: authenticated (cookie required), forwarded
+    // with the bearer upstream — never answered 404.
+    for (const [method, clientPath] of [
+      ['GET', '/provider/profile'],
+      ['PUT', '/provider/profile'],
+    ] as const) {
+      capturedCalls.length = 0;
+      const { request, context } = journeyRequest(method, clientPath, {
+        cookie: COOKIE_VALUE,
+      });
+      const handler = method === 'GET' ? GET : PUT;
+      const response = await handler(request, context);
+      expect(response.status).toBe(200);
+      expect(capturedCalls).toHaveLength(1);
+      expect(capturedCalls[0].headers['Authorization']).toBe(
+        `Bearer ${COOKIE_VALUE}`,
+      );
+    }
+    // Profile with no cookie still 401s (no bypass for profile).
+    const anon = journeyRequest('GET', '/provider/profile');
+    const anonResponse = await GET(anon.request, anon.context);
+    expect(anonResponse.status).toBe(401);
   });
 
   it('forwards the redemption route — POST /invitations/:token/accept forwards upstream with the bearer, no 404', async () => {

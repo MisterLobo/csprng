@@ -161,16 +161,20 @@ export class AuthMiddleware {
       '/api/v1/auth/identity',
       '/api/v1/providers/join/evidence',
     ];
-    // TKT-331j wave-2 transport: the three token-scoped invitation
-    // paths are anonymous (token-is-credential — the URL token is
-    // the credential, no bearer exists to verify). publicPaths is
-    // exact-match, so the token-bearing prefix is matched here.
-    // Profile paths get NO entry: the anonymous caller is refused
-    // at the proxy already, and a public profile entry would
-    // expose an authenticated read/write.
-    const isPublic =
-      publicPaths.includes(req.path) ||
-      req.path.startsWith('/api/v1/invitations/');
+    // TKT-331j wave-2 transport: the token-scoped context GET and
+    // decline POST are anonymous (token-is-credential — the URL
+    // token is the credential, no bearer exists to verify).
+    // publicPaths is exact-match, so the token-bearing shapes are
+    // matched here — context is the bare token path, decline its
+    // `/decline` suffix. Accept is NOT exempt (TKT-331i pins its
+    // session gate on the redemption route), and profile paths get
+    // NO entry: the anonymous caller is refused at the proxy
+    // already, and a public profile entry would expose an
+    // authenticated read/write.
+    const invitationsPublic =
+      /^\/api\/v1\/invitations\/[^/]+$/.test(req.path) ||
+      /^\/api\/v1\/invitations\/[^/]+\/decline$/.test(req.path);
+    const isPublic = publicPaths.includes(req.path) || invitationsPublic;
 
     if (isPublic) {
       next();

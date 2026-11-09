@@ -17,14 +17,14 @@ import {
 
 /**
  * Token-scoped invitation orchestration (TKT-331j wave-2 transport):
- * context / accept / decline.
+ * context / decline.
  *
  * Email source: the bound email from ResolvePendingInvite
- * (server-side decrypted) — never client-asserted. Record source
- * (accept only): the client OPAQUE envelope from the request body
- * (TKT-331i's `{ record }` shape). Downstream denial collapses via
- * the generic map below (Core already collapses denial to
- * InvalidArgument; the body never relays downstream detail).
+ * (server-side decrypted) — never client-asserted. Downstream
+ * denial collapses via the generic map below (Core already
+ * collapses denial to InvalidArgument; the body never relays
+ * downstream detail). Accept's transport is TKT-331i's redemption
+ * route, so this service never carries an accept leg.
  */
 @Injectable()
 export class ProviderInvitationService {
@@ -103,25 +103,6 @@ export class ProviderInvitationService {
       };
     } catch (err) {
       throw this.mapError('ResolvePendingInvite', ctx, err);
-    }
-  }
-
-  /** Accept: bound email from ResolvePendingInvite + client record. */
-  async acceptInvite(
-    token: string,
-    record: string,
-    ctx: ProviderJourneyCallContext,
-  ): Promise<{ accepted: boolean }> {
-    try {
-      const resolved = await this.backend.resolvePendingInvite(token, ctx);
-      return await this.backend.acceptInvitation(
-        token,
-        resolved.email,
-        record,
-        ctx,
-      );
-    } catch (err) {
-      throw this.mapError('AcceptInvitation', ctx, err);
     }
   }
 

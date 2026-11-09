@@ -1,14 +1,9 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { status } from '@grpc/grpc-js';
 import { AddressInfo } from 'node:net';
-import {
-  TenantInvitationBackendError,
-  TenantInvitationGrpcBackend,
-} from './tenant-invitation-backend';
+import { TenantInvitationGrpcBackend } from './tenant-invitation-backend';
 import { ProviderInvitationController } from './provider-invitation.controller';
 import { ProviderInvitationService } from './provider-invitation.service';
-import type { ProviderJourneyCallContext } from './provider-journey.service';
 
 /**
  * Token-scoped invitation forwarder specs (TKT-331j wave-2 transport).
@@ -17,10 +12,9 @@ import type { ProviderJourneyCallContext } from './provider-journey.service';
  * TenantInvitationGrpcBackend that records every call, so the tests
  * pin the adaptation: context maps the resolved tenant name + role +
  * optional expiry (never tenant_id, never the slug, never the
- * email); accept forwards the client `{ record }` with the bound
- * email from ResolvePendingInvite (never client-asserted) and
- * collapses RPC denial to the generic envelope; decline forwards
- * `{ token, email }` and maps `{ declined }` back.
+ * email); decline forwards `{ token, email }` and maps `{ declined }`
+ * back. (Accept's transport is TKT-331i's redemption route on the
+ * same path — this controller never double-registers it.)
  */
 
 interface RecordedCall {
@@ -66,8 +60,6 @@ const RESOLVED = {
   expiresAt: '2026-11-16T00:00:00.000Z',
 };
 
-void 0 as unknown as ProviderJourneyCallContext;
-
 describe('provider invitation forwarder (TKT-331j)', () => {
   it('context maps the resolved tenant name, role and optional expiry without leaking email', async () => {
     const calls: RecordedCall[] = [];
@@ -95,65 +87,6 @@ describe('provider invitation forwarder (TKT-331j)', () => {
       expect(calls).toEqual([
         { method: 'ResolvePendingInvite', args: ['raw-token-abc'] },
       ]);
-    } finally {
-      await app.close();
-    }
-  });
-
-  it('accept forwards the client record with the bound email and collapses denial to the generic shape', async () => {
-    const record = Buffer.from('opaque-record-bytes').toString('base64');
-    const calls: RecordedCall[] = [];
-    let deny = false;
-    const backend: Partial<TenantInvitationGrpcBackend> = {
-      resolvePendingInvite: async (token: string) => {
-        calls.push({ method: 'ResolvePendingInvite', args: [token] });
-        return RESOLVED;
-      },
-      acceptInvitation: async (token: string, email: string, rec: string) => {
-        calls.push({ method: 'AcceptInvitation', args: [token, email, rec] });
-        if (deny) {
-          throw new TenantInvitationBackendError(
-            status.INVALID_ARGUMENT,
-            'AcceptInvitation: invite not accepted (token=raw-token-abc)',
-          );
-        }
-        return { accepted: true };
-      },
-    };
-    const { app, baseUrl } = await startApp(backend);
-    try {
-      const ok = await fetchJson(
-        `${baseUrl}/api/v1/invitations/raw-token-abc/accept`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ record }),
-        },
-      );
-      expect(ok.status).toBe(200);
-      expect(ok.body).toEqual({ accepted: true });
-      expect(calls).toEqual([
-        { method: 'ResolvePendingInvite', args: ['raw-token-abc'] },
-        {
-          method: 'AcceptInvitation',
-          args: ['raw-token-abc', 'bob@acme.example', record],
-        },
-      ]);
-
-      // Denial collapses to the generic envelope — the downstream
-      // detail (and the token inside it) never reaches the body.
-      deny = true;
-      const denied = await fetchJson(
-        `${baseUrl}/api/v1/invitations/raw-token-abc/accept`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ record }),
-        },
-      );
-      expect(denied.status).toBe(400);
-      expect(denied.body['code']).toBe('invalid_argument');
-      expect(JSON.stringify(denied.body)).not.toContain('raw-token-abc');
     } finally {
       await app.close();
     }

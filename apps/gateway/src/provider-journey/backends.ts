@@ -33,6 +33,9 @@ import {
   type AcceptRedemptionRequest as ProtoAcceptRedemptionRequest,
   type AcceptRedemptionResponse as ProtoAcceptRedemptionResponse,
   type GetIntakeRequirementsResponse as ProtoGetIntakeRequirementsResponse,
+  type GetProviderProfileRequest as ProtoGetProfileRequest,
+  type ProviderProfileResponse as ProtoProviderProfileResponse,
+  type SaveProviderProfileRequest as ProtoSaveProfileRequest,
   type UpdateAvailabilityBlockRequest as ProtoUpdateBlockRequest,
   type UpdateAvailabilityBlockResponse as ProtoUpdateBlockResponse,
   type UpdateAvailabilityOverrideRequest as ProtoUpdateOverrideRequest,
@@ -41,6 +44,7 @@ import {
 import type {
   AvailabilityBlock,
   AvailabilityOverride,
+  ProviderProfile,
   ProviderSettings,
   SubmitEvidenceRequest,
   SubmitEvidenceResponse,
@@ -219,6 +223,17 @@ function toRestSettings(s: ProtoProviderSettings): ProviderSettings {
   };
 }
 
+/** Proto profile response -> REST ProviderProfile (avatar_url <-> Avatar). */
+function toRestProfile(p: ProtoProviderProfileResponse): ProviderProfile {
+  return {
+    display_name: p.displayName,
+    bio: p.bio,
+    avatar_url: p.avatarUrl,
+    service_types: p.serviceTypes ?? [],
+    timezone: p.timezone,
+  };
+}
+
 /**
  * Tot-inform for the service-layer generic `invoke` dispatch. Kept for the
  * adapter below; service `forward` maps method strings to this dispatch.
@@ -238,6 +253,8 @@ export function providerJourneyMethodNames(): string[] {
     'SubmitEvidence',
     'AcceptRedemption',
     'GetIntakeRequirements',
+    'GetProviderProfile',
+    'SaveProviderProfile',
   ];
 }
 
@@ -307,6 +324,10 @@ export class ProviderJourneyGrpcBackend
         return this.acceptRedemption(payload, ctx) as Promise<T>;
       case 'GetIntakeRequirements':
         return this.getIntakeRequirements(payload, ctx) as Promise<T>;
+      case 'GetProviderProfile':
+        return this.getProviderProfile(payload, ctx) as Promise<T>;
+      case 'SaveProviderProfile':
+        return this.saveProviderProfile(payload, ctx) as Promise<T>;
       default:
         throw new ProviderJourneyBackendError(
           status.INTERNAL,
@@ -680,6 +701,58 @@ export class ProviderJourneyGrpcBackend
         missing: response.missing ?? [],
         attached: response.attached,
       };
+    });
+  }
+
+  /**
+   * Profile GET (TKT-331j wave-2 transport). No tenant/provider id
+   * is sent: both are derived Core-side from the bearer. The
+   * bearer travels as metadata (never verified here).
+   */
+  private async getProviderProfile(
+    payload: unknown,
+    ctx: ProviderJourneyCallContext,
+  ): Promise<ProviderProfile> {
+    void payload;
+    return this.call('GetProviderProfile', ctx, async (metadata) => {
+      const request: ProtoGetProfileRequest = {};
+      const response: ProtoProviderProfileResponse = await firstValueFrom(
+        this.journey
+          .getProviderProfile(request, metadata)
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return toRestProfile(response);
+    });
+  }
+
+  /**
+   * Profile PUT (TKT-331j). The body is the client ProviderProfile
+   * field-for-field; a client-supplied provider_id/tenant_id is
+   * never read (Core derives both from the bearer).
+   */
+  private async saveProviderProfile(
+    payload: unknown,
+    ctx: ProviderJourneyCallContext,
+  ): Promise<ProviderProfile> {
+    const body = (payload ?? {}) as Record<string, unknown>;
+    const request: ProtoSaveProfileRequest = {
+      displayName: asString(body['display_name']),
+      bio: asString(body['bio']),
+      avatarUrl: asString(body['avatar_url']),
+      serviceTypes: Array.isArray(body['service_types'])
+        ? (body['service_types'] as unknown[]).filter(
+            (v): v is string => typeof v === 'string',
+          )
+        : [],
+      timezone: asString(body['timezone']),
+    };
+    return this.call('SaveProviderProfile', ctx, async (metadata) => {
+      const response: ProtoProviderProfileResponse = await firstValueFrom(
+        this.journey
+          .saveProviderProfile(request, metadata)
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return toRestProfile(response);
     });
   }
 }

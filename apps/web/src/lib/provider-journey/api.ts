@@ -188,13 +188,11 @@ export interface AvailabilityList {
 
 export const providerApi = {
   // Invite accept (org-member path).
-  // NOT_YET_SERVED — invitations wave-2 deferral owned by TKT-293 (ceremony ruling + x-app-slug; parent Risks open questions #1 and #2, wave 2 only).
   async getInviteContext(token: string): Promise<InviteContext> {
     return request<InviteContext>(`/invitations/${encode(token)}`, {
       method: 'GET',
     });
   },
-  // NOT_YET_SERVED — invitations wave-2 deferral owned by TKT-293 (ceremony ruling + x-app-slug; parent Risks open questions #1 and #2, wave 2 only).
   async acceptInvite(
     token: string,
     record: string,
@@ -207,7 +205,6 @@ export const providerApi = {
       },
     );
   },
-  // NOT_YET_SERVED — invitations wave-2 deferral owned by TKT-293 (ceremony ruling + x-app-slug; parent Risks open questions #1 and #2, wave 2 only).
   async declineInvite(token: string): Promise<{ declined: boolean }> {
     return request<{ declined: boolean }>(
       `/invitations/${encode(token)}/decline`,
@@ -219,13 +216,11 @@ export const providerApi = {
   },
 
   // Profile.
-  // NOT_YET_SERVED — wave-2 scope choice, not absence of a store (profile store landed via TKT-050b; deferral recorded in TKT-293 P22).
   async getProfile(): Promise<ProviderProfile> {
     return request<ProviderProfile>('/provider/profile', {
       method: 'GET',
     });
   },
-  // NOT_YET_SERVED — wave-2 scope choice, not absence of a store (profile store landed via TKT-050b; deferral recorded in TKT-293 P22).
   async saveProfile(profile: ProviderProfile): Promise<ProviderProfile> {
     return request<ProviderProfile>('/provider/profile', {
       method: 'PUT',

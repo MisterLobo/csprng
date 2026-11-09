@@ -1,5 +1,4 @@
 import {
-  Body,
   Controller,
   Get,
   Headers,
@@ -16,7 +15,9 @@ import {
 
 /**
  * Token-scoped invitation surface (TKT-331j wave-2 transport):
- * context GET, accept POST, decline POST.
+ * context GET, decline POST. (Accept is served by TKT-331i's
+ * redemption route on the same path — this controller never
+ * double-registers it.)
  *
  * Mounted at `v1` so the served paths are `/api/v1/invitations/*`
  * under the gateway's global `api` prefix — matching the web
@@ -61,18 +62,6 @@ export class ProviderInvitationController {
   ) {
     const ctx = this.context(requestIdHeader);
     return this.invitations.getInviteContext(token, ctx);
-  }
-
-  @Post('invitations/:token/accept')
-  @HttpCode(200)
-  acceptInvite(
-    @Param('token') token: string,
-    @Body() body: { record?: unknown } | undefined,
-    @Headers('x-request-id') requestIdHeader?: string,
-  ) {
-    const ctx = this.context(requestIdHeader);
-    const record = typeof body?.record === 'string' ? body.record : '';
-    return this.invitations.acceptInvite(token, record, ctx);
   }
 
   @Post('invitations/:token/decline')

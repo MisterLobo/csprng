@@ -74,21 +74,13 @@ const EVIDENCE_PATH = '/providers/join/evidence';
 
 function isDeferredPath(clientPath: string, method: string): boolean {
   // TKT-331i: POST /invitations/:token/accept is served by the
-  // gateway redemption route, so it is the one `/invitations/*`
-  // path that forwards upstream. Every other invitations path
-  // (context, decline) stays deferred until TKT-331j lands.
-  // Auth posture (pinned at landing): the redemption leg keeps the
-  // session-cookie gate — the wizard establishes the server
-  // session (POST /api/auth/session) before acceptInvite, so the
-  // call arrives authenticated; no no-auth exception is added.
-  if (method === 'POST' && /^\/invitations\/[^/]+\/accept$/.test(clientPath)) {
-    return false;
-  }
-  return (
-    clientPath.startsWith('/invitations/') ||
-    clientPath.startsWith('/providers/') ||
-    clientPath === '/provider/profile'
-  );
+  // gateway redemption route, so it is served (authenticated: the
+  // wizard establishes the server session before acceptInvite).
+  // TKT-331j wave-2: the remaining invitation paths (context GET,
+  // decline POST) and `/provider/profile` forward too — only
+  // `/providers/*` stays deferred.
+  void method;
+  return clientPath.startsWith('/providers/');
 }
 
 /** Parse a body as JSON; `undefined` when it is not JSON. */
@@ -141,7 +133,16 @@ async function forward(
   const clientPath = `/${path.join('/')}`;
   const isEvidencePost = method === 'POST' && clientPath === EVIDENCE_PATH;
   const isIntakeGet = method === 'GET' && clientPath === EVIDENCE_PATH;
-  const isNoAuthException = isEvidencePost || isIntakeGet;
+  // TKT-331j wave-2 transport: the token-scoped context GET and
+  // decline POST are anonymous (token-is-credential — no session
+  // cookie exists), so they join the no-auth exception. Accept is
+  // NOT exempt (TKT-331i pins its session-cookie gate), and profile
+  // paths get NO exception (anonymous refused with 401, as designed).
+  const isInvitationAnonymous =
+    clientPath.startsWith('/invitations/') &&
+    !/^\/invitations\/[^/]+\/accept$/.test(clientPath);
+  const isNoAuthException =
+    isEvidencePost || isIntakeGet || isInvitationAnonymous;
 
   const token = isNoAuthException
     ? ''
