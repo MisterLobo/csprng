@@ -598,3 +598,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-336](TKT-336-availability-bearer-threading.md) | Availability blocks/overrides 401 — thread cached bearer (direct-gateway mode) | bugfix | provider-journey, availability, web | done | P2 |
 | [TKT-337](TKT-337-signal-assertion-asymmetric-design.md) | Signal assertion verification/minting migration HS256+HMAC → asymmetric (design) (child of TKT-289 family; supersedes the TKT-289a wave-2 deferral) | design | security, crypto, architecture | draft | P4 |
 | [TKT-338](TKT-338-join-ticket-asymmetric-migration-design.md) | Join-ticket HS256 → asymmetric migration (design) (child of TKT-289 family; discharges ADR-022b Deferred row 6) | design | security, crypto, architecture | draft | P4 |
+| [TKT-339](TKT-339-provider-activated-pull-subscribe-fix.md) | provider.activated consumer pull-subscribe fix (child of TKT-331q) | bugfix | backend, nats, bugfix | done | P2 |
