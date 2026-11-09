@@ -55,6 +55,9 @@ afterEach(() => {
 });
 
 function fillEvidenceBundle() {
+  fireEvent.change(screen.getByLabelText(/email/i), {
+    target: { value: 'provider@example.com' },
+  });
   fireEvent.change(screen.getByLabelText(/license number/i), {
     target: { value: 'LIC-123' },
   });
@@ -74,6 +77,14 @@ test('AC1 – self‑join renders without an invite token', async () => {
   expect(screen.queryByLabelText(/token/i)).toBeNull();
 });
 
+test('email field renders with requirements (non-empty unchanged)', async () => {
+  render(<SelfJoinPage />);
+  const email = await screen.findByLabelText(/email/i);
+  expect(email.getAttribute('id')).toBe('evidence-email');
+  expect(email.getAttribute('type')).toBe('email');
+  expect(email.hasAttribute('required')).toBe(true);
+});
+
 test('AC6 – viewport constant ≤480 is asserted', () => {
   // The constant is imported and used in the component; the test simply
   // confirms the value satisfies the gate.
@@ -87,6 +98,7 @@ test('AC1 – submit sends the evidence bundle and routes to profile on accept',
   fireEvent.click(screen.getByRole('button', { name: /submit/i }));
   await waitFor(() =>
     expect(mockSubmit).toHaveBeenCalledWith({
+      email: 'provider@example.com',
       evidence: {
         license_number: 'LIC-123',
         certification_body: 'Board of Examples',

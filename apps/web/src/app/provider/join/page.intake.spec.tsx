@@ -71,11 +71,15 @@ test('renders no vertical input and submits only the evidence key', async () => 
     expect(el.getAttribute('name')).not.toBe('vertical');
     expect(el.getAttribute('name')).not.toBe('industry');
   }
+  fireEvent.change(screen.getByLabelText(/email/i), {
+    target: { value: 'provider@example.com' },
+  });
   fireEvent.change(input, { target: { value: 'LIC-123' } });
   fireEvent.click(screen.getByRole('button', { name: /submit/i }));
   await waitFor(() => expect(mockSubmit).toHaveBeenCalled());
   const body = mockSubmit.mock.calls[0][0];
-  expect(Object.keys(body)).toEqual(['evidence']);
+  expect(Object.keys(body)).toEqual(['email', 'evidence']);
+  expect(body.email).toBe('provider@example.com');
   expect(body.evidence).toEqual({ license_number: 'LIC-123' });
 });
 
@@ -119,10 +123,18 @@ test('renders self-attestation copy when attached with empty requirements', asyn
   render(<SelfJoinPage />);
   const copy = await screen.findByText(/No documents are required/);
   expect(copy).not.toBeNull();
-  expect(document.querySelectorAll('input')).toHaveLength(0);
+  const email = screen.getByLabelText(/email/i);
+  expect(email.getAttribute('id')).toBe('evidence-email');
+  expect(email.getAttribute('type')).toBe('email');
+  expect(email.hasAttribute('required')).toBe(true);
+  expect(document.querySelectorAll('input')).toHaveLength(1);
+  fireEvent.change(email, { target: { value: 'provider@example.com' } });
   fireEvent.click(screen.getByRole('button', { name: /submit/i }));
   await waitFor(() =>
-    expect(mockSubmit).toHaveBeenCalledWith({ evidence: {} }),
+    expect(mockSubmit).toHaveBeenCalledWith({
+      email: 'provider@example.com',
+      evidence: {},
+    }),
   );
 });
 
@@ -138,7 +150,7 @@ test('renders unattached copy when unattached with empty requirements', async ()
   expect(document.querySelectorAll('input')).toHaveLength(0);
   fireEvent.click(screen.getByRole('button', { name: /submit/i }));
   await waitFor(() =>
-    expect(mockSubmit).toHaveBeenCalledWith({ evidence: {} }),
+    expect(mockSubmit).toHaveBeenCalledWith({ email: '', evidence: {} }),
   );
 });
 
@@ -160,6 +172,9 @@ test('submits evidence keyed by requirement key', async () => {
     }),
   );
   render(<SelfJoinPage />);
+  fireEvent.change(await screen.findByLabelText(/email/i), {
+    target: { value: 'provider@example.com' },
+  });
   fireEvent.change(
     await screen.findByLabelText('Professional license number'),
     {
@@ -172,6 +187,7 @@ test('submits evidence keyed by requirement key', async () => {
   fireEvent.click(screen.getByRole('button', { name: /submit/i }));
   await waitFor(() =>
     expect(mockSubmit).toHaveBeenCalledWith({
+      email: 'provider@example.com',
       evidence: {
         license_number: 'LIC-123',
         certification_body: 'Board of Examples',

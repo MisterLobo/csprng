@@ -88,23 +88,29 @@ export default function SelfJoinPage() {
         }}
         className="space-y-4"
       >
+        {intake && intake.attached ? (
+          <div className="space-y-2">
+            <label
+              htmlFor="evidence-email"
+              className="block text-sm font-medium"
+            >
+              Email
+              <input
+                id="evidence-email"
+                type="email"
+                name="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="mt-1 block w-full rounded border px-3 py-2"
+              />
+            </label>
+          </div>
+        ) : null}
+
         {intake && requirements.length > 0 ? (
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">Evidence requested</legend>
-            <div className="space-y-2">
-              <label className="block text-sm font-medium">
-                Email
-                <input
-                  id="evidence-email"
-                  type="email"
-                  name="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="mt-1 block w-full rounded border px-3 py-2"
-                />
-              </label>
-            </div>
             {requirements.map((req) => (
               <div key={req.key} className="space-y-2">
                 <label
