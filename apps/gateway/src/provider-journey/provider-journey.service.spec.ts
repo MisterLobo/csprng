@@ -543,4 +543,29 @@ describe('provider-journey intake GET route (TKT-293i)', () => {
       await app.close();
     }
   });
+
+  // The GET forwards the Host slug — threads the Host-derived
+  // tenantSlug into the call context exactly like the POST, and a
+  // caller-supplied x-tenant-slug never survives the seam (the
+  // adapter overwrites it last from the context slug).
+  it('TestGetIntakeRequirementsForwardsHostSlug', async () => {
+    const { app, base, calls } = await startApp(async () => intakeBody);
+    try {
+      const res = await fetch(`${base}/providers/join/evidence`, {
+        method: 'GET',
+        headers: { 'x-tenant-slug': 'attacker-slug' },
+      });
+      expect(res.status).toBe(200);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.method).toBe('GetIntakeRequirements');
+      expect(calls[0]?.ctx.tenantSlug).toBe(TEST_TENANT_SLUG);
+      expect(calls[0]?.ctx.tenantSlug).not.toBe('attacker-slug');
+      const md = metadataForProviderJourney(
+        calls[0]?.ctx as ProviderJourneyCallContext,
+      );
+      expect(md.getMap()['x-tenant-slug']).toBe(TEST_TENANT_SLUG);
+    } finally {
+      await app.close();
+    }
+  });
 });

@@ -78,9 +78,9 @@ export class ProviderJoinEvidenceController {
   }
 
   /**
-   * GET /api/v1/providers/join/evidence (TKT-293i): read the
-   * platform-default intake requirement list for the
-   * unauthenticated provider-join page.
+   * GET /api/v1/providers/join/evidence (TKT-293i, TKT-331k):
+   * read the Host-derived tenant's intake requirement list for
+   * the unauthenticated provider-join page.
    *
    * Auth: none, mirroring the POST — no bearer required, none
    * verified, the `Authorization` header never consulted as
@@ -94,10 +94,16 @@ export class ProviderJoinEvidenceController {
    */
   @Get('providers/join/evidence')
   @HttpCode(200)
-  getIntakeRequirements(@Headers() headers: Record<string, string>) {
+  getIntakeRequirements(
+    @Headers() headers: Record<string, string>,
+    @Request() req: ExpressRequest,
+  ) {
+    const rawSlug = (req as unknown as Record<string, unknown>)['tenantSlug'];
+    const tenantSlug = typeof rawSlug === 'string' ? rawSlug : undefined;
     const ctx: ProviderJourneyCallContext = {
       requestId: headers['x-request-id']?.trim() || randomUUID(),
       bearerToken: undefined,
+      tenantSlug,
       deadlineMs: FORWARD_DEADLINE_MS,
     };
     return this.journey.getIntakeRequirements(ctx);

@@ -584,4 +584,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-331i](TKT-331i-provider-redemption-transport.md) | TKT-331i — Provider redemption transport (OPAQUE layering + gateway redemption route) | feature | backend, frontend | draft | P3 |
 | [TKT-331j](TKT-331j-wave2-invitations-profile-transport.md) | TKT-331j — Wave-2 invitations + provider profile transport | feature | backend, frontend | draft | P3 |
 | [TKT-332](TKT-332-anonymous-submit-evidence-slug-resolution.md) | Anonymous SubmitEvidence — Core-side in-process slug resolution (no new RPC) | bugfix | backend, security, architecture | in-progress | P1 |
-| [TKT-331k](TKT-331k-tenant-vertical-get-intake-requirements.md) | Tenant-vertical GetIntakeRequirements (mirror POST tenant resolution) | bugfix | backend, security, architecture | open | P1 |
+| [TKT-331k](TKT-331k-tenant-vertical-get-intake-requirements.md) | Tenant-vertical GetIntakeRequirements (mirror POST tenant resolution) | bugfix | backend, security, architecture | in-progress | P1 |

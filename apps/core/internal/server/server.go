@@ -1518,16 +1518,21 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 				}
 			}
 		}
+		var tenantIndustry providerjourney.TenantIndustryReader
+		if td, ok := tenantDir.(providerjourney.TenantIndustryReader); ok {
+			tenantIndustry = td
+		}
 		pjDeps = providerjourney.Deps{
-			Store:        store,
-			Blocks:       blocks,
-			Overrides:    overrides,
-			Settings:     settings,
-			Subject:      subject,
-			Verification: &providerjourney.BunVerificationWriter{},
-			Engine:       policy.NewEngine(),
-			OpenTenant:   tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir),
-			SealEmail:    sealEmail,
+			Store:          store,
+			Blocks:         blocks,
+			Overrides:      overrides,
+			Settings:       settings,
+			Subject:        subject,
+			Verification:   &providerjourney.BunVerificationWriter{},
+			Engine:         policy.NewEngine(),
+			OpenTenant:     tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir),
+			SealEmail:      sealEmail,
+			TenantIndustry: tenantIndustry,
 		}
 	}
 	providerv1.RegisterProviderJourneyServiceServer(grpcServer, providerjourney.NewService(pjDeps))

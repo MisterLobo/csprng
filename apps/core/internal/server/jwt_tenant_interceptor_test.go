@@ -551,6 +551,24 @@ func TestAnonymousDefaultSlugTakesPrecedenceOverHostSlug(t *testing.T) {
 	require.Empty(t, probe.authzTC.Roles)
 }
 
+// TestAnonymousGetIntakeDefaultSlugTakesPrecedence proves AC4:
+// the GET joins the same TKT-332 anonymous branch — when
+// DefaultTenantSlug is set it is resolved and attached and the
+// bogus Host slug is ignored entirely.
+func TestAnonymousGetIntakeDefaultSlugTakesPrecedence(t *testing.T) {
+	client, probe := newSubmitEvidenceClientWithDefault(t, testKnownSlug)
+
+	ctx := metadata.AppendToOutgoingContext(context.Background(), "x-tenant-slug", "bogus-host-slug-xyz")
+	resp, err := client.GetIntakeRequirements(ctx, &providerv1.GetIntakeRequirementsRequest{})
+	require.NoError(t, err, "an anonymous GetIntakeRequirements call with a default slug set must reach the handler")
+	require.NotNil(t, resp)
+	require.Equal(t, 1, probe.invocations, "the handler must have been invoked exactly once")
+	require.True(t, probe.authzSeen, "the default tenant context must be attached despite the bogus Host slug")
+	require.Equal(t, testSlugTenantID, probe.authzTC.TenantID, "the attached tenant is the default slug's tenant, not the Host slug's")
+	require.Equal(t, "", probe.authzTC.UserID)
+	require.Empty(t, probe.authzTC.Roles)
+}
+
 // TestAnonymousDefaultSlugUnresolvedFailsClosed proves the
 // fail-closed half of the amendment: a set-but-unresolvable
 // default slug attaches nothing, exactly like an unknown Host

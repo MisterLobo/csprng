@@ -19,6 +19,7 @@ import (
 	"github.com/csprng/core/internal/availability"
 	providerv1 "github.com/csprng/core/internal/grpc/pb/csprng/provider/v1"
 	"github.com/csprng/core/internal/policy"
+	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -76,6 +77,20 @@ type Deps struct {
 	// (TKT-331f). Nil fails ViewSubmissionEmail closed — an
 	// unaudited plaintext view must never succeed.
 	Audit audit.AuditLogger
+	// TenantIndustry reads the attached tenant's declared vertical
+	// (public.tenants.industry) for GetIntakeRequirements
+	// (TKT-331k). A nil reader fails the GET closed
+	// (UNAVAILABLE), never as a miss.
+	TenantIndustry TenantIndustryReader
+}
+
+// TenantIndustryReader is the tenant-vertical read seam for
+// GetIntakeRequirements (TKT-331k): exactly one method, the same
+// shape as authz's unexported industryReader. Production wires
+// *authz.BunTenantDirectory (from tenantDir in server.go); tests
+// inject a fake recording the tenant id it was handed.
+type TenantIndustryReader interface {
+	IndustryForTenant(tenantID uuid.UUID) (string, error)
 }
 
 // VerificationWriter is the verification-state persistence seam

@@ -100,7 +100,7 @@ AC3  curl POST same path with tenant_id body member  → exit 0, body contains I
 | TKT-331h | Collect + seal email at anonymous intake (proto + gateway + Core) — fills ADR-040 D3 r9 `email_lookup`/`encrypted_email` on `ProviderEvidenceSubmission` | draft | — |
 | TKT-331i | Provider redemption transport — OPAQUE ceremony layering under `acceptInvite` + gateway redemption route consuming `provider_redemption_tokens` via `RedeemProviderSubmission` (D7 Step 1/3, unbuilt Part 3) | draft | — |
 | TKT-331j | Wave-2 invitations + provider profile transport — 5 `NOT_YET_SERVED` removals (invitations ×3 + profile ×2) through proxy/gateway/Core existing handlers | draft | — |
-| TKT-331k | Tenant-vertical GetIntakeRequirements (mirror POST tenant resolution) — reparented from TKT-333 | draft | — |
+| TKT-331k | Tenant-vertical GetIntakeRequirements (mirror POST tenant resolution) — reparented from TKT-333 | in-progress | — |
 
 ## Files touched (TKT-331)
 

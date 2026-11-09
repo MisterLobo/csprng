@@ -62,6 +62,16 @@ func (p *probeProviderJourneyServer) SubmitEvidence(ctx context.Context, _ *prov
 	return &providerv1.SubmitEvidenceResponse{SubmissionId: "test-membership"}, nil
 }
 
+// GetIntakeRequirements records invocations identically, so the
+// TKT-331k GET anonymous-branch test can assert the attach state.
+func (p *probeProviderJourneyServer) GetIntakeRequirements(ctx context.Context, _ *providerv1.GetIntakeRequirementsRequest) (*providerv1.GetIntakeRequirementsResponse, error) {
+	p.invocations++
+	tc, ok := authz.TenantContextFrom(ctx)
+	p.authzSeen, p.authzTC = ok, tc
+	p.rlsTenantID, p.rlsSeen = db.TenantIDFromContext(ctx)
+	return &providerv1.GetIntakeRequirementsResponse{Vertical: "general", Attached: true}, nil
+}
+
 // newSubmitEvidenceClient stands up the production unary chain
 // over bufconn with the enlarged enforced set (SubmitEvidence is
 // no longer in it — ADR-040 D1) and the anonymous branch armed

@@ -387,7 +387,12 @@ func NewJWTClaimsTenantInterceptor(cfg JWTClaimsInterceptorConfig) grpc.UnarySer
 		// DefaultTenantSlug is set (dev posture), it IS the provided
 		// tenant context — resolve it and ignore the Host slug
 		// entirely; only when unset does Host-slug resolution apply.
-		if method == providerv1.ProviderJourneyService_SubmitEvidence_FullMethodName {
+		// TKT-331k: GetIntakeRequirements joins the same branch —
+		// it is unauthenticated end-to-end and shares the TKT-332
+		// resolution byte-for-byte, including DefaultTenantSlug
+		// precedence. It is NOT added to the enforced set below.
+		if method == providerv1.ProviderJourneyService_SubmitEvidence_FullMethodName ||
+			method == providerv1.ProviderJourneyService_GetIntakeRequirements_FullMethodName {
 			md, _ := metadata.FromIncomingContext(ctx)
 			slug := firstMetadataValue(md, "x-tenant-slug")
 			if cfg.DefaultTenantSlug != "" {
