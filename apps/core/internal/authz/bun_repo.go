@@ -138,6 +138,22 @@ func (r *BunMembershipRepository) LookupIdentity(ctx context.Context, ch TenantC
 	return r.TenantIdent.LookupIdentity(ctx, ch, loginID)
 }
 
+// TenantRolesByUserID implements TenantRolesByUserIDStore by
+// delegation to the injected tenant store, when that store carries
+// the capability. A delegate without it fails CLOSED
+// (ErrTenancyUnavailable) — the provider-identity fallback then
+// reports ok=false and the mint keeps today's behaviour.
+func (r *BunMembershipRepository) TenantRolesByUserID(ctx context.Context, ch TenantChannel, userID uuid.UUID) ([]Role, error) {
+	if r == nil || r.TenantIdent == nil {
+		return nil, fmt.Errorf("%w: repository has no tenant identity store", ErrTenancyUnavailable)
+	}
+	store, ok := r.TenantIdent.(TenantRolesByUserIDStore)
+	if !ok || store == nil {
+		return nil, fmt.Errorf("%w: repository lacks tenant roles read", ErrTenancyUnavailable)
+	}
+	return store.TenantRolesByUserID(ctx, ch, userID)
+}
+
 // EnsureIdentity delegates the tenant ceremony (see
 // TenantIdentityStore.EnsureIdentity).
 func (r *BunMembershipRepository) EnsureIdentity(ctx context.Context, req TenantEnrollment) (TenantIdentity, bool, error) {

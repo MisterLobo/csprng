@@ -521,6 +521,41 @@ func (s *InMemoryTenantIdentityStore) SeedIdentity(ch TenantChannel, loginID str
 	b.roles[userID] = append([]Role(nil), roles...)
 }
 
+// SeedTenantRolesForTest writes ACTIVE roles for a tenant-local user
+// id WITHOUT an ident row (test helper; NOT part of
+// TenantIdentityStore): the auto-released provider population, whose
+// grant has no ident row and is therefore invisible to the
+// ident-keyed reads. Named as test state because production writes
+// this row only through the auto-release transaction.
+func (s *InMemoryTenantIdentityStore) SeedTenantRolesForTest(ch TenantChannel, userID uuid.UUID, roles ...Role) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.bucket(ch).roles[userID] = append([]Role(nil), roles...)
+}
+
+// TenantRolesByUserID implements TenantRolesByUserIDStore: the
+// ACTIVE roles for one tenant-local user id inside one channel, with
+// NO ident-row requirement (the auto-released provider grant —
+// tenant_provider_identity.go).
+func (s *InMemoryTenantIdentityStore) TenantRolesByUserID(_ context.Context, ch TenantChannel, userID uuid.UUID) ([]Role, error) {
+	if s == nil {
+		return nil, fmt.Errorf("%w: no tenant identity store", ErrTenancyUnavailable)
+	}
+	if ch.IsZero() {
+		return nil, ErrNoTenantChannel
+	}
+	if userID == uuid.Nil {
+		return nil, ErrTenantIdentityNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.bySchema[ch.ScopeKey()]
+	if !ok {
+		return nil, nil
+	}
+	return append([]Role(nil), b.roles[userID]...), nil
+}
+
 // SeedTenantInvitation registers a tenant-bound invite row (test
 // helper; NOT part of TenantIdentityStore).
 func (s *InMemoryTenantIdentityStore) SeedTenantInvitation(ch TenantChannel, token string, row TenantInvitationRow) {

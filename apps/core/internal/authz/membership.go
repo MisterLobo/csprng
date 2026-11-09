@@ -409,6 +409,23 @@ func (r *InMemoryMembershipRepository) LookupIdentityByUserID(ctx context.Contex
 	return r.TenantIdent.LookupIdentityByUserID(ctx, ch, userID)
 }
 
+// TenantRolesByUserID implements TenantRolesByUserIDStore by
+// delegation to the injected tenant store, when that store carries
+// the capability. A delegate without it fails CLOSED
+// (ErrTenancyUnavailable) — the provider-identity fallback then
+// reports ok=false and the mint keeps today's behaviour, never a
+// degraded read.
+func (r *InMemoryMembershipRepository) TenantRolesByUserID(ctx context.Context, ch TenantChannel, userID uuid.UUID) ([]Role, error) {
+	if r == nil || r.TenantIdent == nil {
+		return nil, fmt.Errorf("%w: repository has no tenant identity store", ErrTenancyUnavailable)
+	}
+	store, ok := r.TenantIdent.(TenantRolesByUserIDStore)
+	if !ok || store == nil {
+		return nil, fmt.Errorf("%w: repository lacks tenant roles read", ErrTenancyUnavailable)
+	}
+	return store.TenantRolesByUserID(ctx, ch, userID)
+}
+
 // BlindIndexer implements BlindIndexProvider. Nil is returned as nil
 // rather than as a stub, so a caller that forgets to wire the capability
 // fails closed instead of resolving nothing and looking like a miss.

@@ -255,3 +255,108 @@ reach either fallback (ADR-025:111). No new role: `c.independent` per
 | `apps/web/src/app/provider/join/provider-join-wizard-component.tsx` | Wizard sends no audience | pending |
 | `apps/web/src/app/provider/join/page.wizard.spec.tsx` | Call assertions without audience arg | pending |
 | `docs/sessions/2026-11-09.md` | Session section appended | pending |
+
+## Live re-diagnosis (2026-11-09, post-TKT-335 `f1200532`)
+
+**Live trace — channel presented per leg, JWT roles before/after.** Full
+wizard path executed against the running dev stack (web :3000,
+gateway :3001, core :50051, signal :61666), fresh email
+`livediag403+<ts>@example.com`, empty-requirement intake (auto-release
+path):
+
+- Intake (anonymous `SubmitEvidence`, empty set) → auto-release wrote,
+  in `tenant_ggwp.memberships`: `c.independent` for user
+  `0937cd63-…` at 15:09:00 (the (tenant, email_lookup)-derived user
+  id) + active provider row.
+- Enroll (wizard password stage) → `c.consumer` for user
+  `7677571b-…` at 15:09:25 (the anchor-derived user id,
+  `DeriveTenantUserID(anchor, ggwp)`), ident row committed.
+- Leg 1 `GetRecord` (Signal → Core): `tenant_id` EMPTY (Signal
+  `records.rs` hardcodes `String::new()`), so channel-less →
+  derived ggwp (default slug) → consumer verifier served. Login
+  succeeded. `res.derived` was TRUE; no channel was presented.
+- Leg 2 `ExchangeAssertion` (gateway `loginFinish`, no `tenantId`
+  forwarded): `tenant_id` EMPTY → derived ggwp → mint SUCCEEDED
+  consumer-only. The TKT-335 `ind_` retry is gated on
+  `ErrNoTenancy`; with `err == nil` it never fired. JWT (read from
+  the live page's `csprng_auth_token` cookie): `sub=7677571b-…`,
+  `roles=["c.consumer"]`, `tenant_id=bdafd5a7-…` (ggwp).
+- Profile GET → HTTP 403 `provider role required`
+  (`authorize()`, providerjourney `service.go:177`): consumer JWT
+  + provider row keyed on the OTHER user id.
+
+**Root cause.** TKT-335's hermetic population (independent enroll in
+the `ind_` scope, nothing else) does not match the live wizard
+population: the provider grant lives in the SAME derived default-slug
+schema under the ADR-040 auto-release derivation — a second
+tenant-local user id (`DeriveAutoReleaseUserID(tenant, email_lookup)`,
+`providerjourney/auto_release.go:115`), with NO ident row, so the
+anchor-derivation identity read cannot see it
+(`LookupIdentityByUserID` requires the ident row). The dropped hop is
+the mint leg's post-mint step, not a presented channel, not
+`res.derived`, not the blind index (it resolved fine), not the
+bootstrap credential (separate, never the bearer).
+
+**The fix** (derived-channel only; no header reintroduced, no
+`authorize()` change, presented channels untouched):
+
+- `authz.DeriveAutoReleaseUserID` (new
+  `authz/tenant_provider_identity.go`) — the derivation, single-sourced;
+  `providerjourney.DeriveAutoReleaseUserID` now delegates to it.
+- `authz.TenantProviderIdentityForEmailInChannel` (same file):
+  email → blind tag → auto-release user id → ACTIVE memberships
+  roles in the same channel (new optional
+  `TenantRolesByUserIDStore` capability: Bun + InMemory stores,
+  delegated on both membership repositories, fail-closed when
+  unwired); returns the identity only when a provider-side role is
+  present.
+- `authz.MintForIdentity` (`authz/signal_envelope.go`): mint for a
+  pre-resolved identity; `MintForAssertion`'s channeled branch now
+  shares its tail.
+- Server hop (`server/auth_grpc.go`, after the TKT-335 retry):
+  when the derived-channel mint succeeded without a provider-side
+  role (`claimsHaveProviderSideRole`, `server/tenant_channel_wire.go`),
+  resolve the provider identity in the same channel and replace
+  the mint; any miss/failure keeps the first mint unchanged.
+
+**Hermetic evidence.** New
+`TestAutoReleasedProviderMintReplacesConsumerMint`
+(`server/independent_login_test.go`): consumer enroll + seeded
+auto-release grant → leg 1 serves the consumer verifier → leg 2
+mints `roles=["c.independent"]`, `sub=<auto-release user id>`,
+tenant = the derived channel; clearing the grant mints consumer
+unchanged. `TestIndependentEmailLogsInEndToEnd` and
+`TestProfileCarrier_GetWizardRoleLegs` still PASS.
+
+**Live evidence (after fix).** Core rebuilt by the running air
+watcher; fresh wizard run (`livefix403+<ts>@example.com`):
+profile stage renders `Provider Profile` with NO `Permission denied`;
+minted JWT: `sub=dfb93262-…`, `roles=["c.independent"]`,
+`tenant_id=bdafd5a7-…` (ggwp); DB confirms `tenant_ggwp.memberships`
+holds `c.independent` for `dfb93262-…` at 15:17:55.
+
+**QA gates.** `go test ./internal/authz/` ok (skipping the 2
+pre-existing venue-dependent tests); `go test
+./internal/providerjourney/` ok; `go test ./internal/server/`
+shows exactly the 5 failures TKT-335 already recorded as
+pre-existing on HEAD (2 `TestStoreWrappedKeys*LiveVenue`, 2
+`TestComposedSearch*`, `TestEnrollmentWiringTenantOrphanStaysUnservable`);
+`go vet` exit 0 on the three touched packages; `go tool
+staticcheck -checks SA1019` shows only the 1 pre-existing finding
+(`provider_embeddings_writer.go:187`, untouched file); `gofmt -l`
+clean on all touched files. Onboarding/tenant-journey and TKT-125
+untouched.
+
+### Decision log (live re-diagnosis, appended)
+
+| Date | Decision | Reasoning |
+| ---- | -------- | --------- |
+| 2026-11-09 | Fix at the mint hop (ExchangeAssertion post-mint step), not in `TenantIdentityForEmailInChannel` | The provider grant has no ident row, so the ident-keyed resolution cannot see it at any call site; widening that resolver would change every caller's contract (incl. the verifier read) for ONE population. The mint hop owns the tenancy decision and already carries the TKT-335 derived-channel precedent, so the replacement lives there, gated identically. |
+| 2026-11-09 | Replace (not union) the mint when a provider identity resolves | `GetProviderProfile` resolves the provider row by JWT subject (`ResolveProviderBySubject`: WHERE user_id = subject); a union-roles JWT on the consumer subject authorizes and then misses the provider row. Replacing the mint makes sub, roles and provider row one identity — the same one live bookkeeping already stores. |
+| 2026-11-09 | Derivation moved into authz with a delegating wrapper, not duplicated | Two implementations of the same convergence key would silently fork the user id (sha256 preimage-format drift). `providerjourney.DeriveAutoReleaseUserID` stays the name callers know, and delegates. |
+
+### Audit (live re-diagnosis, appended)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-11-09 | backend-dev | Live repro (full wizard, fresh email) + hermetic regression test + live re-verify; QA gates (authz/providerjourney suites ok; server suite = TKT-335's 5 pre-existing failures only; vet/staticcheck/gofmt per Verification above) | Fix landed; commit follows by explicit pathspec with `Refs: TKT-335`, never pushed; foreign paths untouched |

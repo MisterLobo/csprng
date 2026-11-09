@@ -112,3 +112,86 @@ func TestIndependentEmailLogsInEndToEnd(t *testing.T) {
 	require.Equal(t, codes.Unauthenticated, grpcCodeOf(t, err),
 		"leg 2's denial must be the generic one — not Unavailable, which would read as an outage")
 }
+
+// TestAutoReleasedProviderMintReplacesConsumerMint is the live
+// re-diagnosis regression (2026-11-09, after TKT-335): the wizard's
+// provider grant lives in the SAME derived default-slug channel
+// under the (tenant, email_lookup)-derived user id the ADR-040
+// auto-release wrote — beside, not instead of, the ceremony's
+// anchor-derived c.consumer identity. The mint leg resolved only
+// the anchor derivation, succeeded consumer-only, and the TKT-335
+// ErrNoTenancy-gated retry never fired (live: JWT roles
+// [c.consumer], tenant ggwp, profile GET 403). The derived-channel
+// mint must replace the consumer mint with the provider identity
+// when the same channel holds a provider-side grant under the
+// second derivation; a consumer-only release must not change it.
+func TestAutoReleasedProviderMintReplacesConsumerMint(t *testing.T) {
+	t.Setenv(authz.PIIReadSwitchEnv, "1")
+	fx := newChannelWireFixture(t, "acme", true)
+	ctx := context.Background()
+
+	const email = "wizard-live@example.com"
+	verifier := []byte("opaque-envelope-from-consumer-ceremony")
+
+	fx.srv.enroll.Deps.SoloAudit = &authz.RecordingSoloAuditSink{}
+
+	// The ceremony enrolls a consumer in the default-slug tenant —
+	// the live wizard shape (PutRecord derives consumer; the
+	// provider grant arrives via auto-release, not enrollment).
+	_, err := authz.Enroll(ctx, fx.srv.enroll.Deps, authz.EnrollmentRequest{
+		Email:    email,
+		Audience: authz.AudienceConsumer,
+		AppSlug:  "acme",
+		Record:   verifier,
+	})
+	require.NoError(t, err, "consumer enrollment must succeed")
+
+	u, ok := fx.users.Find(email)
+	require.True(t, ok, "the ceremony must leave the anchor row for routing")
+	fx.repo.SeedUser(authz.User{ID: u.ID, Email: u.Email})
+	tag := "test-hmac:" + authz.NormalizeEmail(email)
+	fx.repo.SeedUserLookup(u.ID, tag)
+
+	// The ADR-040 auto-release grant: c.independent under the
+	// (tenant, email_lookup)-derived user id in the SAME channel,
+	// with NO ident row (live: tenant_ggwp.memberships).
+	ch, err := authz.ResolveTenantChannel(ctx, fx.tenants, fx.slug)
+	require.NoError(t, err)
+	require.Equal(t, fx.tid, ch.TenantID)
+	providerUID := authz.DeriveAutoReleaseUserID(ch.TenantID.String(), tag)
+	fx.ident.SeedTenantRolesForTest(ch, providerUID, authz.RoleIndependent)
+
+	// ---- Leg 1: the consumer verifier still serves the login. ----
+	read, err := fx.srv.GetRecord(ctx, &signalv1.GetRecordRequest{Sub: email})
+	require.NoError(t, err)
+	require.True(t, read.GetFound(), "leg 1 must serve the consumer verifier")
+	require.Equal(t, verifier, read.GetRecord())
+
+	// ---- Leg 2: the mint must carry the provider identity. ----
+	authSvc, _ := testAuthService()
+	authSvc.Repo = fx.repo
+	authSrv := &AuthGRPCServer{Svc: authSvc, Tenants: fx.tenants, DefaultAppSlug: "acme"}
+
+	minted, err := authSrv.ExchangeAssertion(ctx, &authv1.ExchangeAssertionRequest{
+		Assertion: assertionFor(t, email),
+	})
+	require.NoError(t, err, "leg 2 must mint for the dual-derivation human")
+	require.Equal(t, []string{string(authz.RoleIndependent)}, minted.GetRoles(),
+		"leg 2 must replace the consumer mint with the provider grant")
+	require.Equal(t, providerUID.String(), minted.GetSubject(),
+		"the JWT subject must be the provider identity (profile resolution keys on it)")
+	require.Equal(t, ch.TenantID.String(), minted.GetTenantId(),
+		"the provider mint stays in the derived default-slug channel")
+	require.NotEmpty(t, minted.GetToken())
+
+	// ---- The negative: consumer-only (no provider grant) mints
+	// consumer unchanged — the fallback must not fire. ----
+	fx.ident.SeedTenantRolesForTest(ch, providerUID) // clear the grant
+	minted2, err := authSrv.ExchangeAssertion(ctx, &authv1.ExchangeAssertionRequest{
+		Assertion: assertionFor(t, email),
+	})
+	require.NoError(t, err)
+	require.Contains(t, minted2.GetRoles(), string(authz.RoleConsumer),
+		"without a provider grant the mint must stay consumer")
+	require.NotContains(t, minted2.GetRoles(), string(authz.RoleIndependent))
+}

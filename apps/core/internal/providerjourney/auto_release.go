@@ -31,7 +31,6 @@ package providerjourney
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"time"
@@ -112,10 +111,12 @@ WHERE submission_key = ? AND status = 'pending_review'
 // membership. The derivation is a convergence key only; the
 // anchor ceremony at link click (ADR-040 D7 Step 3) remains the
 // identity event.
+//
+// Delegates to authz.DeriveAutoReleaseUserID, the single source: the
+// login mint reproduces this same derivation to find the
+// auto-released grant (tenant_provider_identity.go).
 func DeriveAutoReleaseUserID(tenantID, emailLookup string) uuid.UUID {
-	sum := sha256.Sum256([]byte(tenantID + "\x00" + emailLookup))
-	id, _ := uuid.FromBytes(sum[:16])
-	return id
+	return authz.DeriveAutoReleaseUserID(tenantID, emailLookup)
 }
 
 // autoReleaseSlugForUser mirrors authz.providerSlugForUser

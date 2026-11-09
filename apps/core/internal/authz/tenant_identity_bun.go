@@ -685,6 +685,32 @@ func (s *BunTenantIdentityStore) LookupIdentityByUserID(ctx context.Context, ch 
 	return out, nil
 }
 
+// TenantRolesByUserID implements TenantRolesByUserIDStore: the
+// ACTIVE roles for one tenant-local user id inside one channel,
+// with NO ident-row requirement — the memberships read alone
+// (tenantActiveRoles). The auto-released provider grant has no
+// ident row, so this is the only read that can see it
+// (tenant_provider_identity.go). No roles is an empty list, not an
+// error: the caller decides whether that qualifies.
+func (s *BunTenantIdentityStore) TenantRolesByUserID(ctx context.Context, ch TenantChannel, userID uuid.UUID) ([]Role, error) {
+	if userID == uuid.Nil {
+		return nil, ErrTenantIdentityNotFound
+	}
+	var roles []Role
+	err := s.withTenantHandle(ctx, ch, func(handle *bun.DB) error {
+		r, rErr := tenantActiveRoles(ctx, handle, userID)
+		if rErr != nil {
+			return rErr
+		}
+		roles = r
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return roles, nil
+}
+
 // EnsureIdentity implements TenantIdentityStore: the idempotent
 // per-tenant ceremony, in one transaction.
 func (s *BunTenantIdentityStore) EnsureIdentity(ctx context.Context, req TenantEnrollment) (TenantIdentity, bool, error) {

@@ -139,6 +139,23 @@ func blindIndexerOfRepo(repo authz.MembershipRepository) authz.BlindIndexer {
 	return p.BlindIndexer()
 }
 
+// claimsHaveProviderSideRole reports whether minted claims carry
+// any provider-side role (c.provider / c.independent) — the roles
+// GetProviderProfile's authorize() admits (matrix.go IsProviderSide).
+// A nil Claims reads as lacking, so the provider-identity fallback
+// fires for any mint that could not authorize the profile GET.
+func claimsHaveProviderSideRole(claims *authz.Claims) bool {
+	if claims == nil {
+		return false
+	}
+	for _, r := range claims.Roles {
+		if authz.Role(r).IsProviderSide() {
+			return true
+		}
+	}
+	return false
+}
+
 // logChannelDenied warns about a presented-but-unusable channel.
 
 // channelResolution is the outcome of deciding a request's regime: the

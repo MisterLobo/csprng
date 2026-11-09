@@ -220,6 +220,27 @@ func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.Exch
 			token, claims, err = authz.MintForAssertion(authz.WithTenantChannel(ctx, indCh), assertion, a.Svc.Mint, a.Svc.Repo)
 		}
 	}
+	if err == nil && res.derived && !claimsHaveProviderSideRole(claims) {
+		// Live re-diagnosis (2026-11-09, after TKT-335): the mint
+		// SUCCEEDED but consumer-only. The wizard's provider grant
+		// lives in the SAME derived channel under the (tenant,
+		// email_lookup)-derived user id the ADR-040 auto-release
+		// wrote (tenant_ggwp.memberships: c.independent beside the
+		// ceremony's anchor-derived c.consumer) — a second
+		// deterministic derivation of the same human, with no
+		// ident row, so the anchor-derivation read above cannot
+		// see it and the TKT-335 retry (gated on ErrNoTenancy)
+		// never fires. A replaced, provider-side mint is the
+		// only shape profile GET authorizes. Derived channel
+		// only: a presented channel stays authoritative.
+		if ch, ok := authz.TenantChannelFrom(res.ctx); ok {
+			if ident, ok := authz.TenantProviderIdentityForEmailInChannel(res.ctx, ch, assertion.Subject, blindIndexerOfRepo(a.Svc.Repo), a.Svc.Repo); ok {
+				if tok2, claims2, merr := authz.MintForIdentity(res.ctx, ident, a.Svc.Mint); merr == nil {
+					token, claims = tok2, claims2
+				}
+			}
+		}
+	}
 	if err != nil {
 		authLogWarn("auth grpc exchange: denied",
 			zap.String("fingerprint", authz.TokenFingerprint(string(raw))))

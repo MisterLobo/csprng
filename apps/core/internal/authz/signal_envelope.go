@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
 )
 
 // Signal HMAC-bytes assertion envelope (TKT-070 reconciliation).
@@ -299,7 +298,6 @@ func MintForAssertion(ctx context.Context, a *Assertion, mint MintConfig, repo M
 		sub      string
 	)
 	if ch, ok := TenantChannelFrom(ctx); ok {
-		var err error
 		// TKT-202: ONE resolution serves both the tenancy and the
 		// subject. These were two reads, the second keyed on
 		// `a.Subject` — which is an EMAIL for a C-side login, and the
@@ -310,11 +308,7 @@ func MintForAssertion(ctx context.Context, a *Assertion, mint MintConfig, repo M
 		if identErr != nil {
 			return "", nil, identErr
 		}
-		tenantID, roles, err = deriveTenancyFor(ident)
-		if err != nil {
-			return "", nil, err
-		}
-		sub = ident.UserID.String()
+		return MintForIdentity(ctx, ident, mint)
 	} else {
 		uid, err := resolveSubjectUID(ctx, a.Subject, repo)
 		if err != nil {
@@ -327,6 +321,47 @@ func MintForAssertion(ctx context.Context, a *Assertion, mint MintConfig, repo M
 		sub = uid.String()
 	}
 	raw, err := MintCoreJWT(sub, tenantID, roles, mint)
+	if err != nil {
+		return "", nil, err
+	}
+	vcfg := ValidateConfig{
+		ExpectedAudience: mint.Audience,
+		ExpectedIssuer:   mint.Issuer,
+		Now:              mint.Now,
+	}
+	if mint.Transit != nil {
+		if mint.VerificationKeyFunc != nil {
+			vcfg.KeyFunc = mint.VerificationKeyFunc
+		} else {
+			return "", nil, fmt.Errorf("authz: Transit armed but no VerificationKeyFunc configured")
+		}
+	} else if len(mint.Keys) > 0 {
+		vcfg.KeyFunc = KeyFuncForSecrets(mint.Keys)
+	} else {
+		vcfg.Secret = mint.Secret
+	}
+	claims, err := ValidateClaims(raw, vcfg)
+	if err != nil {
+		return "", nil, fmt.Errorf("authz: minted token failed validation: %w", err)
+	}
+	return raw, claims, nil
+}
+
+// MintForIdentity mints a Core JWT for a PRE-RESOLVED tenant
+// identity (same minter discipline as MintForAssertion's tail:
+// deriveTenancyFor → MintCoreJWT → ValidateClaims). Its caller
+// resolved the identity through a different derivation than the
+// assertion-subject path — the live wizard population, whose
+// provider grant sits under the (tenant, email_lookup)-derived
+// user id in the SAME derived channel (tenant_provider_identity.go).
+// The mint remains server-side-only: the identity is derived from
+// the authenticated email, never presented.
+func MintForIdentity(ctx context.Context, ident TenantIdentity, mint MintConfig) (string, *Claims, error) {
+	tenantID, roles, err := deriveTenancyFor(ident)
+	if err != nil {
+		return "", nil, err
+	}
+	raw, err := MintCoreJWT(ident.UserID.String(), tenantID, roles, mint)
 	if err != nil {
 		return "", nil, err
 	}
