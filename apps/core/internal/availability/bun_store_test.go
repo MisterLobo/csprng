@@ -42,6 +42,28 @@ func TestBunStoreFailsClosedWithoutDBOrTenant(t *testing.T) {
 	}
 }
 
+// TestMapStoreErrorPreservesSettingsNotFound is the regression for the
+// ListAvailability 503 (TKT-342): mapStoreError wrapped ErrSettingsNotFound
+// inside ErrStoreUnavailable via %v, so errors.Is(err, ErrSettingsNotFound)
+// was false and a provider with no settings row got codes.Unavailable
+// (HTTP 503) instead of "no settings". The sentinel must pass through
+// unchanged, like the sibling NotFound sentinels, and must NOT be
+// reclassified as store-unavailable.
+func TestMapStoreErrorPreservesSettingsNotFound(t *testing.T) {
+	mapped := mapStoreError(ErrSettingsNotFound)
+	if !errors.Is(mapped, ErrSettingsNotFound) {
+		t.Fatalf("mapStoreError(ErrSettingsNotFound)=%v, want ErrSettingsNotFound identity", mapped)
+	}
+	if errors.Is(mapped, ErrStoreUnavailable) {
+		t.Fatalf("mapStoreError(ErrSettingsNotFound)=%v, must not be ErrStoreUnavailable", mapped)
+	}
+	// Wrapped form: the sentinel carried inside a fmt wrap must survive too.
+	wrapped := mapStoreError(fmt.Errorf("bun select: %w", ErrSettingsNotFound))
+	if !errors.Is(wrapped, ErrSettingsNotFound) {
+		t.Fatalf("mapStoreError(wrapped ErrSettingsNotFound)=%v, want sentinel identity", wrapped)
+	}
+}
+
 // TestBunStoreQueriesCompareUUIDNatively is the regression for the interim
 // ::text workaround TKT-153 was committed to retiring. A cast on either side
 // of a provider-key comparison makes providers_pkey and the provider-leading

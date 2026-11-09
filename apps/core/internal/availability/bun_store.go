@@ -606,7 +606,7 @@ func databaseDateString(value time.Time) string {
 var ErrProviderKeyTypeUnconverged = errors.New("availability: tenant provider keys are not uniformly uuid")
 
 func mapStoreError(err error) error {
-	if errors.Is(err, ErrProviderNotFound) || errors.Is(err, ErrOverrideNotFound) || errors.Is(err, ErrBlockNotFound) || errors.Is(err, ErrStoreUnavailable) || errors.Is(err, ErrScheduleTooLarge) || errors.Is(err, ErrSnapshotIdentityUnavailable) {
+	if errors.Is(err, ErrProviderNotFound) || errors.Is(err, ErrOverrideNotFound) || errors.Is(err, ErrBlockNotFound) || errors.Is(err, ErrSettingsNotFound) || errors.Is(err, ErrStoreUnavailable) || errors.Is(err, ErrScheduleTooLarge) || errors.Is(err, ErrSnapshotIdentityUnavailable) {
 		return err
 	}
 	var pgErr *pgconn.PgError
