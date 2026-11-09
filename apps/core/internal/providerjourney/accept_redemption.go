@@ -18,9 +18,19 @@
 // what minted the anchor identity; the record it produced
 // travels on this call and is validated here (present, bounded)
 // so the accept proceeds through the ceremony layering rather
-// than accepting a token alone. Every refusal — unknown, used,
+// than accepting a token alone. Every refusal — unknown,
 // expired, unbindable, or record-less — is the one generic
 // NotFound shape: no caller can distinguish them.
+//
+// Same-token idempotency (user ruling 2026-11-09): a repeat of
+// the SAME bare token after that token's row was consumed
+// returns the same already-accepted shape instead of refusing —
+// the retry is the same bearer asserting again, so it recalls
+// the first outcome without consuming again and without
+// creating a second identity. A DIFFERENT token is never
+// recalled: it goes through the ordinary validate + consume
+// path and refuses with the generic shape unless it is itself a
+// fresh, valid row.
 package providerjourney
 
 import (
@@ -172,10 +182,35 @@ func (s *Service) AcceptRedemption(ctx context.Context, req *providerv1.AcceptRe
 
 	// Validate + consume atomically (single-use); the returned
 	// row carries the email_lookup the anchor identity binds.
+	// Same-token recall: if the seam refused because this exact
+	// token's row is already consumed, and the row is still
+	// unexpired and bindable, the repeat is the same bearer
+	// asserting again — return the already-accepted shape
+	// without consuming again. Any other refusal (unknown,
+	// expired, unbindable) keeps the generic shape; a different
+	// token never recalls this token's outcome.
 	store := NewBunRedemptionTokenStore(handle)
 	rec, err := authz.RedeemProviderSubmissionRecord(ctx, store, tokenHash)
 	if err != nil || rec == nil || rec.EmailLookup == "" {
+		if recalled := recallConsumedToken(ctx, store, tokenHash); recalled {
+			return &providerv1.AcceptRedemptionResponse{Accepted: true}, nil
+		}
 		return nil, status.Error(codes.NotFound, "invite not found")
 	}
 	return &providerv1.AcceptRedemptionResponse{Accepted: true}, nil
+}
+
+// recallConsumedToken reports whether tokenHash names a row that
+// was already consumed, is still inside its expiry window, and
+// carries the email_lookup binding — the same-token repeat case.
+// It only reads: the row is never consumed again, so a recall
+// cannot double-consume or mint a second identity. Every other
+// state (missing row, expired, unbindable, store error) is
+// false, and the caller keeps the generic refusal.
+func recallConsumedToken(ctx context.Context, store authz.RedemptionTokenStore, tokenHash string) bool {
+	rec, err := store.FindTokenByHash(ctx, tokenHash)
+	if err != nil || rec == nil {
+		return false
+	}
+	return rec.ConsumedAt != nil && rec.ExpiresAt.After(time.Now()) && rec.EmailLookup != ""
 }

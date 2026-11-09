@@ -183,6 +183,10 @@ func seedToken(store *acceptFakeStore, bare, emailLookup string, expiresAt time.
 
 // TKT-331i — Token-only accept succeeds: no JWT, only the
 // redemption token; the row is consumed atomically (single-use).
+// Same-token repeat (user ruling 2026-11-09): the second accept
+// with the SAME bare token recalls the already-accepted shape
+// instead of refusing — one consumed row, the consumed_at
+// untouched by the recall, and no second row created.
 func TestAcceptRedemptionTokenOnlySucceeds(t *testing.T) {
 	tenantID := uuid.New()
 	store := &acceptFakeStore{tokens: map[string]*acceptFakeToken{}}
@@ -199,33 +203,80 @@ func TestAcceptRedemptionTokenOnlySucceeds(t *testing.T) {
 	if !resp.GetAccepted() {
 		t.Fatal("accepted = false, want true")
 	}
-	if store.tokens[hashToken("bare-token-good")].consumedAt == nil {
+	consumedAt := store.tokens[hashToken("bare-token-good")].consumedAt
+	if consumedAt == nil {
 		t.Fatal("accept did not consume the token")
 	}
-	// Single-use: the same accept again refuses.
-	if _, err := svc.AcceptRedemption(acceptCtx(tenantID), &providerv1.AcceptRedemptionRequest{
+	// Same token again: success-shaped recall, not a refusal.
+	resp, err = svc.AcceptRedemption(acceptCtx(tenantID), &providerv1.AcceptRedemptionRequest{
 		RedemptionToken: "bare-token-good",
 		Record:          []byte("opaque-record"),
-	}); status.Code(err) != codes.NotFound {
-		t.Fatalf("second accept: want NotFound, got %v", err)
+	})
+	if err != nil {
+		t.Fatalf("same-token repeat: %v", err)
+	}
+	if !resp.GetAccepted() {
+		t.Fatal("same-token repeat: accepted = false, want true")
+	}
+	if got := store.tokens[hashToken("bare-token-good")].consumedAt; got == nil || !got.Equal(*consumedAt) {
+		t.Fatal("same-token repeat re-consumed the token")
+	}
+	if len(store.tokens) != 1 {
+		t.Fatalf("same-token repeat created a second token row: %d rows", len(store.tokens))
 	}
 }
 
-// TKT-331i — Missing, invalid, consumed, and expired tokens all
-// refuse with the one generic NotFound shape: no oracle.
+// Same-token idempotent, different-token refused: after a
+// successful accept, a repeat of the SAME token succeeds, but a
+// different token (unknown, or expired) entering the accept path
+// still gets the one generic NotFound shape, and the refusal
+// consumes nothing.
+func TestAcceptRedemptionSameTokenIdempotentDifferentTokenRefused(t *testing.T) {
+	tenantID := uuid.New()
+	store := &acceptFakeStore{tokens: map[string]*acceptFakeToken{}}
+	seedToken(store, "bare-token-a", "tag-1", time.Now().Add(time.Hour), nil)
+	seedToken(store, "bare-token-expired", "tag-1", time.Now().Add(-time.Hour), nil)
+	svc := newAcceptSvc(store)
+
+	for i := 0; i < 2; i++ {
+		resp, err := svc.AcceptRedemption(acceptCtx(tenantID), &providerv1.AcceptRedemptionRequest{
+			RedemptionToken: "bare-token-a",
+			Record:          []byte("opaque-record"),
+		})
+		if err != nil || !resp.GetAccepted() {
+			t.Fatalf("accept #%d: resp=%v err=%v, want success", i+1, resp, err)
+		}
+	}
+	for _, bare := range []string{"bare-token-never-minted", "bare-token-expired"} {
+		if _, err := svc.AcceptRedemption(acceptCtx(tenantID), &providerv1.AcceptRedemptionRequest{
+			RedemptionToken: bare,
+			Record:          []byte("opaque-record"),
+		}); status.Code(err) != codes.NotFound || status.Convert(err).Message() != "invite not found" {
+			t.Fatalf("different token %q: want generic NotFound 'invite not found', got %v", bare, err)
+		}
+	}
+	if got := store.tokens[hashToken("bare-token-expired")].consumedAt; got != nil {
+		t.Fatal("different-token refusal consumed the expired row")
+	}
+	if len(store.tokens) != 2 {
+		t.Fatalf("want exactly the 2 seeded rows, got %d", len(store.tokens))
+	}
+}
+
+// TKT-331i — Missing, invalid, and expired tokens all refuse
+// with the one generic NotFound shape: no oracle. A pre-consumed
+// token is no longer a refusal case: it is the same-token
+// recall case (see TestAcceptRedemptionTokenOnlySucceeds).
 func TestAcceptRedemptionRefusalsGeneric(t *testing.T) {
 	tenantID := uuid.New()
 	store := &acceptFakeStore{tokens: map[string]*acceptFakeToken{}}
-	consumed := time.Now().Add(-time.Minute)
-	seedToken(store, "bare-token-used", "tag-1", time.Now().Add(time.Hour), &consumed)
 	seedToken(store, "bare-token-expired", "tag-1", time.Now().Add(-time.Hour), nil)
 	svc := newAcceptSvc(store)
 
 	cases := map[string]*providerv1.AcceptRedemptionRequest{
-		"missing":  {RedemptionToken: "", Record: []byte("r")},
-		"invalid":  {RedemptionToken: "bare-token-never-minted", Record: []byte("r")},
-		"consumed": {RedemptionToken: "bare-token-used", Record: []byte("r")},
-		"expired":  {RedemptionToken: "bare-token-expired", Record: []byte("r")},
+		"missing": {RedemptionToken: "", Record: []byte("r")},
+		"invalid": {RedemptionToken: "bare-token-never-minted", Record: []byte("r")},
+		"expired": {RedemptionToken: "bare-token-expired", Record: []byte("r")},
 	}
 	for name, req := range cases {
 		_, err := svc.AcceptRedemption(acceptCtx(tenantID), req)
