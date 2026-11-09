@@ -270,7 +270,10 @@ export function ProviderJoinWizard() {
       setCachedToken(tokenResult.token);
       await establishServerSession(tokenResult.token, tokenResult.expires_in);
 
-      await providerApi.acceptInvite(redemptionToken);
+      await providerApi.acceptInvite(
+        redemptionToken,
+        finishResult.registrationRecord,
+      );
 
       setStage('profile');
     } catch (err) {

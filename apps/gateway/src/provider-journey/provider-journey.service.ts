@@ -21,6 +21,7 @@ import type {
   PutProviderSettingsResponse,
   SubmitEvidenceRequest,
   SubmitEvidenceResponse,
+  AcceptRedemptionResponse,
   GetIntakeRequirementsResponse,
   UpdateAvailabilityBlockRequest,
   UpdateAvailabilityOverrideRequest,
@@ -331,6 +332,26 @@ export class ProviderJourneyService {
       { email: body.email, evidence: body.evidence },
       ctx,
     );
+  }
+
+  /**
+   * Redeem one provider redemption token (TKT-331i).
+   *
+   * Forwards `{token, record}` on the generic `invoke` seam — the
+   * bare token travels only in the path-derived argument and the
+   * OPAQUE record only in the body; neither is ever logged (the
+   * service log records the method + request id only). The
+   * caller's context carries `bearerToken: undefined`
+   * (token-as-credential, anonymous branch). Success is
+   * `{accepted: true}`; Core's generic refusal passes through
+   * `mapError` as the one generic shape.
+   */
+  acceptRedemption(
+    token: string,
+    record: string,
+    ctx: ProviderJourneyCallContext,
+  ): Promise<AcceptRedemptionResponse> {
+    return this.forward('AcceptRedemption', { token, record }, ctx);
   }
 
   /**

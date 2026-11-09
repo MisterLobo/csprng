@@ -72,7 +72,18 @@ const NOT_YET_SERVED = {
  */
 const EVIDENCE_PATH = '/providers/join/evidence';
 
-function isDeferredPath(clientPath: string): boolean {
+function isDeferredPath(clientPath: string, method: string): boolean {
+  // TKT-331i: POST /invitations/:token/accept is served by the
+  // gateway redemption route, so it is the one `/invitations/*`
+  // path that forwards upstream. Every other invitations path
+  // (context, decline) stays deferred until TKT-331j lands.
+  // Auth posture (pinned at landing): the redemption leg keeps the
+  // session-cookie gate — the wizard establishes the server
+  // session (POST /api/auth/session) before acceptInvite, so the
+  // call arrives authenticated; no no-auth exception is added.
+  if (method === 'POST' && /^\/invitations\/[^/]+\/accept$/.test(clientPath)) {
+    return false;
+  }
   return (
     clientPath.startsWith('/invitations/') ||
     clientPath.startsWith('/providers/') ||
@@ -139,7 +150,7 @@ async function forward(
     return respond(UNAUTHENTICATED, 401);
   }
 
-  if (!isNoAuthException && isDeferredPath(clientPath)) {
+  if (!isNoAuthException && isDeferredPath(clientPath, method)) {
     return respond({ ...NOT_YET_SERVED, request_id: requestId }, 404);
   }
 

@@ -195,12 +195,15 @@ export const providerApi = {
     });
   },
   // NOT_YET_SERVED — invitations wave-2 deferral owned by TKT-293 (ceremony ruling + x-app-slug; parent Risks open questions #1 and #2, wave 2 only).
-  async acceptInvite(token: string): Promise<{ accepted: boolean }> {
+  async acceptInvite(
+    token: string,
+    record: string,
+  ): Promise<{ accepted: boolean }> {
     return request<{ accepted: boolean }>(
       `/invitations/${encode(token)}/accept`,
       {
         method: 'POST',
-        body: {},
+        body: { record },
       },
     );
   },

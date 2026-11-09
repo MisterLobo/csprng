@@ -319,6 +319,29 @@ describe('provider-journey proxy (TKT-293c)', () => {
     expect(capturedCalls).toHaveLength(0);
   });
 
+  it('forwards the redemption route — POST /invitations/:token/accept forwards upstream with the bearer, no 404', async () => {
+    upstreamPlan = { status: 200, body: { accepted: true } };
+    const { request, context } = journeyRequest(
+      'POST',
+      '/invitations/tok123/accept',
+      { cookie: COOKIE_VALUE, body: { record: 'cmVjb3Jk' } },
+    );
+
+    const response = await POST(request, context);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ accepted: true });
+    expect(capturedCalls).toHaveLength(1);
+    expect(capturedCalls[0].method).toBe('POST');
+    expect(capturedCalls[0].url).toBe(
+      'http://gateway.test:3001/api/v1/invitations/tok123/accept',
+    );
+    expect(capturedCalls[0].headers['Authorization']).toBe(
+      `Bearer ${COOKIE_VALUE}`,
+    );
+    expect(capturedCalls[0].body).toBe(JSON.stringify({ record: 'cmVjb3Jk' }));
+  });
+
   it('TestProxyEvidencePostNeedsNoCookie — POST providers/join/evidence with no cookie reaches upstream, no Authorization header', async () => {
     upstreamPlan = {
       status: 200,

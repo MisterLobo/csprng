@@ -30,6 +30,8 @@ import {
   type PutProviderSettingsResponse as ProtoPutSettingsResponse,
   type SubmitEvidenceRequest as ProtoSubmitEvidenceRequest,
   type SubmitEvidenceResponse as ProtoSubmitEvidenceResponse,
+  type AcceptRedemptionRequest as ProtoAcceptRedemptionRequest,
+  type AcceptRedemptionResponse as ProtoAcceptRedemptionResponse,
   type GetIntakeRequirementsResponse as ProtoGetIntakeRequirementsResponse,
   type UpdateAvailabilityBlockRequest as ProtoUpdateBlockRequest,
   type UpdateAvailabilityBlockResponse as ProtoUpdateBlockResponse,
@@ -42,6 +44,7 @@ import type {
   ProviderSettings,
   SubmitEvidenceRequest,
   SubmitEvidenceResponse,
+  AcceptRedemptionResponse,
   GetIntakeRequirementsResponse,
 } from './dto';
 import type { ProviderJourneyCallContext } from './provider-journey.service';
@@ -233,6 +236,7 @@ export function providerJourneyMethodNames(): string[] {
     'UpdateAvailabilityOverride',
     'DeleteAvailabilityOverride',
     'SubmitEvidence',
+    'AcceptRedemption',
     'GetIntakeRequirements',
   ];
 }
@@ -299,6 +303,8 @@ export class ProviderJourneyGrpcBackend
         return this.deleteAvailabilityOverride(payload, ctx) as Promise<T>;
       case 'SubmitEvidence':
         return this.submitEvidence(payload, ctx) as Promise<T>;
+      case 'AcceptRedemption':
+        return this.acceptRedemption(payload, ctx) as Promise<T>;
       case 'GetIntakeRequirements':
         return this.getIntakeRequirements(payload, ctx) as Promise<T>;
       default:
@@ -607,6 +613,40 @@ export class ProviderJourneyGrpcBackend
           ? { redemption_token: response.redemptionToken }
           : {}),
       };
+    });
+  }
+
+  /**
+   * `AcceptRedemption` on `csprng.provider.v1` (TKT-331i): forwards
+   * the bare token from the path and the OPAQUE record from the
+   * body. The record arrives base64-framed on the REST edge and is
+   * decoded to bytes here (same edge framing as the auth slice and
+   * the tenant-journey accept); an absent/empty record decodes to
+   * zero bytes so Core's record-less refusal applies unchanged.
+   * The token is never logged — the caller's context carries
+   * `bearerToken: undefined` (token-as-credential, anonymous
+   * branch), so the adapter sets `x-request-id` plus the forced
+   * `x-tenant-slug` and omits `authorization` entirely. Success is
+   * the single `{accepted}` shape; every refusal passes through
+   * the service layer's generic envelope.
+   */
+  private async acceptRedemption(
+    payload: unknown,
+    ctx: ProviderJourneyCallContext,
+  ): Promise<AcceptRedemptionResponse> {
+    const body = (payload ?? {}) as Record<string, unknown>;
+    const record = asString(body['record']);
+    const request: ProtoAcceptRedemptionRequest = {
+      redemptionToken: asString(body['token']),
+      record: record ? Buffer.from(record, 'base64') : new Uint8Array(0),
+    };
+    return this.call('AcceptRedemption', ctx, async (metadata) => {
+      const response: ProtoAcceptRedemptionResponse = await firstValueFrom(
+        this.journey
+          .acceptRedemption(request, metadata)
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return { accepted: response.accepted };
     });
   }
 

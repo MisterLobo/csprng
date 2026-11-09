@@ -205,3 +205,29 @@ export interface GetIntakeRequirementsResponse {
   missing: string[];
   attached: boolean;
 }
+
+/**
+ * POST /api/v1/invitations/:token/accept request body (TKT-331i).
+ *
+ * The bare redemption token travels in the path only; it is never
+ * placed in the body, a header, or a log event (ADR-040 URL
+ * posture). `record` is the OPAQUE registration record produced by
+ * the client's enroll ceremony, base64-framed on the REST edge
+ * (same framing as the auth slice) and decoded to bytes by the
+ * gRPC adapter. Extra top-level body keys are transport noise,
+ * ignored here, and never forwarded.
+ */
+export interface AcceptRedemptionRequest {
+  record: string;
+}
+
+/**
+ * POST /api/v1/invitations/:token/accept → 200 (TKT-331i).
+ *
+ * Success is the single `{accepted: true}` shape; every Core
+ * refusal (unknown/used/expired/record-less) passes through the
+ * service layer's generic envelope unchanged.
+ */
+export interface AcceptRedemptionResponse {
+  accepted: boolean;
+}

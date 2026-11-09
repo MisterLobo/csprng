@@ -7,6 +7,7 @@ import {
 } from './backends';
 import { ProviderJourneyController } from './provider-journey.controller';
 import { ProviderJoinEvidenceController } from './provider-join-evidence.controller';
+import { ProviderRedemptionController } from './provider-redemption.controller';
 import {
   PROVIDER_JOURNEY_BACKEND,
   ProviderJourneyService,
@@ -97,7 +98,11 @@ function serviceIdentityConfigFromEnv(): ServiceIdentityConfig {
       },
     ]),
   ],
-  controllers: [ProviderJourneyController, ProviderJoinEvidenceController],
+  controllers: [
+    ProviderJourneyController,
+    ProviderJoinEvidenceController,
+    ProviderRedemptionController,
+  ],
   providers: [
     ProviderJourneyService,
     {
