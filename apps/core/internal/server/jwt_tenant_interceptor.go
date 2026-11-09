@@ -197,6 +197,12 @@ func NewAvailabilityBookingSearchEnforcedMethodSet() map[string]struct{} {
 		// anonymous slug branch in NewJWTClaimsTenantInterceptor
 		// below and is deliberately absent from the enforced set.
 		providerv1.ProviderJourneyService_DeleteAvailabilityOverride_FullMethodName: {},
+		// TKT-331j: the wave-2 profile carrier reads the JWT-claims
+		// TenantContext (tenantID) and resolves the caller via the
+		// subject binding, so both RPCs are authenticated like the
+		// sibling reads — deliberately NOT the anonymous slug branch.
+		providerv1.ProviderJourneyService_GetProviderProfile_FullMethodName:  {},
+		providerv1.ProviderJourneyService_SaveProviderProfile_FullMethodName: {},
 	}
 }
 

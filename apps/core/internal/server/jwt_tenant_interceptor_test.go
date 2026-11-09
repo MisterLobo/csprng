@@ -429,10 +429,11 @@ func TestEnforcedSetCoversSearchService(t *testing.T) {
 
 func TestEnforcedSetCoversEachService(t *testing.T) {
 	set := NewAvailabilityBookingSearchEnforcedMethodSet()
-	// 18, not 19: ADR-040 D1 (TKT-331b) removed SubmitEvidence
+	// 20, not 19: ADR-040 D1 (TKT-331b) removed SubmitEvidence
 	// from the enforced set — it is anonymous and takes the
-	// x-tenant-id branch instead.
-	require.Len(t, set, 18)
+	// x-tenant-id branch instead. TKT-331j then added the two
+	// authenticated wave-2 profile RPCs (Get/SaveProviderProfile).
+	require.Len(t, set, 20)
 
 	mustContain := []string{
 		availv1.AvailabilityService_QuerySlots_FullMethodName,
@@ -453,6 +454,8 @@ func TestEnforcedSetCoversEachService(t *testing.T) {
 		providerv1.ProviderJourneyService_CreateAvailabilityOverride_FullMethodName,
 		providerv1.ProviderJourneyService_UpdateAvailabilityOverride_FullMethodName,
 		providerv1.ProviderJourneyService_DeleteAvailabilityOverride_FullMethodName,
+		providerv1.ProviderJourneyService_GetProviderProfile_FullMethodName,
+		providerv1.ProviderJourneyService_SaveProviderProfile_FullMethodName,
 	}
 	for _, m := range mustContain {
 		_, ok := set[m]
@@ -481,6 +484,8 @@ func TestProviderJourneyEnforcedSet(t *testing.T) {
 		providerv1.ProviderJourneyService_CreateAvailabilityOverride_FullMethodName,
 		providerv1.ProviderJourneyService_UpdateAvailabilityOverride_FullMethodName,
 		providerv1.ProviderJourneyService_DeleteAvailabilityOverride_FullMethodName,
+		providerv1.ProviderJourneyService_GetProviderProfile_FullMethodName,
+		providerv1.ProviderJourneyService_SaveProviderProfile_FullMethodName,
 	} {
 		_, ok := set[m]
 		require.True(t, ok, "provider journey RPC %s must be enforced", m)

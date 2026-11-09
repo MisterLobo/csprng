@@ -43,8 +43,8 @@ func profileToProto(profile authz.ProviderProfile) *providerv1.ProviderProfileRe
 	}
 }
 
-// GetProfile returns the caller's own provider profile.
-func (s *Service) GetProfile(ctx context.Context, _ *providerv1.GetProviderProfileRequest) (*providerv1.ProviderProfileResponse, error) {
+// GetProviderProfile returns the caller's own provider profile.
+func (s *Service) GetProviderProfile(ctx context.Context, _ *providerv1.GetProviderProfileRequest) (*providerv1.ProviderProfileResponse, error) {
 	p, err := s.authorize(ctx)
 	if err != nil {
 		return nil, err
@@ -63,10 +63,10 @@ func (s *Service) GetProfile(ctx context.Context, _ *providerv1.GetProviderProfi
 	return profileToProto(profile), nil
 }
 
-// SaveProfile upserts the caller's own provider profile. Any
+// SaveProviderProfile upserts the caller's own provider profile. Any
 // client-supplied tenant/provider id is ignored — the wire carries
 // neither, and both are derived server-side above.
-func (s *Service) SaveProfile(ctx context.Context, req *providerv1.SaveProviderProfileRequest) (*providerv1.ProviderProfileResponse, error) {
+func (s *Service) SaveProviderProfile(ctx context.Context, req *providerv1.SaveProviderProfileRequest) (*providerv1.ProviderProfileResponse, error) {
 	p, err := s.authorize(ctx)
 	if err != nil {
 		return nil, err

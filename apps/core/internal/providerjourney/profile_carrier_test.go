@@ -36,7 +36,7 @@ func TestProfileCarrier_SaveThenGetRoundTrip(t *testing.T) {
 	svc, providerID := carrierSvc(t, authz.NewInMemoryProfileStore())
 	ctx := ctxFor("tenant-a", "user-1", authz.RoleProvider)
 
-	saved, err := svc.SaveProfile(ctx, &providerv1.SaveProviderProfileRequest{
+	saved, err := svc.SaveProviderProfile(ctx, &providerv1.SaveProviderProfileRequest{
 		DisplayName:  "Dr. Ada",
 		Bio:          "Math tutor",
 		AvatarUrl:    "https://cdn.example/a.png",
@@ -51,7 +51,7 @@ func TestProfileCarrier_SaveThenGetRoundTrip(t *testing.T) {
 	require.Equal(t, []string{"SAT Prep", "Math"}, saved.GetServiceTypes())
 	require.Equal(t, "America/New_York", saved.GetTimezone())
 
-	got, err := svc.GetProfile(ctx, &providerv1.GetProviderProfileRequest{})
+	got, err := svc.GetProviderProfile(ctx, &providerv1.GetProviderProfileRequest{})
 	require.NoError(t, err)
 	require.Equal(t, saved, got)
 	_ = providerID
@@ -61,12 +61,12 @@ func TestProfileCarrier_NilStoreFailsClosed(t *testing.T) {
 	svc, _ := carrierSvc(t, nil)
 	ctx := ctxFor("tenant-a", "user-1", authz.RoleProvider)
 
-	_, err := svc.GetProfile(ctx, &providerv1.GetProviderProfileRequest{})
+	_, err := svc.GetProviderProfile(ctx, &providerv1.GetProviderProfileRequest{})
 	st, ok := status.FromError(err)
 	require.True(t, ok)
 	require.Equal(t, codes.Unavailable, st.Code())
 
-	_, err = svc.SaveProfile(ctx, &providerv1.SaveProviderProfileRequest{DisplayName: "X"})
+	_, err = svc.SaveProviderProfile(ctx, &providerv1.SaveProviderProfileRequest{DisplayName: "X"})
 	st, ok = status.FromError(err)
 	require.True(t, ok)
 	require.Equal(t, codes.Unavailable, st.Code())
@@ -76,8 +76,32 @@ func TestProfileCarrier_MissingProfileIsNotFound(t *testing.T) {
 	svc, _ := carrierSvc(t, authz.NewInMemoryProfileStore())
 	ctx := ctxFor("tenant-a", "user-1", authz.RoleProvider)
 
-	_, err := svc.GetProfile(ctx, &providerv1.GetProviderProfileRequest{})
+	_, err := svc.GetProviderProfile(ctx, &providerv1.GetProviderProfileRequest{})
 	st, ok := status.FromError(err)
 	require.True(t, ok)
 	require.Equal(t, codes.NotFound, st.Code())
+}
+
+// TestProviderProfileRPCWiring drives Save/Get through the generated
+// ProviderJourneyServiceServer interface — the exact surface
+// RegisterProviderJourneyServiceServer dispatches on. Before the
+// TKT-331j wiring fix the carrier methods were named GetProfile /
+// SaveProfile, so the embedded Unimplemented server answered these
+// RPCs with codes.Unimplemented; this test fails on that shape.
+func TestProviderProfileRPCWiring(t *testing.T) {
+	svc, _ := carrierSvc(t, authz.NewInMemoryProfileStore())
+	var server providerv1.ProviderJourneyServiceServer = svc
+	ctx := ctxFor("tenant-a", "user-1", authz.RoleProvider)
+
+	saved, err := server.SaveProviderProfile(ctx, &providerv1.SaveProviderProfileRequest{
+		DisplayName:  "Dr. Ada",
+		ServiceTypes: []string{"SAT Prep"},
+		Timezone:     "America/New_York",
+	})
+	require.NoError(t, err, "SaveProviderProfile must not return UNIMPLEMENTED")
+	require.Equal(t, "Dr. Ada", saved.GetDisplayName())
+
+	got, err := server.GetProviderProfile(ctx, &providerv1.GetProviderProfileRequest{})
+	require.NoError(t, err, "GetProviderProfile must not return UNIMPLEMENTED")
+	require.Equal(t, saved, got)
 }
