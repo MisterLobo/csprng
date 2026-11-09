@@ -54,6 +54,8 @@ export const FORWARD_DEADLINE_MS = 5000;
 export interface ProviderJourneyCallContext {
   requestId: string;
   bearerToken: string | undefined;
+  /** Middleware-resolved tenant UUID for `x-tenant-id` (TKT-331c, ADR-040 D2a). Never a caller value. */
+  tenantId?: string | undefined;
   appSlug?: string | undefined;
   enrollAudience?: string | undefined;
   inviteToken?: string | undefined;

@@ -8,7 +8,6 @@ import {
 } from './backends';
 import { ProviderJourneyController } from './provider-journey.controller';
 import { ProviderJoinEvidenceController } from './provider-join-evidence.controller';
-import { ServiceIdentityProvider } from './service-identity';
 import {
   FORWARD_DEADLINE_MS,
   PROVIDER_JOURNEY_BACKEND,
@@ -17,10 +16,19 @@ import {
   type ProviderJourneyCallContext,
 } from './provider-journey.service';
 
-function fakeServiceIdentity(): ServiceIdentityProvider {
-  return {
-    getToken: async () => 'test-service-token',
-  } as ServiceIdentityProvider;
+/** Middleware-resolved tenant UUID the test fixture stamps on req (TKT-331c). */
+const TEST_TENANT_ID = '11111111-1111-1111-1111-111111111111';
+/** Caller-supplied x-tenant-id value the gateway must never forward. */
+const CALLER_TENANT_ID = '99999999-9999-9999-9999-999999999999';
+
+/** Stamp the middleware-resolved tenant, as TenantContextMiddleware would. */
+function stampTenant(
+  req: { tenantId?: string },
+  _res: unknown,
+  next: () => void,
+): void {
+  req.tenantId = TEST_TENANT_ID;
+  next();
 }
 
 function ctx(
@@ -57,6 +65,7 @@ describe('provider-journey gateway module (TKT-293a)', () => {
     const moduleRef = await builder.compile();
     const app = moduleRef.createNestApplication();
     app.setGlobalPrefix('api');
+    app.use(stampTenant as never);
     await app.listen(0);
     const address = app.getHttpServer().address() as AddressInfo;
     const base = `http://127.0.0.1:${address.port}/api/v1/provider`;
@@ -213,16 +222,13 @@ describe('provider-journey evidence route (TKT-293e)', () => {
       providers: [
         ProviderJourneyService,
         { provide: PROVIDER_JOURNEY_BACKEND, useValue: fakeBackend },
-        {
-          provide: ServiceIdentityProvider,
-          useValue: fakeServiceIdentity(),
-        },
       ],
     });
     builder.setLogger(new ConsoleLogger({ json: false, colors: false }));
     const moduleRef = await builder.compile();
     const app = moduleRef.createNestApplication();
     app.setGlobalPrefix('api');
+    app.use(stampTenant as never);
     await app.listen(0);
     const address = app.getHttpServer().address() as AddressInfo;
     const base = `http://127.0.0.1:${address.port}/api/v1`;
@@ -245,12 +251,12 @@ describe('provider-journey evidence route (TKT-293e)', () => {
   // GET read on the same path; PUT/PATCH/DELETE remain unregistered.)
   it('TestEvidenceRouteExistsWithPostMethod', async () => {
     const { app, base } = await startApp(async () => ({
-      membership_id: 'm-1',
+      submission_id: 's-1',
     }));
     try {
       const res = await postEvidence(base, { evidence: { k: 'v' } });
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ membership_id: 'm-1' });
+      expect(await res.json()).toEqual({ submission_id: 's-1' });
       for (const method of ['PUT', 'PATCH', 'DELETE']) {
         const other = await fetch(`${base}/providers/join/evidence`, {
           method,
@@ -266,7 +272,7 @@ describe('provider-journey evidence route (TKT-293e)', () => {
   // keys reaches the seam as exactly { evidence }.
   it('TestEvidenceDtoForwardsOnlyTheEvidenceMap', async () => {
     const { app, base, calls } = await startApp(async () => ({
-      membership_id: 'm-1',
+      submission_id: 's-1',
     }));
     try {
       const res = await postEvidence(base, {
@@ -285,19 +291,46 @@ describe('provider-journey evidence route (TKT-293e)', () => {
   });
 
   // TestEvidenceRouteRequiresNoBearer — a request with no Authorization
-  // header reaches the seam (not 401), and the gateway presents its
-  // service identity as the bearer (TKT-293j).
+  // header reaches the seam (not 401), and the gateway presents no
+  // service identity either (TKT-331c removes the TKT-293j token on
+  // this path): the context carries bearerToken: undefined.
   it('TestEvidenceRouteRequiresNoBearer', async () => {
     const { app, base, calls } = await startApp(async () => ({
-      membership_id: 'm-1',
+      submission_id: 's-1',
     }));
     try {
       const res = await postEvidence(base, { evidence: { k: 'v' } });
       expect(res.status).toBe(200);
-      expect(calls[0]?.ctx.bearerToken).toBe('test-service-token');
+      expect(calls[0]?.ctx.bearerToken).toBeUndefined();
+      expect(calls[0]?.ctx.tenantId).toBe(TEST_TENANT_ID);
     } finally {
       await app.close();
     }
+  });
+
+  // TestMetadataTenancyOverwrite — a caller-supplied x-tenant-id never
+  // survives the seam: the resolved (middleware) tenant always wins,
+  // whether the request is threaded through or only the validated
+  // context tenantId is carried (TKT-331c, ADR-040 D2a).
+  it('TestMetadataTenancyOverwrite', () => {
+    const callerReq = {
+      tenantId: TEST_TENANT_ID,
+      headers: { 'x-tenant-id': CALLER_TENANT_ID },
+    } as unknown as Parameters<typeof metadataForProviderJourney>[1];
+    const viaReq = metadataForProviderJourney(
+      ctx({ tenantId: TEST_TENANT_ID }),
+      callerReq,
+    );
+    expect(viaReq.getMap()['x-tenant-id']).toBe(TEST_TENANT_ID);
+    expect(viaReq.getMap()['x-tenant-id']).not.toBe(CALLER_TENANT_ID);
+    const viaCtx = metadataForProviderJourney(
+      ctx({ tenantId: TEST_TENANT_ID }),
+    );
+    expect(viaCtx.getMap()['x-tenant-id']).toBe(TEST_TENANT_ID);
+    const callerOnly = metadataForProviderJourney(ctx(), {
+      headers: { 'x-tenant-id': CALLER_TENANT_ID },
+    } as unknown as Parameters<typeof metadataForProviderJourney>[1]);
+    expect(callerOnly.getMap()['x-tenant-id']).toBeUndefined();
   });
 
   // TestEvidenceEnvelopeNeverRelaysDownstreamBody — a downstream error body
@@ -358,7 +391,7 @@ describe('provider-journey evidence route (TKT-293e)', () => {
   });
 
   // TestEvidenceMissingBackendIs503 — no backend ⇒ 503 upstream_unavailable,
-  // never a fabricated membership_id.
+  // never a fabricated submission_id.
   it('TestEvidenceMissingBackendIs503', async () => {
     const service = new ProviderJourneyService(null);
     try {
@@ -369,7 +402,7 @@ describe('provider-journey evidence route (TKT-293e)', () => {
       expect(httpErr.getStatus()).toBe(503);
       const body = httpErr.getResponse() as Record<string, unknown>;
       expect(body['code']).toBe('upstream_unavailable');
-      expect(body).not.toHaveProperty('membership_id');
+      expect(body).not.toHaveProperty('submission_id');
     }
   });
 
@@ -377,7 +410,7 @@ describe('provider-journey evidence route (TKT-293e)', () => {
   // adapter; an absent one is resolved (non-empty).
   it('TestEvidenceRequestIdPropagates', async () => {
     const { app, base, calls } = await startApp(async () => ({
-      membership_id: 'm-1',
+      submission_id: 's-1',
     }));
     try {
       const supplied = await postEvidence(
@@ -392,7 +425,7 @@ describe('provider-journey evidence route (TKT-293e)', () => {
       );
       const headers = md.getMap();
       expect(headers['x-request-id']).toBe('req-supplied');
-      expect(headers['authorization']).toBe('Bearer test-service-token');
+      expect(headers['authorization']).toBeUndefined();
 
       const absent = await postEvidence(base, { evidence: { k: 'v' } });
       expect(absent.status).toBe(200);
@@ -428,16 +461,13 @@ describe('provider-journey intake GET route (TKT-293i)', () => {
       providers: [
         ProviderJourneyService,
         { provide: PROVIDER_JOURNEY_BACKEND, useValue: fakeBackend },
-        {
-          provide: ServiceIdentityProvider,
-          useValue: fakeServiceIdentity(),
-        },
       ],
     });
     builder.setLogger(new ConsoleLogger({ json: false, colors: false }));
     const moduleRef = await builder.compile();
     const app = moduleRef.createNestApplication();
     app.setGlobalPrefix('api');
+    app.use(stampTenant as never);
     await app.listen(0);
     const address = app.getHttpServer().address() as AddressInfo;
     const base = `http://127.0.0.1:${address.port}/api/v1`;

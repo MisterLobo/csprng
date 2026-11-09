@@ -250,9 +250,10 @@ message SubmitEvidenceRequest {
 }
 
 message SubmitEvidenceResponse {
-  // The caller's membership identifier (parent contract 16
-  // {membershipId} in proto snake_case).
-  string membership_id = 1;
+  // The pending submission record identifier (TKT-331c rename per
+  // ADR-040 D6; the value is the record's id, never a membership id —
+  // no membership row exists pre-approval).
+  string submission_id = 1;
 }
 
 message GetIntakeRequirementsRequest {

@@ -1,9 +1,17 @@
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { randomUUID } from 'node:crypto';
 import { AppModule } from './app/app.module';
 import { SubdomainMiddleware } from './subdomain.middleware';
 import { AuthMiddleware } from './auth/auth.middleware';
-import { TenantContextMiddleware } from './tenant-context.middleware';
+import {
+  TenantContextMiddleware,
+  type TenantResolver,
+} from './tenant-context.middleware';
+import {
+  TenantJourneyService,
+  FORWARD_DEADLINE_MS as TENANT_FORWARD_DEADLINE_MS,
+} from './tenant-journey/tenant-journey.service';
 import { gatewayGrpcServerOptions } from './grpc/grpc-options';
 
 export const DEFAULT_HTTP_PORT = 3001;
@@ -40,10 +48,29 @@ async function bootstrap() {
   // Tenant context middleware (TKT-129 Gateway B): resolves tenantSlug to
   // tenantId via Core (Core stays tenant authority — no local table/cache)
   // and attaches it for downstream x-tenant-id gRPC metadata. Registered
-  // AFTER SubdomainMiddleware so tenantSlug is populated first. Runs in
-  // slug-forwarding mode until a TENANT_RESOLVER is wired (service-layer
-  // resolution via Core GetTenant); fail-closed throughout.
-  const tenantContextMiddleware = new TenantContextMiddleware(undefined);
+  // AFTER SubdomainMiddleware so tenantSlug is populated first. The
+  // Core-backed TENANT_RESOLVER (TKT-331c) resolves slug → tenant UUID
+  // via Core TenantJourney GetTenant on every request — no local table,
+  // no cache. It never throws: resolution failure leaves tenantId
+  // undefined and the evidence route fails closed with a generic denial
+  // (fail-closed throughout).
+  const tenantJourney = app.get(TenantJourneyService);
+  const tenantResolver: TenantResolver = {
+    resolveSlugToId: async (slug: string) => {
+      try {
+        const tenant = await tenantJourney.getTenant(slug, {
+          requestId: randomUUID(),
+          caller: { bearerToken: undefined, hasCredentials: false },
+          idempotencyKey: undefined,
+          deadlineMs: TENANT_FORWARD_DEADLINE_MS,
+        });
+        return tenant.id;
+      } catch {
+        return undefined;
+      }
+    },
+  };
+  const tenantContextMiddleware = new TenantContextMiddleware(tenantResolver);
   app.use(tenantContextMiddleware.use.bind(tenantContextMiddleware));
 
   const port = parsePort(process.env.PORT, DEFAULT_HTTP_PORT);

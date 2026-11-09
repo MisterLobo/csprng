@@ -59,7 +59,7 @@ func (p *probeProviderJourneyServer) SubmitEvidence(ctx context.Context, _ *prov
 	tc, ok := authz.TenantContextFrom(ctx)
 	p.authzSeen, p.authzTC = ok, tc
 	p.rlsTenantID, p.rlsSeen = db.TenantIDFromContext(ctx)
-	return &providerv1.SubmitEvidenceResponse{MembershipId: "test-membership"}, nil
+	return &providerv1.SubmitEvidenceResponse{SubmissionId: "test-membership"}, nil
 }
 
 // newSubmitEvidenceClient stands up the production unary chain

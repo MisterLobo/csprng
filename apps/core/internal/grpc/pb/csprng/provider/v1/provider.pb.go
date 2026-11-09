@@ -1596,9 +1596,10 @@ func (x *SubmitEvidenceRequest) GetEvidence() map[string]string {
 
 type SubmitEvidenceResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The caller's membership identifier (parent contract 16
-	// {membershipId} in proto snake_case).
-	MembershipId  string `protobuf:"bytes,1,opt,name=membership_id,json=membershipId,proto3" json:"membership_id,omitempty"`
+	// The pending submission record identifier (TKT-331c rename per
+	// ADR-040 D6; the value is the record's id, never a membership id —
+	// no membership row exists pre-approval).
+	SubmissionId  string `protobuf:"bytes,1,opt,name=submission_id,json=submissionId,proto3" json:"submission_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1633,9 +1634,9 @@ func (*SubmitEvidenceResponse) Descriptor() ([]byte, []int) {
 	return file_csprng_provider_v1_provider_proto_rawDescGZIP(), []int{26}
 }
 
-func (x *SubmitEvidenceResponse) GetMembershipId() string {
+func (x *SubmitEvidenceResponse) GetSubmissionId() string {
 	if x != nil {
-		return x.MembershipId
+		return x.SubmissionId
 	}
 	return ""
 }
@@ -1948,7 +1949,7 @@ const file_csprng_provider_v1_provider_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"=\n" +
 	"\x16SubmitEvidenceResponse\x12#\n" +
-	"\rmembership_id\x18\x01 \x01(\tR\fmembershipId\"\x1e\n" +
+	"\rsubmission_id\x18\x01 \x01(\tR\fsubmissionId\"\x1e\n" +
 	"\x1cGetIntakeRequirementsRequest\"W\n" +
 	"\x13EvidenceRequirement\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +

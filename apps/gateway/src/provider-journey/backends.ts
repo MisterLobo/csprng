@@ -8,6 +8,8 @@ import {
 import { Metadata, status } from '@grpc/grpc-js';
 import { firstValueFrom, TimeoutError, timeout } from 'rxjs';
 import type { ClientGrpc } from '@nestjs/microservices';
+import type { Request } from 'express';
+import { tenantMetadataFor } from '../tenant-context.middleware';
 import {
   PROVIDER_JOURNEY_SERVICE_NAME,
   type AvailabilityBlock as ProtoAvailabilityBlock,
@@ -90,9 +92,19 @@ export class ProviderJourneyBackendError extends Error {
  * when present and omitted entirely when absent (never an empty header).
  * Request-id travels as `x-request-id`; the companion keys travel when
  * present. No local verification happens here.
+ *
+ * Forced tenancy (TKT-331c, ADR-040 D2a): the resolved tenant is merged
+ * via `tenantMetadataFor` LAST, immediately before return, so the
+ * resolved value always wins. `tenantMetadataFor` reads only
+ * `req.tenantId` — never a caller-supplied `x-tenant-id` header — so a
+ * caller value can never survive this seam. When no typed request is
+ * threaded through, the validated `ctx.tenantId` is the fallback source;
+ * a missing resolved tenant yields no `x-tenant-id` at all (Core denies
+ * generically, never forwards a partial tenancy).
  */
 export function metadataForProviderJourney(
   ctx: ProviderJourneyCallContext,
+  req?: Request,
 ): Metadata {
   const metadata = new Metadata();
   metadata.set('x-request-id', ctx.requestId);
@@ -110,6 +122,12 @@ export function metadataForProviderJourney(
   }
   if (ctx.idempotencyKey) {
     metadata.set('x-idempotency-key', ctx.idempotencyKey);
+  }
+  const tenantEntries = req
+    ? tenantMetadataFor(req)
+    : tenantMetadataFor({ tenantId: ctx.tenantId } as unknown as Request);
+  for (const [key, value] of Object.entries(tenantEntries)) {
+    metadata.set(key, value);
   }
   return metadata;
 }
@@ -550,12 +568,13 @@ export class ProviderJourneyGrpcBackend
   }
 
   /**
-   * `SubmitEvidence` on `csprng.provider.v1` (TKT-293e): forwards exactly
-   * the `{evidence}` map and converts the generated proto response field
-   * `membershipId` → REST `membership_id`, mirroring
-   * `toRestBlock`/`toRestSettings`. The caller's context carries no
-   * bearer, so `metadataForProviderJourney` sets `x-request-id` and omits
-   * `authorization` entirely.
+   * `SubmitEvidence` on `csprng.provider.v1` (TKT-293e, renamed in
+   * TKT-331c): forwards exactly the `{evidence}` map and converts the
+   * generated proto response field `submissionId` → REST
+   * `submission_id`, mirroring `toRestBlock`/`toRestSettings`. The
+   * caller's context carries no bearer, so
+   * `metadataForProviderJourney` sets `x-request-id` plus the forced
+   * `x-tenant-id` and omits `authorization` entirely.
    */
   private async submitEvidence(
     payload: unknown,
@@ -571,7 +590,7 @@ export class ProviderJourneyGrpcBackend
           .submitEvidence(request, metadata)
           .pipe(timeout({ each: ctx.deadlineMs })),
       );
-      return { membership_id: response.membershipId };
+      return { submission_id: response.submissionId };
     });
   }
 

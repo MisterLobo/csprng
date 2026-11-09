@@ -89,8 +89,8 @@ func detectTenantSpoof(ctx context.Context, req *providerv1.SubmitEvidenceReques
 // SubmitEvidence validates the evidence bundle and creates (or
 // idempotently returns) the pending-review record. Status
 // mapping (ticket §4, as re-modelled by ADR-040): OK + the
-// pending record's id on success (the proto field is still
-// membership_id until TKT-331d's rename ripple lands); NOT_FOUND
+// pending record's id on success (the proto field is
+// submission_id, renamed from membership_id in TKT-331c); NOT_FOUND
 // "not found" — the generic miss, byte-identical for absent and
 // unresolvable tenancy — when the interceptor attached no
 // tenancy; INVALID_ARGUMENT for an invalid bundle or a
@@ -171,7 +171,7 @@ func (s *Service) SubmitEvidence(ctx context.Context, req *providerv1.SubmitEvid
 		if existing, found, findErr := findPendingSubmission(ctx, handle, submissionKey); findErr != nil {
 			return nil, status.Error(codes.Unavailable, "verification store unavailable")
 		} else if found {
-			return &providerv1.SubmitEvidenceResponse{MembershipId: existing}, nil
+			return &providerv1.SubmitEvidenceResponse{SubmissionId: existing}, nil
 		}
 	}
 
@@ -191,12 +191,12 @@ func (s *Service) SubmitEvidence(ctx context.Context, req *providerv1.SubmitEvid
 		// error would name the first submission's existence).
 		if !keyless {
 			if existing, found, findErr := findPendingSubmission(ctx, handle, submissionKey); findErr == nil && found {
-				return &providerv1.SubmitEvidenceResponse{MembershipId: existing}, nil
+				return &providerv1.SubmitEvidenceResponse{SubmissionId: existing}, nil
 			}
 		}
 		return nil, status.Error(codes.Unavailable, "verification store unavailable")
 	}
-	return &providerv1.SubmitEvidenceResponse{MembershipId: record.ID.String()}, nil
+	return &providerv1.SubmitEvidenceResponse{SubmissionId: record.ID.String()}, nil
 }
 
 // firstMetadataValueForEvidence returns the first non-empty

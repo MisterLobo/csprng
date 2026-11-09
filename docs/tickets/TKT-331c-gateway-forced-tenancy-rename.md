@@ -5,9 +5,9 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, frontend
-- **Status:** open
+- **Status:** in-progress
 - **Responsible agent:** backend-dev
-- **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
+- **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-09
 - **Linked sessions:** `docs/sessions/2026-11-09.md`
 
@@ -64,14 +64,20 @@ The gateway presents no service identity on `SubmitEvidence` and forces tenancy 
 | 2026-11-09 | Pass-2 fix: one wiring option committed (middleware-resolved tenantId, TENANT_RESOLVER wired), service-layer GetTenant rejected; field committed as submission_id; generated stubs added; QA gate scoped TS | An either/or in Scope and AC2 lets the implementer pick the contract at landing, which is invented-if-built. One option plus one field name makes every bar executable as written. | Keeping the either/or — rejected: not mechanically checkable. Keeping the field-name escape — rejected: the wire name is a contract. |
 | 2026-11-09 | Pass-3 fix (technical #3): supersedes the first Decision-log row above, which still reads service-layer GetTenant as a kept-open fallback — the committed wiring option is middleware-resolved tenantId with TENANT_RESOLVER wired, and GetTenant is rejected, not open. | The Scope bullet already commits the middleware option; leaving an earlier row describing GetTenant as "viable fallback, kept open" contradicts Scope and invites the implementer to pick the rejected option. Append-only rule: the old row stays, this row names it as superseded. | Leaving the contradiction — rejected: two live readings of the contract. Editing the old row — rejected: decision logs are append-only. |
 | 2026-11-09 | Pass-3 promotion: dual ACCEPT (technical ACCEPT grade A-, lifecycle ACCEPT) at fix commit 7fa1a4b7; family promoted draft to open, pass 3 of max 10 | Both lanes accepted at HEAD after the pass-3 residual fixes landed (AC4 escape probe, Plan step 0 precondition, 331c superseding row); B-minus floor met, status flip is the promotion step itself and dev dispatch follows separately | Staying draft — rejected: dual ACCEPT is the promotion condition and draft blocks dispatch. Promoting on a single lane — rejected: worse lane governs, both lanes accepted. Promoting without the gate run — rejected: gates must be green before commit |
+| 2026-11-09 | Implementation start: status open→in-progress, roster backend-dev (implementer) recorded | Dispatch after promotion; the implementer lands the gateway slice, testing/QA/lead close stay with their owners | — |
+| 2026-11-09 | Forced-tenant config key name proposed: CSPRNG_PROVIDER_JOURNEY_FORCED_TENANT_ID (proposal only, NOT landed; ADR-040 Deferred row 2, owner backend-lead) | The evidence route's forced tenancy is Host-derived via the committed middleware wiring, so no config key is needed for this ticket's gate; the name is recorded now per the ticket's Risks note so the Deferred decision does not wait for a second look | Hidden-name-in-code — rejected: Deferred row 2 wants a proposed name, not a landed one. ADR-040-local invented key — rejected: keeping the CSPRNG_ env prefix matches existing config vocabulary |
+| 2026-11-09 | Wire break executed as a breaking rename, no alias: proto field deleted and renamed to submission_id (field number 1 retained), Go producer refs renamed in the same commit (evidence.go x3, evidence_test.go x10, submit_evidence_wiring_test.go x1) | Ticket Decision row 2 committed the break; the Core producer returns the pending record id (331b landed it as MembershipId) and would not compile against regenerated stubs otherwise — the producer and tests are mechanical compile ripple, not a second design decision | Keeping dual fields — rejected: re-litigates the committed break. Renaming proto while leaving Core referencing MembershipId — rejected: breaks go build for the whole core. Postponing evidence.go to a follow-up — rejected: tree must compile in one commit |
+| 2026-11-09 | Missing resolved tenant fails closed in the gateway with a generic 403 permission_denied denial (existing envelope), never forwards a caller value | Errors: committed row pins existing-envelope gateway failures; a missing middleware tenantId means no Origin-derived tenancy exists, so any forwarded value would be caller invention — denying in the gateway is the only fail-closed reading (tenantMetadataFor omits the key, Core would deny identically) | Forwarding without x-tenant-id and letting Core deny — rejected: forwards an unauthenticated, unforced call on the evidence route. 404 not_found — rejected: conflates absence-of-tenant with absence-of-record and names a table row of the Core mapError, not the gateway envelope. 401 invalid_or_expired — rejected: no credential was presented to be invalid |
+| 2026-11-09 | metadataForProviderJourney(ctx, req?) merges tenantMetadataFor LAST; when no typed req is threaded, ctx.tenantId (controller-validated via isValidTenantId) is the fallback source | Adapter seams carry ctx, not req (ProviderJourneyBackend.invoke(method, payload, ctx)), so a req param alone could not reach production traffic; ctx.tenantId is the ticket-committed transport. Merging last inside one function keeps the overwrite guarantee and TestMetadataTenancyOverwrite's req path honest | Threading req through invoke() — rejected: redesigns the shared ProviderJourneyBackend seam wider than this slice. Hardcoding `{} as Request` instead of tenantMetadataFor — rejected: bypasses tenantMetadataFor's own UUID guard and AC3's grep |
+| 2026-11-09 | TENANT_RESOLVER wired in main.ts via an inline TenantJourneyService-backed resolver (app.get(TenantJourneyService), getTenant slug → id, failure returns undefined and middleware leaves tenantId unset) | Scope bullet pins main.ts no longer slug-forwarding for this route with the middleware option; no TENANT_RESOLVER provider existed in the tree, and inline construction keeps the change to the bootstrap file named in the scope | Registering a TenantResolver class provider in TenantJourneyModule — rejected: adds a file the ticket does not name and would need the same main.ts fetch anyway. Service-layer GetTenant — rejected: the pass-3 superseding row rejects it as an open option (middleware owns resolution). Caching the slug→id map — rejected: would violate the no-cache rule in TenantContextMiddleware's own comment and the Core-authority decision |
 
 ## Acceptance criteria
 
-- [ ] AC1 — Gateway compile + tests after the rename: `npx tsc --noEmit` (apps/gateway) → exit 0; `npx jest src/provider-journey` (apps/gateway) → exit 0.
-- [ ] AC2 — Rename ripple complete: `grep -rn 'membership_id' proto/csprng/provider/v1/provider.proto apps/gateway/src/provider-journey/dto.ts apps/gateway/src/provider-journey/backends.ts` → exit 1 (no matches); `grep -n 'submission_id' proto/csprng/provider/v1/provider.proto` → exit 0 with ≥1 match.
-- [ ] AC3 — Metadata merge: `grep -n 'tenantMetadataFor' apps/gateway/src/provider-journey/backends.ts` → exit 0 with ≥1 match inside `metadataForProviderJourney`; `npx jest src/provider-journey/provider-journey.service.spec.ts -t 'TestMetadataTenancyOverwrite'` → exit 0 with exactly 1 passed test (the test asserts a caller-supplied `x-tenant-id` is overwritten by the resolved value).
-- [ ] AC4 — No service token on this path: `grep -n 'getToken' apps/gateway/src/provider-journey/provider-join-evidence.controller.ts` → exit 1.
-- [ ] AC5 — Lint: `npx eslint apps/gateway/src/provider-journey` → exit 0.
+- [x] AC1 — Gateway compile + tests after the rename: `npx tsc --noEmit` (apps/gateway) → exit 0; `npx jest src/provider-journey` (apps/gateway) → exit 0.
+- [x] AC2 — Rename ripple complete: `grep -rn 'membership_id' proto/csprng/provider/v1/provider.proto apps/gateway/src/provider-journey/dto.ts apps/gateway/src/provider-journey/backends.ts` → exit 1 (no matches); `grep -n 'submission_id' proto/csprng/provider/v1/provider.proto` → exit 0 with ≥1 match.
+- [x] AC3 — Metadata merge: `grep -n 'tenantMetadataFor' apps/gateway/src/provider-journey/backends.ts` → exit 0 with ≥1 match inside `metadataForProviderJourney`; `npx jest src/provider-journey/provider-journey.service.spec.ts -t 'TestMetadataTenancyOverwrite'` → exit 0 with exactly 1 passed test (the test asserts a caller-supplied `x-tenant-id` is overwritten by the resolved value).
+- [x] AC4 — No service token on this path: `grep -n 'getToken' apps/gateway/src/provider-journey/provider-join-evidence.controller.ts` → exit 1.
+- [x] AC5 — Lint: `npx eslint apps/gateway/src/provider-journey` → exit 0.
 
 ## Verification
 
@@ -83,12 +89,35 @@ AC4  grep getToken controller  → exit 1
 AC5  npx eslint apps/gateway/src/provider-journey  → exit 0
 ```
 
+Executed results, 2026-11-09 (backend-dev implementer run, this commit):
+
+```
+AC1  npx tsc --noEmit (apps/gateway) → exit 0 (tsconfig.app.json: no provider-journey/main diagnostics; plain root tsc is the AC1 command and exits 0)
+     npx jest src/provider-journey (apps/gateway) → exit 0 (2 suites, 20/20 passed)
+AC2  grep -rn 'membership_id' proto/csprng/provider/v1/provider.proto apps/gateway/src/provider-journey/dto.ts apps/gateway/src/provider-journey/backends.ts → all 3 counts 0, exit 1
+     grep -n 'submission_id' proto/csprng/provider/v1/provider.proto → 256:  string submission_id = 1;, exit 0
+AC3  grep -n 'tenantMetadataFor' apps/gateway/src/provider-journey/backends.ts → 12 (import), 97-98 (doc), 127-128 (merge inside metadataForProviderJourney), exit 0
+     npx jest src/provider-journey/provider-journey.service.spec.ts -t 'TestMetadataTenancyOverwrite' → exit 0, 1 passed, 13 skipped
+AC4  grep -n 'getToken' apps/gateway/src/provider-journey/provider-join-evidence.controller.ts → no matches, exit 1
+AC5  npx eslint apps/gateway/src/provider-journey → exit 0 (ESLintIgnoreWarning only)
+Extra (Plan step 4 scope):
+     buf generate (apps/core) → exit 0; go vet ./internal/grpc/pb/csprng/provider/v1/ → exit 0
+     go build ./internal/providerjourney/ ./internal/server/ → exit 0
+     go test ./internal/providerjourney/ → ok; go test ./internal/server/ -run TestSubmitEvidence → ok
+     gateway TS stubs regenerated (apps/gateway npm run proto:generate, exit 0; gitignored build artifacts, not committed)
+     npx tsc --noEmit -p tsconfig.app.json (apps/gateway) → exit 0 with zero provider-journey/main diagnostics
+       (pre-existing spec-project errors in audit/auth/booking/discovery spec files remain foreign to this slice; tsconfig.spec project is not the AC1 command)
+     node scripts/gate-session-stamp-order.mjs → PASS; node scripts/gate-session-stamp-future.mjs → PASS
+     node scripts/gate-doc-integrity.mjs --quiet → REGRESSION 0 (PASS) before session append
+```
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-09 | project-manager | Ticket cut: `docs/tickets/TKT-331c-gateway-forced-tenancy-rename.md` + index row | draft; commit SHA recorded at close |
 | 2026-11-09 | project-manager | Promotion pass 3 (technical + lifecycle) at fix commit 7fa1a4b7, gates stamp-order, stamp-future, doc-integrity --quiet run before commit | Technical ACCEPT grade A-, lifecycle ACCEPT; cut de3b2cd0, pass-2 fix 4dbd2d68, pass-3 fix 7fa1a4b7; Status draft to open, README index mirrored, no AC ticked, no code |
+| 2026-11-09 | backend-dev | Implementation (this commit): controller tenantId fail-closed, tenantMetadataFor merge, TENANT_RESOLVER wired in main.ts, proto submission_id rename + regenerated stubs + Core producer refs, dto/adapter/comment rename, TestMetadataTenancyOverwrite added, spec updated | AC1-AC5 green verbatim (see Verification); gateway jest 2 suites 20/20, core providerjourney + server wiring tests ok, pb vet exit 0; Gates: stamp-order PASS, stamp-future PASS, doc-integrity --quiet REGRESSION 0; commit SHA recorded by team lead at close; testing/QA/lead review pending (in-progress, not done) |
 
 ## Risks / open questions
 
@@ -106,4 +135,11 @@ AC5  npx eslint apps/gateway/src/provider-journey  → exit 0
 | apps/gateway/src/provider-journey/provider-journey.service.spec.ts | New `TestMetadataTenancyOverwrite` test + updated specs | this commit |
 | apps/core/internal/grpc/pb/csprng/provider/v1/provider.pb.go | Regenerated proto stubs (buf generate) | this commit |
 | apps/core/internal/grpc/pb/csprng/provider/v1/provider_grpc.pb.go | Regenerated proto stubs (buf generate) | this commit |
+| apps/gateway/src/provider-journey/provider-journey.service.ts | `ProviderJourneyCallContext.tenantId` transport field | this commit |
+| apps/gateway/src/main.ts | TENANT_RESOLVER wired (TenantJourneyService-backed resolver); file also carries a foreign lane's middleware-order reorder in the shared tree — staged by patch-selective apply, foreign hunks untouched | this commit |
+| apps/core/internal/providerjourney/evidence.go | Compile ripple of the proto rename (MembershipId → SubmissionId; comment corrected to 331c) | this commit |
+| apps/core/internal/providerjourney/evidence_test.go | Test ripple (GetSubmissionId) | this commit |
+| apps/core/internal/server/submit_evidence_wiring_test.go | Test ripple (SubmissionId) | this commit |
+| docs/tickets/README.md | Status mirror open→in-progress | this commit |
+| docs/sessions/2026-11-09.md | Session section (in-progress append) | this commit |
 | docs/tickets/TKT-331c-gateway-forced-tenancy-rename.md | This ticket | this commit |

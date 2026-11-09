@@ -294,7 +294,7 @@ func TestSubmitEvidenceAnonymousHappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SubmitEvidence: %v", err)
 	}
-	if resp.GetMembershipId() == "" {
+	if resp.GetSubmissionId() == "" {
 		t.Fatal("response id is empty, want the pending record id")
 	}
 	if len(*opened) != 1 || (*opened)[0] != anonTenantA {
@@ -307,8 +307,8 @@ func TestSubmitEvidenceAnonymousHappyPath(t *testing.T) {
 	if rec.status != "pending_review" {
 		t.Errorf("pending status = %q, want pending_review", rec.status)
 	}
-	if rec.id != resp.GetMembershipId() {
-		t.Errorf("stored id = %q, response id = %q, want equal", rec.id, resp.GetMembershipId())
+	if rec.id != resp.GetSubmissionId() {
+		t.Errorf("stored id = %q, response id = %q, want equal", rec.id, resp.GetSubmissionId())
 	}
 	assertMembershipUntouched(t, v)
 }
@@ -426,8 +426,8 @@ func TestSubmitEvidenceDuplicateIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second SubmitEvidence: %v", err)
 	}
-	if first.GetMembershipId() != second.GetMembershipId() {
-		t.Errorf("duplicate id = %q, first id = %q, want the same id (idempotent return)", second.GetMembershipId(), first.GetMembershipId())
+	if first.GetSubmissionId() != second.GetSubmissionId() {
+		t.Errorf("duplicate id = %q, first id = %q, want the same id (idempotent return)", second.GetSubmissionId(), first.GetSubmissionId())
 	}
 	if store.inserts != 1 {
 		t.Errorf("inserts = %d, want exactly 1 (the duplicate must not mint a second row)", store.inserts)
@@ -450,8 +450,8 @@ func TestSubmitEvidenceKeylessAlwaysMintsNew(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second SubmitEvidence: %v", err)
 	}
-	if first.GetMembershipId() == second.GetMembershipId() {
-		t.Errorf("keyless ids equal (%q), want a fresh row per keyless submission", first.GetMembershipId())
+	if first.GetSubmissionId() == second.GetSubmissionId() {
+		t.Errorf("keyless ids equal (%q), want a fresh row per keyless submission", first.GetSubmissionId())
 	}
 	if store.inserts != 2 {
 		t.Errorf("inserts = %d, want 2 (keyless always mints new)", store.inserts)

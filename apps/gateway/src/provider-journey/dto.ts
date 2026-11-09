@@ -165,15 +165,16 @@ export interface SubmitEvidenceRequest {
 }
 
 /**
- * POST /api/v1/providers/join/evidence → 200 (TKT-293e).
+ * POST /api/v1/providers/join/evidence → 200 (TKT-293e, renamed in TKT-331c).
  *
  * snake_case REST: the adapter converts the generated proto field
- * `membershipId` → `membership_id`. TKT-293f's web transport converts
- * `membership_id` → its client-facing `membershipId` (not this
+ * `submissionId` → `submission_id`. The value is the pending
+ * submission record's id (ADR-040 D6), never a membership id. The
+ * web client-facing conversion is TKT-331d's surface (not this
  * ticket's file).
  */
 export interface SubmitEvidenceResponse {
-  membership_id: string;
+  submission_id: string;
 }
 
 /**
