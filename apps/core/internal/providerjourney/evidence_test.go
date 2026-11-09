@@ -3,8 +3,13 @@ package providerjourney
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/csprng/core/internal/authz"
@@ -13,13 +18,16 @@ import (
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
 // fakeVerification is the hermetic VerificationWriter: states are
 // keyed by tenant+user+role (mirroring the schema-scoped handle —
 // the same subject in another tenant is a miss), and every save is
-// recorded.
+// recorded. SubmitEvidence no longer reads or writes it (ADR-040
+// D6); the anonymous tests assert it stays untouched, which is the
+// "no memberships row created" bar.
 type fakeVerification struct {
 	states       map[string]policy.VerificationState
 	saved        []savedVerification
@@ -64,17 +72,167 @@ func (f *fakeVerification) SaveVerification(ctx context.Context, _ *bun.DB, user
 	return nil
 }
 
-// evidenceSvc wires a Service whose verification seam is the fake
-// and whose tenant opener returns a lazy handle (no I/O — the fake
-// writer never queries it).
-func evidenceSvc(f *fakeStore, v *fakeVerification) *Service {
-	opener := func(string) (*bun.DB, error) {
-		sqldb, err := sql.Open("pgx", "postgres://invalid:invalid@127.0.0.1:1/invalid?sslmode=disable")
-		if err != nil {
-			return nil, err
+// pendingRecord is one row of the fake provider_evidence_submissions
+// table.
+type pendingRecord struct {
+	id, key, setKey, status string
+}
+
+// fakePendingDriver is a hermetic database/sql driver standing in
+// for the tenant schema's provider_evidence_submissions table. It
+// understands exactly the two statements the handler issues
+// (SELECT by submission_key, INSERT of the pending record) and
+// keeps an in-memory table, so duplicate and keyless behavior are
+// exercised end to end with no infra. Evidence values never reach
+// it: the tests assert the recorded insert args carry no value.
+type fakePendingDriver struct {
+	mu       sync.Mutex
+	rows     map[string]pendingRecord
+	inserts  int
+	queries  []string
+	inserted [][]driver.Value
+}
+
+type pendingDriver struct{ store *fakePendingDriver }
+
+func (d pendingDriver) Open(string) (driver.Conn, error) {
+	return &pendingConn{store: d.store}, nil
+}
+
+// pendingDriver also satisfies driver.Connector (sql.OpenDB).
+func (d pendingDriver) Connect(context.Context) (driver.Conn, error) {
+	return &pendingConn{store: d.store}, nil
+}
+func (d pendingDriver) Driver() driver.Driver { return d }
+
+type pendingConn struct{ store *fakePendingDriver }
+
+func (c *pendingConn) Prepare(query string) (driver.Stmt, error) {
+	return &pendingStmt{store: c.store, query: query}, nil
+}
+func (c *pendingConn) Close() error              { return nil }
+func (c *pendingConn) Begin() (driver.Tx, error) { return nil, errors.New("fake: no tx") }
+
+type pendingStmt struct {
+	store *fakePendingDriver
+	query string
+}
+
+func (s *pendingStmt) Close() error  { return nil }
+func (s *pendingStmt) NumInput() int { return -1 }
+
+type fakeResult struct{ n int64 }
+
+func (r fakeResult) LastInsertId() (int64, error) { return 0, errors.New("fake: no last insert id") }
+func (r fakeResult) RowsAffected() (int64, error) { return r.n, nil }
+
+func (s *pendingStmt) Exec(args []driver.Value) (driver.Result, error) {
+	s.store.mu.Lock()
+	defer s.store.mu.Unlock()
+	s.store.queries = append(s.store.queries, s.query)
+	if !strings.Contains(s.query, "INSERT") {
+		return nil, fmt.Errorf("fake: unexpected Exec query: %s", s.query)
+	}
+	s.store.inserts++
+	// Bun's pgdialect formats values into the query string itself,
+	// so the driver receives no args: parse the VALUES literals
+	// (in the explicit Column order) back out.
+	vals := quotedLiterals(s.query)
+	if len(vals) < 4 {
+		return nil, fmt.Errorf("fake: cannot parse insert values from %q", s.query)
+	}
+	s.store.inserted = append(s.store.inserted, []driver.Value{vals[0], vals[1], vals[2], vals[3]})
+	s.store.rows[vals[1]] = pendingRecord{id: vals[0], key: vals[1], setKey: vals[2], status: vals[3]}
+	return fakeResult{n: 1}, nil
+}
+
+// quotedLiterals extracts the single-quoted string literals from a
+// bun-formatted query, in order, undoing ” escaping.
+func quotedLiterals(query string) []string {
+	var out []string
+	rest := query
+	for {
+		start := strings.Index(rest, "'")
+		if start < 0 {
+			return out
 		}
+		rest = rest[start+1:]
+		var b strings.Builder
+		for {
+			end := strings.Index(rest, "'")
+			if end < 0 {
+				return out
+			}
+			b.WriteString(rest[:end])
+			if strings.HasPrefix(rest[end:], "''") {
+				b.WriteString("'")
+				rest = rest[end+2:]
+				continue
+			}
+			rest = rest[end+1:]
+			break
+		}
+		out = append(out, b.String())
+	}
+}
+
+func (s *pendingStmt) Query(args []driver.Value) (driver.Rows, error) {
+	s.store.mu.Lock()
+	defer s.store.mu.Unlock()
+	s.store.queries = append(s.store.queries, s.query)
+	if !strings.Contains(s.query, "SELECT") {
+		return nil, fmt.Errorf("fake: unexpected Query query: %s", s.query)
+	}
+	key := ""
+	if idx := strings.Index(s.query, "submission_key = "); idx >= 0 {
+		if vals := quotedLiterals(s.query[idx:]); len(vals) > 0 {
+			key = vals[0]
+		}
+	}
+	rec, ok := s.store.rows[key]
+	var rows [][]driver.Value
+	if ok {
+		rows = [][]driver.Value{{rec.id, rec.key, rec.setKey, rec.status}}
+	}
+	return &pendingRows{cols: []string{"id", "submission_key", "requirement_set_key", "status"}, rows: rows}, nil
+}
+
+type pendingRows struct {
+	cols []string
+	rows [][]driver.Value
+	pos  int
+}
+
+func (r *pendingRows) Columns() []string { return r.cols }
+func (r *pendingRows) Close() error      { return nil }
+func (r *pendingRows) Next(dest []driver.Value) error {
+	if r.pos >= len(r.rows) {
+		return io.EOF
+	}
+	copy(dest, r.rows[r.pos])
+	r.pos++
+	return nil
+}
+
+// newFakePending returns a fresh in-memory pending store plus an
+// OpenTenant opener over it. Each opener call returns a new bun
+// handle (the handler closes its handle), all sharing the store.
+func newFakePending(t *testing.T) (*fakePendingDriver, func(string) (*bun.DB, error), *[]string) {
+	t.Helper()
+	store := &fakePendingDriver{rows: map[string]pendingRecord{}}
+	var opened []string
+	opener := func(tenantID string) (*bun.DB, error) {
+		opened = append(opened, tenantID)
+		sqldb := sql.OpenDB(pendingDriver{store: store})
 		return bun.NewDB(sqldb, pgdialect.New()), nil
 	}
+	return store, opener, &opened
+}
+
+// evidenceSvc wires a Service for the anonymous slice: the
+// Verification seam is the (asserted-untouched) fake, Engine is
+// real, OpenTenant is the caller's opener.
+func evidenceSvc(f *fakeStore, v *fakeVerification, opener func(string) (*bun.DB, error)) *Service {
 	return NewService(Deps{
 		Store:        f,
 		Subject:      f,
@@ -94,77 +252,209 @@ func validBundle() map[string]string {
 	}
 }
 
-func evidenceCtx(tenant, subj string) context.Context {
-	return ctxFor(tenant, subj, authz.RoleProvider)
+const (
+	anonTenantA = "11111111-1111-1111-1111-111111111111"
+	anonTenantB = "22222222-2222-2222-2222-222222222222"
+)
+
+// anonymousCtx builds the context the interceptor attaches for an
+// anonymous SubmitEvidence call: TenantContext{UserID:"",
+// Roles:[]} plus the caller's incoming metadata on top.
+func anonymousCtx(tenantID string, mdPairs ...string) context.Context {
+	ctx := authz.WithTenantContext(context.Background(), &authz.TenantContext{
+		UserID:    "",
+		TenantID:  tenantID,
+		Roles:     []authz.Role{},
+		RequestID: "req-1",
+	})
+	if len(mdPairs) > 0 {
+		ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(mdPairs...))
+	}
+	return ctx
 }
 
-func TestSubmitEvidenceAdvancesToEvidenceSubmitted(t *testing.T) {
+func assertMembershipUntouched(t *testing.T, v *fakeVerification) {
+	t.Helper()
+	if v.loads != 0 || len(v.saved) != 0 {
+		t.Errorf("verification seam loads=%d saves=%d, want zero writes (no memberships row)", v.loads, len(v.saved))
+	}
+}
+
+// AC1 — Anonymous happy path: x-tenant-id metadata and no bearer
+// succeeds, the pending row has status pending_review, and no
+// memberships row is created.
+func TestSubmitEvidenceAnonymousHappyPath(t *testing.T) {
 	f := seededFake()
 	v := newFakeVerification()
-	reason := "incomplete proof"
-	v.states[verKey(tenantA, subject, "c.provider")] = policy.VerificationState{
-		Status:          policy.VerificationRejected,
-		RejectionReason: &reason,
-	}
-	s := evidenceSvc(f, v)
+	store, opener, opened := newFakePending(t)
+	s := evidenceSvc(f, v, opener)
 
-	resp, err := s.SubmitEvidence(evidenceCtx(tenantA, subject), &providerv1.SubmitEvidenceRequest{Evidence: validBundle()})
+	ctx := anonymousCtx(anonTenantA, "x-tenant-id", anonTenantA)
+	resp, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Evidence: validBundle()})
 	if err != nil {
 		t.Fatalf("SubmitEvidence: %v", err)
 	}
-	if resp.GetMembershipId() != "membership-1" {
-		t.Errorf("membership_id = %q, want %q", resp.GetMembershipId(), "membership-1")
+	if resp.GetMembershipId() == "" {
+		t.Fatal("response id is empty, want the pending record id")
 	}
-	if len(v.saved) == 0 {
-		t.Fatal("no verification state was saved")
+	if len(*opened) != 1 || (*opened)[0] != anonTenantA {
+		t.Errorf("OpenTenant tenants = %v, want [%s]", *opened, anonTenantA)
 	}
-	first := v.saved[0].state
-	if first.Status != policy.VerificationEvidenceSubmitted {
-		t.Errorf("first saved status = %q, want evidence_submitted", first.Status)
+	if store.inserts != 1 {
+		t.Fatalf("inserts = %d, want exactly 1 pending record", store.inserts)
 	}
-	if first.RejectionReason != nil {
-		t.Errorf("rejection reason = %q, want cleared", *first.RejectionReason)
+	rec := store.rows[store.inserted[0][1].(string)]
+	if rec.status != "pending_review" {
+		t.Errorf("pending status = %q, want pending_review", rec.status)
 	}
+	if rec.id != resp.GetMembershipId() {
+		t.Errorf("stored id = %q, response id = %q, want equal", rec.id, resp.GetMembershipId())
+	}
+	assertMembershipUntouched(t, v)
 }
 
-func TestSubmitEvidenceThenBeginReviewIsPendingReview(t *testing.T) {
+// AC2 — Absent tenant fails closed: the generic miss shape with
+// no tenant context attached.
+func TestSubmitEvidenceAbsentTenantFailsClosed(t *testing.T) {
 	f := seededFake()
 	v := newFakeVerification()
-	v.states[verKey(tenantA, subject, "c.provider")] = policy.VerificationState{Status: policy.VerificationRegistered}
-	s := evidenceSvc(f, v)
+	store, opener, _ := newFakePending(t)
+	s := evidenceSvc(f, v, opener)
 
-	if _, err := s.SubmitEvidence(evidenceCtx(tenantA, subject), &providerv1.SubmitEvidenceRequest{Evidence: validBundle()}); err != nil {
-		t.Fatalf("SubmitEvidence: %v", err)
+	_, err := s.SubmitEvidence(context.Background(), &providerv1.SubmitEvidenceRequest{Evidence: validBundle()})
+	if status.Code(err) != codes.NotFound {
+		t.Fatalf("absent-tenant code = %v, want NotFound (generic miss)", status.Code(err))
 	}
-	if len(v.saved) == 0 {
-		t.Fatal("no verification state was saved")
+	if status.Convert(err).Message() != "not found" {
+		t.Errorf("absent-tenant message = %q, want %q", status.Convert(err).Message(), "not found")
 	}
-	last := v.saved[len(v.saved)-1].state
-	if last.Status != policy.VerificationPendingReview {
-		t.Errorf("final saved status = %q, want pending_review", last.Status)
+	if store.inserts != 0 {
+		t.Errorf("inserts = %d, want zero writes with no tenancy", store.inserts)
 	}
-	for _, sv := range v.saved {
-		if sv.state.Status == policy.VerificationVerified {
-			t.Error("intake saved verified — Approve is the tenant-admin review's act, never the intake's")
+	assertMembershipUntouched(t, v)
+}
+
+// AC3 — Unresolvable tenant fails closed: the generic miss shape
+// with no tenant context attached. A tenant id that is not a
+// UUID cannot be the tenant the gateway resolved, so the handler
+// fails closed exactly like the absent case.
+func TestSubmitEvidenceUnresolvableTenantFailsClosed(t *testing.T) {
+	f := seededFake()
+	v := newFakeVerification()
+	store, opener, _ := newFakePending(t)
+	s := evidenceSvc(f, v, opener)
+
+	ctx := anonymousCtx("not-a-tenant-uuid")
+	_, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Evidence: validBundle()})
+	if status.Code(err) != codes.NotFound {
+		t.Fatalf("unresolvable-tenant code = %v, want NotFound (generic miss)", status.Code(err))
+	}
+	if status.Convert(err).Message() != "not found" {
+		t.Errorf("unresolvable-tenant message = %q, want %q (byte-identical to the absent case)", status.Convert(err).Message(), "not found")
+	}
+	if store.inserts != 0 {
+		t.Errorf("inserts = %d, want zero writes with unresolvable tenancy", store.inserts)
+	}
+	assertMembershipUntouched(t, v)
+}
+
+// AC5 — Spoof refused: each of the five enumerated surfaces
+// declaring a tenant is refused INVALID_ARGUMENT. Surfaces (3)
+// gRPC metadata keys and (5) evidence-map keys are checked
+// directly by Core; (1) REST body members, (2) HTTP headers and
+// (4) URL path/query reach Core only in translated form (as
+// metadata keys / evidence keys — the gateway refuses the raw
+// forms before forwarding, TKT-331c), so each subtest carries
+// the surface's translated representation.
+func TestSubmitEvidenceSpoofTenantRefused(t *testing.T) {
+	cases := []struct {
+		name string
+		ctx  context.Context
+		req  *providerv1.SubmitEvidenceRequest
+	}{
+		{"surface 1 REST body member tenant_id", anonymousCtx(anonTenantA),
+			&providerv1.SubmitEvidenceRequest{Evidence: withKey(validBundle(), "tenant_id", anonTenantB)}},
+		{"surface 2 HTTP header tenant_id", anonymousCtx(anonTenantA, "tenant_id", anonTenantB),
+			&providerv1.SubmitEvidenceRequest{Evidence: validBundle()}},
+		{"surface 3 gRPC metadata tenantId", anonymousCtx(anonTenantA, "tenantid", anonTenantB),
+			&providerv1.SubmitEvidenceRequest{Evidence: validBundle()}},
+		{"surface 4 URL query x-tenant-slug", anonymousCtx(anonTenantA, "x-tenant-slug", "some-slug"),
+			&providerv1.SubmitEvidenceRequest{Evidence: validBundle()}},
+		{"surface 5 evidence key tenantSlug", anonymousCtx(anonTenantA),
+			&providerv1.SubmitEvidenceRequest{Evidence: withKey(validBundle(), "tenantSlug", anonTenantB)}},
+	}
+	for _, tc := range cases {
+		f := seededFake()
+		v := newFakeVerification()
+		store, opener, _ := newFakePending(t)
+		s := evidenceSvc(f, v, opener)
+
+		_, err := s.SubmitEvidence(tc.ctx, tc.req)
+		if status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("%s code = %v, want InvalidArgument (spoof refusal)", tc.name, status.Code(err))
 		}
+		if store.inserts != 0 {
+			t.Errorf("%s: inserts = %d, want zero writes on spoof refusal", tc.name, store.inserts)
+		}
+		assertMembershipUntouched(t, v)
 	}
 }
 
-func TestSubmitEvidenceIllegalTransitionIsDenied(t *testing.T) {
+func withKey(bundle map[string]string, key, value string) map[string]string {
+	out := make(map[string]string, len(bundle)+1)
+	for k, v := range bundle {
+		out[k] = v
+	}
+	out[key] = value
+	return out
+}
+
+// AC6 — Duplicate idempotent: a second submission with the same
+// key returns the same id with byte-identical response shape.
+func TestSubmitEvidenceDuplicateIdempotent(t *testing.T) {
 	f := seededFake()
 	v := newFakeVerification()
-	v.states[verKey(tenantA, subject, "c.provider")] = policy.VerificationState{Status: policy.VerificationVerified}
-	s := evidenceSvc(f, v)
+	store, opener, _ := newFakePending(t)
+	s := evidenceSvc(f, v, opener)
 
-	_, err := s.SubmitEvidence(evidenceCtx(tenantA, subject), &providerv1.SubmitEvidenceRequest{Evidence: validBundle()})
-	if status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("verified-state SubmitEvidence code = %v, want FailedPrecondition", status.Code(err))
+	ctx := anonymousCtx(anonTenantA, "x-tenant-id", anonTenantA, "x-idempotency-key", "key-abc")
+	first, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Evidence: validBundle()})
+	if err != nil {
+		t.Fatalf("first SubmitEvidence: %v", err)
 	}
-	if len(v.saved) != 0 {
-		t.Errorf("saved %d states, want zero writes on illegal transition", len(v.saved))
+	second, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Evidence: validBundle()})
+	if err != nil {
+		t.Fatalf("second SubmitEvidence: %v", err)
 	}
-	if got := v.states[verKey(tenantA, subject, "c.provider")].Status; got != policy.VerificationVerified {
-		t.Errorf("state = %q, want unchanged verified", got)
+	if first.GetMembershipId() != second.GetMembershipId() {
+		t.Errorf("duplicate id = %q, first id = %q, want the same id (idempotent return)", second.GetMembershipId(), first.GetMembershipId())
+	}
+	if store.inserts != 1 {
+		t.Errorf("inserts = %d, want exactly 1 (the duplicate must not mint a second row)", store.inserts)
+	}
+	assertMembershipUntouched(t, v)
+}
+
+func TestSubmitEvidenceKeylessAlwaysMintsNew(t *testing.T) {
+	f := seededFake()
+	v := newFakeVerification()
+	store, opener, _ := newFakePending(t)
+	s := evidenceSvc(f, v, opener)
+
+	ctx := anonymousCtx(anonTenantA)
+	first, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Evidence: validBundle()})
+	if err != nil {
+		t.Fatalf("first SubmitEvidence: %v", err)
+	}
+	second, err := s.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{Evidence: validBundle()})
+	if err != nil {
+		t.Fatalf("second SubmitEvidence: %v", err)
+	}
+	if first.GetMembershipId() == second.GetMembershipId() {
+		t.Errorf("keyless ids equal (%q), want a fresh row per keyless submission", first.GetMembershipId())
+	}
+	if store.inserts != 2 {
+		t.Errorf("inserts = %d, want 2 (keyless always mints new)", store.inserts)
 	}
 }
 
@@ -188,49 +478,57 @@ func TestSubmitEvidenceRejectsUnknownAndMissingKeys(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := seededFake()
 			v := newFakeVerification()
-			v.states[verKey(tenantA, subject, "c.provider")] = policy.VerificationState{Status: policy.VerificationRegistered}
-			s := evidenceSvc(f, v)
+			store, opener, _ := newFakePending(t)
+			s := evidenceSvc(f, v, opener)
 
-			_, err := s.SubmitEvidence(evidenceCtx(tenantA, subject), &providerv1.SubmitEvidenceRequest{Evidence: tc.bundle})
+			_, err := s.SubmitEvidence(anonymousCtx(anonTenantA), &providerv1.SubmitEvidenceRequest{Evidence: tc.bundle})
 			if status.Code(err) != codes.InvalidArgument {
 				t.Fatalf("%s code = %v, want InvalidArgument", tc.name, status.Code(err))
 			}
-			if len(v.saved) != 0 {
-				t.Errorf("saved %d states, want zero writes on invalid bundle", len(v.saved))
+			if store.inserts != 0 {
+				t.Errorf("inserts = %d, want zero writes on invalid bundle", store.inserts)
 			}
+			assertMembershipUntouched(t, v)
 		})
 	}
 }
 
-func TestSubmitEvidenceStoresNoEvidenceRef(t *testing.T) {
+func TestSubmitEvidenceStoresNoEvidenceValue(t *testing.T) {
 	f := seededFake()
 	v := newFakeVerification()
-	v.states[verKey(tenantA, subject, "c.provider")] = policy.VerificationState{Status: policy.VerificationRegistered}
-	s := evidenceSvc(f, v)
+	store, opener, _ := newFakePending(t)
+	s := evidenceSvc(f, v, opener)
 
-	if _, err := s.SubmitEvidence(evidenceCtx(tenantA, subject), &providerv1.SubmitEvidenceRequest{Evidence: validBundle()}); err != nil {
+	if _, err := s.SubmitEvidence(anonymousCtx(anonTenantA), &providerv1.SubmitEvidenceRequest{Evidence: validBundle()}); err != nil {
 		t.Fatalf("SubmitEvidence: %v", err)
 	}
-	// The handler + writer sources carry no such identifier
-	// anywhere (the AC7 grep bar over the package is the same
-	// assertion, run mechanically at close).
+	// The handler + writer sources carry no evidence_ref
+	// identifier anywhere.
 	for _, file := range []string{"evidence.go", "bun_verification.go"} {
 		body, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatalf("read %s: %v", file, err)
 		}
-		// The forbidden identifier, assembled so this test's own
-		// source does not trip the AC7 grep over the package.
 		forbidden := "evidence" + "_ref"
 		if strings.Contains(strings.ToLower(string(body)), forbidden) {
 			t.Errorf("%s contains the forbidden identifier", file)
 		}
 	}
-	// And the persisted state carries no evidence value: the saved
-	// states are exactly the VerificationState the seam produced.
-	for _, sv := range v.saved {
-		if sv.state.Status != policy.VerificationEvidenceSubmitted && sv.state.Status != policy.VerificationPendingReview {
-			t.Errorf("saved status = %q, want only seam-produced states", sv.state.Status)
+	// And the persisted row carries no evidence value: the insert
+	// args are exactly (id, submission_key, requirement_set_key,
+	// status).
+	if len(store.inserted) != 1 {
+		t.Fatalf("inserted = %d, want 1", len(store.inserted))
+	}
+	args := store.inserted[0]
+	if len(args) != 4 {
+		t.Fatalf("insert args = %v, want exactly 4 columns", args)
+	}
+	for _, value := range validBundle() {
+		for _, arg := range args {
+			if s, ok := arg.(string); ok && s == value {
+				t.Errorf("insert carried evidence value %q — values are validated and discarded, never stored", value)
+			}
 		}
 	}
 }
@@ -238,40 +536,39 @@ func TestSubmitEvidenceStoresNoEvidenceRef(t *testing.T) {
 func TestSubmitEvidenceIsTenantScoped(t *testing.T) {
 	f := seededFake()
 	v := newFakeVerification()
-	// The caller's state exists only in tenancy B; a caller arriving
-	// through tenancy A must not advance it.
-	v.states[verKey(tenantB, subject, "c.provider")] = policy.VerificationState{Status: policy.VerificationRegistered}
-	s := evidenceSvc(f, v)
+	store, opener, opened := newFakePending(t)
+	s := evidenceSvc(f, v, opener)
 
-	_, err := s.SubmitEvidence(evidenceCtx(tenantA, subject), &providerv1.SubmitEvidenceRequest{Evidence: validBundle()})
-	if status.Code(err) != codes.NotFound {
-		t.Fatalf("cross-tenancy SubmitEvidence code = %v, want NotFound (generic miss)", status.Code(err))
+	// The same anonymous caller arriving through tenancy B gets
+	// its own pending row under B's handle — never a read or
+	// write against tenancy A's.
+	if _, err := s.SubmitEvidence(anonymousCtx(anonTenantB), &providerv1.SubmitEvidenceRequest{Evidence: validBundle()}); err != nil {
+		t.Fatalf("SubmitEvidence B: %v", err)
 	}
-	if len(v.saved) != 0 {
-		t.Errorf("saved %d states, want zero writes cross-tenancy", len(v.saved))
+	if len(*opened) != 1 || (*opened)[0] != anonTenantB {
+		t.Errorf("OpenTenant tenants = %v, want [%s]", *opened, anonTenantB)
 	}
-	if got := v.states[verKey(tenantB, subject, "c.provider")].Status; got != policy.VerificationRegistered {
-		t.Errorf("tenancy B state = %q, want unchanged registered", got)
+	if store.inserts != 1 {
+		t.Errorf("inserts = %d, want 1 under tenancy B", store.inserts)
 	}
+	assertMembershipUntouched(t, v)
 }
 
 func TestSubmitEvidenceNoTokenAttachesNowhere(t *testing.T) {
 	f := seededFake()
 	v := newFakeVerification()
-	v.states[verKey(tenantA, subject, "c.provider")] = policy.VerificationState{Status: policy.VerificationRegistered}
-	s := evidenceSvc(f, v)
+	store, opener, opened := newFakePending(t)
+	s := evidenceSvc(f, v, opener)
 
-	// No interceptor tenancy: the generic denial, no load, no save —
-	// nothing attaches to any (ind_ or tenant) scope and no
-	// verification state is written.
+	// No interceptor tenancy: the generic denial, no opener, no
+	// insert — nothing attaches to any (ind_ or tenant) scope and
+	// no verification state is written.
 	_, err := s.SubmitEvidence(context.Background(), &providerv1.SubmitEvidenceRequest{Evidence: validBundle()})
 	if status.Code(err) != codes.NotFound {
 		t.Fatalf("no-token SubmitEvidence code = %v, want NotFound (generic miss)", status.Code(err))
 	}
-	if v.loads != 0 || len(v.saved) != 0 {
-		t.Errorf("loads = %d, saves = %d, want zero writes with no tenancy", v.loads, len(v.saved))
+	if len(*opened) != 0 || store.inserts != 0 {
+		t.Errorf("opened=%v inserts=%d, want zero writes with no tenancy", *opened, store.inserts)
 	}
-	if got := v.states[verKey(tenantA, subject, "c.provider")].Status; got != policy.VerificationRegistered {
-		t.Errorf("state = %q, want unchanged registered", got)
-	}
+	assertMembershipUntouched(t, v)
 }

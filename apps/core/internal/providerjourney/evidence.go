@@ -1,86 +1,128 @@
-// Package providerjourney — SubmitEvidence handler (TKT-293d).
+// Package providerjourney — SubmitEvidence handler (TKT-293d,
+// re-modelled by ADR-040 D1/D2/D3/D6 and TKT-331b).
 //
-// SubmitEvidence serves the deferred provider-journey contract 16
-// (POST /providers/join/evidence, Core half): it validates the
-// caller's evidence bundle against the 103d-resolved RequirementSet
-// the policy engine resolves for the interceptor tenancy, advances
-// the caller's verification state through the landed policy seam
-// (SubmitEvidence then BeginReview), and persists only the resulting
-// state fields through the TKT-103e columns. Evidence values are
-// validated and discarded; no evidence value is ever written to any
-// column, and the transition stops at pending_review — Approve is
-// the tenant-admin review's act, never the intake's.
+// SubmitEvidence serves the anonymous provider-journey intake
+// (POST /providers/join/evidence, Core half): no bearer, no
+// service identity, no provider-role gate. Tenancy comes from
+// the anonymous TenantContext the JWT-claims interceptor attaches
+// from the gateway-set x-tenant-id metadata key. The caller's
+// evidence bundle is validated against the 103d-resolved
+// RequirementSet the policy engine resolves for that tenancy and
+// then discarded — evidence values are never written to any
+// column. The only persistence is one pending-review record
+// (models.ProviderEvidenceSubmission, TKT-331a) in the tenant's
+// own schema, keyed by submission_key for the D6 idempotent
+// return. No memberships row is created or advanced here: the
+// membership/provider rows are approval's alone to mint (D4,
+// deferred carrier). Absence of any row is the expected
+// pre-release state, never an oracle (D6).
 package providerjourney
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"strings"
 
 	"github.com/csprng/core/internal/authz"
 	providerv1 "github.com/csprng/core/internal/grpc/pb/csprng/provider/v1"
+	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/policy"
 	"github.com/google/uuid"
+	"github.com/uptrace/bun"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
 var (
 	// ErrVerificationNotInTenant is the generic miss: no membership
 	// row for the subject in the caller's tenancy. It never reveals
-	// which half (tenancy vs row) failed.
+	// which half (tenancy vs row) failed. Retained for the
+	// Verification seam's other consumers; SubmitEvidence itself no
+	// longer reads a membership row (ADR-040 D6).
 	ErrVerificationNotInTenant = errors.New("providerjourney: verification not in tenant")
 	// ErrVerificationStoreUnavailable is the downstream-store-down
 	// signal: the tenant store could not be reached.
 	ErrVerificationStoreUnavailable = errors.New("providerjourney: verification store unavailable")
 )
 
-// providerRole returns the caller's provider-side role string (the
-// memberships row key), or "" when the caller holds none.
-func providerRole(tc *authz.TenantContext) string {
-	for _, role := range tc.Roles {
-		if role.IsProviderSide() {
-			return string(role)
-		}
-	}
-	return ""
+// tenantSpoofMetadataKeys are the metadata keys that declare a
+// tenant other than the gateway-set x-tenant-id. gRPC metadata
+// keys are lowercased by the transport, so tenantId arrives as
+// tenantid.
+var tenantSpoofMetadataKeys = []string{
+	"x-tenant-slug", "tenant_id", "tenantid", "tenant-slug", "tenant_slug",
 }
 
-// SubmitEvidence validates the evidence bundle and advances the
-// caller's verification state to pending_review. Status mapping
-// (ticket §4): OK + membership_id on success; NOT_FOUND for no
-// tenancy or no membership row; INVALID_ARGUMENT for an invalid
-// bundle; FAILED_PRECONDITION for an illegal transition (state
-// unchanged, zero writes); UNAVAILABLE for a nil dep or a down
-// store; INTERNAL otherwise.
+// tenantSpoofEvidenceKeys are the evidence-map keys that name a
+// tenant. validateEvidence would reject them as unknown keys
+// anyway, but the pinned behavior is refusal as caller-spoofing
+// (INVALID_ARGUMENT with the spoof message), checked first so
+// the two are never conflated.
+var tenantSpoofEvidenceKeys = []string{
+	"tenant_id", "tenantId", "tenant_slug", "tenantSlug",
+}
+
+// detectTenantSpoof reports whether the request attempts to
+// declare tenancy on any surface Core can observe. It is a pure
+// check over the incoming metadata and the evidence map: no
+// store, no tenancy read, no writes.
+func detectTenantSpoof(ctx context.Context, req *providerv1.SubmitEvidenceRequest) bool {
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		for _, key := range tenantSpoofMetadataKeys {
+			if len(md.Get(key)) > 0 {
+				return true
+			}
+		}
+	}
+	for key := range req.GetEvidence() {
+		for _, spoof := range tenantSpoofEvidenceKeys {
+			if key == spoof {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// SubmitEvidence validates the evidence bundle and creates (or
+// idempotently returns) the pending-review record. Status
+// mapping (ticket §4, as re-modelled by ADR-040): OK + the
+// pending record's id on success (the proto field is still
+// membership_id until TKT-331d's rename ripple lands); NOT_FOUND
+// "not found" — the generic miss, byte-identical for absent and
+// unresolvable tenancy — when the interceptor attached no
+// tenancy; INVALID_ARGUMENT for an invalid bundle or a
+// tenant-spoof attempt; UNAVAILABLE for a nil dep or a down
+// store; INTERNAL otherwise. There is no NOT_FOUND for a missing
+// membership row (D6): this caller has none and needs none.
 func (s *Service) SubmitEvidence(ctx context.Context, req *providerv1.SubmitEvidenceRequest) (*providerv1.SubmitEvidenceResponse, error) {
-	// Tenancy first: no interceptor tenancy is the generic
-	// NOT_FOUND miss (§4), never the interceptor's unauthenticated
-	// oracle.
+	// Tenancy first: no attached anonymous tenancy is the generic
+	// NOT_FOUND miss, never an oracle. The attached tenant id
+	// must also be resolvable (a UUID — what the gateway's
+	// GetTenant resolution produces); an unresolvable value
+	// fails closed identically.
 	tc, ok := authz.TenantContextFrom(ctx)
 	if !ok || tc == nil || tc.TenantID == "" {
 		return nil, status.Error(codes.NotFound, "not found")
 	}
-	// TKT-293j §5 ruling (ii): the provider-row binding leg is NOT
-	// required on this RPC. The caller may be the gateway's service
-	// identity (no provider row binds the service sub), so
-	// resolving the subject would deny every service call before
-	// evidence validation — the live domain `400` 293h's bar needs
-	// would be unreachable. Tenancy + provider-side role still gate
-	// (see authorizeSubmitEvidence); the provider-row lookup the
-	// other RPCs keep is skipped here only. No oracle is introduced:
-	// downstream misses stay the generic NOT_FOUND through the same
-	// Verification seam (see the decision-log oracle analysis).
-	p, err := s.authorizeSubmitEvidence(ctx)
-	if err != nil {
-		return nil, err
+	if _, err := uuid.Parse(tc.TenantID); err != nil {
+		return nil, status.Error(codes.NotFound, "not found")
+	}
+	// Caller-spoof refusal (D2 guardrail 1): any request field,
+	// header, body member or URL segment declaring a tenant is
+	// refused INVALID_ARGUMENT — never silently ignored.
+	if detectTenantSpoof(ctx, req) {
+		return nil, status.Error(codes.InvalidArgument, "tenant cannot be declared by the caller")
 	}
 	// Nil deps fail closed (UNAVAILABLE), never as a miss.
-	if s.deps.Verification == nil || s.deps.Engine == nil || s.deps.OpenTenant == nil {
+	// Verification is intentionally not required here: the
+	// pending-record write goes through OpenTenant, and the
+	// membership-row seam it backs is not read on this leg (D6).
+	// The field stays wired (AC8 pins the production literal).
+	if s.deps.Engine == nil || s.deps.OpenTenant == nil {
 		return nil, status.Error(codes.Unavailable, "evidence intake unavailable")
-	}
-	role := providerRole(p.tc)
-	if role == "" {
-		return nil, status.Error(codes.NotFound, "not found")
 	}
 
 	// Resolve the requirement list from the tenancy-bound engine
@@ -92,7 +134,7 @@ func (s *Service) SubmitEvidence(ctx context.Context, req *providerv1.SubmitEvid
 	// the set is consumed either way — but an empty requirement list
 	// is never accepted here, because the empty list is the
 	// automatic-release trigger and this transport must not fire it.
-	tenantID, _ := uuid.Parse(p.tc.TenantID)
+	tenantID, _ := uuid.Parse(tc.TenantID)
 	set, _ := s.deps.Engine.Resolve(policy.OverrideKey{TenantID: tenantID, Vertical: policy.DefaultVertical}, "")
 	if len(set.Requirements) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "no requirement list in force")
@@ -101,39 +143,110 @@ func (s *Service) SubmitEvidence(ctx context.Context, req *providerv1.SubmitEvid
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 
-	// Open the tenant-scoped handle for the interceptor-resolved
-	// tenancy; it is closed after the call and is the only handle
-	// the writer ever sees.
-	handle, err := s.deps.OpenTenant(p.tc.TenantID)
+	// Open the tenant-scoped handle for the attached tenancy; it
+	// is closed after the call and is the only handle the pending
+	// writer ever sees. The tenant schema is the isolation: the
+	// pending record carries no tenancy column of its own.
+	handle, err := s.deps.OpenTenant(tc.TenantID)
 	if err != nil || handle == nil {
 		return nil, status.Error(codes.Unavailable, "verification store unavailable")
 	}
 	defer func() { _ = handle.Close() }()
 
-	state, membershipID, err := s.deps.Verification.LoadVerification(ctx, handle, p.tc.UserID, role)
-	if err != nil {
-		return nil, mapVerificationErr(err)
+	// The submission key is the caller's x-idempotency-key when
+	// supplied, else a fresh unguessable key minted here — a
+	// submission without a caller key always mints a new row
+	// (D6). The key is a dedup key, not a read credential.
+	submissionKey := firstMetadataValueForEvidence(ctx, "x-idempotency-key")
+	keyless := submissionKey == ""
+	if keyless {
+		submissionKey = uuid.NewString()
 	}
 
-	// Advance through the landed seam: SubmitEvidence then
-	// BeginReview, persisting each state the seam produces. An
-	// illegal transition returns the state unchanged with zero
-	// writes.
-	attested, err := policy.SubmitEvidence(state)
+	// D6 duplicate rule: a keyed re-submission returns the
+	// existing record's id with a byte-identical success shape —
+	// never a conflict, never an error naming the first
+	// submission's existence.
+	if !keyless {
+		if existing, found, findErr := findPendingSubmission(ctx, handle, submissionKey); findErr != nil {
+			return nil, status.Error(codes.Unavailable, "verification store unavailable")
+		} else if found {
+			return &providerv1.SubmitEvidenceResponse{MembershipId: existing}, nil
+		}
+	}
+
+	requirementSetKey := string(set.ListKey)
+	if requirementSetKey == "" {
+		requirementSetKey = string(policy.ListKeyForVertical(set.Vertical))
+	}
+	record := &models.ProviderEvidenceSubmission{
+		ID:                uuid.New(),
+		SubmissionKey:     submissionKey,
+		RequirementSetKey: requirementSetKey,
+		Status:            "pending_review",
+	}
+	if err := insertPendingSubmission(ctx, handle, record); err != nil {
+		// A racing same-key insert means the existing row won:
+		// resolve to it idempotently rather than erroring (the
+		// error would name the first submission's existence).
+		if !keyless {
+			if existing, found, findErr := findPendingSubmission(ctx, handle, submissionKey); findErr == nil && found {
+				return &providerv1.SubmitEvidenceResponse{MembershipId: existing}, nil
+			}
+		}
+		return nil, status.Error(codes.Unavailable, "verification store unavailable")
+	}
+	return &providerv1.SubmitEvidenceResponse{MembershipId: record.ID.String()}, nil
+}
+
+// firstMetadataValueForEvidence returns the first non-empty
+// incoming-metadata value for key, or "".
+func firstMetadataValueForEvidence(ctx context.Context, key string) string {
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return ""
+	}
+	for _, v := range md.Get(key) {
+		if v = strings.TrimSpace(v); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// findPendingSubmission resolves a submission_key to the
+// existing pending record's id in the tenant handle. found=false
+// with no error is the expected pre-submission state (D6) — a
+// key that names nothing yet is not an error and not an oracle.
+// Explicit column list, never SELECT *.
+func findPendingSubmission(ctx context.Context, handle *bun.DB, submissionKey string) (string, bool, error) {
+	var row models.ProviderEvidenceSubmission
+	err := handle.NewSelect().
+		Model(&row).
+		Column("id", "submission_key", "requirement_set_key", "status").
+		Where("submission_key = ?", submissionKey).
+		Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
 	if err != nil {
-		return nil, mapVerificationErr(err)
+		return "", false, err
 	}
-	if err := s.deps.Verification.SaveVerification(ctx, handle, p.tc.UserID, role, attested); err != nil {
-		return nil, mapVerificationErr(err)
-	}
-	review, err := policy.BeginReview(attested)
-	if err != nil {
-		return nil, mapVerificationErr(err)
-	}
-	if err := s.deps.Verification.SaveVerification(ctx, handle, p.tc.UserID, role, review); err != nil {
-		return nil, mapVerificationErr(err)
-	}
-	return &providerv1.SubmitEvidenceResponse{MembershipId: membershipID}, nil
+	return row.ID.String(), true, nil
+}
+
+// insertPendingSubmission writes one pending_review record in
+// the tenant handle. Evidence values are never part of the
+// record (there is no such column); the record carries the
+// submission key, the requirement-set key the bundle was
+// validated against, and the pending_review status only.
+// Explicit column list, never SELECT *.
+func insertPendingSubmission(ctx context.Context, handle *bun.DB, record *models.ProviderEvidenceSubmission) error {
+	_, err := handle.NewInsert().
+		Model(record).
+		Column("id", "submission_key", "requirement_set_key", "status").
+		Exec(ctx)
+	return err
 }
 
 // validateEvidence rejects unknown keys, missing required keys, and
@@ -160,30 +273,16 @@ func validateEvidence(evidence map[string]string, requirements []policy.Evidence
 	return nil
 }
 
-// authorizeSubmitEvidence is SubmitEvidence's provider leg
-// (TKT-293j §5 ruling (ii)): identical tenancy + provider-role
-// checks to authorize(), but WITHOUT the Subject.ResolveProviderBySubject
-// binding. The service-identity caller has no provider row, and the
-// evidence seam below keys state on (tenant, subject, role) through
-// the Verification writer — an unresolvable subject therefore reads
-// as the same generic NOT_FOUND miss authorize() would have produced
-// via ErrProviderNotFound, with no new distinguishable error (see the
-// ticket's decision log for the full oracle analysis). Every other
-// RPC keeps the landed authorize() rule unchanged.
+// authorizeSubmitEvidence is SubmitEvidence's tenancy-only gate
+// (ADR-040 D2(d)): context present + TenantID != "". The old
+// provider-side role loop and its PermissionDenied return are
+// deleted — the anonymous caller holds no role, provider-side or
+// otherwise, and the pending record grants nothing. The shared
+// authorize() is untouched (D5).
 func (s *Service) authorizeSubmitEvidence(ctx context.Context) (*principal, error) {
 	tc, ok := authz.TenantContextFrom(ctx)
 	if !ok || tc == nil || tc.TenantID == "" {
-		return nil, status.Error(codes.Unauthenticated, "unauthenticated")
-	}
-	providerLeg := false
-	for _, role := range tc.Roles {
-		if role.IsProviderSide() {
-			providerLeg = true
-			break
-		}
-	}
-	if !providerLeg {
-		return nil, status.Error(codes.PermissionDenied, "provider role required")
+		return nil, status.Error(codes.NotFound, "not found")
 	}
 	return &principal{tc: tc}, nil
 }

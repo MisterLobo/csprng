@@ -429,7 +429,10 @@ func TestEnforcedSetCoversSearchService(t *testing.T) {
 
 func TestEnforcedSetCoversEachService(t *testing.T) {
 	set := NewAvailabilityBookingSearchEnforcedMethodSet()
-	require.Len(t, set, 19)
+	// 18, not 19: ADR-040 D1 (TKT-331b) removed SubmitEvidence
+	// from the enforced set — it is anonymous and takes the
+	// x-tenant-id branch instead.
+	require.Len(t, set, 18)
 
 	mustContain := []string{
 		availv1.AvailabilityService_QuerySlots_FullMethodName,
@@ -460,9 +463,11 @@ func TestEnforcedSetCoversEachService(t *testing.T) {
 	require.False(t, ok, "ApplyPaymentSignal must be OUT of enforced set")
 }
 
-// TestProviderJourneyEnforcedSet pins the ten wave-1 provider-journey
-// RPCs in the enforced set (TKT-293b R11): without them the service's
-// TenantContext read would be dead code.
+// TestProviderJourneyEnforcedSet pins the wave-1 provider-journey
+// RPCs in the enforced set (TKT-293b R11): without them the
+// service's TenantContext read would be dead code. SubmitEvidence
+// is the one deliberate exclusion (ADR-040 D1, TKT-331b): it is
+// anonymous and takes the x-tenant-id branch, never the JWT path.
 func TestProviderJourneyEnforcedSet(t *testing.T) {
 	set := NewAvailabilityBookingSearchEnforcedMethodSet()
 	for _, m := range []string{
@@ -480,4 +485,6 @@ func TestProviderJourneyEnforcedSet(t *testing.T) {
 		_, ok := set[m]
 		require.True(t, ok, "provider journey RPC %s must be enforced", m)
 	}
+	_, ok := set[providerv1.ProviderJourneyService_SubmitEvidence_FullMethodName]
+	require.False(t, ok, "SubmitEvidence must be OUT of the enforced set (ADR-040 D1 anonymous)")
 }

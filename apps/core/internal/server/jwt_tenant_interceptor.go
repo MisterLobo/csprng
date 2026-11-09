@@ -173,10 +173,13 @@ func NewAvailabilityBookingSearchEnforcedMethodSet() map[string]struct{} {
 		providerv1.ProviderJourneyService_DeleteAvailabilityBlock_FullMethodName:    {},
 		providerv1.ProviderJourneyService_CreateAvailabilityOverride_FullMethodName: {},
 		providerv1.ProviderJourneyService_UpdateAvailabilityOverride_FullMethodName: {},
+		// TKT-293b: the nine remaining ProviderJourneyService RPCs join
+		// the set, so provider-journey tenancy resolves through
+		// this interceptor (R11). SubmitEvidence is NOT here: ADR-040
+		// D1/D2 makes it anonymous (TKT-331b) — it takes the
+		// anonymous x-tenant-id branch in NewJWTClaimsTenantInterceptor
+		// below and is deliberately absent from the enforced set.
 		providerv1.ProviderJourneyService_DeleteAvailabilityOverride_FullMethodName: {},
-		// TKT-293d: SubmitEvidence joins the enforced set so the
-		// tenant context its handler resolves is actually populated.
-		providerv1.ProviderJourneyService_SubmitEvidence_FullMethodName: {},
 	}
 }
 
@@ -251,6 +254,13 @@ func extractBearerFromMetadata(md metadata.MD) (string, error) {
 // listed identities pass; an empty identity never matches
 // (fail-closed), exactly as RecordService.peerAllowed treats an
 // empty mTLS peer identity (record_grpc.go:198-208).
+//
+// ADR-040 D1 (TKT-331b): the exemption this gated is deleted —
+// SubmitEvidence no longer reaches the JWT path at all. The
+// helper and the ServiceIdentityIssuers config field are retained
+// only so the TKT-331d removal lane can delete the field, its
+// server.go read, and this helper in one bookkeeping commit
+// without a cross-lane interleave; nothing calls this helper now.
 func serviceIdentityAllowed(identity string, allowlist []string) bool {
 	if identity == "" {
 		return false
@@ -261,6 +271,41 @@ func serviceIdentityAllowed(identity string, allowlist []string) bool {
 		}
 	}
 	return false
+}
+
+// anonymousTenantIDFromMetadata returns the tenant id carried by
+// the gateway-set x-tenant-id metadata key, or "" when the key is
+// absent, empty, or unresolvable. Resolvable here means a UUID:
+// the gateway resolves the Host-derived slug to a tenant UUID via
+// Core GetTenant before setting the key (ADR-040 D2(a), produced
+// by TKT-331c), so a non-UUID value cannot be a tenant the
+// gateway forced. Core imposes no second lookup — there is no
+// tenant directory on this interceptor — and never reads tenancy
+// from any other key.
+func anonymousTenantIDFromMetadata(md metadata.MD) string {
+	for _, v := range md.Get("x-tenant-id") {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		if _, err := uuid.Parse(v); err != nil {
+			return ""
+		}
+		return v
+	}
+	return ""
+}
+
+// firstMetadataValue returns the first non-empty value for key,
+// or "" when absent. Used for the correlation id only — never for
+// tenancy, which has exactly one key (anonymousTenantIDFromMetadata).
+func firstMetadataValue(md metadata.MD, key string) string {
+	for _, v := range md.Get(key) {
+		if v = strings.TrimSpace(v); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // NewJWTClaimsTenantInterceptor returns a gRPC unary server
@@ -317,6 +362,32 @@ func NewJWTClaimsTenantInterceptor(cfg JWTClaimsInterceptorConfig) grpc.UnarySer
 		if info != nil {
 			method = info.FullMethod
 		}
+		// ADR-040 D2(b) anonymous branch (TKT-331b): SubmitEvidence
+		// is unauthenticated end-to-end (D1) and deliberately not
+		// in the enforced set, so it would otherwise pass through
+		// with no tenancy at all. Tenancy on this leg is forced by
+		// the gateway's origin and arrives as the gateway-set
+		// x-tenant-id gRPC metadata key (TKT-331c produces it).
+		// If the key is present and resolvable (a UUID — the
+		// gateway already resolved the Host-derived slug to a
+		// tenant id via Core GetTenant), attach the constructed
+		// anonymous TenantContext{UserID:"", Roles:[]} (D2(c)):
+		// there is no caller identity to carry. If the key is
+		// absent or unresolvable, attach nothing and let the
+		// handler deny generically (fail-closed, D2(b)).
+		if method == providerv1.ProviderJourneyService_SubmitEvidence_FullMethodName {
+			md, _ := metadata.FromIncomingContext(ctx)
+			if tenantID := anonymousTenantIDFromMetadata(md); tenantID != "" {
+				tc := &authz.TenantContext{
+					UserID:    "",
+					TenantID:  tenantID,
+					Roles:     []authz.Role{},
+					RequestID: firstMetadataValue(md, "x-request-id"),
+				}
+				ctx = authz.WithTenantContext(ctx, tc)
+			}
+			return handler(ctx, req)
+		}
 		if _, enforced := cfg.Enforced[method]; !enforced {
 			return handler(ctx, req)
 		}
@@ -349,18 +420,13 @@ func NewJWTClaimsTenantInterceptor(cfg JWTClaimsInterceptorConfig) grpc.UnarySer
 		// matching middleware.go:239; ValidateClaims has already
 		// enforced ExpectedIssuer when that is configured.
 		//
-		// TKT-293g service-identity exemption (ruling option (a),
-		// SubmitEvidence only): a bearer whose validated iss is on
-		// the config-supplied service-identity allowlist skips the
-		// user-JWT allowlist and proceeds through the identical
-		// claims-to-tenancy attach below. Every other enforced
-		// method, and any SubmitEvidence bearer whose iss is on
-		// neither list, takes this ordinary JWT rule unchanged —
-		// an unlisted or empty identity still denies with the
-		// single generic refusal, handler never invoked.
-		serviceIdentity := method == providerv1.ProviderJourneyService_SubmitEvidence_FullMethodName &&
-			serviceIdentityAllowed(claims.Issuer, cfg.ServiceIdentityIssuers)
-		if !serviceIdentity && len(cfg.AllowedIssuers) > 0 && !authz.IssuerAllowed(claims.Issuer, cfg.AllowedIssuers) {
+		// ADR-040 D1 (TKT-331b): the TKT-293g service-identity
+		// exemption is deleted. SubmitEvidence is no longer in the
+		// enforced set, so this interceptor never reaches this
+		// branch for it; the anonymous x-tenant-id branch below
+		// owns its tenancy. Every method that reaches here keeps
+		// the ordinary JWT rule unchanged.
+		if len(cfg.AllowedIssuers) > 0 && !authz.IssuerAllowed(claims.Issuer, cfg.AllowedIssuers) {
 			return nil, jwtTenantUnauthenticated(method, "issuer is not on the allowlist", zap.String("issuer", claims.Issuer))
 		}
 

@@ -1,5 +1,7 @@
 // TKT-293g — SubmitEvidence production wiring + interceptor
-// service-identity exemption tests.
+// anonymous-attach tests (re-modelled by ADR-040 D1/D2,
+// TKT-331b: the service-identity exemption is deleted and the
+// anonymous x-tenant-id branch owns tenancy).
 //
 // The production pjDeps construction lives inline in RunWithDeps
 // (server.go), which binds listeners and serves until ctx cancel
@@ -25,9 +27,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/test/bufconn"
 )
 
@@ -62,15 +63,14 @@ func (p *probeProviderJourneyServer) SubmitEvidence(ctx context.Context, _ *prov
 }
 
 // newSubmitEvidenceClient stands up the production unary chain
-// over bufconn with the enlarged enforced set (which carries
-// SubmitEvidence) and the service-identity allowlist armed.
+// over bufconn with the enlarged enforced set (SubmitEvidence is
+// no longer in it — ADR-040 D1) and the anonymous branch armed.
 func newSubmitEvidenceClient(t *testing.T) (providerv1.ProviderJourneyServiceClient, *probeProviderJourneyServer) {
 	t.Helper()
 	t.Setenv("CSPRNG_DEFAULT_APP_SLUG", "")
 
 	cfg := newJWTTestConfig()
 	cfg.Enforced = NewAvailabilityBookingSearchEnforcedMethodSet()
-	cfg.ServiceIdentityIssuers = []string{testServiceIdentityIssuer}
 
 	probe := &probeProviderJourneyServer{}
 	lis := bufconn.Listen(1024 * 1024)
@@ -133,53 +133,53 @@ func pjDepsLiteral(t *testing.T, src string) string {
 	return rest[:end]
 }
 
-// TestSubmitEvidenceServiceIdentityExempted proves a
-// service-identity JWT — iss on the config-supplied allowlist —
-// passes the interceptor for SubmitEvidence and reaches the
-// handler with the same JWT-claims tenancy attach a user JWT
-// gets (authz TenantContext plus the db/RLS scope).
-func TestSubmitEvidenceServiceIdentityExempted(t *testing.T) {
+// TestSubmitEvidenceAnonymousAttached proves the ADR-040 D2(b)
+// anonymous branch: a no-bearer call carrying the gateway-set
+// x-tenant-id metadata reaches the handler with the constructed
+// anonymous TenantContext{UserID:"", Roles:[]} — no JWT is
+// presented or required (D1).
+func TestSubmitEvidenceAnonymousAttached(t *testing.T) {
 	client, probe := newSubmitEvidenceClient(t)
 
 	tenantID := uuid.New()
-	token := mintTestJWT(t, authz.Claims{
-		Issuer:   testServiceIdentityIssuer,
-		Subject:  uuid.New().String(),
-		TenantID: tenantID.String(),
-		Roles:    []string{string(authz.RoleOrgAdmin)},
-	})
-
-	resp, err := client.SubmitEvidence(withBearer(context.Background(), "Bearer "+token), &providerv1.SubmitEvidenceRequest{})
-	require.NoError(t, err, "a service-identity JWT must reach the SubmitEvidence handler")
+	ctx := metadata.AppendToOutgoingContext(context.Background(), "x-tenant-id", tenantID.String())
+	ctx = metadata.AppendToOutgoingContext(ctx, "x-request-id", "req-331b")
+	resp, err := client.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{})
+	require.NoError(t, err, "an anonymous SubmitEvidence call with x-tenant-id must reach the handler")
 	require.NotNil(t, resp)
 
 	require.Equal(t, 1, probe.invocations, "the handler must have been invoked exactly once")
-	require.True(t, probe.authzSeen, "authz tenant context must be present on the service-identity path")
+	require.True(t, probe.authzSeen, "authz tenant context must be present on the anonymous path")
+	require.Equal(t, "", probe.authzTC.UserID, "the anonymous context carries no caller identity")
+	require.Empty(t, probe.authzTC.Roles, "the anonymous context carries no roles")
 	require.Equal(t, tenantID.String(), probe.authzTC.TenantID)
-	require.True(t, probe.rlsSeen, "db/RLS tenant context must be present on the service-identity path")
-	require.Equal(t, tenantID, probe.rlsTenantID)
+	require.Equal(t, "req-331b", probe.authzTC.RequestID, "the correlation id rides through from x-request-id")
 }
 
-// TestSubmitEvidenceNoIdentityStillFailsClosed proves the
-// exemption is fail-closed: a no-bearer call and a bearer whose
-// iss is on neither allowlist are denied Unauthenticated with the
-// handler never invoked.
-func TestSubmitEvidenceNoIdentityStillFailsClosed(t *testing.T) {
+// TestSubmitEvidenceAbsentTenantAttachesNothing proves the
+// fail-closed half of D2(b): a no-bearer call with no
+// x-tenant-id reaches the handler with NO tenant context
+// attached, so the handler denies generically (the real
+// handler's NOT_FOUND is pinned in providerjourney; the probe
+// here records only the attach state).
+func TestSubmitEvidenceAbsentTenantAttachesNothing(t *testing.T) {
 	client, probe := newSubmitEvidenceClient(t)
 
-	_, err := client.SubmitEvidence(withBearer(context.Background(), ""), &providerv1.SubmitEvidenceRequest{})
-	require.Error(t, err, "a no-bearer SubmitEvidence call must deny")
-	require.Equal(t, codes.Unauthenticated, status.Code(err), "no-identity denial must be Unauthenticated")
-	require.Equal(t, 0, probe.invocations, "the handler must never run without an identity")
+	_, err := client.SubmitEvidence(context.Background(), &providerv1.SubmitEvidenceRequest{})
+	require.NoError(t, err, "the anonymous branch must pass the call through (the handler denies, the interceptor does not)")
+	require.Equal(t, 1, probe.invocations, "the handler must have been invoked")
+	require.False(t, probe.authzSeen, "no tenant context may be attached when x-tenant-id is absent")
+}
 
-	unlisted := mintTestJWT(t, authz.Claims{
-		Issuer:   "unlisted-issuer",
-		Subject:  uuid.New().String(),
-		TenantID: uuid.New().String(),
-		Roles:    []string{string(authz.RoleOrgAdmin)},
-	})
-	_, err = client.SubmitEvidence(withBearer(context.Background(), "Bearer "+unlisted), &providerv1.SubmitEvidenceRequest{})
-	require.Error(t, err, "an unlisted-issuer SubmitEvidence call must deny")
-	require.Equal(t, codes.Unauthenticated, status.Code(err), "unlisted-identity denial must be Unauthenticated")
-	require.Equal(t, 0, probe.invocations, "the handler must never run for an unlisted identity")
+// TestSubmitEvidenceUnresolvableTenantAttachesNothing proves an
+// x-tenant-id that is not a UUID is unresolvable: nothing is
+// attached, exactly like the absent case.
+func TestSubmitEvidenceUnresolvableTenantAttachesNothing(t *testing.T) {
+	client, probe := newSubmitEvidenceClient(t)
+
+	ctx := metadata.AppendToOutgoingContext(context.Background(), "x-tenant-id", "not-a-uuid")
+	_, err := client.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{})
+	require.NoError(t, err, "the anonymous branch must pass the call through (the handler denies, the interceptor does not)")
+	require.Equal(t, 1, probe.invocations, "the handler must have been invoked")
+	require.False(t, probe.authzSeen, "no tenant context may be attached when x-tenant-id is unresolvable")
 }

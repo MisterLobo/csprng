@@ -574,7 +574,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-330](TKT-330-accept-redirect-contract-session-cookie.md) | accept redirect contract + session cookie | bugfix | frontend, backend | open | P1 |
 | [TKT-331](TKT-331-adr040-unauthenticated-provider-intake-parent.md) | ADR-040 unauthenticated provider intake (parent) | feature | backend, security, architecture | open | P3 |
 | [TKT-331a](TKT-331a-provider-evidence-submission-schema.md) | TKT-331a — ProviderEvidenceSubmission pending record (Go-first) | feature | backend, database, security | in-progress | P3 |
-| [TKT-331b](TKT-331b-core-anonymous-submit-evidence.md) | TKT-331b — Core anonymous SubmitEvidence (interceptor + handler + pjDeps) | feature | backend, security | open | P3 |
+| [TKT-331b](TKT-331b-core-anonymous-submit-evidence.md) | TKT-331b — Core anonymous SubmitEvidence (interceptor + handler + pjDeps) | feature | backend, security | in-progress | P3 |
 | [TKT-331c](TKT-331c-gateway-forced-tenancy-rename.md) | TKT-331c — Gateway forced tenancy + response rename ripple | feature | backend, frontend | open | P3 |
 | [TKT-331d](TKT-331d-293j-removal-mint-web-rename.md) | TKT-331d — 293j supersession + 293g removal + mint removal + web rename | feature | backend, security, frontend | open | P3 |
 | [TKT-331e](TKT-331e-redemption-token-store.md) | TKT-331e — Redemption-token store (Go-first) | feature | backend, database, security | in-progress | P3 |
