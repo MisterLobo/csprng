@@ -135,13 +135,14 @@ func TestSubmitEvidenceWiringDepsNonNil(t *testing.T) {
 	require.NoError(t, err, "read the production construction (test cwd is the package dir)")
 
 	literal := pjDepsLiteral(t, string(src))
-	for _, field := range []string{"Verification:", "Engine:", "OpenTenant:"} {
+	for _, field := range []string{"Verification:", "Engine:", "OpenTenant:", "SendApprovalLink:"} {
 		require.Contains(t, literal, field, "pjDeps must wire %s in the production construction", field)
 	}
 	for _, provider := range []string{
 		"BunVerificationWriter",
 		"policy.NewEngine()",
 		"tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir)",
+		"providerjourney.NewProductionSendApprovalLink(tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir), nil, nil)",
 	} {
 		require.Contains(t, literal, provider, "pjDeps %s must come from its pinned provider", provider)
 	}

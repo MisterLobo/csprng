@@ -1534,11 +1534,18 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			SealEmail:      sealEmail,
 			TenantIndustry: tenantIndustry,
 			// TKT-331 parent: empty-set automatic release.
-			// SendApprovalLink stays nil: journey's
-			// approval-send stores have no production Bun
-			// adapter yet (wired only in tests), so the hook
-			// skips rather than refusing the release.
-			AutoRelease: &providerjourney.BunAutoReleaseWriter{},
+			// SendApprovalLink is the production hook
+			// (TKT-331k): it resolves the tenant from the
+			// call's TenantContext, opens the tenant-scoped
+			// handle through the same opener, and drives
+			// journey.SendApprovalLink over the Bun
+			// approval-send stores — so the auto-release
+			// response carries the minted redemption token
+			// in prod instead of an empty field. Nil
+			// decrypt/mailer select the journey production
+			// defaults (Transit decrypt, env-gated mailer).
+			SendApprovalLink: providerjourney.NewProductionSendApprovalLink(tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir), nil, nil),
+			AutoRelease:      &providerjourney.BunAutoReleaseWriter{},
 		}
 	}
 	providerv1.RegisterProviderJourneyServiceServer(grpcServer, providerjourney.NewService(pjDeps))

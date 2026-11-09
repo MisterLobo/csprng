@@ -101,12 +101,10 @@ type Deps struct {
 	// the minted bare token for the auto-release caller to carry
 	// in the SAME SubmitEvidence response (user ruling, TKT-331
 	// parent); the plaintext lives only in that call's scope.
-	// Nil skips
-	// the send: production has no Bun adapter for the
-	// approval-send stores yet (journey approval_send.go is
-	// wired only in tests), so a nil hook degrades to
-	// release-without-notification rather than refusing the
-	// release.
+	// Nil skips the send (tests that never exercise the
+	// production hook); production wires
+	// NewProductionSendApprovalLink (TKT-331k), so the
+	// auto-release response carries the minted token.
 	SendApprovalLink func(ctx context.Context, submissionKey string) (string, error)
 }
 

@@ -263,8 +263,8 @@ func (s *Service) SubmitEvidence(ctx context.Context, req *providerv1.SubmitEvid
 	// means the bare token — committed to the store as a hash
 	// only — is carried in this call's scope only, never
 	// persisted or logged, and handed to the caller for the
-	// link page (?token=) in this session. A nil hook (prod:
-	// no Bun adapter yet) leaves the field empty.
+	// link page (?token=) in this session. A nil hook (tests
+	// that never wire it) leaves the field empty.
 	redemptionToken := ""
 	if released {
 		if s.deps.SendApprovalLink != nil {
