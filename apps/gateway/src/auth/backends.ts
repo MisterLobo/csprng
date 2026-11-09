@@ -65,10 +65,6 @@ export interface BackendCallContext {
   /** Raw bearer token, forwarded as downstream metadata only when present. */
   bearerToken: string | undefined;
   deadlineMs: number;
-  /** Enrollment audience (TKT-331i): forwarded as `x-enroll-audience`
-   *  metadata so Core resolves the provider-side class for the
-   *  provider-join wizard; absent for consumer self-serve. */
-  enrollAudience?: string;
 }
 
 /**
@@ -340,9 +336,6 @@ function metadataFor(ctx: BackendCallContext): Metadata {
   metadata.set('x-request-id', ctx.requestId);
   if (ctx.bearerToken) {
     metadata.set('authorization', `Bearer ${ctx.bearerToken}`);
-  }
-  if (ctx.enrollAudience) {
-    metadata.set('x-enroll-audience', ctx.enrollAudience);
   }
   return metadata;
 }

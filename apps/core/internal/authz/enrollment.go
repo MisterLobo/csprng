@@ -305,6 +305,19 @@ func scopeForAnchor(anchorID uuid.UUID) IndependentScope {
 	}
 }
 
+// IndependentChannel returns the deterministic Independent tenant
+// channel for one anchor row id (TKT-335): the same channel shape
+// Enroll builds for the AudienceIndependent path (enrollment.go:1260),
+// exported so the login legs — which derive their channel server-side
+// and never receive it from the client — can address the `ind_` scope
+// an independent enrollment created. Pure function of the anchor id:
+// the scope derivation is deterministic per human (scopeForAnchor), so
+// no directory row is needed and none is consulted.
+func IndependentChannel(anchorID uuid.UUID) TenantChannel {
+	sc := scopeForAnchor(anchorID)
+	return TenantChannel{Slug: sc.SchemaName, TenantID: sc.ScopeID, Schema: sc.SchemaName}
+}
+
 // IndependentScopeIDForTest returns the deterministic Independent
 // scope id for an ANCHOR row id (TEST HELPER, so a server-layer test can
 // address the `ind_` channel a ceremony derived without duplicating the

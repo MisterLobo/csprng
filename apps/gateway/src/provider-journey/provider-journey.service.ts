@@ -48,9 +48,12 @@ export const FORWARD_DEADLINE_MS = 5000;
  * Auth/metadata carried to every backend invocation (TKT-293a §3).
  *
  * `bearerToken` travels as downstream `authorization` metadata (never
- * verified locally — Core decides). `x-app-slug`, `x-enroll-audience`,
+ * verified locally — Core decides). `x-app-slug`,
  * `x-invite-token`, `x-idempotency-key` are carried even though the
  * wave-1 routes do not yet set them, so the seam stays uniform.
+ * (The former `x-enroll-audience` forwarding was removed by TKT-335:
+ * Core derives the principal role from the tenant-local membership
+ * row, never from a client-presented hint.)
  * The token value is never logged.
  */
 export interface ProviderJourneyCallContext {
@@ -61,7 +64,6 @@ export interface ProviderJourneyCallContext {
   /** Host-derived tenant slug for `x-tenant-slug` (TKT-332). Never a caller value. */
   tenantSlug?: string | undefined;
   appSlug?: string | undefined;
-  enrollAudience?: string | undefined;
   inviteToken?: string | undefined;
   idempotencyKey?: string | undefined;
   deadlineMs: number;

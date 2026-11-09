@@ -593,3 +593,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-331p](TKT-331p-wizard-wrapped-keys-provisioning.md) | TKT-331p — Wizard enroll call-site wrapped-keys provisioning (deferred, stage-and-stop) | feature | frontend, crypto | draft | P3 |
 | [TKT-333](TKT-333-provider-enroll-cors.md) | Provider enroll step CORS — gateway allowlist missing x-enroll-audience | bugfix | gateway, web, cors | in-progress | P2 |
 | [TKT-334](TKT-334-provider-profile-get-403-diagnosis.md) | Provider profile GET 403 diagnosis — GET legs pinned, root cause in login-mint role derivation (onboarding lane) | bugfix | provider-journey, authz, diagnosis | in-progress | P2 |
+| [TKT-335](TKT-335-independent-login-derivation.md) | Independent login derivation restores c.independent — derived-channel fallback to the deterministic ind_ scope on both login legs (TKT-334 fix) | bugfix | authz, provider-journey, login | in-progress | P2 |

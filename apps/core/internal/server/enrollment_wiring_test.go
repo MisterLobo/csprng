@@ -360,8 +360,12 @@ func TestEnrollmentWiringUnknownSlugDeniedWritesNothing(t *testing.T) {
 	}
 }
 
-// Independent branch: self-serve, no slug needed; deterministic ind_ scope triple.
-func TestEnrollmentWiringIndependentBranch(t *testing.T) {
+// Audience header is gone (TKT-335): a stale `x-enroll-audience:
+// independent` header is IGNORED — the branch is derived server-side,
+// so the request enrolls as a consumer into the default tenant. The
+// Independent branch stays reachable only through a direct Enroll
+// call (authz unit); no wire path selects it.
+func TestEnrollmentWiringAudienceHeaderIgnored(t *testing.T) {
 	fx := newEnrollWireFixture(t, "acme")
 	ctx := enrollMetaCtx("x-enroll-audience", "independent")
 	email := "solo@example.com"
@@ -369,25 +373,12 @@ func TestEnrollmentWiringIndependentBranch(t *testing.T) {
 
 	_, err := fx.srv.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: email, Record: record})
 	require.NoError(t, err)
-	u, ok := fx.users.Find(email)
+	_, ok := fx.users.Find(email)
 	require.True(t, ok)
-	ms, err := fx.repo.GetMemberships(ctx, u.ID)
-	require.NoError(t, err)
-	require.Empty(t, ms, "independent enrollment must not write a shared membership row")
-
-	// The ind_ scope IS the tenant channel: the identity lands there and
-	// logs in immediately through it.
-	scopeID := authz.IndependentScopeIDForTest(u.ID)
-	indSchema := "ind_" + authz.IndependentProviderIDForTest(u.ID)
-	ch := authz.TenantChannel{Slug: indSchema, TenantID: scopeID, Schema: indSchema}
-	loginID := fx.identityLoginIDFor(t, ch, email)
-	ident, err := fx.ident.LookupIdentity(ctx, ch, loginID)
-	require.NoError(t, err, "independent signup must log in immediately after")
-	require.Equal(t, authz.RoleIndependent, ident.Roles[0])
-	tenantID, roles, err := authz.DeriveTenancy(authz.WithTenantChannel(ctx, ch), loginID, fx.repo)
-	require.NoError(t, err)
-	require.Equal(t, scopeID.String(), tenantID)
-	require.Equal(t, []string{string(authz.RoleIndependent)}, roles)
+	// The identity must land in the default tenant as a consumer —
+	// never in an ind_ scope the ignored header named.
+	ident := fx.requireTenantIdentity(t, "acme", fx.tid, email, authz.RoleConsumer)
+	require.Equal(t, authz.RoleConsumer, ident.Roles[0])
 }
 
 // Non-email subs (UUID/B1) delegate to the legacy write byte-for-byte: the
@@ -566,16 +557,21 @@ func TestEnrollmentWiringResolutionDefaults(t *testing.T) {
 	req, ok, err := w.resolveEnrollmentRequest(context.Background(), "a@example.com", []byte("r"))
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, authz.AudienceConsumer, req.Audience, "empty audience defaults to consumer")
+	require.Equal(t, authz.AudienceConsumer, req.Audience, "no invite token is the consumer register path")
 	require.Equal(t, "acme", req.AppSlug)
 
-	req, ok, err = w.resolveEnrollmentRequest(enrollMetaCtx("x-enroll-audience", "nonsense"), "a@example.com", []byte("r"))
+	// TKT-335: a stale audience header is ignored — the branch is
+	// derived server-side, so an `independent` hint cannot reroute
+	// the enrollment into another branch.
+	req, ok, err = w.resolveEnrollmentRequest(enrollMetaCtx("x-enroll-audience", "independent"), "a@example.com", []byte("r"))
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, authz.AudienceConsumer, req.Audience, "unknown audience falls back to consumer, never errors into another branch")
+	require.Equal(t, authz.AudienceConsumer, req.Audience, "the removed audience header must not select a branch")
 
+	// A presented invite token selects the org path (role binds from
+	// the invite row inside Enroll — never from the request).
 	req, ok, err = w.resolveEnrollmentRequest(
-		enrollMetaCtx("x-enroll-audience", "org_provider", "x-invite-token", "tok-1", "x-idempotency-key", "k-1"),
+		enrollMetaCtx("x-invite-token", "tok-1", "x-idempotency-key", "k-1"),
 		"a@example.com", []byte("r"))
 	require.NoError(t, err)
 	require.True(t, ok)

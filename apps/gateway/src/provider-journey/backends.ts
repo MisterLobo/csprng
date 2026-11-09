@@ -121,9 +121,6 @@ export function metadataForProviderJourney(
   if (ctx.appSlug) {
     metadata.set('x-app-slug', ctx.appSlug);
   }
-  if (ctx.enrollAudience) {
-    metadata.set('x-enroll-audience', ctx.enrollAudience);
-  }
   if (ctx.inviteToken) {
     metadata.set('x-invite-token', ctx.inviteToken);
   }

@@ -40,7 +40,6 @@ export class ProviderProfileController {
       requestId,
       bearerToken,
       appSlug: undefined,
-      enrollAudience: undefined,
       inviteToken: undefined,
       idempotencyKey: undefined,
       deadlineMs: FORWARD_DEADLINE_MS,

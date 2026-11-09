@@ -1,13 +1,15 @@
 /**
- * Gateway CORS allowlist contract (TKT-333).
+ * Gateway CORS allowlist contract (TKT-333, amended by TKT-335).
  *
  * The browser preflights `POST /api/v1/auth/enroll` in direct-gateway dev
  * mode; every non-simple header the web enroll client sends must be in the
  * gateway's `Access-Control-Allow-Headers`, or the preflight fails and the
  * enroll POST is never sent. The web client header set is pinned from
  * `apps/web/src/lib/auth/api.ts` `request()` (Content-Type when a body is
- * present, Idempotency-Key on POST, x-enroll-audience when an audience is
- * passed — the wizard passes 'independent').
+ * present, Idempotency-Key on POST). The former `x-enroll-audience`
+ * header was removed entirely by TKT-335 (user ruling: the audience is
+ * derived server-side from the tenant-local membership row, never
+ * trusted from a client-presented hint), so it must NOT reappear here.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,17 +23,13 @@ function allowedHeaders(): string[] {
 }
 
 describe('gateway CORS allowlist (TKT-333)', () => {
-  it('allows x-enroll-audience so the wizard enroll preflight passes', () => {
-    expect(allowedHeaders()).toContain('x-enroll-audience');
+  it('does not allow x-enroll-audience (removed by TKT-335)', () => {
+    expect(allowedHeaders()).not.toContain('x-enroll-audience');
   });
 
   it('covers the full web enroll client header set', () => {
     const allowed = allowedHeaders();
-    for (const header of [
-      'content-type',
-      'idempotency-key',
-      'x-enroll-audience',
-    ]) {
+    for (const header of ['content-type', 'idempotency-key']) {
       expect(allowed).toContain(header);
     }
   });

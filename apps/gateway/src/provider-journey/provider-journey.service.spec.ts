@@ -185,7 +185,6 @@ describe('provider-journey gateway module (TKT-293a)', () => {
       requestId: 'req-x',
       bearerToken: 'tok-123',
       appSlug: 'slug-1',
-      enrollAudience: 'aud-1',
       inviteToken: 'inv-1',
       idempotencyKey: 'idem-1',
     });
@@ -194,7 +193,7 @@ describe('provider-journey gateway module (TKT-293a)', () => {
     expect(headers['authorization']).toBe('Bearer tok-123');
     expect(headers['x-request-id']).toBe('req-x');
     expect(headers['x-app-slug']).toBe('slug-1');
-    expect(headers['x-enroll-audience']).toBe('aud-1');
+    expect(headers['x-enroll-audience']).toBeUndefined();
     expect(headers['x-invite-token']).toBe('inv-1');
     expect(headers['x-idempotency-key']).toBe('idem-1');
   });

@@ -92,6 +92,53 @@ func resolveRequestChannel(ctx context.Context, tenants authz.TenantDirectory, r
 	return authz.WithTenantChannel(ctx, ch), nil
 }
 
+// independentChannelForEmail resolves an email subject to the
+// deterministic Independent channel for its anchor row (TKT-335), or
+// reports ok=false when no such channel can be derived.
+//
+// The resolution is the anchor half of TenantIdentityForEmailInChannel
+// (tenant_identity_email.go:100-119): blind-index tag → anchor id.
+// It is called ONLY on the derived-channel login legs (GetRecord email
+// arm, ExchangeAssertion) after the default-slug channel missed — a
+// presented channel never reaches it (ADR-025:111: a peer-named tenant
+// is authoritative, and a miss there is final). Every failure — no
+// indexer, no tag resolver, unknown email, malformed subject — is
+// ok=false, so the caller keeps today's behavior (B1 fall-through /
+// generic denial) and an unenrolled email stays indistinguishable
+// from a wrong password.
+func independentChannelForEmail(ctx context.Context, repo authz.MembershipRepository, indexer authz.BlindIndexer, email string) (authz.TenantChannel, bool) {
+	if repo == nil || indexer == nil || !authz.EmailShapedSub(email) {
+		return authz.TenantChannel{}, false
+	}
+	tagRepo, ok := repo.(authz.BlindIndexUserResolver)
+	if !ok || tagRepo == nil {
+		return authz.TenantChannel{}, false
+	}
+	tag, err := indexer.BlindIndexEmailLookup(ctx, authz.NormalizeEmail(email))
+	if err != nil || tag == "" {
+		return authz.TenantChannel{}, false
+	}
+	anchorID, err := tagRepo.LookupUserIDByBlindIndex(ctx, tag)
+	if err != nil || anchorID == uuid.Nil {
+		return authz.TenantChannel{}, false
+	}
+	return authz.IndependentChannel(anchorID), true
+}
+
+// blindIndexerOfRepo pulls the repository's HMAC capability (the
+// BlindIndexProvider seam), returning nil when the repo has none —
+// the caller then skips the independent fallback rather than failing.
+func blindIndexerOfRepo(repo authz.MembershipRepository) authz.BlindIndexer {
+	if repo == nil {
+		return nil
+	}
+	p, ok := repo.(authz.BlindIndexProvider)
+	if !ok {
+		return nil
+	}
+	return p.BlindIndexer()
+}
+
 // logChannelDenied warns about a presented-but-unusable channel.
 
 // channelResolution is the outcome of deciding a request's regime: the
@@ -198,7 +245,7 @@ func resolveRequestChannelOrDefault(ctx context.Context, tenants authz.TenantDir
 	}
 	return channelResolution{ctx: authz.WithTenantChannel(ctx, ch), channeled: true, derived: true}, nil
 }
-//
+
 // The presented id is logged (it is a routing hint the caller already
 // holds, not credential material — the same thing the tenant interceptor
 // logs for the slug) and the CAUSE is deliberately not: distinguishing

@@ -291,7 +291,6 @@ export interface RequestOptions {
   body?: unknown;
   bearer?: string | null;
   idempotencyKey?: string;
-  enrollAudience?: string;
   signal?: AbortSignal;
 }
 
@@ -307,7 +306,6 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
   if (opts.bearer) headers['Authorization'] = `Bearer ${opts.bearer}`;
-  if (opts.enrollAudience) headers['x-enroll-audience'] = opts.enrollAudience;
   if (method === 'POST') {
     headers['Idempotency-Key'] = opts.idempotencyKey ?? newIdempotencyKey();
   } else if (opts.idempotencyKey) {
@@ -444,11 +442,9 @@ export const authApi = {
   async authEnrollStart(
     sub: string,
     registrationRequest: string,
-    enrollAudience?: string,
   ): Promise<{ registration_response: string }> {
     return request<{ registration_response: string }>('/auth/enroll', {
       method: 'POST',
-      enrollAudience,
       body: { sub, registration_request: registrationRequest },
     });
   },
@@ -457,11 +453,9 @@ export const authApi = {
   async authEnrollFinish(
     sub: string,
     registrationUpload: string,
-    enrollAudience?: string,
   ): Promise<EnrollFinishResponse> {
     return request<EnrollFinishResponse>('/auth/enroll', {
       method: 'POST',
-      enrollAudience,
       body: { sub, registration_upload: registrationUpload },
     });
   },

@@ -206,6 +206,20 @@ func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.Exch
 	}
 
 	token, claims, err := authz.MintForAssertion(res.ctx, assertion, a.Svc.Mint, a.Svc.Repo)
+	if err != nil && res.derived && errors.Is(err, authz.ErrNoTenancy) {
+		// TKT-335: the derived (default-slug) channel holds no
+		// tenancy for this subject. The human may still hold an
+		// Independent enrollment — its grant lives in the
+		// deterministic `ind_` scope, which no directory row names
+		// (tenant_channel.go:235-245) and no login leg addressed
+		// before this retry. The channel is DERIVED (never
+		// presented), so a second deterministic derivation cannot
+		// re-point a peer-named tenant; when the retry also misses,
+		// the original generic denial below stands unchanged.
+		if indCh, ok := independentChannelForEmail(ctx, a.Svc.Repo, blindIndexerOfRepo(a.Svc.Repo), assertion.Subject); ok {
+			token, claims, err = authz.MintForAssertion(authz.WithTenantChannel(ctx, indCh), assertion, a.Svc.Mint, a.Svc.Repo)
+		}
+	}
 	if err != nil {
 		authLogWarn("auth grpc exchange: denied",
 			zap.String("fingerprint", authz.TokenFingerprint(string(raw))))

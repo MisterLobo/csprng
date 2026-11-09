@@ -10,7 +10,12 @@ package server
 //   The wire shape PutRecordRequest{sub, record} carries no slug/audience/token, so
 //   entry-channel resolution arrives via mesh-internal gRPC metadata (precedent:
 //   journey_grpc.go authorization/x-request-id) plus a server-default slug, with NO
-//   proto change: x-app-slug, x-enroll-audience, x-invite-token, x-idempotency-key.
+//   proto change: x-app-slug, x-invite-token, x-idempotency-key. (The
+//   former x-enroll-audience header was removed by TKT-335: the
+//   enrollment branch is derived server-side — a presented invite token
+//   selects the org path, whose role binds from the invite row; no
+//   token is the consumer register path. Roles never come from a
+//   client-presented hint.)
 //
 // Why a wrapper, not an edit: RecordGRPCServer.PutRecord lives in record_grpc.go,
 // which carries another slice's uncommitted hunks (peer-auth removal, tenancy
@@ -52,10 +57,9 @@ import (
 // value is treated as an untrusted hint — slug resolution and role binding stay
 // server-side inside Enroll (slug outside / tid inside, roles never from client).
 const (
-	enrollMetaSlug     = "x-app-slug"
-	enrollMetaAudience = "x-enroll-audience"
-	enrollMetaInvite   = "x-invite-token"
-	enrollMetaIdemKey  = "x-idempotency-key"
+	enrollMetaSlug    = "x-app-slug"
+	enrollMetaInvite  = "x-invite-token"
+	enrollMetaIdemKey = "x-idempotency-key"
 )
 
 // enrollmentDefaultSlug is the server-default consumer app slug for C1 register
@@ -400,12 +404,20 @@ func (w *EnrollmentWiring) resolveEnrollmentRequest(ctx context.Context, sub str
 		}
 		return ""
 	}
-	aud := authz.EnrollmentAudience(first(enrollMetaAudience))
-	if !aud.IsValid() {
-		// Default consumer: today's only self-serve class on this path.
-		// Unknown values fall back rather than erroring so a stray header
-		// can never reroute an enrollment into another audience's branch.
-		aud = authz.AudienceConsumer
+	// TKT-335: the audience is derived server-side, never trusted
+	// from a client-presented hint (the former `x-enroll-audience`
+	// header is removed — web send, gateway forwarding, and this
+	// consumption are all deleted). A presented invite token selects
+	// the org path, whose role binds from the invite row inside the
+	// accept transaction (Enroll, enrollment.go:1421); no token is
+	// the consumer register path, untouched. The Independent branch
+	// stays unit-reachable (direct Enroll callers) but no wire path
+	// selects it anymore — a provider's role arrives as a membership
+	// row (invite accept), and login derives it from there.
+	aud := authz.AudienceConsumer
+	inviteToken := first(enrollMetaInvite)
+	if strings.TrimSpace(inviteToken) != "" {
+		aud = authz.AudienceOrgProvider
 	}
 	// TKT-202 + operator directive: the server-side default WINS over
 	// `x-app-slug`, and is refused outright in production. One rule, three
@@ -427,7 +439,7 @@ func (w *EnrollmentWiring) resolveEnrollmentRequest(ctx context.Context, sub str
 		Email:          sub, // Enroll applies NormalizeEmail; raw form is correct here.
 		Audience:       aud,
 		AppSlug:        slug,
-		InviteToken:    first(enrollMetaInvite),
+		InviteToken:    inviteToken,
 		Record:         record,
 		IdempotencyKey: first(enrollMetaIdemKey),
 	}, true, nil
@@ -793,7 +805,40 @@ func (s *EnrollmentRecordServer) GetRecord(ctx context.Context, req *signalv1.Ge
 					audit.WithOutcome(string(res.Outcome)), audit.WithMetadata(map[string]interface{}{"tenant": tenant, "tenant_id": tenant, "found": res.Found, "latency_ms": time.Since(start).Milliseconds()}))
 				return &signalv1.GetRecordResponse{Record: res.Record, Found: res.Found}, nil
 			}
-			// Not a C-side identity in this tenant — fall through to the
+			// TKT-335: the default-slug channel missed. The human may
+			// still hold an Independent enrollment — its grant lives in
+			// the deterministic `ind_` scope, which no directory row
+			// names and no login leg addressed before this fallback.
+			// The channel here is DERIVED (never presented), so a
+			// second deterministic derivation cannot re-point a
+			// peer-named tenant; a miss here still falls through to
+			// the operator arm below. A fallback-read failure is a
+			// miss, not an outage: the B1 arm must keep working when
+			// this read cannot. The served role is read from the
+			// `ind_` scope's tenant-local membership row — never from
+			// any client-presented hint.
+			if indCh, ok := independentChannelForEmail(ctx, svc.Repo, s.enroll.BlindIndex, sub); ok {
+				if indRes, indErr := authz.ResolveRecordEmailInChannel(ctx, indCh, sub, s.enroll.BlindIndex, svc.Repo); indErr == nil && indRes.Found {
+					res = indRes
+				}
+			}
+			if res.Found {
+				authLogInfo("enrollment getrecord (channel)",
+					zap.String("sub_fingerprint", authz.TokenFingerprint(sub)),
+					zap.String("tenant", res.Tenant),
+					zap.String("outcome", string(res.Outcome)),
+					zap.Int64("latency_ms", time.Since(start).Milliseconds()))
+				// TKT-049b: terminal serve — signed success row with the
+				// serving tenant (fp stays the resource ID).
+				tenant := res.Tenant
+				if tenant == "" {
+					tenant = "unknown"
+				}
+				s.enrollAuditLog(ctx, "enrollment getrecord (channel)", "record.accessed", enrollmentPeerActor(enrollmentPeerName(ctx, svc)), authz.TokenFingerprint(sub),
+					audit.WithOutcome(string(res.Outcome)), audit.WithMetadata(map[string]interface{}{"tenant": tenant, "tenant_id": tenant, "found": res.Found, "latency_ms": time.Since(start).Milliseconds()}))
+				return &signalv1.GetRecordResponse{Record: res.Record, Found: res.Found}, nil
+			}
+			// Not a C-side identity in either channel — fall through to the
 			// operator arm, which positively establishes B1 and serves
 			// only a tenant-less row.
 		}

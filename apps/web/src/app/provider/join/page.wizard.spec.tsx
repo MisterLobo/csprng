@@ -228,15 +228,10 @@ test('enrolls before acceptInvite', async () => {
   fireEvent.click(screen.getByRole('button', { name: /set password/i }));
 
   await waitFor(() => expect(mockEnrollFinish).toHaveBeenCalled());
-  expect(mockEnrollStart).toHaveBeenCalledWith(
-    'provider@example.com',
-    'req',
-    'independent',
-  );
+  expect(mockEnrollStart).toHaveBeenCalledWith('provider@example.com', 'req');
   expect(mockEnrollFinish).toHaveBeenCalledWith(
     'provider@example.com',
     'record',
-    'independent',
   );
   await waitFor(() => expect(mockAcceptInvite).toHaveBeenCalled());
   expect(mockAcceptInvite).toHaveBeenCalledWith(

@@ -46,19 +46,16 @@ export interface AuthForwardContext {
   requestId: string;
   caller: CallerContext;
   deadlineMs: number;
-  enrollAudience?: string;
 }
 
 export function authContext(
   requestId: string,
   caller: CallerContext,
-  enrollAudience?: string,
 ): AuthForwardContext {
   return {
     requestId,
     caller,
     deadlineMs: AUTH_FORWARD_DEADLINE_MS,
-    enrollAudience,
   };
 }
 
@@ -67,7 +64,6 @@ function backendContext(ctx: AuthForwardContext): BackendCallContext {
     requestId: ctx.requestId,
     bearerToken: ctx.caller.bearerToken,
     deadlineMs: ctx.deadlineMs,
-    enrollAudience: ctx.enrollAudience,
   };
 }
 

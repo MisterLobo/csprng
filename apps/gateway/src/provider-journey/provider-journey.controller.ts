@@ -44,7 +44,6 @@ export class ProviderJourneyController {
     requestIdHeader: string | undefined,
     authorization: string | undefined,
     appSlug: string | undefined,
-    enrollAudience: string | undefined,
     inviteToken: string | undefined,
     idempotencyKey: string | undefined,
   ): ProviderJourneyCallContext {
@@ -56,7 +55,6 @@ export class ProviderJourneyController {
       requestId,
       bearerToken,
       appSlug,
-      enrollAudience,
       inviteToken,
       idempotencyKey,
       deadlineMs: FORWARD_DEADLINE_MS,
@@ -68,7 +66,6 @@ export class ProviderJourneyController {
     @Headers('x-request-id') requestIdHeader?: string,
     @Headers('authorization') authorization?: string,
     @Headers('x-app-slug') appSlug?: string,
-    @Headers('x-enroll-audience') enrollAudience?: string,
     @Headers('x-invite-token') inviteToken?: string,
     @Headers('x-idempotency-key') idempotencyKey?: string,
   ) {
@@ -76,7 +73,6 @@ export class ProviderJourneyController {
       requestIdHeader,
       authorization,
       appSlug,
-      enrollAudience,
       inviteToken,
       idempotencyKey,
     );
@@ -88,7 +84,6 @@ export class ProviderJourneyController {
     @Headers('x-request-id') requestIdHeader?: string,
     @Headers('authorization') authorization?: string,
     @Headers('x-app-slug') appSlug?: string,
-    @Headers('x-enroll-audience') enrollAudience?: string,
     @Headers('x-invite-token') inviteToken?: string,
     @Headers('x-idempotency-key') idempotencyKey?: string,
   ) {
@@ -96,7 +91,6 @@ export class ProviderJourneyController {
       requestIdHeader,
       authorization,
       appSlug,
-      enrollAudience,
       inviteToken,
       idempotencyKey,
     );
@@ -109,7 +103,6 @@ export class ProviderJourneyController {
     @Headers('x-request-id') requestIdHeader?: string,
     @Headers('authorization') authorization?: string,
     @Headers('x-app-slug') appSlug?: string,
-    @Headers('x-enroll-audience') enrollAudience?: string,
     @Headers('x-invite-token') inviteToken?: string,
     @Headers('x-idempotency-key') idempotencyKey?: string,
   ) {
@@ -117,7 +110,6 @@ export class ProviderJourneyController {
       requestIdHeader,
       authorization,
       appSlug,
-      enrollAudience,
       inviteToken,
       idempotencyKey,
     );
@@ -131,7 +123,6 @@ export class ProviderJourneyController {
     @Headers('x-request-id') requestIdHeader?: string,
     @Headers('authorization') authorization?: string,
     @Headers('x-app-slug') appSlug?: string,
-    @Headers('x-enroll-audience') enrollAudience?: string,
     @Headers('x-invite-token') inviteToken?: string,
     @Headers('x-idempotency-key') idempotencyKey?: string,
   ) {
@@ -139,7 +130,6 @@ export class ProviderJourneyController {
       requestIdHeader,
       authorization,
       appSlug,
-      enrollAudience,
       inviteToken,
       idempotencyKey,
     );
@@ -152,7 +142,6 @@ export class ProviderJourneyController {
     @Headers('x-request-id') requestIdHeader?: string,
     @Headers('authorization') authorization?: string,
     @Headers('x-app-slug') appSlug?: string,
-    @Headers('x-enroll-audience') enrollAudience?: string,
     @Headers('x-invite-token') inviteToken?: string,
     @Headers('x-idempotency-key') idempotencyKey?: string,
   ) {
@@ -160,7 +149,6 @@ export class ProviderJourneyController {
       requestIdHeader,
       authorization,
       appSlug,
-      enrollAudience,
       inviteToken,
       idempotencyKey,
     );
@@ -174,7 +162,6 @@ export class ProviderJourneyController {
     @Headers('x-request-id') requestIdHeader?: string,
     @Headers('authorization') authorization?: string,
     @Headers('x-app-slug') appSlug?: string,
-    @Headers('x-enroll-audience') enrollAudience?: string,
     @Headers('x-invite-token') inviteToken?: string,
     @Headers('x-idempotency-key') idempotencyKey?: string,
   ) {
@@ -182,7 +169,6 @@ export class ProviderJourneyController {
       requestIdHeader,
       authorization,
       appSlug,
-      enrollAudience,
       inviteToken,
       idempotencyKey,
     );
@@ -195,7 +181,6 @@ export class ProviderJourneyController {
     @Headers('x-request-id') requestIdHeader?: string,
     @Headers('authorization') authorization?: string,
     @Headers('x-app-slug') appSlug?: string,
-    @Headers('x-enroll-audience') enrollAudience?: string,
     @Headers('x-invite-token') inviteToken?: string,
     @Headers('x-idempotency-key') idempotencyKey?: string,
   ) {
@@ -203,7 +188,6 @@ export class ProviderJourneyController {
       requestIdHeader,
       authorization,
       appSlug,
-      enrollAudience,
       inviteToken,
       idempotencyKey,
     );
@@ -217,7 +201,6 @@ export class ProviderJourneyController {
     @Headers('x-request-id') requestIdHeader?: string,
     @Headers('authorization') authorization?: string,
     @Headers('x-app-slug') appSlug?: string,
-    @Headers('x-enroll-audience') enrollAudience?: string,
     @Headers('x-invite-token') inviteToken?: string,
     @Headers('x-idempotency-key') idempotencyKey?: string,
   ) {
@@ -225,7 +208,6 @@ export class ProviderJourneyController {
       requestIdHeader,
       authorization,
       appSlug,
-      enrollAudience,
       inviteToken,
       idempotencyKey,
     );
@@ -239,7 +221,6 @@ export class ProviderJourneyController {
     @Headers('x-request-id') requestIdHeader?: string,
     @Headers('authorization') authorization?: string,
     @Headers('x-app-slug') appSlug?: string,
-    @Headers('x-enroll-audience') enrollAudience?: string,
     @Headers('x-invite-token') inviteToken?: string,
     @Headers('x-idempotency-key') idempotencyKey?: string,
   ) {
@@ -247,7 +228,6 @@ export class ProviderJourneyController {
       requestIdHeader,
       authorization,
       appSlug,
-      enrollAudience,
       inviteToken,
       idempotencyKey,
     );
@@ -260,7 +240,6 @@ export class ProviderJourneyController {
     @Headers('x-request-id') requestIdHeader?: string,
     @Headers('authorization') authorization?: string,
     @Headers('x-app-slug') appSlug?: string,
-    @Headers('x-enroll-audience') enrollAudience?: string,
     @Headers('x-invite-token') inviteToken?: string,
     @Headers('x-idempotency-key') idempotencyKey?: string,
   ) {
@@ -268,7 +247,6 @@ export class ProviderJourneyController {
       requestIdHeader,
       authorization,
       appSlug,
-      enrollAudience,
       inviteToken,
       idempotencyKey,
     );

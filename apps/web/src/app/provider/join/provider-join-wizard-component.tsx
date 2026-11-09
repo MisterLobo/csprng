@@ -381,10 +381,12 @@ export function ProviderJoinWizardComponent() {
       const { clientRegistrationState, registrationRequest } =
         startOpaqueRegistration(ceremonyPassword);
 
+      // TKT-335: no audience is sent — the principal role is derived
+      // server-side from the tenant-local membership row Core writes;
+      // a client-presented audience hint is never trusted.
       const startResult = await authApi.authEnrollStart(
         ceremonyEmail,
         registrationRequest,
-        'independent',
       );
 
       const finishResult = finishOpaqueRegistration(
@@ -399,7 +401,6 @@ export function ProviderJoinWizardComponent() {
       await authApi.authEnrollFinish(
         ceremonyEmail,
         finishResult.registrationRecord,
-        'independent',
       );
 
       const { clientLoginState, startLoginRequest } =
