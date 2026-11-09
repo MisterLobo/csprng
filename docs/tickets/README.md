@@ -585,3 +585,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-331j](TKT-331j-wave2-invitations-profile-transport.md) | TKT-331j — Wave-2 invitations + provider profile transport | feature | backend, frontend | draft | P3 |
 | [TKT-332](TKT-332-anonymous-submit-evidence-slug-resolution.md) | Anonymous SubmitEvidence — Core-side in-process slug resolution (no new RPC) | bugfix | backend, security, architecture | in-progress | P1 |
 | [TKT-331k](TKT-331k-tenant-vertical-get-intake-requirements.md) | Tenant-vertical GetIntakeRequirements (mirror POST tenant resolution) | bugfix | backend, security, architecture | in-progress | P1 |
+| [TKT-331l](TKT-331l-general-release-transaction.md) | TKT-331l — General (non-empty) D4 release transaction carrier | feature | backend, security, architecture | draft | P3 |
+| [TKT-331m](TKT-331m-anonymous-intake-abuse-controls-ttl.md) | TKT-331m — Anonymous-intake abuse controls + pending-record TTL decision | feature | security, backend | draft | P4 |
+| [TKT-331n](TKT-331n-step6-profile-availability-obligation.md) | TKT-331n — D7 Step 6 profile/availability pre-booking obligation (product decision + proof) | feature | frontend, backend, architecture | draft | P3 |
+| [TKT-331o](TKT-331o-forced-tenant-config-key-landing.md) | TKT-331o — Forced-tenant config key name + CLI/config surface (Deferred row 2) | feature | backend, architecture | draft | P5 |

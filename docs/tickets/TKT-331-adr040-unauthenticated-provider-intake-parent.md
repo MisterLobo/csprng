@@ -64,6 +64,8 @@ Implement [ADR-040](../adr/ADR-040-unauthenticated-provider-intake.md) end-to-en
 | 2026-11-09 | Minted redemption token returned in the SubmitEvidence response on the auto-release path (user ruling, recorded here not as a 331k Audit row): proto `SubmitEvidenceResponse.redemption_token = 2` (field 1 `submission_id` unchanged, field 2 verified free), generated Go stub regenerated (`provider.pb.go` tracked, committed; TS stub gitignored, regenerated locally), `journey.SendApprovalLink` seam extended from `error` to `(string, error)` returning the bare token, `providerjourney` carries it in the SAME response, gateway forwards `redemption_token` (omitted when empty), web `/provider/join` routes to the link page `?token=` when present | Mint verified first: no mint exists in `auto_release.go` — the only mint is TKT-331f's approval-send (`journey/approval_send.go`, 32B crypto/rand, SHA-256 hash committed, plaintext previously discarded after the email). Extending that seam is the smallest change that reaches the minted token. Deviation recorded: the send-before-release order (send reads the pending_review row the release deletes) means the plaintext is carried only in `SubmitEvidence`'s call scope between send and response construction — never persisted (hash only, TKT-331e), never logged. Prod `SendApprovalLink` is still nil (no production Bun adapter for the approval-send stores), so the field is empty in prod until that adapter lands — release-without-notification unchanged, not hidden. General path response unchanged: field omitted at the gateway, empty at Core. | Minting a second token in the release transaction (rejected: two valid tokens per submission, breaks the one-fresh-row rotation invariant) • Returning the token only via email (rejected: user ruling — same response) |
 | 2026-11-09 | Production SendApprovalLink adapter wired (this commit, Refs: TKT-331k): tenant-scoped Bun stores for the journey approval-send seams (`journey/approval_send_bun.go`: pending read + single-transaction rotation/insert + list, explicit columns, hash-only) and the per-call hook `providerjourney.NewProductionSendApprovalLink` (tenant from the call's TenantContext, same `tenantDBOpener` opener, nil decrypt/mailer select the journey production defaults), wired in server.go pjDeps so the tutoring POST returns a non-empty `redemption_token` in prod | Verified root cause at server.go pjDeps: `SendApprovalLink` was nil in prod (no Bun adapter for the approval-send stores), so evidence.go skipped the send and the field was empty. The hook signature carries only submission_key, so tenancy must come from ctx — the interceptor-attached TenantContext SubmitEvidence itself receives — via the same directory-resolved opener as the pending write (never a derived schema). Reusing the landed `journey.SendApprovalLink` mint (32B crypto/rand, SHA-256 hash-at-rest, submission_key/email_lookup copies only per 331f) keeps one mint and the rotation invariant; no migration (TKT-331e table exists). | Second mint in the release tx (rejected: two valid tokens) • Cross-tenant search by submission_key (rejected: permission-family dedup keys are caller-supplied and collide across tenants; schema is the isolation) • Changing the hook signature to carry the handle (rejected: ctx already carries the tenancy SubmitEvidence enforces; smaller seam change) |
 | 2026-11-09 | Redemption token accepted as the credential at the accept endpoint (user ruling; Core half, Refs: TKT-331i): new ProviderJourneyService RPC `AcceptRedemption` (proto `AcceptRedemptionRequest{redemption_token, record}` / `AcceptRedemptionResponse{accepted}`; Go stubs regenerated via `make proto`) consuming `provider_redemption_tokens` by SHA-256 hash-at-rest, single-use (guarded `consumed_at IS NULL` consume), tenant-matched structurally (lookup on the attached tenant's schema-scoped handle) | The redemption token is the claim proof on this journey, not a Bearer JWT (user ruling): a token-bearing accept must not 401. The RPC joins the anonymous tenancy branch in `jwt_tenant_interceptor.go` (SubmitEvidence/GetIntakeRequirements pattern) and is deliberately NOT in the JWT enforced set — every other endpoint's JWT rule is unchanged (enforced-set test pins AcceptRedemption OUT and Search IN). Token check runs before any identity work: hash → validate (unconsumed, unexpired, email_lookup present) → consume atomically → bind `email_lookup` from the token row (never a caller-supplied email; a row with no email_lookup refuses generically — the auto_release deviation note's binding source). The OPAQUE ceremony already ran client-side (wizard: enrollFinish → acceptInvite); the accept validates the record (present, ≤ MaxOpaqueRecordBytes) so it proceeds through the ceremony layering, and a record-less accept refuses without consuming. Every refusal — missing/invalid/consumed/expired/unbindable — is the one generic NotFound shape. New seam variant `authz.RedeemProviderSubmissionRecord` (store-explicit, returns the row; `RedeemProviderSubmission` delegates). Gateway/proxy transport for this RPC is TKT-331i AC5/AC6/AC8's lane (untouched here); the web `acceptInvite` body shape (AC4 `{record}`) likewise stays with 331i. | Weakening the JWT interceptor for other methods (rejected: scope is the accept path only) • Running `AcceptInvite` server-side on this RPC (rejected: its tenant-bound branch demands an invitations-table token; the redemption token row is the invitation, and the ceremony already minted the anchor — the token check's job is claim proof + binding) • Gateway route in this slice (rejected: TKT-331i's transport lane owns it; this slice is the Core credential endpoint it will call) |
+| 2026-11-09 | Coverage audit cut TKT-331l/m/n/o (D4 general release, abuse controls + TTL, Step-6 obligation, config-key landing); D9 corrected as non-existent (ADR-040 carries D1–D7 only); wave-2 transport (331j) and Step-3 ceremony (331i Core half `1e0801e4` + transport half) merged explicitly, not duplicated | Atomic ruling-by-ruling audit (table in this ticket) found four unowned/partial rulings: the general D4 promotion (empty-set half landed via 331k slices, non-empty never promotes — `auto_release.go:8`), Deferred row 1 + the round-10 TTL deferral (no family owner), Step 6's undecided obligation (surfaces built, ruling absent), and Deferred row 2's unlanded config key (331c proposal only). Each gets one draft child with its own close bar; owned/existing rulings (Steps 4/7/8, Consequence 3, D2 guardrail 2) are recorded as no-build, not cut. | Duplicating 331j/331i scope for wave-2/Step-3 — rejected: both already own those halves explicitly. Cutting a D9 ticket — rejected: D9 does not exist in ADR-040. |
+
 ## Acceptance criteria
 
 - [ ] AC1 — Anonymous composed submit: with children a–f landed on the sanctioned scratch venue (`pgtest`, port 15432; record and stop if unreachable, never improvise), `curl -s -X POST http://localhost:3000/api/v1/providers/join/evidence -H 'Content-Type: application/json' -d '{"evidence":{}}'` (no `Authorization` header) → exit 0 and the response body contains `"submission_id"` with a non-empty UUID value.
@@ -88,6 +90,8 @@ AC3  curl POST same path with tenant_id body member  → exit 0, body contains I
 | 2026-11-09 | backend-dev | Minted redemption token in SubmitEvidence response (this commit, Refs: TKT-331k): `go vet ./internal/providerjourney/ ./internal/journey/` exit 0, gofmt clean, `go test ./internal/providerjourney/` ok -count=1, `go test ./internal/journey/ -skip TestBunAdapterIntegration` ok (that venue integration test FAILs on missing `invitations` relation on the scratch venue — pre-existing environmental, unrelated files, foreign untouched), gateway `npx jest src/provider-journey` 3 suites/24 tests pass, web jest join+provider-journey 3 suites/22 tests pass, gateway+web `npx tsc --noEmit` exit 0, eslint touched TS clean; TS stubs regenerated locally (gitignored), Go `provider.pb.go` regenerated via `make proto` and staged | Tutoring POST response carries the minted token, valid exactly once at the accept seam (first redeem ok, second refused); journey approval tests assert the seam returns the bare token + no token on failure; gateway adapter forwards `redemption_token` iff non-empty; web routes to `/auth/provider-invite-accept?token=` iff present; general path response unchanged (no token). Prod hook still nil so the field is empty in prod until the approval-send Bun adapter lands — decision row records this. |
 | 2026-11-09 | backend-dev | Production SendApprovalLink adapter (this commit, Refs: TKT-331k): gofmt clean on touched files, `go vet ./internal/journey/ ./internal/providerjourney/ ./internal/server/` exit 0, `go test ./internal/providerjourney/` ok (incl. 2 new prod-wiring tests), `go test ./internal/journey/ -skip TestBunAdapterIntegration` ok (incl. new Bun-store mint/rotation test), server wiring test ok (pinned SendApprovalLink provider); full `internal/server` package FAILs on the same 4 foreign tests (TestStoreWrappedKeys*LiveVenue, TestComposedSearch*) in other lanes' dirty files — reported, not fixed, foreign untouched | Tutoring POST on the prod-wiring path returns a non-empty redemption_token; the stored row is hash-only copying submission_key/email_lookup and the token redeems once; duplicate keyed POST returns the same submission_id with an empty token and no second row (duplicate path unchanged); hook without a tenant context fails closed with no opener call. Prod `redemption_token` is now non-empty in prod (decrypt/mailer production defaults). |
 
+| 2026-11-09 | project-manager | Coverage audit: cut TKT-331l/m/n/o as draft (this commit, Refs: TKT-331); parent map + README mirrored; gates stamp-order, stamp-future, doc-integrity --quiet, uniqueness run before commit | No code, no ACs ticked, no promotion/implementation in this lane; new tickets stay draft |
+
 ## Risks / open questions
 
 - Children b/c/f touch auth-adjacent anonymous surfaces; any scope creep re-adding a service-identity requirement on `SubmitEvidence` requires a new ADR (ADR-040 Ticket consequences §5).
@@ -97,17 +101,66 @@ AC3  curl POST same path with tenant_id body member  → exit 0, body contains I
 
 | Child | Slice | Status | Landing commit |
 | ----- | ----- | ------ | -------------- |
-| TKT-331a | Pending-record schema (D3) | draft | — |
-| TKT-331b | Core anonymous intake (D1, D2b–d, D5, D6) | draft | — |
-| TKT-331c | Gateway forced tenancy + rename (D2a) | draft | — |
-| TKT-331d | 293j/293g removal + web rename | draft | — |
-| TKT-331e | Redemption-token store (D7 Step 1) | draft | — |
-| TKT-331f | Approval-send + redemption + link page (D7 Steps 1–2) | draft | — |
-| TKT-331g | Async post-activation embeddings+graph sync — ProviderActivated outbox worker (reparented from TKT-332; rides the D4 release transaction inside the family) | draft | — |
-| TKT-331h | Collect + seal email at anonymous intake (proto + gateway + Core) — fills ADR-040 D3 r9 `email_lookup`/`encrypted_email` on `ProviderEvidenceSubmission` | draft | — |
+| TKT-331a | Pending-record schema (D3) | done | — |
+| TKT-331b | Core anonymous intake (D1, D2b–d, D5, D6) | done | — |
+| TKT-331c | Gateway forced tenancy + rename (D2a) | done | — |
+| TKT-331d | 293j/293g removal + web rename | open | — |
+| TKT-331e | Redemption-token store (D7 Step 1) | done | — |
+| TKT-331f | Approval-send + redemption + link page (D7 Steps 1–2) | done | — |
+| TKT-331g | Async post-activation embeddings+graph sync — ProviderActivated outbox worker (reparented from TKT-332; rides the D4 release transaction inside the family) | open | — |
+| TKT-331h | Collect + seal email at anonymous intake (proto + gateway + Core) — fills ADR-040 D3 r9 `email_lookup`/`encrypted_email` on `ProviderEvidenceSubmission` | in-progress | — |
 | TKT-331i | Provider redemption transport — OPAQUE ceremony layering under `acceptInvite` + gateway redemption route consuming `provider_redemption_tokens` via `RedeemProviderSubmission` (D7 Step 1/3, unbuilt Part 3) | draft | — |
 | TKT-331j | Wave-2 invitations + provider profile transport — 5 `NOT_YET_SERVED` removals (invitations ×3 + profile ×2) through proxy/gateway/Core existing handlers | draft | — |
 | TKT-331k | Tenant-vertical GetIntakeRequirements (mirror POST tenant resolution) — reparented from TKT-333 | in-progress | — |
+| TKT-331l | General (non-empty) D4 release transaction carrier (cut by the 2026-11-09 coverage audit — D4 was half-owned: empty-set auto-release landed, general promotion unowned) | draft | — |
+| TKT-331m | Anonymous-intake abuse controls + pending-record TTL decision (cut by the coverage audit — ADR-040 Deferred row 1 + round-10 TTL deferral, owner security, previously unowned) | draft | — |
+| TKT-331n | D7 Step 6 profile/availability pre-booking obligation — product decision + proof (cut by the coverage audit — Step 6 was partial: surfaces built by 331j/i, obligation undecided) | draft | — |
+| TKT-331o | Forced-tenant config key name + CLI/config surface — ADR-040 Deferred row 2 landing (cut by the coverage audit — 331c proposal unlanded) | draft | — |
+
+## Coverage audit (ADR-040 ruling → owning ticket, 2026-11-09)
+
+Atomic audit of every ADR-040 ruling against the TKT-331 family (read in full, 2026-11-09). **D9 does not exist:** ADR-040's Decision carries exactly D1–D7 (verified by execution — `grep -o '^\*\*D[0-9] —'` returns D1–D7 only); any prior-analysis citation to a D9 is erroneous and is corrected here — no ticket is cut for it.
+
+| Ruling | Owning ticket(s) | Status |
+| ------ | ---------------- | ------ |
+| D1 anonymous end-to-end | TKT-331b | owned, done |
+| D2(a) gateway `x-tenant-id` metadata | TKT-331c | owned, done |
+| D2(b) Core attach point | TKT-331b | owned, done |
+| D2(c) constructed `TenantContext` | TKT-331b | owned, done |
+| D2(d) handler role-gate deletion | TKT-331b | owned, done |
+| D2 guardrail 1 (spoof → `INVALID_ARGUMENT`) | TKT-331b (AC5) | owned, done |
+| D2 guardrail 2 (mesh channel unchanged) | no-op — posture explicitly unchanged (D5); boundary of TKT-331b/d, no build owed | owned as no-op |
+| D3 pending record + Go-first chain (r5 schema pin) | TKT-331a | owned, done |
+| D3 r9 email columns (seal at intake) | TKT-331h (in-progress); schema half in TKT-331a | owned, partial (in progress) |
+| D3 r9 decrypt loci (i) approval-send / (ii) admin view | TKT-331f | owned, done |
+| D4 release promotion — empty-set half | landed inline (parent slices, Refs: TKT-331k; `auto_release.go`) | owned, landed |
+| D4 release promotion — general (non-empty) half | **unowned → TKT-331l (cut)** | unowned at audit |
+| D5 scoping (SubmitEvidence only; mint stays as pattern) | TKT-331b (exemption) + TKT-331d (removal) | owned (331d open) |
+| D6 no-oracle + duplicate rule | TKT-331b | owned, done |
+| D7 Part 1 restatement (intake) | TKT-331a/b/h | owned |
+| D7 Part 2 restatement (approval/release) | empty half landed; general half via TKT-331l | partial → 331l |
+| D7 Part 2 TTL deferral (round 10) | **unowned → TKT-331m (cut)** | unowned at audit |
+| D7 Step 1 token store (r13 H1) | TKT-331e | owned, done |
+| D7 Step 1 redemption carrier + URL posture (r13 H3) | TKT-331f (seam/page) + TKT-331i (transport) | owned (331i draft) |
+| D7 Step 2 approval-send (r13 H2) | TKT-331f | owned, done |
+| D7 Step 3 ceremony → anchor (OPAQUE layering) | TKT-331i — Core half committed `1e0801e4f2a0bd15c6eff66f0db6ea13bf365b02` (`AcceptRedemption`), transport half to build; anchor via landed `GetOrCreateUser` | owned, split explicitly in 331i — no duplicate cut |
+| D7 Step 4 unified login | existing `/auth/login` (no provider login surface) — no build owed | owned as existing |
+| D7 Step 5 rows usable / `active` write | release half via TKT-331l; membership-active-at-creation existing | partial → 331l |
+| D7 Step 6 profile/availability obligation | **partial → TKT-331n (cut)** (surfaces: 331j transport, 331i wizard; obligation undecided) | partial at audit |
+| D7 Step 7 bookable gate | existing (`bun_store.go:455`, `saga.go:986`) — no build owed | owned as existing |
+| D7 Step 8 earliest `CreateBooking` | existing + parent AC1 composed proof | owned as existing |
+| Deferred row 1 abuse controls | **unowned → TKT-331m (cut)** | unowned at audit |
+| Deferred row 2 config key name | **partial → TKT-331o (cut)** (331c proposal only) | partial at audit |
+| Deferred row 3 293j delete-vs-keep | TKT-331d | owned, open |
+| Deferred row 4 release carrier | empty half landed; general half via TKT-331l | partial → 331l |
+| Deferred row 5 redemption store + carrier | TKT-331e (store) + TKT-331f/i (carrier) | owned |
+| Deferred row 6 approval-send carrier | TKT-331f | owned, done |
+| Consequence 1 (293j superseded whole) | TKT-331d | owned, open |
+| Consequence 2 (rename ripple) | TKT-331c + TKT-331d | owned (c done, d open) |
+| Consequence 3 (103e columns stay) | cited, no build owed | owned as cited |
+| Consequence 4 (pjDeps re-key) | TKT-331b | owned, done |
+| Consequence 5 (mint removal mechanical) | TKT-331d | owned, open |
+| Wave-2 transport (5 `NOT_YET_SERVED`) | TKT-331j (existing draft — scope merged explicitly, not duplicated) | owned, draft |
 
 ## Files touched (TKT-331)
 
@@ -117,3 +170,7 @@ AC3  curl POST same path with tenant_id body member  → exit 0, body contains I
 | docs/tickets/TKT-331a-*.md through TKT-331f-*.md | Six child tickets | de3b2cd0055e400e6deeb9e7579fd5e025a57cfb |
 | docs/tickets/README.md | Index rows for TKT-331 + children | de3b2cd0055e400e6deeb9e7579fd5e025a57cfb |
 | docs/sessions/2026-11-09.md | Session section for the cut | de3b2cd0055e400e6deeb9e7579fd5e025a57cfb |
+| docs/tickets/TKT-331l-general-release-transaction.md | New child: D4 general release carrier | — |
+| docs/tickets/TKT-331m-anonymous-intake-abuse-controls-ttl.md | New child: abuse controls + TTL | — |
+| docs/tickets/TKT-331n-step6-profile-availability-obligation.md | New child: Step-6 obligation decision | — |
+| docs/tickets/TKT-331o-forced-tenant-config-key-landing.md | New child: config-key landing | — |
