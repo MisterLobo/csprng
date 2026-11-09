@@ -88,22 +88,42 @@ func emitRedemptionLog(event string) {
 // comparison value). Success sets consumed_at and returns nil;
 // every failure returns ErrInvitationNotFound.
 func RedeemProviderSubmission(ctx context.Context, tokenHash string) error {
+	_, err := RedeemProviderSubmissionRecord(ctx, ProviderRedemptionStore, tokenHash)
+	return err
+}
+
+// RedeemProviderSubmissionRecord is RedeemProviderSubmission with
+// the redeemed row returned, so the caller can bind its
+// email_lookup (ADR-040 D7 Step 1: the anchor identity minted by
+// the ceremony binds the token row's email copy, never a
+// caller-supplied one). The store is explicit (not the package
+// seam) so a tenant-scoped caller passes its tenant-handle store
+// — the tenant match is then structural (the row is looked up
+// inside the attached tenant's schema). Every failure — nil store,
+// empty hash, unknown hash, already-used, expired, consume error,
+// empty email_lookup — returns ErrInvitationNotFound and the
+// identical generic shape; success sets consumed_at and returns
+// the record.
+func RedeemProviderSubmissionRecord(ctx context.Context, store RedemptionTokenStore, tokenHash string) (*RedemptionTokenRecord, error) {
 	now := redemptionNow()
-	if ProviderRedemptionStore == nil || tokenHash == "" {
+	if store == nil || tokenHash == "" {
 		emitRedemptionLog("redemption refused link=" + tokenHash)
-		return ErrInvitationNotFound
+		return nil, ErrInvitationNotFound
 	}
-	rec, err := ProviderRedemptionStore.FindTokenByHash(ctx, tokenHash)
-	if err != nil || rec == nil || rec.ConsumedAt != nil || !rec.ExpiresAt.After(now) {
-		// One generic shape for unknown, used, and expired: no
-		// distinction is observable to the caller.
+	rec, err := store.FindTokenByHash(ctx, tokenHash)
+	if err != nil || rec == nil || rec.ConsumedAt != nil || !rec.ExpiresAt.After(now) || rec.EmailLookup == "" {
+		// One generic shape for unknown, used, expired, and
+		// unbindable rows: no distinction is observable to
+		// the caller. The empty email_lookup refusal is
+		// fail-closed: redemption cannot proceed without the
+		// binding source (auto_release deviation note).
 		emitRedemptionLog("redemption refused link=" + tokenHash)
-		return ErrInvitationNotFound
+		return nil, ErrInvitationNotFound
 	}
-	if err := ProviderRedemptionStore.ConsumeToken(ctx, tokenHash, now); err != nil {
+	if err := store.ConsumeToken(ctx, tokenHash, now); err != nil {
 		emitRedemptionLog("redemption refused link=" + tokenHash)
-		return ErrInvitationNotFound
+		return nil, ErrInvitationNotFound
 	}
 	emitRedemptionLog("redemption ok link=" + tokenHash)
-	return nil
+	return rec, nil
 }

@@ -173,6 +173,7 @@ const (
 	ProviderJourneyService_DeleteAvailabilityOverride_FullMethodName = "/csprng.provider.v1.ProviderJourneyService/DeleteAvailabilityOverride"
 	ProviderJourneyService_SubmitEvidence_FullMethodName             = "/csprng.provider.v1.ProviderJourneyService/SubmitEvidence"
 	ProviderJourneyService_GetIntakeRequirements_FullMethodName      = "/csprng.provider.v1.ProviderJourneyService/GetIntakeRequirements"
+	ProviderJourneyService_AcceptRedemption_FullMethodName           = "/csprng.provider.v1.ProviderJourneyService/AcceptRedemption"
 )
 
 // ProviderJourneyServiceClient is the client API for ProviderJourneyService service.
@@ -228,6 +229,21 @@ type ProviderJourneyServiceClient interface {
 	// (TKT-293i). Read-only: it resolves the platform-default set
 	// server-side and never validates evidence or advances state.
 	GetIntakeRequirements(ctx context.Context, in *GetIntakeRequirementsRequest, opts ...grpc.CallOption) (*GetIntakeRequirementsResponse, error)
+	// AcceptRedemption consumes one provider redemption token
+	// (tenant.provider_redemption_tokens, TKT-331e store) as the caller's
+	// credential — the claim proof on the redemption journey
+	// (ADR-040 D7 Step 1). The bare token is hashed server-side
+	// (SHA-256 hex) and matched against the stored hash; the token is
+	// never logged. No JWT is required or consulted on this RPC: it
+	// joins the anonymous tenancy branch (SubmitEvidence /
+	// GetIntakeRequirements pattern) and is deliberately NOT in the
+	// JWT enforced set. The record is the OPAQUE registration record
+	// the client ceremony (authEnrollStart/Finish) produced; the
+	// redemption binds to the token row's email_lookup copy, never to
+	// a caller-supplied email. Single-use: the row's consumed_at is
+	// set atomically on success. Every refusal — unknown, used, or
+	// expired token — is the one generic NotFound shape.
+	AcceptRedemption(ctx context.Context, in *AcceptRedemptionRequest, opts ...grpc.CallOption) (*AcceptRedemptionResponse, error)
 }
 
 type providerJourneyServiceClient struct {
@@ -358,6 +374,16 @@ func (c *providerJourneyServiceClient) GetIntakeRequirements(ctx context.Context
 	return out, nil
 }
 
+func (c *providerJourneyServiceClient) AcceptRedemption(ctx context.Context, in *AcceptRedemptionRequest, opts ...grpc.CallOption) (*AcceptRedemptionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AcceptRedemptionResponse)
+	err := c.cc.Invoke(ctx, ProviderJourneyService_AcceptRedemption_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ProviderJourneyServiceServer is the server API for ProviderJourneyService service.
 // All implementations must embed UnimplementedProviderJourneyServiceServer
 // for forward compatibility.
@@ -411,6 +437,21 @@ type ProviderJourneyServiceServer interface {
 	// (TKT-293i). Read-only: it resolves the platform-default set
 	// server-side and never validates evidence or advances state.
 	GetIntakeRequirements(context.Context, *GetIntakeRequirementsRequest) (*GetIntakeRequirementsResponse, error)
+	// AcceptRedemption consumes one provider redemption token
+	// (tenant.provider_redemption_tokens, TKT-331e store) as the caller's
+	// credential — the claim proof on the redemption journey
+	// (ADR-040 D7 Step 1). The bare token is hashed server-side
+	// (SHA-256 hex) and matched against the stored hash; the token is
+	// never logged. No JWT is required or consulted on this RPC: it
+	// joins the anonymous tenancy branch (SubmitEvidence /
+	// GetIntakeRequirements pattern) and is deliberately NOT in the
+	// JWT enforced set. The record is the OPAQUE registration record
+	// the client ceremony (authEnrollStart/Finish) produced; the
+	// redemption binds to the token row's email_lookup copy, never to
+	// a caller-supplied email. Single-use: the row's consumed_at is
+	// set atomically on success. Every refusal — unknown, used, or
+	// expired token — is the one generic NotFound shape.
+	AcceptRedemption(context.Context, *AcceptRedemptionRequest) (*AcceptRedemptionResponse, error)
 	mustEmbedUnimplementedProviderJourneyServiceServer()
 }
 
@@ -456,6 +497,9 @@ func (UnimplementedProviderJourneyServiceServer) SubmitEvidence(context.Context,
 }
 func (UnimplementedProviderJourneyServiceServer) GetIntakeRequirements(context.Context, *GetIntakeRequirementsRequest) (*GetIntakeRequirementsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetIntakeRequirements not implemented")
+}
+func (UnimplementedProviderJourneyServiceServer) AcceptRedemption(context.Context, *AcceptRedemptionRequest) (*AcceptRedemptionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AcceptRedemption not implemented")
 }
 func (UnimplementedProviderJourneyServiceServer) mustEmbedUnimplementedProviderJourneyServiceServer() {
 }
@@ -695,6 +739,24 @@ func _ProviderJourneyService_GetIntakeRequirements_Handler(srv interface{}, ctx 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ProviderJourneyService_AcceptRedemption_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AcceptRedemptionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ProviderJourneyServiceServer).AcceptRedemption(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ProviderJourneyService_AcceptRedemption_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ProviderJourneyServiceServer).AcceptRedemption(ctx, req.(*AcceptRedemptionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ProviderJourneyService_ServiceDesc is the grpc.ServiceDesc for ProviderJourneyService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -749,6 +811,10 @@ var ProviderJourneyService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetIntakeRequirements",
 			Handler:    _ProviderJourneyService_GetIntakeRequirements_Handler,
+		},
+		{
+			MethodName: "AcceptRedemption",
+			Handler:    _ProviderJourneyService_AcceptRedemption_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

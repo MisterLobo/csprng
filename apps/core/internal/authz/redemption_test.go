@@ -89,11 +89,52 @@ func TestRedeemProviderSubmissionGenericShape(t *testing.T) {
 	}
 }
 
+// TKT-331i — The record variant returns the redeemed row so the
+// caller binds the anchor identity to the token row's
+// email_lookup; rows with no email_lookup refuse generically.
+func TestRedeemProviderSubmissionRecordReturnsBinding(t *testing.T) {
+	store, _ := redemptionFixture(t, redemptionClock)
+	store.rows["hash-good"] = &RedemptionTokenRecord{
+		SubmissionKey: "key-1", EmailLookup: "tag-1", TokenHash: "hash-good",
+		ExpiresAt: redemptionClock.Add(168 * time.Hour),
+	}
+	rec, err := RedeemProviderSubmissionRecord(context.Background(), store, "hash-good")
+	if err != nil {
+		t.Fatalf("redeem: %v", err)
+	}
+	if rec == nil || rec.EmailLookup != "tag-1" || rec.SubmissionKey != "key-1" {
+		t.Fatalf("record = %+v, want the token row's binding", rec)
+	}
+	if store.rows["hash-good"].ConsumedAt == nil {
+		t.Fatal("redeem did not consume the token")
+	}
+	// Second call refuses (single-use) and returns no record.
+	if _, err := RedeemProviderSubmissionRecord(context.Background(), store, "hash-good"); !errors.Is(err, ErrInvitationNotFound) {
+		t.Fatalf("second redeem: want generic refusal, got %v", err)
+	}
+}
+
+// TKT-331i — A row with no email_lookup cannot bind an anchor
+// identity and refuses with the same generic shape.
+func TestRedeemProviderSubmissionRecordRefusesUnbindable(t *testing.T) {
+	store, _ := redemptionFixture(t, redemptionClock)
+	store.rows["hash-unbindable"] = &RedemptionTokenRecord{
+		TokenHash: "hash-unbindable", ExpiresAt: redemptionClock.Add(168 * time.Hour),
+	}
+	rec, err := RedeemProviderSubmissionRecord(context.Background(), store, "hash-unbindable")
+	if !errors.Is(err, ErrInvitationNotFound) || rec != nil {
+		t.Fatalf("unbindable redeem = (%+v, %v), want (nil, ErrInvitationNotFound)", rec, err)
+	}
+	if store.rows["hash-unbindable"].ConsumedAt != nil {
+		t.Fatal("refused redeem consumed the token")
+	}
+}
+
 // AC11 — The emitted redemption log event carries no token= substring.
 func TestRedeemProviderSubmissionLogStripsToken(t *testing.T) {
 	store, logs := redemptionFixture(t, redemptionClock)
 	store.rows["hash-good"] = &RedemptionTokenRecord{
-		TokenHash: "hash-good", ExpiresAt: redemptionClock.Add(168 * time.Hour),
+		TokenHash: "hash-good", EmailLookup: "tag-1", ExpiresAt: redemptionClock.Add(168 * time.Hour),
 	}
 	if err := RedeemProviderSubmission(context.Background(), "hash-good"); err != nil {
 		t.Fatalf("redeem: %v", err)

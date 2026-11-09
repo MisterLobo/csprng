@@ -120,7 +120,7 @@ func TestSubmitEvidenceTutoringAutoReleases(t *testing.T) {
 	sum := sha256.Sum256([]byte("minted-token-auto-1"))
 	hash := hex.EncodeToString(sum[:])
 	redeemStore := &fakeRedemptionStore{rows: map[string]*authz.RedemptionTokenRecord{
-		hash: {TokenHash: hash, ExpiresAt: time.Now().Add(time.Hour)},
+		hash: {TokenHash: hash, EmailLookup: "tag-auto-1", ExpiresAt: time.Now().Add(time.Hour)},
 	}}
 	prev := authz.ProviderRedemptionStore
 	authz.ProviderRedemptionStore = redeemStore

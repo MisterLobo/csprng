@@ -104,6 +104,21 @@ service ProviderJourneyService {
   // (TKT-293i). Read-only: it resolves the platform-default set
   // server-side and never validates evidence or advances state.
   rpc GetIntakeRequirements(GetIntakeRequirementsRequest) returns (GetIntakeRequirementsResponse);
+  // AcceptRedemption consumes one provider redemption token
+  // (tenant.provider_redemption_tokens, TKT-331e store) as the caller's
+  // credential — the claim proof on the redemption journey
+  // (ADR-040 D7 Step 1). The bare token is hashed server-side
+  // (SHA-256 hex) and matched against the stored hash; the token is
+  // never logged. No JWT is required or consulted on this RPC: it
+  // joins the anonymous tenancy branch (SubmitEvidence /
+  // GetIntakeRequirements pattern) and is deliberately NOT in the
+  // JWT enforced set. The record is the OPAQUE registration record
+  // the client ceremony (authEnrollStart/Finish) produced; the
+  // redemption binds to the token row's email_lookup copy, never to
+  // a caller-supplied email. Single-use: the row's consumed_at is
+  // set atomically on success. Every refusal — unknown, used, or
+  // expired token — is the one generic NotFound shape.
+  rpc AcceptRedemption(AcceptRedemptionRequest) returns (AcceptRedemptionResponse);
 }
 
 message AvailabilityBlock {
@@ -284,4 +299,19 @@ message GetIntakeRequirementsResponse {
   repeated EvidenceRequirement requirements = 2;
   repeated string missing = 3;
   bool attached = 4;
+}
+
+message AcceptRedemptionRequest {
+  // The bare redemption token (32 random bytes, base64url per the
+  // mint). Hashed server-side; never logged, never persisted.
+  string redemption_token = 1;
+  // The OPAQUE registration record produced by the client's enroll
+  // ceremony (authEnrollFinish). Carried so the accept proceeds
+  // through the ceremony layering; the anchor identity it minted
+  // binds the token row's email_lookup copy.
+  bytes record = 2;
+}
+
+message AcceptRedemptionResponse {
+  bool accepted = 1;
 }

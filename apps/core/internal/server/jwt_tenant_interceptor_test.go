@@ -487,6 +487,46 @@ func TestProviderJourneyEnforcedSet(t *testing.T) {
 	}
 	_, ok := set[providerv1.ProviderJourneyService_SubmitEvidence_FullMethodName]
 	require.False(t, ok, "SubmitEvidence must be OUT of the enforced set (ADR-040 D1 anonymous)")
+	_, ok = set[providerv1.ProviderJourneyService_AcceptRedemption_FullMethodName]
+	require.False(t, ok, "AcceptRedemption must be OUT of the enforced set (TKT-331i: the redemption token is the credential, no JWT)")
+	_, ok = set[searchv1.SemanticRetrieval_Search_FullMethodName]
+	require.True(t, ok, "the JWT enforced path is unchanged (Search stays enforced)")
+}
+
+// TestAcceptRedemptionAnonymousBranch proves the TKT-331i half of
+// the anonymous branch: a no-bearer AcceptRedemption carrying the
+// gateway-set x-tenant-slug reaches the handler with tenancy
+// attached — the redemption token, not a JWT, is the credential
+// on this RPC. No other method's JWT rule changes.
+func TestAcceptRedemptionAnonymousBranch(t *testing.T) {
+	cfg := JWTClaimsInterceptorConfig{
+		Enforced: NewSearchEnforcedMethodSet(),
+		TenantSlugResolver: func(_ context.Context, slug string) (string, bool) {
+			if slug == testKnownSlug {
+				return testSlugTenantID, true
+			}
+			return "", false
+		},
+	}
+	interceptor := NewJWTClaimsTenantInterceptor(cfg)
+
+	seen := false
+	var got *authz.TenantContext
+	handler := func(ctx context.Context, _ any) (any, error) {
+		seen = true
+		got, _ = authz.TenantContextFrom(ctx)
+		return &providerv1.AcceptRedemptionResponse{Accepted: true}, nil
+	}
+	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-tenant-slug", testKnownSlug))
+	info := &grpc.UnaryServerInfo{FullMethod: providerv1.ProviderJourneyService_AcceptRedemption_FullMethodName}
+	resp, err := interceptor(ctx, &providerv1.AcceptRedemptionRequest{}, info, handler)
+	require.NoError(t, err, "a no-bearer AcceptRedemption with a known slug must reach the handler")
+	require.True(t, seen, "the handler must have been invoked")
+	require.NotNil(t, got, "tenancy must be attached on the anonymous path")
+	require.Equal(t, testSlugTenantID, got.TenantID)
+	require.Equal(t, "", got.UserID, "the anonymous context carries no caller identity")
+	require.Empty(t, got.Roles)
+	require.True(t, resp.(*providerv1.AcceptRedemptionResponse).GetAccepted())
 }
 
 // TKT-332 fixtures: the fake slug resolver (submit_evidence_wiring_test.go)

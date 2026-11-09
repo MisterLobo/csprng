@@ -391,8 +391,18 @@ func NewJWTClaimsTenantInterceptor(cfg JWTClaimsInterceptorConfig) grpc.UnarySer
 		// it is unauthenticated end-to-end and shares the TKT-332
 		// resolution byte-for-byte, including DefaultTenantSlug
 		// precedence. It is NOT added to the enforced set below.
+		// TKT-331i: AcceptRedemption joins the same branch — the
+		// redemption token is its credential (the claim proof),
+		// so no JWT is required or consulted; the token is
+		// validated inside the handler against the attached
+		// tenant's provider_redemption_tokens. It is likewise NOT
+		// added to the enforced set: adding it would 401 every
+		// token-bearing accept (exactly the defect this branch
+		// exists to prevent), and no other method's JWT rule
+		// changes.
 		if method == providerv1.ProviderJourneyService_SubmitEvidence_FullMethodName ||
-			method == providerv1.ProviderJourneyService_GetIntakeRequirements_FullMethodName {
+			method == providerv1.ProviderJourneyService_GetIntakeRequirements_FullMethodName ||
+			method == providerv1.ProviderJourneyService_AcceptRedemption_FullMethodName {
 			md, _ := metadata.FromIncomingContext(ctx)
 			slug := firstMetadataValue(md, "x-tenant-slug")
 			if cfg.DefaultTenantSlug != "" {
