@@ -1268,8 +1268,8 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			NewJWTClaimsTenantInterceptor(JWTClaimsInterceptorConfig{
 				Validate:       authSvc.Validate,
 				AllowedIssuers: authSvc.CoreIssuers,
-				Denied:                 authSvc.IsDenied,
-				Enforced:               NewAvailabilityBookingSearchEnforcedMethodSet(),
+				Denied:         authSvc.IsDenied,
+				Enforced:       NewAvailabilityBookingSearchEnforcedMethodSet(),
 				// TKT-332: anonymous SubmitEvidence slug → tenant id,
 				// resolved in-process against public.tenants via
 				// BunTenantStore.FindBySlug (never GetTenant, which
