@@ -5,9 +5,9 @@
 - **Type:** bugfix
 - **Priority:** P2
 - **Tags:** gateway, web, cors
-- **Status:** in-progress
+- **Status:** closed
 - **Responsible agent:** backend-dev
-- **Agents (lifecycle):** backend-dev (author/cutter, implementer); (pending) testing; (pending) QA; (pending) closer
+- **Agents (lifecycle):** backend-dev (author/cutter, implementer); (pending) testing; (pending) QA; close lane, delegated (closer)
 - **Created:** 2026-11-09
 - **Linked sessions:** `docs/sessions/2026-11-09.md`
 
@@ -68,6 +68,8 @@ Boundary: web client header set is the input contract; gateway allowlist is this
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-11-09 | Fix is the gateway header allowlist line, not a web same-origin rewrite | Web has no `/api/v1` rewrite (`next.config.js:52-61` proxies only `/socket.io`), so same-origin enroll would 404; the admin same-origin precedent (`admin-accept/api.ts:52-61`) depends on its own rewrite. The defective path is the missing header in the allowlist the controller already reads | Web-side header removal — rejected: `x-enroll-audience` carries the audience the Core enroll wiring requires (`enrollment_wiring.go:56`); dropping it would break the wizard's independent-audience enroll |
+| 2026-11-09 | Close TKT-333 as superseded (moot) by TKT-335 header removal | User ruling removed `x-enroll-audience` end to end in TKT-335 (f12005320d2449f2a51549a45b0122bd9d1d5d38), so the allowlist fix landed in f135ab51305002f558b3c5b921a0c0467758135b no longer exists in the tree; the TKT-335 CORS spec now pins the header absence, superseding this ticket's original pin | Reopening or reverting the allowlist line — rejected: it would reintroduce a header the user ruling deleted and contradict the amended CORS spec |
+| 2026-11-09 | AC disposition: AC1-AC4 stay ticked as the historical record of the landed fix; no AC waiver rows added | AC1-AC4 were met and ticked at landing (f135ab51); supersession by TKT-335 makes the production change moot rather than unmet, and the ticket closes as closed (TEMPLATE superseded vocabulary), which the done-only AC-waiver gate exempts | Tick-rewriting or waiver rows — rejected: rewriting tick states would falsify the landing record, and waiver rows on a closed ticket name no unticked box (gate finding) |
 
 ## Acceptance criteria
 
@@ -85,6 +87,7 @@ npx jest src/auth/auth.controller.spec.ts  → 4 failed / 76 passed both before 
 npx tsc --noEmit  → exit 0 (run from apps/gateway)
 npx eslint src/main.ts src/main-cors.spec.ts  → exit 0 (run from apps/gateway)
 node scripts/gate-doc-integrity.mjs --quiet  → (run from repo root)
+node scripts/gate-doc-integrity.mjs --quiet  → exit 0, REGRESSION=0 at close-out (2026-11-09, re-run after the close edits); gate-done-ac-ticked PASS; gate-ticket-uniqueness PASS (539 files, 0 duplicates); stamp-order PASS; stamp-future PASS (AHEAD=0)
 ```
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
@@ -94,6 +97,7 @@ node scripts/gate-doc-integrity.mjs --quiet  → (run from repo root)
 | 2026-11-09 | backend-dev (testing) | Test gate: `npx jest src/main-cors.spec.ts` + `npx jest src/auth/auth.controller.spec.ts` (apps/gateway) | main-cors: exit 0, 2/2 PASS. auth.controller: 4 failed / 76 passed — identical before and after the fix (original allowlist line restored, re-run, same 4), so pre-existing and unrelated; no new failure introduced |
 | 2026-11-09 | backend-dev (QA) | Static gate: `npx tsc --noEmit` + `npx eslint src/main.ts src/main-cors.spec.ts` (apps/gateway) | tsc exit 0; eslint exit 0 |
 | 2026-11-09 | backend-dev | Reproduction loop: `node cors-repro.js` | exit 1 RED before fix (missing x-enroll-audience), exit 0 PASS after |
+| 2026-11-09 | close lane (delegated) | Close verdict: superseded by TKT-335, Status closed | SHAs f135ab51305002f558b3c5b921a0c0467758135b (TKT-333 allowlist fix) + f12005320d2449f2a51549a45b0122bd9d1d5d38 (TKT-335 header removal); AC1-AC4 ticked at landing, disposition in Decision log; doc-integrity REGRESSION=0 (see Verification) |
 
 ## Risks / open questions
 
