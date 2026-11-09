@@ -272,34 +272,3 @@ func validateEvidence(evidence map[string]string, requirements []policy.Evidence
 	}
 	return nil
 }
-
-// authorizeSubmitEvidence is SubmitEvidence's tenancy-only gate
-// (ADR-040 D2(d)): context present + TenantID != "". The old
-// provider-side role loop and its PermissionDenied return are
-// deleted — the anonymous caller holds no role, provider-side or
-// otherwise, and the pending record grants nothing. The shared
-// authorize() is untouched (D5).
-func (s *Service) authorizeSubmitEvidence(ctx context.Context) (*principal, error) {
-	tc, ok := authz.TenantContextFrom(ctx)
-	if !ok || tc == nil || tc.TenantID == "" {
-		return nil, status.Error(codes.NotFound, "not found")
-	}
-	return &principal{tc: tc}, nil
-}
-
-// mapVerificationErr maps the verification seam's errors to the §4
-// status table.
-func mapVerificationErr(err error) error {
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, ErrVerificationNotInTenant):
-		return status.Error(codes.NotFound, "not found")
-	case errors.Is(err, policy.ErrIllegalTransition):
-		return status.Error(codes.FailedPrecondition, "illegal verification transition")
-	case errors.Is(err, ErrVerificationStoreUnavailable):
-		return status.Error(codes.Unavailable, "verification store unavailable")
-	default:
-		return status.Error(codes.Internal, "internal error")
-	}
-}
