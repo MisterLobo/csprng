@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend, crypto
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** frontend-dev
 - **Agents (lifecycle):** project-manager (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-qa (QA, pending); frontend-lead (closer, pending)
 - **Created:** 2026-11-09
@@ -76,6 +76,7 @@ The provider-join wizard's enroll call-site provisions the wrapped-keys bundle u
 | 2026-11-10 | Fix 3: reload risk reworded — no reload window between staging and accept; the deferred posture covers staging failure only | Once both hooks sit inside one `mutationFn` invocation there is no user-facing gap between enroll-finish and accept where a reload could strand a staged key; a mid-mutation reload aborts the mutation like any other failure. The cut wording described a window that the fix-2 placement removes | Keeping the cut reload-window wording — rejected: it would brief the implementer against a window that no longer exists once staging and provisioning share one mutation invocation |
 | 2026-11-10 | Fix 4: AC3 grep bar reduced to presence only; the timing clause is pointed at the AC4 timing case | A grep exit code cannot establish that a call is invoked after `acceptInvite` — the cut bar asked the mechanical check to prove an ordering it cannot see. Presence stays grep-checkable; ordering moves to the Jest case that actually drives the flow | Keeping the timing clause on the grep bar — rejected: an unverifiable clause either fails pre-flight or trains readers to eyeball a mechanical bar. Deleting the timing requirement entirely — rejected: the ordering is load-bearing (the users row must exist), so it is kept where it can be executed, in AC4 |
 | 2026-11-10 | AC4 rewritten to a fail-closed count bar: `npx jest ... --verbose` piped to `grep -cE` over the five case-name phrases with exact count >=5 — (1) post-join helper happy path, (2) ceremony failure defers, (3) store 500 defers, (4) missing JWT defers, (5) staged key consumed — each phrase carried by exactly one separately named `test(...)` case in `page.wizard.spec.tsx`, so one grep-counted line is one case | The cut AC4 bar (jest exit 0, all PASS) is vacuous at HEAD: the existing 9 wizard tests in `page.wizard.spec.tsx` pass with zero wrapped-keys coverage, so a green exit proves nothing about this slice and a promotion lane passes it before any implementation exists. The count bar anchors to positive evidence — at HEAD the count is 0, so it fails until the five cases exist, and `pipefail` plus the `>=5` gate also fail on any jest failure, not just on absence | Keeping the exit-0-only bar — rejected: vacuous green at HEAD (9 passing tests, no wrapped-keys case). A `>=1` count — rejected: one case could satisfy it while the other four deferral legs go untested. Renaming "missing staged key" out of the five — the helper's missing-key guard survives inside the happy-path and staged-key-consumed cases, while the fifth slot now asserts the positive consumption the staging contract actually depends on |
+| 2026-11-10 | Promotion pre-flight pass 3 ACCEPT at HEAD d97eb7118; Status draft to open | Pass-3 re-review (read-only, in-process lanes) verified the AC4 fix landed: the count bar is executable and fail-closed (count 0 at HEAD against the existing 9 wizard spec tests, pipefail plus count at least 5), AC1 and AC3 grep bars are red at HEAD from the absent deliverable, AC2 stays a never-persisted guard, cites re-pin to HEAD (ceremonyMutation 370, enroll-finish 401-404, token mint 423-426, accept 431-435, handleSetPassword 586-621), and scope is true (331i, 125k, 125l all done; dashboard and register call-sites untouched). Implementation-detail grade B, above the B- floor. Promotion only; no ACs ticked, dev dispatch is a separate step | Withholding promotion — rejected: no remaining fix-set item, the AC4 HOLD is closed by d97eb7118. Ticking ACs at promotion — rejected: ACs are implementation bars, none ticked until the deliverable lands |
 
 ## Acceptance criteria
 
@@ -100,6 +101,7 @@ AC5  npx tsc --noEmit (apps/web) → exit 0; npx eslint src/app/provider/join/ �
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-09 | project-manager | Ticket cut: `docs/tickets/TKT-331p-wizard-wrapped-keys-provisioning.md` + parent map row + index row | draft; cut by the ADR-040 coverage audit (ruling → owner mapping in TKT-331 parent); no code, no ACs ticked |
+| 2026-11-10 | promotion pre-flight pass 3 | Verdict ACCEPT grade B (floor B-), HEAD d97eb7118 | AC4 count bar fail-closed (0 at HEAD), AC1/AC3 red from absent deliverable, cites re-pinned, scope true (331i/125k/125l done); promoted Status draft to open; README mirrored; dev dispatch separate |
 
 ## Risks / open questions
 
