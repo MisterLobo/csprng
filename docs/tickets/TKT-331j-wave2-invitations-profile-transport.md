@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, frontend
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-dev
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-09
@@ -93,6 +93,7 @@ Landed handlers the transport wires through (verified at cut): Core tenant-journ
 | 2026-11-09 | Pass 2 (lifecycle 3): decline + context gateway ACs added (new AC9 decline, AC10 context; AC4 remains the accept bar) | Pass-1 had proxy coverage for decline/context (AC3) but no gateway bar for either forwarder — a gateway that 404s or mis-adapts decline/context would still pass every AC; the two new bars pin each forwarder's adaptation and denial collapse with exact counts (1 each) | Folding decline/context into AC4 — rejected: one bar cannot fail one forwarder independently, and the pre-flight loop executes bars one by one |
 | 2026-11-09 | Pass 2 (lifecycle 4): AC5 exact count pinned (exactly 2 PASS: one GET, one PUT) | Same verification as technical 8, applied to the profile spec: "all tests PASS" admits zero tests; the field-pin spec comprises exactly the GET-forward and PUT-forward cases, so the bar is 2 | A suite-total count — rejected: it would move whenever an unrelated test is added, so the bar pins the profile spec file, not the suite |
 | 2026-11-09 | Pass 2 (lifecycle 5): AC7 exact count pinned — executed at HEAD as exactly **8**, not 7 | Executed at HEAD: the AC7 grep pattern matches 8 lines (`api.ts:192,198,208,220,226,232,235,238`) — the 3 profile aliases (`upsertProfile`/`updateProfile`/`createProfile`, `:232-238`) delegate to `saveProfile` and each carries its own `Promise<ProviderProfile>` signature, so the reviewer's "7 at HEAD" undercounts by one; the bar pins the executed 8 and any client-shape change that moves it fails loudly | Pinning 7 as instructed by the review — rejected: execution shows 8, and a bar that fails on the unmodified tree is a false red. `≥4` (pass-1) — rejected: admits deletions |
+| 2026-11-09 | Promotion on pass 2 dual ACCEPT (technical A- total, lifecycle ACCEPT; transcripts deleg_bebe3d25 task-2/3): Status draft to open, Responsible backend-dev, README mirrored, no AC ticked, no code | Pass-2 fix set landed and both read-only lanes accepted, so draft-to-open is unblocked while dev dispatch remains gated by AC4 on TKT-331i and the named seams in Implementation details; promotion records the verdict in the Decision log and Audit, never in AC ticks | Staying draft — rejected: both lanes ACCEPT, so holding draft would strand promotable work. Ticking ACs or landing code here — rejected: promotion is a doc-lane status flip only, code verdicts come at QA |
 
 ## Acceptance criteria
 
@@ -128,6 +129,7 @@ AC10 jest provider-invitation.controller.spec.ts -t 'context' (apps/gateway)  �
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-09 | project-manager | Ticket cut: `docs/tickets/TKT-331j-wave2-invitations-profile-transport.md` + parent map row + index row | draft; doc-integrity gate run before commit (see session log); commit SHA recorded at close |
 | 2026-11-09 | backend-dev | Pass 2 fix set (technical HOLD C 1–9 + lifecycle 1–5): ticket text only — decline carrier seam, accept source + AC4 gate, per-path auth posture, profile derivation, carrier cycle, `api.spec.ts` in Plan+Files, AC1 formula, AC3–AC5 exact counts, field mappings, context seam, AC9/AC10, AC5=2, AC7=8 (executed, not 7); 14 append-only decision rows | draft; gates run from repo root before commit (see session log); commit SHA recorded at close |
+| 2026-11-09 | backend-dev | Promotion pass 2 dual ACCEPT (technical A- total, lifecycle ACCEPT; transcripts deleg_bebe3d25 task-2/3) | open; README mirrored; no AC ticked, no code; gates run from repo root before commit (see session log); commit SHA recorded at close |
 
 ## Risks / open questions
 
