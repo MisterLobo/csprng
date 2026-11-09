@@ -46,7 +46,8 @@ Core's `SubmitEvidence` is anonymous and config-forced: no JWT, no service ident
 
 - **Interceptor (committed):** anonymous branch in `NewJWTClaimsTenantInterceptor` (`jwt_tenant_interceptor.go:271-272`): read `x-tenant-id` metadata; if present and resolvable, attach `authz.TenantContext{UserID: "", TenantID: <resolved>, Roles: [], RequestID: <x-request-id>}` via `authz.WithTenantContext` (`:412`); else attach nothing (handler denies generically). `SubmitEvidence` deleted from the enforced set (`:177-179`) and the service-identity exemption (`:89-97`); no other method's exemption changes.
 - **Handler (committed):** `authorizeSubmitEvidence` = tenancy-only (context present + `TenantID != ""`), else generic miss. `SubmitEvidence` keying: `submission_key` from `x-idempotency-key` metadata or the gateway-minted key (TKT-331c); `UNIQUE(submission_key)` collision → resolve to existing row, return its id, byte-identical shape.
-- **Spoof (committed):** request-declared tenant anywhere on this RPC → `status.Error(codes.InvalidArgument, ...)`.
+- **Spoof (committed):** request-declared tenant on any enumerated surface → `status.Error(codes.InvalidArgument, ...)`. Enumerated detection surfaces (exhaustive): (1) REST body members beyond `evidence` in `SubmitEvidenceRequest` (`apps/gateway/src/provider-journey/dto.ts:163-165`, only `evidence` at HEAD) named `tenant_id`, `tenantId`, `tenant_slug`, or `tenantSlug`; (2) HTTP headers `x-tenant-id`, `x-tenant-slug`, `tenant_id`, `tenantId`; (3) gRPC metadata keys `x-tenant-id`, `x-tenant-slug`, `tenant_id`, `tenantId` other than the gateway-set `x-tenant-id` value (Core reads only the gateway-set key per TKT-331c); (4) URL path segments or query parameters on `/api/v1/providers/join/evidence` naming a tenant; (5) keys inside the `evidence` map naming a tenant. The proto request (`proto/csprng/provider/v1/provider.proto:245-250`) carries only the `evidence` map at HEAD, so (1),(2),(4) are the gateway half and (3),(5) the Core half; the gateway checks (1),(2),(4) before forwarding and Core checks (3),(5).
+- **pjDeps (committed, pinned shape):** `providerjourney.Deps` (`apps/core/internal/providerjourney/service.go:34`) carries exactly: `Store Store`; `Blocks availability.BlockWriter`; `Overrides availability.OverrideWriter`; `Settings` an anonymous interface embedding `availability.SettingsReader` + `availability.SettingsWriter`; `Subject availability.SubjectProviderResolver`; `Verification VerificationWriter`; `Engine *policy.Engine`; `OpenTenant func(tenantID string) (*bun.DB, error)`. `VerificationWriter` (`service.go:71-74`) is `LoadVerification(ctx context.Context, handle *bun.DB, userID, role string) (state policy.VerificationState, membershipID string, err error)` + `SaveVerification(ctx context.Context, handle *bun.DB, userID, role string, state policy.VerificationState) error`. The production literal (`apps/core/internal/server/server.go:1477-1485`) wires `Verification: &providerjourney.BunVerificationWriter{}`, `Engine: policy.NewEngine()`, `OpenTenant: tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir)`; the re-key keeps these three provider expressions and changes only the handler write path, pinned by `TestSubmitEvidenceWiringDepsNonNil` (`apps/core/internal/server/submit_evidence_wiring_test.go:106`, body from :111). → `status.Error(codes.InvalidArgument, ...)`.
 - Boundary: TKT-331c sets `x-tenant-id`; this ticket only reads it.
 
 ## Plan
@@ -55,7 +56,7 @@ Core's `SubmitEvidence` is anonymous and config-forced: no JWT, no service ident
 2. Handler: delete role gate + `providerRole` gate; rewire write to pending record; duplicate rule; spoof refusal.
 3. `pjDeps`: re-key to pending-record seams; update `submit_evidence_wiring_test.go` expectations.
 4. Tests (table-driven, no infra): all five failure shapes + happy path + duplicate.
-5. QA gate (owner: testing + QA agents + team lead): run the ticket's scoped suite with coverage (`go test ./... -coverprofile=coverage.out`, `go tool cover -func=coverage.out`), run static analysis (`go vet ./...`), and **have the team lead perform the code review** — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`.
+5. QA gate (owner: testing + QA agents + team lead): scoped Go suites only — `go test ./apps/core/internal/providerjourney/ ./apps/core/internal/server/ -coverprofile=coverage.out` + `go tool cover -func=coverage.out` + `go vet ./apps/core/internal/providerjourney/ ./apps/core/internal/server/`; then **have the team lead perform the code review** — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`.
 6. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
 
 ## Decision log (reasoning required)
@@ -65,24 +66,32 @@ Core's `SubmitEvidence` is anonymous and config-forced: no JWT, no service ident
 | 2026-11-09 | Tenancy-only gate: `UserID:""`, `Roles:[]` | There is no caller identity to carry; inventing a subject (the round-1 R1 defect) forces the implementer to fabricate one. The empty value is the honest representation and the pending record grants nothing. | A synthetic anonymous subject — rejected: fabrication that later reads as an identity. |
 | 2026-11-09 | Spoof refusal pinned to `INVALID_ARGUMENT`, never silent-ignore | ADR-040 D2 guardrail 1 pins one behavior so QA has one bar; silent-ignore hides attacker probing. | Silent-ignore — rejected: unobservable probing, no fail-closed signal. |
 | 2026-11-09 | Duplicate = idempotent return, byte-identical shape | A conflict error names the first submission's existence (an oracle); idempotent return leaks nothing. | `ALREADY_EXISTS` — rejected: existence oracle. New row per duplicate — rejected: unbounded accumulation, contradicts `UNIQUE(submission_key)`. |
+| 2026-11-09 | Pass-2 fix: spoof enumerated as five surfaces; pjDeps shape and provider expressions pinned; AC2 split; AC4/AC5 own commands; AC6 exact grep count; wiring pinned to TestSubmitEvidenceWiringDepsNonNil at :106 | Anywhere names no checkable surface; :111 is the test body not the declaration (verified :106); HEAD interceptor count is 2 (:179, :361) so post-fix count 1 proves exemption gone, anonymous branch kept | Leaving spoof unenumerated — rejected: uncheckable. Citing :111 — rejected: wrong anchor. |
 
 ## Acceptance criteria
 
-- [ ] AC1 — Anonymous happy path: `go test ./apps/core/internal/providerjourney/ -run SubmitEvidence` → exit 0; test asserts a request with `x-tenant-id` metadata and no bearer succeeds, the pending row has `status='pending_review'`, and no `memberships` row is created.
-- [ ] AC2 — Fail-closed tenancy: same suite → exit 0; absent and unresolvable `x-tenant-id` cases both deny with the generic miss shape (no tenant context attached).
-- [ ] AC3 — Role gate deleted: `grep -n 'provider role required' apps/core/internal/providerjourney/evidence.go` → exit 1; `grep -n 'role == ""' apps/core/internal/providerjourney/evidence.go` → exit 1.
-- [ ] AC4 — Spoof refused: suite test with a caller-declared tenant field → `INVALID_ARGUMENT` (asserted in the AC1 suite run, exit 0).
-- [ ] AC5 — Duplicate idempotent: suite test second submission with the same key returns the same id with byte-identical response shape (asserted in the AC1 suite run, exit 0).
-- [ ] AC6 — Exemption removed: `grep -n 'ProviderJourneyService_SubmitEvidence' apps/core/internal/server/jwt_tenant_interceptor.go` shows only the anonymous-branch reference(s), none in the enforced-set/exemption tables.
-- [ ] AC7 — Static gate: `go vet ./...` in `apps/core` → exit 0.
+- [ ] AC1 — Anonymous happy path: `go test ./apps/core/internal/providerjourney/ -run '^TestSubmitEvidenceAnonymousHappyPath$' -count=1 -v` → exit 0 with exactly 1 `--- PASS: TestSubmitEvidenceAnonymousHappyPath` line; the test asserts a request with `x-tenant-id` metadata and no bearer succeeds, the pending row has `status='pending_review'`, and no `memberships` row is created.
+- [ ] AC2 — Absent tenant fails closed: `go test ./apps/core/internal/providerjourney/ -run '^TestSubmitEvidenceAbsentTenantFailsClosed$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts the generic miss shape with no tenant context attached.
+- [ ] AC3 — Unresolvable tenant fails closed: `go test ./apps/core/internal/providerjourney/ -run '^TestSubmitEvidenceUnresolvableTenantFailsClosed$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts the generic miss shape with no tenant context attached.
+- [ ] AC4 — Role gate deleted: `grep -n 'provider role required' apps/core/internal/providerjourney/evidence.go` → exit 1; `grep -n 'role == ""' apps/core/internal/providerjourney/evidence.go` → exit 1.
+- [ ] AC5 — Spoof refused: `go test ./apps/core/internal/providerjourney/ -run '^TestSubmitEvidenceSpoofTenantRefused$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test covers each of the five enumerated spoof surfaces and asserts `INVALID_ARGUMENT` for each.
+- [ ] AC6 — Duplicate idempotent: `go test ./apps/core/internal/providerjourney/ -run '^TestSubmitEvidenceDuplicateIdempotent$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts a second submission with the same key returns the same id with byte-identical response shape.
+- [ ] AC7 — Exemption removed: `grep -c 'ProviderJourneyService_SubmitEvidence' apps/core/internal/server/jwt_tenant_interceptor.go` → exit 0 with output exactly `1` (HEAD count is 2 at :179 and :361).
+- [ ] AC8 — Wiring pinned: `go test ./apps/core/internal/server/ -run '^TestSubmitEvidenceWiringDepsNonNil$' -count=1 -v` → exit 0 with exactly 1 PASS line.
+- [ ] AC9 — Static gate: `go vet ./apps/core/internal/providerjourney/ ./apps/core/internal/server/` run from the repo root → exit 0.
 
 ## Verification
 
 ```
-AC1  go test ./apps/core/internal/providerjourney/ -run SubmitEvidence  → exit 0
-AC3  grep provider role required / role == ""  → exit 1 (no matches)
-AC6  grep SubmitEvidence jwt_tenant_interceptor.go  → only anonymous-branch refs
-AC7  go vet ./...  → exit 0
+AC1  go test ./apps/core/internal/providerjourney/ -run '^TestSubmitEvidenceAnonymousHappyPath$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC2  go test ./apps/core/internal/providerjourney/ -run '^TestSubmitEvidenceAbsentTenantFailsClosed$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC3  go test ./apps/core/internal/providerjourney/ -run '^TestSubmitEvidenceUnresolvableTenantFailsClosed$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC4  grep provider role required and role-empty gate in evidence.go  → exit 1 each, no matches
+AC5  go test ./apps/core/internal/providerjourney/ -run '^TestSubmitEvidenceSpoofTenantRefused$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC6  go test ./apps/core/internal/providerjourney/ -run '^TestSubmitEvidenceDuplicateIdempotent$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC7  grep -c ProviderJourneyService_SubmitEvidence jwt_tenant_interceptor.go  → output exactly 1
+AC8  go test ./apps/core/internal/server/ -run '^TestSubmitEvidenceWiringDepsNonNil$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC9  go vet ./apps/core/internal/providerjourney/ ./apps/core/internal/server/  → exit 0
 ```
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)

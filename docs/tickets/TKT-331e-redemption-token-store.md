@@ -17,7 +17,7 @@ The D7 Step 1 redemption token has a tenant-scoped store (`tenant_template.provi
 
 ## Background / context
 
-[ADR-040 D7 Part 3 Step 1 (round-13 pin)](../adr/ADR-040-unauthenticated-provider-intake.md#L100): store, hash-at-rest, entropy/format, expiry, purpose binding. Verified at HEAD 2026-11-09: zero hits for `provider_redemption` / redemption-token store under `apps/core` (NOT PRESENT TODAY stands); highest migration `000044_tenant_industry_controlled`; parity list ending `000043` (`tenant_tables_test.go:236`); `TenantModels()` at `tenant.go:371`. Token form precedents verified in ADR-040: 32 raw bytes `crypto/rand` base64url (`journey/service.go:88-94`, `bun_repo.go:829`); expiry 168h mirrors `DefaultInviteTTL` (`journey/service.go:36-39`); plaintext-token precedent `models/invitation_bun.go:20` is a **deliberate deviation** — this store hashes. Parent: [TKT-331](TKT-331-adr040-unauthenticated-provider-intake-parent.md).
+[ADR-040 D7 Part 3 Step 1 (round-13 pin)](../adr/ADR-040-unauthenticated-provider-intake.md#L100): store, hash-at-rest, entropy/format, expiry, purpose binding. Verified at HEAD 2026-11-09: zero hits for `provider_redemption` / redemption-token store under `apps/core` (NOT PRESENT TODAY stands); highest migration `000044_tenant_industry_controlled`; parity list ending `000043` (`tenant_tables_test.go:236`); `TenantModels()` at `tenant.go:371`. Token form precedents verified in ADR-040: 32 raw bytes `crypto/rand` base64url (`journey/service.go:88-94` `defaultToken`, `authz/membership.go:994` `newInvitationToken`); expiry 168h mirrors `DefaultInviteTTL` (`journey/service.go:36-39`); plaintext-token precedent `models/invitation_bun.go:20` is a **deliberate deviation** — this store hashes. Parent: [TKT-331](TKT-331-adr040-unauthenticated-provider-intake-parent.md).
 
 ## Scope
 
@@ -51,7 +51,7 @@ The D7 Step 1 redemption token has a tenant-scoped store (`tenant_template.provi
 1. Write the model; register; update `models_test.go`.
 2. Verify slot; `migrate diff`; parity entry; ERD refresh.
 3. Unit tests: registration, parity, invariants.
-4. QA gate (owner: testing + QA agents + team lead): run the ticket's scoped suite with coverage (`go test ./... -coverprofile=coverage.out`, `go tool cover -func=coverage.out`), run static analysis (`go vet ./...`), and **have the team lead perform the code review** — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`.
+4. QA gate (owner: testing + QA agents + team lead): scoped Go suites only — `go test ./apps/core/internal/models/ ./apps/core/internal/provision/ -coverprofile=coverage.out` + `go tool cover -func=coverage.out` + `go vet ./apps/core/internal/models/ ./apps/core/internal/provision/`; then **have the team lead perform the code review** — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`.
 5. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
 
 ## Decision log (reasoning required)
@@ -61,23 +61,24 @@ The D7 Step 1 redemption token has a tenant-scoped store (`tenant_template.provi
 | 2026-11-09 | Hash-at-rest (SHA-256 hex), deliberate deviation from the plaintext invitation precedent | A leaked token table must not leak redeemable tokens; `invitation_bun.go:20` plaintext is the named anti-precedent. | Plaintext custody — rejected: at-rest exposure of a bearer. |
 | 2026-11-09 | No `requirement_set_key` on the token row | Round-15 pin: the pending record is the sole requirement-set carrier; the redemption compares only `submission_key`/`email_lookup`. | Copying it — rejected: second carrier that can drift from the pending record. |
 | 2026-11-09 | Rotation invalidates via `consumed_at`, one mechanism only | D7 Step 2 names `consumed_at` as the single invalidator; inventing a second (e.g. a generation counter) creates two truths. | `generation` column — rejected: unneeded second mechanism. |
+| 2026-11-09 | Pass-2 fix: parity bar re-pinned to TestTenantModelsParityWithTenantTemplate at tenant_tables_test.go:193 with an exact PASS count; bun_repo.go:829 pin corrected (that line is the generateInvitationToken helper, not the 32-byte token form; the form is pinned to journey/service.go:88-94 defaultToken and authz/membership.go:994 newInvitationToken, both verified); filename committed as provider_redemption_token.go | The draft cited bun_repo.go:829 as the token-form precedent, but execution shows that line sits in a different helper and does not carry the pinned form. Citing a wrong anchor teaches the next lane to copy the wrong precedent. The parity name fix matches TKT-331a. | Keeping bun_repo.go:829 — rejected: false anchor, verified by execution. Leaving the filename open — rejected: invented-if-built drift. |
 
 ## Acceptance criteria
 
-- [ ] AC1 — Registration: `go test ./apps/core/internal/models/ -run TestQualifiedTenantTableNames` → exit 0; `grep -n 'ProviderRedemptionToken' apps/core/internal/models/tenant.go` → exit 0.
-- [ ] AC2 — Migration: `ls apps/core/migrations/ | grep 'provider_redemption_tokens'` lists both `.up.sql` and `.down.sql`; `grep -n 'WHY' apps/core/migrations/*provider_redemption_tokens.up.sql` → exit 0.
-- [ ] AC3 — Parity: `grep -n 'provider_redemption_tokens' apps/core/internal/provision/tenant_tables_test.go` → exit 0; `go test ./apps/core/internal/provision/ -run <parity test name verbatim>` → exit 0.
-- [ ] AC4 — Column exactness: `grep -n 'requirement_set_key' apps/core/internal/models/provider_redemption_token.go` → exit 1; `grep -n 'token_hash' apps/core/internal/models/provider_redemption_token.go` → exit 0.
-- [ ] AC5 — Static gate: `go vet ./...` in `apps/core` → exit 0.
+- [ ] AC1 — Registration: `go test ./apps/core/internal/models/ -run '^TestQualifiedTenantTableNames$' -count=1 -v` → exit 0 with exactly 1 `--- PASS: TestQualifiedTenantTableNames` line; `grep -n 'ProviderRedemptionToken' apps/core/internal/models/tenant.go` → exit 0 with ≥1 match.
+- [ ] AC2 — Migration: `ls apps/core/migrations/ | grep -c 'provider_redemption_tokens'` → exit 0 with output exactly `2` (one `.up.sql`, one `.down.sql`); `grep -c 'WHY' apps/core/migrations/*provider_redemption_tokens.up.sql` → exit 0 with output ≥1.
+- [ ] AC3 — Parity: `grep -n 'provider_redemption_tokens' apps/core/internal/provision/tenant_tables_test.go` → exit 0 with ≥1 match; `go test ./apps/core/internal/provision/ -run '^TestTenantModelsParityWithTenantTemplate$' -count=1 -v` → exit 0 with exactly 1 `--- PASS: TestTenantModelsParityWithTenantTemplate` line.
+- [ ] AC4 — Column exactness: `grep -n 'requirement_set_key' apps/core/internal/models/provider_redemption_token.go` → exit 1; `grep -n 'token_hash' apps/core/internal/models/provider_redemption_token.go` → exit 0 with ≥1 match.
+- [ ] AC5 — Static gate: `go vet ./apps/core/internal/models/ ./apps/core/internal/provision/` run from the repo root → exit 0.
 
 ## Verification
 
 ```
-AC1  go test ./apps/core/internal/models/ -run TestQualifiedTenantTableNames  → exit 0
-AC2  ls + grep WHY  → both files, WHY matched
-AC3  parity test  → exit 0
-AC4  grep requirement_set_key  → exit 1;  grep token_hash  → ≥1 match
-AC5  go vet ./...  → exit 0
+AC1  go test ./apps/core/internal/models/ -run '^TestQualifiedTenantTableNames$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC2  ls grep -c provider_redemption_tokens  → output exactly 2; grep -c WHY up.sql  → output ≥1
+AC3  go test ./apps/core/internal/provision/ -run '^TestTenantModelsParityWithTenantTemplate$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC4  grep requirement_set_key  → exit 1; grep token_hash  → ≥1 match
+AC5  go vet ./apps/core/internal/models/ ./apps/core/internal/provision/  → exit 0
 ```
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
@@ -95,7 +96,7 @@ AC5  go vet ./...  → exit 0
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| apps/core/internal/models/provider_redemption_token.go (or model's home) | New Bun model | this commit |
+| apps/core/internal/models/provider_redemption_token.go | New Bun model (committed filename, no alternative home file) | this commit |
 | apps/core/internal/models/tenant.go | `TenantModels()` entry | this commit |
 | apps/core/internal/models/models_test.go | Order-list entry | this commit |
 | apps/core/migrations/*provider_redemption_tokens.up.sql / .down.sql | Rendered SQL | this commit |

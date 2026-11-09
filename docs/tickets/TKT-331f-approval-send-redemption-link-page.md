@@ -48,13 +48,14 @@ After approval, the applicant receives exactly one redeemable link (approval-sen
 - **URL posture (committed):** literal headers/meta per the pin; log events pass through a token-strip on both handlers (a test asserts the stripped event).
 - **Admin view (committed):** `authz.RequireRole(ctx, authz.RoleOrgAdmin)`; each view emits exactly one `submission.email.read` via `AuditLogger.Log`; non-admin → denied, no decrypt.
 - **Errors (committed):** decrypt/SMTP failure → abort + rollback, submission untouched; send to a `rejected`/consumed record → no-op.
+- **Carriers (committed, exact files and functions; all three are NEW files, NOT PRESENT TODAY — verified zero hits for `ApprovalSend` and redemption-token store under `apps/core` at HEAD):** send = `apps/core/internal/journey/approval_send.go`, func `(s *Service) SendApprovalLink(ctx context.Context, submissionKey string) error`, tests in `apps/core/internal/journey/approval_send_test.go`; redemption = `apps/core/internal/authz/redemption.go`, func `RedeemProviderSubmission(ctx context.Context, tokenHash string) error`, tests in `apps/core/internal/authz/redemption_test.go`; admin view = `apps/core/internal/providerjourney/submission_admin_view.go`, func `(s *Service) ViewSubmissionEmail(ctx context.Context, submissionID string) (string, error)`, tests in `apps/core/internal/providerjourney/submission_admin_view_test.go`. No other file carries any of the three units; the audit emission is a call to the existing `AuditLogger.Log` interface (`apps/core/internal/audit/logger.go:239`) from inside `submission_admin_view.go`, with no change to the `audit` package.
 
 ## Plan
 
 1. Approval-send unit + rotation + fail-closed; tests for failure/duplicate.
 2. Redemption handler + single-use + generic shape; link-page posture (headers, meta, replaceState, log-strip test).
 3. Admin view + audit record; tests for WHO-denial and per-view audit emission.
-4. QA gate (owner: testing + QA agents + team lead): run the ticket's scoped suite with coverage (`go test ./... -coverprofile=coverage.out`, web/gateway scoped tests), run static analysis (`go vet ./...` for Core paths; `npx tsc --noEmit` + `npx eslint` for web touched paths), and **have the team lead perform the code review** — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`.
+4. QA gate (owner: testing + QA agents + team lead): scoped per runtime — Go: `go test ./apps/core/internal/journey/ ./apps/core/internal/authz/ ./apps/core/internal/providerjourney/ -coverprofile=coverage.out` + `go tool cover -func=coverage.out` + `go vet ./apps/core/internal/journey/ ./apps/core/internal/authz/ ./apps/core/internal/providerjourney/`; TS: `npx tsc --noEmit` (apps/web touched paths) + `npx eslint apps/web/src/app/auth/provider-invite-accept/`; then **have the team lead perform the code review** — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`.
 5. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
 
 ## Decision log (reasoning required)
@@ -64,26 +65,42 @@ After approval, the applicant receives exactly one redeemable link (approval-sen
 | 2026-11-09 | Prefetch-burn accepted as availability-only risk; recovery is rotation re-issue | No header can stop mail-client prefetch; burning the single-use token surfaces the generic shape and Step 2's rotation re-issues exactly one fresh token. | A second email-verification step — rejected: D7 Step 3 pins email-by-click only. |
 | 2026-11-09 | Token in `?token=` query behind full redaction/no-referrer/noindex/strip | Mirrors and extends the shipped `InviteAcceptURL` precedent; the page already reads `?token=` via `useSearchParams`. A fragment-carried token would require a new page that never renders without JS bootstrap. | Fragment `#token=` — rejected: breaks the existing page contract and server-side redemption. |
 | 2026-11-09 | Admin view gated `RoleOrgAdmin` + per-view audit | Round-13 H4 pin: WHO and audit were invented-if-built; the ticket names both so QA has one bar. | Any authenticated tenant member — rejected: plaintext email is the highest-sensitivity field on the record. |
+| 2026-11-09 | Pass-2 fix: exact carrier files and functions named for send, redemption, and admin view as new files; every AC split to one outcome with an exact test name and PASS count; Verification completed for every AC; QA gate scoped per runtime | Wildcard carriers (journey star, authz star, record exact file at landing) name no file a reviewer can grep, which is the invented-if-built pattern. Naming the new files now makes each bar red at HEAD (file absent) and green only when the unit lands. | Keeping wildcards — rejected: uncheckable. Record-at-landing — rejected: the carrier is a contract decision, not a build detail. |
 
 ## Acceptance criteria
 
-- [ ] AC1 — Approval-send happy path: `go test ./apps/core/internal/journey/ -run ApprovalSend` → exit 0; test asserts one token row minted (hash only), link composed via `InviteAcceptURL`, `consumed_at IS NULL` on the fresh row.
-- [ ] AC2 — Fail-closed send: same suite → exit 0; decrypt-failure and SMTP-error cases abort with no token row retained and the pending record still `pending_review`.
-- [ ] AC3 — Rotation: same suite → exit 0; second send sets prior unconsumed rows' `consumed_at` and mints exactly one fresh row.
-- [ ] AC4 — Single-use redemption + generic shape: redemption test suite → exit 0; second use of the same token returns the generic already-used/expired shape with no used-vs-expired distinction.
-- [ ] AC5 — URL posture: `grep -rn 'Referrer-Policy' apps/web/src/app/auth/provider-invite-accept/ && grep -rn 'X-Robots-Tag' apps/web/src/app/auth/provider-invite-accept/` → exit 0 with ≥1 match each; `grep -n 'history.replaceState' apps/web/src/app/auth/provider-invite-accept/page.tsx` → exit 0.
-- [ ] AC6 — Log strip: a handler test asserts the emitted log event contains no `token=` substring (suite in AC4 → exit 0).
-- [ ] AC7 — Admin view: test asserts non-`RoleOrgAdmin` denied with no decrypt, and each successful view emits exactly one `submission.email.read` audit record (suite in AC4 → exit 0).
-- [ ] AC8 — Static gates: `go vet ./...` in `apps/core` → exit 0; `npx tsc --noEmit` (apps/web touched paths) → exit 0.
+- [ ] AC1 — Approval-send happy path: `go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkMintsOneToken$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts one token row minted (hash only), link composed via `InviteAcceptURL`, `consumed_at IS NULL` on the fresh row.
+- [ ] AC2 — Decrypt failure fails closed: `go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkDecryptFailureFailsClosed$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts abort with no token row retained and the pending record still `pending_review`.
+- [ ] AC3 — SMTP failure fails closed: `go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkSMTPFailureFailsClosed$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts abort with no token row retained and the pending record still `pending_review`.
+- [ ] AC4 — Rotation: `go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkRotation$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts a second send sets prior unconsumed rows' `consumed_at` and mints exactly one fresh row.
+- [ ] AC5 — Single-use redemption: `go test ./apps/core/internal/authz/ -run '^TestRedeemProviderSubmissionSingleUse$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts a second use of the same token is refused.
+- [ ] AC6 — Generic redemption shape: `go test ./apps/core/internal/authz/ -run '^TestRedeemProviderSubmissionGenericShape$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts used, expired, and unknown tokens return the same generic shape with no distinction.
+- [ ] AC7 — Referrer posture: `grep -rn 'Referrer-Policy' apps/web/src/app/auth/provider-invite-accept/` → exit 0 with ≥1 match.
+- [ ] AC8 — Robots posture: `grep -rn 'X-Robots-Tag' apps/web/src/app/auth/provider-invite-accept/` → exit 0 with ≥1 match.
+- [ ] AC9 — History strip: `grep -n 'history.replaceState' apps/web/src/app/auth/provider-invite-accept/page.tsx` → exit 0 with ≥1 match.
+- [ ] AC10 — Send log strip: `go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkLogStripsToken$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts the emitted send log event contains no `token=` substring.
+- [ ] AC11 — Redemption log strip: `go test ./apps/core/internal/authz/ -run '^TestRedeemProviderSubmissionLogStripsToken$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts the emitted redemption log event contains no `token=` substring.
+- [ ] AC12 — Admin denial: `go test ./apps/core/internal/providerjourney/ -run '^TestViewSubmissionEmailDeniesNonAdmin$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts a non-`RoleOrgAdmin` caller is denied with no decrypt.
+- [ ] AC13 — Admin audit: `go test ./apps/core/internal/providerjourney/ -run '^TestViewSubmissionEmailAuditsEachView$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts each successful view emits exactly one `submission.email.read` audit record.
+- [ ] AC14 — Static gates: `go vet ./apps/core/internal/journey/ ./apps/core/internal/authz/ ./apps/core/internal/providerjourney/` run from the repo root → exit 0; `npx tsc --noEmit` (apps/web touched paths) → exit 0.
 
 ## Verification
 
 ```
-AC1  go test ./apps/core/internal/journey/ -run ApprovalSend  → exit 0
-AC4  go test <redemption/admin suites verbatim>  → exit 0
-AC5  grep Referrer-Policy / X-Robots-Tag / replaceState  → exit 0, ≥1 match each
-AC7  (inside AC4 suite) admin denial + one audit record per view
-AC8  go vet ./...  → exit 0;  npx tsc --noEmit  → exit 0
+AC1  go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkMintsOneToken$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC2  go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkDecryptFailureFailsClosed$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC3  go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkSMTPFailureFailsClosed$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC4  go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkRotation$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC5  go test ./apps/core/internal/authz/ -run '^TestRedeemProviderSubmissionSingleUse$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC6  go test ./apps/core/internal/authz/ -run '^TestRedeemProviderSubmissionGenericShape$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC7  grep Referrer-Policy apps/web/src/app/auth/provider-invite-accept/  → exit 0, ≥1 match
+AC8  grep X-Robots-Tag apps/web/src/app/auth/provider-invite-accept/  → exit 0, ≥1 match
+AC9  grep history.replaceState page.tsx  → exit 0, ≥1 match
+AC10  go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkLogStripsToken$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC11  go test ./apps/core/internal/authz/ -run '^TestRedeemProviderSubmissionLogStripsToken$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC12  go test ./apps/core/internal/providerjourney/ -run '^TestViewSubmissionEmailDeniesNonAdmin$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC13  go test ./apps/core/internal/providerjourney/ -run '^TestViewSubmissionEmailAuditsEachView$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC14  go vet ./apps/core/internal/journey/ ./apps/core/internal/authz/ ./apps/core/internal/providerjourney/  → exit 0;  npx tsc --noEmit (apps/web touched)  → exit 0
 ```
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
@@ -101,9 +118,12 @@ AC8  go vet ./...  → exit 0;  npx tsc --noEmit  → exit 0
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| apps/core/internal/journey/* (approval-send carrier) | Send unit + rotation | this commit |
-| apps/core/internal/authz/* or redemption handler (record exact file at landing) | Redemption + admin view | this commit |
-| apps/core/internal/audit/* | `submission.email.read` emission | this commit |
+| apps/core/internal/journey/approval_send.go | NEW: `(s *Service) SendApprovalLink` send unit + rotation | this commit |
+| apps/core/internal/journey/approval_send_test.go | NEW: approval-send tests (exact names in ACs) | this commit |
+| apps/core/internal/authz/redemption.go | NEW: `RedeemProviderSubmission` redemption + single-use | this commit |
+| apps/core/internal/authz/redemption_test.go | NEW: redemption tests (exact names in ACs) | this commit |
+| apps/core/internal/providerjourney/submission_admin_view.go | NEW: `(s *Service) ViewSubmissionEmail` admin view + `AuditLogger.Log` call | this commit |
+| apps/core/internal/providerjourney/submission_admin_view_test.go | NEW: admin-view tests (exact names in ACs) | this commit |
 | apps/web/src/app/auth/provider-invite-accept/page.tsx | URL posture + replaceState | this commit |
 | apps/web/src/lib/provider-journey/api.ts | Redemption layering only if needed | this commit |
 | docs/tickets/TKT-331f-approval-send-redemption-link-page.md | This ticket | this commit |

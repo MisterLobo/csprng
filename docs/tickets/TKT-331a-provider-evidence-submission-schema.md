@@ -51,7 +51,7 @@
 1. Write the model; register in `TenantModels()`; update `models_test.go` order list.
 2. Verify migration slot free (`ls apps/core/migrations/ | grep 000045`); run `migrate diff` to render up/down; add parity entry; refresh ERD.
 3. Unit tests: qualified table names, parity, column-presence/absence invariants.
-4. QA gate (owner: testing + QA agents + team lead): run the ticket's scoped suite with coverage (`go test ./... -coverprofile=coverage.out`, `go tool cover -func=coverage.out`), run static analysis (`go vet ./...`), and **have the team lead perform the code review** — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`.
+4. QA gate (owner: testing + QA agents + team lead): scoped Go suites only — `go test ./apps/core/internal/models/ ./apps/core/internal/provision/ -coverprofile=coverage.out` + `go tool cover -func=coverage.out` + `go vet ./apps/core/internal/models/ ./apps/core/internal/provision/`; then **have the team lead perform the code review** — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`.
 5. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
 
 ## Decision log (reasoning required)
@@ -61,23 +61,24 @@
 | 2026-11-09 | Schema pinned in the ticket, not left to implementation | D3 exists because a contract without a carrier repeated the 293d defect; the ticket names every column, type, nullability, and default so the implementer invents nothing. | Leaving column choices to the implementer — rejected: drift between model and SQL is the named failure mode. |
 | 2026-11-09 | Slot "next free ≥ 000045", verified at implementation start | `000045` is free at HEAD, but another lane may take it; the ADR pins the rule, not the number. | Hard-coding `000045` — rejected: collision would hand-number past a taken slot. |
 | 2026-11-09 | No `tenant_id` column, isolation by `search_path` | Mirrors `tenant_template.memberships` (000025) and `tenant_template.providers`, which carry none; RLS covers only three `public` tables. | A `tenant_id` column — rejected: second tenancy source that can drift from the schema. |
+| 2026-11-09 | Pass-2 fix: parity bar re-pinned to the executed test name TestTenantModelsParityWithTenantTemplate at tenant_tables_test.go:193; every bar carries an exact PASS count; model filename committed as provider_evidence_submission.go with no home-file alternative | The cut draft named TestTenantTablesParity, which does not exist at HEAD (verified by grep: the only parity test is TestTenantModelsParityWithTenantTemplate at :193), so the bar could never pass as written. A bare -run filter exits 0 on zero matches, so each bar now pins the exact test name, -count=1, and a PASS count of exactly 1. One committed filename removes the invented-at-landing choice. | Keeping the non-existent test name — rejected: bar unreachable at HEAD and after landing. Leaving the filename open — rejected: invented-if-built drift. |
 
 ## Acceptance criteria
 
-- [ ] AC1 — Go-first chain landed: `go test ./apps/core/internal/models/ -run TestQualifiedTenantTableNames` → exit 0, and `grep -n 'ProviderEvidenceSubmission' apps/core/internal/models/tenant.go` → exit 0 with ≥1 match.
-- [ ] AC2 — Migration exists with rollback: `ls apps/core/migrations/ | grep -E '^00004[5-9]|^00005'` lists one `*_provider_evidence_submissions.up.sql` and its `.down.sql`; `grep -n 'WHY' apps/core/migrations/*provider_evidence_submissions.up.sql` → exit 0.
-- [ ] AC3 — Parity gate carries the slot: `grep -n 'provider_evidence_submissions' apps/core/internal/provision/tenant_tables_test.go` → exit 0, and `go test ./apps/core/internal/provision/ -run TestTenantTablesParity` → exit 0 (or the parity test's actual name; implementer pastes it verbatim).
-- [ ] AC4 — Absence invariants: `grep -n 'tenant_id\\|evidence_ref\\|user_id' apps/core/internal/models/provider_evidence_submission.go` → exit 1 (no matches); `grep -n 'UNIQUE' apps/core/internal/models/provider_evidence_submission.go` matches only the `submission_key` constraint.
-- [ ] AC5 — Static gate: `go vet ./...` in `apps/core` → exit 0.
+- [ ] AC1 — Go-first chain landed: `go test ./apps/core/internal/models/ -run '^TestQualifiedTenantTableNames$' -count=1 -v` → exit 0 with exactly 1 `--- PASS: TestQualifiedTenantTableNames` line; `grep -n 'ProviderEvidenceSubmission' apps/core/internal/models/tenant.go` → exit 0 with ≥1 match.
+- [ ] AC2 — Migration exists with rollback: `ls apps/core/migrations/ | grep -c 'provider_evidence_submissions'` → exit 0 with output exactly `2` (one `.up.sql`, one `.down.sql`); `grep -c 'WHY' apps/core/migrations/*provider_evidence_submissions.up.sql` → exit 0 with output ≥1.
+- [ ] AC3 — Parity gate carries the slot: `grep -n 'provider_evidence_submissions' apps/core/internal/provision/tenant_tables_test.go` → exit 0 with ≥1 match; `go test ./apps/core/internal/provision/ -run '^TestTenantModelsParityWithTenantTemplate$' -count=1 -v` → exit 0 with exactly 1 `--- PASS: TestTenantModelsParityWithTenantTemplate` line.
+- [ ] AC4 — Absence invariants: `grep -n 'tenant_id\|evidence_ref\|user_id' apps/core/internal/models/provider_evidence_submission.go` → exit 1 (no matches); `grep -c 'UNIQUE' apps/core/internal/models/provider_evidence_submission.go` → exit 0 with output exactly `1` (the `submission_key` constraint only).
+- [ ] AC5 — Static gate: `go vet ./apps/core/internal/models/ ./apps/core/internal/provision/` run from the repo root → exit 0.
 
 ## Verification
 
 ```
-AC1  go test ./apps/core/internal/models/ -run TestQualifiedTenantTableNames  → exit 0
-AC2  ls migrations + grep WHY  → both files present, WHY matched
-AC3  go test ./apps/core/internal/provision/ -run <parity test>  → exit 0
-AC4  grep absence invariants  → exit 1 (no matches)
-AC5  go vet ./...  → exit 0
+AC1  go test ./apps/core/internal/models/ -run '^TestQualifiedTenantTableNames$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC2  ls migrations grep -c provider_evidence_submissions  → output exactly 2; grep -c WHY up.sql  → output ≥1
+AC3  go test ./apps/core/internal/provision/ -run '^TestTenantModelsParityWithTenantTemplate$' -count=1 -v  → exit 0, exactly 1 PASS line
+AC4  grep absence invariants  → exit 1; grep -c UNIQUE  → output exactly 1
+AC5  go vet ./apps/core/internal/models/ ./apps/core/internal/provision/  → exit 0
 ```
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
@@ -95,7 +96,7 @@ AC5  go vet ./...  → exit 0
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| apps/core/internal/models/provider_evidence_submission.go (or the model's home file) | New Bun model | this commit |
+| apps/core/internal/models/provider_evidence_submission.go | New Bun model (committed filename, no alternative home file) | this commit |
 | apps/core/internal/models/tenant.go | `TenantModels()` entry | this commit |
 | apps/core/internal/models/models_test.go | Order-list entry | this commit |
 | apps/core/migrations/000045_provider_evidence_submissions.up.sql / .down.sql (or next free) | Rendered SQL | this commit |
