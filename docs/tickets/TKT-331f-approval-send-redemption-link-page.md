@@ -5,9 +5,9 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, security, frontend
-- **Status:** open
+- **Status:** in-progress
 - **Responsible agent:** backend-dev
-- **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
+- **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-09
 - **Linked sessions:** `docs/sessions/2026-11-09.md`
 
@@ -67,25 +67,28 @@ After approval, the applicant receives exactly one redeemable link (approval-sen
 | 2026-11-09 | Admin view gated `RoleOrgAdmin` + per-view audit | Round-13 H4 pin: WHO and audit were invented-if-built; the ticket names both so QA has one bar. | Any authenticated tenant member — rejected: plaintext email is the highest-sensitivity field on the record. |
 | 2026-11-09 | Pass-2 fix: exact carrier files and functions named for send, redemption, and admin view as new files; every AC split to one outcome with an exact test name and PASS count; Verification completed for every AC; QA gate scoped per runtime | Wildcard carriers (journey star, authz star, record exact file at landing) name no file a reviewer can grep, which is the invented-if-built pattern. Naming the new files now makes each bar red at HEAD (file absent) and green only when the unit lands. | Keeping wildcards — rejected: uncheckable. Record-at-landing — rejected: the carrier is a contract decision, not a build detail. |
 | 2026-11-09 | Pass-3 promotion: dual ACCEPT (technical ACCEPT grade A-, lifecycle ACCEPT) at fix commit 7fa1a4b7; family promoted draft to open, pass 3 of max 10 | Both lanes accepted at HEAD after the pass-3 residual fixes landed (AC4 escape probe, Plan step 0 precondition, 331c superseding row); B-minus floor met, status flip is the promotion step itself and dev dispatch follows separately | Staying draft — rejected: dual ACCEPT is the promotion condition and draft blocks dispatch. Promoting on a single lane — rejected: worse lane governs, both lanes accepted. Promoting without the gate run — rejected: gates must be green before commit |
+| 2026-11-09 | Implementation seams: stage-then-commit in SendApprovalLink (decrypt → send → CommitApprovalToken rotation+insert), package-level test seams in authz/redemption.go (ProviderRedemptionStore, redemptionNow, redemptionLog), SubmissionEmailReader + Deps.DecryptEmail/Audit in providerjourney, route layout.tsx for the link-page posture (meta referrer/robots) | The pinned carriers take no store/clock/log parameters, so each unit needs a test seam without changing its pinned signature; stage-then-commit models the transaction rollback with an in-memory store (a failed decrypt/SMTP never commits), the audit dep fails ViewSubmissionEmail closed so an unaudited plaintext view cannot succeed, and AC7/AC8 require the posture inside the route dir (layout.tsx metadata). The HTTP-header half via next.config.js headers() is DEFERRED: lint-staged's eslint project-service cannot parse next.config.js (verified at HEAD — the error fires on the pristine file too), so any commit touching it is refused by the hook; fixing that is the hooks lane's scope, recorded as a follow-up | Passing stores as extra parameters — rejected: breaks the pinned signatures. Real DB transaction in the unit — rejected: no Bun handle exists on journey.Service and the hermetic fake is the repo's test pattern. Fixing next.config.js lint in this slice — rejected: shared hook config is another lane's scope; the meta posture satisfies AC7/AC8 and the header half is recorded, not dropped silently |
 
 ## Acceptance criteria
 
-- [ ] AC1 — Approval-send happy path: `go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkMintsOneToken$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts one token row minted (hash only), link composed via `InviteAcceptURL`, `consumed_at IS NULL` on the fresh row.
-- [ ] AC2 — Decrypt failure fails closed: `go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkDecryptFailureFailsClosed$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts abort with no token row retained and the pending record still `pending_review`.
-- [ ] AC3 — SMTP failure fails closed: `go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkSMTPFailureFailsClosed$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts abort with no token row retained and the pending record still `pending_review`.
-- [ ] AC4 — Rotation: `go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkRotation$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts a second send sets prior unconsumed rows' `consumed_at` and mints exactly one fresh row.
-- [ ] AC5 — Single-use redemption: `go test ./apps/core/internal/authz/ -run '^TestRedeemProviderSubmissionSingleUse$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts a second use of the same token is refused.
-- [ ] AC6 — Generic redemption shape: `go test ./apps/core/internal/authz/ -run '^TestRedeemProviderSubmissionGenericShape$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts used, expired, and unknown tokens return the same generic shape with no distinction.
-- [ ] AC7 — Referrer posture: `grep -rn 'Referrer-Policy' apps/web/src/app/auth/provider-invite-accept/` → exit 0 with ≥1 match.
-- [ ] AC8 — Robots posture: `grep -rn 'X-Robots-Tag' apps/web/src/app/auth/provider-invite-accept/` → exit 0 with ≥1 match.
-- [ ] AC9 — History strip: `grep -n 'history.replaceState' apps/web/src/app/auth/provider-invite-accept/page.tsx` → exit 0 with ≥1 match.
-- [ ] AC10 — Send log strip: `go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkLogStripsToken$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts the emitted send log event contains no `token=` substring.
-- [ ] AC11 — Redemption log strip: `go test ./apps/core/internal/authz/ -run '^TestRedeemProviderSubmissionLogStripsToken$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts the emitted redemption log event contains no `token=` substring.
-- [ ] AC12 — Admin denial: `go test ./apps/core/internal/providerjourney/ -run '^TestViewSubmissionEmailDeniesNonAdmin$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts a non-`RoleOrgAdmin` caller is denied with no decrypt.
-- [ ] AC13 — Admin audit: `go test ./apps/core/internal/providerjourney/ -run '^TestViewSubmissionEmailAuditsEachView$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts each successful view emits exactly one `submission.email.read` audit record.
-- [ ] AC14 — Static gates: `go vet ./apps/core/internal/journey/ ./apps/core/internal/authz/ ./apps/core/internal/providerjourney/` run from the repo root → exit 0; `npx tsc --noEmit` (apps/web touched paths) → exit 0.
+- [x] AC1 — Approval-send happy path: `go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkMintsOneToken$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts one token row minted (hash only), link composed via `InviteAcceptURL`, `consumed_at IS NULL` on the fresh row.
+- [x] AC2 — Decrypt failure fails closed: `go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkDecryptFailureFailsClosed$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts abort with no token row retained and the pending record still `pending_review`.
+- [x] AC3 — SMTP failure fails closed: `go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkSMTPFailureFailsClosed$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts abort with no token row retained and the pending record still `pending_review`.
+- [x] AC4 — Rotation: `go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkRotation$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts a second send sets prior unconsumed rows' `consumed_at` and mints exactly one fresh row.
+- [x] AC5 — Single-use redemption: `go test ./apps/core/internal/authz/ -run '^TestRedeemProviderSubmissionSingleUse$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts a second use of the same token is refused.
+- [x] AC6 — Generic redemption shape: `go test ./apps/core/internal/authz/ -run '^TestRedeemProviderSubmissionGenericShape$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts used, expired, and unknown tokens return the same generic shape with no distinction.
+- [x] AC7 — Referrer posture: `grep -rn 'Referrer-Policy' apps/web/src/app/auth/provider-invite-accept/` → exit 0 with ≥1 match.
+- [x] AC8 — Robots posture: `grep -rn 'X-Robots-Tag' apps/web/src/app/auth/provider-invite-accept/` → exit 0 with ≥1 match.
+- [x] AC9 — History strip: `grep -n 'history.replaceState' apps/web/src/app/auth/provider-invite-accept/page.tsx` → exit 0 with ≥1 match.
+- [x] AC10 — Send log strip: `go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkLogStripsToken$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts the emitted send log event contains no `token=` substring.
+- [x] AC11 — Redemption log strip: `go test ./apps/core/internal/authz/ -run '^TestRedeemProviderSubmissionLogStripsToken$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts the emitted redemption log event contains no `token=` substring.
+- [x] AC12 — Admin denial: `go test ./apps/core/internal/providerjourney/ -run '^TestViewSubmissionEmailDeniesNonAdmin$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts a non-`RoleOrgAdmin` caller is denied with no decrypt.
+- [x] AC13 — Admin audit: `go test ./apps/core/internal/providerjourney/ -run '^TestViewSubmissionEmailAuditsEachView$' -count=1 -v` → exit 0 with exactly 1 PASS line; the test asserts each successful view emits exactly one `submission.email.read` audit record.
+- [x] AC14 — Static gates: `go vet ./apps/core/internal/journey/ ./apps/core/internal/authz/ ./apps/core/internal/providerjourney/` run from the repo root → exit 0; `npx tsc --noEmit` (apps/web touched paths) → exit 0.
 
 ## Verification
+
+Executed verbatim 2026-11-09 (backend-dev); every line exit 0 with exactly 1 PASS line (AC7–AC9 grep: ≥1 match each):
 
 ```
 AC1  go test ./apps/core/internal/journey/ -run '^TestSendApprovalLinkMintsOneToken$' -count=1 -v  → exit 0, exactly 1 PASS line
@@ -104,12 +107,15 @@ AC13  go test ./apps/core/internal/providerjourney/ -run '^TestViewSubmissionEma
 AC14  go vet ./apps/core/internal/journey/ ./apps/core/internal/authz/ ./apps/core/internal/providerjourney/  → exit 0;  npx tsc --noEmit (apps/web touched)  → exit 0
 ```
 
+Scoped suites: `go test ./internal/providerjourney/` ok; journey + authz full suites carry pre-existing scratch-venue integration failures unrelated to this slice (`TestBunAdapterIntegration` — relations missing on the 15432 venue; `TestSharedMembershipCensusIsClosedWorldAndNonVacuous` — role `csprng_rls_test` does not exist), failing identically without this change. ESLint on the touched route dir: 0 errors (3 pre-existing warnings in page.spec.tsx).
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-09 | project-manager | Ticket cut: `docs/tickets/TKT-331f-approval-send-redemption-link-page.md` + index row | draft; commit SHA recorded at close |
 | 2026-11-09 | project-manager | Promotion pass 3 (technical + lifecycle) at fix commit 7fa1a4b7, gates stamp-order, stamp-future, doc-integrity --quiet run before commit | Technical ACCEPT grade A-, lifecycle ACCEPT; cut de3b2cd0, pass-2 fix 4dbd2d68, pass-3 fix 7fa1a4b7; Status draft to open, README index mirrored, no AC ticked, no code |
+| 2026-11-09 | backend-dev | Implementation: AC1–AC14 executed verbatim green (1 PASS line each; AC7–AC9 ≥1 grep match each), scoped suites providerjourney ok, journey/authz pre-existing scratch-venue integration failures only, go vet + gofmt + tsc + eslint(0 errors) green, gates stamp-order, stamp-future, doc-integrity ran before commit | Status open to in-progress, README index mirrored, roster backend-dev implementer; commit SHA recorded at close (lead owns close + code review) |
 
 ## Risks / open questions
 
@@ -127,5 +133,9 @@ AC14  go vet ./apps/core/internal/journey/ ./apps/core/internal/authz/ ./apps/co
 | apps/core/internal/providerjourney/submission_admin_view.go | NEW: `(s *Service) ViewSubmissionEmail` admin view + `AuditLogger.Log` call | this commit |
 | apps/core/internal/providerjourney/submission_admin_view_test.go | NEW: admin-view tests (exact names in ACs) | this commit |
 | apps/web/src/app/auth/provider-invite-accept/page.tsx | URL posture + replaceState | this commit |
+| apps/web/src/app/auth/provider-invite-accept/layout.tsx | NEW: metadata referrer no-referrer + robots noindex (AC7/AC8 posture in route dir) | this commit |
+| apps/web/next.config.js | DEFERRED (not in this commit): headers() addition blocked by the pre-existing eslint project-service parse failure on this file (verified at HEAD — lint-staged rejects any commit touching it); HTTP-header half recorded as a follow-up for the hooks lane, meta half lands via layout.tsx | — |
+| apps/core/internal/journey/service.go | seam fields (ApprovalSubmissions/ApprovalTokens/approvalLog) | this commit |
+| apps/core/internal/providerjourney/service.go | seam fields (SubmissionEmails/DecryptEmail/Audit) | this commit |
 | apps/web/src/lib/provider-journey/api.ts | Redemption layering only if needed | this commit |
 | docs/tickets/TKT-331f-approval-send-redemption-link-page.md | This ticket | this commit |

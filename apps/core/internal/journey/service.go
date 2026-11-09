@@ -125,6 +125,16 @@ type Service struct {
 	// inject a fake that reverses the memstore's `fake:` ciphertext
 	// (see memstore.go); production constructors leave this nil.
 	DecryptEmail func(ctx context.Context, ciphertext string) (string, error)
+	// ApprovalSubmissions and ApprovalTokens are the ADR-040 D7
+	// approval-send seams (TKT-331f). Nil on either fails
+	// SendApprovalLink closed; production wires the tenant-scoped
+	// Bun adapters, tests inject in-memory fakes. The interfaces
+	// live in approval_send.go because that file owns the unit.
+	ApprovalSubmissions ApprovalSubmissionStore
+	ApprovalTokens      ApprovalTokenStore
+	// approvalLog receives the token-stripped send event
+	// (TKT-331f AC10); nil selects stderr. Tests capture it.
+	approvalLog func(string)
 	// PolicyClass is the caller's self-asserted permission class for
 	// industry / requirement_list writes (doors 2-3). Interim rule: until
 	// the grant procedure exists a relaxation is refused outright.

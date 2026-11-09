@@ -14,6 +14,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/availability"
 	providerv1 "github.com/csprng/core/internal/grpc/pb/csprng/provider/v1"
@@ -56,6 +57,18 @@ type Deps struct {
 	// (UNAVAILABLE). SubmitEvidence never writes through a
 	// public/shared handle.
 	OpenTenant func(tenantID string) (*bun.DB, error)
+	// SubmissionEmails reads one ProviderEvidenceSubmission row's
+	// encrypted_email for the admin view (TKT-331f). Nil fails
+	// ViewSubmissionEmail closed (UNAVAILABLE).
+	SubmissionEmails SubmissionEmailReader
+	// DecryptEmail resolves encrypted_email at the admin-view
+	// boundary (TKT-331f). Nil selects production: the OpenBao
+	// Transit `pii-email` client, fail-closed. Tests inject a fake.
+	DecryptEmail func(ctx context.Context, ciphertext string) (string, error)
+	// Audit receives the one submission.email.read per admin view
+	// (TKT-331f). Nil fails ViewSubmissionEmail closed — an
+	// unaudited plaintext view must never succeed.
+	Audit audit.AuditLogger
 }
 
 // VerificationWriter is the verification-state persistence seam

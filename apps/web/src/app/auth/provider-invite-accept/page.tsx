@@ -52,6 +52,10 @@ function P1Inner() {
     setError(null);
     try {
       await providerApi.acceptInvite(token);
+      // URL posture (ADR-040 D7 Step 1): strip the token from the
+      // address bar after redemption so it never lingers in history
+      // or is re-emitted on the post-redemption navigation.
+      window.history.replaceState(null, '', window.location.pathname);
       router.push('/provider/profile');
     } catch {
       setError('Unable to accept invite.');
