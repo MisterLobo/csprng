@@ -242,3 +242,47 @@ func TestSyncProviderEmbeddingFailureStillSyncsGraph(t *testing.T) {
 		t.Fatalf("graph leg must still run, vertices=%d", graph.vertices)
 	}
 }
+
+// TKT-340: an authentication failure is not a skip. SyncEmbedding must
+// return the ErrEmbeddingAuth error (consumer nack/retry/term) while a
+// generic generate error still skips-and-logs with a nil error.
+func TestSyncEmbeddingPropagatesAuthError(t *testing.T) {
+	ctx := context.Background()
+	p := ProviderInfo{ID: testProviderID(t), DisplayName: "Alice Tutor", Status: "active"}
+
+	t.Run("auth error propagates", func(t *testing.T) {
+		deps, _, _ := baseDeps(t)
+		deps.Generator = &fakeGenerator{err: ErrEmbeddingAuth}
+		outcome, err := SyncEmbedding(ctx, deps, "acme", p)
+		if !errors.Is(err, ErrEmbeddingAuth) {
+			t.Fatalf("err = %v, want ErrEmbeddingAuth", err)
+		}
+		if outcome.Skipped {
+			t.Fatal("auth failure must not report Skipped")
+		}
+	})
+
+	t.Run("generic error still skips", func(t *testing.T) {
+		deps, _, _ := baseDeps(t)
+		deps.Generator = &fakeGenerator{err: errors.New("embedding service down")}
+		outcome, err := SyncEmbedding(ctx, deps, "acme", p)
+		if err != nil {
+			t.Fatalf("generic generate error must skip, not fail: %v", err)
+		}
+		if !outcome.Skipped {
+			t.Fatal("generic generate error must report Skipped")
+		}
+	})
+
+	t.Run("nil generator still skips (truly unconfigured)", func(t *testing.T) {
+		deps, _, _ := baseDeps(t)
+		deps.Generator = nil
+		outcome, err := SyncEmbedding(ctx, deps, "acme", p)
+		if err != nil {
+			t.Fatalf("nil generator must skip, not fail: %v", err)
+		}
+		if !outcome.Skipped || outcome.SkipDetail != "embedding service not configured" {
+			t.Fatalf("outcome = %+v, want skipped not-configured", outcome)
+		}
+	})
+}

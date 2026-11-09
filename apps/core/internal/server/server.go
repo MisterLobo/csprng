@@ -1690,7 +1690,7 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// unreachable NATS logs a warning and the server boots without them
 	// (outbox rows stay unprocessed until the relay runs — delayed,
 	// never lost).
-	providerActivatedStop := startProviderActivated(ctx, cfg, bunDBHandle, embeddingClient)
+	providerActivatedStop := startProviderActivated(ctx, cfg, bunDBHandle, embeddingClient, authSvc.Mint)
 
 	go func() {
 		log.Info("gRPC server starting", zap.String("addr", grpcAddr))

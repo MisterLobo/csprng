@@ -156,8 +156,12 @@ type EmbeddingOutcome struct {
 }
 
 // SyncEmbedding generates one provider's embedding and persists it
-// through the Persist adapter. A nil generator or generate error is a
-// skip (nil error); a persist error is returned.
+// through the Persist adapter. A nil generator (truly unconfigured) or
+// a generic generate error is a skip (nil error); an authentication
+// failure (ErrEmbeddingAuth — token mint failed or P answered
+// Unauthenticated) is a returned error so the consumer retries instead
+// of silently dropping the embedding (TKT-340); a persist error is a
+// returned error.
 func SyncEmbedding(ctx context.Context, deps Deps, tenantID string, p ProviderInfo) (EmbeddingOutcome, error) {
 	if deps.Generator == nil {
 		logLine("embedding leg for provider %s skipped: embedding service not configured", p.ID)
@@ -165,6 +169,10 @@ func SyncEmbedding(ctx context.Context, deps Deps, tenantID string, p ProviderIn
 	}
 	result, err := deps.Generator.Generate(ctx, p.DisplayName)
 	if err != nil {
+		if errors.Is(err, ErrEmbeddingAuth) {
+			logLine("embedding leg for provider %s failed (auth): %v", p.ID, err)
+			return EmbeddingOutcome{}, err
+		}
 		logLine("embedding leg for provider %s skipped: %v", p.ID, err)
 		return EmbeddingOutcome{Skipped: true, SkipDetail: "embedding service error: " + err.Error()}, nil
 	}

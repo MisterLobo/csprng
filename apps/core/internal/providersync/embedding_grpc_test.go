@@ -13,16 +13,23 @@ import (
 
 	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 type fakeEmbeddingClient struct {
 	lastReq *searchv1.EmbedQueryRequest
+	lastMD  metadata.MD
 	resp    *searchv1.EmbedQueryResponse
 	err     error
 }
 
-func (f *fakeEmbeddingClient) EmbedQuery(_ context.Context, in *searchv1.EmbedQueryRequest, _ ...grpc.CallOption) (*searchv1.EmbedQueryResponse, error) {
+func (f *fakeEmbeddingClient) EmbedQuery(ctx context.Context, in *searchv1.EmbedQueryRequest, _ ...grpc.CallOption) (*searchv1.EmbedQueryResponse, error) {
 	f.lastReq = in
+	if md, ok := metadata.FromOutgoingContext(ctx); ok {
+		f.lastMD = md
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -91,4 +98,91 @@ func TestGRPCEmbeddingGeneratorFailClosed(t *testing.T) {
 	if _, err := nilGen.Generate(ctx, "Alice"); err == nil {
 		t.Fatal("nil generator must error, never panic")
 	}
+}
+
+// TKT-340: the consumer's bearer. P denies bearer-less calls, so a
+// TokenProvider must land `authorization: Bearer <token>` in the
+// outgoing metadata, and both mint failure and P's Unauthenticated
+// reply must surface as ErrEmbeddingAuth (never a silent skip).
+func TestGRPCEmbeddingGeneratorAttachesBearer(t *testing.T) {
+	ctx := context.Background()
+	client := &fakeEmbeddingClient{resp: &searchv1.EmbedQueryResponse{
+		Embedding:    okEmbedding(t),
+		ModelVersion: "m1",
+	}}
+	g := &GRPCEmbeddingGenerator{
+		Client: client,
+		TokenProvider: func(context.Context) (string, error) {
+			return "service-token-1", nil
+		},
+	}
+	if _, err := g.Generate(ctx, "Alice Tutor"); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	if got := client.lastMD.Get("authorization"); len(got) != 1 || got[0] != "Bearer service-token-1" {
+		t.Fatalf("authorization metadata = %v, want [Bearer service-token-1]", got)
+	}
+}
+
+func TestGRPCEmbeddingGeneratorAuthFailures(t *testing.T) {
+	ctx := context.Background()
+	vec := okEmbedding(t)
+
+	t.Run("token provider error", func(t *testing.T) {
+		client := &fakeEmbeddingClient{resp: &searchv1.EmbedQueryResponse{Embedding: vec, ModelVersion: "m1"}}
+		g := &GRPCEmbeddingGenerator{
+			Client: client,
+			TokenProvider: func(context.Context) (string, error) {
+				return "", errors.New("no signing key configured")
+			},
+		}
+		_, err := g.Generate(ctx, "Alice")
+		if !errors.Is(err, ErrEmbeddingAuth) {
+			t.Fatalf("err = %v, want ErrEmbeddingAuth", err)
+		}
+	})
+
+	t.Run("empty token", func(t *testing.T) {
+		client := &fakeEmbeddingClient{resp: &searchv1.EmbedQueryResponse{Embedding: vec, ModelVersion: "m1"}}
+		g := &GRPCEmbeddingGenerator{
+			Client:        client,
+			TokenProvider: func(context.Context) (string, error) { return "", nil },
+		}
+		_, err := g.Generate(ctx, "Alice")
+		if !errors.Is(err, ErrEmbeddingAuth) {
+			t.Fatalf("err = %v, want ErrEmbeddingAuth", err)
+		}
+	})
+
+	t.Run("p unauthenticated", func(t *testing.T) {
+		client := &fakeEmbeddingClient{err: status.Error(codes.Unauthenticated, "search not permitted")}
+		g := &GRPCEmbeddingGenerator{Client: client}
+		_, err := g.Generate(ctx, "Alice")
+		if !errors.Is(err, ErrEmbeddingAuth) {
+			t.Fatalf("err = %v, want ErrEmbeddingAuth", err)
+		}
+	})
+
+	t.Run("non-auth rpc error is not ErrEmbeddingAuth", func(t *testing.T) {
+		client := &fakeEmbeddingClient{err: status.Error(codes.Unavailable, "model not loaded")}
+		g := &GRPCEmbeddingGenerator{Client: client}
+		_, err := g.Generate(ctx, "Alice")
+		if err == nil {
+			t.Fatal("want error")
+		}
+		if errors.Is(err, ErrEmbeddingAuth) {
+			t.Fatalf("err = %v, must not wrap ErrEmbeddingAuth", err)
+		}
+	})
+
+	t.Run("no token provider sends no bearer", func(t *testing.T) {
+		client := &fakeEmbeddingClient{resp: &searchv1.EmbedQueryResponse{Embedding: vec, ModelVersion: "m1"}}
+		g := &GRPCEmbeddingGenerator{Client: client}
+		if _, err := g.Generate(ctx, "Alice"); err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		if got := client.lastMD.Get("authorization"); len(got) != 0 {
+			t.Fatalf("authorization metadata = %v, want none without a TokenProvider", got)
+		}
+	})
 }

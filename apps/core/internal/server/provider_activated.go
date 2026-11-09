@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/csprng/core/internal/audit/relay"
+	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
 	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
 	"github.com/csprng/core/internal/models"
@@ -57,15 +58,37 @@ func providerActivatedNATSOptions() []nats.Option {
 	return opts
 }
 
+// embeddingServiceSubject is the `sub` of the consumer's service-identity
+// token (TKT-340). It names the caller for P's log; P's accept set only
+// requires a non-empty subject.
+const embeddingServiceSubject = "provider-sync-embedding"
+
+// embeddingServiceToken mints the consumer's service-identity bearer
+// in-process via authz.MintCoreJWT over the server's own MintConfig
+// (TKT-340): Core issuer/audience, Transit-or-HS256 signing exactly as
+// configured at boot — the same mint the AuthService handlers use, with
+// no RPC hop and no user JWT. The role is b1.platform_admin with no
+// tenant: P requires a UUID tenant for non-B1 roles but the outbox
+// tenant is a slug, and the embedding servicer is tenant-blind (the
+// derived tenant feeds only allow/deny + log), so the B1 tenant-less
+// shape loses no scoping. Minted fresh per call; never logged.
+func embeddingServiceToken(mintCfg authz.MintConfig) func(ctx context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		return authz.MintCoreJWT(embeddingServiceSubject, "", []string{string(authz.RoleB1PlatformAdmin)}, mintCfg)
+	}
+}
+
 // startProviderActivated ensures the PROVIDER stream and starts the relay
 // + consumer goroutines. embeddingClient is the server's already-built
 // G→P embedding client (newEmbeddingServiceClient), reused as the
 // consumer's generation seam — never re-dialed; nil means the embedding
-// leg skips-and-logs (SyncProvider semantics). It returns a stop func
+// leg skips-and-logs (SyncProvider semantics). mintCfg is the server's
+// own mint config (authSvc.Mint): the consumer mints its service-identity
+// bearer in-process from it (TKT-340). It returns a stop func
 // closing the NATS connection; nil database handle or unreachable NATS
 // logs a warning and returns a no-op stop (warn-and-continue, never a
 // boot failure).
-func startProviderActivated(ctx context.Context, cfg *config.Config, publicDB *bun.DB, embeddingClient searchv1.EmbeddingServiceClient) func() {
+func startProviderActivated(ctx context.Context, cfg *config.Config, publicDB *bun.DB, embeddingClient searchv1.EmbeddingServiceClient, mintCfg authz.MintConfig) func() {
 	noop := func() {}
 	if publicDB == nil {
 		log.Warn("server: provider.activated relay/consumer skipped (no database handle)")
@@ -114,11 +137,19 @@ func startProviderActivated(ctx context.Context, cfg *config.Config, publicDB *b
 	}
 	// Generation goes via the existing embedding gRPC seam (the same
 	// client the composed search uses). Embedding generation itself is
-	// owned by the P/AI runtime; Core only calls the seam. A nil client
-	// leaves the generator nil, so the embedding leg skips-and-logs.
+	// owned by the P/AI runtime; Core only calls the seam. The bearer
+	// is minted in-process from the server's own mint config (TKT-340)
+	// — P denies bearer-less calls. A startup probe mint that fails
+	// means the mint config is unusable (truly unconfigured): the
+	// generator stays nil and the leg skips-and-logs, as before.
 	var generator providersync.EmbeddingGenerator
 	if embeddingClient != nil {
-		generator = &providersync.GRPCEmbeddingGenerator{Client: embeddingClient}
+		tokenFn := embeddingServiceToken(mintCfg)
+		if _, err := tokenFn(ctx); err != nil {
+			log.Warn("server: no embedding service token — provider.activated embedding leg will skip", zap.Error(err))
+		} else {
+			generator = &providersync.GRPCEmbeddingGenerator{Client: embeddingClient, TokenProvider: tokenFn}
+		}
 	} else {
 		log.Warn("server: no embedding client — provider.activated embedding leg will skip")
 	}
