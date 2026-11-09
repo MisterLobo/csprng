@@ -4,9 +4,9 @@
 - **Type:** bugfix
 - **Priority:** P2
 - **Tags:** authz, provider-journey, login
-- **Status:** in-progress
-- **Responsible agent:** backend-dev
-- **Agents (lifecycle):** backend-dev (implementer); (pending) testing; (pending) QA; (pending) closer
+- **Status:** done
+- **Responsible agent:** backend-lead
+- **Agents (lifecycle):** backend-dev (implementer); backend-qa (testing); backend-lead (QA code review + close)
 - **Created:** 2026-11-09
 - **Linked sessions:** `docs/sessions/2026-11-09.md`
 
@@ -201,21 +201,21 @@ reach either fallback (ADR-025:111). No new role: `c.independent` per
 
 ## Acceptance criteria
 
-- [ ] AC1 `go test ./internal/server/ -run TestIndependentEmailLogsInEndToEnd -v -count=1` (apps/core) → exit 0, leg 1 serves the verifier and leg 2 mints `roles[] = ["c.independent"]`
-- [ ] AC2 `go test ./internal/providerjourney/ -run TestProfileCarrier_GetWizardRoleLegs -v -count=1` (apps/core) → exit 0
-- [ ] AC3 `go test ./internal/authz/ ./internal/server/ -count=1` (apps/core) → exit 0 except the verified pre-existing failures (`TestSharedMembershipCensusIsClosedWorldAndNonVacuous` needs the scratch-DB role; 5 server tests fail identically on HEAD — see Verification)
-- [ ] AC4 `go vet ./internal/authz/ ./internal/server/` (apps/core) → exit 0
-- [ ] AC5 `node scripts/gate-doc-integrity.mjs --quiet` → REGRESSION=0
-- [ ] AC6 This ticket records the exact repro (enroll audience, leg 1/leg 2 inputs, expected vs actual) and the fix with `file:line`
-- [ ] AC7 `grep -rn "x-enroll-audience\|enrollAudience" apps/web/src apps/gateway/src apps/core/internal apps/core/cmd` → only historical comments and the two negative pins (ignored-header tests) remain; no send, forward, or consumption
-- [ ] AC8 `npx tsc --noEmit` (apps/gateway, apps/web) → exit 0; `npx jest src/main-cors.spec.ts src/provider-journey/provider-journey.service.spec.ts` (apps/gateway) → PASS; `npx jest src/app/provider/join/page.wizard.spec.tsx` (apps/web) → PASS
+- [x] AC1 `go test ./internal/server/ -run TestIndependentEmailLogsInEndToEnd -v -count=1` (apps/core) → exit 0, leg 1 serves the verifier and leg 2 mints `roles[] = ["c.independent"]`
+- [x] AC2 `go test ./internal/providerjourney/ -run TestProfileCarrier_GetWizardRoleLegs -v -count=1` (apps/core) → exit 0
+- [x] AC3 `go test ./internal/authz/ ./internal/server/ -count=1` (apps/core) → exit 0 except the verified pre-existing failures (`TestSharedMembershipCensusIsClosedWorldAndNonVacuous` needs the scratch-DB role; 5 server tests fail identically on HEAD — see Verification)
+- [x] AC4 `go vet ./internal/authz/ ./internal/server/` (apps/core) → exit 0
+- [x] AC5 `node scripts/gate-doc-integrity.mjs --quiet` → REGRESSION=0
+- [x] AC6 This ticket records the exact repro (enroll audience, leg 1/leg 2 inputs, expected vs actual) and the fix with `file:line`
+- [x] AC7 `grep -rn "x-enroll-audience\|enrollAudience" apps/web/src apps/gateway/src apps/core/internal apps/core/cmd` → only historical comments and the two negative pins (ignored-header tests) remain; no send, forward, or consumption
+- [x] AC8 `npx tsc --noEmit` (apps/gateway, apps/web) → exit 0; `npx jest src/main-cors.spec.ts src/provider-journey/provider-journey.service.spec.ts` (apps/gateway) → PASS; `npx jest src/app/provider/join/page.wizard.spec.tsx` (apps/web) → PASS
 
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-09 | backend-dev | Ticket cut; implementation in progress | pending testing/QA/closer |
-| 2026-11-09 | backend-dev | AC1–AC4, AC7–AC8 executed green (see Verification); AC5 run before commit | pre-existing failures verified on HEAD (see Verification); pending testing/QA/closer |
+| 2026-11-09 | backend-lead | QA-stage code review (full review mandatory: authz + >5 prod lines) + AC1–AC8 re-verified; commits `f12005320`/`37265b032` | grade A — A: follows repo patterns (BlindIndexProvider-style optional capability, delegating wrapper, in-code file:line citations); B: narrow — two gated fallback hops + user-ruled header deletion, no authorize() change, presented channels untouched, no drive-by refactors beyond the ruled header removal; C: fail-closed everywhere (unwired capability → ok=false → today's behaviour; miss → original mint/denial stands; blind-index read, no plaintext email; no client hint consumed; replace-not-union keeps sub/roles/provider-row one identity); D: two modes — in-memory suite green + Bun prod read via tenantActiveRoles, live-verified on dev stack (c.independent JWT, profile renders); E: covering + negative tests (unenrolled misses both legs, consumer-only mint unchanged, stale header ignored, TKT-334 GET legs green); F: goal met, scope honored; TKT-333's spec amended (supersession recorded in Decision log) — TKT-333's own ticket body still names the removed header, flagged as follow-up for its owner, not edited by this slice; G: go build/vet exit 0, staticcheck SA1019 single hit pre-existing in untouched `provider_embeddings_writer.go:187`. Preconditions: slices committed under `Refs: TKT-335` (f12005320, 37265b032), toolchain re-run green (authz suite: only the venue-dependent census failure, `role "csprng_rls_test" does not exist`, re-confirmed live). Close verdict: ACCEPT, 100% ACs ticked. |
 
 ## Verification
 
@@ -233,28 +233,28 @@ reach either fallback (ADR-025:111). No new role: `c.independent` per
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| `docs/tickets/TKT-335-independent-login-derivation.md` | This ticket | pending |
-| `docs/tickets/README.md` | Index row | pending |
-| `apps/core/internal/authz/enrollment.go` | Exported `IndependentChannel` constructor | pending |
-| `apps/core/internal/server/tenant_channel_wire.go` | `independentChannelForEmail` + `blindIndexerOfRepo` helpers | pending |
-| `apps/core/internal/server/enrollment_wiring.go` | GetRecord email-arm `ind_` fallback (derived channel only); remove `enrollMetaAudience` + audience parsing (token → org, else consumer) | pending |
-| `apps/core/internal/server/enrollment_wiring_test.go` | `TestEnrollmentWiringAudienceHeaderIgnored` replaces independent-branch pin; resolution-defaults updated | pending |
-| `apps/core/internal/server/auth_grpc.go` | ExchangeAssertion `ind_` retry (derived channel only) | pending |
-| `apps/core/internal/server/independent_login_test.go` | `TestIndependentEmailLogsInEndToEnd` covering test | pending |
-| `apps/gateway/src/main.ts` | CORS allowlist without `x-enroll-audience` | pending |
-| `apps/gateway/src/main-cors.spec.ts` | Pins header ABSENCE (TKT-333 spec amended) | pending |
-| `apps/gateway/src/auth/auth.controller.ts` | Drop `x-enroll-audience` header read | pending |
-| `apps/gateway/src/auth/auth.service.ts` | Drop `enrollAudience` from forward context | pending |
-| `apps/gateway/src/auth/backends.ts` | Drop `enrollAudience` field + metadata forward | pending |
-| `apps/gateway/src/provider-journey/provider-journey.controller.ts` | Drop header param on all 10 routes | pending |
-| `apps/gateway/src/provider-journey/provider-journey.service.ts` | Drop `enrollAudience` from call context | pending |
-| `apps/gateway/src/provider-journey/backends.ts` | Drop metadata forward | pending |
-| `apps/gateway/src/provider-journey/provider-profile.controller.ts` | Drop `enrollAudience` field | pending |
-| `apps/gateway/src/provider-journey/provider-journey.service.spec.ts` | Pins header never forwarded | pending |
-| `apps/web/src/lib/auth/api.ts` | Drop `enrollAudience` option + enroll params | pending |
-| `apps/web/src/app/provider/join/provider-join-wizard-component.tsx` | Wizard sends no audience | pending |
-| `apps/web/src/app/provider/join/page.wizard.spec.tsx` | Call assertions without audience arg | pending |
-| `docs/sessions/2026-11-09.md` | Session section appended | pending |
+| `docs/tickets/TKT-335-independent-login-derivation.md` | This ticket | f1200532 |
+| `docs/tickets/README.md` | Index row | f1200532 |
+| `apps/core/internal/authz/enrollment.go` | Exported `IndependentChannel` constructor | f1200532 |
+| `apps/core/internal/server/tenant_channel_wire.go` | `independentChannelForEmail` + `blindIndexerOfRepo` helpers | f1200532 |
+| `apps/core/internal/server/enrollment_wiring.go` | GetRecord email-arm `ind_` fallback (derived channel only); remove `enrollMetaAudience` + audience parsing (token → org, else consumer) | f1200532 |
+| `apps/core/internal/server/enrollment_wiring_test.go` | `TestEnrollmentWiringAudienceHeaderIgnored` replaces independent-branch pin; resolution-defaults updated | f1200532 |
+| `apps/core/internal/server/auth_grpc.go` | ExchangeAssertion `ind_` retry (derived channel only) | f1200532 |
+| `apps/core/internal/server/independent_login_test.go` | `TestIndependentEmailLogsInEndToEnd` covering test | f1200532 |
+| `apps/gateway/src/main.ts` | CORS allowlist without `x-enroll-audience` | f1200532 |
+| `apps/gateway/src/main-cors.spec.ts` | Pins header ABSENCE (TKT-333 spec amended) | f1200532 |
+| `apps/gateway/src/auth/auth.controller.ts` | Drop `x-enroll-audience` header read | f1200532 |
+| `apps/gateway/src/auth/auth.service.ts` | Drop `enrollAudience` from forward context | f1200532 |
+| `apps/gateway/src/auth/backends.ts` | Drop `enrollAudience` field + metadata forward | f1200532 |
+| `apps/gateway/src/provider-journey/provider-journey.controller.ts` | Drop header param on all 10 routes | f1200532 |
+| `apps/gateway/src/provider-journey/provider-journey.service.ts` | Drop `enrollAudience` from call context | f1200532 |
+| `apps/gateway/src/provider-journey/backends.ts` | Drop metadata forward | f1200532 |
+| `apps/gateway/src/provider-journey/provider-profile.controller.ts` | Drop `enrollAudience` field | f1200532 |
+| `apps/gateway/src/provider-journey/provider-journey.service.spec.ts` | Pins header never forwarded | f1200532 |
+| `apps/web/src/lib/auth/api.ts` | Drop `enrollAudience` option + enroll params | f1200532 |
+| `apps/web/src/app/provider/join/provider-join-wizard-component.tsx` | Wizard sends no audience | f1200532 |
+| `apps/web/src/app/provider/join/page.wizard.spec.tsx` | Call assertions without audience arg | f1200532 |
+| `docs/sessions/2026-11-09.md` | Session section appended | f1200532 |
 
 ## Live re-diagnosis (2026-11-09, post-TKT-335 `f1200532`)
 
