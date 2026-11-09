@@ -24,6 +24,7 @@ package providerjourney
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"strings"
@@ -200,6 +201,26 @@ func (s *Service) SubmitEvidence(ctx context.Context, req *providerv1.SubmitEvid
 		} else if found {
 			return &providerv1.SubmitEvidenceResponse{SubmissionId: existing}, nil
 		}
+		// Released-outcome dedup (user ruling: repeat submissions
+		// are idempotent, never 503): the auto-release hard-deletes
+		// the pending row, so a keyed repeat AFTER a release finds
+		// no pending row — but the approval-send token row for the
+		// same submission_key survives as the recorded releasing
+		// outcome. A hit returns that outcome (the key's
+		// deterministic submission id, empty token) WITHOUT
+		// re-entering seal, approval-send, or release: no second
+		// insert, no second mint, no token rotation, and no
+		// UNAVAILABLE from a re-run send/release leg. A miss is a
+		// genuinely new key and proceeds below. Gated on the
+		// released branch: token rows are minted only on that
+		// path, so a non-empty set never consults this lookup.
+		if released {
+			if found, findErr := findReleasedSubmission(ctx, handle, submissionKey); findErr != nil {
+				return nil, status.Error(codes.Unavailable, "verification store unavailable")
+			} else if found {
+				return &providerv1.SubmitEvidenceResponse{SubmissionId: deriveKeyedSubmissionID(submissionKey).String()}, nil
+			}
+		}
 	}
 
 	// Seal the email AFTER the duplicate early-return (AC9): a
@@ -228,7 +249,7 @@ func (s *Service) SubmitEvidence(ctx context.Context, req *providerv1.SubmitEvid
 		requirementSetKey = string(policy.ListKeyForVertical(set.Vertical))
 	}
 	record := &models.ProviderEvidenceSubmission{
-		ID:                uuid.New(),
+		ID:                keyedSubmissionID(keyless, submissionKey),
 		SubmissionKey:     submissionKey,
 		EmailLookup:       &tag,
 		EncryptedEmail:    []byte(ciphertext),
@@ -299,6 +320,52 @@ func firstMetadataValueForEvidence(ctx context.Context, key string) string {
 		}
 	}
 	return ""
+}
+
+// deriveKeyedSubmissionID is the deterministic submission id for
+// a keyed submission: SHA-256 over a domain-separated key prefix,
+// first 16 bytes as the UUID (the DeriveAutoReleaseUserID shape).
+// Determinism is what makes the released-outcome dedup above
+// byte-identical after the pending row is hard-deleted: the first
+// response and every repeat recompute the same id from the same
+// key alone, with no stored id left to read. Keyless submissions
+// never use it (keyedSubmissionID mints a fresh id per call, D6).
+func deriveKeyedSubmissionID(submissionKey string) uuid.UUID {
+	sum := sha256.Sum256([]byte("providerjourney/submission\x00" + submissionKey))
+	id, _ := uuid.FromBytes(sum[:16])
+	return id
+}
+
+// keyedSubmissionID selects the record id: deterministic for a
+// caller-keyed submission, fresh per keyless submission.
+func keyedSubmissionID(keyless bool, submissionKey string) uuid.UUID {
+	if keyless {
+		return uuid.New()
+	}
+	return deriveKeyedSubmissionID(submissionKey)
+}
+
+// findReleasedSubmission reports whether submissionKey already
+// completed the auto-release path: the approval-send token row
+// (provider_redemption_tokens, TKT-331e) minted for the key is
+// the surviving recorded outcome after the release hard-deleted
+// the pending row. Read-only, explicit column list, never
+// SELECT *. A miss is the expected pre-release state for a new
+// key — not an error and not an oracle.
+func findReleasedSubmission(ctx context.Context, handle *bun.DB, submissionKey string) (bool, error) {
+	var row models.ProviderRedemptionToken
+	err := handle.NewSelect().
+		Model(&row).
+		Column("submission_key").
+		Where("submission_key = ?", submissionKey).
+		Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // findPendingSubmission resolves a submission_key to the

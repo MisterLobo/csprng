@@ -175,14 +175,23 @@ func (r hookResult) RowsAffected() (int64, error) { return r.n, nil }
 func (s *hookStmt) Query(_ []driver.Value) (driver.Rows, error) {
 	s.store.mu.Lock()
 	defer s.store.mu.Unlock()
-	if !strings.Contains(s.query, "provider_evidence_submissions") {
-		return nil, fmt.Errorf("fake: unexpected Query query: %s", s.query)
-	}
 	key := ""
 	if idx := strings.Index(s.query, "submission_key = "); idx >= 0 {
 		if vals := hookLiterals(s.query[idx:]); len(vals) > 0 {
 			key = vals[0]
 		}
+	}
+	// findReleasedSubmission: token row by submission_key.
+	if strings.Contains(s.query, "provider_redemption_tokens") {
+		for _, tok := range s.store.tokens {
+			if tok.submissionKey == key {
+				return &hookRows{cols: []string{"submission_key"}, rows: [][]driver.Value{{key}}}, nil
+			}
+		}
+		return &hookRows{cols: []string{"submission_key"}}, nil
+	}
+	if !strings.Contains(s.query, "provider_evidence_submissions") {
+		return nil, fmt.Errorf("fake: unexpected Query query: %s", s.query)
 	}
 	rec, ok := s.store.pending[key]
 	if !ok {

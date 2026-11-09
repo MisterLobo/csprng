@@ -88,6 +88,7 @@ type pendingRecord struct {
 type fakePendingDriver struct {
 	mu       sync.Mutex
 	rows     map[string]pendingRecord
+	tokens   map[string]bool
 	inserts  int
 	queries  []string
 	inserted [][]driver.Value
@@ -189,6 +190,16 @@ func (s *pendingStmt) Query(args []driver.Value) (driver.Rows, error) {
 			key = vals[0]
 		}
 	}
+	// The released-outcome lookup reads provider_redemption_tokens
+	// by submission_key: a minted token row is the recorded proof
+	// that the key's submission was auto-released (its pending row
+	// was hard-deleted). The fake's fake send hook registers here.
+	if strings.Contains(s.query, "provider_redemption_tokens") {
+		if s.store.tokens[key] {
+			return &pendingRows{cols: []string{"submission_key"}, rows: [][]driver.Value{{key}}}, nil
+		}
+		return &pendingRows{cols: []string{"submission_key"}, rows: nil}, nil
+	}
 	rec, ok := s.store.rows[key]
 	var rows [][]driver.Value
 	if ok {
@@ -219,7 +230,7 @@ func (r *pendingRows) Next(dest []driver.Value) error {
 // handle (the handler closes its handle), all sharing the store.
 func newFakePending(t *testing.T) (*fakePendingDriver, func(string) (*bun.DB, error), *[]string) {
 	t.Helper()
-	store := &fakePendingDriver{rows: map[string]pendingRecord{}}
+	store := &fakePendingDriver{rows: map[string]pendingRecord{}, tokens: map[string]bool{}}
 	var opened []string
 	opener := func(tenantID string) (*bun.DB, error) {
 		opened = append(opened, tenantID)
