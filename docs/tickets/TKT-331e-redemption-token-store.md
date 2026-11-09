@@ -5,8 +5,8 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, database, security
-- **Status:** draft
-- **Responsible agent:** project-manager
+- **Status:** open
+- **Responsible agent:** backend-dev
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-09
 - **Linked sessions:** `docs/sessions/2026-11-09.md`
@@ -64,6 +64,7 @@ The D7 Step 1 redemption token has a tenant-scoped store (`tenant_template.provi
 | 2026-11-09 | Rotation invalidates via `consumed_at`, one mechanism only | D7 Step 2 names `consumed_at` as the single invalidator; inventing a second (e.g. a generation counter) creates two truths. | `generation` column — rejected: unneeded second mechanism. |
 | 2026-11-09 | Pass-2 fix: parity bar re-pinned to TestTenantModelsParityWithTenantTemplate at tenant_tables_test.go:193 with an exact PASS count; bun_repo.go:829 pin corrected (that line is the generateInvitationToken helper, not the 32-byte token form; the form is pinned to journey/service.go:88-94 defaultToken and authz/membership.go:994 newInvitationToken, both verified); filename committed as provider_redemption_token.go | The draft cited bun_repo.go:829 as the token-form precedent, but execution shows that line sits in a different helper and does not carry the pinned form. Citing a wrong anchor teaches the next lane to copy the wrong precedent. The parity name fix matches TKT-331a. | Keeping bun_repo.go:829 — rejected: false anchor, verified by execution. Leaving the filename open — rejected: invented-if-built drift. |
 | 2026-11-09 | Pass-3 fix (technical #2): AC1+AC3 kept demanding PASS from TestQualifiedTenantTableNames and TestTenantModelsParityWithTenantTemplate, both red at HEAD for foreign-lane reasons; choice (a) taken — prerequisite named explicitly as Plan step 0 owned by the landed-commit lane (repair 000044 parity entry + models_test.go order list in one commit); this ticket's Plan step 1 inherited the defect and is corrected by step 0 | Both failures trace to one landed commit `405dafbbf` (verified by execution at HEAD: order shift at `PolicyOverride`, `policy_overrides expected="table" actual="<missing>"`), not to this ticket's slice. Step 1's "update models_test.go" assumed a green order list that does not exist at HEAD. The repair is small and single-commit; re-scoping the bars to grep-only (option b) would surrender the order/parity coverage these bars exist to give. | Re-scoping bars to grep/registration checks (option b) — rejected: weakens coverage to route around another lane's broken commit. |
+| 2026-11-09 | Pass-3 promotion: dual ACCEPT (technical ACCEPT grade A-, lifecycle ACCEPT) at fix commit 7fa1a4b7; family promoted draft to open, pass 3 of max 10 | Both lanes accepted at HEAD after the pass-3 residual fixes landed (AC4 escape probe, Plan step 0 precondition, 331c superseding row); B-minus floor met, status flip is the promotion step itself and dev dispatch follows separately | Staying draft — rejected: dual ACCEPT is the promotion condition and draft blocks dispatch. Promoting on a single lane — rejected: worse lane governs, both lanes accepted. Promoting without the gate run — rejected: gates must be green before commit |
 
 ## Acceptance criteria
 
@@ -88,6 +89,7 @@ AC5  go vet ./apps/core/internal/models/ ./apps/core/internal/provision/  → ex
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-09 | project-manager | Ticket cut: `docs/tickets/TKT-331e-redemption-token-store.md` + index row | draft; commit SHA recorded at close |
+| 2026-11-09 | project-manager | Promotion pass 3 (technical + lifecycle) at fix commit 7fa1a4b7, gates stamp-order, stamp-future, doc-integrity --quiet run before commit | Technical ACCEPT grade A-, lifecycle ACCEPT; cut de3b2cd0, pass-2 fix 4dbd2d68, pass-3 fix 7fa1a4b7; Status draft to open, README index mirrored, no AC ticked, no code |
 
 ## Risks / open questions
 

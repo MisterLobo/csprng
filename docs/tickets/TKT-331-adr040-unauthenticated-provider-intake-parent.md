@@ -5,8 +5,8 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, security, architecture
-- **Status:** draft
-- **Responsible agent:** project-manager
+- **Status:** open
+- **Responsible agent:** backend-dev
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-09
 - **Linked sessions:** `docs/sessions/2026-11-09.md`
@@ -57,6 +57,7 @@ Implement [ADR-040](../adr/ADR-040-unauthenticated-provider-intake.md) end-to-en
 | 2026-11-09 | D4 release transaction is not a child; carried as the parent's closing condition | ADR-040 explicitly defers the carrier (no handler exists; `VerificationWriter` touches only the membership row) with owner architect + backend-lead and a trigger (ADR-038 Deferred item 2 lands). Cutting a build ticket for a deferred carrier would invent the contract the ADR refuses to invent. | A 331g release child now — rejected: invents a carrier ADR-040 defers. Silently closing the parent without it — rejected: leaves the sole-producer rule unproven. |
 | 2026-11-09 | Priority P3 for parent and all children | README bands: P3 = enabling work on an accepted decision, nothing currently broken. Matches the TKT-293d/293g/293j precedent (all P3). Not P0/P1: no live breach or wrong answer to a real caller today. | P1 — rejected: no live-path defect. P5 — rejected: this is product behavior change, not enablement. |
 | 2026-11-09 | Pass-2 fix (technical + lifecycle): AC1 split into AC1, AC2, AC3 each with its own exact command; Verification placeholder replaced by the composed run; Plan QA gate pinned to scoped suites per runtime | A compound AC with a placeholder Verification section is a HOLD ground under the draft-promotion loop: one box carrying three outcomes cannot be ticked independently, and a Verification block that says the implementer pastes the run later has no executable bar. Splitting gives each outcome its own pass bar and the composed run names its commands now. Corpus-wide go test cannot be this slice close bar because it sweeps unrelated packages. | Keeping one compound AC1 — rejected: not mechanically checkable per outcome. Deferring Verification to close — rejected: placeholder bar, vacuous at review time. |
+| 2026-11-09 | Pass-3 promotion: dual ACCEPT (technical ACCEPT grade A-, lifecycle ACCEPT) at fix commit 7fa1a4b7; family promoted draft to open, pass 3 of max 10 | Both lanes accepted at HEAD after the pass-3 residual fixes landed (AC4 escape probe, Plan step 0 precondition, 331c superseding row); B-minus floor met, status flip is the promotion step itself and dev dispatch follows separately | Staying draft — rejected: dual ACCEPT is the promotion condition and draft blocks dispatch. Promoting on a single lane — rejected: worse lane governs, both lanes accepted. Promoting without the gate run — rejected: gates must be green before commit |
 
 ## Acceptance criteria
 
@@ -77,6 +78,7 @@ AC3  curl POST same path with tenant_id body member  → exit 0, body contains I
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-09 | project-manager | Ticket cut: `docs/tickets/TKT-331-adr040-unauthenticated-provider-intake-parent.md` + TKT-331a–331f + index rows | draft; doc-integrity gate run before commit (see session log); commit SHA recorded at close |
+| 2026-11-09 | project-manager | Promotion pass 3 (technical + lifecycle) at fix commit 7fa1a4b7, gates stamp-order, stamp-future, doc-integrity --quiet run before commit | Technical ACCEPT grade A-, lifecycle ACCEPT; cut de3b2cd0, pass-2 fix 4dbd2d68, pass-3 fix 7fa1a4b7; Status draft to open, README index mirrored, no AC ticked, no code |
 
 ## Risks / open questions
 

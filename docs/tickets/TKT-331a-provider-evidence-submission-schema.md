@@ -5,8 +5,8 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, database, security
-- **Status:** draft
-- **Responsible agent:** project-manager
+- **Status:** open
+- **Responsible agent:** backend-dev
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-09
 - **Linked sessions:** `docs/sessions/2026-11-09.md`
@@ -65,6 +65,7 @@
 | 2026-11-09 | Pass-2 fix: parity bar re-pinned to the executed test name TestTenantModelsParityWithTenantTemplate at tenant_tables_test.go:193; every bar carries an exact PASS count; model filename committed as provider_evidence_submission.go with no home-file alternative | The cut draft named TestTenantTablesParity, which does not exist at HEAD (verified by grep: the only parity test is TestTenantModelsParityWithTenantTemplate at :193), so the bar could never pass as written. A bare -run filter exits 0 on zero matches, so each bar now pins the exact test name, -count=1, and a PASS count of exactly 1. One committed filename removes the invented-at-landing choice. | Keeping the non-existent test name — rejected: bar unreachable at HEAD and after landing. Leaving the filename open — rejected: invented-if-built drift. |
 | 2026-11-09 | Pass-3 fix (technical #1): AC4 grep pattern verified by execution probe — byte-level check (od -c) shows the pattern carries a single backslash before each pipe; executing that exact pattern against a positive sample returns exit 0 with all three lines matched, and the doubled-backslash form returns exit 1. No text change: the bar already holds the correct single-escape form, so changing it would break the absence check. | The pass-2 review reported doubled escaping; when the file is read through JSON-encoding layers each backslash is doubled in display, which masquerades as a doubled pattern. Byte-level verification plus execution probe (positive sample exit 0; absence target exits 1 once the model lands) is the only reliable check, and it passes as written. | Rewriting the pattern to a doubled backslash or switching to grep -En — rejected: the first breaks the bar (probe exit 1 on positive sample); the second is churn with no behavioural gain. |
 | 2026-11-09 | Pass-3 fix (technical #2): AC1+AC3 kept demanding PASS from TestQualifiedTenantTableNames and TestTenantModelsParityWithTenantTemplate, both red at HEAD for foreign-lane reasons; choice (a) taken — prerequisite named explicitly as Plan step 0 owned by the landed-commit lane (repair 000044 parity entry + models_test.go order list in one commit) | Both failures trace to one landed commit `405dafbbf` (verified by execution at HEAD: order shift at `PolicyOverride`, `policy_overrides expected="table" actual="<missing>"`), not to this ticket's slice. The repair is small and single-commit; re-scoping the bars to grep-only (option b) would surrender the order/parity coverage these bars exist to give. Naming the precondition with its owner makes the dependency auditable instead of an unexplained red at implementation. | Re-scoping bars to grep/registration checks (option b) — rejected: weakens coverage to route around another lane's broken commit. |
+| 2026-11-09 | Pass-3 promotion: dual ACCEPT (technical ACCEPT grade A-, lifecycle ACCEPT) at fix commit 7fa1a4b7; family promoted draft to open, pass 3 of max 10 | Both lanes accepted at HEAD after the pass-3 residual fixes landed (AC4 escape probe, Plan step 0 precondition, 331c superseding row); B-minus floor met, status flip is the promotion step itself and dev dispatch follows separately | Staying draft — rejected: dual ACCEPT is the promotion condition and draft blocks dispatch. Promoting on a single lane — rejected: worse lane governs, both lanes accepted. Promoting without the gate run — rejected: gates must be green before commit |
 
 ## Acceptance criteria
 
@@ -89,6 +90,7 @@ AC5  go vet ./apps/core/internal/models/ ./apps/core/internal/provision/  → ex
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-09 | project-manager | Ticket cut: `docs/tickets/TKT-331a-provider-evidence-submission-schema.md` + index row | draft; commit SHA recorded at close |
+| 2026-11-09 | project-manager | Promotion pass 3 (technical + lifecycle) at fix commit 7fa1a4b7, gates stamp-order, stamp-future, doc-integrity --quiet run before commit | Technical ACCEPT grade A-, lifecycle ACCEPT; cut de3b2cd0, pass-2 fix 4dbd2d68, pass-3 fix 7fa1a4b7; Status draft to open, README index mirrored, no AC ticked, no code |
 
 ## Risks / open questions
 
