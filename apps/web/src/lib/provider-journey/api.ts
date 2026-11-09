@@ -196,12 +196,14 @@ export const providerApi = {
   async acceptInvite(
     token: string,
     record: string,
+    bearer?: string | null,
   ): Promise<{ accepted: boolean }> {
     return request<{ accepted: boolean }>(
       `/invitations/${encode(token)}/accept`,
       {
         method: 'POST',
         body: { record },
+        bearer,
       },
     );
   },

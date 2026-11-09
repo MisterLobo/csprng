@@ -214,7 +214,11 @@ test('enrolls before acceptInvite', async () => {
     'record',
   );
   await waitFor(() => expect(mockAcceptInvite).toHaveBeenCalled());
-  expect(mockAcceptInvite).toHaveBeenCalledWith('redemption-tok-1', 'record');
+  expect(mockAcceptInvite).toHaveBeenCalledWith(
+    'redemption-tok-1',
+    'record',
+    'core-jwt-1',
+  );
   // Ceremony order: enroll completes before redemption is attempted.
   expect(mockEnrollFinish.mock.invocationCallOrder[0]).toBeLessThan(
     mockAcceptInvite.mock.invocationCallOrder[0],
@@ -270,7 +274,11 @@ test('enroll finish establishes cached JWT before acceptInvite', async () => {
   expect(mockLoginFinish).toHaveBeenCalledWith('att-1', 'lfin');
   expect(getCachedToken()).toBe('core-jwt-1');
   await waitFor(() => expect(mockAcceptInvite).toHaveBeenCalled());
-  expect(mockAcceptInvite).toHaveBeenCalledWith('redemption-tok-1', 'record');
+  expect(mockAcceptInvite).toHaveBeenCalledWith(
+    'redemption-tok-1',
+    'record',
+    'core-jwt-1',
+  );
   expect(tokenBeforeAccept).toEqual(['core-jwt-1']);
   expect(mockEnrollFinish.mock.invocationCallOrder[0]).toBeLessThan(
     mockLoginFinish.mock.invocationCallOrder[0],

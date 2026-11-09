@@ -116,6 +116,18 @@ describe('provider-journey client (TKT-293c)', () => {
     expect(capturedCalls[1].body).toBe(JSON.stringify(profile));
   });
 
+  it('TestAcceptInviteSendsBearer — acceptInvite attaches Authorization: ***', async () => {
+    await providerApi.acceptInvite('tok-1', 'cmVjb3Jk', 'core-jwt-1');
+
+    expect(capturedCalls).toHaveLength(1);
+    expect(capturedCalls[0].url).toBe(
+      '/api/provider-journey/invitations/tok-1/accept',
+    );
+    expect(capturedCalls[0].method).toBe('POST');
+    expect(capturedCalls[0].headers['Authorization']).toBe('Bearer core-jwt-1');
+    expect(capturedCalls[0].body).toBe(JSON.stringify({ record: 'cmVjb3Jk' }));
+  });
+
   it('TestFiveDeferredContractsAreServed — zero NOT_YET_SERVED markers, the five wave-2 methods present with no marker in context', () => {
     const markers = apiSource
       .split('\n')

@@ -273,6 +273,7 @@ export function ProviderJoinWizard() {
       await providerApi.acceptInvite(
         redemptionToken,
         finishResult.registrationRecord,
+        tokenResult.token,
       );
 
       setStage('profile');
