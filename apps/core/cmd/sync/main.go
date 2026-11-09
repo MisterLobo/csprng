@@ -22,6 +22,7 @@ import (
 	"github.com/csprng/core/internal/config"
 	"github.com/csprng/core/internal/graph"
 	"github.com/csprng/core/internal/models"
+	"github.com/csprng/core/internal/providersync"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"github.com/uptrace/bun"
@@ -59,8 +60,10 @@ const (
 )
 
 // errAgeUnavailable is the sentinel for a venue whose Apache AGE install
-// cannot serve the graph package.
-var errAgeUnavailable = errors.New("age extension not available")
+// cannot serve the graph package. It aliases the providersync sentinel
+// the extracted checkAgeExtension now delegates to, so existing
+// errors.Is checks keep passing by identity.
+var errAgeUnavailable = providersync.ErrAgeUnavailable
 
 // OutputEvent represents a single JSON lines output event.
 type OutputEvent struct {
@@ -96,28 +99,27 @@ type SyncOptions struct {
 
 // EmbeddingGenerator abstracts the embedding generation service.
 // The real implementation calls the OpenAI-compatible embedding service
-// over HTTP (see HTTPEmbeddingGenerator).
-type EmbeddingGenerator interface {
-	// Generate produces an int8-quantized embedding vector for the given text.
-	// Returns the embedding, model version, and model dimension.
-	Generate(ctx context.Context, text string) (*EmbeddingResult, error)
-}
+// over HTTP (see HTTPEmbeddingGenerator). Moved into providersync by
+// the TKT-331g extraction; this alias keeps every existing reference
+// (SyncOptions, tests) compiling against the one canonical interface.
+type EmbeddingGenerator = providersync.EmbeddingGenerator
 
-// EmbeddingResult holds the generated embedding.
-type EmbeddingResult struct {
-	Embedding      []int32
-	ModelVersion   string
-	ModelDimension int
-}
+// EmbeddingResult holds the generated embedding (providersync-owned
+// since the TKT-331g extraction; aliased here for existing callers).
+type EmbeddingResult = providersync.EmbeddingResult
 
 // ProviderInfo holds the minimal provider data needed for sync.
 //
 // DisplayName is providers.display_name — the only human label the table
-// carries (there is no name/description column).
+// carries (there is no name/description column). Status is
+// providers.status (added by the TKT-331g extraction for the worker's
+// active-gate re-read); the batch CLI never emits it, so its output is
+// unchanged.
 type ProviderInfo struct {
 	ID          uuid.UUID
 	OrgID       *string
 	DisplayName string
+	Status      string
 }
 
 func main() {
@@ -335,30 +337,31 @@ func syncEmbeddings(ctx context.Context, opts *SyncOptions) error {
 			continue
 		}
 
-		// Generate embedding from the provider's display name.
-		embResult, genErr := opts.EmbeddingGenerator.Generate(ctx, p.DisplayName)
-		if genErr != nil {
-			// An unreachable embedding service skips the provider with the
-			// failure logged; it never aborts the run.
-			fmt.Fprintf(os.Stderr, "WARNING: embeddings for provider %s skipped: %v\n", p.ID, genErr)
+		// Per-provider body extracted to providersync (TKT-331g):
+		// generate (skips on service failure) + persist through the
+		// local upsertEmbedding adapter. Output mapping unchanged.
+		outcome, legErr := providersync.SyncEmbedding(ctx, providersync.Deps{
+			TenantID:  opts.TenantID,
+			Generator: opts.EmbeddingGenerator,
+			Persist:   syncPersistAdapter(opts),
+		}, opts.TenantID, toSyncProviderInfo(p))
+		if legErr != nil {
+			result.Status = statusError
+			result.Detail = fmt.Sprintf("upsert failed: %v", legErr)
+			errCount++
+			writeOutput(result)
+			continue
+		}
+		if outcome.Skipped {
 			result.Status = statusSkipped
-			result.Detail = "embedding service error: " + genErr.Error()
+			result.Detail = outcome.SkipDetail
 			skipCount++
 			writeOutput(result)
 			continue
 		}
 
-		// Upsert into provider_embeddings.
-		if upErr := upsertEmbedding(ctx, opts, p.ID, embResult); upErr != nil {
-			result.Status = statusError
-			result.Detail = fmt.Sprintf("upsert failed: %v", upErr)
-			errCount++
-			writeOutput(result)
-			continue
-		}
-
 		result.Status = statusOK
-		result.Detail = fmt.Sprintf("model=%s dim=%d", embResult.ModelVersion, embResult.ModelDimension)
+		result.Detail = fmt.Sprintf("model=%s dim=%d", outcome.ModelVersion, outcome.ModelDimension)
 		okCount++
 		writeOutput(result)
 	}
@@ -472,27 +475,19 @@ func syncGraph(ctx context.Context, opts *SyncOptions) error {
 			continue
 		}
 
-		// Insert/update Provider vertex (MERGE keeps it idempotent).
-		if err := graph.InsertVertex(ctx, opts.DB, opts.TenantID, graph.LabelProvider,
-			map[string]interface{}{"provider_id": p.ID.String(), "tenant_id": opts.TenantID}); err != nil {
+		// Per-provider body extracted to providersync (TKT-331g):
+		// vertex upsert + optional BELONGS_TO edge. The error text
+		// names the failing statement ("insert vertex failed: …" /
+		// "insert edge failed: …"), so detail output is unchanged.
+		if err := providersync.SyncGraph(ctx, providersync.Deps{
+			TenantID: opts.TenantID,
+			Graph:    providersync.BunGraph{DB: opts.DB},
+		}, opts.TenantID, toSyncProviderInfo(p)); err != nil {
 			result.Status = statusError
-			result.Detail = fmt.Sprintf("insert vertex failed: %v", err)
+			result.Detail = err.Error()
 			errCount++
 			writeOutput(result)
 			continue
-		}
-
-		// Insert BELONGS_TO edge if provider has an org.
-		if p.OrgID != nil && *p.OrgID != "" {
-			if err := graph.InsertEdge(ctx, opts.DB, opts.TenantID, graph.EdgeBelongsTo,
-				p.ID.String(), *p.OrgID, "provider_id",
-				map[string]interface{}{"tenant_id": opts.TenantID, "role": "member"}); err != nil {
-				result.Status = statusError
-				result.Detail = fmt.Sprintf("insert edge failed: %v", err)
-				errCount++
-				writeOutput(result)
-				continue
-			}
 		}
 
 		result.Status = statusOK
@@ -523,29 +518,52 @@ func syncGraph(ctx context.Context, opts *SyncOptions) error {
 // class) or the role lacks the registry grant. Both shapes make every graph
 // call fail at the first statement, so they are part of availability rather
 // than something to discover mid-sync.
+//
+// Moved to providersync by the TKT-331g extraction; this wrapper keeps
+// the existing signature (and the errAgeUnavailable identity via the
+// alias above).
 func checkAgeExtension(ctx context.Context, opts *SyncOptions) error {
-	if opts.DB == nil {
-		return errors.New("database connection is nil")
-	}
+	return providersync.CheckAgeExtension(ctx, opts.DB)
+}
 
-	var installed bool
-	if err := opts.DB.QueryRowContext(ctx,
-		"SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'age')").Scan(&installed); err != nil {
-		return fmt.Errorf("probe age extension: %w", err)
+// toSyncProviderInfo maps the batch CLI's ProviderInfo onto the
+// providersync twin (identical fields; the CLI type stays local so
+// TKT-271's surface does not move).
+func toSyncProviderInfo(p ProviderInfo) providersync.ProviderInfo {
+	return providersync.ProviderInfo{
+		ID:          p.ID,
+		OrgID:       p.OrgID,
+		DisplayName: p.DisplayName,
+		Status:      p.Status,
 	}
-	if !installed {
-		return fmt.Errorf("%w: extension is not installed in this database", errAgeUnavailable)
-	}
+}
 
-	var canReadRegistry bool
-	if err := opts.DB.QueryRowContext(ctx,
-		"SELECT has_table_privilege(current_user, 'ag_catalog.ag_graph', 'SELECT')").Scan(&canReadRegistry); err != nil {
-		return fmt.Errorf("probe age registry privilege: %w", err)
+// syncPersistAdapter adapts the local upsertEmbedding writer onto the
+// providersync Persist seam, so the extracted embedding leg persists
+// through the exact same UPDATE-then-INSERT statements the CLI has
+// always issued (byte-identical behaviour). The []float32 → []int32
+// round-trip is exact: Generate always returns int8-quantized values
+// in [-128, 127], which float32 represents exactly.
+func syncPersistAdapter(opts *SyncOptions) providersync.PersistFunc {
+	return func(ctx context.Context, _ string, items []providersync.EmbeddingItem) (int, int, error) {
+		stored := 0
+		for _, it := range items {
+			vec := make([]int32, len(it.Vector))
+			for i, v := range it.Vector {
+				vec[i] = int32(v)
+			}
+			err := upsertEmbedding(ctx, opts, it.ProviderID, &EmbeddingResult{
+				Embedding:      vec,
+				ModelVersion:   it.ModelVersion,
+				ModelDimension: len(it.Vector),
+			})
+			if err != nil {
+				return stored, 0, err
+			}
+			stored++
+		}
+		return stored, 0, nil
 	}
-	if !canReadRegistry {
-		return fmt.Errorf("%w: role cannot read ag_catalog.ag_graph", errAgeUnavailable)
-	}
-	return nil
 }
 
 // ---------------------------------------------------------------------------
@@ -666,9 +684,11 @@ func fetchProviders(ctx context.Context, opts *SyncOptions) ([]ProviderInfo, err
 
 	// providers has exactly these columns — there is no deleted_at and no
 	// name/description column, so no soft-delete filter can be applied
-	// (SQLSTATE 42703 otherwise).
+	// (SQLSTATE 42703 otherwise). `status` rides along for the
+	// providersync active-gate re-read (TKT-331g); it is never emitted
+	// in CLI output.
 	query := fmt.Sprintf(
-		"SELECT id, org_id, display_name FROM %s ORDER BY created_at, id",
+		"SELECT id, org_id, display_name, status FROM %s ORDER BY created_at, id",
 		quoteSchemaTable(schema, "providers"))
 
 	rows, err := opts.DB.QueryContext(ctx, query)
@@ -681,7 +701,7 @@ func fetchProviders(ctx context.Context, opts *SyncOptions) ([]ProviderInfo, err
 	for rows.Next() {
 		var p ProviderInfo
 		var orgID *string
-		if err := rows.Scan(&p.ID, &orgID, &p.DisplayName); err != nil {
+		if err := rows.Scan(&p.ID, &orgID, &p.DisplayName, &p.Status); err != nil {
 			return nil, err
 		}
 		p.OrgID = orgID

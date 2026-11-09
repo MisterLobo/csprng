@@ -39,6 +39,7 @@ type fakeProviderRow struct {
 	ID          string
 	OrgID       string // empty = NULL
 	DisplayName string
+	Status      string // empty = "active" (the shape fetchProviders now scans)
 }
 
 type fakeSyncState struct {
@@ -152,7 +153,7 @@ func (c *fakeSyncConn) QueryContext(_ context.Context, query string, _ []driver.
 	case strings.Contains(lower, "ag_catalog.ag_graph"):
 		return &fakeSyncRows{cols: []string{"exists"}, rows: [][]driver.Value{{c.state.graphExists}}}, nil
 	case strings.Contains(lower, "display_name"):
-		return &fakeSyncRows{cols: []string{"id", "org_id", "display_name"}, rows: providerValues(c.state.providers)}, nil
+		return &fakeSyncRows{cols: []string{"id", "org_id", "display_name", "status"}, rows: providerValues(c.state.providers)}, nil
 	case strings.Contains(lower, "count(*)") && strings.Contains(lower, "availability_blocks"):
 		return &fakeSyncRows{cols: []string{"count"}, rows: [][]driver.Value{{int64(c.state.blockCounts[extractUUID(query)])}}}, nil
 	default:
@@ -167,7 +168,11 @@ func providerValues(rows []fakeProviderRow) [][]driver.Value {
 		if r.OrgID != "" {
 			org = r.OrgID
 		}
-		out = append(out, []driver.Value{r.ID, org, r.DisplayName})
+		status := r.Status
+		if status == "" {
+			status = "active"
+		}
+		out = append(out, []driver.Value{r.ID, org, r.DisplayName, status})
 	}
 	return out
 }
@@ -337,7 +342,13 @@ func TestFetchProviders_SQLHasNoDeletedAtAndUsesDisplayName(t *testing.T) {
 	if !strings.Contains(q, "display_name") {
 		t.Errorf("query must select display_name: %s", q)
 	}
-	if strings.Contains(q, "name,") || strings.Contains(q, "description") {
+	if strings.Contains(q, "description") {
+		t.Errorf("query selects a column providers does not have: %s", q)
+	}
+	// Whole-word `name` only: `display_name` legitimately contains the
+	// substring "name" (and even "name," now that status follows it),
+	// so a bare Contains would false-positive on the pinned column.
+	if regexp.MustCompile(`\bname\b`).MatchString(q) {
 		t.Errorf("query selects a column providers does not have: %s", q)
 	}
 	if !strings.Contains(q, `"tenant_acme"."providers"`) {

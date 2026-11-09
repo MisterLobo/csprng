@@ -407,6 +407,9 @@ func TenantModels() []any {
 		// TKT-331e: ADR-040 D7 Step 1 redemption token store
 		// (tenant.provider_redemption_tokens).
 		(*ProviderRedemptionToken)(nil),
+		// TKT-331g: ProviderActivated transactional outbox
+		// (tenant.provider_activation_outbox).
+		(*ProviderActivationOutbox)(nil),
 	}
 }
 

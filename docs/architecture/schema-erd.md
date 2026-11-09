@@ -440,6 +440,19 @@ erDiagram
         TIMESTAMPTZ consumed_at "NULL, the single-use invalidator"
         TIMESTAMPTZ created_at "NN"
     }
+    tenant_provider_activation_outbox {
+        UUID id PK "DEFAULT gen_random_uuid()"
+        UUID provider_id "NN UNIQUE, one activation sync per provider (TKT-331g)"
+        TEXT tenant_id "NN, event payload tenant key"
+        TEXT event_type "NN, DEFAULT provider.activated"
+        JSONB payload "NN, {provider_id, tenant_id}"
+        INTEGER attempts "NN, DEFAULT 0; dead-letter at >= 3"
+        TEXT last_error "NULL"
+        BOOLEAN processed "NN, DEFAULT false"
+        TIMESTAMPTZ processed_at "NULL"
+        BOOLEAN dead_letter "NN, DEFAULT false; stops polling at attempts >= 3"
+        TIMESTAMPTZ created_at "NN"
+    }
     tenant_bookings ||--o{ tenant_sessions : "logical booking_id UUID, no FK"
     tenant_bookings ||--o{ tenant_payment_events : "logical via booking_id UUID, no FK"
     tenant_providers ||--o{ tenant_bookings : "logical via provider_id UUID, no FK"
@@ -453,6 +466,7 @@ erDiagram
     tenant_providers ||--|| tenant_provider_settings : "logical 1:1 via provider_id UUID, no FK"
     tenant_orgs ||--o{ tenant_providers : "FK via org_id TEXT ON DELETE SET NULL (TKT-317)"
     tenant_audit_log ||--|| tenant_audit_log_outbox : "logical 1:1, UNIQUE, no FK"
+    tenant_providers ||--|| tenant_provider_activation_outbox : "logical 1:1 via provider_id UUID, UNIQUE, no FK (TKT-331g)"
     tenant_users {
         UUID id PK
         BYTEA wrapped_crk "NULL=enrolled-unwrapped"

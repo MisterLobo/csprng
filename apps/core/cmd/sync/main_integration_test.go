@@ -125,6 +125,14 @@ func setupIntegrationTenant(t *testing.T) *integrationFixture {
 
 	f := &integrationFixture{DB: db, TenantID: tenantID, Schema: schema}
 	f.NoOrg = seedProvider(ctx, t, db, schema, "sync-noorg", "Sync Integration No Org", nil)
+	// TKT-317's providers.org_id FK (providers_org_id_fk) requires the
+	// referenced orgs row to exist before the provider row; seed it
+	// first or the with-org provider insert fails with SQLSTATE 23503.
+	if _, err := db.ExecContext(ctx,
+		"INSERT INTO "+quoteSchemaTable(schema, "orgs")+" (id) VALUES (?) ON CONFLICT (id) DO NOTHING",
+		"org-sync-1"); err != nil {
+		t.Fatalf("seed org: %v", err)
+	}
 	f.WithOrg = seedProvider(ctx, t, db, schema, "sync-withorg", "Sync Integration With Org", ptr("org-sync-1"))
 	return f
 }
