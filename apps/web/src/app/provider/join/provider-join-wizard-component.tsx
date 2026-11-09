@@ -474,10 +474,16 @@ export function ProviderJoinWizardComponent() {
       // neither delay nor break the wizard's advance to the profile
       // stage. `tenantId` is the AAD/kid hint only; authority is the
       // JWT's tenant claim server-side.
+      // TKT-343: `provisionProviderKeys: true` additionally provisions
+      // the provider long-term keypair (TKT-051o/051r) from the
+      // ceremony CRK inside the same helper — the only call-site where
+      // the CRK is in scope. Without it the `providers` row keeps NULL
+      // `wrapped_privkey_nonce` / `kek_salt`.
       void runPostJoinCeremonyAndStore({
         token: tokenResult.token,
         subject: tokenResult.subject,
         tenantId: tokenResult.tenant_id,
+        provisionProviderKeys: true,
       });
 
       return acceptResult;

@@ -42,6 +42,7 @@ import {
   type CrkCeremonyResult,
 } from '../crk/ceremony';
 import { loadCryptoBackend, type CryptoBackend } from '../crk/wasm-crypto';
+import { provisionProviderKeys } from '../crk/provision-provider-keys';
 
 /**
  * TKT-255: the WASM-backed birth path is stubbed at the module boundary.
@@ -61,6 +62,16 @@ jest.mock('../crk/ceremony', () => ({
   bytesToBase64: (bytes: Uint8Array): string =>
     Buffer.from(bytes).toString('base64'),
   runPostEnrollmentCeremony: jest.fn(),
+}));
+/**
+ * TKT-343: the provider-leg helper is stubbed at the module boundary
+ * (bare factory, same cycle discipline as above). The module under
+ * test needs only its call signature; the helper's own contract
+ * (four blobs, no private-key leak) is pinned by
+ * `provision-provider-keys.spec.ts`, not re-proven here.
+ */
+jest.mock('../crk/provision-provider-keys', () => ({
+  provisionProviderKeys: jest.fn(),
 }));
 
 /**
@@ -1027,5 +1038,157 @@ describe('own-data store body — verbatim transport (TKT-125u AC6/AC7/AC8)', ()
     // No field name is a bare (unwrapped) key name.
     expect(fields).not.toContain('kek');
     expect(fields).not.toContain('own_data_key');
+  });
+});
+
+/**
+ * TKT-343: the provider leg inside `runPostJoinCeremonyAndStore`.
+ * The ceremony mock here returns a DISTINCT CRK fill (0xAB) so the
+ * provisioning assertion proves the helper received the
+ * ceremony-returned CRK, not a re-drawn or zero value.
+ */
+describe('provider LT keypair provisioning leg (TKT-343)', () => {
+  const PROVIDER_CRK = new Uint8Array(32).fill(0xab);
+  let seenBackend: unknown;
+
+  function mockBirthPathWithProviderCrk(): void {
+    mockSequencedDraws();
+    (runPostEnrollmentCeremony as jest.Mock).mockImplementation(
+      async (
+        backend: CryptoBackend,
+        _exportKey: Uint8Array,
+        _rootKEK: Uint8Array,
+        ctx: CrkCeremonyContext,
+      ): Promise<CrkCeremonyResult> => {
+        seenBackend = backend;
+        const staged: CrkEnrollmentHandoff = {
+          tenantId: ctx.tenantId,
+          sub: ctx.sub,
+          wrappedKekIdentity: FAKE_KEK_IDENTITY_BLOB,
+          wrappedCrk: FAKE_BLOB,
+          wrappedRootKek: FAKE_BLOB,
+        };
+        stageCrkHandoff(staged);
+        return {
+          handoff: staged,
+          keys: { crk: PROVIDER_CRK, kekIdentity: new Uint8Array(32) },
+          ownData: undefined,
+        };
+      },
+    );
+  }
+
+  function stageBirthPreconditions(): void {
+    stageEnrollmentExportKey(new Uint8Array(32).fill(7), ENROLL_EMAIL_SUB);
+    jest
+      .spyOn(authApi, 'fetchWrappedKeys')
+      .mockRejectedValue(
+        new JourneyApiError('keys_not_found', 'No wrapped keys for user', 404),
+      );
+    mockBirthPathWithProviderCrk();
+    jest.spyOn(authApi, 'storeWrappedKeys').mockResolvedValue({ stored: true });
+  }
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    (loadCryptoBackend as jest.Mock).mockReset();
+    (runPostEnrollmentCeremony as jest.Mock).mockReset();
+    (provisionProviderKeys as jest.Mock).mockReset();
+    __resetStagedCrkHandoffForTests();
+    __resetStagedEnrollmentExportKeyForTests();
+  });
+
+  it('provider LT keypair provisions from the ceremony CRK when the flag is set', async () => {
+    stageBirthPreconditions();
+    (provisionProviderKeys as jest.Mock).mockResolvedValue({
+      pubkey_len: 32,
+      wrapped_privkey_len: 48,
+      wrapped_privkey_nonce_len: 12,
+      kek_salt_len: 32,
+    });
+
+    await expect(
+      runPostJoinCeremonyAndStore({
+        token: 'login-jwt',
+        subject: LOGIN_SUBJECT_UUID,
+        tenantId: 'tenant-abc',
+        provisionProviderKeys: true,
+      }),
+    ).resolves.toBeUndefined();
+
+    // Consumer store first (landed), provider leg second.
+    expect(authApi.storeWrappedKeys).toHaveBeenCalledTimes(1);
+    expect(provisionProviderKeys).toHaveBeenCalledTimes(1);
+    expect(
+      (authApi.storeWrappedKeys as jest.Mock).mock.invocationCallOrder[0],
+    ).toBeLessThan(
+      (provisionProviderKeys as jest.Mock).mock.invocationCallOrder[0],
+    );
+    // (backend, ceremony CRK, tenantId hint, STAGED sub — never the
+    // users-row subject).
+    expect(provisionProviderKeys).toHaveBeenCalledWith(
+      seenBackend,
+      PROVIDER_CRK,
+      'tenant-abc',
+      ENROLL_EMAIL_SUB,
+    );
+  });
+
+  it('provider leg skipped when flag absent — consumer birth unchanged', async () => {
+    stageBirthPreconditions();
+    (provisionProviderKeys as jest.Mock).mockResolvedValue({
+      pubkey_len: 32,
+      wrapped_privkey_len: 48,
+      wrapped_privkey_nonce_len: 12,
+      kek_salt_len: 32,
+    });
+
+    await expect(runCeremony()).resolves.toBeUndefined();
+
+    expect(authApi.storeWrappedKeys).toHaveBeenCalledTimes(1);
+    expect(provisionProviderKeys).not.toHaveBeenCalled();
+  });
+
+  it('provider provisioning failure defers — helper resolves, consumer store landed', async () => {
+    stageBirthPreconditions();
+    (provisionProviderKeys as jest.Mock).mockRejectedValue(
+      new Error('provider store unavailable'),
+    );
+
+    await expect(
+      runPostJoinCeremonyAndStore({
+        token: 'login-jwt',
+        subject: LOGIN_SUBJECT_UUID,
+        tenantId: 'tenant-abc',
+        provisionProviderKeys: true,
+      }),
+    ).resolves.toBeUndefined();
+
+    // The consumer bundle was already stored before the provider leg
+    // ran; its failure is swallowed by the shared defer.
+    expect(authApi.storeWrappedKeys).toHaveBeenCalledTimes(1);
+    expect(provisionProviderKeys).toHaveBeenCalledTimes(1);
+  });
+
+  it('sealed row — neither birth nor provider provisioning runs', async () => {
+    stageEnrollmentExportKey(new Uint8Array(32).fill(7), ENROLL_EMAIL_SUB);
+    jest
+      .spyOn(authApi, 'fetchWrappedKeys')
+      .mockResolvedValue(CONSUMER_SEALED_FIXTURE);
+    const storeSpy = jest
+      .spyOn(authApi, 'storeWrappedKeys')
+      .mockResolvedValue({ stored: true });
+
+    await expect(
+      runPostJoinCeremonyAndStore({
+        token: 'login-jwt',
+        subject: LOGIN_SUBJECT_UUID,
+        tenantId: 'tenant-abc',
+        provisionProviderKeys: true,
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(storeSpy).not.toHaveBeenCalled();
+    expect(provisionProviderKeys).not.toHaveBeenCalled();
   });
 });

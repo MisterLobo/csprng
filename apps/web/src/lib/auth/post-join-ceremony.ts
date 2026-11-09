@@ -28,6 +28,7 @@
 import { authApi, JourneyApiError, type WrappedKeysResponse } from './api';
 import { loadCryptoBackend } from '../crk/wasm-crypto';
 import { bytesToBase64, runPostEnrollmentCeremony } from '../crk/ceremony';
+import { provisionProviderKeys } from '../crk/provision-provider-keys';
 import {
   isWrappedBlobHandoff,
   stageCrkHandoff,
@@ -56,6 +57,20 @@ export interface PostJoinCeremonyInput {
    * (`BoundTenantID`), never this value.
    */
   tenantId: string;
+  /**
+   * Provider leg (TKT-343): when true, the helper ALSO provisions the
+   * provider long-term keypair via the landed `provisionProviderKeys`
+   * (TKT-051o) — generate the X25519 keypair, wrap the private half
+   * under the provider KEK, and store the four blobs on the caller's
+   * `providers` row (TKT-051r's writer). The wizard is the only caller
+   * that sets this: it is the only surface where the ceremony-returned
+   * CRK is in scope. Absent/false (register, dashboard) keeps the
+   * consumer-only behaviour byte-identical to before. The provider leg
+   * runs AFTER the consumer store and inside the same catch-and-defer,
+   * so a provider-leg failure never un-stores the consumer bundle and
+   * never surfaces.
+   */
+  provisionProviderKeys?: boolean;
 }
 
 /**
@@ -168,7 +183,7 @@ export async function runPostJoinCeremonyAndStore(
     const rootKek = backend.random32();
     const rootKekWrapSalt = backend.random32();
 
-    await runPostEnrollmentCeremony(
+    const ceremonyResult = await runPostEnrollmentCeremony(
       backend,
       stagedExportKey.exportKey,
       rootKek,
@@ -229,6 +244,26 @@ export async function runPostJoinCeremonyAndStore(
       },
       input.token,
     );
+
+    // (7) Provider leg (TKT-343): provision the provider long-term
+    // keypair from the ceremony's CRK — the only call-site where the
+    // CRK is in scope. Runs AFTER the consumer store, so a failure
+    // here (no provider row, store down, no cached bearer) is caught
+    // by the same defer below and never un-stores the consumer
+    // bundle. `sub` is the staged enroll sub the ceremony consumed
+    // (the wrap AAD must match the login-unwrap ctx), never the
+    // users-row subject. Idempotent: the read-before-write above
+    // means a re-run never re-births, so it never re-provisions;
+    // the server (TKT-051r) refuses differing material with no
+    // overwrite.
+    if (input.provisionProviderKeys) {
+      await provisionProviderKeys(
+        backend,
+        ceremonyResult.keys.crk,
+        input.tenantId,
+        stagedExportKey.sub,
+      );
+    }
   } catch {
     // Deferred: the store write is best-effort — the ceremony runs on a
     // surface the user is already using. The dashboard renders either way;
