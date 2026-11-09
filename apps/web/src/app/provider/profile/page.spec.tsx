@@ -18,6 +18,10 @@ describe('provider profile', () => {
         timezone: 'America/Los_Angeles',
       }),
     });
+    (global as any).URL.createObjectURL = jest.fn(
+      () => 'blob:mock-avatar-preview',
+    );
+    (global as any).URL.revokeObjectURL = jest.fn();
   });
   afterEach(() => jest.resetAllMocks());
 
@@ -35,6 +39,33 @@ describe('provider profile', () => {
         'Maya',
       ),
     );
+  });
+
+  it('avatar is a file upload input with local preview and deferred-save note', async () => {
+    render(<ProviderProfilePage />);
+    await waitFor(() => expect(screen.getByDisplayValue('Maya')).toBeTruthy());
+
+    const avatarInput = screen.getByLabelText(/avatar/i) as HTMLInputElement;
+    expect(avatarInput.type).toBe('file');
+    expect(avatarInput.getAttribute('accept')).toBe('image/*');
+    // Saved avatar_url is shown as the initial preview.
+    expect(
+      (screen.getByAltText('Avatar preview') as HTMLImageElement).src,
+    ).toBe('https://example.com/a.png');
+    expect(screen.getByText(/avatar upload is deferred/i)).toBeTruthy();
+
+    const file = new File(['png-bytes'], 'new-avatar.png', {
+      type: 'image/png',
+    });
+    fireEvent.change(avatarInput, { target: { files: [file] } });
+
+    await waitFor(() =>
+      expect(
+        (screen.getByAltText('Avatar preview') as HTMLImageElement).src,
+      ).toBe('blob:mock-avatar-preview'),
+    );
+    expect(screen.getByText('new-avatar.png')).toBeTruthy();
+    expect((global as any).URL.createObjectURL).toHaveBeenCalledWith(file);
   });
 
   it('writes all fields through API client on submit', async () => {
@@ -69,9 +100,6 @@ describe('provider profile', () => {
     fireEvent.change(screen.getByDisplayValue('Hello bio'), {
       target: { value: 'New bio' },
     });
-    fireEvent.change(screen.getByDisplayValue('https://example.com/a.png'), {
-      target: { value: 'https://example.com/b.png' },
-    });
     fireEvent.change(screen.getByDisplayValue('SAT Prep, Math'), {
       target: { value: 'Math, Science' },
     });
@@ -88,7 +116,9 @@ describe('provider profile', () => {
       const body = JSON.parse(write[1].body);
       expect(body.display_name).toBe('Maya Updated');
       expect(body.bio).toBe('New bio');
-      expect(body.avatar_url).toBe('https://example.com/b.png');
+      // Avatar upload is deferred: no file is sent, so the loaded
+      // avatar_url is saved unchanged (never a blob: URL).
+      expect(body.avatar_url).toBe('https://example.com/a.png');
       expect(body.service_types).toEqual(['Math', 'Science']);
       expect(body.timezone).toBe('America/Los_Angeles');
     });

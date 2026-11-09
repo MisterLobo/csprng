@@ -566,6 +566,7 @@ grep -n "CREATE TABLE IF NOT EXISTS tenant_template.providers" -A 9 apps/core/mi
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | (QA rows in gate order: test → static → doc integrity → close) | | | |
+| 2026-11-09 | frontend-dev | Avatar microfix: `apps/web/src/app/provider/profile/page.tsx` text/url input → `type="file" accept="image/*"` + local preview + deferred-save note; no upload transport at HEAD (`resolveProviderProfile` 0 hits, `saveProfile` JSON-only), `avatar_url` never overwritten with blob: | Scoped jest `src/app/provider/profile` 3/3 passed exit 0; `npx tsc --noEmit -p apps/web/tsconfig.json` exit 0; `npx eslint` touched files 0 errors |
 
 ## Risks / open questions
 

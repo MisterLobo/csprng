@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   JourneyApiError,
   providerApi,
@@ -23,13 +23,48 @@ export default function ProviderProfilePage() {
     bio: '',
     avatar_url: '',
     service_types: [],
-    timezone: 'America/New_York',
+    // Default to the detected local zone (booking-page pattern,
+    // booking/page.tsx) until the saved profile loads; the load below
+    // preserves a saved timezone and only falls back to this when the
+    // server value is empty.
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
   });
   const [serviceTypesText, setServiceTypesText] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  // No storage upload transport (object store / signed URL) exists at HEAD
+  // for avatar files, and `providerApi.saveProfile` only accepts the JSON
+  // ProviderProfile. A chosen file is therefore previewed locally via an
+  // object URL only; `avatar_url` is never overwritten with a blob: URL and
+  // the file is not sent on save (see the deferred-save note in the form).
+  const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const [avatarFileName, setAvatarFileName] = useState<string | null>(null);
+  const avatarPreviewRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (
+        avatarPreviewRef.current &&
+        typeof URL.revokeObjectURL === 'function'
+      ) {
+        URL.revokeObjectURL(avatarPreviewRef.current);
+      }
+    };
+  }, []);
+
+  function onAvatarChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (avatarPreviewRef.current && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(avatarPreviewRef.current);
+    }
+    const preview = URL.createObjectURL(file);
+    avatarPreviewRef.current = preview;
+    setAvatarPreview(preview);
+    setAvatarFileName(file.name);
+  }
 
   useEffect(() => {
     let active = true;
@@ -39,7 +74,15 @@ export default function ProviderProfilePage() {
       try {
         const data = await providerApi.getProfile();
         if (!active) return;
-        setProfile(data);
+        // Preserve the saved timezone; the detected zone is only the
+        // fallback when the server has none.
+        setProfile({
+          ...data,
+          timezone:
+            data.timezone ||
+            Intl.DateTimeFormat().resolvedOptions().timeZone ||
+            'UTC',
+        });
         setServiceTypesText((data.service_types ?? []).join(', '));
       } catch (err) {
         if (!active) return;
@@ -109,6 +152,12 @@ export default function ProviderProfilePage() {
     }
   }
 
+  // The detected/saved zone may fall outside the curated list; include
+  // it so the select always shows the current value.
+  const timezoneOptions = TIMEZONES.includes(profile.timezone)
+    ? TIMEZONES
+    : [...TIMEZONES, profile.timezone];
+
   if (loading) {
     return (
       <div role="status" className="p-6">
@@ -152,12 +201,23 @@ export default function ProviderProfilePage() {
         <label className="block">
           <span>Avatar</span>
           <input
+            type="file"
+            accept="image/*"
             className="w-full border"
-            value={profile.avatar_url}
-            onChange={(e) =>
-              setProfile({ ...profile, avatar_url: e.target.value })
-            }
+            onChange={onAvatarChange}
           />
+          {(avatarPreview ?? profile.avatar_url) ? (
+            <img
+              src={avatarPreview ?? profile.avatar_url}
+              alt="Avatar preview"
+              className="mt-2 h-16 w-16 object-cover"
+            />
+          ) : null}
+          {avatarFileName ? <span>{avatarFileName}</span> : null}
+          <span className="text-sm text-gray-500">
+            Avatar upload is deferred — the chosen file is previewed locally
+            only and is not saved yet.
+          </span>
         </label>
         <label className="block">
           <span>Service types</span>
@@ -176,7 +236,7 @@ export default function ProviderProfilePage() {
               setProfile({ ...profile, timezone: e.target.value })
             }
           >
-            {TIMEZONES.map((tz) => (
+            {timezoneOptions.map((tz) => (
               <option key={tz} value={tz}>
                 {tz}
               </option>
