@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { ClientsModule, type ClientGrpc } from '@nestjs/microservices';
+import { ClientsModule } from '@nestjs/microservices';
 import {
   DEFAULT_PROVIDER_JOURNEY_GRPC_URL,
   PROVIDER_JOURNEY_GRPC_CLIENT,
@@ -21,44 +21,9 @@ import {
   ProviderJourneyService,
 } from './provider-journey.service';
 import {
-  SERVICE_IDENTITY_MINT_CLIENT,
-  ServiceIdentityProvider,
-  type ServiceIdentityConfig,
-} from './service-identity';
-import { DEFAULT_CORE_AUTH_GRPC_URL } from '../auth/backends';
-import {
   GATEWAY_GRPC_PACKAGES,
   gatewayGrpcClientOptions,
 } from '../grpc/grpc-options';
-
-/**
- * Service-identity mint parameters from the environment (TKT-293j §2,
- * §6). All are env-driven; NOTHING is a code literal here. An unset
- * issuer/subject/tenant/roles leaves the provider unconfigured and it
- * fails closed (no token presented). The issuer carries the SAME
- * value as Core's CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS allowlist
- * entry; a mismatch is a deployment configuration error and surfaces
- * as fail-closed denial at Core's interceptor, never as a literal on
- * either side.
- */
-function serviceIdentityConfigFromEnv(): ServiceIdentityConfig {
-  const subject = (process.env.PROVIDER_JOURNEY_SERVICE_SUBJECT ?? '').trim();
-  const tenantId = (
-    process.env.PROVIDER_JOURNEY_SERVICE_TENANT_ID ?? ''
-  ).trim();
-  const roles = (process.env.PROVIDER_JOURNEY_SERVICE_ROLES ?? '')
-    .split(',')
-    .map((r) => r.trim())
-    .filter((r) => r !== '');
-  return {
-    // The configured service-identity name (the issuer Core's
-    // SubmitEvidence allowlist expects) — env only, never a literal.
-    issuer: (process.env.PROVIDER_JOURNEY_SERVICE_IDENTITY ?? '').trim(),
-    subject,
-    tenantId,
-    roles,
-  };
-}
 
 /**
  * DI shell for the provider-journey translating layer (no domain, proxy only).
@@ -84,24 +49,6 @@ function serviceIdentityConfigFromEnv(): ServiceIdentityConfig {
             process.env.PROVIDER_JOURNEY_GRPC_URL ||
               process.env.CORE_GRPC_URL ||
               DEFAULT_PROVIDER_JOURNEY_GRPC_URL,
-          ),
-      },
-      {
-        // Service-identity mint client (TKT-293j §6): the SAME Core
-        // mesh endpoint (CORE_GRPC_URL) — no new channel, no channel
-        // TLS change; the `csprng.auth.v1` package is the MintServiceIdentity
-        // surface. The mint-endpoint env read
-        // (PROVIDER_JOURNEY_SERVICE_MINT_URL) falls back to the
-        // existing CORE_GRPC_URL so both halves name the same
-        // deployment endpoint.
-        name: SERVICE_IDENTITY_MINT_CLIENT,
-        useFactory: () =>
-          gatewayGrpcClientOptions(
-            GATEWAY_GRPC_PACKAGES.auth,
-            ['csprng', 'auth', 'v1', 'auth.proto'],
-            process.env.PROVIDER_JOURNEY_SERVICE_MINT_URL ||
-              process.env.CORE_GRPC_URL ||
-              DEFAULT_CORE_AUTH_GRPC_URL,
           ),
       },
       {
@@ -139,15 +86,7 @@ function serviceIdentityConfigFromEnv(): ServiceIdentityConfig {
       provide: PROVIDER_JOURNEY_BACKEND,
       useClass: ProviderJourneyGrpcBackend,
     },
-    // The named service-identity seam (TKT-293j §3, §6): acquires the
-    // Core service JWT for the SubmitEvidence route only.
-    {
-      provide: ServiceIdentityProvider,
-      useFactory: (mintClient: ClientGrpc) =>
-        new ServiceIdentityProvider(mintClient, serviceIdentityConfigFromEnv()),
-      inject: [SERVICE_IDENTITY_MINT_CLIENT],
-    },
   ],
-  exports: [ProviderJourneyService, ServiceIdentityProvider],
+  exports: [ProviderJourneyService],
 })
 export class ProviderJourneyModule {}

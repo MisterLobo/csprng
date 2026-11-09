@@ -1268,12 +1268,6 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			NewJWTClaimsTenantInterceptor(JWTClaimsInterceptorConfig{
 				Validate:       authSvc.Validate,
 				AllowedIssuers: authSvc.CoreIssuers,
-				// TKT-293g: the SubmitEvidence service-identity
-				// issuer allowlist, config-supplied (env
-				// CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS,
-				// default the mesh gateway identity) — the
-				// interceptor itself carries no literal.
-				ServiceIdentityIssuers: splitEnvList(config.GetEnv("CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS", "spiffe://mesh/gateway")),
 				Denied:                 authSvc.IsDenied,
 				Enforced:               NewAvailabilityBookingSearchEnforcedMethodSet(),
 				// TKT-332: anonymous SubmitEvidence slug → tenant id,

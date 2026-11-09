@@ -467,6 +467,13 @@ export interface IntakeResponse {
   missing: string[];
   attached: boolean;
   /**
+   * Pending submission record id on the SubmitEvidence POST
+   * response (TKT-331c rename, consumed here in TKT-331d).
+   * Absent on the GET requirement list. Never a membership id
+   * (ADR-040 D6).
+   */
+  submission_id?: string;
+  /**
    * Bare redemption token minted at auto-release (user ruling,
    * TKT-331 parent). Present only on the SubmitEvidence POST
    * response for the EMPTY-set automatic-release path; absent
@@ -490,6 +497,9 @@ export async function fetchIntakeRequirements(): Promise<IntakeResponse> {
 
 /** Submit typed evidence keyed by requirement key (TKT-103f, TKT-103d §2).
  *  Served — TKT-293e (gateway route) / TKT-293d (Core RPC) landed, via the TKT-293f proxy exception.
+ *  The POST response carries the renamed pending-record field
+ *  `submission_id` (TKT-331c producer, this client in TKT-331d);
+ *  no service identity is presented on this path.
  */
 export async function submitIntakeEvidence(
   intakeRequest: IntakeRequest,

@@ -30,9 +30,8 @@ import {
  * intake (TKT-050a) — no browser bearer is required, no token is
  * verified, and the caller's `Authorization` header — present or not —
  * is never consulted as authority. The gateway presents no service
- * identity downstream either (the TKT-293j `ServiceIdentityProvider`
- * acquisition is removed from this path; the provider/env surface is
- * TKT-331d's removal). Tenancy is forced by the gateway origin instead:
+ * identity downstream either: the TKT-293j service-identity acquisition
+ * was removed from this path (TKT-331d). Tenancy is forced by the gateway origin instead:
  * this controller takes the Host-derived `req.tenantSlug` written by
  * `SubdomainMiddleware` (validated by `TenantContextMiddleware`),
  * threads it through `ProviderJourneyCallContext`, and the adapter
