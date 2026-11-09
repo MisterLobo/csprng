@@ -119,6 +119,7 @@ AC3  curl POST same path with tenant_id body member  → exit 0, body contains I
 | TKT-331m | Anonymous-intake abuse controls + pending-record TTL decision (cut by the coverage audit — ADR-040 Deferred row 1 + round-10 TTL deferral, owner security, previously unowned) | draft | — |
 | TKT-331n | D7 Step 6 profile/availability pre-booking obligation — product decision + proof (cut by the coverage audit — Step 6 was partial: surfaces built by 331j/i, obligation undecided) | draft | — |
 | TKT-331o | Forced-tenant config key name + CLI/config surface — ADR-040 Deferred row 2 landing (cut by the coverage audit — 331c proposal unlanded) | draft | — |
+| TKT-331p | Wizard enroll call-site wrapped-keys provisioning (deferred, stage-and-stop) — mirrors the TKT-125l contract at the TKT-331i wizard's enroll call-site (cut by the coverage audit — the wizard stages no export key and provisions no bundle; store/helper landed by 125k/l, `done`) | draft | — |
 
 ## Coverage audit (ADR-040 ruling → owning ticket, 2026-11-09)
 
@@ -177,3 +178,4 @@ Atomic audit of every ADR-040 ruling against the TKT-331 family (read in full, 2
 | docs/tickets/TKT-331m-anonymous-intake-abuse-controls-ttl.md | New child: abuse controls + TTL | — |
 | docs/tickets/TKT-331n-step6-profile-availability-obligation.md | New child: Step-6 obligation decision | — |
 | docs/tickets/TKT-331o-forced-tenant-config-key-landing.md | New child: config-key landing | — |
+| docs/tickets/TKT-331p-wizard-wrapped-keys-provisioning.md | New child: wizard wrapped-keys provisioning | — |
