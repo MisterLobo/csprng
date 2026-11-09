@@ -1,0 +1,104 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: TKT-331e — Redemption-token store (Go-first)
+
+- **Type:** feature
+- **Priority:** P3
+- **Tags:** backend, database, security
+- **Status:** draft
+- **Responsible agent:** project-manager
+- **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
+- **Created:** 2026-11-09
+- **Linked sessions:** `docs/sessions/2026-11-09.md`
+
+## Goal
+
+The D7 Step 1 redemption token has a tenant-scoped store (`tenant_template.provider_redemption_tokens`) created via the Go-first chain, carrying only the token hash (never plaintext) so TKT-331f's approval-send and redemption have a carrier.
+
+## Background / context
+
+[ADR-040 D7 Part 3 Step 1 (round-13 pin)](../adr/ADR-040-unauthenticated-provider-intake.md#L100): store, hash-at-rest, entropy/format, expiry, purpose binding. Verified at HEAD 2026-11-09: zero hits for `provider_redemption` / redemption-token store under `apps/core` (NOT PRESENT TODAY stands); highest migration `000044_tenant_industry_controlled`; parity list ending `000043` (`tenant_tables_test.go:236`); `TenantModels()` at `tenant.go:371`. Token form precedents verified in ADR-040: 32 raw bytes `crypto/rand` base64url (`journey/service.go:88-94`, `bun_repo.go:829`); expiry 168h mirrors `DefaultInviteTTL` (`journey/service.go:36-39`); plaintext-token precedent `models/invitation_bun.go:20` is a **deliberate deviation** — this store hashes. Parent: [TKT-331](TKT-331-adr040-unauthenticated-provider-intake-parent.md).
+
+## Scope
+
+- In scope:
+  - `models.ProviderRedemptionToken` Bun struct + `TenantModels()` registration + `models_test.go` order entry.
+  - Rendered `migrate diff` up/down at slot **next free after TKT-331a's** (≥ 000046 if 331a takes 000045; verify free at implementation start) + parity entry + ERD refresh.
+  - Columns per D7 Step 1 exactly: `id` uuid PK `default:gen_random_uuid()`; `submission_key` text NOT NULL; `email_lookup` text NOT NULL; `token_hash` text (SHA-256 hex) NOT NULL UNIQUE; `expires_at` timestamptz NOT NULL; `consumed_at` timestamptz NULL; `created_at` timestamptz NOT NULL `default:now()`. **No `requirement_set_key` column** (round-15 pin: the pending record remains the sole requirement-set carrier).
+  - Unit tests: registration, parity, hash-only invariant (no plaintext column), single-use fields present.
+- Out of scope / non-goals:
+  - Mint/send/redeem logic (TKT-331f).
+  - `updated_at` (not in the ADR-040 column list; adding it needs a Decision log row with reasoning, not silent adoption).
+  - Any `tenant_id` column (tenant schema binds tenancy, as TKT-331a).
+
+### Scope boundary (interfaces consumed)
+
+| Interface | This ticket owns | Other ticket owns |
+|---|---|---|
+| Token-store shape | Model, registration, SQL, parity, tests | TKT-331f mints/rotates/redeems against these columns; any column change is recorded here |
+| Migration slot | Next free after TKT-331a's landing slot | TKT-331a's slot claim precedes this one by landing order |
+| `TransitClient.DecryptEmail` (`openbao/email_encrypt.go:77`) | Not used here | TKT-331f owns decrypt-at-send |
+
+## Implementation details
+
+- **Model (committed):** `ProviderRedemptionToken`, fields exactly per the column list above; `token_hash` UNIQUE; `consumed_at` nullable (the single-use invalidator — rotation sets `consumed_at = now()` on prior unconsumed rows, per D7 Step 2); no `requirement_set_key`.
+- **Go-first (committed):** model → `TenantModels()` → `migrate diff` rendered SQL (up + down, `WHY` comment) → same commit → parity entry in `tenant_tables_test.go` → ERD refresh.
+- **Format (committed):** token-hash column stores SHA-256 hex of the raw token; the raw token's generation (32B `crypto/rand` base64url) is TKT-331f's, pinned here as the consumer contract.
+- Boundary: TKT-331f copies `submission_key`/`email_lookup` onto the row at mint; this ticket only declares the columns.
+
+## Plan
+
+1. Write the model; register; update `models_test.go`.
+2. Verify slot; `migrate diff`; parity entry; ERD refresh.
+3. Unit tests: registration, parity, invariants.
+4. QA gate (owner: testing + QA agents + team lead): run the ticket's scoped suite with coverage (`go test ./... -coverprofile=coverage.out`, `go tool cover -func=coverage.out`), run static analysis (`go vet ./...`), and **have the team lead perform the code review** — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`.
+5. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-09 | Hash-at-rest (SHA-256 hex), deliberate deviation from the plaintext invitation precedent | A leaked token table must not leak redeemable tokens; `invitation_bun.go:20` plaintext is the named anti-precedent. | Plaintext custody — rejected: at-rest exposure of a bearer. |
+| 2026-11-09 | No `requirement_set_key` on the token row | Round-15 pin: the pending record is the sole requirement-set carrier; the redemption compares only `submission_key`/`email_lookup`. | Copying it — rejected: second carrier that can drift from the pending record. |
+| 2026-11-09 | Rotation invalidates via `consumed_at`, one mechanism only | D7 Step 2 names `consumed_at` as the single invalidator; inventing a second (e.g. a generation counter) creates two truths. | `generation` column — rejected: unneeded second mechanism. |
+
+## Acceptance criteria
+
+- [ ] AC1 — Registration: `go test ./apps/core/internal/models/ -run TestQualifiedTenantTableNames` → exit 0; `grep -n 'ProviderRedemptionToken' apps/core/internal/models/tenant.go` → exit 0.
+- [ ] AC2 — Migration: `ls apps/core/migrations/ | grep 'provider_redemption_tokens'` lists both `.up.sql` and `.down.sql`; `grep -n 'WHY' apps/core/migrations/*provider_redemption_tokens.up.sql` → exit 0.
+- [ ] AC3 — Parity: `grep -n 'provider_redemption_tokens' apps/core/internal/provision/tenant_tables_test.go` → exit 0; `go test ./apps/core/internal/provision/ -run <parity test name verbatim>` → exit 0.
+- [ ] AC4 — Column exactness: `grep -n 'requirement_set_key' apps/core/internal/models/provider_redemption_token.go` → exit 1; `grep -n 'token_hash' apps/core/internal/models/provider_redemption_token.go` → exit 0.
+- [ ] AC5 — Static gate: `go vet ./...` in `apps/core` → exit 0.
+
+## Verification
+
+```
+AC1  go test ./apps/core/internal/models/ -run TestQualifiedTenantTableNames  → exit 0
+AC2  ls + grep WHY  → both files, WHY matched
+AC3  parity test  → exit 0
+AC4  grep requirement_set_key  → exit 1;  grep token_hash  → ≥1 match
+AC5  go vet ./...  → exit 0
+```
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-11-09 | project-manager | Ticket cut: `docs/tickets/TKT-331e-redemption-token-store.md` + index row | draft; commit SHA recorded at close |
+
+## Risks / open questions
+
+- Slot depends on TKT-331a's landing slot; record the actual number here at implementation.
+- A UNIQUE `token_hash` on a high-entropy 256-bit hash is collision-safe in practice; note it if a reviewer asks.
+
+## Files touched (TKT-331e)
+
+| File | Change | Commit |
+| ---- | ------ | ------ |
+| apps/core/internal/models/provider_redemption_token.go (or model's home) | New Bun model | this commit |
+| apps/core/internal/models/tenant.go | `TenantModels()` entry | this commit |
+| apps/core/internal/models/models_test.go | Order-list entry | this commit |
+| apps/core/migrations/*provider_redemption_tokens.up.sql / .down.sql | Rendered SQL | this commit |
+| apps/core/internal/provision/tenant_tables_test.go | Parity entry | this commit |
+| docs/architecture/schema-erd.md | ERD refresh | this commit |
+| docs/tickets/TKT-331e-redemption-token-store.md | This ticket | this commit |
