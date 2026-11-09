@@ -5,8 +5,8 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** backend, security, architecture
-- **Status:** draft
-- **Responsible agent:** project-manager
+- **Status:** open
+- **Responsible agent:** backend-dev
 - **Agents (lifecycle):** project-manager (PM, author/cutter); backend-dev (pending, implementer); backend-testing (pending, testing); devops-qa (pending, QA); backend-lead (pending, closer)
 - **Created:** 2026-11-09
 - **Linked sessions:** `docs/sessions/2026-11-09.md`
@@ -123,6 +123,7 @@
 | 2026-11-09 | Pass-2 fix 6: fate of the two legacy intake tests named in Plan and AC | Verified by execution at HEAD: `TestCoreGetIntakeRequirementsDefaultSet` and `TestCoreGetIntakeRequirementsNilEngine` both PASS today (`intake_test.go:18,41`). `DefaultSet` asserts the retired platform-default posture, so it is RETIRED (deleted) per AC6; `NilEngine` is RETIRED (deleted) as subsumed by AC7's `NilDeps`, which covers nil Engine and nil reader separately. Both deletions land in the same change as the new named tests (Plan step 3, AC6, AC7) | Leaving the old tests to the implementer's discretion (rejected: `DefaultSet` would fail post-fix and an implementer could "fix" it by weakening the new posture); keeping `NilEngine` (rejected: duplicate nil-Engine coverage with a stale no-tenancy premise) |
 | 2026-11-09 | Promotion pass counter = 2 for this fix pass (technical HOLD B-, fixes 1-6) | Pass 1 technical verdict was HOLD grade B- (below the B- floor boundary for acceptance, a fix-pass HOLD not a rejection); this pass applies exactly that lane's numbered fix set 1-6, ticket text only (draft, no AC ticks, no code), each fix verified by execution at HEAD `541bebb88a` | Applying lifecycle or out-of-lane fixes (rejected: fix pass is scoped to the holding lane's blockers only) |
 | 2026-11-09 | Reparented TKT-333 → TKT-331k, lettered child of parent TKT-331 (file rename `TKT-331k-tenant-vertical-get-intake-requirements.md`; Status stays draft, no AC ticked, no code) | Next free letter after 331h/331i/331j verified by `ls docs/tickets/TKT-331*` (331k). This row supersedes the "Cut as TKT-333" row above (kept, append-only). The tenant-vertical GET belongs in the 331 family alongside its sibling 331h–331j intake slices; as a lettered child it shares numeric 331 by design (the uniqueness gate excludes lettered children) and 333 is gone | Top-level TKT-333 — rejected: it sits outside the family whose intake slices it mirrors. Rewriting the cut rows or the historical cut commit `541bebb88a` (which keeps `Refs: TKT-333`) — rejected: decision logs and landed history are append-only; the reparenting is recorded here and in the parent's subticket map + README instead |
+| 2026-11-09 | Promoted draft to open on pass-2 dual ACCEPT (promotion pass 2 of max 10): technical ACCEPT grade A-, lifecycle ACCEPT at HEAD 7ce03d28b, fix SHA 75231606d, reparent SHA 7ce03d28b, transcripts deleg_aa1dca36 | Both lanes verified all pass-1 fixes by execution at HEAD (AC5 executable-only count plus named spec case, AC8 cut-SHA diff plus refusal-string grep, AC9 Box 4 cover floor, Plan step 5 scope alignment, AC1-AC4 and AC7 PASS counts in command, legacy test fate) and the worse-lane rule governs, so dual ACCEPT promotes; Responsible agent backend-dev per roster implementer, no AC ticked, no code | Holding in draft (rejected: both lanes ACCEPT and the B-minus floor is met at grade A-); promoting without the audit verdict row (rejected: the header alone cannot show the pre-flight happened) |
 
 ## Acceptance criteria
 
@@ -159,6 +160,7 @@ Commands run and their evidence (implementer pastes outputs at close):
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary, coverage %> |
+| 2026-11-09 | project-manager | Promotion: pass-2 dual ACCEPT at HEAD 7ce03d28b | Technical ACCEPT grade A- and lifecycle ACCEPT, transcripts deleg_aa1dca36; fix 75231606d, reparent 7ce03d28b; Status draft to open, README mirrored, no AC ticked, no code |
 | <YYYY-MM-DD> | <qa agent> | Static gate: `go vet ./...` | <exit 0, no findings> |
 | <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings, each with its evidence> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `<doc-integrity command>`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten; `(est.)` sections untouched> |
