@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
@@ -276,5 +277,130 @@ func TestNatsEndToEndOutboxRowToSync(t *testing.T) {
 	}
 	if !msg.acked || graph.vertices != 1 {
 		t.Fatalf("end-to-end must sync + ack: acked=%v vertices=%d", msg.acked, graph.vertices)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// TKT-339: pull subscribe (regression for "n must use pull subscribe")
+// ---------------------------------------------------------------------------
+
+func TestConsumerConfigIsPull(t *testing.T) {
+	cfg := ConsumerConfig()
+	if cfg.DeliverSubject != "" {
+		t.Fatalf("DeliverSubject = %q, want empty (pull consumer)", cfg.DeliverSubject)
+	}
+	if cfg.AckPolicy != nats.AckExplicitPolicy {
+		t.Fatalf("AckPolicy = %v, want AckExplicitPolicy", cfg.AckPolicy)
+	}
+	if cfg.MaxDeliver != 3 {
+		t.Fatalf("MaxDeliver = %d, want 3", cfg.MaxDeliver)
+	}
+	if cfg.AckWait != 30*time.Second {
+		t.Fatalf("AckWait = %v, want 30s", cfg.AckWait)
+	}
+	if cfg.Durable != ConsumerName {
+		t.Fatalf("Durable = %q, want %q", cfg.Durable, ConsumerName)
+	}
+}
+
+// fakeConsumerJS implements consumerJS only — it has no Subscribe method,
+// so a push bind against the pull consumer cannot compile against it.
+type fakeConsumerJS struct {
+	pullSubj   string
+	pullDur    string
+	pullCalled bool
+	pullErr    error
+}
+
+func (f *fakeConsumerJS) AddConsumer(string, *nats.ConsumerConfig, ...nats.JSOpt) (*nats.ConsumerInfo, error) {
+	return &nats.ConsumerInfo{}, nil
+}
+
+func (f *fakeConsumerJS) UpdateConsumer(string, *nats.ConsumerConfig, ...nats.JSOpt) (*nats.ConsumerInfo, error) {
+	return &nats.ConsumerInfo{}, nil
+}
+
+func (f *fakeConsumerJS) PullSubscribe(subj, durable string, _ ...nats.SubOpt) (*nats.Subscription, error) {
+	f.pullCalled = true
+	f.pullSubj = subj
+	f.pullDur = durable
+	if f.pullErr != nil {
+		return nil, f.pullErr
+	}
+	return nil, errors.New("fake: no subscription")
+}
+
+func TestRunConsumerUsesPullSubscribe(t *testing.T) {
+	ctx := context.Background()
+	fake := &fakeConsumerJS{pullErr: errors.New("pull bind refused")}
+	_, _, graph := baseDeps(t)
+	newDeps := func(_ context.Context, _ string) (Deps, func(), error) {
+		deps, _, _ := baseDeps(t)
+		return deps, func() {}, nil
+	}
+	_ = graph
+	err := RunConsumer(ctx, fake, newDeps)
+	if err == nil {
+		t.Fatal("RunConsumer must surface the PullSubscribe failure")
+	}
+	if !fake.pullCalled {
+		t.Fatal("RunConsumer must bind via PullSubscribe")
+	}
+	if fake.pullSubj != StreamSubjects[0] || fake.pullDur != ConsumerName {
+		t.Fatalf("PullSubscribe subj=%q durable=%q, want %q/%q", fake.pullSubj, fake.pullDur, StreamSubjects[0], ConsumerName)
+	}
+	if !errors.Is(err, fake.pullErr) && err.Error() == "" {
+		t.Fatalf("subscribe error must wrap the pull failure: %v", err)
+	}
+}
+
+// fakePullSub replays scripted Fetch results, then honours ctx cancellation
+// via the caller's loop: after the script is exhausted it returns
+// ErrTimeout until ctx is done.
+type fakePullSub struct {
+	batches [][]*nats.Msg
+	idx     int
+	drained bool
+}
+
+func (f *fakePullSub) Fetch(_ int, _ ...nats.PullOpt) ([]*nats.Msg, error) {
+	if f.idx < len(f.batches) {
+		b := f.batches[f.idx]
+		f.idx++
+		if b == nil {
+			return nil, nats.ErrTimeout
+		}
+		return b, nil
+	}
+	return nil, nats.ErrTimeout
+}
+
+func (f *fakePullSub) Drain() error { f.drained = true; return nil }
+
+func TestRunPullLoopDispatchesFetchedMessages(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	msg := &nats.Msg{Subject: SubjectFor("acme"), Data: activationPayload(t, testProviderID(t), "acme"), Header: nats.Header{TenantIDHeader: []string{"acme"}}}
+	sub := &fakePullSub{batches: [][]*nats.Msg{nil, {msg}}}
+	var got []*nats.Msg
+	done := make(chan error, 1)
+	go func() {
+		done <- runPullLoop(ctx, sub, func(m *nats.Msg) {
+			got = append(got, m)
+			cancel()
+		})
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runPullLoop: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("runPullLoop did not return after ctx cancel")
+	}
+	if len(got) != 1 || got[0] != msg {
+		t.Fatalf("handler must receive exactly the fetched message, got %d", len(got))
+	}
+	if !sub.drained {
+		t.Fatal("runPullLoop must drain the subscription on ctx cancel")
 	}
 }

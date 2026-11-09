@@ -421,11 +421,56 @@ func settleError(msg ActivatedMessage, providerID uuid.UUID, err error) error {
 	return msg.Nak()
 }
 
+// consumerJS is the minimal JetStream surface RunConsumer needs: ensure
+// the durable consumer, then bind it as a pull subscription. It deliberately
+// has no Subscribe method, so a push bind against the pull consumer no
+// longer compiles. nats.JetStreamContext satisfies it.
+type consumerJS interface {
+	AddConsumer(stream string, cfg *nats.ConsumerConfig, opts ...nats.JSOpt) (*nats.ConsumerInfo, error)
+	UpdateConsumer(stream string, cfg *nats.ConsumerConfig, opts ...nats.JSOpt) (*nats.ConsumerInfo, error)
+	PullSubscribe(subj, durable string, opts ...nats.SubOpt) (*nats.Subscription, error)
+}
+
+// pullSubscription is the minimal pull-subscription surface the fetch loop
+// needs. *nats.Subscription satisfies it.
+type pullSubscription interface {
+	Fetch(batch int, opts ...nats.PullOpt) ([]*nats.Msg, error)
+	Drain() error
+}
+
+// runPullLoop is the pull fetch loop: it fetches one message at a time and
+// dispatches each to handle. ErrTimeout (no message within the wait) just
+// continues the loop; any other fetch error is returned. It returns nil
+// once ctx is cancelled, after draining the subscription.
+func runPullLoop(ctx context.Context, sub pullSubscription, handle func(*nats.Msg)) error {
+	for {
+		select {
+		case <-ctx.Done():
+			if err := sub.Drain(); err != nil {
+				logLine("provider.activated consumer drain: %v", err)
+			}
+			return nil
+		default:
+		}
+		msgs, err := sub.Fetch(1, nats.MaxWait(1*time.Second))
+		if err != nil {
+			if errors.Is(err, nats.ErrTimeout) {
+				continue
+			}
+			return fmt.Errorf("providersync: fetch %q: %w", ConsumerName, err)
+		}
+		for _, m := range msgs {
+			handle(m)
+		}
+	}
+}
+
 // RunConsumer is the consumer goroutine body: it ensures the durable
-// consumer provider-activated-core on the PROVIDER stream, subscribes, and
-// dispatches each message to HandleProviderActivated with fresh Deps from
-// newDeps. It returns when ctx is cancelled (subscription drained).
-func RunConsumer(ctx context.Context, js nats.JetStreamContext, newDeps func(ctx context.Context, tenantID string) (Deps, func(), error)) error {
+// consumer provider-activated-core on the PROVIDER stream, binds it as a
+// pull subscription, and fetches each message to HandleProviderActivated
+// with fresh Deps from newDeps. It returns when ctx is cancelled
+// (subscription drained).
+func RunConsumer(ctx context.Context, js consumerJS, newDeps func(ctx context.Context, tenantID string) (Deps, func(), error)) error {
 	if js == nil {
 		return errors.New("providersync: jetstream context is nil")
 	}
@@ -438,7 +483,11 @@ func RunConsumer(ctx context.Context, js nats.JetStreamContext, newDeps func(ctx
 			return fmt.Errorf("providersync: ensure consumer %q: %w", ConsumerName, updateErr)
 		}
 	}
-	sub, err := js.Subscribe(StreamSubjects[0], func(m *nats.Msg) {
+	sub, err := js.PullSubscribe(StreamSubjects[0], ConsumerName, nats.BindStream(StreamName))
+	if err != nil {
+		return fmt.Errorf("providersync: subscribe %q: %w", ConsumerName, err)
+	}
+	return runPullLoop(ctx, sub, func(m *nats.Msg) {
 		deps, cleanup, depsErr := newDepsDeps(ctx, m, newDeps)
 		if depsErr != nil {
 			logLine("provider.activated deps build failed: %v", depsErr)
@@ -447,15 +496,7 @@ func RunConsumer(ctx context.Context, js nats.JetStreamContext, newDeps func(ctx
 		}
 		_ = HandleProviderActivated(ctx, deps, natsActivatedMessage{m: m})
 		cleanup()
-	}, nats.Durable(ConsumerName), nats.BindStream(StreamName))
-	if err != nil {
-		return fmt.Errorf("providersync: subscribe %q: %w", ConsumerName, err)
-	}
-	<-ctx.Done()
-	if err := sub.Drain(); err != nil {
-		logLine("provider.activated consumer drain: %v", err)
-	}
-	return nil
+	})
 }
 
 // newDepsDeps peeks the message's tenant (payload first, header second)
