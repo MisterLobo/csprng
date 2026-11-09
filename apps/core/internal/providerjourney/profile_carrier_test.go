@@ -106,6 +106,45 @@ func TestProviderProfileRPCWiring(t *testing.T) {
 	require.Equal(t, saved, got)
 }
 
+// TestProfileCarrier_GetWizardRoleLegs pins the GetProviderProfile
+// legs the Save test (TestProfileCarrier_WizardRoleLegs) does not:
+// the profile GET 403 reproduction. The GET carrier runs the same
+// authorize() as Save (profile_carrier.go:48), so a wizard caller
+// carrying the provider-side role minted by the independent enroll
+// reads its profile back, while a consumer-shaped JWT is denied
+// with PermissionDenied "provider role required" — the exact
+// gateway 403 (provider-journey.service.ts:182-187 maps
+// PERMISSION_DENIED to HTTP 403). If the GET path ever binds a
+// different check than Save, this test — not Save's — fails.
+func TestProfileCarrier_GetWizardRoleLegs(t *testing.T) {
+	svc, _ := carrierSvc(t, authz.NewInMemoryProfileStore())
+
+	// Seed via the provider-side leg (the wizard Save path).
+	_, err := svc.SaveProviderProfile(
+		ctxFor("tenant-a", "user-1", authz.RoleIndependent),
+		&providerv1.SaveProviderProfileRequest{DisplayName: "Dr. Ada"},
+	)
+	require.NoError(t, err)
+
+	// Wizard caller GET: provider-side role reads its own profile.
+	got, err := svc.GetProviderProfile(
+		ctxFor("tenant-a", "user-1", authz.RoleIndependent),
+		&providerv1.GetProviderProfileRequest{},
+	)
+	require.NoError(t, err)
+	require.Equal(t, "Dr. Ada", got.GetDisplayName())
+
+	// Consumer-shaped JWT GET: denied, never a silent pass.
+	_, err = svc.GetProviderProfile(
+		ctxFor("tenant-a", "user-2", authz.RoleConsumer),
+		&providerv1.GetProviderProfileRequest{},
+	)
+	st, ok := status.FromError(err)
+	require.True(t, ok)
+	require.Equal(t, codes.PermissionDenied, st.Code())
+	require.Equal(t, "provider role required", st.Message())
+}
+
 // TestProfileCarrier_WizardRoleLegs pins the SaveProviderProfile
 // PERMISSION_DENIED reproduction (request_id f1c0a3a8): the
 // wizard-authenticated caller carries the provider-side role its
