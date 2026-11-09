@@ -4,7 +4,7 @@
 - **Type:** bugfix
 - **Priority:** P2
 - **Tags:** backend, bugfix, search
-- **Status:** draft
+- **Status:** in-progress
 - **Responsible agent:** backend-dev
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-10
@@ -96,14 +96,33 @@ A provider who saves their profile becomes searchable under their real profile: 
 
 ## Verification
 
+Implementer evidence (backend-dev lane, 2026-11-10; QA/review + close pending — AC boxes left unticked for the lead):
+
 ```
-<commands run and their evidence, e.g. `npx nx run @csprng/web:test` — output summary.>
+$ CSPRNG_RLS_TEST_DATABASE_URL='postgres://csprngtest_app:***@localhost:15432/csprngtest?sslmode=disable' go test ./internal/providerjourney/ -run 'TestRearmActivationOutbox' -count=1 -v  (apps/core)
+--- PASS: TestRearmActivationOutbox (0.26s)   (exit 0 — AC1; venue 15432 probed OPEN before use, pgtest pod scheduled)
+(SELECT count(*) assert inside the test: exactly 1 outbox row after both arms)
+
+$ go test ./internal/providerjourney/ -run 'TestSaveProviderProfileDefersWhenResyncUnavailable' -count=1 -v
+--- PASS: TestSaveProviderProfileDefersWhenResyncUnavailable (0.00s)   (exit 0 — AC2; stderr shows the deferred log line for the erroring seam)
+
+$ rg -n 'rearmActivationOutbox' internal/providerjourney/profile_carrier.go  → 3 matches (call site :108, doc :120, def :131) (AC3)
+$ rg -n 'ON CONFLICT \(provider_id\) DO UPDATE' internal/providerjourney/profile_carrier.go  → :141 (AC3)
+
+$ go vet ./internal/providerjourney/  → exit 0, no findings (AC4)
+$ gofmt -l internal/providerjourney/profile_carrier.go internal/providerjourney/profile_resync_test.go  → empty (AC4)
+
+$ go test ./internal/providerjourney/ -count=1  → ok (exit 0 — AC5; hermetic run, venue test skips loudly without the DSN)
+Hermetic coverage 63.8% total; rearmActivationOutbox 0% in the hermetic
+run BY DESIGN (venue test is its only caller — it PASSed with the DSN above).
 ```
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-11-10 | project-manager | Ticket cut: `docs/tickets/TKT-344-profile-save-resync-searchability.md` + index row | draft; cut from the new-provider debug brief (active-but-unsearchable provider) |
+| 2026-11-10 | backend-dev (implementer) | Implementation: outbox re-arm on profile save + venue/hermetic tests | `5cd3a145641d46a43173e103753125f806257b1e fix(core): re-arm activation sync on profile save (TKT-344)` — Verification evidence above; team-lead code review + doc-integrity gate + close remain pending |
 
 ## Risks / open questions
 
@@ -115,7 +134,7 @@ A provider who saves their profile becomes searchable under their real profile: 
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| `docs/tickets/TKT-344-profile-save-resync-searchability.md` | This ticket | — |
-| `docs/tickets/README.md` | Index row (draft) | — |
-| `apps/core/internal/providerjourney/profile_carrier.go` | Re-arm call + helper (planned) | — |
-| `apps/core/internal/providerjourney/profile_carrier_test.go` (or new `profile_resync_test.go`) | Tests (planned) | — |
+| `docs/tickets/TKT-344-profile-save-resync-searchability.md` | This ticket (cut, evidence) | `dcb23e752aa39db0d1cb75f01256534a3f3a3312` (cut); docs commit in this pass |
+| `docs/tickets/README.md` | Index row mirrored (draft → in-progress) | `dcb23e752aa39db0d1cb75f01256534a3f3a3312`; docs commit in this pass |
+| `apps/core/internal/providerjourney/profile_carrier.go` | Post-upsert re-arm + `rearmActivationOutbox` helper | `5cd3a145641d46a43173e103753125f806257b1e` |
+| `apps/core/internal/providerjourney/profile_resync_test.go` | Venue + deferral tests | `5cd3a145641d46a43173e103753125f806257b1e` |
