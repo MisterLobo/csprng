@@ -116,6 +116,50 @@ describe('provider-journey client (TKT-293c)', () => {
     expect(capturedCalls[1].body).toBe(JSON.stringify(profile));
   });
 
+  it('TestAvailabilityCallsSendBearer — list + block/override CRUD attach Authorization: ***', async () => {
+    const block = {
+      name: 'Mon AM',
+      day_of_week: 0,
+      start_local: '09:00',
+      end_local: '17:00',
+      timezone: 'America/New_York',
+      buffer_minutes: 0,
+      is_active: true,
+    };
+    const override = {
+      start_date: '2026-11-01',
+      end_date: '2026-11-02',
+      timezone: 'America/New_York',
+      is_blocking: true,
+    };
+
+    await providerApi.listAvailability('core-jwt-1');
+    await providerApi.createBlock(block, 'core-jwt-1', 'idem-1');
+    await providerApi.updateBlock('b1', block, 'core-jwt-1', 'idem-2');
+    await providerApi.deleteBlock('b1', 'core-jwt-1', 'idem-3');
+    await providerApi.createOverride(override, 'core-jwt-1', 'idem-4');
+    await providerApi.updateOverride('o1', override, 'core-jwt-1', 'idem-5');
+    await providerApi.deleteOverride('o1', 'core-jwt-1', 'idem-6');
+
+    expect(capturedCalls).toHaveLength(7);
+    for (const call of capturedCalls) {
+      expect(call.headers['Authorization']).toBe('Bearer core-jwt-1');
+    }
+    expect(capturedCalls[0].url).toBe(
+      '/api/provider-journey/provider/availability',
+    );
+    expect(capturedCalls[0].method).toBe('GET');
+    expect(capturedCalls[1].method).toBe('POST');
+    expect(capturedCalls[2].method).toBe('PATCH');
+    expect(capturedCalls[3].method).toBe('DELETE');
+    expect(capturedCalls[4].method).toBe('POST');
+    expect(capturedCalls[5].method).toBe('PATCH');
+    expect(capturedCalls[6].method).toBe('DELETE');
+    // Idempotency keys survive the bearer insertion (not swallowed by it).
+    expect(capturedCalls[1].headers['Idempotency-Key']).toBe('idem-1');
+    expect(capturedCalls[4].headers['Idempotency-Key']).toBe('idem-4');
+  });
+
   it('TestAcceptInviteSendsBearer — acceptInvite attaches Authorization: ***', async () => {
     await providerApi.acceptInvite('tok-1', 'cmVjb3Jk', 'core-jwt-1');
 

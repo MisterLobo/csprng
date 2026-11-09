@@ -254,60 +254,79 @@ export const providerApi = {
   },
 
   // Availability list/settings.
-  async listAvailability(): Promise<AvailabilityList> {
+  async listAvailability(bearer?: string | null): Promise<AvailabilityList> {
     return request<AvailabilityList>('/provider/availability', {
       method: 'GET',
+      bearer,
     });
   },
-  async getSettings(): Promise<ProviderSettings> {
+  async getSettings(bearer?: string | null): Promise<ProviderSettings> {
     return request<ProviderSettings>('/provider/settings', {
       method: 'GET',
+      bearer,
     });
   },
-  async saveSettings(settings: ProviderSettings): Promise<ProviderSettings> {
+  async saveSettings(
+    settings: ProviderSettings,
+    bearer?: string | null,
+  ): Promise<ProviderSettings> {
     return request<ProviderSettings>('/provider/settings', {
       method: 'PUT',
       body: settings,
+      bearer,
     });
   },
 
   // Blocks.
-  async listBlocks(): Promise<AvailabilityBlock[]> {
-    const res = await this.listAvailability();
+  async listBlocks(bearer?: string | null): Promise<AvailabilityBlock[]> {
+    const res = await this.listAvailability(bearer);
     return res.blocks ?? [];
   },
-  async listAvailabilityBlocks(): Promise<AvailabilityBlock[]> {
-    return this.listBlocks();
+  async listAvailabilityBlocks(
+    bearer?: string | null,
+  ): Promise<AvailabilityBlock[]> {
+    return this.listBlocks(bearer);
   },
-  async getBlock(id: string): Promise<AvailabilityBlock> {
+  async getBlock(
+    id: string,
+    bearer?: string | null,
+  ): Promise<AvailabilityBlock> {
     return request<AvailabilityBlock>(
       `/provider/availability/blocks/${encode(id)}`,
       {
         method: 'GET',
+        bearer,
       },
     );
   },
   async createBlock(
     block: AvailabilityBlock,
+    bearer?: string | null,
     idempotencyKey?: string,
   ): Promise<AvailabilityBlock> {
     return request<AvailabilityBlock>('/provider/availability/blocks', {
       method: 'POST',
       body: block,
+      bearer,
       idempotencyKey,
     });
   },
   async createAvailabilityBlock(
     block: AvailabilityBlock,
+    bearer?: string | null,
   ): Promise<AvailabilityBlock> {
-    return this.createBlock(block);
+    return this.createBlock(block, bearer);
   },
-  async addBlock(block: AvailabilityBlock): Promise<AvailabilityBlock> {
-    return this.createBlock(block);
+  async addBlock(
+    block: AvailabilityBlock,
+    bearer?: string | null,
+  ): Promise<AvailabilityBlock> {
+    return this.createBlock(block, bearer);
   },
   async updateBlock(
     id: string,
     block: AvailabilityBlock,
+    bearer?: string | null,
     idempotencyKey?: string,
   ): Promise<AvailabilityBlock> {
     return request<AvailabilityBlock>(
@@ -315,6 +334,7 @@ export const providerApi = {
       {
         method: 'PATCH',
         body: block,
+        bearer,
         idempotencyKey,
       },
     );
@@ -322,48 +342,61 @@ export const providerApi = {
   async updateAvailabilityBlock(
     id: string,
     block: AvailabilityBlock,
+    bearer?: string | null,
   ): Promise<AvailabilityBlock> {
-    return this.updateBlock(id, block);
+    return this.updateBlock(id, block, bearer);
   },
   async editBlock(
     id: string,
     block: AvailabilityBlock,
+    bearer?: string | null,
   ): Promise<AvailabilityBlock> {
-    return this.updateBlock(id, block);
+    return this.updateBlock(id, block, bearer);
   },
   async deleteBlock(
     id: string,
+    bearer?: string | null,
     idempotencyKey?: string,
   ): Promise<{ deleted: boolean }> {
     return request<{ deleted: boolean }>(
       `/provider/availability/blocks/${encode(id)}`,
       {
         method: 'DELETE',
+        bearer,
         idempotencyKey,
       },
     );
   },
-  async deleteAvailabilityBlock(id: string): Promise<{ deleted: boolean }> {
-    return this.deleteBlock(id);
+  async deleteAvailabilityBlock(
+    id: string,
+    bearer?: string | null,
+  ): Promise<{ deleted: boolean }> {
+    return this.deleteBlock(id, bearer);
   },
-  async removeBlock(id: string): Promise<{ deleted: boolean }> {
-    return this.deleteBlock(id);
+  async removeBlock(
+    id: string,
+    bearer?: string | null,
+  ): Promise<{ deleted: boolean }> {
+    return this.deleteBlock(id, bearer);
   },
 
   // Overrides.
   async createOverride(
     ov: AvailabilityOverride,
+    bearer?: string | null,
     idempotencyKey?: string,
   ): Promise<AvailabilityOverride> {
     return request<AvailabilityOverride>('/provider/availability/overrides', {
       method: 'POST',
       body: ov,
+      bearer,
       idempotencyKey,
     });
   },
   async updateOverride(
     id: string,
     ov: AvailabilityOverride,
+    bearer?: string | null,
     idempotencyKey?: string,
   ): Promise<AvailabilityOverride> {
     return request<AvailabilityOverride>(
@@ -371,18 +404,21 @@ export const providerApi = {
       {
         method: 'PATCH',
         body: ov,
+        bearer,
         idempotencyKey,
       },
     );
   },
   async deleteOverride(
     id: string,
+    bearer?: string | null,
     idempotencyKey?: string,
   ): Promise<{ deleted: boolean }> {
     return request<{ deleted: boolean }>(
       `/provider/availability/overrides/${encode(id)}`,
       {
         method: 'DELETE',
+        bearer,
         idempotencyKey,
       },
     );

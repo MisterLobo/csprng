@@ -7,6 +7,7 @@ import {
   type AvailabilityBlock,
 } from '@/lib/provider-journey/api';
 import { mintIdempotencyKey } from '@/lib/booking/idempotency';
+import { getCachedToken } from '@/lib/token-store';
 
 export const MOBILE_EDITOR_VIEWPORT_WIDTH = 480;
 
@@ -40,7 +41,7 @@ export function MobileAvailabilityEditor() {
   async function reload() {
     setLoading(true);
     try {
-      setBlocks(await providerApi.listBlocks());
+      setBlocks(await providerApi.listBlocks(getCachedToken()));
     } catch (err) {
       setError(
         err instanceof JourneyApiError ? err.message : 'Unable to load.',
@@ -54,7 +55,7 @@ export function MobileAvailabilityEditor() {
     reload();
   }, []);
 
-  async function onSubmit(event: React.FormEvent) {
+  async function onSubmit(event: React.SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     try {
       const key = mintIdempotencyKey();
@@ -62,10 +63,11 @@ export function MobileAvailabilityEditor() {
         await providerApi.updateBlock(
           editingId,
           { ...form, id: editingId },
+          getCachedToken(),
           key,
         );
       } else {
-        await providerApi.createBlock(form, key);
+        await providerApi.createBlock(form, getCachedToken(), key);
       }
       setForm(emptyBlock());
       setEditingId(null);
@@ -80,7 +82,7 @@ export function MobileAvailabilityEditor() {
   async function onDelete(id?: string) {
     if (!id) return;
     const key = mintIdempotencyKey();
-    await providerApi.deleteBlock(id, key);
+    await providerApi.deleteBlock(id, getCachedToken(), key);
     await reload();
   }
 

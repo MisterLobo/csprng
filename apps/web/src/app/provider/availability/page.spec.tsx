@@ -9,6 +9,7 @@ function TestProviders({ children }: { children: ReactNode }) {
 }
 
 import ProviderAvailabilityPage from './page';
+import { setCachedToken } from '@/lib/token-store';
 
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -61,7 +62,11 @@ function errorResponse(status: number, code: string) {
 }
 
 describe('provider availability page (TKT-155a)', () => {
-  afterEach(() => jest.resetAllMocks());
+  beforeEach(() => setCachedToken('core-jwt-1'));
+  afterEach(() => {
+    jest.resetAllMocks();
+    setCachedToken(null);
+  });
 
   it('AC1: a saved block renders as a row with its provider-local timezone label', async () => {
     const fetchMock = jest.fn(async () =>
@@ -76,6 +81,14 @@ describe('provider availability page (TKT-155a)', () => {
     );
 
     await waitFor(() => expect(screen.getByTestId('block-row')).toBeTruthy());
+    // TKT-336: the list request carries the cached bearer (direct-gateway
+    // mode has no proxy cookie to attach it).
+    const listCall = callsOf(fetchMock).find(
+      ([url, init]) =>
+        String(url).includes('/provider/availability') &&
+        (init?.method ?? 'GET') === 'GET',
+    );
+    expect(listCall?.[1]?.headers?.['Authorization']).toBe('Bearer core-jwt-1');
     const row = screen.getByTestId('block-row');
     expect(row.textContent).toContain('Monday');
     expect(row.textContent).toContain('09:00–17:00');
@@ -332,6 +345,24 @@ describe('provider availability page (TKT-155a)', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
     expect(screen.getByRole('button', { name: /retry/i })).toBeTruthy();
     expect(screen.getByText(/request failed/i)).toBeTruthy();
+  });
+
+  it('TKT-336: sends no availability request when the cached token is null (redirect owns the route)', async () => {
+    setCachedToken(null);
+    const fetchMock = jest.fn(async () =>
+      jsonResponse({ blocks: [], overrides: [] }),
+    );
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(
+      <TestProviders>
+        <ProviderAvailabilityPage />
+      </TestProviders>,
+    );
+
+    // The form stays on its loading skeleton and never reaches fetch.
+    expect(screen.getByTestId('skeleton')).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('AC4: the bookings region states its data source is unavailable and renders no fabricated bookings', async () => {

@@ -9,6 +9,7 @@ import {
   type AvailabilityOverride,
 } from '@/lib/provider-journey/api';
 import { mintIdempotencyKey } from '@/lib/booking/idempotency';
+import { getCachedToken } from '@/lib/token-store';
 import {
   displayBlockWindow,
   displayOverrideWindow,
@@ -80,9 +81,15 @@ export function AvailabilityForm() {
   // Server state (TanStack Query, TKT-331i zustand finish): the
   // availability list. Writes invalidate the query, so a saved row only
   // reappears because the re-read after the mutation returned it.
+  // The bearer lives only in the in-memory token cache; after a hard
+  // refresh it is null and the route redirects to the wizard — never
+  // send an unauthenticated availability request, it can only 401
+  // (hence `enabled`, same discipline as ProfileForm).
+  const bearer = getCachedToken();
   const availabilityQuery = useQuery({
     queryKey: ['provider', 'availability'],
-    queryFn: () => providerApi.listAvailability(),
+    queryFn: () => providerApi.listAvailability(bearer),
+    enabled: Boolean(bearer),
   });
   const blocks = availabilityQuery.data?.blocks ?? [];
   const overrides = availabilityQuery.data?.overrides ?? [];
@@ -100,10 +107,10 @@ export function AvailabilityForm() {
     ) => {
       const key = mintIdempotencyKey();
       if (args.kind === 'create')
-        return providerApi.createBlock(args.block, key);
+        return providerApi.createBlock(args.block, bearer, key);
       if (args.kind === 'update')
-        return providerApi.updateBlock(args.id, args.block, key);
-      return providerApi.deleteBlock(args.id, key);
+        return providerApi.updateBlock(args.id, args.block, bearer, key);
+      return providerApi.deleteBlock(args.id, bearer, key);
     },
     onSuccess: invalidate,
   });
@@ -116,10 +123,10 @@ export function AvailabilityForm() {
     ) => {
       const key = mintIdempotencyKey();
       if (args.kind === 'create')
-        return providerApi.createOverride(args.override, key);
+        return providerApi.createOverride(args.override, bearer, key);
       if (args.kind === 'update')
-        return providerApi.updateOverride(args.id, args.override, key);
-      return providerApi.deleteOverride(args.id, key);
+        return providerApi.updateOverride(args.id, args.override, bearer, key);
+      return providerApi.deleteOverride(args.id, bearer, key);
     },
     onSuccess: invalidate,
   });
