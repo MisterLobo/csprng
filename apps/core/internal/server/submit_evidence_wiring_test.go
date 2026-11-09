@@ -69,10 +69,19 @@ func (p *probeProviderJourneyServer) SubmitEvidence(ctx context.Context, _ *prov
 // resolves to testSlugTenantID; every other slug fails closed.
 func newSubmitEvidenceClient(t *testing.T) (providerv1.ProviderJourneyServiceClient, *probeProviderJourneyServer) {
 	t.Helper()
+	return newSubmitEvidenceClientWithDefault(t, "")
+}
+
+// newSubmitEvidenceClientWithDefault is newSubmitEvidenceClient
+// with cfg.DefaultTenantSlug set (TKT-332 amendment): when
+// non-empty it takes precedence over the Host slug.
+func newSubmitEvidenceClientWithDefault(t *testing.T, defaultSlug string) (providerv1.ProviderJourneyServiceClient, *probeProviderJourneyServer) {
+	t.Helper()
 	t.Setenv("CSPRNG_DEFAULT_APP_SLUG", "")
 
 	cfg := newJWTTestConfig()
 	cfg.Enforced = NewAvailabilityBookingSearchEnforcedMethodSet()
+	cfg.DefaultTenantSlug = defaultSlug
 	cfg.TenantSlugResolver = func(_ context.Context, slug string) (string, bool) {
 		if slug == testKnownSlug {
 			return testSlugTenantID, true

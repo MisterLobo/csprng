@@ -1282,6 +1282,9 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 				// requires a bootstrap bearer the anonymous path
 				// lacks). Not-found and any error both fail closed
 				// to ("", false); the error is logged, never surfaced.
+				// Amendment: when cfg.DefaultTenantSlug is set it takes
+				// precedence over the Host slug (dev provided context).
+				DefaultTenantSlug: cfg.DefaultTenantSlug,
 				TenantSlugResolver: func(ctx context.Context, slug string) (string, bool) {
 					if bunDBHandle == nil {
 						return "", false

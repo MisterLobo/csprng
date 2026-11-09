@@ -531,3 +531,36 @@ func TestAnonymousSlugUnknownFailsClosed(t *testing.T) {
 	require.Equal(t, 1, probe.invocations, "the handler must have been invoked")
 	require.False(t, probe.authzSeen, "no tenant context may be attached for an unknown slug")
 }
+
+// TestAnonymousDefaultSlugTakesPrecedenceOverHostSlug proves the
+// TKT-332 amendment (user ruling): when DefaultTenantSlug is set
+// (dev provided tenant context), it is resolved and attached and
+// the bogus Host slug is ignored entirely — even though the Host
+// slug is unknown and would fail closed on its own.
+func TestAnonymousDefaultSlugTakesPrecedenceOverHostSlug(t *testing.T) {
+	client, probe := newSubmitEvidenceClientWithDefault(t, testKnownSlug)
+
+	ctx := metadata.AppendToOutgoingContext(context.Background(), "x-tenant-slug", "bogus-host-slug-xyz")
+	resp, err := client.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{})
+	require.NoError(t, err, "an anonymous SubmitEvidence call with a default slug set must reach the handler")
+	require.NotNil(t, resp)
+	require.Equal(t, 1, probe.invocations, "the handler must have been invoked exactly once")
+	require.True(t, probe.authzSeen, "the default tenant context must be attached despite the bogus Host slug")
+	require.Equal(t, testSlugTenantID, probe.authzTC.TenantID, "the attached tenant is the default slug's tenant, not the Host slug's")
+	require.Equal(t, "", probe.authzTC.UserID)
+	require.Empty(t, probe.authzTC.Roles)
+}
+
+// TestAnonymousDefaultSlugUnresolvedFailsClosed proves the
+// fail-closed half of the amendment: a set-but-unresolvable
+// default slug attaches nothing, exactly like an unknown Host
+// slug (the handler denies generically; boot is never blocked).
+func TestAnonymousDefaultSlugUnresolvedFailsClosed(t *testing.T) {
+	client, probe := newSubmitEvidenceClientWithDefault(t, "no-such-default-slug")
+
+	ctx := metadata.AppendToOutgoingContext(context.Background(), "x-tenant-slug", testKnownSlug)
+	_, err := client.SubmitEvidence(ctx, &providerv1.SubmitEvidenceRequest{})
+	require.NoError(t, err, "the anonymous branch must pass the call through (the handler denies, the interceptor does not)")
+	require.Equal(t, 1, probe.invocations, "the handler must have been invoked")
+	require.False(t, probe.authzSeen, "no tenant context may be attached when the default slug does not resolve, even with a known Host slug")
+}

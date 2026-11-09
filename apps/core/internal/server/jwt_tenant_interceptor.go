@@ -116,6 +116,16 @@ type JWTClaimsInterceptorConfig struct {
 	// no tenancy is attached (fail-closed).
 	TenantSlugResolver func(ctx context.Context, slug string) (string, bool)
 
+	// DefaultTenantSlug, when set (dev posture:
+	// CSPRNG_DEFAULT_TENANT_SLUG), takes precedence over the
+	// Host-derived x-tenant-slug for the anonymous SubmitEvidence
+	// branch (TKT-332 amendment): the default slug is resolved
+	// and its tenant attached, and the Host slug is ignored
+	// entirely. Empty means Host-slug resolution applies. An
+	// unresolvable default slug fails closed exactly like an
+	// unknown Host slug — it never blocks boot.
+	DefaultTenantSlug string
+
 	// Enforced is the method set (keys are grpc full-method names)
 	// this interceptor guards. Nil or EMPTY IS A WIRING ERROR: the
 	// constructor then returns an interceptor that refuses EVERY
@@ -373,9 +383,16 @@ func NewJWTClaimsTenantInterceptor(cfg JWTClaimsInterceptorConfig) grpc.UnarySer
 		// (D2(c)): there is no caller identity to carry. On an absent,
 		// malformed, unknown, or unresolvable slug, attach nothing
 		// and let the handler deny generically (fail-closed, D2(b)).
+		// TKT-332 amendment (user ruling 2026-11-09): when
+		// DefaultTenantSlug is set (dev posture), it IS the provided
+		// tenant context — resolve it and ignore the Host slug
+		// entirely; only when unset does Host-slug resolution apply.
 		if method == providerv1.ProviderJourneyService_SubmitEvidence_FullMethodName {
 			md, _ := metadata.FromIncomingContext(ctx)
 			slug := firstMetadataValue(md, "x-tenant-slug")
+			if cfg.DefaultTenantSlug != "" {
+				slug = cfg.DefaultTenantSlug
+			}
 			if slug != "" && isValidTenantSlug(slug) && cfg.TenantSlugResolver != nil {
 				if tenantID, ok := cfg.TenantSlugResolver(ctx, slug); ok && tenantID != "" {
 					tc := &authz.TenantContext{
