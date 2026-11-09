@@ -22,7 +22,7 @@ The superseded service-identity machinery for `SubmitEvidence` is actually gone 
 ## Scope
 
 - In scope:
-  - Remove (or keep-with-ruling) the 293j surface: `MintServiceIdentity` RPC, `ServiceIdentityProvider`, `PROVIDER_JOURNEY_SERVICE_*` env vars + `CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS` reading. The ruling and its reasoning go in the Decision log either way.
+  - Remove the 293j surface (delete outcome): `MintServiceIdentity` RPC, `ServiceIdentityProvider`, `PROVIDER_JOURNEY_SERVICE_*` env vars + `CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS` reading. A keep ruling is possible only via an AC waiver (inline `WAIVED` on AC1/AC2 plus an `## AC waivers` row naming owner + trigger), never by editing the AC text; the ruling and its reasoning go in the Decision log either way.
   - Core: `ServiceIdentityIssuers` allowlist removal for `SubmitEvidence`; ensure no other RPC's exemption changes.
   - Web: TKT-293f transport updated to the renamed response field (from TKT-331c); stale gateway/controller comments corrected.
   - Tests: gateway + web compile/tests; Core wiring test updated.
@@ -42,7 +42,7 @@ The superseded service-identity machinery for `SubmitEvidence` is actually gone 
 
 ## Implementation details
 
-- **Removal (committed):** the diff deletes `ServiceIdentityProvider` from the evidence path, the `PROVIDER_JOURNEY_SERVICE_*` env reads in `provider-journey.module.ts` (subject/tenant/roles/issuer/mint-URL), and the `CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS` read at `server.go:1274` — **unless** the Decision log rules "keep unused-but-landed" with a named owner and a removal trigger (the ADR-040 Deferred row's own trigger). Either ruling is landable; silence is not.
+- **Removal (committed):** the diff deletes `ServiceIdentityProvider` from the evidence path, the `PROVIDER_JOURNEY_SERVICE_*` env reads in `provider-journey.module.ts` (subject/tenant/roles/issuer/mint-URL), and the `CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS` read at `server.go:1274` — **unless** a keep ruling is recorded as an AC waiver (inline `WAIVED` on AC1/AC2 plus an `## AC waivers` row with owner + trigger), never by editing these bars. Either ruling is landable; silence is not.
 - **Core (committed):** no `SubmitEvidence` entry in any service-identity allowlist/exemption after this ticket; other RPCs untouched.
 - **Web (committed):** `submitIntakeEvidence` converts the renamed field; no `membership_id` references remain in `apps/web` provider-journey code.
 - **Tests (committed):** gateway jest + web specs green; existing wiring test updated.
@@ -64,13 +64,14 @@ The superseded service-identity machinery for `SubmitEvidence` is actually gone 
 | 2026-11-09 | Delete-vs-keep ruling is mandatory and recorded here, not inferred from the diff | ADR-040 Deferred row 3 makes this an explicit backend-lead decision with a trigger; an unrecorded residue reads as an accidental leftover. | Silent deletion — rejected: the ADR explicitly defers the call. Silent keeping — rejected: dead auth surface invites reuse. |
 | 2026-11-09 | No service-identity requirement may return on `SubmitEvidence` via this ticket | ADR-040 Ticket consequences §5: re-adding requires a new ADR. This ticket enforces it by grepping the residue away (AC1–AC2). | A "fallback" service token — rejected: re-imposes the credential the ADR removes. |
 | 2026-11-09 | Pass-2 fix: AC1/AC2 pinned to the delete outcome with the keep-ruling escape removed from the AC text; keep path moved to an AC waiver; ownership split (331b owns interceptor + pjDeps literal, 331d owns ServiceIdentityIssuers read + gateway env); MintServiceIdentity RPC files named | An AC whose pass bar reads exit 1 or a cited ruling is two bars in one box, so QA cannot tick it. The ADR defers delete-vs-keep to backend-lead, but the ticket must still state one executable outcome; a waiver is the recorded mechanism for deviating from it, not a rewrite of the bar. | Editing AC1/AC2 at landing to match a keep ruling — rejected: unreviewable bar drift. Silent keep — rejected: dead auth surface invites reuse. |
+| 2026-11-09 | Pass-3 polish: Scope and Implementation-details prose aligned to delete-only-by-waiver; AC4 notes TKT-331b owns the wiring test and 331d re-runs it | Pass-2 already pinned AC1/AC2 to delete with keep-as-waiver, but the Scope bullet still read "Remove (or keep-with-ruling)" and the Impl detail still routed the keep decision through the Decision log alone, which drifted from the pinned AC rule. One rule everywhere: keep means waiver. AC4 re-running the 331b-owned wiring test without naming the owner repeats the interleave ambiguity the pass-2 ownership split was meant to kill. | Leaving the prose — rejected: drifted contract readings. |
 
 ## Acceptance criteria
 
 - [ ] AC1 — Gateway residue gone: `grep -rn 'ServiceIdentityProvider' apps/gateway/src/ --include='*.ts'` → exit 1 (no matches). This bar is the delete outcome; a keep ruling is recorded as an AC waiver (inline `WAIVED` + `## AC waivers` row), never by editing this line.
 - [ ] AC2 — Core allowlist residue gone: `grep -n 'CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS' apps/core/internal/server/server.go` → exit 1 (no matches). Same waiver rule as AC1.
 - [ ] AC3 — Web rename migrated: `grep -rn 'membership_id' apps/web/src/lib/provider-journey/` → exit 1; `npx tsc --noEmit` (apps/web touched paths) → exit 0.
-- [ ] AC4 — Suites green: `npx jest src/provider-journey` (apps/gateway) → exit 0; `go test ./apps/core/internal/server/ -run '^TestSubmitEvidenceWiringDepsNonNil$' -count=1 -v` → exit 0 with exactly 1 PASS line.
+- [ ] AC4 — Suites green: `npx jest src/provider-journey` (apps/gateway) → exit 0; `go test ./apps/core/internal/server/ -run '^TestSubmitEvidenceWiringDepsNonNil$' -count=1 -v` → exit 0 with exactly 1 PASS line. The wiring test is owned by TKT-331b (pinned at `submit_evidence_wiring_test.go:106`); this ticket re-runs it after its removal hunk and updates it if the interleave so requires, but does not re-own it.
 - [ ] AC5 — Static gate: `go vet ./apps/core/internal/server/` run from the repo root → exit 0.
 
 ## AC waivers
