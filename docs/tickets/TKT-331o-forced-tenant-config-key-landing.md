@@ -19,10 +19,12 @@ The explicit config key name and CLI/config surface for the forced tenant id (AD
 
 [ADR-040 Deferred row 2](../adr/ADR-040-unauthenticated-provider-intake.md#L137): owner `backend-lead`, blocks the implementation tickets' gateway half, trigger "the first implementation ticket's cut" — that trigger has fired (TKT-331c cut and landed). TKT-331c's Decision log (2026-11-09) proposes `CSPRNG_PROVIDER_JOURNEY_FORCED_TENANT_ID` "proposal only, NOT landed". The audit found no family ticket landing it (TKT-331c explicitly excludes landing from its gate). Config vocabulary precedent: `CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS` (ADR-040:24) and `CSPRNG_DEFAULT_TENANT_SLUG` (`apps/core/internal/config/config.go:83`).
 
+> **Supersede note (2026-11-10, history row above untouched):** the `CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS` precedent cite in the paragraph above is stale — that allowlist read was deleted by TKT-331d (`96279919`, closed `cb56eba4`) together with the `PROVIDER_JOURNEY_SERVICE_*` surface. The live config-vocabulary precedent is `CSPRNG_DEFAULT_TENANT_SLUG` (`apps/core/internal/config/config.go:83`). See the 2026-11-10 Decision-log row.
+
 ## Scope
 
 - In scope:
-  - Land the explicit forced-tenant config key (adopt the 331c proposal or record a superseding name in the Decision log first) in the gateway/Core config surface it belongs to (named at implementation: gateway env surface beside `PROVIDER_JOURNEY_SERVICE_*`'s removal, or Core `config.go` — one surface, named here).
+  - Land the explicit forced-tenant config key (adopt the 331c proposal or record a superseding name in the Decision log first) in the gateway/Core config surface it belongs to (named at implementation: gateway env surface beside `PROVIDER_JOURNEY_SERVICE_*`'s removal, or Core `config.go` — one surface, named here). **STALE annotation (2026-11-10):** the `PROVIDER_JOURNEY_SERVICE_*` surface cited here was deleted by TKT-331d (`96279919`, closed `cb56eba4`) — the live config-vocabulary precedent is Core `config.go:83` (`CSPRNG_DEFAULT_TENANT_SLUG`). See the 2026-11-10 Decision-log row superseding the Background precedent cites.
   - Document the key (name, meaning, fail-closed behavior when unset on the evidence route) in the owning config doc/readme.
   - If the key is load-bearing for the evidence route's forced tenancy, wire it; if it remains Host-derived only, the landing records that and the key is reserved-documented (either outcome is landable, silence is not).
 - Out of scope / non-goals:
@@ -35,7 +37,7 @@ The explicit config key name and CLI/config surface for the forced tenant id (AD
 | Interface | This ticket owns | Other ticket owns |
 |---|---|---|
 | Config key name + surface | Key landing + documentation | TKT-331c owns the Host-derived wiring; this ticket never changes the resolution |
-| 293j env removal | Nothing | TKT-331d owns `PROVIDER_JOURNEY_SERVICE_*` removal |
+| 293j env removal | Nothing | TKT-331d owns `PROVIDER_JOURNEY_SERVICE_*` removal (deleted 2026-11-10 by `96279919`, closed `cb56eba4` — historical ownership, surface no longer exists) |
 
 ## Implementation details
 
@@ -56,6 +58,7 @@ The explicit config key name and CLI/config surface for the forced tenant id (AD
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-11-09 | Cut as the Deferred-row-2 landing ticket (P5: config enablement, no product behaviour change) | The Deferred trigger (first implementation ticket's cut) fired at TKT-331c, which proposed the name but excluded landing from its gate. The audit found the proposal unlanded and unowned elsewhere. P5 per README bands: build/config enablement with no product behaviour change. | Leaving the proposal as the landing — rejected: a proposal in another ticket's Decision log is not a configuration surface. Folding into TKT-331d — rejected: 331d owns 293j removal; the config key is a separate surface with a separate close bar. |
+| 2026-11-10 | Supersede the Background/Scope precedent cites of `PROVIDER_JOURNEY_SERVICE_*` and `CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS` — both deleted by TKT-331d (`96279919`, closed `cb56eba4`); the live config-vocabulary precedent is `CSPRNG_DEFAULT_TENANT_SLUG` (`apps/core/internal/config/config.go:83`). Scope and scope-boundary cites annotated as removed-by-331d in place. | Verified by execution: `96279919` deleted `serviceIdentityConfigFromEnv` and the `PROVIDER_JOURNEY_SERVICE_*` reads from `apps/gateway/src/provider-journey/provider-journey.module.ts` (grep for `PROVIDER_JOURNEY_SERVICE` in that file now exits 1), so presenting the deleted envs as the current landing surface would misdirect the implementer to a dead surface. Append-only history is preserved: the 2026-11-09 row and the Background paragraph stand untouched and this row supersedes them. Status stays draft; no AC or scope change. | Rewriting the Background paragraph or the 2026-11-09 row in place — rejected: decision logs and history are append-only, correction is by superseding row. Leaving the cites unannotated — rejected: a stale precedent reads as a live surface. Redirecting the landing to the gateway env surface beside the deleted reads — rejected: that surface no longer exists, the Core `config.go` vocabulary is the live precedent. |
 
 ## Acceptance criteria
 
@@ -89,3 +92,4 @@ AC4  go vet ./apps/core/internal/config/  → exit 0
 | File | Change | Commit |
 | ---- | ------ | ------ |
 | docs/tickets/TKT-331o-forced-tenant-config-key-landing.md | New ticket (this file) | — |
+| docs/tickets/TKT-331o-forced-tenant-config-key-landing.md | Supersede stale `PROVIDER_JOURNEY_SERVICE_*` / `CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS` cites (2026-11-10 Decision row + annotations) | — |
