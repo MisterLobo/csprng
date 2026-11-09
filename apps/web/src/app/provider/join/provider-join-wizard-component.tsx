@@ -18,7 +18,12 @@ import {
   finishOpaqueRegistration,
   startOpaqueLogin,
   finishOpaqueLogin,
+  extractEnrollmentExportKey,
 } from '@/lib/opaque-client';
+import { base64ToBytes } from '@/lib/crk/ceremony';
+import { stageEnrollmentExportKey } from '@/lib/crk/handoff';
+import { setBootstrapCredential } from '@/lib/tenant-journey/bootstrap-credential';
+import { runPostJoinCeremonyAndStore } from '@/lib/auth/post-join-ceremony';
 import { getCachedToken, setCachedToken } from '@/lib/token-store';
 import { providerJoinWizardStore } from '@/lib/stores/provider-join-wizard';
 import { ProfileForm } from '../profile/profile-form';
@@ -398,10 +403,37 @@ export function ProviderJoinWizardComponent() {
         throw new Error('Failed to complete registration.');
       }
 
-      await authApi.authEnrollFinish(
+      const enrollFinish = await authApi.authEnrollFinish(
         ceremonyEmail,
         finishResult.registrationRecord,
       );
+
+      // TKT-331p: stage the post-accept wrapped-keys provisioning inputs
+      // (mirrors the register page, `app/auth/register/page.tsx`): the
+      // bootstrap credential via the existing TKT-049 `sessionStorage`
+      // helper (tab-scoped, never logged), and the OPAQUE export key +
+      // the enroll-finish echoed `sub` in the handoff module's in-memory
+      // staging (NEVER persisted — `lib/crk/handoff.ts`). The export key
+      // exists ONLY at finish and cannot be re-derived without the
+      // password, so this is the only point it can be staged; the store
+      // itself runs after `acceptInvite`, once the tenant users row
+      // exists. Staging is best-effort: registration success never
+      // depends on it, so any failure here is swallowed and the wizard
+      // proceeds with the deferred posture.
+      try {
+        if (enrollFinish.bootstrap_credential) {
+          setBootstrapCredential(enrollFinish.bootstrap_credential);
+        }
+        const exportKeyB64 = extractEnrollmentExportKey(finishResult);
+        // OPAQUE payloads are base64 (standard or URL-safe alphabet).
+        const exportKey = base64ToBytes(
+          exportKeyB64.replace(/-/g, '+').replace(/_/g, '/'),
+        );
+        stageEnrollmentExportKey(exportKey, enrollFinish.sub);
+      } catch {
+        // Staging failed — the post-accept call-site finds nothing staged
+        // and skips the ceremony + store. The wizard still advances.
+      }
 
       const { clientLoginState, startLoginRequest } =
         startOpaqueLogin(ceremonyPassword);
@@ -428,11 +460,27 @@ export function ProviderJoinWizardComponent() {
       setCachedToken(tokenResult.token);
       await establishServerSession(tokenResult.token, tokenResult.expires_in);
 
-      return providerApi.acceptInvite(
+      const acceptResult = await providerApi.acceptInvite(
         token,
         finishResult.registrationRecord,
         tokenResult.token,
       );
+
+      // TKT-331p: provision the wrapped-keys bundle under the TKT-125l
+      // stage-and-stop contract, once `acceptInvite` has bound the
+      // anchor and the tenant users row exists. Fire-and-forget by
+      // construction (mirrors the dashboard invocation): the helper
+      // swallows every failure internally, so the un-awaited call can
+      // neither delay nor break the wizard's advance to the profile
+      // stage. `tenantId` is the AAD/kid hint only; authority is the
+      // JWT's tenant claim server-side.
+      void runPostJoinCeremonyAndStore({
+        token: tokenResult.token,
+        subject: tokenResult.subject,
+        tenantId: tokenResult.tenant_id,
+      });
+
+      return acceptResult;
     },
   });
 
