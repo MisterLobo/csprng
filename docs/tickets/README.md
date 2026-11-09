@@ -108,6 +108,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-050](TKT-050-provider-journey-impl.md)              | Provider journey implementation — invite accept + profile + availability       | feature  | frontend, backend                | done | — |
 | [TKT-050a](TKT-050a-solo-provider-self-join-intake.md) | Solo-independent self-join intake (child of TKT-050)                              | feature  | frontend, backend, authz         | done        | P3 |
 | [TKT-050b](TKT-050b-durable-provider-profile-schema.md) | Durable provider profile schema — columns + durable ProfileStore (child of TKT-050)        | feature  | database, backend                | done        | P3 |
+| [TKT-050c](TKT-050c-provider-join-wizard-mockups.md) | Provider join journey & wizard design mockups — journey map + wizard spec (child of TKT-050) | docs     | design, frontend, ux             | in-progress | P3 |
 | [TKT-051](TKT-051-client-journey-impl.md)                | Client journey implementation — signup + discovery + first booking             | feature  | frontend, backend                | open        | — |
 | [TKT-051a](TKT-051a-backend-apis.md)                 | Client journey — backend APIs (gRPC booking + slots contracts)               | feature  | backend                          | done        | P3 |
 | [TKT-051b](TKT-051b-c-pages.md)                      | Client journey — C1–C4 pages (signup + discovery + booking)                | feature  | frontend, backend                | done | P3 |

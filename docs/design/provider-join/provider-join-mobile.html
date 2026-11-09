@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Provider Join — Mobile · CSPRNG Design</title>
+    <style>
+      :root {
+        --color-primary-600: #667eea;
+        --color-primary-700: #764ba2;
+        --color-gray-50: #f9fafb;
+        --color-gray-100: #f3f4f6;
+        --color-gray-200: #e5e7eb;
+        --color-gray-300: #d1d5db;
+        --color-gray-500: #6b7280;
+        --color-gray-700: #374151;
+        --color-gray-800: #1f2937;
+        --color-gray-900: #111827;
+        --color-success: #10b981;
+        --color-error: #ef4444;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: var(--color-gray-100);
+        color: var(--color-gray-800);
+        line-height: 1.5;
+        padding: 32px 16px;
+      }
+      .shell {
+        max-width: 420px;
+        margin: 0 auto;
+      }
+      .progress {
+        margin: 16px 0;
+      }
+      .progress p {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--color-gray-700);
+        margin-bottom: 6px;
+      }
+      .bar {
+        height: 6px;
+        background: var(--color-gray-200);
+        border-radius: 999px;
+        overflow: hidden;
+      }
+      .bar i {
+        display: block;
+        height: 100%;
+        width: 50%;
+        background: linear-gradient(
+          90deg,
+          var(--color-primary-600),
+          var(--color-primary-700)
+        );
+      }
+      .card {
+        background: #fff;
+        border: 1px solid var(--color-gray-200);
+        border-radius: 14px;
+        padding: 20px;
+      }
+      h1 {
+        font-size: 20px;
+        color: var(--color-gray-900);
+      }
+      p.lede {
+        font-size: 13px;
+        color: var(--color-gray-500);
+        margin: 6px 0 14px;
+      }
+      label {
+        display: block;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--color-gray-700);
+        margin-bottom: 10px;
+      }
+      input {
+        width: 100%;
+        margin-top: 4px;
+        padding: 12px;
+        border: 1px solid var(--color-gray-300);
+        border-radius: 8px;
+        font-size: 15px;
+        min-height: 44px;
+      }
+      .btn {
+        display: block;
+        width: 100%;
+        padding: 13px;
+        border: none;
+        border-radius: 8px;
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600),
+          var(--color-primary-700)
+        );
+        color: #fff;
+        font-weight: 700;
+        font-size: 15px;
+        margin-top: 6px;
+      }
+      .day {
+        border: 1px solid var(--color-gray-200);
+        border-radius: 10px;
+        padding: 12px;
+        margin-bottom: 10px;
+        font-size: 13px;
+      }
+      .day b {
+        color: var(--color-gray-900);
+      }
+      .note {
+        font-size: 12px;
+        color: var(--color-gray-500);
+        margin-top: 12px;
+      }
+      footer {
+        font-size: 12px;
+        color: var(--color-gray-500);
+        margin-top: 16px;
+      }
+      a {
+        color: var(--color-primary-600);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <div class="progress">
+        <p>Step 2 of 4 — Password</p>
+        <div class="bar"><i></i></div>
+      </div>
+      <main class="card">
+        <h1>Set your password</h1>
+        <p class="lede">
+          Your submission was accepted. It never leaves your device.
+        </p>
+        <form onsubmit="return false">
+          <label for="email"
+            >Email <input id="email" type="email" value="you@example.com"
+          /></label>
+          <label for="password"
+            >Password
+            <input
+              id="password"
+              type="password"
+              autocomplete="new-password"
+              placeholder="Choose a password"
+          /></label>
+          <button class="btn" type="submit">Set password</button>
+        </form>
+        <p
+          style="
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--color-gray-900);
+            margin: 16px 0 8px;
+          "
+        >
+          Availability (Stage 4, stacked)
+        </p>
+        <div class="day">
+          <b>Monday</b> · 09:00–17:00 · 15 min buffer · <a href="#">Edit</a> /
+          <a href="#">Delete</a>
+        </div>
+        <div class="day">
+          <b>Tuesday</b> · 09:00–17:00 · 15 min buffer · <a href="#">Edit</a> /
+          <a href="#">Delete</a>
+        </div>
+        <button
+          class="btn"
+          type="button"
+          style="
+            background: #fff;
+            color: var(--color-primary-700);
+            border: 1px solid var(--color-primary-600);
+          "
+        >
+          + Add day block
+        </button>
+        <p class="note">
+          Spec: ≥768px = centered column, horizontal step list. &lt;768px = this
+          single column, “Step N of 4” + progress bar, full-width primary
+          action, stacked per-day blocks, no hover-only affordances, targets ≥
+          44px.
+        </p>
+      </main>
+      <footer>
+        Design-only mockup · TKT-050c ·
+        <a href="provider-join-overview.html">Back to journey map</a> · No
+        production code.
+      </footer>
+    </div>
+  </body>
+</html>

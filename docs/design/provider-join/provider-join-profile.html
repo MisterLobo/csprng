@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Provider Join — Stage 3 Profile · CSPRNG Design</title>
+    <style>
+      :root {
+        --color-primary-600: #667eea;
+        --color-primary-700: #764ba2;
+        --color-gray-50: #f9fafb;
+        --color-gray-100: #f3f4f6;
+        --color-gray-200: #e5e7eb;
+        --color-gray-300: #d1d5db;
+        --color-gray-500: #6b7280;
+        --color-gray-700: #374151;
+        --color-gray-800: #1f2937;
+        --color-gray-900: #111827;
+        --color-success: #10b981;
+        --color-error: #ef4444;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: var(--color-gray-100);
+        color: var(--color-gray-800);
+        line-height: 1.5;
+        padding: 32px 16px;
+      }
+      .shell {
+        max-width: 640px;
+        margin: 0 auto;
+      }
+      .steps {
+        display: flex;
+        gap: 6px;
+        margin: 16px 0;
+        flex-wrap: wrap;
+      }
+      .steps span {
+        padding: 5px 12px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        background: #fff;
+        border: 1px solid var(--color-gray-200);
+        color: var(--color-gray-500);
+      }
+      .steps span.now {
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600),
+          var(--color-primary-700)
+        );
+        color: #fff;
+        border: none;
+      }
+      .steps span.done {
+        background: #ecfdf5;
+        color: #047857;
+        border: none;
+      }
+      .card {
+        background: #fff;
+        border: 1px solid var(--color-gray-200);
+        border-radius: 14px;
+        padding: 24px;
+      }
+      h1 {
+        font-size: 22px;
+        color: var(--color-gray-900);
+      }
+      p.lede {
+        font-size: 13.5px;
+        color: var(--color-gray-500);
+        margin: 8px 0 16px;
+      }
+      label {
+        display: block;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--color-gray-700);
+        margin-bottom: 12px;
+      }
+      input,
+      textarea,
+      select {
+        width: 100%;
+        margin-top: 4px;
+        padding: 10px 12px;
+        border: 1px solid var(--color-gray-300);
+        border-radius: 8px;
+        font-size: 14px;
+        font-family: inherit;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      .btn {
+        display: inline-block;
+        padding: 11px 18px;
+        border: none;
+        border-radius: 8px;
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600),
+          var(--color-primary-700)
+        );
+        color: #fff;
+        font-weight: 700;
+        font-size: 14px;
+      }
+      .btn-ghost {
+        background: #fff;
+        color: var(--color-primary-700);
+        border: 1px solid var(--color-primary-600);
+      }
+      .note {
+        font-size: 12.5px;
+        color: var(--color-gray-500);
+        background: var(--color-gray-50);
+        border-radius: 8px;
+        padding: 10px;
+        margin-top: 14px;
+      }
+      footer {
+        font-size: 12px;
+        color: var(--color-gray-500);
+        margin-top: 16px;
+      }
+      a {
+        color: var(--color-primary-600);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <nav class="steps" aria-label="Progress">
+        <span class="done">✓ 1 · Intake</span
+        ><span class="done">✓ 2 · Password</span
+        ><span class="now" aria-current="step">3 · Profile</span
+        ><span>4 · Availability</span>
+      </nav>
+      <main class="card">
+        <h1>Your provider profile</h1>
+        <p class="lede">
+          This is the shared profile form — the same one at
+          <code>/provider/profile</code>. You only reach it signed in.
+        </p>
+        <form onsubmit="return false">
+          <label for="name"
+            >Display name
+            <input id="name" value="Dr. Jane Smith" />
+          </label>
+          <label for="bio"
+            >Bio
+            <textarea id="bio" rows="3">
+Cardiologist, 15 years. Video and in-person sessions.</textarea
+            >
+          </label>
+          <label for="avatar"
+            >Avatar
+            <span style="font-weight: 400; color: var(--color-gray-500)"
+              >(previewed on this device; upload is not wired yet — never a blob
+              URL in the saved profile)</span
+            >
+            <input id="avatar" type="file" accept="image/*" />
+          </label>
+          <div class="row">
+            <label for="svc"
+              >Service types
+              <span style="font-weight: 400; color: var(--color-gray-500)"
+                >(comma-separated)</span
+              >
+              <input id="svc" value="Cardiology, Second opinion" />
+            </label>
+            <label for="tz"
+              >Timezone
+              <select id="tz">
+                <option>America/New_York</option>
+                <option>America/Chicago</option>
+                <option>Europe/London</option>
+                <option>Europe/Paris</option>
+              </select>
+            </label>
+          </div>
+          <button class="btn" type="submit">Save profile</button>
+          <button class="btn btn-ghost" type="button" style="margin-left: 8px">
+            Continue to availability →
+          </button>
+        </form>
+        <p class="note">
+          “Continue to availability” appears only after a successful save
+          (<code>onSaved</code>) and only with a cached token. Post-login return
+          resumes on this stage.
+        </p>
+      </main>
+      <footer>
+        Design-only mockup · TKT-050c ·
+        <a href="provider-join-overview.html">Back to journey map</a> · No
+        production code.
+      </footer>
+    </div>
+  </body>
+</html>
