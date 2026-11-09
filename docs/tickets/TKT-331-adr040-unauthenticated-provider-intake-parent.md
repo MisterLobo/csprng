@@ -97,6 +97,7 @@ AC3  curl POST same path with tenant_id body member  → exit 0, body contains I
 | TKT-331e | Redemption-token store (D7 Step 1) | draft | — |
 | TKT-331f | Approval-send + redemption + link page (D7 Steps 1–2) | draft | — |
 | TKT-331g | Async post-activation embeddings+graph sync — ProviderActivated outbox worker (reparented from TKT-332; rides the D4 release transaction inside the family) | draft | — |
+| TKT-331h | Collect + seal email at anonymous intake (proto + gateway + Core) — fills ADR-040 D3 r9 `email_lookup`/`encrypted_email` on `ProviderEvidenceSubmission` | draft | — |
 
 ## Files touched (TKT-331)
 
