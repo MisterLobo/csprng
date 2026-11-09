@@ -1,6 +1,6 @@
 <!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
 
-# Ticket: TKT-343 — Provider-join wizard schedule-template step (provider_schedules weekly config)
+# Ticket: TKT-331r — Provider-join wizard schedule-template step (provider_schedules weekly config)
 
 - **Type:** feature
 - **Priority:** P3
@@ -10,6 +10,7 @@
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-10
 - **Linked sessions:** `docs/sessions/2026-11-10.md`
+- **Parent:** [TKT-331](TKT-331-adr040-unauthenticated-provider-intake-parent.md)
 
 ## Goal
 
@@ -70,6 +71,7 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-11-10 | Top-level TKT-343 (availability lane), not a TKT-331 letter child | `provider_schedules` and its discovery semantics live in the availability lane (`TenantModels()`, TKT-149 availability DDL, TKT-342; `LoadSchedule` at `availability/ports.go:166`). A TKT-331 letter child would place the ticket inside ADR-040 intake sequencing, whose children scope to intake steps 1–8 and activation; this ticket is a wizard surface over an availability-owned model. TKT-331 is linked as the journey consumer, not the parent. | TKT-331r letter child — rejected: it would imply the intake parent owns the schedule model and could reopen the closed 331g/331q delivery scope by association. |
 | 2026-11-10 | Priority P3 | Canonical band P3 = enabling work on an accepted decision: ADR-040 D7 wizard stages are decided, the model exists, and nothing is currently broken. Not P2 (no data-integrity risk in landed code — no existing path loses/corrupts schedule data, because no write path exists). Not P6+ (the step changes runtime behaviour once built). | P2 — rejected: no landed code is wrong today; the gap is a missing write surface, not a defect. |
 | 2026-11-10 | `weekly_schedule` not wired into `LoadSchedule` | Discovery/booking semantics are the availability lane's contract and TKT-331n's obligation decision depends on them staying stable; changing slot loading inside a wizard-surface ticket would couple two close bars. The ticket stores and validates the template; consuming it in slot loading is a named follow-up for the owning lane. | Wiring the template into `LoadSchedule` in this ticket — rejected: scope creep into booking slot logic, explicitly out of scope. |
+| 2026-11-10 | Reparented from TKT-343 to TKT-331r (lettered child of TKT-331) — supersedes the 2026-11-10 top-level family-choice row above | User ruling: the schedule-template step belongs to the provider-journey family, so this ticket moves under TKT-331 as its next-free lettered child (331q was highest at verification, 331p done — 331r). File renamed to `TKT-331r-provider-schedule-template-step.md`, Parent link and Files row updated, README index row mirrored, and parent subticket map row added; scope, ACs, and draft status unchanged. | Keeping top-level TKT-343 — rejected: the user ruling overrides the earlier availability-lane family choice recorded in the superseded row, which stands as historical record and is not rewritten. |
 
 ## Acceptance criteria
 
@@ -105,10 +107,10 @@ node scripts/gate-doc-integrity.mjs --quiet                          → <exit 0
 - If no write path for `provider_schedules` exists anywhere else either (verified at cut: zero web/gateway hits), the new RPC surface is net-new API — gateway route registration must be named in the Plan's step 1 at implementation, or the wizard cannot reach it.
 - `valid_from`/`valid_until` are `time.Time` against a JSONB-carrying row; the step must render/parse them in the provider's timezone — naming that timezone source is an implementation detail to pin, not invent, at build time.
 
-## Files touched (TKT-343)
+## Files touched (TKT-331r)
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| `docs/tickets/TKT-343-provider-schedule-template-step.md` | This ticket (cut) | <SHA at landing> |
+| `docs/tickets/TKT-331r-provider-schedule-template-step.md` | This ticket (cut as TKT-343, reparented to TKT-331r) | <SHA at landing> |
 | `docs/tickets/README.md` | Index row mirrored (Type/Tags/Status/Priority) | <SHA at landing> |
 | `docs/sessions/2026-11-10.md` | This cut's session section | <SHA at landing> |

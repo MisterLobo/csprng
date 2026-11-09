@@ -122,6 +122,7 @@ AC3  curl POST same path with tenant_id body member  → exit 0, body contains I
 | TKT-331o | Forced-tenant config key name + CLI/config surface — ADR-040 Deferred row 2 landing (cut by the coverage audit — 331c proposal unlanded) | draft | — |
 | TKT-331p | Wizard enroll call-site wrapped-keys provisioning (deferred, stage-and-stop) — mirrors the TKT-125l contract at the TKT-331i wizard's enroll call-site (cut by the coverage audit — the wizard stages no export key and provisions no bundle; store/helper landed by 125k/l, `done`) | draft | — |
 | TKT-331q | ProviderActivated NATS migration (retire poller) — JetStream durable delivery of `provider.activated`, consumer goroutine in the existing Core service, `cmd/provider-sync` + `PollOnce` retired after the drain-or-drop gate (drain backlog via `PollOnce` to zero, or drop `provider_activation_outbox` in one migration-policy commit after NATS is live; drop also removes the per-tenant `EnsureTenantSchema` backfill) | draft | — |
+| TKT-331r | Provider-join wizard schedule-template step (provider_schedules weekly config create/edit) — reparented from TKT-343 per user ruling (schedule step belongs to provider-journey family) | draft | — |
 
 ## Coverage audit (ADR-040 ruling → owning ticket, 2026-11-09)
 
@@ -182,3 +183,4 @@ Atomic audit of every ADR-040 ruling against the TKT-331 family (read in full, 2
 | docs/tickets/TKT-331o-forced-tenant-config-key-landing.md | New child: config-key landing | — |
 | docs/tickets/TKT-331p-wizard-wrapped-keys-provisioning.md | New child: wizard wrapped-keys provisioning | — |
 | docs/tickets/TKT-331q-provider-activated-nats-migration.md | New child: ProviderActivated NATS migration (retire poller) | — |
+| docs/tickets/TKT-331r-provider-schedule-template-step.md | Reparented child: schedule-template step (from TKT-343) | — |
