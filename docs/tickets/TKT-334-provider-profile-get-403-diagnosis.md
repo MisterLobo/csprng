@@ -5,9 +5,9 @@
 - **Type:** bugfix
 - **Priority:** P2
 - **Tags:** provider-journey, authz, diagnosis
-- **Status:** in-progress
-- **Responsible agent:** backend-dev
-- **Agents (lifecycle):** backend-dev (implementer); (pending) testing; (pending) QA; (pending) closer
+- **Status:** done
+- **Responsible agent:** backend-lead
+- **Agents (lifecycle):** backend-dev (implementer); backend-qa (testing); backend-lead (QA code review + close)
 - **Created:** 2026-11-09
 - **Linked sessions:** `docs/sessions/2026-11-09.md`
 
@@ -126,12 +126,12 @@ onboarding-lane fix can be verified against them.
 
 ## Acceptance criteria
 
-- [ ] AC1 `go test ./internal/providerjourney/ -run TestProfileCarrier -v -count=1` → exit 0, `TestProfileCarrier_GetWizardRoleLegs` PASS
-- [ ] AC2 `go test ./internal/server/ -run 'TestEnforcedSetCoversEachService|TestProviderJourneyEnforcedSet' -count=1` → exit 0
-- [ ] AC3 `npx jest src/provider-journey/provider-profile.controller.spec.ts` (apps/gateway) → 2 PASS, 0 FAIL
-- [ ] AC4 `go vet ./apps/core/internal/providerjourney/` → exit 0
-- [ ] AC5 `node scripts/gate-doc-integrity.mjs --quiet` → REGRESSION=0
-- [ ] AC6 This ticket records the exact repro (request, status, headers, JWT sub/roles) and root cause with `file:line`
+- [x] AC1 `go test ./internal/providerjourney/ -run TestProfileCarrier -v -count=1` → exit 0, `TestProfileCarrier_GetWizardRoleLegs` PASS
+- [x] AC2 `go test ./internal/server/ -run 'TestEnforcedSetCoversEachService|TestProviderJourneyEnforcedSet' -count=1` → exit 0
+- [x] AC3 `npx jest src/provider-journey/provider-profile.controller.spec.ts` (apps/gateway) → 2 PASS, 0 FAIL
+- [x] AC4 `go vet ./apps/core/internal/providerjourney/` → exit 0
+- [x] AC5 `node scripts/gate-doc-integrity.mjs --quiet` → REGRESSION=0
+- [x] AC6 This ticket records the exact repro (request, status, headers, JWT sub/roles) and root cause with `file:line`
 
 ## Decision log
 
@@ -145,6 +145,7 @@ onboarding-lane fix can be verified against them.
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-09 | backend-dev | AC1–AC4 executed green (see Verification below); AC5 run before commit | in-progress; testing/QA/closer pending |
+| 2026-11-09 | backend-lead | QA-stage code review (test-only slice, 0 production lines — narrow path; review of `TestProfileCarrier_GetWizardRoleLegs` per close brief) + AC1–AC6 re-verified; commit `34122fe92` | grade A — A: follows sibling `TestProfileCarrier_WizardRoleLegs` shape exactly (carrierSvc, ctxFor, require); B: smallest possible change, no production code, no authorize() relaxation, no dead header; C: pins the deny leg (consumer → PermissionDenied "provider role required") so the fix cannot be faked by widening access; D: N/A test-only — no production mode touched, suite runs infra-free; E: deterministic, both legs pinned, behaviour asserted (DisplayName returned / PermissionDenied code); F: diagnosis + pin delivered, scope boundaries honored (onboarding-owned root cause handed to TKT-335, verified by its covering test); G: go vet exit 0, gofmt clean; staticcheck SA1019 single hit is pre-existing in untouched `provider_embeddings_writer.go:187` (follow-up, not this slice). Preconditions: slice committed under `Refs: TKT-334` (34122fe92), toolchain re-run green. Close verdict: ACCEPT, 100% ACs ticked. |
 
 ## Verification
 
@@ -157,7 +158,7 @@ onboarding-lane fix can be verified against them.
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| `docs/tickets/TKT-334-provider-profile-get-403-diagnosis.md` | This ticket | pending |
-| `docs/tickets/README.md` | Index row | pending |
-| `apps/core/internal/providerjourney/profile_carrier_test.go` | `TestProfileCarrier_GetWizardRoleLegs` | pending |
-| `docs/sessions/2026-11-09.md` | Session section appended | pending |
+| `docs/tickets/TKT-334-provider-profile-get-403-diagnosis.md` | This ticket | 34122fe92 |
+| `docs/tickets/README.md` | Index row | 34122fe92 |
+| `apps/core/internal/providerjourney/profile_carrier_test.go` | `TestProfileCarrier_GetWizardRoleLegs` | 34122fe92 |
+| `docs/sessions/2026-11-09.md` | Session section appended | 34122fe92 |
