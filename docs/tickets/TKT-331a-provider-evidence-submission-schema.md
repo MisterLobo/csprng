@@ -73,6 +73,7 @@
 | 2026-11-09 | Count-pool bumps in the same commit: `itestTenantTables` (models, 23→24), `stepItestTenantTables` (provision, 22→24), `TestTenantMembershipStillInTenantModels` pin (23→24) | Adding a TenantModels() entry moves every count pool; leaving them would leave the scoped suites red. The provision list additionally absorbed the missing `policy_overrides` entry — pre-existing red at HEAD (23 tables vs want 22), same step-0 class as the 000044 parity entry — because the list is one literal and cannot gain only this ticket's row. | Bumping only this ticket's row in the provision list (→23) — rejected: leaves a pre-existing red in the scoped suite. |
 | 2026-11-09 | Venue repair (no repo change): installed `btree_gist` on the disposable 15432 csprngtest venue | `TestEnsureTenantMissingTablesConvergesScratchSchema` failed with `data type uuid has no default operator class for access method "gist"` — the venue contract assumes btree_gist installed (test header) but pg_extension showed only plpgsql/age/vector. The failing statement is the bookings exclusion constraint (000030), not this ticket's table; the extension install restores the venue's assumed state on a disposable emptyDir database. | Leaving the venue broken and recording a red — rejected: the suite is this ticket's scoped gate. Installing extensions on 5432 — rejected: btree_gist is already there; the failing venue is 15432. |
 | 2026-11-09 | `gofmt -l` complaints in tenant.go (lines 156, 213, 320) left untouched | Pre-existing formatting drift in foreign lines of a slice file; reformatting would widen this diff into another lane's lines for no acceptance benefit. This ticket's added lines are gofmt-clean (verified: no hunk at the 401–407 region). | gofmt -w the file — rejected: reformats foreign lines, violates one-logical-change. |
+| 2026-11-09 | Files-touched Commit backfill: every 'this commit' cell in the Files-touched table replaced with the full 40-char SHA 303e1ef36b6614de86f83ad4ed669aa8aad0dfe5 | A placeholder is not traceability, so the landed commit identity is recorded in the Commit column itself; Verified by git show --stat that 303e1ef36b6614de86f83ad4ed669aa8aad0dfe5 touches only this ticket's listed files plus the session log and index mirror, with no foreign-lane files | Leaving the placeholder — rejected: a reader cannot resolve which commit landed the file. Rewriting prior decision rows — rejected: decision logs are append-only, so this row is a new dated addition and only the Commit column cell text changes. |
 
 ## Acceptance criteria
 
@@ -118,15 +119,15 @@ Executed green on 2026-11-09 by backend-dev (all bars run verbatim from the repo
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| apps/core/internal/models/provider_evidence_submission.go | New Bun model (committed filename, no alternative home file) | this commit |
-| apps/core/internal/models/tenant.go | `TenantModels()` entry | this commit |
-| apps/core/internal/models/models_test.go | Order-list entry (incl. step-0 provider_embeddings order fix) | this commit |
-| apps/core/migrations/000045_provider_evidence_submissions.up.sql / .down.sql (slot verified free at HEAD e3dcb35b4, recorded in the decision log) | Rendered SQL (Bun renderer, transcribed 000042 precedent; named UNIQUE constraint 000016 precedent) | this commit |
-| apps/core/internal/provision/tenant_tables_test.go | Parity entries: step-0 `000044` + this ticket's `000045` | this commit |
-| apps/core/internal/models/tenant_integration_test.go | Count pool `itestTenantTables` 23→24 | this commit |
-| apps/core/internal/provision/postgres_step_integration_test.go | Count pool `stepItestTenantTables` 22→24 (incl. step-0 `policy_overrides`) | this commit |
-| apps/core/internal/models/membership_verification_test.go | TenantModels() count pin 23→24 | this commit |
-| docs/architecture/schema-erd.md | ERD refresh (`tenant_provider_evidence_submissions`) | this commit |
-| docs/tickets/TKT-331a-provider-evidence-submission-schema.md | This ticket (Status in-progress, decision log, AC ticks, verification) | this commit |
-| docs/tickets/README.md | Index status mirror (open→in-progress) | this commit |
-| docs/sessions/2026-11-09.md | One appended section (exact local stamp, gates run before append) | this commit |
+| apps/core/internal/models/provider_evidence_submission.go | New Bun model (committed filename, no alternative home file) | 303e1ef36b6614de86f83ad4ed669aa8aad0dfe5 |
+| apps/core/internal/models/tenant.go | `TenantModels()` entry | 303e1ef36b6614de86f83ad4ed669aa8aad0dfe5 |
+| apps/core/internal/models/models_test.go | Order-list entry (incl. step-0 provider_embeddings order fix) | 303e1ef36b6614de86f83ad4ed669aa8aad0dfe5 |
+| apps/core/migrations/000045_provider_evidence_submissions.up.sql / .down.sql (slot verified free at HEAD e3dcb35b4, recorded in the decision log) | Rendered SQL (Bun renderer, transcribed 000042 precedent; named UNIQUE constraint 000016 precedent) | 303e1ef36b6614de86f83ad4ed669aa8aad0dfe5 |
+| apps/core/internal/provision/tenant_tables_test.go | Parity entries: step-0 `000044` + this ticket's `000045` | 303e1ef36b6614de86f83ad4ed669aa8aad0dfe5 |
+| apps/core/internal/models/tenant_integration_test.go | Count pool `itestTenantTables` 23→24 | 303e1ef36b6614de86f83ad4ed669aa8aad0dfe5 |
+| apps/core/internal/provision/postgres_step_integration_test.go | Count pool `stepItestTenantTables` 22→24 (incl. step-0 `policy_overrides`) | 303e1ef36b6614de86f83ad4ed669aa8aad0dfe5 |
+| apps/core/internal/models/membership_verification_test.go | TenantModels() count pin 23→24 | 303e1ef36b6614de86f83ad4ed669aa8aad0dfe5 |
+| docs/architecture/schema-erd.md | ERD refresh (`tenant_provider_evidence_submissions`) | 303e1ef36b6614de86f83ad4ed669aa8aad0dfe5 |
+| docs/tickets/TKT-331a-provider-evidence-submission-schema.md | This ticket (Status in-progress, decision log, AC ticks, verification) | 303e1ef36b6614de86f83ad4ed669aa8aad0dfe5 |
+| docs/tickets/README.md | Index status mirror (open→in-progress) | 303e1ef36b6614de86f83ad4ed669aa8aad0dfe5 |
+| docs/sessions/2026-11-09.md | One appended section (exact local stamp, gates run before append) | 303e1ef36b6614de86f83ad4ed669aa8aad0dfe5 |

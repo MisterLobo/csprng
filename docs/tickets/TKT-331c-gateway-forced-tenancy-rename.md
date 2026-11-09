@@ -70,6 +70,7 @@ The gateway presents no service identity on `SubmitEvidence` and forces tenancy 
 | 2026-11-09 | Missing resolved tenant fails closed in the gateway with a generic 403 permission_denied denial (existing envelope), never forwards a caller value | Errors: committed row pins existing-envelope gateway failures; a missing middleware tenantId means no Origin-derived tenancy exists, so any forwarded value would be caller invention — denying in the gateway is the only fail-closed reading (tenantMetadataFor omits the key, Core would deny identically) | Forwarding without x-tenant-id and letting Core deny — rejected: forwards an unauthenticated, unforced call on the evidence route. 404 not_found — rejected: conflates absence-of-tenant with absence-of-record and names a table row of the Core mapError, not the gateway envelope. 401 invalid_or_expired — rejected: no credential was presented to be invalid |
 | 2026-11-09 | metadataForProviderJourney(ctx, req?) merges tenantMetadataFor LAST; when no typed req is threaded, ctx.tenantId (controller-validated via isValidTenantId) is the fallback source | Adapter seams carry ctx, not req (ProviderJourneyBackend.invoke(method, payload, ctx)), so a req param alone could not reach production traffic; ctx.tenantId is the ticket-committed transport. Merging last inside one function keeps the overwrite guarantee and TestMetadataTenancyOverwrite's req path honest | Threading req through invoke() — rejected: redesigns the shared ProviderJourneyBackend seam wider than this slice. Hardcoding `{} as Request` instead of tenantMetadataFor — rejected: bypasses tenantMetadataFor's own UUID guard and AC3's grep |
 | 2026-11-09 | TENANT_RESOLVER wired in main.ts via an inline TenantJourneyService-backed resolver (app.get(TenantJourneyService), getTenant slug → id, failure returns undefined and middleware leaves tenantId unset) | Scope bullet pins main.ts no longer slug-forwarding for this route with the middleware option; no TENANT_RESOLVER provider existed in the tree, and inline construction keeps the change to the bootstrap file named in the scope | Registering a TenantResolver class provider in TenantJourneyModule — rejected: adds a file the ticket does not name and would need the same main.ts fetch anyway. Service-layer GetTenant — rejected: the pass-3 superseding row rejects it as an open option (middleware owns resolution). Caching the slug→id map — rejected: would violate the no-cache rule in TenantContextMiddleware's own comment and the Core-authority decision |
+| 2026-11-09 | Files-touched Commit backfill: every 'this commit' cell in the Files-touched table replaced with the full 40-char SHA 4299acb954a03a200ff1ad5397100ac66a99441c | A placeholder is not traceability, so the landed commit identity is recorded in the Commit column itself; Verified by git show --stat that 4299acb954a03a200ff1ad5397100ac66a99441c touches only this ticket's listed files plus the session log and index mirror, noting provider_grpc.pb.go was listed as regenerated but carried no hunk in that commit | Leaving the placeholder — rejected: a reader cannot resolve which commit landed the file. Rewriting prior decision rows — rejected: decision logs are append-only, so this row is a new dated addition and only the Commit column cell text changes. |
 
 ## Acceptance criteria
 
@@ -128,18 +129,18 @@ Extra (Plan step 4 scope):
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| proto/csprng/provider/v1/provider.proto | Field rename at `:255` | this commit |
-| apps/gateway/src/provider-journey/provider-join-evidence.controller.ts | `tenantId` ctx, token acquisition removed | this commit |
-| apps/gateway/src/provider-journey/backends.ts | `tenantMetadataFor` merge + adapter rename | this commit |
-| apps/gateway/src/provider-journey/dto.ts | Response field rename | this commit |
-| apps/gateway/src/provider-journey/provider-journey.service.spec.ts | New `TestMetadataTenancyOverwrite` test + updated specs | this commit |
-| apps/core/internal/grpc/pb/csprng/provider/v1/provider.pb.go | Regenerated proto stubs (buf generate) | this commit |
-| apps/core/internal/grpc/pb/csprng/provider/v1/provider_grpc.pb.go | Regenerated proto stubs (buf generate) | this commit |
-| apps/gateway/src/provider-journey/provider-journey.service.ts | `ProviderJourneyCallContext.tenantId` transport field | this commit |
-| apps/gateway/src/main.ts | TENANT_RESOLVER wired (TenantJourneyService-backed resolver); file also carries a foreign lane's middleware-order reorder in the shared tree — staged by patch-selective apply, foreign hunks untouched | this commit |
-| apps/core/internal/providerjourney/evidence.go | Compile ripple of the proto rename (MembershipId → SubmissionId; comment corrected to 331c) | this commit |
-| apps/core/internal/providerjourney/evidence_test.go | Test ripple (GetSubmissionId) | this commit |
-| apps/core/internal/server/submit_evidence_wiring_test.go | Test ripple (SubmissionId) | this commit |
-| docs/tickets/README.md | Status mirror open→in-progress | this commit |
-| docs/sessions/2026-11-09.md | Session section (in-progress append) | this commit |
-| docs/tickets/TKT-331c-gateway-forced-tenancy-rename.md | This ticket | this commit |
+| proto/csprng/provider/v1/provider.proto | Field rename at `:255` | 4299acb954a03a200ff1ad5397100ac66a99441c |
+| apps/gateway/src/provider-journey/provider-join-evidence.controller.ts | `tenantId` ctx, token acquisition removed | 4299acb954a03a200ff1ad5397100ac66a99441c |
+| apps/gateway/src/provider-journey/backends.ts | `tenantMetadataFor` merge + adapter rename | 4299acb954a03a200ff1ad5397100ac66a99441c |
+| apps/gateway/src/provider-journey/dto.ts | Response field rename | 4299acb954a03a200ff1ad5397100ac66a99441c |
+| apps/gateway/src/provider-journey/provider-journey.service.spec.ts | New `TestMetadataTenancyOverwrite` test + updated specs | 4299acb954a03a200ff1ad5397100ac66a99441c |
+| apps/core/internal/grpc/pb/csprng/provider/v1/provider.pb.go | Regenerated proto stubs (buf generate) | 4299acb954a03a200ff1ad5397100ac66a99441c |
+| apps/core/internal/grpc/pb/csprng/provider/v1/provider_grpc.pb.go | Regenerated proto stubs (buf generate) | 4299acb954a03a200ff1ad5397100ac66a99441c |
+| apps/gateway/src/provider-journey/provider-journey.service.ts | `ProviderJourneyCallContext.tenantId` transport field | 4299acb954a03a200ff1ad5397100ac66a99441c |
+| apps/gateway/src/main.ts | TENANT_RESOLVER wired (TenantJourneyService-backed resolver); file also carries a foreign lane's middleware-order reorder in the shared tree — staged by patch-selective apply, foreign hunks untouched | 4299acb954a03a200ff1ad5397100ac66a99441c |
+| apps/core/internal/providerjourney/evidence.go | Compile ripple of the proto rename (MembershipId → SubmissionId; comment corrected to 331c) | 4299acb954a03a200ff1ad5397100ac66a99441c |
+| apps/core/internal/providerjourney/evidence_test.go | Test ripple (GetSubmissionId) | 4299acb954a03a200ff1ad5397100ac66a99441c |
+| apps/core/internal/server/submit_evidence_wiring_test.go | Test ripple (SubmissionId) | 4299acb954a03a200ff1ad5397100ac66a99441c |
+| docs/tickets/README.md | Status mirror open→in-progress | 4299acb954a03a200ff1ad5397100ac66a99441c |
+| docs/sessions/2026-11-09.md | Session section (in-progress append) | 4299acb954a03a200ff1ad5397100ac66a99441c |
+| docs/tickets/TKT-331c-gateway-forced-tenancy-rename.md | This ticket | 4299acb954a03a200ff1ad5397100ac66a99441c |

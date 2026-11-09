@@ -74,6 +74,7 @@ Core's `SubmitEvidence` is anonymous and config-forced: no JWT, no service ident
 | 2026-11-09 | AC5 five surfaces tested at the Core boundary: (3) metadata keys and (5) evidence-map keys directly; (1) body members, (2) headers, (4) URL segments in translated form (metadata/evidence keys), each its own table case asserting INVALID_ARGUMENT | The proto request carries only the evidence map, so raw (1)/(2)/(4) forms cannot reach Core — the gateway (TKT-331c) refuses those before forwarding; one detectTenantSpoof check over metadata + evidence keys is the Core half the ticket pins, and the table names each surface so the coverage is auditable | Five separate code paths — rejected: one observable boundary, one check; separate paths would drift. Testing raw gateway forms in providerjourney — rejected: unreachable at this boundary |
 | 2026-11-09 | service_identity_test.go deleted; its service-identity ruling is superseded by D1 and its providerjourney assertions (valid bundle → NOT_FOUND without a membership row) contradict the anonymous contract | Keeping it would leave a test asserting the deleted gate; the anonymous equivalents (no role needed, no membership row consulted) live in evidence_test.go | Keeping the file with a deprecation note — rejected: a passing service-identity test would pin the superseded contract |
 | 2026-11-09 | ServiceIdentityIssuers field + serviceIdentityAllowed helper retained (unreferenced) for TKT-331d's bookkeeping removal; only the enforced-set entry and the issuer-branch special case are deleted here | server.go:1274's read of CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS and the wiring test's field use are 331d's hunk (disjoint, :1274 vs :1477); deleting the field here would break the build and interleave with 331d. The exemption behavior is gone: SubmitEvidence never reaches the JWT path | Deleting the field now — rejected: breaks server.go compile and steals 331d's hunk |
+| 2026-11-09 | Files-touched Commit backfill: every 'this commit' cell in the Files-touched table replaced with the full 40-char SHA a6034f63f87ad6a20878c31ad3148a3588a4cc00 | A placeholder is not traceability, so the landed commit identity is recorded in the Commit column itself; Verified by git show --stat that a6034f63f87ad6a20878c31ad3148a3588a4cc00 touches only this ticket's listed files plus the session log and index mirror, noting providerjourney service.go was listed conditionally and carried no hunk in that commit while submit_evidence_wiring_test.go landed under the test wildcard row | Leaving the placeholder — rejected: a reader cannot resolve which commit landed the file. Rewriting prior decision rows — rejected: decision logs are append-only, so this row is a new dated addition and only the Commit column cell text changes. |
 
 ## Acceptance criteria
 
@@ -118,11 +119,11 @@ AC9  go vet ./apps/core/internal/providerjourney/ ./apps/core/internal/server/  
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| apps/core/internal/server/jwt_tenant_interceptor.go | Exemption/enforced removal + anonymous branch | this commit |
-| apps/core/internal/providerjourney/evidence.go | Role-gate deletion + pending-record write + duplicate + spoof | this commit |
-| apps/core/internal/providerjourney/service.go | `pjDeps` seams only if re-keying demands it | this commit |
+| apps/core/internal/server/jwt_tenant_interceptor.go | Exemption/enforced removal + anonymous branch | a6034f63f87ad6a20878c31ad3148a3588a4cc00 |
+| apps/core/internal/providerjourney/evidence.go | Role-gate deletion + pending-record write + duplicate + spoof | a6034f63f87ad6a20878c31ad3148a3588a4cc00 |
+| apps/core/internal/providerjourney/service.go | `pjDeps` seams only if re-keying demands it | a6034f63f87ad6a20878c31ad3148a3588a4cc00 |
 | apps/core/internal/server/server.go | `pjDeps` literal verified byte-unchanged (no hunk landed; §50 keeps the three provider expressions) | — |
-| apps/core/internal/providerjourney/*_test.go, apps/core/internal/server/*_test.go | New/updated tests | this commit |
-| apps/core/internal/providerjourney/service_identity_test.go | Deleted (superseded ruling) | this commit |
-| apps/core/internal/server/jwt_tenant_interceptor_test.go | Enforced count 19→18 + SubmitEvidence-out assertion | this commit |
-| docs/tickets/TKT-331b-core-anonymous-submit-evidence.md | This ticket | this commit |
+| apps/core/internal/providerjourney/*_test.go, apps/core/internal/server/*_test.go | New/updated tests | a6034f63f87ad6a20878c31ad3148a3588a4cc00 |
+| apps/core/internal/providerjourney/service_identity_test.go | Deleted (superseded ruling) | a6034f63f87ad6a20878c31ad3148a3588a4cc00 |
+| apps/core/internal/server/jwt_tenant_interceptor_test.go | Enforced count 19→18 + SubmitEvidence-out assertion | a6034f63f87ad6a20878c31ad3148a3588a4cc00 |
+| docs/tickets/TKT-331b-core-anonymous-submit-evidence.md | This ticket | a6034f63f87ad6a20878c31ad3148a3588a4cc00 |

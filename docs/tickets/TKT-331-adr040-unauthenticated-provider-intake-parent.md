@@ -58,6 +58,7 @@ Implement [ADR-040](../adr/ADR-040-unauthenticated-provider-intake.md) end-to-en
 | 2026-11-09 | Priority P3 for parent and all children | README bands: P3 = enabling work on an accepted decision, nothing currently broken. Matches the TKT-293d/293g/293j precedent (all P3). Not P0/P1: no live breach or wrong answer to a real caller today. | P1 — rejected: no live-path defect. P5 — rejected: this is product behavior change, not enablement. |
 | 2026-11-09 | Pass-2 fix (technical + lifecycle): AC1 split into AC1, AC2, AC3 each with its own exact command; Verification placeholder replaced by the composed run; Plan QA gate pinned to scoped suites per runtime | A compound AC with a placeholder Verification section is a HOLD ground under the draft-promotion loop: one box carrying three outcomes cannot be ticked independently, and a Verification block that says the implementer pastes the run later has no executable bar. Splitting gives each outcome its own pass bar and the composed run names its commands now. Corpus-wide go test cannot be this slice close bar because it sweeps unrelated packages. | Keeping one compound AC1 — rejected: not mechanically checkable per outcome. Deferring Verification to close — rejected: placeholder bar, vacuous at review time. |
 | 2026-11-09 | Pass-3 promotion: dual ACCEPT (technical ACCEPT grade A-, lifecycle ACCEPT) at fix commit 7fa1a4b7; family promoted draft to open, pass 3 of max 10 | Both lanes accepted at HEAD after the pass-3 residual fixes landed (AC4 escape probe, Plan step 0 precondition, 331c superseding row); B-minus floor met, status flip is the promotion step itself and dev dispatch follows separately | Staying draft — rejected: dual ACCEPT is the promotion condition and draft blocks dispatch. Promoting on a single lane — rejected: worse lane governs, both lanes accepted. Promoting without the gate run — rejected: gates must be green before commit |
+| 2026-11-09 | Files-touched Commit backfill: every 'this commit' cell in the Files-touched table replaced with the full 40-char SHA de3b2cd0055e400e6deeb9e7579fd5e025a57cfb | A placeholder is not traceability, so the landed commit identity is recorded in the Commit column itself; Parent Files-touched rows name the cut act only and take the cut SHA de3b2cd0055e400e6deeb9e7579fd5e025a57cfb, verified by git show --stat as the nine-file cut commit; the promotion act e3dcb35b45664ffaa99dbfc5b0e66dbf1a2fb78d is recorded here because no Files-touched row names it, and the 331d placeholder stays because its planned files were not landed by siblings (server.go, provider-journey.module.ts and web provider-journey files absent from all five implementation commits) | Leaving the placeholder — rejected: a reader cannot resolve which commit landed the file. Rewriting prior decision rows — rejected: decision logs are append-only, so this row is a new dated addition and only the Commit column cell text changes. |
 
 ## Acceptance criteria
 
@@ -100,7 +101,7 @@ AC3  curl POST same path with tenant_id body member  → exit 0, body contains I
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| docs/tickets/TKT-331-adr040-unauthenticated-provider-intake-parent.md | New parent ticket (this file) | this commit |
-| docs/tickets/TKT-331a-*.md through TKT-331f-*.md | Six child tickets | this commit |
-| docs/tickets/README.md | Index rows for TKT-331 + children | this commit |
-| docs/sessions/2026-11-09.md | Session section for the cut | this commit |
+| docs/tickets/TKT-331-adr040-unauthenticated-provider-intake-parent.md | New parent ticket (this file) | de3b2cd0055e400e6deeb9e7579fd5e025a57cfb |
+| docs/tickets/TKT-331a-*.md through TKT-331f-*.md | Six child tickets | de3b2cd0055e400e6deeb9e7579fd5e025a57cfb |
+| docs/tickets/README.md | Index rows for TKT-331 + children | de3b2cd0055e400e6deeb9e7579fd5e025a57cfb |
+| docs/sessions/2026-11-09.md | Session section for the cut | de3b2cd0055e400e6deeb9e7579fd5e025a57cfb |

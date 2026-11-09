@@ -69,6 +69,7 @@ The D7 Step 1 redemption token has a tenant-scoped store (`tenant_template.provi
 | 2026-11-09 | Count-pool bumps taken in-slice (331a precedent): membership_verification_test.go 24→25, itestTenantTables + stepItestTenantTables append provider_redemption_tokens | Those three pins assert the full TenantModels() set; a new model without them fails them — they are this slice's own registration bookkeeping, not foreign-lane scope. | Leaving them — rejected: new model would land red. |
 | 2026-11-09 | AC4 absence grep counts comment prose too, so the model's comment says "NO second requirement-set carrier column" instead of the literal column name | AC4 demands grep exit 1 for that literal in the model file; the pin's intent (no such column) is unchanged and now the file is literally clean. | Keeping the literal in a comment — rejected: AC4 would fail on prose, not schema. |
 | 2026-11-09 | gofmt on tenant.go: pre-existing complaints at lines 156/213 left untouched | Drive-by reformat is out of scope (criterion B); the complaint predates this slice (noted the same way by 331a). | Reformatting — rejected: widens the diff into another lane's lines. |
+| 2026-11-09 | Files-touched Commit backfill: every 'this commit' cell in the Files-touched table replaced with the full 40-char SHA cb3e3a37879f42e22308bba32dbe26c77b3b7d67 | A placeholder is not traceability, so the landed commit identity is recorded in the Commit column itself; Verified by git show --stat that cb3e3a37879f42e22308bba32dbe26c77b3b7d67 touches only this ticket's listed files plus the session log and index mirror, with no foreign-lane files | Leaving the placeholder — rejected: a reader cannot resolve which commit landed the file. Rewriting prior decision rows — rejected: decision logs are append-only, so this row is a new dated addition and only the Commit column cell text changes. |
 
 ## Acceptance criteria
 
@@ -106,15 +107,15 @@ Scoped suites: go test ./apps/core/internal/models/ ./apps/core/internal/provisi
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| apps/core/internal/models/provider_redemption_token.go | New Bun model (committed filename, no alternative home file) | this commit |
-| apps/core/internal/models/tenant.go | `TenantModels()` entry | this commit |
-| apps/core/internal/models/models_test.go | Order-list entry | this commit |
-| apps/core/migrations/*provider_redemption_tokens.up.sql / .down.sql | Rendered SQL | this commit |
-| apps/core/internal/provision/tenant_tables_test.go | Parity entry | this commit |
-| docs/architecture/schema-erd.md | ERD refresh | this commit |
-| apps/core/internal/models/membership_verification_test.go | Count-pool bump 24→25 | this commit |
-| apps/core/internal/models/tenant_integration_test.go | itestTenantTables append | this commit |
-| apps/core/internal/provision/postgres_step_integration_test.go | stepItestTenantTables append | this commit |
-| docs/tickets/TKT-331e-redemption-token-store.md | This ticket | this commit |
-| docs/tickets/README.md | Status mirror open→in-progress | this commit |
-| docs/sessions/2026-11-09.md | ONE session section (exact stamp) | this commit |
+| apps/core/internal/models/provider_redemption_token.go | New Bun model (committed filename, no alternative home file) | cb3e3a37879f42e22308bba32dbe26c77b3b7d67 |
+| apps/core/internal/models/tenant.go | `TenantModels()` entry | cb3e3a37879f42e22308bba32dbe26c77b3b7d67 |
+| apps/core/internal/models/models_test.go | Order-list entry | cb3e3a37879f42e22308bba32dbe26c77b3b7d67 |
+| apps/core/migrations/*provider_redemption_tokens.up.sql / .down.sql | Rendered SQL | cb3e3a37879f42e22308bba32dbe26c77b3b7d67 |
+| apps/core/internal/provision/tenant_tables_test.go | Parity entry | cb3e3a37879f42e22308bba32dbe26c77b3b7d67 |
+| docs/architecture/schema-erd.md | ERD refresh | cb3e3a37879f42e22308bba32dbe26c77b3b7d67 |
+| apps/core/internal/models/membership_verification_test.go | Count-pool bump 24→25 | cb3e3a37879f42e22308bba32dbe26c77b3b7d67 |
+| apps/core/internal/models/tenant_integration_test.go | itestTenantTables append | cb3e3a37879f42e22308bba32dbe26c77b3b7d67 |
+| apps/core/internal/provision/postgres_step_integration_test.go | stepItestTenantTables append | cb3e3a37879f42e22308bba32dbe26c77b3b7d67 |
+| docs/tickets/TKT-331e-redemption-token-store.md | This ticket | cb3e3a37879f42e22308bba32dbe26c77b3b7d67 |
+| docs/tickets/README.md | Status mirror open→in-progress | cb3e3a37879f42e22308bba32dbe26c77b3b7d67 |
+| docs/sessions/2026-11-09.md | ONE session section (exact stamp) | cb3e3a37879f42e22308bba32dbe26c77b3b7d67 |
