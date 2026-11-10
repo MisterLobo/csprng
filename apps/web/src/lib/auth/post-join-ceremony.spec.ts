@@ -37,9 +37,11 @@ import {
   type WrappedBlobHandoff,
 } from '../crk/handoff';
 import {
+  loginUnwrap,
   runPostEnrollmentCeremony,
   type CrkCeremonyContext,
   type CrkCeremonyResult,
+  type LoginUnwrapResult,
 } from '../crk/ceremony';
 import { loadCryptoBackend, type CryptoBackend } from '../crk/wasm-crypto';
 import { provisionProviderKeys } from '../crk/provision-provider-keys';
@@ -51,17 +53,20 @@ import { provisionProviderKeys } from '../crk/provision-provider-keys';
  * the real namespace inside a factory re-enters it mid-cycle (TDZ on
  * `CRK_WRAP_PURPOSE`). The module under test needs exactly
  * `bytesToBase64` (re-implemented here over the platform canonical
- * encoder — equivalent standard-alphabet base64) plus
- * `runPostEnrollmentCeremony` (per-test configured), and
- * `loadCryptoBackend`, so the bare shape is complete. No other suite in
- * this file reaches any of these functions, so existing tests are
- * unaffected.
+ * encoder — equivalent standard-alphabet base64),
+ * `base64ToBytes` (its inverse, for the sealed-path unwrap input),
+ * `runPostEnrollmentCeremony` (per-test configured), and `loginUnwrap`
+ * (per-test configured on the sealed path), plus `loadCryptoBackend`, so
+ * the bare shape is complete. No other suite in this file reaches any of
+ * these functions, so existing tests are unaffected.
  */
 jest.mock('../crk/wasm-crypto', () => ({ loadCryptoBackend: jest.fn() }));
 jest.mock('../crk/ceremony', () => ({
   bytesToBase64: (bytes: Uint8Array): string =>
     Buffer.from(bytes).toString('base64'),
+  base64ToBytes: (b64: string): Uint8Array => Buffer.from(b64, 'base64'),
   runPostEnrollmentCeremony: jest.fn(),
+  loginUnwrap: jest.fn(),
 }));
 /**
  * TKT-343: the provider-leg helper is stubbed at the module boundary
@@ -1046,6 +1051,11 @@ describe('own-data store body — verbatim transport (TKT-125u AC6/AC7/AC8)', ()
  * The ceremony mock here returns a DISTINCT CRK fill (0xAB) so the
  * provisioning assertion proves the helper received the
  * ceremony-returned CRK, not a re-drawn or zero value.
+ *
+ * The leg is INDEPENDENT of the consumer birth branch: the sealed-row
+ * cases below prove a already-sealed `users` bundle does not gate it —
+ * the CRK is then recovered by unwrapping the stored bundle (a DISTINCT
+ * 0xCD fill), never by re-birthing.
  */
 describe('provider LT keypair provisioning leg (TKT-343)', () => {
   const PROVIDER_CRK = new Uint8Array(32).fill(0xab);
@@ -1093,6 +1103,7 @@ describe('provider LT keypair provisioning leg (TKT-343)', () => {
     jest.restoreAllMocks();
     (loadCryptoBackend as jest.Mock).mockReset();
     (runPostEnrollmentCeremony as jest.Mock).mockReset();
+    (loginUnwrap as jest.Mock).mockReset();
     (provisionProviderKeys as jest.Mock).mockReset();
     __resetStagedCrkHandoffForTests();
     __resetStagedEnrollmentExportKeyForTests();
@@ -1170,8 +1181,119 @@ describe('provider LT keypair provisioning leg (TKT-343)', () => {
     expect(provisionProviderKeys).toHaveBeenCalledTimes(1);
   });
 
-  it('sealed row — neither birth nor provider provisioning runs', async () => {
+  it('sealed row — birth skipped but provider provisioning STILL runs from the unwrap-recovered CRK', async () => {
     stageEnrollmentExportKey(new Uint8Array(32).fill(7), ENROLL_EMAIL_SUB);
+    jest
+      .spyOn(authApi, 'fetchWrappedKeys')
+      .mockResolvedValue(CONSUMER_SEALED_FIXTURE);
+    const storeSpy = jest
+      .spyOn(authApi, 'storeWrappedKeys')
+      .mockResolvedValue({ stored: true });
+    const backend = { random32: jest.fn() } as unknown as CryptoBackend;
+    (loadCryptoBackend as jest.Mock).mockResolvedValue(backend);
+    // A DISTINCT fill (0xCD) from the birth path's PROVIDER_CRK (0xAB), so
+    // the assertion proves the leg consumed the UNWRAP-returned CRK.
+    const UNWRAPPED_CRK = new Uint8Array(32).fill(0xcd);
+    (loginUnwrap as jest.Mock).mockResolvedValue({
+      rootKEK: new Uint8Array(32),
+      kekIdentity: new Uint8Array(32),
+      crk: UNWRAPPED_CRK,
+    } satisfies LoginUnwrapResult);
+    (provisionProviderKeys as jest.Mock).mockResolvedValue({
+      pubkey_len: 32,
+      wrapped_privkey_len: 48,
+      wrapped_privkey_nonce_len: 12,
+      kek_salt_len: 32,
+    });
+
+    await expect(
+      runPostJoinCeremonyAndStore({
+        token: 'login-jwt',
+        subject: LOGIN_SUBJECT_UUID,
+        tenantId: 'tenant-abc',
+        provisionProviderKeys: true,
+      }),
+    ).resolves.toBeUndefined();
+
+    // The consumer read-before-write is unchanged: a sealed row is never
+    // re-birthed and never re-stored.
+    expect(runPostEnrollmentCeremony as jest.Mock).not.toHaveBeenCalled();
+    expect(storeSpy).not.toHaveBeenCalled();
+    // The provider leg ran ANYWAY — the sealed consumer row does not gate
+    // it — from the CRK the unwrap recovered, with the staged sub (never
+    // the users-row subject) and the login-echoed tenant hint.
+    expect(loginUnwrap).toHaveBeenCalledTimes(1);
+    expect(loginUnwrap).toHaveBeenCalledWith(
+      backend,
+      { tenantId: 'tenant-abc', sub: ENROLL_EMAIL_SUB },
+      expect.objectContaining({
+        exportKey: new Uint8Array(32).fill(7),
+        rootKekWrapSalt: Buffer.from(
+          CONSUMER_SEALED_FIXTURE.rootkek_wrap_salt,
+          'base64',
+        ),
+      }),
+    );
+    expect(provisionProviderKeys).toHaveBeenCalledTimes(1);
+    expect(provisionProviderKeys).toHaveBeenCalledWith(
+      backend,
+      UNWRAPPED_CRK,
+      'tenant-abc',
+      ENROLL_EMAIL_SUB,
+    );
+  });
+
+  it('sealed row, flag absent → no unwrap, no provisioning (consumer path unchanged)', async () => {
+    stageEnrollmentExportKey(new Uint8Array(32).fill(7), ENROLL_EMAIL_SUB);
+    jest
+      .spyOn(authApi, 'fetchWrappedKeys')
+      .mockResolvedValue(CONSUMER_SEALED_FIXTURE);
+    const storeSpy = jest
+      .spyOn(authApi, 'storeWrappedKeys')
+      .mockResolvedValue({ stored: true });
+
+    await expect(runCeremony()).resolves.toBeUndefined();
+
+    expect(loginUnwrap).not.toHaveBeenCalled();
+    expect(provisionProviderKeys).not.toHaveBeenCalled();
+    expect(runPostEnrollmentCeremony as jest.Mock).not.toHaveBeenCalled();
+    expect(storeSpy).not.toHaveBeenCalled();
+  });
+
+  it('sealed row unwrap failure → provider leg defers, helper resolves', async () => {
+    stageEnrollmentExportKey(new Uint8Array(32).fill(7), ENROLL_EMAIL_SUB);
+    jest
+      .spyOn(authApi, 'fetchWrappedKeys')
+      .mockResolvedValue(CONSUMER_SEALED_FIXTURE);
+    (loadCryptoBackend as jest.Mock).mockResolvedValue({
+      random32: jest.fn(),
+    } as unknown as CryptoBackend);
+    (loginUnwrap as jest.Mock).mockRejectedValue(
+      new Error('crk: unwrap failed'),
+    );
+    const storeSpy = jest
+      .spyOn(authApi, 'storeWrappedKeys')
+      .mockResolvedValue({ stored: true });
+
+    await expect(
+      runPostJoinCeremonyAndStore({
+        token: 'login-jwt',
+        subject: LOGIN_SUBJECT_UUID,
+        tenantId: 'tenant-abc',
+        provisionProviderKeys: true,
+      }),
+    ).resolves.toBeUndefined();
+
+    // The unwrap is best-effort: a sealed row whose export key cannot open
+    // it (pre-TKT-125r legless seal, mismatched key) defers the provider
+    // leg exactly like every other leg — never a throw, never a re-birth.
+    expect(loginUnwrap).toHaveBeenCalledTimes(1);
+    expect(provisionProviderKeys).not.toHaveBeenCalled();
+    expect(storeSpy).not.toHaveBeenCalled();
+  });
+
+  it('staged export key absent → neither birth nor provider provisioning runs', async () => {
+    // No stageEnrollmentExportKey: the gate at (1) defers before any read.
     jest
       .spyOn(authApi, 'fetchWrappedKeys')
       .mockResolvedValue(CONSUMER_SEALED_FIXTURE);
@@ -1188,7 +1310,10 @@ describe('provider LT keypair provisioning leg (TKT-343)', () => {
       }),
     ).resolves.toBeUndefined();
 
-    expect(storeSpy).not.toHaveBeenCalled();
+    expect(authApi.fetchWrappedKeys).not.toHaveBeenCalled();
+    expect(runPostEnrollmentCeremony as jest.Mock).not.toHaveBeenCalled();
+    expect(loginUnwrap).not.toHaveBeenCalled();
     expect(provisionProviderKeys).not.toHaveBeenCalled();
+    expect(storeSpy).not.toHaveBeenCalled();
   });
 });
