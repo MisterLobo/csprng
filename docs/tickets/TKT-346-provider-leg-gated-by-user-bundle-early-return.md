@@ -128,11 +128,11 @@ exit 0, 0 errors / 0 warnings   (AC6)
 
 ## Files touched (TKT-346)
 
-- `apps/web/src/lib/auth/post-join-ceremony.ts` — the restructure: `providerCrk` resolved on both bundle states, the sealed-path `loginUnwrap` recovery, the birth path's early exits converted to consumer-store skips, the provider leg hoisted out of the birth branch. Commit: `c67e3f7dc34480eea66b1ddbe8d95bf0eced8640` (`Refs: TKT-346`).
-- `apps/web/src/lib/auth/post-join-ceremony.spec.ts` — the sealed-row case replaced (defect no longer pinned as expected), plus sealed+flag-absent, sealed-unwrap-failure and staged-key-absent cases; the module-boundary ceremony mock extended with `base64ToBytes` + `loginUnwrap`. Commit: `c67e3f7dc34480eea66b1ddbe8d95bf0eced8640` (`Refs: TKT-346`).
-- `docs/tickets/TKT-346-provider-leg-gated-by-user-bundle-early-return.md` — this ticket. Commit: `c67e3f7dc34480eea66b1ddbe8d95bf0eced8640` (`Refs: TKT-346`).
-- `docs/tickets/README.md` — index row for TKT-346. Commit: `c67e3f7dc34480eea66b1ddbe8d95bf0eced8640` (`Refs: TKT-346`).
-- `docs/sessions/2026-11-10.md` — implementer session section. Commit: `c67e3f7dc34480eea66b1ddbe8d95bf0eced8640` (`Refs: TKT-346`).
+- `apps/web/src/lib/auth/post-join-ceremony.ts` — the restructure: `providerCrk` resolved on both bundle states, the sealed-path `loginUnwrap` recovery, the birth path's early exits converted to consumer-store skips, the provider leg hoisted out of the birth branch. Commit: `15c1027f0efc30e9d975627b5beb53fab9ef03ce` (`Refs: TKT-346`).
+- `apps/web/src/lib/auth/post-join-ceremony.spec.ts` — the sealed-row case replaced (defect no longer pinned as expected), plus sealed+flag-absent, sealed-unwrap-failure and staged-key-absent cases; the module-boundary ceremony mock extended with `base64ToBytes` + `loginUnwrap`. Commit: `15c1027f0efc30e9d975627b5beb53fab9ef03ce` (`Refs: TKT-346`).
+- `docs/tickets/TKT-346-provider-leg-gated-by-user-bundle-early-return.md` — this ticket. Commit: `15c1027f0efc30e9d975627b5beb53fab9ef03ce` (`Refs: TKT-346`).
+- `docs/tickets/README.md` — index row for TKT-346. Commit: `15c1027f0efc30e9d975627b5beb53fab9ef03ce` (`Refs: TKT-346`).
+- `docs/sessions/2026-11-10.md` — implementer session section. Commit: `15c1027f0efc30e9d975627b5beb53fab9ef03ce` (`Refs: TKT-346`).
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
@@ -142,7 +142,7 @@ exit 0, 0 errors / 0 warnings   (AC6)
 | 2026-11-10 | frontend-dev (implementer) | QA gate: `NEXT_PUBLIC_GATEWAY_URL= npx jest src/app/provider/join/page.wizard.spec.tsx src/lib/crk/provision-provider-keys.spec.ts src/lib/auth/login-blobs.spec.ts` | exit 0 — 31 passed, 31 total (AC7) |
 | 2026-11-10 | frontend-dev (implementer) | Static gate: `npx tsc --noEmit` (apps/web) | exit 0 (AC6) |
 | 2026-11-10 | frontend-dev (implementer) | Static gate: `npx eslint src/lib/auth/post-join-ceremony.ts src/lib/auth/login-blobs.ts` | exit 0 — 0 errors / 0 warnings (AC6) |
-| 2026-11-10 | frontend-lead (reviewer) | **Code review (QA stage) — grade pending** | PENDING — crypto/key-handling risk class, full review required regardless of line count; not performed by the implementer |
+| 2026-11-10 | frontend-lead (reviewer) | **Code review (QA stage) — grade pending** | PENDING — crypto/key-handling risk class, full review required regardless of line count; not performed by the implementer. No separate testing/QA lane was dispatched: the implementer executed the suite and static gates in-process (disclosed, same disposition as TKT-343's testing/QA rows) |
 | 2026-11-10 | frontend-lead (closer) | Close verdict + commits | PENDING — Status stays `in-progress` until the review lands and the lead files the close verdict + SHAs |
 
 ## Risks / open questions
