@@ -163,6 +163,7 @@ node scripts/gate-doc-integrity.mjs
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-10 | backend-dev | Repro (RED) at `bffe0f15f`: `go test ./internal/authz/ -run TestResolveProviderRowForStore -count=1` | exit 1 — `IndependentRoleResolves` / `ConsumerAndIndependentResolves` / `NilLookupIsLinkageAbsent` / `TestResolveProviderRowForStoreRowShape` FAIL with `provider role required` |
 | 2026-11-10 | backend-dev | Fix applied: `apps/core/internal/authz/provider_keypair.go:74` | `if r == RoleProvider` → `if r.IsProviderSide()`; doc line :59 updated |
+| 2026-11-10 | backend-dev | Landing commit: `4dcbc0c9925a93a9d251929202ade4661d28183a` — `fix(core): accept provider-side roles in the provider keypair store` | 5 files changed, 368 insertions(+), 3 deletions(-); atomic-commit gate PASS (`roots=apps/core\|docs/tickets`); doc-integrity REGRESSION=0; required-sections PASS |
 | 2026-11-10 | backend-testing | QA gate: `go test ./internal/authz/ -count=1 -skip 'LiveVenue|Census' -coverprofile=coverage.out`; `go test ./internal/server/ -count=1 -skip 'LiveVenue' -run 'TestStoreProviderWrappedKeys\|TestFetchWrappedKeys\|TestStoreWrappedKeys' -coverprofile=coverage.out` | exit 0 — authz `ok 15.292s coverage: 75.8%` (`ResolveProviderRowForStore` 100.0%); server `ok 1.114s coverage: 5.3%` (filtered run); the only failures in either full package are the live-venue tests, proved pre-existing at HEAD |
 | 2026-11-10 | backend-qa | Static gate: `go vet ./internal/authz/ ./internal/server/`; `gofmt -l` on the three touched Go files | exit 0 — no vet findings; gofmt clean |
 | 2026-11-10 | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | exit 0 — `REGRESSION=0  HISTORICAL-DISCLOSED=290  PLACEHOLDER=1  UNDATED=0`; VERDICT: PASS |
@@ -173,11 +174,11 @@ node scripts/gate-doc-integrity.mjs
 
 | File | Change | Commit |
 |---|---|---|
-| `apps/core/internal/authz/provider_keypair.go` | Role predicate `r == RoleProvider` → `r.IsProviderSide()` (:74); semantics doc line (:59) | pending |
-| `apps/core/internal/authz/provider_keypair_test.go` | `TestResolveProviderRowForStoreRoles` + `TestResolveProviderRowForStoreRowShape` | pending |
-| `apps/core/internal/server/auth_grpc_provider_store_test.go` | `TestStoreProviderWrappedKeysProviderSideRoles` (independent writes; consumer-only refused, no write) | pending |
-| `docs/tickets/TKT-345-provider-store-role-gate-independent.md` | This ticket | pending |
-| `docs/tickets/README.md` | Index row for TKT-345 | pending |
+| `apps/core/internal/authz/provider_keypair.go` | Role predicate `r == RoleProvider` → `r.IsProviderSide()` (:74); semantics doc line (:59) | `4dcbc0c9925a93a9d251929202ade4661d28183a` |
+| `apps/core/internal/authz/provider_keypair_test.go` | `TestResolveProviderRowForStoreRoles` + `TestResolveProviderRowForStoreRowShape` | `4dcbc0c9925a93a9d251929202ade4661d28183a` |
+| `apps/core/internal/server/auth_grpc_provider_store_test.go` | `TestStoreProviderWrappedKeysProviderSideRoles` (independent writes; consumer-only refused, no write) | `4dcbc0c9925a93a9d251929202ade4661d28183a` |
+| `docs/tickets/TKT-345-provider-store-role-gate-independent.md` | This ticket | `4dcbc0c9925a93a9d251929202ade4661d28183a` |
+| `docs/tickets/README.md` | Index row for TKT-345 | `4dcbc0c9925a93a9d251929202ade4661d28183a` |
 
 ## Risks / open questions
 
