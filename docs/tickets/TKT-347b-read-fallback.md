@@ -1,0 +1,172 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: TKT-347b — Universal derivation on the read path: sha-first resolution with v5 legacy fallback (child of TKT-347)
+
+> Child of [TKT-347](TKT-347-provider-journey-duplicate-tenant-user-rows.md) — the universal-derivation ruling recorded in its Decision log on 2026-11-10.
+
+- **Type:** bugfix
+- **Priority:** P2
+- **Tags:** backend, authz, security
+- **Status:** draft
+- **Responsible agent:** backend-dev
+- **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending — auth boundary; security may pin as reviewer at implementation); security (consulted — close review mandatory, pending)
+- **Created:** 2026-11-10
+- **Linked sessions:** `docs/sessions/2026-11-10.md`
+
+## Goal
+
+Both C-side login legs resolve email → tenant-user-id with the **sha derivation FIRST** and the **v5 anchor derivation as the legacy fallback ONLY for pre-existing rows**:
+
+1. The `GetRecord` email arm — `authz.ResolveRecordEmailInChannel` and its chain (`TenantIdentityForEmailInChannel` in `apps/core/internal/authz/tenant_identity_email.go`, wired at `apps/core/internal/server/enrollment_wiring.go:779,821`).
+2. `ExchangeAssertion` — `apps/core/internal/server/auth_grpc.go:150` (the `TenantIdentityInChannel` resolution + mint leg, `apps/core/internal/authz/mint.go:774`; the email-shaped branch at `mint.go:815-829`; the post-mint provider-side replacement at `auth_grpc.go:223-247`).
+
+Plus every `ResolveTenantChannelByEmail`-family call site and any docker-compose-visible resolver touchpoint that reaches the email→id resolution (see `## Implementation details` for the enumeration rule — the implementer enumerates against HEAD, not from this list).
+
+Indistinguishability is preserved on **both branches**: unknown-email ≡ known-anchor-without-grant, byte-for-byte and at constant-time cost; fail-closed precedence; **no membership oracle**. This is the primary auth-boundary change of the ruling — the full seven-criterion security review at close is mandatory. After this ticket, rows written EITHER way (sha-bound by TKT-347a, or legacy v5) resolve correctly; both this ticket and [TKT-347a](TKT-347a-write-bind.md) must land for [TKT-347c](TKT-347c-backfill.md).
+
+## Background / context
+
+Verified against HEAD on 2026-11-10. The resolution chain today (both legs, one shape):
+
+- `TenantIdentityForEmailInChannel` (`tenant_identity_email.go:77`): email → HMAC tag (`BlindIndexEmailLookup`, `:108`) → `LookupUserIDByBlindIndex` (anchor row; routing only; `:112`) → **v5 derive** `DeriveTenantUserID(anchorID, ch)` (`:124`) → `LookupIdentityByUserID(ch, tenantUserID)` (`:130`) → roles; empty roles or any miss collapses onto `ErrTenantIdentityNotFound` (`:145`), failures onto `ErrTenancyUnavailable` — a revoked/never-granted identity is indistinguishable from an unknown one, and an outage fails closed as UNAVAILABLE, never as "unknown".
+- Callers: `ResolveRecordEmailInChannel` (`tenant_identity_email.go:174` — OPAQUE verifier served from the tenant's own `ident` table; dummy-found=false path at constant-time cost), wired in `enrollment_wiring.go:779` (and `:821` for the `ind_`-scope independent channel); `TenantIdentityInChannel` (`mint.go:786`) for email-shaped subs in `ExchangeAssertion`/`MintForAssertion`, with the TKT-335 derived-channel retry (`auth_grpc.go:215-223`) and the provider-side post-mint replacement (`auth_grpc.go:223-246`, `claimsHaveProviderSideRole` gate) hanging off the same resolution.
+- The sha derivation already exists as the auto-release's single-sourced convergence key: `DeriveAutoReleaseUserID(tenantID, emailLookup string)` at `tenant_provider_identity.go:39-43`, read side at `TenantProviderIdentityForEmailInChannel` (`tenant_provider_identity.go:78`) with its `TenantRolesByUserIDStore` fallback memberships read — precisely because a sha-bound row carries NO ident row and the ident-keyed reads cannot see it.
+
+The 2026-11-10 ruling consequence this ticket executes: resolution becomes uniform — email → HMAC tag → `sha256(tenant, tag)` → `ident.user_id` — with the anchor read OFF the sha branch for new rows; the v5 anchor derivation survives ONLY as the legacy fallback for pre-existing rows until TKT-347c re-keys them. The anchor's routing-only role (ADR-025 §6) is untouched on the fallback branch. ADR-025:105 pins the cross-tenant independence bar (same email in another tenant resolves independently).
+
+## Scope
+
+- In scope:
+  - Sha-first resolution in `TenantIdentityForEmailInChannel` (or its successor used by both legs): tag → `DeriveAutoReleaseUserID(ch.TenantID.String(), tag)` → `LookupIdentityByUserID(ch, shaID)` FIRST. On miss, the v5 legacy branch runs ONLY as the fallback for pre-existing rows: anchor lookup (`LookupUserIDByBlindIndex`) → `DeriveTenantUserID(anchorID, ch)` → `LookupIdentityByUserID`. Both branches collapse onto the identical denial on every miss/failure shape (`ErrTenantIdentityNotFound` byte-identical from the caller's perspective; `ErrTenancyUnavailable` for transport faults only).
+  - `ResolveRecordEmailInChannel`: unchanged contract to callers; gains the sha-first behavior through the shared resolver. Dummy/constant-time path retained.
+  - `ExchangeAssertion` / mint leg: resolution via the shared sha-first resolver; the TKT-335 post-mint replacement is **reduced to a legacy-belt** (it only matters for rows the v5 fallback resolves) or **removed with the reason recorded** in the Decision log — either outcome is acceptable, silence is not.
+  - Enumerate and flip any other call site reaching the email→id resolution: `ResolveTenantChannelByEmail`-family helpers, `independentChannelForEmail` (`tenant_channel_wire.go:109`), `TenantProviderIdentityForEmailInChannel` integration, and any docker-compose-visible resolver (compose files, `.env`-wired dev endpoints, config) that pins or exercises resolution. The implementer enumerates against HEAD at implementation time and records the enumeration in the Decision log — a missed call site is a review-blocking finding.
+  - Hermetic verification tests (bars (a)–(f) in `## Implementation details`); venue proof optional.
+- Out of scope / non-goals:
+  - Backfill/re-key of pre-existing v5 rows — [TKT-347c](TKT-347c-backfill.md).
+  - The write-path binding change — [TKT-347a](TKT-347a-write-bind.md).
+  - ADR text edits — [TKT-347d](TKT-347d-docs-residual-sync.md).
+  - Any change to the B2 anchored regime, operator regime, invite acceptance, or founder seed paths.
+  - No wire/proto/contract change; `PutRecordResponse` and the login envelope stay field-identical.
+
+### Scope boundary (interfaces consumed)
+
+| Interface / ticket | This ticket owns | Other ticket owns |
+|---|---|---|
+| `TenantIdentityForEmailInChannel` (shared resolver) | The sha-first + v5-fallback resolution rule; indistinguishability on both branches | TKT-347a owns NOTHING here; TKT-347c owns the DATA re-key |
+| `ResolveRecordEmailInChannel` (OPAQUE verifier read) | Behavior via the shared resolver only | TKT-347a (write path) |
+| `ExchangeAssertion` post-mint TKT-335 replacement | Reduce to legacy-belt OR remove with recorded reason | TKT-347a may have reduced it already — coordinate in the Decision log |
+| v5 derivation `DeriveTenantUserID` | Read-path fallback use ONLY | TKT-347c (retires it for existing rows by re-keying); TKT-347a (write-path stop) |
+| ADR-025 §6 / ADR-026:125 | Respect as pins; no edits | TKT-347d (pointer addenda) |
+
+## Reproduction (bugfix tickets — REQUIRED)
+
+**Steps to reproduce**
+
+1. Enroll a fresh consumer via `/auth/register` (writes row B today, v5 id — pre-347a) or a fresh provider intake (writes row A today, sha id — no ident row).
+2. Log in with the same email: the `GetRecord` email arm and/or `ExchangeAssertion` resolve email → id via the **v5 anchor derivation only**; a sha-bound row A (provider population) is invisible to the ident-keyed read — the TKT-335 post-mint replacement exists precisely to compensate for that blindness.
+3. Consequences today: (i) two code paths carry the resolution (ident-keyed v5 + mint-hop replacement); (ii) a sha-bound direct ident resolution cannot happen even after TKT-347a lands a sha write; (iii) the TKT-335 replacement mints `sub = row A` only as a special case, so the consumer population keeps an id no resolution path can derive uniformly.
+
+**Expected:** email → tag → `DeriveAutoReleaseUserID` → `ident.user_id` resolves the sha-bound identity directly on BOTH legs; the v5 anchor derivation runs only as a legacy fallback for pre-existing rows; unknown-email ≡ known-anchor-without-grant on both branches; the minted roles are read from memberships for the resolved id (`c.consumer` for consumer, `c.independent` for provider-intake) with a digest identical to today's TKT-335 outcome.
+
+**Actual:** resolution is v5-only on the direct path; sha-bound rows are invisible without the mint-hop special case; after TKT-347a the write path produces sha-bound rows the read path cannot find.
+
+**Reproduces on:** HEAD on 2026-11-10 (citations above); live ggwp dual-row evidence recorded on [TKT-347](TKT-347-provider-journey-duplicate-tenant-user-rows.md); TKT-335 §Live re-diagnosis.
+
+**The fix** — steps taken, with `file:line`: rework `TenantIdentityForEmailInChannel` (`tenant_identity_email.go:77-153`) into sha-first + v5-fallback with identical failure collapses; keep `ResolveRecordEmailInChannel`'s dummy path constant-time; route `ExchangeAssertion` through the same resolver; reduce/remove the TKT-335 replacement (`auth_grpc.go:223-247`) with the outcome recorded; flip every resolver call site enumerated at implementation time. The change sits on the auth boundary — the close carries the **full seven-criterion security review, A floor** (mandatory regardless of size). No implementation lands before the draft pre-flight loop accepts.
+
+## Implementation details
+
+- **Resolution order (the contract):** `email → NormalizeEmail → HMAC tag (BlindIndexEmailLookup) → DERIVE-SHA` where `shaID = DeriveAutoReleaseUserID(ch.TenantID.String(), tag)` → `store.LookupIdentityByUserID(ch, shaID)`. On `ErrTenantIdentityNotFound` from the sha branch ONLY: `anchor lookup (LookupUserIDByBlindIndex) → v5ID = DeriveTenantUserID(anchorID, ch) → LookupIdentityByUserID(ch, v5ID)`. On any transport failure at ANY step: `ErrTenancyUnavailable` (fail closed, never "unknown"). On total miss (neither branch finds an ident with active roles, or the anchor is absent): `ErrTenantIdentityNotFound` — identical to today's denial on every axis the caller can observe (sentinel, dummy bytes, timing shape).
+- **The sha branch never consults the anchor.** The tag suffices; the anchor lookup runs only on the fallback. This is the "anchor read drops off the auth path on the sha branch" clause of the ruling.
+- **Indistinguishability requirements (both branches, load-bearing):**
+  - unknown email ≡ known anchor without an active grant in THIS tenant — same sentinel, same dummy `(found=false, no bytes, no tenant)` shape from `ResolveRecordEmailInChannel`, same constant-time cost profile;
+  - a revoked/empty-roles identity ≡ no identity ≡ unknown email;
+  - transport failure ≠ not-found, ever — outages fail as UNAVAILABLE;
+  - no branch may reveal WHICH branch resolved the id (no telemetry, log, or error distinguishing sha-vs-v5 success to the caller);
+  - the fallback's extra lookup happens only after the sha miss and must not widen the timing oracle beyond the documented class (the anchor lookup already happens on every C-side email resolution today; the fallback is the same shape).
+- **Mint roles (bar (e)):** the roles minted for the resolved id are read from memberships for THAT id — `c.consumer` for the consumer population, `c.independent` for provider-intake — with the token digest identical to today's TKT-335 outcome; `TestAutoReleasedProviderMintReplacesConsumerMint` and `TestIndependentEmailLogsInEndToEnd` (`apps/core/internal/server/independent_login_test.go:36,128`) MUST stay green (they pin the digest class, not just PASS/FAIL).
+- **TKT-335 post-mint replacement (bar (f)):** either reduced to explicit legacy-belt coverage (it fires only when resolution took the v5 fallback and the replacement adds provider-side roles for that id — sha-resolved rows already ride the shared resolver and need no belt), or removed; the reason is recorded as a Decision row. A silent deletion is a rejection.
+- **Call-site enumeration rule:** at implementation time, `rg -n 'DeriveTenantUserID|ResolveRecordEmailInChannel|TenantIdentityForEmailInChannel|TenantIdentityInChannel|ResolveTenantChannelByEmail|independentChannelForEmail|TenantProviderIdentityForEmailInChannel' apps/core --include='*.go'` is the enumeration; every hit is classified (sha-first flip / fallback-kept / unrelated) and recorded in the Decision log. Cross-check compose files: `rg -n 'resolver|email' docker-compose*.yml infrastructure/ 2>/dev/null` for dev-stack wiring that exercises resolution.
+- **Order:** this ticket may land BEFORE or AFTER [TKT-347a](TKT-347a-write-bind.md); the resolver reads correctly against rows written either way (fallback). Both must land for [TKT-347c](TKT-347c-backfill.md). Parallel-by-default with 347a; no interlock on code, only on 347c.
+- **Venue:** hermetic tests are the bar; pgtest 15432 optional and probed first. Never 5432.
+- **Verification bars (draft bars pinned at pre-flight; final names + counts pinned there):**
+  - (a) sha-resolved fresh enroll mints/verifies: placeholder `TestShaFirstFreshEnrollmentResolvesAndMints`;
+  - (b) legacy v5 row mints/verifies unchanged: placeholder `TestLegacyV5RowStillResolvesAndMints`;
+  - (c) same email in another tenant resolves independently (ADR-025:105): placeholder `TestSameEmailOtherTenantResolvesIndependently`;
+  - (d) unknown email indistinguishable from anchor-without-grant byte-for-byte: placeholder `TestUnknownEmailMatchesAnchorWithoutGrantByteForByte`;
+  - (e) mint roles for the resolved id match the TKT-335 outcome digest: placeholder `TestMintReadsResolvedIDMembershipsDigest` + `TestAutoReleasedProviderMintReplacesConsumerMint` + `TestIndependentEmailLogsInEndToEnd` all green;
+  - (f) TKT-335 replacement reduced to legacy-belt or removed with recorded reason: `rg -n 'claimsHaveProviderSideRole' apps/core/internal/server/auth_grpc.go` shows the surviving shape and the Decision log carries the reason.
+  - Run bar: `cd apps/core && go test ./internal/server/ ./internal/authz/ -run '^(TestShaFirstFreshEnrollmentResolvesAndMints|TestLegacyV5RowStillResolvesAndMints|TestSameEmailOtherTenantResolvesIndependently|TestUnknownEmailMatchesAnchorWithoutGrantByteForByte|TestMintReadsResolvedIDMembershipsDigest|TestAutoReleasedProviderMintReplacesConsumerMint|TestIndependentEmailLogsInEndToEnd)$' -count=1 -v`.
+
+## Prerequisites
+
+- Venue (optional): pgtest scratch Postgres 15432, probed open; never 5432.
+- Reviewer pinned at implementation time: backend-lead OR security performs the close security review (auth boundary) — whoever is pinned, the author never reviews.
+- Promotion pre-flight loop runs before dispatch; ACs are not tickable until it accepts.
+
+## Plan
+
+1. **PM cut** (this slice): file this ticket, mirror parent map/index/session, gates green, one atomic commit `Refs: TKT-347`. No code.
+2. **Promotion pre-flight** on this draft (two read-only lanes, fix→re-review, max 10 passes); pin final test names + pass counts; set the reviewer (backend-lead or security).
+3. **Implement** the sha-first + v5-fallback resolver; flip enumerated call sites; record the enumeration + the (f) outcome in the Decision log in the same change as the landing commit(s).
+4. **Handoff** line appended to the parent subticket map in the same commit as close evidence (next: [TKT-347c](TKT-347c-backfill.md) once both 347a/347b are closed).
+5. QA gate (owner: testing + QA agents + team lead): run the scoped suite with coverage (`cd apps/core && go test ./internal/server/ ./internal/authz/ -coverprofile=coverage.out`, `go tool cover -func=coverage.out`), static analysis (`go vet ./internal/server/ ./internal/authz/`), and **have the team lead (or the pinned security reviewer) perform the code review** — seven criteria, `A` floor, grade + per-criterion findings in `## Audit`; **mandatory at close (auth boundary)**.
+6. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit`; flip `Status` and mirror the README index row in the same commit.
+
+## Decision log (reasoning required)
+
+The responsible agent must record every material decision here WITH its reasoning.
+A decision without reasoning is incomplete — explain the why, not just the what.
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-10 | Cut TKT-347b as the **read-path** child of TKT-347: sha-first resolution with the v5 anchor derivation as the legacy fallback ONLY for pre-existing rows; both login legs (`GetRecord` email arm + `ExchangeAssertion`) plus enumerated resolver call sites; indistinguishability preserved on both branches; full security review at close | The 2026-11-10 ruling makes resolution uniform (email → tag → sha256 → ident.user_id) but existing rows are v5-bound, so a hard flip orphans them — the fallback is the ruling's own "legacy/migration fallback" clause, and it keeps this ticket landable independent of TKT-347a and before TKT-347c. One lane for the read path so the indistinguishability/no-oracle bars — the primary auth-boundary properties — get their own security review instead of riding a two-purpose diff. Lettered child per the family convention; auth-boundary class → full review mandatory. | Big-bang resolver replacement (no fallback) — rejected: pre-347c it orphans every existing v5-bound identity (login outage for the landed population). Keeping v5 first and sha as "new-role" fallback — rejected: inverts the ruling (sha is the canonical derivation; v5 is legacy), doubles the anchor read for new rows, and enshrines the two-derivation state the ruling retires. Folding into TKT-347a — rejected: one ticket = one lane; the write binding and the auth-boundary read path carry different risk classes and different reviewers. Widening `TenantIdentityForEmailInChannel` callers' contract instead of fixing resolution — rejected: the TKT-335 evidence shows resolver-widening-for-one-population is how the mint-hop special case accreted. |
+
+## Acceptance criteria
+
+- [ ] AC1 — **Sha-resolved fresh enroll mints/verifies (hermetic):** `cd apps/core && go test ./internal/server/ ./internal/authz/ -run '^TestShaFirstFreshEnrollmentResolvesAndMints$' -count=1 -v` exits 0 (placeholder name; final name + count pinned at pre-flight).
+- [ ] AC2 — **Legacy v5 row mints/verifies unchanged (hermetic):** `cd apps/core && go test ./internal/server/ ./internal/authz/ -run '^TestLegacyV5RowStillResolvesAndMints$' -count=1 -v` exits 0 (placeholder name; final name + count pinned at pre-flight).
+- [ ] AC3 — **Cross-tenant independence (ADR-025:105):** `cd apps/core && go test ./internal/authz/ -run '^TestSameEmailOtherTenantResolvesIndependently$' -count=1 -v` exits 0 — same email in another tenant resolves to an independent identity there (placeholder name; pinned at pre-flight).
+- [ ] AC4 — **Unknown email ≡ anchor-without-grant, byte-for-byte:** `cd apps/core && go test ./internal/server/ ./internal/authz/ -run '^TestUnknownEmailMatchesAnchorWithoutGrantByteForByte$' -count=1 -v` exits 0 (placeholder name; pinned at pre-flight).
+- [ ] AC5 — **Mint digests match today's TKT-335 outcome:** `cd apps/core && go test ./internal/server/ -run '^(TestAutoReleasedProviderMintReplacesConsumerMint|TestIndependentEmailLogsInEndToEnd|TestMintReadsResolvedIDMembershipsDigest)$' -count=1 -v` exits 0 with exactly the pass count pinned at pre-flight.
+- [ ] AC6 — **TKT-335 post-mint replacement reduced to legacy-belt or removed with recorded reason:** `rg -n 'claimsHaveProviderSideRole' apps/core/internal/server/auth_grpc.go` shows the surviving shape AND the Decision log carries the reduction/removal row (reason recorded either way).
+- [ ] AC7 — **Call-site enumeration recorded:** the Decision log carries the implementation-time `rg` enumeration with every hit classified (sha-first flip / fallback-kept / unrelated).
+- [ ] AC8 — **Mandatory security review at close:** the `## Audit` carries a backend-lead or security row with `grade A` or `grade A+` (A floor; the reviewer was pinned at pre-flight/implementation, never the author).
+- [ ] AC9 — **Doc integrity:** `node scripts/gate-doc-integrity.mjs` exits 0 (REGRESSION 0) after this ticket's edits.
+
+## Verification
+
+Cut-time gates (this slice, 2026-11-10) are recorded in `## Audit` and the session log. The implementation-time verification block is pinned at promotion pre-flight and pasted here by the implementer:
+
+```
+AC1  cd apps/core && go test ./internal/server/ ./internal/authz/ -run '^TestShaFirstFreshEnrollmentResolvesAndMints$' -count=1 -v        → exit 0
+AC2  cd apps/core && go test ./internal/server/ ./internal/authz/ -run '^TestLegacyV5RowStillResolvesAndMints$' -count=1 -v              → exit 0
+AC3  cd apps/core && go test ./internal/authz/ -run '^TestSameEmailOtherTenantResolvesIndependently$' -count=1 -v                      → exit 0
+AC4  cd apps/core && go test ./internal/server/ ./internal/authz/ -run '^TestUnknownEmailMatchesAnchorWithoutGrantByteForByte$' -count=1 -v → exit 0
+AC5  cd apps/core && go test ./internal/server/ -run '^(TestAutoReleasedProviderMintReplacesConsumerMint|TestIndependentEmailLogsInEndToEnd|TestMintReadsResolvedIDMembershipsDigest)$' -count=1 -v → exit 0
+AC9  node scripts/gate-doc-integrity.mjs                                                                                → REGRESSION 0
+```
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-11-10 | project-manager | Ticket cut: `docs/tickets/TKT-347b-read-fallback.md` | draft; findings verified against HEAD at cut (tenant_identity_email.go:77/108/112/124/130/145/174, mint.go:774/786/815-829, enrollment_wiring.go:779/821, auth_grpc.go:150/215-247, tenant_channel_wire.go:109, tenant_provider_identity.go:39-43/78, independent_login_test.go:36/128); no code, no ACs ticked; execution blocked on promotion pre-flight |
+
+## Risks / open questions
+
+- **Membership oracle regression** — the single worst failure mode. Any divergence between the sha-branch and v5-branch denial shapes (bytes, timing class, sentinel) turns the login door into a tenant-membership oracle. AC4 pins byte-for-byte equality; the review grades it explicitly.
+- **Fallback keeps the anchor read alive** — deliberate (legacy rows), and the anchor was already read on every C-side email resolution pre-ruling; the fallback must not ADD a second anchor read on the sha-miss path (compute anchor exactly once, reuse for both v5-derivation attempt and logging-free denial).
+- **Order vs TKT-347a** — either order is safe by construction; landing b before a leaves the write path v5 while the read path is sha-first — correctness holds via the v5-on-write/sha-miss-then-fallback reads until a lands. No gate either direction; both required for 347c.
+- **TKT-335 belt fat-trimming** — the belt exists for rows the fallback resolves; deleting it outright without the recorded reason fails AC6 and is a rejection.
+- **Docker-compose touchpoints** — dev-stack config may pin resolver behavior indirectly (mock servers, auth stubs); the enumeration rule above is binding because a missed stub is an invisible second contract.
+- **TKT-348 interlock** — unchanged: AAD referent is TKT-348's; this ticket neither helps nor hurts bundle openability.
+
+## Files touched (TKT-347b)
+
+| File | Change | Commit |
+| ---- | ------ | ------ |
+| docs/tickets/TKT-347b-read-fallback.md | New lettered child (this file) | — |
+| docs/tickets/README.md | Index row appended (draft, P2) | — |
+| docs/sessions/2026-11-10.md | Session section appended | — |
