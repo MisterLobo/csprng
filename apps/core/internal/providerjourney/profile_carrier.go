@@ -103,18 +103,40 @@ func (s *Service) SaveProviderProfile(ctx context.Context, req *providerv1.SaveP
 	// the profile write has already succeeded, and SyncProvider is
 	// idempotent, so a failed re-arm degrades to today's posture
 	// (logged, retried on the next save) — never to a failed save.
+	//
+	// The outbox tenant_id must be the tenant SLUG, never the
+	// TenantContext UUID: the consumer opens
+	// models.NewTenantDB(dsn, tenant_id) -> tenant_<slug>, so a UUID
+	// resolves a nonexistent schema and the re-sync silently never
+	// runs. The slug is recovered from the handle's own schema — the
+	// same idiom auto_release.go's release transaction uses.
 	if s.deps.OpenTenant != nil {
 		if handle, openErr := s.deps.OpenTenant(p.tc.TenantID); openErr == nil {
-			rearmErr := rearmActivationOutbox(ctx, handle, p.tc.TenantID, providerID)
-			_ = handle.Close()
-			if rearmErr != nil {
+			if slug, slugErr := tenantSlugFromHandle(ctx, handle); slugErr != nil {
+				fmt.Fprintf(os.Stderr, "providerjourney: profile-save sync re-arm for provider %s failed (deferred): %v\n", providerID, slugErr)
+			} else if rearmErr := rearmActivationOutbox(ctx, handle, slug, providerID); rearmErr != nil {
 				fmt.Fprintf(os.Stderr, "providerjourney: profile-save sync re-arm for provider %s failed (deferred): %v\n", providerID, rearmErr)
 			}
+			_ = handle.Close()
 		} else {
 			fmt.Fprintf(os.Stderr, "providerjourney: profile-save sync re-arm for provider %s failed (deferred): %v\n", providerID, openErr)
 		}
 	}
 	return profileToProto(profile), nil
+}
+
+// tenantSlugFromHandle resolves the tenant slug from a tenant-scoped
+// handle's own schema: current_schema() on the handle is tenant_<slug>,
+// and slugFromTenantSchema recovers the slug. The TenantContext carries
+// the tenant UUID (DeriveTenancy -> ident.TenantID.String(), never the
+// slug), while the outbox/consumer contract requires the slug — the
+// same idiom auto_release.go's release transaction uses.
+func tenantSlugFromHandle(ctx context.Context, handle *bun.DB) (string, error) {
+	var schema string
+	if err := handle.NewRaw(`SELECT current_schema()`).Scan(ctx, &schema); err != nil {
+		return "", fmt.Errorf("providerjourney: re-arm tenant schema: %w", err)
+	}
+	return slugFromTenantSchema(schema)
 }
 
 // rearmActivationOutbox (re)creates the provider_activation_outbox row
@@ -128,6 +150,10 @@ func (s *Service) SaveProviderProfile(ctx context.Context, req *providerv1.SaveP
 // ON CONFLICT arm resets a processed or dead-lettered row to pending.
 // The payload is byte-identical to the auto-release producer's
 // (activationOutboxPayload) — the relay publishes it verbatim.
+// tenantID is the tenant SLUG, resolved by the caller from the
+// handle's own schema (tenantSlugFromHandle) — never the
+// TenantContext UUID, which the consumer would resolve to a
+// nonexistent tenant_<uuid> schema.
 func rearmActivationOutbox(ctx context.Context, handle *bun.DB, tenantID string, providerID uuid.UUID) error {
 	if handle == nil {
 		return fmt.Errorf("providerjourney: re-arm needs a tenant handle")

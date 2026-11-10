@@ -144,6 +144,103 @@ func TestRearmActivationOutbox(t *testing.T) {
 	}
 }
 
+// TestSaveProviderProfileRearmStoresTenantSlug is the PRODUCTION-shape
+// proof: the TenantContext carries the tenant UUID (DeriveTenancy ->
+// ident.TenantID.String()), never the slug, and the re-arm must still
+// store the SLUG in provider_activation_outbox.tenant_id + payload.
+// The consumer opens models.NewTenantDB(dsn, tenant_id) -> tenant_<slug>,
+// so a UUID resolves a nonexistent schema and the re-sync silently never
+// runs — the TKT-344 lead-review defect. The venue test above passes a
+// slug straight to rearmActivationOutbox and so never exercised this.
+func TestSaveProviderProfileRearmStoresTenantSlug(t *testing.T) {
+	dsn := os.Getenv("CSPRNG_RLS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("CSPRNG_RLS_TEST_DATABASE_URL not set — skipping the TKT-344 UUID-shape scratch-venue proof; set it to the 15432 scratch DSN to run")
+	}
+	if !strings.Contains(dsn, ":15432/") {
+		t.Fatalf("CSPRNG_RLS_TEST_DATABASE_URL must point at the 15432 scratch venue (STOP LINE: never 5432): %q", dsn)
+	}
+	ctx := context.Background()
+
+	admin, err := models.NewSchemaScopedDB(dsn, "public")
+	if err != nil {
+		t.Fatalf("open scratch admin handle: %v", err)
+	}
+	defer func() { _ = admin.Close() }()
+	if err := admin.PingContext(ctx); err != nil {
+		t.Fatalf("ping scratch venue: %v — provision pgtest and re-run; NOTHING was applied", err)
+	}
+
+	slug := fmt.Sprintf("t344u-%s", strings.ReplaceAll(uuid.NewString()[:8], "-", ""))
+	schema, err := models.SchemaName(slug)
+	if err != nil {
+		t.Fatalf("SchemaName(%q): %v", slug, err)
+	}
+	t.Cleanup(func() {
+		_, _ = admin.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`)
+	})
+	if _, err := admin.ExecContext(ctx, `CREATE SCHEMA "`+schema+`"`); err != nil {
+		t.Fatalf("create scratch schema: %v", err)
+	}
+	if err := models.EnsureTenantSchema(ctx, admin, slug); err != nil {
+		t.Fatalf("EnsureTenantSchema(%q): %v", slug, err)
+	}
+
+	handle, err := models.NewSchemaScopedDB(dsn, schema)
+	if err != nil {
+		t.Fatalf("open tenant handle: %v", err)
+	}
+	defer func() { _ = handle.Close() }()
+
+	providerID := uuid.New()
+	if _, err := handle.NewRaw(
+		`INSERT INTO providers (id, user_id, slug, display_name, status, created_at, updated_at)
+		 VALUES (?, ?, ?, 'pending', 'active', NOW(), NOW())`,
+		providerID, uuid.New(), "p_test344u").Exec(ctx); err != nil {
+		t.Fatalf("insert provider row: %v", err)
+	}
+
+	// Production shape: the TenantContext carries the tenant UUID, and
+	// OpenTenant resolves it to the tenant handle (the production
+	// tenantDBOpener UUID -> schema resolution, stubbed here by the
+	// schema-scoped opener). SaveProviderProfile must resolve the slug
+	// from the handle's own schema before writing the outbox row.
+	tenantUUID := uuid.NewString()
+	svc := NewService(Deps{
+		Subject:  fakeSubjectResolver{provider: availability.Provider{ID: providerID.String()}},
+		Profiles: authz.NewInMemoryProfileStore(),
+		OpenTenant: func(string) (*bun.DB, error) {
+			return models.NewSchemaScopedDB(dsn, schema)
+		},
+	})
+	if _, err := svc.SaveProviderProfile(
+		ctxFor(tenantUUID, "user-1", authz.RoleProvider),
+		&providerv1.SaveProviderProfileRequest{DisplayName: "Dr. Ada"},
+	); err != nil {
+		t.Fatalf("SaveProviderProfile: %v", err)
+	}
+
+	var (
+		outTenant string
+		payload   []byte
+	)
+	if err := handle.QueryRowContext(ctx,
+		`SELECT tenant_id, payload FROM provider_activation_outbox WHERE provider_id = ?`,
+		providerID).Scan(&outTenant, &payload); err != nil {
+		t.Fatalf("read outbox row: %v", err)
+	}
+	if outTenant != slug {
+		t.Fatalf("outbox tenant_id = %q, want the tenant slug %q (context carried the UUID %q; a UUID here makes the consumer resolve a nonexistent tenant_<uuid> schema)", outTenant, slug, tenantUUID)
+	}
+	var decoded map[string]string
+	if err := json.Unmarshal(payload, &decoded); err != nil {
+		t.Fatalf("outbox payload must be JSON: %v", err)
+	}
+	if len(decoded) != 2 || decoded["provider_id"] != providerID.String() || decoded["tenant_id"] != slug {
+		t.Fatalf("payload = %s, want provider_id=%s tenant_id=%s", payload, providerID, slug)
+	}
+}
+
 func TestSaveProviderProfileDefersWhenResyncUnavailable(t *testing.T) {
 	providerID := uuid.New()
 	ctx := ctxFor("tenant-a", "user-1", authz.RoleProvider)
