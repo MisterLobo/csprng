@@ -88,6 +88,7 @@ A provider whose tenant `users` wrapped-key bundle is already sealed still gets 
 | 2026-11-10 | Keep the sealed-consumer short-circuit for flag-absent callers (no backend load, no unwrap) | The consumer read-before-write and birth semantics must be unchanged, and two pre-existing cases pin that a sealed row loads no backend when the provider leg is off; loading the WASM backend on every consumer invocation would be a behaviour change with no benefit | Unwrap unconditionally on the sealed path — rejected: consumers never need the CRK, and it would add a needless failure surface (a legless pre-TKT-125r seal would throw on every dashboard load) |
 | 2026-11-10 | Convert the birth path's internal early exits (missing handoff / missing salt / pending-pin) from whole-helper `return`s to consumer-store skips | The brief requires the provider leg to run on EVERY invocation that passes the staged-key + bearer/subject gates, independent of the birth branch; a missing handoff does not invalidate the ceremony-returned CRK, so the provider leg can still run | Leave the `return`s and let the provider leg be skipped — rejected: it would leave a second, quieter instance of the same ordering defect (a consumer-store skip silently suppressing the provider write) |
 | 2026-11-10 | Unwrap only when `provisionProviderKeys` is set, and treat an unwrap failure as a defer | The flag is the wizard-only opt-in; a consumer caller must be byte-identical. The helper's contract is best-effort throughout, so a sealed row that cannot be opened degrades exactly like every other leg | Surface the unwrap failure — rejected: it would break the helper's never-throw contract and the wizard's advance. Add a client-side read-before-write inside `provisionProviderKeys` — rejected: TKT-051o pins the helper's signature/call order and TKT-051r already refuses differing material server-side |
+| 2026-11-10 | Independent static-gate verification closes AC6's denied-run gap | The closer's disclosure records that the review lane's own `tsc`/`eslint` re-run was denied by the permission layer, so AC6's static half rested on the implementer's cited exit-0 plus the commit-time lint-staged hook; an independent lane re-ran both gates on the production paths so AC6 is now executed, not merely cited | Rely on the implementer's cited exit-0 — rejected: it is the very evidence the gap exists to close. Re-run the full spec corpus through eslint — rejected: the corpus-wide project-service parsing error on spec files is pre-existing, systemic and recorded; it is not this ticket's finding |
 
 ## Acceptance criteria
 
@@ -124,6 +125,31 @@ $ npx eslint src/lib/auth/post-join-ceremony.ts src/lib/auth/login-blobs.ts
 exit 0, 0 errors / 0 warnings   (AC6)
 ```
 
+Independent static-gate verification (fresh lane, 2026-11-10; closes the gap disclosed in `## Audit` — the closer's own `tsc`/`eslint` re-run was denied by the permission layer, so AC6's static half was never independently executed):
+
+```
+$ npx tsc --noEmit   (apps/web)
+exit 0   (no diagnostics; only the npm `package-manager` config warning, which is cosmetic)
+
+$ npx eslint src/lib/auth/post-join-ceremony.ts src/lib/auth/post-join-ceremony.spec.ts src/lib/crk/provision-provider-keys.ts   (apps/web)
+exit 1 — 1 error / 0 warnings:
+  0:0  error  Parsing error: src/lib/auth/post-join-ceremony.spec.ts was not found by the project service.
+         Consider either including it in the tsconfig.json or including it in allowDefaultProject
+  (the two production paths report no findings; the spec-file parsing error is the pre-existing,
+   corpus-wide project-service error recorded in AC6 — not this ticket's finding)
+
+$ npx eslint src/lib/auth/post-join-ceremony.ts src/lib/crk/provision-provider-keys.ts src/lib/auth/login-blobs.ts   (apps/web; production paths only)
+exit 0 — 0 errors / 0 warnings   (the exact AC6 eslint bar, plus provision-provider-keys.ts as the
+                                   other TKT-346 production path)
+
+$ git show --stat 15c1027f0 / $ git show --stat 8b7b86359
+15c1027f0 (fix): apps/web production paths in scope = src/lib/auth/post-join-ceremony.ts (the only
+  production file; the other four are the spec, this ticket, the index, and a session log).
+8b7b86359: docs-only (this ticket's Files-touched SHA citation); no code.
+```
+
+Verdict: the gap is **closed**. AC6's static half is now independently executed — `tsc --noEmit` exit 0, and eslint exit 0 / 0 errors / 0 warnings on the production paths. The only non-zero exit is the pre-existing spec-file project-service parsing error, recorded and out of scope per AC6's own wording. Status remains `done`; no production code touched.
+
 ## Files touched (TKT-346)
 
 - `apps/web/src/lib/auth/post-join-ceremony.ts` — the restructure: `providerCrk` resolved on both bundle states, the sealed-path `loginUnwrap` recovery, the birth path's early exits converted to consumer-store skips, the provider leg hoisted out of the birth branch. Commit: `15c1027f0efc30e9d975627b5beb53fab9ef03ce` (`Refs: TKT-346`).
@@ -142,6 +168,7 @@ exit 0, 0 errors / 0 warnings   (AC6)
 | 2026-11-10 | frontend-dev (implementer) | Static gate: `npx eslint src/lib/auth/post-join-ceremony.ts src/lib/auth/login-blobs.ts` | exit 0 — 0 errors / 0 warnings (AC6) |
 | 2026-11-10 | frontend-lead (reviewer) | **Code review (QA stage) — grade A** | A — full review, crypto/key-handling risk class (production diff 158 added / 83 removed, so both the >5-line rule and the risk rule force it). Per-criterion: (A) Quality — follows the helper's own comment/defer patterns, no dead code, error paths explicit (`post-join-ceremony.ts:194-341`); (B) Pragmatic — the line count is re-indentation from nesting the birth path inside the sealed branch's `else`; the semantic change is the two-booked `providerCrk` plus the short-circuit split; no drive-by edits, no out-of-scope file; (C) Secure — the sealed path unwraps with the user's own OPAQUE export key and the row's own salts, a failure defers to the existing `catch` (`:342`), no fresh CRK is ever drawn, no secret or PII in code or logs; (D) Production-grade — dev/test seam unchanged (suite runs on mocked adapters with no infra), prod path unchanged against the real gateway; (E) Testability — sealed -> provider STILL runs (unwrap CRK fill `0xCD` asserted distinct from the birth path's `0xAB`), sealed+flag-absent -> neither, staged-key-absent -> neither, provider-failure -> consumer store landed, all four executed green by the reviewer; (F) Goal and Scope — every in-scope item delivered, only the two named files touched, no stub, no contract drift; (G) Hygiene — eslint mechanically clean on the touched production path (the fail-closed lint-staged `eslint --fix` ran on the landing commit, `core.hooksPath=.husky/_`); `tsc --noEmit` exit 0 per the implementer's cited AC6 run. Reviewer-executed evidence: `jest src/lib/auth/post-join-ceremony.spec.ts` 33/33 exit 0; AC phrase bar 5/5 with `pipefail` exit 0; adjacent suites 31/31 exit 0; doc-integrity REGRESSION=0; session-stamp order PASS and future PASS; commits `15c1027f0` + `8b7b86359` both `Refs: TKT-346`, HEAD-and-own amends, final SHA cited in Files touched. |
 | 2026-11-10 | frontend-lead (closer) | Close verdict + commits | CLOSED — Status in-progress -> done; all 7 ACs ticked (100%). Landing commits `15c1027f0efc30e9d975627b5beb53fab9ef03ce` (fix + spec + ticket + index + session) and `8b7b86359d919dfb13c58f24fe6a1daa6eafa6ec` (Files-touched SHA citation). Reviewer independently confirmed: the sealed-path unwrap inputs byte-match the login page construction (`login-blobs.ts:71` over `login/page.tsx:164-181` — `mapWrappedKeysToLoginUnwrapBlobs`, `exportKey`, `rootKekWrapSalt`, `providerKekSalt`, `fetchWrappedBlobs`); the recovered CRK is the user's own, never re-birthed; the dashboard caller (flag absent) returns before `loadCryptoBackend` and is byte-identical; the birth path's store body is byte-identical. Disclosure: the review lane's own `tsc`/`eslint` re-run was denied by the permission layer, so AC6's static half rests on the implementer's cited exit-0 plus the commit-time eslint hook — recorded, not absorbed. Never pushed. |
+| 2026-11-10 | independent verification lane | AC6 static half re-run — `npx tsc --noEmit` (apps/web); `npx eslint src/lib/auth/post-join-ceremony.ts src/lib/auth/post-join-ceremony.spec.ts src/lib/crk/provision-provider-keys.ts` (apps/web) | `tsc --noEmit` **exit 0** (no diagnostics). Three-file eslint **exit 1 — 1 error / 0 warnings**, the sole finding being the pre-existing corpus-wide spec-file project-service parsing error on `post-join-ceremony.spec.ts` (recorded in AC6, not this ticket's finding; the two production paths report zero findings). Production-paths-only eslint (`post-join-ceremony.ts provision-provider-keys.ts login-blobs.ts`) **exit 0 — 0 errors / 0 warnings**. Scope confirmed via `git show --stat 15c1027f0` (only `post-join-ceremony.ts` is a production file) and `8b7b86359` (docs-only). No permission denial on this lane — both commands auto-approved. Gap **closed**; AC6's static half now independently executed. Status unchanged (`done`); no production code touched. Evidence appended to `## Verification`. |
 
 ## Risks / open questions
 
