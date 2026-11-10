@@ -84,6 +84,7 @@ The existing booking surface is the C3 book-now page at [apps/web/src/app/bookin
 | --- | --- | --- | --- |
 | [TKT-307a](TKT-307a-consumer-bookings-list-rpc.md) — consumer-scoped bookings-list read (proto + core + gRPC adapter + gateway + RLS proof) | draft | — (cut; each landing SHA appended at close per TEMPLATE TRACKING) | Backend half; start-gated sequencing: TKT-307b starts only after 307a lands. |
 | [TKT-307b](TKT-307b-web-bookings-list-wiring.md) — web adapter wiring (`listBookings` real fetch) | draft | — (cut; each landing SHA appended at close per TEMPLATE TRACKING) | Web half; Plan step 1 confirms 307a has landed before any fetch code. |
+| [TKT-307c](TKT-307c-consumer-checkout-payment.md) — consumer checkout page (Stripe-only payment-details collection; fail-closed seam until TKT-156a/b ruled) | draft | — (cut; each landing SHA appended at close per TEMPLATE TRACKING) | Web half, pay-to-advance action on PENDING entries; sibling of 307b (list wiring); money movement stays with the TKT-156 family. |
 
 ## Acceptance criteria
 
