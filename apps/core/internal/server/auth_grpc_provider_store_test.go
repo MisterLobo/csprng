@@ -361,3 +361,52 @@ func TestStoreProviderWrappedKeysIdempotency(t *testing.T) {
 		require.Equal(t, provisioned.KEKSalt, after.KEKSalt)
 	})
 }
+
+// TestStoreProviderWrappedKeysProviderSideRoles (TKT-345): the handler
+// converts the forwarded `roles[]` claim through authz.ParseRole, so a
+// provider-SIDE grant must resolve and write exactly like `c.provider`.
+// The wizard-enrolled population holds `c.independent` (RoleIndependent)
+// — the fetch surface and the enrollment party-row writer already treat
+// the two as provider-side — so a literal RoleProvider gate refused every
+// wizard provisioning call with PermissionDenied (HTTP 502 upstream_error
+// at the gateway). A consumer-only caller still refuses and never writes.
+func TestStoreProviderWrappedKeysProviderSideRoles(t *testing.T) {
+	subject := uuid.NewString()
+	tenant := uuid.NewString()
+	unprovisioned := fakeProviderRowSnapshot{
+		Pubkey: []byte("[]"), WrappedPrivkey: []byte("[]"),
+		WrappedPrivkeyNonce: []byte("[]"), KEKSalt: []byte("[]"),
+	}
+
+	setup := func(t *testing.T, roles []string, stored fakeProviderRowSnapshot) (*AuthGRPCServer, *fakeProviderKeysWriter, string) {
+		svc, _ := testAuthService()
+		srv := grpcTestServer(svc)
+		srv.ProviderRowLookupOverride = &fakeProviderRowLookup{ids: []string{uuid.NewString()}}
+		writer := &fakeProviderKeysWriter{row: stored}
+		srv.ProviderKeysWriterOverride = writer
+		srv.ProviderKeyRowReaderOverride = &fakeProviderKeyRowReader{row: stored}
+		token := mintFetchJWT(t, svc, subject, tenant, roles)
+		return srv, writer, token
+	}
+
+	t.Run("IndependentRoleWrites", func(t *testing.T) {
+		srv, writer, token := setup(t, []string{string(authz.RoleIndependent)}, unprovisioned)
+		resp, err := srv.StoreProviderWrappedKeys(fetchCtx(token), providerStoreReq())
+		require.NoError(t, err)
+		require.NotNil(t, resp)
+		require.Equal(t, int64(32), resp.GetPubkeyLen())
+		require.Equal(t, int64(48), resp.GetWrappedPrivkeyLen())
+		require.Equal(t, int64(12), resp.GetWrappedPrivkeyNonceLen())
+		require.Equal(t, int64(32), resp.GetKekSaltLen())
+		require.Equal(t, 1, writer.updateCallCount, "an independent-role caller must reach the write path")
+	})
+
+	t.Run("ConsumerOnlyRefused", func(t *testing.T) {
+		srv, writer, token := setup(t, []string{string(authz.RoleConsumer)}, unprovisioned)
+		_, err := srv.StoreProviderWrappedKeys(fetchCtx(token), providerStoreReq())
+		code, msg := fetchErr(t, err)
+		require.Equal(t, codes.PermissionDenied, code)
+		require.Equal(t, "permission denied", msg)
+		require.Equal(t, 0, writer.updateCallCount, "a consumer-only caller must never write")
+	})
+}

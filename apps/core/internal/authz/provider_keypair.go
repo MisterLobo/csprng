@@ -56,7 +56,7 @@ var (
 // subject may store key material onto.
 //
 // Semantics:
-//   - no role with RoleProvider in roles → ErrProviderRoleRequired;
+//   - no provider-side role in roles → ErrProviderRoleRequired;
 //   - lookup returns ErrProviderLinkageAbsent → that error;
 //   - zero ids → ErrProviderRowNotFound;
 //   - exactly one id → that id;
@@ -71,7 +71,7 @@ var (
 func ResolveProviderRowForStore(ctx context.Context, subject string, roles []Role, lookup ProviderRowLookup) (string, error) {
 	hasProvider := false
 	for _, r := range roles {
-		if r == RoleProvider {
+		if r.IsProviderSide() {
 			hasProvider = true
 			break
 		}
