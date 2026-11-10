@@ -135,7 +135,7 @@ run BY DESIGN (venue test is its only caller — it PASSed with the DSN above).
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| `docs/tickets/TKT-344-profile-save-resync-searchability.md` | This ticket (cut, evidence, lead review) | `dcb23e752aa39db0d1cb75f01256534a3f3a3312` (cut); `c797d1361927d63fbfbde9b22b3585d4dff5d694` (evidence); review commit in this pass |
+| `docs/tickets/TKT-344-profile-save-resync-searchability.md` | This ticket (cut, evidence, lead review) | `dcb23e752aa39db0d1cb75f01256534a3f3a3312` (cut); `c797d1361927d63fbfbde9b22b3585d4dff5d694` (evidence); `84bbcab5efe6aa112ba3b7571a4fa68035fb7b12` (lead review) |
 | `docs/tickets/README.md` | Index row mirrored (draft → in-progress) | `dcb23e752aa39db0d1cb75f01256534a3f3a3312`; docs commit in this pass |
 | `apps/core/internal/providerjourney/profile_carrier.go` | Post-upsert re-arm + `rearmActivationOutbox` helper | `5cd3a145641d46a43173e103753125f806257b1e` |
 | `apps/core/internal/providerjourney/profile_resync_test.go` | Venue + deferral tests | `5cd3a145641d46a43173e103753125f806257b1e` |
