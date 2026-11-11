@@ -138,7 +138,7 @@ Live fetch-level landing (GET `/settings/tenant` with a jar holding `csprng.tena
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| docs/tickets/TKT-349-admin-middleware-session-cookie-name-mismatch.md | New ticket (this file); pre-flight fix pass edits | 9639c0ad; pre-flight fix commit |
+| docs/tickets/TKT-349-admin-middleware-session-cookie-name-mismatch.md | New ticket (this file); pre-flight fix passes (pass-1 text fixes; pass-2 step-7 Plan append; Files-touched SHA fill) | 9639c0ad; d56bd2f1; 598d9133; final pre-flight fix commit |
 | docs/tickets/README.md | Index row for TKT-349 | 9639c0ad |
-| docs/tickets/TKT-330-accept-redirect-contract-session-cookie.md | Append-only CORRECTION row (filed at cut in `## Audit`; relocated to `## Decision log` in the pre-flight fix pass; no pre-existing row edited) | 9639c0ad; pre-flight fix commit |
-| docs/sessions/2026-11-11.md | Session section for the cut; pre-flight fix section to append | 9639c0ad; pre-flight fix commit |
+| docs/tickets/TKT-330-accept-redirect-contract-session-cookie.md | Append-only CORRECTION row (filed at cut in `## Audit`; relocated to `## Decision log` in pass 1; no pre-existing row edited) | 9639c0ad; d56bd2f1 |
+| docs/sessions/2026-11-11.md | Session sections: cut, pass-1 fix record, pass-2 fix record, format-correction record | 9639c0ad; d56bd2f1; 598d9133; final pre-flight fix commit |
