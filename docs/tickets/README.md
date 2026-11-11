@@ -615,3 +615,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-347d](TKT-347d-docs-residual-sync.md) | TKT-347d — Universal derivation: docs, ADRs, comments, derivation residual sync (child of TKT-347) | bugfix | backend, docs | draft | P3 |
 | [TKT-348](TKT-348-sub-aad-binding-mismatch.md) | Client wrap/unwrap `sub` binding mismatch (enroll email echo staged, JWT subject unwrapped) — decision ticket | bugfix | crypto, frontend, architecture | draft | P2 |
 | [TKT-349](TKT-349-admin-middleware-session-cookie-name-mismatch.md) | Admin-surface middleware gates /settings* on a session-cookie name ops never sets — invite accept bounces to /accept/invite | bugfix | frontend, security | done | P1 |
+| [TKT-350](TKT-350-tenant-admin-401-dead-end.md) | Tenant-admin 401 dead-end — /settings/tenant and /tenant-onboard/* render a denial banner with no recovery affordance; redirect to /accept/invite | bugfix | frontend, security | open | P1 |

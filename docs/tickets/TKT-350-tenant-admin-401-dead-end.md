@@ -1,0 +1,106 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: Tenant-admin 401 dead-end — `/settings/tenant` and `/tenant-onboard/*` render a denial banner with no recovery affordance when the ops-issued session is absent or invalid
+
+- **Type:** bugfix
+- **Priority:** P1
+- **Tags:** frontend, security
+- **Status:** open
+- **Responsible agent:** frontend-dev
+- **Agents (lifecycle):** supervisor (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-lead (QA-stage review/closer, pending)
+- **Created:** 2026-11-11
+- **Linked sessions:** `docs/sessions/2026-11-11.md`
+
+## Goal
+
+When a tenant-admin's ops-issued session is absent or invalid for a tenant-origin page on the admin surface (`/settings/tenant`, `/tenant-onboard/{welcome,organization,team,billing,settings,complete}`), the page does not render a dead-end denial banner — it either renders a coherent unauthenticated state with an explicit recovery action, or `router.push`es to `/accept/invite` (the surface's existing unauthenticated entry point).
+
+## Background / context
+
+User report (2026-11-11, post-TKT-349-fix): after rebuilding `apps/admin`, the live venue bounces no longer occur; instead the browser reaches the intended page (`/settings/tenant?slug=ggwp`) and renders a `role="alert"` error banner — "Request failed (401). Please try again." — with no affordance.
+
+Verified in-tree at HEAD of 2026-11-11:
+
+- `apps/ops` maintains the admin-surface tenant session in memory (`apps/ops/AdminEdge/AdminSessionStore.cs`); any ops restart wipes it; sliding expiry is 30 minutes.
+- `apps/ops/AdminJourneyAudit.cs:100` / `TenantJourneyEndpoints.cs:634` — one session is minted at invite-accept; the invite token is consumed at accept and is not recoverable.
+- `apps/admin/src/middleware.ts` gates tenant-origin `/settings`, `/provisioning`, `/tenant-onboard` on **presence** of the cookie — it is not the authorization authority; it deliberately passes any request carrying a `csprng.tenant.session`-named cookie.
+- `apps/admin/src/app/settings/tenant/page.tsx:128` renders a denial `role="alert"` on error without navigation or affordance; every `apps/admin/src/app/tenant-onboard/*/page.tsx` does the same (`welcome/page.tsx:95`, `organization/page.tsx:113`, `team/page.tsx:114`, `billing/page.tsx:109`, `settings/page.tsx:119`, `complete/page.tsx:94`).
+
+Result: a returning or restarted tenant-admin either (a) cannot complete the invite-accept flow (token consumed or already used) and cannot re-mint a session, or (b) holds a cookie whose underlying session is gone — every tenant-admin page renders a red banner with no retry, no redirect, and no explanation. ADR-041 D6 pins this shape as the "mid-journey 401" failure state ADR-041 is owed a recovery for — it carries a named Deferred row to close exactly this work, not tracked anywhere else prior to this ticket.
+
+## Scope
+
+- In scope:
+  - `apps/admin/src/lib/session-error.ts` — new shared helper mapping a caught `JourneyApiError` (or any error carrying a `status` field) to either `router.push('/accept/invite')` (status 401) or an inert `render` outcome with the original message preserved (any other status). One module, one branch, one call site per page.
+  - `apps/admin/src/lib/session-error.spec.ts` — the unit contract for the helper above; branches covered for 401/403/404/500 (minimum branches; exhaustive numeric coverage not required).
+  - The 7 vulnerable page-level `catch` sites — `settings/tenant`, `apps/admin/src/app/tenant-onboard/{welcome,organization,team,billing,settings,complete}/page.tsx` — each rewires to call the helper exactly once; no page branch-cases on `status` itself.
+  - `docs/tickets/README.md` index row (landed at cut).
+- Out of scope / non-goals:
+  - No change to `apps/ops/`, `apps/ops/`, `apps/core/`, `apps/gateway/` — zero backend edits. This is a rendering decision on the admin surface.
+  - No change to the wizard perimeter (`/onboarding/*`), the `x-admin-session-cookie` header, or the middleware two-origin model; ADR-041 D3/D6 rule that the ops edge is the authorization authority and the middleware is not — this ticket preserves that discipline (redirect delegated to the entry point the D6 rule pins).
+  - No re-auth path, no account recovery, no durable session store — tracked as a separate Deferred row in ADR-041.
+  - No design refresh on the error surface; the current `role="alert"` is kept for all non-401 statuses and only the 401 path navigates.
+
+Boundary: this ticket owns the admin-surface recovery affordance for dead tenant sessions on the 6 page family sites named — the ADR-041 D6 obligation named for it — nothing else.
+
+## Reproduction (bugfix tickets — REQUIRED)
+
+**Expected:** if the ops-issued tenant-scoped session is absent/invalid on a tenant-origin page, the user is sent to an action they can take — either `/accept/invite` (re-entry from a fresh invite, or denial if token already consumed) or a clear unauthenticated screen with a path forward.
+
+**Actual:** the browser stays on the intended page and renders a `role="alert"` denial banner with no affordance.
+
+**Triggered by:** any ops restart (wipes in-memory tenant sessions — see `AdminSessionStore.cs`), or a browser whose `csprng.tenant.session` cookie points at a session id ops no longer knows (post-restart), including the exact live incident trace: accept → ops restart → `/settings/tenant?slug=ggwp` → getTenant → 401 → banner.
+
+## Implementation details
+
+- All 7 affected pages share the same error path. Write a single shared helper (e.g., `apps/admin/src/lib/session-error.ts`) that, on `JourneyApiError` with `status === 401`, calls `router.push('/accept/invite')` — the admin surface's unauthenticated entry point, which renders the denial for an unusable token or waits for a fresh one. On all other statuses, render the page's current alert (kept verbatim).
+- Wire each of the 7 page-level `catch` sites to call the helper; the helper owns the redirect decision — pages do not branch on `status` themselves.
+- `apps/admin/src/app/settings/tenant/page.tsx:128` — the `wzAlertError` site — the helper fires there. `/tenant-onboard/*` pages: same shape at their crisis `role="alert"` site.
+
+## Plan
+
+1. Add `apps/admin/src/lib/session-error.ts` with a `handleTenantJourneyError(err, router)` predicate returning `{ outcome: 'redirect' } | { outcome: 'render'; message: string }`.
+2. Wire the 7 error sites to it; the bare message path is preserved verbatim for non-401 errors.
+3. Jest spec: `apps/admin/src/lib/session-error.spec.ts` — 401 → `router.push('/accept/invite')`; 403/404/500 → outcome `render` with the original message (or fallback).
+4. Gates: `npx jest` (cwd `apps/admin`), `npx tsc --noEmit`, eslint on touched paths, `node scripts/gate-doc-integrity.mjs --quiet` — re-run before close.
+5. QA-stage code review by frontend-lead; full seven criteria (auth surface) — A floor.
+6. Lead close-out (owner: frontend-lead): ACs ticked, commits landed, `## Audit` verdict with SHAs.
+
+## Decision log
+
+| Date | Decision | Reasoning |
+| --- | --- | --- |
+| 2026-11-11 | Cut TKT-350 — named for ADR-041 D6 (Bound companion to ADR-041) | The live venue exposes this shape with every ops restart; ADR-041 D6 already mandates the recovery behavior; it has no implementation ticket yet. Fixing it here closes the gap between the ruling and the tree. Single-owner, single-surface, single invariant — no divergent decisions |
+
+## Acceptance criteria
+
+- [ ] AC1 — `apps/admin/src/lib/session-error.ts` exports a helper that, given a caught error and a router, redirects to `/accept/invite` if `err.status === 401` and returns a `render` outcome with the original message otherwise; no other branch navigates.
+- [ ] AC2 — `apps/admin/src/lib/session-error.spec.ts` proves both branches (401 → `router.push('/accept/invite')` invoked once; 403/404/500 → outcome `render` with the original message preserved). No mock of `fetch`; real `JourneyApiError` values.
+- [ ] AC3 — All 7 vulnerable pages (`settings/tenant`, `tenant-onboard/{welcome,organization,team,billing,settings,complete}`) route their `catch` through the helper; no page branches on `status` itself.
+- [ ] AC4 — `npx jest` (cwd `apps/admin`) passes; `npx tsc -p apps/admin/tsconfig.json --noEmit` exit 0; eslint on touched paths exit 0; `node scripts/gate-doc-integrity.mjs --quiet` exit 0 REGRESSION=0.
+- [ ] AC5 — No change to `apps/ops/` or `apps/ops/` or any backend under an external repo; no change to `apps/web`; no change to the wizard perimeter semantics (`/onboarding/*` remains bootstrap-scoped); the `x-admin-session-cookie` header stays as-is.
+
+## AC waivers
+
+(none)
+
+## Verification
+
+To run at close:
+
+- `npx jest` (cwd `apps/admin)` → exit 0 (includes session-error spec)
+- `npx tsc -p apps/admin/tsconfig.json --noEmit` → exit 0
+- `cd apps/admin && npx eslint src/lib/session-error.ts src/lib/session-error.spec.ts <the 7 page files>` → exit 0
+- `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, REGRESSION=0
+
+## Audit
+
+| Date | Agent | Verdict | Evidence |
+| ---- | ----- | ------- | -------- |
+|      |       |         |          |
+
+## Risks / open questions
+
+- Delegated→acceptance bounce loop: if the admin surface cannot mint a new tenant session (ops restarts, consume-then-create wipe), `/accept/invite` renders the denial. No fix reaches that recovery without the durable-session-store Deferred row in ADR-041. This ticket navigates to the entry point — the user still needs an operator re-invite if the triggering invite is consumed.
+- Cross-tenant leak surface: none — redirect is to the surface's unauthenticated entry; no per-tenant state crosses into a page that doesn't already carry one.
+- The Deferred row for a durable recovery path remains open and out of scope.
