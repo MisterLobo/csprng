@@ -12,6 +12,10 @@ import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { tenantJourneyApi, type TenantDetail } from '@/lib/tenant-journey/api';
 import { handleTenantJourneyError } from '@/lib/session-error';
+import {
+  resolveSettingsState,
+  type SettingsState,
+} from '@/lib/tenant-journey/settings-state';
 import { PLAN_OPTIONS, type PlanValue } from '@/lib/tenant-journey/validation';
 import {
   wzAlert,
@@ -46,6 +50,7 @@ function SettingsInner() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [loadState, setLoadState] = useState<SettingsState | null>(null);
 
   const load = useCallback(async () => {
     if (!slug) {
@@ -59,6 +64,7 @@ function SettingsInner() {
     setError(null);
     try {
       const detail = await tenantJourneyApi.getTenant(slug);
+      setLoadState(resolveSettingsState({ ok: true, tenant: detail }));
       setTenant(detail);
       setName(detail.name);
       setIndustry(detail.industry ?? '');
@@ -69,17 +75,63 @@ function SettingsInner() {
         setPlan(detail.plan as PlanValue);
       }
     } catch (err) {
-      const handled = handleTenantJourneyError(err, router);
-      if (handled.outcome === 'redirect') return;
-      setError(handled.message);
+      // TKT-351: the load path resolves through the pure helper. A
+      // verified 401 renders the interim state and never reaches the
+      // TKT-350 recovery wrapper (it navigates on 401 by design —
+      // correct elsewhere, wrong on this branch). Any other failure
+      // lands on the HEAD-identical error branch with the helper's
+      // resolved message.
+      const state = resolveSettingsState({ ok: false, error: err });
+      setLoadState(state);
+      if (state.kind === 'error') {
+        setError(state.message);
+      }
     } finally {
       setLoading(false);
     }
-  }, [slug, router]);
+  }, [slug]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // TKT-351 interim state: a verified 401 from the tenant-journey read.
+  // Renders ONLY what this page legitimately knows — the slug from the
+  // query param — plus the ADR-041 seam-pending statement and the
+  // recovery anchor. No tenant field, no role/session claim, no Save
+  // control, no input/select, no link other than /accept/invite. The
+  // TKT-350 wrapper (handleTenantJourneyError) is deliberately NOT
+  // invoked on this branch.
+  if (loadState?.kind === 'interim') {
+    return (
+      <div className={wzPage}>
+        <div className={wzContainer}>
+          <div className={wzHeader}>
+            <h1 className={wzHeaderTitle}>Tenant settings</h1>
+            <p className={wzHeaderSub}>Slug: {slug}</p>
+          </div>
+          <div className={wzBody}>
+            <div className={`${wzAlert} ${wzAlertInfo}`} role="status">
+              <p>
+                Tenant-admin data flows (read and write) are not live yet for
+                this tenant.
+              </p>
+              <p>
+                They land with the ADR-041 D3/D4 enforcement seam —
+                origin-scoped predicates, a structured session-to-tenant
+                binding, and the core-side caller-to-tenant assertion.
+              </p>
+              <p>
+                This page fabricates no tenant field; the read failed and
+                nothing was invented in its place.
+              </p>
+              <a href="/accept/invite">Re-open the accept page</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   async function onSave() {
     if (!tenant) return;
