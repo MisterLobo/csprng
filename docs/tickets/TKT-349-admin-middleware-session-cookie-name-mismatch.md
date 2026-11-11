@@ -158,8 +158,8 @@ Live fetch-level landing (GET `/settings/tenant` with a jar holding `csprng.tena
 | File | Change | Commit |
 | ---- | ------ | ------ |
 | docs/tickets/TKT-349-admin-middleware-session-cookie-name-mismatch.md | New ticket (this file); pre-flight fix passes (pass-1 text fixes; pass-2 step-7 Plan append; Files-touched SHA fill); promotion to open | 9639c0ad; d56bd2f1; 598d9133; 1c3b765e; promotion commit |
-| docs/tickets/README.md | Index row for TKT-349 | 9639c0ad; implementation commit (status mirror open → in-progress) |
+| docs/tickets/README.md | Index row for TKT-349 | 9639c0ad; 4540fa9d (status mirror) |
 | docs/tickets/TKT-330-accept-redirect-contract-session-cookie.md | Append-only CORRECTION row (filed at cut in `## Audit`; relocated to `## Decision log` in pass 1; no pre-existing row edited) | 9639c0ad; d56bd2f1 |
-| docs/sessions/2026-11-11.md | Session sections: cut, pass-1 fix record, pass-2 fix record, format-correction record; promotion record; implementation record | 9639c0ad; d56bd2f1; 598d9133; 1c3b765e; promotion commit; implementation commit (SHA in sibling fill) |
-| apps/admin/src/lib/origin.ts | `OPERATOR_COOKIE_PREFIX` `'csprng_admin_op_'` → `'csprng.admin.'`; `TENANT_COOKIE_PREFIX` `'csprng_admin_tenant_'` → `'csprng.tenant.'`; doc-comment namespace mentions at :9 and :11 flipped to `csprng.admin.*` / `csprng.tenant.*` | implementation commit (SHA in sibling fill) |
-| apps/admin/src/lib/origin.spec.ts | `origin.spec.ts:111` `toContain('op')` → `toContain('admin')` (namespace-separation purpose preserved); all other assertions untouched | implementation commit (SHA in sibling fill) |
+| docs/sessions/2026-11-11.md | Session sections: cut, pass-1 fix record, pass-2 fix record, format-correction record; promotion record; implementation record | 9639c0ad; d56bd2f1; 598d9133; 1c3b765e; promotion commit; 4540fa9d |
+| apps/admin/src/lib/origin.ts | `OPERATOR_COOKIE_PREFIX` `'csprng_admin_op_'` → `'csprng.admin.'`; `TENANT_COOKIE_PREFIX` `'csprng_admin_tenant_'` → `'csprng.tenant.'`; doc-comment namespace mentions at :9 and :11 flipped to `csprng.admin.*` / `csprng.tenant.*` | 4540fa9d |
+| apps/admin/src/lib/origin.spec.ts | `origin.spec.ts:111` `toContain('op')` → `toContain('admin')` (namespace-separation purpose preserved); all other assertions untouched | 4540fa9d |
