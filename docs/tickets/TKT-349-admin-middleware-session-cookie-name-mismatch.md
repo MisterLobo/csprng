@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** frontend, security
-- **Status:** in-progress
+- **Status:** done
 - **Responsible agent:** frontend-dev
 - **Agents (lifecycle):** supervisor (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-lead (QA-stage review/closer, pending)
 - **Created:** 2026-11-11
@@ -106,7 +106,7 @@ Boundary: this ticket owns the admin-surface half of the session-cookie contract
 - [x] AC6 — `git diff --name-only` for the landing commit(s) touches ONLY `apps/admin/src/lib/origin.ts`, `apps/admin/src/lib/origin.spec.ts`, `apps/admin/src/middleware.spec.ts` (if needed), `docs/tickets/README.md`, `docs/tickets/TKT-349-*.md`, and `docs/sessions/2026-11-11.md` — nothing under `apps/ops/`, nothing else. (TKT-330 is NOT in the allowed set — its correction row was filed at cut and relocated in the pre-flight fix pass, both complete.) Landing commit(s) carry only `apps/admin/src/lib/origin.ts`, `apps/admin/src/lib/origin.spec.ts`, `docs/tickets/TKT-349-*.md`, `docs/sessions/2026-11-11.md` — verified post-commit with `git show --name-only`.
 - [x] AC7 — TKT-330's `## Decision log` carries the 2026-11-11 supervisor CORRECTION row naming this ticket; `git diff 9639c0ad..HEAD -- docs/tickets/TKT-330-accept-redirect-contract-session-cookie.md` shows ONLY the relocation of that one row (removed from `## Audit`, appended to `## Decision log`); no pre-existing TKT-330 row is edited in any commit under this ticket's `Refs:` footer. Verified 2026-11-11: diff shows exactly one added line (the CORRECTION row appended to `## Decision log`) and one removed line (the same row from `## Audit`); no pre-existing row edited; no TKT-330 change under this ticket.
 - [x] AC8 — `node scripts/gate-doc-integrity.mjs` exits with REGRESSION=0. Executed 2026-11-11 (`--quiet`): `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=290  PLACEHOLDER=1  UNDATED=0` / `VERDICT: PASS` / `exit=0`.
-- [ ] AC9 — frontend-lead QA-stage code review verdict ≥ A, filed in `## Audit` with per-criterion evidence; Status flips to `done` only in the same commit as the close verdict.
+- [x] AC9 — frontend-lead QA-stage code review verdict ≥ A, filed in `## Audit` with per-criterion evidence; Status flips to `done` only in the same commit as the close verdict.
 
 ## AC waivers
 
@@ -145,7 +145,9 @@ Live fetch-level landing (GET `/settings/tenant` with a jar holding `csprng.tena
 
 | Date | Agent | Verdict | Evidence |
 | ---- | ----- | ------- | -------- |
-|      |       |         |          |
+| 2026-11-11 | frontend-testing | GREEN — all suites green under the flip | `npx jest` (cwd apps/admin) exit 0, 8 suites / 90 tests; targeted `npx jest src/middleware.spec.ts src/lib/origin.spec.ts` exit 0, 36 tests; coverage: `src/middleware.ts` 95.65% stmts / 100% branch; `src/lib/origin.ts` 97.05% stmts / 92.85% branch (uncovered lines 61/71 are defensive branches unrelated to the flip); `npx tsc -p apps/admin/tsconfig.json --noEmit` exit 0; `cd apps/admin && npx eslint src/lib/origin.ts src/lib/origin.spec.ts src/middleware.spec.ts` exit 0; `node scripts/gate-doc-integrity.mjs --quiet` REGRESSION=0 PASS; bonus grep `grep -rn "csprng_admin_" apps/admin/src` exit 1; HEAD contains 4540fa9d + 335f1ace, only commit in range touching `origin.ts` is 4540fa9d with `Refs: TKT-349`. Note: the no-redirect tenant-gate assertion is `'passes authenticated requests with the tenant cookie namespace'` (middleware.spec.ts), not the `toContain` test AC3's parenthetical names; recorded for accuracy |
+| 2026-11-11 | frontend-lead | QA-stage code review: grade A — pass (A floor met); AC9 bar met | Preconditions all PASS: ticket paths clean at `335f1ace`; every commit in range carries `Refs: TKT-349`; toolchain re-run clean (`tsc --noEmit` exit 0; `npx jest` 90/90; `eslint` exit 0; doc-integrity REGRESSION=0). Independent verification: ops-canonical names confirmed (`AdminSurfaceOrigins.cs:37,40`); specs compose from exported constants — only `origin.spec.ts:111` went red and was the only literal changed; old namespace grep exit 1; nothing under `apps/ops/`; `x-admin-session-cookie` not renamed; blast radius 2 constants + 2 doc lines + 1 spec literal. Per-criterion: A Quality A · B Pragmatic A+ · C Secure A · D Production-grade B+ (prod-mode live leg honestly not executed — no live invite token; fail-closed by construction; owned by TKT-330 AC6; not claimed in this ticket) · E Testability A · F Goal & Scope A+ · G Hygiene A. Not A+ (D has an externally-blocked leg); not A− (no defect, no red gate, no precondition failure) |
+| 2026-11-11 | supervisor | CLOSE: Status in-progress → done; close verdict | Landing chain: `9639c0ad` (cut), `d56bd2f1` (pre-flight pass 1), `598d9133` (pass 2), `1c3b765e` (pass 3 fix), `8c6dafec` (promotion), `4540fa9d` (the fix), `335f1ace` (SHA fill), this close commit. All ACs ticked on executed evidence; review grade A ≥ floor; doc-integrity gate re-run after the Audit/Status edits before commit; never pushed |
 
 ## Risks / open questions
 
@@ -157,9 +159,9 @@ Live fetch-level landing (GET `/settings/tenant` with a jar holding `csprng.tena
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| docs/tickets/TKT-349-admin-middleware-session-cookie-name-mismatch.md | New ticket (this file); pre-flight fix passes (pass-1 text fixes; pass-2 step-7 Plan append; Files-touched SHA fill); promotion to open | 9639c0ad; d56bd2f1; 598d9133; 1c3b765e; promotion commit |
+| docs/tickets/TKT-349-admin-middleware-session-cookie-name-mismatch.md | New ticket (this file); pre-flight fix passes (pass-1 text fixes; pass-2 step-7 Plan append; Files-touched SHA fill); promotion to open | 9639c0ad; d56bd2f1; 598d9133; 1c3b765e; 8c6dafec; close commit |
 | docs/tickets/README.md | Index row for TKT-349 | 9639c0ad; 4540fa9d (status mirror) |
 | docs/tickets/TKT-330-accept-redirect-contract-session-cookie.md | Append-only CORRECTION row (filed at cut in `## Audit`; relocated to `## Decision log` in pass 1; no pre-existing row edited) | 9639c0ad; d56bd2f1 |
-| docs/sessions/2026-11-11.md | Session sections: cut, pass-1 fix record, pass-2 fix record, format-correction record; promotion record; implementation record | 9639c0ad; d56bd2f1; 598d9133; 1c3b765e; promotion commit; 4540fa9d |
+| docs/sessions/2026-11-11.md | Session sections: cut, pass-1 fix record, pass-2 fix record, format-correction record; promotion record; implementation record | 9639c0ad; d56bd2f1; 598d9133; 1c3b765e; 8c6dafec; 4540fa9d; close commit |
 | apps/admin/src/lib/origin.ts | `OPERATOR_COOKIE_PREFIX` `'csprng_admin_op_'` → `'csprng.admin.'`; `TENANT_COOKIE_PREFIX` `'csprng_admin_tenant_'` → `'csprng.tenant.'`; doc-comment namespace mentions at :9 and :11 flipped to `csprng.admin.*` / `csprng.tenant.*` | 4540fa9d |
 | apps/admin/src/lib/origin.spec.ts | `origin.spec.ts:111` `toContain('op')` → `toContain('admin')` (namespace-separation purpose preserved); all other assertions untouched | 4540fa9d |
