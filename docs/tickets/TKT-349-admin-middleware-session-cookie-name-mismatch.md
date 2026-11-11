@@ -30,7 +30,7 @@ Verified in-tree at HEAD of 2026-11-11:
 
 Net effect, unconditional and venue-independent (dev and prod, HTTP and HTTPS): the middleware never observes the accept-issued session cookie, redirects `/settings/tenant?slug=…` → `/accept/invite` (no query), and the accept page renders `GENERIC_ACCEPT_DENIAL`. This is exactly the reported symptom.
 
-**TKT-330 correction (append-only note filed in its Decision log):** TKT-330's premise text claims the middleware "requires `csprng.tenant.session` (middleware.ts:71-77)" — that is false in the tree (it requires `csprng_admin_tenant_session`). TKT-330's landed fixes (ops emits `tenant_slug`; frontend fails closed on a missing slug) are correct but do NOT stop the bounce; its AC6 was skipped, never verified, and the ticket remains open. The cookie-name mismatch is the remaining defect and this ticket owns it.
+**TKT-330 correction (append-only row filed at cut, commit `9639c0ad`, then relocated from TKT-330's `## Audit` table to its `## Decision log` in the pre-flight fix pass):** TKT-330's premise text claims the middleware "requires `csprng.tenant.session` (middleware.ts:71-77)" — that is false in the tree (it requires `csprng_admin_tenant_session`). TKT-330's landed fixes (ops emits `tenant_slug`; frontend fails closed on a missing slug) are correct but do NOT stop the bounce; its AC6 was skipped, never verified, and the ticket remains open. The cookie-name mismatch is the remaining defect and this ticket owns it.
 
 ADR-027 (ADR-027-b1-admin-surface-separation, D6(c)) requires distinct per-origin cookie namespaces but pins no literal names — so the two sides were each free to choose; they chose differently and never reconciled.
 
@@ -39,8 +39,8 @@ ADR-027 (ADR-027-b1-admin-surface-separation, D6(c)) requires distinct per-origi
 - In scope:
   - `apps/admin/src/lib/origin.ts` — flip `OPERATOR_COOKIE_PREFIX` / `TENANT_COOKIE_PREFIX` (and the doc-comment namespace mentions) to the ops-canonical names (`csprng.admin.` / `csprng.tenant.`), or otherwise make `cookieNameForOrigin(origin, 'session')` return exactly what `apps/ops` emits.
   - `apps/admin/src/lib/origin.spec.ts` and `apps/admin/src/middleware.spec.ts` — fixture/expectation updates for the new names (specs assert namespace distinctness and the gate behavior; keep both).
-  - Append-only Decision-log row on [TKT-330](TKT-330-accept-redirect-contract-session-cookie.md) recording that its cookie-gate premise misstates the tree (middleware requires `csprng_admin_tenant_session`, not `csprng.tenant.session`) and that the mismatch is owned by this ticket. Append-only: no existing row is edited.
-  - `docs/tickets/README.md` index row for this ticket.
+  - TKT-330 correction row: filed at cut (`9639c0ad`) and relocated to TKT-330's `## Decision log` in the pre-flight fix pass. The implementer does NOT touch TKT-330 — this is already done; it is listed only so the record is complete.
+  - `docs/tickets/README.md` index row for this ticket (landed at cut).
 - Out of scope / non-goals:
   - No change to `apps/ops` (its names are the canonical ones — see Decision log). No rename of `AdminSurfaceOrigins`, no edit of ops tests, no change to `AdminSessionCookies`.
   - No change to CSRF cookie handling (`csprng.tenant.csrf` is already identical on both sides and is not part of this defect).
@@ -70,18 +70,18 @@ Boundary: this ticket owns the admin-surface half of the session-cookie contract
   - and the two doc-comment lines at `origin.ts:9` and `origin.ts:11` naming the namespaces.
 - `cookieNameForOrigin(origin, 'session')` then yields `csprng.admin.session` / `csprng.tenant.session`, byte-identical to `AdminSurfaceOrigins.SessionCookieName(...)` in `apps/ops`.
 - Update specs that embed the old names:
-  - `origin.spec.ts` — expectations `csprng_admin_op_session` / `csprng_admin_tenant_session` → `csprng.admin.session` / `csprng.tenant.session`; keep the distinctness assertions (the two names must differ) and the `toContain('tenant')` / operator-namespace assertion (adjust to the new substrings, e.g. `toContain('admin')` for the operator prefix per the assertion's intent — the assertion's *purpose* is namespace separation, not the literal old prefix; keep that purpose visible).
-  - `middleware.spec.ts` — the `OPERATOR_SESSION` / `TENANT_SESSION` fixtures derive from the prefixes and need no hand-editing if they compose from the exported constants (verify); if any literal old-name string survives, flip it and re-run.
+  - `origin.spec.ts` — the assertions compose from the exported constants (`origin.spec.ts:97-106`) and stay green through the flip unchanged. The single literal that goes red post-flip is `origin.spec.ts:111` — `expect(OPERATOR_COOKIE_PREFIX).toContain('op')`; adjust it to the new operator substring, e.g. `toContain('admin')`, preserving the assertion's namespace-separation purpose. Note: `origin.spec.ts:110` (`toContain('tenant')`) survives the flip.
+  - `middleware.spec.ts` — the `OPERATOR_SESSION` / `TENANT_SESSION` fixtures compose from the exported constants (`middleware.spec.ts:51-52`) and need no hand-editing; verify by running the suite.
 - Do NOT touch `apps/ops`. Do not rename `x-admin-session-cookie`. Do not add a cookie alias/bridge — one canonical name per origin, owned by ops.
-- Verification that the flip is complete: `grep -rn "csprng_admin_" apps/admin/src` must return nothing (exit 1).
+- Verification that the flip is complete: `grep -rn "csprng_admin_" apps/admin/src` must return nothing (exit 1). (Untracked build output under `apps/admin/.next/` and repo-root `coverage/` may contain stale compiled copies of the old names — it is outside this bar and outside any commit; ignore it.)
 
 ## Plan
 
 1. Flip the two constants + doc comments in `origin.ts`.
 2. Update the two spec files; run the admin suite.
 3. Grep-bar sweep for the old namespace across `apps/admin`.
-4. Append the TKT-330 Decision-log row (correction note; append-only).
-5. Gates: `npx jest` (cwd `apps/admin`), `npx tsc -p apps/admin/tsconfig.json --noEmit`, `npx eslint` on touched paths, `node scripts/gate-doc-integrity.mjs`.
+4. Verify the already-filed TKT-330 `## Decision log` CORRECTION row (filed at cut in `9639c0ad`, relocated there in the pre-flight fix pass) is present and unedited — do NOT append a second row and do NOT touch TKT-330.
+5. Gates: `npx jest` (cwd `apps/admin`), `npx tsc -p apps/admin/tsconfig.json --noEmit`, `cd apps/admin && npx eslint src/lib/origin.ts src/lib/origin.spec.ts src/middleware.spec.ts`, `node scripts/gate-doc-integrity.mjs`.
 6. Team-lead (frontend-lead) QA-stage code review — this touches a session-perimeter gate (auth boundary), so the full seven-criterion review applies regardless of size (≥ A floor). Status `in-progress` → `qa` after dev lands, `done` after the review verdict.
 
 ## Decision log (reasoning required)
@@ -90,7 +90,8 @@ Boundary: this ticket owns the admin-surface half of the session-cookie contract
 | ---- | -------- | --------- |
 | 2026-11-11 | Cut TKT-349 as a bugfix P1, separate from TKT-330 | The reported symptom "redirects to the invite accept page with error instead of the intended page" survives TKT-330's landed fixes: its premise misread the middleware (claimed `csprng.tenant.session`; tree requires `csprng_admin_tenant_session`), and its one fetch-level bar (AC6) was skipped for lack of a live token. The cookie-name mismatch is a distinct defect with a distinct fix and its own review bar; folding it into TKT-330 would widen that ticket's already-landed scope without a clean re-close. P1 because the invite-accept journey is fully broken on this leg (live-path correctness defect); not P0 — no breach, data loss, or money consequence. |
 | 2026-11-11 | Flip the admin side to the ops-canonical names; do not touch `apps/ops` | (1) Ops is the session-store owner; its names are pinned by landed, passing tests (`AdminEdge.cs`, `SessionFixation.cs`, `TenantJourneyContract.cs`) and by TKT-330's AC6 (jar must contain `csprng.tenant.session`). (2) ADR-027 D6(c) requires only distinct per-origin namespaces; it pins no literal names, so nothing forbids convergence. (3) The admin-side flip is 2 constants + 2 doc lines + 2 spec files; the ops-side flip rewrites `AdminSurfaceOrigins`, ~6 ops test files, and TKT-330's AC6 text — strictly larger for zero behavioral gain. (4) `csprng.tenant.session` / `csprng.admin.session` are the names already observed in the field by every TKT-330 investigation. Rejected: emitting BOTH namespaces (bridge/alias) — two live names for one session doubles the fixation-gate surface and violates the one-name-per-origin rule; rejected: renaming in ADR-027 first — the ADR pins no names, so no ADR amendment is required to converge. |
-| 2026-11-11 | TKT-330 gets an append-only Decision-log correction row; its Status/ACs are NOT edited by this ticket | Append-only rule: an existing row claiming the middleware requires `csprng.tenant.session` stays as written; a new dated row supersedes it by naming the false premise and pointing here. TKT-330's own AC6 remains its gate — this ticket does not tick it, and TKT-330 stays open. |
+| 2026-11-11 | TKT-330 gains an append-only correction row naming its false middleware premise; its Status/ACs are NOT edited by this ticket | Append-only rule: an existing row claiming the middleware requires `csprng.tenant.session` stays as written; a new dated row supersedes it by naming the false premise and pointing here. TKT-330's own AC6 remains its gate — this ticket does not tick it, and TKT-330 stays open. FILING RECORD: the row was first appended at cut (`9639c0ad`) into TKT-330's `## Audit` table by mistake (wrong table — the row is a decision record); the pre-flight fix pass relocated the identical row, unedited, into TKT-330's `## Decision log`. No prior TKT-330 row was edited at any point. |
+| 2026-11-11 | Promotion pre-flight, pass 1: two read-only lanes returned HOLD (technical: B — one red-by-construction pinned eslint invocation + a phantom-literal spec description; lifecycle: four surgical text defects). All defects were in the ticket text, not in the direction; fix pass applied without changing scope, the flip direction, or any AC's meaning: (1) pinned eslint command in `## Verification` changed to the cwd form verified exit-0 (`cd apps/admin && npx eslint …`); (2) spec-file description corrected — assertions compose from the exported constants, only `origin.spec.ts:111` goes red post-flip; (3) phantom pre-declared TKT-330 append de-scoped — the correction row is filed and relocation-complete, implementer must not touch TKT-330; AC7 rewritten to a true bar (Decision-log row present + `git diff 9639c0ad..HEAD -- TKT-330-….md` shows the relocation only, no edits to pre-existing rows); (4) AC6 drops `TKT-330-*.md` from the landing allowed-touch set; (5) AC9's self-amendment clause struck — fixed bar; (6) `## Files touched` section added; (7) TKT-330 correction row relocated Audit→Decision log. Direction, scope boundary, and all ACs' meanings unchanged; ticket remains `draft` pending re-review | The HOLDs were verification-text and placement defects — fixing them in the ticket, rather than arguing with the lanes, keeps every AC mechanically true of the tree at dispatch time. The two landed defects vs the cut were mine (Audit-table placement; pinned command form), found by the lanes and corrected in the same pass |
 
 ## Acceptance criteria
 
@@ -99,10 +100,10 @@ Boundary: this ticket owns the admin-surface half of the session-cookie contract
 - [ ] AC3 — `npx jest` (cwd `apps/admin`) exits 0; output pasted in Verification showing the middleware suite green, including a test asserting the tenant `/settings/tenant` request with a `csprng.tenant.session` cookie does NOT redirect (or the suite's equivalent gate assertion updated to the new name).
 - [ ] AC4 — `npx tsc -p apps/admin/tsconfig.json --noEmit` exits 0.
 - [ ] AC5 — `npx eslint` on every touched path exits 0 (production and spec).
-- [ ] AC6 — `git diff --name-only` for the landing commit(s) touches ONLY `apps/admin/src/lib/origin.ts`, `apps/admin/src/lib/origin.spec.ts`, `apps/admin/src/middleware.spec.ts` (if needed), `docs/tickets/TKT-330-*.md`, `docs/tickets/README.md`, `docs/tickets/TKT-349-*.md`, and `docs/sessions/2026-11-11.md` — nothing under `apps/ops/`, nothing else.
-- [ ] AC7 — The TKT-330 append-only Decision-log row is present and names this ticket; no pre-existing row in TKT-330 is edited (reviewer verifies via `git diff` on that file showing only appended lines).
+- [ ] AC6 — `git diff --name-only` for the landing commit(s) touches ONLY `apps/admin/src/lib/origin.ts`, `apps/admin/src/lib/origin.spec.ts`, `apps/admin/src/middleware.spec.ts` (if needed), `docs/tickets/README.md`, `docs/tickets/TKT-349-*.md`, and `docs/sessions/2026-11-11.md` — nothing under `apps/ops/`, nothing else. (TKT-330 is NOT in the allowed set — its correction row was filed at cut and relocated in the pre-flight fix pass, both complete.)
+- [ ] AC7 — TKT-330's `## Decision log` carries the 2026-11-11 supervisor CORRECTION row naming this ticket; `git diff 9639c0ad..HEAD -- docs/tickets/TKT-330-accept-redirect-contract-session-cookie.md` shows ONLY the relocation of that one row (removed from `## Audit`, appended to `## Decision log`); no pre-existing TKT-330 row is edited in any commit under this ticket's `Refs:` footer.
 - [ ] AC8 — `node scripts/gate-doc-integrity.mjs` exits with REGRESSION=0.
-- [ ] AC9 — frontend-lead QA-stage code review verdict ≥ A, filed in `## Audit`; Status reaches `done` only after the review and the doc-integrity gate pass. (Amended at close: grade lands in Audit with per-criterion evidence.)
+- [ ] AC9 — frontend-lead QA-stage code review verdict ≥ A, filed in `## Audit` with per-criterion evidence; Status flips to `done` only in the same commit as the close verdict.
 
 ## AC waivers
 
@@ -115,7 +116,7 @@ Commands to run at close (evidence pasted here):
 - `grep -rn "csprng_admin_" apps/admin/src; echo "exit=$?"` → `exit=1`
 - `npx jest` (cwd `apps/admin`) → exit 0
 - `npx tsc -p apps/admin/tsconfig.json --noEmit` → exit 0
-- `npx eslint apps/admin/src/lib/origin.ts apps/admin/src/lib/origin.spec.ts apps/admin/src/middleware.spec.ts` → exit 0
+- `cd apps/admin && npx eslint src/lib/origin.ts src/lib/origin.spec.ts src/middleware.spec.ts` → exit 0
 - `node scripts/gate-doc-integrity.mjs` → exit 0, `REGRESSION=0`
 
 Live fetch-level landing (GET `/settings/tenant` with a jar holding `csprng.tenant.session` → 200, no `/accept/invite` redirect) is NOT separately executed here: no valid invite token exists for the live venue (same blocker recorded as TKT-330 AC6's skip). The middleware gate behavior is covered by the jest suite instead; the live-leg proof rides on TKT-330 AC6 when its token requirement clears. Recorded, not claimed.
@@ -131,3 +132,12 @@ Live fetch-level landing (GET `/settings/tenant` with a jar holding `csprng.tena
 - **R1 (accepted):** if any deployed edge/proxy injects or rewrites cookie names between ops and the admin Next.js app, this fix still holds (both names are constants; a proxy renaming cookies would already break the CSRF pair `csprng.tenant.csrf`, which works). No such proxy exists in-tree (verified: next.config rewrites are name-preserving).
 - **R2 (open, follow-up only):** the `x-admin-session-cookie` response header is set by the middleware but consumed nowhere. Harmless; a separate ticket may remove it or give it a consumer. Not this ticket.
 - **R3 (accepted):** `TKT-330` remains open after this ticket lands (its AC6 live-token leg is still blocked). This ticket unblocks the redirect leg of the same journey; TKT-330's close bar is unchanged.
+
+## Files touched (TKT-349)
+
+| File | Change | Commit |
+| ---- | ------ | ------ |
+| docs/tickets/TKT-349-admin-middleware-session-cookie-name-mismatch.md | New ticket (this file); pre-flight fix pass edits | 9639c0ad; pre-flight fix commit |
+| docs/tickets/README.md | Index row for TKT-349 | 9639c0ad |
+| docs/tickets/TKT-330-accept-redirect-contract-session-cookie.md | Append-only CORRECTION row (filed at cut in `## Audit`; relocated to `## Decision log` in the pre-flight fix pass; no pre-existing row edited) | 9639c0ad; pre-flight fix commit |
+| docs/sessions/2026-11-11.md | Session section for the cut; pre-flight fix section to append | 9639c0ad; pre-flight fix commit |
