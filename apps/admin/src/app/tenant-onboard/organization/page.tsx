@@ -7,12 +7,9 @@
  */
 
 import { Suspense, useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
-import {
-  JourneyApiError,
-  tenantJourneyApi,
-  type TenantDetail,
-} from '@/lib/tenant-journey/api';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { tenantJourneyApi, type TenantDetail } from '@/lib/tenant-journey/api';
+import { handleTenantJourneyError } from '@/lib/session-error';
 import {
   wzAlert,
   wzAlertError,
@@ -38,6 +35,7 @@ async function saveOrganization(key: string, name: string, industry: string) {
 
 function OrganizationInner() {
   const searchParams = useSearchParams();
+  const router = useRouter();
   const key = searchParams.get('slug') ?? '';
   const [tenant, setTenant] = useState<TenantDetail | null>(null);
   const [name, setName] = useState('');
@@ -63,15 +61,13 @@ function OrganizationInner() {
       setName(detail.name);
       setIndustry(detail.industry ?? '');
     } catch (err) {
-      setError(
-        err instanceof JourneyApiError
-          ? err.message
-          : 'Unable to load your tenant.',
-      );
+      const handled = handleTenantJourneyError(err, router);
+      if (handled.outcome === 'redirect') return;
+      setError(handled.message);
     } finally {
       setLoading(false);
     }
-  }, [key]);
+  }, [key, router]);
 
   useEffect(() => {
     void load();
@@ -87,11 +83,9 @@ function OrganizationInner() {
       setTenant(updated);
       setSaved(true);
     } catch (err) {
-      setError(
-        err instanceof JourneyApiError
-          ? err.message
-          : 'Unable to save your organization.',
-      );
+      const handled = handleTenantJourneyError(err, router);
+      if (handled.outcome === 'redirect') return;
+      setError(handled.message);
     } finally {
       setSaving(false);
     }

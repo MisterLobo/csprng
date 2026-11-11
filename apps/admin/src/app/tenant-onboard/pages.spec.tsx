@@ -12,9 +12,15 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 let mockSearch = '';
+// TKT-350: the pages call `useRouter` for the 401 → /accept/invite
+// redirect. A single stable router object: the App Router's instance is
+// referentially stable in production, and the pages list it in their
+// `useCallback` dependency arrays.
+const mockRouter = { push: jest.fn() };
 
 jest.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(mockSearch),
+  useRouter: () => mockRouter,
 }));
 
 import WelcomePage from './welcome/page';

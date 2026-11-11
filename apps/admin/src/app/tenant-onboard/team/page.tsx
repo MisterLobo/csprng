@@ -7,12 +7,12 @@
  */
 
 import { Suspense, useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  JourneyApiError,
   tenantJourneyApi,
   type InvitationView,
 } from '@/lib/tenant-journey/api';
+import { handleTenantJourneyError } from '@/lib/session-error';
 import {
   wzAlert,
   wzAlertError,
@@ -42,6 +42,7 @@ const ROLE_OPTIONS = [
 
 function TeamInner() {
   const searchParams = useSearchParams();
+  const router = useRouter();
   const slug = searchParams.get('slug') ?? '';
   const [invitations, setInvitations] = useState<InvitationView[]>([]);
   const [email, setEmail] = useState('');
@@ -65,15 +66,13 @@ function TeamInner() {
       const out = await tenantJourneyApi.listInvitations(slug);
       setInvitations(out.invitations);
     } catch (err) {
-      setError(
-        err instanceof JourneyApiError
-          ? err.message
-          : 'Unable to load invitations.',
-      );
+      const handled = handleTenantJourneyError(err, router);
+      if (handled.outcome === 'redirect') return;
+      setError(handled.message);
     } finally {
       setLoading(false);
     }
-  }, [slug]);
+  }, [slug, router]);
 
   useEffect(() => {
     void load();
@@ -92,11 +91,9 @@ function TeamInner() {
       setEmail('');
       setSaved(true);
     } catch (err) {
-      setError(
-        err instanceof JourneyApiError
-          ? err.message
-          : 'Unable to send the invitation.',
-      );
+      const handled = handleTenantJourneyError(err, router);
+      if (handled.outcome === 'redirect') return;
+      setError(handled.message);
     } finally {
       setSaving(false);
     }

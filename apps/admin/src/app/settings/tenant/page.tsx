@@ -9,12 +9,9 @@
  */
 
 import { Suspense, useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
-import {
-  JourneyApiError,
-  tenantJourneyApi,
-  type TenantDetail,
-} from '@/lib/tenant-journey/api';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { tenantJourneyApi, type TenantDetail } from '@/lib/tenant-journey/api';
+import { handleTenantJourneyError } from '@/lib/session-error';
 import { PLAN_OPTIONS, type PlanValue } from '@/lib/tenant-journey/validation';
 import {
   wzAlert,
@@ -36,6 +33,7 @@ import {
 
 function SettingsInner() {
   const searchParams = useSearchParams();
+  const router = useRouter();
   const slug = searchParams.get('slug') ?? '';
   const [tenant, setTenant] = useState<TenantDetail | null>(null);
   const [name, setName] = useState('');
@@ -71,15 +69,13 @@ function SettingsInner() {
         setPlan(detail.plan as PlanValue);
       }
     } catch (err) {
-      setError(
-        err instanceof JourneyApiError
-          ? err.message
-          : 'Unable to load tenant settings.',
-      );
+      const handled = handleTenantJourneyError(err, router);
+      if (handled.outcome === 'redirect') return;
+      setError(handled.message);
     } finally {
       setLoading(false);
     }
-  }, [slug]);
+  }, [slug, router]);
 
   useEffect(() => {
     void load();
@@ -102,11 +98,9 @@ function SettingsInner() {
       setTenant(updated);
       setSaved(true);
     } catch (err) {
-      setError(
-        err instanceof JourneyApiError
-          ? err.message
-          : 'Unable to save tenant settings.',
-      );
+      const handled = handleTenantJourneyError(err, router);
+      if (handled.outcome === 'redirect') return;
+      setError(handled.message);
     } finally {
       setSaving(false);
     }

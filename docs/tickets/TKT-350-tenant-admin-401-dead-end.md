@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** frontend, security
-- **Status:** open
+- **Status:** in-progress
 - **Responsible agent:** frontend-dev
 - **Agents (lifecycle):** supervisor (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-lead (QA-stage review/closer, pending)
 - **Created:** 2026-11-11
@@ -71,14 +71,16 @@ Boundary: this ticket owns the admin-surface recovery affordance for dead tenant
 | Date | Decision | Reasoning |
 | --- | --- | --- |
 | 2026-11-11 | Cut TKT-350 — named for ADR-041 D6 (Bound companion to ADR-041) | The live venue exposes this shape with every ops restart; ADR-041 D6 already mandates the recovery behavior; it has no implementation ticket yet. Fixing it here closes the gap between the ruling and the tree. Single-owner, single-surface, single invariant — no divergent decisions |
+| 2026-11-11 | Implementer (frontend-dev) wired ALL 12 page catch sites through the helper, not only the load sites | The Goal pins "401 from ops on any of the 7 affected pages" — a 401 from `patchTenant`/`createInvitation` is the same dead-end as the load read. The dispatch names two catch sites for `settings/tenant` (`load` + `onSave`) and "same pattern" for the rest; welcome/complete carry load-only catches. Two-arg `(err, router)` signature kept as pinned; non-401 render message preserves the original `err.message` (pages' page-specific raw-throw fallbacks are superseded by the original message or the helper's `'Unable to complete the request.'` fallback) |
+| 2026-11-11 | `pages.spec.tsx` gained a minimal `useRouter` mock (stable module-level router object) | The pages now call `useRouter`; the existing render specs mocked only `useSearchParams`. A stable object is required — an inline factory broke the pages' `useCallback`/`useEffect` dependency stability and looped the render specs. Only test file touched outside the new `session-error.spec.ts` |
 
 ## Acceptance criteria
 
-- [ ] AC1 — `apps/admin/src/lib/session-error.ts` exports a helper that, given a caught error and a router, redirects to `/accept/invite` if `err.status === 401` and returns a `render` outcome with the original message otherwise; no other branch navigates.
-- [ ] AC2 — `apps/admin/src/lib/session-error.spec.ts` proves both branches (401 → `router.push('/accept/invite')` invoked once; 403/404/500 → outcome `render` with the original message preserved). No mock of `fetch`; real `JourneyApiError` values.
-- [ ] AC3 — All 7 vulnerable pages (`settings/tenant`, `tenant-onboard/{welcome,organization,team,billing,settings,complete}`) route their `catch` through the helper; no page branches on `status` itself.
-- [ ] AC4 — `npx jest` (cwd `apps/admin`) passes; `npx tsc -p apps/admin/tsconfig.json --noEmit` exit 0; eslint on touched paths exit 0; `node scripts/gate-doc-integrity.mjs --quiet` exit 0 REGRESSION=0.
-- [ ] AC5 — No change to `apps/ops/` or `apps/ops/` or any backend under an external repo; no change to `apps/web`; no change to the wizard perimeter semantics (`/onboarding/*` remains bootstrap-scoped); the `x-admin-session-cookie` header stays as-is.
+- [x] AC1 — `apps/admin/src/lib/session-error.ts` exports a helper that, given a caught error and a router, redirects to `/accept/invite` if `err.status === 401` and returns a `render` outcome with the original message otherwise; no other branch navigates.
+- [x] AC2 — `apps/admin/src/lib/session-error.spec.ts` proves both branches (401 → `router.push('/accept/invite')` invoked once; 403/404/500 → outcome `render` with the original message preserved). No mock of `fetch`; real `JourneyApiError` values.
+- [x] AC3 — All 7 vulnerable pages (`settings/tenant`, `tenant-onboard/{welcome,organization,team,billing,settings,complete}`) route their `catch` through the helper; no page branches on `status` itself.
+- [x] AC4 — `npx jest` (cwd `apps/admin`) passes; `npx tsc -p apps/admin/tsconfig.json --noEmit` exit 0; eslint on touched paths exit 0; `node scripts/gate-doc-integrity.mjs --quiet` exit 0 REGRESSION=0.
+- [x] AC5 — No change to `apps/ops/` or `apps/ops/` or any backend under an external repo; no change to `apps/web`; no change to the wizard perimeter semantics (`/onboarding/*` remains bootstrap-scoped); the `x-admin-session-cookie` header stays as-is.
 
 ## AC waivers
 
