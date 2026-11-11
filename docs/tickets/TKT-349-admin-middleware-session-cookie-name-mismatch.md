@@ -83,6 +83,7 @@ Boundary: this ticket owns the admin-surface half of the session-cookie contract
 4. Verify the already-filed TKT-330 `## Decision log` CORRECTION row (filed at cut in `9639c0ad`, relocated there in the pre-flight fix pass) is present and unedited — do NOT append a second row and do NOT touch TKT-330.
 5. Gates: `npx jest` (cwd `apps/admin`), `npx tsc -p apps/admin/tsconfig.json --noEmit`, `cd apps/admin && npx eslint src/lib/origin.ts src/lib/origin.spec.ts src/middleware.spec.ts`, `node scripts/gate-doc-integrity.mjs`.
 6. Team-lead (frontend-lead) QA-stage code review — this touches a session-perimeter gate (auth boundary), so the full seven-criterion review applies regardless of size (≥ A floor). Status `in-progress` → `qa` after dev lands, `done` after the review verdict.
+7. Lead close-out (owner: frontend-lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
 
 ## Decision log (reasoning required)
 
