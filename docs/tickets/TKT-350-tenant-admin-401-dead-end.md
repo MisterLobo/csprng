@@ -5,9 +5,9 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** frontend, security
-- **Status:** in-progress
+- **Status:** done
 - **Responsible agent:** frontend-dev
-- **Agents (lifecycle):** supervisor (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-lead (QA-stage review/closer, pending)
+- **Agents (lifecycle):** supervisor (author/cutter); frontend-dev (implementer); frontend-testing (testing); frontend-lead (QA-stage review/closer)
 - **Created:** 2026-11-11
 - **Linked sessions:** `docs/sessions/2026-11-11.md`
 
@@ -82,24 +82,33 @@ Boundary: this ticket owns the admin-surface recovery affordance for dead tenant
 - [x] AC4 — `npx jest` (cwd `apps/admin`) passes; `npx tsc -p apps/admin/tsconfig.json --noEmit` exit 0; eslint on touched paths exit 0; `node scripts/gate-doc-integrity.mjs --quiet` exit 0 REGRESSION=0.
 - [x] AC5 — No change to `apps/ops/` or `apps/ops/` or any backend under an external repo; no change to `apps/web`; no change to the wizard perimeter semantics (`/onboarding/*` remains bootstrap-scoped); the `x-admin-session-cookie` header stays as-is.
 
+- [x] AC6 — frontend-lead QA-stage code review verdict ≥ A filed in `## Audit`; Status flips to `done` only in the same commit as the close verdict.
+
 ## AC waivers
 
 (none)
 
 ## Verification
 
-To run at close:
+Executed 2026-11-11 (frontend-dev + frontend-testing lanes; re-verified by frontend-lead at review time; all exit 0):
 
-- `npx jest` (cwd `apps/admin)` → exit 0 (includes session-error spec)
+- `npx jest` (cwd `apps/admin`) → exit 0; **9 suites, 98 tests** (90 pre-existing + 8 new); `session-error.spec.ts` has 401 → push ×1 to `/accept/invite`, 403/404/500 → render with original message, no-status / non-finite / plain-401-object / non-Error branches all tested.
 - `npx tsc -p apps/admin/tsconfig.json --noEmit` → exit 0
-- `cd apps/admin && npx eslint src/lib/session-error.ts src/lib/session-error.spec.ts <the 7 page files>` → exit 0
-- `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, REGRESSION=0
+- `cd apps/admin && npx eslint` (default formatter — `-f compact` unavailable in this workspace; both review lanes noted and re-ran with default) → exit 0
+- `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, `TOTALS  REGRESSION=0 HISTORICAL-DISCLOSED=290 PLACEHOLDER=1 UNDATED=0`, `VERDICT: PASS`
+- `node scripts/gate-session-stamp-order.mjs` and `...future.mjs` → PASS
+- `git status --short -- <ticket paths>` → empty at review start/end
+- `git log --oneline c10dc78a..HEAD` → only `9e686168d`
+
+Live venue verification not executed or claimed (this ticket is gates-only evidence).
 
 ## Audit
 
 | Date | Agent | Verdict | Evidence |
 | ---- | ----- | ------- | -------- |
-|      |       |         |          |
+| 2026-11-11 | frontend-testing | GREEN — 9 suites / 98 tests; tsc exit 0; doc-integrity REGRESSION=0 | `npx jest` exit 0; targeted `npx jest src/lib/session-error.spec.ts` → 8/8; coverage `session-error.ts 100% stmts / 92.85% branch / 100% funcs/lines` (uncovered 40,55 — defensive branches); `pages.spec.tsx` footprint:`mockRouter` stable but never cleared between tests (inert today); `settings/tenant/page.tsx` absent from coverage table (no fixture) — disclosed, not claimed |
+| 2026-11-11 | frontend-lead | QA-stage code review: grade **A** — pass (floor met); AC6 met | Preconditions all PASS: ticket paths clean at `9e686168d`; both commits carry `Refs: TKT-350`; toolchain re-run clean (jest 98/98, tsc, eslint-default, doc-integrity REGRESSION=0). Per-criterion: Quality A · Pragmatic A− · Secure A · Production-grade A · Testability B+ · Goal & Scope A− · Hygiene A. 401 redirect proven at helper level (8 tests), not page level; settings-tenant fixture absent — disclosed, not claimed; call-site widening (12 catch bodies vs. the scope's "one call site per page") accepted with recorded reasoning in the decision log |
+| 2026-11-11 | supervisor | CLOSE: Status in-progress → done; close verdict | Landing chain: `c10dc78a4` (the fix) + `9e686168d` (SHA fill) + this close commit. All ACs ticked: AC1–AC5 frontend-dev evidenced, AC6 frontend-lead A. Gates re-run PASS; index mirrored; never pushed |
 
 ## Files touched (TKT-350)
 
