@@ -101,6 +101,24 @@ To run at close:
 | ---- | ----- | ------- | -------- |
 |      |       |         |          |
 
+## Files touched (TKT-350)
+
+| File | Change | Refs |
+| ---- | ------ | ---- |
+| `apps/admin/src/lib/session-error.ts` | New shared helper `handleTenantJourneyError(err, router)` — 401 → `router.push('/accept/invite')` + `{ outcome: 'redirect' }`; any other status → `{ outcome: 'render'; message }` with the original message; absent/non-verifiable status is 500 semantics (render, never redirect) | c10dc78a4454f693b7bea7e8fb407c9ab18813be |
+| `apps/admin/src/lib/session-error.spec.ts` | New unit spec — 8 tests; 401 → push invoked once with `/accept/invite`; 403/404/500 → `render` with original message; no-status / non-numeric-status / non-Error / numeric-401-object branches | c10dc78a4454f693b7bea7e8fb407c9ab18813be |
+| `apps/admin/src/app/settings/tenant/page.tsx` | Both catch sites (`load`, `onSave`) rewired through the helper; `useRouter` added; `JourneyApiError` import removed | c10dc78a4454f693b7bea7e8fb407c9ab18813be |
+| `apps/admin/src/app/tenant-onboard/welcome/page.tsx` | Load catch rewired through the helper; `useRouter` added; `JourneyApiError` import removed | c10dc78a4454f693b7bea7e8fb407c9ab18813be |
+| `apps/admin/src/app/tenant-onboard/organization/page.tsx` | Both catch sites (`load`, `onSave`) rewired through the helper; `useRouter` added; `JourneyApiError` import removed | c10dc78a4454f693b7bea7e8fb407c9ab18813be |
+| `apps/admin/src/app/tenant-onboard/team/page.tsx` | Both catch sites (`load`, `onInvite`) rewired through the helper; `useRouter` added; `JourneyApiError` import removed | c10dc78a4454f693b7bea7e8fb407c9ab18813be |
+| `apps/admin/src/app/tenant-onboard/billing/page.tsx` | Both catch sites (`load`, `onSave`) rewired through the helper; `useRouter` added; `JourneyApiError` import removed | c10dc78a4454f693b7bea7e8fb407c9ab18813be |
+| `apps/admin/src/app/tenant-onboard/settings/page.tsx` | Both catch sites (`load`, `onSave`) rewired through the helper; `useRouter` added; `JourneyApiError` import removed | c10dc78a4454f693b7bea7e8fb407c9ab18813be |
+| `apps/admin/src/app/tenant-onboard/complete/page.tsx` | Load catch rewired through the helper; `useRouter` added; `JourneyApiError` import removed | c10dc78a4454f693b7bea7e8fb407c9ab18813be |
+| `apps/admin/src/app/tenant-onboard/pages.spec.tsx` | `useRouter` added to the `next/navigation` mock (stable module-level router object); only pre-existing test file touched, required for the pages' new hook | c10dc78a4454f693b7bea7e8fb407c9ab18813be |
+| `docs/tickets/TKT-350-tenant-admin-401-dead-end.md` | Status open → in-progress; AC1–AC5 ticked on executed evidence; two implementer decision-log rows appended; `## Files touched` added (this section) | c10dc78a4454f693b7bea7e8fb407c9ab18813be + this SHA-fill commit |
+| `docs/tickets/README.md` | Index row status `open` → `in-progress` | c10dc78a4454f693b7bea7e8fb407c9ab18813be |
+| `docs/sessions/2026-11-11.md` | Session section `2026-11-11T16:06:57+08:00` appended (implementation record, gate evidence, bookkeeping note) | c10dc78a4454f693b7bea7e8fb407c9ab18813be |
+
 ## Risks / open questions
 
 - Delegated→acceptance bounce loop: if the admin surface cannot mint a new tenant session (ops restarts, consume-then-create wipe), `/accept/invite` renders the denial. No fix reaches that recovery without the durable-session-store Deferred row in ADR-041. This ticket navigates to the entry point — the user still needs an operator re-invite if the triggering invite is consumed.
