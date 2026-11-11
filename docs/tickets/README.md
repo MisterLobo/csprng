@@ -571,7 +571,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-325](TKT-325-fix-stale-registry-emptydir-claim.md) | Fix stale registry emptyDir claim in live headers | docs | devops, dx | done | P5 |
 | [TKT-326](TKT-326-pgtest-kaniko-watcher-prompt-exit.md) | Make pgtest-kaniko watcher exit promptly on warm tilt up (duration-idempotent) | patch | devops, dx | done | P5 |
 | [TKT-327](TKT-327-native-ops-build-baseline.md) | Native Ops build baseline and capacity diagnosis (measurement-first, no fixes) | research | devops, dx, research | done | P3 |
-| [TKT-328](TKT-328-tenant-admin-journey-adr.md) | Tenant-admin journey transport ADR — ADR-041 draft: admin UI over ops REST, ops-to-core gRPC, tenant-session authority | docs | architecture, backend, security | draft | P3 |
+| [TKT-328](TKT-328-tenant-admin-journey-adr.md) | Tenant-admin journey transport ADR — ADR-041 draft: admin UI over ops REST, ops-to-core gRPC, tenant-session authority | docs | architecture, backend, security | in-progress | P3 |
 | [TKT-329](TKT-329-admin-tenant-automigrate.md) | `admin tenant automigrate` CLI — Bun AutoMigrate against one tenant schema (`--slug`, dev-gated) | feature | backend, database, dx | done | P4 |
 | [TKT-330](TKT-330-accept-redirect-contract-session-cookie.md) | accept redirect contract + session cookie | bugfix | frontend, backend | open | P1 |
 | [TKT-331](TKT-331-adr040-unauthenticated-provider-intake-parent.md) | ADR-040 unauthenticated provider intake (parent) | feature | backend, security, architecture | open | P3 |
