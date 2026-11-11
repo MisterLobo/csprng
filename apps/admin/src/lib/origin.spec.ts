@@ -108,7 +108,7 @@ describe('per-origin cookie namespaces (tenant-scope isolation)', () => {
   it('the two namespaces are distinct prefixes', () => {
     expect(OPERATOR_COOKIE_PREFIX).not.toBe(TENANT_COOKIE_PREFIX);
     expect(TENANT_COOKIE_PREFIX).toContain('tenant');
-    expect(OPERATOR_COOKIE_PREFIX).toContain('op');
+    expect(OPERATOR_COOKIE_PREFIX).toContain('admin');
   });
 
   it('exposes the middleware header name pages read', () => {

@@ -6,9 +6,9 @@
  * store / cookie namespace:
  *
  * - **operator origin** — operator staff; allowlist-authorized,
- *   cross-tenant (ADR-025 §1). Cookie namespace: `csprng_admin_op_*`.
+ *   cross-tenant (ADR-025 §1). Cookie namespace: `csprng.admin.*`.
  * - **tenant origin** — tenant founders / tenant-admins; tenant-scope
- *   authorized (ADR-025). Cookie namespace: `csprng_admin_tenant_*`.
+ *   authorized (ADR-025). Cookie namespace: `csprng.tenant.*`.
  *
  * Origin detection (application layer, non-blocking detail #1): the
  * request's `Host` header — preferring `x-forwarded-host` when the edge
@@ -28,8 +28,8 @@ export type AdminOrigin = 'operator' | 'tenant';
 export const ADMIN_ORIGIN_HEADER = 'x-admin-origin';
 
 /** Per-origin cookie namespaces (D6(c) session/cookie requirements). */
-export const OPERATOR_COOKIE_PREFIX = 'csprng_admin_op_';
-export const TENANT_COOKIE_PREFIX = 'csprng_admin_tenant_';
+export const OPERATOR_COOKIE_PREFIX = 'csprng.admin.';
+export const TENANT_COOKIE_PREFIX = 'csprng.tenant.';
 
 export function cookieNameForOrigin(
   origin: AdminOrigin,
