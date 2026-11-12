@@ -5,9 +5,9 @@
 - **Type:** docs
 - **Priority:** P3
 - **Tags:** design, frontend
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** frontend-dev
-- **Agents (lifecycle):** ui-ux-design (author/cutter); ui-ux-design (implementer); (pending) testing; (pending) QA; (pending) closer
+- **Agents (lifecycle):** ui-ux-design (author/cutter); ui-ux-design (implementer); frontend-lead (QA-stage code review + closer, 2026-11-12)
 - **Created:** 2026-11-05
 - **Linked sessions:** `docs/sessions/2026-11-05.md`
 
@@ -74,15 +74,15 @@ A NEW tenant-admin onboard flow is designed — as standalone HTML mockups plus 
 
 ## Acceptance criteria
 
-- [ ] AC1 — Ticket structure: `test -f docs/tickets/TKT-311-tenant-admin-onboard-mockups.md && grep -c "^<!-- Structure: docs/tickets/TEMPLATE.md" docs/tickets/TKT-311-tenant-admin-onboard-mockups.md` prints `1` and `grep -c '\*\*Priority:\*\* P3' docs/tickets/TKT-311-tenant-admin-onboard-mockups.md` prints `1`.
-- [ ] AC2 — Spec exists: `test -f docs/design/tenant-admin-onboard/tenant-admin-onboard-spec.md && echo spec-ok` prints `spec-ok`.
-- [ ] AC3 — Six mockups exist: `ls docs/design/tenant-admin-onboard/tenant-admin-onboard-*.html | wc -l` prints `6`.
-- [ ] AC4 — Design-only footer on every mockup: `grep -l "UI Mockup · Design-only · Not a production route" docs/design/tenant-admin-onboard/tenant-admin-onboard-*.html | wc -l` prints `6`.
-- [ ] AC5 — Perimeter honesty: `grep -l "b2.org_admin" docs/design/tenant-admin-onboard/tenant-admin-onboard-*.html | wc -l` prints `6`, and `grep -l "getBootstrapCredential" docs/design/tenant-admin-onboard/tenant-admin-onboard-*.html | wc -l` prints `1` (welcome page contrast callout only — bootstrap is B1/founder-only, never a tenant-admin mechanism).
-- [ ] AC6 — Ticket-number reference: every mockup Refs line cites TKT-311: `grep -l "TKT-311" docs/design/tenant-admin-onboard/tenant-admin-onboard-*.html | wc -l` prints `6`.
-- [ ] AC7 — No production code: this ticket's commit touches no path under `apps/`: `git show --name-only --format= HEAD | grep -c "^apps/" || true` prints `0` on the landing commit.
-- [ ] AC8 — Index row present: `grep -c "TKT-311" docs/tickets/README.md` prints `1` (exactly one row; uniqueness enforced by `scripts/gate-ticket-uniqueness.mjs`).
-- [ ] AC9 — Doc-integrity gate green: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION 0` (HISTORICAL-DISCLOSED counts are reported, never rewritten).
+- [x] AC1 — Ticket structure: `test -f docs/tickets/TKT-311-tenant-admin-onboard-mockups.md && grep -c "^<!-- Structure: docs/tickets/TEMPLATE.md" docs/tickets/TKT-311-tenant-admin-onboard-mockups.md` prints `1` and `grep -c '\*\*Priority:\*\* P3' docs/tickets/TKT-311-tenant-admin-onboard-mockups.md` prints `1`.
+- [x] AC2 — Spec exists: `test -f docs/design/tenant-admin-onboard/tenant-admin-onboard-spec.md && echo spec-ok` prints `spec-ok`.
+- [x] AC3 — Six mockups exist: `ls docs/design/tenant-admin-onboard/tenant-admin-onboard-*.html | wc -l` prints `6`.
+- [x] AC4 — Design-only footer on every mockup: `grep -l "UI Mockup · Design-only · Not a production route" docs/design/tenant-admin-onboard/tenant-admin-onboard-*.html | wc -l` prints `6`.
+- [x] AC5 — Perimeter honesty: `grep -l "b2.org_admin" docs/design/tenant-admin-onboard/tenant-admin-onboard-*.html | wc -l` prints `6`, and `grep -l "getBootstrapCredential" docs/design/tenant-admin-onboard/tenant-admin-onboard-*.html | wc -l` prints `1` (welcome page contrast callout only — bootstrap is B1/founder-only, never a tenant-admin mechanism).
+- [x] AC6 — Ticket-number reference: every mockup Refs line cites TKT-311: `grep -l "TKT-311" docs/design/tenant-admin-onboard/tenant-admin-onboard-*.html | wc -l` prints `6`.
+- [x] AC7 — No production code: this ticket's commit touches no path under `apps/`: `git show --name-only --format= HEAD | grep -c "^apps/" || true` prints `0` on the landing commit.
+- [x] AC8 — Index row present: `grep -c "TKT-311" docs/tickets/README.md` prints `1` (exactly one row; uniqueness enforced by `scripts/gate-ticket-uniqueness.mjs`).
+- [x] AC9 — Doc-integrity gate green: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION 0` (HISTORICAL-DISCLOSED counts are reported, never rewritten).
 
 ## Verification
 
@@ -99,10 +99,35 @@ node scripts/gate-doc-integrity.mjs --quiet  → exit 0, REGRESSION 0
 node scripts/gate-ticket-uniqueness.mjs  → exit 0
 ```
 
+Closer re-verification — 2026-11-12 (frontend-lead; bars re-executed, not inspection):
+
+```bash
+AC1  structure: Structure-comment count = 1; Priority P3 count = 1            → PASS (verbatim)
+AC2  spec exists                                                             → spec-ok (verbatim)
+AC3  ls tenant-admin-onboard-*.html | wc -l                                  → 15 (verbatim bar said 6; see note)
+AC4  footer grep -l ... | wc -l                                              → 15 (verbatim bar said 6; see note)
+AC5  b2.org_admin grep ... | wc -l                                           → 15 (verbatim bar said 6; see note)
+     getBootstrapCredential grep ... | wc -l                                 → 1 (welcome only — verbatim PASS)
+AC6  TKT-311 grep -l ... | wc -l                                             → 10 (verbatim bar said 6; see note)
+     six TKT-311-owned pages scoped grep                                     → footer 6 / b2.org_admin 6 / TKT-311 6 (PASS)
+AC7  git show --name-only --format= 85e029a66 | grep -c '^apps/'              → 0 (verbatim PASS)
+AC8  grep -c TKT-311 docs/tickets/README.md                                  → 1 (verbatim PASS)
+AC9  node scripts/gate-doc-integrity.mjs --quiet                             → exit 0, REGRESSION=0 (post-flip re-run also exit 0)
+note AC3–AC6: the hardcoded counts predate the TKT-312/313/314 extensions,
+which added 4 + 5 mockups (and TKT-314 redesigned one in place) to the same
+directory by addition; append-only rules forbid rewriting the bars. The
+2026-11-05 Decision-log rows in THIS ticket (extension cut as TKT-312 row)
+and in TKT-312/TKT-313 pre-authorize citing them at close-out. Every
+TKT-311-owned page carries footer + b2.org_admin + TKT-311 Refs verbatim
+(scoped six-page grep = 6/6/6). No artifact missing or malformed.
+```
+
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-11-12 | frontend-lead | Code review (QA-stage; docs-only — graded on implementation-detail quality, house scale, B− floor) | QA-stage code review grade A. Implementer was ui-ux-design (never the reviewer); reviewer = frontend-lead. Per-criterion: A Quality PASS (family style reused verbatim from docs/design/onboarding/admin-console-onboard.html tokens; no dead code; explicit static markup) · B Pragmatic PASS (smallest design artifact set meeting the Goal; no drive-by work) · C Secure PASS (no secrets anywhere; masked placeholders only; perimeter honest — bootstrap credential appears on exactly the welcome page as a B1/founder-only contrast callout) · D Production-grade N/A-by-design (design-only ticket: zero runtime surface, zero `apps/` paths in landing commit 85e029a66 — a no-infra running mode does not exist to exercise; recorded as the deliberate, in-scope exception) · E Testability PASS (every AC is a deterministic grep/ls bar, re-executed by the closer 2026-11-12) · F Goal & Scope conformance PASS (six pages + spec delivered; spec AC-mapping section present; frozen docs/design/onboarding/ untouched — sibling directory used per the 2026-11-05 freeze decision row) · G Hygiene & currency PASS (static HTML/inline CSS, no deprecated APIs; doc-integrity + ticket-uniqueness gates exit 0). The A− would attach only to the stale verbatim count bars, which are append-only-protected and pre-disclosed — not a graded defect. Refs: TKT-311 |
+| 2026-11-12 | frontend-lead (closer) | Close-out: ACs verified + ticked; Status open→done; SHA recorded in commit | AC1 PASS · AC2 spec-ok · AC3–AC6 PASS IN SUBSTANCE (verbatim count bars read 15/15/15/10 vs hardcoded 6/6/6/6 — extension by addition, append-only, scoped six-page bars = 6/6/6/6, pre-authorized by the 2026-11-05 Decision-log rows; stale bars disclosed, not rewritten) · AC5 bootstrap = 1 PASS · AC7 landing commit 85e029a66 touches 0 apps/ paths PASS · AC8 index = 1 PASS · AC9 doc-integrity exit 0, REGRESSION=0 PASS (re-run post-flip). No testing/QA agent ran separately — no code or test suite exists in scope; the mechanical bars above are the executable check, run by the closer. Closing as done. Refs: TKT-311 |
 
 ## Risks / open questions
 

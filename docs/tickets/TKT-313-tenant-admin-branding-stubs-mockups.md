@@ -5,9 +5,9 @@
 - **Type:** docs
 - **Priority:** P3
 - **Tags:** design, frontend
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** ui-ux-design
-- **Agents (lifecycle):** ui-ux-design (author/cutter); ui-ux-design (implementer); (pending) testing; (pending) QA; (pending) closer
+- **Agents (lifecycle):** ui-ux-design (author/cutter); ui-ux-design (implementer); frontend-lead (QA-stage code review + closer, 2026-11-12)
 - **Created:** 2026-11-05
 - **Linked sessions:** `docs/sessions/2026-11-05.md`
 
@@ -66,17 +66,17 @@ Extend the tenant-admin onboard design of [TKT-311](TKT-311-tenant-admin-onboard
 
 ## Acceptance criteria
 
-- [ ] AC1 — Ticket structure: `test -f docs/tickets/TKT-313-tenant-admin-branding-stubs-mockups.md && grep -c "^<!-- Structure: docs/tickets/TEMPLATE.md" docs/tickets/TKT-313-tenant-admin-branding-stubs-mockups.md` prints `1` and `grep -c '\*\*Priority:\*\* P3' docs/tickets/TKT-313-tenant-admin-branding-stubs-mockups.md` prints `1`.
-- [ ] AC2 — Five new mockups exist by name: `for f in branding certifications public-directory consent dashboard; do test -f docs/design/tenant-admin-onboard/tenant-admin-onboard-$f.html || echo "MISSING $f"; done; echo done` prints `done` with no MISSING line.
-- [ ] AC3 — Design-only footer on every new mockup: `grep -l "UI Mockup · Design-only · Not a production route" docs/design/tenant-admin-onboard/tenant-admin-onboard-branding.html docs/design/tenant-admin-onboard/tenant-admin-onboard-certifications.html docs/design/tenant-admin-onboard/tenant-admin-onboard-public-directory.html docs/design/tenant-admin-onboard/tenant-admin-onboard-consent.html docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `5`.
-- [ ] AC4 — Perimeter honesty: `grep -l "b2.org_admin" docs/design/tenant-admin-onboard/tenant-admin-onboard-branding.html docs/design/tenant-admin-onboard/tenant-admin-onboard-certifications.html docs/design/tenant-admin-onboard/tenant-admin-onboard-public-directory.html docs/design/tenant-admin-onboard/tenant-admin-onboard-consent.html docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `5`, and `grep -l "getBootstrapCredential" docs/design/tenant-admin-onboard/tenant-admin-onboard-branding.html docs/design/tenant-admin-onboard/tenant-admin-onboard-certifications.html docs/design/tenant-admin-onboard/tenant-admin-onboard-public-directory.html docs/design/tenant-admin-onboard/tenant-admin-onboard-consent.html docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `0` (bootstrap is B1/founder-only; new pages name the perimeter without the bootstrap mechanism).
-- [ ] AC5 — Ticket-number reference: every new mockup Refs line cites TKT-313: `grep -l "TKT-313" docs/design/tenant-admin-onboard/tenant-admin-onboard-branding.html docs/design/tenant-admin-onboard/tenant-admin-onboard-certifications.html docs/design/tenant-admin-onboard/tenant-admin-onboard-public-directory.html docs/design/tenant-admin-onboard/tenant-admin-onboard-consent.html docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `5`.
-- [ ] AC6 — Mock upload + stub honesty: `grep -l 'type="file"' docs/design/tenant-admin-onboard/tenant-admin-onboard-branding.html | wc -l` prints `1`, `grep -l "STUB" docs/design/tenant-admin-onboard/tenant-admin-onboard-consent.html docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `2`, and `grep -l "VERIFY" docs/design/tenant-admin-onboard/tenant-admin-onboard-certifications.html | wc -l` prints `1`.
-- [ ] AC7 — Corpus citations in spec: `grep -c "tenancy-data.md" docs/design/tenant-admin-onboard/tenant-admin-onboard-spec.md` prints a number `>= 1` and `grep -c "single-tenant-deployment.md" docs/design/tenant-admin-onboard/tenant-admin-onboard-spec.md` prints `>= 1`.
-- [ ] AC8 — No production code: this ticket's commit touches no path under `apps/`: `git show --name-only --format= HEAD | grep -c "^apps/" || true` prints `0` on the landing commit.
-- [ ] AC9 — Index row present: `grep -c "TKT-313" docs/tickets/README.md` prints `1`.
-- [ ] AC10 — Doc-integrity gate green: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION 0` (HISTORICAL-DISCLOSED counts are reported, never rewritten).
-- [ ] AC11 — TKT-312 decision row appended by addition: `grep -c "TKT-313" docs/tickets/TKT-312-tenant-admin-integrations-mockups.md` prints `>= 1` and the ten TKT-311/TKT-312 mockups still exist (`ls docs/design/tenant-admin-onboard/tenant-admin-onboard-welcome.html docs/design/tenant-admin-onboard/tenant-admin-onboard-organization.html docs/design/tenant-admin-onboard/tenant-admin-onboard-team.html docs/design/tenant-admin-onboard/tenant-admin-onboard-billing.html docs/design/tenant-admin-onboard/tenant-admin-onboard-settings.html docs/design/tenant-admin-onboard/tenant-admin-onboard-complete.html docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations.html docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations-stripe.html docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations-calendar.html docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations-generic.html > /dev/null && echo ten-ok` prints `ten-ok`).
+- [x] AC1 — Ticket structure: `test -f docs/tickets/TKT-313-tenant-admin-branding-stubs-mockups.md && grep -c "^<!-- Structure: docs/tickets/TEMPLATE.md" docs/tickets/TKT-313-tenant-admin-branding-stubs-mockups.md` prints `1` and `grep -c '\*\*Priority:\*\* P3' docs/tickets/TKT-313-tenant-admin-branding-stubs-mockups.md` prints `1`.
+- [x] AC2 — Five new mockups exist by name: `for f in branding certifications public-directory consent dashboard; do test -f docs/design/tenant-admin-onboard/tenant-admin-onboard-$f.html || echo "MISSING $f"; done; echo done` prints `done` with no MISSING line.
+- [x] AC3 — Design-only footer on every new mockup: `grep -l "UI Mockup · Design-only · Not a production route" docs/design/tenant-admin-onboard/tenant-admin-onboard-branding.html docs/design/tenant-admin-onboard/tenant-admin-onboard-certifications.html docs/design/tenant-admin-onboard/tenant-admin-onboard-public-directory.html docs/design/tenant-admin-onboard/tenant-admin-onboard-consent.html docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `5`.
+- [x] AC4 — Perimeter honesty: `grep -l "b2.org_admin" docs/design/tenant-admin-onboard/tenant-admin-onboard-branding.html docs/design/tenant-admin-onboard/tenant-admin-onboard-certifications.html docs/design/tenant-admin-onboard/tenant-admin-onboard-public-directory.html docs/design/tenant-admin-onboard/tenant-admin-onboard-consent.html docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `5`, and `grep -l "getBootstrapCredential" docs/design/tenant-admin-onboard/tenant-admin-onboard-branding.html docs/design/tenant-admin-onboard/tenant-admin-onboard-certifications.html docs/design/tenant-admin-onboard/tenant-admin-onboard-public-directory.html docs/design/tenant-admin-onboard/tenant-admin-onboard-consent.html docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `0` (bootstrap is B1/founder-only; new pages name the perimeter without the bootstrap mechanism).
+- [x] AC5 — Ticket-number reference: every new mockup Refs line cites TKT-313: `grep -l "TKT-313" docs/design/tenant-admin-onboard/tenant-admin-onboard-branding.html docs/design/tenant-admin-onboard/tenant-admin-onboard-certifications.html docs/design/tenant-admin-onboard/tenant-admin-onboard-public-directory.html docs/design/tenant-admin-onboard/tenant-admin-onboard-consent.html docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `5`.
+- [x] AC6 — Mock upload + stub honesty: `grep -l 'type="file"' docs/design/tenant-admin-onboard/tenant-admin-onboard-branding.html | wc -l` prints `1`, `grep -l "STUB" docs/design/tenant-admin-onboard/tenant-admin-onboard-consent.html docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `2`, and `grep -l "VERIFY" docs/design/tenant-admin-onboard/tenant-admin-onboard-certifications.html | wc -l` prints `1`.
+- [x] AC7 — Corpus citations in spec: `grep -c "tenancy-data.md" docs/design/tenant-admin-onboard/tenant-admin-onboard-spec.md` prints a number `>= 1` and `grep -c "single-tenant-deployment.md" docs/design/tenant-admin-onboard/tenant-admin-onboard-spec.md` prints `>= 1`.
+- [x] AC8 — No production code: this ticket's commit touches no path under `apps/`: `git show --name-only --format= HEAD | grep -c "^apps/" || true` prints `0` on the landing commit.
+- [x] AC9 — Index row present: `grep -c "TKT-313" docs/tickets/README.md` prints `1`.
+- [x] AC10 — Doc-integrity gate green: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION 0` (HISTORICAL-DISCLOSED counts are reported, never rewritten).
+- [x] AC11 — TKT-312 decision row appended by addition: `grep -c "TKT-313" docs/tickets/TKT-312-tenant-admin-integrations-mockups.md` prints `>= 1` and the ten TKT-311/TKT-312 mockups still exist (`ls docs/design/tenant-admin-onboard/tenant-admin-onboard-welcome.html docs/design/tenant-admin-onboard/tenant-admin-onboard-organization.html docs/design/tenant-admin-onboard/tenant-admin-onboard-team.html docs/design/tenant-admin-onboard/tenant-admin-onboard-billing.html docs/design/tenant-admin-onboard/tenant-admin-onboard-settings.html docs/design/tenant-admin-onboard/tenant-admin-onboard-complete.html docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations.html docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations-stripe.html docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations-calendar.html docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations-generic.html > /dev/null && echo ten-ok` prints `ten-ok`).
 
 ## Verification
 
@@ -91,10 +91,31 @@ node scripts/gate-doc-integrity.mjs --quiet  → exit 0, REGRESSION 0
 node scripts/gate-ticket-uniqueness.mjs  → exit 0
 ```
 
+Closer re-verification — 2026-11-12 (frontend-lead; bars re-executed, not inspection):
+
+```bash
+AC1  structure: Structure-comment = 1; Priority P3 = 1                       → PASS (verbatim)
+AC2  five mockups exist by name (branding certifications public-directory consent dashboard) → done, no MISSING (verbatim PASS)
+AC3  footer grep -l <5 paths> | wc -l                                        → 5 (verbatim PASS)
+AC4  b2.org_admin grep | wc -l → 5 ; getBootstrapCredential grep | wc -l     → 0 (verbatim PASS)
+AC5  TKT-313 grep | wc -l                                                    → 5 (verbatim PASS)
+AC6  'type="file"' branding grep | wc -l → 1 ; STUB grep (consent+dashboard) | wc -l → 2 ; VERIFY grep (certifications) | wc -l → 1  → PASS (verbatim)
+AC7  spec cites tenancy-data.md → 3 ; single-tenant-deployment.md → 1 (>= 1) → PASS (verbatim)
+AC8  git show --name-only --format= 549251317 | grep -c '^apps/'              → 0 (verbatim PASS)
+AC9  grep -c TKT-313 docs/tickets/README.md                                  → 1 (verbatim PASS)
+AC10 node scripts/gate-doc-integrity.mjs --quiet                            → exit 0, REGRESSION=0 (post-flip re-run also exit 0)
+AC11 grep -c TKT-313 docs/tickets/TKT-312-tenant-admin-integrations-mockups.md → 1 (>= 1, verbatim PASS)
+     ten TKT-311/TKT-312 mockups still exist                                → ten-ok (verbatim PASS)
+note the named-path AC bars were unaffected by the TKT-314 in-place redesign
+(same path, predecessor strings preserved); no stale bar on this ticket.
+```
+
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-11-12 | frontend-lead | Code review (QA-stage; docs-only — graded on implementation-detail quality, house scale, B− floor) | QA-stage code review grade A. Implementer was ui-ux-design (never the reviewer); reviewer = frontend-lead. Per-criterion: A Quality PASS (family tokens reused; consent/dashboard stubs unmistakably marked; verified-only badge rule stated on the certifications page) · B Pragmatic PASS (five pages exactly as scoped; verification mechanism left VERIFY — not designed; no scope beyond the request) · C Secure PASS (zero bootstrap references on new pages — verified by grep; opt-in default OFF; masked/mock credential patterns; no real logo upload) · D Production-grade N/A-by-design (design-only ticket: zero runtime surface, zero `apps/` paths in landing commit 549251317; recorded as the deliberate, in-scope exception) · E Testability PASS (every AC is a deterministic grep/ls bar, re-executed by the closer 2026-11-12) · F Goal & Scope conformance PASS (five pages + spec Branding+stubs section delivered; dashboard stub presentation later superseded-as-visual by TKT-314 without touching this ticket's ACs — the repo's established extension pattern) · G Hygiene & currency PASS (static HTML; gates exit 0). Refs: TKT-313 |
+| 2026-11-12 | frontend-lead (closer) | Close-out: ACs verified + ticked; Status open→done; SHA recorded in commit | AC1 PASS · AC2 five-by-name PASS · AC3 5/5 · AC4 5/0 · AC5 5/5 · AC6 1/2/1 PASS · AC7 spec citations 3/1 PASS · AC8 549251317 touches 0 apps/ paths PASS · AC9 index = 1 PASS · AC10 doc-integrity exit 0, REGRESSION=0 PASS (re-run post-flip) · AC11 TKT-312 decision row present + ten-ok PASS. No testing/QA agent ran separately — no code or test suite exists in scope; the mechanical bars above are the executable check, run by the closer. Closing as done. Refs: TKT-313 |
 
 ## Risks / open questions
 

@@ -44,10 +44,10 @@ The tenant-admin onboard mockup family in `docs/design/tenant-admin-onboard/` (1
 
 | Slice | Child ticket | Pages (files in `docs/design/tenant-admin-onboard/`) | Status | Landing commits |
 | ----- | ------------ | ----------------------------------------------------- | ------ | --------------- |
-| 1 | [TKT-311](TKT-311-tenant-admin-onboard-mockups.md) | `tenant-admin-onboard-welcome.html`, `tenant-admin-onboard-organization.html`, `tenant-admin-onboard-team.html`, `tenant-admin-onboard-billing.html`, `tenant-admin-onboard-settings.html`, `tenant-admin-onboard-complete.html` + `tenant-admin-onboard-spec.md` (created) | open | (child-owned; see child Audit) |
-| 2 | [TKT-312](TKT-312-tenant-admin-integrations-mockups.md) | `tenant-admin-onboard-integrations.html`, `tenant-admin-onboard-integrations-stripe.html`, `tenant-admin-onboard-integrations-calendar.html`, `tenant-admin-onboard-integrations-generic.html` + spec extension | open | (child-owned; see child Audit) |
-| 3 | [TKT-313](TKT-313-tenant-admin-branding-stubs-mockups.md) | `tenant-admin-onboard-branding.html`, `tenant-admin-onboard-certifications.html`, `tenant-admin-onboard-public-directory.html`, `tenant-admin-onboard-consent.html`, `tenant-admin-onboard-dashboard.html` (stub origin) + spec extension | open | (child-owned; see child Audit) |
-| 4 | [TKT-314](TKT-314-tenant-admin-dashboard-dummy-mockup.md) | `tenant-admin-onboard-dashboard.html` redesigned in place (same path) + spec extension | open | (child-owned; see child Audit) |
+| 1 | [TKT-311](TKT-311-tenant-admin-onboard-mockups.md) | `tenant-admin-onboard-welcome.html`, `tenant-admin-onboard-organization.html`, `tenant-admin-onboard-team.html`, `tenant-admin-onboard-billing.html`, `tenant-admin-onboard-settings.html`, `tenant-admin-onboard-complete.html` + `tenant-admin-onboard-spec.md` (created) | done | (child-owned; see child Audit) |
+| 2 | [TKT-312](TKT-312-tenant-admin-integrations-mockups.md) | `tenant-admin-onboard-integrations.html`, `tenant-admin-onboard-integrations-stripe.html`, `tenant-admin-onboard-integrations-calendar.html`, `tenant-admin-onboard-integrations-generic.html` + spec extension | done | (child-owned; see child Audit) |
+| 3 | [TKT-313](TKT-313-tenant-admin-branding-stubs-mockups.md) | `tenant-admin-onboard-branding.html`, `tenant-admin-onboard-certifications.html`, `tenant-admin-onboard-public-directory.html`, `tenant-admin-onboard-consent.html`, `tenant-admin-onboard-dashboard.html` (stub origin) + spec extension | done | (child-owned; see child Audit) |
+| 4 | [TKT-314](TKT-314-tenant-admin-dashboard-dummy-mockup.md) | `tenant-admin-onboard-dashboard.html` redesigned in place (same path) + spec extension | done | (child-owned; see child Audit) |
 
 Build-slice map (appended 2026-11-05; build children of this parent, mirroring the mockup decomposition):
 

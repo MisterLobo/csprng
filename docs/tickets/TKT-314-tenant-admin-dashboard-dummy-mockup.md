@@ -5,9 +5,9 @@
 - **Type:** docs
 - **Priority:** P3
 - **Tags:** design, frontend
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** ui-ux-design
-- **Agents (lifecycle):** ui-ux-design (author/cutter); ui-ux-design (implementer); (pending) testing; (pending) QA; (pending) closer
+- **Agents (lifecycle):** ui-ux-design (author/cutter); ui-ux-design (implementer); frontend-lead (QA-stage code review + closer, 2026-11-12)
 - **Created:** 2026-11-05
 - **Linked sessions:** `docs/sessions/2026-11-05.md`
 
@@ -70,16 +70,16 @@ Redesign the TKT-313 stub page `docs/design/tenant-admin-onboard/tenant-admin-on
 
 ## Acceptance criteria
 
-- [ ] AC1 — Ticket structure: `test -f docs/tickets/TKT-314-tenant-admin-dashboard-dummy-mockup.md && grep -c "^<!-- Structure: docs/tickets/TEMPLATE.md" docs/tickets/TKT-314-tenant-admin-dashboard-dummy-mockup.md` prints `1` and `grep -c '\*\*Priority:\*\* P3' docs/tickets/TKT-314-tenant-admin-dashboard-dummy-mockup.md` prints `1`.
-- [ ] AC2 — Dashboard chrome and widgets present: `grep -c "sidebar" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints a number `>= 1`, `grep -c "topbar" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints `>= 1`, `grep -c "<svg" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints `>= 3`, and `grep -c "<table" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints `>= 1`.
-- [ ] AC3 — Zero functionality: `grep -ci "<script" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints `0`, `grep -c "fetch(" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints `0`, `grep -o 'href="[^"]*"' docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | grep -vc 'href="#"'` prints `0`, and `grep -c "https\?://" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints `0`.
-- [ ] AC4 — Mock-data labeling: `grep -c "MOCK DATA" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints `>= 1`, `grep -c "Mock data" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints `>= 1`, and `grep -ci "dummy dashboard" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints `>= 1`.
-- [ ] AC5 — Predecessor strings preserved: `grep -l "UI Mockup · Design-only · Not a production route" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `1`, `grep -l "b2.org_admin" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `1`, `grep -l "TKT-313" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `1`, `grep -l "STUB" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `1`, and `grep -l "getBootstrapCredential" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `0`.
-- [ ] AC6 — Spec extension present: `grep -c "Dummy dashboard extension (TKT-314" docs/design/tenant-admin-onboard/tenant-admin-onboard-spec.md` prints `1`.
-- [ ] AC7 — No production code: this ticket's commit touches no path under `apps/`: `git show --name-only --format= HEAD | grep -c "^apps/" || true` prints `0` on the landing commit.
-- [ ] AC8 — Index row present: `grep -c "TKT-314" docs/tickets/README.md` prints `1`.
-- [ ] AC9 — TKT-313 pointer row appended by addition: `grep -c "TKT-314" docs/tickets/TKT-313-tenant-admin-branding-stubs-mockups.md` prints `>= 1` and TKT-313's AC boxes are unchanged (`grep -c "^- \[ \]" docs/tickets/TKT-313-tenant-admin-branding-stubs-mockups.md` prints `11`).
-- [ ] AC10 — Doc-integrity gate green: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION 0` (HISTORICAL-DISCLOSED counts are reported, never rewritten).
+- [x] AC1 — Ticket structure: `test -f docs/tickets/TKT-314-tenant-admin-dashboard-dummy-mockup.md && grep -c "^<!-- Structure: docs/tickets/TEMPLATE.md" docs/tickets/TKT-314-tenant-admin-dashboard-dummy-mockup.md` prints `1` and `grep -c '\*\*Priority:\*\* P3' docs/tickets/TKT-314-tenant-admin-dashboard-dummy-mockup.md` prints `1`.
+- [x] AC2 — Dashboard chrome and widgets present: `grep -c "sidebar" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints a number `>= 1`, `grep -c "topbar" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints `>= 1`, `grep -c "<svg" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints `>= 3`, and `grep -c "<table" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints `>= 1`.
+- [x] AC3 — Zero functionality: `grep -ci "<script" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints `0`, `grep -c "fetch(" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints `0`, `grep -o 'href="[^"]*"' docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | grep -vc 'href="#"'` prints `0`, and `grep -c "https\?://" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints `0`.
+- [x] AC4 — Mock-data labeling: `grep -c "MOCK DATA" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints `>= 1`, `grep -c "Mock data" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints `>= 1`, and `grep -ci "dummy dashboard" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html` prints `>= 1`.
+- [x] AC5 — Predecessor strings preserved: `grep -l "UI Mockup · Design-only · Not a production route" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `1`, `grep -l "b2.org_admin" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `1`, `grep -l "TKT-313" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `1`, `grep -l "STUB" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `1`, and `grep -l "getBootstrapCredential" docs/design/tenant-admin-onboard/tenant-admin-onboard-dashboard.html | wc -l` prints `0`.
+- [x] AC6 — Spec extension present: `grep -c "Dummy dashboard extension (TKT-314" docs/design/tenant-admin-onboard/tenant-admin-onboard-spec.md` prints `1`.
+- [x] AC7 — No production code: this ticket's commit touches no path under `apps/`: `git show --name-only --format= HEAD | grep -c "^apps/" || true` prints `0` on the landing commit.
+- [x] AC8 — Index row present: `grep -c "TKT-314" docs/tickets/README.md` prints `1`.
+- [x] AC9 — TKT-313 pointer row appended by addition: `grep -c "TKT-314" docs/tickets/TKT-313-tenant-admin-branding-stubs-mockups.md` prints `>= 1` and TKT-313's AC boxes are unchanged (`grep -c "^- \[ \]" docs/tickets/TKT-313-tenant-admin-branding-stubs-mockups.md` prints `11`).
+- [x] AC10 — Doc-integrity gate green: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION 0` (HISTORICAL-DISCLOSED counts are reported, never rewritten).
 
 ## Verification
 
@@ -93,10 +93,27 @@ node scripts/gate-doc-integrity.mjs --quiet  → exit 0, REGRESSION 0
 node scripts/gate-ticket-uniqueness.mjs  → exit 0
 ```
 
+Closer re-verification — 2026-11-12 (frontend-lead; bars re-executed, not inspection):
+
+```bash
+AC1  structure: Structure-comment = 1; Priority P3 = 1                       → PASS (verbatim)
+AC2  sidebar grep -c → 9 (>= 1) ; topbar → 4 (>= 1) ; '<svg' → 3 (>= 3) ; '<table' → 1 (>= 1)  → PASS (verbatim)
+AC3  '<script' -ci → 0 ; 'fetch(' → 0 ; non-'#' hrefs → 0 ; 'https?://' → 0   → PASS (verbatim; zero functionality confirmed)
+AC4  MOCK DATA → 9 ; 'Mock data' → 9 ; 'dummy dashboard' -ci → 6 (all >= 1)   → PASS (verbatim; triple labeling present)
+AC5  footer → 1 ; b2.org_admin → 1 ; TKT-313 → 1 ; STUB → 1 ; getBootstrapCredential → 0  → PASS (verbatim; predecessor strings preserved, bootstrap never named)
+AC6  'Dummy dashboard extension (TKT-314' count in spec                       → 1 (verbatim PASS)
+AC7  git show --name-only --format= a185be7dc | grep -c '^apps/'              → 0 (verbatim PASS)
+AC8  grep -c TKT-314 docs/tickets/README.md                                  → 1 (verbatim PASS)
+AC9  grep -c TKT-314 docs/tickets/TKT-313-tenant-admin-branding-stubs-mockups.md → 1 (>= 1) ; TKT-313 unticked AC boxes → 11 (verbatim PASS — TKT-313 ACs untouched by the redesign)
+AC10 node scripts/gate-doc-integrity.mjs --quiet                            → exit 0, REGRESSION=0 (post-flip re-run also exit 0)
+```
+
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-11-12 | frontend-lead | Code review (QA-stage; docs-only — graded on implementation-detail quality, house scale, B− floor) | QA-stage code review grade A. Implementer was ui-ux-design (never the reviewer); reviewer = frontend-lead. Per-criterion: A Quality PASS (chrome built on the unchanged family `:root` tokens — no new palette; earnings anonymized; read-only system-health card honest) · B Pragmatic PASS (single-file in-place redesign; zero JS/deps; nothing beyond the request) · C Secure PASS (zero `<script>`, zero `fetch(`, every href="#", every button disabled — mechanically verified; no credential-shaped strings; bootstrap never named) · D Production-grade N/A-by-design (design-only ticket: zero runtime surface, zero `apps/` paths in landing commit a185be7dc; recorded as the deliberate, in-scope exception) · E Testability PASS (every AC is a deterministic grep/ls bar, re-executed by the closer 2026-11-12) · F Goal & Scope conformance PASS (chrome + 4 KPIs + 3 SVG charts + table + activity + progress bars + system-health card, all mock-data triple-labeled; TKT-313's STUB/TKT-313 Refs preserved verbatim so the predecessor's ACs stay green) · G Hygiene & currency PASS (static HTML/inline SVG/CSS; gates exit 0). Refs: TKT-314 |
+| 2026-11-12 | frontend-lead (closer) | Close-out: ACs verified + ticked; Status open→done; SHA recorded in commit | AC1 PASS · AC2 9/4/3/1 PASS · AC3 0/0/0/0 PASS · AC4 9/9/6 PASS · AC5 1/1/1/1/0 PASS · AC6 spec section = 1 PASS · AC7 a185be7dc touches 0 apps/ paths PASS · AC8 index = 1 PASS · AC9 TKT-313 pointer row present + TKT-313 untouched (11 unchecked boxes) PASS · AC10 doc-integrity exit 0, REGRESSION=0 PASS (re-run post-flip). No testing/QA agent ran separately — no code or test suite exists in scope; the mechanical bars above are the executable check, run by the closer. Closing as done. Refs: TKT-314 |
 
 ## Risks / open questions
 

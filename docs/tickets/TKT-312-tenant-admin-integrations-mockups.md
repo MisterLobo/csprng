@@ -5,9 +5,9 @@
 - **Type:** docs
 - **Priority:** P3
 - **Tags:** design, frontend
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** ui-ux-design
-- **Agents (lifecycle):** ui-ux-design (author/cutter); ui-ux-design (implementer); (pending) testing; (pending) QA; (pending) closer
+- **Agents (lifecycle):** ui-ux-design (author/cutter); ui-ux-design (implementer); frontend-lead (QA-stage code review + closer, 2026-11-12)
 - **Created:** 2026-11-05
 - **Linked sessions:** `docs/sessions/2026-11-05.md`
 
@@ -64,17 +64,17 @@ Extend the tenant-admin onboard design of [TKT-311](TKT-311-tenant-admin-onboard
 
 ## Acceptance criteria
 
-- [ ] AC1 — Ticket structure: `test -f docs/tickets/TKT-312-tenant-admin-integrations-mockups.md && grep -c "^<!-- Structure: docs/tickets/TEMPLATE.md" docs/tickets/TKT-312-tenant-admin-integrations-mockups.md` prints `1` and `grep -c '\*\*Priority:\*\* P3' docs/tickets/TKT-312-tenant-admin-integrations-mockups.md` prints `1`.
-- [ ] AC2 — Four new mockups exist by name: `for f in integrations integrations-stripe integrations-calendar integrations-generic; do test -f docs/design/tenant-admin-onboard/tenant-admin-onboard-$f.html || echo "MISSING $f"; done; echo done` prints `done` with no MISSING line.
-- [ ] AC3 — Design-only footer on every new mockup: `grep -l "UI Mockup · Design-only · Not a production route" docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations*.html | wc -l` prints `4`.
-- [ ] AC4 — Perimeter honesty: `grep -l "b2.org_admin" docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations*.html | wc -l` prints `4`, and `grep -l "getBootstrapCredential" docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations*.html | wc -l` prints `0` (bootstrap is B1/founder-only; new pages name the perimeter without the bootstrap mechanism).
-- [ ] AC5 — Ticket-number reference: every new mockup Refs line cites TKT-312: `grep -l "TKT-312" docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations*.html | wc -l` prints `4`.
-- [ ] AC6 — Secrets masked, none plaintext: `grep -rn "sk_test_[A-Za-z0-9]\{8,\}\|whsec_[A-Za-z0-9]\{8,\}" docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations*.html | wc -l` prints `0` (no plaintext credential-shaped strings anywhere), and `grep -l "••••" docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations*.html | wc -l` prints `2` (exactly the two secret-bearing pages — Stripe and generic pattern; the index and Calendar pages carry no secrets).
-- [ ] AC7 — Corpus citations in spec: `grep -c "ADR-008-payment-provider.md" docs/design/tenant-admin-onboard/tenant-admin-onboard-spec.md` prints a number `>= 1` and `grep -c "TKT-156b" docs/design/tenant-admin-onboard/tenant-admin-onboard-spec.md` prints `>= 1`.
-- [ ] AC8 — No production code: this ticket's commit touches no path under `apps/`: `git show --name-only --format= HEAD | grep -c "^apps/" || true` prints `0` on the landing commit.
-- [ ] AC9 — Index row present: `grep -c "TKT-312" docs/tickets/README.md` prints `1`.
-- [ ] AC10 — Doc-integrity gate green: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION 0` (HISTORICAL-DISCLOSED counts are reported, never rewritten).
-- [ ] AC11 — TKT-311 decision row appended by addition: `grep -c "TKT-312" docs/tickets/TKT-311-tenant-admin-onboard-mockups.md` prints `>= 1` and the six TKT-311 mockups still exist (`ls docs/design/tenant-admin-onboard/tenant-admin-onboard-welcome.html docs/design/tenant-admin-onboard/tenant-admin-onboard-organization.html docs/design/tenant-admin-onboard/tenant-admin-onboard-team.html docs/design/tenant-admin-onboard/tenant-admin-onboard-billing.html docs/design/tenant-admin-onboard/tenant-admin-onboard-settings.html docs/design/tenant-admin-onboard/tenant-admin-onboard-complete.html > /dev/null && echo six-ok` prints `six-ok`).
+- [x] AC1 — Ticket structure: `test -f docs/tickets/TKT-312-tenant-admin-integrations-mockups.md && grep -c "^<!-- Structure: docs/tickets/TEMPLATE.md" docs/tickets/TKT-312-tenant-admin-integrations-mockups.md` prints `1` and `grep -c '\*\*Priority:\*\* P3' docs/tickets/TKT-312-tenant-admin-integrations-mockups.md` prints `1`.
+- [x] AC2 — Four new mockups exist by name: `for f in integrations integrations-stripe integrations-calendar integrations-generic; do test -f docs/design/tenant-admin-onboard/tenant-admin-onboard-$f.html || echo "MISSING $f"; done; echo done` prints `done` with no MISSING line.
+- [x] AC3 — Design-only footer on every new mockup: `grep -l "UI Mockup · Design-only · Not a production route" docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations*.html | wc -l` prints `4`.
+- [x] AC4 — Perimeter honesty: `grep -l "b2.org_admin" docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations*.html | wc -l` prints `4`, and `grep -l "getBootstrapCredential" docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations*.html | wc -l` prints `0` (bootstrap is B1/founder-only; new pages name the perimeter without the bootstrap mechanism).
+- [x] AC5 — Ticket-number reference: every new mockup Refs line cites TKT-312: `grep -l "TKT-312" docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations*.html | wc -l` prints `4`.
+- [x] AC6 — Secrets masked, none plaintext: `grep -rn "sk_test_[A-Za-z0-9]\{8,\}\|whsec_[A-Za-z0-9]\{8,\}" docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations*.html | wc -l` prints `0` (no plaintext credential-shaped strings anywhere), and `grep -l "••••" docs/design/tenant-admin-onboard/tenant-admin-onboard-integrations*.html | wc -l` prints `2` (exactly the two secret-bearing pages — Stripe and generic pattern; the index and Calendar pages carry no secrets).
+- [x] AC7 — Corpus citations in spec: `grep -c "ADR-008-payment-provider.md" docs/design/tenant-admin-onboard/tenant-admin-onboard-spec.md` prints a number `>= 1` and `grep -c "TKT-156b" docs/design/tenant-admin-onboard/tenant-admin-onboard-spec.md` prints `>= 1`.
+- [x] AC8 — No production code: this ticket's commit touches no path under `apps/`: `git show --name-only --format= HEAD | grep -c "^apps/" || true` prints `0` on the landing commit.
+- [x] AC9 — Index row present: `grep -c "TKT-312" docs/tickets/README.md` prints `1`.
+- [x] AC10 — Doc-integrity gate green: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION 0` (HISTORICAL-DISCLOSED counts are reported, never rewritten).
+- [x] AC11 — TKT-311 decision row appended by addition: `grep -c "TKT-312" docs/tickets/TKT-311-tenant-admin-onboard-mockups.md` prints `>= 1` and the six TKT-311 mockups still exist (`ls docs/design/tenant-admin-onboard/tenant-admin-onboard-welcome.html docs/design/tenant-admin-onboard/tenant-admin-onboard-organization.html docs/design/tenant-admin-onboard/tenant-admin-onboard-team.html docs/design/tenant-admin-onboard/tenant-admin-onboard-billing.html docs/design/tenant-admin-onboard/tenant-admin-onboard-settings.html docs/design/tenant-admin-onboard/tenant-admin-onboard-complete.html > /dev/null && echo six-ok` prints `six-ok`).
 
 ## Verification
 
@@ -89,10 +89,32 @@ node scripts/gate-doc-integrity.mjs --quiet  → exit 0, REGRESSION 0
 node scripts/gate-ticket-uniqueness.mjs  → exit 0
 ```
 
+Closer re-verification — 2026-11-12 (frontend-lead; bars re-executed, not inspection):
+
+```bash
+AC1  structure: Structure-comment = 1; Priority P3 = 1                       → PASS (verbatim)
+AC2  four mockups exist by name                                              → done, no MISSING line (verbatim PASS)
+AC3  footer grep -l ...-integrations*.html | wc -l                           → 4 (verbatim PASS)
+AC4  b2.org_admin grep | wc -l → 4 ; getBootstrapCredential grep | wc -l     → 0 (verbatim PASS; bootstrap never named on new pages)
+AC5  TKT-312 grep | wc -l                                                    → 4 (verbatim PASS)
+AC6  plaintext sk_test_/whsec_ grep | wc -l                                  → 0 (verbatim PASS)
+     '••••' masked pages grep | wc -l                                        → 2 (Stripe + generic; index and Calendar carry no secrets — verbatim PASS)
+AC7  spec cites ADR-008-payment-provider.md → 3 ; TKT-156b → 2 (both >= 1)   → PASS (verbatim)
+AC8  git show --name-only --format= 6c6308dd5 | grep -c '^apps/'              → 0 (verbatim PASS)
+AC9  grep -c TKT-312 docs/tickets/README.md                                  → 1 (verbatim PASS)
+AC10 node scripts/gate-doc-integrity.mjs --quiet                            → exit 0, REGRESSION=0 (post-flip re-run also exit 0)
+AC11 grep -c TKT-312 docs/tickets/TKT-311-tenant-admin-onboard-mockups.md    → 1 (>= 1, verbatim PASS)
+     six TKT-311 mockups still exist                                          → six-ok (verbatim PASS)
+note the integrations*.html glob kept AC3–AC5 verbatim-true through the
+TKT-313/314 extensions (which touched other filenames); no stale bar on this ticket.
+```
+
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-11-12 | frontend-lead | Code review (QA-stage; docs-only — graded on implementation-detail quality, house scale, B− floor) | QA-stage code review grade A. Implementer was ui-ux-design (never the reviewer); reviewer = frontend-lead. Per-criterion: A Quality PASS (family tokens/badges/footer reused; masked-secret presentation on secret-bearing pages only; no dead markup) · B Pragmatic PASS (four pages exactly as scoped; no provider invented for the generic slot; live mode left to TKT-156c) · C Secure PASS (zero plaintext credential-shaped strings — verified by grep; masking pattern taught, never real key material; bootstrap mechanism never named on new pages) · D Production-grade N/A-by-design (design-only ticket: zero runtime surface, zero `apps/` paths in landing commit 6c6308dd5; recorded as the deliberate, in-scope exception) · E Testability PASS (every AC is a deterministic grep/ls bar, re-executed by the closer 2026-11-12) · F Goal & Scope conformance PASS (four pages + spec Integrations section delivered; no edit to TKT-311 artifacts beyond the disclosed append-only decision row) · G Hygiene & currency PASS (static HTML; gates exit 0). Refs: TKT-312 |
+| 2026-11-12 | frontend-lead (closer) | Close-out: ACs verified + ticked; Status open→done; SHA recorded in commit | AC1 PASS · AC2 four-by-name PASS · AC3 4/4 · AC4 4/0 · AC5 4/4 · AC6 0 plaintext / 2 masked PASS · AC7 spec citations 3/2 PASS · AC8 6c6308dd5 touches 0 apps/ paths PASS · AC9 index = 1 PASS · AC10 doc-integrity exit 0, REGRESSION=0 PASS (re-run post-flip) · AC11 TKT-311 decision row present + six-ok PASS. No testing/QA agent ran separately — no code or test suite exists in scope; the mechanical bars above are the executable check, run by the closer. Closing as done. Refs: TKT-312 |
 
 ## Risks / open questions
 
