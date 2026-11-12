@@ -57,26 +57,30 @@ public sealed class AdminAuthMiddleware
             return;
         }
 
-        // Bootstrap-journey passthrough (TKT-320 Item 1): a matching
+        var origin = AdminSurfaceOrigins.ForHost(context.Request.Host.Host, _options);
+        if (origin is null)
+        {
+            await RejectAsync(context, StatusCodes.Status401Unauthorized, "unauthenticated");
+            return;
+        }
+
+        // Bootstrap-journey passthrough (TKT-320 Item 1, origin-scoped by
+        // TKT-352a / ADR-041 D4): on the OPERATOR origin only, a matching
         // method+path WITH an Authorization: Bearer *** header skips the
         // session-cookie check and forwards the bearer untouched downstream
         // (Core ValidateBootstrapCredential verifies). A matching route
         // WITHOUT a bearer falls through to the session check below — the
         // same generic 401 as today, no enumeration oracle. The edge never
-        // parses, verifies, or logs the bearer.
+        // parses, verifies, or logs the bearer. On the tenant origin (and
+        // for any unknown origin — handled above) the predicate returns
+        // false: the bypass is dead there.
         if (AdminEdgeHttp.HasBootstrapBearer(context)
-            && AdminEdgeEndpoints.IsBootstrapJourney(
+            && AdminEdgeEndpoints.IsBootstrapJourneyForOrigin(
                 context.Request.Method,
-                context.Request.Path.Value ?? string.Empty))
+                context.Request.Path.Value ?? string.Empty,
+                origin))
         {
             await _next(context);
-            return;
-        }
-
-        var origin = AdminSurfaceOrigins.ForHost(context.Request.Host.Host, _options);
-        if (origin is null)
-        {
-            await RejectAsync(context, StatusCodes.Status401Unauthorized, "unauthenticated");
             return;
         }
 
@@ -158,16 +162,20 @@ public sealed class AdminCsrfMiddleware
 
         var csrfCookieName = origin.Value.CsrfCookieName();
 
-        // Bootstrap-journey passthrough (TKT-320 Item 1): a state-changing
-        // bootstrap-journey request (same predicate as AdminAuthMiddleware,
+        // Bootstrap-journey passthrough (TKT-320 Item 1, origin-scoped by
+        // TKT-352a / ADR-041 D4): a state-changing bootstrap-journey request
+        // (operator origin only — the same predicate as AdminAuthMiddleware,
         // bearer-gated) skips the session-bound CSRF check for want of a
         // session — otherwise the exempted POST/PATCH still fails 400
         // before reaching Core. Safe-method handling below is unchanged.
+        // On the tenant origin (and any unknown origin) the predicate
+        // returns false: the passthrough never fires there.
         if (IsStateChanging(context.Request.Method)
             && AdminEdgeHttp.HasBootstrapBearer(context)
-            && AdminEdgeEndpoints.IsBootstrapJourney(
+            && AdminEdgeEndpoints.IsBootstrapJourneyForOrigin(
                 context.Request.Method,
-                context.Request.Path.Value ?? string.Empty))
+                context.Request.Path.Value ?? string.Empty,
+                origin))
         {
             await _next(context);
             return;

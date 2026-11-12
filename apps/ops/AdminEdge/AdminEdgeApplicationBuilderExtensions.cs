@@ -181,20 +181,40 @@ internal static class AdminEdgeEndpoints
         path.StartsWith("/metrics", StringComparison.Ordinal);
 
     /// <summary>
-    /// Bootstrap-journey predicate (TKT-320 Item 1): the ops-edge equivalent
-    /// of the gateway's <c>isBootstrapWizardRoute</c>
+    /// Bootstrap-journey predicate, origin-scoped (TKT-352a / ADR-041 D4): the
+    /// ops-edge equivalent of the gateway's <c>isBootstrapWizardRoute</c>
     /// (apps/gateway/src/auth/auth.middleware.ts:41-57), matched against the
     /// ops path form (<c>/v1/…</c>, no <c>/api</c> prefix). Exactly 9
-    /// method+path routes: the gateway's 8 tenant-journey own-row routes
-    /// plus <c>GET /v1/policy/catalogue</c> (the onboarding organisation
-    /// page's pre-read). Method matters — an arbitrary method on an
-    /// otherwise exempt path is NOT exempt. The predicate alone does not
-    /// authenticate: callers must also present an
+    /// method+path routes on the OPERATOR origin: the gateway's 8
+    /// tenant-journey own-row routes plus <c>GET /v1/policy/catalogue</c> (the
+    /// onboarding organisation page's pre-read). Method matters — an
+    /// arbitrary method on an otherwise exempt path is NOT exempt.
+    ///
+    /// Origin scoping is load-bearing (ADR-041 D4): the tenant origin returns
+    /// <see langword="false"/> for EVERY method+path — the bootstrap bypass is
+    /// dead there, so a tenant-origin call with a bearer falls through to the
+    /// session check (fail-closed; a missing session renders the same generic
+    /// 401 as any other unauthenticated tenant-origin request). An unknown or
+    /// unclassified origin (<null>) returns <see langword="false"/> too — every
+    /// call falls through to the session check. The operator origin retains
+    /// the 9 routes with identical semantics.
+    ///
+    /// The predicate alone does not authenticate: callers must also present an
     /// <c>Authorization: Bearer …</c> header (see
     /// <see cref="AdminEdgeHttp.HasBootstrapBearer"/>); Core
     /// ValidateBootstrapCredential stays the sole verifier.
     /// </summary>
-    internal static bool IsBootstrapJourney(string method, string path)
+    internal static bool IsBootstrapJourneyForOrigin(string method, string path, AdminSurfaceOrigin? origin)
+    {
+        if (origin != AdminSurfaceOrigin.Operator)
+        {
+            return false;
+        }
+        return IsBootstrapJourneyOperator(method, path);
+    }
+
+    /// <summary>The operator-origin 9-route set (verbatim from the pre-split IsBootstrapJourney).</summary>
+    private static bool IsBootstrapJourneyOperator(string method, string path)
     {
         if (string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase)
             && string.Equals(path, "/v1/tenants", StringComparison.Ordinal))
@@ -243,6 +263,55 @@ internal static class AdminEdgeEndpoints
             {
                 return string.Equals(action, "status", StringComparison.Ordinal)
                     || string.Equals(action, "invitations", StringComparison.Ordinal);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Tenant-origin operation allowlist (TKT-352a / ADR-041 D4): the EXACT
+    /// set of tenant-admin operations served on the tenant origin — the
+    /// methods+paths below and nothing else. Anything else returns
+    /// <see langword="false"/>; the call hits the endpoint map, finds no match
+    /// (or the journey-forward guard denies it pre-forward), and renders the
+    /// generic 404-style denial. <c>completeTenant</c>/<c>retryTenant</c>/
+    /// <c>createTenant</c> are operator-provisioning lifecycle operations —
+    /// they are NOT here (operator-only; bootstrap leg).
+    ///
+    /// Slug positions match exactly one path segment (non-empty); method match
+    /// is case-insensitive like the rest of the edge's predicates.
+    /// </summary>
+    internal static bool IsTenantAdminRouteFor(string method, string path)
+    {
+        var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var isGet = string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase);
+        var isPatch = string.Equals(method, "PATCH", StringComparison.OrdinalIgnoreCase);
+        var isPost = string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase);
+
+        if (segments.Length == 3
+            && string.Equals(segments[0], "v1", StringComparison.Ordinal)
+            && string.Equals(segments[1], "tenants", StringComparison.Ordinal)
+            && !string.IsNullOrEmpty(segments[2])
+            && (isGet || isPatch))
+        {
+            return true;
+        }
+
+        if (segments.Length == 4
+            && string.Equals(segments[0], "v1", StringComparison.Ordinal)
+            && string.Equals(segments[1], "tenants", StringComparison.Ordinal)
+            && !string.IsNullOrEmpty(segments[2]))
+        {
+            var action = segments[3];
+            if (isGet && (string.Equals(action, "status", StringComparison.Ordinal)
+                          || string.Equals(action, "invitations", StringComparison.Ordinal)))
+            {
+                return true;
+            }
+            if (isPost && string.Equals(action, "invitations", StringComparison.Ordinal))
+            {
+                return true;
             }
         }
 
