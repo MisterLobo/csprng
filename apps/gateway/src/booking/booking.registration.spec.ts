@@ -3,7 +3,6 @@ import { PATH_METADATA, METHOD_METADATA } from '@nestjs/common/constants';
 import { Test } from '@nestjs/testing';
 import { BookingModule } from './booking.module';
 import { BookingController } from './booking.controller';
-import { PaymentWebhookController } from './payment-webhook.controller';
 import {
   BOOKING_GRPC_CHANNEL,
   BOOKING_JOURNEY_GRPC_CLIENT,
@@ -17,10 +16,11 @@ import { AvailabilityController } from '../availability/availability.controller'
 /**
  * Booking route registration (TKT-051a AC13/AC20).
  *
- * The browser contract is a SET of six paths under the global `api` prefix
- * plus the tenant-agnostic payment webhook. This asserts the real
- * `BookingModule` registers controllers that compose EXACTLY those paths —
- * not a vacuous "class exists" check.
+ * The browser contract is a SET of six paths under the global `api` prefix.
+ * The tenant-agnostic payment webhook lane was retired (TKT-354, user ruling
+ * 2026-11-12): the six booking/slots paths are the complete served set. This
+ * asserts the real `BookingModule` registers controllers that compose EXACTLY
+ * those paths — not a vacuous "class exists" check.
  */
 
 interface RouteEntry {
@@ -78,9 +78,6 @@ describe('Booking route registration (TKT-051a AC13/AC20)', () => {
 
     // Registration is real: the module resolves the controllers.
     expect(moduleRef.get(BookingController)).toBeInstanceOf(BookingController);
-    expect(moduleRef.get(PaymentWebhookController)).toBeInstanceOf(
-      PaymentWebhookController,
-    );
     // The slots controller comes from the imported AvailabilityModule; a real
     // app registers it alongside the booking controllers.
     expect(
@@ -90,7 +87,6 @@ describe('Booking route registration (TKT-051a AC13/AC20)', () => {
 
     routes = [
       ...routesOf(BookingController),
-      ...routesOf(PaymentWebhookController),
       ...routesOf(AvailabilityController),
     ];
   });
@@ -112,28 +108,9 @@ describe('Booking route registration (TKT-051a AC13/AC20)', () => {
     }
   });
 
-  it('registers the tenant-agnostic payment webhook with POST', () => {
-    expect(routes).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          method: 'POST',
-          path: '/api/v1/webhooks/payment',
-        }),
-      ]),
-    );
-  });
-
-  it('the webhook path carries NO tenant segment (tenant is header-only)', () => {
-    const webhook = routes.find(
-      (route) => route.path === '/api/v1/webhooks/payment',
-    );
-    expect(webhook).toBeDefined();
-    // No `{tenant}` / `:tenant` in the path: a URL is logged and cached.
-    expect(webhook?.path).not.toMatch(/\{tenant\}|:tenant/);
+  it('registers NO webhook route: the webhook lane is retired (TKT-354)', () => {
     for (const route of routes) {
-      if (route.path.startsWith('/api/v1/webhooks/')) {
-        expect(route.path).not.toMatch(/\{tenant\}|:tenant/);
-      }
+      expect(route.path.startsWith('/api/v1/webhooks/')).toBe(false);
     }
   });
 });

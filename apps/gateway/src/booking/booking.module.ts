@@ -9,8 +9,6 @@ import {
 import { AvailabilityModule } from '../availability/availability.module';
 import { BookingController } from './booking.controller';
 import { BookingHttpExceptionFilter } from './booking-exception.filter';
-import { PaymentWebhookController } from './payment-webhook.controller';
-import { WebhookRateLimiter } from './webhook-rate-limiter';
 import {
   BOOKING_GRPC_CHANNEL,
   BOOKING_JOURNEY_GRPC_CLIENT,
@@ -24,11 +22,13 @@ export const DEFAULT_BOOKING_GRPC_URL =
 /**
  * DI shell for the booking translating layer (TKT-051a, ADR-039 D15/D16).
  *
- * Registers the `BookingJourneyService` client, the thin booking controller
- * (create / read / confirm / reject / cancel) and the tenant-agnostic payment
- * webhook. `AvailabilityModule` supplies the consumer-projected slots client
- * the create path consults. The URL resolves `BOOKING_GRPC_URL` →
- * `CORE_GRPC_URL` → `localhost:50051`.
+ * Registers the `BookingJourneyService` client and the thin booking controller
+ * (create / read / confirm / reject / cancel). The Stripe webhook ingress is
+ * the integrations lane's (TKT-316i, `/api/v1/webhooks/stripe/<whp_uuid>`),
+ * not this module's — the tenant-agnostic payment webhook stub was retired
+ * under TKT-354 (user ruling 2026-11-12). `AvailabilityModule` supplies the
+ * consumer-projected slots client the create path consults. The URL resolves
+ * `BOOKING_GRPC_URL` → `CORE_GRPC_URL` → `localhost:50051`.
  */
 @Module({
   imports: [
@@ -45,7 +45,7 @@ export const DEFAULT_BOOKING_GRPC_URL =
       },
     ]),
   ],
-  controllers: [BookingController, PaymentWebhookController],
+  controllers: [BookingController],
   providers: [
     {
       provide: BOOKING_JOURNEY_GRPC_CLIENT,
@@ -55,7 +55,6 @@ export const DEFAULT_BOOKING_GRPC_URL =
         ),
       inject: [BOOKING_GRPC_CHANNEL],
     },
-    WebhookRateLimiter,
     { provide: APP_FILTER, useClass: BookingHttpExceptionFilter },
   ],
 })
