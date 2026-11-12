@@ -10,6 +10,7 @@ import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { tenantJourneyApi, type TenantDetail } from '@/lib/tenant-journey/api';
 import { handleTenantJourneyError } from '@/lib/session-error';
+import { PRECONFIGURED_READONLY } from '@/lib/preconfigured';
 import {
   wzAlert,
   wzAlertError,
@@ -150,6 +151,7 @@ function OrganizationInner() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   required
+                  readOnly={PRECONFIGURED_READONLY}
                 />
               </div>
               <div className={wzField}>
@@ -161,12 +163,14 @@ function OrganizationInner() {
                   className={wzInput}
                   value={industry}
                   onChange={(e) => setIndustry(e.target.value)}
+                  readOnly={PRECONFIGURED_READONLY}
                 />
               </div>
+              <p>Pre-configured by your administrator — read-only for now.</p>
               <button
                 type="submit"
                 className={`${wzBtn} ${wzBtnPrimary}`}
-                disabled={saving}
+                disabled={PRECONFIGURED_READONLY || saving}
               >
                 {saving ? 'Saving…' : 'Save organization'}
               </button>

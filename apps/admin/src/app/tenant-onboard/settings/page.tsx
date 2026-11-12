@@ -10,6 +10,7 @@ import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { tenantJourneyApi, type TenantDetail } from '@/lib/tenant-journey/api';
 import { handleTenantJourneyError } from '@/lib/session-error';
+import { PRECONFIGURED_READONLY } from '@/lib/preconfigured';
 import {
   wzAlert,
   wzAlertError,
@@ -144,6 +145,7 @@ function SettingsInner() {
                   value={timezone}
                   onChange={(e) => setTimezone(e.target.value)}
                   placeholder="America/New_York"
+                  readOnly={PRECONFIGURED_READONLY}
                 />
               </div>
               <div className={wzField}>
@@ -156,6 +158,7 @@ function SettingsInner() {
                   value={currency}
                   onChange={(e) => setCurrency(e.target.value)}
                   placeholder="USD"
+                  readOnly={PRECONFIGURED_READONLY}
                 />
               </div>
               <div className={wzField}>
@@ -168,12 +171,14 @@ function SettingsInner() {
                   value={website}
                   onChange={(e) => setWebsite(e.target.value)}
                   placeholder="https://your-organization.example"
+                  readOnly={PRECONFIGURED_READONLY}
                 />
               </div>
+              <p>Pre-configured by your administrator — read-only for now.</p>
               <button
                 type="submit"
                 className={`${wzBtn} ${wzBtnPrimary}`}
-                disabled={saving}
+                disabled={PRECONFIGURED_READONLY || saving}
               >
                 {saving ? 'Saving…' : 'Save settings'}
               </button>

@@ -10,6 +10,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { tenantJourneyApi, type TenantDetail } from '@/lib/tenant-journey/api';
 import { handleTenantJourneyError } from '@/lib/session-error';
 import { PLAN_OPTIONS, type PlanValue } from '@/lib/tenant-journey/validation';
+import { PRECONFIGURED_READONLY } from '@/lib/preconfigured';
 import {
   wzAlert,
   wzAlertError,
@@ -133,6 +134,7 @@ function BillingInner() {
                   className={wzInput}
                   value={plan}
                   onChange={(e) => setPlan(e.target.value as PlanValue)}
+                  disabled={PRECONFIGURED_READONLY}
                 >
                   {PLAN_OPTIONS.map((option) => (
                     <option key={option} value={option}>
@@ -142,10 +144,11 @@ function BillingInner() {
                 </select>
                 <p className={wzHelp}>Plan changes are effective next cycle.</p>
               </div>
+              <p>Pre-configured by your administrator — read-only for now.</p>
               <button
                 type="submit"
                 className={`${wzBtn} ${wzBtnPrimary}`}
-                disabled={saving}
+                disabled={PRECONFIGURED_READONLY || saving}
               >
                 {saving ? 'Saving…' : 'Save plan'}
               </button>

@@ -5,11 +5,12 @@
 /**
  * TKT-316a Slice A page specs. The real frozen client is exercised
  * through a stubbed fetch: no network, no wall clock. Assertions
- * cover slug-missing errors, tenant-to-form mapping, write field
- * subsets, invitation create, the honest backend-absent error, the
+ * cover slug-missing errors, tenant-to-form mapping, the TKT-353
+ * read-only posture (PATCH never fires), invitation create, the
+ * honest backend-absent error, the honest backend-absent error, the
  * locked identifier, and the roster stub note.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 
 let mockSearch = '';
 // TKT-350: the pages call `useRouter` for the 401 → /accept/invite
@@ -83,7 +84,7 @@ describe('tenant-onboard pages (TKT-316a)', () => {
     expect(await screen.findByText(/Missing tenant slug/)).toBeTruthy();
   });
 
-  it('organization maps the tenant to the form, locks the identifier, and writes only its own fields', async () => {
+  it('organization maps the tenant to the form, locks the identifier, and renders preconfigured fields read-only', async () => {
     const calls = installFetch((url, init) => {
       if (init?.method === 'PATCH') return jsonResponse(200, TENANT);
       return jsonResponse(200, TENANT);
@@ -94,53 +95,57 @@ describe('tenant-onboard pages (TKT-316a)', () => {
       'Organization name',
     )) as HTMLInputElement;
     expect(nameInput.value).toBe('Demo Org');
+    expect(nameInput.readOnly).toBe(true);
+    expect(
+      (screen.getByLabelText('Industry') as HTMLInputElement).readOnly,
+    ).toBe(true);
     const slugInput = screen.getByLabelText(/Tenant slug/) as HTMLInputElement;
     expect(slugInput.value).toBe('demo-org');
     expect(slugInput.readOnly).toBe(true);
-    fireEvent.change(nameInput, { target: { value: 'Demo Org Updated' } });
-    fireEvent.click(screen.getByRole('button', { name: /Save organization/ }));
-    await waitFor(() => {
-      expect(calls.some(([, init]) => init?.method === 'PATCH')).toBe(true);
-    });
-    const patchCall = calls.find(([, init]) => init?.method === 'PATCH');
-    const body = JSON.parse(String(patchCall?.[1]?.body));
-    expect(Object.keys(body).sort()).toEqual(['industry', 'name']);
-    expect(body.name).toBe('Demo Org Updated');
+    const saveButton = screen.getByRole('button', {
+      name: /Save organization/,
+    }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(true);
+    fireEvent.click(saveButton);
+    expect(calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
   });
 
-  it('billing writes the plan only and renders no card inputs', async () => {
+  it('billing disables the plan select and renders no card inputs', async () => {
     const calls = installFetch(() => jsonResponse(200, TENANT));
     mockSearch = 'slug=demo-org';
     const { container } = render(<BillingPage />);
     const select = (await screen.findByLabelText('Plan')) as HTMLSelectElement;
     expect(select.value).toBe('Pro');
+    expect(select.disabled).toBe(true);
     expect(container.querySelector('input')).toBeNull();
-    fireEvent.change(select, { target: { value: 'Enterprise' } });
-    fireEvent.click(screen.getByRole('button', { name: /Save plan/ }));
-    await waitFor(() => {
-      expect(calls.some(([, init]) => init?.method === 'PATCH')).toBe(true);
-    });
-    const patchCall = calls.find(([, init]) => init?.method === 'PATCH');
-    expect(JSON.parse(String(patchCall?.[1]?.body))).toEqual({
-      plan: 'Enterprise',
-    });
+    const saveButton = screen.getByRole('button', {
+      name: /Save plan/,
+    }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(true);
+    fireEvent.click(saveButton);
+    expect(calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
   });
 
-  it('settings writes timezone, currency, and website only', async () => {
+  it('settings renders timezone, currency, and website read-only', async () => {
     const calls = installFetch(() => jsonResponse(200, TENANT));
     mockSearch = 'slug=demo-org';
     render(<SettingsPage />);
-    await screen.findByLabelText('Timezone');
-    fireEvent.click(screen.getByRole('button', { name: /Save settings/ }));
-    await waitFor(() => {
-      expect(calls.some(([, init]) => init?.method === 'PATCH')).toBe(true);
-    });
-    const patchCall = calls.find(([, init]) => init?.method === 'PATCH');
-    expect(JSON.parse(String(patchCall?.[1]?.body))).toEqual({
-      timezone: 'America/New_York',
-      currency: 'USD',
-      website: 'https://demo.example.test',
-    });
+    const timezoneInput = (await screen.findByLabelText(
+      'Timezone',
+    )) as HTMLInputElement;
+    expect(timezoneInput.readOnly).toBe(true);
+    expect(
+      (screen.getByLabelText('Currency') as HTMLInputElement).readOnly,
+    ).toBe(true);
+    expect(
+      (screen.getByLabelText('Website') as HTMLInputElement).readOnly,
+    ).toBe(true);
+    const saveButton = screen.getByRole('button', {
+      name: /Save settings/,
+    }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(true);
+    fireEvent.click(saveButton);
+    expect(calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
   });
 
   it('team lists invitations, shows the roster stub note, and creates an invitation', async () => {

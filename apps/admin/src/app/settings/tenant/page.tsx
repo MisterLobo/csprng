@@ -17,6 +17,7 @@ import {
   type SettingsState,
 } from '@/lib/tenant-journey/settings-state';
 import { PLAN_OPTIONS, type PlanValue } from '@/lib/tenant-journey/validation';
+import { PRECONFIGURED_READONLY } from '@/lib/preconfigured';
 import {
   wzAlert,
   wzAlertError,
@@ -205,6 +206,7 @@ function SettingsInner() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   required
+                  readOnly={PRECONFIGURED_READONLY}
                 />
               </div>
               <div className={wzField}>
@@ -216,6 +218,7 @@ function SettingsInner() {
                   className={wzInput}
                   value={industry}
                   onChange={(e) => setIndustry(e.target.value)}
+                  readOnly={PRECONFIGURED_READONLY}
                 />
               </div>
               <div className={wzField}>
@@ -228,6 +231,7 @@ function SettingsInner() {
                   value={timezone}
                   onChange={(e) => setTimezone(e.target.value)}
                   placeholder="America/New_York"
+                  readOnly={PRECONFIGURED_READONLY}
                 />
               </div>
               <div className={wzField}>
@@ -240,6 +244,7 @@ function SettingsInner() {
                   value={currency}
                   onChange={(e) => setCurrency(e.target.value)}
                   placeholder="USD"
+                  readOnly={PRECONFIGURED_READONLY}
                 />
               </div>
               <div className={wzField}>
@@ -252,6 +257,7 @@ function SettingsInner() {
                   value={website}
                   onChange={(e) => setWebsite(e.target.value)}
                   placeholder="https://example.com"
+                  readOnly={PRECONFIGURED_READONLY}
                 />
               </div>
               <div className={wzField}>
@@ -263,6 +269,7 @@ function SettingsInner() {
                   className={wzInput}
                   value={plan}
                   onChange={(e) => setPlan(e.target.value as PlanValue)}
+                  disabled={PRECONFIGURED_READONLY}
                 >
                   {PLAN_OPTIONS.map((option) => (
                     <option key={option} value={option}>
@@ -271,10 +278,11 @@ function SettingsInner() {
                   ))}
                 </select>
               </div>
+              <p>Pre-configured by your administrator — read-only for now.</p>
               <button
                 type="submit"
                 className={`${wzBtn} ${wzBtnPrimary}`}
-                disabled={saving}
+                disabled={PRECONFIGURED_READONLY || saving}
               >
                 {saving ? 'Saving…' : 'Save settings'}
               </button>

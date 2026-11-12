@@ -103,7 +103,11 @@ describe('tenant settings page (TKT-351)', () => {
       'Organization name',
     )) as HTMLInputElement;
     expect(nameInput.value).toBe('Venture Capital');
-    expect(screen.getByRole('button', { name: 'Save settings' })).toBeTruthy();
+    expect(nameInput.readOnly).toBe(true);
+    const saveButton = screen.getByRole('button', {
+      name: 'Save settings',
+    }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(true);
     expect(screen.queryByText(/Tenant-admin data flows/)).toBeNull();
     expect(screen.queryByText(/ADR-041/)).toBeNull();
   });
