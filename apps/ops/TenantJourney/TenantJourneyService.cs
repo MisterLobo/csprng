@@ -54,7 +54,8 @@ public sealed record ForwardContext(
     string RequestId,
     CallerContext Caller,
     string? IdempotencyKey,
-    int DeadlineMs);
+    int DeadlineMs,
+    string? TenantAssertion = null);
 
 /// <summary>
 /// Downstream journey failure with the gRPC canonical code and the backend's

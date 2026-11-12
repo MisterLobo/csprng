@@ -130,11 +130,22 @@ public static class TenantJourneyEndpoints
         var authorization = context.Request.Headers.Authorization.ToString();
         var caller = CallerContexts.ExtractBearerToken(
             string.IsNullOrEmpty(authorization) ? null : authorization);
+        // TKT-352a / ADR-041 D3: mint the session-bound tenant assertion at
+        // the journey-forwarding seam — only when this request is a
+        // session-bound tenant-origin call (journey-RPC forward by
+        // construction: every caller of this helper forwards one). Anonymous
+        // calls and operator-origin legs mint nothing.
+        var options = context.RequestServices?.GetService<AdminEdgeOptions>();
+        var origin = options is null
+            ? null
+            : AdminSurfaceOrigins.ForHost(context.Request.Host.Host, options);
+        var assertion = TenantSessionMint.MaybeMintAssertion(SessionOf(context), origin);
         return new ForwardContext(
             requestId,
             caller,
             idempotencyKey,
-            TenantJourneyService.ForwardDeadlineMs);
+            TenantJourneyService.ForwardDeadlineMs,
+            assertion);
     }
 
     private static string? Header(HttpContext context, string name)

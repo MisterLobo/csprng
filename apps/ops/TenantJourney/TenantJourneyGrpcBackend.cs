@@ -353,6 +353,14 @@ public sealed class TenantJourneyGrpcBackend : ITenantJourneyBackend, IDisposabl
         {
             metadata.Add("authorization", $"Bearer {EdgeDecode(ctx.Caller.BearerToken)}");
         }
+        // TKT-352a / ADR-041 D3: the ops-minted session-bound tenant
+        // assertion rides the ops→core hop ONLY when the call site minted
+        // it (session-bound tenant-origin journey RPC). Never on HTTP
+        // responses; operator legs and anonymous calls carry nothing.
+        if (ctx.TenantAssertion is not null)
+        {
+            metadata.Add(TenantSessionMint.MetadataKey, ctx.TenantAssertion);
+        }
         return metadata;
     }
 
