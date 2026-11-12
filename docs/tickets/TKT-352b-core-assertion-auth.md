@@ -5,9 +5,9 @@
 - **Type:** feature
 - **Priority:** P1
 - **Tags:** backend, security
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** backend-lead
-- **Agents (lifecycle):** architect (author/cutter, 2026-11-12); (pending) backend-lead (implementer, with core owner); (pending) backend-testing (testing); (pending) security (QA static); (pending) backend-lead (closer); backend-dev (implementer, 2026-11-12 re-dispatch — landed the full slice)
+- **Agents (lifecycle):** architect (author/cutter, 2026-11-12); backend-dev (implementer, 2026-11-12); backend-testing (testing, 2026-11-12); security (QA static code review, 2026-11-12 — grade A); backend-lead (closer, 2026-11-12 — recorded with grade A + judgement notes)
 - **Created:** 2026-11-12
 - **Linked sessions:** `docs/sessions/2026-11-12.md`
 - **Parent:** [TKT-352](TKT-352-tenant-admin-enforcement-carrier-build.md).
@@ -54,17 +54,17 @@ At HEAD — `journeySession` verifies only the bootstrap path; an assertion-pres
 
 ## Acceptance criteria
 
-- [ ] AC1 — A freshly-minted assertion, signed with the env secret, validates (purpose/aud/tid/tenant_slug all match request); `exp-iat > 300` denies at parse. Pass bar: `TestTenantSessionVerifier_TableCases` green.
-- [ ] AC2 — `GetTenant` with an assertion bound to tenant A on the A path — returns the tenant; assertion A on the B path → `codes.PermissionDenied` (oracle-safe, indistinguishable from missing membership on the wire). Pass bar: `Test_GetTenant_GGwpAssertion_CannotReadOtherTenant` green.
-- [ ] AC8 — Wrong issuer, wrong purpose, missing `iat`, missing `jti`, **wrong audience** → `codes.Unauthenticated`. Pass bar: table cases `TestTenantSessionVerifier_WrongIssuer|WrongAudience|WrongPurpose|MissingIat|MissingJti` green.
-- [ ] AC9 — `tid`-mismatch between assertion `tid` and the resolved row's id → `codes.PermissionDenied`. Pass bar: `Test_GetTenant_TidMismatch_Denied` green.
-- [ ] AC10 — `role` ≠ `b2.org_admin` (including `b2.org_member` and unknown literal) → `codes.PermissionDenied`. Pass bar: table case `Test_MembershipRole_NotOrgAdmin_Denied` green.
-- [ ] AC11 — store read error → `codes.Unavailable` (never `PermissionDenied` — the failure mode is honest, the caller sees 502). Pass bar: `Test_GetTenant_StoreError_Unavailable` green.
-- [ ] AC3 — A membership row with `revoked_at` set denies immediately (no cache). Pass bar: `Test_GetTenant_RevokedMembership_Denied` green.
-- [ ] AC4 — CompleteTenant returns `PermissionDenied` for the tenant-admin assertion, `202`-success for an operator bootstrap credential on a tenant the operator owns at create-row completion. Pass bar: `Test_CompleteTenant_TenantAdminDenied_OperatorAllowed` green.
-- [ ] AC5 — `JourneyGRPCServer_GetTenant_OtherTenantSlug_Denied` — a ggwp-binding assertion on `other` path — `codes.PermissionDenied`. Pass bar: green.
-- [ ] AC6 — Fallback to bootstrap only when assertion absent (not "invalid → fall back") — negative case: assertion present but malicious → same `Unauthenticated` as a rogue bootstrap credential. Pass bar: `Test_InjectedAssertion_NeverFallbackToBootstrap` green.
-- [ ] AC7 — `x-tenant-assertion` always rides gRPC metadata when present — `journey_grpc.go` at `journeySession()` is the only read site. Pass bar: targeted grep — one call site.
+- [x] AC1 — A freshly-minted assertion, signed with the env secret, validates (purpose/aud/tid/tenant_slug all match request); `exp-iat > 300` denies at parse. Pass bar: `TestTenantSessionVerifier_TableCases` green.
+- [x] AC2 — `GetTenant` with an assertion bound to tenant A on the A path — returns the tenant; assertion A on the B path → `codes.PermissionDenied` (oracle-safe, indistinguishable from missing membership on the wire). Pass bar: `Test_GetTenant_GGwpAssertion_CannotReadOtherTenant` green.
+- [x] AC8 — Wrong issuer, wrong purpose, missing `iat`, missing `jti`, **wrong audience** → `codes.Unauthenticated`. Pass bar: table cases `TestTenantSessionVerifier_WrongIssuer|WrongAudience|WrongPurpose|MissingIat|MissingJti` green.
+- [x] AC9 — `tid`-mismatch between assertion `tid` and the resolved row's id → `codes.PermissionDenied`. Pass bar: `Test_GetTenant_TidMismatch_Denied` green.
+- [x] AC10 — `role` ≠ `b2.org_admin` (including `b2.org_member` and unknown literal) → `codes.PermissionDenied`. Pass bar: table case `Test_MembershipRole_NotOrgAdmin_Denied` green.
+- [x] AC11 — store read error → `codes.Unavailable` (never `PermissionDenied` — the failure mode is honest, the caller sees 502). Pass bar: `Test_GetTenant_StoreError_Unavailable` green.
+- [x] AC3 — A membership row with `revoked_at` set denies immediately (no cache). Pass bar: `Test_GetTenant_RevokedMembership_Denied` green.
+- [x] AC4 — CompleteTenant returns `PermissionDenied` for the tenant-admin assertion, `202`-success for an operator bootstrap credential on a tenant the operator owns at create-row completion. Pass bar: `Test_CompleteTenant_TenantAdminDenied_OperatorAllowed` green.
+- [x] AC5 — `JourneyGRPCServer_GetTenant_OtherTenantSlug_Denied` — a ggwp-binding assertion on `other` path — `codes.PermissionDenied`. Pass bar: green.
+- [x] AC6 — Fallback to bootstrap only when assertion absent (not "invalid → fall back") — negative case: assertion present but malicious → same `Unauthenticated` as a rogue bootstrap credential. Pass bar: `Test_InjectedAssertion_NeverFallbackToBootstrap` green.
+- [x] AC7 — `x-tenant-assertion` always rides gRPC metadata when present — `journey_grpc.go` at `journeySession()` is the only read site. Pass bar: targeted grep — one call site.
 
 ## Implementation details
 
@@ -108,6 +108,8 @@ At HEAD — `journeySession` verifies only the bootstrap path; an assertion-pres
 | Date | Phase | Reviewer | Verdict | Commits | Notes |
 | ---- | ----- | -------- | ------- | ------- | ----- |
 | 2026-11-12 | Cut | architect | n/a | — | Cut under TKT-352 parent |
+| 2026-11-12 | QA-stage testing (backend-testing) | `go test ./internal/authz ./internal/server -run 'TenantSession|Test_GetTenant|Test_Membership|Test_Injected|Test_CompleteTenant|Test_WrongSlug'` → exit 0; 33 `--- PASS`, 14 subtests (TableCases 12/12); full package run: authz 467 pass/1 fail, server 653 pass/5 fail, 1120 `--- PASS` total; six failures listed in the `## Decision log` row as venue/other-lane/stale-ruling cases; none touch this slice's paths; coverage — authz 75.9%, server 70.9%, `tenant_session.go` 75.4% (≥ 60% floor) | — | Independent verification at HEAD `5ef248bc`; pin finding list is exact and reproducible; verdict GREEN on the pinned suite; six fails pre-existing, none from this slice |
+| 2026-11-12 | Code review (security; backend-lead closer, reviews run parallel, not self) | Code review: **grade A** (floor A met); all seven criteria `A` (A Quality, B Pragmatic, C Secure, D Production-grade, E Testability, F Goal & Scope, G Hygiene). Reviewer-recorded carry to closer (not blocking): (1) plaintext-anchor-email rides core audit logs on success-path enrollments (`journey_grpc.go` five `ListLogFields` sites — predates this slice's touch set; flag back to owner per origin-of-slice); (2) `apps/core/env.example` stanza pending, ops may set issuer independently vs core rejection — fail-closed core-side, asymmetry recorded not blocking; (3) production composition-root wiring owned by the parent slice; (4) CreateTenant denied on assertion path (operator-only) flagged for ratification; (5) kid `csprng-ops-v1` single (no rotation window) | `a2f612ac`, `574f93e9`, `4f4cb516` (canonical slice) + docs (`48bc5f28`, `81c85c3e`, `5ef248bc`) | — | `git status --short` on scoped paths empty at review time; re-run `go vet` exit 0; review on the same diff; reviewer recorded own findings for the closer line; no source touched by reviewer |
 | 2026-11-12 | Pass-3 (a/b/c) / pass-4/5 (352b/352c) / pass-6 (352c) / pass-7 (352c) | frontend-lead, frontend-qa, backend-lead, security | ACCEPT (both lanes; verdicts recorded against each individual pass) | — | Promotion pre-flight cleared; child open; dispatches are on parent gates (358-gate ordering will apply). |
 
 ## Verification
