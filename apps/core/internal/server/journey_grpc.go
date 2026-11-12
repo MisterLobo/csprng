@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/csprng/core/internal/journey"
 	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/provision"
+	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
@@ -99,6 +102,23 @@ type JourneyGRPCServer struct {
 	// deps; tests inject a fake capturing (token, email, record).
 	// Nil fails closed (Unavailable) — never a fabricated accept.
 	AcceptInviteFn func(ctx context.Context, token, email string, record []byte) (*authz.InviteAcceptResult, error)
+
+	// TenantAssertionDirectory resolves the tenant channel by slug for
+	// the tenant-admin assertion gate (TKT-352b). Nil → the tenant-admin
+	// path fails closed (Unavailable); the bootstrap path is untouched.
+	TenantAssertionDirectory authz.TenantDirectory
+	// TenantAssertionIndexer folds the assertion's anchor email to the
+	// blind-index tag (the same bus the invitation pipeline rides —
+	// never a plaintext email compare). Nil → tenant-admin path fails
+	// closed (Unavailable).
+	TenantAssertionIndexer authz.BlindIndexer
+	// TenantAssertionAnchors resolves the blind-index tag to the anchor
+	// public.users id. Nil → tenant-admin path fails closed.
+	TenantAssertionAnchors authz.BlindIndexUserResolver
+	// TenantAssertionRoles reads the DERIVED tenant user id's ACTIVE
+	// roles inside the channel (memberships read, revoked_at IS NULL —
+	// no ident-row requirement). Nil → tenant-admin path fails closed.
+	TenantAssertionRoles authz.TenantRolesByUserIDStore
 
 	// DeclineInviteFn is the TKT-331j hermetic seam for
 	// DeclineInvitation, mirroring AcceptInviteFn: the handler
@@ -261,15 +281,85 @@ func (h queryHook) BeforeQuery(ctx context.Context, event *bun.QueryEvent) conte
 }
 func (h queryHook) AfterQuery(ctx context.Context, event *bun.QueryEvent) {}
 
-// journeySession validates the forwarded bootstrap bearer from the
-// incoming `authorization` metadata and returns the session the
-// service scopes to the bound row. Missing/malformed/invalid material
-// is UNAUTHENTICATED with a generic body (no oracle — a probe learns
-// nothing about jtis, subjects, or bindings); the service's own-row
-// verdicts (forbidden) keep their frozen additive codes.
-func (s *JourneyGRPCServer) journeySession(ctx context.Context) (*authz.BootstrapSession, error) {
+// tenantAssertionDeniedEnvelope is the ONE envelope every tenant-admin
+// denial on this surface carries — tid mismatch, slug mismatch,
+// unresolvable slug, missing/revoked membership, wrong role class — so
+// the wire cannot distinguish "no such tenant" from "not your tenant"
+// from "not org_admin". One code (PermissionDenied → 404 at the ops
+// edge), one body, byte-for-byte.
+const tenantAssertionDeniedEnvelope = "permission_denied: tenant-admin access denied"
+
+// tenantAssertionUnauthenticatedEnvelope is the envelope for a
+// present-but-invalid assertion. Deliberately the same shape the
+// bootstrap path uses for a rogue bearer.
+const tenantAssertionUnauthenticatedEnvelope = "unauthorized: invalid or expired credential"
+
+// journeyAssertionFromMetadata extracts the assertion the ops edge
+// forwarded for a tenant-admin call. Empty on absent/malformed (the
+// caller denies generically — never echo the material).
+func journeyAssertionFromMetadata(ctx context.Context) string {
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return ""
+	}
+	for _, v := range md.Get("x-tenant-assertion") {
+		if t := strings.TrimSpace(v); t != "" {
+			return t
+		}
+	}
+	return ""
+}
+
+// journeySession validates the incoming credential and returns the
+// session the service scopes to the bound row. A present
+// tenant-admin assertion (metadata key set) is verified FIRST and
+// never falls back to the bootstrap bearer for the same call; an
+// absent assertion falls back to ValidateBootstrapCredential unchanged
+// (operator wizard posture at HEAD). slug is the request's `{slug}`
+// binding (empty for slugless RPCs); tenantAdminAllowed pins whether
+// this RPC may be served on the tenant-admin path at all — false denies
+// every assertion unconditionally (operator-only RPCs: complete, retry,
+// create). Missing/malformed/invalid material is UNAUTHENTICATED with a
+// generic body (no oracle — a probe learns nothing); assertion-path
+// authorization failures are PermissionDenied; store failures are
+// Unavailable; the service's own-row verdicts (forbidden) keep their
+// frozen additive codes.
+func (s *JourneyGRPCServer) journeySession(ctx context.Context, slug string, tenantAdminAllowed bool) (*authz.BootstrapSession, error) {
 	if s == nil || s.Svc == nil {
 		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	if raw := journeyAssertionFromMetadata(ctx); raw != "" {
+		sess, err := authz.ValidateTenantSession(raw)
+		if err != nil {
+			if errors.Is(err, authz.ErrTenantSessionUnavailable) {
+				authLogWarn("journey grpc: tenant assertion verifier unavailable",
+					zap.String("fingerprint", authz.TokenFingerprint(raw)))
+				return nil, status.Error(codes.Unavailable, "internal error")
+			}
+			authLogWarn("journey grpc: tenant assertion denied",
+				zap.String("fingerprint", authz.TokenFingerprint(raw)))
+			return nil, status.Error(codes.Unauthenticated, tenantAssertionUnauthenticatedEnvelope)
+		}
+		if !tenantAdminAllowed {
+			authLogWarn("journey grpc: tenant assertion on an operator-only rpc denied",
+				zap.String("fingerprint", authz.TokenFingerprint(raw)), zap.String("slug", slug))
+			return nil, status.Error(codes.PermissionDenied, tenantAssertionDeniedEnvelope)
+		}
+		if err := s.tenantAssertionGate(ctx, sess, slug); err != nil {
+			return nil, err
+		}
+		// The tenant-admin session rides the same BootstrapSession
+		// carrier: Subject is the assertion's NormalizeEmail-folded
+		// anchor email (a distinguishable Subject class — bootstrap
+		// subjects are always UUIDs), BoundTenantID carries the tid
+		// (the registry never binds it on this path).
+		return &authz.BootstrapSession{
+			Subject:       sess.Subject,
+			JTI:           sess.JTI,
+			BoundTenantID: sess.TID.String(),
+			Expiry:        sess.Expiry,
+			IssuedAt:      sess.IssuedAt,
+		}, nil
 	}
 	raw := journeyBearerFromMetadata(ctx)
 	if raw == "" {
@@ -282,6 +372,98 @@ func (s *JourneyGRPCServer) journeySession(ctx context.Context) (*authz.Bootstra
 		return nil, status.Error(codes.Unauthenticated, "unauthorized: invalid or expired credential")
 	}
 	return sess, nil
+}
+
+// tenantAssertionGate runs the assertion-to-request echo check and the
+// membership check, BEFORE any domain (s.Svc.*) call on the five
+// slug-bound RPCs. Denial envelopes are indistinguishable by design
+// (see tenantAssertionDeniedEnvelope): unresolvable slug, tid mismatch,
+// slug mismatch, missing/revoked membership, or a role literal other
+// than b2.org_admin all deny with the same bytes. Store failures are
+// Unavailable (MapError → 502), never PermissionDenied.
+func (s *JourneyGRPCServer) tenantAssertionGate(ctx context.Context, sess *authz.TenantSession, slug string) error {
+	if s.TenantAssertionDirectory == nil || s.TenantAssertionIndexer == nil ||
+		s.TenantAssertionAnchors == nil || s.TenantAssertionRoles == nil {
+		// Misconfiguration is our fault: fail closed as Unavailable,
+		// never as a credential verdict.
+		return status.Error(codes.Unavailable, "internal error")
+	}
+	// Resolve the tenant channel by slug — the same handle shape the
+	// accept ceremony uses (row-derived schema cross-checked against
+	// the naming rule at the resolver, so a hand-edited row cannot
+	// route the memberships read into the wrong schema).
+	ch, err := authz.ResolveTenantChannel(ctx, s.TenantAssertionDirectory, slug)
+	if err != nil {
+		if errors.Is(err, authz.ErrEnrollmentDenied) || errors.Is(err, authz.ErrEnrollmentInvalid) {
+			// Unknown/inactive/malformed slug collapses onto the one
+			// envelope — no existence oracle.
+			return status.Error(codes.PermissionDenied, tenantAssertionDeniedEnvelope)
+		}
+		return status.Error(codes.Unavailable, "internal error")
+	}
+	// (i) The assertion must name THIS channel — byte-slice compare.
+	if !bytes.Equal(ch.TenantID[:], sess.TID[:]) {
+		return status.Error(codes.PermissionDenied, tenantAssertionDeniedEnvelope)
+	}
+	// (ii) The assertion must echo the path slug — ordinal compare, no
+	// folding, no case-insensitivity.
+	if sess.TenantSlug != slug {
+		return status.Error(codes.PermissionDenied, tenantAssertionDeniedEnvelope)
+	}
+	ok, err := tenantAssertionOrgAdmin(ctx, ch, sess.Subject, s.TenantAssertionIndexer, s.TenantAssertionAnchors, s.TenantAssertionRoles)
+	if err != nil {
+		authLogWarn("journey grpc: tenant assertion membership lookup failed", zap.Error(err))
+		return status.Error(codes.Unavailable, "internal error")
+	}
+	if !ok {
+		return status.Error(codes.PermissionDenied, tenantAssertionDeniedEnvelope)
+	}
+	return nil
+}
+
+// tenantAssertionOrgAdmin verifies the assertion's anchor identity
+// holds an ACTIVE b2.org_admin membership in ch. The email → anchor leg
+// rides the same blind-index bus the invitation pipeline uses
+// (BlindIndexEmailLookup → LookupUserIDByBlindIndex), never a plaintext
+// email compare; the derivation is the v5 DeriveTenantUserID (TKT-352b
+// decision log, 2026-11-12: v5, NOT sha — the org-admin seats are
+// enrollment-seeded on the v5 plane). The membership read is the
+// channel-scoped active-roles read (memberships, revoked_at IS NULL);
+// a revoked or member-class grant denies.
+func tenantAssertionOrgAdmin(ctx context.Context, ch authz.TenantChannel, anchorEmail string, indexer authz.BlindIndexer, anchors authz.BlindIndexUserResolver, roles authz.TenantRolesByUserIDStore) (bool, error) {
+	tag, err := indexer.BlindIndexEmailLookup(ctx, authz.NormalizeEmail(anchorEmail))
+	if err != nil {
+		return false, fmt.Errorf("tenant assertion membership: blind index hmac: %w", err)
+	}
+	if tag == "" {
+		return false, fmt.Errorf("tenant assertion membership: blind index returned an empty tag")
+	}
+	anchorID, err := anchors.LookupUserIDByBlindIndex(ctx, tag)
+	if err != nil {
+		if errors.Is(err, authz.ErrUserNotFound) {
+			// No such human in the anchor: indistinguishable from
+			// "no membership" — denial, not an outage.
+			return false, nil
+		}
+		return false, fmt.Errorf("tenant assertion membership: anchor lookup: %w", err)
+	}
+	if anchorID == uuid.Nil {
+		return false, nil
+	}
+	derived, err := authz.DeriveTenantUserID(anchorID, ch)
+	if err != nil {
+		return false, fmt.Errorf("tenant assertion membership: derive tenant user id: %w", err)
+	}
+	granted, err := roles.TenantRolesByUserID(ctx, ch, derived)
+	if err != nil {
+		return false, fmt.Errorf("tenant assertion membership: roles read: %w", err)
+	}
+	for _, r := range granted {
+		if r == authz.Role("b2.org_admin") {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // journeyBearerFromMetadata extracts the `Bearer <token>` credential
@@ -548,10 +730,6 @@ func (s *JourneyGRPCServer) SlugAvailable(ctx context.Context, req *tenantv1.Slu
 // Unbound bootstrap sessions only (one token → one row); the service
 // binds jti→tenants.id at first success.
 func (s *JourneyGRPCServer) CreateTenant(ctx context.Context, req *tenantv1.CreateTenantRequest) (*tenantv1.CreateTenantResponse, error) {
-	sess, err := s.journeySession(ctx)
-	if err != nil {
-		return nil, err
-	}
 	var in journey.CreateTenantRequest
 	var idemKey string
 	if req != nil {
@@ -565,6 +743,10 @@ func (s *JourneyGRPCServer) CreateTenant(ctx context.Context, req *tenantv1.Crea
 			Website:    req.GetWebsite(),
 		}
 		idemKey = req.GetIdempotencyKey()
+	}
+	sess, err := s.journeySession(ctx, in.Slug, false)
+	if err != nil {
+		return nil, err
 	}
 	out, _, err := s.Svc.CreateTenant(ctx, sess, in, idemKey)
 	if err != nil {
@@ -597,13 +779,13 @@ func (s *JourneyGRPCServer) CreateTenant(ctx context.Context, req *tenantv1.Crea
 // GetTenant implements GET /v1/tenants/{slug}. Bound sessions may
 // only read their own row.
 func (s *JourneyGRPCServer) GetTenant(ctx context.Context, req *tenantv1.GetTenantRequest) (*tenantv1.GetTenantResponse, error) {
-	sess, err := s.journeySession(ctx)
-	if err != nil {
-		return nil, err
-	}
 	slug := ""
 	if req != nil {
 		slug = req.GetSlug()
+	}
+	sess, err := s.journeySession(ctx, slug, true)
+	if err != nil {
+		return nil, err
 	}
 	out, err := s.Svc.GetTenant(ctx, sess, slug)
 	if err != nil {
@@ -619,10 +801,6 @@ func (s *JourneyGRPCServer) GetTenant(ctx context.Context, req *tenantv1.GetTena
 // the gateway REST unknown-member mapping only, and the service stays
 // the authoritative slug_locked guard there.
 func (s *JourneyGRPCServer) PatchTenant(ctx context.Context, req *tenantv1.PatchTenantRequest) (*tenantv1.PatchTenantResponse, error) {
-	sess, err := s.journeySession(ctx)
-	if err != nil {
-		return nil, err
-	}
 	slug := ""
 	var in journey.PatchTenantInput
 	if req != nil {
@@ -637,6 +815,10 @@ func (s *JourneyGRPCServer) PatchTenant(ctx context.Context, req *tenantv1.Patch
 				Plan:     req.Plan,
 			},
 		}
+	}
+	sess, err := s.journeySession(ctx, slug, true)
+	if err != nil {
+		return nil, err
 	}
 	out, err := s.Svc.PatchTenant(ctx, sess, slug, in)
 	if err != nil {
@@ -666,13 +848,13 @@ func (s *JourneyGRPCServer) PatchTenant(ctx context.Context, req *tenantv1.Patch
 // executor run exists, else the row-derived projection (see
 // Service.GetStatus).
 func (s *JourneyGRPCServer) GetStatus(ctx context.Context, req *tenantv1.GetStatusRequest) (*tenantv1.GetStatusResponse, error) {
-	sess, err := s.journeySession(ctx)
-	if err != nil {
-		return nil, err
-	}
 	slug := ""
 	if req != nil {
 		slug = req.GetSlug()
+	}
+	sess, err := s.journeySession(ctx, slug, true)
+	if err != nil {
+		return nil, err
 	}
 	out, err := s.Svc.GetStatus(ctx, sess, slug)
 	if err != nil {
@@ -696,13 +878,13 @@ func (s *JourneyGRPCServer) GetStatus(ctx context.Context, req *tenantv1.GetStat
 // the seam (TenantRef.CreatorUserID); wire statuses (202/200) are a
 // gateway translation concern — the proto carries state only.
 func (s *JourneyGRPCServer) Complete(ctx context.Context, req *tenantv1.CompleteRequest) (*tenantv1.CompleteResponse, error) {
-	sess, err := s.journeySession(ctx)
-	if err != nil {
-		return nil, err
-	}
 	slug, idemKey := "", ""
 	if req != nil {
 		slug, idemKey = req.GetSlug(), req.GetIdempotencyKey()
+	}
+	sess, err := s.journeySession(ctx, slug, false)
+	if err != nil {
+		return nil, err
 	}
 	out, _, err := s.Svc.CompleteTenant(ctx, sess, slug, idemKey)
 	if err != nil {
@@ -734,13 +916,13 @@ func (s *JourneyGRPCServer) Complete(ctx context.Context, req *tenantv1.Complete
 // Retry implements POST /v1/tenants/{slug}/retry — valid ONLY from
 // provisioning_failed.
 func (s *JourneyGRPCServer) Retry(ctx context.Context, req *tenantv1.RetryRequest) (*tenantv1.RetryResponse, error) {
-	sess, err := s.journeySession(ctx)
-	if err != nil {
-		return nil, err
-	}
 	slug, idemKey := "", ""
 	if req != nil {
 		slug, idemKey = req.GetSlug(), req.GetIdempotencyKey()
+	}
+	sess, err := s.journeySession(ctx, slug, false)
+	if err != nil {
+		return nil, err
 	}
 	out, _, err := s.Svc.RetryTenant(ctx, sess, slug, idemKey)
 	if err != nil {
@@ -773,15 +955,15 @@ func (s *JourneyGRPCServer) Retry(ctx context.Context, req *tenantv1.RetryReques
 // The token travels via email/SMS only — the wire view is token-free
 // by construction.
 func (s *JourneyGRPCServer) CreateInvitation(ctx context.Context, req *tenantv1.CreateInvitationRequest) (*tenantv1.CreateInvitationResponse, error) {
-	sess, err := s.journeySession(ctx)
-	if err != nil {
-		return nil, err
-	}
 	slug, idemKey := "", ""
 	var in journey.CreateInvitationRequest
 	if req != nil {
 		slug, idemKey = req.GetSlug(), req.GetIdempotencyKey()
 		in = journey.CreateInvitationRequest{Email: req.GetEmail(), Role: req.GetRole()}
+	}
+	sess, err := s.journeySession(ctx, slug, true)
+	if err != nil {
+		return nil, err
 	}
 	out, _, err := s.Svc.CreateInvitation(ctx, sess, slug, in, idemKey)
 	if err != nil {
@@ -813,13 +995,13 @@ func (s *JourneyGRPCServer) CreateInvitation(ctx context.Context, req *tenantv1.
 // ListInvitations implements GET /v1/tenants/{slug}/invitations —
 // token-free views only.
 func (s *JourneyGRPCServer) ListInvitations(ctx context.Context, req *tenantv1.ListInvitationsRequest) (*tenantv1.ListInvitationsResponse, error) {
-	sess, err := s.journeySession(ctx)
-	if err != nil {
-		return nil, err
-	}
 	slug := ""
 	if req != nil {
 		slug = req.GetSlug()
+	}
+	sess, err := s.journeySession(ctx, slug, true)
+	if err != nil {
+		return nil, err
 	}
 	out, err := s.Svc.ListInvitations(ctx, sess, slug)
 	if err != nil {
