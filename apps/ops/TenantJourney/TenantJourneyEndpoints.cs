@@ -154,9 +154,17 @@ public static class TenantJourneyEndpoints
         }
         catch (JourneyHttpException ex)
         {
+            if (ex.RawBody is not null)
+            {
+                return new RawBodyResult(ex.StatusCode, ex.RawBody, ex.RawContentType ?? TenantJourneyService.Generic404ContentType);
+            }
             return Results.Json(ex.Envelope, statusCode: ex.StatusCode);
         }
     }
+
+    /// <summary>The ONE generic 404-style denial, byte-identical to the MapError remap.</summary>
+    private static IResult Generic404() =>
+        new RawBodyResult(StatusCodes.Status404NotFound, TenantJourneyService.Generic404Body, TenantJourneyService.Generic404ContentType);
 
     /// <summary>
     /// D6(f) per-identity audit write: BOTH origin and identity class.
@@ -289,6 +297,10 @@ public static class TenantJourneyEndpoints
         {
             return Fail(failure, ctx.RequestId, StatusCodes.Status400BadRequest);
         }
+        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        {
+            return Generic404();
+        }
         return await Forward(
             context,
             journey.GetTenantAsync(slug, ctx),
@@ -311,6 +323,10 @@ public static class TenantJourneyEndpoints
         if (slugFailure is not null)
         {
             return Fail(slugFailure, ctx.RequestId, StatusCodes.Status400BadRequest);
+        }
+        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        {
+            return Generic404();
         }
         var body = await ReadBodyAsync(context);
         if (body is null)
@@ -353,6 +369,10 @@ public static class TenantJourneyEndpoints
         if (failure is not null)
         {
             return Fail(failure, ctx.RequestId, StatusCodes.Status400BadRequest);
+        }
+        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        {
+            return Generic404();
         }
         return await Forward(
             context,
@@ -425,6 +445,10 @@ public static class TenantJourneyEndpoints
         {
             return Fail(slugFailure, ctx.RequestId, StatusCodes.Status400BadRequest);
         }
+        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        {
+            return Generic404();
+        }
         var body = await ReadBodyAsync(context);
         if (body is null)
         {
@@ -464,6 +488,10 @@ public static class TenantJourneyEndpoints
         if (failure is not null)
         {
             return Fail(failure, ctx.RequestId, StatusCodes.Status400BadRequest);
+        }
+        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        {
+            return Generic404();
         }
         return await Forward(
             context,

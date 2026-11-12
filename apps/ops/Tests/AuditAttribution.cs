@@ -68,6 +68,13 @@ public sealed class AuditAttribution : IClassFixture<WebApplicationFactory<Progr
     {
         using var scope = _factory.Services.CreateScope();
         var sessions = scope.ServiceProvider.GetRequiredService<AdminSessionStore>();
+        if (origin == AdminSurfaceOrigin.Tenant)
+        {
+            // TKT-352a: tenant-origin sessions carry the structured tenant
+            // binding the slug compare requires (accept-stamped in prod;
+            // stamped here at the same seam).
+            return sessions.Create(origin, identity, "33333333-3333-3333-3333-333333333333", "acme", "b2.org_admin", "founder@acme.example");
+        }
         return sessions.Create(origin, identity);
     }
 

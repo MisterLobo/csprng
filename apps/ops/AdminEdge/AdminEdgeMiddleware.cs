@@ -15,7 +15,9 @@
 using System;
 using System.Security.Claims;
 using System.Threading.Tasks;
+using CsPrng.Ops.TenantJourney;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace CsPrng.Ops.AdminEdge;
@@ -95,6 +97,22 @@ public sealed class AdminAuthMiddleware
         {
             _logger.LogWarning("Operator session rejected: {Identity} is not on the operator allowlist", session.Identity);
             await RejectAsync(context, StatusCodes.Status403Forbidden, "forbidden");
+            return;
+        }
+
+        // Tenant-admin operation allowlist (TKT-352a / ADR-041 D4): an
+        // authenticated tenant-origin call outside the exact allowlist
+        // denies with the ONE generic 404-style envelope, byte-identical
+        // to unknown-slug (no oracle; completeTenant/retryTenant/
+        // createTenant are operator-only provisioning lifecycle operations
+        // and are never allowlisted here). Fail-closed for any journey
+        // verb added later that nobody remembered to allowlist.
+        if (origin.Value == AdminSurfaceOrigin.Tenant
+            && !AdminEdgeEndpoints.IsTenantAdminRouteFor(
+                context.Request.Method,
+                context.Request.Path.Value ?? string.Empty))
+        {
+            await AdminTenantScope.RejectWithGeneric404Async(context);
             return;
         }
 
@@ -324,6 +342,91 @@ public sealed class AdminCorsPolicyMiddleware
 
         await _next(context);
     }
+}
+
+/// <summary>
+/// Slug↔session-tenant compare at the tenant-journey handler edge
+/// (TKT-352a / ADR-041 D3 items 1–2). One call per {slug}-taking
+/// tenant-admin handler, right after slug-shape validation and before
+/// forwarding.
+///
+/// The operator leg passes through (cross-tenant by job function,
+/// ADR-025 §1). On the tenant leg the path slug must equal the session's
+/// bound TenantSlug (ordinal); any failure fails closed: the handler
+/// returns the generic 404-style denial (byte-identical to unknown-slug),
+/// and — for an authenticated tenant session — exactly one denial-audit
+/// row lands in the invite-denial sink (IdentityClass
+/// "authenticated_tenant_admin", ReasonClass "TenantJourneySlugMismatch",
+/// TokenHash = SHA-256 of the session id). Unknown/unclassified origin is
+/// unreachable in the pipeline (the auth middleware 401s first) and fails
+/// closed regardless.
+/// </summary>
+internal static class AdminTenantScope
+{
+    internal static bool RequireMatchingTenant(HttpContext context, string slug)
+    {
+        var options = context.RequestServices?.GetService<AdminEdgeOptions>();
+        var origin = options is null
+            ? null
+            : AdminSurfaceOrigins.ForHost(context.Request.Host.Host, options);
+        if (origin is null)
+        {
+            return false;
+        }
+        if (origin.Value == AdminSurfaceOrigin.Operator)
+        {
+            return true;
+        }
+
+        var session = SessionOf(context);
+        if (session is not null
+            && session.TenantSlug.Length > 0
+            && string.Equals(session.TenantSlug, slug, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        RecordSlugMismatch(context, session);
+        return false;
+    }
+
+    /// <summary>Emits the ONE generic 404-style denial (byte-pinned fixture).</summary>
+    internal static async Task RejectWithGeneric404Async(HttpContext context)
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        context.Response.ContentType = TenantJourneyService.Generic404ContentType;
+        await context.Response.Body.WriteAsync(System.Text.Encoding.UTF8.GetBytes(TenantJourneyService.Generic404Body));
+    }
+
+    private static void RecordSlugMismatch(HttpContext context, AdminSessionEntry? session)
+    {
+        if (session is null)
+        {
+            // No session to attribute — unreachable behind the auth middleware; fail closed.
+            return;
+        }
+        try
+        {
+            var sink = context.RequestServices?.GetService<IAdminAcceptDenialSink>();
+            sink?.Record(new AdminAcceptDenialEvent(
+                DateTimeOffset.UtcNow,
+                AdminSurfaceOrigin.Tenant,
+                "authenticated_tenant_admin",
+                "TenantJourneySlugMismatch",
+                AdminAcceptDenial.RateLimitOutcomeAllowed,
+                AdminAcceptDenial.HashToken(session.SessionId)));
+        }
+        catch
+        {
+            // Fire-and-forget discipline: a sink failure never alters the denial.
+        }
+    }
+
+    private static AdminSessionEntry? SessionOf(HttpContext context) =>
+        context.Items.TryGetValue(AdminEdgeEndpoints.AdminSessionItemKey, out var raw)
+        && raw is AdminSessionEntry session
+            ? session
+            : null;
 }
 
 internal static class AdminEdgeHttp

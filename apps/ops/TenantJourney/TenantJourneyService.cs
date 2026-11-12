@@ -91,11 +91,21 @@ public interface ITenantJourneyBackend
 /// <summary>
 /// The thin proxy's HTTP failure: status + frozen ErrorEnvelope, mirroring
 /// the NestJS service's HttpException(toEnvelope(...), status) translation.
+/// When <see cref="RawBody"/> is non-null the caller emits the raw bytes
+/// verbatim with <see cref="RawContentType"/> instead of serializing
+/// <see cref="Envelope"/> — used for the byte-pinned Generic404Body fixture
+/// (TKT-352a).
 /// </summary>
 public sealed class JourneyHttpException : Exception
 {
     public int StatusCode { get; }
     public ErrorEnvelope Envelope { get; }
+
+    /// <summary>Verbatim body to emit pre-serialization, or null to serialize <see cref="Envelope"/> with the default envelope path.</summary>
+    public string? RawBody { get; }
+
+    /// <summary>Content type for <see cref="RawBody"/> when set.</summary>
+    public string? RawContentType { get; }
 
     public JourneyHttpException(int statusCode, ErrorEnvelope envelope)
         : base($"{envelope.Code}: {envelope.Message}")
@@ -103,6 +113,17 @@ public sealed class JourneyHttpException : Exception
         StatusCode = statusCode;
         Envelope = envelope;
     }
+
+    private JourneyHttpException(int statusCode, ErrorEnvelope envelope, string rawBody, string rawContentType)
+        : this(statusCode, envelope)
+    {
+        RawBody = rawBody;
+        RawContentType = rawContentType;
+    }
+
+    /// <summary>The generic 404-style denial (TKT-352a / ADR-041 D3): byte-identical at every emitter.</summary>
+    public static JourneyHttpException Generic404() =>
+        new(404, new ErrorEnvelope("not_found", "Not found", string.Empty), TenantJourneyService.Generic404Body, TenantJourneyService.Generic404ContentType);
 }
 
 /// <summary>
@@ -115,6 +136,21 @@ public sealed class TenantJourneyService
 {
     /// <summary>Per-call deadline for forwarded requests (fail fast, don't hang callers).</summary>
     public const int ForwardDeadlineMs = 5000;
+
+    /// <summary>
+    /// The generic 404-style denial body (TKT-352a / ADR-041 D3): pinned
+    /// literal, UTF-8, no BOM, byte-identical at every emitter (the
+    /// handler-compare site pre-forward and the <see cref="MapError(string, ForwardContext, JourneyBackendError, DateTime)"/>
+    /// remap of core's PermissionDenied/NotFound/FailedPrecondition).
+    /// Payload shape/field-names match the frozen ErrorEnvelope; the constant
+    /// <c>request_id</c> is empty because a byte-pinned literal cannot carry
+    /// per-request correlation (request-id is echoed by the 4xx/5xx
+    /// validation envelopes instead).
+    /// </summary>
+    public const string Generic404Body = "{\"code\":\"not_found\",\"message\":\"Not found\",\"request_id\":\"\"}";
+
+    /// <summary>Content type pinned for the generic 404-style denial.</summary>
+    public const string Generic404ContentType = "application/json";
 
     private static ErrorEnvelope ToEnvelope(string code, string message, string requestId) =>
         new(code, message, requestId);
@@ -184,6 +220,12 @@ public sealed class TenantJourneyService
             StatusCode.InvalidArgument => new JourneyHttpException(
                 400,
                 ToEnvelope("invalid_argument", "Invalid tenant journey request", requestId)),
+            // TKT-352a / ADR-041 D3: core's tenant-deny codes collapse onto the
+            // ONE generic 404-style envelope, byte-identical at every emitter
+            // (no oracle between unknown-slug and mismatch). Covers the
+            // operator leg too — fail-closed, same direction.
+            StatusCode.PermissionDenied or StatusCode.NotFound or StatusCode.FailedPrecondition =>
+                JourneyHttpException.Generic404(),
             StatusCode.Unavailable or StatusCode.DeadlineExceeded => new JourneyHttpException(
                 503,
                 ToEnvelope("upstream_unavailable", "TenantJourney backend unreachable", requestId)),
@@ -226,6 +268,33 @@ public sealed class TenantJourneyService
 
     public Task<AcceptInvitationResponse> AcceptInvitationAsync(AcceptInvitationPayload payload, ForwardContext ctx) =>
         ForwardAsync<AcceptInvitationResponse>("AcceptInvitation", payload, ctx);
+}
+
+/// <summary>
+/// Emits a raw body verbatim with a pinned content type and status (TKT-352a).
+/// The generic 404-style denial uses this at the handler-compare site and at
+/// the Forward() catch of the MapError remap — byte-identical to
+/// <see cref="TenantJourneyService.Generic404Body"/> at both emitters.
+/// </summary>
+internal sealed class RawBodyResult : Microsoft.AspNetCore.Http.IResult
+{
+    private readonly int _statusCode;
+    private readonly string _body;
+    private readonly string _contentType;
+
+    public RawBodyResult(int statusCode, string body, string contentType)
+    {
+        _statusCode = statusCode;
+        _body = body;
+        _contentType = contentType;
+    }
+
+    public async Task ExecuteAsync(Microsoft.AspNetCore.Http.HttpContext httpContext)
+    {
+        httpContext.Response.StatusCode = _statusCode;
+        httpContext.Response.ContentType = _contentType;
+        await httpContext.Response.Body.WriteAsync(System.Text.Encoding.UTF8.GetBytes(_body));
+    }
 }
 
 /// <summary>Slug-only forward payload (SlugAvailable/GetTenant/GetStatus/Complete/Retry/ListInvitations).</summary>
