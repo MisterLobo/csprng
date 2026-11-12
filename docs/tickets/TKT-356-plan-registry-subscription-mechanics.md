@@ -93,6 +93,8 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-012a-plan-registry-and-subscription-mech
 | 2026-11-12 | architect | Draft — commit `ffc16d0a2` | PASS — gates green; Status stayed `proposed`; acceptance is the user's alone |
 | 2026-11-12 | security | Round-1 — REQUEST-CHANGES, grade C+ — commit `9c736eed4` | FAIL vs floor B− — TKT-356 open; AC3 unchecked; items: grant-path payment verification; allow-path audit unpinned; D3 inexistent prior-art; refusal-class vocabulary; citation drift |
 | 2026-11-12 | backend-lead | Round-1 — REQUEST-CHANGES, grade C — commit `a59f6ec8` | FAIL vs floor B− — TKT-356 open; AC3 unchecked; items: confirm-seam sanity check inexpressible (EXPRESS HIGH, new); allow-path audit (re-verified); D3 mint unspecifiable (re-verified); citation drift (re-verified) |
+| 2026-11-13 | security | Round-2 — ACCEPT, grade B+ — commit `18d4e368c` | PASS vs floor B− — five round-1 items verified folded (seam relocation + D-12; D-6 fail-closed allow-path obligation; Go-first migration-time mint; eight refusal classes; citations); one LOW residual (grep-evidence imprecision, next touch) |
+| 2026-11-13 | backend-lead | Round-2 — ACCEPT, grade B+ — commit `97965cd07` | PASS vs floor B− — round-1 items re-measured folded (object/seam reconciliation D5/D6/D-8; construction/fail-closed pin; first-activation mint; citations; advisory emit site named); same LOW residual recorded by both reviewers (MECHANIC) |
 | 2026-11-12 | devops-qa | **Doc-integrity gate (FINAL gate, read-only)** | <pending> |
 | 2026-11-12 | supervisor | Close verdict + commits | <pending> |
 
