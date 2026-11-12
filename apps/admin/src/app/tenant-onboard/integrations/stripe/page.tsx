@@ -9,6 +9,9 @@
  */
 
 import { useRef, useState } from 'react';
+import { useStore } from 'zustand';
+
+import { createStripeUiStore } from '@/lib/stores/integrations-stripe';
 
 import { opsBase } from '@/lib/tenant-journey/api';
 import {
@@ -91,8 +94,16 @@ function MaskedSecret({
 
 export default function TenantOnboardStripePage() {
   const [notice, setNotice] = useState(STUB_NOTICE);
-  const [payout, setPayout] = useState('transfer');
-  const [settlement, setSettlement] = useState('connected-account');
+  // Bounded ephemeral UI state (ADR-034 D1): instance-scoped store — the
+  // payout/settlement selectors die with the component and carry no
+  // server value; the masked-secret reveal toggles stay DOM-imperative
+  // (React 19 re-applies constant JSX `type` attributes on re-render).
+  const storeRef = useRef(createStripeUiStore());
+  const s_ = useStore(storeRef.current, (st) => st);
+  const payout = s_.payout;
+  const settlement = s_.settlement;
+  const setPayout = s_.setPayout;
+  const setSettlement = s_.setSettlement;
 
   return (
     <div className={wzPage}>
@@ -191,7 +202,9 @@ export default function TenantOnboardStripePage() {
               id="stripe-payout"
               className={wzInput}
               value={payout}
-              onChange={(event) => setPayout(event.target.value)}
+              onChange={(event) =>
+                setPayout(event.target.value as typeof payout)
+              }
             >
               <option value="transfer">
                 Transfer/Payout to connected account
@@ -213,7 +226,9 @@ export default function TenantOnboardStripePage() {
               id="stripe-settlement"
               className={wzInput}
               value={settlement}
-              onChange={(event) => setSettlement(event.target.value)}
+              onChange={(event) =>
+                setSettlement(event.target.value as typeof settlement)
+              }
             >
               <option value="connected-account">
                 Settle to connected account (default)

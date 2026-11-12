@@ -74,6 +74,7 @@
       "name": "@csprng/admin",
       "version": "0.0.1",
       "dependencies": {
+        "@serenity-kit/opaque": "^1.1.0",
         "@tailwindcss/postcss": "^4.3.3",
         "@tanstack/react-query": "5.103.2",
         "clsx": "^2.1.1",
@@ -82,6 +83,7 @@
         "react": "^19.0.0",
         "react-dom": "^19.0.0",
         "tailwindcss": "^4.3.3",
+        "zustand": "5.0.15",
       },
       "devDependencies": {
         "@nx/react": "23.2.0",

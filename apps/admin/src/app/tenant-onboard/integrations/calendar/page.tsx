@@ -7,7 +7,13 @@
  * and no timezone is refetched here (it comes from Settings).
  */
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useStore } from 'zustand';
+
+import {
+  createCalendarUiStore,
+  type CalendarAddKey,
+} from '@/lib/stores/integrations-calendar';
 import {
   wzAlert,
   wzAlertInfo,
@@ -33,9 +39,11 @@ const STUB_NOTICE =
 
 export default function TenantOnboardCalendarPage() {
   const [notice, setNotice] = useState(STUB_NOTICE);
-  const [google, setGoogle] = useState(true);
-  const [apple, setApple] = useState(true);
-  const [outlook, setOutlook] = useState(false);
+  // Bounded ephemeral UI state (ADR-034 D1): instance-scoped store — the
+  // three toggles die with the component and carry no server value.
+  const storeRef = useRef(createCalendarUiStore());
+  const cal = useStore(storeRef.current, (s) => s);
+  const toggleCal = (key: CalendarAddKey) => () => cal.toggle(key);
 
   return (
     <div className={wzPage}>
@@ -57,24 +65,24 @@ export default function TenantOnboardCalendarPage() {
             <label className="mb-2 flex items-center gap-3 text-sm text-slate-800 dark:text-slate-200">
               <input
                 type="checkbox"
-                checked={google}
-                onChange={(event) => setGoogle(event.target.checked)}
+                checked={cal.googleAdd}
+                onChange={toggleCal('googleAdd')}
               />
               Google
             </label>
             <label className="mb-2 flex items-center gap-3 text-sm text-slate-800 dark:text-slate-200">
               <input
                 type="checkbox"
-                checked={apple}
-                onChange={(event) => setApple(event.target.checked)}
+                checked={cal.appleAdd}
+                onChange={toggleCal('appleAdd')}
               />
               Apple
             </label>
             <label className="mb-2 flex items-center gap-3 text-sm text-slate-800 dark:text-slate-200">
               <input
                 type="checkbox"
-                checked={outlook}
-                onChange={(event) => setOutlook(event.target.checked)}
+                checked={cal.outlookAdd}
+                onChange={toggleCal('outlookAdd')}
               />
               Outlook
             </label>
