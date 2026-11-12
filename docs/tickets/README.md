@@ -620,4 +620,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-352](TKT-352-tenant-admin-enforcement-carrier-build.md) | ADR-041 Tier-1 enforcement carrier — parent (ops predicates-split + session binding, core assertion verifier, admin client contract, D13 splice) | feature | backend, frontend, security | open | P1 |
 | [TKT-352a](TKT-352a-tenant-admin-ops-enforcement-seam.md) | Ops enforcement seam — predicates split, session binding, slug compare, MapError remap, enroll-relay to Signal | feature | backend, security | done | P1 |
 | [TKT-352b](TKT-352b-core-assertion-auth.md) | Core assertion-authorization path — tenant session validation + membership check | feature | backend, security | done | P1 |
-| [TKT-352c](TKT-352c-admin-client-contract.md) | Admin client contract — Idempotency-Key, outbound request-id, bearer quarantine, D13 splice | feature | frontend, security | open | P1 |
+| [TKT-352c](TKT-352c-admin-client-contract.md) | Admin client contract — Idempotency-Key, outbound request-id, bearer quarantine, D13 splice | feature | frontend, security | done | P1 |
