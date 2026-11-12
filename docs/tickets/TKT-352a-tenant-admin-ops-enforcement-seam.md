@@ -16,104 +16,104 @@
 
 ## Goal
 
-A tenant-admin session issued on the tenant origin reaches only journey operations for the tenant it was issued for. Origin-scoped predicates at the edge strip the bootstrap-passthrough on the tenant origin, the session entry carries `tenant_id`, `tenant_slug`, and the mask; a slug mismatch denies with the generic 404-style envelope **byte-identical to unknown-slug**; the MapError remap ships; the enroll ceremony relays through ops → Signal (thin route) per D13.
+A tenant-admin session issued on the tenant origin reaches only journey operations for the tenant it was issued for; a mismatch denies with the generic 404-style envelope **byte-identical to unknown-slug**; the edge does not bypass session checks anywhere on the tenant origin; the accept ceremony flows through ops → Signal as a thin relay route `POST /v1/invitations/{token}/enroll/start`; the operator origin keeps the 9-route bootstrap passthrough.
 
 ## Background / context
 
-ADR-041 (Context `:29`, D3, D4, D13): at HEAD, a cookie-session tenant cannot complete any journey operation — core's `journeySession` verifies only bootstrap credentials; bootstrap-bearer bypass on the tenant origin is live (`IsBootstrapJourney` at `AdminEdgeApplicationBuilderExtensions.cs:197-250` is origin-agnostic); slug binding on the ops session entry does not exist (`AdminSessionEntry` has no `TenantID`/`TenantSlug`). TKT-277g/TKT-277e shipped the pages; the acceptance has been blocked by exactly this seam since 2026-11-11.
-
-The ADR's Enforcement surfaces bullet and D4 pin: `IsBootstrapJourney` must not match on the tenant origin for tenant-admin operations; allowlist violations (`completeTenant`/`retryTenant`) must deny; `tenant-admin-calls-never-send-authorization` will be enforced client-side (TKT-352c); the 404 mismatch body must be byte-identical to unknown-slug (D3 item 3, no-oracle).
-
-The D13 ruling retired the gateway carrier entirely: the accept ceremony moves client→ops→signal, ops is relay-only. This ticket lands the relay.
+ADR-041 Context `:29` (HEAD 2026-11-11): a cookie-session tenant cannot complete a journey operation; `IsBootstrapJourney` is origin-agnostic and lets a bootstrap bearer ride to core as sole verifier with no origin check anywhere. Acceptance has been blocked by this seam since 2026-11-11. D13 (`2026-11-11` user ruling) additionally removed the gateway's role at the accept entry point: client→ops→Signal.
 
 ## Scope
 
 - In scope:
   - `apps/ops/AdminEdge/AdminEdgeApplicationBuilderExtensions.cs`:
-    - Split `IsBootstrapJourney` by origin (`IsBootstrapJourneyForOrigin(method, path, origin)`); origin `Tenant` ⇒ always `false` (no bootstrap bypass at all on tenant origin; the predicate's Post/PATCH/GET logic dies there — call falls through to the session check). Operator origin: predicate unchanged (all 9 routes, unchanged semantics).
-    - New public predicate: `IsTenantAdminRouteFor(method, path)` — the allowlist for the tenant origin (exactly): `getTenant`, `patchTenant` (`GET`/`PATCH` on `/v1/tenants/{slug}`), `getStatus`, `getTenantStatus` (`GET /v1/tenants/{slug}/status`), `listInvitations` (`GET/invitations`), `createInvitation` (`POST/invitations`). `completeTenant`/`retryTenant` ⊆ operator-only — NOT in the tenant origin's allowlist. Anything outside → `false`.
-    - Tenant-origin handling: journey calls on the tenant origin pass the session check; bootstrap-bearer present with no session → generic denial (not 401, not a 4xx-distinct-code — the same HTTP shape as unknown calls on missing cookie matches; pin: `StatusCodes.Status401Unauthorized`, `{"error":"unauthenticated"}` per `AdminEdgeMiddleware.cs:76`). Unknown/unclassified origin ⇒ passthrough NEVER applies (the call carries no identity; the session check fires for it — a missing session renders the same generic denial).
+    - Split `IsBootstrapJourney` by origin (`IsBootstrapJourneyForOrigin(method, path, origin)`): operator origin retains the 9 routes with identical semantics; tenant origin returns `false` — the predicate never bypasses session checks on the tenant origin; unknown/unclassified origin (`null`) returns `false` too — every call falls through to the session check (fail closed; a missing session on an unknown host renders the generic denial at the same shape as the missing-cookie `/v1/tenants/{slug}`).
+    - The CSRF layer uses the same origin-scoped predicate — `AdminCsrfMiddleware.cs` calls the same helper so its bootstrap passthrough never fires on the tenant origin; ordered AFTER origin resolution (the whole `HasBootstrapBearer` block is placed below origin lookup — mirror the hoist already committed).
+    - New predicate `IsTenantAdminRouteFor(method, path)` — the allowlist for the tenant origin (exactly): `GET`/`PATCH` on `/v1/tenants/{slug}`, `GET` on `/v1/tenants/{slug}/status`, `GET` on `/v1/tenants/{slug}/invitations`, `POST` on `/v1/tenants/{slug}/invitations`. `completeTenant`/`retryTenant` ⊆ operator-only — NEVER in the tenant origin's allowlist. Anything else → `false` — the call hits the handler map, finds no match, and renders the generic denial.
+    - `IsPublicPath` unchanged; `{*path}` catch-all unchanged.
   - `apps/ops/AdminEdge/AdminSessionStore.cs`:
-    - `AdminSessionEntry` gains **structured** `TenantID` (string, non-null on tenant) and `TenantSlug` (string); operator sessions leave them empty; the mint site (`TenantJourneyEndpoints.AcceptInvitation`) stamps them from the accept record (record already carries `TenantID` + `TenantSlug` — see `AdminInviteTokenStoreAdapter.cs:111`, `AcceptInvitationResponse` at the accept site echo at HEAD).
+    - `AdminSessionEntry` gains `string TenantID` (non-null on tenant) and `string TenantSlug`: init-only, operator origin sets `""` for both, matching `SessionType` semantics used by `LoggingDrift`; the accept mint (`TenantJourneyEndpoints.cs` ~`AcceptInvitation`) stamps both from the accept flow: `TenantID` from `record.TenantId`, `TenantSlug` from `accepted.TenantSlug` (the accept-flow response DTO already carries the value; the session mint is downstream of it).
   - `apps/ops/AdminEdge/AdminEdgeMiddleware.cs`:
-    - `InvokeAsync`: origin resolved `:76` earlier than the passthrough ordering — hoist the origin resolution above the bootstrap passthrough哖; tenant origin: passthrough is dead code (predicate returns false); CSRF `ResolveSession` unchanged; session-bound slug-compare step (see next) gates the request after presence is established.
+    - `InvokeAsync`: hoist origin resolution above the bootstrap passthrough (`:67–74` moves under `:76`); tenant-origin call with no session → the standard 401 unauthenticated shape; unknown origin → the same 401 shape.
+    - Passthrough and CSRF both use `IsBootstrapJourneyForOrigin`.
   - `apps/ops/TenantJourney/TenantJourneyEndpoints.cs`:
-    - Add slug-vs-session-tenant compare before any forwarding: for every handler that reads the `{slug}` route param, denial when `session.TenantSlug != slug` (ordinal). Denial body: byte-identical to unknown-slug — the fixture is defined once in `TenantJourneyContract.cs` as literal bytes; same fixture used everywhere.
-    - `AcceptInvitation` response gains nothing new; eye-of-`record.TenantSlug` used at the mint site.
+    - At the mint site (`AcceptInvitation`), call `sessions.Create(AdminSurfaceOrigin.Tenant, identity, record.TenantId, accepted.TenantSlug)` with the overload now stamping both.
+    - The `AcceptInvitation` response gains nothing new — the current shape (`{status, role, tenant_id, tenant_slug}`) is pinned by tests and pages.
+    - Handlers that take `{slug}` (`GetTenant`, `PatchTenant`): slug compare vs `session.TenantSlug` succeed or deny with the generic 404 byte-identical to unknown-slug; same fixture instance reused across handlers.
+    - `GetTenantStatus`, `ListInvitations`, `CreateInvitation`: same compare. Any `{slug}`-taking path not listed returns the generic denial by the route map narrowing to its listed paths + compare.
+    - Accept mints on tenant origin do not include a `verification_status` gate — the ceremony's registry gate is sufficient.
   - `apps/ops/TenantJourney/TenantJourneyService.cs`:
-    - `MapError` remap: `PermissionDenied` / `NotFound` / `FailedPrecondition` → generic 404 envelope (replacing `502` for those codes), `Unauthenticated` stays pinned `401`, catch-all remains `502`. The operator leg's envelope flips for the same codes (fail closed identically, cited in the ticket's Audit).
-  - Denial-path audit: slug-mismatch denial writes one row to the existing in-memory denial sink (extend `AdminAcceptDenialSink`'s type union with one new class: `TenantJourneySlugMismatch`) — same recording shape, same reasoning-class discipline, no new durable sink; durable audit is out of scope.
-  - `paths` to relay: `POST /v1/invitations/{token}/enroll/start` —
-    - origin-scoped to tenant origin; token-authorized (same posture as `accept`); announce in the same `/v1/invitations/` namespace under the accept gate (same limiter partition, per-IP; CSRF double-submit exactly like the accept POST — `X-CSRF-Token` echoes `csprng.tenant.csrf`);
-    - shape check only: body length ≤ 64 KiB (matches webhook-lane budget discipline), non-empty bytes, roundtrip passthrough — **nothing parses the PAKE bytes**;
-    - frame-relay via `OpaqueAuthService.StartRegistration` on the mesh-internal insecure channel; backend error → uniform `503 {"code":"upstream_unavailable",...}` generic denial (no token consumption, no shape leak);
-    - the relay **does not consume** the invite token (only the accept does — verified by `OpaqueRelayTests.RelayDoesNotConsumeToken`).
-  - Session minting at accept sends nothing new to the client (no new response member; the session entry only).
+    - `MapError` remap: `PermissionDenied` / `NotFound` / `FailedPrecondition` → generic 404 body (identical payload shape/field-names to the unknown-slug fixture — pinned constant `const string Generic404Body`), `Unauthenticated` → 401 `invalid_or_expired` (unchanged), catch-all (`_`) remains `502` (`:190-193`). The remap covers operator-leg too — fail-closed, same direction, cited once in the audit.
+  - Denial-path audit: slug-mismatch denial writes one row into the existing invite-denial sink with `IdentityClass = "authenticated_tenant_admin"` + `TokenHash = SHA256(session.SessionId)` (for attribution uniqueness, the existing `InMemoryAdminAcceptDenialSink` namespace handles it); the sink stays in-memory, fire-and-forget discipline preserved.
+  - **Enroll relay**: `POST /v1/invitations/{token}/enroll/start` —
+    - Same capability posture as the accept route: tenant origin only; token-authorized (`TryView`-semantics — mint-site remains the only consumer; relay **does not consume** the token); rides the `AdminAcceptPaths.InviteEntryPrefix = /v1/invitations/` route class, inheriting the accept-gate CSRF posture (double-submit; echo of `csprng.tenant.csrf`) and the per-IP/per-token/per-origin partitions (`ADMIN_ACCEPT_*`, Same as accept; integration tested by construction);
+    - Shape check only: non-empty bytes, ≤ 64 KiB body, nothing parses the PAKE bytes;
+    - Relay via `OpaqueAuthService.StartRegistration` on the mesh-internal insecure channel (same posture as `SignalProxy.cs`); deadline 5 s; on backend error → uniform `503 {"code":"upstream_unavailable","message":"TenantJourney backend unreachable","request_id":<id>}` (reusing the existing `JourneyHttpException` literal), no token consumption;
+    - **`jti` replay window**: the assertion minted here lives 5 minutes; no seen-`jti` set at HEAD — the 5-minute TTL IS the bound (no replay-resistant window claim; see Decision log row).
+  - **Assertion mint** (D3 item 3; this child is the mint site): at the tenant-forwarding seam (`Forward(…)` for journey RPCs), when a tenant session exists, mint an HS256 JWT from env `CSPRNG_TENANT_ADMIN_ASSERTION_SECRET` (never the bootstrap secret; distinct purpose/audience). Claims: `purpose "csprng.tenant-admin"`, `aud "tenant-admin-journey"`, `iss` from env `CSPRNG_TENANT_ADMIN_ASSERTION_ISSUER` (default `csprng-ops`; single pin — allowlist of one), `tid = record.TenantID`, `sub = record.Email` (normalized: folded+lowercased via the same `NormalizeEmail` as the invitation pipeline), `tenant_slug = record.TenantSlug`, `role = record.Role`, `iat`/`exp`/`jti`; `exp - iat ≤ 180 s` pinned by the verifier; `jti` not consumed cross-call. Metadata key: `x-tenant-assertion` (never on HTTP-facing responses; ops-stripped internally; no logging, no persistence).
+    - **Attached ONLY for session-bound tenant-origin forwards; never on operator-origin legs; never on anonymous calls.** The `OperatorLeg_NoTenantAssertion` test pins this.
+    - Ops never returns the assertion in any body; it is an inbound hop only.
 - Out of scope / non-goals:
-  - `ValidateBootstrapCredential`, journey-RPC verifier — `TKT-352b`.
+  - `ValidateBootstrapCredential` / the verifier — `TKT-352b`.
   - `apps/admin` — `TKT-352c`.
-  - Rate-limit persistence, durable audit, durable session store (ADR-041 Deferred; separate tickets).
-  - `completeTenant`/`retryTenant` allowlist denials for the First-Admin-Audience-only `payment` step: unchanged (payment pair already absent from the mint record's `role === b2.org_admin` gate and remains operator-only at this seam).
+  - Durable session/rate-limit/audit persistence (ADR-041 Deferred).
+  - `verification_status` gating on accept — Deferred per onboard handoffs.
   - `apps/web` — never.
 
 ## Reproduction
 
-At HEAD — verified on the dev venue 2026-11-11 by headless probe (clean profile): `GET /v1/tenants/ggwp` → `401 {"code":"invalid_or_expired",…}`, cause: ops `MapError` of core's `codes.Unauthenticated` against bootstrap-only journeySession; cookie-less callers likewise 401 at the edge; `AdminSession` entries at HEAD carry no `TenantID`/`TenantSlug` (the ops session cookie is a stranger to its own tenant). Full details in ADR-041 Context `:29` (2026-11-11-placed).
+At HEAD — verified 2026-11-11 on the dev venue with a fresh probe invite: `GET /v1/tenants/ggwp` → `401 {"code":"invalid_or_expired","message":"Authentication failed","request_id":"…"}` because ops `MapError` renders core's `codes.Unauthenticated` — `journeySession` recognizes bootstrap only. Unknown-origin bypass existed until this child landed it. Detail at ADR-041 Context `:29`.
 
 ## Acceptance criteria
 
-- [ ] AC1 — `/v1/tenants/{slug}` GET by a session bound to `ggwp` returns 200 and the tenant detail; by a binding-`other`-tenant session with path `ggwp` — or any `{slug}` not equal to session tenant — returns byte-identical generic 404 (same envelope constant in every path that emits it). Pin: `dotnet test --filter "FullyQualifiedName~TenantJourneyContract.Mismatch_404"` asserts strict byte equality.
-- [ ] AC2 — `IsTenantAdminRouteFor` + origin-split predicates: on the tenant origin, every bootstrap-journey-shaped call falls through to the session check (no bearer bypass of any kind); on operator origin, the predicate verbatim-matches the 9 routes before change. Pass bar: `dotnet test --filter "FullyQualifiedName~BootstrapOriginScopedTests"` — `TenantOrigin_BootstrapBypassAbsent`, `OperatorOrigin_BootstrapAccepted`, `UnknownOrigin_PassthroughAbsent` green.
-- [ ] AC3 — Session entries minted on accept carry `TenantID`/`TenantSlug` — xunit asserts on `AdminSessionEntry.TenantID == record.TenantID` (via a `MintSessionAfterAccept` shim). Pass bar: `dotnet test --filter "FullyQualifiedName~SessionEntry_CarriesTenantBinding"`.
-- [ ] AC4 — MapError remap: parameterized case over `PermissionDenied`/`NotFound`/`FailedPrecondition` → generic 404 body equal to fixture; `Unauthenticated` → 401 preserved. Pass bar: `dotnet test --filter "FullyQualifiedName~MapError"` green.
-- [ ] AC5 — Enrollment relay: `POST /v1/invitations/{token}/enroll/start`:
-  - happy relay to stubbed Signal (mock channel): bytes-in/bytes-out; duration in ms; response content-type passthrough as `application/json`;
-  - backend-unavailable → `503 {"code":"upstream_unavailable", …}` with zero relay side effects;
-  - slug present on the route but tenant origin absent → the response is `404` without touching Signal;
-  - consumed token (by accept) does NOT block subsequent enroll calls (enroll is pre-accept per the page contract);
-  - per-IP partition budget reached → accept-gate's 429 semantics.
-  Pass bar: `dotnet test --filter "FullyQualifiedName~EnrollRelay"` (≥5 cases) identical-to-gateway behavior.
-- [ ] AC6 — Denial-path audit: slug mismatch on a journey mutation writes exactly one row to the `InMemoryAdminAcceptDenialSink` with class `TenantJourneySlugMismatch`; xunit asserts via fake.
-- [ ] AC7 — Bootstrap operator leg unbroken: `Bootstrap_*` suite stays green as-is, count 11, no renames, no expected-value edits.
+- [ ] AC1 — `/v1/tenants/{slug}` for the bound tenant returns 200 + detail; for any other slug path returns byte-identical generic 404 (literal fixture equality, two emitters pinned: `Fail(…)` handler path and `MapError` remap both emit it). Pass bar: `dotnet test --filter "FullyQualifiedName~TenantJourneyContract.Mismatch_404"` green with byte-equality asserts.
+- [ ] AC2 — The 9-route bearer-bypass is dead on the tenant origin (no request shape using `Authorization: Bearer …` reaches the core with that bearer on a tenant origin — it may carry a session; it may not bypass); operator origin unchanged. Pass bar: `dotnet test --filter "FullyQualifiedName~BootstrapOriginScopedTests"` — `TenantOrigin_BootstrapBypassAbsent`, `OperatorOrigin_BootstrapAccepted`, `UnknownOrigin_PassthroughAbsent` green.
+- [ ] AC3 — `POST /v1/invitations/{token}/enroll/start`: relay to stubbed Signal; bytes in/out; does not consume the token (after relay, `ACCEPT` still succeeds); per-IP/per-token limiter posture identical to accept; CSRF double-submit discharges; backend failure → 503 + no consume; unknown origin → 401 `{"error":"unauthenticated"}`; slug/status/plan params absent — no `{slug}` on this route. Pass bar: `dotnet test --filter "FullyQualifiedName~EnrollRelay"` green (≥6 cases including `RelayDoesNotConsumeToken`, `Origin_Absent_401`).
+- [ ] AC4 — Session entries (accept-time) carry `TenantID` == accept record `tenant_id` and `TenantSlug` == accept response `tenant_slug`. Pass bar: `dotnet test --filter "FullyQualifiedName~SessionEntry_CarriesTenantBinding"` green.
+- [ ] AC5 — `MapError`: `PermissionDenied|NotFound|FailedPrecondition` → generic 404 body IDENTICAL text to fixture; `Unauthenticated` → `401`; catch-all `502`. Pass bar: `dotnet test --filter "FullyQualifiedName~MapError"` (≥5 parameterized cases).
+- [ ] AC6 — Denial-path audit: slug-mismatch denial writes exactly one row to the in-memory sink with `IdentityClass = "authenticated_tenant_admin"` and `TokenHash = SHA256(session.SessionId)`; class `TenantJourneySlugMismatch`. Pass bar: `dotnet test --filter "FullyQualifiedName~DenialAudit_SlugMismatch"` green.
+- [ ] AC7 — Bootstrap operator leg byte-identical: `dotnet test --filter "FullyQualifiedName~Bootstrap"` green; 11 facts unchanged; AC5 (this child) changes the envelope for the same codes and introduces a new fixture file — neither affects the operator bootstrap suite.
+- [ ] AC8 — Operator leg assertion absent: an operator-origin forward for any `/v1/tenants/*` route does NOT carry `x-tenant-assertion` metadata, and core sees none — verified via stubbed `ITenantJourneyBackend` recording `ForwardContext` and asserting `Caller.HasCredentials == false` on the tenant-assertion leg. Pass bar: `dotnet test --filter "FullyQualifiedName~OperatorLeg_NoTenantAssertion"` green.
+- [ ] AC9 — Slug-mismatch envelope == unknown-slug envelope (byte equality with literal fixture). Pass bar: same filter as AC1 green, with strict equality of the two bodies (not just status).
+- [ ] AC10 — Relay denial-path audit: 404 (unknown/expired/consumed) on a relay call writes one sink row with `IdentityClass = "anonymous_invitee"`; 429/503 do too; no token values logged. Pass bar: `dotnet test --filter "FullyQualifiedName~DenialAudit_OpaqueRelay"` green.
 
 ## Implementation details
 
-- The session binding: `AdminSessionEntry` record sized `TenantID`, `TenantSlug` (first-class members; read-only init; operator origin sets `""`).
-- The slug compare helper: `AssertSlugMatchesSession(context, slug)` — identical byte fixture for all journey handlers that take `{slug}`; the denial writes one denial-sink row and returns 404-identical body.
-- The enroll relay lives at `AdminEdgeEndpoints` new handler `HandleEnrollRelay(...)`; `{*path}` catch-all already yields the shape since the relay route is declared before it in the same mapping tree (same pattern as the accept gate's route-under-`/v1/invitations/`); enforcement of `/v1/invitations/` prefix does all origin scoping between the accept gate and the relay (the two ride one Upstream/tenant gate family).
-- Wire SHA: the relay mints its own opaque bytes from Signal only — never generates, never mutates, never stores.
-- The ticket carries the ops-side mint of the **assertion** to `TKT-352b`? No — the mint lives here (D3 "ops mints"). Mint via `authz.MintBootstrapCredential`-family? No — a second mint in ops would fork keys. Decision: ops `HS256` key from new env `CSPRNG_TENANT_ADMIN_ASSERTION_SECRET` (the ops secret feed); if unset, in `CSPRNG_*_INSECURE_DEV=1` the mint yields a constant `dev-admin-assertion-insecure-dev` (logged, never production).
-  - Ops attaches `x-tenant-assertion: <assertion>` on its outbound hop to core — never on any browser-facing call (ops strips it).
-  - The assertion carries: `purpose:"csprng.tenant-admin"`, `aud:"tenant-admin-journey"`, `iss`: env allowlist single-pin (`CSPRNG_TENANT_ADMIN_ASSERTION_ISSUER`, default `csprng-ops`), `tid`: record.TenantID, `sub`: record.Email (normalized), `tenant_slug`: record.TenantSlug, `role`: record.Role, `exp`/`iat`/`jti` (jti TTL 5 min; no cross-call replay).
-  - The slug-binding compare cited above uses session fields (authoritative), not the assertion (assurance redundancy; no second parse on the hot path).
-- CSRF: the relay rides the same double-submit rule as the accept POST (every non-safe method except health) — this child lands the route; the admin splice (TKT-352c) adds the echo header.
+- The slug-compare helper lives in `AdminEdgeMiddleware.cs` — `RequireMatchingTenant(context, slug)` — one call per handler; writes sink row on mismatch; returns bool; handlers `return Results` 404 on false (the pinned fixture).
+- The byte-fixture lives as `const string Generic404Body` (UTF-8, no BOM) and `const string Generic404ContentType = "application/json"`; asserted in xunit by byte-equality at both emitters.
+- The minting helper `MaybeMintAssertion(context, out var token)` — mint only when (a) `session != null` AND (b) `session.TenantID.Length > 0` AND (c) request is a journey-RPC forward — decision log cites.
+- Assertion signing: one HS256 `HMACSHA256` over a compact `{header.payload}.signature`; header `alg = HS256, typ = JWT`; `kid` pinned `csprng-ops-v1`.
+- The relay tests use a fake `OpaqueAuthServiceClient` — do not hit the real Signal in unit tests; live call verified only on the venue acceptance pass after this child lands.
+- The accept-gate routing shape already dispatches `/v1/invitations/*` to `/v1/invitations/start-registration` class paths by precedence — verify by `curl -X POST …/enroll/start` with any JSON; per-IP budget is shared with accept (by decision, not by scope creep).
+- Added integration contact: `/v1/invitations/{token}/enroll/start` rides `/v1/invitations/` prefix — same `AdminAcceptPaths.InviteEntryPrefix` — plus `CsrfMiddleware` requires the double-submit same as `accept`.
 
 ## Plan
 
 1. Cut this child; promotion pre-flight (backend-lead + security read-only lanes).
-2. Implement; commit granularly (predicates → binding → relay → tests); `Refs: TKT-352a`.
-3. Promote to done; update parent table in the same commit.
+2. Implement; commit granularly (predicates → binding → 404 envelope fixture → relay → mint → tests); `Refs: TKT-352a`.
+3. Promote to done; parent table update in same landing commit.
 
 ## Decision log (reasoning required)
 
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
-| 2026-11-12 | Tenant predicate returns `false` on the tenant origin (never bypass) | D4/D13 pin this; sibling class of bug (the live bootstrap-bearer bypass at HEAD) blocked by the ruling; fallback-to-passthrough on unknown origin is the exact hole behind the live incident | `403 forbidden` on tenant origin (rejected: over-introduces a new denial class; ADR pins 401/404); letting bearer through but stripping it inside the handler (rejected: relays untrusted bytes to core (defense in depth at the wrong layer) |
-| 2026-11-12 | Slug compare is a session-vs-path match, ordinal | The mint records the slug from the accept response — immutable routing truth; the ask covers only the invitation's destination tenant | Validate slug by re-resolving at each call (rejected: new failure class); skip compare for operator origin (rejected: operator paths have no slug semantics in this ticket) |
-| 2026-11-12 | Byte-identical 404 for mismatch | D3 no-oracle invariant is literally byte equality at the envelope level; any laxer assert re-opens the leak | Status-code-only (rejected: leaks timing/text differences); 403 mismatch (rejected: D3 pins 404 shape) |
-| 2026-11-12 | Enroll relay = thin frame-passthrough, no parse, no consume | "Validates the boundary; core decides the domain" (ADR-027) — ops proves no custody; D13 pins a relay role; a parse adds blind bytes to the edge and a new attack class | ops-side full PAKE verification (rejected: duplicates Signal; custody split) |
-| 2026-11-12 | `x-tenant-assertion` is attached at ops outbound and never forwarded to clients | Mesh-internal capability; binding under D3 pin; no browser-cookie, no log, no persist | Reuse of `authorization` header slot (rejected: confuses with bootstrap/consumer push; operator wizard path must not regress) |
+| 2026-11-12 | Tenant origin ignores the bootstrap bypass entirely — predicate returns `false` | The live bootstrap-bearer bypass is the exact hole the ADR remedied; any softer treatment fails D4 | Drop bearer+fall through to standard path (chosen); a 403 on tenant origin (rejected: dishonest; ADR pins 401/404); leak bearer to core with strip (rejected: core cannot verify it correctly anwyay) |
+| 2026-11-12 | Enroll relay = thin frame-passthrough, no parse, no shape extraction beyond byte length | ops charter — validates boundary; core/signal decide the domain — and D13 pins relay role | ops-side verifier (rejected: duplicates Signal authority) |
+| 2026-11-12 | `x-tenant-assertion` minted at forwarding time at the tenant forward seam | Binders: only when (session bound AND tid present) — no mint on anonymous/operator hops — the alternative (mint at accept) would require storing the assertion until expiry (9-slice memory; denial of guarantee mint is single-shot); HOWEVER the session entry already re-stores the subject on every forward — anchor_founder mint-time re-verify per D3 ("minted only under a validated session") — implementer reads the implementer's beefing interface at cut time and records it in the Decision log | Mint at accept (rejected: extends custody and forces re-mint story on restart) |
+| 2026-11-12 | `x-tenant-assertion` HS256 shared secret, never the bootstrap secret | Keys must differ by purpose; the ADR pins single-purpose; purpose gating gives same secret class separation; role of Transit RS256 stays Deferred | Reuse bootstrap Transit (rejected: purpose confusion knob, poor key rotation independently) |
+| 2026-11-12 | `Flow`: `x-tenant-assertion` never rides HTTP to a browser | Requested; bytes carry tid/email — a leak of tid in a logged header is low-risk but unnecessary; minimum crossing | Authorization bearer with tid claim (rejected: consumers see it too) |
+| 2026-11-12 | Relay token authorization = TryView-style unknown/expired/consumed → 404; no relay call issued | The client invariants pin: relay happens pre-accept; after accept, a reload mints a new link or the accept page is the end; consumed replay is a re-registration attack class | Relay allows consumed replays (NEW decision rejected by this cut: re-registration/rollover is outside the frozen contract) |
+| 2026-11-12 | Relay denial-path audit: relay 404/429/503 rows ride the invite-denial sink with `anonymous_invitee`; classified tenant-admin mismatch rides with `authenticated_tenant_admin` | One sink family, one discipline — mirror of accept-entry; no new durable store | New "OpaqueRelay" audit class (rejected: same blast pattern the accept-path discipline already handles, avoid proliferation) |
 
 ## Files touched
 
-`apps/ops/AdminEdge/{AdminEdgeApplicationBuilderExtensions.cs, AdminEdgeMiddleware.cs, AdminSessionStore.cs}` (split `AdminEdgeEndpoints` into `AdminEdgeEndpoints.cs` when file held > ~400 lines), `apps/ops/TenantJourney/{TenantJourneyEndpoints.cs, TenantJourneyService.cs}`, `apps/ops/{gen/*OpaqueGrpc.cs, TenantJourney/OpaqueRelay.cs}`, `apps/ops/Tests/{OpaqueRelayTests.cs, TenantJourneyContract.cs, BootstrapOriginScopedTests.cs}`, `docs/tickets/TKT-352a-tenant-admin-ops-enforcement-seam.md`.
+`apps/ops/AdminEdge/{AdminEdgeEndpoints.cs, AdminEdgeApplicationBuilderExtensions.cs, AdminEdgeMiddleware.cs, AdminSessionStore.cs}`, `apps/ops/TenantJourney/{TenantJourneyEndpoints.cs, TenantJourneyService.cs, TenantJourneyGrpcBackend.cs, TenantSessionMint.cs (new)}`, `apps/ops/gen/OpaqueGrpc.cs`, `apps/ops/Tests/{OpaqueRelayTests.cs, TenantJourneyContract.cs, BootstrapOriginScopedTests.cs, Fixtures/…}`, `docs/tickets/TKT-352a-tenant-admin-ops-enforcement-seam.md`
 
 ## Audit
 
 | Date | Phase | Reviewer | Verdict | Commits | Notes |
 | ---- | ----- | -------- | ------- | ------- | ----- |
-| 2026-11-12 | Cut | architect | n/a (draft) | — | Child of TKT-352; dispatch after promotion pre-flight (two read-only lanes). |
+| 2026-11-12 | Cut | architect | n/a (draft) | — | Promotion pre-flight owed before dispatch; child of TKT-352. |
 
 ## Verification
 
-To be filled on landing. Minimum: targeted filter bars per AC green; a byte-equality assert recorded; venue run (token+accept+journey GET) reproducible with the reported request id and trace files.
+To be filled on landing. Minimum: targeted filter bars per AC green; the venue run (mint→accept→/v1/tenants/ggwp → 200 + tenant payload) reproduces on the dev venue; byte-equality on the 404 body captured in xunit evidence and reported in `## Audit` at close.
