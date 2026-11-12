@@ -48,7 +48,7 @@ Live money movement on Stripe with a safe stub-to-live path: deposits authorize/
 
 ## Acceptance criteria
 
-- [ ] TKT-156a `done` (port + dev-fake + contract suite, no live creds).
+- [x] TKT-156a `done` (port + dev-fake + contract suite, no live creds).
 - [ ] TKT-156b `done` (Stripe adapter live in staging-testmode, webhook dedup, contract suite green on both).
 - [ ] TKT-156c `done` (stub decommissioned, prod boot-gated, first live transaction verified + rollback exercised or documented).
 - [ ] No phase started before its predecessor's ACs were met (sequencing audit in child decision logs).
@@ -56,6 +56,12 @@ Live money movement on Stripe with a safe stub-to-live path: deposits authorize/
 ## Verification
 
 <Ticket-group only: `git show --stat` of the draft commit; per-phase evidence lives in children.>
+
+## Audit
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-11-12 | backend-lead (closer of TKT-156a) | Child TKT-156a closed at commit `929a8b2f704a37dec635912a01cd573d538fabe9` (`feat(payments): payment port + deterministic dev-fake`); parent AC1 flipped `- [ ]` → `- [x]` in the same close commit; README index row `open` → `done` mirrored | Child row 1 (TKT-156a) is `done` — close verdict `CLOSE — grade A carries` (QA-stage code review 2026-11-06, backend-lead). NOTE (append-only record, no row rewritten): this parent carries NO `## Child map` table — the phase sequencing lives in `## Plan` (a → b → c) and the close bars live in `## Acceptance criteria`; the child-map flip requested for this close is discharged by this Audit row plus the AC1 tick, not by an added Child-map table (inventing one now would retro-fit structure the ticket never had). Child TKT-156b (Stripe adapter) and TKT-156c (cutover) remain `draft`; this parent stays `draft` — it closes only when 156b and 156c are done. Caveat inherited from the child close (recorded, not waived): the child's repo-wide `go test -tags=devfake ./...` bar is foreign-lane red (`internal/server`, dirty sibling-lane test files) and was closed with that caveat on the ticket's Audit row; the child's payments package is green and untouched. TKT-156b sequencing also gated by the 2026-11-12 user ruling (TKT-156d re-framed behind 156b; stripe-mock substitution deferred) — see `docs/sessions/2026-11-12.md`. |
 
 ## Risks / open questions
 
