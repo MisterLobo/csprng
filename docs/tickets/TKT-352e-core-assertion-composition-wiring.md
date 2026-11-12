@@ -5,8 +5,8 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** backend, security
-- **Status:** draft
-- **Responsible agent:** architect
+- **Status:** open
+- **Responsible agent:** general
 - **Agents (lifecycle):** architect (author/cutter, 2026-11-12); (pending) implementer; (pending) testing; (pending) security (QA static); (pending) backend-lead (QA code review — touches tenant the authz gate wiring, full floor); (pending) backend-lead (closer)
 - **Created:** 2026-11-12
 - **Linked sessions:** `docs/sessions/2026-11-12.md`
@@ -28,7 +28,7 @@ Venue evidence (dev venue, 2026-11-12 ~12:44 and post-bounce): `GET /v1/tenants/
 ## Scope
 
 - In scope:
-  - `apps/core/internal/server/server.go` — at the composition root, after `enrollWire` resolution (~`:1348-1370`) and before the journey registration (`:1412`), build and set on `JourneyGRPCServer`:
+  - `apps/core/internal/server/server.go` — at the composition root, after `enrollWire` resolution (~`:1348-1375`) and before the journey registration (`:1412`), build and set on `JourneyGRPCServer`:
     1. `TenantAssertionDirectory: tenantDir` — the SAME `authz.TenantDirectory` (`NewBunTenantDirectory(bunDBHandle)` at `:1162`) the rest of the service resolves tenants from. One directory per process, consistent with TKT-291/ADR-005.
     2. `TenantAssertionIndexer: enrollWire.BlindIndex` — the production Transit HMAC seam built by `newBlindIndexer()` inside `newEnrollmentWiring` (`enrollment_wiring.go:230`), type `authz.BlindIndexer` (`BlindIndexEmailLookup`). If `enrollWire` or `BlindIndex` is nil, leave `TenantAssertionIndexer` nil — the gate stays fail-closed (exactly the nil-wired posture, now by explicit choice and recorded as a deployment state, never a partial wire).
     3. `TenantAssertionAnchors: castRepo` — `*authz.BunMembershipRepository` from `repo` (`deps.MembershipRepository` or `NewBunMembershipRepository(db)`), assigned via the guarded type-assert `if bunRepo, ok := repo.(*authz.BunMembershipRepository); ok {` (precedent: `enrollment_wiring.go:257`); otherwise nil (fail-closed).
@@ -54,7 +54,7 @@ Venue replay (after compose lands and the venue rebuilds `./tmp/core` on file ch
 Concrete steps for the implementer (sufficient to implement without inventing contract decisions):
 
 1. Open `apps/core/internal/server/server.go`. Locate `enrollWire := deps.Enrollment` (`:1348`) and the journey registration call (`:1412`). The new code is a small block between them.
-2. After the `enrollWire != nil` block (i.e. after line `:1370` close-brace, after the solo Sink comment block, before `recordSvc` is referenced or before the journey registration — exact placement in the same scope where `tenantDir`, `enrollWire`, `repo` are all in scope and any block-scoped nil-checks like `dbErr` do not leak), build the four wirings:
+2. After the `enrollWire != nil` block (i.e. after the `if enrollWire != nil {` block closes (`server.go:1375`), before the `signalv1.RegisterOpaqueRecordServiceServer` line — exact placement in the same scope where `tenantDir`, `enrollWire`, `repo` are all in scope and any block-scoped nil-checks like `dbErr` do not leak), build the four wirings:
 ```go
 // TKT-352e / ADR-041 D3: the production composition-root wiring of the
 // tenant-assertion carrier seams (deferred by TKT-352b, row 2026-11-12).
@@ -133,4 +133,8 @@ To be filled per AC4 — venue replay after the venue rebuild with the wiring in
 
 | Date | Phase | Reviewer | Verdict | Commits | Notes |
 | ---- | ----- | -------- | ------- | ------- | ----- |
-| 2026-11-12 | Cut | architect | n/a (draft) | — | Parent composition-root slice cut after the venue 503 root-caused to the nil-wired seam set in production registration (`server.go:1412`); pre-flight owed before promotion. |
+| 2026-11-12 | Cut | architect | n/a (draft) | — | Parent composition-root slice cut after the venue 503 (tree-guaranteed nil-seam fail-closed, consistent with the observed 503 — the venue log class was never captured) to the nil-wired seam set in production registration (`server.go:1412`); pre-flight owed before promotion. |
+| 2026-11-12 | Promotion pre-flight — security (lane) | pass 1 REQUEST-CHANGES (B−; one fix of four) → pass 2/3 ACCEPT (roles-leg checked-assertion fix `4f5cbe7d`, Scope-item-4 line self-contained at `3998260c`; compile risk verified gone against the tree) | — | Findings recorded; composition-only posture binding |
+| 2026-11-12 | Promotion pre-flight — backend-lead (lane) | ACCEPT (B+; four docs findings, all applied `3998260c`) | — | ACs mechanically checkable; gate PASS-WITH-FINDINGS; no From-scratch review else |
+| 2026-11-12 | Promote draft → open | architect | — | — | Dual ACCEPT; dispatch queued for `general` implementer (Go), per pin |
+| 2026-11-12 | AC4 red for class (b) (verifier-config refusal, e.g. foreign CSPRNG_TENANT_ADMIN_ASSERTION_ISSUER) or class (c) (membership store error) produces the identical 503 without ever exercising the Gate success path — recorded here as a decision the implementer and closer must honor | The nil-gate Unavailable (class a) is fail-closed by the wiring itself; class (b)/(c) is pre-existing behavior unchanged by this ticket and untestable until the venue replay. AC4 files the exact class with evidence; closure pauses and a bounded follow-up step is required — the ticket never yields to closure on a red venue bar | Replay failure = reattempt loop (rejected: an unverified AC4 can never masquerade as done); widen the gate to report class distinctions (rejected: gate is landed grade A and byte-frozen by pin) |
