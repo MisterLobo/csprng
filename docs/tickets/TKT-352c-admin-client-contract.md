@@ -36,7 +36,7 @@ At HEAD `apps/admin/src/app`: bearer call sites are `/onboarding/*` only (organi
   - **Quarantine — `apps/admin/src/lib/bootstrap-tenant-journey/api.ts` (new)**:
     - Holds every export the `/onboarding/*` wizard calls with `bearer`: `createTenant`, `completeTenant`, `retryTenant`, `getTenant`, `patchTenant`, `getStatus`, `listInvitations`, `createInvitation` — **exactly the set the wizard consumes** — via one private `request()` replica tailored to the bootstrap pattern (attaches `Authorization: Bearer` from `getBootstrapCredential()` verbatim).
     - The underlying shared constants/regex/escape helpers are re-imported from `tenant-journey/api.ts`, not duplicated.
-    - `bootstrap-tenant-journey/api.ts` is the ONLY file importing `getBootstrapCredential`. It re-exports the full wizard-consumes verb set with identical signatures — `createTenant`, `completeTenant`, `retryTenant`, `slugAvailable`, `getTenant`, `patchTenant`, `getStatus`, `listInvitations`, `createInvitation` — with bearer attached at every call, and module-level `import { getBootstrapCredential }`. It specifically **re-exports nothing that does not exist at HEAD**: the first-admin payment pair (`createPaymentSetupIntent`, `savePaymentMethod`) is NOT in the tree and ships only with the first-admin credentialing slice, strictly on `tenant-journey/api.ts` (session-cookie path, b2.org_admin — see ADR-041 D3/D4) when that slice lands.
+    - `bootstrap-tenant-journey/api.ts` is the ONLY file importing `getBootstrapCredential`. It re-exports the full wizard-consumes verb set with identical signatures — `createTenant`, `completeTenant`, `retryTenant`, `slugAvailable`, `getTenant`, `patchTenant`, `getStatus`, `listInvitations`, `createInvitation` — with bearer attached at every call, and module-level `import { getBootstrapCredential }`. It specifically **re-exports nothing that does not exist at HEAD**: the first-admin credentialing verbs (the money-capture pair) are NOT in the tree and ship only with the first-admin credentialing slice, strictly on `tenant-journey/api.ts` (session-cookie path, b2.org_admin — see ADR-041 D3/D4) when that slice lands.
   - Sprint-move list for `/onboarding/*` imports to the new module: `organization/page.tsx` (org create — `createTenant`), `team/page.tsx` (`listInvitations`, `createInvitation`), `billing/page.tsx` (`getTenant`, `patchTenant`), `complete/page.tsx` (`getStatus`, `completeTenant`, `retryTenant`).
   - `/settings/*`, `/accept/*`, `/onboarding/*` specs import paths remain stable; jest module-names point at the new module.
   - `/settings/*` untouched.
@@ -76,7 +76,7 @@ At HEAD — `admin-surface-never-calls-gateway` fails at assert (ii) (the litera
 ## Acceptance criteria
 
 - [ ] AC1 — Source gate (`! grep -rn -E "NEXT_PUBLIC_GATEWAY_URL|gatewayBase|gatewayHostname|/api/v1/auth/enroll|x-tenant-assertion" apps/admin/src apps/admin/next.config.js apps/admin/package.json apps/admin/.env --exclude-dir=node_modules --exclude-dir=.next`) prints nothing (`! grep` exits 0 when grep finds nothing; class-scope is explicit). Pass bar: exit 0.
-- [ ] AC2 — PATCH auto-mints `Idempotency-Key` when the caller supplies none. Pass bar: jest case `api.spec.ts — PatchAutoMintsIdempotencyKey` green.
+- [ ] AC2 — PATCH auto-mints `Idempotency-Key` when the caller supplies none — exercised via `patchTenant` (the only PATCH verb at HEAD). Pass bar: jest case `api.spec.ts — PatchAutoMintsIdempotencyKey` green.
 - [ ] AC3 — The auto-mint covers `PUT|PATCH|DELETE` in the shared helper. Pass bar: one jest case (drop PUT/DELETE from the call-site bar — no public verb issues them; the helper is shared code and is tested at the seam).
 - [ ] AC4 — Every request from `lib/tenant-journey/api.ts` and `lib/bootstrap-tenant-journey/api.ts` carries `x-request-id` (fresh when absent, caller-supplied when present). Pass bar: three jest cases green (GET, PATCH, POST via `patchTenant`).
 - [ ] AC5 — `tenant-admin-calls-never-send-authorization` — spec iterates the EXACT exported verb set of `lib/tenant-journey/api.ts` at the moment this ticket lands (literal snapshot: `getTenant`, `patchTenant`, `getStatus`, `listInvitations`, `createInvitation` — the tenant-admin leg, exactly these five; a snapshot test in this spec file pins the literal set so drift fails loud) through `installFetch` calls; headers swept; no `Authorization`/`Bearer` value anywhere in any call; the same spec asserts the new module `lib/bootstrap-tenant-journey/api.ts` carries `Authorization: Bearer` on its throwaway verbs (`createTenant`, `completeTenant`, `retryTenant`, `slugAvailable`, `getTenant`, `patchTenant`, `getStatus`, `listInvitations`, `createInvitation` — all nine). Pass bar: named jest spec `TenantJourneyApi_NeverSendsAuthorization` green (exits 0).
@@ -88,13 +88,13 @@ At HEAD — `admin-surface-never-calls-gateway` fails at assert (ii) (the litera
 
 ## Implementation details
 
-- `bootstrap-tenant-journey/api.ts` re-exports the same eight verbs with identical signatures — `api.spec.ts` for that module covers exactly the bearer-set paths (`expect(fetchMock).toHaveBeenCalledTimes(N)` per verb), no cross-assertion against `tenant-journey/api.ts`.
+- `bootstrap-tenant-journey/api.ts` re-exports the same nine verbs with identical signatures — `api.spec.ts` for that module covers exactly the bearer-set paths (`expect(fetchMock).toHaveBeenCalledTimes(N)` per verb), no cross-assertion against `tenant-journey/api.ts`.
 - `x-request-id` mint: `typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : …` — the same idiom as `newIdempotencyKey()`; caller-wins documented.
 - The `request` helper stays module-private — the spec exercises the exported surface (no new API).
 - `document.cookie` read for `csprng.tenant.csrf` on the enroll-relay call mirrors the accept POST's helper.
 - The `next.config.js` comment block is rewritten to describe the admin-edge discipline: "every call is same-origin `/v1/*` to ops; never gateway-relative; the rewrite set contains exactly one entry".
 - Quirks preserved: `Idempotency-Key` for `bootstrap-tenant-journey/*` does not exist in this ticket (wizard requests already re-use wizard-specific keys at call sites); out-of-band is out of scope.
-- Exemption inventory: GET: `x-request-id` only; enroll relay: `X-CSRF-Token` + `x-request-id` only; payment pair (first-admin): carries the same mint rules (unchanged from the existing rules; not exercised in tenant-admin tenant scope).
+- Exemption inventory: GET: `x-request-id` only; enroll relay: `X-CSRF-Token` + `x-request-id` only; payment pair (first-admin, not yet in tree): named in the ADR reserved for first-admin; no pin here beyond this row and the ADR implementation rows — rules unchanged by this ticket.
 
 ## Plan
 
