@@ -631,7 +631,7 @@ public static class TenantJourneyEndpoints
         }
 
         var founderIdentity = AdminInviteAcceptService.FounderIdentityFor(record);
-        var session = sessions.Create(AdminSurfaceOrigin.Tenant, founderIdentity);
+        var session = sessions.Create(AdminSurfaceOrigin.Tenant, founderIdentity, record.TenantId, accepted.TenantSlug, record.Role, record.Email);
         AdminSessionCookies.Append(context, edgeOptions, AdminSurfaceOrigin.Tenant, session);
 
         audit.Record(new AdminJourneyAuditRecord(

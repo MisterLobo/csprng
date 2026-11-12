@@ -31,6 +31,23 @@ public sealed class AdminSessionEntry
     /// <summary>CSRF token bound to this session (sync-token pattern — D6(c)).</summary>
     public required string CsrfToken { get; init; }
 
+    /// <summary>
+    /// Bound tenant id (ADR-041 D3 items 1–2; TKT-352a). Empty on the
+    /// operator leg (cross-tenant by job function, no binding); non-empty on
+    /// tenant-origin sessions minted at accept. Never parsed out of
+    /// <see cref="Identity"/> — the structured field is the binding.
+    /// </summary>
+    public string TenantID { get; init; } = string.Empty;
+
+    /// <summary>Bound tenant slug (ordinal-compared against path slugs; see RequireMatchingTenant).</summary>
+    public string TenantSlug { get; init; } = string.Empty;
+
+    /// <summary>The invite's bound role at accept time (tenant-origin only; empty on the operator leg).</summary>
+    public string Role { get; init; } = string.Empty;
+
+    /// <summary>The invite's bound, normalized email at accept time (tenant-origin only; empty on the operator leg).</summary>
+    public string Email { get; init; } = string.Empty;
+
     public DateTimeOffset CreatedAt { get; init; }
 
     /// <summary>Sliding expiry — renewed on each authenticated request (D6(c) renewal).</summary>
@@ -56,7 +73,26 @@ public sealed class AdminSessionStore
     }
 
     /// <summary>Mints a server-side session for the identity on the given origin. The caller has already authorized the ceremony.</summary>
-    public AdminSessionEntry Create(AdminSurfaceOrigin origin, string identity)
+    public AdminSessionEntry Create(AdminSurfaceOrigin origin, string identity) =>
+        Create(origin, identity, string.Empty, string.Empty, string.Empty, string.Empty);
+
+    /// <summary>
+    /// Mints a server-side session bound to a tenant (TKT-352a): the accept
+    /// ceremony stamps the invite record's facts (<paramref name="tenantId"/>,
+    /// <paramref name="tenantSlug"/>, <paramref name="role"/>,
+    /// <paramref name="email"/>) so the tenant-forwarding seam can mint the
+    /// D3 assertion without re-deriving them from the unstructured
+    /// <c>tenant:{tid}:{email}</c> identity prefix (rejected by ADR-041 D3).
+    /// Operator-leg callers use the 2-arg overload (all binding fields
+    /// default to <c>""</c>).
+    /// </summary>
+    public AdminSessionEntry Create(
+        AdminSurfaceOrigin origin,
+        string identity,
+        string tenantId,
+        string tenantSlug,
+        string role,
+        string email)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(identity);
         var now = DateTimeOffset.UtcNow;
@@ -65,6 +101,10 @@ public sealed class AdminSessionStore
             SessionId = NewToken(),
             Identity = identity,
             CsrfToken = NewToken(),
+            TenantID = tenantId,
+            TenantSlug = tenantSlug,
+            Role = role,
+            Email = email,
             CreatedAt = now,
             ExpiresAt = now.Add(_options.SessionLifetime),
             LastAccessedAt = now,
