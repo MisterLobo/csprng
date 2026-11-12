@@ -1,6 +1,6 @@
 # ADR-012: Entitlement matrices — per-layer ownership (platform capability vs tenant reselling)
 
-- **Status:** proposed
+- **Status:** reviewed
 - **Tags:** backend, security, access-control
 - **Date:** 2026-09-07 (authored) · **Re-scoped:** 2026-11-12 — this revision supersedes the 2026-09-07 text wholesale; see D5 and the 2026-11-12 Decision-log rows
 - **Linked ticket:** `docs/tickets/TKT-355-entitlement-matrix-adr-rescope.md`
@@ -242,6 +242,8 @@ The rubric (`docs/adr/README.md` → *The review rubric and the round cap*) grad
 | D — Alternatives | every rejection carries its date and its reason (the five above); no reason-free row |
 | E — Deferred | every open row carries owner, blocks and trigger (D-1…D-20); nothing implicit |
 | F — Exposure | fail-closed throughout; the exposure windows that exist (no gate built; Enterprise SSO admission unenforced; metering buffer loss on process death) are stated, owned and triggered — never papered over |
+
+| 2026-11-12 | **Supervisor (promotion)** | **REVIEWED** | **Promoted to `reviewed` by the Supervisor on 2026-11-12 under `docs/adr/README.md` (rule: "On ACCEPT, promote the ADR to `reviewed`"). Both reviewers returned ACCEPT at Revision (this) re-scope: security round 1 — **ACCEPT, grade B−** (house floor B−, `455afc61a63cb668e3a113e80cbbf1f41f7e5c25`, 2026-11-12); backend-lead round 1 — REQUEST-CHANGES at grade B− (`08586a6afa45176258a590a603d3de7a7a099bd3`, 2026-11-12), findings folded in `e1910cae364681c965d495b31f5fcd2a0f25a5db`, and its delta re-review returned **ACCEPT, grade A−** (`c3b1818c327f10996fabd91cecb88d50f5687e8b`, 2026-11-12). The citation-truth repair pass named by both verdicts' non-blocking findings is discharged by `e1910cae` (STALE `sfu_minutes_per_month` restated to HEAD truth; the payment-path clause struck from D3 with its reasoning recorded in the fixup decision-log row; D2/D3 attribution-vs-ceiling split pinned; D-14…D-20 added for the unowned rows incl. backend-lead + devops-lead + 30s default flush pin; D8 carrier class stated both places; D-12 pinned to tenant-side `verified_placement` only). Residual, recorded as non-blocking and NOT deepened: (a) D-14's trigger cell names two triggers in one cell; (b) security's open notes — the D6 audit carrier (`platform_audit_log` exists at HEAD; `apps/core/internal/audit/platform_logger.go`) route to the promotion act or next amendment; no Deferred row owns the entitlement-enforcement build itself yet — the build surface route to the same act; (c) the round-1 citation nits and two unfolded security-half notes remain recorded for the next amendment, not blocking. The fixup is additive-only (nothing renumbered; D1–D8 and D-1…D-13 stand intact). **`Status` is `reviewed`; acceptance is the user's alone; `reviewed` does not permit implementation.** |
 
 ## Decision log (append-only)
 
