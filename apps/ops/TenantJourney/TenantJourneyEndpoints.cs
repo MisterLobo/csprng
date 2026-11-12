@@ -732,11 +732,20 @@ public static class TenantJourneyEndpoints
         ILoggerFactory loggerFactory)
     {
         var origin = AdminSurfaceOrigins.ForHost(context.Request.Host.Host, edgeOptions);
-        if (origin is null || origin.Value != AdminSurfaceOrigin.Tenant)
+        if (origin is null)
+        {
+            // Unknown/unclassified origin: the fail-closed default — the
+            // same 401 shape the auth middleware renders (TKT-352a AC3).
+            return new RawBodyResult(
+                StatusCodes.Status401Unauthorized,
+                "{\"error\":\"unauthenticated\"}",
+                "application/json");
+        }
+        if (origin.Value != AdminSurfaceOrigin.Tenant)
         {
             // The relay lives on the tenant origin only (D8/D13). Unknown
-            // hosts are 401'd upstream in the auth middleware; this is the
-            // routing 404 for the operator origin (accept precedent).
+            // hosts are handled above; this is the routing 404 for the
+            // operator origin (accept precedent).
             return Results.StatusCode(StatusCodes.Status404NotFound);
         }
 

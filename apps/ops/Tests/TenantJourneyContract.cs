@@ -24,6 +24,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using CsPrng.Ops.AdminEdge;
 using CsPrng.Ops.TenantJourney;
+using CsPrng.Ops.Tests.Fixtures;
 using Grpc.Core;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -38,12 +39,31 @@ public sealed class StubJourneyBackend : ITenantJourneyBackend
 {
     public List<(string Method, object Payload, ForwardContext Ctx)> Calls { get; } = new();
 
+    /// <summary>Slug the stub reports from AcceptInvitation (the accept-flow response DTO).</summary>
+    public string AcceptSlug { get; set; } = "acme";
+
+    /// <summary>
+    /// Failure injection: when non-null for a method name, that method throws
+    /// the seeded JourneyBackendError instead of a canned response. Callers
+    /// reset to null in a finally. Not concurrency-safe by design — xunit
+    /// runs facts of a class sequentially.
+    /// </summary>
+    public void SetFailure(string method, JourneyBackendError error) => ThrowForMethods[method] = error;
+
+    public void ClearFailure(string method) => ThrowForMethods.Remove(method);
+
+    private readonly System.Collections.Generic.Dictionary<string, JourneyBackendError> ThrowForMethods = new(StringComparer.Ordinal);
+
     private const string TenantId = "11111111-1111-1111-1111-111111111111";
     private const string Stamp = "2026-11-04T00:00:00.000Z";
 
     public Task<T> InvokeAsync<T>(string method, object payload, ForwardContext ctx)
     {
         Calls.Add((method, payload, ctx));
+        if (ThrowForMethods.TryGetValue(method, out var seededError))
+        {
+            throw seededError;
+        }
         object result = method switch
         {
             "SlugAvailable" => new SlugAvailabilityResponse("acme", true, null, "24h"),
@@ -67,7 +87,7 @@ public sealed class StubJourneyBackend : ITenantJourneyBackend
             {
                 new InvitationView("inv-1", "dev@acme.example", "c.provider", "pending", Stamp, Stamp),
             }),
-            "AcceptInvitation" => new AcceptInvitationResponse(TenantId, "acme", "accepted"),
+            "AcceptInvitation" => new AcceptInvitationResponse(TenantId, AcceptSlug, "accepted"),
             _ => throw new JourneyBackendError(StatusCode.Internal, $"stub: unknown method {method}"),
         };
         return Task.FromResult((T)result);
@@ -91,6 +111,8 @@ public sealed class TenantJourneyContract : IClassFixture<WebApplicationFactory<
         Environment.SetEnvironmentVariable("ADMIN_OPERATOR_ORIGIN", "https://" + OperatorHost);
         Environment.SetEnvironmentVariable("ADMIN_TENANT_ORIGIN", "https://tenant.csprng.io");
         Environment.SetEnvironmentVariable("ADMIN_OPERATOR_ALLOWLIST", AllowlistedOperator);
+        Environment.SetEnvironmentVariable("CSPRNG_TENANT_ADMIN_ASSERTION_SECRET", "test-assertion-secret-insecure");
+        Environment.SetEnvironmentVariable("CSPRNG_TENANT_ADMIN_ASSERTION_ISSUER", "csprng-ops");
 
         _factory = factory.WithWebHostBuilder(builder =>
         {
@@ -120,6 +142,34 @@ public sealed class TenantJourneyContract : IClassFixture<WebApplicationFactory<
         using var scope = _factory.Services.CreateScope();
         var sessions = scope.ServiceProvider.GetRequiredService<AdminSessionStore>();
         return sessions.Create(AdminSurfaceOrigin.Operator, AllowlistedOperator);
+    }
+
+    private const string TenantHost = "tenant.csprng.io";
+    private const string TenantIdValue = "11111111-1111-1111-1111-111111111111";
+    private const string TenantInviteeEmail = "founder@acme.example";
+
+    private AdminSessionEntry TenantSession(string slug)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var sessions = scope.ServiceProvider.GetRequiredService<AdminSessionStore>();
+        return sessions.Create(AdminSurfaceOrigin.Tenant, "tenant:" + TenantIdValue + ":" + TenantInviteeEmail,
+            TenantIdValue, slug, "b2.org_admin", TenantInviteeEmail);
+    }
+
+    private static HttpRequestMessage WithTenantSession(
+        HttpRequestMessage request,
+        AdminSessionEntry session,
+        string host)
+    {
+        request.Headers.Remove("Cookie");
+        request.Headers.Add(
+            "Cookie",
+            $"{AdminSurfaceOrigins.TenantSessionCookieName}={session.SessionId}");
+        if (AdminEdgeHttp_IsStateChanging(request.Method.Method))
+        {
+            request.Headers.Add("X-CSRF-Token", session.CsrfToken);
+        }
+        return request;
     }
 
     private static HttpRequestMessage WithSession(
@@ -452,6 +502,314 @@ public sealed class TenantJourneyContract : IClassFixture<WebApplicationFactory<
             CreateRequest(HttpMethod.Get, "/v1/tenants/acme"));
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Console.WriteLine($"Passed {nameof(Unauthenticated_Returns401)}");
+    }
+
+    // ---------- TKT-352a: byte-pinned generic 404 + slug compare + assertion mint ----------
+
+    private static byte[] DecodeJwtSegment(string segment)
+    {
+        var normalized = segment.Replace('-', '+').Replace('_', '/');
+        switch (normalized.Length % 4)
+        {
+            case 2: normalized += "=="; break;
+            case 3: normalized += "="; break;
+        }
+        return Convert.FromBase64String(normalized);
+    }
+
+    private static JsonDocument DecodeJwtPayload(string jwt)
+    {
+        var parts = jwt.Split('.');
+        Assert.Equal(3, parts.Length);
+        return JsonDocument.Parse(DecodeJwtSegment(parts[1]));
+    }
+
+    private async Task AssertGeneric404FixtureAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(Generic404Fixture.ContentType, response.Content.Headers.ContentType?.MediaType);
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        Assert.Equal(Generic404Fixture.BodyBytes, bytes);
+    }
+
+    [Fact]
+    public async Task Mismatch_404_BoundTenant200_OtherSlugByteIdenticalGeneric404()
+    {
+        // AC1/AC9: for the bound tenant → 200; for any other slug → the ONE
+        // generic 404-style denial, byte-identical to the unknown-slug body
+        // from the MapError remap (and to the fixture).
+        var session = TenantSession("acme");
+        using var client = CreateEdgeClient();
+
+        var bound = await client.SendAsync(WithTenantSession(
+            CreateRequest(HttpMethod.Get, "/v1/tenants/acme", TenantHost),
+            session,
+            TenantHost));
+        Assert.Equal(HttpStatusCode.OK, bound.StatusCode);
+
+        var mismatch = await client.SendAsync(WithTenantSession(
+            CreateRequest(HttpMethod.Get, "/v1/tenants/other-slug", TenantHost),
+            session,
+            TenantHost));
+        await AssertGeneric404FixtureAsync(mismatch);
+        Console.WriteLine($"Passed {nameof(Mismatch_404_BoundTenant200_OtherSlugByteIdenticalGeneric404)}");
+    }
+
+    [Fact]
+    public async Task Mismatch_404_UnknownSlugEnvelopeByteIdenticalToMismatch()
+    {
+        // AC9: the unknown-slug body (core NotFound → MapError remap) is
+        // byte-identical to the slug-mismatch body (handler compare).
+        var session = TenantSession("acme");
+        using var client = CreateEdgeClient();
+
+        var mismatch = await client.SendAsync(WithTenantSession(
+            CreateRequest(HttpMethod.Get, "/v1/tenants/other-slug", TenantHost),
+            session,
+            TenantHost));
+        var mismatchBytes = await mismatch.Content.ReadAsByteArrayAsync();
+
+        _stub.SetFailure("GetTenant", new JourneyBackendError(StatusCode.NotFound, "GetTenant: tenant not found"));
+        HttpResponseMessage unknown;
+        try
+        {
+            unknown = await client.SendAsync(WithTenantSession(
+                CreateRequest(HttpMethod.Get, "/v1/tenants/acme", TenantHost),
+                session,
+                TenantHost));
+        }
+        finally
+        {
+            _stub.ClearFailure("GetTenant");
+        }
+
+        var unknownBytes = await unknown.Content.ReadAsByteArrayAsync();
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        Assert.Equal(mismatchBytes, unknownBytes);
+        Assert.Equal(Generic404Fixture.BodyBytes, unknownBytes);
+        Console.WriteLine($"Passed {nameof(Mismatch_404_UnknownSlugEnvelopeByteIdenticalToMismatch)}");
+    }
+
+    [Fact]
+    public async Task Mismatch_404_PostPatchAndInvitationsCarryCompare()
+    {
+        // AC1: the compare fires on every {slug}-taking tenant-admin handler.
+        var session = TenantSession("acme");
+        using var client = CreateEdgeClient();
+
+        var patch = await client.SendAsync(WithTenantSession(
+            CreateRequest(HttpMethod.Patch, "/v1/tenants/other-slug", TenantHost),
+            session,
+            TenantHost));
+        patch.Content = JsonContent.Create(new { plan = "Pro" });
+        Assert.Equal(HttpStatusCode.NotFound, patch.StatusCode);
+
+        var status = await client.SendAsync(WithTenantSession(
+            CreateRequest(HttpMethod.Get, "/v1/tenants/other-slug/status", TenantHost),
+            session,
+            TenantHost));
+        Assert.Equal(HttpStatusCode.NotFound, status.StatusCode);
+
+        var list = await client.SendAsync(WithTenantSession(
+            CreateRequest(HttpMethod.Get, "/v1/tenants/other-slug/invitations", TenantHost),
+            session,
+            TenantHost));
+        Assert.Equal(HttpStatusCode.NotFound, list.StatusCode);
+
+        var create = WithTenantSession(
+            CreateRequest(HttpMethod.Post, "/v1/tenants/other-slug/invitations", TenantHost),
+            session,
+            TenantHost);
+        create.Content = JsonContent.Create(new { email = "dev@acme.example", role = "c.provider" });
+        var createResponse = await client.SendAsync(create);
+        Assert.Equal(HttpStatusCode.NotFound, createResponse.StatusCode);
+
+        // The mismatch denial never reached the backend.
+        Assert.DoesNotContain(_stub.Calls, c => SlugOfPayload(c.Payload) == "other-slug");
+        Console.WriteLine($"Passed {nameof(Mismatch_404_PostPatchAndInvitationsCarryCompare)}");
+    }
+
+    private static string? SlugOfPayload(object payload) =>
+        payload switch
+        {
+            JourneySlugPayload slug => slug.Slug,
+            JourneyPatchPayload patch => patch.Slug,
+            JourneyInvitationPayload invitation => invitation.Slug,
+            _ => null,
+        };
+
+    [Fact]
+    public async Task DenialAudit_SlugMismatch_WritesAuthenticatedTenantAdminRow()
+    {
+        // AC6: exactly one denial-audit row, class TenantJourneySlugMismatch,
+        // IdentityClass authenticated_tenant_admin, TokenHash = SHA-256 of the session id.
+        var session = TenantSession("acme");
+        using var scope = _factory.Services.CreateScope();
+        var sink = scope.ServiceProvider.GetRequiredService<InMemoryAdminAcceptDenialSink>();
+        var before = sink.Records.Count;
+
+        using var client = CreateEdgeClient();
+        var response = await client.SendAsync(WithTenantSession(
+            CreateRequest(HttpMethod.Get, "/v1/tenants/other-slug", TenantHost),
+            session,
+            TenantHost));
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+
+        var rows = sink.Records.Skip(before).ToList();
+        var row = Assert.Single(rows);
+        Assert.Equal("authenticated_tenant_admin", row.IdentityClass);
+        Assert.Equal("TenantJourneySlugMismatch", row.ReasonClass);
+        Assert.Equal(AdminSurfaceOrigin.Tenant, row.Origin);
+        Assert.Equal(AdminAcceptDenial.RateLimitOutcomeAllowed, row.RateLimitOutcome);
+        Assert.Equal(AdminAcceptDenial.HashToken(session.SessionId), row.TokenHash);
+        Console.WriteLine($"Passed {nameof(DenialAudit_SlugMismatch_WritesAuthenticatedTenantAdminRow)}");
+    }
+
+    [Theory]
+    [InlineData(StatusCode.PermissionDenied, HttpStatusCode.NotFound, true)]
+    [InlineData(StatusCode.NotFound, HttpStatusCode.NotFound, true)]
+    [InlineData(StatusCode.FailedPrecondition, HttpStatusCode.NotFound, true)]
+    [InlineData(StatusCode.Unauthenticated, HttpStatusCode.Unauthorized, false)]
+    [InlineData(StatusCode.Unavailable, HttpStatusCode.ServiceUnavailable, false)]
+    [InlineData(StatusCode.Internal, HttpStatusCode.BadGateway, false)]
+    public async Task MapError_GrpcCodesTranslateToGeneric404_401_503_502(StatusCode code, HttpStatusCode expectedStatus, bool expectFixtureBody)
+    {
+        // AC5: PermissionDenied|NotFound|FailedPrecondition → generic 404
+        // body IDENTICAL text to the fixture; Unauthenticated → 401;
+        // Unavailable → 503; catch-all → 502.
+        var session = TenantSession("acme");
+        using var client = CreateEdgeClient();
+        _stub.SetFailure("GetTenant", new JourneyBackendError(code, "GetTenant: seeded failure"));
+        HttpResponseMessage response;
+        try
+        {
+            response = await client.SendAsync(WithTenantSession(
+                CreateRequest(HttpMethod.Get, "/v1/tenants/acme", TenantHost),
+                session,
+                TenantHost));
+        }
+        finally
+        {
+            _stub.ClearFailure("GetTenant");
+        }
+        Assert.Equal(expectedStatus, response.StatusCode);
+        var text = await response.Content.ReadAsStringAsync();
+        if (expectFixtureBody)
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+            Assert.Equal(Generic404Fixture.BodyBytes, bytes);
+            Assert.Equal(Generic404Fixture.ContentType, response.Content.Headers.ContentType?.MediaType);
+        }
+        else if (code == StatusCode.Unauthenticated)
+        {
+            using var body = JsonDocument.Parse(text);
+            Assert.Equal("invalid_or_expired", Prop(body, "code"));
+        }
+        Console.WriteLine($"Passed {nameof(MapError_GrpcCodesTranslateToGeneric404_401_503_502)} [{code}]");
+    }
+
+    [Fact]
+    public async Task SessionEntry_CarriesTenantBinding_OnAccept()
+    {
+        // AC4: the accept-time session carries TenantID == accept record
+        // tenant_id and TenantSlug == accept response tenant_slug.
+        _stub.AcceptSlug = "ggwp";
+        const string token = "sessionbindingtoken0000000000000000";
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<InMemoryAdminInviteTokenStore>();
+            store.Add(new AdminInviteRecord(
+                AdminAcceptDenial.HashToken(token),
+                TenantIdValue,
+                "b2.org_admin",
+                TenantInviteeEmail,
+                DateTimeOffset.UtcNow.AddHours(1),
+                Consumed: false));
+        }
+
+        using var client = CreateEdgeClient();
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/v1/invitations/{token}/accept");
+        request.Headers.Host = TenantHost;
+        const string csrf = "binding-csrf";
+        request.Headers.Add("Cookie", $"{AdminSurfaceOrigins.TenantCsrfCookieName}={csrf}");
+        request.Headers.Add("X-CSRF-Token", csrf);
+        request.Content = JsonContent.Create(new { email = TenantInviteeEmail, record = "AQID" });
+
+        var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var setCookie = response.Headers.TryGetValues("Set-Cookie", out var cookies)
+            ? cookies.FirstOrDefault(c => c.StartsWith($"{AdminSurfaceOrigins.TenantSessionCookieName}=", StringComparison.Ordinal))
+            : null;
+        Assert.NotNull(setCookie);
+        var prefix = $"{AdminSurfaceOrigins.TenantSessionCookieName}=";
+        var sessionId = setCookie![prefix.Length..setCookie.IndexOf(';', prefix.Length)];
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var sessions = scope.ServiceProvider.GetRequiredService<AdminSessionStore>();
+            Assert.True(sessions.TryGet(AdminSurfaceOrigin.Tenant, sessionId, out var session));
+            Assert.Equal(TenantIdValue, session.TenantID);
+            Assert.Equal("ggwp", session.TenantSlug);
+            Assert.Equal("b2.org_admin", session.Role);
+            Assert.Equal(TenantInviteeEmail, session.Email);
+        }
+        _stub.AcceptSlug = "acme";
+        Console.WriteLine($"Passed {nameof(SessionEntry_CarriesTenantBinding_OnAccept)}");
+    }
+
+    [Fact]
+    public async Task OperatorLeg_NoTenantAssertion()
+    {
+        // AC8: an operator-origin forward carries no x-tenant-assertion and
+        // Caller.HasCredentials == false (cookie session, no bearer).
+        var session = OperatorSession();
+        using var client = CreateEdgeClient();
+        var response = await client.SendAsync(WithSession(
+            CreateRequest(HttpMethod.Get, "/v1/tenants/acme"),
+            session,
+            OperatorHost));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var call = _stub.Calls.Last(c => c.Method == "GetTenant");
+        Assert.Null(call.Ctx.TenantAssertion);
+        Assert.False(call.Ctx.Caller.HasCredentials);
+        Console.WriteLine($"Passed {nameof(OperatorLeg_NoTenantAssertion)}");
+    }
+
+    [Fact]
+    public async Task TenantAssertion_MintedForBoundTenantForward_WithPinnedClaims()
+    {
+        // The tenant-origin leg mints the D3 assertion at the forwarding
+        // seam; claims are pinned (purpose/aud/iss/tid/sub/tenant_slug/
+        // role/iat/exp/jti; exp - iat == 180).
+        var session = TenantSession("acme");
+        using var client = CreateEdgeClient();
+        var response = await client.SendAsync(WithTenantSession(
+            CreateRequest(HttpMethod.Get, "/v1/tenants/acme", TenantHost),
+            session,
+            TenantHost));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var call = _stub.Calls.Last(c => c.Method == "GetTenant");
+        Assert.NotNull(call.Ctx.TenantAssertion);
+        var assertion = call.Ctx.TenantAssertion!;
+        using var payload = DecodeJwtPayload(assertion);
+        Assert.Equal("csprng.tenant-admin", payload.RootElement.GetProperty("purpose").GetString());
+        Assert.Equal("tenant-admin-journey", payload.RootElement.GetProperty("aud").GetString());
+        Assert.Equal("csprng-ops", payload.RootElement.GetProperty("iss").GetString());
+        Assert.Equal(TenantIdValue, payload.RootElement.GetProperty("tid").GetString());
+        Assert.Equal(TenantInviteeEmail, payload.RootElement.GetProperty("sub").GetString());
+        Assert.Equal("acme", payload.RootElement.GetProperty("tenant_slug").GetString());
+        Assert.Equal("b2.org_admin", payload.RootElement.GetProperty("role").GetString());
+        Assert.False(string.IsNullOrEmpty(payload.RootElement.GetProperty("jti").GetString()));
+        var iat = payload.RootElement.GetProperty("iat").GetInt64();
+        var exp = payload.RootElement.GetProperty("exp").GetInt64();
+        Assert.Equal(180, exp - iat);
+        // Header alg pinned.
+        var headerBytes = DecodeJwtSegment(assertion.Split('.')[0]);
+        using var header = JsonDocument.Parse(headerBytes);
+        Assert.Equal("HS256", header.RootElement.GetProperty("alg").GetString());
+        Assert.Equal("JWT", header.RootElement.GetProperty("typ").GetString());
+        Assert.Equal("csprng-ops-v1", header.RootElement.GetProperty("kid").GetString());
+        Console.WriteLine($"Passed {nameof(TenantAssertion_MintedForBoundTenantForward_WithPinnedClaims)}");
     }
 }
 
