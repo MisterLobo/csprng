@@ -1373,6 +1373,33 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	} else {
 		log.Warn("server: enrollment wiring unavailable; OpaqueRecordService serves the legacy record-only path")
 	}
+	// TKT-352e / ADR-041 D3: the production composition-root wiring of the
+	// tenant-assertion carrier seams (deferred by TKT-352b, row 2026-11-12).
+	// All four or none are set; the journey gate is fail-closed (Unavailable)
+	// on any nil leg, so this stays an all-or-silent deployment state rather
+	// than a partially-wired gate.
+	var tenantAssertionDirectory authz.TenantDirectory
+	if tenantDir != nil {
+		tenantAssertionDirectory = tenantDir
+	}
+	var tenantAssertionIndexer authz.BlindIndexer
+	if enrollWire != nil && enrollWire.BlindIndex != nil {
+		tenantAssertionIndexer = enrollWire.BlindIndex
+	}
+	var tenantAssertionAnchors authz.BlindIndexUserResolver
+	if bunRepo, ok := repo.(*authz.BunMembershipRepository); ok {
+		tenantAssertionAnchors = bunRepo
+	} else {
+		log.Warn("server: membership repository is not the Bun production store; tenant assertion gate anchors stay unwired (fails closed Unavailable, by design)")
+	}
+	var tenantAssertionRoles authz.TenantRolesByUserIDStore
+	if enrollWire != nil && enrollWire.Deps.TenantIdent != nil {
+		if roles, ok := enrollWire.Deps.TenantIdent.(authz.TenantRolesByUserIDStore); ok {
+			tenantAssertionRoles = roles
+		} else {
+			log.Warn("server: tenant identity store does not implement the assertion roles read; tenant assertion gate roles stay unwired (fails closed Unavailable, by design)")
+		}
+	}
 	signalv1.RegisterOpaqueRecordServiceServer(grpcServer, withAudit(withEnrollment(&RecordGRPCServer{Svc: recordSvc, Audit: deps.PlatformAudit}, enrollWire), deps.PlatformAudit))
 
 	// TKT-081: TenantJourneyService (csprng.tenant.v1) on :50051,
@@ -1409,7 +1436,11 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			return authz.DeclineInvite(ctx, declineDeps, ch, token, email)
 		}
 	}
-	tenantv1.RegisterTenantJourneyServiceServer(grpcServer, &JourneyGRPCServer{Svc: journeySvc, Bootstrap: authSvc.Bootstrap, Audit: deps.PlatformAudit, PendingDB: bunDBHandle, AcceptInviteFn: acceptInviteFn, DeclineInviteFn: declineInviteFn})
+	tenantv1.RegisterTenantJourneyServiceServer(grpcServer, &JourneyGRPCServer{Svc: journeySvc, Bootstrap: authSvc.Bootstrap, Audit: deps.PlatformAudit, PendingDB: bunDBHandle, AcceptInviteFn: acceptInviteFn, DeclineInviteFn: declineInviteFn,
+		TenantAssertionDirectory: tenantAssertionDirectory,
+		TenantAssertionIndexer:   tenantAssertionIndexer,
+		TenantAssertionAnchors:   tenantAssertionAnchors,
+		TenantAssertionRoles:     tenantAssertionRoles})
 
 	// TKT-106j: SemanticRetrieval (csprng.search.v1) on :50051,
 	// mesh-internal only (same ADR-005 trust boundary as AuthService
