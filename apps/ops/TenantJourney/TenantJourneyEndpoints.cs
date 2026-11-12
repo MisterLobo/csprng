@@ -20,6 +20,7 @@
 
 using System;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using CsPrng.Ops.AdminEdge;
 using Microsoft.AspNetCore.Builder;
@@ -711,10 +712,14 @@ public static class TenantJourneyEndpoints
     /// accept route: tenant origin only; the invite token IS the capability
     /// (TryView semantics — unknown/expired/consumed → the ONE generic
     /// 404-style denial, never a relay call, never a consume); the relay
-    /// NEVER consumes the token; shape check only (non-empty, ≤ 64 KiB; the
-    /// PAKE bytes are never parsed); sub is the invite's bound, normalized
-    /// email — never caller-supplied; response passthrough; a backend
-    /// failure renders the uniform 503 {"code":"upstream_unavailable",
+    /// NEVER consumes the token; wire parity with the gateway edge (TKT-352d):
+    /// the body is the JSON envelope {"sub","registration_request"} — the
+    /// envelope is decoded at the edge (base64url-tolerant, strict alphabet,
+    /// ≤ 16 KiB decoded frame) and the OPAQUE frame bytes are never parsed;
+    /// sub is the invite's bound, normalized email — never caller-supplied;
+    /// response is 200 application/json {"registration_response":
+    /// &lt;base64url-no-pad&gt;}; a backend failure renders the uniform 503
+    /// {"code":"upstream_unavailable",
     /// "message":"TenantJourney backend unreachable","request_id":&lt;id&gt;}
     /// envelope (the JourneyHttpException literal), no consume, one
     /// anonymous_invitee denial-audit row. Rides the /v1/invitations/ prefix:
@@ -756,11 +761,24 @@ public static class TenantJourneyEndpoints
             requestId = Guid.NewGuid().ToString();
         }
 
-        // Shape check: non-empty bytes, ≤ 64 KiB. Nothing parses the PAKE
-        // bytes; an oversize/empty body is the public-shape denial (400
-        // invalid_request — the gate's shape class, no oracle).
+        // Shape check: non-empty envelope, ≤ 64 KiB. Empty/oversize is the
+        // public-shape denial (400 invalid_request — the gate's shape
+        // class, no oracle). The JSON envelope is decoded below, BEFORE
+        // TryView (TKT-352d); the decoded OPAQUE frame bytes are never
+        // parsed.
         var bodyBytes = await ReadCappedAsync(context, OpaqueRelayContract.MaxOpaqueFrameBytes + 1);
         if (bodyBytes.Length == 0 || bodyBytes.Length > OpaqueRelayContract.MaxOpaqueFrameBytes)
+        {
+            await denials.DenyInvalidRequestAsync(context, origin.Value, token);
+            return Results.Empty;
+        }
+
+        // TKT-352d — gateway-parity edge decode: parse the JSON envelope
+        // ({"sub","registration_request"}); client sub is required for shape
+        // parity (UTF-8 byteLength 1..256) but NEVER forwarded — the relay
+        // always receives the invite-bound record.Email. Any failure → the
+        // same generic 400 invalid_request + anonymous_invitee row.
+        if (!TryParseEnrollEnvelope(bodyBytes, out var frame))
         {
             await denials.DenyInvalidRequestAsync(context, origin.Value, token);
             return Results.Empty;
@@ -780,7 +798,7 @@ public static class TenantJourneyEndpoints
         byte[] responseBytes;
         try
         {
-            responseBytes = await relay.StartRegistrationAsync(record.Email, bodyBytes, context.RequestAborted);
+            responseBytes = await relay.StartRegistrationAsync(record.Email, frame, context.RequestAborted);
         }
         catch (Exception err)
         {
@@ -801,8 +819,112 @@ public static class TenantJourneyEndpoints
             "Enroll relay completed: request_id={RequestId} bytes_out={BytesOut}",
             requestId,
             responseBytes.Length);
-        return Results.Bytes(responseBytes, "application/octet-stream");
+        return new RawBodyResult(
+            StatusCodes.Status200OK,
+            "{\"registration_response\":\"" + Base64UrlEncodeNoPad(responseBytes) + "\"}",
+            "application/json");
     }
+
+    /// <summary>
+    /// TKT-352d — gateway-parity JSON envelope decode for the enroll relay.
+    /// System.Text.Json semantics (duplicate keys last-wins); the body must be
+    /// a JSON object; <c>role</c> present regardless of value (including
+    /// <c>role: null</c>) is rejected; <c>sub</c> is required for shape parity
+    /// (UTF-8 byteLength 1..256 — never forwarded); <c>registration_request</c>
+    /// is required and must be a base64url (tolerant) string that decodes to
+    /// 1..16384 bytes. The decode is gated by a strict alphabet+padding regex
+    /// (case-sensitive) AFTER normalizing <c>-</c>→<c>+</c>, <c>_</c>→<c>/</c>
+    /// and padding to a multiple of 4 — a bare FromBase64String is
+    /// non-conformant.
+    /// </summary>
+    private static bool TryParseEnrollEnvelope(byte[] bodyBytes, out byte[] frame)
+    {
+        frame = Array.Empty<byte>();
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(bodyBytes);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+            if (root.TryGetProperty("role", out _))
+            {
+                return false;
+            }
+            if (!root.TryGetProperty("sub", out var subElement)
+                || subElement.ValueKind != JsonValueKind.String)
+            {
+                return false;
+            }
+            var subBytes = System.Text.Encoding.UTF8.GetByteCount(subElement.GetString()!);
+            if (subBytes < 1 || subBytes > 256)
+            {
+                return false;
+            }
+            if (!root.TryGetProperty("registration_request", out var requestElement)
+                || requestElement.ValueKind != JsonValueKind.String)
+            {
+                return false;
+            }
+            var decoded = DecodeBase64UrlField(requestElement.GetString()!, MaxDecodedFrameBytes);
+            if (decoded is null)
+            {
+                return false;
+            }
+            frame = decoded;
+            return true;
+        }
+    }
+
+    /// <summary>Upper bound for the decoded OPAQUE registration_request (16 KiB, gateway MAX_FIELD_BYTES parity).</summary>
+    private const int MaxDecodedFrameBytes = 16 * 1024;
+
+    private static readonly Regex Base64UrlFieldRegex = new(
+        "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Gateway-identical base64url decode: <c>-</c>→<c>+</c>, <c>_</c>→<c>/</c>,
+    /// pad with <c>==</c>/<c>=</c> to a multiple of 4, strict alphabet+padding
+    /// regex (case-sensitive), then decode; decoded length 1..maxBytes.
+    /// </summary>
+    private static byte[]? DecodeBase64UrlField(string value, int maxBytes)
+    {
+        var normalized = value.Replace('-', '+').Replace('_', '/');
+        var padding = (4 - normalized.Length % 4) % 4;
+        if (padding > 0)
+        {
+            normalized += new string('=', padding);
+        }
+        if (!Base64UrlFieldRegex.IsMatch(normalized))
+        {
+            return null;
+        }
+        byte[] decoded;
+        try
+        {
+            decoded = Convert.FromBase64String(normalized);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+        return decoded.Length is < 1 || decoded.Length > maxBytes ? null : decoded;
+    }
+
+    /// <summary>Base64url (no padding) encode — gateway parity (Node .toString('base64url')).</summary>
+    private static string Base64UrlEncodeNoPad(byte[] bytes) =>
+        Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=');
 
     private static void RecordRelayDenial(IAdminAcceptDenialSink sink, string token, string reasonClass) =>
         sink.Record(new AdminAcceptDenialEvent(

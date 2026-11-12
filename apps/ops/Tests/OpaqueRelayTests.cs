@@ -2,9 +2,10 @@
 //
 // The OPAQUE start-registration leg rides ops→Signal as a thin frame
 // passthrough. Capability posture mirrors the accept route: tenant origin
-// only, token-authorized (TryView), never consumes; shape check only
-// (empty/oversize body → 400 invalid_request; the PAKE bytes are never
-// parsed); sub = the invite's bound normalized email; response passthrough;
+// only, token-authorized (TryView), never consumes; the body is the
+// gateway-parity JSON envelope {"sub","registration_request"} whose decoded
+// frame bytes are never parsed (TKT-352d); sub = the invite's bound
+// normalized email (client sub validated for shape only, never forwarded);
 // backend failure → 503 upstream_unavailable (JourneyHttpException literal);
 // every denial path writes exactly one anonymous_invitee denial-audit row.
 //
@@ -94,6 +95,34 @@ public sealed class OpaqueRelayTests : IClassFixture<WebApplicationFactory<Progr
     private const string InviteEmail = "founder@acme.example";
     private const string TenantIdValue = "11111111-1111-1111-1111-111111111111";
 
+    private static string Base64UrlEncodeNoPad(byte[] bytes) =>
+        Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+
+    private static byte[] Base64UrlDecodeNoPad(string value)
+    {
+        var normalized = value.Replace('-', '+').Replace('_', '/');
+        normalized += new string('=', (4 - normalized.Length % 4) % 4);
+        return Convert.FromBase64String(normalized);
+    }
+
+    /// <summary>Builds the gateway-parity JSON envelope body for enroll/start (UTF-8, application/json).</summary>
+    private static StringContent JsonEnvelope(string sub, byte[] frame) =>
+        new(System.Text.Json.JsonSerializer.Serialize(new { sub, registration_request = Base64UrlEncodeNoPad(frame) }),
+            Encoding.UTF8,
+            "application/json");
+
+    /// <summary>Asserts the single anonymous_invitee ReasonClassInvalidRequest denial row written since <paramref name="before"/>.</summary>
+    private void AssertInvalidRequestDenialRow(int before)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var rows = scope.ServiceProvider.GetRequiredService<InMemoryAdminAcceptDenialSink>().Records.Skip(before).ToList();
+        var row = Assert.Single(rows);
+        Assert.Equal(AdminAcceptDenial.IdentityClassAnonymousInvitee, row.IdentityClass);
+        Assert.Equal(AdminAcceptDenial.ReasonClassInvalidRequest, row.ReasonClass);
+        Assert.Equal(AdminSurfaceOrigin.Tenant, row.Origin);
+        Assert.Empty(_relay.Calls);
+    }
+
     private HttpClient CreateEdgeClient() =>
         new HttpClient(_factory.Server.CreateHandler()) { BaseAddress = new Uri("https://localhost") };
 
@@ -144,7 +173,7 @@ public sealed class OpaqueRelayTests : IClassFixture<WebApplicationFactory<Progr
     // ---------- AC3: the relay itself ----------
 
     [Fact]
-    public async Task EnrollRelay_HappyPath_BytesInOut()
+    public async Task EnrollRelay_GatewayParity_RoundTrip()
     {
         var token = UniqueToken();
         SeedInvite(token);
@@ -152,18 +181,40 @@ public sealed class OpaqueRelayTests : IClassFixture<WebApplicationFactory<Progr
         using var client = CreateEdgeClient();
         var request = WithDoubleSubmitCsrf(
             CreateRequest(HttpMethod.Post, $"/v1/invitations/{token}/enroll/start", TenantHost));
-        request.Content = new ByteArrayContent(frame);
+        request.Content = JsonEnvelope(InviteEmail, frame);
         request.Headers.Add("X-Forwarded-For", "203.0.113.201");
         var response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("application/octet-stream", response.Content.Headers.ContentType?.MediaType);
-        var body = await response.Content.ReadAsByteArrayAsync();
-        Assert.Equal(_relay.ResponseBytes, body);
-        // The relay received the exact bytes and the sub bound to the invite — never a caller-supplied one.
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        var body = await response.Content.ReadAsStringAsync();
+        using var doc = System.Text.Json.JsonDocument.Parse(body);
+        var registrationResponse = doc.RootElement.GetProperty("registration_response").GetString();
+        Assert.NotNull(registrationResponse);
+        Assert.Equal(_relay.ResponseBytes, Base64UrlDecodeNoPad(registrationResponse!));
+        // The relay received the decoded frame bytes and the sub bound to the invite — never a caller-supplied one.
         var call = Assert.Single(_relay.Calls);
         Assert.Equal(frame, call.Request);
         Assert.Equal(InviteEmail, call.Sub);
-        Console.WriteLine($"Passed {nameof(EnrollRelay_HappyPath_BytesInOut)}");
+        Console.WriteLine($"Passed {nameof(EnrollRelay_GatewayParity_RoundTrip)}");
+    }
+
+    [Fact]
+    public async Task EnrollRelay_BindsInviteEmail_NotClientSub()
+    {
+        var token = UniqueToken();
+        SeedInvite(token);
+        var frame = new byte[] { 5, 6, 7, 8, 9 };
+        using var client = CreateEdgeClient();
+        var request = WithDoubleSubmitCsrf(
+            CreateRequest(HttpMethod.Post, $"/v1/invitations/{token}/enroll/start", TenantHost));
+        request.Content = JsonEnvelope("attacker-chosen@example.com", frame);
+        request.Headers.Add("X-Forwarded-For", "203.0.113.210");
+        var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var call = Assert.Single(_relay.Calls);
+        Assert.Equal(InviteEmail, call.Sub);
+        Assert.Equal(frame, call.Request);
+        Console.WriteLine($"Passed {nameof(EnrollRelay_BindsInviteEmail_NotClientSub)}");
     }
 
     [Fact]
@@ -174,7 +225,7 @@ public sealed class OpaqueRelayTests : IClassFixture<WebApplicationFactory<Progr
         using var client = CreateEdgeClient();
         var request = WithDoubleSubmitCsrf(
             CreateRequest(HttpMethod.Post, $"/v1/invitations/{token}/enroll/start", TenantHost));
-        request.Content = new ByteArrayContent(new byte[] { 42 });
+        request.Content = JsonEnvelope(InviteEmail, new byte[] { 42 });
         request.Headers.Add("X-Forwarded-For", "203.0.113.202");
         var response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -254,6 +305,176 @@ public sealed class OpaqueRelayTests : IClassFixture<WebApplicationFactory<Progr
         Console.WriteLine($"Passed {nameof(EnrollRelay_OversizeBody_400_InvalidRequest)}");
     }
 
+    // ---------- AC3 (TKT-352d): gateway-parity shape denials ----------
+
+    [Fact]
+    public async Task EnrollRelay_NotJson_400()
+    {
+        var token = UniqueToken();
+        SeedInvite(token);
+        using var client = CreateEdgeClient();
+        var before = DenialCount();
+        var request = WithDoubleSubmitCsrf(CreateRequest(HttpMethod.Post, $"/v1/invitations/{token}/enroll/start", TenantHost));
+        request.Content = new StringContent("this is not json {", Encoding.UTF8, "application/json");
+        request.Headers.Add("X-Forwarded-For", "203.0.113.211");
+        var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        AssertInvalidRequestDenialRow(before);
+        Console.WriteLine($"Passed {nameof(EnrollRelay_NotJson_400)}");
+    }
+
+    [Fact]
+    public async Task EnrollRelay_InvalidAlphabet_400()
+    {
+        var token = UniqueToken();
+        SeedInvite(token);
+        using var client = CreateEdgeClient();
+        var before = DenialCount();
+        var request = WithDoubleSubmitCsrf(CreateRequest(HttpMethod.Post, $"/v1/invitations/{token}/enroll/start", TenantHost));
+        request.Content = new StringContent(
+            System.Text.Json.JsonSerializer.Serialize(new { sub = InviteEmail, registration_request = "a!b$c%d" }),
+            Encoding.UTF8,
+            "application/json");
+        request.Headers.Add("X-Forwarded-For", "203.0.113.212");
+        var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        AssertInvalidRequestDenialRow(before);
+        Console.WriteLine($"Passed {nameof(EnrollRelay_InvalidAlphabet_400)}");
+    }
+
+    [Fact]
+    public async Task EnrollRelay_DecodedEmpty_400()
+    {
+        var token = UniqueToken();
+        SeedInvite(token);
+        using var client = CreateEdgeClient();
+        var before = DenialCount();
+        var request = WithDoubleSubmitCsrf(CreateRequest(HttpMethod.Post, $"/v1/invitations/{token}/enroll/start", TenantHost));
+        request.Content = new StringContent(
+            System.Text.Json.JsonSerializer.Serialize(new { sub = InviteEmail, registration_request = "" }),
+            Encoding.UTF8,
+            "application/json");
+        request.Headers.Add("X-Forwarded-For", "203.0.113.213");
+        var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        AssertInvalidRequestDenialRow(before);
+        Console.WriteLine($"Passed {nameof(EnrollRelay_DecodedEmpty_400)}");
+    }
+
+    [Fact]
+    public async Task EnrollRelay_DecodedOversize_400()
+    {
+        var token = UniqueToken();
+        SeedInvite(token);
+        using var client = CreateEdgeClient();
+        var before = DenialCount();
+        var request = WithDoubleSubmitCsrf(CreateRequest(HttpMethod.Post, $"/v1/invitations/{token}/enroll/start", TenantHost));
+        request.Content = new StringContent(
+            System.Text.Json.JsonSerializer.Serialize(new { sub = InviteEmail, registration_request = Base64UrlEncodeNoPad(new byte[16385]) }),
+            Encoding.UTF8,
+            "application/json");
+        request.Headers.Add("X-Forwarded-For", "203.0.113.214");
+        var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        AssertInvalidRequestDenialRow(before);
+        Console.WriteLine($"Passed {nameof(EnrollRelay_DecodedOversize_400)}");
+    }
+
+    [Fact]
+    public async Task EnrollRelay_MissingSub_400()
+    {
+        var token = UniqueToken();
+        SeedInvite(token);
+        var frame = new byte[] { 1, 2, 3 };
+        using var client = CreateEdgeClient();
+        var before = DenialCount();
+        var request = WithDoubleSubmitCsrf(CreateRequest(HttpMethod.Post, $"/v1/invitations/{token}/enroll/start", TenantHost));
+        request.Content = new StringContent(
+            System.Text.Json.JsonSerializer.Serialize(new { registration_request = Base64UrlEncodeNoPad(frame) }),
+            Encoding.UTF8,
+            "application/json");
+        request.Headers.Add("X-Forwarded-For", "203.0.113.215");
+        var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        AssertInvalidRequestDenialRow(before);
+        Console.WriteLine($"Passed {nameof(EnrollRelay_MissingSub_400)}");
+    }
+
+    [Fact]
+    public async Task EnrollRelay_SubOversize_400()
+    {
+        var token = UniqueToken();
+        SeedInvite(token);
+        var frame = new byte[] { 1, 2, 3 };
+        using var client = CreateEdgeClient();
+        var before = DenialCount();
+        var request = WithDoubleSubmitCsrf(CreateRequest(HttpMethod.Post, $"/v1/invitations/{token}/enroll/start", TenantHost));
+        request.Content = new StringContent(
+            System.Text.Json.JsonSerializer.Serialize(new { sub = new string('a', 257), registration_request = Base64UrlEncodeNoPad(frame) }),
+            Encoding.UTF8,
+            "application/json");
+        request.Headers.Add("X-Forwarded-For", "203.0.113.216");
+        var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        AssertInvalidRequestDenialRow(before);
+        Console.WriteLine($"Passed {nameof(EnrollRelay_SubOversize_400)}");
+    }
+
+    [Fact]
+    public async Task EnrollRelay_MissingRegistrationRequest_400()
+    {
+        var token = UniqueToken();
+        SeedInvite(token);
+        using var client = CreateEdgeClient();
+        var before = DenialCount();
+        var request = WithDoubleSubmitCsrf(CreateRequest(HttpMethod.Post, $"/v1/invitations/{token}/enroll/start", TenantHost));
+        request.Content = new StringContent(
+            System.Text.Json.JsonSerializer.Serialize(new { sub = InviteEmail }),
+            Encoding.UTF8,
+            "application/json");
+        request.Headers.Add("X-Forwarded-For", "203.0.113.217");
+        var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        AssertInvalidRequestDenialRow(before);
+        Console.WriteLine($"Passed {nameof(EnrollRelay_MissingRegistrationRequest_400)}");
+    }
+
+    [Fact]
+    public async Task EnrollRelay_NotAnObjectBody_400()
+    {
+        var token = UniqueToken();
+        SeedInvite(token);
+        using var client = CreateEdgeClient();
+        var before = DenialCount();
+        var request = WithDoubleSubmitCsrf(CreateRequest(HttpMethod.Post, $"/v1/invitations/{token}/enroll/start", TenantHost));
+        request.Content = new StringContent("[1,2,3]", Encoding.UTF8, "application/json");
+        request.Headers.Add("X-Forwarded-For", "203.0.113.218");
+        var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        AssertInvalidRequestDenialRow(before);
+        Console.WriteLine($"Passed {nameof(EnrollRelay_NotAnObjectBody_400)}");
+    }
+
+    [Fact]
+    public async Task EnrollRelay_RolePresent_400()
+    {
+        var token = UniqueToken();
+        SeedInvite(token);
+        var frame = new byte[] { 1, 2, 3 };
+        using var client = CreateEdgeClient();
+        var before = DenialCount();
+        var request = WithDoubleSubmitCsrf(CreateRequest(HttpMethod.Post, $"/v1/invitations/{token}/enroll/start", TenantHost));
+        request.Content = new StringContent(
+            System.Text.Json.JsonSerializer.Serialize(new { sub = InviteEmail, registration_request = Base64UrlEncodeNoPad(frame), role = (string?)null }),
+            Encoding.UTF8,
+            "application/json");
+        request.Headers.Add("X-Forwarded-For", "203.0.113.219");
+        var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        AssertInvalidRequestDenialRow(before);
+        Console.WriteLine($"Passed {nameof(EnrollRelay_RolePresent_400)}");
+    }
+
     // ---------- AC10: denial-path audit ----------
 
     [Fact]
@@ -263,7 +484,7 @@ public sealed class OpaqueRelayTests : IClassFixture<WebApplicationFactory<Progr
         using var client = CreateEdgeClient();
         var before = DenialCount();
         var request = WithDoubleSubmitCsrf(CreateRequest(HttpMethod.Post, $"/v1/invitations/{token}/enroll/start", TenantHost));
-        request.Content = new ByteArrayContent(new byte[] { 1 });
+        request.Content = JsonEnvelope(InviteEmail, new byte[] { 1 });
         request.Headers.Add("X-Forwarded-For", "203.0.113.206");
         var response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
@@ -288,7 +509,7 @@ public sealed class OpaqueRelayTests : IClassFixture<WebApplicationFactory<Progr
         using var client = CreateEdgeClient();
         var before = DenialCount();
         var request = WithDoubleSubmitCsrf(CreateRequest(HttpMethod.Post, $"/v1/invitations/{token}/enroll/start", TenantHost));
-        request.Content = new ByteArrayContent(new byte[] { 1 });
+        request.Content = JsonEnvelope(InviteEmail, new byte[] { 1 });
         request.Headers.Add("X-Forwarded-For", "203.0.113.207");
         var response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
@@ -315,7 +536,7 @@ public sealed class OpaqueRelayTests : IClassFixture<WebApplicationFactory<Progr
             using var client = CreateEdgeClient();
             var before = DenialCount();
             var request = WithDoubleSubmitCsrf(CreateRequest(HttpMethod.Post, $"/v1/invitations/{token}/enroll/start", TenantHost));
-            request.Content = new ByteArrayContent(new byte[] { 1, 2, 3 });
+            request.Content = JsonEnvelope(InviteEmail, new byte[] { 1, 2, 3 });
             request.Headers.Add("X-Forwarded-For", "203.0.113.208");
             var response = await client.SendAsync(request);
             Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
@@ -353,7 +574,7 @@ public sealed class OpaqueRelayTests : IClassFixture<WebApplicationFactory<Progr
         for (var i = 0; i < _gateOptions.BurstPermitsPerWindow + 1; i++)
         {
             var request = WithDoubleSubmitCsrf(CreateRequest(HttpMethod.Post, $"/v1/invitations/{token}/enroll/start", TenantHost));
-            request.Content = new ByteArrayContent(new byte[] { 1 });
+            request.Content = JsonEnvelope(InviteEmail, new byte[] { 1 });
             request.Headers.Add("X-Forwarded-For", clientKey);
             var response = await client.SendAsync(request);
             if (i < _gateOptions.BurstPermitsPerWindow)
