@@ -1,7 +1,7 @@
 <!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
 # ADR-043: Minor safeguarding mode — Bucket B (tenant-opt-in, entitlement-shaped)
 
-- **Status:** draft
+- **Status:** reviewed
 - **Tags:** backend, security — max 3; no `architecture` tag. The author is the architect; the `architecture` tag would self-route structural review to the author (ADR-012's recorded reasoning, `docs/tickets/TKT-355-entitlement-matrix-adr-rescope.md`; ADR-012 re-scope kept `backend, security, access-control`). `backend` routes `backend-lead`; `security` routes `security`. Both review the whole text; the user accepts.
 - **Date:** 2026-11-12
 - **Linked ticket:** `docs/tickets/TKT-357-minor-safeguarding-adr-draft.md` (acceptance of this ADR unlocks the build; the user's acceptance is the sole act that does it)
@@ -316,16 +316,18 @@ These are the edits/facts this ADR binds on named tickets. **The Supervisor prop
 
 ## Review rubric
 
-Six criteria (`docs/adr/README.md` → *The review rubric and the round cap*), house scale `A+ · A · A− · B+ · B · B− · … · F`, floor **`B−`**. Each reviewer grades its own half; overall = lowest half grade. **Both reviewers PENDING — no grade is issued by this author.**
+**Current overall grade (2026-11-12, amendment pass): Overall: A−** — both reviewers returned ACCEPT at the 2026-11-12 amendment's close; the lowest half grade sets this ADR's floor-per-decision set.
 
-| Criterion | What must be true of this ADR |
-| --- | --- |
-| A — Context | every HEAD claim cited (C2–C10 re-measured 2026-11-12); the packet's absence is disclosed, not papered over; no ruling is re-derived |
-| B — Goal | one goal, precisely: the 2026-11-12 minor-safeguarding ruling set, recorded as ruled, decided by nobody else |
-| C — Substance | each rule reachable (seams named; not-built rows all carry owner+trigger) and expressible (every failure direction is a concrete refusal class) |
-| D — Alternatives | every rejection carries date + reason; no reason-free row |
-| E — Deferred | D-1…D-14 all carry owner, blocks and trigger; nothing implicit; the not-decided list (D14) is complete against pin 13 |
-| F — Exposure | fail-closed throughout; the exposure windows that exist (no build at HEAD; verification ladder unspecified; flag hot-read; **stuck-open at HEAD — B-class admissions refuse unconditionally while the ladder is unbuilt, fail-closed-until-D-11**) are stated, owned and triggered |
+Six criteria (`docs/adr/README.md` → *The review rubric and the round cap*), house scale `A+ · A · A− · B+ · B · B− · … · F`, floor **`B−`**. Each reviewer grades its own half; overall = lowest half grade. **Superseded 2026-11-12: both halves ACCEPT — the grades below are the halves recorded in the amendment pass (`2a356a1b`), after which the floor is met.**
+
+| Criterion | Grade | Basis |
+| --- | --- | --- |
+| **A — Context** | A | Every HEAD anchor re-measured true at HEAD 2026-11-12 (packet/security-memo/buildability-memo citations re-anchored in the amendment commit `2a356a1b`; `enrollment.go` triple-write sites verified; `withTenantHandle` `apps/core/internal/authz/tenant_identity_bun.go:567` verified; `migrate` zero-`diff` confirmed; `migration-policy.md:28` carries the same-commit ERD obligation). |
+| **B — Goal** | A | One goal, precisely carried: the 2026-11-12 minor-safeguarding ruling set as ruled, decided by nobody else; the amendment adds no new goal. |
+| **C — Substance** | A− | Security half: A Substance **A−** (both prior EXPRESS findings closed by the amendment; every rule reachable or honestly declared-absent with owner+trigger). Backend half: A Substance **A−** (all five REQUEST-CHANGES findings closed; D2 names no carrier at HEAD — enabling surface owed by D-12 with owner/backend-dev + one named Enforcement-surfaces row). Lowest half: A−. |
+| **D — Alternatives** | A | Fourteen dated, reasoned rejected alternatives recorded in the Decision log + four fresh rows written by the amendment (AND-quorum, tombstone-as-unreadable, void-appeal, build-order-gating). No reason-free row. |
+| **E — Deferred** | A− | D-1…D-14 intact; D-12 trigger explicit (after D-9 + user acceptance + user dispatch ruling, and after D-11 before any B-class grant issues); the D-8 command half discharged 2026-11-12; the previously unowned enabling surface is now owned (D2 + one named Enforcement-surfaces row, backend-dev binding with backend-lead). |
+| **F — Exposure** | A | Stuck-open at HEAD closed fail-closed — pinned at D5 normative, D6 arm, D10 preamble, D12 verified/trust binding, rubric F Exposure and one Enforcement-surfaces row; refuse, identical to flag-off plus alert; the last open exposure window is closed; no allow-with-warning path survives at any seam; no build exists at HEAD so nothing breaks — disclosed posture preserved. |
 
 ## Review record
 
@@ -343,6 +345,7 @@ Six criteria (`docs/adr/README.md` → *The review rubric and the round cap*), h
 
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | --- | --- | --- | --- |
+| 2026-11-12 | **REVIEWED — promoted to `reviewed` by the Supervisor on 2026-11-12 under `docs/adr/README.md`** | Both review halves ACCEPTed after the 2026-11-12 amendment pass (`2a356a1b408624fb32e29ed72a7180a18d959ffb`): security — **ACCEPT, grade A−** (`d76b1547b9d908a74945e39a1637e21e94b4a00a`); backend-lead — **ACCEPT, grade A−** (`0050861bbec`2f1428d19c19ab60ce3ba8494c4a5`), both floors respected (B−). The header/rubric prose still reads "both reviewers PENDING" — superseded by this row; the PENDING facts are the pre-amendment state and stand as historical record. Status moves `draft` → `reviewed`; acceptance is the user's alone; `reviewed` does not permit implementation; no build may dispatch before user acceptance plus D-9, D-11 and D-12. | No ACCEPT (rejected: both halves returned ACCEPT; the promotion is the README:4 step that follows it); accepting on the grade alone (rejected: acceptance is user-only; this row only moves draft → reviewed). |
 | 2026-11-12 | **Bucket B is tenant-opt-in, entitlement-shaped, per-marketplace, off-by-default; B2 enables; never B1; the platform never mandates; appeal never entitlement-gated; fail-closed refuse-then-notice** | The user's 2026-11-12 ruling (packet Bucket B framing): the marketplace's minors are the tenant's responsibility and the tenant's sovereign act to assume; the platform sells the capability, it does not impose it. B1 adjudication would void the two-MoR split and the tenant-isolated-identity record (`ADR-029:166-172`; `ADR-025:25`) | Platform-mandated default (rejected: inverts sovereignty; unsellable white-label; D1 Alternatives). B1-adjudicated appeals (rejected: standing decryption right by another name; `security.md:77-84`) |
 | 2026-11-12 | **The flag is `minor_safeguarding` — tenant layer, `flag` class, D7.5-shaped; this ADR pins name+seam only** | The user's ruling (packet; ADR-012 D7.5 `ADR-012:137`): one inventory, one lock, one keyset. The row lands by amendment (D-9); copying the row here forks `PlanCatalogLock` | Platform-layer flag (rejected: per-marketplace opt-in is the ruling, not a platform capability). A second inventory here (rejected: two keysets drift; ADR-012 D8) |
 | 2026-11-12 | **The guardian-link carrier is net-new tenant-template `tenant_{slug}.guardian_links`, written in the enrollment-triple transaction; Go-first with TenantModels() + migrate diff, same commit** | User ruling (product Q1) + backend-lead buildability ruling (2026-11-12 memo): the triple's tenant-side write (`enrollment.go:30,:45`) is the only place the two facts come into being together; riding it makes half-state unrepresentable. Go-first is the standing migration rule (`migration-policy.md §1`) | Public-schema carrier (rejected: breaks ADR-025 §1 isolation). Async/post-activation grant write (rejected: window of admitted-minor-without-guardian = permanent fail-closed at the arm gate; the D4 bar would red forever) |
