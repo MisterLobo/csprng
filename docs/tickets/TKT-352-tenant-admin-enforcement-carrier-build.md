@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P1
 - **Tags:** backend, frontend, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** architect
 - **Agents (lifecycle):** architect (author/cutter, 2026-11-12); backend-lead (implementer, 352a/352b); (pending) frontend-lead (implementer, 352c); (pending) backend-testing (testing); (pending) security (QA static); (pending) backend-lead (closer); (pending) architect (updater)
 - **Created:** 2026-11-12

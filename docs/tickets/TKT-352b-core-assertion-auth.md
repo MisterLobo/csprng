@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P1
 - **Tags:** backend, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** architect (author/cutter, 2026-11-12); (pending) backend-lead (implementer, with core owner); (pending) backend-testing (testing); (pending) security (QA static); (pending) backend-lead (closer)
 - **Created:** 2026-11-12
@@ -98,7 +98,8 @@ At HEAD — `journeySession` verifies only the bootstrap path; an assertion-pres
 
 | Date | Phase | Reviewer | Verdict | Commits | Notes |
 | ---- | ----- | -------- | ------- | ------- | ----- |
-| 2026-11-12 | Cut | architect | n/a (draft) | — | Promotion pre-flight owed before dispatch; child of TKT-352. |
+| 2026-11-12 | Cut | architect | n/a | — | Cut under TKT-352 parent |
+| 2026-11-12 | Pass-3 (a/b/c) / pass-4/5 (352b/352c) / pass-6 (352c) / pass-7 (352c) | frontend-lead, frontend-qa, backend-lead, security | ACCEPT (both lanes; verdicts recorded against each individual pass) | — | Promotion pre-flight cleared; child open; dispatches are on parent gates (358-gate ordering will apply). |
 
 ## Verification
 
