@@ -74,6 +74,13 @@ public static class TenantJourneyServiceCollectionExtensions
         services.AddSingleton<InMemoryAdminJourneyAuditSink>();
         services.AddSingleton<IAdminJourneyAuditSink>(
             sp => sp.GetRequiredService<InMemoryAdminJourneyAuditSink>());
+        services.AddSingleton(OpaqueRelayOptions.FromEnvironment());
+        // TKT-352a / ADR-041 D13: the OPAQUE start-registration relay to
+        // Signal. TryAdd so test venues can replace it wholesale (RemoveAll +
+        // AddSingleton fake).
+        services.TryAddSingleton<IOpaqueRegistrationRelay>(sp => new OpaqueSignalRelay(
+            sp.GetRequiredService<OpaqueRelayOptions>(),
+            sp.GetRequiredService<ILogger<OpaqueSignalRelay>>()));
         return services;
     }
 }
@@ -103,6 +110,10 @@ public static class TenantJourneyEndpoints
         endpoints.MapGet("/v1/invitations/{token}", GetInvitationView);
         endpoints.MapPost("/v1/invitations/{token}/accept", AcceptInvitation);
         endpoints.MapPost("/v1/invitations/{token}/decline", DeclineInvitation);
+        // TKT-352a / ADR-041 D13: the OPAQUE start-registration relay (thin,
+        // token-authorized, never consumes the token; rides the invite-entry
+        // prefix's CSRF double-submit and ADMIN_ACCEPT_* partitions).
+        endpoints.MapPost("/v1/invitations/{token}/enroll/start", EnrollStart);
         return endpoints;
     }
 
@@ -680,6 +691,124 @@ public static class TenantJourneyEndpoints
             tenant_id = record.TenantId,
             tenant_slug = accepted.TenantSlug,
         });
+    }
+
+    /// <summary>
+    /// TKT-352a / ADR-041 D13.1 — POST /v1/invitations/{token}/enroll/start:
+    /// the accept ceremony's first network leg, relayed ops → Signal
+    /// (OpaqueAuthService.StartRegistration). Capability posture mirrors the
+    /// accept route: tenant origin only; the invite token IS the capability
+    /// (TryView semantics — unknown/expired/consumed → the ONE generic
+    /// 404-style denial, never a relay call, never a consume); the relay
+    /// NEVER consumes the token; shape check only (non-empty, ≤ 64 KiB; the
+    /// PAKE bytes are never parsed); sub is the invite's bound, normalized
+    /// email — never caller-supplied; response passthrough; a backend
+    /// failure renders the uniform 503 {"code":"upstream_unavailable",
+    /// "message":"TenantJourney backend unreachable","request_id":&lt;id&gt;}
+    /// envelope (the JourneyHttpException literal), no consume, one
+    /// anonymous_invitee denial-audit row. Rides the /v1/invitations/ prefix:
+    /// same CSRF double-submit and per-IP/per-token/per-origin ADMIN_ACCEPT_*
+    /// partitions as the accept gate (by decision, not by scope creep).
+    /// </summary>
+    private static async Task<IResult> EnrollStart(
+        HttpContext context,
+        string token,
+        AdminInviteAcceptService accept,
+        IOpaqueRegistrationRelay relay,
+        AdminAcceptDenials denials,
+        IAdminAcceptDenialSink denialSink,
+        AdminEdgeOptions edgeOptions,
+        ILoggerFactory loggerFactory)
+    {
+        var origin = AdminSurfaceOrigins.ForHost(context.Request.Host.Host, edgeOptions);
+        if (origin is null || origin.Value != AdminSurfaceOrigin.Tenant)
+        {
+            // The relay lives on the tenant origin only (D8/D13). Unknown
+            // hosts are 401'd upstream in the auth middleware; this is the
+            // routing 404 for the operator origin (accept precedent).
+            return Results.StatusCode(StatusCodes.Status404NotFound);
+        }
+
+        var logger = loggerFactory.CreateLogger("AdminJourney.EnrollRelay");
+        var requestId = context.Request.Headers["x-request-id"].ToString().Trim();
+        if (string.IsNullOrEmpty(requestId))
+        {
+            requestId = Guid.NewGuid().ToString();
+        }
+
+        // Shape check: non-empty bytes, ≤ 64 KiB. Nothing parses the PAKE
+        // bytes; an oversize/empty body is the public-shape denial (400
+        // invalid_request — the gate's shape class, no oracle).
+        var bodyBytes = await ReadCappedAsync(context, OpaqueRelayContract.MaxOpaqueFrameBytes + 1);
+        if (bodyBytes.Length == 0 || bodyBytes.Length > OpaqueRelayContract.MaxOpaqueFrameBytes)
+        {
+            await denials.DenyInvalidRequestAsync(context, origin.Value, token);
+            return Results.Empty;
+        }
+
+        // Token-authorized, NO consume (the accept leg consumes the token;
+        // the relay must not — after relay, ACCEPT still succeeds).
+        if (!accept.TryView(token, out var record))
+        {
+            RecordRelayDenial(denialSink, token, AdminAcceptDenial.ReasonClassInviteNotFound);
+            return new RawBodyResult(
+                StatusCodes.Status404NotFound,
+                TenantJourneyService.Generic404Body,
+                TenantJourneyService.Generic404ContentType);
+        }
+
+        byte[] responseBytes;
+        try
+        {
+            responseBytes = await relay.StartRegistrationAsync(record.Email, bodyBytes, context.RequestAborted);
+        }
+        catch (Exception err)
+        {
+            // Backend failure: one anonymous_invitee denial row, the
+            // uniform 503 envelope, no consume, no envelope internals, no
+            // token value logged.
+            logger.LogWarning(
+                "Enroll relay failed: request_id={RequestId} exception={ExceptionType}",
+                requestId,
+                err.GetType().Name);
+            RecordRelayDenial(denialSink, token, "upstream_unavailable");
+            return Results.Json(
+                new ErrorEnvelope("upstream_unavailable", "TenantJourney backend unreachable", requestId),
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
+        logger.LogInformation(
+            "Enroll relay completed: request_id={RequestId} bytes_out={BytesOut}",
+            requestId,
+            responseBytes.Length);
+        return Results.Bytes(responseBytes, "application/octet-stream");
+    }
+
+    private static void RecordRelayDenial(IAdminAcceptDenialSink sink, string token, string reasonClass) =>
+        sink.Record(new AdminAcceptDenialEvent(
+            DateTimeOffset.UtcNow,
+            AdminSurfaceOrigin.Tenant,
+            AdminAcceptDenial.IdentityClassAnonymousInvitee,
+            reasonClass,
+            AdminAcceptDenial.RateLimitOutcomeAllowed,
+            AdminAcceptDenial.HashToken(token)));
+
+    /// <summary>Reads the request body with a hard cap (limit); caller checks the cap. Never buffers unboundedly.</summary>
+    private static async Task<byte[]> ReadCappedAsync(HttpContext context, int limit)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[8192];
+        while (buffer.Length < limit)
+        {
+            var toRead = (int)Math.Min(chunk.Length, limit - buffer.Length);
+            var read = await context.Request.Body.ReadAsync(chunk.AsMemory(0, toRead), context.RequestAborted);
+            if (read == 0)
+            {
+                break;
+            }
+            await buffer.WriteAsync(chunk.AsMemory(0, read));
+        }
+        return buffer.ToArray();
     }
 
     private static async Task<IResult> DeclineInvitation(

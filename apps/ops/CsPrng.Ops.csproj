@@ -21,6 +21,11 @@
     <!-- TKT-277d: the ops→core TenantJourney hop (D6(d)) — client stubs only;
          the proto itself is unchanged (caller-only consumption). -->
     <Protobuf Include="..\..\proto\csprng\tenant\v1\tenant.proto" GrpcServices="Client" />
+    <!-- TKT-352a / ADR-041 D13.1: the ops→Signal OpaqueAuthService hop for
+         the enroll relay — client stubs only (Signal is the sole verifier
+         store/authority); gen/OpaqueGrpc.cs stays buf-generated, never
+         hand-edited. -->
+    <Protobuf Include="..\..\proto\csprng\signal\v1\opaque.proto" GrpcServices="Client" />
   </ItemGroup>
 
   <!-- Exclude gen/ folder (buf-generated) and Tests/ from main project compilation -->
