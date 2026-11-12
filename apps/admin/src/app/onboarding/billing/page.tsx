@@ -3,8 +3,8 @@
 import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { JourneyApiError, tenantJourneyApi } from '@/lib/tenant-journey/api';
-import { getBootstrapCredential } from '@/lib/tenant-journey/bootstrap-credential';
+import { JourneyApiError } from '@/lib/tenant-journey/api';
+import { tenantJourneyApi } from '@/lib/bootstrap-tenant-journey/api';
 import { PLAN_OPTIONS, type PlanValue } from '@/lib/tenant-journey/validation';
 import {
   loadWizardDraft,
@@ -81,9 +81,7 @@ function BillingStepInner() {
     let cancelled = false;
     (async () => {
       try {
-        const tenant = await tenantJourneyApi.getTenant(slug, {
-          bearer: getBootstrapCredential(),
-        });
+        const tenant = await tenantJourneyApi.getTenant(slug);
         if (
           !cancelled &&
           (PLAN_OPTIONS as readonly string[]).includes(tenant.plan)
@@ -105,11 +103,7 @@ function BillingStepInner() {
     setError(null);
     setSaving(true);
     try {
-      await tenantJourneyApi.patchTenant(
-        slug,
-        { plan },
-        { bearer: getBootstrapCredential() },
-      );
+      await tenantJourneyApi.patchTenant(slug, { plan });
       const draft = loadWizardDraft();
       saveWizardDraft({
         slug,

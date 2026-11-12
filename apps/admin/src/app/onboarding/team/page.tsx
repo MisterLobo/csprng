@@ -3,12 +3,8 @@
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import {
-  JourneyApiError,
-  tenantJourneyApi,
-  type InvitationView,
-} from '@/lib/tenant-journey/api';
-import { getBootstrapCredential } from '@/lib/tenant-journey/bootstrap-credential';
+import { JourneyApiError, type InvitationView } from '@/lib/tenant-journey/api';
+import { tenantJourneyApi } from '@/lib/bootstrap-tenant-journey/api';
 import {
   INVITE_ROLE_OPTIONS,
   validateInviteForm,
@@ -85,9 +81,7 @@ function TeamStepInner() {
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await tenantJourneyApi.listInvitations(slug, {
-        bearer: getBootstrapCredential(),
-      });
+      const res = await tenantJourneyApi.listInvitations(slug);
       setInvitations(res.invitations);
     } catch (err) {
       setLoadError(
@@ -121,7 +115,6 @@ function TeamStepInner() {
         slug,
         { email: email.trim(), role },
         {
-          bearer: getBootstrapCredential(),
           idempotencyKey: stableIdempotencyKey(
             slug,
             `invite-${email.trim().toLowerCase()}`,

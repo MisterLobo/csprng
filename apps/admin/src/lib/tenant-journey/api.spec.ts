@@ -12,8 +12,10 @@ import {
   JourneyApiError,
   opsBase,
   readCsrfToken,
+  resolveIdempotencyKey,
   tenantJourneyApi,
 } from './api';
+import { tenantJourneyApi as bootstrapTenantJourneyApi } from '../bootstrap-tenant-journey/api';
 
 function jsonResponse(status: number, body: unknown): Response {
   return {
@@ -79,7 +81,7 @@ describe('tenantJourneyApi (ops origin, /v1/*)', () => {
     expect(url).not.toContain('/other-tenant/status');
   });
 
-  it('attaches the bootstrap bearer verbatim and an Idempotency-Key on POSTs', async () => {
+  it('sends POSTs with an Idempotency-Key and never sends Authorization', async () => {
     const fetchSpy = jest.fn(async () =>
       jsonResponse(201, {
         id: 'x',
@@ -92,13 +94,13 @@ describe('tenantJourneyApi (ops origin, /v1/*)', () => {
 
     await tenantJourneyApi.createTenant(
       { name: 'Acme', slug: 'acme', admin_email: 'a@b.co' },
-      { bearer: 'bootstrap-token', idempotencyKey: 'key-1' },
+      { idempotencyKey: 'key-1' },
     );
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/v1/tenants');
     expect(init.method).toBe('POST');
     const headers = init.headers as Record<string, string>;
-    expect(headers['Authorization']).toBe('Bearer bootstrap-token');
+    expect(headers['Authorization']).toBeUndefined();
     expect(headers['Idempotency-Key']).toBe('key-1');
     expect(headers['Content-Type']).toBe('application/json');
   });
@@ -156,14 +158,15 @@ describe('tenantJourneyApi (ops origin, /v1/*)', () => {
     );
     global.fetch = fetchSpy as unknown as typeof fetch;
 
-    await tenantJourneyApi.createTenant(
-      { name: 'Acme', slug: 'acme', admin_email: 'a@b.co' },
-      { bearer: 'bootstrap-token' },
-    );
+    await tenantJourneyApi.createTenant({
+      name: 'Acme',
+      slug: 'acme',
+      admin_email: 'a@b.co',
+    });
     const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
     const headers = init.headers as Record<string, string>;
     expect(headers['X-CSRF-Token']).toBe('csrf-token-abc');
-    expect(headers['Authorization']).toBe('Bearer bootstrap-token');
+    expect(headers['Authorization']).toBeUndefined();
     expect(init.credentials).toBe('same-origin');
   });
 
@@ -237,5 +240,279 @@ describe('tenantJourneyApi (ops origin, /v1/*)', () => {
     const getHeaders: Record<string, string> = {};
     expect(attachCsrfToken(getHeaders, 'GET')).toBeNull();
     expect(getHeaders['X-CSRF-Token']).toBeUndefined();
+  });
+
+  it('PatchAutoMintsIdempotencyKey', async () => {
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, {
+        id: 'x',
+        slug: 'acme',
+        name: 'Acme',
+        status: 'active',
+        plan: 'pro',
+        schema_name: 's',
+        created_at: 'now',
+        updated_at: 'now',
+      }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    await tenantJourneyApi.patchTenant('acme', { name: 'Acme 2' });
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(init.method).toBe('PATCH');
+    const headers = init.headers as Record<string, string>;
+    expect(typeof headers['Idempotency-Key']).toBe('string');
+    expect(headers['Idempotency-Key'].length).toBeGreaterThan(0);
+  });
+
+  it('IdempotencyKeyPutPatchDeleteMintAtHelperSeam', () => {
+    // No public PUT/DELETE verb exists at HEAD; the mint rule is shared
+    // code and is exercised at the helper seam.
+    for (const method of ['PUT', 'PATCH', 'DELETE']) {
+      const minted = resolveIdempotencyKey(method);
+      expect(typeof minted).toBe('string');
+      expect((minted as string).length).toBeGreaterThan(0);
+    }
+    // Caller-supplied keys win, and GET without a key stays keyless.
+    expect(resolveIdempotencyKey('PUT', 'key-put')).toBe('key-put');
+    expect(resolveIdempotencyKey('DELETE', 'key-del')).toBe('key-del');
+    expect(resolveIdempotencyKey('GET')).toBeUndefined();
+    expect(resolveIdempotencyKey('GET', 'key-get')).toBe('key-get');
+  });
+
+  it('XRequestIdOnGet', async () => {
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, {
+        slug: 'acme',
+        available: true,
+        reservation_ttl: '24h',
+      }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    await tenantJourneyApi.slugAvailable('acme');
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    const headers = init.headers as Record<string, string>;
+    expect(typeof headers['x-request-id']).toBe('string');
+    expect(headers['x-request-id'].length).toBeGreaterThan(0);
+  });
+
+  it('XRequestIdOnPatch', async () => {
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, {
+        id: 'x',
+        slug: 'acme',
+        name: 'Acme',
+        status: 'active',
+        plan: 'pro',
+        schema_name: 's',
+        created_at: 'now',
+        updated_at: 'now',
+      }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    await tenantJourneyApi.patchTenant('acme', { name: 'Acme 2' });
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    const headers = init.headers as Record<string, string>;
+    expect(typeof headers['x-request-id']).toBe('string');
+    expect(headers['x-request-id'].length).toBeGreaterThan(0);
+  });
+
+  it('XRequestIdOnPost', async () => {
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(201, {
+        id: 'x',
+        slug: 'acme',
+        name: 'Acme',
+        status: 'wizard_in_progress',
+      }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    await tenantJourneyApi.createTenant({
+      name: 'Acme',
+      slug: 'acme',
+      admin_email: 'a@b.co',
+    });
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    const headers = init.headers as Record<string, string>;
+    expect(typeof headers['x-request-id']).toBe('string');
+    expect(headers['x-request-id'].length).toBeGreaterThan(0);
+  });
+
+  it('XRequestIdCallerWins', async () => {
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, {
+        slug: 'acme',
+        available: true,
+        reservation_ttl: '24h',
+      }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    await tenantJourneyApi.getTenant('acme', { requestId: 'req-caller-1' });
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect((init.headers as Record<string, string>)['x-request-id']).toBe(
+      'req-caller-1',
+    );
+  });
+
+  it('tenant-admin-retries-reuse-idempotency-key', async () => {
+    // One user intent, two invocations (retry): the stable key threads
+    // through and both calls carry it verbatim.
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, {
+        id: 'x',
+        slug: 'acme',
+        name: 'Acme',
+        status: 'active',
+        plan: 'pro',
+        schema_name: 's',
+        created_at: 'now',
+        updated_at: 'now',
+      }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    const stableKey = 'intent-acme-plan-change-1';
+    await tenantJourneyApi.patchTenant(
+      'acme',
+      { plan: 'pro' },
+      { idempotencyKey: stableKey },
+    );
+    await tenantJourneyApi.patchTenant(
+      'acme',
+      { plan: 'pro' },
+      { idempotencyKey: stableKey },
+    );
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    for (const call of fetchSpy.mock.calls) {
+      const [, init] = call as [string, RequestInit];
+      expect((init.headers as Record<string, string>)['Idempotency-Key']).toBe(
+        stableKey,
+      );
+    }
+  });
+});
+
+describe('tenant-admin-calls-never-send-authorization (TKT-352c)', () => {
+  const realFetch = global.fetch;
+
+  function installFetch() {
+    const fetchMock = jest.fn(async () => jsonResponse(200, {}));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    return fetchMock;
+  }
+
+  beforeEach(() => {
+    window.sessionStorage.clear();
+    window.sessionStorage.setItem(
+      'csprng.bootstrap_credential',
+      'bootstrap-token-test',
+    );
+  });
+
+  afterEach(() => {
+    global.fetch = realFetch;
+    jest.restoreAllMocks();
+    window.sessionStorage.clear();
+  });
+
+  // Literal snapshot of the exported verb set — drift fails loud.
+  it('pins the literal exported verb set of the tenantJourneyApi object', () => {
+    expect(Object.keys(tenantJourneyApi).sort()).toEqual(
+      [
+        'completeTenant',
+        'createInvitation',
+        'createTenant',
+        'getStatus',
+        'getTenant',
+        'listInvitations',
+        'patchTenant',
+        'retryTenant',
+        'slugAvailable',
+      ].sort(),
+    );
+  });
+
+  it('TenantJourneyApi_NeverSendsAuthorization', async () => {
+    const tenantAdminLeg: Array<[string, () => Promise<unknown>]> = [
+      ['getTenant', () => tenantJourneyApi.getTenant('acme')],
+      [
+        'patchTenant',
+        () => tenantJourneyApi.patchTenant('acme', { name: 'Acme 2' }),
+      ],
+      ['getStatus', () => tenantJourneyApi.getStatus('acme')],
+      ['listInvitations', () => tenantJourneyApi.listInvitations('acme')],
+      [
+        'createInvitation',
+        () =>
+          tenantJourneyApi.createInvitation('acme', {
+            email: 'a@b.co',
+            role: 'b2.org_member',
+          }),
+      ],
+    ];
+
+    for (const [, run] of tenantAdminLeg) {
+      const fetchMock = installFetch();
+      await run();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      const headers = init.headers as Record<string, string>;
+      expect(headers['Authorization']).toBeUndefined();
+      for (const [key, value] of Object.entries(headers)) {
+        expect(key).not.toBe('Authorization');
+        expect(value).not.toContain('Bearer');
+        expect(value).not.toContain('bootstrap-token-test');
+      }
+    }
+
+    // The bootstrap-leg module DOES carry the bearer — all nine verbs.
+    const bootstrapLeg: Array<[string, () => Promise<unknown>]> = [
+      ['slugAvailable', () => bootstrapTenantJourneyApi.slugAvailable('acme')],
+      [
+        'createTenant',
+        () =>
+          bootstrapTenantJourneyApi.createTenant({
+            name: 'Acme',
+            slug: 'acme',
+            admin_email: 'a@b.co',
+          }),
+      ],
+      ['getTenant', () => bootstrapTenantJourneyApi.getTenant('acme')],
+      [
+        'patchTenant',
+        () => bootstrapTenantJourneyApi.patchTenant('acme', { name: 'A2' }),
+      ],
+      ['getStatus', () => bootstrapTenantJourneyApi.getStatus('acme')],
+      [
+        'completeTenant',
+        () => bootstrapTenantJourneyApi.completeTenant('acme'),
+      ],
+      ['retryTenant', () => bootstrapTenantJourneyApi.retryTenant('acme')],
+      [
+        'createInvitation',
+        () =>
+          bootstrapTenantJourneyApi.createInvitation('acme', {
+            email: 'a@b.co',
+            role: 'b2.org_member',
+          }),
+      ],
+      [
+        'listInvitations',
+        () => bootstrapTenantJourneyApi.listInvitations('acme'),
+      ],
+    ];
+
+    for (const [, run] of bootstrapLeg) {
+      const fetchMock = installFetch();
+      await run();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      const headers = init.headers as Record<string, string>;
+      expect(headers['Authorization']).toBe('Bearer bootstrap-token-test');
+    }
   });
 });

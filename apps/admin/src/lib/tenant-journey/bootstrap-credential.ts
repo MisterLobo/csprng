@@ -9,7 +9,8 @@
  * Store/attach discipline (do not invent a session scheme):
  * - stored in `sessionStorage` (tab-scoped; clears with the session),
  * - attached verbatim as `Authorization: Bearer …` on wizard API calls
- *   (see `api.ts` `RequestOptions.bearer`),
+ *   (see `../bootstrap-tenant-journey/api.ts` — the bearer quarantine;
+ *   `../tenant-journey/api.ts` carries no bearer machinery),
  * - never logged, never read for any other purpose, no local verification
  *   (ops forwards, core enforces; TKT-052 fills verification).
  */

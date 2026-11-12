@@ -12,12 +12,14 @@
  * surfaces as a `JourneyApiError` the pages render honestly — success is
  * never fabricated client-side.
  *
- * Auth (TKT-070 bootstrap row + TKT-080): wizard mutations accept the
- * limited registration-session token minted at registration completion.
- * The browser stores it (see `bootstrap-credential.ts`) and attaches it
- * verbatim as `Authorization: Bearer …`; ops forwards it with no
- * local verification and core enforces it. No session scheme is invented
- * here — attach-only.
+ * Auth (TKT-070 bootstrap row + TKT-080): this module never attaches an
+ * `Authorization` header — the tenant-admin leg rides the tenant-scoped
+ * session cookie. The limited registration-session token minted at
+ * registration completion is attached verbatim as `Authorization: Bearer …`
+ * ONLY by the bootstrap-leg client (`lib/bootstrap-tenant-journey/api.ts`),
+ * which re-exports the wizard-consumes verbs with the bearer bound at
+ * call time (ADR-041 D3 quarantine, TKT-352c) — never logged, never read
+ * here. No session scheme is invented — attach-only.
  */
 
 export interface ErrorEnvelope {
@@ -227,14 +229,17 @@ export function attachCsrfToken(
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
-  /** Bootstrap credential value; attached verbatim, never logged. */
-  bearer?: string | null;
   /**
-   * Idempotency-Key for the four mutating POSTs (create/complete/retry/
-   * invite). Defaults to a fresh UUID per call; pass a stable key to make
+   * Idempotency-Key for state-changing methods (POST|PUT|PATCH|DELETE).
+   * Defaults to a fresh UUID per call; pass a stable key to make
    * retries replay-safe (T4 double-submit guard).
    */
   idempotencyKey?: string;
+  /**
+   * Outbound `x-request-id`. Caller-wins: when present it is echoed
+   * verbatim; otherwise a fresh UUIDv4 is minted per call (D5).
+   */
+  requestId?: string;
   signal?: AbortSignal;
 }
 
@@ -245,16 +250,55 @@ function newIdempotencyKey(): string {
   return `${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
 }
 
+/**
+ * Fresh outbound `x-request-id` — UUIDv4 via `crypto.randomUUID()`, same
+ * idiom as `newIdempotencyKey()`.
+ */
+export function newRequestId(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+}
+
+/**
+ * `Idempotency-Key` decision for a method (D5). State-changing methods
+ * (`POST|PUT|PATCH|DELETE`) mint a fresh key when the caller supplies
+ * none; a caller-supplied key always wins. Safe methods attach a key only
+ * when the caller passes one explicitly. Exported as the test seam for
+ * the shared state-changing rule (no public PUT/DELETE verb exists at
+ * HEAD) — not part of the client API.
+ */
+export function resolveIdempotencyKey(
+  method: string,
+  provided?: string,
+): string | undefined {
+  if (STATE_CHANGING_METHODS.has(method.toUpperCase())) {
+    return provided ?? newIdempotencyKey();
+  }
+  return provided;
+}
+
+/**
+ * Shared request helper — module-private; specs exercise the exported
+ * surface only. Outbound conventions (D5, TKT-352c):
+ * - `x-request-id` rides EVERY call — a caller-supplied
+ *   `RequestOptions.requestId` is echoed verbatim (caller-wins); otherwise
+ *   a fresh UUIDv4 is minted via `crypto.randomUUID()`.
+ * - `Idempotency-Key` auto-mints for state-changing methods
+ *   (`POST|PUT|PATCH|DELETE`) when the caller supplies none; a
+ *   caller-supplied key always wins.
+ * - No `Authorization` is ever attached here — the tenant-admin leg is
+ *   session-cookie only; bearer-carrying bootstrap calls live in
+ *   `lib/bootstrap-tenant-journey/api.ts`.
+ */
 async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
-  const method = opts.method ?? 'GET';
+  const method = (opts.method ?? 'GET').toUpperCase();
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-  if (opts.bearer) headers['Authorization'] = `Bearer ${opts.bearer}`;
-  if (method === 'POST') {
-    headers['Idempotency-Key'] = opts.idempotencyKey ?? newIdempotencyKey();
-  } else if (opts.idempotencyKey) {
-    headers['Idempotency-Key'] = opts.idempotencyKey;
-  }
+  const idempotencyKey = resolveIdempotencyKey(method, opts.idempotencyKey);
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+  headers['x-request-id'] = opts.requestId ?? newRequestId();
   // CSRF double-submit echo (TKT-277): Ops requires X-CSRF-Token to equal
   // the issued csprng.tenant.csrf cookie on POST/PUT/PATCH/DELETE. Safe
   // (GET) methods never carry the header; when no cookie has been issued

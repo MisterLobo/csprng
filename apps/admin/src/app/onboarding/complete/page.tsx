@@ -5,10 +5,9 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
   JourneyApiError,
-  tenantJourneyApi,
   type TenantStatusResponse,
 } from '@/lib/tenant-journey/api';
-import { getBootstrapCredential } from '@/lib/tenant-journey/bootstrap-credential';
+import { tenantJourneyApi } from '@/lib/bootstrap-tenant-journey/api';
 import {
   clearWizardDraft,
   loadWizardDraft,
@@ -105,9 +104,7 @@ function CompleteStepInner() {
   useEffect(() => stopPolling, [stopPolling]);
 
   const fetchStatus = useCallback(async () => {
-    const res = await tenantJourneyApi.getStatus(slug, {
-      bearer: getBootstrapCredential(),
-    });
+    const res = await tenantJourneyApi.getStatus(slug);
     setStatus(res);
     return res;
   }, [slug]);
@@ -182,7 +179,6 @@ function CompleteStepInner() {
     setBusy(true);
     try {
       const res = await tenantJourneyApi.completeTenant(slug, {
-        bearer: getBootstrapCredential(),
         idempotencyKey: stableIdempotencyKey(slug, 'complete'),
       });
       if (res.status === 'active') {
@@ -207,7 +203,6 @@ function CompleteStepInner() {
     setBusy(true);
     try {
       await tenantJourneyApi.retryTenant(slug, {
-        bearer: getBootstrapCredential(),
         idempotencyKey: stableIdempotencyKey(slug, 'retry'),
       });
       await pollUntilTerminal();

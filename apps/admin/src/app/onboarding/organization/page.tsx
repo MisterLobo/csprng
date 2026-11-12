@@ -4,8 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { slugKeys } from '@/lib/query/keys/slug';
 import { useRouter } from 'next/navigation';
-import { JourneyApiError, tenantJourneyApi } from '@/lib/tenant-journey/api';
-import { getBootstrapCredential } from '@/lib/tenant-journey/bootstrap-credential';
+import { JourneyApiError } from '@/lib/tenant-journey/api';
+import { tenantJourneyApi } from '@/lib/bootstrap-tenant-journey/api';
 import {
   isValidSlug,
   slugify,
@@ -203,7 +203,6 @@ export default function OrganizationStep() {
           ...(website.trim().length > 0 ? { website: website.trim() } : {}),
         },
         {
-          bearer: getBootstrapCredential(),
           idempotencyKey: stableIdempotencyKey(normalizedSlug, 'create'),
         },
       );
