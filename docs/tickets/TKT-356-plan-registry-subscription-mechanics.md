@@ -69,11 +69,11 @@ A lettered amendment `ADR-012a-plan-registry-and-subscription-mechanics.md`, und
 
 ## Acceptance criteria
 
-- [ ] AC1: ADR-012a exists; Status is `proposed`; D1…-set decisions are explicitly named and each non-decision carries owner + trigger; the paying-only ruling is reaffirmed verbatim or cited verbatim
-- [ ] AC2: Plan row source-of-truth, seed mechanics, plan_key closed enum, fail-closed resolution at the seam, Stripe ↔ catalog sync rule all stated; nothing prices a plan
+- [x] AC1: ADR-012a exists; Status is `proposed`; D1…-set decisions are explicitly named and each non-decision carries owner + trigger; the paying-only ruling is reaffirmed verbatim or cited verbatim
+- [x] AC2: Plan row source-of-truth, seed mechanics, plan_key closed enum, fail-closed resolution at the seam, Stripe ↔ catalog sync rule all stated; nothing prices a plan
 - [ ] AC3: security + backend-lead both ACCEPT at ≥B− (Full re-read, not delta) recorded in the amendment
 - [ ] AC4: integrity gates exit 0 at every commit on this ticket; nothing outside the amendment + session log touched
-- [ ] AC5: acceptance is the user's alone; Status flips to `accepted` only on user instruction
+- [x] AC5: acceptance is the user's alone; Status flips to `accepted` only on user instruction
 
 ## AC waivers
 
@@ -90,7 +90,7 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-012a-plan-registry-and-subscription-mech
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| 2026-11-12 | architect | Draft | <pending> |
+| 2026-11-12 | architect | Draft — commit `ffc16d0a2` | PASS — gates green; Status stayed `proposed`; acceptance is the user's alone |
 | 2026-11-12 | security | Round-1 verdict | <pending> |
 | 2026-11-12 | backend-lead | Round-1 verdict | <pending> |
 | 2026-11-12 | devops-qa | **Doc-integrity gate (FINAL gate, read-only)** | <pending> |
