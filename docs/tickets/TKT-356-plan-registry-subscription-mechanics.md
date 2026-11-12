@@ -91,8 +91,8 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-012a-plan-registry-and-subscription-mech
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-12 | architect | Draft — commit `ffc16d0a2` | PASS — gates green; Status stayed `proposed`; acceptance is the user's alone |
-| 2026-11-12 | security | Round-1 verdict | <pending> |
-| 2026-11-12 | backend-lead | Round-1 verdict | <pending> |
+| 2026-11-12 | security | Round-1 — REQUEST-CHANGES, grade C+ — commit `9c736eed4` | FAIL vs floor B− — TKT-356 open; AC3 unchecked; items: grant-path payment verification; allow-path audit unpinned; D3 inexistent prior-art; refusal-class vocabulary; citation drift |
+| 2026-11-12 | backend-lead | Round-1 — REQUEST-CHANGES, grade C — commit `a59f6ec8` | FAIL vs floor B− — TKT-356 open; AC3 unchecked; items: confirm-seam sanity check inexpressible (EXPRESS HIGH, new); allow-path audit (re-verified); D3 mint unspecifiable (re-verified); citation drift (re-verified) |
 | 2026-11-12 | devops-qa | **Doc-integrity gate (FINAL gate, read-only)** | <pending> |
 | 2026-11-12 | supervisor | Close verdict + commits | <pending> |
 
