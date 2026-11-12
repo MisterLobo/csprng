@@ -119,7 +119,7 @@ function AcceptInner() {
     setSubmitting(true);
     setError(null);
     try {
-      const record = await produceRegistrationRecord(email, password);
+      const record = await produceRegistrationRecord(email, password, token);
       const result = await acceptAdminInvite(token, email, record);
       // The tenant-scoped session now exists (set same-origin by ops).
       // First-admin invitees land at the start of the wizard; existing

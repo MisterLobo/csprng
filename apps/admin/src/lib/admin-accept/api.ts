@@ -24,7 +24,7 @@
  */
 
 import { JourneyApiError } from '../tenant-journey/api';
-import { attachCsrfToken, opsBase } from '../tenant-journey/api';
+import { attachCsrfToken, newRequestId, opsBase } from '../tenant-journey/api';
 import { setBootstrapCredential } from '../tenant-journey/bootstrap-credential';
 import {
   finishOpaqueRegistration,
@@ -46,18 +46,6 @@ export interface AdminInviteContext {
 export interface AcceptResult {
   tenant_slug: string;
   bootstrap_credential?: string;
-}
-
-/** Gateway base; same-origin by construction. */
-export function gatewayBase(): string {
-  // Same-origin by construction (enroll challenge fix, TKT-277): the client
-  // always fetches relative paths ('' + '/api/v1/auth/enroll') from the page
-  // origin. The NEXT_PUBLIC_GATEWAY_URL value, when set, is the server-side
-  // rewrite target in next.config.js (`gatewayRewriteTarget`) — never a
-  // client fetch base, so the browser never calls the Gateway cross-origin
-  // (Gateway CORS blocks it). Empty/'' NEXT_PUBLIC_GATEWAY_URL means
-  // relative fetch to the page origin with no proxy rewrite.
-  return '';
 }
 
 /** Generic denial — the ONLY message rendered for any accept failure. */
@@ -116,28 +104,51 @@ export async function getAdminInviteContext(
  * never to a silent/rejected request.
  */
 /**
- * Enroll challenge (TKT-277k): POST the OPAQUE `registration_request`
- * to the Gateway `/api/v1/auth/enroll` (same-origin by default; the
- * admin `next.config.js` rewrite proxies `/api/v1/auth/enroll` to the
- * Gateway). Body `{ sub, registration_request }` — `sub` is the
- * normalized bound email, presented verbatim (Gateway `validateSub`
- * is length-only). Returns the `registration_response` the finish step
- * consumes. Unauthenticated (token-authorized surface; no session).
+ * Enroll challenge (TKT-352c / ADR-041 D13): POST the OPAQUE `registration_request`
+ * to the ops relay `POST /v1/invitations/{token}/enroll/start` (same-origin;
+ * `apps/ops` relays the frame to Signal over the mesh-internal channel).
+ * Body `{ sub, registration_request }` — `sub` is the normalized bound
+ * email, presented verbatim (ops/Signal validate length-only). Returns the
+ * `registration_response` the finish step consumes. Unauthenticated at the
+ * session layer (the invite token is the capability — token-authorized
+ * exactly as `/accept` is); CSRF-bound like the accept POST.
+ *
+ * Fail-closed (TKT-277 posture, mirrored): when the `csprng.tenant.csrf`
+ * cookie cannot be echoed, `attachCsrfToken` returns null and NO fetch is
+ * issued — the failure collapses to the one generic denial, never to a
+ * relayed request without the echo. Carries `x-request-id` (fresh); no
+ * `Idempotency-Key`, no `Authorization`.
  */
 export async function enrollChallenge(
   sub: string,
   registrationRequest: string,
+  token: string,
   signal?: AbortSignal,
 ): Promise<{ registration_response: string }> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'x-request-id': newRequestId(),
+  };
+  // Echo the issued CSRF cookie; attachCsrfToken returns the token, or
+  // null when state-changing with no cookie present — fail closed.
+  if (attachCsrfToken(headers, 'POST') === null) {
+    throw new JourneyApiError('invalid_or_expired', GENERIC_ACCEPT_DENIAL, 400);
+  }
   let res: Response;
   try {
-    res = await fetch(`${gatewayBase()}/api/v1/auth/enroll`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sub, registration_request: registrationRequest }),
-      signal,
-      credentials: 'same-origin',
-    });
+    res = await fetch(
+      `${opsBase()}/v1/invitations/${encodeURIComponent(token)}/enroll/start`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          sub,
+          registration_request: registrationRequest,
+        }),
+        signal,
+        credentials: 'same-origin',
+      },
+    );
   } catch {
     throw new JourneyApiError('gateway_unreachable', 'backend unreachable', 0);
   }
@@ -153,13 +164,16 @@ export async function enrollChallenge(
 
 /**
  * Produce the tenant-local OPAQUE `Record` from email + password
- * (TKT-277k): WASM `startRegistration` → Gateway enroll challenge →
+ * (TKT-277k / TKT-352c): WASM `startRegistration` → ops enroll challenge →
  * `finishRegistration`. The plaintext password never leaves the client
- * and is never transmitted — only the envelope is returned.
+ * and is never transmitted — only the envelope is returned. The invite
+ * `token` threads to the ops relay (`enrollChallenge`) — the token is the
+ * relay's capability, exactly as it is for `/accept`.
  */
 export async function produceRegistrationRecord(
   email: string,
   password: string,
+  token: string,
   signal?: AbortSignal,
 ): Promise<string> {
   const sub = email.trim().toLowerCase();
@@ -169,6 +183,7 @@ export async function produceRegistrationRecord(
   const { registration_response } = await enrollChallenge(
     sub,
     registrationRequest,
+    token,
     signal,
   );
   const finishResult = finishOpaqueRegistration(

@@ -25,11 +25,14 @@ import {
   acceptAdminInvite,
   enrollChallenge,
   GENERIC_ACCEPT_DENIAL,
-  gatewayBase,
   getAdminInviteContext,
   produceRegistrationRecord,
 } from './api';
-import { CSRF_COOKIE_NAME, JourneyApiError } from '../tenant-journey/api';
+import {
+  CSRF_COOKIE_NAME,
+  JourneyApiError,
+  readCsrfToken,
+} from '../tenant-journey/api';
 import { getBootstrapCredential } from '../tenant-journey/bootstrap-credential';
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -200,6 +203,7 @@ describe('admin-accept client', () => {
   });
 
   it('produces a non-empty Record from email and password', async () => {
+    setCsrfCookie('csrf-token-record-prod');
     const fetchSpy = jest.fn(async () =>
       jsonResponse(200, { registration_response: 'registration-response' }),
     );
@@ -208,45 +212,96 @@ describe('admin-accept client', () => {
     const record = await produceRegistrationRecord(
       'Dev@Acme.Example',
       'correct-horse-9',
+      'tok-123',
     );
     expect(typeof record).toBe('string');
     expect(record.length).toBeGreaterThan(0);
     // The enroll challenge carries the normalized sub + registration
-    // request, in that order — never the password.
+    // request, in that order — never the password — to the ops relay.
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('/api/v1/auth/enroll');
+    expect(url).toBe('/v1/invitations/tok-123/enroll/start');
     const body = JSON.parse(init.body as string) as Record<string, string>;
     expect(body.sub).toBe('dev@acme.example');
     expect(body.registration_request).toBe('registration-request-bytes');
     expect(body.password).toBeUndefined();
   });
 
-  it('fetches the enroll challenge same-origin even when NEXT_PUBLIC_GATEWAY_URL is set', async () => {
-    const prior = process.env['NEXT_PUBLIC_GATEWAY_URL'];
-    process.env['NEXT_PUBLIC_GATEWAY_URL'] = 'http://localhost:3001';
-    try {
-      const fetchSpy = jest.fn(async () =>
-        jsonResponse(200, { registration_response: 'registration-response' }),
-      );
-      global.fetch = fetchSpy as unknown as typeof fetch;
+  it('EnrollChallenge_RoutesToOpsRelay', async () => {
+    setCsrfCookie('csrf-token-enroll');
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, { registration_response: 'registration-response' }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
 
-      expect(gatewayBase()).toBe('');
-      const out = await enrollChallenge(
+    const out = await enrollChallenge(
+      'dev@acme.example',
+      'registration-request-bytes',
+      'tok-123',
+    );
+    expect(out.registration_response).toBe('registration-response');
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    // (a) URL byte-equals the ops relay path — not a prefix match.
+    expect(url).toBe('/v1/invitations/tok-123/enroll/start');
+    expect(init.method).toBe('POST');
+    expect(init.credentials).toBe('same-origin');
+    // (b) Body deep-equals { sub, registration_request } — nothing else.
+    expect(JSON.parse(init.body as string)).toEqual({
+      sub: 'dev@acme.example',
+      registration_request: 'registration-request-bytes',
+    });
+    // The invite token is URL-encoded into the path segment.
+    await enrollChallenge(
+      'dev@acme.example',
+      'registration-request-bytes',
+      'tok/with space',
+    );
+    const [url2] = fetchSpy.mock.calls[1] as [string, RequestInit];
+    expect(url2).toBe('/v1/invitations/tok%2Fwith%20space/enroll/start');
+    // (c) Headers: X-CSRF-Token echo + x-request-id; never
+    // Authorization / Idempotency-Key.
+    const headers = init.headers as Record<string, string>;
+    expect(headers['X-CSRF-Token']).toBe('csrf-token-enroll');
+    expect(typeof headers['x-request-id']).toBe('string');
+    expect(headers['x-request-id'].length).toBeGreaterThan(0);
+    expect(headers['Authorization']).toBeUndefined();
+    expect(headers['Idempotency-Key']).toBeUndefined();
+  });
+
+  it('EnrollChallenge_ErrorPathDenies', async () => {
+    setCsrfCookie('csrf-token-enroll-err');
+    for (const status of [401, 403, 404, 410, 500, 503]) {
+      global.fetch = jest.fn(async () =>
+        jsonResponse(status, { code: 'whatever', message: 'leak?' }),
+      ) as unknown as typeof fetch;
+      const err = await enrollChallenge(
         'dev@acme.example',
         'registration-request-bytes',
-      );
-      expect(out.registration_response).toBe('registration-response');
-      const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-      expect(url).toBe('/api/v1/auth/enroll');
-      expect(url).not.toContain('http://localhost:3001');
-      expect(init.credentials).toBe('same-origin');
-    } finally {
-      if (prior === undefined) {
-        delete process.env['NEXT_PUBLIC_GATEWAY_URL'];
-      } else {
-        process.env['NEXT_PUBLIC_GATEWAY_URL'] = prior;
-      }
+        'tok-123',
+      ).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(JourneyApiError);
+      expect((err as JourneyApiError).message).toBe(GENERIC_ACCEPT_DENIAL);
+      expect((err as JourneyApiError).code).toBe('invalid_or_expired');
+      expect((err as JourneyApiError).status).toBe(status);
     }
+  });
+
+  it('EnrollChallenge_NoCsrfCookieFailsClosed', async () => {
+    expect(readCsrfToken()).toBeNull();
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, { registration_response: 'registration-response' }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    const err = await enrollChallenge(
+      'dev@acme.example',
+      'registration-request-bytes',
+      'tok-123',
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(JourneyApiError);
+    expect((err as JourneyApiError).message).toBe(GENERIC_ACCEPT_DENIAL);
+    expect((err as JourneyApiError).code).toBe('invalid_or_expired');
+    // Fail closed: nothing left the page.
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('sends Record and email in the accept POST body', async () => {

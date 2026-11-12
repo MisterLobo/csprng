@@ -62,7 +62,7 @@ function acceptHandler(contextStatus = 200) {
     if (url.startsWith('/v1/invitations/tok-123/accept')) {
       return jsonResponse(200, { tenant_slug: 'acme' });
     }
-    if (url.startsWith('/api/v1/auth/enroll')) {
+    if (url.startsWith('/v1/invitations/tok-123/enroll/start')) {
       return jsonResponse(200, { registration_response: 'resp' });
     }
     if (url.startsWith('/v1/invitations/')) {
