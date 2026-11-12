@@ -85,7 +85,7 @@ node scripts/gate-doc-integrity.mjs  → exit 0
 | 2026-11-12 | architect | Re-scope artifact | <pending> |
 | 2026-11-12 | security | Round-1 verdict — full re-read, grade ≥B− | <pending> |
 | 2026-11-12 | backend-lead | Round-1 verdict — full re-read, grade ≥B− | <pending> |
-| 2026-11-12 | devops-qa | **Doc-integrity gate (FINAL gate, read-only)** | <pending> |
+| 2026-11-12 | devops-qa | **Doc-integrity gate (FINAL gate, read-only)** — `node scripts/gate-doc-integrity.mjs` | PASS — exit 0; REGRESSION=0; HISTORICAL-DISCLOSED=291 (reported, never rewritten); PLACEHOLDER=1; UNDATED=0; date 2026-11-12; owner devops-qa |
 
 ## Files touched (TKT-355)
 
