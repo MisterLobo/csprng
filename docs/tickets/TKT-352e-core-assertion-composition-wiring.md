@@ -77,7 +77,11 @@ if bunRepo, ok := repo.(*authz.BunMembershipRepository); ok {
 }
 var tenantAssertionRoles authz.TenantRolesByUserIDStore
 if enrollWire != nil && enrollWire.Deps.TenantIdent != nil {
-    tenantAssertionRoles = enrollWire.Deps.TenantIdent
+    if roles, ok := enrollWire.Deps.TenantIdent.(authz.TenantRolesByUserIDStore); ok {
+        tenantAssertionRoles = roles
+    } else {
+        log.Warn("server: tenant identity store does not implement the assertion roles read; tenant assertion gate roles stay unwired (fails closed Unavailable, by design)")
+    }
 }
 ```
 3. Update the `JourneyGRPCServer{...}` registration at `:1412` to append the four fields:
@@ -99,7 +103,7 @@ tenantv1.RegisterTenantJourneyServiceServer(grpcServer, &JourneyGRPCServer{Svc: 
 - [ ] AC1 — `go build ./cmd/core` clean (0 errors/warnings in touched path). Pass bar: build exit 0.
 - [ ] AC2 — `go vet ./internal/server` clean vs HEAD (no new diagnostics). Pass bar: `go vet` exit 0 on the package.
 - [ ] AC3 — `go test ./internal/server -count=1` — no new failures vs HEAD baseline (5 known pre-existing are tolerated; the nine pinned tenant-assertion cases stay green). Pass bar: baseline holds, pinned cases green.
-- [ ] AC4 — Production wiring verified end-to-end at the venue: after venue rebuild, `GET /v1/tenants/ggwp` for the probe admin renders live `TenantDetail` (network log + HTTP 200 + screenshot) filed on TKT-352 `## Verification`, and TKT-352c/352b AC-style byte-stability on the mismatch 404 fixture cross-checked once more at the venue. Pass bar: filed evidence; the settings page renders live data without any 5xx.
+- [ ] AC4 — Production wiring verified end-to-end at the venue: after the venue rebuild, `GET /v1/tenants/ggwp` for the probe admin renders live `TenantDetail` (network log + HTTP 200 + screenshot); a mismatch-slug GET cross-checked once more at the venue (byte-identical 404 vs unknown-slug). If the 12:44 probe session is no longer valid when the replay runs, mint a fresh probe invite (`cmd/admin b1 send-invite --tenant-slug ggwp --email journey-probe@example.com --app-base-url http://ggwp.csprng.io:3002`), run the accept ceremony fresh, and replay — a session-expired replay failure is an AC4 failure, not a wiring verdict. Evidence files on THIS ticket's `## Verification` (cross-filed to TKT-352's `## Verification` in addition, not instead). Pass bar: filed evidence; the settings page renders live data without any 5xx.
 - [ ] AC5 — Code review (backend-lead, tenant-isolation wiring ⇒ full floor) at **grade A or better**; `gate-doc-integrity.mjs` exits 0.
 
 ## Plan
@@ -115,6 +119,7 @@ tenantv1.RegisterTenantJourneyServiceServer(grpcServer, &JourneyGRPCServer{Svc: 
 | 2026-11-12 | The wiring ships as composition at one registration site; zero new domain logic | Every needed production store already exists: `tenantDir` (BunTenantDirectory), `enrollWire.BlindIndex` (Transit HMAC), `repo` (`NewBunMembershipRepository`), `enrollWire.Deps.TenantIdent` (BunTenantIdentityStore). The gate itself landed grade A; the failure mode is exactly the nil-wiring branch TKT-352b logged "fails closed Unavailable, by design"; composition-only is the smallest honest closure | Rewiring/happy-path logic inside the gate (rejected: logic landed, review-grade A); wiring optional flags/env switches (rejected: a second state for one gate; this is production reality, not config); all-or-nothing atomic check elsewhere (rejected: the gate's own nil-set does the same job and is pinned) |
 | 2026-11-12 | Per-seam fail-closed kept exact | Any leg unavailable ⇒ field stays nil ⇒ gate remains fail-closed; the deployment cannot silently serve a half-wired authorization | Panic/boot-fail on a missing seam (rejected: kills boots on data-plane wobble; the design pins fail-closed-not-fail-fast here); refuse to register the journey server entirely (rejected: breaks the operator leg) |
 | 2026-11-12 | Reuse `tenantDir`/`enrollWire.BlindIndex` rather than construct fresh | One tenant directory per process — every tenant-scoped consumer already reads `tenantDir`; new directories add no security and extra pools | Standalone fresh pools/clients for the gate (rejected: over-engineering; two directories in one process can disagree under migration) |
+| 2026-11-12 | Roles leg binds through a checked interface assertion (`enrollWire.Deps.TenantIdent.(authz.TenantRolesByUserIDStore)`), never a static interface assignment | `authz.EnrollmentDeps.TenantIdent` is statically typed `TenantIdentityStore`, which does not declare `TenantRolesByUserID` (`go doc ...TenantIdentityStore | grep TenantRolesByUserID` exits absent); the concrete `*BunTenantIdentityStore` does implement it at `tenant_identity_bun.go:695`. The checked assertion admits production AND hermetic injected fakes (matching the `repo` leg discipline); on any miss the field stays nil and the gate denies `Unavailable` — posture preserved | Static assignment (rejected: does not compile — the security lane caught it at pre-flight, B− hold); concrete `*authz.BunTenantIdentityStore` assertion (acceptable, but excludes hermetic overrides; noted, not used) |
 
 ## Files touched
 
@@ -122,7 +127,7 @@ tenantv1.RegisterTenantJourneyServiceServer(grpcServer, &JourneyGRPCServer{Svc: 
 
 ## Verification
 
-To be filled per AC4 (venue replay after the 12:45+ composition-root landing and venue rebuild).
+To be filled per AC4 — venue replay after the venue rebuild with the wiring in place.
 
 ## Audit
 
