@@ -1,0 +1,371 @@
+package server
+
+// TKT-352b — handler-level pins for the tenant-admin assertion path.
+// The verifier itself is pinned in internal/authz (tenant_session_test.go);
+// this file pins what the JOURNEY HANDLERS do with a validated
+// assertion: the tid/slug echo gate, the b2.org_admin membership gate,
+// the assertion-never-falls-back-to-bootstrap rule, and the operator-only
+// RPC denials. Hermetic: in-memory directory/identity stores and the
+// memstore journey service; no database.
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/csprng/core/internal/authz"
+	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
+	"github.com/csprng/core/internal/journey"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+)
+
+const (
+	ggwpSlug  = "ggwp"
+	otherSlug = "other"
+)
+
+// tenantAssertionFx is a journey fixture wired for the tenant-admin
+// assertion path: an in-memory directory keyed to the memstore tenant
+// rows and an in-memory identity store for the channel-scoped roles read.
+type tenantAssertionFx struct {
+	journeyFx
+	directory *authz.InMemoryTenantDirectory
+	ident     *authz.InMemoryTenantIdentityStore
+	repo      *authz.InMemoryMembershipRepository
+	blind     *stubBlindIndexer
+	anchor    uuid.UUID
+	tenantIDs map[string]uuid.UUID
+}
+
+func newTenantAssertionFx(t *testing.T) *tenantAssertionFx {
+	t.Helper()
+	t.Setenv("CSPRNG_TENANT_ADMIN_ASSERTION_SECRET", "tenant-admin-assertion-integration-secret")
+	t.Setenv("CSPRNG_TENANT_ADMIN_ASSERTION_ISSUER", "")
+	t.Setenv("CSPRNG_TENANT_ADMIN_ASSERTION_AUDIENCE", "")
+	t.Setenv("CSPRNG_TENANT_ADMIN_ASSERTION_TTL_SECONDS", "")
+
+	fx := &tenantAssertionFx{
+		journeyFx: journeyFx{
+			cfg: authz.BootstrapConfig{
+				Issuer:   journeyTestIssuer,
+				Audience: journeyTestAudience,
+				Kid:      journeyTestKid,
+				Secret:   []byte(journeyTestSecret),
+				TTL:      time.Minute,
+			},
+		},
+	}
+	now := time.Date(2026, 11, 12, 12, 0, 0, 0, time.UTC)
+	fx.svc = &journey.Service{
+		Tenants:     journey.NewMemTenantStore(),
+		Invitations: journey.NewMemInvitationStore(),
+		Idem:        journey.NewMemIdempotencyStore(),
+		Registry:    authz.NewBootstrapRegistry(),
+		Provisioner: &journey.NoopProvisionStarter{},
+		Cfg: journey.Config{
+			Now:      func() time.Time { return now },
+			NewID:    func() string { fx.n++; return uuid.NewString() },
+			NewToken: func() (string, error) { return "journey-assertion-test-token", nil },
+		},
+	}
+	fx.ident = authz.NewInMemoryTenantIdentityStore()
+	fx.repo = authz.NewInMemoryMembershipRepository()
+	fx.repo.TenantIdent = fx.ident
+	fx.blind = &stubBlindIndexer{}
+	fx.anchor = uuid.New()
+	fx.tenantIDs = map[string]uuid.UUID{}
+
+	// The anchor → tag mapping the blind-index bus rides.
+	fx.repo.SeedUserLookup(fx.anchor, "test-hmac:admin@ggwp.example")
+
+	fx.srv = &JourneyGRPCServer{
+		Svc:                      fx.svc,
+		Bootstrap:                fx.cfg,
+		TenantAssertionDirectory: fx.reseedDirectory(),
+		TenantAssertionIndexer:   fx.blind,
+		TenantAssertionAnchors:   fx.repo,
+		TenantAssertionRoles:     fx.repo,
+	}
+	return fx
+}
+
+// reseedDirectory rebuilds the directory from fx.tenantIDs. The gate
+// resolves the channel by slug through this seam; tests keep it keyed to
+// the memstore row ids so the assertion's tid matches the directory row.
+func (fx *tenantAssertionFx) reseedDirectory() *authz.InMemoryTenantDirectory {
+	d := authz.NewInMemoryTenantDirectory()
+	for slug, id := range fx.tenantIDs {
+		d.SeedTenant(slug, id, true)
+	}
+	fx.directory = d
+	return d
+}
+
+// createTenant materializes a wizard row through the bootstrap leg and
+// returns its tenant UUID; the assertion directory is re-keyed to match.
+func (fx *tenantAssertionFx) createTenant(t *testing.T, slug string) uuid.UUID {
+	t.Helper()
+	token := journeyMint(t, &fx.journeyFx, uuid.NewString())
+	resp := journeyCreate(t, &fx.journeyFx, token, slug, "idem-"+slug+"-"+uuid.NewString())
+	id, err := uuid.Parse(resp.GetId())
+	require.NoError(t, err)
+	fx.tenantIDs[slug] = id
+	fx.srv.TenantAssertionDirectory = fx.reseedDirectory()
+	return id
+}
+
+func (fx *tenantAssertionFx) channelFor(t *testing.T, slug string) authz.TenantChannel {
+	t.Helper()
+	ch, err := authz.ResolveTenantChannel(context.Background(), fx.directory, slug)
+	require.NoError(t, err)
+	return ch
+}
+
+// grantRole seeds ACTIVE roles for the anchor-derived identity in ONE
+// channel (the auto-release population has no ident row — memberships
+// read alone).
+func (fx *tenantAssertionFx) grantRole(t *testing.T, slug string, roles ...authz.Role) {
+	t.Helper()
+	ch := fx.channelFor(t, slug)
+	derived, err := authz.DeriveTenantUserID(fx.anchor, ch)
+	require.NoError(t, err)
+	fx.ident.SeedTenantRolesForTest(ch, derived, roles...)
+}
+
+// revokeOrgAdmin leaves the channel with ZERO active roles for the
+// derived identity — the revoked_at IS NULL predicate on the
+// channel-scoped roles read sees nothing.
+func (fx *tenantAssertionFx) revokeOrgAdmin(t *testing.T, slug string) {
+	t.Helper()
+	fx.grantRole(t, slug) // overwrite the seeded grant with an empty set
+}
+
+type tenantAssertionClaims struct {
+	Purpose    string           `json:"purpose"`
+	Audience   jwt.ClaimStrings `json:"aud"`
+	Issuer     string           `json:"iss"`
+	Subject    string           `json:"sub"`
+	TenantID   string           `json:"tid"`
+	TenantSlug string           `json:"tenant_slug"`
+	Role       string           `json:"role"`
+	IssuedAt   int64            `json:"iat"`
+	Expiry     int64            `json:"exp"`
+	JTI        string           `json:"jti"`
+}
+
+func (c tenantAssertionClaims) GetExpirationTime() (*jwt.NumericDate, error) {
+	return jwt.NewNumericDate(time.Unix(c.Expiry, 0)), nil
+}
+func (c tenantAssertionClaims) GetIssuedAt() (*jwt.NumericDate, error) {
+	return jwt.NewNumericDate(time.Unix(c.IssuedAt, 0)), nil
+}
+func (c tenantAssertionClaims) GetNotBefore() (*jwt.NumericDate, error) { return nil, nil }
+func (c tenantAssertionClaims) GetIssuer() (string, error)              { return c.Issuer, nil }
+func (c tenantAssertionClaims) GetSubject() (string, error)             { return c.Subject, nil }
+func (c tenantAssertionClaims) GetAudience() (jwt.ClaimStrings, error)  { return c.Audience, nil }
+
+func mintTenantAssertion(t *testing.T, tid uuid.UUID, slug, email, role string) string {
+	t.Helper()
+	now := time.Now()
+	claims := tenantAssertionClaims{
+		Purpose:    authz.TenantSessionPurpose,
+		Audience:   jwt.ClaimStrings{authz.DefaultTenantSessionAudience},
+		Issuer:     authz.DefaultTenantSessionIssuer,
+		Subject:    authz.NormalizeEmail(email),
+		TenantID:   tid.String(),
+		TenantSlug: slug,
+		Role:       role,
+		IssuedAt:   now.Unix(),
+		Expiry:     now.Add(2 * time.Minute).Unix(),
+		JTI:        uuid.NewString(),
+	}
+	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	tok.Header["kid"] = authz.TenantSessionKid
+	raw, err := tok.SignedString([]byte("tenant-admin-assertion-integration-secret"))
+	if err != nil {
+		t.Fatalf("sign tenant assertion: %v", err)
+	}
+	return raw
+}
+
+// assertionCtx carries ONLY the assertion (no bootstrap bearer).
+func assertionCtx(token string) context.Context {
+	if token == "" {
+		return context.Background()
+	}
+	return metadata.NewIncomingContext(context.Background(),
+		metadata.Pairs("x-tenant-assertion", token))
+}
+
+// assertionPlusBearerCtx carries a (possibly malicious) assertion
+// alongside a valid bootstrap bearer — the fallback trap.
+func assertionPlusBearerCtx(assertion, bearer string) context.Context {
+	return metadata.NewIncomingContext(context.Background(),
+		metadata.Pairs("x-tenant-assertion", assertion, "authorization", "Bearer "+bearer))
+}
+
+// failingRolesStore fails every channel-scoped roles read — the
+// store-error injection for AC11.
+type failingRolesStore struct{ err error }
+
+func (f failingRolesStore) TenantRolesByUserID(context.Context, authz.TenantChannel, uuid.UUID) ([]authz.Role, error) {
+	return nil, f.err
+}
+
+// ---------------------------------------------------------------------
+// Handler-level pins
+// ---------------------------------------------------------------------
+
+func Test_GetTenant_GGwpAssertion_CannotReadOtherTenant(t *testing.T) {
+	fx := newTenantAssertionFx(t)
+	ggwpID := fx.createTenant(t, ggwpSlug)
+	_ = fx.createTenant(t, otherSlug)
+	fx.grantRole(t, ggwpSlug, authz.Role("b2.org_admin"))
+
+	assertion := mintTenantAssertion(t, ggwpID, ggwpSlug, "admin@ggwp.example", "b2.org_admin")
+
+	// ggwp path: the assertion authorizes the read.
+	resp, err := fx.srv.GetTenant(assertionCtx(assertion), &tenantv1.GetTenantRequest{Slug: ggwpSlug})
+	require.NoError(t, err)
+	require.Equal(t, ggwpSlug, resp.GetTenant().GetSlug())
+
+	// other path with the ggwp assertion: the tid echo denies.
+	_, err = fx.srv.GetTenant(assertionCtx(assertion), &tenantv1.GetTenantRequest{Slug: otherSlug})
+	code, _ := journeyCode(t, err)
+	require.Equal(t, codes.PermissionDenied, code)
+}
+
+func Test_GetTenant_TidMismatch_Denied(t *testing.T) {
+	fx := newTenantAssertionFx(t)
+	fx.createTenant(t, ggwpSlug)
+	fx.grantRole(t, ggwpSlug, authz.Role("b2.org_admin"))
+
+	// Assertion names a foreign tid while presenting the ggwp slug.
+	assertion := mintTenantAssertion(t, uuid.New(), ggwpSlug, "admin@ggwp.example", "b2.org_admin")
+	_, err := fx.srv.GetTenant(assertionCtx(assertion), &tenantv1.GetTenantRequest{Slug: ggwpSlug})
+	code, _ := journeyCode(t, err)
+	require.Equal(t, codes.PermissionDenied, code)
+}
+
+func Test_MembershipRole_NotOrgAdmin_Denied(t *testing.T) {
+	for _, role := range []string{"b2.org_member", "b2.superadmin"} {
+		t.Run(role, func(t *testing.T) {
+			fx := newTenantAssertionFx(t)
+			ggwpID := fx.createTenant(t, ggwpSlug)
+			fx.grantRole(t, ggwpSlug, authz.Role(role))
+			assertion := mintTenantAssertion(t, ggwpID, ggwpSlug, "admin@ggwp.example", role)
+			_, err := fx.srv.GetTenant(assertionCtx(assertion), &tenantv1.GetTenantRequest{Slug: ggwpSlug})
+			code, _ := journeyCode(t, err)
+			require.Equal(t, codes.PermissionDenied, code)
+		})
+	}
+}
+
+func Test_GetTenant_StoreError_Unavailable(t *testing.T) {
+	fx := newTenantAssertionFx(t)
+	ggwpID := fx.createTenant(t, ggwpSlug)
+	// The roles read fails (infra outage) → Unavailable, never
+	// PermissionDenied (the failure mode is honest: caller sees 502).
+	fx.srv.TenantAssertionRoles = failingRolesStore{err: errors.New("tenant db unreachable")}
+	assertion := mintTenantAssertion(t, ggwpID, ggwpSlug, "admin@ggwp.example", "b2.org_admin")
+	_, err := fx.srv.GetTenant(assertionCtx(assertion), &tenantv1.GetTenantRequest{Slug: ggwpSlug})
+	code, _ := journeyCode(t, err)
+	require.Equal(t, codes.Unavailable, code)
+}
+
+func Test_GetTenant_RevokedMembership_Denied(t *testing.T) {
+	fx := newTenantAssertionFx(t)
+	ggwpID := fx.createTenant(t, ggwpSlug)
+
+	fx.grantRole(t, ggwpSlug, authz.Role("b2.org_admin"))
+	assertion := mintTenantAssertion(t, ggwpID, ggwpSlug, "admin@ggwp.example", "b2.org_admin")
+
+	// Grant is live: the read authorizes.
+	_, err := fx.srv.GetTenant(assertionCtx(assertion), &tenantv1.GetTenantRequest{Slug: ggwpSlug})
+	require.NoError(t, err)
+
+	// Membership revoked (the active-roles read goes to zero rows):
+	// the very next call denies — no cache, no grace.
+	fx.revokeOrgAdmin(t, ggwpSlug)
+	_, err = fx.srv.GetTenant(assertionCtx(assertion), &tenantv1.GetTenantRequest{Slug: ggwpSlug})
+	code, _ := journeyCode(t, err)
+	require.Equal(t, codes.PermissionDenied, code)
+}
+
+func Test_InjectedAssertion_NeverFallbackToBootstrap(t *testing.T) {
+	fx := newTenantAssertionFx(t)
+	ggwpID := fx.createTenant(t, ggwpSlug)
+
+	// A VALID bootstrap bearer rides alongside a garbage-signature
+	// assertion. The assertion must win: the call dies Unauthenticated,
+	// never falling back to the bootstrap leg.
+	bootstrapToken := journeyMint(t, &fx.journeyFx, uuid.NewString())
+	journeyCreate(t, &fx.journeyFx, bootstrapToken, "operator-tenant", "idem-fallback-trap")
+
+	good := mintTenantAssertion(t, ggwpID, ggwpSlug, "admin@ggwp.example", "b2.org_admin")
+	parts := strings.Split(good, ".")
+	garbage := parts[0] + "." + parts[1] + ".AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+	_, err := fx.srv.GetTenant(assertionPlusBearerCtx(garbage, bootstrapToken), &tenantv1.GetTenantRequest{Slug: ggwpSlug})
+	code, _ := journeyCode(t, err)
+	require.Equal(t, codes.Unauthenticated, code)
+}
+
+func Test_CompleteTenant_TenantAdminDenied_OperatorAllowed(t *testing.T) {
+	fx := newTenantAssertionFx(t)
+	ggwpID := fx.createTenant(t, ggwpSlug)
+	fx.grantRole(t, ggwpSlug, authz.Role("b2.org_admin"))
+
+	// Tenant-admin assertion on the operator-only RPC: denied.
+	assertion := mintTenantAssertion(t, ggwpID, ggwpSlug, "admin@ggwp.example", "b2.org_admin")
+	_, err := fx.srv.Complete(assertionCtx(assertion), &tenantv1.CompleteRequest{Slug: ggwpSlug, IdempotencyKey: "idem-complete-assert"})
+	code, _ := journeyCode(t, err)
+	require.Equal(t, codes.PermissionDenied, code)
+
+	// Operator bootstrap credential bound at its tenant: the same RPC
+	// reaches the service (operator leg is unchanged by this ticket).
+	operator := journeyMint(t, &fx.journeyFx, uuid.NewString())
+	journeyCreate(t, &fx.journeyFx, operator, "op-complete", "idem-complete-op")
+	_, err = fx.srv.Complete(journeyCtx(operator), &tenantv1.CompleteRequest{Slug: "op-complete", IdempotencyKey: "idem-complete-op-call"})
+	require.NoError(t, err)
+}
+
+func Test_GetTenant_WrongSlug_AssertionSeesSameBytes(t *testing.T) {
+	fx := newTenantAssertionFx(t)
+	ggwpID := fx.createTenant(t, ggwpSlug)
+	fx.createTenant(t, otherSlug)
+	fx.grantRole(t, ggwpSlug, authz.Role("b2.org_admin"))
+
+	ggwpAssertion := mintTenantAssertion(t, ggwpID, ggwpSlug, "admin@ggwp.example", "b2.org_admin")
+
+	// ggwp assertion on the `other` path: denial envelope.
+	_, errOther := fx.srv.GetTenant(assertionCtx(ggwpAssertion), &tenantv1.GetTenantRequest{Slug: otherSlug})
+	// ggwp assertion on a slug that does not exist at all: the
+	// unknown-slug envelope shape.
+	_, errUnknown := fx.srv.GetTenant(assertionCtx(ggwpAssertion), &tenantv1.GetTenantRequest{Slug: "nope-unknown"})
+	// ggwp assertion where membership is missing: deny envelope.
+	fx.revokeOrgAdmin(t, ggwpSlug)
+	_, errMember := fx.srv.GetTenant(assertionCtx(ggwpAssertion), &tenantv1.GetTenantRequest{Slug: ggwpSlug})
+
+	stOther, ok := status.FromError(errOther)
+	require.True(t, ok)
+	stUnknown, ok := status.FromError(errUnknown)
+	require.True(t, ok)
+	stMember, ok := status.FromError(errMember)
+	require.True(t, ok)
+	require.Equal(t, codes.PermissionDenied, stOther.Code())
+	require.Equal(t, codes.PermissionDenied, stUnknown.Code())
+	require.Equal(t, codes.PermissionDenied, stMember.Code())
+	// Byte-for-byte identical envelopes: no slug-existence oracle and
+	// no mismatch-vs-membership distinction on the wire.
+	require.Equal(t, stOther.Message(), stUnknown.Message())
+	require.Equal(t, stOther.Message(), stMember.Message())
+	require.Equal(t, []byte(stOther.Message()), []byte(stMember.Message()))
+}
