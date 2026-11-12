@@ -621,4 +621,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-352a](TKT-352a-tenant-admin-ops-enforcement-seam.md) | Ops enforcement seam — predicates split, session binding, slug compare, MapError remap, enroll-relay to Signal | feature | backend, security | done | P1 |
 | [TKT-352b](TKT-352b-core-assertion-auth.md) | Core assertion-authorization path — tenant session validation + membership check | feature | backend, security | done | P1 |
 | [TKT-352c](TKT-352c-admin-client-contract.md) | Admin client contract — Idempotency-Key, outbound request-id, bearer quarantine, D13 splice | feature | frontend, security | done | P1 |
-| [TKT-352d](TKT-352d-ops-enroll-wire-gateway-parity.md) | Ops enroll relay — gateway-parity JSON envelope, base64url decode, base64url JSON response (wire reconciliation vs 352a/352c) | bugfix | backend, security | open | P1 |
+| [TKT-352d](TKT-352d-ops-enroll-wire-gateway-parity.md) | Ops enroll relay — gateway-parity JSON envelope, base64url decode, base64url JSON response (wire reconciliation vs 352a/352c) | bugfix | backend, security | done | P1 |
