@@ -7,7 +7,7 @@
 - **Tags:** frontend, security
 - **Status:** open
 - **Responsible agent:** frontend-lead
-- **Agents (lifecycle):** architect (author/cutter, 2026-11-12); (pending) frontend-dev (implementer); (pending) frontend-testing (testing); (pending) frontend-qa (QA); (pending) frontend-lead (closer)
+- **Agents (lifecycle):** architect (author/cutter, 2026-11-12); frontend-dev (implementer, 2026-11-12); (pending) frontend-testing (testing); (pending) frontend-qa (QA); (pending) frontend-lead (closer)
 - **Created:** 2026-11-12
 - **Linked sessions:** `docs/sessions/2026-11-12.md`
 - **Parent:** [TKT-352](TKT-352-tenant-admin-enforcement-carrier-build.md).
@@ -118,7 +118,7 @@ At HEAD — `admin-surface-never-calls-gateway` fails at assert (ii) (the litera
 
 ## Files touched
 
-`apps/admin/src/lib/{tenant-journey/api.ts, tenant-journey/api.spec.ts, bootstrap-tenant-journey/api.ts, bootstrap-tenant-journey/api.spec.ts (new), admin-accept/api.ts, admin-accept/api.spec.ts}` , `apps/admin/src/app/{onboarding/**, accept/invite/page.tsx, accept/invite/page.spec.tsx}` , `apps/admin/next.config.js` , `apps/admin/.env` , `docs/tickets/TKT-352c-admin-client-contract.md`. **`/settings/tenant/page.tsx` is NOT touched by this child** — the ADR-041 D13 ruling leaves it to TKT-351's interim page; this ticket does not edit or extend it.
+`apps/admin/src/lib/{tenant-journey/api.ts, tenant-journey/api.spec.ts, bootstrap-tenant-journey/api.ts, bootstrap-tenant-journey/api.spec.ts (new), admin-accept/api.ts, admin-accept/api.spec.ts, admin-accept/no-gateway.spec.tsx (new)}` , `apps/admin/src/app/{onboarding/organization/page.tsx, onboarding/team/page.tsx, onboarding/billing/page.tsx, onboarding/complete/page.tsx, accept/invite/page.tsx, accept/invite/page.spec.tsx}` , `apps/admin/next.config.js` , `apps/admin/.env` (gitignored/untracked at HEAD — `NEXT_PUBLIC_GATEWAY_URL` line deleted on disk; nothing to commit) , `apps/admin/src/lib/tenant-journey/bootstrap-credential.ts` (doc-comment retarget) , `docs/tickets/TKT-352c-admin-client-contract.md`. Landing commits: `8b687ad3` (contract + quarantine), `c2167d16` (ops-relay splice), `35e093b5` (D13 gateway cut + `admin-surface-never-calls-gateway` spec). `bootstrap-credential.ts` was not in the cut list; the doc-comment retarget records the `RequestOptions.bearer` removal — flagged to the closer. **`/settings/tenant/page.tsx` is NOT touched by this child** — the ADR-041 D13 ruling leaves it to TKT-351's interim page; this ticket does not edit or extend it.
 
 ## Audit
 
