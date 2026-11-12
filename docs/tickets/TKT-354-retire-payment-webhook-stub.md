@@ -1,0 +1,142 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+# Ticket: Retire `/api/v1/webhooks/payment` — booking Stripe events fold into the tenant `/api/v1/webhooks/stripe/<whp_uuid>` lane
+
+- **Type:** patch
+- **Priority:** P2
+- **Tags:** gateway, adr, payment
+- **Status:** open
+- **Responsible agent:** supervisor
+- **Agents (lifecycle):** supervisor (author/cutter); architect (ADR-039 decision text); backend-dev (gateway stub removal); backend-lead (QA-stage code review); security (ADR round-5 review half); backend-lead (ADR round-5 review half); devops-qa (doc-integrity gate); supervisor (closer)
+- **Created:** 2026-11-12
+- **Linked sessions:** `docs/sessions/2026-11-12.md`
+
+## Goal
+
+The dead `/api/v1/webhooks/payment` ingress (tenant-agnostic placeholder from ADR-039 D16, superseded by the ADR-041 D11/D12 ruling pinned 2026-11-11/2026-11-12) is retired: the gateway stub module, its spec and the exclusive rate limiter are deleted, and ADR-039's D16 decision family is revised in place to pin `POST /api/v1/webhooks/stripe/<whp_uuid>` as the only Stripe webhook ingress, with booking deposit events riding that tenant lane once it is built (TKT-316i). No Stripe events can be received by the gateway before that lane exists, and `ApplyPaymentSignal` stays refuse-only until the payment-port lane supplies per-tenant secrets.
+
+## Background / context
+
+- User ruling (a), 2026-11-12, recorded from conversation: **"Stripe webhooks are tenant-scoped; `/api/v1/webhooks/payment` is retired; `/api/v1/webhooks/stripe/<whp_uuid>` is the only Stripe ingress surface; amend ADR-039 D16 + delete the stub module + its specs + its ratelimiter."**
+- Why the ruling holds, evidence from this turn:
+  - ADR-041 (**accepted 2026-11-12**) D11 pins one public route family per lane on the **gateway**: tenant lane carries the opaque `whp_<uuid>` as **path segment for Stripe-originated events** (internal callers use a header hint); platform lane `/api/v1/webhooks/platform`. D12 row 1a pins "Stripe Webhooks" as an initial integration under D11's shared ingress (`/api/v1/webhooks/stripe/<whp_uuid>`).
+  - Stripe has no mechanism to attach an arbitrary request header to outbound webhook deliveries — `x-payment-tenant` had **no producer**. The only tenant source Stripe's own deliveries can carry is the URL token.
+  - The stub is dead scaffolding: `apps/core/internal/server/booking_grpc.go:548-576` fails closed with `codes.Unavailable, "payment signal not available: per-tenant secret not configured"`; a non-UUID hint was refused before any lookup (controller, `booking.registration.spec.ts`). It served no purpose except to look like surface.
+  - ADR-029 (draft) pins the booking fee leg MoR on the **tenant** (monetization.md:63, unmodified by ADR-029's own reconciliation at `349f09d6`), so booking Stripe events are tenant-account events — `whp_<uuid>` routing is the correct binding, not the platform lane.
+  - ADR-041 (accepted) cannot be amended by this ticket; ADR-039 is **draft** (both reviewers returned ACCEPT at B− in round 4, 2026-10-22; `Status: draft`, acceptance is the user's alone), so the revision lands as an in-place draft revision (round 5) requiring both reviewers' re-ACCEPT.
+- The `x-payment-tenant` metadata key survives as the **core-hop** carrier for the tid (Stripe-lane: whp→tid resolved at the ingress; internal callers: header hint). It stops being a Stripe-originated tenant source.
+- Precedent note: ADR-041 (accepted, byte-pinned) cites the payment-webhook controller at "payment-webhook.controller.ts:21-27" in its Alternatives row for the tid-off-path ruling — that citation becomes historical (file retired here); ADR-041's decision pins are unaffected and are NOT edited.
+
+## Scope
+
+- In scope:
+  - **ADR-039** `docs/adr/ADR-039-client-journey-booking-slots-transport.md`: revise the D16 family in place (round 5) — D16 (the webhook is `/api/v1/webhooks/stripe/<whp_uuid>`, tenant-scoped route token, ADR-041 D11/D12 pin), D16a (route inventory: the webhook-route entry moves out of the gateway module, replaced by a pointer to the paired integrations lane TKT-316i), D16b/D16c (raw-body bound and fail-closed source-address rate limit carry unchanged), D16d (the core hop forwards the whp-derived tid only; never a client `authorization`, never host-derived `x-tenant-id`, never a client-cast `x-payment-tenant`); `x-payment-tenant` remains the core-hop metadata key (D10b) for the tid, with source = whp registry row, not client header. One row appended to `## Alternatives rejected`; the `## Decision-number map` (round 5 note) row appended; one appended `## Decision log` row (REVISION 5) with reasoning. The file stays `draft`.
+  - **Gateway stub removal**: delete `apps/gateway/src/booking/payment-webhook.controller.ts`, `apps/gateway/src/booking/payment-webhook.spec.ts`, `apps/gateway/src/booking/webhook-rate-limiter.ts`; remove the `PaymentWebhookController` + `WebhookRateLimiter` registration from `apps/gateway/src/booking/booking.module.ts`; update `apps/gateway/src/booking/booking.registration.spec.ts` to assert the retired route is **absent** (not present) rather than registered, keeping the six booking/slots path assertions unchanged.
+  - `apps/gateway/dist/**` holds stale untracked build output (ignored); no action.
+  - Ticket index row (`docs/tickets/README.md`) for this ticket.
+- Out of scope / non-goals:
+  - **TKT-316i** (Stripe Webhooks initial integration — the actual build of `/api/v1/webhooks/stripe/<whp_uuid>`, whsec custody, dedup, `we_/whp_` table) is NOT built here. This ticket retires the wrong seam; it does not land the right one.
+  - **TKT-156b** (the Stripe adapter for `PaymentPort`) is untouched; its 2026-11-12 pre-flight rejection stands until re-cut.
+  - **ADR-041** is accepted — no edits. Its stale alternative-row citation is historical record.
+  - **TKT-051a** (done) and **TKT-051i** (done) carry the retired route in scope text/AC bars — done tickets are immutable records; the ADR revision records the supersession.
+  - **TKT-051l** (draft, payment-port verifier resolver) keeps using the `x-payment-tenant`-named metadata key as the core-hop kid carrier; only the tid's source moves (whp registry), which lands at TKT-316i when the whp route exists.
+  - **TKT-293** `open` cites `apps/gateway/src/booking/payment-webhook.controller.ts` at line 42 — stale after this ticket; re-pin is TKT-293's owner's (supervisor lane), recorded here as a handoff, not edited in this ticket.
+  - No venue changes; no `git push`; no changes to `apps/core` (`ApplyPaymentSignal` stays refuse-only).
+
+## Reproduction (bugfix tickets — REQUIRED)
+
+**Steps to reproduce**
+
+1. Read `apps/gateway/src/booking/payment-webhook.controller.ts` — `POST /api/v1/webhooks/payment` refuses every input; there is no supported header Stripe could send `x-payment-tenant` on (Stripe sends only `Stripe-Signature` + raw JSON to a registered endpoint URL).
+2. Read `apps/core/internal/server/booking_grpc.go:548-576` — the only downstream is an unconditional `codes.Unavailable` fail-closed return.
+3. Observe the route exists in the served gateway and in `booking.registration.spec.ts` as if it were a live ingress.
+
+**Expected:** No dead Stripe-accepting surface exists that cannot receive a Stripe event; the ADR pins the one real route.
+**Actual:** A tenant-agnostic refusal-only stub is registered and documented as the webhook ingress, contradicting the accepted ADR-041 D11/D12 pin.
+**Reproduces on:** HEAD `877f14d02`, `develop`.
+
+**The fix** — delete the three files; revise `booking.module.ts` and `booking.registration.spec.ts`; amend ADR-039 D16 family in place (round 5) with the ruling citation.
+
+## Implementation details
+
+- ADR-039 D16 text commits to (after revision): the webhook is `POST /api/v1/webhooks/stripe/<whp_uuid>`; the path token is the opaque `whp_<uuid>` routing token bound (Transit-wrapped) to the tenant's endpoint secret per ADR-041 D10/D11 — **never a tenant id**; Stripe-originated deliveries carry no header, the URL token is the routing credential; internal callers use an `x-integration-tenant`-class hint (ADR-041 D11.7); `x-payment-tenant` remains the core-hop metadata key.
+- D16b/D16c carry over verbatim to this route family (raw-body byte capture with pre-parse bound; fail-closed source-address fixed-window limiter; every failure collapses to the D10b uniform refusal).
+- The stub retired here is **replaced by no route** until TKT-316i lands; until then there is no Stripe ingress in the gateway, which is the honest state of the tree and matches `ApplyPaymentSignal`'s refuse-only posture (`booking_grpc.go:548-576`).
+- Gateway spec changes are mechanical: the two webhook tests in `booking.registration.spec.ts` become one assertion of absence on the module's composed route set.
+
+## Plan
+
+1. Cut this ticket + index row (supervisor).
+2. ADR-039 D16-family revision (architect) — docs/adr only; re-enters the review loop: security + backend-lead verdicts recorded on the ADR's Decision log; `Status` stays `draft` (acceptance is the user's alone).
+3. Gateway stub removal (backend-dev) — three file deletions + two files updated; `npx jest src/booking --ci` green with no `failed`.
+4. QA gate (owner: backend-lead): code review of the delivered diff (full review — auth/webhook surface), seven criteria, `A` floor, recorded in `## Audit`.
+5. Lead close-out (owner: supervisor): verify ACs ticked, commits landed, review + doc-integrity gate cited; flip `Status` to done in the same commit; append `docs/sessions/2026-11-12.md` section; mirror the index row.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-12 | Retire `/api/v1/webhooks/payment` rather than repurpose it for internal callers | User ruling (a), 2026-11-12. The route had no Stripe-reachable path (Stripe cannot set `x-payment-tenant`), the core downstream is an unconditional fail-closed refusal, and ADR-041 (accepted) already pins the single Stripe ingress per tenant (`whp_<uuid>` path segment). A dead scaffold that looks like surface is worse than no surface — it misleads every reader into thinking a webhook path exists. | (b) Keep the stub inert and wire it later (rejected: it misdescribes the ingress forever; the `__forInternal` case never materialised; ADR-041 pins the shape already). (c) Keep both routes permanently (rejected: two uniform-refusal pipelines, two Transit namespaces, two dedup tables — the exact drift class ADRs exist to prevent). |
+| 2026-11-12 | ADR-039 amended in place (round 5), not a new ADR / no ADR-041 edit | ADR-039 is `draft` — in-place revision with both reviewers re-ACCEPTing is the house mechanism for draft decisions. ADR-041 is `accepted` — bytes are pinned; nothing in it requires change (it never named this route). The ruling resolves the ADR-039 vs ADR-041 contradiction in ADR-041's favor. | Superseding ADR-041 (rejected: user ruled the opposite — its pin wins). New ADR for "retire a stub" (rejected: ADR-039 D16 is where the wrong pin lives; a new ADR would strand the correction away from its subject). |
+| 2026-11-12 | `x-payment-tenant` survives as the core-hop metadata key only | ADR-041's hint-carrier binding splits Stripe-originated (path segment, `whp_<uuid>`) from internal callers (header hint). The tid must still reach core as a hint for `D10b` routing; the key name is referenced across TKT-051l/ADR-039 decision text, so renaming is gratuitous churn. Only the *source* of the tid changes. | Rename the key now (rejected: gratuitous churn across standing draft tickets citing it). |
+| 2026-11-12 | TKT-051a (done) and TKT-051i (done) not edited; TKT-293 re-pin handed off to its owner | Done tickets are immutable records; the ADR revision is the supersession record. TKT-293's one-line citation of the retired file is its owner's to re-pin; editing another lane's open ticket from here crosses the commit-ownership line for no gain the ADR row cannot make. | Editing done tickets to "fix" history (rejected: violates append-only). Editing TKT-293 here (rejected: not this ticket's slice; recorded as handoff). |
+
+## Acceptance criteria
+
+- [ ] AC1: The three stub files are deleted — pass bar: `test ! -f apps/gateway/src/booking/payment-webhook.controller.ts && test ! -f apps/gateway/src/booking/payment-webhook.spec.ts && test ! -f apps/gateway/src/booking/webhook-rate-limiter.ts` → exit 0.
+- [ ] AC2: The gateway module no longer registers the stub — pass bar: `! grep -n -E "PaymentWebhookController|WebhookRateLimiter" apps/gateway/src/booking/booking.module.ts` → exit 1 (no matches).
+- [ ] AC3: The registration spec asserts absence — pass bar: `grep -q "absent\|retired" apps/gateway/src/booking/booking.registration.spec.ts` → exit 0; and `! grep -n "PaymentWebhookController" apps/gateway/src/booking/booking.registration.spec.ts` → exit 1.
+- [ ] AC4: The gateway booking slice builds and tests green — pass bar: `cd apps/gateway && out=$(npx jest src/booking --ci 2>&1) && echo "$out" | grep -q 'Tests:' && ! echo "$out" | grep -qE 'Tests:.*failed'` → exit 0.
+- [ ] AC5: ADR-039 D16 family pins `/api/v1/webhooks/stripe/<whp_uuid>` as the only Stripe webhook ingress — pass bar: `grep -q "whp_" docs/adr/ADR-039-client-journey-booking-slots-transport.md && grep -q "RETIRED" docs/adr/ADR-039-client-journey-booking-slots-transport.md` → exit 0; and `grep -n "POST /api/v1/webhooks/payment —" docs/adr/ADR-039-client-journey-booking-slots-transport.md` shows only the retirement note (no live pin).
+- [ ] AC6: ADR-039 carries a REVISION 5 decision-log row citing the 2026-11-12 user ruling — pass bar: `grep -q "REVISION 5" docs/adr/ADR-039-client-journey-booking-slots-transport.md` → exit 0.
+- [ ] AC7: ADR-039 review loop re-run — security and backend-lead verdicts filed on the ADR (append-only rows) at or above B−; on ACCEPT both, the file stays `draft` and the user is prompted for acceptance (no agent flips `accepted`).
+- [ ] AC8: The doc-integrity gate exits 0 — pass bar: `node scripts/gate-doc-integrity.mjs` → exit 0.
+- [ ] AC9: No Stripe ingress exists in the gateway after this ticket — pass bar: `cd apps/gateway && out=$(npx jest src/booking --ci 2>&1) && ! echo "$out" | grep -E 'webhooks/payment'` → exit 0; and `grep -rn "webhooks/payment" apps/gateway/src` → no matches (exit 1).
+- [ ] AC10: `apps/core` is untouched — pass bar: `git diff --name-only HEAD...HEAD -- apps/core` is empty for this ticket's commits.
+
+## AC waivers
+
+| AC | Reason | Approver | Date |
+| --- | ------ | -------- | ---- |
+
+## Verification
+
+Commands run and their evidence (implementer pastes outputs at close):
+
+```
+test ! -f apps/gateway/src/booking/payment-webhook.controller.ts && test ! -f apps/gateway/src/booking/payment-webhook.spec.ts && test ! -f apps/gateway/src/booking/webhook-rate-limiter.ts  → exit 0
+cd apps/gateway && npx jest src/booking --ci  → Tests: summary, no failed
+node scripts/gate-doc-integrity.mjs  → exit 0, REGRESSION 0
+```
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-11-12 | architect | ADR-039 round-5 revision | <pending> |
+| 2026-11-12 | security | ADR-039 round-5 verdict | <pending> |
+| 2026-11-12 | backend-lead | ADR-039 round-5 verdict | <pending> |
+| 2026-11-12 | backend-dev | Gateway stub removal + jest | <pending> |
+| 2026-11-12 | backend-lead | **Code review (QA stage) — grade <A\|A+>** | <pending> |
+| 2026-11-12 | devops-qa agent | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | <pending> |
+| 2026-11-12 | supervisor | Close verdict + commits | <pending> |
+
+## Files touched (TKT-354)
+
+| File | Change | Commit |
+| ---- | ------ | ------ |
+| docs/tickets/TKT-354-retire-payment-webhook-stub.md | Cut (this file) | (cut commit) |
+| docs/tickets/README.md | Index row | (cut commit) |
+| docs/adr/ADR-039-client-journey-booking-slots-transport.md | D16 family revision (round 5) | (ADR commit) |
+| apps/gateway/src/booking/payment-webhook.controller.ts | Deleted | (gateway commit) |
+| apps/gateway/src/booking/payment-webhook.spec.ts | Deleted | (gateway commit) |
+| apps/gateway/src/booking/webhook-rate-limiter.ts | Deleted | (gateway commit) |
+| apps/gateway/src/booking/booking.module.ts | Remove stub registration | (gateway commit) |
+| apps/gateway/src/booking/booking.registration.spec.ts | Assert absence | (gateway commit) |
+
+## Risks / open questions
+
+- ADR-039 re-enters review: if security or backend-lead return REQUEST-CHANGES on the revised D16 text, the revision is fixed and re-submitted (max 10 rounds per the ADR rubric); the gateway stub removal is independent of the ADR text and does not wait on the loop.
+- TKT-293 line 42 cites the deleted controller — re-pin is TKT-293's owner's act; recorded as a handoff, not edited here.
+- TKT-051a's done-AC13/AC20 text references the retired route — immutable; the ADR revision is the supersession record.
+- ADR-041's Alternatives row cites `payment-webhook.controller.ts:21-27` — historical citation in an accepted ADR; ADR-041 is not edited.
+- The whp-ingress build itself (TKT-316i) remains unbuilt; until it lands there is no Stripe ingress anywhere — deliberate, and consistent with `ApplyPaymentSignal`'s refuse-only posture.
