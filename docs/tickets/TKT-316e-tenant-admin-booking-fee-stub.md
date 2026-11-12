@@ -1,0 +1,98 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: TKT-316e — Tenant-admin onboard — Booking-fee settings page (config stub until TKT-316f)
+
+- **Type:** feature
+- **Priority:** P3
+- **Tags:** frontend
+- **Status:** draft
+- **Responsible agent:** frontend-lead
+- **Agents (lifecycle):** (pending) frontend-dev (implementer); (pending) frontend-testing (testing); (pending) frontend-qa (QA); (pending) frontend-lead (closer)
+- **Created:** 2026-11-12
+- **Linked sessions:** `docs/sessions/2026-11-12.md`
+- **Parent:** [TKT-316](TKT-316-tenant-admin-onboard-mockup-family.md) — family governor; this ticket is Slice E (new), a sibling of Slices A–D.
+- **Depends on:** TKT-316f (schema + contract + live wiring) for persistence; this ticket stubs the page until 316f lands.
+- **Linked ADR:** [ADR-041](../adr/ADR-041-tenant-admin-journey-transport.md) — the carrier the page rides; [ADR-007](../adr/ADR-007-booking-scheduling-engine.md) — booking engine whose deposits the fee applies to; [ADR-008](../adr/ADR-008-payment-provider.md) — Stripe manual capture; [ADR-034](../adr/ADR-034-client-state-architecture.md) — client-state posture (bounded zustand store for the page's form state; no API cache, no tenant query — D3 blocks tenant keys today).
+
+## Goal
+
+A production page at `apps/admin/src/app/tenant-onboard/fees/page.tsx` lets the tenant-admin pick the booking-fee policy: **application mode** (`commission` — deducted from the tenant's payout, the Stripe Connect app-fee model; `surcharge` — an additional charge on top of the session price paid by the booker) and **value kind** (`percent` — a percentage of the booking deposit base; `fixed` — a fixed amount) plus a **value**; Save is explicitly a no-op with a stub notice until TKT-316f wires the live config through the frozen client and the `PATCH /v1/tenants/{slug}` contract. The stub notice names TKT-316f and says "not persisted yet".
+
+## Background / context
+
+- Nothing about this config exists: `PatchTenantRequest` carries no fee fields, the frozen client has no fee endpoint, the tenant Bun model has no fee columns, and no mockup authorised a page. The user ruling 2026-11-12 defines the feature: **fee application (commission vs surcharge) and value kind (percent vs fixed)** on the tenant-admin onboard surface.
+- The stub posture mirrors TKT-316b/c/d (honest stubs — never fabricated live state); TKT-316f carries the backend contract, migration, ops forward, and admin-client widen, plus the stub→live flip on this page (one focused edit, same file).
+
+## Scope
+
+- In scope:
+  - `apps/admin/src/app/tenant-onboard/fees/page.tsx` — client component ('use client'), tenant-origin-only, following the established slice conventions (`?slug=` selection; `useSearchParams`; `wizard-ui` classes; `handleTenantJourneyError` NOT required here — no fetch in this slice).
+  - Fields:
+    - `feeApplication`: segmented radio — `commission` ("Commission — deducted from your payout (like Stripe app fees)") · `surcharge` ("Surcharge — added to the booker's price on top of the session fee").
+    - `feeKind`: segmented radio — `percent` ("Percentage of the booking deposit") · `fixed` ("Fixed amount in the tenant's currency").
+    - `feeValue`: numeric input — percent values 0–100 inclusive; fixed values 0–999 999 999.99 (two decimals); non-negative; empty = 0 (a draft state, harmless).
+    - Save button + "Restore defaults" (commission / percent / 0) button.
+  - Bounded ephemeral state per ADR-034: one feature-local instance-scoped zustand store (`useFinanceUiStore`, mirroring `calendar/store.ts` / `stripe/store.ts`) holding the four values + a `notice` string; disabled inputs revert on `reset()`; nothing persisted; no `fetch`; no `localStorage`/`sessionStorage`/`document.cookie` (greps = 0).
+  - Stub notice: persistent banner naming TKT-316e by number and TKT-316f as "the ticket that will wire this to the live config" — wording pinned: `"Not persisted — TKT-316f wires this to the live fee config (this page is the stub)."` No active-fetch surface exists; Save renders the same stub notice instead of calling `patchTenant`.
+  - Jest spec alongside the page: store semantics (toggles, feeValue clamps at bounds), save no-ops without any fetch (spy), stub notice text present, restore-defaults resets to (commission, percent, 0).
+- Out of scope / non-goals:
+  - Any network call; any persistence; any contract widen (`patchTenant` stays untouched in this ticket); any payment-path wiring (the fee is inert until TKT-316f+ wire it — and the charge pipeline itself is out of 316f's scope too, see that ticket).
+  - `/onboarding/*` (B1 wizard, bootstrap perimeter); the `tenant-onboard` gate already owns the perimeter.
+  - Changes to billing page, settings page, any other page.
+
+## Implementation details
+
+Concrete, implementer-facing steps — verbatim where feasible.
+
+1. Route files to create:
+   - `apps/admin/src/app/tenant-onboard/fees/page.tsx` — `'use client'`, mirrors the `billing/page.tsx` skeleton in this family (same Suspense wrapper, same `wz*` classes, `useSearchParams` for `?slug=`, support `handleTenantJourneyError` if wiring lands later).
+   - `apps/admin/src/app/tenant-onboard/fees/store.ts` — instance-scoped zustand store (ADR-034 D1/D5): shape = `{ application: 'commission' | 'surcharge'; kind: 'percent' | 'fixed'; value: number; notice: string; setApplication; setKind; setValue; reset }`.
+   - `apps/admin/src/app/tenant-onboard/fees/page.spec.tsx` — jest spec; covers store bounds (percent clamp 0–100, fixed validate `^\d{1,8}(\.\d{1,2})?$`), toggle rendering, stub notice text, no fetch() call.
+2. Page contract: see `## Scope` — commission / surcharge application axis; percent / fixed kind axis; numeric value capped by kind's own rule (100 for percent; uncapped for fixed).
+3. Stub posture: NO `"@tanstack/react-query"` import, NO `tenantJourneyApi.patchTenant` call, NO `patchTenant` anywhere in the file.
+4. Verdict visual freshens: the stub notice text `"Not persisted — TKT-316f wires this to the live fee config (this page is the stub)."` appears verbatim at the top of the page.
+5. Save button: render disabled with `disabled` attribute, `title="TKT-316f..."` and `aria-disabled` set. On click it displays the same stub notice (no fetch, no navigation).
+6. No new dependencies; no `package.json` change; reuse wizard-ui + ADR-034 instance-scoped store pattern.
+7. AC bars (see `## Acceptance criteria`): the grep bars here point at this page only — do not change AC texts in the file.
+8. It must NOT call the ops backend. It must NOT import `tenantJourneyApi`. It must NOT set any env var (no NEXT_PUBLIC_TENANT_*).
+
+## Acceptance criteria
+
+- [ ] AC1 — Route exists: `test -f apps/admin/src/app/tenant-onboard/fees/page.tsx && echo routes-ok` prints `routes-ok`.
+- [ ] AC2 — Zero network calls / zero storage writes: `grep -rn "fetch(" apps/admin/src/app/tenant-onboard/fees/ | wc -l` prints `0` and `grep -rni "localStorage\|sessionStorage\|document.cookie" apps/admin/src/app/tenant-onboard/fees/ | wc -l` prints `0`.
+- [ ] AC3 — Bounded store: `ls apps/admin/src/app/tenant-onboard/fees/store.ts && grep -c "createStore" apps/admin/src/app/tenant-onboard/fees/store.ts` prints `1` (only the instance store; no module-level `create`); `grep -rn "create(" apps/admin/src/app/tenant-onboard/fees/ | grep -v store.ts | wc -l` prints `0`.
+- [ ] AC4 — Stub notice pinned: `grep -c "TKT-316f" apps/admin/src/app/tenant-onboard/fees/page.tsx` prints `>= 1`.
+- [ ] AC5 — Model bounds: `grep -rni "commission\|surcharge" apps/admin/src/app/tenant-onboard/fees/page.tsx | wc -l` prints `>= 2` and `grep -rni "percent\|fixed" apps/admin/src/app/tenant-onboard/fees/page.tsx | wc -l` prints `>= 2`.
+- [ ] AC6 — Scoped tests green: `(cd apps/admin && npx jest --runInBand src/app/tenant-onboard/fees)` exits `0`.
+- [ ] AC7 — Typecheck green: `(cd apps/admin && npx tsc --noEmit)` exits `0`.
+- [ ] AC8 — Doc-integrity gate green: `node scripts/gate-doc-integrity.mjs --quiet` exits `0`.
+- [ ] AC9 — Gate stays consistent: `grep -c "tenant-onboard" apps/admin/src/middleware.ts` prints `>= 1` (unchanged; this ticket does not edit the middleware).
+
+## Plan
+
+1. Cut `draft`; promotion pre-flight; build the page + store + spec; gates; merge in TKT-316a-style flow; the stub→live flip happens inside TKT-316f (its scope row edits this same `fees/page.tsx`).
+2. `fetch(` stays 0 in this slice by construction; jest + tsc gates (AC6/AC7); eslint clean on the touched path.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-12 | Stub page now; live wiring later in TKT-316f | User ruling 2026-11-12: "B now + paired backend ticket TKT-316f". The fee model is (application, kind, value); persistence requires schema+migration+proto+svc+ops+admin-client — too much for this slice without fanning out blast radius. Honest stub mirrors TKT-316b/c/d discipline. | Immediate live wiring inside this ticket (rejected: drags migration/contract/svc/fetch fanning into the UI ticket; unreviewable in one lane). |
+| 2026-11-12 | Application semantics pinned: commission = deducted from the tenant's payout (Stripe Connect app-fee class), surcharge = added on top of the session price paid by the booker | User wording 2026-11-12: "fees are commission or additional charges on top of the session price". Stripe Connect precedent pins commission; surcharge is the complementary client-facing class. | One fee "mode" only (rejected: two distinct payout paths diverge later and cannot be expressed). |
+| 2026-11-12 | Value kind pinned: percent | User wording 2026-11-12: "whether percent or fixed amount/value". Percent mode allows 0–100 inclusive; fixed carries up to two decimals in the tenant's currency (structurally `decimal(10,2)` later — 316f). | Only percent (rejected: floor; flat fee models are common booking-fee patterns). |
+| 2026-11-12 | Instance-scoped feature store (mirrors `integrations/stripe/store.ts` + ADR-034) | ADR-034 D1/D6: bounded ephemeral UI state belongs in an instance-scoped store; module-level `create` is forbidden; the store dies with the page. | useState (acceptable for leaf fields but the page groups four mutually-coupled fields; the store keeps one owner); module-level `create` (rejected: ADR-034 prohibition). |
+| 2026-11-12 | Save binds the stub notice, not patchTenant | Preserves zero-fetch pin for this slice; the flip to the real `patchTenant` ride persists the fields; honest degradation, same class as integrations/branding/stub pages. | Optimistic local-only persist (rejected: fabricated persistence; forbidden). |
+
+## Files touched
+
+`apps/admin/src/app/tenant-onboard/fees/page.tsx`, `apps/admin/src/app/tenant-onboard/fees/store.ts`, `apps/admin/src/app/tenant-onboard/fees/page.spec.tsx` (or `fees.spec.tsx`), this ticket, `docs/tickets/README.md`, `docs/tickets/TKT-316-tenant-admin-onboard-mockup-family.md` (child map), `docs/sessions/2026-11-12.md`.
+
+## Verification
+
+To be filled per ACs.
+
+## Audit
+
+| Date | Phase | Reviewer | Verdict | Commits | Notes |
+| ---- | ----- | -------- | ------- | ------- | ----- |
+| 2026-11-12 | Cut | architect | n/a (draft) | — | Stub page per user 2026-11-12 ruling C option; pre-flight owed. |
