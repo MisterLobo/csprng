@@ -86,7 +86,7 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-044-pii-inventory-consumer-guardian-prov
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-13 | supervisor | Cut — TKT-360 created | PASS |
-| 2026-11-13 | architect | Draft | <pending> |
+| 2026-11-13 | architect | Draft — commit `09a34bd99` | PASS — gates green; Status stayed `proposed`; acceptance is the user's alone |
 | 2026-11-13 | security | Round-1 verdict | <pending> |
 | 2026-11-13 | backend-lead | Round-1 verdict | <pending> |
 | 2026-11-13 | devops-qa | Doc-integrity gate (FINAL) | <pending> |
