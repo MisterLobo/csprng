@@ -7,90 +7,94 @@
 - **Tags:** backend, security
 - **Status:** draft
 - **Responsible agent:** backend-lead
-- **Agents (lifecycle):** architect (author/cutter, 2026-11-12); backend-lead (implementer, with core owner); (pending) backend-testing (testing); (pending) security (QA static); (pending) backend-lead (closer)
+- **Agents (lifecycle):** architect (author/cutter, 2026-11-12); (pending) backend-lead (implementer, with core owner); (pending) backend-testing (testing); (pending) security (QA static); (pending) backend-lead (closer)
 - **Created:** 2026-11-12
 - **Linked sessions:** `docs/sessions/2026-11-12.md`
 - **Parent:** [TKT-352](TKT-352-tenant-admin-enforcement-carrier-build.md).
-- **Linked ADR:** [ADR-041](../adr/ADR-041-tenant-admin-journey-transport.md) (`accepted` 2026-11-12).
+- **Linked ADR:** [ADR-041](../adr/ADR-041-tenant-admin-journey-transport.md) (`accepted` 2026-11-12; D3 item 3).
+- **Linked child:** TKT-352a (op mints the assertion this ticket verifies).
 
 ## Goal
 
-Core journey RPCs — `GetTenant`/`PatchTenant`/`GetTenantStatus`/`CompleteTenant`/`RetryTenant`/`ListInvitations`/`CreateInvitation` — authorize on a scoped assertion mint (session-bound), never on a bootstrap credential presented as a workaround, and confirm membership in the tenant addressed by the slug before any domain operation runs. The verifier is `authz.ValidateTenantSession` (this ticket), alongside `ValidateBootstrapCredential`; the assertion rides gRPC metadata (`authorization`).
+A tenant-scoped session's assertion authorizes the journey RPCs for the tenant it was issued for; the core verifier confirms (a) signature/purpose/issuer/exp — HS256-compatible with the bootstrap-verifier family (as pinned by this ticket's design), (b) `tid` == the path slug's resolved row id and `tenant_slug` matches (assertion-to-request echo), (c) membership exists for `(anchor anchorID → derived tenant user id, tenant_id)` with role `b2.org_admin` and `revoked_at IS NULL`. Denial by either rule produces `codes.Unauthenticated` → ops `MapError` → the two children's gate decisions coordinate to one generic denial.
 
 ## Background / context
 
-ADR-041 pins core-half: "core must independently confirm that the authenticated identity belongs to the tenant addressed by the request". Today the same RPCs validate `ValidateBootstrapCredential` only — the assertion is therefore either falls back denied (`ValidateBootstrapCredential`'s happy path is `tenant-bootstrap` audience; anything else fails) or the accepted path must widen. This ticket widens the verifier to the tenant-assertion path with a membership check; the hop mint happens at the ops seam (TKT-352a) and rides ops→core gRPC.
+ADR-041 pins as Deferred rows (backend-lead with core owner): "Core-side tenant-assertion verification and membership check for journey RPCs — a journey-RPC authorization path other than `ValidateBootstrapCredential` (D3 item 3)"; the build ticket must pin `iss`/`aud`/alg/kid, key rotation, core-side issuer allowlist; define "session-bound" honestly (minted only under a validated session; bounded by lifetime and single-purpose scope); otherwise the carrier ships admin-claimed Authorization people didn't see.
 
-`journeySession()` on the core side reads `authorization` from incoming gRPC metadata (`journey_grpc.go:270-288`) — this ticket replaces its internal flavor selection (principal shape of the trusted assertion) with the tenant-assertion validator; the `BootstrapSession` return type stays the same shape (reusing purpose/roles would be ambiguous; this ticket introduces `authz.TenantSession`).
+Source-of-truth naming verbatim: `journeySession` (`journey_grpc.go`) today reads `authorization` from incoming gRPC metadata and validates via `ValidateBootstrapCredential`. This ticket adds a new verifier behind a new metadata key `x-tenant-assertion` minted by ops under a validated tenant session. The bootstrap path stays untouched for the operator wizard (own-row create ops with bootstrap membership bound at create).
 
 ## Scope
 
 - In scope:
-  - `apps/core/internal/authz/tenant_session.go` (new): `ValidateTenantSession(tok string, cfg TenantSessionConfig, reg *BootstrapRegistry) (*TenantSession, error)` — purpose pin `csprng.tenant-admin`; audience `tenant-admin-journey`; issuer allowlist (env, defaults logged); claims:
-    - `tid` — the asserted tenant id;
-    - `sub` — the anchor UUID;
-    - `tenant_slug` — the asserted slug (bound at mint, readable but only via the assertion, never from the slug path);
-    - `role` — bound role (`b2.org_admin`/`b2.org_member`);
-    - `exp` — minutes-lived (operator overridable via env, default 5 minutes).
-  - The `BootstrapRegistry` registry gains `MarkTenantSessionUsed(jti string, exp int64)`-style TTL-bound entries (in-memory) for hot verification; the DB-backed registry seed (`public.bootstrap_sessions`) is touched **only** through the existing mint path in `cmd/admin mint-bootstrap` / `MintBootstrapCredential`.
-    - Rationale: the mint for tenant assertions does not persist across restarts at HEAD; cores must verify short assertions even after restart. The registry in the mint path (in-memory) is sufficient; the DB-backed table is not consulted on every validate when the token is unforgeable (HS256/RS256 verifier, short TTL).
-    - The implementer chooses: reuse `BootstrapRegistry` or a parallel `TenantSessionRegistry`; both choices recorded in `## Decision log` (trade-off: a shared registry needs a second purpose space or per-entry purpose blind-tag check; a parallel registry wastes no code paths but adds a table).
+  - `apps/core/internal/authz/tenant_session.go` (new): `TenantSessionConfig{Secret, Issuer, Audience, MaxTTLSeconds}` (env: `CSPRNG_TENANT_ADMIN_ASSERTION_SECRET`, `CSPRNG_TENANT_ADMIN_ASSERTION_ISSUER` (default `csprng-ops`), `CSPRNG_TENANT_ADMIN_ASSERTION_AUDIENCE` (default `tenant-admin-journey`), `CSPRNG_TENANT_ADMIN_ASSERTION_TTL_SECONDS` default 180 — clamp at parse > 300 rejects regardless of env); `ValidateTenantSession(token string) (*TenantSession, error)`.
+    - Claims: `purpose` (constant `csprng.tenant-admin` — body-pinned, not whitespace-padded), `aud`, `iss`, `sub` (anchor UUID), `tid` (channel), `tenant_slug`, `role`, `exp`/`iat`/`jti`.
+    - `exp - iat > MaxTTL` rejects at parse.
+    - Signature: HS256 (dev symmetric path remains the legacy/existing dev verifier horizon); RS256 via OpenBao-Transit remains a Deferred follow-up (pinned decision-log row).
   - `apps/core/internal/server/journey_grpc.go`:
-    - `journeySession(ctx)` becomes dispatch: try `authz.ValidateTenantSession` when present; on failure fall back to `ValidateBootstrapCredential` (the B1 wizard stays working). On fallback failure: `codes.Unauthenticated` (unchanged).
-    - The journey RPCs `GetTenant`, `PatchTenant`, `GetTenantStatus`, `CompleteTenant`, `RetryTenant`, `ListInvitations`, `CreateInvitation` now assert `(tenant_slug == asserted tenant_slug)` post-decode before calling `s.Svc.*`; mismatch → `PermissionDenied` (`codes.PermissionDenied`) — the ops seam maps that to the generic 404 already.
-  - `GetTenant` shape change: fetch tenant by slug, read `tenant_id`, then verify `TenantSession.TenantID == row tenant_id` AND membership row for `(anchor_user_id, tenant_id)` with `role` in `{b2.org_admin, b2.org_member}`; fail closed on any lookup error.
-  - Tests: xunit-compatible table in `apps/core/internal/server/tenant_session_test.go` — fresh assertion accepted; wrong `tid`, wrong slug, wrong role, expired, revoked (registry), mis-purpose → denial each mapped to `PermissionDenied`/`codes.Unauthenticated` per-channel.
+    - Dispatch order at `journeySession`: read `x-tenant-assertion` first. Valid → `*authz.TenantSession`. Assertion present but invalid → `codes.Unauthenticated` — do NOT fall back to the bootstrap bearer for that request. Assertion absent → fall back to `ValidateBootstrapCredential` unchanged.
+    - Slug binding: the handler that owns `{slug}` asserts `assertion.TenantSlug == req.Slug` (ordinal); mismatch → `codes.PermissionDenied`; remainder of the row equality `tenant_id == assertion.TID` (byte-slice compare).
+    - `GetTenant`, `PatchTenant`, `GetTenantStatus`, `ListInvitations`, `CreateInvitation` each run the membership check before any `s.Svc.*` call (read or mutate). `CompleteTenant`/`RetryTenant` return `PermissionDenied` unconditionally on the tenant-admin path (operator-only); the operator session — with its bootstrap credential bound to the tenant — still reaches them (no regressions for operator/post-create ops).
+    - The membership read: resolve tenant-by-slug → channel; open channel handle; derive tenant user id from the anchor (`DeriveTenantUserID(anchor, channel)` — existing function in this package); SELECT 1 FROM `memberships` WHERE user_id = derived AND role = 'b2.org_admin' AND revoked_at IS NULL — verify success; any lookup error or zero rows → `codes.Unavailable` for outright failure (MapError → 502) or `PermissionDenied` for "missing row" (MapError → 404 per TKT-352a).
+    - No caching inside a single RPC; per-request privilege.
+  - Tests (Bun integration style, live scratch DB per file-convention — optional tests run against `localhost:5432` + `localhost:15432` pattern — but existing Bun suite in this package targets the durable venue; no new venue wiring):
+    - `TenantSessionVerifier_FreshAccepted`;
+    - `_WrongIssuer`, `_WrongAudience`, `_WrongPurpose`, `_Expired`, `_TooLongLived`, `_WrongTenantSlug`, `_TidMismatch` (assertion points at ggwp but slug/tid is `other`), `_RevokedAt` (row has `revoked_at` set after seed), `_*Roles` table-driven through b2.org_member and unknown values → `PermissionDenied`;
+    - `JourneyGRPCServer_GetTenant_*` end-to-end over the real handler — real tenant row seeded via `go run ./cmd/migrate`-style fixture (the package's existing test fixture helpers) — minting happens on the fly at the test edge.
 - Out of scope / non-goals:
-  - ops-side integration — `TKT-352a`.
-  - Any change to the bootstrap path's semantics for operator wizard callers.
+  - ops-side minting — `TKT-352a`.
   - `apps/web` — never.
-  - Persisting tenant sessions beyond mint/TTL (registry is hot + in-memory; persistence is out-of-scope → exactly one kind of state).
+  - Persisted tenant-assertion registry — revocation TTL horizon.
+  - Any change to the operator wizard bootstrap experience.
+  - RS256/asymmetric family — Deferred per decision-log row.
 
 ## Reproduction
 
-At HEAD — ADR-041 Context: the accepted tenant session in `auth` context resolves `tenant_slug` at the OPS edge correctly, but `journeySession` verifies only `BootstrapCredential`; the same 200 path against core denies with `Unauthenticated`. This ticket is the core half the ADR pins.
+At HEAD — `journeySession` verifies only the bootstrap path; an assertion-presented call denies at `ValidateBootstrapCredential` — `MapError` returns 401; there is no membership check. This ticket is the core half the ADR pins under D3 item 3.
 
 ## Acceptance criteria
 
-- [ ] AC1 — `ValidateTenantSession` accepted on a freshly-minted tag; wrong `tid` denies. Pass bar: new test `TenantSessionVerifier_FreshAccepted_MismatchDenied` (or the shipped tag) green.
-- [ ] AC2 — Revoked session (registry revocation) denies subsequent calls (beyond TTL). Pass bar: `TenantSessionVerifier_RevokedDenied` test green.
-- [ ] AC3 — Expired session denies. Pass bar: same suite case with exp in the past green.
-- [ ] AC4 — Assertion for tenant `ggwp` does not authorize `GET /v1/tenants/other`. Pass bar: `Test_GetTenant_OtherTenantSlug_Denied` green.
-- [ ] AC5 — Bootstrap fall-through unchanged: existing `Bootstrap_PostTenants_Not401` suite green — no expected-output edits, renamed cases count stays 11. Pass bar: `dotnet test --filter "FullyQualifiedName~Bootstrap"` green.
-- [ ] AC6 — Membership lookup fail-closed: a mocked lookup error produces `codes.Unavailable` → ops `MapError` → `502`; a missing membership row produces `PermissionDenied` → `404`. Pass bar: two test cases green.
+- [ ] AC1 — A freshly-minted assertion, signed with the env secret, validates (purpose/aud/tid/tenant_slug all match request); `exp-iat > 300` denies at parse. Pass bar: `TestTenantSessionVerifier_TableCases` green.
+- [ ] AC2 — `GetTenant` with an assertion bound to tenant A on the A path — returns the tenant; assertion A on the B path → `codes.Unavailable`/`PermissionDenied` — wireable to reason; none of the error bodies distinguishes "no membership" from "wrong tenant" (byte-identical or one vocabulary, no oracle). Pass bar: two-named tests green.
+- [ ] AC3 — A membership row with `revoked_at` set denies immediately (no cache). Pass bar: `Test_GetTenant_RevokedMembership_Denied` green.
+- [ ] AC4 — CompleteTenant returns `PermissionDenied` for the tenant-admin assertion, `202`-success for an operator bootstrap credential on a tenant the operator owns at create-row completion. Pass bar: `Test_CompleteTenant_TenantAdminDenied_OperatorAllowed` green.
+- [ ] AC5 — `JourneyGRPCServer_GetTenant_OtherTenantSlug_Denied` — a ggwp-binding assertion on `other` path — `codes.PermissionDenied`. Pass bar: green.
+- [ ] AC6 — Fallback to bootstrap only when assertion absent (not "invalid → fall back") — negative case: assertion present but malicious → same `Unauthenticated` as a rogue bootstrap credential. Pass bar: `Test_InjectedAssertion_NeverFallbackToBootstrap` green.
+- [ ] AC7 — `x-tenant-assertion` always rides gRPC metadata when present — `journey_grpc.go` at `journeySession()` is the only read site. Pass bar: targeted grep — one call site.
 
 ## Implementation details
 
-- The mint: at the ops seam (TKT-352a), mint `opaque_tokens`-style bytes? — no: a JWT signed with `MintBootstrapCredential`'s own config family (subject = `AnchorID`, purpose `"csprng.tenant-admin"`, aud = `"tenant-admin-journey"`), iss from env `CSPRNG_TENANT_ADMIN_ISSUER` (allowlist on core: exactly one issuer, defaults the same env value on both sides).
-- `ValidateTenantSession` placement: `apps/core/internal/authz/tenant_session.go`, package `authz`, public API; reuses `mintBootstrapVerifier`/`bootstrapTransitKeyFamily` where shapes permit.
-- Expiry: `AuthSessionTTL` config family; default 5 minutes; core and ops env `CSPRNG_TENANT_ADMIN_TTL_SECONDS` read from both; either mismatched → `UNAUTHENTICATED` at validate (fail closed).
-- 45-char test substrate: `TenantSessionTestConfig` fixture in `internal/authz/testdata` — purpose config, key material, fixture clock fixed to a deterministic time.
-- Enable the exact same `s5split_test`/`Table` style; do not invent a new harness.
+- The verifier reuses HS256 semantics of the bootstrap family — the same parser shape (`jwt.ParseWithClaims` family), but a new purpose register than the csprng-bootstrap pin.
+- Claim registration: pin (`csprng.tenant-admin`/`tenant-admin-journey`) — these are subject-class pins, not deployment values.
+- The membership query uses the channel-local handle — same as the AcceptPending ceremony's enrollment path — join through `models.TenantMembership` on `models.TenantIdentityStore` (`bun/models`). `revoked_at IS NULL` is the action column.
+- `journeySession` keeps `BootstrapSession` as its return type; when the path is the tenant-admin one, the `BootstrapSession` carries a distinguishable Subject class: `Subject` = assertion email-canonical-lower (anchor tag — same normalization the mint flow uses). Side note: this means `/v1/tenants/{slug}` handler read-through uses the same plumbing.
+- Reason vocabulary at failures: `codes.Unauthenticated` for bad token; `codes.PermissionDenied` for wrong audience/slug/mis-membership; `codes.Unavailable` for store errors.
 
 ## Plan
 
-1. Cut this child; promotion pre-flight (backend-lead + security read-only lanes).
-2. Implement min validator + dispatch; tests green.
-3. Promote to done; template minute.
+1. Cut this child; promotion pre-flight (backend-lead + security lanes).
+2. Implement; gates green.
+3. Promote to done; parent table update.
 
 ## Decision log (reasoning required)
 
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
-| 2026-11-12 | Tenant assertion family reuses the bootstrap-verifier family with re-pinned purpose/aud | Already proven at HEAD; one key family to rotate; the task pins the class, not the mechanism; lowest novelty on the critical path | A second key family (rejected: splits rotation decisions between two pretend-untouched libraries for no gain) |
-| 2026-11-12 | Fall back to `ValidateBootstrapCredential` on absent tenant assertion | The B1 wizard depends on this exact path during its lifetime; removal breaks it with no benefit; preserving it keeps the posture untouched | Strip bootstrap fallback (rejected: destroys the operator path; scope explosion) |
-| 2026-11-12 | Membership rows store role as b2.org_admin/b2.org_member | The AcceptInvitation store records these; tie the verifier to what core itself wrote (single authority, single row check) | Trusting issuer-asserted role without a row read (rejected: a revoked b2.org_admin would still pass; the row is the authority) |
+| 2026-11-12 | HS256 with shared secret for v1 (vs Transit RS256) | The pin is "session-bound, single purpose" — same symmetry guarantee as every other secret on this platform; Transit RS256 changes signer location, key-holder set, and rotation semantics — all week-scope decisions with no uncovered exposure to the core hole | Transit RS256 (rejected: only the holder set widens; rotation symmetry mismatch; not in this ticket's Close bar); HS256 with per-request rotation (rejected: not a primitive gain — purpose/aud/tid isolate the class) |
+| 2026-11-12 | Revocation = TTL horizon only (≤300 s), no registry | Payloads are short-lived; revocation at accept is the meaningful gate (accepted invites); no requirement to re-validate against a ring cache; matches the present 5-minute audience horizon decisions | In-memory registry with live revoke (rejected: cross-process revoke needs a central store; that redundancy is not in this build) |
+| 2026-11-12 | Fail-closed on membership read errors: `Unavailable` | A core-unavailable tenant hanger denies the domain op identically to "no authorization" — operationally visible, never silently passes; forcing private allowlist re-opens the hole D3 pins | Deny vs throttle (rejected: not an error class this action model needs) |
+| 2026-11-12 | `b2.org_member` denied for mutations in this path (reads allowed) | D4 pins the audience contract to b2.org_admin only; member-reads: keep open-but-out of this ticket. Mutations locked today | Lenient member-mode (rejected: not current pin; open a separate decision if the product changes) |
 
 ## Files touched
 
-(filled on landing: `apps/core/internal/authz/{tenant_session.go, bootstrap.go}` , `apps/core/internal/server/{journey_grpc.go, tenant_session_test.go}` (if in scope) …)
-
-## Verification
-
-To be filled on landing. Minimum: detector promotion (verifier rejects stale calls), suite exit 0.
+(filled on landing: `apps/core/internal/authz/{tenant_session.go, tenant_session_test.go}`, `apps/core/internal/server/{journey_grpc.go, tenant_session_integration_test.go}`)
 
 ## Audit
 
 | Date | Phase | Reviewer | Verdict | Commits | Notes |
 | ---- | ----- | -------- | ------- | ------- | ----- |
-| 2026-11-12 | Cut | architect | n/a (draft) | — | Child of TKT-352; dispatch after TKT-352a lands its session-binding spec. |
+| 2026-11-12 | Cut | architect | n/a (draft) | — | Promotion pre-flight owed before dispatch; child of TKT-352. |
+
+## Verification
+
+To be filled on landing. Minimum: Bun integration suite exit 0; verifier-table case list in `## Audit` at close numbered proof; parent's venv run reproducible.
