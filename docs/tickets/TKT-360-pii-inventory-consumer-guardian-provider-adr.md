@@ -87,7 +87,7 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-044-pii-inventory-consumer-guardian-prov
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-13 | supervisor | Cut — TKT-360 created | PASS |
 | 2026-11-13 | architect | Draft — commit `09a34bd99` | PASS — gates green; Status stayed `proposed`; acceptance is the user's alone |
-| 2026-11-13 | security | Round-1 verdict | <pending> |
+| 2026-11-13 | security | Round-1 — REQUEST-CHANGES, grade C+ — commit `ccaf62b81` | FAIL vs floor B− — PROPAGATE (the 2026-11-13 re-ruling not propagated: consumer/guardian named classes DOB/given/family/gender/country/language/contact are absent from D1/D5/D-6); MECHANIC (enrich-graph `Preference` vertex at `graph/schema.go:44-54` contradicts two "no preference class anywhere" claims); provider scope unpinned; minor/ward class verified intact |
 | 2026-11-13 | backend-lead | Round-1 verdict | <pending> |
 | 2026-11-13 | devops-qa | Doc-integrity gate (FINAL) | <pending> |
 | 2026-11-13 | supervisor | Close verdict | <pending> |
