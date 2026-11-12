@@ -22,14 +22,14 @@ The dead `/api/v1/webhooks/payment` ingress (tenant-agnostic placeholder from AD
   - Stripe has no mechanism to attach an arbitrary request header to outbound webhook deliveries — `x-payment-tenant` had **no producer**. The only tenant source Stripe's own deliveries can carry is the URL token.
   - The stub is dead scaffolding: `apps/core/internal/server/booking_grpc.go:548-576` fails closed with `codes.Unavailable, "payment signal not available: per-tenant secret not configured"`; a non-UUID hint was refused before any lookup (controller, `booking.registration.spec.ts`). It served no purpose except to look like surface.
   - ADR-029 (draft) pins the booking fee leg MoR on the **tenant** (monetization.md:63, unmodified by ADR-029's own reconciliation at `349f09d6`), so booking Stripe events are tenant-account events — `whp_<uuid>` routing is the correct binding, not the platform lane.
-  - ADR-041 (accepted) cannot be amended by this ticket; ADR-039 is **draft** (both reviewers returned ACCEPT at B− in round 4, 2026-10-22; `Status: draft`, acceptance is the user's alone), so the revision lands as an in-place draft revision (round 5) requiring both reviewers' re-ACCEPT.
+  - ADR-041 (accepted) cannot be amended by this ticket; ADR-039 is **accepted** (user-accepted 2026-10-22 — `docs/adr/ADR-039-client-journey-booking-slots-transport.md:5` plus its Decision-log "ACCEPTED by the USER" row of 2026-10-22), so an in-place revision of the decision text is legitimate only under the explicit user ruling of 2026-11-12, lands as an in-place revision (round 5), and RE-ENTERS the review loop — security and backend-lead must re-ACCEPT at ≥B−; re-ratification of the amended decision is the user's alone.
 - The `x-payment-tenant` metadata key survives as the **core-hop** carrier for the tid (Stripe-lane: whp→tid resolved at the ingress; internal callers: header hint). It stops being a Stripe-originated tenant source.
 - Precedent note: ADR-041 (accepted, byte-pinned) cites the payment-webhook controller at "payment-webhook.controller.ts:21-27" in its Alternatives row for the tid-off-path ruling — that citation becomes historical (file retired here); ADR-041's decision pins are unaffected and are NOT edited.
 
 ## Scope
 
 - In scope:
-  - **ADR-039** `docs/adr/ADR-039-client-journey-booking-slots-transport.md`: revise the D16 family in place (round 5) — D16 (the webhook is `/api/v1/webhooks/stripe/<whp_uuid>`, tenant-scoped route token, ADR-041 D11/D12 pin), D16a (route inventory: the webhook-route entry moves out of the gateway module, replaced by a pointer to the paired integrations lane TKT-316i), D16b/D16c (raw-body bound and fail-closed source-address rate limit carry unchanged), D16d (the core hop forwards the whp-derived tid only; never a client `authorization`, never host-derived `x-tenant-id`, never a client-cast `x-payment-tenant`); `x-payment-tenant` remains the core-hop metadata key (D10b) for the tid, with source = whp registry row, not client header. One row appended to `## Alternatives rejected`; the `## Decision-number map` (round 5 note) row appended; one appended `## Decision log` row (REVISION 5) with reasoning. The file stays `draft`.
+  - **ADR-039** `docs/adr/ADR-039-client-journey-booking-slots-transport.md`: revise the D16 family in place (round 5) — D16 (the webhook is `/api/v1/webhooks/stripe/<whp_uuid>`, tenant-scoped route token, ADR-041 D11/D12 pin), D16a (route inventory: the webhook-route entry moves out of the gateway module, replaced by a pointer to the paired integrations lane TKT-316i), D16b/D16c (raw-body bound and fail-closed source-address rate limit carry unchanged, owned by TKT-316i), D16d (the core hop forwards the whp-derived tid only; never a client `authorization`, never host-derived `x-tenant-id`, never a client-cast `x-payment-tenant`); `x-payment-tenant` remains the core-hop metadata key (D10b) for the tid, with source = whp registry row, not client header. One row appended to `## Alternatives rejected`; the `## Decision-number map` gains an appended dated subsection (Revision 5 delta); one appended `## Decision log` row (REVISION 5) with reasoning. **The file is `accepted` (user-accepted 2026-10-22, decision-log row of that date), not `draft`** — the round-5 revision is landed under the 2026-11-12 user ruling (a) authority and RE-ENTERS the review loop (security + backend-lead re-ACCEPT, ≥B−); re-ratification of the amended decision is the user's alone.
   - **Gateway stub removal**: delete `apps/gateway/src/booking/payment-webhook.controller.ts`, `apps/gateway/src/booking/payment-webhook.spec.ts`, `apps/gateway/src/booking/webhook-rate-limiter.ts`; remove the `PaymentWebhookController` + `WebhookRateLimiter` registration from `apps/gateway/src/booking/booking.module.ts`; update `apps/gateway/src/booking/booking.registration.spec.ts` to assert the retired route is **absent** (not present) rather than registered, keeping the six booking/slots path assertions unchanged.
   - `apps/gateway/dist/**` holds stale untracked build output (ignored); no action.
   - Ticket index row (`docs/tickets/README.md`) for this ticket.
@@ -66,7 +66,7 @@ The dead `/api/v1/webhooks/payment` ingress (tenant-agnostic placeholder from AD
 ## Plan
 
 1. Cut this ticket + index row (supervisor).
-2. ADR-039 D16-family revision (architect) — docs/adr only; re-enters the review loop: security + backend-lead verdicts recorded on the ADR's Decision log; `Status` stays `draft` (acceptance is the user's alone).
+2. ADR-039 D16-family revision (architect) — docs/adr only; re-enters the review loop: security + backend-lead verdicts recorded on the ADR's decision log; the file is `accepted` (2026-10-22) and no agent flips `Status`; re-ratification of the amended decision is the user's alone.
 3. Gateway stub removal (backend-dev) — three file deletions + two files updated; `npx jest src/booking --ci` green with no `failed`.
 4. QA gate (owner: backend-lead): code review of the delivered diff (full review — auth/webhook surface), seven criteria, `A` floor, recorded in `## Audit`.
 5. Lead close-out (owner: supervisor): verify ACs ticked, commits landed, review + doc-integrity gate cited; flip `Status` to done in the same commit; append `docs/sessions/2026-11-12.md` section; mirror the index row.
@@ -76,9 +76,10 @@ The dead `/api/v1/webhooks/payment` ingress (tenant-agnostic placeholder from AD
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-11-12 | Retire `/api/v1/webhooks/payment` rather than repurpose it for internal callers | User ruling (a), 2026-11-12. The route had no Stripe-reachable path (Stripe cannot set `x-payment-tenant`), the core downstream is an unconditional fail-closed refusal, and ADR-041 (accepted) already pins the single Stripe ingress per tenant (`whp_<uuid>` path segment). A dead scaffold that looks like surface is worse than no surface — it misleads every reader into thinking a webhook path exists. | (b) Keep the stub inert and wire it later (rejected: it misdescribes the ingress forever; the `__forInternal` case never materialised; ADR-041 pins the shape already). (c) Keep both routes permanently (rejected: two uniform-refusal pipelines, two Transit namespaces, two dedup tables — the exact drift class ADRs exist to prevent). |
-| 2026-11-12 | ADR-039 amended in place (round 5), not a new ADR / no ADR-041 edit | ADR-039 is `draft` — in-place revision with both reviewers re-ACCEPTing is the house mechanism for draft decisions. ADR-041 is `accepted` — bytes are pinned; nothing in it requires change (it never named this route). The ruling resolves the ADR-039 vs ADR-041 contradiction in ADR-041's favor. | Superseding ADR-041 (rejected: user ruled the opposite — its pin wins). New ADR for "retire a stub" (rejected: ADR-039 D16 is where the wrong pin lives; a new ADR would strand the correction away from its subject). |
+| 2026-11-12 | ADR-039 amended in place (round 5), not a new ADR / no ADR-041 edit | ADR-039 is `accepted` (2026-10-22), not `draft` — corrected at dispatch time after the architect flagged the mis-premise; the mandate remains the 2026-11-12 user ruling (a), which asks for exactly this amendment. ADR-041 is `accepted` — bytes are pinned; nothing in it requires change (it never named this route). The ruling resolves the ADR-039 vs ADR-041 contradiction in ADR-041's favor. For an accepted ADR, an in-place revision under explicit user ruling is the house mechanism used for the ADR-041 amendments; the amended text re-enters the review loop and re-ratification returns to the user. | Superseding ADR-041 (rejected: user ruled the opposite — its pin wins). New ADR for "retire a stub" (rejected: ADR-039 D16 is where the wrong pin lives; a new ADR would strand the correction away from its subject). |
 | 2026-11-12 | `x-payment-tenant` survives as the core-hop metadata key only | ADR-041's hint-carrier binding splits Stripe-originated (path segment, `whp_<uuid>`) from internal callers (header hint). The tid must still reach core as a hint for `D10b` routing; the key name is referenced across TKT-051l/ADR-039 decision text, so renaming is gratuitous churn. Only the *source* of the tid changes. | Rename the key now (rejected: gratuitous churn across standing draft tickets citing it). |
 | 2026-11-12 | TKT-051a (done) and TKT-051i (done) not edited; TKT-293 re-pin handed off to its owner | Done tickets are immutable records; the ADR revision is the supersession record. TKT-293's one-line citation of the retired file is its owner's to re-pin; editing another lane's open ticket from here crosses the commit-ownership line for no gain the ADR row cannot make. | Editing done tickets to "fix" history (rejected: violates append-only). Editing TKT-293 here (rejected: not this ticket's slice; recorded as handoff). |
+| 2026-11-12 | Accepted-ADR correction, applied at dispatch | The ticket's Goal/Scope/Plan/AC7 were authored on the false premise that ADR-039 was `draft`; the tree (and the ticket's own linked context) show `accepted` (2026-10-22). Premise corrected in place; the round-5 delivery under user ruling (a) stands; the review loop re-entry and the user's re-ratification are now the explicit gates. No historical row above this one is rewritten. | Leaving the false premise (rejected: would mis-instruct the reviewers and the user; the gate must name the actual lifecycle). |
 
 ## Acceptance criteria
 
@@ -88,7 +89,7 @@ The dead `/api/v1/webhooks/payment` ingress (tenant-agnostic placeholder from AD
 - [ ] AC4: The gateway booking slice builds and tests green — pass bar: `cd apps/gateway && out=$(npx jest src/booking --ci 2>&1) && echo "$out" | grep -q 'Tests:' && ! echo "$out" | grep -qE 'Tests:.*failed'` → exit 0.
 - [ ] AC5: ADR-039 D16 family pins `/api/v1/webhooks/stripe/<whp_uuid>` as the only Stripe webhook ingress — pass bar: `grep -q "whp_" docs/adr/ADR-039-client-journey-booking-slots-transport.md && grep -q "RETIRED" docs/adr/ADR-039-client-journey-booking-slots-transport.md` → exit 0; and `grep -n "POST /api/v1/webhooks/payment —" docs/adr/ADR-039-client-journey-booking-slots-transport.md` shows only the retirement note (no live pin).
 - [ ] AC6: ADR-039 carries a REVISION 5 decision-log row citing the 2026-11-12 user ruling — pass bar: `grep -q "REVISION 5" docs/adr/ADR-039-client-journey-booking-slots-transport.md` → exit 0.
-- [ ] AC7: ADR-039 review loop re-run — security and backend-lead verdicts filed on the ADR (append-only rows) at or above B−; on ACCEPT both, the file stays `draft` and the user is prompted for acceptance (no agent flips `accepted`).
+- [ ] AC7: ADR-039 review loop re-run on the round-5 text — security and backend-lead re-ACCEPT at or above B− (append-only rows on the ADR); the file's `Status` stays `accepted` (only the user may re-ratify the amended decision; no agent flips or edits it); the user is presented with the amendment for re-ratification.
 - [ ] AC8: The doc-integrity gate exits 0 — pass bar: `node scripts/gate-doc-integrity.mjs` → exit 0.
 - [ ] AC9: No Stripe ingress exists in the gateway after this ticket — pass bar: `cd apps/gateway && out=$(npx jest src/booking --ci 2>&1) && ! echo "$out" | grep -E 'webhooks/payment'` → exit 0; and `grep -rn "webhooks/payment" apps/gateway/src` → no matches (exit 1).
 - [ ] AC10: `apps/core` is untouched — pass bar: `git diff --name-only HEAD...HEAD -- apps/core` is empty for this ticket's commits.
@@ -112,10 +113,10 @@ node scripts/gate-doc-integrity.mjs  → exit 0, REGRESSION 0
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| 2026-11-12 | architect | ADR-039 round-5 revision | <pending> |
+| 2026-11-12 | architect | ADR-039 round-5 revision — commit `ad4b17a22defb3d0d483c270d2e342bad9611230` | PASS — gate-doc-integrity exit 0 (REGRESSION=0); gate-session-stamp-order exit 0; gate-session-stamp-future exit 0; propagation PASS; landed under user ruling (a) 2026-11-12 authority; mis-premise (file is `accepted`, not `draft`) corrected in this ticket's decision log same day |
 | 2026-11-12 | security | ADR-039 round-5 verdict | <pending> |
 | 2026-11-12 | backend-lead | ADR-039 round-5 verdict | <pending> |
-| 2026-11-12 | backend-dev | Gateway stub removal + jest | <pending> |
+| 2026-11-12 | backend-dev | Gateway stub removal + jest — commit `52a9989987d91cad72ac1084c7949e8a63f7ac77` | PASS — jest src/booking 33/33 (8 suites); `tsc --noEmit` exit 0; `eslint src/booking` exit 0 (0 errors; 53 pre-existing warnings, not widened); zero references to the retired route/module in apps/gateway/src |
 | 2026-11-12 | backend-lead | **Code review (QA stage) — grade <A\|A+>** | <pending> |
 | 2026-11-12 | devops-qa agent | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | <pending> |
 | 2026-11-12 | supervisor | Close verdict + commits | <pending> |
@@ -124,14 +125,14 @@ node scripts/gate-doc-integrity.mjs  → exit 0, REGRESSION 0
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| docs/tickets/TKT-354-retire-payment-webhook-stub.md | Cut (this file) | (cut commit) |
-| docs/tickets/README.md | Index row | (cut commit) |
-| docs/adr/ADR-039-client-journey-booking-slots-transport.md | D16 family revision (round 5) | (ADR commit) |
-| apps/gateway/src/booking/payment-webhook.controller.ts | Deleted | (gateway commit) |
-| apps/gateway/src/booking/payment-webhook.spec.ts | Deleted | (gateway commit) |
-| apps/gateway/src/booking/webhook-rate-limiter.ts | Deleted | (gateway commit) |
-| apps/gateway/src/booking/booking.module.ts | Remove stub registration | (gateway commit) |
-| apps/gateway/src/booking/booking.registration.spec.ts | Assert absence | (gateway commit) |
+| docs/tickets/TKT-354-retire-payment-webhook-stub.md | Cut (this file) | eb595dc8 |
+| docs/tickets/README.md | Index row | eb595dc8 |
+| docs/adr/ADR-039-client-journey-booking-slots-transport.md | D16 family revision (round 5) | ad4b17a22defb3d0d483c270d2e342bad9611230 |
+| apps/gateway/src/booking/payment-webhook.controller.ts | Deleted | 52a9989987d91cad72ac1084c7949e8a63f7ac77 |
+| apps/gateway/src/booking/payment-webhook.spec.ts | Deleted | 52a9989987d91cad72ac1084c7949e8a63f7ac77 |
+| apps/gateway/src/booking/webhook-rate-limiter.ts | Deleted | 52a9989987d91cad72ac1084c7949e8a63f7ac77 |
+| apps/gateway/src/booking/booking.module.ts | Remove stub registration | 52a9989987d91cad72ac1084c7949e8a63f7ac77 |
+| apps/gateway/src/booking/booking.registration.spec.ts | Assert absence | 52a9989987d91cad72ac1084c7949e8a63f7ac77 |
 
 ## Risks / open questions
 
