@@ -76,33 +76,39 @@ A `draft` ADR at HEAD — `docs/adr/ADR-043-minor-safeguarding-mode.md` — that
 - [x] AC2: Decision numbering is contiguous `D1`… and every ruling row cites its source — pass bar: `grep -n -E '^\*\*D[0-9]+' docs/adr/ADR-043-minor-safeguarding-mode.md` → one line per decision; `grep -c '2026-11-12 packet Q' docs/adr/ADR-043-minor-safeguarding-mode.md` → ≥ 1; no row in the Decision log omits a citation — pass bar: each of the ≥7 Decision-log rows contains a `(` source parenthetical.
 - [x] AC3: The Enforcement surfaces table carries the exact column set — pass bar: `grep -n '| Surface' docs/adr/ADR-043-minor-safeguarding-mode.md` → header row `Surface → check | Failure direction | Audit hit | Owner + trigger`.
 - [x] AC4: `Status` stayed `draft` and Review record carries two pending rows — pass bar: `grep -n '^- \*\*Status:\*\* draft' docs/adr/ADR-043-minor-safeguarding-mode.md` and `grep -n 'pending' docs/adr/ADR-043-minor-safeguarding-mode.md` → both hit; `grep -n -i -E 'Status.*reviewed|Status.*accepted' docs/adr/ADR-043-minor-safeguarding-mode.md` → no live flip.
-- [ ] AC5: `node scripts/gate-doc-integrity.mjs` exits 0 at every commit of this ticket (re-run at close).
+- [x] AC5: `node scripts/gate-doc-integrity.mjs` exits 0 at every commit of this ticket (re-run at close).
 - [ ] AC6: Both reviewer verdicts (security, backend-lead) land in the Review record; floor ≥B−; acceptance is the user's alone. (Blocked on the promotion dispatch; not this cut.)
 
 ## Verification
 
 ```
-Cut + index row + ADR            → this session 2026-11-12 (commands pasted at close)
-test -f ADR-043                   → exit 0 (this cut)
-headings grep                     → all 12 present (this cut)
-gate-doc-integrity (ticket cut)   → exit 0, REGRESSION=0 (this cut)
-gate-doc-integrity (ADR commit)   → exit 0 (this cut)
+Cut + index row + ADR            → this session 2026-11-12
+test -f ADR-043                   → FILE_OK (exit 0)
+headings grep                     → all 13 present (Purpose..References)
+Decision numbering grep            → D1..D14 contiguous
+Enforcement surfaces header        → `| Surface → check | Failure direction | Audit hit | Owner + trigger |`
+Status grep                        → draft; PENDING×N present; no live reviewed/accepted flip
+Gate at ticket cut (0551c8aa5)     → exit 0; REGRESSION=0 (TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=291 PLACEHOLDER=1 UNDATED=0)
+Gate at ADR commit                 → exit 0; REGRESSION=0 (same TOTALS)
+Session stamp gates                → order PASS (2030 stamps); future PASS (AHEAD=0)
 ```
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| 2026-11-12 | architect | Doc-integrity gate — `node scripts/gate-doc-integrity.mjs` | exit 0 (this cut; see `## Verification`) |
+| 2026-11-12 | architect | Doc-integrity gate — `node scripts/gate-doc-integrity.mjs` | exit 0 at cut (0551c8aa5) and at the ADR commit; REGRESSION=0 |
+| 2026-11-12 | architect | Commit `0551c8aa5` — `docs(tickets): cut TKT-357 ...` | ticket cut + README index row; 2 files; gate exit 0 |
+| 2026-11-12 | architect | ADR commit (this commit) — `docs(adr): ADR-043 minor safeguarding mode - bucket B cut (draft)` | ADR-043 authored (draft); ticket files-touched + verification updated; session append; gate exit 0 |
 
 ## Files touched (TKT-357)
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| docs/tickets/TKT-357-minor-safeguarding-adr-draft.md | Cut | (this commit) |
-| docs/tickets/README.md | Index row TKT-357 | (this commit) |
-| docs/sessions/2026-11-12.md | Session append | (ADR commit) |
-| docs/adr/ADR-043-minor-safeguarding-mode.md | Authored (draft) | (ADR commit) |
+| docs/tickets/TKT-357-minor-safeguarding-adr-draft.md | Cut + Verification/Audit/AC5 fill | 0551c8aa5 (cut); this commit |
+| docs/tickets/README.md | Index row TKT-357 | 0551c8aa5 |
+| docs/sessions/2026-11-12.md | Session append | this commit |
+| docs/adr/ADR-043-minor-safeguarding-mode.md | Authored (draft) | this commit |
 
 ## Risks / open questions
 
