@@ -5,8 +5,8 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** backend, security
-- **Status:** draft
-- **Responsible agent:** architect
+- **Status:** open
+- **Responsible agent:** general
 - **Agents (lifecycle):** architect (author/cutter, 2026-11-12); (pending) implementer; (pending) testing; (pending) security (QA static); (pending) backend-lead (QA code review, full-review floor — wire format); (pending) backend-lead (closer)
 - **Created:** 2026-11-12
 - **Linked sessions:** `docs/sessions/2026-11-12.md`
@@ -105,3 +105,6 @@ To be filled per AC4/AC5.
 | Date | Phase | Reviewer | Verdict | Commits | Notes |
 | ---- | ----- | -------- | ------- | ------- | ----- |
 | 2026-11-12 | Cut | architect | n/a (draft) | — | Fix child cut off the 503 venue evidence; pre-flight owed before promotion. |
+| 2026-11-12 | Promotion pre-flight — security (lane) | pass 1 REQUEST-CHANGES (B+; six bounded findings) → pass 2 ACCEPT (scoped re-review of the single line at `a0d4bc18`; lineage: `192a0523` fix pass + `a0d4bc18` nit) | — | Findings recorded; both lanes RETURN ACCEPT on the fix set + verify-lines only |
+| 2026-11-12 | Promotion pre-flight — backend-lead (lane) | pass 1 REQUEST-CHANGES (B+; nine bounded findings) → pass 2 ACCEPT (fix-set verification; residual: append-only-letter deviation sanctioned by fix directive, disclosed and recorded in verdict text) | — | Fix set verified at `192a0523` + `a0d4bc18` |
+| 2026-11-12 | Promote draft → open | architect | — | — | Dual ACCEPT; dispatch queued; implementation lane must honor the foreign-hunk pin (decision log 2026-11-12): `git add -p` hunk selection only |
