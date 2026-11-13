@@ -156,3 +156,6 @@ Venue: pgtest 15432 probed OPEN before the run; CSPRNG_RLS_TEST_DATABASE_URL exp
 | `apps/core/internal/booking/service.go` | OrgID refusal relaxed at :491 (refuse on `!provider.Active` only) | `8710b35283347414a3f44cf14a0ff4cf65ea0b07` |
 | `apps/core/internal/models/` and `apps/core/internal/booking/` tests | AC1–AC10 test bars (`orgs_detach_test.go`, `orgs_gate_test.go`) | `8710b35283347414a3f44cf14a0ff4cf65ea0b07` |
 | `docs/architecture/schema-erd.md` | ERD update naming `orgs` and the `providers.org_id` FK | `31768147e63b43be4f7285d85f71776373249079` |
+
+| 2026-11-13 | security | Round-1 review on ADR-038b (lettered sibling) — ACCEPT, A− — commit `4b2e343b` | PASS vs floor B− — ADR-038b (org-id referential discipline + Option X UUID widening at user ruling 2026-11-13) pinned D1..D6; security ACCEPT at HEAD; database-lead + backend-lead halves still owed; acceptance is user alone |
+
