@@ -83,6 +83,7 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-008a-connect-adoption-tenant-marketplace
 | 2026-11-13 | architect | Round-2 fold — both findings closed | PASS vs floor B− (amendment) — D2 narrowed to standing credentials + D11.8 single-use ensure grant carved out by name verbatim; stale-status fixes at C5/D5/Consequence-8; mechanics fixed; both halves re-owe; Status proposed |
 | 2026-11-13 | security | Round-2 — ACCEPT, grade A− — commit `83fa9d9c` | PASS vs floor B− — both findings CLOSED; EXPRESS (ADR-041 D11.8 carve-out `:185`) + STALE (ADR-029 `accepted` at `fdfe26afa`) closes PASS; five alternatives intact; Status stayed `proposed` |
 | 2026-11-13 | backend-lead | Round-1 — ACCEPT, grade A− — commit `09b2a39e3` | PASS vs floor B− — full re-read at `83fa9d9c`; three non-blocking MECHANIC notes (C3 `:42`, D4 `:74`, C4/References `:46`/`:120`) recorded for next-touch; Status stayed `proposed` before promotion |
+| 2026-11-13 | user | Acceptance | PASS — user instruction "ADR-008a accept" (2026-11-13); Status flips to `accepted`; both halves ACCEPT at A−; AC1/AC2/AC5 satisfiable |
 | 2026-11-13 | security | Round-1 verdict | <pending> |
 | 2026-11-13 | backend-lead | Round-1 verdict | <pending> |
 | 2026-11-13 | devops-qa | Doc-integrity gate (FINAL) | <pending> |
