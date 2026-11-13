@@ -1,0 +1,97 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+# Ticket: ADR-041a — Tenant configuration settings (lettered sibling of ADR-041)
+
+- **Type:** docs
+- **Priority:** P1
+- **Tags:** backend, security, docs
+- **Status:** open
+- **Responsible agent:** supervisor
+- **Agents (lifecycle):** architect (implementer); security (reviewer); backend-lead (reviewer); supervisor (closer)
+- **Created:** 2026-11-13
+- **Linked sessions:** `docs/sessions/2026-11-13.md`
+
+## Goal
+
+A lettered sibling `docs/adr/ADR-041a-tenant-configuration-settings.md` pinning the additional tenant-configuration settings the user identified 2026-11-13 (conversation, verbatim below) as binding on the tenant-admin journey: (1) payout release policy, (2) booking fee class (commission vs surcharge; amount shape), (3) recording-storage add-on opt-in (toggle surface), (4) booking/cancellation windows (cite `org_booking_policies`), (5) org-as-tenant class (read-only, onboarding-time). ADR-041 (accepted) is cited, never edited.
+
+## Background / context
+
+- The user's direction (2026-11-13 conversation, verbatim): "amend ADR-041 as ADR-041a on the additional configuration settings for tenant: payout release schedule; booking fee type (commission/surcharge) and amount (%/fixed); whether they opt-in to recording storage add-on; booking/cancellation windows" — and follow-ups: "whether the tenant is org-as-tenant (they are an institution building their own marketplace and invite their provider-members)"; "the cadence is the policy" (paying out per their chosen schedule = their policy); "ADR-041a if not reserved/taken" (available, confirmed).
+- Custody pins already fixed: ADR-008a disposition shipped separate configuration points on the journey (whsec custody row); ADR-012 catalog (`catalog_attestation`) is the lettered sibling seat for any *Economics* add-on alongside the SLA/boost SKUs.
+- Cite at HEAD (never re-mint): `org_booking_policies` typed columns (`apps/core/internal/models/availability.go:107-115`; migration `000020_availability_ddl.up.sql:37-:?`, TKT-142/TKT-145 S1-S7 × org_booking_policies S2/S3); orgs-as-tenant pinning lives at ADR-038 D5/D7/D8 (`docs/adr/ADR-038-vertical-policy-subject.md:738-781`).
+- Open item ruled in this batch (recorded here, not pinned into existing ADRs): the recording-storage economics belong to ADR-012's catalog, pinned as Deferred, not here.
+
+## Scope
+
+- In scope:
+  - Cut this ticket; README index mirror on promotion; doc-integrity green.
+  - Author `docs/adr/ADR-041a-tenant-configuration-settings.md` — house shape; Status `proposed`; reviewers `security` + `backend-lead`; acceptance is the user's alone; tags `backend, security`; no `architecture` tag.
+  - Pin, as D-blocks (content pinned verbatim from user direction — no invention):
+    - **D1 scope fence** — only the tenant-configuration surface; cite-not-mint anything else; ADR-041 untouched.
+    - **D2 payout release policy** — tenant pins a release policy (eligibility trigger and cadence), mask-only read at the journey, audit row on change, pinned to the tenant's own Stripe Connect custody (ADR-008a) — the platform never touches the tenant's payout mechanics, the journey's policy setting is tenant-internal-policy only (shape: cadence rule class, eligibility class, render class), values at product/legal's rolling lane.
+    - **D3 booking fee class** — pin the *class existence*: type ∈ `commission | surcharge`; amount shape ∈ `% | fixed`; amount values and base-point (provider gross vs consumer total) + timing of accrual DELIBERATELY UNDECIDED — owner product — options recorded; commission = deducted from provider's share; surcharge = additive to consumer total; both consistent with the two-MoR split.
+    - **D4 recording-storage toggle** — journey surface toggle (tenant-admin enable/disable of the opt-in add-on); economics/SKU row NOT pinned here (pairs are at ADR-012's catalog); mask-only read; audit row on change; refusal when the tenant hasn't bought the entitlement; never self-grants.
+    - **D5 booking/cancellation windows** — DELIBERATELY NOT RE-MINTED: `org_booking_policies` columns cited with file:line; any read/write mirrors them; no new vocabulary; the journey surfaces only what exists in-tree.
+    - **D6 org-as-tenant class** — the class is fixed at onboarding creation (ADR-038 D5); NOT mutable at journey time; journey displays the class; re-class requires a new tenancy; read-only post-creation; no third class (ADR-038 exhaustive).
+    - **D7 mask-only, audit, fail-closed** — render class mask-only for every settings class; audit rows IDs/versioned-policy/hashes only; fail-closed if a setting row is missing; never silent default.
+    - Deferred rows (each owner+trigger): D-A amount/base/accrual ruling for the fee class (product); D-B recording-storage SKU row in ADR-012's catalog (ADR-012 amendment, user ruling owed); D-C retention/erasure of settings change events (D-2 lane); D-D promotion path for org-as-tenant (explicitly not ruled, Deferred).
+  - Session-log append.
+- Out of scope / non-goals:
+  - Any economics for the recording-storage add-on (it is an ADR-012 lane — economics never here); any fee amount; any retention window; any promotion-path design.
+  - Any change to ADR-041, ADR-008a, ADR-012, ADR-038, ADR-039; all cited, none edited.
+  - Any build, migration, code; no new columns; surface-only dispatch.
+  - Acceptance — user's alone.
+
+## Implementation details
+
+- Fresh decision numbers `D1…`; every fact at HEAD re-measured with `file:line`; every un-ruled item is an explicit Deferred row (owner+trigger), never an invention; Status stays `proposed`; both reviewers full re-reads; floor B−.
+
+## Plan
+
+1. Verify zero code depends on ADR-041a today; list cites.
+2. `architect` authors the lettered amendment; commits on this ticket; Status stays `proposed`.
+3. `security` + `backend-lead` full re-reads; both ACCEPT ≥B−.
+4. Supervisor promotes to `reviewed`; user acceptance alone flips `accepted`.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-13 | Cut the additional tenant-configuration settings as a lettered sibling `ADR-041a` of accepted ADR-041 | User 2026-11-13 (conversation, verbatim quoted in §Background): the five axes are tenant-journey settings, exactly ADR-041's lane; lettered sibling preserves the parent's accepted text and review record; references never rewritten; the five pin only what is ruled by the user verbatim and defer the rest explicitly | Amending ADR-041 in place (rejected: accepted artifact; would fork its review record); baking the axes into a journey build ticket (rejected: fails open at build time; the settings must fail closed at the seam); a settings "mega ADR" (rejected: individual decisions with distinct owners — the D-A row alone spans product/legal/MoR-split semantics) |
+
+## Acceptance criteria
+
+- [ ] AC1: ADR-041a exists; Status is `proposed`; D1–D7 each pinned with verbatim user ruling attribution; every un-ruled item is an owned Deferred row
+- [ ] AC2: eledged axes render mask-only; every read/write row audits IDs only; no PII element scattered in settings records
+- [ ] AC3: security + backend-lead ACCEPT at ≥B− recorded in the sibling
+- [ ] AC4: integrity gates exit 0 at every commit; nothing outside the sibling + ticket + session log touched
+- [ ] AC5: acceptance is the user's alone; Status flips to `accepted` only on user instruction
+
+## AC waivers
+
+| AC | Reason | Approver | Date |
+| --- | ------ | -------- | ---- |
+
+## Verification
+
+```
+grep -n -E "^- \*\*Status" docs/adr/ADR-041a-tenant-configuration-settings.md  → - **Status:** proposed
+```
+
+## Audit
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-11-13 | supervisor | Cut — TKT-362 created | PASS |
+| 2026-11-13 | architect | Draft | <pending> |
+| 2026-11-13 | security | Round-1 verdict | <pending> |
+| 2026-11-13 | backend-lead | Round-1 verdict | <pending> |
+| 2026-11-13 | devops-qa | Doc-integrity gate (FINAL) | <pending> |
+| 2026-11-13 | supervisor | Close verdict | <pending> |
+
+## Risks / open questions
+
+- Fee economics (amount/base/accrual) unruled → pinned as Deferred D-A only; nothing decided.
+- recording-storage economics belong to ADR-012's catalog; this ADR pins the toggle surface only.
+- org-as-tenant promotion path stays Deferred (ADR-038 explicitly excludes it); no third class ever without an ADR-038 amendment.
+- The `org_booking_policies` citation must be re-measured at HEAD at authoring time (columns may have moved since TKT-142).
