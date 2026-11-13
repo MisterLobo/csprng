@@ -276,7 +276,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-155d](TKT-155d-notifications-e2e.md)                | Notifications display + booking e2e (client surface 155d)                      | feature  | frontend, testing                | draft       | — |
 | [TKT-156](TKT-156-payment-live-money-movement.md)        | Live money movement on Stripe (parent)                                         | feature  | backend, security                | draft       | — |
 | [TKT-156a](TKT-156a-payment-port-devfake.md)             | Payment port + deterministic dev-fake                                          | feature  | backend, security                | done        | — |
-| [TKT-156b](TKT-156b-stripe-adapter-live.md)              | Stripe adapter live (testmode)                                                 | feature  | backend, security                | draft       | — |
+| [TKT-156b](TKT-156b-stripe-adapter-live.md)              | Stripe adapter live (testmode)                                                 | feature  | backend, security                | open        | — |
 | [TKT-156c](TKT-156c-cutover-decommission.md)             | Payments cutover + dev-fake decommission                                       | feature  | backend, devops                  | draft       | — |
 | [TKT-156d](TKT-156d-payments-port-stripe-mock.md) | Payment port: replace `devfake.go` with the official `stripe-mock` binary; retain port contract; SOTA selection rules unchanged | bugfix | backend, security | draft | P5 |
 | [TKT-157](TKT-157-multiparty-ready-schema-seams.md)      | Multiparty-ready schema seams (participants, capacity, per-peer)               | feature  | database, backend                | draft       | — |
