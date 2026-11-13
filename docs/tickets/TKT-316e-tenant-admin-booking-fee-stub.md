@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend
-- **Status:** draft
+- **Status:** open (review-promoted 2026-11-13, user directive; pre-flight ACCEPT at HEAD — both halves)
 - **Responsible agent:** frontend-lead
 - **Agents (lifecycle):** (pending) frontend-dev (implementer); (pending) frontend-testing (testing); (pending) frontend-qa (QA); (pending) frontend-lead (closer)
 - **Created:** 2026-11-12
@@ -67,6 +67,8 @@ Concrete, implementer-facing steps — verbatim where feasible.
 - [ ] AC7 — Typecheck green: `(cd apps/admin && npx tsc --noEmit)` exits `0`.
 - [ ] AC8 — Doc-integrity gate green: `node scripts/gate-doc-integrity.mjs --quiet` exits `0`.
 - [ ] AC9 — Gate stays consistent: `grep -c "tenant-onboard" apps/admin/src/middleware.ts` prints `>= 1` (unchanged; this ticket does not edit the middleware).
+
+| 2026-11-13 | Supervisor (user directive — review-promote) | docs-only; flips `Status: draft → open` and records the promotion | **NOT A VERDICT on code; this row records promotion only, not QA.** Pre-flight halves at HEAD: security ACCEPT B+ (floor met; evidence `file:line` carried in the ticket verdict files — the security verdict is at `/tmp/opencode/tkt-316e-security-preflight.md`); frontend-lead ACCEPT at floor (C Substance B−) (evidence at `/tmp/opencode/tkt-316e-frontend-lead-preflight.md`). Implementation landed at `bca7535e2` (pathspec-limited commit; both halves accepted on the same HEAD terms). The promotion resolves the pre-flight gate only. The ticket remains un-executed for: closer QA-stage code review of `bca7535e`, AC ticking, closer flip draft → open → done, parent TKT-316 child-map row, AC cross-check; AC boxes stay `- [ ]` until the closer dispatch runs them. Refs: TKT-316e. |
 
 ## Plan
 

@@ -95,7 +95,7 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | [ADR-012-premium-feature-gating](ADR-012-premium-feature-gating.md) | per-layer ownership (platform capability vs tenant reselling …) | backend, security, access-control | accepted |
 | [ADR-012a-plan-registry-and-subscription-mechanics](ADR-012a-plan-registry-and-subscription-mechanics.md) | Plan registry and subscription-to-entitlement mechanics (amendment to ADR-012 …) | backend, security, access-control | accepted |
 | [ADR-012b-recording-storage-expansion](ADR-012b-recording-storage-expansion.md) | Enterprise-included envelope and the platform add-on class | backend, security | accepted |
-| [ADR-012c-payment-method-eligibility](ADR-012c-payment-method-eligibility.md) | Stripe-only, tiered closed vocabulary, fail-closed at creation | backend, security | proposed |
+| [ADR-012c-payment-method-eligibility](ADR-012c-payment-method-eligibility.md) | Stripe-only, tiered closed vocabulary, fail-closed at creation | backend, security | accepted |
 | [ADR-013-document-signing](ADR-013-document-signing.md) | Document Signing (E-Signature …) | backend, compliance, security, integration | proposed |
 | [ADR-014-resilience-layer](ADR-014-resilience-layer.md) | Resilience Layer with Circuit Breaker and Exponential Backoff | backend, security | accepted |
 | [ADR-015-hexagonal-go-core](ADR-015-hexagonal-go-core.md) | Hexagonal dependency rule for Go core (membership context …) | backend, docs | proposed |
@@ -133,7 +133,7 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | [ADR-039-client-journey-booking-slots-transport](ADR-039-client-journey-booking-slots-transport.md) | a gRPC contract on core, REST on the gateway, and the retirement of the Fiber availability routes | architecture, backend, security | accepted |
 | [ADR-040-unauthenticated-provider-intake](ADR-040-unauthenticated-provider-intake.md) | anonymous end-to-end, gateway-config-forced tenancy, pre-attach pending submission record, approval as sole… | security, backend, architecture | accepted |
 | [ADR-041-tenant-admin-journey-transport](ADR-041-tenant-admin-journey-transport.md) | admin UI over ops REST, ops-to-core gRPC, and tenant-session authority | architecture, backend, security | accepted |
-| [ADR-041a-tenant-configuration-settings](ADR-041a-tenant-configuration-settings.md) | Tenant configuration settings | backend, security | reviewed |
+| [ADR-041a-tenant-configuration-settings](ADR-041a-tenant-configuration-settings.md) | Tenant configuration settings | backend, security | accepted |
 | [ADR-041b-allow-independents](ADR-041b-allow-independents.md) | Allow independents? The tenant's provider-participation mode | backend, security | proposed |
 | [ADR-042-nats-canonical-event-bridge](ADR-042-nats-canonical-event-bridge.md) | NATS as the canonical tenant-local event/async bridge | architecture, backend, security | reviewed |
 | [ADR-043-minor-safeguarding-mode](ADR-043-minor-safeguarding-mode.md) | Bucket B (tenant-opt-in, entitlement-shaped …) | backend, security | accepted |
