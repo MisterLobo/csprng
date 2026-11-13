@@ -1,46 +1,44 @@
 'use client';
 
 /**
- * Tenant-admin booking-fee configuration (TKT-316e Slice E).
+ * Tenant-admin onboard — booking-fee settings (TKT-316e Slice E).
  *
- * Stub-only: nothing renders from a real backend or persists anywhere. The
- * frozen tenant-journey client gains its fee fields in TKT-316f; until that
- * lands this page is a bounded, instance-scoped configuration surface with a
- * persistent notice that names the wire ticket. Values are ephemeral UI state
- * (ADR-034 D1) — the page fetches nothing, transmits nothing, and is not a
- * contract of any kind.
+ * Stub-only until TKT-316f: the page fetches nothing, transmits nothing,
+ * and persists nothing. The booking-fee policy (feeApplication × feeKind
+ * × feeValue) lives in an instance-scoped, feature-local zustand store
+ * (ADR-034 D1/D6) that dies with the page. Save is inert by construction —
+ * there is no network seam in this slice. TKT-316f wires the live fee
+ * config through the frozen client and the PATCH /v1/tenants/{slug}
+ * contract; the flip is one focused edit in this file.
  */
 
-import { Suspense, useState } from 'react';
+import { Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { useStore } from 'zustand';
 
-import { createFeesUiStore } from '@/lib/stores/fees';
+import { FEE_STUB_NOTICE, useFinanceUiStore } from './store';
 import {
   wzAlert,
   wzAlertInfo,
   wzBody,
   wzBtn,
+  wzBtnGroup,
   wzBtnPrimary,
+  wzBtnSecondary,
   wzContainer,
   wzField,
   wzHeader,
   wzHeaderSub,
   wzHeaderTitle,
+  wzHelp,
   wzInput,
   wzLabel,
   wzPage,
-  wzHelp,
 } from '@/app/onboarding/wizard-ui';
-
-const PLACEHOLDER_NOTICE =
-  'Booking-fee stub — not persisted. TKT-316f wires this to the live fee config.';
 
 function FeesInner() {
   const searchParams = useSearchParams();
-  const slug = searchParams?.get('slug')?.trim() ?? 'ggwp';
-  const [store] = useState(() => createFeesUiStore());
-  const state = useStore(store, (s) => s);
+  const slug = searchParams?.get('slug')?.trim() ?? '';
+  const state = useFinanceUiStore();
 
   return (
     <div className={wzPage}>
@@ -48,13 +46,13 @@ function FeesInner() {
         <div className={wzHeader}>
           <h1 className={wzHeaderTitle}>Booking fees</h1>
           <p className={wzHeaderSub}>
-            Booking-fee policy for <code>{slug}</code>. Nothing on this page is
-            persisted; configuration arrives withTKT-316f.
+            Booking-fee policy for {slug ? <code>{slug}</code> : 'your tenant'}{' '}
+            — TKT-316e stub; configuration arrives with TKT-316f.
           </p>
         </div>
         <div className={wzBody}>
           <div className={`${wzAlert} ${wzAlertInfo}`} role="status">
-            {PLACEHOLDER_NOTICE}
+            {FEE_STUB_NOTICE}
           </div>
 
           <div className={wzField}>
@@ -70,24 +68,26 @@ function FeesInner() {
                 <input
                   type="radio"
                   name="fee-application"
+                  value="commission"
                   checked={state.application === 'commission'}
                   onChange={() => state.setApplication('commission')}
                 />
                 <span>
-                  <strong>Commission</strong> — deducted from the tenant payout
-                  (Stripe Connect application-fee class).
+                  <strong>Commission</strong> — deducted from your payout (like
+                  Stripe app fees)
                 </span>
               </label>
               <label className="flex items-start gap-3 text-sm text-slate-800 dark:text-slate-100">
                 <input
                   type="radio"
                   name="fee-application"
+                  value="surcharge"
                   checked={state.application === 'surcharge'}
                   onChange={() => state.setApplication('surcharge')}
                 />
                 <span>
-                  <strong>Surcharge</strong> — added on top of the session
-                  price, paid by the booker.
+                  <strong>Surcharge</strong> — added to the booker&apos;s price
+                  on top of the session fee
                 </span>
               </label>
             </div>
@@ -100,25 +100,27 @@ function FeesInner() {
             <div
               role="radiogroup"
               aria-labelledby="fee-kind-label"
-              className="flex gap-4"
+              className="flex flex-col gap-2"
             >
-              <label className="flex items-center gap-2 text-sm text-slate-800 dark:text-slate-100">
+              <label className="flex items-start gap-3 text-sm text-slate-800 dark:text-slate-100">
                 <input
                   type="radio"
                   name="fee-kind"
+                  value="percent"
                   checked={state.kind === 'percent'}
                   onChange={() => state.setKind('percent')}
                 />
-                Percent of deposit
+                <span>Percentage of the booking deposit</span>
               </label>
-              <label className="flex items-center gap-2 text-sm text-slate-800 dark:text-slate-100">
+              <label className="flex items-start gap-3 text-sm text-slate-800 dark:text-slate-100">
                 <input
                   type="radio"
                   name="fee-kind"
+                  value="fixed"
                   checked={state.kind === 'fixed'}
                   onChange={() => state.setKind('fixed')}
                 />
-                Fixed amount (tenant currency)
+                <span>Fixed amount in the tenant&apos;s currency</span>
               </label>
             </div>
           </div>
@@ -132,9 +134,14 @@ function FeesInner() {
               className={wzInput}
               type="number"
               min={0}
+              max={state.kind === 'percent' ? 100 : 999_999_999.99}
               step={state.kind === 'percent' ? 0.5 : 0.01}
               value={state.value}
-              onChange={(e) => state.setValue(Number(e.target.value))}
+              onChange={(e) =>
+                state.setValue(
+                  e.target.value === '' ? 0 : Number(e.target.value),
+                )
+              }
             />
             <p className={wzHelp}>
               {state.kind === 'percent'
@@ -144,19 +151,25 @@ function FeesInner() {
           </div>
 
           <div className={wzField}>
-            <button
-              type="button"
-              className={`${wzBtn} ${wzBtnPrimary}`}
-              disabled
-              aria-disabled
-              title="Fee persistence is not wired yet (TKT-316f)."
-            >
-              Save booking fees (stub)
-            </button>
-            <p className={wzHelp}>
-              Save is inert until the freeze on this surface relaxes in
-              TKT-316f. Nothing you set here survives a reload.
-            </p>
+            <div className={wzBtnGroup}>
+              <button
+                type="button"
+                className={`${wzBtn} ${wzBtnPrimary}`}
+                disabled
+                aria-disabled="true"
+                title="TKT-316f wires this to the live fee config — not wired yet."
+              >
+                Save booking fees (stub)
+              </button>
+              <button
+                type="button"
+                className={`${wzBtn} ${wzBtnSecondary}`}
+                onClick={state.reset}
+              >
+                Restore defaults
+              </button>
+            </div>
+            <p className={wzHelp}>{FEE_STUB_NOTICE}</p>
           </div>
         </div>
       </div>
