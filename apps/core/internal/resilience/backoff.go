@@ -108,6 +108,12 @@ func DoRetry(ctx context.Context, cfg *RetryConfig, fn func() error) error {
 
 		lastErr = err
 
+		// Do not sleep after the final allowed attempt: the loop exits
+		// and returns lastErr immediately afterwards.
+		if attempt >= cfg.MaxAttempts-1 {
+			continue
+		}
+
 // Compute next backoff duration.
 	select {
 	case <-ctx.Done():
