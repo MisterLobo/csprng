@@ -21,6 +21,18 @@ type RetryConfig struct {
 	// Multiplier is the factor by which the interval is multiplied
 	// after each failed attempt.
 	Multiplier float64
+	// Retryable, when non-nil, replaces the default retry decision:
+	// the error is retried iff Retryable(err) reports true and err is
+	// not a backoff.PermanentError. When nil, every non-permanent
+	// error is retryable (today's behavior).
+	Retryable func(err error) bool
+	// RetryAfter, when non-nil and reporting ok=true, floors the
+	// computed backoff for the failing error: the actual sleep is
+	// max(computedBackoff, RetryAfter(err)). A false ok or a d below
+	// the computed backoff leaves the computed value in place, so a
+	// caller's hint is a minimum, never a reduction. When nil, the
+	// computed backoff applies unchanged (today's behavior).
+	RetryAfter func(err error) (d time.Duration, ok bool)
 }
 
 // DefaultRetryConfig returns a config suitable for most service clients
@@ -88,6 +100,12 @@ func DoRetry(ctx context.Context, cfg *RetryConfig, fn func() error) error {
 			return err // do not retry
 		}
 
+		// When Retryable is set, only its allowlisted errors are retried.
+		// nil keeps today's behavior (any non-permanent error retries).
+		if cfg.Retryable != nil && !cfg.Retryable(err) {
+			return err // denylisted: do not retry
+		}
+
 		lastErr = err
 
 // Compute next backoff duration.
@@ -96,6 +114,11 @@ func DoRetry(ctx context.Context, cfg *RetryConfig, fn func() error) error {
 		return ctx.Err()
 	default:
 		duration := bo.NextBackOff()
+		if cfg.RetryAfter != nil {
+			if floor, ok := cfg.RetryAfter(err); ok && floor > duration {
+				duration = floor
+			}
+		}
 		if duration == 0 {
 			// ExponentialBackOff.NextBackOff() can return 0 after
 			// the first call if InitialInterval is 0; fall through
