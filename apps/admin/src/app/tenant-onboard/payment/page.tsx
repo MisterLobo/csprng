@@ -8,7 +8,7 @@
  * backend for(pm_id capture, getOrCreateStripeCustomer, mask-only
  * payment_method_present readout) is wired in TKT-316g — until it lands,
  * the form renders disabled and the page shows the gate notice verbatim.
- * Only the `first_admin` audience reaches this page from /accept/invite.
+ * Only the `b1_first_admin` audience reaches this page from /accept/invite.
  */
 
 import { Suspense } from 'react';

@@ -191,8 +191,8 @@ describe('admin-accept client', () => {
     const fetchSpy = jest.fn(async () =>
       jsonResponse(200, {
         tenant_name: 'Acme',
-        role: 'first_admin',
-        audience: 'first_admin',
+        role: 'b1_first_admin',
+        audience: 'b1_first_admin',
       }),
     );
     global.fetch = fetchSpy as unknown as typeof fetch;

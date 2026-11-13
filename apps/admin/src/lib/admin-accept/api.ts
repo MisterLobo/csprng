@@ -35,7 +35,7 @@ import {
 export type AdminInviteAudience =
   | 'b2.org_admin'
   | 'b2.org_member'
-  | 'first_admin';
+  | 'b1_first_admin';
 
 export interface AdminInviteContext {
   tenant_name: string;
