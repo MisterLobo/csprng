@@ -89,6 +89,7 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-041a-tenant-configuration-settings.md  �
 | 2026-11-13 | backend-lead | Round-1 verdict | <pending> |
 | 2026-11-13 | backend-lead | Round-1 — ACCEPT, grade A− — commit `a8646938` | PASS vs floor B− — 4 items: m1-m3 non-blocking MECHANIC plus six look/entail notes; Status proposed |
 | 2026-11-13 | supervisor | Promoted to reviewed — commit `d4e6cd94` | PASS — both ACCEPT ≥ B−; rubric filled (Overall A−); Status proposed->reviewed; user acceptance alone flips accepted |
+| 2026-11-13 | architect | Round-2 fold — three-axis ruling (adopt recomm) — commit `ad27275e` | PASS vs floor B− (amendment) — D8 snapshot-at-invite default availability_templates; D9 country read-only post-onboarding; D10 SLA opt-in surface; append-only round-1; both halves re-owe full re-reads; no grade issued |
 | 2026-11-13 | devops-qa | Doc-integrity gate (FINAL) | <pending> |
 | 2026-11-13 | supervisor | Close verdict | <pending> |
 
