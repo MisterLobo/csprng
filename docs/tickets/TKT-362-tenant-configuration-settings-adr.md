@@ -87,6 +87,8 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-041a-tenant-configuration-settings.md  �
 | 2026-11-13 | security | Round-1 verdict | <pending> |
 | 2026-11-13 | security | Round-1 — ACCEPT, grade A−/B+ — commit `c64bd7073` (swept commit; message named ADR-012b; content is this row) | PASS vs floor B− — verdict row at HEAD; MECHANIC ×3 non-blocking recorded (m1 `orgs.go` EOF span, m2 loose spans, m3 Context HEAD presence); three loose-span notes not actioned (recorded for architect next pass) |
 | 2026-11-13 | backend-lead | Round-1 verdict | <pending> |
+| 2026-11-13 | backend-lead | Round-1 — ACCEPT, grade A− — commit `a8646938` | PASS vs floor B− — 4 items: m1-m3 non-blocking MECHANIC plus six look/entail notes; Status proposed |
+| 2026-11-13 | supervisor | Promoted to reviewed — commit `d4e6cd94` | PASS — both ACCEPT ≥ B−; rubric filled (Overall A−); Status proposed->reviewed; user acceptance alone flips accepted |
 | 2026-11-13 | devops-qa | Doc-integrity gate (FINAL) | <pending> |
 | 2026-11-13 | supervisor | Close verdict | <pending> |
 
