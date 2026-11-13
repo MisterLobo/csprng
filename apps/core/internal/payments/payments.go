@@ -227,7 +227,7 @@ func newPort(backend, appEnv string, clock Clock, secret []byte) (PaymentPort, e
 		}
 		return newDevFakeBackend(clock, secret), nil
 	case "stripe":
-		return nil, errors.New("refusing to boot: stripe backend is not implemented until TKT-156b")
+		return nil, errors.New("refusing to boot: stripe backend requires NewStripePort(Credentials)")
 	default:
 		return nil, fmt.Errorf("refusing to boot: unknown PAYMENTS_BACKEND %q", backend)
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -281,6 +282,131 @@ func TestStripePortResilience(t *testing.T) {
 		}
 	})
 
+	t.Run("PerCallTimeout_NilDefault_ZeroNegativeRefused", func(t *testing.T) {
+		// nil => closed-constant default applies (adapter constructs).
+		c := Credentials{APIKey: "sk_test_timeout_000000000000000000000001", WebhookSecret: "testsecret-timeout-000000000000000000000001", AccountRef: "acct_timeout", HTTPClient: &http.Client{Transport: stubTransportForResilience(func(recordedRequest) stubResponse {
+			return stubResponse{status: 200, body: piJSON("pi_timeout_0001", 100, "usd", "requires_capture")}
+		})}}
+		if _, err := NewStripePort(c); err != nil {
+			t.Fatalf("nil PerCallTimeout must construct: %v", err)
+		}
+		zero := time.Duration(0)
+		c.PerCallTimeout = &zero
+		if _, err := NewStripePort(c); err == nil {
+			t.Fatal("zero PerCallTimeout must be refused")
+		}
+		neg := -time.Second
+		c.PerCallTimeout = &neg
+		if _, err := NewStripePort(c); err == nil {
+			t.Fatal("negative PerCallTimeout must be refused")
+		}
+	})
+
+	t.Run("Transport_503_RetriesTwiceThenOneOutcome", func(t *testing.T) {
+		st := stubTransportForResilience(func(recordedRequest) stubResponse {
+			return stubResponse{status: 503, body: stripeErrBody("service_unavailable", "try later")}
+		})
+		p := newResilienceAdapter(t, st)
+		_, err := p.AuthorizeDeposit(context.Background(), AuthorizeRequest{
+			IdempotencyKey: "deposit:bk_503:1", BookingRef: "bk_503", AmountMinor: 100, Currency: "usd", CustomerRef: "cu",
+		})
+		if err == nil {
+			t.Fatal("expected authorize to fail with 503")
+		}
+		if errors.Is(err, ErrCircuitOpen) {
+			t.Fatal("first call must not surface circuit-open")
+		}
+		if got := st.wireCount(); got != 3 {
+			t.Fatalf("expected 3 wire attempts (MaxAttempts=3), got %d", got)
+		}
+	})
+
+	t.Run("Transport_429_RetryAfterFloor", func(t *testing.T) {
+		st := stubTransportForResilience(func(recordedRequest) stubResponse {
+			h := http.Header{}
+			h.Set("Retry-After", "1")
+			return stubResponse{status: 429, body: stripeErrBody("rate_limit", "slow down"), header: h}
+		})
+		p := newResilienceAdapter(t, st)
+		start := time.Now()
+		_, err := p.AuthorizeDeposit(context.Background(), AuthorizeRequest{
+			IdempotencyKey: "deposit:bk_429:1", BookingRef: "bk_429", AmountMinor: 100, Currency: "usd", CustomerRef: "cu",
+		})
+		elapsed := time.Since(start)
+		if err == nil {
+			t.Fatal("expected authorize to fail with 429")
+		}
+		if got := st.wireCount(); got != 3 {
+			t.Fatalf("expected 3 wire attempts, got %d", got)
+		}
+		// Two floored sleeps (one after each retryable attempt), each
+		// at least the 1s header: the floor must dominate the computed
+		// backoff.
+		if elapsed < 1900*time.Millisecond {
+			t.Fatalf("Retry-After floor not honored on the wire path; elapsed %v", elapsed)
+		}
+	})
+
+	t.Run("Transport_400_NeverRetried", func(t *testing.T) {
+		st := stubTransportForResilience(func(recordedRequest) stubResponse {
+			return stubResponse{status: 400, body: stripeErrBody("parameter_invalid_empty", "missing param")}
+		})
+		p := newResilienceAdapter(t, st)
+		_, err := p.AuthorizeDeposit(context.Background(), AuthorizeRequest{
+			IdempotencyKey: "deposit:bk_400:1", BookingRef: "bk_400", AmountMinor: 100, Currency: "usd", CustomerRef: "cu",
+		})
+		if err == nil {
+			t.Fatal("expected authorize to fail with 400")
+		}
+		if got := st.wireCount(); got != 1 {
+			t.Fatalf("400 must not be retried; wire attempts = %d", got)
+		}
+	})
+
+	t.Run("Transport_TransportError_Retried", func(t *testing.T) {
+		st := stubTransportForResilience(func(recordedRequest) stubResponse {
+			return stubResponse{transportErr: errors.New("connection refused")}
+		})
+		p := newResilienceAdapter(t, st)
+		_, err := p.AuthorizeDeposit(context.Background(), AuthorizeRequest{
+			IdempotencyKey: "deposit:bk_conn:1", BookingRef: "bk_conn", AmountMinor: 100, Currency: "usd", CustomerRef: "cu",
+		})
+		if err == nil {
+			t.Fatal("expected authorize to fail on transport error")
+		}
+		if errors.Is(err, ErrCircuitOpen) {
+			t.Fatal("first call must not surface circuit-open")
+		}
+		if got := st.wireCount(); got != 3 {
+			t.Fatalf("transport errors must be retried; wire attempts = %d", got)
+		}
+	})
+
+	t.Run("Transport_BreakerOpensThenZeroWireRefusal", func(t *testing.T) {
+		st := stubTransportForResilience(func(recordedRequest) stubResponse {
+			return stubResponse{status: 503, body: stripeErrBody("service_unavailable", "try later")}
+		})
+		p := newResilienceAdapter(t, st)
+		call := func() error {
+			_, err := p.AuthorizeDeposit(context.Background(), AuthorizeRequest{
+				IdempotencyKey: "deposit:bk_trip:1", BookingRef: "bk_trip", AmountMinor: 100, Currency: "usd", CustomerRef: "cu",
+			})
+			return err
+		}
+		_ = call() // 3 units
+		_ = call() // attempts 4 and 5 trip the breaker; attempt 6 is refused pre-wire
+		if got := st.wireCount(); got != 5 {
+			t.Fatalf("expected 5 wire attempts before the breaker refused, got %d", got)
+		}
+		err := call()
+		if !errors.Is(err, ErrCircuitOpen) {
+			t.Fatalf("expected ErrCircuitOpen with the breaker open, got %v", err)
+		}
+		if got := st.wireCount(); got != 5 {
+			t.Fatalf("open breaker let a request through: wire attempts = %d", got)
+		}
+	})
+
 	t.Run("AttemptUnitsCountMixedFailureClasses", func(t *testing.T) {
 		p := testPolicy(t, "acct_test_mixed", 5*time.Second)
 		seq := []error{
@@ -307,4 +433,24 @@ func TestStripePortResilience(t *testing.T) {
 			t.Fatalf("expected breaker open after 5 mixed failure units, got %v", err)
 		}
 	})
+}
+
+// --- adapter-level (slice 3) transport fixtures ---------------------------
+
+func stubTransportForResilience(h func(recordedRequest) stubResponse) *stubTransport {
+	return &stubTransport{handler: h}
+}
+
+func newResilienceAdapter(t *testing.T, st *stubTransport) *StripePort {
+	t.Helper()
+	p, err := NewStripePort(Credentials{
+		APIKey:        "sk_test_resilience_000000000000000000000001",
+		WebhookSecret: "testsecret-resilience-000000000000000000000001",
+		AccountRef:    "acct_resilience",
+		HTTPClient:    &http.Client{Transport: st},
+	})
+	if err != nil {
+		t.Fatalf("NewStripePort: %v", err)
+	}
+	return p
 }

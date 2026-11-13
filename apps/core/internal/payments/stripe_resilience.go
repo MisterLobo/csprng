@@ -97,7 +97,7 @@ func newStripeCallPolicy(accountRef string, timeout time.Duration, classify clas
 	}
 
 	breaker := resilience.NewBreaker[struct{}]("payments/"+accountRef, &resilience.BreakerConfig{
-		MaxRequests: 1,           // half-open admits exactly one real call (the probe)
+		MaxRequests: 1, // half-open admits exactly one real call (the probe)
 		Interval:    o.breakerInterval,
 		Timeout:     o.breakerTimeout,
 		ReadyToTrip: func(counts gobreaker.Counts) bool { return counts.ConsecutiveFailures >= 5 },
