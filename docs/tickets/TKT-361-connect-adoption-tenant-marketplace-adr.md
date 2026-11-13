@@ -78,7 +78,7 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-008a-connect-adoption-tenant-marketplace
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-13 | supervisor | Cut — TKT-361 created | PASS |
-| 2026-11-13 | architect | Draft | <pending> |
+| 2026-11-13 | architect | Draft — commit `e86a9aca` | PASS — gates green; Status stayed `proposed`; ADR-008a landed 143 insertions; ADR-008 cited untouched |
 | 2026-11-13 | security | Round-1 verdict | <pending> |
 | 2026-11-13 | backend-lead | Round-1 verdict | <pending> |
 | 2026-11-13 | devops-qa | Doc-integrity gate (FINAL) | <pending> |
