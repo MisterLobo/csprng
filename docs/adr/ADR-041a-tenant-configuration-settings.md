@@ -2,7 +2,7 @@
 
 # ADR-041a — Tenant configuration settings (lettered sibling of accepted ADR-041)
 
-- **Status:** proposed
+- **Status:** reviewed
 - **Tags:** backend, security — **no `architecture` tag.** The author is the architect; an `architecture` tag would self-route structural review to the author (ADR-012a, ADR-038a, ADR-043a carry the same recorded reason). `backend` routes `backend-lead`; `security` routes `security`. Both review the whole text; acceptance is the user's alone; no agent flips `reviewed` or `accepted`.
 - **Date:** 2026-11-13
 - **Linked ticket:** `docs/tickets/TKT-362-tenant-configuration-settings-adr.md` (this ADR must be `accepted` before any journey slice builds on its configuration decisions)
@@ -236,16 +236,18 @@ Binding on **every** read/write of **every** D2–D6 axis row, and on every surf
 
 ## Review rubric
 
+**Current overall grade (2026-11-13, both halves ACCEPT): Overall: A−** — security (ACCEPT, A−; commit swept into `c64bd7073` by a concurrent lane's index race — Supervisor disclosed at `6c2701412`) and backend-lead (`a8646938`, ACCEPT, A−). Round-1 rows preserved verbatim in the Review record.
+
 | Criterion | Grade | The finding that sets it |
 | --- | --- | --- |
-| **A — Context** | — | NOT YET GRADED — both halves owe full re-reads |
-| **B — Goal** | — | NOT YET GRADED |
-| **C — Substance** | — | NOT YET GRADED |
-| **D — Alternatives** | — | NOT YET GRADED |
-| **E — Deferred** | — | NOT YET GRADED |
-| **F — Exposure** | — | NOT YET GRADED |
+| **A — Context** | A− | Five axes pinned only as ruled; ADR-041 byte-identical; all anchors re-measured at HEAD; MECHANIC ×3 loose citation spans (non-blocking). |
+| **B — Goal** | A | Tenant configuration surfacing; nothing beyond the five ruled axes; all bounds explicit; nothing decided outside the ruled set. |
+| **C — Substance** | A− | Shape-only vocabularies; fail-closed; mask-only; audit IDs-only; axes never collapse; ceremony never claimed built. |
+| **D — Alternatives** | A | Rejected paths pinned (never a freeform journey field; never a parallel copy of `org_booking_policies`). |
+| **E — Deferred** | A | 4 Deferred rows (D-A fee values product; D-B recording-storage economics; D-C retention; D-D promotion path) all owned with triggers. |
+| **F — Exposure** | A | Fail-closed everywhere; no silent defaults; mask-only at every seam; no PII leak; uniform refusal. |
 
-**Halves and the overall grade:** none graded — `security` and `backend-lead` both owe full re-reads; house floor `B−`; acceptance is the user's alone.
+**Halves at HEAD (2026-11-13):** `security` — ACCEPT, grade **A−** (row appended in `c64bd7073`); `backend-lead` — ACCEPT, grade **A−** (`a8646938`). **Overall: A−** (the lowest half grade; house floor `B−` met). Acceptance is the user's alone; `reviewed` is not implementation.
 
 ## Review record
 
@@ -263,4 +265,5 @@ Record each material decision as a new dated row; never rewrite, reorder, or del
 
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | --- | --- | --- | --- |
+| 2026-11-13 | **supervisor — REVIEWED: promoted to `reviewed` by the Supervisor on 2026-11-13 under `docs/adr/README.md`** | Both review halves returned ACCEPT at ≥ B−: security — **ACCEPT, grade A−** (commit `c64bd7073`; swept in a shared-index race; disclosed at `6c2701412`); backend-lead — **ACCEPT, grade A−** (`a8646938`). Status `proposed` → `reviewed`; acceptance is the user's alone; nothing dispatches under this ADR. | Promoting on one ACCEPT alone (rejected: both halves ACCEPT is the floor); setting `accepted` (rejected: acceptance is the user's alone — never an agent's act). |
 | 2026-11-13 | **CUT — lettered sibling ADR-041a of accepted ADR-041; pins the five 2026-11-13 tenant-configuration axes (payout release policy shape; booking fee class; recording-storage toggle surface; booking/cancellation windows cited; org-as-tenant class read-only). `Status` = `proposed`; acceptance is the user's alone.** | User direction 2026-11-13 (TKT-362, verbatim quoted in Purpose): the five axes are tenant-journey settings exactly ADR-041's lane; the lettered sibling is the corpus form that preserves ADR-041's accepted text and review record while carrying a new axis set; ADR-041 is cited byte-identical and never widens; every axis pins only what the user ruled, defers everything else with owner+trigger, and refuses economics, pricing, amounts, schedules, new vocabulary and re-class flows outright | Amending ADR-041 in place (rejected: accepted artifact; would fork its review record — ADR-041 D13's in-place ruling binds D13 only); baking the axes into a journey build ticket (rejected: rules drift at build time; the settings must fail closed at the seam); a "settings mega ADR" restructure of ADR-041 (rejected: different subject, different owner class, and an edit of an accepted artifact); deferring the axes as one row in ADR-041's Deferred (rejected: a settings surface with no rulings is worse than none — the journey would invent them) |
