@@ -1,7 +1,7 @@
 <!-- Structure: docs/adr/TEMPLATE.md — read before cutting, editing, or implementing -->
 # ADR-044 — Consumer/guardian/provider PII inventory (standalone): the closed v1 inventory of personal information the consumer, guardian and provider paths may collect
 
-- **Status:** proposed
+- **Status:** reviewed
 - **Tags:** backend, security — max 3; no `architecture` tag. The author is the architect; the `architecture` tag would self-route structural review to the author (ADR-012's recorded reasoning, `docs/tickets/TKT-355-entitlement-matrix-adr-rescope.md`; ADR-012a carries the same recorded reason — this ADR carries no structural ruling, and a structural tag would self-route). `backend` routes `backend-lead`; `security` routes `security`. Both review the whole text; the user accepts.
 - **Date:** 2026-11-13
 - **Linked ticket:** `docs/tickets/TKT-360-pii-inventory-consumer-guardian-provider-adr.md`
@@ -268,12 +268,14 @@ Security half graded 2026-11-13 (full re-read, not delta). Backend-lead's half i
 
 | Criterion | Grade | Basis |
 | --- | --- | --- |
-| A — Context | A− | Measurement discipline is strong and nearly all anchors resolve (see Review record 2026-11-13); two overreach notes: the "no preference class exists anywhere" claim is falsified by the enrich-graph `Preference` vertex (`apps/core/internal/graph/schema.go:44-54`; `graph.go:44,54`; `queries.go:99-135`), and the ADR predates the same-day 2026-11-13 re-ruling it claims to carry verbatim. |
-| B — Goal | B | The cut Goal (closed v1 inventory as ruled) was met at authoring; the 2026-11-13 post-cut ruling (consumer + ordinary-adult-guardian collect DOB, given/family name, gender/sex, country, language, contact-info classes) is not carried, so the ADR no longer carries the full controlling ruling set it cites as authority. |
-| C — Substance | C+ | The binding negative list (D5 row 1 no-DOB; D1 "cosmetic class only"; D1 omission of every ruled class) materially contradicts the 2026-11-13 ruling for the consumer + ordinary-guardian classes; the entry rule (D6) and mask/attribution discipline (D4) are correct; the fold is expressible via D1/D5/Deferred with no redesign. |
-| D — Alternatives | B+ | Dated, reasoned rejections (settled-law no-DOB pin rejected; PAN server-side rejected; checklist-as-contract rejected). One alternative row is now obsolete: "required gender anywhere" and the no-DOB rejection predate the re-ruling and do not name the ordinary-path collection the user ruled in. |
-| E — Deferred | B+ | Deferred rows carry owner + trigger; the post-ruling DOB/age posture for the ordinary classes (D-6) and the provider-scope pin are owed the same honesty refresh the inventory gets. |
-| F — Exposure | A− | No default-allow anywhere: D5 binding negative list, D6 fail-closed entry rule (inference from session/invite/token explicitly refused), every D7 enforcement row refuse-then-flag at HEAD, audit/mask discipline (D4) reaffirms ADR-043 D12 / ADR-043a D5 verbatim. Over-refusal is fail-closed, not a leak. |
+| **A — Context** | A− | Measurement discipline is strong and nearly all anchors resolve (see Review record 2026-11-13); two overreach notes: the "no preference class exists anywhere" claim is falsified by the enrich-graph `Preference` vertex (`apps/core/internal/graph/schema.go:44-54`; `graph.go:44,54`; `queries.go:99-135`), and the ADR predates the same-day 2026-11-13 re-ruling it claims to carry verbatim. |
+| **B — Goal** | B | The cut Goal (closed v1 inventory as ruled) was met at authoring; the 2026-11-13 post-cut ruling (consumer + ordinary-adult-guardian collect DOB, given/family name, gender/sex, country, language, contact-info classes) is not carried, so the ADR no longer carries the full controlling ruling set it cites as authority. |
+| **C — Substance** | C+ | The binding negative list (D5 row 1 no-DOB; D1 "cosmetic class only"; D1 omission of every ruled class) materially contradicts the 2026-11-13 ruling for the consumer + ordinary-guardian classes; the entry rule (D6) and mask/attribution discipline (D4) are correct; the fold is expressible via D1/D5/Deferred with no redesign. |
+| **D — Alternatives** | B+ | Dated, reasoned rejections (settled-law no-DOB pin rejected; PAN server-side rejected; checklist-as-contract rejected). One alternative row is now obsolete: "required gender anywhere" and the no-DOB rejection predate the re-ruling and do not name the ordinary-path collection the user ruled in. |
+| **E — Deferred** | B+ | Deferred rows carry owner + trigger; the post-ruling DOB/age posture for the ordinary classes (D-6) and the provider-scope pin are owed the same honesty refresh the inventory gets. |
+| **F — Exposure** | A− | No default-allow anywhere: D5 binding negative list, D6 fail-closed entry rule (inference from session/invite/token explicitly refused), every D7 enforcement row refuse-then-flag at HEAD, audit/mask discipline (D4) reaffirms ADR-043 D12 / ADR-043a D5 verbatim. Over-refusal is fail-closed, not a leak. |
+
+**Halves at HEAD (2026-11-13):** `security` ACCEPT A− (`455afc61`, round 2) · `backend-lead` ACCEPT A− (`47046f48`, round 1) · **Overall: A−** (floor B− respected; `accepted` is the user's alone).
 
 ## Review record
 
@@ -290,6 +292,7 @@ Security half graded 2026-11-13 (full re-read, not delta). Backend-lead's half i
 
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | --- | --- | --- | --- |
+| 2026-11-13 | **supervisor — REVIEWED: promoted to `reviewed` by the Supervisor on 2026-11-13 under `docs/adr/README.md`** | Both halves returned ACCEPT at A−: security round 2 ACCEPT A− (`455afc61`); backend-lead round 1 ACCEPT A− (`47046f48`). Status `proposed` -> `reviewed`; acceptance remains the user's alone; nothing dispatches under this ADR before user acceptance. | Promoting on one ACCEPT alone (rejected: both halves ACCEPT is the floor); setting `accepted` (rejected: acceptance is the user's alone). |
 | 2026-11-13 | **ADR-044 is cut standalone — not a letter under ADR-043, not a widening of ADR-043a, not a TKT-360 substitute** | User ruling 2026-11-13 (conversation; recorded TKT-360 Background/Decision log): "new ADR for consumer/guardian + provider PIIs"; structure offered in question form and ruled "standalone" the same hour. ADR-043a remains the minor/guardian special case and this ADR cites it; lettering forks a general inventory into a safeguarding file; duplication re-opens drift | Lettering against ADR-043 (rejected: consumer+provider classes are not safeguarding rows); widening ADR-043a (rejected: user ruled standalone; minor-path scope is settled); folding into TKT-360 (rejected: a ticket carries ACs and lifecycle, not contract text for future builds) |
 | 2026-11-13 | **Fresh decision numbers D1–D7; no ADR-043/ADR-043a numbering is touched** | House lettered/standalone discipline (ADR-012a precedent): parents cited verbatim, never rewritten; fresh numbers keep citation integrity | Continuing any parent's sequence (rejected: couples identities; a renumber forks citations) |
 | 2026-11-13 | **Not-present at HEAD classes are named as such — never asserted present**: Terms/Privacy consent record (D1(d)); gender/preferences cosmetic class (D1); `provider_type` (D3(a)); guardian_links (D2(c)); payout instruments (D3(g)); notices store (C5); preference seam (D-3) | The honest-at-HEAD posture the corpus demands; a HEAD claim that is false fails review and misleads the build | Asserting presence by omission (rejected: fabrication); silently omitting them (rejected: the build would invent them) |
