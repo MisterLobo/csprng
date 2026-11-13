@@ -91,6 +91,8 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-043a-minor-guardian-pii-inventory.md  �
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-11-13 | architect | Round-2 carve-out — my one-line C2 fix was swept by the other lane (commit `9fa7a5d32`, `docs(adr-043a): record user ruling - names collect, DOB stands out`) | PASS (as recorded) — the corrected C2 truth (enrich-graph `Preference` vertex at `schema.go:44-54`) landed at HEAD inside `9fa7a5d32`; subject-mismatch noted, not re-attributed; no content lost; gate outputs unaffected |
+| 2026-11-13 | architect | Round-3 (D1(h) names fold) — commit `01c2bec9` | PASS — `given_name`/`family_name` closed class (not present at HEAD, D-12 landing contract); `display_name` = nickname cited verbatim; one enforcement line; D2 verbatim; Status `proposed` |
 | 2026-11-13 | supervisor | Cut — TKT-359 created | PASS |
 | 2026-11-13 | architect | Draft | <pending> |
 | 2026-11-13 | security | Round-1 verdict | <pending> |
