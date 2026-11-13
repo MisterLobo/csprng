@@ -138,7 +138,7 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | [ADR-042-nats-canonical-event-bridge](ADR-042-nats-canonical-event-bridge.md) | NATS as the canonical tenant-local event/async bridge | architecture, backend, security | reviewed |
 | [ADR-043-minor-safeguarding-mode](ADR-043-minor-safeguarding-mode.md) | Bucket B (tenant-opt-in, entitlement-shaped …) | backend, security | accepted |
 | [ADR-043a-minor-guardian-pii-inventory](ADR-043a-minor-guardian-pii-inventory.md) | Minor/guardian PII inventory : the closed v1 inventory of personal information the minor/guardian path may … | backend, security | accepted |
-| [ADR-043c-minor-ward-registry](ADR-043c-minor-ward-registry.md) | The minor ward registry : a dedicated tenant-local `ward_registry` for dependent parties — nickname, bracke… | backend, security | reviewed |
+| [ADR-043c-minor-ward-registry](ADR-043c-minor-ward-registry.md) | The minor ward registry : a dedicated tenant-local `ward_registry` for dependent parties — nickname, bracke… | backend, security | accepted |
 | [ADR-044-pii-inventory-consumer-guardian-provider](ADR-044-pii-inventory-consumer-guardian-provider.md) | Consumer/guardian/provider PII inventory (standalone …) | backend, security | accepted |
 | [ADR-045-data-privacy-and-retention](ADR-045-data-privacy-and-retention.md) | platform-wide policy (shape only; no values …) | backend, security | accepted |
 
