@@ -1,67 +1,149 @@
+# ADR index
 
-| [ADR-001](ADR-001-e2ee-key-hierarchy.md)          | E2EE scope and key hierarchy (L1–L4, KEK/DEK, OpenBao Transit)                                                      | security, crypto, backend         | accepted |
-| [ADR-002](ADR-002-temporal-workflows.md)          | Durable workflow orchestration with Temporal (saga patterns, history privacy)                                       | backend, security                 | accepted |
-| [ADR-003](ADR-003-data-layer.md)                  | Data layer — Percona Server for PostgreSQL + pg_tde + pgvector + Apache AGE                                         | database, security, backend       | accepted |
-| [ADR-004](ADR-004-rbac-rls.md)                    | RBAC and Row-Level Security enforcement model (Keycloak + RLS, `current_tenant` pattern)                            | security, backend, database       | accepted |
-| [ADR-005](ADR-005-http-grpc-dual-server.md)       | HTTP and gRPC dual-server runtime (Fiber v3 on :8080, gRPC on :50051)                                               | backend, security                 | accepted |
-| [ADR-006](ADR-006-observability-stack.md)         | Grafana Labs OSS observability stack (Loki, Tempo, Mimir, Grafana)                                                  | backend, security, devops         | accepted |
-| [ADR-007](ADR-007-booking-scheduling-engine.md)   | Booking and scheduling engine (block-based availability, state machine, Temporal sagas)                             | backend, database, workflow       | accepted |
-| [ADR-008](ADR-008-payment-provider.md)            | Payment provider — Stripe-only (Paddle, Lightning, Kill Bill rejected; self-hosted exception)                       | backend, security, database       | accepted |
-| [ADR-008a](ADR-008a-connect-adoption-tenant-marketplace.md)| ADR-008a — Connect adoption for the tenant→provider money leg (lettered sibling of ADR-008) — tenant-owned Standard Connect only, platform never a conduit, VerdictOnly webhook custody, tenant-side ledger canonical, ADR-029 D-1 discharge scoped | backend, security | accepted |
-| [ADR-009](ADR-009-outbox-pattern.md)              | Transactional outbox pattern for atomic DB+NATS event publishing                                                    | backend, database, workflow       | accepted |
-| [ADR-010](ADR-010-object-storage.md)              | Object storage — Universal SeaweedFS for all binary/blob data (envelopes, docs, recordings, avatars)                | backend, security, database       | accepted |
-| [ADR-011](ADR-011-tenant-provisioning.md)         | Tenant Provisioning Journey                                                                                         | —                                 | accepted |
-| [ADR-012](ADR-012-premium-feature-gating.md)      | Entitlement matrices — per-layer ownership (platform capability vs tenant reselling)                                | backend, security, access-control | accepted |
-| [ADR-012a](ADR-012a-plan-registry-and-subscription-mechanics.md)| ADR-012a — plan registry & subscription-to-entitlement mechanics (lettered sibling to ADR-012) — plan-node location in `public.plans`, `tenants.plan` opaque `plan_key` closed-enum, `patchTenant` confirm/change is the only granting event, `PlanCatalogLock` binding, Stripe `Price` carries `metadata.plan_key`, catalog value-free authority, tenant catalog untouched | backend, security | accepted |
-| [ADR-012b](ADR-012b-recording-storage-expansion.md) | ADR-012b — recording storage expansion (lettered sibling of ADR-012) — platform-fee Enterprise-included envelope + add-on SKU, cumulative GB at rest, first-month overage rule, numbers all Deferred | backend, security | accepted |
-| [ADR-012c](ADR-012c-payment-method-eligibility.md) | ADR-012c — Payment method eligibility per tier — Stripe-only, tiered closed vocabulary, fail-closed at creation | backend, security | proposed |
-| [ADR-013](ADR-013-document-signing.md)            | Document Signing (E-Signature)                                                                                      | backend, security                 | draft    |
-| [ADR-014](ADR-014-resilience-layer.md)            | Resilience Layer with Circuit Breaker and Exponential Backoff                                                       | backend, security                 | accepted |
-| [ADR-015](ADR-015-hexagonal-go-core.md)           | Hexagonal dependency rule for Go core (membership context)                                                          | backend, docs                     | draft    |
-| [ADR-016](ADR-016-delegated-authorization-ai.md)  | Delegated authorization for background AI services outside authenticated contexts                                   | backend, security, ai             | draft    |
-| [ADR-017](ADR-017-auth-constructions.md)          | Auth constructions — OPAQUE, JWT profile, passkeys, migration gates                                                 | security, crypto, backend         | accepted |
-| [ADR-018](ADR-018-discovery-search-pipeline.md)   | Discovery search pipeline architecture (client-side AI, structured envelope, sequential stages, 5-second threshold) | architecture, docs, backend       | accepted |
-| [ADR-018a](ADR-018a-search-enrichment-placement.md) | Search enrichment placement — R sits out the v1 request path (amends ADR-018)                                      | architecture, backend, security   | accepted |
-| [ADR-018b](ADR-018b-discovery-pipeline-topology-reorder.md) | Discovery pipeline topology reorder — `N→G→P→G→N` (authz-first gate)                                                | architecture, backend, security, database | accepted |
-| [ADR-019](ADR-019-server-semantic-retrieval.md)   | Server-side semantic retrieval (pgvector ANN, embedding model, index construction)                                  | architecture, backend, security   | accepted |
-| [ADR-020](ADR-020-client-side-stt-wasm-parser.md) | Client-side STT as WASM parser input                                                                                | architecture, frontend, security  | draft    |
-| [ADR-021](ADR-021-encrypted-query-transport.md)   | Encrypted query text transport via ephemeral DHKE                                                                   | architecture, backend, security   | draft    |
-| [ADR-022](ADR-022-webrtc-sfu-signaling.md)        | WebRTC SFU + signaling: mediasoup-rust, coturn, co-located WS, Temporal lifecycle                                   | architecture, backend, security   | draft    |
-| [ADR-022a](ADR-022a-rtc-control-plane.md)        | ADR-022a — RTC control plane — socket.io signaling owns room lifecycle and TURN minting | architecture, backend, security | reviewed |
-| [ADR-022b](ADR-022b-join-ticket-mint-authority.md) | ADR-022b — Join-ticket mint authority — Core mints the join ticket, signal verifies locally | architecture, security, backend | accepted |
-| [ADR-022c](ADR-022c-signal-core-action-validation.md) | Signal → Core in-session action validation — scoped amendment to ADR-022b's never-transits-signal rule | security, backend | reviewed |
-| [ADR-023](ADR-023-valkey-service-cache.md)        | Service-level Valkey caching layer                                                                                  | backend, database, infrastructure | accepted |
-| [ADR-024](ADR-024-audit-trail-architecture.md)    | Audit trail architecture — per-tenant storage with JetStream cross-tenant mirroring                                 | backend, security, architecture   | accepted |
-| [ADR-025](ADR-025-tenant-isolated-identity.md)    | Tenant-isolated identity — shared B1 vendor, per-tenant B2/C-side, unlinkability                                    | architecture, security, backend   | accepted |
-| [ADR-026](ADR-026-recording-key-hierarchy.md)     | Recording key hierarchy — CRK, SRK, recDEK, DHKE, cross-device portability                                          | security, crypto, architecture    | accepted |
-| [ADR-027](ADR-027-b1-admin-surface-separation.md) | B1 admin web surface separation — operator acts in `apps/admin`, participation on main web                          | architecture, security, frontend  | accepted |
-| [ADR-028](ADR-028-rate-limit-counter-dimensions.md) | Rate-limit counter dimensions — amended `Counter` port: L2 caller×target, burst windows, truthful `Retry-After`; L5 withdrawn | security, backend, architecture   | accepted |
-| [ADR-029](ADR-029-settlement-merchant-of-record.md) | Settlement merchant of record — two-MoR funds path, tenant keeps the booking fee, conditional per-session dispute window | security, backend, architecture   | accepted |
-| [ADR-030](ADR-030-notification-subsystem.md)      | Notification subsystem — dispatch-record domain model, channel set, the single PII decrypt boundary, and the timer home | architecture, security, backend   | reviewed |
-| [ADR-031](ADR-031-media-keys.md)                  | ADR-031 — Group media (WebRTC) key hierarchy — session_seed → K_room → K_peer[X] with per-epoch ratchet | crypto, security, architecture | draft |
-| [ADR-032](ADR-032-chat-keys.md)                   | ADR-032 — Chat conversation keys — per-conversation epoch-key fan-out; double ratchet rejected for v1 | crypto, security, architecture | draft |
-| [ADR-033](ADR-033-one-to-one-media-keys.md)      | ADR-033 — 1-1 media (WebRTC) keys — L1 session key, Insertable Streams frame E2EE, key-blind SFU relay | crypto, security, architecture | accepted |
-| [ADR-034](ADR-034-client-state-architecture.md) | Client state architecture: TanStack Query for remote state, bounded Zustand for ephemeral UI state, and the provider/key contract that enforces it | architecture, frontend, security | accepted |
-| [ADR-035](ADR-035-query-embedding-server-side-envelope.md) | ADR-035 — Query embedding is server-side over the structured envelope (Option G) | architecture, backend, security | reviewed |
-| [ADR-036](ADR-036-tenant-directory.md)          | Opt-in public tenant directory                  | architecture, security        | draft    |
-| [ADR-037](ADR-037-asymmetric-jwt-signing-transit.md) | ADR-037 — Asymmetric L3 JWT signing key in OpenBao Transit (Core mints, verifiers verify locally) | security, crypto, architecture | accepted |
-| [ADR-038](ADR-038-vertical-policy-subject.md)     | Vertical-policy subject and the tenancy scope of provider entry policy                                              | architecture, security, backend   | reviewed |
-| [ADR-038a](ADR-038a-vertical-policy-subject.review-backend-r15.md) | Independents bookable, ind_ schema retired, orgs table introduced (amends ADR-038)                              | architecture, backend, security   | accepted |
-| [ADR-038b](ADR-038b-org-id-referential-discipline.md)| ADR-038b — Org-id referential discipline (lettered sibling of ADR-038) — UUID widening pin; `org_booking_policies`/`org_settings` FK `ON DELETE RESTRICT`; `providers.org_id→orgs.id ON DELETE SET NULL` unchanged | database, backend | accepted |
-| [ADR-038c](ADR-038c-universal-tenant-org-sentinel.md)| ADR-038c — universal tenant sentinel pin — every tenant schema carries exactly one `tenant_{tid}.orgs` row with `tenant_id = uuid.Nil` at birth; settings stay schema-local; no public-RLS carrier; no kind/class column ever | backend, security | accepted |
-| [ADR-039](ADR-039-client-journey-booking-slots-transport.md) | Client-journey booking and slots transport — a gRPC contract on core, REST on the gateway, and the retirement of the Fiber availability routes | architecture, backend, security | reviewed |
-| [ADR-040](ADR-040-unauthenticated-provider-intake.md) | Unauthenticated provider intake — anonymous end-to-end, gateway-config-forced tenancy, pre-attach pending submission record, approval as sole producer of the membership row | security, backend | accepted |
-| [ADR-041](ADR-041-tenant-admin-journey-transport.md) | Tenant-admin journey transport — admin UI over ops REST, ops-to-core gRPC, and tenant-session authority | architecture, backend, security | accepted |
-| [ADR-041a](ADR-041a-tenant-configuration-settings.md) | ADR-041a — Tenant configuration settings (lettered sibling of accepted ADR-041) — payout release policy shape-only, booking fee class (values deferred), recording-storage add-on toggle surface, windows cite-only, org-as-tenant read-only | backend, security | reviewed |
-| [ADR-041b](ADR-041b-allow-independents.md)        | ADR-041b — Allow independents? The tenant's provider-participation mode (lettered sibling of ADR-041a / accepted ADR-041) | backend, security | proposed |
-| [ADR-042](ADR-042-nats-canonical-event-bridge.md) | NATS as the canonical tenant-local event/async bridge — JetStream for future tenant-local events, no new tenant-template outbox tables, single global outbox in `public` only where needed (audit outbox the standing example); retires ADR-009's global-outbox polling as the default for future tenant-local events and supersedes TKT-331g's poller shape for future events | architecture, backend, security | reviewed |
-| [ADR-043](ADR-043-minor-safeguarding-mode.md)                  | Minor safeguarding mode — Bucket B (tenant-opt-in, entitlement-shaped)                                              | backend, security | accepted |
-| [ADR-043a](ADR-043a-minor-guardian-pii-inventory.md)    | ADR-043a — minor-guardian PII inventory (lettered sibling of ADR-043) — closed classes, reject-at-edge entry rule, mask-only render, audit IDs/hashes; amendment-only expansion | backend, security | accepted |
-| [ADR-043c](ADR-043c-minor-ward-registry.md)        | ADR-043c — The minor ward registry (lettered sibling of ADR-043 / ADR-043a): a dedicated tenant-local `ward_registry` for dependent parties — nickname, bracket attestation tuple, closed-preference classes, UUID artefact handle | backend, security | proposed |
-| [ADR-044](ADR-044-pii-inventory-consumer-guardian-provider.md)  | ADR-044 — PII inventory for consumer, guardian and provider paths — closed classes, reject-at-edge entry rule, mask-only render | backend, security | accepted |
-| [ADR-045](ADR-045-data-privacy-and-retention.md)        | ADR-045 — Data privacy & retention policy, shape only; no values; bounded tenant configuration, erasure always wins | backend, security | accepted |
+Tracking for `docs/adr/`. Filename format: `ADR-NNN-<short-topic>.md` (NNN = zero-padded, sequential). Verdict-level amendments to an accepted ADR take a lettered suffix under the parent number — `ADR-NNNa-<short-topic>.md`, then `b`, `c` in chronological order — each with its own lifecycle (the parent stays byte-frozen `accepted` except a single acceptance-pointer line; in-file `## Amendment N` sections, e.g. ADR-033 Amendment 1, are grandfathered as-is). New ADRs are written from `TEMPLATE.md`; **Purpose and Audience are required in every ADR** (Audience names each agent that acts on it and is what review routing resolves against). ADRs require review and acceptance before the relevant tickets may start; each ticket must link its ADR and record the acceptance.
 
- (ADR-002 file): present as `ADR-002-temporal-workflows.md`; no missing-file gap.
+Status lifecycle: `draft` (being written) → `reviewed` (passed internal review; awaiting user acceptance) → `accepted` (approved by the user; implementation tickets may start) or `closed` (rejected, or accepted-but-never-implemented/superseded — closing always records the reasoning). `pending` and `in-review` are retired: review is one loop, not two states.
+
+## The review loop (binding, user directive 2026-10-02)
+
+1. **Draft** the ADR. The authoring agent may not be the sole reviewer of its own ADR.
+2. **Submit to the reviewing agents the ADR's tags name.** `security` reviews any `security`/`crypto` tag, `architect` reviews structural and `architecture`-tagged decisions, `backend-lead` / `database-lead` / `frontend-lead` / `devops-lead` review their own domains. Each reviewer responds **ACCEPT** or **REQUEST-CHANGES** with concrete items.
+3. **Address every requested change immediately and resubmit**, repeating step 2 until the reviewers return ACCEPT. Partial fixes do not count as a pass, and a re-scoped gate does not satisfy a requested item (the F1 shape).
+4. **On ACCEPT, promote the ADR to `reviewed`** and record the reviewer verdicts with their date in the ADR.
+5. **Then prompt the user for final review and acceptance.** `accepted` is the user's decision alone — no agent may set it, and `reviewed` is never sufficient to start implementation tickets.
+
+## The review rubric and the round cap (binding, user directive 2026-10-22)
+
+The review loop above says "until the reviewers return ACCEPT". That is a STOPPING RULE, not a PASS BAR: it says when to stop but never what a reviewer is measuring, and it has no ceiling. A ticket's promotion review already has both (`AGENTS.md`'s rubric: an `A+ · A · A− · B+ · B · B− · C+ · C · C− · D+ · D · D− · F` scale with a `B−` floor, and a 10-pass cap under TKT-258). **An ADR's review has both too, and it uses the SAME scale and the SAME floor** — the ADR-039 lane already grades this way (`C+`, `B−`, "house floor B−"), so this section makes the practice explicit rather than inventing a parallel one.
+
+The QA-stage code review (user directive 2026-10-26, [TKT-297](../tickets/TKT-297-qa-code-review-a-floor.md)) reuses the **same scale** but floors at **`A`**, and its rubric is the code's, not the ADR's.
+
+### The scale, and the floor
+
+`A+ · A · A− · B+ · B · B− · C+ · C · C− · D+ · D · D− · F` — the ticket rubric's scale, unchanged. **THE SCALE RUNS DESCENDING**: `A+` is the best and `F` the worst, and the letters are BANDS — `B−` is the BOTTOM of the B band, so the whole C band (`C+ · C · C−`) sits **BELOW** `B−`. **`B−` is the lowest acceptable grade**; below it the ADR is rejected and the reasons are recorded. The repo's own precedent settles the reading: ADR-039 graded **C+ → REQUEST-CHANGES** and **B− → ACCEPT**. **A bare letter with no per-criterion findings is not a grade**: the verdict carries the grade AND the evidence that set it, and the reviewer must **audit** the grade.
+
+### Each reviewer grades ONE HALF
+
+A reviewer grades **its own domain's half** and names that half in the verdict — the split the ADR-039 lane used: *"the buildability half only (the `backend` tag); the `security` half is the security reviewer's"*. A `security` reviewer is not asked to judge a backend decision's Goal, and a `backend` reviewer is not asked to judge the exposure of a crypto change. **The ADR's overall grade is the LOWEST half grade** — the floor is a floor on the whole decision, not on each reviewer's comfort. **THE FLOOR IS TESTED ON THE OVERALL GRADE, NEVER ON A HALF**: a reviewer whose half grades `C` has NOT cleared the floor, whatever the other half grades, and a verdict line reading "CLEARS THE `B−` FLOOR: yes" is only true when the OVERALL grade is at or above `B−`. (Revision round 13: both reviewers of ADR-038 answered "yes" while the overall grade was `C` — three steps under the floor.) **A grade counts OBLIGATIONS, not bullets**: a bullet that states three separable obligations is three rules for the C bar's counting, because the ADR's own vocabulary settles it ("a bar with no carrier is a rule nobody is asked to write").
+
+The verdict cell carries the grade and the half: `ACCEPT — buildability half, grade B− (house floor B−)`.
+
+### The six criteria, and the BARS that set each grade
+
+A reviewer grades the criteria its half owns, on the scale, against these bars — **what the reviewer must SEE to set the grade**, so the grade is auditable rather than asserted:
+
+| Criterion | **A** | **B** | **C** | **F** |
+| --- | --- | --- | --- | --- |
+| **A — Context** | every tree-state reason is **CITED from the record** (a ticket, an ADR, a migration) with `file:line`, and the forcing problem is named concretely | one reason is **re-derived instead of cited**, or one claim is unverifiable | the problem is asserted rather than grounded — a reader cannot check it | the ADR decides a question the tree does not pose |
+| **B — Goal** | the decision is stated so an implementer knows when it is done, with the shape, the invariant and the boundary | one of the three is implicit | the decision is a topic, not a decision | no decision is stated |
+| **C — Substance** | every rule is **correct**, **reachable** (a carrier exists in a ticket) and **expressible** (a seam can carry it) | one rule has no carrier or no seam | several rules are unreachable or inexpressible | the rules contradict each other |
+| **D — Alternatives** | each rejected option carries the reason it was rejected — including the one a reader would most expect to see argued | one rejection has no reason | rejections are listed, not argued | no alternatives are recorded |
+| **E — Deferred** | every open item carries an owner, what it blocks, and a trigger to revisit | one item lacks an owner or a trigger | open items are listed without owners | a decision is deferred with no owner at all |
+| **F — Exposure** | every rule's failure mode is **fail-closed**, and the exposure of the whole decision is stated | one rule's failure mode is unstated | one rule fails **OPEN** | the decision opens a hole |
+
+**A reviewer that cannot set a grade with the evidence at hand says so and names what it would need** — it does not guess a letter, and it does not withhold a grade to keep a round count down.
+
+### The round cap is 10, and it is hard
+
+An ADR that has not reached ACCEPT within **10 review rounds** does **not** get another round and is **not** promoted. The author stops, records the class ledger below, and escalates to the user with the ledger and the open blocking items. The user decides whether to accept it, cut it down, or re-scope it. **The cap is not waivable by the author, and no agent may promote an ADR that has hit it.**
+
+### The class ledger — the loop must know why it is long
+
+Every review round records its findings under a class, so a long loop is **diagnosed** rather than endured. **The class is MACHINE-READABLE**: each review record row's disposition cell BEGINS with the round's dominant class and its count, e.g. `REACH ×13 — …` or `PROPAGATE ×4, MECHANIC ×2 — …`.
+
+| Class | What it means | The right response |
+| ----- | ------------- | ------------------ |
+| `DESIGN` | the decision itself is wrong, unspecified or unreachable | another round is legitimate |
+| `REACH` | a rule exists with no carrier in any ticket | mechanise the carrier audit — do not spend a round |
+| `EXPRESS` | a rule a seam cannot carry | another round is legitimate |
+| `PROPAGATE` | the ADR is right; a bound ticket is wrong or missing | fix the propagation, and **check it mechanically** |
+| `MECHANIC` | a bar that cannot fail, a broken code span, a wrong package scope | a script, not a review round |
+| `STALE` | a restatement that drifted from the rule it copies | a script, not a review round |
+
+**A round dominated by `PROPAGATE`/`MECHANIC`/`STALE` is a signal that the propagation is MANUAL.** Fixing it by hand and resubmitting is what turns a 3-round review into a 12-round review: each hand-derived edit creates the next round's findings. **Build the check that would have caught it (a script or a gate), run it, and only then resubmit.** A finding in those classes that **the previous round's own fix introduced** is a defect of the fix, not a new review item — the right instrument for it is the script, not another round.
+
+### Where the rubric is RECORDED
+
+An ADR carries the rubric's record in its own body, so the grade is never a claim about an ADR that lives elsewhere:
+
+- **`## Review rubric`** — a table with one row per criterion the reviewer graded: `| Criterion | Grade | The finding that sets it |`, then one row naming the halves and the **overall grade (the lowest half grade)**.
+- **`## Review record`** — one row per round: `| Date | Reviewer | Verdict | Items raised / disposition |`, where the verdict cell carries the grade and the half (`ACCEPT — buildability half, grade B− (house floor B−)`) and the disposition cell BEGINS with the round's class token.
+- **`## Review rubric and round ledger`** — only when the ADR passed the cap: the per-round ledger that shows WHY the loop was long.
+
+`docs/adr/TEMPLATE.md` carries all three slots. `scripts/gate-adr-review-integrity.mjs` enforces the mechanical half: every bar's carrier resolves, every bound ticket's acceptance bars are real, an in-loop ADR carries a rubric grade and dated verdicts, and an ADR past the cap carries the ledger. **The graded half is a review verdict, never a gate finding** — a regex cannot judge sufficiency, and a gate that guesses teaches lanes to reach for `--no-verify`.
+
+Architecture documents (`docs/architecture/`) are **not** ADRs: they are design/spec documents, may hold broad concepts and scope, and carry **no status** and no acceptance gate. An architecture doc authorizes nothing by existing; anything binding on implementation needs an ADR or a ticket.
+
+Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`, `security`, `crypto`, `research`, `process`, `docs`, `dx`, `vision`, `design`; max 3 per ADR, most-specific first) in a `- **Tags:**` header line; the index table mirrors them in a Tags column once ADRs exist.
+
+| ADR                                               | Title                                                                                                               | Tags                              | Status   |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------- | -------- |
+| ADR | Title | Tags | Status |
+|-----|-------|------|--------|
+| [ADR-001-e2ee-key-hierarchy](ADR-001-e2ee-key-hierarchy.md) | End-to-End Encryption Scope and Key Hierarchy | security, crypto, backend | accepted |
+| [ADR-002-temporal-workflows](ADR-002-temporal-workflows.md) | Durable Workflow Orchestration with Temporal | backend, security | accepted |
+| [ADR-003-data-layer](ADR-003-data-layer.md) | Percona Server for PostgreSQL with Extensions | database, security, backend | accepted |
+| [ADR-004-rbac-rls](ADR-004-rbac-rls.md) | RBAC and Row-Level Security Enforcement Model | security, backend, database | accepted |
+| [ADR-005-http-grpc-dual-server](ADR-005-http-grpc-dual-server.md) | HTTP and gRPC dual-server runtime | backend, security | accepted |
+| [ADR-006-observability-stack](ADR-006-observability-stack.md) | Grafana Labs OSS observability stack | backend, security, devops | accepted |
+| [ADR-007-booking-scheduling-engine](ADR-007-booking-scheduling-engine.md) | Booking and Scheduling Engine | backend, database, workflow | accepted |
+| [ADR-008-payment-provider](ADR-008-payment-provider.md) | Payment Provider | backend, security, database | accepted |
+| [ADR-008a-connect-adoption-tenant-marketplace](ADR-008a-connect-adoption-tenant-marketplace.md) | Connect adoption for the tenant→provider money leg (lettered sibling of ADR-008 …) | backend, security | accepted |
+| [ADR-009-outbox-pattern](ADR-009-outbox-pattern.md) | Transactional Outbox Pattern | backend, database, workflow | accepted |
+| [ADR-010-object-storage](ADR-010-object-storage.md) | Universal File Upload and Envelope Ciphertext | backend, security, database | accepted |
+| [ADR-011-tenant-provisioning](ADR-011-tenant-provisioning.md) | Tenant Provisioning Journey | ? | accepted |
+| [ADR-012-premium-feature-gating](ADR-012-premium-feature-gating.md) | per-layer ownership (platform capability vs tenant reselling …) | backend, security, access-control | accepted |
+| [ADR-012a-plan-registry-and-subscription-mechanics](ADR-012a-plan-registry-and-subscription-mechanics.md) | Plan registry and subscription-to-entitlement mechanics (amendment to ADR-012 …) | backend, security, access-control | accepted |
+| [ADR-012b-recording-storage-expansion](ADR-012b-recording-storage-expansion.md) | Enterprise-included envelope and the platform add-on class | backend, security | accepted |
+| [ADR-012c-payment-method-eligibility](ADR-012c-payment-method-eligibility.md) | Stripe-only, tiered closed vocabulary, fail-closed at creation | backend, security | proposed |
+| [ADR-013-document-signing](ADR-013-document-signing.md) | Document Signing (E-Signature …) | backend, compliance, security, integration | proposed |
+| [ADR-014-resilience-layer](ADR-014-resilience-layer.md) | Resilience Layer with Circuit Breaker and Exponential Backoff | backend, security | accepted |
+| [ADR-015-hexagonal-go-core](ADR-015-hexagonal-go-core.md) | Hexagonal dependency rule for Go core (membership context …) | backend, docs | proposed |
+| [ADR-016-delegated-authorization-ai](ADR-016-delegated-authorization-ai.md) | Delegated authorization for background AI services outside authenticated contexts | backend, security, ai | draft |
+| [ADR-017-auth-constructions](ADR-017-auth-constructions.md) | OPAQUE, JWT profile, passkeys, migration gates | security, crypto, backend | accepted |
+| [ADR-018-discovery-search-pipeline](ADR-018-discovery-search-pipeline.md) | Discovery Search Pipeline Architecture (Client-Side AI, Structured Envelope, Sequential Stages …) | architecture, docs, backend, frontend, security | accepted |
+| [ADR-018a-search-enrichment-placement](ADR-018a-search-enrichment-placement.md) | Search enrichment placement — R sits out the v1 request path | architecture, backend, security, database | accepted |
+| [ADR-018b-discovery-pipeline-topology-reorder](ADR-018b-discovery-pipeline-topology-reorder.md) | Discovery pipeline topology reorder — NGPN (authz-first gate …) | architecture, backend, security, database | accepted |
+| [ADR-019-server-semantic-retrieval](ADR-019-server-semantic-retrieval.md) | Server-Side Semantic Retrieval (pgvector ANN, embedding model, index construction …) | architecture, backend, security | accepted |
+| [ADR-020-client-side-stt-wasm-parser](ADR-020-client-side-stt-wasm-parser.md) | Client-Side STT as WASM Parser Input | architecture, frontend, security | draft |
+| [ADR-021-encrypted-query-transport](ADR-021-encrypted-query-transport.md) | Encrypted Query Text Transport via Ephemeral DHKE | architecture, backend, security, crypto | draft |
+| [ADR-022-webrtc-sfu-signaling](ADR-022-webrtc-sfu-signaling.md) | WebRTC SFU + Signaling Architecture (mediasoup-rust, coturn, co-located socket.io …) | architecture, backend, security | accepted |
+| [ADR-022a-rtc-control-plane](ADR-022a-rtc-control-plane.md) | RTC control plane — socket.io signaling owns room lifecycle and TURN minting | architecture, backend, security | reviewed |
+| [ADR-022b-join-ticket-mint-authority](ADR-022b-join-ticket-mint-authority.md) | Join-ticket mint authority — Core mints the join ticket, signal verifies locally | architecture, security, backend | accepted |
+| [ADR-022c-signal-core-action-validation](ADR-022c-signal-core-action-validation.md) | Signal → Core in-session action validation — scoped amendment to ADR-022b's never-transits-signal rule | security, backend | reviewed |
+| [ADR-023-valkey-service-cache](ADR-023-valkey-service-cache.md) | Service-level Valkey caching layer | backend, database, infrastructure | accepted |
+| [ADR-024-audit-trail-architecture](ADR-024-audit-trail-architecture.md) | per-tenant storage with JetStream cross-tenant mirroring | backend, security, architecture | accepted |
+| [ADR-025-tenant-isolated-identity](ADR-025-tenant-isolated-identity.md) | Tenant-isolated identity for C-side participants | architecture, security, backend | accepted |
+| [ADR-026-recording-key-hierarchy](ADR-026-recording-key-hierarchy.md) | Recording Key Hierarchy (CRK + SRK + recDEK …) | security, crypto, architecture | accepted |
+| [ADR-027-b1-admin-surface-separation](ADR-027-b1-admin-surface-separation.md) | B1 admin web surface separation | architecture, security, frontend | accepted |
+| [ADR-028-rate-limit-counter-dimensions](ADR-028-rate-limit-counter-dimensions.md) | Rate-limit counter dimensions (availability query …) | security, backend, architecture | accepted |
+| [ADR-029-settlement-merchant-of-record](ADR-029-settlement-merchant-of-record.md) | two-MoR funds path, tenant keeps the booking fee, conditional per-session dispute window | security, backend, architecture | accepted |
+| [ADR-030-notification-subsystem](ADR-030-notification-subsystem.md) | domain model, channel set, recipient resolution, and the timer home | architecture, security, backend | reviewed |
+| [ADR-031-media-keys](ADR-031-media-keys.md) | session_seed → K_room → K_peer[X] with per-epoch ratchet | crypto, security, architecture | draft |
+| [ADR-032-chat-keys](ADR-032-chat-keys.md) | per-conversation epoch-key fan-out; double ratchet rejected for v1 | crypto, security, architecture | draft |
+| [ADR-033-one-to-one-media-keys](ADR-033-one-to-one-media-keys.md) | L1 session key, Insertable Streams frame E2EE, key-blind SFU relay | crypto, security, architecture | accepted |
+| [ADR-034-client-state-architecture](ADR-034-client-state-architecture.md) | Client state architecture: TanStack Query for remote state, bounded Zustand for ephemeral UI state, and the… | architecture, frontend, security | accepted |
+| [ADR-035-query-embedding-server-side-envelope](ADR-035-query-embedding-server-side-envelope.md) | Query embedding is server-side over the structured envelope (Option G …) | architecture, backend, security | reviewed |
+| [ADR-036-tenant-directory](ADR-036-tenant-directory.md) | Opt-in public tenant directory | architecture, security | draft |
+| [ADR-037-asymmetric-jwt-signing-transit](ADR-037-asymmetric-jwt-signing-transit.md) | Asymmetric L3 JWT signing key in OpenBao Transit (Core mints, verifiers verify locally …) | security, crypto, architecture | accepted |
+| [ADR-038-vertical-policy-subject](ADR-038-vertical-policy-subject.md) | Vertical-policy subject and the tenancy scope of provider entry policy | architecture, security, backend | accepted |
+| [ADR-038a-vertical-policy-subject.review-backend-r15](ADR-038a-vertical-policy-subject.review-backend-r15.md) | independents bookable, ind_ schema retired, orgs table introduced | architecture, backend, security | accepted |
+| [ADR-038b-org-id-referential-discipline](ADR-038b-org-id-referential-discipline.md) | Org-id referential discipline and the UUID widening of the org carrier | database, backend, architecture | accepted |
+| [ADR-038c-universal-tenant-org-sentinel](ADR-038c-universal-tenant-org-sentinel.md) | The universal tenant org sentinel: every materialized tenant schema carries exactly one `uuid.Nil` `orgs` row | backend, security | accepted |
+| [ADR-039-client-journey-booking-slots-transport](ADR-039-client-journey-booking-slots-transport.md) | a gRPC contract on core, REST on the gateway, and the retirement of the Fiber availability routes | architecture, backend, security | accepted |
+| [ADR-040-unauthenticated-provider-intake](ADR-040-unauthenticated-provider-intake.md) | anonymous end-to-end, gateway-config-forced tenancy, pre-attach pending submission record, approval as sole… | security, backend, architecture | accepted |
+| [ADR-041-tenant-admin-journey-transport](ADR-041-tenant-admin-journey-transport.md) | admin UI over ops REST, ops-to-core gRPC, and tenant-session authority | architecture, backend, security | accepted |
+| [ADR-041a-tenant-configuration-settings](ADR-041a-tenant-configuration-settings.md) | Tenant configuration settings | backend, security | reviewed |
+| [ADR-041b-allow-independents](ADR-041b-allow-independents.md) | Allow independents? The tenant's provider-participation mode | backend, security | proposed |
+| [ADR-042-nats-canonical-event-bridge](ADR-042-nats-canonical-event-bridge.md) | NATS as the canonical tenant-local event/async bridge | architecture, backend, security | reviewed |
+| [ADR-043-minor-safeguarding-mode](ADR-043-minor-safeguarding-mode.md) | Bucket B (tenant-opt-in, entitlement-shaped …) | backend, security | accepted |
+| [ADR-043a-minor-guardian-pii-inventory](ADR-043a-minor-guardian-pii-inventory.md) | Minor/guardian PII inventory : the closed v1 inventory of personal information the minor/guardian path may … | backend, security | accepted |
+| [ADR-043c-minor-ward-registry](ADR-043c-minor-ward-registry.md) | The minor ward registry : a dedicated tenant-local `ward_registry` for dependent parties — nickname, bracke… | backend, security | proposed |
+| [ADR-044-pii-inventory-consumer-guardian-provider](ADR-044-pii-inventory-consumer-guardian-provider.md) | Consumer/guardian/provider PII inventory (standalone …) | backend, security | accepted |
+| [ADR-045-data-privacy-and-retention](ADR-045-data-privacy-and-retention.md) | platform-wide policy (shape only; no values …) | backend, security | accepted |
+
+
+Note (ADR-002 file): present as `ADR-002-temporal-workflows.md`; no missing-file gap.
 Note (ADR-028, added 2026-10-02): amends ADR-023's rate-limit row additively — see the "Amendment 2026-10-02" section appended at the end of `ADR-023-valkey-service-cache.md`. `accepted` by the user 2026-10-02T04:55:09+08:00 (user-only state per `AGENTS.md`; no agent set it) after `security: ACCEPT` (2026-10-02T04:19:10+08:00) and `backend-lead: ACCEPT` (2026-10-02T04:34:08+08:00). That discharges the ADR gate but does **not** start `docs/tickets/TKT-206b-counter-dimension-port-build.md`: that ticket's own start gate remains the reviewer conditions B2, B4, B5(ii), B6, B7, B8, B3-a plus `TKT-205`'s threshold ratification. See the "Acceptance — appended 2026-10-02" section at the end of `ADR-028-rate-limit-counter-dimensions.md` (`ef6762f`).
 
 Note (ADR-007, added 2026-10-04): amends ADR-007's §4 additively — see the "Amendment 2026-10-04 — single-winner slot booking as a TABLE invariant" section appended at the end of `ADR-007-booking-scheduling-engine.md`. It records single-winner slot booking as an **invariant of the `bookings` table** (partial `EXCLUDE USING gist (provider_id WITH =, tstzrange(slot_start, slot_end) WITH &&) WHERE (status IN ('pending','held','confirmed'))`, `NOT DEFERRABLE`) plus the `btree_gist` dependency, the `23P01`→409 sentinel ruling, the single-home predicate rule, and the layering that **keeps** the provider-row lock. It **supersedes §4.1's `no_double_booking UNIQUE (provider_id, start_time)`**, whose stated guarantee is false for provider-configurable `slot_duration_minutes`. Authorization basis: the direct, final user decision of 2026-10-04 ("go with db exclusion constraint"). **ADR-007's `accepted` status is preserved** and its `:1-827` text is byte-frozen (ADR-007 is cited by line number from `TKT-188b:93`, `TKT-142`, `TKT-143`, `crypto-layers.md:345`, `rating-and-reviews.md:79,111`); the amendment reaches the superseded clauses by reference only, the same append-only method ADR-023's own 2026-10-02 amendment recorded. No agent set any status. Implementation is gated by `docs/tickets/TKT-213-bookings-slot-exclusion-constraint.md` (`draft`), whose AC 1/AC 2 are recorded as needing a UUID-literal correction before they can exercise the constraint.
