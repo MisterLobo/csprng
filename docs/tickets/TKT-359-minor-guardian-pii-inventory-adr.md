@@ -93,11 +93,13 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-043a-minor-guardian-pii-inventory.md  �
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-13 | architect | Round-2 carve-out — my one-line C2 fix was swept by the other lane (commit `9fa7a5d32`, `docs(adr-043a): record user ruling - names collect, DOB stands out`) | PASS (as recorded) — the corrected C2 truth (enrich-graph `Preference` vertex at `schema.go:44-54`) landed at HEAD inside `9fa7a5d32`; subject-mismatch noted, not re-attributed; no content lost; gate outputs unaffected |
 | 2026-11-13 | architect | Round-3 (D1(h) names fold) — commit `01c2bec9` | PASS — `given_name`/`family_name` closed class (not present at HEAD, D-12 landing contract); `display_name` = nickname cited verbatim; one enforcement line; D2 verbatim; Status `proposed` |
+| 2026-11-13 | security | Round-1 — ACCEPT, grade B+ — commit `da4da656` | PASS vs floor B− — PROPAGATE ×1 (D4 line for (h) owed, non-blocking); MECHANIC ×3 non-blocking (logger.go `:75-94`/`:59`/`:62`/`:81`; recording_consent `:59`/`:79`; C2 count imprecise); anti-order PASS — no DOB-settlement anywhere; backend-lead round owed |
 | 2026-11-13 | supervisor | Cut — TKT-359 created | PASS |
 | 2026-11-13 | architect | Draft | <pending> |
 | 2026-11-13 | security | Round-1 verdict | <pending> |
 | 2026-11-13 | backend-lead | Round-1 verdict | <pending> |
 | 2026-11-13 | devops-qa | Doc-integrity gate (FINAL) | <pending> |
+| 2026-11-13 | architect | Fold — dependent-party re-pin | PASS vs floor B− — D1(e) becomes guardian confirmation bound to session_id; D1/D2 verbatim posture; both halves owe re-read |
 | 2026-11-13 | supervisor | Close verdict | <pending> |
 
 ## Risks / open questions
