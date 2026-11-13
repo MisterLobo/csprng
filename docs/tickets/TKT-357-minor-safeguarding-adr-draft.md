@@ -101,6 +101,7 @@ Session stamp gates                → order PASS (2030 stamps); future PASS (AH
 | 2026-11-12 | architect | Commit `0551c8aa5` — `docs(tickets): cut TKT-357 ...` | ticket cut + README index row; 2 files; gate exit 0 |
 | 2026-11-12 | architect | ADR commit (this commit) — `docs(adr): ADR-043 minor safeguarding mode - bucket B cut (draft)` | ADR-043 authored (draft); ticket files-touched + verification updated; session append; gate exit 0 |
 | 2026-11-13 | supervisor | Dependent-party ruling recorded + re-pin fold landed | PASS — ruling recorded at `4ec6ade7`; ADR-043 fold `dd918f95` (D3 dependent party + guardian-authorized ceremony, D4 guardian artefact confirmation, D7 reach narrowed, D9 obligation-only bar); ADR-043a fold `fe43b24f` (D1(e) guardian confirmation bound to session_id; D-4 necessity restated); both halves owe re-review; AC accept state unchanged |
+| 2026-11-13 | security | Round-4 — ACCEPT, grade A− — commit `a0bf9b60` | PASS vs floor B− — full re-read of dependent-party text; anti-order PASS (no minor self-auth leakage); three non-blocking findings (ADR-012 pin-12 stale `:107` ×3, stale appeal alternative-cell, AMENDMENT row wording overstates append-only); backend-lead round owed |
 
 ## Files touched (TKT-357)
 
