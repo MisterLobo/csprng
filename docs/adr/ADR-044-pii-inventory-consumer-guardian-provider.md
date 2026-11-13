@@ -1,7 +1,7 @@
 <!-- Structure: docs/adr/TEMPLATE.md — read before cutting, editing, or implementing -->
 # ADR-044 — Consumer/guardian/provider PII inventory (standalone): the closed v1 inventory of personal information the consumer, guardian and provider paths may collect
 
-- **Status:** reviewed
+- **Status:** accepted
 - **Tags:** backend, security — max 3; no `architecture` tag. The author is the architect; the `architecture` tag would self-route structural review to the author (ADR-012's recorded reasoning, `docs/tickets/TKT-355-entitlement-matrix-adr-rescope.md`; ADR-012a carries the same recorded reason — this ADR carries no structural ruling, and a structural tag would self-route). `backend` routes `backend-lead`; `security` routes `security`. Both review the whole text; the user accepts.
 - **Date:** 2026-11-13
 - **Linked ticket:** `docs/tickets/TKT-360-pii-inventory-consumer-guardian-provider-adr.md`
@@ -292,6 +292,7 @@ Security half graded 2026-11-13 (full re-read, not delta). Backend-lead's half i
 
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | --- | --- | --- | --- |
+| 2026-11-13 | **ACCEPTED by the USER — the user accepted this ADR on 2026-11-13** | User instruction: "accept". Recorded here because acceptance is the user's alone; no agent may set `accepted`. The review loop closed with both halves ACCEPT at ≥ B−; floor respected. | Acceptance on review verdict alone (rejected: never sufficient — the user's instruction is the authority); acceptance recorded as a Review-record row instead of Decision-log row (rejected: the Decision log carries the authority; the review row belongs to the loop). |
 | 2026-11-13 | **supervisor — REVIEWED: promoted to `reviewed` by the Supervisor on 2026-11-13 under `docs/adr/README.md`** | Both halves returned ACCEPT at A−: security round 2 ACCEPT A− (`455afc61`); backend-lead round 1 ACCEPT A− (`47046f48`). Status `proposed` -> `reviewed`; acceptance remains the user's alone; nothing dispatches under this ADR before user acceptance. | Promoting on one ACCEPT alone (rejected: both halves ACCEPT is the floor); setting `accepted` (rejected: acceptance is the user's alone). |
 | 2026-11-13 | **ADR-044 is cut standalone — not a letter under ADR-043, not a widening of ADR-043a, not a TKT-360 substitute** | User ruling 2026-11-13 (conversation; recorded TKT-360 Background/Decision log): "new ADR for consumer/guardian + provider PIIs"; structure offered in question form and ruled "standalone" the same hour. ADR-043a remains the minor/guardian special case and this ADR cites it; lettering forks a general inventory into a safeguarding file; duplication re-opens drift | Lettering against ADR-043 (rejected: consumer+provider classes are not safeguarding rows); widening ADR-043a (rejected: user ruled standalone; minor-path scope is settled); folding into TKT-360 (rejected: a ticket carries ACs and lifecycle, not contract text for future builds) |
 | 2026-11-13 | **Fresh decision numbers D1–D7; no ADR-043/ADR-043a numbering is touched** | House lettered/standalone discipline (ADR-012a precedent): parents cited verbatim, never rewritten; fresh numbers keep citation integrity | Continuing any parent's sequence (rejected: couples identities; a renumber forks citations) |
