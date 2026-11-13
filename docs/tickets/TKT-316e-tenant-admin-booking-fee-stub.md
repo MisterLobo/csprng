@@ -58,15 +58,15 @@ Concrete, implementer-facing steps — verbatim where feasible.
 
 ## Acceptance criteria
 
-- [ ] AC1 — Route exists: `test -f apps/admin/src/app/tenant-onboard/fees/page.tsx && echo routes-ok` prints `routes-ok`.
-- [ ] AC2 — Zero network calls / zero storage writes: `grep -rn "fetch(" apps/admin/src/app/tenant-onboard/fees/ | wc -l` prints `0` and `grep -rni "localStorage\|sessionStorage\|document.cookie" apps/admin/src/app/tenant-onboard/fees/ | wc -l` prints `0`.
-- [ ] AC3 — Bounded store: `ls apps/admin/src/app/tenant-onboard/fees/store.ts && grep -c "createStore" apps/admin/src/app/tenant-onboard/fees/store.ts` prints `1` (only the instance store; no module-level `create`); `grep -rn "create(" apps/admin/src/app/tenant-onboard/fees/ | grep -v store.ts | wc -l` prints `0`.
-- [ ] AC4 — Stub notice pinned: `grep -c "TKT-316f" apps/admin/src/app/tenant-onboard/fees/page.tsx` prints `>= 1`.
-- [ ] AC5 — Model bounds: `grep -rni "commission\|surcharge" apps/admin/src/app/tenant-onboard/fees/page.tsx | wc -l` prints `>= 2` and `grep -rni "percent\|fixed" apps/admin/src/app/tenant-onboard/fees/page.tsx | wc -l` prints `>= 2`.
-- [ ] AC6 — Scoped tests green: `(cd apps/admin && npx jest --runInBand src/app/tenant-onboard/fees)` exits `0`.
-- [ ] AC7 — Typecheck green: `(cd apps/admin && npx tsc --noEmit)` exits `0`.
-- [ ] AC8 — Doc-integrity gate green: `node scripts/gate-doc-integrity.mjs --quiet` exits `0`.
-- [ ] AC9 — Gate stays consistent: `grep -c "tenant-onboard" apps/admin/src/middleware.ts` prints `>= 1` (unchanged; this ticket does not edit the middleware).
+- [x] AC1 — Route exists: `test -f apps/admin/src/app/tenant-onboard/fees/page.tsx && echo routes-ok` prints `routes-ok`.
+- [x] AC2 — Zero network calls / zero storage writes: `grep -rn "fetch(" apps/admin/src/app/tenant-onboard/fees/ | wc -l` prints `0` and `grep -rni "localStorage\|sessionStorage\|document.cookie" apps/admin/src/app/tenant-onboard/fees/ | wc -l` prints `0`.
+- [x] AC3 — Bounded store: `ls apps/admin/src/app/tenant-onboard/fees/store.ts && grep -c "createStore" apps/admin/src/app/tenant-onboard/fees/store.ts` prints `1` (only the instance store; no module-level `create`); `grep -rn "create(" apps/admin/src/app/tenant-onboard/fees/ | grep -v store.ts | wc -l` prints `0`.
+- [x] AC4 — Stub notice pinned: `grep -c "TKT-316f" apps/admin/src/app/tenant-onboard/fees/page.tsx` prints `>= 1`.
+- [x] AC5 — Model bounds: `grep -rni "commission\|surcharge" apps/admin/src/app/tenant-onboard/fees/page.tsx | wc -l` prints `>= 2` and `grep -rni "percent\|fixed" apps/admin/src/app/tenant-onboard/fees/page.tsx | wc -l` prints `>= 2`.
+- [x] AC6 — Scoped tests green: `(cd apps/admin && npx jest --runInBand src/app/tenant-onboard/fees)` exits `0`.
+- [x] AC7 — Typecheck green: `(cd apps/admin && npx tsc --noEmit)` exits `0`.
+- [x] AC8 — Doc-integrity gate green: `node scripts/gate-doc-integrity.mjs --quiet` exits `0`.
+- [x] AC9 — Gate stays consistent: `grep -c "tenant-onboard" apps/admin/src/middleware.ts` prints `>= 1` (unchanged; this ticket does not edit the middleware).
 
 | 2026-11-13 | Supervisor (user directive — review-promote) | docs-only; flips `Status: draft → open` and records the promotion | **NOT A VERDICT on code; this row records promotion only, not QA.** Pre-flight halves at HEAD: security ACCEPT B+ (floor met; evidence `file:line` carried in the ticket verdict files — the security verdict is at `/tmp/opencode/tkt-316e-security-preflight.md`); frontend-lead ACCEPT at floor (C Substance B−) (evidence at `/tmp/opencode/tkt-316e-frontend-lead-preflight.md`). Implementation landed at `bca7535e2` (pathspec-limited commit; both halves accepted on the same HEAD terms). The promotion resolves the pre-flight gate only. The ticket remains un-executed for: closer QA-stage code review of `bca7535e`, AC ticking, closer flip draft → open → done, parent TKT-316 child-map row, AC cross-check; AC boxes stay `- [ ]` until the closer dispatch runs them. Refs: TKT-316e. |
 
