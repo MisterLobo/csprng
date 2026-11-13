@@ -83,6 +83,7 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-045-data-privacy-and-retention.md  → -
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-13 | supervisor | Cut — TKT-364 created | PASS |
 | 2026-11-13 | architect | Draft | <pending> |
+| 2026-11-13 | architect | Draft — commit `056bc5e1` | PASS — gates green; Status stayed `proposed`; the platform-wide retention purger `internal/audit/retention.go` exists unwired, disclosed (not used as baseline — proposed only as tie-out feed) |
 | 2026-11-13 | security | Round-1 verdict | <pending> |
 | 2026-11-13 | backend-lead | Round-1 verdict | <pending> |
 | 2026-11-13 | devops-qa | Doc-integrity gate (FINAL) | <pending> |
