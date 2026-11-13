@@ -83,6 +83,7 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-012b-recording-storage-expansion.md  →
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-13 | supervisor | Cut — TKT-363 created | PASS |
 | 2026-11-13 | architect | Draft | <pending> |
+| 2026-11-13 | architect | Draft — commit `19d8d9fc` (mis-attribution cured) | PASS vs floor B− (amendment) — lettered sibling cut; honest anchor repairs recorded in-file (recording_gb row at `ADR-012:107`; D3 binding shape at `ADR-012a:83-85`; Deferred D-G covers the carrier expressibility finding — HEAD patchTenant carries plan only) |
 | 2026-11-13 | security | Round-1 verdict | <pending> |
 | 2026-11-13 | backend-lead | Round-1 verdict | <pending> |
 | 2026-11-13 | devops-qa | Doc-integrity gate (FINAL) | <pending> |
