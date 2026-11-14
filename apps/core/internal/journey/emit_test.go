@@ -28,8 +28,11 @@ import (
 )
 
 // captureJourneyAudit records rows minted by this build: action, actor,
-// resource. The metadata seam is covered by its own unit test below
-// (journeyStepCompletedMetadata is a pure function).
+// resource, stage, metadata, and the outbox-payload fields (the additive
+// WithOutboxPayloadFields passthrough — the outbox_payload-only keys, by
+// way of CaptureOptions). The signature stays exactly AuditLogger's —
+// no widening. The metadata seam is additionally covered by its own unit
+// test below (journeyStepCompletedMetadata is a pure function).
 type captureJourneyAudit struct {
 	mu   sync.Mutex
 	rows []capturedJourneyRow
@@ -40,17 +43,50 @@ type capturedJourneyRow struct {
 	action   string
 	actor    audit.Actor
 	resource audit.Resource
+	// stage is the WithStage universal D2 name (e.g. "complete").
+	stage string
+	// md is the WithMetadata base envelope + event_id, copied at capture.
+	md map[string]interface{}
+	// outboxPayload is the WithOutboxPayloadFields additive delta only —
+	// the from_stage/to_stage keys that ride the outbox payload and never
+	// the persisted row. Pre-existing payload keys are not visible here.
+	outboxPayload map[string]interface{}
+	// outcome is the WithOutcome value ("success" on every minted row).
+	outcome string
 }
 
 func newCaptureJourneyAudit() *captureJourneyAudit { return &captureJourneyAudit{} }
 
-func (c *captureJourneyAudit) Log(_ context.Context, action string, actor audit.Actor, resource audit.Resource, _ ...audit.Option) error {
+func (c *captureJourneyAudit) Log(_ context.Context, action string, actor audit.Actor, resource audit.Resource, opts ...audit.Option) error {
 	if c.fail != nil {
 		return c.fail
 	}
+	o := audit.CaptureOptions(opts...)
+	var md map[string]interface{}
+	if o.Metadata != nil {
+		md = make(map[string]interface{}, len(o.Metadata))
+		for k, v := range o.Metadata {
+			md[k] = v
+		}
+	}
+	var outboxPayload map[string]interface{}
+	if o.OutboxFields != nil {
+		outboxPayload = make(map[string]interface{}, len(o.OutboxFields))
+		for k, v := range o.OutboxFields {
+			outboxPayload[k] = v
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.rows = append(c.rows, capturedJourneyRow{action: action, actor: actor, resource: resource})
+	c.rows = append(c.rows, capturedJourneyRow{
+		action:        action,
+		actor:         actor,
+		resource:      resource,
+		stage:         o.Stage,
+		md:            md,
+		outboxPayload: outboxPayload,
+		outcome:       o.Outcome,
+	})
 	return nil
 }
 
@@ -427,5 +463,195 @@ func TestEmitJourneyStepCompletedConformanceGateRefusesBadLoggerInput(t *testing
 	emitJourneyStepCompleted(context.Background(), nil, journeyStepTransition{
 		tenantID: "t-1", slug: "acme", from: StatusWizardInProgress, to: StatusProvisioning,
 		committedAt: time.Now(), actorType: audit.ActorTypeSystem,
+	})
+}
+
+// TestCaptureJourneyAuditFromStageToStage pins the stage pair on every
+// carrier row minted at the six commit sites enumerated in Implementation
+// details 3. It is the regression fence for A-1: at HEAD-before-the-fix the
+// settle site captured prevStatus AFTER the reassignment and minted
+// from_stage == to_stage (complete->complete / provisioning_failed->
+// provisioning_failed) — non-transitions the QA-stage review blocks closure
+// on. Every assertion below fails on that defect class; they assert the
+// exact universal D2 names, never merely presence, and never equal.
+func TestCaptureJourneyAuditFromStageToStage(t *testing.T) {
+	ctx := context.Background()
+
+	assertStagePair := func(t *testing.T, row capturedJourneyRow, wantFrom, wantTo, wantAction string) {
+		t.Helper()
+		from, _ := row.outboxPayload["from_stage"].(string)
+		to, _ := row.outboxPayload["to_stage"].(string)
+		if from == "" || to == "" {
+			t.Fatalf("outbox_payload missing from_stage/to_stage: %v", row.outboxPayload)
+		}
+		if from == to {
+			t.Errorf("site minted a non-transition: from_stage == to_stage == %q", from)
+		}
+		if from != wantFrom || to != wantTo {
+			t.Errorf("stage pair = %q -> %q, want %q -> %q", from, to, wantFrom, wantTo)
+		}
+		if row.action != wantAction {
+			t.Errorf("action = %q, want %q", row.action, wantAction)
+		}
+		if row.stage != wantTo {
+			t.Errorf("stage (WithStage) = %q, want the to_stage %q", row.stage, wantTo)
+		}
+		if got, _ := row.md["event_id"].(string); got == "" {
+			t.Errorf("metadata missing event_id: %v", row.md)
+		}
+		if row.outcome != "success" {
+			t.Errorf("outcome = %q, want success", row.outcome)
+		}
+	}
+
+	t.Run("site 1 complete tenant commit: wizard_in_progress -> provisioning", func(t *testing.T) {
+		f, cap := newEmitFixture(t)
+		id := createWizard(t, f, "acme")
+		sess := boundSess(id)
+		if _, code, err := f.svc.CompleteTenant(ctx, sess, "acme", "idem-stage-1"); err != nil || code != 202 {
+			t.Fatalf("CompleteTenant = %v (%d)", err, code)
+		}
+		rows := cap.snapshot()
+		if len(rows) != 1 {
+			t.Fatalf("emitted %d rows, want exactly 1", len(rows))
+		}
+		assertStagePair(t, rows[0], "wizard_in_progress", "provisioning", "tenant.provisioning_started")
+	})
+
+	t.Run("site 2 complete tenant provision-start failure leg: provisioning -> provisioning_failed", func(t *testing.T) {
+		f, cap := newEmitFixture(t)
+		id := createWizard(t, f, "acme")
+		f.svc.Provisioner = failingProvisionStarter{err: errors.New("infra down")}
+		sess := boundSess(id)
+		_, _, err := f.svc.CompleteTenant(ctx, sess, "acme", "idem-stage-2")
+		if AsJourneyError(err) == nil || AsJourneyError(err).Code != CodeProvisionStartFailed {
+			t.Fatalf("CompleteTenant = %v, want CodeProvisionStartFailed", err)
+		}
+		rows := cap.snapshot()
+		if len(rows) != 2 {
+			t.Fatalf("emitted %d rows, want 2", len(rows))
+		}
+		assertStagePair(t, rows[0], "wizard_in_progress", "provisioning", "tenant.provisioning_started")
+		assertStagePair(t, rows[1], "provisioning", "provisioning_failed", "tenant.provisioning_failed")
+	})
+
+	t.Run("site 3 retry tenant commit: provisioning_failed -> provisioning", func(t *testing.T) {
+		f, cap := newEmitFixture(t)
+		id := createWizard(t, f, "acme")
+		sess := boundSess(id)
+		f.svc.Provisioner = failingProvisionStarter{err: errors.New("infra down")}
+		if _, _, err := f.svc.CompleteTenant(ctx, sess, "acme", "idem-stage-3a"); err == nil {
+			t.Fatal("CompleteTenant with failing provisioner must fail")
+		}
+		f.svc.Provisioner = &NoopProvisionStarter{}
+		if _, code, err := f.svc.RetryTenant(ctx, sess, "acme", "idem-stage-3b"); err != nil || code != 202 {
+			t.Fatalf("RetryTenant = %v (%d)", err, code)
+		}
+		rows := cap.snapshot()
+		if len(rows) != 3 {
+			t.Fatalf("emitted %d rows, want 3", len(rows))
+		}
+		assertStagePair(t, rows[2], "provisioning_failed", "provisioning", "tenant.provisioning_started")
+	})
+
+	t.Run("site 4 retry tenant provision-start failure leg: provisioning -> provisioning_failed", func(t *testing.T) {
+		f, cap := newEmitFixture(t)
+		id := createWizard(t, f, "acme")
+		sess := boundSess(id)
+		f.svc.Provisioner = failingProvisionStarter{err: errors.New("infra down")}
+		if _, _, err := f.svc.CompleteTenant(ctx, sess, "acme", "idem-stage-4a"); err == nil {
+			t.Fatal("CompleteTenant with failing provisioner must fail")
+		}
+		f.svc.Provisioner = failingProvisionStarter{err: errors.New("infra down again")}
+		if _, _, err := f.svc.RetryTenant(ctx, sess, "acme", "idem-stage-4b"); AsJourneyError(err) == nil || AsJourneyError(err).Code != CodeProvisionStartFailed {
+			t.Fatalf("RetryTenant failing provisioner = %v, want CodeProvisionStartFailed", err)
+		}
+		rows := cap.snapshot()
+		if len(rows) != 4 {
+			t.Fatalf("emitted %d rows, want 4", len(rows))
+		}
+		assertStagePair(t, rows[2], "provisioning_failed", "provisioning", "tenant.provisioning_started")
+		assertStagePair(t, rows[3], "provisioning", "provisioning_failed", "tenant.provisioning_failed")
+	})
+
+	t.Run("site 5 reap abandoned: wizard_in_progress -> abandoned", func(t *testing.T) {
+		f, cap := newEmitFixture(t)
+		createWizard(t, f, "acme")
+		stale := f.now.Add(-7 * 24 * time.Hour)
+		got, err := f.tn.FindBySlug(ctx, "acme")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got.UpdatedAt = stale
+		got.CreatedAt = stale
+		if err := f.tn.Update(ctx, got); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.svc.ReapAbandoned(ctx); err != nil {
+			t.Fatal(err)
+		}
+		rows := cap.snapshot()
+		if len(rows) != 1 {
+			t.Fatalf("emitted %d rows, want exactly 1", len(rows))
+		}
+		assertStagePair(t, rows[0], "wizard_in_progress", "abandoned", "tenant.updated")
+	})
+
+	t.Run("site 6 settle success: provisioning -> complete", func(t *testing.T) {
+		f, cap := newEmitFixture(t)
+		_ = createWizard(t, f, "acme")
+		store := f.tn
+		row, err := store.FindBySlug(ctx, "acme")
+		if err != nil {
+			t.Fatal(err)
+		}
+		row.Status = StatusProvisioning
+		if err := store.Update(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+		in := ProvisionWorkflowInput{TenantID: row.ID, Slug: row.Slug}
+		if err := SettleTenantRow(ctx, store, in, WorkflowResult{Succeeded: true}, f.svc.JourneyAudit); err != nil {
+			t.Fatal(err)
+		}
+		rows := cap.snapshot()
+		if len(rows) != 1 {
+			t.Fatalf("emitted %d rows, want exactly 1", len(rows))
+		}
+		// A-1 regression pin: the settle site historically captured
+		// prevStatus after the reassignment (from_stage == to_stage). The
+		// capture is now BEFORE it; the prior state is pinned literally as
+		// "provisioning" — the :95 guard proves it — not merely asserted
+		// non-empty or unequal.
+		if from, _ := rows[0].outboxPayload["from_stage"].(string); from != "provisioning" {
+			t.Errorf("settle from_stage = %q, want exactly \"provisioning\" (A-1 pin)", from)
+		}
+		assertStagePair(t, rows[0], "provisioning", "complete", "tenant.provisioning_completed")
+	})
+
+	t.Run("site 6 settle failure: provisioning -> provisioning_failed", func(t *testing.T) {
+		f, cap := newEmitFixture(t)
+		_ = createWizard(t, f, "acme")
+		store := f.tn
+		row, err := store.FindBySlug(ctx, "acme")
+		if err != nil {
+			t.Fatal(err)
+		}
+		row.Status = StatusProvisioning
+		if err := store.Update(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+		in := ProvisionWorkflowInput{TenantID: row.ID, Slug: row.Slug}
+		if err := SettleTenantRow(ctx, store, in, WorkflowResult{Succeeded: false}, f.svc.JourneyAudit); err != nil {
+			t.Fatal(err)
+		}
+		rows := cap.snapshot()
+		if len(rows) != 1 {
+			t.Fatalf("emitted %d rows, want exactly 1", len(rows))
+		}
+		// A-1 regression pin, failure leg — same literal prior-state pin.
+		if from, _ := rows[0].outboxPayload["from_stage"].(string); from != "provisioning" {
+			t.Errorf("settle from_stage = %q, want exactly \"provisioning\" (A-1 pin)", from)
+		}
+		assertStagePair(t, rows[0], "provisioning", "provisioning_failed", "tenant.provisioning_failed")
 	})
 }
