@@ -123,7 +123,7 @@ $ echo $?
 0
 
 # AC5 probe — throwaway package calling io/ioutil.ReadAll
-$ cat > /home/algae/.hermes/cache/scratch/zzprobe/probe.go <<'EOF'
+$ cat > scratch/zzprobe/probe.go <<'EOF'
 package zzprobe
 import "io/ioutil"
 func Read() []byte { _ = ioutil.ReadAll; return nil }
@@ -133,7 +133,7 @@ $ bash scripts/gate-go-deprecated.sh
     - internal/zzprobe|io/ioutil|internal/zzprobe/probe.go:5...]
 $ echo $?
 1
-$ rm -rf /home/algae/.hermes/cache/scratch/zzprobe
+$ rm -rf scratch/zzprobe
 $ bash scripts/gate-go-deprecated.sh
 [... VERDICT: PASS ...]
 $ echo $?
