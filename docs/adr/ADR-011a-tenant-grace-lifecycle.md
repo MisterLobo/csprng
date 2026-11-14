@@ -2,7 +2,7 @@
 
 # ADR-011a — The tenant grace lifecycle: `past_due`, dwell, de-provision, soft-delete, purge (lettered sibling of ADR-011)
 
-- **Status:** proposed
+- **Status:** reviewed (Supervisor promotion on two round-3 ACCEPTs — security A− / backend-lead B at HEAD `4aaaf01d`)
 - **Tags:** architecture, backend, security — max 3, most-specific first
 - **Date:** 2026-11-14
 - **Linked ticket:** `docs/tickets/TKT-049-tenant-journey-impl.md` (the tenant-journey ticket whose frozen machine and wizard book this ADR extends). Implementation sits with a consuming build ticket cut **after** this ADR reaches both review halves' ACCEPTs and **the user's** acceptance — acceptance is the user's alone. No build ticket is cut at this file.
@@ -264,12 +264,32 @@ Notice copy strings; the dedicated-support offering; the SLA-attestation price; 
 - `apps/core/migrations/000006_tenant_journey_checks.up.sql` — `tenants_status_journey_chk` (seven values incl. `provisioning_failed`, `abandoned`; `:82-99`); the additive DROP + re-ADD the build lands in the same Go-first commit as the model (D4)
 - `docs/architecture/monetization.md` — prose reference only (no number from it is binding; pricing is product's, everywhere)
 
+## Review rubric
+
+**Three rounds.** Round 2 (security delete-path protocol; the security half's own protocol) returned REQUEST-CHANGES — blockers B1 (escrow posture — closed at the pin by the user's Posture-O ruling, round-2 fold `6382cc8d9`), B2–B3 (namespace re-anchor; locus/classes — both verified at HEAD), B4–B8 landed or named-homed. Round 2 produced the backend-lead's first verdict: REQUEST-CHANGES at C+ (one blocker — the `000048` double-booking against the `TKT-316h` draft's pre-allocation), closed at the round-3 fold (`4aaaf01d`). Round 3 (both halves full re-reads, never delta) returned **zero blockers on both halves**. Six criteria (`docs/adr/README.md` → *The review rubric and the round cap*), house scale, floor **`B−`**. **Overall: B** (the lowest half grade; the floor respected with margin; acceptance is the user's alone). Cap 10 never approached.
+
+| Criterion | Grade (round 3, 2026-11-14) | The finding that sets it |
+| --------- | --------------------------- | ------------------------ |
+| **A — Context** | A (security) / B (backend-lead) | Re-measure holds at HEAD: the `tenants_status_journey_chk` CHECK exists with seven named values at `000006:82-99` (verified, not assumed); `000048` is the `TKT-316h` draft's pre-allocation (verified `:30,44,62,76`); migration tip `000047`; the `000019_platform_audit_log.up.sql` carrier is `action TEXT NOT NULL` with no CHECK (`:26`). |
+| **B — Goal** | A (security) / A− (backend-lead) | The one-goal posture holds — packet carried verbatim, lettered sibling discipline, zero accepted bytes eroded. |
+| **C — Substance** | A (security) / B+ (backend-lead) | All legs carrier-pinned and fail-closed; the one non-executable step (key-destroy until the escrow window is ruled) is the designed fail-closed hole, not a defect; the state-widening legs land as an additive DROP+re-ADD CHECK in the consuming build. |
+| **D — Alternatives** | A (security) / B+ (backend-lead) | Posture E rejected by user ruling, correctly attributed; void ground re-stated (not silently kept); webhook-driven entry kept refused on product ruling absent user re-decision. |
+| **E — Deferred** | A (security) / B+ (backend-lead) | D-Deferred rows carry owner/trigger/blocks; `D-Escrow-Window` honestly unruled — purge refuses at the key-destroy step until ruled; `FD-Rehearsal`, `D-Audit-Growth` named-homed. |
+| **F — Exposure** | A− (security) / B+ (backend-lead) | Pervasively fail-closed — timers refuse, reactivation checks refuse, purge refuses on any unreadable precondition or absent operator sign-off; no machine-checkable gate at this cut (the ADR says so itself). |
+
+**Halves and the overall grade (round 3):** `security` — **A** (ACCEPT; zero blockers); `backend-lead` — **B** (ACCEPT; zero blockers). **Overall: B** (the lowest half grade; floor `B−` respected with margin). Round history: R2 security REQUEST-CHANGES → fold → R2 backend-lead REQUEST-CHANGES → fold → R3 ACCEPT/ACCEPT. Cap 10 never approached.
+
+Review-loop gates (enumerated, binding): both halves full re-read (not delta) → floor `B−` → hard cap 10 → `gate-doc-integrity` exit 0 **and** `gate-adr-review-integrity` exit 0 before any Status flip → on two ACCEPTs the **Supervisor** flips `proposed` → `reviewed` (done at this promotion) → the **user alone** flips `reviewed` → `accepted`. No agent sets `accepted`. This ADR dispatches nothing; acceptance does not dispatch the build.
+
 ## Review record
 
 | Date | Reviewer | Verdict | Items raised / disposition |
 | ---- | -------- | ------- | -------------------------- |
-
-*At cut, no review has occurred. `Status` is `proposed`; the review loop has not started. Acceptance is the user's alone — no agent sets `accepted`.*
+| 2026-11-14 | `security` (round 2, full re-read) | **ACCEPT** (round-2 REQUEST-CHANGES flips at the round-2 fold) | Round-2 re-read at `6382cc8d9`: B1 ruled at the pin per the user's Posture O ruling — dual-control escrow-then-destroy — and re-verified (`:46`/`:91`/`:118`/`:169`/`:204`/`:277`); B2 shared-namespace re-anchor (`:117`/`:138`/`:169`); B3 locus `public.platform_audit_log` + classes `purge_signoff`/`purge_executed`/`restore_accepted`/`restore_refused` (`:187`; `000019:26` re-measured); B4 backup-not-erasure (`:217`); B5/B6/B7/B8 landed or named-homed (`:169`/`:138`/`:238`/`:239`). Six criteria: A=`A` · B=`A` · C=`A` · D=`A` · E=`A` · F=`A−`; zero blockers. |
+| 2026-11-14 | `security` (round 3, full re-read at round-3 fold `4aaaf01d`) | **ACCEPT** — re-verified A/A/A/A/A/A− | Round-3 re-read: A Context `A`; B Goal `A`; C Substance `A`; D Alternatives `A`; E Deferred `A`; F Exposure `A−`; zero blockers; floor B− met with margin. The round-2-forward notes recorded by security stand as nits, never ratified by silence — two fix-forward anchors remain pinned in the verdict file (not edited by the reviewer). |
+| 2026-11-14 | `backend-lead` (round 2, full re-read) | **REQUEST-CHANGES** — C+ · floor B− not met | One blocker: the `000048` double-booking (pre-allocated by the `TKT-316h` draft, not this ADR). Anchor drift recorded class-wise; correct CHECK fact (`tenants_status_journey_chk`, `:82-99`) surfaced from the verdict; D-Escrow-Window honestly open; restore-carry-candidates handed to the build lane in the file. |
+| 2026-11-14 | `backend-lead` (round 3, full re-read at round-3 fold `4aaaf01d`) | **ACCEPT** — B · floor B− met | backend-lead half grade B. A Context `B`; B Goal `A−`; C Substance `B+`; D Alternatives `B+`; E Deferred `B+`; F Exposure `B+`; zero blockers. The round-2 blocker verified closed at every named site; round-3 fix-forward nits remain recorded in the verdict file (ADR-030 D5 mis-cite; literal Subscription grep "zero"; D9 D8-emit-site sentence) and are never smuggled by this fold. |
+| 2026-11-14 | **Supervisor promotion — `proposed` → `reviewed` on two round-3 ACCEPTs at the same HEAD** | **PROMOTION (standing rule)** | Two ACCEPTs at HEAD `4aaaf01d` (security A / backend-lead B); floor B− respected with margin; cap 10 untouched. Executed: Status flipped + index row added (`reviewed`, same change) + review record filled. **Acceptance remains the user's alone; the promotion does not dispatch the build; D-Escrow-Window stands open; notice copy remains copy-blocked by the sequencing ruling; no consuming build may open before the user's dispatch ruling at the accepted HEAD.** |
 
 ## Decision log (append-only)
 

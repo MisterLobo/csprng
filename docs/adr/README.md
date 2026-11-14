@@ -95,6 +95,7 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | [ADR-010-object-storage](ADR-010-object-storage.md) | Universal File Upload and Envelope Ciphertext | backend, security, database | accepted |
 | [ADR-011-tenant-provisioning](ADR-011-tenant-provisioning.md) | Tenant Provisioning Journey | ? | accepted |
 | [ADR-012-premium-feature-gating](ADR-012-premium-feature-gating.md) | per-layer ownership (platform capability vs tenant reselling …) | backend, security, access-control | accepted |
+| [ADR-011a-tenant-grace-lifecycle](ADR-011a-tenant-grace-lifecycle.md) | Tenant-grace lifecycle — payment-grace period, suspended/deleted/past_due states, notices, purge (sequencing ruling 2026-11-14: legal skipped; security + T+90 escrow) | architecture, backend, security | reviewed |
 | [ADR-012a-plan-registry-and-subscription-mechanics](ADR-012a-plan-registry-and-subscription-mechanics.md) | Plan registry and subscription-to-entitlement mechanics (amendment to ADR-012 …) | backend, security, access-control | accepted |
 | [ADR-012b-recording-storage-expansion](ADR-012b-recording-storage-expansion.md) | Enterprise-included envelope and the platform add-on class | backend, security | accepted |
 | [ADR-012c-payment-method-eligibility](ADR-012c-payment-method-eligibility.md) | Stripe-only, tiered closed vocabulary, fail-closed at creation | backend, security | accepted |
