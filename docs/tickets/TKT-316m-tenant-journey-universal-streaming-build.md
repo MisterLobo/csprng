@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, security
-- **Status:** draft
+- **Status:** open (standing rule — two round-4 ACCEPTs at the same HEAD `aec86df1eb`, security A−/backend-lead B; promotion is not dispatch; both dispatches remain the user's acts)
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** project-manager (author/cutter, 2026-11-14); (pending) backend-dev (implementer); (pending) backend-testing (testing); (pending) security (QA — D5 conformance half); (pending) backend-lead (QA code review); (pending) backend-lead (closer); database-lead (consulted on any `public.*` touch — expected none)
 - **Created:** 2026-11-14
@@ -81,6 +81,7 @@ The universal journey-state substrate builds: the `JourneyStatus` record is wire
 4. QA gate (owner: backend-testing + security + backend-lead): scoped suite with coverage (`go test ./internal/journey/... ./internal/audit/... -coverprofile=coverage.out`; `go tool cover -func=coverage.out` — minimum 60% for `internal/`), static analysis (`go vet` scoped), the ADR-041d Enforcement suite (Item 8) green, and **backend-lead performs the QA-stage code review** — seven criteria, `A` floor, grade + per-criterion findings in `## Audit`.
 5. Lead close-out (owner: backend-lead): all ACs ticked with pasted evidence, all commits landed (each under this ticket's `Refs: TKT-316m` footer), QA green cited from `## Audit`; close verdict + SHAs recorded; `Status` flips only in the same commit. **Acceptance of ADR-041d remains the user's alone at any moment** and is not consumed, presumed, or argued by this ticket; nothing here gates dispatch on acceptance, gates acceptance on anything, or depends on any other ticket's status (Amendment — the 2026-11-14 acceptance-gate ruling, ADR-041d `:219-241`: acceptance opens only on the user's act, at any moment, regardless of dispatch state, review state, or sequencing pins; backend-lead's round-3 ACCEPT sentence binds acceptance no longer).
 
+| 2026-11-14 | **`draft` → `open` per the standing rule — two round-4 ACCEPTs at the same HEAD (security: ACCEPT half grade B− with margin nil; backend-lead: ACCEPT half grade B; both at `aec86df1eb83597dc36cebcc00b3b631ce1c84c6`); the flip does NOT dispatch the build; both dispatches are the user's acts at both lanes** | Both halves returned ACCEPT at the same HEAD (security round-4 file `tkt-316m-security-review-round4.md`: A−/B/A/B+/B/B−; floor B− met with margin nil; backend-lead round-4 file `tkt-316m-backend-lead-review-round4.md`: A−/B+/A/A−/B/B+; floor B− met with margin; cap 10 pass 4 of 10). The 2026-11-14 standing rule flips the ticket at two ACCEPTs at the same HEAD; dispatch stays the user's; ADR-041d's `**production gate**` binds D-Build+316h both-in-progress at the 316h dispatch — that binding is still open; acceptance of ADR-041d stays with the user. | Keeping `draft` after two ACCEPTs at the same HEAD (rejected: standing rule is mechanical; the alternative defeats pre-flight rigor); dispatch on flip (rejected: acceptance of ADR-041d not executed; ADR-041d remains `reviewed`; dispatch of either lane is the user's act) |
 ## Decision log (reasoning required)
 
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
