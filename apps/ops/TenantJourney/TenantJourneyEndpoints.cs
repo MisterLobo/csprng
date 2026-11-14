@@ -368,12 +368,20 @@ public static class TenantJourneyEndpoints
                 : StatusCodes.Status422UnprocessableEntity;
             return Fail(f, ctx.RequestId, status);
         }
+        // TKT-316h (ADR-012a D8/D-9): a plan-carrying confirm writes the
+        // literal TenantPlanConfirmed action on the success path — the
+        // ops-side counterpart carries the literal string, never a Go
+        // constant, and stays fire-and-forget; the class-named failure
+        // row (TenantPlanConfirmedFailed) is written core-side, before
+        // any response, where the D8 refusal class exists. Mask-only
+        // detail: slug + opaque plan_key — never a Subscription id.
+        var isPlanConfirm = request.Plan is { Length: > 0 };
         return await Forward(
             context,
             journey.PatchTenantAsync(slug, request, ctx),
             StatusCodes.Status200OK,
-            "PatchTenant",
-            $"slug={slug}",
+            isPlanConfirm ? "TenantPlanConfirmed" : "PatchTenant",
+            isPlanConfirm ? $"slug={slug},plan_key={request.Plan}" : $"slug={slug}",
             audit,
             edgeOptions);
     }

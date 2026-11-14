@@ -441,7 +441,9 @@ public sealed class TenantJourneyGrpcBackend : ITenantJourneyBackend, IDisposabl
         Website: EmptyToNull(tenant.Website),
         SchemaName: tenant.SchemaName,
         CreatedAt: tenant.CreatedAt is not null ? TimestampToIso(tenant.CreatedAt) : string.Empty,
-        UpdatedAt: tenant.UpdatedAt is not null ? TimestampToIso(tenant.UpdatedAt) : string.Empty);
+        UpdatedAt: tenant.UpdatedAt is not null ? TimestampToIso(tenant.UpdatedAt) : string.Empty,
+        // Mask-only hop: presence only; raw id never decodes here.
+        SubscriptionPresent: tenant.HasSubscriptionPresent ? tenant.SubscriptionPresent : (bool?)null);
 
     private static ProvisioningStep ToRestStep(Proto.ProvisioningStep step) => new(
         Name: step.Name,

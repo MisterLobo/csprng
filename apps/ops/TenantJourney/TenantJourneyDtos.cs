@@ -97,7 +97,12 @@ public sealed record TenantDetail(
     [property: JsonPropertyName("website"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Website,
     [property: JsonPropertyName("schema_name")] string SchemaName,
     [property: JsonPropertyName("created_at")] string CreatedAt,
-    [property: JsonPropertyName("updated_at")] string UpdatedAt);
+    [property: JsonPropertyName("updated_at")] string UpdatedAt,
+    // Additive mask-only projection (TKT-316h, 000048): presence of the
+    // tenant's platform SaaS Subscription. bool? with WhenWritingNull —
+    // absent ⇐ older core; false ⇐ no Subscription attached. The raw
+    // subscription_id and the status cell never cross this payload.
+    [property: JsonPropertyName("subscription_present"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SubscriptionPresent = null);
 
 /// <summary>PATCH /v1/tenants/{slug} request. Plan persists the step-3 selection only.</summary>
 public sealed record PatchTenantRequest(
