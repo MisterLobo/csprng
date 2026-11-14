@@ -95,12 +95,12 @@ func SettleTenantRow(ctx context.Context, store TenantStore, in ProvisionWorkflo
 	if t.Status != StatusProvisioning {
 		return nil
 	}
+	prevStatus := t.Status
 	if res.Succeeded {
 		t.Status = StatusActive
 	} else {
 		t.Status = StatusProvisioningFailed
 	}
-	prevStatus := t.Status
 	t.UpdatedAt = time.Now()
 	if err := store.Update(ctx, t); err != nil {
 		return fmt.Errorf("settle tenant %s to %q: %w", in.TenantID, string(t.Status), err)
