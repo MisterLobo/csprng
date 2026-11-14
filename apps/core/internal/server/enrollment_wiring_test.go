@@ -523,7 +523,18 @@ func TestEnrollmentWiringTenantOrphanStaysUnservable(t *testing.T) {
 	require.Equal(t, codes.Unauthenticated, grpcCodeOf(t, err))
 	require.Equal(t, "Authentication failed", grpcMsgOf(t, err), "the denial must stay generic")
 	_, err = fx.srv.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: email, Record: []byte("different-verifier-bytes")})
-	require.Equal(t, codes.Unauthenticated, grpcCodeOf(t, err))
+	// TKT-331i user ruling (commit e4e0c2f7d, preserved through Enroll/
+	// AcceptInvite and mapped in enrollmentGRPCError,
+	// enrollment_wiring.go:459): DIFFERENT bytes against an established
+	// (tenant, blind tag) identity is the cross-subject email-reuse refusal —
+	// ErrEmailAlreadyTaken on the wire as AlreadyExists "email is already
+	// taken" (→ gateway 409 email_taken), NEVER the generic denial and never
+	// the invite NotFound miss. Same-credential repeats above stay idempotent
+	// (resume, denial only because the grant is revoked — line above). This
+	// assertion was stale at Unauthenticated after e4e0c2f7d; reconciled to the
+	// committed contract here, not by flipping the landed gate.
+	// Refs: TKT-331i
+	require.Equal(t, codes.AlreadyExists, grpcCodeOf(t, err))
 	require.Equal(t, 1, fx.ident.IdentityCount(ch), "a denied ceremony must not mint a second identity")
 	got, err := fx.ident.IdentityByUserIDForTest(ch, ident.UserID)
 	require.NoError(t, err)
