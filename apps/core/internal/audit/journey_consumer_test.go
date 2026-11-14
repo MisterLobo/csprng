@@ -24,12 +24,12 @@ type captureJourneyMarker struct {
 }
 
 type capturedJourneyRow struct {
-	action string
-	outcome string
-	stage  string
-	md     map[string]interface{}
+	action   string
+	outcome  string
+	stage    string
+	md       map[string]interface{}
 	resource Resource
-	actor  Actor
+	actor    Actor
 }
 
 func (c *captureJourneyMarker) Log(_ context.Context, action string, actor Actor, resource Resource, opts ...Option) error {
@@ -110,20 +110,20 @@ func journeyTestPayload(t *testing.T, slug, tenantID, fromStage, toStage, eventI
 		t.Fatal(err)
 	}
 	payload, err := json.Marshal(map[string]interface{}{
-		"id":          "00000000-0000-0000-0000-0000000000aa",
-		"occurred_at": time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC).Format(time.RFC3339Nano),
-		"version":     "1",
-		"action":      journeyStepCompletedActionByToStage[toStage],
-		"actor_type":  "system",
+		"id":            "00000000-0000-0000-0000-0000000000aa",
+		"occurred_at":   time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC).Format(time.RFC3339Nano),
+		"version":       "1",
+		"action":        journeyStepCompletedActionByToStage[toStage],
+		"actor_type":    "system",
 		"resource_type": "tenant",
 		"resource_id":   tenantID,
-		"outcome":     "success",
-		"stage":       toStage,
-		"from_stage":  fromStage,
-		"to_stage":    toStage,
-		"metadata":    json.RawMessage(md),
-		"signature":   "sig",
-		"signer_kid":  "kid",
+		"outcome":       "success",
+		"stage":         toStage,
+		"from_stage":    fromStage,
+		"to_stage":      toStage,
+		"metadata":      json.RawMessage(md),
+		"signature":     "sig",
+		"signer_kid":    "kid",
 	})
 	if err != nil {
 		t.Fatal(err)
