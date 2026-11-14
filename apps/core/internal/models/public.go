@@ -64,6 +64,15 @@ type Tenant struct {
 	SchemaName      string     `bun:"schema_name,notnull"`
 	Status          string     `bun:"status,notnull,default:'active'"`
 	Plan            string     `bun:"plan,notnull,default:'starter'"`
+	// SubscriptionID anchors the tenant's platform SaaS Stripe
+	// Subscription (000048, TKT-316h) — the corroborating-telemetry
+	// anchor; mask-only everywhere, never returned raw to any browser
+	// client. Nullable: no Subscription exists until the confirm seam
+	// is green. SubscriptionStatus is the mapped provider state
+	// (corroborating telemetry only — never a decision input, never
+	// read at any admission seam, never rendered or logged raw).
+	SubscriptionID     *string `bun:"subscription_id,nullzero,type:text"`
+	SubscriptionStatus *string `bun:"subscription_status,nullzero,type:text"`
 	Industry        string     `bun:"industry,notnull,type:text"`
 	IndustrySource  string     `bun:"industry_source,nullzero,type:text"`
 	RequirementList string     `bun:"requirement_list,nullzero,type:text"`

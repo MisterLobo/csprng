@@ -18,6 +18,12 @@ type TenantBun struct {
 	SchemaName string    `bun:"schema_name,notnull"`
 	Status     string    `bun:"status,notnull,default:'active'"`
 	Plan       string    `bun:"plan,notnull,default:'starter'"`
+	// SubscriptionID anchors the tenant's platform SaaS Stripe
+	// Subscription (000048, TKT-316h) — corroborating telemetry only,
+	// mask-only everywhere; SubscriptionStatus likewise (never a
+	// decision input). Additive nullable columns, no default.
+	SubscriptionID     *string `bun:"subscription_id,nullzero,type:text"`
+	SubscriptionStatus *string `bun:"subscription_status,nullzero,type:text"`
 	Industry   string    `bun:"industry,notnull,type:text"`
 	IndustrySource string `bun:"industry_source,nullzero,type:text"`
 	RequirementList string `bun:"requirement_list,nullzero,type:text"`

@@ -1,6 +1,6 @@
 # DB Schema ERD (current, Mermaid)
 
-- **Generated:** 2026-10-09
+- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns)
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
@@ -46,6 +46,8 @@ erDiagram
         TEXT currency
         TEXT website
         TEXT admin_email "NULL=pre-column rows, seed input"
+        TEXT subscription_id "UNIQUE, NULL=no Subscription yet (000048, TKT-316h); mask-only, never serialized raw"
+        TEXT subscription_status "NULL=pre-migration; corroborating telemetry only, never a decision input"
         TIMESTAMPTZ created_at "NN"
         TIMESTAMPTZ updated_at "NN"
         TIMESTAMPTZ deleted_at
@@ -193,7 +195,10 @@ erDiagram
 Notes on the public group:
 
 - `public_tenants`: one row per tenant; `slug` derives the `tenant_{slug}`
-  schema name. `status` has a 7-value CHECK.
+  schema name. `status` has a 7-value CHECK. `subscription_id` /
+  `subscription_status` (000048, TKT-316h) are the platform SaaS
+  Subscription anchor + mapped provider state — additive, nullable,
+  mask-only; corroborating telemetry, never a decision input.
 - `public_users`: identity row; `email` column was DROPPED (000014) —
   only `email_lookup` + `encrypted_email` remain (PII blind-index model).
 - `public_memberships`: GLOBAL composite PK
