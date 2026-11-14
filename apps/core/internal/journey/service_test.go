@@ -55,6 +55,11 @@ func newFixture() *testFixture {
 			NewID:    func() string { n++; return "id-" + string(rune('0'+n)) },
 			NewToken: func() (string, error) { return "test-token-abc123", nil },
 		},
+		// TKT-316h: default the shared fixture to the admitting stub
+		// seam + capturing sink so pre-existing plan-patch assertions
+		// stay meaningful; confirm-seam-specific tests inject their own.
+		PlanConfirm: stubPlanConfirmSeam{verdict: PlanConfirmAccepted},
+		PlanAudit:   newCaptureConfirmAudit(),
 	}
 	return f
 }

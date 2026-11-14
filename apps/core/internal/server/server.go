@@ -1414,6 +1414,13 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// detached context inside the journey executor; attach the platform
 	// audit emission here where deps.PlatformAudit is in scope.
 	attachJourneySettleAudit(journeySvc, deps.PlatformAudit)
+	// TKT-316h: the plan-confirm seam writes its TenantPlanConfirmed /
+	// TenantPlanConfirmedFailed rows strictly before the tenant-record
+	// write; wire the same platform carrier here where it is in scope.
+	// PlanConfirm stays nil — the fail-closed production binding
+	// (branch (ii), TKT-316h decision log 2026-11-15) refuses every
+	// confirm until the subscription port lands at a sibling dispatch.
+	journeySvc.PlanAudit = deps.PlatformAudit
 	// TKT-277k: AcceptInvitation delegates to authz.AcceptInvite over
 	// the production enrollment deps (nil when the enrollment wiring is
 	// unavailable — the RPC then fails closed Unavailable).

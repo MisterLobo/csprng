@@ -145,6 +145,10 @@ type TenantDetail struct {
 	SchemaName string       `json:"schema_name"`
 	CreatedAt  time.Time    `json:"created_at"`
 	UpdatedAt  time.Time    `json:"updated_at"`
+	// SubscriptionPresent projects the SaaS Subscription anchor as
+	// mask-only presence (TKT-316h). The raw id and the status cell
+	// never enter the wire shape.
+	SubscriptionPresent bool `json:"subscription_present"`
 }
 
 // PatchTenantRequest is PATCH /v1/tenants/{slug} → 200.

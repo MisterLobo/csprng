@@ -23,6 +23,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/openbao"
 	"github.com/csprng/core/internal/policy"
@@ -142,6 +143,16 @@ type Service struct {
 	// PolicyAudit receives the tenancy-level audit records for policy
 	// writes (in-memory seam; production persists to the audit log).
 	PolicyAudit *TenancyAuditSink
+	// PlanConfirm is the ADR-012a confirm-time sanity seam. nil selects
+	// the fail-closed production binding (FailClosedPlanConfirmSeam,
+	// branch (ii)); tests inject a stub transport exercising the full
+	// D8 matrix.
+	PlanConfirm PlanConfirmSeam
+	// PlanAudit is the mask-only TenantPlanConfirmed(Failed) carrier.
+	// It is emitted STRICTLY BEFORE the tenant-record write; an
+	// audit-write failure refuses the confirm (ADR-012a D8). nil
+	// refuses every plan confirm — fail-closed by construction.
+	PlanAudit audit.AuditLogger
 }
 
 // decryptEmail resolves ciphertext through the L3 `pii-email` Transit
@@ -172,6 +183,97 @@ func (s *Service) decryptEmail(ctx context.Context, ciphertext string) (string, 
 }
 
 func (s *Service) clock() time.Time { return s.Cfg.now() }
+
+// planAuditMetadata builds the mask-only metadata tuple for the
+// TenantPlanConfirmed(Failed) rows (ADR-012a D8): the human-meaningful
+// slug + tenant_id (platform routing/attribution) + the opaque
+// plan_key-or-unresolved + verdict (+ refusal_class on refusal rows).
+// Never a Stripe subscription id, a Price id, an amount, an interval,
+// card/PAN material, and never a freeform Metadata{kind:'saas'} bucket.
+func planAuditMetadata(slug, tenantID, planKey, verdict, refusal string) map[string]interface{} {
+	md := map[string]interface{}{
+		"slug":      slug,
+		"tenant_id": tenantID,
+		"plan_key":  planKey,
+		"verdict":   verdict,
+	}
+	if refusal != "" {
+		md["refusal_class"] = refusal
+	}
+	return md
+}
+
+// admitPlanConfirm runs the confirm-time sanity rule BEFORE the
+// tenant-record write, for any PatchTenant carrying a plan cell:
+//
+//   - shape-validation refusal (empty / >64 chars) ⇒ the frozen
+//     validation_failed error (HEAD wire behavior unchanged) AND a
+//     TenantPlanConfirmedFailed row with refusal_class=enum_unrecognized
+//     (ADR-012a D8 — the D2-cap class at any write seam); record unwritten.
+//   - seam verdict ≠ accepted ⇒ TenantPlanConfirmedFailed row with the
+//     verdict's D8 refusal class; record unwritten; the response is not
+//     returned before the row write is attempted.
+//   - seam verdict = accepted ⇒ TenantPlanConfirmed row strictly
+//     BEFORE the record write; an audit-write failure REFUSES the
+//     confirm (record unwritten) — fail-closed by admission order.
+//   - nil PlanAudit ⇒ every plan confirm refused — an audit row cannot
+//     be fabricated and an unaudited grant is forbidden (ADR-012a D8).
+//   - unknown seam verdict ⇒ refuse, never guess (sanity_undecidable).
+func (s *Service) admitPlanConfirm(ctx context.Context, t *Tenant, sess *authz.BootstrapSession, plan string) error {
+	planKey := planKeyForAudit(plan)
+	actor := audit.Actor{Type: audit.ActorTypeUser}
+	if sess != nil {
+		actor.ID = sess.Subject
+	}
+	resource := audit.Resource{Type: "tenant", ID: t.ID}
+
+	refuse := func(class string) error {
+		md := planAuditMetadata(t.Slug, t.ID, planKey, "refused", class)
+		if s.PlanAudit != nil {
+			// Ordered before the response; an audit-write failure here
+			// still refuses the confirm — the record is never written.
+			// The error is deliberately not surfaced (the refusal class
+			// is the caller's signal); the failed row is loud at the
+			// platform-logger boundary.
+			_ = s.PlanAudit.Log(ctx, audit.ActionTenantPlanConfirmedFailed, actor, resource,
+				audit.WithOutcome("failure"), audit.WithFailureReason(class), audit.WithMetadata(md))
+		}
+		return &JourneyError{Code: CodePlanConfirmRefused, Message: "the plan change could not be confirmed", HTTPStatus: 422}
+	}
+
+	if err := ValidatePlan(plan); err != nil {
+		if s.PlanAudit != nil {
+			md := planAuditMetadata(t.Slug, t.ID, planKey, "refused", "enum_unrecognized")
+			_ = s.PlanAudit.Log(ctx, audit.ActionTenantPlanConfirmedFailed, actor, resource,
+				audit.WithOutcome("failure"), audit.WithFailureReason("enum_unrecognized"), audit.WithMetadata(md))
+		}
+		return err // frozen validation_failed shape; wire unchanged
+	}
+	seam := s.PlanConfirm
+	if seam == nil {
+		seam = FailClosedPlanConfirmSeam{}
+	}
+	verdict := seam.ConfirmPlan(ctx, t.ID, plan)
+	if verdict != PlanConfirmAccepted {
+		class := refusalClass(verdict)
+		if class == "" {
+			class = "sanity_undecidable" // unknown verdict ⇒ refuse, never guess
+		}
+		return refuse(class)
+	}
+	if s.PlanAudit == nil {
+		// No carrier for the allow-path row ⇒ the confirm refuses; an
+		// unaudited grant is forbidden (ADR-012a D8).
+		return refuse("sanity_undecidable")
+	}
+	md := planAuditMetadata(t.Slug, t.ID, planKey, "accepted", "")
+	if err := s.PlanAudit.Log(ctx, audit.ActionTenantPlanConfirmed, actor, resource,
+		audit.WithOutcome("success"), audit.WithMetadata(md)); err != nil {
+		// An audit-write failure refuses the confirm (ADR-012a D8).
+		return &JourneyError{Code: CodePlanConfirmRefused, Message: "the plan change could not be confirmed", HTTPStatus: 422}
+	}
+	return nil
+}
 
 func (s *Service) provisioner() ProvisionStarter {
 	if s.Provisioner != nil {
@@ -508,10 +610,10 @@ func (s *Service) PatchTenant(ctx context.Context, sess *authz.BootstrapSession,
 		t.Website = *in.Website
 	}
 	if in.Plan != nil {
-		if err := ValidatePlan(*in.Plan); err != nil {
+		if err := s.admitPlanConfirm(ctx, t, sess, *in.Plan); err != nil {
 			return empty, err
 		}
-		t.Plan = *in.Plan // selection only — no charge in scope
+		t.Plan = *in.Plan // admitted only by the confirm seam (ADR-012a D6)
 	}
 	t.UpdatedAt = s.clock()
 	if err := s.Tenants.Update(ctx, t); err != nil {

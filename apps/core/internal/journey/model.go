@@ -37,6 +37,14 @@ type Tenant struct {
 	AdminEmail string
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	// SaaS subscription projection cells (000048, TKT-316h).
+	// SubscriptionID is the Stripe Subscription anchor
+	// (sub_…-class); SubscriptionStatus the mapped provider state.
+	// Both are mask-only: never serialized into Detail(), never
+	// logged, never read at an admission seam. Detail() projects
+	// presence only.
+	SubscriptionID     *string
+	SubscriptionStatus *string
 }
 
 // CanTransition reports whether the frozen state machine
@@ -53,18 +61,19 @@ func CanTransition(from, to TenantStatus) bool {
 // Detail projects the frozen TenantDetail wire shape.
 func (t *Tenant) Detail() TenantDetail {
 	return TenantDetail{
-		ID:         t.ID,
-		Slug:       t.Slug,
-		Name:       t.Name,
-		Status:     t.Status,
-		Plan:       t.Plan,
-		Industry:   t.Industry,
-		Timezone:   t.Timezone,
-		Currency:   t.Currency,
-		Website:    t.Website,
-		SchemaName: t.SchemaName,
-		CreatedAt:  t.CreatedAt,
-		UpdatedAt:  t.UpdatedAt,
+		ID:                  t.ID,
+		Slug:                t.Slug,
+		Name:                t.Name,
+		Status:              t.Status,
+		Plan:                t.Plan,
+		Industry:            t.Industry,
+		Timezone:            t.Timezone,
+		Currency:            t.Currency,
+		Website:             t.Website,
+		SchemaName:          t.SchemaName,
+		CreatedAt:           t.CreatedAt,
+		UpdatedAt:           t.UpdatedAt,
+		SubscriptionPresent: t.SubscriptionID != nil, // mask-only presence; raw id never crosses
 	}
 }
 

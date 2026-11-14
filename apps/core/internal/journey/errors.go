@@ -28,6 +28,10 @@ const (
 	CodeUnauthorized         = "unauthorized"
 	CodeForbidden            = "forbidden"
 	CodeProvisionStartFailed = "provision_start_failed"
+	// CodePlanConfirmRefused (TKT-316h): the confirm seam refused the
+	// plan confirm/change. 422-class; the D8 refusal class is carried
+	// by the audit row, never leaked on the wire.
+	CodePlanConfirmRefused = "plan_confirm_refused"
 )
 
 // JourneyError is the service-layer failure: a stable Code, a human

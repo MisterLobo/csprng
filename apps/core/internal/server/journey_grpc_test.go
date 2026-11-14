@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
 	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
@@ -35,6 +36,28 @@ type journeyFx struct {
 	n   int
 }
 
+// acceptPlanSeam is the test double for the ADR-012a confirm seam —
+// admits every confirm (branch (ii) would otherwise fail-closed and
+// refuse the plan patch this fixture asserts). The fail-closed
+// production binding is asserted in the journey package suite.
+type acceptPlanSeam struct{}
+
+func (acceptPlanSeam) ConfirmPlan(context.Context, string, string) journey.PlanConfirmVerdict {
+	return journey.PlanConfirmAccepted
+}
+
+// capturePlanAudit is the in-memory TenantPlanConfirmed carrier for
+// this fixture (the platform logger is validation-tested only).
+type capturePlanAudit struct{ rows []string }
+
+func (c *capturePlanAudit) Log(_ context.Context, action string, _ audit.Actor, _ audit.Resource, opts ...audit.Option) error {
+	_ = opts
+	c.rows = append(c.rows, action)
+	return nil
+}
+
+func (c *capturePlanAudit) Verify(_ context.Context, _ uuid.UUID) (bool, error) { return true, nil }
+
 func newJourneyFx() *journeyFx {
 	fx := &journeyFx{
 		cfg: authz.BootstrapConfig{
@@ -57,6 +80,8 @@ func newJourneyFx() *journeyFx {
 			NewID:    func() string { fx.n++; return uuid.NewString() },
 			NewToken: func() (string, error) { return "journey-test-token", nil },
 		},
+		PlanConfirm: acceptPlanSeam{},
+		PlanAudit:   &capturePlanAudit{},
 	}
 	fx.srv = &JourneyGRPCServer{Svc: fx.svc, Bootstrap: fx.cfg}
 	return fx

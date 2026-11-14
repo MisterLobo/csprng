@@ -626,7 +626,7 @@ func journeyGRPCError(err error) error {
 		return status.Error(codes.NotFound, msg)
 	case journey.CodeSlugTaken:
 		return status.Error(codes.AlreadyExists, msg)
-	case journey.CodeSlugLocked, journey.CodeInvalidTransition, journey.CodeUseRetry:
+	case journey.CodeSlugLocked, journey.CodeInvalidTransition, journey.CodeUseRetry, journey.CodePlanConfirmRefused:
 		return status.Error(codes.FailedPrecondition, msg)
 	case journey.CodeUnauthorized:
 		return status.Error(codes.Unauthenticated, msg)
@@ -665,19 +665,21 @@ func journeyStatusToProto(s journey.TenantStatus) tenantv1.TenantStatus {
 }
 
 func journeyDetailToProto(d journey.TenantDetail) *tenantv1.TenantDetail {
+	subscriptionPresent := d.SubscriptionPresent
 	return &tenantv1.TenantDetail{
-		Id:         d.ID,
-		Slug:       d.Slug,
-		Name:       d.Name,
-		Status:     journeyStatusToProto(d.Status),
-		Plan:       d.Plan,
-		Industry:   d.Industry,
-		Timezone:   d.Timezone,
-		Currency:   d.Currency,
-		Website:    d.Website,
-		SchemaName: d.SchemaName,
-		CreatedAt:  timestamppb.New(d.CreatedAt),
-		UpdatedAt:  timestamppb.New(d.UpdatedAt),
+		Id:                  d.ID,
+		Slug:                d.Slug,
+		Name:                d.Name,
+		Status:              journeyStatusToProto(d.Status),
+		Plan:                d.Plan,
+		Industry:            d.Industry,
+		Timezone:            d.Timezone,
+		Currency:            d.Currency,
+		Website:             d.Website,
+		SchemaName:          d.SchemaName,
+		CreatedAt:           timestamppb.New(d.CreatedAt),
+		UpdatedAt:           timestamppb.New(d.UpdatedAt),
+		SubscriptionPresent: &subscriptionPresent, // mask-only presence; raw id never leaves core
 	}
 }
 
