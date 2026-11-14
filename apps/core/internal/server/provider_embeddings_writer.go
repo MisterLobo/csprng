@@ -184,7 +184,7 @@ func (s *SemanticRetrievalGRPCServer) storeEmbeddings(ctx context.Context, tdb *
 		}
 		res, err := tx.NewRaw(
 			`UPDATE provider_embeddings SET is_stale = true WHERE model_version NOT IN (?) AND is_stale = false`,
-			bun.In(versions),
+			bun.List(versions),
 		).Exec(ctx)
 		if err != nil {
 			return err
