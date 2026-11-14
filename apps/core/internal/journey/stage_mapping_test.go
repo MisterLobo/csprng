@@ -23,11 +23,11 @@ func TestJourneyStatusStageMappingMatchesWire(t *testing.T) {
 		// ever amended, this table moves with it — never independently.
 		type d2Row struct {
 			universal Stage
-			wire     TenantStatus
-			wantOK   bool
+			wire      TenantStatus
+			wantOK    bool
 		}
 		table := []d2Row{
-			{StagePending, "", false},                    // invitation-derived; no carrier
+			{StagePending, "", false},                     // invitation-derived; no carrier
 			{StagePending, StatusWizardInProgress, false}, // pending has no carrier at all
 			{StageWizardInProgress, StatusWizardInProgress, true},
 			{StageProvisioning, StatusProvisioning, true},

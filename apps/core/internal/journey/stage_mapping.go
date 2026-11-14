@@ -26,13 +26,13 @@ package journey
 type Stage string
 
 const (
-	StagePending           Stage = "pending"
-	StageWizardInProgress  Stage = "wizard_in_progress"
-	StageProvisioning      Stage = "provisioning"
-	StageComplete          Stage = "complete"
+	StagePending            Stage = "pending"
+	StageWizardInProgress   Stage = "wizard_in_progress"
+	StageProvisioning       Stage = "provisioning"
+	StageComplete           Stage = "complete"
 	StageProvisioningFailed Stage = "provisioning_failed"
-	StageSuspended         Stage = "suspended"
-	StageAbandoned         Stage = "abandoned"
+	StageSuspended          Stage = "suspended"
+	StageAbandoned          Stage = "abandoned"
 )
 
 // universalStages is the D2 closed set, in D2 order.
@@ -49,12 +49,12 @@ var universalStages = []Stage{
 // wireToUniversal maps every HEAD wire value to its universal stage.
 // `deleted` maps out-of-family and is therefore absent (false below).
 var wireToUniversal = map[TenantStatus]Stage{
-	StatusWizardInProgress: StageWizardInProgress,
-	StatusProvisioning:     StageProvisioning,
-	StatusActive:           StageComplete,
+	StatusWizardInProgress:   StageWizardInProgress,
+	StatusProvisioning:       StageProvisioning,
+	StatusActive:             StageComplete,
 	StatusProvisioningFailed: StageProvisioningFailed,
-	StatusSuspended:        StageSuspended,
-	StatusAbandoned:        StageAbandoned,
+	StatusSuspended:          StageSuspended,
+	StatusAbandoned:          StageAbandoned,
 }
 
 // universalToHeadCarrier is the inverse (HeadCarrierFor) table. `pending`
