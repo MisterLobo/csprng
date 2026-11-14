@@ -238,9 +238,167 @@ func TestPlanConfirmAuditFailureRefusesConfirm(t *testing.T) {
 
 var errAuditSinkDown = &auditSinkDownError{}
 
+// failActionAudit fails the audit write for one named action and
+// captures the rest — exercises the allow-path audit-failure edge
+// (the TenantPlanConfirmed row fails; the TenantPlanConfirmedFailed
+// attempt must still be made).
+type failActionAudit struct {
+	failAction string
+	rows       []capturedConfirmRow
+}
+
+func (f *failActionAudit) Log(_ context.Context, action string, actor audit.Actor, resource audit.Resource, opts ...audit.Option) error {
+	_ = opts
+	if action == f.failAction {
+		return errAuditSinkDown
+	}
+	f.rows = append(f.rows, capturedConfirmRow{Action: action, Actor: actor, Resource: resource})
+	return nil
+}
+
+func (f *failActionAudit) Verify(_ context.Context, _ uuid.UUID) (bool, error) {
+	return true, nil
+}
+
 type auditSinkDownError struct{}
 
 func (*auditSinkDownError) Error() string { return "audit sink down" }
+
+func TestPlanConfirmRefusalAuditFailureSurfaces503(t *testing.T) {
+	// Refusal-path audit write fails ⇒ the response is the fail-closed
+	// 503 availability signal, never an unaudited silent 422; the
+	// record stays unwritten (TKT-316h QA bridge, uniform fail-closed
+	// ruling 2026-11-15).
+	ctx := context.Background()
+	f := newFixture()
+	id := createWizard(t, f, "acme")
+	sess := boundSess(id)
+	sink := newCaptureConfirmAudit()
+	sink.logErr = errAuditSinkDown
+	f.svc.PlanAudit = sink
+	f.svc.PlanConfirm = stubPlanConfirmSeam{verdict: PlanConfirmRefusedMetadataMismatch}
+
+	plan := "Pro"
+	_, err := f.svc.PatchTenant(ctx, sess, "acme", PatchTenantInput{PatchTenantRequest: PatchTenantRequest{Plan: &plan}})
+	if err == nil {
+		t.Fatal("audit failure on the refusal path must surface, not return the pinned 422")
+	}
+	je := AsJourneyError(err)
+	if je == nil || je.Code != CodePlanConfirmRefused {
+		t.Fatalf("code = %v, want %s", err, CodePlanConfirmRefused)
+	}
+	if je.HTTPStatus != 503 {
+		t.Fatalf("HTTPStatus = %d, want 503 (fail-closed availability signal)", je.HTTPStatus)
+	}
+	if got := planOf(t, f, "acme"); got != "starter" {
+		t.Fatalf("record written despite refusal-audit failure: plan = %q", got)
+	}
+	if rows := sink.rows; len(rows) != 0 {
+		t.Fatalf("rows = %d, want 0 (sink failed before any row committed)", len(rows))
+	}
+}
+
+func TestPlanConfirmShapeValidationAuditFailureSurfaces503(t *testing.T) {
+	// Uniform fail-closed ruling: shape-validation refusal with a
+	// failed audit write returns 503 — the frozen validation_failed
+	// shape is preserved only when its audit row commits.
+	ctx := context.Background()
+	f := newFixture()
+	id := createWizard(t, f, "acme")
+	sess := boundSess(id)
+	sink := newCaptureConfirmAudit()
+	sink.logErr = errAuditSinkDown
+	f.svc.PlanAudit = sink
+
+	bad := ""
+	_, err := f.svc.PatchTenant(ctx, sess, "acme", PatchTenantInput{PatchTenantRequest: PatchTenantRequest{Plan: &bad}})
+	if err == nil {
+		t.Fatal("empty plan must fail")
+	}
+	je := AsJourneyError(err)
+	if je == nil || je.HTTPStatus != 503 {
+		t.Fatalf("HTTPStatus = %v, want 503 (uniform fail-closed on audit-write failure)", err)
+	}
+	if je.Code != CodePlanConfirmRefused {
+		t.Fatalf("code = %v, want %s", err, CodePlanConfirmRefused)
+	}
+	if got := planOf(t, f, "acme"); got != "starter" {
+		t.Fatalf("record written: plan = %q", got)
+	}
+}
+
+func TestPlanConfirmAllowPathAuditFailureAttemptsFailedRow(t *testing.T) {
+	// Allow-path audit write fails ⇒ exactly one class-named
+	// TenantPlanConfirmedFailed row is attempted before the response
+	// returns (never zero, never two). When the failed-row attempt
+	// commits, the refusal returns 422 with a committed row behind it;
+	// the tenant record stays unwritten.
+	ctx := context.Background()
+	f := newFixture()
+	id := createWizard(t, f, "acme")
+	sess := boundSess(id)
+	sink := &failActionAudit{failAction: audit.ActionTenantPlanConfirmed}
+	f.svc.PlanAudit = sink
+	f.svc.PlanConfirm = stubPlanConfirmSeam{verdict: PlanConfirmAccepted}
+
+	plan := "Pro"
+	_, err := f.svc.PatchTenant(ctx, sess, "acme", PatchTenantInput{PatchTenantRequest: PatchTenantRequest{Plan: &plan}})
+	if err == nil {
+		t.Fatal("allow-path audit failure must refuse the confirm")
+	}
+	je := AsJourneyError(err)
+	if je == nil || je.Code != CodePlanConfirmRefused {
+		t.Fatalf("code = %v, want %s", err, CodePlanConfirmRefused)
+	}
+	if je.HTTPStatus != 422 {
+		t.Fatalf("HTTPStatus = %d, want 422 (the failed-row attempt commits; refusal lawful)", je.HTTPStatus)
+	}
+	confirmed, failed := 0, 0
+	for _, r := range sink.rows {
+		switch r.Action {
+		case audit.ActionTenantPlanConfirmed:
+			confirmed++
+		case audit.ActionTenantPlanConfirmedFailed:
+			failed++
+		}
+	}
+	if confirmed != 0 {
+		t.Fatalf("TenantPlanConfirmed rows = %d, want 0 (the allow-path write failed)", confirmed)
+	}
+	if failed != 1 {
+		t.Fatalf("TenantPlanConfirmedFailed rows = %d, want exactly 1 (attempt ≠ silence)", failed)
+	}
+	if got := planOf(t, f, "acme"); got != "starter" {
+		t.Fatalf("record written despite allow-path audit failure: plan = %q", got)
+	}
+}
+
+func TestPlanConfirmAllowPathAuditFailureFailedRowAlsoFails(t *testing.T) {
+	// Allow-path audit write fails AND the failed-row attempt also
+	// fails (sink down) ⇒ the response is the fail-closed 503; the
+	// record stays unwritten; nothing commits silently.
+	ctx := context.Background()
+	f := newFixture()
+	id := createWizard(t, f, "acme")
+	sess := boundSess(id)
+	sink := newCaptureConfirmAudit()
+	sink.logErr = errAuditSinkDown
+	f.svc.PlanAudit = sink
+	f.svc.PlanConfirm = stubPlanConfirmSeam{verdict: PlanConfirmAccepted}
+
+	plan := "Pro"
+	_, err := f.svc.PatchTenant(ctx, sess, "acme", PatchTenantInput{PatchTenantRequest: PatchTenantRequest{Plan: &plan}})
+	if err == nil {
+		t.Fatal("allow-path audit failure must refuse the confirm")
+	}
+	je := AsJourneyError(err)
+	if je == nil || je.HTTPStatus != 503 {
+		t.Fatalf("HTTPStatus = %v, want 503 (both audit writes failed; fail-closed)", err)
+	}
+	if got := planOf(t, f, "acme"); got != "starter" {
+		t.Fatalf("record written despite total audit failure: plan = %q", got)
+	}
+}
 
 func TestPlanConfirmNilAuditRefusesConfirm(t *testing.T) {
 	ctx := context.Background()

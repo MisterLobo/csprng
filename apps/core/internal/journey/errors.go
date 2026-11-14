@@ -29,8 +29,10 @@ const (
 	CodeForbidden            = "forbidden"
 	CodeProvisionStartFailed = "provision_start_failed"
 	// CodePlanConfirmRefused (TKT-316h): the confirm seam refused the
-	// plan confirm/change. 422-class; the D8 refusal class is carried
-	// by the audit row, never leaked on the wire.
+	// plan confirm/change. 422-class on refusal when the audit row
+	// commits; 503 (availability, fail-closed) when the audit row cannot
+	// commit (TKT-316h QA bridge 2026-11-15). The D8 refusal class is
+	// carried by the audit row, never leaked on the wire.
 	CodePlanConfirmRefused = "plan_confirm_refused"
 )
 

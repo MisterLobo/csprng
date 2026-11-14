@@ -215,18 +215,31 @@ func planAuditMetadata(slug, tenantID, planKey, verdict, refusal string) map[str
 // tenant-record write, for any PatchTenant carrying a plan cell:
 //
 //   - shape-validation refusal (empty / >64 chars) ⇒ the frozen
-//     validation_failed error (HEAD wire behavior unchanged) AND a
+//     validation_failed error (when its audit row commits) AND a
 //     TenantPlanConfirmedFailed row with refusal_class=enum_unrecognized
 //     (ADR-012a D8 — the D2-cap class at any write seam); record unwritten.
+//     If that audit write fails, the response is the fail-closed 503
+//     availability signal instead — never an unaudited 422.
 //   - seam verdict ≠ accepted ⇒ TenantPlanConfirmedFailed row with the
-//     verdict's D8 refusal class; record unwritten; the response is not
-//     returned before the row write is attempted.
+//     verdict's D8 refusal class; record unwritten; the refusal response
+//     is returned only when the row commits; if the audit write fails the
+//     response is the fail-closed 503 availability signal (TKT-316h QA
+//     bridge 2026-11-15) — never an unaudited silent refusal.
 //   - seam verdict = accepted ⇒ TenantPlanConfirmed row strictly
 //     BEFORE the record write; an audit-write failure REFUSES the
-//     confirm (record unwritten) — fail-closed by admission order.
+//     confirm (record unwritten) and attempts the class-named
+//     TenantPlanConfirmedFailed row (sanity_undecidable) before the
+//     response returns — exactly one refusal row attempted, never zero,
+//     never two; if that attempt also fails the response is the
+//     fail-closed 503 availability signal.
 //   - nil PlanAudit ⇒ every plan confirm refused — an audit row cannot
 //     be fabricated and an unaudited grant is forbidden (ADR-012a D8).
 //   - unknown seam verdict ⇒ refuse, never guess (sanity_undecidable).
+//
+// Audit-write failure at ANY refusal site ⇒ fail-closed 503 (HTTPStatus),
+// code plan_confirm_refused; no grant, no uncommitted 422. When the audit
+// row commits, the refusal response returns normally (TKT-316h QA bridge
+// 2026-11-15, user ruling: uniform fail-closed on audit-write failure).
 func (s *Service) admitPlanConfirm(ctx context.Context, t *Tenant, sess *authz.BootstrapSession, plan string) error {
 	planKey := planKeyForAudit(plan)
 	actor := audit.Actor{Type: audit.ActorTypeUser}
@@ -239,12 +252,20 @@ func (s *Service) admitPlanConfirm(ctx context.Context, t *Tenant, sess *authz.B
 		md := planAuditMetadata(t.Slug, t.ID, planKey, "refused", class)
 		if s.PlanAudit != nil {
 			// Ordered before the response; an audit-write failure here
-			// still refuses the confirm — the record is never written.
-			// The error is deliberately not surfaced (the refusal class
-			// is the caller's signal); the failed row is loud at the
-			// platform-logger boundary.
-			_ = s.PlanAudit.Log(ctx, audit.ActionTenantPlanConfirmedFailed, actor, resource,
-				audit.WithOutcome("failure"), audit.WithFailureReason(class), audit.WithMetadata(md))
+			// refuses the confirm — the record is never written. Truth at
+			// HEAD: this boundary is best-effort with no allocations and
+			// NO log statements — PlatformAuditLogger.Log returns errors
+			// and emits nothing (internal/audit/platform_logger.go:64-127,
+			// zero Print/log calls), so a dropped row is silent at the
+			// logger. The failure is therefore propagated, never
+			// discarded: the response is the fail-closed 503 availability
+			// signal (availability, no oracle re: which class), never an
+			// unaudited silent 422. Fix site: this branch — do not
+			// re-pin the silence elsewhere.
+			if err := s.PlanAudit.Log(ctx, audit.ActionTenantPlanConfirmedFailed, actor, resource,
+				audit.WithOutcome("failure"), audit.WithFailureReason(class), audit.WithMetadata(md)); err != nil {
+				return &JourneyError{Code: CodePlanConfirmRefused, Message: "the plan change could not be confirmed", HTTPStatus: 503}
+			}
 		}
 		return &JourneyError{Code: CodePlanConfirmRefused, Message: "the plan change could not be confirmed", HTTPStatus: 422}
 	}
@@ -252,8 +273,14 @@ func (s *Service) admitPlanConfirm(ctx context.Context, t *Tenant, sess *authz.B
 	if err := ValidatePlan(plan); err != nil {
 		if s.PlanAudit != nil {
 			md := planAuditMetadata(t.Slug, t.ID, planKey, "refused", "enum_unrecognized")
-			_ = s.PlanAudit.Log(ctx, audit.ActionTenantPlanConfirmedFailed, actor, resource,
-				audit.WithOutcome("failure"), audit.WithFailureReason("enum_unrecognized"), audit.WithMetadata(md))
+			if aerr := s.PlanAudit.Log(ctx, audit.ActionTenantPlanConfirmedFailed, actor, resource,
+				audit.WithOutcome("failure"), audit.WithFailureReason("enum_unrecognized"), audit.WithMetadata(md)); aerr != nil {
+				// Audit row cannot commit ⇒ fail-closed 503 (uniform
+				// ruling, TKT-316h QA bridge 2026-11-15); the frozen
+				// validation_failed shape is preserved only when the row
+				// commits.
+				return &JourneyError{Code: CodePlanConfirmRefused, Message: "the plan change could not be confirmed", HTTPStatus: 503}
+			}
 		}
 		return err // frozen validation_failed shape; wire unchanged
 	}
@@ -277,8 +304,15 @@ func (s *Service) admitPlanConfirm(ctx context.Context, t *Tenant, sess *authz.B
 	md := planAuditMetadata(t.Slug, t.ID, planKey, "accepted", "")
 	if err := s.PlanAudit.Log(ctx, audit.ActionTenantPlanConfirmed, actor, resource,
 		audit.WithOutcome("success"), audit.WithMetadata(md)); err != nil {
-		// An audit-write failure refuses the confirm (ADR-012a D8).
-		return &JourneyError{Code: CodePlanConfirmRefused, Message: "the plan change could not be confirmed", HTTPStatus: 422}
+		// The confirmed row did not commit ⇒ fail-closed refusal. Every
+		// refusal at this seam emits exactly one class-named row — route
+		// through the shared refusal path, which attempts the
+		// TenantPlanConfirmedFailed row (sanity_undecidable) before the
+		// response returns: attempt ≠ silence, never zero, never two. If
+		// that attempt also fails, refuse() returns the fail-closed 503;
+		// if it commits, the pinned refusal returns 422 with a committed
+		// row behind it. Record unwritten either way.
+		return refuse("sanity_undecidable")
 	}
 	return nil
 }
