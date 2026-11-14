@@ -238,13 +238,13 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, pl
 		reg.SessionTTL = cfg.BootstrapSessionTTL
 		tenants = journey.NewBunTenantStore(db)
 		return &journey.Service{
-			Tenants:     tenants,
-			Invitations: journey.NewBunInvitationStore(db),
-			Idem:        journey.NewBunIdempotencyStore(db),
-			Registry:    reg,
-			Provisioner: journey.WireProvisioning(exec, tenants, onSettleErr, journeyAudit),
-			Exec:        exec,
-			Cfg:         journey.Config{},
+			Tenants:      tenants,
+			Invitations:  journey.NewBunInvitationStore(db),
+			Idem:         journey.NewBunIdempotencyStore(db),
+			Registry:     reg,
+			Provisioner:  journey.WireProvisioning(exec, tenants, onSettleErr, journeyAudit),
+			Exec:         exec,
+			Cfg:          journey.Config{},
 			JourneyAudit: journeyAudit,
 			// TKT-099: invite delivery defaults to the env-gated
 			// console-print noop (silent in prod — see
@@ -255,13 +255,13 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, pl
 
 	tenants = journey.NewMemTenantStore()
 	return &journey.Service{
-		Tenants:     tenants,
-		Invitations: journey.NewMemInvitationStore(),
-		Idem:        journey.NewMemIdempotencyStore(),
-		Registry:    registry,
-		Provisioner: journey.WireProvisioning(exec, tenants, onSettleErr, journeyAudit),
-		Exec:        exec,
-		Cfg:         journey.Config{},
+		Tenants:      tenants,
+		Invitations:  journey.NewMemInvitationStore(),
+		Idem:         journey.NewMemIdempotencyStore(),
+		Registry:     registry,
+		Provisioner:  journey.WireProvisioning(exec, tenants, onSettleErr, journeyAudit),
+		Exec:         exec,
+		Cfg:          journey.Config{},
 		JourneyAudit: journeyAudit,
 		// TKT-099: invite delivery defaults to the env-gated
 		// console-print noop (silent in prod — see
