@@ -1409,7 +1409,7 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// the gateway translates REST↔gRPC and owns HTTP statuses, while
 	// the bootstrap registry + mint config are shared with the
 	// AuthService so bindings and validation never drift.
-	journeySvc := newJourneyService(authSvc.BootstrapSessions, cfg)
+	journeySvc := newJourneyService(authSvc.BootstrapSessions, cfg, deps.PlatformAudit)
 	// TKT-049b: terminal settle (provisioning_completed/failed) runs on a
 	// detached context inside the journey executor; attach the platform
 	// audit emission here where deps.PlatformAudit is in scope.

@@ -144,7 +144,15 @@ type JourneyGRPCServer struct {
 // snapshot (falling back to row status). Restart loses in-flight
 // wizard rows — recorded caveat, coherent with the in-process
 // executor stage (workflow runs are process-bound too).
-func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config) *journey.Service {
+// TKT-316m: the optional platform audit logger rides the composition —
+// JourneyAudit wires the service-layer emit (Complete/Retry/Reap) and the
+// settle-site emit (WireProvisioning → SettleTenantRow). Nil keeps the
+// emit warn-logged and unminting (fail-closed, never panics).
+func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, platformAudit ...audit.AuditLogger) *journey.Service {
+	var journeyAudit audit.AuditLogger
+	if len(platformAudit) > 0 {
+		journeyAudit = platformAudit[0]
+	}
 	provisioner := provision.NewDefaultProvisioner(
 		cfg.DatabaseURL, cfg.OpenBaoAddr, cfg.ValkeyAddr, cfg.TemporalAddr,
 	)
@@ -234,9 +242,10 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config) *j
 			Invitations: journey.NewBunInvitationStore(db),
 			Idem:        journey.NewBunIdempotencyStore(db),
 			Registry:    reg,
-			Provisioner: journey.WireProvisioning(exec, tenants, onSettleErr),
+			Provisioner: journey.WireProvisioning(exec, tenants, onSettleErr, journeyAudit),
 			Exec:        exec,
 			Cfg:         journey.Config{},
+			JourneyAudit: journeyAudit,
 			// TKT-099: invite delivery defaults to the env-gated
 			// console-print noop (silent in prod — see
 			// journey/email.go redaction rule).
@@ -250,9 +259,10 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config) *j
 		Invitations: journey.NewMemInvitationStore(),
 		Idem:        journey.NewMemIdempotencyStore(),
 		Registry:    registry,
-		Provisioner: journey.WireProvisioning(exec, tenants, onSettleErr),
+		Provisioner: journey.WireProvisioning(exec, tenants, onSettleErr, journeyAudit),
 		Exec:        exec,
 		Cfg:         journey.Config{},
+		JourneyAudit: journeyAudit,
 		// TKT-099: invite delivery defaults to the env-gated
 		// console-print noop (silent in prod — see
 		// journey/email.go redaction rule).
