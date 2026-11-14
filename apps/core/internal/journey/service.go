@@ -153,6 +153,14 @@ type Service struct {
 	// audit-write failure refuses the confirm (ADR-012a D8). nil
 	// refuses every plan confirm — fail-closed by construction.
 	PlanAudit audit.AuditLogger
+	// JourneyAudit carries the JourneyStepCompleted event carrier rows
+	// (TKT-316m / ADR-041d D4). Unlike PlanAudit it is written
+	// STRICTLY AFTER a committed tenant-record write (publish-after-
+	// commit) — never inside the producing transaction, never at
+	// attempt. nil disables the emit with a stderr warning (the push
+	// is a UX signal; the HEAD audit rows are the record). Tests
+	// inject a capturing logger; production wires deps.PlatformAudit.
+	JourneyAudit audit.AuditLogger
 }
 
 // decryptEmail resolves ciphertext through the L3 `pii-email` Transit
@@ -738,15 +746,21 @@ func (s *Service) CompleteTenant(ctx context.Context, sess *authz.BootstrapSessi
 	default:
 		return empty, 0, &JourneyError{Code: CodeInvalidTransition, Message: "cannot complete from status " + string(t.Status), HTTPStatus: 409}
 	}
+	prevStatus := t.Status
 	t.Status = StatusProvisioning
 	t.UpdatedAt = s.clock()
 	if err := s.Tenants.Update(ctx, t); err != nil {
 		return empty, 0, err
 	}
+	s.emitJourneyStepCompleted(ctx, journeyStepTransition{tenantID: t.ID, slug: t.Slug, from: prevStatus, to: t.Status, committedAt: t.UpdatedAt, actorType: audit.ActorTypeUser, actorID: sess.Subject})
 	if err := s.provisioner().StartProvisioning(ctx, TenantRef{ID: t.ID, Slug: t.Slug, SchemaName: t.SchemaName, CreatorUserID: sess.Subject, AdminEmail: t.AdminEmail}); err != nil {
+		failPrev := t.Status
 		t.Status = StatusProvisioningFailed
 		t.UpdatedAt = s.clock()
-		_ = s.Tenants.Update(ctx, t)
+		uerr := s.Tenants.Update(ctx, t)
+		if uerr == nil {
+			s.emitJourneyStepCompleted(ctx, journeyStepTransition{tenantID: t.ID, slug: t.Slug, from: failPrev, to: t.Status, committedAt: t.UpdatedAt, actorType: audit.ActorTypeUser, actorID: sess.Subject})
+		}
 		return empty, 0, &JourneyError{Code: CodeProvisionStartFailed, Message: "failed to start provisioning", HTTPStatus: 502}
 	}
 	out := CompleteTenantResponse{ID: t.ID, Slug: t.Slug, Status: t.Status}
@@ -778,15 +792,21 @@ func (s *Service) RetryTenant(ctx context.Context, sess *authz.BootstrapSession,
 	} else if hit {
 		return replayed, 200, nil
 	}
+	prevStatus := t.Status
 	t.Status = StatusProvisioning
 	t.UpdatedAt = s.clock()
 	if err := s.Tenants.Update(ctx, t); err != nil {
 		return empty, 0, err
 	}
+	s.emitJourneyStepCompleted(ctx, journeyStepTransition{tenantID: t.ID, slug: t.Slug, from: prevStatus, to: t.Status, committedAt: t.UpdatedAt, actorType: audit.ActorTypeUser, actorID: sess.Subject})
 	if err := s.provisioner().StartProvisioning(ctx, TenantRef{ID: t.ID, Slug: t.Slug, SchemaName: t.SchemaName, CreatorUserID: sess.Subject, AdminEmail: t.AdminEmail}); err != nil {
+		failPrev := t.Status
 		t.Status = StatusProvisioningFailed
 		t.UpdatedAt = s.clock()
-		_ = s.Tenants.Update(ctx, t)
+		uerr := s.Tenants.Update(ctx, t)
+		if uerr == nil {
+			s.emitJourneyStepCompleted(ctx, journeyStepTransition{tenantID: t.ID, slug: t.Slug, from: failPrev, to: t.Status, committedAt: t.UpdatedAt, actorType: audit.ActorTypeUser, actorID: sess.Subject})
+		}
 		return empty, 0, &JourneyError{Code: CodeProvisionStartFailed, Message: "failed to restart provisioning", HTTPStatus: 502}
 	}
 	out := RetryTenantResponse{ID: t.ID, Slug: t.Slug, Status: t.Status}
@@ -809,11 +829,13 @@ func (s *Service) ReapAbandoned(ctx context.Context) (int, error) {
 		if !CanTransition(t.Status, StatusAbandoned) {
 			continue
 		}
+		prevStatus := t.Status
 		t.Status = StatusAbandoned
 		t.UpdatedAt = s.clock()
 		if err := s.Tenants.Update(ctx, t); err != nil {
 			return reaped, err
 		}
+		s.emitJourneyStepCompleted(ctx, journeyStepTransition{tenantID: t.ID, slug: t.Slug, from: prevStatus, to: t.Status, committedAt: t.UpdatedAt, actorType: audit.ActorTypeSystem})
 		reaped++
 	}
 	return reaped, nil

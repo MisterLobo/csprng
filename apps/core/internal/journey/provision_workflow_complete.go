@@ -35,6 +35,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/provision"
 )
 
@@ -83,7 +84,7 @@ func (s *WorkflowProvisionStarter) StartProvisioning(ctx context.Context, tenant
 // stands) and reported as success. A missing row or store failure
 // returns an error for operator visibility (the run already settled —
 // this never becomes a client 5xx).
-func SettleTenantRow(ctx context.Context, store TenantStore, in ProvisionWorkflowInput, res WorkflowResult) error {
+func SettleTenantRow(ctx context.Context, store TenantStore, in ProvisionWorkflowInput, res WorkflowResult, journeyAudit ...audit.AuditLogger) error {
 	if store == nil {
 		return fmt.Errorf("settle tenant %s: nil store", in.TenantID)
 	}
@@ -99,9 +100,23 @@ func SettleTenantRow(ctx context.Context, store TenantStore, in ProvisionWorkflo
 	} else {
 		t.Status = StatusProvisioningFailed
 	}
+	prevStatus := t.Status
 	t.UpdatedAt = time.Now()
 	if err := store.Update(ctx, t); err != nil {
 		return fmt.Errorf("settle tenant %s to %q: %w", in.TenantID, string(t.Status), err)
+	}
+	// Commit-complete (TKT-316m): the row left provisioning; exactly one
+	// JourneyStepCompleted carrier row for the settlement. Never on the
+	// store-failure path (zero rows for a write that did not commit).
+	if len(journeyAudit) > 0 && journeyAudit[0] != nil {
+		emitJourneyStepCompleted(ctx, journeyAudit[0], journeyStepTransition{
+			tenantID:    t.ID,
+			slug:        t.Slug,
+			from:        prevStatus,
+			to:          t.Status,
+			committedAt: t.UpdatedAt,
+			actorType:   audit.ActorTypeSystem,
+		})
 	}
 	return nil
 }
@@ -154,10 +169,10 @@ func LiveProvisioningSteps(exec WorkflowExecutor, tenantID string) ([]Provisioni
 // run settles its row via SettleTenantRow (on a detached context — the
 // request already returned 202), and settle failures go to onSettleErr
 // (nil-safe) for operator visibility.
-func WireProvisioning(exec *InProcessExecutor, store TenantStore, onSettleErr func(error)) *WorkflowProvisionStarter {
+func WireProvisioning(exec *InProcessExecutor, store TenantStore, onSettleErr func(error), journeyAudit ...audit.AuditLogger) *WorkflowProvisionStarter {
 	starter := &WorkflowProvisionStarter{Exec: exec}
 	exec.OnComplete = func(in ProvisionWorkflowInput, res WorkflowResult) {
-		if err := SettleTenantRow(context.Background(), store, in, res); err != nil {
+		if err := SettleTenantRow(context.Background(), store, in, res, journeyAudit...); err != nil {
 			if onSettleErr != nil {
 				onSettleErr(err)
 			}
