@@ -181,3 +181,10 @@ node scripts/gate-doc-integrity.mjs
 # required sections (Goal, Scope, Acceptance criteria, Verification, Audit,
 # Decision log). Fail-closed.
 node scripts/gate-ticket-required-sections.mjs
+
+# Waiver-lane stamp gate (user directive 2026-11-14) — asserts the
+# waiver-stamp discipline for docs/architecture/waivers/<YYYY-MM-DD>.md:
+# exact filename shape, RFC 3339 canonical stamps, non-decreasing ordering,
+# never ahead of the local clock, and file-date == stamp-date. Mirrors the
+# session-stamp gates; one script for four checks. Read-only, fail-closed.
+node scripts/gate-waiver-stamp.mjs --staged
