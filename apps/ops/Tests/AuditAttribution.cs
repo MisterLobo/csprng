@@ -123,6 +123,48 @@ public sealed class AuditAttribution : IClassFixture<WebApplicationFactory<Progr
     }
 
     [Fact]
+    public async Task PlanConfirmPatchAuditsLiteralTenantPlanConfirmed()
+    {
+        // TKT-316h (ADR-012a D8/D-9): a plan-carrying PATCH records the
+        // literal TenantPlanConfirmed action on the success path —
+        // never a Go constant, fire-and-forget as before — with
+        // mask-only detail (slug + opaque plan_key; never a
+        // subscription id). Non-plan patches keep "PatchTenant".
+        var before = AuditSink().Records.Count;
+        using var client = CreateEdgeClient();
+        var session = Session(AdminSurfaceOrigin.Tenant, FounderIdentity);
+
+        var planResponse = await client.SendAsync(JourneyRequest(
+            HttpMethod.Patch,
+            "/v1/tenants/acme",
+            TenantHost,
+            AdminSurfaceOrigin.Tenant,
+            session,
+            new { plan = "Pro" }));
+        Assert.Equal(HttpStatusCode.OK, planResponse.StatusCode);
+
+        var planRecord = Assert.Single(AuditSink().Records.Skip(before));
+        Assert.Equal("TenantPlanConfirmed", planRecord.Action);
+        Assert.Contains("slug=acme", planRecord.Detail);
+        Assert.Contains("plan_key=Pro", planRecord.Detail);
+        Assert.DoesNotContain("subscription_id", planRecord.Detail, StringComparison.OrdinalIgnoreCase);
+
+        before = AuditSink().Records.Count;
+        var nameResponse = await client.SendAsync(JourneyRequest(
+            HttpMethod.Patch,
+            "/v1/tenants/acme",
+            TenantHost,
+            AdminSurfaceOrigin.Tenant,
+            session,
+            new { name = "Acme Renamed" }));
+        Assert.Equal(HttpStatusCode.OK, nameResponse.StatusCode);
+
+        var nameRecord = Assert.Single(AuditSink().Records.Skip(before));
+        Assert.Equal("PatchTenant", nameRecord.Action);
+        Console.WriteLine($"Passed {nameof(PlanConfirmPatchAuditsLiteralTenantPlanConfirmed)}");
+    }
+
+    [Fact]
     public async Task TenantOriginNamesFounderIdentity()
     {
         var before = AuditSink().Records.Count;
