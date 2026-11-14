@@ -256,8 +256,11 @@ func TestStripePortAccountMatrix(t *testing.T) {
 // --- prod fail-close matrix (AC2) ---------------------------------------
 
 // TestStripePortProdFailClose proves construction refuses under
-// APP_ENV=prod for empty, whitespace, placeholder, missing-webhook-secret
-// and live-mode credentials, and that refusal never echoes key material.
+// APP_ENV=prod for empty, whitespace, placeholder and
+// missing-webhook-secret credentials, that refusal never echoes key
+// material, and that a complete prod-shaped config bearing a
+// live-flavored key constructs successfully (construction is
+// flavor-agnostic).
 func TestStripePortProdFailClose(t *testing.T) {
 	t.Setenv("APP_ENV", "prod")
 
@@ -271,9 +274,6 @@ func TestStripePortProdFailClose(t *testing.T) {
 		},
 		"whitespace webhook secret": {
 			APIKey: tenantAPIKey, WebhookSecret: "  ",
-		},
-		"live-mode key": {
-			APIKey: "sk_liv" + "e_" + "0000000000000000000000000000000000000000", WebhookSecret: tenantSecret,
 		},
 	}
 	for name, c := range cases {
@@ -292,6 +292,23 @@ func TestStripePortProdFailClose(t *testing.T) {
 				t.Fatal("refusal echoed the webhook secret")
 			}
 		})
+	}
+
+	// A complete prod-shaped config bearing a live-flavored key must
+	// construct successfully: construction is flavor-agnostic and the
+	// lane is no longer pinned to testmode. The key is assembled from
+	// parts so the contiguous literal never appears in source.
+	liveFlavoredKey := "sk_liv" + "e_" + "0000000000000000000000000000000000000000"
+	liveST, liveHC := stubClient(t, func(recordedRequest) stubResponse {
+		return stubResponse{status: 200, body: piJSON("pi_live", 100, "usd", "requires_capture")}
+	})
+	_ = liveST
+	livePort, err := NewStripePort(Credentials{APIKey: liveFlavoredKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: liveHC})
+	if err != nil {
+		t.Fatalf("complete prod-shaped live-flavored config refused: %v", err)
+	}
+	if livePort == nil {
+		t.Fatal("accepted live-flavored config returned a nil port")
 	}
 
 	// The happy path still constructs under APP_ENV=prod semantics

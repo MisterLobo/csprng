@@ -22,13 +22,9 @@ import (
 // in the package and is used at construction.
 const stripeAPIVersion = "2026-10-28.endive"
 
-// liveKeyPrefix marks live-mode keys (this lane is testmode-only).
-// Assembled from parts so the literal never appears in source.
-const liveKeyPrefix = "sk" + "_live_"
-
 // Credentials carries everything the adapter needs, supplied by the caller.
 type Credentials struct {
-	APIKey         string         // Stripe API key; testmode only in this lane
+	APIKey         string         // Stripe API key; flavor-agnostic (test or live); explicit, non-placeholder required
 	WebhookSecret  string         // this instance's webhook secret (plaintext at this seam; see custody note)
 	PerCallTimeout *time.Duration // nil ⇒ closed constant defaultPerCallTimeout (10 * time.Second); non-nil with ≤ 0 ⇒ construction refuses at build time
 	AccountRef     string         // opaque caller-supplied id for breaker naming + log attribution; never tid, never APIKey, never PII; empty ⇒ `account_ref="unknown"`, `breakerName="payments/unknown"`
@@ -76,14 +72,15 @@ var _ PaymentPort = (*StripePort)(nil)
 
 // NewStripePort builds a fail-closed Stripe port for one account. It
 // refuses, with no port and no fallback instance, when the API key is
-// empty/whitespace/placeholder, any live-mode key (this lane is
-// testmode-only), the webhook secret is empty/whitespace, or the
-// optional PerCallTimeout is non-positive.
+// empty/whitespace/placeholder, the webhook secret is
+// empty/whitespace, or the optional PerCallTimeout is non-positive.
+// Construction is flavor-agnostic: no validation, detection, or
+// prefixing logic inspects the key flavor; live-key capability is
+// present for the cutover but this lane pins no flavor preference.
 func NewStripePort(c Credentials) (*StripePort, error) {
 	if strings.TrimSpace(c.APIKey) == "" || looksPlaceholder(c.APIKey) ||
-		strings.HasPrefix(c.APIKey, liveKeyPrefix) ||
 		strings.TrimSpace(c.WebhookSecret) == "" {
-		return nil, errors.New("refusing to build: stripe port requires explicit, non-placeholder, testmode credentials")
+		return nil, errors.New("refusing to build: stripe port requires explicit, non-placeholder credentials")
 	}
 	timeout := defaultPerCallTimeout
 	if c.PerCallTimeout != nil {
