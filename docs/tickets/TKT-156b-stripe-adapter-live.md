@@ -1,4 +1,4 @@
-# Ticket: Universal Stripe adapter (testmode)
+# Ticket: Universal Stripe adapter
 
 - **Type:** feature
 - **Tags:** backend, security
@@ -66,7 +66,7 @@ The TKT-156a port is implemented **once**, as a universal Stripe adapter — a s
   ```go
   // Credentials carries everything the adapter needs, supplied by the caller.
   type Credentials struct {
-      APIKey        string // Stripe API key; testmode only in this lane
+      APIKey        string // Stripe API key; flavor-agnostic (test or live); explicit, non-placeholder required
       WebhookSecret string        // this instance's whsec_* (plaintext at this seam; see custody note)
       PerCallTimeout *time.Duration // nil ⇒ closed constant defaultPerCallTimeout (10 * time.Second); non-nil with ≤ 0 ⇒ construction refuses at build time
       AccountRef     string        // opaque caller-supplied id for breaker naming + log attribution; never tid, never APIKey, never PII; empty ⇒ `account_ref="unknown"`, `breakerName="payments/unknown"`
