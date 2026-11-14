@@ -70,6 +70,13 @@ export interface TenantDetail extends CreateTenantResponse {
   schema_name: string;
   created_at: string;
   updated_at: string;
+  /**
+   * Additive mask-only projection (TKT-316h, proto field 13): presence
+   * of the tenant's platform SaaS Subscription. Never the raw id,
+   * never the status cell — `subscription_id` / `subscription_status`
+   * do not exist on this DTO.
+   */
+  subscription_present?: boolean;
 }
 
 export interface PatchTenantRequest {

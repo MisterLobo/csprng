@@ -35,13 +35,8 @@ const PLAN_DETAILS: Record<
   PlanValue,
   { price: string; period: string; features: string[] }
 > = {
-  Free: {
-    price: '$0',
-    period: 'forever',
-    features: ['Up to 3 providers', 'Basic features', '5GB storage'],
-  },
   Pro: {
-    price: '$49',
+    price: '$99',
     period: 'per month',
     features: [
       'Up to 15 providers',
@@ -49,6 +44,11 @@ const PLAN_DETAILS: Record<
       '100GB storage',
       'Priority support',
     ],
+  },
+  Scale: {
+    price: '$399',
+    period: 'per month',
+    features: ['Everything in Pro', 'Higher envelopes', 'Priority support'],
   },
   Enterprise: {
     price: 'Custom',

@@ -28,8 +28,8 @@ export const INVITE_ROLE_OPTIONS = [
 
 export type InviteRoleValue = (typeof INVITE_ROLE_OPTIONS)[number]['value'];
 
-/** Step-3 plan labels (TKT-044 mockup: Free/Pro/Enterprise selector). */
-export const PLAN_OPTIONS = ['Free', 'Pro', 'Enterprise'] as const;
+/** Step-3 plan labels (TKT-044 mockup; re-pinned paying-only by TKT-316h — ADR-012 Context pin 8, ADR-012a D9: platform SaaS catalog is paid-only, no $0 cell). */
+export const PLAN_OPTIONS = ['Pro', 'Scale', 'Enterprise'] as const;
 
 export type PlanValue = (typeof PLAN_OPTIONS)[number];
 

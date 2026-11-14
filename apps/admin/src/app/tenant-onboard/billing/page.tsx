@@ -30,12 +30,15 @@ import {
   wzPage,
 } from '@/app/onboarding/wizard-ui';
 
+const STUB_NOTICE =
+  'SaaS wiring stub — no subscription is created and nothing is sent anywhere. TKT-316m wires the attach/swap seam.';
+
 function BillingInner() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams.get('slug') ?? '';
   const [tenant, setTenant] = useState<TenantDetail | null>(null);
-  const [plan, setPlan] = useState<PlanValue>('Free');
+  const [plan, setPlan] = useState<PlanValue>('Pro');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -153,6 +156,27 @@ function BillingInner() {
                 {saving ? 'Saving…' : 'Save plan'}
               </button>
             </form>
+          ) : null}
+          {tenant ? (
+            <div className={wzField}>
+              <div className={`${wzAlert} ${wzAlertInfo}`} role="status">
+                {STUB_NOTICE}
+              </div>
+              <button
+                type="button"
+                className={`${wzBtn} ${wzBtnPrimary}`}
+                disabled
+                aria-disabled
+                title="The SaaS attach/swap seam is not wired (TKT-316m)."
+              >
+                Wire SaaS billing (stub)
+              </button>
+              <p className={wzHelp}>
+                Button becomes live when the attach/swap seam lands at the
+                consuming slice&rsquo;s dispatch — no subscription is created
+                and no credential is ever handled on this page.
+              </p>
+            </div>
           ) : null}
         </div>
       </div>

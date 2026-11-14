@@ -46,7 +46,7 @@ function SettingsInner() {
   const [timezone, setTimezone] = useState('');
   const [currency, setCurrency] = useState('');
   const [website, setWebsite] = useState('');
-  const [plan, setPlan] = useState<PlanValue>('Free');
+  const [plan, setPlan] = useState<PlanValue>('Pro');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
