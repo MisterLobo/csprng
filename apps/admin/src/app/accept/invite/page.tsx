@@ -121,6 +121,13 @@ function AcceptInner() {
     try {
       const record = await produceRegistrationRecord(email, password, token);
       const result = await acceptAdminInvite(token, email, record);
+      // Fail closed (TKT-330): a missing/blank tenant_slug must never
+      // become a `slug=undefined` push — render the generic denial.
+      const slug = result.tenant_slug?.trim() ?? '';
+      if (!slug) {
+        setError(GENERIC_ACCEPT_DENIAL);
+        return;
+      }
       // The tenant-scoped session now exists (set same-origin by ops).
       // First-admin invitees land at the start of the wizard; existing
       // tenants land at tenant settings.
@@ -128,19 +135,9 @@ function AcceptInner() {
         // ADR-041 D9/D11: first-admin credentialing step precedes the B1
         // wizard — SetupIntent is wired in TKT-316g; the page is a stub
         // meanwhile (placeholder surface only).
-        router.push(
-          `/tenant-onboard/payment?slug=${encodeURIComponent(result.tenant_slug)}`,
-        );
+        router.push(`/tenant-onboard/payment?slug=${encodeURIComponent(slug)}`);
       } else {
-        // Fail closed (TKT-330): a missing/blank tenant_slug must never
-        // become a `slug=undefined` push — render the generic denial.
-        if (!result.tenant_slug?.trim()) {
-          setError(GENERIC_ACCEPT_DENIAL);
-          return;
-        }
-        router.push(
-          `/settings/tenant?slug=${encodeURIComponent(result.tenant_slug)}`,
-        );
+        router.push(`/settings/tenant?slug=${encodeURIComponent(slug)}`);
       }
     } catch {
       setError(GENERIC_ACCEPT_DENIAL);
