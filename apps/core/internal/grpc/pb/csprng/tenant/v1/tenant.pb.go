@@ -91,21 +91,27 @@ func (TenantStatus) EnumDescriptor() ([]byte, []int) {
 
 // TenantDetail mirrors journey.TenantDetail (GET/PATCH response shape).
 type TenantDetail struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`     // tenants.id UUID (canonical identity)
-	Slug          string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"` // lookup key (immutable once status leaves wizard_in_progress)
-	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	Status        TenantStatus           `protobuf:"varint,4,opt,name=status,proto3,enum=csprng.tenant.v1.TenantStatus" json:"status,omitempty"`
-	Plan          string                 `protobuf:"bytes,5,opt,name=plan,proto3" json:"plan,omitempty"` // step-3 selection only (no charge in scope)
-	Industry      string                 `protobuf:"bytes,6,opt,name=industry,proto3" json:"industry,omitempty"`
-	Timezone      string                 `protobuf:"bytes,7,opt,name=timezone,proto3" json:"timezone,omitempty"`
-	Currency      string                 `protobuf:"bytes,8,opt,name=currency,proto3" json:"currency,omitempty"`
-	Website       string                 `protobuf:"bytes,9,opt,name=website,proto3" json:"website,omitempty"`
-	SchemaName    string                 `protobuf:"bytes,10,opt,name=schema_name,json=schemaName,proto3" json:"schema_name,omitempty"` // tenant_{slug}
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Id         string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`     // tenants.id UUID (canonical identity)
+	Slug       string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"` // lookup key (immutable once status leaves wizard_in_progress)
+	Name       string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Status     TenantStatus           `protobuf:"varint,4,opt,name=status,proto3,enum=csprng.tenant.v1.TenantStatus" json:"status,omitempty"`
+	Plan       string                 `protobuf:"bytes,5,opt,name=plan,proto3" json:"plan,omitempty"` // step-3 selection only (no charge in scope)
+	Industry   string                 `protobuf:"bytes,6,opt,name=industry,proto3" json:"industry,omitempty"`
+	Timezone   string                 `protobuf:"bytes,7,opt,name=timezone,proto3" json:"timezone,omitempty"`
+	Currency   string                 `protobuf:"bytes,8,opt,name=currency,proto3" json:"currency,omitempty"`
+	Website    string                 `protobuf:"bytes,9,opt,name=website,proto3" json:"website,omitempty"`
+	SchemaName string                 `protobuf:"bytes,10,opt,name=schema_name,json=schemaName,proto3" json:"schema_name,omitempty"` // tenant_{slug}
+	CreatedAt  *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt  *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	// Additive (TKT-316h, 000048): mask-only presence of the tenant's
+	// platform SaaS Subscription (sub_…-class id, anchor column only).
+	// Never carries the raw id, the status, or any card material —
+	// subscription_status stays server-side. Absent ⇐ older core
+	// (proto3 explicit presence; Go *bool; serialized only when set).
+	SubscriptionPresent *bool `protobuf:"varint,13,opt,name=subscription_present,json=subscriptionPresent,proto3,oneof" json:"subscription_present,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *TenantDetail) Reset() {
@@ -220,6 +226,13 @@ func (x *TenantDetail) GetUpdatedAt() *timestamppb.Timestamp {
 		return x.UpdatedAt
 	}
 	return nil
+}
+
+func (x *TenantDetail) GetSubscriptionPresent() bool {
+	if x != nil && x.SubscriptionPresent != nil {
+		return *x.SubscriptionPresent
+	}
+	return false
 }
 
 // ProvisioningStep mirrors journey.ProvisioningStep (one infra-artifact line).
@@ -1934,7 +1947,7 @@ var File_csprng_tenant_v1_tenant_proto protoreflect.FileDescriptor
 
 const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\n" +
-	"\x1dcsprng/tenant/v1/tenant.proto\x12\x10csprng.tenant.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x97\x03\n" +
+	"\x1dcsprng/tenant/v1/tenant.proto\x12\x10csprng.tenant.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe8\x03\n" +
 	"\fTenantDetail\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x12\n" +
@@ -1951,7 +1964,9 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"T\n" +
+	"updated_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x126\n" +
+	"\x14subscription_present\x18\r \x01(\bH\x00R\x13subscriptionPresent\x88\x01\x01B\x17\n" +
+	"\x15_subscription_present\"T\n" +
 	"\x10ProvisioningStep\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x14\n" +
@@ -2208,6 +2223,7 @@ func file_csprng_tenant_v1_tenant_proto_init() {
 	if File_csprng_tenant_v1_tenant_proto != nil {
 		return
 	}
+	file_csprng_tenant_v1_tenant_proto_msgTypes[0].OneofWrappers = []any{}
 	file_csprng_tenant_v1_tenant_proto_msgTypes[9].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

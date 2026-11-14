@@ -122,6 +122,12 @@ message TenantDetail {
   string schema_name = 10; // tenant_{slug}
   google.protobuf.Timestamp created_at = 11;
   google.protobuf.Timestamp updated_at = 12;
+  // Additive (TKT-316h, 000048): mask-only presence of the tenant's
+  // platform SaaS Subscription (sub_…-class id, anchor column only).
+  // Never carries the raw id, the status, or any card material —
+  // subscription_status stays server-side. Absent ⇐ older core
+  // (proto3 explicit presence; Go *bool; serialized only when set).
+  optional bool subscription_present = 13;
 }
 
 // ProvisioningStep mirrors journey.ProvisioningStep (one infra-artifact line).
