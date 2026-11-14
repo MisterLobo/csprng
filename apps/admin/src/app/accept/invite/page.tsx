@@ -9,10 +9,10 @@
  * server-side at accept, same-origin, so the cookie lands on the origin
  * that owns it (D8 accept-to-session transition).
  *
- * Audience branches (ADR-025 §5): `b2.org_admin`, `b2.org_member`, and
- * the B1 first-admin invitee. The token is the capability (D6(e)): no
- * session is required to load or accept; every failure renders the one
- * generic denial.
+ * Role branches: the issuable invite roles (`c.provider`, `b2.org_admin`,
+ * `b2.org_member` — `IssuableInviteRoles`, TenantJourneyDtos.cs). The token
+ * is the capability (D6(e)): no session is required to load or accept;
+ * every failure renders the one generic denial.
  */
 
 import { Suspense, useEffect, useMemo, useState } from 'react';
@@ -22,7 +22,7 @@ import {
   acceptAdminInvite,
   getAdminInviteContext,
   produceRegistrationRecord,
-  type AdminInviteAudience,
+  type AdminInviteRole,
 } from '@/lib/admin-accept/api';
 import {
   wzAlert,
@@ -44,18 +44,17 @@ import {
   wzPage,
 } from '@/app/onboarding/wizard-ui';
 
-const AUDIENCE_LABEL: Record<AdminInviteAudience, string> = {
+const ROLE_LABEL: Record<AdminInviteRole, string> = {
   'b2.org_admin': 'an organization administrator',
   'b2.org_member': 'an organization member',
-  b1_first_admin: 'the first administrator of a new organization',
+  'c.provider': 'a service provider',
 };
 
 function AcceptInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const token = searchParams.get('token') ?? '';
-  const [tenantName, setTenantName] = useState('');
-  const [audience, setAudience] = useState<AdminInviteAudience | null>(null);
+  const [role, setRole] = useState<AdminInviteRole | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -69,8 +68,8 @@ function AcceptInner() {
   // The password step renders only after the token context loaded and
   // the email input is well-formed (verify-before-register).
   const emailVerified = useMemo(
-    () => !loading && !error && audience !== null && emailValid,
-    [loading, error, audience, emailValid],
+    () => !loading && !error && role !== null && emailValid,
+    [loading, error, role, emailValid],
   );
   // Local-only validation (TKT-277k): minimum 8 characters + confirm
   // equality. No server policy exists in this slice — OPAQUE never sees
@@ -99,8 +98,7 @@ function AcceptInner() {
       try {
         const ctx = await getAdminInviteContext(token);
         if (!active) return;
-        setTenantName(ctx.tenant_name);
-        setAudience(ctx.audience);
+        setRole(ctx.role);
       } catch {
         if (!active) return;
         setError(GENERIC_ACCEPT_DENIAL);
@@ -129,12 +127,11 @@ function AcceptInner() {
         return;
       }
       // The tenant-scoped session now exists (set same-origin by ops).
-      // First-admin invitees land at the start of the wizard; existing
-      // tenants land at tenant settings.
-      if (audience === 'b1_first_admin') {
-        // ADR-041 D9/D11: first-admin credentialing step precedes the B1
-        // wizard — SetupIntent is wired in TKT-316g; the page is a stub
-        // meanwhile (placeholder surface only).
+      // Organization administrators land at the payment credentialing
+      // step (TKT-316g — the page is a stub until SetupIntent is wired;
+      // placeholder surface only); all other roles land at tenant
+      // settings.
+      if (role === 'b2.org_admin') {
         router.push(`/tenant-onboard/payment?slug=${encodeURIComponent(slug)}`);
       } else {
         router.push(`/settings/tenant?slug=${encodeURIComponent(slug)}`);
@@ -156,7 +153,7 @@ function AcceptInner() {
               ? 'Loading invite details…'
               : error
                 ? 'This invite cannot be accepted.'
-                : `You've been invited to join ${tenantName} as ${audience ? AUDIENCE_LABEL[audience] : 'an organization member'}.`}
+                : `You've been invited as ${role ? ROLE_LABEL[role] : 'an organization member'}.`}
           </p>
         </div>
         <div className={wzBody}>
