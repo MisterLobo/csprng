@@ -64,16 +64,17 @@ Otherwise, the Supervisor **delegates** to the appropriate specialized agent.
 
 ### Specialist agents
 
-| Agent                 | Domain        | Use for                                                                         |
-| --------------------- | ------------- | ------------------------------------------------------------------------------- |
-| `architect`           | Architecture  | Module boundaries, ADRs, cross-team contracts, structural decisions             |
-| `product`             | Product       | Product facts, vocabulary, policies, numbers; blocked product decisions         |
-| `security`            | Security      | Threat-models, auth reviews, vulnerability fixes, hardening                     |
-| `performance`         | Performance   | Budgets, profiling, Core Web Vitals, optimization                               |
-| `ci-monitor-subagent` | CI            | Fetch CI status, self-healing fixes, monitor-ci commands                        |
-| `research-analyst`    | Research      | Research spikes, benchmarks, CVE repro, evidence gathering                      |
-| `research-doc`        | Research docs | Tech-radar entries, CVE advisories, practice guides                             |
-| `ui-ux-design`        | UI/UX design  | Flows, wireframes-in-words, interaction specs; user journeys, layout, usability |
+| Agent                 | Domain        | Use for                                                                                                                     |
+| --------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `architect`           | Architecture  | Module boundaries, ADRs, cross-team contracts, structural decisions                                                         |
+| `product`             | Product       | Product facts, vocabulary, policies, numbers; blocked product decisions                                                     |
+| `security`            | Security      | Threat-models, auth reviews, vulnerability fixes, hardening                                                                 |
+| `performance`         | Performance   | Budgets, profiling, Core Web Vitals, optimization                                                                           |
+| `ci-monitor-subagent` | CI            | Fetch CI status, self-healing fixes, monitor-ci commands                                                                    |
+| `research-analyst`    | Research      | Research spikes, benchmarks, CVE repro, evidence gathering                                                                  |
+| `research-doc`        | Research docs | Tech-radar entries, CVE advisories, practice guides                                                                         |
+| `ui-ux-design`        | UI/UX design  | Flows, wireframes-in-words, interaction specs; user journeys, layout, usability                                             |
+| `legal`               | Legal review  | Corpus compliance certification: refund sentences, notice copy, T+90 sign-off contract, erasure-mechanism legal sufficiency |
 
 ### Backend agents
 
