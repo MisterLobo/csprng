@@ -63,19 +63,48 @@ describe('admin-accept client', () => {
   it('loads the token-free context from GET /v1/invitations/{token}', async () => {
     const fetchSpy = jest.fn(async () =>
       jsonResponse(200, {
-        tenant_name: 'Acme',
         role: 'b2.org_admin',
-        audience: 'b2.org_admin',
+        status: 'pending',
+        expires_at: '2026-12-01T00:00:00.000Z',
       }),
     );
     global.fetch = fetchSpy as unknown as typeof fetch;
 
     const ctx = await getAdminInviteContext('tok-123');
-    expect(ctx.tenant_name).toBe('Acme');
-    expect(ctx.audience).toBe('b2.org_admin');
+    expect(ctx.role).toBe('b2.org_admin');
+    expect(ctx.status).toBe('pending');
+    expect(ctx.expires_at).toBe('2026-12-01T00:00:00.000Z');
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/v1/invitations/tok-123');
     expect(init.credentials).toBe('same-origin');
+  });
+
+  it('rejects a missing/unknown role claim with the generic denial (fail closed)', async () => {
+    for (const body of [
+      { status: 'pending', expires_at: '2026-12-01T00:00:00.000Z' },
+      {
+        role: 'b1_first_admin',
+        status: 'pending',
+        expires_at: '2026-12-01T00:00:00.000Z',
+      },
+      {
+        role: 'b1.platform_admin',
+        status: 'pending',
+        expires_at: '2026-12-01T00:00:00.000Z',
+      },
+      { role: 42, status: 'pending', expires_at: '2026-12-01T00:00:00.000Z' },
+    ]) {
+      global.fetch = jest.fn(async () =>
+        jsonResponse(200, body),
+      ) as unknown as typeof fetch;
+      const err = await getAdminInviteContext('tok-123').catch(
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(JourneyApiError);
+      expect((err as JourneyApiError).message).toBe(GENERIC_ACCEPT_DENIAL);
+      expect((err as JourneyApiError).code).toBe('invalid_or_expired');
+      expect((err as JourneyApiError).status).toBe(200);
+    }
   });
 
   it('accepts via POST /v1/invitations/{token}/accept with an Idempotency-Key', async () => {
@@ -130,9 +159,9 @@ describe('admin-accept client', () => {
     setCsrfCookie('csrf-token-get');
     const fetchSpy = jest.fn(async () =>
       jsonResponse(200, {
-        tenant_name: 'Acme',
         role: 'b2.org_admin',
-        audience: 'b2.org_admin',
+        status: 'pending',
+        expires_at: '2026-12-01T00:00:00.000Z',
       }),
     );
     global.fetch = fetchSpy as unknown as typeof fetch;
@@ -190,9 +219,9 @@ describe('admin-accept client', () => {
   it('encodes the token so it cannot break out of the path segment', async () => {
     const fetchSpy = jest.fn(async () =>
       jsonResponse(200, {
-        tenant_name: 'Acme',
-        role: 'b1_first_admin',
-        audience: 'b1_first_admin',
+        role: 'b2.org_admin',
+        status: 'pending',
+        expires_at: '2026-12-01T00:00:00.000Z',
       }),
     );
     global.fetch = fetchSpy as unknown as typeof fetch;

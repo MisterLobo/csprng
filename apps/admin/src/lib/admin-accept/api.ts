@@ -3,9 +3,10 @@
  *
  * The provider accept (`c.provider`) stays on the marketplace surface
  * (`apps/web/src/app/auth/provider-invite-accept/page.tsx`) and is NOT
- * duplicated here. This client serves only the admin-surface audiences:
- * `b2.org_admin`, `b2.org_member`, and the B1 first-admin invitee
- * (pre-provisioning; no tenant exists yet, ADR-025 §5).
+ * duplicated here. The wire contract admits exactly the issuable invite
+ * roles (`IssuableInviteRoles` in `apps/ops/TenantJourney/TenantJourneyDtos.cs`):
+ * `c.provider`, `b2.org_admin`, `b2.org_member`. The client validates against
+ * that set and fails closed on anything else.
  *
  * Entry discipline (D6(e)): UNAUTHENTICATED, token-authorized. The invite
  * token IS the capability — no pre-existing session is required or
@@ -17,10 +18,10 @@
  * Endpoints are the frozen-contract sketch (`POST /v1/invitations/{token}
 / * accept`, see `lib/tenant-journey/invite-link.ts`) served by `apps/ops`
  * after TKT-277d; the invite-context read (`GET /v1/invitations/{token}`)
- * returns the token-free view (tenant name + audience role) the accept
- * page renders. Exact paths are verified against TKT-277d at integration —
- * if 277d's contract differs, this client follows it (recorded in
- * TKT-277e's decision log).
+ * returns the token-free view (`{ role, status, expires_at }` — exactly the
+ * fields ops emits; no tenant name) the accept page renders. Exact paths
+ * are verified against TKT-277d at integration — if 277d's contract
+ * differs, this client follows it (recorded in TKT-277e's decision log).
  */
 
 import { JourneyApiError } from '../tenant-journey/api';
@@ -32,15 +33,36 @@ import {
   startOpaqueRegistration,
 } from '../opaque-client';
 
-export type AdminInviteAudience =
-  | 'b2.org_admin'
-  | 'b2.org_member'
-  | 'b1_first_admin';
+/**
+ * Issuable invite roles — the exact literals of `IssuableInviteRoles`
+ * (`apps/ops/TenantJourney/TenantJourneyDtos.cs`). The wire type reuses the
+ * RBAC matrix entries; anything else is rejected at the boundary.
+ */
+export type AdminInviteRole = 'b2.org_admin' | 'b2.org_member' | 'c.provider';
 
+const ISSUABLE_INVITE_ROLES: readonly AdminInviteRole[] = [
+  'b2.org_admin',
+  'b2.org_member',
+  'c.provider',
+];
+
+function isIssuableInviteRole(value: unknown): value is AdminInviteRole {
+  return (
+    typeof value === 'string' &&
+    (ISSUABLE_INVITE_ROLES as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * The token-free invite context, exactly as ops emits it on
+ * `GET /v1/invitations/{token}`: `{ role, status, expires_at }`. No tenant
+ * name and no audience claim exist on the wire — never render what ops
+ * does not send.
+ */
 export interface AdminInviteContext {
-  tenant_name: string;
-  role: string;
-  audience: AdminInviteAudience;
+  role: AdminInviteRole;
+  status: string;
+  expires_at: string;
 }
 
 export interface AcceptResult {
@@ -60,9 +82,13 @@ function newIdempotencyKey(): string {
 }
 
 /**
- * Load the token-free invite context (tenant name + audience role).
+ * Load the token-free invite context (`{ role, status, expires_at }`).
  * Throws JourneyApiError on failure; pages collapse it to the generic
  * denial (unknown/expired/consumed are indistinguishable, D6(e)).
+ *
+ * Fail closed on the claim: a missing or non-issuable `role` throws the
+ * same `invalid_or_expired` denial — the raw claim is never returned to
+ * the caller and never rendered.
  *
  * Same wrapper posture as the tenant-journey client (TKT-277): same-origin
  * fetch, GET (safe method) so no X-CSRF-Token is sent — this response is
@@ -88,7 +114,36 @@ export async function getAdminInviteContext(
       res.status,
     );
   }
-  return (await res.json()) as AdminInviteContext;
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch {
+    throw new JourneyApiError(
+      'invalid_or_expired',
+      GENERIC_ACCEPT_DENIAL,
+      res.status,
+    );
+  }
+  const claim =
+    body !== null && typeof body === 'object'
+      ? (body as Record<string, unknown>)
+      : {};
+  if (!isIssuableInviteRole(claim.role)) {
+    throw new JourneyApiError(
+      'invalid_or_expired',
+      GENERIC_ACCEPT_DENIAL,
+      res.status,
+    );
+  }
+  // Only `role` is fail-closed-validated (against the issuable set).
+  // `status`/`expires_at` are passed through as strings when present;
+  // a missing/non-string value degrades to '' rather than throwing —
+  // ops always emits both, and the page renders neither verbatim.
+  return {
+    role: claim.role,
+    status: typeof claim.status === 'string' ? claim.status : '',
+    expires_at: typeof claim.expires_at === 'string' ? claim.expires_at : '',
+  };
 }
 
 /**
