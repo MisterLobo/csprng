@@ -34,8 +34,8 @@ func looksPlaceholder(s string) bool {
 // Stripe-Version header set, the webhook secret, the account reference,
 // the per-call timeout, and the clock.
 //
-// It never carries replay ledgers (seen) or resilience-policy state;
-// each thin port builds its own policy over the handle so a deposit-lane
+// It never carries a replay ledger or resilience-policy state; each
+// thin port builds its own policy over the handle so a deposit-lane
 // outage never trips a sibling port's breaker.
 type Account struct {
 	client        *stripe.Client

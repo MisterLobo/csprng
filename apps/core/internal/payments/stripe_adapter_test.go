@@ -135,9 +135,13 @@ func stubClient(t *testing.T, handler func(recordedRequest) stubResponse) (*stub
 
 func newStubPort(t *testing.T, c Credentials) *StripePort {
 	t.Helper()
-	p, err := NewStripePort(c)
+	acct, err := NewAccount(c)
 	if err != nil {
-		t.Fatalf("NewStripePort: %v", err)
+		t.Fatalf("NewAccount: %v", err)
+	}
+	p, err := NewDepositPort(acct)
+	if err != nil {
+		t.Fatalf("NewDepositPort: %v", err)
 	}
 	return p
 }
@@ -183,11 +187,19 @@ func TestStripePortAccountMatrix(t *testing.T) {
 		return stubResponse{status: 200, body: piJSON("pi_platform_0001", 12500, "usd", "requires_capture")}
 	})
 
-	tenant, err := NewStripePort(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: tenantHTTP})
+	tenantAcct, err := NewAccount(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: tenantHTTP})
 	if err != nil {
 		t.Fatalf("tenant variant: %v", err)
 	}
-	platform, err := NewStripePort(Credentials{APIKey: platformAPIKey, WebhookSecret: platformSecret, AccountRef: platformAcctRef, HTTPClient: platformHTTP})
+	tenant, err := NewDepositPort(tenantAcct)
+	if err != nil {
+		t.Fatalf("tenant variant: %v", err)
+	}
+	platformAcct, err := NewAccount(Credentials{APIKey: platformAPIKey, WebhookSecret: platformSecret, AccountRef: platformAcctRef, HTTPClient: platformHTTP})
+	if err != nil {
+		t.Fatalf("platform variant: %v", err)
+	}
+	platform, err := NewDepositPort(platformAcct)
 	if err != nil {
 		t.Fatalf("platform variant: %v", err)
 	}
@@ -228,11 +240,19 @@ func TestStripePortAccountMatrix(t *testing.T) {
 
 	// Cross-signed events are refused by the other instance.
 	clock := &stubClock{now: time.Now()}
-	tenant, err = NewStripePort(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: tenantHTTP, Clock: clock})
+	tenantAcct, err = NewAccount(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: tenantHTTP, Clock: clock})
 	if err != nil {
 		t.Fatal(err)
 	}
-	platform, err = NewStripePort(Credentials{APIKey: platformAPIKey, WebhookSecret: platformSecret, AccountRef: platformAcctRef, HTTPClient: platformHTTP, Clock: clock})
+	tenant, err = NewDepositPort(tenantAcct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	platformAcct, err = NewAccount(Credentials{APIKey: platformAPIKey, WebhookSecret: platformSecret, AccountRef: platformAcctRef, HTTPClient: platformHTTP, Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	platform, err = NewDepositPort(platformAcct)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,12 +298,12 @@ func TestStripePortProdFailClose(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			port, err := NewStripePort(c)
+			acct, err := NewAccount(c)
 			if err == nil {
 				t.Fatal("expected construction refusal")
 			}
-			if port != nil {
-				t.Fatal("refused construction returned a port")
+			if acct != nil {
+				t.Fatal("refused construction returned an account")
 			}
 			if k := strings.TrimSpace(c.APIKey); k != "" && strings.Contains(err.Error(), k) {
 				t.Fatal("refusal echoed the API key")
@@ -303,7 +323,11 @@ func TestStripePortProdFailClose(t *testing.T) {
 		return stubResponse{status: 200, body: piJSON("pi_live", 100, "usd", "requires_capture")}
 	})
 	_ = liveST
-	livePort, err := NewStripePort(Credentials{APIKey: liveFlavoredKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: liveHC})
+	liveAcct, err := NewAccount(Credentials{APIKey: liveFlavoredKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: liveHC})
+	if err != nil {
+		t.Fatalf("complete prod-shaped live-flavored config refused: %v", err)
+	}
+	livePort, err := NewDepositPort(liveAcct)
 	if err != nil {
 		t.Fatalf("complete prod-shaped live-flavored config refused: %v", err)
 	}
@@ -317,7 +341,11 @@ func TestStripePortProdFailClose(t *testing.T) {
 		return stubResponse{status: 200, body: piJSON("pi_x", 100, "usd", "requires_capture")}
 	})
 	_ = st
-	if _, err := NewStripePort(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, HTTPClient: hc}); err != nil {
+	acct, err := NewAccount(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, HTTPClient: hc})
+	if err != nil {
+		t.Fatalf("valid testmode credentials refused: %v", err)
+	}
+	if _, err := NewDepositPort(acct); err != nil {
 		t.Fatalf("valid testmode credentials refused: %v", err)
 	}
 }
@@ -353,7 +381,11 @@ func TestStripeContractParity(t *testing.T) {
 					return stubResponse{status: 404, body: stripeErrBody("resource_missing", "not found")}
 				}
 			})
-			p, err := NewStripePort(Credentials{APIKey: variant.key, WebhookSecret: variant.secret, AccountRef: variant.ref, HTTPClient: hc})
+			vAcct, err := NewAccount(Credentials{APIKey: variant.key, WebhookSecret: variant.secret, AccountRef: variant.ref, HTTPClient: hc})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := NewDepositPort(vAcct)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -438,7 +470,11 @@ func TestStripeRefundReplay(t *testing.T) {
 			return stubResponse{status: 404, body: stripeErrBody("resource_missing", "not found")}
 		}
 	})
-	p, err := NewStripePort(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: hc})
+	pAcct, err := NewAccount(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: hc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := NewDepositPort(pAcct)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +523,11 @@ func TestStripePortDenyPAN(t *testing.T) {
 		return stubResponse{status: 500, body: stripeErrBody("boom", "must not be reached")}
 	})
 	newPortWithStub := func() *StripePort {
-		p, err := NewStripePort(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: hc})
+		qAcct, err := NewAccount(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: hc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := NewDepositPort(qAcct)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -620,7 +660,11 @@ func TestStripePortWebhookVerify(t *testing.T) {
 		return stubResponse{status: 500, body: stripeErrBody("boom", "must not be reached")}
 	})
 	clock := &stubClock{now: time.Now()}
-	p, err := NewStripePort(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: hc, Clock: clock})
+	wAcct, err := NewAccount(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: hc, Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := NewDepositPort(wAcct)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -764,4 +808,72 @@ func TestStripeIdempotencyPassthrough(t *testing.T) {
 func discardLogs(t *testing.T) {
 	t.Helper()
 	silenceSlog(t)
+}
+
+// --- compat path equivalence (AC13) -------------------------------------
+
+// TestStripePortCompatPathEquivalence proves the compatibility wrapper
+// (NewStripePort, routed through the account hop) is identical to the
+// hop-routed construction for the fail-closed matrix and for the
+// account-matrix bleed refusal: one custody pass per account, no second
+// policy idiom, no behavioural drift between the two paths.
+func TestStripePortCompatPathEquivalence(t *testing.T) {
+	discardLogs(t)
+
+	cases := map[string]Credentials{
+		"empty api key":          {WebhookSecret: tenantSecret},
+		"whitespace api key":     {APIKey: "   ", WebhookSecret: tenantSecret},
+		"placeholder api key":    {APIKey: "sk_test_changeme", WebhookSecret: tenantSecret},
+		"placeholder changeme":   {APIKey: "changeme", WebhookSecret: tenantSecret},
+		"missing webhook secret": {APIKey: tenantAPIKey},
+		"whitespace whsec":       {APIKey: tenantAPIKey, WebhookSecret: "  "},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			compat, compatErr := NewStripePort(c)
+			hop, hopErr := NewAccount(c)
+			if compatErr == nil || hopErr == nil {
+				t.Fatalf("expected refusal from both paths (compat=%v hop=%v)", compatErr, hopErr)
+			}
+			if compat != nil || hop != nil {
+				t.Fatal("refused construction returned a handle")
+			}
+			if compatErr.Error() != hopErr.Error() {
+				t.Fatalf("refusal diverged between compat and hop: %q vs %q", compatErr, hopErr)
+			}
+		})
+	}
+	// Non-positive PerCallTimeout refuses identically on both paths.
+	zero := time.Duration(0)
+	timeoutCase := Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, PerCallTimeout: &zero}
+	if _, err := NewStripePort(timeoutCase); err == nil {
+		t.Fatal("compat path accepted zero PerCallTimeout")
+	}
+	if _, err := NewAccount(timeoutCase); err == nil {
+		t.Fatal("hop path accepted zero PerCallTimeout")
+	}
+
+	// Bleed refusal through the compat path: an event signed by instance
+	// A is refused by instance B and vice versa, exactly as the hoisted
+	// path asserts.
+	clock := &stubClock{now: time.Now()}
+	tenant, err := NewStripePort(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	platform, err := NewStripePort(Credentials{APIKey: platformAPIKey, WebhookSecret: platformSecret, AccountRef: platformAcctRef, Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evTenant := signedEvent(tenantSecret, "evt_compat_t", "payment_intent.succeeded", "pi_compat_t", clock.Now())
+	evPlatform := signedEvent(platformSecret, "evt_compat_p", "payment_intent.succeeded", "pi_compat_p", clock.Now())
+	if _, err := platform.IngestWebhook(context.Background(), evTenant); err == nil {
+		t.Fatal("compat path: platform instance accepted a tenant-signed event")
+	}
+	if _, err := tenant.IngestWebhook(context.Background(), evPlatform); err == nil {
+		t.Fatal("compat path: tenant instance accepted a platform-signed event")
+	}
+	if _, err := tenant.IngestWebhook(context.Background(), evTenant); err != nil {
+		t.Fatalf("compat path: tenant refused its own event: %v", err)
+	}
 }

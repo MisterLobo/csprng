@@ -287,17 +287,17 @@ func TestStripePortResilience(t *testing.T) {
 		c := Credentials{APIKey: "sk_test_timeout_000000000000000000000001", WebhookSecret: "testsecret-timeout-000000000000000000000001", AccountRef: "acct_timeout", HTTPClient: &http.Client{Transport: stubTransportForResilience(func(recordedRequest) stubResponse {
 			return stubResponse{status: 200, body: piJSON("pi_timeout_0001", 100, "usd", "requires_capture")}
 		})}}
-		if _, err := NewStripePort(c); err != nil {
+		if _, err := NewAccount(c); err != nil {
 			t.Fatalf("nil PerCallTimeout must construct: %v", err)
 		}
 		zero := time.Duration(0)
 		c.PerCallTimeout = &zero
-		if _, err := NewStripePort(c); err == nil {
+		if _, err := NewAccount(c); err == nil {
 			t.Fatal("zero PerCallTimeout must be refused")
 		}
 		neg := -time.Second
 		c.PerCallTimeout = &neg
-		if _, err := NewStripePort(c); err == nil {
+		if _, err := NewAccount(c); err == nil {
 			t.Fatal("negative PerCallTimeout must be refused")
 		}
 	})
@@ -443,14 +443,18 @@ func stubTransportForResilience(h func(recordedRequest) stubResponse) *stubTrans
 
 func newResilienceAdapter(t *testing.T, st *stubTransport) *StripePort {
 	t.Helper()
-	p, err := NewStripePort(Credentials{
+	rAcct, err := NewAccount(Credentials{
 		APIKey:        "sk_test_resilience_000000000000000000000001",
 		WebhookSecret: "testsecret-resilience-000000000000000000000001",
 		AccountRef:    "acct_resilience",
 		HTTPClient:    &http.Client{Transport: st},
 	})
 	if err != nil {
-		t.Fatalf("NewStripePort: %v", err)
+		t.Fatalf("NewAccount: %v", err)
+	}
+	p, err := NewDepositPort(rAcct)
+	if err != nil {
+		t.Fatalf("NewDepositPort: %v", err)
 	}
 	return p
 }
