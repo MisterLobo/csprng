@@ -122,7 +122,7 @@ func (l *PlatformAuditLogger) Log(ctx context.Context, action string, actor Acto
 	rec.Signature = sig
 	rec.SignerKID = kid
 
-	return l.insertRecord(ctx, rec, canonical, o.metadata)
+	return l.insertRecord(ctx, rec, canonical, o.metadata, o.outboxFields)
 }
 
 // insertRecord writes to public.platform_audit_log AND
@@ -131,7 +131,7 @@ func (l *PlatformAuditLogger) Log(ctx context.Context, action string, actor Acto
 // Per ADR-009 (transactional outbox pattern), the outbox row exists IFF
 // the audit_log row exists — this guarantees the relay never publishes
 // an event that wasn't durably persisted.
-func (l *PlatformAuditLogger) insertRecord(ctx context.Context, rec AuditRecord, canonical []byte, rawMeta map[string]interface{}) error {
+func (l *PlatformAuditLogger) insertRecord(ctx context.Context, rec AuditRecord, canonical []byte, rawMeta map[string]interface{}, outboxFields map[string]interface{}) error {
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("audit: begin tx: %w", err)
@@ -189,6 +189,9 @@ RETURNING id, occurred_at`
 		"metadata":       rec.Metadata,
 		"signature":      rec.Signature,
 		"signer_kid":     rec.SignerKID,
+	}
+	if err := mergeOutboxPayloadFields(outboxPayload, outboxFields); err != nil {
+		return err
 	}
 	payloadJSON, err := json.Marshal(outboxPayload)
 	if err != nil {
