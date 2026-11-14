@@ -139,7 +139,7 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | [ADR-041a-tenant-configuration-settings](ADR-041a-tenant-configuration-settings.md) | Tenant configuration settings | backend, security | accepted |
 | [ADR-041b-allow-independents](ADR-041b-allow-independents.md) | Allow independents? The tenant's provider-participation mode | backend, security | proposed |
 | [ADR-041c-tenant-mor-onboarding-artifacts](ADR-041c-tenant-mor-onboarding-artifacts.md) | Tenant-MoR onboarding Stripe artefacts (Products/Prices/webhook endpoint/subscription shell) and the tenant-Stripe credential custody posture | architecture, backend, security | accepted |
-| [ADR-041d-universal-journey-state-streaming](ADR-041d-universal-journey-state-streaming.md) | The universal journey-state model and realtime event push for the tenant-admin journey family (D1–D8) | architecture, backend, security | reviewed |
+| [ADR-041d-universal-journey-state-streaming](ADR-041d-universal-journey-state-streaming.md) | The universal journey-state model and realtime event push for the tenant-admin journey family (D1–D8) | architecture, backend, security | accepted |
 | [ADR-042-nats-canonical-event-bridge](ADR-042-nats-canonical-event-bridge.md) | NATS as the canonical tenant-local event/async bridge | architecture, backend, security | reviewed |
 | [ADR-043-minor-safeguarding-mode](ADR-043-minor-safeguarding-mode.md) | Bucket B (tenant-opt-in, entitlement-shaped …) | backend, security | accepted |
 | [ADR-043a-minor-guardian-pii-inventory](ADR-043a-minor-guardian-pii-inventory.md) | Minor/guardian PII inventory : the closed v1 inventory of personal information the minor/guardian path may … | backend, security | accepted |
