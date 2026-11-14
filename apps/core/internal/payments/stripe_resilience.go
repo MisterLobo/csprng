@@ -74,7 +74,7 @@ func withBreakerTiming(interval, timeout time.Duration) func(*policyOptions) {
 // accountRef is the caller-supplied opaque identifier used for breaker
 // naming and log attribution; empty normalizes to account_ref="unknown"
 // and breaker name "payments/unknown". timeout must be positive (the
-// construction boundary -- NewStripePort -- applies the nil-default
+// construction boundary -- NewAccount -- applies the nil-default
 // constant and refuses non-positive overrides before reaching here).
 func newStripeCallPolicy(accountRef string, timeout time.Duration, classify classifyFunc, opts ...func(*policyOptions)) (*stripeCallPolicy, error) {
 	if timeout <= 0 {

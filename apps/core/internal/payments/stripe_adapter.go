@@ -17,11 +17,6 @@ import (
 	stripe "github.com/stripe/stripe-go/v87"
 )
 
-// The Stripe API version is pinned explicitly; the SDK's default
-// is never relied on. The constant below is the only version literal
-// in the package and is used at construction.
-const stripeAPIVersion = "2026-10-28.endive"
-
 // Credentials carries everything the adapter needs, supplied by the caller.
 type Credentials struct {
 	APIKey         string         // Stripe API key; flavor-agnostic (test or live); explicit, non-placeholder required
@@ -33,29 +28,17 @@ type Credentials struct {
 	Clock          Clock          // optional; nil defaults to WallClock()
 }
 
-// placeholderAPIKeys is the closed list of obviously-not-valid API key
-// values (placeholder and Stripe documentation examples) refused at
-// construction.
-var placeholderAPIKeys = map[string]struct{}{
-	"sk_test_changeme":                 {},
-	"changeme":                         {},
-	"sk_test_4eC39HqLyjWDarjtT1zdp7dc": {}, // Stripe documentation example
-}
-
-func looksPlaceholder(s string) bool {
-	_, ok := placeholderAPIKeys[strings.ToLower(strings.TrimSpace(s))]
-	return ok
-}
-
 // ErrUnhandledWebhookEvent is returned by IngestWebhook for any event
 // type outside the closed mapping (payment_intent.succeeded,
 // payment_intent.payment_failed, charge.refunded). No Transition is
 // produced; the ingress layer owns the acknowledgement class.
 var ErrUnhandledWebhookEvent = errors.New("payments: webhook event type not handled")
 
-// StripePort is the universal Stripe-backed PaymentPort. It is
-// constructed per account instance with explicit Credentials and shares
-// no state with other instances; there is no tenant resolver, no tid,
+// StripePort is the universal Stripe-backed PaymentPort. It is a thin
+// struct over the account hop's handle (NewAccount): constructed per
+// account instance, sharing the account's client and pinned header set
+// but owning its own resilience policy and replay ledger. It shares no
+// state with other instances; there is no tenant resolver, no tid,
 // no account-class discriminator anywhere in this type.
 type StripePort struct {
 	mu            sync.Mutex
@@ -70,6 +53,31 @@ type StripePort struct {
 
 var _ PaymentPort = (*StripePort)(nil)
 
+// NewDepositPort constructs the deposit PaymentPort over the account
+// hop's handle. It is thin: the fail-closed refusal already happened in
+// NewAccount, so this performs no second credential pass. The port
+// builds its own resilience policy over the shared handle (never one
+// account-wide instance) and owns its replay ledger; neither lives on
+// the account handle.
+func NewDepositPort(acct *Account) (*StripePort, error) {
+	if acct == nil {
+		return nil, errors.New("refusing to build: nil account handle")
+	}
+	policy, err := newStripeCallPolicy(acct.accountRef, acct.timeout, stripeAttemptClassify)
+	if err != nil {
+		return nil, err
+	}
+	return &StripePort{
+		client:        acct.client,
+		policy:        policy,
+		clock:         acct.clock,
+		webhookSecret: acct.webhookSecret,
+		apiHeaders:    acct.apiHeaders,
+		accountRef:    acct.accountRef,
+		seen:          make(map[string]Transition),
+	}, nil
+}
+
 // NewStripePort builds a fail-closed Stripe port for one account. It
 // refuses, with no port and no fallback instance, when the API key is
 // empty/whitespace/placeholder, the webhook secret is
@@ -77,56 +85,17 @@ var _ PaymentPort = (*StripePort)(nil)
 // Construction is flavor-agnostic: no validation, detection, or
 // prefixing logic inspects the key flavor; live-key capability is
 // present for the cutover but this lane pins no flavor preference.
+//
+// NewStripePort is the compatibility path: it routes through the
+// account hop (NewAccount → NewDepositPort), one custody pass per
+// account. Retained for compatibility; its name, signature, semantics
+// and error vocabulary are unchanged.
 func NewStripePort(c Credentials) (*StripePort, error) {
-	if strings.TrimSpace(c.APIKey) == "" || looksPlaceholder(c.APIKey) ||
-		strings.TrimSpace(c.WebhookSecret) == "" {
-		return nil, errors.New("refusing to build: stripe port requires explicit, non-placeholder credentials")
-	}
-	timeout := defaultPerCallTimeout
-	if c.PerCallTimeout != nil {
-		if *c.PerCallTimeout <= 0 {
-			return nil, errors.New("refusing to build: per-call timeout must be positive")
-		}
-		timeout = *c.PerCallTimeout
-	}
-	clock := c.Clock
-	if clock == nil {
-		clock = WallClock()
-	}
-	accountRef := strings.TrimSpace(c.AccountRef)
-	if accountRef == "" {
-		accountRef = "unknown"
-	}
-
-	cfg := &stripe.BackendConfig{
-		MaxNetworkRetries: stripe.Int64(0),    // the policy, never the SDK, owns retries
-		EnableTelemetry:   stripe.Bool(false), // deterministic wire behavior
-	}
-	if c.HTTPClient != nil {
-		cfg.HTTPClient = c.HTTPClient
-	}
-	if u := strings.TrimSpace(c.BaseURL); u != "" {
-		cfg.URL = stripe.String(u)
-	}
-	backends := stripe.NewBackendsWithConfig(cfg)
-	client := stripe.NewClient(c.APIKey, stripe.WithBackends(backends))
-
-	policy, err := newStripeCallPolicy(accountRef, timeout, stripeAttemptClassify)
+	acct, err := NewAccount(c)
 	if err != nil {
 		return nil, err
 	}
-
-	apiHeaders := map[string][]string{"Stripe-Version": {stripeAPIVersion}}
-
-	return &StripePort{
-		client:        client,
-		policy:        policy,
-		clock:         clock,
-		webhookSecret: c.WebhookSecret,
-		apiHeaders:    apiHeaders,
-		accountRef:    accountRef,
-		seen:          make(map[string]Transition),
-	}, nil
+	return NewDepositPort(acct)
 }
 
 // apiParams builds per-call params carrying the pinned Stripe-Version
