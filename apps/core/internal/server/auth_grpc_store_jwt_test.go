@@ -203,10 +203,10 @@ func TestStoreWrappedKeysJWTSubjectMismatchDenied(t *testing.T) {
 
 // TestStoreWrappedKeysJWTLiveVenueStores is the AC8 happy path on the
 // sanctioned venue: a login-style Core JWT whose subject is a seeded
-// tenant users-row id stores all five positions, and the read-back
+// tenant users-row id stores all ten positions, and the read-back
 // through the bundle accessor is byte-equal to the sealed input. The
 // row's non-bundle columns are preserved, so the write is exactly the
-// five positions and nothing else.
+// ten positions.
 func TestStoreWrappedKeysJWTLiveVenueStores(t *testing.T) {
 	ctx := context.Background()
 	pingFetchVenue(t, ctx)
@@ -241,8 +241,8 @@ func TestStoreWrappedKeysJWTLiveVenueStores(t *testing.T) {
 
 	var row models.TenantUser
 	require.NoError(t, tenantDB.NewSelect().Model(&row).Where("id = ?", rowID).Scan(ctx))
-	require.Empty(t, row.WrappedOwnDataKey,
-		"the write is exactly the five positions — no other column moves")
+	require.Equal(t, sealed.OwnDataKey, row.WrappedOwnDataKey,
+		"the write is exactly the ten positions — the own-data triplet lands byte-equal under the TKT-125u seal")
 
 	// Re-store is idempotent: the same positions land again, still acked.
 	resp, err = srv.StoreWrappedKeys(fetchCtx(token), storeReq(rowID.String(), sealed))

@@ -301,14 +301,15 @@ func TestStoreWrappedKeysMalformedShape(t *testing.T) {
 // --- Live-venue endpoint proof (sanctioned scratch venue, 15432) ---
 
 // TestStoreWrappedKeysLiveVenue is the end-to-end proof on the
-// sanctioned venue: a bound credential stores all SEVEN positions onto
+// sanctioned venue: a bound credential stores all TEN positions onto
 // the enrollment row, and the read-back through the fetch bundle is
 // byte-equal to the sealed input. The row's non-bundle columns are
-// preserved, so the UPDATE is exactly the seven positions.
+// preserved, so the UPDATE is exactly the ten positions.
 //
-// TKT-125r AC6b: extended from five to seven positions. The two new
-// ones ride the same COALESCE writer path as 1-5 when PRESENT, so the
-// proof exercises the extended writer SQL for real rather than a
+// TKT-125r AC6b: extended from five to seven positions; TKT-125u
+// extends the sealed set from seven to ten — the own-data triplet
+// rides the same writer path as 6-7 when PRESENT, so the proof
+// exercises the extended writer SQL for real rather than a
 // mapping-only test.
 func TestStoreWrappedKeysLiveVenue(t *testing.T) {
 	ctx := context.Background()
@@ -333,7 +334,7 @@ func TestStoreWrappedKeysLiveVenue(t *testing.T) {
 
 	// The enrollment writer's row shape: id only (users.display_name
 	// is gone — TKT-208a Q3 moved the profile name to the party row), all
-	// seven positions empty (NULL) until the ceremony seals them.
+	// ten positions empty (NULL) until the ceremony seals them.
 	userID := uuid.New()
 	enrolled := models.TenantUser{ID: userID}
 	_, err = tenantDB.NewInsert().Model(&enrolled).Exec(ctx)
@@ -371,8 +372,8 @@ func TestStoreWrappedKeysLiveVenue(t *testing.T) {
 		"the identity wrap stores and reads back byte-equal")
 	require.Equal(t, sealed.KekIdentityNonce, ub.KekIdentityNonce,
 		"the identity nonce stores and reads back byte-equal")
-	require.Empty(t, got.WrappedOwnDataKey,
-		"the UPDATE is exactly the seven positions — no other column moves")
+	require.Equal(t, sealed.OwnDataKey, got.WrappedOwnDataKey,
+		"the write is exactly the ten positions — the own-data triplet lands byte-equal under the TKT-125u seal")
 
 	// Re-store is idempotent: the same positions land again, still acked.
 	resp, err = srv.StoreWrappedKeys(fetchCtx(raw), storeReq(userID.String(), sealed))
