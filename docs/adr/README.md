@@ -85,7 +85,7 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | [ADR-003-data-layer](ADR-003-data-layer.md) | Percona Server for PostgreSQL with Extensions | database, security, backend | accepted |
 | [ADR-004-rbac-rls](ADR-004-rbac-rls.md) | RBAC and Row-Level Security Enforcement Model | security, backend, database | accepted |
 | [ADR-004a-rbac-full-role-matrix](ADR-004a-rbac-full-role-matrix.md) | The RBAC role matrix pin (all seven roles): founder/first-admin labels are labels, not authorities; only seven roles exist; any new role requires its own lettered ADR sibling with an… | architecture, security | accepted |
-| [ADR-004b-ephemeral-first-admin-scope](ADR-004b-ephemeral-first-admin-scope.md) | The ephemeral first-admin scope: a time-boxed passport valid only inside `/tenant-onboard/*`, transitioning atomically to permanent `b2.org_admin` at complete | architecture, security | reviewed |
+| [ADR-004b-ephemeral-first-admin-scope](ADR-004b-ephemeral-first-admin-scope.md) | The ephemeral first-admin scope: a time-boxed passport valid only inside `/tenant-onboard/*`, transitioning atomically to permanent `b2.org_admin` at complete | architecture, security | accepted |
 | [ADR-005-http-grpc-dual-server](ADR-005-http-grpc-dual-server.md) | HTTP and gRPC dual-server runtime | backend, security | accepted |
 | [ADR-006-observability-stack](ADR-006-observability-stack.md) | Grafana Labs OSS observability stack | backend, security, devops | accepted |
 | [ADR-007-booking-scheduling-engine](ADR-007-booking-scheduling-engine.md) | Booking and Scheduling Engine | backend, database, workflow | accepted |
@@ -137,7 +137,7 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | [ADR-041-tenant-admin-journey-transport](ADR-041-tenant-admin-journey-transport.md) | admin UI over ops REST, ops-to-core gRPC, and tenant-session authority | architecture, backend, security | accepted |
 | [ADR-041a-tenant-configuration-settings](ADR-041a-tenant-configuration-settings.md) | Tenant configuration settings | backend, security | accepted |
 | [ADR-041b-allow-independents](ADR-041b-allow-independents.md) | Allow independents? The tenant's provider-participation mode | backend, security | proposed |
-| [ADR-041d-universal-journey-state-streaming](ADR-041d-universal-journey-state-streaming.md) | The universal journey-state model and realtime event push for the tenant-admin journey family (D1–D8) | architecture, backend, security | proposed |
+| [ADR-041d-universal-journey-state-streaming](ADR-041d-universal-journey-state-streaming.md) | The universal journey-state model and realtime event push for the tenant-admin journey family (D1–D8) | architecture, backend, security | reviewed |
 | [ADR-042-nats-canonical-event-bridge](ADR-042-nats-canonical-event-bridge.md) | NATS as the canonical tenant-local event/async bridge | architecture, backend, security | reviewed |
 | [ADR-043-minor-safeguarding-mode](ADR-043-minor-safeguarding-mode.md) | Bucket B (tenant-opt-in, entitlement-shaped …) | backend, security | accepted |
 | [ADR-043a-minor-guardian-pii-inventory](ADR-043a-minor-guardian-pii-inventory.md) | Minor/guardian PII inventory : the closed v1 inventory of personal information the minor/guardian path may … | backend, security | accepted |
