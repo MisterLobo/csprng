@@ -16,6 +16,7 @@
 //     This remains the default whenever wiring is locked/unavailable/
 //     refused (the honest backend-absent state) — fail-closed, never a
 //     fabricated accepted.
+//
 // The full D8 matrix is exercised against a stub transport in tests.
 //
 // The closed verdict vocabulary maps one-to-one onto ADR-012a D8
