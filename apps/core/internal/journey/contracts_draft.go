@@ -149,6 +149,23 @@ type TenantDetail struct {
 	// mask-only presence (TKT-316h). The raw id and the status cell
 	// never enter the wire shape.
 	SubscriptionPresent bool `json:"subscription_present"`
+	// PaymentMethodPresent projects the payment-method anchor as
+	// mask-only presence (TKT-316g, 000049). The raw id and any card
+	// material never enter the wire shape.
+	PaymentMethodPresent bool `json:"payment_method_present"`
+}
+
+// PaymentSetupIntentResponse is create-payment-setup-intent → 200.
+// The client secret is the one secret-class value on the wire — the
+// handler returns it; nothing upstream logs, stores or audits it.
+type PaymentSetupIntentResponse struct {
+	ClientSecret string `json:"client_secret"`
+}
+
+// SavePaymentMethodResponse is save-payment-method → 200 (ack only;
+// the pm id is never echoed anywhere).
+type SavePaymentMethodResponse struct {
+	Saved bool `json:"saved"`
 }
 
 // PatchTenantRequest is PATCH /v1/tenants/{slug} → 200.

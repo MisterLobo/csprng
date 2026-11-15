@@ -45,6 +45,11 @@ type Tenant struct {
 	// presence only.
 	SubscriptionID     *string
 	SubscriptionStatus *string
+	// PaymentMethodID is the opaque pm_…-class payment-method anchor
+	// (000049, TKT-316g). Mask-only: never serialized into Detail(),
+	// never logged, never read at an admission seam. Detail() projects
+	// presence only.
+	PaymentMethodID *string
 }
 
 // CanTransition reports whether the frozen state machine
@@ -61,19 +66,20 @@ func CanTransition(from, to TenantStatus) bool {
 // Detail projects the frozen TenantDetail wire shape.
 func (t *Tenant) Detail() TenantDetail {
 	return TenantDetail{
-		ID:                  t.ID,
-		Slug:                t.Slug,
-		Name:                t.Name,
-		Status:              t.Status,
-		Plan:                t.Plan,
-		Industry:            t.Industry,
-		Timezone:            t.Timezone,
-		Currency:            t.Currency,
-		Website:             t.Website,
-		SchemaName:          t.SchemaName,
-		CreatedAt:           t.CreatedAt,
-		UpdatedAt:           t.UpdatedAt,
-		SubscriptionPresent: t.SubscriptionID != nil, // mask-only presence; raw id never crosses
+		ID:                   t.ID,
+		Slug:                 t.Slug,
+		Name:                 t.Name,
+		Status:               t.Status,
+		Plan:                 t.Plan,
+		Industry:             t.Industry,
+		Timezone:             t.Timezone,
+		Currency:             t.Currency,
+		Website:              t.Website,
+		SchemaName:           t.SchemaName,
+		CreatedAt:            t.CreatedAt,
+		UpdatedAt:            t.UpdatedAt,
+		SubscriptionPresent:  t.SubscriptionID != nil,                              // mask-only presence; raw id never crosses
+		PaymentMethodPresent: t.PaymentMethodID != nil && *t.PaymentMethodID != "", // mask-only presence; raw id never crosses
 	}
 }
 

@@ -640,6 +640,8 @@ func journeyGRPCError(err error) error {
 		return status.Error(codes.FailedPrecondition, msg)
 	case journey.CodeUnauthorized:
 		return status.Error(codes.Unauthenticated, msg)
+	case journey.CodePaymentBackendUnavailable:
+		return status.Error(codes.Unavailable, msg)
 	case journey.CodeForbidden:
 		return status.Error(codes.PermissionDenied, msg)
 	case journey.CodeProvisionStartFailed:
@@ -676,20 +678,22 @@ func journeyStatusToProto(s journey.TenantStatus) tenantv1.TenantStatus {
 
 func journeyDetailToProto(d journey.TenantDetail) *tenantv1.TenantDetail {
 	subscriptionPresent := d.SubscriptionPresent
+	paymentMethodPresent := d.PaymentMethodPresent
 	return &tenantv1.TenantDetail{
-		Id:                  d.ID,
-		Slug:                d.Slug,
-		Name:                d.Name,
-		Status:              journeyStatusToProto(d.Status),
-		Plan:                d.Plan,
-		Industry:            d.Industry,
-		Timezone:            d.Timezone,
-		Currency:            d.Currency,
-		Website:             d.Website,
-		SchemaName:          d.SchemaName,
-		CreatedAt:           timestamppb.New(d.CreatedAt),
-		UpdatedAt:           timestamppb.New(d.UpdatedAt),
-		SubscriptionPresent: &subscriptionPresent, // mask-only presence; raw id never leaves core
+		Id:                   d.ID,
+		Slug:                 d.Slug,
+		Name:                 d.Name,
+		Status:               journeyStatusToProto(d.Status),
+		Plan:                 d.Plan,
+		Industry:             d.Industry,
+		Timezone:             d.Timezone,
+		Currency:             d.Currency,
+		Website:              d.Website,
+		SchemaName:           d.SchemaName,
+		CreatedAt:            timestamppb.New(d.CreatedAt),
+		UpdatedAt:            timestamppb.New(d.UpdatedAt),
+		SubscriptionPresent:  &subscriptionPresent,  // mask-only presence; raw id never leaves core
+		PaymentMethodPresent: &paymentMethodPresent, // mask-only presence; raw id never leaves core
 	}
 }
 
@@ -859,6 +863,49 @@ func (s *JourneyGRPCServer) PatchTenant(ctx context.Context, req *tenantv1.Patch
 // endpoint. Steps come from the live workflow snapshot when an
 // executor run exists, else the row-derived projection (see
 // Service.GetStatus).
+// CreatePaymentSetupIntent implements POST /v1/tenants/{slug}/payment/setup-intent
+// (TKT-316g) — the first-admin money gate: mints the SetupIntent the
+// browser confirms. The client secret is returned; nothing upstream of
+// the caller logs or stores it. Tenant-origin `b2.org_admin` of the
+// addressed tenant AND tenant stage ∈ {wizard_in_progress, provisioning}
+// — otherwise fail-closed refusal, no grant, no write.
+func (s *JourneyGRPCServer) CreatePaymentSetupIntent(ctx context.Context, req *tenantv1.CreatePaymentSetupIntentRequest) (*tenantv1.CreatePaymentSetupIntentResponse, error) {
+	slug, idemKey := "", ""
+	if req != nil {
+		slug, idemKey = req.GetSlug(), req.GetIdempotencyKey()
+	}
+	sess, err := s.journeySession(ctx, slug, true)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.Svc.CreatePaymentSetupIntent(ctx, sess, slug, idemKey)
+	if err != nil {
+		return nil, journeyGRPCError(err)
+	}
+	return &tenantv1.CreatePaymentSetupIntentResponse{ClientSecret: out.ClientSecret}, nil
+}
+
+// SavePaymentMethod implements POST /v1/tenants/{slug}/payment/save-method
+// (TKT-316g) — stores the confirmed pm id (mask-only thereafter, no
+// other row fields patched) and fires the ordinary SaaS subscription
+// against the operator-pinned plan cell read back from the tenant
+// record. Same window binding as CreatePaymentSetupIntent.
+func (s *JourneyGRPCServer) SavePaymentMethod(ctx context.Context, req *tenantv1.SavePaymentMethodRequest) (*tenantv1.SavePaymentMethodResponse, error) {
+	slug, pmID, idemKey := "", "", ""
+	if req != nil {
+		slug, pmID, idemKey = req.GetSlug(), req.GetPaymentMethodId(), req.GetIdempotencyKey()
+	}
+	sess, err := s.journeySession(ctx, slug, true)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.Svc.SavePaymentMethod(ctx, sess, slug, pmID, idemKey)
+	if err != nil {
+		return nil, journeyGRPCError(err)
+	}
+	return &tenantv1.SavePaymentMethodResponse{Saved: out.Saved}, nil
+}
+
 func (s *JourneyGRPCServer) GetStatus(ctx context.Context, req *tenantv1.GetStatusRequest) (*tenantv1.GetStatusResponse, error) {
 	slug := ""
 	if req != nil {

@@ -34,6 +34,11 @@ const (
 	// commit (TKT-316h QA bridge 2026-11-15). The D8 refusal class is
 	// carried by the audit row, never leaked on the wire.
 	CodePlanConfirmRefused = "plan_confirm_refused"
+	// CodePaymentBackendUnavailable (TKT-316g): the payment seam is
+	// unavailable (no backend constructed at this altitude, the venue
+	// refused, or the Stripe call failed). 503-class availability —
+	// never a fabricated success, never a guess.
+	CodePaymentBackendUnavailable = "payment_unavailable"
 )
 
 // JourneyError is the service-layer failure: a stable Code, a human

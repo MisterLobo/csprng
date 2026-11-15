@@ -59,6 +59,7 @@ func toDBTenant(t *Tenant) *models.TenantBun {
 		UpdatedAt:          t.UpdatedAt,
 		SubscriptionID:     t.SubscriptionID,
 		SubscriptionStatus: t.SubscriptionStatus,
+		PaymentMethodID:    t.PaymentMethodID,
 	}
 }
 
@@ -82,6 +83,7 @@ func fromDBTenant(dbT *models.TenantBun) *Tenant {
 		UpdatedAt:          dbT.UpdatedAt,
 		SubscriptionID:     dbT.SubscriptionID,
 		SubscriptionStatus: dbT.SubscriptionStatus,
+		PaymentMethodID:    dbT.PaymentMethodID,
 	}
 }
 

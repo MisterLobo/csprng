@@ -26,6 +26,7 @@ import (
 	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/openbao"
+	"github.com/csprng/core/internal/payments"
 	"github.com/csprng/core/internal/policy"
 )
 
@@ -161,6 +162,18 @@ type Service struct {
 	// is a UX signal; the HEAD audit rows are the record). Tests
 	// inject a capturing logger; production wires deps.PlatformAudit.
 	JourneyAudit audit.AuditLogger
+	// Payment carries the credentialing surface for the first-admin
+	// money gate (TKT-316g): get-or-create customer, SetupIntent, pm
+	// attach. nil fails every payment RPC closed — the honest
+	// backend-absent state at this altitude; production construction
+	// of sibling ports rides the composition root's platform instance,
+	// never this package.
+	Payment payments.CredentialingPort
+	// Subscriptions carries the ordinary SaaS attach/swap surface
+	// (TKT-316g): fired by the save leg against the plan cell read
+	// back from the tenant record — never from the client. nil fails
+	// the save leg closed (the pm is still stored; no charge fires).
+	Subscriptions payments.SubscriptionPort
 }
 
 // decryptEmail resolves ciphertext through the L3 `pii-email` Transit
