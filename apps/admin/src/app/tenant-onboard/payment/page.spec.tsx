@@ -429,9 +429,15 @@ describe('tenant-onboard payment gate', () => {
   });
 
   it('never writes the pm reference to the console', async () => {
-    const spyLog = jest.spyOn(console, 'log').mockImplementation(() => {});
-    const spyError = jest.spyOn(console, 'error').mockImplementation(() => {});
-    const spyWarn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const spyLog = jest
+      .spyOn(console, 'log')
+      .mockImplementation(() => undefined);
+    const spyError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    const spyWarn = jest
+      .spyOn(console, 'warn')
+      .mockImplementation(() => undefined);
     installFetch();
     mockSearch = 'slug=demo-org';
     mockConfirmSetup.mockResolvedValue({
