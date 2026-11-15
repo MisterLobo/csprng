@@ -73,6 +73,13 @@ type Tenant struct {
 	// read at any admission seam, never rendered or logged raw).
 	SubscriptionID     *string    `bun:"subscription_id,nullzero,type:text"`
 	SubscriptionStatus *string    `bun:"subscription_status,nullzero,type:text"`
+	// PaymentMethodID anchors the tenant's platform SaaS payment
+	// method (000049, TKT-316g) — an opaque pm_…-class reference the
+	// SetupIntent flow binds. Mask-only everywhere: never serialized
+	// onto any wire shape (getTenant projects presence only), never
+	// logged, never enters audit metadata. Nullable: no pm exists
+	// until the first-admin save.
+	PaymentMethodID    *string   `bun:"payment_method_id,nullzero,type:text,unique"`
 	Industry           string     `bun:"industry,notnull,type:text"`
 	IndustrySource     string     `bun:"industry_source,nullzero,type:text"`
 	RequirementList    string     `bun:"requirement_list,nullzero,type:text"`

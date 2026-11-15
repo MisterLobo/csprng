@@ -24,6 +24,12 @@ type TenantBun struct {
 	// decision input). Additive nullable columns, no default.
 	SubscriptionID     *string `bun:"subscription_id,nullzero,type:text"`
 	SubscriptionStatus *string `bun:"subscription_status,nullzero,type:text"`
+	// PaymentMethodID anchors the tenant's platform SaaS payment
+	// method (000049, TKT-316g) — an opaque pm_…-class reference,
+	// mask-only everywhere (never serialized raw across a process
+	// boundary; presence-only projection). Additive nullable column,
+	// UNIQUE at the DDL, no default.
+	PaymentMethodID *string `bun:"payment_method_id,nullzero,type:text,unique"`
 	Industry   string    `bun:"industry,notnull,type:text"`
 	IndustrySource string `bun:"industry_source,nullzero,type:text"`
 	RequirementList string `bun:"requirement_list,nullzero,type:text"`

@@ -1,0 +1,32 @@
+-- 000049_payment_method_id — TKT-316g: one additive nullable column on
+-- public.tenants anchoring the tenant's platform SaaS payment method
+-- (pm_…-class id, opaque reference only).
+--
+-- Go-first chain (migration-policy §1): the Bun models
+-- (models.Tenant in apps/core/internal/models/public.go and
+-- models.TenantBun in apps/core/internal/models/tenants_bun.go, both
+-- registered in PublicModels() — registration UNCHANGED, Tenant is
+-- already registered) were widened first, in the same commit as this
+-- pair. `cmd/migrate` exposes only up/down/fresh/status/one/up-to
+-- (measured at HEAD) — no `diff` subcommand exists; the ALTER below
+-- is the hand-reviewed twin of the model widen, transcribed from the
+-- model tags (nullzero,type:text ↔ TEXT NULL), and nothing else:
+-- nullable, no default, no CHECK, no backfill, no seed, UNIQUE at the
+-- DDL (one pm anchors at most one tenant row). The plan-pointer
+-- column is untouched (`plan TEXT NOT NULL DEFAULT 'starter'`,
+-- 000001_init.up.sql:34) and gains no enum/CHECK — the vocabulary cap
+-- and its D-7 ruling remain the registry's, never this migration's.
+--
+-- payment_method_id is MASK-ONLY EVERYWHERE: it never crosses a
+-- process boundary, never serializes onto any DTO/proto/REST body
+-- (getTenant projects payment_method_present: bool only), never logs,
+-- never enters audit metadata. The pm itself never leaves the
+-- tenant's bank side — this column holds the opaque pm_…-class
+-- reference the SetupIntent flow binds.
+--
+-- Rollback: .down.sql drops the column. Proven on a scratch venue
+-- (create-only dedicated venue, psql round-trip): up ⇒ column present
+-- ⇒ down ⇒ column gone ⇒ up ⇒ present.
+
+ALTER TABLE public.tenants
+    ADD COLUMN payment_method_id TEXT UNIQUE;

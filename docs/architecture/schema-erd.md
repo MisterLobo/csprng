@@ -1,6 +1,6 @@
 # DB Schema ERD (current, Mermaid)
 
-- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns)
+- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column)
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
@@ -48,6 +48,7 @@ erDiagram
         TEXT admin_email "NULL=pre-column rows, seed input"
         TEXT subscription_id "UNIQUE, NULL=no Subscription yet (000048, TKT-316h); mask-only, never serialized raw"
         TEXT subscription_status "NULL=pre-migration; corroborating telemetry only, never a decision input"
+        TEXT payment_method_id "UNIQUE, NULL=no pm yet (000049, TKT-316g); mask-only, never serialized raw"
         TIMESTAMPTZ created_at "NN"
         TIMESTAMPTZ updated_at "NN"
         TIMESTAMPTZ deleted_at
@@ -199,6 +200,8 @@ Notes on the public group:
   `subscription_status` (000048, TKT-316h) are the platform SaaS
   Subscription anchor + mapped provider state — additive, nullable,
   mask-only; corroborating telemetry, never a decision input.
+  `payment_method_id` (000049, TKT-316g) is the payment-method anchor —
+  additive, nullable, mask-only; never serialized onto any wire shape.
 - `public_users`: identity row; `email` column was DROPPED (000014) —
   only `email_lookup` + `encrypted_email` remain (PII blind-index model).
 - `public_memberships`: GLOBAL composite PK
