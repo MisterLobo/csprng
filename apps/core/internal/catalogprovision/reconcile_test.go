@@ -307,7 +307,7 @@ func TestStderrAuditSinkShape(t *testing.T) {
 func TestReconcilerClientInterfaceExposesNoSubscriptionOrWriteMethod(t *testing.T) {
 	typ := reflect.TypeOf((*ReadOnlyCatalogClient)(nil)).Elem()
 	want := map[string]bool{
-		"FindProductByHandle": true,
+		"FindProductByHandle":  true,
 		"FindPriceByLookupKey": true,
 		"GetProduct":           true,
 		"GetPrice":             true,
