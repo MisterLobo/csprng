@@ -2,7 +2,7 @@
 
 # ADR-012d: Platform Stripe catalogue and its provisioning — the `public.plans` registry, the platform ordinary-account artefact set, and the deploy-time provisioner, boot-time read-only gate, reconciler, and human change path
 
-- **Status:** draft
+- **Status:** reviewed
 - **Tags:** backend, security, database — max 3, most-specific first
 - **Date:** 2026-11-15
 - **Linked ticket:** none — design-first; implementation tickets cut after acceptance
@@ -295,20 +295,23 @@ One row per criterion the reviewer graded. **A bare letter with no finding is no
 
 | Criterion | Grade | The finding that sets it |
 | --------- | ----- | ------------------------ |
-| A — Context | <A+..F> | not yet graded — no review has run; every HEAD claim here is marked *measured at draft HEAD `7074920c` — re-verify at review* |
-| B — Goal | <A+..F> | not yet graded — the goal is the platform-SaaS catalogue surface pin; acceptance is the user's alone |
-| C — Substance | <A+..F> | not yet graded — nothing is claimed reachable that is not marked not-built at HEAD (§Enforcement surfaces) |
-| D — Alternatives | <A+..F> | not yet graded — every rejection above carries a dated reason tied to a record |
-| E — Deferred | <A+..F> | not yet graded — every row carries owner + what-it-blocks + trigger (D-1…D-16) |
-| F — Exposure | <A+..F> | not yet graded — every failure direction fails closed; exposure windows are named (§Consequences) |
+| **A — Context** | **A−** | security · backend-lead · database-lead re-measured the load-bearing HEAD anchors at review HEAD; two citation defects remain (`:196`/`:198` → `:236`/`:237`), treated as LOW next-touch items |
+| **B — Goal** | **B+** | reviewers agreed the goal is singular and honestly bounded — platform SaaS catalogue surface only; nothing dispatched, nothing authorised retroactively (backend B+/A− and database B+) |
+| **C — Substance** | **B+** | every rule is cited to a carrier or honestly marked not-built; D1–D10/manifest/boot gate/reconciler are reachable as pinned, fail closed, no price truth in-band (lowest criterion) |
+| **D — Alternatives** | **A−** | every rejection carries a dated reason tied to a record; named residue is owned in not-decided rows, not opened silently |
+| **E — Deferred** | **A** | every item carries owner + what-it-blocks + trigger (D-1…D-16); no silent drop |
+| **F — Exposure** | **B+** | every failure direction fails closed; digest arguments cannot admit; rows never grant; acceptance remains user-only |
 
-**Halves and the overall grade:** `security` — <half> — <grade>; `backend-lead` — <half> — <grade>; `database-lead` — <half> — <grade>. **Overall: <grade>** (the lowest half grade; the floor is `B−`) — **not yet graded; no review has run at cut.**
+**Halves and the overall grade:** `security` — half B+; `backend-lead` — half B+; `database-lead` — half B+. **Overall: B+** (the lowest half grade; the floor is `B−`). Both halves required for `reviewed` are met.
 
 ## Review record
 
 | Date | Reviewer | Verdict | Items raised / disposition |
 | ---- | -------- | ------- | -------------------------- |
 | 2026-11-15 | architect (author, no grade) | **NOT YET REVIEWED — full re-read required** | Cut 2026-11-15 at draft HEAD `7074920c`. Owed: `security` (full text — the custody/fail-closed half: D9 boot posture at the ruled Transit paths/`AccountRef=platform-saas`; all-or-nothing zero-state refusal; D10 mask-only discipline; the fail-closed direction of D3–D7), `backend-lead` (full text — the buildable half: D3 provisioner expressibility; D4 manifest gate; D5 verdict TTL; D6 approval-artifact binding; D10 rollout via normal gates), `database-lead` (full text — the migration/seed/registry half: D1 Go-first chain and hand-reviewed pair discipline at `migrate` HEAD; idempotent seed; `schema-erd.md` same-commit; `tenant_template` non-carrier; D-1/D-5 rows). Floor `B−`; hard cap 10 rounds; acceptance is the user's alone; `Status` stays `draft`; no verdict issued; zero grades issued by this author. |
+| 2026-11-15 | `security` | **ACCEPT — security half, grade B+ (house floor B−)** | MECHANIC ×2, EXPRESS ×4 — FULL re-read at review HEAD `49916a15` (ADR byte-identical to `b0356cfda`). Per-criterion: A Context A− (F1/F2 citation defects LOW) · B Goal A · C Substance B+ · D Alternatives A− · F Exposure B+; Deferred A. No blockers; session catalogue entries verified as discussion/never ruled; custody venue consumed verbatim from TKT-316g rulings; no `Stripe-Account` code hits anywhere in this lane; catalogue lane must not widen custody. Residuals recorded for the build lanes (single write-capable platform key for read-only paths — code-discipline bound; venue construction unexercised at HEAD; debt to re-assert after any fold). No work dispatched; acceptance remains the user's alone. |
+| 2026-11-15 | `backend-lead` | **ACCEPT — backend-lead half, grade B+ (house floor B−)** | MECHANIC ×2, EXPRESS ×3 — FULL re-read at review HEAD `9a59ca3c` (ADR byte-identical to `b0356cfda`). Per-criterion: A Context A− · B Goal A−/B+ · C Substance B+ · D Alternatives A− · E Deferred A · F Exposure B+. Findings (all mechanical at next touch): D4 strike static-pin clause; not-decided row for Pro/Scale Price unit_amount/currency source; not-decided row for the ADR-047 family binding vs deploy-time operator tool; correct `:196`/`:198` to `:236`/`:237`; optional LOW once-per-deploy carrier/backoff. No carrier blockers; no silent drops; the buildable half exists for this contract at dispatch. No build dispatched; acceptance remains the user's alone. |
+| 2026-11-15 | `database-lead` | **ACCEPT — database-lead half, grade B+ (house floor B−)** | NONE ×0 — FULL re-read at review HEAD `9a59ca3c` (ADR byte-identical to `b0356cfda`). Per-criterion: A Context A− · B Goal B+ · C Substance B+ · D Alternatives A− · E Deferred A · F Exposure B+. Advisories owed to D-1/D-14 build lanes (seed `price_present=false`; migration-provisioned manifest must be unverified/sentinel; digest manifest shape `UNIQUE(plan_key)` + TTL index, never in `tenant_template`); no blockers; registry substrate buildable under Go-first chain; `tenant_template` untouched; value-free seed idempotent. No build dispatched; acceptance remains the user's alone. |
 
 Append one row per review round. `Status: reviewed` requires an ACCEPT row here; `accepted` requires the user's alone.
 
@@ -327,6 +330,7 @@ Record each material decision as a new dated row; never rewrite, reorder, or del
 | 2026-11-15 | **No index row, no ticket cut, no dispatch, no status movement** — PM owns the index row on promotion (D-10); implementation tickets cut after user acceptance (D-13); `Status` stays `draft` | The cut is design-first by mandate; the standing ticket-first and index rules bind promotion acts, not draft creation; pre-flight (both halves) is owed before any promotion; the user rules dispatch separately; pre-creating either would pre-empt the review loop. | Announcing the cut in README/index now (rejected — no row at cut); cutting the registry ticket now (rejected — PM cuts after acceptance; D-13); flipping `reviewed`/`accepted` (rejected — acceptance is the user's alone; both flips are never an agent's). |
 | 2026-11-15 | **Honest-state pin: nothing in this ADR claims built** — every surface is marked not-built at draft HEAD; the gates owe at close/review and are not claimed green by this author | The corpus's recurring defect class is rules without carriers; this ADR names its carriers (§Enforcement surfaces) and marks them honestly absent; claiming otherwise would fail the review it needs; the 316g in-flight lane is recorded as such and not retroactively authorised. | Asserting readiness/wiring exists (rejected — measured absent at HEAD); claiming gates green (rejected — never claimed); implying 316g is authorised (rejected — dispatch is the user's; this file constrains future lanes only). |
 
+| 2026-11-15 | **Review loop complete: all three reviewer halves at review HEAD `49916a15` / `9a59ca3c` return ACCEPT at grade B+; ADR is promoted `draft` → `reviewed` by the Supervisor per `docs/adr/README.md` step 4; acceptance remains the user's alone** | Security — **ACCEPT, grade B+** (`49916a15`); backend-lead — **ACCEPT, grade B+** (`9a59ca3c`); database-lead — **ACCEPT, grade B+** (`9a59ca3c`). Overall B+ (lowest half grade), floor B− met; reviewer findings are LOW/advisory only and are owed to the named next-touch/D-1/D-14 lanes, not to the ADR's binding force. Promotion issues no verdict on acceptance and authorizes no build, no dispatch, no registry migration, no provisioner ticket, and no 316g/316g-class change to TKT-316g (whose own dispatch ruling still governs it). ADR-012a D-6/D-7 remain the missing registry build dependencies. The catalogue discussion (2026-11-15T08:53) remains a citation, not adopted corpus, until the user accepts this ADR (or rules otherwise). | Accepting without user act (rejected: acceptance is the user's alone per `docs/adr/README.md` step 5); installing the reviewer grades as acceptance or adoption of the catalogue lane (rejected: grades ≠ acceptance; fail-closed; nothing dispatched); dispatch now (rejected: acceptance and any dispatch are the user's act, alone); running any catalogue build on the strength of being reviewed (rejected); editing any reviewer row or grade (rejected: append-only; rows stand as returned). |
 ## Refs
 
 - `docs/adr/TEMPLATE.md` — structure and rubric slots.
