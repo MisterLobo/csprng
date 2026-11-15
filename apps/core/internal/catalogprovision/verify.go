@@ -42,7 +42,7 @@ func verifyPrice(exp ArtefactExpectation, p *PriceObject) error {
 	if !p.Active {
 		return failClass(ClassActiveFalse)
 	}
-	if p.Type != "" && exp.Kind != "" && p.Type != exp.Kind {
+	if exp.Kind != "" && p.Type != exp.Kind {
 		return failClass(ClassKindMismatch)
 	}
 	if exp.ProductRef != "" && p.ProductRef != exp.ProductRef {
@@ -86,7 +86,7 @@ func verifyProduct(exp ArtefactExpectation, p *ProductObject) error {
 	if !p.Active {
 		return failClass(ClassActiveFalse)
 	}
-	if p.Type != "" && exp.Kind != "" && p.Type != exp.Kind {
+	if exp.Kind != "" && p.Type != exp.Kind {
 		return failClass(ClassKindMismatch)
 	}
 	if got := p.Metadata[MetadataCatalogHandle]; got != exp.StableHandle {

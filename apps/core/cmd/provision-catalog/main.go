@@ -89,7 +89,7 @@ provisioner+CI+humans only — the app and boot never load it.`,
 func modeInput(cmd *cobra.Command) catalogprovision.ModeInput {
 	releaseMode, _ := cmd.Flags().GetBool("release-mode")
 	return catalogprovision.ModeInput{
-		Env:         config.GetEnv("ENV", "development"),
+		Env:         os.Getenv("ENV"),
 		AppEnv:      os.Getenv("APP_ENV"),
 		ReleaseMode: releaseMode,
 	}
