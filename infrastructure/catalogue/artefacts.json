@@ -1,0 +1,30 @@
+[
+  {
+    "plan_key": "pro",
+    "unit_amount": 9900,
+    "currency": "usd",
+    "interval": "month",
+    "interval_count": 1
+  },
+  {
+    "plan_key": "scale",
+    "unit_amount": 39900,
+    "currency": "usd",
+    "interval": "month",
+    "interval_count": 1
+  },
+  {
+    "plan_key": "enterprise-monthly",
+    "unit_amount": 150000,
+    "currency": "usd",
+    "interval": "month",
+    "interval_count": 1
+  },
+  {
+    "plan_key": "enterprise-annual",
+    "unit_amount": 1800000,
+    "currency": "usd",
+    "interval": "year",
+    "interval_count": 1
+  }
+]
