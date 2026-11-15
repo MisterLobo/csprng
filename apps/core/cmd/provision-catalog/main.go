@@ -1,0 +1,249 @@
+// Package main is the entry point for the deploy-time, one-shot SaaS
+// catalogue provisioner (TKT-365c).
+//
+// This binary is the ONLY process that ever creates or verifies the
+// platform SaaS Stripe artefacts: it runs pre-serve, once per deploy,
+// never per replica, never at boot, never on a request path, against
+// the platform ordinary Stripe account only.
+//
+// Deploy-stop semantics: if the provisioner refuses or fails, the
+// catalogue is NOT served and the deploy fails — migration-green +
+// provisioner-red means the catalogue is honestly red, never drifted
+// green. A mismatch, duplicate or undecidable artefact anywhere stops
+// the build and nothing is flipped.
+//
+// The read-only reconciler (`reconcile`) rides the same binary: it
+// never writes Stripe objects, writes verdict-only rows with a TTL,
+// and never auto-repairs. Repair is only by an explicit operator act
+// plus a provisioner rerun.
+//
+// prod refuses arbitrary invocation input regardless of env vars,
+// flags, or config; prod verifies sha256(input) against the
+// release/tag-pinned digest (env CSPRNG_CATALOG_RELEASE_SHA256) and
+// exits non-zero BEFORE any Stripe call on mismatch or absence.
+//
+// At this HEAD the public.plans reader, the manifest carrier and the
+// presence-flip binding are not wired (TKT-365b/365d pending); the
+// binary fails closed with class-named refusals in that state —
+// honest zero-state, never a bypass.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+
+	"github.com/spf13/cobra"
+
+	"github.com/csprng/core/internal/catalogprovision"
+	"github.com/csprng/core/internal/config"
+)
+
+const (
+	exitRefused = 1
+
+	defaultCatalogSource = "infrastructure/catalogue/artefacts.json"
+	releaseSHA256Env     = "CSPRNG_CATALOG_RELEASE_SHA256"
+
+	defaultVerdictTTLHours = 6
+)
+
+func main() {
+	root := newRootCmd()
+	if err := root.Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(exitRefused)
+	}
+}
+
+func newRootCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "provision-catalog",
+		Short: "Deploy-time one-shot SaaS catalogue provisioner",
+		Long: `Deploy-time, one-shot, pre-serve provisioner for the platform SaaS
+Stripe catalogue (TKT-365c).
+
+Deploy-stop semantics: if the provisioner refuses or fails, the
+catalogue is NOT served and the deploy fails. A mismatch, duplicate,
+or undecidable artefact anywhere stops the build. There is no
+"best effort", no "warn and serve", no partial provision: every
+price_present row stays false on any failure.
+
+Never run this per replica, at boot, or on a request path. It is a
+single deploy step, wired by the deploy lane pre-serve (the wiring is
+the deploy ruling's act — this binary is the step, not the pipeline).
+
+The policy artefact (CSV/YAML/JSON acceptable to the corpus; JSON is
+what this build parses) is the desired-state source. prod verifies
+sha256(input) against the release/tag-pinned digest and exits non-zero
+before any Stripe call on mismatch or absence. The file is
+provisioner+CI+humans only — the app and boot never load it.`,
+		SilenceErrors: true,
+		SilenceUsage:  true,
+	}
+	cmd.AddCommand(newProvisionCmd(), newReconcileCmd())
+	return cmd
+}
+
+func modeInput(cmd *cobra.Command) catalogprovision.ModeInput {
+	releaseMode, _ := cmd.Flags().GetBool("release-mode")
+	return catalogprovision.ModeInput{
+		Env:         config.GetEnv("ENV", "development"),
+		AppEnv:      os.Getenv("APP_ENV"),
+		ReleaseMode: releaseMode,
+	}
+}
+
+// unboundPlansReader is the honest HEAD state of the public.plans
+// binding (TKT-365b pending). It names the class only.
+type unboundPlansReader struct{}
+
+func (unboundPlansReader) ListSellableKeys(context.Context) ([]catalogprovision.PlanRow, error) {
+	return nil, catalogprovision.ErrPlansUnbound
+}
+
+type unboundManifestStore struct{}
+
+func (unboundManifestStore) PutManifest(context.Context, catalogprovision.ManifestEntry) error {
+	return catalogprovision.ErrCarrierUnbound
+}
+func (unboundManifestStore) ListManifest(context.Context) ([]catalogprovision.ManifestEntry, error) {
+	return nil, catalogprovision.ErrCarrierUnbound
+}
+
+type unboundPresenceWriter struct{}
+
+func (unboundPresenceWriter) SetPricePresent(context.Context, string, bool) error {
+	return catalogprovision.ErrCarrierUnbound
+}
+
+func resolveMode(cmd *cobra.Command) (catalogprovision.ConstructionMode, error) {
+	mode, err := catalogprovision.DetectMode(modeInput(cmd))
+	if err != nil {
+		reportClass(catalogprovision.ClassOf(err))
+		return "", errRefused
+	}
+	return mode, nil
+}
+
+func reportClass(class string) {
+	fmt.Fprintf(os.Stderr, "provision-catalog: refused (class: %s)\n", class)
+}
+
+func openStripeClient(ctx context.Context, mode catalogprovision.ConstructionMode) (*catalogprovision.StripeCatalogClient, error) {
+	custody, err := catalogprovision.ConstructCustody(ctx, catalogprovision.CustodyDeps{
+		Mode:        mode,
+		OpenBaoAddr: config.GetEnv("OPENBAO_ADDR", "https://localhost:8200"),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return catalogprovision.NewStripeCatalogClient(custody.APIKey)
+}
+
+func newProvisionCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "provision",
+		Short: "Provision/verify the four catalogue artefacts, persist the manifest, flip price_present",
+		Long: `Single pre-serve deploy step: parse the policy artefact (fail-closed,
+before any Stripe call) → (prod only) verify sha256(input) against the
+release/tag-pinned digest → custody construction (prod: OpenBao Transit
+at secret/data/stripe/platform/api-key; dev: dev opt-in + both dev env
+names) → lookup-before-create + verify-after-create for exactly four
+artefacts → persist value-free manifest rows → flip price_present true
+per verified key.
+
+On any failure: exit 1, deploy stops, catalogue not served, zero
+price_present rows flip. Deploy-stop semantics documented in the root
+help. The public.plans reader, manifest carrier and presence flip bind
+at the 365b dispatch by reference (not wired at this HEAD — the binary
+fails closed with class plans_source_unbound / carrier_unbound).`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			source, _ := cmd.Flags().GetString("catalog-source")
+			mode, err := resolveMode(cmd)
+			if err != nil {
+				return err
+			}
+			input, err := readSource(source)
+			if err != nil {
+				reportClass("catalog_source_missing")
+				return errRefused
+			}
+			// Fail fast before custody construction when the pin fails
+			// (RunProvision re-verifies internally as a second barrier).
+			if mode == catalogprovision.ModeProd {
+				if err := catalogprovision.VerifyReleasePin(input, os.Getenv(releaseSHA256Env)); err != nil {
+					reportClass(catalogprovision.ClassOf(err))
+					return errRefused
+				}
+			}
+			client, err := openStripeClient(ctx, mode)
+			if err != nil {
+				reportClass(catalogprovision.ClassOf(err))
+				return errRefused
+			}
+			deps := catalogprovision.Deps{
+				Client:   client,
+				Plans:    unboundPlansReader{},
+				Manifest: unboundManifestStore{},
+				Presence: unboundPresenceWriter{},
+				Mode:     mode,
+			}
+			report, err := catalogprovision.RunProvision(ctx, deps, input, mode, os.Getenv(releaseSHA256Env))
+			if err != nil {
+				reportClass(catalogprovision.ClassOf(err))
+				return errRefused
+			}
+			fmt.Printf("provision-catalog: %d artefacts verified; manifest persisted; price_present flipped\n", len(report.Artefacts))
+			return nil
+		},
+	}
+	cmd.Flags().String("catalog-source", defaultCatalogSource, "path of the policy artefact (JSON); prod requires the pinned path + release/tag-pinned sha256 in "+releaseSHA256Env)
+	cmd.Flags().Bool("release-mode", false, "explicit release posture: prod semantics everywhere (dev flag inert)")
+	return cmd
+}
+
+func newReconcileCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "reconcile",
+		Short: "Read-only reconcile: digest recompute vs manifest; verdict-only writes with TTL",
+		Long: `Read-only reconcile: lookup by stable handle → re-read → recompute the
+canonical-projection digest → compare against the manifest → write a
+per-key verdict row with a TTL (never a Stripe write, never an
+auto-repair). Any mismatch/absence/indeterminacy/unrecognised artefact
+⇒ the plan is not sellable for new confirms; existing subscriptions are
+unaffected; repair is only by explicit operator act + provisioner
+rerun.
+
+At this HEAD the manifest carrier is not bound (365b/365d own it); the
+command fails closed with class carrier_unbound — never a guess.`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			// At this HEAD the manifest/verdict carrier is not bound
+			// (365b/365d own it). Refuse before any construction or
+			// external contact — never a guess at a store. When the
+			// carrier lands, this refusal is replaced by the real
+			// binding; the reconcile engine and its suite live in
+			// internal/catalogprovision.
+			reportClass(catalogprovision.ClassCarrierUnbound)
+			return errRefused
+		},
+	}
+	cmd.Flags().Int("verdict-ttl-hours", defaultVerdictTTLHours, "verdict TTL in hours (unsellable once lapsed)")
+	cmd.Flags().Bool("release-mode", false, "explicit release posture: prod semantics everywhere (dev flag inert)")
+	return cmd
+}
+
+func readSource(path string) ([]byte, error) {
+	if path == "" {
+		return nil, fmt.Errorf("empty source")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+var errRefused = errors.New("refused")
