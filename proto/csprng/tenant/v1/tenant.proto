@@ -88,6 +88,28 @@ service TenantJourneyService {
   // ResolvePendingInvite / AcceptInvitation). The token is never
   // logged. Denial collapses to InvalidArgument.
   rpc DeclineInvitation(DeclineInvitationRequest) returns (DeclineInvitationResponse);
+
+  // TKT-316g: first-admin payment step — create a SetupIntent for the
+  // tenant-bound platform customer. Tenant-origin `b2.org_admin` of the
+  // addressed tenant AND tenant stage ∈ {wizard_in_progress,
+  // provisioning} — otherwise the RPC refuses fail-closed. The caller
+  // (the page) mints one stable idempotency_key per save intent and
+  // reuses it on every retry; core passes it verbatim to the Stripe
+  // edge as the request-level Idempotency-Key. The returned
+  // client_secret is never logged. Mesh-internal ops→core hop.
+  rpc CreatePaymentSetupIntent(CreatePaymentSetupIntentRequest) returns (CreatePaymentSetupIntentResponse);
+
+  // TKT-316g: first-admin payment step — record the confirmed payment
+  // method on the tenant row (stores payment_method_id, patches nothing
+  // else) and fire the ordinary SaaS subscription against the
+  // operator-pinned plan read back from the tenant record: create when
+  // the tenant carries no subscription, attach/swap (UpdateSubscriptionPlan)
+  // when it does — never a second subscription on re-entry. Same window
+  // binding as CreatePaymentSetupIntent. The idempotency_key rides
+  // payload-carried end to end, never into Stripe metadata, never a log
+  // line. The pm id is never echoed, logged or audited anywhere. Mesh-internal
+  // ops→core hop.
+  rpc SavePaymentMethod(SavePaymentMethodRequest) returns (SavePaymentMethodResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -128,6 +150,11 @@ message TenantDetail {
   // subscription_status stays server-side. Absent ⇐ older core
   // (proto3 explicit presence; Go *bool; serialized only when set).
   optional bool subscription_present = 13;
+  // Additive (TKT-316g, 000049): mask-only presence of the tenant's
+  // platform SaaS payment method (pm_…-class id, anchor column only).
+  // Never carries the raw id or any card material. Absent ⇐ older core
+  // (proto3 explicit presence; Go *bool; serialized only when set).
+  optional bool payment_method_present = 14;
 }
 
 // ProvisioningStep mirrors journey.ProvisioningStep (one infra-artifact line).
@@ -382,4 +409,33 @@ message DeclineInvitationRequest {
 
 message DeclineInvitationResponse {
   bool declined = 1;
+}
+
+// TKT-316g — CreatePaymentSetupIntentRequest carries the tenant slug
+// plus the caller-minted idempotency key for this save intent. The
+// key is never logged, never placed in Stripe metadata, never inspected
+// by the ops edge — forwarded verbatim only.
+message CreatePaymentSetupIntentRequest {
+  string slug = 1;
+  optional string idempotency_key = 2;
+}
+
+message CreatePaymentSetupIntentResponse {
+  // The SetupIntent client_secret for the Stripe Payment Element.
+  // Never logged anywhere — this is the one secret-class value on the
+  // wire for this flow.
+  string client_secret = 1;
+}
+
+// TKT-316g — SavePaymentMethodRequest carries the tenant slug, the
+// pm_…-class payment method id confirmed client-side, and the caller's
+// idempotency key (same key minted at save-intent creation).
+message SavePaymentMethodRequest {
+  string slug = 1;
+  string payment_method_id = 2;
+  optional string idempotency_key = 3;
+}
+
+message SavePaymentMethodResponse {
+  bool saved = 1;
 }
