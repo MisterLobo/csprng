@@ -26,8 +26,13 @@ import (
 //     (StripeWired{}, nil) with every consumer on its fail-closed
 //     default. The opt-in is never consulted in a prod env process.
 //   - Instances are built through the composed seam: payments.NewAccount
-//     followed by payments.NewDepositPort — once per account, at
-//     construction, never per call. Credentials arrive via the
+//     followed by the thin ports it carries — once per account, at
+//     construction, never per call. The tenant leg carries its deposit
+//     port. The platform leg carries its deposit port plus the sibling
+//     credentialing and subscription ports (TKT-316g, ADR-047 D-Ext-Cred /
+//     D-Ext-Sub; D9 — one hop, N thin ports over it): one custody pass per
+//     account, never a second platform instance, never a second unwrap,
+//     never a Stripe-Account header. Credentials arrive via the
 //     caller-supplied StripeUnwrapper and are handed straight to the
 //     hop; they are never logged, persisted, returned, or stored on any
 //     struct that outlives the call. The unwrap error is never wrapped:
@@ -87,7 +92,17 @@ type StripeWireRequest struct {
 type StripeWired struct {
 	Tenant       *payments.StripePort
 	Platform     *payments.StripePort
-	RefundBridge booking.PaymentPort
+	// PlatformCredentialing and PlatformSubscriptions are the platform
+	// leg's sibling thin ports (TKT-316g, ADR-047 D-Ext-Cred / D-Ext-Sub,
+	// ADR-047 D9): built over the SAME per-account hop as the platform
+	// deposit port — one custody pass per account, N thin ports — never
+	// a second platform instance, never a second unwrap, never a
+	// Stripe-Account header. The zero value carries no sibling port, and
+	// every consumer fails closed without one (the honest
+	// backend-absent state).
+	PlatformCredentialing *payments.StripeCredentialingPort
+	PlatformSubscriptions *payments.StripeSubscriptionPort
+	RefundBridge          booking.PaymentPort
 }
 
 // WireStripe is the composition-root construction entry point.
@@ -101,7 +116,9 @@ type StripeWired struct {
 // On any credential failure the returned StripeWired is the zero value
 // and the error names the failing credential class only. A partially
 // constructed pair is never returned: the tenant leg is built first and
-// the platform leg second; if either leg refuses, nothing is wired.
+// the platform leg second; if either leg refuses — including a platform
+// sibling-port refusal after the platform deposit port built — nothing
+// is wired.
 func WireStripe(ctx context.Context, req StripeWireRequest) (StripeWired, error) {
 	// First statements — pinned order: prod env refusal precedes the
 	// dev opt-in read. Do not reorder.
@@ -114,27 +131,53 @@ func WireStripe(ctx context.Context, req StripeWireRequest) (StripeWired, error)
 	if req.Unwrap == nil {
 		return StripeWired{}, errStripeWiringNoUnwrapSeam
 	}
-	tenant, err := newStripeDepositPort(ctx, req.Unwrap, "tenant", req.TenantAccountRef, req.TenantAPIKeyPath, req.TenantWebhookPath)
+	tenantHop, err := newStripeAccount(ctx, req.Unwrap, "tenant", req.TenantAccountRef, req.TenantAPIKeyPath, req.TenantWebhookPath)
 	if err != nil {
 		return StripeWired{}, err
 	}
-	platform, err := newStripeDepositPort(ctx, req.Unwrap, "platform", req.PlatformAccountRef, req.PlatformAPIKeyPath, req.PlatformWebhookPath)
+	tenant, err := payments.NewDepositPort(tenantHop)
+	if err != nil {
+		return StripeWired{}, errors.New("stripe wiring: construction refused (class: tenant port)")
+	}
+	platformHop, err := newStripeAccount(ctx, req.Unwrap, "platform", req.PlatformAccountRef, req.PlatformAPIKeyPath, req.PlatformWebhookPath)
 	if err != nil {
 		return StripeWired{}, err
 	}
-	return StripeWired{Tenant: tenant, Platform: platform, RefundBridge: StripeRefundBridge()}, nil
+	platform, err := payments.NewDepositPort(platformHop)
+	if err != nil {
+		return StripeWired{}, errors.New("stripe wiring: construction refused (class: platform port)")
+	}
+	platformCredentialing, err := payments.NewCredentialingPort(platformHop)
+	if err != nil {
+		return StripeWired{}, errors.New("stripe wiring: construction refused (class: platform credentialing port)")
+	}
+	platformSubscriptions, err := payments.NewSubscriptionPort(platformHop)
+	if err != nil {
+		return StripeWired{}, errors.New("stripe wiring: construction refused (class: platform subscription port)")
+	}
+	return StripeWired{
+		Tenant:               tenant,
+		Platform:             platform,
+		PlatformCredentialing: platformCredentialing,
+		PlatformSubscriptions: platformSubscriptions,
+		RefundBridge:         StripeRefundBridge(),
+	}, nil
 }
 
-// newStripeDepositPort constructs one per-account instance through the
-// composed seam (payments.NewAccount -> payments.NewDepositPort). It is
-// unexported: construction has exactly one entry point (WireStripe) and
-// no reachable per-leg path that bypasses the gates above.
+// newStripeAccount performs the per-account custody pass for one leg:
+// it validates the opaque account reference and credential paths,
+// unwraps both credentials through the caller-supplied seam, applies
+// the ciphertext-at-the-plaintext-seam refusal, and builds the shared
+// per-account hop (payments.NewAccount). Every thin port for the leg
+// (deposit, and — platform only — credentialing and subscription) is
+// built over this ONE handle: one unwrap per account, never a second
+// custody pass, never a shared instance across accounts.
 //
-// Failure posture: any refusal returns no instance and an error naming
-// the credential class only — never a value, never a wrapped cause, and
-// never a fabricated success. The plaintext material is dropped when
-// the hop is entered.
-func newStripeDepositPort(ctx context.Context, unwrap StripeUnwrapper, leg, accountRef, apiKeyPath, webhookPath string) (*payments.StripePort, error) {
+// Failure posture: any refusal returns no handle and an error naming
+// the credential class only — never a value, never a wrapped cause,
+// and never a fabricated success. The plaintext material is dropped
+// when the hop is entered.
+func newStripeAccount(ctx context.Context, unwrap StripeUnwrapper, leg, accountRef, apiKeyPath, webhookPath string) (*payments.Account, error) {
 	if strings.TrimSpace(accountRef) == "" {
 		return nil, fmt.Errorf("stripe wiring: construction refused (class: %s account ref); empty or whitespace", leg)
 	}
@@ -163,11 +206,7 @@ func newStripeDepositPort(ctx context.Context, unwrap StripeUnwrapper, leg, acco
 	if err != nil {
 		return nil, fmt.Errorf("stripe wiring: construction refused (class: %s credentials)", leg)
 	}
-	port, err := payments.NewDepositPort(acct)
-	if err != nil {
-		return nil, fmt.Errorf("stripe wiring: construction refused (class: %s port)", leg)
-	}
-	return port, nil
+	return acct, nil
 }
 
 // isCiphertextAtPlaintextSeam reports whether a seam value is empty or

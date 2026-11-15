@@ -369,3 +369,58 @@ func TestStripeWiringIngestWebhookSeam(t *testing.T) {
 		t.Fatalf("expected ErrUnhandledWebhookEvent, got %v", err)
 	}
 }
+
+func TestStripeWiringPlatformSiblingPorts(t *testing.T) {
+	t.Setenv("APP_ENV", "dev")
+	t.Setenv("CSPRNG_STRIPE_DEV_WIRE", "1")
+
+	// The platform leg constructs the deposit port AND the sibling
+	// credentialing + subscription ports over the SAME hop — never a
+	// second platform instance, never a second credential pass.
+	counting := &countingUnwrapperForWire{inner: goodFakeUnwrapper()}
+	wired, err := WireStripe(context.Background(), testWireRequest(counting))
+	if err != nil {
+		t.Fatalf("expected construction, got %v", err)
+	}
+	if wired.Platform == nil || wired.PlatformCredentialing == nil || wired.PlatformSubscriptions == nil {
+		t.Fatal("platform leg must carry the deposit, credentialing and subscription ports")
+	}
+	// One custody pass per account: the tenant leg unwraps exactly two
+	// paths and the platform leg exactly two — never more, even though
+	// the platform account carries three thin ports.
+	if got := counting.calls; got != 4 {
+		t.Fatalf("unwrap calls = %d, want exactly 4 (2 per account — siblings share the hop)", got)
+	}
+	// The tenant leg carries its deposit port only; no tenant sibling
+	// port exists anywhere in the wired result.
+	if wired.Tenant == nil {
+		t.Fatal("tenant deposit port missing")
+	}
+
+	// Zero-state remains fail-closed: flag absent ⇒ no construction,
+	// no unwrap, all ports nil, and the zero value compares equal.
+	t.Setenv("CSPRNG_STRIPE_DEV_WIRE", "")
+	countingZero := &countingUnwrapper{}
+	zero, err := WireStripe(context.Background(), testWireRequest(countingZero))
+	if err != nil {
+		t.Fatalf("expected honest no-op, got %v", err)
+	}
+	if zero != (StripeWired{}) {
+		t.Fatal("zero StripeWired must carry no ports, sibling or otherwise")
+	}
+	if countingZero.calls != 0 {
+		t.Fatalf("unwrap seam called %d times without the opt-in", countingZero.calls)
+	}
+}
+
+// countingUnwrapperForWire counts unwrap calls while delegating to an
+// inner fake — used to prove the sibling ports share one custody pass.
+type countingUnwrapperForWire struct {
+	inner fakeUnwrapper
+	calls int
+}
+
+func (c *countingUnwrapperForWire) Unwrap(ctx context.Context, path string) (string, error) {
+	c.calls++
+	return c.inner.Unwrap(ctx, path)
+}
