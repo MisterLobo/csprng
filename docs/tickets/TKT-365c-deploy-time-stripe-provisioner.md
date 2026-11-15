@@ -184,6 +184,7 @@ Owed at close; nothing has been run yet (draft — no implementation exists). Co
 | manifest carrier consumer code (if 365d not yet landed) | `ManifestStore`/`VerdictStore` seams + in-test fakes; **no carrier committed** — see decision log (seam-only disposition) | `4b4eeeba8` |
 | policy artefact (`infrastructure/catalogue/artefacts.(csv|yaml|json)` candidate at dispatch; owner product+backend-dev; exact location ruled at dispatch) | **does not exist at this HEAD and was not created** (owner product; prod sha-pins it once it lands) | n/a (not created — carrier format pinned to JSON-parseable `artefacts.json` for this build) |
 | `scripts/gate-amount-class-diff.mjs` | amount-class diff gate v1; fail-closed with no baseline (demonstrated block) | `770eb79c3` |
+| `docs/runbooks/provision-catalog.md` | operator runbook (env contract, mode/custody/pin contract, artefact contract, refusal-class glossary, troubleshooting incl. your `dev_venue_missing` run) | `f4d48cc80` |
 | this file + `docs/sessions/2026-11-15.md` | lifecycle rows per gate | as landed |
 
 ## Risks / open questions
