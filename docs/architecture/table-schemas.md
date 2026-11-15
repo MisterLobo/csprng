@@ -12,6 +12,7 @@ Postgres (one Percona instance, all tenants share the same cluster)
 │
 ├── public                              # Shared platform tables
 │   ├── tenants                         # Platform-known tenants
+│   ├── plans                           # Platform-global value-free plan registry (presence, never price)
 │   ├── platform_config                 # Global feature flags, version info
 │   ├── keycloak_mappings              # Keycloak realm/role mappings (phase 2)
 │   ├── regions                        # Deployment regions
@@ -65,6 +66,19 @@ Platform-known tenants. Created by B1 platform admin via provisioning (first B2 
 | `created_at` | `TIMESTAMPTZ` |                                       |
 | `deleted_at` | `TIMESTAMPTZ` | NULL if not deleted                   |
 
+### `public.plans`
+
+Platform-global, value-free plan registry (TKT-365b, ADR-012d D1 / ADR-012e D1; migration `000050_plan_registry`). One row per paying-only plan key — exactly `pro`, `scale`, `enterprise-monthly`, `enterprise-annual` (byte-equal, lower-case, hyphenated, ASCII; the bare key `enterprise` is never minted; ADR-012e D-16). `public.tenants.plan` stays the pointer; `public.plans` is the row authority — it answers existence/lifecycle/presence, **never** price. Created and seeded only by the deploy/migration-time Go-first chain (seed idempotent — `INSERT … ON CONFLICT (plan_key) DO NOTHING`); never by a runtime mint; no `tenant_id`; no RLS (N/A by construction, not by exemption).
+
+| Column         | Type          | Notes                                                                   |
+| -------------- | ------------- | ----------------------------------------------------------------------- |
+| `plan_key`     | `TEXT PRIMARY KEY` | Opaque, closed-enum-bound identity                              |
+| `status`       | `TEXT NOT NULL DEFAULT 'active'` | Tokens exactly `active` \| `retired`; no CHECK at DDL |
+| `retired_at`   | `TIMESTAMPTZ` | NULL while active; retired rows are never deleted                     |
+| `price_present` | `BOOLEAN NOT NULL DEFAULT false` | Presence signal — never a number-shaped type; `true` only under the deploy-time provisioner (ADR-012d D3) |
+
+Value-free is absolute: no price/currency/amount/cadence/interval/period/tier/SKU/unit_amount cell may ever exist in this table (fail-closed gate: `apps/core/internal/models/plans_valuefree_test.go`).
+
 ### `public.platform_config`
 
 Global feature flags and platform version info. Read-only to tenants.
@@ -105,8 +119,8 @@ All tables below live in the tenant's schema. No `tenant_id` column — isolatio
 CREATE TABLE tenant_{tid}.bookings (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     org_id          TEXT NOT NULL,
-    consumer_id     TEXT NOT NULL,
-    provider_id     TEXT NOT NULL,
+    consumer_id     UUID NOT NULL,
+    provider_id     UUID NOT NULL,
     session_id     UUID NOT NULL,
     status         TEXT NOT NULL,           -- slot|hold|confirm|cancel|no-show
     idempotency_key TEXT UNIQUE,            -- prevents duplicate holds/confirms
@@ -146,8 +160,8 @@ Live session records. One per confirmed booking.
 CREATE TABLE tenant_{tid}.sessions (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     booking_id          UUID NOT NULL REFERENCES tenant_{tid}.bookings(id),
-    provider_id         TEXT NOT NULL,
-    consumer_id        TEXT NOT NULL,
+    provider_id         UUID NOT NULL,
+    consumer_id        UUID NOT NULL,
     status             TEXT NOT NULL,       -- lobby|live|ended
     lobby_entered_at   TIMESTAMPTZ,
     live_started_at    TIMESTAMPTZ,
@@ -166,19 +180,23 @@ CREATE INDEX ON tenant_{tid}.sessions (consumer_id);
 
 ```sql
 CREATE TABLE tenant_{tid}.providers (
-    id              TEXT PRIMARY KEY,        -- e.g. p_9f3k
-    org_id          TEXT,                  -- NULL for independent providers
-    display_name    TEXT NOT NULL,
-    status          TEXT NOT NULL,         -- active|inactive|suspended
-    kyc_status      TEXT NOT NULL DEFAULT 'pending',
-    credentials     JSONB NOT NULL DEFAULT '[]',
+    id                   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    slug                 TEXT UNIQUE NOT NULL,
+    org_id               TEXT,                -- NULL for independent providers
+    display_name         TEXT NOT NULL,
+    status               TEXT NOT NULL,       -- active|inactive|suspended
+    kyc_status           TEXT NOT NULL DEFAULT 'pending',
+    credentials          JSONB NOT NULL DEFAULT '[]',
+    pubkey               BYTEA NOT NULL DEFAULT '[]',
+    wrapped_privkey      BYTEA NOT NULL DEFAULT '[]',
     -- L1 provider wrap fetch columns (TKT-125f, ADR-026 §6; R5a-adjacent
     -- registry row 7 wrap served by FetchWrappedKeys, never opened
     -- server-side). All nullable BYTEA, no DEFAULT (ADR-026 S7 :353).
     wrapped_privkey_nonce BYTEA,     -- 12 B CSPRNG per wrap, non-secret
     kek_salt             BYTEA,     -- 32 B CSPRNG per provider, non-secret (HKDF-SHA256 salt)
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+    default_schedule_id  UUID,                -- coexistence; R5 retirement deferred
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE INDEX ON tenant_{tid}.providers (org_id);
@@ -267,7 +285,7 @@ Provider availability windows. Not yet held.
 ```sql
 CREATE TABLE tenant_{tid}.slots (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    provider_id     TEXT NOT NULL,
+    provider_id     UUID NOT NULL,
     org_id          TEXT NOT NULL,
     start_time      TIMESTAMPTZ NOT NULL,
     end_time        TIMESTAMPTZ NOT NULL,
@@ -290,8 +308,8 @@ CREATE TABLE tenant_{tid}.holds (
     slot_id             UUID NOT NULL REFERENCES tenant_{tid}.slots(id),
     booking_id          UUID,                               -- filled on confirm
     idempotency_key     TEXT UNIQUE,
-    provider_id         TEXT NOT NULL,
-    consumer_id         TEXT NOT NULL,
+    provider_id         UUID NOT NULL,
+    consumer_id         UUID NOT NULL,
     org_id              TEXT NOT NULL,
     expires_at          TIMESTAMPTZ NOT NULL,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -308,7 +326,7 @@ CREATE TABLE tenant_{tid}.payments (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     booking_id      UUID NOT NULL REFERENCES tenant_{tid}.bookings(id),
     org_id          TEXT NOT NULL,
-    consumer_id     TEXT NOT NULL,
+    consumer_id     UUID NOT NULL,
     amount          NUMERIC(12,2) NOT NULL,
     currency        TEXT NOT NULL,
     status          TEXT NOT NULL,       -- pending|charged|refunded|failed
@@ -329,7 +347,7 @@ CREATE INDEX ON tenant_{tid}.payments (consumer_id);
 ```sql
 CREATE TABLE tenant_{tid}.payouts (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    provider_id     TEXT NOT NULL,
+    provider_id     UUID NOT NULL,
     org_id          TEXT NOT NULL,
     payment_id      UUID NOT NULL REFERENCES tenant_{tid}.payments(id),
     amount          NUMERIC(12,2) NOT NULL,
@@ -371,7 +389,7 @@ CREATE INDEX ON tenant_{tid}.envelopes (creator_id);
 ```sql
 CREATE TABLE tenant_{tid}.provider_embeddings (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    provider_id     TEXT NOT NULL REFERENCES tenant_{tid}.providers(id),
+    provider_id     UUID NOT NULL REFERENCES tenant_{tid}.providers(id),
     purpose         TEXT NOT NULL,         -- e.g. service_description|availability_description
     embedding       vector(768) NOT NULL, -- dimension varies by model
     model_version   TEXT NOT NULL,

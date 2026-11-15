@@ -1,6 +1,6 @@
 # DB Schema ERD (current, Mermaid)
 
-- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column)
+- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column; refreshed 2026-11-16, TKT-365b/000050 — value-free `public_plans` registry, new entity)
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
@@ -183,6 +183,12 @@ erDiagram
         TIMESTAMPTZ migrated_at "NN"
         TEXT comment "NN"
     }
+    public_plans {
+        TEXT plan_key PK
+        TEXT status "NN, DEFAULT 'active', tokens exactly active|retired (no CHECK at DDL)"
+        TIMESTAMPTZ retired_at "NULL while active"
+        BOOL price_present "NN, DEFAULT false; presence signal, never a number"
+    }
 
     public_tenants ||--o{ public_memberships : "FK CASCADE"
     public_tenants ||--o{ public_invitations : "FK CASCADE"
@@ -231,6 +237,19 @@ Notes on the public group:
   because it is real DDL in 000001 present in every database — excluding it
   would under-document the public schema; marked infra so nobody mistakes
   it for a domain table.
+- `public_plans` (000050, TKT-365b; ADR-012d D1 / ADR-012e D1): the
+  value-free, platform-global plan registry — exactly the four paying-only
+  keys ruled 2026-11-15 (`pro`, `scale`, `enterprise-monthly`,
+  `enterprise-annual`; byte-equal, lower-case, hyphenated, ASCII; the bare
+  key `enterprise` is never minted). `price_present` is a presence-only
+  BOOLEAN — never a number, never an amount, never a currency; every seed
+  row ships `false` (the flip to `true` is provisioner-only, ADR-012d D3).
+  No amount/currency/cadence/tier/SKU/interval/period/unit_amount cell may
+  ever exist here (value-free gate: `internal/models/plans_valuefree_test.go`).
+  Platform-global: no `tenant_id`, no RLS (N/A by construction, not by
+  exemption), no relations to tenant models. `public.tenants.plan` stays
+  the pointer; `public.plans` is the row authority — it can answer
+  existence/lifecycle/presence, never price.
 
 ## Tenant schemas (`tenant_{slug}`)
 

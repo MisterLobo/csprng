@@ -141,6 +141,12 @@ func PublicModels() []any {
 		// because no tenant exists when B1 issues it, and it cannot
 		// live in public.invitations (tenant_id NOT NULL there).
 		(*PendingAdminInvite)(nil),
+		// TKT-365b (ADR-012d D1 / ADR-012a D1+D3): the value-free
+		// platform plan registry. Platform-global, no tenant_id, no
+		// relations to tenant models, no mint/hook paths — rows are
+		// created only by the migration-time chain that carries this
+		// registration (000050_plan_registry pair, same commit).
+		(*Plan)(nil),
 	}
 }
 
