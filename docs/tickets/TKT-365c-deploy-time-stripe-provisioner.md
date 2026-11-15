@@ -126,6 +126,7 @@ A **single-process, one-shot, deploy-time provisioner** exists and is the only t
 | 2026-11-15 | **DESIGN PASS — entry shape, package, digest byte layout, and the four-subject decision map; pinned before any production code** | **Entry class:** `apps/core/cmd/provision-catalog` (cobra family like `cmd/migrate`/`cmd/provision-slug`; two subcommands `provision` and `reconcile` — one shared verify engine, never two code paths; a deploy-time one-shot, env-guarded, never importable from `Run()`, never registered in the app composition, never on a request path). **Package:** `apps/core/internal/catalogprovision` (production code) with the fake-client suite in-package. **Digest (row 1 disposition — proposed token `stripe-catalog-digest-v1`):** iterate fields in FIXED order `StrVersion, Kind, ObjectID, Livemode, Active, ProductRef, Interval, IntervalCount, Currency, UnitAmount, MetadataPlanKey, StableHandle`; each field renders to ASCII/UTF-8 bytes — strings verbatim (UTF-8), `UnitAmount`/`IntervalCount` as decimal ASCII of the int64/int, booleans as `true`/`false`, `Kind` as `product` or `price`; every field is emitted as `uint32 big-endian length prefix` followed by its raw bytes (length 0 for absent/empty — Products carry empty `Interval`/`IntervalCount`/`Currency`/`UnitAmount`/`ProductRef`/`MetadataPlanKey`); concat; `SHA-256` of the concatenation; lowercase hex, 64 chars. `CanonicalProjection.Digest()` exposes exactly this; never raw provider JSON, never `LastResponse`, never ids in logs. **§Map — (i) artefact digest:** token `stripe-catalog-digest-v1`, format above; (ii) stable handle (row 2 disposition — proposed): one handle class uniformly — Stripe metadata marker `catalog_handle` on all five artefact objects PLUS Stripe-native `lookup_key` on the four Prices equal to the same handle string; handles `catalog_product_pro` · `catalog_product_scale` · `catalog_product_enterprise` (Products) and `catalog_price_pro` · `catalog_price_scale` · `catalog_price_enterprise-monthly` · `catalog_price_enterprise-annual` (Prices); lookup = Prices by `lookup_keys[]` (zero or one match, more = duplicate fail) / Products by Product-search on `metadata['catalog_handle']` (same rule); handle is lookup-only, never fused into runtime `plan_key`; (iii) manifest carrier (row 3 disposition — seam-only, see next row); (iv) reconciler cadence (row 5 disposition — proposed default `every deploy + 6h TTL`, NOT wired, flagged to backend-lead + devops-lead for the dispatch ruling; values undecided here). **Livemode pins:** construction mode prod ⇒ expectation `Livemode=true`; dev ⇒ `false`; asserted per mode in the suite. **Mode-detection enforcement (A1, inherited security-fold obligation):** decided BEFORE custody construction — normalize `ENV` and `APP_ENV` (lower+trim; the strictest signal wins — prod if EITHER detects) against `prod\|production\|staging` or an explicit `--release-mode` ⇒ prod posture (dev flag inert, never consulted); `development\|dev\|test\|local` ⇒ dev posture ONLY with `CSPRNG_STRIPE_DEV_WIRE=1` AND both dev env names present; anything missing or ambiguous ⇒ refusal by class, non-zero exit, ZERO Stripe calls, custody never constructed; refusal names the class only, zero location/host echo. **Plan-facing flags:** none — no feature flag, no per-tenant input, no arbitrary input admitted in prod. **Parser (row 5-adjacent, accepted carrier pin):** JSON pinned from the ruled {CSV, YAML, JSON} acceptable set — stdlib-only, `DisallowUnknownFields`, closed five-key row schema, exactly four rows, keys closed to the four enum values, UTF-8 validated, `unit_amount` integer minor units > 0, `interval` ∈ {`month`,`year`} × `interval_count` = 1, `metadata.plan_key` byte-equals the row key, fail-closed ⇒ non-zero exit before any Stripe call; YAML refused (indirect-only dep), CSV refused (typed-int ambiguity). **Skipped-AC risks:** public.plans/presence-flip concrete bindings ship as seams only (365b dependency) — the CLI refuses with class `plans_source_unbound` until 365b binds by reference; AC12 honesty bars held (Status stays `open`; no AC ticked; no venue; no `.env` read; `apps/web` untouched); the bypass lane and the ops cadence hunk untouched; no audit action class minted (row (9) disposition — see next row). | Digest token picked by the build (rejected: inventing v2, rejected: leaving `vN` literal in shipped code); `lookup_key`-plus-marker over a pure metadata-marker-only handle (rejected: loses the indexed Price lookup; rejected: lookup_key on Products — Stripe does not carry one); same-entry subcommands over a sibling binary (rejected: two verify code paths); `ENV`+`APP_ENV` strictest-wins (rejected: single-signal detection — a prod-lean staging value in one signal must not slip a dev posture). |
 | 2026-11-15 | **DESIGN PASS — manifest carrier, release pin, two-phase orchestration, and the remaining not-decided dispositions; no ADR edited, no migration hand-derived** | **Manifest carrier (row 3 disposition — SEAM-ONLY in this slice):** `ManifestStore` = `ManifestReader` (consumed later by 365d) + `ManifestWriter` (provisioner only) over a value-free `ManifestEntry{PlanKey, Digest, Status, CheckedAt, ExpiresAt}` (digest + timestamps only; **never a raw ObjectID** — AC10's spirit end-to-end); the concrete table carrier (migration pair `000050` + Bun model + `PublicModels()` registration + same-commit `schema-erd.md` refresh + `UNIQUE(plan_key)` + TTL index + migration-provisioned sentinel/unverified rows, never `tenant_template`, per ADR-012d D-14 and database-lead's advisory) is **NOT hand-derived here** — a new-table SQL pair must be drafted with/by database-lead; the dependency is recorded explicitly: 365b/365d own the carrier; neither this ticket nor 365d may reach a deploy rehearsal without it; R2 race (two schemas for one carrier) avoided by reference adoption, not duplication. `ReconcilerVerdictReader` + verdict-writer seams (`UNIQUE(plan_key)` + TTL semantics when DB-backed) land here as interfaces with in-memory suite fakes only. **Not-decided dispositions 1–5, 8–9:** (1) digest token `stripe-catalog-digest-v1` + byte format per the prior row — proposed, owner backend-lead to ratify at review; (2) handle = `catalog_handle` marker + `lookup_key` on Prices, `catalog_*` literals per the prior row — owner backend-dev (this build), ratified at review; (3) carrier = seam-only above — owner backend-dev + database-lead, concrete carrier owed at 365b/365d; (4) dispatch mechanism class (k8s Job / CI step / helm hook) — **NOT decided; left for the deploy ruling** (owner backend-lead+devops-lead; this ticket ships the step, not the pipeline); (5) reconciler cadence/TTL — proposed default `every deploy + 6h TTL` note only; values NOT wired here; flagged to backend-lead+devops-lead at wiring; (8) licenses — **no new dependencies at all** (JSON via stdlib; stripe-go v87.1.0, cobra, godotenv already in-module; no new tool class pulled); (9) audit action class — **NOT minted**; the verdict-persisted event emits nothing to the platform carrier in this build; mask-only tuples ride a local `AuditSink` seam (structured single-line stderr JSON: `tenant_id=n/a=platform`, `plan_key-or-unresolved`, `verdict`, `drift-class`, trace identity — zero amounts/ids/keys); a verdict class enters only by this build's QA review plus a named security ruling, never by this build; **A9 note:** the release/tag-pinned digest carrier at this HEAD is the env NAME `CSPRNG_CATALOG_RELEASE_SHA256` (a name, not a secret; never logged) — prod verifies `sha256(input bytes)` against it, mismatch or ABSENT ⇒ non-zero exit before any Stripe call; **no git tag and no CODEOWNERS exist at HEAD**, so at this HEAD prod cannot pass the pin check by construction — recorded honestly, AC9 fixture (c) is the designed behavior; the pin's first real value is owed at the first release tag (release-lane act). **A1 enforcement point:** mode detection runs BEFORE custody construction (class-only refusal; zero Stripe calls; no host/location echo) — fixture (d) owes green in this build. **Two-phase orchestration (recorded decision):** phase 1 verifies/creates ALL artefacts with zero flips; phase 2 persists manifests in key order; phase 3 flips `price_present` per key in the same order — any failure anywhere ⇒ **zero flips** (strongest reading of AC6); per-key order verify → manifest persist → flip is preserved for the fake call-order assertion. **Amount-class diff gate:** `scripts/gate-amount-class-diff.mjs` ships with this build — no release-tag baseline exists at HEAD ⇒ the gate exits non-zero (demonstrated block, recorded in the build; **never a green-pass**); not wired into `.husky/pre-commit` (it would red every commit at this HEAD); CI wiring is the deploy ruling's act; wiring into a deploy step is 365c-follow-on per the dispatch review. **Custody config audit (step 2, read-only):** `apps/core/internal/config` pins intact at this HEAD (`PlatformStripeAPIKeyPathPinned=secret/data/stripe/platform/api-key`, `PlatformStripeWebhookSecretPathPinned=.../webhook-secret`, `PlatformStripeAccountRefPinned=platform-saas`, dev env names unchanged) and `platform_stripe_wiring.go` construction pattern unchanged — no drift found; nothing absorbed, nothing improvised. **Manifest value-freeness:** rows carry digest + `plan_key` + `checked_at`/`status` + `expires_at` only — never a raw ObjectID, never an amount. **Entry behavior at this HEAD:** with no 365b binding registered the CLI refuses with class `plans_source_unbound`, exit non-zero, zero Stripe calls — honest zero-state, not a bypass. | Hand-deriving the 000050 pair alone (rejected — violates Go-first chain ownership split; database-lead co-owns new-table shape); artifact-file manifest carrier (rejected — incompatible with 365d's migration-provisioned boot-gate carrier pin); wiring the gate into pre-commit (rejected — blocks every commit at a zero-tag HEAD; never green-passes); hardcoding the four amounts as a second truth (rejected — the sha256-pinned policy artefact + amount-class gate are the controls; a second hard truth is drift waiting); emitting mask-only tuples into `platform_audit_log` with an invented action class (rejected — classes mint by named ruling only; seam-only emission recorded). |
 | 2026-11-15 | **BUILD LANDED — engine + suite + entry + fail-closed gate land in `4b4eeeba8` / `c3a63a32a` / `770eb79c3`; full `core:test` is RED at this HEAD for pre-existing failures outside this slice; ACs NOT ticked; Status stays `open`** | **Gates run, not claimed:** `gofmt` clean · `go vet ./...` clean (module-wide, exit 0) · `go test ./internal/catalogprovision/ -count=1` ⇒ `ok … 67.3% coverage` (≥60% bar met for the new package) · `go tool staticcheck -checks SA1019` on both touched packages ⇒ exit 0 · AC1 grep `api.stripe.com|stripe.com|sk_(live\|test)_[A-Za-z0-9]` over the two cut pathspecs ⇒ exit 1 (zero hits) · `node scripts/gate-amount-class-diff.mjs` at this zero-tag HEAD ⇒ exit 1 with the fail-closed block (demonstrated; also functionally verified in a throwaway repo: doc-only diff ⇒ exit 0; amount-class diff ⇒ exit 1 naming the changed cells) · pre-commit gates PASS at all three commits (doc-integrity REGRESSION=0; uniqueness PASS; atomic-commit PASS). **`npx nx run core:test` is exit 1 at this HEAD — pre-existing, never caused by and never fixed by this slice** (untracked new packages cannot perturb tracked tests; this slice flips no tracked production code outside its own paths): default-config red spans `core/cmd/admin` · `core/cmd/backfill-pii` · `core/internal/authz` · `core/internal/models` (`provider_activation_outbox.go:35` declares `TenantID` — committed at HEAD `1e366e0bd`, untouched here; refuses the rbac-rls §3.1 pin) · `core/internal/db` · `core/internal/server` (`tenant_db_opener_test.go:70` — refuses the 5432 nx-gate venue this repo provisions, demands `:15432`) · `core/internal/pipeline` — venue-class and HEAD-structural, both outside this slice; `internal/catalogprovision` ⇒ `ok` in the same run. The 15432 override likewise refuses at venue tests (the override arms a schema-empty venue — `15432/csprngtest` carries only `tenants`). **No AC ticked; no Status flip; no ADR edited; no venue touched; no `.env` read; nothing pushed; `apps/web` untouched; bypass lane and `ops` cadence hunk untouched.** The two ruling-ledger items still owed at close: (a) code review (team lead, `A` floor) + security custody pass; (b) the 365b/365d carrier landing — this build ships seam-only and lists the dependency, it does not carry the 000050 pair. | Fixing other lanes' red to force `core:test` green (rejected — another lane's scope; ProviderActivationOutbox is a models-lane structural defect vs rbac-rls §3.1, not this ticket's); ticking ACs here (rejected — QA/close ticks with evidence); creating the missing release tag to make the amount-class gate green (rejected — never this lane's act; the block is the obligation). |
+| 2026-11-15 | **FIX FOLD — QA-stage A-floor fix set landed; stale Files-touched carrier cell superseded by addition; Status stays open; no AC ticked** | QA-stage code review (backend-lead, A floor) returned REQUESTED-CHANGES at HEAD `d34f2d66e`; the untainted-A fix set is landed in `99082708` (gofmt alignment hunk, `reconcile_test.go`), `8d9ae024` (entry `Env` now `os.Getenv("ENV")` — no `development` default, so an unambiguously-missing mode signal refuses by class: A1 inherited ADR-012e security-fold obligation, detection BEFORE custody construction; plus the kind-guard `p.Type != ""` conjunct dropped at both sites — `verify.go` `verifyPrice` and `verifyProduct` — the review-discovered latent fail-open on the kind axis closed by deleting both conjuncts, no waiver recorded), and `0743b4fa` (AC9 fixture (d) wired at the entry — `apps/core/cmd/provision-catalog/main_test.go`, table-driven, stdlib only, stderr captured via `os.Pipe`; class tokens + non-nil errors asserted only; no seam widened, no fake call-log asserted; cases (i)–(v) green). **The stale Files-touched carrier cell this row names: the policy-artefact row in `## Files touched (TKT-365c)` whose Change cell reads “does not exist at this HEAD and was not created”** (`docs/tickets/TKT-365c-deploy-time-stripe-provisioner.md:185` at this fold’s HEAD) — superseded by addition: `infrastructure/catalogue/artefacts.json` landed as the user-requested sample at `d34f2d66e`; the prod pin still names sha256 of the **released** file, which at this HEAD does not exist (zero tags). The cell stands as record, never rewritten. Re-gate outputs pasted under `## Fix evidence` below — gofmt -l empty on the touched paths; `go vet ./...` exit 0; coverage ≥60% (67.3% / 62.9%); `gate-amount-class-diff.mjs` still exits 1 (demonstrated block, never green-passed — CI wiring remains the deploy ruling’s act). Row-5 disposition note carried to close: `defaultVerdictTTLHours=6` remains an unruled proposed default — owed at close by backend-lead + devops-lead, not this fold. | Rewriting the stale cell in place (rejected — cells are record; corrections by addition only); ticking ACs or flipping Status (rejected — QA/close acts); green-passing the amount-class gate (rejected — the block is the obligation); widening seams or asserting the fake call-log from package main (rejected — brief bar); treating the non-existent `./activity` re-gate line as executable (rejected — reported as a surprise in `## Fix evidence`; the module-wide run is pasted instead). |
 
 ## Acceptance criteria
 
@@ -210,3 +211,119 @@ Owed at close; nothing has been run yet (draft — no implementation exists). Co
 ## Refs
 
 - [ADR-012d](../adr/ADR-012d-platform-stripe-catalog-provisioning.md) · [ADR-012e](../adr/ADR-012e-enterprise-standard-cadence-artefacts.md) (accepted `34f9de52`) · [ADR-012a](../adr/ADR-012a-plan-registry-and-subscription-mechanics.md) · [ADR-047](../adr/ADR-047-stripe-port-family.md) · ADR-047a — the provisioner's family-membership sibling under ADR-047 (in cut at fold 2026-11-15; acceptance is the user's alone; never cited as landed) · [TKT-316g](TKT-316g-first-admin-payment-credentialing.md) (custody rulings) · [TKT-365](TKT-365-platform-stripe-catalog-family.md) · [TKT-365b](TKT-365b-plan-registry-public-plans.md) · [TKT-365d](TKT-365d-boot-readonly-catalog-gate.md) · `docs/sessions/2026-11-15.md` · `docs/tickets/README.md`
+
+## Fix evidence (QA code-review fix fold; folded 2026-11-16T00:00+0800 — gate evidence captured 2026-11-15T23:48–23:52+0800)
+
+QA-stage code review (backend-lead, `A` floor) returned **REQUESTED-CHANGES** at HEAD `d34f2d66e`. The untainted-`A` fix set is landed in this fold's commits: `99082708` (fix 1, gofmt) · `8d9ae024` (fixes 2 + 4, two one-line C fixes) · `0743b4fa` (fix 3, AC9 fixture (d) at the entry) · this docs fold. Status stays `open`; no AC ticked; no ADR edited; no README/DAG/index edits; nothing pushed; the bypass lane, the ops cadence hunk, `apps/web`, and all other tickets' files untouched; ADRs byte-frozen.
+
+### Fixes applied
+
+1. **G fix (gofmt).** `apps/core/internal/catalogprovision/reconcile_test.go:310` — one alignment hunk (`"FindProductByHandle":  true,`). `gofmt -w` applied; `gofmt -l` on the touched paths prints nothing. Commit `99082708`.
+2. **C fix (A1 pinned, inherited ADR-012e security-fold obligation — unambiguously-missing ⇒ refuse).** `apps/core/cmd/provision-catalog/main.go` `modeInput` — `Env: config.GetEnv("ENV", "development")` ⇒ `Env: os.Getenv("ENV")`. One line; `os` already imported. The entry-level refusal class now fires when `ENV` is unset with `APP_ENV=development` (fixture (d) case (ii), green). Commit `8d9ae024`.
+3. **E fix (AC9 fixture (d) wiring — the security-fold “Enforcement point: before custody construction” bar, this ticket's A1 row).** New `apps/core/cmd/provision-catalog/main_test.go` (package `main`) — table-driven, stdlib only, no new dependencies, no seam widened, no fake call-log asserted. stderr captured via `os.Pipe` swap (no repo seam existed in package main). Cases: (i) both unset ⇒ `mode_unambiguously_missing`; (ii) `APP_ENV=development`, `ENV` unset ⇒ `mode_unambiguously_missing` (the A1 gap the review pinned); (iii) `ENV=APP_ENV=qa` (unruled dev-lean; `ENV=qa` alone trips the missing-signal branch first — both-qa mirrors the internal suite's ambiguous fixture) ⇒ `mode_ambiguous`; (iv) `ENV=staging` ⇒ prod posture proceeds past mode resolution and refuses at `VerifyReleasePin` with `release_pin_absent` (`CSPRNG_CATALOG_RELEASE_SHA256=""` injected so the pre-check refuses — asserts the class string); (v) `ENV=development APP_ENV=development CSPRNG_STRIPE_DEV_WIRE=development` ⇒ `dev_optin_missing`. Asserts class tokens + non-nil errors only. Commit `0743b4fa`.
+4. **C fix (review-discovered fail-open on the kind axis; two sites, one conjunct each).** `apps/core/internal/catalogprovision/verify.go:45` and `:89` — the `p.Type != ""` conjunct dropped; the condition is now `if exp.Kind != "" && p.Type != exp.Kind`. Both conjuncts deleted per the review's recommendation; no waiver recorded. Commit `8d9ae024`.
+
+### Re-gate — all outputs verbatim (2026-11-15)
+
+`gofmt -l` (touched paths):
+
+```
+$ gofmt -l cmd/provision-catalog internal/catalogprovision
+(no output)   # exit 0
+```
+
+Note — module-wide `gofmt -l .` is NOT empty: a pre-existing `apps/core` gofmt backlog outside this slice's paths (TKT-212 class; e.g. `cmd/admin/b1_test.go`, `internal/authz/*`, `internal/models/tenant.go`, `internal/server/*` …). None of the listed paths is in this slice; none appears in this fold's commits (`99082708` · `8d9ae024` · `0743b4fa`). Not this lane's scope; not fixed here.
+
+`go vet ./...`:
+
+```
+$ go vet ./...
+(no output)   # exit 0 (module-wide)
+```
+
+`go test` both packages with coverage:
+
+```
+$ go test ./internal/catalogprovision/ ./cmd/provision-catalog/ -count=1 -coverprofile=cover.out
+ok  	github.com/csprng/core/internal/catalogprovision	0.014s	coverage: 67.3% of statements
+ok  	github.com/csprng/core/cmd/provision-catalog	0.011s	coverage: 62.9% of statements
+
+$ go tool cover -func=cover.out   # tail
+…
+apps/core/internal/catalogprovision/verify.go:35:	verifyPrice		96.0%
+apps/core/internal/catalogprovision/verify.go:79:	verifyProduct	61.5%
+…
+total:		(statements)		66.9%
+```
+
+≥60% bar met (67.3% / 62.9% / 66.9% total).
+
+`go tool staticcheck -checks SA1019` both packages:
+
+```
+$ go tool staticcheck -checks SA1019 ./internal/catalogprovision/ ./cmd/provision-catalog/
+(no findings)   # exit 0
+```
+
+AC1 grep (expect zero hits / exit 1):
+
+```
+$ grep -rnE 'api\.stripe\.com|stripe\.com|sk_(live|test)_[A-Za-z0-9]' --include='*.go' apps/core/cmd/provision-catalog apps/core/internal/catalogprovision
+(no output)   # grep exit: 1 — zero hits
+```
+
+Amount-class diff gate (must BLOCK; never green-passed):
+
+```
+$ node scripts/gate-amount-class-diff.mjs
+gate-amount-class-diff: BLOCKED — no git tag baseline exists; the amount-class diff gate cannot certify anything.
+  (fail-closed by design: backend-lead at-dispatch condition, 2026-11-15; ADR-012e Deferred D-5)
+  A missing baseline is a block, never a green pass.
+# exit 1 — expected; CI/deploy wiring is the deploy ruling's act, never this lane's
+```
+
+Full-module `go test ./... -count=1` — exit 1 (as at the build-LANDED fold, pre-existing venue/structural reds; never caused by and never fixed by this slice; no failing package references `internal/catalogprovision` or `cmd/provision-catalog` — grep clean):
+
+```
+ok  github.com/csprng/core/internal/catalogprovision	0.045s
+ok  github.com/csprng/core/cmd/provision-catalog	0.051s
+FAIL	github.com/csprng/core/cmd/admin		9.235s
+FAIL	github.com/csprng/core/cmd/backfill-pii	2.098s
+FAIL	github.com/csprng/core/internal/authz		16.954s
+FAIL	github.com/csprng/core/internal/db		0.019s
+FAIL	github.com/csprng/core/internal/journey	0.113s
+FAIL	github.com/csprng/core/internal/models	6.696s
+FAIL	github.com/csprng/core/internal/pipeline	4.077s
+FAIL	github.com/csprng/core/internal/s5campaign	0.052s
+FAIL	github.com/csprng/core/internal/s5split	0.005s
+FAIL	github.com/csprng/core/internal/seed		4.381s
+FAIL	github.com/csprng/core/internal/server	16.899s
+```
+
+Cause evidence, spot-checked: `internal/s5split` and `internal/s5campaign` — every failing test refuses with `no rehearsal venue named — set CSPRNG_RLS_TEST_DATABASE_URL and CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1 (the disposable scratch Postgres on 15432)`; `internal/seed` — `role "csprng_rls_test" does not exist (SQLSTATE 42704)`; `internal/journey` — nil-pointer panic in `TestCreatePaymentSetupIntentOutOfWindowRefuses` (payments setup-intent path, untouched by this slice). Note honestly: this run widens the build-LANDED row's named red set by four packages (`internal/journey` · `internal/s5campaign` · `internal/s5split` · `internal/seed`) — all venue-class in this environment (`CSPRNG_RLS_TEST_DATABASE_URL` unset; 15432 venue not armed here), none references this slice's packages; none was touched, and the build-LANDED row stands as record, never rewritten.
+
+Entry-level refusal now exercises green:
+
+```
+$ go test ./cmd/provision-catalog/ -count=1 -v
+--- PASS: TestProvisionRefusesModeByClassAtEntry (0.00s)
+    --- PASS: .../both_unset
+    --- PASS: .../APP_ENV=development_ENV_unset
+    --- PASS: .../ENV=APP_ENV=qa_unruled_dev-lean
+    --- PASS: .../ENV=staging_prod_pin_absent
+    --- PASS: .../dev_wiring_flag_not_1
+```
+
+### The `./activity` suite line — surprise, reported, not routed around
+
+No `./activity` package, directory, or suite exists anywhere in this workspace (searched `apps/core`, `scripts/`, `docs/`; only unrelated CUDA `cupti_activity` headers under `.venv` trees). The re-gate instruction could not be executed as written; the module-wide `go test ./... -count=1` run is pasted above as the in-full result instead. If `./activity` denotes something else (a lane-local alias, a scripted suite elsewhere), it is named nowhere this lane can find — flagged for the dispatcher rather than improvised.
+
+### Row-5 disposition note (routed to close, not ruled here)
+
+`defaultVerdictTTLHours=6` remains an unruled proposed default (reconciler cadence/TTL). Carried to close as a note: disposition owed at close by **backend-lead + devops-lead** — explicitly not ruled in this fold.
+
+### Foreign change in the tree (not this slice; never staged)
+
+`apps/core/cmd/provision-catalog/main.go` carries an uncommitted `godotenv` hunk (the import and `_ = godotenv.Load()` in `main()`) that predates this fold and is **not part of the fix set**. It was left in the working tree, unstaged, and appears in none of this fold's commits (fix 2 committed only the `Env:` line via a filtered patch; the foreign hunk stays unstaged for its owner).
+
+Honesty bars held: Status stays `open`; no AC ticked; no ADR edited; nothing pushed; `apps/web` untouched; the amount-class gate blocks by design; the bypass lane and the ops cadence hunk untouched; no audit action class minted.
