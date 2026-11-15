@@ -446,6 +446,21 @@ func (p *StripeSubscriptionPort) CancelSubscription(ctx context.Context, req Can
 	return CancelSubscriptionResult{SubscriptionRef: canceled.ID, Status: status}, nil
 }
 
+// ResolveSellablePrice is the read-only corroboration the confirm-time
+// seam consumes (TKT-316g, ADR-012a D5/D6): the plan cell must resolve to
+// exactly one active sellable Price whose metadata.plan_key equals it.
+// It returns the deterministic resolution refusal verbatim
+// (ErrPlanPriceUnresolved / ErrPlanPriceAmbiguous /
+// ErrPlanPriceMetadataMismatch), never a guess and never a mutation. It is
+// deliberately NOT part of the ruled four-verb SubscriptionPort interface:
+// only the concrete Stripe port exposes this corroboration, and only the
+// composition wiring seam consumes it (never a handler, never a per-request
+// path).
+func (p *StripeSubscriptionPort) ResolveSellablePrice(ctx context.Context, planKey string) error {
+	_, err := p.resolveSellablePrice(ctx, planKey)
+	return err
+}
+
 // SubscriptionStatus reads the mapped provider state through the
 // closed vocabulary. Unknown provider states are a deterministic
 // error, never a fabricated port status.

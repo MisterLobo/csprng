@@ -497,3 +497,52 @@ func TestSubscriptionAccountMatrixNoKeyBleed(t *testing.T) {
 		}
 	}
 }
+
+// --- confirm-time corroboration (ResolveSellablePrice, TKT-316g) -----------
+
+func TestResolveSellablePriceCorroboration(t *testing.T) {
+	ctx := context.Background()
+	mk := func(t *testing.T, body string) *StripeSubscriptionPort {
+		t.Helper()
+		_, hc := stubClient(t, func(r recordedRequest) stubResponse {
+			if r.Method == "GET" && r.Path == "/v1/prices/search" {
+				return stubResponse{status: 200, body: body}
+			}
+			return stubResponse{status: 500, body: stripeErrBody("api_error", "must not reach a mutation")}
+		})
+		acct, err := NewAccount(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: hc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		port, err := NewSubscriptionPort(acct)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return port
+	}
+
+	t.Run("exactly one corroborates", func(t *testing.T) {
+		port := mk(t, priceSearchHitBody("price_0001", "Pro", true))
+		if err := port.ResolveSellablePrice(ctx, "Pro"); err != nil {
+			t.Fatalf("exactly one active sellable Price must corroborate, got %v", err)
+		}
+	})
+	t.Run("zero refuses unresolved", func(t *testing.T) {
+		port := mk(t, priceSearchMissBody())
+		if err := port.ResolveSellablePrice(ctx, "Pro"); !errors.Is(err, ErrPlanPriceUnresolved) {
+			t.Fatalf("zero hits must be ErrPlanPriceUnresolved, got %v", err)
+		}
+	})
+	t.Run("multiple refuses ambiguous", func(t *testing.T) {
+		port := mk(t, `{"object":"search_result","data":[{"id":"price_a","object":"price","active":true,"metadata":{"plan_key":"Pro"}},{"id":"price_b","object":"price","active":true,"metadata":{"plan_key":"Pro"}}],"has_more":false}`)
+		if err := port.ResolveSellablePrice(ctx, "Pro"); !errors.Is(err, ErrPlanPriceAmbiguous) {
+			t.Fatalf("multiple hits must be ErrPlanPriceAmbiguous, got %v", err)
+		}
+	})
+	t.Run("metadata mismatch refuses", func(t *testing.T) {
+		port := mk(t, priceSearchHitBody("price_0001", "Scale", true))
+		if err := port.ResolveSellablePrice(ctx, "Pro"); !errors.Is(err, ErrPlanPriceMetadataMismatch) {
+			t.Fatalf("stale-indexed row must refuse on mismatch, got %v", err)
+		}
+	})
+}
