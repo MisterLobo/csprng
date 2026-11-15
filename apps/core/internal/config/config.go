@@ -42,7 +42,49 @@ type Config struct {
 	// CSPRNG_DEFAULT_TENANT_SLUG through the house GetEnv helper.
 	// Empty (the default) means no boot backfill.
 	DefaultTenantSlug string
+	// PlatformStripeAccountRef is the opaque, account-class reference
+	// for the platform ordinary Stripe instance (TKT-316g custody
+	// ruling 3). Exactly "platform-saas" in every venue: not a tenant
+	// id, not a key, not PII. A fixed default, never env-overridable.
+	PlatformStripeAccountRef string
+	// PlatformStripeAPIKeyPath is the platform-ordinary Transit/KV path
+	// for the platform Stripe API key (TKT-316g custody ruling 2,
+	// user-authorised verbatim). A fixed path, never a value and never
+	// env-overridable.
+	PlatformStripeAPIKeyPath string
+	// PlatformStripeWebhookSecretPath is the platform-ordinary
+	// Transit/KV path for the platform Stripe webhook secret
+	// (TKT-316g custody ruling 2, user-authorised verbatim). A fixed
+	// path, never a value and never env-overridable.
+	PlatformStripeWebhookSecretPath string
 }
+
+// PlatformStripe* are the pinned, user-authorised platform-leg custody
+// facts (TKT-316g 2026-11-15 custody rulings, Implementation details
+// §13). Names and paths only — never a value, ever.
+const (
+	// PlatformStripeAccountRefPinned is the exact AccountRef every
+	// venue carries for the platform ordinary Stripe instance.
+	PlatformStripeAccountRefPinned = "platform-saas"
+	// PlatformStripeAPIKeyPathPinned is the exact prod OpenBao path for
+	// the platform Stripe API key (platform-ordinary material only).
+	PlatformStripeAPIKeyPathPinned = "secret/data/stripe/platform/api-key"
+	// PlatformStripeWebhookSecretPathPinned is the exact prod OpenBao
+	// path for the platform Stripe webhook secret (platform-ordinary
+	// material only).
+	PlatformStripeWebhookSecretPathPinned = "secret/data/stripe/platform/webhook-secret"
+	// DevStripeSecretKeyEnv, DevStripeWebhookSecretEnv and
+	// DevStripePublishableKeyEnv are the dev-only venue names for
+	// the platform leg (custody ruling 1). Names only — never
+	// values; the gitignored apps/core/.env may carry them; never
+	// committed, never logged, never audited. Core never reads
+	// DevStripePublishableKeyEnv: the publishable key is a
+	// frontend Payment Element concern, not a server-side
+	// credential.
+	DevStripeSecretKeyEnv      = "STRIPE_SECRET_KEY"
+	DevStripeWebhookSecretEnv  = "STRIPE_WH_SECRET"
+	DevStripePublishableKeyEnv = "STRIPE_PUBLISHABLE_KEY"
+)
 
 // LoadConfig returns a new Config populated from environment variables.
 func LoadConfig() *Config {
@@ -79,6 +121,14 @@ func LoadConfig() *Config {
 		// TKT-262a: the default tenant slug for the dev boot
 		// auto-backfill. Empty means no boot backfill.
 		DefaultTenantSlug: GetEnv("CSPRNG_DEFAULT_TENANT_SLUG", ""),
+		// TKT-316g platform-leg custody: fixed, user-authorised
+		// values — never read from the environment. Dev-only env
+		// names (names only, never values) are read exclusively in
+		// the server wiring seam (internal/server), never here and
+		// never inside internal/payments.
+		PlatformStripeAccountRef:        PlatformStripeAccountRefPinned,
+		PlatformStripeAPIKeyPath:        PlatformStripeAPIKeyPathPinned,
+		PlatformStripeWebhookSecretPath: PlatformStripeWebhookSecretPathPinned,
 	}
 }
 

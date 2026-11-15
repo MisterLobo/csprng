@@ -271,11 +271,13 @@ type Deps struct {
 	// plus the ordinary SaaS PlanConfirm binding from the platform leg.
 	// Nil means construction is not exercised and the journey service
 	// keeps its fail-closed defaults — the honest backend-absent state.
-	// The request must be assembled by the caller from an explicit,
-	// authorized venue (custody paths + account refs); no Stripe secret
-	// path is read from the environment by this seam, and at this HEAD
-	// no config route supplies one — production passes nil until the
-	// platform credential venue is ruled (see TKT-316g wiring report).
+	// The request is assembled by Run() from the pinned platform-leg
+	// custody venue (TKT-316g, 2026-11-15 custody rulings): prod always
+	// binds the two user-authorised Transit paths, dev may populate the
+	// two dev-only env names — names only, never values, never
+	// committed. The pinned WireStripe guard order is unchanged (prod
+	// refuses before the dev opt-in is consulted), and RunWithDeps never
+	// assembles one itself — tests inject directly.
 	StripeWireRequest *StripeWireRequest
 
 	// Cache, when non-nil, injects the pooled Valkey rate-limit
@@ -384,6 +386,15 @@ func Run(ctx context.Context) {
 	initLogger()
 	deps := Deps{}
 	deps.Cache = buildCacheCounter(ctx, cfg)
+	// TKT-316g custody: assemble the platform-leg Stripe venue at boot
+	// when one exists. Prod binds the two user-authorised Transit paths
+	// (never env, regardless of CSPRNG_STRIPE_DEV_WIRE — and the pinned
+	// WireStripe guard still refuses construction in a prod process
+	// before the dev opt-in is consulted). Dev assembles only when both
+	// dev-only env names are present, and construction stays behind the
+	// pinned dev opt-in. Absent or misconfigured custody stays nil —
+	// the honest fail-closed default; the process still starts.
+	deps.StripeWireRequest = assemblePlatformStripeWireRequest(cfg, nil)
 	RunWithDeps(ctx, cfg, deps)
 }
 
@@ -1439,9 +1450,15 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// anything else leaves the fail-closed defaults untouched (a nil
 	// PlanConfirm selects FailClosedPlanConfirmSeam — every confirm
 	// refuses, no verdict is fabricated). A refusal is class-named in the
-	// warn line, never a value. At this HEAD no config route supplies
-	// the platform credential venue, so production passes a nil request
-	// and the fail-closed defaults stand.
+	// warn line, never a value.
+	// Run() assembles the platform-leg custody venue (TKT-316g custody
+	// rulings) and passes it through deps.StripeWireRequest: dev binds
+	// the dev venue when the names are present and the pinned opt-in is
+	// set; a prod process always assembles the Transit-bound request but
+	// the pinned guard refuses construction before the opt-in is
+	// consulted; absent custody stays nil — the fail-closed defaults
+	// stand. RunWithDeps itself never assembles one; tests inject
+	// directly.
 	if ok, werr := wireStripeJourney(ctx, journeySvc, deps.StripeWireRequest); werr != nil {
 		log.Warn("server: stripe wiring refused; journey payment path stays fail-closed", zap.Error(werr))
 	} else if !ok {

@@ -19,12 +19,11 @@ import (
 //   - Construction happens only through WireStripe, at process startup,
 //     at the composition root. Never from a handler, never lazily on
 //     first money movement, never at package init (this file has none).
-//   - The first statements of WireStripe pin the guard order:
-//     (1) a prod env process refuses construction with a loud, non-nil
-//     error naming the guard class only — regardless of the dev opt-in;
-//     (2) the dev opt-in must be exactly "1", otherwise construction is
-//     not exercised and the honest backend-absent state stands
-//     (StripeWired{}, nil) with every consumer on its fail-closed
+//   - Guard order (pinned): (1) a prod env process refuses construction
+//     with a loud, non-nil error naming the guard class only — regardless
+//     of the dev opt-in; (2) the dev opt-in must be exactly "1", otherwise
+//     construction is not exercised and the honest backend-absent state
+//     stands (StripeWired{}, nil) with every consumer on its fail-closed
 //     default. The opt-in is never consulted in a prod env process.
 //   - Instances are built through the composed seam: payments.NewAccount
 //     followed by the thin ports it carries — once per account, at
@@ -38,9 +37,14 @@ import (
 //     hop; they are never logged, persisted, returned, or stored on any
 //     struct that outlives the call. The unwrap error is never wrapped:
 //     refusals name the credential class only, never a value.
+//   - A request carrying no tenant-leg field at all constructs the
+//     platform leg alone (TKT-316g platform-leg custody); a tenant leg
+//     is never derived from platform material, and no tenant port is
+//     minted in that mode.
 //   - This file is the only file in this package that reads the two
 //     environment variables involved in the gate, and reads nothing
-//     else from the environment.
+//     else from the environment. The platform custody venue itself
+//     (env names / Transit paths) is bound in platform_stripe_wiring.go.
 //   - The refund bridge (StripeRefundBridge) is inert at this altitude:
 //     it refuses every call and is retired only by replacement at a
 //     capture lane's own dispatch. The saga's money seam stays unset
@@ -120,6 +124,16 @@ type StripeWired struct {
 // the platform leg second; if either leg refuses — including a platform
 // sibling-port refusal after the platform deposit port built — nothing
 // is wired.
+//
+// Platform-standalone mode (TKT-316g, platform-leg custody rulings):
+// when the request carries NO tenant-leg field at all (ref, key path,
+// webhook path all blank) the tenant leg is not constructed and only
+// the platform leg is wired — the platform ordinary account may stand
+// alone, and a tenant leg is never derived from platform material. The
+// platform leg remains all-or-nothing (hop → deposit + credentialing +
+// subscription ports over one custody pass). A request with ANY
+// tenant-leg field set is the pre-existing dual-leg all-or-nothing
+// construction, unchanged.
 func WireStripe(ctx context.Context, req StripeWireRequest) (StripeWired, error) {
 	// First statements — pinned order: prod env refusal precedes the
 	// dev opt-in read. Do not reorder.
@@ -132,13 +146,20 @@ func WireStripe(ctx context.Context, req StripeWireRequest) (StripeWired, error)
 	if req.Unwrap == nil {
 		return StripeWired{}, errStripeWiringNoUnwrapSeam
 	}
-	tenantHop, err := newStripeAccount(ctx, req.Unwrap, "tenant", req.TenantAccountRef, req.TenantAPIKeyPath, req.TenantWebhookPath)
-	if err != nil {
-		return StripeWired{}, err
-	}
-	tenant, err := payments.NewDepositPort(tenantHop)
-	if err != nil {
-		return StripeWired{}, errors.New("stripe wiring: construction refused (class: tenant port)")
+	tenantTouched := strings.TrimSpace(req.TenantAccountRef) != "" ||
+		strings.TrimSpace(req.TenantAPIKeyPath) != "" ||
+		strings.TrimSpace(req.TenantWebhookPath) != ""
+	tenant := (*payments.StripePort)(nil)
+	if tenantTouched {
+		tenantHop, err := newStripeAccount(ctx, req.Unwrap, "tenant", req.TenantAccountRef, req.TenantAPIKeyPath, req.TenantWebhookPath)
+		if err != nil {
+			return StripeWired{}, err
+		}
+		built, err := payments.NewDepositPort(tenantHop)
+		if err != nil {
+			return StripeWired{}, errors.New("stripe wiring: construction refused (class: tenant port)")
+		}
+		tenant = built
 	}
 	platformHop, err := newStripeAccount(ctx, req.Unwrap, "platform", req.PlatformAccountRef, req.PlatformAPIKeyPath, req.PlatformWebhookPath)
 	if err != nil {
