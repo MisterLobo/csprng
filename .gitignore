@@ -74,3 +74,7 @@ infrastructure/certs/
 *-setup.bin
 opaque-setup.bin
 /.automigrate/
+# Stray Go build binaries — local artifacts from direct `go build` runs (not tracked)
+apps/core/core
+apps/core/admin
+apps/core/provision-catalog
