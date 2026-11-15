@@ -145,9 +145,11 @@ type Service struct {
 	// writes (in-memory seam; production persists to the audit log).
 	PolicyAudit *TenancyAuditSink
 	// PlanConfirm is the ADR-012a confirm-time sanity seam. nil selects
-	// the fail-closed production binding (FailClosedPlanConfirmSeam,
-	// branch (ii)); tests inject a stub transport exercising the full
-	// D8 matrix.
+	// the fail-closed default (FailClosedPlanConfirmSeam) — every
+	// confirm refuses; the composition root sets the ordinary SaaS
+	// binding (OrdinarySaaSPlanConfirm) only when the platform sibling
+	// ports were constructed through the wiring seam (TKT-316g); tests
+	// inject a stub transport exercising the full D8 matrix.
 	PlanConfirm PlanConfirmSeam
 	// PlanAudit is the mask-only TenantPlanConfirmed(Failed) carrier.
 	// It is emitted STRICTLY BEFORE the tenant-record write; an

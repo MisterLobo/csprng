@@ -242,7 +242,9 @@ func TestSavePaymentMethodHappyPathMaskOnlyProjection(t *testing.T) {
 	if !res.Saved {
 		t.Fatal("Saved=false on the happy path")
 	}
-	// Plan + status untouched; pm stored; subscription_id untouched (nil).
+	// Plan + status untouched; pm stored; subscription_id persisted by
+	// the fire (ruling 4 — the subscription anchor is the one additional
+	// write this RPC is authorized to make).
 	row := mustTenant(t, f, "save-happy")
 	if row.Plan != "Pro" {
 		t.Fatalf("plan mutated: %q", row.Plan)
@@ -253,8 +255,8 @@ func TestSavePaymentMethodHappyPathMaskOnlyProjection(t *testing.T) {
 	if row.PaymentMethodID == nil || *row.PaymentMethodID != "pm_card_001" {
 		t.Fatalf("payment_method_id = %v", row.PaymentMethodID)
 	}
-	if row.SubscriptionID != nil {
-		t.Fatal("save leg stored subscription_id — NO OTHER FIELDS PATCHED pin violated")
+	if row.SubscriptionID == nil || *row.SubscriptionID != "sub_test_4242" {
+		t.Fatalf("subscription_id = %v, want sub_test_4242 (ruling 4 — anchor persisted on create)", row.SubscriptionID)
 	}
 	d := row.Detail()
 	if !d.PaymentMethodPresent {
@@ -313,6 +315,11 @@ func TestSavePaymentMethodReEntrySwapsNeverSecondCreate(t *testing.T) {
 	if swap.SubscriptionRef != "sub_existing_4242" || swap.IdempotencyKey != "save-key-2" {
 		t.Fatalf("swap = %+v", swap)
 	}
+	// Ruling 4: the swap re-persists the (unchanged) anchor — the row
+	// still carries the existing subscription, never a second one.
+	if anchor := mustTenant(t, f, "save-reentry").SubscriptionID; anchor == nil || *anchor != "sub_existing_4242" {
+		t.Fatalf("subscription_id = %v, want sub_existing_4242 (anchor preserved on swap)", anchor)
+	}
 }
 
 func TestSavePaymentMethodReplayRecordedAckNoSecondFire(t *testing.T) {
@@ -356,8 +363,14 @@ func TestSavePaymentMethodUnsellablePlanRefusal422(t *testing.T) {
 	}
 	// The pm is stored before the fire — deterministic refusal, no
 	// silent success, no inferred plan, no default.
-	if row := mustTenant(t, f, "save-unsellable"); row.PaymentMethodID == nil {
+	row := mustTenant(t, f, "save-unsellable")
+	if row.PaymentMethodID == nil {
 		t.Fatal("pm must be stored before the fire")
+	}
+	// A refused fire writes no subscription anchor — the row knows
+	// nothing of a subscription that was never created.
+	if row.SubscriptionID != nil {
+		t.Fatalf("subscription_id = %v, want nil after a refused fire", row.SubscriptionID)
 	}
 }
 

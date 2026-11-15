@@ -24,11 +24,16 @@
 //     confirm writes it (ADR-012a D-12 ruling, activation-time); a
 //     cell with no sellable Price fail-closes the fire — never a
 //     default, never an inference.
-//   - NO other tenant-row field is patched: payment_method_id +
-//     UpdatedAt only. The subscription id is NOT persisted here (the
-//     pin is exact: stores the pm id, patches nothing else); re-entry
-//     is keyed off the row's subscription_id once a persistence writer
-//     exists elsewhere in the family.
+//   - the ONLY tenant-row fields patched are payment_method_id,
+//     tenants.subscription_id and UpdatedAt (2026-11-15 dispatch-corrections
+//     ruling 4: the subscription anchor is the one additional write —
+//     the 'stores the pm id and patches nothing else' pin is superseded by
+//     addition for the subscription anchor only). The anchor is written
+//     when the fire creates or swaps the subscription; without it the
+//     re-entry attach/swap rule is unreachable at runtime (a mid-save
+//     reload could force a second CreateSubscription, duplicating the
+//     subscription/charge — exactly what the B2 idempotency pin exists to
+//     prevent).
 //   - Neither RPC emits audit rows. The charge rides the ADR-012a D8
 //     TenantPlanConfirmed/Failed pair at the confirm seam (the
 //     activation confirm, admitPlanConfirm) — minting pm-save audit
@@ -209,14 +214,17 @@ func (s *Service) CreatePaymentSetupIntent(ctx context.Context, sess *authz.Boot
 }
 
 // SavePaymentMethod stores the confirmed pm id on the tenant row
-// (mask-only thereafter; NO other fields patched), then fires the
-// ordinary SaaS subscription against the plan cell read back from the
-// tenant record: attach/swap (UpdateSubscriptionPlan) when a
-// subscription already anchors the row, create otherwise — never a
-// second subscription on re-entry. The caller key rides both legs and
-// the attach/swap leg carries it as Stripe's request-level
+// (mask-only thereafter), then fires the ordinary SaaS subscription
+// against the plan cell read back from the tenant record:
+// attach/swap (UpdateSubscriptionPlan) when a subscription already
+// anchors the row, create otherwise — never a second subscription on
+// re-entry. When the fire creates or swaps a subscription, the returned
+// anchor is persisted on tenants.subscription_id (the ONE additional
+// write ruling 4 authorizes) with UpdatedAt. The caller key rides both
+// legs and the attach/swap leg carries it as Stripe's request-level
 // Idempotency-Key; it never enters metadata or logs; neither the
-// client secret nor the pm id is ever logged.
+// client secret nor the pm id is ever logged, and the subscription
+// anchor is never logged either.
 func (s *Service) SavePaymentMethod(ctx context.Context, sess *authz.BootstrapSession, slug, paymentMethodID, idemKey string) (SavePaymentMethodResponse, error) {
 	var empty SavePaymentMethodResponse
 	t, err := s.paymentSession(ctx, sess, slug)
@@ -257,9 +265,12 @@ func (s *Service) SavePaymentMethod(ctx context.Context, sess *authz.BootstrapSe
 		return empty, paymentBackendUnavailable("")
 	}
 
-	// Store the pm id — the ONE field (plus UpdatedAt) this RPC may
-	// write. Re-reads of the row project payment_method_present from
-	// here; the raw id never crosses a boundary.
+	// Store the pm id. Plus UpdatedAt, this is the pre-fire anchor write;
+	// tenants.subscription_id is persisted separately below, once the
+	// fire returns it (ruling 4 — the subscription anchor is the one
+	// additional write this RPC is authorized to make). Re-reads of the
+	// row project payment_method_present from here; the raw id never
+	// crosses a boundary.
 	t.PaymentMethodID = &pmID
 	t.UpdatedAt = s.clock()
 	if err := s.Tenants.Update(ctx, t); err != nil {
@@ -273,23 +284,44 @@ func (s *Service) SavePaymentMethod(ctx context.Context, sess *authz.BootstrapSe
 		return empty, paymentBackendUnavailable("")
 	}
 	subRef, hasSub := paymentRefSelection(t)
+	var subAnchor string
 	if hasSub {
-		_, err = s.Subscriptions.UpdateSubscriptionPlan(ctx, payments.UpdateSubscriptionPlanRequest{
+		res, uerr := s.Subscriptions.UpdateSubscriptionPlan(ctx, payments.UpdateSubscriptionPlanRequest{
 			SubscriptionRef:  subRef,
 			PlanKey:          t.Plan,
 			PaymentMethodRef: pmID,
 			IdempotencyKey:   key,
 		})
+		if uerr != nil {
+			return empty, paymentFireError(uerr)
+		}
+		subAnchor = res.SubscriptionRef
 	} else {
-		_, err = s.Subscriptions.CreateSubscription(ctx, payments.CreateSubscriptionRequest{
+		res, cerr := s.Subscriptions.CreateSubscription(ctx, payments.CreateSubscriptionRequest{
 			CustomerRef:      cust.CustomerRef,
 			PlanKey:          t.Plan,
 			PaymentMethodRef: pmID,
 			IdempotencyKey:   key,
 		})
+		if cerr != nil {
+			return empty, paymentFireError(cerr)
+		}
+		subAnchor = res.SubscriptionRef
 	}
-	if err != nil {
-		return empty, paymentFireError(err)
+	// 2026-11-15 dispatch-corrections ruling 4: persist the subscription
+	// anchor when the fire created or swapped the subscription. The write
+	// touches only tenants.subscription_id (+ UpdatedAt) — no other
+	// tenant-row field is authorized. If the anchor cannot be persisted
+	// the save reports failure honestly (503): the subscription exists at
+	// Stripe, but the row does not know it — a retry with the same caller
+	// key rides the request-level Idempotency-Key and replays rather
+	// than duplicates the subscription. The anchor is never logged.
+	if ref := strings.TrimSpace(subAnchor); ref != "" {
+		t.SubscriptionID = &ref
+		t.UpdatedAt = s.clock()
+		if err := s.Tenants.Update(ctx, t); err != nil {
+			return empty, paymentBackendUnavailable("")
+		}
 	}
 
 	out := SavePaymentMethodResponse{Saved: true}
