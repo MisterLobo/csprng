@@ -27,7 +27,8 @@ jest.mock('next/navigation', () => ({
 import WelcomePage from './welcome/page';
 import OrganizationPage from './organization/page';
 import TeamPage from './team/page';
-import BillingPage from './billing/page';
+// The billing import lives behind ./billing/page.spec.tsx since the
+// TKT-316g read-only conversion (ruling 3) superseded this Slice-A pin.
 import SettingsPage from './settings/page';
 import CompletePage from './complete/page';
 
@@ -110,22 +111,9 @@ describe('tenant-onboard pages (TKT-316a)', () => {
     expect(calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
   });
 
-  it('billing disables the plan select and renders no card inputs', async () => {
-    const calls = installFetch(() => jsonResponse(200, TENANT));
-    mockSearch = 'slug=demo-org';
-    const { container } = render(<BillingPage />);
-    const select = (await screen.findByLabelText('Plan')) as HTMLSelectElement;
-    expect(select.value).toBe('Pro');
-    expect(select.disabled).toBe(true);
-    expect(container.querySelector('input')).toBeNull();
-    const saveButton = screen.getByRole('button', {
-      name: /Save plan/,
-    }) as HTMLButtonElement;
-    expect(saveButton.disabled).toBe(true);
-    fireEvent.click(saveButton);
-    expect(calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
-  });
-
+  // The read-only conversion (TKT-316g re-cut, ruling 3) removed the
+  // plan re-selection face this Slice-A test pinned; the binding bars
+  // now live in ./billing/page.spec.tsx.
   it('settings renders timezone, currency, and website read-only', async () => {
     const calls = installFetch(() => jsonResponse(200, TENANT));
     mockSearch = 'slug=demo-org';

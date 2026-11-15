@@ -1,48 +1,45 @@
 'use client';
 
 /**
- * Tenant-admin onboard billing (TKT-316a Slice A). Plan selection
- * only; a plan change is effective next cycle.
+ * Tenant-admin onboard billing — READ-ONLY (TKT-316g re-cut, ruling 3).
+ *
+ * The plan was pinned by the operator at /onboarding before any
+ * tenant-admin arrived. This page renders that pin as text and offers
+ * nothing to select, change, or re-confirm: no select, no radio, no
+ * checkbox, no button, no link. This module performs no plan-mutating
+ * request of any kind — the single granting path stays with the
+ * operator lane, and money moves only at /tenant-onboard/payment.
  */
 
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { tenantJourneyApi, type TenantDetail } from '@/lib/tenant-journey/api';
 import { handleTenantJourneyError } from '@/lib/session-error';
-import { PLAN_OPTIONS, type PlanValue } from '@/lib/tenant-journey/validation';
-import { PRECONFIGURED_READONLY } from '@/lib/preconfigured';
 import {
   wzAlert,
   wzAlertError,
   wzAlertInfo,
-  wzAlertSuccess,
   wzBody,
-  wzBtn,
-  wzBtnPrimary,
   wzContainer,
   wzField,
   wzHeader,
   wzHeaderSub,
   wzHeaderTitle,
   wzHelp,
-  wzInput,
   wzLabel,
   wzPage,
 } from '@/app/onboarding/wizard-ui';
 
-const STUB_NOTICE =
-  'SaaS wiring stub — no subscription is created and nothing is sent anywhere. TKT-316m wires the attach/swap seam.';
+const READONLY_NOTICE =
+  'Billing is read-only: the plan was pinned by your administrator before your invite was sent. The SaaS billing surface ships with the first-admin payment gate (TKT-316g); no plan can be selected or changed here.';
 
 function BillingInner() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams.get('slug') ?? '';
   const [tenant, setTenant] = useState<TenantDetail | null>(null);
-  const [plan, setPlan] = useState<PlanValue>('Pro');
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
 
   const load = useCallback(async () => {
     if (!slug) {
@@ -57,9 +54,6 @@ function BillingInner() {
     try {
       const detail = await tenantJourneyApi.getTenant(slug);
       setTenant(detail);
-      if ((PLAN_OPTIONS as readonly string[]).includes(detail.plan)) {
-        setPlan(detail.plan as PlanValue);
-      }
     } catch (err) {
       const handled = handleTenantJourneyError(err, router);
       if (handled.outcome === 'redirect') return;
@@ -73,24 +67,6 @@ function BillingInner() {
     void load();
   }, [load]);
 
-  async function onSave() {
-    if (!tenant) return;
-    setSaving(true);
-    setError(null);
-    setSaved(false);
-    try {
-      const updated = await tenantJourneyApi.patchTenant(slug, { plan });
-      setTenant(updated);
-      setSaved(true);
-    } catch (err) {
-      const handled = handleTenantJourneyError(err, router);
-      if (handled.outcome === 'redirect') return;
-      setError(handled.message);
-    } finally {
-      setSaving(false);
-    }
-  }
-
   return (
     <div className={wzPage}>
       <div className={wzContainer}>
@@ -99,18 +75,13 @@ function BillingInner() {
           <p className={wzHeaderSub}>
             {tenant
               ? `${tenant.name} · ${tenant.slug} · status: ${tenant.status}`
-              : 'Confirm or change your plan.'}
+              : 'The operator-pinned plan for this tenant.'}
           </p>
         </div>
         <div className={wzBody}>
           {error ? (
             <div className={`${wzAlert} ${wzAlertError}`} role="alert">
               {error}
-            </div>
-          ) : null}
-          {saved ? (
-            <div className={`${wzAlert} ${wzAlertSuccess}`} role="status">
-              Plan saved. Changes are effective next cycle.
             </div>
           ) : null}
           {loading ? (
@@ -122,61 +93,21 @@ function BillingInner() {
               Loading your plan…
             </div>
           ) : tenant ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void onSave();
-              }}
-            >
+            <>
               <div className={wzField}>
-                <label className={wzLabel} htmlFor="billing-plan">
-                  Plan
-                </label>
-                <select
-                  id="billing-plan"
-                  className={wzInput}
-                  value={plan}
-                  onChange={(e) => setPlan(e.target.value as PlanValue)}
-                  disabled={PRECONFIGURED_READONLY}
-                >
-                  {PLAN_OPTIONS.map((option) => (
-                    <option key={option} value={option}>
-                      {option}
-                    </option>
-                  ))}
-                </select>
-                <p className={wzHelp}>Plan changes are effective next cycle.</p>
+                <span className={wzLabel}>Plan</span>
+                <p className="m-0 text-lg font-semibold">{tenant.plan}</p>
+                <p className={wzHelp}>
+                  Pinned by your administrator. This page is read-only — the
+                  plan cannot be changed here.
+                </p>
               </div>
-              <p>Pre-configured by your administrator — read-only for now.</p>
-              <button
-                type="submit"
-                className={`${wzBtn} ${wzBtnPrimary}`}
-                disabled={PRECONFIGURED_READONLY || saving}
-              >
-                {saving ? 'Saving…' : 'Save plan'}
-              </button>
-            </form>
-          ) : null}
-          {tenant ? (
-            <div className={wzField}>
-              <div className={`${wzAlert} ${wzAlertInfo}`} role="status">
-                {STUB_NOTICE}
+              <div className={wzField}>
+                <div className={`${wzAlert} ${wzAlertInfo}`} role="status">
+                  {READONLY_NOTICE}
+                </div>
               </div>
-              <button
-                type="button"
-                className={`${wzBtn} ${wzBtnPrimary}`}
-                disabled
-                aria-disabled
-                title="The SaaS attach/swap seam is not wired (TKT-316m)."
-              >
-                Wire SaaS billing (stub)
-              </button>
-              <p className={wzHelp}>
-                Button becomes live when the attach/swap seam lands at the
-                consuming slice&rsquo;s dispatch — no subscription is created
-                and no credential is ever handled on this page.
-              </p>
-            </div>
+            </>
           ) : null}
         </div>
       </div>
