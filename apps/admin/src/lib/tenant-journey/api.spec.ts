@@ -420,20 +420,50 @@ describe('tenant-admin-calls-never-send-authorization (TKT-352c)', () => {
   });
 
   // Literal snapshot of the exported verb set — drift fails loud.
+  // TKT-316g adds createPaymentSetupIntent + savePaymentMethod
+  // additively; this list moves only with a contract-visible change.
   it('pins the literal exported verb set of the tenantJourneyApi object', () => {
     expect(Object.keys(tenantJourneyApi).sort()).toEqual(
       [
         'completeTenant',
         'createInvitation',
+        'createPaymentSetupIntent',
         'createTenant',
         'getStatus',
         'getTenant',
         'listInvitations',
         'patchTenant',
         'retryTenant',
+        'savePaymentMethod',
         'slugAvailable',
       ].sort(),
     );
+  });
+
+  it('TenantJourneyApi_NeverSendsAuthorization keeps its ban over the payment verbs', async () => {
+    const paymentLeg: Array<[string, () => Promise<unknown>]> = [
+      [
+        'createPaymentSetupIntent',
+        () => tenantJourneyApi.createPaymentSetupIntent('acme'),
+      ],
+      [
+        'savePaymentMethod',
+        () => tenantJourneyApi.savePaymentMethod('acme', 'pm_synthetic_123'),
+      ],
+    ];
+
+    for (const [, run] of paymentLeg) {
+      const fetchMock = installFetch();
+      await run();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      const headers = init.headers as Record<string, string>;
+      expect(headers['Authorization']).toBeUndefined();
+      for (const [key, value] of Object.entries(headers)) {
+        expect(key).not.toBe('Authorization');
+        expect(value).not.toContain('Bearer');
+      }
+    }
   });
 
   it('TenantJourneyApi_NeverSendsAuthorization', async () => {
@@ -514,5 +544,152 @@ describe('tenant-admin-calls-never-send-authorization (TKT-352c)', () => {
       const headers = init.headers as Record<string, string>;
       expect(headers['Authorization']).toBe('Bearer bootstrap-token-test');
     }
+  });
+});
+
+describe('payment save-intent transport (TKT-316g)', () => {
+  const realFetch = global.fetch;
+
+  function setCsrfCookie(token: string): void {
+    document.cookie = `${CSRF_COOKIE_NAME}=${token}; Path=/`;
+  }
+
+  function clearCsrfCookie(): void {
+    document.cookie = `${CSRF_COOKIE_NAME}=; Max-Age=0; Path=/`;
+  }
+
+  afterEach(() => {
+    global.fetch = realFetch;
+    jest.restoreAllMocks();
+    clearCsrfCookie();
+  });
+
+  it('createPaymentSetupIntent posts to the scoped setup-intent path carrying the caller key verbatim', async () => {
+    setCsrfCookie('csrf-token-setup');
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, { client_secret: 'seti_test_secret_synthetic' }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    const out = await tenantJourneyApi.createPaymentSetupIntent('acme', {
+      idempotencyKey: 'stable-key-1',
+    });
+    expect(out.client_secret).toBe('seti_test_secret_synthetic');
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/v1/tenants/acme/payment/setup-intent');
+    expect(init.method).toBe('POST');
+    const headers = init.headers as Record<string, string>;
+    expect(headers['Idempotency-Key']).toBe('stable-key-1');
+    expect(headers['X-CSRF-Token']).toBe('csrf-token-setup');
+    expect(headers['Authorization']).toBeUndefined();
+    expect(init.credentials).toBe('same-origin');
+    expect(JSON.parse(init.body as string)).toEqual({});
+    // No pm reference rides the setup-intent call.
+    expect(init.body as string).not.toContain('payment_method_id');
+  });
+
+  it('savePaymentMethod posts the pm reference inbound only, key rides the same stable key', async () => {
+    setCsrfCookie('csrf-token-save');
+    const fetchSpy = jest.fn(async () => jsonResponse(200, { saved: true }));
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    const out = await tenantJourneyApi.savePaymentMethod(
+      'acme',
+      'pm_synthetic_123',
+      { idempotencyKey: 'stable-key-1' },
+    );
+    expect(out.saved).toBe(true);
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/v1/tenants/acme/payment/save-method');
+    expect(init.method).toBe('POST');
+    const headers = init.headers as Record<string, string>;
+    expect(headers['Idempotency-Key']).toBe('stable-key-1');
+    expect(headers['X-CSRF-Token']).toBe('csrf-token-save');
+    expect(headers['Authorization']).toBeUndefined();
+    expect(JSON.parse(init.body as string)).toEqual({
+      payment_method_id: 'pm_synthetic_123',
+    });
+  });
+
+  it('setup-intent and save-method share one stable key across a retry of the same attempt', async () => {
+    const fetchSpy = jest.fn(async (url: string) => {
+      if (url.endsWith('/setup-intent')) {
+        return jsonResponse(200, {
+          client_secret: 'seti_test_secret_synthetic',
+        });
+      }
+      return jsonResponse(200, { saved: true });
+    });
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    const stableKey = 'attempt-key-9';
+    await tenantJourneyApi.createPaymentSetupIntent('acme', {
+      idempotencyKey: stableKey,
+    });
+    await tenantJourneyApi.savePaymentMethod('acme', 'pm_synthetic_123', {
+      idempotencyKey: stableKey,
+    });
+    for (const call of fetchSpy.mock.calls) {
+      const [, init] = call as [string, RequestInit];
+      expect((init.headers as Record<string, string>)['Idempotency-Key']).toBe(
+        stableKey,
+      );
+    }
+  });
+
+  it('encodes the slug on both payment paths (tenant-scope isolation)', async () => {
+    const fetchSpy = jest.fn(async (url: string) =>
+      url.endsWith('/setup-intent')
+        ? jsonResponse(200, { client_secret: 'seti_test_secret_synthetic' })
+        : jsonResponse(200, { saved: true }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    await tenantJourneyApi.createPaymentSetupIntent('acme/../other', {
+      idempotencyKey: 'k',
+    });
+    await tenantJourneyApi.savePaymentMethod('acme/../other', 'pm_synth', {
+      idempotencyKey: 'k',
+    });
+    const [setupUrl] = fetchSpy.mock.calls[0] as [string];
+    const [saveUrl] = fetchSpy.mock.calls[1] as [string];
+    expect(setupUrl).toBe('/v1/tenants/acme%2F..%2Fother/payment/setup-intent');
+    expect(saveUrl).toBe('/v1/tenants/acme%2F..%2Fother/payment/save-method');
+  });
+
+  it('surfaces the generic out-of-window denial (e.g. 404) as a JourneyApiError, never a fabricated ack', async () => {
+    global.fetch = jest.fn(async () =>
+      jsonResponse(404, { code: 'not_found', message: 'Not found' }),
+    ) as unknown as typeof fetch;
+
+    const err = await tenantJourneyApi
+      .savePaymentMethod('acme', 'pm_synthetic_123', {
+        idempotencyKey: 'stable-key-1',
+      })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(JourneyApiError);
+    expect((err as JourneyApiError).status).toBe(404);
+    expect((err as JourneyApiError).isBackendAbsent).toBe(false);
+  });
+
+  it('getTenant projects payment_method_present as a boolean and never a payment_method_id', async () => {
+    global.fetch = jest.fn(async () =>
+      jsonResponse(200, {
+        id: 'x',
+        slug: 'acme',
+        name: 'Acme',
+        status: 'wizard_in_progress',
+        plan: 'pro',
+        schema_name: 's',
+        created_at: 'now',
+        updated_at: 'now',
+        subscription_present: false,
+        payment_method_present: true,
+      }),
+    ) as unknown as typeof fetch;
+
+    const detail = await tenantJourneyApi.getTenant('acme');
+    expect(detail.payment_method_present).toBe(true);
+    expect('payment_method_id' in detail).toBe(false);
   });
 });

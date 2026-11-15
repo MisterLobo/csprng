@@ -77,6 +77,13 @@ export interface TenantDetail extends CreateTenantResponse {
    * do not exist on this DTO.
    */
   subscription_present?: boolean;
+  /**
+   * Additive mask-only projection (TKT-316g, proto field 14): presence
+   * of the tenant's payment method. Never the raw pm reference —
+   * `payment_method_id` does not exist on this DTO and never
+   * crosses this payload, any log line or any audit row.
+   */
+  payment_method_present?: boolean;
 }
 
 export interface PatchTenantRequest {
@@ -116,6 +123,25 @@ export interface RetryTenantResponse {
 export interface CreateInvitationRequest {
   email: string;
   role: string;
+}
+
+/**
+ * POST /v1/tenants/{slug}/payment/setup-intent → 200 (TKT-316g).
+ * Carries the SetupIntent client_secret — the one secret-class value
+ * on this surface. Callers must never log it. The idempotency key
+ * rides the `Idempotency-Key` header (payload-carried from ops into
+ * core), never the body.
+ */
+export interface SetupIntentResponse {
+  client_secret: string;
+}
+
+/**
+ * POST /v1/tenants/{slug}/payment/save-method → 200 (ack only).
+ * The pm reference travels inbound only and never echoes back.
+ */
+export interface SavePaymentMethodResponse {
+  saved: boolean;
 }
 
 export interface InvitationView {
@@ -424,6 +450,37 @@ export const tenantJourneyApi = {
     return request<CreateInvitationResponse>(
       `/tenants/${encode(slug)}/invitations`,
       { ...opts, method: 'POST', body },
+    );
+  },
+  /**
+   * Create (or replay) the save intent for this tenant's first payment
+   * method. `opts.idempotencyKey` MUST be the caller's one stable key
+   * per save intent — one per attempt, reused on every retry of the
+   * same attempt; ops forwards it verbatim and core passes it to the
+   * subscription attach/swap leg as Stripe's request-level
+   * `Idempotency-Key`. Never per click, never re-minted per retry.
+   */
+  createPaymentSetupIntent(slug: string, opts: RequestOptions = {}) {
+    return request<SetupIntentResponse>(
+      `/tenants/${encode(slug)}/payment/setup-intent`,
+      { ...opts, method: 'POST', body: {} },
+    );
+  },
+  /**
+   * Persist the pm reference confirmed client-side by the Payment
+   * Element. `paymentMethodId` is a pm_…-class reference — never a
+   * PAN, never logged. The pm id travels inbound only; the response
+   * is an ack, never an echo. `opts.idempotencyKey` must be the same
+   * stable key minted at intent creation.
+   */
+  savePaymentMethod(
+    slug: string,
+    paymentMethodId: string,
+    opts: RequestOptions = {},
+  ) {
+    return request<SavePaymentMethodResponse>(
+      `/tenants/${encode(slug)}/payment/save-method`,
+      { ...opts, method: 'POST', body: { payment_method_id: paymentMethodId } },
     );
   },
   listInvitations(slug: string, opts: RequestOptions = {}) {
