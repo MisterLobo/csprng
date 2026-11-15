@@ -74,3 +74,30 @@ func TestProvisionRefusesModeByClassAtEntry(t *testing.T) {
 		})
 	}
 }
+
+func TestProdPostureArgs(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		env  string
+		app  string
+		want bool
+	}{
+		{"prod token in ENV refuses load", nil, "prod", "", true},
+		{"production token in ENV refuses load", nil, "PRODUCTION", "", true},
+		{"staging token in APP_ENV refuses load", nil, "", "Staging", true},
+		{"release-mode in argv refuses load", []string{"--release-mode"}, "development", "development", true},
+		{"release-mode among args refuses load", []string{"provision", "--release-mode"}, "dev", "test", true},
+		{"dev env only: .env may load", nil, "development", "development", false},
+		{"both unset: .env may load, mode gate refuses later", nil, "", "", false},
+		{"unruled tokens with no prod class: .env may load", nil, "qa", "xx-s ", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := prodPostureArgs(c.args, c.env, c.app); got != c.want {
+				t.Fatalf("prodPostureArgs(%v,%q,%q) = %v, want %v",
+					c.args, c.env, c.app, got, c.want)
+			}
+		})
+	}
+}

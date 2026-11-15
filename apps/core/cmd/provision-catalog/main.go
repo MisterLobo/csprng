@@ -33,6 +33,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/joho/godotenv"
 	"github.com/spf13/cobra"
@@ -51,11 +52,45 @@ const (
 )
 
 func main() {
-	_ = godotenv.Load()
+	// dev-only .env convenience (user ruling 2026-11-15): the shim loads
+	// ./.env ONLY when the process is not prod-class by the strictest env
+	// signal or an explicit --release-mode in argv. prod posture never
+	// reads .env — its custody boundary is Transit, full stop (ADR-012e
+	// custody pins, ADR-047a in cut); the loader is a dev ergonomism and
+	// may never widen it. Every other signal set must refuse before
+	// DetectMode sees the process env (mode.go DetectMode, unchanged).
+	if !prodPostureArgs(os.Args[1:], os.Getenv("ENV"), os.Getenv("APP_ENV")) {
+		_ = godotenv.Load()
+	}
 	root := newRootCmd()
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(exitRefused)
+	}
+}
+
+// prodPostureArgs reports whether the process is prod-class by the
+// strictest signal in argv or in the process env:
+//   - --release-mode anywhere in argv (matches the --release-mode flag);
+//   - ENV or APP_ENV carrying prod|production|staging (case-insensitive).
+//
+// Anything else is not prod: .env may load (dev venue) — or the dev
+// posture refuses at DetectMode exactly as before, unchanged.
+func prodPostureArgs(args []string, env, appEnv string) bool {
+	for _, a := range args {
+		if a == "--release-mode" {
+			return true
+		}
+	}
+	return prodToken(env) || prodToken(appEnv)
+}
+
+func prodToken(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "prod", "production", "staging":
+		return true
+	default:
+		return false
 	}
 }
 

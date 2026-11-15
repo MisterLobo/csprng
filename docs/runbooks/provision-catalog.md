@@ -17,18 +17,20 @@ It mints exactly **four artefacts**, USD-only, interval `month|year` × `interva
 
 The manifest enumeration is exactly those four keys. `price_present` flips to `true` per key **only after live verify persisted** by this lane — never by migration, boot, reconciler, or human. There is no best-effort path, no warn-and-continue, no partial provision.
 
-## The binary does NOT read `.env`
+## `.env` loads in the **dev venue only** (user ruling 2026-11-15)
 
-This is the thing that misleads most devs. `apps/core/.env` is read by the **core server** (via `LoadConfig`). **This binary never calls `LoadConfig`** — it reads the process environment directly. `apps/core/.env` is invisible to `provision-catalog`. Set every variable you want it to see as an inline prefix or exported in the invoking shell.
+`apps/core/.env` is read by the **core server** (via `LoadConfig`). This binary follows a narrower, user-ruled posture: **`main()` may load `./.env` at process start, ONLY when the process is not prod-class** — prod posture is decided by the strictest signal: `--release-mode` anywhere in argv, or `ENV`/`APP_ENV` carrying exactly `prod`/`production`/`staging` (case-insensitive). Anything else permits the dev convenience load; prod never loads `.env`, and prod's custody boundary is Transit, full stop.
 
-Verified at this HEAD: `grep -rn "LoadConfig\|godotenv" apps/core/cmd/provision-catalog apps/core/internal/catalogprovision` ⇒ zero hits (`config.GetEnv` used only).
+If you want the dev venue REPLACED by the inline venue, just unset the tokens/values — everything is `os.Getenv` regardless as before; prod behavior is byte-identical to the reviewed pre-rule build.
+
+Verified at this HEAD: `apps/core/cmd/provision-catalog/main.go` (prodPostureArgs + gated `godotenv.Load()`); gate tables prove prod-class ⇒ no load.
 
 ## Invocations
 
 ### `provision` — the deploy step
 
 ```bash
-# dev venue (custody-construction refuses unless all three are set):
+# dev venue (.env loads here when not prod-class — set what you want in apps/core/.env or inline):
 ENV=development APP_ENV=development CSPRNG_STRIPE_DEV_WIRE=1 \
   STRIPE_SECRET_KEY=… STRIPE_WH_SECRET=… \
   go run ./cmd/provision-catalog provision \
