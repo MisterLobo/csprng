@@ -1,42 +1,327 @@
 'use client';
 
 /**
- * First-admin credentialing step (TKT-316g, ADR-041 D11/D12).
+ * First-admin payment gate (TKT-316g, re-cut 2026-11-15; ADR-041 D9/D11/D12,
+ * ADR-012a D6). The tenant onboarding cannot start until money resolves, so
+ * this is the one page in the family with a true back-end mutation.
  *
- * Stubbed SetupIntent + Payment Element flow: no card details are gathered by
- * this page yet, no subscription is created, and nothing reaches Stripe. The
- * backend for(pm_id capture, getOrCreateStripeCustomer, mask-only
- * payment_method_present readout) is wired in TKT-316g — until it lands,
- * the form renders disabled and the page shows the gate notice verbatim.
- * Only the `b1_first_admin` audience reaches this page from /accept/invite.
+ * Window (three gates — page edge here, ops edge, core RPCs): this surface
+ * renders only while the tenant org phase is incomplete — the tenant record's
+ * `status` is the stage signal HEAD pages already snapshot via `getTenant`
+ * (ADR-004a D3 — masked `status` is the stage signal; ADR-041 D9). Out of
+ * that window the page redirects to /settings/tenant and renders no payment
+ * chrome. The role half of the window is enforced at the ops edge and the
+ * core RPCs (fail-closed); this surface never mints or reads a role/claim
+ * hint of any shape, never a label, never a query-param parameter.
+ *
+ * Flow on save (one caller, one stable idempotency key per save intent,
+ * minted at intent creation and threaded through every call of the attempt —
+ * never per click, never per retry):
+ *   1. browser confirms the SetupIntent via the in-page Payment Element
+ *      (`redirect: 'if_required'` — no hosted checkout, never redirect:'always');
+ *   2. on confirm, `POST …/payment/save-method` with the pm reference;
+ *   3. on the backend save acknowledgement, immediately
+ *      `PATCH /v1/tenants/{slug}` (`patchTenant(slug, { plan })`) as the
+ *      activation confirm, with the plan cell read back from the tenant
+ *      record — never client-supplied;
+ *   4. PATCH success → /tenant-onboard/organization?slug=<encoded>.
+ *      PATCH refusal (any 4xx/503) → visible generic failure, journey not
+ *      advanced, page remains resumable, success never fabricated.
+ *
+ * No PAN ever reaches this code: the Payment Element owns the PAN boundary.
+ * Neither `client_secret` nor the pm reference is logged anywhere in this
+ * lane. `payment_method_present` is the only projection read back.
  */
 
-import { Suspense } from 'react';
-import { useSearchParams } from 'next/navigation';
-
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import {
+  Elements,
+  PaymentElement,
+  useElements,
+  useStripe,
+} from '@stripe/react-stripe-js';
+import { loadStripe } from '@stripe/stripe-js';
+import { useStore } from 'zustand';
+import { tenantJourneyApi, type TenantDetail } from '@/lib/tenant-journey/api';
+import { handleTenantJourneyError } from '@/lib/session-error';
 import {
   wzAlert,
+  wzAlertError,
   wzAlertInfo,
+  wzAlertSuccess,
   wzBody,
   wzBtn,
   wzBtnPrimary,
+  wzBtnSecondary,
   wzContainer,
   wzField,
   wzHeader,
   wzHeaderSub,
   wzHeaderTitle,
-  wzInput,
-  wzLabel,
-  wzPage,
   wzHelp,
+  wzPage,
 } from '@/app/onboarding/wizard-ui';
+import { createPaymentUiStore } from './store';
 
-const STUB_NOTICE =
-  'Payment credentialing stub — no card is collected and nothing is sent anywhere. TKT-316g wires SetupIntent + Payment Element.';
+/** Stage window at the page edge — the tenant record's masked status cell. */
+const IN_WINDOW_STAGES: ReadonlySet<string> = new Set([
+  'wizard_in_progress',
+  'provisioning',
+]);
+
+const GENERIC_LOAD_FAILURE =
+  'Card entry is not available right now. Please try again, or resume this step later.';
+const GENERIC_CARD_FAILURE =
+  'Your card could not be confirmed. Check the details and try again — nothing was charged.';
+const GENERIC_SAVE_FAILURE =
+  'We could not save your card right now. Nothing was confirmed — please try again, or resume this step later.';
+const GENERIC_CONFIRM_FAILURE =
+  'We could not confirm your plan right now. Your card details were received, but the plan is not confirmed yet. Please try again — or resume this step later.';
+
+function mintIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+}
+
+/** Mask-only extraction of the pm reference from a confirmed SetupIntent. */
+function paymentMethodRef(
+  setupIntent:
+    | { payment_method?: string | { id?: string } | null }
+    | null
+    | undefined,
+): string | null {
+  const pm = setupIntent?.payment_method;
+  if (!pm) return null;
+  const id = typeof pm === 'string' ? pm : pm.id;
+  if (typeof id === 'string' && id.startsWith('pm_')) return id;
+  return null;
+}
+
+interface SaveFormProps {
+  slug: string;
+  tenant: TenantDetail;
+  saveKey: string;
+  router: { push(href: string): void };
+  onSaved: () => void;
+  onPresent: (present: boolean) => void;
+  onError: (message: string) => void;
+}
+
+function SaveForm({
+  slug,
+  tenant,
+  saveKey,
+  router,
+  onSaved,
+  onPresent,
+  onError,
+}: SaveFormProps) {
+  const stripe = useStripe();
+  const elements = useElements();
+  const [saving, setSaving] = useState(false);
+
+  async function onSave(event: React.SyntheticEvent) {
+    event.preventDefault();
+    if (!stripe || !elements || saving) return;
+    setSaving(true);
+    onError('');
+    // (ii) Confirm the SetupIntent in-page — never redirect:'always'.
+    const { setupIntent, error } = await stripe.confirmSetup({
+      elements,
+      confirmParams: {},
+      redirect: 'if_required',
+    });
+    const pm = error ? null : paymentMethodRef(setupIntent);
+    if (!pm) {
+      onError(GENERIC_CARD_FAILURE);
+      setSaving(false);
+      return;
+    }
+    // (iii) Persist the pm reference (mask-only thereafter).
+    try {
+      await tenantJourneyApi.savePaymentMethod(slug, pm, {
+        idempotencyKey: saveKey,
+      });
+      onPresent(true);
+    } catch (err) {
+      const handled = handleTenantJourneyError(err, router);
+      if (handled.outcome === 'redirect') return;
+      onError(GENERIC_SAVE_FAILURE);
+      setSaving(false);
+      return;
+    }
+    // (iv) Activation confirm — immediately after the save path returns.
+    // Seam refusal: visible failure, no advance, journey stays resumable.
+    try {
+      await tenantJourneyApi.patchTenant(
+        slug,
+        { plan: tenant.plan },
+        { idempotencyKey: saveKey },
+      );
+    } catch (err) {
+      const handled = handleTenantJourneyError(err, router);
+      if (handled.outcome === 'redirect') return;
+      onError(GENERIC_CONFIRM_FAILURE);
+      setSaving(false);
+      return;
+    }
+    onSaved();
+    router.push(
+      `/tenant-onboard/organization?slug=${encodeURIComponent(slug)}`,
+    );
+  }
+
+  return (
+    <form
+      onSubmit={(event) => {
+        void onSave(event);
+      }}
+    >
+      <div className={wzField}>
+        {/* Pinned mount target: the Payment Element renders inside this div. */}
+        <div id="card-element" data-testid="payment-element">
+          <PaymentElement options={{ layout: 'tabs' }} />
+        </div>
+      </div>
+      <p className={wzHelp}>
+        Card details attach to your tenant&rsquo;s billing profile through
+        Stripe. Your card details never touch our servers, and the first charge
+        runs against the plan your administrator already pinned.
+      </p>
+      <button
+        type="submit"
+        className={`${wzBtn} ${wzBtnPrimary}`}
+        disabled={!stripe || !elements || saving}
+      >
+        {saving ? 'Processing…' : 'Save card and start your plan'}
+      </button>
+    </form>
+  );
+}
 
 function PaymentInner() {
   const searchParams = useSearchParams();
-  const slug = searchParams?.get('slug')?.trim() ?? 'ggwp';
+  const router = useRouter();
+  const slug = searchParams?.get('slug')?.trim() ?? '';
+
+  // Instance-scoped store for the mask-only projection (ADR-034 D1).
+  const [store] = useState(() => createPaymentUiStore());
+  const paymentMethodPresent = useStore(
+    store,
+    (state) => state.paymentMethodPresent,
+  );
+
+  const [tenant, setTenant] = useState<TenantDetail | null>(null);
+  const [clientSecret, setClientSecret] = useState<string | null>(null);
+  const [phase, setPhase] = useState<
+    'loading' | 'ready' | 'done' | 'error' | 'out-of-window'
+  >('loading');
+  const [error, setError] = useState<string | null>(null);
+  // One stable idempotency key per save intent, minted at intent creation.
+  const saveKeyRef = useRef<string | null>(null);
+
+  const publishableKey =
+    typeof process !== 'undefined'
+      ? process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
+      : undefined;
+  const stripePromise = useMemo(
+    () =>
+      publishableKey && publishableKey.trim().length > 0
+        ? loadStripe(publishableKey)
+        : null,
+    [publishableKey],
+  );
+
+  const load = useCallback(async () => {
+    if (!slug) {
+      setError(
+        'Missing tenant slug. Open this page from provisioning status or the tenant settings page.',
+      );
+      setPhase('error');
+      return;
+    }
+    setPhase('loading');
+    setError(null);
+    try {
+      const detail = await tenantJourneyApi.getTenant(slug);
+      if (!IN_WINDOW_STAGES.has(detail.status)) {
+        setPhase('out-of-window');
+        router.push(`/settings/tenant?slug=${encodeURIComponent(slug)}`);
+        return;
+      }
+      setTenant(detail);
+      store
+        .getState()
+        .setPaymentMethodPresent(
+          typeof detail.payment_method_present === 'boolean'
+            ? detail.payment_method_present
+            : null,
+        );
+      // Mint the one stable key for this save intent at intent creation.
+      const key = mintIdempotencyKey();
+      saveKeyRef.current = key;
+      const setupIntent = await tenantJourneyApi.createPaymentSetupIntent(
+        slug,
+        { idempotencyKey: key },
+      );
+      setClientSecret(setupIntent.client_secret);
+      setPhase('ready');
+    } catch (err) {
+      const handled = handleTenantJourneyError(err, router);
+      if (handled.outcome === 'redirect') return;
+      setError(GENERIC_LOAD_FAILURE);
+      setPhase('error');
+    }
+  }, [slug, router, store]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const onResumeLater = useCallback(() => {
+    router.push(`/settings/tenant?slug=${encodeURIComponent(slug)}`);
+  }, [router, slug]);
+
+  const onSaveError = useCallback((message: string) => {
+    setError(message || null);
+  }, []);
+
+  const onSaved = useCallback(() => {
+    setPhase('done');
+  }, []);
+
+  const onPresent = useCallback(
+    (present: boolean) => {
+      store.getState().setPaymentMethodPresent(present);
+    },
+    [store],
+  );
+
+  if (phase === 'out-of-window') {
+    return (
+      <div className={wzPage}>
+        <div className={wzContainer}>
+          <div className={wzBody}>
+            <div data-testid="out-of-window">
+              <div className={`${wzAlert} ${wzAlertInfo}`} role="status">
+                This step is not available for this tenant right now.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={wzPage}>
@@ -44,65 +329,80 @@ function PaymentInner() {
         <div className={wzHeader}>
           <h1 className={wzHeaderTitle}>Add a payment method</h1>
           <p className={wzHeaderSub}>
-            Tenant <code>{slug}</code>. Card details attach to a tenant-owned
-            Stripe customer (not exposed server-side), and only the mask-only
-            presence flag is read back.
+            {tenant
+              ? `${tenant.name} · ${tenant.slug} · plan: ${tenant.plan}`
+              : 'Save a card to start your tenant onboarding.'}
           </p>
         </div>
         <div className={wzBody}>
-          <div className={`${wzAlert} ${wzAlertInfo}`} role="status">
-            {STUB_NOTICE}
-          </div>
-
-          <div className={wzField}>
-            <label className={wzLabel} htmlFor="payment-name">
-              Name on card (stub field — inert)
-            </label>
-            <input
-              id="payment-name"
-              className={wzInput}
-              type="text"
-              placeholder="Ada Lovelace"
-              disabled
-            />
-            <p className={wzHelp}>
-              Field is inert in this slice; Stripe Payment Element mounts here
-              instead when TKT-316g wires the SetupIntent.
-            </p>
-          </div>
-
-          <div className={wzField}>
-            <label className={wzLabel} htmlFor="payment-email">
-              Billing email (stub field — inert)
-            </label>
-            <input
-              id="payment-email"
-              className={wzInput}
-              type="email"
-              placeholder="billing@example.com"
-              disabled
-            />
-            <p className={wzHelp}>
-              The tenant inherits this customer record; the card is never billed
-              from this page.
-            </p>
-          </div>
-
-          <div className={wzField}>
-            <button
-              type="button"
-              className={`${wzBtn} ${wzBtnPrimary}`}
-              disabled
-              aria-disabled
-              title="Payment capture is not wired (TKT-316g)."
+          {error ? (
+            <div className={`${wzAlert} ${wzAlertError}`} role="alert">
+              {error}
+            </div>
+          ) : null}
+          {phase === 'done' ? (
+            <div className={`${wzAlert} ${wzAlertSuccess}`} role="status">
+              Card saved. Taking you to your organization…
+            </div>
+          ) : null}
+          {phase === 'loading' ? (
+            <div
+              className={`${wzAlert} ${wzAlertInfo}`}
+              role="status"
+              aria-live="polite"
             >
-              Save card (stub)
-            </button>
-            <p className={wzHelp}>
-              Button will become Stripe Payment Element save once ops/core wire
-              the SetupIntent + savePaymentMethod ops.
-            </p>
-          </div>
+              Loading your billing profile…
+            </div>
+          ) : null}
+          {phase === 'error' ? (
+            <div className={wzField}>
+              <button
+                type="button"
+                className={`${wzBtn} ${wzBtnSecondary}`}
+                onClick={() => {
+                  void load();
+                }}
+              >
+                Try again
+              </button>
+            </div>
+          ) : null}
+          {paymentMethodPresent === true && phase !== 'done' ? (
+            <div className={`${wzAlert} ${wzAlertInfo}`} role="status">
+              A payment method is already on file for this tenant. Saving again
+              replaces it.
+            </div>
+          ) : null}
+          {tenant && clientSecret && stripePromise ? (
+            <Elements stripe={stripePromise} options={{ clientSecret }}>
+              <SaveForm
+                slug={slug}
+                tenant={tenant}
+                saveKey={saveKeyRef.current ?? ''}
+                router={router}
+                onSaved={onSaved}
+                onPresent={onPresent}
+                onError={onSaveError}
+              />
+            </Elements>
+          ) : null}
+          {tenant && clientSecret && !stripePromise ? (
+            <div className={`${wzAlert} ${wzAlertError}`} role="alert">
+              Card entry is not available right now. Please try again later, or
+              resume this step later.
+            </div>
+          ) : null}
+          {phase === 'ready' || phase === 'error' ? (
+            <div className={wzField}>
+              <button
+                type="button"
+                className={`${wzBtn} ${wzBtnSecondary}`}
+                onClick={onResumeLater}
+              >
+                Resume later
+              </button>
+            </div>
+          ) : null}
         </div>
       </div>
     </div>
