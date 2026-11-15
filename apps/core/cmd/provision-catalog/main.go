@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/joho/godotenv"
 	"github.com/spf13/cobra"
 
 	"github.com/csprng/core/internal/catalogprovision"
@@ -43,13 +44,14 @@ import (
 const (
 	exitRefused = 1
 
-	defaultCatalogSource = "infrastructure/catalogue/artefacts.json"
+	defaultCatalogSource = "infrastructure/catalog/artefacts.json"
 	releaseSHA256Env     = "CSPRNG_CATALOG_RELEASE_SHA256"
 
 	defaultVerdictTTLHours = 6
 )
 
 func main() {
+	_ = godotenv.Load()
 	root := newRootCmd()
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)

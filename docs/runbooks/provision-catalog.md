@@ -32,7 +32,7 @@ Verified at this HEAD: `grep -rn "LoadConfig\|godotenv" apps/core/cmd/provision-
 ENV=development APP_ENV=development CSPRNG_STRIPE_DEV_WIRE=1 \
   STRIPE_SECRET_KEY=… STRIPE_WH_SECRET=… \
   go run ./cmd/provision-catalog provision \
-  --catalog-source infrastructure/catalogue/artefacts.json
+  --catalog-source infrastructure/catalog/artefacts.json
 ```
 
 ```bash
@@ -40,10 +40,10 @@ ENV=development APP_ENV=development CSPRNG_STRIPE_DEV_WIRE=1 \
 ENV=production APP_ENV=production \
   CSPRNG_CATALOG_RELEASE_SHA256=<64-hex sha256 of artefacts.json at the release tag> \
   go run ./cmd/provision-catalog provision
-# --catalog-source defaults to infrastructure/catalogue/artefacts.json
+# --catalog-source defaults to infrastructure/catalog/artefacts.json
 ```
 
-Flags: `--catalog-source` (path; default `infrastructure/catalogue/artefacts.json`), `--release-mode` (prod semantics everywhere, dev flag inert). Everything prod refuses: arbitrary invocation inputs regardless of env vars, flags, or config.
+Flags: `--catalog-source` (path; default `infrastructure/catalog/artefacts.json`), `--release-mode` (prod semantics everywhere, dev flag inert). Everything prod refuses: arbitrary invocation inputs regardless of env vars, flags, or config.
 
 Output on success (today, in a fully-bound world — not at this HEAD): one line `provision-catalog: 4 artefacts verified; manifest persisted; price_present flipped`. Output on ANY refusal: `provision-catalog: refused (class: <class>)` on stderr, exit 1, plus one mask-only audit row; no Stripe call may have happened. Refusals report a **class only** — never a value, id, amount, or host.
 
@@ -80,7 +80,7 @@ Note the loading discipline the code actually uses, both from `os.Getenv` (never
 
 **`.env` is not an alternative venue** for this binary (see above). If you need the dev venue, export the names in the invoking shell.
 
-## The policy artefact (`infrastructure/catalogue/artefacts.json`)
+## The policy artefact (`infrastructure/catalog/artefacts.json`)
 
 Committed, human-reviewable, provisioner+CI+humans only. **The app/boot never loads it.** Its cells are the only source of `unit_amount`, `currency`, `interval`, `interval_count`, `metadata.plan_key`.
 

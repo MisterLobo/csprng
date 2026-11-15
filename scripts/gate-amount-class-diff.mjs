@@ -26,7 +26,7 @@
 import { execFileSync } from 'node:child_process';
 
 const argv = process.argv.slice(2);
-let path = 'infrastructure/catalogue/artefacts.json';
+let path = 'infrastructure/catalog/artefacts.json';
 let idx = 0;
 while (idx < argv.length) {
   if (argv[idx] === '--path') {
