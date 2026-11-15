@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/csprng/core/internal/authz"
+	"github.com/joho/godotenv"
 )
 
 // Config holds all environment-driven configuration.
@@ -88,20 +89,21 @@ const (
 
 // LoadConfig returns a new Config populated from environment variables.
 func LoadConfig() *Config {
+	_ = godotenv.Load()
 	return &Config{
-		Port:          GetEnv("PORT", "8080"),
-		GRPCPort:      GetEnv("GRPC_PORT", "50051"),
-		Env:           GetEnv("ENV", "development"),
-		DatabaseURL:   GetEnv("DATABASE_URL", "postgres://csprng:csprng-dev@localhost:5432/csprng?sslmode=require&standard_conforming_strings=on&client_encoding=UTF8"),
-		NATSURL:       GetEnv("NATS_URL", "nats://localhost:4222"),
+		Port:        GetEnv("PORT", "8080"),
+		GRPCPort:    GetEnv("GRPC_PORT", "50051"),
+		Env:         GetEnv("ENV", "development"),
+		DatabaseURL: GetEnv("DATABASE_URL", "postgres://csprng:csprng-dev@localhost:5432/csprng?sslmode=require&standard_conforming_strings=on&client_encoding=UTF8"),
+		NATSURL:     GetEnv("NATS_URL", "nats://localhost:4222"),
 		// NOTE: 8200 is TLS-only (dev OpenBao serves HTTPS with no
 		// tls_disable) — a plaintext http:// default dies as EOF (TKT-089).
-		OpenBaoAddr:   GetEnv("OPENBAO_ADDR", "https://localhost:8200"),
+		OpenBaoAddr: GetEnv("OPENBAO_ADDR", "https://localhost:8200"),
 		// NOTE: TLS port 6380 is the production provisioning path
 		// (matches VALKEY_URL rediss convention and valkey.yaml tls-port).
 		// Plaintext 6379 stays available for debug only (valkey-cli -p 6379);
 		// the provisioner never uses it (TKT-091).
-		ValkeyAddr:    GetEnv("VALKEY_ADDR", "localhost:6380"),
+		ValkeyAddr: GetEnv("VALKEY_ADDR", "localhost:6380"),
 		// TemporalAddr names the Temporal frontend namespace gRPC API
 		// (:7233). NOTE: 8443 is the temporal WEB UI (HTTPS) — it speaks
 		// no gRPC — so a UI-port default can never serve namespace RPCs
