@@ -1,6 +1,6 @@
--- ext-init.sql — extension installs for the ephemeral RLS venue (TKT-251 AGE, TKT-266 vector, TKT-267 template1).
+-- ext-init.sql — extension installs for the ephemeral RLS venue (TKT-251 AGE, TKT-266 vector, TKT-267 template1, TKT-365b btree_gist).
 --
--- Purpose: make the image's bundled Apache AGE and pgvector extensions actually
+-- Purpose: make the image's bundled Apache AGE, pgvector and btree_gist extensions actually
 -- EXIST in the `csprngtest` database, from a committed artifact, on every fresh
 -- pod bring-up — not left to a manual `CREATE EXTENSION` after each reset.
 --
@@ -36,6 +36,18 @@
 --   grant. pgvector is trusted, but the install still rides this file's
 --   bootstrap-superuser moment (the test role is NOSUPERUSER and could not
 --   CREATE it itself); CREATE runs before any grant by construction.
+-- - btree_gist (TKT-365b): a contrib extension in the base image, trusted
+--   since PG 13, installs into `public` — no schema-USAGE grant analog
+--   needed, same posture as vector. Required by the `bookings_slot_no_overlap`
+--   exclusion constraint (UUID key + gist): without it the models suite's
+--   TestEnsureTenantMissingTablesConvergesScratchSchema fails with SQLSTATE
+--   42704 ("data type uuid has no default operator class for access method
+--   gist"). Mirrored into template1 below for the same reason as age/vector —
+--   per-package suite databases are created WITH TEMPLATE template1.
+--   Confirmed present in the base image (percona/ext-init.sql creates it on
+--   the durable cluster from the same image family). Install rides this
+--   file's bootstrap-superuser moment; the test role's NOSUPERUSER
+--   NOBYPASSRLS posture is untouched.
 -- - Version pin: the image ships AGE 1.8.0 (Dockerfile ARG
 --   AGE_VERSION=release/PG18/1.8.0); AC3 asserts extversion = 1.8.0
 --   post-install. IF NOT EXISTS does not upgrade — a version change is a
@@ -48,6 +60,8 @@
 CREATE EXTENSION IF NOT EXISTS age;
 
 CREATE EXTENSION IF NOT EXISTS vector;
+
+CREATE EXTENSION IF NOT EXISTS btree_gist;
 
 GRANT USAGE ON SCHEMA ag_catalog TO csprngtest_app;
 
@@ -67,6 +81,8 @@ GRANT USAGE ON SCHEMA ag_catalog TO csprngtest_app;
 CREATE EXTENSION IF NOT EXISTS age;
 
 CREATE EXTENSION IF NOT EXISTS vector;
+
+CREATE EXTENSION IF NOT EXISTS btree_gist;
 
 GRANT USAGE ON SCHEMA ag_catalog TO csprngtest_app;
 
