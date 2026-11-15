@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/csprng/core/internal/booking"
+	"github.com/csprng/core/internal/journey"
 	"github.com/csprng/core/internal/payments"
 )
 
@@ -90,8 +91,8 @@ type StripeWireRequest struct {
 // unlocked — never in a handler, never lazily, never in a prod env
 // process.
 type StripeWired struct {
-	Tenant       *payments.StripePort
-	Platform     *payments.StripePort
+	Tenant   *payments.StripePort
+	Platform *payments.StripePort
 	// PlatformCredentialing and PlatformSubscriptions are the platform
 	// leg's sibling thin ports (TKT-316g, ADR-047 D-Ext-Cred / D-Ext-Sub,
 	// ADR-047 D9): built over the SAME per-account hop as the platform
@@ -156,11 +157,11 @@ func WireStripe(ctx context.Context, req StripeWireRequest) (StripeWired, error)
 		return StripeWired{}, errors.New("stripe wiring: construction refused (class: platform subscription port)")
 	}
 	return StripeWired{
-		Tenant:               tenant,
-		Platform:             platform,
+		Tenant:                tenant,
+		Platform:              platform,
 		PlatformCredentialing: platformCredentialing,
 		PlatformSubscriptions: platformSubscriptions,
-		RefundBridge:         StripeRefundBridge(),
+		RefundBridge:          StripeRefundBridge(),
 	}, nil
 }
 
@@ -214,6 +215,47 @@ func newStripeAccount(ctx context.Context, unwrap StripeUnwrapper, leg, accountR
 func isCiphertextAtPlaintextSeam(v string) bool {
 	s := strings.TrimSpace(v)
 	return s == "" || strings.HasPrefix(s, "vault:")
+}
+
+// wireStripeJourney attaches the platform sibling ports to the journey
+// service when the composed construction seam unlocked and succeeded
+// (TKT-316g dispatch-corrections rulings 2 and 3). It is the
+// composition root's act — never a handler's, never lazy, never in a
+// prod env process (WireStripe refuses there).
+//
+// A nil request means construction is not exercised at this HEAD (no
+// config route supplies the platform credential paths, so production
+// passes one): the service keeps the fail-closed defaults — nil
+// Payment/Subscriptions (every payment RPC refuses) and a nil
+// PlanConfirm (the fail-closed FailClosedPlanConfirmSeam default).
+// It reports (false, nil) honestly. A refusal returns the class-only
+// error for the caller to log — the service is left on its fail-closed
+// defaults, never a fabricated success. Only a succeeded construction
+// sets svc.Payment, svc.Subscriptions and the ordinary SaaS
+// OrdinarySaaSPlanConfirm binding.
+func wireStripeJourney(ctx context.Context, svc *journey.Service, req *StripeWireRequest) (bool, error) {
+	if svc == nil {
+		return false, errors.New("stripe wiring: journey service absent at the composition seam")
+	}
+	if req == nil {
+		return false, nil
+	}
+	wired, err := WireStripe(ctx, *req)
+	if err != nil {
+		return false, err
+	}
+	if wired == (StripeWired{}) {
+		// The dev opt-in is absent: the honest backend-absent state.
+		return false, nil
+	}
+	svc.Payment = wired.PlatformCredentialing
+	svc.Subscriptions = wired.PlatformSubscriptions
+	svc.PlanConfirm = journey.OrdinarySaaSPlanConfirm{
+		Tenants:       svc.Tenants,
+		Subscriptions: wired.PlatformSubscriptions,
+		Prices:        wired.PlatformSubscriptions,
+	}
+	return true, nil
 }
 
 // StripeRefundBridge returns the deterministic-refusal refund bridge.

@@ -264,6 +264,20 @@ type Deps struct {
 	// service.
 	PlatformAudit audit.AuditLogger
 
+	// StripeWireRequest, when non-nil, unlocks the composed platform
+	// Stripe construction at the composition root (TKT-316j/k seam,
+	// extended by TKT-316g): WireStripe builds the per-account port
+	// instances and the journey payment seams (Payment, Subscriptions)
+	// plus the ordinary SaaS PlanConfirm binding from the platform leg.
+	// Nil means construction is not exercised and the journey service
+	// keeps its fail-closed defaults — the honest backend-absent state.
+	// The request must be assembled by the caller from an explicit,
+	// authorized venue (custody paths + account refs); no Stripe secret
+	// path is read from the environment by this seam, and at this HEAD
+	// no config route supplies one — production passes nil until the
+	// platform credential venue is ruled (see TKT-316g wiring report).
+	StripeWireRequest *StripeWireRequest
+
 	// Cache, when non-nil, injects the pooled Valkey rate-limit
 	// counter backend (TKT-163: internal/cache adapter over the
 	// availability.Counter port). The field is interface-typed so
@@ -1417,10 +1431,22 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// TKT-316h: the plan-confirm seam writes its TenantPlanConfirmed /
 	// TenantPlanConfirmedFailed rows strictly before the tenant-record
 	// write; wire the same platform carrier here where it is in scope.
-	// PlanConfirm stays nil — the fail-closed production binding
-	// (branch (ii), TKT-316h decision log 2026-11-15) refuses every
-	// confirm until the subscription port lands at a sibling dispatch.
 	journeySvc.PlanAudit = deps.PlatformAudit
+	// TKT-316g: attach the platform sibling ports when the composed
+	// construction seam unlocked and succeeded (dispatch-corrections
+	// rulings 2 and 3). Unlocked construction sets journeySvc.Payment,
+	// journeySvc.Subscriptions and the ordinary SaaS PlanConfirm binding;
+	// anything else leaves the fail-closed defaults untouched (a nil
+	// PlanConfirm selects FailClosedPlanConfirmSeam — every confirm
+	// refuses, no verdict is fabricated). A refusal is class-named in the
+	// warn line, never a value. At this HEAD no config route supplies
+	// the platform credential venue, so production passes a nil request
+	// and the fail-closed defaults stand.
+	if ok, werr := wireStripeJourney(ctx, journeySvc, deps.StripeWireRequest); werr != nil {
+		log.Warn("server: stripe wiring refused; journey payment path stays fail-closed", zap.Error(werr))
+	} else if !ok {
+		log.Info("server: stripe wiring not unlocked; journey payment path stays fail-closed")
+	}
 	// TKT-277k: AcceptInvitation delegates to authz.AcceptInvite over
 	// the production enrollment deps (nil when the enrollment wiring is
 	// unavailable — the RPC then fails closed Unavailable).
