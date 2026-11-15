@@ -115,6 +115,13 @@ public static class TenantJourneyEndpoints
         // token-authorized, never consumes the token; rides the invite-entry
         // prefix's CSRF double-submit and ADMIN_ACCEPT_* partitions).
         endpoints.MapPost("/v1/invitations/{token}/enroll/start", EnrollStart);
+        // TKT-316g: the first-admin payment step (money gate). Session-bound
+        // tenant-origin surface — same RequireMatchingTenant compare, same
+        // CSRF double-submit, same rate-limit partition, same generic-404
+        // denial posture as the sibling journey endpoints (never stronger
+        // than /accept).
+        endpoints.MapPost("/v1/tenants/{slug}/payment/setup-intent", CreatePaymentSetupIntent);
+        endpoints.MapPost("/v1/tenants/{slug}/payment/save-method", SavePaymentMethod);
         return endpoints;
     }
 
@@ -382,6 +389,150 @@ public static class TenantJourneyEndpoints
             StatusCodes.Status200OK,
             isPlanConfirm ? "TenantPlanConfirmed" : "PatchTenant",
             isPlanConfirm ? $"slug={slug},plan_key={request.Plan}" : $"slug={slug}",
+            audit,
+            edgeOptions);
+    }
+
+    /// <summary>
+    /// TKT-316g — the accepted (tenant-origin role=b2.org_admin, stage in
+    /// {wizard_in_progress, provisioning}) window, read at the ops edge.
+    /// The role half reads the session-bound tenant session's Role claim
+    /// (the only tenant-origin callers that pass are org_admin sessions);
+    /// the stage half reads the tenant record's status through core (the
+    /// same GetTenant hop every journey GET uses; fail-closed on any
+    /// error — a read failure or an out-of-window stage yields the ONE
+    /// generic 404-style denial, byte-identical to unknown-slug, never
+    /// stronger than /accept). The operator origin passes straight to the
+    /// forward (cross-tenant by job function, same posture as
+    /// RequireMatchingTenant and the sibling journey endpoints).
+    /// </summary>
+    private static async Task<IResult?> RequirePaymentStageWindowAsync(
+        HttpContext context,
+        string slug,
+        ForwardContext ctx,
+        TenantJourneyService journey)
+    {
+        var options = context.RequestServices?.GetService<AdminEdgeOptions>();
+        var origin = options is null
+            ? null
+            : AdminSurfaceOrigins.ForHost(context.Request.Host.Host, options);
+        if (origin is null)
+        {
+            // Unknown host — indistinguishable denial, fail closed.
+            return Generic404();
+        }
+        if (origin.Value == AdminSurfaceOrigin.Operator)
+        {
+            return null;
+        }
+
+        var session = SessionOf(context);
+        if (session is null)
+        {
+            return Generic404();
+        }
+        if (!string.Equals(session.Role, "b2.org_admin", StringComparison.Ordinal))
+        {
+            // Out-of-scope role class (e.g. b2.org_member) — never admitted.
+            return Generic404();
+        }
+
+        TenantDetail tenant;
+        try
+        {
+            tenant = await journey.GetTenantAsync(slug, ctx);
+        }
+        catch (Exception)
+        {
+            // Unreadable record — fail closed to the one generic denial.
+            return Generic404();
+        }
+        if (tenant.Status is not ("wizard_in_progress" or "provisioning"))
+        {
+            return Generic404();
+        }
+        return null;
+    }
+
+    private static async Task<IResult> CreatePaymentSetupIntent(
+        HttpContext context,
+        string slug,
+        TenantJourneyService journey,
+        IAdminJourneyAuditSink audit,
+        AdminEdgeOptions edgeOptions)
+    {
+        var ctx = Context(context, Header(context, "idempotency-key"));
+        var slugFailure = TenantJourneyValidators.ValidateSlugParam(slug);
+        if (slugFailure is not null)
+        {
+            return Fail(slugFailure, ctx.RequestId, StatusCodes.Status400BadRequest);
+        }
+        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        {
+            return Generic404();
+        }
+        var stageDenial = await RequirePaymentStageWindowAsync(context, slug, ctx, journey);
+        if (stageDenial is not null)
+        {
+            return stageDenial;
+        }
+        // Idempotency key rides Context verbatim — forwarded, never inspected, never logged.
+        return await Forward(
+            context,
+            journey.CreatePaymentSetupIntentAsync(slug, ctx),
+            StatusCodes.Status200OK,
+            "CreatePaymentSetupIntent",
+            $"slug={slug}",
+            audit,
+            edgeOptions);
+    }
+
+    private static async Task<IResult> SavePaymentMethod(
+        HttpContext context,
+        string slug,
+        TenantJourneyService journey,
+        IAdminJourneyAuditSink audit,
+        AdminEdgeOptions edgeOptions)
+    {
+        var ctx = Context(context, Header(context, "idempotency-key"));
+        var slugFailure = TenantJourneyValidators.ValidateSlugParam(slug);
+        if (slugFailure is not null)
+        {
+            return Fail(slugFailure, ctx.RequestId, StatusCodes.Status400BadRequest);
+        }
+        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        {
+            return Generic404();
+        }
+        var stageDenial = await RequirePaymentStageWindowAsync(context, slug, ctx, journey);
+        if (stageDenial is not null)
+        {
+            return stageDenial;
+        }
+        var body = await ReadBodyAsync(context);
+        if (body is null)
+        {
+            return Fail(
+                new ValidationFailure("validation_failed", "request body must be an object"),
+                ctx.RequestId,
+                StatusCodes.Status422UnprocessableEntity);
+        }
+        var failure = TenantJourneyValidators.ValidateSavePaymentMethod(body.Value, out var paymentMethodId);
+        if (failure is not null || paymentMethodId is null)
+        {
+            return Fail(
+                failure ?? new ValidationFailure("validation_failed", "request body must be an object"),
+                ctx.RequestId,
+                StatusCodes.Status422UnprocessableEntity);
+        }
+        // The pm id is the one secret-adjacent inbound field: never echoed,
+        // never logged, never audited — audit detail carries slug only.
+        return await Forward(
+            context,
+            journey.SavePaymentMethodAsync(slug, new SavePaymentMethodPayload(paymentMethodId), ctx),
+            StatusCodes.Status200OK,
+            "SavePaymentMethod",
+            $"slug={slug}",
             audit,
             edgeOptions);
     }

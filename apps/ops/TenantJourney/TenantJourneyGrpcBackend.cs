@@ -78,6 +78,8 @@ public sealed class TenantJourneyGrpcBackend : ITenantJourneyBackend, IDisposabl
             "CreateInvitation" => CreateInvitation(payload, ctx),
             "ListInvitations" => ListInvitations(payload, ctx),
             "AcceptInvitation" => AcceptInvitation(payload, ctx),
+            "CreatePaymentSetupIntent" => CreatePaymentSetupIntent(payload, ctx),
+            "SavePaymentMethod" => SavePaymentMethod(payload, ctx),
             _ => throw new JourneyBackendError(
                 StatusCode.Internal,
                 $"invoke: unknown journey method {method}"),
@@ -165,6 +167,48 @@ public sealed class TenantJourneyGrpcBackend : ITenantJourneyBackend, IDisposabl
         catch (Exception err)
         {
             throw ToJourneyBackendError("GetTenant", err);
+        }
+    }
+
+    private async Task<PaymentSetupIntentResponse> CreatePaymentSetupIntent(object payload, ForwardContext ctx)
+    {
+        var slug = SlugOf(payload);
+        try
+        {
+            var request = new Proto.CreatePaymentSetupIntentRequest { Slug = slug };
+            if (ctx.IdempotencyKey is not null)
+            {
+                request.IdempotencyKey = ctx.IdempotencyKey;
+            }
+            var response = await _journey.CreatePaymentSetupIntentAsync(request, Call(ctx));
+            return new PaymentSetupIntentResponse(response.ClientSecret);
+        }
+        catch (Exception err)
+        {
+            throw ToJourneyBackendError("CreatePaymentSetupIntent", err);
+        }
+    }
+
+    private async Task<SavePaymentMethodResponse> SavePaymentMethod(object payload, ForwardContext ctx)
+    {
+        var flat = (JourneyPaymentSavePayload)payload;
+        try
+        {
+            var request = new Proto.SavePaymentMethodRequest
+            {
+                Slug = flat.Slug,
+                PaymentMethodId = flat.PaymentMethodId,
+            };
+            if (ctx.IdempotencyKey is not null)
+            {
+                request.IdempotencyKey = ctx.IdempotencyKey;
+            }
+            var response = await _journey.SavePaymentMethodAsync(request, Call(ctx));
+            return new SavePaymentMethodResponse(response.Saved);
+        }
+        catch (Exception err)
+        {
+            throw ToJourneyBackendError("SavePaymentMethod", err);
         }
     }
 
@@ -443,7 +487,8 @@ public sealed class TenantJourneyGrpcBackend : ITenantJourneyBackend, IDisposabl
         CreatedAt: tenant.CreatedAt is not null ? TimestampToIso(tenant.CreatedAt) : string.Empty,
         UpdatedAt: tenant.UpdatedAt is not null ? TimestampToIso(tenant.UpdatedAt) : string.Empty,
         // Mask-only hop: presence only; raw id never decodes here.
-        SubscriptionPresent: tenant.HasSubscriptionPresent ? tenant.SubscriptionPresent : (bool?)null);
+        SubscriptionPresent: tenant.HasSubscriptionPresent ? tenant.SubscriptionPresent : (bool?)null,
+        PaymentMethodPresent: tenant.HasPaymentMethodPresent ? tenant.PaymentMethodPresent : (bool?)null);
 
     private static ProvisioningStep ToRestStep(Proto.ProvisioningStep step) => new(
         Name: step.Name,

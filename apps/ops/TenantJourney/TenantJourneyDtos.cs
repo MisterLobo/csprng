@@ -102,7 +102,28 @@ public sealed record TenantDetail(
     // tenant's platform SaaS Subscription. bool? with WhenWritingNull —
     // absent ⇐ older core; false ⇐ no Subscription attached. The raw
     // subscription_id and the status cell never cross this payload.
-    [property: JsonPropertyName("subscription_present"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SubscriptionPresent = null);
+    [property: JsonPropertyName("subscription_present"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SubscriptionPresent = null,
+    // Additive mask-only projection (TKT-316g, 000049): presence of the
+    // tenant's platform SaaS payment method. Same mask-only discipline —
+    // the raw pm id never crosses this payload or any log line.
+    [property: JsonPropertyName("payment_method_present"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PaymentMethodPresent = null);
+
+/// <summary>
+/// POST /v1/tenants/{slug}/payment/setup-intent → 200. Carries the
+/// SetupIntent client_secret — the one secret-class value on this
+/// surface. It is never logged, never audited, never echoed anywhere
+/// upstream (the endpoint's audit detail carries slug only).
+/// </summary>
+public sealed record PaymentSetupIntentResponse(
+    [property: JsonPropertyName("client_secret")] string ClientSecret);
+
+/// <summary>
+/// POST /v1/tenants/{slug}/payment/save-method → 200 (ack only). The
+/// pm id travels INBOUND only — it never leaves the client→ops→core
+/// path in a response, log line or audit row.
+/// </summary>
+public sealed record SavePaymentMethodResponse(
+    [property: JsonPropertyName("saved")] bool Saved);
 
 /// <summary>PATCH /v1/tenants/{slug} request. Plan persists the step-3 selection only.</summary>
 public sealed record PatchTenantRequest(
@@ -341,6 +362,70 @@ public static class TenantJourneyValidators
             Website: GetStringNull(body, "website"),
             Plan: GetStringNull(body, "plan"));
         return null;
+    }
+
+    private const int MaxPaymentMethodIdLength = 255;
+
+    /// <summary>
+    /// Validate POST /v1/tenants/{slug}/payment/save-method body:
+    /// exactly the <c>payment_method_id</c> key (pm_…-class, bounded,
+    /// opaque, no whitespace/control). Unknown keys → 422; missing/bad
+    /// value → 422. The value is never echoed on any response.
+    /// </summary>
+    public static ValidationFailure? ValidateSavePaymentMethod(
+        JsonElement body,
+        out string? paymentMethodId)
+    {
+        paymentMethodId = null;
+        if (body.ValueKind != JsonValueKind.Object)
+        {
+            return new ValidationFailure("validation_failed", "request body must be an object");
+        }
+
+        // dto.ts-class discipline: non-null keys must all be known.
+        var presentKeys = new List<string>();
+        foreach (var property in body.EnumerateObject())
+        {
+            if (property.Value.ValueKind == JsonValueKind.Null)
+            {
+                continue;
+            }
+            presentKeys.Add(property.Name);
+        }
+        foreach (var key in presentKeys)
+        {
+            if (!string.Equals(key, "payment_method_id", StringComparison.Ordinal))
+            {
+                return new ValidationFailure("validation_failed", $"unknown field: {key}");
+            }
+        }
+
+        var id = GetStringNull(body, "payment_method_id");
+        var trimmed = id?.Trim();
+        if (trimmed is null
+            || trimmed.Length == 0
+            || trimmed.Length > MaxPaymentMethodIdLength
+            || !trimmed.StartsWith("pm_", StringComparison.Ordinal)
+            || !IsPrintableAscii(trimmed))
+        {
+            return new ValidationFailure(
+                "validation_failed",
+                $"payment_method_id must be a pm_…-class reference (1-{MaxPaymentMethodIdLength} chars)");
+        }
+        paymentMethodId = trimmed;
+        return null;
+    }
+
+    private static bool IsPrintableAscii(string value)
+    {
+        foreach (var c in value)
+        {
+            if (c < 0x21 || c > 0x7e)
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     /// <summary>

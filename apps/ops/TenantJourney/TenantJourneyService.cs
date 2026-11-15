@@ -267,6 +267,27 @@ public sealed class TenantJourneyService
     public Task<ListInvitationsResponse> ListInvitationsAsync(string slug, ForwardContext ctx) =>
         ForwardAsync<ListInvitationsResponse>("ListInvitations", new JourneySlugPayload(slug), ctx);
 
+    // TKT-316g — the first-admin money gate. The idempotency key rides
+    // ForwardContext (the same extraction path every mutating journey
+    // op uses) and is forwarded verbatim — never inspected, never
+    // logged. The SetupIntent response carries the client_secret; the
+    // caller is the browser edge, nothing upstream of it may see the
+    // value in a log or audit row.
+    public Task<PaymentSetupIntentResponse> CreatePaymentSetupIntentAsync(string slug, ForwardContext ctx) =>
+        ForwardAsync<PaymentSetupIntentResponse>(
+            "CreatePaymentSetupIntent",
+            new JourneySlugPayload(slug),
+            ctx);
+
+    public Task<SavePaymentMethodResponse> SavePaymentMethodAsync(
+        string slug,
+        SavePaymentMethodPayload body,
+        ForwardContext ctx) =>
+        ForwardAsync<SavePaymentMethodResponse>(
+            "SavePaymentMethod",
+            new JourneyPaymentSavePayload(slug, body.PaymentMethodId),
+            ctx);
+
     public Task<AcceptInvitationResponse> AcceptInvitationAsync(AcceptInvitationPayload payload, ForwardContext ctx) =>
         ForwardAsync<AcceptInvitationResponse>("AcceptInvitation", payload, ctx);
 }
@@ -298,8 +319,22 @@ internal sealed class RawBodyResult : Microsoft.AspNetCore.Http.IResult
     }
 }
 
-/// <summary>Slug-only forward payload (SlugAvailable/GetTenant/GetStatus/Complete/Retry/ListInvitations).</summary>
+/// <summary>Slug-only forward payload (SlugAvailable/GetTenant/GetStatus/Complete/Retry/ListInvitations/CreatePaymentSetupIntent).</summary>
 public sealed record JourneySlugPayload(string Slug);
+
+/// <summary>
+/// TKT-316g — flattened save-method payload (slug + pm id). The pm id
+/// is the ONE secret-adjacent inbound field on this surface: never
+/// logged, never echoed on any response, never carried into audit
+/// detail.
+/// </summary>
+public sealed record JourneyPaymentSavePayload(string Slug, string PaymentMethodId);
+
+/// <summary>
+/// TKT-316g — validated save-method body after boundary validation
+/// (ValidateSavePaymentMethod): exactly the pm_…-class reference.
+/// </summary>
+public sealed record SavePaymentMethodPayload(string PaymentMethodId);
 
 /// <summary>
 /// Flattened PATCH payload (service shape: slug + body — mirrors the frozen

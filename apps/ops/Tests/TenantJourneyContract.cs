@@ -43,6 +43,13 @@ public sealed class StubJourneyBackend : ITenantJourneyBackend
     public string AcceptSlug { get; set; } = "acme";
 
     /// <summary>
+    /// TKT-316g: the stage the stub reports for GetTenant — the ops
+    /// payment guard's window read rides exactly this call. Tests flip
+    /// it to drive the out-of-window denial case.
+    /// </summary>
+    public string GetTenantStatusValue { get; set; } = "wizard_in_progress";
+
+    /// <summary>
     /// Failure injection: when non-null for a method name, that method throws
     /// the seeded JourneyBackendError instead of a canned response. Callers
     /// reset to null in a finally. Not concurrency-safe by design — xunit
@@ -69,7 +76,7 @@ public sealed class StubJourneyBackend : ITenantJourneyBackend
             "SlugAvailable" => new SlugAvailabilityResponse("acme", true, null, "24h"),
             "CreateTenant" => new CreateTenantResponse(TenantId, "acme", "Acme", "wizard_in_progress"),
             "GetTenant" => new TenantDetail(
-                TenantId, "acme", "Acme", "wizard_in_progress", "Free",
+                TenantId, "acme", "Acme", GetTenantStatusValue, "Free",
                 "SaaS", "UTC", "USD", "https://acme.example",
                 "tenant_acme", Stamp, Stamp),
             "PatchTenant" => new TenantDetail(
@@ -88,6 +95,8 @@ public sealed class StubJourneyBackend : ITenantJourneyBackend
                 new InvitationView("inv-1", "dev@acme.example", "c.provider", "pending", Stamp, Stamp),
             }),
             "AcceptInvitation" => new AcceptInvitationResponse(TenantId, AcceptSlug, "accepted"),
+            "CreatePaymentSetupIntent" => new PaymentSetupIntentResponse("seti_test_integ_0001_secret_test"),
+            "SavePaymentMethod" => new SavePaymentMethodResponse(Saved: true),
             _ => throw new JourneyBackendError(StatusCode.Internal, $"stub: unknown method {method}"),
         };
         return Task.FromResult((T)result);
@@ -148,12 +157,15 @@ public sealed class TenantJourneyContract : IClassFixture<WebApplicationFactory<
     private const string TenantIdValue = "11111111-1111-1111-1111-111111111111";
     private const string TenantInviteeEmail = "founder@acme.example";
 
-    private AdminSessionEntry TenantSession(string slug)
+    private AdminSessionEntry TenantSession(string slug) =>
+        TenantSession(slug, "b2.org_admin");
+
+    private AdminSessionEntry TenantSession(string slug, string role)
     {
         using var scope = _factory.Services.CreateScope();
         var sessions = scope.ServiceProvider.GetRequiredService<AdminSessionStore>();
         return sessions.Create(AdminSurfaceOrigin.Tenant, "tenant:" + TenantIdValue + ":" + TenantInviteeEmail,
-            TenantIdValue, slug, "b2.org_admin", TenantInviteeEmail);
+            TenantIdValue, slug, role, TenantInviteeEmail);
     }
 
     private static HttpRequestMessage WithTenantSession(
@@ -810,6 +822,261 @@ public sealed class TenantJourneyContract : IClassFixture<WebApplicationFactory<
         Assert.Equal("JWT", header.RootElement.GetProperty("typ").GetString());
         Assert.Equal("csprng-ops-v1", header.RootElement.GetProperty("kid").GetString());
         Console.WriteLine($"Passed {nameof(TenantAssertion_MintedForBoundTenantForward_WithPinnedClaims)}");
+    }
+
+    [Fact]
+    public async Task PaymentSetupIntent_TenantAdminInWindow_200_WithClientSecret_AndKeyForwardedVerbatim()
+    {
+        // TKT-316g: tenant-origin b2.org_admin, stage in-window ⇒ 200;
+        // the caller-minted idempotency key rides the Idempotency-Key
+        // header and lands verbatim on the forwarded ctx; the response
+        // carries the client secret; neither the pm id nor any card
+        // material appears on the wire.
+        var session = TenantSession("acme");
+        using var client = CreateEdgeClient();
+        var request = WithTenantSession(
+            CreateRequest(HttpMethod.Post, "/v1/tenants/acme/payment/setup-intent", TenantHost),
+            session,
+            TenantHost);
+        request.Headers.TryAddWithoutValidation("Idempotency-Key", "idem-setup-1");
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var (_, body) = await ReadJson(response);
+        Assert.Equal("seti_test_integ_0001_secret_test", Prop(body, "client_secret"));
+        Assert.False(body.RootElement.TryGetProperty("payment_method_id", out _));
+
+        var call = Assert.Single(_stub.Calls, c => c.Method == "CreatePaymentSetupIntent");
+        Assert.Equal("idem-setup-1", call.Ctx.IdempotencyKey);
+        Console.WriteLine($"Passed {nameof(PaymentSetupIntent_TenantAdminInWindow_200_WithClientSecret_AndKeyForwardedVerbatim)}");
+    }
+
+    [Fact]
+    public async Task SavePaymentMethod_TenantAdminInWindow_200_Ack_AndPmidNeverEchoed()
+    {
+        var session = TenantSession("acme");
+        using var client = CreateEdgeClient();
+        var request = WithTenantSession(
+            CreateRequest(HttpMethod.Post, "/v1/tenants/acme/payment/save-method", TenantHost),
+            session,
+            TenantHost);
+        request.Content = Json(new { payment_method_id = "pm_test_001_opaque" });
+        request.Headers.TryAddWithoutValidation("Idempotency-Key", "idem-save-1");
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var text = await response.Content.ReadAsStringAsync();
+        using var body = JsonDocument.Parse(text);
+        Assert.True(body.RootElement.GetProperty("saved").GetBoolean());
+        // The pm id is never echoed on any response body.
+        Assert.DoesNotContain("pm_test_001_opaque", text);
+
+        var call = Assert.Single(_stub.Calls, c => c.Method == "SavePaymentMethod");
+        Assert.Equal("idem-save-1", call.Ctx.IdempotencyKey);
+        var payload = Assert.IsType<JourneyPaymentSavePayload>(call.Payload);
+        Assert.Equal("acme", payload.Slug);
+        Assert.Equal("pm_test_001_opaque", payload.PaymentMethodId);
+        Console.WriteLine($"Passed {nameof(SavePaymentMethod_TenantAdminInWindow_200_Ack_AndPmidNeverEchoed)}");
+    }
+
+    [Fact]
+    public async Task PaymentSetupIntent_OutOfWindowStage_Generic404_AndNoForward()
+    {
+        var previous = _stub.GetTenantStatusValue;
+        _stub.GetTenantStatusValue = "active";
+        try
+        {
+            var session = TenantSession("acme");
+            using var client = CreateEdgeClient();
+            var request = WithTenantSession(
+                CreateRequest(HttpMethod.Post, "/v1/tenants/acme/payment/setup-intent", TenantHost),
+                session,
+                TenantHost);
+            request.Headers.TryAddWithoutValidation("Idempotency-Key", "idem-setup-2");
+            var response = await client.SendAsync(request);
+            await AssertGeneric404FixtureAsync(response);
+            Assert.DoesNotContain(_stub.Calls, c => c.Method == "CreatePaymentSetupIntent");
+        }
+        finally
+        {
+            _stub.GetTenantStatusValue = previous;
+        }
+        Console.WriteLine($"Passed {nameof(PaymentSetupIntent_OutOfWindowStage_Generic404_AndNoForward)}");
+    }
+
+    [Fact]
+    public async Task SavePaymentMethod_OutOfWindowStage_Generic404_AndNoForward()
+    {
+        var previous = _stub.GetTenantStatusValue;
+        _stub.GetTenantStatusValue = "provisioning_failed";
+        try
+        {
+            var session = TenantSession("acme");
+            using var client = CreateEdgeClient();
+            var request = WithTenantSession(
+                CreateRequest(HttpMethod.Post, "/v1/tenants/acme/payment/save-method", TenantHost),
+                session,
+                TenantHost);
+            request.Content = Json(new { payment_method_id = "pm_test_002_opaque" });
+            request.Headers.TryAddWithoutValidation("Idempotency-Key", "idem-save-2");
+            var response = await client.SendAsync(request);
+            await AssertGeneric404FixtureAsync(response);
+            Assert.DoesNotContain(_stub.Calls, c => c.Method == "SavePaymentMethod");
+        }
+        finally
+        {
+            _stub.GetTenantStatusValue = previous;
+        }
+        Console.WriteLine($"Passed {nameof(SavePaymentMethod_OutOfWindowStage_Generic404_AndNoForward)}");
+    }
+
+    [Fact]
+    public async Task PaymentSetupIntent_MemberRole_NeverAdmitted_Generic404()
+    {
+        var session = TenantSession("acme", "b2.org_member");
+        using var client = CreateEdgeClient();
+        var request = WithTenantSession(
+            CreateRequest(HttpMethod.Post, "/v1/tenants/acme/payment/setup-intent", TenantHost),
+            session,
+            TenantHost);
+        request.Headers.TryAddWithoutValidation("Idempotency-Key", "idem-setup-3");
+        var response = await client.SendAsync(request);
+        await AssertGeneric404FixtureAsync(response);
+        Assert.DoesNotContain(_stub.Calls, c => c.Method == "CreatePaymentSetupIntent");
+        Console.WriteLine($"Passed {nameof(PaymentSetupIntent_MemberRole_NeverAdmitted_Generic404)}");
+    }
+
+    [Fact]
+    public async Task SavePaymentMethod_MemberRole_NeverAdmitted_Generic404()
+    {
+        var session = TenantSession("acme", "b2.org_member");
+        using var client = CreateEdgeClient();
+        var request = WithTenantSession(
+            CreateRequest(HttpMethod.Post, "/v1/tenants/acme/payment/save-method", TenantHost),
+            session,
+            TenantHost);
+        request.Content = Json(new { payment_method_id = "pm_test_003_opaque" });
+        request.Headers.TryAddWithoutValidation("Idempotency-Key", "idem-save-3");
+        var response = await client.SendAsync(request);
+        await AssertGeneric404FixtureAsync(response);
+        Assert.DoesNotContain(_stub.Calls, c => c.Method == "SavePaymentMethod");
+        Console.WriteLine($"Passed {nameof(SavePaymentMethod_MemberRole_NeverAdmitted_Generic404)}");
+    }
+
+    [Fact]
+    public async Task Payment_SlugMismatch_Generic404_ForBothOperations()
+    {
+        var session = TenantSession("acme");
+        using var client = CreateEdgeClient();
+
+        var setup = WithTenantSession(
+            CreateRequest(HttpMethod.Post, "/v1/tenants/other-slug/payment/setup-intent", TenantHost),
+            session,
+            TenantHost);
+        setup.Headers.TryAddWithoutValidation("Idempotency-Key", "idem-setup-4");
+        await AssertGeneric404FixtureAsync(await client.SendAsync(setup));
+
+        var save = WithTenantSession(
+            CreateRequest(HttpMethod.Post, "/v1/tenants/other-slug/payment/save-method", TenantHost),
+            session,
+            TenantHost);
+        save.Content = Json(new { payment_method_id = "pm_test_004_opaque" });
+        save.Headers.TryAddWithoutValidation("Idempotency-Key", "idem-save-4");
+        await AssertGeneric404FixtureAsync(await client.SendAsync(save));
+
+        Assert.DoesNotContain(_stub.Calls, c => c.Method == "CreatePaymentSetupIntent");
+        Assert.DoesNotContain(_stub.Calls, c => c.Method == "SavePaymentMethod");
+        Console.WriteLine($"Passed {nameof(Payment_SlugMismatch_Generic404_ForBothOperations)}");
+    }
+
+    [Fact]
+    public async Task SavePaymentMethod_UnknownFieldInBody_422_AndNoForward()
+    {
+        var session = TenantSession("acme");
+        using var client = CreateEdgeClient();
+        var request = WithTenantSession(
+            CreateRequest(HttpMethod.Post, "/v1/tenants/acme/payment/save-method", TenantHost),
+            session,
+            TenantHost);
+        request.Content = Json(new { payment_method_id = "pm_test_005_opaque", plan = "Pro" });
+        request.Headers.TryAddWithoutValidation("Idempotency-Key", "idem-save-5");
+        var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        Assert.DoesNotContain(_stub.Calls, c => c.Method == "SavePaymentMethod");
+        Console.WriteLine($"Passed {nameof(SavePaymentMethod_UnknownFieldInBody_422_AndNoForward)}");
+    }
+
+    [Fact]
+    public async Task SavePaymentMethod_InvalidPmidShape_422_AndNoForward()
+    {
+        var session = TenantSession("acme");
+        using var client = CreateEdgeClient();
+        foreach (var bad in new[] { "not-a-pm", "pm bad space" })
+        {
+            var request = WithTenantSession(
+                CreateRequest(HttpMethod.Post, "/v1/tenants/acme/payment/save-method", TenantHost),
+                session,
+                TenantHost);
+            request.Content = Json(new { payment_method_id = bad });
+            request.Headers.TryAddWithoutValidation("Idempotency-Key", "idem-save-6");
+            var response = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        }
+        Assert.DoesNotContain(_stub.Calls, c => c.Method == "SavePaymentMethod");
+        Console.WriteLine($"Passed {nameof(SavePaymentMethod_InvalidPmidShape_422_AndNoForward)}");
+    }
+
+    [Fact]
+    public async Task Payment_CsrfMismatch_400_ForBothOperations()
+    {
+        // The CSRF double-submit is identical to the sibling journey
+        // endpoints' (session-bound perimeter): a mismatched token denies
+        // with 400 before any forward.
+        var session = TenantSession("acme");
+        using var client = CreateEdgeClient();
+        var cookie = $"{AdminSurfaceOrigins.TenantSessionCookieName}={session.SessionId}";
+
+        var setup = CreateRequest(HttpMethod.Post, "/v1/tenants/acme/payment/setup-intent", TenantHost);
+        setup.Headers.Remove("Cookie");
+        setup.Headers.Add("Cookie", cookie);
+        setup.Headers.Add("X-CSRF-Token", "definitely-not-the-session-token");
+        setup.Headers.TryAddWithoutValidation("Idempotency-Key", "idem-setup-7");
+        var setupResponse = await client.SendAsync(setup);
+        Assert.Equal(HttpStatusCode.BadRequest, setupResponse.StatusCode);
+
+        var save = CreateRequest(HttpMethod.Post, "/v1/tenants/acme/payment/save-method", TenantHost);
+        save.Headers.Remove("Cookie");
+        save.Headers.Add("Cookie", cookie);
+        save.Headers.Add("X-CSRF-Token", "definitely-not-the-session-token");
+        save.Headers.TryAddWithoutValidation("Idempotency-Key", "idem-save-7");
+        save.Content = Json(new { payment_method_id = "pm_test_007_opaque" });
+        var saveResponse = await client.SendAsync(save);
+        Assert.Equal(HttpStatusCode.BadRequest, saveResponse.StatusCode);
+
+        Assert.DoesNotContain(_stub.Calls, c => c.Method == "CreatePaymentSetupIntent");
+        Assert.DoesNotContain(_stub.Calls, c => c.Method == "SavePaymentMethod");
+        Console.WriteLine($"Passed {nameof(Payment_CsrfMismatch_400_ForBothOperations)}");
+    }
+
+    [Fact]
+    public async Task Payment_IdempotencyKeyAbsent_ForwardCarriesNone_ButEndpointDoesNotMint()
+    {
+        // The edge forwards absence verbatim; core refuses a key-less
+        // money-path call (422 at the boundary, covered by the core
+        // suite). Here we pin the edge half: no key ⇒ Ctx carries none,
+        // never a synthesized one.
+        var session = TenantSession("acme");
+        using var client = CreateEdgeClient();
+        var request = WithTenantSession(
+            CreateRequest(HttpMethod.Post, "/v1/tenants/acme/payment/setup-intent", TenantHost),
+            session,
+            TenantHost);
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var call = Assert.Single(_stub.Calls, c => c.Method == "CreatePaymentSetupIntent");
+        Assert.Null(call.Ctx.IdempotencyKey);
+        Console.WriteLine($"Passed {nameof(Payment_IdempotencyKeyAbsent_ForwardCarriesNone_ButEndpointDoesNotMint)}");
     }
 }
 
