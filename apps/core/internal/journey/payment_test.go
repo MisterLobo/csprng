@@ -140,11 +140,11 @@ func setSubscription(t *testing.T, f *paymentFixture, slug, subID string) {
 
 func TestCreatePaymentSetupIntentOutOfWindowRefuses(t *testing.T) {
 	for status, slug := range map[TenantStatus]string{
-		StatusActive:            "win-active",
+		StatusActive:             "win-active",
 		StatusProvisioningFailed: "win-failed",
-		StatusDeleted:           "win-deleted",
-		StatusAbandoned:         "win-abandoned",
-		StatusSuspended:         "win-suspended",
+		StatusDeleted:            "win-deleted",
+		StatusAbandoned:          "win-abandoned",
+		StatusSuspended:          "win-suspended",
 	} {
 		t.Run(string(status), func(t *testing.T) {
 			f := newPaymentFixture()

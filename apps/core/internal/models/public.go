@@ -71,25 +71,25 @@ type Tenant struct {
 	// is green. SubscriptionStatus is the mapped provider state
 	// (corroborating telemetry only — never a decision input, never
 	// read at any admission seam, never rendered or logged raw).
-	SubscriptionID     *string    `bun:"subscription_id,nullzero,type:text"`
-	SubscriptionStatus *string    `bun:"subscription_status,nullzero,type:text"`
+	SubscriptionID     *string `bun:"subscription_id,nullzero,type:text"`
+	SubscriptionStatus *string `bun:"subscription_status,nullzero,type:text"`
 	// PaymentMethodID anchors the tenant's platform SaaS payment
 	// method (000049, TKT-316g) — an opaque pm_…-class reference the
 	// SetupIntent flow binds. Mask-only everywhere: never serialized
 	// onto any wire shape (getTenant projects presence only), never
 	// logged, never enters audit metadata. Nullable: no pm exists
 	// until the first-admin save.
-	PaymentMethodID    *string   `bun:"payment_method_id,nullzero,type:text,unique"`
-	Industry           string     `bun:"industry,notnull,type:text"`
-	IndustrySource     string     `bun:"industry_source,nullzero,type:text"`
-	RequirementList    string     `bun:"requirement_list,nullzero,type:text"`
-	Timezone           string     `bun:"timezone,nullable"`
-	Currency           string     `bun:"currency,nullable"`
-	Website            string     `bun:"website,nullable"`
-	AdminEmail         string     `bun:"admin_email,nullzero,type:text"`
-	CreatedAt          time.Time  `bun:"created_at,notnull,default:now()"`
-	UpdatedAt          time.Time  `bun:"updated_at,notnull,default:now()"`
-	DeletedAt          *time.Time `bun:"deleted_at,soft_delete,nullzero"`
+	PaymentMethodID *string    `bun:"payment_method_id,nullzero,type:text,unique"`
+	Industry        string     `bun:"industry,notnull,type:text"`
+	IndustrySource  string     `bun:"industry_source,nullzero,type:text"`
+	RequirementList string     `bun:"requirement_list,nullzero,type:text"`
+	Timezone        string     `bun:"timezone,nullable"`
+	Currency        string     `bun:"currency,nullable"`
+	Website         string     `bun:"website,nullable"`
+	AdminEmail      string     `bun:"admin_email,nullzero,type:text"`
+	CreatedAt       time.Time  `bun:"created_at,notnull,default:now()"`
+	UpdatedAt       time.Time  `bun:"updated_at,notnull,default:now()"`
+	DeletedAt       *time.Time `bun:"deleted_at,soft_delete,nullzero"`
 }
 
 // PublicModels returns the Bun model instances that live in the public

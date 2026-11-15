@@ -1,9 +1,9 @@
 package models
 
 import (
-	"time"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
+	"time"
 )
 
 // TenantBun — Bun-aware model for public.tenants (includes profile columns from 000006
@@ -30,12 +30,12 @@ type TenantBun struct {
 	// boundary; presence-only projection). Additive nullable column,
 	// UNIQUE at the DDL, no default.
 	PaymentMethodID *string `bun:"payment_method_id,nullzero,type:text,unique"`
-	Industry   string    `bun:"industry,notnull,type:text"`
-	IndustrySource string `bun:"industry_source,nullzero,type:text"`
-	RequirementList string `bun:"requirement_list,nullzero,type:text"`
-	Timezone   string    `bun:"timezone,nullzero"`
-	Currency   string    `bun:"currency,nullzero"`
-	Website    string    `bun:"website,nullzero"`
+	Industry        string  `bun:"industry,notnull,type:text"`
+	IndustrySource  string  `bun:"industry_source,nullzero,type:text"`
+	RequirementList string  `bun:"requirement_list,nullzero,type:text"`
+	Timezone        string  `bun:"timezone,nullzero"`
+	Currency        string  `bun:"currency,nullzero"`
+	Website         string  `bun:"website,nullzero"`
 	// AdminEmail is the wizard founder's contact address (000036,
 	// TKT-125n): the seed derivation input, persisted at CreateTenant
 	// and read by Complete/RetryTenant onto the TenantRef seam. NULL =
