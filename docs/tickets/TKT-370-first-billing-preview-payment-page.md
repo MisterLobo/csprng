@@ -1,0 +1,90 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: TKT-370 — First-billing preview on /tenant-onboard/payment — additive mask-safe plan_preview projection
+
+- **Type:** feature
+- **Priority:** P2
+- **Tags:** frontend, backend, ops, wire-shape
+- **Status:** draft
+- **Responsible agent:** user (dispatch ruling owner) — until then, no agent implements
+- **Agents (lifecycle):** project-manager (author/cutter, 2026-11-16); frontend-dev (build lane when dispatched); frontend-lead / security / frontend-testing (QA ladder when dispatched — money-adjacent display class); devops-qa (doc-integrity FINAL at close); not-dispatched-until-user-rules
+- **Created:** 2026-11-16
+- **Created at HEAD:** `91e34c326fd0a554aa5e529b50c96d9c362057ac` (2026-11-16, measuring at cut)
+
+> **Priority justification (P2).** Money-facing display on the first-admin payment step: the tenant is being asked to save a card against an invisible invoice. User-reported at the 2026-11-16 live rehearsal ("the payment page did not show a preview of first billing"). Not P1 (no money moves, no authz, no tenant isolation touched — display-only), P0); not P3+ (a money-display gap on the exact step where the user must consent to a charge).
+
+## Goal
+
+The first-admin payment step shows the tenant a read-only preview of their first invoice — amount, currency, cadence — sourced from the **committed operator policy artefact** (the same rows the deploy-time provisioner converges Stripe against), server-pinned, never fabricated: if the source is absent, unparseable, or carries no row for the tenant's pinned plan key, the preview renders **nothing**. No Stripe call is added anywhere on this path; no money moves; no PAN crosses anything new.
+
+Source of truth for list prices: `infrastructure/catalog/artefacts.json` (deploy copy) / `apps/core/artefacts.json` (module copy — an existing accepted duplicate; both rows at HEAD are byte-identical: `pro` 9900 usd month · `scale` 39900 usd month · `enterprise-monthly` 150000 usd month · `enterprise-annual` 1800000 usd year; `interval_count = 1`; **USD-only by artefact rule; no trial cells exist**). `public.plans` is a presence ledger only — it carries no amount, currency, interval or period cell and structurally **fails closed on any amount-class column** (migration 000050) — and is therefore never the source.
+
+## Acceptance criteria
+
+- [ ] **AC1 — additive `plan_preview` cell on `TenantDetail` (proto3, optional).** Fields exactly: `plan_key` (string, echo of the tenant's pinned plan key), `unit_amount` (int64, minor units), `currency` (string), `interval` (string, `month`|`year`), `interval_count` (int32, =1 at HEAD). Server-pinned; never client-supplied; no other cells added. When absent, proto field omitted (absence semantics of `optional` presence).
+- [ ] **AC2 — one source, one parser.** Core resolves the preview by parsing the artefact with the **existing** `catalogprovision.ParsePolicyArtefact` semantics (closed schema, fail-closed). No second parser. Startup behaviour mirrors the provisioner's fail-closed posture: artefact unreadable at wire-up ⇒ the preview field is absent for all tenants; unparseable artefact at a cold boot ⇒ the wire serves what the boot path rules (implementer pins this in `## Implementation details` at fold time) — **never** a partial row set, never a guessed price, never a fixture value.
+- [ ] **AC3 — the four cells only across every hop.** proto `TenantDetail` → core projection → ops endpoints (`TenantJourneyEndpoints`) → admin DTO (`apps/admin/src/lib/tenant-journey/api.ts`). No id, no lookup_key, no metadata cell, no Stripe object echo, no subscription id, never any pm material; never a new log line at any hop; no `payment_method_present|…` leakage into the preview cells.
+- [ ] **AC4 — render contract (`/tenant-onboard/payment`).** When `plan_preview` is present: render one read-only line in a `wzField` placed **before** the Payment Element form (banner-class copy): plan id + `First charge: $<formatted> <CURRENCY> — every <month|year> — when your card is confirmed.` Amounts formatted from minor units for `usd` (e.g. `9900 → $99.00`, `1800000 → $18,000.00`), currency shown as-is uppercase; no conversion, no FX, no rounding invention beyond minor-unit formatting; no trial sentence (no trial exists — render nothing, never "trial: none" copy). When absent, render nothing (today's HEAD behaviour preserved).
+- [ ] **AC5 — hidden on the skip path.** No preview renders when the AC9/TKT-369 mount gate fires (`subscription_present === true`); the existing `router.replace` behaviour is byte-untouched. Preview lives inside `PaymentInner`'s rendered form area only.
+- [ ] **AC6 — spec pins (`page.spec.tsx`).** (i) present-case: preview line renders with the exact formatted amount for each of the four artefact rows (fixture parse of the same rows — no hard-coded copies); (ii) absent-field case: nothing renders, form and mount gate unchanged; (iii) skip-path case: zero preview renders post-redirect; (iv) no `organization` hand-off change — `return_url`, save/PATCH legs, mount-gate `subscription_present === true` rule, and `payment_method_present` never-skip rule are all byte-untouched.
+- [ ] **AC7 — money-leg freeze.** No Stripe SDK call introduced, no new invocation, no new money movement, no new idempotency/key semantics; `setup_intent_unexpected_state` handling (TKT-369) byte-untouched; IN_WINDOW_STAGES foreign hunk (another lane's, `page.tsx`) untouched — if the build must touch that hunk's file, byte-identity of the foreign hunk is verified at every intermediate commit.
+- [ ] **AC8 — gates + QA ladder at close.** jest payment suite green (58/58 + new cases) · `tsc --noEmit` 0 · eslint 0 on touched paths · `doc-integrity` FINAL exit 0 · `frontend-testing` PASS · `frontend-lead` A-floor code review (money-adjacent display strictness as for TKT-316g/TKT-369) · `security` fail-closed co-review (fail-closed on any parse/absence deviation — no number shown beats a wrong number shown) · session record + README mirror + `## Audit` grade row.
+
+## Scope
+
+In scope:
+1. proto `TenantDetail` — additive `optional PlanPreview plan_preview = 15;` + `message PlanPreview { plan_key = 1; unit_amount = 2; currency = 3; interval = 4; interval_count = 5; }` (wire numbers pinned at fold, gaps verified against HEAD).
+2. core `getTenant` projection (`internal/journey` contracts + handler wiring; reuse `catalogprovision` artefact load once at wiring time; map `plan_key → row`; rows not in artefact ⇒ absent).
+3. ops `apps/ops/TenantJourneyEndpoints.cs` — explicit cell mapping for the new message (positional/explicit each, following the `subscription_present` pattern).
+4. admin `apps/admin/src/lib/tenant-journey/api.ts` — `TenantDetail.plan_preview?: { … }` (additive, `optional` semantics).
+5. `apps/admin/src/app/tenant-onboard/payment/{page.tsx,page.spec.tsx}` — the AC4 render + AC6 cases.
+
+Out of scope (never part of this ticket):
+1. No Stripe SDK call anywhere on this path (not even reads) — the artefact is the only permitted price source.
+2. No `public.plans` schema or row changes; no artefact file bytes edited (either copy); no deploy-manifest changes.
+3. No change to payment legs, confirm semantics, idempotency keys, IN_WINDOW_STAGES, the AC9 mount gate, or `payment.go` (bypass lane).
+4. No `settings/tenant`, organization, billing page rendering (preview is payment-page-only).
+5. No preview of future invoices beyond the first; no subscription state display; `subscription_present` stays the only projection signal and stays unchanged.
+6. apps/web frozen lane; 5432; migration files; `.env`.
+
+## Implementation details
+
+- Artefact resolve at boot: parse once, build `map[plan_key]row` from the closed five-key artefact; any parse error ⇒ the loader exits (fatal) in environments where the artefact is required for the provisioner (shared gate), and the preview field is simply absent where it is not — the implementer states at fold which gate each environment hits; both states are AC2-compliant (nothing fabricated either way).
+- `unit_amount` formats as minor units per currency **usd** only at HEAD (artefact rule): format helper in the page (`99.00/399.00/1500.00/18000.00`), `interval` → `every month|every year`, trailing `interval_count === 1` silent (always 1 today — carried on the wire for shape, never rendered).
+- Render placement: inside `wzBody`, immediately before the `Elements` block; `wzAlert wzAlertInfo` tone; single line of text; no button, no link, no emphasis beyond semibold amount; `data-testid="first-billing-preview"` for spec.
+- Absent-field elision: `tenant.plan_preview ? … : null` — identical elision family as the PM-present banner.
+- Spec fixtures: four rows parsed from a test artefact fixture (write minimal `artefacts.fixture.json` under `apps/core` testdata or an inline array in the Go projection test; do **not** fork parser logic in the spec; the admin spec mocks `getTenant` responses directly, so copy the committed rows into the fixture verbatim with a comment naming the file).
+- Wire-number pinning at fold: verify `tenant.proto` HEAD next free tag (15) and `contracts_draft.go` FieldPlanPreview? (no — core wire mapping goes through the existing projection, no new RPC; the additive message rides the existing `GetTenantResponse`).
+- If strictness of the admin DTO mapper (`handleTenantJourneyError`/DTO guard) rejects unknown cells during the intermediate window: all hops land in ONE landing commit-set per QA ladder — no mixed-deploy window objections are handled by the fold, not here.
+
+## Notes
+
+- 2026-11-16, user report at live rehearsal: "the payment page did not show a preview of first billing". User ruling recorded here by the cutter, verbatim decision: **additive wire-shape addition** (chosen over text-only preview without an amount, and over deferring to the SaaS billing surface). Mask-first ruling stands: no PII in the cells, catalog list prices only.
+- `public.plans` value-free invariant is load-bearing — ADR/migration 000050 pins "fails closed on any amount-class column name"; the preview must never route through it.
+- Related: TKT-365b (plans registry), TKT-365c/f (provisioner), TKT-365g (seed), TKT-316g (the payment step itself), TKT-369 (confirm idempotency), TKT-369a (bfcache residual — workspace sibling of the same page).
+- The two committed artefacts (`apps/core/artefacts.json`, `infrastructure/catalog/artefacts.json`) are byte-identical at HEAD — drift guard would be a finding in G (hygiene) at review if they ever diverge; not in scope to fix here.
+
+## Verification
+
+- [ ] jest payment suite green incl. AC6 cases; `tsc --noEmit` exit 0; eslint exit 0 on touched paths
+- [ ] four artefact rows render correct preview text in spec (fixture-pinned)
+- [ ] absence ⇒ byte-identical HEAD render (regression case in spec)
+- [ ] mount-skip path renders zero preview (spec)
+- [ ] no Stripe symbols in the diff (`grep -E 'stripe|Stripe' page.tsx page.spec.tsx` ⇒ none added)
+- [ ] doc-integrity FINAL exit 0 at close
+- [ ] security co-review + frontend-lead A-floor on file at close
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| (pending) | (pending) | jest payment suite + `tsc --noEmit` + eslint on touched paths; `doc-integrity` FINAL exit 0 | owed at close |
+| (pending) | (pending) | **Code review (QA stage) — frontend-lead, `A` floor, money-adjacent display class** | owed at close — never the implementer |
+| (pending) | (pending) | **security fail-closed co-review** (fail-closed on any parse/absence deviation) | owed at close |
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected |
+| ---- | -------- | --------- | --------------------- |
+| 2026-11-16 | **Additive `TenantDetail.plan_preview` projection sourced from the committed artefact — never Stripe, never `public.plans`** | User ruling 2026-11-16 chose the wire-shape addition; measured constraints: `public.plans` is a value-free presence ledger (000050 fails closed on amount-class columns) — no amount exists there by law; Stripe holds the live truth but a Stripe read on the payment path is a new runtime money-system dependency for a one-time display, and requires a live connection to the correct account in every environment — the artefact is the deploy-time seeded truth for list prices, committed, reproducible, and already parsed fail-closed by the provisioner; a read of the artefact has zero money-path risk. | Text-only preview with no amount (rejected by user); defer to SaaS billing surface (rejected by user); `public.plans` with new amount columns (violates the value-free invariant; never); live Stripe Price read at page load (rejected: adds a money-system read to a view path; correct source of list price but wrong layer — revisit only if the artefact ever cannot carry the preview). |
+| 2026-11-16 | **Render on the payment page above the Payment Element, hidden on the subscription mount-skip path** | The one page whose every visitor is about to consent to a charge; the skip path must be byte-identical to HEAD; no second surface gains the money display. | Render on org/settings pages too (rejected — scope creep; settings/tenant is general-purpose, money display there invites confusion); always-render incl. skip path (rejected — the skip path redirects before chrome; preview would be invisible or leaky). |
