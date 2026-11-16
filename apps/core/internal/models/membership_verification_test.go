@@ -72,7 +72,7 @@ func TestTenantMembershipStillInTenantModels(t *testing.T) {
 	if got := len(TenantModels()); got != 26 {
 		t.Errorf("TenantModels() has %d entries, want 26 (TKT-103g: +policy_overrides; TKT-331a: +provider_evidence_submissions; TKT-331e: +provider_redemption_tokens; TKT-367: +provider_activation_outbox)", got)
 	}
-	if got := len(PublicModels()); got != 13 {
-		t.Errorf("PublicModels() has %d entries, want 13 (TKT-365b: +Plan additive PublicModels() registration; TKT-367)", got)
+	if got := len(PublicModels()); got != 14 {
+		t.Errorf("PublicModels() has %d entries, want 14 (TKT-365b: +Plan additive PublicModels() registration; TKT-367; TKT-365d: +PlanManifest)", got)
 	}
 }
