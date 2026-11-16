@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, database, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-dev (implementer; manifest carrier if DB-backed — with database-lead) — dispatch pointer moves at dispatch
 - **Agents (lifecycle):** project-manager (author/cutter, 2026-11-15); (pending) backend-dev (implementation); (pending) database-lead (manifest carrier migration/schema, if DB-backed); (pending) backend-testing (testing); (pending) security (fail-closed review); (pending) QA (static gate); (pending) backend-lead (code review, A floor); (pending) backend-lead (closer)
 - **Created:** 2026-11-15
@@ -88,6 +88,7 @@ App boot/readiness performs **read-only verification against a migration-provisi
 | 2026-11-15 | **TTL lapse ⇒ unsellable; no grace period, no warn mode** | ADR-012d D5: "a stale worker is not a green worker"; "unverifiable ⇒ unsellable"; the default state of the world is closed. | Stale-tolerance window (rejected: re-opens the silent-failure class); pager-only alerting without readiness impact (rejected: report-only). |
 | 2026-11-15 | **Carrier type (table vs artifact) and version token are shared not-decided rows, co-owned with TKT-365c; whoever lands first defines by reference** | The two tickets interlock on the manifest; two schemas for one carrier is the failure mode; recording the decision in both tickets prevents fork drift. | This ticket unilaterally pinning `table` (rejected: the brief's not-decided list; database-lead co-owns the shape); leaving the interlock implicit (rejected: silent forking). |
 | 2026-11-15 | **Class-only refusals; never values/ids/amounts in logs, audit, or responses (D10)** | The gate is on the request path of every readiness evaluation; leaking artefact ids or values there would violate the mask-only discipline corpus-wide. | Verbose debug output behind a flag (rejected: the flag would ship to prod eventually; D10 names no such carve-out). |
+| 2026-11-16 | **PROMOTION — both halves ACCEPT at the same HEAD (`0bf5f866677bde0455c00f75234b6efb82b6c0f6`); the standing draft→open auto-flip fires** | `backend-lead` ACCEPT A− (all three pass-1 blockers and four should-fixes cleared; decision log byte-identical; one non-blocking PROPAGATE trio O1–O3 for the dispatch fold); `database-lead` ACCEPT B+ (both blockers cleared; migration cells pinned; pgtest-15432-only; seed pinned; four non-blocking niceties — `schema_migrations` shape, deferral clause in AC11, fresh re-probe wording, interlock citation freshness — recorded for the dispatch fold). README index and the family map flip in the same commit. Dispatch remains the user's explicit ruling; ACs stay unticked; no build is implied by the flip. | Dispatch-without-user-ruling (rejected — user's act alone); promotion without both-halves ACCEPT at one HEAD (rejected — both cited the same HEAD). |
 
 ## Acceptance criteria
 
