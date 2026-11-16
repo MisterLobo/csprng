@@ -10,7 +10,7 @@
  * render; no state-changing request is ever issued; the module source
  * carries no plan-selection machinery of any kind.
  */
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -23,6 +23,7 @@ jest.mock('next/navigation', () => ({
 }));
 
 import BillingPage from './page';
+import { wzBtnPrimary } from '@/app/onboarding/wizard-ui';
 
 const TENANT = {
   id: 'tenant-1',
@@ -76,7 +77,7 @@ describe('tenant-onboard billing (read-only, TKT-316g)', () => {
     expect(screen.getAllByText(/read-only/i).length).toBeGreaterThan(0);
   });
 
-  it('renders zero plan-mutating controls — no select, radio, checkbox, button, or plan link', async () => {
+  it('renders zero plan-mutating controls — exactly one Continue to Fees affordance (TKT-371 fold)', async () => {
     installFetch();
     mockSearch = 'slug=demo-org';
     const { container } = render(<BillingPage />);
@@ -85,12 +86,41 @@ describe('tenant-onboard billing (read-only, TKT-316g)', () => {
     expect(container.querySelector('input')).toBeNull();
     expect(container.querySelector('[type="radio"]')).toBeNull();
     expect(container.querySelector('[type="checkbox"]')).toBeNull();
-    expect(container.querySelector('button')).toBeNull();
+    // TKT-371 fold (:88 inverted) — exactly one `button type="button"`,
+    // wzBtnPrimary, data-testid="continue-step", label Continue to Fees.
+    const continueStep = container.querySelector(
+      '[data-testid="continue-step"]',
+    );
+    expect(container.querySelectorAll('button')).toHaveLength(1);
+    expect(continueStep).not.toBeNull();
+    expect(continueStep.tagName).toBe('BUTTON');
+    expect(continueStep.getAttribute('type')).toBe('button');
+    expect(continueStep.className).toContain(wzBtnPrimary);
+    expect(continueStep.textContent).toBe('Continue to Fees');
+    // TKT-371 fold (:89, VERBATIM) — Continue is a <button>, never an anchor.
     expect(container.querySelector('a')).toBeNull();
     expect(screen.queryByRole('combobox')).toBeNull();
     expect(screen.queryByRole('radio')).toBeNull();
     expect(screen.queryByRole('checkbox')).toBeNull();
-    expect(screen.queryByRole('button')).toBeNull();
+    // TKT-371 fold (:93 inverted) — exactly one button, the Continue.
+    const buttons = screen.getAllByRole('button');
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].textContent).toBe('Continue to Fees');
+  });
+
+  it('Continue to Fees pushes the pinned target with an encoded slug (TKT-371, push-only)', async () => {
+    const calls = installFetch();
+    mockSearch = 'slug=demo-org';
+    render(<BillingPage />);
+    await screen.findByText('Pro');
+    fireEvent.click(screen.getByTestId('continue-step'));
+    expect(mockRouter.push).toHaveBeenCalledWith(
+      '/tenant-onboard/fees?slug=demo-org',
+    );
+    const mutations = calls.filter(
+      ([, init]) => (init?.method ?? 'GET').toUpperCase() !== 'GET',
+    );
+    expect(mutations).toHaveLength(0);
   });
 
   it('issues no plan-mutating request of any kind', async () => {

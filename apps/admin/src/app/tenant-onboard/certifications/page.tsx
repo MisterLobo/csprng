@@ -17,7 +17,7 @@
  */
 
 import { Suspense, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 
 import {
   wzAlert,
@@ -31,6 +31,8 @@ import {
   wzLabel,
   wzPage,
   wzHelp,
+  wzBtn,
+  wzBtnPrimary,
 } from '@/app/onboarding/wizard-ui';
 
 const STUB_NOTICE =
@@ -66,6 +68,7 @@ const STATIC_CERTS: readonly CertClaim[] = [
 
 function CertificationsInner() {
   const searchParams = useSearchParams();
+  const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? 'ggwp';
   const [claims] = useState<readonly CertClaim[]>(STATIC_CERTS);
 
@@ -116,6 +119,22 @@ function CertificationsInner() {
               </li>
               <li>Expiry/renewal cadence: undecided — VERIFY.</li>
             </ol>
+          </div>
+
+          {/* TKT-371 — forward affordance; nothing on this page is persisted. */}
+          <div className={wzField}>
+            <button
+              type="button"
+              className={`${wzBtn} ${wzBtnPrimary}`}
+              data-testid="continue-step"
+              onClick={() =>
+                router.push(
+                  `/tenant-onboard/public-directory?slug=${encodeURIComponent(slug)}`,
+                )
+              }
+            >
+              Continue to Public directory
+            </button>
           </div>
         </div>
       </div>

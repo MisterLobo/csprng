@@ -13,6 +13,7 @@ import {
   type InvitationView,
 } from '@/lib/tenant-journey/api';
 import { handleTenantJourneyError } from '@/lib/session-error';
+import { useJourneyStore } from '@/lib/journey-store';
 import {
   wzAlert,
   wzAlertError,
@@ -21,6 +22,7 @@ import {
   wzBody,
   wzBtn,
   wzBtnPrimary,
+  wzBtnSecondary,
   wzContainer,
   wzField,
   wzHeader,
@@ -45,8 +47,12 @@ function TeamInner() {
   const router = useRouter();
   const slug = searchParams.get('slug') ?? '';
   const [invitations, setInvitations] = useState<InvitationView[]>([]);
-  const [email, setEmail] = useState('');
-  const [role, setRole] = useState<string>('b2.org_member');
+  // Journey-scoped live form state (TKT-371): the pending invite draft
+  // lives in the shared memory-only store.
+  const teamDraft = useJourneyStore((s) => s.team);
+  const setTeamDraft = useJourneyStore((s) => s.setTeamDraft);
+  const email = teamDraft.pendingInviteEmail;
+  const role = teamDraft.pendingInviteRole;
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,7 +94,7 @@ function TeamInner() {
         role,
       });
       setInvitations((prev) => [...prev, out.invitation]);
-      setEmail('');
+      setTeamDraft({ pendingInviteEmail: '' });
       setSaved(true);
     } catch (err) {
       const handled = handleTenantJourneyError(err, router);
@@ -147,7 +153,9 @@ function TeamInner() {
                     className={wzInput}
                     type="email"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) =>
+                      setTeamDraft({ pendingInviteEmail: e.target.value })
+                    }
                     required
                   />
                 </div>
@@ -159,7 +167,9 @@ function TeamInner() {
                     id="team-role"
                     className={wzInput}
                     value={role}
-                    onChange={(e) => setRole(e.target.value)}
+                    onChange={(e) =>
+                      setTeamDraft({ pendingInviteRole: e.target.value })
+                    }
                   >
                     {ROLE_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
@@ -176,6 +186,22 @@ function TeamInner() {
                   {saving ? 'Sending…' : 'Send invitation'}
                 </button>
               </form>
+              {/* TKT-371 — skippable walk affordance: inert, separate from
+                  the invitation form; wzBtnSecondary by pin. */}
+              <div className={wzField}>
+                <button
+                  type="button"
+                  className={`${wzBtn} ${wzBtnSecondary}`}
+                  data-testid="continue-step"
+                  onClick={() =>
+                    router.push(
+                      `/tenant-onboard/billing?slug=${encodeURIComponent(slug)}`,
+                    )
+                  }
+                >
+                  Continue to Billing
+                </button>
+              </div>
               <ul className={wzInvitedList}>
                 {invitations.map((invitation) => (
                   <li key={invitation.id} className={wzInvitedItem}>

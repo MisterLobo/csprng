@@ -11,6 +11,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { tenantJourneyApi, type TenantDetail } from '@/lib/tenant-journey/api';
 import { handleTenantJourneyError } from '@/lib/session-error';
 import { PRECONFIGURED_READONLY } from '@/lib/preconfigured';
+import { useJourneyStore } from '@/lib/journey-store';
 import {
   wzAlert,
   wzAlertError,
@@ -39,8 +40,13 @@ function OrganizationInner() {
   const router = useRouter();
   const key = searchParams.get('slug') ?? '';
   const [tenant, setTenant] = useState<TenantDetail | null>(null);
-  const [name, setName] = useState('');
-  const [industry, setIndustry] = useState('');
+  // Journey-scoped live form state (TKT-371): name/industry drafts live in
+  // the shared memory-only store; hydration at mount reconciles the
+  // server-truth cells (name) and seeds industry while untouched.
+  const orgDraft = useJourneyStore((s) => s.org);
+  const setOrgDraft = useJourneyStore((s) => s.setOrgDraft);
+  const name = orgDraft.name;
+  const industry = orgDraft.industry;
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -59,8 +65,7 @@ function OrganizationInner() {
     try {
       const detail = await tenantJourneyApi.getTenant(key);
       setTenant(detail);
-      setName(detail.name);
-      setIndustry(detail.industry ?? '');
+      useJourneyStore.getState().hydrateFromTenant(detail);
     } catch (err) {
       const handled = handleTenantJourneyError(err, router);
       if (handled.outcome === 'redirect') return;
@@ -149,7 +154,7 @@ function OrganizationInner() {
                   id="org-name"
                   className={wzInput}
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => setOrgDraft({ name: e.target.value })}
                   required
                   readOnly={PRECONFIGURED_READONLY}
                 />
@@ -162,18 +167,35 @@ function OrganizationInner() {
                   id="org-industry"
                   className={wzInput}
                   value={industry}
-                  onChange={(e) => setIndustry(e.target.value)}
+                  onChange={(e) => setOrgDraft({ industry: e.target.value })}
                   readOnly={PRECONFIGURED_READONLY}
                 />
               </div>
               <p>Pre-configured by your administrator — read-only for now.</p>
-              <button
-                type="submit"
-                className={`${wzBtn} ${wzBtnPrimary}`}
-                disabled={PRECONFIGURED_READONLY || saving}
-              >
-                {saving ? 'Saving…' : 'Save organization'}
-              </button>
+              {PRECONFIGURED_READONLY ? (
+                <div className={wzField}>
+                  <button
+                    type="button"
+                    className={`${wzBtn} ${wzBtnPrimary}`}
+                    data-testid="continue-step"
+                    onClick={() =>
+                      router.push(
+                        `/tenant-onboard/team?slug=${encodeURIComponent(key)}`,
+                      )
+                    }
+                  >
+                    Continue to Team
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="submit"
+                  className={`${wzBtn} ${wzBtnPrimary}`}
+                  disabled={PRECONFIGURED_READONLY || saving}
+                >
+                  {saving ? 'Saving…' : 'Save organization'}
+                </button>
+              )}
             </form>
           ) : null}
         </div>

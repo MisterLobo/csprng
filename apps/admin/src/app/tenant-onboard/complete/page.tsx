@@ -14,11 +14,14 @@ import {
   type TenantStatusResponse,
 } from '@/lib/tenant-journey/api';
 import { handleTenantJourneyError } from '@/lib/session-error';
+import { useJourneyStore } from '@/lib/journey-store';
 import {
   wzAlert,
   wzAlertError,
   wzAlertInfo,
   wzBody,
+  wzBtn,
+  wzBtnPrimary,
   wzChecklist,
   wzChecklistItem,
   wzContainer,
@@ -56,6 +59,9 @@ function CompleteInner() {
       ]);
       setTenant(detail);
       setStatus(currentStatus);
+      // TKT-371 — the walk terminus: slice reset on complete (the pinned
+      // contract). Memory-only store; the next walk starts clean.
+      useJourneyStore.getState().resetWorkspace();
     } catch (err) {
       const handled = handleTenantJourneyError(err, router);
       if (handled.outcome === 'redirect') return;
@@ -94,6 +100,12 @@ function CompleteInner() {
               {error}
             </div>
           ) : null}
+          {/* TKT-371 AC18 — pinned ADR-041f defer banner, verbatim. */}
+          <div className={`${wzAlert} ${wzAlertInfo}`} role="status">
+            Market catalogue authoring arrives with the ADR-041f build lane —
+            deferred 2026-11-16 by user ruling. Nothing on this page provisions,
+            persists or mints anything today.
+          </div>
           {loading ? (
             <div
               className={`${wzAlert} ${wzAlertInfo}`}
@@ -137,6 +149,17 @@ function CompleteInner() {
               </div>
             </>
           ) : null}
+          {/* TKT-371 AC18 — inert terminus CTA; push-only, no mint. */}
+          <div className={wzField}>
+            <button
+              type="button"
+              className={`${wzBtn} ${wzBtnPrimary}`}
+              data-testid="continue-step"
+              onClick={() => router.push('/dashboard')}
+            >
+              Continue to Dashboard
+            </button>
+          </div>
         </div>
       </div>
     </div>

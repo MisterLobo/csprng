@@ -24,6 +24,8 @@ jest.mock('next/navigation', () => ({
   useRouter: () => mockRouter,
 }));
 
+import { useJourneyStore } from '@/lib/journey-store';
+
 import WelcomePage from './welcome/page';
 import OrganizationPage from './organization/page';
 import TeamPage from './team/page';
@@ -31,6 +33,7 @@ import TeamPage from './team/page';
 // TKT-316g read-only conversion (ruling 3) superseded this Slice-A pin.
 import SettingsPage from './settings/page';
 import CompletePage from './complete/page';
+import { wzBtnPrimary, wzBtnSecondary } from '@/app/onboarding/wizard-ui';
 
 const TENANT = {
   id: 'tenant-1',
@@ -72,6 +75,11 @@ function installFetch(handler: Handler) {
 
 const realFetch = global.fetch;
 
+beforeEach(() => {
+  // TKT-371: the shared journey store is memory-only — reset between tests.
+  useJourneyStore.getState().resetWorkspace();
+});
+
 afterEach(() => {
   global.fetch = realFetch;
   jest.restoreAllMocks();
@@ -103,11 +111,20 @@ describe('tenant-onboard pages (TKT-316a)', () => {
     const slugInput = screen.getByLabelText(/Tenant slug/) as HTMLInputElement;
     expect(slugInput.value).toBe('demo-org');
     expect(slugInput.readOnly).toBe(true);
-    const saveButton = screen.getByRole('button', {
-      name: /Save organization/,
-    }) as HTMLButtonElement;
-    expect(saveButton.disabled).toBe(true);
-    fireEvent.click(saveButton);
+    // TKT-371 fold (flag-conditional contract, readonly branch): the
+    // dead no-op Save control is not rendered; the affordance is
+    // Continue to Team (type=button, wzBtnPrimary, push-only).
+    expect(
+      screen.queryByRole('button', { name: /Save organization/ }),
+    ).toBeNull();
+    const continueButton = screen.getByTestId('continue-step');
+    expect(continueButton.textContent).toBe('Continue to Team');
+    expect((continueButton as HTMLButtonElement).type).toBe('button');
+    expect(continueButton.className).toContain(wzBtnPrimary);
+    fireEvent.click(continueButton);
+    expect(mockRouter.push).toHaveBeenCalledWith(
+      '/tenant-onboard/team?slug=demo-org',
+    );
     expect(calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
   });
 
@@ -128,11 +145,18 @@ describe('tenant-onboard pages (TKT-316a)', () => {
     expect(
       (screen.getByLabelText('Website') as HTMLInputElement).readOnly,
     ).toBe(true);
-    const saveButton = screen.getByRole('button', {
-      name: /Save settings/,
-    }) as HTMLButtonElement;
-    expect(saveButton.disabled).toBe(true);
-    fireEvent.click(saveButton);
+    // TKT-371 fold (flag-conditional contract, readonly branch): the
+    // dead no-op Save control is not rendered; the affordance is
+    // Continue to Complete (type=button, wzBtnPrimary, push-only).
+    expect(screen.queryByRole('button', { name: /Save settings/ })).toBeNull();
+    const continueButton = screen.getByTestId('continue-step');
+    expect(continueButton.textContent).toBe('Continue to Complete');
+    expect((continueButton as HTMLButtonElement).type).toBe('button');
+    expect(continueButton.className).toContain(wzBtnPrimary);
+    fireEvent.click(continueButton);
+    expect(mockRouter.push).toHaveBeenCalledWith(
+      '/tenant-onboard/complete?slug=demo-org',
+    );
     expect(calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
   });
 
@@ -170,6 +194,17 @@ describe('tenant-onboard pages (TKT-316a)', () => {
     fireEvent.change(screen.getByLabelText('Invitee email'), {
       target: { value: 'teammate@demo.test' },
     });
+    // TKT-371 fold (team skippable ruling): the inert skip affordance
+    // renders as wzBtnSecondary, separate from the live invite form;
+    // zero writes from Continue; the invitation flow is untouched.
+    const continueButton = screen.getByTestId('continue-step');
+    expect(continueButton.textContent).toBe('Continue to Billing');
+    expect(continueButton.className).toContain(wzBtnSecondary);
+    expect((continueButton as HTMLButtonElement).type).toBe('button');
+    fireEvent.click(continueButton);
+    expect(mockRouter.push).toHaveBeenCalledWith(
+      '/tenant-onboard/billing?slug=demo-org',
+    );
     fireEvent.click(screen.getByRole('button', { name: /Send invitation/ }));
     expect(await screen.findByText('teammate@demo.test')).toBeTruthy();
   });

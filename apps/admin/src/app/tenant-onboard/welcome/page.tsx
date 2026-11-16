@@ -15,6 +15,7 @@ import {
   type TenantStatusResponse,
 } from '@/lib/tenant-journey/api';
 import { handleTenantJourneyError } from '@/lib/session-error';
+import { useJourneyStore } from '@/lib/journey-store';
 import {
   wzAlert,
   wzAlertError,
@@ -27,6 +28,8 @@ import {
   wzHeader,
   wzHeaderSub,
   wzHeaderTitle,
+  wzBtn,
+  wzBtnPrimary,
   wzLabel,
   wzPage,
 } from '@/app/onboarding/wizard-ui';
@@ -65,6 +68,7 @@ function WelcomeInner() {
       ]);
       setTenant(detail);
       setStatus(currentStatus);
+      useJourneyStore.getState().hydrateFromTenant(detail);
     } catch (err) {
       const handled = handleTenantJourneyError(err, router);
       if (handled.outcome === 'redirect') return;
@@ -146,6 +150,21 @@ function WelcomeInner() {
               </div>
             </>
           ) : null}
+          {/* TKT-371 — unconditional entry-step affordance; push-only. */}
+          <div className={wzField}>
+            <button
+              type="button"
+              className={`${wzBtn} ${wzBtnPrimary}`}
+              data-testid="continue-step"
+              onClick={() =>
+                router.push(
+                  `/tenant-onboard/payment?slug=${encodeURIComponent(slug)}`,
+                )
+              }
+            >
+              Continue to Payment
+            </button>
+          </div>
         </div>
       </div>
     </div>

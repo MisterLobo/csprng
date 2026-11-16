@@ -14,14 +14,18 @@ import { fireEvent, render, screen } from '@testing-library/react';
 
 import FeesPage from './page';
 import { createFinanceUiStore, FEE_STUB_NOTICE } from './store';
+import { wzBtnPrimary } from '@/app/onboarding/wizard-ui';
 
 const PINNED_NOTICE =
   'Not persisted — TKT-316f wires this to the live fee config (this page is the stub).';
 
 let mockSearch = 'slug=demo-org';
 
+const mockRouter = { push: jest.fn() };
+
 jest.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(mockSearch),
+  useRouter: () => mockRouter,
 }));
 
 const realFetch = globalThis.fetch;
@@ -29,6 +33,7 @@ let fetchMock: jest.Mock;
 
 beforeEach(() => {
   mockSearch = 'slug=demo-org';
+  mockRouter.push.mockClear();
   fetchMock = jest.fn();
   (globalThis as unknown as { fetch: jest.Mock }).fetch = fetchMock;
 });
@@ -172,6 +177,19 @@ describe('fees page (TKT-316e)', () => {
 
   it('never calls the network when rendered', () => {
     render(<FeesPage />);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('Continue to Market catalogue renders pinned (wzBtnPrimary, type=button) and pushes the market-catalog target (TKT-371)', () => {
+    render(<FeesPage />);
+    const continueStep = screen.getByTestId('continue-step');
+    expect(continueStep.textContent).toBe('Continue to Market catalogue');
+    expect((continueStep as HTMLButtonElement).type).toBe('button');
+    expect(continueStep.className).toContain(wzBtnPrimary);
+    fireEvent.click(continueStep);
+    expect(mockRouter.push).toHaveBeenCalledWith(
+      '/tenant-onboard/market-catalog?slug=demo-org',
+    );
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

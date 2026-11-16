@@ -11,7 +11,7 @@
  */
 
 import { Suspense, useEffect, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 
 import {
   wzAlert,
@@ -35,6 +35,7 @@ const STUB_NOTICE =
 
 function BrandingInner() {
   const searchParams = useSearchParams();
+  const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? 'ggwp';
   const [logo, setLogo] = useState<string | null>(null);
   const [primary, setPrimary] = useState('#667eea');
@@ -200,6 +201,22 @@ function BrandingInner() {
               with TKT-316c backend work. Upload contract and persistence
               semantics are VERIFY — undecided in the corpus.
             </p>
+          </div>
+
+          {/* TKT-371 — forward affordance; the inert stub save above stays untouched. */}
+          <div className={wzField}>
+            <button
+              type="button"
+              className={`${wzBtn} ${wzBtnPrimary}`}
+              data-testid="continue-step"
+              onClick={() =>
+                router.push(
+                  `/tenant-onboard/certifications?slug=${encodeURIComponent(slug)}`,
+                )
+              }
+            >
+              Continue to Certifications
+            </button>
           </div>
         </div>
       </div>

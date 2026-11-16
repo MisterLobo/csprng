@@ -16,6 +16,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import BrandingPage from './page';
 import CertificationsPage from '../certifications/page';
 import PublicDirectoryPage from '../public-directory/page';
+import { wzBtnPrimary } from '@/app/onboarding/wizard-ui';
 
 const COOKIE_KEY = ['coo', 'kie'].join('');
 
@@ -29,6 +30,7 @@ const realCreateObjectURL = URL.createObjectURL;
 const realRevokeObjectURL = URL.revokeObjectURL;
 
 let mockSearch = '';
+const mockRouter = { push: jest.fn() };
 let fetchMock: jest.Mock;
 let storageSetSpy: jest.SpyInstance;
 let storageGetSpy: jest.SpyInstance;
@@ -39,10 +41,12 @@ let revokeObjectURLMock: jest.Mock;
 
 jest.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(mockSearch),
+  useRouter: () => mockRouter,
 }));
 
 beforeEach(() => {
   mockSearch = '';
+  mockRouter.push.mockClear();
   fetchMock = jest.fn();
   (globalThis as unknown as { fetch: jest.Mock }).fetch = fetchMock;
   storageSetSpy = jest.spyOn(Storage.prototype, 'setItem');
@@ -137,6 +141,48 @@ describe('tenant-onboard slice C (TKT-316c)', () => {
     expect(screen.getAllByText(STUB_RE).length).toBeGreaterThanOrEqual(2);
     fireEvent.click(toggle);
     expect(toggle.checked).toBe(false);
+    expectNoNetworkOrStorage();
+  });
+
+  it('branding renders Continue to Certifications (pinned, type=button, wzBtnPrimary) — push-only, zero network/storage (TKT-371)', () => {
+    mockSearch = 'slug=demo-org';
+    render(<BrandingPage />);
+    const continueStep = screen.getByTestId('continue-step');
+    expect(continueStep.textContent).toBe('Continue to Certifications');
+    expect((continueStep as HTMLButtonElement).type).toBe('button');
+    expect(continueStep.className).toContain(wzBtnPrimary);
+    fireEvent.click(continueStep);
+    expect(mockRouter.push).toHaveBeenCalledWith(
+      '/tenant-onboard/certifications?slug=demo-org',
+    );
+    expectNoNetworkOrStorage();
+  });
+
+  it('certifications renders Continue to Public directory — push-only, zero network/storage (TKT-371)', () => {
+    mockSearch = 'slug=demo-org';
+    render(<CertificationsPage />);
+    const continueStep = screen.getByTestId('continue-step');
+    expect(continueStep.textContent).toBe('Continue to Public directory');
+    expect((continueStep as HTMLButtonElement).type).toBe('button');
+    expect(continueStep.className).toContain(wzBtnPrimary);
+    fireEvent.click(continueStep);
+    expect(mockRouter.push).toHaveBeenCalledWith(
+      '/tenant-onboard/public-directory?slug=demo-org',
+    );
+    expectNoNetworkOrStorage();
+  });
+
+  it('public-directory renders Continue to Integrations — push-only, zero network/storage (TKT-371)', () => {
+    mockSearch = 'slug=demo-org';
+    render(<PublicDirectoryPage />);
+    const continueStep = screen.getByTestId('continue-step');
+    expect(continueStep.textContent).toBe('Continue to Integrations');
+    expect((continueStep as HTMLButtonElement).type).toBe('button');
+    expect(continueStep.className).toContain(wzBtnPrimary);
+    fireEvent.click(continueStep);
+    expect(mockRouter.push).toHaveBeenCalledWith(
+      '/tenant-onboard/integrations?slug=demo-org',
+    );
     expectNoNetworkOrStorage();
   });
 });

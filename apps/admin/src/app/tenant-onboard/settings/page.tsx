@@ -11,6 +11,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { tenantJourneyApi, type TenantDetail } from '@/lib/tenant-journey/api';
 import { handleTenantJourneyError } from '@/lib/session-error';
 import { PRECONFIGURED_READONLY } from '@/lib/preconfigured';
+import { useJourneyStore } from '@/lib/journey-store';
 import {
   wzAlert,
   wzAlertError,
@@ -43,9 +44,14 @@ function SettingsInner() {
   const router = useRouter();
   const key = searchParams.get('slug') ?? '';
   const [tenant, setTenant] = useState<TenantDetail | null>(null);
-  const [timezone, setTimezone] = useState('');
-  const [currency, setCurrency] = useState('');
-  const [website, setWebsite] = useState('');
+  // Journey-scoped live form state (TKT-371): the timezone/currency/website
+  // restatement lives in the shared memory-only store; hydration at mount
+  // reconciles those server-truth cells (server wins).
+  const settingsDraft = useJourneyStore((s) => s.settings);
+  const setSettingsDraft = useJourneyStore((s) => s.setSettingsDraft);
+  const timezone = settingsDraft.timezone;
+  const currency = settingsDraft.currency;
+  const website = settingsDraft.website;
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,9 +70,7 @@ function SettingsInner() {
     try {
       const detail = await tenantJourneyApi.getTenant(key);
       setTenant(detail);
-      setTimezone(detail.timezone ?? '');
-      setCurrency(detail.currency ?? '');
-      setWebsite(detail.website ?? '');
+      useJourneyStore.getState().hydrateFromTenant(detail);
     } catch (err) {
       const handled = handleTenantJourneyError(err, router);
       if (handled.outcome === 'redirect') return;
@@ -143,7 +147,9 @@ function SettingsInner() {
                   id="onboard-timezone"
                   className={wzInput}
                   value={timezone}
-                  onChange={(e) => setTimezone(e.target.value)}
+                  onChange={(e) =>
+                    setSettingsDraft({ timezone: e.target.value })
+                  }
                   placeholder="America/New_York"
                   readOnly={PRECONFIGURED_READONLY}
                 />
@@ -156,7 +162,9 @@ function SettingsInner() {
                   id="onboard-currency"
                   className={wzInput}
                   value={currency}
-                  onChange={(e) => setCurrency(e.target.value)}
+                  onChange={(e) =>
+                    setSettingsDraft({ currency: e.target.value })
+                  }
                   placeholder="USD"
                   readOnly={PRECONFIGURED_READONLY}
                 />
@@ -169,19 +177,38 @@ function SettingsInner() {
                   id="onboard-website"
                   className={wzInput}
                   value={website}
-                  onChange={(e) => setWebsite(e.target.value)}
+                  onChange={(e) =>
+                    setSettingsDraft({ website: e.target.value })
+                  }
                   placeholder="https://your-organization.example"
                   readOnly={PRECONFIGURED_READONLY}
                 />
               </div>
               <p>Pre-configured by your administrator — read-only for now.</p>
-              <button
-                type="submit"
-                className={`${wzBtn} ${wzBtnPrimary}`}
-                disabled={PRECONFIGURED_READONLY || saving}
-              >
-                {saving ? 'Saving…' : 'Save settings'}
-              </button>
+              {PRECONFIGURED_READONLY ? (
+                <div className={wzField}>
+                  <button
+                    type="button"
+                    className={`${wzBtn} ${wzBtnPrimary}`}
+                    data-testid="continue-step"
+                    onClick={() =>
+                      router.push(
+                        `/tenant-onboard/complete?slug=${encodeURIComponent(key)}`,
+                      )
+                    }
+                  >
+                    Continue to Complete
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="submit"
+                  className={`${wzBtn} ${wzBtnPrimary}`}
+                  disabled={PRECONFIGURED_READONLY || saving}
+                >
+                  {saving ? 'Saving…' : 'Save settings'}
+                </button>
+              )}
             </form>
           ) : null}
         </div>

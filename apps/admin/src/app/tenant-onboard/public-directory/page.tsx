@@ -11,7 +11,7 @@
  */
 
 import { Suspense, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 
 import {
   wzAlert,
@@ -72,6 +72,7 @@ function DirectoryOptInSwitch({
 
 function PublicDirectoryInner() {
   const searchParams = useSearchParams();
+  const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? 'ggwp';
 
   return (
@@ -130,7 +131,7 @@ function PublicDirectoryInner() {
           <div className={wzField}>
             <button
               type="button"
-              className={`${wzBtn} ${wzBtnPrimary}`}
+              className={`${wzBtn} ${wzBtnPrimary} cursor-not-allowed`}
               disabled
               aria-disabled
               title="Nothing to save; no backend wired yet."
@@ -142,6 +143,22 @@ function PublicDirectoryInner() {
               follow-up scaffolding backing TKT-316c. Blind-index rendering and
               consent mechanics are VERIFY — undecided in the corpus.
             </p>
+          </div>
+
+          {/* TKT-371 — forward affordance; the inert stub save above stays untouched. */}
+          <div className={wzField}>
+            <button
+              type="button"
+              className={`${wzBtn} ${wzBtnPrimary}`}
+              data-testid="continue-step"
+              onClick={() =>
+                router.push(
+                  `/tenant-onboard/integrations?slug=${encodeURIComponent(slug)}`,
+                )
+              }
+            >
+              Continue to Integrations
+            </button>
           </div>
         </div>
       </div>

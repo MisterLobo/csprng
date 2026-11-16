@@ -13,7 +13,7 @@
  */
 
 import { Suspense } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 
 import { FEE_STUB_NOTICE, useFinanceUiStore } from './store';
 import {
@@ -37,6 +37,7 @@ import {
 
 function FeesInner() {
   const searchParams = useSearchParams();
+  const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? '';
   const state = useFinanceUiStore();
 
@@ -170,6 +171,22 @@ function FeesInner() {
               </button>
             </div>
             <p className={wzHelp}>{FEE_STUB_NOTICE}</p>
+          </div>
+
+          {/* TKT-371 — forward affordance; the stub save above stays untouched. */}
+          <div className={wzField}>
+            <button
+              type="button"
+              className={`${wzBtn} ${wzBtnPrimary}`}
+              data-testid="continue-step"
+              onClick={() =>
+                router.push(
+                  `/tenant-onboard/market-catalog?slug=${encodeURIComponent(slug)}`,
+                )
+              }
+            >
+              Continue to Market catalogue
+            </button>
           </div>
         </div>
       </div>

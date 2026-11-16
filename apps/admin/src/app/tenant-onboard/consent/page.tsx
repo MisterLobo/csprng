@@ -9,13 +9,14 @@
  */
 
 import { Suspense } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 
 import {
   wzAlert,
   wzAlertInfo,
   wzBody,
   wzBtn,
+  wzBtnPrimary,
   wzContainer,
   wzField,
   wzHeader,
@@ -46,6 +47,7 @@ const MOCK_RECEIPTS = [
 
 function ConsentInner() {
   const searchParams = useSearchParams();
+  const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? 'ggwp';
 
   return (
@@ -96,6 +98,22 @@ function ConsentInner() {
             <p className={wzHelp}>
               Buttons are disabled: this page promises no behavior.
             </p>
+          </div>
+
+          {/* TKT-371 — forward affordance; disabled controls above stay untouched. */}
+          <div className={wzField}>
+            <button
+              type="button"
+              className={`${wzBtn} ${wzBtnPrimary}`}
+              data-testid="continue-step"
+              onClick={() =>
+                router.push(
+                  `/tenant-onboard/settings?slug=${encodeURIComponent(slug)}`,
+                )
+              }
+            >
+              Continue to Settings
+            </button>
           </div>
         </div>
       </div>

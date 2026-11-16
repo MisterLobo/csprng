@@ -15,11 +15,14 @@ import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { tenantJourneyApi, type TenantDetail } from '@/lib/tenant-journey/api';
 import { handleTenantJourneyError } from '@/lib/session-error';
+import { useJourneyStore } from '@/lib/journey-store';
 import {
   wzAlert,
   wzAlertError,
   wzAlertInfo,
   wzBody,
+  wzBtn,
+  wzBtnPrimary,
   wzContainer,
   wzField,
   wzHeader,
@@ -54,6 +57,7 @@ function BillingInner() {
     try {
       const detail = await tenantJourneyApi.getTenant(slug);
       setTenant(detail);
+      useJourneyStore.getState().hydrateFromTenant(detail);
     } catch (err) {
       const handled = handleTenantJourneyError(err, router);
       if (handled.outcome === 'redirect') return;
@@ -109,6 +113,23 @@ function BillingInner() {
               </div>
             </>
           ) : null}
+          {/* TKT-371 — billing is permanently read-only (TKT-316g
+              ruling 3); the affordance renders unconditionally — no
+              flag import, no flag guard. */}
+          <div className={wzField}>
+            <button
+              type="button"
+              className={`${wzBtn} ${wzBtnPrimary}`}
+              data-testid="continue-step"
+              onClick={() =>
+                router.push(
+                  `/tenant-onboard/fees?slug=${encodeURIComponent(slug)}`,
+                )
+              }
+            >
+              Continue to Fees
+            </button>
+          </div>
         </div>
       </div>
     </div>
