@@ -30,17 +30,17 @@ import (
 type ProviderActivationOutbox struct {
 	bun.BaseModel `bun:"table:provider_activation_outbox"`
 
-	ID          uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
-	ProviderID  uuid.UUID  `bun:"provider_id,notnull,unique,type:uuid"`
-	TenantID    string     `bun:"tenant_id,notnull,type:text"`
-	EventType   string     `bun:"event_type,notnull,default:'provider.activated',type:text"`
-	Payload     []byte     `bun:"payload,notnull,type:jsonb"`
-	Attempts    int32      `bun:"attempts,notnull,default:0"`
-	LastError   *string    `bun:"last_error,nullzero,type:text"`
-	Processed   bool       `bun:"processed,notnull,default:false"`
-	ProcessedAt *time.Time `bun:"processed_at,nullzero"`
-	DeadLetter  bool       `bun:"dead_letter,notnull,default:false"`
-	CreatedAt   time.Time  `bun:"created_at,notnull,default:now()"`
+	ID            uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
+	ProviderID    uuid.UUID  `bun:"provider_id,notnull,unique,type:uuid"`
+	RoutingTenant string     `bun:"tenant_id,notnull,type:text"`
+	EventType     string     `bun:"event_type,notnull,default:'provider.activated',type:text"`
+	Payload       []byte     `bun:"payload,notnull,type:jsonb"`
+	Attempts      int32      `bun:"attempts,notnull,default:0"`
+	LastError     *string    `bun:"last_error,nullzero,type:text"`
+	Processed     bool       `bun:"processed,notnull,default:false"`
+	ProcessedAt   *time.Time `bun:"processed_at,nullzero"`
+	DeadLetter    bool       `bun:"dead_letter,notnull,default:false"`
+	CreatedAt     time.Time  `bun:"created_at,notnull,default:now()"`
 }
 
 // Ensure ProviderActivationOutbox has the unique constraint on ProviderID
