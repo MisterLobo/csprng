@@ -71,7 +71,7 @@ A lettered sibling `docs/adr/ADR-008a-connect-adoption-tenant-marketplace.md` th
 ## Verification
 
 ```
-grep -n -E "^- \*\*Status" docs/adr/ADR-008a-connect-adoption-tenant-marketplace.md  → - **Status:** proposed
+grep -n -E "^- \*\*Status" docs/adr/ADR-008a-connect-adoption-tenant-marketplace.md  → - **Status:** accepted
 ```
 
 ## Audit
