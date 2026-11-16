@@ -121,7 +121,7 @@ afterEach(() => {
 
 describe('tenant-onboard payment gate', () => {
   it('redirects out-of-window tenants to settings and renders no payment chrome', async () => {
-    installFetch({ ...TENANT, status: 'active' });
+    installFetch({ ...TENANT, status: 'suspended' });
     mockSearch = 'slug=demo-org';
     const { container } = render(<PaymentPage />);
     expect(await screen.findByTestId('out-of-window')).toBeTruthy();
