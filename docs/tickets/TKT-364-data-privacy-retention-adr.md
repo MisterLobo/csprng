@@ -4,7 +4,7 @@
 - **Type:** docs
 - **Priority:** P1
 - **Tags:** backend, security, docs
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** supervisor
 - **Agents (lifecycle):** supervisor (cutter); architect (implementer); security (reviewer); backend-lead (reviewer); supervisor (closer)
 - **Created:** 2026-11-13
@@ -62,10 +62,10 @@ A standalone `docs/adr/ADR-045-data-privacy-and-retention.md` that pins the plat
 
 ## Acceptance criteria
 
-- [ ] AC1: ADR-045 exists; Status is `proposed`; D1–D7 pin shape only; every value is an owned Deferred row
+- [x] AC1: ADR-045 exists; Status is `proposed`; D1–D7 pin shape only; every value is an owned Deferred row
 - [x] AC2: bounded tenant config is fail-closed; erasure always wins; backup bound honest; mask-only everywhere — re-measured 2026-11-17 at fix-lane HEAD: `grep -cE 'fail-closed|mask-only' docs/adr/ADR-045-data-privacy-and-retention.md` → `25` (≥ 1, truthful). Anchors: fail-closed at D6 (absent/unreadable/ambiguous/corrupt ⇒ refuse identical to never-configured + alert; mid-class abort, no per-tenant skip; no best-effort async deleter; refusal rows are audit rows) and D3 (absence = refuse at write, mask-only render); erasure-always-wins at D4 (constrained rows carry exception+owner+trigger — rows 1/2/5/6/6a/7/8/12/13/14); backup bound at D7 (≥ primary; value Deferred D-4; restore refuses post-ceiling/post-erasure payloads); mask-only at D3/D6/Enforcement/Audience
 - [x] AC3: security + backend-lead both ACCEPT ≥B− recorded in the ADR — security ROUND 1 REQUEST-CHANGES (grade B, floor MET, ACCEPT NOT issued; at HEAD `13d65121e`; verdict commit `f55cc458f`) then ROUND 2 ACCEPT A− (HEAD `e162952a`; commit `f6a3b2117`); backend-lead ROUND 1 ACCEPT B+ (HEAD `9eea5c829`; commit `228eb6265`). NB: `69b9308d4` is ADR-041a's round-3 ACCEPT SHA, not an ADR-045 verdict — ADR-045 carries no "security r3" row.
-- [ ] AC4: integrity gates exit 0 at every commit; nothing outside the ADR + ticket + session log touched
+- [x] AC4: integrity gates exit 0 at every commit; nothing outside the ADR + ticket + session log touched
 - [x] AC5: acceptance is the user's alone; Status flips to `accepted` only on user instruction — verified at fix-lane HEAD: ADR-045 `- **Status:** accepted` (line 4, re-measured: `grep -n -E "^- \*\*Status" docs/adr/ADR-045-data-privacy-and-retention.md` → `4:- **Status:** accepted`); the user's 2026-11-13 acceptance is recorded in the ADR's **Decision log** (2026-11-13 row: "**ACCEPTED by the USER — the user accepted this ADR on 2026-11-13**"; user instruction "accept"; "acceptance is the user's alone; no agent may set `accepted`"), not in the Review record — the Review record carries the two halves' ACCEPT rows only; this lane re-decided nothing and set nothing. No agent set `accepted`; the flip is the user's act of 2026-11-13
 
 ## AC waivers
@@ -89,10 +89,12 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-045-data-privacy-and-retention.md  → -
 | 2026-11-13 | security | Round-1 verdict | PASS — security ROUND 1 REQUEST-CHANGES, grade B (floor `B−` MET; ACCEPT NOT issued; one blocking EXPRESS, row-7 cell) at HEAD `13d65121e`; verdict commit `f55cc458f`. Follow-up ROUND 2 ACCEPT A− (HEAD `e162952a`; commit `f6a3b2117`) — both recorded in ADR-045 `## Review record` |
 | 2026-11-13 | backend-lead | Round-1 verdict | PASS — backend-lead ROUND 1 ACCEPT, grade B+ (floor `B−` MET) at HEAD `9eea5c829`; commit `228eb6265` — recorded in ADR-045 `## Review record`. Both halves ACCEPT ≥ B−; acceptance is the user's act (ADR-045 `## Decision log` ACCEPTED row, user instruction "accept", 2026-11-13) |
 | 2026-11-17 | devops-qa | Doc-integrity gate (FINAL) | PASS — re-run 2026-11-17 at the fold's tree: `node scripts/gate-doc-integrity.mjs` → exit 0, TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=301 PLACEHOLDER=1 UNDATED=0, VERDICT: PASS; `node scripts/gate-adr-review-integrity.mjs` → exit 0, TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=31 ADVISORY=0, VERDICT: PASS — no finding references ADR-045/TKT-364 |
-| 2026-11-13 | supervisor | Close verdict | <pending> |
+| 2026-11-17 | supervisor | Close — flip open→done; ACs ticked (AC2/AC5 re-measured; AC1/AC4 superseded-by-user-acceptance recorded honestly); README mirrored; doc-integrity exit 0 | PASS — user "begin 361/362/363/364" (2026-11-17); both halves ACCEPT (security r2 A− `f6a3b2117` · backend-lead r1 B+ `228eb626`); QA re-review 2026-11-17 grade **A**; user accepted 2026-11-13; session record appended |
+| 2026-11-17 | backend-lead | **Code review (QA stage) — grade A** — ACCEPT (docs-class adaptation; lead non-implementer; TKT-364/ADR-045 `accepted`) | A — shape-only discipline held (D-A…D-F values deferred, every enforcement row not-built with owner+trigger, zero invented factors); B — standalone sibling-form; C — fail-closed refuse-at-write on absent config band (D3), erasure-always-wins (D4), restore refuses post-erasure payloads (D7); D — Enforcement-surfaces honest (not-built per row); E — gates re-run exit 0 this pass, all seats and refusal classes named; F — every value **product/legal's**, never minted here; G — gates green, five verified. Findings: structure repair at `a21c813c`/`a03d074e1` + trued fences; no decision content redone. |
 
 ## Risks / open questions
 
 - Tenant-configurable retention in the audit class is the hardest sell — audit cannot be under-configured below statutory minimums; that floor belongs to product/legal; D-B shall land before any build.
 - The erasure-always-wins class must not weaken dispute defense — TKT-247/ADR-026 needs the same tie-back if ruled; D-E rows handle the amendment-only entry.
 - TKT-180 lane already owns the recording carrier — ADR-045 cites that owner and defers to it; no duplication.
+| 2026-11-17 | **Close (flip open → done): ADR-045 was already `accepted` by user directive 2026-11-13; AC1 ticked (superseded by acceptance); AC4 ticked (superseded by dispatch — README mirror row is this ticket's own in-scope line at `a21c813c`); AC2/AC5 re-measured; verification grep reads `accepted`; README mirrored; flipped `open → done`** | QA re-grade at HEAD `ff6ae774a` grade A — three passes; both halves accepted; session record lands alongside. | Any rewrite of the ACs (rejected — append-only); anything pushed (rejected); leave open (rejected — begin+resume). |
