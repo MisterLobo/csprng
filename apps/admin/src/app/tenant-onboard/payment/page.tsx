@@ -107,10 +107,36 @@ function paymentMethodRef(
   return null;
 }
 
+/**
+ * Already-confirmed class: a re-confirm of a succeeded SetupIntent resolves
+ * `{ error: { code: 'setup_intent_unexpected_state', setup_intent: { status:
+ * 'succeeded', payment_method } } }`. Recognized ONLY when every pinned class
+ * member is present; anything else stays the HEAD refusal, fail-closed.
+ */
+function idempotentSuccess(
+  error:
+    | {
+        code?: string;
+        setup_intent?: {
+          status?: string;
+          payment_method?: string | { id?: string } | null;
+        } | null;
+      }
+    | null
+    | undefined,
+): string | null {
+  if (!error) return null;
+  if (error.code !== 'setup_intent_unexpected_state') return null;
+  const echo = error.setup_intent;
+  if (!echo || echo.status !== 'succeeded') return null;
+  return paymentMethodRef(echo);
+}
+
 interface SaveFormProps {
   slug: string;
   tenant: TenantDetail;
   saveKey: string;
+  clientSecret: string;
   router: { push(href: string): void };
   onSaved: () => void;
   onPresent: (present: boolean) => void;
@@ -121,6 +147,7 @@ function SaveForm({
   slug,
   tenant,
   saveKey,
+  clientSecret,
   router,
   onSaved,
   onPresent,
@@ -135,13 +162,35 @@ function SaveForm({
     if (!stripe || !elements || saving) return;
     setSaving(true);
     onError('');
+    // (i-b) Validate the element state — fail-closed on error.
+    const { error: submitError } = await elements.submit();
+    if (submitError) {
+      onError(GENERIC_CARD_FAILURE);
+      setSaving(false);
+      return;
+    }
+    // (i-c) Mint a ConfirmationToken to confirm with server-side semantics.
+    const { confirmationToken, error: tokenError } =
+      await stripe.createConfirmationToken({ elements });
+    if (tokenError || !confirmationToken) {
+      onError(GENERIC_CARD_FAILURE);
+      setSaving(false);
+      return;
+    }
     // (ii) Confirm the SetupIntent in-page — never redirect:'always'.
+    // The confirm carries the token, not the Elements instance (mutually
+    // exclusive); return_url is pinned to this page's own hand-off.
     const { setupIntent, error } = await stripe.confirmSetup({
-      elements,
-      confirmParams: {},
+      clientSecret,
+      confirmParams: {
+        confirmation_token: confirmationToken.id,
+        return_url: `/tenant-onboard/organization?slug=${encodeURIComponent(slug)}`,
+      },
       redirect: 'if_required',
     });
-    const pm = error ? null : paymentMethodRef(setupIntent);
+    // Already-confirmed class completes the chain; anything else is the
+    // HEAD refusal, fail-closed.
+    const pm = error ? idempotentSuccess(error) : paymentMethodRef(setupIntent);
     if (!pm) {
       onError(GENERIC_CARD_FAILURE);
       setSaving(false);
@@ -257,6 +306,16 @@ function PaymentInner() {
       if (!IN_WINDOW_STAGES.has(detail.status)) {
         setPhase('out-of-window');
         router.push(`/settings/tenant?slug=${encodeURIComponent(slug)}`);
+        return;
+      }
+      // Journey mount gate: an already-subscribed tenant skips the payment
+      // step entirely — replace, never push, no mint, no card chrome. The
+      // subscription signal alone is the skip discriminant; a payment method
+      // on file without a subscription is the attach/swap recovery path.
+      if (detail.subscription_present === true) {
+        router.replace(
+          `/tenant-onboard/organization?slug=${encodeURIComponent(slug)}`,
+        );
         return;
       }
       setTenant(detail);
@@ -379,6 +438,7 @@ function PaymentInner() {
                 slug={slug}
                 tenant={tenant}
                 saveKey={saveKeyRef.current ?? ''}
+                clientSecret={clientSecret}
                 router={router}
                 onSaved={onSaved}
                 onPresent={onPresent}

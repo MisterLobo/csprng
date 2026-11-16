@@ -14,7 +14,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createElement } from 'react';
 
-const mockRouter = { push: jest.fn() };
+const mockRouter = { push: jest.fn(), replace: jest.fn() };
 let mockSearch = '';
 
 jest.mock('next/navigation', () => ({
@@ -23,7 +23,11 @@ jest.mock('next/navigation', () => ({
 }));
 
 const mockConfirmSetup = jest.fn();
+const mockCreateConfirmationToken = jest.fn();
+const mockSubmit = jest.fn();
 const mockLoadStripe = jest.fn(() => Promise.resolve({}));
+
+const mockElements = { submit: (...args) => mockSubmit(...args) };
 
 jest.mock('@stripe/stripe-js', () => ({
   loadStripe: (...args) => mockLoadStripe(...args),
@@ -32,8 +36,11 @@ jest.mock('@stripe/stripe-js', () => ({
 jest.mock('@stripe/react-stripe-js', () => ({
   Elements: ({ children }) => createElement('div', null, children),
   PaymentElement: () => null,
-  useStripe: () => ({ confirmSetup: mockConfirmSetup }),
-  useElements: () => ({}),
+  useStripe: () => ({
+    confirmSetup: mockConfirmSetup,
+    createConfirmationToken: mockCreateConfirmationToken,
+  }),
+  useElements: () => mockElements,
 }));
 
 import PaymentPage from './page';
@@ -95,7 +102,14 @@ beforeEach(() => {
   process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY = 'pk_test_synthetic';
   mockLoadStripe.mockClear();
   mockConfirmSetup.mockReset();
+  mockCreateConfirmationToken.mockReset();
+  mockSubmit.mockReset();
   mockRouter.push.mockClear();
+  mockRouter.replace.mockClear();
+  mockSubmit.mockResolvedValue({ selectedPaymentMethod: 'card' });
+  mockCreateConfirmationToken.mockResolvedValue({
+    confirmationToken: { id: 'ctoken_synthetic' },
+  });
 });
 
 afterEach(() => {
@@ -184,6 +198,21 @@ describe('tenant-onboard payment gate', () => {
 
     const patchCall = calls[patchIdx][1];
     expect(JSON.parse(patchCall?.body as string)).toEqual({ plan: 'Pro' });
+
+    // AC8: the confirm is the two-step confirmation_token path — the
+    // options objects are asserted exactly.
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
+    expect(mockCreateConfirmationToken).toHaveBeenCalledWith({
+      elements: mockElements,
+    });
+    expect(mockConfirmSetup).toHaveBeenCalledWith({
+      clientSecret: 'seti_test_secret_synthetic',
+      confirmParams: {
+        confirmation_token: 'ctoken_synthetic',
+        return_url: '/tenant-onboard/organization?slug=demo-org',
+      },
+      redirect: 'if_required',
+    });
   });
 
   it('reuses the one stable key across retries of the same save attempt', async () => {
@@ -460,5 +489,239 @@ describe('tenant-onboard payment gate', () => {
         expect(call.join(' ')).not.toContain('seti_test_secret_synthetic');
       }
     }
+  });
+
+  it('completes idempotently when the confirm resolves the already-succeeded Stripe body (AC1/AC5)', async () => {
+    const calls = installFetch();
+    mockSearch = 'slug=demo-org';
+    // AC5 fixture — the user-pasted live body 2026-11-16T09:45:44Z, reduced
+    // to the class members the fix reads; client_secret excluded (live
+    // credential, never asserted).
+    mockConfirmSetup.mockResolvedValue({
+      error: {
+        code: 'setup_intent_unexpected_state',
+        type: 'invalid_request_error',
+        message:
+          'You cannot confirm this SetupIntent because it has already succeeded.',
+        setup_intent: {
+          id: 'seti_1UcMTsHMAa8GfovOclQCkXQi',
+          object: 'setup_intent',
+          status: 'succeeded',
+          payment_method: 'pm_1UcMUVHMAa8GfovOwgrlUYKy',
+        },
+      },
+    });
+    render(<PaymentPage />);
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: /Save card and start your plan/,
+      }),
+    );
+    await waitFor(() => {
+      expect(mockRouter.push).toHaveBeenCalledWith(
+        '/tenant-onboard/organization?slug=demo-org',
+      );
+    });
+    const saveCall = calls.find(([url]) =>
+      url.endsWith('/payment/save-method'),
+    );
+    expect(saveCall).toBeTruthy();
+    expect(JSON.parse(saveCall[1]?.body as string)).toEqual({
+      payment_method_id: 'pm_1UcMUVHMAa8GfovOwgrlUYKy',
+    });
+    // The save rides the same mint-stable key recorded at intent creation…
+    const setupCall = calls.find(([url]) =>
+      url.endsWith('/payment/setup-intent'),
+    );
+    expect(mutationKey(saveCall[1])).toBe(mutationKey(setupCall[1]));
+    // …and the activation PATCH follows, riding the same key.
+    const patchIdx = calls.findIndex(
+      ([, init]) => (init?.method ?? 'GET').toUpperCase() === 'PATCH',
+    );
+    expect(patchIdx).toBeGreaterThanOrEqual(0);
+    expect(mutationKey(calls[patchIdx][1])).toBe(mutationKey(setupCall[1]));
+    expect(screen.getByText(/Card saved/i)).toBeTruthy();
+  });
+
+  it('keeps the HEAD refusal when no setup_intent echo is present (AC2)', async () => {
+    const calls = installFetch();
+    mockSearch = 'slug=demo-org';
+    mockConfirmSetup.mockResolvedValue({
+      error: {
+        code: 'setup_intent_unexpected_state',
+        type: 'invalid_request_error',
+        message:
+          'You cannot confirm this SetupIntent because it has already succeeded.',
+      },
+    });
+    render(<PaymentPage />);
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: /Save card and start your plan/,
+      }),
+    );
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(calls.some(([url]) => url.endsWith('/payment/save-method'))).toBe(
+      false,
+    );
+    expect(mockRouter.push).not.toHaveBeenCalledWith(
+      expect.stringContaining('/tenant-onboard/organization'),
+    );
+  });
+
+  it('keeps the refusal when the echo status is not succeeded (AC2)', async () => {
+    const calls = installFetch();
+    mockSearch = 'slug=demo-org';
+    mockConfirmSetup.mockResolvedValue({
+      error: {
+        code: 'setup_intent_unexpected_state',
+        type: 'invalid_request_error',
+        message:
+          'You cannot confirm this SetupIntent because it has already succeeded.',
+        setup_intent: {
+          id: 'seti_synthetic_not_succeeded',
+          object: 'setup_intent',
+          status: 'requires_payment_method',
+          payment_method: 'pm_synthetic_not_succeeded',
+        },
+      },
+    });
+    render(<PaymentPage />);
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: /Save card and start your plan/,
+      }),
+    );
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(calls.some(([url]) => url.endsWith('/payment/save-method'))).toBe(
+      false,
+    );
+    expect(mockRouter.push).not.toHaveBeenCalledWith(
+      expect.stringContaining('/tenant-onboard/organization'),
+    );
+  });
+
+  it('keeps the refusal when the echo payment_method is unusable (AC2)', async () => {
+    const calls = installFetch();
+    mockSearch = 'slug=demo-org';
+    mockConfirmSetup.mockResolvedValue({
+      error: {
+        code: 'setup_intent_unexpected_state',
+        type: 'invalid_request_error',
+        message:
+          'You cannot confirm this SetupIntent because it has already succeeded.',
+        setup_intent: {
+          id: 'seti_synthetic_bad_pm',
+          object: 'setup_intent',
+          status: 'succeeded',
+          payment_method: 'not_a_pm_reference',
+        },
+      },
+    });
+    render(<PaymentPage />);
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: /Save card and start your plan/,
+      }),
+    );
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(calls.some(([url]) => url.endsWith('/payment/save-method'))).toBe(
+      false,
+    );
+    expect(mockRouter.push).not.toHaveBeenCalledWith(
+      expect.stringContaining('/tenant-onboard/organization'),
+    );
+  });
+
+  it('refuses honestly when elements.submit() resolves an error (AC10)', async () => {
+    const calls = installFetch();
+    mockSearch = 'slug=demo-org';
+    mockSubmit.mockResolvedValue({
+      error: { message: 'element not ready (synthetic)' },
+    });
+    render(<PaymentPage />);
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: /Save card and start your plan/,
+      }),
+    );
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(mockCreateConfirmationToken).not.toHaveBeenCalled();
+    expect(mockConfirmSetup).not.toHaveBeenCalled();
+    expect(calls.some(([url]) => url.endsWith('/payment/save-method'))).toBe(
+      false,
+    );
+    expect(mockRouter.push).not.toHaveBeenCalledWith(
+      expect.stringContaining('/tenant-onboard/organization'),
+    );
+  });
+
+  it('refuses honestly when createConfirmationToken resolves an error (AC10)', async () => {
+    const calls = installFetch();
+    mockSearch = 'slug=demo-org';
+    mockCreateConfirmationToken.mockResolvedValue({
+      error: { message: 'token refused (synthetic)' },
+    });
+    render(<PaymentPage />);
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: /Save card and start your plan/,
+      }),
+    );
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(mockConfirmSetup).not.toHaveBeenCalled();
+    expect(calls.some(([url]) => url.endsWith('/payment/save-method'))).toBe(
+      false,
+    );
+    expect(mockRouter.push).not.toHaveBeenCalledWith(
+      expect.stringContaining('/tenant-onboard/organization'),
+    );
+  });
+
+  it('skips to organization via replace when the tenant is already subscribed (AC9)', async () => {
+    const calls = installFetch({ ...TENANT, subscription_present: true });
+    mockSearch = 'slug=demo-org';
+    const { container } = render(<PaymentPage />);
+    await waitFor(() => {
+      expect(mockRouter.replace).toHaveBeenCalledWith(
+        '/tenant-onboard/organization?slug=demo-org',
+      );
+    });
+    expect(mockRouter.push).not.toHaveBeenCalledWith(
+      expect.stringContaining('/tenant-onboard/organization'),
+    );
+    // Zero POSTs to setup-intent; zero renders of the card chrome.
+    expect(
+      calls.some(
+        ([url, init]) =>
+          url.endsWith('/payment/setup-intent') &&
+          (init?.method ?? 'GET').toUpperCase() === 'POST',
+      ),
+    ).toBe(false);
+    expect(container.querySelector('#card-element')).toBeNull();
+    expect(screen.queryByTestId('payment-element')).toBeNull();
+  });
+
+  it('continues to the card form when a payment method is on file but no subscription exists (AC9)', async () => {
+    const calls = installFetch({
+      ...TENANT,
+      payment_method_present: true,
+      subscription_present: false,
+    });
+    mockSearch = 'slug=demo-org';
+    render(<PaymentPage />);
+    expect(
+      await screen.findByRole('button', {
+        name: /Save card and start your plan/,
+      }),
+    ).toBeTruthy();
+    expect(
+      calls.some(
+        ([url, init]) =>
+          url.endsWith('/payment/setup-intent') &&
+          (init?.method ?? 'GET').toUpperCase() === 'POST',
+      ),
+    ).toBe(true);
+    expect(mockRouter.replace).not.toHaveBeenCalled();
   });
 });
