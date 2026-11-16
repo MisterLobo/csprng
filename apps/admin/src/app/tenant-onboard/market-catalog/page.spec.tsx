@@ -86,6 +86,42 @@ describe('tenant-onboard market-catalog (TKT-371 AC7)', () => {
     expect(getTenantMock).toHaveBeenCalledWith('demo-org');
   });
 
+  it('enterprise-monthly artefact key renders the inert readout stub — four chips (post-confirm plan cell reality)', async () => {
+    getTenantMock.mockResolvedValue({
+      ...TENANT_BASE,
+      plan: 'enterprise-monthly',
+    });
+    const { container } = render(<MarketCatalogPage />);
+
+    const chips = await screen.findAllByTestId('market-tier-chip');
+    expect(chips.map((chip) => chip.textContent)).toEqual([
+      'Free',
+      'Basic',
+      'Starter',
+      'Family',
+    ]);
+    expect(screen.queryByTestId('market-upsell')).toBeNull();
+    expect(container.textContent).not.toMatch(/\$|USD|EUR|GBP|month|year/i);
+  });
+
+  it('enterprise-annual artefact key renders the inert readout stub — four chips (post-confirm plan cell reality)', async () => {
+    getTenantMock.mockResolvedValue({
+      ...TENANT_BASE,
+      plan: 'enterprise-annual',
+    });
+    const { container } = render(<MarketCatalogPage />);
+
+    const chips = await screen.findAllByTestId('market-tier-chip');
+    expect(chips.map((chip) => chip.textContent)).toEqual([
+      'Free',
+      'Basic',
+      'Starter',
+      'Family',
+    ]);
+    expect(screen.queryByTestId('market-upsell')).toBeNull();
+    expect(container.textContent).not.toMatch(/\$|USD|EUR|GBP|month|year/i);
+  });
+
   it('non-Enterprise plan renders the honest upsell stub — no chips, no price figures', async () => {
     getTenantMock.mockResolvedValue({ ...TENANT_BASE, plan: 'Pro' });
     const { container } = render(<MarketCatalogPage />);

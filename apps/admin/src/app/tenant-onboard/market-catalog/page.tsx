@@ -71,7 +71,7 @@ function MarketCatalogInner() {
     void load();
   }, [load]);
 
-  const isEnterprise = (tenant?.plan ?? '').toLowerCase() === 'enterprise';
+  const isEnterprise = /^enterprise([-_]|$)/i.test((tenant?.plan ?? '').trim());
 
   return (
     <div className={wzPage}>
