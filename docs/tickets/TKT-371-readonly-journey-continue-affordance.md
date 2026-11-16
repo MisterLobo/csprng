@@ -6,7 +6,7 @@
 - **Priority:** P3
 - **Tags:** frontend, ux
 - **Status:** open
-- **Responsible agent:** frontend-dev (build lane — dispatched by the user's 2026-11-16 in-session word, `begin 371`)
+- **Responsible agent:** frontend-dev (build lane)
 - **Agents (lifecycle):** project-manager (author/cutter, 2026-11-16); frontend-dev (build lane when dispatched); frontend-lead / frontend-testing (QA ladder when dispatched); devops-qa (doc-integrity FINAL at close)
 - **Created:** 2026-11-16
 - **Created at HEAD:** `91e34c326fd0a554aa5e529b50c96d9c362057ac` (2026-11-16, measuring at cut; body re-pinned 2026-11-16 — full perimeter incl. the inert stubs + team skip + journey-store ruling)
