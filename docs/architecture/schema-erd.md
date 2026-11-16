@@ -1,6 +1,6 @@
 # DB Schema ERD (current, Mermaid)
 
-- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column; refreshed 2026-11-16, TKT-365b/000050 — value-free `public_plans` registry, new entity)
+- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column; refreshed 2026-11-16, TKT-365b/000050 — value-free `public_plans` registry, new entity; refreshed 2026-11-16, TKT-365d/000051 — `public_plan_manifest` carrier, new entity; sentinel rows by migration, verified digests provisioner-only)
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
@@ -189,6 +189,13 @@ erDiagram
         TIMESTAMPTZ retired_at "NULL while active"
         BOOL price_present "NN, DEFAULT false; presence signal, never a number"
     }
+    public_plan_manifest {
+        TEXT plan_key PK
+        TEXT digest "NULL while sentinel (SHA-256 of the canonical projection; never a value)"
+        TEXT status "NN, DEFAULT 'unverified', tokens exactly unverified|verified (no CHECK at DDL)"
+        TIMESTAMPTZ checked_at "NULL while sentinel; provisioner verify-time stamp"
+        TIMESTAMPTZ expires_at "NULL while sentinel; manifest TTL bound (checked_at + provisioner manifestTTL)"
+    }
 
     public_tenants ||--o{ public_memberships : "FK CASCADE"
     public_tenants ||--o{ public_invitations : "FK CASCADE"
@@ -250,6 +257,21 @@ Notes on the public group:
   exemption), no relations to tenant models. `public.tenants.plan` stays
   the pointer; `public.plans` is the row authority — it can answer
   existence/lifecycle/presence, never price.
+- `public_plan_manifest` (000051, TKT-365d; ADR-012d D-14 / D-4): the
+  manifest carrier — migration-provisioned **SENTINEL rows only**
+  (`status='unverified'`; `digest`/`checked_at`/`expires_at` NULL);
+  verified digests are persisted only by the deploy-time provisioner
+  (TKT-365c), which stamps `checked_at` and bounds `expires_at` (the
+  manifest TTL). `digest` is a SHA-256 over the canonical artefact
+  projection — a public value, never reversible to an amount; **no
+  price/currency/amount/cadence/interval/period/tier/SKU/unit_amount
+  cell may ever exist here**. Platform-global: no `tenant_id`, no RLS
+  (N/A by construction), **no FK to `public_plans`** (independent
+  deploy-time lifecycle; either table may be rebuilt by its owning
+  lane), TTL-class index on `expires_at`
+  (`plan_manifest_expires_at_idx`). The app server never writes this
+  table — the boot/readiness gate reads it (`plan_catalog` checker;
+  `/readyz` green ≠ checkout allowed).
 
 ## Tenant schemas (`tenant_{slug}`)
 

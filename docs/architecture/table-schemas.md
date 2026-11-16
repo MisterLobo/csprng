@@ -13,6 +13,7 @@ Postgres (one Percona instance, all tenants share the same cluster)
 ├── public                              # Shared platform tables
 │   ├── tenants                         # Platform-known tenants
 │   ├── plans                           # Platform-global value-free plan registry (presence, never price)
+│   ├── plan_manifest                   # Manifest carrier — SENTINEL rows via migration; verified digests provisioner-only (never price)
 │   ├── platform_config                 # Global feature flags, version info
 │   ├── keycloak_mappings              # Keycloak realm/role mappings (phase 2)
 │   ├── regions                        # Deployment regions
@@ -78,6 +79,20 @@ Platform-global, value-free plan registry (TKT-365b, ADR-012d D1 / ADR-012e D1; 
 | `price_present` | `BOOLEAN NOT NULL DEFAULT false` | Presence signal — never a number-shaped type; `true` only under the deploy-time provisioner (ADR-012d D3) |
 
 Value-free is absolute: no price/currency/amount/cadence/interval/period/tier/SKU/unit_amount cell may ever exist in this table (fail-closed gate: `apps/core/internal/models/plans_valuefree_test.go`).
+
+### `public.plan_manifest`
+
+Platform-global, value-free manifest carrier (TKT-365d, ADR-012d D-14 / D-4; migration `000051_plan_manifest`). One row per paying-only plan key — exactly `pro`, `scale`, `enterprise-monthly`, `enterprise-annual` (byte-equal, lower-case, hyphenated, ASCII; the bare key `enterprise` is never minted; ADR-012e D-16). Migration-provisioned **SENTINEL rows only**: `status='unverified'`, `digest`/`checked_at`/`expires_at` NULL — never a verified digest. Only the deploy-time provisioner (TKT-365c) persists a verified row (digest + `checked_at` = verify time + `expires_at` = the manifest TTL bound). The app server never writes this table; the boot/readiness gate reads it (`plan_catalog` checker; `/readyz` green ≠ checkout allowed — the confirm seam decides). Created and seeded only by the deploy/migration-time Go-first chain (seed idempotent — `INSERT … ON CONFLICT (plan_key) DO NOTHING`); no `tenant_id`; no RLS (N/A by construction, not by exemption); **no FK to `public.plans`** (independent deploy-time lifecycle; either table may be rebuilt by its owning lane).
+
+| Column       | Type                        | Notes                                                                  |
+| ------------ | --------------------------- | ---------------------------------------------------------------------- |
+| `plan_key`   | `TEXT PRIMARY KEY`          | Opaque, closed-enum-bound identity; byte-equal to `public.plans.plan_key` |
+| `digest`     | `TEXT`                      | SHA-256 of the canonical artefact projection; NULL while sentinel — never a value cell |
+| `status`     | `TEXT NOT NULL DEFAULT 'unverified'` | Tokens exactly `unverified` \| `verified`; DEFAULT is the fail-closed cell; no CHECK at DDL |
+| `checked_at` | `TIMESTAMPTZ`               | NULL while sentinel; the provisioner's verify-time stamp (the seam's `CheckedAt`) |
+| `expires_at` | `TIMESTAMPTZ`               | NULL while sentinel; manifest TTL bound (`checked_at` + the provisioner's `manifestTTL`); a lapsed bound is a fail-closed condition (ADR-012d D5) |
+
+Value-free is absolute: no price/currency/amount/cadence/interval/period/tier/SKU/interval_count/unit_amount cell may ever exist in this table. Digests are SHA-256 over the canonical projection — a public value, never reversible to an amount. A TTL-class index rides `expires_at` (`plan_manifest_expires_at_idx`). `public.plans` remains the lifecycle/keyset authority; `public.plan_manifest` is the "was this artefact verified, and when did that proof lapse" carrier — together they answer the boot gate; neither can answer price.
 
 ### `public.platform_config`
 

@@ -147,6 +147,14 @@ func PublicModels() []any {
 		// created only by the migration-time chain that carries this
 		// registration (000050_plan_registry pair, same commit).
 		(*Plan)(nil),
+		// TKT-365d (ADR-012d D-14 / D-4): the migration-provisioned
+		// manifest carrier. Platform-global, value-free, no
+		// tenant_id, no relations — rows are created only by the
+		// migration-time chain that carries this registration
+		// (000051_plan_manifest pair, same commit) and thereafter
+		// only by the deploy-time provisioner (TKT-365c). The app
+		// never writes this table.
+		(*PlanManifest)(nil),
 	}
 }
 
