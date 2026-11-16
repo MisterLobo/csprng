@@ -460,9 +460,29 @@ Record each material decision as a new dated row; never rewrite, reorder, or del
 
 **By addition only** — D2's original bytes stand; the amendment inserts no precedence among personas; the user's set is carried verbatim (`Solo/Guardian` kept as the ruled token pair; the slash is carried as given).
 
+## Amendment (2026-11-16) — M-Carrier ruled; `public.market_template` pinned; dual topology adopted
+
+**User rulings (2026-11-16, in-session, verbatim):**
+- "1. --topology=market write the new table"
+- "2. adopt" (closed pair, never comma-separated)
+- "3. adopt" (value-free enforced; SaaS lane byte-restored)
+- "4. ok" (never a product-key store)
+- "5. public.market_template. 316n"
+
+**Disposition by addition — binding on the consuming lane (TKT-316n):**
+
+- **M-Carrier is RESOLVED:** the market-catalogue template ships as a **new platform table `public.market_template`** — never a closed-addition to `public.plans`; never a widening of the SaaS closed enum; `public.plans`, `public.plan_manifest` and the four paying-only keys remain byte-frozen.
+- **Template seed path:** `cmd/provision-catalog seed` accepts **`--topology=saas|market` exactly** — closed pair, never comma-separated, any other value refuses fail-closed. `--topology=saas` is unchanged byte-for-byte; `--topology=market` inserts only the persona-grouped set pinned by the 2026-11-16 D2 amendment (`free` + persona-grouped paid rungs), idempotent (`ON CONFLICT DO NOTHING`), `status='active'`, `price_present=false`, `retired_at=NULL`, encoding nothing amount-like.
+- **Value-free invariant identical to the SaaS lane:** no amount/currency/interval/cadence cell in the carrier; the value-free gate gains a sibling assertion (or is widened to the new table) at build — mechanically enforced at build and CI.
+- **Not resolved here; still owed before dispatch:** M-ProductRows — `free` + persona-grouped paid rungs **spelling** (`consumer.basic` vs `consumer-basic`); amounts/floors/currencies/cadences (product packet at earliest trigger); M-MintRecovery; M-UnwrapClass; M-TagCeiling; M-ProviderAccountType; M-ModelBAttestation; M-PresenceSemantics.
+- **Dispatch ruling gate stands:** acceptance of this amendment does NOT authorise build; pre-flight halves still owed at HEAD; the consuming build lane dispatches after its own AO sign-off.
+- **Scope:** TKT-316n (not a fresh ticket); B16's presence-gate semantics — `price_present=false` everywhere on this carrier, ever, and no amount cell exists anywhere in it by construction.
+
 ## Refs
 
 `docs/adr/ADR-041f-tenant-authored-market-catalogue.md` (this file). `Refs: TKT-316g` (commit footer — the SaaS-lane contrast axle; the ticket is not bound to this ADR and this ADR authorises nothing for it). Parent artifacts as listed in the header (all cited, never edited). The 2026-11-15 session file (`docs/sessions/2026-11-15.md`) is the ruling record of this cut; the cut brief is the dispatching authority; this file is the contract, nothing else is claimed.
 | 2026-11-16 | **D2 amendment — persona-grouped template token set (user ruling 2026-11-16, in-session): Adult/Consumer/Provider = Basic + Pro + Premium · Parent/Guardian = Solo/Guardian + Family · Org = Starter + Team + Scale; `Free` row stands chargeability-only; grouping layer settles M-ProductRows; literal token spellings stay product's** | The user ruled the exact grouping in-session; this amendment by addition records it byte-faithful; amounts/floors/currencies/cadences remain unruled (M-ProductRows narrows to the remaining product-packet surface); the carrier (M-Carrier) stays owed at the build dispatch ruling; no build dispatched; acceptance status untouched. | In-place rewrite of D2 (rejected — append-only); inventing tier names/splits (rejected — carries verbatim); settling the carrier in this amendment (rejected — owed to the dispatch ruling); dispatching the build in the same fold (rejected — dispatch is a separate user word per pre-flight protocol). |
 
 <!-- ADR structure (user directive 2026-10-02, binding on new ADRs): PURPOSE and AUDIENCE are required and unmergeable; the spine is Structure → Purpose → Audience → Context → Decision → Alternatives rejected → Consequences → Deferred/Explicit-not-decided/References/Refs; review loop with B− floor and the 10-round hard cap per docs/adr/README.md; no agent sets `accepted`; decision logs append-only. Tags route the reviewers; the author is never the sole reviewer. -->
+
+| 2026-11-16 | **M-Carrier resolved by user ruling: `public.market_template` new table; dual `--topology=saas|market` adopted; SaaS closed enum untouched; the consuming lane is TKT-316n; value-free enforced by encoding; dispatch ruling still required** | The user measured the two shape options and ruled plainly; the saas closed enum is never widened here — the market template rides a fresh table with the same value-free law; the seed is dual-mode and the SaaS behaviour stays byte-restored; 316n is the consuming lane. | Closed-addition to `public.plans` (rejected — amends three accepted ADRs for a fresh table's convenience); separate ticket (rejected — carrier is 316n's problem and was M-Carrier all along); widening the enum without amendments (rejected — bypasses the closed-enum discipline); half-mode or comma-separated flags (rejected — fail-closed pair only). |
