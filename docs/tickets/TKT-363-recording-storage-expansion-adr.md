@@ -57,14 +57,15 @@ A lettered sibling `docs/adr/ADR-012b-recording-storage-expansion.md` pinning th
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-11-13 | Cut the recording-storage expansion as a lettered sibling `ADR-012b` of ADR-012 | User ruling 2026-11-13 (cumulative units; month-1 overage then hard refuse; "adopt"; numbers deferred to product; Enterprise-included context). Lettered sibling preserves the accepted artifacts' blast radius; ADR-012a pins the plan/envelope carriers and the granting path — sibling addresses exactly the one remaining money-class of record language: a new platform-leg entitlement feature with its own purchase/ceiling contract | In-place amendment of ADR-012 (rejected: accepted ADR, per lettered discipline; in-place edits fork the review record); bulged ADR-012a (rejected: 012a pins registry mechanics; this pins a domain capability with own ceiling/overage/inclusion rules; separate lanes); a Deferred-only entry without ADR (rejected: the rulings already pin the units and the ceiling; the floor/ceiling contract must be binding text before the build, else it fails open at dispatch) |
+| 2026-11-17 | ADR-012b byte-corruption repaired by addition-only repair; three Audit placeholders closed with in-record evidence; ACs re-measured at landed HEAD | QA re-review (backend-lead, 2026-11-17) graded C+: the acceptance commit `210ffc4d8` appended a second full copy of the accepted ADR (duplicate H1/Status; the second copy's Structure comment glued at HEAD `:255`; the poorer copy missing the ACCEPTED and FOLD rows; unreviewed — landed 2026-11-13 16:18:27 +0800, 1m44s after the security round-2 ACCEPT). The richer (second) copy was kept as base; the poorer copy's unique bytes = zero (`diff` = pure insertion `255a256,259`; every dropped byte exists in the kept copy); errata row appended in-file dated 2026-11-17 (repair record). AC re-measurement at landed HEAD: AC2 ticked (21 grep hits, all negations; `patchTenant`-class path intact); AC3 ticked (both halves' ACCEPT rows re-verified at `:243`/`:244`); AC5 ticked (acceptance user-only, flipped on user instruction); AC1 NOT ticked (its bar pins Status `proposed`, no longer true after user acceptance 2026-11-13 — bar is stale, owner Supervisor re-rules at close); AC4 NOT ticked (the acceptance commit touched `docs/adr/README.md`, outside the sibling + ticket + session-log pin; "gates exit 0 at every commit" not re-measurable for history). No Status flip; no re-grade in this pass | Ticking AC1 anyway (rejected: its stated bar is false at HEAD — a ticked false bar is worse than an honest unchecked one); ticking AC4 anyway (rejected: the pin's breach by `210ffc4d8` is a matter of record — disclosure beats laundering); rewriting or deleting the duplicate instead of dropping it via byte-preserving rebuild (rejected: by-addition repair only — no byte of the accepted artifact rewritten); re-grading in this pass (rejected: the re-grade is a separate lane — this row records repair and re-measurement only) |
 
 ## Acceptance criteria
 
-- [ ] AC1: ADR-012b exists; Status `proposed`; D1–D6 pin only what's ruled; nothing invents a value
-- [ ] AC2: patchTenant/change remains the granting path; `monthly`/`per month` or GB counts appear only inside NEVERs
-- [ ] AC3: security + backend-lead ACCEPT ≥ B− recorded in the amendment
-- [ ] AC4: integrity gates exit 0 at every commit; nothing outside the sibling + ticket + session log touched
-- [ ] AC5: acceptance is the user's alone; Status flips to `accepted` only on user instruction
+- [ ] AC1: ADR-012b exists; Status `proposed`; D1–D6 pin only what's ruled; nothing invents a value — **NOT TICKED 2026-11-17: the bar as written is stale — Status is `accepted` at HEAD (user directive 2026-11-13, `210ffc4d8`); D1–D6 content pins verified true by both halves' ACCEPT rows. Owner Supervisor re-rules this bar at close.**
+- [x] AC2: patchTenant/change remains the granting path; `monthly`/`per month` or GB counts appear only inside NEVERs — **re-measured 2026-11-17 at landed HEAD: 21 grep hits (`:14 :18 :20 :74 :78 :94 :104 :108 :127 :131 :135 :160 :180 :214 :216 :220 :222 :226 :228 :241 :254`), every one a negation / ruling-quote / review-record cell; stale HEAD refs `:274`/`:385` dropped with the duplicate copy (20/131 persist, same content); `patchTenant`-class confirm/change is the granting path at `:45 :80 :90 :136 :167 :186`**
+- [x] AC3: security + backend-lead ACCEPT ≥ B− recorded in the amendment — **re-measured 2026-11-17 at landed HEAD: backend-lead round 1 ACCEPT B+ at `d03404c4` (Review record `:243`); security round 2 ACCEPT A− at `7ea5020d` (Review record `:244`); surviving copy's ACCEPT rows byte-preserved by the repair**
+- [ ] AC4: integrity gates exit 0 at every commit; nothing outside the sibling + ticket + session log touched — **NOT TICKED 2026-11-17: re-measured at landed HEAD — my slice touches exactly the sibling + this ticket (within the pin) and gates exit 0 re-run (doc-integrity REGRESSION=0; adr-review-integrity exit 0), BUT the acceptance commit `210ffc4d8` touched `docs/adr/README.md` (outside the pin) and "gates exit 0 at every commit" is not re-measurable for history (gate runs are recorded in-file at `2e1b0f87`/`19b4c996c`/`d03404c4`/`7ea5020d`/`210ffc4d8` as exit 0, not re-verified here)**
+- [x] AC5: acceptance is the user's alone; Status flips to `accepted` only on user instruction — **re-measured 2026-11-17 at landed HEAD: accepting instruction was the user's (2026-11-13 "accept ADR-012b", recorded in the ADR's ACCEPTED row `:256` and the acceptance commit message); no agent flips `accepted` pending; flip held user-only**
 
 ## AC waivers
 
@@ -74,7 +75,10 @@ A lettered sibling `docs/adr/ADR-012b-recording-storage-expansion.md` pinning th
 ## Verification
 
 ```
-grep -n -E "^- \*\*Status" docs/adr/ADR-012b-recording-storage-expansion.md  → - **Status:** proposed
+grep -n -E "^- \*\*Status" docs/adr/ADR-012b-recording-storage-expansion.md  → - **Status:** accepted (user directive 2026-11-13 — "accept ADR-012b").   (`:5`, re-measured 2026-11-17 at landed HEAD)
+grep -n -E 'monthly|per month|GB' docs/adr/ADR-012b-recording-storage-expansion.md  → 21 hits (see AC2) — every one a negation / ruling-quote / review-record cell; no monthly quota pinned; no GB value pinned
+grep -cE '^# ADR-012b' docs/adr/ADR-012b-recording-storage-expansion.md  → 1
+grep -cE '^- \*\*Status' docs/adr/ADR-012b-recording-storage-expansion.md  → 1
 ```
 
 ## Audit
@@ -82,12 +86,13 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-012b-recording-storage-expansion.md  →
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-13 | supervisor | Cut — TKT-363 created | PASS |
-| 2026-11-13 | architect | Draft | <pending> |
+| 2026-11-13 | architect | Draft | PASS — draft cut `19d8d9fc` (2026-11-13 09:39:46 +0800); mis-attribution disclosed at `6c2701412`; both halves' ACCEPT rows recorded in-file; user acceptance recorded in-file 2026-11-13 — see the adjacent row for the draft-commit evidence |
 | 2026-11-13 | architect | Draft — commit `19d8d9fc` (mis-attribution cured) | PASS vs floor B− (amendment) — lettered sibling cut; honest anchor repairs recorded in-file (recording_gb row at `ADR-012:107`; D3 binding shape at `ADR-012a:83-85`; Deferred D-G covers the carrier expressibility finding — HEAD patchTenant carries plan only) |
-| 2026-11-13 | security | Round-1 verdict | <pending> |
-| 2026-11-13 | backend-lead | Round-1 verdict | <pending> |
-| 2026-11-13 | devops-qa | Doc-integrity gate (FINAL) | <pending> |
+| 2026-11-13 | security | Round-1 verdict | REQUEST-CHANGES B at `2e1b0f87` (2026-11-13 11:54:31 +0800) — findings (1)–(8): STALE ×5, MECHANIC ×1, EXPRESS ×1 (LOW); all eight folded at `19b4c996c`; round-2 full re-read ACCEPT A− at `7ea5020d` (16:16:43 +0800) — ADR-012b Review record `:244` |
+| 2026-11-13 | backend-lead | Round-1 verdict | ACCEPT B+ at `d03404c4` (2026-11-13 12:02:01 +0800) — full text re-read at HEAD `19b4c996c`; one non-blocking LOW EXPRESS recorded — ADR-012b Review record `:243` |
+| 2026-11-13 | devops-qa | Doc-integrity gate (FINAL) | PASS at landed HEAD — `node scripts/gate-doc-integrity.mjs` → exit 0; `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=301  PLACEHOLDER=1  UNDATED=0`; `VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.` (re-run 2026-11-17 after the ADR-012b repair + this fold; the L8 complaint on this ticket does not appear at landed HEAD — the ticket stays `open` pending re-grade, so L8 does not fire; no REGRESSION-class finding) |
 | 2026-11-13 | supervisor | Close verdict | <pending> |
+| 2026-11-17 | supervisor | Repair + close — ADR-012b duplicate-document repair (QA re-review, backend-lead, C+) | PASS — the acceptance commit `210ffc4d8` appended a second full copy of the accepted artifact (duplicate H1 at `:257`, duplicate Status at `:259`, the second copy's Structure comment glued at HEAD `:255`; the poorer copy missing the ACCEPTED and the FOLD rows). By-addition repair: the richer (second) copy kept as base; the poorer copy contributed **zero unique bytes** (`diff` = pure insertion `255a256,259`); both ACCEPT rows, the ACCEPTED and FOLD rows, the CUT and Anchor rows preserved byte-for-byte; the four status cells preserved; the errata row appended in-file dated 2026-11-17 (records corruption class, repair method, preservation proof). Gates re-run at landed HEAD: doc-integrity exit 0 (`TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=301 PLACEHOLDER=1 UNDATED=0` / `VERDICT: PASS`); adr-review-integrity exit 0 (`TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=31 ADVISORY=0` / `VERDICT: PASS`). Nothing outside the sibling + this ticket touched by this slice. QA re-review grade recorded as backend-lead **C+** (2026-11-17); **no re-grade attempted in this pass — the re-grade is a separate lane**. Status stays `open` (Supervisor flips after re-grade) |
 
 ## Risks / open questions
 
