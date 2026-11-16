@@ -6,7 +6,7 @@
 - **Priority:** P2
 - **Tags:** frontend, backend, ops, wire-shape
 - **Status:** draft
-- **Responsible agent:** user (dispatch ruling owner) — until then, no agent implements
+- **Responsible agent:** frontend-dev (build lane)
 - **Agents (lifecycle):** project-manager (author/cutter, 2026-11-16); frontend-dev (build lane when dispatched); frontend-lead / security / frontend-testing (QA ladder when dispatched — money-adjacent display class); devops-qa (doc-integrity FINAL at close); not-dispatched-until-user-rules
 - **Created:** 2026-11-16
 - **Created at HEAD:** `91e34c326fd0a554aa5e529b50c96d9c362057ac` (2026-11-16, measuring at cut)
