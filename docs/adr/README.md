@@ -151,6 +151,7 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | [ADR-045-data-privacy-and-retention](ADR-045-data-privacy-and-retention.md) | platform-wide policy (shape only; no values …) | backend, security | accepted |
 | [ADR-046-api-contract-generation-validation](ADR-046-api-contract-generation-validation.md) | API-contract generation and input-validation discipline for TypeScript consumers: OpenAPI as contract source, Orval codegen, validate once at the… | backend, frontend, security | accepted |
 | [ADR-047-stripe-port-family](ADR-047-stripe-port-family.md) | The Stripe port family — one fail-closed port per API surface, split at the surface boundary, shared fail-closed core; incrementally per consuming lane | backend, security | accepted |
+| [ADR-047a-provisioner-deploy-consumer](ADR-047a-provisioner-deploy-consumer.md) | The deploy-time SaaS catalogue provisioner and its read-only reconciler as construction-time member consumers of the ADR-047 port family (a tool-class member; lettered sibling of ADR-047) | backend, security | reviewed |
 
 
 Note (ADR-002 file): present as `ADR-002-temporal-workflows.md`; no missing-file gap.
