@@ -1,6 +1,6 @@
 # Runbook — `provision-catalog` (TKT-365c): deploy-time SaaS catalogue provisioner + read-only reconciler
 
-**Status of this doc:** written against the code at HEAD `83f24f5e5e768053e6ec03850f82279cade95940` (code unchanged since `cb686dd31`, the last code-touching commit; the re-pin at the TKT-365c close and everything after it are docs-only). It documents what the binary _actually does_, not what any of us remember it should do. When this file and the code disagree, the code is right.
+**Status of this doc:** written against the code at HEAD `83f24f5e5e768053e6ec03850f82279cade95940` (code unchanged since `cb686dd31`, the last code-touching commit; the re-pin at the TKT-365c close and everything after it are docs-only); updated 2026-11-16 for TKT-365f (the deploy wiring row below). It documents what the binary _actually does_, not what any of us remember it should do. When this file and the code disagree, the code is right.
 
 ## What this is
 
@@ -47,7 +47,7 @@ ENV=production APP_ENV=production \
 
 Flags: `--catalog-source` (path; default `infrastructure/catalog/artefacts.json`), `--release-mode` (prod semantics everywhere, dev flag inert). Everything prod refuses: arbitrary invocation inputs regardless of env vars, flags, or config.
 
-Output on success (today, in a fully-bound world — not at this HEAD): one line `provision-catalog: 4 artefacts verified; manifest persisted; price_present flipped`. Output on ANY refusal: `provision-catalog: refused (class: <class>)` on stderr, exit 1, plus one mask-only audit row; no Stripe call may have happened. Refusals report a **class only** — never a value, id, amount, or host.
+Output on success (in a fully bound world after the user's deploy-rehearsal ruling — not at this HEAD): one line `provision-catalog: 4 artefacts verified; manifest persisted; price_present flipped`. Output on ANY refusal: `provision-catalog: refused (class: <class>)` on stderr, exit 1, plus one mask-only audit row; no Stripe call may have happened. Refusals report a **class only** — never a value, id, amount, or host.
 
 ### `reconcile` — the read-only auditor
 
@@ -58,7 +58,7 @@ ENV=production APP_ENV=production \
 
 Read-only: lookup-by-handle → re-read → recompute digest → compare against manifest → **write a verdict row only** (verdict + TTL required > 0). No Stripe write methods are constructible on the reconciler's client interface (compile/reflection-asserted). Any mismatch/absence/indeterminacy/unrecognised artefact ⇒ the plan is not sellable for new confirms; existing subscriptions unaffected; repair only by explicit operator act + `provision` rerun.
 
-At this HEAD, `reconcile` refuses pre-construction with `carrier_unbound` (the manifest carrier is not bound; 365b/365d own it). That refusal is by design, not brokenness.
+At this HEAD, `reconcile` refuses pre-construction with `carrier_unbound` (the verdict carrier is unbuilt — the reconciler's TTL/verdict lane stays unwired until the deploy ruling, not-decided row 5). That refusal is by design, not brokenness.
 
 ## Environment contract — mode resolution (strictest-signal-wins, fail-closed)
 
@@ -82,6 +82,15 @@ Note the loading discipline the code actually uses, both from `os.Getenv` (never
 
 **`.env` is not an alternative venue** for this binary (see above). If you need the dev venue, export the names in the invoking shell.
 
+## Deploy wiring posture (TKT-365f) — bound composition, rehearsal still unauthorised
+
+Since TKT-365f, `cmd/provision-catalog provision` **binds the durable Postgres binding at process start**, once per run, in the single composition shared by the dev and prod postures: one lazy `PostgresStore` bound to `Plans` (read-only over `public.plans` via the `000050_plan_registry` pair), `Manifest` (the `public.plan_manifest` carrier via `000051_plan_manifest`; `PutManifest` persists verified rows only), and `Presence` (the one-way, true-only flip over `public.plans`). The boot-time read binding and the provisioner adopt the SAME carrier — one carrier, one binding each, never a second schema. An unset `DATABASE_URL` never dials any default cluster: the store fails closed at first access and the run refuses with the engine's mapped class (`plans_undecidable` / `flip_write`).
+
+- **A zero-config deploy refuses exactly as it always has.** Prod with no release pin ⇒ `release_pin_absent`, before any custody construction, zero Stripe calls; prod `--release-mode` with dummies and no pin ⇒ `release_pin_absent` (custody construction precedes the plans read, so the all-retired bar is expressible in prod only as `release_pin_absent`); `reconcile` stays `carrier_unbound`. Nothing about the artefact set, the four keys, the fail-fast ordering, or the double release-pin barrier moved.
+- **The rehearsal is the armed state, and this doc does NOT authorise it.** The first `price_present=true` flip happens only when the user rules the deploy rehearsal; until then the honest state is: registry seeded `price_present=false`, manifest sentinel, binding wired but refusing. Testmode artefacts and any chargeability claim are the rehearsal's subject, never this wiring's.
+- **`plans_source_unbound` is NOT expected in the bound world.** It is reachable only via the nil-`Plans` seam-integrity construction refusal inside `NewProvisioner` — never through the wired composition. A bound world with an unreadable plans registry refuses with `plans_undecidable`.
+- Running this binary against any venue, creating a release tag, and the first rehearsal remain the user's rulings — never an operator convenience.
+
 ## The policy artefact (`infrastructure/catalog/artefacts.json`)
 
 Committed, human-reviewable, provisioner+CI+humans only. **The app/boot never loads it.** Its cells are the only source of `unit_amount`, `currency`, `interval`, `interval_count`, `metadata.plan_key`.
@@ -104,33 +113,33 @@ Prod runs exactly this comparison: `sha256(artefacts.json)` vs `CSPRNG_CATALOG_R
 
 ## Refusal class glossary — what the operator does next
 
-| Class                                                                                                           | Means                                                    | Operator act                                                                                                                            |
-| --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `mode_unambiguously_missing`                                                                                    | One of `ENV`/`APP_ENV` missing/unset                     | Set both in the invoking shell (see env contract)                                                                                       |
-| `mode_ambiguous`                                                                                                | One carries unruled dev-lean/staging or unruled token    | Fix signals; prod tokens only, or release-mode                                                                                          |
-| `dev_optin_missing`                                                                                             | dev posture, `CSPRNG_STRIPE_DEV_WIRE≠1`                  | Set it (dev only) if you really want the dev venue                                                                                      |
-| `dev_venue_missing`                                                                                             | dev posture; key/wh name empty                           | Export real dev names (from your own `.env`, inline)                                                                                    |
-| `release_pin_absent`                                                                                            | prod; env pin unset/blank/wrong shape                    | Release lane: commit the artefact, compute sha256, set env from the tag                                                                 |
-| `release_pin_mismatch`                                                                                          | prod; content≠pin                                        | Artefact reverted to the tagged content, or the tag is stale — never edit the artefact to fit the pin                                   |
-| `parse_<*>` (utf8/schema/enum/key_unknown/unit_amount/currency/interval/interval_count/row_count/duplicate_key) | artefact violates the closed schema                      | Fix the artefact; keys never change; amounts via amount-class gate                                                                      |
-| `plans_source_unbound`                                                                                          | 365b not wired at this HEAD                              | Wait for 365b to bind `public.plans`; do not "wire it up" here                                                                          |
-| `carrier_unbound`                                                                                               | manifest/verdict carrier not bound (365b/365d)           | Same; 365b/365d own the migration pair                                                                                                  |
-| `transit_client`/`transit_read`/`transit_secret_shape`/`ciphertext_at_plaintext_seam`                           | prod custody construction failed                         | Fix OpenBao address/ Transit mount/policy; the values never print; the names above name the class only                                  |
-| `<absence/mismatch/undecidable/duplicate/artifact-*>` classes                                                   | artefact failed lookup-before-create/verify-after-create | Investigate Stripe by handle; the one-shot repairs nothing; rerun requires an operator act; the deploy did NOT flip any `price_present` |
-| `reconcile_failed`                                                                                              | verdict loop failed mid-write                            | At most partial verdicts written; rerun `reconcile`; ask the carrier owner (365b/365d)                                                  |
-| `enumeration_violation`                                                                                         | Stripe account holds an unrecognised artefact            | SRE/triage: identify the foreign object; never adopt it; never archive it here                                                          |
+| Class                                                                                                           | Means                                                                                    | Operator act                                                                                                                            |
+| --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `mode_unambiguously_missing`                                                                                    | One of `ENV`/`APP_ENV` missing/unset                                                     | Set both in the invoking shell (see env contract)                                                                                       |
+| `mode_ambiguous`                                                                                                | One carries unruled dev-lean/staging or unruled token                                    | Fix signals; prod tokens only, or release-mode                                                                                          |
+| `dev_optin_missing`                                                                                             | dev posture, `CSPRNG_STRIPE_DEV_WIRE≠1`                                                  | Set it (dev only) if you really want the dev venue                                                                                      |
+| `dev_venue_missing`                                                                                             | dev posture; key/wh name empty                                                           | Export real dev names (from your own `.env`, inline)                                                                                    |
+| `release_pin_absent`                                                                                            | prod; env pin unset/blank/wrong shape                                                    | Release lane: commit the artefact, compute sha256, set env from the tag                                                                 |
+| `release_pin_mismatch`                                                                                          | prod; content≠pin                                                                        | Artefact reverted to the tagged content, or the tag is stale — never edit the artefact to fit the pin                                   |
+| `parse_<*>` (utf8/schema/enum/key_unknown/unit_amount/currency/interval/interval_count/row_count/duplicate_key) | artefact violates the closed schema                                                      | Fix the artefact; keys never change; amounts via amount-class gate                                                                      |
+| `plans_source_unbound`                                                                                          | nil-`Plans` construction refusal only (never expected in the bound world since TKT-365f) | Seam-integrity refusal — investigate the composition; a bound registry read fails as `plans_undecidable` instead                        |
+| `carrier_unbound`                                                                                               | verdict carrier not bound (reconciler lane unwired; not-decided row 5)                   | The reconciler lane owns it; never "wire it up" here                                                                                    |
+| `transit_client`/`transit_read`/`transit_secret_shape`/`ciphertext_at_plaintext_seam`                           | prod custody construction failed                                                         | Fix OpenBao address/ Transit mount/policy; the values never print; the names above name the class only                                  |
+| `<absence/mismatch/undecidable/duplicate/artifact-*>` classes                                                   | artefact failed lookup-before-create/verify-after-create                                 | Investigate Stripe by handle; the one-shot repairs nothing; rerun requires an operator act; the deploy did NOT flip any `price_present` |
+| `reconcile_failed`                                                                                              | verdict loop failed mid-write                                                            | At most partial verdicts written; rerun `reconcile`; ask the verdict carrier's owner (not-decided row 5)                                |
+| `enumeration_violation`                                                                                         | Stripe account holds an unrecognised artefact                                            | SRE/triage: identify the foreign object; never adopt it; never archive it here                                                          |
 
 ## Troubleshooting from recent sessions (real outputs)
 
 - `provision-catalog: refused (class: mode_unambiguously_missing); exit status 1` — you ran without both `ENV`/`APP_ENV` set. `apps/core/.env` does **not** supply them to this binary. Fix per env contract.
 - `dev_venue_missing` — you set the flag and one of the dev names in the shell but not both (or `go run` from a dir without the shell env). Export inline; the binary never reads `.env`.
-- `plans_source_unbound` — expected at this HEAD; 365b has not built `public.plans` yet, the restarted run order is pin → parse → refusal (harmless order: parse runs before the Plans check, so a `plans_*` refusal already proves the artefact parsed).
+- `plans_source_unbound` — not expected since TKT-365f bound the composition at process start; it survives only as the nil-`Plans` seam-integrity construction refusal, never through the wired binary (a bound registry read that fails reports `plans_undecidable`).
 - 27 minutes hunting `.env` load-ordering is the failure mode this doc exists to prevent.
 
 ## What is wired vs. what is not (at this HEAD, honestly)
 
-Wired: the whole engine, the parser, the custody construction in both postures, the release-pin check (double barrier), the digest (`stripe-catalog-digest-v1`, uint32-BE length-prefixed SHA-256 hex), the reconciler, the mask-only audit sink, the fail-closed `gate-amount-class-diff.mjs` (proven blocked).
-Not wired: `public.plans` (365b), the manifest carrier (365b/365d; migration pair `000050` with database-lead's hand), the retail wiring into a deploy pipeline, the release tag, the amount-class gate's CI anchor (deploy ruling), ADR-047a (in cut — the family binding awaits the user's acceptance).
+Wired: the whole engine, the parser, the custody construction in both postures, the release-pin check (double barrier), the digest (`stripe-catalog-digest-v1`, uint32-BE length-prefixed SHA-256 hex), the reconciler, the mask-only audit sink, the durable bindings (read `PlansReader`/`ManifestReader`; write `PutManifest` verified-only upsert; one-way true-only `PresenceWriter`) in the binary's composition (TKT-365f), the fail-closed `gate-amount-class-diff.mjs` (proven blocked).
+Not wired: `reconcile`'s verdict carrier (not-decided row 5), the retail wiring into a deploy pipeline (not-decided row 1), the release tag, the amount-class gate's CI anchor (deploy ruling).
 
 Nothing in this runbook authorises running the binary against any venue or creating a release tag. Both are the user's ruling at the release lane.
 
