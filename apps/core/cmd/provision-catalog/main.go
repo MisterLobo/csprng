@@ -34,6 +34,7 @@
 // no release pin refuses at release_pin_absent before any custody
 // construction, and a bound world with an unreadable plans registry
 // refuses with the engine's mapped class — never a silent pass.
+// An explicit `seed` subcommand (TKT-365g) performs the DB-only, additive, idempotent registry backstop; it is invoked once per deploy before provision, never by provision itself.
 package main
 
 import (
@@ -154,6 +155,7 @@ provisioner+CI+humans only — the app and boot never load it.`,
 		SilenceUsage:  true,
 	}
 	cmd.AddCommand(newProvisionCmd(), newReconcileCmd())
+	cmd.AddCommand(newSeedCmd()) // TKT-365g: additive, separate line; the shared composition above is never edited
 	return cmd
 }
 
