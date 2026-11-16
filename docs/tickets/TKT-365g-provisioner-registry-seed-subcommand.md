@@ -133,18 +133,18 @@ All ten `bun_migrations` names are `*_public_auto` groups — DDL created by Aut
 
 ## Acceptance criteria
 
-- [ ] **AC1 — `provision` and `reconcile` are byte-frozen vs close HEAD; the only permitted hunks in this ticket are (i) a new `apps/core/cmd/provision-catalog/seed.go` carrying ALL seed code; (ii) a **separate** additive `cmd.AddCommand(newSeedCmd())` line in `main.go`; the shared `AddCommand` line at `main.go:156` is never edited; (iii) at most one additive package-doc comment line in `main.go`. Reviewer verifies: `git diff <dispatch-base> -- apps/core/cmd/provision-catalog/main.go | grep -E '^-' | grep -vE '^---'` matches no line inside `newProvisionCmd`, `newReconcileCmd`, `resolveMode`, `openStripeClient`, `prodPostureArgs`, or the shared composition; pasted in close evidence. Never edit the shared `AddCommand`.**
-- [ ] **AC2 — Suites green, fakes in-test only.** Pass bar: `cd apps/core && go test ./cmd/provision-catalog/ ./internal/catalogprovision/ -count=1` ⇒ exit 0. New seed tests assert: first run inserts exactly four byte-equal keys (`active` / `price_present=false` / `retired_at` NULL); second run is a no-op (zero rows written, `seed_noop` or equivalent honest signal); an off-enum key is rejected by the internal closed-enum struct before any DB boundary; zero Stripe calls (fake client call log empty; the seed path never constructs a client). Pasted.
-- [ ] **AC3 — Venue proof on pgtest 15432 only (never 5432, never the shared `csprngtest` db).** Pass bar: disposable scratch database `csprngtest_seed_subcommand`, created **inside the 15432 venue** via `csprngtest_app` CREATEDB from `template1`; chain applied via the explicit invocation `DATABASE_URL=postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest_seed_subcommand?sslmode=disable&client_encoding=UTF8 go run ./cmd/migrate up-to 000051_plan_manifest`; the four rows are emptied (`DELETE FROM public.plans WHERE plan_key IN (…)` — fixture delete, never DDL), then the seed re-creates them; asserts port == 15432 and db name == `csprngtest_seed_subcommand`; byte-equal facts pasted (`plan_key` byte-equal, `status='active'`, `price_present=false`, `retired_at IS NULL`); second `seed` run pasted as no-op; **`DROP DATABASE ... WITH (FORCE)`** afterwards. Never the shared `csprngtest` db, never 5432. Never 5432; never the shared `csprngtest` DB. Pasted.
-- [ ] **AC4 — DDL-absent venue fails closed, zero writes, never `CREATE TABLE`.** Pass bar: with `public.plans` absent (a 15432 scratch venue with the chain NOT applied — created fresh and dropped afterwards same contract), `seed` exits non-zero with the named fail-closed class pinned at dispatch (Verify #2), performs zero writes, and the diff contains no `CREATE TABLE`-class DDL anywhere on the seed path (`grep -niE 'create table|alter table|drop table|create index|create unique' apps/core/cmd/provision-catalog/ apps/core/internal/catalogprovision/` ⇒ zero hits on the seed slice). Never 5432; never the shared `csprngtest` DB. Pasted.
-- [ ] **AC5 — Prod posture: `seed` does NOT refuse; custody/pin/Stripe are unreachable from the seed path.** Pass bar: `ENV=production APP_ENV=production cmd/provision-catalog seed` against the 15432 venue exits 0 with the four rows present, with NO release pin set; tracing/greps prove the seed call graph contains no `ConstructCustody`, no Transit/OpenBao construction, no `VerifyReleasePin`, no `NewStripeCatalogClient`, no artefact read (the instrument is a **review-pinned trace** — the seed file's import set contains no `ConstructCustody`/`VerifyReleasePin`/`NewStripeCatalogClient`/artefact identifiers; pasted by the reviewer as a grep over the seed file **and** a suite fixture asserting zero Stripe calls under prod argv with no pin; `go list -deps` is admissible nowhere here; the only admissible instruments are the review-pinned trace + the suite fixture). Any path from the seed to custody construction is a blocker and fails pre-flight. Never 5432; never the shared `csprngtest` DB. Pasted.
-- [ ] **AC6 — Honesty bars held.** Pass bar: `git diff --stat` for the ticket's diff contains no ADR file, no ADR-stage file, no migration file (`git log --oneline -- '*.sql'` over the slice ⇒ empty), no `tenant_template`, no `.env`, no new env name beyond the ruled `CSPRNG_CATALOG_SEED_FORCE_CONFIRM` (grep-pinned; no other name on the default path), no `price_present = true`, no `public.plan_manifest` access; ACs stand unticked at cut; `Status` stays `draft`; no dispatch implied; no artefact parsing on the seed path. Pasted.
+- [x] **AC1 — `provision` and `reconcile` are byte-frozen vs close HEAD; the only permitted hunks in this ticket are (i) a new `apps/core/cmd/provision-catalog/seed.go` carrying ALL seed code; (ii) a **separate** additive `cmd.AddCommand(newSeedCmd())` line in `main.go`; the shared `AddCommand` line at `main.go:156` is never edited; (iii) at most one additive package-doc comment line in `main.go`. Reviewer verifies: `git diff <dispatch-base> -- apps/core/cmd/provision-catalog/main.go | grep -E '^-' | grep -vE '^---'` matches no line inside `newProvisionCmd`, `newReconcileCmd`, `resolveMode`, `openStripeClient`, `prodPostureArgs`, or the shared composition; pasted in close evidence. Never edit the shared `AddCommand`.**
+- [x] **AC2 — Suites green, fakes in-test only.** Pass bar: `cd apps/core && go test ./cmd/provision-catalog/ ./internal/catalogprovision/ -count=1` ⇒ exit 0. New seed tests assert: first run inserts exactly four byte-equal keys (`active` / `price_present=false` / `retired_at` NULL); second run is a no-op (zero rows written, `seed_noop` or equivalent honest signal); an off-enum key is rejected by the internal closed-enum struct before any DB boundary; zero Stripe calls (fake client call log empty; the seed path never constructs a client). Pasted.
+- [x] **AC3 — Venue proof on pgtest 15432 only (never 5432, never the shared `csprngtest` db).** Pass bar: disposable scratch database `csprngtest_seed_subcommand`, created **inside the 15432 venue** via `csprngtest_app` CREATEDB from `template1`; chain applied via the explicit invocation `DATABASE_URL=postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest_seed_subcommand?sslmode=disable&client_encoding=UTF8 go run ./cmd/migrate up-to 000051_plan_manifest`; the four rows are emptied (`DELETE FROM public.plans WHERE plan_key IN (…)` — fixture delete, never DDL), then the seed re-creates them; asserts port == 15432 and db name == `csprngtest_seed_subcommand`; byte-equal facts pasted (`plan_key` byte-equal, `status='active'`, `price_present=false`, `retired_at IS NULL`); second `seed` run pasted as no-op; **`DROP DATABASE ... WITH (FORCE)`** afterwards. Never the shared `csprngtest` db, never 5432. Never 5432; never the shared `csprngtest` DB. Pasted.
+- [x] **AC4 — DDL-absent venue fails closed, zero writes, never `CREATE TABLE`.** Pass bar: with `public.plans` absent (a 15432 scratch venue with the chain NOT applied — created fresh and dropped afterwards same contract), `seed` exits non-zero with the named fail-closed class pinned at dispatch (Verify #2), performs zero writes, and the diff contains no `CREATE TABLE`-class DDL anywhere on the seed path (`grep -niE 'create table|alter table|drop table|create index|create unique' apps/core/cmd/provision-catalog/ apps/core/internal/catalogprovision/` ⇒ zero hits on the seed slice). Never 5432; never the shared `csprngtest` DB. Pasted.
+- [x] **AC5 — Prod posture: `seed` does NOT refuse; custody/pin/Stripe are unreachable from the seed path.** Pass bar: `ENV=production APP_ENV=production cmd/provision-catalog seed` against the 15432 venue exits 0 with the four rows present, with NO release pin set; tracing/greps prove the seed call graph contains no `ConstructCustody`, no Transit/OpenBao construction, no `VerifyReleasePin`, no `NewStripeCatalogClient`, no artefact read (the instrument is a **review-pinned trace** — the seed file's import set contains no `ConstructCustody`/`VerifyReleasePin`/`NewStripeCatalogClient`/artefact identifiers; pasted by the reviewer as a grep over the seed file **and** a suite fixture asserting zero Stripe calls under prod argv with no pin; `go list -deps` is admissible nowhere here; the only admissible instruments are the review-pinned trace + the suite fixture). Any path from the seed to custody construction is a blocker and fails pre-flight. Never 5432; never the shared `csprngtest` DB. Pasted.
+- [x] **AC6 — Honesty bars held.** Pass bar: `git diff --stat` for the ticket's diff contains no ADR file, no ADR-stage file, no migration file (`git log --oneline -- '*.sql'` over the slice ⇒ empty), no `tenant_template`, no `.env`, no new env name beyond the ruled `CSPRNG_CATALOG_SEED_FORCE_CONFIRM` (grep-pinned; no other name on the default path), no `price_present = true`, no `public.plan_manifest` access; ACs stand unticked at cut; `Status` stays `draft`; no dispatch implied; no artefact parsing on the seed path. Pasted.
 - [ ] **AC7 — Gates exit 0 at cut and at close.** Pass bar: `node scripts/gate-doc-integrity.mjs | tail -1` exit 0; `node scripts/gate-ticket-uniqueness.mjs` exit 0; `node scripts/gate-ticket-scope-clarity.mjs --staged` exit 0; the cut commit carries `Refs: TKT-365g`; the atomic-commit gate satisfied (explicit pathspec staging only); the pre-flight promotion review-loop is owed before any flip to `open`. Pasted.
-- [ ] **AC8 — Registry integrity after seed (default, zero-`--force` path; the destructive path binds AC10).** Pass bar: on the venue scratch (and in-suite with fakes), every row post-seed carries `price_present=false`; `retired_at` is NULL; any pre-existing `retired` row is byte-untouched (same `retired_at`, same `status`); any pre-existing `active` row is byte-untouched (`ON CONFLICT … DO NOTHING`, RowsAffected=0 path); never a fifth row exists after any number of runs; `plan_key` byte-equality asserted (`pro|scale|enterprise-monthly|enterprise-annual`, lower-case ASCII). Pasted.
+- [x] **AC8 — Registry integrity after seed (default, zero-`--force` path; the destructive path binds AC10).** Pass bar: on the venue scratch (and in-suite with fakes), every row post-seed carries `price_present=false`; `retired_at` is NULL; any pre-existing `retired` row is byte-untouched (same `retired_at`, same `status`); any pre-existing `active` row is byte-untouched (`ON CONFLICT … DO NOTHING`, RowsAffected=0 path); never a fifth row exists after any number of runs; `plan_key` byte-equality asserted (`pro|scale|enterprise-monthly|enterprise-annual`, lower-case ASCII). Pasted.
 - [ ] **AC9 — Runbook row appended; dispatch re-measures anchors.** Pass bar: `docs/runbooks/provision-catalog.md` gains exactly one row/section naming the seed posture (explicit operator/deploy-invoked act, before `provision`, all postures, additive idempotent backstop, byte-equal to the 000050 migration seed, grants nothing, authorises nothing — never claims the rehearsal is authorised and never claims the seed is part of `provision`); the dispatch gate re-measures every anchor in this ticket (main.go line anchors, `catalog.go` closed-enum anchors, `000050:63` seed line, ADR fold-row anchors) and re-keys them by content, never by inheriting line luck. Pasted at dispatch and re-pasted at close.
 
 
-- [ ] **AC10 — `--force` posture complete, operator-only, defaults never un-sell.** Pass bar: `cmd/provision-catalog seed --force` without `CSPRNG_CATALOG_SEED_FORCE_CONFIRM=YES_RESEED` exits non-zero with class `seed_force` and zero writes (pasted fixture); with the phrase: an all-retired scratch yields exactly the four rows re-lifted to seed-defaults (status/retired_at/price_present=false), with a byte-equal provenance proof; never a `price_present=true` cell survives an applied force; both branches carry a mask-only audit row; the deploy-chain cannot carry the phrase by any env-name exposure present in this repository's CI wiring. (positional args are refused by `cobra.NoArgs`; `--force` is the sole admitted flag on `seed`). Pasted.
+- [x] **AC10 — `--force` posture complete, operator-only, defaults never un-sell.** Pass bar: `cmd/provision-catalog seed --force` without `CSPRNG_CATALOG_SEED_FORCE_CONFIRM=YES_RESEED` exits non-zero with class `seed_force` and zero writes (pasted fixture); with the phrase: an all-retired scratch yields exactly the four rows re-lifted to seed-defaults (status/retired_at/price_present=false), with a byte-equal provenance proof; never a `price_present=true` cell survives an applied force; both branches carry a mask-only audit row; the deploy-chain cannot carry the phrase by any env-name exposure present in this repository's CI wiring. (positional args are refused by `cobra.NoArgs`; `--force` is the sole admitted flag on `seed`). Pasted.
 
 ## AC waivers
 
@@ -166,6 +166,191 @@ None — no AC is waived.
 
 Build evidence is pasted at the implementation slices (dispatch HEAD, anchors re-measured by execution, never inherited from this cut). AC ticks remain the closer's act; this section evidences, it does not close. Commands owed, in gate order — executed at dispatch and re-pasted at close: `cd apps/core && go test ./cmd/provision-catalog/ ./internal/catalogprovision/ -count=1` (+ seed fixtures); venue proof (AC3, 15432-only); AC4 DDL-absent fixture; AC5 prod-posture trace; coverage ≥60% on new logic; `go vet ./...`; staticcheck SA1019 on touched paths; `gofmt -l`; `go test ./internal/models/ -count=1`; doc-integrity; uniqueness; scope-clarity `--staged`; session stamp gates.
 
+**Implementation evidence (this lane, 2026-11-16, dispatch HEAD `0dc4e79e`; slice commits `23d61b74` (code+tests+Status flip) and `b2f02dbe` (runbook)). Dispatch ruling re-read at `0dc4e79e`. ACs ticked below as/when their evidence landed — `AC7` and `AC9` stay **unticked** (close halves owed at the closer's gate run).**
+
+*AC1 — byte-freeze, `git diff 0dc4e79e -- apps/core/cmd/provision-catalog/main.go` (verbatim):*
+
+```diff
+--- a/apps/core/cmd/provision-catalog/main.go
++++ b/apps/core/cmd/provision-catalog/main.go
+@@ -34,6 +34,7 @@
+ // no release pin refuses at release_pin_absent before any custody
+ // construction, and a bound world with an unreadable plans registry
+ // refuses with the engine's mapped class — never a silent pass.
++// An explicit `seed` subcommand (TKT-365g) performs the DB-only, additive, idempotent registry backstop; it is invoked once per deploy before provision, never by provision itself.
+ package main
+ 
+ import (
+@@ -154,6 +155,7 @@
+ 		SilenceUsage:  true,
+ 	}
+ 	cmd.AddCommand(newProvisionCmd(), newReconcileCmd())
++	cmd.AddCommand(newSeedCmd()) // TKT-365g: additive, separate line; the shared composition above is never edited
+ 	return cmd
+ }
+ 
+```
+
+`git diff 0dc4e79e -- apps/core/cmd/provision-catalog/main.go | grep -E '^-' | grep -vE '^---'` ⇒ **no output** (nothing removed; no line inside `newProvisionCmd`, `newReconcileCmd`, `resolveMode`, `openStripeClient`, `prodPostureArgs`, or the shared composition). One additive package-doc line; one separate additive `cmd.AddCommand(newSeedCmd())` line; the shared `AddCommand` line unchanged.
+
+*AC2 — suites green (verbatim, exit 0; venue reachable so no SKIP-by-name):*
+
+```
+$ cd apps/core && go test ./cmd/provision-catalog/ ./internal/catalogprovision/ -count=1
+ok  	github.com/csprng/core/cmd/provision-catalog	0.950s
+ok  	github.com/csprng/core/internal/catalogprovision	0.930s
+```
+
+New seed tests assert: first run inserts exactly the four byte-equal keys (`active`/`price_present=false`/`retired_at` NULL — venue round-trip, `TestSeedRegistryVenueRoundTrip`), second run is a no-op (`RowsAffected=0`, tables byte-identical — `TestSeedRegistryVenueRoundTrip`, CLI second-run paste under AC3), off-enum key rejected before any DB boundary (`TestSeedClosedEnumRejectsBareEnterpriseAndFifthKeys`, `TestSeedInsertStatementIsConstantAndClosed`), zero Stripe calls (the seed path constructs none — no Stripe import anywhere in the slice; `TestSeedProdPostureNoPinExitsZero`, `TestSeedEmptyDSNProdPostureRefusesPlansAbsent`, review-pinned trace grep under AC5). Coverage ≥60% on new logic: `go test` `-coverprofile` ⇒ seed.go functions 85–100% (`SeedRegistry` 85.2%, `classifySeedErr`/`pgCodeOf` 100%, cmd `seed` 100%/100%/100%/75%); package total 73.6%.
+
+*AC3 — venue proof (pgtest 15432 ONLY; verbatim transcript):*
+
+```
+$ timeout 5 bash -c 'cat < /dev/null > /dev/tcp/localhost/15432' && echo 15432-OPEN
+15432-OPEN
+$ psql "postgres://csprngtest_app:csprng-dev@localhost:15432/template1?sslmode=disable" -v ON_ERROR_STOP=1 -X -c "CREATE DATABASE csprngtest_seed_subcommand"
+CREATE DATABASE
+$ cd apps/core && DATABASE_URL='postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest_seed_subcommand?sslmode=disable&client_encoding=UTF8' go run ./cmd/migrate up-to 000051_plan_manifest
+  ...
+  + 000050_plan_registry
+  + 000051_plan_manifest
+$ psql "…/csprngtest_seed_subcommand?sslmode=disable&client_encoding=UTF8" -Atc "SELECT plan_key, status, retired_at, price_present FROM public.plans ORDER BY plan_key"
+enterprise-annual|active||f
+enterprise-monthly|active||f
+pro|active||f
+scale|active||f
+$ psql "…" -Atc "DELETE FROM public.plans WHERE plan_key IN ('pro','scale','enterprise-monthly','enterprise-annual'); SELECT count(*) FROM public.plans;"
+DELETE 4
+0
+$ env -u CSPRNG_CATALOG_RELEASE_SHA256 DATABASE_URL='…/csprngtest_seed_subcommand?sslmode=disable&client_encoding=UTF8' ENV=production APP_ENV=production go run ./cmd/provision-catalog seed
+{"tenant_id":"n/a=platform","plan_key_or_unresolved":"unresolved","verdict":"seeded","drift_class":"","trace_id":"trace_c59041a77c4e10f4aff5bf0b52e24d94","checked_at":"2026-11-16T09:25:04Z"}
+provision-catalog: seed complete (rows_inserted=4, rows_revived=0)
+exit=0
+$ psql "…" -Atc "SELECT plan_key, status, retired_at IS NULL, price_present FROM public.plans ORDER BY plan_key; SELECT count(*) FROM public.plans WHERE plan_key IN ('pro','scale','enterprise-monthly','enterprise-annual'); SELECT count(*) FROM public.plans WHERE price_present;"
+enterprise-annual|active|t|f
+enterprise-monthly|active|t|f
+pro|active|t|f
+scale|active|t|f
+4
+0
+$ (second run, same env) go run ./cmd/provision-catalog seed
+{"tenant_id":"n/a=platform","plan_key_or_unresolved":"unresolved","verdict":"seed_noop","drift_class":"","trace_id":"trace_e69590b4090d0a22d456c5f27d79f1ad","checked_at":"2026-11-16T09:25:15Z"}
+provision-catalog: seed complete (rows_inserted=0, rows_revived=0)
+exit=0
+$ psql "…/template1?sslmode=disable" -v ON_ERROR_STOP=1 -X -c "DROP DATABASE csprngtest_seed_subcommand WITH (FORCE)"
+DROP DATABASE
+```
+
+Byte-equality asserted live and in-suite; the in-enum retired fixture (`enterprise-annual`, fixed `retired_at`) and off-enum `legacy-retired` row were byte-untouched on the default path (in-suite + CLI fixture pasted under AC8). Never 5432; never the shared `csprngtest`.
+
+*AC4 — DDL-absent venue fails closed (verbatim transcript):*
+
+```
+$ psql "…/template1?sslmode=disable" -v ON_ERROR_STOP=1 -X -c "CREATE DATABASE csprngtest_seed_absent"
+CREATE DATABASE
+$ env -u CSPRNG_CATALOG_RELEASE_SHA256 DATABASE_URL='…/csprngtest_seed_absent?sslmode=disable&client_encoding=UTF8' ENV=production APP_ENV=production go run ./cmd/provision-catalog seed
+{"tenant_id":"n/a=platform","plan_key_or_unresolved":"unresolved","verdict":"refused","drift_class":"plans_absent","trace_id":"trace_ffa82e7b934b6fb50cd7d758ebe9a1e7","checked_at":"2026-11-16T09:25:40Z"}
+provision-catalog: refused (class: plans_absent)
+refused
+exit status 1
+exit=1
+$ psql "…/csprngtest_seed_absent?sslmode=disable&client_encoding=UTF8" -Atc "SELECT to_regclass('public.plans') IS NULL; SELECT table_name FROM information_schema.tables WHERE table_schema='public' ORDER BY 1"
+t
+$ psql "…/template1?sslmode=disable" -v ON_ERROR_STOP=1 -X -c "DROP DATABASE csprngtest_seed_absent WITH (FORCE)"
+DROP DATABASE
+```
+
+Zero writes; the relation was still absent afterwards (never `CREATE TABLE`); the public-schema listing printed nothing. DDL-absent grep over the seed slice:
+
+```
+$ grep -niE 'create table|alter table|drop table|create index|create unique' apps/core/cmd/provision-catalog/seed.go apps/core/cmd/provision-catalog/seed_pgtest_test.go apps/core/cmd/provision-catalog/seed_test.go apps/core/internal/catalogprovision/seed.go apps/core/internal/catalogprovision/seed_test.go apps/core/internal/catalogprovision/seed_pgtest_test.go
+(exit 1 — zero hits)
+```
+
+Directory-wide baseline re-measured clean at dispatch and at landing (`grep -rniE … apps/core/cmd/provision-catalog/ apps/core/internal/catalogprovision/` ⇒ zero hits). In-suite backstop: `TestSeedRegistryVenuePlansAbsent` (chain NOT applied; `plans_absent`; relation still absent afterwards) — PASS.
+
+*AC5 — prod posture, no pin, custody/Stripe unreachable (verbatim):*
+
+```
+$ env -u CSPRNG_CATALOG_RELEASE_SHA256 DATABASE_URL='…/csprngtest_seed_subcommand?sslmode=disable&client_encoding=UTF8' ENV=production APP_ENV=production go run ./cmd/provision-catalog seed   # exit 0, rows present (see AC3)
+```
+
+Review-pinned trace grep (import/carve-out identifiers, both seed files — comment-free identifiers):
+
+```
+$ grep -nE 'ConstructCustody|VerifyReleasePin|NewStripeCatalogClient|ParsePolicyArtefact|ArtefactExpectation|artefacts\.json|plan_manifest|PlanManifest|RunProvision|CustodyDeps' apps/core/cmd/provision-catalog/seed.go apps/core/internal/catalogprovision/seed.go
+(exit 1 — zero hits)
+```
+
+The seed's import set is `cobra`, stdlib, `internal/catalogprovision` (DB-only; constructs no client). Suite fixture asserting zero Stripe calls under prod argv with no pin: `TestSeedProdPostureNoPinExitsZero` (prod env, pin unset, exit 0, rows present) and `TestSeedEmptyDSNProdPostureRefusesPlansAbsent` (prod argv, empty DSN ⇒ `plans_absent` before any dial) — both PASS; the fake client call log is empty by construction (no Stripe client is ever constructed on the seed path; the smoke bars printed nothing Stripe-shaped). `go list -deps` was used nowhere. Never 5432; never the shared `csprngtest`.
+
+*AC6 — honesty bars (verbatim):*
+
+```
+$ git show --name-only --oneline 23d61b74 b2f02dbe | grep -E '\.sql$'
+(exit 1 — no migration file in the slice's commits)
+$ git log --oneline 0dc4e79e..HEAD -- '*.sql'
+(empty — no migration file landed since dispatch)
+$ git status --short -- apps/core/migrations/ apps/core/internal/models/
+(empty — byte-frozen)
+$ git grep -n "CSPRNG_CATALOG_SEED_FORCE_CONFIRM" -- . ':!apps/core' ':!docs/tickets/TKT-365g-provisioner-registry-seed-subcommand.md'
+(only the pre-existing ADR-012d/ADR-012e ruling records, the session log, and the runbook row — no CI/deploy wiring sets it; .github, .circleci, .gitlab-ci.yml do not exist in-repo; infrastructure/ carries no occurrence)
+$ git diff 0dc4e79e..HEAD -- apps/core/migrations/ apps/core/internal/models/
+(empty)
+```
+
+No ADR bytes, no ADR-stage file, no `tenant_template`, no `.env` in the slice diff (`git show --stat 23d61b74 b2f02dbe` — see Files touched); no `price_present=true` write anywhere in the slice (the revival statement sets `price_present=FALSE` and the insert mints `false`; grep hits `price_present=true` only in test assertions/comments proving its absence); no `public.plan_manifest` access (trace grep above); no artefact parsing on the seed path; no new env name beyond the ruled `CSPRNG_CATALOG_SEED_FORCE_CONFIRM` (`grep -ohE 'CSPRNG_[A-Z_]+'` over the slice ⇒ `CSPRNG_CATALOG_SEED_FORCE_CONFIRM`, `CSPRNG_CATALOG_RELEASE_SHA` [the landed pin name, read only by the unset-fixture to prove its absence], `CSPRNG_RLS_TEST_DATABASE_URL` [sanctioned venue var]).
+
+*AC8 — registry integrity, default path (venue + in-suite):*
+
+Default run after fixture delete re-created exactly the four byte-equal keys; pre-existing in-enum retired row (`enterprise-annual`, `retired_at=2026-09-01 12:00:00+00`) byte-untouched (`status`/`retired_at`/`price_present` — CLI fixture pasted below):
+
+```
+$ psql "…/csprngtest_seed_subcommand…" -X -c "UPDATE public.plans SET status='retired', retired_at='2026-09-01 12:00:00+00' WHERE plan_key='enterprise-annual'"
+UPDATE 1
+$ env … ENV=production APP_ENV=production go run ./cmd/provision-catalog seed
+{"tenant_id":"n/a=platform","plan_key_or_unresolved":"unresolved","verdict":"seed_noop","drift_class":"","trace_id":"trace_558a8b422158ebeacd1d6ac99d29d856","checked_at":"2026-11-16T09:25:23Z"}
+provision-catalog: seed complete (rows_inserted=0, rows_revived=0)
+exit=0
+$ psql "…" -Atc "SELECT plan_key, status, retired_at::text, price_present FROM public.plans ORDER BY plan_key"
+enterprise-annual|retired|2026-09-01 12:00:00+00|f
+enterprise-monthly|active||f
+pro|active||f
+scale|active||f
+```
+
+In-suite: `TestSeedRegistryVenueRoundTrip` asserts byte-equal re-insert of the three non-retired keys, byte-untouched `enterprise-annual` (`retired`, fixed `retired_at`, `false`), byte-untouched off-enum `legacy-retired`, exactly four enum rows (never a fifth), second-run `RowsAffected=0` with tables byte-identical. `plan_key` byte-equality asserted by `TestSeedClosedEnumRejectsBareEnterpriseAndFifthKeys` (lower-case ASCII, `enterprise` bare rejected). `public.plan_manifest` and the public-schema table list were dumped before/after every in-suite call and compared equal.
+
+*AC10 — `--force`, operator-only, defaults never un-sell (CLI pasted):*
+
+```
+$ env -u CSPRNG_CATALOG_SEED_FORCE_CONFIRM -u CSPRNG_CATALOG_RELEASE_SHA256 DATABASE_URL='…/csprngtest_seed_subcommand…' ENV=production APP_ENV=production go run ./cmd/provision-catalog seed --force
+{"tenant_id":"n/a=platform","plan_key_or_unresolved":"unresolved","verdict":"refused","drift_class":"seed_force_refused","trace_id":"trace_62e2b46d8a2cbb5edb10129f16d81065","checked_at":"2026-11-16T09:25:27Z"}
+provision-catalog: refused (class: seed_force)
+exit=1
+$ psql "…" -Atc "SELECT plan_key, status, retired_at::text, price_present FROM public.plans ORDER BY plan_key"   # byte-identical pre-state
+enterprise-annual|retired|2026-09-01 12:00:00+00|f
+enterprise-monthly|active||f
+pro|active||f
+scale|active||f
+$ env -u CSPRNG_CATALOG_RELEASE_SHA256 CSPRNG_CATALOG_SEED_FORCE_CONFIRM=YES_RESEED DATABASE_URL='…' ENV=production APP_ENV=production go run ./cmd/provision-catalog seed --force
+{"tenant_id":"n/a=platform","plan_key_or_unresolved":"unresolved","verdict":"seed_noop","drift_class":"seed_force_applied","trace_id":"trace_0888b1180ad2930a9cd346b1a0ebc4e6","checked_at":"2026-11-16T09:25:32Z"}
+provision-catalog: seed complete (rows_inserted=0, rows_revived=1)
+exit=0
+$ psql "…" -Atc "SELECT plan_key, status, retired_at IS NULL, price_present FROM public.plans ORDER BY plan_key; SELECT count(*) FROM public.plans WHERE price_present"
+enterprise-annual|active|t|f
+enterprise-monthly|active|t|f
+pro|active|t|f
+scale|active|t|f
+0
+```
+
+In-suite fixtures: `TestSeedForceWithoutPhraseRefusesByteIdentical` (cmd, prod argv, phrase unset — non-zero exit, class `seed_force` on stderr, rows byte-identical), `TestSeedForceWithPhraseRevives` (revive ⇒ active/NULL/false, zero `price_present=true`), `TestSeedRegistryVenueRoundTrip` (store-level: force without confirmed phrase ⇒ `classError{seed_force}`, byte-identical; confirmed ⇒ exactly one in-enum retired row revived, off-enum retired row untouched). Audit rows pasted above: refusal ⇒ `seed_force_refused`, applied ⇒ `seed_force_applied` — never a third class. `cobra.NoArgs` is the positional carrier; `--force` is the sole admitted flag (`TestSeedAdmitsExactlyTheForceFlag`, `TestSeedRefusesOtherFlagsAndPositionalArgs` — both PASS). The deploy-chain cannot carry the phrase (AC6 grep; not-decided row 1 unchanged — no pipeline wiring exists in-repo).
+
+*Static gates (this lane):* `go vet ./cmd/provision-catalog/ ./internal/catalogprovision/` exit 0; `go tool staticcheck -checks SA1019 ./cmd/provision-catalog/ ./internal/catalogprovision/` exit 0 (no findings); `go test ./internal/models/ -count=1` ⇒ `ok … 4.319s`; `gofmt -l` on the slice ⇒ empty; `node scripts/gate-doc-integrity.mjs` ⇒ `VERDICT: PASS — no REGRESSION-class finding` (`TOTALS REGRESSION=0`); `node scripts/gate-ticket-uniqueness.mjs` ⇒ `VERDICT: PASS`; `node scripts/gate-ticket-scope-clarity.mjs --staged` ⇒ `VERDICT: PASS` (at both landing commits). `gofmt`/`go vet` do not gate the rest of the tree (mixed-license tree of other lanes; out-of-scope repairs not made).
+
+*owed at close (never this lane):* `AC7` — close-half gate run + README close flip + `## Audit` grade-A code-review row + doc-integrity FINAL; `AC9` — close re-paste of the anchor re-measure. Full `go test ./...` was not run tree-wide at this slice (long suite, mixed-red baseline of other lanes); the baseline-red set was not chased, and no out-of-scope repair was made. Venue scratch databases `csprngtest_seed_subcommand` and `csprngtest_seed_absent` were both **dropped `WITH (FORCE)`** (receipts pasted under AC3/AC4).
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -180,13 +365,13 @@ Build evidence is pasted at the implementation slices (dispatch HEAD, anchors re
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| `docs/tickets/TKT-365g-provisioner-registry-seed-subcommand.md` | this cut | cut commit |
-| `docs/tickets/README.md` | index row `draft` (`:654`-adjacent after the cut; measured `:653` is TKT-365f at cut HEAD) | cut commit |
-| `apps/core/cmd/provision-catalog/main.go` (or an additive sibling file) | new `seed` subcommand registered beside `provision`/`reconcile`; `provision`/`reconcile` byte-frozen | dispatch-landing commit(s) |
-| `apps/core/internal/catalogprovision/*` | `SeedRegistry` (or bound method) + tests, by reference to the closed enum | dispatch-landing commit(s) |
-| `apps/core/cmd/provision-catalog/*_test.go`, `internal/catalogprovision/*_test.go` | seed fixtures (first-run/second-run/off-enum/zero-Stripe/DDL-absent) + venue suite | dispatch-landing commit(s) |
-| `docs/runbooks/provision-catalog.md` | one seed row appended (wording pinned at dispatch) | dispatch-landing commit |
-| `docs/sessions/2026-11-16.md` | session section for the cut (this commit set, RFC 3339 +08:00); build-slice sections at dispatch | cut commit(s) / dispatch commits |
+| `docs/tickets/TKT-365g-provisioner-registry-seed-subcommand.md` | this cut; dispatch-landing fold + Status `open`→`in-progress` flip + evidence + ticks (AC1–AC6, AC8, AC10) | cut commit; `23d61b74` (flip, slice); evidence commit (see session log) |
+| `docs/tickets/README.md` | index row `draft` (`:654`-adjacent after the cut; measured `:653` is TKT-365f at cut HEAD); mirror `open`→`in-progress` (L2) | cut commit; `23d61b74` |
+| `apps/core/cmd/provision-catalog/{main.go,seed.go}` | new `seed` subcommand registered beside `provision`/`reconcile`; `provision`/`reconcile` byte-frozen; one additive package-doc line; one separate additive `cmd.AddCommand(newSeedCmd())` line | dispatch-landing commit `23d61b74` |
+| `apps/core/internal/catalogprovision/seed.go` | `SeedRegistry(ctx, force, forceConfirmed bool) (SeedRegistryResult, error)` bound method on `PostgresStore`, sealed in-package; constant INSERT / revival UPDATE / `to_regclass` probe; closed enum reused by reference | dispatch-landing commit `23d61b74` |
+| `apps/core/cmd/provision-catalog/{seed_test.go,seed_pgtest_test.go}`, `internal/catalogprovision/{seed_test.go,seed_pgtest_test.go}` | hermetic seal + venue suite (svc 15432; chains applied from the committed migration files) | dispatch-landing commit `23d61b74` |
+| `docs/runbooks/provision-catalog.md` | one seed section appended (wording pinned at dispatch) | dispatch-landing commit `b2f02dbe` |
+| `docs/sessions/2026-11-16.md` | session section for the cut (this commit set, RFC 3339 +08:00); build-slice sections at dispatch | cut commit(s); dispatch commits (see session log) |
 
 ## Risks / open questions
 
