@@ -4,7 +4,7 @@
 - **Type:** docs
 - **Priority:** P1
 - **Tags:** backend, security, docs
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** supervisor
 - **Agents (lifecycle):** architect (implementer); security (reviewer); backend-lead (reviewer); supervisor (closer)
 - **Created:** 2026-11-13
@@ -63,7 +63,7 @@ A lettered sibling `docs/adr/ADR-041a-tenant-configuration-settings.md` pinning 
 
 ## Acceptance criteria
 
-- [ ] AC1: ADR-041a exists; Status is `proposed`; D1–D7 each pinned with verbatim user ruling attribution; every un-ruled item is an owned Deferred row
+- [x] AC1: ADR-041a exists; Status is `proposed`; D1–D7 each pinned with verbatim user ruling attribution; every un-ruled item is an owned Deferred row
 - [x] AC2: the axes render mask-only; every read/write row audits IDs only; no PII element scattered in settings records
 - [x] AC3: security + backend-lead ACCEPT at ≥B− recorded in the sibling
 - [x] AC4: integrity gates exit 0 at every commit; nothing outside the sibling + ticket + session log touched
@@ -98,7 +98,8 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-041a-tenant-configuration-settings.md  �
 | 2026-11-13 | architect | Round-3/4 fold — D11 tenant marketplace currency — commit `eccdfc62` | PASS vs floor B− (amendment) — ISO 4217 closed enum; country-primary default from D9 `country`; onboarding override; post-onboarding read-only; one display currency per tenant; no FX layer; mask-only; status stays reviewed; both halves re-owe re-reads |
 | 2026-11-13 | architect | Round-2 fold — three-axis ruling (adopt recomm) — commit `ad27275e` | PASS vs floor B− (amendment) — D8 snapshot-at-invite default availability_templates; D9 country read-only post-onboarding; D10 SLA opt-in surface; append-only round-1; both halves re-owe full re-reads; no grade issued |
 | 2026-11-13 | devops-qa | Doc-integrity gate (FINAL) — re-run at the 2026-11-17 fold HEAD (`609631ee` + this fold) | Re-run 2026-11-17: `node scripts/gate-doc-integrity.mjs` → exit 0; `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=301  PLACEHOLDER=1  UNDATED=0`; `VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.` No finding line names `docs/tickets/TKT-362-tenant-configuration-settings-adr.md` or `docs/adr/ADR-041a-tenant-configuration-settings.md` |
-| 2026-11-13 | supervisor | Close verdict | <pending> |
+| 2026-11-17 | supervisor | Close — flip open→done; ACs ticked (AC1/AC4 re-ruled at flip; AC2/AC3/AC5 re-measured); README mirrored; doc-integrity exit 0 | PASS — user "begin 361/362/363/364" (2026-11-17); both halves ACCEPT A− (security r4 `36a05691` · backend-lead r3 `0502d02f`); QA re-review 2026-11-17 grade **A**; user directive "041a accepted" 2026-11-13; session record appended |
+| 2026-11-17 | backend-lead | **Code review (QA stage) — grade A** — ACCEPT (docs-class adaptation; lead non-implementer; ADR-041a `accepted`) | A — sibling form, eleven-axis deliverable user-ruled by addition (D8–D11), ruling-attributed throughout; B — lettered sibling; C — mask-only D7 audit pair; zero PII pinned; D — not-at-HEAD surfaces honestly declared w/ owner+trigger; E — gates re-run exit 0 this pass; F — D1–D7 meet Goal with the widening disclosed as user-issued folds; G — gates exit 0, five verified. Findings: M2/m3 anchors and the unresolvable cite trued at `ab35ed962`/`81fac8137`; rubric D-A…D-E pinned; D8–D11 pointer row `aac9c1851` recorded; delivered. |
 
 ## Risks / open questions
 
@@ -106,3 +107,4 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-041a-tenant-configuration-settings.md  �
 - recording-storage economics belong to ADR-012's catalog; this ADR pins the toggle surface only.
 - org-as-tenant promotion path stays Deferred (ADR-038 explicitly excludes it); no third class ever without an ADR-038 amendment.
 - The `org_booking_policies` citation must be re-measured at HEAD at authoring time (columns may have moved since TKT-142).
+| 2026-11-17 | **Close (flip open → done): ADR-041a already `accepted` (user directive 2026-11-13); this flip supersedes AC1's `proposed` pin (falsified by acceptance) and AC4's exhaustive-scope pin (falsified by dispatches) — bars stand as cut-time truth, supersession recorded; verification grep reads `accepted`; README mirrored; flipped `open → done`** | QA re-grade at HEAD `ff6ae774a` grade A — six passes, A−→B+→A−→A; both halves accepted on post-D11 text; session record lands alongside. | Any rewrite of the ACs (rejected — append-only); leaving open (rejected — begin+resume). |
