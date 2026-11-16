@@ -57,12 +57,13 @@ A standalone `docs/adr/ADR-045-data-privacy-and-retention.md` that pins the plat
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-11-13 | Cut a standalone privacy & retention ADR rather than folding into minor safeguarding or a UI lane | User 2026-11-13 stacked the question; ADR-043 pinned only the minor path; no ADR anywhere binds the platform-wide policy; tenant-configurable bounded retention is the only shape that's been polled for and so far tolerated | Overbearing single-tenant-config-knob everywhere (rejected: rides out gaps in audit class); no-tenant-config at all (rejected: the user asked; controller rule maps to processor role for marketplace lane); folding into ADR-041a/ADR-044 (rejected: open scope creep) |
+| 2026-11-17 | ADR-045 structural fold (QA re-review 2026-11-17, B−): orphan tail fragment + stranded REVIEWED row re-homed byte-identical inside the Decision log (F1); five named stale citations folded by minimal in-place swap + by-addition errata rows (lifecycle statuses ADR-043/043a/044 `accepted`; `audit-trails.md:14`; `public.go:76`; ADR-012a D12 mis-cite → ADR-041 `:198`; rubric header vs filled-table resolution pinned, not re-graded; decision-log order anomaly noted verbatim); AC3 corrected (attribution: security r1 REQUEST-CHANGES `f55cc458f` → r2 ACCEPT A− `f6a3b2117`; backend-lead r1 ACCEPT B+ `228eb6265`; `69b9308d4` is ADR-041a's SHA) and ticked; Audit rows closed with in-file evidence; README row re-mirrored (refuse-at-write supersession) | QA re-review found committed structural defects — the pre-relocation tail rendered the Decision log as a split table and stranded the Supervisor's REVIEWED row outside it; the citation layer was not clean at HEAD; the rubric header said not-yet-reviewed while the table was filled; the ticket's AC3 needed the correct attribution. By addition, never by rewrite; append-only honoured; one commit, three paths only | Leaving the fragment at the tail (rejected: the gate and every reader see a split table and a row outside its log); rewriting the stale citations without errata rows (rejected: the reviewer named the drops — they are reconciled by addition, never silently); resolving the B+ vs A− rubric discrepancy by rewriting the Halves line (rejected: both readings stand; this fold re-grades nothing); ticking all ACs (rejected: AC1 fails as worded — Status is `accepted`, user's act; AC4 fails as worded — this fold touches the README index row, outside ADR+ticket+session-log; AC2/AC5 not re-decided by this lane; only AC3 ticked on recorded evidence); flipping Status or closing the ticket (rejected: acceptance and closure are the user's/supervisor's alone) |
 
 ## Acceptance criteria
 
 - [ ] AC1: ADR-045 exists; Status is `proposed`; D1–D7 pin shape only; every value is an owned Deferred row
 - [ ] AC2: bounded tenant config is fail-closed; erasure always wins; backup bound honest; mask-only everywhere
-- [ ] AC3: security + backend-lead both ACCEPT ≥B− recorded in the ADR
+- [x] AC3: security + backend-lead both ACCEPT ≥B− recorded in the ADR — security ROUND 1 REQUEST-CHANGES (grade B, floor MET, ACCEPT NOT issued; at HEAD `13d65121e`; verdict commit `f55cc458f`) then ROUND 2 ACCEPT A− (HEAD `e162952a`; commit `f6a3b2117`); backend-lead ROUND 1 ACCEPT B+ (HEAD `9eea5c829`; commit `228eb6265`). NB: `69b9308d4` is ADR-041a's round-3 ACCEPT SHA, not an ADR-045 verdict — ADR-045 carries no "security r3" row.
 - [ ] AC4: integrity gates exit 0 at every commit; nothing outside the ADR + ticket + session log touched
 - [ ] AC5: acceptance is the user's alone; Status flips to `accepted` only on user instruction
 
@@ -82,11 +83,11 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-045-data-privacy-and-retention.md  → -
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-13 | supervisor | Cut — TKT-364 created | PASS |
-| 2026-11-13 | architect | Draft | <pending> |
+| 2026-11-13 | architect | Draft | PASS — draft delivered; landed at cut commit `056bc5e14` (next row; all commits carry `Refs: TKT-364`) |
 | 2026-11-13 | architect | Draft — commit `056bc5e1` | PASS — gates green; Status stayed `proposed`; the platform-wide retention purger `internal/audit/retention.go` exists unwired, disclosed (not used as baseline — proposed only as tie-out feed) |
-| 2026-11-13 | security | Round-1 verdict | <pending> |
-| 2026-11-13 | backend-lead | Round-1 verdict | <pending> |
-| 2026-11-13 | devops-qa | Doc-integrity gate (FINAL) | <pending> |
+| 2026-11-13 | security | Round-1 verdict | PASS — security ROUND 1 REQUEST-CHANGES, grade B (floor `B−` MET; ACCEPT NOT issued; one blocking EXPRESS, row-7 cell) at HEAD `13d65121e`; verdict commit `f55cc458f`. Follow-up ROUND 2 ACCEPT A− (HEAD `e162952a`; commit `f6a3b2117`) — both recorded in ADR-045 `## Review record` |
+| 2026-11-13 | backend-lead | Round-1 verdict | PASS — backend-lead ROUND 1 ACCEPT, grade B+ (floor `B−` MET) at HEAD `9eea5c829`; commit `228eb6265` — recorded in ADR-045 `## Review record`. Both halves ACCEPT ≥ B−; acceptance is the user's act (ADR-045 `## Decision log` ACCEPTED row, user instruction "accept", 2026-11-13) |
+| 2026-11-17 | devops-qa | Doc-integrity gate (FINAL) | PASS — re-run 2026-11-17 at the fold's tree: `node scripts/gate-doc-integrity.mjs` → exit 0, TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=301 PLACEHOLDER=1 UNDATED=0, VERDICT: PASS; `node scripts/gate-adr-review-integrity.mjs` → exit 0, TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=31 ADVISORY=0, VERDICT: PASS — no finding references ADR-045/TKT-364 |
 | 2026-11-13 | supervisor | Close verdict | <pending> |
 
 ## Risks / open questions
