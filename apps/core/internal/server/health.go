@@ -21,6 +21,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -28,16 +29,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/csprng/core/internal/catalogprovision"
 	"github.com/csprng/core/internal/config"
 	"github.com/csprng/core/internal/provision"
 	"github.com/jackc/pgx/v5"
 )
 
 // DefaultCheckers returns the production probe set wired from cfg.
-// The order is stable (postgres, nats, openbao, valkey) so the
-// /readyz services map is deterministic for tests that range over
-// it. Callers that need hermetic probes (tests, injected Run)
-// pass their own []HealthChecker instead.
+// The order is stable (postgres, nats, openbao, valkey, temporal,
+// seaweedfs, plan_catalog) so the /readyz services map is
+// deterministic for tests that range over it. Callers that need
+// hermetic probes (tests, injected Run) pass their own []HealthChecker
+// instead.
 func DefaultCheckers(cfg *config.Config) []HealthChecker {
 	return []HealthChecker{
 		PostgresChecker(cfg.DatabaseURL),
@@ -46,6 +49,7 @@ func DefaultCheckers(cfg *config.Config) []HealthChecker {
 		ValkeyChecker(cfg.ValkeyAddr),
 		TemporalChecker(cfg.TemporalAddr),
 		SeaweedFSChecker(cfg.SeaweedFSAddr),
+		PlanCatalogChecker(cfg.DatabaseURL),
 	}
 }
 
@@ -339,6 +343,103 @@ func (c seaweedFSChecker) Check(ctx context.Context) error {
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		return fmt.Errorf("seaweedfs: HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Plan catalogue gate (TKT-365d — ADR-012d D-4 / D-14)
+// ---------------------------------------------------------------------------
+
+// Refusal class tokens (closed vocabulary, reused verbatim from
+// TKT-365d's pin; D10 mask-only discipline):
+//   - catalog_artifact_absent — no row, a sentinel row (status
+//     'unverified' / NULL digest), or a verified row whose TTL lapsed
+//     (a stale worker is not a green worker, ADR-012d D5). For this
+//     gate, freshness is part of presence; stale is NOT a read error.
+//   - catalog_undecidable — the manifest or the registry read failed,
+//     or a lifecycle cell is unrecognised.
+//
+// catalog_artifact_mismatch is deliberately absent: mismatch reaches
+// the gate via the verdict carrier (TKT-365c's lane); this checker
+// never re-verifies, so mismatch is unreachable from it by
+// construction.
+const (
+	errClassCatalogAbsent      = "catalog_artifact_absent"
+	errClassCatalogUndecidable = "catalog_undecidable"
+)
+
+// planCatalogChecker is the boot-time read-only catalogue gate
+// (ADR-012d D-4). It performs zero Stripe I/O, zero writes, and no
+// re-verification: green only when every public.plans key with
+// status='active' has a manifest row that is verified, non-sentinel,
+// and within its TTL — otherwise red. All-or-nothing: one red key
+// refuses the deployment. It never flips price_present, never touches
+// public.plans, and a green result grants nothing — the confirm seam
+// remains the checkout authority (ADR-012a D5/D6/D7; ADR-012d D7).
+type planCatalogChecker struct {
+	store catalogprovision.ManifestReader
+	plans catalogprovision.PlansReader
+	now   func() time.Time
+}
+
+// PlanCatalogChecker builds the production checker against dsn. The
+// concrete binding (apps/core/internal/catalogprovision/postgres_store.go)
+// is opened lazily per Check — one indexed read of public.plans keyset
+// and one of public.plan_manifest; no pool is held, no network is
+// dialed beyond the database, no Stripe path exists on this side of
+// the port.
+func PlanCatalogChecker(dsn string) HealthChecker {
+	store := catalogprovision.NewPostgresStore(dsn)
+	return planCatalogChecker{store: store, plans: store, now: time.Now}
+}
+
+// Name implements HealthChecker.
+func (c planCatalogChecker) Name() string { return "plan_catalog" }
+
+// Check implements HealthChecker. It returns nil only when every
+// required (non-retired, active) plan key has a fresh, verified,
+// non-sentinel manifest row; otherwise it returns an error whose text
+// is exactly one of errClassCatalogAbsent / errClassCatalogUndecidable
+// — class-only, never keys, values, ids, or amounts. A store error is
+// never served as green; an empty required set refuses (all-or-nothing
+// zero-state refusal); a lapsed TTL refuses; a sentinel refuses.
+func (c planCatalogChecker) Check(ctx context.Context) error {
+	rows, err := c.plans.ListSellableKeys(ctx)
+	if err != nil {
+		return errors.New(errClassCatalogUndecidable)
+	}
+	if len(rows) == 0 {
+		return errors.New(errClassCatalogAbsent)
+	}
+	entries, err := c.store.ListManifest(ctx)
+	if err != nil {
+		return errors.New(errClassCatalogUndecidable)
+	}
+	byKey := make(map[string]catalogprovision.ManifestEntry, len(entries))
+	for i := range entries {
+		e := entries[i]
+		byKey[e.PlanKey] = e
+	}
+	now := c.now()
+	for i := range rows {
+		e, ok := byKey[rows[i].PlanKey]
+		if !ok {
+			return errors.New(errClassCatalogAbsent)
+		}
+		if e.Status != catalogprovision.ManifestStatusVerified {
+			// Sentinel is absent for this gate — only the
+			// provisioner (TKT-365c) ever persists 'verified'.
+			return errors.New(errClassCatalogAbsent)
+		}
+		if e.Digest == "" {
+			return errors.New(errClassCatalogAbsent)
+		}
+		if e.CheckedAt.IsZero() || e.ExpiresAt.IsZero() || !now.Before(e.ExpiresAt) {
+			// Lapsed (or never stamped) freshness is a hard refuse —
+			// never a grace period, never a warn mode.
+			return errors.New(errClassCatalogAbsent)
+		}
 	}
 	return nil
 }

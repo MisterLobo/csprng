@@ -133,3 +133,16 @@ Wired: the whole engine, the parser, the custody construction in both postures, 
 Not wired: `public.plans` (365b), the manifest carrier (365b/365d; migration pair `000050` with database-lead's hand), the retail wiring into a deploy pipeline, the release tag, the amount-class gate's CI anchor (deploy ruling), ADR-047a (in cut — the family binding awaits the user's acceptance).
 
 Nothing in this runbook authorises running the binary against any venue or creating a release tag. Both are the user's ruling at the release lane.
+
+## `/readyz` and the catalogue gate (TKT-365d) — green is NOT a checkout grant
+
+**`/readyz` green ≠ checkout allowed.** The readiness probe set gained an additive checker `plan_catalog` (ADR-012d D-4/D-14): it reads ONLY the migration-provisioned manifest carrier (`public.plan_manifest`, sentinel rows seeded `status='unverified'`) and the `public.plans` keyset (`status='active'`), with a hermetic, injected clock. Green requires, for **every** `public.plans` row with `status='active'`, a manifest row that is `verified`, non-sentinel (non-empty digest), and unexpired — all-or-nothing; one red key refuses the whole deployment. The migration ships sentinel/unverified rows; only this lane ever persists a verified digest; `/readyz` can therefore be green only after `provision` (this runbook) has verified the catalogue pre-serve.
+
+- **Green grants nothing.** Admission discipline stays at the confirm seam (ADR-012a D5/D6/D7; ADR-012d D7): the confirm seam independently re-checks tenant → catalogue → keyset at attach/swap time. Never wire checkout off `/readyz`.
+- **Red means the plans are unsellable now.** The body names the class token only (`catalog_artifact_absent` — absent/sentinel/TTL-lapsed; `catalog_undecidable` — store error/unrecognised cell). `catalog_artifact_mismatch` never comes from this checker (it never re-verifies; mismatch is the verdict carrier's class, TKT-365c). No plan names, digests, or values appear in the body; logs never carry them either (this checker logs nothing).
+- **A green deploy before `provision` is a failed-closed deploy**, never a race to tolerate.
+- **TTL lapse = unsellable.** The manifest row's `expires_at` (verify time + the provisioner's manifest TTL) lapses ⇒ red again; re-run `provision` to re-verify. There is no grace period, no warn mode, no "mostly fresh" state.
+- **Store unreachable = red.** If the manifest or registry read fails, the deployment does not serve the catalogue (`catalog_undecidable`). Investigate the database; never bypass the probe.
+- **A green `/readyz` does not prove checkout works end-to-end** — it proves only that the manifest says verified+fresh at probe time. The confirm seam remains the checkout authority, always.
+
+Wiring: the checker is constructed at process start from `cfg.DatabaseURL` (a lazily opened, immediately read-and-closed connection per probe — no pool, no Stripe import reachable from the probes); it is additive in `DefaultCheckers` (the existing six probes are unchanged). The manifest carrier pair (`000051_plan_manifest`) is migration-provisioned with sentinel rows only; it is never written by the app, never by migration beyond the sentinel seed, and never readable as "verified" until this lane's provisioner has run.
