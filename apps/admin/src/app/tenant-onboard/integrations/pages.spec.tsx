@@ -17,8 +17,19 @@ import IntegrationsIndexPage from './page';
 import StripePage from './stripe/page';
 import CalendarPage from './calendar/page';
 import GenericPage from './generic/page';
+import { wzBtnPrimary } from '@/app/onboarding/wizard-ui';
 
 const COOKIE_KEY = ['coo', 'kie'].join('');
+
+let mockSearch = 'slug=demo-org';
+const mockRouter = { push: jest.fn() };
+
+// TKT-371: the pages import useRouter/useSearchParams (the index gained
+// both); the module mock mirrors the billing-spec idiom.
+jest.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(mockSearch),
+  useRouter: () => mockRouter,
+}));
 
 const realFetch = globalThis.fetch;
 
@@ -29,6 +40,8 @@ let storageRemoveSpy: jest.SpyInstance;
 let storageClearSpy: jest.SpyInstance;
 
 beforeEach(() => {
+  mockSearch = 'slug=demo-org';
+  mockRouter.push.mockClear();
   fetchMock = jest.fn();
   (globalThis as unknown as { fetch: jest.Mock }).fetch = fetchMock;
   storageSetSpy = jest.spyOn(Storage.prototype, 'setItem');
@@ -151,6 +164,74 @@ describe('tenant-onboard integrations (TKT-316b)', () => {
     fireEvent.click(
       screen.getByRole('button', { name: /Connect \(pattern\)/ }),
     );
+    expectNoNetworkOrStorage();
+  });
+
+  it('index renders Continue to Consent (pinned, type=button, wzBtnPrimary) — push-only (TKT-371)', () => {
+    render(<IntegrationsIndexPage />);
+    const continueStep = screen.getByTestId('continue-step');
+    expect(continueStep.textContent).toBe('Continue to Consent');
+    expect((continueStep as HTMLButtonElement).type).toBe('button');
+    expect(continueStep.className).toContain(wzBtnPrimary);
+    fireEvent.click(continueStep);
+    expect(mockRouter.push).toHaveBeenCalledWith(
+      '/tenant-onboard/consent?slug=demo-org',
+    );
+    expectNoNetworkOrStorage();
+  });
+
+  it('stripe renders the pinned restricted-key banner verbatim (TKT-371 AC14)', () => {
+    render(<StripePage />);
+    expect(
+      screen.getByText(
+        'Restricted key arrives with the ADR-041f/41g build lanes — deferred 2026-11-16 by user ruling. Nothing on this page collects, transmits or saves anything.',
+      ),
+    ).toBeTruthy();
+    expectNoNetworkOrStorage();
+  });
+
+  it('stripe renders the disabled masked restricted-key field with the pinned label (TKT-371 AC14)', () => {
+    const { container } = render(<StripePage />);
+    const block = container.querySelector(
+      '[data-testid="restricted-key-block"]',
+    );
+    expect(block).not.toBeNull();
+    const field = block?.querySelector('input') as HTMLInputElement;
+    expect(field.type).toBe('password');
+    expect(field.disabled).toBe(true);
+    expect(field.getAttribute('autocomplete')).toBe('off');
+    expect(
+      screen.getByText('Restricted key — Stripe restricted access key'),
+    ).toBeTruthy();
+    // No reveal toggle, no CTA for the restricted key.
+    expect(screen.queryByRole('button', { name: /restricted/i })).toBeNull();
+    expectNoNetworkOrStorage();
+  });
+
+  it('stripe renders the inert authorized-scope checkboxes — exact labels, disabled, aria-disabled, zero network, no new CTA (TKT-371 AC14)', () => {
+    const { container } = render(<StripePage />);
+    const box = container.querySelector(
+      '[data-testid="authorized-scope-checkboxes"]',
+    );
+    expect(box).not.toBeNull();
+    const boxes = box?.querySelectorAll('input[type="checkbox"]') ?? [];
+    expect(boxes).toHaveLength(2);
+    for (const input of Array.from(boxes)) {
+      expect((input as HTMLInputElement).disabled).toBe(true);
+      expect(input.getAttribute('aria-disabled')).toBe('true');
+    }
+    expect(
+      screen.getByText(
+        'I authorize CSPRNG to perform Identity checks on behalf of this account',
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        'I authorize CSPRNG to create and manage catalogue artefacts in Stripe on behalf of this account',
+      ),
+    ).toBeTruthy();
+    // No new CTA for the scopes.
+    expect(screen.queryByRole('button', { name: /authoriz/i })).toBeNull();
     expectNoNetworkOrStorage();
   });
 

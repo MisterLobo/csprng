@@ -3,14 +3,22 @@
 /**
  * Tenant-admin onboard integrations index (TKT-316b Slice B).
  * Config UI only: every status below is static mock state labeled stub;
- * no integration backend is wired in this slice.
+ * no integration backend is wired in this slice. TKT-371 adds the
+ * forward affordance (Continue to Consent); external doc links and the
+ * static mock statuses are unchanged.
  */
+
+import { Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 
 import {
   wzAlert,
   wzAlertInfo,
   wzBody,
+  wzBtn,
+  wzBtnPrimary,
   wzContainer,
+  wzField,
   wzHeader,
   wzHeaderSub,
   wzHeaderTitle,
@@ -48,7 +56,11 @@ const INTEGRATIONS = [
   },
 ] as const;
 
-export default function TenantOnboardIntegrationsPage() {
+function IntegrationsInner() {
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const slug = searchParams?.get('slug')?.trim() ?? '';
+
   return (
     <div className={wzPage}>
       <div className={wzContainer}>
@@ -78,8 +90,33 @@ export default function TenantOnboardIntegrationsPage() {
               </a>
             </section>
           ))}
+
+          {/* TKT-371 — forward affordance; the static mock statuses and
+              external doc links above are unchanged. */}
+          <div className={wzField}>
+            <button
+              type="button"
+              className={`${wzBtn} ${wzBtnPrimary}`}
+              data-testid="continue-step"
+              onClick={() =>
+                router.push(
+                  `/tenant-onboard/consent?slug=${encodeURIComponent(slug)}`,
+                )
+              }
+            >
+              Continue to Consent
+            </button>
+          </div>
         </div>
       </div>
     </div>
+  );
+}
+
+export default function TenantOnboardIntegrationsPage() {
+  return (
+    <Suspense fallback={null}>
+      <IntegrationsInner />
+    </Suspense>
   );
 }

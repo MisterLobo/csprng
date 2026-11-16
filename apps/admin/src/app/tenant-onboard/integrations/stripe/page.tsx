@@ -185,6 +185,77 @@ export default function TenantOnboardStripePage() {
             help="Masked; enables timestamp-tolerance signature verification."
           />
 
+          {/* TKT-371 — inert restricted-key block + authorized-scope
+              checkboxes (ADR-041f D6 + ADR-041g reviewed 2026-11-16), in
+              the pinned order. Nothing here collects, transmits or
+              saves anything. */}
+          <div className={`${wzAlert} ${wzAlertInfo}`} role="status">
+            Restricted key arrives with the ADR-041f/41g build lanes — deferred
+            2026-11-16 by user ruling. Nothing on this page collects, transmits
+            or saves anything.
+          </div>
+
+          <div className={wzField} data-testid="restricted-key-block">
+            <label className={wzLabel} htmlFor="stripe-restricted-key">
+              Restricted key — Stripe restricted access key
+            </label>
+            <input
+              id="stripe-restricted-key"
+              className={wzInput}
+              type="password"
+              autoComplete="off"
+              disabled
+              readOnly
+              value="rk_test_••••••••••••"
+            />
+            <p className={wzHelp}>
+              Inert placeholder — the restricted key arrives with the
+              ADR-041f/41g build lanes.
+            </p>
+          </div>
+
+          <div className={wzField} data-testid="authorized-scope-checkboxes">
+            <span className={wzLabel}>Authorized scopes (inert)</span>
+            <div className="mt-2 flex flex-col gap-2">
+              <label
+                className="flex items-start gap-2 text-sm text-slate-800 dark:text-slate-100"
+                htmlFor="scope-identity"
+              >
+                <input
+                  id="scope-identity"
+                  type="checkbox"
+                  disabled
+                  aria-disabled="true"
+                />
+                <span>
+                  I authorize CSPRNG to perform Identity checks on behalf of
+                  this account
+                </span>
+              </label>
+              <label
+                className="flex items-start gap-2 text-sm text-slate-800 dark:text-slate-100"
+                htmlFor="scope-catalogue-artefacts"
+              >
+                <input
+                  id="scope-catalogue-artefacts"
+                  type="checkbox"
+                  disabled
+                  aria-disabled="true"
+                />
+                <span>
+                  I authorize CSPRNG to create and manage catalogue artefacts in
+                  Stripe on behalf of this account
+                </span>
+              </label>
+            </div>
+            <p className={wzHelp}>
+              Inert placeholders — they gate nothing and commit nothing. Scope
+              set pinned by ADR-041f D6 (restricted-key operation-kind
+              allowlist) and ADR-041g `reviewed` 2026-11-16 (the platform never
+              runs Identity; yes/no verdict tag only).
+            </p>
+          </div>
+
           <div className={wzField}>
             <span className={wzLabel}>Deposit &amp; capture</span>
             <div className={`${wzAlert} ${wzAlertInfo}`} role="note">
