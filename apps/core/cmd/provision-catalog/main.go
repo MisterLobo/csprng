@@ -71,14 +71,40 @@ func main() {
 
 // prodPostureArgs reports whether the process is prod-class by the
 // strictest signal in argv or in the process env:
-//   - --release-mode anywhere in argv (matches the --release-mode flag);
+//   - a release-mode flag in argv, in ANY pflag bool spelling
+//     (--release-mode, --release-mode=true, --release-mode=1,
+//     --release-mode=t, -release-mode=TRUE, ...);
 //   - ENV or APP_ENV carrying prod|production|staging (case-insensitive).
+//
+// argv handling is fail-closed by construction: each entry is split at
+// the FIRST '=', leading runs of '-' are stripped from the name part,
+// and the remaining name is lowercased and compared to "release-mode".
+// The value spelling is irrelevant — including "false":
+// --release-mode=false is prod-class here. Over-refusing the prod
+// direction is the ruled-safe direction (prod never loads ./.env, and a
+// release-posture flag is never a dev marker).
+//
+// The argv scan is deliberately broader than pflag parsing: pflag
+// terminates flag parsing at the first '--' (arguments after it are
+// positional) and only recognises the exact flag forms it defines,
+// while this scan treats EVERY entry as a potential flag. That is
+// intentional — the argv surface must never be narrower than the parser
+// surface that sets ReleaseMode, so any spelling pflag could coerce to
+// true counts as prod-class here. A false positive only means ./.env is
+// not loaded, which is the fail-closed direction. '--' semantics are
+// left alone: the scan does not interpret it, it simply keeps matching
+// any --release-mode-shaped entry that follows.
 //
 // Anything else is not prod: .env may load (dev venue) — or the dev
 // posture refuses at DetectMode exactly as before, unchanged.
 func prodPostureArgs(args []string, env, appEnv string) bool {
 	for _, a := range args {
-		if a == "--release-mode" {
+		name := a
+		if i := strings.Index(name, "="); i >= 0 {
+			name = name[:i]
+		}
+		name = strings.ToLower(strings.TrimLeft(name, "-"))
+		if name == "release-mode" {
 			return true
 		}
 	}

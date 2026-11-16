@@ -88,6 +88,24 @@ func TestProdPostureArgs(t *testing.T) {
 		{"staging token in APP_ENV refuses load", nil, "", "Staging", true},
 		{"release-mode in argv refuses load", []string{"--release-mode"}, "development", "development", true},
 		{"release-mode among args refuses load", []string{"provision", "--release-mode"}, "dev", "test", true},
+		{"--release-mode=true (pflag truthy bool) refuses load", []string{"--release-mode=true"}, "development", "development", true},
+		{"--release-mode=1 (pflag truthy bool) refuses load", []string{"--release-mode=1"}, "development", "development", true},
+		{"-release-mode=true (single-dash pflag) refuses load", []string{"-release-mode=true"}, "development", "development", true},
+		{"--release-mode=TRUE refuses load", []string{"--release-mode=TRUE"}, "development", "development", true},
+		{"--release-mode=True refuses load", []string{"--release-mode=True"}, "development", "development", true},
+		{"--release-mode=T refuses load", []string{"--release-mode=T"}, "development", "development", true},
+		// Fail-closed direction: the value spelling is irrelevant to the
+		// argv scan, so --release-mode=false is prod-class (true). pflag
+		// itself would parse that as false, but over-refusing prod is the
+		// ruled-safe direction — prod never loads ./.env.
+		{"--release-mode=false treated as prod (fail-closed)", []string{"--release-mode=false"}, "development", "development", true},
+		// Mixed env case: dev env, prod argv — argv wins (prod posture
+		// never loads ./.env; prod signal is strictest-wins).
+		{"mixed env development + --release-mode=true: prod wins", []string{"provision", "--release-mode=true"}, "development", "development", true},
+		// '--' terminates pflag flag parsing (following args are
+		// positional); the argv scan is deliberately broader than pflag
+		// parsing and keeps matching — '--' semantics left alone.
+		{"arg after -- separator still counts (scan broader than pflag)", []string{"--", "--release-mode=true"}, "development", "development", true},
 		{"dev env only: .env may load", nil, "development", "development", false},
 		{"both unset: .env may load, mode gate refuses later", nil, "", "", false},
 		{"unruled tokens with no prod class: .env may load", nil, "qa", "xx-s ", false},
