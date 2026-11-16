@@ -1,6 +1,6 @@
 # Runbook — `provision-catalog` (TKT-365c): deploy-time SaaS catalogue provisioner + read-only reconciler
 
-**Status of this doc:** written against the code at HEAD `d34f2d66e`. It documents what the binary _actually does_, not what any of us remember it should do. When this file and the code disagree, the code is right.
+**Status of this doc:** written against the code at HEAD `83f24f5e5e768053e6ec03850f82279cade95940` (code unchanged since `cb686dd31`, the last code-touching commit; the re-pin at the TKT-365c close and everything after it are docs-only). It documents what the binary _actually does_, not what any of us remember it should do. When this file and the code disagree, the code is right.
 
 ## What this is
 
