@@ -1,6 +1,6 @@
 # ADR-042: NATS as the canonical tenant-local event/async bridge
 
-- **Status:** reviewed
+- **Status:** accepted
 - **Tags:** architecture, backend, security
 - **Date:** 2026-11-10
 - **Linked ticket:** `docs/tickets/TKT-331q-provider-activated-nats-migration.md` (this ADR must be `accepted` before that ticket implements it)
@@ -172,3 +172,4 @@ Record each material decision as a new dated row; never rewrite, reorder, or del
 | 2026-11-10 | Promotion round 2: Status draft → reviewed on three ACCEPTs (security B- on security/exposure half, architect B on architecture/structural half, backend-lead B on buildability half); overall B- (lowest half, floor B− cleared); round cap consumed 2 of 10 |
 | 2026-11-10 | Promotion fix (architect STALE ×2): Context re-anchored to landed TKT-331q state — poller/`cmd/provider-sync` reframed as the pre-migration snapshot, TKT-331q recorded done, consumer cited as `apps/core/internal/providersync/nats.go:100-102`; citation pass re-run at 0 bad |
 | 2026-11-10 | Promotion fix (architect EXPRESS): Purpose now carries "on the at-most-once terms in D1 for events without a D4 record" so a Purpose-only reader cannot over-read durability; D5 derivation seam cited as `SubjectFor(row.TenantID)` at `apps/core/internal/providersync/nats.go:343` and subject authorization promoted into the Deferred TLS row's what-it-blocks (backend-lead/security EXPRESS) |
+| 2026-11-17 | **ACCEPTANCE — the user, in-session, flips ADR-042 `reviewed` → `accepted`; acceptance act, never an agent act; recorded by Supervisor** | The user ruled 2026-11-17, in answer to the dispatch pre-flight report ('6. accept'). Round-2 all-accept stands (security B−, architect B, backend-lead B; overall B−; 2 of 10 rounds used). Acceptance authorises the carrier path ruled in the same breath for TKT-316n's dispatch pre-flight (public-schema outbox, D4 shape) — the first concrete consumer of this ADR's D4 carrier clause, ride-along for verify/reconcile operations, per that ruling. Acceptance grants no other build and widens nothing: every Deferred row, D-noted memory note, and TKT-331q binding stands exactly as recorded. | Keeping `reviewed` (rejected — the user ruled accept); treating acceptance as general build authority (rejected — each consuming ticket dispatches per its own pre-flight); agent-side acceptance (rejected — acceptance is the user's alone). |
