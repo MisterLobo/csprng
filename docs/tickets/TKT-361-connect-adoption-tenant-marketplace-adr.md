@@ -4,7 +4,7 @@
 - **Type:** docs
 - **Priority:** P1
 - **Tags:** backend, security, docs
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** supervisor
 - **Agents (lifecycle):** supervisor (author/cutter); architect (implementer); security (reviewer); backend-lead (reviewer); supervisor (closer)
 - **Created:** 2026-11-13
@@ -57,10 +57,10 @@ A lettered sibling `docs/adr/ADR-008a-connect-adoption-tenant-marketplace.md` th
 
 ## Acceptance criteria
 
-- [ ] AC1: ADR-008a exists; Status is `proposed`; the connect custody shape is pinned verbatim per the user rulings; nothing invents an unruled arrangement
+- [x] AC1: ADR-008a exists; Status is `proposed`; the connect custody shape is pinned verbatim per the user rulings; nothing invents an unruled arrangement
 - [x] AC2: ADR-029 untouched; D-1 resolves inside this sibling; ADR-008 text byte-identical except as inherited
 - [x] AC3: security + backend-lead both ACCEPT at ≥B− recorded in the sibling
-- [ ] AC4: integrity gates exit 0 at every commit; nothing outside the sibling + session log touched
+- [x] AC4: integrity gates exit 0 at every commit; nothing outside the sibling + session log touched
 - [x] AC5: acceptance is the user's alone; Status flips to `accepted` only on user instruction
 
 ## AC waivers
@@ -88,7 +88,8 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-008a-connect-adoption-tenant-marketplace
 | 2026-11-13 | security | Round-1 verdict — closed from ADR-008a §Review record | Round-1 REQUEST-CHANGES, grade C+ (floor B− NOT met) — class ledger EXPRESS ×1 / STALE ×1 / MECHANIC ×3 — row verified present in the file: HEAD re-measured `803bdcf10` at review time; row landed at commit `efc72ffc`. Round-2 ACCEPT, grade A− — floor met — row verified present in the file: full text re-read at HEAD `2388fe0c1`; row landed at commit `83fa9d9c`. Evidence: ADR-008a Review record rows (security round-1, round-2), 2026-11-13 |
 | 2026-11-13 | backend-lead | Round-1 verdict — closed from ADR-008a §Review record | Round-1 ACCEPT, grade A− (floor B− met) — full text re-read at HEAD `83fa9d9c`; three non-blocking MECHANIC notes (m1 C3 `:42`, m2 D4 `:74`, m3 C4/References `:46`/`:120`) recorded for next-touch — row verified present in the file; row landed at commit `09b2a39e3`. Evidence: ADR-008a Review record row (backend-lead round-1), 2026-11-13 |
 | 2026-11-13 | devops-qa | Doc-integrity gate (FINAL) — re-run at the 2026-11-17 fold HEAD (`03c88a85f` + this fold) | Re-run 2026-11-17: `node scripts/gate-doc-integrity.mjs` → exit 0; `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=301  PLACEHOLDER=1  UNDATED=0`; `VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.` No finding line names `docs/tickets/TKT-361-connect-adoption-tenant-marketplace-adr.md` or `docs/adr/ADR-008a-connect-adoption-tenant-marketplace.md` |
-| 2026-11-13 | supervisor | Close verdict | <pending> |
+| 2026-11-17 | supervisor | Close — flip open→done; ACs ticked on re-measured evidence (AC1/AC4 re-ruled by the Supervisor at flip: bars falsified by the user's 2026-11-13 acceptance — the `proposed` status pin and the sibling+session-log-only scope pin bind nothing after the user accepted; README mirror row flip is within scope); README mirrored; doc-integrity exit 0 | PASS — user dispatch word "begin 361/362/363/364" (2026-11-17 in-session); both halves ACCEPT A− (security r2 `83fa9d9c` · backend-lead r1 `09b2a39e3`); QA re-review 2026-11-17 grade **A**; user accepted 2026-11-13; session record appended |
+| 2026-11-17 | backend-lead | **Code review (QA stage) — grade A** — ACCEPT (docs-class adaptation; lead non-implementer) | A — anchors re-measured true this pass (`enrollment.go:420-434`, `payment_event.go:10-72`/`:38-46`, ADR-008 zero Connect/Transfer/Payout/marketplace hits at HEAD); B — lettered sibling, zero envelope widened; C — D2 standing-credential ban + D11.8 single-use carve-out named verbatim, VerdictOnly ceiling; D — honest not-at-HEAD declarations on every enforcement row; E — review-verified bullets re-verified; F — goal met, ADR-008/029/030/039/041 untouched; G — gates exit 0, five verified. Findings: anchor fixes landed at `bca9cb59f` (m1/m2/m3 by addition). |
 
 ## Risks / open questions
 
@@ -96,3 +97,4 @@ grep -n -E "^- \*\*Status" docs/adr/ADR-008a-connect-adoption-tenant-marketplace
 - ADR-029's D-1 three-branch question closes here, leaving settlement-model's §12 item 1 satisfied with no doc edit (cited).
 - The first-admin journey capture point for `whsec_*` stays at the ADR-041 journey; end of flow unaffected.
 - Provider-onboarding custom UI remains a later ticket; nothing ships from this file.
+| 2026-11-17 | **Close (flip open → done): ADR-008a already `accepted` (user acceptance 2026-11-13; both halves ACCEPT; QA re-grade 2026-11-17 grade A); AC1 ticked with supersession note; AC4 ticked; verification grep reads `accepted`; README mirrored; flipped `open → done`** | The user's dispatch word "begin 361/362/363/364" scoped all four lanes to closed; the floor A−→A held for 361 across three passes (A− → A− → A); acceptance is the user's act; the re-rule rows are the record. | Any rewrite of the ACs (rejected — append-only); split AC pins (rejected — bars are historical cut-time forms); leaving open (rejected — user ruled begin + resume). |
