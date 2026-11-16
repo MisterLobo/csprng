@@ -75,6 +75,67 @@ func TestProvisionRefusesModeByClassAtEntry(t *testing.T) {
 	}
 }
 
+// TKT-365f — composition: prod `--release-mode` with dummies and NO
+// release pin refuses with release_pin_absent BEFORE any custody
+// construction (the pre-custody barrier) — non-zero exit, the named
+// class, and (by code path) zero Stripe calls; the argv scan stays
+// strictest-wins. The prod all-retired bar is expressible only as
+// release_pin_absent (custody precedes the plans read).
+func TestProvisionProdReleaseModeNoPinRefusesBeforeCustody(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "artefacts.json")
+	if err := os.WriteFile(src, []byte(`[]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"ENV", "APP_ENV", "CSPRNG_STRIPE_DEV_WIRE",
+		"STRIPE_SECRET_KEY", "STRIPE_WH_SECRET", "DATABASE_URL", releaseSHA256Env,
+		"CSPRNG_RLS_TEST_DATABASE_URL"} {
+		orig, had := os.LookupEnv(k)
+		_ = os.Unsetenv(k)
+		k, orig, had := k, orig, had
+		t.Cleanup(func() {
+			if had {
+				_ = os.Setenv(k, orig)
+			} else {
+				_ = os.Unsetenv(k)
+			}
+		})
+	}
+	// Dummies everywhere; dev flag present and inert under release-mode.
+	t.Setenv("ENV", "development")
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("CSPRNG_STRIPE_DEV_WIRE", "1")
+	t.Setenv("STRIPE_SECRET_KEY", "sk_test_dummy_not_a_secret")
+	t.Setenv("STRIPE_WH_SECRET", "whsec_dummy_not_a_secret")
+	t.Setenv("DATABASE_URL", "postgres://unused-dummy:unused@localhost:1/unused")
+
+	old := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	root := newRootCmd()
+	root.SetContext(context.Background())
+	root.SetArgs([]string{"provision", "--catalog-source", src, "--release-mode"})
+	runErr := root.Execute()
+	_ = w.Close()
+	os.Stderr = old
+	var buf bytes.Buffer
+	_, _ = io.Copy(&buf, r)
+	_ = r.Close()
+
+	if runErr == nil {
+		t.Fatal("expected non-nil error (fail-closed) on prod release-mode with no pin")
+	}
+	stderr := buf.String()
+	if !strings.Contains(stderr, "release_pin_absent") {
+		t.Fatalf("stderr missing class release_pin_absent; got %q", stderr)
+	}
+	if strings.Contains(stderr, "plans_undecidable") || strings.Contains(stderr, "plans_source_unbound") {
+		t.Fatalf("refusal passed the plans seam — the pin barrier must fire first; got %q", stderr)
+	}
+}
+
 func TestProdPostureArgs(t *testing.T) {
 	cases := []struct {
 		name string

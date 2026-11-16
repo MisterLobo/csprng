@@ -22,10 +22,18 @@
 // release/tag-pinned digest (env CSPRNG_CATALOG_RELEASE_SHA256) and
 // exits non-zero BEFORE any Stripe call on mismatch or absence.
 //
-// At this HEAD the public.plans reader, the manifest carrier and the
-// presence-flip binding are not wired (TKT-365b/365d pending); the
-// binary fails closed with class-named refusals in that state —
-// honest zero-state, never a bypass.
+// The public.plans reader, the manifest carrier and the presence-flip
+// binding are wired at process start (TKT-365f): the composition binds
+// the durable Postgres store (internal/catalogprovision.PostgresStore)
+// once per run — a read-only PlansReader over public.plans exactly
+// (active rows sellable, retired skipped, unknown status fail-closed),
+// a ManifestStore on the landed 000051_plan_manifest carrier (PutManifest
+// persists verified rows only), and a one-way, true-only PresenceWriter
+// (price_present flips true ONLY via this binary's post-verify path).
+// A zero-config deploy therefore refuses exactly as before — prod with
+// no release pin refuses at release_pin_absent before any custody
+// construction, and a bound world with an unreadable plans registry
+// refuses with the engine's mapped class — never a silent pass.
 package main
 
 import (
@@ -158,29 +166,6 @@ func modeInput(cmd *cobra.Command) catalogprovision.ModeInput {
 	}
 }
 
-// unboundPlansReader is the honest HEAD state of the public.plans
-// binding (TKT-365b pending). It names the class only.
-type unboundPlansReader struct{}
-
-func (unboundPlansReader) ListSellableKeys(context.Context) ([]catalogprovision.PlanRow, error) {
-	return nil, catalogprovision.ErrPlansUnbound
-}
-
-type unboundManifestStore struct{}
-
-func (unboundManifestStore) PutManifest(context.Context, catalogprovision.ManifestEntry) error {
-	return catalogprovision.ErrCarrierUnbound
-}
-func (unboundManifestStore) ListManifest(context.Context) ([]catalogprovision.ManifestEntry, error) {
-	return nil, catalogprovision.ErrCarrierUnbound
-}
-
-type unboundPresenceWriter struct{}
-
-func (unboundPresenceWriter) SetPricePresent(context.Context, string, bool) error {
-	return catalogprovision.ErrCarrierUnbound
-}
-
 func resolveMode(cmd *cobra.Command) (catalogprovision.ConstructionMode, error) {
 	mode, err := catalogprovision.DetectMode(modeInput(cmd))
 	if err != nil {
@@ -219,12 +204,22 @@ per verified key.
 
 On any failure: exit 1, deploy stops, catalogue not served, zero
 price_present rows flip. Deploy-stop semantics documented in the root
-help. The public.plans reader, manifest carrier and presence flip bind
-at the 365b dispatch by reference (not wired at this HEAD — the binary
-fails closed with class plans_source_unbound / carrier_unbound).`,
+help. The public.plans reader, manifest carrier and presence flip are
+wired at process start (TKT-365f) from the durable Postgres binding;
+a zero-config deploy still refuses exactly as before (prod with no
+release pin refuses at release_pin_absent, before any custody).`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			source, _ := cmd.Flags().GetString("catalog-source")
+			// Bind the durable deps ONCE at process start: a single lazy
+			// PostgresStore value bound to all three seams over the landed
+			// carriers (public.plans via 000050; public.plan_manifest via
+			// 000051). Construction opens no connection — every access is a
+			// read-and-closed handle; an unset DATABASE_URL never dials,
+			// it fails closed at first access (the engine maps the failure
+			// to plans_undecidable / flip_write), never to a default cluster.
+			dsn := os.Getenv("DATABASE_URL")
+			store := catalogprovision.NewPostgresStore(dsn)
 			mode, err := resolveMode(cmd)
 			if err != nil {
 				return err
@@ -249,9 +244,9 @@ fails closed with class plans_source_unbound / carrier_unbound).`,
 			}
 			deps := catalogprovision.Deps{
 				Client:   client,
-				Plans:    unboundPlansReader{},
-				Manifest: unboundManifestStore{},
-				Presence: unboundPresenceWriter{},
+				Plans:    store, // bound: read-only over public.plans
+				Manifest: store, // bound: carrier upsert, verified rows only
+				Presence: store, // bound: one-way, true-only flip
 				Mode:     mode,
 			}
 			report, err := catalogprovision.RunProvision(ctx, deps, input, mode, os.Getenv(releaseSHA256Env))
