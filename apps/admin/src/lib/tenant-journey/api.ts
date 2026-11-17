@@ -709,21 +709,6 @@ export const tenantJourneyApi = {
     );
   },
   /**
-   * Persist the tenant-authored market-catalog Save batch (TKT-316q).
-   * One POST; no retry is issued here. `idempotencyKey` MUST be the
-   * caller-minted `crypto.randomUUID()` — one key per save intent,
-   * reused verbatim on every POST in that intent, never logged, never
-   * a telemetry field. The client never mints it and never sends an
-   * `Authorization` header — the tenant-admin leg rides the tenant-scoped
-   * session cookie under the journey CSRF echo. Body is pinned byte-shape
-   * `{snapshot_id, items}` with item keys exactly
-   * `rung_key`/`interval`/`unit_amount_minor`/`currency` — no extra
-   * fields, no query params. `snapshot_id` echo is read verbatim. The
-   * boundary envelope is consumed code-only (AC1b); refusal classes are
-   * mapped fail-closed per AC1c — never a fallthrough past the closed
-   * set, never a raw body thrown.
-   */
-  /**
    * TKT-316r — client mapping for the opaque market-wrap wire
    * (`POST …/stripe/market-wrap`). The pinned wire carries NO
    * idempotency key by pin (proto: 'no idempotency key on this wire');
@@ -746,6 +731,21 @@ export const tenantJourneyApi = {
       },
     );
   },
+  /**
+   * Persist the tenant-authored market-catalog Save batch (TKT-316q).
+   * One POST; no retry is issued here. `idempotencyKey` MUST be the
+   * caller-minted `crypto.randomUUID()` — one key per save intent,
+   * reused verbatim on every POST in that intent, never logged, never
+   * a telemetry field. The client never mints it and never sends an
+   * `Authorization` header — the tenant-admin leg rides the tenant-scoped
+   * session cookie under the journey CSRF echo. Body is pinned byte-shape
+   * `{snapshot_id, items}` with item keys exactly
+   * `rung_key`/`interval`/`unit_amount_minor`/`currency` — no extra
+   * fields, no query params. `snapshot_id` echo is read verbatim. The
+   * boundary envelope is consumed code-only (AC1b); refusal classes are
+   * mapped fail-closed per AC1c — never a fallthrough past the closed
+   * set, never a raw body thrown.
+   */
   async saveMarketCatalog(
     slug: string,
     batch: SaveMarketCatalogBatch,
