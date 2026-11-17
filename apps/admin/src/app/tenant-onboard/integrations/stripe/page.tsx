@@ -14,7 +14,12 @@
  * pubkey endpoint does NOT carry at HEAD (it serves `application/octet-stream`
  * DER bytes only — see `lib/market-wrap/types.ts`); the tid rides the
  * already-frozen same-origin `GET /v1/tenants/{slug}` contract (`getTenant`,
- * the onboarding family's hydration precedent). The market KEK version
+ * the onboarding family's hydration precedent). Both atoms ride the unified
+ * `tenantJourneyApi` transport: the pubkey read goes through the additive
+ * `requestRaw` sibling (envelope→error mapping identical to JSON calls;
+ * fail-closed Content-Type gate for `application/octet-stream`), the POST
+ * through the `storeMarketWrap` mapping (session cookie + CSRF double-submit;
+ * this wire carries no Idempotency-Key by pin). The market KEK version
  * stays `v1` until a dedicated rotation ruling bumps it.
  *
  * Refusals render `code` only (plus `request_id` when the envelope carries
@@ -29,9 +34,8 @@ import { useStore } from 'zustand';
 import { createStripeUiStore } from '@/lib/stores/integrations-stripe';
 
 import {
-  attachCsrfToken,
-  newRequestId,
   opsBase,
+  requestRaw,
   tenantJourneyApi,
 } from '@/lib/tenant-journey/api';
 import {
@@ -67,44 +71,6 @@ const STORED_LINE = 'Stored — blob ready for mint (masked prefix/suffix only)'
 interface WireError {
   code: string;
   requestId?: string;
-}
-
-/** Code-only failure class for this wire. Never reads `message`. */
-function codeOnlyError(resp: Response): WireError {
-  switch (resp.status) {
-    case 400:
-      return { code: 'validation_failed' };
-    case 404:
-      return { code: 'not_found' };
-    case 503:
-      return { code: 'upstream_unavailable' };
-    default:
-      return { code: 'unexpected_error' };
-  }
-}
-
-async function readEnvelopeCode(resp: Response): Promise<WireError> {
-  let code: string | null = null;
-  let requestId: string | undefined;
-  try {
-    const body = (await resp.json()) as {
-      code?: unknown;
-      request_id?: unknown;
-    } | null;
-    if (body && typeof body.code === 'string' && body.code.length > 0) {
-      code = body.code;
-    }
-    if (
-      body &&
-      typeof body.request_id === 'string' &&
-      body.request_id.length > 0
-    ) {
-      requestId = body.request_id;
-    }
-  } catch {
-    // Non-JSON body — fall back to the status-class mapping, code only.
-  }
-  return code ? { code, requestId } : { ...codeOnlyError(resp), requestId };
 }
 
 export default function TenantOnboardStripePage() {
@@ -167,25 +133,15 @@ export default function TenantOnboardStripePage() {
     setBusy(true);
     try {
       // 1 + 2. Pubkey fetch — octet-stream DER bytes only at HEAD.
-      const pubkeyResp = await fetch(
-        `${opsBase()}/v1/tenants/${encodeURIComponent(slug)}/stripe/market-wrap-pubkey`,
-        {
-          method: 'GET',
-          credentials: 'same-origin',
-          headers: { 'x-request-id': newRequestId() },
-        },
+      // The fail-closed content-type pin rides the shared transport
+      // (requestRaw refuses a non-octet-stream 200 before any byte is
+      // read; every !ok class rides the envelope mapper unchanged).
+      const derBytes = new Uint8Array(
+        await requestRaw(
+          `/tenants/${encodeURIComponent(slug)}/stripe/market-wrap-pubkey`,
+          { accept: PUBKEY_CONTENT_TYPE },
+        ),
       );
-      if (!pubkeyResp.ok) {
-        setError(await readEnvelopeCode(pubkeyResp));
-        return;
-      }
-      const contentType = pubkeyResp.headers.get('Content-Type') ?? '';
-      if (!contentType.toLowerCase().includes(PUBKEY_CONTENT_TYPE)) {
-        // Fail closed — never parse a non-octet-stream body as key bytes.
-        setError({ code: 'unexpected_error' });
-        return;
-      }
-      const derBytes = new Uint8Array(await pubkeyResp.arrayBuffer());
       if (derBytes.length === 0) {
         setError({ code: 'unexpected_error' });
         return;
@@ -205,34 +161,16 @@ export default function TenantOnboardStripePage() {
       });
       carrier = null; // zeroized inside computeWrap's finally
 
-      // 4. Opaque POST — exactly {ct, wrap_kid}; the slug rides
-      //    the URL path only.
+      // 4. Opaque POST — exactly {ct, wrap_kid}; the slug rides the
+      //    URL path only. The shared transport mints x-request-id,
+      //    echoes the CSRF cookie (TKT-277), and opts out of the
+      //    Idempotency-Key by pin on this wire.
       const body: WrapBody = {
         ct: wrapped.ct,
         wrap_kid: wrapped.wrap_kid,
       };
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'x-request-id': newRequestId(),
-      };
-      attachCsrfToken(headers, 'POST');
-      const postResp = await fetch(
-        `${opsBase()}/v1/tenants/${encodeURIComponent(slug)}/stripe/market-wrap`,
-        {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers,
-          body: JSON.stringify(body),
-        },
-      );
-      if (postResp.status !== 200) {
-        setError(await readEnvelopeCode(postResp));
-        return;
-      }
-      const postBody = (await postResp.json().catch(() => null)) as {
-        wrapped?: unknown;
-      } | null;
-      if (!postBody || postBody.wrapped !== true) {
+      const posted = await tenantJourneyApi.storeMarketWrap(slug, body);
+      if (!posted || posted.wrapped !== true) {
         setError({ code: 'unexpected_error' });
         return;
       }

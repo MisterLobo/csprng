@@ -12,6 +12,7 @@ import {
   JourneyApiError,
   opsBase,
   readCsrfToken,
+  requestRaw,
   resolveIdempotencyKey,
   tenantJourneyApi,
 } from './api';
@@ -421,8 +422,9 @@ describe('tenant-admin-calls-never-send-authorization (TKT-352c)', () => {
 
   // Literal snapshot of the exported verb set — drift fails loud.
   // TKT-316g adds createPaymentSetupIntent + savePaymentMethod
-  // additively; TKT-316q adds saveMarketCatalog; this list moves only
-  // with a contract-visible change.
+  // additively; TKT-316q adds saveMarketCatalog; TKT-316r adds
+  // storeMarketWrap additively (option-a fold 2026-11-18); this list
+  // moves only with a contract-visible change.
   it('pins the literal exported verb set of the tenantJourneyApi object', () => {
     expect(Object.keys(tenantJourneyApi).sort()).toEqual(
       [
@@ -438,6 +440,7 @@ describe('tenant-admin-calls-never-send-authorization (TKT-352c)', () => {
         'saveMarketCatalog',
         'savePaymentMethod',
         'slugAvailable',
+        'storeMarketWrap',
       ].sort(),
     );
   });
@@ -1006,5 +1009,246 @@ describe('market-catalog Save wire (TKT-316q)', () => {
     expect(
       (secondInit.headers as Record<string, string>)['Idempotency-Key'],
     ).toBe(intentKey);
+  });
+});
+describe('requestRaw (TKT-316r option-a: binary sibling of request())', () => {
+  const realFetch = global.fetch;
+
+  function rawOk(bytes: Uint8Array, contentType: string): Response {
+    return {
+      ok: true,
+      status: 200,
+      headers: {
+        get: (name: string) =>
+          name.toLowerCase() === 'content-type' ? contentType : null,
+      },
+      arrayBuffer: async () =>
+        bytes.buffer.slice(
+          bytes.byteOffset,
+          bytes.byteOffset + bytes.byteLength,
+        ),
+    } as unknown as Response;
+  }
+
+  afterEach(() => {
+    global.fetch = realFetch;
+    jest.restoreAllMocks();
+  });
+
+  it('returns the body byte-verbatim; never parses 200 as JSON', async () => {
+    const bytes = new Uint8Array([1, 2, 3, 250, 251, 0, 255]);
+    global.fetch = jest.fn(async () =>
+      rawOk(bytes, 'application/octet-stream'),
+    ) as unknown as typeof fetch;
+
+    const out = await requestRaw('/tenants/acme/stripe/test');
+    expect(new Uint8Array(out)).toEqual(bytes);
+  });
+
+  it('accept pin fail-closed-refuses a wrong Content-Type before any byte read', async () => {
+    const bytes = new Uint8Array([9, 9]);
+    const arrayBufferSpy = jest.fn(async () => bytes.buffer as ArrayBuffer);
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      arrayBuffer: arrayBufferSpy,
+    })) as unknown as typeof fetch;
+
+    await expect(
+      requestRaw('/x', { accept: 'application/octet-stream' }),
+    ).rejects.toMatchObject({ code: 'unexpected_error', status: 200 });
+    expect(arrayBufferSpy).not.toHaveBeenCalled();
+  });
+
+  it('accept match is case-insensitive substring (octet-stream; charset=binary)', async () => {
+    const bytes = new Uint8Array([7, 77]);
+    global.fetch = jest.fn(async () =>
+      rawOk(bytes, 'APPLICATION/OCTET-STREAM; charset=binary'),
+    ) as unknown as typeof fetch;
+
+    const out = await requestRaw('/x', {
+      accept: 'application/octet-stream',
+    });
+    expect(new Uint8Array(out)).toEqual(bytes);
+  });
+
+  it('caller requestId is echoed verbatim; x-request-id is minted otherwise', async () => {
+    const callA = jest.fn(async () =>
+      rawOk(new Uint8Array([1]), 'application/octet-stream'),
+    );
+    global.fetch = callA as unknown as typeof fetch;
+    await requestRaw('/x', { requestId: 'req-caller-wins-1' });
+    expect(
+      (callA.mock.calls[0] as [string, RequestInit])[1].headers as Record<
+        string,
+        string
+      >,
+    ).toMatchObject({ 'x-request-id': 'req-caller-wins-1' });
+
+    const callB = jest.fn(async () =>
+      rawOk(new Uint8Array([1]), 'application/octet-stream'),
+    );
+    global.fetch = callB as unknown as typeof fetch;
+    await requestRaw('/x');
+    const headersB = (callB.mock.calls[0] as [string, RequestInit])[1]
+      .headers as Record<string, string>;
+    expect(typeof headersB['x-request-id']).toBe('string');
+    expect(headersB['x-request-id'].length).toBeGreaterThan(0);
+    expect('Authorization' in headersB).toBe(false);
+  });
+
+  it('GET never carries an Idempotency-Key (safe-method rule pinned)', async () => {
+    const spy = jest.fn(async () =>
+      rawOk(new Uint8Array([1]), 'application/octet-stream'),
+    );
+    global.fetch = spy as unknown as typeof fetch;
+    await requestRaw('/x');
+    const headers = (spy.mock.calls[0] as [string, RequestInit])[1]
+      .headers as Record<string, string>;
+    expect('Idempotency-Key' in headers).toBe(false);
+  });
+
+  it('!res.ok with envelope maps code+request_id, never renders message bytes into the error path', async () => {
+    global.fetch = jest.fn(
+      async () =>
+        ({
+          ok: false,
+          status: 503,
+          json: async () => ({
+            code: 'upstream_unavailable',
+            message: 'should never be rendered',
+            request_id: 'req-pubkey-1',
+          }),
+        }) as Response,
+    ) as unknown as typeof fetch;
+
+    await expect(requestRaw('/x')).rejects.toMatchObject({
+      code: 'upstream_unavailable',
+      status: 503,
+      requestId: 'req-pubkey-1',
+    });
+  });
+
+  it('!res.ok without envelope falls back to upstream_unavailable on 503', async () => {
+    global.fetch = jest.fn(
+      async () =>
+        ({
+          ok: false,
+          status: 503,
+          json: async () => {
+            throw new Error('not json');
+          },
+        }) as unknown as Response,
+    ) as unknown as typeof fetch;
+
+    await expect(requestRaw('/x')).rejects.toMatchObject({
+      code: 'upstream_unavailable',
+      status: 503,
+    });
+  });
+
+  it('!res.ok passes a pinned 400 validation_failed envelope verbatim', async () => {
+    global.fetch = jest.fn(
+      async () =>
+        ({
+          ok: false,
+          status: 400,
+          json: async () => ({
+            code: 'validation_failed',
+            message: 'validation failed',
+            request_id: 'req-400',
+          }),
+        }) as Response,
+    ) as unknown as typeof fetch;
+
+    await expect(requestRaw('/x')).rejects.toMatchObject({
+      code: 'validation_failed',
+      requestId: 'req-400',
+    });
+  });
+});
+
+describe('tenantJourneyApi.storeMarketWrap (TKT-316r)', () => {
+  const realFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = realFetch;
+    jest.restoreAllMocks();
+    document.cookie = `${CSRF_COOKIE_NAME}=; Max-Age=0; Path=/`;
+  });
+
+  it('POSTs exactly {ct, wrap_kid} to the pinned path; carries NO Idempotency-Key; carries CSRF echo', async () => {
+    document.cookie = `${CSRF_COOKIE_NAME}=csrf-token-316r; Path=/`;
+    const spy = jest.fn(
+      async () =>
+        ({
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => ({ wrapped: true, wrap_kid: 'req-wrapped-kid' }),
+        }) as unknown as Response,
+    );
+    global.fetch = spy as unknown as typeof fetch;
+
+    const out = await tenantJourneyApi.storeMarketWrap('acme', {
+      ct: 'Y3Q=',
+      wrap_kid: 'tenant/t-1/kek/market/v1',
+    });
+    expect(out.wrapped).toBe(true);
+
+    const [url, init] = spy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/v1/tenants/acme/stripe/market-wrap');
+    expect(init.method).toBe('POST');
+
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(['ct', 'wrap_kid']);
+
+    const headers = init.headers as Record<string, string>;
+    expect(headers.Authorization).toBeUndefined();
+    expect('Idempotency-Key' in headers).toBe(false);
+    expect(headers['X-CSRF-Token']).toBe('csrf-token-316r');
+    expect(typeof headers['x-request-id']).toBe('string');
+    expect(headers['Content-Type']).toBe('application/json');
+  });
+
+  it('envelope 504/503 and 400 classes pass through code-verbatim', async () => {
+    const envelope = (status: number, code: string, requestId: string) =>
+      ({
+        ok: status >= 200 && status < 300,
+        status,
+        headers: { get: () => 'application/json' },
+        json: async () => ({
+          code,
+          message: 'must-never-render',
+          request_id: requestId,
+        }),
+      }) as unknown as Response;
+
+    global.fetch = jest.fn(async () =>
+      envelope(503, 'upstream_unavailable', 'req-503'),
+    ) as unknown as typeof fetch;
+    await expect(
+      tenantJourneyApi.storeMarketWrap('acme', {
+        ct: 'Y3Q=',
+        wrap_kid: 'tenant/t-1/kek/market/v1',
+      }),
+    ).rejects.toMatchObject({
+      code: 'upstream_unavailable',
+      requestId: 'req-503',
+    });
+
+    global.fetch = jest.fn(async () =>
+      envelope(400, 'validation_failed', 'req-400'),
+    ) as unknown as typeof fetch;
+    await expect(
+      tenantJourneyApi.storeMarketWrap('acme', {
+        ct: 'Y3Q=',
+        wrap_kid: 'tenant/t-1/kek/market/v1',
+      }),
+    ).rejects.toMatchObject({
+      code: 'validation_failed',
+      requestId: 'req-400',
+    });
   });
 });

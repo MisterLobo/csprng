@@ -322,9 +322,10 @@ export interface RequestOptions {
   /**
    * Idempotency-Key for state-changing methods (POST|PUT|PATCH|DELETE).
    * Defaults to a fresh UUID per call; pass a stable key to make
-   * retries replay-safe (T4 double-submit guard).
+   * retries replay-safe (T4 double-submit guard); pass `null` to opt out
+   * explicitly — this wire carries no Idempotency-Key by pin.
    */
-  idempotencyKey?: string;
+  idempotencyKey?: string | null;
   /**
    * Outbound `x-request-id`. Caller-wins: when present it is echoed
    * verbatim; otherwise a fresh UUIDv4 is minted per call (D5).
@@ -368,12 +369,76 @@ export function newRequestId(): string {
  */
 export function resolveIdempotencyKey(
   method: string,
-  provided?: string,
+  provided?: string | null,
 ): string | undefined {
+  if (provided === null) return undefined;
   if (STATE_CHANGING_METHODS.has(method.toUpperCase())) {
     return provided ?? newIdempotencyKey();
   }
-  return provided;
+  return provided ?? undefined;
+}
+
+/** Shared !res.ok mapper — byte-identical semantics for JSON and raw. */
+function codeClassFor(
+  res: Response,
+  data: unknown,
+  envelopeCodeOnly?: boolean,
+): {
+  code: string;
+  message: string;
+  status: number;
+  requestId?: string;
+  failedRung?: string;
+} {
+  const envelope = data as
+    | (Partial<ErrorEnvelope> & { failed_rung?: unknown })
+    | null;
+  const code =
+    typeof envelope?.code === 'string'
+      ? envelope.code
+      : res.status === 503
+        ? 'upstream_unavailable'
+        : 'unexpected_error';
+  const message =
+    !envelopeCodeOnly &&
+    typeof envelope?.message === 'string' &&
+    envelope.message.length > 0
+      ? envelope.message
+      : `Request failed (${res.status}). Please try again.`;
+  const failedRung =
+    typeof envelope?.failed_rung === 'string' && envelope.failed_rung.length > 0
+      ? envelope.failed_rung
+      : undefined;
+  const requestId =
+    typeof envelope?.request_id === 'string' ? envelope.request_id : undefined;
+  return { code, message, status: res.status, requestId, failedRung };
+}
+
+/** Shared fetch seam — identical class flow for both transport branches. */
+async function fetchOrThrow(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    throw new JourneyApiError(
+      'gateway_unreachable',
+      'Could not reach the server. Check your connection and try again.',
+      0,
+    );
+  }
+}
+
+/** Shared header mint for both branches (x-request-id, CSRF echo, Idem-Key). */
+function baseHeaders(
+  method: string,
+  opts: Pick<RequestOptions, 'idempotencyKey' | 'requestId'>,
+): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const idempotencyKey = resolveIdempotencyKey(method, opts.idempotencyKey);
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+  headers['x-request-id'] = opts.requestId ?? newRequestId();
+  attachCsrfToken(headers, method);
+  return headers;
 }
 
 /**
@@ -391,34 +456,16 @@ export function resolveIdempotencyKey(
  */
 async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const method = (opts.method ?? 'GET').toUpperCase();
-  const headers: Record<string, string> = {};
+  const headers = baseHeaders(method, opts);
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-  const idempotencyKey = resolveIdempotencyKey(method, opts.idempotencyKey);
-  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
-  headers['x-request-id'] = opts.requestId ?? newRequestId();
-  // CSRF double-submit echo (TKT-277): Ops requires X-CSRF-Token to equal
-  // the issued csprng.tenant.csrf cookie on POST/PUT/PATCH/DELETE. Safe
-  // (GET) methods never carry the header; when no cookie has been issued
-  // the request goes without it and Ops rejects it (fail-closed server-side).
-  attachCsrfToken(headers, method);
 
-  let res: Response;
-  try {
-    res = await fetch(`${opsBase()}/v1${path}`, {
-      method,
-      headers,
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-      signal: opts.signal,
-      credentials: 'same-origin',
-    });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') throw err;
-    throw new JourneyApiError(
-      'gateway_unreachable',
-      'Could not reach the server. Check your connection and try again.',
-      0,
-    );
-  }
+  const res = await fetchOrThrow(`${opsBase()}/v1${path}`, {
+    method,
+    headers,
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    signal: opts.signal,
+    credentials: 'same-origin',
+  });
 
   let data: unknown = null;
   try {
@@ -428,37 +475,94 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   }
 
   if (!res.ok) {
-    const envelope = data as
-      | (Partial<ErrorEnvelope> & { failed_rung?: unknown })
-      | null;
-    const code =
-      typeof envelope?.code === 'string'
-        ? envelope.code
-        : res.status === 503
-          ? 'upstream_unavailable'
-          : 'unexpected_error';
-    const message =
-      !opts.envelopeCodeOnly &&
-      typeof envelope?.message === 'string' &&
-      envelope.message.length > 0
-        ? envelope.message
-        : `Request failed (${res.status}). Please try again.`;
-    const failedRung =
-      typeof envelope?.failed_rung === 'string' &&
-      envelope.failed_rung.length > 0
-        ? envelope.failed_rung
-        : undefined;
+    const e = codeClassFor(res, data, opts.envelopeCodeOnly);
     throw new JourneyApiError(
-      code,
-      message,
-      res.status,
-      typeof envelope?.request_id === 'string'
-        ? envelope.request_id
-        : undefined,
-      failedRung,
+      e.code,
+      e.message,
+      e.status,
+      e.requestId,
+      e.failedRung,
     );
   }
   return data as T;
+}
+
+// TKT-316r dispatch ruling 2026-11-18 (option a): raw-byte sibling of
+// request(). Same-origin, same envelope→error mapping on !res.ok, never a
+// JSON parse on the 200 path — the caller gets the body byte-verbatim as
+// an ArrayBuffer. `accept` pins a fail-closed Content-Type substring; a
+// mismatch refuses with code 'unexpected_error' before any byte is read.
+// Nothing here widens the JSON surface: this function is additive-only.
+export interface RawRequestOptions {
+  signal?: AbortSignal;
+  /** Outbound x-request-id; caller-wins (echoed verbatim), else fresh UUIDv4. */
+  requestId?: string;
+  /** Echo behaviour of !res.ok, identical to RequestOptions.envelopeCodeOnly. */
+  envelopeCodeOnly?: boolean;
+  /**
+   * Case-insensitive substring the 200 response Content-Type must contain;
+   * a mismatch throws JourneyApiError(code='unexpected_error') before any
+   * byte of the body is consumed.
+   */
+  accept?: string;
+}
+
+/**
+ * Raw byte transport (TKT-316r) — sibling of request() for binary
+ * responses. GET-only by the pinned call sites (the Transit pubkey
+ * octet-stream DER read); never sends a body; CSRF echo rides the same
+ * rule (GET carries none). Error paths are byte-identical to request()'s
+ * !res.ok branch — safe methods, envelope code passthrough, 503→
+ * upstream_unavailable, request_id/failed_rung passthrough.
+ */
+export async function requestRaw(
+  path: string,
+  opts: RawRequestOptions = {},
+): Promise<ArrayBuffer> {
+  const headers = baseHeaders('GET', opts);
+  const res = await fetchOrThrow(`${opsBase()}/v1${path}`, {
+    method: 'GET',
+    headers,
+    signal: opts.signal,
+    credentials: 'same-origin',
+  });
+
+  if (!res.ok) {
+    let data: unknown = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    const e = codeClassFor(res, data, opts.envelopeCodeOnly);
+    throw new JourneyApiError(
+      e.code,
+      e.message,
+      e.status,
+      e.requestId,
+      e.failedRung,
+    );
+  }
+  if (opts.accept) {
+    const contentType = res.headers.get('Content-Type') ?? '';
+    if (!contentType.toLowerCase().includes(opts.accept.toLowerCase())) {
+      throw new JourneyApiError(
+        'unexpected_error',
+        `Request failed (${res.status}). Please try again.`,
+        res.status,
+      );
+    }
+  }
+  return res.arrayBuffer();
+}
+
+export interface StoreMarketWrapRequestBody {
+  ct: string;
+  wrap_kid: string;
+}
+export interface StoreMarketWrapResponse {
+  wrapped: boolean;
+  wrap_kid: string;
 }
 
 const encode = encodeURIComponent;
@@ -619,6 +723,29 @@ export const tenantJourneyApi = {
    * mapped fail-closed per AC1c — never a fallthrough past the closed
    * set, never a raw body thrown.
    */
+  /**
+   * TKT-316r — client mapping for the opaque market-wrap wire
+   * (`POST …/stripe/market-wrap`). The pinned wire carries NO
+   * idempotency key by pin (proto: 'no idempotency key on this wire');
+   * the session cookie + CSRF double-submit echo ride the shared
+   * transport; the body is exactly `{ct, wrap_kid}`; the 200 blob
+   * carries `{wrapped, wrap_kid}` — nothing else.
+   */
+  storeMarketWrap(
+    slug: string,
+    body: StoreMarketWrapRequestBody,
+    opts: RequestOptions = {},
+  ): Promise<StoreMarketWrapResponse> {
+    return request<StoreMarketWrapResponse>(
+      `/tenants/${encode(slug)}/stripe/market-wrap`,
+      {
+        ...opts,
+        method: 'POST',
+        body,
+        idempotencyKey: null,
+      },
+    );
+  },
   async saveMarketCatalog(
     slug: string,
     batch: SaveMarketCatalogBatch,
