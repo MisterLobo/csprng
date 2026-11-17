@@ -80,6 +80,9 @@ func redactIntegrationDSN(dsn string) string {
 	return u.String()
 }
 
+func ptrInt32(v int32) *int32    { return &v }
+func ptrString(v string) *string { return &v }
+
 func hasModel(list []any, name string) bool {
 	for _, m := range list {
 		if fmt.Sprintf("%T", m) == name || fmt.Sprintf("%T", m) == "*models."+name {
@@ -154,6 +157,63 @@ func TestMarketCatalogueMigrationPins(t *testing.T) {
 	}
 }
 
+// TestMarketCatalogue000053MigrationPins — the 000053 pair carries the
+// three NULLABLE cells with no default, never a CHECK, and drops
+// exactly those three on rollback.
+func TestMarketCatalogue000053MigrationPins(t *testing.T) {
+	buf, err := os.ReadFile("../../migrations/000053_price_overrides_extend.up.sql")
+	if err != nil {
+		t.Fatalf("read 000053 up migration: %v", err)
+	}
+	ddl := string(buf)
+	for _, pin := range []string{
+		"ALTER TABLE tenant_template.price_changes",
+		"ADD COLUMN IF NOT EXISTS unit_amount_minor INTEGER NULL",
+		"ADD COLUMN IF NOT EXISTS currency          TEXT NULL",
+		"ADD COLUMN IF NOT EXISTS interval          TEXT NULL",
+		"COMMENT ON COLUMN tenant_template.price_changes.unit_amount_minor",
+		"COMMENT ON COLUMN tenant_template.price_changes.currency",
+		"COMMENT ON COLUMN tenant_template.price_changes.interval",
+	} {
+		if !strings.Contains(ddl, pin) {
+			t.Errorf("000053 up migration is missing the pinned fragment %q", pin)
+		}
+	}
+	// Scan statements, never comment prose: the header and COMMENT ON
+	// prose legitimately speak the words CHECK/DEFAULT while banning
+	// them (house precedent: stripLineComments at market_template_valuefree_test.go).
+	stripComment := func(s string) string {
+		var b strings.Builder
+		for _, line := range strings.Split(s, "\n") {
+			if j := strings.Index(line, "--"); j >= 0 {
+				line = line[:j]
+			}
+			b.WriteString(line)
+			b.WriteString("\n")
+		}
+		return b.String()
+	}
+	if stmts := stripComment(ddl); strings.Contains(stmts, "CHECK") {
+		t.Error("000053 up migration statements carry a CHECK — closed sets ride the seams, never DDL (000050 posture)")
+	}
+	if stmts := stripComment(ddl); strings.Contains(stmts, "DEFAULT") {
+		t.Error("000053 up migration statements carry a DEFAULT — the three cells must ship NULL, never a fabricated value")
+	}
+	down, err := os.ReadFile("../../migrations/000053_price_overrides_extend.down.sql")
+	if err != nil {
+		t.Fatalf("read 000053 down migration: %v", err)
+	}
+	for _, pin := range []string{
+		"DROP COLUMN IF EXISTS interval",
+		"DROP COLUMN IF EXISTS currency",
+		"DROP COLUMN IF EXISTS unit_amount_minor",
+	} {
+		if !strings.Contains(string(down), pin) {
+			t.Errorf("000053 down migration is missing the pinned drop %q", pin)
+		}
+	}
+}
+
 // TestMarketCatalogueModelRoundTrip — model→venue round trip for the
 // four objects on the scratch venue: insert/select via the Bun models;
 // revoke assertions; unique-constraint enforcement; CHECK enforcement.
@@ -178,6 +238,15 @@ func TestMarketCatalogueModelRoundTrip(t *testing.T) {
 	if _, err := sqlDB.ExecContext(ctx, string(upBytes)); err != nil {
 		_ = sqlDB.Close()
 		t.Fatalf("apply 000052 up migration: %v", err)
+	}
+	extBytes, err := os.ReadFile("../../migrations/000053_price_overrides_extend.up.sql")
+	if err != nil {
+		_ = sqlDB.Close()
+		t.Fatalf("read 000053 up migration: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, string(extBytes)); err != nil {
+		_ = sqlDB.Close()
+		t.Fatalf("apply 000053 up migration: %v", err)
 	}
 	_ = sqlDB.Close()
 
@@ -247,7 +316,10 @@ func TestMarketCatalogueModelRoundTrip(t *testing.T) {
 	}
 	defer func() { _ = tenantDB.Close() }()
 
-	// (3) price_changes — insert and read back via the model.
+	// (3) price_changes — insert and read back via the model, both the
+	// verdict-only shape (all three 000053 cells NULL) and the
+	// authoring shape (option A, 2026-11-17: amounts as tenant
+	// business data).
 	change := PriceChanges{
 		SnapshotID:    snapshot,
 		RungKey:       "consumer-pro",
@@ -258,12 +330,37 @@ func TestMarketCatalogueModelRoundTrip(t *testing.T) {
 	if _, err := tenantDB.NewInsert().Model(&change).Exec(ctx); err != nil {
 		t.Fatalf("insert price_changes via model: %v", err)
 	}
+	authoring := PriceChanges{
+		SnapshotID:      snapshot,
+		RungKey:         "consumer-premium",
+		Verdict:         "saved",
+		PolicyVersion:   "tenant-market/v1",
+		UnitAmountMinor: ptrInt32(3000),
+		Currency:        ptrString("usd"),
+		Interval:        ptrString("month"),
+		CreatedAt:       now,
+	}
+	if _, err := tenantDB.NewInsert().Model(&authoring).Exec(ctx); err != nil {
+		t.Fatalf("insert authoring price_changes row via model: %v", err)
+	}
 	var gotChange PriceChanges
-	if err := tenantDB.NewSelect().Model(&gotChange).Where("snapshot_id = ?", snapshot).Scan(ctx); err != nil {
+	if err := tenantDB.NewSelect().Model(&gotChange).Where("snapshot_id = ? AND rung_key = ?", snapshot, "consumer-pro").Scan(ctx); err != nil {
 		t.Fatalf("select price_changes via model: %v", err)
 	}
 	if gotChange.RungKey != "consumer-pro" || gotChange.Verdict != "saved" {
 		t.Fatalf("price_changes round trip drifted: rung_key=%q verdict=%q", gotChange.RungKey, gotChange.Verdict)
+	}
+	if gotChange.UnitAmountMinor != nil || gotChange.Currency != nil || gotChange.Interval != nil {
+		t.Fatalf("verdict-only price_changes row carries non-NULL amount cells: %+v — verdict-only rows keep 000053 cells NULL forever", gotChange)
+	}
+	var gotAuthoring PriceChanges
+	if err := tenantDB.NewSelect().Model(&gotAuthoring).Where("snapshot_id = ? AND rung_key = ?", snapshot, "consumer-premium").Scan(ctx); err != nil {
+		t.Fatalf("select authoring price_changes row: %v", err)
+	}
+	if gotAuthoring.UnitAmountMinor == nil || *gotAuthoring.UnitAmountMinor != 3000 ||
+		gotAuthoring.Currency == nil || *gotAuthoring.Currency != "usd" ||
+		gotAuthoring.Interval == nil || *gotAuthoring.Interval != "month" {
+		t.Fatalf("authoring price_changes round trip drifted: %+v", gotAuthoring)
 	}
 
 	// (4) mint_dedup_ledger — insert, digest compare, UNIQUE(snapshot_uuid, kind, item_token) enforced.

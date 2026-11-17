@@ -131,11 +131,19 @@ type MintOutbox struct {
 // copies inherit the default PUBLIC no-privilege posture (PUBLIC never
 // holds privileges on a new table) plus schema isolation.
 //
-// Tuple shape is hash-only/mask-only per ADR-043a discipline and the
-// ADR-041f Rejected cell: "identifiers, versions and verdicts only —
-// (tenant_id, plan_key-or-unresolved, old/new artefact reference-class,
-// verdict, policy_version, created_at)-class cells — never an amount,
-// in any encoding". The landed column set:
+// Tuple shape, pre-000053, was hash-only/mask-only per ADR-043a
+// discipline and the ADR-041f Rejected cell: "identifiers, versions and
+// verdicts only — (tenant_id, plan_key-or-unresolved, old/new artefact
+// reference-class, verdict, policy_version, created_at)-class cells —
+// never an amount, in any encoding". The 2026-11-17 Option A user ruling
+// ('A', in-session) narrows that to the verdict cells: AUTHORING rows
+// now carry the tenant's override amounts in-pg as TENANT BUSINESS
+// DATA (000053_price_overrides_extend). The value-free law is untouched:
+// it binds the PUBLIC carrier (public.market_template) and the
+// two-source-drift principle; the public carrier gains no value-class
+// cell of any kind, ever. Verdict-only rows (e.g. D13(b) mint-refused
+// markers) keep all three amount cells NULL forever. The landed column
+// set:
 //   - id            : UUID PK, server-side gen_random_uuid() — surrogate
 //     row identity; house pattern for every tenant table;
 //     there is no natural key (revisiting a price appends
@@ -155,16 +163,28 @@ type MintOutbox struct {
 //   - policy_version: TEXT NOT NULL — the policy/ADR literal the Save
 //     ran under (the ADR-041f "policy_version" cell); the AAD/policy
 //     version binding is the custody seam's to pin
+//   - unit_amount_minor : INTEGER NULL (000053) — the authored override
+//     amount, minor units of currency (integer; corpus money
+//     grammar ADR-012e D-1 lineage); NULL on legacy rows and
+//     on verdict-only rows forever; tenant business data, never
+//     template data
+//   - currency      : TEXT NULL (000053) — ISO 4217 alpha-3 code of the
+//     authored override; NULL exactly when unit_amount_minor is NULL
+//   - interval      : TEXT NULL (000053) — the authored Price cadence
+//     token; closed set {month, year} enforced at the seams, never
+//     at DDL; NULL exactly when unit_amount_minor is NULL
 //   - created_at    : TIMESTAMPTZ NOT NULL DEFAULT now() — append time;
 //     the sweep key for any future retention ruling (not set here)
 //
-// Deliberately absent, per ADR-041f: no amount/currency/cadence/
-// interval/period/tier/SKU cell of any class; no artefact id (artefacts
-// are minted post-commit by the consumer; ids travel in the refusal
-// tuple, never here); no person identifier; no old/new artefact
-// reference-class cell YET — that one ADR tuple cell is not expressible
-// without a pinned artefact-reference vocabulary and is recorded as a
-// pin-deferred note to the Supervisor rather than invented.
+// Deliberately absent, per ADR-041f as narrowed by the 2026-11-17
+// Option A ruling: no artefact id (artefacts are minted post-commit by
+// the consumer; ids travel in the refusal tuple, never here); no person
+// identifier; no old/new artefact reference-class cell YET — that one
+// ADR tuple cell is not expressible without a pinned artefact-reference
+// vocabulary and is recorded as a pin-deferred note to the Supervisor
+// rather than invented. Amounts, once admitted by Option A, are the
+// tenant's business data and are pinned to the three cells above —
+// never any other value-class cell, in any encoding.
 //
 // APPEND-ONLY BAR: this table is never UPDATEd and never DELETEd at
 // the application layer (house precedent, 000015_audit_log) and the
@@ -182,7 +202,13 @@ type PriceChanges struct {
 	RungKey       string    `bun:"rung_key,notnull,type:text"`
 	Verdict       string    `bun:"verdict,notnull,type:text"`
 	PolicyVersion string    `bun:"policy_version,notnull,type:text"`
-	CreatedAt     time.Time `bun:"created_at,notnull,default:now()"`
+	// 000053 (option A, 2026-11-17): the authored override amounts as
+	// tenant business data; nullzero keeps verdict-only rows NULL and
+	// scans NULL back as nil pointers — never a fabricated zero.
+	UnitAmountMinor *int32    `bun:"unit_amount_minor,nullzero,type:integer"`
+	Currency        *string   `bun:"currency,nullzero,type:text"`
+	Interval        *string   `bun:"interval,nullzero,type:text"`
+	CreatedAt       time.Time `bun:"created_at,notnull,default:now()"`
 }
 
 // MintDedupLedger is tenant.mint_dedup_ledger — the consumer-side
@@ -241,4 +267,3 @@ type MintDedupLedger struct {
 	Digest       *string   `bun:"digest,nullzero,type:text"`
 	CreatedAt    time.Time `bun:"created_at,notnull,default:now()"`
 }
-

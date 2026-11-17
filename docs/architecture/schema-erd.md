@@ -1,6 +1,6 @@
 # DB Schema ERD (current, Mermaid)
 
-- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column; refreshed 2026-11-16, TKT-365b/000050 — value-free `public_plans` registry, new entity; refreshed 2026-11-16, TKT-365d/000051 — `public_plan_manifest` carrier, new entity; sentinel rows by migration, verified digests provisioner-only; refreshed 2026-11-17, TKT-316n/000052 — value-free `public_market_template` carrier (twelve ruled seed rows) + `public_mint_outbox` pre-publish carrier (new entities); tenant-schema `tenant_price_changes` (append-only D4 authoring history) + `tenant_mint_dedup_ledger` (mint pre-insert dedup))
+- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column; refreshed 2026-11-16, TKT-365b/000050 — value-free `public_plans` registry, new entity; refreshed 2026-11-16, TKT-365d/000051 — `public_plan_manifest` carrier, new entity; sentinel rows by migration, verified digests provisioner-only; refreshed 2026-11-17, TKT-316n/000052 — value-free `public_market_template` carrier (twelve ruled seed rows) + `public_mint_outbox` pre-publish carrier (new entities); tenant-schema `tenant_price_changes` (append-only D4 authoring history) + `tenant_mint_dedup_ledger` (mint pre-insert dedup); refreshed 2026-11-17, TKT-316n/000053 — `tenant_price_changes` gains three NULLABLE tenant-business cells (`unit_amount_minor INTEGER`, `currency TEXT`, `interval TEXT`) per the 2026-11-17 Option A user ruling; verdict-only and legacy rows carry NULL forever)
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
@@ -562,6 +562,9 @@ erDiagram
         TEXT rung_key "NN; the market_template key of the changed rung (identifiers only)"
         TEXT verdict "NN; Save-time verdict class token (mask-only, class-only)"
         TEXT policy_version "NN; the policy/ADR literal the Save ran under"
+        INTEGER unit_amount_minor "NULL (000053); authored override amount, minor units of currency; NULL on legacy and verdict-only rows forever"
+        TEXT currency "NULL (000053); ISO 4217 alpha-3 of the authored override; NULL exactly when unit_amount_minor is NULL"
+        TEXT interval "NULL (000053); authored Price cadence token, closed set {month, year} at the seams; NULL exactly when unit_amount_minor is NULL"
         TIMESTAMPTZ created_at "NN, DEFAULT now()"
     }
     tenant_mint_dedup_ledger {
@@ -741,13 +744,18 @@ DEFAULT 15` is the §7 literal pending the timeout ruling — no other seeds.
   deferred): 000021 adds the missing template table and
   `providers.default_schedule_id`; neither is removed here.
 - `tenant_price_changes` (000052, TKT-316n Stage A; ADR-041f D4 step
-  2): the append-only, audit-like authoring-Save history — never
+  2; 000053, Stage B — 2026-11-17 Option A user ruling): the
+  append-only, audit-like authoring-Save history — never
   UPDATEd, never DELETEd at the application layer; there is no DELETE
   path anywhere in the lane. One row per changed rung per save
   snapshot; `snapshot_id` is the save snapshot identity; `rung_key`
-  is the `public_market_template` key of the changed rung; the row
-  carries identifiers/versions/verdicts only — no amount, currency,
-  cadence, or any value-class cell may ever exist here. AC3 / the
+  is the `public_market_template` key of the changed rung. Since
+  000053 the row MAY carry the tenant's authored override amount
+  (`unit_amount_minor INTEGER NULL`, `currency TEXT NULL`,
+  `interval TEXT NULL` — tenant business data, Option A 2026-11-17;
+  the value-free law still binds `public_market_template` absolutely);
+  rows without authored overrides carry all three cells NULL forever
+  (verdict-only rows, e.g. D13(b) mint-refused markers). AC3 / the
   000052 REVOKEs strip INSERT/UPDATE/DELETE from the PUBLIC
   pseudo-role; the table owner (the D4 Save writer) keeps INSERT.
   Schema is the boundary: no `tenant_id` column, no SQL FKs, no RLS

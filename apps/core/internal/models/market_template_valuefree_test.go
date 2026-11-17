@@ -71,11 +71,30 @@ var marketAmountClassAdmissible = map[string]bool{
 	"price_present": true,
 }
 
+// marketAmountClassAdmissiblePriceChanges is the 000053 carve-out
+// (option A, user ruling 2026-11-17, in-session: 'A'): the TENANT-schema
+// authoring ledger — never the public carriers — may carry the tenant's
+// authored override amounts as tenant business data. The carve-out is
+// exact-name and scoped to the PriceChanges model ONLY; every other
+// carrier (public.market_template, public.mint_outbox,
+// tenant_template.mint_dedup_ledger) keeps the default allowlist
+// unchanged and fails closed on the same bytes. Verdict-only rows keep
+// the three cells NULL forever; nothing else widens.
+var marketAmountClassAdmissiblePriceChanges = map[string]bool{
+	"unit_amount_minor": true,
+	"currency":          true,
+	"interval":          true,
+}
+
 // marketAmountClassViolations returns the offending column names, fail-closed.
 func marketAmountClassViolations(cols []string) []string {
+	return marketAmountClassViolationsAdmissible(cols, marketAmountClassAdmissible)
+}
+
+func marketAmountClassViolationsAdmissible(cols []string, admissible map[string]bool) []string {
 	var out []string
 	for _, c := range cols {
-		if marketAmountClassAdmissible[strings.ToLower(c)] {
+		if admissible[strings.ToLower(c)] {
 			continue
 		}
 		if marketAmountClassPattern.MatchString(c) {
@@ -100,6 +119,11 @@ func TestMarketTemplateValueFree(t *testing.T) {
 			name: "pinned price_changes shape passes",
 			cols: []string{"id", "snapshot_id", "rung_key", "verdict", "policy_version", "created_at"},
 			want: nil,
+		},
+		{
+			name: "000053 authoring cells pass on the PriceChanges carve-out only",
+			cols: []string{"id", "snapshot_id", "rung_key", "verdict", "policy_version", "unit_amount_minor", "currency", "interval", "created_at"},
+			want: []string{"unit_amount_minor", "currency", "interval"},
 		},
 		{
 			name: "pinned mint_outbox shape passes",
@@ -176,11 +200,28 @@ func modelBunColumns(t *testing.T, m any) []string {
 }
 
 func TestMarketTemplateValueFreeModelFieldSets(t *testing.T) {
-	for _, m := range []any{(*MarketTemplate)(nil), (*MintOutbox)(nil), (*PriceChanges)(nil), (*MintDedupLedger)(nil)} {
+	for _, m := range []any{(*MarketTemplate)(nil), (*MintOutbox)(nil), (*MintDedupLedger)(nil)} {
 		cols := modelBunColumns(t, m)
 		if v := marketAmountClassViolations(cols); len(v) != 0 {
 			t.Errorf("model %T carries amount-class cells %v — value-free violation (ADR-041f S2, ADR-012d D-1)", m, v)
 		}
+	}
+	// PriceChanges is the one carrier the 2026-11-17 Option A ruling
+	// narrows for: the 000053 cells are admissible there ONLY (tenant
+	// business data) — and nothing else joins the admissible set.
+	pcAdmissible := map[string]bool{
+		"unit_amount_minor": true,
+		"currency":          true,
+		"interval":          true,
+	}
+	pcCols := modelBunColumns(t, (*PriceChanges)(nil))
+	if v := marketAmountClassViolationsAdmissible(pcCols, pcAdmissible); len(v) != 0 {
+		t.Errorf("model %T carries amount-class cells %v beyond the 000053 carve-out — value-free violation (ADR-041f S2, ADR-012d D-1; option A 2026-11-17)", (*PriceChanges)(nil), v)
+	}
+	// The default allowlist must still fail the 000053 cells — the
+	// carve-out never leaks into the default gate.
+	if v := marketAmountClassViolations(pcCols); len(v) != 3 {
+		t.Errorf("default value-free allowlist on PriceChanges = %v, want exactly the three 2026-11-17 000053 cells", v)
 	}
 }
 
@@ -443,16 +484,21 @@ func TestMarketTemplateValueFreeOnScratchVenue(t *testing.T) {
 
 	upSQL := marketCatalogueMigrationSQL(t, "000052_market_catalogue.up.sql")
 	downSQL := marketCatalogueMigrationSQL(t, "000052_market_catalogue.down.sql")
+	extUpSQL := marketCatalogueMigrationSQL(t, "000053_price_overrides_extend.up.sql")
+	extDownSQL := marketCatalogueMigrationSQL(t, "000053_price_overrides_extend.down.sql")
 
-	// Apply the up migration; all four tables must now exist with the pinned shape.
+	// Apply the up migrations; all four tables must now exist with the pinned shape.
 	if _, err := db.ExecContext(ctx, upSQL); err != nil {
 		t.Fatalf("apply 000052 up migration: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, extUpSQL); err != nil {
+		t.Fatalf("apply 000053 up migration: %v", err)
 	}
 
 	wantCols := map[string][]string{
 		"public.market_template":            {"key", "type", "persona", "lifecycle", "price_present"},
 		"public.mint_outbox":                {"id", "subject", "payload", "snapshot_uuid", "pub_at", "created_at"},
-		"tenant_template.price_changes":     {"id", "snapshot_id", "rung_key", "verdict", "policy_version", "created_at"},
+		"tenant_template.price_changes":     {"id", "snapshot_id", "rung_key", "verdict", "policy_version", "created_at", "unit_amount_minor", "currency", "interval"},
 		"tenant_template.mint_dedup_ledger": {"snapshot_uuid", "kind", "item_token", "digest", "created_at"},
 	}
 	for table, want := range wantCols {
@@ -460,6 +506,16 @@ func TestMarketTemplateValueFreeOnScratchVenue(t *testing.T) {
 		cols := marketCatalogueTableColumns(t, ctx, db, schema, name)
 		if strings.Join(cols, ",") != strings.Join(want, ",") {
 			t.Fatalf("%s columns = %v, want exactly %v (value-free pin)", table, cols, want)
+		}
+		if table == "tenant_template.price_changes" {
+			// The 000053 option A carve-out: the tenant-business amount
+			// cells are admissible on this carrier ONLY; everything else
+			// on it still fails closed under the default-class gate plus
+			// this carrier's exact-name carve-out.
+			if v := marketAmountClassViolationsAdmissible(cols, marketAmountClassAdmissiblePriceChanges); len(v) != 0 {
+				t.Fatalf("value-free gate (option A carve-out) REJECTED the real schema %s: offending cells %v", table, v)
+			}
+			continue
 		}
 		if v := marketAmountClassViolations(cols); len(v) != 0 {
 			t.Fatalf("value-free gate REJECTED the real schema %s: offending cells %v", table, v)
@@ -540,7 +596,8 @@ func TestMarketTemplateValueFreeOnScratchVenue(t *testing.T) {
 		t.Fatalf("public.market_template columns after fixture drop = %v, want the pinned shape %q", cols, wantTemplate)
 	}
 
-	// Rollback: down.sql drops the four objects; up.sql re-creates and re-seeds.
+	// Rollback: 000053 down drops the three cells; 000052 down drops the
+	// four objects; a full down+up round trip reseeds exactly twelve.
 	for _, obj := range []string{"tenant_template.mint_dedup_ledger", "tenant_template.price_changes", "public.mint_outbox", "public.market_template"} {
 		var reg *string
 		if err := db.QueryRowContext(ctx, `SELECT to_regclass($1)::text`, obj).Scan(&reg); err != nil {
@@ -549,6 +606,16 @@ func TestMarketTemplateValueFreeOnScratchVenue(t *testing.T) {
 		if reg == nil {
 			t.Fatalf("%s missing after up migration", obj)
 		}
+	}
+	if _, err := db.ExecContext(ctx, extDownSQL); err != nil {
+		t.Fatalf("apply 000053 down migration: %v", err)
+	}
+	extCols := marketCatalogueTableColumns(t, ctx, db, "tenant_template", "price_changes")
+	if strings.Join(extCols, ",") != "id,snapshot_id,rung_key,verdict,policy_version,created_at" {
+		t.Fatalf("tenant_template.price_changes columns after 000053 down = %v, want the pre-000053 six-cell shape", extCols)
+	}
+	if _, err := db.ExecContext(ctx, extUpSQL); err != nil {
+		t.Fatalf("re-apply 000053 up migration: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, downSQL); err != nil {
 		t.Fatalf("apply 000052 down migration: %v", err)
@@ -564,6 +631,9 @@ func TestMarketTemplateValueFreeOnScratchVenue(t *testing.T) {
 	}
 	if _, err := db.ExecContext(ctx, upSQL); err != nil {
 		t.Fatalf("re-apply 000052 up migration after down: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, extUpSQL); err != nil {
+		t.Fatalf("re-apply 000053 up migration after down+up: %v", err)
 	}
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM public.market_template`).Scan(&count); err != nil {
 		t.Fatalf("count seed rows after down+up round trip: %v", err)
