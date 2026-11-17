@@ -1654,9 +1654,9 @@ func TestVenueMintDedupPreInsertFlow(t *testing.T) {
 	// Fixture authored rows: consumer-pro month+year, guardian-solo month.
 	snapshot := uuid.New()
 	fixture := []models.PriceChanges{
-		{SnapshotID: snapshot, RungKey: "consumer-pro", Verdict: "saved", PolicyVersion: "tenant-market/v1", UnitAmountMinor: i32(1500), Currency: strptr("usd"), Interval: strptr("month"), CreatedAt: time.Now().UTC()},
-		{SnapshotID: snapshot, RungKey: "consumer-pro", Verdict: "saved", PolicyVersion: "tenant-market/v1", UnitAmountMinor: i32(15000), Currency: strptr("usd"), Interval: strptr("year"), CreatedAt: time.Now().UTC()},
-		{SnapshotID: snapshot, RungKey: "guardian-solo", Verdict: "saved", PolicyVersion: "tenant-market/v1", UnitAmountMinor: i32(800), Currency: strptr("usd"), Interval: strptr("month"), CreatedAt: time.Now().UTC()},
+		{SnapshotID: snapshot, RungKey: "consumer-pro", Verdict: "saved", PolicyVersion: "tenant-market/v1", UnitAmountMinor: i32(1500), Currency: strptr("USD"), Interval: strptr("month"), CreatedAt: time.Now().UTC()},
+		{SnapshotID: snapshot, RungKey: "consumer-pro", Verdict: "saved", PolicyVersion: "tenant-market/v1", UnitAmountMinor: i32(15000), Currency: strptr("USD"), Interval: strptr("year"), CreatedAt: time.Now().UTC()},
+		{SnapshotID: snapshot, RungKey: "guardian-solo", Verdict: "saved", PolicyVersion: "tenant-market/v1", UnitAmountMinor: i32(800), Currency: strptr("USD"), Interval: strptr("month"), CreatedAt: time.Now().UTC()},
 	}
 	for _, row := range fixture {
 		r := row

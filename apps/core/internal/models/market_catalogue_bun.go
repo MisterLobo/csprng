@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -106,12 +107,16 @@ type MarketTemplate struct {
 type MintOutbox struct {
 	bun.BaseModel `bun:"table:public.mint_outbox"`
 
-	ID           uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
-	Subject      string     `bun:"subject,notnull,type:text"`
-	Payload      []byte     `bun:"payload,notnull,type:jsonb"`
-	SnapshotUUID uuid.UUID  `bun:"snapshot_uuid,notnull,unique,type:uuid"`
-	PubAt        *time.Time `bun:"pub_at,nullzero"`
-	CreatedAt    time.Time  `bun:"created_at,notnull,default:now()"`
+	ID      uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
+	Subject string    `bun:"subject,notnull,type:text"`
+	// json.RawMessage (not []byte): bun inlines []byte into a jsonb column
+	// as a base64 STRING literal, never the object (TKT-316n fix lane;
+	// measured 2026-11-17). RawMessage rides bun's appendJSONRawMessageValue
+	// — the literal object, byte-exact, no cast needed.
+	Payload      json.RawMessage `bun:"payload,notnull,type:jsonb"`
+	SnapshotUUID uuid.UUID       `bun:"snapshot_uuid,notnull,unique,type:uuid"`
+	PubAt        *time.Time      `bun:"pub_at,nullzero"`
+	CreatedAt    time.Time       `bun:"created_at,notnull,default:now()"`
 }
 
 // PriceChanges is tenant.price_changes — the append-only, audit-like

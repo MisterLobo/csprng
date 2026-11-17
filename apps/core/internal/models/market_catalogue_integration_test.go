@@ -290,7 +290,7 @@ func TestMarketCatalogueModelRoundTrip(t *testing.T) {
 	now := time.Now().UTC()
 	outbox := MintOutbox{
 		Subject:      "marketplace.test.mint",
-		Payload:      payload,
+		Payload:      json.RawMessage(payload),
 		SnapshotUUID: snapshot,
 		CreatedAt:    now,
 	}
@@ -304,7 +304,18 @@ func TestMarketCatalogueModelRoundTrip(t *testing.T) {
 	if gotOutbox.Subject != "marketplace.test.mint" || gotOutbox.SnapshotUUID != snapshot {
 		t.Fatalf("mint_outbox round trip drifted: subject=%q snapshot=%s", gotOutbox.Subject, gotOutbox.SnapshotUUID)
 	}
-	dup := MintOutbox{Subject: "marketplace.test.mint", Payload: payload, SnapshotUUID: snapshot, CreatedAt: now}
+	// Bun-insert round trip must land payload as a JSONB object, never a
+	// base64 string (TKT-316n fix lane): payload::text is the literal
+	// object with keys.
+	var payloadText string
+	if err := publicDB.QueryRowContext(ctx, `SELECT payload::text FROM public.mint_outbox WHERE snapshot_uuid = ?`, snapshot).Scan(&payloadText); err != nil {
+		t.Fatalf("select payload::text: %v", err)
+	}
+	wantPayload := `{"snapshot_uuid": "` + snapshot.String() + `"}`
+	if payloadText != wantPayload {
+		t.Fatalf("mint_outbox payload::text = %q, want the literal object %q (with keys, not a base64 string)", payloadText, wantPayload)
+	}
+	dup := MintOutbox{Subject: "marketplace.test.mint", Payload: json.RawMessage(payload), SnapshotUUID: snapshot, CreatedAt: now}
 	if _, err := publicDB.NewInsert().Model(&dup).Exec(ctx); err == nil {
 		t.Fatal("duplicate snapshot_uuid insert succeeded — UNIQUE(snapshot_uuid) must refuse it")
 	}
