@@ -9,8 +9,8 @@
 //   2. PubkeyEndpoint_RefusesWhenAssertionGateFails — the edge assertion
 //      gate refuses (session bound to another tenant) ⇒ 404 Generic404,
 //      the backend is never called.
-//   3. WrapEndpoint_InvalidNonceLength_RefusesWith400 —
-//      `nonce: [0,0]` (not a 12-byte base64 string) ⇒ 400 with the
+//   3. WrapEndpoint_ThreeKeyBody_RefusesWith400 —
+//      `{ct, nonce, wrap_kid}` (a leftover nonce key) ⇒ 400 with the
 //      sibling's frozen `validation_failed` envelope verbatim; the body
 //      never reaches core (backend.calls == 0).
 //   4. WrapEndpoint_ReplayOverwritesByCompositeKey — re-posting the same
@@ -47,7 +47,7 @@ using Xunit;
 namespace CsPrng.Ops.Tests;
 
 /// <summary>One stored wrap row (the stub's composite-key cell semantics).</summary>
-public sealed record StoredWrapRow(string Tid, string WrapKid, byte[] Nonce, byte[] Ct, string Scope);
+public sealed record StoredWrapRow(string Tid, string WrapKid, byte[] Ct, string Scope);
 
 /// <summary>
 /// Stub market-wrap backend: canned bytes + call recording + in-memory
@@ -68,7 +68,7 @@ public sealed class StubMarketWrapBackend : IPubkeyBackend, IMarketWrapBackend
     public Exception? StoreFailure { get; set; }
 
     public List<(string Slug, ForwardContext? Ctx)> PubkeyCalls { get; } = new();
-    public List<(string Slug, string WrapKid, byte[] Nonce, byte[] Ct, ForwardContext? Ctx)> StoreCalls { get; } = new();
+    public List<(string Slug, string WrapKid, byte[] Ct, ForwardContext? Ctx)> StoreCalls { get; } = new();
 
     /// <summary>The in-memory cells, keyed by (tid, wrap_kid) — the composite PRIMARY KEY backstop.</summary>
     public Dictionary<(string Tid, string WrapKid), StoredWrapRow> Rows { get; } = new();
@@ -100,17 +100,16 @@ public sealed class StubMarketWrapBackend : IPubkeyBackend, IMarketWrapBackend
         CancellationToken cancellationToken,
         string slug,
         string wrapKid,
-        byte[] nonce,
         byte[] ct,
         ForwardContext? ctx = null)
     {
-        StoreCalls.Add((slug, wrapKid, nonce, ct, ctx));
+        StoreCalls.Add((slug, wrapKid, ct, ctx));
         if (StoreFailure is not null)
         {
             throw StoreFailure;
         }
         // Composite-key replace: same (tid, wrap_kid) overwrites byte-for-byte.
-        Rows[(StubTid, wrapKid)] = new StoredWrapRow(StubTid, wrapKid, nonce, ct, "tenant_market");
+        Rows[(StubTid, wrapKid)] = new StoredWrapRow(StubTid, wrapKid, ct, "tenant_market");
         return Task.FromResult(new MarketWrapStoreResult(true, wrapKid));
     }
 }
@@ -192,7 +191,6 @@ public sealed class MarketWrapEndpointsTests : IClassFixture<WebApplicationFacto
     private static object ValidWrapBody() => new
     {
         ct = Convert.ToBase64String(Enumerable.Repeat((byte)0xCD, 48).ToArray()),
-        nonce = Convert.ToBase64String(new byte[12]),
         wrap_kid = WrapKid,
     };
 
@@ -241,20 +239,22 @@ public sealed class MarketWrapEndpointsTests : IClassFixture<WebApplicationFacto
         Console.WriteLine($"Passed {nameof(PubkeyEndpoint_RefusesWhenAssertionGateFails)}");
     }
 
-    // ---------- (3) invalid nonce ⇒ 400 validation_failed ------------------
+    // ---------- (3) three-key body (leftover nonce) ⇒ 400 validation_failed ---
 
     [Fact]
-    public async Task WrapEndpoint_InvalidNonceLength_RefusesWith400()
+    public async Task WrapEndpoint_ThreeKeyBody_RefusesWith400()
     {
         _stub.Reset();
         var session = TenantSession("acme");
         using var client = CreateEdgeClient();
         var request = WithTenantSession(WrapRequest("acme"), session, TenantHost);
-        // nonce as a JSON number array ([0,0]) — not a 12-byte base64 string.
+        // ct + wrap_kid + a leftover nonce key — the POST body is exactly
+        // two keys at HEAD (user ruling 2026-11-18); unknown keys are
+        // refused fail-closed, even a well-formed leftover nonce.
         request.Content = JsonContent.Create(new
         {
             ct = Convert.ToBase64String(Enumerable.Repeat((byte)0xCD, 48).ToArray()),
-            nonce = new[] { 0, 0 },
+            nonce = Convert.ToBase64String(new byte[12]),
             wrap_kid = WrapKid,
         });
 
@@ -269,7 +269,7 @@ public sealed class MarketWrapEndpointsTests : IClassFixture<WebApplicationFacto
         Assert.Equal("validation failed", body.RootElement.GetProperty("message").GetString());
         Assert.True(body.RootElement.GetProperty("request_id").GetString() is { Length: > 0 });
         Assert.Empty(_stub.StoreCalls);
-        Console.WriteLine($"Passed {nameof(WrapEndpoint_InvalidNonceLength_RefusesWith400)}");
+        Console.WriteLine($"Passed {nameof(WrapEndpoint_ThreeKeyBody_RefusesWith400)}");
     }
 
     // ---------- (4) re-paste overwrites by composite key -------------------
@@ -281,8 +281,6 @@ public sealed class MarketWrapEndpointsTests : IClassFixture<WebApplicationFacto
         var session = TenantSession("acme");
         using var client = CreateEdgeClient();
 
-        var nonce1 = new byte[12];
-        var nonce2 = Enumerable.Repeat((byte)0xFF, 12).ToArray();
         var ct1 = Enumerable.Repeat((byte)0x0A, 32).ToArray();
         var ct2 = Enumerable.Repeat((byte)0x0B, 32).ToArray();
 
@@ -291,7 +289,6 @@ public sealed class MarketWrapEndpointsTests : IClassFixture<WebApplicationFacto
         first.Content = JsonContent.Create(new
         {
             ct = Convert.ToBase64String(ct1),
-            nonce = Convert.ToBase64String(nonce1),
             wrap_kid = WrapKid,
         });
         var firstResponse = await client.SendAsync(first);
@@ -304,12 +301,12 @@ public sealed class MarketWrapEndpointsTests : IClassFixture<WebApplicationFacto
             Assert.Equal(2, firstBody.RootElement.EnumerateObject().Count());
         }
 
-        // Re-paste under the same wrap_kid (same intent) with fresh bytes.
+        // Re-paste under the same wrap_kid (same intent) with fresh bytes
+        // (RSA-OAEP-SHA256 is randomized — a fresh ct per paste).
         var second = WithTenantSession(WrapRequest("acme"), session, TenantHost);
         second.Content = JsonContent.Create(new
         {
             ct = Convert.ToBase64String(ct2),
-            nonce = Convert.ToBase64String(nonce2),
             wrap_kid = WrapKid,
         });
         var secondResponse = await client.SendAsync(second);
@@ -325,7 +322,6 @@ public sealed class MarketWrapEndpointsTests : IClassFixture<WebApplicationFacto
         Assert.Equal(2, _stub.StoreCalls.Count);
         Assert.Single(_stub.Rows); // composite key dedups
         var row = _stub.Rows[(StubMarketWrapBackend.StubTid, WrapKid)];
-        Assert.Equal(nonce2, row.Nonce);
         Assert.Equal(ct2, row.Ct);
         Assert.NotEqual(ct1, row.Ct);
         Assert.Equal("tenant_market", row.Scope);

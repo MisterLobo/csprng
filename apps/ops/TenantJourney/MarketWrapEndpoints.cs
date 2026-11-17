@@ -109,17 +109,18 @@ public interface IPubkeyBackend
 public interface IMarketWrapBackend
 {
     /// <summary>
-    /// Stores the opaque wrap cell. <paramref name="nonce"/> is exactly 12
-    /// bytes (GCM96); <paramref name="ct"/> is the browser-wrapped
-    /// ciphertext, never inspected; <paramref name="wrapKid"/> is the
-    /// caller-minted full kid. Re-posting the same (tid, wrap_kid)
-    /// overwrites byte-for-byte at core.
+    /// Stores the opaque wrap cell. <paramref name="ct"/> is the
+    /// browser-wrapped ciphertext (a direct RSA-OAEP-SHA256 wrap of the
+    /// restricted-key plaintext against the Transit exported public half;
+    /// user ruling 2026-11-18), never inspected; <paramref name="wrapKid"/>
+    /// is the caller-minted full kid. Re-posting the same (tid, wrap_kid)
+    /// overwrites byte-for-byte at core. No nonce rides this wire — OAEP is
+    /// randomized, so every paste yields a fresh ct by construction.
     /// </summary>
     Task<MarketWrapStoreResult> StoreMarketWrap(
         CancellationToken cancellationToken,
         string slug,
         string wrapKid,
-        byte[] nonce,
         byte[] ct,
         ForwardContext? ctx = null);
 }
@@ -188,13 +189,12 @@ public sealed class MarketWrapGrpcBackend : IPubkeyBackend, IMarketWrapBackend, 
     public static Proto.ExportMarketPubkeyRequest BuildExportRequest(string slug) =>
         new() { TenantSlug = slug };
 
-    /// <summary>The exact outbound store request (slug, kid, nonce, ct; scope stays the server's constant).</summary>
-    public static Proto.StoreMarketWrapRequest BuildStoreRequest(string slug, string wrapKid, byte[] nonce, byte[] ct) =>
+    /// <summary>The exact outbound store request (slug, kid, ct; scope stays the server's constant).</summary>
+    public static Proto.StoreMarketWrapRequest BuildStoreRequest(string slug, string wrapKid, byte[] ct) =>
         new()
         {
             TenantSlug = slug,
             WrapKid = wrapKid,
-            Nonce = Google.Protobuf.ByteString.CopyFrom(nonce),
             Ct = Google.Protobuf.ByteString.CopyFrom(ct),
         };
 
@@ -213,14 +213,13 @@ public sealed class MarketWrapGrpcBackend : IPubkeyBackend, IMarketWrapBackend, 
             .ConfigureAwait(false);
         // The DER bytes ride the wire verbatim — never re-serialized,
         // never logged.
-        return response.PublicKeyDerX25519OrRsa.ToByteArray();
+        return response.PublicKeyDer.ToByteArray();
     }
 
     public async Task<MarketWrapStoreResult> StoreMarketWrap(
         CancellationToken cancellationToken,
         string slug,
         string wrapKid,
-        byte[] nonce,
         byte[] ct,
         ForwardContext? ctx = null)
     {
@@ -230,7 +229,7 @@ public sealed class MarketWrapGrpcBackend : IPubkeyBackend, IMarketWrapBackend, 
             cancellationToken: cancellationToken);
 
         var response = await _client
-            .StoreMarketWrapAsync(BuildStoreRequest(slug, wrapKid, nonce, ct), callOptions)
+            .StoreMarketWrapAsync(BuildStoreRequest(slug, wrapKid, ct), callOptions)
             .ConfigureAwait(false);
         return new MarketWrapStoreResult(response.Stored, response.WrapKid);
     }
@@ -422,19 +421,19 @@ public static class MarketWrapEndpoints
 
     /// <summary>
     /// Validates the wrap body (pinned bounds): object; exactly the keys
-    /// ct/nonce/wrap_kid (unknown keys refused, fail-closed); nonce
-    /// exactly 12 bytes (base64 in JSON); ct non-empty, at most 65536
-    /// bytes (base64 in JSON); wrap_kid the pinned kid grammar. The
-    /// scope cell is never client-supplied — the server pins the
-    /// constant. Unknown keys refused (fail-closed).
+    /// ct/wrap_kid (unknown keys refused, fail-closed); ct non-empty, at
+    /// most 65536 bytes (base64 in JSON); wrap_kid the pinned kid grammar.
+    /// The client wraps the restricted-key plaintext with a direct
+    /// RSA-OAEP-SHA256 against the Transit exported public half (user
+    /// ruling 2026-11-18) — no AES-256-GCM, no HKDF, no nonce by
+    /// construction. The scope cell is never client-supplied — the server
+    /// pins the constant. Unknown keys refused (fail-closed).
     /// </summary>
     private static bool TryValidateWrap(
         JsonElement body,
-        out byte[]? nonce,
         out byte[]? ct,
         out string? wrapKid)
     {
-        nonce = null;
         ct = null;
         wrapKid = null;
 
@@ -445,16 +444,12 @@ public static class MarketWrapEndpoints
 
         foreach (var property in body.EnumerateObject())
         {
-            if (property.Name is not ("ct" or "nonce" or "wrap_kid"))
+            if (property.Name is not ("ct" or "wrap_kid"))
             {
                 return false;
             }
         }
 
-        if (!TryGetBase64(body, "nonce", exactLength: 12, maxLength: 12, out var nonceBytes))
-        {
-            return false;
-        }
         if (!TryGetBase64(body, "ct", exactLength: null, maxLength: 65536, out var ctBytes))
         {
             return false;
@@ -464,7 +459,6 @@ public static class MarketWrapEndpoints
             return false;
         }
 
-        nonce = nonceBytes;
         ct = ctBytes;
         wrapKid = kid;
         return true;
@@ -557,7 +551,7 @@ public static class MarketWrapEndpoints
             return FailValidation(requestId);
         }
 
-        if (!TryValidateWrap(body.Value, out var nonce, out var ct, out var wrapKid))
+        if (!TryValidateWrap(body.Value, out var ct, out var wrapKid))
         {
             // Mask-only refusal row: never the envelope body, never field values.
             logger.LogInformation(
@@ -575,7 +569,6 @@ public static class MarketWrapEndpoints
                 context.RequestAborted,
                 slug,
                 wrapKid!,
-                nonce!,
                 ct!,
                 ctx).ConfigureAwait(false);
         }
