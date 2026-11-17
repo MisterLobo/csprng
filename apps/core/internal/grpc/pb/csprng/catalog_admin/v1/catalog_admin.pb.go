@@ -225,16 +225,16 @@ func (x *ExportMarketPubkeyRequest) GetTenantSlug() string {
 
 // ExportMarketPubkeyResponse carries the public half of the tenant market
 // KEK and the full kid it belongs to. `kid` is the byte-exact kid grammar
-// `tenant/<tid>/kek/market/v{n}`; `public_key_der_x25519_or_rsa` is the
-// DER (PKIX) bytes of the public key — whichever underlying Transit key
-// type yields at HEAD (Transit at HEAD carries no x25519 type; RSA keys
-// serve their PKIX DER here). Never any private-voiced material.
+// `tenant/<tid>/kek/market/v{n}`; `public_key_der` is the DER (PKIX) bytes
+// of the public key — Transit KEK pinned `rsa-4096` at dispatch 2026-11-18
+// (x25519 struck: not a Transit-expressible type; public-half-wrap types
+// are rsa-* only, OAEP-SHA256). Never any private-voiced material.
 type ExportMarketPubkeyResponse struct {
-	state                   protoimpl.MessageState `protogen:"open.v1"`
-	Kid                     string                 `protobuf:"bytes,1,opt,name=kid,proto3" json:"kid,omitempty"`
-	PublicKeyDerX25519OrRsa []byte                 `protobuf:"bytes,2,opt,name=public_key_der_x25519_or_rsa,json=publicKeyDerX25519OrRsa,proto3" json:"public_key_der_x25519_or_rsa,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kid           string                 `protobuf:"bytes,1,opt,name=kid,proto3" json:"kid,omitempty"`
+	PublicKeyDer  []byte                 `protobuf:"bytes,2,opt,name=public_key_der,json=publicKeyDer,proto3" json:"public_key_der,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ExportMarketPubkeyResponse) Reset() {
@@ -274,26 +274,28 @@ func (x *ExportMarketPubkeyResponse) GetKid() string {
 	return ""
 }
 
-func (x *ExportMarketPubkeyResponse) GetPublicKeyDerX25519OrRsa() []byte {
+func (x *ExportMarketPubkeyResponse) GetPublicKeyDer() []byte {
 	if x != nil {
-		return x.PublicKeyDerX25519OrRsa
+		return x.PublicKeyDer
 	}
 	return nil
 }
 
 // StoreMarketWrapRequest carries ONLY the opaque wrap cell. Tenancy is
 // resolved from the directory row server-side (active, non-deleted);
-// there is no tenant_id field on this wire by decision. `scope` is
-// pinned to the literal `tenant_market` (never an enum until a
-// dispatch ruling widens it); the value is decided by the server, never
-// by the client. The kid grammar is `tenant/<tid>/kek/market/v{n}`;
-// the kid's tid MUST equal the resolved row's tid. Integrity is decided
-// by the server after Transit could-knows, never by the client.
+// there is no tenant_id field on this wire by decision. `ct` is the
+// direct RSA-OAEP-SHA256 wrap of the restricted-key plaintext against
+// the tenant's Transit exported public half (dispatch ruling 2026-11-18;
+// no AES-256-GCM, no HKDF, no CEK, no nonce). `scope` is pinned to the
+// literal `tenant_market` (never an enum until a dispatch ruling widens
+// it); the value is decided by the server, never by the client. The kid
+// grammar is `tenant/<tid>/kek/market/v{n}`; the kid's tid MUST equal
+// the resolved row's tid. Integrity is decided by the server after
+// Transit could-knows, never by the client.
 type StoreMarketWrapRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TenantSlug    string                 `protobuf:"bytes,1,opt,name=tenant_slug,json=tenantSlug,proto3" json:"tenant_slug,omitempty"`
 	WrapKid       string                 `protobuf:"bytes,2,opt,name=wrap_kid,json=wrapKid,proto3" json:"wrap_kid,omitempty"`
-	Nonce         []byte                 `protobuf:"bytes,3,opt,name=nonce,proto3" json:"nonce,omitempty"`
 	Ct            []byte                 `protobuf:"bytes,4,opt,name=ct,proto3" json:"ct,omitempty"`
 	Scope         string                 `protobuf:"bytes,5,opt,name=scope,proto3" json:"scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -342,13 +344,6 @@ func (x *StoreMarketWrapRequest) GetWrapKid() string {
 		return x.WrapKid
 	}
 	return ""
-}
-
-func (x *StoreMarketWrapRequest) GetNonce() []byte {
-	if x != nil {
-		return x.Nonce
-	}
-	return nil
 }
 
 func (x *StoreMarketWrapRequest) GetCt() []byte {
@@ -524,17 +519,16 @@ const file_csprng_catalog_admin_v1_catalog_admin_proto_rawDesc = "" +
 	"\x0fidempotency_key\x18\x04 \x01(\fR\x0eidempotencyKey\"<\n" +
 	"\x19ExportMarketPubkeyRequest\x12\x1f\n" +
 	"\vtenant_slug\x18\x01 \x01(\tR\n" +
-	"tenantSlug\"m\n" +
+	"tenantSlug\"T\n" +
 	"\x1aExportMarketPubkeyResponse\x12\x10\n" +
-	"\x03kid\x18\x01 \x01(\tR\x03kid\x12=\n" +
-	"\x1cpublic_key_der_x25519_or_rsa\x18\x02 \x01(\fR\x17publicKeyDerX25519OrRsa\"\x90\x01\n" +
+	"\x03kid\x18\x01 \x01(\tR\x03kid\x12$\n" +
+	"\x0epublic_key_der\x18\x02 \x01(\fR\fpublicKeyDer\"\x87\x01\n" +
 	"\x16StoreMarketWrapRequest\x12\x1f\n" +
 	"\vtenant_slug\x18\x01 \x01(\tR\n" +
 	"tenantSlug\x12\x19\n" +
-	"\bwrap_kid\x18\x02 \x01(\tR\awrapKid\x12\x14\n" +
-	"\x05nonce\x18\x03 \x01(\fR\x05nonce\x12\x0e\n" +
+	"\bwrap_kid\x18\x02 \x01(\tR\awrapKid\x12\x0e\n" +
 	"\x02ct\x18\x04 \x01(\fR\x02ct\x12\x14\n" +
-	"\x05scope\x18\x05 \x01(\tR\x05scope\"L\n" +
+	"\x05scope\x18\x05 \x01(\tR\x05scopeJ\x04\b\x03\x10\x04R\x05nonce\"L\n" +
 	"\x17StoreMarketWrapResponse\x12\x16\n" +
 	"\x06stored\x18\x01 \x01(\bR\x06stored\x12\x19\n" +
 	"\bwrap_kid\x18\x02 \x01(\tR\awrapKid\"\xc1\x01\n" +

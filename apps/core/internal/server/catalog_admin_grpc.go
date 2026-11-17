@@ -373,24 +373,26 @@ var errMarketKekAbsent = errors.New("openbao: market kek absent or carries no pu
 
 // marketWrapUpsertSQL is the opaque-cell upsert. The backstop is the
 // cell's PRIMARY KEY (tid, wrap_kid): a re-paste under the same intent
-// reuses the kid and overwrites byte-for-byte (nonce/ct are never reused
-// across pastes). created_at rides `now()` on both insert and update —
-// byte-preserve restart semantics. The scope literal is the server's
-// constant, never a bound parameter.
+// reuses the kid and overwrites byte-for-byte (the ct is the direct
+// RSA-OAEP-SHA256 wrap against the tenant Transit public half; OAEP is
+// randomised — a re-paste never reproduces a ct). created_at rides
+// `now()` on both insert and update. The scope literal is the server's
+// constant, never a bound parameter. 000055 drops the retired `nonce`
+// column from 000054's shape.
 const marketWrapUpsertSQL = `
-INSERT INTO market_wrapped_api_key (tid, wrap_kid, nonce, ct, scope, created_at)
-VALUES (?, ?, ?, ?, 'tenant_market', now())
+INSERT INTO market_wrapped_api_key (tid, wrap_kid, ct, scope, created_at)
+VALUES (?, ?, ?, 'tenant_market', now())
 ON CONFLICT (tid, wrap_kid) DO UPDATE
-SET nonce = EXCLUDED.nonce, ct = EXCLUDED.ct, scope = EXCLUDED.scope, created_at = now()
-RETURNING tid, wrap_kid, nonce, ct, scope, created_at`
+SET ct = EXCLUDED.ct, scope = EXCLUDED.scope, created_at = now()
+RETURNING tid, wrap_kid, ct, scope, created_at`
 
 // marketWrappedAPIKeyCell is one opaque cell. TID/WrapKid identify;
-// Nonce/CT are browser-side AES-256-GCM material the server never
-// decodes; Scope is the server constant.
+// CT is the browser-side RSA-OAEP-SHA256 wrap of the restricted-key
+// plaintext against the tenant Transit public half — the server never
+// decodes, verifies, or inspects it; Scope is the server constant.
 type marketWrappedAPIKeyCell struct {
 	TID       uuid.UUID
 	WrapKid   string
-	Nonce     []byte
 	CT        []byte
 	Scope     string
 	CreatedAt time.Time
@@ -487,8 +489,8 @@ func marketWrapKeysReadFromEnv(ctx context.Context, keysPath string) (map[string
 // handle, RETURNING the stored row.
 func upsertMarketWrapCell(ctx context.Context, db *bun.DB, cell marketWrappedAPIKeyCell) (marketWrappedAPIKeyCell, error) {
 	var out marketWrappedAPIKeyCell
-	err := db.NewRaw(marketWrapUpsertSQL, cell.TID, cell.WrapKid, cell.Nonce, cell.CT).
-		Scan(ctx, &out.TID, &out.WrapKid, &out.Nonce, &out.CT, &out.Scope, &out.CreatedAt)
+	err := db.NewRaw(marketWrapUpsertSQL, cell.TID, cell.WrapKid, cell.CT).
+		Scan(ctx, &out.TID, &out.WrapKid, &out.CT, &out.Scope, &out.CreatedAt)
 	if err != nil {
 		return marketWrappedAPIKeyCell{}, fmt.Errorf("market wrap cell upsert: %w", err)
 	}
@@ -549,16 +551,16 @@ func (s *CatalogAdminGRPCServer) ExportMarketPubkey(ctx context.Context, req *ca
 	}
 	kid := fmt.Sprintf("tenant/%s/kek/market/v%d", tid.String(), best)
 	return &catalogadminv1.ExportMarketPubkeyResponse{
-		Kid:                     kid,
-		PublicKeyDerX25519OrRsa: block.Bytes,
+		Kid:          kid,
+		PublicKeyDer: block.Bytes,
 	}, nil
 }
 
 // StoreMarketWrap upserts the opaque wrap cell by the caller-minted kid.
-// Boundary validation is shape-only (12-byte nonce, non-empty ct bounded
-// at 64 KiB, kid grammar + kid-tid bound to the ROW's tid); the server
-// pins scope=tenant_market. The cell is never decoded, never logged,
-// never returned. Re-paste overwrites byte-for-byte; the backstop is the
+// Boundary validation is shape-only (non-empty ct bounded at 64 KiB, kid
+// grammar + kid-tid bound to the ROW's tid); the server pins
+// scope=tenant_market. The cell is never decoded, never logged, never
+// returned. Re-paste overwrites byte-for-byte; the backstop is the
 // (tid, wrap_kid) PRIMARY KEY — there is no idempotency key on this
 // wire.
 func (s *CatalogAdminGRPCServer) StoreMarketWrap(ctx context.Context, req *catalogadminv1.StoreMarketWrapRequest) (*catalogadminv1.StoreMarketWrapResponse, error) {
@@ -575,10 +577,6 @@ func (s *CatalogAdminGRPCServer) StoreMarketWrap(ctx context.Context, req *catal
 	ch, err := s.marketWrapResolveTenant(ctx, slug)
 	if err != nil {
 		return nil, err
-	}
-	nonce := req.GetNonce()
-	if len(nonce) != 12 {
-		return nil, status.Error(codes.InvalidArgument, "catalog admin: invalid request")
 	}
 	ct := req.GetCt()
 	if len(ct) == 0 || len(ct) > marketWrapMaxCTBytes {
@@ -604,7 +602,6 @@ func (s *CatalogAdminGRPCServer) StoreMarketWrap(ctx context.Context, req *catal
 	cell := marketWrappedAPIKeyCell{
 		TID:     ch.TenantID,
 		WrapKid: kid,
-		Nonce:   nonce,
 		CT:      ct,
 		Scope:   marketWrapScope,
 	}

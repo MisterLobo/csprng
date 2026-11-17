@@ -280,15 +280,17 @@ type MintDedupLedger struct {
 // never logs, and never verifies; AAD (at Transit) is the full kid
 // byte-exact — this table never even sees the plaintext.
 //
-// Envelope contract (TKT-316r file pins; security ruling 2026-11-17):
+// Envelope contract (TKT-316r file pins; security ruling 2026-11-17, trued 2026-11-18):
 // the tenant uploads the restricted key from the browser **wrapped
-// against its own tenant's OpenBao Transit public half**; the server
-// writes ONLY the opaque ciphertext (`ct`), the AES-256-GCM 96-bit
-// nonce, and the `wrap_kid` identifier — nothing about the artefact's
-// key material, issuer, or amount. Re-paste with the same `wrap_kid`
-// replaces the row byte-for-byte (the `INSERT ... ON CONFLICT` idiom in
-// the absorber); `v{n}` is pinned per key-rotation event only, never
-// at paste.
+// with a direct RSA-OAEP-SHA256 encryption against its own tenant's
+// OpenBao Transit public half** (dispatch ruling 2026-11-18; no
+// AES-256-GCM, no HKDF, no CEK); the server writes ONLY the opaque
+// ciphertext (`ct`) and the `wrap_kid` identifier — nothing about the
+// artefact's key material, issuer, or amount. Re-paste with the same
+// `wrap_kid` replaces the row byte-for-byte (the `INSERT ... ON
+// CONFLICT` idiom in the absorber); `v{n}` is pinned per key-rotation
+// event only, never at paste. Migration 000055 drops the retired
+// `nonce` column (000054 landed with it under the struck construction).
 //
 // No SQL FKs, no tenant_id column: tenancy is the schema boundary
 // (schema-per-tenant, ADR-004); relations to `public.tenants.id` are
@@ -305,7 +307,6 @@ type MarketWrappedAPIKey struct {
 
 	Tid       uuid.UUID `bun:"tid,pk,notnull,type:uuid"`
 	WrapKid   string    `bun:"wrap_kid,pk,notnull,type:text"`
-	Nonce     []byte    `bun:"nonce,notnull,type:bytea"`
 	Ct        []byte    `bun:"ct,notnull,type:bytea"`
 	Scope     string    `bun:"scope,notnull,type:text"`
 	CreatedAt time.Time `bun:"created_at,notnull,default:now()"`

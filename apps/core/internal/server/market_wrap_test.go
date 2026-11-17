@@ -11,17 +11,17 @@ package server
 //
 // TestMarketWrapStoreRoundTripUntainted pins:
 //
-//	(1) nonce length pinned 12 (GCM96) — refusal before any store seam
+//	(1) ct bounded and non-empty — refusal before any store seam
 //	(2) assertion propagation: without a valid x-tenant-assertion the
 //	    handler never reaches the store seam; with one, it does
 //	(3) cross-tenant byte-identity: tenant A's pubkey bytes are never
 //	    served on tenant B's call (and vice versa)
-//	(4) RETURNING persist byte-equal to the POSTed cell (wrap_kid,
-//	    nonce, ct, tid) — plus a wire-shape pin on the upsert SQL
-//	    (ON CONFLICT … DO UPDATE … RETURNING)
+//	(4) RETURNING persist byte-equal to the POSTed cell (wrap_kid, ct,
+//	    tid) — plus a wire-shape pin on the upsert SQL (ON CONFLICT …
+//	    DO UPDATE … RETURNING)
 //	(5) re-paste overwrites: same (tid, wrap_kid) twice — the memory row
-//	    carries the second write's nonce/ct byte-for-byte, exactly one
-//	    row exists ("replaceable on re-paste")
+//	    carries the second write's ct byte-for-byte, exactly one row
+//	    exists ("replaceable on re-paste")
 //
 // Adjacent pins exercised in the same test: kid grammar refusals,
 // kid-tid bound to the ROW's tid (cross-tenant kid refused
@@ -30,6 +30,7 @@ package server
 // the pubkey handler's absence-class mapping (market_kek_absent).
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -143,7 +144,7 @@ func TestMarketWrapStoreRoundTripUntainted(t *testing.T) {
 		kid := fmt.Sprintf("tenant/%s/kek/market/v1", tid)
 		req := &catalogadminv1.StoreMarketWrapRequest{
 			TenantSlug: slugA, WrapKid: kid,
-			Nonce: make([]byte, 12), Ct: []byte("opaque-ct"), Scope: marketWrapScope,
+			Ct: []byte("opaque-ct"), Scope: marketWrapScope,
 		}
 		_, err := srv.StoreMarketWrap(context.Background(), req)
 		code, _ := journeyCode(t, err)
@@ -151,7 +152,7 @@ func TestMarketWrapStoreRoundTripUntainted(t *testing.T) {
 		require.Equal(t, 0, store.calls, "no valid assertion ⇒ the store seam is never reached")
 	})
 
-	t.Run("nonce-length-pinned-12", func(t *testing.T) {
+	t.Run("ct-bounds-pinned", func(t *testing.T) {
 		fx := newCatalogAdminFx(t)
 		tid := fx.seedTenant(slugA)
 		fx.grant(t, slugA, authz.Role("b2.org_admin"))
@@ -160,19 +161,23 @@ func TestMarketWrapStoreRoundTripUntainted(t *testing.T) {
 		srv := marketWrapServer(t, fx)
 		srv.storeMarketWrap = store.fn()
 
-		for _, n := range []int{0, 1, 11, 13, 24} {
-			t.Run(fmt.Sprintf("len=%d", n), func(t *testing.T) {
+		oversized := bytes.Repeat([]byte{0xAB}, marketWrapMaxCTBytes+1)
+		for _, tc := range []struct {
+			name string
+			ct   []byte
+		}{{"empty", nil}, {"oversized", oversized}} {
+			t.Run(tc.name, func(t *testing.T) {
 				kid := fmt.Sprintf("tenant/%s/kek/market/v1", tid)
 				req := &catalogadminv1.StoreMarketWrapRequest{
 					TenantSlug: slugA, WrapKid: kid,
-					Nonce: make([]byte, n), Ct: []byte("opaque-ct"), Scope: marketWrapScope,
+					Ct: tc.ct, Scope: marketWrapScope,
 				}
 				_, err := srv.StoreMarketWrap(marketWrapAssertionCtx(t, tid, slugA), req)
 				code, _ := journeyCode(t, err)
 				require.Equal(t, codes.InvalidArgument, code)
 			})
 		}
-		require.Equal(t, 0, store.calls, "an invalid nonce never reaches the store seam")
+		require.Equal(t, 0, store.calls, "an invalid ct never reaches the store seam")
 	})
 
 	t.Run("cross-tenant-byte-identity", func(t *testing.T) {
@@ -196,7 +201,7 @@ func TestMarketWrapStoreRoundTripUntainted(t *testing.T) {
 		respB, err := srv.ExportMarketPubkey(marketWrapAssertionCtx(t, tidB, slugB), &catalogadminv1.ExportMarketPubkeyRequest{TenantSlug: slugB})
 		require.NoError(t, err)
 
-		require.NotEqual(t, respA.GetPublicKeyDerX25519OrRsa(), respB.GetPublicKeyDerX25519OrRsa(),
+		require.NotEqual(t, respA.GetPublicKeyDer(), respB.GetPublicKeyDer(),
 			"other tenant's pubkey bytes must never be served on this tenant's call")
 		require.Equal(t, fmt.Sprintf("tenant/%s/kek/market/v1", tidA), respA.GetKid())
 		require.Equal(t, fmt.Sprintf("tenant/%s/kek/market/v1", tidB), respB.GetKid())
@@ -215,10 +220,9 @@ func TestMarketWrapStoreRoundTripUntainted(t *testing.T) {
 		srv.storeMarketWrap = store.fn()
 
 		kid := fmt.Sprintf("tenant/%s/kek/market/v1", tid)
-		nonce := []byte("123456789012") // 12 bytes
 		ct := []byte{0xde, 0xad, 0xbe, 0xef, 0x00, 0xff}
 		req := &catalogadminv1.StoreMarketWrapRequest{
-			TenantSlug: slugA, WrapKid: kid, Nonce: nonce, Ct: ct, Scope: marketWrapScope,
+			TenantSlug: slugA, WrapKid: kid, Ct: ct, Scope: marketWrapScope,
 		}
 		resp, err := srv.StoreMarketWrap(marketWrapAssertionCtx(t, tid, slugA), req)
 		require.NoError(t, err)
@@ -229,7 +233,6 @@ func TestMarketWrapStoreRoundTripUntainted(t *testing.T) {
 		require.True(t, ok, "the composite-key row must exist after the upsert")
 		require.Equal(t, tid, stored.TID)
 		require.Equal(t, kid, stored.WrapKid)
-		require.Equal(t, nonce, stored.Nonce)
 		require.Equal(t, ct, stored.CT)
 		require.Equal(t, marketWrapScope, stored.Scope)
 	})
@@ -244,12 +247,10 @@ func TestMarketWrapStoreRoundTripUntainted(t *testing.T) {
 		srv.storeMarketWrap = store.fn()
 
 		kid := fmt.Sprintf("tenant/%s/kek/market/v2", tid)
-		nonce1 := []byte("aaaaaaaaaaaa")
-		nonce2 := []byte("bbbbbbbbbbbb")
 		ct1 := []byte("ct-one")
 		ct2 := []byte("ct-two")
-		req1 := &catalogadminv1.StoreMarketWrapRequest{TenantSlug: slugA, WrapKid: kid, Nonce: nonce1, Ct: ct1, Scope: marketWrapScope}
-		req2 := &catalogadminv1.StoreMarketWrapRequest{TenantSlug: slugA, WrapKid: kid, Nonce: nonce2, Ct: ct2, Scope: marketWrapScope}
+		req1 := &catalogadminv1.StoreMarketWrapRequest{TenantSlug: slugA, WrapKid: kid, Ct: ct1, Scope: marketWrapScope}
+		req2 := &catalogadminv1.StoreMarketWrapRequest{TenantSlug: slugA, WrapKid: kid, Ct: ct2, Scope: marketWrapScope}
 
 		_, err := srv.StoreMarketWrap(marketWrapAssertionCtx(t, tid, slugA), req1)
 		require.NoError(t, err)
@@ -258,9 +259,7 @@ func TestMarketWrapStoreRoundTripUntainted(t *testing.T) {
 
 		require.Len(t, store.rows, 1, "re-paste under the same (tid, wrap_kid) is one row, never two")
 		stored := store.rows[marketWrapCompositeKey(tid, kid)]
-		require.Equal(t, nonce2, stored.Nonce, "the re-paste overwrites byte-for-byte")
-		require.Equal(t, ct2, stored.CT)
-		require.NotEqual(t, nonce1, stored.Nonce)
+		require.Equal(t, ct2, stored.CT, "the re-paste overwrites byte-for-byte")
 		require.NotEqual(t, ct1, stored.CT)
 	})
 
@@ -278,7 +277,7 @@ func TestMarketWrapStoreRoundTripUntainted(t *testing.T) {
 		kid := fmt.Sprintf("tenant/%s/kek/market/v1", tidB)
 		req := &catalogadminv1.StoreMarketWrapRequest{
 			TenantSlug: slugA, WrapKid: kid,
-			Nonce: make([]byte, 12), Ct: []byte("opaque-ct"), Scope: marketWrapScope,
+			Ct: []byte("opaque-ct"), Scope: marketWrapScope,
 		}
 		_, err := srv.StoreMarketWrap(marketWrapAssertionCtx(t, tidA, slugA), req)
 		code, _ := journeyCode(t, err)
@@ -308,7 +307,7 @@ func TestMarketWrapStoreRoundTripUntainted(t *testing.T) {
 			t.Run(bad, func(t *testing.T) {
 				req := &catalogadminv1.StoreMarketWrapRequest{
 					TenantSlug: slugA, WrapKid: bad,
-					Nonce: make([]byte, 12), Ct: []byte("opaque-ct"), Scope: marketWrapScope,
+					Ct: []byte("opaque-ct"), Scope: marketWrapScope,
 				}
 				_, err := srv.StoreMarketWrap(marketWrapAssertionCtx(t, tid, slugA), req)
 				code, _ := journeyCode(t, err)
@@ -330,7 +329,7 @@ func TestMarketWrapStoreRoundTripUntainted(t *testing.T) {
 		kid := fmt.Sprintf("tenant/%s/kek/market/v1", tid)
 		req := &catalogadminv1.StoreMarketWrapRequest{
 			TenantSlug: slugA, WrapKid: kid,
-			Nonce: make([]byte, 12), Ct: []byte("opaque-ct"), Scope: "not_tenant_market",
+			Ct: []byte("opaque-ct"), Scope: "not_tenant_market",
 		}
 		_, err := srv.StoreMarketWrap(marketWrapAssertionCtx(t, tid, slugA), req)
 		code, _ := journeyCode(t, err)
@@ -351,7 +350,7 @@ func TestMarketWrapStoreRoundTripUntainted(t *testing.T) {
 		for _, ct := range [][]byte{nil, {}, make([]byte, marketWrapMaxCTBytes+1)} {
 			req := &catalogadminv1.StoreMarketWrapRequest{
 				TenantSlug: slugA, WrapKid: kid,
-				Nonce: make([]byte, 12), Ct: ct, Scope: marketWrapScope,
+				Ct: ct, Scope: marketWrapScope,
 			}
 			_, err := srv.StoreMarketWrap(marketWrapAssertionCtx(t, tid, slugA), req)
 			code, _ := journeyCode(t, err)
@@ -389,7 +388,8 @@ func TestMarketWrapStoreRoundTripUntainted(t *testing.T) {
 
 	t.Run("upsert-sql-shape-pin", func(t *testing.T) {
 		require.Contains(t, marketWrapUpsertSQL, "ON CONFLICT (tid, wrap_kid) DO UPDATE")
-		require.Contains(t, marketWrapUpsertSQL, "nonce = EXCLUDED.nonce")
+		require.NotContains(t, marketWrapUpsertSQL, "nonce")
+		require.Contains(t, marketWrapUpsertSQL, "ct = EXCLUDED.ct")
 		require.Contains(t, marketWrapUpsertSQL, "ct = EXCLUDED.ct")
 		require.Contains(t, marketWrapUpsertSQL, "scope = EXCLUDED.scope")
 		require.Contains(t, marketWrapUpsertSQL, "created_at = now()")

@@ -309,11 +309,16 @@ Notes on the public group:
   are created only by the migration and the additive deploy-time
   backstop (`cmd/provision-catalog seed --topology=market`).
 - `tenant_template.market_wrapped_api_key` (tenant-template shape;
-  000054_market_wrapped_api_key, TKT-316r): the reference-only template
-  for each tenant's per-tenant opaque wrap cells (`ct`/`nonce`, AES-256-
-  GCM 96-bit). Composite PK `(tid, wrap_kid)`; `scope` is constant
-  `tenant_market`; `CHECK (octet_length(nonce) = 12)`;
-  REVOKE INSERT/UPDATE/DELETE from PUBLIC at creation. No value cells of
+  000054_market_wrapped_api_key + direct-RSA-OAEP supersession
+  000055_market_wrapped_api_key_drop_nonce, TKT-316r): the
+  reference-only template for each tenant's per-tenant opaque wrap cells
+  (`ct`). Composite PK `(tid, wrap_kid)`; `scope` is constant
+  `tenant_market`; REVOKE INSERT/UPDATE/DELETE from PUBLIC at creation.
+  `000054` landed a `nonce bytea CHECK (octet_length(nonce) = 12)` column
+  under a struck 2026-11-17 construction (self-keyed HKDF→AES-256-GCM);
+  `000055` drops it — the ruled construction is a direct RSA-OAEP-SHA256
+  wrap against the tenant's OpenBao Transit exported public half, which
+  carries no nonce cell by construction. No value cells of
   any class ever live in this table — the bytes are intended for the
   OpenBao Transit export of the tenant's market restricted key wrapped
   locally inside the tenant's browser; nothing about the artefact's

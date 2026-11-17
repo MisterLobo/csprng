@@ -87,27 +87,31 @@ message ExportMarketPubkeyRequest {
 
 // ExportMarketPubkeyResponse carries the public half of the tenant market
 // KEK and the full kid it belongs to. `kid` is the byte-exact kid grammar
-// `tenant/<tid>/kek/market/v{n}`; `public_key_der_x25519_or_rsa` is the
-// DER (PKIX) bytes of the public key — whichever underlying Transit key
-// type yields at HEAD (Transit at HEAD carries no x25519 type; RSA keys
-// serve their PKIX DER here). Never any private-voiced material.
+// `tenant/<tid>/kek/market/v{n}`; `public_key_der` is the DER (PKIX) bytes
+// of the public key — Transit KEK pinned `rsa-4096` at dispatch 2026-11-18
+// (x25519 struck: not a Transit-expressible type; public-half-wrap types
+// are rsa-* only, OAEP-SHA256). Never any private-voiced material.
 message ExportMarketPubkeyResponse {
   string kid = 1;
-  bytes public_key_der_x25519_or_rsa = 2;
+  bytes public_key_der = 2;
 }
 
 // StoreMarketWrapRequest carries ONLY the opaque wrap cell. Tenancy is
 // resolved from the directory row server-side (active, non-deleted);
-// there is no tenant_id field on this wire by decision. `scope` is
-// pinned to the literal `tenant_market` (never an enum until a
-// dispatch ruling widens it); the value is decided by the server, never
-// by the client. The kid grammar is `tenant/<tid>/kek/market/v{n}`;
-// the kid's tid MUST equal the resolved row's tid. Integrity is decided
-// by the server after Transit could-knows, never by the client.
+// there is no tenant_id field on this wire by decision. `ct` is the
+// direct RSA-OAEP-SHA256 wrap of the restricted-key plaintext against
+// the tenant's Transit exported public half (dispatch ruling 2026-11-18;
+// no AES-256-GCM, no HKDF, no CEK, no nonce). `scope` is pinned to the
+// literal `tenant_market` (never an enum until a dispatch ruling widens
+// it); the value is decided by the server, never by the client. The kid
+// grammar is `tenant/<tid>/kek/market/v{n}`; the kid's tid MUST equal
+// the resolved row's tid. Integrity is decided by the server after
+// Transit could-knows, never by the client.
 message StoreMarketWrapRequest {
   string tenant_slug = 1;
   string wrap_kid = 2;
-  bytes nonce = 3;
+  reserved 3;
+  reserved "nonce";
   bytes ct = 4;
   string scope = 5;
 }
