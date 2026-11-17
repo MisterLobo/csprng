@@ -54,7 +54,6 @@ import {
   wzBody,
   wzBtn,
   wzBtnPrimary,
-  wzContainer,
   wzHeader,
   wzHeaderSub,
   wzHeaderTitle,
@@ -223,6 +222,15 @@ const BELOW_FLOOR_MARKER =
   'mt-1.5 block max-w-[280px] rounded-lg border-l-4 border-red-500 bg-red-50 px-2 py-1.5 text-[12px] leading-snug text-red-800';
 const FAILED_MARKER =
   'ml-2 inline-block rounded border border-red-500 bg-white px-1.5 py-0.5 font-mono text-[11px] font-bold text-red-800 whitespace-nowrap';
+
+/**
+ * Module-local mirror of `wzContainer` (TKT-316q layout defect): byte-identical
+ * except the width cap — `max-w-[600px]` → `max-w-[1100px]` — so the 980px
+ * ladder fits its shell at desktop widths. The shared wizard-ui module is
+ * deliberately untouched; this page keeps its own shell.
+ */
+const CATALOG_CONTAINER =
+  'w-full max-w-[1100px] overflow-hidden rounded-xl bg-white shadow-card dark:bg-slate-900 dark:shadow-slate-950/40 max-sm:min-h-screen max-sm:rounded-none max-sm:shadow-none';
 
 function MarketCatalogInner() {
   const searchParams = useSearchParams();
@@ -399,7 +407,7 @@ function MarketCatalogInner() {
     const masked = `${id.slice(0, 8)}…${id.slice(-4)}`;
     return (
       <div className={wzPage}>
-        <div className={wzContainer}>
+        <div className={CATALOG_CONTAINER}>
           <div className={wzHeader}>
             <h1 className={wzHeaderTitle}>Market catalogue</h1>
           </div>
@@ -429,7 +437,7 @@ function MarketCatalogInner() {
 
   return (
     <div className={wzPage}>
-      <div className={wzContainer}>
+      <div className={CATALOG_CONTAINER}>
         <div className={wzHeader}>
           <h1 className={wzHeaderTitle}>Market catalogue</h1>
           <p className={wzHeaderSub}>
