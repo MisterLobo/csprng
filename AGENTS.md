@@ -15,6 +15,7 @@ See [house rules](../docs/house-rules.md) for forbidden rules and operating prin
 - You have access to the Nx MCP server and its tools, use them to help the user
 - For Nx plugin best practices, check `node_modules/@nx/<plugin>/PLUGIN.md`. Not all plugins have this file - proceed without it if unavailable.
 - NEVER guess CLI flags - always check nx_docs or `--help` first when unsure
+- **Repo spelling — US English.** All prose, comments, identifiers, error strings, ticket/ADR/architectural narrative, commit messages, and JSON values use **US English**: `catalog` not `catalogue`; `color` not `colour`; `behavior` not `behaviour`; `organization` not `organisation`; `center` not `centre`; `enrol` → `enroll`; `practise` → `practice`; `licence` → `license`. Do not introduce British spellings into any new or revised byte at this HEAD or thereafter. Pre-existing bytes that already carry British spelling are retained byte-identically (they are landed evidence); a rewrite pass, if any, rides its own authorized commit, never a drive-by correction. (User ruling 2026-11-17.)
 
 ## Scaffolding & Generators
 
