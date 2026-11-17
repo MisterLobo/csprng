@@ -57,6 +57,7 @@ Quick reference for all agents. See [house-rules.md](./house-rules.md) for full 
 - ✅ Code that genuinely needs infra: deploy a **scratch** instance for iteration — sanctioned venue first (`pgtest` on 15432, never 5432), else a disposable one named in the ticket's `## Plan` — and keep the suite infra-free with a fake adapter
 - ✅ Follow best practices — lint, format, test, handle errors
 - ✅ Use existing code patterns as reference
+- ✅ JetStream consumer lanes are uniform and consistent, wired exactly like the PROVIDER stream (`internal/server/provider_activated.go`, TKT-331q): a sibling `internal/server/<lane>.go`, registered from `RunWithDeps` beside HTTP/gRPC, reusing the already-open DB handle and the already-loaded server config, closed from the same deferred tear-down, and logged inside the `server:` family (`server: <lane> relay+consumer starting` with consumer/stream fields) so one grep finds every registration — never wired as a one-off at the top of `main()`. Money-path consumers keep a loud fail-closed posture instead of warn-and-continue where the lane pins it. (User directive 2026-11-17.)
 - ✅ Argue if a task violates architecture, security, or quality principles
 
 ### Security
