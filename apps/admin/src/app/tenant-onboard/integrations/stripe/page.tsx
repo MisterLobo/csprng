@@ -1,28 +1,55 @@
 'use client';
 
 /**
- * Tenant-admin onboard Stripe integration (TKT-316b Slice B).
- * Config UI only: secrets are masked and never leave component state;
- * no backend is wired in this slice and no button performs a network
- * call. Stripe is the only adopted payment provider (ADR-008); live
- * mode/provider cutover belongs to TKT-156c, not this page.
+ * Tenant-admin onboard Stripe integration (TKT-316r paste slice).
+ *
+ * The paste block wraps the tenant's restricted access key LOCALLY in this
+ * browser and sends exactly one opaque blob — `{ct, nonce, wrap_kid}` — to
+ * the ops absorber. Plaintext never leaves component state into any
+ * serialisation surface, is never logged, and is zeroised at call end.
+ * The page never renders key bytes, never renders a kid, and renders the
+ * pubkey DER half byte-exactly (base64) after the fetch, per AC1.
+ *
+ * The wrap binding (kid mint) needs the tenant's opaque id, which the
+ * pubkey endpoint does NOT carry at HEAD (it serves `application/octet-stream`
+ * DER bytes only — see `lib/market-wrap/types.ts`); the tid rides the
+ * already-frozen same-origin `GET /v1/tenants/{slug}` contract (`getTenant`,
+ * the onboarding family's hydration precedent). The market KEK version
+ * stays `v1` until a dedicated rotation ruling bumps it.
+ *
+ * Refusals render `code` only (plus `request_id` when the envelope carries
+ * one) — never `message`, `detail`, `stack`, driver text, or anything from
+ * the provider. Error bytes from the boundary fail closed.
  */
 
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { useStore } from 'zustand';
 
 import { createStripeUiStore } from '@/lib/stores/integrations-stripe';
 
-import { opsBase } from '@/lib/tenant-journey/api';
+import {
+  attachCsrfToken,
+  newRequestId,
+  opsBase,
+  tenantJourneyApi,
+} from '@/lib/tenant-journey/api';
+import {
+  bytesToBase64,
+  computeWrap,
+  toPlaintextKey,
+  MarketWrapKeyRefusal,
+} from '@/lib/market-wrap/wrap';
+import type { WrapBody } from '@/lib/market-wrap/types';
+
 import {
   wzAlert,
+  wzAlertError,
   wzAlertInfo,
+  wzAlertSuccess,
   wzBody,
   wzBtn,
-  wzBtnGroup,
-  wzBtnGroupBtn,
   wzBtnPrimary,
-  wzBtnSecondary,
   wzContainer,
   wzField,
   wzHeader,
@@ -34,70 +61,65 @@ import {
   wzPage,
 } from '@/app/onboarding/wizard-ui';
 
-const STUB_NOTICE =
-  'Not connected — backend wiring is out of scope for this slice (TKT-316b)';
+const PUBKEY_CONTENT_TYPE = 'application/octet-stream';
+const STORED_LINE = 'Stored — blob ready for mint (masked prefix/suffix only)';
 
-/**
- * Masked secret input. The JSX attribute stays a literal `type="password"`;
- * the reveal toggle flips the DOM input's type (and only that) imperatively.
- * Any re-render of this subtree would re-apply the JSX attribute, so toggle
- * feedback (button label, aria-pressed) is updated imperatively too — the
- * value never leaves component state and nothing is logged or sent.
- */
-function MaskedSecret({
-  id,
-  label,
-  value,
-  help,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  help: string;
-}) {
-  const inputRef = useRef<HTMLInputElement>(null);
-  return (
-    <div className={wzField}>
-      <label className={wzLabel} htmlFor={id}>
-        {label}
-      </label>
-      <div className="flex gap-2">
-        <input
-          ref={inputRef}
-          id={id}
-          className={wzInput}
-          type="password"
-          autoComplete="off"
-          readOnly
-          value={value}
-        />
-        <button
-          type="button"
-          className={`${wzBtnSecondary} min-h-[44px] cursor-pointer rounded-btn border-0 px-4 text-sm font-semibold`}
-          aria-pressed="false"
-          onClick={(event) => {
-            const input = inputRef.current;
-            if (!input) return;
-            const show = input.type === 'password';
-            input.type = show ? 'text' : 'password';
-            event.currentTarget.textContent = show ? 'Hide' : 'Reveal';
-            event.currentTarget.setAttribute('aria-pressed', String(show));
-          }}
-        >
-          Reveal
-        </button>
-      </div>
-      <p className={wzHelp}>{help}</p>
-    </div>
-  );
+interface WireError {
+  code: string;
+  requestId?: string;
+}
+
+/** Code-only failure class for this wire. Never reads `message`. */
+function codeOnlyError(resp: Response): WireError {
+  switch (resp.status) {
+    case 400:
+      return { code: 'validation_failed' };
+    case 404:
+      return { code: 'not_found' };
+    case 503:
+      return { code: 'upstream_unavailable' };
+    default:
+      return { code: 'unexpected_error' };
+  }
+}
+
+async function readEnvelopeCode(resp: Response): Promise<WireError> {
+  let code: string | null = null;
+  let requestId: string | undefined;
+  try {
+    const body = (await resp.json()) as {
+      code?: unknown;
+      request_id?: unknown;
+    } | null;
+    if (body && typeof body.code === 'string' && body.code.length > 0) {
+      code = body.code;
+    }
+    if (
+      body &&
+      typeof body.request_id === 'string' &&
+      body.request_id.length > 0
+    ) {
+      requestId = body.request_id;
+    }
+  } catch {
+    // Non-JSON body — fall back to the status-class mapping, code only.
+  }
+  return code ? { code, requestId } : { ...codeOnlyError(resp), requestId };
 }
 
 export default function TenantOnboardStripePage() {
-  const [notice, setNotice] = useState(STUB_NOTICE);
+  const searchParams = useSearchParams();
+  const slug = searchParams?.get('slug') ?? '';
+
+  const [stored, setStored] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<WireError | null>(null);
+  const [input, setInput] = useState('');
+  const [pubkeyB64, setPubkeyB64] = useState<string | null>(null);
+
   // Bounded ephemeral UI state (ADR-034 D1): instance-scoped store — the
   // payout/settlement selectors die with the component and carry no
-  // server value; the masked-secret reveal toggles stay DOM-imperative
-  // (React 19 re-applies constant JSX `type` attributes on re-render).
+  // server value. The paste itself never lives in the store.
   const storeRef = useRef(createStripeUiStore());
   const s_ = useStore(storeRef.current, (st) => st);
   const payout = s_.payout;
@@ -105,20 +127,160 @@ export default function TenantOnboardStripePage() {
   const setPayout = s_.setPayout;
   const setSettlement = s_.setSettlement;
 
+  const resetForRepaste = useCallback(() => {
+    setStored(false);
+    setError(null);
+    setInput('');
+    setPubkeyB64(null);
+  }, []);
+
+  const onWrap = useCallback(async () => {
+    if (busy) return;
+    setError(null);
+    const trimmed = input.trim();
+
+    // Loud refusal of full-access secret keys — before any network call.
+    if (trimmed.startsWith('sk_')) {
+      setError({
+        code: 'full_access_refused',
+      });
+      return;
+    }
+
+    if (!slug) {
+      setError({ code: 'missing_slug' });
+      return;
+    }
+
+    // Mint the branded carrier early so the paste never flows as a plain
+    // string past this point (and zeroises at call end).
+    let carrier: ReturnType<typeof toPlaintextKey> | null = null;
+    try {
+      carrier = toPlaintextKey(trimmed);
+    } catch (err) {
+      setError({
+        code: err instanceof MarketWrapKeyRefusal ? err.reason : 'key_rejected',
+      });
+      return;
+    }
+
+    setBusy(true);
+    try {
+      // 1 + 2. Pubkey fetch — octet-stream DER bytes only at HEAD.
+      const pubkeyResp = await fetch(
+        `${opsBase()}/v1/tenants/${encodeURIComponent(slug)}/stripe/market-wrap-pubkey`,
+        {
+          method: 'GET',
+          credentials: 'same-origin',
+          headers: { 'x-request-id': newRequestId() },
+        },
+      );
+      if (!pubkeyResp.ok) {
+        setError(await readEnvelopeCode(pubkeyResp));
+        return;
+      }
+      const contentType = pubkeyResp.headers.get('Content-Type') ?? '';
+      if (!contentType.toLowerCase().includes(PUBKEY_CONTENT_TYPE)) {
+        // Fail closed — never parse a non-octet-stream body as key bytes.
+        setError({ code: 'unexpected_error' });
+        return;
+      }
+      const derBytes = new Uint8Array(await pubkeyResp.arrayBuffer());
+      if (derBytes.length === 0) {
+        setError({ code: 'unexpected_error' });
+        return;
+      }
+      // AC1 — byte-exact base64 render; never a placeholder fiction.
+      setPubkeyB64(bytesToBase64(derBytes));
+
+      // The kid mint needs the tenant's opaque id; the pubkey wire does
+      // not carry it (HEAD truth) — resolve via the frozen tenant GET.
+      const detail = await tenantJourneyApi.getTenant(slug);
+
+      // 3. Local encrypt — plaintext never leaves component memory.
+      const wrapped = await computeWrap(carrier, { tenantId: detail.id });
+      carrier = null; // zeroised inside computeWrap's finally
+
+      // 4. Opaque POST — exactly {ct, nonce, wrap_kid}; the slug rides
+      //    the URL path only.
+      const body: WrapBody = {
+        ct: wrapped.ct,
+        nonce: wrapped.nonce,
+        wrap_kid: wrapped.wrap_kid,
+      };
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'x-request-id': newRequestId(),
+      };
+      attachCsrfToken(headers, 'POST');
+      const postResp = await fetch(
+        `${opsBase()}/v1/tenants/${encodeURIComponent(slug)}/stripe/market-wrap`,
+        {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers,
+          body: JSON.stringify(body),
+        },
+      );
+      if (postResp.status !== 200) {
+        setError(await readEnvelopeCode(postResp));
+        return;
+      }
+      const postBody = (await postResp.json().catch(() => null)) as {
+        wrapped?: unknown;
+      } | null;
+      if (!postBody || postBody.wrapped !== true) {
+        setError({ code: 'unexpected_error' });
+        return;
+      }
+      setStored(true);
+      setInput('');
+    } catch (err) {
+      // JourneyApiError carries the boundary `code`; anything else fails
+      // closed to a generic class. `message` is never read into the UI.
+      const code =
+        err &&
+        typeof err === 'object' &&
+        'code' in err &&
+        typeof (err as { code?: unknown }).code === 'string'
+          ? ((err as { code: string }).code as string)
+          : 'unexpected_error';
+      const requestId =
+        err &&
+        typeof err === 'object' &&
+        'requestId' in err &&
+        typeof (err as { requestId?: unknown }).requestId === 'string'
+          ? (err as { requestId: string }).requestId
+          : undefined;
+      setError({ code, requestId });
+    } finally {
+      carrier?.fill?.(0);
+      setBusy(false);
+    }
+  }, [busy, input, slug]);
+
   return (
     <div className={wzPage}>
       <div className={wzContainer}>
         <div className={wzHeader}>
           <h1 className={wzHeaderTitle}>Stripe — payments</h1>
           <p className={wzHeaderSub}>
-            Config UI only. Mode is test and pre-configured (not editable);
-            every secret below is masked.
+            Restricted access key paste. The key is encrypted locally in this
+            browser and stored only as an opaque blob — plaintext never crosses
+            the wire.
           </p>
         </div>
         <div className={wzBody}>
-          <div className={`${wzAlert} ${wzAlertInfo}`} role="status">
-            {notice}.
-          </div>
+          {error ? (
+            <div className={`${wzAlert} ${wzAlertError}`} role="alert">
+              <p className="m-0 font-semibold">Refusal ({error.code}).</p>
+              {error.requestId ? (
+                <p className="m-0 mt-1 text-xs opacity-80">
+                  Request id: {error.requestId}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className={wzField}>
             <label className={wzLabel} htmlFor="stripe-mode">
@@ -138,25 +300,6 @@ export default function TenantOnboardStripePage() {
               this page.
             </p>
           </div>
-
-          <MaskedSecret
-            id="stripe-connected-account"
-            label="Connected account"
-            value="acct_••••••••••••acme"
-            help="Stripe Connected account id, masked. Supplied at connect time; never rendered in full."
-          />
-          <MaskedSecret
-            id="stripe-publishable-key"
-            label="Publishable key"
-            value="pk_test_••••••••••••"
-            help="Masked; never rendered in full. Key-provisioning surface is undecided — this page shows masked state only."
-          />
-          <MaskedSecret
-            id="stripe-secret-key"
-            label="Secret key"
-            value="sk_test_••••••••••••"
-            help="Masked. At cutover, live keys rotate into the platform secret store (TKT-156c) — never plaintext here."
-          />
 
           <div className={wzField}>
             <label className={wzLabel} htmlFor="stripe-webhook-endpoint">
@@ -178,42 +321,75 @@ export default function TenantOnboardStripePage() {
             </p>
           </div>
 
-          <MaskedSecret
-            id="stripe-signing-secret"
-            label="Webhook signing secret"
-            value="whsec_••••••••••••"
-            help="Masked; enables timestamp-tolerance signature verification."
-          />
+          {stored ? (
+            <div
+              className={`${wzAlert} ${wzAlertSuccess}`}
+              role="status"
+              data-testid="market-wrap-receipt"
+            >
+              <p className="m-0 font-semibold">{STORED_LINE}</p>
+              <button
+                type="button"
+                className="mt-3 text-[13px] font-semibold text-brand underline underline-offset-2"
+                onClick={resetForRepaste}
+              >
+                Wrap another key
+              </button>
+            </div>
+          ) : (
+            <div className={wzField} data-testid="market-wrap-block">
+              <label className={wzLabel} htmlFor="market-wrap-key">
+                Market restricted key
+              </label>
+              <div className="flex gap-2 max-[480px]:flex-col">
+                <input
+                  id="market-wrap-key"
+                  className={wzInput}
+                  type="password"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  value={input}
+                  onChange={(event) => setInput(event.target.value)}
+                  aria-describedby="market-wrap-key-help"
+                />
+                <button
+                  type="button"
+                  className={`${wzBtn} ${wzBtnPrimary} shrink-0`}
+                  disabled={busy || input.trim().length === 0}
+                  onClick={() => void onWrap()}
+                >
+                  {busy ? 'Wrapping…' : 'Wrap key'}
+                </button>
+              </div>
+              <p className={wzHelp} id="market-wrap-key-help">
+                Paste the restricted access key once — full-access keys are
+                refused. The paste is encrypted in this browser; only an opaque
+                ciphertext blob is sent. Nothing is minted or billed from this
+                page.
+              </p>
+            </div>
+          )}
 
-          {/* TKT-371 — inert restricted-key block + authorized-scope
-              checkboxes (ADR-041f D6 + ADR-041g reviewed 2026-11-16), in
-              the pinned order. Nothing here collects, transmits or
+          {pubkeyB64 ? (
+            <div className={wzField} data-testid="market-wrap-pubkey-der">
+              <span className={wzLabel}>
+                Public key half (byte-exact base64)
+              </span>
+              <code className="block max-h-40 overflow-auto break-all rounded-input border border-slate-200 bg-slate-50 p-3 font-mono text-[11px] leading-relaxed dark:border-slate-700 dark:bg-slate-800">
+                {pubkeyB64}
+              </code>
+              <p className={wzHelp}>
+                The public half the blob was sealed against. Safe to read — it
+                authorises nothing on its own.
+              </p>
+            </div>
+          ) : null}
+
+          {/* Authorized scopes (ADR-041f D6 + ADR-041g reviewed 2026-11-16),
+              in the pinned order. Nothing here collects, transmits or
               saves anything. */}
-          <div className={`${wzAlert} ${wzAlertInfo}`} role="status">
-            Restricted key arrives with the ADR-041f/41g build lanes — deferred
-            2026-11-16 by user ruling. Nothing on this page collects, transmits
-            or saves anything.
-          </div>
-
-          <div className={wzField} data-testid="restricted-key-block">
-            <label className={wzLabel} htmlFor="stripe-restricted-key">
-              Restricted key — Stripe restricted access key
-            </label>
-            <input
-              id="stripe-restricted-key"
-              className={wzInput}
-              type="password"
-              autoComplete="off"
-              disabled
-              readOnly
-              value="rk_test_••••••••••••"
-            />
-            <p className={wzHelp}>
-              Inert placeholder — the restricted key arrives with the
-              ADR-041f/41g build lanes.
-            </p>
-          </div>
-
           <div className={wzField} data-testid="authorized-scope-checkboxes">
             <span className={wzLabel}>Authorized scopes (inert)</span>
             <div className="mt-2 flex flex-col gap-2">
@@ -249,10 +425,10 @@ export default function TenantOnboardStripePage() {
               </label>
             </div>
             <p className={wzHelp}>
-              Inert placeholders — they gate nothing and commit nothing. Scope
-              set pinned by ADR-041f D6 (restricted-key operation-kind
-              allowlist) and ADR-041g `reviewed` 2026-11-16 (the platform never
-              runs Identity; yes/no verdict tag only).
+              Inert checkboxes — they gate nothing and commit nothing. Scope set
+              pinned by ADR-041f D6 (restricted-key operation-kind allowlist)
+              and ADR-041g `reviewed` 2026-11-16 (the platform never runs
+              Identity; yes/no verdict tag only).
             </p>
           </div>
 
@@ -310,36 +486,6 @@ export default function TenantOnboardStripePage() {
               Settlement beyond the Transfer/Payout default is undecided —
               nothing is persisted or sent from this page.
             </p>
-          </div>
-
-          <div className={wzField}>
-            <span className={wzLabel}>Status &amp; actions</span>
-            <p className={wzHelp}>
-              Status: not connected (static mock state — stub).
-            </p>
-            <div className={wzBtnGroup}>
-              <button
-                type="button"
-                className={`${wzBtn} ${wzBtnPrimary} ${wzBtnGroupBtn}`}
-                onClick={() => setNotice(STUB_NOTICE)}
-              >
-                Connect Stripe
-              </button>
-              <button
-                type="button"
-                className={`${wzBtn} ${wzBtnSecondary} ${wzBtnGroupBtn}`}
-                onClick={() => setNotice(STUB_NOTICE)}
-              >
-                Disconnect
-              </button>
-              <button
-                type="button"
-                className={`${wzBtn} ${wzBtnSecondary} ${wzBtnGroupBtn}`}
-                onClick={() => setNotice(STUB_NOTICE)}
-              >
-                Send test webhook
-              </button>
-            </div>
           </div>
         </div>
       </div>
