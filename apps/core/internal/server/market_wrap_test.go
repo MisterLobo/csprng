@@ -390,7 +390,6 @@ func TestMarketWrapStoreRoundTripUntainted(t *testing.T) {
 		require.Contains(t, marketWrapUpsertSQL, "ON CONFLICT (tid, wrap_kid) DO UPDATE")
 		require.NotContains(t, marketWrapUpsertSQL, "nonce")
 		require.Contains(t, marketWrapUpsertSQL, "ct = EXCLUDED.ct")
-		require.Contains(t, marketWrapUpsertSQL, "ct = EXCLUDED.ct")
 		require.Contains(t, marketWrapUpsertSQL, "scope = EXCLUDED.scope")
 		require.Contains(t, marketWrapUpsertSQL, "created_at = now()")
 		require.Contains(t, marketWrapUpsertSQL, "RETURNING")

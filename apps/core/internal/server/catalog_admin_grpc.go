@@ -375,7 +375,7 @@ var errMarketKekAbsent = errors.New("openbao: market kek absent or carries no pu
 // cell's PRIMARY KEY (tid, wrap_kid): a re-paste under the same intent
 // reuses the kid and overwrites byte-for-byte (the ct is the direct
 // RSA-OAEP-SHA256 wrap against the tenant Transit public half; OAEP is
-// randomised — a re-paste never reproduces a ct). created_at rides
+// randomized — a re-paste never reproduces a ct). created_at rides
 // `now()` on both insert and update. The scope literal is the server's
 // constant, never a bound parameter. 000055 drops the retired `nonce`
 // column from 000054's shape.
@@ -632,9 +632,9 @@ func (s *CatalogAdminGRPCServer) StoreMarketWrap(ctx context.Context, req *catal
 	}
 	stored, err := store(ctx, db, cell)
 	if err != nil {
-		// Class-only log: never the kid's tid? The kid is log-safe by
-		// contract (a value-free identifier); the cell bytes never ride
-		// any log line.
+		// Class-only log: the kid is log-safe by contract (a value-free
+		// identifier, never PII) and may appear at WARN-class traces; the
+		// cell bytes never ride any log line.
 		authLogWarn("catalog admin grpc: market wrap cell upsert failed",
 			zap.String("error_type", fmt.Sprintf("%T", err)))
 		return nil, status.Error(codes.Unavailable, "internal error")

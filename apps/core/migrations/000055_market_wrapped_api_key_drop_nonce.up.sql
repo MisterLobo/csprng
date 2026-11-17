@@ -8,7 +8,7 @@
 -- The 2026-11-18 user ruling strikes that construction: the browser
 -- now wraps the restricted-key plaintext with a direct RSA-OAEP-SHA256
 -- encryption against the tenant's OpenBao Transit exported public half.
--- That construction carries NO nonce — RSA-OAEP is randomised and the
+-- That construction carries NO nonce — RSA-OAEP is randomized and the
 -- ciphertext cell (`ct`, 512 B at rsa-4096) is the only byte-carrier
 -- besides the kid. A leftover nonce column would be a vestigial,
 -- misleading schema artifact (agents would populate it or assert on
