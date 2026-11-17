@@ -274,7 +274,8 @@ internal static class AdminEdgeEndpoints
     /// set of tenant-admin operations served on the tenant origin — the
     /// methods+paths below and nothing else, plus (TKT-316g) the two
     /// payment-step POSTs (/v1/tenants/{slug}/payment/setup-intent and
-    /// …/save-method). Anything else returns
+    /// …/save-method) and (TKT-316q) the market-catalog authoring Save
+    /// POST (/v1/tenants/{slug}/market-catalog/save). Anything else returns
     /// <see langword="false"/>; the call hits the endpoint map, finds no match
     /// (or the journey-forward guard denies it pre-forward), and renders the
     /// generic 404-style denial. <c>completeTenant</c>/<c>retryTenant</c>/
@@ -331,6 +332,24 @@ internal static class AdminEdgeEndpoints
             && string.Equals(segments[3], "payment", StringComparison.Ordinal)
             && (string.Equals(segments[4], "setup-intent", StringComparison.Ordinal)
                 || string.Equals(segments[4], "save-method", StringComparison.Ordinal)))
+        {
+            return true;
+        }
+
+        // TKT-316q: the market-catalog authoring Save (first-admin money
+        // gate's authoring sibling). One tenant-admin POST on the path
+        // shape /v1/tenants/{slug}/market-catalog/save — session-bound
+        // tenant origin only; the edge forwards to core's
+        // CatalogAdminService.SaveOverrides (tenancy decided once at core
+        // from the assertion), and the operator origin is governed by the
+        // bootstrap-journey predicate, not this allowlist.
+        if (isPost
+            && segments.Length == 5
+            && string.Equals(segments[0], "v1", StringComparison.Ordinal)
+            && string.Equals(segments[1], "tenants", StringComparison.Ordinal)
+            && !string.IsNullOrEmpty(segments[2])
+            && string.Equals(segments[3], "market-catalog", StringComparison.Ordinal)
+            && string.Equals(segments[4], "save", StringComparison.Ordinal))
         {
             return true;
         }

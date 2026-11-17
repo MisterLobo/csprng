@@ -64,6 +64,11 @@ builder.Services.AddAdminAcceptGate();
 // TenantJourneyService over the ops→core gRPC hop (D6(d)).
 builder.Services.AddTenantJourney();
 
+// TKT-316q — the market-catalog authoring Save (ADR-041f D4): the thin
+// ops→core CatalogAdminService hop. TryAddSingleton seam — test venues
+// replace via RemoveAll + AddSingleton.
+builder.Services.AddCatalogAdmin();
+
 // HTTP minimal API services
 builder.Services.AddEndpointsApiExplorer();
 
@@ -100,6 +105,10 @@ app.MapAdminEdgeEndpoints();
 // endpoints (frozen /v1/* paths; the accept endpoints sit behind the 277b
 // gate registered above).
 app.MapTenantJourneyEndpoints();
+
+// TKT-316q — POST /v1/tenants/{slug}/market-catalog/save (thin; forwards to
+// core's CatalogAdminService.SaveOverrides; ADR-041f D4).
+app.MapCatalogAdminEndpoints();
 
 // gRPC service endpoints
 app.MapOpsGrpcServices();

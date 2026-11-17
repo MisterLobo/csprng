@@ -26,6 +26,7 @@
          store/authority); gen/OpaqueGrpc.cs stays buf-generated, never
          hand-edited. -->
     <Protobuf Include="..\..\proto\csprng\signal\v1\opaque.proto" GrpcServices="Client" />
+    <Protobuf Include="..\..\proto\csprng\catalog_admin\v1\catalog_admin.proto" GrpcServices="Client" />
   </ItemGroup>
 
   <!-- Exclude gen/ folder (buf-generated) and Tests/ from main project compilation -->
