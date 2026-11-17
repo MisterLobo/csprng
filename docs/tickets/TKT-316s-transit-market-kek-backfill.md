@@ -1,116 +1,134 @@
 <!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
 
-# Ticket: TKT-316s — Existing-tenant Transit backfill for `kek/market/v{n}` (the retro-Kerby key) (child of TKT-316)
+# Ticket: TKT-316s — Existing-tenant Transit backfill for `<slug>-market` (child of TKT-316)
 
 - **Type:** feature
 - **Priority:** P2
 - **Tags:** backend, database, security
 - **Status:** draft
-- **Responsible agent:** backend-dev (verb + venue tests); project-manager (index mirror); dispatch per the user's word
-- **Agents (lifecycle):** backend-dev (impl + tests); backend-lead (seam/routes review); database-lead (migration pair review); security (audit review for the sweep machinery); devops-qa (final gate); project-manager (index mirror)
+- **Responsible agent:** backend-dev (dispatch pointer)
+- **Agents (lifecycle):** supervisor (cutter); backend-dev (implementation); backend-lead (seam/routes review); devops-qa (final gate); project-manager (index mirror)
 - **Created:** 2026-11-17
-- **Created at HEAD:** `90fde5684d` (re-measured before commit-time of this cut at HEAD `0f4607b`+)  
-- **Linked ADRs:** [ADR-041f](../adr/ADR-041f-tenant-authored-market-catalogue.md) — **accepted** (the mint lane's contract; this ticket exists so that contract runs against existing tenants at HEAD) · [ADR-026](../adr/ADR-026-recording-key-hierarchy.md) — TRK + per-purpose hierarchy for the market purpose; [ADR-041c](../adr/ADR-041c-tenant-mor-onboarding-artifacts.md) — custody discipline for the market lane's Transit operations.
-- **Depends on:** TKT-316n (`open`) — the mint lane is that consumer; TKT-316r (`draft`) — once landed, 316r owns full wire-to-callsite custody surgery (does not weaken) · TKT-316q (`draft`) — the sibling wiring lane; both remain their own drafts.
+- **Created at HEAD:** `90fde5684813da111663aff37f2d2cc5c31b5a32` (originally cut at `90fde5684` 2026-11-17; re-read at folder-level `7df1c6547` 2026-11-18; material fold re-trued 2026-11-18 pass 2)
+- **Linked ADRs:** [ADR-026](../adr/ADR-026-recording-key-hierarchy.md) — accepted; pins Lyten per-purpose key hierarchy in per-tenant Transit mounts (one TRK mount per tenant, one `<slug>-<purpose>` key per purpose in it), which is exactly the shape this ticket lands for the `market` purpose · [ADR-041f](../adr/ADR-041f-tenant-authored-market-catalogue.md) — accepted; custody-side pair for the mint lane · [ADR-041c](../adr/ADR-041c-tenant-mor-onboarding-artifacts.md) — accepted; restriction-class discipline for the market KEK class; [ADR-041d](../adr/ADR-041d-stripe-integration-principle.md) — accepted; transit discipline for the market restricted key class (pinned rules on what never rides a KEK cell)
+- **Depends on:** TKT-316n (`done` 2026-11-17) — the mint lane is the consumer of this capability · TKT-316q (`done` 2026-11-17) — sibling wiring lane landed (no dependency in either direction) · TKT-316r (`open` since 2026-11-17) — sibling lane; scheduling pin only; does not weaken r's closure ruling (2026-11-18 CORRECTION)
 - **Parent:** [TKT-316](TKT-316-tenant-admin-onboard-mockup-family.md)
 
-> **Priority justification (P2).** Without this ticket, existing tenants already in production never get the `kek/market/v{n}` key (or its sibling per-purpose keys per `EnsurePerPurposeKeys`); the mint refuses at the unwrap seam for those slugs, irrecoverably for the minutes between mint-enablement and sweep-execution. Not P1 (no user-visible harm until mint runs); not P3 (blocks the 2026-11-17 family live proof).
+> **Priority justification (P2).** Without this ticket, existing active tenants at cut time never get the `market`-purpose TRK key; the mint lane cannot execute its unwrap call-site at call site for those tenants, irreversibly, for whatever minutes elapse between a mint-enablement decision and this verb's first run. Not P1 because no user-visible harm is possible while the mint is fail-closed (`CSPRNG_MARKET_MINT_CONSUMER` never truthy at HEAD); not P3 because the backfill is the long-pole predecessor of any mint execution at existing tenants.
+
+<!-- Structure anchored here -->
 
 ## Goal
 
-Retroactively write `<slug>-market` (and the equivalent of `-market` for any legacy predisposition merger spots if product calls for it) into every existing active tenant's Transit mount. Makes the market lane work at existing tenants' sites from the moment it flips on, not lazily at first mint.
+Retroactively install the `market`-purpose per-purpose key (`<slug>-market`) into every existing active tenant's Transit mount. The backfill creates the key through the existing `EnsurePerPurposeKeys` ergonomic, extended with one new purpose entry (`PurposeMarket`) — never through a new bespoke pathway, never a second ensure-loop. The backfill writes one verdict row per tenant into `public.market_transit_verdicts`. The verb is a one-shot admin primitive, never a migration side effect, never a sweep-on-every-start.
 
 ## Scope
 
 In scope — exactly these paths:
 
-1. **`apps/core/internal/openbao/kid.go`** — add `PurposeMarket` to the `Purpose` closed enum and to `AllPurposes` (position after `PurposeBooking` per safer-append discipline). **No other files ride the kid.go change.** Integration compile-time assertion tests update for +1 purpose (only TKT-148z-sibling-count firing tests; assert exact integer, not less-than-all).
-2. **Migration pair `000055_public_market_transit_verdicts.up.sql` + `.down.sql`** — one table: `public.market_transit_verdicts`:
-   - `tenant_id UUID NOT NULL PRIMARY KEY` — at most one row per tenant (itest by constraint);
-   - `status TEXT NOT NULL` — one of `provisioned` (existed at first probe), `backfilled` (verb created for it), `refused` (transient refusal or unreachable mount); closed check constraint `CHECK (status IN ('provisioned','backfilled','refused','leader-needed'))`;
-   - `mount_slug TEXT NOT NULL` (denormalised; cheap to re-derive but saves a join under load);
-   - `migration_time_act INTEGER NOT NULL` — the sub-command/plan version from this ticket that produced the verdict (i.e. `1` for this verb);
-   - `checked_at TIMESTAMPTZ NOT NULL DEFAULT now()`;
-   - `scope TEXT NOT NULL` constrained `CHECK (scope IN ('tenant_market'))`;
-   - `Verdict_reason TEXT` — nullable text verbatim of any error class the verb refuser notes.
-   - No status cell — status is verdict-perishable; no UPDATE, no DELETE (append + overwrite-by-down-migration means rewrite-into-shadow-row is the only flight; the down migration drops the table whole).
-3. **`apps/core/internal/models/market_transit_verdicts_bun.go`** — Bun model of the same shape; one Upload+ register in `PublicModels()`. Migration pinned by `migrations/000055_*`.
-4. **ERD refresh** — one entry at `docs/architecture/schema-erd.md` (additions only, no amendments of existing rows).
-5. **`apps/core/cmd/admin/sweep_market_kek.go`** — new verb `market backfill transit-keys [--dry-run] [--slug=<slug>]` follow `backfill.go` sibling shape: verb delegates the sweep loop into `internal/backfill` (extend or sibling file `internal/backfill/market_transit.go`); never edits `internal/backfill/*.go` shared files; dry-run consultancy output reports counts without invoking OpenBao calls.
-6. **The sweep primitive:** `EnsureMarketKEK(ctx, slug, client) (Provisioned bool, err error)` — twice-wrapped Transit call bound to slug namespace; total noop on already-present; on missing: `EnsurePerPurposeKeys(slug)` — leveraging the existing ergonomic without a second ensure-loop. Reports per tenant.
-7. **`--slug=<slug>`** form allows targeting one tenant for verify/repair.
-8. **`--dry-run`** means: walks every tenant; reports desired state (expected:`'provisioned' or'backfilled'` per slug), makes zero OpenBao writes; emits nonzero exit if any slug reports `'refused'` or unknown.
-9. **Report shape:** one terminal line per tenant, mask-safe: `tenant=<slug> provision_status=<status>`. Summary line: `tenants_checked=N provisioned=N backfilled=N refused=N dry_run=<bool>`. Exit code `0` only when `refused == 0` (on live mode, non-dry-run); otherwise `1`.
-10. **Venue test ** `apps/core/internal/openbao/market_transit_backfill_test.go`:** `cmd-admin` verb round-trips venue; drops schema `market_transit_verdicts` on fixture teardown; re-installs from migration; three branches (provisioned/cache-miss/skip/dry-run).
-11. **`apps/core/internal/models/market_transit_verdicts_integration_test.go`** — venue round-trip on pgtest 15432: table created via migration; insert + select one row; UPDATE refused; confirm the migration down-name deploys in the same commit.
+1. **`apps/core/internal/openbao/kid.go`** — add `PurposeMarket` to the `Purpose` closed enum and to `AllPurposes`, appended at position 5 (after `PurposeBooking`, in declaration order). No other file rides this change except the re-pin below.
+2. **Re-pin the exact-count assertions.** `apps/core/internal/provision/provisioner_test.go` carries literal pins of the per-purpose key count (`:322-324`, `:624`, `:667` — 4 purposes → 5). `apps/core/internal/models/membership_verification_test.go` and every other file pinning `PublicModels()` at `want 16` re-pin to `want 17` with the same-commit Bun model registration. Go total `want N` assertions name the files they ride; the gate wording stays "exact integer" — never `>=`.
+3. **Migration pair `000056_public_market_transit_verdicts.up.sql` + `.down.sql`** — next-free at HEAD (000055 occupied by 316r's `000055_market_wrapped_api_key_drop_nonce`; the renumber is the only lawful supersession since 000055 is landed evidence).
+   - `public.market_transit_verdicts` columns:
+     - `tenant_id UUID NOT NULL` — at most one row per tenant (enforced by a UNIQUE index; this table never uses a PRIMARY KEY);
+     - `status TEXT NOT NULL CHECK (status IN ('provisioned','backfilled','refused'))` — closed class; no fourth token;
+     - `mount_slug TEXT NOT NULL` — denormalised; never updated independently;
+     - `migration_time_act INTEGER NOT NULL DEFAULT 1` — fixed at 1 for this invocation's version; never bumped at runtime;
+     - `checked_at TIMESTAMPTZ NOT NULL DEFAULT now()` — refreshed on overwrite;
+     - `scope TEXT NOT NULL DEFAULT 'tenant_market' CHECK (scope = 'tenant_market')` — pinned only intent;
+     - `detail_jsonb JSONB NULL` — operator-facing diagnostic class-only tokens; never raw SDK/network error text; never logged; never audited into any other class.
+   - `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` on the table; `tenant_isolation_market_transit_verdicts` policy strictly following the opaque_records precedent (`app.current_tenant` match with `app.is_b1_admin = 'true'` exemption); no other policy on this table.
+   - down migration drops the table wholesale. No backfill happens by migration; inserts happen only from the verb.
+4. **Bun model + `PublicModels()` registration.** `apps/core/internal/models/market_transit_verdicts_bun.go` — one model `MarketTransitVerdict`; registered in `PublicModels()`; `TenantModels()` unchanged; `EnsureTenantSchema` untouched.
+5. **ERD refresh** — one additive stanza in `docs/architecture/schema-erd.md`; nothing rewritten.
+6. **Admin verb `cmd/admin transit-backfill`.** New file `apps/core/cmd/admin/transit_backfill.go` (sibling of `backfill.go`, rides `newBackfillCmd()` shape; never edits `internal/backfill/*.go` shared files).
+   - Invocation: `go run ./cmd/admin transit-backfill [--dry-run] [--slug=<slug>]`.
+   - `--dry-run` — enumerates every active tenant slug; for each emits one line `tenant=<slug> expected=provisioned|backfilled|refused`; makes **zero Transit writes, zero pg writes**; a slug whose Transit read fails renders `refused` and propagates a nonzero exit.
+   - live mode — calls the sweep primitive once per active tenant; exit code `0` if `refused == 0`, else `1`; emits one terminal line per tenant and one summary line `tenants_checked=N provisioned=N backfilled=N refused=N`; the output is mask-safe and carries no Transit error text beyond the `refused` class token.
+   - `--slug=<slug>` — targets exactly one tenant; respects `--dry-run`.
+7. **The sweep primitive** `internal/backfill/market_transit.go` — `EnsureMarketKEK(ctx, slug, client, caller) (Provisioned bool, err error)`. Delegates to the existing `EnsurePerPurposeKeys(slug)` ergonomic; on the target purpose's presence (byte-checked name `<slug>-market`) returns `provisioned=true, err=nil` without any write; on absence, the ergonomic creates the key and the sweep returns `backfilled`. No retry loops; no exponential backoff; one call per slug per invocation.
+8. **Venue-tested.** `apps/core/internal/openbao/market_transit_backfill_test.go` — the venue test creates the `<slug>-market` key at a scratch slug on the pgtest `:15432` venue and drops and re-creates the ledger table from the migration; runs the sweep live for that slug both with and without prior key presence; asserts the three verdict classes at their byte-exact values; leaves no residue in the venue.
+9. **Ledger-verdict reversibility.** `market_transit_verdicts` rows are overwritten byte-for-byte by successive sweeps (upsert by `tenant_id` UNIQUE index); no append mode exists; historical sweeps are not preserved by this table (not a goal; the table marks last-known-state only). `migrations` never touches tenant data.
+10. **The sweep is never run automatically.** It is the operator's one-shot act; it is never wired into any boot path, any health-check, any readiness gate.
 
-Out of scope — non-goals, and this list is non-exhaustive but load-bearing:
-- **Unwrap plumpness for mints on those tenants** — that's TKT-316n's consume-time unwrap lane (already deployed; the backfill is whole; will just succeed for `market`).
-- **Anything else in OpenBao** — rotation, offboarding semantics, scheduled maintenance sweeps: other lanes.
-- **Repair contractionscript** — `ensure` is the operation; no `reconcile` verb here (separate lane).
-- **The transit mount** — transit mounts are created at tenant-provision; this ticket writes only the purpose keys inside the existing mount.
-- **`./db` migrations 000052/000053** — untouched.
-- **JS or any non-Go anything**, any web, any TypeScript.
+Out of scope — and non-exhaustive but load-bearing: the unwrap call site (**strictly TKT-316n**); the purpose-key creation ergonomic signature (`EnsurePerPurposeKeys`, untouched — only the enum grows); any migration consumer enrollment; the `./db` path (never); anything in `apps/admin` (never); anything in `apps/ops`; any RLS behavior beyond item 3; any audit row of any class (deliberately absent — the verdict ledger is private operational state, and ADR-041f D8 forbids minting classes by implication; no audit row is emitted by this ticket).
 
 ## Acceptance criteria
 
-- [ ] **AC1 — purpose seam pinned in enumeration.** `internal/openbao/kid.go` adds `PurposeMarket` to `AllPurposes` in position 5 (after `PurposeBooking`); every compiled assert remains green; `openbao_test.go`-style count assertions re-pinned to include +1 purpose.
-- [ ] **AC2 — table landed.** Migration pair `000055_*` creates `public.market_transit_verdicts`; the table has no PRIMARY KEY (this acts against this ticket's `UPDATE`-difficulty goal; `tenant_id` UNIQUE INDEX enforces 1:1.) ENUMs: `provisioned|backfilled|refused` + `scope='tenant_market'`; `tenant_id` unique + index on `checked_at`.
-- [ ] **AC3 — Bun model registered.** `PublicModels()` exposes `MarketTransitVerdict`; `TenantModels()` does NOT; `EnsureTenantSchema` untouched.
-- [ ] **AC4 — ERD refreshed** at the same commit.
-- [ ] **AC5 — verb landed.** `admin tenant ensure-transit-keys` exists and dispatches by eleven argument paths documented in `--help`; `--dry-run` consults without writing; `--slug=` targets one tenant; missing Transit server ⇒ loud class `transit_unreachable`, exit 1.
-- [ ] **AC6 — ledger rows true at every branch.** Venue integration test on 15432 verifies: fresh insert on `backfilled`; no mutation on `provisioned`; `refused` is the only path persisted on `OpenBao` errors; verdict rows never delete (no UPDATE/DELETE method reachable through Bun model).
-- [ ] **AC7 — resolution integrity.** `forge-verdict-not-false-state` — no successive sweep ever rewrites an older row; the upsert never exists inside; the verdict marks the latest known state-at-moment; one ledger entry per slug after first sweep; subsequent sweeps APPEND new rows with fresh `checked_at`/`migration_time_act`.
-- [ ] **AC8 — Finals on green:** `go build ./...` exit 0 · `go vet ./...` exit 0 · `go test ./internal/openbao/ -run 'MarketPurpose' -count=1` exit 0 · `go test ./internal/models/ -run 'TestMarketTransitVerdicts' -count=1` exit 0 on 15432 venue · `node scripts/gate-doc-integrity.mjs`/`adr-review-integrity`/`stamp-order`/`required-sections` exit 0 · commit footers say `Refs: TKT-316s`.
+- [ ] **AC1 — enum clause pinned.** `PurposeMarket` added to the `Purpose` closed enum in `kid.go` at position 5 (after `PurposeBooking`); `AllPurposes` re-literally re-pinned at exactly 5 purposes in every compiled assertion that reads them at HEAD (`provisioner_test.go`, `membership_verification_test.go` re-pinned as named); tests cannot reference `PurposeMarket` at HEAD before this lands; after landing, all assertions green with exact integer equality.
+- [ ] **AC2 — table landed.** Migration pair `000056_public_market_transit_verdicts.{up,down}.sql` creates `public.market_transit_verdicts` with the column pins above (UUID UNIQUE slot; no PRIMARY KEY; closed status CHECK; scope CHECK; `migration_time_act` default 1); the migration applies and reverts cleanly on the pgtest `:15432` venue; `FORCE ROW LEVEL SECURITY` + the `tenant_isolation_market_transit_verdicts` policy landed by this pair exactly as in 000011/000012.
+- [ ] **AC3 — Bun model registered.** `MarketTransitVerdict` registered in `PublicModels()`; `TenantModels()` untouched at 29; the gate-count pin re-trued to 17 in the same change; Baum scratch test `market_transit_verdicts_integration_test.go` round-trips on `:15432` (insert, select, upsert same `tenant_id`, drop).
+- [ ] **AC4 — ERD refreshed** with one additive stanza in the same change; nothing rewritten.
+- [ ] **AC5 — verb true.** `go run ./cmd/admin transit-backfill` dispatches to the new file; `--help` enumerates exactly the three forms `{none, --dry-run, --slug=<slug>}` and nothing else; `--dry-run` emits one verdict-name line per tenant and no writes; live mode refuses transit unavailability `exit 1` with the `refused` class token (no hostnames, no error strings).
+- [ ] **AC6 — venue ledger true at every branch.** On venue `:15432`, the test proves: fresh insert on `backfilled`; `provisioned` rows survive absent the key (no mutations, `checked_at` refreshes only when unchanged? No — rows persist with `checked_at` untouched on `provisioned`); `refused` persisted only on Transit error; a second identical-sweep run updates `checked_at` only.
+- [ ] **AC7 — no append under 1:1.** The ledger is one row per tenant forever; `UNIQUE (tenant_id)` enforces it; the upsert is `INSERT … ON CONFLICT (tenant_id) DO UPDATE SET status, mount_slug, checked_at, detail_jsonb`; a schema cannot be persuaded to accept a second row per tenant; venue-asserted by duplicate-insert rejection.
+- [ ] **AC8 — Finals at close.** `go build ./...` exit 0 · `go vet ./...` exit 0 · `go test ./internal/openbao/ ./internal/models/ ./cmd/admin/ -run 'Market|transit|transit_backfill' -count=1` exit 0 on the venue · `node scripts/gate-doc-integrity.mjs` exit 0 with REGRESSION=0 · `node scripts/gate-session-stamp-order.mjs` PASS · commit footers `Refs: TKT-316s`.
 
 ## Implementation details
 
-**Public table DDL.** `000055_public_market_transit_verdicts.up.sql` creates a `tenant_verdicts` class — but the ticket binds it to `public.market_transit_verdicts` only. Column pins:
-- `tenant_id UUID NOT NULL UNIQUE` — single-slot constraint; enforced via unique index (NOT a PK; atomic merge incompatible across parallel sweeps);
-- `status TEXT NOT NULL CHECK (status IN ('provisioned','backfilled','refused'))` — closed enum-ish via the CHECK; rule lives in the SQL and in the consumer gate is NOT legal;
-- `mount_slug TEXT NOT NULL` — denormalized; never updated independently; denormalization here is deliberate;
-- `migration_time_act INTEGER NOT NULL` — `1` for the presence of the first installment; if later kept additive;
-- `checked_at TIMESTAMPTZ NOT NULL DEFAULT now()`;
-- `scope TEXT NOT NULL DEFAULT 'tenant_market'` — pins the only intent;
-- `detail_jsonb JSONB NULL` — optional caller-facing diagnostic for transit-unreachable reinterpretation; never logged, never audited into metadata of any other class.
+**The ledger table (carried in `000056_public_market_transit_verdicts.up.sql`):**
+```sql
+CREATE TABLE public.market_transit_verdicts (
+  tenant_id          UUID        NOT NULL,
+  status             TEXT        NOT NULL CHECK (status IN ('provisioned','backfilled','refused')),
+  mount_slug         TEXT        NOT NULL,
+  migration_time_act INTEGER    NOT NULL DEFAULT 1,
+  checked_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  scope              TEXT        NOT NULL DEFAULT 'tenant_market'
+                                        CHECK (scope = 'tenant_market'),
+  detail_jsonb       JSONB       NULL,
+  UNIQUE (tenant_id)
+);
+ALTER TABLE public.market_transit_verdicts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.market_transit_verdicts FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_market_transit_verdicts
+  ON public.market_transit_verdicts
+  USING (tenant_id = current_setting('app.current_tenant')::UUID
+         OR current_setting('app.is_b1_admin', true) = 'true')
+  WITH CHECK (true);
+```
+The Inno/right-to-read implies `tenant_isolation` semantics with the corpus' opaque_records precedent exemption — sweeps run as B1/admin with `app.is_b1_admin='true'`; nothing else writes this table. The `WITH CHECK (true)` preserves the sweep's `INSERT`/`UPDATE` against the policy; `INSERT`s never need to read rows, so the `true` check admits no escalation.
 
-**Insert/seed order.** Migration batch split is enforced (not merely "ensure best-effort"): the migration file's `down` drops the table without touching any data; no backfill is done by migration; the backfill sweep is an explicit operator verb, never a migration side effect.
+**Sweep writes:** one row per tenant via `INSERT … ON CONFLICT (tenant_id) DO UPDATE SET status, mount_slug, checked_at, detail_jsonb`; `mount_slug` never changes after first insert (disclosed here rather than silently updated later). The `refused` path persists only the closed token `transit_unreachable` in `detail_jsonb` — never the raw SDK/network error.
 
-**Verb shape.** New binary command follows `backfill-columns` pattern at `apps/core/cmd/admin/backfill.go` (opens with `newBackfillCmd()`, binds to same simple-signature build). New verb's handler: `apps/core/cmd/admin/sweep_market_kek.go`. Its cadr pin:
-- `--dry-run` ⇒ parses argv and discovers every active-and-orphaned tenant slug; for each slug runs ONE read-only `EXISTS` Transit call — `read transit key/<slug>-market`; everything that errors refuses-out-loud; no writes to pg;
-- live mode (default no flags) ⇒ `EnsurePerPurposeKeys(slug)` — which includes our new `market` purpose transit key write (file-extension `kid.go`); produce one verdict-row per slug touching `public.market_transit_verdicts`; verdict filesystem output: `tenant=<slug> status=provisioned|backfilled|refused`; ZERO silent "I would have existed anyway" clauses.
-- `--slug=<slug>` audits just one tenant; respects `--dry-run`.
+**Key shape at creation:** `<slug>-market`, `type aes256-gcm96` as created by `EnsurePerPurposeKeys` (this ticket does NOT change the key type or creation ergonomic — only enumerates the purpose). If the market purpose requires an asymmetric type in the future, that is its own dispatch ruling with its own ADR.
 
-**Idempotency discipline.** Sweep logic runs inside READ-committed isolation; one slug failure never contaminates others; the absence of a slug doesn't stop the chain; the rescue-class terminate path is `exit(1)` only on `refused==0` false contradiction; Phase retries are not implied; cardinality: one-write-per-slug-per-invocation; repeat invocations: only writes are when state changes (any provided `'provisioned'` rows remain `'provisioned'` until purpose-rotation happens at which time re-writes are permitted at phase 2).
+**Determinism:** by November 2026 ordering in implementation, all arms run after `PurposeMarket` exists in `AllPurposes` (position 5); the provableID integration test seeds a scratch slug on the pgtest venue with a pre-created `<slug>-market` key and asserts `provisioned` for it, then deletes the key and asserts `backfilled` for the same call.
 
-**Security artefact.** Verb never logs purpose-name transient state; never takes the KEK wrap/unwrap transit endpoints; opens only the create path. The `'refused'` class never leaks transit topology (mount name printed verbatim, never the underlying SDK error class).
-
-**Token/audit.** `public.market_transit_verdicts` rows rendered through `metadata_only` mask-only audit row per verdict; never any key-material leaks into audit rows.
-
-**Migrations discipline.** Models order: (1) `market_transit_verdicts_bun.go` (file) → PublicModels() registration → 000055 SQL diff via `migrate diff` path ≡ `bun Model DB` render → one commit. No hand-written SQL; `TestMigrationChainIsFullyGoFirst`-style fixture (parallel to `TestEnsureTenantSchemaCreatesTablesInTenantSchemaOnly` precedent is not triggered here since this is public-schema not tenant).
+**Nothing here is user-visible this release window beyond the backfill verb itself; the mint stays fail-closed; no audit row; no telemetry; no CLI flags beyond the three enumerated.**
 
 ## Risks / open questions
 
-- Multi-slug OpenBao contention: concurrent sweep hits ~N tenants; auth-token burst limits; venue1k throttle permitted. Implementation is currently serialised per slug costing `O(N)` with 250ms sleeps.
-- Down-migration deletes the table wholesale; the verdict ledger is not recoverable — CDF-effective choice; treat as test-only artifacts and offline backups.
-- What does the mint wiring actually use the transit token for? G402-refused is one class; the unwind of this is a wiring call-site question; the answer here only covers `-market` presence.
+- **Transit lease scope.** Whether the sweep should mint a short-lived bound-scoped token per slug vs reuse one process-wide token is settled at build dispatch with the reason recorded — never decided at review.
+- **Throughput.** ~N tenants per sweep is sequential by design; burst auth limits are irrelevant at N in the known low upper bound; no throttle is pre-manufactured (premature optimization at dispatch is reviewed as such).
+- **Audit classes.** Deliberately none; rows are operational state; ADR-041f D8 class rules stand; if a future ruling wants history of sweep runs, its own ticket rides its own ADR/expansion pair by dispatch.
+- **Rotation.** Rotation schedule is not in this ticket; `<slug>-market` exists; no rotation cadence is pinned here.
 
 ## Audit
 
 | Date | Owner | Gate/Cadence | Result + refs |
 | ---- | ----- | ------------ | ------------- |
 | 2026-11-17 | supervisor | Cut — TKT-316s created | PASS — gates at cut HEAD |
+| 2026-11-18 | supervisor | Pre-flight pass 1 (two read-only lanes at HEAD `7df1c6547`) — both HOLD | HOLD recorded; fix list absorbed into this rewrite by addition; see session `2026-11-18.md` |
+| 2026-11-18 | supervisor | Pre-flight pass 2 — this rewrite by addition | Pending both halves' re-read at this HEAD |
 
 ## Decision log
 
 | Date | Decision | Reasoning | Alternatives rejected |
 | ---- | -------- | --------- | --------------------- |
-| 2026-11-17 | **Cut syncs TKTs: 316s a sibling of 316n; user ruled transit-backfill is the ask tonight** · scope only covers `-market`, not all purposes · verdict ledger is pg-native, not registry-outbox · verb is admin-primitive, not mint lane** | User ruling in-session; 2026-11-15 `backfill-columns` pattern reused rather than extended. Mint lane refused any leak: minting edge-wiring stays with 316n; this lane ensures capabilities, not wiring. Gate order governed by TKT-316 pre-flight discipline. | Sweep inside 316n (rejected — forbidden topology); registry-outbox `000A` pattern (rejected — breaks backfill-columns discipline); implementing the sweep as a CON or CD script outside ops cli (rejected — migration policy says in-kind verbs live at `cmd/admin`). |
+| 2026-11-17 | Cut syncs TKTs: 316s sibling of 316n; verdict ledger is pg-native; verb is admin primitive, not mint lane | User ruling in-session; 2026-11-17 `backfill-columns` pattern reused rather than extended; mint lane refused any leak; gate order governed by TKT-316s pre-flight discipline | Sweep inside 316n (rejected — topology); registry-outbox pattern (rejected — breaks backfill-columns discipline); sweep as one-time migration side effect (rejected — migration policy requires explicit verbs) |
+| 2026-11-18 | **Migration renumbered 000055 → 000056 — 000055 occupied at HEAD by 316r's landed pair** | `000055_market_wrapped_api_key_drop_nonce.{up,down}.sql` exists at HEAD from 2026-11-17 (`c243e7efa`, `0a2a8a377`); landed evidence never unwinds; the renumber is the only lawful path forward | Proceeding with an occupied pin (rejected — migrate would refuse); rewriting mandatory history (rejected — landed evidence); picking 000057 and ignoring 000056 (rejected — 000056 is next-free and unambiguous) |
+| 2026-11-18 | **Ledger resolved on the 1:1 pin: single-slot upsert; append semantics deleted; row count preserved at one per tenant** | AC7's "APPEND new rows" directly violated the 1:1 unique-slot contract, the `migration_time_act` multiplicity expectation, and the "fresh `checked_at` per sweep" expectation; upsert `ON CONFLICT (tenant_id) DO UPDATE` overwrites the slot atomically; sweep history is deliberately not a goal of this table | Append-with-new-PK (rejected — unique slot is the actual pin; would need wider redesign of the read side to be coherent); two-table split (rejected — scope creep, overkill for a presence flag) |
+| 2026-11-18 | **Market KEK is `<slug>-market` inside `tenant/<slug>` under `PurposeMarket` — S2 ruling by the user 2026-11-18** | TRK-1 per-tenant mount discipline; all other purpose keys (`<slug>-storage`, `<slug>-audit`, `<slug>-booking`) already enroll in that pattern via `EnsurePerPurposeKeys`; the backfill's only novelty is the new purpose enum arm; custody boundary is the tenant mount | Platform `transit` mount with nested key (rejected — that was S1-as-landed; split-brain undetected by the 2026-11-17 dispatch; user ruled S2) |
+| 2026-11-18 | **No audit class minted; verdicts table strictly operational state** | ADR-041f D8 forbids audit class by implication; no audit class was ever named; introducing one silently through row writes would be a custody/policy entanglement with no ruling | Emitting a `metadata_only` row per verdict (rejected — class never ruled; same class-by-silence duty as elsewhere in this session) |
 
 ## Verification
 
-- `cd apps/core && go build ./cmd/admin`  — exit 0 expected (at close time)
-- `cd apps/core && go vet ./...`          — exit 0 expected (at close time)
-- `cd apps/core && go test ./internal/openbao/ ./internal/models/ ./cmd/provision-catalog/ -count=1`  — PASS expected
-- `node scripts/gate-doc-integrity.mjs`   — exit 0 with REGRESSION=0
-- `node scripts/gate-adr-review-integrity.mjs`  — exit 0
+- `cd apps/core && go build ./...` — exit 0 expected at close
+- `cd apps/core && go vet ./...` — exit 0 expected at close
+- `cd apps/core && go test ./internal/openbao/ ./internal/models/ ./cmd/admin/ -run 'Market|transit_backfill|transit_market' -count=1` — PASS at venue `:15432` expected at close
+- `node scripts/gate-doc-integrity.mjs` — exit 0 with REGRESSION=0
+- `node scripts/gate-session-stamp-order.mjs` — PASS
+- `node scripts/gate-ticket-required-sections.mjs` — PASS for this file
+- `node scripts/gate-atomic-commit.mjs` — PASS on this lane's commit
+- commit footers carry `Refs: TKT-316s`
