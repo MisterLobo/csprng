@@ -1,13 +1,13 @@
 /**
  * TKT-316r brands.spec — the `NotPlaintext` compile/runtime pins.
  *
- * - `Serialisable` (a `serialize()` member) must NOT be admitted on
- *   `NotPlaintext` — pinned at compile time by the `AdmitsSerialisable`
+ * - `Serializable` (a `serialize()` member) must NOT be admitted on
+ *   `NotPlaintext` — pinned at compile time by the `AdmitsSerializable`
  *   conditional-type assertion below: if `serialize()` ever lands on the
  *   brand, `true` is assigned to a `false` literal and the suite stops
  *   compiling.
  * - `serialize` must not be present as a runtime property either.
- * - `JSON.stringify` on the carrier must throw — no serialisation seam
+ * - `JSON.stringify` on the carrier must throw — no serialization seam
  *   ever carries plaintext bytes out of the paste path.
  */
 import { webcrypto } from 'node:crypto';
@@ -28,16 +28,16 @@ import { NOT_PLAINTEXT, toPlaintextKey } from './wrap';
 import type { NotPlaintext, PlaintextKey } from './wrap';
 
 /** The counter-example interface the brand must never admit. */
-interface Serialisable {
+interface Serializable {
   serialize(): string;
 }
 
-/** Compile-time pin: NotPlaintext must be assignable-free of Serialisable. */
-type AdmitsSerialisable = NotPlaintext extends Serialisable ? true : false;
-const admitsSerialisable: AdmitsSerialisable = false;
+/** Compile-time pin: NotPlaintext must be assignable-free of Serializable. */
+type AdmitsSerializable = NotPlaintext extends Serializable ? true : false;
+const admitsSerializable: AdmitsSerializable = false;
 
-test('Serialisable is never admitted on NotPlaintext (compile pin)', () => {
-  expect(admitsSerialisable).toBe(false);
+test('Serializable is never admitted on NotPlaintext (compile pin)', () => {
+  expect(admitsSerializable).toBe(false);
 });
 
 test('serialize is absent from the carrier at runtime', () => {

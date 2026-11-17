@@ -6,17 +6,20 @@
  *
  * - the sk_* full-access refusal fires BEFORE any fetch (loud, code-only);
  * - the happy path: pubkey GET (octet-stream, byte-exact base64 render —
- *   AC1) → local wrap → exactly {ct, nonce, wrap_kid} POST; 200
+ *   AC1) → local wrap → exactly {ct, wrap_kid} POST; 200
  *   {wrapped: true} renders the pinned receipt line and replaces the
  *   paste input;
  * - kid grammar `tenant/<uuid>/kek/market/v1` on the POST body;
- * - ct decodes to plaintext-length + 16 (GCM tag); nonce decodes to 12;
+ * - ct decodes to one rsa-4096 modulus (512 bytes, RSA-OAEP-SHA256);
  * - the pasted plaintext never appears in the DOM after the flow;
- * - console output carries ZERO lines matching /kid|kek\/market\/v|ct|nonce/
+ * - console output carries ZERO lines matching /kid|kek\/market\/v|ct/
  *   (AC1 zero-log pin), across the whole spec run;
  * - pubkey non-octet-stream / non-OK → code-only error line, POST never
  *   fires; POST 400 → validation_failed code only, never `message`;
  * - POST {wrapped: false} → generic refusal; never fabricated success.
+ *
+ * The fetched pubkey is a fresh RSA-4096 SPKI DER minted per run — never
+ * a committed key fixture.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { webcrypto } from 'node:crypto';
@@ -58,12 +61,9 @@ const TENANT = {
   updated_at: '2026-11-05T00:00:00Z',
 };
 
-// A byte-valid DER-shaped fixture (never a real key): SEQUENCE, zero
-// payload bytes relevant to any contract — octet-stream pass-through pin.
-const DER_FIXTURE = new Uint8Array([
-  0x30, 0x82, 0x01, 0x0a, 0x02, 0x82, 0x01, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-]);
+// The pubkey DER is minted fresh per run (RSA-4096 SPKI, never a real
+// or committed key) — octet-stream pass-through pin.
+let DER_FIXTURE: Uint8Array;
 
 const PASTE_KEY = `rk_test_${'h'.repeat(40)}`;
 const KID_PATTERN =
@@ -134,6 +134,22 @@ function expectText(el: Element | null, needle: string) {
   expect(el).not.toBeNull();
   expect(el!.textContent ?? '').toContain(needle);
 }
+
+beforeAll(async () => {
+  const pair = await crypto.subtle.generateKey(
+    {
+      name: 'RSA-OAEP',
+      modulusLength: 4096,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: 'SHA-256',
+    },
+    true,
+    ['encrypt', 'decrypt'],
+  );
+  DER_FIXTURE = new Uint8Array(
+    await crypto.subtle.exportKey('spki', pair.publicKey),
+  );
+}, 30000);
 
 const consoleCapture: string[] = [];
 const consoleMethods = [
@@ -233,21 +249,20 @@ test('happy path: byte-exact base64 render, kid grammar, exact POST body', async
   expect(init?.method).toBe('POST');
 
   const body = JSON.parse(String(init?.body));
-  expect(Object.keys(body).sort()).toEqual(['ct', 'nonce', 'wrap_kid']);
+  expect(Object.keys(body).sort()).toEqual(['ct', 'wrap_kid']);
   expect(body.wrap_kid).toMatch(KID_PATTERN);
   expect(body.wrap_kid).toBe(`tenant/${TENANT_ID}/kek/market/v1`);
 
   const ctBytes = Buffer.from(body.ct, 'base64');
-  expect(ctBytes.length).toBe(new TextEncoder().encode(PASTE_KEY).length + 16);
-  expect(Buffer.from(body.nonce, 'base64').length).toBe(12);
+  expect(ctBytes.length).toBe(512); // one rsa-4096 modulus — RSA-OAEP-SHA256
 
   // The plaintext never rides the body (or anywhere in it).
   expect(String(init?.body)).not.toContain(PASTE_KEY);
   expect(String(init?.body)).not.toContain('rk_');
 
-  // AC1 zero-log pin — no kid/kek/ct/nonce token in any captured line.
+  // AC1 zero-log pin — no kid/kek/ct token in any captured line.
   for (const line of consoleCapture) {
-    expect(line).not.toMatch(/\b(kid|ct|nonce)\b|kek\/market\/v/i);
+    expect(line).not.toMatch(/\b(kid|ct)\b|kek\/market\/v/i);
   }
 });
 
@@ -370,9 +385,9 @@ test('POST {wrapped: false} never renders the receipt', async () => {
   ).toBeNull();
 });
 
-test('console capture across the suite carries zero kid/kek/ct/nonce hits', () => {
+test('console capture across the suite carries zero kid/kek/ct hits', () => {
   // Runs after prior tests in this file; pins the zero-log bar for the spec.
   for (const line of consoleCapture) {
-    expect(line).not.toMatch(/\b(kid|ct|nonce)\b|kek\/market\/v/i);
+    expect(line).not.toMatch(/\b(kid|ct)\b|kek\/market\/v/i);
   }
 });

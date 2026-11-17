@@ -1,25 +1,35 @@
 /**
- * Browser-side envelope wrap for the tenant market restricted key
- * (TKT-316r). Mirrors the `apps/web` CryptoBackend discipline byte-for-byte
- * in shape, never in dependency: hkdfSha256 → AES-256-GCM seal with a fresh
- * 96-bit nonce, GCM tagLength 128. The module owns the plaintext for the
- * shortest possible window and zeroises it at call end; any serialisation
- * attempt on the carrier throws by construction.
+ * Browser-side wrap for the tenant market restricted key (TKT-316r).
+ * Mirrors the `apps/web` CryptoBackend discipline byte-for-byte in shape,
+ * never in dependency. The module owns the plaintext for the shortest
+ * possible window and zeroizes it at call end; any serialization attempt
+ * on the carrier throws by construction, and no source map or error
+ * surface ever carries plaintext bytes.
  *
- * Construction (pinned by the TKT-316r dispatch fold "cipher triple
- * collapsed to AES-256-GCM+HKDF-SHA256", 2026-11-17):
+ * Construction (pinned by user ruling 2026-11-18; supersedes and strikes
+ * the 2026-11-17 dispatch fold this module previously implemented):
  *
- *   info   = SHA-256("csprng-market-wrap-v1")   // 32 info bytes
- *   base   = HKDF-SHA256(IKM = plaintext bytes; salt = empty Uint8Array
- *                         (RFC 5869 §2.2 zero-salt default — the dispatch
- *                         pin names no salt; anything else b'd be invented);
- *                         info; hash = SHA-256)
- *   aesKey = 32-byte AES-GCM key derived via HKDF deriveKey
- *   nonce  = 12 fresh CSPRNG bytes (never derived, never reused)
- *   ct     = AES-GCM(aesKey, iv = nonce, tagLength = 128, plaintext)
+ *   ct = RSA-OAEP-SHA256 encrypt of the restricted-key plaintext bytes
+ *        directly against the FETCHED OpenBao Transit exported public
+ *        half, which arrives as DER SPKI octet-stream bytes and is
+ *        imported in-memory via WebCrypto:
+ *
+ *          subtle.importKey('spki', der,
+ *            { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt'])
+ *          subtle.encrypt({ name: 'RSA-OAEP' }, pubkey, plaintextBytes)
+ *
+ *   No content-encryption key, no key derivation step, no hybrid
+ *   construction, no per-message initialization bytes anywhere.
+ *   RSA-OAEP-SHA256 is randomized by construction; it carries no other
+ *   randomness.
  *
  *   wrap_kid = `tenant/<tid>/kek/market/v{n}` (v{n} = 1 unless a dedicated
  *   key-rotation ruling bumps it — never at paste time).
+ *
+ * Custody fact: the fetched public key is used once and never persisted,
+ * never re-encoded, never re-imported outside the single wrap call, and
+ * never reaches any storage or log surface. The pubkey material is DER
+ * SPKI — WebCrypto-compatible bytes consumed as-is.
  *
  * HEAD truth (73bb0c8dc) that bounds this module: the pubkey endpoint
  * serves DER octet-stream bytes — no tid, no kid on the wire — so the
@@ -35,23 +45,21 @@
 
 import type { WrapResult } from './types';
 
-const MARKET_WRAP_LABEL = 'csprng-market-wrap-v1';
-
 /** Brand marker — presence proves the carrier is plaintext-class. */
 export const NOT_PLAINTEXT: unique symbol = Symbol('market-wrap/not-plaintext');
 
 /**
- * The plaintext boundary brand. `Serialisable` (a `serialize()` member) is
+ * The plaintext boundary brand. `Serializable` (a `serialize()` member) is
  * deliberately NOT part of this interface and must never be admitted to
- * it; the only serialisation seam (`toJSON`) exists to THROW.
+ * it; the only serialization seam (`toJSON`) exists to THROW.
  */
 export interface NotPlaintext {
   readonly [NOT_PLAINTEXT]: 'not-plaintext';
-  /** Any attempted JSON serialisation of the carrier throws. */
+  /** Any attempted JSON serialization of the carrier throws. */
   readonly toJSON: () => never;
 }
 
-/** A paste-time plaintext carrier — branded, never serialisable. */
+/** A paste-time plaintext carrier — branded, never serializable. */
 export type PlaintextKey = Uint8Array<ArrayBuffer> & NotPlaintext;
 
 /** Named typed refusal — the `reason` discriminant is compile-pinnable. */
@@ -106,7 +114,7 @@ function brandPlaintext(bytes: Uint8Array<ArrayBuffer>): PlaintextKey {
       value: () => {
         throw new MarketWrapKeyRefusal(
           'bad_prefix',
-          'market-wrap: the plaintext carrier never serialises',
+          'market-wrap: the plaintext carrier never serializes',
         );
       },
       enumerable: false,
@@ -153,13 +161,16 @@ export interface WrapBump {
 }
 
 /**
- * Encrypt the pasted restricted key against the tenant's wrap binding.
- * The plaintext carrier is zeroised before this function returns —
- * success and failure alike. `bump` supplies the kid mint (the tid is not
- * readable on the pubkey wire at HEAD — see the module header).
+ * Wrap the pasted restricted key against the fetched Transit exported
+ * public half. `derBytes` is the DER SPKI octet-stream as read from the
+ * pubkey endpoint — imported in-memory, used once, never persisted, never
+ * re-encoded. The plaintext carrier is zeroized before this function
+ * returns — success and failure alike. `bump` supplies the kid mint (the
+ * tid is not readable on the pubkey wire at HEAD — see the module header).
  */
 export async function computeWrap(
   key: PlaintextKey,
+  derBytes: Uint8Array<ArrayBuffer>,
   bump: WrapBump,
 ): Promise<WrapResult> {
   const wrapKidStore = { kid: '' };
@@ -186,32 +197,17 @@ export async function computeWrap(
       );
     }
     wrapKidStore.kid = `tenant/${bump.tenantId}/kek/market/v${version}`;
-    const labelBytes = encoder().encode(MARKET_WRAP_LABEL);
-    // SHA-256("csprng-market-wrap-v1") — the pinned 32 info bytes.
-    const info = await crypto.subtle.digest('SHA-256', labelBytes);
-    const baseKey = await crypto.subtle.importKey(
-      'raw',
-      key,
-      { name: 'HKDF' },
-      false,
-      ['deriveKey'],
-    );
-    const aesKey = await crypto.subtle.deriveKey(
-      { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info },
-      baseKey,
-      { name: 'AES-GCM', length: 256 },
+    // DER SPKI, in-memory only — import fails closed on any non-SPKI bytes.
+    const pubkey = await crypto.subtle.importKey(
+      'spki',
+      derBytes,
+      { name: 'RSA-OAEP', hash: 'SHA-256' },
       false,
       ['encrypt'],
     );
-    const nonce = crypto.getRandomValues(new Uint8Array(12));
-    const ct = await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv: nonce, tagLength: 128 },
-      aesKey,
-      key,
-    );
+    const ct = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pubkey, key);
     return {
       ct: bytesToBase64(new Uint8Array(ct)),
-      nonce: bytesToBase64(nonce),
       wrap_kid: wrapKidStore.kid,
     };
   } finally {

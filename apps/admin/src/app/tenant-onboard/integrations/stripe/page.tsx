@@ -4,9 +4,9 @@
  * Tenant-admin onboard Stripe integration (TKT-316r paste slice).
  *
  * The paste block wraps the tenant's restricted access key LOCALLY in this
- * browser and sends exactly one opaque blob — `{ct, nonce, wrap_kid}` — to
+ * browser and sends exactly one opaque blob — `{ct, wrap_kid}` — to
  * the ops absorber. Plaintext never leaves component state into any
- * serialisation surface, is never logged, and is zeroised at call end.
+ * serialization surface, is never logged, and is zeroized at call end.
  * The page never renders key bytes, never renders a kid, and renders the
  * pubkey DER half byte-exactly (base64) after the fetch, per AC1.
  *
@@ -153,7 +153,7 @@ export default function TenantOnboardStripePage() {
     }
 
     // Mint the branded carrier early so the paste never flows as a plain
-    // string past this point (and zeroises at call end).
+    // string past this point (and zeroizes at call end).
     let carrier: ReturnType<typeof toPlaintextKey> | null = null;
     try {
       carrier = toPlaintextKey(trimmed);
@@ -197,15 +197,18 @@ export default function TenantOnboardStripePage() {
       // not carry it (HEAD truth) — resolve via the frozen tenant GET.
       const detail = await tenantJourneyApi.getTenant(slug);
 
-      // 3. Local encrypt — plaintext never leaves component memory.
-      const wrapped = await computeWrap(carrier, { tenantId: detail.id });
-      carrier = null; // zeroised inside computeWrap's finally
+      // 3. Local wrap — plaintext never leaves component memory.
+      //    The fetched DER SPKI public half is imported in-memory,
+      //    used once, never persisted, never re-encoded.
+      const wrapped = await computeWrap(carrier, derBytes, {
+        tenantId: detail.id,
+      });
+      carrier = null; // zeroized inside computeWrap's finally
 
-      // 4. Opaque POST — exactly {ct, nonce, wrap_kid}; the slug rides
+      // 4. Opaque POST — exactly {ct, wrap_kid}; the slug rides
       //    the URL path only.
       const body: WrapBody = {
         ct: wrapped.ct,
-        nonce: wrapped.nonce,
         wrap_kid: wrapped.wrap_kid,
       };
       const headers: Record<string, string> = {

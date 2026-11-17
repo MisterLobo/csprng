@@ -1,14 +1,19 @@
 /**
  * TKT-316r wrap.spec — the browser-side wrap ceremony pins.
  *
- * (i)  computeWrap returns byte-valid {ct, nonce, wrap_kid}: ct base64
- *      (length multiple of 4), nonce exactly 12 bytes, wrap_kid the pinned
- *      kid grammar.
- * (ii) every refusal is a named typed `MarketWrapKeyRefusal` whose
+ * (i)  computeWrap returns byte-valid {ct, wrap_kid}: ct base64 for the
+ *      RSA-OAEP-SHA256 ciphertext (one modulus wide — 512 bytes at
+ *      rsa-4096), wrap_kid the pinned kid grammar.
+ * (ii) round-trip — the fixture private key unwraps to the original
+ *      plaintext bytes.
+ * (iii) every refusal is a named typed `MarketWrapKeyRefusal` whose
  *      `reason` discriminant is distinct — compile-pinnable.
- * (iii) nonce/ct are never reused across pastes (re-paste re-encrypts
- *      under the SAME wrap_kid — the re-paste/overwrite backstop).
- * (iv) the plaintext carrier is zeroised at call end.
+ * (iv) ct is never reused across pastes (re-paste re-encrypts under the
+ *      SAME wrap_kid; RSA-OAEP-SHA256 is randomized).
+ * (v)  the plaintext carrier is zeroized at call end.
+ *
+ * A fresh RSA-4096 keypair is minted per run; its SPKI DER public half is
+ * the wrap target — never a committed key fixture.
  */
 import { webcrypto } from 'node:crypto';
 
@@ -39,10 +44,27 @@ const VALID_KEY = `rk_test_${'a'.repeat(40)}`;
 const LIVE_VALID_KEY = `rk_live_${'b'.repeat(48)}`;
 const KID_PATTERN =
   /^tenant\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/kek\/market\/v[1-9][0-9]{0,6}$/;
+const RSA_OAEP_CT_BYTES = 512; // rsa-4096 modulus — one block, OAEP padded
 
-function base64ToBytes(b64: string): Uint8Array {
-  return new Uint8Array(Buffer.from(b64, 'base64'));
-}
+let spkiDer: Uint8Array<ArrayBuffer>;
+let fixturePrivateKey: CryptoKey;
+
+beforeAll(async () => {
+  const pair = await crypto.subtle.generateKey(
+    {
+      name: 'RSA-OAEP',
+      modulusLength: 4096,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: 'SHA-256',
+    },
+    true,
+    ['encrypt', 'decrypt'],
+  );
+  spkiDer = new Uint8Array(
+    await crypto.subtle.exportKey('spki', pair.publicKey),
+  );
+  fixturePrivateKey = pair.privateKey;
+}, 30000);
 
 beforeEach(() => {
   // Stable CSPRNG posture — node webcrypto only; no Math.random anywhere.
@@ -53,67 +75,74 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-test('computeWrap returns byte-valid {ct, nonce, wrap_kid}', async () => {
+function base64ToBytes(b64: string): Uint8Array {
+  return new Uint8Array(Buffer.from(b64, 'base64'));
+}
+
+test('computeWrap returns byte-valid {ct, wrap_kid} and round-trips', async () => {
   const carrier: PlaintextKey = toPlaintextKey(VALID_KEY);
-  const result = await computeWrap(carrier, { tenantId: TENANT_ID });
+  const keyBytes = new TextEncoder().encode(VALID_KEY);
+  const result = await computeWrap(carrier, spkiDer, { tenantId: TENANT_ID });
 
   expect(result.ct.length % 4).toBe(0);
-  expect(result.nonce.length % 4).toBe(0);
 
   const ctBytes = base64ToBytes(result.ct);
-  // AES-GCM ct||tag — plaintext length + 16-byte tag; never shorter.
-  expect(ctBytes.length).toBe(new TextEncoder().encode(VALID_KEY).length + 16);
-
-  const nonceBytes = base64ToBytes(result.nonce);
-  expect(nonceBytes.length).toBe(12);
+  expect(ctBytes.length).toBe(RSA_OAEP_CT_BYTES);
 
   expect(result.wrap_kid).toBe(`tenant/${TENANT_ID}/kek/market/v1`);
   expect(result.wrap_kid).toMatch(KID_PATTERN);
 
   // base64 output carries no whitespace and re-encodes byte-identically.
   expect(result.ct).toMatch(/^[A-Za-z0-9+/]+={0,2}$/);
-  expect(result.nonce).toMatch(/^[A-Za-z0-9+/]+={0,2}$/);
   expect(bytesToBase64(base64ToBytes(result.ct))).toBe(result.ct);
+
+  // Round-trip — the fixture private key unwraps to the original bytes.
+  const unwrapped = await crypto.subtle.decrypt(
+    { name: 'RSA-OAEP' },
+    fixturePrivateKey,
+    ctBytes,
+  );
+  expect(new Uint8Array(unwrapped)).toEqual(keyBytes);
 });
 
 test('ct never overlaps the plaintext bytes verbatim', async () => {
   const carrier: PlaintextKey = toPlaintextKey(VALID_KEY);
   const keyBytes = new TextEncoder().encode(VALID_KEY);
-  const result = await computeWrap(carrier, { tenantId: TENANT_ID });
+  const result = await computeWrap(carrier, spkiDer, { tenantId: TENANT_ID });
   const ctBytes = base64ToBytes(result.ct);
   const prefix = ctBytes.subarray(0, keyBytes.length);
   expect(Buffer.from(prefix).equals(Buffer.from(keyBytes))).toBe(false);
 });
 
-test('re-paste re-encrypts under the SAME wrap_kid with fresh nonce/ct', async () => {
-  const first = await computeWrap(toPlaintextKey(VALID_KEY), {
+test('re-paste re-encrypts under the SAME wrap_kid with fresh ct', async () => {
+  const first = await computeWrap(toPlaintextKey(VALID_KEY), spkiDer, {
     tenantId: TENANT_ID,
   });
-  const second = await computeWrap(toPlaintextKey(VALID_KEY), {
+  const second = await computeWrap(toPlaintextKey(VALID_KEY), spkiDer, {
     tenantId: TENANT_ID,
   });
   expect(second.wrap_kid).toBe(first.wrap_kid);
-  expect(second.nonce).not.toBe(first.nonce);
+  // OAEP is randomized — an identical plaintext yields a fresh ct.
   expect(second.ct).not.toBe(first.ct);
 });
 
 test('live-class keys wrap under the same kid grammar', async () => {
-  const result = await computeWrap(toPlaintextKey(LIVE_VALID_KEY), {
+  const result = await computeWrap(toPlaintextKey(LIVE_VALID_KEY), spkiDer, {
     tenantId: OTHER_TENANT_ID,
   });
   expect(result.wrap_kid).toMatch(KID_PATTERN);
 });
 
-test('computeWrap zeroises the plaintext carrier at call end', async () => {
+test('computeWrap zeroizes the plaintext carrier at call end', async () => {
   const carrier: PlaintextKey = toPlaintextKey(VALID_KEY);
-  await computeWrap(carrier, { tenantId: TENANT_ID });
+  await computeWrap(carrier, spkiDer, { tenantId: TENANT_ID });
   expect([...carrier].every((b) => b === 0)).toBe(true);
 });
 
-test('computeWrap zeroises the carrier even when validation throws', async () => {
+test('computeWrap zeroizes the carrier even when validation throws', async () => {
   const carrier: PlaintextKey = toPlaintextKey(VALID_KEY);
   await expect(
-    computeWrap(carrier, { tenantId: 'not-a-uuid' }),
+    computeWrap(carrier, spkiDer, { tenantId: 'not-a-uuid' }),
   ).rejects.toMatchObject({ reason: 'tenant_id_invalid' });
   expect([...carrier].every((b) => b === 0)).toBe(true);
 });
@@ -165,19 +194,19 @@ describe('refusals — named typed errors, distinct discriminants', () => {
 
   test('a non-UUID tenant id is refused', async () => {
     await expect(
-      computeWrap(toPlaintextKey(VALID_KEY), { tenantId: 'acme' }),
+      computeWrap(toPlaintextKey(VALID_KEY), spkiDer, { tenantId: 'acme' }),
     ).rejects.toMatchObject({ reason: 'tenant_id_invalid' });
   });
 
   test('an unpinned kid version is refused', async () => {
     await expect(
-      computeWrap(toPlaintextKey(VALID_KEY), {
+      computeWrap(toPlaintextKey(VALID_KEY), spkiDer, {
         tenantId: TENANT_ID,
         version: 0,
       }),
     ).rejects.toMatchObject({ reason: 'version_invalid' });
     await expect(
-      computeWrap(toPlaintextKey(VALID_KEY), {
+      computeWrap(toPlaintextKey(VALID_KEY), spkiDer, {
         tenantId: TENANT_ID,
         version: 10_000_000,
       }),
