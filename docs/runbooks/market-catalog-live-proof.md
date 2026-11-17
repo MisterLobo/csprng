@@ -52,18 +52,20 @@ DATABASE_URL=<same-DSN> ./cmd/provision-catalog/provision-catalog seed --topolog
 
 Expected tail: `seeded market_template: 12 rows` (or equivalent class name).
 
-## Phase 2 — The live walk
+## Phase 2 — The live walk (in-action on the browser — never a script)
 
-1. `tilt up` (or the dev cluster of choice); wait for all healthy pods; hit the admin HTTP port (typically localhost:3000-something per `apps/admin` — check `.env`).
-2. Fetch the wizard: `/tenant-onboard/market-catalog?slug=<your-runbook-tenant-slug>` via the browser.
-3. Author overrides: any rungs you want, amounts above floors (`FLOOR = amount floor for preset rows`: $5/$15/$30 consumer-side; $8/$15 guardian; $49/$99/$199 org; `free` is $0 always).
-4. Submit the form once. The page shows a receipt row. Your Stripe testmode dashboard shows new Product(s) + Price(s) created under the tenant-ordinary account (matching `metadata`-`lookup_key` discipline from the SaaS lane — for the catalogue artefacts, `lookup_key = market_<slug>_<rung>` or whatever the mint pins — check via Stripe dashboard).
-5. **Do not touch `Confirm/post` with the live production keys.** Everything is testmode.
-6. Record audit rows (venue psql):
-   ```sql
-   SELECT kid, verdict, ids, scope FROM tenant_audit_log ORDER BY created_at DESC LIMIT 20;
-   -- expect `tenant_unwrap_op` rows with `scope=tenant_market` plus integrity `pass`-verdicts
-   ```
+The proof is you in the browser driving the admin wizard end-to-end against your own Stripe testmode account; **no agent, curl, click-bot, fixture, or harness fires this path**.
+
+1. `tilt up` (or the dev cluster of choice — `docs/how-to-run-tests.md` or repo-root `make dev` analog) — wait until `/ready` answers; confirm the admin HTTP port answers from a browser.
+2. **Open the admin shell in a real browser tab** — `http://localhost:<admin-port>/tenant-onboard/market-catalog` with the catalogue rendered for your tenant.
+3. **Restricted key paste step** — the wizard demands a testmode restricted key: scope pinned by the lane pins (`product_create:write`, `price_create:write`, `webhook_endpoint.create` if AC15 re-ruled in, plus `retrieve`-class for verify) unless the Stripe dashboard shows your account's operation vector differs — the passport is visible in the page as the Paste ceremony.
+4. **Author overrides** — type rung amounts directly. Preset floors render as visible markers; a below-floor amount surfaces immediately; the server refuses at commit regardless of the client.
+5. **Save (submit)** — one click. The page renders a receipt row with the accepted-by token (or the refusal-class token) + snapshot id; the Stripe testmode dashboard tab you had open shows Products/Prices with the market lookup*key discipline (e.g. `market*<slug>\_<rung>`).
+6. **Artefact observation** — confirm the artefacts are on the **tenant-ordinary Stripe account** (not the platform, not platform-saas); the webhook row (if any) shows the `whp_<uuid>` segment of the URL.
+7. **Audit rows (sanctioned non-browser step)** — `psql -d <venue-dsn> -c "SELECT kid, verdict, ids, scope FROM tenant_audit_log ORDER BY created_at DESC LIMIT 20;"` — expect `tenant_unwrap_op` rows with `scope=tenant_market` for every artefact operation you just authorized; refusal-class outcomes produce distinct markers here.
+8. **Everything is testmode** — under no circumstances does the walk transition to production keys from the same place; a belt: your Stripe keys in the dev shell are under env-source `STRIPE_SECRET_KEY:sk_test_…` (dev-only), never committed, never logged.
+
+Any red here — browser hangs, artefacts missing, wrong account, audit shows an unexpected unwrap, refusal classes render badly — **stop**. The walk ends with the failure pin; nothing is "patched inline".
 
 ## Phase 3 — Cleanup / record
 
