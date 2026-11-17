@@ -348,11 +348,17 @@ func outcomeToResponse(outcome catalog.Outcome, snapshot uuid.UUID) *catalogadmi
 // bytes verbatim and never inspects them. The unwrap implementation is
 // TKT-316n's landed bytes and is not referenced here.
 
-// marketWrapTransitMount is the platform Transit mount the market KEK
-// lives on (pinned at TKT-316r dispatch; the per-tenant keys sit under
-// it as `tenant/<tid>/kek/market`). A different mount is a dispatch
-// ruling, never a runtime derivation.
-const marketWrapTransitMount = "transit"
+// The market purpose KEK lives in the tenant's own Transit mount,
+// `tenant/<slug>`, as the per-purpose key `<slug>-market` — the TRK-1
+// hierarchy discipline every other purpose key uses (`<slug>-storage`,
+// `<slug>-audit`, `<slug>-booking`). AAD = full kid
+// (`tenant/<tid>/kek/market/v{n}`, free-form label) — the kid is never a
+// Transit locator, the key name is never derived from it. S2 ruling
+// (user, 2026-11-18, in-session: 'it should have been S2'); a different
+// topology is a dispatch ruling, never a runtime derivation.
+func marketWrapMarketKEKPath(slug string) string {
+	return "tenant/" + slug + "/keys/" + slug + "-market"
+}
 
 // marketWrapKidPattern pins the full market kid grammar, tid segment a
 // canonical UUID: `tenant/<tid>/kek/market/v{n}`, v{n} >= 1.
@@ -523,7 +529,7 @@ func (s *CatalogAdminGRPCServer) ExportMarketPubkey(ctx context.Context, req *ca
 	if read == nil {
 		read = marketWrapKeysReadFromEnv
 	}
-	keysPath := marketWrapTransitMount + "/keys/tenant/" + tid.String() + "/kek/market"
+	keysPath := marketWrapMarketKEKPath(slug)
 	keys, err := read(ctx, keysPath)
 	if err != nil {
 		return nil, marketWrapPubkeyStatus(err)
