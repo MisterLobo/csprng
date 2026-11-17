@@ -1,0 +1,1851 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Market Catalogue — Tenant (mock)</title>
+    <style>
+      :root {
+        --color-primary-600: #667eea;
+        --color-primary-700: #764ba2;
+        --color-gray-50: #f9fafb;
+        --color-gray-100: #f3f4f6;
+        --color-gray-200: #e5e7eb;
+        --color-gray-300: #d1d5db;
+        --color-gray-400: #9ca3af;
+        --color-gray-500: #6b7280;
+        --color-gray-600: #4b5563;
+        --color-gray-700: #374151;
+        --color-gray-800: #1f2937;
+        --color-gray-900: #111827;
+        --color-success: #10b981;
+        --color-warning: #f59e0b;
+        --color-error: #ef4444;
+        --color-accent: #1f2937;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: var(--color-gray-100);
+        color: var(--color-gray-800);
+        min-height: 100vh;
+        line-height: 1.5;
+      }
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      /* Pre-ruling banner — visible strip, not a comment */
+      .pre-ruling-banner {
+        background: var(--color-warning);
+        color: var(--color-gray-900);
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        text-align: center;
+        padding: 12px 24px;
+        border-bottom: 3px solid var(--color-gray-900);
+      }
+      .pre-ruling-banner code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+      }
+
+      .app-shell {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 32px 24px;
+      }
+      .header {
+        margin-bottom: 32px;
+      }
+      .header h1 {
+        font-size: 28px;
+        font-weight: 700;
+        color: var(--color-gray-900);
+        letter-spacing: -0.02em;
+      }
+      .header .subtitle {
+        color: var(--color-gray-500);
+        font-size: 15px;
+        margin-top: 4px;
+        max-width: 860px;
+      }
+      .header .subtitle code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 13px;
+      }
+      .badge-row {
+        display: flex;
+        gap: 8px;
+        margin-top: 12px;
+        flex-wrap: wrap;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+      .badge-platform {
+        background: #eef2ff;
+        color: var(--color-primary-700);
+      }
+      .badge-admin {
+        background: #ecfdf5;
+        color: #047857;
+      }
+      .badge-neutral {
+        background: #f3f4f6;
+        color: #4b5563;
+      }
+
+      .stack {
+        display: grid;
+        gap: 24px;
+      }
+      .section-kicker {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--color-gray-400);
+        margin: 8px 0 -8px;
+      }
+      .card {
+        background: #fff;
+        border: 1px solid var(--color-gray-200);
+        border-radius: 14px;
+        padding: 28px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+      }
+      .card h2 {
+        font-size: 16px;
+        font-weight: 600;
+        color: var(--color-gray-900);
+        margin-bottom: 12px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .card-icon {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600),
+          var(--color-primary-700)
+        );
+        color: #fff;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 13px;
+        flex-shrink: 0;
+      }
+
+      /* Ladder fieldset + table */
+      .ladder-fieldset {
+        border: 1px solid var(--color-gray-200);
+        border-radius: 14px;
+        padding: 16px;
+      }
+      .ladder-fieldset legend {
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--color-gray-800);
+        padding: 0 8px;
+      }
+      .table-wrap {
+        overflow-x: auto;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+        min-width: 980px;
+      }
+      thead th {
+        text-align: left;
+        padding: 10px 12px;
+        color: var(--color-gray-500);
+        font-weight: 600;
+        border-bottom: 2px solid var(--color-gray-200);
+        white-space: nowrap;
+      }
+      tbody td {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--color-gray-100);
+        color: var(--color-gray-700);
+        vertical-align: top;
+      }
+      tbody tr:hover td {
+        background: var(--color-gray-50);
+      }
+      tbody tr.free-row td {
+        background: var(--color-gray-50);
+        border-top: 2px solid var(--color-primary-600);
+      }
+      code.key,
+      .mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+        background: var(--color-gray-100);
+        color: var(--color-gray-800);
+        padding: 2px 6px;
+        border-radius: 4px;
+        white-space: nowrap;
+      }
+      code.floor-hint {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+        color: var(--color-gray-700);
+        white-space: nowrap;
+      }
+
+      /* Derived cohort chip (paid rows) — static, never a select */
+      .chip {
+        display: inline-block;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        white-space: nowrap;
+      }
+      .chip-consumer {
+        background: #eef2ff;
+        color: var(--color-primary-700);
+      }
+      .chip-provider {
+        background: #ecfdf5;
+        color: #047857;
+      }
+      .chip-guardian {
+        background: #fef3c7;
+        color: #92400e;
+      }
+      .chip-org {
+        background: #f3f4f6;
+        color: var(--color-gray-700);
+      }
+
+      /* Controls — family field idiom */
+      .persona-select,
+      .interval-select {
+        padding: 10px 12px;
+        border: 1px solid var(--color-gray-300);
+        border-radius: 8px;
+        font-size: 13px;
+        background: #fff;
+        color: var(--color-gray-800);
+        width: 100%;
+        max-width: 150px;
+      }
+      .interval-select:disabled {
+        background: var(--color-gray-50);
+        color: var(--color-gray-500);
+        cursor: not-allowed;
+      }
+      .amount-wrap {
+        display: flex;
+        align-items: stretch;
+        max-width: 140px;
+      }
+      .amount-prefix {
+        display: inline-flex;
+        align-items: center;
+        padding: 0 10px;
+        border: 1px solid var(--color-gray-300);
+        border-right: none;
+        border-radius: 8px 0 0 8px;
+        background: var(--color-gray-50);
+        color: var(--color-gray-500);
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .amount-input {
+        width: 100%;
+        padding: 10px 12px;
+        border: 1px solid var(--color-gray-300);
+        border-radius: 0 8px 8px 0;
+        font-size: 13px;
+        color: var(--color-gray-800);
+      }
+      .amount-input:focus,
+      .persona-select:focus,
+      .interval-select:focus,
+      .include-checkbox:focus {
+        outline: 2px solid var(--color-primary-600);
+        outline-offset: 1px;
+      }
+      .amount-input:disabled {
+        background: var(--color-gray-50);
+        color: var(--color-gray-500);
+        cursor: not-allowed;
+      }
+      .amount-input.below-floor {
+        border: 2px solid var(--color-error);
+      }
+      .include-checkbox {
+        width: 18px;
+        height: 18px;
+        accent-color: var(--color-primary-600);
+        cursor: pointer;
+      }
+
+      /* Lock hint + inline markers — never color-only; always text */
+      .lock-hint {
+        display: block;
+        font-size: 11px;
+        color: var(--color-gray-500);
+        margin-top: 4px;
+      }
+      .cell-marker {
+        font-size: 12px;
+        margin-top: 6px;
+        max-width: 280px;
+        line-height: 1.45;
+      }
+      .inline-marker {
+        display: block;
+        color: #92400e;
+        background: #fef3c7;
+        border-left: 4px solid var(--color-warning);
+        padding: 6px 8px;
+        border-radius: 8px;
+      }
+      .marker-note {
+        display: block;
+        font-size: 10px;
+        color: var(--color-gray-400);
+        margin-top: 4px;
+        max-width: 280px;
+      }
+      .below-floor-marker {
+        color: #991b1b;
+        background: #fff5f5;
+        border-left: 4px solid var(--color-error);
+        padding: 6px 8px;
+        border-radius: 8px;
+      }
+      .marker-token {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        font-weight: 700;
+        background: #fff;
+        border: 1px solid var(--color-error);
+        color: #991b1b;
+        border-radius: 4px;
+        padding: 1px 5px;
+        white-space: nowrap;
+      }
+
+      /* Callouts — family idiom */
+      .callout {
+        background: #fff7ed;
+        border-left: 4px solid var(--color-warning);
+        padding: 16px 16px 16px 20px;
+        border-radius: 8px;
+        margin-top: 16px;
+      }
+      .callout-title {
+        font-weight: 600;
+        color: #92400e;
+        font-size: 13px;
+        margin-bottom: 4px;
+      }
+      .callout p {
+        color: #78350f;
+        font-size: 13px;
+        line-height: 1.6;
+        margin-bottom: 6px;
+      }
+      .callout p:last-child {
+        margin-bottom: 0;
+      }
+      .callout p code,
+      .callout li code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        background: rgba(0, 0, 0, 0.05);
+        padding: 1px 5px;
+        border-radius: 4px;
+      }
+      .callout-info {
+        background: #eef2ff;
+        border-left-color: var(--color-primary-600);
+      }
+      .callout-info .callout-title {
+        color: var(--color-primary-700);
+      }
+      .callout-info p,
+      .callout-info li {
+        color: #3730a3;
+        font-size: 12px;
+        line-height: 1.6;
+      }
+      .callout-error {
+        background: #fff5f5;
+        border: 1px solid var(--color-error);
+        border-left: 6px solid var(--color-error);
+        padding: 16px 18px;
+        border-radius: 8px;
+        margin-bottom: 16px;
+      }
+      .callout-error .callout-title {
+        color: #7f1d1d;
+        font-size: 14px;
+      }
+      .callout-error p {
+        color: #991b1b;
+        font-size: 14px;
+        line-height: 1.55;
+      }
+      .callout-error code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+        background: #fff;
+        border: 1px solid var(--color-error);
+        border-radius: 4px;
+        padding: 1px 5px;
+        white-space: nowrap;
+      }
+
+      /* Save row + buttons — family btn idiom */
+      .save-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        margin-top: 20px;
+        flex-wrap: wrap;
+      }
+      .included-count {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--color-gray-700);
+        font-variant-numeric: tabular-nums;
+      }
+      .btn-row {
+        display: flex;
+        gap: 12px;
+        margin-top: 24px;
+        flex-wrap: wrap;
+      }
+      .btn {
+        padding: 10px 20px;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 600;
+        border: 1px solid var(--color-gray-300);
+        background: #fff;
+        color: var(--color-gray-700);
+        cursor: pointer;
+      }
+      .btn-primary {
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600),
+          var(--color-primary-700)
+        );
+        color: #fff;
+        border: none;
+      }
+      .btn-primary:hover {
+        opacity: 0.95;
+      }
+      .btn-primary:disabled {
+        background: var(--color-gray-300);
+        color: var(--color-gray-500);
+        cursor: not-allowed;
+        opacity: 1;
+      }
+      .save-note {
+        font-size: 12px;
+        color: var(--color-gray-500);
+        margin-top: 8px;
+      }
+
+      /* Section 2 — refusal state */
+      .refusal-table-card .table-wrap {
+        border: 1px solid var(--color-gray-200);
+        border-radius: 14px;
+        padding: 16px;
+        background: #fff;
+      }
+      .dimmed-table tbody tr {
+        opacity: 0.45;
+      }
+      .dimmed-table tbody tr.failed-row {
+        opacity: 1;
+        outline: 2px solid var(--color-error);
+        outline-offset: -2px;
+        box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.18);
+        background: #fff5f5;
+      }
+      .failed-marker {
+        display: block;
+        margin-top: 6px;
+        font-size: 12px;
+        color: #991b1b;
+        background: #fff;
+        border: 1px solid var(--color-error);
+        border-radius: 8px;
+        padding: 6px 8px;
+        max-width: 320px;
+        line-height: 1.5;
+      }
+      .failed-row-caption {
+        font-size: 11px;
+        color: var(--color-gray-500);
+        margin-top: 4px;
+        max-width: 320px;
+      }
+      .focus-note {
+        font-size: 12px;
+        color: var(--color-gray-500);
+        margin-top: 10px;
+        line-height: 1.6;
+      }
+      .focus-note code,
+      .pin-grid code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        background: rgba(0, 0, 0, 0.05);
+        padding: 1px 5px;
+        border-radius: 4px;
+        white-space: nowrap;
+      }
+
+      /* Section 3 — receipt state */
+      .receipt-card {
+        background: #fff;
+        border: 1px solid var(--color-gray-200);
+        border-left: 4px solid var(--color-success);
+        border-radius: 14px;
+        padding: 28px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+      }
+      .receipt {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        flex-wrap: wrap;
+        font-size: 15px;
+        color: var(--color-gray-800);
+      }
+      .receipt-glyph {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: #d1fae5;
+        color: #047857;
+        font-weight: 700;
+        font-size: 16px;
+        flex-shrink: 0;
+      }
+      .snapshot-mask {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 13px;
+        background: rgba(0, 0, 0, 0.05);
+        padding: 2px 8px;
+        border-radius: 6px;
+        white-space: nowrap;
+      }
+      .receipt-action {
+        background: none;
+        border: none;
+        color: var(--color-primary-600);
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        padding: 6px 10px;
+        border-radius: 6px;
+        text-decoration: underline;
+      }
+      .receipt-action:hover {
+        background: var(--color-gray-50);
+      }
+      .receipt-notes {
+        margin-top: 14px;
+        padding-top: 14px;
+        border-top: 1px solid var(--color-gray-200);
+        list-style: disc;
+        padding-left: 20px;
+      }
+      .receipt-notes li {
+        font-size: 12px;
+        color: var(--color-gray-600);
+        margin-bottom: 6px;
+        line-height: 1.6;
+      }
+      .receipt-notes li:last-child {
+        margin-bottom: 0;
+      }
+      .receipt-notes code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        background: rgba(0, 0, 0, 0.05);
+        padding: 1px 5px;
+        border-radius: 4px;
+        white-space: nowrap;
+      }
+
+      /* Section 4 — design pins */
+      .pin-grid h3 {
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--color-gray-900);
+        margin: 18px 0 8px;
+        padding-bottom: 6px;
+        border-bottom: 2px solid var(--color-gray-100);
+      }
+      .pin-grid h3:first-child {
+        margin-top: 0;
+      }
+      .pin-grid ul {
+        list-style: disc;
+        padding-left: 20px;
+      }
+      .pin-grid li {
+        font-size: 13px;
+        color: var(--color-gray-700);
+        padding: 6px 0;
+        line-height: 1.65;
+      }
+      .token-note {
+        margin-top: 16px;
+        background: var(--color-gray-50);
+        border: 1px dashed var(--color-gray-300);
+        border-radius: 8px;
+        padding: 12px 14px;
+        font-size: 12px;
+        color: var(--color-gray-600);
+        line-height: 1.6;
+      }
+      .token-note code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        background: rgba(0, 0, 0, 0.05);
+        padding: 1px 5px;
+        border-radius: 4px;
+      }
+
+      .footer-bar {
+        margin-top: 48px;
+        padding-top: 20px;
+        border-top: 1px solid var(--color-gray-200);
+        display: flex;
+        justify-content: space-between;
+        gap: 24px;
+        flex-wrap: wrap;
+        font-size: 12px;
+        color: var(--color-gray-400);
+        line-height: 1.6;
+      }
+      .footer-bar a {
+        color: var(--color-primary-600);
+        text-decoration: none;
+        font-weight: 500;
+      }
+      .footer-bar code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+      }
+      @media (max-width: 640px) {
+        .app-shell {
+          padding: 20px 16px;
+        }
+        .header h1 {
+          font-size: 22px;
+        }
+        .save-row {
+          flex-direction: column;
+          align-items: stretch;
+        }
+        .btn-primary,
+        .btn {
+          width: 100%;
+        }
+        .receipt {
+          font-size: 14px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="pre-ruling-banner" role="note">
+      CANDIDATE MOCK — PRE-RULING. Visualizes the 2026-11-17 ui-ux-design
+      proposal for M-WorkflowOrder (Q1=A, Q2=B, Q3=B, Q4=B). Not ruled. Not
+      accepted design. TKT-316q.
+    </div>
+
+    <div class="app-shell">
+      <div class="header">
+        <h1>Market catalogue</h1>
+        <div class="subtitle">
+          <code>{tenant.name}</code> · <code>{slug}</code> — author the price
+          ladder. Floors shown are minimums; the server enforces them. Nothing
+          bills until you save.
+        </div>
+        <div class="badge-row">
+          <span class="badge badge-platform">B2 Organization Admin</span
+          ><span class="badge badge-admin">Tenant Admin / Ops</span
+          ><span class="badge badge-neutral"
+            >M-WorkflowOrder pre-ruling · Q1=A · Q2=B · Q3=B · Q4=B</span
+          ><span class="badge badge-neutral">Refs: TKT-316q</span>
+        </div>
+      </div>
+
+      <div class="stack">
+        <!-- ============ SECTION 1 — DEFAULT AUTHORING STATE ============ -->
+        <div class="section-kicker">Section 1 — Default authoring state</div>
+        <article class="card" aria-labelledby="section-1-title">
+          <h2 id="section-1-title">
+            <span class="card-icon">1</span>Default authoring state
+          </h2>
+
+          <fieldset class="ladder-fieldset">
+            <legend>
+              Price ladder — twelve rungs, pinned packet order (free → consumer
+              → provider → guardian → org)
+            </legend>
+            <div class="table-wrap">
+              <table
+                aria-label="Market catalogue price ladder — twelve rungs in pinned order"
+              >
+                <thead>
+                  <tr>
+                    <th scope="col">Include</th>
+                    <th scope="col">Key</th>
+                    <th scope="col">Persona</th>
+                    <th scope="col">Interval</th>
+                    <th scope="col">Amount (USD)</th>
+                    <th scope="col">Floor hint</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr class="free-row">
+                    <td>
+                      <label class="sr-only" for="include-free"
+                        >Include free</label
+                      >
+                      <input
+                        class="include-checkbox"
+                        type="checkbox"
+                        id="include-free"
+                        checked
+                      />
+                    </td>
+                    <td><code class="key">free</code></td>
+                    <td>
+                      <label class="sr-only" for="persona-free"
+                        >Persona for free (only row with an enabled
+                        select)</label
+                      >
+                      <select
+                        class="persona-select"
+                        id="persona-free"
+                        aria-describedby="marker-free"
+                      >
+                        <option value="consumer" selected>consumer</option>
+                        <option value="universal">universal</option>
+                        <option value="guardian">guardian</option>
+                        <option value="org">org</option>
+                      </select>
+                      <span class="cell-marker inline-marker" id="marker-free"
+                        >Free is refused for guardian and org server-side — this
+                        row will not be saved.</span
+                      >
+                      <span class="marker-note"
+                        >pinned inline marker — renders when guardian|org is
+                        selected on the Free row (default: consumer)</span
+                      >
+                    </td>
+                    <td>
+                      <label class="sr-only" for="interval-free"
+                        >Interval for free — locked to month</label
+                      >
+                      <select
+                        class="interval-select"
+                        id="interval-free"
+                        disabled
+                        aria-describedby="interval-free-lock"
+                      >
+                        <option value="month" selected>month</option>
+                      </select>
+                      <span class="lock-hint" id="interval-free-lock"
+                        >🔒 locked to month — Free is always monthly</span
+                      >
+                    </td>
+                    <td>
+                      <label class="sr-only" for="amount-free"
+                        >Amount for free — disabled, always zero</label
+                      >
+                      <div class="amount-wrap">
+                        <span class="amount-prefix" aria-hidden="true">$</span>
+                        <input
+                          class="amount-input"
+                          type="text"
+                          inputmode="numeric"
+                          id="amount-free"
+                          value="0"
+                          disabled
+                          aria-describedby="floor-free"
+                        />
+                      </div>
+                      <span class="lock-hint"
+                        >locked to 0 — Free costs nothing</span
+                      >
+                    </td>
+                    <td>
+                      <code class="floor-hint" id="floor-free"
+                        >floor $0.00/mo · $0.00/yr</code
+                      >
+                    </td>
+                  </tr>
+
+                  <tr>
+                    <td>
+                      <label class="sr-only" for="include-consumer-basic"
+                        >Include consumer-basic</label
+                      >
+                      <input
+                        class="include-checkbox"
+                        type="checkbox"
+                        id="include-consumer-basic"
+                        checked
+                      />
+                    </td>
+                    <td><code class="key">consumer-basic</code></td>
+                    <td><span class="chip chip-consumer">Consumer</span></td>
+                    <td>
+                      <label class="sr-only" for="interval-consumer-basic"
+                        >Interval for consumer-basic</label
+                      >
+                      <select
+                        class="interval-select"
+                        id="interval-consumer-basic"
+                      >
+                        <option value="month" selected>month</option>
+                        <option value="year">year</option>
+                      </select>
+                    </td>
+                    <td>
+                      <label class="sr-only" for="amount-consumer-basic"
+                        >Amount for consumer-basic — below floor example</label
+                      >
+                      <div class="amount-wrap">
+                        <span class="amount-prefix" aria-hidden="true">$</span>
+                        <input
+                          class="amount-input below-floor"
+                          type="text"
+                          inputmode="decimal"
+                          id="amount-consumer-basic"
+                          value="3.00"
+                          placeholder="5.00"
+                          aria-describedby="floor-consumer-basic marker-consumer-basic"
+                        />
+                      </div>
+                      <span
+                        class="cell-marker below-floor-marker"
+                        id="marker-consumer-basic"
+                        ><span class="marker-token">floor_escalation</span>
+                        $3.00 is below the $5.00 floor — the server will refuse
+                        this row on save. Marker shown before submit (AC2 UX
+                        hint; the server enforces on commit).</span
+                      >
+                    </td>
+                    <td>
+                      <code class="floor-hint" id="floor-consumer-basic"
+                        >floor $5.00/mo · $50.00/yr</code
+                      >
+                    </td>
+                  </tr>
+
+                  <tr>
+                    <td>
+                      <label class="sr-only" for="include-consumer-pro"
+                        >Include consumer-pro</label
+                      >
+                      <input
+                        class="include-checkbox"
+                        type="checkbox"
+                        id="include-consumer-pro"
+                      />
+                    </td>
+                    <td><code class="key">consumer-pro</code></td>
+                    <td><span class="chip chip-consumer">Consumer</span></td>
+                    <td>
+                      <label class="sr-only" for="interval-consumer-pro"
+                        >Interval for consumer-pro</label
+                      >
+                      <select
+                        class="interval-select"
+                        id="interval-consumer-pro"
+                      >
+                        <option value="month">month</option>
+                        <option value="year" selected>year</option>
+                      </select>
+                    </td>
+                    <td>
+                      <label class="sr-only" for="amount-consumer-pro"
+                        >Amount for consumer-pro</label
+                      >
+                      <div class="amount-wrap">
+                        <span class="amount-prefix" aria-hidden="true">$</span>
+                        <input
+                          class="amount-input"
+                          type="text"
+                          inputmode="decimal"
+                          id="amount-consumer-pro"
+                          value=""
+                          placeholder="15.00"
+                          aria-describedby="floor-consumer-pro"
+                        />
+                      </div>
+                    </td>
+                    <td>
+                      <code class="floor-hint" id="floor-consumer-pro"
+                        >floor $15.00/mo · $150.00/yr</code
+                      >
+                    </td>
+                  </tr>
+
+                  <tr>
+                    <td>
+                      <label class="sr-only" for="include-consumer-premium"
+                        >Include consumer-premium</label
+                      >
+                      <input
+                        class="include-checkbox"
+                        type="checkbox"
+                        id="include-consumer-premium"
+                      />
+                    </td>
+                    <td><code class="key">consumer-premium</code></td>
+                    <td><span class="chip chip-consumer">Consumer</span></td>
+                    <td>
+                      <label class="sr-only" for="interval-consumer-premium"
+                        >Interval for consumer-premium</label
+                      >
+                      <select
+                        class="interval-select"
+                        id="interval-consumer-premium"
+                      >
+                        <option value="month" selected>month</option>
+                        <option value="year">year</option>
+                      </select>
+                    </td>
+                    <td>
+                      <label class="sr-only" for="amount-consumer-premium"
+                        >Amount for consumer-premium</label
+                      >
+                      <div class="amount-wrap">
+                        <span class="amount-prefix" aria-hidden="true">$</span>
+                        <input
+                          class="amount-input"
+                          type="text"
+                          inputmode="decimal"
+                          id="amount-consumer-premium"
+                          value=""
+                          placeholder="30.00"
+                          aria-describedby="floor-consumer-premium"
+                        />
+                      </div>
+                    </td>
+                    <td>
+                      <code class="floor-hint" id="floor-consumer-premium"
+                        >floor $30.00/mo · $300.00/yr</code
+                      >
+                    </td>
+                  </tr>
+
+                  <tr>
+                    <td>
+                      <label class="sr-only" for="include-provider-basic"
+                        >Include provider-basic</label
+                      >
+                      <input
+                        class="include-checkbox"
+                        type="checkbox"
+                        id="include-provider-basic"
+                      />
+                    </td>
+                    <td><code class="key">provider-basic</code></td>
+                    <td><span class="chip chip-provider">Provider</span></td>
+                    <td>
+                      <label class="sr-only" for="interval-provider-basic"
+                        >Interval for provider-basic</label
+                      >
+                      <select
+                        class="interval-select"
+                        id="interval-provider-basic"
+                      >
+                        <option value="month" selected>month</option>
+                        <option value="year">year</option>
+                      </select>
+                    </td>
+                    <td>
+                      <label class="sr-only" for="amount-provider-basic"
+                        >Amount for provider-basic</label
+                      >
+                      <div class="amount-wrap">
+                        <span class="amount-prefix" aria-hidden="true">$</span>
+                        <input
+                          class="amount-input"
+                          type="text"
+                          inputmode="decimal"
+                          id="amount-provider-basic"
+                          value=""
+                          placeholder="5.00"
+                          aria-describedby="floor-provider-basic"
+                        />
+                      </div>
+                    </td>
+                    <td>
+                      <code class="floor-hint" id="floor-provider-basic"
+                        >floor $5.00/mo · $50.00/yr</code
+                      >
+                    </td>
+                  </tr>
+
+                  <tr>
+                    <td>
+                      <label class="sr-only" for="include-provider-pro"
+                        >Include provider-pro</label
+                      >
+                      <input
+                        class="include-checkbox"
+                        type="checkbox"
+                        id="include-provider-pro"
+                        checked
+                      />
+                    </td>
+                    <td><code class="key">provider-pro</code></td>
+                    <td><span class="chip chip-provider">Provider</span></td>
+                    <td>
+                      <label class="sr-only" for="interval-provider-pro"
+                        >Interval for provider-pro</label
+                      >
+                      <select
+                        class="interval-select"
+                        id="interval-provider-pro"
+                      >
+                        <option value="month" selected>month</option>
+                        <option value="year">year</option>
+                      </select>
+                    </td>
+                    <td>
+                      <label class="sr-only" for="amount-provider-pro"
+                        >Amount for provider-pro</label
+                      >
+                      <div class="amount-wrap">
+                        <span class="amount-prefix" aria-hidden="true">$</span>
+                        <input
+                          class="amount-input"
+                          type="text"
+                          inputmode="decimal"
+                          id="amount-provider-pro"
+                          value=""
+                          placeholder="15.00"
+                          aria-describedby="floor-provider-pro"
+                        />
+                      </div>
+                    </td>
+                    <td>
+                      <code class="floor-hint" id="floor-provider-pro"
+                        >floor $15.00/mo · $150.00/yr</code
+                      >
+                    </td>
+                  </tr>
+
+                  <tr>
+                    <td>
+                      <label class="sr-only" for="include-provider-premium"
+                        >Include provider-premium</label
+                      >
+                      <input
+                        class="include-checkbox"
+                        type="checkbox"
+                        id="include-provider-premium"
+                      />
+                    </td>
+                    <td><code class="key">provider-premium</code></td>
+                    <td><span class="chip chip-provider">Provider</span></td>
+                    <td>
+                      <label class="sr-only" for="interval-provider-premium"
+                        >Interval for provider-premium</label
+                      >
+                      <select
+                        class="interval-select"
+                        id="interval-provider-premium"
+                      >
+                        <option value="month" selected>month</option>
+                        <option value="year">year</option>
+                      </select>
+                    </td>
+                    <td>
+                      <label class="sr-only" for="amount-provider-premium"
+                        >Amount for provider-premium</label
+                      >
+                      <div class="amount-wrap">
+                        <span class="amount-prefix" aria-hidden="true">$</span>
+                        <input
+                          class="amount-input"
+                          type="text"
+                          inputmode="decimal"
+                          id="amount-provider-premium"
+                          value=""
+                          placeholder="30.00"
+                          aria-describedby="floor-provider-premium"
+                        />
+                      </div>
+                    </td>
+                    <td>
+                      <code class="floor-hint" id="floor-provider-premium"
+                        >floor $30.00/mo · $300.00/yr</code
+                      >
+                    </td>
+                  </tr>
+
+                  <tr>
+                    <td>
+                      <label class="sr-only" for="include-guardian-solo"
+                        >Include guardian-solo</label
+                      >
+                      <input
+                        class="include-checkbox"
+                        type="checkbox"
+                        id="include-guardian-solo"
+                      />
+                    </td>
+                    <td><code class="key">guardian-solo</code></td>
+                    <td><span class="chip chip-guardian">Guardian</span></td>
+                    <td>
+                      <label class="sr-only" for="interval-guardian-solo"
+                        >Interval for guardian-solo</label
+                      >
+                      <select
+                        class="interval-select"
+                        id="interval-guardian-solo"
+                      >
+                        <option value="month" selected>month</option>
+                        <option value="year">year</option>
+                      </select>
+                    </td>
+                    <td>
+                      <label class="sr-only" for="amount-guardian-solo"
+                        >Amount for guardian-solo</label
+                      >
+                      <div class="amount-wrap">
+                        <span class="amount-prefix" aria-hidden="true">$</span>
+                        <input
+                          class="amount-input"
+                          type="text"
+                          inputmode="decimal"
+                          id="amount-guardian-solo"
+                          value=""
+                          placeholder="8.00"
+                          aria-describedby="floor-guardian-solo"
+                        />
+                      </div>
+                    </td>
+                    <td>
+                      <code class="floor-hint" id="floor-guardian-solo"
+                        >floor $8.00/mo · $80.00/yr</code
+                      >
+                    </td>
+                  </tr>
+
+                  <tr>
+                    <td>
+                      <label class="sr-only" for="include-guardian-family"
+                        >Include guardian-family</label
+                      >
+                      <input
+                        class="include-checkbox"
+                        type="checkbox"
+                        id="include-guardian-family"
+                      />
+                    </td>
+                    <td><code class="key">guardian-family</code></td>
+                    <td><span class="chip chip-guardian">Guardian</span></td>
+                    <td>
+                      <label class="sr-only" for="interval-guardian-family"
+                        >Interval for guardian-family</label
+                      >
+                      <select
+                        class="interval-select"
+                        id="interval-guardian-family"
+                      >
+                        <option value="month" selected>month</option>
+                        <option value="year">year</option>
+                      </select>
+                    </td>
+                    <td>
+                      <label class="sr-only" for="amount-guardian-family"
+                        >Amount for guardian-family</label
+                      >
+                      <div class="amount-wrap">
+                        <span class="amount-prefix" aria-hidden="true">$</span>
+                        <input
+                          class="amount-input"
+                          type="text"
+                          inputmode="decimal"
+                          id="amount-guardian-family"
+                          value=""
+                          placeholder="15.00"
+                          aria-describedby="floor-guardian-family"
+                        />
+                      </div>
+                    </td>
+                    <td>
+                      <code class="floor-hint" id="floor-guardian-family"
+                        >floor $15.00/mo · $150.00/yr</code
+                      >
+                    </td>
+                  </tr>
+
+                  <tr>
+                    <td>
+                      <label class="sr-only" for="include-org-starter"
+                        >Include org-starter</label
+                      >
+                      <input
+                        class="include-checkbox"
+                        type="checkbox"
+                        id="include-org-starter"
+                        checked
+                      />
+                    </td>
+                    <td><code class="key">org-starter</code></td>
+                    <td><span class="chip chip-org">Org</span></td>
+                    <td>
+                      <label class="sr-only" for="interval-org-starter"
+                        >Interval for org-starter</label
+                      >
+                      <select class="interval-select" id="interval-org-starter">
+                        <option value="month" selected>month</option>
+                        <option value="year">year</option>
+                      </select>
+                    </td>
+                    <td>
+                      <label class="sr-only" for="amount-org-starter"
+                        >Amount for org-starter</label
+                      >
+                      <div class="amount-wrap">
+                        <span class="amount-prefix" aria-hidden="true">$</span>
+                        <input
+                          class="amount-input"
+                          type="text"
+                          inputmode="decimal"
+                          id="amount-org-starter"
+                          value=""
+                          placeholder="49.00"
+                          aria-describedby="floor-org-starter"
+                        />
+                      </div>
+                    </td>
+                    <td>
+                      <code class="floor-hint" id="floor-org-starter"
+                        >floor $49.00/mo · $490.00/yr</code
+                      >
+                    </td>
+                  </tr>
+
+                  <tr>
+                    <td>
+                      <label class="sr-only" for="include-org-team"
+                        >Include org-team</label
+                      >
+                      <input
+                        class="include-checkbox"
+                        type="checkbox"
+                        id="include-org-team"
+                      />
+                    </td>
+                    <td><code class="key">org-team</code></td>
+                    <td><span class="chip chip-org">Org</span></td>
+                    <td>
+                      <label class="sr-only" for="interval-org-team"
+                        >Interval for org-team</label
+                      >
+                      <select class="interval-select" id="interval-org-team">
+                        <option value="month" selected>month</option>
+                        <option value="year">year</option>
+                      </select>
+                    </td>
+                    <td>
+                      <label class="sr-only" for="amount-org-team"
+                        >Amount for org-team</label
+                      >
+                      <div class="amount-wrap">
+                        <span class="amount-prefix" aria-hidden="true">$</span>
+                        <input
+                          class="amount-input"
+                          type="text"
+                          inputmode="decimal"
+                          id="amount-org-team"
+                          value=""
+                          placeholder="99.00"
+                          aria-describedby="floor-org-team"
+                        />
+                      </div>
+                    </td>
+                    <td>
+                      <code class="floor-hint" id="floor-org-team"
+                        >floor $99.00/mo · $990.00/yr</code
+                      >
+                    </td>
+                  </tr>
+
+                  <tr>
+                    <td>
+                      <label class="sr-only" for="include-org-scale"
+                        >Include org-scale</label
+                      >
+                      <input
+                        class="include-checkbox"
+                        type="checkbox"
+                        id="include-org-scale"
+                      />
+                    </td>
+                    <td><code class="key">org-scale</code></td>
+                    <td><span class="chip chip-org">Org</span></td>
+                    <td>
+                      <label class="sr-only" for="interval-org-scale"
+                        >Interval for org-scale</label
+                      >
+                      <select class="interval-select" id="interval-org-scale">
+                        <option value="month" selected>month</option>
+                        <option value="year">year</option>
+                      </select>
+                    </td>
+                    <td>
+                      <label class="sr-only" for="amount-org-scale"
+                        >Amount for org-scale</label
+                      >
+                      <div class="amount-wrap">
+                        <span class="amount-prefix" aria-hidden="true">$</span>
+                        <input
+                          class="amount-input"
+                          type="text"
+                          inputmode="decimal"
+                          id="amount-org-scale"
+                          value=""
+                          placeholder="199.00"
+                          aria-describedby="floor-org-scale"
+                        />
+                      </div>
+                    </td>
+                    <td>
+                      <code class="floor-hint" id="floor-org-scale"
+                        >floor $199.00/mo · $1990.00/yr</code
+                      >
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </fieldset>
+
+          <div class="callout callout-info wzHelp" aria-label="Field help">
+            <div class="callout-title">Field help — how this ladder works</div>
+            <p>
+              Floor hints are minimums, not prices — the server enforces them on
+              save (<code>apps/core/internal/cataloginfo/floor.go</code>); the
+              client never revalidates in lieu of the server. Annual floor =
+              exactly 10× monthly (pinned integer rule). Nothing bills until you
+              save.
+            </p>
+            <p>
+              <strong>Amounts.</strong> USD, shown with a <code>$</code> prefix.
+              The server accepts integer minor units (cents): <code>500</code> =
+              $5.00. Paid rows start empty with the floor as placeholder; Free
+              is locked to 0.
+            </p>
+            <p>
+              <strong>Free refusal rule.</strong> Free is refused for guardian
+              and org personas server-side — selecting guardian or org on the
+              Free row will not be saved. (Persona values:
+              <code>consumer | universal | guardian | org</code>; default
+              <code>consumer</code>.)
+            </p>
+            <p>
+              <strong>Persona column.</strong> Paid rows render a derived static
+              cohort chip computed from the rung key (<code>consumer-*</code> →
+              Consumer, <code>provider-*</code> → Provider,
+              <code>guardian-*</code> → Guardian, <code>org-*</code> → Org) —
+              never a select. Only the Free row carries an enabled persona
+              select.
+            </p>
+            <p>
+              <strong>Include checkboxes.</strong> "Save catalogue snapshot" is
+              disabled while 0 rows are included and enabled at ≥1. Excluded
+              rows are not saved.
+            </p>
+            <p>
+              <strong>Markers before save.</strong> A below-floor amount issues
+              a visible <code>floor_escalation</code> marker on that row before
+              submit — a UX hint only (AC2); enforcement happens at the server
+              on commit, and nothing is claimed as saved until the receipt
+              renders.
+            </p>
+          </div>
+
+          <div class="save-row">
+            <span class="included-count" id="included-count"
+              >4 of 12 rows included</span
+            >
+            <button type="button" class="btn btn-primary" id="save-btn">
+              Save catalogue snapshot
+            </button>
+          </div>
+          <p class="save-note">
+            Save catalogue snapshot is disabled when 0 rows are included. This
+            mock state shows 4 included (free · consumer-basic · provider-pro ·
+            org-starter), so the button renders enabled.
+          </p>
+        </article>
+
+        <!-- ============ SECTION 2 — REFUSAL STATE (422 floor_escalation) ============ -->
+        <div class="section-kicker">
+          Section 2 — Refusal state (422 · floor_escalation)
+        </div>
+        <article
+          class="card refusal-table-card"
+          aria-labelledby="section-2-title"
+        >
+          <h2 id="section-2-title">
+            <span class="card-icon">2</span>Refusal state — nothing was saved
+          </h2>
+
+          <div class="callout-error" role="alert" id="refusal-hero">
+            <div class="callout-title">
+              ⚠ Not saved — floor_escalation. Row: <code>consumer-basic</code>.
+              Fix and save again — nothing was changed.
+            </div>
+            <p>
+              The server refused the commit. No overrides were written; the
+              snapshot was not committed; nothing is sellable. Correct the row
+              and save again — the ladder below keeps your entries.
+            </p>
+          </div>
+
+          <div class="table-wrap">
+            <table
+              class="dimmed-table"
+              aria-label="Refused save — ladder dimmed; failed row focused"
+            >
+              <thead>
+                <tr>
+                  <th scope="col">Include</th>
+                  <th scope="col">Key</th>
+                  <th scope="col">Persona</th>
+                  <th scope="col">Interval</th>
+                  <th scope="col">Amount (USD)</th>
+                  <th scope="col">Floor hint</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="free-row">
+                  <td>☑</td>
+                  <td><code class="key">free</code></td>
+                  <td>
+                    <span class="chip chip-consumer">consumer (select)</span>
+                  </td>
+                  <td>month <span aria-hidden="true">🔒</span> locked</td>
+                  <td><span class="mono">$0</span> (disabled)</td>
+                  <td>
+                    <code class="floor-hint">floor $0.00/mo · $0.00/yr</code>
+                  </td>
+                </tr>
+                <tr
+                  class="failed-row"
+                  aria-label="Failed row: consumer-basic — floor_escalation"
+                >
+                  <td>☑</td>
+                  <td><code class="key">consumer-basic</code></td>
+                  <td><span class="chip chip-consumer">Consumer</span></td>
+                  <td>month</td>
+                  <td>
+                    <span class="mono">$3.00</span>
+                    <span class="failed-marker"
+                      ><span class="marker-token">floor_escalation</span
+                      ><br />failed_rung: consumer-basic — entered $3.00; floor
+                      $5.00/mo. Nothing was saved.</span
+                    >
+                    <span class="failed-row-caption"
+                      >↳ focus lands here on refusal; marker + outline, never
+                      color-only</span
+                    >
+                  </td>
+                  <td>
+                    <code class="floor-hint">floor $5.00/mo · $50.00/yr</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>☐</td>
+                  <td><code class="key">consumer-pro</code></td>
+                  <td><span class="chip chip-consumer">Consumer</span></td>
+                  <td>year</td>
+                  <td><span class="mono">$—</span></td>
+                  <td>
+                    <code class="floor-hint">floor $15.00/mo · $150.00/yr</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>☐</td>
+                  <td><code class="key">consumer-premium</code></td>
+                  <td><span class="chip chip-consumer">Consumer</span></td>
+                  <td>month</td>
+                  <td><span class="mono">$—</span></td>
+                  <td>
+                    <code class="floor-hint">floor $30.00/mo · $300.00/yr</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>☐</td>
+                  <td><code class="key">provider-basic</code></td>
+                  <td><span class="chip chip-provider">Provider</span></td>
+                  <td>month</td>
+                  <td><span class="mono">$—</span></td>
+                  <td>
+                    <code class="floor-hint">floor $5.00/mo · $50.00/yr</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>☑</td>
+                  <td><code class="key">provider-pro</code></td>
+                  <td><span class="chip chip-provider">Provider</span></td>
+                  <td>month</td>
+                  <td><span class="mono">$—</span></td>
+                  <td>
+                    <code class="floor-hint">floor $15.00/mo · $150.00/yr</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>☐</td>
+                  <td><code class="key">provider-premium</code></td>
+                  <td><span class="chip chip-provider">Provider</span></td>
+                  <td>month</td>
+                  <td><span class="mono">$—</span></td>
+                  <td>
+                    <code class="floor-hint">floor $30.00/mo · $300.00/yr</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>☐</td>
+                  <td><code class="key">guardian-solo</code></td>
+                  <td><span class="chip chip-guardian">Guardian</span></td>
+                  <td>month</td>
+                  <td><span class="mono">$—</span></td>
+                  <td>
+                    <code class="floor-hint">floor $8.00/mo · $80.00/yr</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>☐</td>
+                  <td><code class="key">guardian-family</code></td>
+                  <td><span class="chip chip-guardian">Guardian</span></td>
+                  <td>month</td>
+                  <td><span class="mono">$—</span></td>
+                  <td>
+                    <code class="floor-hint">floor $15.00/mo · $150.00/yr</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>☑</td>
+                  <td><code class="key">org-starter</code></td>
+                  <td><span class="chip chip-org">Org</span></td>
+                  <td>month</td>
+                  <td><span class="mono">$—</span></td>
+                  <td>
+                    <code class="floor-hint">floor $49.00/mo · $490.00/yr</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>☐</td>
+                  <td><code class="key">org-team</code></td>
+                  <td><span class="chip chip-org">Org</span></td>
+                  <td>month</td>
+                  <td><span class="mono">$—</span></td>
+                  <td>
+                    <code class="floor-hint">floor $99.00/mo · $990.00/yr</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>☐</td>
+                  <td><code class="key">org-scale</code></td>
+                  <td><span class="chip chip-org">Org</span></td>
+                  <td>month</td>
+                  <td><span class="mono">$—</span></td>
+                  <td>
+                    <code class="floor-hint"
+                      >floor $199.00/mo · $1990.00/yr</code
+                    >
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="focus-note">
+            Refusal rendering is pinned: the role=alert hero carries the refusal
+            class and the row; the per-row marker renders only for 422 per-item
+            classes (<code>floor_escalation</code> / <code>shape_check</code>)
+            with <code>failed_rung</code>. All other classes carry empty
+            <code>failed_rung</code> and render no per-row marker. Identical
+            refusal class on re-render ⇒ identical UI (AC3).
+          </p>
+        </article>
+
+        <!-- ============ SECTION 3 — RECEIPT STATE (accepted=true) ============ -->
+        <div class="section-kicker">
+          Section 3 — Receipt state (accepted=true)
+        </div>
+        <article class="receipt-card" aria-labelledby="section-3-title">
+          <h2 id="section-3-title">
+            <span class="card-icon">3</span>Receipt state — snapshot saved,
+            pending mint
+          </h2>
+          <div class="receipt" role="status" id="receipt-status">
+            <span class="receipt-glyph" aria-hidden="true">✓</span>
+            <span
+              >✓ Snapshot saved —
+              <code class="snapshot-mask">9f2ab1…c41e</code>. Overrides are
+              pending mint; nothing is sellable yet.</span
+            >
+            <button type="button" class="receipt-action">[Save another]</button>
+          </div>
+          <ul class="receipt-notes">
+            <li>
+              Mask-only, always: the receipt renders <code>snapshot_id</code> as
+              first-8…last-4 (<code>9f2ab1…c41e</code>). It never renders an
+              artefact id, a Stripe id, a price id, or a mint id — the receipt
+              carries the class outcome and the masked snapshot id only.
+            </li>
+            <li>
+              Overrides are pending mint: the save committed a snapshot; nothing
+              is sellable until the mint consumer processes the outbox and the
+              overrides land. The receipt never claims sellability.
+            </li>
+            <li>
+              "[Save another]" returns to Section 1 with the ladder intact and a
+              fresh save intent (one idempotency key per intent, reused verbatim
+              across retries — never logged).
+            </li>
+          </ul>
+        </article>
+
+        <!-- ============ SECTION 4 — DESIGN PIN COLLECTION ============ -->
+        <div class="section-kicker">
+          Section 4 — Design pins for the frontend lane (pre-ruling)
+        </div>
+        <article class="card pin-grid" aria-labelledby="section-4-title">
+          <h2 id="section-4-title">
+            <span class="card-icon">4</span>Design pins — the frontend lane must
+            respect these exactly
+          </h2>
+
+          <h3>Byte pins</h3>
+          <ul>
+            <li>
+              Free row: amount input <code>disabled</code>,
+              <code>value=0</code>; interval select disabled/locked to
+              <code>month</code> with a visible lock hint; persona select
+              <code>enabled</code>, values exactly
+              <code>consumer | universal | guardian | org</code>, default
+              <code>consumer</code>.
+            </li>
+            <li>
+              Free row persona marker: selecting <code>guardian</code> or
+              <code>org</code> on the Free row renders the inline marker,
+              byte-exact: “Free is refused for guardian and org server-side —
+              this row will not be saved.” Server refuses; the row is not saved.
+            </li>
+            <li>
+              Paid rows: persona cell is a derived static cohort chip computed
+              from the rung key (Consumer / Provider / Guardian / Org) —
+              <strong>no select element</strong>, no options, no tab stop.
+            </li>
+            <li>
+              Floor hint text exact format:
+              <code>floor $X.XX/mo · $Y.YY/yr</code> — month = the ratified
+              floor; year = exactly 10× monthly (pinned integer rule). Never
+              color-only: the hint is always text. Free renders
+              <code>floor $0.00/mo · $0.00/yr</code>.
+            </li>
+            <li>
+              Floor constants must match
+              <code>apps/core/internal/cataloginfo/floor.go</code> verbatim (USD
+              minor units): free 0 · consumer-basic 500 · consumer-pro 1500 ·
+              consumer-premium 3000 · provider-* same · guardian-solo 800 ·
+              guardian-family 1500 · org-starter 4900 · org-team 9900 ·
+              org-scale 19900. No other price appears anywhere in the file.
+            </li>
+            <li>
+              Amount input: empty with the floor as placeholder,
+              <code>$</code> prefix display; server accepts integer minor units
+              (cents) — <code>500</code> = $5.00. Per-row include checkbox;
+              excluded rows are not saved.
+            </li>
+            <li>
+              Save button label, byte-exact:
+              <code>Save catalogue snapshot</code>. Disabled iff 0 rows are
+              included; enabled at ≥1.
+            </li>
+            <li>
+              Minimum 2 interactions from the first visible row to a saved
+              snapshot (Free-first packet order per Q1=A: include → save). Any
+              added required interaction breaks the pin.
+            </li>
+            <li>
+              Row order is pinned: <code>free</code> →
+              <code>consumer-basic · consumer-pro · consumer-premium</code> →
+              <code>provider-basic · provider-pro · provider-premium</code> →
+              <code>guardian-solo · guardian-family</code> →
+              <code>org-starter · org-team · org-scale</code> (Free first,
+              packet order, guardian/org last — provider/consumer symmetry).
+            </li>
+            <li>
+              Refusal rendering: role=alert hero (“Not saved — &lt;class&gt;.
+              Row: &lt;key&gt;. Fix and save again — nothing was changed.”) +
+              per-row <code>failed_rung</code> marker <strong>only</strong> on
+              422 per-item refusals (<code>floor_escalation</code> /
+              <code>shape_check</code>). Other classes carry empty
+              <code>failed_rung</code> and render no per-row marker:
+              <code>subject_rejected</code> (404) ·
+              <code>snapshot_mismatch</code> (409) ·
+              <code>override_insert_failed</code> /
+              <code>outbox_insert_failed</code> (503) ·
+              <code>validation_failed</code> (400 envelope, client reads
+              <code>code</code> only, never <code>message</code>). Identical
+              class on re-render ⇒ identical UI (AC3).
+            </li>
+            <li>
+              Receipt rendering: role=status line;
+              <code>snapshot_id</code> first-8…last-4 mask-only; never a Stripe
+              artefact/price/mint id; “Overrides are pending mint; nothing is
+              sellable yet.” is mandatory copy — the receipt never claims
+              sellability.
+            </li>
+            <li>
+              No amount data is intercepted before POST; the browser creates no
+              Stripe artefacts; nothing is claimed as saved until the accepted
+              receipt renders.
+            </li>
+          </ul>
+
+          <h3>A11y notes (WCAG 2.2 AA target)</h3>
+          <ul>
+            <li>
+              Every control has an associated label:
+              <code>label htmlFor</code> + <code>id</code> (sr-only labels
+              inside table cells), or an accessible name where a visible label
+              is redundant (include checkboxes: “Include &lt;key&gt;”).
+            </li>
+            <li>
+              The ladder is wrapped in a <code>fieldset</code> +
+              <code>legend</code> (“Price ladder — twelve rungs, pinned packet
+              order …”); the table carries <code>aria-label</code> and
+              <code>th scope="col"</code>.
+            </li>
+            <li>
+              On 422 refusal, focus moves to the role=alert hero
+              (<code>#refusal-hero</code>); the failed row carries the marker
+              and a visible focus outline. Identical refusal class ⇒ identical
+              focus behaviour and identical UI.
+            </li>
+            <li>
+              The receipt line uses role=status (polite live region) — it
+              announces without stealing focus; “[Save another]” is a real
+              button in the tab order.
+            </li>
+            <li>
+              No color-only affordance anywhere: below-floor marker = token +
+              sentence + outline; failed row = marker + text caption; lock hint
+              = text; chips = text labels. Red is never the sole signal.
+            </li>
+            <li>
+              Keyboard focus order follows the visual/DOM order: include →
+              persona → interval → amount → next row’s include → … → row 12
+              amount → “Save catalogue snapshot”. Disabled controls are skipped
+              natively.
+            </li>
+            <li>
+              Amount inputs use <code>inputmode="decimal"</code>; the include
+              checkbox is 18px with an ≥24px effective target via cell padding;
+              primary-600 (#667eea) on white and white on the primary gradient
+              both meet 4.5:1 for the sizes used.
+            </li>
+            <li>
+              No animations, no motion —
+              <code>prefers-reduced-motion</code> needs no special casing.
+              Disabled Save at 0 included must remain disabled to AT (not merely
+              styled).
+            </li>
+            <li>
+              Markers reference their row via
+              <code>aria-describedby</code> (amount input ↔ floor hint +
+              marker); refusal hero and receipt are not dependent on color
+              perception.
+            </li>
+          </ul>
+
+          <h3>Design tokens</h3>
+          <p class="token-note">
+            Design tokens: reuse existing family vars only; strip any you do not
+            need from <code>tenant-admin-onboard-billing.html</code>’s set. This
+            mock uses exactly: <code>--color-primary-600/700</code>,
+            <code>--color-gray-50…900</code>, <code>--color-success</code>,
+            <code>--color-warning</code>, <code>--color-error</code>,
+            <code>--color-accent</code>. No new hues, no dark-mode variant, no
+            shadow/radius tokens beyond the family idiom (14px cards / 8px
+            inputs / 999px chips; <code>0 1px 3px rgba(0,0,0,.04)</code>).
+          </p>
+        </article>
+      </div>
+
+      <div class="footer-bar">
+        <span
+          >CSPRNG — <code>tenant-admin-onboard-market-catalog.html</code> ·
+          pre-ruling mock · 2026-11-17 · TKT-316q · not for production use</span
+        >
+        <span
+          >Floor constants match
+          <code>apps/core/internal/cataloginfo/floor.go</code> (month = floor;
+          year = 10× floor); rung values match MARKET_CATALOG_LADDERS. No price
+          other than the ratified floors and their 10× annuals appears. Refs:
+          <a href="../../tickets/TKT-316q-market-catalog-wiring.md">TKT-316q</a>
+          ·
+          <a href="tenant-admin-onboard-spec.md"
+            >tenant-admin-onboard-spec.md</a
+          ></span
+        >
+      </div>
+    </div>
+  </body>
+</html>
