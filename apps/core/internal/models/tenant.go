@@ -415,6 +415,9 @@ func TenantModels() []any {
 		// pre-insert dedup ledger (tenant.mint_dedup_ledger).
 		(*PriceChanges)(nil),
 		(*MintDedupLedger)(nil),
+		// TKT-316r: ADR-041 (market custody envelope) — the per-tenant
+		// opaque wrap cells for the browser-side envelope wrap.
+		(*MarketWrappedAPIKey)(nil),
 	}
 }
 

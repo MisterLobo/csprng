@@ -272,3 +272,41 @@ type MintDedupLedger struct {
 	Digest       *string   `bun:"digest,nullzero,type:text"`
 	CreatedAt    time.Time `bun:"created_at,notnull,default:now()"`
 }
+
+// MarketWrappedAPIKey is tenant.market_wrapped_api_key — the per-tenant
+// opaque wrap cells for the market restricted key (TKT-316r; the
+// browser-side envelope wrap; the paste phase of the market catalogue
+// lane). Encrypted bytes the server never decodes, never inspects,
+// never logs, and never verifies; AAD (at Transit) is the full kid
+// byte-exact — this table never even sees the plaintext.
+//
+// Envelope contract (TKT-316r file pins; security ruling 2026-11-17):
+// the tenant uploads the restricted key from the browser **wrapped
+// against its own tenant's OpenBao Transit public half**; the server
+// writes ONLY the opaque ciphertext (`ct`), the AES-256-GCM 96-bit
+// nonce, and the `wrap_kid` identifier — nothing about the artefact's
+// key material, issuer, or amount. Re-paste with the same `wrap_kid`
+// replaces the row byte-for-byte (the `INSERT ... ON CONFLICT` idiom in
+// the absorber); `v{n}` is pinned per key-rotation event only, never
+// at paste.
+//
+// No SQL FKs, no tenant_id column: tenancy is the schema boundary
+// (schema-per-tenant, ADR-004); relations to `public.tenants.id` are
+// logical, never enforced. The composite PK (tid, wrap_kid) makes the
+// re-paste overwriting deterministic and prevents orphan wrap_kids —
+// rows survive until rotation decommissions them.
+//
+// Transactionally-written by the absorber via Bun; the existence of
+// any row in `tenant_<slug>.market_wrapped_api_key` is NOT a claim that
+// the key matches Stripe's expectations — the mint consumer's own
+// AAD + receipt discipline remains the last word.
+type MarketWrappedAPIKey struct {
+	bun.BaseModel `bun:"table:market_wrapped_api_key"`
+
+	Tid       uuid.UUID `bun:"tid,pk,notnull,type:uuid"`
+	WrapKid   string    `bun:"wrap_kid,pk,notnull,type:text"`
+	Nonce     []byte    `bun:"nonce,notnull,type:bytea"`
+	Ct        []byte    `bun:"ct,notnull,type:bytea"`
+	Scope     string    `bun:"scope,notnull,type:text"`
+	CreatedAt time.Time `bun:"created_at,notnull,default:now()"`
+}

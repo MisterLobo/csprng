@@ -110,7 +110,7 @@ func TestQualifiedTenantTableNames(t *testing.T) {
 	db := bun.NewDB(sqldb, pgdialect.New())
 	defer db.Close()
 
-	names := []string{"provider_embeddings", "bookings", "payment_events", "sessions", "providers", "consumers", "org_settings", "provider_schedules", "audit_log", "audit_log_outbox", "availability_blocks", "availability_overrides", "provider_settings", "org_booking_policies", "recording_artifacts", "users", "ident", "memberships", "invitations", "bootstrap_subject_links", "policy_overrides", "search_audit_log", "orgs", "provider_evidence_submissions", "provider_redemption_tokens", "provider_activation_outbox", "price_changes", "mint_dedup_ledger"} // TKT-367: +provider_activation_outbox; TKT-316n: +price_changes +mint_dedup_ledger
+	names := []string{"provider_embeddings", "bookings", "payment_events", "sessions", "providers", "consumers", "org_settings", "provider_schedules", "audit_log", "audit_log_outbox", "availability_blocks", "availability_overrides", "provider_settings", "org_booking_policies", "recording_artifacts", "users", "ident", "memberships", "invitations", "bootstrap_subject_links", "policy_overrides", "search_audit_log", "orgs", "provider_evidence_submissions", "provider_redemption_tokens", "provider_activation_outbox", "price_changes", "mint_dedup_ledger", "market_wrapped_api_key"} // TKT-367: +provider_activation_outbox; TKT-316n: +price_changes +mint_dedup_ledger; TKT-316r: +market_wrapped_api_key
 	models := TenantModels()
 	if len(models) != len(names) {
 		t.Fatalf("TenantModels() has %d entries, want %d", len(models), len(names))

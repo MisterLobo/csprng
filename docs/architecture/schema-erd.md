@@ -308,6 +308,23 @@ Notes on the public group:
   carries no CHECK at DDL (the 000050 posture; seams enforce). Rows
   are created only by the migration and the additive deploy-time
   backstop (`cmd/provision-catalog seed --topology=market`).
+- `tenant_template.market_wrapped_api_key` (tenant-template shape;
+  000054_market_wrapped_api_key, TKT-316r): the reference-only template
+  for each tenant's per-tenant opaque wrap cells (`ct`/`nonce`, AES-256-
+  GCM 96-bit). Composite PK `(tid, wrap_kid)`; `scope` is constant
+  `tenant_market`; `CHECK (octet_length(nonce) = 12)`;
+  REVOKE INSERT/UPDATE/DELETE from PUBLIC at creation. No value cells of
+  any class ever live in this table — the bytes are intended for the
+  OpenBao Transit export of the tenant's market restricted key wrapped
+  locally inside the tenant's browser; nothing about the artefact's
+  issuer, the tenant, the key bytes, or any plaintext rides the table.
+  Rendered identical in every tenant schema per `EnsureTenantSchema` at
+  bootstrap and via Bun's `AutoMigrate` in dev mode (Go-first chain —
+  `internal/models/market_catalogue_bun.go` — `MarketWrappedAPIKey`
+  registered in `TenantModels()` same commit). The per-tenant copy is
+  the only materialization of rows; zero rows are seeded; nothing here
+  is read by any code path at HEAD — the paste wire's first exercising
+  is the user's manual walk, never an agent-driven browser session.
 - `public_mint_outbox` (000052, TKT-316n; Scope item 12 / AC13 — user
   ruling 2026-11-17 in-session: 'outbox'; ADR-042 D4 shape, accepted
   `bd9a3442`): the pre-publish carrier for market-mint snapshot
