@@ -188,12 +188,6 @@ public sealed class MarketWrapEndpointsTests : IClassFixture<WebApplicationFacto
         return request;
     }
 
-    private static object ValidWrapBody() => new
-    {
-        ct = Convert.ToBase64String(Enumerable.Repeat((byte)0xCD, 48).ToArray()),
-        wrap_kid = WrapKid,
-    };
-
     // ---------- (1) pubkey returns bytes verbatim --------------------------
 
     [Fact]
