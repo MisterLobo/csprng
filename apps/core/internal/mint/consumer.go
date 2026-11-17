@@ -653,7 +653,11 @@ func deriveArtefactRowset(ctx context.Context, store MintStore, snapshot uuid.UU
 	if freeRows > 0 {
 		free := tmplByKey["free"]
 		switch free.Persona {
-		case "consumer":
+		case "consumer", "universal":
+			// Consumer-family swimlane (user ruling 2026-11-17): the
+			// seeded free row is persona='universal'; both personas map
+			// to the same $0 zero-price free artefact (one Product +
+			// one recurring Price with unit_amount = 0).
 			tuples = append(tuples,
 				artefactTuple{Kind: artefactKindProduct, ItemToken: "free", RungKey: "free", Persona: "consumer"},
 				artefactTuple{

@@ -10,7 +10,7 @@ package main
 // starts — the fail-closed default. Environment only; there is no
 // --mint flag on any production path.
 //
-// What starts for real when the gate is truthy:
+// What starts when the gate is truthy:
 //   - the outbox relay goroutine: drains public.mint_outbox rows whose
 //     pub_at IS NULL to the MARKETPLACE JetStream stream (SELECT … FOR
 //     UPDATE SKIP LOCKED, bounded batch, publish with Nats-Msg-Id
@@ -19,46 +19,43 @@ package main
 //     the pinned constant (mint.OutboxRelayPollInterval, 250 ms); no
 //     env flag. The MARKETPLACE stream is created here add-if-missing
 //     only — an existing stream is byte-untouched (ops owns it).
+//   - the mint consumer goroutine — ONLY when the market custody seam
+//     is configured (see marketMintWiring). The composition binding
+//     (Stage C-3) is landed below: at message receipt, per invocation,
+//     it builds a dedicated payments.MarketCataloguePort for the bound
+//     tenant — TransitClient against the slug-derived `tenant/<slug>`
+//     mount, kid `tenant/<tid>/kek/market/v{n}` derived by the port from
+//     the opaque tenants.id and bound byte-exact as the Transit context
+//     (AAD), unwrapper openbao.MarketTransitUnwrapper, one audit receipt
+//     per unwrap (internal/audit — action tenant_unwrap_op) — and hands
+//     it to HandleMint. The port materialises ONLY when the first
+//     message arrives; never at process start.
 //
 // What fails closed when the gate is truthy:
-//   - the mint consumer goroutine: the production market custody seam is
-//     not built in-tree. RunConsumer's per-message dependency set needs a
-//     Market factory that builds the per-call-unwrap payments.MarketCataloguePort
-//     for the bound tenant — that factory needs the wrapped restricted key at
-//     rest under `tenant/<tid>/kek/market/v{n}` (ADR-041c), and the wrap
-//     ceremony + the wrapped-ciphertext lookup do not exist yet (TKT-316n
-//     Stage B forks (10)/(11), owed to security at the wiring dispatch).
-//     Starting the consumer against a custody-less Market factory would turn
-//     every legitimate Save into either an artefact_create_failed verdict
-//     (deps.Market == nil path) or a delivery-budget exhaustion that
-//     dead-letters the message and writes a D13(b) unminted marker for state
-//     that never reached the wire — a false refusal on the money path, with
-//     the operator paged for a wiring gap. Fail-closed instead: the gate
-//     validates config, opens and pings the platform handle and the NATS
-//     connection (proving the relay half of the chain), logs one loud ERROR
-//     naming the missing atoms, and registers nothing. Not a half-wired
-//     consumer; the venue e2e (internal/mint/composition_test.go) proves
-//     the full Save → outbox → relay → consumer → stubbed-Stripe path on
-//     pgtest 15432.
+//   - the mint consumer goroutine: it starts ONLY when an unwrapping
+//     pathway is configured. The wrapped restricted key's at-rest carrier
+//     (tenant/<slug> kek/market ciphertext; wrap ceremony TKT-316r — an
+//     unlanded draft at HEAD) does not exist in-tree, so the production
+//     wiring passes a nil lookup by default. With the lookup absent — or
+//     with OPENBAO_ADDR / OPENBAO_TOKEN unset, or the Transit client
+//     refused at construction — the gate logs one loud ERROR naming the
+//     missing atom(s) and starts NOTHING (the relay half still runs).
+//     Silence is never an option; a half-wired consumer would dead-letter
+//     every legitimate Save into a D13(b) marker for state that never
+//     reached the wire.
 //
-// When the custody lane lands, this file is the ONLY place that changes:
-// build the Market factory from the bound tenant's wrapped key (Transit
-// unwrap, kek/market/v{n}, per-call at the call site) and start
-//
-//	go mint.RunConsumer(ctx, js, func(ctx context.Context, slug string) (mint.Deps, func(), error) {
-//	    return mint.Deps{
-//	        Public:    mint.NewSQLPublicReader(publicDB),
-//	        OpenStore: mint.NewPGMintStoreOpener(cfg.DatabaseURL),
-//	        Market:    func(ctx context.Context, binding mint.TenantBinding) (mint.ArtefactPort, error) { ... },
-//	    }, func() {}, nil
-//	})
-// That is the Stage C-3 diff; nothing else on the path changes.
+// The unwrapping binding is one function, one gated composition site
+// (marketMintWiring.port). Nothing outside this file wires the market
+// mint; test stubs never ship in a production binary (the scripted
+// transport / fake Transit knobs are same-package test seams with
+// fail-closed production defaults).
 import (
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -67,9 +64,12 @@ import (
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
 
+	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/audit/relay"
 	"github.com/csprng/core/internal/config"
 	"github.com/csprng/core/internal/mint"
+	"github.com/csprng/core/internal/openbao"
+	"github.com/csprng/core/internal/payments"
 )
 
 // mintPipelineGateEnv is the fail-closed environment gate for BOTH the
@@ -192,16 +192,219 @@ func startMarketMint(ctx context.Context) func() {
 		}
 	}()
 
-	// Consumer goroutine — FAILS CLOSED until the market custody seam
-	// lands (file header). A half-wired consumer dead-letters every
-	// legitimate Save into a D13(b) marker; the owed wiring ruling is
-	// TKT-316n forks (10)/(11) — security owns it at the wiring dispatch.
-	slog.Error("market_mint_consumer NOT STARTED: gate " + mintPipelineGateEnv + " is truthy but the market custody seam is not built in-tree " +
-		"(wrapped kek/market/v{n} lookup + wrap ceremony; TKT-316n forks (10)/(11) — owed by the custody lane + security ruling). " +
-		"Build the Market factory and this gate starts the consumer; no Save is minted until then.")
+	// Consumer goroutine — starts ONLY when the market custody seam is
+	// configured; one loud ERROR naming the missing atom(s) and zero
+	// registration otherwise. A half-wired consumer dead-letters every
+	// legitimate Save into a D13(b) marker for state that never reached
+	// the wire; fail-closed instead (the relay half above still runs).
+	wiring := marketMintWiring{sqldb: sqldb}
+	if ok, loud := wiring.startDecision(); !ok {
+		slog.Error("market_mint_consumer NOT STARTED: " + loud)
+		return func() {
+			client.Close()
+			_ = publicDB.Close()
+		}
+	} else {
+		slog.Info("market_mint consumer starting",
+			"stream", mint.StreamName, "consumer", mint.ConsumerName)
+		go func() {
+			if err := mint.RunConsumer(ctx, js, wiring.newDeps(publicDB, cfg.DatabaseURL)); err != nil {
+				slog.Error("market_mint consumer stopped", "err", err)
+			}
+		}()
+	}
 
 	return func() {
 		client.Close()
 		_ = publicDB.Close()
+	}
+}
+
+// marketWrappedKeyLookup resolves one tenant's Transit-wrapped restricted
+// market key (the opaque ciphertext plus the kek version {n}) for the
+// `tenant/<slug>` mount's `kek/market/v{n}` key. NIL AT THIS HEAD: the
+// at-rest carrier (tenant/<slug> kek/market ciphertext; TKT-316r wrap
+// ceremony — an unlanded draft) does not exist in-tree, so production
+// startMarketMint passes no lookup and the gate fails closed naming the
+// missing atom. The venue wiring test injects a scripted lookup; it never
+// reaches a production path by accident (the zero wiring is fail-closed).
+type marketWrappedKeyLookup func(ctx context.Context, binding mint.TenantBinding) (wrapped []byte, version uint32, err error)
+
+// marketMintWiring carries the composition-site atoms for the market
+// mint consumer (TKT-316n, Stage C-3). The zero value is fail-closed:
+// no lookup ⇒ no consumer start, one loud ERROR row naming the atom.
+// httpClient/stripeBaseURL/getenv are same-package test seams with
+// production defaults (nil ⇒ default Stripe transport; nil getenv ⇒
+// os.Getenv); they never loosen the fail-closed decision.
+type marketMintWiring struct {
+	sqldb            *sql.DB
+	wrappedKeyLookup marketWrappedKeyLookup
+	// auditSinkFor overrides the production platform-audit sink in tests.
+	// nil ⇒ the house pipeline (PlatformAuditLogger on the platform
+	// handle + platform Transit signing key) — repo-discoverable under
+	// internal/audit.
+	auditSinkFor  func(binding mint.TenantBinding) (payments.MarketUnwrapAuditSink, error)
+	httpClient    *http.Client
+	stripeBaseURL string
+	getenv        func(string) string
+}
+
+func (w marketMintWiring) env(key string) string {
+	if w.getenv != nil {
+		return w.getenv(key)
+	}
+	return os.Getenv(key)
+}
+
+// missingUnwrapAtoms lists, loudly, every missing unwrapping-pathway atom.
+// Called at the gate (consumer-start decision) and at message receipt
+// (port build) — silence is never an option at either site.
+func (w marketMintWiring) missingUnwrapAtoms() []string {
+	var missing []string
+	if w.wrappedKeyLookup == nil {
+		missing = append(missing,
+			"wrapped market-key lookup (tenant/<slug> kek/market ciphertext carrier — TKT-316r, draft, not landed at this HEAD)")
+	}
+	if strings.TrimSpace(w.env("OPENBAO_ADDR")) == "" {
+		missing = append(missing, "OPENBAO_ADDR (Transit addr for the tenant/<slug> mount)")
+	}
+	if strings.TrimSpace(w.env("OPENBAO_TOKEN")) == "" {
+		missing = append(missing, "OPENBAO_TOKEN (Transit auth for the tenant/<slug> mount)")
+	}
+	return missing
+}
+
+// configured reports whether an unwrapping pathway is wired at all.
+func (w marketMintWiring) configured() bool {
+	return len(w.missingUnwrapAtoms()) == 0
+}
+
+// startDecision is the consumer-start gate, pure and testable: env
+// truthiness is checked by the caller (mintPipelineGateTruthy); this
+// answers whether the custody seam is configured. The bool is the only
+// thing that authorises RunConsumer; the string is the one-row loud pin.
+func (w marketMintWiring) startDecision() (bool, string) {
+	missing := w.missingUnwrapAtoms()
+	if len(missing) > 0 {
+		return false, fmt.Sprintf(
+			"gate CSPRNG_MARKET_MINT_CONSUMER is truthy but the market custody seam is not wired: %s. "+
+				"No Save is minted; the relay half runs. TKT-316n Stage C-3 — fail-closed.",
+			strings.Join(missing, "; "))
+	}
+	// Construction-only probe: NewTransitClient performs no network I/O
+	// (TLS material is validated locally); a refused build names its atom.
+	if _, err := w.transitClient(); err != nil {
+		return false, fmt.Sprintf(
+			"gate CSPRNG_MARKET_MINT_CONSUMER is truthy but the unwrapping pathway refused to build: %v. "+
+				"No Save is minted; the relay half runs. TKT-316n Stage C-3 — fail-closed.", err)
+	}
+	return true, ""
+}
+
+// transitClient builds the Transit client against the slug-derived mount
+// family. It performs no dial; a build failure is a construction-time
+// refusal naming its atom.
+func (w marketMintWiring) transitClient() (*openbao.TransitClient, error) {
+	cfg := openbao.TransitClientConfig{
+		Addr:       strings.TrimSpace(w.env("OPENBAO_ADDR")),
+		Token:      strings.TrimSpace(w.env("OPENBAO_TOKEN")),
+		CACertPath: strings.TrimSpace(w.env("OPENBAO_CACERT")),
+		Timeout:    10 * time.Second,
+	}
+	client, err := openbao.NewTransitClient(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("market mint: Transit client build failed (tenant/<slug> mount): %w", err)
+	}
+	return client, nil
+}
+
+// marketPort builds the per-message, per-invocation market artefact port
+// for one bound tenant. It is called ONLY from inside HandleMint (step 8)
+// — never at process start, never cached, never retained. The kid is
+// derived by the port from the opaque tenants.id (tenant/<tid>/kek/market/v{n})
+// and bound byte-exact as the Transit `context` (AAD); the mount rides the
+// slug (tenant/<slug>). The fail-closed law holds at message receipt too:
+// a port built without an unwrapping pathway is never constructed.
+func (w marketMintWiring) marketPort(ctx context.Context, binding mint.TenantBinding) (mint.ArtefactPort, error) {
+	missing := w.missingUnwrapAtoms()
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("market mint: unwrapping pathway not configured: %s", strings.Join(missing, "; "))
+	}
+	wrapped, version, err := w.wrappedKeyLookup(ctx, binding)
+	if err != nil {
+		return nil, fmt.Errorf("market mint: wrapped market-key lookup failed for tenant %s: %w", binding.TenantID, err)
+	}
+	if len(wrapped) == 0 {
+		return nil, fmt.Errorf("market mint: wrapped market-key lookup refused for tenant %s: empty ciphertext at tenant/%s/kek/market/v%d", binding.TenantID, binding.Slug, version)
+	}
+	if version < 1 {
+		return nil, fmt.Errorf("market mint: wrapped market-key lookup refused for tenant %s: key version %d (<1)", binding.TenantID, version)
+	}
+	client, err := w.transitClient()
+	if err != nil {
+		return nil, err
+	}
+	mount := "tenant/" + binding.Slug // slug-derived mount, bound once at construction
+	unwrapper, err := openbao.NewMarketTransitUnwrapper(client, mount)
+	if err != nil {
+		return nil, fmt.Errorf("market mint: market Transit unwrapper refused (mount %q): %w", mount, err)
+	}
+	sink, err := w.auditSink(binding)
+	if err != nil {
+		return nil, fmt.Errorf("market mint: audit receipt sink refused for tenant %s: %w", binding.TenantID, err)
+	}
+	port, err := payments.NewMarketCataloguePort(payments.MarketCatalogueConfig{
+		AccountRef:       "market-mint",
+		TenantID:         binding.TenantID,
+		MarketKeyVersion: version,
+		WrappedMarketKey: wrapped,
+		PolicyVersion:    mint.PolicyVersion,
+		Unwrap:           unwrapper,
+		UnwrapAudit:      sink,
+		BaseURL:          w.stripeBaseURL,
+		HTTPClient:       w.httpClient,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("market mint: market catalogue port refused for tenant %s: %w", binding.TenantID, err)
+	}
+	return port, nil
+}
+
+// auditSink builds the production receipt sink for the unwrap call site.
+// Production: the house pipeline — PlatformAuditLogger (public.platform_audit_log
+// + transactional outbox) signed by the platform Transit key
+// (transit/keys/platform-audit-signing), rendered as action tenant_unwrap_op
+// by internal/audit.TenantUnwrapAuditSink. A receipt that cannot be built
+// fails closed: the unwrap is refused before anything reaches Stripe.
+func (w marketMintWiring) auditSink(binding mint.TenantBinding) (payments.MarketUnwrapAuditSink, error) {
+	if w.auditSinkFor != nil {
+		return w.auditSinkFor(binding)
+	}
+	if w.sqldb == nil {
+		return nil, errors.New("platform database handle is nil")
+	}
+	transit, err := w.transitClient()
+	if err != nil {
+		return nil, err
+	}
+	logger, err := audit.NewPlatformAuditLogger(w.sqldb, transit)
+	if err != nil {
+		return nil, err
+	}
+	return audit.TenantUnwrapAuditSink{Logger: logger}, nil
+}
+
+// newDeps builds the per-message dependency set for RunConsumer. The
+// Market factory is bound here and invoked inside HandleMint at step 8 —
+// at message receipt, never at process start.
+func (w marketMintWiring) newDeps(publicDB *bun.DB, dsn string) func(ctx context.Context, slug string) (mint.Deps, func(), error) {
+	return func(ctx context.Context, slug string) (mint.Deps, func(), error) {
+		return mint.Deps{
+			Public:    mint.NewSQLPublicReader(publicDB),
+			OpenStore: mint.NewPGMintStoreOpener(dsn),
+			Market: func(ctx context.Context, binding mint.TenantBinding) (mint.ArtefactPort, error) {
+				return w.marketPort(ctx, binding)
+			},
+		}, func() {}, nil
 	}
 }

@@ -705,7 +705,7 @@ func TestFreeOrgRefusesAllZeroArtefacts(t *testing.T) {
 	}
 }
 
-func TestFreeOutsideConsumerSegmentRefusesAll(t *testing.T) {
+func TestFreeUniversalIsConsumerFamily(t *testing.T) {
 	snapshot := uuid.New()
 	rows := []authoredChangeRow{
 		{RungKey: "free", UnitAmountMinor: nil, Currency: nil, Interval: nil},
@@ -716,13 +716,23 @@ func TestFreeOutsideConsumerSegmentRefusesAll(t *testing.T) {
 		t.Fatalf("HandleMint: %v", err)
 	}
 	if !msg.acked {
-		t.Fatal("free outside the consumer segment must ack")
+		t.Fatal("universal free must ack — consumer-family swimlane per the 2026-11-17 ruling")
 	}
-	if refusals.count(ClassDerivationDrift) == 0 {
-		t.Fatal("derivation_drift refusal tuple missing for non-consumer free persona")
+	if len(port.productCalls) != 1 || len(port.priceCalls) != 1 {
+		t.Fatalf("universal free must mint exactly 1 Product + 1 Price like the consumer segment, got %d/%d", len(port.productCalls), len(port.priceCalls))
 	}
-	if len(port.productCalls)+len(port.priceCalls) != 0 {
-		t.Fatal("no artefact may mint for a non-consumer free persona")
+	if got := port.productCalls[0].Name; got != "free" {
+		t.Errorf("free product name = %q, want verbatim 'free'", got)
+	}
+	p := port.priceCalls[0]
+	if p.UnitAmountMinor != 0 || p.Currency != "USD" || p.Interval != "month" {
+		t.Errorf("free price = amount %d currency %q interval %q, want 0/USD/month", p.UnitAmountMinor, p.Currency, p.Interval)
+	}
+	if len(refusals.tuples) != 0 {
+		t.Fatalf("refusals = %+v, want none on the universal (consumer-family) free path", refusals.tuples)
+	}
+	if store.markerCount() != 0 {
+		t.Fatal("universal (consumer-family) free mint must not write an unminted marker")
 	}
 }
 
