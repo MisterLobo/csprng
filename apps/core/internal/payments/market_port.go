@@ -164,7 +164,13 @@ type MarketCatalogueConfig struct {
 var marketKidPattern = regexp.MustCompile(`^tenant/[A-Za-z0-9_-]{1,64}/kek/market/v[1-9][0-9]{0,6}$`)
 
 var marketProductNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,249}$`)
-var marketCurrencyPattern = regexp.MustCompile(`^[a-z]{3}$`)
+
+// marketCurrencyPattern pins the closed single-token currency set at
+// launch (2026-11-17 packet; C-1 seam parity): byte-exact `USD` is the
+// ONLY admissible ISO 4217 code — anything else (lowercase, padded,
+// any other code) is refused fail-closed. Widening = product-packet
+// amendment + user act, never a build lane.
+var marketCurrencyPattern = regexp.MustCompile(`^USD$`)
 var marketOpaqueIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,255}$`)
 
 // MarketCataloguePort is the Stripe-backed market artefact port. It
@@ -197,7 +203,8 @@ type MarketProductRequest struct {
 // MarketPriceRequest is one Price create. UnitAmountMinor is the
 // integer minor-units amount (0 admitted — the consumer-segment Free
 // rung's $0 Price is the one sanctioned zero). Interval is the closed
-// {month, year} set. Currency is lowercase ISO 4217 alpha-3.
+// {month, year} set. Currency is byte-exact `USD` (ISO 4217 alpha-3) —
+// the only admissible code at launch; nothing else parses — ever.
 type MarketPriceRequest struct {
 	ProductRef      string
 	UnitAmountMinor int64
@@ -416,7 +423,7 @@ func (p *MarketCataloguePort) CreateProduct(ctx context.Context, req MarketProdu
 // packet's launch cadences). Metadata is deliberately never set.
 func (p *MarketCataloguePort) CreatePrice(ctx context.Context, req MarketPriceRequest) (MarketArtefactRef, error) {
 	productRef := strings.TrimSpace(req.ProductRef)
-	currency := strings.TrimSpace(req.Currency)
+	currency := req.Currency // byte-exact: no trim, no case folding — " USD" and "usd" are both refused
 	interval := strings.TrimSpace(req.Interval)
 	key := strings.TrimSpace(req.IdempotencyKey)
 	if !marketOpaqueIDPattern.MatchString(productRef) {

@@ -65,6 +65,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/uptrace/bun"
 
+	"github.com/csprng/core/internal/cataloginfo"
 	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/payments"
 )
@@ -380,7 +381,6 @@ func (a natsMessage) Metadata() (*nats.MsgMetadata, error) {
 // mintSubjectPattern pins the subject grammar exactly:
 // marketplace.<slug>.mint with lowercase DNS-class slug.
 var mintSubjectPattern = regexp.MustCompile(`^marketplace\.([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.mint$`)
-var currencyTokenPattern = regexp.MustCompile(`^[a-z]{3}$`)
 
 // parseMintSubject parses the strictly-shaped subject. A subject
 // outside the grammar — wrong domain, extra segments, uppercase,
@@ -472,8 +472,11 @@ func strictDecodeMintPayload(raw []byte) (uuid.UUID, error) {
 // artefactTuple is one artefact to (pre-)mint: the product tuple for a
 // rung, or one price tuple per (rung, currency, interval). Amount is 0
 // for products and for the consumer-segment Free price; Currency and
-// Interval are empty on products. ItemToken is the ledger/idempotency
-// token — see mintItemToken.
+// Interval are empty on products. Currency rides the wire byte-exact as
+// authored (`USD` at launch — ISO 4217 alpha-3, the C-1 seam's closed
+// set); the lowercase tokenized form (`usd`) appears ONLY inside
+// ItemToken and the ledger/idempotency grammar. ItemToken is the
+// ledger/idempotency token — see idempotencyKey.
 type artefactTuple struct {
 	Kind            string
 	ItemToken       string
@@ -597,9 +600,13 @@ func deriveArtefactRowset(ctx context.Context, store MintStore, snapshot uuid.UU
 	type cadenceKey struct{ rung, currency, interval string }
 	seenCadence := map[cadenceKey]bool{}
 	for _, r := range paid {
-		currency := strings.ToLower(strings.TrimSpace(*r.Currency))
+		// Byte-exact closed set: the authored currency must BE "USD"
+		// (the C-1 seam's pin, cataloginfo.CurrencyUSD). Anything else —
+		// lowercase, mixed case, padded, any other ISO 4217 code —
+		// refuses as derivation_drift; never silently down-cased.
+		currency := *r.Currency
 		interval := strings.ToLower(strings.TrimSpace(*r.Interval))
-		if !currencyTokenPattern.MatchString(currency) {
+		if currency != cataloginfo.CurrencyUSD {
 			logLine("market mint: refusing snapshot — authored row carries an inadmissible currency on rung %q", r.RungKey)
 			return nil, ClassDerivationDrift, nil
 		}
@@ -628,11 +635,13 @@ func deriveArtefactRowset(ctx context.Context, store MintStore, snapshot uuid.UU
 				seenProduct[rung] = struct{}{}
 				tuples = append(tuples, artefactTuple{Kind: artefactKindProduct, ItemToken: rung, RungKey: rung, Persona: persona})
 			}
-			currency := strings.ToLower(strings.TrimSpace(*r.Currency))
+			// Wire currency stays byte-exact (`USD`); the tokenized form
+			// in ItemToken is lowercase by derivation rule (tokens stay lowercase).
+			currency := *r.Currency
 			interval := strings.ToLower(strings.TrimSpace(*r.Interval))
 			tuples = append(tuples, artefactTuple{
 				Kind:            artefactKindPrice,
-				ItemToken:       rung + "." + interval + "." + currency,
+				ItemToken:       rung + "." + interval + "." + strings.ToLower(currency),
 				RungKey:         rung,
 				Persona:         persona,
 				UnitAmountMinor: *r.UnitAmountMinor,
@@ -653,7 +662,7 @@ func deriveArtefactRowset(ctx context.Context, store MintStore, snapshot uuid.UU
 					RungKey:         "free",
 					Persona:         "consumer",
 					UnitAmountMinor: 0,
-					Currency:        "usd",
+					Currency:        cataloginfo.CurrencyUSD,
 					Interval:        "month",
 				})
 		case "guardian":

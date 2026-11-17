@@ -239,9 +239,9 @@ func strptr(s string) *string { return &s }
 
 func testAuthoredRowset() []authoredChangeRow {
 	return []authoredChangeRow{
-		{RungKey: "consumer-pro", UnitAmountMinor: i64(1500), Currency: strptr("usd"), Interval: strptr("month")},
-		{RungKey: "consumer-pro", UnitAmountMinor: i64(15000), Currency: strptr("usd"), Interval: strptr("year")},
-		{RungKey: "guardian-solo", UnitAmountMinor: i64(800), Currency: strptr("usd"), Interval: strptr("month")},
+		{RungKey: "consumer-pro", UnitAmountMinor: i64(1500), Currency: strptr("USD"), Interval: strptr("month")},
+		{RungKey: "consumer-pro", UnitAmountMinor: i64(15000), Currency: strptr("USD"), Interval: strptr("year")},
+		{RungKey: "guardian-solo", UnitAmountMinor: i64(800), Currency: strptr("USD"), Interval: strptr("month")},
 	}
 }
 
@@ -315,8 +315,8 @@ func TestHappyPathFullSetMints(t *testing.T) {
 		if p.Interval != "month" && p.Interval != "year" {
 			t.Errorf("interval %q outside the closed set", p.Interval)
 		}
-		if p.Currency != "usd" {
-			t.Errorf("currency %q, want usd", p.Currency)
+		if p.Currency != "USD" {
+			t.Errorf("currency %q, want USD (byte-exact wire)", p.Currency)
 		}
 		if !strings.HasPrefix(p.IdempotencyKey, IdempotencyKeyPrefix+":"+snapshot.String()+":price:") {
 			t.Errorf("price idempotency key %q malformed", p.IdempotencyKey)
@@ -347,7 +347,7 @@ func TestHappyPathFullSetMints(t *testing.T) {
 
 func TestMintKeyAndDigestGrammar(t *testing.T) {
 	snapshot := uuid.New()
-	price := artefactTuple{Kind: artefactKindPrice, ItemToken: "consumer-pro.year.usd", RungKey: "consumer-pro", Persona: "consumer", UnitAmountMinor: 15000, Currency: "usd", Interval: "year"}
+	price := artefactTuple{Kind: artefactKindPrice, ItemToken: "consumer-pro.year.usd", RungKey: "consumer-pro", Persona: "consumer", UnitAmountMinor: 15000, Currency: "USD", Interval: "year"}
 	if got := idempotencyKeyFor(price, snapshot); got !=
 		"market.mint/v1:"+snapshot.String()+":price:consumer-pro.year.usd" {
 		t.Fatalf("price key = %q", got)
@@ -539,7 +539,7 @@ func TestSnapshotMismatchBoundToDifferentTenancy(t *testing.T) {
 func TestTemplateAbsent(t *testing.T) {
 	snapshot := uuid.New()
 	rows := []authoredChangeRow{
-		{RungKey: "custom-tier", UnitAmountMinor: i64(1000), Currency: strptr("usd"), Interval: strptr("month")},
+		{RungKey: "custom-tier", UnitAmountMinor: i64(1000), Currency: strptr("USD"), Interval: strptr("month")},
 	}
 	deps, store, port, refusals, _, msg := newWorld(snapshot, rows)
 	if err := HandleMint(context.Background(), deps, msg); err != nil {
@@ -566,29 +566,41 @@ func TestDerivationDriftTable(t *testing.T) {
 		tmpl []templateRow
 	}{
 		"type=addon": {
-			rows: []authoredChangeRow{{RungKey: "consumer-pro", UnitAmountMinor: i64(1500), Currency: strptr("usd"), Interval: strptr("month")}},
+			rows: []authoredChangeRow{{RungKey: "consumer-pro", UnitAmountMinor: i64(1500), Currency: strptr("USD"), Interval: strptr("month")}},
 			tmpl: []templateRow{{Key: "consumer-pro", Type: "addon", Persona: "consumer", Lifecycle: "active"}},
 		},
 		"lifecycle=retired": {
-			rows: []authoredChangeRow{{RungKey: "consumer-pro", UnitAmountMinor: i64(1500), Currency: strptr("usd"), Interval: strptr("month")}},
+			rows: []authoredChangeRow{{RungKey: "consumer-pro", UnitAmountMinor: i64(1500), Currency: strptr("USD"), Interval: strptr("month")}},
 			tmpl: []templateRow{{Key: "consumer-pro", Type: "plan", Persona: "consumer", Lifecycle: "retired"}},
 		},
 		"interval=week": {
-			rows: []authoredChangeRow{{RungKey: "consumer-pro", UnitAmountMinor: i64(1500), Currency: strptr("usd"), Interval: strptr("week")}},
+			rows: []authoredChangeRow{{RungKey: "consumer-pro", UnitAmountMinor: i64(1500), Currency: strptr("USD"), Interval: strptr("week")}},
 			tmpl: testTemplateRows(),
 		},
 		"currency=dollar": {
 			rows: []authoredChangeRow{{RungKey: "consumer-pro", UnitAmountMinor: i64(1500), Currency: strptr("dollar"), Interval: strptr("month")}},
 			tmpl: testTemplateRows(),
 		},
+		"currency=usd-lowercase": {
+			rows: []authoredChangeRow{{RungKey: "consumer-pro", UnitAmountMinor: i64(1500), Currency: strptr("usd"), Interval: strptr("month")}},
+			tmpl: testTemplateRows(),
+		},
+		"currency=Usd-mixed-case": {
+			rows: []authoredChangeRow{{RungKey: "consumer-pro", UnitAmountMinor: i64(1500), Currency: strptr("Usd"), Interval: strptr("month")}},
+			tmpl: testTemplateRows(),
+		},
+		"currency=padded-USD": {
+			rows: []authoredChangeRow{{RungKey: "consumer-pro", UnitAmountMinor: i64(1500), Currency: strptr(" USD"), Interval: strptr("month")}},
+			tmpl: testTemplateRows(),
+		},
 		"negative-amount": {
-			rows: []authoredChangeRow{{RungKey: "consumer-pro", UnitAmountMinor: i64(-1), Currency: strptr("usd"), Interval: strptr("month")}},
+			rows: []authoredChangeRow{{RungKey: "consumer-pro", UnitAmountMinor: i64(-1), Currency: strptr("USD"), Interval: strptr("month")}},
 			tmpl: testTemplateRows(),
 		},
 		"multi-tuple-same-cadence": {
 			rows: []authoredChangeRow{
-				{RungKey: "consumer-pro", UnitAmountMinor: i64(1500), Currency: strptr("usd"), Interval: strptr("month")},
-				{RungKey: "consumer-pro", UnitAmountMinor: i64(1600), Currency: strptr("usd"), Interval: strptr("month")},
+				{RungKey: "consumer-pro", UnitAmountMinor: i64(1500), Currency: strptr("USD"), Interval: strptr("month")},
+				{RungKey: "consumer-pro", UnitAmountMinor: i64(1600), Currency: strptr("USD"), Interval: strptr("month")},
 			},
 			tmpl: testTemplateRows(),
 		},
@@ -611,6 +623,36 @@ func TestDerivationDriftTable(t *testing.T) {
 		if len(port.productCalls)+len(port.priceCalls) != 0 {
 			t.Errorf("%s: Stripe calls made on a drifted derivation", name)
 		}
+	}
+}
+
+// TestLowercaseCurrencyRefusedDerivationDriftNeverReachesWire pins the
+// byte-exact currency discipline (C-1 seam parity): an authored lowercase
+// `usd` row is refused as derivation_drift — never silently down-cased —
+// and ZERO Stripe calls are made (the wire never carries the tuple).
+func TestLowercaseCurrencyRefusedDerivationDriftNeverReachesWire(t *testing.T) {
+	snapshot := uuid.New()
+	rows := []authoredChangeRow{
+		{RungKey: "consumer-pro", UnitAmountMinor: i64(1500), Currency: strptr("usd"), Interval: strptr("month")},
+	}
+	deps, store, port, refusals, _, msg := newWorld(snapshot, rows)
+	if err := HandleMint(context.Background(), deps, msg); err != nil {
+		t.Fatalf("HandleMint: %v", err)
+	}
+	if !msg.acked {
+		t.Fatal("lowercase currency is a deterministic refusal — must ack")
+	}
+	if msg.nakCalled || msg.termed {
+		t.Fatal("lowercase currency must settle as a refusal (ack), never nak/term")
+	}
+	if refusals.count(ClassDerivationDrift) == 0 {
+		t.Fatal("derivation_drift refusal tuple missing for lowercase currency")
+	}
+	if len(port.productCalls)+len(port.priceCalls) != 0 {
+		t.Fatal("ZERO Stripe calls on a lowercase-currency authored row — never reaches the wire")
+	}
+	if store.markerCount() != 1 {
+		t.Fatalf("markers = %d, want 1 (D13(b) unminted)", store.markerCount())
 	}
 }
 
@@ -704,8 +746,8 @@ func TestFreeConsumerSegmentMintsZeroDollarArtefact(t *testing.T) {
 		t.Errorf("free product name = %q, want verbatim 'free'", got)
 	}
 	p := port.priceCalls[0]
-	if p.UnitAmountMinor != 0 || p.Currency != "usd" || p.Interval != "month" {
-		t.Errorf("free price = amount %d currency %q interval %q, want 0/usd/month", p.UnitAmountMinor, p.Currency, p.Interval)
+	if p.UnitAmountMinor != 0 || p.Currency != "USD" || p.Interval != "month" {
+		t.Errorf("free price = amount %d currency %q interval %q, want 0/USD/month", p.UnitAmountMinor, p.Currency, p.Interval)
 	}
 	if len(refusals.tuples) != 0 {
 		t.Fatalf("refusals = %+v, want none", refusals.tuples)
@@ -951,7 +993,7 @@ func TestRedeliveryBudgetExhaustsToDeadLetter(t *testing.T) {
 func TestRedeliveryBelowBudgetNaksWithDelay(t *testing.T) {
 	snapshot := uuid.New()
 	rows := []authoredChangeRow{
-		{RungKey: "consumer-pro", UnitAmountMinor: i64(1500), Currency: strptr("usd"), Interval: strptr("month")},
+		{RungKey: "consumer-pro", UnitAmountMinor: i64(1500), Currency: strptr("USD"), Interval: strptr("month")},
 	}
 	deps, _, port, _, _, msg := newWorld(snapshot, rows)
 	port.failOn[portFailKey("product", "consumer-pro")] = &payments.ArtefactCreateError{Class: payments.ArtefactErrorTransient, Op: "create_product", HTTPStatus: 503}
@@ -1088,7 +1130,7 @@ func stripeOK(productID, priceID string) func(n int, req *http.Request) (int, ma
 
 func singleRungRows() []authoredChangeRow {
 	return []authoredChangeRow{
-		{RungKey: "consumer-pro", UnitAmountMinor: i64(1500), Currency: strptr("usd"), Interval: strptr("month")},
+		{RungKey: "consumer-pro", UnitAmountMinor: i64(1500), Currency: strptr("USD"), Interval: strptr("month")},
 	}
 }
 
@@ -1483,7 +1525,7 @@ func TestIdempotencyKeysDistinctPerSnapshot(t *testing.T) {
 }
 
 func TestDigestBindsPersona(t *testing.T) {
-	a := artefactTuple{Kind: artefactKindPrice, ItemToken: "consumer-pro.month.usd", RungKey: "consumer-pro", Persona: "consumer", UnitAmountMinor: 1500, Currency: "usd", Interval: "month"}
+	a := artefactTuple{Kind: artefactKindPrice, ItemToken: "consumer-pro.month.usd", RungKey: "consumer-pro", Persona: "consumer", UnitAmountMinor: 1500, Currency: "USD", Interval: "month"}
 	b := a
 	b.Persona = "provider"
 	if artefactDigest(a) == artefactDigest(b) {
@@ -1529,7 +1571,7 @@ func TestRefusedSnapshotNeverNaks(t *testing.T) {
 		setup func() (Deps, *fakeStore, *scriptedPort, *refusalCapture, *[]string, *fakeMessage)
 	}{
 		{"template_absent", func() (Deps, *fakeStore, *scriptedPort, *refusalCapture, *[]string, *fakeMessage) {
-			rows := []authoredChangeRow{{RungKey: "custom-tier", UnitAmountMinor: i64(100), Currency: strptr("usd"), Interval: strptr("month")}}
+			rows := []authoredChangeRow{{RungKey: "custom-tier", UnitAmountMinor: i64(100), Currency: strptr("USD"), Interval: strptr("month")}}
 			return newWorld(snapshot, rows)
 		}},
 		{"snapshot_mismatch", func() (Deps, *fakeStore, *scriptedPort, *refusalCapture, *[]string, *fakeMessage) {
@@ -1556,10 +1598,10 @@ func TestLedgerRowsKeyedExactly(t *testing.T) {
 	}
 	want := map[string]string{
 		"product|consumer-pro":          artefactDigest(artefactTuple{Kind: artefactKindProduct, ItemToken: "consumer-pro", RungKey: "consumer-pro", Persona: "consumer"}),
-		"price|consumer-pro.month.usd":  artefactDigest(artefactTuple{Kind: artefactKindPrice, ItemToken: "consumer-pro.month.usd", RungKey: "consumer-pro", Persona: "consumer", UnitAmountMinor: 1500, Currency: "usd", Interval: "month"}),
-		"price|consumer-pro.year.usd":   artefactDigest(artefactTuple{Kind: artefactKindPrice, ItemToken: "consumer-pro.year.usd", RungKey: "consumer-pro", Persona: "consumer", UnitAmountMinor: 15000, Currency: "usd", Interval: "year"}),
+		"price|consumer-pro.month.usd":  artefactDigest(artefactTuple{Kind: artefactKindPrice, ItemToken: "consumer-pro.month.usd", RungKey: "consumer-pro", Persona: "consumer", UnitAmountMinor: 1500, Currency: "USD", Interval: "month"}),
+		"price|consumer-pro.year.usd":   artefactDigest(artefactTuple{Kind: artefactKindPrice, ItemToken: "consumer-pro.year.usd", RungKey: "consumer-pro", Persona: "consumer", UnitAmountMinor: 15000, Currency: "USD", Interval: "year"}),
 		"product|guardian-solo":         artefactDigest(artefactTuple{Kind: artefactKindProduct, ItemToken: "guardian-solo", RungKey: "guardian-solo", Persona: "guardian"}),
-		"price|guardian-solo.month.usd": artefactDigest(artefactTuple{Kind: artefactKindPrice, ItemToken: "guardian-solo.month.usd", RungKey: "guardian-solo", Persona: "guardian", UnitAmountMinor: 800, Currency: "usd", Interval: "month"}),
+		"price|guardian-solo.month.usd": artefactDigest(artefactTuple{Kind: artefactKindPrice, ItemToken: "guardian-solo.month.usd", RungKey: "guardian-solo", Persona: "guardian", UnitAmountMinor: 800, Currency: "USD", Interval: "month"}),
 	}
 	_ = deps
 	ledger := store.ledger
