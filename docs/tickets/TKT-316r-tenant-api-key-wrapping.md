@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P2
 - **Tags:** frontend, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** frontend-dev + backend-dev (one paste slice); security mandatory
 - **Agents (lifecycle):** frontend-dev (admin paste flow + WebCrypto encrypt step); backend-dev (ops edge endpoint + core RPC handler + cipher store migration); security (AC5/AC7 review — plaintext boundary witness); frontend-lead (frontend QA); backend-lead (seam review); devops-qa (final gate); project-manager (index mirror)
 - **Created:** 2026-11-17
@@ -99,4 +99,4 @@ Out of scope: any Stripe artefact creation; any audit class-name invention; any 
 - `grep -n -E 'UnwrapMarketKey|tenant_unwrap_op' apps/ops apps/core/cmd apps/core/internal | grep -v '/internal/payments/' | grep -v '/internal/openbao/' | grep -v 'tmp/core'` — expect ZERO lines attributable to this lane
 - `grep -rn -E 'transit/(encrypt|decrypt)' apps/ops` — expect zero hits
 - `npx tsc --noEmit -p apps/admin` — exit 0
-
+| 2026-11-17 | **Draft → open auto-promotion at HEAD `01000782742378358816a05122e7804ec7234102` — both pre-flight halves ACCEPT at this HEAD: lifecycle (frontend-lead, B+) and technical (backend-lead, A).** | Standing directive 2026-11-14 (TKT-258 lineage): both halves ACCEPT at one HEAD ⇒ flip in the same commit as the flip record; README index row flips with it in the same commit; no dispatch ruled by this flip; ACs remain unticked; per the standing ruling, dispatch remains the user's explicit word at this HEAD. Pre-flight pass count at this HEAD: 4 (pass-1 lifecycle HOLD → fold → trued; pass-2 both ACCEPT at `9dcc5c9e` → pass-3 truing → trueness fold; pass-3 ACCEPT at `01000782` with advisories landed → pass-4 ACCEPT both halves this commit). 10-pass cap intact; this HEAD needs NO 5th pass. | Dispatching on this flip alone (rejected — flip never authorises; dispatch owed both words and the (i)–(vii) checklist); promoting without re-reading both halves at this HEAD (rejected — both halves re-read; verdicts attached). |
