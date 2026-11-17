@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P2
 - **Tags:** frontend, backend, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** frontend-dev (build lane) + backend-dev (ops edge route); pre-flight first; dispatch per the user's word
 - **Agents (lifecycle):** frontend-dev (admin wizard page + `lib/tenant-journey/api.ts` sibling client); backend-dev (ops AdminEdge thin-endpoint slice + its tests); frontend-lead (frontend QA); backend-lead (seam/envelope review); security (custody review — new money-path browser actor); devops-qa (final gate); project-manager (index mirror)
 - **Created:** 2026-11-17
@@ -136,3 +136,4 @@ HTTP method/path: `POST /v1/tenants/{slug}/market-catalog/save` (browser call un
 - `cd apps/admin && npx tsc --noEmit` — exit 0 expected (at close time)
 - `npx jest -- src/lib/tenant-journey/api.spec.ts` — fixture reports refusal-class mapping to expected UI state shapes
 - `cd apps/ops && dotnet test` — route suite green (in-memory stubbed core; assertion for no-local-mocks)
+| 2026-11-17 | **Draft → open auto-promotion at HEAD `80302a69f5f35b37264936f39e3fd934f8de4875` — both pre-flight halves ACCEPT at one HEAD: lifecycle (frontend-lead — gates PASS, decision log contiguous, AC boxes unchecked) and technical (backend-lead — ACCEPT at B+; M-WorkflowOrder remains owed at dispatch)** | Standing directive 2026-11-14 (draft→open auto-promotion, TKT-258 lineage): both-half ACCEPT at the same HEAD ⇒ flip in the same commit as the flip record — no separate dispatch instruction required for the flip itself. The flip records verdicts at this HEAD; it does NOT authorise the build; the dispatch ruling remains the user's; ACs stay unticked; ADR acceptance states unchanged. | Dispatching on this flip alone (rejected — flip never authorises build; dispatch is user-ruled); promoting without re-reading both halves at this HEAD (rejected — both halves were re-read at this HEAD, verdicts filed in this commit); flipping README independently (rejected — same commit, one splice). |
