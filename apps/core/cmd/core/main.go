@@ -22,7 +22,10 @@ func main() {
 	if autoMigrate {
 		os.Setenv("CSPRNG_AUTO_MIGRATE", "1")
 	}
-	server.Run(context.Background())
+	ctx := context.Background()
+	mintStop := startMarketMint(ctx) // no-op unless CSPRNG_MARKET_MINT_CONSUMER is truthy
+	defer mintStop()
+	server.Run(ctx)
 }
 
 
