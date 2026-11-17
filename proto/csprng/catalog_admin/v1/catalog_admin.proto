@@ -1,0 +1,95 @@
+syntax = "proto3";
+
+package csprng.catalog_admin.v1;
+
+// CatalogAdminService serves the market-catalogue authoring Save (TKT-316n,
+// ADR-041f D4): the tenant admin authors the marketplace catalogue override
+// batch in the admin edge, and the edge forwards it server-side to core as
+// one all-at-once, pg-first, all-or-nothing commit. Core persists the
+// override rows and the pre-publish outbox row in ONE transaction and NEVER
+// calls Stripe on this path (the mint consumer is the only path from
+// committed pg state to Stripe artefacts).
+//
+// Tenancy rides on the subject routing, never on a request field: the
+// request carries NO tenant_id. The ops edge has resolved the tenant and
+// calls this RPC server-side (mesh-internal, session-bound tenant-origin
+// forward); the handler resolves the tenant row from `tenant_slug`
+// (public.tenants, active, non-deleted), cross-checks the
+// session-bound tenant-admin assertion it received in metadata against
+// that row (tid byte-compare + slug ordinal compare + b2.org_admin
+// membership), and opens its tenant-schema handle from the ROW's own
+// schema — never from a client-presented value.
+//
+// Snapshot identity is caller-minted (UUID v4) and is the dedup anchor for
+// the whole Save: public.mint_outbox carries UNIQUE(snapshot_uuid), so a
+// re-commit of the same snapshot refuses with refusal_class
+// `snapshot_mismatch` and commits nothing.
+//
+// Refusal classes are a closed set, mapped 1:1 onto `refusal_class` and
+// never carrying raw SQL driver text; `failed_rung` names the failing rung
+// key when a per-item refusal applies and is empty otherwise.
+//
+// Trust boundary (ADR-005): served on core :50051 (mesh-internal, mTLS).
+// The ops edge is the sole caller; the browser never dials core directly.
+service CatalogAdminService {
+  // SaveOverrides commits one authored override batch for one marketplace
+  // tenant. All-or-nothing: either the override rows and the single
+  // pre-publish outbox row commit together, or nothing commits.
+  rpc SaveOverrides(SaveOverridesRequest) returns (SaveOverridesResponse);
+}
+
+// OverrideItem is one authored override tuple. Currency is byte-exact
+// ISO 4217 alpha-3 ("USD", never "usd"); Interval is `month` or `year`;
+// UnitAmountMinor is integer minor units (must fit the price_changes
+// INTEGER cell — 0..2147483647).
+message OverrideItem {
+  string rung_key = 1;
+  string interval = 2;
+  int64 unit_amount_minor = 3;
+  string currency = 4;
+}
+
+message SaveOverridesRequest {
+  // The tenant's canonical slug (M-Namespace grammar: lowercase DNS-class).
+  // Tenancy is resolved from this value server-side; there is no tenant_id
+  // field on this wire by decision.
+  string tenant_slug = 1;
+
+  // Caller-minted snapshot identity. Must be a UUID v4 — the mint
+  // consumer's dedup grammar pins v4-shaped identities; anything else
+  // refuses with refusal_class `shape_check`.
+  string snapshot_id = 2;
+
+  // The authored override tuples. Empty refuses with `shape_check`.
+  repeated OverrideItem items = 3;
+
+  // Caller-attached idempotency key, fed verbatim as header MATERIAL on
+  // the downstream gRPC path when the caller attaches one (binary metadata
+  // travels as a raw-bytes `-bin` value, never folded through a string).
+  // bytes, NOT string: the key is opaque header material, never text to be
+  // parsed, logged, or interpreted at this layer — this handler never
+  // reads it (the Save's dedup backstop is the snapshot's
+  // UNIQUE(snapshot_uuid)); it is pass-through for the downstream hop.
+  bytes idempotency_key = 4;
+}
+
+message SaveOverridesResponse {
+  // true when the batch committed (override rows + the outbox row).
+  bool accepted = 1;
+
+  // The committed (or refused) snapshot identity, echoed in canonical
+  // form. Empty when the request's snapshot_id did not parse.
+  string snapshot_id = 2;
+
+  // The refusal class when accepted=false; empty on accept. One of:
+  // floor_escalation | shape_check | subject_rejected |
+  // override_insert_failed | outbox_insert_failed | snapshot_mismatch.
+  string refusal_class = 3;
+
+  // The failing rung key on a per-item refusal (shape_check /
+  // floor_escalation); empty otherwise. Never an amount, never a currency.
+  string failed_rung = 4;
+
+  // The policy literal bound to the authored rows ("auction_shape_v1").
+  string policy_version = 5;
+}
