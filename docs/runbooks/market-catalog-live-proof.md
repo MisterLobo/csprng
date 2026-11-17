@@ -10,6 +10,15 @@ The objective: see the artefacts exist in your Stripe **testmode** dashboard wit
 
 ## Phase 0 — Venue requirements (these are conditions, not acts; any unmet ⇒ do not proceed)
 
+0. **`:5432` venues only — the SQL_ASCII wall.** The durable cluster reports every database as `SQL_ASCII`; `cmd/migrate` refuses to apply the chain there. The sanctioned path is the phase-1 scratch venue (`provision-rls-venue.sh`) whose venue lane applies 000052+000053 — never hand-push migrations to a SQL_ASCII durable/dev venue without the venue lane's encoding-safe wiring. A Save without the chain fails exactly as "override_insert_failed" at the first rung — observed in-session 2026-11-17.
+   0½. **Transit market KEK backfill — REQUIRED before the walk's mint steps do anything observable.** The mint kernel unwraps `tenant/<slug>/kek/market/v{n}` per artefact; that key is not created by the market_template seed, by the chain, or by anything else in the normal dev/venue lifecycle. Before expecting any mint-time receipt to surface, run:
+   ```bash
+   go run ./cmd/admin tenant ensure-transit-keys --slug=<your-tenant-slug>
+   # or with --dry-run against a scratch venue you intended first:
+   go run ./cmd/admin tenant ensure-transit-keys --dry-run --slug=<your-tenant-slug>
+   ```
+   The Save itself does not touch Transit — the rung insertion is plain pg — but NOTHING past the Save branch (no artefacts in Stripe testmode, no `tenant_unwrap_op` rows, no pending→minted convergence) is possible without the market KEK present. If you run the walk without this, the refusal pattern you will see is mint-side, not Save-side — confusing with the Save's `override_insert_failed` class is the second failure the operator hits after the first. Verify with `--dry-run` against the venue BEFORE entering the browser. (TKT-316s landed 2026-11-17.)
+   0¾. **The restricted-key paste step is TKT-316r's scope — it is NOT live in TKT-316q at this HEAD.** The wizard prompts no key today. Do not improvise a paste during the walk; the paste ceremony is a separate lane, and the live proof gate for the mint is your hands on it _after_ 316r closes. Until then, a walk that stops at the receipt is the honest expected end, and the residual is recorded as such.
 1. The market-catalogue migration pair 000052 + 000053 has been applied to the durable venue (see the dedicated-venue **`provision-rls-venue.sh`** script — unique `CSPRNG_RLS_TEST_ROLE=csprngtest_market_runbook` / `CSPRNG_RLS_TEST_DATABASE=csprngtest_market_runbook` wrapper to avoid clobbering anything real).
 2. `public.market_template` carries the 12 seeded rows (`free` + 11 paid: consumer/provider × Basic/Pro/Premium, guardian-solo/family, org-starter/team/scale).
 3. Stage B lanes landed on `develop` at this commit. Verify:
