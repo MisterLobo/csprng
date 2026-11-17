@@ -421,7 +421,8 @@ describe('tenant-admin-calls-never-send-authorization (TKT-352c)', () => {
 
   // Literal snapshot of the exported verb set — drift fails loud.
   // TKT-316g adds createPaymentSetupIntent + savePaymentMethod
-  // additively; this list moves only with a contract-visible change.
+  // additively; TKT-316q adds saveMarketCatalog; this list moves only
+  // with a contract-visible change.
   it('pins the literal exported verb set of the tenantJourneyApi object', () => {
     expect(Object.keys(tenantJourneyApi).sort()).toEqual(
       [
@@ -434,6 +435,7 @@ describe('tenant-admin-calls-never-send-authorization (TKT-352c)', () => {
         'listInvitations',
         'patchTenant',
         'retryTenant',
+        'saveMarketCatalog',
         'savePaymentMethod',
         'slugAvailable',
       ].sort(),
@@ -691,5 +693,318 @@ describe('payment save-intent transport (TKT-316g)', () => {
     const detail = await tenantJourneyApi.getTenant('acme');
     expect(detail.payment_method_present).toBe(true);
     expect('payment_method_id' in detail).toBe(false);
+  });
+});
+
+describe('market-catalog Save wire (TKT-316q)', () => {
+  const realFetch = global.fetch;
+
+  function setCsrfCookie(token: string): void {
+    document.cookie = `${CSRF_COOKIE_NAME}=${token}; Path=/`;
+  }
+
+  function clearCsrfCookie(): void {
+    document.cookie = `${CSRF_COOKIE_NAME}=; Max-Age=0; Path=/`;
+  }
+
+  afterEach(() => {
+    global.fetch = realFetch;
+    jest.restoreAllMocks();
+    clearCsrfCookie();
+  });
+
+  const batch = {
+    snapshot_id: '0b1d7c4e-2f5a-4c7b-9d3e-1a2b3c4d5e6f',
+    items: [
+      {
+        rung_key: 'consumer-basic',
+        interval: 'month' as const,
+        unit_amount_minor: 500,
+        currency: 'USD' as const,
+      },
+    ],
+  };
+
+  it('posts exactly once to the pinned path with the pinned byte shape and no Authorization header', async () => {
+    setCsrfCookie('csrf-token-mc-save');
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, {
+        accepted: true,
+        snapshot_id: batch.snapshot_id,
+      }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    await tenantJourneyApi.saveMarketCatalog('acme', batch, 'intent-key-1');
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/v1/tenants/acme/market-catalog/save');
+    expect(url).not.toContain('?');
+    expect(init.method).toBe('POST');
+    const headers = init.headers as Record<string, string>;
+    expect(headers['Content-Type']).toBe('application/json');
+    expect(headers['Authorization']).toBeUndefined();
+    expect(headers['Idempotency-Key']).toBe('intent-key-1');
+    expect(headers['X-CSRF-Token']).toBe('csrf-token-mc-save');
+    const body = JSON.parse(init.body as string) as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(['items', 'snapshot_id']);
+    const items = body.items as Array<Record<string, unknown>>;
+    expect(items).toHaveLength(1);
+    expect(Object.keys(items[0]).sort()).toEqual([
+      'currency',
+      'interval',
+      'rung_key',
+      'unit_amount_minor',
+    ]);
+    expect(items[0]).toEqual({
+      rung_key: 'consumer-basic',
+      interval: 'month',
+      unit_amount_minor: 500,
+      currency: 'USD',
+    });
+  });
+
+  it('extra fields on the caller batch are not forwarded (body is pinned byte-shape)', async () => {
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, {
+        accepted: true,
+        snapshot_id: batch.snapshot_id,
+      }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    const dirty = {
+      snapshot_id: batch.snapshot_id,
+      items: [{ ...batch.items[0], debug_note: 'no', floor_hint: 1 }],
+      tenant_id: 'should-not-leak',
+    } as unknown as Parameters<typeof tenantJourneyApi.saveMarketCatalog>[1];
+    await tenantJourneyApi.saveMarketCatalog('acme', dirty, 'intent-key-1');
+
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    const body = JSON.parse(init.body as string) as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(['items', 'snapshot_id']);
+    const items = body.items as Array<Record<string, unknown>>;
+    expect(Object.keys(items[0]).sort()).toEqual([
+      'currency',
+      'interval',
+      'rung_key',
+      'unit_amount_minor',
+    ]);
+  });
+
+  it('200 accepted=true resolves with the verbatim snapshot_id echo and null refusal_class', async () => {
+    const echo = 'echo-snapshot-verbatim-not-a-uuid';
+    global.fetch = jest.fn(async () =>
+      jsonResponse(200, { accepted: true, snapshot_id: echo }),
+    ) as unknown as typeof fetch;
+
+    const out = await tenantJourneyApi.saveMarketCatalog(
+      'acme',
+      batch,
+      'intent-key-2',
+    );
+    expect(out.accepted).toBe(true);
+    expect(out.snapshot_id).toBe(echo);
+    expect(out.refusal_class).toBeNull();
+    expect(out.failed_rung).toBeUndefined();
+    expect('failed_rung' in out).toBe(false);
+  });
+
+  it('200 accepted=false carries refusal_class floor_escalation and failed_rung verbatim', async () => {
+    global.fetch = jest.fn(async () =>
+      jsonResponse(200, {
+        accepted: false,
+        snapshot_id: batch.snapshot_id,
+        refusal_class: 'floor_escalation',
+        failed_rung: 'consumer-basic',
+      }),
+    ) as unknown as typeof fetch;
+
+    const out = await tenantJourneyApi.saveMarketCatalog(
+      'acme',
+      batch,
+      'intent-key-3',
+    );
+    expect(out.accepted).toBe(false);
+    expect(out.snapshot_id).toBe(batch.snapshot_id);
+    expect(out.refusal_class).toBe('floor_escalation');
+    expect(out.failed_rung).toBe('consumer-basic');
+  });
+
+  it('200 accepted=false without failed_rung omits the key entirely', async () => {
+    global.fetch = jest.fn(async () =>
+      jsonResponse(200, {
+        accepted: false,
+        snapshot_id: batch.snapshot_id,
+        refusal_class: 'shape_check',
+      }),
+    ) as unknown as typeof fetch;
+
+    const out = await tenantJourneyApi.saveMarketCatalog(
+      'acme',
+      batch,
+      'intent-key-4',
+    );
+    expect(out.accepted).toBe(false);
+    expect(out.refusal_class).toBe('shape_check');
+    expect('failed_rung' in out).toBe(false);
+  });
+
+  it('400 validation_failed maps to a JourneyApiError consuming code only — never the envelope message', async () => {
+    global.fetch = jest.fn(async () =>
+      jsonResponse(400, {
+        code: 'validation_failed',
+        message: 'validation failed',
+        request_id: 'req-validation-1',
+      }),
+    ) as unknown as typeof fetch;
+
+    const err = await tenantJourneyApi
+      .saveMarketCatalog('acme', batch, 'intent-key-5')
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(JourneyApiError);
+    expect((err as JourneyApiError).code).toBe('validation_failed');
+    expect((err as JourneyApiError).status).toBe(400);
+    expect((err as JourneyApiError).requestId).toBe('req-validation-1');
+    // AC1b: the boundary envelope's message is never consumed.
+    expect((err as JourneyApiError).message).not.toBe('validation failed');
+  });
+
+  it('409 maps to refusal_class snapshot_mismatch via the normal channel (AC5 client half)', async () => {
+    global.fetch = jest.fn(async () =>
+      jsonResponse(409, { code: 'snapshot_mismatch', message: 'x' }),
+    ) as unknown as typeof fetch;
+
+    const err = await tenantJourneyApi
+      .saveMarketCatalog('acme', batch, 'intent-key-6')
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(JourneyApiError);
+    expect((err as JourneyApiError).code).toBe('snapshot_mismatch');
+    expect((err as JourneyApiError).status).toBe(409);
+  });
+
+  it('422 preserves floor_escalation and shape_check; anything else fails closed to shape_check', async () => {
+    for (const wire of ['floor_escalation', 'shape_check'] as const) {
+      global.fetch = jest.fn(async () =>
+        jsonResponse(422, {
+          code: wire,
+          message: 'x',
+          failed_rung: 'consumer-pro',
+        }),
+      ) as unknown as typeof fetch;
+      const err = await tenantJourneyApi
+        .saveMarketCatalog('acme', batch, 'intent-key-7')
+        .catch((e: unknown) => e);
+      expect((err as JourneyApiError).code).toBe(wire);
+      expect((err as JourneyApiError).failed_rung).toBe('consumer-pro');
+    }
+    global.fetch = jest.fn(async () =>
+      jsonResponse(422, { code: 'floor_escalation_typo', message: 'x' }),
+    ) as unknown as typeof fetch;
+    const err = await tenantJourneyApi
+      .saveMarketCatalog('acme', batch, 'intent-key-7')
+      .catch((e: unknown) => e);
+    expect((err as JourneyApiError).code).toBe('shape_check');
+    expect((err as JourneyApiError).failed_rung).toBeUndefined();
+  });
+
+  it('503 preserves override_insert_failed and outbox_insert_failed; anything else fails closed to transport', async () => {
+    for (const wire of ['override_insert_failed', 'outbox_insert_failed']) {
+      global.fetch = jest.fn(async () =>
+        jsonResponse(503, { code: wire, message: 'x' }),
+      ) as unknown as typeof fetch;
+      const err = await tenantJourneyApi
+        .saveMarketCatalog('acme', batch, 'intent-key-8')
+        .catch((e: unknown) => e);
+      expect((err as JourneyApiError).code).toBe(wire);
+      expect((err as JourneyApiError).status).toBe(503);
+    }
+    global.fetch = jest.fn(async () =>
+      jsonResponse(503, { code: 'upstream_unavailable', message: 'x' }),
+    ) as unknown as typeof fetch;
+    const err503 = await tenantJourneyApi
+      .saveMarketCatalog('acme', batch, 'intent-key-8')
+      .catch((e: unknown) => e);
+    expect((err503 as JourneyApiError).code).toBe('transport');
+
+    global.fetch = jest.fn(async () =>
+      jsonResponse(500, { code: 'unexpected_error', message: 'x' }),
+    ) as unknown as typeof fetch;
+    const err500 = await tenantJourneyApi
+      .saveMarketCatalog('acme', batch, 'intent-key-8')
+      .catch((e: unknown) => e);
+    expect((err500 as JourneyApiError).code).toBe('transport');
+    expect((err500 as JourneyApiError).status).toBe(500);
+
+    global.fetch = jest.fn(async () => {
+      throw new TypeError('fetch failed');
+    }) as unknown as typeof fetch;
+    const errNet = await tenantJourneyApi
+      .saveMarketCatalog('acme', batch, 'intent-key-8')
+      .catch((e: unknown) => e);
+    expect((errNet as JourneyApiError).code).toBe('transport');
+  });
+
+  it('404 maps to subject_rejected with no identifier leakage beyond the closed set', async () => {
+    global.fetch = jest.fn(async () =>
+      jsonResponse(404, { code: 'not_found', message: 'Not found' }),
+    ) as unknown as typeof fetch;
+
+    const err = await tenantJourneyApi
+      .saveMarketCatalog('acme', batch, 'intent-key-9')
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(JourneyApiError);
+    expect((err as JourneyApiError).code).toBe('subject_rejected');
+    expect((err as JourneyApiError).message).not.toContain('acme');
+    expect((err as JourneyApiError).isBackendAbsent).toBe(false);
+  });
+
+  it('an off-contract 200 body is an honest errant, never a fabricated success', async () => {
+    global.fetch = jest.fn(async () =>
+      jsonResponse(200, { accepted: true }),
+    ) as unknown as typeof fetch;
+
+    const err = await tenantJourneyApi
+      .saveMarketCatalog('acme', batch, 'intent-key-10')
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(JourneyApiError);
+    expect((err as JourneyApiError).code).toBe('unexpected_error');
+    expect((err as JourneyApiError).status).toBe(200);
+  });
+
+  it('the caller-provided idem-key is reused verbatim across retries of the intent — the client never mints one', async () => {
+    const fetchSpy = jest.fn(async () =>
+      jsonResponse(200, {
+        accepted: true,
+        snapshot_id: batch.snapshot_id,
+      }),
+    );
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    const intentKey = 'intent-shared-0000-1111-2222-333333333333';
+    await tenantJourneyApi.saveMarketCatalog('acme', batch, intentKey);
+    await tenantJourneyApi.saveMarketCatalog('acme', batch, intentKey);
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    const [firstUrl, firstInit] = fetchSpy.mock.calls[0] as [
+      string,
+      RequestInit,
+    ];
+    const [secondUrl, secondInit] = fetchSpy.mock.calls[1] as [
+      string,
+      RequestInit,
+    ];
+    expect(firstUrl).toBe(secondUrl);
+    // Idempotency-Key and body bytes are byte-identical across the intent;
+    // x-request-id is deliberately per-call (D5 caller-wins/minted) and is
+    // not part of the intent-stability assertion.
+    expect(firstInit.body).toBe(secondInit.body);
+    expect(
+      (firstInit.headers as Record<string, string>)['Idempotency-Key'],
+    ).toBe(intentKey);
+    expect(
+      (secondInit.headers as Record<string, string>)['Idempotency-Key'],
+    ).toBe(intentKey);
   });
 });

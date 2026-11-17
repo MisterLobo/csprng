@@ -161,23 +161,80 @@ export interface ListInvitationsResponse {
   invitations: InvitationView[];
 }
 
+/**
+ * POST /v1/tenants/{slug}/market-catalog/save (TKT-316q, Scope item 5).
+ * One item of a market-catalog Save batch — pinned byte shape.
+ */
+export interface SaveMarketCatalogItem {
+  rung_key: string;
+  interval: 'month' | 'year';
+  /** USD minor units; admissible INTEGER upper bound [0, 2147483647]. */
+  unit_amount_minor: number;
+  currency: 'USD';
+}
+
+/** The Save batch — pinned byte shape `{snapshot_id, items}`. */
+export interface SaveMarketCatalogBatch {
+  snapshot_id: string;
+  items: SaveMarketCatalogItem[];
+}
+
+/**
+ * The closed refusal-class set the client may ever surface (plus the
+ * `validation_failed` boundary at 400 and the success verdict). Verbatim
+ * from the frozen contract (TKT-316q AC1c).
+ */
+export type MarketCatalogRefusalClass =
+  | 'floor_escalation'
+  | 'shape_check'
+  | 'subject_rejected'
+  | 'override_insert_failed'
+  | 'outbox_insert_failed'
+  | 'snapshot_mismatch';
+
+/**
+ * 200 in-band Save verdict. `snapshot_id` is the server's echo, read
+ * verbatim — never re-derived, never re-validated client-side.
+ * `failed_rung` is carried through verbatim when present, omitted otherwise.
+ */
+export interface SaveMarketCatalogResponse {
+  accepted: boolean;
+  snapshot_id: string;
+  /**
+   * In-band verdict token. Conformance to the closed
+   * `MarketCatalogRefusalClass` set is enforced server-side; the client
+   * surfaces the body's token verbatim and never invents one.
+   */
+  refusal_class: string | null;
+  failed_rung?: string;
+}
+
 /** Typed fetch failure carrying the frozen `ErrorEnvelope.code`. */
 export class JourneyApiError extends Error {
   readonly code: string;
   readonly status: number;
   readonly requestId?: string;
+  /**
+   * Additive pass-through (TKT-316q): the per-item offending rung from a
+   * `floor_escalation`/`shape_check` refusal wire payload, when present.
+   * Never populated with a derived or invented value — verbatim from the
+   * boundary body only.
+   */
+  readonly failed_rung?: string;
 
   constructor(
     code: string,
     message: string,
     status: number,
     requestId?: string,
+    failed_rung?: string,
   ) {
     super(message);
     this.name = 'JourneyApiError';
     this.code = code;
     this.status = status;
     this.requestId = requestId;
+    this.failed_rung = failed_rung;
   }
 
   /** True when the backend is absent (honest 503 / unreachable). */
@@ -274,6 +331,13 @@ export interface RequestOptions {
    */
   requestId?: string;
   signal?: AbortSignal;
+  /**
+   * Additive (TKT-316q): when set, the `!res.ok` branch reads `code` and
+   * `request_id`/`failed_rung` from the boundary envelope but NEVER the
+   * `message` field — the pinned 400 validation envelope contract
+   * (TKT-316q AC1b). Default false preserves the historical behaviour.
+   */
+  envelopeCodeOnly?: boolean;
 }
 
 function newIdempotencyKey(): string {
@@ -364,7 +428,9 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   }
 
   if (!res.ok) {
-    const envelope = data as Partial<ErrorEnvelope> | null;
+    const envelope = data as
+      | (Partial<ErrorEnvelope> & { failed_rung?: unknown })
+      | null;
     const code =
       typeof envelope?.code === 'string'
         ? envelope.code
@@ -372,9 +438,16 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
           ? 'upstream_unavailable'
           : 'unexpected_error';
     const message =
-      typeof envelope?.message === 'string' && envelope.message.length > 0
+      !opts.envelopeCodeOnly &&
+      typeof envelope?.message === 'string' &&
+      envelope.message.length > 0
         ? envelope.message
         : `Request failed (${res.status}). Please try again.`;
+    const failedRung =
+      typeof envelope?.failed_rung === 'string' &&
+      envelope.failed_rung.length > 0
+        ? envelope.failed_rung
+        : undefined;
     throw new JourneyApiError(
       code,
       message,
@@ -382,12 +455,60 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
       typeof envelope?.request_id === 'string'
         ? envelope.request_id
         : undefined,
+      failedRung,
     );
   }
   return data as T;
 }
 
 const encode = encodeURIComponent;
+
+/**
+ * TKT-316q — client mapping for the market-catalog Save path (AC1c).
+ * Remaps a `JourneyApiError` raised by the shared transport into the
+ * closed refusal-class set. Never invents a class outside the closed
+ * set — an unrecognised status (or a network-absent signal, status 0)
+ * collapses to the 503-class generic `transport`; an unrecognised 422
+ * verdict collapses to `shape_check`. Non-JourneyApiError values
+ * (e.g. an AbortError) pass through untouched.
+ */
+function mapMarketCatalogError(err: unknown): unknown {
+  if (!(err instanceof JourneyApiError)) return err;
+  const keep = (code: string) =>
+    new JourneyApiError(
+      code,
+      err.message,
+      err.status,
+      err.requestId,
+      err.failed_rung,
+    );
+  switch (err.status) {
+    case 400:
+      // Boundary validation — the pinned envelope's `code` is the only
+      // token the client consumes (AC1b).
+      return keep('validation_failed');
+    case 404:
+      // No slug-shape oracle at the edge; denials carry no identifier.
+      return keep('subject_rejected');
+    case 409:
+      return keep('snapshot_mismatch');
+    case 422:
+      return keep(
+        err.code === 'floor_escalation' || err.code === 'shape_check'
+          ? err.code
+          : 'shape_check',
+      );
+    case 503:
+      return keep(
+        err.code === 'override_insert_failed' ||
+          err.code === 'outbox_insert_failed'
+          ? err.code
+          : 'transport',
+      );
+    default:
+      return keep('transport');
+  }
+}
 
 export const tenantJourneyApi = {
   slugAvailable(slug: string, signal?: AbortSignal) {
@@ -482,6 +603,81 @@ export const tenantJourneyApi = {
       `/tenants/${encode(slug)}/payment/save-method`,
       { ...opts, method: 'POST', body: { payment_method_id: paymentMethodId } },
     );
+  },
+  /**
+   * Persist the tenant-authored market-catalog Save batch (TKT-316q).
+   * One POST; no retry is issued here. `idempotencyKey` MUST be the
+   * caller-minted `crypto.randomUUID()` — one key per save intent,
+   * reused verbatim on every POST in that intent, never logged, never
+   * a telemetry field. The client never mints it and never sends an
+   * `Authorization` header — the tenant-admin leg rides the tenant-scoped
+   * session cookie under the journey CSRF echo. Body is pinned byte-shape
+   * `{snapshot_id, items}` with item keys exactly
+   * `rung_key`/`interval`/`unit_amount_minor`/`currency` — no extra
+   * fields, no query params. `snapshot_id` echo is read verbatim. The
+   * boundary envelope is consumed code-only (AC1b); refusal classes are
+   * mapped fail-closed per AC1c — never a fallthrough past the closed
+   * set, never a raw body thrown.
+   */
+  async saveMarketCatalog(
+    slug: string,
+    batch: SaveMarketCatalogBatch,
+    idempotencyKey: string,
+  ): Promise<SaveMarketCatalogResponse> {
+    let body: unknown;
+    try {
+      body = await request<unknown>(
+        `/tenants/${encode(slug)}/market-catalog/save`,
+        {
+          method: 'POST',
+          body: {
+            snapshot_id: batch.snapshot_id,
+            items: batch.items.map((item) => ({
+              rung_key: item.rung_key,
+              interval: item.interval,
+              unit_amount_minor: item.unit_amount_minor,
+              currency: item.currency,
+            })),
+          },
+          idempotencyKey,
+          envelopeCodeOnly: true,
+        },
+      );
+    } catch (err) {
+      throw mapMarketCatalogError(err);
+    }
+    const out = body as {
+      accepted?: unknown;
+      snapshot_id?: unknown;
+      refusal_class?: unknown;
+      failed_rung?: unknown;
+    } | null;
+    const snapshotId =
+      typeof out?.snapshot_id === 'string' ? out.snapshot_id : null;
+    if (!out || typeof out.accepted !== 'boolean' || snapshotId === null) {
+      // 200 OK is verified by body, never by status alone (AC1a) — an
+      // off-contract 200 is an honest errant, never a fabricated success.
+      throw new JourneyApiError(
+        'unexpected_error',
+        'Request failed (200). Please try again.',
+        200,
+      );
+    }
+    if (out.accepted) {
+      return { accepted: true, snapshot_id: snapshotId, refusal_class: null };
+    }
+    const result: SaveMarketCatalogResponse = {
+      accepted: false,
+      snapshot_id: snapshotId,
+      refusal_class:
+        typeof out.refusal_class === 'string' && out.refusal_class.length > 0
+          ? out.refusal_class
+          : null,
+    };
+    if (typeof out.failed_rung === 'string' && out.failed_rung.length > 0) {
+      result.failed_rung = out.failed_rung;
+    }
+    return result;
   },
   listInvitations(slug: string, opts: RequestOptions = {}) {
     return request<ListInvitationsResponse>(
