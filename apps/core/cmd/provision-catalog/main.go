@@ -74,6 +74,9 @@ func main() {
 	root := newRootCmd()
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		if errors.Is(err, errSeedTopology) {
+			os.Exit(2) // out-of-pair --topology: fail-closed, zero writes; never a store class
+		}
 		os.Exit(exitRefused)
 	}
 }

@@ -1,6 +1,6 @@
 # DB Schema ERD (current, Mermaid)
 
-- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column; refreshed 2026-11-16, TKT-365b/000050 — value-free `public_plans` registry, new entity; refreshed 2026-11-16, TKT-365d/000051 — `public_plan_manifest` carrier, new entity; sentinel rows by migration, verified digests provisioner-only)
+- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column; refreshed 2026-11-16, TKT-365b/000050 — value-free `public_plans` registry, new entity; refreshed 2026-11-16, TKT-365d/000051 — `public_plan_manifest` carrier, new entity; sentinel rows by migration, verified digests provisioner-only; refreshed 2026-11-17, TKT-316n/000052 — value-free `public_market_template` carrier (twelve ruled seed rows) + `public_mint_outbox` pre-publish carrier (new entities); tenant-schema `tenant_price_changes` (append-only D4 authoring history) + `tenant_mint_dedup_ledger` (mint pre-insert dedup))
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
@@ -196,6 +196,21 @@ erDiagram
         TIMESTAMPTZ checked_at "NULL while sentinel; provisioner verify-time stamp"
         TIMESTAMPTZ expires_at "NULL while sentinel; manifest TTL bound (checked_at + provisioner manifestTTL)"
     }
+    public_market_template {
+        TEXT key PK
+        TEXT type "NN, CHECK type IN (plan, addon) (000052, TKT-316n); seed rows all type='plan'"
+        TEXT persona "NN; ladder/segment token (consumer|provider|guardian|org; universal for the Free row)"
+        TEXT lifecycle "NN; tokens exactly active|retired (no CHECK at DDL; seams enforce)"
+        BOOL price_present "NN, DEFAULT false; constant-false presence signal on this carrier, never a number"
+    }
+    public_mint_outbox {
+        UUID id PK "DEFAULT gen_random_uuid()"
+        TEXT subject "NN; marketplace-class subject, bound at publish time (ADR-042 D5), never a value"
+        JSONB payload "NN; snapshot identity ONLY (opaque rowset reference)"
+        UUID snapshot_uuid "NN UNIQUE; one outbox row per save snapshot, ever"
+        TIMESTAMPTZ pub_at "NULL until the relay publishes"
+        TIMESTAMPTZ created_at "NN, DEFAULT now()"
+    }
 
     public_tenants ||--o{ public_memberships : "FK CASCADE"
     public_tenants ||--o{ public_invitations : "FK CASCADE"
@@ -272,6 +287,45 @@ Notes on the public group:
   (`plan_manifest_expires_at_idx`). The app server never writes this
   table — the boot/readiness gate reads it (`plan_catalog` checker;
   `/readyz` green ≠ checkout allowed).
+- `public_market_template` (000052, TKT-316n; ADR-041f D2 carrier
+  ruling 2026-11-16; `type ∈ {plan, addon}` pinned 2026-11-17
+  pre-cut; 2026-11-17 SUPERSESSION pins twelve seed rows): the
+  value-free, platform-global market-catalogue template carrier —
+  exactly the twelve ruled keys (`free` + eleven paid rungs in the
+  grouped taxonomy; byte-equal, lower-case, hyphenated, ASCII). Every
+  seed row is `type='plan'`; **zero `type='addon'` rows may ever be
+  seeded until a tenant-authored-add-ons contract exists** (none
+  does). `price_present` is a presence-only BOOLEAN — a
+  constant-false signal on this carrier forever (M-PresenceSemantics
+  ruling 2026-11-17); it is never a number, never an amount, never a
+  currency. No amount/currency/cadence/tier/SKU/interval/period/
+  unit_amount/floor cell may ever exist here (value-free gate:
+  `internal/models/market_template_valuefree_test.go`). Platform-
+  global: no `tenant_id`, no RLS (N/A by construction), no relations
+  to tenant models, no relations to `public_plans` (separate
+  catalogue; byte-frozen SaaS keys never reused). The `type` CHECK is
+  DDL-carried (`CHECK (type IN ('plan','addon'))`); `lifecycle`
+  carries no CHECK at DDL (the 000050 posture; seams enforce). Rows
+  are created only by the migration and the additive deploy-time
+  backstop (`cmd/provision-catalog seed --topology=market`).
+- `public_mint_outbox` (000052, TKT-316n; Scope item 12 / AC13 — user
+  ruling 2026-11-17 in-session: 'outbox'; ADR-042 D4 shape, accepted
+  `bd9a3442`): the pre-publish carrier for market-mint snapshot
+  events. The Save transaction writes the snapshot row and this
+  outbox row atomically (pg-first; publish strictly after commit by
+  construction); a relay drains it in the PlatformRelay shape and
+  publishes on the tenant lane (subject per ADR-042 D5 discipline;
+  `Nats-Msg-Id market.mint:<snapshot_uuid>`). `payload` carries
+  snapshot identity ONLY — never amounts, never artefact ids, never
+  key material, never person identifiers (ADR-041f D4 step 3
+  pinned 2026-11-16; the consumer re-derives the artefact set from
+  committed pg rows, never from the payload). `UNIQUE(snapshot_uuid)`
+  is the pre-publish idempotency backstop (one outbox row per save
+  snapshot, ever). No tenant FK, no `tenant_id` column — the tenant
+  travels on the subject at publish time, from committed pg context.
+  Platform-global: no RLS (N/A by construction). The audit-log
+  outboxes are NOT this table and are untouched by the lane
+  (ADR-041f not-decided 17; ADR-042 D1).
 
 ## Tenant schemas (`tenant_{slug}`)
 
@@ -502,6 +556,21 @@ erDiagram
         BOOLEAN dead_letter "NN, DEFAULT false; stops polling at attempts >= 3"
         TIMESTAMPTZ created_at "NN"
     }
+    tenant_price_changes {
+        UUID id PK "DEFAULT gen_random_uuid()"
+        UUID snapshot_id "NN; the save snapshot identity; one row per changed rung per snapshot"
+        TEXT rung_key "NN; the market_template key of the changed rung (identifiers only)"
+        TEXT verdict "NN; Save-time verdict class token (mask-only, class-only)"
+        TEXT policy_version "NN; the policy/ADR literal the Save ran under"
+        TIMESTAMPTZ created_at "NN, DEFAULT now()"
+    }
+    tenant_mint_dedup_ledger {
+        UUID snapshot_uuid "NN; dedup scope; composite PRIMARY KEY (snapshot_uuid, kind, item_token)"
+        TEXT kind "NN; closed artefact-kind set"
+        TEXT item_token "NN; value-free template key / snapshot-local opaque item id"
+        TEXT digest "NULL; SHA-256 canonical-tuple digest (hex); NULL = key claimed, digest pending"
+        TIMESTAMPTZ created_at "NN, DEFAULT now()"
+    }
     tenant_bookings ||--o{ tenant_sessions : "logical booking_id UUID, no FK"
     tenant_bookings ||--o{ tenant_payment_events : "logical via booking_id UUID, no FK"
     tenant_providers ||--o{ tenant_bookings : "logical via provider_id UUID, no FK"
@@ -671,6 +740,42 @@ DEFAULT 15` is the §7 literal pending the timeout ruling — no other seeds.
 - `provider_schedules` coexists UNRETIRED (TKT-142 R5 contract
   deferred): 000021 adds the missing template table and
   `providers.default_schedule_id`; neither is removed here.
+- `tenant_price_changes` (000052, TKT-316n Stage A; ADR-041f D4 step
+  2): the append-only, audit-like authoring-Save history — never
+  UPDATEd, never DELETEd at the application layer; there is no DELETE
+  path anywhere in the lane. One row per changed rung per save
+  snapshot; `snapshot_id` is the save snapshot identity; `rung_key`
+  is the `public_market_template` key of the changed rung; the row
+  carries identifiers/versions/verdicts only — no amount, currency,
+  cadence, or any value-class cell may ever exist here. AC3 / the
+  000052 REVOKEs strip INSERT/UPDATE/DELETE from the PUBLIC
+  pseudo-role; the table owner (the D4 Save writer) keeps INSERT.
+  Schema is the boundary: no `tenant_id` column, no SQL FKs, no RLS
+  (the ADR-041f D10 row 1 re-grounding, 2026-11-16). The
+  `old/new artefact reference-class` ADR tuple cell is deliberately
+  absent — it is not expressible without a pinned artefact-reference
+  vocabulary and is recorded as a pin-deferred note, never invented.
+- `tenant_mint_dedup_ledger` (000052, TKT-316n Stage A; security
+  ruling 2026-11-17, M-IdempotencyKey): the mint consumer's
+  pre-insert dedup store. The dedup artifact is the **composite
+  PRIMARY KEY** over `(snapshot_uuid, kind, item_token)` — unique by
+  definition over exactly those three key columns, one unique btree
+  index, carried as the table's primary key because Bun requires
+  every tenant model to declare at least one primary key
+  (`TestTenantModelsRegisterWithBun`); the security ruling's
+  "UNIQUE constraint on the full key" is enforced exactly as pinned,
+  in the literal PK constraint class (a separate named UNIQUE would
+  duplicate the index; flagged for database-lead). A replay with an
+  identical digest is a no-op ack; a mismatch refuses fail-closed
+  before any carrier call. `digest` is the SHA-256 canonical-tuple
+  digest (hex); NULL means "key claimed, digest pending" and is never
+  a verdict. `kind` is the closed artefact-kind set {product, price,
+  webhook_endpoint, customer} (`subscription_shell` admitted by the
+  security proviso); `item_token` is the value-free template key /
+  snapshot-local opaque item id (`[a-z0-9._-]`, ≤255 bytes, `:`
+  excluded). No amount, person id, email, tenant slug, or carrier
+  artefact id may ever ride this table. Schema is the boundary: no
+  `tenant_id` column, no SQL FKs, no RLS.
 - `tenant_users` / `tenant_ident` / `tenant_memberships` /
   `tenant_invitations` (TKT-141 Slice 1, ADR-025 §§5–6): per-tenant
   isolated identity — one enrollment row, one verifier row, one grant

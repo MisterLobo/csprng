@@ -155,6 +155,24 @@ func PublicModels() []any {
 		// only by the deploy-time provisioner (TKT-365c). The app
 		// never writes this table.
 		(*PlanManifest)(nil),
+		// TKT-316n Stage A (ADR-041f D2 carrier ruling 2026-11-16;
+		// 2026-11-17 type discriminator + 2026-11-17 SUPERSESSION
+		// twelve-row pin): the value-free market-catalogue template
+		// carrier. Platform-global, no tenant_id, no relations,
+		// value-free forever — rows are created only by the
+		// migration-time chain that carries this registration
+		// (000052_market_catalogue pair, same commit) and by the
+		// additive deploy-time backstop (`cmd/provision-catalog seed
+		// --topology=market`); never by a runtime mint, never in a
+		// request path.
+		(*MarketTemplate)(nil),
+		// TKT-316n Stage A (Scope item 12 / AC13; user ruling
+		// 2026-11-17 'outbox'; ADR-042 D4 shape, accepted
+		// `bd9a3442`): the pre-publish carrier for market-mint
+		// snapshot events. Platform-global, value-free snapshot
+		// identity only, FK-less, drained by a PlatformRelay-shaped
+		// relay; rows are written in the Save transaction only.
+		(*MintOutbox)(nil),
 	}
 }
 

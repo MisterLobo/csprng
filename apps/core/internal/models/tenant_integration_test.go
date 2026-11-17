@@ -44,7 +44,7 @@ const itestDBURL = "postgres://csprng:csprng@localhost:5432/csprng?sslmode=requi
 
 // itestTenantTables is the full set TenantModels() must materialize per
 // tenant schema (order matches TenantModels for diagnosability).
-var itestTenantTables = []string{"bookings", "payment_events", "sessions", "providers", "provider_schedules", "consumers", "org_settings", "audit_log", "audit_log_outbox", "availability_blocks", "availability_overrides", "provider_settings", "org_booking_policies", "recording_artifacts", "users", "ident", "memberships", "invitations", "provider_embeddings", "search_audit_log", "bootstrap_subject_links", "policy_overrides", "orgs", "provider_evidence_submissions", "provider_redemption_tokens", "provider_activation_outbox"} // TKT-367: +provider_activation_outbox
+var itestTenantTables = []string{"bookings", "payment_events", "sessions", "providers", "provider_schedules", "consumers", "org_settings", "audit_log", "audit_log_outbox", "availability_blocks", "availability_overrides", "provider_settings", "org_booking_policies", "recording_artifacts", "users", "ident", "memberships", "invitations", "provider_embeddings", "search_audit_log", "bootstrap_subject_links", "policy_overrides", "orgs", "provider_evidence_submissions", "provider_redemption_tokens", "provider_activation_outbox", "price_changes", "mint_dedup_ledger"} // TKT-367: +provider_activation_outbox; TKT-316n: +price_changes +mint_dedup_ledger
 
 // openItestDB opens the admin (unscoped) Bun handle and fails LOUDLY
 // when the dev DB is unreachable — never Skip.

@@ -410,6 +410,11 @@ func TenantModels() []any {
 		// TKT-331g: ProviderActivated transactional outbox
 		// (tenant.provider_activation_outbox).
 		(*ProviderActivationOutbox)(nil),
+		// TKT-316n Stage A: ADR-041f D4 authoring-Save history
+		// (tenant.price_changes, append-only) and the mint consumer's
+		// pre-insert dedup ledger (tenant.mint_dedup_ledger).
+		(*PriceChanges)(nil),
+		(*MintDedupLedger)(nil),
 	}
 }
 
