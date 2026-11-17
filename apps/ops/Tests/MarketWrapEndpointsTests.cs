@@ -2,7 +2,7 @@
 //
 // Stubbed IPubkeyBackend / IMarketWrapBackend (RemoveAll + AddSingleton),
 // the same venue the journey/catalog contract tests reuse: in-memory, no
-// network. Covers the four pinned cases:
+// network. Covers the five pinned cases:
 //
 //   1. PubkeyEndpoint_ReturnsBytesVerbatim — the DER bytes core serves
 //      ride the HTTP response byte-equal; nothing re-serializes them.
@@ -16,6 +16,12 @@
 //   4. WrapEndpoint_ReplayOverwritesByCompositeKey — re-posting the same
 //      (tid, wrap_kid) overwrites the in-memory row byte-for-byte
 //      ("replaceable on re-paste" pin).
+//
+//   5. PubkeyEndpoint_UnavailableWhenPubkeyBackendFails — the pubkey
+//      backend reports `Unavailable` (Transit/vault unreachable) ⇒ the
+//      edge collapses to HTTP 503 with the `upstream_unavailable`
+//      envelope verbatim (the file's own public mapping for any
+//      non-Unauthenticated gRPC failure / backend exception).
 //
 // Negative pin (dispatch item vii): no branch on this wire emits 422 or
 // 409; asserted at each refusal branch below.
@@ -31,6 +37,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using CsPrng.Ops.AdminEdge;
 using CsPrng.Ops.TenantJourney;
+using Grpc.Core;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -292,6 +299,9 @@ public sealed class MarketWrapEndpointsTests : IClassFixture<WebApplicationFacto
         using (var firstBody = JsonDocument.Parse(await firstResponse.Content.ReadAsStringAsync()))
         {
             Assert.True(firstBody.RootElement.GetProperty("wrapped").GetBoolean());
+            Assert.Equal(WrapKid, firstBody.RootElement.GetProperty("wrap_kid").GetString());
+            // Verbatim shape: exactly two root keys (wrapped, wrap_kid).
+            Assert.Equal(2, firstBody.RootElement.EnumerateObject().Count());
         }
 
         // Re-paste under the same wrap_kid (same intent) with fresh bytes.
@@ -307,8 +317,9 @@ public sealed class MarketWrapEndpointsTests : IClassFixture<WebApplicationFacto
         using (var secondBody = JsonDocument.Parse(await secondResponse.Content.ReadAsStringAsync()))
         {
             Assert.True(secondBody.RootElement.GetProperty("wrapped").GetBoolean());
-            // Verbatim shape: exactly one key.
-            Assert.Single(secondBody.RootElement.EnumerateObject());
+            Assert.Equal(WrapKid, secondBody.RootElement.GetProperty("wrap_kid").GetString());
+            // Verbatim shape: exactly two root keys (wrapped, wrap_kid).
+            Assert.Equal(2, secondBody.RootElement.EnumerateObject().Count());
         }
 
         Assert.Equal(2, _stub.StoreCalls.Count);
@@ -319,5 +330,34 @@ public sealed class MarketWrapEndpointsTests : IClassFixture<WebApplicationFacto
         Assert.NotEqual(ct1, row.Ct);
         Assert.Equal("tenant_market", row.Scope);
         Console.WriteLine($"Passed {nameof(WrapEndpoint_ReplayOverwritesByCompositeKey)}");
+    }
+
+    // ---------- (5) pubkey backend Unavailable ⇒ 503 upstream_unavailable --
+
+    [Fact]
+    public async Task PubkeyEndpoint_UnavailableWhenPubkeyBackendFails()
+    {
+        _stub.Reset();
+        // Transit/vault unreachable: the backend reports gRPC Unavailable.
+        // The landed seam signals failure by throwing (never an in-band
+        // class); the edge collapses any non-Unauthenticated gRPC failure
+        // to HTTP 503 with the `upstream_unavailable` envelope verbatim.
+        _stub.PubkeyFailure = new RpcException(new Status(StatusCode.Unavailable, "vault closed"));
+        var session = TenantSession("acme");
+        using var client = CreateEdgeClient();
+        var request = WithTenantSession(PubkeyRequest("acme"), session, TenantHost);
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.NotEqual(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        Assert.NotEqual(HttpStatusCode.Conflict, response.StatusCode);
+        var text = await response.Content.ReadAsStringAsync();
+        using var body = JsonDocument.Parse(text);
+        Assert.Equal("upstream_unavailable", body.RootElement.GetProperty("code").GetString());
+        Assert.Equal("upstream unavailable", body.RootElement.GetProperty("message").GetString());
+        Assert.True(body.RootElement.GetProperty("request_id").GetString() is { Length: > 0 });
+        Assert.Single(_stub.PubkeyCalls); // the backend WAS called; the vault was closed
+        Console.WriteLine($"Passed {nameof(PubkeyEndpoint_UnavailableWhenPubkeyBackendFails)}");
     }
 }

@@ -15,7 +15,7 @@
 // the siblings mint it), delegate everything else to the gRPC backend.
 //
 // Status mapping (pinned, TKT-316r / ADR-041f):
-//   200 OK                 — gRPC OK. POST body is `{wrapped: true}` verbatim;
+//   200 OK                 — gRPC OK. POST body is `{wrapped: true, wrap_kid: <echo>}`;
 //                            GET returns the response DER bytes verbatim
 //                            (application/octet-stream) — never re-serialized,
 //                            never logged.
@@ -57,13 +57,16 @@ using Proto = global::Csprng.CatalogAdmin.V1;
 namespace CsPrng.Ops.TenantJourney;
 
 /// <summary>
-/// The 200 body of POST /market-wrap — `{wrapped: true}` verbatim. The
-/// verdict is carried by HTTP status alone on this wire; there is no
+/// The 200 body of POST /market-wrap — `{wrapped: true, wrap_kid: <echo>}`.
+/// `wrap_kid` echoes the full kid the backend committed (the RPC response
+/// field's exact spelling); nothing else rides the body (no tid, no other cell).
+/// The verdict is carried by HTTP status alone on this wire; there is no
 /// in-band class set (nothing on this wire can raise a floor/shape or
 /// snapshot verdict).
 /// </summary>
 public sealed record MarketWrapAcceptedResponse(
-    [property: JsonPropertyName("wrapped")] bool Wrapped);
+    [property: JsonPropertyName("wrapped")] bool Wrapped,
+    [property: JsonPropertyName("wrap_kid")] string WrapKid);
 
 /// <summary>The store verdict (200-class only; every failure is a gRPC/HTTP status, never an in-band class).</summary>
 public readonly struct MarketWrapStoreResult
@@ -607,6 +610,6 @@ public static class MarketWrapEndpoints
         }
 
         logger.LogInformation("MarketWrap stored: request_id={RequestId}", requestId);
-        return Results.Json(new MarketWrapAcceptedResponse(true), statusCode: StatusCodes.Status200OK);
+        return Results.Json(new MarketWrapAcceptedResponse(true, result.WrapKid), statusCode: StatusCodes.Status200OK);
     }
 }
