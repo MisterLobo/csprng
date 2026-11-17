@@ -384,51 +384,79 @@ func (s *JourneyGRPCServer) journeySession(ctx context.Context, slug string, ten
 	return sess, nil
 }
 
+// tenantAssertionDeps are the four seams the tenant-admin assertion
+// gate needs. The journey server and the catalog-admin server both
+// carry them verbatim; the gate itself is shared (see below) so the
+// two surfaces can never drift on the denial envelopes.
+type tenantAssertionDeps struct {
+	Directory authz.TenantDirectory
+	Indexer   authz.BlindIndexer
+	Anchors   authz.BlindIndexUserResolver
+	Roles     authz.TenantRolesByUserIDStore
+}
+
 // tenantAssertionGate runs the assertion-to-request echo check and the
-// membership check, BEFORE any domain (s.Svc.*) call on the five
-// slug-bound RPCs. Denial envelopes are indistinguishable by design
+// membership check, BEFORE any domain call on a slug-bound RPC.
+// Denial envelopes are indistinguishable by design
 // (see tenantAssertionDeniedEnvelope): unresolvable slug, tid mismatch,
 // slug mismatch, missing/revoked membership, or a role literal other
 // than b2.org_admin all deny with the same bytes. Store failures are
-// Unavailable (MapError → 502), never PermissionDenied.
-func (s *JourneyGRPCServer) tenantAssertionGate(ctx context.Context, sess *authz.TenantSession, slug string) error {
-	if s.TenantAssertionDirectory == nil || s.TenantAssertionIndexer == nil ||
-		s.TenantAssertionAnchors == nil || s.TenantAssertionRoles == nil {
+// Unavailable (MapError → 502), never PermissionDenied. On success the
+// resolved channel is returned so callers bind tenancy to the ROW the
+// gate just authorized — never to a second, independent read.
+func tenantAssertionGate(ctx context.Context, deps tenantAssertionDeps, sess *authz.TenantSession, slug string) (authz.TenantChannel, error) {
+	if deps.Directory == nil || deps.Indexer == nil ||
+		deps.Anchors == nil || deps.Roles == nil {
 		// Misconfiguration is our fault: fail closed as Unavailable,
 		// never as a credential verdict.
-		return status.Error(codes.Unavailable, "internal error")
+		return authz.TenantChannel{}, status.Error(codes.Unavailable, "internal error")
 	}
 	// Resolve the tenant channel by slug — the same handle shape the
 	// accept ceremony uses (row-derived schema cross-checked against
 	// the naming rule at the resolver, so a hand-edited row cannot
 	// route the memberships read into the wrong schema).
-	ch, err := authz.ResolveTenantChannel(ctx, s.TenantAssertionDirectory, slug)
+	ch, err := authz.ResolveTenantChannel(ctx, deps.Directory, slug)
 	if err != nil {
 		if errors.Is(err, authz.ErrEnrollmentDenied) || errors.Is(err, authz.ErrEnrollmentInvalid) {
 			// Unknown/inactive/malformed slug collapses onto the one
 			// envelope — no existence oracle.
-			return status.Error(codes.PermissionDenied, tenantAssertionDeniedEnvelope)
+			return authz.TenantChannel{}, status.Error(codes.PermissionDenied, tenantAssertionDeniedEnvelope)
 		}
-		return status.Error(codes.Unavailable, "internal error")
+		return authz.TenantChannel{}, status.Error(codes.Unavailable, "internal error")
 	}
 	// (i) The assertion must name THIS channel — byte-slice compare.
 	if !bytes.Equal(ch.TenantID[:], sess.TID[:]) {
-		return status.Error(codes.PermissionDenied, tenantAssertionDeniedEnvelope)
+		return authz.TenantChannel{}, status.Error(codes.PermissionDenied, tenantAssertionDeniedEnvelope)
 	}
 	// (ii) The assertion must echo the path slug — ordinal compare, no
 	// folding, no case-insensitivity.
 	if sess.TenantSlug != slug {
-		return status.Error(codes.PermissionDenied, tenantAssertionDeniedEnvelope)
+		return authz.TenantChannel{}, status.Error(codes.PermissionDenied, tenantAssertionDeniedEnvelope)
 	}
-	ok, err := tenantAssertionOrgAdmin(ctx, ch, sess.Subject, s.TenantAssertionIndexer, s.TenantAssertionAnchors, s.TenantAssertionRoles)
+	ok, err := tenantAssertionOrgAdmin(ctx, ch, sess.Subject, deps.Indexer, deps.Anchors, deps.Roles)
 	if err != nil {
-		authLogWarn("journey grpc: tenant assertion membership lookup failed", zap.Error(err))
-		return status.Error(codes.Unavailable, "internal error")
+		authLogWarn("tenant assertion membership lookup failed", zap.Error(err))
+		return authz.TenantChannel{}, status.Error(codes.Unavailable, "internal error")
 	}
 	if !ok {
-		return status.Error(codes.PermissionDenied, tenantAssertionDeniedEnvelope)
+		return authz.TenantChannel{}, status.Error(codes.PermissionDenied, tenantAssertionDeniedEnvelope)
 	}
-	return nil
+	return ch, nil
+}
+
+// tenantAssertionGate is the journey-side carrier of the shared
+// assertion gate: it bundles the server's four seams once and defers
+// to tenantAssertionGate. Kept as a method so the five slug-bound
+// journey call sites read unchanged. The resolved channel is discarded
+// — the journey domains resolve their own bindings.
+func (s *JourneyGRPCServer) tenantAssertionGate(ctx context.Context, sess *authz.TenantSession, slug string) error {
+	_, err := tenantAssertionGate(ctx, tenantAssertionDeps{
+		Directory: s.TenantAssertionDirectory,
+		Indexer:   s.TenantAssertionIndexer,
+		Anchors:   s.TenantAssertionAnchors,
+		Roles:     s.TenantAssertionRoles,
+	}, sess, slug)
+	return err
 }
 
 // tenantAssertionOrgAdmin verifies the assertion's anchor identity

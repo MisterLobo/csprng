@@ -28,6 +28,7 @@ import (
 	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
 	availv1 "github.com/csprng/core/internal/grpc/pb/csprng/availability/v1"
 	bookingv1 "github.com/csprng/core/internal/grpc/pb/csprng/booking/v1"
+	catalogadminv1 "github.com/csprng/core/internal/grpc/pb/csprng/catalog_admin/v1"
 	providerv1 "github.com/csprng/core/internal/grpc/pb/csprng/provider/v1"
 	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
@@ -1491,6 +1492,25 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		TenantAssertionIndexer:   tenantAssertionIndexer,
 		TenantAssertionAnchors:   tenantAssertionAnchors,
 		TenantAssertionRoles:     tenantAssertionRoles})
+
+	// TKT-316n Stage C-2a: CatalogAdminService
+	// (csprng.catalog_admin.v1) on :50051, mesh-internal only (same
+	// ADR-005 trust boundary as the other domain services). The ops
+	// edge forwards the session-bound tenant-origin Save server-side;
+	// the handler reuses the tenant-admin assertion gate (the SAME
+	// four seams the TenantJourneyService carries — one resolution
+	// serves authorization AND the tenancy binding) and commits
+	// through internal/catalog.CommitOverrides (Stage C-1b, landed) —
+	// never Stripe, all-or-nothing. A nil DB handle leaves the
+	// service registered but fail-closed (UNAVAILABLE) per call,
+	// never unwired; the assertion seams nil likewise fail closed.
+	catalogadminv1.RegisterCatalogAdminServiceServer(grpcServer, &CatalogAdminGRPCServer{
+		DSN:                cfg.DatabaseURL,
+		AssertionDirectory: tenantAssertionDirectory,
+		AssertionIndexer:   tenantAssertionIndexer,
+		AssertionAnchors:   tenantAssertionAnchors,
+		AssertionRoles:     tenantAssertionRoles,
+	})
 
 	// TKT-106j: SemanticRetrieval (csprng.search.v1) on :50051,
 	// mesh-internal only (same ADR-005 trust boundary as AuthService

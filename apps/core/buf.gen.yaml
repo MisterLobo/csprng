@@ -41,6 +41,10 @@ managed:
     - file_option: go_package
       value: github.com/csprng/core/internal/grpc/pb/csprng/audit/v1;auditv1
       path: csprng/audit/v1/audit.proto
+    # TKT-316n C-2a: catalog admin v1 package
+    - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/catalog_admin/v1;catalogadminv1
+      path: csprng/catalog_admin/v1/catalog_admin.proto
     - file_option: go_package
       value: github.com/csprng/core/internal/grpc/pb/csprng/rtc/v1;rtcv1
       path: csprng/rtc/v1/rtc.proto
