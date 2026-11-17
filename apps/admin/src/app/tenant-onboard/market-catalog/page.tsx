@@ -356,6 +356,7 @@ function MarketCatalogInner() {
     formState: { errors },
   } = useForm<MarketCatalogFormValues>({
     mode: 'onBlur',
+    reValidateMode: 'onBlur',
     defaultValues: initialFormValues(),
   });
   const rowValues = watch('rows');

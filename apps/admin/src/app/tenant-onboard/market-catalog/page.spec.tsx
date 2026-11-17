@@ -343,7 +343,7 @@ describe('B3 — below-floor submits and is server-refused (floor_escalation pin
 });
 
 describe('Save-time gate — empty paid amount (not yet entered)', () => {
-  test('empty included paid rows block the POST, render the existing inline note, and clear it on entry', async () => {
+  test('empty included paid rows block the POST, render the existing inline note, and clear it on a passing blur', async () => {
     const calls = await renderAndLoad(() =>
       jsonResponse(200, { accepted: true, snapshot_id: SNAPSHOT_ID }),
     );
@@ -362,9 +362,47 @@ describe('Save-time gate — empty paid amount (not yet entered)', () => {
     expect(document.activeElement).toBe(
       document.getElementById('amount-consumer-basic'),
     );
+    // NOTE (TKT-316q, user ruling 2026-11-17 — both RHF triggers 'onBlur'):
+    // the clearing assertion below rides a blur, not the keystroke — a typed
+    // valid draft does not re-validate until focus leaves the field.
     fireEvent.change(screen.getByLabelText(/Amount for consumer-basic/), {
       target: { value: '5.00' },
     });
+    fireEvent.blur(screen.getByLabelText(/Amount for consumer-basic/));
+    await waitFor(() =>
+      expect(
+        document.getElementById('amount-invalid-consumer-basic'),
+      ).toBeNull(),
+    );
+  });
+});
+
+describe('RHF validation triggers — onBlur only (TKT-316q)', () => {
+  test('after an invalid blur sets the error, typing does not re-validate; a passing blur clears it', async () => {
+    await renderAndLoad(() =>
+      jsonResponse(200, { accepted: true, snapshot_id: SNAPSHOT_ID }),
+    );
+    const input = screen.getByLabelText(/Amount for consumer-basic/);
+    // 99999999.00 dollars is out of the [0, 2147483647] minor-units bound —
+    // the one shape the draft filter admits that fails `validate`. It is
+    // already blur-normalized (two decimals): an unnormalized draft would be
+    // rewritten by the blur-normalize onChange mid-flight and RHF discards
+    // that stale validation (verified empirically — marker never renders).
+    fireEvent.change(input, { target: { value: '99999999.00' } });
+    fireEvent.blur(input);
+    await waitFor(() =>
+      expect(
+        document.getElementById('amount-invalid-consumer-basic'),
+      ).not.toBeNull(),
+    );
+    // Typing a now-valid draft does NOT re-validate — reValidateMode is
+    // 'onBlur', not RHF's default 'onChange'. The error marker persists.
+    fireEvent.change(input, { target: { value: '5.00' } });
+    expect(
+      document.getElementById('amount-invalid-consumer-basic'),
+    ).not.toBeNull();
+    // A passing blur re-validates and clears the error.
+    fireEvent.blur(input);
     await waitFor(() =>
       expect(
         document.getElementById('amount-invalid-consumer-basic'),
