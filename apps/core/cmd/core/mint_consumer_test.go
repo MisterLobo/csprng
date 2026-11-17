@@ -175,7 +175,7 @@ func wiringVenueBaseDSN(t *testing.T) (string, bool) {
 }
 
 // fakeWiringTransit is an in-process Transit decrypt double. It seals
-// nothing: it answers decrypt/tenant/wirevenue only for the exact
+// nothing: it answers decrypt/wirevenue-market only for the exact
 // caller-supplied kid as AAD (the full kid byte-exact) and refuses
 // everything else with a 400. It records every call it serves.
 type fakeWiringTransit struct {
@@ -218,7 +218,7 @@ func (f *fakeWiringTransit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(payload)
 	}
-	if (r.Method == http.MethodPut || r.Method == http.MethodPost) && strings.HasSuffix(r.URL.Path, "/decrypt/tenant/wirevenue") {
+	if (r.Method == http.MethodPut || r.Method == http.MethodPost) && strings.HasSuffix(r.URL.Path, "/decrypt/wirevenue-market") {
 		decrypt()
 		return
 	}
@@ -457,8 +457,8 @@ func TestVenueMarketMintConsumerWiring(t *testing.T) {
 		}
 	}
 	for i, p := range fakeTransit.paths {
-		if p != "/v1/tenant/wirevenue/decrypt/tenant/wirevenue" {
-			t.Errorf("Transit call %d path = %q, want the slug-derived tenant/wirevenue mount path", i, p)
+		if p != "/v1/wirevenue/decrypt/wirevenue-market" {
+			t.Errorf("Transit call %d path = %q, want the per-tenant TRK mount path", i, p)
 		}
 	}
 }

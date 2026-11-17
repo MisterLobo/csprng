@@ -365,6 +365,45 @@ func (c *TransitClient) Decrypt(slug string, ciphertext string, context string) 
 	return decoded, nil
 }
 
+// DecryptWithKey is the mount-and-key-distinct sibling of Decrypt. It
+// composes `<mount>/decrypt/<keyName>` — the Transit path shape that
+// binds the call to a key that is NOT the mount tail (Decrypt keeps the
+// `<slug>/decrypt/<slug>` ergonomic for TRK calls). The market unwrap
+// seam rides this: mount is the tenant TRK per-purpose ceiling
+// (`<slug>`), and the key is the purpose KEK inside it
+// (`<slug>-market`). Context is the AAD, bound byte-exact. Semantics are
+// identical to Decrypt; only the key segment is named rather than
+// inferred from the mount.
+func (c *TransitClient) DecryptWithKey(mount, key, ciphertext string, context string) ([]byte, error) {
+	m := strings.TrimSpace(mount)
+	k := strings.TrimSpace(key)
+	if m == "" || k == "" {
+		return nil, fmt.Errorf("decrypt-with-key: mount and key are required")
+	}
+	data := map[string]interface{}{
+		"ciphertext": ciphertext,
+	}
+	if context != "" {
+		data["context"] = base64.StdEncoding.EncodeToString([]byte(context))
+	}
+	secret, err := c.logical.Write(fmt.Sprintf("%s/decrypt/%s", strings.Trim(m, "/"), strings.Trim(k, "/")), data)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt: %w", err)
+	}
+	if secret == nil || secret.Data == nil {
+		return nil, fmt.Errorf("decrypt: empty response")
+	}
+	pt, ok := secret.Data["plaintext"].(string)
+	if !ok {
+		return nil, fmt.Errorf("decrypt: no plaintext in response")
+	}
+	decoded, err := base64.StdEncoding.DecodeString(pt)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt decode: %w", err)
+	}
+	return decoded, nil
+}
+
 // NewDEK generates a fresh 256-bit DEK from crypto/rand. Per ADR-001,
 // DEKs are generated outside Transit (app-side) and imported wrapped.
 func NewDEK() ([]byte, error) {

@@ -35,6 +35,7 @@ type marketUnwrapFake struct {
 }
 
 const marketUnwrapTestMount = "markettest"
+const marketUnwrapTestKey = marketUnwrapTestMount + "-market"
 
 func newMarketUnwrapFake() *marketUnwrapFake {
 	return &marketUnwrapFake{seals: map[string][]byte{}}
@@ -71,7 +72,7 @@ func (f *marketUnwrapFake) Write(path string, data map[string]interface{}) (*api
 		return nil, f.hardErr
 	}
 	switch {
-	case strings.HasSuffix(path, "/encrypt/"+marketUnwrapTestMount):
+	case strings.HasSuffix(path, "/encrypt/"+marketUnwrapTestKey):
 		ptB64, _ := data["plaintext"].(string)
 		pt, err := base64.StdEncoding.DecodeString(ptB64)
 		if err != nil {
@@ -88,7 +89,7 @@ func (f *marketUnwrapFake) Write(path string, data map[string]interface{}) (*api
 		secret := &api.Secret{Data: map[string]interface{}{}}
 		secret.Data["ciphertext"] = token
 		return secret, nil
-	case strings.HasSuffix(path, "/decrypt/"+marketUnwrapTestMount):
+	case strings.HasSuffix(path, "/decrypt/"+marketUnwrapTestKey):
 		f.decryptCalls++
 		aad, err := decodeContextAAD(data)
 		if err != nil {
@@ -164,7 +165,7 @@ func newMarketUnwrapTestClient(f *marketUnwrapFake) *TransitClient {
 
 func newTestMarketUnwrapper(t *testing.T, f *marketUnwrapFake) *MarketTransitUnwrapper {
 	t.Helper()
-	u, err := NewMarketTransitUnwrapper(newMarketUnwrapTestClient(f), marketUnwrapTestMount)
+	u, err := NewMarketTransitUnwrapper(newMarketUnwrapTestClient(f), marketUnwrapTestMount, marketUnwrapTestKey)
 	if err != nil {
 		t.Fatalf("NewMarketTransitUnwrapper: %v", err)
 	}
@@ -290,7 +291,7 @@ func TestMarketTransitUnwrapperRoundTripThroughFakeTransit(t *testing.T) {
 	plaintext := []byte("restricted-key-material-for-test-only-32B")
 	// Full round trip through the fake's encrypt endpoint, i.e. the
 	// same wire shape Transit serves, context-bound end to end.
-	secret, err := f.Write(marketUnwrapTestMount+"/encrypt/"+marketUnwrapTestMount, map[string]interface{}{
+	secret, err := f.Write(marketUnwrapTestMount+"/encrypt/"+marketUnwrapTestKey, map[string]interface{}{
 		"plaintext": base64.StdEncoding.EncodeToString(plaintext),
 		"context":   base64.StdEncoding.EncodeToString([]byte(marketTestKID)),
 	})
@@ -312,13 +313,20 @@ func TestMarketTransitUnwrapperRoundTripThroughFakeTransit(t *testing.T) {
 
 func TestNewMarketTransitUnwrapperRefusesBadConstruction(t *testing.T) {
 	f := newMarketUnwrapFake()
-	if _, err := NewMarketTransitUnwrapper(nil, marketUnwrapTestMount); err == nil {
+	if _, err := NewMarketTransitUnwrapper(nil, marketUnwrapTestMount, marketUnwrapTestKey); err == nil {
 		t.Error("nil Transit client accepted")
 	}
-	if _, err := NewMarketTransitUnwrapper(newMarketUnwrapTestClient(f), ""); err == nil {
+	if _, err := NewMarketTransitUnwrapper(newMarketUnwrapTestClient(f), "", marketUnwrapTestKey); err == nil {
 		t.Error("empty mount slug accepted")
 	}
-	if _, err := NewMarketTransitUnwrapper(newMarketUnwrapTestClient(f), "../escape"); err == nil {
+	if _, err := NewMarketTransitUnwrapper(newMarketUnwrapTestClient(f), "../escape", marketUnwrapTestKey); err == nil {
 		t.Error("path-escape mount slug accepted")
 	}
+	if _, err := NewMarketTransitUnwrapper(newMarketUnwrapTestClient(f), marketUnwrapTestMount, "wrongname"); err == nil {
+		t.Error("key name outside <mount>-market rejected")
+	}
+	if _, err := NewMarketTransitUnwrapper(newMarketUnwrapTestClient(f), marketUnwrapTestMount, "markettest"); err == nil {
+		t.Error("key without the -market suffix accepted")
+	}
+
 }

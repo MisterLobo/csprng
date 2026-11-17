@@ -105,9 +105,13 @@ type MarketTransitUnwrapper struct {
 	Transit *TransitClient
 
 	// mount is the TransitPath-derived mount bound once at
-	// construction. Never re-derived per call; never caller-supplied
-	// at query time.
+	// construction (e.g. `acme`). Never re-derived per call; never
+	// caller-supplied at query time.
 	mount string
+
+	// key is the purpose KEK bound once at construction, inside the
+	// mount (e.g. `acme-market`). It is never re-derived per call.
+	key string
 }
 
 // compile-time assertion: the seam we publish satisfies the port's
@@ -115,25 +119,36 @@ type MarketTransitUnwrapper struct {
 var _ payments.MarketKeyUnwrapper = (*MarketTransitUnwrapper)(nil)
 
 // NewMarketTransitUnwrapper builds the seam and binds the Transit
-// mount exactly once. mountSlug is the per-purpose mount the caller
-// (the wiring seam) supplies — e.g. the platform `transit` mount or a
-// tenant per-purpose mount. The mount used on the wire is
-// TransitPath(mountSlug) (the mount AT <slug>/; the Decrypt path
-// becomes /v1/<slug>/decrypt/<slug>). It is derived here, at
-// construction, and never again — the hot path contains no string
-// derivation from caller input.
-func NewMarketTransitUnwrapper(transit *TransitClient, mountSlug string) (*MarketTransitUnwrapper, error) {
+// mount and purpose KEK exactly once. The caller (the wiring seam)
+// supplies mountSlug — the tenant's per-purpose TRK mount, `<slug>` —
+// and keySlug — the per-purpose key bound inside that same mount,
+// conventionally `<slug>-market`. The two arguments must compose:
+// keySlug must equal mountSlug + "-market" (or both be pinned-openbao-
+// grammar strings). The wire path is /v1/<mount>/decrypt/<key>. Both
+// arguments are derived here, at construction, and never again — the
+// hot path contains no string derivation from caller input.
+func NewMarketTransitUnwrapper(transit *TransitClient, mountSlug, keySlug string) (*MarketTransitUnwrapper, error) {
 	if transit == nil {
 		return nil, errors.New("openbao: market transit unwrapper requires a Transit client")
 	}
-	slug := strings.TrimSpace(mountSlug)
-	if slug == "" {
+	m := strings.TrimSpace(mountSlug)
+	if m == "" {
 		return nil, errors.New("openbao: market transit unwrapper requires a transit mount slug")
 	}
-	if !marketMountSlugPattern.MatchString(slug) {
+	if !marketMountSlugPattern.MatchString(m) {
 		return nil, fmt.Errorf("openbao: market transit unwrapper mount slug %q is outside the pinned grammar", mountSlug)
 	}
-	return &MarketTransitUnwrapper{Transit: transit, mount: TransitPath(slug)}, nil
+	k := strings.TrimSpace(keySlug)
+	if k == "" {
+		return nil, errors.New("openbao: market transit unwrapper requires a purpose key slug")
+	}
+	if !marketMountSlugPattern.MatchString(k) {
+		return nil, fmt.Errorf("openbao: market transit unwrapper key slug %q is outside the pinned grammar", keySlug)
+	}
+	if k != m+"-market" {
+		return nil, errors.New("openbao: market transit unwrapper requires the per-purpose key <mount>-market")
+	}
+	return &MarketTransitUnwrapper{Transit: transit, mount: TransitPath(m), key: k}, nil
 }
 
 // UnwrapMarketKey unwraps the tenant's market restricted key. kid is
@@ -172,7 +187,7 @@ func (u *MarketTransitUnwrapper) UnwrapMarketKey(ctx context.Context, kid string
 			payments.ErrMarketUnwrapRefused)
 	}
 	// The AAD handed to Transit IS the kid — byte-exact, nothing else.
-	pt, err := u.Transit.Decrypt(u.mount, string(wrapped), kid)
+	pt, err := u.Transit.DecryptWithKey(u.mount, u.key, string(wrapped), kid)
 	if err != nil {
 		return nil, classifyMarketUnwrapError(err)
 	}

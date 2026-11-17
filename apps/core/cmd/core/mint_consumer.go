@@ -344,10 +344,11 @@ func (w marketMintWiring) marketPort(ctx context.Context, binding mint.TenantBin
 	if err != nil {
 		return nil, err
 	}
-	mount := "tenant/" + binding.Slug // slug-derived mount, bound once at construction
-	unwrapper, err := openbao.NewMarketTransitUnwrapper(client, mount)
+	mount := binding.Slug    // per-tenant TRK mount (ADR-026 L2 discipline)
+	key := mount + "-market" // purpose KEK inside the mount
+	unwrapper, err := openbao.NewMarketTransitUnwrapper(client, mount, key)
 	if err != nil {
-		return nil, fmt.Errorf("market mint: market Transit unwrapper refused (mount %q): %w", mount, err)
+		return nil, fmt.Errorf("market mint: market Transit unwrapper refused (mount %q, key %q): %w", mount, key, err)
 	}
 	sink, err := w.auditSink(binding)
 	if err != nil {
