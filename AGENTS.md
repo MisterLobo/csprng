@@ -11,7 +11,7 @@ See [house rules](../docs/house-rules.md) for forbidden rules and operating prin
 
 - For navigating/exploring the workspace, invoke the `nx-workspace` skill first - it has patterns for querying projects, targets, and dependencies
 - When running tasks (for example build, lint, test, e2e, etc.), always prefer running the task through `nx` (i.e. `nx run`, `nx run-many`, `nx affected`) instead of using the underlying tooling directly
-- Prefix nx commands with the workspace's package manager (e.g., `pnpm nx build`, `npm exec nx test`) - avoids using globally installed CLI
+- **Bun is the canonical package manager (user ruling 2026-11-17).** Prefix nx commands with `bunx`/`bun x` (e.g., `bunx nx build`, `bunx nx affected`) - never the globally installed CLI; run package tasks with `bun`/`bunx`, not `npm`/`pnpm`/`yarn`; `bun.lock` is the canonical lockfile. (Pre-existing `package-lock.json` residue is transitional; its removal is a separate sweep, not a drive-by.)
 - You have access to the Nx MCP server and its tools, use them to help the user
 - For Nx plugin best practices, check `node_modules/@nx/<plugin>/PLUGIN.md`. Not all plugins have this file - proceed without it if unavailable.
 - NEVER guess CLI flags - always check nx_docs or `--help` first when unsure
