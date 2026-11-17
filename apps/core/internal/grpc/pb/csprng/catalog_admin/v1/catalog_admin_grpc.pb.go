@@ -19,7 +19,9 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	CatalogAdminService_SaveOverrides_FullMethodName = "/csprng.catalog_admin.v1.CatalogAdminService/SaveOverrides"
+	CatalogAdminService_SaveOverrides_FullMethodName      = "/csprng.catalog_admin.v1.CatalogAdminService/SaveOverrides"
+	CatalogAdminService_ExportMarketPubkey_FullMethodName = "/csprng.catalog_admin.v1.CatalogAdminService/ExportMarketPubkey"
+	CatalogAdminService_StoreMarketWrap_FullMethodName    = "/csprng.catalog_admin.v1.CatalogAdminService/StoreMarketWrap"
 )
 
 // CatalogAdminServiceClient is the client API for CatalogAdminService service.
@@ -60,6 +62,10 @@ type CatalogAdminServiceClient interface {
 	// tenant. All-or-nothing: either the override rows and the single
 	// pre-publish outbox row commit together, or nothing commits.
 	SaveOverrides(ctx context.Context, in *SaveOverridesRequest, opts ...grpc.CallOption) (*SaveOverridesResponse, error)
+	// Public half of tenant/<tid>/kek/market/v{n} — export-only; never any private-voiced material returns.
+	ExportMarketPubkey(ctx context.Context, in *ExportMarketPubkeyRequest, opts ...grpc.CallOption) (*ExportMarketPubkeyResponse, error)
+	// Upsert the opaque wrap cell by caller-minted snapshot scope.
+	StoreMarketWrap(ctx context.Context, in *StoreMarketWrapRequest, opts ...grpc.CallOption) (*StoreMarketWrapResponse, error)
 }
 
 type catalogAdminServiceClient struct {
@@ -74,6 +80,26 @@ func (c *catalogAdminServiceClient) SaveOverrides(ctx context.Context, in *SaveO
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SaveOverridesResponse)
 	err := c.cc.Invoke(ctx, CatalogAdminService_SaveOverrides_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *catalogAdminServiceClient) ExportMarketPubkey(ctx context.Context, in *ExportMarketPubkeyRequest, opts ...grpc.CallOption) (*ExportMarketPubkeyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExportMarketPubkeyResponse)
+	err := c.cc.Invoke(ctx, CatalogAdminService_ExportMarketPubkey_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *catalogAdminServiceClient) StoreMarketWrap(ctx context.Context, in *StoreMarketWrapRequest, opts ...grpc.CallOption) (*StoreMarketWrapResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StoreMarketWrapResponse)
+	err := c.cc.Invoke(ctx, CatalogAdminService_StoreMarketWrap_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -118,6 +144,10 @@ type CatalogAdminServiceServer interface {
 	// tenant. All-or-nothing: either the override rows and the single
 	// pre-publish outbox row commit together, or nothing commits.
 	SaveOverrides(context.Context, *SaveOverridesRequest) (*SaveOverridesResponse, error)
+	// Public half of tenant/<tid>/kek/market/v{n} — export-only; never any private-voiced material returns.
+	ExportMarketPubkey(context.Context, *ExportMarketPubkeyRequest) (*ExportMarketPubkeyResponse, error)
+	// Upsert the opaque wrap cell by caller-minted snapshot scope.
+	StoreMarketWrap(context.Context, *StoreMarketWrapRequest) (*StoreMarketWrapResponse, error)
 	mustEmbedUnimplementedCatalogAdminServiceServer()
 }
 
@@ -130,6 +160,12 @@ type UnimplementedCatalogAdminServiceServer struct{}
 
 func (UnimplementedCatalogAdminServiceServer) SaveOverrides(context.Context, *SaveOverridesRequest) (*SaveOverridesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SaveOverrides not implemented")
+}
+func (UnimplementedCatalogAdminServiceServer) ExportMarketPubkey(context.Context, *ExportMarketPubkeyRequest) (*ExportMarketPubkeyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ExportMarketPubkey not implemented")
+}
+func (UnimplementedCatalogAdminServiceServer) StoreMarketWrap(context.Context, *StoreMarketWrapRequest) (*StoreMarketWrapResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StoreMarketWrap not implemented")
 }
 func (UnimplementedCatalogAdminServiceServer) mustEmbedUnimplementedCatalogAdminServiceServer() {}
 func (UnimplementedCatalogAdminServiceServer) testEmbeddedByValue()                             {}
@@ -170,6 +206,42 @@ func _CatalogAdminService_SaveOverrides_Handler(srv interface{}, ctx context.Con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CatalogAdminService_ExportMarketPubkey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ExportMarketPubkeyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CatalogAdminServiceServer).ExportMarketPubkey(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CatalogAdminService_ExportMarketPubkey_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CatalogAdminServiceServer).ExportMarketPubkey(ctx, req.(*ExportMarketPubkeyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CatalogAdminService_StoreMarketWrap_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StoreMarketWrapRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CatalogAdminServiceServer).StoreMarketWrap(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CatalogAdminService_StoreMarketWrap_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CatalogAdminServiceServer).StoreMarketWrap(ctx, req.(*StoreMarketWrapRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // CatalogAdminService_ServiceDesc is the grpc.ServiceDesc for CatalogAdminService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -180,6 +252,14 @@ var CatalogAdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SaveOverrides",
 			Handler:    _CatalogAdminService_SaveOverrides_Handler,
+		},
+		{
+			MethodName: "ExportMarketPubkey",
+			Handler:    _CatalogAdminService_ExportMarketPubkey_Handler,
+		},
+		{
+			MethodName: "StoreMarketWrap",
+			Handler:    _CatalogAdminService_StoreMarketWrap_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

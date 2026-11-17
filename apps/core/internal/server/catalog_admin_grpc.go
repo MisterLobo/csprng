@@ -59,11 +59,17 @@ package server
 // UNIQUE(snapshot_uuid), and nothing at this layer consumes the key.
 
 import (
+	"bytes"
 	"context"
+	"encoding/pem"
 	"errors"
+	"fmt"
 	"log/slog"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
@@ -71,10 +77,13 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	openbaoapi "github.com/openbao/openbao/api/v2"
+
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/catalog"
 	catalogadminv1 "github.com/csprng/core/internal/grpc/pb/csprng/catalog_admin/v1"
 	"github.com/csprng/core/internal/models"
+	"github.com/csprng/core/internal/openbao"
 )
 
 // maxCatalogAdminSlug mirrors internal/catalog's maxMintSlug (byte-pinned
@@ -130,6 +139,18 @@ type CatalogAdminGRPCServer struct {
 	// nothing (the real opener is correct); hermetic tests inject a
 	// stub or never reach this line.
 	openTenantDB func(ctx context.Context, schema string) (*bun.DB, error)
+
+	// marketKeysRead reads Transit's keys-metadata path and returns
+	// version name -> public-key PEM. nil selects the production path
+	// (env-built Transit client, read-only, one path). Hermetic tests
+	// inject a fake; the handler never reaches Transit encrypt/decrypt.
+	marketKeysRead func(ctx context.Context, keysPath string) (map[string]string, error)
+
+	// storeMarketWrap upserts the opaque cell and returns the stored
+	// (RETURNING) row. nil selects the production SQL path over the
+	// tenant-scoped handle. Hermetic tests inject a fake; the injected
+	// seam is called with a nil *bun.DB (no connection is ever opened).
+	storeMarketWrap func(ctx context.Context, db *bun.DB, cell marketWrappedAPIKeyCell) (marketWrappedAPIKeyCell, error)
 }
 
 func (s *CatalogAdminGRPCServer) assertionDeps() tenantAssertionDeps {
@@ -305,4 +326,325 @@ func outcomeToResponse(outcome catalog.Outcome, snapshot uuid.UUID) *catalogadmi
 		FailedRung:    failedRung,
 		PolicyVersion: catalog.PolicyVersion,
 	}
+}
+
+// ---------------------------------------------------------------------------
+// TKT-316r — the market-wrap wire (pubkey + opaque cell store)
+// ---------------------------------------------------------------------------
+//
+// Two sibling handlers of the Save family: ExportMarketPubkey serves the
+// PUBLIC half of the tenant's market KEK (`tenant/<tid>/kek/market/v{n}`),
+// StoreMarketWrap upserts the browser-wrapped opaque cell by its
+// caller-minted kid. Both carry the SAME tenantResolve precedent as
+// SaveOverrides — assertion → session → shared gate (tid byte-compare +
+// slug ordinal compare + b2.org_admin membership) → the row's own schema
+// handle — and bind tenancy to the ROW, never to the wire payload.
+//
+// This wire NEVER touches Transit encrypt/decrypt. The pubkey read uses
+// the keys-metadata path only (`transit/keys/<name>` — the one endpoint at
+// HEAD that yields a public half without private-voiced material; Transit
+// at this HEAD has no public-key-only export, and its `export/*` family
+// returns PRIVATE material for RSA keys). The wrap absorber stores opaque
+// bytes verbatim and never inspects them. The unwrap implementation is
+// TKT-316n's landed bytes and is not referenced here.
+
+// marketWrapTransitMount is the platform Transit mount the market KEK
+// lives on (pinned at TKT-316r dispatch; the per-tenant keys sit under
+// it as `tenant/<tid>/kek/market`). A different mount is a dispatch
+// ruling, never a runtime derivation.
+const marketWrapTransitMount = "transit"
+
+// marketWrapKidPattern pins the full market kid grammar, tid segment a
+// canonical UUID: `tenant/<tid>/kek/market/v{n}`, v{n} >= 1.
+var marketWrapKidPattern = regexp.MustCompile(`^tenant/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/kek/market/v([1-9][0-9]{0,6})$`)
+
+// marketWrapScope is the ONLY scope value this wire stores. Never an
+// enum until a dispatch ruling widens it; decided server-side.
+const marketWrapScope = "tenant_market"
+
+// marketWrapMaxCTBytes bounds the opaque ciphertext cell (64 KiB, the
+// ops-edge bound; the boundary is enforced identically at both hops).
+const marketWrapMaxCTBytes = 65536
+
+// errMarketKekAbsent is the sentinel for "no usable public half": no
+// keys map, no asymmetric entry, or no public_key cell. Mapped to
+// codes.NotFound with the `market_kek_absent` class token.
+var errMarketKekAbsent = errors.New("openbao: market kek absent or carries no public half")
+
+// marketWrapUpsertSQL is the opaque-cell upsert. The backstop is the
+// cell's PRIMARY KEY (tid, wrap_kid): a re-paste under the same intent
+// reuses the kid and overwrites byte-for-byte (nonce/ct are never reused
+// across pastes). created_at rides `now()` on both insert and update —
+// byte-preserve restart semantics. The scope literal is the server's
+// constant, never a bound parameter.
+const marketWrapUpsertSQL = `
+INSERT INTO market_wrapped_api_key (tid, wrap_kid, nonce, ct, scope, created_at)
+VALUES (?, ?, ?, ?, 'tenant_market', now())
+ON CONFLICT (tid, wrap_kid) DO UPDATE
+SET nonce = EXCLUDED.nonce, ct = EXCLUDED.ct, scope = EXCLUDED.scope, created_at = now()
+RETURNING tid, wrap_kid, nonce, ct, scope, created_at`
+
+// marketWrappedAPIKeyCell is one opaque cell. TID/WrapKid identify;
+// Nonce/CT are browser-side AES-256-GCM material the server never
+// decodes; Scope is the server constant.
+type marketWrappedAPIKeyCell struct {
+	TID       uuid.UUID
+	WrapKid   string
+	Nonce     []byte
+	CT        []byte
+	Scope     string
+	CreatedAt time.Time
+}
+
+// marketWrapResolveTenant runs the shared tenant-admin preamble for the
+// wrap wire (assertion → session → gate). Denials carry the shared
+// envelopes; the returned channel is the row the gate just authorized.
+func (s *CatalogAdminGRPCServer) marketWrapResolveTenant(ctx context.Context, slug string) (authz.TenantChannel, error) {
+	raw := journeyAssertionFromMetadata(ctx)
+	if raw == "" {
+		return authz.TenantChannel{}, status.Error(codes.Unauthenticated, tenantAssertionUnauthenticatedEnvelope)
+	}
+	sess, err := authz.ValidateTenantSession(raw)
+	if err != nil {
+		if errors.Is(err, authz.ErrTenantSessionUnavailable) {
+			authLogWarn("catalog admin grpc: tenant assertion verifier unavailable")
+			return authz.TenantChannel{}, status.Error(codes.Unavailable, "internal error")
+		}
+		authLogWarn("catalog admin grpc: tenant assertion denied")
+		return authz.TenantChannel{}, status.Error(codes.Unauthenticated, tenantAssertionUnauthenticatedEnvelope)
+	}
+	return tenantAssertionGate(ctx, s.assertionDeps(), sess, slug)
+}
+
+// marketWrapPubkeyStatus maps a keys-read failure onto the two shape
+// codes this wire admits: NotFound (`market_kek_absent`) for the absent
+// class, Unavailable otherwise. Never raw driver text.
+func marketWrapPubkeyStatus(err error) error {
+	var respErr *openbaoapi.ResponseError
+	switch {
+	case errors.As(err, &respErr) && respErr.StatusCode == 404:
+		return status.Error(codes.NotFound, "market_kek_absent")
+	case errors.Is(err, errMarketKekAbsent):
+		return status.Error(codes.NotFound, "market_kek_absent")
+	default:
+		authLogWarn("catalog admin grpc: market pubkey read failed",
+			zap.String("error_type", fmt.Sprintf("%T", err)))
+		return status.Error(codes.Unavailable, "internal error")
+	}
+}
+
+// marketWrapKeysReadFromEnv is the production keys-reader: env-built
+// Transit client (fail-closed NewTransitClient), READ-only, one path.
+// The response is flattened to version name → public-key PEM; anything
+// else collapses onto errMarketKekAbsent (an absent/unusable public
+// half is never a crash, never private material).
+func marketWrapKeysReadFromEnv(ctx context.Context, keysPath string) (map[string]string, error) {
+	cfg := openbao.TransitClientConfig{
+		Addr:       strings.TrimSpace(os.Getenv("OPENBAO_ADDR")),
+		Token:      os.Getenv("OPENBAO_TOKEN"),
+		CACertPath: os.Getenv("OPENBAO_CACERT"),
+		Timeout:    10 * time.Second,
+	}
+	client, err := openbao.NewTransitClient(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("market pubkey: build transit client: %w", err)
+	}
+	secret, err := client.Logical().Read(keysPath)
+	if err != nil {
+		return nil, err
+	}
+	if secret == nil || secret.Data == nil {
+		return nil, errMarketKekAbsent
+	}
+	raw, ok := secret.Data["keys"]
+	if !ok {
+		return nil, errMarketKekAbsent
+	}
+	m, ok := raw.(map[string]interface{})
+	if !ok {
+		return nil, errMarketKekAbsent
+	}
+	out := make(map[string]string, len(m))
+	for version, value := range m {
+		entry, ok := value.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		pub, ok := entry["public_key"].(string)
+		if !ok || pub == "" {
+			continue
+		}
+		out[version] = pub
+	}
+	if len(out) == 0 {
+		return nil, errMarketKekAbsent
+	}
+	return out, nil
+}
+
+// upsertMarketWrapCell is the production cell store: one raw INSERT …
+// ON CONFLICT (tid, wrap_kid) over the caller-bound tenant-schema
+// handle, RETURNING the stored row.
+func upsertMarketWrapCell(ctx context.Context, db *bun.DB, cell marketWrappedAPIKeyCell) (marketWrappedAPIKeyCell, error) {
+	var out marketWrappedAPIKeyCell
+	err := db.NewRaw(marketWrapUpsertSQL, cell.TID, cell.WrapKid, cell.Nonce, cell.CT).
+		Scan(ctx, &out.TID, &out.WrapKid, &out.Nonce, &out.CT, &out.Scope, &out.CreatedAt)
+	if err != nil {
+		return marketWrappedAPIKeyCell{}, fmt.Errorf("market wrap cell upsert: %w", err)
+	}
+	return out, nil
+}
+
+// ExportMarketPubkey serves the PUBLIC half of the tenant market KEK.
+// Tenancy rides the row; the kid's version is the latest Transit knows
+// (the request names no version — the server pins the current half and
+// echoes the full kid). Private-voiced material never crosses this
+// handler: only a PKIX `PUBLIC KEY` PEM is parsed, and only its DER
+// bytes ride the response.
+func (s *CatalogAdminGRPCServer) ExportMarketPubkey(ctx context.Context, req *catalogadminv1.ExportMarketPubkeyRequest) (*catalogadminv1.ExportMarketPubkeyResponse, error) {
+	if s == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "catalog admin: invalid request")
+	}
+	slug := strings.TrimSpace(req.GetTenantSlug())
+	if !validCatalogAdminSlug(slug) {
+		return nil, status.Error(codes.PermissionDenied, tenantAssertionDeniedEnvelope)
+	}
+	ch, err := s.marketWrapResolveTenant(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	tid := ch.TenantID
+	read := s.marketKeysRead
+	if read == nil {
+		read = marketWrapKeysReadFromEnv
+	}
+	keysPath := marketWrapTransitMount + "/keys/tenant/" + tid.String() + "/kek/market"
+	keys, err := read(ctx, keysPath)
+	if err != nil {
+		return nil, marketWrapPubkeyStatus(err)
+	}
+	best := -1
+	pubkeyPEM := ""
+	for version, candidate := range keys {
+		n, perr := strconv.Atoi(strings.TrimSpace(version))
+		if perr != nil || n <= 0 {
+			continue
+		}
+		if n > best {
+			best = n
+			pubkeyPEM = candidate
+		}
+	}
+	if best < 0 || pubkeyPEM == "" {
+		return nil, status.Error(codes.NotFound, "market_kek_absent")
+	}
+	block, _ := pem.Decode([]byte(pubkeyPEM))
+	if block == nil || block.Type != "PUBLIC KEY" || len(block.Bytes) == 0 {
+		// A non-public-KEY PEM (or none) is never echoed; fail closed.
+		authLogWarn("catalog admin grpc: market pubkey is not a PUBLIC KEY PEM")
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	kid := fmt.Sprintf("tenant/%s/kek/market/v%d", tid.String(), best)
+	return &catalogadminv1.ExportMarketPubkeyResponse{
+		Kid:                     kid,
+		PublicKeyDerX25519OrRsa: block.Bytes,
+	}, nil
+}
+
+// StoreMarketWrap upserts the opaque wrap cell by the caller-minted kid.
+// Boundary validation is shape-only (12-byte nonce, non-empty ct bounded
+// at 64 KiB, kid grammar + kid-tid bound to the ROW's tid); the server
+// pins scope=tenant_market. The cell is never decoded, never logged,
+// never returned. Re-paste overwrites byte-for-byte; the backstop is the
+// (tid, wrap_kid) PRIMARY KEY — there is no idempotency key on this
+// wire.
+func (s *CatalogAdminGRPCServer) StoreMarketWrap(ctx context.Context, req *catalogadminv1.StoreMarketWrapRequest) (*catalogadminv1.StoreMarketWrapResponse, error) {
+	if s == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "catalog admin: invalid request")
+	}
+	slug := strings.TrimSpace(req.GetTenantSlug())
+	if !validCatalogAdminSlug(slug) {
+		return nil, status.Error(codes.PermissionDenied, tenantAssertionDeniedEnvelope)
+	}
+	ch, err := s.marketWrapResolveTenant(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	nonce := req.GetNonce()
+	if len(nonce) != 12 {
+		return nil, status.Error(codes.InvalidArgument, "catalog admin: invalid request")
+	}
+	ct := req.GetCt()
+	if len(ct) == 0 || len(ct) > marketWrapMaxCTBytes {
+		return nil, status.Error(codes.InvalidArgument, "catalog admin: invalid request")
+	}
+	kid := req.GetWrapKid()
+	m := marketWrapKidPattern.FindStringSubmatch(kid)
+	if m == nil {
+		return nil, status.Error(codes.InvalidArgument, "catalog admin: invalid request")
+	}
+	kidTID, perr := uuid.Parse(m[1])
+	if perr != nil {
+		return nil, status.Error(codes.InvalidArgument, "catalog admin: invalid request")
+	}
+	if !bytes.Equal(kidTID[:], ch.TenantID[:]) {
+		// The kid names a tenant other than the bound row's — the one
+		// no-oracle envelope, never an echo of which atom mismatched.
+		return nil, status.Error(codes.PermissionDenied, tenantAssertionDeniedEnvelope)
+	}
+	if scope := req.GetScope(); scope != "" && scope != marketWrapScope {
+		return nil, status.Error(codes.InvalidArgument, "catalog admin: invalid request")
+	}
+	cell := marketWrappedAPIKeyCell{
+		TID:     ch.TenantID,
+		WrapKid: kid,
+		Nonce:   nonce,
+		CT:      ct,
+		Scope:   marketWrapScope,
+	}
+	var db *bun.DB
+	open := s.openTenantDB
+	if s.storeMarketWrap == nil {
+		if open == nil {
+			if s.DSN == "" {
+				authLogWarn("catalog admin grpc: DSN not configured — failing closed")
+				return nil, status.Error(codes.Unavailable, "internal error")
+			}
+			dsn := s.DSN
+			open = func(ctx context.Context, schema string) (*bun.DB, error) {
+				return models.NewSchemaScopedDB(dsn, schema)
+			}
+		}
+		var openErr error
+		db, openErr = open(ctx, ch.Schema)
+		if openErr != nil {
+			authLogWarn("catalog admin grpc: tenant handle open failed", zap.String("schema", ch.Schema))
+			return nil, status.Error(codes.Unavailable, "internal error")
+		}
+		defer func() { _ = db.Close() }()
+	}
+	store := s.storeMarketWrap
+	if store == nil {
+		store = upsertMarketWrapCell
+	}
+	stored, err := store(ctx, db, cell)
+	if err != nil {
+		// Class-only log: never the kid's tid? The kid is log-safe by
+		// contract (a value-free identifier); the cell bytes never ride
+		// any log line.
+		authLogWarn("catalog admin grpc: market wrap cell upsert failed",
+			zap.String("error_type", fmt.Sprintf("%T", err)))
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	kidOut := stored.WrapKid
+	if kidOut == "" {
+		kidOut = kid
+	}
+	return &catalogadminv1.StoreMarketWrapResponse{Stored: true, WrapKid: kidOut}, nil
 }

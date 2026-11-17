@@ -69,6 +69,11 @@ builder.Services.AddTenantJourney();
 // replace via RemoveAll + AddSingleton.
 builder.Services.AddCatalogAdmin();
 
+// TKT-316r — the market-wrap absorber (ADR-041f D5-class paste leg):
+// two thin routes (pubkey read + opaque absorber) on the same hop
+// pattern. TryAddSingleton seams — test venues replace wholesale.
+builder.Services.AddMarketWrap();
+
 // HTTP minimal API services
 builder.Services.AddEndpointsApiExplorer();
 
@@ -109,6 +114,11 @@ app.MapTenantJourneyEndpoints();
 // TKT-316q — POST /v1/tenants/{slug}/market-catalog/save (thin; forwards to
 // core's CatalogAdminService.SaveOverrides; ADR-041f D4).
 app.MapCatalogAdminEndpoints();
+
+// TKT-316r — GET /v1/tenants/{slug}/stripe/market-wrap-pubkey + POST
+// /v1/tenants/{slug}/stripe/market-wrap (thin; core's
+// CatalogAdminService.ExportMarketPubkey / StoreMarketWrap; ADR-041f).
+app.MapMarketWrapEndpoints();
 
 // gRPC service endpoints
 app.MapOpsGrpcServices();

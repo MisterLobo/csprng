@@ -354,6 +354,31 @@ internal static class AdminEdgeEndpoints
             return true;
         }
 
+        // TKT-316r: the market-wrap absorber pair. A tenant-admin GET on
+        // the path shape /v1/tenants/{slug}/stripe/market-wrap-pubkey (the
+        // Transit public half of the tenant's market KEK) and a
+        // tenant-admin POST on /v1/tenants/{slug}/stripe/market-wrap (the
+        // opaque browser-wrapped cell; never plaintext) — session-bound
+        // tenant origin only; the edge forwards to core's
+        // CatalogAdminService.ExportMarketPubkey / StoreMarketWrap (tenancy
+        // decided once at core from the assertion). The operator origin is
+        // governed by the bootstrap-journey predicate, not this allowlist.
+        if (segments.Length == 5
+            && string.Equals(segments[0], "v1", StringComparison.Ordinal)
+            && string.Equals(segments[1], "tenants", StringComparison.Ordinal)
+            && !string.IsNullOrEmpty(segments[2])
+            && string.Equals(segments[3], "stripe", StringComparison.Ordinal))
+        {
+            if (isGet && string.Equals(segments[4], "market-wrap-pubkey", StringComparison.Ordinal))
+            {
+                return true;
+            }
+            if (isPost && string.Equals(segments[4], "market-wrap", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
         return false;
     }
 }

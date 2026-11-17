@@ -175,6 +175,251 @@ func (x *SaveOverridesRequest) GetIdempotencyKey() []byte {
 	return nil
 }
 
+// ExportMarketPubkeyRequest carries ONLY the tenant slug. Tenancy is
+// resolved from the directory row server-side (active, non-deleted);
+// there is no tenant_id field on this wire by decision — a client-presented
+// tid would be an unverified claim, so the row owns the column.
+type ExportMarketPubkeyRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TenantSlug    string                 `protobuf:"bytes,1,opt,name=tenant_slug,json=tenantSlug,proto3" json:"tenant_slug,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExportMarketPubkeyRequest) Reset() {
+	*x = ExportMarketPubkeyRequest{}
+	mi := &file_csprng_catalog_admin_v1_catalog_admin_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExportMarketPubkeyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExportMarketPubkeyRequest) ProtoMessage() {}
+
+func (x *ExportMarketPubkeyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_catalog_admin_v1_catalog_admin_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExportMarketPubkeyRequest.ProtoReflect.Descriptor instead.
+func (*ExportMarketPubkeyRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_catalog_admin_v1_catalog_admin_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *ExportMarketPubkeyRequest) GetTenantSlug() string {
+	if x != nil {
+		return x.TenantSlug
+	}
+	return ""
+}
+
+// ExportMarketPubkeyResponse carries the public half of the tenant market
+// KEK and the full kid it belongs to. `kid` is the byte-exact kid grammar
+// `tenant/<tid>/kek/market/v{n}`; `public_key_der_x25519_or_rsa` is the
+// DER (PKIX) bytes of the public key — whichever underlying Transit key
+// type yields at HEAD (Transit at HEAD carries no x25519 type; RSA keys
+// serve their PKIX DER here). Never any private-voiced material.
+type ExportMarketPubkeyResponse struct {
+	state                   protoimpl.MessageState `protogen:"open.v1"`
+	Kid                     string                 `protobuf:"bytes,1,opt,name=kid,proto3" json:"kid,omitempty"`
+	PublicKeyDerX25519OrRsa []byte                 `protobuf:"bytes,2,opt,name=public_key_der_x25519_or_rsa,json=publicKeyDerX25519OrRsa,proto3" json:"public_key_der_x25519_or_rsa,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
+}
+
+func (x *ExportMarketPubkeyResponse) Reset() {
+	*x = ExportMarketPubkeyResponse{}
+	mi := &file_csprng_catalog_admin_v1_catalog_admin_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExportMarketPubkeyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExportMarketPubkeyResponse) ProtoMessage() {}
+
+func (x *ExportMarketPubkeyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_catalog_admin_v1_catalog_admin_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExportMarketPubkeyResponse.ProtoReflect.Descriptor instead.
+func (*ExportMarketPubkeyResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_catalog_admin_v1_catalog_admin_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *ExportMarketPubkeyResponse) GetKid() string {
+	if x != nil {
+		return x.Kid
+	}
+	return ""
+}
+
+func (x *ExportMarketPubkeyResponse) GetPublicKeyDerX25519OrRsa() []byte {
+	if x != nil {
+		return x.PublicKeyDerX25519OrRsa
+	}
+	return nil
+}
+
+// StoreMarketWrapRequest carries ONLY the opaque wrap cell. Tenancy is
+// resolved from the directory row server-side (active, non-deleted);
+// there is no tenant_id field on this wire by decision. `scope` is
+// pinned to the literal `tenant_market` (never an enum until a
+// dispatch ruling widens it); the value is decided by the server, never
+// by the client. The kid grammar is `tenant/<tid>/kek/market/v{n}`;
+// the kid's tid MUST equal the resolved row's tid. Integrity is decided
+// by the server after Transit could-knows, never by the client.
+type StoreMarketWrapRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TenantSlug    string                 `protobuf:"bytes,1,opt,name=tenant_slug,json=tenantSlug,proto3" json:"tenant_slug,omitempty"`
+	WrapKid       string                 `protobuf:"bytes,2,opt,name=wrap_kid,json=wrapKid,proto3" json:"wrap_kid,omitempty"`
+	Nonce         []byte                 `protobuf:"bytes,3,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	Ct            []byte                 `protobuf:"bytes,4,opt,name=ct,proto3" json:"ct,omitempty"`
+	Scope         string                 `protobuf:"bytes,5,opt,name=scope,proto3" json:"scope,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StoreMarketWrapRequest) Reset() {
+	*x = StoreMarketWrapRequest{}
+	mi := &file_csprng_catalog_admin_v1_catalog_admin_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StoreMarketWrapRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StoreMarketWrapRequest) ProtoMessage() {}
+
+func (x *StoreMarketWrapRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_catalog_admin_v1_catalog_admin_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StoreMarketWrapRequest.ProtoReflect.Descriptor instead.
+func (*StoreMarketWrapRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_catalog_admin_v1_catalog_admin_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *StoreMarketWrapRequest) GetTenantSlug() string {
+	if x != nil {
+		return x.TenantSlug
+	}
+	return ""
+}
+
+func (x *StoreMarketWrapRequest) GetWrapKid() string {
+	if x != nil {
+		return x.WrapKid
+	}
+	return ""
+}
+
+func (x *StoreMarketWrapRequest) GetNonce() []byte {
+	if x != nil {
+		return x.Nonce
+	}
+	return nil
+}
+
+func (x *StoreMarketWrapRequest) GetCt() []byte {
+	if x != nil {
+		return x.Ct
+	}
+	return nil
+}
+
+func (x *StoreMarketWrapRequest) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
+}
+
+// StoreMarketWrapResponse echoes acceptance and the stored kid. Re-pasting
+// the same (tid, wrap_kid) overwrites byte-for-byte — the backstop is the
+// cell's PRIMARY KEY, there is no idempotency key on this wire.
+type StoreMarketWrapResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Stored        bool                   `protobuf:"varint,1,opt,name=stored,proto3" json:"stored,omitempty"`
+	WrapKid       string                 `protobuf:"bytes,2,opt,name=wrap_kid,json=wrapKid,proto3" json:"wrap_kid,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StoreMarketWrapResponse) Reset() {
+	*x = StoreMarketWrapResponse{}
+	mi := &file_csprng_catalog_admin_v1_catalog_admin_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StoreMarketWrapResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StoreMarketWrapResponse) ProtoMessage() {}
+
+func (x *StoreMarketWrapResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_catalog_admin_v1_catalog_admin_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StoreMarketWrapResponse.ProtoReflect.Descriptor instead.
+func (*StoreMarketWrapResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_catalog_admin_v1_catalog_admin_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *StoreMarketWrapResponse) GetStored() bool {
+	if x != nil {
+		return x.Stored
+	}
+	return false
+}
+
+func (x *StoreMarketWrapResponse) GetWrapKid() string {
+	if x != nil {
+		return x.WrapKid
+	}
+	return ""
+}
+
 type SaveOverridesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// true when the batch committed (override rows + the outbox row).
@@ -197,7 +442,7 @@ type SaveOverridesResponse struct {
 
 func (x *SaveOverridesResponse) Reset() {
 	*x = SaveOverridesResponse{}
-	mi := &file_csprng_catalog_admin_v1_catalog_admin_proto_msgTypes[2]
+	mi := &file_csprng_catalog_admin_v1_catalog_admin_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -209,7 +454,7 @@ func (x *SaveOverridesResponse) String() string {
 func (*SaveOverridesResponse) ProtoMessage() {}
 
 func (x *SaveOverridesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_csprng_catalog_admin_v1_catalog_admin_proto_msgTypes[2]
+	mi := &file_csprng_catalog_admin_v1_catalog_admin_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -222,7 +467,7 @@ func (x *SaveOverridesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveOverridesResponse.ProtoReflect.Descriptor instead.
 func (*SaveOverridesResponse) Descriptor() ([]byte, []int) {
-	return file_csprng_catalog_admin_v1_catalog_admin_proto_rawDescGZIP(), []int{2}
+	return file_csprng_catalog_admin_v1_catalog_admin_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *SaveOverridesResponse) GetAccepted() bool {
@@ -276,7 +521,23 @@ const file_csprng_catalog_admin_v1_catalog_admin_proto_rawDesc = "" +
 	"\vsnapshot_id\x18\x02 \x01(\tR\n" +
 	"snapshotId\x12;\n" +
 	"\x05items\x18\x03 \x03(\v2%.csprng.catalog_admin.v1.OverrideItemR\x05items\x12'\n" +
-	"\x0fidempotency_key\x18\x04 \x01(\fR\x0eidempotencyKey\"\xc1\x01\n" +
+	"\x0fidempotency_key\x18\x04 \x01(\fR\x0eidempotencyKey\"<\n" +
+	"\x19ExportMarketPubkeyRequest\x12\x1f\n" +
+	"\vtenant_slug\x18\x01 \x01(\tR\n" +
+	"tenantSlug\"m\n" +
+	"\x1aExportMarketPubkeyResponse\x12\x10\n" +
+	"\x03kid\x18\x01 \x01(\tR\x03kid\x12=\n" +
+	"\x1cpublic_key_der_x25519_or_rsa\x18\x02 \x01(\fR\x17publicKeyDerX25519OrRsa\"\x90\x01\n" +
+	"\x16StoreMarketWrapRequest\x12\x1f\n" +
+	"\vtenant_slug\x18\x01 \x01(\tR\n" +
+	"tenantSlug\x12\x19\n" +
+	"\bwrap_kid\x18\x02 \x01(\tR\awrapKid\x12\x14\n" +
+	"\x05nonce\x18\x03 \x01(\fR\x05nonce\x12\x0e\n" +
+	"\x02ct\x18\x04 \x01(\fR\x02ct\x12\x14\n" +
+	"\x05scope\x18\x05 \x01(\tR\x05scope\"L\n" +
+	"\x17StoreMarketWrapResponse\x12\x16\n" +
+	"\x06stored\x18\x01 \x01(\bR\x06stored\x12\x19\n" +
+	"\bwrap_kid\x18\x02 \x01(\tR\awrapKid\"\xc1\x01\n" +
 	"\x15SaveOverridesResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x1f\n" +
 	"\vsnapshot_id\x18\x02 \x01(\tR\n" +
@@ -284,9 +545,11 @@ const file_csprng_catalog_admin_v1_catalog_admin_proto_rawDesc = "" +
 	"\rrefusal_class\x18\x03 \x01(\tR\frefusalClass\x12\x1f\n" +
 	"\vfailed_rung\x18\x04 \x01(\tR\n" +
 	"failedRung\x12%\n" +
-	"\x0epolicy_version\x18\x05 \x01(\tR\rpolicyVersion2\x85\x01\n" +
+	"\x0epolicy_version\x18\x05 \x01(\tR\rpolicyVersion2\xfa\x02\n" +
 	"\x13CatalogAdminService\x12n\n" +
-	"\rSaveOverrides\x12-.csprng.catalog_admin.v1.SaveOverridesRequest\x1a..csprng.catalog_admin.v1.SaveOverridesResponseB\xfa\x01\n" +
+	"\rSaveOverrides\x12-.csprng.catalog_admin.v1.SaveOverridesRequest\x1a..csprng.catalog_admin.v1.SaveOverridesResponse\x12}\n" +
+	"\x12ExportMarketPubkey\x122.csprng.catalog_admin.v1.ExportMarketPubkeyRequest\x1a3.csprng.catalog_admin.v1.ExportMarketPubkeyResponse\x12t\n" +
+	"\x0fStoreMarketWrap\x12/.csprng.catalog_admin.v1.StoreMarketWrapRequest\x1a0.csprng.catalog_admin.v1.StoreMarketWrapResponseB\xfa\x01\n" +
 	"\x1bcom.csprng.catalog_admin.v1B\x11CatalogAdminProtoP\x01ZNgithub.com/csprng/core/internal/grpc/pb/csprng/catalog_admin/v1;catalogadminv1\xa2\x02\x03CCX\xaa\x02\x16Csprng.CatalogAdmin.V1\xca\x02\x16Csprng\\CatalogAdmin\\V1\xe2\x02\"Csprng\\CatalogAdmin\\V1\\GPBMetadata\xea\x02\x18Csprng::CatalogAdmin::V1b\x06proto3"
 
 var (
@@ -301,18 +564,26 @@ func file_csprng_catalog_admin_v1_catalog_admin_proto_rawDescGZIP() []byte {
 	return file_csprng_catalog_admin_v1_catalog_admin_proto_rawDescData
 }
 
-var file_csprng_catalog_admin_v1_catalog_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_csprng_catalog_admin_v1_catalog_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_csprng_catalog_admin_v1_catalog_admin_proto_goTypes = []any{
-	(*OverrideItem)(nil),          // 0: csprng.catalog_admin.v1.OverrideItem
-	(*SaveOverridesRequest)(nil),  // 1: csprng.catalog_admin.v1.SaveOverridesRequest
-	(*SaveOverridesResponse)(nil), // 2: csprng.catalog_admin.v1.SaveOverridesResponse
+	(*OverrideItem)(nil),               // 0: csprng.catalog_admin.v1.OverrideItem
+	(*SaveOverridesRequest)(nil),       // 1: csprng.catalog_admin.v1.SaveOverridesRequest
+	(*ExportMarketPubkeyRequest)(nil),  // 2: csprng.catalog_admin.v1.ExportMarketPubkeyRequest
+	(*ExportMarketPubkeyResponse)(nil), // 3: csprng.catalog_admin.v1.ExportMarketPubkeyResponse
+	(*StoreMarketWrapRequest)(nil),     // 4: csprng.catalog_admin.v1.StoreMarketWrapRequest
+	(*StoreMarketWrapResponse)(nil),    // 5: csprng.catalog_admin.v1.StoreMarketWrapResponse
+	(*SaveOverridesResponse)(nil),      // 6: csprng.catalog_admin.v1.SaveOverridesResponse
 }
 var file_csprng_catalog_admin_v1_catalog_admin_proto_depIdxs = []int32{
 	0, // 0: csprng.catalog_admin.v1.SaveOverridesRequest.items:type_name -> csprng.catalog_admin.v1.OverrideItem
 	1, // 1: csprng.catalog_admin.v1.CatalogAdminService.SaveOverrides:input_type -> csprng.catalog_admin.v1.SaveOverridesRequest
-	2, // 2: csprng.catalog_admin.v1.CatalogAdminService.SaveOverrides:output_type -> csprng.catalog_admin.v1.SaveOverridesResponse
-	2, // [2:3] is the sub-list for method output_type
-	1, // [1:2] is the sub-list for method input_type
+	2, // 2: csprng.catalog_admin.v1.CatalogAdminService.ExportMarketPubkey:input_type -> csprng.catalog_admin.v1.ExportMarketPubkeyRequest
+	4, // 3: csprng.catalog_admin.v1.CatalogAdminService.StoreMarketWrap:input_type -> csprng.catalog_admin.v1.StoreMarketWrapRequest
+	6, // 4: csprng.catalog_admin.v1.CatalogAdminService.SaveOverrides:output_type -> csprng.catalog_admin.v1.SaveOverridesResponse
+	3, // 5: csprng.catalog_admin.v1.CatalogAdminService.ExportMarketPubkey:output_type -> csprng.catalog_admin.v1.ExportMarketPubkeyResponse
+	5, // 6: csprng.catalog_admin.v1.CatalogAdminService.StoreMarketWrap:output_type -> csprng.catalog_admin.v1.StoreMarketWrapResponse
+	4, // [4:7] is the sub-list for method output_type
+	1, // [1:4] is the sub-list for method input_type
 	1, // [1:1] is the sub-list for extension type_name
 	1, // [1:1] is the sub-list for extension extendee
 	0, // [0:1] is the sub-list for field type_name
@@ -329,7 +600,7 @@ func file_csprng_catalog_admin_v1_catalog_admin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_csprng_catalog_admin_v1_catalog_admin_proto_rawDesc), len(file_csprng_catalog_admin_v1_catalog_admin_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -36,6 +36,10 @@ service CatalogAdminService {
   // tenant. All-or-nothing: either the override rows and the single
   // pre-publish outbox row commit together, or nothing commits.
   rpc SaveOverrides(SaveOverridesRequest) returns (SaveOverridesResponse);
+  // Public half of tenant/<tid>/kek/market/v{n} — export-only; never any private-voiced material returns.
+  rpc ExportMarketPubkey(ExportMarketPubkeyRequest) returns (ExportMarketPubkeyResponse);
+  // Upsert the opaque wrap cell by caller-minted snapshot scope.
+  rpc StoreMarketWrap(StoreMarketWrapRequest) returns (StoreMarketWrapResponse);
 }
 
 // OverrideItem is one authored override tuple. Currency is byte-exact
@@ -71,6 +75,49 @@ message SaveOverridesRequest {
   // reads it (the Save's dedup backstop is the snapshot's
   // UNIQUE(snapshot_uuid)); it is pass-through for the downstream hop.
   bytes idempotency_key = 4;
+}
+
+// ExportMarketPubkeyRequest carries ONLY the tenant slug. Tenancy is
+// resolved from the directory row server-side (active, non-deleted);
+// there is no tenant_id field on this wire by decision — a client-presented
+// tid would be an unverified claim, so the row owns the column.
+message ExportMarketPubkeyRequest {
+  string tenant_slug = 1;
+}
+
+// ExportMarketPubkeyResponse carries the public half of the tenant market
+// KEK and the full kid it belongs to. `kid` is the byte-exact kid grammar
+// `tenant/<tid>/kek/market/v{n}`; `public_key_der_x25519_or_rsa` is the
+// DER (PKIX) bytes of the public key — whichever underlying Transit key
+// type yields at HEAD (Transit at HEAD carries no x25519 type; RSA keys
+// serve their PKIX DER here). Never any private-voiced material.
+message ExportMarketPubkeyResponse {
+  string kid = 1;
+  bytes public_key_der_x25519_or_rsa = 2;
+}
+
+// StoreMarketWrapRequest carries ONLY the opaque wrap cell. Tenancy is
+// resolved from the directory row server-side (active, non-deleted);
+// there is no tenant_id field on this wire by decision. `scope` is
+// pinned to the literal `tenant_market` (never an enum until a
+// dispatch ruling widens it); the value is decided by the server, never
+// by the client. The kid grammar is `tenant/<tid>/kek/market/v{n}`;
+// the kid's tid MUST equal the resolved row's tid. Integrity is decided
+// by the server after Transit could-knows, never by the client.
+message StoreMarketWrapRequest {
+  string tenant_slug = 1;
+  string wrap_kid = 2;
+  bytes nonce = 3;
+  bytes ct = 4;
+  string scope = 5;
+}
+
+// StoreMarketWrapResponse echoes acceptance and the stored kid. Re-pasting
+// the same (tid, wrap_kid) overwrites byte-for-byte — the backstop is the
+// cell's PRIMARY KEY, there is no idempotency key on this wire.
+message StoreMarketWrapResponse {
+  bool stored = 1;
+  string wrap_kid = 2;
 }
 
 message SaveOverridesResponse {

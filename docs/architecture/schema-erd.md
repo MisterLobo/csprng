@@ -831,6 +831,29 @@ DEFAULT 15` is the §7 literal pending the timeout ruling — no other seeds.
   argument as the 000031 set, all WITHOUT DEFAULT per ADR-026 S7 :353.
   (000032 `provider_embeddings` rides its own lane's refresh — the chain
   line advances past it but its block is not this slice's to draw.)
+- `tenant_market_wrapped_api_key` (000054, TKT-316r): the opaque wrap-cell
+  carrier for the browser-side envelope wrap (the paste leg of the market
+  catalogue custody envelope; unwrap is TKT-316n's landed bytes and never
+  fires at this HEAD). Reference-only shape in `tenant_template` — zero rows
+  are expected there; per-tenant copies ride the tenant-schema regime once a
+  `TenantModels()` registration lands (a models-lane change, out of the
+  TKT-316r lane's scope; until then stores fail closed). Columns: `tid UUID
+  NN` (logical ref to `public_tenants.id`, no SQL FK, no RLS; the composite
+  PK carrier — on this one table the tenant half of the namespace rides a
+  column by the dispatch pin, the only such exception in the corpus),
+  `wrap_kid TEXT NN` (the full market kid `tenant/<tid>/kek/market/v{n}`,
+  v{n} >= 1), `nonce BYTEA NN CHECK (octet_length(nonce) = 12)` (GCM96 —
+  never 24B, never an xchacha-shaped buffer), `ct BYTEA NN` (opaque
+  browser-wrapped ciphertext; the server never decodes, verifies, or
+  inspects it), `scope TEXT NN` (constant `tenant_market`, decided
+  server-side), `created_at TIMESTAMPTZ NN DEFAULT now()`.
+  `PRIMARY KEY (tid, wrap_kid)` is the re-paste backstop:
+  `INSERT … ON CONFLICT (tid, wrap_kid) DO UPDATE SET nonce=EXCLUDED.nonce,
+  ct=EXCLUDED.ct, scope=EXCLUDED.scope, created_at=now()` overwrites
+  byte-for-byte; `nonce`/`ct` are never reused across pastes. REVOKE
+  INSERT/UPDATE/DELETE FROM PUBLIC at creation (the 000052 re-grounded
+  posture); the table owner keeps the upsert write path. No plaintext of any
+  kind ever rides this table; no value-class cell exists on it.
 - `tenant_bootstrap_subject_links` + `public_tenants.admin_email`
   (TKT-125n, 000035_bootstrap_subject_link +
   000036_tenant_admin_email): the subject-to-userID linkage the
