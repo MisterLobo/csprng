@@ -222,3 +222,107 @@ Seats are entitlement configuration **only** — never a Stripe artefact cell, n
 | 2026-11-17 | **ERRATA — Stage B forks ruled as defaults by Supervisor on the user's 'proceed' (2026-11-17 in-session); each is a one-line amendment, each reversible by user act** | Fork (1): the seeded Free row at HEAD is `persona='universal'` — treated as consumer-family for mint routing (mints one $0 artefact pair at `free`); guardian/org refuse-all of Free stands; a later true-migration may split personas; the packet's ratified consumer-only Free binding survives. Fork (2): Free guardian/org branch reads skip-free-mint-paid (paid rungs still mint; the free rung alone refuses with its own refusal class; never whole-refusal for mixed snapshots with paid rungs; whole-refusal only for a snapshot whose sole item is the guardian/org Free row). Fork (3): price `item_token` widens to `<rung>.<interval>.<currency>` (month+year Prices alive); products keep `rung_key`; caps stand; `:` excluded. Forks (4)–(12) ratified as built: digest framing `<len>:<json>` + SHA-256; no-op-product + new-price replay reuses pinned Idempotency-Key (Stripe replay; zero duplicate artefacts); redelivery 1s→2s→4s cap 5s (AckWait 30s); refusal closed set fixed at the ten landed; `_mint_refused_` synthetic marker key distinguishes markers from authored rows; Free artefacts mint fresh per snapshot (tenant-scoped Free dedup deferred — own atom); KID `{tid}` bound to `public.tenants.id` UUID under the wrap ceremony (ratified here; confirm with security at the wiring dispatch); Transit transient rides `unwrap-refused` closed enum (mask-only); pre-bind poison never writes a marker (alert only). All remain one amendment boundary reversible by user act. | Leaving FORK (1) fail-closed $0 mint unreachable (rejected — Adult/Consumer cohorts were ruled by the packet as consumer-eligible); forcing the truing migration first (rejected — no pocket requires it); inventing fork (13+) under silence (rejected — the closed ten stand). |
 | 2026-11-17 | **Stage C-1 landed at HEAD `b9ad6b63` (+1,492 / 5 files): floor artifact (compiled Go constants at `internal/cataloginfo/floor.go` — the ratified thirteen values carried, golden-pinned), `internal/catalog/pipeline.go` (D4 steps 2+3: floor check → override rows (`authored`) + `mint_outbox` insert in one explicit tx via `NewSchemaScopedDB` binding — never Stripe), refusal classes closed set with rollback-proof: `floor_escalation` (any below-floor item aborts the whole tx), `shape_check`, `subject_rejected`, `override_insert_failed`, `outbox_insert_failed`, `snapshot_mismatch`. Venue fuzz green (12 paths including floor-boundary $14999/$15000/$0 consumer-free, custom-tier floor-free, outbox-recommit UNIQUE rollback). Gates exit 0.** | The floor artifact is *compiled constants*, by the user's earlier ruling (atoms 2 = (a): bake into binary, never a table, never env). Refusal escalation is absent-value-fail-closed (preset key absent from artifact fails 'escalation', never passes-empty). Not wired anywhere yet — transport/route is the C-2 slice; wizard remains apps/admin; nothing here reads `price_present` or mutates the market template. Ten bugs/deferrals flagged in the build report; three need cross-lane coordination (the Bun `MintOutbox.Payload` `[]byte→base64-str vs ::jsonb` bug from Stage A; currency 'USD' byte-exact vs lowercase 'usd' in mint venue fixture; the `SetSchema` callsite the brief assumed doesn't exist — the lane used the NewSchemaScopedDB precedent verbatim instead and verified `current_schema()` is `tenant_*` before writes, fail-closed on public-bound). | Floor artifact via env/file/DB (rejected — user ruling); proceeding with `usd` in venue fixture (rejected — divergent seams breed divergent law); folding the MintOutbox bug silently into Stage A's file (rejected — that file is database-lead's; fix lane owed, not absorbed); wiring HTTP in this slice (rejected — that's C-2's scope). |
 | 2026-11-17 | **Live proof ruling recorded: the user will run the mint live proof MANUALLY — not automated (user act, in-session)** | The corpus never ships an automated live-Stripe act against the real mint circuit under this ruling (or any ruling thereafter); the proof is the user walking the run-book with their own testmode credentials. Run-book: `docs/runbooks/market-catalog-live-proof.md` (sibling; commits `25e49d67`/`41af634a`). Pins recorded: venue provisioning via sanctioned `provision-rls-venue.sh` (unique role/db — never the reserved names); seed via `cmd/provision-catalog seed --topology=market`; mint exercise gated on the Stage-C relay lane landing; nothing in this lane ever manufactures Stripe calls on the live path; nothing demands Stripe testmode keys from the operator in any commit; the run-book gives them the env names — never values, never logs at the door. Phase-2/3 artefacts recorded by the user in the session file; failures stop the walk, no gate is bent to get past them. | Automating the live proof (rejected — the user's one-word directive; the automation invariant stays fail-closed); dispatching harness-driven Stripe calls (rejected — automation absence is not a gap to close, it is the ruling's point). |
+
+## Durable-pg evidence (2026-11-17) — appended by addition; nothing above is rewritten
+
+**User ruling enforced (2026-11-17, in-session): "the mint must be proven live on the durable pg not just pgtest."** Scope of this lane: apply the committed migration chain — including `000052_market_catalogue` and `000053_price_overrides_extend` — to a DEDICATED scratch database on the durable cluster (5432, Percona Server for PostgreSQL 18.6.1), capture round-trip evidence, then DESTROY the venue. Never the production `app` / `csprng` database. Nothing committed by this lane touched Stripe, the relay, or any runtime path.
+
+**Venue (provisioned → used → destroyed):** role `csprngtest_market_daraems` (LOGIN NOSUPERUSER NOBYPASSRLS, no CREATEDB) owning database `csprngtest_market_daraems` on `localhost:5432`; provisioned exit 0 via the sanctioned `apps/core/scripts/provision-rls-venue.sh` with `CSPRNG_RLS_TEST_ROLE=csprngtest_market_daraems CSPRNG_RLS_TEST_DATABASE=csprngtest_market_daraems`. Created, not found; `btree_gist` 1.8 installed by the database owner. No reserved name was used (`csprng`, `csprngtest`, `postgres`, `temporal`, `temporal_visibility`, `tenant_audit`, `csprngtest_app` all untouched).
+
+**Command invocations (verbatim):**
+
+```
+CSPRNG_RLS_TEST_ROLE=csprngtest_market_daraems CSPRNG_RLS_TEST_DATABASE=csprngtest_market_daraems \
+  bash apps/core/scripts/provision-rls-venue.sh
+# → exit 0; "role ... CREATED", "database ... CREATED", "extension btree_gist INSTALLED (1.8, installed by the database owner)"
+
+cd apps/core
+DATABASE_URL='postgres://csprngtest_market_daraems@localhost:5432/csprngtest_market_daraems?sslmode=require&client_encoding=UTF8&app.current_tenant=00000000-0000-0000-0000-000000000000&app.is_b1_admin=true' \
+  go run ./cmd/migrate status --migrations-dir migrations   # 53 pending at cut
+DATABASE_URL='<same>' go run ./cmd/migrate up --migrations-dir migrations
+```
+
+The GUCs (`app.current_tenant=uuid.Nil`, `app.is_b1_admin=true`) ride the DSN query string exactly as the RLS harness's `rlsChainDSN` attaches them; `cmd/migrate` is the sanctioned CLI (pgx, no pgdriver encoding gate — TKT-233). The `status` dry-run printed `pending (53)` including `000052_market_catalogue` and `000053_price_overrides_extend` at the tail, exit 0.
+
+**Chain-apply outcome — one real failure, one remediation, then clean:**
+
+- Attempt 1 (before the `vector` extension existed in the venue): `migrate up: 000032: up: ERROR: type "vector" does not exist (SQLSTATE 42704)`, exit 1. `000001`–`000031` had applied; MarkAppliedOnSuccess recorded only the successes, so no false ledger rows. The committed chain carries **no** `CREATE EXTENSION vector` of its own — on pgtest, `vector` arrives from template1 at initdb; the sanctioned provision script installs only `btree_gist`.
+- Remediation (venue-scoped superuser moment, mirroring the pgtest initdb superuser beat; NO other database touched): `CREATE EXTENSION IF NOT EXISTS vector` issued as `csprng` against `csprngtest_market_daraems` only → `vector 0.8.6`, after measuring `pg_available_extension_versions` (`vector 0.8.6 superuser=t trusted=f`; `age 1.8.0 superuser=t trusted=f` — both untrusted, so the NOSUPERUSER venue role cannot install them itself; `btree_gist` was the only role-installable extension).
+- Attempt 2: `applied 22 migration(s): + 000032_provider_embeddings … + 000052_market_catalogue + 000053_price_overrides_extend`, exit 0. `migrate status` after: `pending (0)`, `schema_migrations` count = 53, ledger head `000053`, `000052`, `000051`, `000050`; ledger columns are exactly `id, name, group_id, migrated_at`. Re-apply is not required (clean single-pass ledger).
+
+**SELECT outputs (verbatim):**
+
+```
+### market_template rows
+       key        | type |  persona
+------------------+------+-----------
+ consumer-basic   | plan | consumer
+ consumer-premium | plan | consumer
+ consumer-pro     | plan | consumer
+ free             | plan | universal
+ guardian-family  | plan | guardian
+ guardian-solo    | plan | guardian
+ org-scale        | plan | org
+ org-starter      | plan | org
+ org-team         | plan | org
+ provider-basic   | plan | provider
+ provider-premium | plan | provider
+ provider-pro     | plan | provider
+(12 rows)
+```
+`SELECT count(*) FROM public.market_template` → `12`.  `price_present` is `false` for every seeded row (constant-false by the value-free law).
+
+```
+### mint_outbox count
+0
+### mint_outbox columns
+  column_name  |        data_type         | is_nullable |  column_default
+---------------+--------------------------+-------------+------------------
+ id            | uuid                     | NO          | gen_random_uuid()
+ subject       | text                     | NO          |
+ payload       | jsonb                    | NO          |
+ snapshot_uuid | uuid                     | NO          |
+ pub_at        | timestamp with time zone | YES         |
+ created_at    | timestamp with time zone | NO          | now()
+```
+`mint_outbox_snapshot_uuid_key` UNIQUE present (`u`); PK `mint_outbox_pkey`.
+
+```
+### price_changes columns
+    column_name    |        data_type         | is_nullable |  column_default
+-------------------+--------------------------+-------------+------------------
+ id                | uuid                     | NO          | gen_random_uuid()
+ snapshot_id       | uuid                     | NO          |
+ rung_key          | text                     | NO          |
+ verdict           | text                     | NO          |
+ policy_version    | text                     | NO          |
+ created_at        | timestamp with time zone | NO          | now()
+ unit_amount_minor | integer                  | YES         |
+ currency          | text                     | YES         |
+ interval          | text                     | YES         |
+```
+`tenant_template.price_changes` carries the `000053` Option A override cells (`unit_amount_minor` / `currency` / `interval`, all NULL at rest). `000052`'s REVOKE pair held: zero PUBLIC grants on `tenant_template.price_changes` at measurement time.
+
+```
+### mint_dedup_ledger columns
+  column_name  |        data_type         | is_nullable | column_default
+---------------+--------------------------+-------------+------------------
+ snapshot_uuid | uuid                     | NO          |
+ kind          | text                     | NO          |
+ item_token    | text                     | NO          |
+ digest        | text                     | YES         |
+ created_at    | timestamp with time zone | NO          | now()
+```
+Composite PK `mint_dedup_ledger_pkey` over `(snapshot_uuid, kind, item_token)` confirmed in `pg_constraint`.
+
+**Grants sanity for the venue role** (`information_schema.role_table_grants` + `has_table_privilege`): the owner role held SELECT/INSERT/UPDATE/DELETE/REFERENCES/TRIGGER/TRUNCATE on all four carrier objects (owner posture, expected); `PUBLIC` held nothing on `tenant_template.price_changes`. The role could read all four objects during evidence capture.
+
+**PG version:** `PostgreSQL 18.6 - Percona Server for PostgreSQL 18.6.1 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-13), 64-bit`. Server is SQL_ASCII-encoded (as on this cluster); `client_encoding=UTF8` rode the DSN — pgx serves it, `cmd/migrate` works here (TKT-233).
+
+**Pair SHAs:** `000052_market_catalogue` — `eebb7aa61ea51215175bc67363c2a381214e66bb` (`eebb7aa61 feat(core): market catalogue stage a data tier pair`); `000053_price_overrides_extend` — `9d69b1494f6466b08a63b5a0d26dec3a61cd0f33` (`9d69b1494 feat(core): market catalogue 000053 override carrier extend`).
+
+**RLS-suite caveat (explicit):** `apps/core/internal/db/rls_integration_test.go` was NOT run against this venue. Its harness derives a per-package database (`csprngtest_db`) via `testvenue.MustDropAndRecreate` on the base DSN's authority — on 5432 that would DROP/CREATE a second database outside the sanctioned dedicated venue, and the venue role holds no CREATEDB, so it fails loudly by design. The file was not edited. The chain was applied through `cmd/migrate` with both RLS GUCs preset — the same GUC discipline the harness uses — and all `000052`/`000053` facts above were verified by catalog reads, not by the harness. Isolation/RLS evidence at close still owes the 15432 venue or a sanctioned CREATEDB rehearsal, per existing pins; nothing here substitutes for it.
+
+**Destruction (2026-11-17, post-evidence):** `pg_stat_activity` for the venue showed 0 rows before teardown; `DROP DATABASE IF EXISTS csprngtest_market_daraems` → `DROP DATABASE` (exit 0); `DROP ROLE IF EXISTS csprngtest_market_daraems` → `DROP ROLE` (exit 0); post-drop counts: `pg_database` for that name = 0, `pg_roles` for that name = 0. `\l` after teardown lists only `csprng`, `csprngtest_app` (pre-existing nx-gate venue, untouched), `postgres`, `template0`, `template1`, `temporal`, `temporal_visibility`, `tenant_audit`. The per-venue `vector`/`btree_gist` installs died with the database; nothing was installed cluster-wide. Venue is gone; residual state is zero.
+
+**What this does and does not prove:** the committed chain applies end-to-end on the durable cluster including the TKT-316n Stage A/B pairs — the 12-row catalogue carrier exists at rest on durable pg, `mint_outbox` exists empty, `price_changes` carries the 000053 override cells, the dedup ledger composite PK is live. It does NOT exercise the mint, the relay, any Stripe call, or any runtime path; zero network artefacts were created; the Free-row `persona='universal'` fork, the Stage C wiring, and the manual live proof all remain owed to the dispatched lanes and the user's walk (`docs/runbooks/market-catalog-live-proof.md`). A "live mint" claim is NOT enabled by this evidence alone.
