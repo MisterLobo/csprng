@@ -7,14 +7,10 @@
  *   PUBLIC half as `application/octet-stream` DER bytes verbatim
  *   (DER SPKI — WebCrypto-compatible). The HTTP carrier resolves no JSON
  *   envelope, echoes no kid, no tenant id, and no base64 wrapper — the
- *   browser consumes the raw DER bytes and nothing else. `WrapPubkeyResp`
- *   below is the PINNED contract type from the dispatch brief; at this
- *   HEAD no HTTP byte on the pubkey path matches it, and nothing in this
- *   lane constructs one. It ships as the pinned seam for the dispatch
- *   ruling that trues the pubkey envelope byte-shape (or formally
- *   strikes the pin); until that ruling lands, the served reality is the
- *   DER ArrayBuffer from `fetch`, documented at the fetch site in the
- *   page module.
+ *   browser consumes the raw DER bytes and nothing else. The dispatch
+ *   true-or-strike ruling (2026-11-18, option "land what you think
+ *   right") formally strikes the `WrapPubkeyResp` seam — this lane never
+ *   constructs one and no byte on the pubkey path matches that check.
  * - POST `/v1/tenants/{slug}/stripe/market-wrap` accepts EXACTLY
  *   `{ct, wrap_kid}` with `ct` base64 in JSON (the edge decodes with
  *   `Convert.FromBase64String`; `ct` is the RSA-OAEP-SHA256 ciphertext —
@@ -39,33 +35,8 @@ export interface WrapBody {
   wrap_kid: string;
 }
 
-/** The 200-accept envelope. Verdict is the HTTP status alone. */
-export interface WrapPostResp {
-  wrapped: boolean;
-}
-
 /** The value `computeWrap` returns — a ready-to-POST opaque cell. */
 export interface WrapResult {
   ct: string;
   wrap_kid: string;
-}
-
-/**
- * The dispatch-pinned pubkey envelope type. Struck — exported,
- * unconstructed, as the pinned seam only.
- *
- * Trued to the current wire (2026-11-18): the pubkey endpoint serves
- * `application/octet-stream` DER SPKI bytes and carries none of these
- * fields. This interface was pinned by the TKT-316r dispatch brief as the
- * pubkey contract byte-exact against `73bb0c8dc`; the truth at HEAD is
- * that no HTTP byte on the pubkey path matches it, and no code path in
- * this lane parses, fabricates, or logs `tenant_id`, `pk_der_b64`, or
- * `kid`. The page module documents at the fetch site that the `DER
- * ArrayBuffer` is the real byte shape; the true-or-strike ruling remains
- * owed by dispatch. Nothing here invents a carrier that does not exist.
- */
-export interface WrapPubkeyResp {
-  tenant_id: string;
-  pk_der_b64: string;
-  kid: string;
 }
