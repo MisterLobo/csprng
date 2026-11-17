@@ -14,6 +14,17 @@
  * check runs server-side on commit — the client never revalidates in lieu of
  * the server and never claims a below-floor attempt as saved.
  *
+ * Amount inputs read USD dollars (`type="text"`, `inputMode="decimal"`): the
+ * onChange filter `/^\d*\.?\d{0,2}$/` refuses free text, minus signs and
+ * stray symbols outright, and clipboard paste flows through the same filter.
+ * On blur the display normalizes to exactly two decimals ("44" → "44.00",
+ * ".5" → "0.50"). An empty value is "not yet entered" — legal here, blocked
+ * at Save with the inline note. The `[0, 2147483647]` minor-units bound is
+ * enforced by the react-hook-form `validate` rule (`useForm({ mode:
+ * 'onBlur' })`) and re-checked at Save; on submit the dollar string is
+ * converted to integer minor units by string math (never float arithmetic).
+ * react-hook-form is the only validation library (never a second one).
+ *
  * One POST per Save click: `saveMarketCatalog(slug, batch, idempotencyKey)`
  * under the tenant-admin session cookie (never an `Authorization` header).
  * One save intent = one `snapshot_id` + one idempotency key, both minted with
@@ -32,6 +43,7 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { Controller, useForm } from 'react-hook-form';
 import {
   tenantJourneyApi,
   JourneyApiError,
@@ -98,28 +110,102 @@ const DEFAULT_INCLUDED: ReadonlySet<string> = new Set([
   'org-starter',
 ]);
 
-/** USD minor units: integer digits only. Never stripped, never coerced. */
-const AMOUNT_PATTERN = /^-?\d+$/;
+/** Closed integer bound for `unit_amount_minor` — INTEGER upper range. */
+const AMOUNT_MINOR_MAX = 2147483647;
 
-interface RowState {
-  included: boolean;
-  interval: MarketCatalogInterval;
-  amount: string;
-  /** Client-side-only marker: the input does not parse as an integer. */
-  invalid: boolean;
-}
+/**
+ * Dollar-draft grammar: digits, at most one `.`, at most two decimals.
+ * This is the WHOLE admitted alphabet — no minus, no exponents, no symbols.
+ */
+const DOLLAR_DRAFT = /^\d*\.?\d{0,2}$/;
 
-function initialRows(): Record<MarketCatalogRungKey, RowState> {
-  const out = {} as Record<MarketCatalogRungKey, RowState>;
-  for (const key of ROW_ORDER) {
-    out[key] = {
-      included: DEFAULT_INCLUDED.has(key),
-      interval: MARKET_CATALOG_INTERVAL_MONTH,
-      amount: '',
-      invalid: false,
-    };
+/**
+ * Character filter enforced in onChange: refuses everything outside the
+ * dollar-draft alphabet, caps decimals at two, keeps only the first `.`.
+ * One pass over the raw string — paste lands here too.
+ */
+function filterDollarDraft(raw: string): string {
+  let out = '';
+  let dotSeen = false;
+  let decimals = 0;
+  for (const ch of raw) {
+    if (ch >= '0' && ch <= '9') {
+      if (!dotSeen) {
+        out += ch;
+        continue;
+      }
+      if (decimals < 2) {
+        out += ch;
+        decimals += 1;
+      }
+      // A third decimal is refused — never silently rounded mid-typing.
+      continue;
+    }
+    if (ch === '.' && !dotSeen) {
+      dotSeen = true;
+      out += '.';
+    }
+    // Anything else (letters, minus, symbols) is refused outright.
   }
   return out;
+}
+
+/**
+ * Display normalization on blur — the input renders exactly two decimals.
+ * String math only; `''` stays `''` ("not yet entered"). Anything the filter
+ * could not admit is returned verbatim (never silently rewritten).
+ */
+function normalizeDollarDraft(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === '') return '';
+  const match = /^(\d*)(?:\.(\d{0,2}))?$/.exec(trimmed);
+  if (!match) return raw;
+  const intClean = (match[1] ?? '').replace(/^0+/, '') || '0';
+  const fracClean = (match[2] ?? '').padEnd(2, '0');
+  return `${intClean}.${fracClean}`;
+}
+
+/**
+ * The single dollars→minor-units converter (string math, never float
+ * artifacts): "44" → 4400, "44.5" → 4450, ".5" → 50, "0.50" → 50.
+ * Returns `null` for empty, unparseable, non-safe or out-of-bound input —
+ * callers fail closed (never NaN on the wire).
+ */
+function parseDollarToMinor(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!DOLLAR_DRAFT.test(trimmed) || trimmed === '') return null;
+  const match = /^(\d*)(?:\.(\d{0,2}))?$/.exec(trimmed);
+  if (!match) return null;
+  const intClean = (match[1] ?? '').replace(/^0+/, '') || '0';
+  const fracClean = (match[2] ?? '').padEnd(2, '0');
+  const whole = Number.parseInt(intClean, 10);
+  const frac = Number.parseInt(fracClean, 10);
+  const minor = whole * 100 + frac;
+  if (!Number.isSafeInteger(minor) || minor > AMOUNT_MINOR_MAX) return null;
+  return minor;
+}
+
+interface RowFormValues {
+  amount: string;
+  interval: MarketCatalogInterval;
+  inclusive: boolean;
+}
+
+interface MarketCatalogFormValues {
+  rows: Record<MarketCatalogRungKey, RowFormValues>;
+  persona: FreePersona;
+}
+
+function initialFormValues(): MarketCatalogFormValues {
+  const rows = {} as Record<MarketCatalogRungKey, RowFormValues>;
+  for (const key of ROW_ORDER) {
+    rows[key] = {
+      amount: '',
+      interval: MARKET_CATALOG_INTERVAL_MONTH,
+      inclusive: DEFAULT_INCLUDED.has(key),
+    };
+  }
+  return { rows, persona: 'consumer' };
 }
 
 interface SaveIntent {
@@ -163,12 +249,26 @@ function floorHint(key: MarketCatalogRungKey): string {
   return `floor $${(monthly / 100).toFixed(2)}/mo · $${(annual / 100).toFixed(2)}/yr`;
 }
 
-/** Integer parse of the raw input; `null` when not a plain integer. */
-function parseUnitAmountMinor(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!AMOUNT_PATTERN.test(trimmed)) return null;
-  const value = Number.parseInt(trimmed, 10);
-  return Number.isSafeInteger(value) ? value : null;
+/**
+ * react-hook-form `validate` rule for an amount field. Empty is "not yet
+ * entered" — legal here (never blocked at blur); the Save-time gate blocks it
+ * with the inline note. Excluded rows are never saved, so they never block
+ * the submit either. The `[0, 2147483647]` minor-units bound and the
+ * dollar-draft grammar are enforced here; the floor is the server's call,
+ * never re-checked.
+ */
+function amountValidate(
+  key: MarketCatalogRungKey,
+): (value: string, values: MarketCatalogFormValues) => true | string {
+  return (value, values) => {
+    if (!values.rows[key].inclusive) return true;
+    const trimmed = value.trim();
+    if (trimmed === '') return true;
+    if (parseDollarToMinor(trimmed) === null) {
+      return 'Enter an amount in USD, up to two decimals — e.g. 5.00 = $5.00.';
+    }
+    return true;
+  };
 }
 
 /** Derived static cohort chip from the rung key prefix — never a select. */
@@ -240,14 +340,27 @@ function MarketCatalogInner() {
   const [tenant, setTenant] = useState<TenantDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [rows, setRows] = useState<Record<MarketCatalogRungKey, RowState>>(() =>
-    initialRows(),
-  );
-  const [freePersona, setFreePersona] = useState<FreePersona>('consumer');
   const [intent, setIntent] = useState<SaveIntent | null>(null);
   const [saving, setSaving] = useState(false);
   const [refusal, setRefusal] = useState<RefusalState | null>(null);
   const [receipt, setReceipt] = useState<{ snapshotId: string } | null>(null);
+
+  const {
+    register,
+    control,
+    handleSubmit,
+    watch,
+    reset,
+    getValues,
+    setError: setFieldError,
+    formState: { errors },
+  } = useForm<MarketCatalogFormValues>({
+    mode: 'onBlur',
+    defaultValues: initialFormValues(),
+  });
+  const rowValues = watch('rows');
+  const freePersona = watch('persona');
+  const personaRefused = freePersona === 'guardian' || freePersona === 'org';
 
   const heroRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef(new Map<string, HTMLTableRowElement>());
@@ -303,104 +416,111 @@ function MarketCatalogInner() {
   );
 
   const includedCount = ROW_ORDER.reduce(
-    (count, key) => count + (rows[key].included ? 1 : 0),
+    (count, key) => count + (rowValues[key].inclusive ? 1 : 0),
     0,
   );
 
-  const updateRow = useCallback(
-    (key: MarketCatalogRungKey, patch: Partial<RowState>) => {
-      setRows((current) => ({
-        ...current,
-        [key]: { ...current[key], ...patch },
-      }));
-    },
-    [],
-  );
+  const onSave = useCallback(
+    async (values: MarketCatalogFormValues) => {
+      if (saving) return; // Double-click guard — one POST per click, never two.
+      const included = ROW_ORDER.filter((key) => values.rows[key].inclusive);
+      if (included.length === 0) return; // Never fires a server call with zero rows.
 
-  const onAmountBlur = useCallback(
-    (key: MarketCatalogRungKey) => {
-      const raw = rows[key].amount;
-      // An empty amount is "not yet entered" — blocked at Save time, never here.
-      updateRow(key, {
-        invalid: raw.trim().length > 0 && parseUnitAmountMinor(raw) === null,
-      });
-    },
-    [rows, updateRow],
-  );
-
-  const onSave = useCallback(async () => {
-    if (saving) return; // Double-click guard — one POST per click, never two.
-    const included = ROW_ORDER.filter((key) => rows[key].included);
-    if (included.length === 0) return; // Never fires a server call with zero rows.
-
-    // Wire-shape gate only (integer minor units). Floors are the server's call.
-    const invalidKeys = included.filter(
-      (key) =>
-        key !== 'free' && parseUnitAmountMinor(rows[key].amount) === null,
-    );
-    if (invalidKeys.length > 0) {
-      setRows((current) => {
-        const next = { ...current };
-        for (const key of invalidKeys)
-          next[key] = { ...next[key], invalid: true };
-        return next;
-      });
-      const first = invalidKeys[0];
-      document.getElementById(`amount-${first}`)?.focus();
-      return;
-    }
-
-    const activeIntent = intent ?? mintSaveIntent();
-    if (!intent) setIntent(activeIntent);
-
-    setSaving(true);
-    setRefusal(null);
-    try {
-      const batch = {
-        snapshot_id: activeIntent.snapshotId,
-        items: included.map((key) => ({
-          rung_key: key,
-          interval:
-            key === 'free' ? MARKET_CATALOG_INTERVAL_MONTH : rows[key].interval,
-          unit_amount_minor:
-            key === 'free' ? 0 : (parseUnitAmountMinor(rows[key].amount) ?? 0),
-          currency: MARKET_CATALOG_CURRENCY_USD,
-        })),
-      };
-      const res = await tenantJourneyApi.saveMarketCatalog(
-        slug,
-        batch,
-        activeIntent.idempotencyKey,
+      // Empty/unparseable paid rows — "not yet entered" — blocked at Save
+      // here, with the inline note. Floors are the server's call, never
+      // re-checked.
+      const invalidKeys = included.filter(
+        (key) =>
+          key !== 'free' &&
+          parseDollarToMinor(values.rows[key].amount) === null,
       );
-      if (res.accepted) {
-        setReceipt({ snapshotId: res.snapshot_id });
+      if (invalidKeys.length > 0) {
+        for (const key of invalidKeys) {
+          setFieldError(`rows.${key}.amount`, {
+            type: 'validate',
+            message:
+              'Enter an amount in USD, up to two decimals — e.g. 5.00 = $5.00.',
+          });
+        }
+        document.getElementById(`amount-${invalidKeys[0]}`)?.focus();
         return;
       }
-      setRefusal({
-        refusalClass: res.refusal_class ?? 'transport',
-        ...(res.failed_rung ? { failedRung: res.failed_rung } : {}),
-      });
-    } catch (err) {
-      const handled = handleTenantJourneyError(err, router);
-      if (handled.outcome === 'redirect') return;
-      setRefusal({
-        refusalClass: err instanceof JourneyApiError ? err.code : 'transport',
-        ...(err instanceof JourneyApiError && err.failed_rung
-          ? { failedRung: err.failed_rung }
-          : {}),
-      });
-    } finally {
-      setSaving(false);
-    }
-  }, [saving, rows, intent, slug, router]);
+
+      const activeIntent = intent ?? mintSaveIntent();
+      if (!intent) setIntent(activeIntent);
+
+      setSaving(true);
+      setRefusal(null);
+      try {
+        const batch = {
+          snapshot_id: activeIntent.snapshotId,
+          items: included.map((key) => ({
+            rung_key: key,
+            interval:
+              key === 'free'
+                ? MARKET_CATALOG_INTERVAL_MONTH
+                : values.rows[key].interval,
+            unit_amount_minor:
+              key === 'free'
+                ? 0
+                : (parseDollarToMinor(values.rows[key].amount) ?? 0),
+            currency: MARKET_CATALOG_CURRENCY_USD,
+          })),
+        };
+        const res = await tenantJourneyApi.saveMarketCatalog(
+          slug,
+          batch,
+          activeIntent.idempotencyKey,
+        );
+        if (res.accepted) {
+          setReceipt({ snapshotId: res.snapshot_id });
+          return;
+        }
+        setRefusal({
+          refusalClass: res.refusal_class ?? 'transport',
+          ...(res.failed_rung ? { failedRung: res.failed_rung } : {}),
+        });
+      } catch (err) {
+        const handled = handleTenantJourneyError(err, router);
+        if (handled.outcome === 'redirect') return;
+        setRefusal({
+          refusalClass: err instanceof JourneyApiError ? err.code : 'transport',
+          ...(err instanceof JourneyApiError && err.failed_rung
+            ? { failedRung: err.failed_rung }
+            : {}),
+        });
+      } finally {
+        setSaving(false);
+      }
+    },
+    [saving, intent, slug, router, setFieldError],
+  );
+
+  // Out-of-range/garbage amounts never reach the wire; move focus to the
+  // first offending row instead (the inline note renders from formState).
+  const onInvalid = useCallback((submitErrors: typeof errors) => {
+    const first = ROW_ORDER.find(
+      (key) => key !== 'free' && submitErrors.rows?.[key]?.amount,
+    );
+    if (first) document.getElementById(`amount-${first}`)?.focus();
+  }, []);
 
   const onSaveAnother = useCallback(() => {
     setReceipt(null);
     setRefusal(null);
-    setRows(initialRows());
-    setFreePersona('consumer');
+    reset(initialFormValues());
     setIntent(mintSaveIntent()); // Fresh intent: new snapshot_id + idempotency key.
-  }, []);
+  }, [reset]);
+
+  // One gate for the Save button: a zero-included save never even reaches
+  // validation (and never fires a request); otherwise RHF validates and
+  // routes to onSave (valid) or onInvalid.
+  const onSaveClick = useCallback(() => {
+    const current = getValues('rows');
+    const hasIncluded = ROW_ORDER.some((key) => current[key].inclusive);
+    if (!hasIncluded || saving) return;
+    void handleSubmit(onSave, onInvalid)();
+  }, [getValues, saving, handleSubmit, onSave, onInvalid]);
 
   if (receipt) {
     const id = receipt.snapshotId;
@@ -535,7 +655,7 @@ function MarketCatalogInner() {
                     </thead>
                     <tbody>
                       {ROW_ORDER.map((key) => {
-                        const row = rows[key];
+                        const row = rowValues[key];
                         const isFree = key === 'free';
                         const floorId = `floor-${key}`;
                         const floorMonthly =
@@ -544,11 +664,13 @@ function MarketCatalogInner() {
                           row.interval === MARKET_CATALOG_INTERVAL_YEAR
                             ? MARKET_CATALOG_ANNUAL_FLOOR_MINOR_UNITS[key]
                             : floorMonthly;
-                        const parsed = parseUnitAmountMinor(row.amount);
+                        const parsed = parseDollarToMinor(row.amount);
                         const belowFloor =
                           !isFree &&
                           parsed !== null &&
                           parsed < floorForInterval;
+                        const amountError = errors.rows?.[key]?.amount;
+                        const rowInvalid = amountError != null;
                         const failedRung =
                           refusal?.failedRung === key
                             ? refusal.refusalClass
@@ -556,7 +678,7 @@ function MarketCatalogInner() {
                         const amountDescribedBy = [
                           floorId,
                           belowFloor ? `below-floor-${key}` : null,
-                          row.invalid ? `amount-invalid-${key}` : null,
+                          rowInvalid ? `amount-invalid-${key}` : null,
                         ]
                           .filter(Boolean)
                           .join(' ');
@@ -580,12 +702,7 @@ function MarketCatalogInner() {
                                 className="h-[18px] w-[18px] cursor-pointer accent-brand"
                                 type="checkbox"
                                 id={`include-${key}`}
-                                checked={row.included}
-                                onChange={(event) =>
-                                  updateRow(key, {
-                                    included: event.target.checked,
-                                  })
-                                }
+                                {...register(`rows.${key}.inclusive`)}
                               />
                             </td>
                             <td className={cell}>
@@ -609,13 +726,12 @@ function MarketCatalogInner() {
                                   <select
                                     className={SELECT}
                                     id="persona-free"
-                                    value={freePersona}
-                                    aria-describedby="market-catalog-field-help market-free-marker"
-                                    onChange={(event) =>
-                                      setFreePersona(
-                                        event.target.value as FreePersona,
-                                      )
+                                    aria-describedby={
+                                      personaRefused
+                                        ? 'market-catalog-field-help market-free-marker'
+                                        : 'market-catalog-field-help'
                                     }
+                                    {...register('persona')}
                                   >
                                     {FREE_PERSONAS.map((persona) => (
                                       <option key={persona} value={persona}>
@@ -623,18 +739,15 @@ function MarketCatalogInner() {
                                       </option>
                                     ))}
                                   </select>
-                                  <span
-                                    className={INLINE_MARKER}
-                                    id="market-free-marker"
-                                  >
-                                    Free is refused for guardian and org
-                                    server-side — this row will not be saved.
-                                  </span>
-                                  <span className={LOCK_HINT}>
-                                    pinned inline marker — renders when
-                                    guardian|org is selected on the Free row
-                                    (default: consumer)
-                                  </span>
+                                  {personaRefused ? (
+                                    <span
+                                      className={INLINE_MARKER}
+                                      id="market-free-marker"
+                                    >
+                                      Free is refused for guardian and org
+                                      server-side — this row will not be saved.
+                                    </span>
+                                  ) : null}
                                 </>
                               ) : (
                                 (() => {
@@ -689,13 +802,7 @@ function MarketCatalogInner() {
                                   <select
                                     className={SELECT}
                                     id={`interval-${key}`}
-                                    value={row.interval}
-                                    onChange={(event) =>
-                                      updateRow(key, {
-                                        interval: event.target
-                                          .value as MarketCatalogInterval,
-                                      })
-                                    }
+                                    {...register(`rows.${key}.interval`)}
                                   >
                                     <option
                                       value={MARKET_CATALOG_INTERVAL_MONTH}
@@ -720,23 +827,16 @@ function MarketCatalogInner() {
                                   >
                                     Amount for free — disabled, always zero
                                   </label>
-                                  <div className="flex max-w-[140px] items-stretch">
-                                    <span
-                                      aria-hidden="true"
-                                      className="inline-flex items-center rounded-l-lg border border-r-0 border-slate-300 bg-slate-50 px-2.5 text-[13px] font-semibold text-slate-500"
-                                    >
-                                      $
-                                    </span>
-                                    <input
-                                      className="w-full rounded-l-none rounded-r-lg border border-slate-300 bg-slate-50 px-3 py-2 text-[13px] text-slate-500 disabled:cursor-not-allowed"
-                                      type="text"
-                                      inputMode="numeric"
-                                      id="amount-free"
-                                      value="0"
-                                      disabled
-                                      aria-describedby="floor-free"
-                                    />
-                                  </div>
+                                  <input
+                                    className="w-full max-w-[140px] rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-[13px] text-slate-500 disabled:cursor-not-allowed"
+                                    type="text"
+                                    inputMode="decimal"
+                                    id="amount-free"
+                                    value="0"
+                                    disabled
+                                    aria-describedby="floor-free"
+                                    readOnly
+                                  />
                                   <span className={LOCK_HINT}>
                                     locked to 0 — Free costs nothing
                                   </span>
@@ -747,45 +847,56 @@ function MarketCatalogInner() {
                                     className="sr-only"
                                     htmlFor={`amount-${key}`}
                                   >
-                                    Amount for {key} — USD minor units
+                                    Amount for {key} — USD dollars
                                   </label>
-                                  <div className="flex max-w-[140px] items-stretch">
-                                    <span
-                                      aria-hidden="true"
-                                      className="inline-flex items-center rounded-l-lg border border-r-0 border-slate-300 bg-slate-50 px-2.5 text-[13px] font-semibold text-slate-500"
-                                    >
-                                      $
-                                    </span>
-                                    <input
-                                      className={`w-full rounded-l-none rounded-r-lg border bg-white px-3 py-2 text-[13px] text-slate-800 ${
-                                        belowFloor || row.invalid
-                                          ? 'border-2 border-red-500'
-                                          : 'border-slate-300'
-                                      }`}
-                                      type="text"
-                                      inputMode="decimal"
-                                      id={`amount-${key}`}
-                                      value={row.amount}
-                                      aria-describedby={amountDescribedBy}
-                                      aria-invalid={
-                                        row.invalid || belowFloor || undefined
-                                      }
-                                      onChange={(event) =>
-                                        updateRow(key, {
-                                          amount: event.target.value,
-                                          invalid: false,
-                                        })
-                                      }
-                                      onBlur={() => onAmountBlur(key)}
-                                    />
-                                  </div>
-                                  {row.invalid ? (
+                                  <Controller
+                                    control={control}
+                                    name={`rows.${key}.amount`}
+                                    rules={{
+                                      validate: amountValidate(key),
+                                    }}
+                                    render={({ field }) => (
+                                      <input
+                                        {...field}
+                                        className={`w-full max-w-[140px] rounded-lg border bg-white px-3 py-2 text-[13px] text-slate-800 ${
+                                          belowFloor || rowInvalid
+                                            ? 'border-2 border-red-500'
+                                            : 'border-slate-300'
+                                        }`}
+                                        type="text"
+                                        inputMode="decimal"
+                                        id={`amount-${key}`}
+                                        aria-describedby={amountDescribedBy}
+                                        aria-invalid={
+                                          rowInvalid || belowFloor || undefined
+                                        }
+                                        onChange={(event) =>
+                                          field.onChange(
+                                            filterDollarDraft(
+                                              event.target.value,
+                                            ),
+                                          )
+                                        }
+                                        onBlur={() => {
+                                          field.onBlur();
+                                          const current = field.value.trim();
+                                          if (current === '') return;
+                                          const normalized =
+                                            normalizeDollarDraft(current);
+                                          if (normalized !== field.value) {
+                                            field.onChange(normalized);
+                                          }
+                                        }}
+                                      />
+                                    )}
+                                  />
+                                  {rowInvalid ? (
                                     <span
                                       className={BELOW_FLOOR_MARKER}
                                       id={`amount-invalid-${key}`}
                                     >
-                                      Enter a whole number of cents (minor
-                                      units) — e.g. 500 = $5.00.
+                                      Enter an amount in USD, up to two decimals
+                                      — e.g. 5.00 = $5.00.
                                     </span>
                                   ) : null}
                                   {belowFloor && parsed !== null ? (
@@ -837,8 +948,9 @@ function MarketCatalogInner() {
                   rule). Nothing bills until you save.
                 </p>
                 <p className="m-0 mb-1.5">
-                  <strong>Amounts.</strong> USD, integer minor units (cents):
-                  500 = $5.00. Paid rows start empty; Free is locked to 0.
+                  <strong>Amounts.</strong> USD dollars — two decimals max: 5.00
+                  = $5.00 (sent to the server as 500 minor units). Paid rows
+                  start empty; Free is locked to 0.
                 </p>
                 <p className="m-0 mb-1.5">
                   <strong>Free refusal rule.</strong> Free is refused for
@@ -872,9 +984,7 @@ function MarketCatalogInner() {
                   type="button"
                   className={`${wzBtn} ${wzBtnPrimary}`}
                   disabled={includedCount === 0 || saving}
-                  onClick={() => {
-                    void onSave();
-                  }}
+                  onClick={onSaveClick}
                 >
                   {saving ? 'Saving…' : 'Save catalogue snapshot'}
                 </button>

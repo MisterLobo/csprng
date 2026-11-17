@@ -9,7 +9,7 @@
  * with the per-row failed_rung marker. Enforcement lives at the server;
  * nothing here re-implements it.
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const mockSearch = 'slug=demo-org';
 const mockRouter = { push: jest.fn() };
@@ -103,11 +103,14 @@ async function renderAndLoad(saveHandler: () => Response) {
   return calls;
 }
 
-/** Fill the three default-included paid rows with a valid minor-unit int. */
+/**
+ * Fill the three default-included paid rows with a valid USD-dollar draft —
+ * "5.00" = 500 minor units (the consumer-basic floor).
+ */
 function fillDefaultPaidAmounts() {
   for (const key of ['consumer-basic', 'provider-pro', 'org-starter']) {
     fireEvent.change(screen.getByLabelText(new RegExp(`Amount for ${key}`)), {
-      target: { value: '500' },
+      target: { value: '5.00' },
     });
   }
 }
@@ -211,4 +214,248 @@ test('in-band refusal renders the hero note and the per-row failed_rung marker; 
   );
   expect(screen.getByRole('table')).toBeDefined();
   expect(screen.getAllByText('floor_escalation').length).toBeGreaterThan(0);
+});
+
+// ---------------------------------------------------------------------------
+// E-pins demanded by the QA-stage review (frontend-lead verdict 2026-11-17,
+// criterion E — session ses_e16e8e84fffeyj9E9A34at3tYZ). TKT-316q.
+// ---------------------------------------------------------------------------
+
+describe('B1 — guardian/org Free inline marker (byte-string pin)', () => {
+  const MARKER =
+    'Free is refused for guardian and org server-side — this row will not be saved.';
+
+  test('renders for guardian and org; disappears for consumer and universal', async () => {
+    await renderAndLoad(() =>
+      jsonResponse(200, { accepted: true, snapshot_id: SNAPSHOT_ID }),
+    );
+    const persona = screen.getByLabelText(/Persona for free/);
+    // Default persona is consumer — marker absent.
+    expect(screen.queryByText(MARKER)).toBeNull();
+    for (const value of ['guardian', 'org']) {
+      fireEvent.change(persona, { target: { value } });
+      const marker = screen.getByText(MARKER);
+      expect(marker.id).toBe('market-free-marker');
+    }
+    for (const value of ['consumer', 'universal']) {
+      fireEvent.change(persona, { target: { value } });
+      expect(screen.queryByText(MARKER)).toBeNull();
+    }
+    // Selection back to guardian — renders again (re-armed pin).
+    fireEvent.change(persona, { target: { value: 'guardian' } });
+    expect(screen.getByText(MARKER)).toBeDefined();
+  });
+});
+
+describe('B2 — AC3 determinism: identical state renders byte-identical output', () => {
+  async function renderRefusalFlow() {
+    const calls = installJourneyFetch(() =>
+      jsonResponse(200, {
+        accepted: false,
+        snapshot_id: SNAPSHOT_ID,
+        refusal_class: 'floor_escalation',
+        failed_rung: 'consumer-basic',
+      }),
+    );
+    const utils = render(<MarketCatalogPage />);
+    await screen.findByText('Save catalogue snapshot');
+    fillDefaultPaidAmounts();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Save catalogue snapshot' }),
+    );
+    await screen.findByRole('alert');
+    const snapshot = {
+      table: screen.getByRole('table').innerHTML,
+      hero: document.getElementById('market-catalog-refusal-hero')?.textContent,
+      posts: saveCalls(calls).length,
+    };
+    utils.unmount();
+    return snapshot;
+  }
+
+  test('byte-identical row contents and identical refusal hero across two runs', async () => {
+    const first = await renderRefusalFlow();
+    const second = await renderRefusalFlow();
+    expect(first.table).toBe(second.table);
+    expect(first.hero).toBe(second.hero);
+    expect(first.posts).toBe(1);
+    expect(second.posts).toBe(1);
+  });
+});
+
+describe('B3 — below-floor submits and is server-refused (floor_escalation pin)', () => {
+  test('below-floor marker renders (token + sentence), one POST fires, refusal hero renders and takes focus', async () => {
+    const calls = await renderAndLoad(() =>
+      jsonResponse(200, {
+        accepted: false,
+        snapshot_id: SNAPSHOT_ID,
+        refusal_class: 'floor_escalation',
+        failed_rung: 'consumer-basic',
+      }),
+    );
+    // consumer-basic floor is $5.00; 1.00 (= 100 minor units) is below it.
+    // The client never revalidates in lieu of the server — the POST goes out (AC2).
+    fireEvent.change(screen.getByLabelText(/Amount for consumer-basic/), {
+      target: { value: '1.00' },
+    });
+    for (const [key, value] of [
+      ['provider-pro', '15.00'],
+      ['org-starter', '49.00'],
+    ]) {
+      fireEvent.change(screen.getByLabelText(new RegExp(`Amount for ${key}`)), {
+        target: { value },
+      });
+    }
+    const belowFloor = document.getElementById('below-floor-consumer-basic');
+    expect(belowFloor).not.toBeNull();
+    expect(belowFloor?.textContent).toContain('floor_escalation');
+    expect(belowFloor?.textContent).toContain('100 is below the floor');
+    expect(belowFloor?.textContent).toContain(
+      'the server will refuse this row on save',
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Save catalogue snapshot' }),
+    );
+    // handleSubmit validates asynchronously — wait for the refusal hero first.
+    const hero = await screen.findByRole('alert');
+    const posts = saveCalls(calls);
+    expect(posts).toHaveLength(1);
+    const body = JSON.parse(String(posts[0][1]?.body));
+    expect(
+      body.items.find(
+        (item: { rung_key: string }) => item.rung_key === 'consumer-basic',
+      ),
+    ).toEqual({
+      rung_key: 'consumer-basic',
+      interval: 'month',
+      unit_amount_minor: 100,
+      currency: 'USD',
+    });
+    expect(hero.id).toBe('market-catalog-refusal-hero');
+    expect(hero.textContent).toBe(
+      'Not saved — floor_escalation. Row: consumer-basic. Fix and save again — nothing was changed.',
+    );
+    // Scroll-defensive: focus lands on the hero note (tabIndex={-1}); the
+    // failed row scrollIntoView call stays feature-detected for jsdom.
+    expect(hero.getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement).toBe(hero);
+  });
+});
+
+describe('Save-time gate — empty paid amount (not yet entered)', () => {
+  test('empty included paid rows block the POST, render the existing inline note, and clear it on entry', async () => {
+    const calls = await renderAndLoad(() =>
+      jsonResponse(200, { accepted: true, snapshot_id: SNAPSHOT_ID }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Save catalogue snapshot' }),
+    );
+    await waitFor(() =>
+      expect(
+        document.getElementById('amount-invalid-consumer-basic'),
+      ).not.toBeNull(),
+    );
+    expect(saveCalls(calls)).toHaveLength(0);
+    const note = document.getElementById('amount-invalid-consumer-basic');
+    expect(note).not.toBeNull();
+    expect(note?.textContent).toContain('Enter an amount in USD');
+    expect(document.activeElement).toBe(
+      document.getElementById('amount-consumer-basic'),
+    );
+    fireEvent.change(screen.getByLabelText(/Amount for consumer-basic/), {
+      target: { value: '5.00' },
+    });
+    await waitFor(() =>
+      expect(
+        document.getElementById('amount-invalid-consumer-basic'),
+      ).toBeNull(),
+    );
+  });
+});
+
+describe('dollar-format amount input (inputMode=decimal pin)', () => {
+  test('type=text + decimal inputMode; the character filter refuses free text; paste flows through the same filter', async () => {
+    await renderAndLoad(() =>
+      jsonResponse(200, { accepted: true, snapshot_id: SNAPSHOT_ID }),
+    );
+    const input = screen.getByLabelText(/Amount for consumer-basic/);
+    expect(input).toHaveProperty('type', 'text');
+    expect(input).toHaveProperty('inputMode', 'decimal');
+    // Letters/symbols are refused in onChange…
+    fireEvent.change(input, { target: { value: 'a1b2$' } });
+    expect(input).toHaveProperty('value', '12');
+    // …the second decimal point is refused…
+    fireEvent.change(input, { target: { value: '12.9.8' } });
+    expect(input).toHaveProperty('value', '12.98');
+    // …and a third decimal digit is refused (never rounded mid-typing).
+    fireEvent.change(input, { target: { value: '12.987' } });
+    expect(input).toHaveProperty('value', '12.98');
+    // Paste payloads flow through the same filter.
+    fireEvent.change(input, { target: { value: '9x9.9.9' } });
+    expect(input).toHaveProperty('value', '99.99');
+    // Negatives remain untypeable.
+    fireEvent.change(input, { target: { value: '-5.00' } });
+    expect(input).toHaveProperty('value', '5.00');
+  });
+
+  test('on blur the display normalizes to exactly two decimals', async () => {
+    await renderAndLoad(() =>
+      jsonResponse(200, { accepted: true, snapshot_id: SNAPSHOT_ID }),
+    );
+    const input = screen.getByLabelText(/Amount for consumer-basic/);
+    const cases = [
+      ['44', '44.00'],
+      ['44.5', '44.50'],
+      ['44.', '44.00'],
+      ['.5', '0.50'],
+      ['4.25', '4.25'],
+    ];
+    for (const [typed, expected] of cases) {
+      fireEvent.change(input, { target: { value: typed } });
+      fireEvent.blur(input);
+      expect(input).toHaveProperty('value', expected);
+    }
+  });
+
+  test.each([
+    ['44', 4400],
+    ['44.5', 4450],
+    ['0.50', 50],
+    ['5.00', 500],
+    ['.5', 50],
+  ])(
+    'submit converts "%s" to %i integer minor units on the wire',
+    async (typed, minor) => {
+      const calls = await renderAndLoad(() =>
+        jsonResponse(200, { accepted: true, snapshot_id: SNAPSHOT_ID }),
+      );
+      fireEvent.change(screen.getByLabelText(/Amount for consumer-basic/), {
+        target: { value: typed },
+      });
+      // Leave other default-included paid rows at their 5.00 default.
+      fireEvent.change(screen.getByLabelText(/Amount for provider-pro/), {
+        target: { value: '5.00' },
+      });
+      fireEvent.change(screen.getByLabelText(/Amount for org-starter/), {
+        target: { value: '5.00' },
+      });
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Save catalogue snapshot' }),
+      );
+      await screen.findByRole('status');
+      const posts = saveCalls(calls);
+      expect(posts).toHaveLength(1);
+      const body = JSON.parse(String(posts[0][1]?.body));
+      expect(
+        body.items.find(
+          (item: { rung_key: string }) => item.rung_key === 'consumer-basic',
+        ),
+      ).toEqual({
+        rung_key: 'consumer-basic',
+        interval: 'month',
+        unit_amount_minor: minor,
+        currency: 'USD',
+      });
+    },
+  );
 });
