@@ -24,10 +24,14 @@ const (
 	PurposeAudit Purpose = "audit"
 	// PurposeBooking covers booking fields (slot metadata, notes).
 	PurposeBooking Purpose = "booking"
+	// PurposeMarket covers the tenant market restricted key (TKT-316s;
+	// S2 ruling 2026-11-18 — the market purpose KEK is enrolled by
+	// EnsurePerPurposeKeys like every other purpose).
+	PurposeMarket Purpose = "market"
 )
 
 // AllPurposes is the canonical purpose set, in declaration order.
-var AllPurposes = []Purpose{PurposeIdentity, PurposeStorage, PurposeAudit, PurposeBooking}
+var AllPurposes = []Purpose{PurposeIdentity, PurposeStorage, PurposeAudit, PurposeBooking, PurposeMarket}
 
 // ValidatePurpose reports whether p is a recognized purpose.
 func ValidatePurpose(p Purpose) error {

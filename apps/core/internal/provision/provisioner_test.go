@@ -319,9 +319,9 @@ func TestProvisionOpenBaoCreate(t *testing.T) {
 	if mounts != 1 {
 		t.Errorf("expected one mount-enable POST, got %d", mounts)
 	}
-	// TKT-124: one TRK create + one create per purpose (4 purposes).
-	if keyPosts != 5 {
-		t.Errorf("expected five key create POSTs (TRK + 4 purpose keys), got %d", keyPosts)
+	// TKT-124: one TRK create + one create per purpose (5 purposes).
+	if keyPosts != 6 {
+		t.Errorf("expected six key create POSTs (TRK + 5 purpose keys), got %d", keyPosts)
 	}
 }
 
@@ -378,12 +378,13 @@ func TestProvisionOpenBaoMountThenCreateOrder(t *testing.T) {
 	// /v1/<slug>/keys/<slug> — assert the exact paths (a nested /transit/
 	// segment routes nowhere and 404s). TKT-124: the TRK check/create is
 	// followed by one GET+POST per purpose key (identity, storage, audit,
-	// booking — openbao.AllPurposes order).
+	// booking, market — openbao.AllPurposes order).
 	want := []string{"POST /v1/sys/mounts/acme", "GET /v1/acme/keys/acme", "POST /v1/acme/keys/acme",
 		"GET /v1/acme/keys/acme-identity", "POST /v1/acme/keys/acme-identity",
 		"GET /v1/acme/keys/acme-storage", "POST /v1/acme/keys/acme-storage",
 		"GET /v1/acme/keys/acme-audit", "POST /v1/acme/keys/acme-audit",
-		"GET /v1/acme/keys/acme-booking", "POST /v1/acme/keys/acme-booking"}
+		"GET /v1/acme/keys/acme-booking", "POST /v1/acme/keys/acme-booking",
+		"GET /v1/acme/keys/acme-market", "POST /v1/acme/keys/acme-market"}
 	if len(calls) != len(want) {
 		t.Fatalf("calls = %v, want %v", calls, want)
 	}
@@ -415,7 +416,7 @@ func TestProvisionOpenBaoKeyPresentSkipsCreate(t *testing.T) {
 	// purpose-key checks still run (no keyless tenant on re-run).
 	want := []string{"POST /v1/sys/mounts/acme", "GET /v1/acme/keys/acme",
 		"GET /v1/acme/keys/acme-identity", "GET /v1/acme/keys/acme-storage",
-		"GET /v1/acme/keys/acme-audit", "GET /v1/acme/keys/acme-booking"}
+		"GET /v1/acme/keys/acme-audit", "GET /v1/acme/keys/acme-booking", "GET /v1/acme/keys/acme-market"}
 	if len(calls) != len(want) {
 		t.Fatalf("calls = %v, want %v (no TRK create when the key exists, purpose checks still run)", calls, want)
 	}
@@ -468,7 +469,7 @@ func TestProvisionOpenBaoMountAlreadyInUseIsIdempotent(t *testing.T) {
 		t.Errorf("mount 400 already-in-use + key GET 200 should succeed: %v", err)
 	}
 	// TKT-124: TRK check + one check per purpose key (all 200 here).
-	if keyGets != 5 {
+	if keyGets != 6 {
 		t.Errorf("expected key check to proceed after idempotent mount skip, key GETs = %d", keyGets)
 	}
 }
@@ -621,7 +622,7 @@ func TestProvisionOpenBaoLegacyPurposeKeyBodiesAreDerived(t *testing.T) {
 	if got := bodies["/v1/acme/keys/acme"]; got != "" {
 		t.Errorf("TRK create body = %q, want empty (historic shape)", got)
 	}
-	for _, purpose := range []string{"identity", "storage", "audit", "booking"} {
+	for _, purpose := range []string{"identity", "storage", "audit", "booking", "market"} {
 		got := bodies["/v1/acme/keys/acme-"+purpose]
 		if !strings.Contains(got, `"derived":true`) || !strings.Contains(got, "aes256-gcm96") {
 			t.Errorf("purpose %q create body = %q, want type aes256-gcm96 + derived=true", purpose, got)
@@ -664,8 +665,8 @@ func TestProvisionOpenBaoLegacyEnsuresPurposeKeysWhenTRKExists(t *testing.T) {
 	if trkPosts != 0 {
 		t.Errorf("TRK create POSTs = %d, want 0 (key pre-exists)", trkPosts)
 	}
-	if purposePosts != 4 {
-		t.Errorf("purpose create POSTs = %d, want 4 (no keyless tenant)", purposePosts)
+	if purposePosts != 5 {
+		t.Errorf("purpose create POSTs = %d, want 5 (no keyless tenant)", purposePosts)
 	}
 }
 
@@ -920,7 +921,8 @@ func TestProvisionOpenBaoTransitHTTPSPreservedEndToEnd(t *testing.T) {
 		"GET /v1/acme/keys/acme-identity", "POST /v1/acme/keys/acme-identity",
 		"GET /v1/acme/keys/acme-storage", "POST /v1/acme/keys/acme-storage",
 		"GET /v1/acme/keys/acme-audit", "POST /v1/acme/keys/acme-audit",
-		"GET /v1/acme/keys/acme-booking", "POST /v1/acme/keys/acme-booking"}
+		"GET /v1/acme/keys/acme-booking", "POST /v1/acme/keys/acme-booking",
+		"GET /v1/acme/keys/acme-market", "POST /v1/acme/keys/acme-market"}
 	if len(calls) != len(want) {
 		t.Fatalf("calls = %v, want %v", calls, want)
 	}
