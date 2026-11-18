@@ -33,6 +33,12 @@ public static class AdminEdgeServiceCollectionExtensions
         var options = AdminEdgeOptions.FromEnvironment();
         services.AddSingleton(options);
         services.AddSingleton<AdminSessionStore>();
+        // TKT-316o (M-Record-Side ruling 2026-11-18): the durable passport
+        // backing behind the augmented AdminSessionStore shape (M-Carrier
+        // ruling) — Postgres when CSPRNG_OPS_DATABASE_URL is set, the
+        // fail-closed unconfigured variant otherwise. Never an in-memory
+        // passport store.
+        services.AddSingleton(sp => PassportBackingFactory.Create(sp));
 
         services.AddCors(cors => cors.AddPolicy(CorsPolicyName, policy =>
             policy
@@ -83,4 +89,16 @@ public static class AdminEdgeServiceCollectionExtensions
         }
         return context.Connection.RemoteIpAddress?.ToString() ?? "anonymous";
     }
+}
+
+/// <summary>
+/// TKT-316o: builds the registered <see cref="IPassportBacking"/> from
+/// the environment (Postgres when the DSN is set; the fail-closed
+/// unconfigured variant otherwise). Separate holder so tests can
+/// replace the singleton wholesale (RemoveAll + AddSingleton fake).
+/// </summary>
+internal static class PassportBackingFactory
+{
+    internal static IPassportBacking Create(IServiceProvider sp) =>
+        PostgresPassportBacking.FromEnvironment(sp.GetRequiredService<ILoggerFactory>());
 }

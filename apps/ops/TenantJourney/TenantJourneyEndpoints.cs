@@ -111,6 +111,12 @@ public static class TenantJourneyEndpoints
         endpoints.MapGet("/v1/invitations/{token}", GetInvitationView);
         endpoints.MapPost("/v1/invitations/{token}/accept", AcceptInvitation);
         endpoints.MapPost("/v1/invitations/{token}/decline", DeclineInvitation);
+        // TKT-316o: the wizard-render refresh seam — EVERY authentic
+        // wizard page render refreshes the passport TTL (M-Refresh-Binding
+        // ruling 2026-11-18) and advances the furthest-step marker
+        // (forward-only). Session-bound tenant-origin route (allowlisted
+        // in AdminEdgeEndpoints.IsTenantAdminRouteFor); never public.
+        endpoints.MapPost("/v1/tenants/{slug}/passport/refresh", RefreshPassport);
         // TKT-352a / ADR-041 D13: the OPAQUE start-registration relay (thin,
         // token-authorized, never consumes the token; rides the invite-entry
         // prefix's CSRF double-submit and ADMIN_ACCEPT_* partitions).
@@ -539,6 +545,96 @@ public static class TenantJourneyEndpoints
 
     // -- provisioning status / completion / retry -----------------------------
 
+    /// <summary>
+    /// TKT-316o: the wizard-render refresh seam (M-Refresh-Binding ruling
+    /// 2026-11-18, verbatim: EVERY authentic wizard page render refreshes
+    /// the passport TTL — sliding). Tenant-origin, session-bound to the
+    /// addressed tenant (RequireMatchingTenant); the session must carry a
+    /// passport binding. Refreshes expires_at by the mint-time lifetime
+    /// and, when <c>step</c> is present and inside the closed walk
+    /// vocabulary, advances the furthest-step marker (forward-only).
+    /// Fail-closed: an expired/invalidated passport is a 404 with the ONE
+    /// generic body — the page family fails closed and never learns why.
+    /// The refresh write is a single parameterized UPDATE (no
+    /// read-then-write); the furthest-step write rides the same
+    /// transaction; failure posture is a loud 503 — never a silent 200.
+    /// </summary>
+    private static async Task<IResult> RefreshPassport(
+        HttpContext context,
+        string slug,
+        AdminEdgeOptions edgeOptions,
+        IPassportBacking passports)
+    {
+        var ctx = Context(context, Header(context, "idempotency-key"));
+        var failure = TenantJourneyValidators.ValidateSlugParam(slug);
+        if (failure is not null)
+        {
+            return Fail(failure, ctx.RequestId, StatusCodes.Status400BadRequest);
+        }
+        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        {
+            return Generic404();
+        }
+
+        var origin = AdminSurfaceOrigins.ForHost(context.Request.Host.Host, edgeOptions);
+        if (origin is null || origin.Value != AdminSurfaceOrigin.Tenant)
+        {
+            // The refresh seam serves the tenant-origin walk only.
+            return Generic404();
+        }
+        var session = SessionOf(context);
+        if (session is null || string.IsNullOrEmpty(session.PassportID)
+            || !Guid.TryParse(session.PassportID, out var passportId))
+        {
+            return Generic404();
+        }
+
+        var body = await ReadBodyAsync(context);
+        string? step = null;
+        if (body is { ValueKind: JsonValueKind.Object } doc
+            && doc.TryGetProperty("step", out var stepElement)
+            && stepElement.ValueKind == JsonValueKind.String)
+        {
+            step = stepElement.GetString()?.Trim();
+            if (step is not null && FirstAdminPassportWalk.IndexOf(step) == 0)
+            {
+                return Fail(
+                    new ValidationFailure("validation_failed", "step must be one of the walk's pinned steps"),
+                    ctx.RequestId,
+                    StatusCodes.Status422UnprocessableEntity);
+            }
+        }
+
+        var (status, newExpiry) = await passports.RefreshAsync(
+            passportId,
+            slug,
+            step,
+            context.RequestAborted);
+        switch (status)
+        {
+            case PassportStoreStatus.Ok:
+                return Results.Json(new
+                {
+                    status = "ok",
+                    expires_at = newExpiry.ToString("yyyy-MM-ddTHH:mm:ss.fff'Z'"),
+                });
+            case PassportStoreStatus.InvalidStep:
+                return Fail(
+                    new ValidationFailure("validation_failed", "step must be one of the walk's pinned steps"),
+                    ctx.RequestId,
+                    StatusCodes.Status422UnprocessableEntity);
+            case PassportStoreStatus.NotFound:
+                // Expired/invalidated — the ONE generic denial (no oracle).
+                return Generic404();
+            default:
+                // The durable backing is unavailable — loud 503, never a
+                // silent 200 on the hot render path (AC2a).
+                return Results.Json(
+                    new ErrorEnvelope("upstream_unavailable", "the session service is unavailable", ctx.RequestId),
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
     private static async Task<IResult> GetTenantStatus(
         HttpContext context,
         string slug,
@@ -571,22 +667,71 @@ public static class TenantJourneyEndpoints
         string slug,
         TenantJourneyService journey,
         IAdminJourneyAuditSink audit,
-        AdminEdgeOptions edgeOptions)
+        AdminEdgeOptions edgeOptions,
+        IPassportBacking passports,
+        ILoggerFactory loggerFactory)
     {
+        var logger = loggerFactory.CreateLogger("AdminJourney.Complete");
         var ctx = Context(context, Header(context, "idempotency-key"));
         var failure = TenantJourneyValidators.ValidateSlugParam(slug);
         if (failure is not null)
         {
             return Fail(failure, ctx.RequestId, StatusCodes.Status400BadRequest);
         }
-        return await Forward(
-            context,
-            journey.CompleteTenantAsync(slug, ctx),
-            StatusCodes.Status202Accepted,
-            "Complete",
-            $"slug={slug}",
-            audit,
-            edgeOptions);
+
+        // TKT-316o (M-Invalidation-Carrier ruling, build pre-flight, by
+        // addition): the D3 invalidation at /complete. The core forward
+        // commits FIRST (the stage is the source of truth — never the
+        // reverse), then the D3 flip's passport half lands here: every
+        // live passport in this tenant's schema is tombstoned
+        // (invalidated_at/invalidated_reason='completed'), its walk
+        // positions destroyed, its invite bindings destroyed. By
+        // record-id scoped; this one schema only; no cross-tenant
+        // writes; the permanent b2.org_admin minting rides the existing
+        // D3 lane, untouched.
+        //
+        // Failure posture (by addition): if the invalidation fails
+        // AFTER core has committed the flip — an unconfigured backing
+        // or a Postgres error — the handler returns 202 with the
+        // forward's body, an error log, and an audit Complete row
+        // carrying passport=invalidation_failed — never a 500 that
+        // strands the D3 flip (org provisioning must not be held
+        // hostage to a bookkeeping store), never a silent pass. A
+        // stranded passport admits nothing anyway: the resume seam
+        // refuses outside wizard_in_progress (the walk is over at
+        // /complete by the pinned machine), and expiry is authoritative
+        // at read.
+        CompleteTenantResponse accepted;
+        try
+        {
+            accepted = await journey.CompleteTenantAsync(slug, ctx);
+        }
+        catch (JourneyHttpException ex)
+        {
+            if (ex.RawBody is not null)
+            {
+                return new RawBodyResult(ex.StatusCode, ex.RawBody, ex.RawContentType ?? TenantJourneyService.Generic404ContentType);
+            }
+            return Results.Json(ex.Envelope, statusCode: ex.StatusCode);
+        }
+
+        var (invStatus, tombstoned) = await passports.InvalidateLiveForTenantAsync(
+            slug,
+            "completed",
+            context.RequestAborted);
+        if (invStatus != PassportStoreStatus.Ok)
+        {
+            // Loud, never blocking: error log + audit Complete with
+            // passport=invalidation_failed; the D3 flip's 202 stands.
+            Audit(context, edgeOptions, audit, "Complete", $"slug={slug},passport=invalidation_failed");
+            logger.LogError(
+                "Passport invalidation at /complete failed for tenant {TenantSlug} — the flip stands; a stranded passport admits nothing (resume refuses outside wizard_in_progress)",
+                slug);
+            return Results.Json(accepted, statusCode: StatusCodes.Status202Accepted);
+        }
+
+        Audit(context, edgeOptions, audit, "Complete", $"slug={slug},passport=invalidated:{tombstoned}");
+        return Results.Json(accepted, statusCode: StatusCodes.Status202Accepted);
     }
 
     private static async Task<IResult> RetryTenant(
@@ -736,7 +881,9 @@ public static class TenantJourneyEndpoints
         string token,
         AdminInviteAcceptService accept,
         AdminAcceptDenials denials,
-        AdminEdgeOptions edgeOptions)
+        AdminEdgeOptions edgeOptions,
+        IPassportBacking passports,
+        TenantJourneyService journey)
     {
         var origin = AdminSurfaceOrigins.ForHost(context.Request.Host.Host, edgeOptions);
         if (origin is null || origin.Value != AdminSurfaceOrigin.Tenant)
@@ -744,17 +891,115 @@ public static class TenantJourneyEndpoints
             // The accept entry point lives on the tenant origin only (D8).
             return Results.StatusCode(StatusCodes.Status404NotFound);
         }
-        if (!accept.TryView(token, out var record))
+        if (accept.TryView(token, out var record))
         {
-            await denials.DenyInviteAsync(context, origin.Value, token);
-            return Results.Empty;
+            return Results.Json(new
+            {
+                role = record.Role,
+                status = "pending",
+                expires_at = record.ExpiresAt.ToString("yyyy-MM-ddTHH:mm:ss.fff'Z'"),
+            });
         }
-        return Results.Json(new
+
+        // TKT-316o (resume seam): the 2026-11-16 resume amendment,
+        // discharged by the M-Carrier/M-Record-Side rulings (2026-11-18).
+        // A consumed invite whose invitee binding still holds a LIVE
+        // passport for the org resumes the walk; validity governs
+        // everything — unknown, expired, revoked, and completed all
+        // collapse onto the ONE generic denial, byte-identical to
+        // pre-change behaviour. No oracle: the response for a token
+        // with no live passport is exactly DenyInviteAsync's, always.
+        var tokenHash = AdminAcceptDenial.HashToken(token);
+        var (resumeStatus, binding) = await passports.FindLiveByTokenHashAsync(tokenHash, context.RequestAborted);
+        if (resumeStatus == PassportStoreStatus.Ok && binding is not null)
         {
-            role = record.Role,
-            status = "pending",
-            expires_at = record.ExpiresAt.ToString("yyyy-MM-ddTHH:mm:ss.fff'Z'"),
-        });
+            // M-Admittance-Read ruling (TKT-316o build pre-flight, by
+            // addition): the resume seam admits ONLY stage ==
+            // "wizard_in_progress". The D1 window {wizard_in_progress,
+            // provisioning} continues to govern the facet/fence (page
+            // fences — unchanged); it does NOT bind this seam, because
+            // the ONLY edge into "provisioning" is the /complete CTA
+            // itself — the walk is over there by the pinned machine,
+            // and AC6c (resume refuses forever for that org) is enforced
+            // here even if the /complete tombstone never landed. The
+            // walk is in flight exactly while the tenant sits at
+            // wizard_in_progress; an unreadable stage never routes
+            // anyone into the walk (fail-closed on any error).
+            var stageCtx = Context(context, idempotencyKey: null);
+            string stage;
+            try
+            {
+                stage = (await journey.GetTenantAsync(binding.TenantSlug, stageCtx)).Status ?? string.Empty;
+            }
+            catch (Exception)
+            {
+                stage = string.Empty;
+            }
+            if (!string.Equals(stage, "wizard_in_progress", StringComparison.Ordinal))
+            {
+                await denials.DenyInviteAsync(context, origin.Value, token);
+                return Results.Empty;
+            }
+
+            // The resume answer mints a fresh tenant-origin session bound
+            // to the EXISTING passport (never a new passport, never a
+            // re-grant, never a fresh one-shot; the accept action is not
+            // repeatable as a mint — this attaches a disposable 30-minute
+            // credential to the already-existing passport session, which
+            // is what "routes into an existing passport session" means at
+            // the HTTP edge). The token is not re-authorized for any new
+            // grant; the walk continues with the same binding.
+            var resumeIdentity = FounderIdentityForResume(binding);
+            var resumeSession = context.RequestServices
+                .GetRequiredService<AdminSessionStore>()
+                .Create(
+                    AdminSurfaceOrigin.Tenant,
+                    resumeIdentity,
+                    binding.TenantId,
+                    binding.TenantSlug,
+                    binding.Role,
+                    binding.InviteeEmail,
+                    binding.PassportId.ToString(),
+                    binding.ExpiresAt);
+            AdminSessionCookies.Append(context, edgeOptions, AdminSurfaceOrigin.Tenant, resumeSession);
+
+            var resumeRoute = BuildResumeRoute(binding);
+            return Results.Json(new
+            {
+                role = binding.Role,
+                status = "resume",
+                tenant_slug = binding.TenantSlug,
+                resume_route = resumeRoute,
+                furthest_step = binding.Step,
+                expires_at = binding.ExpiresAt.ToString("yyyy-MM-ddTHH:mm:ss.fff'Z'"),
+            });
+        }
+
+        // Not a live passport (unknown/expired/revoked/completed), or the
+        // durable backing is unavailable: the ONE generic denial, byte-identical.
+        await denials.DenyInviteAsync(context, origin.Value, token);
+        return Results.Empty;
+    }
+
+    /// <summary>
+    /// The tenant-scoped founder identity of a resumed passport binding —
+    /// byte-identical in shape to the accept-minted identity
+    /// (<c>tenant:{tid}:{email}</c>), re-derived from the durable binding
+    /// (plus the registry's tenant id, resolved inside the backing),
+    /// never from caller input.
+    /// </summary>
+    private static string FounderIdentityForResume(PassportBinding binding) =>
+        $"tenant:{binding.TenantId}:{binding.InviteeEmail}";
+
+    /// <summary>The resume route: the furthest saved step, or the welcome-fresh binding when no step is saved.</summary>
+    private static string BuildResumeRoute(PassportBinding binding)
+    {
+        var step = binding.Step;
+        if (step is not null && FirstAdminPassportWalk.IndexOf(step) > 0)
+        {
+            return $"/tenant-onboard/{step}?slug={Uri.EscapeDataString(binding.TenantSlug)}";
+        }
+        return $"/tenant-onboard/welcome?slug={Uri.EscapeDataString(binding.TenantSlug)}";
     }
 
     private static async Task<IResult> AcceptInvitation(
@@ -766,7 +1011,8 @@ public static class TenantJourneyEndpoints
         AdminSessionStore sessions,
         AdminEdgeOptions edgeOptions,
         IAdminJourneyAuditSink audit,
-        ILoggerFactory loggerFactory)
+        ILoggerFactory loggerFactory,
+        IPassportBacking passports)
     {
         var logger = loggerFactory.CreateLogger("AdminJourney.Accept");
         var origin = AdminSurfaceOrigins.ForHost(context.Request.Host.Host, edgeOptions);
@@ -840,27 +1086,115 @@ public static class TenantJourneyEndpoints
             return Results.Empty;
         }
 
+        // TKT-316o: the first-admin stage gate (M-Admittance-Read ruling,
+        // build pre-flight). The D1 window {wizard_in_progress, provisioning}
+        // re-read through the same GetTenant hop the payment-window guard
+        // uses; fail-closed on any error (an unreadable stage never mints).
+        // A mint happens only for the first-admin seat (b2.org_admin) —
+        // never beyond first-admin; any other role's accept proceeds
+        // exactly as at HEAD (AC11a/AC11b: byte-identical behaviour).
+        var firstAdminSeat = string.Equals(record.Role, "b2.org_admin", StringComparison.Ordinal);
+        var firstAdmin = false;
+        var passportOutcome = "not_applicable";
+        var passportId = string.Empty;
+        var passportExpires = default(DateTimeOffset);
+        if (firstAdminSeat)
+        {
+            string stage;
+            try
+            {
+                stage = (await journey.GetTenantAsync(
+                    accepted.TenantSlug,
+                    Context(context, Header(context, "idempotency-key")))).Status ?? string.Empty;
+            }
+            catch (Exception)
+            {
+                stage = string.Empty;
+            }
+            if (stage is "wizard_in_progress" or "provisioning")
+            {
+                firstAdmin = true;
+                var tokenHash = AdminAcceptDenial.HashToken(token);
+                var (mintStatus, binding, disposition) = await passports.MintOrJoinAsync(
+                    new PassportMintRequest(
+                        accepted.TenantSlug,
+                        record.TenantId,
+                        record.Role,
+                        record.Email,
+                        tokenHash,
+                        record.ExpiresAt),
+                    context.RequestAborted);
+                if (mintStatus == PassportStoreStatus.Ok && binding is not null)
+                {
+                    passportId = binding.PassportId.ToString();
+                    passportExpires = binding.ExpiresAt;
+                    // minted | resumed — the succession path (a new invite
+                    // for the same invitee joins the same passport; AC5a).
+                    passportOutcome = disposition;
+                }
+                else if (mintStatus == PassportStoreStatus.NotFound)
+                {
+                    // The invite's own TTL is spent at the mint point — no
+                    // passport; the accept itself already succeeded against
+                    // core (the token was consumed there), and a mint can
+                    // never be revived for a spent TTL.
+                    passportOutcome = "expired";
+                }
+                else
+                {
+                    // Fail-closed, accept proceeds: the passport is never
+                    // an authorization widener, so its absence denies every
+                    // resume path without denying the accept itself. A 503
+                    // here would strand the user with a consumed token and a
+                    // live session — worse, not safer. Audited loudly below.
+                    passportOutcome = "unavailable";
+                }
+            }
+            else
+            {
+                passportOutcome = "out_of_window";
+            }
+        }
+
         var founderIdentity = AdminInviteAcceptService.FounderIdentityFor(record);
-        var session = sessions.Create(AdminSurfaceOrigin.Tenant, founderIdentity, record.TenantId, accepted.TenantSlug, record.Role, record.Email);
+        var session = sessions.Create(
+            AdminSurfaceOrigin.Tenant,
+            founderIdentity,
+            record.TenantId,
+            accepted.TenantSlug,
+            record.Role,
+            record.Email,
+            passportId,
+            passportExpires);
         AdminSessionCookies.Append(context, edgeOptions, AdminSurfaceOrigin.Tenant, session);
 
+        // M-Audit-Action ruling (build pre-flight): the passport outcome
+        // rides the EXISTING InviteAccept act's detail cell — no new audit
+        // class is minted (the D6 vocabulary is closed; security rules any
+        // wider vocabulary at close).
         audit.Record(new AdminJourneyAuditRecord(
             DateTimeOffset.UtcNow,
             AdminSurfaceOrigin.Tenant,
             AdminJourneyAuditIdentity.Founder,
             founderIdentity,
             "InviteAccept",
-            $"role={record.Role}"));
+            $"role={record.Role},passport={passportOutcome}"));
 
         logger.LogInformation(
-            "Invite accepted: tenant={TenantId} role={Role} origin={Origin}",
-            record.TenantId, record.Role, origin.Value);
+            "Invite accepted: tenant={TenantId} role={Role} origin={Origin} passport={PassportOutcome}",
+            record.TenantId, record.Role, origin.Value, passportOutcome);
         return Results.Json(new
         {
             status = "accepted",
             role = record.Role,
             tenant_id = record.TenantId,
             tenant_slug = accepted.TenantSlug,
+            // TKT-316o (additive; pre-change bytes are a strict subset):
+            // the frontend accept page reads first_admin to route fresh
+            // first-admin accepts to /tenant-onboard/welcome, and resume
+            // to land a succession accept back into the walk.
+            first_admin = firstAdmin,
+            passport = passportOutcome,
         });
     }
 

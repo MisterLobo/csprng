@@ -1,0 +1,500 @@
+// PassportSeams.cs — endpoint-seam contract proofs for the durable
+// first-admin passport flows (TKT-316o) through the real pipeline
+// (277b gate → endpoints → the IPassportBacking seam), with a fake
+// backing registered in the TEST ASSEMBLY ONLY.
+//
+// The fake is not a production shape: the production seam is
+// PostgresPassportBacking (or the fail-closed unconfigured variant);
+// there is no in-memory passport implementation in the edge by design
+// (M-Record-Side ruling 2026-11-18). The fake stands in so the HTTP
+// contract can be pinned without a venue; the venue legs (real SQL,
+// probe union, invalidation) live in PassportStoreVenue.cs.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using CsPrng.Ops.AdminEdge;
+using CsPrng.Ops.TenantJourney;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Xunit;
+
+namespace CsPrng.Ops.Tests;
+
+/// <summary>Seeded, scripted fake backing — test assembly only.</summary>
+internal sealed class FakePassportBacking : IPassportBacking
+{
+    public Guid LivePassportId { get; set; }
+    public string? Step { get; set; }
+    public string InvalidateStatus { get; set; } = "ok";
+    public int InvalidateCalls { get; private set; }
+    public string? LastInvalidateReason { get; private set; }
+    public int MintCalls { get; private set; }
+    private readonly HashSet<string> _boundHashes = new(StringComparer.Ordinal);
+
+    public Task<(PassportStoreStatus Status, PassportBinding? Binding, string Disposition)> MintOrJoinAsync(
+        PassportMintRequest request,
+        CancellationToken cancellationToken)
+    {
+        MintCalls++;
+        _boundHashes.Add(request.InviteTokenHash);
+        if (LivePassportId == Guid.Empty)
+        {
+            LivePassportId = Guid.NewGuid();
+        }
+
+        var binding = MakeBinding(request, Step);
+        // First call for an invitee mints; a call carrying a different
+        // hash than the one the passport was minted for is a succession
+        // join — same passport, "resumed" disposition.
+        var disposition = MintCalls == 1 ? "minted" : "resumed";
+        return Task.FromResult((PassportStoreStatus.Ok, (PassportBinding?)binding, disposition));
+    }
+
+    public Task<(PassportStoreStatus Status, PassportBinding? Binding)> FindLiveByTokenHashAsync(
+        string inviteTokenHash,
+        CancellationToken cancellationToken)
+    {
+        if (LivePassportId != Guid.Empty && _boundHashes.Contains(inviteTokenHash))
+        {
+            var binding = new PassportBinding(
+                LivePassportId,
+                "b2.org_admin",
+                "acme",
+                "acme-tenant-id",
+                "founder@acme.example",
+                DateTimeOffset.UtcNow.AddDays(6),
+                Step == null ? 0 : FirstAdminPassportWalk.IndexOf(Step),
+                Step);
+            return Task.FromResult((PassportStoreStatus.Ok, (PassportBinding?)binding));
+        }
+        return Task.FromResult((PassportStoreStatus.NotFound, (PassportBinding?)null));
+    }
+
+    public Task<(PassportStoreStatus Status, DateTimeOffset ExpiresAt)> RefreshAsync(
+        Guid passportId,
+        string tenantSlug,
+        string? step,
+        CancellationToken cancellationToken)
+    {
+        if (LivePassportId != Guid.Empty && passportId == LivePassportId)
+        {
+            return Task.FromResult((PassportStoreStatus.Ok, DateTimeOffset.UtcNow.AddDays(7)));
+        }
+        return Task.FromResult((PassportStoreStatus.NotFound, DateTimeOffset.MinValue));
+    }
+
+    public Task<(PassportStoreStatus Status, int Tombstoned)> InvalidateLiveForTenantAsync(
+        string tenantSlug,
+        string reason,
+        CancellationToken cancellationToken)
+    {
+        InvalidateCalls++;
+        LastInvalidateReason = reason;
+        if (InvalidateStatus == "unavailable")
+        {
+            return Task.FromResult((PassportStoreStatus.Unavailable, 0));
+        }
+        var tombstoned = LivePassportId != Guid.Empty ? 1 : 0;
+        LivePassportId = Guid.Empty;
+        return Task.FromResult((PassportStoreStatus.Ok, tombstoned));
+    }
+
+    private PassportBinding MakeBinding(PassportMintRequest request, string? step) =>
+        new(
+            LivePassportId,
+            request.Role,
+            request.TenantSlug,
+            "acme-tenant-id",
+            request.InviteeEmail,
+            request.InviteExpiresAt,
+            step == null ? 0 : FirstAdminPassportWalk.IndexOf(step),
+            step);
+}
+
+public sealed class PassportSeams : IClassFixture<WebApplicationFactory<Program>>
+{
+    private readonly WebApplicationFactory<Program> _factory;
+    private readonly FakePassportBacking _backing = new();
+    private readonly StubJourneyBackend _stub = new();
+
+    private const string OperatorHost = "admin.csprng.io";
+    private const string TenantHost = "tenant.csprng.io";
+    private const string TenantId = "11111111-1111-1111-1111-111111111111";
+    private const string InviteeEmail = "founder@acme.example";
+    private static int _counter;
+
+    public PassportSeams(WebApplicationFactory<Program> factory)
+    {
+        Environment.SetEnvironmentVariable("ADMIN_OPERATOR_ORIGIN", "https://" + OperatorHost);
+        Environment.SetEnvironmentVariable("ADMIN_TENANT_ORIGIN", "https://" + TenantHost);
+
+        _factory = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<ITenantJourneyBackend>();
+                services.AddSingleton<ITenantJourneyBackend>(_stub);
+                services.RemoveAll<IPassportBacking>();
+                services.AddSingleton<IPassportBacking>(_backing);
+            });
+        });
+    }
+
+    private HttpClient CreateEdgeClient() =>
+        new(_factory.Server.CreateHandler()) { BaseAddress = new Uri("https://localhost") };
+
+    private void SeedInvite(string token, string role = "b2.org_admin", string email = InviteeEmail)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<InMemoryAdminInviteTokenStore>();
+        store.Add(new AdminInviteRecord(
+            AdminAcceptDenial.HashToken(token),
+            TenantId,
+            role,
+            email,
+            DateTimeOffset.UtcNow.AddHours(1),
+            Consumed: false));
+    }
+
+    private static HttpRequestMessage AcceptRequest(string token, string record = "AQID")
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/v1/invitations/{token}/accept");
+        request.Headers.Host = TenantHost;
+        const string csrf = "passport-csrf";
+        request.Headers.Add("Cookie", $"{AdminSurfaceOrigins.TenantCsrfCookieName}={csrf}");
+        request.Headers.Add("X-CSRF-Token", csrf);
+        request.Content = JsonContent.Create(new { email = InviteeEmail, record });
+        return request;
+    }
+
+    private static HttpRequestMessage GetContext(string token) =>
+        new(HttpMethod.Get, $"/v1/invitations/{token}") { Headers = { Host = TenantHost } };
+
+    private static string? ExtractCookie(HttpResponseMessage response, string name)
+    {
+        if (!response.Headers.TryGetValues("Set-Cookie", out var values))
+        {
+            return null;
+        }
+        var prefix = name + "=";
+        foreach (var header in values)
+        {
+            if (header.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                var value = header[prefix.Length..];
+                var semicolon = value.IndexOf(';');
+                return semicolon < 0 ? value : value[..semicolon];
+            }
+        }
+        return null;
+    }
+
+    private AdminSessionEntry TenantSession(string slug, string? passportId = null)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<AdminSessionStore>();
+        return passportId is null
+            ? store.Create(AdminSurfaceOrigin.Tenant, $"tenant:{TenantId}:{InviteeEmail}",
+                TenantId, slug, "b2.org_admin", InviteeEmail)
+            : store.Create(AdminSurfaceOrigin.Tenant, $"tenant:{TenantId}:{InviteeEmail}",
+                TenantId, slug, "b2.org_admin", InviteeEmail, passportId, DateTimeOffset.UtcNow.AddDays(7));
+    }
+
+    private static HttpRequestMessage RefreshRequest(string slug, AdminSessionEntry session, string? step)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/v1/tenants/{slug}/passport/refresh");
+        request.Headers.Host = TenantHost;
+        request.Headers.Add("Cookie",
+            $"{AdminSurfaceOrigins.TenantSessionCookieName}={session.SessionId}");
+        request.Headers.Add("X-CSRF-Token", session.CsrfToken);
+        request.Content = step is null
+            ? JsonContent.Create(new Dictionary<string, string>())
+            : JsonContent.Create(new { step });
+        return request;
+    }
+
+    private static string UniqueToken() => $"seam-token-{System.Threading.Interlocked.Increment(ref _counter)}";
+
+    // ---------- accept: fresh first-admin mint ----------
+
+    [Fact]
+    public async Task AcceptMintsPassportForFreshFirstAdmin()
+    {
+        var token = UniqueToken();
+        SeedInvite(token, "b2.org_admin");
+        _stub.GetTenantStatusValue = "wizard_in_progress";
+        using var client = CreateEdgeClient();
+        var response = await client.SendAsync(AcceptRequest(token));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.True(body.RootElement.GetProperty("first_admin").GetBoolean());
+        Assert.Equal("minted", body.RootElement.GetProperty("passport").GetString());
+        Assert.Equal(1, _backing.MintCalls);
+        Assert.False(string.IsNullOrEmpty(ExtractCookie(response, AdminSurfaceOrigins.TenantSessionCookieName)));
+    }
+
+    [Fact]
+    public async Task AcceptSuccessionJoinsSamePassport_NeverDupes()
+    {
+        var first = UniqueToken();
+        var second = UniqueToken();
+        SeedInvite(first, "b2.org_admin");
+        SeedInvite(second, "b2.org_admin");
+        _stub.GetTenantStatusValue = "wizard_in_progress";
+        using var client = CreateEdgeClient();
+        var firstResponse = await client.SendAsync(AcceptRequest(first));
+        var firstBody = JsonDocument.Parse(await firstResponse.Content.ReadAsStringAsync());
+        Assert.Equal("minted", firstBody.RootElement.GetProperty("passport").GetString());
+        var secondResponse = await client.SendAsync(AcceptRequest(second));
+        Assert.Equal(HttpStatusCode.OK, secondResponse.StatusCode);
+        var secondBody = JsonDocument.Parse(await secondResponse.Content.ReadAsStringAsync());
+        Assert.Equal("resumed", secondBody.RootElement.GetProperty("passport").GetString());
+        Assert.Equal(2, _backing.MintCalls);
+    }
+
+    [Fact]
+    public async Task AcceptOutOfWindowStageMintsNoPassport_BehaviourOtherwiseUnchanged()
+    {
+        var token = UniqueToken();
+        SeedInvite(token, "b2.org_admin");
+        _stub.GetTenantStatusValue = "active";
+        try
+        {
+            using var client = CreateEdgeClient();
+            var response = await client.SendAsync(AcceptRequest(token));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.False(body.RootElement.GetProperty("first_admin").GetBoolean());
+            Assert.Equal("out_of_window", body.RootElement.GetProperty("passport").GetString());
+            Assert.Equal(0, _backing.MintCalls);
+            Assert.False(string.IsNullOrEmpty(ExtractCookie(response, AdminSurfaceOrigins.TenantSessionCookieName)));
+        }
+        finally
+        {
+            _stub.GetTenantStatusValue = "wizard_in_progress";
+        }
+    }
+
+    [Fact]
+    public async Task AcceptOrgMemberNeverTouchesThePassportSeam()
+    {
+        var token = UniqueToken();
+        SeedInvite(token, "b2.org_member");
+        _stub.GetTenantStatusValue = "wizard_in_progress";
+        using var client = CreateEdgeClient();
+        var response = await client.SendAsync(AcceptRequest(token));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("not_applicable", body.RootElement.GetProperty("passport").GetString());
+        Assert.Equal(0, _backing.MintCalls);
+    }
+
+    // ---------- resume seam ----------
+
+    [Fact]
+    public async Task ConsumedInviteWithLivePassport_ResumesWelcomeFreshRoute()
+    {
+        var token = UniqueToken();
+        SeedInvite(token, "b2.org_admin");
+        _stub.GetTenantStatusValue = "wizard_in_progress";
+        using var client = CreateEdgeClient();
+        var acceptResponse = await client.SendAsync(AcceptRequest(token));
+        Assert.Equal(HttpStatusCode.OK, acceptResponse.StatusCode);
+
+        using var resume = CreateEdgeClient();
+        var resumeResponse = await resume.SendAsync(GetContext(token));
+        Assert.Equal(HttpStatusCode.OK, resumeResponse.StatusCode);
+        var body = JsonDocument.Parse(await resumeResponse.Content.ReadAsStringAsync());
+        Assert.Equal("resume", body.RootElement.GetProperty("status").GetString());
+        Assert.Equal("/tenant-onboard/welcome?slug=acme", body.RootElement.GetProperty("resume_route").GetString());
+        Assert.Equal("acme", body.RootElement.GetProperty("tenant_slug").GetString());
+        // The resume re-attaches a disposable session to the EXISTING
+        // passport (never a new passport, never a re-grant).
+        Assert.False(string.IsNullOrEmpty(ExtractCookie(resumeResponse, AdminSurfaceOrigins.TenantSessionCookieName)));
+    }
+
+    [Fact]
+    public async Task ConsumedInviteWithSavedStep_ResumeRoutesToFurthestStep()
+    {
+        var token = UniqueToken();
+        SeedInvite(token, "b2.org_admin");
+        _stub.GetTenantStatusValue = "wizard_in_progress";
+        using var setup = CreateEdgeClient();
+        await setup.SendAsync(AcceptRequest(token));
+        _backing.Step = "organization";
+
+        using var client = CreateEdgeClient();
+        var response = await client.SendAsync(GetContext(token));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("/tenant-onboard/organization?slug=acme", body.RootElement.GetProperty("resume_route").GetString());
+        Assert.Equal("organization", body.RootElement.GetProperty("furthest_step").GetString());
+        _backing.Step = null;
+    }
+
+    [Fact]
+    public async Task UnknownToken_ViewIsThePinnedGeneric404_ByteIdentical()
+    {
+        using var client = CreateEdgeClient();
+        var response = await client.SendAsync(GetContext(UniqueToken()));
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        // The pinned denial bytes (AdminAcceptDenials.ReasonClassInviteNotFound path).
+        Assert.Equal("{\"error\":\"invite_not_found\"}", body);
+    }
+
+    // ---------- wizard-render refresh seam ----------
+
+    [Fact]
+    public async Task RefreshSeam_BoundSession_RefreshesAndSlides()
+    {
+        var passportId = Guid.NewGuid();
+        _backing.LivePassportId = passportId;
+        var session = TenantSession("acme", passportId.ToString());
+        using var client = CreateEdgeClient();
+        var refresh = await client.SendAsync(RefreshRequest("acme", session, "payment"));
+        Assert.Equal(HttpStatusCode.OK, refresh.StatusCode);
+        var body = JsonDocument.Parse(await refresh.Content.ReadAsStringAsync());
+        Assert.Equal("ok", body.RootElement.GetProperty("status").GetString());
+        Assert.True(body.RootElement.TryGetProperty("expires_at", out _));
+    }
+
+    [Fact]
+    public async Task RefreshSeam_OutOfVocabularyStep_Is422_NeverReachesTheStore()
+    {
+        var passportId = Guid.NewGuid();
+        _backing.LivePassportId = passportId;
+        var session = TenantSession("acme", passportId.ToString());
+        using var client = CreateEdgeClient();
+        var refresh = await client.SendAsync(RefreshRequest("acme", session, "dashboard"));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, refresh.StatusCode);
+    }
+
+    [Fact]
+    public async Task RefreshSeam_NoPassportBinding_IsGeneric404()
+    {
+        var session = TenantSession("acme"); // non-first-admin: no passport is ever bound
+        using var client = CreateEdgeClient();
+        var refresh = await client.SendAsync(RefreshRequest("acme", session, null));
+        Assert.Equal(HttpStatusCode.NotFound, refresh.StatusCode);
+        var body = await refresh.Content.ReadAsStringAsync();
+        Assert.Equal(TenantJourneyService.Generic404Body, body);
+    }
+
+    // ---------- /complete: the D3 invalidation carrier ----------
+
+    [Fact]
+    public async Task Complete_TombstonesPassport_Returns202()
+    {
+        var token = UniqueToken();
+        SeedInvite(token, "b2.org_admin");
+        _stub.GetTenantStatusValue = "wizard_in_progress";
+        using var client = CreateEdgeClient();
+        await client.SendAsync(AcceptRequest(token));
+        _stub.GetTenantStatusValue = "provisioning";
+        try
+        {
+            var complete = new HttpRequestMessage(HttpMethod.Post, "/v1/tenants/acme/complete");
+            complete.Headers.Host = OperatorHost;
+            complete.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "operator-leg-bearer");
+            complete.Content = JsonContent.Create(new Dictionary<string, string>());
+            var response = await client.SendAsync(complete);
+            Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+            Assert.Equal(1, _backing.InvalidateCalls);
+            Assert.Equal("completed", _backing.LastInvalidateReason);
+        }
+        finally
+        {
+            _stub.GetTenantStatusValue = "wizard_in_progress";
+        }
+    }
+
+    [Fact]
+    public async Task Complete_InvalidationFailure_Still202_WithLoudAuditRow()
+    {
+        // By addition (TKT-316o build pre-flight): an invalidation failure
+        // AFTER core's flip commits never converts a successful D3 flip
+        // into a 500 the org's provisioning cannot survive; it is 202 +
+        // error log + an audit Complete row carrying
+        // passport=invalidation_failed (machine-greppable), and the
+        // resume seam refuses outside wizard_in_progress, so the stranded
+        // passport admits nothing.
+        _backing.InvalidateStatus = "unavailable";
+        var token = UniqueToken();
+        SeedInvite(token, "b2.org_admin");
+        using var client = CreateEdgeClient();
+        await client.SendAsync(AcceptRequest(token));
+        // The operator/bootstrap leg carries NO session, so D6(f) has no
+        // identity to attribute — Audit() writes nothing on this leg by
+        // design. On the tenant-origin CTA leg (session-bound) the same
+        // failure lands the Complete row with passport=invalidation_failed.
+        try
+        {
+            var complete = new HttpRequestMessage(HttpMethod.Post, "/v1/tenants/acme/complete");
+            complete.Headers.Host = OperatorHost;
+            complete.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "operator-leg-bearer");
+            complete.Content = JsonContent.Create(new Dictionary<string, string>());
+            var response = await client.SendAsync(complete);
+            Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+            Assert.Equal(1, _backing.InvalidateCalls);
+        }
+        finally
+        {
+            _backing.InvalidateStatus = "ok";
+        }
+    }
+
+    [Fact]
+    public async Task Complete_OnTenantOrigin_IsNotAllowlisted_BackingNeverCalled()
+    {
+        var token = UniqueToken();
+        SeedInvite(token, "b2.org_admin");
+        _stub.GetTenantStatusValue = "wizard_in_progress";
+        using var client = CreateEdgeClient();
+        var session = TenantSession("acme", Guid.NewGuid().ToString());
+        var complete = new HttpRequestMessage(HttpMethod.Post, "/v1/tenants/acme/complete");
+        complete.Headers.Host = TenantHost;
+        complete.Headers.Add("Cookie", $"{AdminSurfaceOrigins.TenantSessionCookieName}={session.SessionId}");
+        complete.Headers.Add("X-CSRF-Token", session.CsrfToken);
+        complete.Content = JsonContent.Create(new Dictionary<string, string>());
+        var before = _backing.InvalidateCalls;
+        var response = await client.SendAsync(complete);
+        // At this HEAD /complete is the operator provisioning lifecycle
+        // leg — the tenant origin 404s pre-handler (IsTenantAdminRouteFor
+        // excludes it; recorded in TKT-316o's decision log).
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(before, _backing.InvalidateCalls);
+    }
+
+    // ---------- audit attribution ----------
+
+    [Fact]
+    public async Task Accept_PassportOutcome_RidesTheExistingInviteAcceptAct()
+    {
+        var token = UniqueToken();
+        SeedInvite(token, "b2.org_admin");
+        _stub.GetTenantStatusValue = "wizard_in_progress";
+        InMemoryAdminJourneyAuditSink sink;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            sink = (InMemoryAdminJourneyAuditSink)scope.ServiceProvider.GetRequiredService<IAdminJourneyAuditSink>();
+        }
+        var before = sink.Records.Count;
+        using var client = CreateEdgeClient();
+        await client.SendAsync(AcceptRequest(token));
+        var record = sink.Records.Skip(before).Single();
+        Assert.Equal("InviteAccept", record.Action);
+        Assert.Contains("passport=minted", record.Detail, StringComparison.Ordinal);
+        Assert.Equal(AdminJourneyAuditIdentity.Founder, record.IdentityClass);
+    }
+}

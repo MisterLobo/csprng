@@ -54,6 +54,26 @@ public sealed class AdminSessionEntry
     public DateTimeOffset ExpiresAt { get; set; }
 
     public DateTimeOffset LastAccessedAt { get; set; }
+
+    /// <summary>
+    /// TKT-316o (M-Carrier ruling 2026-11-18): the durable first-admin
+    /// passport binding — the tenant-schema
+    /// <c>first_admin_passports</c> row id this session is bound to, or
+    /// the empty string when the session carries no passport (operator
+    /// leg, non-first-admin tenant sessions). Never trusted for
+    /// admission: passport liveness is always re-read from Postgres at
+    /// the seam that needs it (expiry authoritative at read; a mirrored
+    /// or cached value never authenticates anything).
+    /// </summary>
+    public string PassportID { get; init; } = string.Empty;
+
+    /// <summary>
+    /// TKT-316o (M-Carrier ruling 2026-11-18): a mirror of the bound
+    /// passport's expiry at mint/join time — informational ONLY
+    /// (cookie diagnostics and the resume route's hint); never an
+    /// admission input; never rendered; never logged.
+    /// </summary>
+    public DateTimeOffset PassportExpiresAt { get; init; }
 }
 
 /// <summary>
@@ -74,7 +94,7 @@ public sealed class AdminSessionStore
 
     /// <summary>Mints a server-side session for the identity on the given origin. The caller has already authorized the ceremony.</summary>
     public AdminSessionEntry Create(AdminSurfaceOrigin origin, string identity) =>
-        Create(origin, identity, string.Empty, string.Empty, string.Empty, string.Empty);
+        Create(origin, identity, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, default);
 
     /// <summary>
     /// Mints a server-side session bound to a tenant (TKT-352a): the accept
@@ -92,7 +112,28 @@ public sealed class AdminSessionStore
         string tenantId,
         string tenantSlug,
         string role,
-        string email)
+        string email) =>
+        Create(origin, identity, tenantId, tenantSlug, role, email, string.Empty, default);
+
+    /// <summary>
+    /// TKT-316o (M-Carrier ruling 2026-11-18): the passport-bound mint —
+    /// the same tenant-origin session as <see cref="Create(AdminSurfaceOrigin, string, string, string, string, string)"/>
+    /// plus the durable passport binding fields. Passport state lives
+    /// ONLY in Postgres (M-Record-Side ruling); the entry carries the
+    /// binding (row id + mint-time expiry mirror) so the wizard-render
+    /// refresh seam can resolve the passport without a token or a
+    /// caller-supplied id. Per-origin stores stay separate (D8); the
+    /// operator leg passes <see cref="string.Empty"/> and binds nothing.
+    /// </summary>
+    public AdminSessionEntry Create(
+        AdminSurfaceOrigin origin,
+        string identity,
+        string tenantId,
+        string tenantSlug,
+        string role,
+        string email,
+        string passportId,
+        DateTimeOffset passportExpiresAt)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(identity);
         var now = DateTimeOffset.UtcNow;
@@ -108,6 +149,8 @@ public sealed class AdminSessionStore
             CreatedAt = now,
             ExpiresAt = now.Add(_options.SessionLifetime),
             LastAccessedAt = now,
+            PassportID = passportId ?? string.Empty,
+            PassportExpiresAt = passportExpiresAt,
         };
         StoreFor(origin)[entry.SessionId] = entry;
         return entry;

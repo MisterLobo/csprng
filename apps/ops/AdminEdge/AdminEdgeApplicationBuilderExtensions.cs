@@ -354,6 +354,23 @@ internal static class AdminEdgeEndpoints
             return true;
         }
 
+        // TKT-316o: the wizard-render refresh seam. A tenant-admin POST on
+        // the path shape /v1/tenants/{slug}/passport/refresh — session-bound
+        // tenant origin only; the refresh is the M-Refresh-Binding seam
+        // (every authentic wizard render refreshes the passport TTL); the
+        // operator origin is governed by the bootstrap-journey predicate,
+        // not this allowlist.
+        if (isPost
+            && segments.Length == 5
+            && string.Equals(segments[0], "v1", StringComparison.Ordinal)
+            && string.Equals(segments[1], "tenants", StringComparison.Ordinal)
+            && !string.IsNullOrEmpty(segments[2])
+            && string.Equals(segments[3], "passport", StringComparison.Ordinal)
+            && string.Equals(segments[4], "refresh", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
         // TKT-316r: the market-wrap absorber pair. A tenant-admin GET on
         // the path shape /v1/tenants/{slug}/stripe/market-wrap-pubkey (the
         // Transit public half of the tenant's market KEK) and a
