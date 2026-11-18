@@ -355,18 +355,18 @@ internal static class AdminEdgeEndpoints
         }
 
         // TKT-316o: the wizard-render refresh seam. A tenant-admin POST on
-        // the path shape /v1/tenants/{slug}/passport/refresh — session-bound
-        // tenant origin only; the refresh is the M-Refresh-Binding seam
-        // (every authentic wizard render refreshes the passport TTL); the
-        // operator origin is governed by the bootstrap-journey predicate,
-        // not this allowlist.
+        // the path shape /v1/passport/refresh — session-bound tenant origin
+        // only; the tenant is resolved from the session's own binding (no
+        // path slug); the refresh is the M-Refresh-Binding seam (every
+        // authentic wizard render refreshes the passport TTL); the operator
+        // origin is governed by the bootstrap-journey predicate, not this
+        // allowlist. Byte-compatible with the frontend lane's landed
+        // refresh hook (ee865a7b).
         if (isPost
-            && segments.Length == 5
+            && segments.Length == 3
             && string.Equals(segments[0], "v1", StringComparison.Ordinal)
-            && string.Equals(segments[1], "tenants", StringComparison.Ordinal)
-            && !string.IsNullOrEmpty(segments[2])
-            && string.Equals(segments[3], "passport", StringComparison.Ordinal)
-            && string.Equals(segments[4], "refresh", StringComparison.Ordinal))
+            && string.Equals(segments[1], "passport", StringComparison.Ordinal)
+            && string.Equals(segments[2], "refresh", StringComparison.Ordinal))
         {
             return true;
         }

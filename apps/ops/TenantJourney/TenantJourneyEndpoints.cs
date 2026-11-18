@@ -116,7 +116,10 @@ public static class TenantJourneyEndpoints
         // ruling 2026-11-18) and advances the furthest-step marker
         // (forward-only). Session-bound tenant-origin route (allowlisted
         // in AdminEdgeEndpoints.IsTenantAdminRouteFor); never public.
-        endpoints.MapPost("/v1/tenants/{slug}/passport/refresh", RefreshPassport);
+        // The tenant is resolved from the SESSION binding (no path slug) —
+        // byte-compatible with the frontend lane's landed refresh hook
+        // (ee865a7b, PASSPORT_REFRESH_PATH = '/v1/passport/refresh').
+        endpoints.MapPost("/v1/passport/refresh", RefreshPassport);
         // TKT-352a / ADR-041 D13: the OPAQUE start-registration relay (thin,
         // token-authorized, never consumes the token; rides the invite-entry
         // prefix's CSRF double-submit and ADMIN_ACCEPT_* partitions).
@@ -548,11 +551,13 @@ public static class TenantJourneyEndpoints
     /// <summary>
     /// TKT-316o: the wizard-render refresh seam (M-Refresh-Binding ruling
     /// 2026-11-18, verbatim: EVERY authentic wizard page render refreshes
-    /// the passport TTL — sliding). Tenant-origin, session-bound to the
-    /// addressed tenant (RequireMatchingTenant); the session must carry a
-    /// passport binding. Refreshes expires_at by the mint-time lifetime
-    /// and, when <c>step</c> is present and inside the closed walk
-    /// vocabulary, advances the furthest-step marker (forward-only).
+    /// the passport TTL — sliding). Tenant-origin, session-bound: the
+    /// tenant is resolved from the SESSION'S OWN binding (no path slug,
+    /// no caller-supplied tenant) — the seam is byte-compatible with the
+    /// frontend lane's landed refresh hook (ee865a7b). The session must
+    /// carry a passport binding. Refreshes expires_at by the mint-time
+    /// lifetime and, when <c>step</c> is present and inside the closed
+    /// walk vocabulary, advances the furthest-step marker (forward-only).
     /// Fail-closed: an expired/invalidated passport is a 404 with the ONE
     /// generic body — the page family fails closed and never learns why.
     /// The refresh write is a single parameterized UPDATE (no
@@ -561,20 +566,10 @@ public static class TenantJourneyEndpoints
     /// </summary>
     private static async Task<IResult> RefreshPassport(
         HttpContext context,
-        string slug,
         AdminEdgeOptions edgeOptions,
         IPassportBacking passports)
     {
         var ctx = Context(context, Header(context, "idempotency-key"));
-        var failure = TenantJourneyValidators.ValidateSlugParam(slug);
-        if (failure is not null)
-        {
-            return Fail(failure, ctx.RequestId, StatusCodes.Status400BadRequest);
-        }
-        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
-        {
-            return Generic404();
-        }
 
         var origin = AdminSurfaceOrigins.ForHost(context.Request.Host.Host, edgeOptions);
         if (origin is null || origin.Value != AdminSurfaceOrigin.Tenant)
@@ -585,6 +580,11 @@ public static class TenantJourneyEndpoints
         var session = SessionOf(context);
         if (session is null || string.IsNullOrEmpty(session.PassportID)
             || !Guid.TryParse(session.PassportID, out var passportId))
+        {
+            return Generic404();
+        }
+        var slug = session.TenantSlug;
+        if (string.IsNullOrEmpty(slug))
         {
             return Generic404();
         }

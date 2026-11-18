@@ -210,9 +210,10 @@ public sealed class PassportSeams : IClassFixture<WebApplicationFactory<Program>
                 TenantId, slug, "b2.org_admin", InviteeEmail, passportId, DateTimeOffset.UtcNow.AddDays(7));
     }
 
-    private static HttpRequestMessage RefreshRequest(string slug, AdminSessionEntry session, string? step)
+    private static HttpRequestMessage RefreshRequest(AdminSessionEntry session, string? step)
     {
-        var request = new HttpRequestMessage(HttpMethod.Post, $"/v1/tenants/{slug}/passport/refresh");
+        // The seam resolves the tenant from the session binding — no slug.
+        var request = new HttpRequestMessage(HttpMethod.Post, "/v1/passport/refresh");
         request.Headers.Host = TenantHost;
         request.Headers.Add("Cookie",
             $"{AdminSurfaceOrigins.TenantSessionCookieName}={session.SessionId}");
@@ -362,7 +363,7 @@ public sealed class PassportSeams : IClassFixture<WebApplicationFactory<Program>
         _backing.LivePassportId = passportId;
         var session = TenantSession("acme", passportId.ToString());
         using var client = CreateEdgeClient();
-        var refresh = await client.SendAsync(RefreshRequest("acme", session, "payment"));
+        var refresh = await client.SendAsync(RefreshRequest(session, "payment"));
         Assert.Equal(HttpStatusCode.OK, refresh.StatusCode);
         var body = JsonDocument.Parse(await refresh.Content.ReadAsStringAsync());
         Assert.Equal("ok", body.RootElement.GetProperty("status").GetString());
@@ -376,7 +377,7 @@ public sealed class PassportSeams : IClassFixture<WebApplicationFactory<Program>
         _backing.LivePassportId = passportId;
         var session = TenantSession("acme", passportId.ToString());
         using var client = CreateEdgeClient();
-        var refresh = await client.SendAsync(RefreshRequest("acme", session, "dashboard"));
+        var refresh = await client.SendAsync(RefreshRequest(session, "dashboard"));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, refresh.StatusCode);
     }
 
@@ -385,7 +386,7 @@ public sealed class PassportSeams : IClassFixture<WebApplicationFactory<Program>
     {
         var session = TenantSession("acme"); // non-first-admin: no passport is ever bound
         using var client = CreateEdgeClient();
-        var refresh = await client.SendAsync(RefreshRequest("acme", session, null));
+        var refresh = await client.SendAsync(RefreshRequest(session, null));
         Assert.Equal(HttpStatusCode.NotFound, refresh.StatusCode);
         var body = await refresh.Content.ReadAsStringAsync();
         Assert.Equal(TenantJourneyService.Generic404Body, body);
