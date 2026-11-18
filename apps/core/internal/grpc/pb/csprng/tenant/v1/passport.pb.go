@@ -100,8 +100,13 @@ type MintOrJoinPassportRequest struct {
 	Role            string                 `protobuf:"bytes,4,opt,name=role,proto3" json:"role,omitempty"`                                                // the invite's bound role
 	CreatedVia      string                 `protobuf:"bytes,5,opt,name=created_via,json=createdVia,proto3" json:"created_via,omitempty"`                  // closed set {'first_admin_accept'}; anything else is refused
 	InviteExpiresAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=invite_expires_at,json=inviteExpiresAt,proto3" json:"invite_expires_at,omitempty"` // the invite's own expiry — the inherited TTL source
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The tenant id the invite addresses (uuid string). Server-established
+	// edge-side from the accepted record; core never re-derives, stores, or
+	// trusts it beyond echoing it into the binding (the passport row carries
+	// no tenant_id — tenancy is the schema).
+	TenantId      string `protobuf:"bytes,7,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MintOrJoinPassportRequest) Reset() {
@@ -174,6 +179,13 @@ func (x *MintOrJoinPassportRequest) GetInviteExpiresAt() *timestamppb.Timestamp 
 		return x.InviteExpiresAt
 	}
 	return nil
+}
+
+func (x *MintOrJoinPassportRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
 }
 
 type MintOrJoinPassportResponse struct {
@@ -675,7 +687,7 @@ var File_csprng_tenant_v1_passport_proto protoreflect.FileDescriptor
 
 const file_csprng_tenant_v1_passport_proto_rawDesc = "" +
 	"\n" +
-	"\x1fcsprng/tenant/v1/passport.proto\x12\x10csprng.tenant.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x8a\x02\n" +
+	"\x1fcsprng/tenant/v1/passport.proto\x12\x10csprng.tenant.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa7\x02\n" +
 	"\x19MintOrJoinPassportRequest\x12\x1f\n" +
 	"\vtenant_slug\x18\x01 \x01(\tR\n" +
 	"tenantSlug\x12*\n" +
@@ -684,7 +696,8 @@ const file_csprng_tenant_v1_passport_proto_rawDesc = "" +
 	"\x04role\x18\x04 \x01(\tR\x04role\x12\x1f\n" +
 	"\vcreated_via\x18\x05 \x01(\tR\n" +
 	"createdVia\x12F\n" +
-	"\x11invite_expires_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x0finviteExpiresAt\"\x8f\x03\n" +
+	"\x11invite_expires_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x0finviteExpiresAt\x12\x1b\n" +
+	"\ttenant_id\x18\a \x01(\tR\btenantId\"\x8f\x03\n" +
 	"\x1aMintOrJoinPassportResponse\x128\n" +
 	"\x06status\x18\x01 \x01(\x0e2 .csprng.tenant.v1.PassportStatusR\x06status\x12 \n" +
 	"\vdisposition\x18\x02 \x01(\tR\vdisposition\x12\x1f\n" +

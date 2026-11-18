@@ -37,6 +37,7 @@ import (
 	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/observability"
 	"github.com/csprng/core/internal/openbao"
+	"github.com/csprng/core/internal/passport"
 	"github.com/csprng/core/internal/policy"
 	"github.com/csprng/core/internal/providerjourney"
 	"github.com/csprng/core/internal/provision"
@@ -1492,6 +1493,19 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		TenantAssertionIndexer:   tenantAssertionIndexer,
 		TenantAssertionAnchors:   tenantAssertionAnchors,
 		TenantAssertionRoles:     tenantAssertionRoles})
+
+	// TKT-316o: PassportService (csprng.tenant.v1) on :50051,
+	// mesh-internal only (same ADR-005 trust boundary as the other
+	// domain services). apps/ops holds NO direct database access — the
+	// ops edge reaches the 000057 passport substrate exclusively
+	// through these four RPCs (2026-11-18 user ruling; the service is
+	// new, never a widening of TenantJourneyService). Postgres access
+	// lives in internal/passport and nowhere else. A nil DB handle
+	// (serverDB unavailable) leaves the service registered but
+	// fail-closed (UNAVAILABLE) per call, never unwired, never an
+	// in-memory fallback (M-Record-Side ruling).
+	passportStore := passport.NewStore(serverDB, log)
+	tenantv1.RegisterPassportServiceServer(grpcServer, &PassportGRPCServer{Store: passportStore, Logger: log})
 
 	// TKT-316n Stage C-2a: CatalogAdminService
 	// (csprng.catalog_admin.v1) on :50051, mesh-internal only (same

@@ -115,6 +115,11 @@ message MintOrJoinPassportRequest {
   string role = 4;                 // the invite's bound role
   string created_via = 5;          // closed set {'first_admin_accept'}; anything else is refused
   google.protobuf.Timestamp invite_expires_at = 6; // the invite's own expiry — the inherited TTL source
+  // The tenant id the invite addresses (uuid string). Server-established
+  // edge-side from the accepted record; core never re-derives, stores, or
+  // trusts it beyond echoing it into the binding (the passport row carries
+  // no tenant_id — tenancy is the schema).
+  string tenant_id = 7;
 }
 
 message MintOrJoinPassportResponse {
