@@ -51,8 +51,9 @@ const (
 // Publisher is the narrow publish seam the relay drains through.
 // *nats.JetStreamContext satisfies it (variadic PubOpt); tests inject a
 // recording stub. The relay never calls AddStream/UpdateStream — the
-// MARKETPLACE stream is the caller's concern (cmd/mint-relay ensures it
-// on boot, add-if-missing only).
+// MARKETPLACE stream is ensured at boot by the service that boots it
+// (`cmd/core` via `internal/audit/relay`'s exported EnsureStream,
+// create-or-update, config-only; see TKT-316y R11).
 type Publisher interface {
 	PublishMsg(msg *nats.Msg, opts ...nats.PubOpt) (*nats.PubAck, error)
 }
