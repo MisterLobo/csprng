@@ -17,8 +17,9 @@ package main
 //     market.mint:<snapshot_uuid>, pub_at set only after the PubAck —
 //     in the same pg transaction that claimed the row). Poll cadence is
 //     the pinned constant (mint.OutboxRelayPollInterval, 250 ms); no
-//     env flag. The MARKETPLACE stream is created here add-if-missing
-//     only — an existing stream is byte-untouched (ops owns it).
+//     env flag. The MARKETPLACE stream is ensured at boot —
+//     mint.StreamConfig() via internal/audit/relay's EnsureStream
+//     (create-or-update, config only; messages are never dropped).
 //   - the mint consumer goroutine — ONLY when the market custody seam
 //     is configured (see marketMintWiring). The composition binding
 //     (Stage C-3) is landed below: at message receipt, per invocation,
@@ -100,21 +101,6 @@ func mintPipelineNATSOptions() []nats.Option {
 	return opts
 }
 
-// ensureStreamAddOnly creates the MARKETPLACE stream when it is absent and
-// leaves an existing stream completely untouched — never an UpdateStream
-// from a boot path.
-func ensureStreamAddOnly(js nats.JetStreamContext, cfg *nats.StreamConfig) error {
-	if _, err := js.StreamInfo(cfg.Name); err == nil {
-		return nil
-	} else if !errors.Is(err, nats.ErrStreamNotFound) {
-		return fmt.Errorf("mint pipeline: stream info %q: %w", cfg.Name, err)
-	}
-	if _, err := js.AddStream(cfg); err != nil {
-		return fmt.Errorf("mint pipeline: create stream %q: %w", cfg.Name, err)
-	}
-	return nil
-}
-
 // startMarketMint registers the market-mint goroutines when the gate is
 // truthy and returns a stop func (closes the NATS connection + the public
 // pool); a no-op stop is returned when the gate is closed or the wiring
@@ -167,7 +153,7 @@ func startMarketMint(ctx context.Context) func() {
 		slog.Error("market_mint skipped: JetStream unavailable", "err", err)
 		return noop
 	}
-	if err := ensureStreamAddOnly(js, mint.StreamConfig()); err != nil {
+	if err := relay.EnsureStream(js, mint.StreamConfig()); err != nil {
 		client.Close()
 		_ = publicDB.Close()
 		slog.Error("market_mint skipped: MARKETPLACE stream ensure failed", "err", err)
