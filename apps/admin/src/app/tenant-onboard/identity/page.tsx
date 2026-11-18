@@ -31,7 +31,7 @@ const PINNED_BANNER =
   'Identity verification is pinned (ADR-041g, reviewed 2026-11-16 — acceptance pending the user). No Identity code is wired yet. Nothing on this page is collected, transmitted or saved.';
 
 function IdentityInner() {
-  usePassportRefresh();
+  usePassportRefresh('identity');
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? '';

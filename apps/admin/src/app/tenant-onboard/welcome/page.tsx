@@ -44,7 +44,7 @@ const STEPS = [
 ] as const;
 
 function WelcomeInner() {
-  usePassportRefresh();
+  usePassportRefresh('welcome');
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams.get('slug') ?? '';

@@ -39,7 +39,7 @@ const STUB_NOTICE =
   'Not connected — backend wiring is out of scope for this slice (TKT-316b)';
 
 export default function TenantOnboardCalendarPage() {
-  usePassportRefresh();
+  usePassportRefresh('integrations');
   const [notice, setNotice] = useState(STUB_NOTICE);
   // Bounded ephemeral UI state (ADR-034 D1): instance-scoped store — the
   // three toggles die with the component and carry no server value.

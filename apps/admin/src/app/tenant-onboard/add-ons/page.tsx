@@ -57,7 +57,7 @@ const CATALOG = [
 ] as const;
 
 function AddOnsInner() {
-  usePassportRefresh();
+  usePassportRefresh('add-ons');
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? '';

@@ -37,7 +37,7 @@ async function saveOrganization(key: string, name: string, industry: string) {
 }
 
 function OrganizationInner() {
-  usePassportRefresh();
+  usePassportRefresh('organization');
   const searchParams = useSearchParams();
   const router = useRouter();
   const key = searchParams.get('slug') ?? '';

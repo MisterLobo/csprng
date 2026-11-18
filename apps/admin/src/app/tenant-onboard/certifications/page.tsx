@@ -68,7 +68,7 @@ const STATIC_CERTS: readonly CertClaim[] = [
 ];
 
 function CertificationsInner() {
-  usePassportRefresh();
+  usePassportRefresh('certifications');
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? 'ggwp';

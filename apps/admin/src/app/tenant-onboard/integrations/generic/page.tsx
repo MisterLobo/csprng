@@ -33,7 +33,7 @@ const STUB_NOTICE =
   'Not connected — backend wiring is out of scope for this slice (TKT-316b)';
 
 export default function TenantOnboardGenericPage() {
-  usePassportRefresh();
+  usePassportRefresh('integrations');
   const [notice, setNotice] = useState(STUB_NOTICE);
 
   return (

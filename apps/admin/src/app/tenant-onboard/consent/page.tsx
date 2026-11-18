@@ -47,7 +47,7 @@ const MOCK_RECEIPTS = [
 ];
 
 function ConsentInner() {
-  usePassportRefresh();
+  usePassportRefresh('consent');
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? 'ggwp';

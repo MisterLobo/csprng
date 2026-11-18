@@ -60,7 +60,7 @@ const CATALOG = [
 ] as const;
 
 function CartPreviewInner() {
-  usePassportRefresh();
+  usePassportRefresh('cart-preview');
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? '';

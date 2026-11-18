@@ -44,7 +44,7 @@ const GENERIC_COMPLETE_FAILURE =
   'Unable to complete onboarding right now. Please try again.';
 
 function CompleteInner() {
-  usePassportRefresh();
+  usePassportRefresh('complete');
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams.get('slug') ?? '';

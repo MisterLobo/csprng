@@ -260,7 +260,7 @@ function SaveForm({
 }
 
 function PaymentInner() {
-  usePassportRefresh();
+  usePassportRefresh('payment');
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? '';

@@ -37,7 +37,7 @@ import {
 import { usePassportRefresh } from '@/lib/use-passport-refresh';
 
 function FeesInner() {
-  usePassportRefresh();
+  usePassportRefresh('fees');
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? '';

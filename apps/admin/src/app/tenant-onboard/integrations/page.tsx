@@ -59,7 +59,7 @@ const INTEGRATIONS = [
 ] as const;
 
 function IntegrationsInner() {
-  usePassportRefresh();
+  usePassportRefresh('integrations');
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? '';

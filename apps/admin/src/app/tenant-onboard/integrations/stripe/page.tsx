@@ -76,7 +76,7 @@ interface WireError {
 }
 
 export default function TenantOnboardStripePage() {
-  usePassportRefresh();
+  usePassportRefresh('integrations');
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams?.get('slug') ?? '';

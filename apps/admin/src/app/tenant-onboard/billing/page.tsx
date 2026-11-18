@@ -38,7 +38,7 @@ const READONLY_NOTICE =
   'Billing is read-only: the plan was pinned by your administrator before your invite was sent. The SaaS billing surface ships with the first-admin payment gate (TKT-316g); no plan can be selected or changed here.';
 
 function BillingInner() {
-  usePassportRefresh();
+  usePassportRefresh('billing');
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams.get('slug') ?? '';

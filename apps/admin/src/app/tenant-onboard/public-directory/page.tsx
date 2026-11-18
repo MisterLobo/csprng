@@ -72,7 +72,7 @@ function DirectoryOptInSwitch({
 }
 
 function PublicDirectoryInner() {
-  usePassportRefresh();
+  usePassportRefresh('public-directory');
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? 'ggwp';

@@ -44,7 +44,7 @@ const ROLE_OPTIONS = [
 ] as const;
 
 function TeamInner() {
-  usePassportRefresh();
+  usePassportRefresh('team');
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams.get('slug') ?? '';

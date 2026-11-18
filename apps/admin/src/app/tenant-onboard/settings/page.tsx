@@ -41,7 +41,7 @@ async function saveSettings(
 }
 
 function SettingsInner() {
-  usePassportRefresh();
+  usePassportRefresh('settings');
   const searchParams = useSearchParams();
   const router = useRouter();
   const key = searchParams.get('slug') ?? '';
