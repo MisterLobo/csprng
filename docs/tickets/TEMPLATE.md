@@ -106,6 +106,37 @@
 
 <One paragraph: what will be true when this ticket is done.>
 
+## Requirements
+
+<!-- REQUIREMENTS RULE (user directive 2026-11-18, binding on new tickets):
+  Requirements are the binding implementation RULES of this ticket, named
+  by ID (R1, R2, …). Every rule of how the work is done lives here —
+  custody, venue discipline, mask-safety, idempotence, determinism,
+  rollback, error envelopes, byte-cited constraints — stated as testable
+  constraints. They are NOT restatements of the Goal and NOT
+  implementation notes (file names belong in Implementation details).
+
+  Binding contract:
+  - Every Requirement here MUST be satisfied, and MUST be traced by at
+    least one AC — an AC that cites no Requirement verifies nothing
+    binding; a Requirement no AC traces is decoration, not law.
+  - Every AC MUST cite the Requirement ID(s) it verifies on the AC line
+    (e.g. "- [ ] **AC1 — ... (R3)**").
+  - Requirements are implementation law, not implementation detail: they
+    constrain the HOW, never name the WHERE only. "Use foo.go :182" is not
+    a requirement; "no code path may produce plaintext market key bytes"
+    is.
+  - A requirement that cannot be judged at review (no byte-expressible,
+    grep-able, or exit-coded pin) is a defect in the ticket — never a
+    judgement call for the reviewer to make silently.
+
+  Requirements are binding on the implementer and on the review; the
+  review grades them exactly as it grades the ACs. The Requirements list
+  is not optional and not placeholder when a ticket is drafted.
+-->
+
+- **R1 — <rule class>.** <the binding rule, testable, byte-checkable where applicable; never vague; never a non-goal>
+
 ## Background / context
 
 <Why this work exists. Link related tickets, code paths, or prior session files.>
@@ -260,6 +291,9 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 ## Acceptance criteria
 
 <!-- AC STANDARD (2xx+; user directive 2026-09-30, binding on new tickets):
+  0. Requirements coverage: every AC cites the Requirements it verifies
+     on the AC line (`… (R3)`). An AC citing no Requirement is not a pass
+     bar. Every Requirement appears in at least one AC.
   1. Direct to the point: each AC names ONE checkable outcome, no compound
      conditions. If an AC needs "and", split it.
   2. Runnable + agent-verifiable: every AC carries its own pass bar — the
