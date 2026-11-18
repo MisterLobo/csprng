@@ -173,6 +173,13 @@ func PublicModels() []any {
 		// identity only, FK-less, drained by a PlatformRelay-shaped
 		// relay; rows are written in the Save transaction only.
 		(*MintOutbox)(nil),
+		// TKT-316s: the existing-tenant Transit backfill verdict
+		// ledger. One row per tenant, UNIQUE (tenant_id) slot, no
+		// PRIMARY KEY in SQL (the Bun model carries the sole pk tag
+		// on tenant_id — the named, deliberate drift). Written only
+		// by the `admin transit-backfill` verb; no audit row; no
+		// reader outside the B1/sweep path.
+		(*MarketTransitVerdict)(nil),
 	}
 }
 

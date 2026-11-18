@@ -330,6 +330,28 @@ Notes on the public group:
   the only materialization of rows; zero rows are seeded; nothing here
   is read by any code path at HEAD — the paste wire's first exercising
   is the user's manual walk, never an agent-driven browser session.
+- `public_market_transit_verdicts` (000056, TKT-316s): the last-known-
+  state verdict ledger for the existing-tenant Transit backfill (`admin
+  transit-backfill`; `internal/backfill/market_transit.go`). One row per
+  tenant, forever — `UNIQUE (tenant_id)`, never a PRIMARY KEY. Rows are
+  single-slot upserted (`INSERT … ON CONFLICT (tenant_id) DO UPDATE SET
+  status, checked_at, detail_jsonb`), gated by a compare-and-skip: an
+  unchanged repeat sweep writes nothing and `checked_at` freezes until a
+  state transition occurs; `mount_slug` is never in the SET clause.
+  Columns: `status` closed class (`'provisioned' | 'backfilled' |
+  'refused'`); `mount_slug` denormalized; `migration_time_act` fixed at 1
+  for this invocation's version; `scope` pinned `'tenant_market'`;
+  `detail_jsonb` class-only diagnostic tokens only (the refused path
+  persists exactly `{"class":"transit_unreachable"}`) — never raw
+  SDK/network error text; `checked_at` refreshed only on a transition.
+  ENABLE + FORCE ROW LEVEL SECURITY;
+  `tenant_isolation_market_transit_verdicts` (USING-only;
+  `app.current_tenant`-first, `app.is_b1_admin = 'true'` B1 exemption;
+  no `tenant_id IS NULL` arm — this table's `tenant_id UUID NOT NULL`).
+  Platform-global (public schema); no FK; no audit row of any class
+  (private operational state; ADR-041f D8); no reader outside the B1
+  sweep path; no INSERT by migration — rows are written only by the
+  verb, only on a state transition.
 - `public_mint_outbox` (000052, TKT-316n; Scope item 12 / AC13 — user
   ruling 2026-11-17 in-session: 'outbox'; ADR-042 D4 shape, accepted
   `bd9a3442`): the pre-publish carrier for market-mint snapshot
