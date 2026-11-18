@@ -97,7 +97,7 @@ User ruling 2026-11-18 (this session): **option (a) — a tenant-scoped asymmetr
 - [ ] **AC3 — backfill ensures both arms.** `transit-backfill --slug=<scratch>` at venue `:15432` on a scratch slug: first run ⇒ `backfilled` with the RSA arm created; second ⇒ `provisioned` with zero Transit writes; a Transit error during either arm ⇒ `refused`.
 - [ ] **AC4 — `ExportMarketPubkey` serves the RSA arm.** Wire returns 200 with the current RSA version's public DER at the scratch venue (exercised live or via hermetic fake bound into `marketWrapPubkey` path).
 - [ ] **AC5 — existing wire and mint side untouched.** `StoreMarketWrap` body `{ct, wrap_kid}` unchanged; `tenant_<tid>/kek/market/v{n}` AAD label unchanged; unwrap seam in `market_unwrap.go` untouched.
-- [ ] **AC6 — venue residue clean.** Scratch slug's Transit mount keys dropped (or scratch mount removed); ledger scratch rows dropped; PG venue left empty.
+- [ ] **AC6 — venue residue clean.** Transit-fake rehearsal leaves nothing behind (keys exist only inside the fake's in-memory map); PG scratch tables on `:15432` created, exercised, dropped; the venue is left empty (`\dt public.market_transit_verdicts` → absent/empty).
 - [ ] **AC7 — counts stay zero elsewhere.** `PublicModels()` stays 17; `TenantModels()` stays 29; `logger_contract_test.go` untouched.
 - [ ] **AC8 — Finals at close.** `go build ./...` exit 0 · `go vet ./...` exit 0 · venue test command exit 0 · `node scripts/gate-doc-integrity.mjs` exit 0 REGRESSION=0 · `Refs: TKT-316w` footers on every commit.
 
