@@ -297,6 +297,37 @@ func TestMarketTransitRSAUnwrapperRefusesEmptyPlaintext(t *testing.T) {
 	}
 }
 
+// TestMarketTransitRSAUnwrapperComposesVaultEnvelopeForRawOAEPBytes
+// pins the 2026-11-19 option (1) ruling at the call site: when the
+// caller hands raw RSA-OAEP bytes (what the store carries in
+// tenant_ggwp.market_wrapped_api_key.ct), UnwrapMarketKey frames them
+// in-memory as `vault:v1:<base64(ct)>` before the Transit dial — never
+// forwarding the raw bytes, which Transit rejects with
+// `invalid ciphertext: no prefix`. The envelope composition happens per
+// call and never mutates the stored cell bytes.
+func TestMarketTransitRSAUnwrapperComposesVaultEnvelopeForRawOAEPBytes(t *testing.T) {
+	f := newMarketRSAUnwrapFake()
+	u, err := NewMarketTransitRSAUnwrapper(newMarketRSAUnwrapTestClient(f), marketRSATestMount, marketRSATestKey)
+	if err != nil {
+		t.Fatalf("NewMarketTransitRSAUnwrapper: %v", err)
+	}
+	raw := []byte("OAEP-ish-random-32-bytes") // raw OAEP bytes, no envelope prefix
+	got, err := u.UnwrapMarketKey(context.Background(), marketRSATestKID, raw)
+	if err != nil {
+		t.Fatalf("UnwrapMarketKey: %v", err)
+	}
+	if string(got) != string(f.plaintext) {
+		t.Errorf("plaintext = %q, want the canned bytes", got)
+	}
+	want := "vault:v1:" + base64.StdEncoding.EncodeToString(raw)
+	if len(f.ciphertexts) != 1 || f.ciphertexts[0] != want {
+		t.Errorf("ciphertext forwarded = %v, want [%q]", f.ciphertexts, want)
+	}
+	if len(f.contextPresent) != 1 || f.contextPresent[0] {
+		t.Errorf("contextPresent = %v, want [false] (the RSA arm carries no AAD)", f.contextPresent)
+	}
+}
+
 func TestMarketTransitRSAUnwrapperImplementsThePortContract(t *testing.T) {
 	var _ payments.MarketKeyUnwrapper = (*MarketTransitRSAUnwrapper)(nil)
 }

@@ -81,10 +81,33 @@
 // never stored, never logged, never reused; the caller (the port) is
 // the one that wipes it at call end. This file's error strings never
 // carry kid, ciphertext, or plaintext bytes.
+//
+// 2026-11-19 user ruling (option (1)) — additive note, nothing above is
+// rewritten: the "RSA-OAEP carries NO AAD anywhere — no context, no kid
+// binding, no envelope" clause is SUPERSEDED as to the WIRE ENVELOPE
+// sub-clause by the ruling that Transit mandates the `vault:v1:<base64>`
+// wire envelope for RSA-OAEP decrypt. The envelope is composed
+// IN-MEMORY AT THE CALL SITE in UnwrapMarketKey for the raw-bytes
+// carrier only: when the caller hands raw OAEP bytes, the ciphertext is
+// forwarded as `vault:v1:<base64(ct)>` (StdEncoding); when the caller
+// hands a payload that already begins with `vault:v` (or, defensively,
+// any `vault:` prefix) it passes through verbatim, unchanged. What
+// PERSISTS unchanged: RSA-OAEP carries no AAD — no context member is
+// ever sent (`context == ""` persists unchanged); the kid-as-AAD /
+// kid-as-forwarding pin persists unchanged (the kid is validated for
+// the audit receipt shape only and is NEVER forwarded to Transit);
+// refusal classification persists unchanged (400/401/403/404 →
+// payments.ErrMarketUnwrapRefused; everything else transient).
+// A re-paste/re-wrap of the stored cell is NOT required: the cell's
+// base64-decoded raw OAEP bytes remain BYTE-COMPATIBLE — the envelope
+// is a transport framing composed on each call, never a property of the
+// stored ciphertext.
 package openbao
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -170,8 +193,11 @@ func NewMarketTransitRSAUnwrapper(transit *TransitClient, mountSlug, keySlug str
 // is validated against the shared grammar for the audit receipt shape
 // ONLY and is NEVER forwarded to Transit on this arm (RSA-OAEP carries
 // no AAD; the 2026-11-18 ruling). wrapped is the opaque RSA-OAEP
-// ciphertext, sent verbatim. The Transit call always carries context ==
-// "" so the transport omits the `context` member entirely.
+// ciphertext; a payload already carrying the `vault:` envelope prefix
+// is forwarded verbatim, and raw OAEP bytes are framed in-memory as
+// `vault:v1:<base64>` at the call site (the 2026-11-19 option (1)
+// ruling). The Transit call always carries context == "" so the
+// transport omits the `context` member entirely.
 func (u *MarketTransitRSAUnwrapper) UnwrapMarketKey(ctx context.Context, kid string, wrapped []byte) ([]byte, error) {
 	if u == nil || u.Transit == nil {
 		return nil, fmt.Errorf("openbao: market rsa unwrap refused: unwrapper is not initialized: %w",
@@ -204,7 +230,16 @@ func (u *MarketTransitRSAUnwrapper) UnwrapMarketKey(ctx context.Context, kid str
 	}
 	// NO context/AAD is ever sent on this arm — the RSA-OAEP binding
 	// carries none. The kid exists for the audit receipt only.
-	pt, err := u.Transit.DecryptWithKey(u.mount, u.key, string(wrapped), "")
+	// Transit mandates the `vault:v1:<base64>` wire envelope for
+	// RSA-OAEP decrypt (2026-11-19 option (1) ruling): a payload that
+	// already begins with `vault:v` (or, defensively, any `vault:`
+	// prefix) passes through verbatim; raw OAEP bytes get the envelope
+	// composed in-memory. Composed per call, never stored.
+	ct := wrapped
+	if !bytes.HasPrefix(ct, []byte("vault:v")) && !bytes.HasPrefix(ct, []byte("vault:")) {
+		ct = []byte("vault:v1:" + base64.StdEncoding.EncodeToString(ct))
+	}
+	pt, err := u.Transit.DecryptWithKey(u.mount, u.key, string(ct), "")
 	if err != nil {
 		return nil, classifyMarketUnwrapError(err)
 	}
