@@ -28,7 +28,7 @@
  */
 
 import { useCallback, useRef, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useStore } from 'zustand';
 
 import { createStripeUiStore } from '@/lib/stores/integrations-stripe';
@@ -54,6 +54,7 @@ import {
   wzBody,
   wzBtn,
   wzBtnPrimary,
+  wzBtnSecondary,
   wzContainer,
   wzField,
   wzHeader,
@@ -75,18 +76,19 @@ interface WireError {
 
 export default function TenantOnboardStripePage() {
   const searchParams = useSearchParams();
+  const router = useRouter();
   const slug = searchParams?.get('slug') ?? '';
 
   const [stored, setStored] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<WireError | null>(null);
-  const [input, setInput] = useState('');
   const [pubkeyB64, setPubkeyB64] = useState<string | null>(null);
 
   // Bounded ephemeral UI state (ADR-034 D1): instance-scoped store — the
   // payout/settlement selectors die with the component and carry no
   // server value. The paste itself never lives in the store.
   const storeRef = useRef(createStripeUiStore());
+  const wrappedInputRef = useRef('');
   const s_ = useStore(storeRef.current, (st) => st);
   const payout = s_.payout;
   const settlement = s_.settlement;
@@ -96,109 +98,112 @@ export default function TenantOnboardStripePage() {
   const resetForRepaste = useCallback(() => {
     setStored(false);
     setError(null);
-    setInput('');
     setPubkeyB64(null);
+    wrappedInputRef.current = '';
   }, []);
 
-  const onWrap = useCallback(async () => {
-    if (busy) return;
-    setError(null);
-    const trimmed = input.trim();
+  const onWrap = useCallback(
+    async (raw: string) => {
+      if (busy) return;
+      setError(null);
+      const trimmed = raw.trim();
 
-    // Loud refusal of full-access secret keys — before any network call.
-    if (trimmed.startsWith('sk_')) {
-      setError({
-        code: 'full_access_refused',
-      });
-      return;
-    }
-
-    if (!slug) {
-      setError({ code: 'missing_slug' });
-      return;
-    }
-
-    // Mint the branded carrier early so the paste never flows as a plain
-    // string past this point (and zeroizes at call end).
-    let carrier: ReturnType<typeof toPlaintextKey> | null = null;
-    try {
-      carrier = toPlaintextKey(trimmed);
-    } catch (err) {
-      setError({
-        code: err instanceof MarketWrapKeyRefusal ? err.reason : 'key_rejected',
-      });
-      return;
-    }
-
-    setBusy(true);
-    try {
-      // 1 + 2. Pubkey fetch — octet-stream DER bytes only at HEAD.
-      // The fail-closed content-type pin rides the shared transport
-      // (requestRaw refuses a non-octet-stream 200 before any byte is
-      // read; every !ok class rides the envelope mapper unchanged).
-      const derBytes = new Uint8Array(
-        await requestRaw(
-          `/tenants/${encodeURIComponent(slug)}/stripe/market-wrap-pubkey`,
-          { accept: PUBKEY_CONTENT_TYPE },
-        ),
-      );
-      if (derBytes.length === 0) {
-        setError({ code: 'unexpected_error' });
+      // Loud refusal of full-access secret keys — before any network call.
+      if (trimmed.startsWith('sk_')) {
+        setError({
+          code: 'full_access_refused',
+        });
         return;
       }
-      // AC1 — byte-exact base64 render; never a placeholder fiction.
-      setPubkeyB64(bytesToBase64(derBytes));
 
-      // The kid mint needs the tenant's opaque id; the pubkey wire does
-      // not carry it (HEAD truth) — resolve via the frozen tenant GET.
-      const detail = await tenantJourneyApi.getTenant(slug);
-
-      // 3. Local wrap — plaintext never leaves component memory.
-      //    The fetched DER SPKI public half is imported in-memory,
-      //    used once, never persisted, never re-encoded.
-      const wrapped = await computeWrap(carrier, derBytes, {
-        tenantId: detail.id,
-      });
-      carrier = null; // zeroized inside computeWrap's finally
-
-      // 4. Opaque POST — exactly {ct, wrap_kid}; the slug rides the
-      //    URL path only. The shared transport mints x-request-id,
-      //    echoes the CSRF cookie (TKT-277), and opts out of the
-      //    Idempotency-Key by pin on this wire.
-      const body: WrapBody = {
-        ct: wrapped.ct,
-        wrap_kid: wrapped.wrap_kid,
-      };
-      const posted = await tenantJourneyApi.storeMarketWrap(slug, body);
-      if (!posted || posted.wrapped !== true) {
-        setError({ code: 'unexpected_error' });
+      if (!slug) {
+        setError({ code: 'missing_slug' });
         return;
       }
-      setStored(true);
-      setInput('');
-    } catch (err) {
-      // JourneyApiError carries the boundary `code`; anything else fails
-      // closed to a generic class. `message` is never read into the UI.
-      const code =
-        err &&
-        typeof err === 'object' &&
-        'code' in err &&
-        typeof (err as { code?: unknown }).code === 'string'
-          ? ((err as { code: string }).code as string)
-          : 'unexpected_error';
-      const requestId =
-        err &&
-        typeof err === 'object' &&
-        'requestId' in err &&
-        typeof (err as { requestId?: unknown }).requestId === 'string'
-          ? (err as { requestId: string }).requestId
-          : undefined;
-      setError({ code, requestId });
-    } finally {
-      carrier?.fill?.(0);
-      setBusy(false);
-    }
-  }, [busy, input, slug]);
+
+      // Mint the branded carrier early so the paste never flows as a plain
+      // string past this point (and zeroizes at call end).
+      let carrier: ReturnType<typeof toPlaintextKey> | null = null;
+      try {
+        carrier = toPlaintextKey(trimmed);
+      } catch (err) {
+        setError({
+          code:
+            err instanceof MarketWrapKeyRefusal ? err.reason : 'key_rejected',
+        });
+        return;
+      }
+
+      setBusy(true);
+      try {
+        // 1 + 2. Pubkey fetch — octet-stream DER bytes only at HEAD.
+        // The fail-closed content-type pin rides the shared transport
+        // (requestRaw refuses a non-octet-stream 200 before any byte is
+        // read; every !ok class rides the envelope mapper unchanged).
+        const derBytes = new Uint8Array(
+          await requestRaw(
+            `/tenants/${encodeURIComponent(slug)}/stripe/market-wrap-pubkey`,
+            { accept: PUBKEY_CONTENT_TYPE },
+          ),
+        );
+        if (derBytes.length === 0) {
+          setError({ code: 'unexpected_error' });
+          return;
+        }
+        // AC1 — byte-exact base64 render; never a placeholder fiction.
+        setPubkeyB64(bytesToBase64(derBytes));
+
+        // The kid mint needs the tenant's opaque id; the pubkey wire does
+        // not carry it (HEAD truth) — resolve via the frozen tenant GET.
+        const detail = await tenantJourneyApi.getTenant(slug);
+
+        // 3. Local wrap — plaintext never leaves component memory.
+        //    The fetched DER SPKI public half is imported in-memory,
+        //    used once, never persisted, never re-encoded.
+        const wrapped = await computeWrap(carrier, derBytes, {
+          tenantId: detail.id,
+        });
+        carrier = null; // zeroized inside computeWrap's finally
+
+        // 4. Opaque POST — exactly {ct, wrap_kid}; the slug rides the
+        //    URL path only. The shared transport mints x-request-id,
+        //    echoes the CSRF cookie (TKT-277), and opts out of the
+        //    Idempotency-Key by pin on this wire.
+        const body: WrapBody = {
+          ct: wrapped.ct,
+          wrap_kid: wrapped.wrap_kid,
+        };
+        const posted = await tenantJourneyApi.storeMarketWrap(slug, body);
+        if (!posted || posted.wrapped !== true) {
+          setError({ code: 'unexpected_error' });
+          return;
+        }
+        setStored(true);
+      } catch (err) {
+        // JourneyApiError carries the boundary `code`; anything else fails
+        // closed to a generic class. `message` is never read into the UI.
+        const code =
+          err &&
+          typeof err === 'object' &&
+          'code' in err &&
+          typeof (err as { code?: unknown }).code === 'string'
+            ? ((err as { code: string }).code as string)
+            : 'unexpected_error';
+        const requestId =
+          err &&
+          typeof err === 'object' &&
+          'requestId' in err &&
+          typeof (err as { requestId?: unknown }).requestId === 'string'
+            ? (err as { requestId: string }).requestId
+            : undefined;
+        setError({ code, requestId });
+      } finally {
+        carrier?.fill?.(0);
+        setBusy(false);
+      }
+    },
+    [busy, slug],
+  );
 
   return (
     <div className={wzPage}>
@@ -291,24 +296,32 @@ export default function TenantOnboardStripePage() {
                   autoCorrect="off"
                   autoCapitalize="off"
                   spellCheck={false}
-                  value={input}
-                  onChange={(event) => setInput(event.target.value)}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (wrappedInputRef.current === value) return;
+                    const trimmed = value.trim();
+                    if (trimmed.startsWith('sk_')) {
+                      setError({ code: 'full_access_refused' });
+                      wrappedInputRef.current = value;
+                      return;
+                    }
+                    if (!trimmed.startsWith('rk_')) return;
+                    try {
+                      toPlaintextKey(trimmed);
+                    } catch {
+                      return;
+                    }
+                    wrappedInputRef.current = value;
+                    void onWrap(trimmed);
+                  }}
                   aria-describedby="market-wrap-key-help"
                 />
-                <button
-                  type="button"
-                  className={`${wzBtn} ${wzBtnPrimary} shrink-0`}
-                  disabled={busy || input.trim().length === 0}
-                  onClick={() => void onWrap()}
-                >
-                  {busy ? 'Wrapping…' : 'Wrap key'}
-                </button>
               </div>
               <p className={wzHelp} id="market-wrap-key-help">
-                Paste the restricted access key once — full-access keys are
-                refused. The paste is encrypted in this browser; only an opaque
-                ciphertext blob is sent. Nothing is minted or billed from this
-                page.
+                Paste the restricted access key — the wrap happens here in this
+                browser automatically. Full-access keys are refused. Only an
+                opaque ciphertext blob is ever sent; nothing is minted or billed
+                from this page.
               </p>
             </div>
           )}
@@ -427,6 +440,52 @@ export default function TenantOnboardStripePage() {
               Settlement beyond the Transfer/Payout default is undecided —
               nothing is persisted or sent from this page.
             </p>
+          </div>
+
+          {/* Continue / Skip / Back — push-only like the wizard family,
+              never a fetch, never a state commit. Continue advances to
+              Consent after a successful wrap; Skip is the always-visible
+              sibling (same destination, push-only); Back returns to the
+              integrations overview. */}
+          <div className={wzField}>
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                className={`${wzBtn} ${wzBtnPrimary}`}
+                data-testid="continue-step"
+                onClick={() =>
+                  router.push(
+                    `/tenant-onboard/consent?slug=${encodeURIComponent(slug)}`,
+                  )
+                }
+              >
+                Continue to Consent
+              </button>
+              <button
+                type="button"
+                className={`${wzBtn} ${wzBtnSecondary}`}
+                data-testid="skip-step"
+                onClick={() =>
+                  router.push(
+                    `/tenant-onboard/consent?slug=${encodeURIComponent(slug)}`,
+                  )
+                }
+              >
+                Skip — continue to Consent
+              </button>
+              <button
+                type="button"
+                className={`${wzBtn} ${wzBtnSecondary}`}
+                data-testid="back-step"
+                onClick={() =>
+                  router.push(
+                    `/tenant-onboard/integrations?slug=${encodeURIComponent(slug)}`,
+                  )
+                }
+              >
+                Back to Integrations
+              </button>
+            </div>
           </div>
         </div>
       </div>

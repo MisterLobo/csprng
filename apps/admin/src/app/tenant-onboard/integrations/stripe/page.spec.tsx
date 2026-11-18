@@ -5,8 +5,9 @@
  * fetch seam (no network, no wall clock). Pins:
  *
  * - the sk_* full-access refusal fires BEFORE any fetch (loud, code-only);
- * - the happy path: pubkey GET (octet-stream, byte-exact base64 render —
- *   AC1) → local wrap → exactly {ct, wrap_kid} POST; 200
+ * - the paste wraps AUTOMATICALLY on change (no button; the button
+ *   no longer exists) — happy path: pubkey GET (octet-stream, byte-exact
+ *   base64 render — AC1) → local wrap → exactly {ct, wrap_kid} POST; 200
  *   {wrapped: true} renders the pinned receipt line and replaces the
  *   paste input;
  * - kid grammar `tenant/<uuid>/kek/market/v1` on the POST body;
@@ -38,9 +39,11 @@ if (typeof globalThis.TextEncoder === 'undefined') {
 
 const mockSearch = 'slug=demo-org';
 
+const mockRouterPush = jest.fn();
+
 jest.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(mockSearch),
-  useRouter: () => ({ push: jest.fn() }),
+  useRouter: () => ({ push: mockRouterPush }),
 }));
 
 import StripePage from './page';
@@ -214,7 +217,6 @@ test('full-access paste is refused loudly before any network call', async () => 
   fireEvent.change(screen.getByLabelText('Market restricted key'), {
     target: { value: `sk_live_${'s'.repeat(40)}` },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Wrap key' }));
 
   expectText(await screen.findByRole('alert'), 'full_access_refused');
   expect(calls).toHaveLength(0);
@@ -227,7 +229,6 @@ test('happy path: byte-exact base64 render, kid grammar, exact POST body', async
   fireEvent.change(screen.getByLabelText('Market restricted key'), {
     target: { value: PASTE_KEY },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Wrap key' }));
 
   expect(
     await screen.findByText(
@@ -273,12 +274,39 @@ test('plaintext never appears in the DOM after a successful wrap', async () => {
   fireEvent.change(screen.getByLabelText('Market restricted key'), {
     target: { value: PASTE_KEY },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Wrap key' }));
 
   await screen.findByText(
     'Stored — blob ready for mint (masked prefix/suffix only)',
   );
   expect(document.body.innerHTML).not.toContain(PASTE_KEY);
+});
+
+test('Continue / Skip / Back both push with the slug', async () => {
+  mockRouterPush.mockClear();
+  installDefaultFetch();
+  render(<StripePage />);
+  await screen.findByLabelText('Market restricted key');
+
+  const continueCta = screen.getByTestId('continue-step');
+  expect((continueCta as HTMLButtonElement).type).toBe('button');
+  fireEvent.click(continueCta);
+  expect(mockRouterPush).toHaveBeenCalledWith(
+    '/tenant-onboard/consent?slug=demo-org',
+  );
+
+  const skipCta = screen.getByTestId('skip-step');
+  expect((skipCta as HTMLButtonElement).type).toBe('button');
+  fireEvent.click(skipCta);
+  expect(mockRouterPush).toHaveBeenCalledWith(
+    '/tenant-onboard/consent?slug=demo-org',
+  );
+
+  const backCta = screen.getByTestId('back-step');
+  expect((backCta as HTMLButtonElement).type).toBe('button');
+  fireEvent.click(backCta);
+  expect(mockRouterPush).toHaveBeenCalledWith(
+    '/tenant-onboard/integrations?slug=demo-org',
+  );
 });
 
 test('POST body never sets an authorization header (session cookie + CSRF only)', async () => {
@@ -288,7 +316,6 @@ test('POST body never sets an authorization header (session cookie + CSRF only)'
   fireEvent.change(screen.getByLabelText('Market restricted key'), {
     target: { value: PASTE_KEY },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Wrap key' }));
 
   await screen.findByText(
     'Stored — blob ready for mint (masked prefix/suffix only)',
@@ -316,7 +343,6 @@ test('pubkey non-octet-stream response fails closed; POST never fires', async ()
   fireEvent.change(screen.getByLabelText('Market restricted key'), {
     target: { value: PASTE_KEY },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Wrap key' }));
 
   expectText(await screen.findByRole('alert'), 'unexpected_error');
   expect(postCalls(calls)).toHaveLength(0);
@@ -336,7 +362,6 @@ test('pubkey 503 renders code-only refusal and never fires the POST', async () =
   fireEvent.change(screen.getByLabelText('Market restricted key'), {
     target: { value: PASTE_KEY },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Wrap key' }));
 
   const alert = await screen.findByRole('alert');
   expectText(alert, 'upstream_unavailable');
@@ -359,7 +384,6 @@ test('POST 400 renders validation_failed code only; never message', async () => 
   fireEvent.change(screen.getByLabelText('Market restricted key'), {
     target: { value: PASTE_KEY },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Wrap key' }));
 
   const alert = await screen.findByRole('alert');
   expectText(alert, 'validation_failed');
@@ -375,7 +399,6 @@ test('POST {wrapped: false} never renders the receipt', async () => {
   fireEvent.change(screen.getByLabelText('Market restricted key'), {
     target: { value: PASTE_KEY },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Wrap key' }));
 
   expectText(await screen.findByRole('alert'), 'unexpected_error');
   expect(
