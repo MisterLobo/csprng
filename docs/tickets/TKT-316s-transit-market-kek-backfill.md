@@ -152,3 +152,27 @@ The predicate's SHAPE follows the 000011/000012 precedent (USING only, no `WITH 
 - `node scripts/gate-ticket-required-sections.mjs` — PASS for this file
 - `node scripts/gate-atomic-commit.mjs` — PASS on this lane's commit
 - commit footers carry `Refs: TKT-316s`
+## Files touched (TKT-316s)
+
+Files this ticket touched, with the landing commit for each (reconstructed from `git log --grep=TKT-316s` at the review HEAD; attribution follows each commit's `Refs:` — note some landing commits cite both 316r and 316s because the transfer-and-paste work landed under the 316r fold):
+
+- `apps/admin/src/app/tenant-onboard/integrations/stripe/page.tsx` + `page.spec.tsx` — paste page (structure only; no mint calls) — `5e8cc5000f788320d4e897ba697b82c54a325cfc`
+- `apps/admin/src/lib/market-wrap/brands.spec.ts` + `types.ts` + `wrap.spec.ts` + `wrap.ts` — the market-wrap library — `5e8cc5000f788320d4e897ba697b82c54a325cfc`
+- `apps/core/cmd/admin/admin.go` — `transit-backfill` verb mounted at root level — `9538841b84c239d6d3bd84ee1925f5645c6976fd`
+- `apps/core/cmd/admin/backfill.go` — verb surface + venue legs — `ad935541eed4b1bf958536797768c3410d7619c1`
+- `apps/core/cmd/admin/transit_backfill.go` + `transit_backfill_test.go` — the verb's body and pins — `ad935541eed4b1bf958536797768c3410d7619c1`, `f9f0e08e84a5eeaaf889423030db61902235807a`
+- `apps/core/internal/backfill/market_transit.go` — the sweep primitive + verdict ledger compare-and-skip — `1feebef273e5dc4d3048a20d1d7027de4f5a4a20`
+- `apps/core/internal/models/market_transit_verdicts_bun.go` + `market_transit_verdicts_integration_test.go` + `membership_verification_test.go` + `public.go` — the 000056 verdict ledger model — `9dcc94c113aa9d9d9554a06c0bba2fba47c64fd0`, `c572bfa812a20202a640a6a16fc84d14bd23908c`
+- `apps/core/internal/openbao/kid.go` — `PurposeMarket` in the Purpose enum — `103335aa019cb95e38e0d9c43ab1e8e1cedb6899`
+- `apps/core/internal/openbao/key_present.go` + `key_present_test.go` — KeyPresent single-segment key grammar — `a63227a89ed0a5b9a1a0954d04b77b79bddddbb1`
+- `apps/core/internal/openbao/market_transit_backfill_test.go` — venue rehearsal truth — `e53a191a506a297863e64bcca9eba60266106342`
+- `apps/core/internal/provision/provisioner_test.go` — six-purpose pin true-up — `103335aa019cb95e38e0d9c43ab1e8e1cedb6899`
+- `apps/core/migrations/000056_public_market_transit_verdicts.down.sql` + `up.sql` — 000056 DDL pair — `9dcc94c113aa9d9d9554a06c0bba2fba47c64fd0`
+- `docs/architecture/schema-erd.md` — 000056 ERD update — `9dcc94c113aa9d9d9554a06c0bba2fba47c64fd0`
+- `docs/sessions/2026-11-18.md` — sessions record — `20be9bf3247b7229dd0e823fa75019d64e574d20`
+- `docs/tickets/README.md` — index row — `36db6fa825946188eb4579b52b78f7c93b04ec2e`
+- `docs/tickets/TKT-316s-transit-market-kek-backfill.md` — this ticket — `36db6fa825946188eb4579b52b78f7c93b04ec2e`
+- `docs/tickets/TKT-316w-market-pub-rsa-sibling.md` — pass-2 fixes cross-reference — `9c1591eaa6cf15fc54d45fc9b34e901352c5a32e`
+
+Every commit on this ticket carries `Refs: TKT-316s` and is one logical change per commit; this section is appended at review, never used as a mechanism to extend scope.
+
