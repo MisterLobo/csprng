@@ -444,9 +444,9 @@ Commands run and their evidence (implementer pastes outputs at close):
   Every ticket includes this section from the outset; a `done` ticket MUST
   carry it. It lists every file modified or created while working on the
   ticket. This section:
-  - Lists each file path with the date it landed and the commit SHA(s)
-    that introduced the change — full 40-char SHA1 hex strings (the same
-    SHAs carried in the `Refs: TKT-XXX` footer of the landing commits)
+  - Lists each file path with the date it landed and the short SHA the
+    landing commit is known by (as `git log --oneline` prints it — the
+    corpus convention); the same commits carry a `Refs: TKT-XXX` footer
   - Is placed before `## Risks / open questions` (at the end of the ticket;
     after the Audit section)
   - Follows the append-only principle — never rewrite, reorder, or delete
@@ -458,7 +458,7 @@ Commands run and their evidence (implementer pastes outputs at close):
     stays `in-progress` until the section is added
   - Rows are filled at landing time — the Commit cells cannot exist at
     cut time; the placeholder row is expected at cut and is filled by the
-    landing lane, one commit SHA per row (full SHA preferred)
+    landing lane, one short-SHA per row (the `git log --oneline` form)
   - New tickets MUST include this section from the outset; it is not
     optional or addable after the fact
   - Exception: design-only / spec-only tickets may reference "no code
@@ -467,7 +467,7 @@ Commands run and their evidence (implementer pastes outputs at close):
 
 | File | Date | Commit |
 | ---- | ---- | ------ |
-| <path> | <YYYY-MM-DD> | <full 40-char SHA> |
+| <path> | <YYYY-MM-DD> | <short SHA> |
 
 ## Risks / open questions
 
