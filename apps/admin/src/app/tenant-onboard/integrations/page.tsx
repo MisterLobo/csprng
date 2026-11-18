@@ -85,7 +85,10 @@ function IntegrationsInner() {
                 Status: not connected (static mock state — stub, not derived
                 from any API).
               </p>
-              <a className={wzHelp} href={integration.href}>
+              <a
+                className={wzHelp}
+                href={`${integration.href}?slug=${encodeURIComponent(slug)}`}
+              >
                 {integration.linkText}
               </a>
             </section>
