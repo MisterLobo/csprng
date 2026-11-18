@@ -246,6 +246,60 @@ func TestTransitBackfillRefusesInvalidSlug(t *testing.T) {
 	require.False(t, clientBuilt, "the Transit client must not be built for an invalid slug")
 }
 
+// TestTransitBackfillDBUnavailableExits1 pins the exit-1 runtime
+// failure mode: when the database handle cannot be opened, the verb
+// prints the mask-safe line and exits 1, stdout carries no per-tenant
+// line, and the Transit client seam is never built.
+func TestTransitBackfillDBUnavailableExits1(t *testing.T) {
+	clientBuilt := false
+	origDB, origClient := openBackfillDB, newTransitBackfillTransitClient
+	t.Cleanup(func() { openBackfillDB, newTransitBackfillTransitClient = origDB, origClient })
+	openBackfillDB = func(context.Context, string) (*bun.DB, error) {
+		return nil, fmt.Errorf("dial refused (redacted)")
+	}
+	newTransitBackfillTransitClient = func() (backfill.MarketKEKClient, error) {
+		clientBuilt = true
+		return nil, fmt.Errorf("transit client built after a database refusal — the exit-1 path must fire first")
+	}
+
+	code, out, errOut := runTransitBackfillInProcess(t, "--dry-run")
+	require.Equal(t, 1, code, "a database-open failure must exit 1")
+	require.Contains(t, errOut, "database unavailable")
+	require.Empty(t, out, "no per-tenant line may print when the database is unavailable")
+	require.False(t, clientBuilt, "the Transit client must not be built when the database open fails")
+}
+
+// TestTransitBackfillTransitClientUnavailableExits1 pins the exit-1
+// runtime failure mode: when the Transit client cannot be constructed,
+// the verb prints the mask-safe line and exits 1, stdout carries no
+// per-tenant line, and no construction error text (which can carry the
+// address) reaches the operator. sql.Open never dials, so the
+// database handle is real but unconnected — the client refusal fires
+// before any tenant enumeration runs.
+func TestTransitBackfillTransitClientUnavailableExits1(t *testing.T) {
+	sqldb, err := sql.Open("pgx", "postgres://invalid:invalid@127.0.0.1:1/invalid?sslmode=disable")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqldb.Close() })
+	db := bun.NewDB(sqldb, pgdialect.New())
+	t.Cleanup(func() { _ = db.Close() })
+
+	origDB, origClient := openBackfillDB, newTransitBackfillTransitClient
+	t.Cleanup(func() { openBackfillDB, newTransitBackfillTransitClient = origDB, origClient })
+	openBackfillDB = func(context.Context, string) (*bun.DB, error) {
+		return db, nil
+	}
+	newTransitBackfillTransitClient = func() (backfill.MarketKEKClient, error) {
+		return nil, fmt.Errorf("openbao dial refused for https://bao.internal:8200 (redacted)")
+	}
+
+	code, out, errOut := runTransitBackfillInProcess(t, "--dry-run")
+	require.Equal(t, 1, code, "a transit-client construction failure must exit 1")
+	require.Contains(t, errOut, "transit client unavailable")
+	require.Empty(t, out, "no per-tenant line may print when the transit client is unavailable")
+	require.NotContains(t, errOut, "bao.internal", "no construction error text (it can carry the address) may reach the operator")
+	require.NotContains(t, errOut, "8200", "the transit address must not reach the operator")
+}
+
 // ---------------------------------------------------------------------------
 // Direct ProbeMarketKEK fake-client pin
 // ---------------------------------------------------------------------------
@@ -280,6 +334,29 @@ func TestProbeMarketKEKFakeClient(t *testing.T) {
 			require.Empty(t, tc.fake.ensured, "the probe must never ensure/create a key")
 		})
 	}
+
+	// ctx-done arm: a cancelled context refuses before any dial; the
+	// fake must see zero calls.
+	t.Run("context done -> error before dial, zero calls", func(t *testing.T) {
+		fake := &fakeMarketKEKClient{present: true}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		present, err := backfill.ProbeMarketKEK(ctx, slug, fake)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "context done")
+		require.False(t, present)
+		require.Zero(t, fake.calls, "a done context must refuse before the probe dials")
+		require.Empty(t, fake.ensured, "the probe must never ensure/create a key")
+	})
+
+	// nil-client arm: a nil Transit seam refuses before any dial; no
+	// call can be made, so the fake-free assertion is the error itself.
+	t.Run("nil client -> error before dial", func(t *testing.T) {
+		present, err := backfill.ProbeMarketKEK(context.Background(), slug, nil)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "requires a Transit client")
+		require.False(t, present)
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -495,6 +572,49 @@ func TestTransitBackfillVenueLegs(t *testing.T) {
 			"live mode must print the exact summary line")
 		require.Equal(t, "provisioned", readVerdictStatus(t, scratchDSN, tid),
 			"the live sweep must persist the provisioned verdict")
+	})
+
+	// (d) unflagged enumeration: a bare `--dry-run` with NO --slug
+	// enumerates exactly the status='active' rows in public.tenants
+	// (ordered by slug) — the active row is probed and printed, the
+	// non-active row is absent, exit 0. Runs against a dedicated
+	// drop-at-start scratch whose two-row fixture is exact.
+	t.Run("unflagged enumeration pins the active filter", func(t *testing.T) {
+		enumDSN, ok := venueScratchDSN(t, "admin_transit_backfill_unflagged")
+		if !ok {
+			return
+		}
+		enumDB, err := sql.Open("pgx", enumDSN)
+		if err != nil {
+			t.Fatalf("open unflagged-enumeration scratch: %v", err)
+		}
+		defer func() { _ = enumDB.Close() }()
+		execContext(t, enumDB, scaffoldTenantsDDL)
+		defer func() {
+			_, _ = enumDB.ExecContext(context.Background(), `DROP TABLE IF EXISTS public.tenants`)
+		}()
+		const activeSlug = "transit-backfill-enum-active"
+		const inactiveSlug = "transit-backfill-enum-inactive"
+		execContext(t, enumDB, `
+INSERT INTO public.tenants
+    (subdomain, slug, name, schema_name, status, plan, industry,
+     industry_source, requirement_list, timezone, currency, website, admin_email)
+VALUES
+    ($1, $1, 'enum-active', $2, 'active', 'starter', 'software',
+     'scratch', '[]', 'UTC', 'USD', 'https://enum-active.example', 'admin@enum-active.example'),
+    ($3, $3, 'enum-inactive', $4, 'suspended', 'starter', 'software',
+     'scratch', '[]', 'UTC', 'USD', 'https://enum-inactive.example', 'admin@enum-inactive.example')
+`, activeSlug, "tenant_transit-backfill-enum-active", inactiveSlug, "tenant_transit-backfill-enum-inactive")
+
+		fake := &fakeMarketKEKClient{present: true}
+		stubTransitSeams(t, enumDSN, fake)
+		code, out, _ := runTransitBackfillInProcess(t, "--dry-run")
+		require.Equal(t, 0, code, "a bare dry-run with no refusals must exit 0 (stdout: %s)", out)
+		require.Equal(t, "tenant="+activeSlug+" expected=provisioned\n", out,
+			"exactly one tenant line may print — only the status='active' row enumerates, in slug order")
+		require.NotContains(t, out, inactiveSlug, "the non-active row must not enumerate")
+		require.Zero(t, len(fake.ensured), "dry-run must make zero Transit writes")
+		require.Equal(t, 1, fake.calls, "dry-run probes exactly once per enumerated tenant")
 	})
 }
 
