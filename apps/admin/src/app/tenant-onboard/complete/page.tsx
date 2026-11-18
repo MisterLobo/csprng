@@ -34,6 +34,15 @@ import {
 } from '@/app/onboarding/wizard-ui';
 import { usePassportRefresh } from '@/lib/use-passport-refresh';
 
+/**
+ * TKT-316o — the one generic denial for a failed /complete rotation.
+ * Rendered verbatim on any non-401 failure; completion is never claimed
+ * falsely. A verified 401 fails closed to /accept/invite via the shared
+ * session-error decision point.
+ */
+const GENERIC_COMPLETE_FAILURE =
+  'Unable to complete onboarding right now. Please try again.';
+
 function CompleteInner() {
   usePassportRefresh();
   const searchParams = useSearchParams();
@@ -43,6 +52,10 @@ function CompleteInner() {
   const [status, setStatus] = useState<TenantStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // TKT-316o — the CTA drives the server-authoritative /complete rotation
+  // seam (D3 lane: passport destroyed, permanent b2.org_admin carrier
+  // persisted). Pending-gated so a double-click cannot double-fire.
+  const [completing, setCompleting] = useState(false);
 
   const load = useCallback(async () => {
     if (!slug) {
@@ -83,6 +96,27 @@ function CompleteInner() {
     if (!tenant.timezone) outstanding.push('Timezone');
     if (!tenant.currency) outstanding.push('Currency');
     if (!tenant.website) outstanding.push('Website');
+  }
+
+  // TKT-316o — the /complete rotation seam. The server executes passport
+  // destruction + the permanent b2.org_admin rotation (D3) and remains
+  // authoritative for the outcome: on success this pushes /dashboard; on
+  // ANY failure the page renders the generic denial state — completion is
+  // never claimed falsely. A verified 401 fails closed to /accept/invite
+  // per the shared session-error decision point.
+  async function onComplete() {
+    if (completing || !slug) return;
+    setCompleting(true);
+    setError(null);
+    try {
+      await tenantJourneyApi.completeTenant(slug);
+      router.push('/dashboard');
+    } catch (err) {
+      const handled = handleTenantJourneyError(err, router);
+      if (handled.outcome === 'redirect') return;
+      setError(GENERIC_COMPLETE_FAILURE);
+      setCompleting(false);
+    }
   }
 
   return (
@@ -151,15 +185,18 @@ function CompleteInner() {
               </div>
             </>
           ) : null}
-          {/* TKT-371 AC18 — inert terminus CTA; push-only, no mint. */}
+          {/* TKT-371 AC18 — terminus CTA (TKT-316o: wires the D3 rotation seam). */}
           <div className={wzField}>
             <button
               type="button"
               className={`${wzBtn} ${wzBtnPrimary}`}
               data-testid="continue-step"
-              onClick={() => router.push('/dashboard')}
+              onClick={() => {
+                void onComplete();
+              }}
+              disabled={completing}
             >
-              Continue to Dashboard
+              {completing ? 'Completing…' : 'Continue to Dashboard'}
             </button>
           </div>
         </div>

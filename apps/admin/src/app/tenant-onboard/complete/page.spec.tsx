@@ -4,13 +4,19 @@
 // are provided at runtime.
 /**
  * TKT-371 AC18 — complete spec. Renders the derived existing summary
- * unchanged; the inert terminus CTA (`Continue to Dashboard`,
- * wzBtnPrimary, type="button", data-testid="continue-step") pushes
- * `/dashboard`; the pinned ADR-041f defer banner renders verbatim;
- * outstanding-items CTAs to /settings/tenant unchanged; zero
- * patchTenant / tenantJourneyApi mutation calls from the inert CTA.
+ * unchanged; outstanding-items CTAs to /settings/tenant unchanged; the
+ * defer banner renders verbatim.
+ *
+ * TKT-316o truing (2026-11-16 amendment, scope widened): the terminus
+ * CTA (`Continue to Dashboard`, wzBtnPrimary, type="button",
+ * data-testid="continue-step") now wires the /complete rotation seam —
+ * one POST to `/v1/tenants/{slug}/complete` same-origin; on success the
+ * page pushes `/dashboard`; on ANY failure the page renders the one
+ * generic denial and never pushes or claims completion. The TKT-371
+ * inert-CTA pin ("zero mutation calls") is superseded by the amendment
+ * and is trued here, not deleted.
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const mockRouter = { push: jest.fn() };
 let mockSearch = 'slug=demo-org';
@@ -49,7 +55,7 @@ function jsonResponse(status: number, body: unknown): Response {
 
 const realFetch = global.fetch;
 
-function installFetch() {
+function installFetch(opts: { failComplete?: boolean } = {}) {
   const calls: Array<[string, RequestInit | undefined]> = [];
   global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
     calls.push([url, init]);
@@ -59,6 +65,12 @@ function installFetch() {
         slug: 'demo-org',
         status: 'provisioning',
         steps: [],
+      });
+    }
+    if (url.endsWith('/complete') && opts.failComplete === true) {
+      return jsonResponse(500, {
+        code: 'upstream_unavailable',
+        message: 'backend unreachable',
       });
     }
     return jsonResponse(200, TENANT);
@@ -95,7 +107,7 @@ describe('tenant-onboard complete (TKT-371 AC18)', () => {
     expect(screen.getByText('Plan: Pro')).toBeTruthy();
   });
 
-  it('inert CTA renders pinned (wzBtnPrimary, type=button, continue-step) and pushes /dashboard — zero mutation calls', async () => {
+  it('CTA wires the /complete rotation seam: one POST, push /dashboard on success (TKT-316o)', async () => {
     const calls = installFetch();
     render(<CompletePage />);
     const cta = await screen.findByTestId('continue-step');
@@ -103,15 +115,29 @@ describe('tenant-onboard complete (TKT-371 AC18)', () => {
     expect((cta as HTMLButtonElement).type).toBe('button');
     expect(cta.className).toContain(wzBtnPrimary);
 
-    const beforeClick = calls.length;
     fireEvent.click(cta);
-    expect(mockRouter.push).toHaveBeenCalledWith('/dashboard');
-    expect(calls.length).toBe(beforeClick);
+
+    await waitFor(() =>
+      expect(mockRouter.push).toHaveBeenCalledWith('/dashboard'),
+    );
+    const completePosts = calls.filter(([url]) => url.endsWith('/complete'));
+    expect(completePosts).toHaveLength(1);
+    expect((completePosts[0][1]?.method ?? 'GET').toUpperCase()).toBe('POST');
+  });
+
+  it('CTA rotation failure renders the one generic denial and never pushes /dashboard (TKT-316o)', async () => {
+    installFetch({ failComplete: true });
+    render(<CompletePage />);
+    const cta = await screen.findByTestId('continue-step');
+
+    fireEvent.click(cta);
+
     expect(
-      calls.every(
-        ([, init]) => (init?.method ?? 'GET').toUpperCase() === 'GET',
+      await screen.findByText(
+        'Unable to complete onboarding right now. Please try again.',
       ),
-    ).toBe(true);
+    ).toBeTruthy();
+    expect(mockRouter.push).not.toHaveBeenCalledWith('/dashboard');
   });
 
   it('resets the journey store on mount (slice reset on complete)', async () => {
