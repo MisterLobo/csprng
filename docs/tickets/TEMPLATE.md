@@ -456,8 +456,8 @@ Commands run and their evidence (implementer pastes outputs at close):
   - Is checked by the Supervisor as part of the close-out gate: a `done`
     ticket found without a `## Files touched` section is incomplete and
     stays `in-progress` until the section is added
-  - Rows are filled at landing time — the SHA cells cannot exist at cut
-    time; the placeholder row is expected at cut and is filled by the
+  - Rows are filled at landing time — the Commit cells cannot exist at
+    cut time; the placeholder row is expected at cut and is filled by the
     landing lane, one commit SHA per row (full SHA preferred)
   - New tickets MUST include this section from the outset; it is not
     optional or addable after the fact
@@ -465,8 +465,8 @@ Commands run and their evidence (implementer pastes outputs at close):
     changes" but must still list the artifacts (doc files, ADRs, etc.) that
     were created or modified, with commit SHAs where applicable -->
 
-| File | Date | SHA |
-| ---- | ---- | --- |
+| File | Date | Commit |
+| ---- | ---- | ------ |
 | <path> | <YYYY-MM-DD> | <full 40-char SHA> |
 
 ## Risks / open questions
