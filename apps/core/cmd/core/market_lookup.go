@@ -21,9 +21,10 @@ package main
 //   - one bare-table statement:
 //     SELECT ct, wrap_kid FROM market_wrapped_api_key WHERE tid = ?
 //     (the `?` placeholder is the Bun NewRaw convention);
-//   - the binding's tid is bound as a typed uuid (parsed once here,
-//     never cast inside the SQL — a parse failure refuses before any
-//     dial);
+//   - the binding's tid is bound verbatim (binding.TenantID, a string);
+//     wrapKidPatternFor proves it is a canonical uuid before the handle
+//     opens (parse failure refuses before any dial); the pg tid = ?
+//     comparison casts the literal to uuid;
 //   - the read rides a 5 s context.WithTimeout at this seam;
 //   - wrap_kid is matched against the pinned grammar with the tid
 //     segment byte-equal to the binding's canonical tenant id
