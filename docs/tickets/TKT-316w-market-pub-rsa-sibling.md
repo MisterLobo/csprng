@@ -1,0 +1,126 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: TKT-316w — Market-pub RSA sibling for the OAEP wire (child of TKT-316)
+
+- **Type:** bugfix
+- **Priority:** P2
+- **Tags:** backend, security, database
+- **Status:** draft
+- **Responsible agent:** backend-dev (dispatch pointer; dispatch is the user's explicit word)
+- **Agents (lifecycle):** supervisor (cutter, 2026-11-18); backend-dev (implementer, pending dispatch); backend-lead (QA code review, pending); devops-qa (final gate, pending); project-manager (README row + parent map row, owed at dispatch)
+- **Created:** 2026-11-18
+- **Linked sessions:** `docs/sessions/2026-11-18.md`
+- **Linked ADRs:** [ADR-026](../adr/ADR-026-recording-key-hierarchy.md) — accepted; pins the per-purpose KEK hierarchy under the TRK at mount `<slug>` (per-purpose keys as `<slug>-<purpose>`) — consumed here by appending one purpose arm; untouched in structure · [ADR-041c](../adr/ADR-041c-tenant-mor-onboarding-artifacts.md) — accepted; custody discipline for Transit surfaces; its D5.3 posture (unwrap at the call site, never cached) is preserved — the new arm is wrap-only and never unwraps · [ADR-041f](../adr/ADR-041f-tenant-authored-market-catalogue.md) — accepted; custody precedent for the tenant-scoped L2 wrapping posture this sibling rides
+- **Depends on:** TKT-316s (done; landed `7d597a6a1` and closed `36db6fa82`; its `<slug>-market` AEAD KEK and the backfill verb stand — this ticket ADDS a sibling, never rewrites 316s's arms) · TKT-316r (open; its D-gate is unaffected by this ticket; `ExportMarketPubkey` retargets under this ticket, not 316r's)
+- **Parent:** [TKT-316](TKT-316-tenant-admin-onboard-mockup-family.md)
+
+## Goal
+
+Make the wrap flow of TKT-316r executable at the venue, without surrendering the tenant-custody shape: the OAEP wrap path needs an **asymmetric, public-exportable Transit key** in the tenant's own mount — `<slug>-market-pub` (RSA-2048, non-derived, never used for unwrap) — created by the existing `EnsurePerPurposeKeys` ergonomic and ensured by the existing `transit-backfill` verb. The mint-unwrap path stays on the derived-AEAD `<slug>-market` (full-kid `context` AAD binding, ADR-041c D5.3 unchanged, byte-frozen). `ExportMarketPubkey` reads `<slug>-market-pub` (or its natural derived path) instead of `<slug>-market`; the `StoreMarketWrap` wire and its `{ct, wrap_kid}` body are untouched.
+
+## Background / context
+
+The 2026-11-18 walk of the paste step at the venue returns 503: `catalog_admin_grpc.go`'s `ExportMarketPubkey` reads `<slug>/keys/<slug>-market` and expects per-version entries carrying `{"public_key": "..."}` (the asymmetric metadata shape). At HEAD the `transit-backfill` sweep mints `<slug>-market` via the standard `EnsurePerPurposeKeys` creation spec, which at `kek.go` creates every purpose key as `type=aes256-gcm96, derived=true` — correct for the at-rest purposes, structurally incapable of producing `public_key` values. Probe evidence (2026-11-18, HEAD `7d597a6a1` → later `f9f0e08e`): `GET /v1/ggwp/keys/ggwp-market` → `"type":"aes256-gcm96","derived":true`, `"keys":{"1":"1794968926"}`; `GET /v1/transit/keys/core-jwt` → `type: rsa-2048`, `derived: false`, `keys: {"1": {"public_key": "-----BEGIN PUBLIC KEY-----\n..."}}`. The handler (`marketWrapKeysReadFromEnv`) parses only `entry["public_key"]`, therefore discards every AEAD entry, returns `errMarketKekAbsent`, and the wire collapses to `codes.NotFound` → Ops maps to generic `503 upstream_unavailable`. Hermetic tests at HEAD wired the in-memory injected Transit fake with a synthetic `public_key` map (never an AEAD-shaped Transit response); nothing in the suite could produce `errMarketKekAbsent` honestly.
+
+User ruling 2026-11-18 (this session): **option (a) — a tenant-scoped asymmetric sibling inside the tenant mount, riding the existing S2 per-purpose idiom (mount `<slug>`, key `<slug>-market-pub`).** Rejected by that ruling: (b) RSA-sole (`<slug>-market` re-typed RSA — invalidates every ciphertext wrapped under it, breaks ADR-041c D5.3 context binding, and crossed the "no custody rewrites" boundary); (c) server-side wrap (contradicts the 2026-11-16 OAEP-SHA256 re-ruling); platform-mount RSA reuse (contradicts the tenant-scoped L2 custody pin).
+
+## Reproduction
+
+**Steps to reproduce**
+
+1. At HEAD `f9f0e08e` (etc.), at the venue `:15432` never exercised end-to-end RSA-OAEP against real Transit; the browser walk at `/tenant-onboard/integrations/stripe` with a paste attempts `GET /v1/tenants/ggwp/stripe/market-wrap-pubkey`.
+2. Ops collapses the upstream `NotFound (market_kek_absent)` to `503` (`upstream_unavailable`); Network shows `GET market-wrap-pubkey → 503`.
+3. The `<slug>-market` Transit key at the venue is AES256-GCM96 derived.
+
+**Expected:** `200 {"public_key_der": "…"|"kid": "…"}` — the browser derives RSA-OAEP-SHA256 public key material and the paste → auto-wrap → Save flow proceeds with `{ct, wrap_kid}` on the `/v1/tenants/{slug}/stripe/market-wrap` POST.
+
+**Actual:** `503 Service Unavailable` — the pubkey call never yields parseable RSA material; the walk is dead before the first paste.
+
+**Reproduces on:** HEAD `f9f0e08e` (any HEAD with `kek.go` uniformly creating `aes256-gcm96`), tenant `ggwp` at the dev venue `:15432`/local dev OpenBao `:8200`, `https://localhost:8200/v1/ggwp/keys/ggwp-market` returns the AES metadata shape.
+
+**The fix** — this ticket implements it; citations at close.
+
+## Scope
+
+- In scope:
+  - `kid.go` — add `PurposeMarketPub Purpose = "market-pub"` at position 6 in the `Purpose` closed enum (after `PurposeMarket`), extend `AllPurposes` to exactly 6, extend `PerPurposeKeyName` compatibly (it is generic for `<purpose>` and produces `<slug>-market-pub` unchanged); `ValidatePurpose` accepts `market-pub` as before (via enum match).
+  - `kek.go` — extend the per-purpose creation spec: `market-pub` keys are created with `type=rsa-2048`, `derived=false` (Transit refuses a context parameter on non-derived keys; AEAD derivation is not applicable to RSA). The other five purposes keep `aes256-gcm96, derived=true` byte-identically. Spec pinned by explicit map (never by fall-through shape) so review cannot drift which purpose gets which `type`.
+  - `marketWrapMarketKEKPath(slug string) string` in `catalog_admin_grpc.go` — retarget to `<slug>/keys/<slug>-market-pub`; the 316r wrap kid format (`tenant/<tid>/kek/market/v{n}` AAD label) is unchanged (AAD is NOT Zen keyed by Transit path).
+  - `EnsureMarketKEK` / `market_transit_backfill_test.go` — extend the sweep to ensure both arms in one pass: `<slug>-market` (AEAD) AND `<slug>-market-pub` (RSA). Verdict semantics per arm pair: both present ⇒ `provisioned`, either absent ⇒ `backfilled` (a single sweep pass creates the missing arms; no split verdict rows), Transit error ⇒ `refused`. `KeyPresent` reuse only; no new probe plumbing.
+  - `cmd/admin transit-backfill` — no new flags, no new sub-commands. `--slug`, `--dry-run`, bare sweep unchanged.
+  - Tests: `kek_test.go`, `provisioner_test.go` count pins trued from 5 to 6 purposes (all enumerated literals — `:322` `:323-324` comment + guards, `:382-389` want slices, `:416-418`, `:419`, `:422-426`, `:470-471`, `:624`, `:667-668`, `:919-923`, `:924`, `:927-931`), and any Go test asserting exactly-five purposes (e.g. in `internal/provision/`, `internal/openbao/`, `internal/models/`); venue rehearsal covers dual-arm creation on the pinned venue `:15432` (fresh-create RSA present after sweep; second identical sweep is a no-op for both arms).
+  - Decision log rows at dispatch: RSA-2048 (idiom pinned against `transit/keys/core-jwt` `type=rsa-2048`; rsa-4096 rejected as unnecessary custody elevation for an OAEP wrapping pubkey at this blast radius), `market-pub` token snake-case idiom consistent with sibling pupose tokens, no `derived` on the RSA arm (Transit semantics), AAD unaffected, ledger rows remain `tenant_market` scope with same closed status CHECK — no CHECK change.
+  - ERD: one additive comment or no change (no new table — the ledger already exists from 316s; no column changes; no new public/Tenant tables).
+  - Any nil-return path reshaped in this ticket is accompanied by a test.
+- Out of scope / non-goals:
+  - No change to `StoreMarketWrap`'s wire shape, error envelope, or `Idempotency-Key` posture.
+  - No change to AAD binding, kid grammar, tenant schema, `public.market_transit_verdicts` columns, CHECK constraints, or RLS precedent.
+  - No mint-lane work (TKT-316n); no unwrap call-site changes; no `UnwrapMarketKey` path.
+  - No platform-mount keys (per the (a) ruling); no re-use of any platform asymmetric key (`core-jwt` et al.).
+  - No ADR amendment; no rewrite of ADR-041f or 041c; no minting of `tenant_unwrap_op` class.
+  - No change to `go run ./cmd/admin transit-backfill` flags; no second verb.
+  - No changes to `apps/admin` — its RSA-OAEP subtle path remains as-landed at `a80446a6`; if a subtle-side change ever becomes necessary at close, that's a follow-up, never this ticket.
+  - Nothing about the existing AEAD `<slug>-market`: no deletion, no re-typing, no tombstoning; no purge of the venue rows produced by the first backfill pass.
+  - No fix to any pre-existing red at HEAD (`TestSendInviteCmdWiring` et al.) — foreign lanes' burden.
+
+## Implementation details
+
+- **Enum arm:** `PurposeMarketPub Purpose = "market-pub"`; appended at position 6 (after `PurposeMarket`); `AllPurposes` becomes `[identity, storage, audit, booking, market, market-pub]`; `PerPurposeKeyName(slug, PurposeMarketPub)` yields `<slug>-market-pub`; `ValidatePurpose` accepts via the enum match.
+- **Creation spec:** `kek.go`'s per-purpose creation body branches on purpose family: `market-pub` ⇒ `{"type": "rsa-2048", "derived": false}`; siblings keep `{"type": "aes256-gcm96", "derived": true}`. The branch is a named map from `Purpose` → spec; no `if`-daisy-chain, no inferred type from naming.
+- **Sweep ordering:** the sweep ensures arms in `AllPurposes` declaration order; `market` then `market-pub`; one `EnsurePerPurposeKeys(slug)` call covers both; the `KeyPresent` probes happen only against the two market arms for the verdict: market-present AND pub-present ⇒ `provisioned`; either missing at call entry ⇒ `backfilled` (and after the ensure returns, both hold); any Transit error ⇒ `refused`.
+- **Verdict rows:** unchanged schema — `status ∈ {provisioned, backfilled, refused}` one row per `(tenant_id, scope)`; the 1:1 ledger never gains a `slot` dimension; the transition `backfilled → provisioned` on re-sweep flips the slot atomically.
+- **Wire retarget:** `ExportMarketPubkey` reads `<slug>/keys/<slug>-market-pub`; the `tenant_<tid>`-bound AAD on the mint remains.
+- **Idempotence:** a tenant already having both arms is a pure read (zero Transit writes); a tenant having only AEAD (the ggwp case, at ruling) creates exactly the pub arm on the next sweep and zero rewrites on the AEAD arm (`EnsurePerPurposeKeys` skips existing keys one by one — verify against `kek.go:37` today: it iterates purposes with `KeyPresent` checks per arm, so no re-create; confirm at build).
+
+## Plan
+
+1. Enum + creation spec + sweep growth (with Go tests and count re-pins at the same step).
+2. `ExportMarketPubkey` retarget + the test fixture commit (`market_wrap_test.go` synthetic pub key moves to a re-put against the new path).
+3. Venue rehearsal on `:15432`: fresh scratch slug; run `transit-backfill --slug=<scratch>` (or bare) — assert `backfilled`; repeat — assert `provisioned`; drop scratch.
+4. QA gate (owner: testing + QA agents + team lead): scoped suite with coverage; `go vet ./...`; SA1019 on touched packages; **team lead performs the code review** — seven criteria, `A` floor; `## Audit` record.
+5. Lead close-out (owner: team lead): 100% ACs ticked, SHAs in `## Audit`, Status flips in the same commit.
+
+## Decision log (reasoning required)
+
+| Date         | Decision | Reasoning | Alternatives rejected (and why) |
+| ------------ | -------- | --------- | ------------------------------- |
+| 2026-11-18 | **Sibling RSA arm family: `PurposeMarketPub` = `market-pub` under the tenant mount (S2 idiom)** | The browser OAEP path needs an asymmetric Transit key exported to the caller. Re-using any platform-mount key breaks the tenant-custody premise (per ruling). Creating the RSA sibling in the same mount keeps one custody boundary; wrapper/unwrapper split only by arm, not by mount. | (b) re-type the AES `ggwp-market` to RSA (rejected — invalidates any persisted wrapped cells, deletes the AEAD context-AAD mint path's basis; ADR-041f D8 posture stays intact only on the AEAD sibling); (c) server-side wrap, no OAEP (rejected by the user's 2026-11-16 re-ruling, and by custody-in-browser premise); platform-mount key reuse (rejected — corporate-common key flawing per-tenant blast radius). |
+| 2026-11-18 | **`rsa-2048`, non-derived** | Matches the platform RSA idiom (`transit/keys/core-jwt`, type rsa-2048, derived false). Non-derived removes the impossible Transit context parameter on RSA keys and keeps OAEP + SHA-256 as the binding; the AAD space remains `tenant/<tid>/kek/market/v{n}` untouched on the AEAD arm. | rsa-2048+derived (rejected — Transit refuses context on derived alignment for RSA; mismatch between AEAD derived `context` handling and RSA path would split AAD lanes for no security gain); rsa-4096 (rejected — unnecessary custody elevation for a wrap-only OAEP AE at this blast radius). |
+| 2026-11-18 | **Single ledger unchanged; one verdict row covers the pub sibling arm** | The `tenant_market` scope IS the market-pub pair — narrowing/adding scopes splits the sweep semantics and breaks `AC7` duplicate-insert venue assertion. | Second scope `tenant_market_pub` (rejected — premature normalization for a key that ships in the same sweep; review-time AADR for future split remains possible via addition) |
+| 2026-11-18 | **316r carries no new work; the `ExportMarketPubkey` retarget rides here** | The wire's contract (`{public_key_der}`, subtle OAEP import) is unchanged — the path target merely supplies a compatible key. Touching 316r's file budget crosses a QA-stage boundary; 316r's D-gate stands as ruled. | Retake into 316r (rejected — widens the open D-gate ticket, forces its re-review at the retarget HEAD; this ticket is already the surgical fold) |
+| 2026-11-18 | **ggwp-`market` stays; no migration of the AES key** | The fixture is green at the ruling instant: rows `backfilled`; no ciphertext ever persisted; deleting the AES arm refutes 316s's recorded evidence and loses the mint unwrap path. | Delete-and-replace (rejected — loses the recorded ledger truth, breaks 316s audit evidence, strands mint). |
+
+## Acceptance criteria
+
+- [ ] **AC1 — RSA arm lands.** `PurposeMarketPub` is present at `kid.go:6`-position arm 6; `AllPurposes` is exactly `[identity, storage, audit, booking, market, market-pub]`; every count assertion trued to 6.
+- [ ] **AC2 — RSA key creation spec.** Transit creates `<slug>-market-pub` with `type=rsa-2048, derived=false`; the five sibling purposes remain `aes256-gcm96, derived=true`.
+- [ ] **AC3 — backfill ensures both arms.** `transit-backfill --slug=<scratch>` at venue `:15432` on a scratch slug: first run ⇒ `backfilled` with the RSA arm created; second ⇒ `provisioned` with zero Transit writes; a Transit error during either arm ⇒ `refused`.
+- [ ] **AC4 — `ExportMarketPubkey` serves the RSA arm.** Wire returns 200 with the current RSA version's public DER at the scratch venue (exercised live or via hermetic fake bound into `marketWrapPubkey` path).
+- [ ] **AC5 — existing wire and mint side untouched.** `StoreMarketWrap` body `{ct, wrap_kid}` unchanged; `tenant_<tid>/kek/market/v{n}` AAD label unchanged; unwrap seam in `market_unwrap.go` untouched.
+- [ ] **AC6 — venue residue clean.** Scratch slug's Transit mount keys dropped (or scratch mount removed); ledger scratch rows dropped; PG venue left empty.
+- [ ] **AC7 — counts stay zero elsewhere.** `PublicModels()` stays 17; `TenantModels()` stays 29; `logger_contract_test.go` untouched.
+- [ ] **AC8 — Finals at close.** `go build ./...` exit 0 · `go vet ./...` exit 0 · venue test command exit 0 · `node scripts/gate-doc-integrity.mjs` exit 0 REGRESSION=0 · `Refs: TKT-316w` footers on every commit.
+
+## AC waivers
+
+| AC | Reason | Approver | Date |
+
+## Verification
+
+```
+<commands at close>
+```
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+
+## Files touched (TKT-316w)
+
+<filled at close>
+
+## Risks / open questions
+
+- RSA-2048 versus 4096 — a security-upgrade lane is legitimately available later; the `wrap_kid` grammar is version-addressed, so an upgrade is a re-sweep, never a re-wire.
+- If the walk still fails after this fold, the remaining surface is frontend (the subtle RSA import) and the Ops collapse mapping — neither is in scope here; raise via follow-up.
