@@ -165,7 +165,7 @@ func runAdminTransitBackfill(cmd *cobra.Command, _ []string) {
 			Status:      status,
 			DetailJSONB: detail,
 		}); upsertErr != nil {
-			// Abort the sweep: the run cannot honour its one-row-per-
+			// Abort the sweep: the run cannot honor its one-row-per-
 			// tenant ledger contract. Mask-safe line only; no raw
 			// database error text.
 			fmt.Fprintf(os.Stderr, "transit-backfill: ledger write failed for tenant=%s\n", t.Slug)
