@@ -63,11 +63,28 @@ export interface AdminInviteContext {
   role: AdminInviteRole;
   status: string;
   expires_at: string;
+  /**
+   * TKT-316o — additive, unvalidated server pass-through. Present exactly
+   * when the invite is consumed-and-valid and ops resolved the in-flight
+   * walk's resume route (welcome-fresh or furthest saved step). The accept
+   * page pushes a usable value verbatim and never re-derives it; a present
+   * but unusable value fails closed to the one generic denial. Absent for
+   * fresh invites. Typed `unknown` on purpose: the wire value is not
+   * trusted, not rendered and not logged — only narrowed.
+   */
+  resume_route?: unknown;
 }
 
 export interface AcceptResult {
   tenant_slug: string;
   bootstrap_credential?: string;
+  /**
+   * TKT-316o — additive; server-authoritative resume route. When present,
+   * the caller pushes it verbatim (never re-derives it); absent ⇒ the
+   * pinned role-based landing rules apply. Same `unknown` discipline as
+   * `AdminInviteContext.resume_route`.
+   */
+  resume_route?: unknown;
 }
 
 /** Generic denial — the ONLY message rendered for any accept failure. */
@@ -139,10 +156,13 @@ export async function getAdminInviteContext(
   // `status`/`expires_at` are passed through as strings when present;
   // a missing/non-string value degrades to '' rather than throwing —
   // ops always emits both, and the page renders neither verbatim.
+  // `resume_route` passes through UNVALIDATED (TKT-316o): present ⇒ the
+  // page narrows and fail-closes; never validated, rendered or logged here.
   return {
     role: claim.role,
     status: typeof claim.status === 'string' ? claim.status : '',
     expires_at: typeof claim.expires_at === 'string' ? claim.expires_at : '',
+    resume_route: 'resume_route' in claim ? claim.resume_route : undefined,
   };
 }
 

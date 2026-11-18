@@ -50,6 +50,21 @@ const ROLE_LABEL: Record<AdminInviteRole, string> = {
   'c.provider': 'a service provider',
 };
 
+/**
+ * TKT-316o — a resume route is usable only when it is a same-origin
+ * absolute path (`/…`, never `//…` and never a scheme/host). Ops is the
+ * authority for WHICH path; this narrows only that the value cannot
+ * navigate off-origin. Anything else is ambiguity ⇒ the one generic
+ * denial.
+ */
+function isUsableResumeRoute(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.startsWith('/') &&
+    !value.startsWith('//')
+  );
+}
+
 function AcceptInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -65,6 +80,9 @@ function AcceptInner() {
   );
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  // TKT-316o — the consumed-and-valid resume case: the router push is in
+  // flight; render the status line instead of the form.
+  const [resumed, setResumed] = useState(false);
   // The password step renders only after the token context loaded and
   // the email input is well-formed (verify-before-register).
   const emailVerified = useMemo(
@@ -98,6 +116,20 @@ function AcceptInner() {
       try {
         const ctx = await getAdminInviteContext(token);
         if (!active) return;
+        // TKT-316o — resume case (re-open of a consumed-and-valid
+        // invite): ops returns the server-authoritative resume route;
+        // push it verbatim, never re-derived. A present but unusable
+        // value is ambiguity ⇒ the one generic denial (no oracle).
+        const resume = ctx.resume_route;
+        if (resume !== undefined) {
+          if (!isUsableResumeRoute(resume)) {
+            setError(GENERIC_ACCEPT_DENIAL);
+            return;
+          }
+          setResumed(true);
+          router.push(resume);
+          return;
+        }
         setRole(ctx.role);
       } catch {
         if (!active) return;
@@ -110,7 +142,7 @@ function AcceptInner() {
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, router]);
 
   async function onAccept() {
     if (!emailVerified || !passwordStepValid) return;
@@ -119,6 +151,19 @@ function AcceptInner() {
     try {
       const record = await produceRegistrationRecord(email, password, token);
       const result = await acceptAdminInvite(token, email, record);
+      // TKT-316o — a server-authoritative resume route on the accept
+      // response wins over the pinned role-based landings and is pushed
+      // verbatim; a present but unusable value is ambiguity ⇒ the one
+      // generic denial. Absent ⇒ the role rules below apply unchanged.
+      const resume = result.resume_route;
+      if (resume !== undefined) {
+        if (!isUsableResumeRoute(resume)) {
+          setError(GENERIC_ACCEPT_DENIAL);
+          return;
+        }
+        router.push(resume);
+        return;
+      }
       // Fail closed (TKT-330): a missing/blank tenant_slug must never
       // become a `slug=undefined` push — render the generic denial.
       const slug = result.tenant_slug?.trim() ?? '';
@@ -127,12 +172,11 @@ function AcceptInner() {
         return;
       }
       // The tenant-scoped session now exists (set same-origin by ops).
-      // Organization administrators land at the payment credentialing
-      // step (TKT-316g — the page is a stub until SetupIntent is wired;
-      // placeholder surface only); all other roles land at tenant
-      // settings.
+      // Organization administrators land at the pinned walk entry
+      // (welcome, TKT-371 + ADR-004b 2026-11-16 amendment / TKT-316o —
+      // never payment); all other roles land at tenant settings.
       if (role === 'b2.org_admin') {
-        router.push(`/tenant-onboard/payment?slug=${encodeURIComponent(slug)}`);
+        router.push(`/tenant-onboard/welcome?slug=${encodeURIComponent(slug)}`);
       } else {
         router.push(`/settings/tenant?slug=${encodeURIComponent(slug)}`);
       }
@@ -149,15 +193,25 @@ function AcceptInner() {
         <div className={wzHeader}>
           <h1 className={wzHeaderTitle}>Accept invitation</h1>
           <p className={wzHeaderSub}>
-            {loading
-              ? 'Loading invite details…'
-              : error
-                ? 'This invite cannot be accepted.'
-                : `You've been invited as ${role ? ROLE_LABEL[role] : 'an organization member'}.`}
+            {resumed
+              ? 'Resuming your onboarding…'
+              : loading
+                ? 'Loading invite details…'
+                : error
+                  ? 'This invite cannot be accepted.'
+                  : `You've been invited as ${role ? ROLE_LABEL[role] : 'an organization member'}.`}
           </p>
         </div>
         <div className={wzBody}>
-          {error ? (
+          {resumed ? (
+            <div
+              className={`${wzAlert} ${wzAlertInfo}`}
+              role="status"
+              aria-live="polite"
+            >
+              Resuming your onboarding…
+            </div>
+          ) : error ? (
             <div className={`${wzAlert} ${wzAlertError}`} role="alert">
               {error}
             </div>
