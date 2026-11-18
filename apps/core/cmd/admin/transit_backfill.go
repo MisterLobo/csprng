@@ -103,7 +103,7 @@ func runAdminTransitBackfill(cmd *cobra.Command, _ []string) {
 	if slug != "" {
 		if _, err := models.SchemaName(slug); err != nil {
 			fmt.Fprintf(os.Stderr, "transit-backfill: invalid slug %q\n", slug)
-			os.Exit(2)
+			transitBackfillExit(2)
 		}
 	}
 
@@ -112,7 +112,7 @@ func runAdminTransitBackfill(cmd *cobra.Command, _ []string) {
 	db, err := openBackfillDB(ctx, cfg.DatabaseURL)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "transit-backfill: database unavailable\n")
-		os.Exit(1)
+		transitBackfillExit(1)
 	}
 	defer func() { _ = db.Close() }()
 
@@ -121,17 +121,17 @@ func runAdminTransitBackfill(cmd *cobra.Command, _ []string) {
 		// Mask-safe: no construction error text (it can carry the
 		// address); the operator sees only that the client refused.
 		fmt.Fprintf(os.Stderr, "transit-backfill: transit client unavailable\n")
-		os.Exit(1)
+		transitBackfillExit(1)
 	}
 
 	tenants, err := resolveTransitBackfillTenants(ctx, db, slug)
 	if errors.Is(err, errTransitBackfillSlugNotFound) {
 		fmt.Fprintf(os.Stderr, "transit-backfill: tenant with slug %q not found\n", slug)
-		os.Exit(2)
+		transitBackfillExit(2)
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "transit-backfill: tenant enumeration failed\n")
-		os.Exit(1)
+		transitBackfillExit(1)
 	}
 
 	var tenantsChecked, provisioned, backfilled, refused int
@@ -169,7 +169,7 @@ func runAdminTransitBackfill(cmd *cobra.Command, _ []string) {
 			// tenant ledger contract. Mask-safe line only; no raw
 			// database error text.
 			fmt.Fprintf(os.Stderr, "transit-backfill: ledger write failed for tenant=%s\n", t.Slug)
-			os.Exit(1)
+			transitBackfillExit(1)
 		}
 		fmt.Printf("tenant=%s result=%s\n", t.Slug, status)
 		switch status {
@@ -184,16 +184,16 @@ func runAdminTransitBackfill(cmd *cobra.Command, _ []string) {
 
 	if dryRun {
 		if refused > 0 {
-			os.Exit(1)
+			transitBackfillExit(1)
 		}
-		os.Exit(0)
+		transitBackfillExit(0)
 	}
 	fmt.Printf("tenants_checked=%d provisioned=%d backfilled=%d refused=%d\n",
 		tenantsChecked, provisioned, backfilled, refused)
 	if refused > 0 {
-		os.Exit(1)
+		transitBackfillExit(1)
 	}
-	os.Exit(0)
+	transitBackfillExit(0)
 }
 
 // resolveTransitBackfillTenants lists the sweep's targets: exactly the
@@ -224,8 +224,11 @@ func resolveTransitBackfillTenants(ctx context.Context, db *bun.DB, slug string)
 // newTransitBackfillTransitClient builds the Transit client from the
 // standard OpenBao env (same posture as the B1 admin paths). Construction
 // failure is a hard error: this is a one-shot operator sweep and a
-// half-built client is never usable.
-func newTransitBackfillTransitClient() (*openbao.TransitClient, error) {
+// half-built client is never usable. Package-level var (the house
+// sendConnectDB/sendNewMailer seam idiom) so hermetic tests can inject a
+// fake MarketKEKClient; the production value is unchanged. The seam
+// returns the interface the sweep consumes, never a concrete client.
+var newTransitBackfillTransitClient = func() (backfill.MarketKEKClient, error) {
 	cfg := openbao.TransitClientConfig{
 		Addr:       strings.TrimSpace(config.GetEnv("OPENBAO_ADDR", "")),
 		Token:      strings.TrimSpace(config.GetEnv("OPENBAO_TOKEN", "")),
@@ -234,3 +237,9 @@ func newTransitBackfillTransitClient() (*openbao.TransitClient, error) {
 	}
 	return openbao.NewTransitClient(cfg)
 }
+
+// transitBackfillExit is the exit seam for the verb's terminal exit-code
+// paths (the house constructor-var idiom applied to os.Exit). Production
+// never rebinds it; tests rebind it to a panicking sentinel so the
+// handler's exit codes can be pinned in-process.
+var transitBackfillExit = os.Exit

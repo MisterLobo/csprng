@@ -95,8 +95,10 @@ func runAdminTenantBackfillColumns(cmd *cobra.Command, _ []string) {
 
 // openBackfillDB opens the admin handle from the config DSN with the
 // same pgx-stdlib construction as seed.OpenStore / cmd/migrate
-// (sql.Open("pgx", dsn) + bun.NewDB over pgdialect).
-func openBackfillDB(ctx context.Context, dsn string) (*bun.DB, error) {
+// (sql.Open("pgx", dsn) + bun.NewDB over pgdialect). Package-level var
+// (the house sendConnectDB seam idiom) so hermetic tests can inject a
+// venue handle; the production value is unchanged.
+var openBackfillDB = func(ctx context.Context, dsn string) (*bun.DB, error) {
 	if dsn == "" {
 		return nil, fmt.Errorf("backfill: DATABASE_URL is not set")
 	}
