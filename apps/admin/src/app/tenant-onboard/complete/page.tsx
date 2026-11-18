@@ -32,8 +32,10 @@ import {
   wzLabel,
   wzPage,
 } from '@/app/onboarding/wizard-ui';
+import { usePassportRefresh } from '@/lib/use-passport-refresh';
 
 function CompleteInner() {
+  usePassportRefresh();
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams.get('slug') ?? '';

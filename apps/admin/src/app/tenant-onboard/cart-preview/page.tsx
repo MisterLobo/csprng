@@ -31,6 +31,7 @@ import {
   wzPage,
   wzHelp,
 } from '@/app/onboarding/wizard-ui';
+import { usePassportRefresh } from '@/lib/use-passport-refresh';
 
 const PINNED_BANNER =
   'Invoice preview is inert — instruments are provisioned with the entitlement-enforcement build. No amounts render here.';
@@ -59,6 +60,7 @@ const CATALOG = [
 ] as const;
 
 function CartPreviewInner() {
+  usePassportRefresh();
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? '';

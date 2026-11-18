@@ -73,6 +73,7 @@ import {
   wzHelp,
   wzPage,
 } from '@/app/onboarding/wizard-ui';
+import { usePassportRefresh } from '@/lib/use-passport-refresh';
 
 /** Pinned packet order — never derived, never sorted at render time. */
 const ROW_ORDER = [
@@ -334,6 +335,7 @@ const CATALOG_CONTAINER =
   'w-full max-w-[1100px] overflow-hidden rounded-xl bg-white shadow-card dark:bg-slate-900 dark:shadow-slate-950/40 max-sm:min-h-screen max-sm:rounded-none max-sm:shadow-none';
 
 function MarketCatalogInner() {
+  usePassportRefresh();
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? '';

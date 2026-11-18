@@ -33,11 +33,13 @@ import {
   wzLabel,
   wzPage,
 } from '@/app/onboarding/wizard-ui';
+import { usePassportRefresh } from '@/lib/use-passport-refresh';
 
 const STUB_NOTICE =
   'Not connected — backend wiring is out of scope for this slice (TKT-316b)';
 
 export default function TenantOnboardCalendarPage() {
+  usePassportRefresh();
   const [notice, setNotice] = useState(STUB_NOTICE);
   // Bounded ephemeral UI state (ADR-034 D1): instance-scoped store — the
   // three toggles die with the component and carry no server value.

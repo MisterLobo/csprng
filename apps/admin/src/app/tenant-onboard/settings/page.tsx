@@ -29,6 +29,7 @@ import {
   wzLabel,
   wzPage,
 } from '@/app/onboarding/wizard-ui';
+import { usePassportRefresh } from '@/lib/use-passport-refresh';
 
 async function saveSettings(
   key: string,
@@ -40,6 +41,7 @@ async function saveSettings(
 }
 
 function SettingsInner() {
+  usePassportRefresh();
   const searchParams = useSearchParams();
   const router = useRouter();
   const key = searchParams.get('slug') ?? '';

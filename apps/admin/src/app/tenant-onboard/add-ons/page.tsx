@@ -28,6 +28,7 @@ import {
   wzPage,
   wzHelp,
 } from '@/app/onboarding/wizard-ui';
+import { usePassportRefresh } from '@/lib/use-passport-refresh';
 
 const PINNED_BANNER =
   "Add-ons are pinned in the corpus but none are instruments at HEAD — they ship with the entitlement-enforcement build and the ADR-012b storage-expansion lane. Buying opens when the instrument exists; every price is product's.";
@@ -56,6 +57,7 @@ const CATALOG = [
 ] as const;
 
 function AddOnsInner() {
+  usePassportRefresh();
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? '';

@@ -29,6 +29,7 @@ import {
   wzPage,
   wzRoleBadge,
 } from '@/app/onboarding/wizard-ui';
+import { usePassportRefresh } from '@/lib/use-passport-refresh';
 
 const STUB_NOTICE =
   'Not connected — backend wiring is out of scope for this slice (TKT-316b)';
@@ -58,6 +59,7 @@ const INTEGRATIONS = [
 ] as const;
 
 function IntegrationsInner() {
+  usePassportRefresh();
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? '';

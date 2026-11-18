@@ -70,6 +70,7 @@ import {
   wzPage,
 } from '@/app/onboarding/wizard-ui';
 import { createPaymentUiStore } from './store';
+import { usePassportRefresh } from '@/lib/use-passport-refresh';
 
 /** Stage window at the page edge — the tenant record's masked status cell. */
 const IN_WINDOW_STAGES: ReadonlySet<string> = new Set([
@@ -259,6 +260,7 @@ function SaveForm({
 }
 
 function PaymentInner() {
+  usePassportRefresh();
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? '';

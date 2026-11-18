@@ -29,6 +29,7 @@ import {
   wzLabel,
   wzPage,
 } from '@/app/onboarding/wizard-ui';
+import { usePassportRefresh } from '@/lib/use-passport-refresh';
 
 async function saveOrganization(key: string, name: string, industry: string) {
   const ind = industry || undefined;
@@ -36,6 +37,7 @@ async function saveOrganization(key: string, name: string, industry: string) {
 }
 
 function OrganizationInner() {
+  usePassportRefresh();
   const searchParams = useSearchParams();
   const router = useRouter();
   const key = searchParams.get('slug') ?? '';

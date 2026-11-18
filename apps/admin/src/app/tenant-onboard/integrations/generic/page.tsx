@@ -27,11 +27,13 @@ import {
   wzLabel,
   wzPage,
 } from '@/app/onboarding/wizard-ui';
+import { usePassportRefresh } from '@/lib/use-passport-refresh';
 
 const STUB_NOTICE =
   'Not connected — backend wiring is out of scope for this slice (TKT-316b)';
 
 export default function TenantOnboardGenericPage() {
+  usePassportRefresh();
   const [notice, setNotice] = useState(STUB_NOTICE);
 
   return (

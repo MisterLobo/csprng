@@ -28,6 +28,7 @@ import {
   wzPage,
   wzHelp,
 } from '@/app/onboarding/wizard-ui';
+import { usePassportRefresh } from '@/lib/use-passport-refresh';
 
 const STUB_NOTICE =
   'Not persisted — backend for this page does not exist yet (TKT-316c).';
@@ -71,6 +72,7 @@ function DirectoryOptInSwitch({
 }
 
 function PublicDirectoryInner() {
+  usePassportRefresh();
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? 'ggwp';

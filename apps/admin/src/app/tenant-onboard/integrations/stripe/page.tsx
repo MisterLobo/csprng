@@ -65,6 +65,7 @@ import {
   wzLabel,
   wzPage,
 } from '@/app/onboarding/wizard-ui';
+import { usePassportRefresh } from '@/lib/use-passport-refresh';
 
 const PUBKEY_CONTENT_TYPE = 'application/octet-stream';
 const STORED_LINE = 'Stored — blob ready for mint (masked prefix/suffix only)';
@@ -75,6 +76,7 @@ interface WireError {
 }
 
 export default function TenantOnboardStripePage() {
+  usePassportRefresh();
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams?.get('slug') ?? '';

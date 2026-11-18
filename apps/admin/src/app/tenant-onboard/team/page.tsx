@@ -36,6 +36,7 @@ import {
   wzLabel,
   wzPage,
 } from '@/app/onboarding/wizard-ui';
+import { usePassportRefresh } from '@/lib/use-passport-refresh';
 
 const ROLE_OPTIONS = [
   { label: 'Member', value: 'b2.org_member' },
@@ -43,6 +44,7 @@ const ROLE_OPTIONS = [
 ] as const;
 
 function TeamInner() {
+  usePassportRefresh();
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams.get('slug') ?? '';

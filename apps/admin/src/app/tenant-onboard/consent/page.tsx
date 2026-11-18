@@ -26,6 +26,7 @@ import {
   wzPage,
   wzHelp,
 } from '@/app/onboarding/wizard-ui';
+import { usePassportRefresh } from '@/lib/use-passport-refresh';
 
 const STUB_NOTICE =
   'Consent stub — grant/revoke is not implemented. The receipt shape is shown with mock entries; revocation timing is unsettled in the corpus.';
@@ -46,6 +47,7 @@ const MOCK_RECEIPTS = [
 ];
 
 function ConsentInner() {
+  usePassportRefresh();
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? 'ggwp';
