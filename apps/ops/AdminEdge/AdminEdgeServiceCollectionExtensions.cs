@@ -12,6 +12,7 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace CsPrng.Ops.AdminEdge;
 
@@ -33,12 +34,16 @@ public static class AdminEdgeServiceCollectionExtensions
         var options = AdminEdgeOptions.FromEnvironment();
         services.AddSingleton(options);
         services.AddSingleton<AdminSessionStore>();
-        // TKT-316o (M-Record-Side ruling 2026-11-18): the durable passport
-        // backing behind the augmented AdminSessionStore shape (M-Carrier
-        // ruling) — Postgres when CSPRNG_OPS_DATABASE_URL is set, the
-        // fail-closed unconfigured variant otherwise. Never an in-memory
-        // passport store.
-        services.AddSingleton(sp => PassportBackingFactory.Create(sp));
+        // TKT-316o (2026-11-18 user ruling): apps/ops has NO direct
+        // database access — core holds the sole and direct DB access.
+        // The durable passport backing behind the augmented
+        // AdminSessionStore shape (M-Carrier ruling) is the thin
+        // PassportService gRPC client, built from the SAME CORE_GRPC_URL
+        // options as the other Core clients. Never an in-memory passport
+        // store; there is no DSN env seam anymore.
+        services.AddSingleton<IPassportBacking>(sp => new CorePassportBacking(
+            sp.GetRequiredService<CsPrng.Ops.TenantJourney.TenantJourneyOptions>(),
+            sp.GetRequiredService<ILogger<CorePassportBacking>>()));
 
         services.AddCors(cors => cors.AddPolicy(CorsPolicyName, policy =>
             policy
@@ -91,14 +96,3 @@ public static class AdminEdgeServiceCollectionExtensions
     }
 }
 
-/// <summary>
-/// TKT-316o: builds the registered <see cref="IPassportBacking"/> from
-/// the environment (Postgres when the DSN is set; the fail-closed
-/// unconfigured variant otherwise). Separate holder so tests can
-/// replace the singleton wholesale (RemoveAll + AddSingleton fake).
-/// </summary>
-internal static class PassportBackingFactory
-{
-    internal static IPassportBacking Create(IServiceProvider sp) =>
-        PostgresPassportBacking.FromEnvironment(sp.GetRequiredService<ILoggerFactory>());
-}
