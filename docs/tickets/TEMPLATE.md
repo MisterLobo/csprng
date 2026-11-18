@@ -108,13 +108,23 @@
 
 ## Requirements
 
-<!-- REQUIREMENTS RULE (user directive 2026-11-18, binding on new tickets):
+<!-- REQUIREMENTS RULE (user directive 2026-11-18, standing house-wide):
   Requirements are the binding implementation RULES of this ticket, named
   by ID (R1, R2, …). Every rule of how the work is done lives here —
   custody, venue discipline, mask-safety, idempotence, determinism,
   rollback, error envelopes, byte-cited constraints — stated as testable
   constraints. They are NOT restatements of the Goal and NOT
   implementation notes (file names belong in Implementation details).
+
+  Applicability (standing; 2026-11-18):
+  - Every ticket cut from this template carries this section. New tickets
+    that lack it are defective at cut time and do not pass pre-flight.
+  - Tickets that pre-date this rule (old tickets) only gain the section
+    when they are dispatched for implementation — backfilled in the same
+    commit that records the dispatch. Old tickets never gain it
+    retroactively for vanity, closure, or hygiene; done and closed tickets
+    are never touched; an in-flight old ticket backfills at its next
+    stage-flip after dispatch, never mid-review.
 
   Binding contract:
   - Every Requirement here MUST be satisfied, and MUST be traced by at
