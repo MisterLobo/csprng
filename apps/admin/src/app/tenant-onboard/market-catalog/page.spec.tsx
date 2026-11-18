@@ -99,7 +99,7 @@ function saveCalls(calls: Array<[string, RequestInit | undefined]>) {
 async function renderAndLoad(saveHandler: () => Response) {
   const calls = installJourneyFetch(saveHandler);
   render(<MarketCatalogPage />);
-  await screen.findByText('Save catalogue snapshot');
+  await screen.findByText('Save catalog snapshot');
   return calls;
 }
 
@@ -114,6 +114,33 @@ function fillDefaultPaidAmounts() {
     });
   }
 }
+
+test('Skip — continue to Add-ons renders pinned, push-only, never fires fetch', async () => {
+  const calls = installFetch((url, init) => {
+    if (url.includes('/tenants/')) return jsonResponse(200, TENANT);
+    return jsonResponse(404, {
+      code: 'not_found',
+      message: 'not found',
+      request_id: 'req-1',
+    });
+  });
+  render(<MarketCatalogPage />);
+
+  const skip = await screen.findByRole('button', {
+    name: 'Skip — continue to Add-ons',
+  });
+  expect(skip.className).toContain('rounded-btn');
+  expect((skip as HTMLButtonElement).type).toBe('button');
+
+  fireEvent.click(skip);
+
+  expect(mockRouter.push).toHaveBeenCalledWith(
+    '/tenant-onboard/add-ons?slug=demo-org',
+  );
+  expect(
+    calls.filter(([url]) => url.endsWith('/market-catalog/save')),
+  ).toHaveLength(0);
+});
 
 beforeEach(() => {
   useJourneyStore.getState().resetWorkspace();
@@ -152,7 +179,7 @@ test('zero included rows disables Save and fires no server call', async () => {
   for (const key of ['free', 'consumer-basic', 'provider-pro', 'org-starter']) {
     fireEvent.click(screen.getByLabelText(`Include ${key}`));
   }
-  const save = screen.getByRole('button', { name: 'Save catalogue snapshot' });
+  const save = screen.getByRole('button', { name: 'Save catalog snapshot' });
   expect(save).toHaveProperty('disabled', true);
   expect(screen.getByText('No rows included — nothing to save.')).toBeDefined();
   fireEvent.click(save);
@@ -165,7 +192,7 @@ test('accepted save renders the mask-only receipt and removes the table', async 
   );
   fillDefaultPaidAmounts();
   fireEvent.click(
-    screen.getByRole('button', { name: 'Save catalogue snapshot' }),
+    screen.getByRole('button', { name: 'Save catalog snapshot' }),
   );
   const receipt = await screen.findByRole('status');
   expect(receipt.textContent).toContain('Snapshot saved — 12345678…ef12.');
@@ -206,7 +233,7 @@ test('in-band refusal renders the hero note and the per-row failed_rung marker; 
   );
   fillDefaultPaidAmounts();
   fireEvent.click(
-    screen.getByRole('button', { name: 'Save catalogue snapshot' }),
+    screen.getByRole('button', { name: 'Save catalog snapshot' }),
   );
   const hero = await screen.findByRole('alert');
   expect(hero.textContent).toBe(
@@ -258,10 +285,10 @@ describe('B2 — AC3 determinism: identical state renders byte-identical output'
       }),
     );
     const utils = render(<MarketCatalogPage />);
-    await screen.findByText('Save catalogue snapshot');
+    await screen.findByText('Save catalog snapshot');
     fillDefaultPaidAmounts();
     fireEvent.click(
-      screen.getByRole('button', { name: 'Save catalogue snapshot' }),
+      screen.getByRole('button', { name: 'Save catalog snapshot' }),
     );
     await screen.findByRole('alert');
     const snapshot = {
@@ -314,7 +341,7 @@ describe('B3 — below-floor submits and is server-refused (floor_escalation pin
       'the server will refuse this row on save',
     );
     fireEvent.click(
-      screen.getByRole('button', { name: 'Save catalogue snapshot' }),
+      screen.getByRole('button', { name: 'Save catalog snapshot' }),
     );
     // handleSubmit validates asynchronously — wait for the refusal hero first.
     const hero = await screen.findByRole('alert');
@@ -348,7 +375,7 @@ describe('Save-time gate — empty paid amount (not yet entered)', () => {
       jsonResponse(200, { accepted: true, snapshot_id: SNAPSHOT_ID }),
     );
     fireEvent.click(
-      screen.getByRole('button', { name: 'Save catalogue snapshot' }),
+      screen.getByRole('button', { name: 'Save catalog snapshot' }),
     );
     await waitFor(() =>
       expect(
@@ -478,7 +505,7 @@ describe('dollar-format amount input (inputMode=decimal pin)', () => {
         target: { value: '5.00' },
       });
       fireEvent.click(
-        screen.getByRole('button', { name: 'Save catalogue snapshot' }),
+        screen.getByRole('button', { name: 'Save catalog snapshot' }),
       );
       await screen.findByRole('status');
       const posts = saveCalls(calls);

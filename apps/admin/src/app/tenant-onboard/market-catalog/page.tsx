@@ -1,9 +1,9 @@
 'use client';
 
 /**
- * Tenant-admin onboard — Market catalogue (TKT-316q).
+ * Tenant-admin onboard — Market catalog (TKT-316q).
  *
- * The tenant-admin catalogue authoring wizard. Renders the twelve ratified
+ * The tenant-admin catalog authoring wizard. Renders the twelve ratified
  * rungs in pinned packet order (free → consumer-* → provider-* → guardian-* →
  * org-*): per row an include checkbox, key, derived static cohort chip (the
  * Free row carries the only enabled persona select, default `consumer`),
@@ -66,6 +66,7 @@ import {
   wzBody,
   wzBtn,
   wzBtnPrimary,
+  wzBtnSecondary,
   wzHeader,
   wzHeaderSub,
   wzHeaderTitle,
@@ -506,6 +507,10 @@ function MarketCatalogInner() {
     if (first) document.getElementById(`amount-${first}`)?.focus();
   }, []);
 
+  const onSkipCatalogStep = useCallback(() => {
+    router.push(`/tenant-onboard/add-ons?slug=${encodeURIComponent(slug)}`);
+  }, [router, slug]);
+
   const onSaveAnother = useCallback(() => {
     setReceipt(null);
     setRefusal(null);
@@ -530,7 +535,7 @@ function MarketCatalogInner() {
       <div className={wzPage}>
         <div className={CATALOG_CONTAINER}>
           <div className={wzHeader}>
-            <h1 className={wzHeaderTitle}>Market catalogue</h1>
+            <h1 className={wzHeaderTitle}>Market catalog</h1>
           </div>
           <div className={wzBody}>
             <div
@@ -560,7 +565,7 @@ function MarketCatalogInner() {
     <div className={wzPage}>
       <div className={CATALOG_CONTAINER}>
         <div className={wzHeader}>
-          <h1 className={wzHeaderTitle}>Market catalogue</h1>
+          <h1 className={wzHeaderTitle}>Market catalog</h1>
           <p className={wzHeaderSub}>
             {tenant ? (
               <>
@@ -584,7 +589,7 @@ function MarketCatalogInner() {
               role="status"
               aria-live="polite"
             >
-              Loading your catalogue…
+              Loading your catalog…
             </div>
           ) : null}
           {tenant ? (
@@ -612,7 +617,7 @@ function MarketCatalogInner() {
                 <div className="overflow-x-auto">
                   <table
                     className="w-full min-w-[980px] border-collapse text-[13px]"
-                    aria-label="Market catalogue price ladder — twelve rungs in pinned order"
+                    aria-label="Market catalog price ladder — twelve rungs in pinned order"
                   >
                     <thead>
                       <tr>
@@ -965,9 +970,9 @@ function MarketCatalogInner() {
                   select. Only the Free row carries an enabled persona select.
                 </p>
                 <p className="m-0 mb-1.5">
-                  <strong>Include checkboxes.</strong> Save catalogue snapshot
-                  is disabled while 0 rows are included and enabled at ≥1.
-                  Excluded rows are not saved.
+                  <strong>Include checkboxes.</strong> Save catalog snapshot is
+                  disabled while 0 rows are included and enabled at ≥1. Excluded
+                  rows are not saved.
                 </p>
                 <p className="m-0">
                   <strong>Markers before save.</strong> A below-floor amount
@@ -981,14 +986,23 @@ function MarketCatalogInner() {
                 <span className="text-[13px] font-semibold tabular-nums text-slate-700">
                   {includedCount} of 12 rows included
                 </span>
-                <button
-                  type="button"
-                  className={`${wzBtn} ${wzBtnPrimary}`}
-                  disabled={includedCount === 0 || saving}
-                  onClick={onSaveClick}
-                >
-                  {saving ? 'Saving…' : 'Save catalogue snapshot'}
-                </button>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    className={`${wzBtn} ${wzBtnSecondary}`}
+                    onClick={onSkipCatalogStep}
+                  >
+                    Skip — continue to Add-ons
+                  </button>
+                  <button
+                    type="button"
+                    className={`${wzBtn} ${wzBtnPrimary}`}
+                    disabled={includedCount === 0 || saving}
+                    onClick={onSaveClick}
+                  >
+                    {saving ? 'Saving…' : 'Save catalog snapshot'}
+                  </button>
+                </div>
               </div>
               {includedCount === 0 ? (
                 <p className={wzHelp}>No rows included — nothing to save.</p>
