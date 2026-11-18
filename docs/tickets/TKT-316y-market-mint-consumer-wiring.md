@@ -1,6 +1,6 @@
 <!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
 
-# Ticket: TKT-316z — Market mint consumer wiring: production wrapped-key lookup + RSA-arm unwrap (child of TKT-316)
+# Ticket: TKT-316y — Market mint consumer wiring: production wrapped-key lookup + RSA-arm unwrap (child of TKT-316)
 
 - **Type:** feature
 - **Priority:** P1
@@ -89,6 +89,7 @@ node scripts/gate-doc-integrity.mjs                                             
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 
+| 2026-11-18 | **Letter trued `z` → `y` per user ruling ("you skipped 316y")** | The cut landed at `aedd5179d` as `TKT-316z` with the `y` held back under a history-ambiguity argument (commits `ad9716a5b`/`cde65da81` carry `Refs: TKT-316y` from the renamed arms-record arc). The user's ruling supersedes that inference: lettered subtickets share a numeric ID by design, letter reuse is not forbidden by the uniqueness gate (numeric-IDs only), and the commit subjects already disambiguate the two arcs. Renamed `git mv` at this commit; README index row and parent family map row S trued by ticket-ID match; gates re-run. The cut-time rows above stand byte-intact; this row supersedes the z placement by addition. | Keeping z (rejected — the user ruled; reserved-by-inference is not a reservation); rewriting the cut/rename rows to say y (rejected — append-only, byte-intact); `TKT-317` (rejected — the tenant-admin family owns the lettered children) |
 ## Acceptance criteria
 
 - [ ] **AC1 — No AAD on the unwrap wire (R1, R9).** Transport-captured payload assertions pin the RSA-arm decrypt request carrying NO `context` member at all: `go test ./internal/openbao/ -run 'RSAUnwrapper' -count=1` green; the fake Transport records zero `context` member on every RSA-arm request; wrong mount or wrong key refuses at construction with the pinned errors (grammar + `mount+"-market-pub"` exact match); the sibling ALWAYS calls `DecryptWithKey` with `context == ""` (asserted via the fake Transport's recorded request).
@@ -99,7 +100,7 @@ node scripts/gate-doc-integrity.mjs                                             
 - [ ] **AC6 — No e2e proof is consumed by this ticket (R7).** Closure evidence is hermetic + venue only; nothing here waits on any operator walk; this ticket cites TKT-316p; `gate-doc-integrity` REGRESSION=0.
 - [ ] **AC7 — Backlog ruling recorded before any bring-up (R8).** This ticket's decision log carries the user's explicit drain-vs-reset ruling (or its explicit "not yet ruled; bring-up deferred") BEFORE the bring-up is dispatched; the bring-up itself is never closure evidence here; no restart claim appears in the close without the operator's word in this log.
 - [ ] **AC9 — The RSA arm is reachable at the port's call site (F1 pin).** A unit pin asserts `marketPort` builds the RSA arm: mount == `binding.Slug` verbatim, key == `binding.Slug+"-market-pub"`, no AEAD constructor referenced in the RSA-path closure.
-- [ ] **AC8 — Finals (R5, R3, R10).** `go build ./...` exit 0 · `go vet` exit 0 · touched packages' suites exit 0 · `PublicModels()` 17 · `TenantModels()` 29 · migration count unchanged vs base · `gate-doc-integrity` exit 0 · `Refs: TKT-316z` footer on every commit · US-English on every added byte.
+- [ ] **AC8 — Finals (R5, R3, R10).** `go build ./...` exit 0 · `go vet` exit 0 · touched packages' suites exit 0 · `PublicModels()` 17 · `TenantModels()` 29 · migration count unchanged vs base · `gate-doc-integrity` exit 0 · `Refs: TKT-316y` footer on every commit · US-English on every added byte.
 
 ## Risks / open questions
 
