@@ -28,10 +28,16 @@ const (
 	// S2 ruling 2026-11-18 — the market purpose KEK is enrolled by
 	// EnsurePerPurposeKeys like every other purpose).
 	PurposeMarket Purpose = "market"
+	// PurposeMarketPub covers the tenant market OAEP wrap-only public
+	// half (TKT-316w; user ruling 2026-11-18, option (a)). Asymmetric
+	// RSA-2048 sibling of PurposeMarket inside the tenant's own mount,
+	// public-exportable, NEVER used for unwrap — the AEAD arm keeps
+	// the context-AAD mint unwrap path unchanged.
+	PurposeMarketPub Purpose = "market-pub"
 )
 
 // AllPurposes is the canonical purpose set, in declaration order.
-var AllPurposes = []Purpose{PurposeIdentity, PurposeStorage, PurposeAudit, PurposeBooking, PurposeMarket}
+var AllPurposes = []Purpose{PurposeIdentity, PurposeStorage, PurposeAudit, PurposeBooking, PurposeMarket, PurposeMarketPub}
 
 // ValidatePurpose reports whether p is a recognized purpose.
 func ValidatePurpose(p Purpose) error {

@@ -190,8 +190,8 @@ func TestMarketWrapStoreRoundTripUntainted(t *testing.T) {
 		pemA := marketWrapTestPubkeyPEM(t, 2048)
 		pemB := marketWrapTestPubkeyPEM(t, 2048)
 		fake := &marketWrapFakeTransit{byPath: map[string]map[string]string{
-			slugA + "/keys/" + slugA + "-market": {"1": pemA},
-			slugB + "/keys/" + slugB + "-market": {"1": pemB},
+			slugA + "/keys/" + slugA + "-market-pub": {"1": pemA},
+			slugB + "/keys/" + slugB + "-market-pub": {"1": pemB},
 		}}
 		srv := marketWrapServer(t, fx)
 		srv.marketKeysRead = fake.fn()
@@ -206,8 +206,8 @@ func TestMarketWrapStoreRoundTripUntainted(t *testing.T) {
 		require.Equal(t, fmt.Sprintf("tenant/%s/kek/market/v1", tidA), respA.GetKid())
 		require.Equal(t, fmt.Sprintf("tenant/%s/kek/market/v1", tidB), respB.GetKid())
 		require.Len(t, fake.calls, 2, "each call reads exactly its own tenant's keys path")
-		require.Equal(t, slugA+"/keys/"+slugA+"-market", fake.calls[0])
-		require.Equal(t, slugB+"/keys/"+slugB+"-market", fake.calls[1])
+		require.Equal(t, slugA+"/keys/"+slugA+"-market-pub", fake.calls[0])
+		require.Equal(t, slugB+"/keys/"+slugB+"-market-pub", fake.calls[1])
 	})
 
 	t.Run("returning-persist-byte-equal", func(t *testing.T) {

@@ -31,7 +31,7 @@ Usage:
   admin tenant automigrate       Converge one tenant schema via Bun AutoMigrate (dev)
   admin b1 grant            Grant B1 platform admin to a user
   admin b1 send-invite       Ensure and deliver a pending b2.org_admin invite email
-  admin transit-backfill    Ensure the <slug>-market Transit purpose key for existing tenants
+  admin transit-backfill    Ensure the <slug>-market and <slug>-market-pub Transit purpose keys for existing tenants
   admin db stats            Show database connection stats
   admin db checkpoint       Force a WAL checkpoint`,
 		SilenceErrors: true,

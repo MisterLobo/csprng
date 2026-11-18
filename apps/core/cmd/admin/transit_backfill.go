@@ -1,7 +1,8 @@
 // admin transit-backfill — operator one-shot sweep that installs the
-// `market`-purpose per-purpose Transit key (`<slug>-market`) for every
-// existing active tenant (or exactly one with --slug), through the
-// existing EnsurePerPurposeKeys ergonomic. Never a migration side
+// `market`-purpose per-purpose Transit keys (`<slug>-market` and its
+// wrap-only RSA sibling `<slug>-market-pub`) for every existing active
+// tenant (or exactly one with --slug), through the existing
+// EnsurePerPurposeKeys ergonomic. Never a migration side
 // effect, never wired into any boot path, never a sweep-on-every-start.
 //
 // The handler here is thin by design (flag parsing, hermetic
@@ -54,12 +55,13 @@ var errTransitBackfillSlugNotFound = errors.New("transit-backfill: tenant not fo
 func newTransitBackfillCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "transit-backfill",
-		Short: "Ensure the <slug>-market Transit purpose key for existing tenants",
-		Long: `Ensure the <slug>-market Transit purpose key for existing tenants.
+		Short: "Ensure the <slug>-market and <slug>-market-pub Transit purpose keys for existing tenants",
+		Long: `Ensure the <slug>-market and <slug>-market-pub Transit purpose keys for existing tenants.
 
 One-shot operator sweep for the per-purpose KEK hierarchy (ADR-026):
-the market purpose key (<slug>-market, type aes256-gcm96 as created by
-the existing EnsurePerPurposeKeys ergonomic) is created inside each
+the market purpose keys (<slug>-market, type aes256-gcm96 derived; and
+<slug>-market-pub, type rsa-2048 non-derived — both as created by the
+existing EnsurePerPurposeKeys ergonomic) are created inside each
 tenant's TRK mount when absent, and one verdict row per tenant is
 single-slot upserted into public.market_transit_verdicts (compare-and-
 skip: an unchanged repeat sweep writes nothing; a state transition —

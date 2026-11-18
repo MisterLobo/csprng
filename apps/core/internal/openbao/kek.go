@@ -16,13 +16,51 @@ func PerPurposeKeyName(slug string, purpose Purpose) string {
 	return fmt.Sprintf("%s-%s", slug, purpose)
 }
 
-// EnsurePerPurposeKeys creates derived Transit keys for each purpose so that
-// DEK wrap/unwrap operations are scoped per purpose. Per key-hierarchy-lifecycle.md §3.1,
-// KEKs are derived per purpose from TRK for key isolation.
+// purposeCreationSpecs is the ONE named Purpose→creation-spec map both
+// key-creation lanes ride (this package's EnsurePerPurposeKeys and the
+// legacy provisioner loop via PerPurposeKeySpec). It is indexed by Purpose
+// and never falls through: market-pub is created as rsa-2048 and
+// non-derived (Transit refuses a context parameter on non-derived keys;
+// the RSA arm is wrap-only and carries no AAD at any call site), and every
+// sibling purpose keeps aes256-gcm96 + derived=true byte-identically.
+var purposeCreationSpecs = map[Purpose]map[string]interface{}{
+	PurposeIdentity:  {"type": "aes256-gcm96", "derived": true},
+	PurposeStorage:   {"type": "aes256-gcm96", "derived": true},
+	PurposeAudit:     {"type": "aes256-gcm96", "derived": true},
+	PurposeBooking:   {"type": "aes256-gcm96", "derived": true},
+	PurposeMarket:    {"type": "aes256-gcm96", "derived": true},
+	PurposeMarketPub: {"type": "rsa-2048", "derived": false},
+}
+
+// PerPurposeKeySpec returns the Transit create body for a purpose's key.
+// Fail-closed: a purpose with no spec is an error, never a default — the
+// two creation lanes cannot drift which arm gets which type. The returned
+// map is a fresh copy; callers must not mutate the shared spec.
+func PerPurposeKeySpec(p Purpose) (map[string]interface{}, error) {
+	spec, ok := purposeCreationSpecs[p]
+	if !ok {
+		return nil, fmt.Errorf("openbao: no creation spec for purpose %q", string(p))
+	}
+	body := make(map[string]interface{}, len(spec))
+	for k, v := range spec {
+		body[k] = v
+	}
+	return body, nil
+}
+
+// EnsurePerPurposeKeys creates the per-purpose Transit keys so that
+// DEK wrap/unwrap operations are scoped per purpose. Per
+// key-hierarchy-lifecycle.md §3.1, KEKs are derived per purpose from TRK
+// for key isolation.
 //
-// The derived keys are created at /v1/<slug>/keys/<slug>-<purpose> with
-// type=aes256-gcm96 and derived=true. This allows OpenBao to derive per-purpose
-// keys from the TRK without exporting the TRK material.
+// The keys are created at /v1/<slug>/keys/<slug>-<purpose> with the
+// per-purpose creation spec from PerPurposeKeySpec: every purpose but
+// market-pub is created type=aes256-gcm96, derived=true, which allows
+// OpenBao to derive per-purpose keys from the TRK without exporting the
+// TRK material. The market-pub arm (TKT-316w) is created type=rsa-2048,
+// derived=false — non-derived by necessity (Transit refuses a context
+// parameter on non-derived keys) — and is wrap-only: it never unwraps and
+// never carries AAD.
 //
 // Non-exportable TRK note (TKT-124): the TRK never leaves OpenBao
 // Transit, so raw TRK bytes are unavailable to application code in
@@ -37,11 +75,11 @@ func PerPurposeKeyName(slug string, purpose Purpose) string {
 func (c *TransitClient) EnsurePerPurposeKeys(slug string) error {
 	for _, purpose := range AllPurposes {
 		keyName := PerPurposeKeyName(slug, purpose)
-		_, err := c.logical.Write(fmt.Sprintf("%s/keys/%s", slug, keyName), map[string]interface{}{
-			"type":    "aes256-gcm96",
-			"derived": true,
-		})
-		if err != nil && !keyExistsError(err) {
+		spec, err := PerPurposeKeySpec(purpose)
+		if err != nil {
+			return err
+		}
+		if _, err := c.logical.Write(fmt.Sprintf("%s/keys/%s", slug, keyName), spec); err != nil && !keyExistsError(err) {
 			return fmt.Errorf("ensure purpose key %q: %w", purpose, err)
 		}
 	}
@@ -90,6 +128,13 @@ func (c *TransitClient) WrapDEKForPurpose(slug string, kid Kid, plaintextDEK []b
 	if err := kid.Validate(); err != nil {
 		return nil, fmt.Errorf("wrap DEK for purpose: invalid kid: %w", err)
 	}
+	if kid.Purpose == PurposeMarketPub {
+		// The market-pub arm is RSA-2048, non-derived, wrap-only and
+		// never carries AAD: Transit refuses a context parameter on
+		// non-derived keys. Refuse here rather than forward a context
+		// the arm cannot accept.
+		return nil, fmt.Errorf("wrap DEK for purpose: purpose %q is wrap-only public material and accepts no context-bound wrap", PurposeMarketPub)
+	}
 	if len(plaintextDEK) == 0 {
 		return nil, fmt.Errorf("wrap DEK for purpose: plaintext DEK is empty")
 	}
@@ -126,6 +171,12 @@ func (c *TransitClient) WrapDEKForPurpose(slug string, kid Kid, plaintextDEK []b
 func (c *TransitClient) UnwrapDEKForPurpose(slug string, kid Kid, ciphertextDEK []byte) ([]byte, error) {
 	if err := kid.Validate(); err != nil {
 		return nil, fmt.Errorf("unwrap DEK for purpose: invalid kid: %w", err)
+	}
+	if kid.Purpose == PurposeMarketPub {
+		// Unwrap never touches the RSA arm (ADR-041c D5.3 custody rides
+		// the derived AEAD arm). Fail closed before any context bytes
+		// reach Transit.
+		return nil, fmt.Errorf("unwrap DEK for purpose: purpose %q never unwraps", PurposeMarketPub)
 	}
 	if len(ciphertextDEK) == 0 {
 		return nil, fmt.Errorf("unwrap DEK for purpose: ciphertext is empty")

@@ -2,10 +2,11 @@
 // primitive and its verdict ledger (TKT-316s; child of TKT-316).
 //
 // Why this exists: existing active tenants at cut time never got the
-// `market`-purpose per-purpose Transit key (`<slug>-market`, ADR-026
-// per-purpose KEK hierarchy, one TRK per tenant mount `<slug>`). The
-// mint lane (TKT-316n) unwraps the market restricted key per call and
-// is fail-closed; this verb installs the purpose key through the
+// `market`-purpose per-purpose Transit keys (`<slug>-market`, the derived
+// AEAD arm, and `<slug>-market-pub`, the RSA-2048 wrap-only public arm —
+// ADR-026 per-purpose KEK hierarchy, one TRK per tenant mount `<slug>`).
+// The mint lane (TKT-316n) unwraps the market restricted key per call and
+// is fail-closed; this verb installs the purpose keys through the
 // EXISTING EnsurePerPurposeKeys ergonomic — never through a new
 // creation pathway, never a second ensure-loop — and records one
 // verdict row per tenant in public.market_transit_verdicts.
@@ -79,7 +80,7 @@ const b1CurrentTenantZeroUUID = "00000000-0000-0000-0000-000000000000"
 // in-process fake can drive the sweep without a Transit venue.
 type MarketKEKClient interface {
 	// EnsurePerPurposeKeys creates the per-purpose keys (including the
-	// market purpose) at the tenant mount. It is the existing ergonomic,
+	// two market arms) at the tenant mount. It is the existing ergonomic,
 	// untouched in this slice.
 	EnsurePerPurposeKeys(slug string) error
 	// KeyPresent reports whether the key at <slug>/keys/<key> exists.
@@ -154,20 +155,31 @@ func ProbeMarketKEK(ctx context.Context, slug string, client MarketKEKClient) (b
 	return present, nil
 }
 
-// EnsureMarketKEK ensures the tenant's market purpose KEK
-// (`<slug>-market`) exists in the tenant's Transit mount.
+// ProbeMarketKEK note: the dry-run probe intentionally reads the AEAD
+// arm (<slug>-market) only — its contract is pinned by the verb's tests
+// (byte-exact key name, zero writes). The live sweep in EnsureMarketKEK
+// probes BOTH arms; a tenant carrying only the AEAD arm reports
+// expected=provisioned at dry-run yet backfills the RSA arm on the live
+// pass. Recorded in the TKT-316w close report as a known dry-run caveat,
+// not silently widened here.
 //
-// Pinned contract (TKT-316s Scope 7): `client` is the Transit seam
-// (*openbao.TransitClient implements it); `caller` is the invoking
-// surface's actor label (e.g. "transit-backfill"), required non-empty,
-// carried in error context only. On the key's presence (byte-checked
-// name `<slug>-market`) it returns (true, nil) WITHOUT any Transit
-// write. On absence it delegates to the existing EnsurePerPurposeKeys
-// ergonomic (which creates the market key among the per-purpose keys)
-// and returns (false, nil) — the backfilled class. On any Transit error
-// it returns (false, err != nil) — the refused class; the caller decides
-// to persist the refusal. No retry loops; no exponential backoff; one
-// call per slug per invocation. It carries NO AAD bytes anywhere.
+// EnsureMarketKEK ensures the tenant's market purpose keys — BOTH arms:
+// the AEAD KEK (`<slug>-market`) and the RSA-2048 wrap-only public arm
+// (`<slug>-market-pub`) — in the tenant's Transit mount.
+//
+// Pinned contract (TKT-316s Scope 7; extended TKT-316w): `client` is the
+// Transit seam (*openbao.TransitClient implements it); `caller` is the
+// invoking surface's actor label (e.g. "transit-backfill"), required
+// non-empty, carried in error context only. It probes the two market
+// arms in AllPurposes declaration order (market, then market-pub). When
+// both keys are present (byte-checked names) it returns (true, nil)
+// WITHOUT any Transit write. When either is absent it delegates to the
+// existing EnsurePerPurposeKeys ergonomic (which creates the missing
+// arms among the per-purpose keys) and returns (false, nil) — the
+// backfilled class. On any Transit error it returns (false, err != nil) —
+// the refused class; the caller decides to persist the refusal. No
+// retry loops; no exponential backoff; one call per slug per invocation.
+// It carries NO AAD bytes anywhere.
 func EnsureMarketKEK(ctx context.Context, slug string, client MarketKEKClient, caller string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, fmt.Errorf("backfill: market kek ensure refused before dial (caller %q): %w", caller, err)
@@ -183,12 +195,17 @@ func EnsureMarketKEK(ctx context.Context, slug string, client MarketKEKClient, c
 	if err != nil {
 		return false, fmt.Errorf("%w (caller %q)", err, c)
 	}
-	key := openbao.PerPurposeKeyName(s, openbao.PurposeMarket)
-	present, err := client.KeyPresent(s, key)
+	aeadKey := openbao.PerPurposeKeyName(s, openbao.PurposeMarket)
+	pubKey := openbao.PerPurposeKeyName(s, openbao.PurposeMarketPub)
+	aeadPresent, err := client.KeyPresent(s, aeadKey)
 	if err != nil {
-		return false, fmt.Errorf("backfill: market kek ensure: probe %q at mount %q (caller %q): %w", key, s, c, err)
+		return false, fmt.Errorf("backfill: market kek ensure: probe %q at mount %q (caller %q): %w", aeadKey, s, c, err)
 	}
-	if present {
+	pubPresent, err := client.KeyPresent(s, pubKey)
+	if err != nil {
+		return false, fmt.Errorf("backfill: market kek ensure: probe %q at mount %q (caller %q): %w", pubKey, s, c, err)
+	}
+	if aeadPresent && pubPresent {
 		return true, nil
 	}
 	if err := client.EnsurePerPurposeKeys(s); err != nil {

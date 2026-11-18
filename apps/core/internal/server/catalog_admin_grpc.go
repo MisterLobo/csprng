@@ -348,19 +348,21 @@ func outcomeToResponse(outcome catalog.Outcome, snapshot uuid.UUID) *catalogadmi
 // bytes verbatim and never inspects them. The unwrap implementation is
 // TKT-316n's landed bytes and is not referenced here.
 
-// The market purpose KEK lives in the tenant's own per-TRK Transit mount,
-// `<slug>`, as the per-purpose key `<slug>-market` — the TRK-1 hierarchy
-// discipline every other purpose key uses (`<slug>-storage`,
-// `<slug>-audit`, `<slug>-booking`). The mount is the one the provisioner
-// writes at `sys/mounts/<slug>`; the key is created by the same
-// `EnsurePerPurposeKeys` ergonomic every sibling rides. AAD = full kid
-// (`tenant/<tid>/kek/market/v{n}`, free-form label) — the kid is never a
-// Transit locator, the key name is never derived from it. S2 ruling
-// (user, 2026-11-18, in-session: 'it should have been S2'); the
+// The market OAEP wrap wire reads the tenant's own per-TRK Transit
+// mount, `<slug>`, at the wrap-only public sibling key
+// `<slug>-market-pub` — the RSA-2048, non-derived asymmetric arm
+// (TKT-316w, user ruling 2026-11-18 option (a)) — never the derived
+// AEAD `<slug>-market` KEK (which carries the mint's context-bound
+// unwrap path and exports no public material). The mount is the one
+// the provisioner writes at `sys/mounts/<slug>`; the key is created by
+// the same `EnsurePerPurposeKeys` ergonomic every sibling rides. AAD =
+// full kid (`tenant/<tid>/kek/market/v{n}`, free-form label) — the kid
+// is never a Transit locator, the key name is never derived from it. S2
+// ruling (user, 2026-11-18, in-session: 'it should have been S2'); the
 // mount-path rendition conforms to the TRK-1 hierarchy at HEAD; a
 // different topology is a dispatch ruling, never a runtime derivation.
 func marketWrapMarketKEKPath(slug string) string {
-	return slug + "/keys/" + slug + "-market"
+	return slug + "/keys/" + slug + "-market-pub"
 }
 
 // marketWrapKidPattern pins the full market kid grammar, tid segment a

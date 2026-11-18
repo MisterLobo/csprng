@@ -7,9 +7,9 @@ package openbao_test
 // internal/backfill/market_transit.go is driven through a
 // fakeLogical-class fake (adapted from the kek_test.go /
 // market_unwrap_test.go idiom) at a scratch slug. It asserts the
-// byte-exact key name the probe reads (`<slug>-market`), the
-// backfilled-vs-provisioned verdicts, the refused class on Transit
-// error, and that the sweep never retries.
+// byte-exact key names the two-arm probe reads (`<slug>-market` then
+// `<slug>-market-pub`), the backfilled-vs-provisioned verdicts, the
+// refused class on Transit error, and that the sweep never retries.
 //
 // Venue half (pgtest :15432 only; skips cleanly when the venue DSN
 // env is absent or the port is closed): the 000056 migration pair is
@@ -54,19 +54,38 @@ import (
 // marketKEKFake is a fakeLogical-class test double for the sweep's
 // Transit seam (backfill.MarketKEKClient). It is NOT a Transit
 // emulator; it exists so the sweep's probe/ensure dance can be pinned
-// without a vault.
+// without a vault. It serves the two market arms independently:
+// `present` is the AEAD arm (<slug>-market); `pubPresent` overrides
+// the RSA arm (<slug>-market-pub; nil defaults to `present`). With
+// `stateful` set, a successful EnsurePerPurposeKeys flips both arms to
+// present, modeling Transit's post-ensure truth (used by the
+// second-sweep-is-a-no-op leg).
 type marketKEKFake struct {
-	calls     []string
-	present   bool   // what the probe serves for <slug>-market
-	keyServe  string // the key name the probe is asked for (asserted byte-exact)
-	probeErr  error  // served instead of `present` when set (the refused class)
-	ensureErr error  // served by EnsurePerPurposeKeys when set (the refused class)
-	ensured   []string
+	calls       []string
+	present     bool  // what the AEAD-arm probe serves for <slug>-market
+	pubPresent  *bool // RSA-arm override; nil ⇒ serve `present` for <slug>-market-pub
+	stateful    bool
+	keyServe    string // the last key the probe was asked for
+	keysServed  []string
+	probeErr    error // served for the AEAD-arm probe (the refused class)
+	pubProbeErr error // served for the RSA-arm probe (the refused class)
+	ensureErr   error // served by EnsurePerPurposeKeys when set (the refused class)
+	ensured     []string
 }
 
 func (f *marketKEKFake) KeyPresent(slug, key string) (bool, error) {
 	f.calls = append(f.calls, "PROBE "+slug+"/keys/"+key)
 	f.keyServe = key
+	f.keysServed = append(f.keysServed, key)
+	if strings.HasSuffix(key, "-market-pub") {
+		if f.pubProbeErr != nil {
+			return false, f.pubProbeErr
+		}
+		if f.pubPresent != nil {
+			return *f.pubPresent, nil
+		}
+		return f.present, nil
+	}
 	if f.probeErr != nil {
 		return false, f.probeErr
 	}
@@ -79,6 +98,12 @@ func (f *marketKEKFake) EnsurePerPurposeKeys(slug string) error {
 		return f.ensureErr
 	}
 	f.ensured = append(f.ensured, slug)
+	if f.stateful {
+		f.present = true
+		if f.pubPresent != nil {
+			*f.pubPresent = true
+		}
+	}
 	return nil
 }
 
@@ -96,11 +121,14 @@ func TestEnsureMarketKEKProvisionedWhenKeyPresent(t *testing.T) {
 	if len(f.ensured) != 0 {
 		t.Errorf("EnsureMarketKEK() made Transit write(s) %v on the provisioned path — want zero writes", f.ensured)
 	}
-	if f.keyServe != sweepScratchSlug+"-market" {
-		t.Errorf("probe key = %q, want byte-exact %q", f.keyServe, sweepScratchSlug+"-market")
+	if f.keyServe != sweepScratchSlug+"-market-pub" {
+		t.Errorf("probe key = %q, want byte-exact %q (the RSA arm probes second, in AllPurposes declaration order)", f.keyServe, sweepScratchSlug+"-market-pub")
 	}
-	if len(f.calls) != 1 || f.calls[0] != "PROBE "+sweepScratchSlug+"/keys/"+sweepScratchSlug+"-market" {
-		t.Errorf("calls = %v, want exactly one byte-checked probe", f.calls)
+	if len(f.keysServed) != 2 || f.keysServed[0] != sweepScratchSlug+"-market" || f.keysServed[1] != sweepScratchSlug+"-market-pub" {
+		t.Errorf("keysServed = %v, want [<slug>-market <slug>-market-pub] in AllPurposes declaration order", f.keysServed)
+	}
+	if len(f.calls) != 2 || f.calls[0] != "PROBE "+sweepScratchSlug+"/keys/"+sweepScratchSlug+"-market" || f.calls[1] != "PROBE "+sweepScratchSlug+"/keys/"+sweepScratchSlug+"-market-pub" {
+		t.Errorf("calls = %v, want exactly two byte-checked probes (aead first, rsa-pub second)", f.calls)
 	}
 }
 
@@ -116,8 +144,68 @@ func TestEnsureMarketKEKBackfilledWhenKeyAbsent(t *testing.T) {
 	if len(f.ensured) != 1 || f.ensured[0] != sweepScratchSlug {
 		t.Errorf("ensured = %v, want exactly one ensure for %q", f.ensured, sweepScratchSlug)
 	}
-	if len(f.calls) != 2 || f.calls[0] != "PROBE "+sweepScratchSlug+"/keys/"+sweepScratchSlug+"-market" || f.calls[1] != "ENSURE "+sweepScratchSlug {
-		t.Errorf("calls = %v, want probe then ensure, exactly once each", f.calls)
+	wantCalls := []string{"PROBE " + sweepScratchSlug + "/keys/" + sweepScratchSlug + "-market",
+		"PROBE " + sweepScratchSlug + "/keys/" + sweepScratchSlug + "-market-pub",
+		"ENSURE " + sweepScratchSlug}
+	if len(f.calls) != len(wantCalls) {
+		t.Fatalf("calls = %v, want %v", f.calls, wantCalls)
+	}
+	for i := range wantCalls {
+		if f.calls[i] != wantCalls[i] {
+			t.Fatalf("calls = %v, want %v", f.calls, wantCalls)
+		}
+	}
+}
+
+func TestEnsureMarketKEKBackfillsMissingPubArm(t *testing.T) {
+	pub := false
+	f := &marketKEKFake{present: true, pubPresent: &pub, stateful: true}
+	pro, err := backfill.EnsureMarketKEK(context.Background(), sweepScratchSlug, f, "transit-backfill")
+	if err != nil {
+		t.Fatalf("EnsureMarketKEK() error = %v, want nil", err)
+	}
+	if pro {
+		t.Error("EnsureMarketKEK() provisioned = true with the RSA arm absent, want false (backfilled)")
+	}
+	if len(f.ensured) != 1 {
+		t.Fatalf("ensured = %v, want exactly one ensure pass creating the missing RSA arm", f.ensured)
+	}
+	// The stateful fake models Transit after the ensure: both arms now
+	// present. The repeat sweep must be a pure read — zero Transit writes.
+	pro, err = backfill.EnsureMarketKEK(context.Background(), sweepScratchSlug, f, "transit-backfill")
+	if err != nil {
+		t.Fatalf("second EnsureMarketKEK() error = %v, want nil", err)
+	}
+	if !pro {
+		t.Error("second EnsureMarketKEK() provisioned = false, want true (both arms present)")
+	}
+	if len(f.ensured) != 1 {
+		t.Errorf("second unchanged sweep ensured = %v, want zero additional Transit writes", f.ensured)
+	}
+}
+
+func TestEnsureMarketKEKBackfillsMissingAEADArm(t *testing.T) {
+	pub := true
+	f := &marketKEKFake{present: false, pubPresent: &pub, stateful: true}
+	pro, err := backfill.EnsureMarketKEK(context.Background(), sweepScratchSlug, f, "transit-backfill")
+	if err != nil {
+		t.Fatalf("EnsureMarketKEK() error = %v, want nil", err)
+	}
+	if pro {
+		t.Error("EnsureMarketKEK() provisioned = true with the AEAD arm absent, want false (backfilled)")
+	}
+	if len(f.ensured) != 1 {
+		t.Fatalf("ensured = %v, want exactly one ensure pass creating the missing AEAD arm", f.ensured)
+	}
+	pro, err = backfill.EnsureMarketKEK(context.Background(), sweepScratchSlug, f, "transit-backfill")
+	if err != nil {
+		t.Fatalf("second EnsureMarketKEK() error = %v, want nil", err)
+	}
+	if !pro {
+		t.Error("second EnsureMarketKEK() provisioned = false, want true (both arms present)")
+	}
+	if len(f.ensured) != 1 {
+		t.Errorf("second unchanged sweep ensured = %v, want zero additional Transit writes", f.ensured)
 	}
 }
 
@@ -135,6 +223,28 @@ func TestEnsureMarketKEKRefusedWhenProbeErrors(t *testing.T) {
 	}
 	// The raw Transit error text is carried by the error chain (the verb
 	// prints class-only tokens; the error chain is never printed raw).
+	if !strings.Contains(err.Error(), "probe") {
+		t.Errorf("error = %q, want it to scope the probe arm", err)
+	}
+}
+
+func TestEnsureMarketKEKRefusedWhenPubProbeErrors(t *testing.T) {
+	f := &marketKEKFake{present: true, pubProbeErr: errors.New("transit unreachable")}
+	pro, err := backfill.EnsureMarketKEK(context.Background(), sweepScratchSlug, f, "transit-backfill")
+	if err == nil {
+		t.Fatal("EnsureMarketKEK() error = nil, want refused-class error on RSA-arm probe failure")
+	}
+	if pro {
+		t.Error("EnsureMarketKEK() provisioned = true on the refused path — want false")
+	}
+	if len(f.ensured) != 0 {
+		t.Errorf("EnsureMarketKEK() ensure-called on the refused path (%v) — want no writes", f.ensured)
+	}
+	wantCalls := []string{"PROBE " + sweepScratchSlug + "/keys/" + sweepScratchSlug + "-market",
+		"PROBE " + sweepScratchSlug + "/keys/" + sweepScratchSlug + "-market-pub"}
+	if len(f.calls) != len(wantCalls) || f.calls[0] != wantCalls[0] || f.calls[1] != wantCalls[1] {
+		t.Errorf("calls = %v, want [aead probe, rsa-pub probe] and nothing else", f.calls)
+	}
 	if !strings.Contains(err.Error(), "probe") {
 		t.Errorf("error = %q, want it to scope the probe arm", err)
 	}

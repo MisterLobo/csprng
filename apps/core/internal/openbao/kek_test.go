@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openbao/openbao/api/v2"
 )
@@ -68,6 +69,103 @@ func TestPerPurposeKeyName(t *testing.T) {
 	if got := PerPurposeKeyName("acme", PurposeBooking); got != "acme-booking" {
 		t.Errorf("PerPurposeKeyName() = %q, want %q", got, "acme-booking")
 	}
+	if got := PerPurposeKeyName("acme", PurposeMarketPub); got != "acme-market-pub" {
+		t.Errorf("PerPurposeKeyName() = %q, want %q", got, "acme-market-pub")
+	}
+	if len(AllPurposes) != 6 {
+		t.Fatalf("AllPurposes = %v, want exactly 6 purposes", AllPurposes)
+	}
+	for i, want := range []Purpose{PurposeIdentity, PurposeStorage, PurposeAudit, PurposeBooking, PurposeMarket, PurposeMarketPub} {
+		if AllPurposes[i] != want {
+			t.Errorf("AllPurposes[%d] = %q, want %q", i, AllPurposes[i], want)
+		}
+	}
+}
+
+func TestPerPurposeKeySpecFailClosed(t *testing.T) {
+	if _, err := PerPurposeKeySpec(Purpose("bogus")); err == nil {
+		t.Error("PerPurposeKeySpec(bogus) = nil error, want fail-closed error (never fall-through)")
+	}
+	for _, p := range AllPurposes {
+		spec, err := PerPurposeKeySpec(p)
+		if err != nil {
+			t.Errorf("PerPurposeKeySpec(%q) = %v, want nil", p, err)
+			continue
+		}
+		wantType, wantDerived := "aes256-gcm96", true
+		if p == PurposeMarketPub {
+			wantType, wantDerived = "rsa-2048", false
+		}
+		if spec["type"] != wantType {
+			t.Errorf("PerPurposeKeySpec(%q)[type] = %v, want %v", p, spec["type"], wantType)
+		}
+		if spec["derived"] != wantDerived {
+			t.Errorf("PerPurposeKeySpec(%q)[derived] = %v, want %v", p, spec["derived"], wantDerived)
+		}
+	}
+}
+
+// specCaptureLogical records the create body per path so the per-family
+// creation spec can be pinned per purpose (TKT-316w).
+type specCaptureLogical struct {
+	fakeLogical
+	bodies map[string]map[string]interface{}
+}
+
+func (c *specCaptureLogical) Write(path string, data map[string]interface{}) (*api.Secret, error) {
+	if c.bodies == nil {
+		c.bodies = map[string]map[string]interface{}{}
+	}
+	c.bodies[path] = data
+	return c.fakeLogical.Write(path, data)
+}
+
+func newSpecCaptureClient(f *specCaptureLogical) *TransitClient {
+	return &TransitClient{
+		addr:       "https://test",
+		token:      "test",
+		logical:    f,
+		sysMount:   func(path string, input *api.MountInput) error { return nil },
+		sysUnmount: func(path string) error { return nil },
+		timeout:    time.Second,
+	}
+}
+
+func TestEnsurePerPurposeKeysCreationSpecPerFamily(t *testing.T) {
+	f := &specCaptureLogical{}
+	client := newSpecCaptureClient(f)
+	if err := client.EnsurePerPurposeKeys("acme"); err != nil {
+		t.Fatalf("EnsurePerPurposeKeys() error = %v", err)
+	}
+	for _, purpose := range AllPurposes {
+		keyName := PerPurposeKeyName("acme", purpose)
+		body, ok := f.bodies["acme/keys/"+keyName]
+		if !ok {
+			t.Errorf("no create body recorded for %q (purpose %q)", keyName, purpose)
+			continue
+		}
+		wantType, wantDerived := "aes256-gcm96", true
+		if purpose == PurposeMarketPub {
+			wantType, wantDerived = "rsa-2048", false
+		}
+		if body["type"] != wantType {
+			t.Errorf("purpose %q create body type = %v, want %v", purpose, body["type"], wantType)
+		}
+		if body["derived"] != wantDerived {
+			t.Errorf("purpose %q create body derived = %v, want %v", purpose, body["derived"], wantDerived)
+		}
+	}
+}
+
+func TestWrapAndUnwrapRefuseTheMarketPubArm(t *testing.T) {
+	client := newTestClient(&fakeLogical{})
+	kid := Kid{TenantID: "t_9f3k", OrgID: "o_7q2m", Purpose: PurposeMarketPub, Version: 1}
+	if _, err := client.WrapDEKForPurpose("acme", kid, []byte{0x01, 0x02}); err == nil {
+		t.Error("WrapDEKForPurpose(market-pub) = nil error, want fail-closed refusal (no context on a non-derived RSA arm)")
+	}
+	if _, err := client.UnwrapDEKForPurpose("acme", kid, []byte("vault:v1:abc")); err == nil {
+		t.Error("UnwrapDEKForPurpose(market-pub) = nil error, want fail-closed refusal (the RSA arm never unwraps)")
+	}
 }
 
 func TestEnsurePerPurposeKeys(t *testing.T) {
@@ -76,7 +174,7 @@ func TestEnsurePerPurposeKeys(t *testing.T) {
 	if err := client.EnsurePerPurposeKeys("acme"); err != nil {
 		t.Fatalf("EnsurePerPurposeKeys() error = %v", err)
 	}
-	// Must write one create per purpose (4 purposes).
+	// Must write one create per purpose (6 purposes; TKT-316w).
 	purposeWrites := 0
 	for _, call := range f.calls {
 		if strings.Contains(call, "/keys/") && !strings.Contains(call, "/rotate") &&
