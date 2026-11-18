@@ -23,10 +23,12 @@ package openbao_test
 // rejection (AC7), then leaves the venue clean (drop-at-start on the
 // next run plus an explicit drop here).
 //
-// The pgtest venue was probed CLOSED at dispatch (2026-11-18 09:2x
-// +08:00, `</dev/tcp/localhost/15432`). The venue-gated legs skip
-// loudly and are reported as NOT RUN; they ride the close fold when
-// the venue is reachable. Never claim venue evidence that did not run.
+// The 000056 venue rehearsal ran green at HEAD ad9a97c07 (re-verified at
+// review, 7d597a6a1) on the pgtest :15432 venue; the venue was left clean
+// (the rehearsal's down-migration teardown and scratch drop ran on the
+// green execution). Decision-log rows recording the earlier CLOSED probe
+// stand as written — no history rewrite — this header states what holds
+// at HEAD. Never claim venue evidence that did not run.
 
 import (
 	"context"
