@@ -679,6 +679,23 @@ public static class TenantJourneyEndpoints
             return Fail(failure, ctx.RequestId, StatusCodes.Status400BadRequest);
         }
 
+        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        {
+            return Generic404();
+        }
+        // TKT-316o (2026-11-18 user ruling, verbatim: "Add tenant-origin,
+        // scoped"): scoped tenant-origin admission — org_admin tenant
+        // sessions whose tenant is in stage ∈ {wizard_in_progress,
+        // provisioning} (the ADR-011 pre-`active` stages) only; the
+        // operator/bootstrap leg passes straight through. Any mismatch,
+        // unknown stage, or unresolved session ⇒ the ONE generic
+        // 404-style denial (no oracle), zero writes, zero core call.
+        var completeDenial = await CompleteStageGate.RequireCompleteStageWindowAsync(context, slug, ctx, journey);
+        if (completeDenial is not null)
+        {
+            return completeDenial;
+        }
+
         // TKT-316o (M-Invalidation-Carrier ruling, build pre-flight, by
         // addition): the D3 invalidation at /complete. The core forward
         // commits FIRST (the stage is the source of truth — never the

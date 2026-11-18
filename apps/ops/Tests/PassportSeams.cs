@@ -199,15 +199,15 @@ public sealed class PassportSeams : IClassFixture<WebApplicationFactory<Program>
         return null;
     }
 
-    private AdminSessionEntry TenantSession(string slug, string? passportId = null)
+    private AdminSessionEntry TenantSession(string slug, string? passportId = null, string role = "b2.org_admin")
     {
         using var scope = _factory.Services.CreateScope();
         var store = scope.ServiceProvider.GetRequiredService<AdminSessionStore>();
         return passportId is null
             ? store.Create(AdminSurfaceOrigin.Tenant, $"tenant:{TenantId}:{InviteeEmail}",
-                TenantId, slug, "b2.org_admin", InviteeEmail)
+                TenantId, slug, role, InviteeEmail)
             : store.Create(AdminSurfaceOrigin.Tenant, $"tenant:{TenantId}:{InviteeEmail}",
-                TenantId, slug, "b2.org_admin", InviteeEmail, passportId, DateTimeOffset.UtcNow.AddDays(7));
+                TenantId, slug, role, InviteeEmail, passportId, DateTimeOffset.UtcNow.AddDays(7));
     }
 
     private static HttpRequestMessage RefreshRequest(AdminSessionEntry session, string? step)
@@ -455,25 +455,114 @@ public sealed class PassportSeams : IClassFixture<WebApplicationFactory<Program>
         }
     }
 
-    [Fact]
-    public async Task Complete_OnTenantOrigin_IsNotAllowlisted_BackingNeverCalled()
+    private static HttpRequestMessage CompleteTenantRequest(AdminSessionEntry session, string slug = "acme")
     {
-        var token = UniqueToken();
-        SeedInvite(token, "b2.org_admin");
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/v1/tenants/{slug}/complete");
+        request.Headers.Host = TenantHost;
+        request.Headers.Add("Cookie", $"{AdminSurfaceOrigins.TenantSessionCookieName}={session.SessionId}");
+        request.Headers.Add("X-CSRF-Token", session.CsrfToken);
+        request.Content = JsonContent.Create(new Dictionary<string, string>());
+        return request;
+    }
+
+    [Fact]
+    public async Task Complete_OnTenantOrigin_OrgAdminStageWizardInProgress_Admitted_Returns202()
+    {
+        // TKT-316o (2026-11-18 user ruling, verbatim: "Add tenant-origin,
+        // scoped"): an org_admin tenant session with stage
+        // wizard_in_progress is admitted — reaches the handler, core
+        // forward happens, passport tombstone fires, 202.
         _stub.GetTenantStatusValue = "wizard_in_progress";
-        using var client = CreateEdgeClient();
         var session = TenantSession("acme", Guid.NewGuid().ToString());
-        var complete = new HttpRequestMessage(HttpMethod.Post, "/v1/tenants/acme/complete");
-        complete.Headers.Host = TenantHost;
-        complete.Headers.Add("Cookie", $"{AdminSurfaceOrigins.TenantSessionCookieName}={session.SessionId}");
-        complete.Headers.Add("X-CSRF-Token", session.CsrfToken);
-        complete.Content = JsonContent.Create(new Dictionary<string, string>());
+        using var client = CreateEdgeClient();
         var before = _backing.InvalidateCalls;
-        var response = await client.SendAsync(complete);
-        // At this HEAD /complete is the operator provisioning lifecycle
-        // leg — the tenant origin 404s pre-handler (IsTenantAdminRouteFor
-        // excludes it; recorded in TKT-316o's decision log).
+        var response = await client.SendAsync(CompleteTenantRequest(session));
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        Assert.Contains(_stub.Calls, c => c.Method == "Complete");
+        Assert.Equal(before + 1, _backing.InvalidateCalls);
+        Assert.Equal("completed", _backing.LastInvalidateReason);
+    }
+
+    [Fact]
+    public async Task Complete_OnTenantOrigin_OrgAdminStageProvisioning_Admitted_Returns202()
+    {
+        // The scoped window is {wizard_in_progress, provisioning} — the
+        // pre-active ADR-011 stages; provisioning admits too.
+        _stub.GetTenantStatusValue = "provisioning";
+        var session = TenantSession("acme", Guid.NewGuid().ToString());
+        using var client = CreateEdgeClient();
+        var before = _backing.InvalidateCalls;
+        var response = await client.SendAsync(CompleteTenantRequest(session));
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        Assert.Contains(_stub.Calls, c => c.Method == "Complete");
+        Assert.Equal(before + 1, _backing.InvalidateCalls);
+    }
+
+    [Fact]
+    public async Task Complete_OnTenantOrigin_StageActive_Generic404_ZeroWritesZeroCoreCall()
+    {
+        // Out-of-window stage (post-/complete `active`): the ONE generic
+        // 404-style denial — no oracle — zero writes, zero core call.
+        _stub.GetTenantStatusValue = "active";
+        var session = TenantSession("acme", Guid.NewGuid().ToString());
+        using var client = CreateEdgeClient();
+        var before = _backing.InvalidateCalls;
+        var response = await client.SendAsync(CompleteTenantRequest(session));
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Equal(TenantJourneyService.Generic404Body, body);
+        Assert.DoesNotContain(_stub.Calls, c => c.Method == "Complete");
+        Assert.Equal(before, _backing.InvalidateCalls);
+    }
+
+    [Fact]
+    public async Task Complete_OnTenantOrigin_StageUnknown_Generic404_ZeroWritesZeroCoreCall()
+    {
+        // Unknown stage value: fail closed to the same generic denial.
+        _stub.GetTenantStatusValue = "bogus_stage";
+        var session = TenantSession("acme", Guid.NewGuid().ToString());
+        using var client = CreateEdgeClient();
+        var before = _backing.InvalidateCalls;
+        var response = await client.SendAsync(CompleteTenantRequest(session));
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Equal(TenantJourneyService.Generic404Body, body);
+        Assert.DoesNotContain(_stub.Calls, c => c.Method == "Complete");
+        Assert.Equal(before, _backing.InvalidateCalls);
+    }
+
+    [Fact]
+    public async Task Complete_OnTenantOrigin_NonOrgAdminSession_Generic404_ZeroWritesZeroCoreCall()
+    {
+        // Out-of-scope role class (b2.org_member) — never admitted, even
+        // with an in-window stage.
+        _stub.GetTenantStatusValue = "wizard_in_progress";
+        var session = TenantSession("acme", Guid.NewGuid().ToString(), role: "b2.org_member");
+        using var client = CreateEdgeClient();
+        var before = _backing.InvalidateCalls;
+        var response = await client.SendAsync(CompleteTenantRequest(session));
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Equal(TenantJourneyService.Generic404Body, body);
+        Assert.DoesNotContain(_stub.Calls, c => c.Method == "Complete");
+        Assert.Equal(before, _backing.InvalidateCalls);
+    }
+
+    [Fact]
+    public async Task Complete_OnTenantOrigin_SlugMismatchSessionTenant_Generic404_ZeroWritesZeroCoreCall()
+    {
+        // Tenant-scope compare: a session bound to "acme" cannot drive
+        // /complete of a different slug — the ONE generic denial, no
+        // oracle, zero writes, zero core call.
+        _stub.GetTenantStatusValue = "wizard_in_progress";
+        var session = TenantSession("acme", Guid.NewGuid().ToString());
+        using var client = CreateEdgeClient();
+        var before = _backing.InvalidateCalls;
+        var response = await client.SendAsync(CompleteTenantRequest(session, slug: "other"));
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Equal(TenantJourneyService.Generic404Body, body);
+        Assert.DoesNotContain(_stub.Calls, c => c.Method == "Complete");
         Assert.Equal(before, _backing.InvalidateCalls);
     }
 

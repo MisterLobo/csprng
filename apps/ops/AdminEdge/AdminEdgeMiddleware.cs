@@ -103,9 +103,11 @@ public sealed class AdminAuthMiddleware
         // Tenant-admin operation allowlist (TKT-352a / ADR-041 D4): an
         // authenticated tenant-origin call outside the exact allowlist
         // denies with the ONE generic 404-style envelope, byte-identical
-        // to unknown-slug (no oracle; completeTenant/retryTenant/
-        // createTenant are operator-only provisioning lifecycle operations
-        // and are never allowlisted here). Fail-closed for any journey
+        // to unknown-slug (no oracle; retryTenant/createTenant are
+        // operator-only provisioning lifecycle operations and are never
+        // allowlisted here; completeTenant is allowlisted scoped per
+        // the 2026-11-18 user ruling — see IsTenantAdminRouteFor and
+        // CompleteStageGate). Fail-closed for any journey
         // verb added later that nobody remembered to allowlist.
         if (origin.Value == AdminSurfaceOrigin.Tenant
             && !AdminEdgeEndpoints.IsTenantAdminRouteFor(

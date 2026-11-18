@@ -274,11 +274,18 @@ internal static class AdminEdgeEndpoints
     /// set of tenant-admin operations served on the tenant origin — the
     /// methods+paths below and nothing else, plus (TKT-316g) the two
     /// payment-step POSTs (/v1/tenants/{slug}/payment/setup-intent and
-    /// …/save-method) and (TKT-316q) the market-catalog authoring Save
-    /// POST (/v1/tenants/{slug}/market-catalog/save). Anything else returns
-    /// <see langword="false"/>; the call hits the endpoint map, finds no match
-    /// (or the journey-forward guard denies it pre-forward), and renders the
-    /// generic 404-style denial. <c>completeTenant</c>/<c>retryTenant</c>/
+    /// …/save-method), (TKT-316q) the market-catalog authoring Save
+    /// POST (/v1/tenants/{slug}/market-catalog/save), and (TKT-316o,
+    /// 2026-11-18 user ruling, verbatim: "Add tenant-origin, scoped")
+    /// POST /v1/tenants/{slug}/complete. The /complete admission is
+    /// SCOPED: it reaches the handler only for (i) org_admin tenant
+    /// sessions and (ii) stage ∈ {wizard_in_progress, provisioning}
+    /// (the ADR-011 pre-`active` stages). The scoping is enforced at
+    /// the handler (CompleteTenant → CompleteStageGate), never here —
+    /// this allowlist stays method+path only. Anything else returns
+    /// <see langword="false"/>; the call hits the endpoint map, finds no
+    /// match (or the journey-forward guard denies it pre-forward), and
+    /// renders the generic 404-style denial. <c>retryTenant</c>/
     /// <c>createTenant</c> are operator-provisioning lifecycle operations —
     /// they are NOT here (operator-only; bootstrap leg).
     ///
@@ -313,6 +320,18 @@ internal static class AdminEdgeEndpoints
                 return true;
             }
             if (isPost && string.Equals(action, "invitations", StringComparison.Ordinal))
+            {
+                return true;
+            }
+            // TKT-316o (2026-11-18 user ruling, verbatim: "Add
+            // tenant-origin, scoped"): POST /v1/tenants/{slug}/complete
+            // is admitted on the tenant origin, SCOPED — org_admin
+            // tenant sessions with stage ∈ {wizard_in_progress,
+            // provisioning} (the ADR-011 pre-`active` stages) only. The
+            // scoping is enforced at the handler (CompleteTenant →
+            // CompleteStageGate), never here; this allowlist stays
+            // method+path only.
+            if (isPost && string.Equals(action, "complete", StringComparison.Ordinal))
             {
                 return true;
             }
