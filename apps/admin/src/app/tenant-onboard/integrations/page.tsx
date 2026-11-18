@@ -8,6 +8,7 @@
  * static mock statuses are unchanged.
  */
 
+import Link from 'next/link';
 import { Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
@@ -85,12 +86,12 @@ function IntegrationsInner() {
                 Status: not connected (static mock state — stub, not derived
                 from any API).
               </p>
-              <a
+              <Link
                 className={wzHelp}
                 href={`${integration.href}?slug=${encodeURIComponent(slug)}`}
               >
                 {integration.linkText}
-              </a>
+              </Link>
             </section>
           ))}
 
