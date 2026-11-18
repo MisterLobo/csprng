@@ -54,6 +54,10 @@ managed:
     - file_option: go_package
       value: github.com/csprng/core/internal/grpc/pb/csprng/search/v1;searchv1
       path: csprng/search/v1/search.proto
+    # TKT-316o: passport v1 package (PassportService — the ops edge has no DB access)
+    - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1;tenantv1
+      path: csprng/tenant/v1/passport.proto
 inputs:
   - directory: ../../proto
 plugins:
