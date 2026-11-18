@@ -326,7 +326,6 @@ CREATE TABLE IF NOT EXISTS public.tenants (
 		`INSERT INTO public.tenants (slug, status) VALUES ($1, 'active') RETURNING id`, sweepScratchSlug).Scan(&tid); err != nil {
 		t.Fatalf("seed scratch tenant row: %v", err)
 	}
-	_ = sqlDB.Close()
 
 	dsn := scratchDSN + "&default_query_exec_mode=exec"
 	publicDB, err := models.NewSchemaScopedDB(dsn, "public")
@@ -351,18 +350,24 @@ CREATE TABLE IF NOT EXISTS public.tenants (
 		return pro, status, wErr
 	}
 
-	nowRow := func() (status string, act int, scope string, checkedAt time.Time, detail []byte) {
+	nowRow := func() (status string, act int, scope string, checkedAt time.Time, detail []byte, detailClass string) {
 		t.Helper()
-		var detailRaw sql.NullString
-		if err := publicDB.QueryRowContext(ctx,
-			`SELECT status, migration_time_act, scope, checked_at, detail_jsonb::text FROM public.market_transit_verdicts WHERE tenant_id = $1`, tid).
-			Scan(&status, &act, &scope, &checkedAt, &detailRaw); err != nil {
+		// Read as the B1 shape the sweep writes with: the table is FORCE
+		// RLS with a USING-only policy whose app.current_tenant arm reads
+		// the GUC without missing-ok, so a bare SELECT without the GUCs
+		// aborts (SQLSTATE 42704). Set them first-in-tx, like the writer.
+		err := publicDB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+			if _, err := tx.NewRaw(`SELECT set_config('app.current_tenant', '00000000-0000-0000-0000-000000000000', true), set_config('app.is_b1_admin', 'true', true)`).Exec(ctx); err != nil {
+				return err
+			}
+			return tx.QueryRowContext(ctx,
+				`SELECT status, migration_time_act, scope, checked_at, detail_jsonb, coalesce(detail_jsonb->>'class', '') FROM public.market_transit_verdicts WHERE tenant_id = ?`, tid).
+				Scan(&status, &act, &scope, &checkedAt, &detail, &detailClass)
+		})
+		if err != nil {
 			t.Fatalf("read verdict row: %v", err)
 		}
-		if detailRaw.Valid {
-			detail = []byte(detailRaw.String)
-		}
-		return status, act, scope, checkedAt, detail
+		return status, act, scope, checkedAt, detail, detailClass
 	}
 
 	// (a) fresh insert on backfilled
@@ -371,7 +376,7 @@ CREATE TABLE IF NOT EXISTS public.tenants (
 	} else if status != "backfilled" {
 		t.Fatalf("first sweep verdict = %q, want backfilled", status)
 	}
-	status, act, scope, checkedAt1, detail := nowRow()
+	status, act, scope, checkedAt1, detail, _ := nowRow()
 	if status != "backfilled" || act != 1 || scope != "tenant_market" {
 		t.Errorf("stored row = (status=%q migration_time_act=%d scope=%q), want (backfilled, 1, tenant_market)", status, act, scope)
 	}
@@ -399,7 +404,7 @@ CREATE TABLE IF NOT EXISTS public.tenants (
 	if written {
 		t.Error("second unchanged sweep wrote a row — want zero writes (compare-and-skip)")
 	}
-	statusB, _, _, checkedAt2, _ := nowRow()
+	statusB, _, _, checkedAt2, _, _ := nowRow()
 	if statusB != "backfilled" {
 		t.Errorf("row status after repeat = %q, want backfilled", statusB)
 	}
@@ -414,7 +419,7 @@ CREATE TABLE IF NOT EXISTS public.tenants (
 	} else if status != "provisioned" {
 		t.Fatalf("transition sweep verdict = %q, want provisioned", status)
 	}
-	statusC, actC, scopeC, checkedAt3, detailC := nowRow()
+	statusC, actC, scopeC, checkedAt3, detailC, _ := nowRow()
 	if statusC != "provisioned" {
 		t.Errorf("row status after transition = %q, want provisioned", statusC)
 	}
@@ -438,7 +443,7 @@ CREATE TABLE IF NOT EXISTS public.tenants (
 	if written {
 		t.Error("repeat provisioned sweep wrote a row — want zero writes (byte-identical persist)")
 	}
-	_, _, _, checkedAt4, _ := nowRow()
+	_, _, _, checkedAt4, _, _ := nowRow()
 	if !checkedAt4.Equal(checkedAt3) {
 		t.Errorf("checked_at advanced on a byte-identical provisioned sweep — want frozen")
 	}
@@ -462,9 +467,12 @@ CREATE TABLE IF NOT EXISTS public.tenants (
 	if !written {
 		t.Error("refused upsert over a provisioned stored row wrote nothing — want a state transition write")
 	}
-	statusF, _, _, _, detailF := nowRow()
-	if statusF != "refused" || string(detailF) != `{"class":"transit_unreachable"}` {
-		t.Errorf("stored row after refused sweep = (status=%q detail=%q), want (refused, transit_unreachable class)", statusF, string(detailF))
+	statusF, _, _, _, detailF, detailClassF := nowRow()
+	if statusF != "refused" || detailClassF != "transit_unreachable" {
+		t.Errorf("stored row after refused sweep = (status=%q class=%q), want (refused, transit_unreachable class)", statusF, detailClassF)
+	}
+	if detailF == nil {
+		t.Errorf("stored detail_jsonb is NULL after a refused sweep — want the closed transit_unreachable class token")
 	}
 	written, wErr = backfill.UpsertTransitVerdict(ctx, publicDB, backfill.TransitVerdict{
 		TenantID: tid, MountSlug: sweepScratchSlug, Status: statusE, DetailJSONB: detailE,
