@@ -405,26 +405,8 @@ Commands run and their evidence (implementer pastes outputs at close):
 ```
 
 <!-- FILES-TOUCHED REQUIREMENT (user directive 2026-10-13, binding on new tickets):
-  Every `done` ticket MUST include a `## Files touched (TKT-XXX)` section
-  listing every file modified or created while working on the ticket. This
-  section:
-  - Lists each file path with a brief description of the change
-  - Includes the commit SHA(s) that introduced each change, formatted as
-    `Refs: TKT-XXX` in commit messages or `SHA1` hex strings (40-char)
-    alongside each file entry
-  - Is placed after the Audit section (or at the end if no Audit exists)
-  - Follows the append-only principle — never rewrite, reorder, or delete
-    existing rows; supersede with a new dated entry if the scope changes
-  - Serves as the canonical record of scope, complementary to the Decision
-    log (which records why) and the Plan (which records what was planned)
-  - Is checked by the Supervisor as part of the close-out gate: a `done`
-    ticket found without a `## Files touched` section is incomplete and
-    stays `in-progress` until the section is added
-  - New tickets MUST include this section from the outset; it is not
-    optional or addable after the fact
-  - Exception: design-only / spec-only tickets may reference "no code
-    changes" but must still list the artifacts (doc files, ADRs, etc.) that
-    were created or modified, with commit SHAs where applicable -->
+  see the `## Files touched (TKT-XXX)` section below — it carries the
+  full placement, format, append-only and close-out-gate rules -->
 
 <Commands run and their evidence, e.g. `npx nx run @csprng/web:test` — output summary.>
 
@@ -455,6 +437,37 @@ Commands run and their evidence (implementer pastes outputs at close):
 | <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings, each with its evidence> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `<doc-integrity command>`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten; `(est.)` sections untouched> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
+
+## Files touched (TKT-XXX)
+
+<!-- FILES-TOUCHED REQUIREMENT (user directive 2026-10-13, binding on new tickets):
+  Every ticket includes this section from the outset; a `done` ticket MUST
+  carry it. It lists every file modified or created while working on the
+  ticket. This section:
+  - Lists each file path with the date it landed and the commit SHA(s)
+    that introduced the change — full 40-char SHA1 hex strings (the same
+    SHAs carried in the `Refs: TKT-XXX` footer of the landing commits)
+  - Is placed before `## Risks / open questions` (at the end of the ticket;
+    after the Audit section)
+  - Follows the append-only principle — never rewrite, reorder, or delete
+    existing rows; supersede with a new dated entry if the scope changes
+  - Serves as the canonical record of scope, complementary to the Decision
+    log (which records why) and the Plan (which records what was planned)
+  - Is checked by the Supervisor as part of the close-out gate: a `done`
+    ticket found without a `## Files touched` section is incomplete and
+    stays `in-progress` until the section is added
+  - Rows are filled at landing time — the SHA cells cannot exist at cut
+    time; the placeholder row is expected at cut and is filled by the
+    landing lane, one commit SHA per row (full SHA preferred)
+  - New tickets MUST include this section from the outset; it is not
+    optional or addable after the fact
+  - Exception: design-only / spec-only tickets may reference "no code
+    changes" but must still list the artifacts (doc files, ADRs, etc.) that
+    were created or modified, with commit SHAs where applicable -->
+
+| File | Date | SHA |
+| ---- | ---- | --- |
+| <path> | <YYYY-MM-DD> | <full 40-char SHA> |
 
 ## Risks / open questions
 
