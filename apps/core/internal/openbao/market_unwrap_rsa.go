@@ -1,4 +1,4 @@
-// Market catalogue key RSA-arm unwrap seam (TKT-316y; the 2026-11-18
+// Market catalog key RSA-arm unwrap seam (TKT-316y; the 2026-11-18
 // OAEP ruling; ADR-041f custody).
 //
 // MarketTransitRSAUnwrapper is the production OpenBao Transit
@@ -174,7 +174,7 @@ func NewMarketTransitRSAUnwrapper(transit *TransitClient, mountSlug, keySlug str
 // "" so the transport omits the `context` member entirely.
 func (u *MarketTransitRSAUnwrapper) UnwrapMarketKey(ctx context.Context, kid string, wrapped []byte) ([]byte, error) {
 	if u == nil || u.Transit == nil {
-		return nil, fmt.Errorf("openbao: market rsa unwrap refused: unwrapper is not initialised: %w",
+		return nil, fmt.Errorf("openbao: market rsa unwrap refused: unwrapper is not initialized: %w",
 			payments.ErrMarketUnwrapRefused)
 	}
 	if u.mount == "" {

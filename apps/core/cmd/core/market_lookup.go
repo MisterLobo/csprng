@@ -29,7 +29,7 @@ package main
 //     segment byte-equal to the binding's canonical tenant id
 //     (the pattern is built from regexp.QuoteMeta(binding.TenantID),
 //     so byte-equality is enforced by the regex engine — one
-//     comparison path, no second normalisation to drift);
+//     comparison path, no second normalization to drift);
 //   - the max v{n} wins; zero rows ⇒ refusal; ANY row whose wrap_kid
 //     mismatches the grammar/tid pin ⇒ refusal (never skip-and-compare);
 //   - ct empty on any row ⇒ refusal; ct bytes live in memory only —
