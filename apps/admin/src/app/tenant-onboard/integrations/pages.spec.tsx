@@ -227,7 +227,7 @@ describe('tenant-onboard integrations (TKT-316b)', () => {
     ).toBeTruthy();
     expect(
       screen.getByText(
-        'I authorize CSPRNG to create and manage catalogue artefacts in Stripe on behalf of this account',
+        'I authorize CSPRNG to create and manage catalog artefacts in Stripe on behalf of this account',
       ),
     ).toBeTruthy();
     // No new CTA for the scopes.

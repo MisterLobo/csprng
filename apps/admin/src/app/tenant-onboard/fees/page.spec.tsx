@@ -180,10 +180,10 @@ describe('fees page (TKT-316e)', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('Continue to Market catalogue renders pinned (wzBtnPrimary, type=button) and pushes the market-catalog target (TKT-371)', () => {
+  it('Continue to Market catalog renders pinned (wzBtnPrimary, type=button) and pushes the market-catalog target (TKT-371)', () => {
     render(<FeesPage />);
     const continueStep = screen.getByTestId('continue-step');
-    expect(continueStep.textContent).toBe('Continue to Market catalogue');
+    expect(continueStep.textContent).toBe('Continue to Market catalog');
     expect((continueStep as HTMLButtonElement).type).toBe('button');
     expect(continueStep.className).toContain(wzBtnPrimary);
     fireEvent.click(continueStep);

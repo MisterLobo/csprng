@@ -3,7 +3,7 @@
 /**
  * Tenant-admin onboard — Add-ons (TKT-371).
  *
- * Static catalogue, read-only. The four candidates are corpus-pinned and
+ * Static catalog, read-only. The four candidates are corpus-pinned and
  * render read-only: no instruments, no prices, no buying controls. They
  * ship with the entitlement-enforcement build and the ADR-012b
  * storage-expansion lane. Nothing on this page collects, transmits or
@@ -32,7 +32,7 @@ import {
 const PINNED_BANNER =
   "Add-ons are pinned in the corpus but none are instruments at HEAD — they ship with the entitlement-enforcement build and the ADR-012b storage-expansion lane. Buying opens when the instrument exists; every price is product's.";
 
-const CATALOGUE = [
+const CATALOG = [
   {
     key: 'recording_storage_expansion',
     name: 'Recording-storage expansion',
@@ -76,9 +76,9 @@ function AddOnsInner() {
           </div>
 
           <div className={wzField} data-testid="addon-catalog">
-            <span className={wzLabel}>Catalogue (static, read-only)</span>
+            <span className={wzLabel}>Catalog (static, read-only)</span>
             <ul className="mt-2 list-disc pl-5 text-sm text-slate-800 dark:text-slate-100">
-              {CATALOGUE.map((candidate) => (
+              {CATALOG.map((candidate) => (
                 <li key={candidate.key} className="mb-3">
                   <strong>{candidate.name}</strong>
                   <div className={wzHelp}>{candidate.note}</div>

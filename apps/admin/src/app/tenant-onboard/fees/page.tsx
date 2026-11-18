@@ -185,7 +185,7 @@ function FeesInner() {
                 )
               }
             >
-              Continue to Market catalogue
+              Continue to Market catalog
             </button>
           </div>
         </div>

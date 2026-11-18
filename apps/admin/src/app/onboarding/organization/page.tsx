@@ -108,9 +108,9 @@ export default function OrganizationStep() {
 
   // Debounced slug used as the query key (preserves the 400 ms debounce).
   const [debouncedSlug, setDebouncedSlug] = useState('');
-  // The platform default is sourced from the catalogue endpoint's
+  // The platform default is sourced from the catalog endpoint's
   // default_vertical field (TKT-103g AC1b); until it loads, 'general'
-  // (the catalogue's non-empty default) stands in.
+  // (the catalog's non-empty default) stands in.
   useEffect(() => {
     let cancelled = false;
     fetch('/v1/policy/catalogue')

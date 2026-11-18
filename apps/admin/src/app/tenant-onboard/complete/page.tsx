@@ -102,7 +102,7 @@ function CompleteInner() {
           ) : null}
           {/* TKT-371 AC18 — pinned ADR-041f defer banner, verbatim. */}
           <div className={`${wzAlert} ${wzAlertInfo}`} role="status">
-            Market catalogue authoring arrives with the ADR-041f build lane —
+            Market catalog authoring arrives with the ADR-041f build lane —
             deferred 2026-11-16 by user ruling. Nothing on this page provisions,
             persists or mints anything today.
           </div>

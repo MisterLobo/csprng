@@ -351,16 +351,16 @@ export default function TenantOnboardStripePage() {
               </label>
               <label
                 className="flex items-start gap-2 text-sm text-slate-800 dark:text-slate-100"
-                htmlFor="scope-catalogue-artefacts"
+                htmlFor="scope-catalog-artefacts"
               >
                 <input
-                  id="scope-catalogue-artefacts"
+                  id="scope-catalog-artefacts"
                   type="checkbox"
                   disabled
                   aria-disabled="true"
                 />
                 <span>
-                  I authorize CSPRNG to create and manage catalogue artefacts in
+                  I authorize CSPRNG to create and manage catalog artefacts in
                   Stripe on behalf of this account
                 </span>
               </label>

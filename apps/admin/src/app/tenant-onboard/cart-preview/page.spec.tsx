@@ -5,7 +5,7 @@
 /**
  * TKT-371 AC9 — cart-preview spec. Inert invoice & cart preview: the
  * pinned banner renders verbatim (string equality); the plan name only
- * via `getTenant`; the static disabled catalogue carries the same
+ * via `getTenant`; the static disabled catalog carries the same
  * corpus-pinned candidates as the Add-ons step; ZERO amount literals
  * anywhere (`/\$|price|USD|month|year/i` non-match); Continue to
  * Identity is push-only.
@@ -82,7 +82,7 @@ describe('tenant-onboard cart-preview (TKT-371 AC9)', () => {
     expect(getTenantMock).toHaveBeenCalledTimes(1);
   });
 
-  it('renders the static disabled catalogue — the same corpus-pinned candidates as Add-ons', async () => {
+  it('renders the static disabled catalog — the same corpus-pinned candidates as Add-ons', async () => {
     const { container } = render(<CartPreviewPage />);
     await screen.findByText('Scale');
     const catalog = container.querySelector('[data-testid="addon-catalog"]');

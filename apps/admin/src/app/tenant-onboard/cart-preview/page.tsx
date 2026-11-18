@@ -4,7 +4,7 @@
  * Tenant-admin onboard — Cart preview (TKT-371).
  *
  * Inert invoice & cart preview. The plan name only is read from the
- * tenant record (`getTenant`); the add-ons catalogue is the static
+ * tenant record (`getTenant`); the add-ons catalog is the static
  * corpus-pinned candidates from the Add-ons step, rendered disabled.
  * No amounts render anywhere; nothing is collected, transmitted or
  * saved; there is no checkout, mint or write path here.
@@ -35,7 +35,7 @@ import {
 const PINNED_BANNER =
   'Invoice preview is inert — instruments are provisioned with the entitlement-enforcement build. No amounts render here.';
 
-const CATALOGUE = [
+const CATALOG = [
   {
     key: 'recording_storage_expansion',
     name: 'Recording-storage expansion',
@@ -130,7 +130,7 @@ function CartPreviewInner() {
           <div className={wzField} data-testid="addon-catalog">
             <span className={wzLabel}>Add-ons (static, disabled)</span>
             <ul className="mt-2 list-disc pl-5 text-sm text-slate-800 dark:text-slate-100">
-              {CATALOGUE.map((candidate) => (
+              {CATALOG.map((candidate) => (
                 <li key={candidate.key} className="mb-3">
                   <button
                     type="button"
