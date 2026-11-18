@@ -129,13 +129,20 @@
   - A requirement that cannot be judged at review (no byte-expressible,
     grep-able, or exit-coded pin) is a defect in the ticket — never a
     judgement call for the reviewer to make silently.
+  - Requirements never supersede an accepted ADR's pin silently. A
+    requirement that contradicts, narrows, widens, or re-routes any pin in
+    an accepted ADR MUST name the ADR and the superseded pin by file+line
+    and carry the amendment marker (`Supersedes: <ADR-NNN> <pin ID|clause>,
+    via <amendment fold|ratifying ruling>`). Requirements with no
+    supersession must state `Supersedes: none` on the requirement line. An
+    unnamed supersession is a blocking defect at pre-flight.
 
   Requirements are binding on the implementer and on the review; the
   review grades them exactly as it grades the ACs. The Requirements list
   is not optional and not placeholder when a ticket is drafted.
 -->
 
-- **R1 — <rule class>.** <the binding rule, testable, byte-checkable where applicable; never vague; never a non-goal>
+- **R1 — <rule class>.** <the binding rule, testable, byte-checkable where applicable; never vague; never a non-goal; Supersedes: <none | ADR path + pin>>
 
 ## Background / context
 
