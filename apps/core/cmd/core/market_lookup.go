@@ -109,15 +109,14 @@ func lookupWrappedMarketKey(ctx context.Context, dsn string, binding mint.Tenant
 	if err != nil {
 		return nil, 0, fmt.Errorf("market mint: wrapped market-key lookup refused: %w", err)
 	}
-	tid, err := uuid.Parse(binding.TenantID)
-	if err != nil {
-		return nil, 0, fmt.Errorf("market mint: wrapped market-key lookup refused: binding tenant id is not a canonical uuid")
-	}
+	// binding.TenantID is proven a canonical uuid by wrapKidPatternFor's
+	// compile; bind it verbatim — pg casts the literal to uuid in the
+	// tid = ? comparison. One parse, one compare, on every path.
 	var rows []struct {
 		CT      []byte `bun:"ct"`
 		WrapKid string `bun:"wrap_kid"`
 	}
-	if err := db.NewRaw(`SELECT ct, wrap_kid FROM market_wrapped_api_key WHERE tid = ?`, tid).Scan(ctx, &rows); err != nil {
+	if err := db.NewRaw(`SELECT ct, wrap_kid FROM market_wrapped_api_key WHERE tid = ?`, binding.TenantID).Scan(ctx, &rows); err != nil {
 		return nil, 0, fmt.Errorf("market mint: wrapped market-key lookup failed (transient): %w", err)
 	}
 	if len(rows) == 0 {

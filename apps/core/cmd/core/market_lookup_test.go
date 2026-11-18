@@ -300,6 +300,46 @@ func TestLookupRefusesEmptyCT(t *testing.T) {
 // always-on leg: an empty DSN yields a closure that refuses at its
 // own first use (never a dial, never a panic), with nothing matching
 // the secret matcher in any captured record.
+func TestLookupRefusesNonCanonicalTenantID(t *testing.T) {
+	lookup := newMarketWrappedKeyLookup("postgres://stub:stub@localhost:15433/stub-market-test?sslmode=disable")
+	var ct []byte
+	var version uint32
+	var err error
+	withSlogCapture(t, func() {
+		ct, version, err = lookup(context.Background(), mint.TenantBinding{
+			TenantID:   "not-a-uuid",
+			Slug:       "lookuptest",
+			SchemaName: "tenant_lookuptest",
+		})
+	})
+	if err == nil {
+		t.Fatal("non-canonical binding tenant id must refuse before any dial")
+	}
+	if ct != nil || version != 0 {
+		t.Errorf("ct = %q, version = %d, want nil/0 on the refusal path", ct, version)
+	}
+}
+
+func TestLookupRefusesUnparseableDSN(t *testing.T) {
+	lookup := newMarketWrappedKeyLookup("::not-a-dsn::")
+	var ct []byte
+	var version uint32
+	var err error
+	withSlogCapture(t, func() {
+		ct, version, err = lookup(context.Background(), mint.TenantBinding{
+			TenantID:   uuid.NewString(),
+			Slug:       "lookuptest",
+			SchemaName: "tenant_lookuptest",
+		})
+	})
+	if err == nil {
+		t.Fatal("unparseable DSN must refuse at the tenant-handle construction")
+	}
+	if ct != nil || version != 0 {
+		t.Errorf("ct = %q, version = %d, want nil/0 on the refusal path", ct, version)
+	}
+}
+
 func TestLookupEmptyDSNRefusesAtFirstUse(t *testing.T) {
 	lookup := newMarketWrappedKeyLookup("")
 	var ct []byte

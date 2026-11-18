@@ -22,28 +22,29 @@ package main
 //     (create-or-update, config only; messages are never dropped).
 //   - the mint consumer goroutine — ONLY when the market custody seam
 //     is configured (see marketMintWiring). The composition binding
-//     (Stage C-3) is landed below: at message receipt, per invocation,
-//     it builds a dedicated payments.MarketCataloguePort for the bound
-//     tenant — TransitClient against the slug-derived `tenant/<slug>`
-//     mount, kid `tenant/<tid>/kek/market/v{n}` derived by the port from
-//     the opaque tenants.id and bound byte-exact as the Transit context
-//     (AAD), unwrapper openbao.MarketTransitUnwrapper, one audit receipt
-//     per unwrap (internal/audit — action tenant_unwrap_op) — and hands
-//     it to HandleMint. The port materialises ONLY when the first
-//     message arrives; never at process start.
+//     (Stage C-3, 2026-11-18) is landed: at message receipt, per
+//     invocation, it builds a dedicated payments.MarketCataloguePort for
+//     the bound tenant — TransitClient against the slug-derived mount
+//     (`<slug>`), key `<slug>-market-pub` under TKT-316y's RSA-arm OAEP
+//     construction (no AAD ever, kid validated for the audit receipt
+//     shape only), unwrapper openbao.NewMarketTransitRSAUnwrapper, one
+//     audit receipt per unwrap (internal/audit — action tenant_unwrap_op)
+//     — and hands it to HandleMint. The port materialises ONLY when the
+//     first message arrives; never at process start.
 //
 // What fails closed when the gate is truthy:
 //   - the mint consumer goroutine: it starts ONLY when an unwrapping
-//     pathway is configured. The wrapped restricted key's at-rest carrier
-//     (tenant/<slug> kek/market ciphertext; wrap ceremony TKT-316r — an
-//     unlanded draft at HEAD) does not exist in-tree, so the production
-//     wiring passes a nil lookup by default. With the lookup absent — or
-//     with OPENBAO_ADDR / OPENBAO_TOKEN unset, or the Transit client
-//     refused at construction — the gate logs one loud ERROR naming the
-//     missing atom(s) and starts NOTHING (the relay half still runs).
-//     Silence is never an option; a half-wired consumer would dead-letter
-//     every legitimate Save into a D13(b) marker for state that never
-//     reached the wire.
+//     pathway is configured. The production wiring passes a
+//     wrappedKeyLookup closure built from the process `DATABASE_URL`
+//     (`cmd/core`, TKT-316y); the closure refuses at first use when the
+//     DSN is empty (never reaching the gate atoms, which stay
+//     byte-stable: lookup + OPENBAO_ADDR + OPENBAO_TOKEN). With the
+//     wiring absent — or with OPENBAO_ADDR / OPENBAO_TOKEN unset, or the
+//     Transit client refused at construction — the gate logs one loud
+//     ERROR naming the missing atom(s) and starts NOTHING (the relay
+//     half still runs). Silence is never an option; a half-wired
+//     consumer would dead-letter every legitimate Save into a D13(b)
+//     marker for state that never reached the wire.
 //
 // The unwrapping binding is one function, one gated composition site
 // (marketMintWiring.port). Nothing outside this file wires the market
@@ -250,13 +251,13 @@ func (w marketMintWiring) missingUnwrapAtoms() []string {
 	var missing []string
 	if w.wrappedKeyLookup == nil {
 		missing = append(missing,
-			"wrapped market-key lookup (tenant/<slug> kek/market ciphertext carrier — wired since TKT-316y)")
+			"wrapped market-key lookup (tenant_<slug>.market_wrapped_api_key — wired since TKT-316y)")
 	}
 	if strings.TrimSpace(w.env("OPENBAO_ADDR")) == "" {
-		missing = append(missing, "OPENBAO_ADDR (Transit addr for the tenant/<slug> mount)")
+		missing = append(missing, "OPENBAO_ADDR (Transit addr for the tenant mount, e.g. <slug>)")
 	}
 	if strings.TrimSpace(w.env("OPENBAO_TOKEN")) == "" {
-		missing = append(missing, "OPENBAO_TOKEN (Transit auth for the tenant/<slug> mount)")
+		missing = append(missing, "OPENBAO_TOKEN (Transit auth for the tenant mount, e.g. <slug>)")
 	}
 	return missing
 }
@@ -300,7 +301,7 @@ func (w marketMintWiring) transitClient() (*openbao.TransitClient, error) {
 	}
 	client, err := openbao.NewTransitClient(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("market mint: Transit client build failed (tenant/<slug> mount): %w", err)
+		return nil, fmt.Errorf("market mint: Transit client build failed (<slug> mount): %w", err)
 	}
 	return client, nil
 }
@@ -309,8 +310,9 @@ func (w marketMintWiring) transitClient() (*openbao.TransitClient, error) {
 // for one bound tenant. It is called ONLY from inside HandleMint (step 8)
 // — never at process start, never cached, never retained. The kid is
 // derived by the port from the opaque tenants.id (tenant/<tid>/kek/market/v{n})
-// and bound byte-exact as the Transit `context` (AAD); the mount rides the
-// slug (tenant/<slug>). The fail-closed law holds at message receipt too:
+// for the audit receipt shape only; the RSA arm forwards NO kid, NO context
+// and NO AAD to Transit; the mount is the slug verbatim (`<slug>`), and the
+// key is `<slug>-market-pub`. The fail-closed law holds at message receipt too:
 // a port built without an unwrapping pathway is never constructed.
 func (w marketMintWiring) marketPort(ctx context.Context, binding mint.TenantBinding) (mint.ArtefactPort, error) {
 	missing := w.missingUnwrapAtoms()
