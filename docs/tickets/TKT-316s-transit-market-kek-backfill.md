@@ -66,7 +66,7 @@ Out of scope — and non-exhaustive but load-bearing: the unwrap call site (**st
 
 ## Implementation details
 
-**The ledger table (carried in `000056_public_market_transit_verdicts.up.sql`):**
+**The ledger table (schema pins carried in `000056_public_market_transit_verdicts.up.sql`; every `ENABLE` / `FORCE` / `CREATE POLICY` in the landed migration rides the `DO $$` guards per Scope item 3 / AC2 — the sketch below fixes column, constraint and policy shape only, never the guard structure):**
 ```sql
 CREATE TABLE public.market_transit_verdicts (
   tenant_id          UUID        NOT NULL,
