@@ -229,6 +229,11 @@ test('happy path: byte-exact base64 render, kid grammar, exact POST body', async
   fireEvent.change(screen.getByLabelText('Market restricted key'), {
     target: { value: PASTE_KEY },
   });
+  const saveCta = await screen.findByTestId('save-step');
+  await waitFor(() =>
+    expect((saveCta as HTMLButtonElement).disabled).toBe(false),
+  );
+  fireEvent.click(saveCta);
 
   expect(
     await screen.findByText(
@@ -274,6 +279,11 @@ test('plaintext never appears in the DOM after a successful wrap', async () => {
   fireEvent.change(screen.getByLabelText('Market restricted key'), {
     target: { value: PASTE_KEY },
   });
+  const saveCta = await screen.findByTestId('save-step');
+  await waitFor(() =>
+    expect((saveCta as HTMLButtonElement).disabled).toBe(false),
+  );
+  fireEvent.click(saveCta);
 
   await screen.findByText(
     'Stored — blob ready for mint (masked prefix/suffix only)',
@@ -281,29 +291,36 @@ test('plaintext never appears in the DOM after a successful wrap', async () => {
   expect(document.body.innerHTML).not.toContain(PASTE_KEY);
 });
 
-test('Continue / Skip / Back both push with the slug', async () => {
-  mockRouterPush.mockClear();
-  installDefaultFetch();
+test('Save commits post-wrap and Back pushes to integrations — push-only sibling', async () => {
+  const calls = installDefaultFetch();
   render(<StripePage />);
   await screen.findByLabelText('Market restricted key');
 
-  const continueCta = screen.getByTestId('continue-step');
-  expect((continueCta as HTMLButtonElement).type).toBe('button');
-  fireEvent.click(continueCta);
-  expect(mockRouterPush).toHaveBeenCalledWith(
-    '/tenant-onboard/consent?slug=demo-org',
-  );
+  // Save is disabled before any local wrap completes.
+  const saveButton = screen.getByTestId('save-step') as HTMLButtonElement;
+  expect(saveButton.disabled).toBe(true);
 
-  const skipCta = screen.getByTestId('skip-step');
-  expect((skipCta as HTMLButtonElement).type).toBe('button');
-  fireEvent.click(skipCta);
-  expect(mockRouterPush).toHaveBeenCalledWith(
-    '/tenant-onboard/consent?slug=demo-org',
+  fireEvent.change(screen.getByLabelText('Market restricted key'), {
+    target: { value: PASTE_KEY },
+  });
+  const saveCta = await screen.findByTestId('save-step');
+  await waitFor(() =>
+    expect((saveCta as HTMLButtonElement).disabled).toBe(false),
   );
+  expect(
+    calls.filter(([url]) => url.endsWith('/stripe/market-wrap')),
+  ).toHaveLength(0);
+  fireEvent.click(saveCta);
 
-  const backCta = screen.getByTestId('back-step');
-  expect((backCta as HTMLButtonElement).type).toBe('button');
-  fireEvent.click(backCta);
+  await screen.findByText(
+    'Stored — blob ready for mint (masked prefix/suffix only)',
+  );
+  expect(
+    calls.filter(([url]) => url.endsWith('/stripe/market-wrap')),
+  ).toHaveLength(1);
+
+  mockRouterPush.mockClear();
+  fireEvent.click(screen.getByTestId('back-step'));
   expect(mockRouterPush).toHaveBeenCalledWith(
     '/tenant-onboard/integrations?slug=demo-org',
   );
@@ -316,6 +333,11 @@ test('POST body never sets an authorization header (session cookie + CSRF only)'
   fireEvent.change(screen.getByLabelText('Market restricted key'), {
     target: { value: PASTE_KEY },
   });
+  const saveCta = await screen.findByTestId('save-step');
+  await waitFor(() =>
+    expect((saveCta as HTMLButtonElement).disabled).toBe(false),
+  );
+  fireEvent.click(saveCta);
 
   await screen.findByText(
     'Stored — blob ready for mint (masked prefix/suffix only)',
@@ -384,6 +406,11 @@ test('POST 400 renders validation_failed code only; never message', async () => 
   fireEvent.change(screen.getByLabelText('Market restricted key'), {
     target: { value: PASTE_KEY },
   });
+  const saveCta = await screen.findByTestId('save-step');
+  await waitFor(() =>
+    expect((saveCta as HTMLButtonElement).disabled).toBe(false),
+  );
+  fireEvent.click(saveCta);
 
   const alert = await screen.findByRole('alert');
   expectText(alert, 'validation_failed');
@@ -399,6 +426,11 @@ test('POST {wrapped: false} never renders the receipt', async () => {
   fireEvent.change(screen.getByLabelText('Market restricted key'), {
     target: { value: PASTE_KEY },
   });
+  const saveCta = await screen.findByTestId('save-step');
+  await waitFor(() =>
+    expect((saveCta as HTMLButtonElement).disabled).toBe(false),
+  );
+  fireEvent.click(saveCta);
 
   expectText(await screen.findByRole('alert'), 'unexpected_error');
   expect(

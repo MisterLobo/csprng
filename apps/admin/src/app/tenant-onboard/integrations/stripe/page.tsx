@@ -80,7 +80,9 @@ export default function TenantOnboardStripePage() {
   const slug = searchParams?.get('slug') ?? '';
 
   const [stored, setStored] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [wrapping, setWrapping] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [pending, setPending] = useState<WrapBody | null>(null);
   const [error, setError] = useState<WireError | null>(null);
   const [pubkeyB64, setPubkeyB64] = useState<string | null>(null);
 
@@ -99,13 +101,15 @@ export default function TenantOnboardStripePage() {
     setStored(false);
     setError(null);
     setPubkeyB64(null);
+    setPending(null);
     wrappedInputRef.current = '';
   }, []);
 
   const onWrap = useCallback(
     async (raw: string) => {
-      if (busy) return;
+      if (wrapping) return;
       setError(null);
+      setPending(null);
       const trimmed = raw.trim();
 
       // Loud refusal of full-access secret keys — before any network call.
@@ -134,12 +138,9 @@ export default function TenantOnboardStripePage() {
         return;
       }
 
-      setBusy(true);
+      setWrapping(true);
       try {
         // 1 + 2. Pubkey fetch — octet-stream DER bytes only at HEAD.
-        // The fail-closed content-type pin rides the shared transport
-        // (requestRaw refuses a non-octet-stream 200 before any byte is
-        // read; every !ok class rides the envelope mapper unchanged).
         const derBytes = new Uint8Array(
           await requestRaw(
             `/tenants/${encodeURIComponent(slug)}/stripe/market-wrap-pubkey`,
@@ -157,31 +158,18 @@ export default function TenantOnboardStripePage() {
         // not carry it (HEAD truth) — resolve via the frozen tenant GET.
         const detail = await tenantJourneyApi.getTenant(slug);
 
-        // 3. Local wrap — plaintext never leaves component memory.
-        //    The fetched DER SPKI public half is imported in-memory,
-        //    used once, never persisted, never re-encoded.
+        // 3. Local wrap — plaintext never leaves component memory;
+        //    the blob is held for the Save CTA below, nothing POSTed yet.
         const wrapped = await computeWrap(carrier, derBytes, {
           tenantId: detail.id,
         });
         carrier = null; // zeroized inside computeWrap's finally
 
-        // 4. Opaque POST — exactly {ct, wrap_kid}; the slug rides the
-        //    URL path only. The shared transport mints x-request-id,
-        //    echoes the CSRF cookie (TKT-277), and opts out of the
-        //    Idempotency-Key by pin on this wire.
-        const body: WrapBody = {
+        setPending({
           ct: wrapped.ct,
           wrap_kid: wrapped.wrap_kid,
-        };
-        const posted = await tenantJourneyApi.storeMarketWrap(slug, body);
-        if (!posted || posted.wrapped !== true) {
-          setError({ code: 'unexpected_error' });
-          return;
-        }
-        setStored(true);
+        });
       } catch (err) {
-        // JourneyApiError carries the boundary `code`; anything else fails
-        // closed to a generic class. `message` is never read into the UI.
         const code =
           err &&
           typeof err === 'object' &&
@@ -199,11 +187,46 @@ export default function TenantOnboardStripePage() {
         setError({ code, requestId });
       } finally {
         carrier?.fill?.(0);
-        setBusy(false);
+        setWrapping(false);
       }
     },
-    [busy, slug],
+    [wrapping, slug],
   );
+
+  const onSave = useCallback(async () => {
+    if (saving) return;
+    if (!pending) return;
+    setError(null);
+    setSaving(true);
+    try {
+      // Opaque POST — exactly {ct, wrap_kid}; the slug rides the URL path.
+      const posted = await tenantJourneyApi.storeMarketWrap(slug, pending);
+      if (!posted || posted.wrapped !== true) {
+        setError({ code: 'unexpected_error' });
+        return;
+      }
+      setStored(true);
+      setPending(null);
+    } catch (err) {
+      const code =
+        err &&
+        typeof err === 'object' &&
+        'code' in err &&
+        typeof (err as { code?: unknown }).code === 'string'
+          ? ((err as { code: string }).code as string)
+          : 'unexpected_error';
+      const requestId =
+        err &&
+        typeof err === 'object' &&
+        'requestId' in err &&
+        typeof (err as { requestId?: unknown }).requestId === 'string'
+          ? (err as { requestId: string }).requestId
+          : undefined;
+      setError({ code, requestId });
+    } finally {
+      setSaving(false);
+    }
+  }, [saving, pending, slug]);
 
   return (
     <div className={wzPage}>
@@ -442,36 +465,20 @@ export default function TenantOnboardStripePage() {
             </p>
           </div>
 
-          {/* Continue / Skip / Back — push-only like the wizard family,
-              never a fetch, never a state commit. Continue advances to
-              Consent after a successful wrap; Skip is the always-visible
-              sibling (same destination, push-only); Back returns to the
-              integrations overview. */}
+          {/* Save / Back — Save commits the local wrap envelope to the
+              server (exactly {ct, wrap_kid} POST); Back is push-only and
+              never commits. Save is disabled until a local wrap is held
+              in pending state. */}
           <div className={wzField}>
             <div className="flex flex-wrap gap-3">
               <button
                 type="button"
                 className={`${wzBtn} ${wzBtnPrimary}`}
-                data-testid="continue-step"
-                onClick={() =>
-                  router.push(
-                    `/tenant-onboard/consent?slug=${encodeURIComponent(slug)}`,
-                  )
-                }
+                data-testid="save-step"
+                disabled={pending === null || saving || stored}
+                onClick={() => void onSave()}
               >
-                Continue to Consent
-              </button>
-              <button
-                type="button"
-                className={`${wzBtn} ${wzBtnSecondary}`}
-                data-testid="skip-step"
-                onClick={() =>
-                  router.push(
-                    `/tenant-onboard/consent?slug=${encodeURIComponent(slug)}`,
-                  )
-                }
-              >
-                Skip — continue to Consent
+                {saving ? 'Saving…' : stored ? 'Saved' : 'Save'}
               </button>
               <button
                 type="button"
