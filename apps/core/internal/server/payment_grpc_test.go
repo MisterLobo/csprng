@@ -218,7 +218,7 @@ func TestPaymentRPCsTenantAdminInWindowHappyPath(t *testing.T) {
 	// (read back verbatim — never client-supplied, never re-selected).
 	require.Len(t, fx.sub.creates, 1)
 	require.Equal(t, "Pro", fx.sub.creates[0].PlanKey)
-	require.Equal(t, "grpc-key-1", fx.sub.creates[0].IdempotencyKey)
+	require.Equal(t, "grpc-key-1:subscriptions", fx.sub.creates[0].IdempotencyKey)
 }
 
 func TestPaymentRPCsOutOfWindowDenied(t *testing.T) {
