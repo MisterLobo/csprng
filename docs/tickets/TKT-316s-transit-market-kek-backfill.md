@@ -39,7 +39,7 @@ In scope — exactly these paths:
      - `detail_jsonb JSONB NULL` — operator-facing diagnostic class-only tokens; never raw SDK/network error text; never logged; never audited into any other class.
    - `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` on the table; `tenant_isolation_market_transit_verdicts` policy strictly following the opaque_records precedent (`app.current_tenant` match with `app.is_b1_admin = 'true'` exemption); no other policy on this table.
    - down migration drops the table wholesale. No backfill happens by migration; inserts happen only from the verb.
-4. **Bun model + `PublicModels()` registration.** `apps/core/internal/models/market_transit_verdicts_bun.go` — one model `MarketTransitVerdict`; registered in `PublicModels()`; `TenantModels()` unchanged; `EnsureTenantSchema` untouched. The model declares a `pk` tag on `tenant_id` (satisfying the Bun `Register`-time primary-key check at `internal/models/models_register_test.go` and siblings); the SQL slot remains `UNIQUE (tenant_id)` — no PK by contract, by precedent; the drift is named and reasoned at build dispatch, never decided at review.
+4. **Bun model + `PublicModels()` registration.** `apps/core/internal/models/market_transit_verdicts_bun.go` — one model `MarketTransitVerdict`; registered in `PublicModels()`; `TenantModels()` unchanged; `EnsureTenantSchema` untouched. The model declares a `pk` tag on `tenant_id` (satisfying the Bun `Register`-time primary-key check at `internal/models/models_test.go:170 (`TestPublicModelsRegisterWithBun`)` and siblings); the SQL slot remains `UNIQUE (tenant_id)` — no PK by contract, by precedent; the drift is named and reasoned at build dispatch, never decided at review.
 5. **ERD refresh** — one additive stanza in `docs/architecture/schema-erd.md`; nothing rewritten.
 6. **Admin verb `cmd/admin transit-backfill`.** New file `apps/core/cmd/admin/transit_backfill.go` (sibling of `backfill.go`, rides `newBackfillCmd()` shape; never edits `internal/backfill/*.go` shared files).
    - Invocation: `go run ./cmd/admin transit-backfill [--dry-run] [--slug=<slug>]`.
@@ -126,7 +126,7 @@ The predicate is the corpus's opaque_records/RLS precedent (000011/000012) verba
 
 - `cd apps/core && go build ./...` — exit 0 expected at close
 - `cd apps/core && go vet ./...` — exit 0 expected at close
-- `cd apps/core && go test ./internal/openbao/ ./internal/models/ ./cmd/admin/ -run 'Market|transit_backfill|transit_market' -count=1` — PASS at venue `:15432` expected at close
+- `cd apps/core && go test ./internal/openbao/ ./internal/models/ ./cmd/admin/ -run 'Market|transit_backfill' -count=1` — PASS at venue `:15432` expected at close
 - `node scripts/gate-doc-integrity.mjs` — exit 0 with REGRESSION=0
 - `node scripts/gate-session-stamp-order.mjs` — PASS
 - `node scripts/gate-ticket-required-sections.mjs` — PASS for this file
