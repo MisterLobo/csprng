@@ -197,7 +197,7 @@ func startMarketMint(ctx context.Context) func() {
 	// registration otherwise. A half-wired consumer dead-letters every
 	// legitimate Save into a D13(b) marker for state that never reached
 	// the wire; fail-closed instead (the relay half above still runs).
-	wiring := marketMintWiring{sqldb: sqldb}
+	wiring := marketMintWiring{sqldb: sqldb, wrappedKeyLookup: newMarketWrappedKeyLookup(cfg.DatabaseURL)}
 	if ok, loud := wiring.startDecision(); !ok {
 		slog.Error("market_mint_consumer NOT STARTED: " + loud)
 		return func() {
@@ -222,12 +222,13 @@ func startMarketMint(ctx context.Context) func() {
 
 // marketWrappedKeyLookup resolves one tenant's Transit-wrapped restricted
 // market key (the opaque ciphertext plus the kek version {n}) for the
-// `tenant/<slug>` mount's `kek/market/v{n}` key. NIL AT THIS HEAD: the
-// at-rest carrier (tenant/<slug> kek/market ciphertext; TKT-316r wrap
-// ceremony — an unlanded draft) does not exist in-tree, so production
-// startMarketMint passes no lookup and the gate fails closed naming the
-// missing atom. The venue wiring test injects a scripted lookup; it never
-// reaches a production path by accident (the zero wiring is fail-closed).
+// `<slug>` mount's `<slug>-market-pub` RSA sibling (2026-11-18 OAEP
+// ruling). Landed fact as of 2026-11-18: the RSA-arm OAEP sibling exists
+// (internal/openbao/market_unwrap_rsa.go) and TKT-316y wires the
+// production lookup below; the gate still fails closed without full env
+// (OPENBAO_ADDR / OPENBAO_TOKEN and the DATABASE_URL-driven lookup). The
+// venue wiring test injects a scripted lookup; test stubs never ship in a
+// production binary (the zero wiring is fail-closed).
 type marketWrappedKeyLookup func(ctx context.Context, binding mint.TenantBinding) (wrapped []byte, version uint32, err error)
 
 // marketMintWiring carries the composition-site atoms for the market
@@ -263,7 +264,7 @@ func (w marketMintWiring) missingUnwrapAtoms() []string {
 	var missing []string
 	if w.wrappedKeyLookup == nil {
 		missing = append(missing,
-			"wrapped market-key lookup (tenant/<slug> kek/market ciphertext carrier — TKT-316r, draft, not landed at this HEAD)")
+			"wrapped market-key lookup (tenant/<slug> kek/market ciphertext carrier — wired since TKT-316y)")
 	}
 	if strings.TrimSpace(w.env("OPENBAO_ADDR")) == "" {
 		missing = append(missing, "OPENBAO_ADDR (Transit addr for the tenant/<slug> mount)")
@@ -344,9 +345,9 @@ func (w marketMintWiring) marketPort(ctx context.Context, binding mint.TenantBin
 	if err != nil {
 		return nil, err
 	}
-	mount := binding.Slug    // per-tenant TRK mount (ADR-026 L2 discipline)
-	key := mount + "-market" // purpose KEK inside the mount
-	unwrapper, err := openbao.NewMarketTransitUnwrapper(client, mount, key)
+	mount := binding.Slug        // per-tenant TRK Transit mount (ADR-026 L2 discipline)
+	key := mount + "-market-pub" // RSA sibling purpose KEK inside the mount (2026-11-18 OAEP ruling)
+	unwrapper, err := openbao.NewMarketTransitRSAUnwrapper(client, mount, key)
 	if err != nil {
 		return nil, fmt.Errorf("market mint: market Transit unwrapper refused (mount %q, key %q): %w", mount, key, err)
 	}

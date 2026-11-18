@@ -98,12 +98,19 @@ var ErrMarketUnwrapRefused = errors.New("payments: market key unwrap refused (de
 // MarketKeyUnwrapper unwraps the tenant's market restricted key.
 //
 // The seam is the ONLY civilization the port knows for the custody
-// hop. Implementations MUST present the full kid
-// `tenant/<tid>/kek/market/v{n}` as the Transit `context` parameter,
-// byte-exact — never a shortened, re-derived, or defaulted context
-// (ADR-041c D5.3 AAD binding). `kid` is supplied already validated;
-// `wrapped` is the stored Transit ciphertext what it is — the port
-// never inspects it.
+// hop. Two constructions are admissible, one per custody arm; the
+// port does not choose between them — the wiring seam does:
+//   - the AEAD arm (ADR-041c D5.3 AAD binding): the full kid
+//     `tenant/<tid>/kek/market/v{n}` presented byte-exact as the
+//     Transit `context` (AAD) — never a shortened, re-derived, or
+//     defaulted context (the `<slug>-market` arm);
+//   - the RSA-OAEP arm (the 2026-11-18 OAEP ruling): NO AAD anywhere —
+//     RSA-OAEP-SHA256 carries none. The kid is validated against the
+//     shared grammar for the audit receipt shape only and is NEVER
+//     forwarded to Transit on this arm (the `<slug>-market-pub` arm).
+//
+// `kid` is supplied already validated; `wrapped` is the stored
+// Transit ciphertext what it is — the port never inspects it.
 type MarketKeyUnwrapper interface {
 	UnwrapMarketKey(ctx context.Context, kid string, wrapped []byte) ([]byte, error)
 }

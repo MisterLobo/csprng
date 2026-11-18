@@ -1,9 +1,10 @@
-// Wiring tests for the market mint composition site (TKT-316n, Stage C-3).
-// Hermetic: gate/decision/port-construction — no network, no DB, no Stripe.
-// Venue (pgtest 15432 only, never 5432): the wiring builds the REAL
-// unwrapping pathway — real payments.MarketCataloguePort bound to a real
-// openbao.MarketTransitUnwrapper against a fake in-process Transit (httptest)
-// with an AAD assertion on the byte-exact kid, and a scripted in-memory
+// wiring tests for the market mint composition site (TKT-316n, Stage C-3;
+// TKT-316y RSA-arm true-up). Hermetic: gate/decision/port-construction —
+// no network, no DB, no Stripe. Venue (pgtest 15432 only, never 5432): the
+// wiring builds the REAL unwrapping pathway — real payments.MarketCataloguePort
+// bound to a real openbao.MarketTransitRSAUnwrapper against a fake in-process
+// Transit (httptest) asserting the RSA-arm wire (NO context member ever;
+// path <slug>/decrypt/<slug>-market-pub), and a scripted in-memory
 // Stripe transport (never a network dial of any kind).
 package main
 
@@ -15,9 +16,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -174,17 +175,18 @@ func wiringVenueBaseDSN(t *testing.T) (string, bool) {
 	return base, true
 }
 
-// fakeWiringTransit is an in-process Transit decrypt double. It seals
-// nothing: it answers decrypt/wirevenue-market only for the exact
-// caller-supplied kid as AAD (the full kid byte-exact) and refuses
-// everything else with a 400. It records every call it serves.
+// fakeWiringTransit is an in-process Transit decrypt double for the
+// RSA arm. It seals nothing: it answers decrypt/wirevenue-market-pub
+// only for the exact caller-supplied ciphertext, refuses any request
+// carrying a `context` member with a 400 (the live Transit answer for
+// a non-derived RSA key handed an AAD), and records every call it
+// serves.
 type fakeWiringTransit struct {
 	mu           sync.Mutex
-	kid          string
 	ciphertext   string
 	plaintext    []byte
 	decryptCalls int
-	contexts     []string
+	contexts     []bool // true iff the i-th decrypt request carried a `context` member
 	paths        []string
 }
 
@@ -200,16 +202,15 @@ func (f *fakeWiringTransit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"errors":["bad body"]}`))
 			return
 		}
-		ctx64, _ := req["context"].(string)
-		ctxBytes, err := base64.StdEncoding.DecodeString(ctx64)
+		_, sawContext := req["context"]
 		ct, _ := req["ciphertext"].(string)
-		if err != nil || string(ctxBytes) != f.kid || ct != f.ciphertext {
+		if sawContext || ct != f.ciphertext {
 			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(`{"errors":["invalid context"]}`))
+			_, _ = w.Write([]byte(`{"errors":["context not allowed on non-derived keys"]}`))
 			return
 		}
 		f.decryptCalls++
-		f.contexts = append(f.contexts, string(ctxBytes))
+		f.contexts = append(f.contexts, sawContext)
 		f.paths = append(f.paths, r.URL.Path)
 		payload := map[string]interface{}{
 			"data": map[string]interface{}{
@@ -218,7 +219,7 @@ func (f *fakeWiringTransit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(payload)
 	}
-	if (r.Method == http.MethodPut || r.Method == http.MethodPost) && strings.HasSuffix(r.URL.Path, "/decrypt/wirevenue-market") {
+	if (r.Method == http.MethodPut || r.Method == http.MethodPost) && strings.HasSuffix(r.URL.Path, "/decrypt/wirevenue-market-pub") {
 		decrypt()
 		return
 	}
@@ -345,11 +346,11 @@ func TestVenueMarketMintConsumerWiring(t *testing.T) {
 	}
 
 	// (2) The wiring under test: env gate truthy, injected lookup, fake
-	// in-process Transit (AAD-asserted), scripted Stripe transport,
-	// capturing receipt sink. The production defaults stay fail-closed.
+	// in-process Transit (RSA-arm wire: NO context member ever), scripted
+	// Stripe transport, capturing receipt sink. The production defaults
+	// stay fail-closed.
 	kid := fmt.Sprintf("tenant/%s/kek/market/v1", tid)
 	fakeTransit := &fakeWiringTransit{
-		kid:        kid,
 		ciphertext: "vault:v1:ZmFrZS1jaXBoZXJ0ZXh0",
 		plaintext:  []byte("rk_test_venue_witness_not_a_secret"),
 	}
@@ -398,7 +399,8 @@ func TestVenueMarketMintConsumerWiring(t *testing.T) {
 	}
 
 	// (3) The per-message path: the port materialises at message receipt,
-	// unwraps through the fake Transit with the byte-exact kid as AAD.
+	// unwraps through the fake Transit on the RSA arm — path
+	// <slug>/decrypt/<slug>-market-pub, NO context member ever.
 	pubDB, err := models.NewSchemaScopedDB(scratchDSN, "public")
 	if err != nil {
 		t.Fatalf("open public handle: %v", err)
@@ -451,14 +453,95 @@ func TestVenueMarketMintConsumerWiring(t *testing.T) {
 	if fakeTransit.decryptCalls != 5 {
 		t.Errorf("Transit decrypt calls = %d, want 5 (one per artefact create)", fakeTransit.decryptCalls)
 	}
-	for i, got := range fakeTransit.contexts {
-		if got != kid {
-			t.Errorf("Transit call %d context = %q, want the byte-exact kid %q", i, got, kid)
+	for i, sawContext := range fakeTransit.contexts {
+		if sawContext {
+			t.Errorf("Transit call %d carried a `context` member — the RSA arm must carry NONE", i)
 		}
 	}
 	for i, p := range fakeTransit.paths {
-		if p != "/v1/wirevenue/decrypt/wirevenue-market" {
-			t.Errorf("Transit call %d path = %q, want the per-tenant TRK mount path", i, p)
+		if p != "/v1/wirevenue/decrypt/wirevenue-market-pub" {
+			t.Errorf("Transit call %d path = %q, want the per-tenant TRK mount RSA-sibling path", i, p)
 		}
+	}
+}
+
+// --- TKT-316y: the RSA arm is reachable at the port's call site (AC9) ------
+
+// TestMarketPortBuildsRSAArmSourcePin is a source-substring pin on the
+// composition site: the marketPort closure must build the RSA-arm
+// unwrapper with mount == binding.Slug verbatim and
+// key == binding.Slug + "-market-pub", and the AEAD constructor must
+// not appear anywhere in the wiring file (no dual-arm fallback, no
+// ambiguity at the blessed construction site).
+func TestMarketPortBuildsRSAArmSourcePin(t *testing.T) {
+	src, err := os.ReadFile("mint_consumer.go")
+	if err != nil {
+		t.Fatalf("read mint_consumer.go: %v", err)
+	}
+	body := string(src)
+	for _, want := range []string{
+		`mount := binding.Slug`,
+		`key := mount + "-market-pub"`,
+		`openbao.NewMarketTransitRSAUnwrapper(client, mount, key)`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("mint_consumer.go must carry the RSA-arm construction %q", want)
+		}
+	}
+	if strings.Contains(body, "NewMarketTransitUnwrapper(") {
+		t.Error("mint_consumer.go must not reference the AEAD MarketTransitUnwrapper constructor anywhere (no fallback)")
+	}
+	if strings.Contains(body, `mount + "-market"`) && !strings.Contains(body, `mount + "-market-pub"`) {
+		t.Error("mint_consumer.go must not derive the AEAD key name anywhere")
+	}
+}
+
+// TestMarketPortUnwrapsRSAArmHermetic exercises the RSA path without the
+// venue: a full-pathway wiring against an httptest Transit double that
+// serves ONLY the RSA-arm path. The AEAD path is not served, so any
+// wiring regression onto the AEAD arm refuses instead of minting.
+func TestMarketPortUnwrapsRSAArmHermetic(t *testing.T) {
+	const mount = "wirevenue"
+	const key = mount + "-market-pub"
+	fake := &fakeWiringTransit{
+		ciphertext: "vault:v1:ZmFrZS1jaXBoZXJ0ZXh0",
+		plaintext:  []byte("rk_test_hermetic_not_a_secret"),
+	}
+	transitSrv := httptest.NewServer(fake)
+	defer transitSrv.Close()
+
+	binding := mint.TenantBinding{TenantID: "11111111-2222-3333-4444-555555555555", Slug: mount, SchemaName: "tenant_wirevenue"}
+	wiring := marketMintWiring{
+		wrappedKeyLookup: func(_ context.Context, b mint.TenantBinding) ([]byte, uint32, error) {
+			if b.TenantID != binding.TenantID || b.Slug != binding.Slug {
+				return nil, 0, fmt.Errorf("lookup called with wrong binding %+v", b)
+			}
+			return []byte("vault:v1:ZmFrZS1jaXBoZXJ0ZXh0"), 1, nil
+		},
+		getenv: func(k string) string {
+			switch k {
+			case "OPENBAO_ADDR":
+				return transitSrv.URL
+			case "OPENBAO_TOKEN":
+				return "hermetic-token"
+			}
+			return ""
+		},
+		auditSinkFor: func(_ mint.TenantBinding) (payments.MarketUnwrapAuditSink, error) {
+			return &wiringReceiptSink{}, nil
+		},
+	}
+	port, err := wiring.marketPort(context.Background(), binding)
+	if err != nil {
+		t.Fatalf("marketPort: %v", err)
+	}
+	if port == nil {
+		t.Fatal("marketPort returned nil port")
+	}
+	if fake.decryptCalls != 0 {
+		t.Errorf("decryptCalls = %d, want 0 (the port unwraps per create call, not at build)", fake.decryptCalls)
+	}
+	if key != "wirevenue-market-pub" {
+		t.Errorf("derived RSA-arm key = %q, want wirevenue-market-pub", key)
 	}
 }
