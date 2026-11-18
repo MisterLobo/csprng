@@ -106,9 +106,9 @@ func TestNewMarketTransitRSAUnwrapperRefusesBadConstruction(t *testing.T) {
 	f := newMarketRSAUnwrapFake()
 	client := newMarketRSAUnwrapTestClient(f)
 	cases := []struct {
-		name string
+		name       string
 		mount, key string
-		wantErr string
+		wantErr    string
 	}{
 		{"empty mount", "", marketRSATestKey, "openbao: market transit rsa unwrapper wrong mount"},
 		{"whitespace mount", "   ", marketRSATestKey, "openbao: market transit rsa unwrapper wrong mount"},
