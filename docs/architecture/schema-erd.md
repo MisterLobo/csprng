@@ -1,6 +1,6 @@
 # DB Schema ERD (current, Mermaid)
 
-- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column; refreshed 2026-11-16, TKT-365b/000050 — value-free `public_plans` registry, new entity; refreshed 2026-11-16, TKT-365d/000051 — `public_plan_manifest` carrier, new entity; sentinel rows by migration, verified digests provisioner-only; refreshed 2026-11-17, TKT-316n/000052 — value-free `public_market_template` carrier (twelve ruled seed rows) + `public_mint_outbox` pre-publish carrier (new entities); tenant-schema `tenant_price_changes` (append-only D4 authoring history) + `tenant_mint_dedup_ledger` (mint pre-insert dedup); refreshed 2026-11-17, TKT-316n/000053 — `tenant_price_changes` gains three NULLABLE tenant-business cells (`unit_amount_minor INTEGER`, `currency TEXT`, `interval TEXT`) per the 2026-11-17 Option A user ruling; verdict-only and legacy rows carry NULL forever)
+- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column; refreshed 2026-11-16, TKT-365b/000050 — value-free `public_plans` registry, new entity; refreshed 2026-11-16, TKT-365d/000051 — `public_plan_manifest` carrier, new entity; sentinel rows by migration, verified digests provisioner-only; refreshed 2026-11-17, TKT-316n/000052 — value-free `public_market_template` carrier (twelve ruled seed rows) + `public_mint_outbox` pre-publish carrier (new entities); tenant-schema `tenant_price_changes` (append-only D4 authoring history) + `tenant_mint_dedup_ledger` (mint pre-insert dedup); refreshed 2026-11-17, TKT-316n/000053 — `tenant_price_changes` gains three NULLABLE tenant-business cells (`unit_amount_minor INTEGER`, `currency TEXT`, `interval TEXT`) per the 2026-11-17 Option A user ruling; verdict-only and legacy rows carry NULL forever; refreshed 2026-11-18, TKT-316o/000057 — tenant-schema `tenant_first_admin_passports` + `tenant_first_admin_passport_invites` + `tenant_walk_positions` (durable walk-bound first-admin passport substrate; ADR-004b 2026-11-16 amendments))
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
@@ -330,6 +330,7 @@ Notes on the public group:
   the only materialization of rows; zero rows are seeded; nothing here
   is read by any code path at HEAD — the paste wire's first exercising
   is the user's manual walk, never an agent-driven browser session.
+- `tenant_first_admin_passports` / `tenant_first_admin_passport_invites` / `tenant_walk_positions` (000057, TKT-316o; ADR-004b 2026-11-16 amendments; M-Record-Side / M-Walk-Position rulings 2026-11-18): the durable, walk-bound first-admin passport substrate. `tenant_first_admin_passports` is the durable record of the ephemeral first-admin session — minted only at the first-admin accept (stage ∈ {wizard_in_progress, provisioning}), one LIVE passport per (schema, invitee_email) (seam-enforced via advisory-xact lock; a partial UNIQUE was rejected — Bun/EnsureTenantSchema cannot express it and the template/runtime shapes would fork), TTL inherited from the invite's own TTL and snapshotted in `lifetime_seconds`, sliding-refreshed (`expires_at = now() + lifetime_seconds`) on every authentic wizard render, expiry authoritative AT READ (`invalidated_at IS NULL AND expires_at > now()`), tombstoned at `/complete` via the D3 carrier (`invalidated_at`/`invalidated_reason='completed'`) by record-id, never cross-tenant. `tenant_first_admin_passport_invites` binds every invite token hash (the minting hash, mirrored at mint, plus successor hashes bound at a dedup join) to exactly one passport — the resume seam's lookup key, hashes only, never a plaintext token. `tenant_walk_positions` is the per-passport furthest-step carrier (M-Walk-Position ruling): monotone-max `furthest_step_index` into the closed TKT-371 walk vocabulary (DDL CHECK + seam enforcement), written only by the wizard-render refresh seam, read by the resume seam to route to the furthest saved step, destroyed with the passport at `/complete`. No RLS, no REVOKE (schema is the boundary, the 000025 posture), no SQL FKs, no tenant_id (schema is the boundary). Registered in `TenantModels()` same commit (count 29 → 32 — the ticket's "29 → 30" arithmetic predates the invite-binding and walk-position carriers; recorded by addition in TKT-316o's decision log).
 - `public_market_transit_verdicts` (000056, TKT-316s): the last-known-
   state verdict ledger for the existing-tenant Transit backfill (`admin
   transit-backfill`; `internal/backfill/market_transit.go`). One row per
@@ -618,6 +619,32 @@ erDiagram
         TEXT digest "NULL; SHA-256 canonical-tuple digest (hex); NULL = key claimed, digest pending"
         TIMESTAMPTZ created_at "NN, DEFAULT now()"
     }
+    tenant_first_admin_passports {
+        UUID id PK "DEFAULT gen_random_uuid()"
+        TEXT invite_token_hash "NN UNIQUE; base64url-no-pad SHA-256 of the minting invite's token; never the raw token"
+        TEXT invitee_email "NN; bound, normalized invitee email; the dedup key (one LIVE passport per schema+invitee)"
+        TEXT role "NN; bound role at accept (B2 first-admin seat)"
+        TEXT tenant_slug "NN; the owning tenant (and its tenant_{slug} schema); logical"
+        TEXT created_via "NN; closed set {'first_admin_accept'} (seam-enforced)"
+        INTEGER lifetime_seconds "NN; mint-time TTL snapshot (invite expires_at - created_at); the sliding refresh sets expires_at = now() + lifetime_seconds"
+        TIMESTAMPTZ expires_at "NN; authoritative at every read (liveness = invalidated_at IS NULL AND expires_at > now())"
+        TIMESTAMPTZ refreshed_at "NN, DEFAULT now()"
+        TIMESTAMPTZ last_accessed_at "NN, DEFAULT now()"
+        TIMESTAMPTZ invalidated_at "NULL; set by the D3 invalidation seam at /complete ('completed') or operator revocation ('revoked')"
+        TEXT invalidated_reason "NULL; closed set {'completed','revoked'}; NULL exactly when invalidated_at IS NULL"
+        TIMESTAMPTZ created_at "NN, DEFAULT now()"
+    }
+    tenant_first_admin_passport_invites {
+        UUID passport_id "NN; logical ref to tenant_first_admin_passports.id; composite PRIMARY KEY (passport_id, invite_token_hash)"
+        TEXT invite_token_hash "NN; one row per bound invite hash (minting + successors); hashes only, never a token"
+        TIMESTAMPTZ created_at "NN, DEFAULT now()"
+    }
+    tenant_walk_positions {
+        UUID passport_id PK "logical ref to tenant_first_admin_passports.id (1:1); a passport has exactly one walk position"
+        INTEGER furthest_step_index "NN, CHECK >= 0; monotone max over authentic renders; never regresses; 1-based index into the closed TKT-371 walk vocabulary"
+        TEXT step "NN; closed set: welcome|payment|organization|team|billing|fees|market-catalog|add-ons|cart-preview|identity|branding|certifications|public-directory|integrations|consent|settings|complete (DDL CHECK)"
+        TIMESTAMPTZ updated_at "NN, DEFAULT now()"
+    }
     tenant_bookings ||--o{ tenant_sessions : "logical booking_id UUID, no FK"
     tenant_bookings ||--o{ tenant_payment_events : "logical via booking_id UUID, no FK"
     tenant_providers ||--o{ tenant_bookings : "logical via provider_id UUID, no FK"
@@ -632,6 +659,8 @@ erDiagram
     tenant_orgs ||--o{ tenant_providers : "FK via org_id TEXT ON DELETE SET NULL (TKT-317)"
     tenant_audit_log ||--|| tenant_audit_log_outbox : "logical 1:1, UNIQUE, no FK"
     tenant_providers ||--|| tenant_provider_activation_outbox : "logical 1:1 via provider_id UUID, UNIQUE, no FK (TKT-331g)"
+    tenant_first_admin_passports ||--o{ tenant_first_admin_passport_invites : "logical passport_id UUID, no FK"
+    tenant_first_admin_passports ||--|| tenant_walk_positions : "logical passport_id UUID 1:1, no FK"
     tenant_users {
         UUID id PK
         BYTEA wrapped_crk "NULL=enrolled-unwrapped"

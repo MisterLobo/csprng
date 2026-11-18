@@ -418,6 +418,15 @@ func TenantModels() []any {
 		// TKT-316r: ADR-041 (market custody envelope) — the per-tenant
 		// opaque wrap cells for the browser-side envelope wrap.
 		(*MarketWrappedAPIKey)(nil),
+		// TKT-316o: the durable, walk-bound first-admin passport record
+		// (tenant.first_admin_passports), the successor-invite binding
+		// (tenant.first_admin_passport_invites), and the furthest-step
+		// walk-position carrier (tenant.walk_positions; M-Walk-Position
+		// ruling 2026-11-18). All three ride TenantModels() — tenancy is
+		// the schema. PublicModels() stays 17.
+		(*FirstAdminPassport)(nil),
+		(*FirstAdminPassportInvite)(nil),
+		(*WalkPosition)(nil),
 	}
 }
 
