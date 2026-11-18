@@ -1,0 +1,95 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: TKT-372 — payment_grpc_test expectation vs the landed subscriptions idempotency-key tag (`grpc-key-1` → `grpc-key-1:subscriptions`)
+
+- **Type:** fix
+- **Priority:** P4
+- **Tags:** backend, payments
+- **Status:** open
+- **Responsible agent:** backend-dev (implementing on the user's 2026-11-18 in-session word — "Fix both inline under a new TKT", scoping the two payment-lane expectations the user named in-session)
+- **Agents (lifecycle):** project-manager (cutter, 2026-11-18); backend-dev (implementer, in flight under the user's word); backend-lead (code review, 2026-11-18 — the ambiguity clause applies; money-adjacent review runs even on a mechanical test diff); devops-qa (doc integrity, FINAL gate at close)
+- **Created:** 2026-11-18
+- **Created at HEAD:** `4f4790dd0` (2026-11-18, measuring at cut)
+- **Linked sessions:** `docs/sessions/2026-11-18.md`
+- **Linked ADRs:** none — this ticket carries no ADR byte; the `requestKey(key, "subscriptions")` tag is landed behavior (`apps/core/internal/journey/payment.go:312`, `:323`, helper `:170-172`), this ticket re-pins the stale test expectation to it, never re-decides
+- **Parent:** none — standalone mechanical fix
+
+> **Priority justification (P4).** One stale test literal; deterministic red on every HEAD since the 2026-11-15 subscriptions-tag landing; zero production-code change risk. Not P3 (nothing user-facing, no wire byte moved); not lower (a red in the payments lane masks the next honest signal in the same file; the narrow fix is one word).
+
+## Goal
+
+Stop the payments-lane suite lying: `TestPaymentRPCsTenantAdminInWindowHappyPath` asserts `fx.sub.creates[0].IdempotencyKey == "grpc-key-1"`, but the landed subscription call sites send `requestKey(key, "subscriptions")` = `grpc-key-1:subscriptions` (`apps/core/internal/journey/payment.go:312`, `:323`; helper `requestKey` at `:170-172` — `"Stripe forbids one key presented to two different endpoints"`, the per-endpoint tag is the landed design). The expectation drifted behind the 2026-11-15 landing (`a28d36ba8`). This ticket trues the test literal to the landed contract. Nothing else moves: no production byte, no wire byte, no fixture semantics beyond the one literal, no other test expectation.
+
+## Requirements
+
+- **R1 — Exactly the one literal changes, in the one assertion.** `apps/core/internal/server/payment_grpc_test.go`, the `require.Equal(t, "grpc-key-1", fx.sub.creates[0].IdempotencyKey)` assertion in `TestPaymentRPCsTenantAdminInWindowHappyPath` only. Supersedes: none.
+- **R2 — The landed call sites are byte-frozen.** `internal/journey/payment.go` (`requestKey`, `:170-172`, tag sites `:312`, `:323`) stays byte-identical — this ticket does not revisit the subscriptions tag, the customers tag, or any other tag; it re-pins a test expectation to landed behavior, never asks whether landed behavior should change. Supersedes: none.
+- **R3 — The two sibling cases in this file are NOT this ticket's scope.** `TestPaymentRPCsOutOfWindowDenied` fails at `payment_grpc_test.go:233` ("An error is expected but got nil" at `journey_grpc_test.go:109` via `payment_grpc_test.go:233`) and `internal/journey.TestCreatePaymentSetupIntentOutOfWindowRefuses` panics at `service_test.go:114` — both are the 2026-11-15 payment-window temporary bypass (`docs/sessions/2026-11-15.md`: `paymentStageIncomplete` widened to admit `StatusActive`) vs the stale "out-of-window" fixtures, **not** the key-format class. They are out of scope byte-exactly; the bypass ruling is the user's owed word, already recorded here for the record and owed separately. Supersedes: none.
+- **R4 — No production code changes.** Test-only scope; zero production bytes; zero migration, model, config, env, lint, or pipeline-flag changes. Supersedes: none.
+
+## Scope
+
+- In scope: `apps/core/internal/server/payment_grpc_test.go` — the single `require.Equal` literal in `TestPaymentRPCsTenantAdminInWindowHappyPath`.
+- Out of scope: the out-of-window fixture pair (R3); the time-bomb `TestSendInviteCmdWiring` (`send_invite_test.go:23`, fails at every HEAD since 2026-11-06); the seed-drift class (the RLS/S5/provision venue-chain fixtures); the venue role `csprng_rls_test` on `:15432`; the internal/server subscriptions key format itself (landed, ruled 2026-11-15).
+
+## Reproduction
+
+1. At HEAD `4f4790dd0` (any HEAD since the 2026-11-15 tag landing `a28d36ba8`): `cd apps/core && go test ./internal/server/ -run TestPaymentRPCsTenantAdminInWindowHappyPath -count=1 -v`
+2. Expected (pre-fix): `--- FAIL: TestPaymentRPCsTenantAdminInWindowHappyPath — expected "grpc-key-1", actual "grpc-key-1:subscriptions" at payment_grpc_test.go:221`
+3. Expected (post-fix): `--- PASS`
+4. The fix: one literal, `"grpc-key-1"` → `"grpc-key-1:subscriptions"`, in the one `require.Equal` assertion.
+5. Reproduces deterministically on any machine (unit test, no venue, no network, no Transit).
+
+## Plan
+
+1. Cut this ticket (this commit) + README index row in the same change.
+2. One-line true-up; run the pinned leg; run `go vet ./internal/server/`; doc-integrity gate.
+3. Backend-lead code review (ambiguity clause — the money-adjacent wire stays byte-frozen, the review confirms the diff does what it says and nothing else).
+
+## Implementation details
+
+- One line by literal edit: `require.Equal(t, "grpc-key-1", fx.sub.creates[0].IdempotencyKey)` → `require.Equal(t, "grpc-key-1:subscriptions", fx.sub.creates[0].IdempotencyKey)`.
+- No test logic, fixture, or helper changes; no new assertions; the test's other expectations untouched.
+
+## Decision log
+
+| Date | Decision | Reasoning | Alternatives rejected |
+| ------ | ---------- | ----------- | --------------------- |
+| 2026-11-18 | **Cut as `open` under the user's direct 2026-11-18 ruling ("Fix both inline under a new TKT")** | The user's in-session ruling explicitly authorizes cutting this ticket and fixing the two named payment-lane expectations; the naming in the question named `TestPaymentRPCsTenantAdminInWindowHappyPath` and `TestPaymentRPCsOutOfWindowDenied` with the `grpc-key-1` vs `grpc-key-1:subscriptions` class. The second named case is NOT the same class — its failure is the 2026-11-15 payment-window temporary bypass vs a stale fixture (reproduces as "An error is expected but got nil" at `payment_grpc_test.go:233` via `journey_grpc_test.go:109`) — fixing it would mean either reverting the user-owed bypass or laundering the stale fixture into accepted semantics without the bypass ruling. This ticket trues the key-format class only; the bypass-dependent case stays unticked with the reasoning recorded in R3 and in this row. | Widening this ticket to the bypass class (rejected — the bypass is the user's owed word, recorded 2026-11-15; reverting it without that ruling is a regression of an accepted temporary posture; keeping the red is preferable to silently reinterpreting the window); folding the fix into TKT-316w (rejected — 316w is a `P2` parent-driven bugfix with a reviewed-and-gated fold; a drive-by test true-up would widen its blast radius and block its close); fixing the fixture to expect `PermissionDenied`-on-`active` by seeding a different status (rejected — that is the bypass ruling wearing a disguise) |
+
+## Acceptance criteria
+
+- [ ] **AC1 — The pinned leg is green.** `go test ./internal/server/ -run TestPaymentRPCsTenantAdminInWindowHappyPath -count=1` → exit 0, `--- PASS`.
+- [ ] **AC2 — No other leg moved.** `go test ./internal/server/ -count=1` reproduces exactly the pre-existing failures and nothing else: `TestPaymentRPCsOutOfWindowDenied` (R3) — and no new failures; `internal/server` failure count identical to the pre-fix HEAD except the fixed leg (evidence: before/after full-package log with failure-name diff pasted).
+- [ ] **AC3 — The diff is one literal.** `git diff` over the touched path shows exactly one changed token in exactly one assertion; no production byte, no other file touched.
+- [ ] **AC4 — Statics hold.** `go vet ./internal/server/` exit 0; `go build ./...` exit 0; `node scripts/gate-doc-integrity.mjs` exit 0, `REGRESSION=0`.
+
+## AC waivers
+
+| AC | Reason | Approver | Date |
+| -- | ------ | -------- | ---- |
+
+## Verification
+
+```
+cd apps/core && go test ./internal/server/ -run TestPaymentRPCsTenantAdminInWindowHappyPath -count=1 -v   → exit 0, PASS
+go test ./internal/server/ -count=1                                                                     → exit 1; failing legs = exactly { TestPaymentRPCsOutOfWindowDenied(R3) } + any payment-window bypass consequences; nothing else
+go build ./...; go vet ./internal/server/                                                                 → exit 0
+node scripts/gate-doc-integrity.mjs                                                                        → exit 0; REGRESSION=0
+```
+
+## Risks / open questions
+
+- `TestPaymentRPCsOutOfWindowDenied` stays red until the user's word on the 2026-11-15 payment-window bypass (`authorizePaymentWindow` admits `StatusActive` — `apps/core/internal/journey/payment.go:68-70`). Either reversion of the bypass (fixture as written goes green) or an explicit ruling binding the window to the bypass (fixture trued to the bypassed semantics) — the user owes that word; recorded in R3.
+- The time-bomb `TestSendInviteCmdWiring` (fails at every HEAD since 2026-11-06) and the venue-role `csprng_rls_test` gap on `:15432` and the venue-chain seed-drift class (~19 sub-legs) are named in `docs/sessions/2026-11-18.md` 2026-11-18 full-suite inventory; none is in this ticket's scope.
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+
+## Files touched (TKT-372)
+
+<filled at close>
+
+Every commit on this ticket carries `Refs: TKT-372` and is one logical change per commit.
