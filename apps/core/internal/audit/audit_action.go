@@ -7,3 +7,13 @@ package audit
 // One row per unwrap attempt — success or refusal. Never re-purposed,
 // never re-used from another lane; never carries key material.
 const ActionTenantUnwrapOp = "tenant_unwrap_op"
+
+// ActionIntegrationAttribution is the decrypt-attribution receipt class
+// for the Stripe Webhooks lane (TKT-316i; F-12/B-3/S-5, AC6). One row
+// per decrypt that reaches verify-time — written BEFORE any ack is
+// emitted; sink failure refuses the delivery (no 200, no dedup row).
+// Closed payload {lane, scope, integration_type, event_id}. Never
+// re-purposed, never re-used from another lane; never carries key
+// material or body bytes. Full payload pins: internal/audit/
+// integration_attribution.go.
+const ActionIntegrationAttribution = "integration_attribution"

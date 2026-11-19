@@ -38,6 +38,7 @@ import (
 	"github.com/csprng/core/internal/observability"
 	"github.com/csprng/core/internal/openbao"
 	"github.com/csprng/core/internal/passport"
+	"github.com/csprng/core/internal/payments"
 	"github.com/csprng/core/internal/policy"
 	"github.com/csprng/core/internal/providerjourney"
 	"github.com/csprng/core/internal/provision"
@@ -375,6 +376,20 @@ type Deps struct {
 	// CreateBooking (TKT-188e). Nil disables the Temporal path and
 	// the booking gRPC server is not registered.
 	WorkflowClient client.Client
+
+	// WebhookDecrypter injects the verify-time Transit decrypt seam for
+	// the Stripe Webhooks ingress (TKT-316i). Nil at this cut: the
+	// Transit path shape for the whsec is pinned at the endpoint-creation
+	// lane (TKT-316ad), so no production wiring exists yet — the route
+	// fails closed with the uniform refusal class on every delivery.
+	// Tests inject the seam directly.
+	WebhookDecrypter payments.WebhookSecretDecrypter
+
+	// WebhookAttributionSink injects the decrypt-attribution sink
+	// (payments.IntegrationAttributionSink) for the webhook ingress
+	// (TKT-316i; AC6 receipt-before-wire). Nil fails closed with the
+	// uniform refusal class on every delivery.
+	WebhookAttributionSink payments.IntegrationAttributionSink
 }
 
 // Run starts the HTTP+gRPC server with production defaults.
@@ -388,6 +403,18 @@ func Run(ctx context.Context) {
 	initLogger()
 	deps := Deps{}
 	deps.Cache = buildCacheCounter(ctx, cfg)
+	// TKT-316i test seam: under APP_ENV=test (never any production posture),
+	// wire the in-envelope decrypter + stderr attribution receipt so the
+	// canned-envelope dispatch handshake can exercise the webhook route
+	// end-to-end without Transit/OpenBao. Production posture wires nothing
+	// here — the ingress refuses every delivery until TKT-316ad pins the
+	// Transit path shape for the whsec.
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "test") {
+		deps.WebhookDecrypter = payments.TestPlainDecrypter{}
+		if deps.WebhookAttributionSink == nil {
+			deps.WebhookAttributionSink = payments.TestLoggingAttributionSink{}
+		}
+	}
 	// TKT-316g custody: assemble the platform-leg Stripe venue at boot
 	// when one exists. Prod binds the two user-authorised Transit paths
 	// (never env, regardless of CSPRNG_STRIPE_DEV_WIRE — and the pinned
@@ -1252,6 +1279,15 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// auth on the external probe port contradicted the ADR-005 trust
 	// boundary. No auth routes remain on HTTP; /healthz, /readyz,
 	// /metrics stay unauthenticated for probe tooling.
+
+	// TKT-316i (S2): the Stripe Webhooks ingress on core's
+	// mesh-internal HTTP port — the gateway (never the public edge of
+	// any other port) forwards raw bytes unparsed to this exact path.
+	// Fails closed when any seam is absent: every delivery answers with
+	// the byte-identical uniform refusal class (R2); there is no 404
+	// shape anywhere under the path family.
+	webhookIngress := buildWebhookIngress(serverDB, deps)
+	registerWebhookRoutes(app, webhookIngress)
 
 	fiberHandler := adaptor.FiberApp(app)
 	otelHandler := otelhttp.NewMiddleware("csprng-core")(fiberHandler)

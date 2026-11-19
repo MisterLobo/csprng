@@ -2,9 +2,6 @@ package payments
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -414,30 +411,15 @@ type stripeEventEnvelope struct {
 }
 
 // verify enforces the per-instance HMAC-SHA256 scheme over
-// "<unix-ts>.<payload>" with a ±300s skew bound against the injected
-// clock. Any failure is a uniform refusal; no state is touched.
+// "<unix-ts>.<payload>" with a ±300s skew bound (server clock). Any
+// failure is a uniform refusal; no state is touched. Delegates to the
+// exported VerifyStripeSignature primitive — one seam, never re-derived
+// (TKT-316i F-DISPATCH-4).
 func (p *StripePort) verify(evt RawEvent) error {
 	if evt.Timestamp.IsZero() {
 		return errors.New("payments: missing event timestamp")
 	}
-	age := p.clock.Now().Sub(evt.Timestamp)
-	if age < 0 {
-		age = -age
-	}
-	if age > 300*time.Second {
-		return errors.New("payments: event timestamp outside tolerance")
-	}
-	mac := hmac.New(sha256.New, []byte(p.webhookSecret))
-	_, _ = mac.Write([]byte(strconv.FormatInt(evt.Timestamp.Unix(), 10) + "." + string(evt.Payload)))
-	expected := mac.Sum(nil)
-	got, err := hex.DecodeString(evt.Signature)
-	if err != nil {
-		return errors.New("payments: invalid webhook signature")
-	}
-	if !hmac.Equal(got, expected) {
-		return errors.New("payments: invalid webhook signature")
-	}
-	return nil
+	return VerifyStripeSignature(evt.Payload, p.webhookSecret, evt.Timestamp.Unix(), evt.Signature)
 }
 
 // IngestWebhook verifies the signature first (no Stripe call, no state
