@@ -92,6 +92,66 @@ type Tenant struct {
 	DeletedAt       *time.Time `bun:"deleted_at,soft_delete,nullzero"`
 }
 
+// WebhookEndpoint is public.webhook_endpoints — the Transit-ciphered
+// Stripe Webhooks endpoint custody record (TKT-316i, 000058 pair;
+// ADR-041 D11/D10; ADR-039 round-5 D16/D16b; ADR-041 D12 row 1a).
+//
+// One row per (mode, type, tenant) at this cut: the tenant-lane uniqueness
+// formula is the named partial unique index
+// webhook_endpoints_mode_type_tenant_key (WHERE tenant_id IS NOT NULL);
+// the platform-lane cells move to TKT-316ac verbatim and are deliberately
+// absent. whp_uuid is the app-pre-minted bare 128-bit uuid route hint —
+// the `whp_` prefix is URL grammar at the route boundary only, never
+// storage (R14). secret_ciphertext is Transit-wrapped whsec_ material:
+// opaque bytes, decrypted only at verify-time inside core, never logged,
+// serialized above core, returned, or echoed. endpoint_hint is
+// display-only mask-only and never a join key or a filter.
+//
+// Column order/tags mirror 000058_webhook_endpoints.up.sql (hand-reviewed
+// pair, migration-policy §1); the SQL is authoritative.
+type WebhookEndpoint struct {
+	bun.BaseModel `bun:"table:public.webhook_endpoints"`
+
+	ID                   uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
+	TenantID             *uuid.UUID `bun:"tenant_id,type:uuid,nullzero"`
+	Mode                 string     `bun:"mode,notnull"`
+	Type                 string     `bun:"type,notnull"`
+	WhpUUID              uuid.UUID  `bun:"whp_uuid,unique,notnull,type:uuid"`
+	WeID                 string     `bun:"we_id,unique,notnull"`
+	SecretCiphertext     []byte     `bun:"secret_ciphertext,notnull,type:bytea"`
+	Kid                  string     `bun:"kid,notnull,type:text"`
+	ConnectedAccountID   *string    `bun:"connected_account_id,nullzero,unique,type:text"`
+	EndpointHint         string     `bun:"endpoint_hint,notnull"`
+	ActiveStatus         string     `bun:"active_status,notnull"`
+	EventCount           int64      `bun:"event_count,notnull,default:0"`
+	ConfigurationVersion int64      `bun:"configuration_version,notnull,default:1"`
+	CreatedAt            time.Time  `bun:"created_at,notnull,default:now()"`
+	UpdatedAt            time.Time  `bun:"updated_at,notnull,default:now()"`
+	RetireAfter          *time.Time `bun:"retire_after,nullzero"`
+}
+
+// WebhookEvent is public.webhook_events — the db-persisted webhook dedup
+// ledger (TKT-316i, 000058 pair; ADR-041 D10.10). unique(event_id, mode,
+// lane): one insert wins a redelivery race, losers no-op; a live-lane
+// delivery never blocks a test-lane replay; the tenant and platform lanes
+// never cross-block. The column set is exactly {event_id (plaintext,
+// REQUIRED by D10.10), mode, lane, tenant_id nullable, event_type,
+// received_at, created_at} plus the BIGINT surrogate id — never any
+// amount/currency/PAN/person byte and never a body correlation hash
+// (raw_hash is forbidden at this lane). event_type repeats by design.
+type WebhookEvent struct {
+	bun.BaseModel `bun:"table:public.webhook_events"`
+
+	ID         int64      `bun:"id,pk,autoincrement,type:bigint"`
+	EventID    string     `bun:"event_id,notnull,type:text"`
+	Mode       string     `bun:"mode,notnull,type:text"`
+	Lane       string     `bun:"lane,notnull,type:text"`
+	TenantID   *uuid.UUID `bun:"tenant_id,type:uuid,nullzero"`
+	EventType  string     `bun:"event_type,notnull,type:text"`
+	ReceivedAt time.Time  `bun:"received_at,notnull,default:now()"`
+	CreatedAt  time.Time  `bun:"created_at,notnull,default:now()"`
+}
+
 // PublicModels returns the Bun model instances that live in the public
 // schema. AutoMigrate against the default schema covers these.
 //
@@ -180,6 +240,13 @@ func PublicModels() []any {
 		// by the `admin transit-backfill` verb; no audit row; no
 		// reader outside the B1/sweep path.
 		(*MarketTransitVerdict)(nil),
+		// TKT-316i (000058 pair, same commit): the Stripe Webhooks
+		// endpoint custody record + the dedup ledger. Both public.*,
+		// both FORCE ROW LEVEL SECURITY with USING-only policies;
+		// platform-lane rows (tenant_id NULL) read nothing under a
+		// tenant context; absent context yields zero rows.
+		(*WebhookEndpoint)(nil),
+		(*WebhookEvent)(nil),
 	}
 }
 

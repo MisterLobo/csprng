@@ -1,6 +1,6 @@
 # DB Schema ERD (current, Mermaid)
 
-- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column; refreshed 2026-11-16, TKT-365b/000050 — value-free `public_plans` registry, new entity; refreshed 2026-11-16, TKT-365d/000051 — `public_plan_manifest` carrier, new entity; sentinel rows by migration, verified digests provisioner-only; refreshed 2026-11-17, TKT-316n/000052 — value-free `public_market_template` carrier (twelve ruled seed rows) + `public_mint_outbox` pre-publish carrier (new entities); tenant-schema `tenant_price_changes` (append-only D4 authoring history) + `tenant_mint_dedup_ledger` (mint pre-insert dedup); refreshed 2026-11-17, TKT-316n/000053 — `tenant_price_changes` gains three NULLABLE tenant-business cells (`unit_amount_minor INTEGER`, `currency TEXT`, `interval TEXT`) per the 2026-11-17 Option A user ruling; verdict-only and legacy rows carry NULL forever; refreshed 2026-11-18, TKT-316o/000057 — tenant-schema `tenant_first_admin_passports` + `tenant_first_admin_passport_invites` + `tenant_walk_positions` (durable walk-bound first-admin passport substrate; ADR-004b 2026-11-16 amendments))
+- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column; refreshed 2026-11-16, TKT-365b/000050 — value-free `public_plans` registry, new entity; refreshed 2026-11-16, TKT-365d/000051 — `public_plan_manifest` carrier, new entity; sentinel rows by migration, verified digests provisioner-only; refreshed 2026-11-17, TKT-316n/000052 — value-free `public_market_template` carrier (twelve ruled seed rows) + `public_mint_outbox` pre-publish carrier (new entities); tenant-schema `tenant_price_changes` (append-only D4 authoring history) + `tenant_mint_dedup_ledger` (mint pre-insert dedup); refreshed 2026-11-17, TKT-316n/000053 — `tenant_price_changes` gains three NULLABLE tenant-business cells (`unit_amount_minor INTEGER`, `currency TEXT`, `interval TEXT`) per the 2026-11-17 Option A user ruling; verdict-only and legacy rows carry NULL forever; refreshed 2026-11-18, TKT-316o/000057 — tenant-schema `tenant_first_admin_passports` + `tenant_first_admin_passport_invites` + `tenant_walk_positions` (durable walk-bound first-admin passport substrate; ADR-004b 2026-11-16 amendments); refreshed 2026-11-19, TKT-316i/000058 — `public_webhook_endpoints` (Transit-ciphered Stripe Webhooks custody record) + `public_webhook_events` (dedup ledger); both FORCE ROW LEVEL SECURITY, USING-only, `app.current_tenant`-first nullif-aware")
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
@@ -211,10 +211,40 @@ erDiagram
         TIMESTAMPTZ pub_at "NULL until the relay publishes"
         TIMESTAMPTZ created_at "NN, DEFAULT now()"
     }
+    public_webhook_endpoints {
+        UUID id PK "DEFAULT gen_random_uuid()"
+        UUID tenant_id "NULL=platform lane (TKT-316ac); tenant lane at this cut"
+        TEXT mode "NN, CHECK test|live"
+        TEXT type "NN, CHECK = stripe"
+        UUID whp_uuid "NN UNIQUE; app-pre-minted; bare uuid; URL prefix is boundary grammar"
+        TEXT we_id "NN UNIQUE; Stripe endpoint ref"
+        BYTEA secret_ciphertext "NN; Transit-wrapped whsec_"
+        TEXT kid "NN; wrap-key id, bookkeeping only"
+        TEXT connected_account_id "NULL UNIQUE; NULLs distinct"
+        TEXT endpoint_hint "NN; display-only mask-only"
+        TEXT active_status "NN, CHECK disabled|test_only|live"
+        BIGINT event_count "NN, DEFAULT 0"
+        BIGINT configuration_version "NN, DEFAULT 1"
+        TIMESTAMPTZ created_at "NN, DEFAULT now()"
+        TIMESTAMPTZ updated_at "NN, DEFAULT now()"
+        TIMESTAMPTZ retire_after "NULL while operative"
+    }
+    public_webhook_events {
+        BIGINT id PK "GENERATED ALWAYS AS IDENTITY"
+        TEXT event_id "NN; plaintext by D10.10"
+        TEXT mode "NN, CHECK test|live"
+        TEXT lane "NN, CHECK tenant|platform"
+        UUID tenant_id "NULL=platform lane"
+        TEXT event_type "NN; repeats by design"
+        TIMESTAMPTZ received_at "NN, DEFAULT now()"
+        TIMESTAMPTZ created_at "NN, DEFAULT now()"
+    }
 
     public_tenants ||--o{ public_memberships : "FK CASCADE"
     public_tenants ||--o{ public_invitations : "FK CASCADE"
     public_tenants ||--o{ public_opaque_records : "FK CASCADE, NULL=B1"
+    public_tenants ||--o{ public_webhook_endpoints : "logical, no FK, NULL=platform lane"
+    public_tenants ||--o{ public_webhook_events : "logical, no FK, NULL=platform lane"
     public_users ||--o{ public_opaque_records : "FK SET NULL"
     public_users ||--o{ public_memberships : "logical, no FK"
     public_tenants ||--o{ public_pending_admin_invites : "logical via tenant_slug (no FK, tenant may not exist yet)"
@@ -331,6 +361,34 @@ Notes on the public group:
   is read by any code path at HEAD — the paste wire's first exercising
   is the user's manual walk, never an agent-driven browser session.
 - `tenant_first_admin_passports` / `tenant_first_admin_passport_invites` / `tenant_walk_positions` (000057, TKT-316o; ADR-004b 2026-11-16 amendments; M-Record-Side / M-Walk-Position rulings 2026-11-18): the durable, walk-bound first-admin passport substrate. `tenant_first_admin_passports` is the durable record of the ephemeral first-admin session — minted only at the first-admin accept (stage ∈ {wizard_in_progress, provisioning}), one LIVE passport per (schema, invitee_email) (seam-enforced via advisory-xact lock; a partial UNIQUE was rejected — Bun/EnsureTenantSchema cannot express it and the template/runtime shapes would fork), TTL inherited from the invite's own TTL and snapshotted in `lifetime_seconds`, sliding-refreshed (`expires_at = now() + lifetime_seconds`) on every authentic wizard render, expiry authoritative AT READ (`invalidated_at IS NULL AND expires_at > now()`), tombstoned at `/complete` via the D3 carrier (`invalidated_at`/`invalidated_reason='completed'`) by record-id, never cross-tenant. `tenant_first_admin_passport_invites` binds every invite token hash (the minting hash, mirrored at mint, plus successor hashes bound at a dedup join) to exactly one passport — the resume seam's lookup key, hashes only, never a plaintext token. `tenant_walk_positions` is the per-passport furthest-step carrier (M-Walk-Position ruling): monotone-max `furthest_step_index` into the closed TKT-371 walk vocabulary (DDL CHECK + seam enforcement), written only by the wizard-render refresh seam, read by the resume seam to route to the furthest saved step, destroyed with the passport at `/complete`. No RLS, no REVOKE (schema is the boundary, the 000025 posture), no SQL FKs, no tenant_id (schema is the boundary). Registered in `TenantModels()` same commit (count 29 → 32 — the ticket's "29 → 30" arithmetic predates the invite-binding and walk-position carriers; recorded by addition in TKT-316o's decision log).
+- `public_webhook_endpoints` / `public_webhook_events` (000058,
+  TKT-316i; ADR-041 D11/D10, D12 row 1a; ADR-039 round-5 D16/D16b;
+  ADR-041 D12 row 1a): the Stripe Webhooks substrate at this cut — the
+  endpoint custody record and the dedup ledger. `whp_uuid` is the
+  app-pre-minted bare 128-bit uuid route hint (`whp_` is URL grammar at
+  the boundary only, never storage); `we_id` is Stripe's endpoint
+  reference; `secret_ciphertext` is Transit-wrapped whsec_ material,
+  decrypted only at verify-time inside core (never logged/serialized/
+  returned/echoed); `kid` is bookkeeping-only (never a filter, never a
+  gate). Uniqueness formula: partial named index
+  `webhook_endpoints_mode_type_tenant_key` on `(mode, type, tenant_id)
+  WHERE tenant_id IS NOT NULL` (tenant lane; the platform-lane cells
+  arrive with TKT-316ac), plus column UNIONs on `whp_uuid`, `we_id`,
+  `connected_account_id` (NULLs distinct — plain UNIQUE, partial in
+  effect). `public_webhook_events` carries EXACTLY `{event_id
+  (plaintext, ADR-041 D10.10), mode, lane, tenant_id NULL,
+  event_type, received_at, created_at}` plus a BIGINT surrogate id;
+  `unique(event_id, mode, lane)` is the dedup guarantee (one insert
+  wins a redelivery race, losers no-op; lanes and modes never
+  cross-block); NO amount/currency/PAN/person bytes; NO
+  `raw_hash` (forbidden at this lane). Both tables: ENABLE + FORCE ROW
+  LEVEL SECURITY, USING-only policies, `app.current_tenant`-first
+  nullif-aware predicates (absent/empty context ⇒ zero rows), the
+  B1/service arm (`app.is_b1_admin = 'true'`) for the cross-tenant hint
+  resolver only, platform-lane rows (tenant_id NULL) invisible under a
+  tenant context; the platform-context predicate arm arrives with
+  TKT-316ac. REVOKE ALL FROM PUBLIC on both. Registered in
+  `PublicModels()` same commit (count 17 → 19).
 - `public_market_transit_verdicts` (000056, TKT-316s): the last-known-
   state verdict ledger for the existing-tenant Transit backfill (`admin
   transit-backfill`; `internal/backfill/market_transit.go`). One row per
