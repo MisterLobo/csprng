@@ -14,7 +14,9 @@ import {
 } from './tenant-journey/tenant-journey.service';
 import { gatewayGrpcServerOptions } from './grpc/grpc-options';
 
-export const DEFAULT_HTTP_PORT = 3001;
+import { installAppBodyParser } from './body-parser.util';
+
+const DEFAULT_HTTP_PORT = 3001;
 export const DEFAULT_GRPC_PORT = 55005;
 
 export function parsePort(raw: string | undefined, fallback: number): number {
@@ -23,10 +25,13 @@ export function parsePort(raw: string | undefined, fallback: number): number {
 }
 
 async function bootstrap() {
-  // `rawBody: true` captures the exact request bytes for the payment webhook
-  // (ADR-039 D16b): the provider signature covers the bytes, so the route
-  // forwards `req.rawBody` unparsed.
-  const app = await NestFactory.create(AppModule, { rawBody: true });
+  // Raw bytes are captured onto req.rawBody by the shared rawBody-aware
+  // parser registered below (ADR-039 D16b): the provider signature covers
+  // the bytes, so the route forwards `req.rawBody` unparsed.
+  const app = await NestFactory.create(AppModule, { bodyParser: false });
+  installAppBodyParser(
+    app as unknown as Parameters<typeof installAppBodyParser>[0],
+  );
   const globalPrefix = 'api';
   // Platform probe paths stay at root (core/signal parity); everything else
   // keeps the scaffold `api` prefix.

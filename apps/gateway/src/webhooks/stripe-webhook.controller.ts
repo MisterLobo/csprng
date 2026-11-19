@@ -1,51 +1,41 @@
-import {
-  All,
-  Controller,
-  Inject,
-  Optional,
-  Param,
-  Req,
-  Res,
-} from '@nestjs/common';
+import { Controller, Inject, Param, Post, Req, Res } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { SourceAddressRateLimiter } from './source-address-rate-limiter';
+import { firstValueFrom } from 'rxjs';
+import type { WebhookIngressServiceClient } from '../proto/csprng/webhook/v1/webhook';
 
 /**
- * TKT-316i (S3) — the Stripe Webhooks ingress at the gateway edge
- * (F-1/S-1/R1; ADR-039 D16/D16b; ADR-041 D11.2/D11.12).
+ * TKT-316i (S3) — the Stripe Webhooks edge at this cut.
  *
- * POST /api/v1/webhooks/stripe/<whp_uuid> — the ONLY webhook route at
- * this cut. The gateway does shape+abuse control only: cap the raw
- * body, keyed-by-source fixed-window limiter (fail-closed), then forward
- * the raw bytes UNPARSED to core with the edge-set lane pin. Verify
- * (Transit decrypt + HMAC) executes only in core — never here.
+ * POST /api/v1/webhooks/stripe/<whp_uuid> — the ONLY webhook route, POST-only
+ * as a standard webhook endpoint, `@Public` (Stripe delivers without a
+ * tenant JWT; the route is open by design at this cut). The gateway does
+ * shape+abuse control only: 256 KiB raw-body bound, source-address
+ * fail-closed fixed-window limiter, grammar-typed hint — then forwards the
+ * raw bytes verbatim to core over the mesh-internal gRPC service
+ * `csprng.webhook.v1.WebhookIngressService` (core :50051). Verify
+ * (Transit decrypt + HMAC) executes only in core.
  *
- * Uniform refusal (R2/S-1): every pre-application failure — oversized
- * body, limiter refusal, limiter error, missing/invalid hint, missing
- * lane, upstream unreachable/timeout, method mismatch, any path shape
- * under the family — collapses onto ONE class: HTTP 403,
- * Content-Type: application/json, body bytes `{"error":"webhook_refused"}`.
- * Never 404, never a reason, never differential. Core answers with the
- * identical class bytes for its own failure classes, and the gateway
- * passes core's bytes through verbatim — the caller cannot tell which
- * layer refused.
- *
- * The lane pin (`X-Webhook-Lane: tenant`) is set from the route
- * constant ONLY — never from any client input; core reads it for lane
- * selection and refuses anything else byte-identically.
+ * Uniform refusal (R2/S-1/F-2): every pre-application failure —
+ * oversized body, limiter refusal, limiter error, missing/invalid hint,
+ * missing `Stripe-Signature`, upstream failure/timeout/unreadable
+ * envelope, or a core refusal — collapses onto ONE class: HTTP 403,
+ * `Content-Type: application/json`, body `{"error":"webhook_refused"}`.
+ * Never 404, never a reason, never differential. Core answers with
+ * byte-identical class bytes; the gateway passes core's bytes through
+ * verbatim — the caller cannot tell which layer refused.
  */
+import { Public } from '../auth/decorators';
+import { WEBHOOK_INGRESS_GRPC_CLIENT } from './webhook-ingress-tokens';
+import { SourceAddressRateLimiter } from './source-address-rate-limiter';
 
 export const WEBHOOK_LANE_TENANT = 'tenant';
-export const WEBHOOK_MAX_BODY_BYTES = 64 * 1024;
+export const WEBHOOK_MAX_BODY_BYTES = 256 * 1024;
 export const UNIFORM_WEBHOOK_REFUSAL_BODY = Buffer.from(
   '{"error":"webhook_refused"}',
 );
 export const UNIFORM_WEBHOOK_REFUSAL_STATUS = 403;
 export const UNIFORM_WEBHOOK_REFUSAL_CONTENT_TYPE = 'application/json';
-export const CORE_WEBHOOK_UPSTREAM_URL = 'CORE_WEBHOOK_UPSTREAM_URL';
-export const DEFAULT_CORE_WEBHOOK_UPSTREAM_URL = 'http://localhost:8080';
-export const CORE_FORWARD_TIMEOUT_MS = 10_000;
 
 const WHP_HINT_RE =
   /^whp_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -59,32 +49,20 @@ function uniformRefusal(res: Response): void {
 
 @Controller('v1/webhooks/stripe')
 export class StripeWebhookController {
-  private readonly upstream: string;
-
   constructor(
     private readonly limiter: SourceAddressRateLimiter,
-    @Optional() @Inject(CORE_WEBHOOK_UPSTREAM_URL) upstream?: string,
-  ) {
-    this.upstream = (
-      upstream ??
-      process.env.CORE_WEBHOOK_UPSTREAM_URL ??
-      DEFAULT_CORE_WEBHOOK_UPSTREAM_URL
-    ).replace(/\/+$/, '');
-  }
+    @Inject(WEBHOOK_INGRESS_GRPC_CLIENT)
+    private readonly ingress: WebhookIngressServiceClient,
+  ) {}
 
-  /** ALL methods on the single-segment route: non-POST answers the uniform class too. */
-  @All(':whp_uuid')
+  @Post(':whp_uuid')
+  @Public()
   async handle(
     @Req() req: RawBodyRequest<Request>,
     @Res() res: Response,
     @Param('whp_uuid') hint: string,
   ): Promise<void> {
-    // (0) Non-POST deliveries: no delivery began; the uniform class.
-    if (req.method !== 'POST') {
-      uniformRefusal(res);
-      return;
-    }
-    // (1) Raw-body bound first — pre-parse, pre-forward (64 KiB; R3/S-2).
+    // (1) Raw-body bound first — pre-parse, pre-forward (256 KiB; R3/S-2).
     const raw = req.rawBody;
     if (!raw || raw.length > WEBHOOK_MAX_BODY_BYTES) {
       uniformRefusal(res);
@@ -95,51 +73,45 @@ export class StripeWebhookController {
       uniformRefusal(res);
       return;
     }
-    // (3) Source-address fixed-window limiter — fail-closed (R3/S-3).
-    const source = (req.ip ?? req.socket?.remoteAddress ?? '').trim();
+    // (3) Stripe-Signature fail-fast — any falsy shape refuses.
+    const signature = req.header('Stripe-Signature');
+    if (!signature) {
+      uniformRefusal(res);
+      return;
+    }
+    // (4) Source-address fixed-window limiter — fail-closed (R3/S-3).
+    const source = (req.ip ?? '').trim();
     if (source === '' || this.limiter.check(source) !== 'allow') {
       uniformRefusal(res);
       return;
     }
-    // (4) Forward the raw bytes verbatim; core verifies.
-    const signature = req.header('Stripe-Signature');
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      // edge-set lane pin from the route constant — never from client input
-      'X-Webhook-Lane': WEBHOOK_LANE_TENANT,
-    };
-    if (signature !== undefined) {
-      headers['Stripe-Signature'] = signature;
-    }
-    let upstreamResp: globalThis.Response;
+    // (5) Forward via the mesh-internal RPC; core verifies; core's bytes
+    //     pass through verbatim; any upstream failure refuses uniformly.
     try {
-      upstreamResp = await fetch(
-        `${this.upstream}/api/v1/webhooks/stripe/${hint}`,
-        {
-          method: 'POST',
-          headers,
-          body: raw,
-          signal: AbortSignal.timeout(CORE_FORWARD_TIMEOUT_MS),
-        },
+      const resp = await firstValueFrom(
+        this.ingress.handleStripeWebhookIngress({
+          lane: WEBHOOK_LANE_TENANT,
+          hint,
+          rawBody: raw,
+          stripeSignatureHeader: signature,
+        }),
       );
-      const body = Buffer.from(await upstreamResp.arrayBuffer());
+      const rc = resp?.statusCode;
+      if (rc !== 200 && rc !== 403) {
+        uniformRefusal(res);
+        return;
+      }
       const contentType =
-        upstreamResp.headers.get('content-type') ??
-        UNIFORM_WEBHOOK_REFUSAL_CONTENT_TYPE;
+        typeof resp.contentType === 'string' && resp.contentType.length > 0
+          ? resp.contentType
+          : UNIFORM_WEBHOOK_REFUSAL_CONTENT_TYPE;
       res
-        .status(upstreamResp.status)
+        .status(rc)
         .set('Content-Type', contentType)
-        .send(body);
-    } catch {
-      // upstream unreachable/timeout/unreadable body ⇒ the uniform class
-      uniformRefusal(res);
+        .send(Buffer.from(resp.body ?? UNIFORM_WEBHOOK_REFUSAL_BODY));
       return;
+    } catch {
+      uniformRefusal(res);
     }
-  }
-
-  /** Any other shape under the family (extra segments): the uniform class, never 404. */
-  @All('{*path}')
-  refuseRest(@Res() res: Response): void {
-    uniformRefusal(res);
   }
 }
