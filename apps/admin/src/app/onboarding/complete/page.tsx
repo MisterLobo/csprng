@@ -216,7 +216,7 @@ function CompleteStepInner() {
   if (!slug) {
     return (
       <WizardShell
-        activeStep={4}
+        activeStep={5}
         title="You're All Set!"
         subtitle="Your organization is ready to go"
       >
@@ -240,7 +240,7 @@ function CompleteStepInner() {
   if (phase === 'done' && status?.status === 'active') {
     return (
       <WizardShell
-        activeStep={4}
+        activeStep={5}
         title="You're All Set!"
         subtitle="Your organization is ready to go"
       >
@@ -297,7 +297,7 @@ function CompleteStepInner() {
 
   return (
     <WizardShell
-      activeStep={4}
+      activeStep={5}
       title="Complete Setup"
       subtitle="Finish setup and bring your organization live"
     >

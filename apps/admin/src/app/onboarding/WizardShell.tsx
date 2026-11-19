@@ -18,11 +18,17 @@ import {
   wzSteps,
 } from './wizard-ui';
 
-const STEPS = ['Organization', 'Team', 'Billing', 'Complete'] as const;
+const STEPS = [
+  'Organization',
+  'Team',
+  'Billing',
+  'Contract',
+  'Complete',
+] as const;
 
 export interface WizardShellProps {
-  /** 1-based active step (T1–T4). */
-  activeStep: 1 | 2 | 3 | 4;
+  /** 1-based active step (T1–T5). Contract is step 4; Complete is step 5. */
+  activeStep: 1 | 2 | 3 | 4 | 5;
   title: string;
   subtitle: string;
   children: ReactNode;
@@ -60,7 +66,7 @@ export function WizardShell({
         </nav>
         <ol className={wzSteps} aria-label="Setup steps">
           {STEPS.map((label, index) => {
-            const step = (index + 1) as 1 | 2 | 3 | 4;
+            const step = (index + 1) as 1 | 2 | 3 | 4 | 5;
             const isDone = step < activeStep;
             const isActive = step === activeStep;
             return (

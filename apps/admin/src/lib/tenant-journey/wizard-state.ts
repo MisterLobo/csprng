@@ -17,6 +17,9 @@ export interface WizardDraft {
   plan?: string;
   /** Stable Idempotency-Key per (slug, operation) for replay-safe retries. */
   idempotencyKeys?: Record<string, string>;
+  /** TKT-316z — the team step's forward/skip act records completion; the
+   *  contract step renders only when this is true (never pre-team). */
+  teamStepConfirmed?: boolean;
 }
 
 function storage(): Storage | null {

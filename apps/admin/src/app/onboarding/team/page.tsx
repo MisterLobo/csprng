@@ -11,6 +11,7 @@ import {
 } from '@/lib/tenant-journey/validation';
 import {
   loadWizardDraft,
+  saveWizardDraft,
   stableIdempotencyKey,
 } from '@/lib/tenant-journey/wizard-state';
 import { WizardShell } from '../WizardShell';
@@ -47,6 +48,20 @@ import {
 function initials(email: string): string {
   const local = email.split('@')[0] ?? '';
   return (local.slice(0, 2) || '??').toUpperCase();
+}
+
+/**
+ * TKT-316z — the team step's forward/skip act records completion in the
+ * wizard draft; the contract step renders only when the flag is set
+ * (never pre-team).
+ */
+function markTeamConfirmed(slug: string) {
+  const draft = loadWizardDraft();
+  saveWizardDraft({
+    ...(draft ?? { slug }),
+    slug,
+    teamStepConfirmed: true,
+  });
 }
 
 function roleLabel(wire: string): string {
@@ -266,6 +281,7 @@ function TeamStepInner() {
         <Link
           className={wzSkipAnchor}
           href={`/onboarding/billing?slug=${encodeURIComponent(slug)}`}
+          onClick={() => markTeamConfirmed(slug)}
         >
           Skip for now — invite later from settings
         </Link>
@@ -286,9 +302,10 @@ function TeamStepInner() {
         <button
           type="button"
           className={clsx(wzBtn, wzBtnGroupBtn, wzBtnPrimary)}
-          onClick={() =>
-            router.push(`/onboarding/billing?slug=${encodeURIComponent(slug)}`)
-          }
+          onClick={() => {
+            markTeamConfirmed(slug);
+            router.push(`/onboarding/billing?slug=${encodeURIComponent(slug)}`);
+          }}
         >
           Continue to Billing →
         </button>
