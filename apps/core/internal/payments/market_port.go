@@ -494,11 +494,19 @@ func (p *MarketCataloguePort) CreatePrice(ctx context.Context, req MarketPriceRe
 	// Bind the just-minted Price to its Product's default_price here so the human
 	// discovery shape matches the catalogue's first-rung monthly Price. An update
 	// failure fails the atom refuse-class the same as a price-create failure;
-	// never a half-bound success.
+	// never a half-bound success. Idempotency: the update carries its OWN
+	// dedicated key (the price key + ":default_price" suffix), never the key
+	// shared with the price create or the product create — Stripe replay-dedups
+	// per (key, request-shape) and a cross-endpoint reuse mints 429/409-class
+	// refusals on mint re-runs (user ruling 2026-11-19: "Dedicated update key").
+	updateKey := key + ":default_price"
+	if err := validateIdempotencyKey(updateKey); err != nil {
+		return MarketArtefactRef{}, &ArtefactCreateError{Class: ArtefactErrorDeny, Op: "update_product_default_price"}
+	}
 	updateParams := &stripe.ProductUpdateParams{
 		DefaultPrice: stripe.String(created.ID),
 	}
-	updateParams.Params = p.apiParams(key)
+	updateParams.Params = p.apiParams(updateKey)
 	_, err = client.V1Products.Update(ctx, productRef, updateParams)
 	if err != nil {
 		return MarketArtefactRef{}, marketCreateError("update_product_default_price", err)

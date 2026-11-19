@@ -1229,8 +1229,14 @@ func TestHappyPathWireShapeAndReceipts(t *testing.T) {
 		}
 	}
 	mu.Lock()
-	if len(productIdem) != 1 || productIdem[0] != IdempotencyKeyPrefix+":"+snapshot.String()+":product:consumer-pro" {
-		t.Errorf("product Idempotency-Key = %v, want the pinned key verbatim", productIdem)
+	// Product.create binds the pinned product key; the post-create
+	// default_price products.update rides its OWN dedicated key (price key +
+	// ":default_price"; user ruling 2026-11-19: "Dedicated update key") —
+	// never the price create's key, never the product create's key.
+	wantKey := IdempotencyKeyPrefix+":"+snapshot.String()+":product:consumer-pro"
+	updateKey := IdempotencyKeyPrefix+":"+snapshot.String()+":price:consumer-pro.month.usd:default_price"
+	if len(productIdem) != 2 || productIdem[0] != wantKey || productIdem[1] != updateKey {
+		t.Errorf("product Idempotency-Key = %v, want [%q, %q] (product create + dedicated default_price update)", productIdem, wantKey, updateKey)
 	}
 	mu.Unlock()
 	if len(refusals.tuples) != 0 || store.markerCount() != 0 {
