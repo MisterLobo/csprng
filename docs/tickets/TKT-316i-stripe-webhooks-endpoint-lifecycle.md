@@ -58,15 +58,17 @@ Supersedes by addition only: the Background "No webhook code exists: no `we_/whp
    // Uniques (F-13/F-19/F-FOLD pins): tenant lane —
    //   unique(mode, type, tenant_id) WHERE tenant_id IS NOT NULL
    // platform lane (TKT-316ac) — unique(mode, type) WHERE tenant_id IS NULL.
+   // whp_uuid stores the bare 128-bit UUID; the `whp_` prefix is URL grammar
+   // at the route boundary only — never storage, never a string column.
    type WebhookEndpoint struct {
    	bun.BaseModel `bun:"table:public.webhook_endpoints"`
 
    	ID                   string     `bun:"id,pk"`                    // whk_* — this endpoint's own id
-   	TenantID             *uuid.UUID `bun:"tenant_id,nullzero"`
+   	TenantID             *uuid.UUID `bun:"tenant_id,type:uuid,nullzero"`
    	Mode                 string     `bun:"mode,notnull"`           // 'test' | 'live'
    	Type                 string     `bun:"type,notnull"`           // 'stripe' at this cut ('smtp' reserved)
-   	WhpUUID              string     `bun:"whp_uuid,unique,notnull"` // routing hint — never authz
-   	WeID                 string     `bun:"we_id,unique,notnull"`    // Stripe endpoint reference (we_*)
+   	WhpUUID              uuid.UUID  `bun:"whp_uuid,unique,notnull,type:uuid"` // hint — never authz
+   	WeID                 string     `bun:"we_id,unique,notnull"`    // Stripe endpoint ref (we_*), never uuid
    	SecretCiphertext     []byte     `bun:"secret_ciphertext,notnull,type:bytea"` // Transit-wrapped whsec_
    	Kid                  string     `bun:"kid,notnull,type:text"`   // Transit wrap-key id — bookkeeping only
    	ConnectedAccountID   *string    `bun:"connected_account_id,nullzero,unique,type:text"` // D11.7 selector
