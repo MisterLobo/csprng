@@ -63,8 +63,8 @@
 //   from stale bytes.
 //
 // THE FOUR CHECKS
-//   E1 traceability  the message carries a `Refs: TKT-NNN` footer.
-//                     Needs a message.
+//   E1 traceability  the message carries a `Refs: TKT-NNN` or `Refs: ADR-NNN`
+//                     footer. Needs a message.
 //   E2 atomicity     the staged set resolves to at most ONE scope root.
 //                     Needs only the index, so it is EVALUATED in every phase;
 //                     only `--advisory` decides whether a phase blocks on it.
@@ -138,8 +138,12 @@ const OVERRIDE_TOKEN = 'Gate-Override:';
 /** A bare token with no reason is NOT an override: the reason is the audit. */
 const RE_OVERRIDE = /^Gate-Override:[ \t]+(\S.*)$/m;
 
-/** The house commit-message footer; one trailing letter is allowed (219b). */
-const RE_REFS_FOOTER = /^Refs:[ \t]+TKT-[0-9]+[a-z]?[ \t]*$/m;
+/** The house commit-message footer; a lettered subticket suffix of up to 5
+ *  lowercase letters is allowed (`TKT-199abc`, `TKT-199abcde`) — 219b set one
+ *  letter, the numbering contract allows five. Lettered ADR siblings ride the
+ *  same contract (`ADR-041h`, `ADR-022a`) — user ruling 2026-11-19: ADRs are
+ *  Refs-eligible traceability targets, mirroring lettered ticket siblings. */
+const RE_REFS_FOOTER = /^Refs:[ \t]+(?:TKT|ADR)-[0-9]+[a-z]{0,5}[ \t]*$/m;
 
 // ---------------------------------------------------------------------------
 // scope roots
@@ -264,7 +268,7 @@ function evaluate(state, hasMessage) {
   if (!hasMessage) {
     advise(
       'E1-UNEVALUATED',
-      'E1 (the `Refs: TKT-NNN` footer) and E4 (the override) need the ' +
+      'E1 (the `Refs: TKT-NNN`/`ADR-NNN` footer) and E4 (the override) need the ' +
         'commit message, and this run was not given one. A pre-commit hook ' +
         'cannot supply it: git writes COMMIT_EDITMSG in prepare-commit-msg, ' +
         'which runs AFTER pre-commit. Wire the same script into the ' +
@@ -273,10 +277,12 @@ function evaluate(state, hasMessage) {
   } else if (!RE_REFS_FOOTER.test(message)) {
     addFinding(
       'E1',
-      'the commit message carries no `Refs: TKT-NNN` footer. Required form, ' +
-        'on its own line in the message body:\n' +
+      'the commit message carries no `Refs: TKT-NNN` or `Refs: ADR-NNN` ' +
+        'footer. Required form, on its own line in the message body:\n' +
         '         Refs: TKT-NNN\n' +
-        '       It is what makes the commit traceable to the ticket whose ' +
+        '         Refs: ADR-NNN\n' +
+        '   ADRs are traceable targets too (user ruling 2026-11-19). It is ' +
+        'what makes the commit traceable to the ticket or ADR whose ' +
         'scope it belongs to, which is the only attribution left once ' +
         'several lanes share one tree.',
     );
@@ -391,7 +397,7 @@ function checkTable() {
   };
   const rows = [
     ['check', 'name', 'needs', 'verdict'],
-    ['E1', 'traceability (Refs: TKT-NNN)', 'message', verdict('E1')],
+    ['E1', 'traceability (Refs: TKT-NNN or ADR-NNN)', 'message', verdict('E1')],
     ['E2', 'atomicity (single scope root)', 'index', verdict('E2')],
     ['E3', 'blanket-add refusal', 'index', verdict('E3')],
     [
@@ -429,7 +435,7 @@ const USAGE = [
   '  node scripts/gate-atomic-commit.mjs --help',
   '',
   'WHAT IT ENFORCES (fail-CLOSED on a finding, exit 1; see --advisory below):',
-  '  E1 traceability  the message body carries a `Refs: TKT-NNN` footer.',
+  '  E1 traceability  the message body carries a `Refs: TKT-NNN` or `Refs: ADR-NNN` footer.',
   '  E2 atomicity     the staged set resolves to ONE scope root. Generic',
   '                   root function: repo-root files are one root,',
   '                   apps/<app> is one root, docs/<section> is one root,',
@@ -932,6 +938,24 @@ const SELF_TEST_CASES = [
         'stderr does not show the untracked residue the commit passed over',
       );
       return 'exit=1 finding=E3 untracked-residue=1';
+    },
+  },
+  {
+    id: 'AC1-E1-ADR-PASS',
+    what: 'a message carrying a `Refs: ADR-NNN` footer passes E1 (ADR letters ride)',
+    run() {
+      const f = newFixture('e1-adr');
+      fxWrite(f, 'apps/core/a.go', 'package core\n');
+      fxMessage(f, 'feat(core): example\n\nRefs: ADR-041h\n');
+      const r = runGate(f, ['--cwd', f, '--message', MSG_OF(f)]);
+      assert(r.code === 0, `expected exit 0, got ${r.code}: ${r.err}`);
+      fxMessage(f, 'feat(core): example\n\nRefs: ADR-022a\n');
+      const r2 = runGate(f, ['--cwd', f, '--message', MSG_OF(f)]);
+      assert(r2.code === 0, `expected exit 0, got ${r2.code}: ${r2.err}`);
+      fxMessage(f, 'feat(core): example\n\nRefs: ADR-999\n');
+      const r3 = runGate(f, ['--cwd', f, '--message', MSG_OF(f)]);
+      assert(r3.code === 0, `expected exit 0, got ${r3.code}: ${r3.err}`);
+      return 'exit=0 Refs=ADR-041h|ADR-022a|ADR-999';
     },
   },
   {

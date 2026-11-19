@@ -6,7 +6,8 @@
 # reports E1/E4 UNEVALUATED rather than judging stale bytes, and it is why E1
 # was not enforced and E4 had no channel at all until this line landed.
 # Passing `--message "$1"` makes both real: a commit with no `Refs: TKT-NNN`
-# footer is refused, and a genuinely cross-cutting commit waives E1/E2/E3 with
+# or `Refs: ADR-NNN` footer is refused, and a genuinely cross-cutting commit
+# waives E1/E2/E3 with
 # a `Gate-Override: <reason>` line that is greppable in history — instead of
 # reaching for `--no-verify`, which leaves no trace.
 #

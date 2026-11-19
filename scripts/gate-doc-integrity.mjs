@@ -1587,12 +1587,14 @@ function healedBaseline() {
 //
 // WHAT IT MEASURES
 //   Population: every COMMITTED non-merge commit whose message carries a
-//   `Refs: TKT-NNN` footer — the work-carrying commits the commit-time gate
-//   already requires. Read from `git log`, so the uncommitted work of every
-//   parallel lane in this shared tree is out of scope by construction; the
-//   working tree is never consulted for history.
-//   A commit counts COVERED when some session section (a) names its ticket —
-//   a `TKT-NNN` mention or a `Refs:` line in the section body — and (b) carries
+//   `Refs: TKT-NNN` or `Refs: ADR-NNN` footer — the work-carrying commits the
+//   commit-time gate already requires (user ruling 2026-11-19 extends the
+//   Refs targets to ADRs). Read from `git log`, so the uncommitted work of
+//   every parallel lane in this shared tree is out of scope by construction;
+//   the working tree is never consulted for history.
+//   A commit counts COVERED when some session section (a) names its ticket or
+//   ADR — a `TKT-NNN`/`ADR-NNN` mention or a `Refs:` line in the section
+//   body — and (b) carries
 //   a stamp date on or after the commit's date, the weakest honest reading of
 //   "this section could be about that work".
 //
@@ -1609,8 +1611,8 @@ const COVERAGE_COMMIT_SAMPLE = 10;
 /** How many uncovered TICKETS to roll up (highest uncovered count first). */
 const COVERAGE_TICKET_SAMPLE = 10;
 
-const RE_REFS_TICKET = /Refs:\s*(TKT-\d+[a-z]{0,5})/g;
-const RE_TICKET_TOKEN = /TKT-\d+[a-z]{0,5}/g;
+const RE_REFS_TICKET = /Refs:\s*((?:TKT|ADR)-\d+[a-z]{0,5})/g;
+const RE_TICKET_TOKEN = /(?:TKT|ADR)-\d+[a-z]{0,5}/g;
 
 /** Short SHA + ticket + date + subject for every work-carrying commit. */
 function readCommittedRefsCommits() {
@@ -1784,7 +1786,7 @@ function printCoverage(c, out = console.log) {
   }
   out(
     `  population: ${c.commits} committed non-merge commits carrying a ` +
-      `\`Refs: TKT-NNN\` footer, read from \`git log\` (COMMITTED history ` +
+      `\`Refs: TKT-NNN\` or \`Refs: ADR-NNN\` footer, read from \`git log\` (COMMITTED history ` +
       'only — the uncommitted work of parallel lanes in this shared tree is ' +
       'out of scope by construction)',
   );
@@ -2050,7 +2052,7 @@ function parseArgs(argv) {
           '',
           'REPORT-ONLY (cannot block, not a finding class):',
           '  session-log coverage probe (TKT-222) — enumerates committed',
-          '  `Refs: TKT-NNN` commits from `git log` and reports how many have',
+          '  `Refs: TKT-NNN`/`Refs: ADR-NNN` commits from `git log` and reports how many have',
           '  a session section naming the ticket on/after the commit date. It',
           '  states its own blindness in the output: the corpus cannot prove a',
           '  section describes a commit, only that both name the same ticket.',
