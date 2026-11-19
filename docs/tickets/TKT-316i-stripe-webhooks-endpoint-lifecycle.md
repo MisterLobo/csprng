@@ -316,3 +316,11 @@ User ruling 2026-11-19 (verbatim): "**wait defer the discriminator to 041h**" �
 - `EnsureTenantSchema` mints `tenant_{slug}.webhook_events` for post-ruling tenants at provision time; pre-ruling tenants' schema carries nothing dispatched by this ruling; RLS with its own predicate set for the tenant-local carrier; single-column `unique(event_id, mode, lane)` per carrier; caveat pinned for `webhook_carrier = 1` tenants — they continue on `public.webhook_events` forever at this line.
 
 **Supersedes by addition** — nothing, at this cut; the discriminator pin remains law, deferral lands where it was always going to land. No commit at this cut mints the column; `000059` at the successor handles it whole.
+
+## Pin amendment — `public.webhook_events` is the only carrier at this cut and until ADR-041h lands (2026-11-19, verbatim)
+
+User ruling 2026-11-19 (verbatim): "**always public.webhook_events today until 041h lands**".
+
+At this cut and at every headline dispatch between this cut and the ADR-041h commit, `public.webhook_events` is the **sole** event carrier for **both lanes** (tenant-lane with `tenant_id IS NOT NULL`; platform-lane with `tenant_id IS NULL`); the RLS predicate class carries row-class gating exactly as pinned at `000058`'s spec. No `tenant_<slug>.webhook_events` exists at any stage until ADR-041h lands at the successor cut; no row ever moves, no backfill ever runs, no discriminator column ever migrates — until the ADR-041h commit puts `public.tenants.webhook_carrier` in place.
+
+Supersedes nothing — it is a confirmation, not an amendment. It binds: every stage reviewer, every implementer, every venue test between today and ADR-041h's commit.
