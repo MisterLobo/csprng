@@ -299,3 +299,20 @@ User ruling 2026-11-19 (verbatim): "**then in public.tenants add discriminator: 
 - The column's semantics are ATTACHED at this pin: placement resolution for every webhook event carrier (mint/dedup/decrypt/row-key) reads it at each gate; no row carries an unpinned value; the boundary is the merge commit of ADR-041h (successor cut, see `## Deferred row 4`); the split never re-keys an existing tenant's; the pre-ruling class stays at `webhook_carrier=1` until that tenant row is retired.
 
 **Supersedes by addition (never rewritten in place):** `## Deferred row 4` and decision-log row `F-ROUTING-2` — the backfill path is retired by this pin; the discipline "no pre-ruling rows ever migrate; placement is creation-time-bound forever" is the standing rule — deterministic, monotonic, and the support-routing axis for the successor.
+
+## Routing ruling (locked, by addition — 2026-11-19 later) — discriminator deferred to ADR-041h
+
+User ruling 2026-11-19 (verbatim): "**wait defer the discriminator to 041h**" — amends `## Routing ruling (locked, by addition — 2026-11-19 later) — discriminator in `public.tenants`` by addition; the discriminator column does **not** land at this cut, neither at this ticket's migration nor anywhere in `000058_webhook_endpoints`; it rides **ADR-041h** at the successor cut — same cut as the placement amendment, same commit, same review loop.
+
+**At this cut** — pinned unchanged:
+- Placement stays `public.*` for both `webhook_endpoints` and `webhook_events` — single-ledger shape per ADR-041 D10.1; the row-class predicate carries routing; no `tenant_{slug}.webhook_events` exists until ADR-041h's commit lands it.
+- The `public.tenants` discriminator column (`1 = pre-ruling, public carrier`, `2 = post-ruling, tenant-local carrier`) is **not** added at this cut's `public.tenants` migration; nothing about tenants' schema changes at this cut.
+- The routing ruling at `15d36c56` stays pinned as written; the discriminator-in-tenants pin at `4a0d74ee` is **dependency-pinned to ADR-041h's seat at the successor cut** — it activates there, never at `000058`.
+- Verification order unchanged. Hinted-door tenant-lane strict admission unchanged. Platform lane at `/api/v1/webhooks/platform` unchanged; `TKT-316ac` owns it.
+- **No backfill** — per `F-ROUTING-3`; that pin is preserved intact at the successor cut.
+
+**At the successor cut (ADR-041h)** — pinned, owed, dispatch-gated:
+- ADR-041 lettered sibling — adds `webhook_carrier` discriminator to `public.tenants` (working name; dispatch-approved); `NOT NULL`, `DEFAULT 1` for already-existing rows at the ADR-041h commit moment, `DEFAULT 2` at INSERT thereafter; both ruling's minimum.
+- `EnsureTenantSchema` mints `tenant_{slug}.webhook_events` for post-ruling tenants at provision time; pre-ruling tenants' schema carries nothing dispatched by this ruling; RLS with its own predicate set for the tenant-local carrier; single-column `unique(event_id, mode, lane)` per carrier; caveat pinned for `webhook_carrier = 1` tenants — they continue on `public.webhook_events` forever at this line.
+
+**Supersedes by addition** — nothing, at this cut; the discriminator pin remains law, deferral lands where it was always going to land. No commit at this cut mints the column; `000059` at the successor handles it whole.
