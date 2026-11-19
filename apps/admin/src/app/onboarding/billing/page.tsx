@@ -5,7 +5,15 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { JourneyApiError } from '@/lib/tenant-journey/api';
 import { tenantJourneyApi } from '@/lib/bootstrap-tenant-journey/api';
-import { PLAN_OPTIONS, type PlanValue } from '@/lib/tenant-journey/validation';
+import { loadPlanPrices } from '@/lib/plan-prices/source';
+import {
+  classForPlanKey,
+  planKeyForClass,
+  type EnterpriseCadence,
+  type PlanClass,
+  type PlanPriceRow,
+} from './plan-catalog';
+import { PlanCards } from './plan-cards';
 import {
   loadWizardDraft,
   saveWizardDraft,
@@ -22,55 +30,22 @@ import {
   wzBtnPrimary,
   wzBtnSecondary,
   wzHelp,
-  wzPlanCard,
-  wzPlanCards,
-  wzPlanFeature,
-  wzPlanFeatures,
-  wzPlanName,
-  wzPlanPeriod,
-  wzPlanPrice,
 } from '../wizard-ui';
-
-const PLAN_DETAILS: Record<
-  PlanValue,
-  { price: string; period: string; features: string[] }
-> = {
-  Pro: {
-    price: '$99',
-    period: 'per month',
-    features: [
-      'Up to 15 providers',
-      'Premium features',
-      '100GB storage',
-      'Priority support',
-    ],
-  },
-  Scale: {
-    price: '$399',
-    period: 'per month',
-    features: ['Everything in Pro', 'Higher envelopes', 'Priority support'],
-  },
-  Enterprise: {
-    price: 'Custom',
-    period: 'contact us',
-    features: [
-      'Unlimited providers',
-      'All premium features',
-      'Unlimited storage',
-      'SSO + SLA',
-    ],
-  },
-};
 
 function BillingStepInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const slug = searchParams.get('slug') ?? loadWizardDraft()?.slug ?? '';
 
-  const [plan, setPlan] = useState<PlanValue>('Pro');
+  const [planClass, setPlanClass] = useState<PlanClass>('Pro');
+  const [cadence, setCadence] = useState<EnterpriseCadence>('monthly');
+  const [rows, setRows] = useState<PlanPriceRow[]>([]);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const planKey = planKeyForClass(planClass, cadence);
 
   // Prefill the saved selection from the API (no mock data).
   useEffect(() => {
@@ -82,11 +57,12 @@ function BillingStepInner() {
     (async () => {
       try {
         const tenant = await tenantJourneyApi.getTenant(slug);
-        if (
-          !cancelled &&
-          (PLAN_OPTIONS as readonly string[]).includes(tenant.plan)
-        ) {
-          setPlan(tenant.plan as PlanValue);
+        if (!cancelled) {
+          const mapped = classForPlanKey(tenant.plan);
+          if (mapped) {
+            setPlanClass(mapped.planClass);
+            setCadence(mapped.cadence);
+          }
         }
       } catch {
         // Prefill is best-effort; the save path surfaces errors honestly.
@@ -99,18 +75,36 @@ function BillingStepInner() {
     };
   }, [slug]);
 
+  // Read the verified catalogue rows (R18/R19). The read is the load
+  // seam — at this cut it yields zero rows and the rail renders the
+  // honest "not yet reconciled" state; never a Stripe egress, never a
+  // hardcoded price.
+  useEffect(() => {
+    let cancelled = false;
+    loadPlanPrices()
+      .then((loaded) => {
+        if (!cancelled) setRows(loaded);
+      })
+      .catch(() => {
+        if (!cancelled) setLoadFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   async function onContinue() {
     setError(null);
     setSaving(true);
     try {
-      await tenantJourneyApi.patchTenant(slug, { plan });
+      await tenantJourneyApi.patchTenant(slug, { plan: planKey });
       const draft = loadWizardDraft();
       saveWizardDraft({
         slug,
         tenantId: draft?.slug === slug ? draft?.tenantId : undefined,
-        plan,
+        plan: planKey,
       });
-      router.push(`/onboarding/complete?slug=${encodeURIComponent(slug)}`);
+      router.push(`/onboarding/contract?slug=${encodeURIComponent(slug)}`);
     } catch (err) {
       setError(
         err instanceof JourneyApiError && err.isBackendAbsent
@@ -129,7 +123,7 @@ function BillingStepInner() {
       <WizardShell
         activeStep={3}
         title="Choose Your Plan"
-        subtitle="Start free, upgrade as you grow"
+        subtitle="Pick the class that fits — pricing shows once the catalogue reconciles"
       >
         <div className={clsx(wzAlert, wzAlertInfo)} role="status">
           No organization selected yet. Complete step 1 first so the plan
@@ -149,17 +143,22 @@ function BillingStepInner() {
     );
   }
 
-  const details = PLAN_DETAILS[plan];
-
   return (
     <WizardShell
       activeStep={3}
       title="Choose Your Plan"
-      subtitle="Start free, upgrade as you grow"
+      subtitle="Pick the class that fits — pricing shows once the catalogue reconciles"
     >
       {error ? (
         <div className={clsx(wzAlert, wzAlertError)} role="alert">
           {error}
+        </div>
+      ) : null}
+
+      {loadFailed ? (
+        <div className={clsx(wzAlert, wzAlertInfo)} role="status">
+          The catalogue could not load — the plan cards render below with prices
+          pending verification. Nothing is cached or inferred.
         </div>
       ) : null}
 
@@ -169,35 +168,17 @@ function BillingStepInner() {
         </div>
       ) : null}
 
-      <div className={wzPlanCards} role="group" aria-label="Billing plans">
-        {(PLAN_OPTIONS as readonly PlanValue[]).map((option) => {
-          const info = PLAN_DETAILS[option];
-          return (
-            <button
-              key={option}
-              type="button"
-              className={wzPlanCard(plan === option)}
-              aria-pressed={plan === option}
-              onClick={() => setPlan(option)}
-            >
-              <div className={wzPlanName}>{option}</div>
-              <div className={wzPlanPrice}>{info.price}</div>
-              <div className={wzPlanPeriod}>{info.period}</div>
-              <ul className={wzPlanFeatures}>
-                {info.features.map((feature) => (
-                  <li key={feature} className={wzPlanFeature}>
-                    {feature}
-                  </li>
-                ))}
-              </ul>
-            </button>
-          );
-        })}
-      </div>
+      <PlanCards
+        rows={rows}
+        planClass={planClass}
+        cadence={cadence}
+        onSelectClass={setPlanClass}
+        onSelectCadence={setCadence}
+      />
 
       <div className={clsx(wzAlert, wzAlertInfo)} role="note">
-        No charge today — your {plan} ({details.price} {details.period})
-        selection is saved only. Payment capture is out of scope for setup.
+        No charge today — your {planClass} selection is saved only. Payment
+        capture runs at activation, through the ordinary subscription lane.
       </div>
 
       <div className={wzBtnGroup}>
@@ -218,7 +199,7 @@ function BillingStepInner() {
           disabled={saving}
           onClick={() => void onContinue()}
         >
-          {saving ? 'Saving…' : 'Continue to Complete →'}
+          {saving ? 'Saving…' : 'Continue to Contract →'}
         </button>
       </div>
     </WizardShell>
