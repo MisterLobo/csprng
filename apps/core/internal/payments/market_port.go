@@ -218,6 +218,12 @@ type MarketPriceRequest struct {
 	Currency        string
 	Interval        string
 	IdempotencyKey  string
+	// Metadata rides Stripe-side as opaque carrier-routing surface — never
+	// a manifest, never a Stripe consumer of it; the gate reads out the keys
+	// the caller places here. Every key added is load-bearing for tenant
+	// catalogue look-ups (rung_key, snapshot_id); adding more than the pinned
+	// set requires a fresh ruling at this lane.
+	Metadata map[string]string
 }
 
 // MarketArtefactRef carries the opaque provider ref only.
@@ -316,6 +322,7 @@ func (p *MarketCataloguePort) unwrapKey(ctx context.Context, tag string) ([]byte
 	pt, unwrapErr := p.unwrap.UnwrapMarketKey(ctx, p.kid, p.wrapped)
 	verdict := "unwrapped"
 	if unwrapErr != nil {
+		fmt.Printf("UnwrapMarketKey err: %T %v\n", unwrapErr, unwrapErr)
 		verdict = "unwrap-refused"
 	}
 	row := MarketUnwrapAuditRow{
@@ -461,6 +468,7 @@ func (p *MarketCataloguePort) CreatePrice(ctx context.Context, req MarketPriceRe
 		Product:    stripe.String(productRef),
 		Currency:   stripe.String(currency),
 		UnitAmount: stripe.Int64(req.UnitAmountMinor),
+		Metadata:   req.Metadata,
 		Recurring: &stripe.PriceCreateRecurringParams{
 			Interval:      stripe.String(interval),
 			IntervalCount: stripe.Int64(1),
@@ -479,6 +487,21 @@ func (p *MarketCataloguePort) CreatePrice(ctx context.Context, req MarketPriceRe
 	}
 	if created == nil || strings.TrimSpace(created.ID) == "" {
 		return MarketArtefactRef{}, &ArtefactCreateError{Class: ArtefactErrorDeny, Op: "create_price"}
+	}
+	// Post-create default_price binding. The market catalogue at HEAD never
+	// pinned default_price on minted Products; the catalogue has two prices per
+	// rung (monthly/yearly) and Stripe resolves the default via Product.default_price.
+	// Bind the just-minted Price to its Product's default_price here so the human
+	// discovery shape matches the catalogue's first-rung monthly Price. An update
+	// failure fails the atom refuse-class the same as a price-create failure;
+	// never a half-bound success.
+	updateParams := &stripe.ProductUpdateParams{
+		DefaultPrice: stripe.String(created.ID),
+	}
+	updateParams.Params = p.apiParams(key)
+	_, err = client.V1Products.Update(ctx, productRef, updateParams)
+	if err != nil {
+		return MarketArtefactRef{}, marketCreateError("update_product_default_price", err)
 	}
 	return MarketArtefactRef{Ref: created.ID}, nil
 }

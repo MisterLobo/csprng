@@ -996,6 +996,10 @@ func HandleMint(ctx context.Context, deps Deps, msg Message) error {
 				Currency:        t.Currency,
 				Interval:        t.Interval,
 				IdempotencyKey:  idempotencyKeyFor(*t, snapshot),
+				Metadata: map[string]string{
+					"rung_key":    t.RungKey,
+					"snapshot_id": snapshot.String(),
+				},
 			})
 			if callErr != nil {
 				if isDeterministicArtefactError(callErr) {

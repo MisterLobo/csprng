@@ -213,7 +213,7 @@ func TestVenueCompositionMintChain(t *testing.T) {
 
 	// One Transit unwrap + one audit receipt per artefact create call.
 	if len(unwrap.seen) != 5 {
-		t.Fatalf("unwrap calls = %d, want exactly 5 (one per artefact)", len(unwrap.seen))
+		t.Fatalf("unwrap calls = %d, want exactly 5 (one per artefact mint call site)", len(unwrap.seen))
 	}
 	for _, kid := range unwrap.seen {
 		if !strings.HasPrefix(kid, "tenant/") || !strings.Contains(kid, "/kek/market/v1") {
@@ -223,8 +223,10 @@ func TestVenueCompositionMintChain(t *testing.T) {
 	if len(sink.rows) != 5 {
 		t.Fatalf("audit receipts = %d, want exactly 5", len(sink.rows))
 	}
-	if transport.attempts != 5 {
-		t.Fatalf("stub transport attempts = %d, want exactly 5 (2 products + 3 prices)", transport.attempts)
+	// 2 product creates + 3 price creates + 3 product default_price updates
+	// = 8 wire calls (default_price rides same idempotency-key + same resource path).
+	if transport.attempts != 8 {
+		t.Fatalf("stub transport attempts = %d, want exactly 8 (2 products + 3 prices + 3 default_price updates)", transport.attempts)
 	}
 	if len(refusals.tuples) != 0 {
 		t.Fatalf("refusal tuples = %v, want none on the happy path", refusals.tuples)
@@ -246,8 +248,8 @@ func TestVenueCompositionMintChain(t *testing.T) {
 	if !msg2.acked {
 		t.Fatal("dedup_mismatch must ack (deterministic refusal, never redeliver)")
 	}
-	if transport.attempts != 5 {
-		t.Fatalf("transport attempts after refusal = %d, want exactly 5 — zero new artefacts on a scoped refusal class", transport.attempts)
+	if transport.attempts != 8 {
+		t.Fatalf("transport attempts after refusal = %d, want exactly 8 — zero new artefacts on a scoped refusal class", transport.attempts)
 	}
 	if got := refusals.count(ClassDedupMismatch); got != 1 {
 		t.Fatalf("dedup_mismatch refusal count = %d, want exactly 1", got)
