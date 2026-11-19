@@ -39,8 +39,8 @@ func TestRegistrySizes(t *testing.T) {
 	pub := registryTypeSet(t, "PublicModels", PublicModels())
 	ten := registryTypeSet(t, "TenantModels", TenantModels())
 
-	if got := len(pub); got != 19 {
-		t.Errorf("PublicModels() has %d distinct registered type(s), want 19 (TKT-365b/365d/367/316n/316s scope; TKT-316i/000058 added WebhookEndpoint + WebhookEvent)", got)
+	if got := len(pub); got != 20 {
+		t.Errorf("PublicModels() has %d distinct registered type(s), want 20 (TKT-365b/365d/367/316n/316s scope; TKT-316i/000058 added WebhookEndpoint + WebhookEvent; TKT-316z/000059 added PlanPrices — platform-global, never a tenant carrier)", got)
 	}
 	if got := len(ten); got != 32 {
 		t.Errorf("TenantModels() has %d distinct registered type(s), want 32 (TKT-316r/316n/330/103g and the TKT-316r cluster)", got)

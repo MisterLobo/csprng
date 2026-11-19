@@ -215,6 +215,14 @@ func PublicModels() []any {
 		// only by the deploy-time provisioner (TKT-365c). The app
 		// never writes this table.
 		(*PlanManifest)(nil),
+		// TKT-316z (ADR-027a D12 / 2026-11-19 Option B ruling; 000059
+		// pair, same commit): the platform price-price ledger —
+		// platform-global, append-only, verdict-only NULL discipline,
+		// never a tenant carrier, never written by any runtime path
+		// (the billing render is a verified-rows reader only; only the
+		// deploy-time provision-catalog reconcile writes); rows = 0 at
+		// cut; Stripe never crossed at render.
+		(*PlanPrices)(nil),
 		// TKT-316n Stage A (ADR-041f D2 carrier ruling 2026-11-16;
 		// 2026-11-17 type discriminator + 2026-11-17 SUPERSESSION
 		// twelve-row pin): the value-free market-catalogue template

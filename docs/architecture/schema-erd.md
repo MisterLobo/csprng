@@ -1,6 +1,6 @@
 # DB Schema ERD (current, Mermaid)
 
-- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column; refreshed 2026-11-16, TKT-365b/000050 — value-free `public_plans` registry, new entity; refreshed 2026-11-16, TKT-365d/000051 — `public_plan_manifest` carrier, new entity; sentinel rows by migration, verified digests provisioner-only; refreshed 2026-11-17, TKT-316n/000052 — value-free `public_market_template` carrier (twelve ruled seed rows) + `public_mint_outbox` pre-publish carrier (new entities); tenant-schema `tenant_price_changes` (append-only D4 authoring history) + `tenant_mint_dedup_ledger` (mint pre-insert dedup); refreshed 2026-11-17, TKT-316n/000053 — `tenant_price_changes` gains three NULLABLE tenant-business cells (`unit_amount_minor INTEGER`, `currency TEXT`, `interval TEXT`) per the 2026-11-17 Option A user ruling; verdict-only and legacy rows carry NULL forever; refreshed 2026-11-18, TKT-316o/000057 — tenant-schema `tenant_first_admin_passports` + `tenant_first_admin_passport_invites` + `tenant_walk_positions` (durable walk-bound first-admin passport substrate; ADR-004b 2026-11-16 amendments); refreshed 2026-11-19, TKT-316i/000058 — `public_webhook_endpoints` (Transit-ciphered Stripe Webhooks custody record) + `public_webhook_events` (dedup ledger); both FORCE ROW LEVEL SECURITY, USING-only, `app.current_tenant`-first nullif-aware")
+- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column; refreshed 2026-11-16, TKT-365b/000050 — value-free `public_plans` registry, new entity; refreshed 2026-11-16, TKT-365d/000051 — `public_plan_manifest` carrier, new entity; sentinel rows by migration, verified digests provisioner-only; refreshed 2026-11-17, TKT-316n/000052 — value-free `public_market_template` carrier (twelve ruled seed rows) + `public_mint_outbox` pre-publish carrier (new entities); tenant-schema `tenant_price_changes` (append-only D4 authoring history) + `tenant_mint_dedup_ledger` (mint pre-insert dedup); refreshed 2026-11-17, TKT-316n/000053 — `tenant_price_changes` gains three NULLABLE tenant-business cells (`unit_amount_minor INTEGER`, `currency TEXT`, `interval TEXT`) per the 2026-11-17 Option A user ruling; verdict-only and legacy rows carry NULL forever; refreshed 2026-11-18, TKT-316o/000057 — tenant-schema `tenant_first_admin_passports` + `tenant_first_admin_passport_invites` + `tenant_walk_positions` (durable walk-bound first-admin passport substrate; ADR-004b 2026-11-16 amendments); refreshed 2026-11-19, TKT-316i/000058 — `public_webhook_endpoints` (Transit-ciphered Stripe Webhooks custody record) + `public_webhook_events` (dedup ledger); both FORCE ROW LEVEL SECURITY, USING-only, `app.current_tenant`-first nullif-aware; refreshed 2026-11-19, TKT-316z/000059 — `public_plan_prices` platform price ledger (verdict-only NULL envelope, append-only BAR, REVOKE pair; never a tenant carrier; rows = 0 at cut))
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
@@ -196,6 +196,15 @@ erDiagram
         TIMESTAMPTZ checked_at "NULL while sentinel; provisioner verify-time stamp"
         TIMESTAMPTZ expires_at "NULL while sentinel; manifest TTL bound (checked_at + provisioner manifestTTL)"
     }
+    public_plan_prices {
+        TEXT plan_key PK
+        TEXT verdict "NN, CHECK IN ('unverified','verified'); verdict-only lifecycle"
+        TEXT price_id "NULL; Stripe artefact pointer (000051 disposition)"
+        INTEGER unit_amount_minor "NULL exactly while verdict-only"
+        TEXT currency "NULL exactly when unit_amount_minor IS NULL"
+        TEXT interval "NULL CHECK IN ('month','year'); NULL exactly when unit_amount_minor IS NULL"
+        TIMESTAMPTZ created_at "NN, DEFAULT now()"
+    }
     public_market_template {
         TEXT key PK
         TEXT type "NN, CHECK type IN (plan, addon) (000052, TKT-316n); seed rows all type='plan'"
@@ -245,6 +254,7 @@ erDiagram
     public_tenants ||--o{ public_opaque_records : "FK CASCADE, NULL=B1"
     public_tenants ||--o{ public_webhook_endpoints : "logical, no FK, NULL=platform lane"
     public_tenants ||--o{ public_webhook_events : "logical, no FK, NULL=platform lane"
+    public_tenants ||--o| public_plan_prices : "logical, no FK, platform-global; verdict-only rows carry NULL value cells"
     public_users ||--o{ public_opaque_records : "FK SET NULL"
     public_users ||--o{ public_memberships : "logical, no FK"
     public_tenants ||--o{ public_pending_admin_invites : "logical via tenant_slug (no FK, tenant may not exist yet)"
@@ -317,6 +327,22 @@ Notes on the public group:
   (`plan_manifest_expires_at_idx`). The app server never writes this
   table — the boot/readiness gate reads it (`plan_catalog` checker;
   `/readyz` green ≠ checkout allowed).
+- `public_plan_prices` (000059, TKT-316z / ADR-027a D12): the platform
+  price-price ledger, mirroring the 000053 price_changes pattern at
+  platform altitude — append-only (no `UPDATE`/`DELETE` at the
+  application layer; `REVOKE INSERT/UPDATE/DELETE FROM PUBLIC` at the
+  table level), verdict-only NULL discipline (`verdict='unverified'`
+  rows carry NULL `unit_amount_minor`/`currency`/`interval`; the
+  biconditional `plan_prices_verdict_null_envelope` CHECK binds the
+  invariant at DDL), `plan_key` byte-equal to `public.plans`'s four
+  keys (`pro|scale|enterprise-monthly|enterprise-annual`), `price_id`
+  the Stripe artefact pointer via the 000051 disposition. Never a
+  tenant carrier (no tenant-id column anywhere, no RLS by construction,
+  no FK to `public.plans`); rows = 0 at cut; only the deploy-time
+  provision-catalog reconcile is a writer (carrier_unbound at this
+  HEAD — the manifest reconcile rides the same wiring); the wizard's
+  billing rail is a verified-rows reader and never a writer; Stripe is
+  never crossed at render.
 - `public_market_template` (000052, TKT-316n; ADR-041f D2 carrier
   ruling 2026-11-16; `type ∈ {plan, addon}` pinned 2026-11-17
   pre-cut; 2026-11-17 SUPERSESSION pins twelve seed rows): the
