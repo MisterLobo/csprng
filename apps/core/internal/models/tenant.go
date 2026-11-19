@@ -752,8 +752,8 @@ func tenantOrgsTableExists(ctx context.Context, db *bun.DB, schema string) (bool
 func insertTenantSentinelOrgsRow(ctx context.Context, tx bun.Tx, quotedSchema string) error {
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO `+quotedSchema+`."orgs" (id, tenant_id, created_at)
-		SELECT ?::text, '00000000-0000-0000-0000-000000000000'::uuid, now()`,
-		uuid.NewString())
+		VALUES (?, ?::uuid, now())`,
+		uuid.NewString(), uuid.Nil)
 	if err != nil {
 		return fmt.Errorf("mint org-as-tenant sentinel row in %s.orgs: %w", quotedSchema, err)
 	}
