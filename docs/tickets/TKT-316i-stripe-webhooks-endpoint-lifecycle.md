@@ -67,7 +67,7 @@ Supersedes by addition only: the Background "No webhook code exists: no `we_/whp
    	TenantID             *uuid.UUID `bun:"tenant_id,type:uuid,nullzero"`
    	Mode                 string     `bun:"mode,notnull"`           // 'test' | 'live'
    	Type                 string     `bun:"type,notnull"`           // 'stripe' at this cut ('smtp' reserved)
-   	WhpUUID              uuid.UUID  `bun:"whp_uuid,unique,notnull,type:uuid"` // hint — never authz
+   	WhpUUID              uuid.UUID  `bun:"whp_uuid,unique,notnull,type:uuid"` // route hint — app-pre-minted (uuid.New()) before Stripe create; never a DB default
    	WeID                 string     `bun:"we_id,unique,notnull"`    // Stripe endpoint ref (we_*), never uuid
    	SecretCiphertext     []byte     `bun:"secret_ciphertext,notnull,type:bytea"` // Transit-wrapped whsec_
    	Kid                  string     `bun:"kid,notnull,type:text"`   // Transit wrap-key id — bookkeeping only
