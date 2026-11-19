@@ -147,10 +147,10 @@ func TestWebhookEndpointsRLSIsolation(t *testing.T) {
 	// context at this cut.
 	webhookRLSInTenantTx(t, ctx, db, nil, true, func(tx *sql.Tx) {
 		for _, seed := range []struct {
-			whp    uuid.UUID
-			tid    *uuid.UUID
-			weid   string
-			mode   string
+			whp  uuid.UUID
+			tid  *uuid.UUID
+			weid string
+			mode string
 		}{
 			{whpA, &tidA, "we_test_aaa", "test"},
 			{whpB, &tidB, "we_test_bbb", "test"},
