@@ -33,6 +33,7 @@ const (
 	TenantJourneyService_AcceptInvitation_FullMethodName         = "/csprng.tenant.v1.TenantJourneyService/AcceptInvitation"
 	TenantJourneyService_DeclineInvitation_FullMethodName        = "/csprng.tenant.v1.TenantJourneyService/DeclineInvitation"
 	TenantJourneyService_CreatePaymentSetupIntent_FullMethodName = "/csprng.tenant.v1.TenantJourneyService/CreatePaymentSetupIntent"
+	TenantJourneyService_SavePaymentMethod_FullMethodName        = "/csprng.tenant.v1.TenantJourneyService/SavePaymentMethod"
 	TenantJourneyService_ValidateBootstrap_FullMethodName        = "/csprng.tenant.v1.TenantJourneyService/ValidateBootstrap"
 )
 
@@ -131,6 +132,7 @@ type TenantJourneyServiceClient interface {
 	// payload-carried end to end, never into Stripe metadata, never a log
 	// line. The pm id is never echoed, logged or audited anywhere. Mesh-internal
 	// ops→core hop.
+	SavePaymentMethod(ctx context.Context, in *SavePaymentMethodRequest, opts ...grpc.CallOption) (*SavePaymentMethodResponse, error)
 	// TKT-316z (ADR-027a D3 / F-SUB-RPC): read-only verify of the
 	// bootstrap credential riding `authorization: Bearer …` gRPC metadata —
 	// NEVER a proto message field, never a claims payload, never a
@@ -293,6 +295,16 @@ func (c *tenantJourneyServiceClient) CreatePaymentSetupIntent(ctx context.Contex
 	return out, nil
 }
 
+func (c *tenantJourneyServiceClient) SavePaymentMethod(ctx context.Context, in *SavePaymentMethodRequest, opts ...grpc.CallOption) (*SavePaymentMethodResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SavePaymentMethodResponse)
+	err := c.cc.Invoke(ctx, TenantJourneyService_SavePaymentMethod_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *tenantJourneyServiceClient) ValidateBootstrap(ctx context.Context, in *ValidateBootstrapRequest, opts ...grpc.CallOption) (*ValidateBootstrapResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ValidateBootstrapResponse)
@@ -398,6 +410,7 @@ type TenantJourneyServiceServer interface {
 	// payload-carried end to end, never into Stripe metadata, never a log
 	// line. The pm id is never echoed, logged or audited anywhere. Mesh-internal
 	// ops→core hop.
+	SavePaymentMethod(context.Context, *SavePaymentMethodRequest) (*SavePaymentMethodResponse, error)
 	// TKT-316z (ADR-027a D3 / F-SUB-RPC): read-only verify of the
 	// bootstrap credential riding `authorization: Bearer …` gRPC metadata —
 	// NEVER a proto message field, never a claims payload, never a
@@ -461,6 +474,9 @@ func (UnimplementedTenantJourneyServiceServer) DeclineInvitation(context.Context
 }
 func (UnimplementedTenantJourneyServiceServer) CreatePaymentSetupIntent(context.Context, *CreatePaymentSetupIntentRequest) (*CreatePaymentSetupIntentResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreatePaymentSetupIntent not implemented")
+}
+func (UnimplementedTenantJourneyServiceServer) SavePaymentMethod(context.Context, *SavePaymentMethodRequest) (*SavePaymentMethodResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SavePaymentMethod not implemented")
 }
 func (UnimplementedTenantJourneyServiceServer) ValidateBootstrap(context.Context, *ValidateBootstrapRequest) (*ValidateBootstrapResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ValidateBootstrap not implemented")
@@ -738,6 +754,24 @@ func _TenantJourneyService_CreatePaymentSetupIntent_Handler(srv interface{}, ctx
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TenantJourneyService_SavePaymentMethod_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SavePaymentMethodRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantJourneyServiceServer).SavePaymentMethod(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantJourneyService_SavePaymentMethod_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantJourneyServiceServer).SavePaymentMethod(ctx, req.(*SavePaymentMethodRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _TenantJourneyService_ValidateBootstrap_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ValidateBootstrapRequest)
 	if err := dec(in); err != nil {
@@ -818,6 +852,10 @@ var TenantJourneyService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CreatePaymentSetupIntent",
 			Handler:    _TenantJourneyService_CreatePaymentSetupIntent_Handler,
+		},
+		{
+			MethodName: "SavePaymentMethod",
+			Handler:    _TenantJourneyService_SavePaymentMethod_Handler,
 		},
 		{
 			MethodName: "ValidateBootstrap",

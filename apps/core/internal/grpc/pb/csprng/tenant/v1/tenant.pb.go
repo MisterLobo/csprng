@@ -2459,7 +2459,7 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"!TENANT_STATUS_PROVISIONING_FAILED\x10\x04\x12\x1b\n" +
 	"\x17TENANT_STATUS_SUSPENDED\x10\x05\x12\x19\n" +
 	"\x15TENANT_STATUS_DELETED\x10\x06\x12\x1b\n" +
-	"\x17TENANT_STATUS_ABANDONED\x10\a2\x8e\f\n" +
+	"\x17TENANT_STATUS_ABANDONED\x10\a2\xfc\f\n" +
 	"\x14TenantJourneyService\x12`\n" +
 	"\rSlugAvailable\x12&.csprng.tenant.v1.SlugAvailableRequest\x1a'.csprng.tenant.v1.SlugAvailableResponse\x12]\n" +
 	"\fCreateTenant\x12%.csprng.tenant.v1.CreateTenantRequest\x1a&.csprng.tenant.v1.CreateTenantResponse\x12T\n" +
@@ -2475,6 +2475,7 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x10AcceptInvitation\x12).csprng.tenant.v1.AcceptInvitationRequest\x1a*.csprng.tenant.v1.AcceptInvitationResponse\x12l\n" +
 	"\x11DeclineInvitation\x12*.csprng.tenant.v1.DeclineInvitationRequest\x1a+.csprng.tenant.v1.DeclineInvitationResponse\x12\x81\x01\n" +
 	"\x18CreatePaymentSetupIntent\x121.csprng.tenant.v1.CreatePaymentSetupIntentRequest\x1a2.csprng.tenant.v1.CreatePaymentSetupIntentResponse\x12l\n" +
+	"\x11SavePaymentMethod\x12*.csprng.tenant.v1.SavePaymentMethodRequest\x1a+.csprng.tenant.v1.SavePaymentMethodResponse\x12l\n" +
 	"\x11ValidateBootstrap\x12*.csprng.tenant.v1.ValidateBootstrapRequest\x1a+.csprng.tenant.v1.ValidateBootstrapResponseB\xc8\x01\n" +
 	"\x14com.csprng.tenant.v1B\vTenantProtoP\x01ZAgithub.com/csprng/core/internal/grpc/pb/csprng/tenant/v1;tenantv1\xa2\x02\x03CTX\xaa\x02\x10Csprng.Tenant.V1\xca\x02\x10Csprng\\Tenant\\V1\xe2\x02\x1cCsprng\\Tenant\\V1\\GPBMetadata\xea\x02\x12Csprng::Tenant::V1b\x06proto3"
 
@@ -2565,24 +2566,26 @@ var file_csprng_tenant_v1_tenant_proto_depIdxs = []int32{
 	27, // 29: csprng.tenant.v1.TenantJourneyService.AcceptInvitation:input_type -> csprng.tenant.v1.AcceptInvitationRequest
 	29, // 30: csprng.tenant.v1.TenantJourneyService.DeclineInvitation:input_type -> csprng.tenant.v1.DeclineInvitationRequest
 	31, // 31: csprng.tenant.v1.TenantJourneyService.CreatePaymentSetupIntent:input_type -> csprng.tenant.v1.CreatePaymentSetupIntentRequest
-	35, // 32: csprng.tenant.v1.TenantJourneyService.ValidateBootstrap:input_type -> csprng.tenant.v1.ValidateBootstrapRequest
-	5,  // 33: csprng.tenant.v1.TenantJourneyService.SlugAvailable:output_type -> csprng.tenant.v1.SlugAvailableResponse
-	7,  // 34: csprng.tenant.v1.TenantJourneyService.CreateTenant:output_type -> csprng.tenant.v1.CreateTenantResponse
-	9,  // 35: csprng.tenant.v1.TenantJourneyService.GetTenant:output_type -> csprng.tenant.v1.GetTenantResponse
-	11, // 36: csprng.tenant.v1.TenantJourneyService.PatchTenant:output_type -> csprng.tenant.v1.PatchTenantResponse
-	13, // 37: csprng.tenant.v1.TenantJourneyService.GetStatus:output_type -> csprng.tenant.v1.GetStatusResponse
-	15, // 38: csprng.tenant.v1.TenantJourneyService.Complete:output_type -> csprng.tenant.v1.CompleteResponse
-	17, // 39: csprng.tenant.v1.TenantJourneyService.Retry:output_type -> csprng.tenant.v1.RetryResponse
-	19, // 40: csprng.tenant.v1.TenantJourneyService.CreateInvitation:output_type -> csprng.tenant.v1.CreateInvitationResponse
-	21, // 41: csprng.tenant.v1.TenantJourneyService.ListInvitations:output_type -> csprng.tenant.v1.ListInvitationsResponse
-	23, // 42: csprng.tenant.v1.TenantJourneyService.ResolvePendingInvite:output_type -> csprng.tenant.v1.ResolvePendingInviteResponse
-	26, // 43: csprng.tenant.v1.TenantJourneyService.GetPendingAdminInvites:output_type -> csprng.tenant.v1.GetPendingAdminInvitesResponse
-	28, // 44: csprng.tenant.v1.TenantJourneyService.AcceptInvitation:output_type -> csprng.tenant.v1.AcceptInvitationResponse
-	30, // 45: csprng.tenant.v1.TenantJourneyService.DeclineInvitation:output_type -> csprng.tenant.v1.DeclineInvitationResponse
-	32, // 46: csprng.tenant.v1.TenantJourneyService.CreatePaymentSetupIntent:output_type -> csprng.tenant.v1.CreatePaymentSetupIntentResponse
-	36, // 47: csprng.tenant.v1.TenantJourneyService.ValidateBootstrap:output_type -> csprng.tenant.v1.ValidateBootstrapResponse
-	33, // [33:48] is the sub-list for method output_type
-	18, // [18:33] is the sub-list for method input_type
+	33, // 32: csprng.tenant.v1.TenantJourneyService.SavePaymentMethod:input_type -> csprng.tenant.v1.SavePaymentMethodRequest
+	35, // 33: csprng.tenant.v1.TenantJourneyService.ValidateBootstrap:input_type -> csprng.tenant.v1.ValidateBootstrapRequest
+	5,  // 34: csprng.tenant.v1.TenantJourneyService.SlugAvailable:output_type -> csprng.tenant.v1.SlugAvailableResponse
+	7,  // 35: csprng.tenant.v1.TenantJourneyService.CreateTenant:output_type -> csprng.tenant.v1.CreateTenantResponse
+	9,  // 36: csprng.tenant.v1.TenantJourneyService.GetTenant:output_type -> csprng.tenant.v1.GetTenantResponse
+	11, // 37: csprng.tenant.v1.TenantJourneyService.PatchTenant:output_type -> csprng.tenant.v1.PatchTenantResponse
+	13, // 38: csprng.tenant.v1.TenantJourneyService.GetStatus:output_type -> csprng.tenant.v1.GetStatusResponse
+	15, // 39: csprng.tenant.v1.TenantJourneyService.Complete:output_type -> csprng.tenant.v1.CompleteResponse
+	17, // 40: csprng.tenant.v1.TenantJourneyService.Retry:output_type -> csprng.tenant.v1.RetryResponse
+	19, // 41: csprng.tenant.v1.TenantJourneyService.CreateInvitation:output_type -> csprng.tenant.v1.CreateInvitationResponse
+	21, // 42: csprng.tenant.v1.TenantJourneyService.ListInvitations:output_type -> csprng.tenant.v1.ListInvitationsResponse
+	23, // 43: csprng.tenant.v1.TenantJourneyService.ResolvePendingInvite:output_type -> csprng.tenant.v1.ResolvePendingInviteResponse
+	26, // 44: csprng.tenant.v1.TenantJourneyService.GetPendingAdminInvites:output_type -> csprng.tenant.v1.GetPendingAdminInvitesResponse
+	28, // 45: csprng.tenant.v1.TenantJourneyService.AcceptInvitation:output_type -> csprng.tenant.v1.AcceptInvitationResponse
+	30, // 46: csprng.tenant.v1.TenantJourneyService.DeclineInvitation:output_type -> csprng.tenant.v1.DeclineInvitationResponse
+	32, // 47: csprng.tenant.v1.TenantJourneyService.CreatePaymentSetupIntent:output_type -> csprng.tenant.v1.CreatePaymentSetupIntentResponse
+	34, // 48: csprng.tenant.v1.TenantJourneyService.SavePaymentMethod:output_type -> csprng.tenant.v1.SavePaymentMethodResponse
+	36, // 49: csprng.tenant.v1.TenantJourneyService.ValidateBootstrap:output_type -> csprng.tenant.v1.ValidateBootstrapResponse
+	34, // [34:50] is the sub-list for method output_type
+	18, // [18:34] is the sub-list for method input_type
 	18, // [18:18] is the sub-list for extension type_name
 	18, // [18:18] is the sub-list for extension extendee
 	0,  // [0:18] is the sub-list for field type_name

@@ -109,6 +109,8 @@ service TenantJourneyService {
   // payload-carried end to end, never into Stripe metadata, never a log
   // line. The pm id is never echoed, logged or audited anywhere. Mesh-internal
   // ops→core hop.
+  rpc SavePaymentMethod(SavePaymentMethodRequest) returns (SavePaymentMethodResponse);
+
   // TKT-316z (ADR-027a D3 / F-SUB-RPC): read-only verify of the
   // bootstrap credential riding `authorization: Bearer …` gRPC metadata —
   // NEVER a proto message field, never a claims payload, never a
