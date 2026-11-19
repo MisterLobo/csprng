@@ -109,7 +109,18 @@ service TenantJourneyService {
   // payload-carried end to end, never into Stripe metadata, never a log
   // line. The pm id is never echoed, logged or audited anywhere. Mesh-internal
   // ops→core hop.
-  rpc SavePaymentMethod(SavePaymentMethodRequest) returns (SavePaymentMethodResponse);
+  // TKT-316z (ADR-027a D3 / F-SUB-RPC): read-only verify of the
+  // bootstrap credential riding `authorization: Bearer …` gRPC metadata —
+  // NEVER a proto message field, never a claims payload, never a
+  // signature field. Empty request; response carries exactly the five
+  // fields {subject, jti, bound_tenant_id, expiry_unix, issued_at_unix}.
+  // Max 5s caller-side deadline, no retries, registry-wired fail-closed.
+  // Every non-parse outcome denies with Unauthenticated (the one
+  // envelope; no discrimination between malformed, expired, revoked,
+  // wrong-audience, or B2-shaped material). Mesh-internal ops→core hop;
+  // the B1 bootstrap class only — a B2-pattern credential never
+  // validates on this path and is refused wholesale (R15).
+  rpc ValidateBootstrap(ValidateBootstrapRequest) returns (ValidateBootstrapResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -438,4 +449,25 @@ message SavePaymentMethodRequest {
 
 message SavePaymentMethodResponse {
   bool saved = 1;
+}
+
+// ---------------------------------------------------------------------------
+// ValidateBootstrap (TKT-316z / ADR-027a D3, F-SUB-RPC) — the ops→core
+// bound-row admit carrier. Empty request. The bootstrap bearer rides
+// `authorization: Bearer …` gRPC metadata exactly like every other RPC on
+// this service; the response carries the validated credential's five
+// pinned fields and nothing else — never the raw credential, never the
+// claims payload, never a signature field, never a purpose.
+// ---------------------------------------------------------------------------
+
+message ValidateBootstrapRequest {}
+
+message ValidateBootstrapResponse {
+  string subject = 1;
+  string jti = 2;
+  // The tenant the credential is bound to, or empty for an unbound
+  // (pre-create) credential.
+  string bound_tenant_id = 3;
+  int64 expiry_unix = 4;
+  int64 issued_at_unix = 5;
 }

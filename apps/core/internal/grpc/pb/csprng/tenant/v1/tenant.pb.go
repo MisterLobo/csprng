@@ -2165,6 +2165,120 @@ func (x *SavePaymentMethodResponse) GetSaved() bool {
 	return false
 }
 
+type ValidateBootstrapRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ValidateBootstrapRequest) Reset() {
+	*x = ValidateBootstrapRequest{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValidateBootstrapRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValidateBootstrapRequest) ProtoMessage() {}
+
+func (x *ValidateBootstrapRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValidateBootstrapRequest.ProtoReflect.Descriptor instead.
+func (*ValidateBootstrapRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{34}
+}
+
+type ValidateBootstrapResponse struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Subject string                 `protobuf:"bytes,1,opt,name=subject,proto3" json:"subject,omitempty"`
+	Jti     string                 `protobuf:"bytes,2,opt,name=jti,proto3" json:"jti,omitempty"`
+	// The tenant the credential is bound to, or empty for an unbound
+	// (pre-create) credential.
+	BoundTenantId string `protobuf:"bytes,3,opt,name=bound_tenant_id,json=boundTenantId,proto3" json:"bound_tenant_id,omitempty"`
+	ExpiryUnix    int64  `protobuf:"varint,4,opt,name=expiry_unix,json=expiryUnix,proto3" json:"expiry_unix,omitempty"`
+	IssuedAtUnix  int64  `protobuf:"varint,5,opt,name=issued_at_unix,json=issuedAtUnix,proto3" json:"issued_at_unix,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ValidateBootstrapResponse) Reset() {
+	*x = ValidateBootstrapResponse{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValidateBootstrapResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValidateBootstrapResponse) ProtoMessage() {}
+
+func (x *ValidateBootstrapResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValidateBootstrapResponse.ProtoReflect.Descriptor instead.
+func (*ValidateBootstrapResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *ValidateBootstrapResponse) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *ValidateBootstrapResponse) GetJti() string {
+	if x != nil {
+		return x.Jti
+	}
+	return ""
+}
+
+func (x *ValidateBootstrapResponse) GetBoundTenantId() string {
+	if x != nil {
+		return x.BoundTenantId
+	}
+	return ""
+}
+
+func (x *ValidateBootstrapResponse) GetExpiryUnix() int64 {
+	if x != nil {
+		return x.ExpiryUnix
+	}
+	return 0
+}
+
+func (x *ValidateBootstrapResponse) GetIssuedAtUnix() int64 {
+	if x != nil {
+		return x.IssuedAtUnix
+	}
+	return 0
+}
+
 var File_csprng_tenant_v1_tenant_proto protoreflect.FileDescriptor
 
 const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
@@ -2328,7 +2442,15 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x0fidempotency_key\x18\x03 \x01(\tH\x00R\x0eidempotencyKey\x88\x01\x01B\x12\n" +
 	"\x10_idempotency_key\"1\n" +
 	"\x19SavePaymentMethodResponse\x12\x14\n" +
-	"\x05saved\x18\x01 \x01(\bR\x05saved*\x89\x02\n" +
+	"\x05saved\x18\x01 \x01(\bR\x05saved\"\x1a\n" +
+	"\x18ValidateBootstrapRequest\"\xb6\x01\n" +
+	"\x19ValidateBootstrapResponse\x12\x18\n" +
+	"\asubject\x18\x01 \x01(\tR\asubject\x12\x10\n" +
+	"\x03jti\x18\x02 \x01(\tR\x03jti\x12&\n" +
+	"\x0fbound_tenant_id\x18\x03 \x01(\tR\rboundTenantId\x12\x1f\n" +
+	"\vexpiry_unix\x18\x04 \x01(\x03R\n" +
+	"expiryUnix\x12$\n" +
+	"\x0eissued_at_unix\x18\x05 \x01(\x03R\fissuedAtUnix*\x89\x02\n" +
 	"\fTenantStatus\x12\x1d\n" +
 	"\x19TENANT_STATUS_UNSPECIFIED\x10\x00\x12$\n" +
 	" TENANT_STATUS_WIZARD_IN_PROGRESS\x10\x01\x12\x1e\n" +
@@ -2353,7 +2475,7 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x10AcceptInvitation\x12).csprng.tenant.v1.AcceptInvitationRequest\x1a*.csprng.tenant.v1.AcceptInvitationResponse\x12l\n" +
 	"\x11DeclineInvitation\x12*.csprng.tenant.v1.DeclineInvitationRequest\x1a+.csprng.tenant.v1.DeclineInvitationResponse\x12\x81\x01\n" +
 	"\x18CreatePaymentSetupIntent\x121.csprng.tenant.v1.CreatePaymentSetupIntentRequest\x1a2.csprng.tenant.v1.CreatePaymentSetupIntentResponse\x12l\n" +
-	"\x11SavePaymentMethod\x12*.csprng.tenant.v1.SavePaymentMethodRequest\x1a+.csprng.tenant.v1.SavePaymentMethodResponseB\xc8\x01\n" +
+	"\x11ValidateBootstrap\x12*.csprng.tenant.v1.ValidateBootstrapRequest\x1a+.csprng.tenant.v1.ValidateBootstrapResponseB\xc8\x01\n" +
 	"\x14com.csprng.tenant.v1B\vTenantProtoP\x01ZAgithub.com/csprng/core/internal/grpc/pb/csprng/tenant/v1;tenantv1\xa2\x02\x03CTX\xaa\x02\x10Csprng.Tenant.V1\xca\x02\x10Csprng\\Tenant\\V1\xe2\x02\x1cCsprng\\Tenant\\V1\\GPBMetadata\xea\x02\x12Csprng::Tenant::V1b\x06proto3"
 
 var (
@@ -2369,7 +2491,7 @@ func file_csprng_tenant_v1_tenant_proto_rawDescGZIP() []byte {
 }
 
 var file_csprng_tenant_v1_tenant_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_csprng_tenant_v1_tenant_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_csprng_tenant_v1_tenant_proto_msgTypes = make([]protoimpl.MessageInfo, 36)
 var file_csprng_tenant_v1_tenant_proto_goTypes = []any{
 	(TenantStatus)(0),                        // 0: csprng.tenant.v1.TenantStatus
 	(*TenantDetail)(nil),                     // 1: csprng.tenant.v1.TenantDetail
@@ -2406,15 +2528,17 @@ var file_csprng_tenant_v1_tenant_proto_goTypes = []any{
 	(*CreatePaymentSetupIntentResponse)(nil), // 32: csprng.tenant.v1.CreatePaymentSetupIntentResponse
 	(*SavePaymentMethodRequest)(nil),         // 33: csprng.tenant.v1.SavePaymentMethodRequest
 	(*SavePaymentMethodResponse)(nil),        // 34: csprng.tenant.v1.SavePaymentMethodResponse
-	(*timestamppb.Timestamp)(nil),            // 35: google.protobuf.Timestamp
+	(*ValidateBootstrapRequest)(nil),         // 35: csprng.tenant.v1.ValidateBootstrapRequest
+	(*ValidateBootstrapResponse)(nil),        // 36: csprng.tenant.v1.ValidateBootstrapResponse
+	(*timestamppb.Timestamp)(nil),            // 37: google.protobuf.Timestamp
 }
 var file_csprng_tenant_v1_tenant_proto_depIdxs = []int32{
 	0,  // 0: csprng.tenant.v1.TenantDetail.status:type_name -> csprng.tenant.v1.TenantStatus
-	35, // 1: csprng.tenant.v1.TenantDetail.created_at:type_name -> google.protobuf.Timestamp
-	35, // 2: csprng.tenant.v1.TenantDetail.updated_at:type_name -> google.protobuf.Timestamp
-	35, // 3: csprng.tenant.v1.InvitationView.expires_at:type_name -> google.protobuf.Timestamp
-	35, // 4: csprng.tenant.v1.InvitationView.created_at:type_name -> google.protobuf.Timestamp
-	35, // 5: csprng.tenant.v1.SlugAvailableResponse.reserved_until:type_name -> google.protobuf.Timestamp
+	37, // 1: csprng.tenant.v1.TenantDetail.created_at:type_name -> google.protobuf.Timestamp
+	37, // 2: csprng.tenant.v1.TenantDetail.updated_at:type_name -> google.protobuf.Timestamp
+	37, // 3: csprng.tenant.v1.InvitationView.expires_at:type_name -> google.protobuf.Timestamp
+	37, // 4: csprng.tenant.v1.InvitationView.created_at:type_name -> google.protobuf.Timestamp
+	37, // 5: csprng.tenant.v1.SlugAvailableResponse.reserved_until:type_name -> google.protobuf.Timestamp
 	0,  // 6: csprng.tenant.v1.CreateTenantResponse.status:type_name -> csprng.tenant.v1.TenantStatus
 	1,  // 7: csprng.tenant.v1.GetTenantResponse.tenant:type_name -> csprng.tenant.v1.TenantDetail
 	1,  // 8: csprng.tenant.v1.PatchTenantResponse.tenant:type_name -> csprng.tenant.v1.TenantDetail
@@ -2424,8 +2548,8 @@ var file_csprng_tenant_v1_tenant_proto_depIdxs = []int32{
 	0,  // 12: csprng.tenant.v1.RetryResponse.status:type_name -> csprng.tenant.v1.TenantStatus
 	3,  // 13: csprng.tenant.v1.CreateInvitationResponse.invitation:type_name -> csprng.tenant.v1.InvitationView
 	3,  // 14: csprng.tenant.v1.ListInvitationsResponse.invitations:type_name -> csprng.tenant.v1.InvitationView
-	35, // 15: csprng.tenant.v1.ResolvePendingInviteResponse.expires_at:type_name -> google.protobuf.Timestamp
-	35, // 16: csprng.tenant.v1.PendingAdminInvite.expires_at:type_name -> google.protobuf.Timestamp
+	37, // 15: csprng.tenant.v1.ResolvePendingInviteResponse.expires_at:type_name -> google.protobuf.Timestamp
+	37, // 16: csprng.tenant.v1.PendingAdminInvite.expires_at:type_name -> google.protobuf.Timestamp
 	25, // 17: csprng.tenant.v1.GetPendingAdminInvitesResponse.invites:type_name -> csprng.tenant.v1.PendingAdminInvite
 	4,  // 18: csprng.tenant.v1.TenantJourneyService.SlugAvailable:input_type -> csprng.tenant.v1.SlugAvailableRequest
 	6,  // 19: csprng.tenant.v1.TenantJourneyService.CreateTenant:input_type -> csprng.tenant.v1.CreateTenantRequest
@@ -2441,7 +2565,7 @@ var file_csprng_tenant_v1_tenant_proto_depIdxs = []int32{
 	27, // 29: csprng.tenant.v1.TenantJourneyService.AcceptInvitation:input_type -> csprng.tenant.v1.AcceptInvitationRequest
 	29, // 30: csprng.tenant.v1.TenantJourneyService.DeclineInvitation:input_type -> csprng.tenant.v1.DeclineInvitationRequest
 	31, // 31: csprng.tenant.v1.TenantJourneyService.CreatePaymentSetupIntent:input_type -> csprng.tenant.v1.CreatePaymentSetupIntentRequest
-	33, // 32: csprng.tenant.v1.TenantJourneyService.SavePaymentMethod:input_type -> csprng.tenant.v1.SavePaymentMethodRequest
+	35, // 32: csprng.tenant.v1.TenantJourneyService.ValidateBootstrap:input_type -> csprng.tenant.v1.ValidateBootstrapRequest
 	5,  // 33: csprng.tenant.v1.TenantJourneyService.SlugAvailable:output_type -> csprng.tenant.v1.SlugAvailableResponse
 	7,  // 34: csprng.tenant.v1.TenantJourneyService.CreateTenant:output_type -> csprng.tenant.v1.CreateTenantResponse
 	9,  // 35: csprng.tenant.v1.TenantJourneyService.GetTenant:output_type -> csprng.tenant.v1.GetTenantResponse
@@ -2456,7 +2580,7 @@ var file_csprng_tenant_v1_tenant_proto_depIdxs = []int32{
 	28, // 44: csprng.tenant.v1.TenantJourneyService.AcceptInvitation:output_type -> csprng.tenant.v1.AcceptInvitationResponse
 	30, // 45: csprng.tenant.v1.TenantJourneyService.DeclineInvitation:output_type -> csprng.tenant.v1.DeclineInvitationResponse
 	32, // 46: csprng.tenant.v1.TenantJourneyService.CreatePaymentSetupIntent:output_type -> csprng.tenant.v1.CreatePaymentSetupIntentResponse
-	34, // 47: csprng.tenant.v1.TenantJourneyService.SavePaymentMethod:output_type -> csprng.tenant.v1.SavePaymentMethodResponse
+	36, // 47: csprng.tenant.v1.TenantJourneyService.ValidateBootstrap:output_type -> csprng.tenant.v1.ValidateBootstrapResponse
 	33, // [33:48] is the sub-list for method output_type
 	18, // [18:33] is the sub-list for method input_type
 	18, // [18:18] is the sub-list for extension type_name
@@ -2479,7 +2603,7 @@ func file_csprng_tenant_v1_tenant_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_csprng_tenant_v1_tenant_proto_rawDesc), len(file_csprng_tenant_v1_tenant_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   34,
+			NumMessages:   36,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

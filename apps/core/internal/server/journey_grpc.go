@@ -934,6 +934,43 @@ func (s *JourneyGRPCServer) SavePaymentMethod(ctx context.Context, req *tenantv1
 	return &tenantv1.SavePaymentMethodResponse{Saved: out.Saved}, nil
 }
 
+// ValidateBootstrap (TKT-316z / ADR-027a D3, F-SUB-RPC) implements the
+// read-only verify the ops edge calls at its own-row admit seam. Empty
+// request — the bootstrap bearer rides `authorization: Bearer …` gRPC
+// metadata exactly as every other RPC on this service. The response
+// carries exactly the five pinned fields; it never carries the raw
+// credential, the claims payload, or a signature field.
+//
+// Fail-closed on every path (AC4): absent/malformed bearer, parse
+// denial, expired or revoked credential, registry lookup failure —
+// all map to Unauthenticated with the one undiscriminated envelope.
+// The B1 bootstrap class is the only class that can validate on this
+// path (R15): a B2-pattern credential never parses here and is refused
+// wholesale — this RPC mints no tenant-scope admission anywhere.
+func (s *JourneyGRPCServer) ValidateBootstrap(ctx context.Context, req *tenantv1.ValidateBootstrapRequest) (*tenantv1.ValidateBootstrapResponse, error) {
+	if s == nil || s.Svc == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	_ = req // empty request by contract — never inspected
+	raw := journeyBearerFromMetadata(ctx)
+	if raw == "" {
+		return nil, status.Error(codes.Unauthenticated, "unauthorized: bootstrap credential required")
+	}
+	sess, err := authz.ValidateBootstrapCredential(raw, s.Bootstrap, s.Svc.Registry)
+	if err != nil {
+		authLogWarn("journey grpc: ValidateBootstrap denied",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, status.Error(codes.Unauthenticated, "unauthorized: invalid or expired credential")
+	}
+	return &tenantv1.ValidateBootstrapResponse{
+		Subject:       sess.Subject,
+		Jti:           sess.JTI,
+		BoundTenantId: sess.BoundTenantID,
+		ExpiryUnix:    sess.Expiry,
+		IssuedAtUnix:  sess.IssuedAt,
+	}, nil
+}
+
 func (s *JourneyGRPCServer) GetStatus(ctx context.Context, req *tenantv1.GetStatusRequest) (*tenantv1.GetStatusResponse, error) {
 	slug := ""
 	if req != nil {
