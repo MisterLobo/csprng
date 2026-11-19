@@ -130,6 +130,7 @@ public sealed class BootstrapOriginScopedTests : IClassFixture<WebApplicationFac
                 name = "Acme",
                 slug = "acme-admit-orphan",
                 admin_email = "admin@acme.example",
+                @class = 1,
             });
             var response = await client.SendAsync(request);
             Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -163,6 +164,7 @@ public sealed class BootstrapOriginScopedTests : IClassFixture<WebApplicationFac
                 name = "Acme",
                 slug = "acme-admit-csrf",
                 admin_email = "admin@acme.example",
+                @class = 1,
             });
             var response = await client.SendAsync(request);
             Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -288,6 +290,143 @@ public sealed class BootstrapOriginScopedTests : IClassFixture<WebApplicationFac
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.DoesNotContain(_stub.Calls, c => c.Method == "CreatePaymentSetupIntent");
         Console.WriteLine($"Passed {nameof(TenantOrigin_BootstrapDeny_CsrfStillCheckedOutsideAdmitSet)}");
+    }
+
+    // ---------- SaaS-lane admit pins (F-DISPATCH-2) ----------
+
+    [Fact]
+    public async Task TenantOrigin_CreateClassless_RefusedByteIdentical404()
+    {
+        // A tenant-origin bootstrap-bearer create without `class`
+        // refuses byte-identically 404 — zero backend calls.
+        ResetBoundOwnRow();
+        _stub.BootstrapBoundTenantId = ""; // orphan
+        try
+        {
+            var before = _stub.Calls.Count;
+            using var client = CreateEdgeClient();
+            var request = WithCsrf(
+                CreateRequest(HttpMethod.Post, "/v1/tenants", TenantHost),
+                AdminSurfaceOrigin.Tenant);
+            request.Content = JsonContent.Create(new
+            {
+                name = "Acme",
+                slug = "acme-classpin-missing",
+                admin_email = "admin@acme.example",
+            });
+            var response = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.Equal(TenantJourneyService.Generic404Body, body);
+            Assert.Empty(CallsSince(_stub, before));
+        }
+        finally
+        {
+            ResetBoundOwnRow();
+        }
+        Console.WriteLine($"Passed {nameof(TenantOrigin_CreateClassless_RefusedByteIdentical404)}");
+    }
+
+    [Fact]
+    public async Task TenantOrigin_CreateClassOutOfRange_RefusedByteIdentical404()
+    {
+        // class=3 (or anything outside {1,2}) refuses byte-identically
+        // 404 — never a discriminating refusal, zero backend calls.
+        ResetBoundOwnRow();
+        _stub.BootstrapBoundTenantId = ""; // orphan
+        try
+        {
+            var before = _stub.Calls.Count;
+            using var client = CreateEdgeClient();
+            var request = WithCsrf(
+                CreateRequest(HttpMethod.Post, "/v1/tenants", TenantHost),
+                AdminSurfaceOrigin.Tenant);
+            request.Content = JsonContent.Create(new
+            {
+                name = "Acme",
+                slug = "acme-classpin-range",
+                admin_email = "admin@acme.example",
+                @class = 3,
+            });
+            var response = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.Equal(TenantJourneyService.Generic404Body, body);
+            Assert.Empty(CallsSince(_stub, before));
+        }
+        finally
+        {
+            ResetBoundOwnRow();
+        }
+        Console.WriteLine($"Passed {nameof(TenantOrigin_CreateClassOutOfRange_RefusedByteIdentical404)}");
+    }
+
+    [Fact]
+    public async Task TenantOrigin_CreatePlanOutOfCatalogue_RefusedByteIdentical404()
+    {
+        // A present plan outside {pro, scale, enterprise-monthly,
+        // enterprise-annual} refuses byte-identically 404.
+        ResetBoundOwnRow();
+        _stub.BootstrapBoundTenantId = ""; // orphan
+        try
+        {
+            var before = _stub.Calls.Count;
+            using var client = CreateEdgeClient();
+            var request = WithCsrf(
+                CreateRequest(HttpMethod.Post, "/v1/tenants", TenantHost),
+                AdminSurfaceOrigin.Tenant);
+            request.Content = JsonContent.Create(new
+            {
+                name = "Acme",
+                slug = "acme-planpin-range",
+                admin_email = "admin@acme.example",
+                @class = 2,
+                plan = "gold",
+            });
+            var response = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.Equal(TenantJourneyService.Generic404Body, body);
+            Assert.Empty(CallsSince(_stub, before));
+        }
+        finally
+        {
+            ResetBoundOwnRow();
+        }
+        Console.WriteLine($"Passed {nameof(TenantOrigin_CreatePlanOutOfCatalogue_RefusedByteIdentical404)}");
+    }
+
+    [Fact]
+    public async Task TenantOrigin_CreateAdmitsPinnedValues()
+    {
+        // The pin admits the lane's own creates: class ∈ {1,2} present,
+        // plan absent (binds at billing) — 201 as before.
+        ResetBoundOwnRow();
+        _stub.BootstrapBoundTenantId = ""; // orphan
+        try
+        {
+            var before = _stub.Calls.Count;
+            using var client = CreateEdgeClient();
+            var request = WithCsrf(
+                CreateRequest(HttpMethod.Post, "/v1/tenants", TenantHost),
+                AdminSurfaceOrigin.Tenant);
+            request.Content = JsonContent.Create(new
+            {
+                name = "Acme",
+                slug = "acme-pinadmitted",
+                admin_email = "admin@acme.example",
+                @class = 2,
+            });
+            var response = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            var calls = CallsSince(_stub, before);
+            Assert.Contains(calls, c => c.Method == "CreateTenant");
+        }
+        finally
+        {
+            ResetBoundOwnRow();
+        }
+        Console.WriteLine($"Passed {nameof(TenantOrigin_CreateAdmitsPinnedValues)}");
     }
 
     // ---------- operator origin — the exemption is intact ----------

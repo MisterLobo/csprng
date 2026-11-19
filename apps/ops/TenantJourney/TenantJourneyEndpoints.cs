@@ -339,6 +339,24 @@ public static class TenantJourneyEndpoints
         {
             return Fail(failure ?? new ValidationFailure("validation_failed", "request body must be an object"), ctx.RequestId, StatusCodes.Status400BadRequest);
         }
+        // TKT-316z — the SaaS-lane admit pins (F-DISPATCH-2, admit-time
+        // bound, lane-scoped to the tenant-origin bootstrap-bearer leg):
+        // a missing/invalid class, or a present-invalid plan, refuses
+        // byte-identically 404 — never a discriminating refusal, never
+        // reached by the operator leg or shared path (D14).
+        var tenantBootstrapLeg = false;
+        var pinOptions = context.RequestServices?.GetService<AdminEdgeOptions>();
+        if (pinOptions is not null
+            && AdminSurfaceOrigins.ForHost(context.Request.Host.Host, pinOptions) == AdminSurfaceOrigin.Tenant
+            && AdminEdgeHttp.HasBootstrapBearer(context))
+        {
+            tenantBootstrapLeg = true;
+        }
+        if (tenantBootstrapLeg
+            && TenantJourneyValidators.ValidateSaaSLaneCreatePins(body.Value) is not null)
+        {
+            return Generic404();
+        }
         // TKT-316z / ADR-027a D1 row 1 + D3 — the orphan-authorized
         // route: the founder leg admits an unbound credential here and
         // nowhere else (byte-identical 404 on deny); the operator leg

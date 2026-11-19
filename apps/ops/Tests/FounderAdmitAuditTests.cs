@@ -156,6 +156,7 @@ public sealed class FounderAdmitAuditTests : IClassFixture<WebApplicationFactory
                 name = "Acme",
                 slug = "acme-founder-audit",
                 admin_email = "admin@acme.example",
+                @class = 1,
             });
             var response = await client.SendAsync(request);
             Assert.Equal(HttpStatusCode.Created, response.StatusCode);

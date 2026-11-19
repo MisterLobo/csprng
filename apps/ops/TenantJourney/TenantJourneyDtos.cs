@@ -75,7 +75,13 @@ public sealed record CreateTenantRequest(
     [property: JsonPropertyName("industry"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Industry,
     [property: JsonPropertyName("timezone"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Timezone,
     [property: JsonPropertyName("currency"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Currency,
-    [property: JsonPropertyName("website"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Website);
+    [property: JsonPropertyName("website"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Website,
+    // TKT-316z — the ruling-A class pin and the plan pin, carried by the
+    // SaaS-lane wizard body (discarded at the boundary at this cut:
+    // there is no wire carrier into core yet; the edge admit enforces
+    // presence/shape only — F-DISPATCH-2).
+    [property: JsonPropertyName("class"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Class = null,
+    [property: JsonPropertyName("plan"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Plan = null);
 
 /// <summary>POST /v1/tenants → 201.</summary>
 public sealed record CreateTenantResponse(
@@ -266,7 +272,52 @@ public static class TenantJourneyValidators
             Industry: GetStringNull(body, "industry"),
             Timezone: GetStringNull(body, "timezone"),
             Currency: GetStringNull(body, "currency"),
-            Website: GetStringNull(body, "website"));
+            Website: GetStringNull(body, "website"),
+            Class: GetNumberNull(body, "class"),
+            Plan: GetStringNull(body, "plan"));
+        return null;
+    }
+
+    /// <summary>
+    /// TKT-316z — the SaaS-lane (tenant-bootstrap) create admission pins
+    /// (user ruling 2026-11-19, F-DISPATCH-2, "admit-time bound"): the
+    /// admission refuses byte-identically 404 on a missing or invalid
+    /// <c>class</c> (<c>1 = tenant-as-org</c>, <c>2 =
+    /// tenant-market-operator</c> — never NULL, never a third value,
+    /// never a default); a present <c>plan</c> must be one of
+    /// <c>{pro, scale, enterprise-monthly, enterprise-annual}</c>
+    /// (byte-404 otherwise). A missing <c>plan</c> is tolerated — D14:
+    /// the plan binds at the billing step's PATCH, not at create. This
+    /// check is additive to the frozen contract: the caller passes only
+    /// when the request is the tenant-origin bootstrap-bearer leg; every
+    /// other caller (operator origin, cross-lane, absent markers) is
+    /// outside the pin.
+    /// </summary>
+    public static ValidationFailure? ValidateSaaSLaneCreatePins(JsonElement body)
+    {
+        if (body.ValueKind != JsonValueKind.Object)
+        {
+            return new ValidationFailure("validation_failed", "request body must be an object");
+        }
+        if (!body.TryGetProperty("class", out var classElement)
+            || classElement.ValueKind != JsonValueKind.Number
+            || !classElement.TryGetInt32(out var tenantClass)
+            || (tenantClass != 1 && tenantClass != 2))
+        {
+            return new ValidationFailure("class_not_pinned", "class must be 1 (tenant-as-org) or 2 (tenant-market-operator)");
+        }
+        if (body.TryGetProperty("plan", out var planElement)
+            && planElement.ValueKind != JsonValueKind.Null)
+        {
+            if (planElement.ValueKind != JsonValueKind.String)
+            {
+                return new ValidationFailure("plan_not_pinned", "plan must be a string");
+            }
+            if (planElement.GetString() is not ("pro" or "scale" or "enterprise-monthly" or "enterprise-annual"))
+            {
+                return new ValidationFailure("plan_not_pinned", "plan must be one of {pro, scale, enterprise-monthly, enterprise-annual}");
+            }
+        }
         return null;
     }
 
@@ -496,5 +547,13 @@ public static class TenantJourneyValidators
     private static string? GetStringNull(JsonElement body, string name) =>
         body.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString()
+            : null;
+
+    /// <summary>Optional integer member; null when absent, wrong-kinded, or out of int32 range (malformed pins refuse at the seam).</summary>
+    private static int? GetNumberNull(JsonElement body, string name) =>
+        body.TryGetProperty(name, out var value)
+            && value.ValueKind == JsonValueKind.Number
+            && value.TryGetInt32(out var number)
+            ? number
             : null;
 }
