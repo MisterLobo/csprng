@@ -50,7 +50,37 @@ Supersedes by addition only: the Background "No webhook code exists: no `we_/whp
 
 ## Implementation details
 
-1. New public-schema table `webhook_endpoints` (NOT tenant-schema resident — tenant binding is nullable column so platform-lane endpoints live together): columns = `id text primary key` (the `whk_...`), `tenant_id uuid nullable`, `mode text notnull (`'test'|'live'`)`, `type text notnull (`'stripe'|'smtp'`)`, `whp_uuid unique`, `secret_ciphertext bytea notnull`, `endpoint_hint text`, `active_status text notnull (`'disabled'|'test_only'|'live'`)`, `configuration_version bigint notnull default 1`, `created_at timestamptz notnull default now()`, `updated_at timestamptz notnull default now()`, `retire_after timestamptz nullable`. `unique(mode, type, lane_scope)`-style partial unique index: `unique(mode, type, tenant_id) where tenant_id is not null` and `unique(mode, type) where tenant_id is null`.
+1. New public-schema table `webhook_endpoints` (NOT tenant-schema resident — tenant binding is nullable column so platform-lane endpoints live together):
+
+   ```go
+   // Bun binding — table public.webhook_endpoints. Tenant-lane rows carry
+   // tenant_id; platform-lane rows carry NULL (migration lives at TKT-316ac).
+   // Uniques (F-13/F-19/F-FOLD pins): tenant lane —
+   //   unique(mode, type, tenant_id) WHERE tenant_id IS NOT NULL
+   // platform lane (TKT-316ac) — unique(mode, type) WHERE tenant_id IS NULL.
+   type WebhookEndpoint struct {
+   	bun.BaseModel `bun:"table:public.webhook_endpoints"`
+
+   	ID                   string     `bun:"id,pk"`                    // whk_* — this endpoint's own id
+   	TenantID             *uuid.UUID `bun:"tenant_id,nullzero"`
+   	Mode                 string     `bun:"mode,notnull"`           // 'test' | 'live'
+   	Type                 string     `bun:"type,notnull"`           // 'stripe' at this cut ('smtp' reserved)
+   	WhpUUID              string     `bun:"whp_uuid,unique,notnull"` // routing hint — never authz
+   	WeID                 string     `bun:"we_id,unique,notnull"`    // Stripe endpoint reference (we_*)
+   	SecretCiphertext     []byte     `bun:"secret_ciphertext,notnull,type:bytea"` // Transit-wrapped whsec_
+   	Kid                  string     `bun:"kid,notnull,type:text"`   // Transit wrap-key id — bookkeeping only
+   	ConnectedAccountID   *string    `bun:"connected_account_id,nullzero,unique,type:text"` // D11.7 selector
+   	EndpointHint         string     `bun:"endpoint_hint,notnull"`    // display-only; mask-only; never joins
+   	ActiveStatus         string     `bun:"active_status,notnull"`    // 'disabled' | 'test_only' | 'live'
+   	EventCount           int64      `bun:"event_count,notnull,default:0"`
+   	ConfigurationVersion int64      `bun:"configuration_version,notnull,default:1"`
+   	CreatedAt            time.Time  `bun:"created_at,notnull,default:now()"`
+   	UpdatedAt            time.Time  `bun:"updated_at,notnull,default:now()"`
+   	RetireAfter          *time.Time `bun:"retire_after,nullzero"`
+   }
+   ```
+
+   `unique(mode, type, tenant_id) where tenant_id is not null` and `unique(mode, type) where tenant_id is null` — one formula, pinned in-migration; whp_uuid/we_id unique as shown.
 2. Wire-anchor paths: NO new gateway anchor added in this slice; verification is ingress-side in the existing `tenant-accept`/`tenant-journey` path. The route is `…/v1/webhooks/stripe/<whp_uuid>`; ops verifies (`whsec_…` cipher decoded through Transit inside the consumer) then beats the event to core's consumer seam.
 3. Consumer signature shape: `VerifyStripeSignature(rawBody []byte, whsec string, timestamp int64) error` — unit test with bare `whsec_test_...` vectors.
 4. Event dedup: `webhook_events` row with `tenant_id uuid nullable`, `event_id text notnull unique`, `event_type text notnull`, `raw_hash text notnull`, `received_at timestamptz now()`; `STRIPE_EVENTS_BOUNCE=in-process` env (NOT `db-persisted`) for test-mode speed.
