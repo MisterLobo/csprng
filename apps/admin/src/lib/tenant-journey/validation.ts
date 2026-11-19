@@ -95,6 +95,8 @@ export function isValidWebsite(website: string): boolean {
   }
 }
 
+export type TenantClassValue = 1 | 2;
+
 export interface OrgFormValues {
   name: string;
   slug: string;
@@ -103,6 +105,8 @@ export interface OrgFormValues {
   timezone: string;
   currency: string;
   website: string;
+  /** TKT-316z — the ruling-A class pin; required on the SaaS lane (the edge refuses its absence). */
+  tenantClass?: TenantClassValue | null;
 }
 
 export type OrgFormErrors = Partial<Record<keyof OrgFormValues, string>>;
@@ -133,6 +137,10 @@ export function validateOrgForm(values: OrgFormValues): OrgFormErrors {
   if (values.website.trim().length > 0 && !isValidWebsite(values.website)) {
     errors.website =
       'Enter a valid http(s) URL, e.g. https://acmetutoring.com.';
+  }
+  if (values.tenantClass !== 1 && values.tenantClass !== 2) {
+    errors.tenantClass =
+      'Choose whether this tenant is a tenant-as-org (1) or a tenant-market-operator (2).';
   }
   return errors;
 }

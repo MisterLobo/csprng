@@ -12,6 +12,7 @@ import {
   suggestSlug,
   validateOrgForm,
   type OrgFormErrors,
+  type TenantClassValue,
 } from '@/lib/tenant-journey/validation';
 import {
   saveWizardDraft,
@@ -92,6 +93,7 @@ export default function OrganizationStep() {
   const [timezone, setTimezone] = useState('America/New_York');
   const [currency, setCurrency] = useState('USD');
   const [website, setWebsite] = useState('');
+  const [tenantClass, setTenantClass] = useState<TenantClassValue | null>(null);
   const [errors, setErrors] = useState<OrgFormErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -179,6 +181,7 @@ export default function OrganizationStep() {
       timezone,
       currency,
       website,
+      tenantClass,
     });
     setErrors(fieldErrors);
     if (Object.keys(fieldErrors).length > 0) return;
@@ -201,6 +204,7 @@ export default function OrganizationStep() {
           timezone,
           currency,
           ...(website.trim().length > 0 ? { website: website.trim() } : {}),
+          ...(tenantClass !== null ? { class: tenantClass } : {}),
         },
         {
           idempotencyKey: stableIdempotencyKey(normalizedSlug, 'create'),
@@ -383,6 +387,40 @@ export default function OrganizationStep() {
               </button>
             ))}
           </div>
+        </div>
+
+        <div className={wzField}>
+          <label className={wzLabel} htmlFor="tenant-class">
+            Tenant class
+          </label>
+          <select
+            id="tenant-class"
+            className={clsx(wzInput, errors.tenantClass && wzInputInvalid)}
+            value={tenantClass === null ? '' : String(tenantClass)}
+            onChange={(e) => {
+              const next = e.target.value;
+              setTenantClass(next === '1' ? 1 : next === '2' ? 2 : null);
+            }}
+            aria-invalid={Boolean(errors.tenantClass)}
+            aria-describedby="tenant-class-help tenant-class-error"
+          >
+            <option value="">Choose…</option>
+            <option value="1">
+              Tenant-as-org — you operate one organization
+            </option>
+            <option value="2">
+              Tenant-market-operator — you operate a marketplace of providers
+            </option>
+          </select>
+          <div id="tenant-class-help" className={wzHelp}>
+            The pin is made at creation — one lane, one mutual-exclusion:
+            exactly one of these can describe this tenant.
+          </div>
+          {errors.tenantClass ? (
+            <div id="tenant-class-error" className={wzFieldError} role="alert">
+              {errors.tenantClass}
+            </div>
+          ) : null}
         </div>
 
         <div className={wzRow}>

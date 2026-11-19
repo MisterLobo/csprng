@@ -65,10 +65,26 @@ describe('validateOrgForm', () => {
     timezone: 'America/New_York',
     currency: 'USD',
     website: 'https://acmetutoring.com',
+    tenantClass: 1,
   };
 
   it('passes a complete form', () => {
     expect(validateOrgForm(valid)).toEqual({});
+  });
+
+  it('requires the ruling-A class pin (1 or 2)', () => {
+    expect(
+      validateOrgForm({ ...valid, tenantClass: undefined }).tenantClass,
+    ).toBeDefined();
+    expect(
+      validateOrgForm({ ...valid, tenantClass: 3 }).tenantClass,
+    ).toBeDefined();
+    expect(
+      validateOrgForm({ ...valid, tenantClass: 1 }).tenantClass,
+    ).toBeUndefined();
+    expect(
+      validateOrgForm({ ...valid, tenantClass: 2 }).tenantClass,
+    ).toBeUndefined();
   });
 
   it('rejects invalid inputs field-by-field (negative path)', () => {

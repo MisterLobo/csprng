@@ -52,6 +52,10 @@ export interface CreateTenantRequest {
   timezone?: string;
   currency?: string;
   website?: string;
+  /** TKT-316z — the ruling-A class pin (1 = tenant-as-org, 2 = tenant-market-operator).
+   *  Carried by the SaaS-lane wizard only; the edge refuses the pin if it is absent or
+   *  invalid on the bootstrap leg at this cut (AC22/F-DISPATCH-2). */
+  class?: 1 | 2;
 }
 
 export interface CreateTenantResponse {
