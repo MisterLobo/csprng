@@ -27,6 +27,9 @@ managed:
     - file_option: go_package
       value: github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1;tenantv1
       path: csprng/tenant/v1/tenant.proto
+    - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/webhook/v1;webhookv1
+      path: csprng/webhook/v1/webhook.proto
     # TKT-051a D22: availability v1 package
     - file_option: go_package
       value: github.com/csprng/core/internal/grpc/pb/csprng/availability/v1;availabilityv1
@@ -54,6 +57,10 @@ managed:
     - file_option: go_package
       value: github.com/csprng/core/internal/grpc/pb/csprng/search/v1;searchv1
       path: csprng/search/v1/search.proto
+    # TKT-051a D22: provider v1 package
+    - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/provider/v1;providerv1
+      path: csprng/provider/v1/provider.proto
     # TKT-316o: passport v1 package (PassportService — the ops edge has no DB access)
     - file_option: go_package
       value: github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1;tenantv1

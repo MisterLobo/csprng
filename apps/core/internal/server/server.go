@@ -32,6 +32,8 @@ import (
 	providerv1 "github.com/csprng/core/internal/grpc/pb/csprng/provider/v1"
 	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
+
+	webhookv1 "github.com/csprng/core/internal/grpc/pb/csprng/webhook/v1"
 	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
 	"github.com/csprng/core/internal/journey"
 	"github.com/csprng/core/internal/models"
@@ -1280,15 +1282,6 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// boundary. No auth routes remain on HTTP; /healthz, /readyz,
 	// /metrics stay unauthenticated for probe tooling.
 
-	// TKT-316i (S2): the Stripe Webhooks ingress on core's
-	// mesh-internal HTTP port — the gateway (never the public edge of
-	// any other port) forwards raw bytes unparsed to this exact path.
-	// Fails closed when any seam is absent: every delivery answers with
-	// the byte-identical uniform refusal class (R2); there is no 404
-	// shape anywhere under the path family.
-	webhookIngress := buildWebhookIngress(serverDB, deps)
-	registerWebhookRoutes(app, webhookIngress)
-
 	fiberHandler := adaptor.FiberApp(app)
 	otelHandler := otelhttp.NewMiddleware("csprng-core")(fiberHandler)
 
@@ -1542,6 +1535,8 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// in-memory fallback (M-Record-Side ruling).
 	passportStore := passport.NewStore(serverDB, log)
 	tenantv1.RegisterPassportServiceServer(grpcServer, &PassportGRPCServer{Store: passportStore, Logger: log})
+	webhookIngress := buildWebhookIngress(serverDB, deps)
+	webhookv1.RegisterWebhookIngressServiceServer(grpcServer, &WebhookIngressGRPCServer{Ingress: webhookIngress})
 
 	// TKT-316n Stage C-2a: CatalogAdminService
 	// (csprng.catalog_admin.v1) on :50051, mesh-internal only (same

@@ -7,7 +7,7 @@ package payments
 //
 //   1. Lane comes from the edge-set X-Webhook-Lane header ONLY (never
 //      from client input); only "tenant" is admitted at this cut.
-//   2. Raw-body bound: 64 KiB enforced on the raw bytes pre-parse
+//   2. Raw-body bound: 256 KiB enforced on the raw bytes pre-parse
 //      (defense in depth; the gateway enforces it first).
 //   3. Stripe-Signature header parsed for (t, v1…).
 //   4. Candidate selection (S-6/R13): the path hint selects the
@@ -56,8 +56,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// WebhookMaxBodyBytes is the pinned raw-body bound (R3; 64 KiB).
-const WebhookMaxBodyBytes = 64 * 1024
+// WebhookMaxBodyBytes is the pinned raw-body bound (R3; 256 KiB; re-pinned 2026-11-19 by user ruling).
+const WebhookMaxBodyBytes = 256 * 1024
 
 // UniformRefusalStatusCode / UniformRefusalBody are the single minted
 // refusal class. Every pre-application failure returns exactly these
