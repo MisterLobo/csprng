@@ -2,7 +2,7 @@
 
 # ADR-027a: Tenant Onboarding Journey (TOJ) — the admin-surface SaaS bootstrap on the tenant origin
 
-- **Status:** reviewed
+- **Status:** accepted
 - **Tags:** architecture, security, backend
 - **Date:** 2026-11-19
 - **Linked ticket:** filed by addition of this ADR's revision cycle; the consuming implementation ticket is [TKT-316z — SaaS-lane admit-and-walk](../tickets/TKT-316z-saas-lane-admit-and-walk.md) (`draft` at HEAD `56da68ec`; dispatch owed to the user at this cut). The earlier form of this row ("named follower…") is superseded by addition at 2026-11-19T16:47 — the consuming ticket named explicitly; defer dispatched still pending.
@@ -243,7 +243,7 @@ Introduced by user rulings 2026-11-19: "contract signing step" and "checkbox tha
 - D11 pinned at the wizard's walk — page renders after `team`, before `complete`.
 - The byte binds TRUE only through the own-row own-bound admit (SaaS lane callable at this step); FALSE until any of the above; never TRUE after FALSE once TRUE.
 - `/complete` refuses byte-identically 404 on FALSE; admits at 202 on TRUE with the repinning re-checked.
-- `contract_settled` is the only carrier — never a sibling (no `contract_v2`, no `contract_text_id`); never on the FA side; the FA walk carries its own pass-through rules under ADR-027 D8 and any.sibling.
+- `contract_settled` is the only carrier — never a sibling (no `contract_v2`, no `contract_text_id`); never on the FA side; the FA walk carries its own pass-through rules under ADR-027 D8 and this sibling ADR.
 - D11 rides the same own-row VH the `complete` admit uses; never a second round-trip; never a second gate.
 
 ### D12 — `public.plan_prices` carrier pinned at this ADR's consuming build (amendment by addition; this lane cuts the one permitted migration; render never crosses Stripe; first_invoice never pinned here)
@@ -400,6 +400,8 @@ The admit defines one explicit class at which the perimeter allows through one c
 
 | 2026-11-19 | **Re-review owed at the resulting HEAD; this revision is not `reviewed`, not `accepted`; no promotion act is taken by the author** | The third-pass verdict (security, REQUEST-CHANGES at 45b1c1e1 — grade B on its half, floor B− clears on substance while blocking findings stood, now folded by addition above) is folded at the nearest clause; per the review loop, both lanes must re-review at the resulting HEAD. backend-lead has not yet re-reviewed any of the third-pass fold (its third-pass verdict was rendered at 85d413ce; the 45b1c1e1 fold was dispatched to security only this round) — its re-review is dispatched at the resulting HEAD together with security's. | Dispatching backend-lead at 45b1c1e1 before this fold (rejected — one loop, at one HEAD, no stale-review lanes); declaring the fold complete without evidence (rejected — the gate is a review, not a feeling). |
 
+| 2026-11-19 | **F-CORR-R10 — line 272 false attribution superseded by addition: the sentinel `id` (TEXT PRIMARY KEY) carrier convention is pinned at the consuming build's dispatch, never at this ADR — no open question exists anywhere for it today** | backend-lead re-review (2026-11-19, verdict ACCEPT at `c31708e1`, non-blocking `PROPAGATE`) verified line 272's claim that the convention is "recorded as an open question in TKT-316z" is false at this HEAD — the ticket's only open question is the class-enforcement seam (`TKT-316z:230`). Line 272's sentence is superseded on the record by this row: the convention (NULL-free, never `'00000000-0000-0000-0000-000000000000'`-joined, never backfilled) is to be pinned by the two halves in the loop at the consuming build's dispatch (`TKT-316z`), with backend-lead in the loop, or an explicit ruling goes there — never invented incrementally. No other reviewed byte is changed; acceptance obligations from both halves at this HEAD are satisfied by addition | Keeping the false row citation (rejected — its carrier exists nowhere; acceptance must not carry an unowned pin); editing line 272 in place (rejected — reviewed-stage ADRs amend by addition only); cutting a new ticket for the convention (rejected — it belongs to the consuming build's dispatch loop, already named) |
+
 ## References
 
 - [ADR-027](./ADR-027-b1-admin-surface-separation.md) — accepted; D8 two-origin separation; D4 admin-side REST API home.
@@ -461,8 +463,12 @@ Review-loop gates (enumerated, binding): two halves re-read → floor `B−` →
 
 | 2026-11-19 | Supervisor (author) | amendment by addition — re-review owed at the resulting HEAD; promotion is the user's alone | F-AMEND row in the Decision log records the fold of D7–D12 (tenant-class discriminant, orgs sentinel-atomicity, B1-staff-only, Enterprise cadence pair, contract byte, `public.plan_prices`); no rule is weakened; no byte is moved vs the pre-amendment text; both halves ACCEPT review-outstanding obligations re-run at this HEAD; the rubric table's pre-fold caption stands with the addition note at `## Review rubric` — status `reviewed` at this commit only by the pre-fold state; the honest label is "reviewed-at-the-last-graded-HEAD" until re-review completes |
 
+| 2026-11-19 | security | **ACCEPT — isolation/exposure half, overall B+; house floor B− cleared** | Round-6 at HEAD `c31708e1`; all D-row anchors re-verified by execution at this HEAD; D13/D14 carrier work tree-true (`service.go:528/576-577/567`; `provisioner.go:409-420/502`; `tenant.go:611/697-698`; `orgs.go:51-53`; `000042:80/83`); two non-blocking EXPRESS (D7 read with D14 only — NULL-admitting CHECK; D11 write-path pinned at consuming ticket) and two non-blocking STALE (Exposure class enumeration not re-enumerated; `## Deferred` not extended to D7–D14) recorded by addition at this cut; verdict rides `## Review record` per protocol. acceptance refused by this half. |
+| 2026-11-19 | backend-lead | **ACCEPT — buildability half, overall B+; floor B− respected** | Fourth-pass at HEAD `c31708e1`; anchors re-verified exact; D13/D14 expressible/reachable at HEAD; PROPAGATE `TKT-316z:230` CHECK-true; the one `line 272` false attribution folded by `F-CORR-R10` at this cut; the one drafting artifact at `line 246` completed by addition at this cut; D14 NULL-legacy-signifier to land inside the consuming build's tenant-class migration only; both halves ACCEPT at this same HEAD. acceptance remains user-only at this cut. |
+
 ## Acceptance
 
 | Date | Actor | Action |
 |------|-------|--------|
 | (pending) | user | Acceptance is the user's act (`reviewed` → `accepted` is user-only, per `docs/adr/README.md`). No agent sets `accepted` on this ADR. |
+| 2026-11-19 | user | **ACCEPTED — user ruling at HEAD `c31708e1`** ("then accept ADR-027a", verbatim 2026-11-19; supersedes the (pending) row above by addition) | Both halves ACCEPT at HEAD `c31708e1` — security (round 6, B+) and backend-lead (fourth pass, B+), overall B+, house floor B− respected; two must-hold cut-time folds landed by addition at this commit (line 246 token completion; `F-CORR-R10` supersedes line 272's false attribution); gates PASS (`gate-doc-integrity` REGRESSION=0; `gate-adr-review-integrity` clean at staged); Status flip `reviewed` → `accepted` in this same commit; acceptance obligations owed to the consuming build remain where they are pinned (D7 read with D14 only — NULL-admitting tenant-class CHECK; D13 carrier = schema-creation transaction, fail-closed `provisioning_failed`; D11 honored on the same `GetTenantAsync` read with TRUE↔FALSE negative tests; D12 sole `000058_plan_prices` migration, NULL-envelope, render-greps clean; D1 nine-route frozen set unwidened; D9 B2 wholesale `BootstrapOriginScopedTests` re-pin; `Plan:\"starter\"` hardcode dies at AC22); `apps/web/src/app/onboarding/*` and the frozen lanes untouched at every phase of this cut. |
