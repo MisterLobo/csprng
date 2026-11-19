@@ -210,6 +210,14 @@ public static class TenantJourneyEndpoints
     /// Operator origin → operator-allowlist identity; tenant origin →
     /// founder tenant-scope identity. Fire-and-forget (the sink never
     /// throws into the act's outcome).
+    ///
+    /// TKT-316z / ADR-027a D5 — the founder (bootstrap-bearer) rides
+    /// <c>Items[BootstrapSessionItemKey]</c>: a sessionless request
+    /// admitted at the D3 seam emits exactly one handler row carrying
+    /// <c>founder</c> identity class, the SHA-256 bearer digest (never
+    /// the raw bearer, never a role), and the same binding/authorizer/
+    /// verdict trio as the gate row. The session-bound path is unchanged
+    /// at every byte (no <c>authorizer</c> field, ever).
     /// </summary>
     private static void Audit(
         HttpContext context,
@@ -226,6 +234,24 @@ public static class TenantJourneyEndpoints
         var session = SessionOf(context);
         if (session is null)
         {
+            // TKT-316z — the founder rides the bootstrap carrier: one
+            // handler row per admitted request, never a double-write of
+            // the gate row (the gate row lands pre-forward at the D3
+            // seam; this handler row lands post-forward). Requests with
+            // neither a session nor an admit carrier are not attributed
+            // (the null-session early return stays).
+            var founder = AdminTenantScope.FounderOf(context);
+            if (founder is null)
+            {
+                return;
+            }
+            audit.Record(new AdminJourneyAuditRecord(
+                DateTimeOffset.UtcNow,
+                origin.Value,
+                AdminJourneyAuditIdentity.Founder,
+                founder.BearerDigest,
+                action,
+                $"{detail},binding={founder.Binding},authorizer=bearer,verdict=admit"));
             return;
         }
         var identityClass = origin.Value == AdminSurfaceOrigin.Operator
