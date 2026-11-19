@@ -616,6 +616,11 @@ func EnsureTenantSchema(ctx context.Context, db *bun.DB, tenantID string) error 
 
 	quotedSchema := quoteIdent(schema)
 
+	orgsExistedAtOpen, err := tenantOrgsTableExists(ctx, db, schema)
+	if err != nil {
+		return err
+	}
+
 	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if _, err := tx.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS "+quotedSchema); err != nil {
 			return fmt.Errorf("create schema %q: %w", schema, err)
@@ -684,6 +689,18 @@ func EnsureTenantSchema(ctx context.Context, db *bun.DB, tenantID string) error 
 		if err := ensureTenantForeignKeys(ctx, tx, schema, quotedSchema); err != nil {
 			return err
 		}
+		// TKT-316z (ADR-027a D13): the org-as-tenant sentinel row is
+		// minted only when THIS call materialised the tenant schema's
+		// orgs table — never at create, never before schema creation,
+		// never retroactively on a schema that predates this build
+		// (the "no retroactive placement" pin; TKT-316aa owns legacy
+		// remediation). Fail-closed: an insert failure fails the whole
+		// schema step and the workflow closes provisioning_failed.
+		if !orgsExistedAtOpen {
+			if err := insertTenantSentinelOrgsRow(ctx, tx, quotedSchema); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 }
@@ -705,6 +722,42 @@ func tenantExtraChecks() []TableCheck {
 // generic as further tables gain FKs.
 func tenantExtraForeignKeys() []TableForeignKey {
 	return append([]TableForeignKey{}, OrgsForeignKeys...)
+}
+
+// tenantOrgsTableExists reports whether the tenant schema's orgs table
+// exists BEFORE this EnsureTenantSchema call materialises it — the
+// "minted only by the call that creates the table" pin (TKT-316z /
+// ADR-027a D13, no retroactive placement). Runs outside the schema
+// transaction on the caller's handle; a missing schema/table is simply
+// "does not exist yet".
+func tenantOrgsTableExists(ctx context.Context, db *bun.DB, schema string) (bool, error) {
+	var exists bool
+	err := db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = ? AND table_name = 'orgs')`,
+		schema).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("probe tenant orgs table %q: %w", schema, err)
+	}
+	return exists, nil
+}
+
+// insertTenantSentinelOrgsRow mints the SaaS-lane org-as-tenant
+// sentinel row into the tenant schema's orgs table (TKT-316z /
+// ADR-027a D13): id app-minted uuid rendered as TEXT (single source,
+// never a join key to public.tenants), tenant_id = uuid.Nil — the
+// only sentinel mark; the CHECK is exhaustive forever. Fail-closed:
+// an insert failure fails the whole schema creation — the workflow
+// closes provisioning_failed (settle-back discipline); a tenant is
+// never served with an empty orgs table post-provision.
+func insertTenantSentinelOrgsRow(ctx context.Context, tx bun.Tx, quotedSchema string) error {
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO `+quotedSchema+`."orgs" (id, tenant_id, created_at)
+		SELECT ?::text, '00000000-0000-0000-0000-000000000000'::uuid, now()`,
+		uuid.NewString())
+	if err != nil {
+		return fmt.Errorf("mint org-as-tenant sentinel row in %s.orgs: %w", quotedSchema, err)
+	}
+	return nil
 }
 
 // tenantExtraIndexes returns every secondary index applied at runtime by
