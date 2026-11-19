@@ -187,7 +187,10 @@ func TestWebhookIngressGRPCVenueFirstDeliveryReplayNoOp(t *testing.T) {
 	require.Zero(t, count3)
 }
 
-type recordingAttribution struct{ rows []payments.IntegrationAttribution; err error }
+type recordingAttribution struct {
+	rows []payments.IntegrationAttribution
+	err  error
+}
 
 func (r *recordingAttribution) WriteIntegrationAttribution(_ context.Context, row payments.IntegrationAttribution) error {
 	if r.err != nil {

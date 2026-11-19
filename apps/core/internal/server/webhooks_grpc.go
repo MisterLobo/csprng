@@ -11,8 +11,8 @@ import (
 	"context"
 	"database/sql"
 
-	webhookv1 "github.com/csprng/core/internal/grpc/pb/csprng/webhook/v1"
 	"github.com/csprng/core/internal/audit"
+	webhookv1 "github.com/csprng/core/internal/grpc/pb/csprng/webhook/v1"
 	"github.com/csprng/core/internal/payments"
 )
 
@@ -53,7 +53,6 @@ func refusalWebhookResponse() *webhookv1.HandleStripeWebhookIngressResponse {
 		Body:        []byte(payments.UniformRefusalBody),
 	}
 }
-
 
 // buildWebhookIngress wires the production ingress, or returns nil
 // when any seam is absent (fail-closed: every delivery answers with the

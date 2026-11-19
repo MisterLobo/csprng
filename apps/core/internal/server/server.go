@@ -33,8 +33,8 @@ import (
 	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
 
-	webhookv1 "github.com/csprng/core/internal/grpc/pb/csprng/webhook/v1"
 	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
+	webhookv1 "github.com/csprng/core/internal/grpc/pb/csprng/webhook/v1"
 	"github.com/csprng/core/internal/journey"
 	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/observability"
