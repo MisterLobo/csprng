@@ -313,6 +313,14 @@ public static class TenantJourneyEndpoints
         {
             return Fail(failure ?? new ValidationFailure("validation_failed", "request body must be an object"), ctx.RequestId, StatusCodes.Status400BadRequest);
         }
+        // TKT-316z / ADR-027a D1 row 1 + D3 — the orphan-authorized
+        // route: the founder leg admits an unbound credential here and
+        // nowhere else (byte-identical 404 on deny); the operator leg
+        // passes through unchanged.
+        if (!await AdminTenantScope.RequireMatchingTenantAsync(context, request.Slug, "CreateTenant"))
+        {
+            return Generic404();
+        }
         return await Forward(
             context,
             journey.CreateTenantAsync(request, ctx),
@@ -336,7 +344,7 @@ public static class TenantJourneyEndpoints
         {
             return Fail(failure, ctx.RequestId, StatusCodes.Status400BadRequest);
         }
-        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        if (!await AdminTenantScope.RequireMatchingTenantAsync(context, slug, "GetTenant"))
         {
             return Generic404();
         }
@@ -363,7 +371,7 @@ public static class TenantJourneyEndpoints
         {
             return Fail(slugFailure, ctx.RequestId, StatusCodes.Status400BadRequest);
         }
-        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        if (!await AdminTenantScope.RequireMatchingTenantAsync(context, slug, "PatchTenant"))
         {
             return Generic404();
         }
@@ -476,7 +484,7 @@ public static class TenantJourneyEndpoints
         {
             return Fail(slugFailure, ctx.RequestId, StatusCodes.Status400BadRequest);
         }
-        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        if (!await AdminTenantScope.RequireMatchingTenantAsync(context, slug, "CreatePaymentSetupIntent"))
         {
             return Generic404();
         }
@@ -509,7 +517,7 @@ public static class TenantJourneyEndpoints
         {
             return Fail(slugFailure, ctx.RequestId, StatusCodes.Status400BadRequest);
         }
-        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        if (!await AdminTenantScope.RequireMatchingTenantAsync(context, slug, "SavePaymentMethod"))
         {
             return Generic404();
         }
@@ -648,7 +656,7 @@ public static class TenantJourneyEndpoints
         {
             return Fail(failure, ctx.RequestId, StatusCodes.Status400BadRequest);
         }
-        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        if (!await AdminTenantScope.RequireMatchingTenantAsync(context, slug, "GetStatus"))
         {
             return Generic404();
         }
@@ -679,7 +687,7 @@ public static class TenantJourneyEndpoints
             return Fail(failure, ctx.RequestId, StatusCodes.Status400BadRequest);
         }
 
-        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        if (!await AdminTenantScope.RequireMatchingTenantAsync(context, slug, "Complete"))
         {
             return Generic404();
         }
@@ -764,6 +772,17 @@ public static class TenantJourneyEndpoints
         {
             return Fail(failure, ctx.RequestId, StatusCodes.Status400BadRequest);
         }
+        // TKT-316z / ADR-027a D1 row 9 + R5 — the own-row handler seam:
+        // the operator leg passes through unchanged; the founder leg
+        // admits via the D3 bound-row compare (byte-identical 404 on
+        // deny). Adding the compare does not change operator-origin
+        // behavior (short-circuit true) and the tenant origin never
+        // reached this handler for B2 sessions (the allowlist
+        // denies pre-handler).
+        if (!await AdminTenantScope.RequireMatchingTenantAsync(context, slug, "Retry"))
+        {
+            return Generic404();
+        }
         return await Forward(
             context,
             journey.RetryTenantAsync(slug, ctx),
@@ -789,7 +808,7 @@ public static class TenantJourneyEndpoints
         {
             return Fail(slugFailure, ctx.RequestId, StatusCodes.Status400BadRequest);
         }
-        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        if (!await AdminTenantScope.RequireMatchingTenantAsync(context, slug, "CreateInvitation"))
         {
             return Generic404();
         }
@@ -833,7 +852,7 @@ public static class TenantJourneyEndpoints
         {
             return Fail(failure, ctx.RequestId, StatusCodes.Status400BadRequest);
         }
-        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        if (!await AdminTenantScope.RequireMatchingTenantAsync(context, slug, "ListInvitations"))
         {
             return Generic404();
         }

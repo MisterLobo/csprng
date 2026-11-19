@@ -50,6 +50,17 @@ public sealed class StubJourneyBackend : ITenantJourneyBackend
     public string GetTenantStatusValue { get; set; } = "wizard_in_progress";
 
     /// <summary>
+    /// TKT-316z — the ValidateBootstrap canned seam (ADR-027a D3 seam 2).
+    /// Tests flip <see cref="BootstrapBoundTenantId"/> to drive the
+    /// bound-row compare cases (default: bound to the stub's own TenantId
+    /// — the slug-resolved row's ID on this stub), and to exercise the
+    /// orphan (unbound) and wrong-slug (bound-elsewhere) deny classes.
+    /// </summary>
+    public string BootstrapSubject { get; set; } = "33333333-3333-3333-3333-333333333333";
+    public string BootstrapJti { get; set; } = "bootstrap-jti-test";
+    public string BootstrapBoundTenantId { get; set; } = TenantId;
+
+    /// <summary>
     /// Failure injection: when non-null for a method name, that method throws
     /// the seeded JourneyBackendError instead of a canned response. Callers
     /// reset to null in a finally. Not concurrency-safe by design — xunit
@@ -94,6 +105,9 @@ public sealed class StubJourneyBackend : ITenantJourneyBackend
             {
                 new InvitationView("inv-1", "dev@acme.example", "c.provider", "pending", Stamp, Stamp),
             }),
+            "ValidateBootstrap" => new BootstrapVerification(
+                BootstrapSubject, BootstrapJti, BootstrapBoundTenantId,
+                4_000_000_000L, 1_700_000_000L),
             "AcceptInvitation" => new AcceptInvitationResponse(TenantId, AcceptSlug, "accepted"),
             "CreatePaymentSetupIntent" => new PaymentSetupIntentResponse("seti_test_integ_0001_secret_test"),
             "SavePaymentMethod" => new SavePaymentMethodResponse(Saved: true),

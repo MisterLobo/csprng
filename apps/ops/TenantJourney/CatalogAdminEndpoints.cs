@@ -546,7 +546,7 @@ public static class CatalogAdminEndpoints
         {
             return FailValidation(requestId);
         }
-        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        if (!await AdminTenantScope.RequireMatchingTenantAsync(context, slug, "CatalogSave"))
         {
             return Generic404();
         }

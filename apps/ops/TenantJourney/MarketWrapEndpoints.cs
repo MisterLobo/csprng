@@ -479,7 +479,7 @@ public static class MarketWrapEndpoints
         {
             return FailValidation(requestId);
         }
-        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        if (!await AdminTenantScope.RequireMatchingTenantAsync(context, slug, "MarketWrapExportPubkey"))
         {
             return Generic404();
         }
@@ -540,7 +540,7 @@ public static class MarketWrapEndpoints
         {
             return FailValidation(requestId);
         }
-        if (!AdminTenantScope.RequireMatchingTenant(context, slug))
+        if (!await AdminTenantScope.RequireMatchingTenantAsync(context, slug, "MarketWrapSave"))
         {
             return Generic404();
         }

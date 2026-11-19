@@ -80,6 +80,7 @@ public sealed class TenantJourneyGrpcBackend : ITenantJourneyBackend, IDisposabl
             "AcceptInvitation" => AcceptInvitation(payload, ctx),
             "CreatePaymentSetupIntent" => CreatePaymentSetupIntent(payload, ctx),
             "SavePaymentMethod" => SavePaymentMethod(payload, ctx),
+            "ValidateBootstrap" => ValidateBootstrap(payload, ctx),
             _ => throw new JourneyBackendError(
                 StatusCode.Internal,
                 $"invoke: unknown journey method {method}"),
@@ -209,6 +210,26 @@ public sealed class TenantJourneyGrpcBackend : ITenantJourneyBackend, IDisposabl
         catch (Exception err)
         {
             throw ToJourneyBackendError("SavePaymentMethod", err);
+        }
+    }
+
+    private async Task<BootstrapVerification> ValidateBootstrap(object payload, ForwardContext ctx)
+    {
+        try
+        {
+            var response = await _journey.ValidateBootstrapAsync(
+                new Proto.ValidateBootstrapRequest(),
+                Call(ctx));
+            return new BootstrapVerification(
+                Subject: response.Subject,
+                Jti: response.Jti,
+                BoundTenantId: response.BoundTenantId,
+                ExpiryUnix: response.ExpiryUnix,
+                IssuedAtUnix: response.IssuedAtUnix);
+        }
+        catch (Exception err)
+        {
+            throw ToJourneyBackendError("ValidateBootstrap", err);
         }
     }
 

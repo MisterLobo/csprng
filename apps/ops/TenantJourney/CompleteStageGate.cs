@@ -9,6 +9,21 @@
 // straight through to the forward (cross-tenant by job function, same
 // posture as RequireMatchingTenant and the sibling journey endpoints).
 //
+// TKT-316z (ADR-027a D3 seam 3, ruling A): the gate gains ONE admission
+// class, exactly enumerated and byte-pinned — the SESSIONLESS own-row
+// bound founder. It passes iff (1) the Items[BootstrapSessionItemKey]
+// carrier is non-null (the handler seam bound-admitted this request),
+// (2) the slug-resolved row's ID ordinal-equals the carrier's
+// BoundTenantId — re-checked via the same GetTenantAsync call the gate
+// already makes; the forward carries the bootstrap bearer to core,
+// where authorizeRow enforces the own-row bound-row match server-side
+// (any refusal collapses to byte-identical 404 at the MapError layer) —
+// and (3) the gRPC tenant stage is {wizard_in_progress, provisioning}.
+// Any exception at steps 1–3 is caught and mapped to the byte-identical
+// 404; the sessionless branch never reads a session row that does not
+// exist and never consults AdminSessionItemKey. The session-bound path
+// is unchanged at every byte.
+//
 // Enforcement semantics mirror the existing payment-window guard
 // (RequirePaymentStageWindowAsync in TenantJourneyEndpoints.cs): the role
 // half reads the session-bound tenant session's Role claim
@@ -30,18 +45,29 @@ namespace CsPrng.Ops.TenantJourney;
 
 /// <summary>
 /// TKT-316o — the scoped gate for the tenant-origin <c>/complete</c> leg.
-/// Returns <see langword="null"/> when the caller may proceed to the core
-/// forward; otherwise the ONE generic 404-style denial (no oracle).
+/// TKT-316z (ADR-027a D3 seam 3, ruling A) adds one admission class: the
+/// sessionless own-row bound founder, admitted iff the bootstrap-founder
+/// carrier is non-null AND the slug-resolved row's ID ordinal-equals the
+/// carrier's BoundTenantId AND stage ∈ {"wizard_in_progress",
+/// "provisioning"} — all failures, and every caught exception, map to the
+/// one byte-identical 404. The session-bound path is unchanged at every
+/// byte. Returns <see langword="null"/> when the caller may proceed to the
+/// core forward; otherwise the ONE generic 404-style denial (no oracle).
 /// </summary>
 internal static class CompleteStageGate
 {
     /// <summary>
     /// The tenant-origin admission scope for <c>/complete</c>. The operator
-    /// origin passes straight through (null). The tenant origin requires a
-    /// session-bound <c>b2.org_admin</c> role AND stage ∈
-    /// {"wizard_in_progress", "provisioning"}; anything else — unresolved
-    /// session, non-org_admin role, unreadable record, unknown/out-of-window
-    /// stage, unknown host — is the ONE generic 404-style denial.
+    /// origin passes straight through (null). A sessionless request admitted
+    /// at the handler seam as the own-row bound founder passes iff the
+    /// carrier's BoundTenantId ordinal-equals the slug-resolved row ID and
+    /// stage ∈ {"wizard_in_progress", "provisioning"} (TKT-316z / ADR-027a
+    /// D3 seam 3, ruling A). The session-bound path is unchanged at every
+    /// byte: a session-bound <c>b2.org_admin</c> role AND stage ∈
+    /// {"wizard_in_progress", "provisioning"} are required; anything else —
+    /// unresolved session, non-org_admin role, unreadable record,
+    /// unknown/out-of-window stage, unknown host — is the ONE generic
+    /// 404-style denial.
     /// </summary>
     internal static async Task<IResult?> RequireCompleteStageWindowAsync(
         HttpContext context,
@@ -63,6 +89,40 @@ internal static class CompleteStageGate
             return null;
         }
 
+        // F-A (TKT-316z / ADR-027a D3 seam 3) — the sessionless own-row
+        // bound founder. Carrier non-null ⇒ the handler seam bound-admitted
+        // this request; the own-row proof is core's authorizeRow
+        // pass-through consulted by the forward below (any refusal →
+        // Generic404 at MapError); the edge never re-implements the
+        // registry compare. Any exception → Generic404; never consults
+        // AdminSessionItemKey.
+        var founder = AdminTenantScope.FounderOf(context);
+        if (founder is not null)
+        {
+            TenantDetail founderTenant;
+            try
+            {
+                founderTenant = await journey.GetTenantAsync(slug, ctx);
+            }
+            catch (Exception)
+            {
+                return Generic404();
+            }
+            if (!Guid.TryParse(founder.BoundTenantId, out var boundId)
+                || !Guid.TryParse(founderTenant.Id, out var rowId)
+                || boundId != rowId)
+            {
+                // Bound row mismatch — byte-identical denial.
+                return Generic404();
+            }
+            if (founderTenant.Status is not ("wizard_in_progress" or "provisioning"))
+            {
+                return Generic404();
+            }
+            return null;
+        }
+
+        // Session-bound path — unchanged at every byte.
         AdminSessionEntry? session = null;
         if (context.Items.TryGetValue(AdminEdgeEndpoints.AdminSessionItemKey, out var raw)
             && raw is AdminSessionEntry found)

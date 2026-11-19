@@ -1,11 +1,12 @@
-// BootstrapOriginScopedTests.cs — origin-scoped bootstrap predicate tests (TKT-352a / ADR-041 D4)
+// BootstrapOriginScopedTests.cs — origin-scoped bootstrap predicate tests
+// (TKT-352a / ADR-041 D4; re-pinned for the tenant-origin admit by
+// TKT-316z / ADR-027a D1)
 //
-// The bootstrap-journey bearer bypass is operator-origin only. On the
-// tenant origin — and for any unknown/unclassified origin — the predicate
-// returns false: a matching method+path WITH an Authorization: Bearer ***
-// header does NOT bypass the session check (fail closed). The operator
-// origin keeps the 9-route exemption verbatim. CSRF on the tenant origin
-// loses the passthrough identically.
+// The bootstrap-journey bearer admit is operator-origin AND tenant-origin
+// for exactly the nine method+path combos (D1 — one OR widened). An unknown
+// or unclassified origin admits nothing. Core ValidateBootstrapCredential
+// is the sole verifier; the edge never parses the bearer. The session-bound
+// path is unchanged at every byte.
 
 using System.Net;
 using System.Net.Http;
@@ -22,9 +23,11 @@ using Xunit;
 namespace CsPrng.Ops.Tests;
 
 /// <summary>
-/// TKT-352a AC2/AC7 — the <c>BootstrapOriginScopedTests</c> filter. The
-/// pre-existing <c>BootstrapExemptTests</c> (operator-origin baseline,
-/// unchanged semantics) stays green alongside these.
+/// TKT-316z C1 — the re-pinned <c>BootstrapOriginScopedTests</c>. Three
+/// admit round-trips (GetJourneyRoute, CreateTenant/orphan, CSRF
+/// passthrough) and four denies (unbound own-row, wrong-slug, origin
+/// outside the D1 set, B2-pattern credential). The operator-origin
+/// pass-through and the unknown-origin fail-closed pins are unchanged.
 /// </summary>
 public sealed class BootstrapOriginScopedTests : IClassFixture<WebApplicationFactory<Program>>
 {
@@ -75,62 +78,216 @@ public sealed class BootstrapOriginScopedTests : IClassFixture<WebApplicationFac
         return request;
     }
 
-    // ---------- AC2: tenant origin — the bypass is dead ----------
+    private static (string Method, object Payload, ForwardContext Ctx)[] CallsSince(
+        StubJourneyBackend stub, int before) =>
+        stub.Calls.Skip(before).ToArray();
+
+    private void ResetBoundOwnRow()
+    {
+        _stub.BootstrapBoundTenantId = "11111111-1111-1111-1111-111111111111";
+    }
+
+    // ---------- admit round-trips (AC1a / AC1b: tenant origin) ----------
 
     [Fact]
-    public async Task TenantOrigin_BootstrapBypassAbsent_GetJourneyRoute()
+    public async Task TenantOrigin_BootstrapAdmitted_GetJourneyRoute()
     {
-        // GET is a safe method, so CSRF does not mask the auth check: the
-        // bearer must NOT buy a 200 — the session check runs and denies 401.
+        // D1 admits the bearer on the tenant origin for the own-row set;
+        // the D3 seam bound-admits (BoundTenantId == the slug-resolved
+        // stub row) and the request forwards. Two backend hops: the D3
+        // GetTenant probe + the handler's forward.
+        ResetBoundOwnRow();
+        var before = _stub.Calls.Count;
         using var client = CreateEdgeClient();
         var response = await client.SendAsync(CreateRequest(HttpMethod.Get, "/v1/tenants/acme", TenantHost));
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        var text = await response.Content.ReadAsStringAsync();
-        Assert.Contains("\"error\":\"unauthenticated\"", text.Replace(" ", string.Empty).Replace("\n", string.Empty));
-        Assert.Empty(_stub.Calls);
-        Console.WriteLine($"Passed {nameof(TenantOrigin_BootstrapBypassAbsent_GetJourneyRoute)}");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var calls = CallsSince(_stub, before);
+        Assert.Contains(calls, c => c.Method == "ValidateBootstrap");
+        Assert.Equal(2, calls.Count(c => c.Method == "GetTenant"));
+        Console.WriteLine($"Passed {nameof(TenantOrigin_BootstrapAdmitted_GetJourneyRoute)}");
     }
 
     [Fact]
-    public async Task TenantOrigin_BootstrapBypassAbsent_StateChanging()
+    public async Task TenantOrigin_BootstrapAdmitted_CreateTenant()
     {
-        // Even with the CSRF double-submit discharged, the tenant-origin
-        // bootstrap bearer does not bypass the session check → 401 (and
-        // nothing reaches the backend).
-        using var client = CreateEdgeClient();
-        var request = WithCsrf(
-            CreateRequest(HttpMethod.Post, "/v1/tenants", TenantHost),
-            AdminSurfaceOrigin.Tenant);
-        request.Content = JsonContent.Create(new
+        // The orphan-authorized route: an UNBOUND credential passes only
+        // at POST /v1/tenants. Here the caller also discharges the CSRF
+        // double-submit (cookie+header); the sibling
+        // TenantOrigin_BootstrapAdmitted_CsrfPassthrough pins that the
+        // call proceeds WITHOUT it (the D1-admitted bearer skips the
+        // session-bound CSRF leg).
+        ResetBoundOwnRow();
+        _stub.BootstrapBoundTenantId = ""; // orphan
+        try
         {
-            name = "Acme",
-            slug = "acme-bypasstest",
-            admin_email = "admin@acme.example",
-        });
-        var response = await client.SendAsync(request);
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        Assert.Empty(_stub.Calls);
-        Console.WriteLine($"Passed {nameof(TenantOrigin_BootstrapBypassAbsent_StateChanging)}");
+            var before = _stub.Calls.Count;
+            using var client = CreateEdgeClient();
+            var request = WithCsrf(
+                CreateRequest(HttpMethod.Post, "/v1/tenants", TenantHost),
+                AdminSurfaceOrigin.Tenant);
+            request.Content = JsonContent.Create(new
+            {
+                name = "Acme",
+                slug = "acme-admit-orphan",
+                admin_email = "admin@acme.example",
+            });
+            var response = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            var calls = CallsSince(_stub, before);
+            Assert.Contains(calls, c => c.Method == "ValidateBootstrap");
+            Assert.Contains(calls, c => c.Method == "CreateTenant");
+        }
+        finally
+        {
+            ResetBoundOwnRow();
+        }
+        Console.WriteLine($"Passed {nameof(TenantOrigin_BootstrapAdmitted_CreateTenant)}");
     }
 
     [Fact]
-    public async Task TenantOrigin_BootstrapBypassAbsent_CsrfStillChecked()
+    public async Task TenantOrigin_BootstrapAdmitted_CsrfPassthrough()
     {
-        // On the tenant origin the CSRF passthrough for the bootstrap bearer
-        // is dead too: a state-changing call without the double-submit is
-        // 400 csrf-validation-failed, never forwarded.
-        using var client = CreateEdgeClient();
-        var request = CreateRequest(HttpMethod.Post, "/v1/tenants", TenantHost);
-        request.Content = JsonContent.Create(new
+        // AC1b — the CSRF leg shares the D1 predicate: a state-changing
+        // bootstrap-journey request on the tenant origin skips the
+        // session-bound CSRF check exactly like the operator origin.
+        // No X-CSRF-Token header, no CSRF cookie: admitted, never 400.
+        ResetBoundOwnRow();
+        _stub.BootstrapBoundTenantId = ""; // orphan
+        try
         {
-            name = "Acme",
-            slug = "acme-bypasstest2",
-            admin_email = "admin@acme.example",
-        });
+            var before = _stub.Calls.Count;
+            using var client = CreateEdgeClient();
+            var request = CreateRequest(HttpMethod.Post, "/v1/tenants", TenantHost);
+            request.Content = JsonContent.Create(new
+            {
+                name = "Acme",
+                slug = "acme-admit-csrf",
+                admin_email = "admin@acme.example",
+            });
+            var response = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            var calls = CallsSince(_stub, before);
+            Assert.Contains(calls, c => c.Method == "CreateTenant");
+        }
+        finally
+        {
+            ResetBoundOwnRow();
+        }
+        Console.WriteLine($"Passed {nameof(TenantOrigin_BootstrapAdmitted_CsrfPassthrough)}");
+    }
+
+    // ---------- deny pins (AC2 / AC3 / AC23) ----------
+
+    [Fact]
+    public async Task TenantOrigin_BootstrapDeny_UnboundOwnRowRead()
+    {
+        // Unbound at a non-create own-row path: the D3 seam denies —
+        // byte-identical 404, zero backend forward beyond the
+        // ValidateBootstrap verify the seam itself performs.
+        ResetBoundOwnRow();
+        _stub.BootstrapBoundTenantId = "";
+        try
+        {
+            var before = _stub.Calls.Count;
+            using var client = CreateEdgeClient();
+            var response = await client.SendAsync(CreateRequest(HttpMethod.Get, "/v1/tenants/acme", TenantHost));
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.Equal(TenantJourneyService.Generic404Body, body);
+            Assert.DoesNotContain(CallsSince(_stub, before), c => c.Method == "GetTenant");
+        }
+        finally
+        {
+            ResetBoundOwnRow();
+        }
+        Console.WriteLine($"Passed {nameof(TenantOrigin_BootstrapDeny_UnboundOwnRowRead)}");
+    }
+
+    [Fact]
+    public async Task TenantOrigin_BootstrapDeny_BoundWrongSlug()
+    {
+        // Bound to a DIFFERENT row than the slug-resolved one: refuse —
+        // byte-identical 404, never forwarded to the handler's forward.
+        // The D3 seam performed exactly one GetTenant probe to compare
+        // ordinally; the denial happens at the seam.
+        ResetBoundOwnRow();
+        _stub.BootstrapBoundTenantId = "33333333-3333-3333-3333-333333333333";
+        try
+        {
+            var before = _stub.Calls.Count;
+            using var client = CreateEdgeClient();
+            var response = await client.SendAsync(CreateRequest(HttpMethod.Get, "/v1/tenants/acme", TenantHost));
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.Equal(TenantJourneyService.Generic404Body, body);
+            Assert.Single(CallsSince(_stub, before), c => c.Method == "GetTenant");
+        }
+        finally
+        {
+            ResetBoundOwnRow();
+        }
+        Console.WriteLine($"Passed {nameof(TenantOrigin_BootstrapDeny_BoundWrongSlug)}");
+    }
+
+    [Fact]
+    public async Task UnknownOrigin_PassthroughAbsent()
+    {
+        // Origin outside the D1 set: the predicate returns false on every
+        // origin other than Operator/Tenant; the bearer never bypasses.
+        ResetBoundOwnRow();
+        using var client = CreateEdgeClient();
+        var response = await client.SendAsync(CreateRequest(HttpMethod.Get, "/v1/tenants/acme", UnknownHost));
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(_stub.Calls);
+        Console.WriteLine($"Passed {nameof(UnknownOrigin_PassthroughAbsent)}");
+    }
+
+    [Fact]
+    public async Task TenantOrigin_BootstrapDeny_B2PatternCredential()
+    {
+        // AC23 — a B2-pattern credential (any assertion-shaped / non-
+        // bootstrap shape) never validates on this path: core denies at
+        // the ValidateBootstrap hop; the seam fails closed; the response
+        // is byte-identical 404; the row is never resolved; the handler
+        // never forwards. Never carries the own-row admit.
+        ResetBoundOwnRow();
+        _stub.SetFailure("ValidateBootstrap",
+            new JourneyBackendError(Grpc.Core.StatusCode.Unauthenticated, "unauthorized: invalid or expired credential"));
+        try
+        {
+            var before = _stub.Calls.Count;
+            using var client = CreateEdgeClient();
+            var response = await client.SendAsync(CreateRequest(HttpMethod.Get, "/v1/tenants/acme", TenantHost));
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.Equal(TenantJourneyService.Generic404Body, body);
+            Assert.DoesNotContain(CallsSince(_stub, before), c => c.Method == "GetTenant");
+        }
+        finally
+        {
+            _stub.ClearFailure("ValidateBootstrap");
+        }
+        Console.WriteLine($"Passed {nameof(TenantOrigin_BootstrapDeny_B2PatternCredential)}");
+    }
+
+    // ---------- CSRF leg does not exceed the D1 admit (AC1b) ----------
+
+    [Fact]
+    public async Task TenantOrigin_BootstrapDeny_CsrfStillCheckedOutsideAdmitSet()
+    {
+        // The CSRF passthrough never exceeds the D1 nine-route admit: a
+        // state-changing request on a non-admitted path with a bearer and
+        // no double-submit is 400 csrf-validation-failed, never forwarded.
+        // (POST /v1/tenants/{slug}/payment/setup-intent is not one of the
+        // nine combos.)
+        ResetBoundOwnRow();
+        using var client = CreateEdgeClient();
+        var request = CreateRequest(HttpMethod.Post, "/v1/tenants/acme/payment/setup-intent", TenantHost);
+        request.Content = JsonContent.Create(new { });
         var response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.DoesNotContain(_stub.Calls, c => c.Method == "CreateTenant");
-        Console.WriteLine($"Passed {nameof(TenantOrigin_BootstrapBypassAbsent_CsrfStillChecked)}");
+        Assert.DoesNotContain(_stub.Calls, c => c.Method == "CreatePaymentSetupIntent");
+        Console.WriteLine($"Passed {nameof(TenantOrigin_BootstrapDeny_CsrfStillCheckedOutsideAdmitSet)}");
     }
 
     // ---------- operator origin — the exemption is intact ----------
@@ -138,22 +295,11 @@ public sealed class BootstrapOriginScopedTests : IClassFixture<WebApplicationFac
     [Fact]
     public async Task OperatorOrigin_BootstrapAccepted()
     {
+        ResetBoundOwnRow();
         using var client = CreateEdgeClient();
         var response = await client.SendAsync(CreateRequest(HttpMethod.Get, "/v1/tenants/acme", OperatorHost));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains(_stub.Calls, c => c.Method == "GetTenant");
         Console.WriteLine($"Passed {nameof(OperatorOrigin_BootstrapAccepted)}");
-    }
-
-    // ---------- unknown origin — no passthrough ----------
-
-    [Fact]
-    public async Task UnknownOrigin_PassthroughAbsent()
-    {
-        using var client = CreateEdgeClient();
-        var response = await client.SendAsync(CreateRequest(HttpMethod.Get, "/v1/tenants/acme", UnknownHost));
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        Assert.Empty(_stub.Calls);
-        Console.WriteLine($"Passed {nameof(UnknownOrigin_PassthroughAbsent)}");
     }
 }

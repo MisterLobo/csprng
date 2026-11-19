@@ -152,6 +152,17 @@ internal static class AdminEdgeEndpoints
     public const string AdminSessionItemKey = "CsPrng.Ops.AdminEdge.AdminSession";
 
     /// <summary>
+    /// HttpContext.Items key carrying the founder (bootstrap-bearer)
+    /// admit carrier — the validated bound row returned by core's
+    /// ValidateBootstrap RPC, plus the SHA-256 digest of the bearer
+    /// (base64url-no-pad, trailing '=' only trimmed) for the audit
+    /// receipts. Set by the handler seam (AdminTenantScope D3 admit)
+    /// on the tenant origin; distinct from AdminSessionItemKey by
+    /// construction. Never carries the raw bearer.
+    /// </summary>
+    public const string BootstrapSessionItemKey = "CsPrng.Ops.AdminEdge.BootstrapSession";
+
+    /// <summary>
     /// Public paths: the platform health contract (the unchanged TKT-061
     /// surface), the operator login ceremony (unauthenticated by definition —
     /// it is the ceremony that mints the session), the invite-entry surface
@@ -181,23 +192,22 @@ internal static class AdminEdgeEndpoints
         path.StartsWith("/metrics", StringComparison.Ordinal);
 
     /// <summary>
-    /// Bootstrap-journey predicate, origin-scoped (TKT-352a / ADR-041 D4): the
+    /// Bootstrap-journey predicate, origin-scoped (TKT-352a / ADR-041 D4;
+    /// widened to the tenant origin by TKT-316z / ADR-027a D1): the
     /// ops-edge equivalent of the gateway's <c>isBootstrapWizardRoute</c>
-    /// (apps/gateway/src/auth/auth.middleware.ts:41-57), matched against the
-    /// ops path form (<c>/v1/…</c>, no <c>/api</c> prefix). Exactly 9
-    /// method+path routes on the OPERATOR origin: the gateway's 8
-    /// tenant-journey own-row routes plus <c>GET /v1/policy/catalogue</c> (the
-    /// onboarding organisation page's pre-read). Method matters — an
+    /// (apps/gateway/src/auth/auth.middleware.ts:41-57), matched against
+    /// the ops path form (<c>/v1/…</c>, no <c>/api</c> prefix). Exactly 9
+    /// method+path routes — the gateway's 8
+    /// tenant-journey own-row routes plus <c>GET /v1/policy/catalogue</c>
+    /// (the onboarding organisation page's pre-read). Method matters — an
     /// arbitrary method on an otherwise exempt path is NOT exempt.
     ///
-    /// Origin scoping is load-bearing (ADR-041 D4): the tenant origin returns
-    /// <see langword="false"/> for EVERY method+path — the bootstrap bypass is
-    /// dead there, so a tenant-origin call with a bearer falls through to the
-    /// session check (fail-closed; a missing session renders the same generic
-    /// 401 as any other unauthenticated tenant-origin request). An unknown or
-    /// unclassified origin (<null>) returns <see langword="false"/> too — every
-    /// call falls through to the session check. The operator origin retains
-    /// the 9 routes with identical semantics.
+    /// Origin scoping is load-bearing (ADR-027a D1): the OPERATOR and the
+    /// TENANT origin admit the same frozen nine-route set with identical
+    /// semantics — one OR, never a second class, never a widened set,
+    /// never a widened method. An unknown or unclassified origin
+    /// (<null>) returns <see langword="false"/> — every call falls
+    /// through to the session check.
     ///
     /// The predicate alone does not authenticate: callers must also present an
     /// <c>Authorization: Bearer …</c> header (see
@@ -206,7 +216,7 @@ internal static class AdminEdgeEndpoints
     /// </summary>
     internal static bool IsBootstrapJourneyForOrigin(string method, string path, AdminSurfaceOrigin? origin)
     {
-        if (origin != AdminSurfaceOrigin.Operator)
+        if (origin != AdminSurfaceOrigin.Operator && origin != AdminSurfaceOrigin.Tenant)
         {
             return false;
         }

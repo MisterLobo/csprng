@@ -23,6 +23,19 @@ using Microsoft.Extensions.Logging;
 
 namespace CsPrng.Ops.TenantJourney;
 
+/// <summary>
+/// Validated bootstrap credential as resolved by core's ValidateBootstrap
+/// RPC (ADR-027a D3 seam 2, step 2) — the edge never sees more than
+/// these five fields (never the claims payload, never a signature
+/// field, never the raw credential).
+/// </summary>
+public sealed record BootstrapVerification(
+    string Subject,
+    string Jti,
+    string BoundTenantId,
+    long ExpiryUnix,
+    long IssuedAtUnix);
+
 /// <summary>Caller identity resolved at the boundary (extract-only, never trusted).</summary>
 public sealed record CallerContext(string? BearerToken, bool HasCredentials)
 {
@@ -254,6 +267,18 @@ public sealed class TenantJourneyService
     public Task<CompleteTenantResponse> CompleteTenantAsync(string slug, ForwardContext ctx) =>
         ForwardAsync<CompleteTenantResponse>("Complete", new JourneySlugPayload(slug), ctx);
 
+    /// <summary>
+    /// TKT-316z (ADR-027a D3 seam 2, step 2) — the ops edge's read-only
+    /// verify of the bootstrap credential riding the caller's gRPC
+    /// metadata. Empty request; the response carries exactly the five
+    /// pinned fields (never the claims payload, never a signature
+    /// field, never the raw credential). Max 5s deadline via ForwardContext,
+    /// no retries, fail-closed on any error — the caller maps every
+    /// failure to the byte-identical generic 404.
+    /// </summary>
+    public Task<BootstrapVerification> ValidateBootstrapAsync(ForwardContext ctx) =>
+        ForwardAsync<BootstrapVerification>("ValidateBootstrap", new JourneyEmptyPayload(), ctx);
+
     public Task<RetryTenantResponse> RetryTenantAsync(string slug, ForwardContext ctx) =>
         ForwardAsync<RetryTenantResponse>("Retry", new JourneySlugPayload(slug), ctx);
 
@@ -321,6 +346,9 @@ internal sealed class RawBodyResult : Microsoft.AspNetCore.Http.IResult
 
 /// <summary>Slug-only forward payload (SlugAvailable/GetTenant/GetStatus/Complete/Retry/ListInvitations/CreatePaymentSetupIntent).</summary>
 public sealed record JourneySlugPayload(string Slug);
+
+/// <summary>Empty forward payload (ValidateBootstrap — the credential rides gRPC metadata, never the payload).</summary>
+public sealed record JourneyEmptyPayload;
 
 /// <summary>
 /// TKT-316g — flattened save-method payload (slug + pm id). The pm id
