@@ -2,7 +2,7 @@
 
 # ADR-050: Bun model discipline — the model layer follows Bun idiom, foreign-key authority rides the Go-first chain, and the two registries never reference each other
 
-- **Status:** draft
+- **Status:** reviewed
 - **Tags:** architecture, database, security
 - **Date:** 2026-11-19
 - **Linked ticket:** none — design-first; the follow-up sweep ticket (`TKT-316? or sibling`) is cut after acceptance and ties the adoption to this ADR. No ticket implements before acceptance.
@@ -110,13 +110,24 @@ At HEAD, three independently-pinned facts hold and are cited, not re-derived:
 
 ## Review rubric
 
-Ungraded at cut — this is a draft cut; the review loop dispatches only at this HEAD. Once the halves return, this section fills by addition.
+| Criterion | architect (buildability half) | security (isolation half) | The finding that sets it |
+| --------- | ----------------------------- | ------------------------ | ------------------------ |
+| **A — Context** | A | A | Every tree-state reason is CITED from the record, not re-derived — `apps/core/migrations/000042_orgs_schema_carrier.up.sql:83`, `apps/core/internal/models/orgs.go:55-72`, `apps/core/internal/models/tenant.go:374`, `membership_verification_test.go:74-77` (32/17), `market_catalogue_integration_test.go:12-113`; the forcing problem names the 000058 webhook lane. |
+| **B — Goal** | A | A | The decision pins shape, invariant and boundary (D1–D7); an implementer at the acceptance gate sees what closes the cut. |
+| **C — Substance** | B | B | All folds land at the named files (`registry_models_test.go` unified at pass-5; item 7 real at pass-6); the D6 direction-law carrier rides the acceptance cut — law goes enforced only at that commit; the 40-pointer grandfather marked with named removal trigger at touch time. |
+| **D — Alternatives** | A | A | All rejected alternatives carry reasons, incl. lift-to-SQL (rejected for ORM drift), granting retroactive FKs (would destroy the parity gate), and lifting `migrator diff` (does not exist at HEAD — `cmd/migrate/main.go` exposes only up/down/fresh/status/one/up-to). |
+| **E — Deferred** | B | A | All seven Deferred items carry owner/blocks/trigger; item 7 added at pass-5 with named list at acceptance cut; item 2's trigger re-pinned from the placeholder `TKT-31?` to "the acceptance cut of this ADR". |
+| **F — Exposure** | B | B | Every rule fails closed OR refuses to widen at acceptance; the direction law's carrier rides the acceptance cut — at HEAD the law has no enforcer, and gates never bypass RLS; at T-acceptance the two sibling tests (`registry_models_test.go` / `rel_tags_test.go`) land same-commit. |
+
+**Halves and the overall grade:** `architect — buildability half — B` · `security — isolation half — B`. **Overall: B** (the lowest half grade; the floor is `B−`). Both ACCEPTs were returned at HEAD `1042fe36` (`develop`) on 2026-11-19 with this fold discipline preserved in the file's audit trail.
 
 ## Review record
 
 | Date | Reviewer | Verdict | Notes |
 | ---- | -------- | ------- | ----- |
 | 2026-11-19 | architect (author) | **Draft — cut parked at `draft`** | The exclusion by a full dispatch ruling at this submit; review opens only on user's word at this HEAD. |
+| 2026-11-19 | architect | **ACCEPT — buildability half, grade B (house floor B−)** | Pass-6 at HEAD `1042fe36`; the round-3/4/5 blockers 1–3 dispositioned by addition through `e12677f5`, `c8eac8ff`, `1042fe36` — gate filename unified at `internal/models/registry_models_test.go`; item 7 real; D1 annotation rule narrowed to pointer-subset (no decomposition number asserted); provenance additions land; D6 duplication marked by addition; shadow models explicitly out of scope by name; D4 precedent cited consistently with errata; migration-policy §1 carrier named. Carried warnings recorded (not blocking): D4's stale "TKT-316h is the corpus precedent" at body `:42` (recorded at errata; un-rewritten at the acceptance pass); `nullable` removal queued as first-tenant-of-touch. |
+| 2026-11-19 | security | **ACCEPT — isolation half, grade B (house floor B−)** | Round 1 at HEAD `1042fe36`; direction law D6 verified at source (zero `rel:` tags; zero `.Relation(` call sites across tree; PublicModels×TenantModels disjoint 17/32); sentinel D5 CHECK verified at `000042_orgs_schema_carrier.up.sql:83` (exhaustive: `tenant_id IS NULL OR tenant_id = '00000000-0000-0000-0000-000000000000'`); zero cross-schema FKs anywhere in the 57-`.up.sql` chain (`000003:206,326`, `000005:113`, `000010:38` — all intra-`public`); RLS uncitable via dynamic schema (4 policies at HEAD; all `current_setting('app.current_tenant')`-bound); D4/D6 never loosened at any fold; acceptance-cut obligations explicit: `registry_models_test.go` and `rel_tags_test.go` land in the acceptance commit; stale `:80` anchors (D5 body, Context, References) re-pinned at acceptance at `:46`/`:49`/`:104` by addition. |
 
 **The round cap is 10, and it is hard.** This ADR does not promote at fewer than ACCEPT on both halves; acceptance is the user's act alone.
 
