@@ -920,6 +920,21 @@ func StorePubKeyInValkey(ctx context.Context, addr, cacheKey string, pubKey []by
 	return nil
 }
 
+// tenantsSubdomainUpsertSQL is the tenants-registry INSERT used by the
+// provisioner's create path. It is a package-level seam so the SQL can be
+// asserted without a database: TKT-316z (/complete) failed with SQLSTATE
+// 23502 because this INSERT omitted industry, which 000044 made NOT NULL
+// with no DEFAULT. 'general' is the canonical fallback 000044 applies to
+// unmappable values and satisfies its tenants_industry_check.
+const tenantsSubdomainUpsertSQL = `
+		INSERT INTO tenants (subdomain, slug, name, schema_name, industry)
+		VALUES ($1, $2, $2, $3, 'general')
+		ON CONFLICT (subdomain) DO UPDATE SET
+			slug = EXCLUDED.slug,
+			schema_name = EXCLUDED.schema_name,
+			updated_at = NOW()
+	`
+
 // updateTenantsSubdomain ensures the tenants registry row for slug.
 //
 // This is the CREATE path of the TKT-052 reconciliation: the canonical
@@ -982,9 +997,12 @@ func updateTenantsSubdomain(ctx context.Context, databaseURL, slug string) error
 	}
 
 	// Column guards for tables created by the pre-slug fallback (or a
-	// DB sitting between 000001 and 000002): the upsert below
-	// references slug/schema_name unconditionally.
-	for _, col := range []string{"slug", "schema_name"} {
+	// DB sitting between 000001 and 000002), or by the greenfield
+	// fallback above: the upsert below references slug/schema_name/
+	// industry unconditionally. 000044 adds industry NOT NULL with no
+	// default; the guard is a no-op on a migrated table and supplies
+	// the column on a legacy/greenfield one (TKT-316z).
+	for _, col := range []string{"slug", "schema_name", "industry"} {
 		if _, err := conn.Exec(ctx, fmt.Sprintf("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS %s TEXT", col)); err != nil {
 			return fmt.Errorf("ensure tenants column %s: %w", col, err)
 		}
@@ -997,14 +1015,14 @@ func updateTenantsSubdomain(ctx context.Context, databaseURL, slug string) error
 	// re-asserting slug/schema_name from the just-provisioned infra
 	// keeps the registry row consistent with the schema, transit path,
 	// and Valkey prefix the earlier steps ensured.
-	_, err = conn.Exec(ctx, `
-		INSERT INTO tenants (subdomain, slug, name, schema_name)
-		VALUES ($1, $2, $2, $3)
-		ON CONFLICT (subdomain) DO UPDATE SET
-			slug = EXCLUDED.slug,
-			schema_name = EXCLUDED.schema_name,
-			updated_at = NOW()
-	`, slug, slug, SchemaNameForSlug(slug))
+	//
+	// TKT-316z: the INSERT must supply 'general' for industry — the
+	// canonical fallback 000044 uses for unmappable values — because
+	// the column is NOT NULL with no default and is CHECK-constrained
+	// to eight keys. Omitting it failed standalone creates with 23502
+	// on /complete. When the journey row already exists the DO UPDATE
+	// branch fires and leaves industry untouched.
+	_, err = conn.Exec(ctx, tenantsSubdomainUpsertSQL, slug, slug, SchemaNameForSlug(slug))
 	if err != nil {
 		return fmt.Errorf("upsert subdomain: %w", err)
 	}
