@@ -174,6 +174,47 @@ func TestJourneyCreateRequiresBootstrap(t *testing.T) {
 	require.Contains(t, msg, journey.CodeUnauthorized)
 }
 
+// TKT-316z R11 (class-carrier wiring fix): class must flow from the proto
+// CreateTenantRequest through the journey request into the persisted tenant
+// row. The memstore fixture is the no-infra seam that exercises the real
+// gRPC mapper + service; the Bun row mapping is pinned in the journey
+// package separately.
+func TestJourneyCreateWiresClassToPersistedRow(t *testing.T) {
+	classPtr := func(v int) *int { return &v }
+	for _, tc := range []struct {
+		name string
+		wire int32
+		want *int
+	}{
+		{"class 1 tenant-as-org persists", 1, classPtr(1)},
+		{"class 2 market-operator persists", 2, classPtr(2)},
+		{"unset (0) leaves NULL", 0, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newJourneyFx()
+			tok := journeyMint(t, fx, uuid.NewString())
+			const slug = "class-persist"
+			resp, err := fx.srv.CreateTenant(journeyCtx(tok), &tenantv1.CreateTenantRequest{
+				Name:       "Class " + slug,
+				Slug:       slug,
+				AdminEmail: "admin@class.test",
+				Class:      tc.wire,
+			})
+			require.NoError(t, err)
+			require.Equal(t, slug, resp.GetSlug())
+
+			row, err := fx.svc.Tenants.FindBySlug(context.Background(), slug)
+			require.NoError(t, err)
+			if tc.want == nil {
+				require.Nil(t, row.Class, "unset class must persist as NULL, got %v", row.Class)
+				return
+			}
+			require.NotNil(t, row.Class, "class %d must persist a non-NULL value", tc.wire)
+			require.Equal(t, *tc.want, *row.Class)
+		})
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Bootstrap scoping: unbound→create-only, bound→own-row-only
 // ---------------------------------------------------------------------------

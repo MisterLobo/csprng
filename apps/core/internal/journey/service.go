@@ -576,6 +576,14 @@ func (s *Service) CreateTenant(ctx context.Context, sess *authz.BootstrapSession
 		CreatedAt:  now,
 		UpdatedAt:  now,
 	}
+	// TKT-316z R11: persist the lane-scoped class admitted at create.
+	// 0 means unset (legacy/out-of-lane row) and leaves the nullable
+	// column NULL; F-DISPATCH-2 forbids a DB gate, so this is the sole
+	// presence write. Admission itself stays at the upstream own-row
+	// edge (ops byte-404), never widened here.
+	if req.Class != 0 {
+		t.Class = &req.Class
+	}
 	if err := s.Tenants.Insert(ctx, t); err != nil {
 		if err == ErrSlugTaken {
 			return empty, 0, &JourneyError{Code: CodeSlugTaken, Message: "slug is already taken", HTTPStatus: 409}

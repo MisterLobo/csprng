@@ -120,6 +120,11 @@ type CreateTenantRequest struct {
 	Timezone   string `json:"timezone,omitempty"`
 	Currency   string `json:"currency,omitempty"`
 	Website    string `json:"website,omitempty"`
+	// Class is the tenant-class discriminant (TKT-316z R11): 1 =
+	// tenant-as-org, 2 = tenant-market-operator; 0 = unset
+	// (legacy/out-of-lane row). The lane-scoped admit at create
+	// admits {1,2}; a 0 leaves the persisted column NULL.
+	Class int `json:"class,omitempty"`
 }
 
 // CreateTenantResponse is POST /v1/tenants → 201.

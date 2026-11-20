@@ -29,6 +29,13 @@ type Tenant struct {
 	Timezone        string
 	Currency        string
 	Website         string
+	// Class is the tenant-class discriminant (TKT-316z R11): 1 =
+	// tenant-as-org, 2 = tenant-market-operator; nil for a
+	// legacy/out-of-lane row (the persisted column is nullable —
+	// F-DISPATCH-2 forbids a DB CHECK/NOT NULL gate). Wired from
+	// CreateTenantRequest.Class at create; carried to the Bun row by
+	// toDBTenant and read back by fromDBTenant.
+	Class *int
 	// AdminEmail is the wizard founder's contact address (000036,
 	// TKT-125n): validated at CreateTenant, persisted on the row, and
 	// carried onto the TenantRef seam by Complete/RetryTenant as the

@@ -785,6 +785,7 @@ func (s *JourneyGRPCServer) CreateTenant(ctx context.Context, req *tenantv1.Crea
 			Timezone:   req.GetTimezone(),
 			Currency:   req.GetCurrency(),
 			Website:    req.GetWebsite(),
+			Class:      int(req.GetClass()),
 		}
 		idemKey = req.GetIdempotencyKey()
 	}
