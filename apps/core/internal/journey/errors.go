@@ -45,6 +45,15 @@ const (
 	// succeed leaving a founder whose own-row PATCH denies 404.
 	// The DB cause is kept server-side, never surfaced on the wire.
 	CodeBootstrapBindUnavailable = "bootstrap_bind_unavailable"
+	// CodeTransitionUnavailable (TKT-368g / ADR-041 D6): the lifecycle
+	// carrier is down or the terminal poll timed out. 503-class availability
+	// — a visible refusal with the recovery affordance, never a fabricated
+	// state advance and never a silent retry loop.
+	CodeTransitionUnavailable = "transition_unavailable"
+	// RecoveryAffordance is the D6-safe message carried on that refusal. It
+	// states the absence honestly and offers an explicit user retry; it never
+	// fabricates a status, a member, a plan, or a dashboard figure.
+	RecoveryAffordance = "transition service unavailable; retry from the journey status page"
 )
 
 // JourneyError is the service-layer failure: a stable Code, a human

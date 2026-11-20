@@ -147,8 +147,12 @@ func TestJourneyStepCompletedEmittedOncePerTransition(t *testing.T) {
 			if rows[0].action != "tenant.provisioning_started" {
 				t.Errorf("action = %q, want tenant.provisioning_started", rows[0].action)
 			}
-			if rows[0].actor.Type != audit.ActorTypeUser || rows[0].actor.ID != sess.Subject {
-				t.Errorf("actor = %+v, want user:%s", rows[0].actor, sess.Subject)
+			// TKT-368g: the transition is committed by the durable workflow
+			// body, which emits as the system actor — the caller's subject is
+			// deliberately not carried in the opaque envelope (ADR-002 history
+			// privacy: no identity record in Temporal history).
+			if rows[0].actor.Type != audit.ActorTypeSystem || rows[0].actor.ID != "" {
+				t.Errorf("actor = %+v, want system with no identity record", rows[0].actor)
 			}
 			if rows[0].resource.Type != "tenant" || rows[0].resource.ID != id {
 				t.Errorf("resource = %+v, want tenant/%s", rows[0].resource, id)

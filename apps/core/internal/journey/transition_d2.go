@@ -1,0 +1,105 @@
+// TKT-368g / ADR-049a D2-R2 — the LIVE, closed onboarding transition table.
+//
+// This is the authoritative edge set the Temporal carrier commits. It is the
+// accepted 14-row ADR-049a D2-R2 table (not the 19-row ADR-049 cut history).
+// Every row carries its mask-only audit class and its handler disposition:
+// rows 2/3/4/5 have a landed workflow handler; rows 1 and 6-14 are DECLARED
+// but gated (no handler lands until their named prerequisite lands), so the
+// workflow refuses them fail-closed with 409 invalid_transition, one refusal
+// audit row and zero status writes.
+//
+// The exact table is contract: TestD2TransitionTableEqualSet pins it.
+package journey
+
+// Additional mask-only transition classes for the three HEAD-frozen onboarding
+// legs the inherited 368b guard vocabulary did not name. They are opaque audit
+// strings — no PII, no card data, no identity record — and are registered here
+// so the closed class set stays machine-checkable (TestMaskOnlyAuditClasses).
+const (
+	ClassWizardAbandoned = "wizard_abandoned"
+	ClassProvisionFailed = "provision_failed"
+	ClassProvisionRetry  = "provision_retry"
+)
+
+// D2Edge is one row of the live D2-R2 table.
+type D2Edge struct {
+	Row   int
+	From  TenantStatus
+	To    TenantStatus
+	Class string
+	// Gated is true when no workflow handler has landed for this edge. A
+	// gated edge is present in the closed set (so the equal-set pin holds)
+	// but every direction refuses fail-closed until its prerequisite lands.
+	Gated bool
+}
+
+// D2R2Table is the accepted ADR-049a D2-R2 table, by edge and class. Row
+// numbers are the contiguous D2-R2 numbers, not parent ADR-049 numbers.
+var D2R2Table = []D2Edge{
+	{1, StatusPending, StatusWizardInProgress, ClassFirstSave, true},                // first save / step-1 (gated: mint carrier)
+	{2, StatusWizardInProgress, StatusProvisioning, ClassWizardCompletion, false},   // HEAD-frozen /complete ride
+	{3, StatusWizardInProgress, StatusAbandoned, ClassWizardAbandoned, false},       // HEAD-frozen reap
+	{4, StatusProvisioning, StatusProvisioningFailed, ClassProvisionFailed, false},  // HEAD-frozen provisioning fail
+	{5, StatusProvisioningFailed, StatusProvisioning, ClassProvisionRetry, false},   // HEAD-frozen retry re-entry
+	{6, StatusProvisioning, StatusPendingAccept, ClassProvisioningCompletion, true}, // provisioning completion
+	{7, StatusPendingAccept, StatusWaitForPayment, ClassAcceptFact, true},           // invite-accept fact
+	{8, StatusWaitForPayment, StatusWizardInProgress, ClassPaymentCaptured, true},   // phase-2 payment captured
+	{9, StatusWaitForPayment, StatusPaymentFailed, ClassPaymentAttemptFailed, true}, // attempt made and failed
+	{10, StatusWaitForPayment, StatusPastDue, ClassPaymentNoAttempt, true},          // NO attempt made (D9/D13)
+	{11, StatusPaymentFailed, StatusWizardInProgress, ClassPaymentCaptured, true},   // payment after failed attempt
+	{12, StatusPaymentFailed, StatusPastDue, ClassPaymentAttemptsExhausted, true},   // dunning exhaustion
+	{13, StatusPastDue, StatusSuspended, ClassTThirtySweep, true},                   // T+30 sweep only
+	{14, StatusPastDue, StatusWizardInProgress, ClassFirstInvoicePaid, true},        // first invoice paid (confirm fact)
+}
+
+// d2EdgeKey is the canonical edge identity used by the equal-set and
+// exhaustive-direction fixtures.
+func d2EdgeKey(from, to TenantStatus) string { return string(from) + "->" + string(to) }
+
+// D2EdgeFor returns the table row for a directed edge, if any.
+func D2EdgeFor(from, to TenantStatus) (D2Edge, bool) {
+	for _, e := range D2R2Table {
+		if e.From == from && e.To == to {
+			return e, true
+		}
+	}
+	return D2Edge{}, false
+}
+
+// D2HandlerRegistered reports whether a workflow handler has landed for the
+// directed edge. Gated rows and every unlisted edge return false and refuse
+// at the guard with 409 invalid_transition, zero writes and one refusal row.
+func D2HandlerRegistered(from, to TenantStatus) bool {
+	e, ok := D2EdgeFor(from, to)
+	return ok && !e.Gated
+}
+
+// registeredTransitionClasses is the closed mask-only audit class vocabulary.
+// It is the guard's classes plus the three onboarding classes declared above.
+// Nothing else may be written as a D9 receipt class.
+func registeredTransitionClasses() map[string]bool {
+	return map[string]bool{
+		ClassFirstSave:                true,
+		ClassWizardCompletion:         true,
+		ClassProvisioningCompletion:   true,
+		ClassAcceptFact:               true,
+		ClassPaymentCaptured:          true,
+		ClassPaymentAttemptFailed:     true,
+		ClassPaymentNoAttempt:         true,
+		ClassPaymentAttemptsExhausted: true,
+		ClassFirstInvoicePaid:         true,
+		ClassConfirmSeamFailure:       true,
+		ClassPaymentConfirmed:         true,
+		ClassTThirtySweep:             true,
+		ClassWizardAbandoned:          true,
+		ClassProvisionFailed:          true,
+		ClassProvisionRetry:           true,
+	}
+}
+
+// IsRegisteredTransitionClass reports whether class is a registered mask-only
+// audit class. The workflow normalizes any other class to the refusal class
+// before a row is written (AC9c).
+func IsRegisteredTransitionClass(class string) bool {
+	return registeredTransitionClasses()[class]
+}

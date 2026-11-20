@@ -59,6 +59,11 @@ type Config struct {
 	// built on (default CSPRNG_APP_BASE_URL, then
 	// DefaultInviteAppBaseURL dev fallback — see email.go).
 	InviteAppBaseURL string
+	// TransitionPollTimeout bounds the request path's terminal poll. Zero
+	// means the incoming request ctx supplies the bound; production sets it
+	// explicitly with the real carrier's wiring (TKT-368a). No constant is
+	// invented here — an unbounded wait is never performed by this package.
+	TransitionPollTimeout time.Duration
 }
 
 func (c Config) reservationTTL() time.Duration {
@@ -177,6 +182,18 @@ type Service struct {
 	// back from the tenant record — never from the client. nil fails
 	// the save leg closed (the pm is still stored; no charge fires).
 	Subscriptions payments.SubscriptionPort
+	// Carrier is the TKT-368g consumed lifecycle-carrier seam. A real
+	// Temporal client adapter is wired here by TKT-368a; the suite injects
+	// a fake. nil selects the Half-1 in-process fallback, which refuses to
+	// boot in a production posture (no durability claim).
+	Carrier LifecycleCarrier
+	// TransitionReceipts is the D9 receipt sink for the in-process fallback.
+	// A real carrier supplies its own through BunTransitionStore's signer.
+	TransitionReceipts auditSink
+	// TransitionAlerts is the fail-closed alert seam for the fallback.
+	TransitionAlerts AlertSink
+	// ClockNow overrides the workflow commit stamp (tests pin it).
+	ClockNow func() time.Time
 }
 
 // decryptEmail resolves ciphertext through the L3 `pii-email` Transit
@@ -821,24 +838,36 @@ func (s *Service) CompleteTenant(ctx context.Context, sess *authz.BootstrapSessi
 	default:
 		return empty, 0, &JourneyError{Code: CodeInvalidTransition, Message: "cannot complete from status " + string(t.Status), HTTPStatus: 409}
 	}
-	prevStatus := t.Status
-	t.Status = StatusProvisioning
-	t.UpdatedAt = s.clock()
-	if err := s.Tenants.Update(ctx, t); err != nil {
-		return empty, 0, err
+	// TKT-368g / ADR-049 D1: the request path never writes tenants.status.
+	// It enqueues the wizard-completion edge on the lifecycle carrier and
+	// bound-polls its terminal class; the workflow applies the CAS + audit
+	// seam and emits JourneyStepCompleted after commit.
+	spec := TransitionSpec{
+		TenantID: t.ID,
+		Slug:     t.Slug,
+		From:     StatusWizardInProgress,
+		To:       StatusProvisioning,
+		Class:    ClassWizardCompletion,
+		Fact:     FactDecided, // the boundary's own D5(v) status switch decided this edge
 	}
-	s.emitJourneyStepCompleted(ctx, journeyStepTransition{tenantID: t.ID, slug: t.Slug, from: prevStatus, to: t.Status, committedAt: t.UpdatedAt, actorType: audit.ActorTypeUser, actorID: sess.Subject})
+	if _, je := s.routeTransition(ctx, spec); je != nil {
+		return empty, 0, je
+	}
 	if err := s.provisioner().StartProvisioning(ctx, TenantRef{ID: t.ID, Slug: t.Slug, SchemaName: t.SchemaName, CreatorUserID: sess.Subject, AdminEmail: t.AdminEmail}); err != nil {
-		failPrev := t.Status
-		t.Status = StatusProvisioningFailed
-		t.UpdatedAt = s.clock()
-		uerr := s.Tenants.Update(ctx, t)
-		if uerr == nil {
-			s.emitJourneyStepCompleted(ctx, journeyStepTransition{tenantID: t.ID, slug: t.Slug, from: failPrev, to: t.Status, committedAt: t.UpdatedAt, actorType: audit.ActorTypeUser, actorID: sess.Subject})
+		// Compensate through the carrier too: provisioning → provisioning_failed
+		// is a workflow edge, never a second request-path status write.
+		failSpec := TransitionSpec{
+			TenantID: t.ID,
+			Slug:     t.Slug,
+			From:     StatusProvisioning,
+			To:       StatusProvisioningFailed,
+			Class:    ClassProvisionFailed,
+			Fact:     FactDecided,
 		}
+		_, _ = s.routeTransition(ctx, failSpec)
 		return empty, 0, &JourneyError{Code: CodeProvisionStartFailed, Message: "failed to start provisioning", HTTPStatus: 502}
 	}
-	out := CompleteTenantResponse{ID: t.ID, Slug: t.Slug, Status: t.Status}
+	out := CompleteTenantResponse{ID: t.ID, Slug: t.Slug, Status: StatusProvisioning}
 	s.storeOutcome(ctx, op, idemKey, 202, out)
 	return out, 202, nil
 }
@@ -867,24 +896,32 @@ func (s *Service) RetryTenant(ctx context.Context, sess *authz.BootstrapSession,
 	} else if hit {
 		return replayed, 200, nil
 	}
-	prevStatus := t.Status
-	t.Status = StatusProvisioning
-	t.UpdatedAt = s.clock()
-	if err := s.Tenants.Update(ctx, t); err != nil {
-		return empty, 0, err
+	// The retry edge re-enters the same workflowID (dedup) through the
+	// carrier — no request-path status write.
+	spec := TransitionSpec{
+		TenantID: t.ID,
+		Slug:     t.Slug,
+		From:     StatusProvisioningFailed,
+		To:       StatusProvisioning,
+		Class:    ClassProvisionRetry,
+		Fact:     FactDecided,
 	}
-	s.emitJourneyStepCompleted(ctx, journeyStepTransition{tenantID: t.ID, slug: t.Slug, from: prevStatus, to: t.Status, committedAt: t.UpdatedAt, actorType: audit.ActorTypeUser, actorID: sess.Subject})
+	if _, je := s.routeTransition(ctx, spec); je != nil {
+		return empty, 0, je
+	}
 	if err := s.provisioner().StartProvisioning(ctx, TenantRef{ID: t.ID, Slug: t.Slug, SchemaName: t.SchemaName, CreatorUserID: sess.Subject, AdminEmail: t.AdminEmail}); err != nil {
-		failPrev := t.Status
-		t.Status = StatusProvisioningFailed
-		t.UpdatedAt = s.clock()
-		uerr := s.Tenants.Update(ctx, t)
-		if uerr == nil {
-			s.emitJourneyStepCompleted(ctx, journeyStepTransition{tenantID: t.ID, slug: t.Slug, from: failPrev, to: t.Status, committedAt: t.UpdatedAt, actorType: audit.ActorTypeUser, actorID: sess.Subject})
+		failSpec := TransitionSpec{
+			TenantID: t.ID,
+			Slug:     t.Slug,
+			From:     StatusProvisioning,
+			To:       StatusProvisioningFailed,
+			Class:    ClassProvisionFailed,
+			Fact:     FactDecided,
 		}
+		_, _ = s.routeTransition(ctx, failSpec)
 		return empty, 0, &JourneyError{Code: CodeProvisionStartFailed, Message: "failed to restart provisioning", HTTPStatus: 502}
 	}
-	out := RetryTenantResponse{ID: t.ID, Slug: t.Slug, Status: t.Status}
+	out := RetryTenantResponse{ID: t.ID, Slug: t.Slug, Status: StatusProvisioning}
 	s.storeOutcome(ctx, op, idemKey, 202, out)
 	return out, 202, nil
 }
@@ -904,13 +941,23 @@ func (s *Service) ReapAbandoned(ctx context.Context) (int, error) {
 		if !CanTransition(t.Status, StatusAbandoned) {
 			continue
 		}
-		prevStatus := t.Status
-		t.Status = StatusAbandoned
-		t.UpdatedAt = s.clock()
-		if err := s.Tenants.Update(ctx, t); err != nil {
-			return reaped, err
+		// The reap is the entry surface for this terminal edge (ADR-049a
+		// D2-R2 row 3); it still rides the carrier, never a direct write.
+		spec := TransitionSpec{
+			TenantID: t.ID,
+			Slug:     t.Slug,
+			From:     t.Status,
+			To:       StatusAbandoned,
+			Class:    ClassWizardAbandoned,
+			Fact:     FactDecided, // TTL cutoff decided the reap
 		}
-		s.emitJourneyStepCompleted(ctx, journeyStepTransition{tenantID: t.ID, slug: t.Slug, from: prevStatus, to: t.Status, committedAt: t.UpdatedAt, actorType: audit.ActorTypeSystem})
+		res, je := s.routeTransition(ctx, spec)
+		if je != nil {
+			return reaped, je
+		}
+		if res.Verdict != TerminalTransitioned {
+			continue
+		}
 		reaped++
 	}
 	return reaped, nil
