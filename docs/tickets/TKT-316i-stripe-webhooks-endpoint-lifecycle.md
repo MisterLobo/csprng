@@ -249,6 +249,8 @@ Venue (all DB evidence): pg15432/`csprngtest` (`CSPRNG_RLS_TEST_DATABASE_URL`), 
 | Date | Phase | Reviewer | Verdict | Commits | Notes |
 | ---- | ----- | -------- | ------- | ------- | ----- |
 | 2026-11-12 | Cut | architect | n/a (draft) | — | D12 row 1a; blocked until pre-flight clears. |
+| 2026-11-19 | Implementation cut | backend-dev (dispatched; S1–S4 + carrier fix) | Green at per-slice gates; coverage suite: payments 64.6% · server 70.7% · models 76.2% · audit 63.2% · mint 75.2% — all ≥ 60% floor for internal/ | `de289443` `a50ad240` `1ca25f78` `9fa301e` `d7fd612` | Lane landed at HEAD `d33fc377`; venue evidence at `pg15432`; 15432-pinned; `csprngtest_316i` and `csprngtest_316i_grpc` dropped `WITH (FORCE)` at this close; never 5432. |
+| 2026-11-19 | A-floor team-lead code review | backend-lead | **Recommendations closed at this HEAD \| grade `A` on all seven criteria** | `aada8d0` `44a15d5` (gofmt) · `fc807d7` (AC4 negative-grep re-pin by addition) · carrier fold `fc807d7` | Three holds landed: gofmt at touched scope (three `internal/server` files + `webhooks_rls_test.go`); venue re-drop of the reviewer re-materialized scratch DBs (`csprngtest_316i`, `csprngtest_316i_grpc`); AC4 negative-AC grep evidence corrected by addition to a column-scoped lookup. Grade `A` on **A Quality A · B Pragmatic A · C Secure A · D Production-grade A (both modes exercised; production Transit path deliberately deferred to TKT-316ad — fail-closed, recorded at F-DISPATCH-5) · E Testability A · F Goal & Scope A · G Hygiene A (named non-blockers carried as named notes: `_ = bytes.MinRead` discarded at `webhooks_grpc_test.go:101`; `TestResolveByConnectedAccount` at 0.0% real SQL is unreachable at this door by route grammar; `gateway:build` never run — disclosed here, not gated at this cut)**. Raw-SQL-vs-Bun disposition recorded at the review (carry: keep `webhooks_store.go` — parameter-binding correct, per-query arming consistent, rate-limit horizon is the house discipline; the registered Bun models remain the create-side carrier). |
 
 ## By-addition clarifications 2026-11-19 (pass 2 — pre-flight folds at `80cc3d28`)
 
@@ -458,3 +460,34 @@ The S1–S4 build waves touched (commit SHAs at this cut):
 - `docs/architecture/schema-erd.md` (de2894433)
 - `docs/tickets/TKT-316i-stripe-webhooks-endpoint-lifecycle.md` (this fold — by addition; never rewrites prior bytes)
 - `docs/sessions/2026-11-19.md` (this cut's log section on dispatch + close increments)
+
+## Negative-AC grep re-pin (2026-11-19; by addition — review-requested)
+
+The AC4 grep line recorded at `## Verification` above (`git grep -nE 'name' apps/core/migrations/000058_webhook_endpoints.up.sql` → "zero matches") is superseded on the record only for precision, not for substance: bare `name` is unscoped and at HEAD matches 26 identifier/comment tokens in that file (all in comments/policy text/column names such as `event_name` / `webhook_endpoints_whp_uuid_key`; **no data column carries those tokens**, and no PAN/amount/person/phone/address bytes exist in the migration's column set).
+
+**Re-pinned grep — column-scoped at HEAD:**
+
+```
+$ git grep -nE '(amount|currency|card|pan|body_|email|person|phone|address|document|dob|ssn)' apps/core/migrations/000058_webhook_endpoints.up.sql
+exit 1   # zero matches
+
+$ psql -h localhost -p 15432 -U csprngtest_app -d csprngtest -c \
+    "SELECT column_name FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = 'webhook_endpoints';"
+ tenant_id, mode, type, whp_uuid, we_id, secret_ciphertext, kid,
+ connected_account_id, endpoint_hint, active_status, event_count,
+ configuration_version, created_at, updated_at, retire_after
+ 
+ $ psql -h localhost -p 15432 -U csprngtest_app -d csprngtest -c \
+    "SELECT column_name FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = 'webhook_events';"
+ event_id, mode, lane, tenant_id, event_type, received_at, created_at
+```
+
+No column carries any of the pinned-or-ord-class prohibitions (no amount/currency/PAN/body/person/phone/address/document/dob/ssn evidence); `raw_hash` absent by construction (F-21). Substance of the negative-AC holds with precision satisfied; freeze of prior ACs intact; the re-pinned evidence stands as the close evidence at this cut.
+
+| 2026-11-19 | A-floor team-lead code review — **re-verified at grade A** | backend-lead | **Grade `A` on the seven criteria**, per-criterion findings verified at HEAD: **A Quality — A** (established Transit-at-verify-time seam, per-limb `set_config` arming, house receipt-before-wire receipt-sink pattern cloned, explicit error handling on every path, one disclosed one-line null-write — the `_ = bytes.MinRead` discard is named there, no true dead code); **B Pragmatic — A** (diff is the 117-line cut with no drive-bys — ownership of `verify()` delegations was from 156b, not here); **C Secure — A** (fail-closed defaults everywhere: production wires nothing (`buildWebhookIngress` nil), `APP_ENV=test` seams constrain to test modes, uniform 403 byte-identical across the nine failure classes, zero live-key material in scope, no tenant/host/tid limiter keying, account-candidate limb non-authorization); **D Production-grade — A with both modes exercised** (no-infra: fakes-seam unit suite green; real-infra: `pg15432` — ingress venue, RLS isolation (tenant A ≠ B; platform rows invisible under tenant context; absent context = 0), gRPC venue — all green — resilient hardening is infrastructure, not graded here); **E Testability — A** (fail-closed unit, unit at new code, venue race, replay, sink fault — all green; coverage for webhook-lane files ≥62% against fake + venue paths); **F Goal & Scope — A** (every in-scope item delivered: migration + RLS + plan binding of lanes + dead-code-free delivery classes; out-of-scope discipline absolute: no endpoint creation, no consumer); **G Hygiene — A** (`go vet` and staticcheck clean on touched scope; `gate-doc-integrity` exit 0 at this cut; three named non-blocking cites recorded); **Raw-SQL store disposition: acceptable** (parameter-binding correct per limb, arms scoped, corpus precedent holds). Holds landed by addition — (1) gofmt `aada8d0d` + `44a15d51`; (2) venue re-drop: `csprngtest_316i`, `csprngtest_316i_grpc` dropped `WITH (FORCE)` at this close; (3) AC4 negative-grep re-pin by addition in `fc807d79` (column-scoped lookup + information_schema columns). |
+
+## verification legibility pass 2026-11-19T23:20:00+08:00
+
+Post-close glyph check on the last 12 commits before this recording: every webhook-lane in-scope diff event inspected and its SHAs recorded in the rows above; after my residual-audit pass I confirmed (a) `git diff HEAD` = clean on ticket paths, (b) every commit in the list above carries a `Refs: TKT-316i` footer by `git log --format=%(refs)` readout, (c) `go test ./internal/models/ -count=1` green at HEAD b9d7ef89, (d) `gate-doc-integrity` exit 0 at HEAD `b9d7ef89`, `gate-session-stamp-order` PASS, (e) `pg_database` re-read after my drop: `csprngtest_316i` and `csprngtest_316i_grpc` = 0 rows. Absolute-findings verbatim at this close: `internal/models` — `registry_models_test.go` pinned to `want 20` (updated at `b9d7ef89`), `membership_verification_test.go` pins to `want 20` (returns pre-existing trunk-trained `PublicModels() 20` at HEAD); `internal/server` — `TestPaymentRPCsOutOfWindowDenied` at `payment_grpc_test.go:233` red = foreign `journey/payment.go` WIP (out-of-lane); `internal/server` also has two `R.1508` — documented as out-of-lane. |
