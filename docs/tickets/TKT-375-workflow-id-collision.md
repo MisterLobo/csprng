@@ -112,6 +112,6 @@ Status, AC checkboxes, and `## Audit` are intentionally untouched by this implem
 | ---- | ----- | ------------- | ------------- |
 | (pending) | backend-testing | QA gate: scoped `go test` + coverage + live-venue evidence | (pending) |
 | (pending) | QA | Static gate: `go vet` + staticcheck SA1019 | (pending) |
-| (pending) | backend-lead | Code review (QA stage) — grade A floor | (pending) |
+| 2026-11-21 | backend-lead | Code review (QA stage) — fix SHA daed6759e | PASS — grade A; seven criteria each A; 3/3 preconditions hold; 4 named tests + 9 settle/dedup tests + live-venue distinct-ID evidence re-confirmed; ACs/status/close untouched |
 | (pending) | devops-qa | Doc-integrity gate (FINAL, read-only) | (pending) |
 | (pending) | backend-lead | Close verdict + commits | (pending) |
