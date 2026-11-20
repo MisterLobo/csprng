@@ -530,6 +530,22 @@ func (s *Service) storeOutcome(ctx context.Context, op, key string, status int, 
 	_ = s.Idem.Save(ctx, &IdempotentRecord{Op: op, Key: key, Status: status, Body: raw, CreatedAt: s.clock()})
 }
 
+// provisioningRunActive reports whether a live provisioning workflow is
+// running for the tenant. It is the state guard for retry idempotency replay
+// (TKT-376): a stored 202 is an accepted-start receipt, so it may only be
+// replayed while that run is genuinely in flight. A terminal or absent run
+// means the start was compensated — the receipt is stale and must not pin a
+// provisioning_failed row to a no-op. No Exec seam (nil) fails closed to
+// "not active": re-driving is safe because workflowID dedup (TKT-375,
+// ADR-011 §6) is the exactly-once carrier.
+func (s *Service) provisioningRunActive(tenantID string) bool {
+	if s.Exec == nil {
+		return false
+	}
+	snap, ok := s.Exec.Snapshot(WorkflowIDForTenant(tenantID))
+	return ok && !snap.Terminal
+}
+
 // formatTTL renders the reservation TTL the way the frozen contract
 // shows it ("24h"): whole hours without the Go String() zero units.
 func formatTTL(d time.Duration) string {
@@ -898,9 +914,16 @@ func (s *Service) RetryTenant(ctx context.Context, sess *authz.BootstrapSession,
 	var replayed RetryTenantResponse
 	if hit, _, err := s.replay(ctx, op, idemKey, &replayed); err != nil {
 		return empty, 0, err
-	} else if hit {
+	} else if hit && s.provisioningRunActive(t.ID) {
+		// Genuine in-flight double-submit: the first call already applied
+		// the edge and started provisioning, so replay its cached body
+		// (HTTP-layer exactly-once; Temporal workflowID dedup is the
+		// underlying carrier, TKT-375).
 		return replayed, 200, nil
 	}
+	// Replay miss, or a stale 202 whose provisioning run is gone/terminal
+	// (TKT-376): fall through and re-drive. A stale accepted-start receipt
+	// must never pin a provisioning_failed row to a no-op.
 	// The retry edge re-enters the same workflowID (dedup) through the
 	// carrier — no request-path status write.
 	spec := TransitionSpec{

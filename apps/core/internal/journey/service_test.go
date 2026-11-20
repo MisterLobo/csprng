@@ -433,6 +433,87 @@ func TestCompleteRetryMachine(t *testing.T) {
 	})
 }
 
+// seedFailedRetry puts a tenant at provisioning_failed and stores a cached
+// 202 for a prior retry attempt under key — the exact state the live walk
+// left behind (TKT-376 reproduction). It returns the tenant id and a session
+// authorized for that row.
+func seedFailedRetry(t *testing.T, f *testFixture, key string) (string, *authz.BootstrapSession) {
+	t.Helper()
+	ctx := context.Background()
+	id := createWizard(t, f, "acme")
+	row, err := f.tn.FindByID(ctx, id)
+	if err != nil {
+		t.Fatalf("FindByID: %v", err)
+	}
+	row.Status = StatusProvisioningFailed
+	if err := f.tn.Update(ctx, row); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	sess := boundSess(id)
+	f.svc.storeOutcome(ctx, "retry:"+id, key, 202, RetryTenantResponse{ID: id, Slug: "acme", Status: StatusProvisioning})
+	return id, sess
+}
+
+// TestRetryReplaysStale202 is the TKT-376 reproduction bar. A cached retry
+// 202 must NOT short-circuit a provisioning_failed row once the provisioning
+// run it receipted is gone — but MUST still replay while the run is genuinely
+// in flight (double-submit exactly-once).
+func TestRetryReplaysStale202(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("stale 202 with no provisioning run re-drives", func(t *testing.T) {
+		f := newFixture()
+		id, sess := seedFailedRetry(t, f, "stale-key")
+		// No Exec seam wired (the dev/test default): no run can be active.
+		out, code, err := f.svc.RetryTenant(ctx, sess, "acme", "stale-key")
+		if err != nil || code != 202 || out.Status != StatusProvisioning {
+			t.Fatalf("RetryTenant = %+v/%d/%v, want 202/provisioning (re-drive)", out, code, err)
+		}
+		noop := f.svc.Provisioner.(*NoopProvisionStarter)
+		if len(noop.Started) != 1 || noop.Started[0].ID != id {
+			t.Fatalf("StartProvisioning calls = %+v, want exactly one for %s", noop.Started, id)
+		}
+		row, _ := f.tn.FindByID(ctx, id)
+		if row.Status != StatusProvisioning {
+			t.Fatalf("row status = %q, want provisioning", row.Status)
+		}
+	})
+
+	t.Run("stale 202 with a terminal provisioning run re-drives", func(t *testing.T) {
+		f := newFixture()
+		id, sess := seedFailedRetry(t, f, "stale-key")
+		f.svc.Exec = &fakeExecutor{snapshots: map[string]WorkflowSnapshot{
+			WorkflowIDForTenant(id): {WorkflowID: WorkflowIDForTenant(id), Terminal: true},
+		}}
+		if _, code, err := f.svc.RetryTenant(ctx, sess, "acme", "stale-key"); err != nil || code != 202 {
+			t.Fatalf("RetryTenant = %d/%v, want 202 (re-drive)", code, err)
+		}
+		if n := len(f.svc.Provisioner.(*NoopProvisionStarter).Started); n != 1 {
+			t.Fatalf("StartProvisioning calls = %d, want 1", n)
+		}
+	})
+
+	t.Run("cached 202 with an in-flight run still replays (double-submit)", func(t *testing.T) {
+		f := newFixture()
+		id, sess := seedFailedRetry(t, f, "inflight-key")
+		f.svc.Exec = &fakeExecutor{snapshots: map[string]WorkflowSnapshot{
+			WorkflowIDForTenant(id): {WorkflowID: WorkflowIDForTenant(id), Terminal: false},
+		}}
+		out, code, err := f.svc.RetryTenant(ctx, sess, "acme", "inflight-key")
+		want := RetryTenantResponse{ID: id, Slug: "acme", Status: StatusProvisioning}
+		if err != nil || code != 200 || out != want {
+			t.Fatalf("RetryTenant = %+v/%d/%v, want cached %+v/200", out, code, err, want)
+		}
+		if n := len(f.svc.Provisioner.(*NoopProvisionStarter).Started); n != 0 {
+			t.Fatalf("StartProvisioning called %d times on replay, want 0", n)
+		}
+		row, _ := f.tn.FindByID(ctx, id)
+		if row.Status != StatusProvisioningFailed {
+			t.Fatalf("row status = %q, want unchanged provisioning_failed", row.Status)
+		}
+	})
+}
+
 type errStarter struct{}
 
 func (errStarter) StartProvisioning(_ context.Context, _ TenantRef) error {
