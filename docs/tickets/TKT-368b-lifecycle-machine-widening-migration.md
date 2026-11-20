@@ -247,6 +247,7 @@ Owed at close; nothing has been run yet (draft). Commands owed in gate order: pa
 | (pending) | (pending) | **Code review (QA stage) — grade pending** | owed; `A` floor; team lead only (never the implementer); database-lead co-review of the migration |
 | (pending) | (pending) | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | owed; exit 0 |
 | (pending) | (pending) | Close verdict + commits | owed; `Status` flips only in the close commit |
+| 2026-11-20 | backend-lead | Code review (QA stage) — grade A | Scope reviewed: build `559e5699` + tests-only fix `f618e7bb` (session `f6e9109e`); reviewer = backend-lead, NOT the implementer (general lane). Seven criteria all **A**: A Quality · A Pragmatic · A Secure · A Production-grade · A Testability · A Goal & Scope · A Hygiene. Both previously-uncovered fail-closed branches now covered (`guard.go:120-122` via `TestAuditEmitFailureRefusesTransition`; `audit.go:46-48` via `TestNilReceiptSinkFailsClosed`); 13 named fixtures PASS; coverage `emitTransitionReceipt` 100% / `GuardTransition` 92.9%; `go build`/`go vet`/staticcheck SA1019/gofmt clean; no production-code drift since build commit. |
 
 ## Files touched (TKT-368b)
 
