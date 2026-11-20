@@ -67,14 +67,77 @@ func TestShellMintMintsThreeArtefactsAndWritesBothCells(t *testing.T) {
 		t.Fatalf("subscription_status = %v, want %q", row.SubscriptionStatus, payments.SubscriptionIncomplete)
 	}
 
-	// Caller-minted keys are scoped by act on the tenant row's own key.
+	// Exact per-request keys handed to the adapter seam (tenant id-1,
+	// customer cus_test_4242, plan pro). Derived from the FULL payload —
+	// no stable per-tenant key is ever reused with different params.
 	// There is no shell-invoice key: Stripe creates the first Invoice
 	// inside the subscription call (default_incomplete).
-	if got := pay.shellCustomerCalls[0].IdempotencyKey; got != shellKeyScope(id, "customer") {
-		t.Fatalf("customer key = %q, want %q", got, shellKeyScope(id, "customer"))
+	if got, want := pay.shellCustomerCalls[0].IdempotencyKey, "shell-customer-4618c6ecf819a5d47f91e612"; got != want {
+		t.Fatalf("customer key = %q, want exact %q", got, want)
 	}
-	if got := sub.unactivatedCreates[0].IdempotencyKey; got != shellKeyScope(id, "subscription") {
-		t.Fatalf("subscription key = %q, want %q", got, shellKeyScope(id, "subscription"))
+	if got, want := sub.unactivatedCreates[0].IdempotencyKey, "shell-subscription-702e41243f4147dfe6d2a72b"; got != want {
+		t.Fatalf("subscription key = %q, want exact %q", got, want)
+	}
+}
+
+// Derivation contract: identical requests collide (D11 replay reuse),
+// changed requests do not (user ruling "DO NOT REUSE IDEMPOTENCY KEYS").
+func TestShellIdempotencyKeyDerivation(t *testing.T) {
+	tenant := "id-1"
+	customer := "cus_test_4242"
+	same := shellIdempotencyKey(tenant, "subscription", customer, "pro", shellSubscriptionShape)
+	if again := shellIdempotencyKey(tenant, "subscription", customer, "pro", shellSubscriptionShape); again != same {
+		t.Fatal("identical request derived different keys — replay would orphan a second object")
+	}
+	if want := "shell-subscription-702e41243f4147dfe6d2a72b"; same != want {
+		t.Fatalf("exact key = %q, want %q", same, want)
+	}
+	cases := []struct {
+		name string
+		key  string
+	}{
+		{"changed plan", shellIdempotencyKey(tenant, "subscription", customer, "scale", shellSubscriptionShape)},
+		{"changed customer", shellIdempotencyKey(tenant, "subscription", "cus_other", "pro", shellSubscriptionShape)},
+		{"changed payment behavior", shellIdempotencyKey(tenant, "subscription", customer, "pro",
+			"payment_behavior=allow_incomplete|collection_method=charge_automatically|no_default_payment_method")},
+		{"changed tenant", shellIdempotencyKey("id-2", "subscription", customer, "pro", shellSubscriptionShape)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.key == same {
+				t.Fatalf("%s reused the same key %q — Stripe would 400 idempotency_error", tc.name, tc.key)
+			}
+		})
+	}
+	if want := "shell-subscription-84cc6be7bcf2311026d4530e"; cases[0].key != want {
+		t.Fatalf("changed-plan key = %q, want exact %q", cases[0].key, want)
+	}
+	if want := "shell-subscription-6666e7f01361cef17f2403ed"; cases[2].key != want {
+		t.Fatalf("old-shape key = %q, want exact %q", cases[2].key, want)
+	}
+	if !strings.HasPrefix(same, "shell-subscription-") {
+		t.Fatalf("key %q lost its tenant-row-scoped act namespace", same)
+	}
+}
+
+// Journey-level: a changed plan on the same tenant gets a DIFFERENT
+// subscription key; the customer leg (unchanged params) keeps its key.
+func TestShellMintChangedPlanDerivesNewKey(t *testing.T) {
+	f, id, pay, sub := shellMintFixture(t, "shell-change-plan")
+	if err := patchPlan(f, id, "shell-change-plan", "pro"); err != nil {
+		t.Fatalf("first plan patch = %v", err)
+	}
+	if err := patchPlan(f, id, "shell-change-plan", "scale"); err != nil {
+		t.Fatalf("second plan patch = %v", err)
+	}
+	if len(sub.unactivatedCreates) != 2 || len(pay.shellCustomerCalls) != 2 {
+		t.Fatalf("call counts = %d/%d, want 2/2", len(sub.unactivatedCreates), len(pay.shellCustomerCalls))
+	}
+	if sub.unactivatedCreates[0].IdempotencyKey == sub.unactivatedCreates[1].IdempotencyKey {
+		t.Fatal("a changed plan reused the subscription idempotency key")
+	}
+	if pay.shellCustomerCalls[0].IdempotencyKey != pay.shellCustomerCalls[1].IdempotencyKey {
+		t.Fatal("unchanged customer params must keep the same key for replay reuse")
 	}
 }
 

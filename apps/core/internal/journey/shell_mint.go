@@ -23,18 +23,57 @@ package journey
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"strings"
 
 	"github.com/csprng/core/internal/payments"
 )
 
-// shellKeyScope derives the idempotency namespace from the tenant row's
-// own anchor, scoped per act. The key is never client-supplied (ADR-027b
-// D11): a replay of the same plan confirm reuses the already-minted
-// Stripe objects instead of orphaning a second.
-func shellKeyScope(tenantID, act string) string {
-	return "shell-" + act + ":" + strings.TrimSpace(tenantID)
+// The fixed provider params of each shell leg. These are part of the
+// idempotency-key payload: Stripe binds a key to the params of its FIRST
+// use and 400s if the same key later carries different params (observed
+// 2026-11-20 when payment_behavior changed allow_incomplete →
+// default_incomplete). ANY change to the adapter's request shape MUST
+// change the matching token below so a replay never collides with a key
+// bound to the old shape. The adapter-side wire tests pin these values.
+const (
+	shellCustomerShape     = "email_less|tenant_id_metadata_only|no_payment_method"
+	shellSubscriptionShape = "payment_behavior=default_incomplete|collection_method=charge_automatically|no_default_payment_method"
+)
+
+// shellIdempotencyKey derives a per-REQUEST key for one shell leg. The
+// namespace is the tenant row's own anchor scoped by act (ADR-027b D11:
+// `shell-customer` / `shell-subscription`), and the suffix is a digest of
+// the COMPLETE request payload — tenant anchor, act, the actual leg
+// params (customer ref, plan/Price cell) and the fixed provider shape.
+//
+// This satisfies BOTH bindings without conflict:
+//   - D11: never client-supplied; an IDENTICAL replay derives the SAME key,
+//     so Stripe reuses the already-minted object instead of orphaning one;
+//   - user ruling 2026-11-20 "DO NOT REUSE IDEMPOTENCY KEYS": a CHANGED
+//     request (different plan/Price, customer, payment behavior or
+//     collection method) derives a DIFFERENT key, so no key is ever reused
+//     with different parameters.
+//
+// Length-prefixed fields prevent delimiter collisions between params.
+func shellIdempotencyKey(tenantID, act string, params ...string) string {
+	h := sha256.New()
+	write := func(s string) {
+		var n [4]byte
+		binary.BigEndian.PutUint32(n[:], uint32(len(s)))
+		_, _ = h.Write(n[:])
+		_, _ = h.Write([]byte(s))
+	}
+	write("shell")
+	write(act)
+	write(strings.TrimSpace(tenantID))
+	for _, p := range params {
+		write(p)
+	}
+	return "shell-" + act + "-" + hex.EncodeToString(h.Sum(nil)[:12])
 }
 
 // mintStructuralShell mints the structural shell and persists its anchor
@@ -61,7 +100,7 @@ func (s *Service) mintStructuralShell(ctx context.Context, t *Tenant, plan strin
 	// (a) Email-less Customer — tenant-id metadata only, no PM (D16).
 	customer, err := s.Payment.CreateShellCustomer(ctx, payments.CreateShellCustomerRequest{
 		TenantID:       anchor,
-		IdempotencyKey: shellKeyScope(anchor, "customer"),
+		IdempotencyKey: shellIdempotencyKey(anchor, "customer", shellCustomerShape),
 	})
 	if err != nil {
 		return err
@@ -74,7 +113,7 @@ func (s *Service) mintStructuralShell(ctx context.Context, t *Tenant, plan strin
 	subscription, err := s.Subscriptions.CreateUnactivatedSubscription(ctx, payments.CreateUnactivatedSubscriptionRequest{
 		CustomerRef:    customer.CustomerRef,
 		PlanKey:        planKey,
-		IdempotencyKey: shellKeyScope(anchor, "subscription"),
+		IdempotencyKey: shellIdempotencyKey(anchor, "subscription", customer.CustomerRef, planKey, shellSubscriptionShape),
 	})
 	if err != nil {
 		return err
