@@ -6,7 +6,7 @@
 - **Tags:** architecture, backend, security
 - **Date:** 2026-11-20
 - **Linked ticket:** [TKT-316z](../tickets/TKT-316z-saas-lane-admit-and-walk.md) (open; this ADR must be `accepted` before the consuming mint lands)
-- **Author:** Supervisor (cutter at the 2026-11-20 user ruling) · **Reviewers:** architect, backend-lead, security
+- **Author:** architect (authoring lane) · cut by Supervisor at the 2026-11-20 user ruling · **Reviewers:** backend-lead, security
 - **Parent:** [ADR-027a](ADR-027a-saas-bootstrap-on-tenant-origin.md) (**accepted**; its D12 clause stays byte-frozen — this ADR amends it by addition only)
 
 ## Purpose
@@ -30,7 +30,7 @@ ADR-027a D12 pins that no Stripe Customer/Subscription/first-invoice is minted a
 
 - **D1 — At SaaS-lane plan selection (`PATCH /v1/tenants/{slug}` carrying `plan`), Core mints three structural Stripe artefacts THROUGH THE EXISTING PORT/ADAPTER LAYER — never a direct Stripe API call in the journey service or any other domain code:** a Customer carrying only the tenant's admin email (no payment method, no shipping, no address), a Subscription in an unactivated/incomplete state anchored on the tenant row (`tenants.subscription_id` gets the minted ref), and a first Invoice in unpaid/open state. No payment is collected, no entitlement is activated, no liability is settled at this act. The port seam is the ONLY carrier: the Stripe SDK stays in `internal/payments`' adapter, and every new verb this act needs is added to a port interface and implemented behind it, not called from the caller.
 - **D2 — Revenue activation remains FA-lane only.** ADR-027a D12's "revenue rides the FA lane" clause stands verbatim; this ADR rules only the structural shell needed for the SaaS lane's own-row plan confirm and provisioning to proceed.
-- **D3 — Fail closed.** If the Customer, unactivated Subscription or unpaid Invoice cannot be minted, the plan confirm refuses (`plan_confirm_refused` under the frozen class) and no ledger/tenant write accompanies it. The audit row is committed before the verdict, per the pinned D8 discipline.
+- **D3 — Fail closed.** If the Customer, unactivated Subscription or unpaid Invoice cannot be minted, the plan confirm refuses (`plan_confirm_refused` under the frozen class) and no ledger/tenant write accompanies it. The audit row is committed before the verdict, per the audit-before-verdict discipline pinned at parent ADR-027a D8 and TKT-316z F-R20-3.
 - **D4 — The minted refs are metadata, not authorization.** The subscription ref on the tenant row is the anchor `OrdinarySaaSPlanConfirm` corroborates; it never authorizes an FA-lane act and is never a join key to `public.tenants`.
 - **D5 — Port-shape gap is named, not papered over.** At this HEAD `StripeCredentialingPort.GetOrCreateCustomer` (`credentialing_port.go:186-226`) creates a Customer with tenant-id metadata only — no email parameter — and `StripeSubscriptionPort.CreateSubscription` (`subscription_port.go:291-315`) requires a non-empty PaymentMethodRef and resolves a sellable Price: a charged subscription, not an unactivated shell. Neither existing verb can express D1 as-is. The implementation MUST extend the port surface with explicit shell verbs (email-only customer; unactivated subscription; unpaid invoice) behind the adapter — never a direct SDK call at the caller, never a loosened charged-subscription verb that pretends to be a shell. The port extension follows the repo's accepted port/authority discipline (ADR-047 family).
 
@@ -41,9 +41,19 @@ ADR-027a D12 pins that no Stripe Customer/Subscription/first-invoice is minted a
 
 - **D8 — Supersedes D6/D7 (user correction 2026-11-20, verbatim: "youre missing the point — Founder lane mints the Customer+Subscription for tenant on the SaaS Stripe Account — then in the FA-lane payment page it's the same Customer+Subscription before changing the context to tenant Stripe Account").** It is **ONE Customer + ONE Subscription**, minted by the founder lane **on the SaaS/platform Stripe account**, carried by opaque refs on the tenant row. The FA-lane payment page operates **those same objects** while still in the SaaS-account context — it does not mint a second shell and does not switch to the tenant account for that page. The context change to the tenant's own Stripe account happens **later**, after the FA payment page has used the founder-minted objects; the shape of that later change (what migrates, what is re-created, what custody evidence) is a successor ruling and is NOT decided here. D6's "two shells / no handoff" and D7's "no cross-account operation ever" are therefore **superseded on the record** by this row: there is one pair of objects and a lane-to-lane handoff of its refs; the later context change is real but un-ruled.
 
+
+- **D9 — The shell verb set and its owning ports are named (folds security F7 + backend-lead finding 1).** The shell verbs are added to the EXISTING port interfaces behind their adapters, with no direct SDK call at any domain caller: `CreateShellCustomer(adminEmail, tenantID, idempotencyKey)` on `CredentialingPort` (`credentialing_port.go:42-56`, construction `NewCredentialingPort`); `CreateUnactivatedSubscription(customerRef, planKey, idempotencyKey)` on `SubscriptionPort` (`subscription_port.go:60-81`, construction `NewSubscriptionPort`); and the unpaid-invoice verb on a newly named `InvoicePort` sibling — no invoice port exists at HEAD (backend-lead verified zero hits for `V1Invoices|InvoiceCreate|InvoiceCreateParams` in core). Construction/wiring rides `stripe_wiring.go:172-179`, `:272-278` under the existing `PlanConfirm` wiring. This widening of the port family is recorded as an ADR-047 D8-family widening under the 2026-11-20 user ruling (ADR-047:105-112 requires a named surface at a consuming lane's dispatch).
+- **D10 — Shell parameterization pinned; invoice-ref persistence deferred (folds backend-lead finding 2).** The unactivated Subscription resolves the sellable Price at mint through the existing `resolveSellablePrice` (`subscription_port.go:301`), carries NO default PaymentMethod, and is created in the already-closed `SubscriptionIncomplete` status (`subscription_port.go:41`), which `ConfirmPlan` already accepts (`plan_confirm_saas.go:117-126`). The first Invoice is created open/unpaid with no payment method. Where the minted invoice ref is persisted is NOT decided here — no invoice-ref carrier exists at HEAD; it is Deferred (row 6) with owner backend-dev + backend-lead and trigger this ADR's acceptance + TKT-316z dispatch. No implementer invents a carrier.
+- **D11 — Mint placement, idempotency and partial-failure replay pinned (folds backend-lead finding 3).** The shell mint runs inside `admitPlanConfirm` BEFORE the `plan_confirm_refused` verdict path (`service.go:266-285`, `:307-312`), so a mint failure returns the frozen refusal class through that exact path with the audit row committed first (`service.go:280-283`; audit-write failure → 503 at `:282`). The idempotency key namespace is the tenant row's key scoped by act (`shell-customer`, `shell-subscription`, `shell-invoice`), never a client-supplied value. On partial failure (Customer created, Subscription/Invoice fails), the mint is replay-safe by idempotency key: a replay reuses the already-created object rather than orphaning a second; any already-created Stripe object is logged by opaque ref only (no PII), and no ledger/tenant write accompanies a refused verdict.
+- **D12 — Admin-email source and PII posture pinned (folds security F3 + backend-lead finding 5).** The Customer's email is read ONLY from the authenticated tenant row's `Tenant.AdminEmail` (`model.go:37`), never from client input; no caller-supplied email is accepted. The email is PII: the shell verb passes it to Stripe only; the no-PII-in-logs/audit/errors discipline (ADR-047 D6(c), `ADR-047:96,143`) applies to the new verb — audit rows, error messages and logs carry opaque identifiers only, never the email address.
+- **D13 — FA-page reuse bounded; its credential unwrap un-ruled (folds security F1).** The FA-lane payment page operating the founder-minted Customer/Subscription while still in SaaS context (D8) requires an unwrap of the platform/SaaS credential. That unwrap is NOT covered by ADR-041c D5.4 (a closed tenant-account-only allowlist — "never the platform ordinary account, never an L3 key, never a SaaS-lane artifact"; `ADR-041c:120,134-135,276`). No port or site may unwrap that credential until a successor ruling plus an ADR-041-family amendment lands (Deferred rows 4 and 5). Until then D8's reuse is a contract pin only, not an implemented act; an unruled site is a highest-class defect per `ADR-041c:272,278`.
+- **D14 — Ref resolution bounded to the authenticated tenant row (folds security F4).** The FA page resolves the Customer/Subscription refs ONLY from its own authenticated tenant row; no client-supplied ref is accepted, and a ref grants no credential access by itself (D4 stands).
+
 ## Alternatives rejected
 
-- Merging the founder (platform-account) shell with the FA (tenant-account) shell into one object (rejected — user ruling: two lanes, two Stripe accounts; no credential crosses).
+- ~~Merging the founder (platform-account) shell with the FA (tenant-account) shell into one object (rejected — user ruling: two lanes, two Stripe accounts; no credential crosses).~~ **SUPERSEDED by D8** (user correction 2026-11-20): D8 adopts ONE Customer + ONE Subscription on the SaaS account reused by the FA payment page; the "two shells / no credential crosses" rationale no longer stands.
+- Two independent shells — a founder shell on the SaaS account plus a separate FA shell on the tenant account (rejected by D8 — there is ONE Customer + ONE Subscription minted on the SaaS account and reused by the FA payment page in SaaS context).
+- A subscription-only shell omitting the first invoice (rejected — the user's 2026-11-20 ruling names all three artefacts verbatim, "Customer + unactivated Subscription + first invoice (unpaid)"; the unpaid Invoice is part of the ruled shape at D1, not an implementer's option).
 
 - Keep the current "never mint at SaaS lane" pin (rejected — deadlock: no anchor ⇒ no plan confirm ⇒ no provisioning ⇒ no tenant).
 - Have the FA lane mint the shell (rejected — FA admission does not exist before the tenant is provisioned; the user's ruling).
@@ -59,11 +69,12 @@ ADR-027a D12 pins that no Stripe Customer/Subscription/first-invoice is minted a
 
 | # | Item | Owner | Blocks | Trigger |
 |---|------|-------|--------|---------|
-| 1 | Stripe shell-mint port + plan-confirm wiring | backend-dev | plan confirm / provisioning | this ADR `accepted` + TKT-316z dispatch |
+| 1 | Stripe shell-mint port verbs + plan-confirm wiring (verb set named at D9) | backend-dev | plan confirm / provisioning | this ADR `accepted` + TKT-316z dispatch |
 | 2 | Unpaid-invoice state readback at provisioning close | backend-qa | close evidence | TKT-316z QA gate |
-
-
-| 3 | ADR-041c D2.4 tenant-account shell population/activation (FA lane) | backend-dev + security | FA activation of tenant-owned Stripe objects | user ruling + ADR-041-family acceptance; never this ADR |
+| 3 | Tenant-account side of the SAME object after the context change (FA-lane population/activation) — not a second shell | backend-dev + security | FA activation of tenant-owned Stripe objects | user ruling + ADR-041-family acceptance; never this ADR |
+| 4 | Shape of the later SaaS→tenant Stripe-account context change (what migrates, what is re-created, what custody evidence) | security + backend-lead | FA payment-page context switch | successor user ruling + ADR-041-family amendment; never this ADR |
+| 5 | FA-payment-page unwrap of the platform/SaaS credential to operate the founder-minted objects in SaaS context | security + backend-dev | FA payment page against founder-minted objects | successor user ruling + ADR-041-family amendment; never this ADR |
+| 6 | Persistence carrier for the minted invoice ref (no such carrier at HEAD — see D10) | backend-dev + backend-lead | shell-mint wiring | this ADR `accepted` + TKT-316z dispatch |
 
 ## References
 
@@ -73,13 +84,17 @@ ADR-027a D12 pins that no Stripe Customer/Subscription/first-invoice is minted a
 
 ## Review rubric
 
-Ungraded at cut — draft; both halves owed; no grade claimed here.
+Graded at R1: security **B** (REQUEST-CHANGES), backend-lead **C** (REQUEST-CHANGES — below the B− floor); architect verdict **VOID** (self-review; user ruling 2026-11-20). Overall R1 = **C** (lowest valid half). Both valid halves re-review owed at the post-fold HEAD before ACCEPT.
 
 ## Review record
 
 | Date | Reviewer | Verdict | Items raised / disposition |
 | ---- | -------- | ------- | -------------------------- |
 | 2026-11-20 | Supervisor (author) | Draft cut — review owed | By-addition amendment to accepted ADR-027a D12; no implementation authorized at this status. |
+| 2026-11-20 | architect | **VOID — self-review** | Architect is the authoring lane and never reviews its own work (user ruling 2026-11-20); this verdict does not count toward the loop. |
+| 2026-11-20 | security | REQUEST-CHANGES (B) | 7 findings: unwrap gap, Deferred rows, email PII, ref source, stale alternative, D8-discipline ambiguity, port-family widening — folded at D9–D14 + Deferred + Alternatives. |
+| 2026-11-20 | backend-lead | REQUEST-CHANGES (C, below B− floor) | 6 findings: unnamed invoice port, unpinned parameterization/persistence, mint placement/idempotency/partial failure, Deferred context-change row, email source, subscription-only alternative — folded at D9–D13 + Deferred + Alternatives. |
+| 2026-11-20 | Supervisor (author) | Fold R1 landed — resubmit owed | Findings addressed by addition at this HEAD; both valid halves re-review owed here before ACCEPT. |
 
 ## Decision log (append-only)
 
@@ -88,3 +103,6 @@ Ungraded at cut — draft; both halves owed; no grade claimed here.
 | 2026-11-20 | D1–D4 cut at `draft` | User rulings 2026-11-20; plan-confirm deadlock measured at `plan_confirm_saas.go:104-109`; accepted parent ADR amended by addition only. | Keeping the never-mint pin (deadlock); FA-lane mint (no FA tenant pre-provision); paid activation at plan selection (FA revenue pin). |
 | 2026-11-20 | **D6/D7 cut by addition — two lanes, two Stripe accounts, two shells** | User ruling 2026-11-20 verbatim: "founder lane is SaaS/Platform Stripe Account" / "FA-lane is tenant own Stripe Account"; the founder shell is platform-account only, the FA shell is tenant-account only; no cross-account update verb is created | Single merged shell across accounts (rejected — no credential path crosses); cross-account handoff in this ADR (rejected — needs ADR-041-family ruling) |
 | 2026-11-20 | **D8 — supersedes D6/D7: one Customer + Subscription minted on SaaS account, used by FA payment page in SaaS context, context change to tenant account later** | User correction 2026-11-20 verbatim; D6/D7 read as two independent shells — wrong; superseded by addition, not erased | Two shells (rejected — same objects in both lanes); no handoff (rejected — FA page uses founder-minted refs) |
+| 2026-11-20 | **Fold R1 — review findings folded by addition (D9–D14, Deferred 4–6, Alternatives); architect review void per user ruling** | Valid reviewers = backend-lead (C) + security (B), both REQUEST-CHANGES; architect is author and never self-reviews (user ruling 13:25); every residue carries owner+trigger | Ignoring findings (blocks loop); relying on the architect verdict (forbidden by user rule) |
+| 2026-11-20 | **Fold R2 — D3 reference corrected to "parent ADR-027a D8 / TKT-316z F-R20-3"** | This ADR now has its own D8 (the supersession row); a bare "D8 discipline" was ambiguous and all reviewers flagged it | Leaving an unresolvable reference (re-review would reject) |
+| 2026-11-20 | **Fold R3 — stale "merge shells" Alternative struck as superseded by D8; two-shell + subscription-only alternatives rejected** | :46 rejected exactly what D8 adopts; kept visible with strike-through and added the correct rejections rather than erasing the byte | Deleting the stale byte (erases the review trail) |
