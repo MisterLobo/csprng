@@ -41,20 +41,23 @@ import (
 type fakeMintDB struct {
 	usersByTag map[string]string
 	usersByID  map[string]string
+	tenants    map[string]bool
 	sessions   map[string]bootstrapSessionRow
 	execErr    error
 }
 
 type bootstrapSessionRow struct {
-	jti    string
-	sub    string
-	expiry int64
+	jti         string
+	sub         string
+	boundTenant string
+	expiry      int64
 }
 
 func newFakeMintDB() *fakeMintDB {
 	return &fakeMintDB{
 		usersByTag: map[string]string{},
 		usersByID:  map[string]string{},
+		tenants:    map[string]bool{},
 		sessions:   map[string]bootstrapSessionRow{},
 	}
 }
@@ -71,6 +74,15 @@ func (f *fakeMintDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Ro
 	case b1QUserByLookup:
 		id, ok := f.usersByTag[args[0].(string)]
 		if !ok {
+			return noRows()
+		}
+		return fakeRow{scan: func(dest ...any) error {
+			*(dest[0].(*string)) = id
+			return nil
+		}}
+	case b1QTenantExists:
+		id := args[0].(string)
+		if !f.tenants[id] {
 			return noRows()
 		}
 		return fakeRow{scan: func(dest ...any) error {
@@ -98,8 +110,9 @@ func (f *fakeMintDB) Exec(_ context.Context, sql string, args ...any) (pgconn.Co
 		if len(args) != 4 {
 			return pgconn.CommandTag{}, fmt.Errorf("fakeMintDB: upsert args = %d, want 4", len(args))
 		}
+		bound, _ := args[2].(string)
 		f.sessions[args[0].(string)] = bootstrapSessionRow{
-			jti: args[0].(string), sub: args[1].(string), expiry: args[3].(int64),
+			jti: args[0].(string), sub: args[1].(string), boundTenant: bound, expiry: args[3].(int64),
 		}
 		return pgconn.CommandTag{}, nil
 	}
@@ -487,5 +500,41 @@ func TestMintBootstrapFailsClosedIfSessionRowCannotBeWritten(t *testing.T) {
 	_, err := mintWithFixture(t, fx, db, mintOpts("", uid, time.Hour))
 	if err == nil || !strings.Contains(err.Error(), "register session row") {
 		t.Fatalf("err = %v, want register-session-row failure", err)
+	}
+}
+
+func TestMintBootstrapBoundTenant(t *testing.T) {
+	fx := newMintTransitFixture(t)
+	db := newFakeMintDB()
+	uid, tid := uuid.NewString(), uuid.NewString()
+	db.seedUser(uid, "")
+	db.tenants[tid] = true
+	res, err := mintWithFixture(t, fx, db, mintBootstrapOptions{UserID: uid, TTL: time.Hour, BoundTenant: tid})
+	if err != nil {
+		t.Fatalf("mint with --bound-tenant: %v", err)
+	}
+	row := db.sessions[res.JTI]
+	if row.boundTenant != tid {
+		t.Errorf("bound_tenant = %q, want %s", row.boundTenant, tid)
+	}
+}
+
+func TestMintBootstrapBoundTenantUnknownFailsClosed(t *testing.T) {
+	fx := newMintTransitFixture(t)
+	db := newFakeMintDB()
+	uid := uuid.NewString()
+	db.seedUser(uid, "")
+	_, err := mintWithFixture(t, fx, db, mintBootstrapOptions{UserID: uid, TTL: time.Hour, BoundTenant: uuid.NewString()})
+	if err == nil || !strings.Contains(err.Error(), "unknown --bound-tenant") {
+		t.Fatalf("err = %v, want unknown --bound-tenant", err)
+	}
+	if len(db.sessions) != 0 {
+		t.Fatal("a failed mint wrote a session row")
+	}
+}
+
+func TestValidateMintBootstrapBoundTenantShape(t *testing.T) {
+	if err := validateMintBootstrapOptions(mintBootstrapOptions{UserID: uuid.NewString(), TTL: time.Hour, BoundTenant: "not-a-uuid"}); err == nil {
+		t.Fatal("invalid --bound-tenant accepted")
 	}
 }

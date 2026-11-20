@@ -62,12 +62,19 @@ it is never written to a file or echoed on an error path.
 
 Examples:
   admin b1 mint-bootstrap --email founder@example.com
-  admin b1 mint-bootstrap --user-id <user-uuid> --ttl 1h`,
+  admin b1 mint-bootstrap --user-id <user-uuid> --ttl 1h
+  admin b1 mint-bootstrap --user-id <user-uuid> --bound-tenant <tenant-uuid>
+
+--bound-tenant is an operator override: it registers the credential
+already bound to an existing tenants.id (own-row PATCH/GET work without
+a first create). The tenant must exist; no founder-subject check is
+performed — the CLI is DB-direct operator-only, same trust as migrate.`,
 		RunE: runMintBootstrap,
 	}
 	cmd.Flags().String("email", "", "Founder/b1-admin email (resolved through the blind index)")
 	cmd.Flags().String("user-id", "", "User UUID, used directly (existence-probed against public.users)")
 	cmd.Flags().Duration("ttl", authz.BootstrapSessionTTL, "Credential lifetime (Go duration, > 0 and <= 24h)")
+	cmd.Flags().String("bound-tenant", "", "Optional tenant UUID: register the credential already bound to this row")
 	return cmd
 }
 
@@ -75,7 +82,8 @@ func runMintBootstrap(cmd *cobra.Command, args []string) error {
 	email, _ := cmd.Flags().GetString("email")
 	userID, _ := cmd.Flags().GetString("user-id")
 	ttl, _ := cmd.Flags().GetDuration("ttl")
-	opts := mintBootstrapOptions{Email: email, UserID: userID, TTL: ttl}
+	boundTenant, _ := cmd.Flags().GetString("bound-tenant")
+	opts := mintBootstrapOptions{Email: email, UserID: userID, TTL: ttl, BoundTenant: boundTenant}
 	if err := validateMintBootstrapOptions(opts); err != nil {
 		return err
 	}
@@ -120,14 +128,18 @@ func runMintBootstrap(cmd *cobra.Command, args []string) error {
 // list (never a star lookup), read-only.
 const b1QUserExists = `SELECT id::text FROM public.users WHERE id = $1`
 
+// b1QTenantExists is the --bound-tenant existence probe (read-only).
+const b1QTenantExists = `SELECT id::text FROM public.tenants WHERE id = $1`
+
 // mintBootstrapMaxTTL bounds the --ttl flag: a typo'd long value must
 // not silently produce a day-long session.
 const mintBootstrapMaxTTL = 24 * time.Hour
 
 type mintBootstrapOptions struct {
-	Email  string
-	UserID string
-	TTL    time.Duration
+	Email       string
+	UserID      string
+	TTL         time.Duration
+	BoundTenant string
 }
 
 type mintBootstrapResult struct {
@@ -145,6 +157,11 @@ func validateMintBootstrapOptions(opts mintBootstrapOptions) error {
 	}
 	if opts.TTL <= 0 || opts.TTL > mintBootstrapMaxTTL {
 		return fmt.Errorf("mint-bootstrap: --ttl must be > 0 and <= 24h, got %s", opts.TTL)
+	}
+	if tid := strings.TrimSpace(opts.BoundTenant); tid != "" {
+		if _, err := uuid.Parse(tid); err != nil {
+			return fmt.Errorf("mint-bootstrap: invalid --bound-tenant %q: %v", opts.BoundTenant, err)
+		}
 	}
 	return nil
 }
@@ -195,6 +212,17 @@ func mintBootstrap(ctx context.Context, db b1DB, opts mintBootstrapOptions, blin
 			return mintBootstrapResult{}, fmt.Errorf("mint-bootstrap: check user %s: %w", sub, err)
 		}
 	}
+	boundTenant := ""
+	if tid := strings.TrimSpace(opts.BoundTenant); tid != "" {
+		boundTenant = tid
+		var found string
+		if err := db.QueryRow(ctx, b1QTenantExists, boundTenant).Scan(&found); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return mintBootstrapResult{}, fmt.Errorf("mint-bootstrap: unknown --bound-tenant %s", boundTenant)
+			}
+			return mintBootstrapResult{}, fmt.Errorf("mint-bootstrap: check tenant %s: %w", boundTenant, err)
+		}
+	}
 	token, jti, err := authz.MintBootstrapCredential(sub, cfg)
 	if err != nil {
 		return mintBootstrapResult{}, err
@@ -209,7 +237,7 @@ func mintBootstrap(ctx context.Context, db b1DB, opts mintBootstrapOptions, blin
 	// class (the observed PATCH /billing 404).
 	if err := authz.UpsertBootstrapSession(ctx,
 		func(ctx context.Context, q string, args ...any) (any, error) { return db.Exec(ctx, q, args...) },
-		jti, sub, "", exp); err != nil {
+		jti, sub, boundTenant, exp); err != nil {
 		return mintBootstrapResult{}, fmt.Errorf("mint-bootstrap: register session row: %w", err)
 	}
 	return mintBootstrapResult{Token: token, JTI: jti, Sub: sub, Expiry: exp}, nil
