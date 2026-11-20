@@ -144,7 +144,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-084](TKT-084-bun-adapter.md)                        | Bun adapter for journey stores (durable replacement for memstore)              | feature  | backend, database, durability    | in-progress | — |
 | [TKT-085](TKT-085-host-restart-data-survival.md)         | Host-restart dev DB survival — k3d + local-path persistence                    | bugfix   | devops, database, backend        | done        | — |
 | [TKT-086](TKT-086-auto-migrate-file-spam.md)             | Core dev AutoMigrate spams `*_public_auto` SQL files into repo                 | bugfix   | backend, database, dx            | done        | — |
-| [TKT-087](TKT-087-temporal-namespace-stall.md)           | Tenant provisioning journey stalls at Temporal namespace registration          | bugfix   | backend, devops, dx              | in-progress | — |
+| [TKT-087](TKT-087-temporal-namespace-stall.md)           | Tenant provisioning journey stalls at Temporal namespace registration          | bugfix   | backend, devops, dx              | done        | — |
 | [TKT-088](TKT-088-journey-continuation.md)               | Continue previous tenant journeys with a fresh credential (same user)          | feature  | backend, security                | in-progress | — |
 | [TKT-089](TKT-089-openbao-https.md)                      | Core dials OpenBao over plaintext HTTP; dev listener is HTTPS-only             | bugfix   | backend, devops                  | done        | — |
 | [TKT-090](TKT-090-tenant-tables.md)                      | Provisioned tenant schemas contain no tables (`EnsureTenantSchema` unwired)    | bugfix   | backend, database                | done        | — |
