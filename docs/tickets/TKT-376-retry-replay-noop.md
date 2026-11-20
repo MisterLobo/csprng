@@ -79,6 +79,6 @@ Observe that a fresh `RetryTenant` with a previously-used key transitions a `pro
 | ---- | ----- | ------------- | ------------- |
 | (pending) | backend-testing | QA gate: scoped `go test` + coverage | (pending) |
 | (pending) | QA | Static gate: `go vet` + staticcheck SA1019 | (pending) |
-| (pending) | backend-lead | Code review (QA stage) — grade A floor | (pending) |
+| 2026-11-21 | backend-lead | Code review (QA stage) — fix SHA d697d4fc | PASS — grade A; seven criteria each A; 3/3 preconditions hold (fix hunks `provisioningRunActive` ~`:540` and replay guard `:916` committed under `d697d4fc` with `Refs: TKT-376`; the foreign uncommitted `@@ -486` `[DEBUG] adopt err` hunk is excluded and ungraded; toolchain green). Evidence: `TestRetryReplaysStale202` 3/3 PASS, 368g 11/11 + 368a fixtures + dedup 2/2 + `TestCompleteRetryMachine` 6/6 PASS; prod wiring verified same `temporalExec` for `Service.Exec` and `WorkflowProvisionStarter.Exec` (`server.go:1875`, `journey_grpc.go:277/295`); AC4 symmetry ruling verified against `transition_d2.go` (no `provisioning → wizard_in_progress` edge). ACs, status, and close untouched. |
 | (pending) | devops-qa | Doc-integrity gate (FINAL, read-only) | (pending) |
 | (pending) | backend-lead | Close verdict + commits | (pending) |
