@@ -86,6 +86,6 @@ Record: live `temporal workflow show` result for a fresh tenant (6 recorded step
 | ---- | ----- | ------------- | ------------- |
 | (pending) | backend-testing | QA gate: scoped `go test` + coverage | (pending) |
 | (pending) | QA | Static gate: `go vet` + staticcheck SA1019 | (pending) |
-| (pending) | backend-lead | Code review (QA stage) — grade A floor | (pending) |
+| 2026-11-21 | backend-lead | Code review (QA stage) — dcb06af7 + dbd277b8 | grade A — independent backend-lead verdict at HEAD dbd277b8; 7 criteria each A; evidence in docs/sessions/2026-11-21.md |
 | (pending) | devops-qa | Doc-integrity gate (FINAL, read-only) | (pending) |
 | (pending) | backend-lead | Close verdict + commits | (pending) |
