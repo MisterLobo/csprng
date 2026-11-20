@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/csprng/core/internal/audit"
+	"github.com/csprng/core/internal/config"
 )
 
 // testTenantID is declared in provision_workflow_test.go (same package).
@@ -414,7 +415,7 @@ func TestOpaqueEnvelopesOnly(t *testing.T) {
 	if got := WorkflowIDForTenant(testTenantID); got != "tenant-provision-"+testTenantID {
 		t.Fatalf("workflowID = %q", got)
 	}
-	if LifecycleNamespace != "csprng-onboarding" {
+	if LifecycleNamespace != config.TemporalNamespacePinned {
 		t.Fatalf("namespace = %q", LifecycleNamespace)
 	}
 	// The result envelope is opaque too.

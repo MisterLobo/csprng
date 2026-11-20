@@ -23,11 +23,14 @@ import (
 	"time"
 
 	"github.com/csprng/core/internal/audit"
+	"github.com/csprng/core/internal/config"
 )
 
 // LifecycleNamespace is the shared Temporal namespace (ADR-002 :41): one
-// namespace for every tenant, never a per-tenant namespace.
-const LifecycleNamespace = "csprng-onboarding"
+// namespace for every tenant, never a per-tenant namespace. The literal lives
+// in the config seam (TKT-368a AC13); this alias keeps 368g's callers stable
+// while the real worker binds cfg.TemporalNamespace from that same seam.
+const LifecycleNamespace = config.TemporalNamespacePinned
 
 // TransitionEnvelope is the ONLY thing that crosses the SDK boundary. It is
 // opaque bytes: no named PII field, no card data, no identity record is visible

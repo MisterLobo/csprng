@@ -194,6 +194,11 @@ type Service struct {
 	TransitionAlerts AlertSink
 	// ClockNow overrides the workflow commit stamp (tests pin it).
 	ClockNow func() time.Time
+	// TemporalDeps are the process-local collaborators the TKT-368a
+	// registered activities close over (slug/creator re-derivation, settle,
+	// lifecycle apply). Built by the composition root; a nil value means no
+	// worker is wired and the service keeps its dev/fake carrier posture.
+	TemporalDeps ActivityDeps
 }
 
 // decryptEmail resolves ciphertext through the L3 `pii-email` Transit

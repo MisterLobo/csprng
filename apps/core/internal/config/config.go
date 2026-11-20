@@ -12,18 +12,25 @@ import (
 
 // Config holds all environment-driven configuration.
 type Config struct {
-	Port          string
-	GRPCPort      string
-	Env           string
-	DatabaseURL   string
-	NATSURL       string
-	OpenBaoAddr   string
-	ValkeyAddr    string
-	TemporalAddr  string
-	SeaweedFSAddr string
-	OtelEndpoint  string
-	Debug         bool
-	LogLevel      string
+	Port         string
+	GRPCPort     string
+	Env          string
+	DatabaseURL  string
+	NATSURL      string
+	OpenBaoAddr  string
+	ValkeyAddr   string
+	TemporalAddr string
+	// TemporalNamespace is the Temporal namespace the tenant-journey
+	// (lifecycle + provisioning) worker binds (ADR-002 `:41`, TKT-368a).
+	// It is the SINGLE source of the namespace value: no other package
+	// may carry the literal. The default is the pinned dev/test value;
+	// prod promotes it through the config seam (CSPRNG_TEMPORAL_NAMESPACE),
+	// never a hard-coded binding in the worker.
+	TemporalNamespace string
+	SeaweedFSAddr     string
+	OtelEndpoint      string
+	Debug             bool
+	LogLevel          string
 	// AIGRPCURL is the G→P embedding service target (TKT-106y,
 	// ADR-018b): the gRPC endpoint of the AI runtime P, which serves
 	// csprng.search.v1.EmbeddingService. It is read through the house
@@ -85,6 +92,14 @@ const (
 	DevStripeSecretKeyEnv      = "STRIPE_SECRET_KEY"
 	DevStripeWebhookSecretEnv  = "STRIPE_WH_SECRET"
 	DevStripePublishableKeyEnv = "STRIPE_PUBLISHABLE_KEY"
+
+	// TemporalNamespacePinned is the exact shared namespace every tenant
+	// journey workflow runs in (ADR-002 `:41`). It lives here — the config
+	// seam — so no other package carries the literal (TKT-368a AC13).
+	TemporalNamespacePinned = "csprng-onboarding"
+	// TemporalNamespaceEnv is the env key that promotes the namespace
+	// through the seam in non-dev venues.
+	TemporalNamespaceEnv = "CSPRNG_TEMPORAL_NAMESPACE"
 )
 
 // LoadConfig returns a new Config populated from environment variables.
@@ -108,11 +123,12 @@ func LoadConfig() *Config {
 		// (:7233). NOTE: 8443 is the temporal WEB UI (HTTPS) — it speaks
 		// no gRPC — so a UI-port default can never serve namespace RPCs
 		// (TKT-087). In-cluster: temporal.csprng.svc.cluster.local:7233.
-		TemporalAddr:  GetEnv("TEMPORAL_ADDRESS", "localhost:7233"),
-		SeaweedFSAddr: GetEnv("SEAWEEDFS_MASTER", "localhost:9333"),
-		OtelEndpoint:  GetEnv("OTEL_EXPORTER_OTLP_ENDPOINT", "localhost:4317"),
-		Debug:         GetEnv("DEBUG", "") == "1",
-		LogLevel:      GetEnv("LOG_LEVEL", "info"),
+		TemporalAddr:      GetEnv("TEMPORAL_ADDRESS", "localhost:7233"),
+		TemporalNamespace: GetEnv(TemporalNamespaceEnv, TemporalNamespacePinned),
+		SeaweedFSAddr:     GetEnv("SEAWEEDFS_MASTER", "localhost:9333"),
+		OtelEndpoint:      GetEnv("OTEL_EXPORTER_OTLP_ENDPOINT", "localhost:4317"),
+		Debug:             GetEnv("DEBUG", "") == "1",
+		LogLevel:          GetEnv("LOG_LEVEL", "info"),
 		// TKT-106y: the G→P embedding service target. Read from the
 		// environment through the house helper; the default is P's
 		// loopback address.

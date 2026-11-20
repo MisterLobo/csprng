@@ -210,6 +210,37 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, pl
 	deps := journey.ExecutorDepsFromProvisioner(
 		provisioner, founder, journey.DefaultRetryPolicy(),
 	)
+	// TKT-368a: the registered Temporal activities re-derive slug and
+	// founder identity from the tenants row instead of carrying them in
+	// history (AC6). Where no founder is re-derivable, CompleteSeed returns
+	// a visible SeedDeferredError — never a silent drop of the grant. The
+	// in-process executor below stays a test/dev fixture, not the live path.
+	temporalDeps := journey.ActivityDeps{
+		RunStep: func(ctx context.Context, tenantID string, step provision.StepName) error {
+			t, err := tenants.FindByID(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			if t == nil {
+				return fmt.Errorf("journey: no tenant row for %s", tenantID)
+			}
+			return provisioner.RunStep(ctx, step, t.Slug)
+		},
+		CompleteSeed: func(ctx context.Context, tenantID string) error {
+			t, err := tenants.FindByID(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			if t == nil || t.AdminEmail == "" {
+				return &provision.SeedDeferredError{Reason: "no founder identity re-derivable from tenant row"}
+			}
+			return provision.CompleteSeed(ctx, founder, provision.SeedRequest{TenantID: tenantID, UserID: t.ID})
+		},
+		Settle: func(ctx context.Context, in journey.SettleInput) error {
+			res := journey.WorkflowResult{Succeeded: in.Succeeded, TenantID: in.TenantID}
+			return journey.SettleTenantRow(ctx, tenants, journey.ProvisionWorkflowInput{TenantID: in.TenantID}, res, journeyAudit)
+		},
+	}
 	exec := journey.NewInProcessExecutor(deps)
 	// TKT-087 settle-back: terminal workflow results must settle the
 	// tenant row (provisioning → active / provisioning_failed). A bare
@@ -244,6 +275,7 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, pl
 			Registry:     reg,
 			Provisioner:  journey.WireProvisioning(exec, tenants, onSettleErr, journeyAudit),
 			Exec:         exec,
+			TemporalDeps: temporalDeps,
 			Cfg:          journey.Config{},
 			JourneyAudit: journeyAudit,
 			// TKT-099: invite delivery defaults to the env-gated
@@ -261,6 +293,7 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, pl
 		Registry:     registry,
 		Provisioner:  journey.WireProvisioning(exec, tenants, onSettleErr, journeyAudit),
 		Exec:         exec,
+		TemporalDeps: temporalDeps,
 		Cfg:          journey.Config{},
 		JourneyAudit: journeyAudit,
 		// TKT-099: invite delivery defaults to the env-gated

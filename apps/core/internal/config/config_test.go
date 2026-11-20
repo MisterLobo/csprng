@@ -134,3 +134,18 @@ func TestDefaultTenantSlugFromEnv(t *testing.T) {
 	cfg = LoadConfig()
 	require.Empty(t, cfg.DefaultTenantSlug)
 }
+
+// TestTemporalNamespaceSeam pins TKT-368a AC1: the worker's namespace is
+// sourced from the config seam. The dev/test default is the ADR-002 `:41`
+// shared namespace; an env override promotes it in non-dev venues. This is
+// the one place outside no other package that may carry the literal.
+func TestTemporalNamespaceSeam(t *testing.T) {
+	os.Unsetenv(TemporalNamespaceEnv)
+	cfg := LoadConfig()
+	require.Equal(t, "csprng-onboarding", cfg.TemporalNamespace)
+	require.Equal(t, TemporalNamespacePinned, cfg.TemporalNamespace)
+
+	t.Setenv(TemporalNamespaceEnv, "promoted-namespace")
+	cfg = LoadConfig()
+	require.Equal(t, "promoted-namespace", cfg.TemporalNamespace)
+}

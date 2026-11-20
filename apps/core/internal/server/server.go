@@ -1736,6 +1736,9 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// enforced by the JWT interceptor and a missing server returns
 	// UNIMPLEMENTED, not an internal error).
 	var bookingWorker worker.Worker
+	// TKT-368a: the onboarding worker is a separate worker on a separate
+	// namespace-bound client; both stop from the same tear-down below.
+	var onboardingWorker worker.Worker
 	if deps.WorkflowClient == nil && cfg.TemporalAddr != "" {
 		// client.Dial is the non-deprecated entry point (NewClient
 		// is kept only for backward compat; see SA1019 gate).
@@ -1823,6 +1826,58 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		log.Info("server: booking journey service registered with Temporal workflow client")
 	}
 
+	// TKT-368a — the real onboarding execution substrate. The namespace is
+	// read from the config seam (cfg.TemporalNamespace): never a literal at
+	// the worker, never a dev fallback. An unreadable namespace or a failed
+	// dial is FATAL — the process refuses to serve rather than silently
+	// running the in-process stand-in as the live path (failure posture :66).
+	if strings.TrimSpace(cfg.TemporalNamespace) == "" {
+		log.Fatal("server: Temporal namespace unconfigured; refusing to serve (TKT-368a fail-closed)")
+	}
+	onboardingClient, dialErr := client.Dial(client.Options{
+		HostPort:  cfg.TemporalAddr,
+		Namespace: cfg.TemporalNamespace,
+	})
+	if dialErr != nil {
+		log.Fatal("server: onboarding Temporal client dial failed", zap.String("namespace", cfg.TemporalNamespace), zap.Error(dialErr))
+	}
+	defer onboardingClient.Close()
+
+	onboardingCfg := journey.TemporalWorkflowConfig{
+		Namespace:    cfg.TemporalNamespace,
+		TaskQueue:    journey.OnboardingTaskQueue,
+		WorkflowType: journey.WorkflowName,
+	}
+	acts := &journey.Activities{Deps: journeySvc.TemporalDeps}
+	acts.Deps.ApplyTransition = journeySvc.ApplyLifecycleTransition
+	onboardingWorker = worker.New(
+		onboardingClient, journey.OnboardingTaskQueue,
+		worker.Options{DisableRegistrationAliasing: true},
+	)
+	journey.RegisterOnboardingWorker(onboardingWorker, acts)
+	go func() {
+		if wErr := onboardingWorker.Run(nil); wErr != nil {
+			log.Error("server: onboarding Temporal worker stopped", zap.Error(wErr))
+		}
+	}()
+
+	// Client swap at the invoke seam: both live ports are the Temporal
+	// adapters. The in-process executor remains a test/dev fixture only and
+	// is NO LONGER the completion handler's live path (AC4/AC14).
+	temporalExec, execErr := journey.NewTemporalWorkflowExecutor(onboardingClient, onboardingCfg)
+	if execErr != nil {
+		log.Fatal("server: onboarding Temporal executor wiring failed", zap.Error(execErr))
+	}
+	temporalCarrier, carrierErr := journey.NewTemporalCarrier(onboardingClient, onboardingCfg, journey.OnboardingTaskQueue)
+	if carrierErr != nil {
+		log.Fatal("server: onboarding lifecycle carrier wiring failed", zap.Error(carrierErr))
+	}
+	journeySvc.Provisioner = &journey.WorkflowProvisionStarter{Exec: temporalExec}
+	journeySvc.Exec = temporalExec
+	journeySvc.Carrier = temporalCarrier
+	log.Info("server: onboarding Temporal worker + carrier wired (fail-closed namespace binding)",
+		zap.String("namespace", cfg.TemporalNamespace), zap.String("task_queue", journey.OnboardingTaskQueue))
+
 	// TKT-331q: ProviderActivated relay + consumer goroutines in this
 	// process (durable consumer provider-activated-core on the PROVIDER
 	// stream), reusing the already-built embedding gRPC client as the
@@ -1906,6 +1961,10 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// DB pool it may still be draining work against.
 	if bookingWorker != nil {
 		bookingWorker.Stop()
+	}
+	// TKT-368a: same for the onboarding worker (separate namespace client).
+	if onboardingWorker != nil {
+		onboardingWorker.Stop()
 	}
 
 	// TKT-331q: close the ProviderActivated NATS connection after the
