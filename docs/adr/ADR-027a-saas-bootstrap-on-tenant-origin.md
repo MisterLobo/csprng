@@ -247,6 +247,7 @@ Introduced by user rulings 2026-11-19: "contract signing step" and "checkbox tha
 - D11 rides the same own-row VH the `complete` admit uses; never a second round-trip; never a second gate.
 
 ### D12 — `public.plan_prices` carrier pinned at this ADR's consuming build (amendment by addition; this lane cuts the one permitted migration; render never crosses Stripe; first_invoice never pinned here)
+**Amendment-by-addition pointer (2026-11-20, user-accepted):** [ADR-027b](ADR-027b-saas-lane-stripe-shell-mint.md) is the lettered sibling that amends this ADR's D12 by addition; user-accepted 2026-11-20. This is this ADR's sole permitted post-acceptance edit.
 
 Introduced by user ruling 2026-11-19: "Option B but similar shape and pattern as tenant.price_changes" (supplier decision by user; three-question explicit ruling landed in `docs/sessions/2026-11-19.md`).
 
