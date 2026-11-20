@@ -15,6 +15,11 @@
 //   - the staged set is compared with the intended set before every commit;
 //   - on any failure only this script's own paths are unstaged, with
 //     `git restore --staged -- <path> ...`;
+//   - the default is fail-fast: the first per-ticket failure aborts the run;
+//     with --skip-failed a failed ticket is logged, only its own paths are
+//     unstaged, and the next ticket in sorted order is attempted instead;
+//     the foreign-staged start guard is never skippable and the process still
+//     exits 1 if any ticket failed;
 //   - no push, no history rewrite, and no hook bypass (`--no-verify` is never
 //     passed) — every configured hook runs on every commit;
 //   - tickets are committed one at a time in sorted id order, never batched,
@@ -28,8 +33,10 @@
 //   [count]  file/selector/total/ticket per counted file and aggregate
 //   [summary] committed/skipped/failed totals
 //
-// EXIT CODES: 0 success; 1 runtime failure (dirty index, staged-set
-// mismatch, commit failure); 2 usage error (bad or missing flags).
+// EXIT CODES: 0 success (all selected tickets committed); 1 runtime failure
+// (dirty index, staged-set mismatch, commit failure) — with --skip-failed the
+// loop continues past a failed ticket but still exits 1 if any ticket failed;
+// 2 usage error (bad or missing flags).
 // All prose is US English.
 
 import { execFileSync } from 'node:child_process';
@@ -88,6 +95,14 @@ Options:
                    directories are created; an existing file is appended to,
                    never clobbered. PATH inside ${TICKETS_DIR}/ is rejected
                    with exit 2 so the script cannot commit its own log.
+  --skip-failed    on a per-ticket staging-verification or commit failure,
+                   log a [commit] failed TKT-NNN reason=... line, unstage only
+                   that ticket's own paths, and continue with the next ticket
+                   in sorted order instead of aborting. The foreign-staged
+                   index guard at start is never skipped. The summary reports
+                   the failed count and the process exits 1 if any ticket
+                   failed, 0 only when all succeeded. Without this flag the
+                   first failure aborts immediately (fail-fast).
 
 Log format:
   Every log line begins with a UTC ISO-8601 timestamp from
@@ -118,9 +133,19 @@ Behavior:
   never touches the index. Unknown arguments and unknown --count selectors are
   rejected with a usage message and exit 2.
 
+  With --skip-failed, a per-ticket staging-verification or commit failure is
+  logged as [commit] failed TKT-NNN reason=..., only that ticket's own paths
+  are unstaged, and the next ticket in sorted order is attempted. The summary
+  reports failed=N and the exit code is 1 if any ticket failed (0 only when
+  every ticket succeeded). Without --skip-failed the default is fail-fast: the
+  first failure aborts at once. The foreign-staged index guard at start is
+  never skippable.
+
 Exit codes:
-  0  success
-  1  runtime failure (dirty index, staged-set mismatch, commit failure)
+  0  success (every selected ticket committed)
+  1  runtime failure (dirty index, staged-set mismatch, commit failure); with
+     --skip-failed the loop continues past a failed ticket but still exits 1
+     when any ticket failed
   2  usage error
 
 Examples:
@@ -223,6 +248,7 @@ function parseArgs(argv) {
   let dryRun = false;
   let countList = null;
   let logFilePath = null;
+  let skipFailed = false;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -236,6 +262,8 @@ function parseArgs(argv) {
       if (mode === 'count')
         usageError('--dry-run cannot be combined with --count');
       dryRun = true;
+    } else if (arg === '--skip-failed') {
+      skipFailed = true;
     } else if (arg === '--count') {
       if (mode === 'count') usageError('--count may be given only once');
       if (selector !== null || dryRun) {
@@ -276,6 +304,7 @@ function parseArgs(argv) {
     dryRun,
     selector,
     logFilePath,
+    skipFailed,
   };
 }
 
@@ -408,16 +437,19 @@ function unstageOwnPaths(paths) {
   }
 }
 
-function abortAfterStaging(id, paths, reason, error) {
+function handleTicketFailure(id, paths, reason, error, skipFailed) {
   out(`[commit] failed ${id} reason=${reason}`);
-  process.stderr.write(`abort: ${reason}\n`);
-  if (error && error.stderr)
-    process.stderr.write(`${String(error.stderr).trim()}\n`);
+  if (!skipFailed) {
+    process.stderr.write(`abort: ${reason}\n`);
+    if (error && error.stderr)
+      process.stderr.write(`${String(error.stderr).trim()}\n`);
+  }
   unstageOwnPaths(paths);
-  process.exit(1);
+  if (!skipFailed) process.exit(1);
 }
 
 function commitMode(parsed) {
+  const skipFailed = parsed.skipFailed === true;
   const { items, skipped } = scan();
   const selected = select(
     items,
@@ -470,7 +502,14 @@ function commitMode(parsed) {
       git(['add', '--', ...paths]);
     } catch (error) {
       failed += 1;
-      abortAfterStaging(id, paths, `git add failed for ${id}`, error);
+      handleTicketFailure(
+        id,
+        paths,
+        `git add failed for ${id}`,
+        error,
+        skipFailed,
+      );
+      continue;
     }
 
     let stagedPaths;
@@ -480,12 +519,14 @@ function commitMode(parsed) {
       );
     } catch (error) {
       failed += 1;
-      abortAfterStaging(
+      handleTicketFailure(
         id,
         paths,
         `cannot verify the staged set for ${id}`,
         error,
+        skipFailed,
       );
+      continue;
     }
     const stagedSet = new Set(stagedPaths);
     const mismatch =
@@ -494,12 +535,15 @@ function commitMode(parsed) {
       [...stagedSet].some((entry) => !intended.has(entry));
     if (mismatch) {
       failed += 1;
-      abortAfterStaging(
+      handleTicketFailure(
         id,
         paths,
         `staged set does not match the intended set for ${id}: ` +
           `staged=[${[...stagedSet].sort().join(', ')}] intended=[${[...intended].sort().join(', ')}]`,
+        null,
+        skipFailed,
       );
+      continue;
     }
     out(`[commit] staged-verified ${id} paths=${paths.join(',')}`);
     out(`[commit] message ${id} ${JSON.stringify(message.full)}`);
@@ -508,7 +552,14 @@ function commitMode(parsed) {
       git(['commit', '-m', message.subject, '-m', message.footer]);
     } catch (error) {
       failed += 1;
-      abortAfterStaging(id, paths, `git commit failed for ${id}`, error);
+      handleTicketFailure(
+        id,
+        paths,
+        `git commit failed for ${id}`,
+        error,
+        skipFailed,
+      );
+      continue;
     }
 
     let landed;
@@ -553,6 +604,7 @@ function commitMode(parsed) {
     `[summary] mode=commit committed=${committed} skipped=${skipped.length} ` +
       `failed=${failed} selected=${selected.length} tickets=${ids.length}`,
   );
+  if (failed > 0) process.exit(1);
 }
 
 function countMode(wanted) {
