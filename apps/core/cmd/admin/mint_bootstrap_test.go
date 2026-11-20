@@ -401,6 +401,35 @@ func TestMintBootstrapTTLBounds(t *testing.T) {
 	}
 }
 
+// TestMintBootstrapCustomTTLReachesMint (TKT-316z): a validated --ttl must
+// reach MintBootstrapCredential's exp claim. Regression for the bug where
+// opts.TTL was validated but cfg.TTL was never set, so every credential —
+// including --ttl 24h — silently kept the 30m default.
+func TestMintBootstrapCustomTTLReachesMint(t *testing.T) {
+	f := newMintTransitFixture(t)
+	db := newFakeMintDB()
+	sub := uuid.New().String()
+	db.seedUser(sub, "")
+
+	for _, ttl := range []time.Duration{time.Hour, 24 * time.Hour} {
+		res, err := mintWithFixture(t, f, db, mintOpts("", sub, ttl))
+		if err != nil {
+			t.Fatalf("mintBootstrap ttl %s: %v", ttl, err)
+		}
+		parser := jwt.NewParser()
+		mc := jwt.MapClaims{}
+		tok, _, err := parser.ParseUnverified(res.Token, mc)
+		if err != nil || tok == nil {
+			t.Fatalf("ParseUnverified: %v", err)
+		}
+		exp, _ := mc["exp"].(float64)
+		iat, _ := mc["iat"].(float64)
+		if got := int64(exp - iat); got != int64(ttl.Seconds()) {
+			t.Errorf("ttl %s: exp - iat = %d, want %d", ttl, got, int64(ttl.Seconds()))
+		}
+	}
+}
+
 func TestMintBootstrapTransitUnavailable(t *testing.T) {
 	f := newMintTransitFixture(t)
 	f.fail = true

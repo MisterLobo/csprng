@@ -223,7 +223,13 @@ func mintBootstrap(ctx context.Context, db b1DB, opts mintBootstrapOptions, blin
 			return mintBootstrapResult{}, fmt.Errorf("mint-bootstrap: check tenant %s: %w", boundTenant, err)
 		}
 	}
-	token, jti, err := authz.MintBootstrapCredential(sub, cfg)
+	// TKT-316z: the validated --ttl must reach the mint. MintBootstrapCredential
+	// reads its lifetime from cfg.TTL and falls back to the 30m default when it
+	// is unset, so a per-call copy carries the requested TTL — never mutate the
+	// caller's config, and never leave the flag silently discarded.
+	mintCfg := cfg
+	mintCfg.TTL = opts.TTL
+	token, jti, err := authz.MintBootstrapCredential(sub, mintCfg)
 	if err != nil {
 		return mintBootstrapResult{}, err
 	}
