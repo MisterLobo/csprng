@@ -240,6 +240,11 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 		"000047_provider_activation_outbox.up.sql",
 		"000052_market_catalogue.up.sql",
 		"000057_ephemeral_passport_session.up.sql",
+		// TKT-368b: the status CHECK widening. All statements target
+		// public.tenants, which template-mode ddlparity skips; CHECKs are not
+		// part of the model≡SQL compare. BA-AC18c asserts this pair's CHECK
+		// vocabulary in a dedicated fixture instead.
+		"000061_tenant_status_lifecycle_widening.up.sql",
 	} {
 		contents, err := os.ReadFile(filepath.Join(migrationsDir, name))
 		if err != nil {

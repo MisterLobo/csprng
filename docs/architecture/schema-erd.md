@@ -37,7 +37,7 @@ erDiagram
         TEXT slug "UNIQUE NN"
         TEXT name "NN"
         TEXT schema_name "NN"
-        TEXT status "NN, 7-value CHECK"
+        TEXT status "NN, 12-value CHECK: 7 HEAD + pending|pending_accept|waiting_for_payment|past_due|payment_failed (000061, TKT-368b)"
         TEXT plan "NN"
         TEXT industry "NN, CHECK 8 canonical keys (TKT-103g)"
         TEXT industry_source "NULL=pre-migration, server-only (TKT-103g)"
@@ -265,7 +265,13 @@ erDiagram
 Notes on the public group:
 
 - `public_tenants`: one row per tenant; `slug` derives the `tenant_{slug}`
-  schema name. `status` has a 7-value CHECK. `subscription_id` /
+  schema name. `status` has a 12-value CHECK (000061, TKT-368b): the seven
+  HEAD values plus `pending`, `pending_accept`, `waiting_for_payment`,
+  `past_due` (ADR-011a D3/D11) and `payment_failed` (ADR-049a D8). The CHECK
+  is widened additively by DROP + re-ADD of `tenants_status_journey_chk`;
+  000006's bytes are unchanged, and the renderer is the Go-owned descriptor
+  `models.RenderTenantStatusCheckWideningUp`. No new column or table.
+  `subscription_id` /
   `subscription_status` (000048, TKT-316h) are the platform SaaS
   Subscription anchor + mapped provider state — additive, nullable,
   mask-only; corroborating telemetry, never a decision input.

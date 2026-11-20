@@ -63,16 +63,75 @@ const (
 	// trail (extends ADR-011's diagram, which names no terminal state
 	// for abandoned wizards — see TKT-049 Decision log).
 	StatusAbandoned TenantStatus = "abandoned"
+
+	// The five lifecycle values added by TKT-368b. All are persisted
+	// tenants.status values and all are bound by tenants_status_journey_chk
+	// (000061 pair). Persisted bytes are byte-equal to the literals below.
+	//
+	// StatusPending is the out-of-band (B1/sales-led) mint or the in-app
+	// onboarding row open — one and the same row, never a second (ADR-011a D11).
+	StatusPending TenantStatus = "pending"
+	// StatusPendingAccept is entered from provisioning only (ADR-011a D11).
+	StatusPendingAccept TenantStatus = "pending_accept"
+	// StatusWaitForPayment is the payment gate; it carries NO grace timer
+	// (ADR-011a D11 in-flight correction).
+	StatusWaitForPayment TenantStatus = "waiting_for_payment"
+	// StatusPastDue is the no-attempt entry (ADR-049a D9/D13): NO payment attempt was made.
+	// Dunning exhaustion is NOT this state — it is payment_failed → past_due (ADR-049a D2-R2 row 12).
+	StatusPastDue TenantStatus = "past_due"
+	// StatusPaymentFailed is the attempt-failed state (ADR-049a D8): an
+	// ATTEMPT was made and failed within the due date. Provider failure
+	// reasons are corroborating telemetry only, never suffixed state tokens
+	// (ADR-047 D4). ADR-049a D2-R2 rows 9/11/12 own its edges.
+	StatusPaymentFailed TenantStatus = "payment_failed"
 )
 
-// AllowedTransitions is the frozen state machine (documentation value;
-// enforcement is a SQL CHECK + handler guards in the impl slices).
+// AllowedTransitions is the widened state machine (TKT-368b; documentation
+// value — enforcement is a SQL CHECK + fail-closed handler guards). The map
+// is the union of:
+//   - the nine HEAD edges (ADR-011 / TKT-049), preserved verbatim;
+//   - the ADR-011a D3/D11 extensions (pending/pending_accept/waiting_for_payment/
+//     past_due, plus the broader active/suspended post-onboarding legs);
+//   - ADR-049a D2-R2's three payment_failed edges and row 14
+//     past_due → wizard_in_progress.
+//
+// Every new edge fires only from its named source with a DECIDED precondition
+// fact; undecidable/unreadable ⇒ refuse, remain in the current state + one
+// refusal audit row (ADR-049 D5/D9). See GuardTransition and the D9 emit site.
+//
+// The superseded direct waiting_for_payment → active edge stays ABSENT:
+// exit (a) re-points at phase-2 wizard_in_progress (ADR-011a D11).
 var AllowedTransitions = map[TenantStatus][]TenantStatus{
-	StatusWizardInProgress:   {StatusProvisioning, StatusAbandoned},
-	StatusProvisioning:       {StatusActive, StatusProvisioningFailed},
+	// HEAD edge, reused.
+	StatusWizardInProgress: {StatusProvisioning, StatusAbandoned, StatusActive},
+	// HEAD edges, reused. provisioning → pending_accept is the ONLY source
+	// edge into pending_accept (ADR-011a D11); provisioning → active is HEAD.
+	StatusProvisioning: {StatusActive, StatusProvisioningFailed, StatusPendingAccept},
+	// HEAD edge, reused.
 	StatusProvisioningFailed: {StatusProvisioning},
-	StatusActive:             {StatusSuspended, StatusDeleted},
-	StatusSuspended:          {StatusActive, StatusDeleted},
+	// ADR-011a D11: the mint / step-1 wizard dispatch only; one definition.
+	StatusPending: {StatusWizardInProgress},
+	// ADR-011a D11: the accept fact only — no confirmation-state token is minted.
+	StatusPendingAccept: {StatusWaitForPayment},
+	// ADR-011a D11 rows 8/10 + ADR-049a D2-R2 rows 8/9/10: paid → wizard
+	// (phase 2); attempt failed → payment_failed; NO attempt → past_due.
+	// Dunning exhaustion is NOT an exit from here (ADR-049a D9/D13).
+	StatusWaitForPayment: {StatusWizardInProgress, StatusPaymentFailed, StatusPastDue},
+	// ADR-049a D2-R2 rows 11/12: payment captured after a failed attempt →
+	// wizard (phase 2, decided confirm fact only); attempts exhausted
+	// (final-class failure, next_payment_attempt == null) → past_due.
+	StatusPaymentFailed: {StatusWizardInProgress, StatusPastDue},
+	// ADR-011a D2: confirm-seam failure surface only; undecidable ⇒ refuse.
+	StatusActive: {StatusSuspended, StatusDeleted, StatusPastDue},
+	// ADR-049a D2-R2 rows 13/14: T+30 sweep only → suspended; first invoice
+	// PAID (decided confirm fact) → wizard_in_progress (recovery leg).
+	// past_due → active is the broader post-onboarding ADR-011a D5 leg;
+	// ADR-049a is onboarding-scoped and leaves it to ADR-011a.
+	StatusPastDue: {StatusActive, StatusSuspended, StatusWizardInProgress},
+	// ADR-011a D5: HEAD edge reused with STRENGTHENED PRECONDITIONS — payment confirmation PLUS idempotent re-provision (namespace/schema/mount/prefix);
+	// slug and tenant id never change; no re-invite; no fresh wizard. This is a
+	// comment obligation, not a redefinition of the edge.
+	StatusSuspended: {StatusActive, StatusDeleted},
 }
 
 // ---------------------------------------------------------------------------
