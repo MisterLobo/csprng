@@ -13,17 +13,12 @@ import (
 )
 
 // execScript holds controllable executor work funcs with call counts.
-// The seed path mirrors production: unless seedErr is scripted, it
-// routes through provision.CompleteSeed with the wired seeder so
-// deferral/notify semantics match the live provisioner.
 type execScript struct {
 	mu        sync.Mutex
 	stepCalls map[provision.StepName]int
 	runs      atomic.Int32
 	failFirst int // fail the first N RunStep CALLS overall, then succeed
 	failErr   error
-	seedErr   error
-	seeder    provision.Seeder
 	block     chan struct{} // when non-nil, first temporal call blocks until closed
 	blocked   atomic.Bool
 }
@@ -47,15 +42,6 @@ func (s *execScript) deps() ExecutorDeps {
 			s.mu.Unlock()
 			if n <= s.failFirst {
 				return s.failErr
-			}
-			return nil
-		},
-		CompleteSeed: func(ctx context.Context, tenantID, _ string, creator string) error {
-			if s.seedErr != nil {
-				return s.seedErr
-			}
-			if s.seeder != nil {
-				return provision.CompleteSeed(ctx, s.seeder, provision.SeedRequest{TenantID: tenantID, UserID: creator})
 			}
 			return nil
 		},
@@ -236,19 +222,18 @@ func TestExecutorPerActivityRetryThenSuccess(t *testing.T) {
 	}
 }
 
-// TestExecutorNoSeedGrantSettlesSuccess (TKT-377) pins the executor
-// path: a scripted seeder error/deferral cannot fail provisioning because
-// the seed step is no longer part of the workflow.
-func TestExecutorNoSeedGrantSettlesSuccess(t *testing.T) {
+// TestExecutorEmailFinalStepSettlesSuccess (TKT-377) pins the executor
+// path: the final recorded step is the noop email send and the run is
+// successful — there is no seed/grant step in the workflow.
+func TestExecutorEmailFinalStepSettlesSuccess(t *testing.T) {
 	s := newExecScript()
-	s.seedErr = &provision.SeedDeferredError{Reason: "grant deferred"}
 	e := newTestExecutor(s)
 	start, err := e.Start(context.Background(), testInput())
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	snap := waitTerminal(t, e, start.WorkflowID)
-	if !snap.Result.Succeeded || snap.Result.SeedDeferred {
+	if !snap.Result.Succeeded {
 		t.Errorf("result = %+v, want success with no seed step", snap.Result)
 	}
 	if len(snap.Result.Steps) != len(provision.OrderedSteps)+1 {
@@ -314,22 +299,12 @@ func TestExecutorMiswiredFailsFast(t *testing.T) {
 
 func TestExecutorDepsFromProvisioner(t *testing.T) {
 	runner := &stubRunner{}
-	seeder := &stubProvisionSeeder{err: provision.ErrSeedDeferred}
-	deps := ExecutorDepsFromProvisioner(runner, seeder, RetryPolicy{})
-	if deps.RunStep == nil || deps.CompleteSeed == nil {
-		t.Fatal("adapter must wire both funcs")
+	deps := ExecutorDepsFromProvisioner(runner, RetryPolicy{})
+	if deps.RunStep == nil {
+		t.Fatal("adapter must wire RunStep")
 	}
 	if err := deps.RunStep(context.Background(), provision.StepTenantRow, "acme"); err != nil {
 		t.Errorf("RunStep: %v", err)
-	}
-	// Deferred grant surfaces as *SeedDeferredError through the adapter.
-	err := deps.CompleteSeed(context.Background(), testTenantID, "acme", testCreator)
-	var deferred *provision.SeedDeferredError
-	if !errors.As(err, &deferred) {
-		t.Errorf("CompleteSeed err = %v, want *SeedDeferredError", err)
-	}
-	if len(seeder.notified) != 0 {
-		t.Errorf("no revocation on deferred grant, notified = %v", seeder.notified)
 	}
 }
 
@@ -337,17 +312,3 @@ func TestExecutorDepsFromProvisioner(t *testing.T) {
 type stubRunner struct{}
 
 func (stubRunner) RunStep(_ context.Context, _ provision.StepName, _ string) error { return nil }
-
-// stubProvisionSeeder scripts the grant and records revocation.
-type stubProvisionSeeder struct {
-	err      error
-	notified []provision.SeedRequest
-}
-
-func (f *stubProvisionSeeder) SeedOrgAdmin(_ context.Context, _ provision.SeedRequest) error {
-	return f.err
-}
-
-func (f *stubProvisionSeeder) NotifyOrgAdminSeeded(_ context.Context, req provision.SeedRequest) {
-	f.notified = append(f.notified, req)
-}

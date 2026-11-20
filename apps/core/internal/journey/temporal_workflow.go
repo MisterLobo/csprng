@@ -67,12 +67,6 @@ type ProvisionActivityInput struct {
 	Step     provision.StepName
 }
 
-// SeedActivityInput is the serialized argument for the inert
-// ActivitySeedOrgAdmin. Kept for replay/wire compatibility.
-type SeedActivityInput struct {
-	TenantID string
-}
-
 // SendEmailActivityInput is the serialized argument for ActivitySendEmail.
 // Recipient/body are re-derived inside the activity from the tenant row —
 // only the tenant id crosses the wire (AC6 history privacy).
@@ -96,8 +90,7 @@ type SettleInput struct {
 // re-derive Slug and CreatorUserID from the tenants row, and the settle
 // closure applies SettleTenantRow. Nil functions fail the activity closed.
 type ActivityDeps struct {
-	RunStep      func(ctx context.Context, tenantID string, step provision.StepName) error
-	CompleteSeed func(ctx context.Context, tenantID string) error
+	RunStep func(ctx context.Context, tenantID string, step provision.StepName) error
 	// SendEmail runs the final noop invite-email send; nil fails the
 	// activity closed (see Activities.SendEmail).
 	SendEmail func(ctx context.Context, tenantID string) error
@@ -122,14 +115,6 @@ func (a *Activities) ProvisionStep(ctx context.Context, in ProvisionActivityInpu
 		return fmt.Errorf("journey: activity %s miswired: nil RunStep", ActivityProvisionStep)
 	}
 	return a.Deps.RunStep(ctx, in.TenantID, in.Step)
-}
-
-// SeedOrgAdmin implements ActivitySeedOrgAdmin.
-func (a *Activities) SeedOrgAdmin(ctx context.Context, in SeedActivityInput) error {
-	if a == nil || a.Deps.CompleteSeed == nil {
-		return fmt.Errorf("journey: activity %s miswired: nil CompleteSeed", ActivitySeedOrgAdmin)
-	}
-	return a.Deps.CompleteSeed(ctx, in.TenantID)
 }
 
 // SendEmail implements ActivitySendEmail (TKT-377). It calls the
@@ -193,7 +178,6 @@ func RegisterOnboardingWorker(w onboardingRegistry, acts *Activities) {
 	w.RegisterWorkflowWithOptions(ProvisioningWorkflow, workflow.RegisterOptions{Name: WorkflowName})
 	w.RegisterWorkflowWithOptions(LifecycleWorkflow, workflow.RegisterOptions{Name: LifecycleWorkflowName})
 	w.RegisterActivityWithOptions(acts.ProvisionStep, activity.RegisterOptions{Name: ActivityProvisionStep})
-	w.RegisterActivityWithOptions(acts.SeedOrgAdmin, activity.RegisterOptions{Name: ActivitySeedOrgAdmin})
 	w.RegisterActivityWithOptions(acts.SendEmail, activity.RegisterOptions{Name: ActivitySendEmail})
 	w.RegisterActivityWithOptions(acts.SettleTenant, activity.RegisterOptions{Name: ActivitySettleTenant})
 	w.RegisterActivityWithOptions(acts.ApplyLifecycleTransition, activity.RegisterOptions{Name: ActivityApplyLifecycle})
@@ -223,11 +207,6 @@ func ProvisioningWorkflow(ctx workflow.Context, in ProvisionEnvelope) (WorkflowR
 	stepIdx := 0
 	invoke := func(_ context.Context, activityName string, _ func(context.Context) error) ActivityOutcome {
 		switch activityName {
-		case ActivitySeedOrgAdmin:
-			if err := workflow.ExecuteActivity(actCtx, ActivitySeedOrgAdmin, SeedActivityInput{TenantID: in.TenantID}).Get(actCtx, nil); err != nil {
-				return ActivityOutcome{Attempts: MaxActivityAttempts, Err: err}
-			}
-			return ActivityOutcome{Attempts: 1}
 		case ActivitySendEmail:
 			if err := workflow.ExecuteActivity(actCtx, ActivitySendEmail, SendEmailActivityInput{TenantID: in.TenantID}).Get(actCtx, nil); err != nil {
 				return ActivityOutcome{Attempts: MaxActivityAttempts, Err: err}
@@ -236,11 +215,11 @@ func ProvisioningWorkflow(ctx workflow.Context, in ProvisionEnvelope) (WorkflowR
 		case ActivityProvisionStep:
 			// ExecuteProvisioningWorkflow calls steps in OrderedSteps order;
 			// the counter is workflow state and replays deterministically.
-			step := provision.StepName(SeedStepName)
-			if stepIdx < len(provision.OrderedSteps) {
-				step = provision.OrderedSteps[stepIdx]
-				stepIdx++
+			if stepIdx >= len(provision.OrderedSteps) {
+				return ActivityOutcome{Attempts: 0, Err: fmt.Errorf("journey: extra provision step at index %d", stepIdx)}
 			}
+			step := provision.OrderedSteps[stepIdx]
+			stepIdx++
 			if err := workflow.ExecuteActivity(actCtx, ActivityProvisionStep, ProvisionActivityInput{TenantID: in.TenantID, Step: step}).Get(actCtx, nil); err != nil {
 				return ActivityOutcome{Attempts: MaxActivityAttempts, Err: err}
 			}
@@ -254,10 +233,9 @@ func ProvisioningWorkflow(ctx workflow.Context, in ProvisionEnvelope) (WorkflowR
 	// the SDK invoke adapter; the registered activities re-derive them from
 	// the tenant row. The body still needs a Slug for its result projection.
 	deps := WorkflowDeps{
-		RunStep:      func(context.Context, provision.StepName, string) error { return nil },
-		CompleteSeed: func(context.Context, string, string, string) error { return nil },
+		RunStep: func(context.Context, provision.StepName, string) error { return nil },
 		// The invoke adapter executes ActivitySendEmail above; this
-		// closure is intentionally inert, like RunStep/CompleteSeed.
+		// closure is intentionally inert, like RunStep.
 		SendEmail: func(context.Context, string) error { return nil },
 	}
 	res := ExecuteProvisioningWorkflow(context.Background(), ProvisionWorkflowInput{TenantID: in.TenantID}, deps, invoke)
@@ -281,9 +259,6 @@ func ProvisioningWorkflow(ctx workflow.Context, in ProvisionEnvelope) (WorkflowR
 // settleFailureVocabulary reduces a failed WorkflowResult to a mask-only code
 // (never the error text) for the settle activity's audit row.
 func settleFailureVocabulary(res WorkflowResult) string {
-	if res.SeedDeferred {
-		return "seed_deferred"
-	}
 	for _, st := range res.Steps {
 		if st.Status == StepFailed {
 			return "provisioning_failed"

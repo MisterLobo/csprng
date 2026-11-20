@@ -248,9 +248,6 @@ func TestLiveProvisioningStepsTerminalRun(t *testing.T) {
 func TestWireProvisioningEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	s := newExecScript()
-	// The seeder is left wired but inert: TKT-377 removed the seed step,
-	// so provisioning settles active on the five infra steps alone.
-	s.seeder = &stubProvisionSeeder{err: provision.ErrSeedDeferred}
 	exec := NewInProcessExecutor(s.deps())
 	exec.Sleep = func(time.Duration) {} // hermetic: no real backoff waits
 	store := NewMemTenantStore()
@@ -275,11 +272,7 @@ func TestWireProvisioningEndToEnd(t *testing.T) {
 	if len(settleErrs) != 0 {
 		t.Errorf("settle errors = %v, want none", settleErrs)
 	}
-	// TKT-377: no seed step runs; the final recorded step is the noop
-	// email send and no deferral is recorded.
-	if snap.Result.SeedDeferred {
-		t.Error("SeedDeferred must stay false with no seed step")
-	}
+	// TKT-377: the final recorded step is the noop email send.
 	if len(snap.Result.Steps) != len(provision.OrderedSteps)+1 {
 		t.Errorf("steps = %+v, want %d records (5 infra + email)", snap.Result.Steps, len(provision.OrderedSteps)+1)
 	}

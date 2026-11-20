@@ -35,7 +35,6 @@ package journey
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -49,30 +48,18 @@ import (
 const WorkflowName = "TenantProvisioning"
 
 // Activity names carried on every StepResult so the T4 projection and
-// logs can distinguish infra work from the founder seed grant.
+// logs can distinguish infra work from the final email send.
 const (
 	// ActivityProvisionStep runs one provision.OrderedSteps entry.
 	ActivityProvisionStep = "ProvisionStep"
-	// ActivitySeedOrgAdmin ran the founder Org-Admin grant + bootstrap
-	// revocation (provision.CompleteSeed). Retired by TKT-377: the
-	// constant stays for replay/wire compatibility, no caller remains.
-	ActivitySeedOrgAdmin = "SeedOrgAdmin"
-	// ActivitySendEmail runs the final noop invite-email send. It
-	// replaces the retired seed activity as the last recorded step
-	// (TKT-377).
+	// ActivitySendEmail runs the final noop invite-email send (TKT-377).
 	ActivitySendEmail = "SendEmail"
 )
 
-// SeedStepName labels the founder-grant step in workflow records. It is
-// intentionally NOT part of the frozen T4 steps[] vocabulary (which names
-// the five infra artifacts); InfraSteps filters it out for the status
-// projection while executor snapshots retain it for audit.
-const SeedStepName = "seed_org_admin"
-
 // EmailStepName labels the final invite-email step in workflow records.
-// Like SeedStepName it is intentionally NOT part of the frozen T4
-// steps[] vocabulary (which names the five infra artifacts); InfraSteps
-// filters it out for the status projection.
+// It is intentionally NOT part of the frozen T4 steps[] vocabulary (which
+// names the five infra artifacts); InfraSteps filters it out for the
+// status projection.
 const EmailStepName = "send_invite_email"
 
 // Step outcome vocabulary for StepResult.Status.
@@ -81,10 +68,6 @@ const (
 	StepDone = "done"
 	// StepFailed marks an activity that exhausted its attempts.
 	StepFailed = "failed"
-	// StepDeferred marks the seed activity skipped via
-	// *provision.SeedDeferredError (grant deferred or unaddressable) —
-	// recorded, never fatal to provisioning.
-	StepDeferred = "deferred"
 )
 
 // Saga-kind tokens for WorkflowIDForTenantKind (ADR-049 D3: the dedup
@@ -185,9 +168,8 @@ type RetryPolicy struct {
 	MaxInterval time.Duration
 	// Retryable reports whether err deserves another attempt.
 	// Nil retries everything except context cancellation (which always
-	// stops the loop). The workflow passes a predicate excluding
-	// *provision.SeedDeferredError — a deferred grant must surface
-	// immediately as a recorded skip, not burn retries.
+	// stops the loop). Callers may inject a predicate to exclude specific
+	// errors from the retry budget.
 	Retryable func(err error) bool
 }
 
@@ -286,29 +268,18 @@ func (r RetryPolicy) Invoke(sleep func(time.Duration)) InvokeFunc {
 	}
 }
 
-// seedRetryable retries every seed error except deferral: a deferred
-// grant (or unaddressable request) must surface immediately as a
-// recorded skip, never burn the activity budget.
-func seedRetryable(err error) bool {
-	var deferred *provision.SeedDeferredError
-	return !errors.As(err, &deferred)
-}
-
 // ---------------------------------------------------------------------------
 // Orchestration body (SDK-portable: deterministic sequencing only)
 // ---------------------------------------------------------------------------
 
 // WorkflowDeps are the workflow body's collaborators. RunStep and
-// CompleteSeed perform the real work (single attempt each — retry lives
-// in InvokeFunc so the Temporal swap replaces exactly one layer);
-// Observe receives each settled StepResult for live status projection
-// (nil-safe; the SDK swap maps it to heartbeats + a query handler).
+// SendEmail perform the real work (single attempt each — retry lives in
+// InvokeFunc so the Temporal swap replaces exactly one layer); Observe
+// receives each settled StepResult for live status projection (nil-safe;
+// the SDK swap maps it to heartbeats + a query handler).
 type WorkflowDeps struct {
 	// RunStep runs one infra step once (provisioner in-process).
 	RunStep func(ctx context.Context, step provision.StepName, slug string) error
-	// CompleteSeed ran the founder grant-then-revoke rule. Retained for
-	// replay/wire compatibility; no longer invoked by the workflow body.
-	CompleteSeed func(ctx context.Context, tenantID, slug, creatorUserID string) error
 	// SendEmail runs the final noop invite-email send once. The
 	// dependency re-derives recipient/body from the tenant row
 	// process-locally — only tenantID travels in workflow history
@@ -319,17 +290,15 @@ type WorkflowDeps struct {
 }
 
 // StepResult is one activity's settled record. Name carries the frozen
-// infra vocabulary (provision.StepName values) or SeedStepName.
+// infra vocabulary (provision.StepName values) or EmailStepName.
 type StepResult struct {
-	// Name is the step (infra vocabulary) or SeedStepName.
+	// Name is the step (infra vocabulary) or EmailStepName.
 	Name string
-	// Activity is ActivityProvisionStep, ActivitySendEmail, or the inert
-	// ActivitySeedOrgAdmin.
+	// Activity is ActivityProvisionStep or ActivitySendEmail.
 	Activity string
-	// Status is StepDone, StepFailed, or StepDeferred (inert seed token).
+	// Status is StepDone or StepFailed.
 	Status string
-	// Error is the last error text (failed) or deferral reason
-	// (deferred); empty on success.
+	// Error is the last error text (failed); empty on success.
 	Error string
 	// Attempts counts tries under the InvokeFunc (≤ MaxActivityAttempts).
 	Attempts int
@@ -337,26 +306,23 @@ type StepResult struct {
 
 // WorkflowResult aggregates the run. Succeeded=false means the tenant
 // transitions to provisioning_failed (retry re-enters the same
-// workflowID); SeedDeferred=true with Succeeded=true means infra is
-// live but the founder grant needs the follow-up seed unblock.
+// workflowID); success means the five infra steps plus the final noop
+// email send all completed.
 type WorkflowResult struct {
 	TenantID string
 	Slug     string
 	Steps    []StepResult
-	// SeedDeferred records a SeedDeferred seed outcome (grant deferred
-	// or unaddressable). Provisioning still succeeded.
-	SeedDeferred bool
-	// Succeeded reports overall success (→ active).
+	// Succeeded reports overall success (row left at `provisioning` at
+	// this HEAD — the gated pending_accept carrier is a separate slice).
 	Succeeded bool
 }
 
 // InfraSteps projects the five infra step records onto the frozen T4
-// polling shape (contracts_draft.go ProvisioningStep). The seed record
-// is excluded by design: the frozen steps[] names the five infra
-// artifacts, and the seed outcome travels as WorkflowResult.SeedDeferred
-// for the handler slice to log/alert on. StepResult has no pending or
-// in-progress states (records are emitted settled); the executor's live
-// snapshot derives those from position (see Snapshot).
+// polling shape (contracts_draft.go ProvisioningStep). The final email
+// record is excluded by design: the frozen steps[] names the five infra
+// artifacts only. StepResult has no pending or in-progress states
+// (records are emitted settled); the executor's live snapshot derives
+// those from position (see Snapshot).
 func (r WorkflowResult) InfraSteps() []ProvisioningStep {
 	steps := make([]ProvisioningStep, 0, len(provision.OrderedSteps))
 	for _, want := range provision.OrderedSteps {

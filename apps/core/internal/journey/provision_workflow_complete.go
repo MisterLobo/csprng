@@ -16,16 +16,12 @@
 //     stepsForStatus PLACEHOLDER in service.go (workflow snapshot first,
 //     row-status fallback stays with the handler slice).
 //
-// Creator identity (TKT-081): TenantRef.CreatorUserID carries the
-// wizard founder (Complete/Retry caller's bootstrap session subject)
-// into ProvisionWorkflowInput.CreatorUserID, so the seed activity
-// runs the Org-Admin grant + bootstrap revocation. An empty
-// CreatorUserID (older callers, invited-user path) keeps the visible
-// deferral (SeedDeferred, reason "no creator on TenantRef") INSTEAD
-// of failing provisioning. Infra still completes to active; the
-// grant lands via the seed-unblock follow-up. The invited-user path
-// is unaffected (TKT-050 owns it and never flows through the seed
-// activity).
+// Creator identity (TKT-081, superseded by TKT-377): the workflow no
+// longer has a seed/grant step. TenantRef.CreatorUserID still rides in
+// ProvisionWorkflowInput for replay/wire compatibility, but the five
+// infra activities plus the final noop email send are the whole run.
+// First-admin membership arrives only via the ADR-004a invite/accept
+// path; operator-binding revocation is deferred to a separate ruling.
 package journey
 
 import (
@@ -143,8 +139,8 @@ func LiveProvisioningSteps(exec WorkflowExecutor, tenantID string) ([]Provisioni
 	settled := make(map[string]StepResult, len(snap.Steps))
 	infraSettled := 0
 	for _, sr := range snap.Steps {
-		if sr.Name == SeedStepName {
-			continue
+		if sr.Name == EmailStepName {
+			continue // final email step is outside the frozen infra steps[]
 		}
 		settled[sr.Name] = sr
 		infraSettled++

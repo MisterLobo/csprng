@@ -5,12 +5,11 @@
 // binary. The DefaultProvisioner adapter holds all pgx/fasthttp client
 // construction; the interface itself is transport-free.
 //
-// Per-tenant Org-Admin seed for the tenant creator (TKT-052 AC6 remainder)
-// is represented as an explicit SeedOrgAdmin hook. Wiring is deferred until
-// the TKT-048 upsert-vs-update drift is reconciled (canonical identity is
-// public.tenants.id, while provision upserts by subdomain), so the default
-// implementation returns ErrSeedDeferred rather than attaching a role to the
-// wrong tenant row.
+// The former per-tenant Org-Admin seed hook (TKT-052 AC6 remainder) was
+// retired in TKT-377 per ADR-004a: first-admin membership arrives only
+// through the invite/accept path. The bootstrap revocation hook
+// (NotifyOrgAdminSeeded / BootstrapRevoker) remains for a separate gated
+// ruling; it no longer fires from provisioning.
 package provision
 
 import (
@@ -65,11 +64,6 @@ const TemporalNamespaceTimeout = 15 * time.Second
 const DefaultTemporalGRPCPort = "7233"
 
 var slugRegex = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$|^[a-z0-9]$`)
-
-// ErrSeedDeferred reports that the per-tenant Org-Admin seed hook is not yet
-// wired. See the package doc: TKT-052 AC6 remainder, blocked on the TKT-048
-// tenants-identity reconciliation.
-var ErrSeedDeferred = errors.New("provision: per-tenant Org-Admin seed is deferred pending TKT-048 tenants-identity reconciliation (see TKT-052 AC6)")
 
 // TenantSpec describes the tenant to provision. Slug is the tenant subdomain
 // label; all derived resource names (schema, transit path, key prefix) are
@@ -127,9 +121,6 @@ type SeedRequest struct {
 type Provisioner interface {
 	// Provision ensures all infrastructure resources for spec (idempotent).
 	Provision(ctx context.Context, spec TenantSpec) (*ProvisionResult, error)
-	// SeedOrgAdmin grants the tenant creator Org-Admin on the new tenant.
-	// Currently deferred (returns ErrSeedDeferred); see package doc.
-	SeedOrgAdmin(ctx context.Context, req SeedRequest) error
 }
 
 // BootstrapRevoker revokes bootstrap registration-session
@@ -254,22 +245,12 @@ func (p *DefaultProvisioner) Provision(ctx context.Context, spec TenantSpec) (*P
 	}, nil
 }
 
-// SeedOrgAdmin is deferred: it records the TKT-052 AC6 remainder without
-// writing a role grant that could attach to the wrong tenant row before the
-// TKT-048 identity reconciliation lands.
-func (p *DefaultProvisioner) SeedOrgAdmin(_ context.Context, _ SeedRequest) error {
-	return ErrSeedDeferred
-}
-
-// NotifyOrgAdminSeeded ends the creator's bootstrap window after
-// the SeedOrgAdmin grant lands (TKT-080): it revokes every
-// bootstrap registration-session credential for req.UserID via
-// the wired BootstrapRevoker. The unblocked SeedOrgAdmin
-// implementation MUST call this after a successful grant — and
-// ONLY after success, never on the deferred/error path (revoking
-// without a membership would strand the creator with no
-// credential at all). Nil-receiver and nil-revoker safe; empty
-// user ids are ignored.
+// NotifyOrgAdminSeeded ends the creator's bootstrap window (TKT-080)
+// via the wired BootstrapRevoker. The grant step that used to call it
+// was retired in TKT-377 (ADR-004a); revocation wiring is deferred to
+// a separate gated ruling, so this hook no longer fires from
+// provisioning. Nil-receiver and nil-revoker safe; empty user ids are
+// ignored.
 func (p *DefaultProvisioner) NotifyOrgAdminSeeded(_ context.Context, req SeedRequest) {
 	if p == nil || p.BootstrapRevoker == nil {
 		return

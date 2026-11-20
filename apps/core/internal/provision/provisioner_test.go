@@ -266,14 +266,6 @@ func TestProvisionHonoursCancelledContext(t *testing.T) {
 	}
 }
 
-func TestSeedOrgAdminDeferred(t *testing.T) {
-	p := NewDefaultProvisioner("db", "openbao", "valkey", "temporal")
-	err := p.SeedOrgAdmin(context.Background(), SeedRequest{TenantID: "tid", UserID: "uid"})
-	if !errors.Is(err, ErrSeedDeferred) {
-		t.Errorf("SeedOrgAdmin = %v, want ErrSeedDeferred", err)
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Temporal adapter tests removed: provisionTemporal now uses tctl
 // (ADR-011) against the gRPC endpoint (:7233), not HTTP mocks.
@@ -1008,10 +1000,10 @@ func startFakeValkeyServer(t *testing.T, handler func(net.Conn, []string)) strin
 						// Not an array (should not happen for our commands), ignore
 						continue
 					}
-				count := 0
-				fmt.Sscanf(line, "*%d", &count)
-				var elems []string
-				for count > 0 {
+					count := 0
+					fmt.Sscanf(line, "*%d", &count)
+					var elems []string
+					for count > 0 {
 						lenLine, err := reader.ReadString('\n')
 						if err != nil {
 							return

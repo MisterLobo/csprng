@@ -14,7 +14,6 @@ import (
 	"github.com/csprng/core/internal/config"
 	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
 	"github.com/csprng/core/internal/journey"
-	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/provision"
 	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -178,16 +177,6 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, pl
 	} else {
 		provisioner.SetOpenBaoClient(trkClient)
 	}
-	// TKT-125n: the seed activity runs through the unblocked founder
-	// seeder (grant + subject linkage) instead of the deferred stub.
-	// Only the tenant opener and the email lookup are wired here: the
-	// opener is a thin handle over the configured database URL, and the
-	// email resolves from the tenants store the branches below assign
-	// (read at seed time, long after construction). Directory, blind
-	// indexer, and anchor repo stay nil until the server composition
-	// lane wires them — until then the seed defers visibly with the
-	// reason on the workflow step (the deferred stub's observable
-	// behavior, preserved exactly).
 	var tenants journey.TenantStore
 	// TKT-377: the final provisioning step is the noop invite-email
 	// send. This is the same env-gated TKT-099 seam as Service.Mail —
@@ -207,32 +196,10 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, pl
 		}
 		return mail.Send(ctx, t.AdminEmail, "Tenant invitation", "Your tenant "+t.Slug+" is ready. Accept at "+journey.DefaultInviteAcceptPath)
 	}
-	founder := &journey.FounderSeeder{
-		OpenTenantDB: func(schema string) (*bun.DB, error) {
-			if cfg == nil || cfg.DatabaseURL == "" {
-				return nil, fmt.Errorf("founder seed: database URL not configured")
-			}
-			return models.NewSchemaScopedDB(cfg.DatabaseURL, schema)
-		},
-		EmailForTenant: func(ctx context.Context, tenantID string) (string, error) {
-			if tenants == nil {
-				return "", fmt.Errorf("founder seed: no tenant store wired")
-			}
-			t, err := tenants.FindByID(ctx, tenantID)
-			if err != nil {
-				return "", err
-			}
-			return t.AdminEmail, nil
-		},
-	}
-	deps := journey.ExecutorDepsFromProvisioner(
-		provisioner, founder, journey.DefaultRetryPolicy(),
-	)
+	deps := journey.ExecutorDepsFromProvisioner(provisioner, journey.DefaultRetryPolicy())
 	deps.SendEmail = sendInviteEmail
-	// TKT-368a: the registered Temporal activities re-derive slug and
-	// founder identity from the tenants row instead of carrying them in
-	// history (AC6). Where no founder is re-derivable, CompleteSeed returns
-	// a visible SeedDeferredError — never a silent drop of the grant. The
+	// TKT-368a: the registered Temporal activities re-derive slug from
+	// the tenants row instead of carrying it in history (AC6). The
 	// in-process executor below stays a test/dev fixture, not the live path.
 	temporalDeps := journey.ActivityDeps{
 		RunStep: func(ctx context.Context, tenantID string, step provision.StepName) error {
@@ -244,16 +211,6 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, pl
 				return fmt.Errorf("journey: no tenant row for %s", tenantID)
 			}
 			return provisioner.RunStep(ctx, step, t.Slug)
-		},
-		CompleteSeed: func(ctx context.Context, tenantID string) error {
-			t, err := tenants.FindByID(ctx, tenantID)
-			if err != nil {
-				return err
-			}
-			if t == nil || t.AdminEmail == "" {
-				return &provision.SeedDeferredError{Reason: "no founder identity re-derivable from tenant row"}
-			}
-			return provision.CompleteSeed(ctx, founder, provision.SeedRequest{TenantID: tenantID, UserID: t.ID})
 		},
 		// TKT-377: final recorded step; the noop sender is process-local.
 		SendEmail: sendInviteEmail,

@@ -113,7 +113,6 @@ func stubConfig() TemporalWorkflowConfig {
 
 type recordedCalls struct {
 	steps     []ProvisionActivityInput
-	seeds     []SeedActivityInput
 	mails     []SendEmailActivityInput
 	settles   []SettleInput
 	stepErr   error
@@ -125,10 +124,6 @@ func newRecordingActivities(rec *recordedCalls) *Activities {
 		RunStep: func(_ context.Context, tenantID string, step provision.StepName) error {
 			rec.steps = append(rec.steps, ProvisionActivityInput{TenantID: tenantID, Step: step})
 			return rec.stepErr
-		},
-		CompleteSeed: func(_ context.Context, tenantID string) error {
-			rec.seeds = append(rec.seeds, SeedActivityInput{TenantID: tenantID})
-			return nil
 		},
 		SendEmail: func(_ context.Context, tenantID string) error {
 			rec.mails = append(rec.mails, SendEmailActivityInput{TenantID: tenantID})
@@ -176,7 +171,6 @@ func TestWorkerRegistration(t *testing.T) {
 	require.True(t, ok.Succeeded)
 	require.Len(t, okRec.steps, len(provision.OrderedSteps))
 	require.Len(t, okRec.mails, 1)
-	require.Len(t, okRec.seeds, 0)
 	require.Len(t, ok.Steps, len(provision.OrderedSteps)+1)
 	require.Equal(t, EmailStepName, ok.Steps[len(ok.Steps)-1].Name)
 	require.Len(t, okRec.settles, 1)
@@ -290,7 +284,7 @@ func TestHistoryEnvelopePrivacy(t *testing.T) {
 	for _, envelope := range []any{
 		ProvisionEnvelope{TenantID: testTenantID},
 		ProvisionActivityInput{TenantID: testTenantID, Step: provision.OrderedSteps[0]},
-		SeedActivityInput{TenantID: testTenantID},
+		SendEmailActivityInput{TenantID: testTenantID},
 		SettleInput{TenantID: testTenantID, Succeeded: true},
 	} {
 		b, err := json.Marshal(envelope)
