@@ -762,7 +762,7 @@ func (s *Service) GetStatus(ctx context.Context, sess *authz.BootstrapSession, s
 			steps = live
 		}
 	}
-	return TenantStatusResponse{ID: t.ID, Slug: t.Slug, Status: t.Status, Steps: steps}, nil
+	return TenantStatusResponse{ID: t.ID, Slug: t.Slug, Status: t.Status, Steps: steps, Class: t.Class}, nil
 }
 
 // CompleteTenant implements POST /v1/tenants/{slug}/complete — the

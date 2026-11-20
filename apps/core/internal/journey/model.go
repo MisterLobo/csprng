@@ -85,6 +85,7 @@ func (t *Tenant) Detail() TenantDetail {
 		SchemaName:           t.SchemaName,
 		CreatedAt:            t.CreatedAt,
 		UpdatedAt:            t.UpdatedAt,
+		Class:                t.Class,                                              // TKT-316z R11: read-side discriminant carrier (nil = legacy/out-of-lane)
 		SubscriptionPresent:  t.SubscriptionID != nil,                              // mask-only presence; raw id never crosses
 		PaymentMethodPresent: t.PaymentMethodID != nil && *t.PaymentMethodID != "", // mask-only presence; raw id never crosses
 	}

@@ -725,6 +725,17 @@ func journeyDetailToProto(d journey.TenantDetail) *tenantv1.TenantDetail {
 	}
 }
 
+// classToProto maps the nullable tenant-class discriminant onto the wire
+// (TKT-316z R11): 1 = tenant-as-org, 2 = tenant-market-operator, nil =
+// legacy/out-of-lane row → 0. The value is already on the row read by
+// GetTenant/GetStatus, so no join is needed on either read path.
+func classToProto(c *int) int32 {
+	if c == nil {
+		return 0
+	}
+	return int32(*c)
+}
+
 func journeyStepToProto(s journey.ProvisioningStep) *tenantv1.ProvisioningStep {
 	return &tenantv1.ProvisioningStep{Name: s.Name, Status: s.Status, Error: s.Error}
 }
@@ -836,7 +847,7 @@ func (s *JourneyGRPCServer) GetTenant(ctx context.Context, req *tenantv1.GetTena
 	if err != nil {
 		return nil, journeyGRPCError(err)
 	}
-	return &tenantv1.GetTenantResponse{Tenant: journeyDetailToProto(out)}, nil
+	return &tenantv1.GetTenantResponse{Tenant: journeyDetailToProto(out), Class: classToProto(out.Class)}, nil
 }
 
 // PatchTenant implements PATCH /v1/tenants/{slug} — field updates
@@ -994,6 +1005,7 @@ func (s *JourneyGRPCServer) GetStatus(ctx context.Context, req *tenantv1.GetStat
 		Slug:   out.Slug,
 		Status: journeyStatusToProto(out.Status),
 		Steps:  steps,
+		Class:  classToProto(out.Class), // TKT-316z R11: discriminant rides GetStatus
 	}, nil
 }
 

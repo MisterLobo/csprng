@@ -215,6 +215,42 @@ func TestJourneyCreateWiresClassToPersistedRow(t *testing.T) {
 	}
 }
 
+// TKT-316z R11 (read-side projection): the persisted class must flow from
+// the tenant row through BOTH read handlers onto the outer proto fields —
+// 1 = tenant-as-org, 2 = tenant-market-operator, NULL persisted → 0 on the
+// wire. The memstore fixture is the no-infra seam: create persists the row,
+// both reads re-read it via FindBySlug, so this proves the full read path.
+func TestJourneyReadProjectsClassOntoProtoResponses(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		wire int32
+		want int32
+	}{
+		{"class 1 tenant-as-org", 1, 1},
+		{"class 2 market-operator", 2, 2},
+		{"unset (NULL → 0)", 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newJourneyFx()
+			tok := journeyMint(t, fx, uuid.NewString())
+			const slug = "class-read"
+			_, err := fx.srv.CreateTenant(journeyCtx(tok), &tenantv1.CreateTenantRequest{
+				Name: "Class Read " + slug, Slug: slug, AdminEmail: "admin@class-read.test", Class: tc.wire,
+			})
+			require.NoError(t, err)
+
+			ctx := journeyCtx(tok)
+			got, err := fx.srv.GetTenant(ctx, &tenantv1.GetTenantRequest{Slug: slug})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got.GetClass(), "GetTenantResponse.class")
+
+			st, err := fx.srv.GetStatus(ctx, &tenantv1.GetStatusRequest{Slug: slug})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, st.GetClass(), "GetStatusResponse.class")
+		})
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Bootstrap scoping: unbound→create-only, bound→own-row-only
 // ---------------------------------------------------------------------------

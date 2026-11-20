@@ -150,6 +150,12 @@ type TenantDetail struct {
 	SchemaName string       `json:"schema_name"`
 	CreatedAt  time.Time    `json:"created_at"`
 	UpdatedAt  time.Time    `json:"updated_at"`
+	// Class is the tenant-class discriminant (TKT-316z R11): 1 =
+	// tenant-as-org, 2 = tenant-market-operator; nil for a
+	// legacy/out-of-lane row (persisted NULL → 0 on the wire). Read-side
+	// carrier so GetTenant can project the discriminant onto the outer
+	// response without any join.
+	Class *int `json:"class,omitempty"`
 	// SubscriptionPresent projects the SaaS Subscription anchor as
 	// mask-only presence (TKT-316h). The raw id and the status cell
 	// never enter the wire shape.
@@ -205,6 +211,12 @@ type TenantStatusResponse struct {
 	Slug   string             `json:"slug"`
 	Status TenantStatus       `json:"status"`
 	Steps  []ProvisioningStep `json:"steps,omitempty"`
+	// Class is the tenant-class discriminant (TKT-316z R11): 1 =
+	// tenant-as-org, 2 = tenant-market-operator; nil for a
+	// legacy/out-of-lane row (persisted NULL → 0 on the wire). Read-side
+	// carrier so GetStatus can project the discriminant onto the outer
+	// response without any join.
+	Class *int `json:"class,omitempty"`
 }
 
 // CompleteTenantRequest is POST /v1/tenants/{slug}/complete → 202.
