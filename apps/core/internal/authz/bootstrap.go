@@ -681,7 +681,7 @@ func (r *BootstrapRegistry) Track(jti, sub string, expiryUnix int64) {
 	if r.db != nil {
 		_ = UpsertBootstrapSession(context.Background(),
 			func(ctx context.Context, q string, args ...any) (any, error) {
-				return r.db.ExecContext(ctx, q, args...)
+				return r.db.DB.ExecContext(ctx, q, args...)
 			},
 			jti, sub, "", expiryUnix)
 	}
@@ -744,7 +744,7 @@ func (r *BootstrapRegistry) BindTenant(jti, sub, tenantID string) error {
 	if r.db != nil {
 		if err := UpsertBootstrapSession(context.Background(),
 			func(ctx context.Context, q string, args ...any) (any, error) {
-				return r.db.ExecContext(ctx, q, args...)
+				return r.db.DB.ExecContext(ctx, q, args...)
 			},
 			jti, sub, tenantID, rec.expiry); err != nil {
 			return fmt.Errorf("%w: %w", ErrBootstrapBindUnavailable, err)
