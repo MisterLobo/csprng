@@ -62,11 +62,12 @@ func newFixture() *testFixture {
 		PlanAudit:   newCaptureConfirmAudit(),
 		// TKT-316z: the shared fixture wires the structural shell-mint
 		// legs so plan-carrying PATCHes exercise the real mint path
-		// against in-memory stubs (no live Stripe). Confirm-specific
-		// tests may inject their own failures (see shell_mint_test.go).
+		// against in-memory stubs (no live Stripe). The first Invoice is
+		// Stripe's auto-created artefact under default_incomplete — there
+		// is no separate invoice leg. Confirm-specific tests may inject
+		// their own failures (see shell_mint_test.go).
 		Payment:       newStubCredentialingPort(),
 		Subscriptions: &stubSubscriptionPort{},
-		Invoices:      &stubInvoicePort{},
 	}
 	return f
 }

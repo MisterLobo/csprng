@@ -72,6 +72,8 @@ type stubSubscriptionPort struct {
 	swapErr            error
 	unactivatedErr     error
 	unactivatedRef     string
+	firstInvoiceRef    string
+	omitFirstInvoice   bool
 }
 
 func (p *stubSubscriptionPort) CreateSubscription(_ context.Context, req payments.CreateSubscriptionRequest) (payments.CreateSubscriptionResult, error) {
@@ -107,26 +109,17 @@ func (p *stubSubscriptionPort) CreateUnactivatedSubscription(_ context.Context, 
 	if ref == "" {
 		ref = "sub_shell_4242"
 	}
-	return payments.CreateUnactivatedSubscriptionResult{SubscriptionRef: ref, Status: payments.SubscriptionIncomplete}, nil
-}
-
-// stubInvoicePort records unpaid-invoice mint calls. No live wire.
-type stubInvoicePort struct {
-	calls []payments.CreateUnpaidInvoiceRequest
-	err   error
-	ref   string
-}
-
-func (p *stubInvoicePort) CreateUnpaidInvoice(_ context.Context, req payments.CreateUnpaidInvoiceRequest) (payments.CreateUnpaidInvoiceResult, error) {
-	p.calls = append(p.calls, req)
-	if p.err != nil {
-		return payments.CreateUnpaidInvoiceResult{}, p.err
+	invoice := p.firstInvoiceRef
+	if p.omitFirstInvoice {
+		invoice = ""
+	} else if invoice == "" {
+		invoice = "in_shell_4242"
 	}
-	ref := p.ref
-	if ref == "" {
-		ref = "in_shell_4242"
-	}
-	return payments.CreateUnpaidInvoiceResult{InvoiceRef: ref, Status: payments.InvoiceUnpaid}, nil
+	return payments.CreateUnactivatedSubscriptionResult{
+		SubscriptionRef: ref,
+		Status:          payments.SubscriptionIncomplete,
+		FirstInvoiceRef: invoice,
+	}, nil
 }
 
 type paymentFixture struct {

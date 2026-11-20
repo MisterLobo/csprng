@@ -107,11 +107,7 @@ type StripeWired struct {
 	// backend-absent state).
 	PlatformCredentialing *payments.StripeCredentialingPort
 	PlatformSubscriptions *payments.StripeSubscriptionPort
-	// PlatformInvoices is the platform leg's unpaid first-invoice port
-	// (ADR-027b D9). Built over the SAME per-account hop as the sibling
-	// ports — one custody pass per account, never a second instance.
-	PlatformInvoices *payments.StripeInvoicePort
-	RefundBridge     booking.PaymentPort
+	RefundBridge          booking.PaymentPort
 }
 
 // WireStripe is the composition-root construction entry point.
@@ -135,7 +131,9 @@ type StripeWired struct {
 // the platform leg is wired — the platform ordinary account may stand
 // alone, and a tenant leg is never derived from platform material. The
 // platform leg remains all-or-nothing (hop → deposit + credentialing +
-// subscription + invoice ports over one custody pass; ADR-027b D9).
+// subscription ports over one custody pass; ADR-027b D9). The shell's
+// first Invoice is created by Stripe as part of `default_incomplete`
+// subscription creation — no separate invoice port is wired.
 // A request with ANY
 // tenant-leg field set is the pre-existing dual-leg all-or-nothing
 // construction, unchanged.
@@ -182,16 +180,11 @@ func WireStripe(ctx context.Context, req StripeWireRequest) (StripeWired, error)
 	if err != nil {
 		return StripeWired{}, errors.New("stripe wiring: construction refused (class: platform subscription port)")
 	}
-	platformInvoices, err := payments.NewInvoicePort(platformHop)
-	if err != nil {
-		return StripeWired{}, errors.New("stripe wiring: construction refused (class: platform invoice port)")
-	}
 	return StripeWired{
 		Tenant:                tenant,
 		Platform:              platform,
 		PlatformCredentialing: platformCredentialing,
 		PlatformSubscriptions: platformSubscriptions,
-		PlatformInvoices:      platformInvoices,
 		RefundBridge:          StripeRefundBridge(),
 	}, nil
 }
@@ -262,8 +255,8 @@ func isCiphertextAtPlaintextSeam(v string) bool {
 // It reports (false, nil) honestly. A refusal returns the class-only
 // error for the caller to log — the service is left on its fail-closed
 // defaults, never a fabricated success. Only a succeeded construction
-// sets svc.Payment, svc.Subscriptions, svc.Invoices and the ordinary
-// SaaS OrdinarySaaSPlanConfirm binding.
+// sets svc.Payment, svc.Subscriptions and the ordinary SaaS
+// OrdinarySaaSPlanConfirm binding.
 func wireStripeJourney(ctx context.Context, svc *journey.Service, req *StripeWireRequest) (bool, error) {
 	if svc == nil {
 		return false, errors.New("stripe wiring: journey service absent at the composition seam")
@@ -281,7 +274,6 @@ func wireStripeJourney(ctx context.Context, svc *journey.Service, req *StripeWir
 	}
 	svc.Payment = wired.PlatformCredentialing
 	svc.Subscriptions = wired.PlatformSubscriptions
-	svc.Invoices = wired.PlatformInvoices
 	svc.PlanConfirm = journey.OrdinarySaaSPlanConfirm{
 		Tenants:       svc.Tenants,
 		Subscriptions: wired.PlatformSubscriptions,

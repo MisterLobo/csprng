@@ -84,7 +84,6 @@ func newJourneyFx() *journeyFx {
 		PlanAudit:     &capturePlanAudit{},
 		Payment:       &stubCredentialingPort{},
 		Subscriptions: &stubSubscriptionPort{},
-		Invoices:      &stubInvoicePort{},
 	}
 	fx.srv = &JourneyGRPCServer{Svc: fx.svc, Bootstrap: fx.cfg}
 	return fx

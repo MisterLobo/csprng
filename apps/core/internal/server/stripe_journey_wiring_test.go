@@ -36,7 +36,7 @@ func TestWireStripeJourneyNilRequestLeavesFailClosed(t *testing.T) {
 	if ok {
 		t.Fatal("nil request must not unlock the journey payment path")
 	}
-	if svc.Payment != nil || svc.Subscriptions != nil || svc.Invoices != nil || svc.PlanConfirm != nil {
+	if svc.Payment != nil || svc.Subscriptions != nil || svc.PlanConfirm != nil {
 		t.Fatal("nil request must leave Payment, Subscriptions and PlanConfirm at their fail-closed defaults")
 	}
 }
@@ -53,7 +53,7 @@ func TestWireStripeJourneyProdRefusalLeavesFailClosed(t *testing.T) {
 	if ok {
 		t.Fatal("prod refusal must not wire anything")
 	}
-	if svc.Payment != nil || svc.Subscriptions != nil || svc.Invoices != nil || svc.PlanConfirm != nil {
+	if svc.Payment != nil || svc.Subscriptions != nil || svc.PlanConfirm != nil {
 		t.Fatal("prod refusal must leave the fail-closed defaults standing")
 	}
 }
@@ -71,7 +71,7 @@ func TestWireStripeJourneyOptInAbsentLeavesFailClosed(t *testing.T) {
 	if ok || counting.calls != 0 {
 		t.Fatalf("absent opt-in must not exercise construction (ok=%v, unwrap calls=%d)", ok, counting.calls)
 	}
-	if svc.Payment != nil || svc.Subscriptions != nil || svc.Invoices != nil || svc.PlanConfirm != nil {
+	if svc.Payment != nil || svc.Subscriptions != nil || svc.PlanConfirm != nil {
 		t.Fatal("absent opt-in must leave the fail-closed defaults standing")
 	}
 }
@@ -88,8 +88,8 @@ func TestWireStripeJourneyUnlockedSetsOrdinarySaaSBinding(t *testing.T) {
 	if !ok {
 		t.Fatal("unlocked construction must wire the journey payment seams")
 	}
-	if svc.Payment == nil || svc.Subscriptions == nil || svc.Invoices == nil {
-		t.Fatal("unlocked construction must set the platform sibling ports (credentialing, subscription, invoice)")
+	if svc.Payment == nil || svc.Subscriptions == nil {
+		t.Fatal("unlocked construction must set the platform sibling ports")
 	}
 	binding, isOrdinary := svc.PlanConfirm.(journey.OrdinarySaaSPlanConfirm)
 	if !isOrdinary {
@@ -122,7 +122,7 @@ func TestWireStripeJourneyPlatformRefusalLeavesFailClosed(t *testing.T) {
 	if ok {
 		t.Fatal("platform refusal must not wire anything")
 	}
-	if svc.Payment != nil || svc.Subscriptions != nil || svc.Invoices != nil || svc.PlanConfirm != nil {
+	if svc.Payment != nil || svc.Subscriptions != nil || svc.PlanConfirm != nil {
 		t.Fatal("platform refusal must leave the fail-closed defaults standing")
 	}
 }

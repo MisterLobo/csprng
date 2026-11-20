@@ -1,10 +1,17 @@
-// SaaS-lane structural Stripe shell mint (ADR-027b D1/D9/D11/D16/D17).
+// SaaS-lane structural Stripe shell mint (ADR-027b D1/D5/D9/D11/D16/D17).
 //
 // At plan confirm the SaaS lane mints three STRUCTURAL artefacts through
 // the port family — an email-less Customer, an unactivated/incomplete
-// Subscription and an unpaid first Invoice — never a charge, never an
-// entitlement, never a direct SDK call in domain code. The Stripe SDK
-// stays in internal/payments' adapters.
+// Subscription, and that Subscription's unpaid first Invoice — never a
+// charge, never a payment attempt, never an entitlement, never a direct
+// SDK call in domain code. The Stripe SDK stays in internal/payments'
+// adapters.
+//
+// The first Invoice is created BY STRIPE as part of `default_incomplete`
+// subscription creation (the subscription adapter surfaces its opaque
+// ref); there is no second explicit invoice create — that call was the
+// HTTP 400 resource_missing source. The invoice ref is deliberately NOT
+// persisted (ADR-027b D10, Deferred row 6).
 //
 // The mint writes BOTH tenant projection cells in ONE TenantStore.Update
 // (D17): subscription_id = the minted opaque Subscription ref, and
@@ -39,7 +46,7 @@ func (s *Service) mintStructuralShell(ctx context.Context, t *Tenant, plan strin
 	if t == nil {
 		return errors.New("shell mint: nil tenant row")
 	}
-	if s.Tenants == nil || s.Payment == nil || s.Subscriptions == nil || s.Invoices == nil {
+	if s.Tenants == nil || s.Payment == nil || s.Subscriptions == nil {
 		return errors.New("shell mint: a shell-mint leg is absent")
 	}
 	anchor := strings.TrimSpace(t.ID)
@@ -59,7 +66,11 @@ func (s *Service) mintStructuralShell(ctx context.Context, t *Tenant, plan strin
 	if err != nil {
 		return err
 	}
-	// (b) Unactivated Subscription against that Customer (D10).
+	// (b) Unactivated Subscription against that Customer. Stripe creates
+	// the unpaid first Invoice as part of this call under
+	// `default_incomplete` (no payment attempt, invoice auto_advance=false).
+	// The adapter refuses a shell with no first Invoice ref; no separate
+	// invoice create is made (it was the no-PM 400 source).
 	subscription, err := s.Subscriptions.CreateUnactivatedSubscription(ctx, payments.CreateUnactivatedSubscriptionRequest{
 		CustomerRef:    customer.CustomerRef,
 		PlanKey:        planKey,
@@ -68,19 +79,12 @@ func (s *Service) mintStructuralShell(ctx context.Context, t *Tenant, plan strin
 	if err != nil {
 		return err
 	}
-	if subscription.Status != payments.SubscriptionIncomplete {
-		return errors.New("shell mint: subscription is not an unactivated shell")
-	}
-	// (c) Unpaid first Invoice — no payment method, never finalized.
-	if _, err := s.Invoices.CreateUnpaidInvoice(ctx, payments.CreateUnpaidInvoiceRequest{
-		CustomerRef:     customer.CustomerRef,
-		SubscriptionRef: subscription.SubscriptionRef,
-		IdempotencyKey:  shellKeyScope(anchor, "invoice"),
-	}); err != nil {
-		return err
+	if subscription.Status != payments.SubscriptionIncomplete || strings.TrimSpace(subscription.FirstInvoiceRef) == "" {
+		return errors.New("shell mint: subscription is not an unactivated shell with a first invoice")
 	}
 
-	// (d) ONE mutation fills BOTH projection cells (D17).
+	// ONE mutation fills BOTH projection cells (D17). The first invoice
+	// ref is intentionally not carried by any tenant column (D10).
 	ref := subscription.SubscriptionRef
 	status := payments.SubscriptionIncomplete
 	t.SubscriptionID = &ref

@@ -157,9 +157,16 @@ type CreateUnactivatedSubscriptionRequest struct {
 
 // CreateUnactivatedSubscriptionResult carries the opaque refs and the
 // mapped status (closed vocabulary — always `incomplete` for a shell).
+// FirstInvoiceRef is the opaque ref of the first Invoice Stripe creates
+// as part of the subscription itself under `default_incomplete` — this
+// IS the ADR-027b D1 "first Invoice". It is surfaced here, NOT persisted
+// (D10: invoice-ref persistence is Deferred row 6), and is never a
+// decision input. An absent ref is a deterministic refusal: no first
+// Invoice means the ruled three-artefact shell was not produced.
 type CreateUnactivatedSubscriptionResult struct {
 	SubscriptionRef string
 	Status          string
+	FirstInvoiceRef string
 }
 
 // StripeSubscriptionPort is the Stripe-backed SubscriptionPort — a
@@ -355,10 +362,16 @@ func (p *StripeSubscriptionPort) CreateSubscription(ctx context.Context, req Cre
 // CreateUnactivatedSubscription creates the structural shell behind the
 // adapter. It resolves the sellable Price through the same seam as the
 // charged path, but sets NO default_payment_method and pins
-// `payment_behavior=allow_incomplete` so Stripe leaves the subscription
-// in `incomplete` — no charge, no entitlement (ADR-027b D1/D10). The
-// caller key rides request-level verbatim; a mapped state other than
-// `incomplete` is a deterministic refusal, never a disguised charge.
+// `payment_behavior=default_incomplete` (user ruling 2026-11-20, verbatim
+// Stripe docs): when the first invoice requires payment Stripe creates
+// the Subscription with status `incomplete` WITHOUT attempting payment,
+// and the resulting first Invoice carries `auto_advance=false` — no
+// automatic payment attempt, no retry, no finalize, no charge, no
+// entitlement (ADR-027b D1/D10). That auto-created first Invoice IS the
+// D1 artefact; no second explicit invoice create is made (it was the
+// HTTP 400 resource_missing source). The caller key rides request-level
+// verbatim; a mapped state other than `incomplete`, or a missing first
+// Invoice ref, is a deterministic refusal — never a disguised charge.
 func (p *StripeSubscriptionPort) CreateUnactivatedSubscription(ctx context.Context, req CreateUnactivatedSubscriptionRequest) (CreateUnactivatedSubscriptionResult, error) {
 	if err := RejectPAN(req.CustomerRef, req.PlanKey, req.IdempotencyKey); err != nil {
 		return CreateUnactivatedSubscriptionResult{}, err
@@ -375,14 +388,14 @@ func (p *StripeSubscriptionPort) CreateUnactivatedSubscription(ctx context.Conte
 	cparams := &stripe.SubscriptionCreateParams{
 		Customer:        stripe.String(customer),
 		Items:           []*stripe.SubscriptionCreateItemParams{{Price: stripe.String(price.ID)}},
-		PaymentBehavior: stripe.String("allow_incomplete"),
-		// Explicit, not merely the SDK default: `send_invoice` would
+		PaymentBehavior: stripe.String("default_incomplete"),
+		// Explicit, not merely the SDK default: payment_behavior applies
+		// only to charge_automatically, and send_invoice would
 		// auto-activate the subscription (Stripe marks send_invoice
-		// subscriptions active regardless of invoice status), which
-		// would break the D10 `incomplete` shell pin. charge_automatically
-		// + allow_incomplete is the ONLY shape that yields `incomplete`.
-		// Collection on the shell's first Invoice is stopped at the
-		// invoice-create seam (InvoicePort), never by changing this.
+		// subscriptions active regardless of invoice status) — breaking
+		// D10's `incomplete` pin. default_incomplete + charge_automatically
+		// is the shape that yields `incomplete` with NO payment attempt;
+		// the resulting first Invoice has auto_advance=false.
 		CollectionMethod: stripe.String(string(stripe.SubscriptionCollectionMethodChargeAutomatically)),
 	}
 	cparams.Params = p.apiParams(req.IdempotencyKey)
@@ -409,7 +422,19 @@ func (p *StripeSubscriptionPort) CreateUnactivatedSubscription(ctx context.Conte
 		// to be a shell (ADR-027b D1/D5).
 		return CreateUnactivatedSubscriptionResult{}, errors.New("payments: shell subscription is not incomplete")
 	}
-	return CreateUnactivatedSubscriptionResult{SubscriptionRef: sub.ID, Status: status}, nil
+	// default_incomplete makes Stripe create the first Invoice at
+	// subscription creation (LatestInvoice is the expandable ref). No
+	// second invoice create is performed — that call was the no-PM 400
+	// source. A missing ref means the ruled shell is incomplete; refuse
+	// closed, and never persist this ref (D10 Deferred row 6).
+	if sub.LatestInvoice == nil || strings.TrimSpace(sub.LatestInvoice.ID) == "" {
+		return CreateUnactivatedSubscriptionResult{}, errors.New("payments: shell subscription carries no first invoice")
+	}
+	return CreateUnactivatedSubscriptionResult{
+		SubscriptionRef: sub.ID,
+		Status:          status,
+		FirstInvoiceRef: sub.LatestInvoice.ID,
+	}, nil
 }
 
 // UpdateSubscriptionPlan swaps the attached Price for the resolved

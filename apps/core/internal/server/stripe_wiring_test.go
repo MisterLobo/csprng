@@ -382,8 +382,8 @@ func TestStripeWiringPlatformSiblingPorts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected construction, got %v", err)
 	}
-	if wired.Platform == nil || wired.PlatformCredentialing == nil || wired.PlatformSubscriptions == nil || wired.PlatformInvoices == nil {
-		t.Fatal("platform leg must carry the deposit, credentialing, subscription and invoice ports")
+	if wired.Platform == nil || wired.PlatformCredentialing == nil || wired.PlatformSubscriptions == nil {
+		t.Fatal("platform leg must carry the deposit, credentialing and subscription ports")
 	}
 	// One custody pass per account: the tenant leg unwraps exactly two
 	// paths and the platform leg exactly two — never more, even though

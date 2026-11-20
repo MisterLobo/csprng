@@ -77,14 +77,11 @@ func (p *stubSubscriptionPort) SubscriptionStatus(_ context.Context, _ payments.
 }
 
 func (p *stubSubscriptionPort) CreateUnactivatedSubscription(_ context.Context, req payments.CreateUnactivatedSubscriptionRequest) (payments.CreateUnactivatedSubscriptionResult, error) {
-	return payments.CreateUnactivatedSubscriptionResult{SubscriptionRef: "sub_grpc_shell_4242", Status: payments.SubscriptionIncomplete}, nil
-}
-
-// stubInvoicePort is the unpaid first-invoice double for shell minting.
-type stubInvoicePort struct{}
-
-func (p *stubInvoicePort) CreateUnpaidInvoice(_ context.Context, req payments.CreateUnpaidInvoiceRequest) (payments.CreateUnpaidInvoiceResult, error) {
-	return payments.CreateUnpaidInvoiceResult{InvoiceRef: "in_grpc_shell_4242", Status: payments.InvoiceUnpaid}, nil
+	return payments.CreateUnactivatedSubscriptionResult{
+		SubscriptionRef: "sub_grpc_shell_4242",
+		Status:          payments.SubscriptionIncomplete,
+		FirstInvoiceRef: "in_grpc_shell_4242", // Stripe's auto-created first Invoice
+	}, nil
 }
 
 // paymentAssertionFx is a journey fixture wired for the tenant-admin
@@ -125,7 +122,6 @@ func newPaymentAssertionFx(t *testing.T) *paymentAssertionFx {
 		Provisioner:   &journey.NoopProvisionStarter{},
 		Payment:       fx.pay,
 		Subscriptions: fx.sub,
-		Invoices:      &stubInvoicePort{},
 		Cfg: journey.Config{
 			Now:      func() time.Time { return now },
 			NewID:    func() string { fx.n++; return uuid.NewString() },

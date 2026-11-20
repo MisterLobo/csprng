@@ -177,11 +177,6 @@ type Service struct {
 	// back from the tenant record — never from the client. nil fails
 	// the save leg closed (the pm is still stored; no charge fires).
 	Subscriptions payments.SubscriptionPort
-	// Invoices carries the unpaid first-invoice surface of the SaaS
-	// structural shell (ADR-027b D9). nil fails the shell mint closed —
-	// the honest backend-absent state; the composition root wires it
-	// beside Payment/Subscriptions (stripe_wiring.go).
-	Invoices payments.InvoicePort
 }
 
 // decryptEmail resolves ciphertext through the L3 `pii-email` Transit
