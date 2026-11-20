@@ -125,7 +125,7 @@ func TestExecutorRunSucceedsEndToEnd(t *testing.T) {
 		t.Fatalf("result = %+v, want success", snap.Result)
 	}
 	if len(snap.Steps) != len(provision.OrderedSteps)+1 {
-		t.Errorf("steps = %+v, want 5 infra + seed", snap.Steps)
+		t.Errorf("steps = %+v, want 5 infra + final email step (seed retired, TKT-377)", snap.Steps)
 	}
 	if snap.FinishedAt == nil || snap.StartedAt.IsZero() {
 		t.Error("run must record start/finish times")
@@ -236,7 +236,10 @@ func TestExecutorPerActivityRetryThenSuccess(t *testing.T) {
 	}
 }
 
-func TestExecutorSeedDeferredSettlesSuccess(t *testing.T) {
+// TestExecutorNoSeedGrantSettlesSuccess (TKT-377) pins the executor
+// path: a scripted seeder error/deferral cannot fail provisioning because
+// the seed step is no longer part of the workflow.
+func TestExecutorNoSeedGrantSettlesSuccess(t *testing.T) {
 	s := newExecScript()
 	s.seedErr = &provision.SeedDeferredError{Reason: "grant deferred"}
 	e := newTestExecutor(s)
@@ -245,8 +248,15 @@ func TestExecutorSeedDeferredSettlesSuccess(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	snap := waitTerminal(t, e, start.WorkflowID)
-	if !snap.Result.Succeeded || !snap.Result.SeedDeferred {
-		t.Errorf("result = %+v, want success with SeedDeferred", snap.Result)
+	if !snap.Result.Succeeded || snap.Result.SeedDeferred {
+		t.Errorf("result = %+v, want success with no seed step", snap.Result)
+	}
+	if len(snap.Result.Steps) != len(provision.OrderedSteps)+1 {
+		t.Errorf("steps = %+v, want %d records (5 infra + email)", snap.Result.Steps, len(provision.OrderedSteps)+1)
+	}
+	last := snap.Result.Steps[len(snap.Result.Steps)-1]
+	if last.Name != EmailStepName || last.Status != StepDone {
+		t.Errorf("final step = %+v, want done %s", last, EmailStepName)
 	}
 }
 

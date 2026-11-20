@@ -189,6 +189,24 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, pl
 	// reason on the workflow step (the deferred stub's observable
 	// behavior, preserved exactly).
 	var tenants journey.TenantStore
+	// TKT-377: the final provisioning step is the noop invite-email
+	// send. This is the same env-gated TKT-099 seam as Service.Mail —
+	// dev prints, prod is silent — re-derived from the tenant row
+	// process-locally so no recipient PII enters workflow history.
+	mail := journey.NewNoopEmailSenderFromEnv()
+	sendInviteEmail := func(ctx context.Context, tenantID string) error {
+		if tenants == nil {
+			return fmt.Errorf("journey email: no tenant store wired")
+		}
+		t, err := tenants.FindByID(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		if t == nil {
+			return fmt.Errorf("journey email: no tenant row for %s", tenantID)
+		}
+		return mail.Send(ctx, t.AdminEmail, "Tenant invitation", "Your tenant "+t.Slug+" is ready. Accept at "+journey.DefaultInviteAcceptPath)
+	}
 	founder := &journey.FounderSeeder{
 		OpenTenantDB: func(schema string) (*bun.DB, error) {
 			if cfg == nil || cfg.DatabaseURL == "" {
@@ -210,6 +228,7 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, pl
 	deps := journey.ExecutorDepsFromProvisioner(
 		provisioner, founder, journey.DefaultRetryPolicy(),
 	)
+	deps.SendEmail = sendInviteEmail
 	// TKT-368a: the registered Temporal activities re-derive slug and
 	// founder identity from the tenants row instead of carrying them in
 	// history (AC6). Where no founder is re-derivable, CompleteSeed returns
@@ -236,6 +255,8 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, pl
 			}
 			return provision.CompleteSeed(ctx, founder, provision.SeedRequest{TenantID: tenantID, UserID: t.ID})
 		},
+		// TKT-377: final recorded step; the noop sender is process-local.
+		SendEmail: sendInviteEmail,
 		Settle: func(ctx context.Context, in journey.SettleInput) error {
 			res := journey.WorkflowResult{Succeeded: in.Succeeded, TenantID: in.TenantID}
 			return journey.SettleTenantRow(ctx, tenants, journey.ProvisionWorkflowInput{TenantID: in.TenantID}, res, journeyAudit)
@@ -281,7 +302,7 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, pl
 			// TKT-099: invite delivery defaults to the env-gated
 			// console-print noop (silent in prod — see
 			// journey/email.go redaction rule).
-			Mail: journey.NewNoopEmailSenderFromEnv(),
+			Mail: mail,
 		}
 	}
 
@@ -299,7 +320,7 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, pl
 		// TKT-099: invite delivery defaults to the env-gated
 		// console-print noop (silent in prod — see
 		// journey/email.go redaction rule).
-		Mail: journey.NewNoopEmailSenderFromEnv(),
+		Mail: mail,
 	}
 }
 

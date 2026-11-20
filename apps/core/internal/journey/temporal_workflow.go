@@ -67,9 +67,16 @@ type ProvisionActivityInput struct {
 	Step     provision.StepName
 }
 
-// SeedActivityInput is the serialized argument for ActivitySeedOrgAdmin. The
-// founder id is re-derived inside the activity; it never crosses the wire.
+// SeedActivityInput is the serialized argument for the inert
+// ActivitySeedOrgAdmin. Kept for replay/wire compatibility.
 type SeedActivityInput struct {
+	TenantID string
+}
+
+// SendEmailActivityInput is the serialized argument for ActivitySendEmail.
+// Recipient/body are re-derived inside the activity from the tenant row —
+// only the tenant id crosses the wire (AC6 history privacy).
+type SendEmailActivityInput struct {
 	TenantID string
 }
 
@@ -91,7 +98,10 @@ type SettleInput struct {
 type ActivityDeps struct {
 	RunStep      func(ctx context.Context, tenantID string, step provision.StepName) error
 	CompleteSeed func(ctx context.Context, tenantID string) error
-	Settle       func(ctx context.Context, in SettleInput) error
+	// SendEmail runs the final noop invite-email send; nil fails the
+	// activity closed (see Activities.SendEmail).
+	SendEmail func(ctx context.Context, tenantID string) error
+	Settle    func(ctx context.Context, in SettleInput) error
 	// ApplyTransition runs the 368g workflow body with the process-local
 	// seam/audit deps. It is supplied by the composition root; nil fails
 	// the lifecycle workflow closed.
@@ -120,6 +130,16 @@ func (a *Activities) SeedOrgAdmin(ctx context.Context, in SeedActivityInput) err
 		return fmt.Errorf("journey: activity %s miswired: nil CompleteSeed", ActivitySeedOrgAdmin)
 	}
 	return a.Deps.CompleteSeed(ctx, in.TenantID)
+}
+
+// SendEmail implements ActivitySendEmail (TKT-377). It calls the
+// process-local noop EmailSender seam; the tenant id is the only
+// serialized argument.
+func (a *Activities) SendEmail(ctx context.Context, in SendEmailActivityInput) error {
+	if a == nil || a.Deps.SendEmail == nil {
+		return fmt.Errorf("journey: activity %s miswired: nil SendEmail", ActivitySendEmail)
+	}
+	return a.Deps.SendEmail(ctx, in.TenantID)
 }
 
 // SettleTenant implements ActivitySettleTenant (the AC24 final settle carrier).
@@ -174,6 +194,7 @@ func RegisterOnboardingWorker(w onboardingRegistry, acts *Activities) {
 	w.RegisterWorkflowWithOptions(LifecycleWorkflow, workflow.RegisterOptions{Name: LifecycleWorkflowName})
 	w.RegisterActivityWithOptions(acts.ProvisionStep, activity.RegisterOptions{Name: ActivityProvisionStep})
 	w.RegisterActivityWithOptions(acts.SeedOrgAdmin, activity.RegisterOptions{Name: ActivitySeedOrgAdmin})
+	w.RegisterActivityWithOptions(acts.SendEmail, activity.RegisterOptions{Name: ActivitySendEmail})
 	w.RegisterActivityWithOptions(acts.SettleTenant, activity.RegisterOptions{Name: ActivitySettleTenant})
 	w.RegisterActivityWithOptions(acts.ApplyLifecycleTransition, activity.RegisterOptions{Name: ActivityApplyLifecycle})
 }
@@ -207,6 +228,11 @@ func ProvisioningWorkflow(ctx workflow.Context, in ProvisionEnvelope) (WorkflowR
 				return ActivityOutcome{Attempts: MaxActivityAttempts, Err: err}
 			}
 			return ActivityOutcome{Attempts: 1}
+		case ActivitySendEmail:
+			if err := workflow.ExecuteActivity(actCtx, ActivitySendEmail, SendEmailActivityInput{TenantID: in.TenantID}).Get(actCtx, nil); err != nil {
+				return ActivityOutcome{Attempts: MaxActivityAttempts, Err: err}
+			}
+			return ActivityOutcome{Attempts: 1}
 		case ActivityProvisionStep:
 			// ExecuteProvisioningWorkflow calls steps in OrderedSteps order;
 			// the counter is workflow state and replays deterministically.
@@ -230,6 +256,9 @@ func ProvisioningWorkflow(ctx workflow.Context, in ProvisionEnvelope) (WorkflowR
 	deps := WorkflowDeps{
 		RunStep:      func(context.Context, provision.StepName, string) error { return nil },
 		CompleteSeed: func(context.Context, string, string, string) error { return nil },
+		// The invoke adapter executes ActivitySendEmail above; this
+		// closure is intentionally inert, like RunStep/CompleteSeed.
+		SendEmail: func(context.Context, string) error { return nil },
 	}
 	res := ExecuteProvisioningWorkflow(context.Background(), ProvisionWorkflowInput{TenantID: in.TenantID}, deps, invoke)
 

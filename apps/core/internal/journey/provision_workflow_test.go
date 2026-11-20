@@ -252,10 +252,11 @@ func TestExecuteWorkflowSuccess(t *testing.T) {
 	if res.SeedDeferred {
 		t.Error("SeedDeferred must be false on full success")
 	}
-	// Five infra steps in canonical order, then the seed.
+	// Five infra steps in canonical order, then the final email send;
+	// no seed step (TKT-377).
 	wantNames := []string{
 		"temporal_namespace", "postgres_schema", "openbao_path",
-		"valkey_prefix", "tenant_row", SeedStepName,
+		"valkey_prefix", "tenant_row", EmailStepName,
 	}
 	if len(res.Steps) != len(wantNames) {
 		t.Fatalf("steps = %+v, want %d records", res.Steps, len(wantNames))
@@ -265,15 +266,19 @@ func TestExecuteWorkflowSuccess(t *testing.T) {
 		if got.Name != want || got.Status != StepDone || got.Attempts != 1 {
 			t.Errorf("steps[%d] = %+v, want {Name:%q Status:done Attempts:1}", i, got, want)
 		}
+		if got.Name == SeedStepName || got.Activity == ActivitySeedOrgAdmin {
+			t.Errorf("steps[%d] = %+v: no seed step may be recorded at completion", i, got)
+		}
 	}
-	if res.Steps[5].Activity != ActivitySeedOrgAdmin {
-		t.Errorf("seed activity = %q, want %q", res.Steps[5].Activity, ActivitySeedOrgAdmin)
+	last := res.Steps[len(res.Steps)-1]
+	if last.Name != EmailStepName || last.Activity != ActivitySendEmail || last.Status != StepDone {
+		t.Errorf("final step = %+v, want done %s/%s", last, EmailStepName, ActivitySendEmail)
 	}
 	if len(s.observed) != len(wantNames) {
 		t.Errorf("Observe received %d records, want %d", len(s.observed), len(wantNames))
 	}
-	if s.seedCalls != 1 {
-		t.Errorf("seedCalls = %d, want 1", s.seedCalls)
+	if s.seedCalls != 0 {
+		t.Errorf("seedCalls = %d, want 0 (seed step retired)", s.seedCalls)
 	}
 }
 
@@ -329,38 +334,69 @@ func TestExecuteWorkflowRetriesThenProceeds(t *testing.T) {
 	}
 }
 
-func TestExecuteWorkflowSeedDeferredIsRecordedNotFatal(t *testing.T) {
-	s := newScriptDeps()
-	s.seedErr = &provision.SeedDeferredError{Reason: "grant deferred"}
-	res := ExecuteProvisioningWorkflow(context.Background(), testInput(), s.deps, okInvoke())
-	if !res.Succeeded {
-		t.Fatalf("deferred seed must not fail provisioning, result = %+v", res)
-	}
-	if !res.SeedDeferred {
-		t.Error("SeedDeferred must be true")
-	}
-	seed := res.Steps[len(res.Steps)-1]
-	if seed.Name != SeedStepName || seed.Status != StepDeferred {
-		t.Errorf("seed record = %+v, want deferred", seed)
-	}
-	if !strings.Contains(seed.Error, "grant deferred") {
-		t.Errorf("deferral reason must be recorded, got %+v", seed)
-	}
+// fakeEmailSender is the noop EmailSender seam fake: it records every
+// Send call so the final workflow step's use of the TKT-099 delivery
+// seam is assertable without a real transport (no SMTP, no real email).
+type fakeEmailSender struct {
+	calls []emailSendCall
 }
 
-func TestExecuteWorkflowSeedHardFailureFailsRun(t *testing.T) {
-	s := newScriptDeps()
-	s.seedErr = errors.New("membership write failed")
-	res := ExecuteProvisioningWorkflow(context.Background(), testInput(), s.deps, okInvoke())
-	if res.Succeeded {
-		t.Fatal("hard seed failure must fail the run")
-	}
-	if res.SeedDeferred {
-		t.Error("hard failure must not set SeedDeferred")
-	}
-	seed := res.Steps[len(res.Steps)-1]
-	if seed.Status != StepFailed || !strings.Contains(seed.Error, "membership write") {
-		t.Errorf("seed record = %+v", seed)
+type emailSendCall struct {
+	to, subject, body string
+}
+
+func (f *fakeEmailSender) Send(_ context.Context, to, subject, body string) error {
+	f.calls = append(f.calls, emailSendCall{to: to, subject: subject, body: body})
+	return nil
+}
+
+// TestFinalStepIsNoopEmailSend (TKT-377 AC1/AC3) pins the final workflow
+// step: five infra steps done, then a recorded done noop email send —
+// no seed step — with Succeeded:true. Seeder deferral/failure is scripted
+// to prove it no longer touches the walk result.
+func TestFinalStepIsNoopEmailSend(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		seedErr error
+	}{
+		{"no seeder behavior", nil},
+		{"seeder would defer", &provision.SeedDeferredError{Reason: "grant deferred"}},
+		{"seeder would hard fail", errors.New("membership write failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newScriptDeps()
+			s.seedErr = tc.seedErr
+			mail := &fakeEmailSender{}
+			s.deps.SendEmail = func(ctx context.Context, _ string) error {
+				return mail.Send(ctx, "first-admin@acme.test", "Tenant invitation", "accept")
+			}
+			res := ExecuteProvisioningWorkflow(context.Background(), testInput(), s.deps, okInvoke())
+			if !res.Succeeded {
+				t.Fatalf("result = %+v, want success on infra + email steps", res)
+			}
+			if res.SeedDeferred {
+				t.Error("SeedDeferred must stay false with no seed step")
+			}
+			wantSteps := len(provision.OrderedSteps) + 1
+			if len(res.Steps) != wantSteps {
+				t.Fatalf("steps = %+v, want %d records (5 infra + email)", res.Steps, wantSteps)
+			}
+			for _, sr := range res.Steps {
+				if sr.Name == SeedStepName || sr.Activity == ActivitySeedOrgAdmin {
+					t.Errorf("seed step recorded at completion: %+v", sr)
+				}
+			}
+			last := res.Steps[len(res.Steps)-1]
+			if last.Name != EmailStepName || last.Activity != ActivitySendEmail || last.Status != StepDone {
+				t.Errorf("final step = %+v, want done %s/%s", last, EmailStepName, ActivitySendEmail)
+			}
+			if s.seedCalls != 0 {
+				t.Errorf("seedCalls = %d, want 0 (grant step retired)", s.seedCalls)
+			}
+			if len(mail.calls) != 1 {
+				t.Fatalf("EmailSender.Send calls = %d, want 1 (noop seam)", len(mail.calls))
+			}
+		})
 	}
 }
 

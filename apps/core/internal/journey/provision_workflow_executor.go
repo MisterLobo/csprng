@@ -39,7 +39,7 @@ type ExecutorStart struct {
 // Steps holds settled records in activity order; live (in-flight)
 // steps derive "in_progress" from position — len(Steps) indexes the
 // currently running activity in the canonical sequence (infra steps
-// then seed), which the handler slice maps onto steps[].
+// then the final email send), which the handler slice maps onto steps[].
 type WorkflowSnapshot struct {
 	WorkflowID string
 	Input      ProvisionWorkflowInput
@@ -74,8 +74,13 @@ type ExecutorDeps struct {
 	// RunStep runs one infra step once (single attempt; retry wraps it).
 	// Nil means a provisioner must be supplied via ExecutorDepsFromProvisioner.
 	RunStep func(ctx context.Context, step provision.StepName, slug string) error
-	// CompleteSeed runs the founder grant-then-revoke rule once.
+	// CompleteSeed ran the founder grant-then-revoke rule. Retained for
+	// replay/wire compatibility; no longer invoked by the workflow body.
 	CompleteSeed func(ctx context.Context, tenantID, slug, creatorUserID string) error
+	// SendEmail runs the final noop invite-email send once. The
+	// composition root injects the TKT-099 EmailSender seam; nil is a
+	// silent no-op for legacy/test constructors.
+	SendEmail func(ctx context.Context, tenantID string) error
 	// Retry is the per-activity policy; zero value means DefaultRetryPolicy.
 	Retry RetryPolicy
 }
@@ -227,6 +232,7 @@ func (e *InProcessExecutor) execute(id string, run *execRun) {
 	deps := WorkflowDeps{
 		RunStep:      e.deps.RunStep,
 		CompleteSeed: e.deps.CompleteSeed,
+		SendEmail:    e.deps.SendEmail,
 		Observe: func(sr StepResult) {
 			e.mu.Lock()
 			run.steps = append(run.steps, sr)

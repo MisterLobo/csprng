@@ -37,7 +37,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -54,10 +53,14 @@ const WorkflowName = "TenantProvisioning"
 const (
 	// ActivityProvisionStep runs one provision.OrderedSteps entry.
 	ActivityProvisionStep = "ProvisionStep"
-	// ActivitySeedOrgAdmin runs the founder Org-Admin grant + bootstrap
-	// revocation (provision.CompleteSeed). The invited-user path never
-	// flows through this activity — invite accept is TKT-050's scope.
+	// ActivitySeedOrgAdmin ran the founder Org-Admin grant + bootstrap
+	// revocation (provision.CompleteSeed). Retired by TKT-377: the
+	// constant stays for replay/wire compatibility, no caller remains.
 	ActivitySeedOrgAdmin = "SeedOrgAdmin"
+	// ActivitySendEmail runs the final noop invite-email send. It
+	// replaces the retired seed activity as the last recorded step
+	// (TKT-377).
+	ActivitySendEmail = "SendEmail"
 )
 
 // SeedStepName labels the founder-grant step in workflow records. It is
@@ -65,6 +68,12 @@ const (
 // the five infra artifacts); InfraSteps filters it out for the status
 // projection while executor snapshots retain it for audit.
 const SeedStepName = "seed_org_admin"
+
+// EmailStepName labels the final invite-email step in workflow records.
+// Like SeedStepName it is intentionally NOT part of the frozen T4
+// steps[] vocabulary (which names the five infra artifacts); InfraSteps
+// filters it out for the status projection.
+const EmailStepName = "send_invite_email"
 
 // Step outcome vocabulary for StepResult.Status.
 const (
@@ -297,8 +306,14 @@ func seedRetryable(err error) bool {
 type WorkflowDeps struct {
 	// RunStep runs one infra step once (provisioner in-process).
 	RunStep func(ctx context.Context, step provision.StepName, slug string) error
-	// CompleteSeed runs the founder grant-then-revoke rule once.
+	// CompleteSeed ran the founder grant-then-revoke rule. Retained for
+	// replay/wire compatibility; no longer invoked by the workflow body.
 	CompleteSeed func(ctx context.Context, tenantID, slug, creatorUserID string) error
+	// SendEmail runs the final noop invite-email send once. The
+	// dependency re-derives recipient/body from the tenant row
+	// process-locally — only tenantID travels in workflow history
+	// (AC6). Nil is a silent no-op for legacy constructors.
+	SendEmail func(ctx context.Context, tenantID string) error
 	// Observe receives each settled step record (live projection).
 	Observe func(StepResult)
 }
@@ -308,9 +323,10 @@ type WorkflowDeps struct {
 type StepResult struct {
 	// Name is the step (infra vocabulary) or SeedStepName.
 	Name string
-	// Activity is ActivityProvisionStep or ActivitySeedOrgAdmin.
+	// Activity is ActivityProvisionStep, ActivitySendEmail, or the inert
+	// ActivitySeedOrgAdmin.
 	Activity string
-	// Status is StepDone, StepFailed, or StepDeferred (seed only).
+	// Status is StepDone, StepFailed, or StepDeferred (inert seed token).
 	Status string
 	// Error is the last error text (failed) or deferral reason
 	// (deferred); empty on success.
@@ -358,11 +374,12 @@ func (r WorkflowResult) InfraSteps() []ProvisioningStep {
 }
 
 // ExecuteProvisioningWorkflow is the deterministic orchestration body:
-// the five infra activities in OrderedSteps order, then the founder seed
-// activity. It stops at the first failed activity (later steps never run
-// — the tenant lands in provisioning_failed with the failure recorded).
-// A deferred seed is recorded, never fatal. Cancellation stops the run
-// between activities.
+// the five infra activities in OrderedSteps order, then the final noop
+// invite-email send (TKT-377). It stops at the first failed activity
+// (later steps never run — the tenant lands in provisioning_failed with
+// the failure recorded). Cancellation stops the run between activities.
+// The retired seed step (TKT-377 / ADR-004a) is no longer invoked:
+// first-admin membership arrives through the invite/accept path instead.
 //
 // invoke carries retry (in-process: RetryPolicy.Invoke; Temporal:
 // ExecuteActivity with ActivityOptions). deps carries single-attempt
@@ -405,25 +422,26 @@ func ExecuteProvisioningWorkflow(ctx context.Context, in ProvisionWorkflowInput,
 		emit(sr)
 	}
 
-	seedOut := invoke(ctx, ActivitySeedOrgAdmin, func(c context.Context) error {
-		return deps.CompleteSeed(c, in.TenantID, in.Slug, in.CreatorUserID)
+	// Final step (TKT-377): the noop invite-email send replaces the
+	// retired seed grant. Recipient/body are re-derived process-locally
+	// by the dependency — only tenantID travels in workflow history
+	// (AC6). A failure here fails the run, same as an infra step.
+	mailOut := invoke(ctx, ActivitySendEmail, func(c context.Context) error {
+		if deps.SendEmail == nil {
+			return nil
+		}
+		return deps.SendEmail(c, in.TenantID)
 	})
-	seed := StepResult{Name: SeedStepName, Activity: ActivitySeedOrgAdmin, Attempts: seedOut.Attempts}
-	var deferred *provision.SeedDeferredError
-	switch {
-	case seedOut.Err == nil:
-		seed.Status = StepDone
-	case errors.As(seedOut.Err, &deferred):
-		seed.Status = StepDeferred
-		seed.Error = strings.TrimSpace(deferred.Reason)
-		res.SeedDeferred = true
-	default:
-		seed.Status = StepFailed
-		seed.Error = seedOut.Err.Error()
-		emit(seed)
+	mail := StepResult{Name: EmailStepName, Activity: ActivitySendEmail, Attempts: mailOut.Attempts}
+	if mailOut.Err != nil {
+		mail.Status = StepFailed
+		mail.Error = mailOut.Err.Error()
+		emit(mail)
 		return res
 	}
-	emit(seed)
+	mail.Status = StepDone
+	emit(mail)
+
 	res.Succeeded = true
 	return res
 }

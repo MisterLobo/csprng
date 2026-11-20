@@ -114,6 +114,7 @@ func stubConfig() TemporalWorkflowConfig {
 type recordedCalls struct {
 	steps     []ProvisionActivityInput
 	seeds     []SeedActivityInput
+	mails     []SendEmailActivityInput
 	settles   []SettleInput
 	stepErr   error
 	settleErr error
@@ -127,6 +128,10 @@ func newRecordingActivities(rec *recordedCalls) *Activities {
 		},
 		CompleteSeed: func(_ context.Context, tenantID string) error {
 			rec.seeds = append(rec.seeds, SeedActivityInput{TenantID: tenantID})
+			return nil
+		},
+		SendEmail: func(_ context.Context, tenantID string) error {
+			rec.mails = append(rec.mails, SendEmailActivityInput{TenantID: tenantID})
 			return nil
 		},
 		Settle: func(_ context.Context, in SettleInput) error {
@@ -163,13 +168,17 @@ func runProvisioningFixture(t *testing.T, acts *Activities, in ProvisionEnvelope
 // ---------------------------------------------------------------------------
 
 func TestWorkerRegistration(t *testing.T) {
-	// Success leg: five infra steps + seed; final settle fired as active.
+	// Success leg: five infra steps + final noop email send, no seed
+	// (TKT-377); final settle fired as active.
 	okRec := &recordedCalls{}
 	ok, err := runProvisioningFixture(t, newRecordingActivities(okRec), ProvisionEnvelope{TenantID: testTenantID})
 	require.NoError(t, err)
 	require.True(t, ok.Succeeded)
 	require.Len(t, okRec.steps, len(provision.OrderedSteps))
-	require.Len(t, okRec.seeds, 1)
+	require.Len(t, okRec.mails, 1)
+	require.Len(t, okRec.seeds, 0)
+	require.Len(t, ok.Steps, len(provision.OrderedSteps)+1)
+	require.Equal(t, EmailStepName, ok.Steps[len(ok.Steps)-1].Name)
 	require.Len(t, okRec.settles, 1)
 	require.True(t, okRec.settles[0].Succeeded)
 	require.Equal(t, testTenantID, okRec.settles[0].TenantID)
