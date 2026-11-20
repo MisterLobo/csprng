@@ -64,6 +64,40 @@ A single `/complete` produces **both** workflow executions in `csprng-onboarding
 
 Record the live `temporal workflow list` output (both types) and the tenant's terminal status. Foreign dirty paths — notably `apps/core/internal/journey/service.go:442` diagnostic log line — are NOT yours; do not stage or revert them.
 
+### Implementer verification (backend-dev, 2026-11-21, HEAD `db1ceed9b`)
+
+**Fix locations (post-gofmt file:line):**
+- Kind-aware helper + tokens: `apps/core/internal/journey/provision_workflow.go:84-96` (`WorkflowIDKindProvision` = `provision`, `WorkflowIDKindLifecycle` = `lifecycle`, `WorkflowIDForTenantKind(tenantID, kind) = "tenant-" + kind + "-" + tenantID`); `WorkflowIDForTenant` at `:107-109` is the `provision` alias (byte-identical output `tenant-provision-<id>`), so `TemporalVisibility.RunningCount` / `StubVisibility.RunningCount` contracts are unchanged.
+- Call site 1 (provisioning, unchanged ID): `apps/core/internal/journey/temporal_carrier.go:95` — `Start` now `WorkflowIDForTenantKind(in.TenantID, WorkflowIDKindProvision)`; reuse policy at `:101` still `workflowIDReusePolicy()`.
+- Call site 2 (lifecycle, NEW distinct ID): `apps/core/internal/journey/temporal_carrier.go:189` — `Enqueue` now `WorkflowIDForTenantKind(spec.TenantID, WorkflowIDKindLifecycle)`; reuse policy at `:193` still `workflowIDReusePolicy()`.
+- False comment fixed: `apps/core/internal/journey/temporal_workflow.go:36-41` (now names the two distinct IDs and the single-ID collision consequence). Adjacent stale doc comments at `temporal_carrier.go:87-90` (Start) and `:180-182` (Enqueue) updated to match.
+- Tests: `provision_workflow_test.go:42` `TestWorkflowIDKindsDistinct` (AC1); `temporal_workflow_test.go:365` `TestStartAndEnqueueDistinctIDs` (call-site regression guard); `temporal_workflow_test.go:343` `TestCarrierRoundTrip` updated to expect the lifecycle ID.
+
+**AC1 — IDs distinct:** `cd apps/core && go test ./internal/journey/ -run '^TestWorkflowIDKindsDistinct$' -count=1 -v` → `--- PASS`. Asserts provisioning `tenant-provision-<id>`, lifecycle `tenant-lifecycle-<id>`, deterministic across repeated derivation, never equal, alias stable.
+
+**AC2 — provisioning actually starts (LIVE venue, decisive bar).** A temporary in-module probe (`cmd/tkt375probe`, created then deleted, never staged) dialed the real client at `127.0.0.1:7233` / `csprng-onboarding`, called both `NewTemporalWorkflowExecutor(...).Start` and `NewTemporalCarrier(...).Enqueue` with one fresh UUID `c07b0bda-e178-4266-9237-7cfb43b7bee3`, and printed `PROVISION_WORKFLOW_ID=tenant-provision-c07b0bda-e178-4266-9237-7cfb43b7bee3`, `LIFECYCLE_WORKFLOW_ID=tenant-lifecycle-c07b0bda-e178-4266-9237-7cfb43b7bee3`, `RESULT=DISTINCT`. Verbatim `temporal workflow list --address 127.0.0.1:7233 --namespace csprng-onboarding`:
+
+```
+   Status                         WorkflowId                               Type           StartTime   
+  Running    tenant-provision-c07b0bda-e178-4266-9237-7cfb43b7bee3  TenantProvisioning  4 seconds ago 
+  Completed  tenant-lifecycle-c07b0bda-e178-4266-9237-7cfb43b7bee3  TenantLifecycle     4 seconds ago 
+  Completed  probe2-1795194080                                      TenantLifecycle     10 minutes ago
+  Completed  probe-collision-1795194058                             TenantLifecycle     10 minutes ago
+  Completed  tenant-provision-c03f9bc3-c24d-4e90-bf89-5bc6766baac4  TenantLifecycle     17 minutes ago
+```
+
+Both types appear for the SAME tenant UUID with DISTINCT workflow IDs. The live worker then executed both: the provisioning run reached terminal `Failed` (expected for a probe UUID with no backing tenant row — its real activities re-derive Slug/CreatorUserID from a nonexistent row), the lifecycle run `Completed`. No probe execution was left Running (a `terminate` attempt reported `workflow execution already completed`). The real walk's `tenant-provision-c03f9bc3-…` was NOT touched.
+
+**AC3 — row reaches active:** not driven end-to-end (fresh walk harness not available to this lane; stated honestly). Relied on AC2 live evidence plus the settle contract, all PASS: `TestSettleTenantRowSuccessAndFailure`, `TestSettleTenantRowRedeliveryIsBenign`, `TestSettleTenantRowMissingRowSurfaces`, `TestWireProvisioningFailureSettlesFailed`, `TestWireProvisioningSettleErrorHook`, `TestWorkerRegistration` — 6/6 `--- PASS`.
+
+**AC4 — dedup within kind preserved:** `go test ./internal/journey/ -run '^(TestDedupOnRestart|TestClientInvokePin|TestStartAndEnqueueDistinctIDs|TestCarrierRoundTrip|TestWorkflowIDForTenant)$' -count=1 -v` → 5/5 `--- PASS`; `TestStartAndEnqueueDistinctIDs` asserts both start calls carry `ALLOW_DUPLICATE_FAILED_ONLY`.
+
+**AC5 — no regressions:** 13/13 named 368a journey fixtures PASS; `TestTemporalNamespaceSeam` PASS; 11/11 named 368g journey fixtures PASS; CLI mint `go test ./cmd/admin/ -run 'Mint|Bootstrap' -count=1` PASS (RC=0, 13 `--- PASS`). Static gates from `apps/core`: `go build ./...` → BUILD_OK; `go vet ./...` → VET_OK; `go tool staticcheck -checks SA1019 ./internal/journey/...` → STATICCHECK_OK; `go build -tags devfake ./...` → DEVFAKE_BUILD_OK; `gofmt -l` on all five touched files → empty. Disclosed, not attributable to this slice: the unscoped `go test ./internal/journey/ -count=1` panics in the pre-existing `TestCreatePaymentSetupIntentBackendAbsent503` (`codeOf(nil)` at `service_test.go:122` via `payment_test.go:250`); reproduced identically in a clean detached worktree at HEAD `db1ceed9b` with NONE of this slice's or the foreign lane's uncommitted changes, so it is a baseline failure outside this slice (payment path, untouched).
+
+**AC6 — doc integrity:** `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=301 PLACEHOLDER=1 UNDATED=1`, `VERDICT: PASS`; `node scripts/gate-session-stamp-order.mjs` → `0 violation(s)`, PASS; `node scripts/gate-session-stamp-future.mjs` → `AHEAD=0`, PASS.
+
+Status, AC checkboxes, and `## Audit` are intentionally untouched by this implementer — QA close owners own them.
+
 ## Decision log (reasoning required)
 
 | Date | Decision | Reasoning | Alternatives rejected |

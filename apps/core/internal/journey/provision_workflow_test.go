@@ -35,6 +35,39 @@ func TestWorkflowIDForTenant(t *testing.T) {
 	}
 }
 
+// TestWorkflowIDKindsDistinct (TKT-375 AC1) pins the saga-kind component of
+// the dedup identity: the provisioning and lifecycle workflows for ONE tenant
+// must never collide, or the second ExecuteWorkflow returns the first run and
+// the tenant row freezes at provisioning.
+func TestWorkflowIDKindsDistinct(t *testing.T) {
+	provisionID := WorkflowIDForTenantKind(testTenantID, WorkflowIDKindProvision)
+	lifecycleID := WorkflowIDForTenantKind(testTenantID, WorkflowIDKindLifecycle)
+
+	if want := "tenant-provision-" + testTenantID; provisionID != want {
+		t.Errorf("provisioning ID = %q, want %q", provisionID, want)
+	}
+	if want := "tenant-lifecycle-" + testTenantID; lifecycleID != want {
+		t.Errorf("lifecycle ID = %q, want %q", lifecycleID, want)
+	}
+	if provisionID == lifecycleID {
+		t.Fatalf("provisioning and lifecycle IDs collide for tenant %s: %q", testTenantID, provisionID)
+	}
+
+	// The stable provisioning alias must stay byte-identical for the
+	// visibility/dedup contract (RunningCount, retry re-entry).
+	if alias := WorkflowIDForTenant(testTenantID); alias != provisionID {
+		t.Errorf("WorkflowIDForTenant alias = %q, want provisioning ID %q", alias, provisionID)
+	}
+
+	// Deterministic: repeated derivation yields the same ID within each kind.
+	if again := WorkflowIDForTenantKind(testTenantID, WorkflowIDKindProvision); again != provisionID {
+		t.Errorf("provisioning ID not deterministic: %q then %q", provisionID, again)
+	}
+	if again := WorkflowIDForTenantKind(testTenantID, WorkflowIDKindLifecycle); again != lifecycleID {
+		t.Errorf("lifecycle ID not deterministic: %q then %q", lifecycleID, again)
+	}
+}
+
 func TestProvisionWorkflowInputValidate(t *testing.T) {
 	if err := testInput().Validate(); err != nil {
 		t.Errorf("valid input rejected: %v", err)

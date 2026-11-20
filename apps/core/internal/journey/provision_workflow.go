@@ -78,13 +78,35 @@ const (
 	StepDeferred = "deferred"
 )
 
+// Saga-kind tokens for WorkflowIDForTenantKind (ADR-049 D3: the dedup
+// identity is derived from tenants.id AND the saga kind). Named constants so
+// a typo at a call site cannot silently collapse two workflows onto one ID
+// again (TKT-375).
+const (
+	WorkflowIDKindProvision = "provision"
+	WorkflowIDKindLifecycle = "lifecycle"
+)
+
+// WorkflowIDForTenantKind returns the dedup identity for a tenant's workflow
+// of the given saga kind: "tenant-{kind}-{tenants.id}". The kind component
+// keeps TenantProvisioning and TenantLifecycle on distinct Temporal workflow
+// IDs for the same tenant: with one shared ID the second ExecuteWorkflow
+// returns the first run instead of starting a new one, leaving the row frozen
+// at provisioning (TKT-375).
+func WorkflowIDForTenantKind(tenantID, kind string) string {
+	return "tenant-" + kind + "-" + tenantID
+}
+
 // WorkflowIDForTenant returns the dedup identity for a tenant's
-// provisioning workflow: "tenant-provision-{tenants.id}". Same tenant +
-// same workflowID = same workflow (ADR-011 §6 workflowID dedup): a
-// duplicate POST …/complete while provisioning returns 202 without
+// provisioning workflow: "tenant-provision-{tenants.id}". It is the
+// provision-kind alias of WorkflowIDForTenantKind and is kept stable for the
+// visibility/dedup contract (TemporalVisibility.RunningCount,
+// StubVisibility.RunningCount, in-process executor and retry re-entry).
+// Same tenant + same workflowID = same workflow (ADR-011 §6 workflowID dedup):
+// a duplicate POST …/complete while provisioning returns 202 without
 // starting new work, and POST …/retry re-enters under the same ID.
 func WorkflowIDForTenant(tenantID string) string {
-	return "tenant-provision-" + tenantID
+	return WorkflowIDForTenantKind(tenantID, WorkflowIDKindProvision)
 }
 
 // ProvisionWorkflowInput is the workflow's (and activities') input. Only

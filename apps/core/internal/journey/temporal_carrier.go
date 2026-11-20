@@ -80,9 +80,11 @@ func NewTemporalWorkflowExecutor(c temporalClientPort, cfg TemporalWorkflowConfi
 	return &TemporalWorkflowExecutor{Client: c, Cfg: cfg}, nil
 }
 
-// Start implements WorkflowExecutor. The workflowID is
-// WorkflowIDForTenant(tenantID); IDReusePolicy is the dispatch ruling
-// (AllowDuplicateFailedOnly). Only the reduced envelope crosses the wire.
+// Start implements WorkflowExecutor. The workflowID is the provision-kind
+// identity WorkflowIDForTenantKind(tenantID, provision); IDReusePolicy is the
+// dispatch ruling (AllowDuplicateFailedOnly). Only the reduced envelope
+// crosses the wire. Keeping this distinct from the lifecycle carrier's ID is
+// what lets both workflow types start for the same tenant (TKT-375).
 func (e *TemporalWorkflowExecutor) Start(ctx context.Context, in ProvisionWorkflowInput) (ExecutorStart, error) {
 	if e == nil || e.Client == nil {
 		return ExecutorStart{}, fmt.Errorf("journey: Temporal executor miswired: nil client")
@@ -90,7 +92,7 @@ func (e *TemporalWorkflowExecutor) Start(ctx context.Context, in ProvisionWorkfl
 	if err := in.Validate(); err != nil {
 		return ExecutorStart{}, err
 	}
-	wid := WorkflowIDForTenant(in.TenantID)
+	wid := WorkflowIDForTenantKind(in.TenantID, WorkflowIDKindProvision)
 	_, err := e.Client.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 		ID:                       wid,
 		TaskQueue:                e.Cfg.TaskQueue,
@@ -173,7 +175,9 @@ func NewTemporalCarrier(c temporalClientPort, cfg TemporalWorkflowConfig, taskQu
 	return &TemporalCarrier{Client: c, Cfg: cfg, TaskQueue: taskQueue}, nil
 }
 
-// Enqueue starts the lifecycle workflow under WorkflowIDForTenant(tenantID).
+// Enqueue starts the lifecycle workflow under the lifecycle-kind identity
+// WorkflowIDForTenantKind(tenantID, lifecycle) — distinct from the
+// provisioning executor's ID so both types run for one tenant (TKT-375).
 func (c *TemporalCarrier) Enqueue(ctx context.Context, envelope TransitionEnvelope) (CarrierReceipt, error) {
 	if c == nil || c.Client == nil {
 		return CarrierReceipt{}, ErrEngineDown
@@ -182,7 +186,7 @@ func (c *TemporalCarrier) Enqueue(ctx context.Context, envelope TransitionEnvelo
 	if err != nil {
 		return CarrierReceipt{}, err
 	}
-	wid := WorkflowIDForTenant(spec.TenantID)
+	wid := WorkflowIDForTenantKind(spec.TenantID, WorkflowIDKindLifecycle)
 	run, err := c.Client.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 		ID:                       wid,
 		TaskQueue:                c.TaskQueue,

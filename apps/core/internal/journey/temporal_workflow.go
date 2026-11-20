@@ -35,8 +35,11 @@ const OnboardingTaskQueue = WorkflowName
 
 // LifecycleWorkflowName is the SDK type name of the TKT-368g lifecycle
 // transition wrapper. It is deliberately distinct from WorkflowName: the
-// provisioning wrapper and the lifecycle carrier share one worker but are
-// different workflows on different dedup identities.
+// provisioning wrapper and the lifecycle carrier share one worker but run on
+// distinct dedup identities — "tenant-provision-{id}" vs
+// "tenant-lifecycle-{id}" (WorkflowIDForTenantKind, TKT-375). Sharing one ID
+// would make the second ExecuteWorkflow return the first run, so the
+// provisioning run would never start and the row would freeze at provisioning.
 const LifecycleWorkflowName = "TenantLifecycle"
 
 // ActivityApplyLifecycle is the activity that runs the 368g workflow body

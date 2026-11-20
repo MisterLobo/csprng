@@ -340,9 +340,12 @@ func TestCarrierRoundTrip(t *testing.T) {
 
 	receipt, err := carrier.Enqueue(context.Background(), env)
 	require.NoError(t, err)
-	require.Equal(t, WorkflowIDForTenant(testTenantID), receipt.WorkflowID)
+	lifecycleID := WorkflowIDForTenantKind(testTenantID, WorkflowIDKindLifecycle)
+	require.Equal(t, lifecycleID, receipt.WorkflowID)
 	require.Len(t, c.calls, 1)
 	require.Equal(t, LifecycleWorkflowName, c.calls[0].Workflow)
+	require.Equal(t, lifecycleID, c.calls[0].Options.ID)
+	require.Equal(t, workflowIDReusePolicy(), c.calls[0].Options.WorkflowIDReusePolicy)
 
 	out, err := carrier.AwaitTerminal(context.Background(), receipt)
 	require.NoError(t, err)
@@ -352,6 +355,44 @@ func TestCarrierRoundTrip(t *testing.T) {
 	c.awaitValue = nil
 	_, err = carrier.AwaitTerminal(context.Background(), receipt)
 	require.Error(t, err)
+}
+
+// TestStartAndEnqueueDistinctIDs is the TKT-375 regression guard at the two
+// Temporal start seams: one tenant, two start paths, two workflow IDs. Before
+// the fix both used tenant-provision-{id}, so the lifecycle Enqueue and the
+// provisioning Start collided and the second ExecuteWorkflow returned the
+// first run instead of starting a new one.
+func TestStartAndEnqueueDistinctIDs(t *testing.T) {
+	c := &stubTemporalClient{}
+	exec, err := NewTemporalWorkflowExecutor(c, stubConfig())
+	require.NoError(t, err)
+	carrier, err := NewTemporalCarrier(c, stubConfig(), OnboardingTaskQueue)
+	require.NoError(t, err)
+
+	started, err := exec.Start(context.Background(), ProvisionWorkflowInput{TenantID: testTenantID, Slug: "acme"})
+	require.NoError(t, err)
+	env, err := EncodeTransitionCommand(TransitionSpec{
+		TenantID: testTenantID, Slug: "acme",
+		From: StatusWizardInProgress, To: StatusProvisioning, Class: ClassProvisionRetry,
+	})
+	require.NoError(t, err)
+	receipt, err := carrier.Enqueue(context.Background(), env)
+	require.NoError(t, err)
+
+	require.Equal(t, "tenant-provision-"+testTenantID, started.WorkflowID)
+	require.Equal(t, "tenant-lifecycle-"+testTenantID, receipt.WorkflowID)
+	require.NotEqual(t, started.WorkflowID, receipt.WorkflowID)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	require.Len(t, c.calls, 2)
+	require.Equal(t, started.WorkflowID, c.calls[0].Options.ID)
+	require.Equal(t, WorkflowName, c.calls[0].Workflow)
+	require.Equal(t, receipt.WorkflowID, c.calls[1].Options.ID)
+	require.Equal(t, LifecycleWorkflowName, c.calls[1].Workflow)
+	for _, call := range c.calls {
+		require.Equal(t, enums.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE_FAILED_ONLY, call.Options.WorkflowIDReusePolicy)
+	}
 }
 
 // TestTemporalLifecycleWorkflow exercises the SDK lifecycle wrapper: the
