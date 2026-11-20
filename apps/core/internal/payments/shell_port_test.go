@@ -104,6 +104,11 @@ func TestCreateUnactivatedSubscriptionHasNoPMAndStaysIncomplete(t *testing.T) {
 	if !strings.Contains(body, "allow_incomplete") {
 		t.Fatalf("shell subscription missing allow_incomplete: %s", body)
 	}
+	// D10: the subscription itself MUST stay charge_automatically —
+	// send_invoice would auto-activate it and break the `incomplete` pin.
+	if !strings.Contains(body, "collection_method=charge_automatically") {
+		t.Fatalf("shell subscription must stay charge_automatically for incomplete status: %s", body)
+	}
 	if strings.Contains(body, "default_payment_method") {
 		t.Fatalf("shell subscription must carry no PM: %s", body)
 	}
@@ -190,11 +195,64 @@ func TestCreateUnpaidInvoiceIsDraftUnpaidNoPM(t *testing.T) {
 	if !strings.Contains(body, "auto_advance=false") {
 		t.Fatalf("invoice must stay draft (auto_advance=false): %s", body)
 	}
+	// The 2026-11-20 no-PM fix: an explicit send_invoice collection method
+	// is what stops Stripe from attempting collection on the shell invoice.
+	if !strings.Contains(body, "collection_method=send_invoice") {
+		t.Fatalf("invoice must be out-of-band collected (collection_method=send_invoice), else Stripe 400s with no PM: %s", body)
+	}
 	if strings.Contains(body, "default_payment_method") {
 		t.Fatalf("invoice must carry no payment method: %s", body)
 	}
 	if got := create.Header.Get("Idempotency-Key"); got != "shell-invoice:tid-shell-1" {
 		t.Fatalf("create key = %q, want caller-minted verbatim", got)
+	}
+}
+
+// Regression for the 2026-11-20 runtime failure: the stub mimics Stripe's
+// 400 `resource_missing` when an invoice is created for the no-PM shell
+// with the default charge_automatically collection method. The adapter's
+// explicit send_invoice must make this call succeed, remain draft/unpaid,
+// and never attach a payment method.
+func TestCreateUnpaidInvoiceAvoidsNoPaymentSourceCollection400(t *testing.T) {
+	ctx := context.Background()
+	var sawCollectionMethod string
+	stub, hc := stubClient(t, func(r recordedRequest) stubResponse {
+		if r.Method != "POST" || r.Path != "/v1/invoices" {
+			return stubResponse{status: 500, body: stripeErrBody("api_error", "unexpected call")}
+		}
+		for _, field := range strings.Split(string(r.Body), "&") {
+			if strings.HasPrefix(field, "collection_method=") {
+				sawCollectionMethod = strings.TrimPrefix(field, "collection_method=")
+			}
+		}
+		if sawCollectionMethod != string(InvoiceCollectionMethodForShell) {
+			return stubResponse{status: 400, body: stripeErrBody("resource_missing",
+				"This customer has no attached payment source or default payment method. Please consider adding a default payment method.")}
+		}
+		return stubResponse{status: 200, body: `{"id":"in_shell_nopm","object":"invoice","status":"draft","collection_method":"send_invoice"}`}
+	})
+	acct, err := NewAccount(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: hc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := NewInvoicePort(acct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := port.CreateUnpaidInvoice(ctx, CreateUnpaidInvoiceRequest{
+		CustomerRef: "cus_shell_nopm", SubscriptionRef: "sub_shell_nopm", IdempotencyKey: "shell-invoice:tid-shell-nopm",
+	})
+	if err != nil {
+		t.Fatalf("no-PM shell invoice must not 400 (saw collection_method=%q): %v", sawCollectionMethod, err)
+	}
+	if sawCollectionMethod != string(InvoiceCollectionMethodForShell) {
+		t.Fatalf("collection_method = %q, want %q", sawCollectionMethod, InvoiceCollectionMethodForShell)
+	}
+	if res.InvoiceRef != "in_shell_nopm" || res.Status != InvoiceUnpaid {
+		t.Fatalf("result = %+v, want in_shell_nopm/unpaid", res)
+	}
+	if len(stub.captured()) != 1 {
+		t.Fatalf("wire calls = %d, want exactly 1 (no collection/retry leg)", len(stub.captured()))
 	}
 }
 

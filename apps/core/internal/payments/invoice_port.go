@@ -27,6 +27,15 @@ import (
 // other value is legal on this surface.
 const InvoiceUnpaid = "unpaid"
 
+// InvoiceCollectionMethodForShell is the only legal collection method on
+// the structural shell invoice. `send_invoice` is Stripe's out-of-band
+// collection mode: no default payment method is required and no charge
+// is attempted (the `charge_automatically` default 400s with a PM-less
+// email-less Customer — resource_missing / collect-payment). This does
+// NOT change the Subscription's own collection method, so the shell
+// subscription stays `incomplete` per ADR-027b D10.
+const InvoiceCollectionMethodForShell = stripe.InvoiceCollectionMethodSendInvoice
+
 // InvoicePort is the closed unpaid-invoice surface. No caller may treat
 // an unknown provider response as an accepted shell.
 type InvoicePort interface {
@@ -107,12 +116,20 @@ func (p *StripeInvoicePort) apiParams(idempotencyKey string) stripe.Params {
 }
 
 // CreateUnpaidInvoice creates the first Invoice behind the adapter.
-// `AutoAdvance=false` keeps it in draft (unpaid) and no finalize/pay
-// call is made — finalizing a charge-automatically invoice with no PM
-// could attempt collection, so it is deliberately not performed. No
-// DefaultPaymentMethod is set. A provider state outside draft/open is
-// refused deterministically (never a claimed shell that is really
-// paid). Nothing here logs a ref or a key.
+//
+// Collection shape (the 2026-11-20 no-PM fix): `CollectionMethod=send_invoice`
+// is set EXPLICITLY. Stripe defaults an invoice to `charge_automatically`,
+// which makes it try to collect on a subscription invoice; with the
+// email-less/PM-less shell Customer that attempt is a HTTP 400
+// `resource_missing` ("This customer has no attached payment source or
+// default payment method", doc anchor invoices/subscription#collect-payment).
+// `send_invoice` makes the invoice out-of-band collected — no charge
+// attempt, no PM — without changing the Subscription's own collection
+// method (which stays charge_automatically so the shell stays `incomplete`,
+// ADR-027b D10). `AutoAdvance=false` keeps the invoice in draft/unpaid and
+// no finalize/pay call is made. No DefaultPaymentMethod is set. A provider
+// state outside draft/open is refused deterministically (never a claimed
+// shell that is really paid). Nothing here logs a ref or a key.
 func (p *StripeInvoicePort) CreateUnpaidInvoice(ctx context.Context, req CreateUnpaidInvoiceRequest) (CreateUnpaidInvoiceResult, error) {
 	if err := RejectPAN(req.CustomerRef, req.SubscriptionRef, req.IdempotencyKey); err != nil {
 		return CreateUnpaidInvoiceResult{}, err
@@ -122,8 +139,9 @@ func (p *StripeInvoicePort) CreateUnpaidInvoice(ctx context.Context, req CreateU
 		return CreateUnpaidInvoiceResult{}, errors.New("payments: missing customer ref for shell invoice")
 	}
 	params := &stripe.InvoiceCreateParams{
-		Customer:    stripe.String(customer),
-		AutoAdvance: stripe.Bool(false),
+		Customer:         stripe.String(customer),
+		AutoAdvance:      stripe.Bool(false),
+		CollectionMethod: stripe.String(string(InvoiceCollectionMethodForShell)),
 	}
 	if sub := strings.TrimSpace(req.SubscriptionRef); sub != "" {
 		params.Subscription = stripe.String(sub)

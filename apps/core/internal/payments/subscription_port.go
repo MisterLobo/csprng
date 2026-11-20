@@ -376,6 +376,14 @@ func (p *StripeSubscriptionPort) CreateUnactivatedSubscription(ctx context.Conte
 		Customer:        stripe.String(customer),
 		Items:           []*stripe.SubscriptionCreateItemParams{{Price: stripe.String(price.ID)}},
 		PaymentBehavior: stripe.String("allow_incomplete"),
+		// Explicit, not merely the SDK default: `send_invoice` would
+		// auto-activate the subscription (Stripe marks send_invoice
+		// subscriptions active regardless of invoice status), which
+		// would break the D10 `incomplete` shell pin. charge_automatically
+		// + allow_incomplete is the ONLY shape that yields `incomplete`.
+		// Collection on the shell's first Invoice is stopped at the
+		// invoice-create seam (InvoicePort), never by changing this.
+		CollectionMethod: stripe.String(string(stripe.SubscriptionCollectionMethodChargeAutomatically)),
 	}
 	cparams.Params = p.apiParams(req.IdempotencyKey)
 	var sub *stripe.Subscription
