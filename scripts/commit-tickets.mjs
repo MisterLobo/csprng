@@ -37,6 +37,20 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// A logging tool must survive common downstream pipes (e.g. `| head`): when
+// the reader closes early, writes fail with EPIPE. Handle that on both streams
+// so an early close exits quietly instead of raising an unhandled 'error' event
+// with a stack trace. EPIPE is the only expected case; anything else is still
+// reported loudly by rethrowing. Installed before any code that can write.
+function installPipeErrorHandler(stream) {
+  stream.on('error', (err) => {
+    if (err.code === 'EPIPE') process.exit(0);
+    throw err;
+  });
+}
+installPipeErrorHandler(process.stdout);
+installPipeErrorHandler(process.stderr);
+
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const TICKETS_DIR = 'docs/tickets';
 const RE_TICKET_ID = /TKT-[0-9]+[a-z]{0,5}/;
