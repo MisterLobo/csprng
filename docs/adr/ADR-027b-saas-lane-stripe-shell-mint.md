@@ -90,18 +90,18 @@ ADR-027a D12 pins that no Stripe Customer/Subscription/first-invoice is minted a
 
 ## Review rubric
 
-R2 graded at HEAD `a1c1ca53` (post-fold). Architect verdict VOID — author self-review, user ruling 2026-11-20; only the two valid halves count. R1 history (security B / backend-lead C, REQUEST-CHANGES) is archived in the Review record below.
+R3/R4 graded at the post-email-ruling HEADs (security R3 at `57d53e48`, backend-lead R4 at `aa6f7e7b`; the one-commit gap is backend-lead's own prescribed propagation fix, no new security surface). Architect verdict VOID — author self-review, user ruling 2026-11-20; only the two valid halves count. R1/R2 history (REQUEST-CHANGES, then ACCEPT) is archived in the Review record below.
 
 | Criterion | backend-lead (buildability half) | security (custody half) | The finding that sets it |
 | --------- | -------------------------------- | ----------------------- | ------------------------ |
-| **A — Context** | A | A− | Every tree-state reason is CITED: parent ADR-027a D12 (`:24`), TKT-316z R20/S14 (`:25`), code seams (`:26`), verbatim user ruling (`:27`); security deducted for the two MECHANIC mis-cites since fixed at promotion. |
+| **A — Context** | A | A− | Every tree-state reason is CITED: parent ADR-027a D12 (`:24`), TKT-316z R20/S14 (`:25`), code seams (`:26`), verbatim user rulings (`:27`, email ruling `:28`); R1 MECHANIC mis-cites fixed at promotion. |
 | **B — Goal** | A | A | The decision pins shape, invariant and boundary (D1–D14); deadlock settled by addition; accepted parent byte-frozen. |
-| **C — Substance** | A | A | All carrier/reachability claims verified against the tree; new shell verbs expressible behind named ports; invoice port honestly deferred (row 6); fail-closed + PII + ref scoping correct. |
+| **C — Substance** | A | A | All carrier/reachability claims verified against the tree; email-less shell expressible behind named ports (`CreateShellCustomer(tenantID, idempotencyKey)` — D16); email-less ruling propagated to every carrier (R4) with no binding contradiction; invoice port + FA email-attach honestly deferred (rows 6/7); fail-closed + PII + ref scoping correct. |
 | **D — Alternatives** | A | A | Stale "merge shells" struck with rationale invalidation (SUPERSEDED by D8); two-shell + subscription-only rejections added, all with reasons. |
-| **E — Deferred** | A | A | Rows 1–6 each carry owner + trigger; unwrap/context-change rows explicitly deferred to successor rulings. |
-| **F — Exposure** | A | A | Fail-closed throughout: refusal + audit-first + 503, no unwrap until ruled, refs from authenticated row only, email Stripe-only/no logs, no charge/entitlement. |
+| **E — Deferred** | A | A | Rows 1–7 each carry owner + trigger; unwrap/context-change/email-attach rows explicitly deferred to successor rulings. |
+| **F — Exposure** | A | A | Fail-closed throughout: refusal + audit-first + 503, no unwrap or email attach until ruled (D13/D15), refs from authenticated row only, email (entered at FA step) passed to Stripe only with opaque IDs in logs/audit/errors (D15), no charge/entitlement. |
 
-**Halves and overall grade:** `backend-lead — buildability half — A` · `security — custody half — A−`. **Overall: A−** (the lowest half grade; the floor is B−). Both valid halves returned ACCEPT at HEAD `a1c1ca53` with this fold discipline preserved in the file's audit trail.
+**Halves and overall grade:** `backend-lead — buildability half — A` · `security — custody half — A`. **Overall: A** (the lowest half grade; the floor is B−). Both valid halves returned ACCEPT on the post-email-ruling contract (security R3 at `57d53e48`; backend-lead R4 at `aa6f7e7b` after its own prescribed propagation fix — no new security surface), with this fold discipline preserved in the file's audit trail.
 
 ## Review record
 
@@ -116,6 +116,10 @@ R2 graded at HEAD `a1c1ca53` (post-fold). Architect verdict VOID — author self
 | 2026-11-20 | security | **ACCEPT (R2, A− lowest)** | Six of seven R1 findings ADDRESSED; one non-blocking MECHANIC residual (D3 mis-cite) — fixed at promotion. No fail-open/PII leak. |
 | 2026-11-20 | Supervisor (author) | **Promoted draft → reviewed** | Both valid halves ACCEPT at `a1c1ca53`; two MECHANIC citation fixes applied (D3 → TKT-316z F-R20-3; D12 → ADR-047:143). User acceptance still gates implementation. |
 | 2026-11-20 | Supervisor (author) | **Material change by user ruling — R3 re-review owed** | Email source moved to FA payment step (D15/D16; D1 element + D12 superseded by addition); two valid halves re-review at the new HEAD before acceptance. |
+| 2026-11-20 | security | **ACCEPT (R3, A throughout)** | All 5 checks PASS: PII posture, D13 unwrap fail-closed, ref/authz, supersession hygiene, no new leak/fail-open at HEAD `57d53e48`. |
+| 2026-11-20 | backend-lead | REQUEST-CHANGES (R3, B+) | One blocking defect: email-less ruling not propagated to every carrier (D9 signature still had `adminEmail`); five exact fixes prescribed. |
+| 2026-11-20 | Supervisor (author) | **R4 propagation landed** | D9 signature + D1/D5/Purpose/Audience marked SUPERSEDED by D15/D16; D3 cite :350→:351; bytes retained. |
+| 2026-11-20 | backend-lead | **ACCEPT (R4, A throughout)** | All five R4 fixes CONFIRMED; Substance cleared B+→A; no new contradiction; no blocking fixes. |
 
 ## Decision log (append-only)
 
@@ -131,3 +135,4 @@ R2 graded at HEAD `a1c1ca53` (post-fold). Architect verdict VOID — author self
 | 2026-11-20 | **MECHANIC citation fixes: D3 → TKT-316z F-R20-3; D12 → ADR-047:143** | Verified against record: ADR-027a D8 (`ADR-027a:210`) is the `tenant_{tid}.orgs` sentinel, not audit-before-verdict; ADR-047 D6(c) (`:96`) is the no-PAN bar, no-PII discipline is at `:143`; both were reviewer-prescribed non-blocking residuals | Re-citing to ADR-027a D8 or ADR-027 D8:303 (wrong rule — sentinel / two-origin); leaving wrong cites (reviewer residual) |
 | 2026-11-20 | **D15/D16 — email source moved to FA payment step (no email at mint); supersedes D1 email element + D12; D9 verb adjusted** | User ruling verbatim "FA-lane inputs email on the Stripe Elements form at payment step" + follow-up "no email at mint"; email capture rides the D13-deferred unwrap surface, so pinned as contract and deferred for implementation; PII discipline survives at the FA step | Admin email at mint (rejected — user ruling); two independent shells (rejected — D8); email input at mint (rejected — no email at mint) |
 | 2026-11-20 | **R4 propagation — email-less ruling pushed to every carrier (Purpose, Audience, D1, D5, D9 signature); D3 cite :350→:351** | backend-lead R3 REQUEST-CHANGES (B+): D15 pinned email-less but D9 still read `CreateShellCustomer(adminEmail,...)` and D1/D5/Purpose/Audience still read "admin email" — a binding contradiction at the verb signature an implementer would code; fixed by strike-through + SUPERSEDED marks, bytes retained | Erasing the old bytes (house convention retains them); leaving the contradiction (implementer would code the wrong signature) |
+| 2026-11-20 | **R3/R4 dual ACCEPT on post-email-ruling contract → overall A; remains `reviewed`** | security ACCEPT at `57d53e48` (A throughout); backend-lead REQUEST-CHANGES (B+) at R3 then ACCEPT at `aa6f7e7b` (A throughout) after its own prescribed propagation fix; architect void; final `accepted` is user-only | Closing without dual ACCEPT (blocks loop); claiming acceptance (user-only) |
