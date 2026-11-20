@@ -18,6 +18,12 @@ type TenantBun struct {
 	SchemaName string    `bun:"schema_name,notnull"`
 	Status     string    `bun:"status,notnull,default:'active'"`
 	Plan       string    `bun:"plan,notnull,default:'starter'"`
+	// Class is the tenant class (TKT-316z R11): 1 = tenant-as-org,
+	// 2 = tenant-market-operator (closed {1,2} vocabulary). Nullable:
+	// legacy/out-of-lane rows carry NULL. Per F-DISPATCH-2 the DB takes
+	// NO CHECK/NOT NULL gate — the lane-scoped admit-time bind at create
+	// is the sole presence gate (byte-identical 404 otherwise).
+	Class *int `bun:"class,nullzero,type:smallint"`
 	// SubscriptionID anchors the tenant's platform SaaS Stripe
 	// Subscription (000048, TKT-316h) — corroborating telemetry only,
 	// mask-only everywhere; SubscriptionStatus likewise (never a

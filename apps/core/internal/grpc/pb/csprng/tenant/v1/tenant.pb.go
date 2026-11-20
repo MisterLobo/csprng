@@ -521,8 +521,12 @@ type CreateTenantRequest struct {
 	Website        string                 `protobuf:"bytes,7,opt,name=website,proto3" json:"website,omitempty"`
 	IdempotencyKey string                 `protobuf:"bytes,8,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"` // from gateway Idempotency-Key header
 	ActorUserId    string                 `protobuf:"bytes,9,opt,name=actor_user_id,json=actorUserId,proto3" json:"actor_user_id,omitempty"`        // JWT-derived creator (gateway-validated)
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// TKT-316z R11: tenant class, bound lane-scoped at the SaaS own-row
+	// admit — 1 = tenant-as-org, 2 = tenant-market-operator (closed {1,2});
+	// missing/out-of-range is refused byte-identically at create.
+	Class         int32 `protobuf:"varint,10,opt,name=class,proto3" json:"class,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CreateTenantRequest) Reset() {
@@ -616,6 +620,13 @@ func (x *CreateTenantRequest) GetActorUserId() string {
 		return x.ActorUserId
 	}
 	return ""
+}
+
+func (x *CreateTenantRequest) GetClass() int32 {
+	if x != nil {
+		return x.Class
+	}
+	return 0
 }
 
 type CreateTenantResponse struct {
@@ -731,8 +742,12 @@ func (x *GetTenantRequest) GetSlug() string {
 }
 
 type GetTenantResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Tenant        *TenantDetail          `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Tenant *TenantDetail          `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	// TKT-316z R11: the tenant-class discriminant rides GetTenant so no
+	// own-row read needs a join — 1 = tenant-as-org, 2 = tenant-market-operator;
+	// 0 = unset (legacy/out-of-lane row). Persisted on public.tenants.class.
+	Class         int32 `protobuf:"varint,2,opt,name=class,proto3" json:"class,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -772,6 +787,13 @@ func (x *GetTenantResponse) GetTenant() *TenantDetail {
 		return x.Tenant
 	}
 	return nil
+}
+
+func (x *GetTenantResponse) GetClass() int32 {
+	if x != nil {
+		return x.Class
+	}
+	return 0
 }
 
 type PatchTenantRequest struct {
@@ -955,11 +977,14 @@ func (x *GetStatusRequest) GetSlug() string {
 }
 
 type GetStatusResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Slug          string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
-	Status        TenantStatus           `protobuf:"varint,3,opt,name=status,proto3,enum=csprng.tenant.v1.TenantStatus" json:"status,omitempty"`
-	Steps         []*ProvisioningStep    `protobuf:"bytes,4,rep,name=steps,proto3" json:"steps,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Id     string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Slug   string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
+	Status TenantStatus           `protobuf:"varint,3,opt,name=status,proto3,enum=csprng.tenant.v1.TenantStatus" json:"status,omitempty"`
+	Steps  []*ProvisioningStep    `protobuf:"bytes,4,rep,name=steps,proto3" json:"steps,omitempty"`
+	// TKT-316z R11: the same discriminant rides GetStatus — 1 = tenant-as-org,
+	// 2 = tenant-market-operator; 0 = unset (legacy/out-of-lane row).
+	Class         int32 `protobuf:"varint,5,opt,name=class,proto3" json:"class,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1020,6 +1045,13 @@ func (x *GetStatusResponse) GetSteps() []*ProvisioningStep {
 		return x.Steps
 	}
 	return nil
+}
+
+func (x *GetStatusResponse) GetClass() int32 {
+	if x != nil {
+		return x.Class
+	}
+	return 0
 }
 
 type CompleteRequest struct {
@@ -2324,7 +2356,7 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x1c\n" +
 	"\tavailable\x18\x02 \x01(\bR\tavailable\x12A\n" +
 	"\x0ereserved_until\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\rreservedUntil\x12'\n" +
-	"\x0freservation_ttl\x18\x04 \x01(\tR\x0ereservationTtl\"\x99\x02\n" +
+	"\x0freservation_ttl\x18\x04 \x01(\tR\x0ereservationTtl\"\xaf\x02\n" +
 	"\x13CreateTenantRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x1f\n" +
@@ -2335,16 +2367,19 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\bcurrency\x18\x06 \x01(\tR\bcurrency\x12\x18\n" +
 	"\awebsite\x18\a \x01(\tR\awebsite\x12'\n" +
 	"\x0fidempotency_key\x18\b \x01(\tR\x0eidempotencyKey\x12\"\n" +
-	"\ractor_user_id\x18\t \x01(\tR\vactorUserId\"\x86\x01\n" +
+	"\ractor_user_id\x18\t \x01(\tR\vactorUserId\x12\x14\n" +
+	"\x05class\x18\n" +
+	" \x01(\x05R\x05class\"\x86\x01\n" +
 	"\x14CreateTenantResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x126\n" +
 	"\x06status\x18\x04 \x01(\x0e2\x1e.csprng.tenant.v1.TenantStatusR\x06status\"&\n" +
 	"\x10GetTenantRequest\x12\x12\n" +
-	"\x04slug\x18\x01 \x01(\tR\x04slug\"K\n" +
+	"\x04slug\x18\x01 \x01(\tR\x04slug\"a\n" +
 	"\x11GetTenantResponse\x126\n" +
-	"\x06tenant\x18\x01 \x01(\v2\x1e.csprng.tenant.v1.TenantDetailR\x06tenant\"\xa1\x02\n" +
+	"\x06tenant\x18\x01 \x01(\v2\x1e.csprng.tenant.v1.TenantDetailR\x06tenant\x12\x14\n" +
+	"\x05class\x18\x02 \x01(\x05R\x05class\"\xa1\x02\n" +
 	"\x12PatchTenantRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x17\n" +
 	"\x04name\x18\x02 \x01(\tH\x00R\x04name\x88\x01\x01\x12\x1f\n" +
@@ -2363,12 +2398,13 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x13PatchTenantResponse\x126\n" +
 	"\x06tenant\x18\x01 \x01(\v2\x1e.csprng.tenant.v1.TenantDetailR\x06tenant\"&\n" +
 	"\x10GetStatusRequest\x12\x12\n" +
-	"\x04slug\x18\x01 \x01(\tR\x04slug\"\xa9\x01\n" +
+	"\x04slug\x18\x01 \x01(\tR\x04slug\"\xbf\x01\n" +
 	"\x11GetStatusResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x126\n" +
 	"\x06status\x18\x03 \x01(\x0e2\x1e.csprng.tenant.v1.TenantStatusR\x06status\x128\n" +
-	"\x05steps\x18\x04 \x03(\v2\".csprng.tenant.v1.ProvisioningStepR\x05steps\"N\n" +
+	"\x05steps\x18\x04 \x03(\v2\".csprng.tenant.v1.ProvisioningStepR\x05steps\x12\x14\n" +
+	"\x05class\x18\x05 \x01(\x05R\x05class\"N\n" +
 	"\x0fCompleteRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12'\n" +
 	"\x0fidempotency_key\x18\x02 \x01(\tR\x0eidempotencyKey\"n\n" +

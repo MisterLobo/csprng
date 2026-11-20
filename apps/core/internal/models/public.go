@@ -35,6 +35,10 @@ import (
 //     search_path from the request context
 //   - status      : TEXT NOT NULL DEFAULT 'active'
 //   - plan        : TEXT NOT NULL DEFAULT 'starter'
+//   - class       : SMALLINT NULL — tenant class (TKT-316z R11):
+//     1 = tenant-as-org, 2 = tenant-market-operator. Nullable because
+//     legacy/out-of-lane rows carry NULL; the SaaS-lane admit-time bind
+//     (F-DISPATCH-2) is the only presence gate — the DB has no CHECK.
 //   - created_at  : TIMESTAMPTZ NOT NULL DEFAULT now()
 //   - updated_at  : TIMESTAMPTZ NOT NULL DEFAULT now()
 //   - deleted_at  : TIMESTAMPTZ NULL
@@ -64,6 +68,13 @@ type Tenant struct {
 	SchemaName string    `bun:"schema_name,notnull"`
 	Status     string    `bun:"status,notnull,default:'active'"`
 	Plan       string    `bun:"plan,notnull,default:'starter'"`
+	// Class is the tenant class (TKT-316z R11): 1 = tenant-as-org,
+	// 2 = tenant-market-operator (closed {1,2} vocabulary). Nullable:
+	// legacy/out-of-lane rows carry NULL. Per F-DISPATCH-2 the DB takes
+	// NO CHECK/NOT NULL gate — the lane-scoped admit-time bind at create
+	// is the sole presence gate (byte-identical 404 otherwise). This
+	// field is the persisted carrier; R11 rides it on GetTenant/GetStatus.
+	Class *int `bun:"class,nullzero,type:smallint"`
 	// SubscriptionID anchors the tenant's platform SaaS Stripe
 	// Subscription (000048, TKT-316h) — the corroborating-telemetry
 	// anchor; mask-only everywhere, never returned raw to any browser

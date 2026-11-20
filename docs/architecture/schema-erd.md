@@ -1,6 +1,6 @@
 # DB Schema ERD (current, Mermaid)
 
-- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column; refreshed 2026-11-16, TKT-365b/000050 — value-free `public_plans` registry, new entity; refreshed 2026-11-16, TKT-365d/000051 — `public_plan_manifest` carrier, new entity; sentinel rows by migration, verified digests provisioner-only; refreshed 2026-11-17, TKT-316n/000052 — value-free `public_market_template` carrier (twelve ruled seed rows) + `public_mint_outbox` pre-publish carrier (new entities); tenant-schema `tenant_price_changes` (append-only D4 authoring history) + `tenant_mint_dedup_ledger` (mint pre-insert dedup); refreshed 2026-11-17, TKT-316n/000053 — `tenant_price_changes` gains three NULLABLE tenant-business cells (`unit_amount_minor INTEGER`, `currency TEXT`, `interval TEXT`) per the 2026-11-17 Option A user ruling; verdict-only and legacy rows carry NULL forever; refreshed 2026-11-18, TKT-316o/000057 — tenant-schema `tenant_first_admin_passports` + `tenant_first_admin_passport_invites` + `tenant_walk_positions` (durable walk-bound first-admin passport substrate; ADR-004b 2026-11-16 amendments); refreshed 2026-11-19, TKT-316i/000058 — `public_webhook_endpoints` (Transit-ciphered Stripe Webhooks custody record) + `public_webhook_events` (dedup ledger); both FORCE ROW LEVEL SECURITY, USING-only, `app.current_tenant`-first nullif-aware; refreshed 2026-11-19, TKT-316z/000059 — `public_plan_prices` platform price ledger (verdict-only NULL envelope, append-only BAR, REVOKE pair; never a tenant carrier; rows = 0 at cut))
+- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column; refreshed 2026-11-16, TKT-365b/000050 — value-free `public_plans` registry, new entity; refreshed 2026-11-16, TKT-365d/000051 — `public_plan_manifest` carrier, new entity; sentinel rows by migration, verified digests provisioner-only; refreshed 2026-11-17, TKT-316n/000052 — value-free `public_market_template` carrier (twelve ruled seed rows) + `public_mint_outbox` pre-publish carrier (new entities); tenant-schema `tenant_price_changes` (append-only D4 authoring history) + `tenant_mint_dedup_ledger` (mint pre-insert dedup); refreshed 2026-11-17, TKT-316n/000053 — `tenant_price_changes` gains three NULLABLE tenant-business cells (`unit_amount_minor INTEGER`, `currency TEXT`, `interval TEXT`) per the 2026-11-17 Option A user ruling; verdict-only and legacy rows carry NULL forever; refreshed 2026-11-18, TKT-316o/000057 — tenant-schema `tenant_first_admin_passports` + `tenant_first_admin_passport_invites` + `tenant_walk_positions` (durable walk-bound first-admin passport substrate; ADR-004b 2026-11-16 amendments); refreshed 2026-11-19, TKT-316i/000058 — `public_webhook_endpoints` (Transit-ciphered Stripe Webhooks custody record) + `public_webhook_events` (dedup ledger); both FORCE ROW LEVEL SECURITY, USING-only, `app.current_tenant`-first nullif-aware; refreshed 2026-11-19, TKT-316z/000059 — `public_plan_prices` platform price ledger (verdict-only NULL envelope, append-only BAR, REVOKE pair; never a tenant carrier; rows = 0 at cut); refreshed 2026-11-20, TKT-316z/000060 — `public_tenants.class` nullable tenant-class discriminant (1=tenant-as-org, 2=tenant-market-operator; no DB CHECK — admit-time lane-scoped bind only))
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
@@ -49,6 +49,7 @@ erDiagram
         TEXT subscription_id "UNIQUE, NULL=no Subscription yet (000048, TKT-316h); mask-only, never serialized raw"
         TEXT subscription_status "NULL=pre-migration; corroborating telemetry only, never a decision input"
         TEXT payment_method_id "UNIQUE, NULL=no pm yet (000049, TKT-316g); mask-only, never serialized raw"
+        SMALLINT class "NULL=legacy/out-of-lane; 1=tenant-as-org, 2=tenant-market-operator (000060, TKT-316z R11); no DB CHECK, admit-time bind only"
         TIMESTAMPTZ created_at "NN"
         TIMESTAMPTZ updated_at "NN"
         TIMESTAMPTZ deleted_at
@@ -270,6 +271,11 @@ Notes on the public group:
   mask-only; corroborating telemetry, never a decision input.
   `payment_method_id` (000049, TKT-316g) is the payment-method anchor —
   additive, nullable, mask-only; never serialized onto any wire shape.
+  `class` (000060, TKT-316z R11) is the tenant-class discriminant —
+  nullable SMALLINT, 1 = tenant-as-org / 2 = tenant-market-operator;
+  NULL is the legacy/out-of-lane signifier. No DB CHECK / NOT NULL:
+  the lane-scoped admit-time bind at create is the sole presence gate
+  (F-DISPATCH-2). The discriminant rides GetTenant/GetStatus with no join.
 - `public_users`: identity row; `email` column was DROPPED (000014) —
   only `email_lookup` + `encrypted_email` remain (PII blind-index model).
 - `public_memberships`: GLOBAL composite PK

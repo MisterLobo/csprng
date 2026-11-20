@@ -223,6 +223,10 @@ message CreateTenantRequest {
   string website = 7;
   string idempotency_key = 8; // from gateway Idempotency-Key header
   string actor_user_id = 9;   // JWT-derived creator (gateway-validated)
+  // TKT-316z R11: tenant class, bound lane-scoped at the SaaS own-row
+  // admit — 1 = tenant-as-org, 2 = tenant-market-operator (closed {1,2});
+  // missing/out-of-range is refused byte-identically at create.
+  int32 class = 10;
 }
 
 message CreateTenantResponse {
@@ -242,6 +246,10 @@ message GetTenantRequest {
 
 message GetTenantResponse {
   TenantDetail tenant = 1;
+  // TKT-316z R11: the tenant-class discriminant rides GetTenant so no
+  // own-row read needs a join — 1 = tenant-as-org, 2 = tenant-market-operator;
+  // 0 = unset (legacy/out-of-lane row). Persisted on public.tenants.class.
+  int32 class = 2;
 }
 
 // ---------------------------------------------------------------------------
@@ -277,6 +285,9 @@ message GetStatusResponse {
   string slug = 2;
   TenantStatus status = 3;
   repeated ProvisioningStep steps = 4;
+  // TKT-316z R11: the same discriminant rides GetStatus — 1 = tenant-as-org,
+  // 2 = tenant-market-operator; 0 = unset (legacy/out-of-lane row).
+  int32 class = 5;
 }
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,63 @@
+-- 000060_tenant_class.up.sql
+--
+-- TKT-316z — the persisted tenant-class discriminant on public.tenants
+-- (R11: `tenants.class ∈ {1, 2}`; 1 = tenant-as-org, 2 =
+-- tenant-market-operator; "the discriminant rides GetTenant/GetStatus").
+--
+-- WHY (migration-policy §1 — migrations carry a production-only purpose):
+-- the SaaS-lane own-row admit already binds `class ∈ {1,2}` at create
+-- (landed at `5835fbc1`), and the proto wire shape carries the discriminant
+-- on CreateTenantRequest/GetTenantResponse/GetStatusResponse (TKT-316z
+-- F-CLASS-CARRIER). Without a stored column there is no carrier to read:
+-- GetTenant/GetStatus would have to re-derive the class from a separate
+-- carrier or a join, which R11 forbids. This migration adds exactly that
+-- one column so the value minted at create survives to the read path in
+-- the same row, with no extra join at any own-row seam.
+--
+-- NO DB GATE (F-DISPATCH-2, 2026-11-19 dispatch ruling): the column is
+-- nullable with NO CHECK and NO NOT NULL. Presence/validity is enforced
+-- once, at the lane-scoped admit-time bind inside create (missing or
+-- out-of-{1,2} ⇒ byte-identical 404, same transaction as the insert);
+-- the shared `POST /v1/tenants` path stays planless/classless-tolerant for
+-- the frozen web and gateway lanes (D14/F-A1-RULING). NULL is the legal
+-- legacy / out-of-lane signifier at the column level only — never a value
+-- this lane mints, and never backfilled (TKT-316aa owns any remediation).
+--
+-- GENERATION (migration-policy §1 Go-first chain, stage 4) — MACHINE
+-- GENERATED, NEVER HAND-WRITTEN: the statement below is transcribed from
+-- Bun v1.2.18's own schema-diff engine,
+-- migrate.NewAutoMigrator(...).CreateSQLMigrations (bun v1.2.18,
+-- migrate/auto.go:239), run 2026-11-20 against the pgtest venue
+-- (postgres://…@localhost:15432/csprngtest, pgx stdlib driver with
+-- client_encoding=UTF8). Chain state was materialised from the real model
+-- itself: `db.NewCreateTable().Model(models.Tenant)` created
+-- public.tenants with the full current shape, then `DROP COLUMN class`
+-- removed the one column this slice adds, leaving a faithful pre-class
+-- "got" state; `migrate.WithModel((*models.Tenant)(nil))` supplied the
+-- target. The generated pair was:
+--   up:   ALTER TABLE "public"."tenants" ADD COLUMN "class" smallint;
+--   down: ALTER TABLE "public"."tenants" DROP COLUMN "class";
+-- No other statement was emitted (zero diff artifacts). Venue left as
+-- found: the scratch public.tenants was dropped after the run (probe: 0
+-- public tables before and after); the throwaway driver lived outside the
+-- committed tree and was deleted.
+--
+-- ONE DISCLOSED TRANSCRIPTION EDIT: quoted identifiers unquoted to the
+-- executable template form (`"public"."tenants"` → `public.tenants`,
+-- `"class"` → `class`), the 000059 header precedent; ddlparity's ALTER
+-- regex accepts unquoted qualified names only. No type, nullability, or
+-- default was changed — the `smallint` type and bare nullable shape are
+-- exactly Bun's render of the `Class *int` / `bun:"class,nullzero,
+-- type:smallint"` field.
+--
+-- MIGRATION SLOT COORDINATION: 000060 is claimed here by the 2026-11-20
+-- F-CLASS-CARRIER ruling. TKT-293k P7 eyed the same slot at HEAD
+-- 0666092f8 ("000060_provider_session_price") and pins RE-VERIFY at
+-- dispatch — its lane must re-derive its number after this pair lands;
+-- this pair does not touch any other migration file.
+--
+-- Rollback: the .down.sql drops the column (Bun's rendered plain DROP).
+-- No backfill rides this pair, so rollback loses no lane-minted data in
+-- the chain itself; pre-existing NULLs are untouched by both directions.
+
+ALTER TABLE public.tenants ADD COLUMN class smallint;
