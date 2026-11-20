@@ -2,6 +2,7 @@ package journey
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -267,6 +268,27 @@ func (c *captureReceiptSink) Log(_ context.Context, action string, _ audit.Actor
 
 func (*captureReceiptSink) Verify(context.Context, uuid.UUID) (bool, error) { return false, nil }
 
+// failReceiptSink models a D9 receipt sink whose Log fails to persist a row.
+// It counts emit attempts (so a test can prove the guard DID try to write the
+// mandatory receipt) but never appends a row — a failed write lands nothing.
+type failReceiptSink struct {
+	failErr error
+	calls   int
+	rows    []receiptRow
+}
+
+func (f *failReceiptSink) Log(_ context.Context, action string, _ audit.Actor, _ audit.Resource, opts ...audit.Option) error {
+	f.calls++
+	if f.failErr != nil {
+		return f.failErr // write failed: nothing persisted
+	}
+	o := audit.CaptureOptions(opts...)
+	f.rows = append(f.rows, receiptRow{action: action, outbox: o.OutboxFields, metadata: o.Metadata})
+	return nil
+}
+
+func (*failReceiptSink) Verify(context.Context, uuid.UUID) (bool, error) { return false, nil }
+
 type captureAlertSink struct{ classes []string }
 
 func (c *captureAlertSink) Alert(_ context.Context, class string) {
@@ -370,6 +392,95 @@ func TestUndecidableRefusesRemainsAndAlerts(t *testing.T) {
 		if len(sink.rows) != 1 || sink.rows[0].outbox["effect"] != string(tc.from) {
 			t.Errorf("%s -> %s: prior state not held in refusal row: %+v", tc.from, tc.to, sink.rows)
 		}
+	}
+}
+
+// TestAuditEmitFailureRefusesTransition is the D9 "row is mandatory ⇒ refuse
+// the transition" guarantee: when the receipt sink cannot persist the row, the
+// guard refuses the edge, surfaces the audit error, alerts exactly once, and
+// leaves no transition receipt behind. Covers status_transition_guard.go's
+// audit-emit-failure branch (the sink.Log error => CodeAuditFailed return).
+func TestAuditEmitFailureRefusesTransition(t *testing.T) {
+	ctx := context.Background()
+	sinkErr := errors.New("D9 receipt store unavailable")
+	sink := &failReceiptSink{failErr: sinkErr}
+	alerts := &captureAlertSink{}
+
+	res, err := GuardTransition(ctx, GuardInput{
+		TenantID: "44444444-4444-4444-4444-444444444444",
+		From:     StatusWaitForPayment,
+		To:       StatusPaymentFailed,
+		Class:    ClassPaymentAttemptFailed,
+		Fact:     FactDecided, // otherwise the guard refuses before the emit
+	}, sink, alerts)
+
+	if res.Allowed {
+		t.Fatal("audit emit failure must refuse the transition")
+	}
+	if res.Code != CodeAuditFailed {
+		t.Errorf("want refusal code %q, got %q", CodeAuditFailed, res.Code)
+	}
+	if err == nil {
+		t.Fatal("want non-nil audit error, got nil")
+	}
+	if !errors.Is(err, sinkErr) {
+		t.Errorf("want the sink error to propagate unchanged, got %v", err)
+	}
+	if len(alerts.classes) != 1 {
+		t.Fatalf("want exactly one alert on the audit-failure refusal, got %v", alerts.classes)
+	}
+	if sink.calls != 1 {
+		t.Fatalf("want exactly one transition-receipt emit attempt, got %d", sink.calls)
+	}
+	if len(sink.rows) != 0 {
+		t.Fatalf("no transition receipt may be written on emit failure, got %+v", sink.rows)
+	}
+}
+
+// TestNilReceiptSinkFailsClosed covers the nil-sink hard-error path in
+// emitTransitionReceipt (status_transition_audit.go): a missing D9 sink is a
+// hard error, never a silent drop of the audit obligation, and the guard must
+// refuse the edge with CodeAuditFailed rather than fail open.
+func TestNilReceiptSinkFailsClosed(t *testing.T) {
+	ctx := context.Background()
+
+	// Direct seam: a nil sink is a hard error, not a silent drop.
+	directErr := emitTransitionReceipt(ctx, nil, transitionReceipt{
+		TenantID: "55555555-5555-5555-5555-555555555555",
+		Class:    ClassPaymentCaptured,
+		Effect:   string(StatusActive),
+		Verdict:  VerdictTransitioned,
+	}, false)
+	if directErr == nil {
+		t.Fatal("emitTransitionReceipt with a nil sink must return an error")
+	}
+	if !strings.Contains(directErr.Error(), "no D9 receipt sink wired") {
+		t.Errorf("want the nil-sink hard error, got %q", directErr.Error())
+	}
+
+	// Guard seam: with no receipt sink wired, the transition is refused.
+	alerts := &captureAlertSink{}
+	res, err := GuardTransition(ctx, GuardInput{
+		TenantID: "66666666-6666-6666-6666-666666666666",
+		From:     StatusWaitForPayment,
+		To:       StatusPaymentFailed,
+		Class:    ClassPaymentAttemptFailed,
+		Fact:     FactDecided,
+	}, nil, alerts)
+	if res.Allowed {
+		t.Fatal("nil receipt sink must refuse the transition")
+	}
+	if res.Code != CodeAuditFailed {
+		t.Errorf("want refusal code %q, got %q", CodeAuditFailed, res.Code)
+	}
+	if err == nil {
+		t.Fatal("want non-nil audit error from the nil sink, got nil")
+	}
+	if !strings.Contains(err.Error(), "no D9 receipt sink wired") {
+		t.Errorf("want the nil-sink hard error to propagate, got %q", err.Error())
+	}
+	if len(alerts.classes) != 1 {
+		t.Fatalf("want exactly one alert on the nil-sink refusal, got %v", alerts.classes)
 	}
 }
 
