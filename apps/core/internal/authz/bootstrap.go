@@ -267,6 +267,14 @@ var ErrBootstrapUnavailable = errors.New("authz: bootstrap mint unavailable")
 // at most one wizard row.
 var ErrBootstrapBoundElsewhere = errors.New("authz: bootstrap credential already bound to another tenant")
 
+// ErrBootstrapBindUnavailable is returned by BindTenant when the
+// binding cannot be persisted to the durable store. It is
+// deliberately OUTSIDE the ErrInvalidBootstrap tree (like
+// ErrBootstrapUnavailable) so callers map it to availability
+// (503) rather than caller-fault (403/400): a create must not
+// succeed leaving a founder whose subsequent own-row PATCH denies.
+var ErrBootstrapBindUnavailable = errors.New("authz: bootstrap binding unavailable")
+
 // MintBootstrapCredential mints a registration-session credential
 // for sub (the freshly-registered user id) and returns the compact
 // token plus its `jti`.
@@ -688,6 +696,8 @@ func (r *BootstrapRegistry) Track(jti, sub string, expiryUnix int64) {
 // its expiry is now+the session TTL horizon (recorded on the row
 // for observability; founder resolution ignores it — expiry never
 // revokes foundership — and memory purge exempts bound records).
+// The durable write is authoritative: a failed persist returns
+// ErrBootstrapBindUnavailable and leaves no in-memory binding.
 func (r *BootstrapRegistry) BindTenant(jti, sub, tenantID string) error {
 	if r == nil {
 		return nil
@@ -725,14 +735,22 @@ func (r *BootstrapRegistry) BindTenant(jti, sub, tenantID string) error {
 			rec.expiry = now().Add(r.sessionTTL()).Unix()
 		}
 	}
-	r.sessions[jti] = rec
+	// Persist FIRST, commit to memory ONLY after the durable write
+	// succeeds. A failed write must leave no in-memory binding:
+	// otherwise lookup (DB-first, memory-fallback) could report a
+	// bound founder that the DB never recorded — split-brain. The
+	// create caller fails closed on this error instead of returning
+	// a 201 whose founder later gets a PATCH 404.
 	if r.db != nil {
-		_ = UpsertBootstrapSession(context.Background(),
+		if err := UpsertBootstrapSession(context.Background(),
 			func(ctx context.Context, q string, args ...any) (any, error) {
 				return r.db.ExecContext(ctx, q, args...)
 			},
-			jti, sub, tenantID, rec.expiry)
+			jti, sub, tenantID, rec.expiry); err != nil {
+			return fmt.Errorf("%w: %w", ErrBootstrapBindUnavailable, err)
+		}
 	}
+	r.sessions[jti] = rec
 	return nil
 }
 

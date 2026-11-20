@@ -16,6 +16,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -395,14 +396,21 @@ func (s *Service) authorizeRow(sess *authz.BootstrapSession, tenantID string) er
 }
 
 // bind records the exactly-once jti → tenants.id binding at first
-// create success (nil-registry safe).
+// create success (nil-registry safe). A durable-write failure is an
+// availability failure, not a caller fault: fail closed so a create
+// never returns 201 with a founder whose binding never landed.
 func (s *Service) bind(sess *authz.BootstrapSession, tenantID string) error {
 	if s.Registry == nil {
 		return nil
 	}
 	if err := s.Registry.BindTenant(sess.JTI, sess.Subject, tenantID); err != nil {
-		fmt.Printf("[DEBUG] bind err: %v\n", err)
-		return &JourneyError{Code: CodeForbidden, Message: "credential already bound to another tenant", HTTPStatus: 403}
+		if errors.Is(err, authz.ErrBootstrapBoundElsewhere) {
+			return &JourneyError{Code: CodeForbidden, Message: "credential already bound to another tenant", HTTPStatus: 403}
+		}
+		// ErrBootstrapBindUnavailable (and any other non-bound-elsewhere
+		// BindTenant failure) is our-side unavailability. Keep the DB
+		// cause server-side; the wire message stays safe.
+		return &JourneyError{Code: CodeBootstrapBindUnavailable, Message: "bootstrap credential binding unavailable", HTTPStatus: 503}
 	}
 	return nil
 }

@@ -39,6 +39,12 @@ const (
 	// refused, or the Stripe call failed). 503-class availability —
 	// never a fabricated success, never a guess.
 	CodePaymentBackendUnavailable = "payment_unavailable"
+	// CodeBootstrapBindUnavailable (TKT-316z fail-closed binding):
+	// the bootstrap credential's tenant binding could not be
+	// persisted. 503 availability class — CreateTenant must NOT
+	// succeed leaving a founder whose own-row PATCH denies 404.
+	// The DB cause is kept server-side, never surfaced on the wire.
+	CodeBootstrapBindUnavailable = "bootstrap_bind_unavailable"
 )
 
 // JourneyError is the service-layer failure: a stable Code, a human
