@@ -78,6 +78,13 @@ type SubscriptionPort interface {
 	// closed vocabulary. Unknown provider states are a deterministic
 	// error, never a fabricated port status.
 	SubscriptionStatus(ctx context.Context, req SubscriptionStatusRequest) (SubscriptionStatusResult, error)
+	// CreateUnactivatedSubscription creates the STRUCTURAL shell
+	// Subscription (ADR-027b D9/D10): the sellable Price resolves through
+	// the same seam, but there is NO default PaymentMethod and the
+	// subscription is created in the closed `incomplete` state — no
+	// charge, no entitlement. This is a distinct verb; CreateSubscription
+	// (the charged path) is never loosened to express a shell.
+	CreateUnactivatedSubscription(ctx context.Context, req CreateUnactivatedSubscriptionRequest) (CreateUnactivatedSubscriptionResult, error)
 }
 
 // CreateSubscriptionRequest carries the customer ref, the opaque plan
@@ -134,6 +141,23 @@ type SubscriptionStatusRequest struct {
 
 // SubscriptionStatusResult carries the opaque ref and mapped status.
 type SubscriptionStatusResult struct {
+	SubscriptionRef string
+	Status          string
+}
+
+// CreateUnactivatedSubscriptionRequest carries the customer ref, the
+// opaque plan cell (the tenant's `plan` value verbatim) and the
+// caller-minted key. There is NO PaymentMethodRef by construction —
+// the shell is deliberately unactivated (ADR-027b D9/D10).
+type CreateUnactivatedSubscriptionRequest struct {
+	CustomerRef    string
+	PlanKey        string
+	IdempotencyKey string
+}
+
+// CreateUnactivatedSubscriptionResult carries the opaque refs and the
+// mapped status (closed vocabulary — always `incomplete` for a shell).
+type CreateUnactivatedSubscriptionResult struct {
 	SubscriptionRef string
 	Status          string
 }
@@ -326,6 +350,58 @@ func (p *StripeSubscriptionPort) CreateSubscription(ctx context.Context, req Cre
 		return CreateSubscriptionResult{}, err
 	}
 	return CreateSubscriptionResult{SubscriptionRef: sub.ID, Status: status}, nil
+}
+
+// CreateUnactivatedSubscription creates the structural shell behind the
+// adapter. It resolves the sellable Price through the same seam as the
+// charged path, but sets NO default_payment_method and pins
+// `payment_behavior=allow_incomplete` so Stripe leaves the subscription
+// in `incomplete` — no charge, no entitlement (ADR-027b D1/D10). The
+// caller key rides request-level verbatim; a mapped state other than
+// `incomplete` is a deterministic refusal, never a disguised charge.
+func (p *StripeSubscriptionPort) CreateUnactivatedSubscription(ctx context.Context, req CreateUnactivatedSubscriptionRequest) (CreateUnactivatedSubscriptionResult, error) {
+	if err := RejectPAN(req.CustomerRef, req.PlanKey, req.IdempotencyKey); err != nil {
+		return CreateUnactivatedSubscriptionResult{}, err
+	}
+	customer := strings.TrimSpace(req.CustomerRef)
+	plan := strings.TrimSpace(req.PlanKey)
+	if customer == "" || plan == "" {
+		return CreateUnactivatedSubscriptionResult{}, errors.New("payments: missing customer or plan ref for shell subscription")
+	}
+	price, err := p.resolveSellablePrice(ctx, plan)
+	if err != nil {
+		return CreateUnactivatedSubscriptionResult{}, err
+	}
+	cparams := &stripe.SubscriptionCreateParams{
+		Customer:        stripe.String(customer),
+		Items:           []*stripe.SubscriptionCreateItemParams{{Price: stripe.String(price.ID)}},
+		PaymentBehavior: stripe.String("allow_incomplete"),
+	}
+	cparams.Params = p.apiParams(req.IdempotencyKey)
+	var sub *stripe.Subscription
+	err = p.policy.do(ctx, "shell_subscription_create", func(callCtx context.Context) error {
+		cparams.Context = callCtx
+		var e error
+		sub, e = p.client.V1Subscriptions.Create(callCtx, cparams)
+		return e
+	})
+	if err != nil {
+		if errors.Is(err, ErrCircuitOpen) {
+			return CreateUnactivatedSubscriptionResult{}, ErrCircuitOpen
+		}
+		return CreateUnactivatedSubscriptionResult{}, stripeCallError("create unactivated subscription", err)
+	}
+	status, err := mapSubscriptionStatus(string(sub.Status))
+	if err != nil {
+		return CreateUnactivatedSubscriptionResult{}, err
+	}
+	if status != SubscriptionIncomplete {
+		// The shell must be unactivated; any other mapped state is a
+		// deterministic refusal, never a charged subscription pretending
+		// to be a shell (ADR-027b D1/D5).
+		return CreateUnactivatedSubscriptionResult{}, errors.New("payments: shell subscription is not incomplete")
+	}
+	return CreateUnactivatedSubscriptionResult{SubscriptionRef: sub.ID, Status: status}, nil
 }
 
 // UpdateSubscriptionPlan swaps the attached Price for the resolved

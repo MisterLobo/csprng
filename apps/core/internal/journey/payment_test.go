@@ -19,9 +19,11 @@ type stubCredentialingPort struct {
 	getOrCreateCalls     []payments.GetOrCreateCustomerRequest
 	createSetupIntents   []payments.CreateSetupIntentRequest
 	saves                []payments.SavePaymentMethodRequest
+	shellCustomerCalls   []payments.CreateShellCustomerRequest
 	getOrCreateErr       error
 	createSetupIntentErr error
 	saveErr              error
+	shellCustomerErr     error
 	customerRef          string
 }
 
@@ -53,12 +55,23 @@ func (p *stubCredentialingPort) SavePaymentMethod(_ context.Context, req payment
 	return payments.SavePaymentMethodResult{PaymentMethodRef: req.PaymentMethodRef, CustomerRef: req.CustomerRef}, nil
 }
 
+func (p *stubCredentialingPort) CreateShellCustomer(_ context.Context, req payments.CreateShellCustomerRequest) (payments.CreateShellCustomerResult, error) {
+	p.shellCustomerCalls = append(p.shellCustomerCalls, req)
+	if p.shellCustomerErr != nil {
+		return payments.CreateShellCustomerResult{}, p.shellCustomerErr
+	}
+	return payments.CreateShellCustomerResult{CustomerRef: p.customerRef}, nil
+}
+
 // stubSubscriptionPort records calls and returns canned results.
 type stubSubscriptionPort struct {
-	creates   []payments.CreateSubscriptionRequest
-	swaps     []payments.UpdateSubscriptionPlanRequest
-	createErr error
-	swapErr   error
+	creates            []payments.CreateSubscriptionRequest
+	swaps              []payments.UpdateSubscriptionPlanRequest
+	unactivatedCreates []payments.CreateUnactivatedSubscriptionRequest
+	createErr          error
+	swapErr            error
+	unactivatedErr     error
+	unactivatedRef     string
 }
 
 func (p *stubSubscriptionPort) CreateSubscription(_ context.Context, req payments.CreateSubscriptionRequest) (payments.CreateSubscriptionResult, error) {
@@ -83,6 +96,37 @@ func (p *stubSubscriptionPort) CancelSubscription(_ context.Context, _ payments.
 
 func (p *stubSubscriptionPort) SubscriptionStatus(_ context.Context, _ payments.SubscriptionStatusRequest) (payments.SubscriptionStatusResult, error) {
 	return payments.SubscriptionStatusResult{SubscriptionRef: "sub_test_4242", Status: "active"}, nil
+}
+
+func (p *stubSubscriptionPort) CreateUnactivatedSubscription(_ context.Context, req payments.CreateUnactivatedSubscriptionRequest) (payments.CreateUnactivatedSubscriptionResult, error) {
+	p.unactivatedCreates = append(p.unactivatedCreates, req)
+	if p.unactivatedErr != nil {
+		return payments.CreateUnactivatedSubscriptionResult{}, p.unactivatedErr
+	}
+	ref := p.unactivatedRef
+	if ref == "" {
+		ref = "sub_shell_4242"
+	}
+	return payments.CreateUnactivatedSubscriptionResult{SubscriptionRef: ref, Status: payments.SubscriptionIncomplete}, nil
+}
+
+// stubInvoicePort records unpaid-invoice mint calls. No live wire.
+type stubInvoicePort struct {
+	calls []payments.CreateUnpaidInvoiceRequest
+	err   error
+	ref   string
+}
+
+func (p *stubInvoicePort) CreateUnpaidInvoice(_ context.Context, req payments.CreateUnpaidInvoiceRequest) (payments.CreateUnpaidInvoiceResult, error) {
+	p.calls = append(p.calls, req)
+	if p.err != nil {
+		return payments.CreateUnpaidInvoiceResult{}, p.err
+	}
+	ref := p.ref
+	if ref == "" {
+		ref = "in_shell_4242"
+	}
+	return payments.CreateUnpaidInvoiceResult{InvoiceRef: ref, Status: payments.InvoiceUnpaid}, nil
 }
 
 type paymentFixture struct {

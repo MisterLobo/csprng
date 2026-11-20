@@ -135,18 +135,19 @@ func TestOrdinarySaaSPlanConfirmRefusalMatrix(t *testing.T) {
 }
 
 func TestOrdinarySaaSPlanConfirmNoAnchorRefuses(t *testing.T) {
+	// TKT-316z: the shell mint now guarantees an anchor before
+	// ConfirmPlan runs, so the no-anchor case is exercised directly at
+	// the binding seam (not through PatchTenant, which always mints).
 	f := newFixture()
 	id := createWizard(t, f, "saas-no-anchor")
-	f.svc.PlanConfirm = OrdinarySaaSPlanConfirm{
+	// Deliberately leave row.SubscriptionID nil — no shell was minted.
+	verdict := OrdinarySaaSPlanConfirm{
 		Tenants:       f.tn,
 		Subscriptions: &stubConfirmSubscription{status: payments.SubscriptionActive},
 		Prices:        stubPriceResolver{},
-	}
-	plan := "Pro"
-	_, err := f.svc.PatchTenant(context.Background(), boundSess(id), "saas-no-anchor",
-		PatchTenantInput{PatchTenantRequest: PatchTenantRequest{Plan: &plan}})
-	if code, status := codeOf(err); code != CodePlanConfirmRefused || status != 422 {
-		t.Fatalf("code=%s status=%d, want plan_confirm_refused/422 (no anchor ⇒ no corroboration)", code, status)
+	}.ConfirmPlan(context.Background(), id, "Pro")
+	if verdict != PlanConfirmRefusedSanityUndecidable {
+		t.Fatalf("verdict = %s, want refused_sanity_undecidable (no anchor ⇒ no corroboration)", verdict)
 	}
 }
 

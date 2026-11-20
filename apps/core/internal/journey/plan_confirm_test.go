@@ -99,8 +99,10 @@ func TestPlanConfirmAcceptedWritesRecordAndAudits(t *testing.T) {
 		t.Fatalf("actor = %+v, want ActorTypeUser", rows[0].Actor)
 	}
 	// Mask-only: the projection carries presence only, never the id.
-	if d.SubscriptionPresent {
-		t.Fatal("subscription_present = true with no Subscription attached")
+	// TKT-316z: the structural shell mint now anchors the row, so the
+	// presence bit is true — the raw subscription ref still never crosses.
+	if !d.SubscriptionPresent {
+		t.Fatal("subscription_present = false after the structural shell mint")
 	}
 	md := planAuditMetadata(d.Slug, d.ID, planKeyForAudit("Pro"), "accepted", "")
 	assertMaskOnlyMetadata(t, md)

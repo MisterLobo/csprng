@@ -139,8 +139,8 @@ func TestAssemblePlatformStripeWireRequestDevVenueFeedsWireStripe(t *testing.T) 
 	if wired.Tenant != nil {
 		t.Fatal("platform-standalone pass must not construct a tenant leg")
 	}
-	if wired.Platform == nil || wired.PlatformCredentialing == nil || wired.PlatformSubscriptions == nil {
-		t.Fatal("platform leg must carry the deposit, credentialing and subscription ports")
+	if wired.Platform == nil || wired.PlatformCredentialing == nil || wired.PlatformSubscriptions == nil || wired.PlatformInvoices == nil {
+		t.Fatal("platform leg must carry the deposit, credentialing, subscription and invoice ports")
 	}
 	if wired.RefundBridge == nil {
 		t.Fatal("unlocked construction carries the deterministic-refusal bridge")

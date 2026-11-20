@@ -177,6 +177,11 @@ type Service struct {
 	// back from the tenant record — never from the client. nil fails
 	// the save leg closed (the pm is still stored; no charge fires).
 	Subscriptions payments.SubscriptionPort
+	// Invoices carries the unpaid first-invoice surface of the SaaS
+	// structural shell (ADR-027b D9). nil fails the shell mint closed —
+	// the honest backend-absent state; the composition root wires it
+	// beside Payment/Subscriptions (stripe_wiring.go).
+	Invoices payments.InvoicePort
 }
 
 // decryptEmail resolves ciphertext through the L3 `pii-email` Transit
@@ -299,6 +304,16 @@ func (s *Service) admitPlanConfirm(ctx context.Context, t *Tenant, sess *authz.B
 			}
 		}
 		return err // frozen validation_failed shape; wire unchanged
+	}
+	if err := s.mintStructuralShell(ctx, t, plan); err != nil {
+		// The structural shell (email-less Customer + unactivated
+		// Subscription + unpaid Invoice) must exist before the verdict:
+		// ConfirmPlan reads the anchored ref from this row. A mint or
+		// row-write failure refuses here, audit-first and fail-closed
+		// (ADR-027b D1/D3/D11/D17) — no charge, no entitlement, no
+		// half-written row. Port errors carry opaque refs only; the
+		// refusal class is the catch-all undecidable class.
+		return refuse("sanity_undecidable")
 	}
 	seam := s.PlanConfirm
 	if seam == nil {

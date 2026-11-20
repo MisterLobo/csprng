@@ -48,6 +48,10 @@ func (p *stubCredentialingPort) SavePaymentMethod(_ context.Context, req payment
 	return payments.SavePaymentMethodResult{PaymentMethodRef: req.PaymentMethodRef, CustomerRef: req.CustomerRef}, nil
 }
 
+func (p *stubCredentialingPort) CreateShellCustomer(_ context.Context, req payments.CreateShellCustomerRequest) (payments.CreateShellCustomerResult, error) {
+	return payments.CreateShellCustomerResult{CustomerRef: "cus_grpc_shell_4242"}, nil
+}
+
 // stubSubscriptionPort records fire calls against the plan cell.
 type stubSubscriptionPort struct {
 	creates []payments.CreateSubscriptionRequest
@@ -70,6 +74,17 @@ func (p *stubSubscriptionPort) CancelSubscription(_ context.Context, _ payments.
 
 func (p *stubSubscriptionPort) SubscriptionStatus(_ context.Context, _ payments.SubscriptionStatusRequest) (payments.SubscriptionStatusResult, error) {
 	return payments.SubscriptionStatusResult{SubscriptionRef: "sub_grpc_4242", Status: "active"}, nil
+}
+
+func (p *stubSubscriptionPort) CreateUnactivatedSubscription(_ context.Context, req payments.CreateUnactivatedSubscriptionRequest) (payments.CreateUnactivatedSubscriptionResult, error) {
+	return payments.CreateUnactivatedSubscriptionResult{SubscriptionRef: "sub_grpc_shell_4242", Status: payments.SubscriptionIncomplete}, nil
+}
+
+// stubInvoicePort is the unpaid first-invoice double for shell minting.
+type stubInvoicePort struct{}
+
+func (p *stubInvoicePort) CreateUnpaidInvoice(_ context.Context, req payments.CreateUnpaidInvoiceRequest) (payments.CreateUnpaidInvoiceResult, error) {
+	return payments.CreateUnpaidInvoiceResult{InvoiceRef: "in_grpc_shell_4242", Status: payments.InvoiceUnpaid}, nil
 }
 
 // paymentAssertionFx is a journey fixture wired for the tenant-admin
@@ -110,6 +125,7 @@ func newPaymentAssertionFx(t *testing.T) *paymentAssertionFx {
 		Provisioner:   &journey.NoopProvisionStarter{},
 		Payment:       fx.pay,
 		Subscriptions: fx.sub,
+		Invoices:      &stubInvoicePort{},
 		Cfg: journey.Config{
 			Now:      func() time.Time { return now },
 			NewID:    func() string { fx.n++; return uuid.NewString() },

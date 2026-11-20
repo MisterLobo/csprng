@@ -53,6 +53,13 @@ type CredentialingPort interface {
 	// customer. The attach is idempotent at Stripe; a same-customer
 	// re-attach of an attached pm is the replay shape.
 	SavePaymentMethod(ctx context.Context, req SavePaymentMethodRequest) (SavePaymentMethodResult, error)
+	// CreateShellCustomer mints (or resolves) the email-less structural
+	// Customer for the SaaS-lane shell (ADR-027b D9/D15/D16): tenant-id
+	// metadata only — no email, no payment method, no shipping, no
+	// address. The email is attached later at the FA payment step, a
+	// deferred act (D15/D16), never here. Replay-safe by tenant-id
+	// search and the caller-minted key.
+	CreateShellCustomer(ctx context.Context, req CreateShellCustomerRequest) (CreateShellCustomerResult, error)
 }
 
 // GetOrCreateCustomerRequest keys the get-or-create to the canonical
@@ -99,6 +106,20 @@ type SavePaymentMethodRequest struct {
 type SavePaymentMethodResult struct {
 	PaymentMethodRef string
 	CustomerRef      string
+}
+
+// CreateShellCustomerRequest carries only the canonical tenant anchor
+// and the caller-minted idempotency key. There is deliberately NO email
+// field (ADR-027b D16) — the Customer is email-less at mint; the email
+// enters later on the FA payment step under a separate ruling.
+type CreateShellCustomerRequest struct {
+	TenantID       string
+	IdempotencyKey string
+}
+
+// CreateShellCustomerResult carries the opaque customer ref only.
+type CreateShellCustomerResult struct {
+	CustomerRef string
 }
 
 // StripeCredentialingPort is the Stripe-backed CredentialingPort — a
@@ -336,4 +357,23 @@ func (p *StripeCredentialingPort) SavePaymentMethod(ctx context.Context, req Sav
 		PaymentMethodRef: pm,
 		CustomerRef:      customer,
 	}, nil
+}
+
+// CreateShellCustomer mints the email-less structural Customer behind
+// the adapter. It IS the tenant-anchored Stripe Customer (tenant-id
+// metadata only, no email/PM/shipping/address): the shared get-or-create
+// path already carries exactly the D9/D15/D16 shape, the caller key
+// request-level, the tenant-id search for replay reuse and the closed
+// custody/error posture. Reusing it keeps ONE customer-create path —
+// the shared spine is never forked (ADR-047 D2). No email parameter
+// exists at this verb (D16), and nothing here logs an identifier.
+func (p *StripeCredentialingPort) CreateShellCustomer(ctx context.Context, req CreateShellCustomerRequest) (CreateShellCustomerResult, error) {
+	got, err := p.GetOrCreateCustomer(ctx, GetOrCreateCustomerRequest{
+		TenantID:       req.TenantID,
+		IdempotencyKey: req.IdempotencyKey,
+	})
+	if err != nil {
+		return CreateShellCustomerResult{}, err
+	}
+	return CreateShellCustomerResult{CustomerRef: got.CustomerRef}, nil
 }

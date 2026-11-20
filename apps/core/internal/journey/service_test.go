@@ -60,6 +60,13 @@ func newFixture() *testFixture {
 		// stay meaningful; confirm-seam-specific tests inject their own.
 		PlanConfirm: stubPlanConfirmSeam{verdict: PlanConfirmAccepted},
 		PlanAudit:   newCaptureConfirmAudit(),
+		// TKT-316z: the shared fixture wires the structural shell-mint
+		// legs so plan-carrying PATCHes exercise the real mint path
+		// against in-memory stubs (no live Stripe). Confirm-specific
+		// tests may inject their own failures (see shell_mint_test.go).
+		Payment:       newStubCredentialingPort(),
+		Subscriptions: &stubSubscriptionPort{},
+		Invoices:      &stubInvoicePort{},
 	}
 	return f
 }

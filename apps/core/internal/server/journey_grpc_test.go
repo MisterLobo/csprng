@@ -80,8 +80,11 @@ func newJourneyFx() *journeyFx {
 			NewID:    func() string { fx.n++; return uuid.NewString() },
 			NewToken: func() (string, error) { return "journey-test-token", nil },
 		},
-		PlanConfirm: acceptPlanSeam{},
-		PlanAudit:   &capturePlanAudit{},
+		PlanConfirm:   acceptPlanSeam{},
+		PlanAudit:     &capturePlanAudit{},
+		Payment:       &stubCredentialingPort{},
+		Subscriptions: &stubSubscriptionPort{},
+		Invoices:      &stubInvoicePort{},
 	}
 	fx.srv = &JourneyGRPCServer{Svc: fx.svc, Bootstrap: fx.cfg}
 	return fx
