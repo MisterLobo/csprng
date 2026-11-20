@@ -41,12 +41,21 @@ import (
 type fakeMintDB struct {
 	usersByTag map[string]string
 	usersByID  map[string]string
+	sessions   map[string]bootstrapSessionRow
+	execErr    error
+}
+
+type bootstrapSessionRow struct {
+	jti    string
+	sub    string
+	expiry int64
 }
 
 func newFakeMintDB() *fakeMintDB {
 	return &fakeMintDB{
 		usersByTag: map[string]string{},
 		usersByID:  map[string]string{},
+		sessions:   map[string]bootstrapSessionRow{},
 	}
 }
 
@@ -82,6 +91,18 @@ func (f *fakeMintDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Ro
 }
 
 func (f *fakeMintDB) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if f.execErr != nil {
+		return pgconn.CommandTag{}, f.execErr
+	}
+	if sql == authz.UpsertBootstrapSessionSQL {
+		if len(args) != 4 {
+			return pgconn.CommandTag{}, fmt.Errorf("fakeMintDB: upsert args = %d, want 4", len(args))
+		}
+		f.sessions[args[0].(string)] = bootstrapSessionRow{
+			jti: args[0].(string), sub: args[1].(string), expiry: args[3].(int64),
+		}
+		return pgconn.CommandTag{}, nil
+	}
 	return pgconn.CommandTag{}, fmt.Errorf("fakeMintDB: unexpected exec %q", sql)
 }
 
@@ -431,5 +452,40 @@ func TestMintBootstrapProductionRefusal(t *testing.T) {
 	}
 	if strings.Contains(stdout, "token=") {
 		t.Error("stdout carries a token on production refusal")
+	}
+}
+
+// TestMintBootstrapPersistsSessionRow — the jti printed to the operator
+// must already exist in bootstrap_sessions at mint time (own-row
+// PATCH/GET cannot bind an untracked jti; uniform 404 otherwise).
+func TestMintBootstrapPersistsSessionRow(t *testing.T) {
+	fx := newMintTransitFixture(t)
+	db := newFakeMintDB()
+	uid := uuid.NewString()
+	db.seedUser(uid, "")
+	res, err := mintWithFixture(t, fx, db, mintOpts("", uid, time.Hour))
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	row, ok := db.sessions[res.JTI]
+	if !ok {
+		t.Fatalf("minted jti %s has no bootstrap_sessions row", res.JTI)
+	}
+	if row.sub != uid || row.expiry != res.Expiry {
+		t.Errorf("row = %+v, want sub %s and expiry %d", row, uid, res.Expiry)
+	}
+}
+
+// TestMintBootstrapFailsClosedIfSessionRowCannotBeWritten — a
+// credential must never be printed if its session row is unwritable.
+func TestMintBootstrapFailsClosedIfSessionRowCannotBeWritten(t *testing.T) {
+	fx := newMintTransitFixture(t)
+	db := newFakeMintDB()
+	db.execErr = errors.New("injected write fault")
+	uid := uuid.NewString()
+	db.seedUser(uid, "")
+	_, err := mintWithFixture(t, fx, db, mintOpts("", uid, time.Hour))
+	if err == nil || !strings.Contains(err.Error(), "register session row") {
+		t.Fatalf("err = %v, want register-session-row failure", err)
 	}
 }

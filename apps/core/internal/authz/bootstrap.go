@@ -615,6 +615,36 @@ func (r *BootstrapRegistry) sessionTTL() time.Duration {
 	return BootstrapSessionTTL
 }
 
+// UpsertBootstrapSessionSQL is the single write shape for a
+// bootstrap session row, shared by BootstrapRegistry.Track (in-server
+// mint via AuthService.MintBootstrapCredential) and the operator
+// `admin b1 mint-bootstrap` CLI (DB-direct, same table). One carrier:
+// drift between the two mint paths is the defect this helper closes.
+// $3 empty means "preserve the existing bound_tenant" (Track at mint
+// never overwrites a binding); a non-empty $3 is the tenant being
+// bound (BindTenant at first create).
+const UpsertBootstrapSessionSQL = `INSERT INTO public.bootstrap_sessions (jti, sub, bound_tenant, revoked, expiry)
+VALUES ($1, $2, NULLIF($3, ''), false, $4)
+ON CONFLICT (jti) DO UPDATE SET
+  sub = EXCLUDED.sub,
+  bound_tenant = COALESCE(EXCLUDED.bound_tenant, public.bootstrap_sessions.bound_tenant),
+  revoked = EXCLUDED.revoked,
+  expiry = EXCLUDED.expiry`
+
+// UpsertBootstrapSession writes one row through UpsertBootstrapSessionSQL.
+// exec is the caller's Exec seam: *bun.DB supplies
+// `db.ExecContext`, the CLI's b1DB (pgx.Conn) supplies `db.Exec`.
+// The driver result type is intentionally discarded: the write
+// either errors or lands. boundTenant == "" preserves any existing
+// binding (mint); a UUID writes it.
+func UpsertBootstrapSession(ctx context.Context, exec func(context.Context, string, ...any) (any, error), jti, sub, boundTenant string, expiry int64) error {
+	if exec == nil {
+		return ErrBootstrapUnavailable
+	}
+	_, err := exec(ctx, UpsertBootstrapSessionSQL, jti, sub, boundTenant, expiry)
+	return err
+}
+
 // Track registers jti→sub at mint time so the later binding and
 // revocation have a record to act on. Unknown jtis still validate
 // by signature (the HMAC is the authority — only Core can mint),
@@ -641,9 +671,11 @@ func (r *BootstrapRegistry) Track(jti, sub string, expiryUnix int64) {
 	}
 	r.sessions[jti] = rec
 	if r.db != nil {
-		_, _ = r.db.NewInsert().Model(&models.BootstrapRecordBun{
-			JTI: jti, Sub: sub, BoundTenant: "", Revoked: false, Expiry: expiryUnix,
-		}).On("CONFLICT (jti) DO UPDATE SET sub = EXCLUDED.sub, expiry = EXCLUDED.expiry, revoked = EXCLUDED.revoked").Exec(context.Background())
+		_ = UpsertBootstrapSession(context.Background(),
+			func(ctx context.Context, q string, args ...any) (any, error) {
+				return r.db.ExecContext(ctx, q, args...)
+			},
+			jti, sub, "", expiryUnix)
 	}
 }
 
@@ -695,9 +727,11 @@ func (r *BootstrapRegistry) BindTenant(jti, sub, tenantID string) error {
 	}
 	r.sessions[jti] = rec
 	if r.db != nil {
-		_, _ = r.db.NewInsert().Model(&models.BootstrapRecordBun{
-			JTI: jti, Sub: sub, BoundTenant: tenantID, Revoked: false, Expiry: rec.expiry,
-		}).On("CONFLICT (jti) DO UPDATE SET sub = EXCLUDED.sub, bound_tenant = EXCLUDED.bound_tenant, revoked = EXCLUDED.revoked, expiry = EXCLUDED.expiry").Exec(context.Background())
+		_ = UpsertBootstrapSession(context.Background(),
+			func(ctx context.Context, q string, args ...any) (any, error) {
+				return r.db.ExecContext(ctx, q, args...)
+			},
+			jti, sub, tenantID, rec.expiry)
 	}
 	return nil
 }

@@ -203,6 +203,15 @@ func mintBootstrap(ctx context.Context, db b1DB, opts mintBootstrapOptions, blin
 	if err != nil {
 		return mintBootstrapResult{}, err
 	}
+	// Register the jti at mint time. Fail closed: a credential printed
+	// without its row validates by signature but cannot bind to a
+	// tenant, so the walk refuses every own-row leg with the uniform
+	// class (the observed PATCH /billing 404).
+	if err := authz.UpsertBootstrapSession(ctx,
+		func(ctx context.Context, q string, args ...any) (any, error) { return db.Exec(ctx, q, args...) },
+		jti, sub, "", exp); err != nil {
+		return mintBootstrapResult{}, fmt.Errorf("mint-bootstrap: register session row: %w", err)
+	}
 	return mintBootstrapResult{Token: token, JTI: jti, Sub: sub, Expiry: exp}, nil
 }
 
