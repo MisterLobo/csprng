@@ -82,6 +82,6 @@ After the fix lands, the operator re-runs the walk's `CreateTenant` against the 
 | ---- | ----- | ------------- | ------------- |
 | (pending) | backend-testing | QA gate: scoped `go test` + coverage | (pending) |
 | (pending) | QA | Static gate: `go vet` + staticcheck SA1019 | (pending) |
-| (pending) | backend-lead | Code review (QA stage) — grade A floor | (pending) |
+| 2026-11-21 | backend-lead | Code review — grade A (fix 6f3759ae5) | PASS — grade A; 7/7 criteria A; fail-closed preserved, CLI path unchanged, symptom-patch check clean; evidence in review verdict |
 | (pending) | devops-qa | Doc-integrity gate (FINAL, read-only) | (pending) |
 | (pending) | backend-lead | Close verdict + commits | (pending) |
