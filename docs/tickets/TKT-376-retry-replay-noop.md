@@ -1,0 +1,81 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: TKT-376 — Fix retry idempotency replay pinning stuck rows to a no-op
+
+- **Type:** bugfix
+- **Priority:** P0
+- **Tags:** backend, dx
+- **Status:** open
+- **Responsible agent:** backend-dev (dispatch pointer)
+- **Agents (lifecycle):** Supervisor (author/cutter); (pending) backend-dev (implementation); (pending) backend-testing; (pending) backend-lead (QA review); (pending) backend-lead (closer)
+- **Created:** 2026-11-21
+- **Linked sessions:** `docs/sessions/2026-11-21.md`
+
+## Goal
+
+A `/retry` on a `provisioning_failed` tenant actually re-drives provisioning, even when the client reuses the same idempotency key from a previous failed attempt. The exactly-once guarantee (no double provisioning) is preserved by the Temporal workflow-ID dedup, not defeated by a stale replayed `202`.
+
+## Reproduction (expected vs actual, where)
+
+- **Where:** live walk, `POST /v1/tenants/{slug}/retry` with the stable key from `apps/admin/src/lib/tenant-journey/wizard-state.ts:69` (`stableIdempotencyKey(slug,'retry')`), against tenant `c03f9bc3-c24d-4e90-bf89-5bc6766baac4` (slug `eeeeeeeeeeee`, status `provisioning_failed`).
+- **Steps:** (1) tenant reaches `provisioning_failed`; (2) user clicks Retry (stable key reused); (3) observe row + workflows.
+- **Expected:** row transitions `provisioning_failed → provisioning`, a fresh `TenantProvisioning` workflow starts, row settles `active`.
+- **Actual:** row stays `provisioning_failed`; no new provisioning workflow; the stored `retry:` idempotency record (`op=retry:c03f9bc3-… key=bb8e3dbd-… status=202`, created 17:50:01Z) is replayed as a cached `200` on every subsequent click.
+
+## Root cause (verified)
+
+- `RetryTenant` (`apps/core/internal/journey/service.go:881`) calls `replay(ctx, op, idemKey, &replayed)` at `:899` and, on a hit, returns the cached body at `:901` **before the status switch, the lifecycle transition, or `StartProvisioning`**.
+- On the *first* retry (17:50) the lifecycle edge `provisioning_failed → provisioning` did apply (workflow `tenant-lifecycle-c03f9bc3-…` result confirmed), but provisioning could not start (the then-live core predated TKT-375's ID fix), so the compensation returned the row to `provisioning_failed` and `RetryTenant` still stored a `202` outcome at `:929`.
+- The admin page reuses the same key (`stableIdempotencyKey` returns an existing key for slug+operation, `wizard-state.ts:69-86`), so every later retry replays that stale `202` → no-op. The row is permanently pinned to `provisioning_failed` through the UI.
+- Exactly-once is already carried by the Temporal workflow-ID dedup (TKT-375: `tenant-provision-<id>` with `ALLOW_DUPLICATE_FAILED_ONLY`); the request-level idempotency record is a second guard whose stale `202` actively blocks recovery.
+
+## Scope
+
+- In scope:
+  - Decide and implement the retry-idempotency semantics so a stale `202` from a failed attempt cannot pin a `provisioning_failed` row. Verify the fix against the exactly-once contract (TKT-080, TKT-049) — do not invent a new contract silently; if the ruling is ambiguous, record it in the decision log and prefer the smallest change that preserves exactly-once.
+  - The same stale-`202` analysis applies to `CompleteTenant` (`:836`) and the `202` branch at `:875` — evaluate symmetry and fix consistently if the same no-op can strand a `wizard_in_progress`/`provisioning` row.
+  - Unit tests for the replay-after-failure case (negative path): a stored `202` must not short-circuit a `RetryTenant` when the row is `provisioning_failed` and no provisioning run is active.
+- Out of scope / non-goals:
+  - No change to the Temporal workflow-ID scheme (TKT-375) or the D2 transition table.
+  - No change to the wire vocabulary / HTTP statuses (still 202 on accepted retry, 409 on invalid-from status).
+  - No live-state mutation (clearing `c03f9bc3`'s idempotency record or row) — operator action, recorded separately.
+  - No change to the client's stable-key helper unless the ruling requires it (server-side fix preferred so the invariant lives in one place).
+
+## Implementation details
+
+- Candidate fix shapes (choose with reasoning; record the ruling):
+  1. **Server, status-aware replay:** in `RetryTenant`, before honoring a replay hit, check whether a provisioning workflow is actually active for the tenant (via the same visibility/seam used elsewhere) — if none and the row is `provisioning_failed`, treat the cached `202` as stale and re-drive (delete/ignore that outcome). Most correct; needs a visibility seam call.
+  2. **Server, don't store a terminal replayable 202 on retry start:** store the retry outcome only when provisioning settles (or not at all — Temporal ID dedup is the exactly-once carrier). Smallest; verify double-submit can't double-provision (Temporal dedup covers it) and that the admin's double-submit guard still behaves.
+  3. **Client, rotate the retry key after a failed attempt:** clear/rotate the `retry` key in `wizard-state.ts` when a failure is observed. Fragile if the server still replays; prefer a server-side fix.
+- Wherever the fix lands, add a test that reproduces the exact sequence: store a `202` for `retry:<id>`, put the row at `provisioning_failed`, call `RetryTenant` with the same key, assert the transition + `StartProvisioning` are invoked (not replayed). Use the existing idem fake in the journey test fixtures.
+- Do NOT change `replay()`'s behavior for genuinely idempotent replays (double-submit of an in-flight request must still return the cached body).
+
+## Acceptance criteria
+
+- [ ] **AC1 — stale 202 does not pin retry.** New negative-path test PASS: stored `retry:` `202` + row `provisioning_failed` + same key ⇒ `RetryTenant` re-drives (lifecycle edge + `StartProvisioning` invoked), not cached replay. Bar: `go test ./internal/journey/ -run '^TestRetryReplaysStale202$' -count=1 -v` → PASS (or the implemented test name, recorded here).
+- [ ] **AC2 — genuine double-submit still replayed.** Test PASS: two `RetryTenant` calls with same key while the first is in-flight ⇒ second returns cached body, no second provisioning start (exactly-once preserved).
+- [ ] **AC3 — no double provisioning.** Temporal workflow-ID dedup still prevents two live `TenantProvisioning` runs for one tenant (existing dedup tests PASS).
+- [ ] **AC4 — complete symmetry resolved.** Record whether `CompleteTenant`'s `202` has the same problem and either fix it or record why it cannot strand a row.
+- [ ] **AC5 — no regressions.** 13/13 368a + 11/11 368g named fixtures PASS; journey + authz scoped tests PASS; `go build ./...`, `go vet ./...`, `go tool staticcheck -checks SA1019 ./internal/journey/...`, `go build -tags devfake ./...` exit 0; gofmt clean.
+- [ ] **AC6 — doc integrity.** `node scripts/gate-doc-integrity.mjs` REGRESSION=0; stamp gates PASS.
+
+## Verification
+
+Observe that a fresh `RetryTenant` with a previously-used key transitions a `provisioning_failed` row (test fixture, not live state). Record the exactly-once contract ruling with evidence from TKT-080/TKT-049 in the decision log. Foreign dirty paths (`service.go:442` diagnostic, `payment.go`, `plan_confirm_saas.go`) are NOT yours — do not stage or revert them; note: this ticket's production fix may legitimately touch `service.go` (where `RetryTenant`/`replay` live) — if so, stage ONLY your hunks with `git add -p`, excluding the `:442` diagnostic.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected |
+| ---- | -------- | --------- | --------------------- |
+| 2026-11-21 | Cut as a server-side idempotency-semantics bugfix | The replayed 202 is a stale accepted-start receipt; exactly-once is already carried by Temporal workflow-ID dedup, so the replay record is a redundant guard that blocks recovery. A server fix keeps the invariant in one place. | Client-only key rotation (fragile; server still replays); clearing the record via operator SQL (one-off, doesn't fix the product); reverting idempotency entirely (breaks double-submit protection). |
+| 2026-11-21 | P0 — walk blocker | The live walk cannot be completed: the stuck row is unrecoverable through the UI because every retry replays a no-op. | Lower priority (the user's end-to-end walk is blocked). |
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| (pending) | backend-testing | QA gate: scoped `go test` + coverage | (pending) |
+| (pending) | QA | Static gate: `go vet` + staticcheck SA1019 | (pending) |
+| (pending) | backend-lead | Code review (QA stage) — grade A floor | (pending) |
+| (pending) | devops-qa | Doc-integrity gate (FINAL, read-only) | (pending) |
+| (pending) | backend-lead | Close verdict + commits | (pending) |
