@@ -3,10 +3,12 @@
 // This is the authoritative edge set the Temporal carrier commits. It is the
 // accepted 14-row ADR-049a D2-R2 table (not the 19-row ADR-049 cut history).
 // Every row carries its mask-only audit class and its handler disposition:
-// rows 2/3/4/5 have a landed workflow handler; rows 1 and 6-14 are DECLARED
-// but gated (no handler lands until their named prerequisite lands), so the
-// workflow refuses them fail-closed with 409 invalid_transition, one refusal
-// audit row and zero status writes.
+// rows 2/3/4/5 (HEAD-frozen onboarding) and row 6 (provisioning completion,
+// TKT-380 — applied in-process at the invite step via the lifecycle seam) have
+// a landed handler; rows 1 and 7-14 are DECLARED but gated (no handler lands
+// until their named prerequisite lands), so the workflow refuses them
+// fail-closed with 409 invalid_transition, one refusal audit row and zero
+// status writes.
 //
 // The exact table is contract: TestD2TransitionTableEqualSet pins it.
 package journey
@@ -36,20 +38,20 @@ type D2Edge struct {
 // D2R2Table is the accepted ADR-049a D2-R2 table, by edge and class. Row
 // numbers are the contiguous D2-R2 numbers, not parent ADR-049 numbers.
 var D2R2Table = []D2Edge{
-	{1, StatusPending, StatusWizardInProgress, ClassFirstSave, true},                // first save / step-1 (gated: mint carrier)
-	{2, StatusWizardInProgress, StatusProvisioning, ClassWizardCompletion, false},   // HEAD-frozen /complete ride
-	{3, StatusWizardInProgress, StatusAbandoned, ClassWizardAbandoned, false},       // HEAD-frozen reap
-	{4, StatusProvisioning, StatusProvisioningFailed, ClassProvisionFailed, false},  // HEAD-frozen provisioning fail
-	{5, StatusProvisioningFailed, StatusProvisioning, ClassProvisionRetry, false},   // HEAD-frozen retry re-entry
-	{6, StatusProvisioning, StatusPendingAccept, ClassProvisioningCompletion, true}, // provisioning completion
-	{7, StatusPendingAccept, StatusWaitForPayment, ClassAcceptFact, true},           // invite-accept fact
-	{8, StatusWaitForPayment, StatusWizardInProgress, ClassPaymentCaptured, true},   // phase-2 payment captured
-	{9, StatusWaitForPayment, StatusPaymentFailed, ClassPaymentAttemptFailed, true}, // attempt made and failed
-	{10, StatusWaitForPayment, StatusPastDue, ClassPaymentNoAttempt, true},          // NO attempt made (D9/D13)
-	{11, StatusPaymentFailed, StatusWizardInProgress, ClassPaymentCaptured, true},   // payment after failed attempt
-	{12, StatusPaymentFailed, StatusPastDue, ClassPaymentAttemptsExhausted, true},   // dunning exhaustion
-	{13, StatusPastDue, StatusSuspended, ClassTThirtySweep, true},                   // T+30 sweep only
-	{14, StatusPastDue, StatusWizardInProgress, ClassFirstInvoicePaid, true},        // first invoice paid (confirm fact)
+	{1, StatusPending, StatusWizardInProgress, ClassFirstSave, true},                 // first save / step-1 (gated: mint carrier)
+	{2, StatusWizardInProgress, StatusProvisioning, ClassWizardCompletion, false},    // HEAD-frozen /complete ride
+	{3, StatusWizardInProgress, StatusAbandoned, ClassWizardAbandoned, false},        // HEAD-frozen reap
+	{4, StatusProvisioning, StatusProvisioningFailed, ClassProvisionFailed, false},   // HEAD-frozen provisioning fail
+	{5, StatusProvisioningFailed, StatusProvisioning, ClassProvisionRetry, false},    // HEAD-frozen retry re-entry
+	{6, StatusProvisioning, StatusPendingAccept, ClassProvisioningCompletion, false}, // provisioning completion
+	{7, StatusPendingAccept, StatusWaitForPayment, ClassAcceptFact, true},            // invite-accept fact
+	{8, StatusWaitForPayment, StatusWizardInProgress, ClassPaymentCaptured, true},    // phase-2 payment captured
+	{9, StatusWaitForPayment, StatusPaymentFailed, ClassPaymentAttemptFailed, true},  // attempt made and failed
+	{10, StatusWaitForPayment, StatusPastDue, ClassPaymentNoAttempt, true},           // NO attempt made (D9/D13)
+	{11, StatusPaymentFailed, StatusWizardInProgress, ClassPaymentCaptured, true},    // payment after failed attempt
+	{12, StatusPaymentFailed, StatusPastDue, ClassPaymentAttemptsExhausted, true},    // dunning exhaustion
+	{13, StatusPastDue, StatusSuspended, ClassTThirtySweep, true},                    // T+30 sweep only
+	{14, StatusPastDue, StatusWizardInProgress, ClassFirstInvoicePaid, true},         // first invoice paid (confirm fact)
 }
 
 // d2EdgeKey is the canonical edge identity used by the equal-set and

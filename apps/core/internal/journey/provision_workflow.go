@@ -312,8 +312,8 @@ type WorkflowResult struct {
 	TenantID string
 	Slug     string
 	Steps    []StepResult
-	// Succeeded reports overall success (row left at `provisioning` at
-	// this HEAD — the gated pending_accept carrier is a separate slice).
+	// Succeeded reports overall success (the invite step writes the pinned
+	// Phase 1 terminal `pending_accept` via the lifecycle seam, TKT-380).
 	Succeeded bool
 }
 

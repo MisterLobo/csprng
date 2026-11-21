@@ -48,9 +48,12 @@ const ActivityApplyLifecycle = "ApplyLifecycleTransition"
 
 // ActivitySettleTenant is the final settle activity — the F3/AC24 carrier
 // ruling. It fires on BOTH legs (success and failure) after the orchestration
-// body returns, moving provisioning → active / provisioning_failed. Under the
-// in-process executor this landed via OnComplete; that goroutine hook does not
-// exist under Temporal, so the settle is an explicit final registered activity.
+// body returns. On failure it moves provisioning → provisioning_failed
+// fail-closed; on success it writes NO status (TKT-380: the invite step owns
+// the single success write, provisioning → pending_accept via the lifecycle
+// seam). Under the in-process executor this landed via OnComplete; that
+// goroutine hook does not exist under Temporal, so the settle is an explicit
+// final registered activity.
 const ActivitySettleTenant = "SettleTenant"
 
 // ProvisionEnvelope is the ONLY workflow input for the SDK path. It is a

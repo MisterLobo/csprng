@@ -10,8 +10,10 @@
 // open for Slice B:
 //
 //   - settle-back: executor OnComplete → SettleTenantRow moves the
-//     tenants row provisioning → active / provisioning_failed
-//     (WireProvisioning; redelivery-safe).
+//     tenants row provisioning → provisioning_failed on failure and writes
+//     NO status on success (TKT-380: the invite step owns the single success
+//     status write, provisioning → pending_accept via the lifecycle seam).
+//     Redelivery-safe.
 //   - status projection source: LiveProvisioningSteps answers the
 //     stepsForStatus PLACEHOLDER in service.go (workflow snapshot first,
 //     row-status fallback stays with the handler slice).
@@ -74,11 +76,14 @@ func (s *WorkflowProvisionStarter) StartProvisioning(ctx context.Context, tenant
 }
 
 // SettleTenantRow applies a terminal WorkflowResult to Slice A's
-// TenantStore: provisioning → active on success, provisioning →
-// provisioning_failed on failure. It is idempotent under redelivery: a
-// row that already left provisioning is left alone (the winner's state
-// stands) and reported as success. A missing row or store failure
-// returns an error for operator visibility (the run already settled —
+// TenantStore. On failure it writes provisioning → provisioning_failed
+// fail-closed (D2 row 4). On success it writes NO status: TKT-380 moves the
+// single success write (provisioning → pending_accept, through the ADR-049
+// lifecycle seam with a D9 receipt) to the invite step, so a legacy direct
+// `active` write can never mask the pinned Phase 1 terminal. It is idempotent
+// under redelivery: a row that already left provisioning is left alone (the
+// winner's state stands) and reported as success. A missing row or store
+// failure returns an error for operator visibility (the run already settled —
 // this never becomes a client 5xx).
 func SettleTenantRow(ctx context.Context, store TenantStore, in ProvisionWorkflowInput, res WorkflowResult, journeyAudit ...audit.AuditLogger) error {
 	if store == nil {
@@ -91,12 +96,14 @@ func SettleTenantRow(ctx context.Context, store TenantStore, in ProvisionWorkflo
 	if t.Status != StatusProvisioning {
 		return nil
 	}
-	prevStatus := t.Status
 	if res.Succeeded {
-		t.Status = StatusActive
-	} else {
-		t.Status = StatusProvisioningFailed
+		// TKT-380: exactly one success status writer — the invite step
+		// (Service.ApplyInviteFinalStatus) writes pending_accept via the
+		// lifecycle seam. Do not write any status here (never `active`).
+		return nil
 	}
+	prevStatus := t.Status
+	t.Status = StatusProvisioningFailed
 	t.UpdatedAt = time.Now()
 	if err := store.Update(ctx, t); err != nil {
 		return fmt.Errorf("settle tenant %s to %q: %w", in.TenantID, string(t.Status), err)

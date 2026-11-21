@@ -185,8 +185,10 @@ func TestD2TransitionTableEqualSet(t *testing.T) {
 		if !IsRegisteredTransitionClass(e.Class) {
 			t.Errorf("edge %q has unregistered class %q", key, e.Class)
 		}
-		// Phase 1 (HEAD-frozen onboarding) = D2-R2 rows 2,3,4,5.
-		wantGated := !(e.Row >= 2 && e.Row <= 5)
+		// Phase 1 = D2-R2 rows 2,3,4,5 (HEAD-frozen onboarding) + row 6
+		// (provisioning completion, un-gated by TKT-380 — the invite step
+		// applies it in-process through the lifecycle seam).
+		wantGated := !(e.Row >= 2 && e.Row <= 6)
 		if e.Gated != wantGated {
 			t.Errorf("row %d gated=%v, want %v", e.Row, e.Gated, wantGated)
 		}

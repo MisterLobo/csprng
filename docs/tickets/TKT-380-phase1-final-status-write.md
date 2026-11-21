@@ -65,6 +65,20 @@ Net: the expressibility landed (TKT-368b) but the runtime carrier for the Phase 
 
 Record the live `/complete` result: `temporal workflow describe` (row-6 lifecycle workflow) + tenant row `status == pending_accept` + `updated_at`. Foreign dirty paths are NOT yours — do not stage/revert.
 
+### Live-venue evidence (2026-11-21, backend-dev — in-module probe, real DB + real Temporal)
+
+Full HTTP `/complete` needs a bound bootstrap credential unavailable to this lane; the ticket's sanctioned fallback (smallest seam reaching the final write with a real store) was used. Temporary probe (`apps/core/cmd/tk380probe`, removed after use) drove two fresh UUIDs against DB `postgres://csprng@localhost:5432/csprng` and Temporal `127.0.0.1:7233 / csprng-onboarding`. Both rows are `pending_accept`; historical rows `c03f9bc3-…` / `ab0eb9c6-…` were read but never written.
+
+- Invite-step path (`Service.ApplyInviteFinalStatus` → in-process lifecycle seam over `s.Tenants`, fresh id `ac22c5ed-3634-4488-8b52-784888cae22f`):
+  `TK380_PROBE INVITE_STEP_INPROC {"status_after":"pending_accept","status_before":"provisioning","tenant_id":"ac22c5ed-3634-4488-8b52-784888cae22f","updated_at_advanced":true,"updated_at_after":"2026-11-21T10:49:59.087021+08:00","updated_at_before":"2026-11-21T10:49:59.058033+08:00","workflow_id":"tenant-provision-ac22c5ed-3634-4488-8b52-784888cae22f"}`
+  D9 receipt (verbatim stderr): `[journey] TKT-368g D9 receipt: action=tenant.status_transition tuple=map[class:provisioning_completion effect:pending_accept tenant_id:ac22c5ed-3634-4488-8b52-784888cae22f verdict=transitioned]`
+- Row-6 lifecycle workflow on real Temporal (fresh id `30626231-21c8-42d0-8b3c-c987f2a0be2a`):
+  `temporal workflow describe --address 127.0.0.1:7233 --namespace csprng-onboarding --workflow-id tenant-lifecycle-30626231-21c8-42d0-8b3c-c987f2a0be2a` → `WorkflowId tenant-lifecycle-30626231-21c8-42d0-8b3c-c987f2a0be2a`, `RunId cb2c8640-dcfe-42db-a5c0-aea59733ee1d`, `Status COMPLETED`; terminal envelope `{"Verdict":"transitioned","Code":"","From":"provisioning","To":"pending_accept"}`.
+- DB read-back (psql explicit-column query): `30626231-…|tk380-carrier-30626231|pending_accept|2026-11-21 02:49:59.326242+00` and `ac22c5ed-…|tk380-invite-ac22c5ed|pending_accept|2026-11-21 02:49:59.087021+00`.
+- Historical rows untouched (read-back): `c03f9bc3-…|provisioning_failed`, `ab0eb9c6-…|provisioning_failed`.
+
+AC6 evidence is therefore present for both the invite-step write and the row-6 lifecycle workflow appearance; AC checkboxes remain unticked pending the owning QA/lead gates.
+
 ## Decision log (reasoning required)
 
 | Date | Decision | Reasoning | Alternatives rejected |
@@ -72,6 +86,8 @@ Record the live `/complete` result: `temporal workflow describe` (row-6 lifecycl
 | 2026-11-21 | Invite step is the Phase 1 final status write; terminal `pending_accept` | User ruling; ADR-049 F-TOJ pins Phase 1 end at `pending_accept`; the invite is the last Phase 1 action, so it is the natural call site. Sending the invite and entering "pending accept" are one logical completion. | Keeping `SettleTenantRow`'s `active` write (contradicts the ruling and F-TOJ); writing the status before the invite (could strand a tenant pending-accept with no invite). |
 | 2026-11-21 | Un-gate D2 row 6; write through the CombinedSeam CAS + D9 receipt | ADR-049 D1: every D2 edge commits through the durable carrier; the CAS + receipt + fail-closed guard is the enforced contract. The edge was pinned and expressible (TKT-368b) but never wired. | Direct status write bypassing the seam (loses CAS/receipt/fail-closed); leaving row 6 gated (Phase 1 can never reach its pinned terminal). |
 | 2026-11-21 | P0 | Every successful walk lands on the wrong terminal (`active`), and the pinned Phase 1 state machine is unreachable at runtime — the core of the user's walk. | Lower priority. |
+| 2026-11-21 | Apply the invite final write IN-PROCESS at the invite activity via the lifecycle seam (`Service.ApplyInviteFinalStatus` → `ApplyLifecycleTransition` → `CombinedSeam.Apply` over `s.Tenants`), not `routeTransition` through a lifecycle workflow | The lifecycle workflow ID `tenant-lifecycle-<id>` can be burned by a terminal-success run (TKT-379 defect): a second enqueue returns a cached terminal result without re-running the CAS, so the row could stay at `provisioning` while success is reported. The invite activity is already a durable Temporal step, so applying the seam in-process is durable, uses the row-writing store, and needs no TKT-375 ID change. Post-write re-read asserts `pending_accept` and fails closed (user ruling: the transition must actually change the row). Live evidence in `## Verification`. | `routeTransition` with a fresh execution identity (rejected — new workflow per tenant plus a TKT-375 ID-scheme change for a CAS the invite activity already owns); direct `active` write (rejected — contradicts the ruling and F-TOJ). |
+| 2026-11-21 | Keep the failure leg as the explicit fail-closed direct write in `SettleTenantRow` (D2 row 4) | The failure path already writes `provisioning_failed` via `store.Update`, is idempotent under redelivery, and needs no new carrier or workflow. Routing it through the same burned lifecycle ID would add the TKT-379 failure mode to the failure leg for no benefit. Only the success writer changed. | Both legs through the carrier (rejected — scope creep and shared-ID risk); dropping the failure write (rejected — would wedge the row at `provisioning`). |
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 

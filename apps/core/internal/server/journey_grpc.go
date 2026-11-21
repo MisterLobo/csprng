@@ -178,6 +178,12 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, pl
 		provisioner.SetOpenBaoClient(trkClient)
 	}
 	var tenants journey.TenantStore
+	// TKT-380: the invite step is the single success status writer. The
+	// forward declaration lets the closure capture the fully-built service
+	// (assigned below, before any workflow runs) so the final write goes
+	// through Service.ApplyInviteFinalStatus — the lifecycle seam over the
+	// row-writing store, with a verified post-write re-read.
+	var svc *journey.Service
 	// TKT-377: the final provisioning step is the noop invite-email
 	// send. This is the same env-gated TKT-099 seam as Service.Mail —
 	// dev prints, prod is silent — re-derived from the tenant row
@@ -194,7 +200,14 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, pl
 		if t == nil {
 			return fmt.Errorf("journey email: no tenant row for %s", tenantID)
 		}
-		return mail.Send(ctx, t.AdminEmail, "Tenant invitation", "Your tenant "+t.Slug+" is ready. Accept at "+journey.DefaultInviteAcceptPath)
+		if err := mail.Send(ctx, t.AdminEmail, "Tenant invitation", "Your tenant "+t.Slug+" is ready. Accept at "+journey.DefaultInviteAcceptPath); err != nil {
+			return err
+		}
+		// Email success is the precondition for the final Phase 1 write.
+		// Failure here fails the activity/run (fail closed): the row is
+		// never reported as pending_accept unless the CAS landed and the
+		// re-read confirmed it.
+		return svc.ApplyInviteFinalStatus(ctx, tenantID)
 	}
 	deps := journey.ExecutorDepsFromProvisioner(provisioner, journey.DefaultRetryPolicy())
 	deps.SendEmail = sendInviteEmail
@@ -221,7 +234,9 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, pl
 	}
 	exec := journey.NewInProcessExecutor(deps)
 	// TKT-087 settle-back: terminal workflow results must settle the
-	// tenant row (provisioning → active / provisioning_failed). A bare
+	// tenant row on failure (provisioning → provisioning_failed); success is
+	// written by the invite step (provisioning → pending_accept, TKT-380).
+	// A bare
 	// WorkflowProvisionStarter leaves OnComplete nil, wedging the row at
 	// provisioning forever (re-Complete returns 202 no-op, Retry is
 	// invalid_transition). WireProvisioning only sets the completion
@@ -246,7 +261,7 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, pl
 		// falls back to the prod default inside the resolver.
 		reg.SessionTTL = cfg.BootstrapSessionTTL
 		tenants = journey.NewBunTenantStore(db)
-		return &journey.Service{
+		svc = &journey.Service{
 			Tenants:      tenants,
 			Invitations:  journey.NewBunInvitationStore(db),
 			Idem:         journey.NewBunIdempotencyStore(db),
@@ -261,10 +276,11 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, pl
 			// journey/email.go redaction rule).
 			Mail: mail,
 		}
+		return svc
 	}
 
 	tenants = journey.NewMemTenantStore()
-	return &journey.Service{
+	svc = &journey.Service{
 		Tenants:      tenants,
 		Invitations:  journey.NewMemInvitationStore(),
 		Idem:         journey.NewMemIdempotencyStore(),
@@ -279,6 +295,7 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config, pl
 		// journey/email.go redaction rule).
 		Mail: mail,
 	}
+	return svc
 }
 
 // openDB opens a Bun-backed DB connection for the adapter.

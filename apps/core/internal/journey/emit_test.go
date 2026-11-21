@@ -268,7 +268,7 @@ func TestJourneyStepCompletedEmittedOncePerTransition(t *testing.T) {
 			}
 		})
 
-		t.Run("settle success emits provisioning_completed and failure emits provisioning_failed", func(t *testing.T) {
+		t.Run("settle success emits nothing; failure emits provisioning_failed (TKT-380)", func(t *testing.T) {
 			f, cap := newEmitFixture(t)
 			_ = createWizard(t, f, "acme")
 			store := f.tn
@@ -285,11 +285,15 @@ func TestJourneyStepCompletedEmittedOncePerTransition(t *testing.T) {
 				t.Fatal(err)
 			}
 			rows := cap.snapshot()
-			if len(rows) != 1 || rows[0].action != "tenant.provisioning_completed" {
-				t.Fatalf("settle rows = %+v, want exactly [tenant.provisioning_completed]", rows)
+			// TKT-380: the success terminal is the invite step's write
+			// (D9 provisioning_completion receipt, pinned in
+			// invite_finalize_test.go). SettleTenantRow writes no status and
+			// emits no projection on its success leg.
+			if len(rows) != 0 {
+				t.Fatalf("settle success rows = %+v, want 0", rows)
 			}
 
-			// Failure settle on a fresh provisioning row.
+			// Failure settle on a fresh provisioning row still emits.
 			row2 := *row
 			row2.Status = StatusProvisioning
 			if err := store.Update(ctx, &row2); err != nil {
@@ -299,8 +303,8 @@ func TestJourneyStepCompletedEmittedOncePerTransition(t *testing.T) {
 				t.Fatal(err)
 			}
 			rows = cap.snapshot()
-			if len(rows) != 2 || rows[1].action != "tenant.provisioning_failed" {
-				t.Fatalf("failure-settle rows = %+v, want rows[1]=tenant.provisioning_failed", rows)
+			if len(rows) != 1 || rows[0].action != "tenant.provisioning_failed" {
+				t.Fatalf("failure-settle rows = %+v, want exactly [tenant.provisioning_failed]", rows)
 			}
 		})
 
@@ -328,7 +332,10 @@ func TestJourneyStepCompletedEmittedOncePerTransition(t *testing.T) {
 		t.Run("settle store-failure commits nothing and emits nothing", func(t *testing.T) {
 			f, cap := newEmitFixture(t)
 			createWizard(t, f, "acme")
-			store := failCompleteProvisioningTenantStore{f.tn, StatusActive}
+			// TKT-380: the success leg no longer persists a status; exercise
+			// the still-writing failure leg, whose persisted status must
+			// surface a store failure and emit nothing.
+			store := failCompleteProvisioningTenantStore{f.tn, StatusProvisioningFailed}
 			row, err := f.tn.FindBySlug(ctx, "acme")
 			if err != nil {
 				t.Fatal(err)
@@ -338,7 +345,7 @@ func TestJourneyStepCompletedEmittedOncePerTransition(t *testing.T) {
 				t.Fatal(err)
 			}
 			in := ProvisionWorkflowInput{TenantID: row.ID, Slug: row.Slug}
-			if err := SettleTenantRow(ctx, store, in, WorkflowResult{Succeeded: true}, f.svc.JourneyAudit); err == nil {
+			if err := SettleTenantRow(ctx, store, in, WorkflowResult{Succeeded: false}, f.svc.JourneyAudit); err == nil {
 				t.Fatal("store failure must surface")
 			}
 			if rows := cap.snapshot(); len(rows) != 0 {
@@ -601,7 +608,7 @@ func TestCaptureJourneyAuditFromStageToStage(t *testing.T) {
 		assertStagePair(t, rows[0], "wizard_in_progress", "abandoned", "tenant.updated")
 	})
 
-	t.Run("site 6 settle success: provisioning -> complete", func(t *testing.T) {
+	t.Run("site 6 settle success emits nothing (TKT-380: invite step owns the terminal)", func(t *testing.T) {
 		f, cap := newEmitFixture(t)
 		_ = createWizard(t, f, "acme")
 		store := f.tn
@@ -618,18 +625,15 @@ func TestCaptureJourneyAuditFromStageToStage(t *testing.T) {
 			t.Fatal(err)
 		}
 		rows := cap.snapshot()
-		if len(rows) != 1 {
-			t.Fatalf("emitted %d rows, want exactly 1", len(rows))
+		// The legacy settle site used to write `active` and emit a
+		// "provisioning -> complete" projection. TKT-380 retires both: the
+		// invite step applies provisioning -> pending_accept through the
+		// lifecycle seam, recording one D9 provisioning_completion receipt
+		// (pinned in invite_finalize_test.go). SettleTenantRow's success leg
+		// writes no status and emits no projection.
+		if len(rows) != 0 {
+			t.Fatalf("settle success emitted %d rows, want 0 (terminal is the invite step's)", len(rows))
 		}
-		// A-1 regression pin: the settle site historically captured
-		// prevStatus after the reassignment (from_stage == to_stage). The
-		// capture is now BEFORE it; the prior state is pinned literally as
-		// "provisioning" — the :95 guard proves it — not merely asserted
-		// non-empty or unequal.
-		if from, _ := rows[0].outboxPayload["from_stage"].(string); from != "provisioning" {
-			t.Errorf("settle from_stage = %q, want exactly \"provisioning\" (A-1 pin)", from)
-		}
-		assertStagePair(t, rows[0], "provisioning", "complete", "tenant.provisioning_completed")
 	})
 
 	t.Run("site 6 settle failure: provisioning -> provisioning_failed", func(t *testing.T) {
