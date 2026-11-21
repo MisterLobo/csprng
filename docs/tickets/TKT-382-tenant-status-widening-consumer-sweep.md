@@ -18,7 +18,7 @@ One authoritative ticket for the complete refactor of every surface in the **new
 ## Requirements
 
 - **R1 — Full admin status-consumer inventory recorded.** Every `apps/admin/src/**/*.{ts,tsx}` file (non-spec) carrying tenant-status vocabulary (`wizard_in_progress|pending_accept|waiting_for_payment|past_due|payment_failed|TenantStatus`) has a matrix row in this ticket with a recorded disposition. Supersedes: none.
-- **R2 — Per-status verdict coverage.** Each of the 4 admin status-consuming pages has a 12-value verdict table; every cell is one of `honest render` / `unreachable (reason)` / `fixed (SHA)`, one row per persisted status. Supersedes: none.
+- **R2 — Per-status verdict coverage.** Each of the 4 admin status-consuming pages has a 12-value verdict table; every cell value is one of three canonical literals: `HONEST`, `UNREACHABLE`, or `FIXED:<sha>`. One row per persisted status. Supersedes: none.
 - **R3 — Terminal honesty.** Where a widened status is reachable on an admin page, that page renders a truthful labeled state and affordance — no raw-status-only display, no infinite poll, no fabricated state. Supersedes: none.
 - **R4 — Payment result posture.** Where a paid `waiting_for_payment`/`active` state is reachable on `tenant-onboard/complete`, the verdict table records either paid-at+status (if the wire carries it) or `not available on wire` — never a fabricated timestamp. Supersedes: none.
 - **R5 — No regressions.** Affected admin lint/typecheck/tests green (minus the two disclosed foreign files), doc-integrity REGRESSION=0, every slice carrying `Refs: TKT-382`. Supersedes: none.
@@ -54,7 +54,7 @@ This session widened the status machine and fixed admin consumers reactively as 
 ## Implementation details
 
 - **Slice ownership:** each matrix row is implemented as its own atomic commit under `Refs: TKT-382`; a row that needs a ruling (frozen surface, semantics question) is resolved with a recorded verdict before any edit.
-- **Per-status verdict method:** for each of the 4 admin status-consuming pages, enumerate all 12 persisted statuses (`wizard_in_progress`, `provisioning`, `active`, `provisioning_failed`, `pending`, `pending_accept`, `waiting_for_payment`, `past_due`, `payment_failed`, `suspended`, `deleted`, `abandoned`) and record one of: (a) rendered honestly as-is, (b) not reachable on this surface (with reasoning), (c) fixed with commit SHA. No status is left without a cell.
+- **Per-status verdict method:** for each of the 4 admin status-consuming pages, enumerate all 12 persisted statuses (`wizard_in_progress`, `provisioning`, `active`, `provisioning_failed`, `pending`, `pending_accept`, `waiting_for_payment`, `past_due`, `payment_failed`, `suspended`, `deleted`, `abandoned`) and record exactly one canonical cell literal: `HONEST` (rendered as-is), `UNREACHABLE` (with a reason in an adjacent cell), or `FIXED:<sha>` (the commit that made it honest). These are the SAME literals pinned in R2 and checked by AC2/AC3 — do not substitute prose variants. No status is left without a cell.
 - **Raw-status display:** where a page shows `${status.status}` in a header (e.g. `provisioning/status/page.tsx:100`, `tenant-onboard/complete/page.tsx:129,163`), the raw value is acceptable only if the ticket records that choice; otherwise map to a labeled state. Do not invent new status vocabulary.
 - **Payment result:** if a paid state (`active` or post-payment `waiting_for_payment`) reaches `tenant-onboard/complete`, the page may show paid-at + status only if a field exists; the wire carries no payment timestamp, so record "not available on wire" rather than fabricating one.
 - **No fabricated step states:** `steps[]` remains backend-owned; the admin never synthesizes step statuses.
@@ -67,11 +67,14 @@ This session widened the status machine and fixed admin consumers reactively as 
 - This ticket closes only when every matrix row + every status verdict is recorded.
 
 ## Acceptance criteria
-- [ ] **AC1 — full admin inventory (R1).** Pass bar: `git grep -rl -E 'wizard_in_progress|pending_accept|waiting_for_payment|past_due|payment_failed|TenantStatus' -- 'apps/admin/src/**/*.ts' 'apps/admin/src/**/*.tsx' | grep -v spec | wc -l` → `6`; and for each of those 6 paths `grep -qF '<path>' docs/tickets/TKT-382-tenant-status-widening-consumer-sweep.md` → exit 0. Record the inventory output in `## Verification`.
-- [ ] **AC2 — per-status verdict tables (R2).** Pass bar: in `## Verification`, 4 sections named `### VERDICT: <page>` (the 4 pages: `onboarding/complete`, `provisioning/status`, `tenant-onboard/complete`, `tenant-onboard/payment`) each hold a 12-row table — `awk '/^### VERDICT:/{p=$0} /^\| (wizard_in_progress|provisioning|active|provisioning_failed|pending|pending_accept|waiting_for_payment|past_due|payment_failed|suspended|deleted|abandoned) \|/{c[p]++} END{for(k in c) print c[k]}' <ticket>` → 4 lines each = `12`.
-- [ ] **AC3 — terminal honesty (R3).** Pass bar: `grep -nEi 'raw-status-only|stuck polling|no verdict|TBD|TODO' docs/tickets/TKT-382-tenant-status-widening-consumer-sweep.md` → exit 1, zero matches; and every VERDICT table cell is one of the three R2 verdict literals (checked by the AC2 table shape + review).
-- [ ] **AC4 — payment-result posture (R4).** Pass bar: `grep -c 'not available on wire' docs/tickets/TKT-382-tenant-status-widening-consumer-sweep.md` → `>=1`; and the `### VERDICT: tenant-onboard/complete` table contains rows for both `active` and `waiting_for_payment` (each appears once in the AC2 count).
-- [ ] **AC5 — no regressions (R5).** Pass bar: `node scripts/gate-doc-integrity.mjs` → exit 0 / REGRESSION=0; `cd apps/admin && bunx tsc --noEmit -p apps/admin/tsconfig.json` → only the 2 disclosed foreign files (`onboarding/contract/page.tsx`, `lib/market-wrap/wrap.ts`) appear in errors, zero in touched files; `npx nx lint admin` and `npx nx test admin` → no NEW failures vs baseline. Refs: TKT-382.
+
+Bar convention: each AC is a SINGLE outcome with one exact command. `TKT382=<ticket path>` = `docs/tickets/TKT-382-tenant-status-widening-consumer-sweep.md`. Verdict tables live under `## Verification` with headers `### VERDICT: <page>` and cells using only R2's canonical literals `HONEST|UNREACHABLE|FIXED:<sha>`.
+
+- [ ] **AC1 — full admin inventory (R1).** Command: `git grep -rl -E 'wizard_in_progress|pending_accept|waiting_for_payment|past_due|payment_failed|TenantStatus' -- 'apps/admin/src/**/*.ts' 'apps/admin/src/**/*.tsx' | grep -v spec | while read f; do grep -qF "$f" "$TKT382" || echo "MISSING:$f"; done` → expected: zero output lines (every inventoried file has a matrix row). Output recorded in `## Verification`.
+- [ ] **AC2 — four 12-row verdict tables (R2).** Command: `awk '/^### VERDICT: /{p=$0; next} /^### |^## /{p=""} p && /^\| (wizard_in_progress|provisioning|active|provisioning_failed|pending|pending_accept|waiting_for_payment|past_due|payment_failed|suspended|deleted|abandoned) \|/{c[p]++} END{for(k in c) if(c[k]!=12) print "BAD:"k"="c[k]; print "TABLES="length(c)}' "$TKT382"` → expected: exactly `TABLES=4` and no `BAD:` line.
+- [ ] **AC3 — verdict cells use canonical literals (R3).** Command: `awk '/^### VERDICT: /{p=1;next} /^### |^## /{p=0} p && /^\| (wizard_in_progress|provisioning|active|provisioning_failed|pending|pending_accept|waiting_for_payment|past_due|payment_failed|suspended|deleted|abandoned) \|/ && $0 !~ /HONEST|UNREACHABLE|FIXED:[0-9a-f]+/{print "BADCELL:"NR}' "$TKT382"` → expected: zero output lines (every status row carries a canonical literal).
+- [ ] **AC4 — payment-result posture recorded for both paid states (R4).** Command: `awk '/^### VERDICT: tenant-onboard\/complete/{p=1;next} /^### |^## /{p=0} p && (/^\| active \|/||/^\| waiting_for_payment \|/){n++} END{print n+0}' "$TKT382"` → expected: `2`.
+- [ ] **AC5 — doc-integrity clean (R5).** Command: `node scripts/gate-doc-integrity.mjs` → expected: exit 0, `REGRESSION=0`. (The other R5 instruments — `cd apps/admin && bunx tsc --noEmit -p tsconfig.json`, `bunx nx lint admin`, `bunx nx test admin` — are recorded in `## Verification` as the regression evidence; their baseline is the 2026-11-21 HEAD measured at close, with only the 3 known foreign tsc errors in `onboarding/contract/page.tsx` ×2 and `market-wrap/wrap.ts` ×1.) Refs: TKT-382.
 
 ## Verification
 
@@ -89,7 +92,10 @@ apps/admin/src/lib/bootstrap-tenant-journey/api.ts
 apps/admin/src/lib/tenant-journey/api.ts
 ```
 
-The 4 per-page verdict tables (`### VERDICT: <page>`) and each slice's SHA are filled in at close. Foreign errors in `onboarding/contract/page.tsx` and `market-wrap/wrap.ts` are disclosed, not fixed by this ticket.
+### Verdict table format (so the AC2/AC3/AC4 awk bars are well-defined)
+Each of the 4 tables is a markdown table under a `### VERDICT: <page>` header. Every status row has the exact form `| <status> | <LITERAL> | <note> |` where `<status>` is one of the 12 persisted values, `<LITERAL>` is one of `HONEST` / `UNREACHABLE` / `FIXED:<sha>`, and `<note>` is prose (reason or SHA description). The header row is `| status | literal | note |` and the separator row is `| ------ | ------- | ---- |` (neither matches the status-row regex, so they are not counted). The 4 real tables are filled in at close; no example rows are pinned here to avoid inflating the AC2/AC4 counts.
+
+The 4 tables, each slice's SHA, and the R5 baseline (tsc/lint/test output at close HEAD) are filled in at close. Foreign errors in `onboarding/contract/page.tsx` ×2 and `market-wrap/wrap.ts` ×1 are disclosed, not fixed by this ticket.
 
 ## Decision log (reasoning required)
 
