@@ -35,7 +35,12 @@ export type TenantStatus =
   | 'provisioning_failed'
   | 'suspended'
   | 'deleted'
-  | 'abandoned';
+  | 'abandoned'
+  | 'pending'
+  | 'pending_accept'
+  | 'waiting_for_payment'
+  | 'past_due'
+  | 'payment_failed';
 
 export interface SlugAvailabilityResponse {
   slug: string;
