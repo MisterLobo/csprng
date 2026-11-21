@@ -508,7 +508,15 @@ public static class TenantJourneyEndpoints
             // Unreadable record — fail closed to the one generic denial.
             return Generic404();
         }
-        if (tenant.Status is not ("wizard_in_progress" or "provisioning"))
+        // TKT-316g: admit the two payment-owing stages of the accepted
+        // two-phase lifecycle (ADR-011a D11 / ADR-049 / ADR-027b). On
+        // invite accept the tenant is waiting_for_payment, where the
+        // first-admin card is added for the unactivated shell. The
+        // 2026-11-15 `active` venue-trial bypass was a working-tree
+        // affordance for the older lifecycle, superseded by the
+        // accepted fold; terminal/out-of-window stages still fail
+        // closed to the one generic denial.
+        if (tenant.Status is not ("wizard_in_progress" or "provisioning" or "pending_accept" or "waiting_for_payment"))
         {
             return Generic404();
         }

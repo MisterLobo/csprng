@@ -897,6 +897,74 @@ public sealed class TenantJourneyContract : IClassFixture<WebApplicationFactory<
         Console.WriteLine($"Passed {nameof(SavePaymentMethod_TenantAdminInWindow_200_Ack_AndPmidNeverEchoed)}");
     }
 
+    // TKT-316g: the accepted two-phase lifecycle (ADR-011a D11 / ADR-049 /
+    // ADR-027b) puts the first-admin card step at waiting_for_payment,
+    // reached from pending_accept on invite accept. Both payment-owing
+    // stages must forward on the setup-intent path instead of 404.
+    [Theory]
+    [InlineData("waiting_for_payment")]
+    [InlineData("pending_accept")]
+    public async Task PaymentSetupIntent_PaymentOwingStage_200_Forwarded(string status)
+    {
+        var previous = _stub.GetTenantStatusValue;
+        _stub.GetTenantStatusValue = status;
+        try
+        {
+            var session = TenantSession("acme");
+            using var client = CreateEdgeClient();
+            var request = WithTenantSession(
+                CreateRequest(HttpMethod.Post, "/v1/tenants/acme/payment/setup-intent", TenantHost),
+                session,
+                TenantHost);
+            request.Headers.TryAddWithoutValidation("Idempotency-Key", "idem-setup-owing");
+            var response = await client.SendAsync(request);
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var (_, body) = await ReadJson(response);
+            Assert.Equal("seti_test_integ_0001_secret_test", Prop(body, "client_secret"));
+            Assert.Single(_stub.Calls, c => c.Method == "CreatePaymentSetupIntent");
+        }
+        finally
+        {
+            _stub.GetTenantStatusValue = previous;
+        }
+        Console.WriteLine($"Passed {nameof(PaymentSetupIntent_PaymentOwingStage_200_Forwarded)} ({status})");
+    }
+
+    [Theory]
+    [InlineData("waiting_for_payment")]
+    [InlineData("pending_accept")]
+    public async Task SavePaymentMethod_PaymentOwingStage_200_Forwarded(string status)
+    {
+        var previous = _stub.GetTenantStatusValue;
+        _stub.GetTenantStatusValue = status;
+        try
+        {
+            var session = TenantSession("acme");
+            using var client = CreateEdgeClient();
+            var request = WithTenantSession(
+                CreateRequest(HttpMethod.Post, "/v1/tenants/acme/payment/save-method", TenantHost),
+                session,
+                TenantHost);
+            request.Content = Json(new { payment_method_id = "pm_test_owing_opaque" });
+            request.Headers.TryAddWithoutValidation("Idempotency-Key", "idem-save-owing");
+            var response = await client.SendAsync(request);
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var text = await response.Content.ReadAsStringAsync();
+            using var body = JsonDocument.Parse(text);
+            Assert.True(body.RootElement.GetProperty("saved").GetBoolean());
+            // The pm id is never echoed on any response body.
+            Assert.DoesNotContain("pm_test_owing_opaque", text);
+            Assert.Single(_stub.Calls, c => c.Method == "SavePaymentMethod");
+        }
+        finally
+        {
+            _stub.GetTenantStatusValue = previous;
+        }
+        Console.WriteLine($"Passed {nameof(SavePaymentMethod_PaymentOwingStage_200_Forwarded)} ({status})");
+    }
+
     [Fact]
     public async Task PaymentSetupIntent_OutOfWindowStage_Generic404_AndNoForward()
     {
