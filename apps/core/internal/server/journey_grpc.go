@@ -447,7 +447,7 @@ func tenantAssertionGate(ctx context.Context, deps tenantAssertionDeps, sess *au
 	// membership below), so a freshly-accepted tenant at pending_accept
 	// must resolve here — it is NOT the no-oracle enroll/login door,
 	// which keeps the active-only default.
-	ch, err := authz.ResolveTenantChannel(ctx, deps.Directory, slug, "active", "pending_accept")
+	ch, err := authz.ResolveTenantChannel(ctx, deps.Directory, slug, "active", "pending_accept", "wizard_in_progress", "provisioning", "pending", "provisioning_failed", "waiting_for_payment", "past_due", "payment_failed")
 	if err != nil {
 		if errors.Is(err, authz.ErrEnrollmentDenied) || errors.Is(err, authz.ErrEnrollmentInvalid) {
 			// Unknown/inactive/malformed slug collapses onto the one

@@ -429,3 +429,108 @@ func Test_PendingAcceptAssertion_GetTenantAndStatus_Allowed(t *testing.T) {
 	_, err = authz.ResolveTenantChannel(context.Background(), fx.directory, ggwpSlug)
 	require.ErrorIs(t, err, authz.ErrEnrollmentDenied)
 }
+
+// ---------------------------------------------------------------------
+// TKT-368b P0 follow-up: the tenant-assertion door must resolve the tenant
+// at EVERY in-walk persisted status, not just pending_accept. After invite
+// accept the row advances to waiting_for_payment and then through the
+// Phase-2 stages (payment_failed / past_due / wizard_in_progress / active);
+// a failed-provisioning row (provisioning_failed) must also be readable so
+// its retry affordance can be shown. Only the clearly terminal / out-of-walk
+// statuses (suspended / deleted / abandoned) are refused. The set is passed
+// to the resolver as a variadic seam arg by tenantAssertionGate; these tests
+// drive that exact wired-in set through the real gate via the two GET paths.
+// ---------------------------------------------------------------------
+
+// inWalkAssertionStatuses mirrors the variadic status set that
+// tenantAssertionGate passes to authz.ResolveTenantChannel. Kept as raw
+// strings to match the gate's own literals byte-for-byte.
+var inWalkAssertionStatuses = []string{
+	"active", "pending_accept", "wizard_in_progress", "provisioning",
+	"pending", "provisioning_failed", "waiting_for_payment",
+	"past_due", "payment_failed",
+}
+
+// statusAwareAssertionDirectory is a test-local TenantDirectory that reports
+// a row at an arbitrary persisted status and records the status set the
+// resolver asked for. The production in-memory directory only models
+// active / pending_accept / inactive, so it cannot express the widened walk;
+// this fake lets the gate be exercised at every stage without changing the
+// resolver or its default.
+type statusAwareAssertionDirectory struct {
+	slug      string
+	id        uuid.UUID
+	status    string
+	requested []string
+}
+
+func (d *statusAwareAssertionDirectory) ResolveTenant(_ context.Context, slug string, statuses ...string) (authz.TenantResolution, error) {
+	d.requested = append([]string(nil), statuses...)
+	if slug != d.slug {
+		return authz.TenantResolution{}, authz.ErrEnrollmentDenied
+	}
+	allowed := statuses
+	if len(allowed) == 0 {
+		allowed = []string{"active"} // no-oracle default, same as the resolver
+	}
+	for _, s := range allowed {
+		if s == d.status {
+			return authz.TenantResolution{
+				ID: d.id, Slug: slug, SchemaName: authz.ChannelSchemaName(slug),
+			}, nil
+		}
+	}
+	return authz.TenantResolution{}, authz.ErrEnrollmentDenied
+}
+
+func Test_TenantAssertionGate_AdmitsAllInWalkStages(t *testing.T) {
+	fx := newTenantAssertionFx(t)
+	tid := fx.createTenant(t, ggwpSlug)
+
+	ch := authz.TenantChannel{Slug: ggwpSlug, TenantID: tid, Schema: authz.ChannelSchemaName(ggwpSlug)}
+	fx.grantRoleInChannel(t, ch, authz.Role("b2.org_admin"))
+	ctx := assertionCtx(mintTenantAssertion(t, tid, ggwpSlug, "admin@ggwp.example", "b2.org_admin"))
+
+	for _, stage := range inWalkAssertionStatuses {
+		t.Run(stage, func(t *testing.T) {
+			dir := &statusAwareAssertionDirectory{slug: ggwpSlug, id: tid, status: stage}
+			fx.srv.TenantAssertionDirectory = dir
+
+			// GET /v1/tenants/{slug}: journeySession → tenantAssertionGate → Service.GetTenant.
+			got, err := fx.srv.GetTenant(ctx, &tenantv1.GetTenantRequest{Slug: ggwpSlug})
+			require.NoError(t, err)
+			require.Equal(t, ggwpSlug, got.GetTenant().GetSlug())
+
+			// GET /v1/tenants/{slug}/status: same authenticated gate, Service.GetStatus.
+			statusResp, err := fx.srv.GetStatus(ctx, &tenantv1.GetStatusRequest{Slug: ggwpSlug})
+			require.NoError(t, err)
+			require.Equal(t, ggwpSlug, statusResp.GetSlug())
+
+			// The gate must hand the full in-walk set to the resolver seam.
+			require.ElementsMatch(t, inWalkAssertionStatuses, dir.requested)
+		})
+	}
+}
+
+func Test_TenantAssertionGate_DeniesTerminalStages(t *testing.T) {
+	fx := newTenantAssertionFx(t)
+	tid := fx.createTenant(t, ggwpSlug)
+
+	ch := authz.TenantChannel{Slug: ggwpSlug, TenantID: tid, Schema: authz.ChannelSchemaName(ggwpSlug)}
+	fx.grantRoleInChannel(t, ch, authz.Role("b2.org_admin"))
+	ctx := assertionCtx(mintTenantAssertion(t, tid, ggwpSlug, "admin@ggwp.example", "b2.org_admin"))
+
+	for _, stage := range []string{"suspended", "deleted", "abandoned"} {
+		t.Run(stage, func(t *testing.T) {
+			dir := &statusAwareAssertionDirectory{slug: ggwpSlug, id: tid, status: stage}
+			fx.srv.TenantAssertionDirectory = dir
+
+			_, err := fx.srv.GetTenant(ctx, &tenantv1.GetTenantRequest{Slug: ggwpSlug})
+			require.Error(t, err)
+			st, ok := status.FromError(err)
+			require.True(t, ok)
+			require.Equal(t, codes.PermissionDenied, st.Code())
+			require.Equal(t, tenantAssertionDeniedEnvelope, st.Message())
+		})
+	}
+}
