@@ -7,13 +7,22 @@
 //
 // Discipline:
 //   - the accepted window read is the STAGE half —
-//     stage ∈ {wizard_in_progress, provisioning} — enforced at the
-//     service for both session classes; the ROLE half rides the
-//     assertion gate at the server layer (never a token discriminator,
-//     never a label, never a routing literal). Out-of-window refuses
-//     with the accept-family denial (CodeForbidden → PermissionDenied
-//     → generic 404 at the edge), indistinguishable from unknown-slug,
-//     never stronger than /accept.
+//     stage ∈ {wizard_in_progress, provisioning, pending_accept,
+//     waiting_for_payment} — the org-phase-incomplete stages plus the
+//     two payment-owing stages of the accepted two-phase tenant
+//     lifecycle (ADR-011a D11, ADR-049, ADR-027b): on invite accept
+//     the tenant is waiting_for_payment, where the first-admin card is
+//     added for the unactivated shell. The 2026-11-15 `active`
+//     venue-trial bypass was a working-tree affordance for the older
+//     lifecycle and is superseded by the accepted, implemented
+//     two-phase fold (docs/sessions/2026-11-15.md,
+//     docs/sessions/2026-11-21.md) — enforced at the service for both
+//     session classes; the ROLE half rides the assertion gate at the
+//     server layer (never a token discriminator, never a label, never
+//     a routing literal). Out-of-window refuses with the accept-family
+//     denial (CodeForbidden → PermissionDenied → generic 404 at the
+//     edge), indistinguishable from unknown-slug, never stronger than
+//     /accept.
 //   - the pm id and the client secret are never logged, never audited,
 //     never serialized anywhere; the idempotency key is payload-carried
 //     verbatim end to end (request-level Stripe Idempotency-Key on the
@@ -56,10 +65,20 @@ const (
 	paymentIdempotencyMaxLen = 255
 )
 
-// paymentStageIncomplete reports whether the tenant org phase is
-// incomplete — the accepted window for tenant-bound payment seams.
+// paymentStageIncomplete reports whether the tenant is in a stage that
+// still owes first payment — the accepted window for tenant-bound
+// payment seams. The accepted two-phase lifecycle (ADR-011a D11,
+// ADR-049, ADR-027b) places the first-admin card step at
+// waiting_for_payment (reached from pending_accept on invite accept), so
+// both payment-owing stages are admitted alongside the
+// org-phase-incomplete stages. The 2026-11-15 `active` venue-trial
+// bypass was a working-tree affordance for the older lifecycle and is
+// superseded by the accepted, implemented two-phase fold
+// (docs/sessions/2026-11-15.md, docs/sessions/2026-11-21.md); terminal
+// and out-of-window stages still fail closed.
 func paymentStageIncomplete(s TenantStatus) bool {
-	return s == StatusWizardInProgress || s == StatusProvisioning
+	return s == StatusWizardInProgress || s == StatusProvisioning ||
+		s == StatusPendingAccept || s == StatusWaitForPayment
 }
 
 // authorizePaymentWindow enforces the stage half of the accepted

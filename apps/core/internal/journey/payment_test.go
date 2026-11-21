@@ -214,6 +214,50 @@ func TestCreatePaymentSetupIntentProvisioningWindowAdmitted(t *testing.T) {
 	}
 }
 
+// The accepted two-phase lifecycle (ADR-011a D11 / ADR-049 / ADR-027b)
+// moves the first-admin card step to waiting_for_payment. The window
+// predicate must admit both payment-owing stages alongside the
+// org-phase-incomplete stages, and keep every terminal/out-of-window
+// stage fail-closed.
+func TestPaymentStageIncompleteAdmitsPaymentOwingStages(t *testing.T) {
+	for _, status := range []TenantStatus{
+		StatusWizardInProgress, StatusProvisioning, StatusPendingAccept, StatusWaitForPayment,
+	} {
+		if !paymentStageIncomplete(status) {
+			t.Errorf("paymentStageIncomplete(%q) = false, want true", status)
+		}
+	}
+	for _, status := range []TenantStatus{
+		StatusActive, StatusProvisioningFailed, StatusDeleted, StatusAbandoned,
+		StatusSuspended, StatusPending, StatusPastDue, StatusPaymentFailed,
+	} {
+		if paymentStageIncomplete(status) {
+			t.Errorf("paymentStageIncomplete(%q) = true, want false", status)
+		}
+	}
+}
+
+func TestCreatePaymentSetupIntentPaymentOwingStagesAdmitted(t *testing.T) {
+	for status, slug := range map[TenantStatus]string{
+		StatusPendingAccept:  "pay-accept-window",
+		StatusWaitForPayment: "pay-owing-window",
+	} {
+		t.Run(string(status), func(t *testing.T) {
+			f := newPaymentFixture()
+			createWizard(t, f.testFixture, slug)
+			setStatus(t, f, slug, status)
+			sess := boundSess(mustTenant(t, f, slug).ID)
+			res, err := f.svc.CreatePaymentSetupIntent(context.Background(), sess, slug, "key-pay-window")
+			if err != nil {
+				t.Fatalf("%s window must admit: %v", status, err)
+			}
+			if res.ClientSecret == "" {
+				t.Fatal("missing client secret")
+			}
+		})
+	}
+}
+
 func TestPaymentRPCsIsolateUnauthorizedCaller(t *testing.T) {
 	f := newPaymentFixture()
 	createWizard(t, f.testFixture, "unauthz-window")
