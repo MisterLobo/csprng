@@ -97,6 +97,17 @@ type Tenant struct {
 	Timezone        string     `bun:"timezone,nullable"`
 	Currency        string     `bun:"currency,nullable"`
 	Website         string     `bun:"website,nullable"`
+	// Booking-fee policy (TKT-316f): application mode × value kind × value.
+	// The closed vocabularies {commission,surcharge} and {percent,fixed}
+	// and the money bound are enforced ONLY at the journey validator
+	// (single fail-closed authority); the DB stores plain TEXT / NUMERIC
+	// with no CHECK. FeeValue is a decimal STRING in canonical form
+	// ^\d{1,9}(\.\d{1,2})?$ — never a Go float — in numeric(11,2)
+	// (nine integer digits + two fraction digits; max 999,999,999.99).
+	// Defaults describe a no-fee tenant.
+	FeeApplication string `bun:"fee_application,notnull,default:'commission',type:text"`
+	FeeKind        string `bun:"fee_kind,notnull,default:'percent',type:text"`
+	FeeValue       string `bun:"fee_value,notnull,default:'0.00',type:numeric(11,2)"`
 	AdminEmail      string     `bun:"admin_email,nullzero,type:text"`
 	CreatedAt       time.Time  `bun:"created_at,notnull,default:now()"`
 	UpdatedAt       time.Time  `bun:"updated_at,notnull,default:now()"`

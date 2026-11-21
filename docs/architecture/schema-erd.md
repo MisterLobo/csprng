@@ -1,6 +1,6 @@
 # DB Schema ERD (current, Mermaid)
 
-- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column; refreshed 2026-11-16, TKT-365b/000050 — value-free `public_plans` registry, new entity; refreshed 2026-11-16, TKT-365d/000051 — `public_plan_manifest` carrier, new entity; sentinel rows by migration, verified digests provisioner-only; refreshed 2026-11-17, TKT-316n/000052 — value-free `public_market_template` carrier (twelve ruled seed rows) + `public_mint_outbox` pre-publish carrier (new entities); tenant-schema `tenant_price_changes` (append-only D4 authoring history) + `tenant_mint_dedup_ledger` (mint pre-insert dedup); refreshed 2026-11-17, TKT-316n/000053 — `tenant_price_changes` gains three NULLABLE tenant-business cells (`unit_amount_minor INTEGER`, `currency TEXT`, `interval TEXT`) per the 2026-11-17 Option A user ruling; verdict-only and legacy rows carry NULL forever; refreshed 2026-11-18, TKT-316o/000057 — tenant-schema `tenant_first_admin_passports` + `tenant_first_admin_passport_invites` + `tenant_walk_positions` (durable walk-bound first-admin passport substrate; ADR-004b 2026-11-16 amendments); refreshed 2026-11-19, TKT-316i/000058 — `public_webhook_endpoints` (Transit-ciphered Stripe Webhooks custody record) + `public_webhook_events` (dedup ledger); both FORCE ROW LEVEL SECURITY, USING-only, `app.current_tenant`-first nullif-aware; refreshed 2026-11-19, TKT-316z/000059 — `public_plan_prices` platform price ledger (verdict-only NULL envelope, append-only BAR, REVOKE pair; never a tenant carrier; rows = 0 at cut); refreshed 2026-11-20, TKT-316z/000060 — `public_tenants.class` nullable tenant-class discriminant (1=tenant-as-org, 2=tenant-market-operator; no DB CHECK — admit-time lane-scoped bind only))
+- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column; refreshed 2026-11-16, TKT-365b/000050 — value-free `public_plans` registry, new entity; refreshed 2026-11-16, TKT-365d/000051 — `public_plan_manifest` carrier, new entity; sentinel rows by migration, verified digests provisioner-only; refreshed 2026-11-17, TKT-316n/000052 — value-free `public_market_template` carrier (twelve ruled seed rows) + `public_mint_outbox` pre-publish carrier (new entities); tenant-schema `tenant_price_changes` (append-only D4 authoring history) + `tenant_mint_dedup_ledger` (mint pre-insert dedup); refreshed 2026-11-17, TKT-316n/000053 — `tenant_price_changes` gains three NULLABLE tenant-business cells (`unit_amount_minor INTEGER`, `currency TEXT`, `interval TEXT`) per the 2026-11-17 Option A user ruling; verdict-only and legacy rows carry NULL forever; refreshed 2026-11-18, TKT-316o/000057 — tenant-schema `tenant_first_admin_passports` + `tenant_first_admin_passport_invites` + `tenant_walk_positions` (durable walk-bound first-admin passport substrate; ADR-004b 2026-11-16 amendments); refreshed 2026-11-19, TKT-316i/000058 — `public_webhook_endpoints` (Transit-ciphered Stripe Webhooks custody record) + `public_webhook_events` (dedup ledger); both FORCE ROW LEVEL SECURITY, USING-only, `app.current_tenant`-first nullif-aware; refreshed 2026-11-19, TKT-316z/000059 — `public_plan_prices` platform price ledger (verdict-only NULL envelope, append-only BAR, REVOKE pair; never a tenant carrier; rows = 0 at cut); refreshed 2026-11-20, TKT-316z/000060 — `public_tenants.class` nullable tenant-class discriminant (1=tenant-as-org, 2=tenant-market-operator; no DB CHECK — admit-time lane-scoped bind only); refreshed 2026-11-22, TKT-316f/000062 — `public_tenants` three additive booking-fee columns `fee_application` / `fee_kind` (TEXT, closed enums enforced at the core journey validator only) and `fee_value` NUMERIC(11,2) decimal string, all NN with defaults; no DB CHECK — single fail-closed validation authority at PATCH)
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
@@ -45,6 +45,9 @@ erDiagram
         TEXT timezone
         TEXT currency
         TEXT website
+        TEXT fee_application "NN DEFAULT 'commission', enum commission|surcharge validated at core PATCH only (000062, TKT-316f); no DB CHECK"
+        TEXT fee_kind "NN DEFAULT 'percent', enum percent|fixed validated at core PATCH only (000062, TKT-316f); no DB CHECK"
+        NUMERIC(11,2) fee_value "NN DEFAULT '0.00', decimal STRING ^[0-9]{1,9}(\\.[0-9]{1,2})?$, max 999999999.99 (000062, TKT-316f); no DB CHECK"
         TEXT admin_email "NULL=pre-column rows, seed input"
         TEXT subscription_id "UNIQUE, NULL=no Subscription yet (000048, TKT-316h); mask-only, never serialized raw"
         TEXT subscription_status "NULL=pre-migration; corroborating telemetry only, never a decision input"
@@ -282,6 +285,14 @@ Notes on the public group:
   NULL is the legacy/out-of-lane signifier. No DB CHECK / NOT NULL:
   the lane-scoped admit-time bind at create is the sole presence gate
   (F-DISPATCH-2). The discriminant rides GetTenant/GetStatus with no join.
+  `fee_application` / `fee_kind` / `fee_value` (000062, TKT-316f) are the
+  booking-fee policy carrier behind `PATCH /v1/tenants/{slug}` — additive,
+  NOT NULL with defaults `'commission'` / `'percent'` / `'0.00'`. `fee_value`
+  is NUMERIC(11,2): a decimal STRING on every leg (never a float), nine
+  integer digits + two fraction digits, max `999,999,999.99`. The closed
+  enums and the money bound (percent `<= 100`) are enforced ONLY at the core
+  journey validator — no DB CHECK — so there is a single fail-closed
+  authority; a second writer outside PATCH is a recorded risk in TKT-316f.
 - `public_users`: identity row; `email` column was DROPPED (000014) —
   only `email_lookup` + `encrypted_email` remain (PII blind-index model).
 - `public_memberships`: GLOBAL composite PK

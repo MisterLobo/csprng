@@ -1,0 +1,86 @@
+-- 000062_booking_fee.up.sql
+--
+-- TKT-316f — booking-fee policy configuration on public.tenants:
+-- application mode × value kind × value. Three additive columns.
+--
+-- WHY (migration-policy §1 — migrations carry a production-only purpose):
+-- the booking-fee policy (commission-vs-surcharge, percent-vs-fixed, and the
+-- canonical money value) is a real, persisted, page-editable tenant setting
+-- behind `PATCH /v1/tenants/{slug}` (TKT-316f). Before this pair there is no
+-- column to hold the value of record between the PATCH that saves it and the
+-- GET that renders it on `/tenant-onboard/fees`: adding the contract fields
+-- alone would leave the setting ephemeral. This migration adds exactly the
+-- three carrier columns so the value survives on the tenant row with no
+-- join, side table, or re-derivation at the read path.
+--
+-- SINGLE FAIL-CLOSED AUTHORITY (TKT-316f R5): the closed enums
+-- {commission,surcharge} / {percent,fixed}, the money bound
+-- 0.00 <= v <= 999,999,999.99 and the percent cap <= 100 are enforced ONLY
+-- by the core journey validator (JourneyError{CodeValidationFailed} ->
+-- gRPC InvalidArgument -> HTTP 400 -> generic client denial; no value echo,
+-- no new denial class). These columns are plain TEXT / NUMERIC with NO DB
+-- CHECK. A second writer outside PATCH could persist an out-of-policy value;
+-- that risk is recorded in the ticket, not gated here (a DB CHECK is a
+-- separate gated change).
+--
+-- VALUE FORM (R1): fee_value is a decimal STRING on every leg — never a Go
+-- float or JS number. numeric(11,2) = nine integer digits + two fraction
+-- digits, exactly the canonical max 999,999,999.99; the wire regex is
+-- ^\d{1,9}(\.\d{1,2})?$. Defaults describe a no-fee tenant.
+--
+-- GENERATION (migration-policy §1 Go-first chain, stage 4) — MACHINE
+-- GENERATED, NEVER HAND-WRITTEN: the statements below are transcribed from
+-- Bun v1.2.18's own schema-diff engine,
+-- migrate.NewAutoMigrator(...).CreateSQLMigrations, run 2026-11-22 against
+-- the pgtest venue (postgres://…@localhost:15432/csprngtest, pgx stdlib
+-- driver with client_encoding=UTF8). Chain state was materialised from the
+-- real model itself: `db.NewCreateTable().Model(models.Tenant)` created
+-- public.tenants with the full current shape, then `DROP COLUMN` on the
+-- three fee columns removed exactly what this slice adds, leaving a faithful
+-- pre-fee "got" state; `migrate.WithModel(...)` supplied the target. The
+-- emitted pair (verbatim) was:
+--   up:
+--     ALTER TABLE "public"."tenants" ADD COLUMN "fee_value" numeric(11) DEFAULT 0.00 ;
+--     ALTER TABLE "public"."tenants" ADD COLUMN "fee_application" text DEFAULT commission ;
+--     ALTER TABLE "public"."tenants" ADD COLUMN "fee_kind" text DEFAULT percent ;
+--   down:
+--     ALTER TABLE "public"."tenants" DROP COLUMN "fee_kind";
+--     ALTER TABLE "public"."tenants" DROP COLUMN "fee_application";
+--     ALTER TABLE "public"."tenants" DROP COLUMN "fee_value";
+-- No other statement was emitted. Venue left as found: the scratch
+-- public.tenants was dropped after the run (probe: 0 fee columns / no
+-- public.tenants before and after), and the throwaway driver lived under a
+-- `_`-prefixed dir outside the committed migration set and was deleted.
+--
+-- DISCLOSED TRANSCRIPTION EDITS (model≡SQL is authoritative; no type,
+-- nullability or default semantic was changed):
+--   1. Quoted identifiers unquoted to the executable template form
+--      (`"public"."tenants"` -> `public.tenants`, `"fee_value"` ->
+--      `fee_value`), the 000060 / 000059 header precedent; ddlparity's ALTER
+--      regex accepts unquoted qualified names only.
+--   2. Scale restored to `numeric(11,2)`. Bun v1.2.18's
+--      sqlschema.BunModelInspector calls `parseLen` on every field's
+--      CreateTableSQLType and `strconv.Atoi`s the text between the
+--      parentheses; the pinned model tag `type:numeric(11,2)` therefore
+--      fails with `strconv.Atoi: parsing "11,2"`. The diff was generated
+--      with a throwaway shadow model identical to models.Tenant except
+--      FeeValue used the parseable `numeric(11)`; the committed model tag
+--      stays exactly `type:numeric(11,2)` and this edit restores that
+--      model-true scale in the SQL (model≡SQL).
+--   3. DEFAULT literals quoted ('commission', 'percent', '0.00') — the
+--      diff engine emits bare tokens; Postgres requires a string literal
+--      for a TEXT default and the quoted form is the model tag's
+--      `default:'…'` byte-for-byte.
+--   4. `NOT NULL` rendered on each ADD COLUMN to match the model's
+--      `notnull` tag (the ALTER builder omits nullability); adding a
+--      NOT NULL column with a default backfills existing rows automatically.
+--   5. Columns transcribed in model order (application, kind, value);
+--      the diff emitted value first. Column order is not semantic.
+--
+-- Rollback: the .down.sql drops the three columns (Bun's rendered plain
+-- DROPs). No backfill rides this pair, so rollback loses no lane-minted data
+-- in the chain itself; rows keep their other columns byte-identical.
+
+ALTER TABLE public.tenants ADD COLUMN fee_application text NOT NULL DEFAULT 'commission';
+ALTER TABLE public.tenants ADD COLUMN fee_kind text NOT NULL DEFAULT 'percent';
+ALTER TABLE public.tenants ADD COLUMN fee_value numeric(11,2) NOT NULL DEFAULT '0.00';
