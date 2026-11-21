@@ -282,9 +282,9 @@ internal static class AdminEdgeEndpoints
     /// <summary>
     /// Tenant-origin operation allowlist (TKT-352a / ADR-041 D4): the EXACT
     /// set of tenant-admin operations served on the tenant origin — the
-    /// methods+paths below and nothing else, plus (TKT-316g) the two
-    /// payment-step POSTs (/v1/tenants/{slug}/payment/setup-intent and
-    /// …/save-method), (TKT-316q) the market-catalog authoring Save
+    /// methods+paths below and nothing else, plus (TKT-316g) the
+    /// payment-step POSTs (/v1/tenants/{slug}/payment/setup-intent,
+    /// …/save-method and …/customer-details), (TKT-316q) the market-catalog authoring Save
     /// POST (/v1/tenants/{slug}/market-catalog/save), and (TKT-316o,
     /// 2026-11-18 user ruling, verbatim: "Add tenant-origin, scoped")
     /// POST /v1/tenants/{slug}/complete. The /complete admission is
@@ -360,7 +360,8 @@ internal static class AdminEdgeEndpoints
             && !string.IsNullOrEmpty(segments[2])
             && string.Equals(segments[3], "payment", StringComparison.Ordinal)
             && (string.Equals(segments[4], "setup-intent", StringComparison.Ordinal)
-                || string.Equals(segments[4], "save-method", StringComparison.Ordinal)))
+                || string.Equals(segments[4], "save-method", StringComparison.Ordinal)
+                || string.Equals(segments[4], "customer-details", StringComparison.Ordinal)))
         {
             return true;
         }

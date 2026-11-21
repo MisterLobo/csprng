@@ -326,6 +326,18 @@ public sealed class TenantJourneyService
             new JourneyPaymentSavePayload(slug, body.PaymentMethodId),
             ctx);
 
+    // TKT-316g / ADR-027b D15/D16 Deferred row 7: the PRE-confirm Customer
+    // details seam. Only the OPAQUE ctoken_ ref is forwarded — never any
+    // billing PII; the key rides ForwardContext verbatim.
+    public Task<UpdateCustomerDetailsResponse> UpdateCustomerDetailsAsync(
+        string slug,
+        UpdateCustomerDetailsPayload body,
+        ForwardContext ctx) =>
+        ForwardAsync<UpdateCustomerDetailsResponse>(
+            "UpdateCustomerDetails",
+            new JourneyCustomerDetailsPayload(slug, body.ConfirmationTokenId),
+            ctx);
+
     public Task<AcceptInvitationResponse> AcceptInvitationAsync(AcceptInvitationPayload payload, ForwardContext ctx) =>
         ForwardAsync<AcceptInvitationResponse>("AcceptInvitation", payload, ctx);
 }
@@ -376,6 +388,19 @@ public sealed record JourneyPaymentSavePayload(string Slug, string PaymentMethod
 /// (ValidateSavePaymentMethod): exactly the pm_…-class reference.
 /// </summary>
 public sealed record SavePaymentMethodPayload(string PaymentMethodId);
+
+/// <summary>
+/// TKT-316g — flattened pre-confirm Customer-details payload (slug +
+/// opaque ctoken_ ref). The token ref is a Stripe ref, not PII, but is
+/// still never logged, echoed or carried into audit detail (slug= only).
+/// </summary>
+public sealed record JourneyCustomerDetailsPayload(string Slug, string ConfirmationTokenId);
+
+/// <summary>
+/// TKT-316g — validated Customer-details body after boundary validation
+/// (ValidateUpdateCustomerDetails): exactly the opaque ctoken_ ref.
+/// </summary>
+public sealed record UpdateCustomerDetailsPayload(string ConfirmationTokenId);
 
 /// <summary>
 /// Flattened PATCH payload (service shape: slug + body — mirrors the frozen

@@ -131,6 +131,14 @@ public sealed record PaymentSetupIntentResponse(
 public sealed record SavePaymentMethodResponse(
     [property: JsonPropertyName("saved")] bool Saved);
 
+/// <summary>
+/// POST /v1/tenants/{slug}/payment/customer-details → 200 (ack only).
+/// The retrieved billing name/email are PII and never leave the
+/// client→ops→core path in a response, log line or audit row.
+/// </summary>
+public sealed record UpdateCustomerDetailsResponse(
+    [property: JsonPropertyName("updated")] bool Updated);
+
 /// <summary>PATCH /v1/tenants/{slug} request. Plan persists the step-3 selection only.</summary>
 public sealed record PatchTenantRequest(
     [property: JsonPropertyName("name"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name,
@@ -464,6 +472,61 @@ public static class TenantJourneyValidators
                 $"payment_method_id must be a pm_…-class reference (1-{MaxPaymentMethodIdLength} chars)");
         }
         paymentMethodId = trimmed;
+        return null;
+    }
+
+    private const int MaxConfirmationTokenIdLength = 255;
+
+    /// <summary>
+    /// Validate POST /v1/tenants/{slug}/payment/customer-details body:
+    /// exactly the OPAQUE <c>confirmation_token_id</c> key (ctoken_…-class,
+    /// bounded, printable ASCII, no whitespace/control). It is a Stripe
+    /// ref, NOT PII; the retrieved billing name/email never enter our
+    /// body, log or audit row (detail stays slug= only). Unknown keys →
+    /// 422; missing/bad value → 422. Never echoed on any response.
+    /// </summary>
+    public static ValidationFailure? ValidateUpdateCustomerDetails(
+        JsonElement body,
+        out string? confirmationTokenId)
+    {
+        confirmationTokenId = null;
+        if (body.ValueKind != JsonValueKind.Object)
+        {
+            return new ValidationFailure("validation_failed", "request body must be an object");
+        }
+        var presentKeys = new List<string>();
+        foreach (var property in body.EnumerateObject())
+        {
+            if (property.Value.ValueKind == JsonValueKind.Null)
+            {
+                continue;
+            }
+            presentKeys.Add(property.Name);
+        }
+        if (presentKeys.Count == 0)
+        {
+            return new ValidationFailure("validation_failed", "at least one field must be provided");
+        }
+        foreach (var key in presentKeys)
+        {
+            if (!string.Equals(key, "confirmation_token_id", StringComparison.Ordinal))
+            {
+                return new ValidationFailure("validation_failed", $"unknown field: {key}");
+            }
+        }
+        var id = GetStringNull(body, "confirmation_token_id");
+        var trimmed = id?.Trim();
+        if (trimmed is null
+            || trimmed.Length == 0
+            || trimmed.Length > MaxConfirmationTokenIdLength
+            || !trimmed.StartsWith("ctoken_", StringComparison.Ordinal)
+            || !IsPrintableAscii(trimmed))
+        {
+            return new ValidationFailure(
+                "validation_failed",
+                $"confirmation_token_id must be a ctoken_…-class reference (1-{MaxConfirmationTokenIdLength} chars)");
+        }
+        confirmationTokenId = trimmed;
         return null;
     }
 

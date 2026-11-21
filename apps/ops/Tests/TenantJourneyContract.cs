@@ -111,6 +111,7 @@ public sealed class StubJourneyBackend : ITenantJourneyBackend
             "AcceptInvitation" => new AcceptInvitationResponse(TenantId, AcceptSlug, "accepted"),
             "CreatePaymentSetupIntent" => new PaymentSetupIntentResponse("seti_test_integ_0001_secret_test"),
             "SavePaymentMethod" => new SavePaymentMethodResponse(Saved: true),
+            "UpdateCustomerDetails" => new UpdateCustomerDetailsResponse(Updated: true),
             _ => throw new JourneyBackendError(StatusCode.Internal, $"stub: unknown method {method}"),
         };
         return Task.FromResult((T)result);
@@ -895,6 +896,55 @@ public sealed class TenantJourneyContract : IClassFixture<WebApplicationFactory<
         Assert.Equal("acme", payload.Slug);
         Assert.Equal("pm_test_001_opaque", payload.PaymentMethodId);
         Console.WriteLine($"Passed {nameof(SavePaymentMethod_TenantAdminInWindow_200_Ack_AndPmidNeverEchoed)}");
+    }
+
+    // TKT-316g / ADR-027b D15/D16 Deferred row 7: the PRE-confirm customer
+    // details seam forwards ONLY the opaque ctoken_ ref; no billing PII is
+    // ever on our body/response/audit. Same extended deadline as save-method.
+    [Fact]
+    public async Task UpdateCustomerDetails_ForwardsOpaqueTokenRef_AndUsesExtendedDeadline()
+    {
+        var session = TenantSession("acme");
+        using var client = CreateEdgeClient();
+        var request = WithTenantSession(
+            CreateRequest(HttpMethod.Post, "/v1/tenants/acme/payment/customer-details", TenantHost),
+            session,
+            TenantHost);
+        request.Content = Json(new { confirmation_token_id = "ctoken_test_opaque" });
+        request.Headers.TryAddWithoutValidation("Idempotency-Key", "idem-details-1");
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(JsonDocument.Parse(text).RootElement.GetProperty("updated").GetBoolean());
+        Assert.DoesNotContain("ctoken_test_opaque", text);
+
+        var call = Assert.Single(_stub.Calls, c => c.Method == "UpdateCustomerDetails");
+        var payload = Assert.IsType<JourneyCustomerDetailsPayload>(call.Payload);
+        Assert.Equal("acme", payload.Slug);
+        Assert.Equal("ctoken_test_opaque", payload.ConfirmationTokenId);
+        Assert.Equal("idem-details-1", call.Ctx.IdempotencyKey);
+        Assert.Equal(TenantJourneyService.SavePaymentMethodDeadlineMs, call.Ctx.DeadlineMs);
+        Console.WriteLine($"Passed {nameof(UpdateCustomerDetails_ForwardsOpaqueTokenRef_AndUsesExtendedDeadline)}");
+    }
+
+    [Theory]
+    [InlineData("pm_not_a_token")]
+    [InlineData("ctoken_bad ref")]
+    [InlineData("unknown")]
+    public async Task UpdateCustomerDetails_BadTokenShape_422_AndNoForward(string token)
+    {
+        var session = TenantSession("acme");
+        using var client = CreateEdgeClient();
+        var request = WithTenantSession(
+            CreateRequest(HttpMethod.Post, "/v1/tenants/acme/payment/customer-details", TenantHost),
+            session,
+            TenantHost);
+        request.Content = Json(new { confirmation_token_id = token });
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        Assert.DoesNotContain(_stub.Calls, c => c.Method == "UpdateCustomerDetails");
     }
 
     // TKT-316g P0 (2026-11-21): SavePaymentMethod is the single endpoint whose

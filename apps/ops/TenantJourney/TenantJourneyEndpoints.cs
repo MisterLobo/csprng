@@ -131,6 +131,10 @@ public static class TenantJourneyEndpoints
         // than /accept).
         endpoints.MapPost("/v1/tenants/{slug}/payment/setup-intent", CreatePaymentSetupIntent);
         endpoints.MapPost("/v1/tenants/{slug}/payment/save-method", SavePaymentMethod);
+        // TKT-316g / ADR-027b D15/D16 Deferred row 7: the PRE-confirm
+        // Customer-details seam. Same gate/posture as save-method, called
+        // by the page before confirmSetup consumes the single-use token.
+        endpoints.MapPost("/v1/tenants/{slug}/payment/customer-details", UpdateCustomerDetails);
         return endpoints;
     }
 
@@ -601,6 +605,58 @@ public static class TenantJourneyEndpoints
             journey.SavePaymentMethodAsync(slug, new SavePaymentMethodPayload(paymentMethodId), ctx),
             StatusCodes.Status200OK,
             "SavePaymentMethod",
+            $"slug={slug}",
+            audit,
+            edgeOptions);
+    }
+
+    private static async Task<IResult> UpdateCustomerDetails(
+        HttpContext context,
+        string slug,
+        TenantJourneyService journey,
+        IAdminJourneyAuditSink audit,
+        AdminEdgeOptions edgeOptions)
+    {
+        // Same Stripe-calling posture as save-method: both make outbound
+        // Stripe trips, so both get the extended forward deadline.
+        var ctx = Context(context, Header(context, "idempotency-key"), TenantJourneyService.SavePaymentMethodDeadlineMs);
+        var slugFailure = TenantJourneyValidators.ValidateSlugParam(slug);
+        if (slugFailure is not null)
+        {
+            return Fail(slugFailure, ctx.RequestId, StatusCodes.Status400BadRequest);
+        }
+        if (!await AdminTenantScope.RequireMatchingTenantAsync(context, slug, "UpdateCustomerDetails"))
+        {
+            return Generic404();
+        }
+        var stageDenial = await RequirePaymentStageWindowAsync(context, slug, ctx, journey);
+        if (stageDenial is not null)
+        {
+            return stageDenial;
+        }
+        var body = await ReadBodyAsync(context);
+        if (body is null)
+        {
+            return Fail(
+                new ValidationFailure("validation_failed", "request body must be an object"),
+                ctx.RequestId,
+                StatusCodes.Status422UnprocessableEntity);
+        }
+        var failure = TenantJourneyValidators.ValidateUpdateCustomerDetails(body.Value, out var confirmationTokenId);
+        if (failure is not null || confirmationTokenId is null)
+        {
+            return Fail(
+                failure ?? new ValidationFailure("validation_failed", "request body must be an object"),
+                ctx.RequestId,
+                StatusCodes.Status422UnprocessableEntity);
+        }
+        // The token ref is OPAQUE (ctoken_…, not PII) but is still never
+        // echoed, logged or audited — audit detail carries slug only.
+        return await Forward(
+            context,
+            journey.UpdateCustomerDetailsAsync(slug, new UpdateCustomerDetailsPayload(confirmationTokenId), ctx),
+            StatusCodes.Status200OK,
+            "UpdateCustomerDetails",
             $"slug={slug}",
             audit,
             edgeOptions);

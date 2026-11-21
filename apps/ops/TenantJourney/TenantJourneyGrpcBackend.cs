@@ -80,6 +80,7 @@ public sealed class TenantJourneyGrpcBackend : ITenantJourneyBackend, IDisposabl
             "AcceptInvitation" => AcceptInvitation(payload, ctx),
             "CreatePaymentSetupIntent" => CreatePaymentSetupIntent(payload, ctx),
             "SavePaymentMethod" => SavePaymentMethod(payload, ctx),
+            "UpdateCustomerDetails" => UpdateCustomerDetails(payload, ctx),
             "ValidateBootstrap" => ValidateBootstrap(payload, ctx),
             _ => throw new JourneyBackendError(
                 StatusCode.Internal,
@@ -213,6 +214,30 @@ public sealed class TenantJourneyGrpcBackend : ITenantJourneyBackend, IDisposabl
         catch (Exception err)
         {
             throw ToJourneyBackendError("SavePaymentMethod", err);
+        }
+    }
+
+    private async Task<UpdateCustomerDetailsResponse> UpdateCustomerDetails(object payload, ForwardContext ctx)
+    {
+        var flat = (JourneyCustomerDetailsPayload)payload;
+        try
+        {
+            // Only the OPAQUE ctoken_ ref crosses the wire — no billing PII.
+            var request = new Proto.UpdateCustomerDetailsRequest
+            {
+                Slug = flat.Slug,
+                ConfirmationTokenId = flat.ConfirmationTokenId,
+            };
+            if (ctx.IdempotencyKey is not null)
+            {
+                request.IdempotencyKey = ctx.IdempotencyKey;
+            }
+            var response = await _journey.UpdateCustomerDetailsAsync(request, Call(ctx));
+            return new UpdateCustomerDetailsResponse(response.Updated);
+        }
+        catch (Exception err)
+        {
+            throw ToJourneyBackendError("UpdateCustomerDetails", err);
         }
     }
 
