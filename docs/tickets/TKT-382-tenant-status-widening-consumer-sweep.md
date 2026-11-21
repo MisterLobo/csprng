@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P1
 - **Tags:** frontend, architecture
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** frontend-lead (coordination pointer)
 - **Agents (lifecycle):** Supervisor (author/cutter); (pending) frontend-dev (implementers); (pending) frontend-testing (testing); (pending) frontend-lead (QA review); (pending) frontend-lead (closer)
 - **Created:** 2026-11-21
@@ -104,6 +104,7 @@ The 4 tables, each slice's SHA, and the R5 baseline (tsc/lint/test output at clo
 | 2026-11-21 | One umbrella ticket scoped to apps/admin; every affected consumer refs it | User ruling (proactive sweep, "new home" only) | Per-symptom fixes (rejected); backend/gateway/web scope (excluded by user) |
 | 2026-11-21 | P1 | Walk blockers fixed under owning tickets (316g etc.); this is the completeness/anti-recurrence sweep for the new home | P0 (would duplicate in-flight fixes) |
 | 2026-11-21 | **Status correction `open → draft` — pre-flight wasn't run at cut.** | The standing draft-ticket pre-flight directive (TKT-258; AGENTS.md) requires the two read-only review lanes (technical + lifecycle) to execute every AC pass bar and return ACCEPT on BOTH halves at one HEAD BEFORE a draft ticket is promoted/opened/dispatched. I cut this ticket directly as `open`, skipping that gate — a process violation the user caught. Reverting to `draft` so the pre-flight runs first; re-promotion to `open` only after both halves ACCEPT. | Leaving it `open` (rejected — bypasses the mandatory gate); dispatching slices against an un-preflighted ticket (rejected — precisely what the pre-flight forbids). |
+| 2026-11-21 | **Pre-flight ACCEPT both halves → `draft → open` (auto-promotion).** | Two unprimed read-only lanes at HEAD `60b6bd70`: technical (frontend-lead) **ACCEPT** — all 5 AC bars executable/meetable (AC2/3/4 proven with synthetic fills), all load-bearing claims verified, implementation-detail grade A; lifecycle (backend-lead) **ACCEPT** — TEMPLATE/README/sections (incl. Requirements, 5 Audit rows, Files touched, Risks) all pass, ACs cite R-IDs with mechanical bars, doc gates REGRESSION=0. Both halves ACCEPT at the same HEAD → the 2026-11-14 auto-promotion directive applies: flip Status and mirror README in the same change as this record. Dispatch of slices still requires a separate explicit ruling. | Keeping `draft` (rejected — both halves ACCEPTed at one HEAD, directive requires the flip); dispatching before the flip (rejected — dispatch remains user-ruled). |
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
