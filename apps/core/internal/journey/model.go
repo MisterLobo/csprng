@@ -12,6 +12,28 @@ import (
 	"time"
 )
 
+// Booking-fee vocabulary (TKT-316f R5). The closed enums and the money
+// bound are enforced at the journey validator only — no DB CHECK — so
+// there is a single fail-closed authority on this path.
+const (
+	feeApplicationCommission = "commission"
+	feeApplicationSurcharge  = "surcharge"
+	feeKindPercent           = "percent"
+	feeKindFixed             = "fixed"
+	defaultFeeApplication    = feeApplicationCommission
+	defaultFeeKind           = feeKindPercent
+	defaultFeeValue          = "0.00"
+)
+
+// orDefault maps a zero-value persisted cell to its TKT-316f default.
+// A fresh/legacy row with no fee configured reads as a no-fee tenant.
+func orDefault(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
+}
+
 // Tenant is the service-level tenant entity: one public.tenants row.
 // ID is the canonical identity (UUID string); Slug is the
 // user-facing lookup key resolved at the boundary, never joined by.
@@ -57,6 +79,12 @@ type Tenant struct {
 	// never logged, never read at an admission seam. Detail() projects
 	// presence only.
 	PaymentMethodID *string
+	// Booking-fee policy (TKT-316f): application mode × value kind ×
+	// decimal-string value. Carried to/from the Bun row by the store
+	// adapter and projected onto TenantDetail by Detail().
+	FeeApplication string
+	FeeKind        string
+	FeeValue       string
 }
 
 // CanTransition reports whether the frozen state machine
@@ -88,6 +116,9 @@ func (t *Tenant) Detail() TenantDetail {
 		Class:                t.Class,                                              // TKT-316z R11: read-side discriminant carrier (nil = legacy/out-of-lane)
 		SubscriptionPresent:  t.SubscriptionID != nil,                              // mask-only presence; raw id never crosses
 		PaymentMethodPresent: t.PaymentMethodID != nil && *t.PaymentMethodID != "", // mask-only presence; raw id never crosses
+		FeeApplication:       orDefault(t.FeeApplication, defaultFeeApplication),
+		FeeKind:              orDefault(t.FeeKind, defaultFeeKind),
+		FeeValue:             orDefault(t.FeeValue, defaultFeeValue),
 	}
 }
 

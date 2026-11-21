@@ -61,6 +61,9 @@ func toDBTenant(t *Tenant) *models.TenantBun {
 		SubscriptionID:     t.SubscriptionID,
 		SubscriptionStatus: t.SubscriptionStatus,
 		PaymentMethodID:    t.PaymentMethodID,
+		FeeApplication:     orDefault(t.FeeApplication, defaultFeeApplication),
+		FeeKind:            orDefault(t.FeeKind, defaultFeeKind),
+		FeeValue:           orDefault(t.FeeValue, defaultFeeValue),
 	}
 }
 
@@ -86,6 +89,9 @@ func fromDBTenant(dbT *models.TenantBun) *Tenant {
 		SubscriptionID:     dbT.SubscriptionID,
 		SubscriptionStatus: dbT.SubscriptionStatus,
 		PaymentMethodID:    dbT.PaymentMethodID,
+		FeeApplication:     orDefault(dbT.FeeApplication, defaultFeeApplication),
+		FeeKind:            orDefault(dbT.FeeKind, defaultFeeKind),
+		FeeValue:           orDefault(dbT.FeeValue, defaultFeeValue),
 	}
 }
 

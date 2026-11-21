@@ -692,3 +692,76 @@ func TestStatusStepsProjection(t *testing.T) {
 		}
 	}
 }
+
+// TestPatchTenant_FeeRoundTrip is the AC4 seven-case bar for TKT-316f.
+// It runs entirely on the in-memory tenant-store seam (no DSN, no venue).
+// Rejections are CodeValidationFailed at core — the gRPC edge maps that
+// class to InvalidArgument -> HTTP 400 with a generic client denial.
+func TestPatchTenant_FeeRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	sp := func(s string) *string { return &s }
+
+	cases := []struct {
+		name     string
+		in       PatchTenantRequest
+		reject   bool
+		wantApp  string
+		wantKind string
+		wantVal  string
+	}{
+		{
+			name:    "commission_percent_25",
+			in:      PatchTenantRequest{FeeApplication: sp("commission"), FeeKind: sp("percent"), FeeValue: sp("25")},
+			wantApp: "commission", wantKind: "percent", wantVal: "25",
+		},
+		{
+			name:    "surcharge_fixed_2.50",
+			in:      PatchTenantRequest{FeeApplication: sp("surcharge"), FeeKind: sp("fixed"), FeeValue: sp("2.50")},
+			wantApp: "surcharge", wantKind: "fixed", wantVal: "2.50",
+		},
+		{name: "unknown_application_400", in: PatchTenantRequest{FeeApplication: sp("bogus")}, reject: true},
+		{name: "unknown_kind_400", in: PatchTenantRequest{FeeKind: sp("bogus")}, reject: true},
+		{name: "malformed_value_25.100_400", in: PatchTenantRequest{FeeValue: sp("25.100")}, reject: true},
+		{name: "malformed_value_abc_400", in: PatchTenantRequest{FeeValue: sp("abc")}, reject: true},
+		{name: "percent_101_400", in: PatchTenantRequest{FeeKind: sp("percent"), FeeValue: sp("101")}, reject: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			id := createWizard(t, f, "fee-tenant")
+			sess := boundSess(id)
+
+			_, err := f.svc.PatchTenant(ctx, sess, "fee-tenant", PatchTenantInput{PatchTenantRequest: tc.in})
+			if tc.reject {
+				if code, _ := codeOf(err); code != CodeValidationFailed {
+					t.Fatalf("got %v, want validation_failed (HTTP 400 at edge)", code)
+				}
+				// Fail-closed: a rejected PATCH must not persist any fee cell.
+				d, gerr := f.svc.GetTenant(ctx, sess, "fee-tenant")
+				if gerr != nil {
+					t.Fatalf("GetTenant after rejection = %v", gerr)
+				}
+				if d.FeeApplication != defaultFeeApplication || d.FeeKind != defaultFeeKind || d.FeeValue != defaultFeeValue {
+					t.Fatalf("rejected patch persisted fees: %+v", d)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("PatchTenant = %v", err)
+			}
+
+			// Round-trip through the in-memory store (no venue): the
+			// persisted values must survive a fresh GET unchanged, as
+			// decimal strings — never coerced through a float.
+			d, err := f.svc.GetTenant(ctx, sess, "fee-tenant")
+			if err != nil {
+				t.Fatalf("GetTenant = %v", err)
+			}
+			if d.FeeApplication != tc.wantApp || d.FeeKind != tc.wantKind || d.FeeValue != tc.wantVal {
+				t.Fatalf("fee round-trip = %q/%q/%q, want %q/%q/%q",
+					d.FeeApplication, d.FeeKind, d.FeeValue, tc.wantApp, tc.wantKind, tc.wantVal)
+			}
+		})
+	}
+}

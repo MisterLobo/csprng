@@ -238,6 +238,12 @@ type TenantDetail struct {
 	// mask-only presence (TKT-316g, 000049). The raw id and any card
 	// material never enter the wire shape.
 	PaymentMethodPresent bool `json:"payment_method_present"`
+	// Booking-fee policy (TKT-316f): persisted tenant configuration,
+	// emitted as decimal strings on the wire — never floats. Legacy rows
+	// with no fee configured read back as commission / percent / 0.00.
+	FeeApplication string `json:"fee_application"`
+	FeeKind        string `json:"fee_kind"`
+	FeeValue       string `json:"fee_value"`
 }
 
 // PaymentSetupIntentResponse is create-payment-setup-intent → 200.
@@ -270,6 +276,12 @@ type PatchTenantRequest struct {
 	Currency *string `json:"currency,omitempty"`
 	Website  *string `json:"website,omitempty"`
 	Plan     *string `json:"plan,omitempty"` // Free|Pro|Enterprise selection
+	// Booking-fee policy (TKT-316f). nil = absent (partial patch leaves the
+	// persisted value untouched); a present-but-empty string is a
+	// validation failure, not "unset". All three are decimal strings.
+	FeeApplication *string `json:"fee_application,omitempty"`
+	FeeKind        *string `json:"fee_kind,omitempty"`
+	FeeValue       *string `json:"fee_value,omitempty"`
 }
 
 // ---------------------------------------------------------------------------

@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -629,6 +630,11 @@ func (s *Service) CreateTenant(ctx context.Context, sess *authz.BootstrapSession
 		Timezone:   req.Timezone,
 		Currency:   req.Currency,
 		Website:    req.Website,
+		// TKT-316f: a fresh tenant starts as a no-fee tenant; PATCH is
+		// the only writer of the fee policy on this path.
+		FeeApplication: defaultFeeApplication,
+		FeeKind:        defaultFeeKind,
+		FeeValue:       defaultFeeValue,
 		// TKT-125n: persist the validated wizard admin email — the
 		// seed derivation input the seed reads back at complete/retry
 		// time. It never enters ProvisionWorkflowInput (TKT-008).
@@ -682,6 +688,71 @@ type PatchTenantInput struct {
 	Slug *string
 }
 
+// feeValuePattern is the canonical wire form of fee_value (TKT-316f R1):
+// nine integer digits + at most two fraction digits — exactly what
+// numeric(11,2) stores, capped at 999,999,999.99. No sign, no exponent,
+// no float ever crosses this boundary.
+var feeValuePattern = regexp.MustCompile(`^\d{1,9}(\.\d{1,2})?$`)
+
+// feeValueMinorUnits parses a value already matched by feeValuePattern
+// into integer hundredths (minor units), with NO float conversion. The
+// regex bounds whole to nine digits and frac to two, so the largest
+// result is 99,999,999,999 — well inside int64.
+func feeValueMinorUnits(v string) int64 {
+	whole, frac := v, "00"
+	if i := strings.IndexByte(v, '.'); i >= 0 {
+		whole = v[:i]
+		frac = v[i+1:]
+		if len(frac) == 1 {
+			frac += "0"
+		}
+	}
+	var n int64
+	for _, c := range whole {
+		n = n*10 + int64(c-'0')
+	}
+	for _, c := range frac {
+		n = n*10 + int64(c-'0')
+	}
+	return n
+}
+
+// validateFeePatch is the single fail-closed authority for the booking-fee
+// fields (TKT-316f R5): nil means absent (partial patch leaves the stored
+// value untouched); a present value must satisfy the closed enum, the
+// canonical decimal-string form, and — when the effective kind is percent
+// — the <= 100 cap. Every rejection is CodeValidationFailed at core,
+// which the gRPC edge maps to InvalidArgument -> HTTP 400 with a generic
+// client denial and no value echo.
+func validateFeePatch(in PatchTenantRequest, current *Tenant) error {
+	kind := orDefault(current.FeeKind, defaultFeeKind)
+	if in.FeeApplication != nil {
+		switch *in.FeeApplication {
+		case feeApplicationCommission, feeApplicationSurcharge:
+		default:
+			return errValidationf("fee_application must be commission or surcharge")
+		}
+	}
+	if in.FeeKind != nil {
+		switch *in.FeeKind {
+		case feeKindPercent, feeKindFixed:
+			kind = *in.FeeKind
+		default:
+			return errValidationf("fee_kind must be percent or fixed")
+		}
+	}
+	if in.FeeValue != nil {
+		v := *in.FeeValue
+		if !feeValuePattern.MatchString(v) {
+			return errValidationf("fee_value must be a canonical decimal string")
+		}
+		if kind == feeKindPercent && feeValueMinorUnits(v) > 10000 {
+			return errValidationf("fee_value must be at most 100 when fee_kind is percent")
+		}
+	}
+	return nil
+}
+
 // PatchTenant implements PATCH /v1/tenants/{slug}. It NEVER triggers
 // provisioning — only Complete does. Slug rename is allowed while
 // status == wizard_in_progress (re-reservation with uniqueness
@@ -696,6 +767,9 @@ func (s *Service) PatchTenant(ctx context.Context, sess *authz.BootstrapSession,
 		return empty, err
 	}
 	if err := s.adoptContinuation(sess, t.ID); err != nil {
+		return empty, err
+	}
+	if err := validateFeePatch(in.PatchTenantRequest, t); err != nil {
 		return empty, err
 	}
 	if in.Slug != nil && *in.Slug != t.Slug {
@@ -733,6 +807,15 @@ func (s *Service) PatchTenant(ctx context.Context, sess *authz.BootstrapSession,
 	}
 	if in.Website != nil {
 		t.Website = *in.Website
+	}
+	if in.FeeApplication != nil {
+		t.FeeApplication = *in.FeeApplication
+	}
+	if in.FeeKind != nil {
+		t.FeeKind = *in.FeeKind
+	}
+	if in.FeeValue != nil {
+		t.FeeValue = *in.FeeValue
 	}
 	if in.Plan != nil {
 		if err := s.admitPlanConfirm(ctx, t, sess, *in.Plan); err != nil {
