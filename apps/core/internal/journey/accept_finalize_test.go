@@ -87,23 +87,63 @@ func TestAcceptFactFinalStatusIdempotentWhenAlreadyAtTarget(t *testing.T) {
 	}
 }
 
-// A row beyond the target and a missing row both fail closed — no false
-// success, no rewind.
-func TestAcceptFactFinalStatusFailsClosedBeyondTargetAndMissing(t *testing.T) {
+// The resume split is the two-phase walk (D2-R2 rows 7-10), NOT "any status
+// past the target": an IN-WALK at-or-beyond row is an already-consumed accept
+// fact and resumes; a row that LEFT the walk fails closed (TKT-316o).
+func TestAcceptFactFinalStatusResumePastTargetAndFailClosed(t *testing.T) {
 	ctx := context.Background()
-	beyond := oldPendingAcceptTenant(testTenantID, testSlug)
-	beyond.Status = StatusActive
-	svc, store, _ := newFinalizeFixture(t, beyond)
-	if err := svc.ApplyAcceptFactStatus(ctx, testTenantID); err == nil {
-		t.Fatal("status beyond the target must surface as an error")
-	}
-	row, _ := store.FindByID(ctx, testTenantID)
-	if row.Status != StatusActive {
-		t.Errorf("fail-closed path moved the row: status = %q", row.Status)
+
+	// At target and the three downstream in-walk legs. wizard_in_progress is
+	// the live succession-invite failure: it must verify-and-return success
+	// with no rewind and no new D9 receipt, never a CAS-miss 404.
+	for _, status := range []TenantStatus{
+		StatusWaitForPayment,   // D2 row 7 target
+		StatusWizardInProgress, // D2 row 8 — the live failure's status
+		StatusPaymentFailed,    // D2 row 9
+		StatusPastDue,          // D2 row 10
+	} {
+		seed := oldPendingAcceptTenant(testTenantID, testSlug)
+		seed.Status = status
+		svc, store, sink := newFinalizeFixture(t, seed)
+		if err := svc.ApplyAcceptFactStatus(ctx, testTenantID); err != nil {
+			t.Errorf("%s: in-walk at-or-beyond must resume with success: %v", status, err)
+			continue
+		}
+		row, err := store.FindByID(ctx, testTenantID)
+		if err != nil {
+			t.Errorf("%s: re-read: %v", status, err)
+			continue
+		}
+		if row.Status != status || !row.UpdatedAt.Equal(seed.UpdatedAt) {
+			t.Errorf("%s: resume moved/rewrote the row: status=%q updated_at=%v, want %q/%v",
+				status, row.Status, row.UpdatedAt, status, seed.UpdatedAt)
+		}
+		if len(sink.rows) != 0 {
+			t.Errorf("%s: resume wrote %d receipts, want 0", status, len(sink.rows))
+		}
 	}
 
-	svc2, _, _ := newFinalizeFixture(t, nil)
-	if err := svc2.ApplyAcceptFactStatus(ctx, testTenantID); err == nil {
+	// Terminal / out-of-walk statuses are NOT resume targets — a tenant that
+	// left the walk must keep failing closed, never be silently declared current.
+	for _, status := range []TenantStatus{
+		StatusActive, StatusSuspended, StatusDeleted, StatusAbandoned,
+		StatusProvisioningFailed,
+	} {
+		seed := oldPendingAcceptTenant(testTenantID, testSlug)
+		seed.Status = status
+		svc, store, _ := newFinalizeFixture(t, seed)
+		if err := svc.ApplyAcceptFactStatus(ctx, testTenantID); err == nil {
+			t.Errorf("%s: out-of-walk status must fail closed", status)
+		}
+		row, _ := store.FindByID(ctx, testTenantID)
+		if row == nil || row.Status != status {
+			t.Errorf("%s: fail-closed path moved the row: %+v", status, row)
+		}
+	}
+
+	// Missing row: fail closed.
+	svc, _, _ := newFinalizeFixture(t, nil)
+	if err := svc.ApplyAcceptFactStatus(ctx, testTenantID); err == nil {
 		t.Fatal("missing row must fail closed")
 	}
 }
