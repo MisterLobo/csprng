@@ -87,3 +87,11 @@ After the fix lands, the operator re-runs the walk's `CreateTenant` against the 
 | 2026-11-21 | backend-lead | Code review — grade A (fix 6f3759ae5) | PASS — grade A; 7/7 criteria A; fail-closed preserved, CLI path unchanged, symptom-patch check clean; evidence in review verdict |
 | 2026-11-21 | devops-qa | Doc-integrity gate (FINAL, read-only) | PASS — `node scripts/gate-doc-integrity.mjs` → REGRESSION=0, `VERDICT PASS`, exit 0. Run after all doc edits and before the close commit; gate is read-only (no writes under `docs/`). L8 green: the grade-A `-lead` code-review row (commit 198e378d9) is present. |
 | 2026-11-21 | backend-lead | Close verdict + commits | PASS — 8/8 ACs ticked with inline evidence; status `open`→`done`; README index row 692 mirrored; grade A (review row above, 198e378d9); QA suite + coverage + static green (49736fef6); doc-integrity FINAL gate green. Landing commits, all carrying `Refs: TKT-374`: cut `9a35acf12`; fix `6f3759ae5` (`fix(authz): bind $N placeholders in in-server bootstrap persist`); grade-A review `198e378d9`; review session `29014e25f`; QA verdict `49736fef6`; QA session `5c26eb329`; this close commit (SHA cannot name itself — see `git log`). Team-lead close owns the verdict; nothing pushed; foreign uncommitted `apps/core/internal/journey/service.go:442` diagnostic left untouched and unstaged. |
+
+## Files touched (TKT-374)
+
+| File | Date | Commit |
+| ---- | ---- | ------ |
+| apps/core/internal/authz/bootstrap_bind_write_test.go | 2026-11-21 | `6f3759ae5aa1b6e36e207c9c9f6a1f1fce0c008b` |
+| apps/core/internal/authz/bootstrap.go | 2026-11-21 | `6f3759ae5aa1b6e36e207c9c9f6a1f1fce0c008b` |
+| docs/tickets/README.md | 2026-11-21 | index mirror; see close commit |

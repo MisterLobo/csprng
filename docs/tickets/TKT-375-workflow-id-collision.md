@@ -116,3 +116,14 @@ Status, AC checkboxes, and `## Audit` are intentionally untouched by this implem
 | 2026-11-21 | backend-lead | Code review (QA stage) — fix SHA daed6759e | PASS — grade A; seven criteria each A; 3/3 preconditions hold; 4 named tests + 9 settle/dedup tests + live-venue distinct-ID evidence re-confirmed; ACs/status/close untouched |
 | 2026-11-21 | devops-qa | Doc-integrity gate (FINAL, read-only) | PASS — `node scripts/gate-doc-integrity.mjs` → REGRESSION=0, `VERDICT PASS`, exit 0. Run LAST, after all doc edits (AC ticks, status flip, README mirror, both Audit fills, reproduction close note) and before the close commit; gate is read-only (no writes under `docs/`). L8 green: the grade-A `-lead` code-review row (commit `be4e9d715`) is present on a `done` ticket with 6/6 ACs ticked. Companion stamp gates PASS: `gate-session-stamp-order.mjs` (0 violations), `gate-session-stamp-future.mjs` (AHEAD=0), `gate-session-filename.mjs` (REGRESSION=0), `gate-ticket-uniqueness.mjs` PASS. |
 | 2026-11-21 | backend-lead | Close verdict + commits | PASS — 6/6 ACs ticked with inline evidence (AC text unchanged); status `open`→`done` at ticket:8; README index row 693 mirrored `open`→`done` in the same commit; grade A code review stands (`be4e9d715`); QA suite+coverage (`6974c564a`) and static (`6974c564a`) rows green; FINAL doc-integrity gate green (above). Team-lead close owns the verdict. Landing commits, all carrying `Refs: TKT-375`: cut `db1ceed9b`; fix `daed6759e` (`fix(journey): give provisioning and lifecycle workflows distinct IDs`); grade-A review `be4e9d715`; QA verdict `6974c564a`; QA session `853edf1dd`; review session `5c195f957`; this close commit (SHA cannot name itself — see `git log`). This close act: ticket-text + session only — no production code, no ADR, no dispatch, no push; foreign uncommitted paths (incl. `apps/core/internal/journey/service.go:442` diagnostic, `payment.go`, `plan_confirm_saas.go`) neither edited nor staged. |
+
+## Files touched (TKT-375)
+
+| File | Date | Commit |
+| ---- | ---- | ------ |
+| apps/core/internal/journey/provision_workflow.go | 2026-11-21 | `daed6759eda76c1a955abf447ecb2c9616f424c9` |
+| apps/core/internal/journey/provision_workflow_test.go | 2026-11-21 | `daed6759eda76c1a955abf447ecb2c9616f424c9` |
+| apps/core/internal/journey/temporal_carrier.go | 2026-11-21 | `daed6759eda76c1a955abf447ecb2c9616f424c9` |
+| apps/core/internal/journey/temporal_workflow.go | 2026-11-21 | `daed6759eda76c1a955abf447ecb2c9616f424c9` |
+| apps/core/internal/journey/temporal_workflow_test.go | 2026-11-21 | `daed6759eda76c1a955abf447ecb2c9616f424c9` |
+| docs/tickets/README.md | 2026-11-21 | index mirror; see close commit |

@@ -97,3 +97,33 @@ Record: live `temporal workflow show` result for a fresh tenant (6 recorded step
 | 2026-11-21 | backend-lead | Code review (QA stage) — dcb06af7 + dbd277b8 | grade A — independent backend-lead verdict at HEAD dbd277b8; 7 criteria each A; evidence in docs/sessions/2026-11-21.md |
 | 2026-11-21 | devops-qa | Doc-integrity gate (FINAL, read-only) — `node scripts/gate-doc-integrity.mjs` | VERDICT: PASS — exit 0, REGRESSION=0, L8 green (this `done` ticket carries the `backend-lead` code-review row with literal `grade A`); HISTORICAL-DISCLOSED/PLACEHOLDER/UNDATED reported, not blocking. Gate is read-only (no writes under `docs/`, no `--fix`). Companion gates PASS: `gate-ticket-uniqueness`, `gate-session-stamp-order` (0 violations), `gate-session-stamp-future` (AHEAD=0), `gate-session-filename` (REGRESSION=0). Re-run as the LAST gate at close HEAD after every doc edit: REGRESSION=0. |
 | 2026-11-21 | backend-lead | Close verdict + commits | PASS — grade A. Team-lead close owns the verdict (never the implementer). Every in-scope AC met: 5 ticked with inline evidence (AC1, AC3, AC4, AC5, AC6); AC2 left unticked with DEFERRED note (revocation untouched per user ruling, no bar claimed). Landing commits, all carrying `Refs: TKT-377`: cut `19d109767`; workflow change `dcb06af7`; end-to-end removal `dbd277b8`; grade-A code review `852e06ee` (review session `1b4efcdc`); QA verdict `feed4415b` (QA session `0ecb7582`); this close commit (`docs(tickets): close TKT-377 (seed grant retired, noop email final step)`) reports its exact SHA to the Supervisor at hand-off (a commit cannot name itself). QA green: suite+coverage (`feed4415b`, 73.6% total, changed logic >=60%), static (`feed4415b`), independent code review grade A (`852e06ee`), FINAL doc-integrity REGRESSION=0 (devops-qa row above). 0 `(pending)` Audit rows remain. |
+
+## Files touched (TKT-377)
+
+| File | Date | Commit |
+| ---- | ---- | ------ |
+| apps/core/internal/journey/founder_seed.go | 2026-11-21 | `dbd277b8a2c975da4a1b73e234efce6d54f41668` |
+| apps/core/internal/journey/founder_seed_test.go | 2026-11-21 | `dbd277b8a2c975da4a1b73e234efce6d54f41668` |
+| apps/core/internal/journey/provision_workflow_complete.go | 2026-11-21 | `dbd277b8a2c975da4a1b73e234efce6d54f41668` |
+| apps/core/internal/journey/provision_workflow_complete_test.go | 2026-11-21 | `dbd277b8a2c975da4a1b73e234efce6d54f41668` |
+| apps/core/internal/journey/provision_workflow_complete_test.go | 2026-11-21 | `dcb06af79422560a280fb7cd8e6fee0078ef8640` |
+| apps/core/internal/journey/provision_workflow_executor.go | 2026-11-21 | `dbd277b8a2c975da4a1b73e234efce6d54f41668` |
+| apps/core/internal/journey/provision_workflow_executor.go | 2026-11-21 | `dcb06af79422560a280fb7cd8e6fee0078ef8640` |
+| apps/core/internal/journey/provision_workflow_executor_test.go | 2026-11-21 | `dbd277b8a2c975da4a1b73e234efce6d54f41668` |
+| apps/core/internal/journey/provision_workflow_executor_test.go | 2026-11-21 | `dcb06af79422560a280fb7cd8e6fee0078ef8640` |
+| apps/core/internal/journey/provision_workflow.go | 2026-11-21 | `dbd277b8a2c975da4a1b73e234efce6d54f41668` |
+| apps/core/internal/journey/provision_workflow.go | 2026-11-21 | `dcb06af79422560a280fb7cd8e6fee0078ef8640` |
+| apps/core/internal/journey/provision_workflow_test.go | 2026-11-21 | `dbd277b8a2c975da4a1b73e234efce6d54f41668` |
+| apps/core/internal/journey/provision_workflow_test.go | 2026-11-21 | `dcb06af79422560a280fb7cd8e6fee0078ef8640` |
+| apps/core/internal/journey/temporal_workflow.go | 2026-11-21 | `dbd277b8a2c975da4a1b73e234efce6d54f41668` |
+| apps/core/internal/journey/temporal_workflow.go | 2026-11-21 | `dcb06af79422560a280fb7cd8e6fee0078ef8640` |
+| apps/core/internal/journey/temporal_workflow_test.go | 2026-11-21 | `dbd277b8a2c975da4a1b73e234efce6d54f41668` |
+| apps/core/internal/journey/temporal_workflow_test.go | 2026-11-21 | `dcb06af79422560a280fb7cd8e6fee0078ef8640` |
+| apps/core/internal/provision/provisioner.go | 2026-11-21 | `dbd277b8a2c975da4a1b73e234efce6d54f41668` |
+| apps/core/internal/provision/provisioner_test.go | 2026-11-21 | `dbd277b8a2c975da4a1b73e234efce6d54f41668` |
+| apps/core/internal/provision/seed.go | 2026-11-21 | `dbd277b8a2c975da4a1b73e234efce6d54f41668` |
+| apps/core/internal/provision/seed_test.go | 2026-11-21 | `dbd277b8a2c975da4a1b73e234efce6d54f41668` |
+| apps/core/internal/server/auth_grpc_identity_test.go | 2026-11-21 | `dbd277b8a2c975da4a1b73e234efce6d54f41668` |
+| apps/core/internal/server/journey_grpc.go | 2026-11-21 | `dbd277b8a2c975da4a1b73e234efce6d54f41668` |
+| apps/core/internal/server/journey_grpc.go | 2026-11-21 | `dcb06af79422560a280fb7cd8e6fee0078ef8640` |
+| docs/tickets/README.md | 2026-11-21 | index mirror; see close commit |
