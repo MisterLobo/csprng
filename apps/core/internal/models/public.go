@@ -107,7 +107,7 @@ type Tenant struct {
 	// Defaults describe a no-fee tenant.
 	FeeApplication string `bun:"fee_application,notnull,default:'commission',type:text"`
 	FeeKind        string `bun:"fee_kind,notnull,default:'percent',type:text"`
-	FeeValue       string `bun:"fee_value,notnull,default:'0.00',type:numeric(11,2)"`
+	FeeValue       string `bun:"fee_value,notnull,default:'0.00',type:numeric"`
 	AdminEmail      string     `bun:"admin_email,nullzero,type:text"`
 	CreatedAt       time.Time  `bun:"created_at,notnull,default:now()"`
 	UpdatedAt       time.Time  `bun:"updated_at,notnull,default:now()"`

@@ -48,7 +48,7 @@ type TenantBun struct {
 	// CHECK. FeeValue is a decimal string in numeric(11,2), never a float.
 	FeeApplication string `bun:"fee_application,notnull,default:'commission',type:text"`
 	FeeKind        string `bun:"fee_kind,notnull,default:'percent',type:text"`
-	FeeValue       string `bun:"fee_value,notnull,default:'0.00',type:numeric(11,2)"`
+	FeeValue       string `bun:"fee_value,notnull,default:'0.00',type:numeric"`
 	// AdminEmail is the wizard founder's contact address (000036,
 	// TKT-125n): the seed derivation input, persisted at CreateTenant
 	// and read by Complete/RetryTenant onto the TenantRef seam. NULL =
