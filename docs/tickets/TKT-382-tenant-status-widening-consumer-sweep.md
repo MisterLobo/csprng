@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P1
 - **Tags:** frontend, architecture
-- **Status:** open
+- **Status:** draft
 - **Responsible agent:** frontend-lead (coordination pointer)
 - **Agents (lifecycle):** Supervisor (author/cutter); (pending) frontend-dev (implementers); (pending) frontend-testing; (pending) frontend-lead (QA review); (pending) frontend-lead (closer)
 - **Created:** 2026-11-21
@@ -73,6 +73,7 @@ Record the inventory command and its output, the per-page verdict tables, and ea
 | ---- | -------- | --------- | --------------------- |
 | 2026-11-21 | One umbrella ticket scoped to apps/admin; every affected consumer refs it | User ruling (proactive sweep, "new home" only) | Per-symptom fixes (rejected); backend/gateway/web scope (excluded by user) |
 | 2026-11-21 | P1 | Walk blockers fixed under owning tickets (316g etc.); this is the completeness/anti-recurrence sweep for the new home | P0 (would duplicate in-flight fixes) |
+| 2026-11-21 | **Status correction `open → draft` — pre-flight wasn't run at cut.** | The standing draft-ticket pre-flight directive (TKT-258; AGENTS.md) requires the two read-only review lanes (technical + lifecycle) to execute every AC pass bar and return ACCEPT on BOTH halves at one HEAD BEFORE a draft ticket is promoted/opened/dispatched. I cut this ticket directly as `open`, skipping that gate — a process violation the user caught. Reverting to `draft` so the pre-flight runs first; re-promotion to `open` only after both halves ACCEPT. | Leaving it `open` (rejected — bypasses the mandatory gate); dispatching slices against an un-preflighted ticket (rejected — precisely what the pre-flight forbids). |
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
