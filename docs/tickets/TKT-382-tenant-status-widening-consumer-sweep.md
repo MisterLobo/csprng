@@ -7,13 +7,21 @@
 - **Tags:** frontend, architecture
 - **Status:** draft
 - **Responsible agent:** frontend-lead (coordination pointer)
-- **Agents (lifecycle):** Supervisor (author/cutter); (pending) frontend-dev (implementers); (pending) frontend-testing; (pending) frontend-lead (QA review); (pending) frontend-lead (closer)
+- **Agents (lifecycle):** Supervisor (author/cutter); (pending) frontend-dev (implementers); (pending) frontend-testing (testing); (pending) frontend-lead (QA review); (pending) frontend-lead (closer)
 - **Created:** 2026-11-21
 - **Linked sessions:** `docs/sessions/2026-11-21.md`
 
 ## Goal
 
 One authoritative ticket for the complete refactor of every surface in the **new home (`apps/admin`)** affected by the two-phase tenant-status widening (ADR-011a / ADR-049 / ADR-049a: `pending`, `pending_accept`, `waiting_for_payment`, `past_due`, `payment_failed`). Every affected admin consumer references this ticket. No more per-symptom fixes.
+
+## Requirements
+
+- **R1 — Full admin status-consumer inventory recorded.** Every `apps/admin/src/**/*.{ts,tsx}` file (non-spec) carrying tenant-status vocabulary (`wizard_in_progress|pending_accept|waiting_for_payment|past_due|payment_failed|TenantStatus`) has a matrix row in this ticket with a recorded disposition. Supersedes: none.
+- **R2 — Per-status verdict coverage.** Each of the 4 admin status-consuming pages has a 12-value verdict table; every cell is one of `honest render` / `unreachable (reason)` / `fixed (SHA)`, one row per persisted status. Supersedes: none.
+- **R3 — Terminal honesty.** Where a widened status is reachable on an admin page, that page renders a truthful labeled state and affordance — no raw-status-only display, no infinite poll, no fabricated state. Supersedes: none.
+- **R4 — Payment result posture.** Where a paid `waiting_for_payment`/`active` state is reachable on `tenant-onboard/complete`, the verdict table records either paid-at+status (if the wire carries it) or `not available on wire` — never a fabricated timestamp. Supersedes: none.
+- **R5 — No regressions.** Affected admin lint/typecheck/tests green (minus the two disclosed foreign files), doc-integrity REGRESSION=0, every slice carrying `Refs: TKT-382`. Supersedes: none.
 
 ## Scope boundary (user ruling 2026-11-21)
 - **IN SCOPE:** `apps/admin/**` only — the new home (Next.js admin UI that replaced the old web/gateway surfaces).
@@ -40,13 +48,14 @@ This session widened the status machine and fixed admin consumers reactively as 
 3. **`app/onboarding/complete/page.tsx`** — `phase1Terminal()` handles only pending_accept + active; poll loop handles provisioning / wizard_in_progress / provisioning_failed (`:147-155, 190-192`). Audit whether any widened status can reach this founder-lane completion view; record the disposition per status. Refs: TKT-382.
 4. **`app/tenant-onboard/payment/page.tsx`** — IN_WINDOW_STAGES now admits the widened stages; the shell skip gate is fixed. Audit remaining status branches (`:135` `echo.status !== 'succeeded'` is a Stripe Echo status, not tenant status — confirm; `:328` skip condition) against the full 12-value union; record verdicts. Refs: TKT-382.
 5. **`lib/tenant-journey/api.ts`** — TenantStatus union already widened (12 values). Verify no other type/const in this file hardcodes the old 7 (e.g. status-name maps, guards); fix + record. Refs: TKT-382.
-6. **Any other `apps/admin` status consumer** found by the audit command below that is not in rows 1-5 — enumerate and give a disposition. Refs: TKT-382.
+6. **`lib/bootstrap-tenant-journey/api.ts`** — surfaced by the inventory command only via the `TenantStatusResponse` type import; audit whether it consumes tenant-status values (vs numeric HTTP status) and record its disposition. Refs: TKT-382.
+7. **Any other `apps/admin` status consumer** found by the inventory command below that is not in rows 1-6 — enumerate and give a disposition. Refs: TKT-382.
 
 ## Implementation details
 
 - **Slice ownership:** each matrix row is implemented as its own atomic commit under `Refs: TKT-382`; a row that needs a ruling (frozen surface, semantics question) is resolved with a recorded verdict before any edit.
 - **Per-status verdict method:** for each of the 4 admin status-consuming pages, enumerate all 12 persisted statuses (`wizard_in_progress`, `provisioning`, `active`, `provisioning_failed`, `pending`, `pending_accept`, `waiting_for_payment`, `past_due`, `payment_failed`, `suspended`, `deleted`, `abandoned`) and record one of: (a) rendered honestly as-is, (b) not reachable on this surface (with reasoning), (c) fixed with commit SHA. No status is left without a cell.
-- **Raw-status display:** where a page shows `${status.status}` in a header (e.g. `provisioning/status/page.tsx:94`, `tenant-onboard/complete/page.tsx:129,163`), the raw value is acceptable only if the ticket records that choice; otherwise map to a labeled state. Do not invent new status vocabulary.
+- **Raw-status display:** where a page shows `${status.status}` in a header (e.g. `provisioning/status/page.tsx:100`, `tenant-onboard/complete/page.tsx:129,163`), the raw value is acceptable only if the ticket records that choice; otherwise map to a labeled state. Do not invent new status vocabulary.
 - **Payment result:** if a paid state (`active` or post-payment `waiting_for_payment`) reaches `tenant-onboard/complete`, the page may show paid-at + status only if a field exists; the wire carries no payment timestamp, so record "not available on wire" rather than fabricating one.
 - **No fabricated step states:** `steps[]` remains backend-owned; the admin never synthesizes step statuses.
 - **Inventory command (record output in `## Verification`):** `git grep -rl -E 'wizard_in_progress|pending_accept|waiting_for_payment|past_due|payment_failed|TenantStatus' -- 'apps/admin/src/**/*.ts' 'apps/admin/src/**/*.tsx' | grep -v spec`.
@@ -58,14 +67,29 @@ This session widened the status machine and fixed admin consumers reactively as 
 - This ticket closes only when every matrix row + every status verdict is recorded.
 
 ## Acceptance criteria
-- [ ] **AC1 — full admin inventory.** A scripted inventory (command recorded in `## Verification`) lists every `apps/admin` file with tenant-status vocabulary; each has a row in the matrix with a disposition. Refs: TKT-382.
-- [ ] **AC2 — per-status verdict table.** For each of the 4 admin status-consuming pages, a 12-value verdict table is recorded (honest render / unreachable / fixed+SHA). Refs: TKT-382.
-- [ ] **AC3 — terminal states honest.** Where a widened status is reachable, the page renders a truthful state + affordance (no raw-status-only, no stuck polling). Refs: TKT-382.
-- [ ] **AC4 — payment result.** If a paid `waiting_for_payment`/`active` state is reachable, the page shows paid-at + status per the spec posture; record if out of scope. Refs: TKT-382.
-- [ ] **AC5 — no regressions.** Affected admin suites/lint/typecheck green (minus disclosed foreign errors); doc-integrity REGRESSION=0. Refs: TKT-382.
+- [ ] **AC1 — full admin inventory (R1).** Pass bar: `git grep -rl -E 'wizard_in_progress|pending_accept|waiting_for_payment|past_due|payment_failed|TenantStatus' -- 'apps/admin/src/**/*.ts' 'apps/admin/src/**/*.tsx' | grep -v spec | wc -l` → `6`; and for each of those 6 paths `grep -qF '<path>' docs/tickets/TKT-382-tenant-status-widening-consumer-sweep.md` → exit 0. Record the inventory output in `## Verification`.
+- [ ] **AC2 — per-status verdict tables (R2).** Pass bar: in `## Verification`, 4 sections named `### VERDICT: <page>` (the 4 pages: `onboarding/complete`, `provisioning/status`, `tenant-onboard/complete`, `tenant-onboard/payment`) each hold a 12-row table — `awk '/^### VERDICT:/{p=$0} /^\| (wizard_in_progress|provisioning|active|provisioning_failed|pending|pending_accept|waiting_for_payment|past_due|payment_failed|suspended|deleted|abandoned) \|/{c[p]++} END{for(k in c) print c[k]}' <ticket>` → 4 lines each = `12`.
+- [ ] **AC3 — terminal honesty (R3).** Pass bar: `grep -nEi 'raw-status-only|stuck polling|no verdict|TBD|TODO' docs/tickets/TKT-382-tenant-status-widening-consumer-sweep.md` → exit 1, zero matches; and every VERDICT table cell is one of the three R2 verdict literals (checked by the AC2 table shape + review).
+- [ ] **AC4 — payment-result posture (R4).** Pass bar: `grep -c 'not available on wire' docs/tickets/TKT-382-tenant-status-widening-consumer-sweep.md` → `>=1`; and the `### VERDICT: tenant-onboard/complete` table contains rows for both `active` and `waiting_for_payment` (each appears once in the AC2 count).
+- [ ] **AC5 — no regressions (R5).** Pass bar: `node scripts/gate-doc-integrity.mjs` → exit 0 / REGRESSION=0; `cd apps/admin && bunx tsc --noEmit -p apps/admin/tsconfig.json` → only the 2 disclosed foreign files (`onboarding/contract/page.tsx`, `lib/market-wrap/wrap.ts`) appear in errors, zero in touched files; `npx nx lint admin` and `npx nx test admin` → no NEW failures vs baseline. Refs: TKT-382.
 
 ## Verification
-Record the inventory command and its output, the per-page verdict tables, and each slice's SHA. Foreign errors in `onboarding/contract/page.tsx` and `market-wrap/wrap.ts` are disclosed, not fixed by this ticket.
+
+Inventory command (AC1) and its recorded output:
+```
+git grep -rl -E 'wizard_in_progress|pending_accept|waiting_for_payment|past_due|payment_failed|TenantStatus' -- 'apps/admin/src/**/*.ts' 'apps/admin/src/**/*.tsx' | grep -v spec
+```
+Expected output (6 files; recorded at cut, re-run at close):
+```
+apps/admin/src/app/onboarding/complete/page.tsx
+apps/admin/src/app/provisioning/status/page.tsx
+apps/admin/src/app/tenant-onboard/complete/page.tsx
+apps/admin/src/app/tenant-onboard/payment/page.tsx
+apps/admin/src/lib/bootstrap-tenant-journey/api.ts
+apps/admin/src/lib/tenant-journey/api.ts
+```
+
+The 4 per-page verdict tables (`### VERDICT: <page>`) and each slice's SHA are filled in at close. Foreign errors in `onboarding/contract/page.tsx` and `market-wrap/wrap.ts` are disclosed, not fixed by this ticket.
 
 ## Decision log (reasoning required)
 
@@ -90,3 +114,11 @@ Record the inventory command and its output, the per-page verdict tables, and ea
 | File | Date | Commit |
 | ---- | ---- | ------ |
 | (filled at close from the commits carrying `Refs: TKT-382`) | — | — |
+
+## Risks / open questions
+
+- **Frozen surfaces excluded by user ruling**: `apps/gateway/**` and `apps/web/**` still carry the 7-value status unions and `toRestStatus` (10 cases max). They are out of scope here; if the live path ever routes through them, they will need a separate frozen-contract amendment (TKT-277 process). Tracked here for visibility only — do not edit under this ticket.
+- **Wire has no payment timestamp**: `TenantDetail` carries no paid-at field, so AC4's "show when payment was made" can only be recorded as `not available on wire` until a wire-contract change is ruled. Not a blocker for this ticket's close-bar (RC4 escape is legitimate).
+- **Raw-status display**: several pages show `${status.status}` directly in headers. Whether that is truthful or needs a label is a per-cell verdict in AC2/R3 — decided at slice time, not now.
+- **Foreign dirty files**: `onboarding/contract/page.tsx` and `market-wrap/wrap.ts` have uncommitted work from other lanes; tsc errors there are disclosed, never fixed/reverted by this ticket.
+- **Session coverage**: the two TKT-382 bookkeeping commits (`082fbf0b3` cut, `8cccb347f` draft correction) plus this pre-flight fix need a wall-clock-stamped section in `docs/sessions/2026-11-21.md` (Supervisor-owned) — recorded in the fix pass.
