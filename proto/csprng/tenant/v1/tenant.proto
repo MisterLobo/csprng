@@ -111,6 +111,16 @@ service TenantJourneyService {
   // ops→core hop.
   rpc SavePaymentMethod(SavePaymentMethodRequest) returns (SavePaymentMethodResponse);
 
+  // TKT-316g / ADR-027b D15/D16 Deferred row 7 (successor ruling 2026-11-21):
+  // retrieve the LIVE single-use ConfirmationToken, read the billing
+  // name/email the user entered on the Stripe Payment Element from its
+  // payment_method_preview, and update the SAME founder-minted platform
+  // Customer (D8). Called by the page BEFORE confirmSetup consumes the
+  // token so 3DS stays client-side. Only the OPAQUE ctoken_…-class ref
+  // crosses our wire — never the name/email (PII, Stripe only).
+  // Mesh-internal ops→core hop.
+  rpc UpdateCustomerDetails(UpdateCustomerDetailsRequest) returns (UpdateCustomerDetailsResponse);
+
   // TKT-316z (ADR-027a D3 / F-SUB-RPC): read-only verify of the
   // bootstrap credential riding `authorization: Bearer …` gRPC metadata —
   // NEVER a proto message field, never a claims payload, never a
@@ -462,22 +472,33 @@ message CreatePaymentSetupIntentResponse {
 // pm_…-class payment method id confirmed client-side, and the caller's
 // idempotency key (same key minted at save-intent creation).
 //
-// TKT-316g / ADR-027b D15/D16 Deferred row 7 (successor ruling 2026-11-21):
-// name/email are OPTIONAL and carry whatever the FA user entered in the
-// Stripe Payment Element, so Core can update the SAME founder-minted
-// platform Customer (D8) on the save path. They are PII: Stripe ONLY —
-// never logged, audited, echoed, persisted in a tenant row, or placed in
-// Stripe metadata. Additive fields 4/5; never renumber.
+// TKT-316g — SavePaymentMethodRequest carries the tenant slug, the
+// pm_…-class payment method id confirmed client-side, and the caller's
+// idempotency key (same key minted at save-intent creation).
 message SavePaymentMethodRequest {
   string slug = 1;
   string payment_method_id = 2;
   optional string idempotency_key = 3;
-  optional string name = 4;
-  optional string email = 5;
 }
 
 message SavePaymentMethodResponse {
   bool saved = 1;
+}
+
+// TKT-316g / ADR-027b D15/D16 Deferred row 7 (successor ruling 2026-11-21):
+// the OPAQUE ctoken_…-class token ref (NOT PII) is the only billing-detail
+// input on the wire. Core retrieves the LIVE token before confirmSetup
+// consumes it, reads payment_method_preview.billing_details.name/email,
+// and updates the SAME founder-minted platform Customer (D8). No PII
+// crosses our boundary from the client.
+message UpdateCustomerDetailsRequest {
+  string slug = 1;
+  string confirmation_token_id = 2;
+  optional string idempotency_key = 3;
+}
+
+message UpdateCustomerDetailsResponse {
+  bool updated = 1;
 }
 
 // ---------------------------------------------------------------------------
