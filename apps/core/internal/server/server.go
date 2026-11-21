@@ -1875,6 +1875,9 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	journeySvc.Provisioner = &journey.WorkflowProvisionStarter{Exec: temporalExec}
 	journeySvc.Exec = temporalExec
 	journeySvc.Carrier = temporalCarrier
+	// TKT-379: retry reconciliation reads the terminal provisioning result
+	// through the same Temporal executor (GetWorkflow(provision-kind).Get).
+	journeySvc.TerminalResults = temporalExec
 	log.Info("server: onboarding Temporal worker + carrier wired (fail-closed namespace binding)",
 		zap.String("namespace", cfg.TemporalNamespace), zap.String("task_queue", journey.OnboardingTaskQueue))
 

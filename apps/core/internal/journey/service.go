@@ -121,7 +121,11 @@ type Service struct {
 	Registry    *authz.BootstrapRegistry
 	Provisioner ProvisionStarter
 	Exec        WorkflowExecutor
-	Cfg         Config
+	// TerminalResults is the TKT-379 reconciliation read seam. Nil skips
+	// reconciliation (no-infra dev/test mode); production wires the Temporal
+	// executor, which reads the terminal provisioning result fail-closed.
+	TerminalResults TerminalResultReader
+	Cfg             Config
 	// Mail is the invite-delivery sender (TKT-099). Nil-safe:
 	// mailer() defaults to the env-gated noop. Tests inject a
 	// fake (send-once / replay-skip assertions) or
@@ -910,7 +914,18 @@ func (s *Service) RetryTenant(ctx context.Context, sess *authz.BootstrapSession,
 	if t.Status != StatusProvisioningFailed {
 		return empty, 0, &JourneyError{Code: CodeInvalidTransition, Message: "retry is only valid from provisioning_failed", HTTPStatus: 409}
 	}
+	// TKT-379: reconcile a stale provisioning_failed projection against the
+	// terminal workflow result BEFORE replay or re-entry. All five infra steps
+	// done ⇒ the row is a non-infra failure: apply the HEAD-frozen row-5 edge
+	// and stop, with no infra re-run. Unreadable ⇒ visible refusal.
 	op := "retry:" + t.ID
+	if handled, je := s.reconcileSettledInfra(ctx, t.ID, t.Slug); je != nil {
+		return empty, 0, je
+	} else if handled {
+		out := RetryTenantResponse{ID: t.ID, Slug: t.Slug, Status: StatusProvisioning}
+		s.storeOutcome(ctx, op, idemKey, 202, out)
+		return out, 202, nil
+	}
 	var replayed RetryTenantResponse
 	if hit, _, err := s.replay(ctx, op, idemKey, &replayed); err != nil {
 		return empty, 0, err

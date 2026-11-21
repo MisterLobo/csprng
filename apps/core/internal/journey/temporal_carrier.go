@@ -67,6 +67,7 @@ type TemporalWorkflowExecutor struct {
 }
 
 var _ WorkflowExecutor = (*TemporalWorkflowExecutor)(nil)
+var _ TerminalResultReader = (*TemporalWorkflowExecutor)(nil)
 
 // NewTemporalWorkflowExecutor builds the executor, refusing an incomplete
 // binding (nil client or unreadable namespace/task queue). No fallback.
@@ -141,6 +142,28 @@ func (e *TemporalWorkflowExecutor) Wait(ctx context.Context, workflowID string) 
 	}
 	snap := WorkflowSnapshot{WorkflowID: workflowID, Terminal: true, Result: &res}
 	return snap, nil
+}
+
+// TerminalResult implements TerminalResultReader for TKT-379's retry
+// reconciliation. It reads the settled WorkflowResult of the provision-kind
+// workflow through the same GetWorkflow(..., "").Get(ctx,&res) seam as Wait —
+// verified to work for COMPLETED and FAILED runs alike (retention 1728h), so
+// the two historical rows remain readable. It fails closed on a miswired
+// client, an unreadable result, or a result with no step records: never a
+// fabricated "infra settled" projection.
+func (e *TemporalWorkflowExecutor) TerminalResult(ctx context.Context, tenantID string) (WorkflowResult, error) {
+	if e == nil || e.Client == nil {
+		return WorkflowResult{}, fmt.Errorf("journey: Temporal executor miswired: nil client")
+	}
+	wid := WorkflowIDForTenantKind(tenantID, WorkflowIDKindProvision)
+	var res WorkflowResult
+	if err := e.Client.GetWorkflow(ctx, wid, "").Get(ctx, &res); err != nil {
+		return WorkflowResult{}, fmt.Errorf("journey: read terminal workflow %s: %w", wid, err)
+	}
+	if len(res.Steps) == 0 {
+		return WorkflowResult{}, fmt.Errorf("journey: terminal workflow %s has no step records", wid)
+	}
+	return res, nil
 }
 
 // statusDescribeTimeout bounds the non-blocking status describe so a degraded
