@@ -76,6 +76,9 @@ import { usePassportRefresh } from '@/lib/use-passport-refresh';
 const IN_WINDOW_STAGES: ReadonlySet<string> = new Set([
   'wizard_in_progress',
   'provisioning',
+  'active',
+  'pending_accept',
+  'waiting_for_payment',
 ]);
 
 const GENERIC_LOAD_FAILURE =
