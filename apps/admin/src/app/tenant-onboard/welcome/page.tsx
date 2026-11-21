@@ -9,11 +9,7 @@
 
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import {
-  tenantJourneyApi,
-  type TenantDetail,
-  type TenantStatusResponse,
-} from '@/lib/tenant-journey/api';
+import { tenantJourneyApi, type TenantDetail } from '@/lib/tenant-journey/api';
 import { handleTenantJourneyError } from '@/lib/session-error';
 import { useJourneyStore } from '@/lib/journey-store';
 import {
@@ -49,7 +45,6 @@ function WelcomeInner() {
   const router = useRouter();
   const slug = searchParams.get('slug') ?? '';
   const [tenant, setTenant] = useState<TenantDetail | null>(null);
-  const [status, setStatus] = useState<TenantStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -64,12 +59,8 @@ function WelcomeInner() {
     setLoading(true);
     setError(null);
     try {
-      const [detail, currentStatus] = await Promise.all([
-        tenantJourneyApi.getTenant(slug),
-        tenantJourneyApi.getStatus(slug),
-      ]);
+      const detail = await tenantJourneyApi.getTenant(slug);
       setTenant(detail);
-      setStatus(currentStatus);
       useJourneyStore.getState().hydrateFromTenant(detail);
     } catch (err) {
       const handled = handleTenantJourneyError(err, router);
@@ -145,7 +136,6 @@ function WelcomeInner() {
                       >
                         {step.label}
                       </a>
-                      {status ? ` — ${status.status}` : ''}
                     </li>
                   ))}
                 </ul>
