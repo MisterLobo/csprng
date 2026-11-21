@@ -990,23 +990,42 @@ func (s *JourneyGRPCServer) CreatePaymentSetupIntent(ctx context.Context, req *t
 // against the operator-pinned plan cell read back from the tenant
 // record. Same window binding as CreatePaymentSetupIntent.
 func (s *JourneyGRPCServer) SavePaymentMethod(ctx context.Context, req *tenantv1.SavePaymentMethodRequest) (*tenantv1.SavePaymentMethodResponse, error) {
-	slug, pmID, idemKey, billingName, billingEmail := "", "", "", "", ""
+	slug, pmID, idemKey := "", "", ""
 	if req != nil {
 		slug, pmID, idemKey = req.GetSlug(), req.GetPaymentMethodId(), req.GetIdempotencyKey()
-		// ADR-027b D15/D16 Deferred row 7 (successor ruling 2026-11-21):
-		// name/email are the FA user's Payment Element inputs. PII — never
-		// logged or echoed here; forwarded to the service only.
-		billingName, billingEmail = req.GetName(), req.GetEmail()
 	}
 	sess, err := s.journeySession(ctx, slug, true)
 	if err != nil {
 		return nil, err
 	}
-	out, err := s.Svc.SavePaymentMethod(ctx, sess, slug, pmID, idemKey, billingName, billingEmail)
+	out, err := s.Svc.SavePaymentMethod(ctx, sess, slug, pmID, idemKey)
 	if err != nil {
 		return nil, journeyGRPCError(err)
 	}
 	return &tenantv1.SavePaymentMethodResponse{Saved: out.Saved}, nil
+}
+
+// UpdateCustomerDetails implements POST /v1/tenants/{slug}/payment/customer-details
+// (TKT-316g / ADR-027b D15/D16 Deferred row 7): the dedicated PRE-confirm
+// seam. The page calls this before confirmSetup consumes the single-use
+// token, so the live token still carries the Payment Element's billing
+// name/email. Only the OPAQUE ctoken_ ref crosses our wire — never PII;
+// nothing here logs or echoes the token ref or the retrieved details.
+// Same window binding as SavePaymentMethod.
+func (s *JourneyGRPCServer) UpdateCustomerDetails(ctx context.Context, req *tenantv1.UpdateCustomerDetailsRequest) (*tenantv1.UpdateCustomerDetailsResponse, error) {
+	slug, tokenID, idemKey := "", "", ""
+	if req != nil {
+		slug, tokenID, idemKey = req.GetSlug(), req.GetConfirmationTokenId(), req.GetIdempotencyKey()
+	}
+	sess, err := s.journeySession(ctx, slug, true)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.Svc.UpdateCustomerDetails(ctx, sess, slug, tokenID, idemKey)
+	if err != nil {
+		return nil, journeyGRPCError(err)
+	}
+	return &tenantv1.UpdateCustomerDetailsResponse{Updated: out.Updated}, nil
 }
 
 // ValidateBootstrap (TKT-316z / ADR-027a D3, F-SUB-RPC) implements the

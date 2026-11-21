@@ -61,6 +61,8 @@ import (
 const (
 	paymentMethodIDPrefix    = "pm_"
 	paymentMethodIDMaxLength = 255
+	confirmationTokenPrefix  = "ctoken_"
+	confirmationTokenMaxLen  = 255
 	paymentIdempotencyMinLen = 1
 	paymentIdempotencyMaxLen = 255
 )
@@ -160,6 +162,28 @@ func paymentMethodIDShape(id string) error {
 	return nil
 }
 
+// confirmationTokenIDShape validates the OPAQUE ctoken_…-class reference
+// at the boundary: closed prefix, bounded, printable ASCII only. It is a
+// Stripe ref (NOT PII and not a secret); the token's billing details are
+// retrieved from Stripe inside the adapter. The value is never echoed on
+// a response or log line.
+func confirmationTokenIDShape(id string) error {
+	id = strings.TrimSpace(id)
+	if !strings.HasPrefix(id, confirmationTokenPrefix) {
+		return errValidationf("confirmation_token_id must be a ctoken_…-class reference")
+	}
+	if len(id) > confirmationTokenMaxLen {
+		return errValidationf("confirmation_token_id must be at most %d chars", confirmationTokenMaxLen)
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if c < 0x21 || c > 0x7e {
+			return errValidationf("confirmation_token_id carries unsafe material")
+		}
+	}
+	return nil
+}
+
 // paymentBackendUnavailable is the fail-closed 503 for an absent or
 // unavailable payment seam (the production wiring at HEAD constructs
 // no sibling ports — the honest backend-absent state) — availability,
@@ -244,7 +268,7 @@ func (s *Service) CreatePaymentSetupIntent(ctx context.Context, sess *authz.Boot
 // Idempotency-Key; it never enters metadata or logs; neither the
 // client secret nor the pm id is ever logged, and the subscription
 // anchor is never logged either.
-func (s *Service) SavePaymentMethod(ctx context.Context, sess *authz.BootstrapSession, slug, paymentMethodID, idemKey, billingName, billingEmail string) (SavePaymentMethodResponse, error) {
+func (s *Service) SavePaymentMethod(ctx context.Context, sess *authz.BootstrapSession, slug, paymentMethodID, idemKey string) (SavePaymentMethodResponse, error) {
 	var empty SavePaymentMethodResponse
 	t, err := s.paymentSession(ctx, sess, slug)
 	if err != nil {
@@ -269,38 +293,14 @@ func (s *Service) SavePaymentMethod(ctx context.Context, sess *authz.BootstrapSe
 		return empty, paymentBackendUnavailable("")
 	}
 
-	cust, err := s.Payment.GetOrCreateCustomer(ctx, payments.GetOrCreateCustomerRequest{
-		TenantID:       t.ID,
-		IdempotencyKey: key,
-	})
-	if err != nil {
-		return empty, paymentBackendUnavailable("")
-	}
-	if _, err := s.Payment.SavePaymentMethod(ctx, payments.SavePaymentMethodRequest{
-		CustomerRef:      cust.CustomerRef,
-		PaymentMethodRef: pmID,
-		IdempotencyKey:   key,
-	}); err != nil {
-		return empty, paymentBackendUnavailable("")
-	}
-
-	// ADR-027b D15/D16 + Deferred row 7 (successor ruling 2026-11-21):
-	// update the SAME founder-minted platform Customer (D8 — the ref just
-	// resolved by GetOrCreateCustomer) with whatever name + email the FA
-	// user entered in the Stripe Payment Element, threaded through the
-	// save-method body by ops. This rides the save path regardless of
-	// subscription_status (explicitly deferred by the user). Name/email
-	// are PII: Stripe only — never logged, audited, echoed, or persisted
-	// in a tenant row. A distinct stable key namespace keeps this verb
-	// separate from attach/swap/invoice-pay on one save-intent replay.
-	if _, err := s.Payment.UpdateCustomerDetails(ctx, payments.UpdateCustomerDetailsRequest{
-		CustomerRef:    cust.CustomerRef,
-		Name:           billingName,
-		Email:          billingEmail,
-		IdempotencyKey: key + ":customer_details",
-	}); err != nil {
-		return empty, paymentBackendUnavailable("")
-	}
+	// TKT-316g (2026-11-21, "then SavePaymentMethod no longer calls
+	// GetOrCreateCustomer. saves network trips"): the SetupIntent was
+	// created with the Customer set (CreateSetupIntent sets Customer), so
+	// confirming it at Stripe already attaches the PM to that Customer.
+	// Re-resolving the Customer and issuing an explicit
+	// V1PaymentMethods.Attach here are redundant — two wasted Stripe
+	// network trips per save. The pre-confirm UpdateCustomerDetails RPC
+	// resolves the Customer once for the shell-details update.
 
 	// Store the pm id. Plus UpdatedAt, this is the pre-fire anchor write;
 	// tenants.subscription_id is persisted separately below, once the
@@ -334,16 +334,14 @@ func (s *Service) SavePaymentMethod(ctx context.Context, sess *authz.BootstrapSe
 		}
 		subAnchor = res.SubscriptionRef
 	} else {
-		res, cerr := s.Subscriptions.CreateSubscription(ctx, payments.CreateSubscriptionRequest{
-			CustomerRef:      cust.CustomerRef,
-			PlanKey:          t.Plan,
-			PaymentMethodRef: pmID,
-			IdempotencyKey:   key,
-		})
-		if cerr != nil {
-			return empty, paymentFireError(cerr)
-		}
-		subAnchor = res.SubscriptionRef
+		// The ADR-027b shell mint always anchors tenants.subscription_id
+		// before the FA payment step, so this branch is inert in the live
+		// flow. Creating a subscription needs a CustomerRef that this RPC
+		// no longer resolves (the explicit get-or-create was dropped as
+		// redundant with SetupIntent confirmation). Fail closed here rather
+		// than re-introducing a Customer resolution for an unreachable
+		// branch — a save with no anchored subscription cannot be served.
+		return empty, paymentBackendUnavailable("")
 	}
 	// 2026-11-15 dispatch-corrections ruling 4: persist the subscription
 	// anchor when the fire created or swapped the subscription. The write
@@ -381,6 +379,61 @@ func (s *Service) SavePaymentMethod(ctx context.Context, sess *authz.BootstrapSe
 	}
 
 	out := SavePaymentMethodResponse{Saved: true}
+	s.storeOutcome(ctx, op, key, 200, out)
+	return out, nil
+}
+
+// UpdateCustomerDetails is the dedicated pre-confirm seam (ADR-027b
+// D15/D16 + Deferred row 7, successor ruling 2026-11-21): the page calls
+// it with the OPAQUE ctoken_…-class ref BEFORE confirmSetup consumes the
+// single-use token, so Stripe's live token still carries the billing
+// name/email the FA user entered on the Payment Element. The SAME
+// founder-minted platform Customer (D8) is resolved via
+// GetOrCreateCustomer and updated by the port. No PII crosses our wire:
+// only opaque refs; name/email are read from Stripe in memory and never
+// logged, echoed, audited or persisted. Same window binding and replay
+// discipline as the other payment RPCs; fail closed on every error.
+func (s *Service) UpdateCustomerDetails(ctx context.Context, sess *authz.BootstrapSession, slug, confirmationTokenID, idemKey string) (UpdateCustomerDetailsResponse, error) {
+	var empty UpdateCustomerDetailsResponse
+	t, err := s.paymentSession(ctx, sess, slug)
+	if err != nil {
+		return empty, err
+	}
+	if err := confirmationTokenIDShape(confirmationTokenID); err != nil {
+		return empty, err
+	}
+	if err := paymentKeyShape(idemKey); err != nil {
+		return empty, err
+	}
+	tokenID := strings.TrimSpace(confirmationTokenID)
+	key := strings.TrimSpace(idemKey)
+	op := "customer_details:" + t.ID
+	var replayed UpdateCustomerDetailsResponse
+	if hit, _, err := s.replay(ctx, op, key, &replayed); err != nil {
+		return empty, err
+	} else if hit {
+		return replayed, nil
+	}
+	if s.Payment == nil {
+		return empty, paymentBackendUnavailable("")
+	}
+
+	cust, err := s.Payment.GetOrCreateCustomer(ctx, payments.GetOrCreateCustomerRequest{
+		TenantID:       t.ID,
+		IdempotencyKey: key + ":customers",
+	})
+	if err != nil {
+		return empty, paymentBackendUnavailable("")
+	}
+	if _, err := s.Payment.UpdateCustomerDetailsFromConfirmationToken(ctx, payments.UpdateCustomerDetailsRequest{
+		CustomerRef:          cust.CustomerRef,
+		ConfirmationTokenRef: tokenID,
+		IdempotencyKey:       key + ":customer_details",
+	}); err != nil {
+		return empty, paymentBackendUnavailable("")
+	}
+
+	out := UpdateCustomerDetailsResponse{Updated: true}
 	s.storeOutcome(ctx, op, key, 200, out)
 	return out, nil
 }

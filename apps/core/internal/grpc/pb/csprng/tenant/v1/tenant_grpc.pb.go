@@ -34,6 +34,7 @@ const (
 	TenantJourneyService_DeclineInvitation_FullMethodName        = "/csprng.tenant.v1.TenantJourneyService/DeclineInvitation"
 	TenantJourneyService_CreatePaymentSetupIntent_FullMethodName = "/csprng.tenant.v1.TenantJourneyService/CreatePaymentSetupIntent"
 	TenantJourneyService_SavePaymentMethod_FullMethodName        = "/csprng.tenant.v1.TenantJourneyService/SavePaymentMethod"
+	TenantJourneyService_UpdateCustomerDetails_FullMethodName    = "/csprng.tenant.v1.TenantJourneyService/UpdateCustomerDetails"
 	TenantJourneyService_ValidateBootstrap_FullMethodName        = "/csprng.tenant.v1.TenantJourneyService/ValidateBootstrap"
 )
 
@@ -133,6 +134,15 @@ type TenantJourneyServiceClient interface {
 	// line. The pm id is never echoed, logged or audited anywhere. Mesh-internal
 	// ops→core hop.
 	SavePaymentMethod(ctx context.Context, in *SavePaymentMethodRequest, opts ...grpc.CallOption) (*SavePaymentMethodResponse, error)
+	// TKT-316g / ADR-027b D15/D16 Deferred row 7 (successor ruling 2026-11-21):
+	// retrieve the LIVE single-use ConfirmationToken, read the billing
+	// name/email the user entered on the Stripe Payment Element from its
+	// payment_method_preview, and update the SAME founder-minted platform
+	// Customer (D8). Called by the page BEFORE confirmSetup consumes the
+	// token so 3DS stays client-side. Only the OPAQUE ctoken_…-class ref
+	// crosses our wire — never the name/email (PII, Stripe only).
+	// Mesh-internal ops→core hop.
+	UpdateCustomerDetails(ctx context.Context, in *UpdateCustomerDetailsRequest, opts ...grpc.CallOption) (*UpdateCustomerDetailsResponse, error)
 	// TKT-316z (ADR-027a D3 / F-SUB-RPC): read-only verify of the
 	// bootstrap credential riding `authorization: Bearer …` gRPC metadata —
 	// NEVER a proto message field, never a claims payload, never a
@@ -305,6 +315,16 @@ func (c *tenantJourneyServiceClient) SavePaymentMethod(ctx context.Context, in *
 	return out, nil
 }
 
+func (c *tenantJourneyServiceClient) UpdateCustomerDetails(ctx context.Context, in *UpdateCustomerDetailsRequest, opts ...grpc.CallOption) (*UpdateCustomerDetailsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateCustomerDetailsResponse)
+	err := c.cc.Invoke(ctx, TenantJourneyService_UpdateCustomerDetails_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *tenantJourneyServiceClient) ValidateBootstrap(ctx context.Context, in *ValidateBootstrapRequest, opts ...grpc.CallOption) (*ValidateBootstrapResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ValidateBootstrapResponse)
@@ -411,6 +431,15 @@ type TenantJourneyServiceServer interface {
 	// line. The pm id is never echoed, logged or audited anywhere. Mesh-internal
 	// ops→core hop.
 	SavePaymentMethod(context.Context, *SavePaymentMethodRequest) (*SavePaymentMethodResponse, error)
+	// TKT-316g / ADR-027b D15/D16 Deferred row 7 (successor ruling 2026-11-21):
+	// retrieve the LIVE single-use ConfirmationToken, read the billing
+	// name/email the user entered on the Stripe Payment Element from its
+	// payment_method_preview, and update the SAME founder-minted platform
+	// Customer (D8). Called by the page BEFORE confirmSetup consumes the
+	// token so 3DS stays client-side. Only the OPAQUE ctoken_…-class ref
+	// crosses our wire — never the name/email (PII, Stripe only).
+	// Mesh-internal ops→core hop.
+	UpdateCustomerDetails(context.Context, *UpdateCustomerDetailsRequest) (*UpdateCustomerDetailsResponse, error)
 	// TKT-316z (ADR-027a D3 / F-SUB-RPC): read-only verify of the
 	// bootstrap credential riding `authorization: Bearer …` gRPC metadata —
 	// NEVER a proto message field, never a claims payload, never a
@@ -477,6 +506,9 @@ func (UnimplementedTenantJourneyServiceServer) CreatePaymentSetupIntent(context.
 }
 func (UnimplementedTenantJourneyServiceServer) SavePaymentMethod(context.Context, *SavePaymentMethodRequest) (*SavePaymentMethodResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SavePaymentMethod not implemented")
+}
+func (UnimplementedTenantJourneyServiceServer) UpdateCustomerDetails(context.Context, *UpdateCustomerDetailsRequest) (*UpdateCustomerDetailsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateCustomerDetails not implemented")
 }
 func (UnimplementedTenantJourneyServiceServer) ValidateBootstrap(context.Context, *ValidateBootstrapRequest) (*ValidateBootstrapResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ValidateBootstrap not implemented")
@@ -772,6 +804,24 @@ func _TenantJourneyService_SavePaymentMethod_Handler(srv interface{}, ctx contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TenantJourneyService_UpdateCustomerDetails_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateCustomerDetailsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantJourneyServiceServer).UpdateCustomerDetails(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantJourneyService_UpdateCustomerDetails_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantJourneyServiceServer).UpdateCustomerDetails(ctx, req.(*UpdateCustomerDetailsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _TenantJourneyService_ValidateBootstrap_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ValidateBootstrapRequest)
 	if err := dec(in); err != nil {
@@ -856,6 +906,10 @@ var TenantJourneyService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SavePaymentMethod",
 			Handler:    _TenantJourneyService_SavePaymentMethod_Handler,
+		},
+		{
+			MethodName: "UpdateCustomerDetails",
+			Handler:    _TenantJourneyService_UpdateCustomerDetails_Handler,
 		},
 		{
 			MethodName: "ValidateBootstrap",

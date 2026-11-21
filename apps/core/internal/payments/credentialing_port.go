@@ -53,16 +53,19 @@ type CredentialingPort interface {
 	// customer. The attach is idempotent at Stripe; a same-customer
 	// re-attach of an attached pm is the replay shape.
 	SavePaymentMethod(ctx context.Context, req SavePaymentMethodRequest) (SavePaymentMethodResult, error)
-	// UpdateCustomerDetails attaches the FA-step-entered name + email to
+	// UpdateCustomerDetailsFromConfirmationToken attaches the billing
+	// name + email the FA user entered on the Stripe Payment Element to
 	// the SAME founder-minted platform Customer (ADR-027b D8, D15/D16,
-	// Deferred row 7 — successor ruling 2026-11-21). It operates the
-	// existing Customer; it never mints one and never switches account
-	// context. Name/email are PII: Stripe only, never logged, audited,
-	// echoed, persisted or placed in Stripe metadata. The caller key
-	// rides request-level verbatim (idempotent replay), never metadata.
-	// Fail closed on a missing customer ref, malformed email, adapter
-	// error or an open circuit — no fabricated success.
-	UpdateCustomerDetails(ctx context.Context, req UpdateCustomerDetailsRequest) (UpdateCustomerDetailsResult, error)
+	// Deferred row 7 — successor ruling 2026-11-21). It retrieves the
+	// single-use ConfirmationToken server-side by its OPAQUE ref, reads
+	// payment_method_preview.billing_details.name/email, and updates the
+	// existing Customer — never minting one, never switching account
+	// context. No name/email crosses our boundary from the client: only
+	// opaque refs are inputs. The caller key rides request-level verbatim
+	// (idempotent replay), never metadata. Fail closed on a retrieve error,
+	// blank billing details, adapter error or an open circuit — no
+	// fabricated success.
+	UpdateCustomerDetailsFromConfirmationToken(ctx context.Context, req UpdateCustomerDetailsRequest) (UpdateCustomerDetailsResult, error)
 	// CreateShellCustomer mints (or resolves) the email-less structural
 	// Customer for the SaaS-lane shell (ADR-027b D9/D15/D16): tenant-id
 	// metadata only — no email, no payment method, no shipping, no
@@ -118,27 +121,29 @@ type SavePaymentMethodResult struct {
 	CustomerRef      string
 }
 
-// UpdateCustomerDetailsRequest carries the opaque Customer ref resolved
-// by GetOrCreateCustomer (D8 — one founder Customer) plus the OPTIONAL
-// name/email entered by the FA user on the Stripe Payment Element. All
-// four fields are asserted PAN-free at the boundary (RejectPAN). An
-// empty Name/Email means "not supplied" and is a verified no-op; a
-// non-empty malformed email is a deterministic refusal. IdempotencyKey
-// is caller-minted and rides request-level only — never in metadata,
-// never logged.
+// ErrCustomerDetailsUnavailable is returned when the ConfirmationToken
+// retrieve succeeds but carries no billing name/email, or when the
+// retrieve itself fails: the Customer shell is left unchanged rather
+// than fabricating details. Opaque — no token value or PII in the error.
+var ErrCustomerDetailsUnavailable = errors.New("payments: confirmation token billing details unavailable")
+
+// UpdateCustomerDetailsRequest carries ONLY opaque refs: the Customer
+// ref resolved by GetOrCreateCustomer (D8 — one founder Customer), the
+// ctoken_…-class ConfirmationToken ref minted by the browser, and the
+// caller-minted key. NO name/email crosses our boundary from the client
+// — those are retrieved from Stripe inside the adapter and are PII:
+// Stripe only, never logged, echoed, persisted or placed in metadata.
+// All three fields are asserted PAN-free at the boundary (RejectPAN).
 type UpdateCustomerDetailsRequest struct {
-	CustomerRef    string
-	Name           string
-	Email          string
-	IdempotencyKey string
+	CustomerRef          string
+	ConfirmationTokenRef string
+	IdempotencyKey       string
 }
 
-// UpdateCustomerDetailsResult carries the opaque Customer ref only and
-// whether a Stripe update was actually issued (false = verified no-op
-// when nothing was supplied). No PII is ever returned.
+// UpdateCustomerDetailsResult carries the opaque Customer ref only.
+// No PII is ever returned.
 type UpdateCustomerDetailsResult struct {
 	CustomerRef string
-	Updated     bool
 }
 
 // CreateShellCustomerRequest carries only the canonical tenant anchor
@@ -212,37 +217,6 @@ func stripeSearchQueryValue(s string) error {
 		}
 	}
 	return nil
-}
-
-// customerEmailMax bounds the FA-entered email (the ops wire boundary
-// admits the same printable shape); a longer value fails closed rather
-// than minting an oversized Stripe field.
-const customerEmailMax = 254
-
-// normalizeCustomerEmail applies the NormalizeEmail fold (TrimSpace +
-// ToLower) and a strict, fail-closed shape check consistent with the ops
-// boundary regex `^[^\s@]+@[^\s@]+\.[^\s@]+$`. Empty means "not supplied"
-// (not an error); a non-empty malformed or oversized value is a
-// deterministic refusal. The value is PII — never logged or echoed.
-func normalizeCustomerEmail(raw string) (email string, supplied bool, err error) {
-	folded := strings.ToLower(strings.TrimSpace(raw))
-	if folded == "" {
-		return "", false, nil
-	}
-	if len(folded) > customerEmailMax || strings.ContainsAny(folded, " \t\r\n") {
-		return "", false, errors.New("payments: malformed customer email")
-	}
-	at := strings.LastIndexByte(folded, '@')
-	if at <= 0 || at == len(folded)-1 || strings.Contains(folded[:at], "@") {
-		return "", false, errors.New("payments: malformed customer email")
-	}
-	local, domain := folded[:at], folded[at+1:]
-	if strings.HasPrefix(local, ".") || strings.HasSuffix(local, ".") || strings.Contains(local, "..") ||
-		!strings.Contains(domain, ".") || strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") ||
-		strings.Contains(domain, "..") {
-		return "", false, errors.New("payments: malformed customer email")
-	}
-	return folded, true, nil
 }
 
 // mapSetupIntentStatus maps the closed Status-Form vocabulary; every
@@ -423,45 +397,72 @@ func (p *StripeCredentialingPort) SavePaymentMethod(ctx context.Context, req Sav
 	}, nil
 }
 
-// UpdateCustomerDetails attaches the FA-step-entered name + email to the
-// founder-minted platform Customer via V1Customers.Update, under the
-// existing per-instance resilience policy. It never mints a Customer and
-// never switches account context (ADR-027b D8). The caller key rides
-// request-level verbatim (idempotent replay), never metadata. The email
-// is folded (TrimSpace + ToLower) and strictly shape-checked before it
-// reaches Stripe; name/email are never logged, echoed or persisted.
-// Missing ref / malformed email / adapter error / open circuit all fail
-// closed — no fabricated success.
-func (p *StripeCredentialingPort) UpdateCustomerDetails(ctx context.Context, req UpdateCustomerDetailsRequest) (UpdateCustomerDetailsResult, error) {
-	if err := RejectPAN(req.CustomerRef, req.Name, req.Email, req.IdempotencyKey); err != nil {
+// UpdateCustomerDetailsFromConfirmationToken retrieves the single-use
+// ConfirmationToken by its opaque ref, reads the billing details the
+// Payment Element collected from payment_method_preview, and attaches
+// them to the founder-minted Customer (ADR-027b D8/D15/D16). Both legs
+// run under the existing per-instance resilience policy. The token ref
+// is OPAQUE (ctoken_…-class, not PII); the name/email are read from
+// Stripe in memory only — never logged, echoed, persisted or placed in
+// metadata. The caller key rides request-level verbatim on the update
+// (idempotent replay), never metadata. A retrieve error, blank details,
+// adapter error or an open circuit all fail closed — no fabricated
+// success. The consumed-token lifetime risk is recorded on TKT-316g as
+// a live-verification follow-up.
+func (p *StripeCredentialingPort) UpdateCustomerDetailsFromConfirmationToken(ctx context.Context, req UpdateCustomerDetailsRequest) (UpdateCustomerDetailsResult, error) {
+	if err := RejectPAN(req.CustomerRef, req.ConfirmationTokenRef, req.IdempotencyKey); err != nil {
 		return UpdateCustomerDetailsResult{}, err
 	}
 	customer := strings.TrimSpace(req.CustomerRef)
-	if customer == "" {
-		return UpdateCustomerDetailsResult{}, errors.New("payments: missing customer ref")
+	token := strings.TrimSpace(req.ConfirmationTokenRef)
+	if customer == "" || token == "" {
+		return UpdateCustomerDetailsResult{}, errors.New("payments: missing customer or confirmation token ref")
 	}
-	name := strings.TrimSpace(req.Name)
-	email, hasEmail, err := normalizeCustomerEmail(req.Email)
-	if err != nil {
+
+	// (a) Retrieve the token. This is a READ — no idempotency key on reads,
+	// mirroring the customer search path.
+	var tok *stripe.ConfirmationToken
+	retrieveErr := p.policy.do(ctx, "confirmation_token_retrieve", func(callCtx context.Context) error {
+		params := &stripe.ConfirmationTokenRetrieveParams{}
+		params.Context = callCtx
+		var e error
+		tok, e = p.client.V1ConfirmationTokens.Retrieve(callCtx, token, params)
+		return e
+	})
+	if retrieveErr != nil {
+		if errors.Is(retrieveErr, ErrCircuitOpen) {
+			return UpdateCustomerDetailsResult{}, ErrCircuitOpen
+		}
+		// Opaque error: no token value, no PII, no provider message echo.
+		return UpdateCustomerDetailsResult{}, ErrCustomerDetailsUnavailable
+	}
+
+	// (b) Read the Element-supplied billing details. The preview is a
+	// pointer on the response object — nil means details are unavailable.
+	var name, email string
+	if tok != nil && tok.PaymentMethodPreview != nil {
+		name = strings.TrimSpace(tok.PaymentMethodPreview.BillingDetails.Name)
+		email = strings.TrimSpace(tok.PaymentMethodPreview.BillingDetails.Email)
+	}
+	if err := RejectPAN(name, email); err != nil {
 		return UpdateCustomerDetailsResult{}, err
 	}
-	if name == "" && !hasEmail {
-		// Nothing was supplied on the Element: a verified no-op, no
-		// Stripe call (old clients / a replay with an empty body).
-		return UpdateCustomerDetailsResult{CustomerRef: customer, Updated: false}, nil
+	if name == "" && email == "" {
+		return UpdateCustomerDetailsResult{}, ErrCustomerDetailsUnavailable
 	}
-	// v87's V1Customers.Update takes CustomerUpdateParams (the create-side
-	// CustomerParams has no Update overload in this SDK version).
+
+	// (c) Update the same founder Customer. v87's V1Customers.Update takes
+	// CustomerUpdateParams; the caller key rides request-level only.
 	params := &stripe.CustomerUpdateParams{}
 	if name != "" {
 		params.Name = stripe.String(name)
 	}
-	if hasEmail {
+	if email != "" {
 		params.Email = stripe.String(email)
 	}
 	params.Params = p.apiParams(req.IdempotencyKey)
 	var updated *stripe.Customer
-	err = p.policy.do(ctx, "customer_update", func(callCtx context.Context) error {
+	err := p.policy.do(ctx, "customer_update", func(callCtx context.Context) error {
 		params.Context = callCtx
 		var e error
 		updated, e = p.client.V1Customers.Update(callCtx, customer, params)
@@ -476,7 +477,7 @@ func (p *StripeCredentialingPort) UpdateCustomerDetails(ctx context.Context, req
 	if updated == nil || updated.ID == "" {
 		return UpdateCustomerDetailsResult{}, errors.New("payments: customer update returned no ref")
 	}
-	return UpdateCustomerDetailsResult{CustomerRef: updated.ID, Updated: true}, nil
+	return UpdateCustomerDetailsResult{CustomerRef: updated.ID}, nil
 }
 
 // CreateShellCustomer mints the email-less structural Customer behind

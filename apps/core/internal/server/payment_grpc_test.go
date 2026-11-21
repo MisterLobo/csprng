@@ -49,9 +49,9 @@ func (p *stubCredentialingPort) SavePaymentMethod(_ context.Context, req payment
 	return payments.SavePaymentMethodResult{PaymentMethodRef: req.PaymentMethodRef, CustomerRef: req.CustomerRef}, nil
 }
 
-func (p *stubCredentialingPort) UpdateCustomerDetails(_ context.Context, req payments.UpdateCustomerDetailsRequest) (payments.UpdateCustomerDetailsResult, error) {
+func (p *stubCredentialingPort) UpdateCustomerDetailsFromConfirmationToken(_ context.Context, req payments.UpdateCustomerDetailsRequest) (payments.UpdateCustomerDetailsResult, error) {
 	p.updateCustomerCalls = append(p.updateCustomerCalls, req)
-	return payments.UpdateCustomerDetailsResult{CustomerRef: req.CustomerRef, Updated: true}, nil
+	return payments.UpdateCustomerDetailsResult{CustomerRef: req.CustomerRef}, nil
 }
 
 func (p *stubCredentialingPort) CreateShellCustomer(_ context.Context, req payments.CreateShellCustomerRequest) (payments.CreateShellCustomerResult, error) {
@@ -214,11 +214,23 @@ func (fx *paymentAssertionFx) setPlan(t *testing.T, slug, plan string) {
 	require.NoError(t, fx.svc.Tenants.Update(ctx, row))
 }
 
+// setSubscription anchors the ADR-027b shell subscription, so SavePaymentMethod
+// takes the live attach/swap path (the no-sub branch now fails closed).
+func (fx *paymentAssertionFx) setSubscription(t *testing.T, slug, subID string) {
+	t.Helper()
+	ctx := context.Background()
+	row, err := fx.svc.Tenants.FindBySlug(ctx, slug)
+	require.NoError(t, err)
+	row.SubscriptionID = &subID
+	require.NoError(t, fx.svc.Tenants.Update(ctx, row))
+}
+
 func TestPaymentRPCsTenantAdminInWindowHappyPath(t *testing.T) {
 	fx := newPaymentAssertionFx(t)
 	tid := fx.createTenant(t, "ggwp-pay")
 	fx.grantRole(t, "ggwp-pay", authz.Role("b2.org_admin"))
 	fx.setPlan(t, "ggwp-pay", "Pro")
+	fx.setSubscription(t, "ggwp-pay", "sub_grpc_existing")
 
 	ctx := assertionCtx(mintTenantAssertion(t, tid, "ggwp-pay", "admin@pay.example", "b2.org_admin"))
 
@@ -240,42 +252,45 @@ func TestPaymentRPCsTenantAdminInWindowHappyPath(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(raw), "pm_grpc_001")
 
-	// The subscription fired against the plan cell from the record
-	// (read back verbatim — never client-supplied, never re-selected).
-	require.Len(t, fx.sub.creates, 1)
-	require.Equal(t, "Pro", fx.sub.creates[0].PlanKey)
-	require.Equal(t, "grpc-key-1:subscriptions", fx.sub.creates[0].IdempotencyKey)
+	// The subscription attach/swap fired against the plan cell from the
+	// record (read back verbatim — never client-supplied, never re-selected),
+	// with no redundant customer resolution or explicit attach.
+	require.Len(t, fx.sub.swaps, 1)
+	require.Equal(t, "Pro", fx.sub.swaps[0].PlanKey)
+	require.Equal(t, "pm_grpc_001", fx.sub.swaps[0].PaymentMethodRef)
+	// One get-or-create belongs to the earlier SetupIntent mint; the save
+	// itself adds none and issues no explicit PM attach.
+	require.Len(t, fx.pay.getOrCreateCalls, 1)
+	require.Empty(t, fx.pay.saves)
 }
 
 // ADR-027b D15/D16 + Deferred row 7 (successor ruling 2026-11-21): the
-// new optional proto fields (4/5) are read at the gRPC edge and forwarded
-// to the founder-minted Customer update on the save path — PII to Stripe
-// only, never logged or echoed by this handler.
-func TestSavePaymentMethodRPCForwardsBillingDetails(t *testing.T) {
+// dedicated PRE-confirm RPC reads only the OPAQUE token ref from the wire
+// and forwards it to the founder-minted Customer update — no name/email
+// on our wire, nothing logged or echoed by this handler.
+func TestUpdateCustomerDetailsRPCForwardsOpaqueTokenRef(t *testing.T) {
 	fx := newPaymentAssertionFx(t)
 	tid := fx.createTenant(t, "ggwp-details")
 	fx.grantRole(t, "ggwp-details", authz.Role("b2.org_admin"))
 	fx.setPlan(t, "ggwp-details", "Pro")
 	ctx := assertionCtx(mintTenantAssertion(t, tid, "ggwp-details", "admin@pay.example", "b2.org_admin"))
 
-	saved, err := fx.srv.SavePaymentMethod(ctx, &tenantv1.SavePaymentMethodRequest{
-		Slug: "ggwp-details", PaymentMethodId: "pm_grpc_details", IdempotencyKey: stringPtr("grpc-details-key"),
-		Name: stringPtr("Jane Doe"), Email: stringPtr("jane@example.com"),
+	res, err := fx.srv.UpdateCustomerDetails(ctx, &tenantv1.UpdateCustomerDetailsRequest{
+		Slug: "ggwp-details", ConfirmationTokenId: "ctoken_grpc_live",
+		IdempotencyKey: stringPtr("grpc-details-key"),
 	})
 	require.NoError(t, err)
-	require.True(t, saved.GetSaved())
+	require.True(t, res.GetUpdated())
 
 	require.Len(t, fx.pay.updateCustomerCalls, 1)
 	call := fx.pay.updateCustomerCalls[0]
 	require.Equal(t, "cus_grpc_4242", call.CustomerRef)
-	require.Equal(t, "Jane Doe", call.Name)
-	require.Equal(t, "jane@example.com", call.Email)
+	require.Equal(t, "ctoken_grpc_live", call.ConfirmationTokenRef)
 	require.Equal(t, "grpc-details-key:customer_details", call.IdempotencyKey)
-	// The response never echoes the PII.
-	raw, err := proto.Marshal(saved)
+	// The ack never echoes the token ref (nor any billing PII).
+	raw, err := proto.Marshal(res)
 	require.NoError(t, err)
-	require.NotContains(t, string(raw), "jane@example.com")
-	require.NotContains(t, string(raw), "Jane Doe")
+	require.NotContains(t, string(raw), "ctoken_grpc_live")
 }
 
 func TestPaymentRPCsOutOfWindowDenied(t *testing.T) {
@@ -358,6 +373,7 @@ func TestPaymentGRPCDetailProjectionWritesPresenceOnly(t *testing.T) {
 	tid := fx.createTenant(t, "ggwp-projection")
 	fx.grantRole(t, "ggwp-projection", authz.Role("b2.org_admin"))
 	fx.setPlan(t, "ggwp-projection", "Pro")
+	fx.setSubscription(t, "ggwp-projection", "sub_grpc_existing")
 
 	ctx := assertionCtx(mintTenantAssertion(t, tid, "ggwp-projection", "admin@pay.example", "b2.org_admin"))
 

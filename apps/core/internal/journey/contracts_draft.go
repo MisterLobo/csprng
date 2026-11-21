@@ -253,6 +253,12 @@ type SavePaymentMethodResponse struct {
 	Saved bool `json:"saved"`
 }
 
+// UpdateCustomerDetailsResponse is update-customer-details → 200 (ack
+// only). The retrieved billing name/email are PII and are never echoed.
+type UpdateCustomerDetailsResponse struct {
+	Updated bool `json:"updated"`
+}
+
 // PatchTenantRequest is PATCH /v1/tenants/{slug} → 200.
 // Subdomain lock rule: once status != wizard_in_progress, slug is
 // immutable — a slug change attempt returns 409 + {"code":"slug_locked"}.
