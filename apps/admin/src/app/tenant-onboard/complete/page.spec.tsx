@@ -148,4 +148,35 @@ describe('tenant-onboard complete (TKT-371 AC18)', () => {
     await screen.findByText(/Confirmed/);
     expect(useJourneyStore.getState().org.industry).toBe('');
   });
+
+  // TKT-382 — a reachable widened payment state must render as a labeled state
+  // with a payment affordance, never as a raw status-only diagnostic, and must
+  // not fabricate a paid-at timestamp (the wire carries none).
+  it('renders a widened payment state as a labeled state with a payment affordance', async () => {
+    global.fetch = jest.fn(async (url: string) => {
+      if (url.endsWith('/status')) {
+        return jsonResponse(200, {
+          id: 'tenant-1',
+          slug: 'demo-org',
+          status: 'waiting_for_payment',
+          steps: [],
+        });
+      }
+      return jsonResponse(200, { ...TENANT, status: 'waiting_for_payment' });
+    }) as unknown as typeof fetch;
+    render(<CompletePage />);
+    expect(
+      (await screen.findAllByText(/Waiting for payment/)).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByText(/Payment is still required/)).toBeTruthy();
+    const link = screen.getByRole('link', {
+      name: /Add or update a payment method/i,
+    });
+    expect(link.getAttribute('href')).toBe(
+      '/tenant-onboard/payment?slug=demo-org',
+    );
+    const body = document.body.textContent ?? '';
+    expect(body).not.toContain('status: waiting_for_payment');
+    expect(body.toLowerCase()).not.toContain('paid at');
+  });
 });

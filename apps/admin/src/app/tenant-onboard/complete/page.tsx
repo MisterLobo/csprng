@@ -11,6 +11,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import {
   tenantJourneyApi,
   type TenantDetail,
+  type TenantStatus,
   type TenantStatusResponse,
 } from '@/lib/tenant-journey/api';
 import { handleTenantJourneyError } from '@/lib/session-error';
@@ -42,6 +43,41 @@ import { usePassportRefresh } from '@/lib/use-passport-refresh';
  */
 const GENERIC_COMPLETE_FAILURE =
   'Unable to complete onboarding right now. Please try again.';
+
+/**
+ * TKT-382 — truthful display labels for every persisted tenant status. The raw
+ * wire token is never shown alone: a widened (payment/pending) status must
+ * render as a labeled state, not a raw diagnostic that could be mistaken for a
+ * completion claim. Display mapping only — no new status vocabulary, and no
+ * fabricated payment timestamp (the TenantDetail wire carries none).
+ */
+const STATUS_LABELS: Record<TenantStatus, string> = {
+  wizard_in_progress: 'Setup in progress',
+  provisioning: 'Provisioning',
+  active: 'Active',
+  provisioning_failed: 'Provisioning failed',
+  pending: 'Pending',
+  pending_accept: 'Invite sent — awaiting first admin',
+  waiting_for_payment: 'Waiting for payment',
+  past_due: 'Past due',
+  payment_failed: 'Payment failed',
+  suspended: 'Suspended',
+  deleted: 'Deleted',
+  abandoned: 'Abandoned',
+};
+
+function statusLabel(status: TenantStatus): string {
+  return STATUS_LABELS[status] ?? status;
+}
+
+/** Payment-related widened states that still need money on this tenant. */
+function needsPayment(status: TenantStatus): boolean {
+  return (
+    status === 'waiting_for_payment' ||
+    status === 'past_due' ||
+    status === 'payment_failed'
+  );
+}
 
 function CompleteInner() {
   usePassportRefresh('complete');
@@ -126,7 +162,7 @@ function CompleteInner() {
           <h1 className={wzHeaderTitle}>Complete</h1>
           <p className={wzHeaderSub}>
             {tenant
-              ? `${tenant.name} · ${tenant.slug} · status: ${tenant.status}`
+              ? `${tenant.name} · ${tenant.slug} · status: ${statusLabel(tenant.status)}`
               : 'Your onboarding summary.'}
           </p>
         </div>
@@ -160,7 +196,10 @@ function CompleteInner() {
                   </li>
                   <li className={wzChecklistItem}>Plan: {tenant.plan}</li>
                   <li className={wzChecklistItem}>
-                    Status: {status ? status.status : tenant.status}
+                    Status:{' '}
+                    {status
+                      ? statusLabel(status.status)
+                      : statusLabel(tenant.status)}
                   </li>
                 </ul>
               </div>
@@ -184,6 +223,21 @@ function CompleteInner() {
                 )}
               </div>
             </>
+          ) : null}
+          {/* TKT-382 — reachable widened payment states render a truthful
+              labeled state plus the payment affordance. No paid-at timestamp
+              is shown: the TenantDetail wire carries no such field. */}
+          {status && needsPayment(status.status) ? (
+            <div className={`${wzAlert} ${wzAlertInfo}`} role="status">
+              Payment is still required for this tenant —{' '}
+              {statusLabel(status.status).toLowerCase()}.{' '}
+              <a
+                href={`/tenant-onboard/payment?slug=${encodeURIComponent(slug)}`}
+              >
+                Add or update a payment method
+              </a>
+              .
+            </div>
           ) : null}
           {/* TKT-371 AC18 — terminus CTA (TKT-316o: wires the D3 rotation seam). */}
           <div className={wzField}>
