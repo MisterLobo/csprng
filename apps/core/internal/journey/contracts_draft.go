@@ -22,7 +22,11 @@
 // 000002 CHECK constraint, and UI validation to this pattern.
 package journey
 
-import "time"
+import (
+	"time"
+
+	"github.com/csprng/core/internal/tenantstatus"
+)
 
 // ---------------------------------------------------------------------------
 // Slug + status vocabulary
@@ -36,54 +40,65 @@ const MaxSlugLength = 63
 // Enforcement lives in Go validators + the SQL CHECK (impl slices).
 const SlugPattern = `^[a-z][a-z0-9-]{0,61}[a-z0-9]$|^[a-z]$`
 
-// TenantStatus is the wire value of the tenants.status column.
-type TenantStatus string
+// TenantStatus is the wire value of the tenants.status column. It is an
+// alias of the leaf package's type so journey and authz share ONE byte
+// vocabulary without an import cycle (TKT-368b follow-up, 2026-11-21):
+// journey imports authz (payment.go:57, service.go:28), so authz cannot
+// import journey back. The declaration and the persisted bytes live in
+// apps/core/internal/tenantstatus; nothing is duplicated here.
+type TenantStatus = tenantstatus.TenantStatus
 
+// Every Status* constant below is an alias of the leaf constant with the
+// same name and the same byte value. Existing journey.Status* references
+// across the repo therefore compile and behave byte-identically. The
+// lifecycle commentary is retained here verbatim: several contract tests
+// read this file as the documentation carrier, and none of it is a second
+// byte definition.
 const (
 	// StatusWizardInProgress marks a wizard session holding a slug
 	// reservation. No infra artifacts exist yet. Expires after the
 	// reservation TTL (default 24h) via the cleanup job.
-	StatusWizardInProgress TenantStatus = "wizard_in_progress"
+	StatusWizardInProgress = tenantstatus.StatusWizardInProgress
 	// StatusProvisioning marks infra creation in flight (Temporal
 	// namespace, Postgres schema, OpenBao path, Valkey prefix).
-	StatusProvisioning TenantStatus = "provisioning"
+	StatusProvisioning = tenantstatus.StatusProvisioning
 	// StatusActive marks a fully provisioned, operational tenant.
-	StatusActive TenantStatus = "active"
+	StatusActive = tenantstatus.StatusActive
 	// StatusProvisioningFailed marks exhausted retries; re-enter
 	// provisioning via POST /v1/tenants/{slug}/retry.
-	StatusProvisioningFailed TenantStatus = "provisioning_failed"
+	StatusProvisioningFailed = tenantstatus.StatusProvisioningFailed
 	// StatusSuspended marks a paused tenant (non-payment, TOS).
 	// Transitions active ↔ suspended are admin ops (out of TKT-049 scope).
-	StatusSuspended TenantStatus = "suspended"
+	StatusSuspended = tenantstatus.StatusSuspended
 	// StatusDeleted marks a soft-deleted tenant (retention before purge).
 	// Out of TKT-049 scope; listed so the status CHECK covers it.
-	StatusDeleted TenantStatus = "deleted"
+	StatusDeleted = tenantstatus.StatusDeleted
 	// StatusAbandoned marks a wizard_in_progress row reaped by the
 	// cleanup job after the reservation TTL. Terminal; keeps the audit
 	// trail (extends ADR-011's diagram, which names no terminal state
 	// for abandoned wizards — see TKT-049 Decision log).
-	StatusAbandoned TenantStatus = "abandoned"
+	StatusAbandoned = tenantstatus.StatusAbandoned
 
 	// The five lifecycle values added by TKT-368b. All are persisted
 	// tenants.status values and all are bound by tenants_status_journey_chk
-	// (000061 pair). Persisted bytes are byte-equal to the literals below.
+	// (000061 pair). Persisted bytes are byte-equal to the leaf constants.
 	//
 	// StatusPending is the out-of-band (B1/sales-led) mint or the in-app
 	// onboarding row open — one and the same row, never a second (ADR-011a D11).
-	StatusPending TenantStatus = "pending"
+	StatusPending = tenantstatus.StatusPending
 	// StatusPendingAccept is entered from provisioning only (ADR-011a D11).
-	StatusPendingAccept TenantStatus = "pending_accept"
+	StatusPendingAccept = tenantstatus.StatusPendingAccept
 	// StatusWaitForPayment is the payment gate; it carries NO grace timer
 	// (ADR-011a D11 in-flight correction).
-	StatusWaitForPayment TenantStatus = "waiting_for_payment"
+	StatusWaitForPayment = tenantstatus.StatusWaitForPayment
 	// StatusPastDue is the no-attempt entry (ADR-049a D9/D13): NO payment attempt was made.
 	// Dunning exhaustion is NOT this state — it is payment_failed → past_due (ADR-049a D2-R2 row 12).
-	StatusPastDue TenantStatus = "past_due"
+	StatusPastDue = tenantstatus.StatusPastDue
 	// StatusPaymentFailed is the attempt-failed state (ADR-049a D8): an
 	// ATTEMPT was made and failed within the due date. Provider failure
 	// reasons are corroborating telemetry only, never suffixed state tokens
 	// (ADR-047 D4). ADR-049a D2-R2 rows 9/11/12 own its edges.
-	StatusPaymentFailed TenantStatus = "payment_failed"
+	StatusPaymentFailed = tenantstatus.StatusPaymentFailed
 )
 
 // AllowedTransitions is the widened state machine (TKT-368b; documentation

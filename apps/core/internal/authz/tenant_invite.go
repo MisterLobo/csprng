@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/csprng/core/internal/tenantstatus"
 	"github.com/google/uuid"
 )
 
@@ -123,10 +124,12 @@ type InviteAcceptResult struct {
 // wizard_in_progress → active terminal), ADR-049 (the Temporal transition
 // carrier) and ADR-049a D2-R2 (waiting_for_payment → payment_failed / past_due,
 // payment_failed → wizard_in_progress / past_due). The in-walk endpoints are
-// pinned by journey.D2R2Table (apps/core/internal/journey/transition_d2.go);
-// the persisted byte vocabulary is journey's contracts_draft.go. authz cannot
-// import journey (cycle), so the bytes are mirrored here — in ONE named set,
-// never scattered as inline literals at a call site.
+// pinned by journey.D2R2Table (apps/core/internal/journey/transition_d2.go).
+// The bytes come from the leaf package apps/core/internal/tenantstatus, whose
+// constants journey.Status* aliases: authz cannot import journey (journey
+// imports authz — see journey/payment.go:57 and service.go:28), so the leaf
+// is the single source of truth shared by both — ONE named set, never
+// scattered string literals at a call site.
 //
 // Deliberately EXCLUDED (fail closed): suspended, deleted, abandoned (terminal
 // or admin/purge-owned), and provisioning_failed (infra never completed — no
@@ -134,14 +137,14 @@ type InviteAcceptResult struct {
 // active-only default; only AcceptInvite's B1 branch opts in to this set.
 func inviteAcceptTenantStatuses() []string {
 	return []string{
-		enrollmentActiveTenantStatus, // "active"
-		"pending",
-		inviteAcceptTenantStatus, // "pending_accept"
-		"wizard_in_progress",
-		"provisioning",
-		"waiting_for_payment",
-		"payment_failed",
-		"past_due",
+		string(tenantstatus.StatusActive),
+		string(tenantstatus.StatusPending),
+		string(tenantstatus.StatusPendingAccept),
+		string(tenantstatus.StatusWizardInProgress),
+		string(tenantstatus.StatusProvisioning),
+		string(tenantstatus.StatusWaitForPayment),
+		string(tenantstatus.StatusPaymentFailed),
+		string(tenantstatus.StatusPastDue),
 	}
 }
 

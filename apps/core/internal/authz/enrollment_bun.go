@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/csprng/core/internal/models"
+	"github.com/csprng/core/internal/tenantstatus"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 )
@@ -144,20 +145,22 @@ WHERE id = ?
 )
 
 // enrollmentActiveTenantStatus is the frozen servability gate for
-// entry-channel resolution. It duplicates journey.StatusActive's value
-// ("active") as a string literal because authz cannot import journey
-// (journey imports authz — sharing would cycle). If the frozen
-// vocabulary ever changes, this constant and the SQL above change
-// together; the SQL-shape test pins the literal.
-const enrollmentActiveTenantStatus = "active"
+// entry-channel resolution. authz cannot import journey (journey imports
+// authz — sharing would cycle), so both name the SAME byte through the
+// leaf package apps/core/internal/tenantstatus: journey.StatusActive is
+// an alias of tenantstatus.StatusActive, and this constant is that
+// constant too. No literal is duplicated; the SQL-shape test still pins
+// the persisted byte in the SQL text.
+const enrollmentActiveTenantStatus = string(tenantstatus.StatusActive)
 
 // inviteAcceptTenantStatus is the TKT-368b status the B1 first-admin
 // invite-accept edge owns: the tenant has been provisioned but the
 // first admin has not accepted yet (ADR-011a D2 row 7 / D11's
-// provisioning → pending_accept → waiting_for_payment fact). It is a
-// frozen journey/status-vocabulary literal, mirrored from
-// journey.StatusPendingAccept; authz cannot import journey (cycle).
-const inviteAcceptTenantStatus = "pending_accept"
+// provisioning → pending_accept → waiting_for_payment fact). It is the
+// leaf constant tenantstatus.StatusPendingAccept, which
+// journey.StatusPendingAccept also aliases — the cycle reason above
+// applies, but the byte is no longer mirrored as a literal.
+const inviteAcceptTenantStatus = string(tenantstatus.StatusPendingAccept)
 
 // resolveTenantStatuses applies the active-only default. Every existing
 // caller of ResolveTenant / ResolveTenantChannel passes no statuses and
