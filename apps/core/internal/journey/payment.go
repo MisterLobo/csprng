@@ -195,6 +195,18 @@ func paymentBackendUnavailable(msg string) error {
 	return &JourneyError{Code: CodePaymentBackendUnavailable, Message: msg, HTTPStatus: 503}
 }
 
+// requestKey derives the per-endpoint request-level idempotency key.
+// Stripe forbids one key presented to two different endpoints (400
+// idempotency_error), so the caller's single save-intent key is split
+// per outbound endpoint class; the caller key stays the identity
+// anchor, and equal (caller, endpoint) pairs replay deterministically.
+// Tags are closed and tiny; derived length exceeds Stripe's 255-byte
+// cap only for callers already near it — no such caller exists on the
+// money path (UUID-class caller keys).
+func requestKey(caller, tag string) string {
+	return caller + ":" + tag
+}
+
 // paymentRefSelection reports whether a subscription anchor already
 // exists on the tenant row (the re-entry case: attach/swap rather
 // than a second create — never a duplicate subscription).
@@ -270,7 +282,7 @@ func (s *Service) CreatePaymentSetupIntent(ctx context.Context, sess *authz.Boot
 	}
 	si, err := s.Payment.CreateSetupIntent(ctx, payments.CreateSetupIntentRequest{
 		CustomerRef:    custRef,
-		IdempotencyKey: key,
+		IdempotencyKey: requestKey(key, "setup_intents"),
 	})
 	if err != nil {
 		return empty, paymentBackendUnavailable("")
@@ -366,7 +378,7 @@ func (s *Service) SavePaymentMethod(ctx context.Context, sess *authz.BootstrapSe
 			SubscriptionRef:  subRef,
 			PlanKey:          t.Plan,
 			PaymentMethodRef: pmID,
-			IdempotencyKey:   key,
+			IdempotencyKey:   requestKey(key, "subscriptions"),
 		})
 		if uerr != nil {
 			return empty, paymentFireError(uerr)
