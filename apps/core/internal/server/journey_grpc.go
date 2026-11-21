@@ -938,6 +938,23 @@ func (s *JourneyGRPCServer) PatchTenant(ctx context.Context, req *tenantv1.Patch
 			authLogWarn("journey grpc patch: audit log failed", zap.Error(auditErr), zap.String("action", "tenant.updated"))
 		}
 	}
+	// TKT-368b / ADR-049a D2-R2 row 8 (`:128`) — the payment fact is DECIDED at
+	// this confirm seam (ADR-012a D6: the single granting surface is
+	// `patchTenant(slug, { plan })` over the ADR-041 carrier, the plan
+	// confirm/change at the tenant-SaaS subscription). A successful
+	// plan-carrying patch fires the pinned phase-2 transition
+	// `waiting_for_payment → wizard_in_progress` through the lifecycle seam.
+	// `invoice.*` / `customer.subscription.*` are corroborating telemetry only
+	// (ADR-011a `:46`) — never a webhook trigger. Fail closed: a
+	// refused/undecidable/CAS-miss/lifecycle-store failure is an our-side
+	// availability failure, never a 200 confirm with a stuck row. The wire
+	// message stays generic (no tenant id, plan, email or store detail).
+	// Plan-less patches are ordinary field updates and never fire this edge.
+	if req != nil && req.Plan != nil {
+		if err := s.Svc.ApplyPaymentCapturedStatus(ctx, out.ID); err != nil {
+			return nil, status.Error(codes.Unavailable, "internal error")
+		}
+	}
 	return &tenantv1.PatchTenantResponse{Tenant: journeyDetailToProto(out)}, nil
 }
 

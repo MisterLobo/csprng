@@ -362,6 +362,57 @@ func TestJourneyPatchAndStatus(t *testing.T) {
 	}
 }
 
+// TKT-368b / ADR-049a D2-R2 row 8 — the payment fact is decided at this
+// confirm seam. A successful plan-carrying patch on a waiting_for_payment row
+// fires the pinned phase-2 transition through the lifecycle seam.
+func TestJourneyPatchPlanConfirmFiresPaymentCapturedTransition(t *testing.T) {
+	fx := newJourneyFx()
+	tok := journeyMint(t, fx, uuid.NewString())
+	const slug = "captured"
+	journeyCreate(t, fx, tok, slug, "")
+	ctx := context.Background()
+	row, err := fx.svc.Tenants.FindBySlug(ctx, slug)
+	require.NoError(t, err)
+	row.Status = journey.StatusWaitForPayment
+	require.NoError(t, fx.svc.Tenants.Update(ctx, row))
+
+	plan := "pro"
+	_, err = fx.srv.PatchTenant(journeyCtx(tok), &tenantv1.PatchTenantRequest{Slug: slug, Plan: &plan})
+	require.NoError(t, err)
+
+	after, err := fx.svc.Tenants.FindBySlug(ctx, slug)
+	require.NoError(t, err)
+	require.Equal(t, journey.StatusWizardInProgress, after.Status)
+}
+
+// A refused lifecycle write is an our-side availability failure — never a 200
+// confirm with a stuck row, and never a generic error carrying the slug.
+func TestJourneyPatchPlanConfirmRefusesClosedWhenRow8Gated(t *testing.T) {
+	orig := journey.D2R2Table[7].Gated
+	t.Cleanup(func() { journey.D2R2Table[7].Gated = orig })
+	journey.D2R2Table[7].Gated = true
+
+	fx := newJourneyFx()
+	tok := journeyMint(t, fx, uuid.NewString())
+	const slug = "gated-capture"
+	journeyCreate(t, fx, tok, slug, "")
+	ctx := context.Background()
+	row, err := fx.svc.Tenants.FindBySlug(ctx, slug)
+	require.NoError(t, err)
+	row.Status = journey.StatusWaitForPayment
+	require.NoError(t, fx.svc.Tenants.Update(ctx, row))
+
+	plan := "pro"
+	_, err = fx.srv.PatchTenant(journeyCtx(tok), &tenantv1.PatchTenantRequest{Slug: slug, Plan: &plan})
+	code, msg := journeyCode(t, err)
+	require.Equal(t, codes.Unavailable, code)
+	require.NotContains(t, msg, slug)
+
+	after, err := fx.svc.Tenants.FindBySlug(ctx, slug)
+	require.NoError(t, err)
+	require.Equal(t, journey.StatusWaitForPayment, after.Status)
+}
+
 // errStarter fails every StartProvisioning (seam-outage simulator).
 type errStarter struct{ err error }
 
