@@ -280,6 +280,16 @@ func (s *JourneyGRPCServer) AcceptInvitation(ctx context.Context, req *tenantv1.
 		}
 		return nil, status.Error(codes.Unavailable, "internal error")
 	}
+	// TKT-368b: the accept fact is D2 row 7 (`pending_accept →
+	// waiting_for_payment`). authz.AcceptInvite commits the enrollment but
+	// writes no lifecycle status, so without this carrier the tenant stays
+	// stuck at pending_accept. Fail closed: a refused/undecidable/CAS-miss
+	// transition is an our-side availability failure, never a 200 "accepted"
+	// with an unmoved row. The wire message stays generic — no tenant id,
+	// token, email or store detail (no PII in failures).
+	if err := s.Svc.ApplyAcceptFactStatus(ctx, out.Identity.TenantID.String()); err != nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
 	return &tenantv1.AcceptInvitationResponse{
 		TenantId:   out.Identity.TenantID.String(),
 		TenantSlug: out.Channel.Slug,

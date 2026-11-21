@@ -3,10 +3,12 @@
 // This is the authoritative edge set the Temporal carrier commits. It is the
 // accepted 14-row ADR-049a D2-R2 table (not the 19-row ADR-049 cut history).
 // Every row carries its mask-only audit class and its handler disposition:
-// rows 2/3/4/5 (HEAD-frozen onboarding) and row 6 (provisioning completion,
-// TKT-380 — applied in-process at the invite step via the lifecycle seam) have
-// a landed handler; rows 1 and 7-14 are DECLARED but gated (no handler lands
-// until their named prerequisite lands), so the workflow refuses them
+// rows 2/3/4/5 (HEAD-frozen onboarding), row 6 (provisioning completion,
+// TKT-380 — applied in-process at the invite step via the lifecycle seam) and
+// row 7 (invite-accept fact, TKT-368b — applied in-process at the core
+// AcceptInvitation RPC via the same seam) have a landed handler; rows 1 and
+// 8-14 are DECLARED but gated (no handler lands until their named
+// prerequisite lands), so the workflow refuses them
 // fail-closed with 409 invalid_transition, one refusal audit row and zero
 // status writes.
 //
@@ -44,7 +46,7 @@ var D2R2Table = []D2Edge{
 	{4, StatusProvisioning, StatusProvisioningFailed, ClassProvisionFailed, false},   // HEAD-frozen provisioning fail
 	{5, StatusProvisioningFailed, StatusProvisioning, ClassProvisionRetry, false},    // HEAD-frozen retry re-entry
 	{6, StatusProvisioning, StatusPendingAccept, ClassProvisioningCompletion, false}, // provisioning completion
-	{7, StatusPendingAccept, StatusWaitForPayment, ClassAcceptFact, true},            // invite-accept fact
+	{7, StatusPendingAccept, StatusWaitForPayment, ClassAcceptFact, false},           // invite-accept fact (accept RPC)
 	{8, StatusWaitForPayment, StatusWizardInProgress, ClassPaymentCaptured, true},    // phase-2 payment captured
 	{9, StatusWaitForPayment, StatusPaymentFailed, ClassPaymentAttemptFailed, true},  // attempt made and failed
 	{10, StatusWaitForPayment, StatusPastDue, ClassPaymentNoAttempt, true},           // NO attempt made (D9/D13)

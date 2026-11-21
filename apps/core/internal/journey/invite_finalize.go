@@ -30,9 +30,20 @@ import (
 // `pending_accept`. Any refusal, CAS miss, store error or unexpected status is
 // a visible error (fail closed) — success is never reported from a cached
 // workflow result (user ruling 2026-11-21).
+//
+// Idempotent re-issue (TKT-368b, ADR-004b resume rules): a row already at the
+// target `pending_accept` is an already-committed fact — e.g. an invite re-send
+// replay whose first delivery already wrote the terminal. Re-read FIRST; if the
+// row is already at target, return success with NO write and NO new D9 receipt
+// instead of CAS-missing. Any status beyond the target still fails closed.
 func (s *Service) ApplyInviteFinalStatus(ctx context.Context, tenantID string) error {
 	if s == nil || s.Tenants == nil {
 		return fmt.Errorf("journey: invite final status: nil service or tenant store")
+	}
+	// Verify-and-return for an already-committed fact. The row is the source
+	// of truth; no cached workflow result is trusted for success.
+	if row, err := s.Tenants.FindByID(ctx, tenantID); err == nil && row != nil && row.Status == StatusPendingAccept {
+		return nil
 	}
 	env, err := EncodeTransitionCommand(TransitionSpec{
 		TenantID: tenantID,

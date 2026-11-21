@@ -78,18 +78,35 @@ func TestInviteStepFinalStatusWrite(t *testing.T) {
 	}
 }
 
-// AC3 — a simulated no-op write (the row already left provisioning, as a
-// burned/cached terminal result would leave it) fails closed: the seam's CAS
-// misses, the finalizer returns a visible error, and no false success is
-// reported. A missing row fails closed the same way.
+// AC3 (superseded by TKT-368b idempotency, by addition) — a re-issued invite
+// finalizer whose row is ALREADY at the pinned terminal `pending_accept`
+// (e.g. an invite re-send replay) is verify-and-return success: no CAS miss,
+// no false failure, no new D9 receipt. The row is NOT rewritten. A row beyond
+// the target (e.g. `active`) and a missing row still fail closed.
 func TestInviteStepFinalStatusWriteCASMissFailsClosed(t *testing.T) {
 	ctx := context.Background()
+
+	// Idempotent re-issue at target: re-read confirms the committed fact.
+	atTarget := oldProvisioningTenant(testTenantID, testSlug)
+	atTarget.Status = StatusPendingAccept
+	svcAt, storeAt, sinkAt := newFinalizeFixture(t, atTarget)
+	if err := svcAt.ApplyInviteFinalStatus(ctx, testTenantID); err != nil {
+		t.Fatalf("already-at-target must be idempotent success: %v", err)
+	}
+	rowAt, _ := storeAt.FindByID(ctx, testTenantID)
+	if rowAt.Status != StatusPendingAccept {
+		t.Errorf("idempotent path moved the row: status = %q", rowAt.Status)
+	}
+	if len(sinkAt.rows) != 0 {
+		t.Errorf("idempotent re-issue wrote %d receipts, want 0", len(sinkAt.rows))
+	}
+
+	// Beyond the target: still a visible fail-closed error, no rewind.
 	alreadyActive := oldProvisioningTenant(testTenantID, testSlug)
 	alreadyActive.Status = StatusActive
 	svc, store, _ := newFinalizeFixture(t, alreadyActive)
-
 	if err := svc.ApplyInviteFinalStatus(ctx, testTenantID); err == nil {
-		t.Fatal("CAS miss must surface as an error, not a cached success")
+		t.Fatal("status beyond the target must surface as an error, not a cached success")
 	}
 	row, _ := store.FindByID(ctx, testTenantID)
 	if row.Status != StatusActive {

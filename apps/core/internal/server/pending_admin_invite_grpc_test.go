@@ -118,10 +118,14 @@ func TestResolvePendingInvite_TokenNotLogged(t *testing.T) {
 // injected seam, shape validation, and fail-closed posture.
 func TestAcceptInvitation_DelegatesAndReturnsChannel(t *testing.T) {
 	tenantID := uuid.New()
+	tenants := journey.NewMemTenantStore()
+	require.NoError(t, tenants.Insert(context.Background(), &journey.Tenant{
+		ID: tenantID.String(), Slug: "acme", Status: journey.StatusPendingAccept,
+	}))
 	var gotToken, gotEmail string
 	var gotRecord []byte
 	srv := &JourneyGRPCServer{
-		Svc: &journey.Service{Tenants: journey.NewMemTenantStore()},
+		Svc: &journey.Service{Tenants: tenants},
 		AcceptInviteFn: func(ctx context.Context, token, email string, record []byte) (*authz.InviteAcceptResult, error) {
 			gotToken, gotEmail, gotRecord = token, email, record
 			return &authz.InviteAcceptResult{
@@ -140,6 +144,71 @@ func TestAcceptInvitation_DelegatesAndReturnsChannel(t *testing.T) {
 	require.Equal(t, "tok", gotToken)
 	require.Equal(t, "bob@acme.example", gotEmail) // normalized server-side
 	require.Equal(t, []byte{1, 2, 3}, gotRecord)
+
+	// TKT-368b: the accept fact carrier fired D2 row 7 in-process.
+	row, err := tenants.FindByID(context.Background(), tenantID.String())
+	require.NoError(t, err)
+	require.Equal(t, journey.StatusWaitForPayment, row.Status)
+}
+
+// TKT-368b: a lifecycle refusal after a successful accept must fail closed —
+// never a 200 "accepted" with the row stuck at pending_accept. The wire error
+// is generic Unavailable (no tenant id / token / email / store detail).
+func TestAcceptInvitation_LifecycleFailureReturnsUnavailable(t *testing.T) {
+	const secretToken = "lifecycle-secret-token-xyz"
+	tenantID := uuid.New()
+	tenants := journey.NewMemTenantStore()
+	require.NoError(t, tenants.Insert(context.Background(), &journey.Tenant{
+		ID: tenantID.String(), Slug: "acme", Status: journey.StatusActive, // beyond the target
+	}))
+	srv := &JourneyGRPCServer{
+		Svc: &journey.Service{Tenants: tenants},
+		AcceptInviteFn: func(ctx context.Context, token, email string, record []byte) (*authz.InviteAcceptResult, error) {
+			return &authz.InviteAcceptResult{
+				Identity: authz.TenantIdentity{TenantID: tenantID},
+				Channel:  authz.TenantChannel{Slug: "acme", TenantID: tenantID},
+			}, nil
+		},
+	}
+	_, err := srv.AcceptInvitation(context.Background(), &tenantv1.AcceptInvitationRequest{
+		Token: secretToken, Email: "bob@acme.example", Record: []byte{1},
+	})
+	st, ok := status.FromError(err)
+	require.True(t, ok)
+	require.Equal(t, codes.Unavailable, st.Code())
+	require.NotContains(t, st.Message(), secretToken)
+	require.NotContains(t, st.Message(), tenantID.String())
+	require.NotContains(t, st.Message(), "bob@acme.example")
+	row, err := tenants.FindByID(context.Background(), tenantID.String())
+	require.NoError(t, err)
+	require.Equal(t, journey.StatusActive, row.Status) // no rewind
+}
+
+// TKT-368b: accepting a successor invite when the tenant is already
+// waiting_for_payment is idempotent success — no rewind, no false failure.
+func TestAcceptInvitation_RepeatedAcceptIdempotent(t *testing.T) {
+	tenantID := uuid.New()
+	tenants := journey.NewMemTenantStore()
+	require.NoError(t, tenants.Insert(context.Background(), &journey.Tenant{
+		ID: tenantID.String(), Slug: "acme", Status: journey.StatusWaitForPayment,
+	}))
+	srv := &JourneyGRPCServer{
+		Svc: &journey.Service{Tenants: tenants},
+		AcceptInviteFn: func(ctx context.Context, token, email string, record []byte) (*authz.InviteAcceptResult, error) {
+			return &authz.InviteAcceptResult{
+				Identity: authz.TenantIdentity{TenantID: tenantID},
+				Channel:  authz.TenantChannel{Slug: "acme", TenantID: tenantID},
+			}, nil
+		},
+	}
+	resp, err := srv.AcceptInvitation(context.Background(), &tenantv1.AcceptInvitationRequest{
+		Token: "tok", Email: "bob@acme.example", Record: []byte{1},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "accepted", resp.GetStatus())
+	row, err := tenants.FindByID(context.Background(), tenantID.String())
+	require.NoError(t, err)
+	require.Equal(t, journey.StatusWaitForPayment, row.Status)
 }
 
 func TestAcceptInvitation_RejectsEmptyRecordAndFailsClosed(t *testing.T) {

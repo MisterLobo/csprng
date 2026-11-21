@@ -187,8 +187,10 @@ func TestD2TransitionTableEqualSet(t *testing.T) {
 		}
 		// Phase 1 = D2-R2 rows 2,3,4,5 (HEAD-frozen onboarding) + row 6
 		// (provisioning completion, un-gated by TKT-380 — the invite step
-		// applies it in-process through the lifecycle seam).
-		wantGated := !(e.Row >= 2 && e.Row <= 6)
+		// applies it in-process through the lifecycle seam) + row 7
+		// (invite-accept fact, un-gated by TKT-368b — the core AcceptInvitation
+		// RPC applies it in-process through the same seam).
+		wantGated := !(e.Row >= 2 && e.Row <= 7)
 		if e.Gated != wantGated {
 			t.Errorf("row %d gated=%v, want %v", e.Row, e.Gated, wantGated)
 		}
