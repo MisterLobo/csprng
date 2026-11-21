@@ -244,7 +244,7 @@ func (s *Service) CreatePaymentSetupIntent(ctx context.Context, sess *authz.Boot
 // Idempotency-Key; it never enters metadata or logs; neither the
 // client secret nor the pm id is ever logged, and the subscription
 // anchor is never logged either.
-func (s *Service) SavePaymentMethod(ctx context.Context, sess *authz.BootstrapSession, slug, paymentMethodID, idemKey string) (SavePaymentMethodResponse, error) {
+func (s *Service) SavePaymentMethod(ctx context.Context, sess *authz.BootstrapSession, slug, paymentMethodID, idemKey, billingName, billingEmail string) (SavePaymentMethodResponse, error) {
 	var empty SavePaymentMethodResponse
 	t, err := s.paymentSession(ctx, sess, slug)
 	if err != nil {
@@ -280,6 +280,24 @@ func (s *Service) SavePaymentMethod(ctx context.Context, sess *authz.BootstrapSe
 		CustomerRef:      cust.CustomerRef,
 		PaymentMethodRef: pmID,
 		IdempotencyKey:   key,
+	}); err != nil {
+		return empty, paymentBackendUnavailable("")
+	}
+
+	// ADR-027b D15/D16 + Deferred row 7 (successor ruling 2026-11-21):
+	// update the SAME founder-minted platform Customer (D8 — the ref just
+	// resolved by GetOrCreateCustomer) with whatever name + email the FA
+	// user entered in the Stripe Payment Element, threaded through the
+	// save-method body by ops. This rides the save path regardless of
+	// subscription_status (explicitly deferred by the user). Name/email
+	// are PII: Stripe only — never logged, audited, echoed, or persisted
+	// in a tenant row. A distinct stable key namespace keeps this verb
+	// separate from attach/swap/invoice-pay on one save-intent replay.
+	if _, err := s.Payment.UpdateCustomerDetails(ctx, payments.UpdateCustomerDetailsRequest{
+		CustomerRef:    cust.CustomerRef,
+		Name:           billingName,
+		Email:          billingEmail,
+		IdempotencyKey: key + ":customer_details",
 	}); err != nil {
 		return empty, paymentBackendUnavailable("")
 	}

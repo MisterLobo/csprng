@@ -7,6 +7,7 @@ package journey
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -19,10 +20,12 @@ type stubCredentialingPort struct {
 	getOrCreateCalls     []payments.GetOrCreateCustomerRequest
 	createSetupIntents   []payments.CreateSetupIntentRequest
 	saves                []payments.SavePaymentMethodRequest
+	updateCustomerCalls  []payments.UpdateCustomerDetailsRequest
 	shellCustomerCalls   []payments.CreateShellCustomerRequest
 	getOrCreateErr       error
 	createSetupIntentErr error
 	saveErr              error
+	updateCustomerErr    error
 	shellCustomerErr     error
 	customerRef          string
 }
@@ -53,6 +56,14 @@ func (p *stubCredentialingPort) SavePaymentMethod(_ context.Context, req payment
 		return payments.SavePaymentMethodResult{}, p.saveErr
 	}
 	return payments.SavePaymentMethodResult{PaymentMethodRef: req.PaymentMethodRef, CustomerRef: req.CustomerRef}, nil
+}
+
+func (p *stubCredentialingPort) UpdateCustomerDetails(_ context.Context, req payments.UpdateCustomerDetailsRequest) (payments.UpdateCustomerDetailsResult, error) {
+	p.updateCustomerCalls = append(p.updateCustomerCalls, req)
+	if p.updateCustomerErr != nil {
+		return payments.UpdateCustomerDetailsResult{}, p.updateCustomerErr
+	}
+	return payments.UpdateCustomerDetailsResult{CustomerRef: req.CustomerRef, Updated: true}, nil
 }
 
 func (p *stubCredentialingPort) CreateShellCustomer(_ context.Context, req payments.CreateShellCustomerRequest) (payments.CreateShellCustomerResult, error) {
@@ -286,7 +297,7 @@ func TestPaymentRPCsIsolateUnauthorizedCaller(t *testing.T) {
 	if code, status := codeOf(err); code != CodeUnauthorized || status != 401 {
 		t.Fatalf("code=%s status=%d, want unauthorized/401", code, status)
 	}
-	_, err = f.svc.SavePaymentMethod(context.Background(), nil, "unauthz-window", "pm_abc123", "key-4")
+	_, err = f.svc.SavePaymentMethod(context.Background(), nil, "unauthz-window", "pm_abc123", "key-4", "", "")
 	if code, status := codeOf(err); code != CodeUnauthorized || status != 401 {
 		t.Fatalf("code=%s status=%d, want unauthorized/401", code, status)
 	}
@@ -321,7 +332,7 @@ func TestSavePaymentMethodBackendAbsentStillStoresNothing(t *testing.T) {
 	f := newFixture()
 	createWizard(t, f, "backend-absent-save")
 	sess := boundSess(mustTenant(t, &paymentFixture{testFixture: f}, "backend-absent-save").ID)
-	_, err := f.svc.SavePaymentMethod(context.Background(), sess, "backend-absent-save", "pm_abc123", "key-7")
+	_, err := f.svc.SavePaymentMethod(context.Background(), sess, "backend-absent-save", "pm_abc123", "key-7", "", "")
 	if code, status := codeOf(err); code != CodePaymentBackendUnavailable || status != 503 {
 		t.Fatalf("code=%s status=%d, want payment_unavailable/503", code, status)
 	}
@@ -337,7 +348,7 @@ func TestSavePaymentMethodHappyPathMaskOnlyProjection(t *testing.T) {
 	createWizard(t, f.testFixture, "save-happy")
 	setPlan(t, f, "save-happy", "Pro")
 	sess := boundSess(mustTenant(t, f, "save-happy").ID)
-	res, err := f.svc.SavePaymentMethod(context.Background(), sess, "save-happy", "pm_card_001", "save-key-1")
+	res, err := f.svc.SavePaymentMethod(context.Background(), sess, "save-happy", "pm_card_001", "save-key-1", "", "")
 	if err != nil {
 		t.Fatalf("save: %v", err)
 	}
@@ -400,7 +411,7 @@ func TestSavePaymentMethodReEntrySwapsNeverSecondCreate(t *testing.T) {
 	setPlan(t, f, "save-reentry", "Pro")
 	setSubscription(t, f, "save-reentry", "sub_existing_4242")
 	sess := boundSess(mustTenant(t, f, "save-reentry").ID)
-	res, err := f.svc.SavePaymentMethod(context.Background(), sess, "save-reentry", "pm_card_002", "save-key-2")
+	res, err := f.svc.SavePaymentMethod(context.Background(), sess, "save-reentry", "pm_card_002", "save-key-2", "", "")
 	if err != nil {
 		t.Fatalf("save: %v", err)
 	}
@@ -430,11 +441,11 @@ func TestSavePaymentMethodReplayRecordedAckNoSecondFire(t *testing.T) {
 	setPlan(t, f, "save-replay", "Pro")
 	sess := boundSess(mustTenant(t, f, "save-replay").ID)
 	ctx := context.Background()
-	first, err := f.svc.SavePaymentMethod(ctx, sess, "save-replay", "pm_card_003", "save-key-3")
+	first, err := f.svc.SavePaymentMethod(ctx, sess, "save-replay", "pm_card_003", "save-key-3", "", "")
 	if err != nil {
 		t.Fatalf("first save: %v", err)
 	}
-	second, err := f.svc.SavePaymentMethod(ctx, sess, "save-replay", "pm_card_003", "save-key-3")
+	second, err := f.svc.SavePaymentMethod(ctx, sess, "save-replay", "pm_card_003", "save-key-3", "", "")
 	if err != nil {
 		t.Fatalf("replayed save: %v", err)
 	}
@@ -458,7 +469,7 @@ func TestSavePaymentMethodUnsellablePlanRefusal422(t *testing.T) {
 	setPlan(t, f, "save-unsellable", "starter")
 	f.sub.createErr = payments.ErrPlanPriceUnresolved
 	sess := boundSess(mustTenant(t, f, "save-unsellable").ID)
-	_, err := f.svc.SavePaymentMethod(context.Background(), sess, "save-unsellable", "pm_card_004", "save-key-4")
+	_, err := f.svc.SavePaymentMethod(context.Background(), sess, "save-unsellable", "pm_card_004", "save-key-4", "", "")
 	code, status := codeOf(err)
 	if code != CodePlanConfirmRefused || status != 422 {
 		t.Fatalf("code=%s status=%d, want plan_confirm_refused/422", code, status)
@@ -483,7 +494,7 @@ func TestPaymentMethodIDShapeFailures(t *testing.T) {
 	createWizard(t, f.testFixture, "pm-shape")
 	sess := boundSess(mustTenant(t, f, "pm-shape").ID)
 	for _, id := range []string{"", "card_001", "pm_ has space", "pm_" + strings.Repeat("a", 300), "pm_nul\x00byte"} {
-		if _, err := f.svc.SavePaymentMethod(context.Background(), sess, "pm-shape", id, "save-key-5"); err == nil {
+		if _, err := f.svc.SavePaymentMethod(context.Background(), sess, "pm-shape", id, "save-key-5", "", ""); err == nil {
 			t.Fatalf("id %q must refuse at the boundary", id)
 		} else if code, status := codeOf(err); code != CodeValidationFailed || status != 422 {
 			t.Fatalf("id %q: code=%s status=%d, want validation_failed/422", id, code, status)
@@ -533,7 +544,7 @@ func TestSavePaymentMethodResponseCarriesNoPMId(t *testing.T) {
 	createWizard(t, f.testFixture, "pm-noleak")
 	setPlan(t, f, "pm-noleak", "Pro")
 	sess := boundSess(mustTenant(t, f, "pm-noleak").ID)
-	res, err := f.svc.SavePaymentMethod(context.Background(), sess, "pm-noleak", "pm_card_005_srcretish", "save-key-6")
+	res, err := f.svc.SavePaymentMethod(context.Background(), sess, "pm-noleak", "pm_card_005_srcretish", "save-key-6", "", "")
 	if err != nil {
 		t.Fatalf("save: %v", err)
 	}
@@ -555,7 +566,7 @@ func TestSavePaymentMethodPaysShellFirstInvoice(t *testing.T) {
 	setStatus(t, f, "shell-pay-happy", StatusWaitForPayment)
 	setSubscription(t, f, "shell-pay-happy", "sub_shell_4242")
 	sess := boundSess(mustTenant(t, f, "shell-pay-happy").ID)
-	res, err := f.svc.SavePaymentMethod(context.Background(), sess, "shell-pay-happy", "pm_shell_001", "shell-save-key")
+	res, err := f.svc.SavePaymentMethod(context.Background(), sess, "shell-pay-happy", "pm_shell_001", "shell-save-key", "", "")
 	if err != nil {
 		t.Fatalf("save: %v", err)
 	}
@@ -595,7 +606,7 @@ func TestSavePaymentMethodPaysShellFirstInvoiceOnceOnReplay(t *testing.T) {
 	sess := boundSess(mustTenant(t, f, "shell-pay-replay").ID)
 	ctx := context.Background()
 	for i := 0; i < 2; i++ {
-		res, err := f.svc.SavePaymentMethod(ctx, sess, "shell-pay-replay", "pm_shell_002", "shell-replay-key")
+		res, err := f.svc.SavePaymentMethod(ctx, sess, "shell-pay-replay", "pm_shell_002", "shell-replay-key", "", "")
 		if err != nil || !res.Saved {
 			t.Fatalf("save %d: res=%+v err=%v", i, res, err)
 		}
@@ -621,7 +632,7 @@ func TestSavePaymentMethodPayFailureNoAck(t *testing.T) {
 			setSubscription(t, f, "shell-pay-fail", "sub_shell_4242")
 			f.sub.payErr = payErr
 			sess := boundSess(mustTenant(t, f, "shell-pay-fail").ID)
-			res, err := f.svc.SavePaymentMethod(context.Background(), sess, "shell-pay-fail", "pm_shell_003", "shell-fail-key")
+			res, err := f.svc.SavePaymentMethod(context.Background(), sess, "shell-pay-fail", "pm_shell_003", "shell-fail-key", "", "")
 			if code, status := codeOf(err); code != CodePaymentBackendUnavailable || status != 503 {
 				t.Fatalf("code=%s status=%d, want payment_unavailable/503", code, status)
 			}
@@ -644,7 +655,7 @@ func TestPayLegKeyCarriesNoPMIdOrInvoiceRef(t *testing.T) {
 	setPlan(t, f, "shell-pay-no-pii", "Pro")
 	setSubscription(t, f, "shell-pay-no-pii", "sub_shell_4242")
 	sess := boundSess(mustTenant(t, f, "shell-pay-no-pii").ID)
-	if _, err := f.svc.SavePaymentMethod(context.Background(), sess, "shell-pay-no-pii", "pm_secret_4444", "caller-key-5555"); err != nil {
+	if _, err := f.svc.SavePaymentMethod(context.Background(), sess, "shell-pay-no-pii", "pm_secret_4444", "caller-key-5555", "", ""); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 	key := f.sub.pays[0].IdempotencyKey
@@ -652,5 +663,67 @@ func TestPayLegKeyCarriesNoPMIdOrInvoiceRef(t *testing.T) {
 		if strings.Contains(key, secret) {
 			t.Fatalf("pay key leaked %q", secret)
 		}
+	}
+}
+
+// ADR-027b D15/D16 + Deferred row 7 (successor ruling 2026-11-21): the
+// FA-step name/email ride the save path to the SAME founder-minted
+// Customer ref returned by GetOrCreateCustomer, under a distinct key
+// namespace. The values are PII — asserted on the port call only, never
+// on a tenant row, audit row, error or response.
+func TestSavePaymentMethodUpdatesFounderCustomerDetails(t *testing.T) {
+	f := newPaymentFixture()
+	createWizard(t, f.testFixture, "customer-details-happy")
+	setPlan(t, f, "customer-details-happy", "Pro")
+	sess := boundSess(mustTenant(t, f, "customer-details-happy").ID)
+	res, err := f.svc.SavePaymentMethod(
+		context.Background(), sess, "customer-details-happy", "pm_details_001", "details-key",
+		"  Jane Doe  ", "  Jane@Example.COM  ")
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if !res.Saved {
+		t.Fatal("expected Saved ack")
+	}
+	if len(f.pay.updateCustomerCalls) != 1 {
+		t.Fatalf("update-customer calls = %d, want 1", len(f.pay.updateCustomerCalls))
+	}
+	call := f.pay.updateCustomerCalls[0]
+	if call.CustomerRef != "cus_test_4242" {
+		t.Fatalf("customer ref = %q, want the GetOrCreateCustomer ref", call.CustomerRef)
+	}
+	if call.Name != "  Jane Doe  " || call.Email != "  Jane@Example.COM  " {
+		t.Fatalf("service must forward the Element-supplied values verbatim, got %+v", call)
+	}
+	if call.IdempotencyKey != "details-key:customer_details" {
+		t.Fatalf("key = %q, want distinct :customer_details namespace", call.IdempotencyKey)
+	}
+	// No PII persisted on the tenant row and no PII in the response.
+	row := mustTenant(t, f, "customer-details-happy")
+	if row.AdminEmail != "" && (strings.Contains(row.AdminEmail, "jane") || strings.Contains(row.Name, "Jane Doe")) {
+		t.Fatal("Element PII leaked onto the tenant row")
+	}
+	if strings.Contains(fmt.Sprintf("%+v", res), "jane") {
+		t.Fatal("Element PII leaked onto the response")
+	}
+}
+
+func TestSavePaymentMethodCustomerDetailsFailureNoAck(t *testing.T) {
+	f := newPaymentFixture()
+	createWizard(t, f.testFixture, "customer-details-fail")
+	setPlan(t, f, "customer-details-fail", "Pro")
+	sess := boundSess(mustTenant(t, f, "customer-details-fail").ID)
+	f.pay.updateCustomerErr = errors.New("adapter refused")
+	res, err := f.svc.SavePaymentMethod(
+		context.Background(), sess, "customer-details-fail", "pm_details_002", "details-fail-key",
+		"Jane Doe", "jane@example.com")
+	if code, status := codeOf(err); code != CodePaymentBackendUnavailable || status != 503 {
+		t.Fatalf("code=%s status=%d, want payment_unavailable/503", code, status)
+	}
+	if res.Saved {
+		t.Fatal("Saved=true on a failed customer update — fabricated success")
+	}
+	if strings.Contains(err.Error(), "jane") {
+		t.Fatalf("error echoed the Element email: %v", err)
 	}
 }

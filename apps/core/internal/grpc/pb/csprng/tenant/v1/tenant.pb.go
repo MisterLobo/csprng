@@ -2110,11 +2110,20 @@ func (x *CreatePaymentSetupIntentResponse) GetClientSecret() string {
 // TKT-316g — SavePaymentMethodRequest carries the tenant slug, the
 // pm_…-class payment method id confirmed client-side, and the caller's
 // idempotency key (same key minted at save-intent creation).
+//
+// TKT-316g / ADR-027b D15/D16 Deferred row 7 (successor ruling 2026-11-21):
+// name/email are OPTIONAL and carry whatever the FA user entered in the
+// Stripe Payment Element, so Core can update the SAME founder-minted
+// platform Customer (D8) on the save path. They are PII: Stripe ONLY —
+// never logged, audited, echoed, persisted in a tenant row, or placed in
+// Stripe metadata. Additive fields 4/5; never renumber.
 type SavePaymentMethodRequest struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	Slug            string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
 	PaymentMethodId string                 `protobuf:"bytes,2,opt,name=payment_method_id,json=paymentMethodId,proto3" json:"payment_method_id,omitempty"`
 	IdempotencyKey  *string                `protobuf:"bytes,3,opt,name=idempotency_key,json=idempotencyKey,proto3,oneof" json:"idempotency_key,omitempty"`
+	Name            *string                `protobuf:"bytes,4,opt,name=name,proto3,oneof" json:"name,omitempty"`
+	Email           *string                `protobuf:"bytes,5,opt,name=email,proto3,oneof" json:"email,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -2166,6 +2175,20 @@ func (x *SavePaymentMethodRequest) GetPaymentMethodId() string {
 func (x *SavePaymentMethodRequest) GetIdempotencyKey() string {
 	if x != nil && x.IdempotencyKey != nil {
 		return *x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *SavePaymentMethodRequest) GetName() string {
+	if x != nil && x.Name != nil {
+		return *x.Name
+	}
+	return ""
+}
+
+func (x *SavePaymentMethodRequest) GetEmail() string {
+	if x != nil && x.Email != nil {
+		return *x.Email
 	}
 	return ""
 }
@@ -2488,12 +2511,16 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x0fidempotency_key\x18\x02 \x01(\tH\x00R\x0eidempotencyKey\x88\x01\x01B\x12\n" +
 	"\x10_idempotency_key\"G\n" +
 	" CreatePaymentSetupIntentResponse\x12#\n" +
-	"\rclient_secret\x18\x01 \x01(\tR\fclientSecret\"\x9c\x01\n" +
+	"\rclient_secret\x18\x01 \x01(\tR\fclientSecret\"\xe3\x01\n" +
 	"\x18SavePaymentMethodRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12*\n" +
 	"\x11payment_method_id\x18\x02 \x01(\tR\x0fpaymentMethodId\x12,\n" +
-	"\x0fidempotency_key\x18\x03 \x01(\tH\x00R\x0eidempotencyKey\x88\x01\x01B\x12\n" +
-	"\x10_idempotency_key\"1\n" +
+	"\x0fidempotency_key\x18\x03 \x01(\tH\x00R\x0eidempotencyKey\x88\x01\x01\x12\x17\n" +
+	"\x04name\x18\x04 \x01(\tH\x01R\x04name\x88\x01\x01\x12\x19\n" +
+	"\x05email\x18\x05 \x01(\tH\x02R\x05email\x88\x01\x01B\x12\n" +
+	"\x10_idempotency_keyB\a\n" +
+	"\x05_nameB\b\n" +
+	"\x06_email\"1\n" +
 	"\x19SavePaymentMethodResponse\x12\x14\n" +
 	"\x05saved\x18\x01 \x01(\bR\x05saved\"\x1a\n" +
 	"\x18ValidateBootstrapRequest\"\xb6\x01\n" +

@@ -990,15 +990,19 @@ func (s *JourneyGRPCServer) CreatePaymentSetupIntent(ctx context.Context, req *t
 // against the operator-pinned plan cell read back from the tenant
 // record. Same window binding as CreatePaymentSetupIntent.
 func (s *JourneyGRPCServer) SavePaymentMethod(ctx context.Context, req *tenantv1.SavePaymentMethodRequest) (*tenantv1.SavePaymentMethodResponse, error) {
-	slug, pmID, idemKey := "", "", ""
+	slug, pmID, idemKey, billingName, billingEmail := "", "", "", "", ""
 	if req != nil {
 		slug, pmID, idemKey = req.GetSlug(), req.GetPaymentMethodId(), req.GetIdempotencyKey()
+		// ADR-027b D15/D16 Deferred row 7 (successor ruling 2026-11-21):
+		// name/email are the FA user's Payment Element inputs. PII — never
+		// logged or echoed here; forwarded to the service only.
+		billingName, billingEmail = req.GetName(), req.GetEmail()
 	}
 	sess, err := s.journeySession(ctx, slug, true)
 	if err != nil {
 		return nil, err
 	}
-	out, err := s.Svc.SavePaymentMethod(ctx, sess, slug, pmID, idemKey)
+	out, err := s.Svc.SavePaymentMethod(ctx, sess, slug, pmID, idemKey, billingName, billingEmail)
 	if err != nil {
 		return nil, journeyGRPCError(err)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -95,6 +96,22 @@ func TestCredentialingPortPANBoundary(t *testing.T) {
 		}},
 		{"SavePaymentMethod key", func(p *StripeCredentialingPort) error {
 			_, err := p.SavePaymentMethod(ctx, SavePaymentMethodRequest{CustomerRef: "cus_1", PaymentMethodRef: "pm_1", IdempotencyKey: pan})
+			return err
+		}},
+		{"UpdateCustomerDetails customer ref", func(p *StripeCredentialingPort) error {
+			_, err := p.UpdateCustomerDetails(ctx, UpdateCustomerDetailsRequest{CustomerRef: pan, Name: "Jane", Email: "jane@example.com", IdempotencyKey: "key-1"})
+			return err
+		}},
+		{"UpdateCustomerDetails name", func(p *StripeCredentialingPort) error {
+			_, err := p.UpdateCustomerDetails(ctx, UpdateCustomerDetailsRequest{CustomerRef: "cus_1", Name: pani(pan), Email: "jane@example.com", IdempotencyKey: "key-1"})
+			return err
+		}},
+		{"UpdateCustomerDetails email", func(p *StripeCredentialingPort) error {
+			_, err := p.UpdateCustomerDetails(ctx, UpdateCustomerDetailsRequest{CustomerRef: "cus_1", Name: "Jane", Email: pan + "@example.com", IdempotencyKey: "key-1"})
+			return err
+		}},
+		{"UpdateCustomerDetails key", func(p *StripeCredentialingPort) error {
+			_, err := p.UpdateCustomerDetails(ctx, UpdateCustomerDetailsRequest{CustomerRef: "cus_1", Name: "Jane", Email: "jane@example.com", IdempotencyKey: pan})
 			return err
 		}},
 	}
@@ -443,5 +460,170 @@ func TestCredentialingAccountMatrixNoKeyBleed(t *testing.T) {
 		if strings.Contains(r.Header.Get("Authorization"), tenantCreds.APIKey) {
 			t.Fatalf("platform call %d carries the tenant key", i)
 		}
+	}
+}
+
+// --- ADR-027b D15/D16 Deferred row 7: UpdateCustomerDetails -------------
+// The FA-step name + email go to Stripe ONLY: these fixtures assert the
+// folded values on the wire, the request-level key, no metadata, and a
+// fail-closed matrix with no fabricated success and no PII in the error.
+
+func TestUpdateCustomerDetailsWireCarriesFoldedPIIAndRequestLevelKey(t *testing.T) {
+	ctx := context.Background()
+	stub, hc := stubClient(t, func(r recordedRequest) stubResponse {
+		if r.Method == "POST" && r.Path == "/v1/customers/cus_founder_01" {
+			return stubResponse{status: 200, body: `{"id":"cus_founder_01","object":"customer","name":"Jane Doe","email":"jane@example.com"}`}
+		}
+		return stubResponse{status: 500, body: stripeErrBody("api_error", "unexpected call")}
+	})
+	acct, err := NewAccount(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: hc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := NewCredentialingPort(acct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := port.UpdateCustomerDetails(ctx, UpdateCustomerDetailsRequest{
+		CustomerRef:    "cus_founder_01",
+		Name:           "  Jane Doe  ",
+		Email:          "  Jane@Example.COM  ",
+		IdempotencyKey: "intent-key-details",
+	})
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if res.CustomerRef != "cus_founder_01" || !res.Updated {
+		t.Fatalf("result = %+v, want founder ref + Updated", res)
+	}
+	calls := stub.captured()
+	if len(calls) != 1 {
+		t.Fatalf("wire calls = %d, want 1", len(calls))
+	}
+	c := calls[0]
+	if c.Method != "POST" || c.Path != "/v1/customers/cus_founder_01" {
+		t.Fatalf("call = %s %s", c.Method, c.Path)
+	}
+	if got := c.Header.Get("Idempotency-Key"); got != "intent-key-details" {
+		t.Fatalf("request-level key = %q, want verbatim caller key", got)
+	}
+	if strings.Contains(string(c.Body), "intent-key-details") {
+		t.Fatal("idempotency key rode the form body (must be request-level only)")
+	}
+	if strings.Contains(string(c.Body), "metadata") {
+		t.Fatal("PII update put metadata on the wire")
+	}
+	form, err := url.ParseQuery(string(c.Body))
+	if err != nil {
+		t.Fatalf("parse form body: %v", err)
+	}
+	if got := form.Get("name"); got != "Jane Doe" {
+		t.Fatalf("name on wire = %q, want trim-only %q", got, "Jane Doe")
+	}
+	if got := form.Get("email"); got != "jane@example.com" {
+		t.Fatalf("email on wire = %q, want TrimSpace+ToLower fold", got)
+	}
+	if got := c.Header.Get("Stripe-Version"); got != stripeAPIVersion {
+		t.Fatalf("Stripe-Version = %q, want %q", got, stripeAPIVersion)
+	}
+}
+
+func TestUpdateCustomerDetailsNoopWhenNothingSupplied(t *testing.T) {
+	ctx := context.Background()
+	stub, hc := stubClient(t, func(recordedRequest) stubResponse {
+		return stubResponse{status: 500, body: stripeErrBody("api_error", "must not be reached")}
+	})
+	acct, err := NewAccount(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: hc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := NewCredentialingPort(acct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := port.UpdateCustomerDetails(ctx, UpdateCustomerDetailsRequest{CustomerRef: "cus_founder_01", IdempotencyKey: "k-noop"})
+	if err != nil {
+		t.Fatalf("noop: %v", err)
+	}
+	if res.Updated || res.CustomerRef != "cus_founder_01" {
+		t.Fatalf("noop result = %+v", res)
+	}
+	if got := len(stub.captured()); got != 0 {
+		t.Fatalf("no-op issued %d wire calls, want 0", got)
+	}
+}
+
+func TestUpdateCustomerDetailsFailClosed(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name string
+		req  UpdateCustomerDetailsRequest
+	}{
+		{"missing customer ref", UpdateCustomerDetailsRequest{Name: "Jane", Email: "jane@example.com", IdempotencyKey: "k"}},
+		{"malformed email", UpdateCustomerDetailsRequest{CustomerRef: "cus_founder_01", Name: "Jane", Email: "not-an-email", IdempotencyKey: "k"}},
+		{"oversized email", UpdateCustomerDetailsRequest{CustomerRef: "cus_founder_01", Email: strings.Repeat("a", customerEmailMax) + "@example.com", IdempotencyKey: "k"}},
+		{"name-only still valid with empty email", UpdateCustomerDetailsRequest{CustomerRef: "cus_founder_01", Name: "Jane", IdempotencyKey: "k"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stub, hc := stubClient(t, func(r recordedRequest) stubResponse {
+				if r.Method == "POST" && r.Path == "/v1/customers/cus_founder_01" {
+					return stubResponse{status: 200, body: `{"id":"cus_founder_01","object":"customer","name":"Jane"}`}
+				}
+				return stubResponse{status: 500, body: stripeErrBody("api_error", "unexpected call")}
+			})
+			acct, err := NewAccount(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: hc})
+			if err != nil {
+				t.Fatal(err)
+			}
+			port, err := NewCredentialingPort(acct)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = port.UpdateCustomerDetails(ctx, tc.req)
+			if tc.name == "name-only still valid with empty email" {
+				if err != nil {
+					t.Fatalf("name-only should be valid: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("expected fail-closed refusal")
+			}
+			if strings.Contains(err.Error(), "jane@example.com") || strings.Contains(err.Error(), "not-an-email") {
+				t.Fatalf("error echoed PII: %v", err)
+			}
+			if got := len(stub.captured()); got != 0 {
+				t.Fatalf("refused input reached the wire (n=%d)", got)
+			}
+		})
+	}
+}
+
+func TestUpdateCustomerDetailsAdapterErrorNoFabricatedSuccess(t *testing.T) {
+	ctx := context.Background()
+	stub, hc := stubClient(t, func(r recordedRequest) stubResponse {
+		if r.Method == "POST" && r.Path == "/v1/customers/cus_founder_01" {
+			return stubResponse{status: 500, body: stripeErrBody("api_error", "upstream down")}
+		}
+		return stubResponse{status: 500, body: stripeErrBody("api_error", "unexpected call")}
+	})
+	acct, err := NewAccount(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: hc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := NewCredentialingPort(acct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := port.UpdateCustomerDetails(ctx, UpdateCustomerDetailsRequest{CustomerRef: "cus_founder_01", Email: "jane@example.com", IdempotencyKey: "k-err"})
+	if err == nil {
+		t.Fatal("adapter error must fail closed")
+	}
+	if res.Updated || res.CustomerRef != "" {
+		t.Fatalf("adapter error fabricated a result: %+v", res)
+	}
+	if got := len(stub.captured()); got == 0 {
+		t.Fatal("expected at least one recorded wire call")
 	}
 }

@@ -24,9 +24,10 @@ import (
 // stubCredentialingPort mirrors internal/journey's stub: records calls,
 // canned results. Lives here because journey's stub is package-private.
 type stubCredentialingPort struct {
-	getOrCreateCalls   []payments.GetOrCreateCustomerRequest
-	createSetupIntents []payments.CreateSetupIntentRequest
-	saves              []payments.SavePaymentMethodRequest
+	getOrCreateCalls    []payments.GetOrCreateCustomerRequest
+	createSetupIntents  []payments.CreateSetupIntentRequest
+	saves               []payments.SavePaymentMethodRequest
+	updateCustomerCalls []payments.UpdateCustomerDetailsRequest
 }
 
 func (p *stubCredentialingPort) GetOrCreateCustomer(_ context.Context, req payments.GetOrCreateCustomerRequest) (payments.GetOrCreateCustomerResult, error) {
@@ -46,6 +47,11 @@ func (p *stubCredentialingPort) CreateSetupIntent(_ context.Context, req payment
 func (p *stubCredentialingPort) SavePaymentMethod(_ context.Context, req payments.SavePaymentMethodRequest) (payments.SavePaymentMethodResult, error) {
 	p.saves = append(p.saves, req)
 	return payments.SavePaymentMethodResult{PaymentMethodRef: req.PaymentMethodRef, CustomerRef: req.CustomerRef}, nil
+}
+
+func (p *stubCredentialingPort) UpdateCustomerDetails(_ context.Context, req payments.UpdateCustomerDetailsRequest) (payments.UpdateCustomerDetailsResult, error) {
+	p.updateCustomerCalls = append(p.updateCustomerCalls, req)
+	return payments.UpdateCustomerDetailsResult{CustomerRef: req.CustomerRef, Updated: true}, nil
 }
 
 func (p *stubCredentialingPort) CreateShellCustomer(_ context.Context, req payments.CreateShellCustomerRequest) (payments.CreateShellCustomerResult, error) {
@@ -239,6 +245,37 @@ func TestPaymentRPCsTenantAdminInWindowHappyPath(t *testing.T) {
 	require.Len(t, fx.sub.creates, 1)
 	require.Equal(t, "Pro", fx.sub.creates[0].PlanKey)
 	require.Equal(t, "grpc-key-1:subscriptions", fx.sub.creates[0].IdempotencyKey)
+}
+
+// ADR-027b D15/D16 + Deferred row 7 (successor ruling 2026-11-21): the
+// new optional proto fields (4/5) are read at the gRPC edge and forwarded
+// to the founder-minted Customer update on the save path — PII to Stripe
+// only, never logged or echoed by this handler.
+func TestSavePaymentMethodRPCForwardsBillingDetails(t *testing.T) {
+	fx := newPaymentAssertionFx(t)
+	tid := fx.createTenant(t, "ggwp-details")
+	fx.grantRole(t, "ggwp-details", authz.Role("b2.org_admin"))
+	fx.setPlan(t, "ggwp-details", "Pro")
+	ctx := assertionCtx(mintTenantAssertion(t, tid, "ggwp-details", "admin@pay.example", "b2.org_admin"))
+
+	saved, err := fx.srv.SavePaymentMethod(ctx, &tenantv1.SavePaymentMethodRequest{
+		Slug: "ggwp-details", PaymentMethodId: "pm_grpc_details", IdempotencyKey: stringPtr("grpc-details-key"),
+		Name: stringPtr("Jane Doe"), Email: stringPtr("jane@example.com"),
+	})
+	require.NoError(t, err)
+	require.True(t, saved.GetSaved())
+
+	require.Len(t, fx.pay.updateCustomerCalls, 1)
+	call := fx.pay.updateCustomerCalls[0]
+	require.Equal(t, "cus_grpc_4242", call.CustomerRef)
+	require.Equal(t, "Jane Doe", call.Name)
+	require.Equal(t, "jane@example.com", call.Email)
+	require.Equal(t, "grpc-details-key:customer_details", call.IdempotencyKey)
+	// The response never echoes the PII.
+	raw, err := proto.Marshal(saved)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "jane@example.com")
+	require.NotContains(t, string(raw), "Jane Doe")
 }
 
 func TestPaymentRPCsOutOfWindowDenied(t *testing.T) {
