@@ -106,6 +106,45 @@ type InviteAcceptResult struct {
 	AnchorID uuid.UUID
 }
 
+// inviteAcceptTenantStatuses is the ONE canonical admitted-status set for
+// resolving the tenant addressed by a B1 pending admin invite at accept time.
+// It is the live in-walk status vocabulary of the two-phase lifecycle: every
+// non-terminal, non-out-of-walk status a live journey can hold while an invite
+// can still be accepted or resumed, plus `active` (terminal for the journey,
+// where a re-issued invite for an already-accepted first admin is still
+// legitimate). The closed set is:
+//
+//	wizard_in_progress, provisioning, pending, pending_accept,
+//	waiting_for_payment, payment_failed, past_due, active
+//
+// Authoritative source — ADR-011a (two-phase lifecycle: D2 row 7
+// pending_accept → waiting_for_payment on the accept fact; D11
+// pending → wizard_in_progress, provisioning → pending_accept,
+// wizard_in_progress → active terminal), ADR-049 (the Temporal transition
+// carrier) and ADR-049a D2-R2 (waiting_for_payment → payment_failed / past_due,
+// payment_failed → wizard_in_progress / past_due). The in-walk endpoints are
+// pinned by journey.D2R2Table (apps/core/internal/journey/transition_d2.go);
+// the persisted byte vocabulary is journey's contracts_draft.go. authz cannot
+// import journey (cycle), so the bytes are mirrored here — in ONE named set,
+// never scattered as inline literals at a call site.
+//
+// Deliberately EXCLUDED (fail closed): suspended, deleted, abandoned (terminal
+// or admin/purge-owned), and provisioning_failed (infra never completed — no
+// live journey to accept into). The login/enroll/admin doors keep the
+// active-only default; only AcceptInvite's B1 branch opts in to this set.
+func inviteAcceptTenantStatuses() []string {
+	return []string{
+		enrollmentActiveTenantStatus, // "active"
+		"pending",
+		inviteAcceptTenantStatus, // "pending_accept"
+		"wizard_in_progress",
+		"provisioning",
+		"waiting_for_payment",
+		"payment_failed",
+		"past_due",
+	}
+}
+
 // AcceptInvite consumes an invite token in the correct regime and
 // materializes the invitee's tenant-scoped identity.
 //
@@ -207,7 +246,7 @@ func AcceptInvite(ctx context.Context, deps EnrollmentDeps, req InviteAcceptRequ
 		}
 		return nil, mapTenantCeremonyError(perr)
 	}
-	ch, cerr := ResolveTenantChannel(ctx, deps.Tenants, pending.TenantSlug, enrollmentActiveTenantStatus, inviteAcceptTenantStatus)
+	ch, cerr := ResolveTenantChannel(ctx, deps.Tenants, pending.TenantSlug, inviteAcceptTenantStatuses()...)
 	if cerr != nil {
 		// The addressed tenant is unknown or not servable. Deny
 		// generically — the same denial an unknown token produces —
