@@ -209,10 +209,37 @@ describe('tenant-onboard payment gate', () => {
       clientSecret: 'seti_test_secret_synthetic',
       confirmParams: {
         confirmation_token: 'ctoken_synthetic',
-        return_url: '/tenant-onboard/organization?slug=demo-org',
+        return_url: `${window.location.origin}/tenant-onboard/organization?slug=demo-org`,
       },
       redirect: 'if_required',
     });
+  });
+
+  it('passes an absolute return_url to confirmSetup (Stripe rejects relative URLs)', async () => {
+    installFetch();
+    mockSearch = 'slug=demo-org';
+    mockConfirmSetup.mockResolvedValue({
+      setupIntent: { payment_method: 'pm_synthetic_card' },
+    });
+    render(<PaymentPage />);
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: /Save card and start your plan/,
+      }),
+    );
+    await waitFor(() => {
+      expect(mockConfirmSetup).toHaveBeenCalledTimes(1);
+    });
+    const returnUrl = mockConfirmSetup.mock.calls[0][0].confirmParams
+      .return_url as string;
+    // Stripe requires an absolute return_url — a relative path is rejected
+    // with url_invalid / Not a valid URL (TKT-316g P0 fix).
+    expect(returnUrl).toMatch(/^https?:\/\//);
+    expect(returnUrl).toContain('/tenant-onboard/organization');
+    expect(returnUrl).toContain('slug=demo-org');
+    expect(returnUrl).toBe(
+      `${window.location.origin}/tenant-onboard/organization?slug=demo-org`,
+    );
   });
 
   it('reuses the one stable key across retries of the same save attempt', async () => {

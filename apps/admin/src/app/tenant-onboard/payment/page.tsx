@@ -188,7 +188,7 @@ function SaveForm({
       clientSecret,
       confirmParams: {
         confirmation_token: confirmationToken.id,
-        return_url: `/tenant-onboard/organization?slug=${encodeURIComponent(slug)}`,
+        return_url: `${window.location.origin}/tenant-onboard/organization?slug=${encodeURIComponent(slug)}`,
       },
       redirect: 'if_required',
     });
