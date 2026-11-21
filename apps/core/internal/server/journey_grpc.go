@@ -442,8 +442,12 @@ func tenantAssertionGate(ctx context.Context, deps tenantAssertionDeps, sess *au
 	// Resolve the tenant channel by slug — the same handle shape the
 	// accept ceremony uses (row-derived schema cross-checked against
 	// the naming rule at the resolver, so a hand-edited row cannot
-	// route the memberships read into the wrong schema).
-	ch, err := authz.ResolveTenantChannel(ctx, deps.Directory, slug)
+	// route the memberships read into the wrong schema). This is an
+	// AUTHENTICATED door (valid tenant assertion + active b2.org_admin
+	// membership below), so a freshly-accepted tenant at pending_accept
+	// must resolve here — it is NOT the no-oracle enroll/login door,
+	// which keeps the active-only default.
+	ch, err := authz.ResolveTenantChannel(ctx, deps.Directory, slug, "active", "pending_accept")
 	if err != nil {
 		if errors.Is(err, authz.ErrEnrollmentDenied) || errors.Is(err, authz.ErrEnrollmentInvalid) {
 			// Unknown/inactive/malformed slug collapses onto the one

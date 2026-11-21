@@ -369,3 +369,63 @@ func Test_GetTenant_WrongSlug_AssertionSeesSameBytes(t *testing.T) {
 	require.Equal(t, stOther.Message(), stMember.Message())
 	require.Equal(t, []byte(stOther.Message()), []byte(stMember.Message()))
 }
+
+// ---------------------------------------------------------------------
+// TKT-368b follow-up: the freshly-accepted tenant sits at pending_accept
+// (D2 row 7 gated, so it has not advanced to waiting_for_payment yet),
+// yet its tenant-admin assertion must still read its own row. The
+// assertion gate is an AUTHENTICATED door (valid assertion + active
+// b2.org_admin membership); admitting pending_accept there is safe and
+// distinct from the no-oracle enroll/login door, which stays active-only.
+// ---------------------------------------------------------------------
+
+// pendingAcceptDirectory replaces the fixture's assertion directory
+// with row flipped to status 'pending_accept'. GetTenant/GetStatus apply
+// no status filter at the service layer, so the assertion-gate resolve
+// is the only status gate in play on these two paths.
+func (fx *tenantAssertionFx) pendingAcceptDirectory(t *testing.T, slug string, id uuid.UUID) {
+	t.Helper()
+	d := authz.NewInMemoryTenantDirectory()
+	d.SeedPendingAcceptTenant(slug, id)
+	fx.directory = d
+	fx.srv.TenantAssertionDirectory = d
+}
+
+// grantRoleInChannel seeds ACTIVE roles for the anchor-derived identity
+// against an explicitly-built channel. Unlike grantRole, it does not
+// re-resolve through the active-only default, so it works for a
+// pending_accept channel.
+func (fx *tenantAssertionFx) grantRoleInChannel(t *testing.T, ch authz.TenantChannel, roles ...authz.Role) {
+	t.Helper()
+	derived, err := authz.DeriveTenantUserID(fx.anchor, ch)
+	require.NoError(t, err)
+	fx.ident.SeedTenantRolesForTest(ch, derived, roles...)
+}
+
+func Test_PendingAcceptAssertion_GetTenantAndStatus_Allowed(t *testing.T) {
+	fx := newTenantAssertionFx(t)
+	tid := fx.createTenant(t, ggwpSlug)
+
+	// The tenant has accepted its first-admin invite but still sits at
+	// pending_accept at the assertion-directory seam.
+	fx.pendingAcceptDirectory(t, ggwpSlug, tid)
+	ch := authz.TenantChannel{Slug: ggwpSlug, TenantID: tid, Schema: authz.ChannelSchemaName(ggwpSlug)}
+	fx.grantRoleInChannel(t, ch, authz.Role("b2.org_admin"))
+
+	assertion := mintTenantAssertion(t, tid, ggwpSlug, "admin@ggwp.example", "b2.org_admin")
+
+	// GET /v1/tenants/{slug}: journeySession → tenantAssertionGate → Service.GetTenant.
+	got, err := fx.srv.GetTenant(assertionCtx(assertion), &tenantv1.GetTenantRequest{Slug: ggwpSlug})
+	require.NoError(t, err)
+	require.Equal(t, ggwpSlug, got.GetTenant().GetSlug())
+
+	// GET /v1/tenants/{slug}/status: same authenticated gate, Service.GetStatus.
+	statusResp, err := fx.srv.GetStatus(assertionCtx(assertion), &tenantv1.GetStatusRequest{Slug: ggwpSlug})
+	require.NoError(t, err)
+	require.Equal(t, ggwpSlug, statusResp.GetSlug())
+
+	// No regression: the no-oracle enroll/login default still denies this
+	// same pending_accept row (only the assertion door opts in).
+	_, err = authz.ResolveTenantChannel(context.Background(), fx.directory, ggwpSlug)
+	require.ErrorIs(t, err, authz.ErrEnrollmentDenied)
+}
