@@ -727,6 +727,16 @@ func journeyStatusToProto(s journey.TenantStatus) tenantv1.TenantStatus {
 		return tenantv1.TenantStatus_TENANT_STATUS_DELETED
 	case journey.StatusAbandoned:
 		return tenantv1.TenantStatus_TENANT_STATUS_ABANDONED
+	case journey.StatusPending:
+		return tenantv1.TenantStatus_TENANT_STATUS_PENDING
+	case journey.StatusPendingAccept:
+		return tenantv1.TenantStatus_TENANT_STATUS_PENDING_ACCEPT
+	case journey.StatusWaitForPayment:
+		return tenantv1.TenantStatus_TENANT_STATUS_WAITING_FOR_PAYMENT
+	case journey.StatusPastDue:
+		return tenantv1.TenantStatus_TENANT_STATUS_PAST_DUE
+	case journey.StatusPaymentFailed:
+		return tenantv1.TenantStatus_TENANT_STATUS_PAYMENT_FAILED
 	default:
 		return tenantv1.TenantStatus_TENANT_STATUS_UNSPECIFIED
 	}

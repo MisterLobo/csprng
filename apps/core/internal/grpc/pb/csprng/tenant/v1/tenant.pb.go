@@ -36,19 +36,31 @@ const (
 	TenantStatus_TENANT_STATUS_SUSPENDED           TenantStatus = 5
 	TenantStatus_TENANT_STATUS_DELETED             TenantStatus = 6
 	TenantStatus_TENANT_STATUS_ABANDONED           TenantStatus = 7
+	// Widened lifecycle values added by TKT-368b and made live by TKT-380.
+	// Append-only: never renumber 0–7 (wire compatibility).
+	TenantStatus_TENANT_STATUS_PENDING             TenantStatus = 8
+	TenantStatus_TENANT_STATUS_PENDING_ACCEPT      TenantStatus = 9
+	TenantStatus_TENANT_STATUS_WAITING_FOR_PAYMENT TenantStatus = 10
+	TenantStatus_TENANT_STATUS_PAST_DUE            TenantStatus = 11
+	TenantStatus_TENANT_STATUS_PAYMENT_FAILED      TenantStatus = 12
 )
 
 // Enum value maps for TenantStatus.
 var (
 	TenantStatus_name = map[int32]string{
-		0: "TENANT_STATUS_UNSPECIFIED",
-		1: "TENANT_STATUS_WIZARD_IN_PROGRESS",
-		2: "TENANT_STATUS_PROVISIONING",
-		3: "TENANT_STATUS_ACTIVE",
-		4: "TENANT_STATUS_PROVISIONING_FAILED",
-		5: "TENANT_STATUS_SUSPENDED",
-		6: "TENANT_STATUS_DELETED",
-		7: "TENANT_STATUS_ABANDONED",
+		0:  "TENANT_STATUS_UNSPECIFIED",
+		1:  "TENANT_STATUS_WIZARD_IN_PROGRESS",
+		2:  "TENANT_STATUS_PROVISIONING",
+		3:  "TENANT_STATUS_ACTIVE",
+		4:  "TENANT_STATUS_PROVISIONING_FAILED",
+		5:  "TENANT_STATUS_SUSPENDED",
+		6:  "TENANT_STATUS_DELETED",
+		7:  "TENANT_STATUS_ABANDONED",
+		8:  "TENANT_STATUS_PENDING",
+		9:  "TENANT_STATUS_PENDING_ACCEPT",
+		10: "TENANT_STATUS_WAITING_FOR_PAYMENT",
+		11: "TENANT_STATUS_PAST_DUE",
+		12: "TENANT_STATUS_PAYMENT_FAILED",
 	}
 	TenantStatus_value = map[string]int32{
 		"TENANT_STATUS_UNSPECIFIED":         0,
@@ -59,6 +71,11 @@ var (
 		"TENANT_STATUS_SUSPENDED":           5,
 		"TENANT_STATUS_DELETED":             6,
 		"TENANT_STATUS_ABANDONED":           7,
+		"TENANT_STATUS_PENDING":             8,
+		"TENANT_STATUS_PENDING_ACCEPT":      9,
+		"TENANT_STATUS_WAITING_FOR_PAYMENT": 10,
+		"TENANT_STATUS_PAST_DUE":            11,
+		"TENANT_STATUS_PAYMENT_FAILED":      12,
 	}
 )
 
@@ -2486,7 +2503,7 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x0fbound_tenant_id\x18\x03 \x01(\tR\rboundTenantId\x12\x1f\n" +
 	"\vexpiry_unix\x18\x04 \x01(\x03R\n" +
 	"expiryUnix\x12$\n" +
-	"\x0eissued_at_unix\x18\x05 \x01(\x03R\fissuedAtUnix*\x89\x02\n" +
+	"\x0eissued_at_unix\x18\x05 \x01(\x03R\fissuedAtUnix*\xab\x03\n" +
 	"\fTenantStatus\x12\x1d\n" +
 	"\x19TENANT_STATUS_UNSPECIFIED\x10\x00\x12$\n" +
 	" TENANT_STATUS_WIZARD_IN_PROGRESS\x10\x01\x12\x1e\n" +
@@ -2495,7 +2512,13 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"!TENANT_STATUS_PROVISIONING_FAILED\x10\x04\x12\x1b\n" +
 	"\x17TENANT_STATUS_SUSPENDED\x10\x05\x12\x19\n" +
 	"\x15TENANT_STATUS_DELETED\x10\x06\x12\x1b\n" +
-	"\x17TENANT_STATUS_ABANDONED\x10\a2\xfc\f\n" +
+	"\x17TENANT_STATUS_ABANDONED\x10\a\x12\x19\n" +
+	"\x15TENANT_STATUS_PENDING\x10\b\x12 \n" +
+	"\x1cTENANT_STATUS_PENDING_ACCEPT\x10\t\x12%\n" +
+	"!TENANT_STATUS_WAITING_FOR_PAYMENT\x10\n" +
+	"\x12\x1a\n" +
+	"\x16TENANT_STATUS_PAST_DUE\x10\v\x12 \n" +
+	"\x1cTENANT_STATUS_PAYMENT_FAILED\x10\f2\xfc\f\n" +
 	"\x14TenantJourneyService\x12`\n" +
 	"\rSlugAvailable\x12&.csprng.tenant.v1.SlugAvailableRequest\x1a'.csprng.tenant.v1.SlugAvailableResponse\x12]\n" +
 	"\fCreateTenant\x12%.csprng.tenant.v1.CreateTenantRequest\x1a&.csprng.tenant.v1.CreateTenantResponse\x12T\n" +
