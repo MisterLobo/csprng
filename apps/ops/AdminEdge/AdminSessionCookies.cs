@@ -52,6 +52,48 @@ internal static class AdminSessionCookies
         });
     }
 
+    /// <summary>
+    /// TKT-316o: emits the durable passport-resume cookie on first-admin
+    /// accept. The value is the invite-token HASH (base64url-no-pad SHA-256,
+    /// <c>AdminAcceptDenial.HashToken</c> shape) — NEVER the raw token — because
+    /// Core's only passport lookup is by invite-token hash. The browser replays
+    /// it on every request; on an in-memory session miss the auth middleware
+    /// uses it to re-resolve the live passport and mint a fresh tenant session,
+    /// so the 7-day passport TTL (not the 30-minute in-memory session) governs
+    /// the walk and it survives ops restarts.
+    ///
+    /// Attributes mirror the session cookie posture (HttpOnly/Secure/SameSite,
+    /// D6(c)); MaxAge mirrors the PASSPORT TTL (the bound passport's own
+    /// expiry), not the disposable session lifetime. A non-positive remaining
+    /// TTL emits nothing — fail closed, never a dead resume credential.
+    /// Never logged, never written to audit. Tenant origin only (D8).
+    /// </summary>
+    public static void AppendPassportResume(
+        HttpContext context,
+        AdminEdgeOptions options,
+        string inviteTokenHash,
+        DateTimeOffset passportExpiresAt)
+    {
+        if (string.IsNullOrEmpty(inviteTokenHash))
+        {
+            return;
+        }
+        var maxAge = passportExpiresAt - DateTimeOffset.UtcNow;
+        if (maxAge <= TimeSpan.Zero)
+        {
+            return;
+        }
+        context.Response.Cookies.Append(AdminSurfaceOrigins.TenantPassportResumeCookieName, inviteTokenHash, new CookieOptions
+        {
+            HttpOnly = options.SessionCookieHttpOnly,
+            Secure = options.SessionCookieSecure,
+            SameSite = options.SessionCookieSameSite,
+            Path = "/",
+            MaxAge = maxAge,
+            IsEssential = true,
+        });
+    }
+
     /// <summary>Clears the session cookie (invalidation — D6(c)).</summary>
     public static void Clear(HttpContext context, AdminSurfaceOrigin origin)
     {

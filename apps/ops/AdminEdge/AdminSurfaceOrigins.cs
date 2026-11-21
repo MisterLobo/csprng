@@ -46,6 +46,17 @@ public static class AdminSurfaceOrigins
     public const string TenantCsrfCookieName = "csprng.tenant.csrf";
 
     /// <summary>
+    /// Tenant-origin durable passport-resume cookie (TKT-316o). Carries the
+    /// invite-token HASH (base64url-no-pad SHA-256 — never the raw token) so a
+    /// post-restart in-memory session miss can re-resolve the LIVE passport at
+    /// Core (whose only lookup seam is by token hash). Tenant namespace only
+    /// (D8: the operator origin has no passport and never reads this name).
+    /// HttpOnly — first-party JS never sees it; it is replayed by the browser
+    /// only, exactly like the session cookie.
+    /// </summary>
+    public const string TenantPassportResumeCookieName = "csprng.tenant.passport-resume";
+
+    /// <summary>
     /// Maps a request Host header value to an admin-surface origin, or
     /// <see langword="null"/> when the host is not one of the two admin-surface
     /// origins (port and case are ignored).

@@ -1296,10 +1296,17 @@ public static class TenantJourneyEndpoints
         var passportOutcome = "not_applicable";
         var passportId = string.Empty;
         var passportExpires = default(DateTimeOffset);
+        // TKT-316o: the durable resume credential is the invite-token HASH
+        // (never the raw token). Core's only passport lookup is by that hash,
+        // so the browser must hold it to survive an ops restart / session
+        // expiry. Kept empty for non-first-admin accepts — no passport, no
+        // cookie, byte-identical behavior on that leg.
+        var resumeTokenHash = string.Empty;
         if (firstAdminSeat)
         {
             firstAdmin = true;
             var tokenHash = AdminAcceptDenial.HashToken(token);
+            resumeTokenHash = tokenHash;
             var (mintStatus, binding, disposition) = await passports.MintOrJoinAsync(
                 new PassportMintRequest(
                     accepted.TenantSlug,
@@ -1370,6 +1377,16 @@ public static class TenantJourneyEndpoints
         // subsequent /v1/passport/refresh POST (which echoes this cookie) is
         // accepted by the session-bound sync-token check.
         AdminSessionCookies.AppendCsrf(context, edgeOptions, AdminSurfaceOrigin.Tenant, session);
+        // TKT-316o: the durable passport-resume cookie carries ONLY the token
+        // hash, with the passport's own TTL as MaxAge. It is the browser-held
+        // lookup key the auth middleware uses to rehydrate this tenant session
+        // after the 30-minute in-memory session dies or ops restarts. Never
+        // logged, never audited — the InviteAccept audit row below carries the
+        // disposition only, never a bearer-shaped value.
+        if (!string.IsNullOrEmpty(resumeTokenHash))
+        {
+            AdminSessionCookies.AppendPassportResume(context, edgeOptions, resumeTokenHash, passportExpires);
+        }
 
         // M-Audit-Action ruling (build pre-flight): the passport outcome
         // rides the EXISTING InviteAccept act's detail cell — no new audit

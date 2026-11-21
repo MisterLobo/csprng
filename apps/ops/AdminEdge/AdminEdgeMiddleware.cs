@@ -37,17 +37,20 @@ public sealed class AdminAuthMiddleware
     private readonly RequestDelegate _next;
     private readonly AdminEdgeOptions _options;
     private readonly AdminSessionStore _sessions;
+    private readonly IPassportBacking _passports;
     private readonly ILogger<AdminAuthMiddleware> _logger;
 
     public AdminAuthMiddleware(
         RequestDelegate next,
         AdminEdgeOptions options,
         AdminSessionStore sessions,
+        IPassportBacking passports,
         ILogger<AdminAuthMiddleware> logger)
     {
         _next = next;
         _options = options;
         _sessions = sessions;
+        _passports = passports;
         _logger = logger;
     }
 
@@ -86,8 +89,12 @@ public sealed class AdminAuthMiddleware
             return;
         }
 
-        var sessionId = context.Request.Cookies[origin.Value.SessionCookieName()];
-        if (sessionId is null || !_sessions.TryGet(origin.Value, sessionId, out var session))
+        // TKT-316o: resolve the session, rehydrating a tenant-origin session
+        // from the live Core passport when the in-memory session is gone
+        // (30-minute lifetime or an ops restart) but the durable resume cookie
+        // is present. Operator-origin misses are untouched (no resume path).
+        var session = await ResolveSessionAsync(context, origin.Value);
+        if (session is null)
         {
             await RejectAsync(context, StatusCodes.Status401Unauthorized, "unauthenticated");
             return;
@@ -131,6 +138,86 @@ public sealed class AdminAuthMiddleware
         context.User = new ClaimsPrincipal(identity);
 
         await _next(context);
+    }
+
+    /// <summary>
+    /// Session resolution for the auth gate. The ordinary path is byte-for-byte
+    /// the request-cookie → in-memory lookup. On a MISS the tenant origin alone
+    /// gets one extra chance: rehydrate from the live passport addressed by the
+    /// durable resume cookie. Rehydration is deliberately here (the auth gate)
+    /// and NOT in <see cref="AdminCsrfMiddleware.ResolveSession"/>: the CSRF
+    /// layer runs FIRST in the pipeline, and on a stale-session POST its
+    /// double-submit fallback must validate against the token still in the
+    /// browser jar before the auth layer rotates the cookies. Rehydrating there
+    /// would mint a fresh CsrfToken and turn that first post-restart POST into a
+    /// 400. Rehydrating here appends the fresh session + CSRF cookies so the
+    /// jar and the session agree from the next request onward.
+    /// </summary>
+    private async Task<AdminSessionEntry?> ResolveSessionAsync(HttpContext context, AdminSurfaceOrigin origin)
+    {
+        var sessionId = context.Request.Cookies[origin.SessionCookieName()];
+        if (sessionId is not null && _sessions.TryGet(origin, sessionId, out var existing))
+        {
+            return existing;
+        }
+        // Operator origin (and any future non-tenant origin) has no passport
+        // and never reads the resume cookie: its miss stays the same 401.
+        return origin == AdminSurfaceOrigin.Tenant
+            ? await TryRehydrateFromPassportAsync(context)
+            : null;
+    }
+
+    /// <summary>
+    /// TKT-316o: re-resolve a LIVE passport from the durable resume cookie and
+    /// mint a fresh disposable tenant-origin session bound to it (the same
+    /// identity/binding shape the accept seam mints). The passport row is the
+    /// authority: expiry and invalidation are decided at read inside Core, so a
+    /// dead/passed/completed passport collapses to NotFound and the caller
+    /// emits the existing generic 401 — no oracle, no partial session, no new
+    /// passport mint and no grant. No token, hash, passport id, email or cookie
+    /// value is logged; the only log the rehydration path could reach is the
+    /// generic rejection in <see cref="InvokeAsync"/>, which carries none of them.
+    /// </summary>
+    private async Task<AdminSessionEntry?> TryRehydrateFromPassportAsync(HttpContext context)
+    {
+        var hash = context.Request.Cookies[AdminSurfaceOrigins.TenantPassportResumeCookieName];
+        if (string.IsNullOrEmpty(hash))
+        {
+            return null;
+        }
+
+        PassportStoreStatus status;
+        PassportBinding? binding;
+        try
+        {
+            (status, binding) = await _passports.FindLiveByTokenHashAsync(hash, context.RequestAborted);
+        }
+        catch (Exception)
+        {
+            // Fail closed: any transport/shape error is the same generic denial.
+            return null;
+        }
+        if (status != PassportStoreStatus.Ok || binding is null)
+        {
+            return null;
+        }
+
+        // Fresh disposable session bound to the EXISTING passport — identity
+        // byte-identical to the accept-minted tenant:{tid}:{email} shape. No
+        // passport write, no TTL re-arm, no re-grant (resume never mints).
+        var session = _sessions.Create(
+            AdminSurfaceOrigin.Tenant,
+            $"tenant:{binding.TenantId}:{binding.InviteeEmail}",
+            binding.TenantId,
+            binding.TenantSlug,
+            binding.Role,
+            binding.InviteeEmail,
+            binding.PassportId.ToString(),
+            binding.ExpiresAt);
+        AdminSessionCookies.Append(context, _options, AdminSurfaceOrigin.Tenant, session);
+        AdminSessionCookies.AppendCsrf(context, _options, AdminSurfaceOrigin.Tenant, session);
+        context.Items[AdminEdgeEndpoints.AdminSessionItemKey] = session;
+        return session;
     }
 
     private static async Task RejectAsync(HttpContext context, int statusCode, string error)

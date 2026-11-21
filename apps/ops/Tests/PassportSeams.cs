@@ -25,6 +25,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace CsPrng.Ops.Tests;
@@ -133,6 +134,7 @@ public sealed class PassportSeams : IClassFixture<WebApplicationFactory<Program>
     private readonly WebApplicationFactory<Program> _factory;
     private readonly FakePassportBacking _backing = new();
     private readonly StubJourneyBackend _stub = new();
+    private readonly CapturingLoggerProvider _logs = new();
 
     private const string OperatorHost = "admin.csprng.io";
     private const string TenantHost = "tenant.csprng.io";
@@ -154,6 +156,9 @@ public sealed class PassportSeams : IClassFixture<WebApplicationFactory<Program>
                 services.AddSingleton<ITenantJourneyBackend>(_stub);
                 services.RemoveAll<IPassportBacking>();
                 services.AddSingleton<IPassportBacking>(_backing);
+                // Test-only observer: the rehydration seam must emit NO log
+                // line carrying a token, hash, passport id or invitee email.
+                services.AddLogging(b => b.AddProvider(_logs));
             });
         });
     }
@@ -195,16 +200,21 @@ public sealed class PassportSeams : IClassFixture<WebApplicationFactory<Program>
             return null;
         }
         var prefix = name + "=";
+        string? last = null;
         foreach (var header in values)
         {
             if (header.StartsWith(prefix, StringComparison.Ordinal))
             {
                 var value = header[prefix.Length..];
                 var semicolon = value.IndexOf(';');
-                return semicolon < 0 ? value : value[..semicolon];
+                // The browser jar applies Set-Cookie in order — the LAST value
+                // wins. Rehydration can emit the CSRF cookie twice (the CSRF
+                // layer's anonymous token, then the session's token); assert
+                // the value the browser actually stores.
+                last = semicolon < 0 ? value : value[..semicolon];
             }
         }
-        return null;
+        return last;
     }
 
     private AdminSessionEntry TenantSession(string slug, string? passportId = null, string role = "b2.org_admin")
@@ -707,5 +717,220 @@ public sealed class PassportSeams : IClassFixture<WebApplicationFactory<Program>
         Assert.Equal("InviteAccept", record.Action);
         Assert.Contains("passport=minted", record.Detail, StringComparison.Ordinal);
         Assert.Equal(AdminJourneyAuditIdentity.Founder, record.IdentityClass);
+    }
+
+    // ---------- durable passport-resume cookie / session rehydration ----------
+    // TKT-316o P0: an in-memory tenant session miss (30-minute lifetime or
+    // any ops restart) rehydrates from the live Core passport addressed by the
+    // durable resume cookie, so the 7-day passport TTL governs the walk.
+
+    /// <summary>A tenant-origin authenticated GET (in the tenant admin route allowlist).</summary>
+    private static HttpRequestMessage TenantReloadRequest(string? sessionCookie, string? resumeHash)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, "/v1/tenants/acme")
+        {
+            Headers = { Host = TenantHost }
+        };
+        var cookies = new List<string>();
+        if (sessionCookie is not null)
+        {
+            cookies.Add($"{AdminSurfaceOrigins.TenantSessionCookieName}={sessionCookie}");
+        }
+        if (resumeHash is not null)
+        {
+            cookies.Add($"{AdminSurfaceOrigins.TenantPassportResumeCookieName}={resumeHash}");
+        }
+        if (cookies.Count > 0)
+        {
+            request.Headers.Add("Cookie", string.Join("; ", cookies));
+        }
+        return request;
+    }
+
+    [Fact]
+    public async Task Reload_DeadSessionWithLivePassport_Rehydrates_AppendsFreshCookies()
+    {
+        // (a) live passport + dead in-memory session + resume cookie →
+        // a fresh tenant session bound to the SAME passport; the request
+        // continues and new session + CSRF cookies are appended.
+        var token = UniqueToken();
+        SeedInvite(token, "b2.org_admin");
+        using var client = CreateEdgeClient();
+        var accept = await client.SendAsync(AcceptRequest(token));
+        Assert.Equal(HttpStatusCode.OK, accept.StatusCode);
+        var resumeHash = ExtractCookie(accept, AdminSurfaceOrigins.TenantPassportResumeCookieName);
+        Assert.Equal(AdminAcceptDenial.HashToken(token), resumeHash);
+        var oldSession = ExtractCookie(accept, AdminSurfaceOrigins.TenantSessionCookieName);
+
+        var reload = await client.SendAsync(TenantReloadRequest("dead-session-id", resumeHash));
+        Assert.Equal(HttpStatusCode.OK, reload.StatusCode);
+        var newSession = ExtractCookie(reload, AdminSurfaceOrigins.TenantSessionCookieName);
+        Assert.False(string.IsNullOrEmpty(newSession));
+        Assert.NotEqual(oldSession, newSession);
+        Assert.False(string.IsNullOrEmpty(ExtractCookie(reload, AdminSurfaceOrigins.TenantCsrfCookieName)));
+        Assert.Equal(1, _backing.MintCalls); // no new passport mint
+        var rehydrated = SessionByCookie(newSession!);
+        Assert.Equal(_backing.LivePassportId.ToString(), rehydrated.PassportID);
+        Assert.Equal("acme", rehydrated.TenantSlug);
+        Assert.Equal("b2.org_admin", rehydrated.Role);
+    }
+
+    [Fact]
+    public async Task Reload_DeadSessionWithoutResumeCookie_Existing401()
+    {
+        // (b) no resume cookie → the existing fail-closed denial, no session.
+        using var client = CreateEdgeClient();
+        var response = await client.SendAsync(TenantReloadRequest("dead-session-id", null));
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("{\"error\":\"unauthenticated\"}", await response.Content.ReadAsStringAsync());
+        Assert.Null(ExtractCookie(response, AdminSurfaceOrigins.TenantSessionCookieName));
+    }
+
+    [Fact]
+    public async Task Reload_InvalidatedPassportHash_Generic401NoSession()
+    {
+        // (c) a hash whose passport is expired/invalidated → no rehydration.
+        var token = UniqueToken();
+        SeedInvite(token, "b2.org_admin");
+        using var client = CreateEdgeClient();
+        var accept = await client.SendAsync(AcceptRequest(token));
+        var resumeHash = ExtractCookie(accept, AdminSurfaceOrigins.TenantPassportResumeCookieName);
+        // Tombstone the passport (the /complete invalidation seam in the fake).
+        await _backing.InvalidateLiveForTenantAsync("acme", "completed", CancellationToken.None);
+
+        var reload = await client.SendAsync(TenantReloadRequest("dead-session-id", resumeHash));
+        Assert.Equal(HttpStatusCode.Unauthorized, reload.StatusCode);
+        Assert.Equal("{\"error\":\"unauthenticated\"}", await reload.Content.ReadAsStringAsync());
+        // No rehydrated SESSION credential. The anonymous CSRF token the CSRF
+        // layer may issue on a safe request is pre-existing behavior and is
+        // NOT a session — it cannot rehydrate anything on its own (fixture b).
+        Assert.Null(ExtractCookie(reload, AdminSurfaceOrigins.TenantSessionCookieName));
+    }
+
+    [Fact]
+    public async Task Reload_RehydratedCsrfCookie_SubsequentPostValidates()
+    {
+        // (d) the rehydrated session's CsrfToken is mirrored into the tenant
+        // CSRF cookie; a subsequent session-bound POST echoing that cookie
+        // passes the sync-token check.
+        var token = UniqueToken();
+        SeedInvite(token, "b2.org_admin");
+        using var client = CreateEdgeClient();
+        var accept = await client.SendAsync(AcceptRequest(token));
+        var resumeHash = ExtractCookie(accept, AdminSurfaceOrigins.TenantPassportResumeCookieName);
+
+        var reload = await client.SendAsync(TenantReloadRequest("dead-session-id", resumeHash));
+        Assert.Equal(HttpStatusCode.OK, reload.StatusCode);
+        var sessionCookie = ExtractCookie(reload, AdminSurfaceOrigins.TenantSessionCookieName)!;
+        var csrfCookie = ExtractCookie(reload, AdminSurfaceOrigins.TenantCsrfCookieName)!;
+        Assert.False(string.IsNullOrEmpty(csrfCookie));
+        Assert.Equal(SessionByCookie(sessionCookie).CsrfToken, csrfCookie);
+
+        var refresh = new HttpRequestMessage(HttpMethod.Post, "/v1/passport/refresh");
+        refresh.Headers.Host = TenantHost;
+        refresh.Headers.Add("Cookie",
+            $"{AdminSurfaceOrigins.TenantSessionCookieName}={sessionCookie}; " +
+            $"{AdminSurfaceOrigins.TenantCsrfCookieName}={csrfCookie}");
+        refresh.Headers.Add("X-CSRF-Token", csrfCookie);
+        refresh.Content = JsonContent.Create(new Dictionary<string, string>());
+        var post = await client.SendAsync(refresh);
+        Assert.Equal(HttpStatusCode.OK, post.StatusCode);
+    }
+
+    [Fact]
+    public async Task Reload_OperatorOriginMissUnaffected()
+    {
+        // (e) the operator origin never rehydrates: its session miss stays the
+        // same 401 even with a resume cookie present.
+        var request = new HttpRequestMessage(HttpMethod.Get, "/v1/tenants/acme")
+        {
+            Headers = { Host = OperatorHost }
+        };
+        request.Headers.Add("Cookie",
+            $"{AdminSurfaceOrigins.OperatorSessionCookieName}=dead-session-id; " +
+            $"{AdminSurfaceOrigins.TenantPassportResumeCookieName}=any-hash");
+        using var client = CreateEdgeClient();
+        var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Null(ExtractCookie(response, AdminSurfaceOrigins.OperatorSessionCookieName));
+        Assert.Equal(0, _backing.MintCalls);
+    }
+
+    [Fact]
+    public async Task Reload_NoTokenHashPassportIdOrEmailInLogOrAudit()
+    {
+        // (f) the rehydration seam writes no log line and no audit row at all;
+        // no bearer-shaped material leaks through either channel.
+        var token = "rehydrate-secret-probe-" + Guid.NewGuid().ToString("N");
+        SeedInvite(token, "b2.org_admin");
+        using var client = CreateEdgeClient();
+        var accept = await client.SendAsync(AcceptRequest(token));
+        Assert.Equal(HttpStatusCode.OK, accept.StatusCode);
+        var resumeHash = ExtractCookie(accept, AdminSurfaceOrigins.TenantPassportResumeCookieName)!;
+        var passportId = _backing.LivePassportId.ToString();
+
+        InMemoryAdminJourneyAuditSink sink;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            sink = (InMemoryAdminJourneyAuditSink)scope.ServiceProvider.GetRequiredService<IAdminJourneyAuditSink>();
+        }
+        var auditBefore = sink.Records.Count;
+        lock (_logs.Lines)
+        {
+            _logs.Lines.Clear(); // drop the pre-existing accept.* lines
+        }
+
+        var reload = await client.SendAsync(TenantReloadRequest("dead-session-id", resumeHash));
+        Assert.Equal(HttpStatusCode.OK, reload.StatusCode);
+
+        string[] secrets = { token, resumeHash, passportId, InviteeEmail };
+        lock (_logs.Lines)
+        {
+            Assert.DoesNotContain(_logs.Lines,
+                line => secrets.Any(secret => line.Contains(secret, StringComparison.Ordinal)));
+        }
+        // The journey GET itself emits its ordinary forward audit row; what
+        // must hold is that NO new row carries bearer-shaped material. The
+        // identity cell holds the tenant identity (tenant:{tid}:{email}) by
+        // the PRE-EXISTING accept-minted shape — byte-identical for a
+        // rehydrated session, so the invitee email there is not a new leak.
+        // The token, its hash and the passport id are the new bearer classes.
+        string[] bearerSecrets = { token, resumeHash, passportId };
+        var newRecords = sink.Records.Skip(auditBefore).ToList();
+        Assert.DoesNotContain(newRecords, r => bearerSecrets.Any(secret =>
+            r.Detail.Contains(secret, StringComparison.Ordinal)
+            || r.Identity.Contains(secret, StringComparison.Ordinal)));
+        var body = await reload.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(resumeHash, body, StringComparison.Ordinal);
+        Assert.DoesNotContain(passportId, body, StringComparison.Ordinal);
+        Assert.DoesNotContain(InviteeEmail, body, StringComparison.Ordinal);
+    }
+}
+
+/// <summary>Test-only log observer — records formatted log lines for secret-leak assertions.</summary>
+internal sealed class CapturingLoggerProvider : ILoggerProvider
+{
+    public List<string> Lines { get; } = new();
+
+    public Microsoft.Extensions.Logging.ILogger CreateLogger(string categoryName) => new CapturingLogger(this);
+
+    public void Dispose() { }
+
+    private sealed class CapturingLogger : Microsoft.Extensions.Logging.ILogger
+    {
+        private readonly CapturingLoggerProvider _owner;
+        public CapturingLogger(CapturingLoggerProvider owner) => _owner = owner;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lock (_owner.Lines)
+            {
+                _owner.Lines.Add(formatter(state, exception));
+            }
+        }
     }
 }
