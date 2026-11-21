@@ -181,6 +181,22 @@ function SaveForm({
       setSaving(false);
       return;
     }
+    // (i-d) PRE-confirm Customer-details seam (ADR-027b D15/D16, Deferred
+    // row 7): update the founder-minted Customer with the billing name +
+    // email from the LIVE token BEFORE confirmSetup consumes the single-
+    // use token. Client-side confirmSetup stays authoritative for 3DS.
+    // The token ref is opaque (not PII) and is never logged or echoed.
+    try {
+      await tenantJourneyApi.updateCustomerDetails(slug, confirmationToken.id, {
+        idempotencyKey: saveKey,
+      });
+    } catch (err) {
+      const handled = handleTenantJourneyError(err, router);
+      if (handled.outcome === 'redirect') return;
+      onError(GENERIC_SAVE_FAILURE);
+      setSaving(false);
+      return;
+    }
     // (ii) Confirm the SetupIntent in-page — never redirect:'always'.
     // The confirm carries the token, not the Elements instance (mutually
     // exclusive); return_url is pinned to this page's own hand-off.

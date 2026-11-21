@@ -82,6 +82,9 @@ function installFetch(tenant: unknown = TENANT) {
         client_secret: 'seti_test_secret_synthetic',
       });
     }
+    if (url.endsWith('/payment/customer-details') && method === 'POST') {
+      return jsonResponse(200, { updated: true });
+    }
     if (url.endsWith('/payment/save-method') && method === 'POST') {
       return jsonResponse(200, { saved: true });
     }
@@ -790,5 +793,58 @@ describe('tenant-onboard payment gate', () => {
       ),
     ).toBe(true);
     expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  it('updates the Customer from the live token BEFORE confirmSetup and never sends the token id to save-method (AC-316g D15/D16)', async () => {
+    const calls = installFetch();
+    mockSearch = 'slug=demo-org';
+    mockConfirmSetup.mockResolvedValue({
+      setupIntent: { id: 'seti_done', payment_method: 'pm_card_ordered' },
+    });
+    mockCreateConfirmationToken.mockResolvedValue({
+      confirmationToken: { id: 'ctoken_live_order_001' },
+    });
+    render(<PaymentPage />);
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: /Save card and start your plan/,
+      }),
+    );
+    await waitFor(() => {
+      expect(mockRouter.push).toHaveBeenCalledWith(
+        '/tenant-onboard/organization?slug=demo-org',
+      );
+    });
+
+    const detailsCall = calls.find(([url]) =>
+      url.endsWith('/payment/customer-details'),
+    );
+    const saveCall = calls.find(([url]) =>
+      url.endsWith('/payment/save-method'),
+    );
+    expect(detailsCall).toBeTruthy();
+    expect(saveCall).toBeTruthy();
+    // The opaque ctoken ref goes only to customer-details...
+    expect(JSON.parse(detailsCall[1]?.body as string)).toEqual({
+      confirmation_token_id: 'ctoken_live_order_001',
+    });
+    // ...never to save-method, whose body is unchanged.
+    const saveBody = JSON.parse(saveCall[1]?.body as string);
+    expect(saveBody).toEqual({ payment_method_id: 'pm_card_ordered' });
+    expect(JSON.stringify(saveBody)).not.toContain('ctoken_live_order_001');
+
+    // Order: customer-details POST precedes the client confirmSetup call,
+    // which precedes the save-method POST (client confirm stays 3DS-safe).
+    const detailIdx = calls.indexOf(detailsCall);
+    const saveIdx = calls.indexOf(saveCall);
+    expect(detailIdx).toBeLessThan(saveIdx);
+    expect(mockConfirmSetup).toHaveBeenCalledTimes(1);
+    const confirmArg = mockConfirmSetup.mock.calls[0][0];
+    expect(confirmArg.confirmParams.confirmation_token).toBe(
+      'ctoken_live_order_001',
+    );
+    expect(confirmArg.redirect).toBe('if_required');
+    // Same stable idempotency key across the pre-confirm and save legs.
+    expect(mutationKey(detailsCall[1])).toBe(mutationKey(saveCall[1]));
   });
 });

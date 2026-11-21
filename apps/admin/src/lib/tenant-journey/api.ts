@@ -153,6 +153,15 @@ export interface SavePaymentMethodResponse {
   saved: boolean;
 }
 
+/**
+ * POST /v1/tenants/{slug}/payment/customer-details → 200 (ack only).
+ * The opaque ctoken_ ref travels inbound only; billing details are read
+ * server-side from the live token and never enter our wire or logs.
+ */
+export interface UpdateCustomerDetailsResponse {
+  updated: boolean;
+}
+
 export interface InvitationView {
   id: string;
   email: string;
@@ -698,6 +707,29 @@ export const tenantJourneyApi = {
     return request<SetupIntentResponse>(
       `/tenants/${encode(slug)}/payment/setup-intent`,
       { ...opts, method: 'POST', body: {} },
+    );
+  },
+  /**
+   * PRE-confirm Customer-details seam (ADR-027b D15/D16 Deferred row 7):
+   * POST the OPAQUE ConfirmationToken ref before `confirmSetup` consumes
+   * the single-use token, so the server can read the billing name/email
+   * the user entered on the Payment Element and update the founder
+   * Customer. The token ref is NOT PII — never logged; billing details
+   * never enter this wire. `opts.idempotencyKey` is the same save-intent
+   * key used by the rest of the chain.
+   */
+  updateCustomerDetails(
+    slug: string,
+    confirmationTokenId: string,
+    opts: RequestOptions = {},
+  ) {
+    return request<UpdateCustomerDetailsResponse>(
+      `/tenants/${encode(slug)}/payment/customer-details`,
+      {
+        ...opts,
+        method: 'POST',
+        body: { confirmation_token_id: confirmationTokenId },
+      },
     );
   },
   /**
