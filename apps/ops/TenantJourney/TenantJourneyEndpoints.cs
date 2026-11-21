@@ -1005,6 +1005,12 @@ public static class TenantJourneyEndpoints
             // walk is in flight exactly while the tenant sits at
             // wizard_in_progress; an unreadable stage never routes
             // anyone into the walk (fail-closed on any error).
+            // By addition 2026-11-21 (TKT-380 P0 regression, Refs TKT-316o):
+            // the invite-accept fact now lands the tenant at "pending_accept"
+            // (ADR-011a D2 row 7); admit it here too or the accept 404s. The
+            // "ONLY" sentence above is superseded for this seam by that row.
+            // ADR-004b's window pin needs a separate architect amendment —
+            // not edited here; see TKT-316o's Decision log.
             var stageCtx = Context(context, idempotencyKey: null);
             string stage;
             try
@@ -1015,7 +1021,8 @@ public static class TenantJourneyEndpoints
             {
                 stage = string.Empty;
             }
-            if (!string.Equals(stage, "wizard_in_progress", StringComparison.Ordinal))
+            if (!string.Equals(stage, "wizard_in_progress", StringComparison.Ordinal)
+                && !string.Equals(stage, "pending_accept", StringComparison.Ordinal))
             {
                 await denials.DenyInviteAsync(context, origin.Value, token);
                 return Results.Empty;
@@ -1170,6 +1177,11 @@ public static class TenantJourneyEndpoints
         // build pre-flight). The D1 window {wizard_in_progress, provisioning}
         // re-read through the same GetTenant hop the payment-window guard
         // uses; fail-closed on any error (an unreadable stage never mints).
+        // By addition 2026-11-21 (TKT-380 P0 regression, Refs TKT-316o):
+        // "pending_accept" joins the window — the invite-accept fact
+        // (ADR-011a D2 row 7) — so the first-admin passport is minted at
+        // accept. ADR-004b:83's pin needs a separate architect amendment;
+        // not edited here (see TKT-316o's Decision log).
         // A mint happens only for the first-admin seat (b2.org_admin) —
         // never beyond first-admin; any other role's accept proceeds
         // exactly as at HEAD (AC11a/AC11b: byte-identical behaviour).
@@ -1191,7 +1203,7 @@ public static class TenantJourneyEndpoints
             {
                 stage = string.Empty;
             }
-            if (stage is "wizard_in_progress" or "provisioning")
+            if (stage is "wizard_in_progress" or "provisioning" or "pending_accept")
             {
                 firstAdmin = true;
                 var tokenHash = AdminAcceptDenial.HashToken(token);

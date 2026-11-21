@@ -287,6 +287,25 @@ public sealed class PassportSeams : IClassFixture<WebApplicationFactory<Program>
     }
 
     [Fact]
+    public async Task AcceptAtPendingAcceptStage_MintsFirstAdminPassport()
+    {
+        // P0 regression (TKT-380, Refs TKT-316o): Phase 1 now terminates at
+        // "pending_accept" (ADR-011a D2 row 7); the accept fact must still
+        // mint the first-admin passport. Before the fix this gate admitted
+        // only {wizard_in_progress, provisioning} and minted nothing.
+        var token = UniqueToken();
+        SeedInvite(token, "b2.org_admin");
+        _stub.GetTenantStatusValue = "pending_accept";
+        using var client = CreateEdgeClient();
+        var response = await client.SendAsync(AcceptRequest(token));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.True(body.RootElement.GetProperty("first_admin").GetBoolean());
+        Assert.Equal("minted", body.RootElement.GetProperty("passport").GetString());
+        Assert.Equal(1, _backing.MintCalls);
+    }
+
+    [Fact]
     public async Task AcceptOrgMemberNeverTouchesThePassportSeam()
     {
         var token = UniqueToken();
@@ -322,6 +341,28 @@ public sealed class PassportSeams : IClassFixture<WebApplicationFactory<Program>
         // The resume re-attaches a disposable session to the EXISTING
         // passport (never a new passport, never a re-grant).
         Assert.False(string.IsNullOrEmpty(ExtractCookie(resumeResponse, AdminSurfaceOrigins.TenantSessionCookieName)));
+    }
+
+    [Fact]
+    public async Task ConsumedInviteAtPendingAcceptStage_WithLivePassport_Resumes()
+    {
+        // P0 regression (TKT-380, Refs TKT-316o): the resume gate admitted
+        // only "wizard_in_progress"; at the accept fact the stage is now
+        // "pending_accept", so a consumed-and-valid invite 404'd instead of
+        // resuming. Mint and resume now both see the pending_accept stage.
+        var token = UniqueToken();
+        SeedInvite(token, "b2.org_admin");
+        _stub.GetTenantStatusValue = "pending_accept";
+        using var setup = CreateEdgeClient();
+        var acceptResponse = await setup.SendAsync(AcceptRequest(token));
+        Assert.Equal(HttpStatusCode.OK, acceptResponse.StatusCode);
+
+        using var resume = CreateEdgeClient();
+        var resumeResponse = await resume.SendAsync(GetContext(token));
+        Assert.Equal(HttpStatusCode.OK, resumeResponse.StatusCode);
+        using var body = JsonDocument.Parse(await resumeResponse.Content.ReadAsStringAsync());
+        Assert.Equal("resume", body.RootElement.GetProperty("status").GetString());
+        Assert.Equal("/tenant-onboard/welcome?slug=acme", body.RootElement.GetProperty("resume_route").GetString());
     }
 
     [Fact]
