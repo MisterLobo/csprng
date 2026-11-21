@@ -293,14 +293,29 @@ func (s *Service) SavePaymentMethod(ctx context.Context, sess *authz.BootstrapSe
 		return empty, paymentBackendUnavailable("")
 	}
 
-	// TKT-316g (2026-11-21, "then SavePaymentMethod no longer calls
-	// GetOrCreateCustomer. saves network trips"): the SetupIntent was
-	// created with the Customer set (CreateSetupIntent sets Customer), so
-	// confirming it at Stripe already attaches the PM to that Customer.
-	// Re-resolving the Customer and issuing an explicit
-	// V1PaymentMethods.Attach here are redundant — two wasted Stripe
-	// network trips per save. The pre-confirm UpdateCustomerDetails RPC
-	// resolves the Customer once for the shell-details update.
+	// TKT-316g (2026-11-21, live-Stripe correction): the no-attach
+	// optimization is REVERTED. CreateSetupIntent sets the Customer but no
+	// setup_future_usage, so confirming the SetupIntent does NOT attach the
+	// PM to that Customer; Stripe's V1Invoices.Pay then refuses with
+	// invalid_request_error ("The payment method must be attached to the
+	// customer" — param payment_method). The customer is therefore resolved
+	// and the PM explicitly attached here, before the row write, the
+	// subscription fire and the invoice pay. The pre-confirm
+	// UpdateCustomerDetails RPC is separate and unchanged.
+	cust, err := s.Payment.GetOrCreateCustomer(ctx, payments.GetOrCreateCustomerRequest{
+		TenantID:       t.ID,
+		IdempotencyKey: requestKey(key, "customers"),
+	})
+	if err != nil {
+		return empty, paymentBackendUnavailable("")
+	}
+	if _, err := s.Payment.SavePaymentMethod(ctx, payments.SavePaymentMethodRequest{
+		CustomerRef:      cust.CustomerRef,
+		PaymentMethodRef: pmID,
+		IdempotencyKey:   requestKey(key, "payment_methods"),
+	}); err != nil {
+		return empty, paymentBackendUnavailable("")
+	}
 
 	// Store the pm id. Plus UpdatedAt, this is the pre-fire anchor write;
 	// tenants.subscription_id is persisted separately below, once the
@@ -334,14 +349,16 @@ func (s *Service) SavePaymentMethod(ctx context.Context, sess *authz.BootstrapSe
 		}
 		subAnchor = res.SubscriptionRef
 	} else {
-		// The ADR-027b shell mint always anchors tenants.subscription_id
-		// before the FA payment step, so this branch is inert in the live
-		// flow. Creating a subscription needs a CustomerRef that this RPC
-		// no longer resolves (the explicit get-or-create was dropped as
-		// redundant with SetupIntent confirmation). Fail closed here rather
-		// than re-introducing a Customer resolution for an unreachable
-		// branch — a save with no anchored subscription cannot be served.
-		return empty, paymentBackendUnavailable("")
+		res, cerr := s.Subscriptions.CreateSubscription(ctx, payments.CreateSubscriptionRequest{
+			CustomerRef:      cust.CustomerRef,
+			PlanKey:          t.Plan,
+			PaymentMethodRef: pmID,
+			IdempotencyKey:   requestKey(key, "subscriptions"),
+		})
+		if cerr != nil {
+			return empty, paymentFireError(cerr)
+		}
+		subAnchor = res.SubscriptionRef
 	}
 	// 2026-11-15 dispatch-corrections ruling 4: persist the subscription
 	// anchor when the fire created or swapped the subscription. The write
