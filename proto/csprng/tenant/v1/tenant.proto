@@ -141,6 +141,13 @@ enum TenantStatus {
   TENANT_STATUS_SUSPENDED = 5;
   TENANT_STATUS_DELETED = 6;
   TENANT_STATUS_ABANDONED = 7;
+  // Widened lifecycle values added by TKT-368b and made live by TKT-380.
+  // Append-only: never renumber 0–7 (wire compatibility).
+  TENANT_STATUS_PENDING = 8;
+  TENANT_STATUS_PENDING_ACCEPT = 9;
+  TENANT_STATUS_WAITING_FOR_PAYMENT = 10;
+  TENANT_STATUS_PAST_DUE = 11;
+  TENANT_STATUS_PAYMENT_FAILED = 12;
 }
 
 // TenantDetail mirrors journey.TenantDetail (GET/PATCH response shape).
