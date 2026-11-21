@@ -20,6 +20,250 @@ func priceSearchMissBody() string {
 	return `{"object":"search_result","data":[],"has_more":false}`
 }
 
+// A shell subscription with its auto-created first Invoice expanded via
+// latest_invoice (the D10 artefact — resolved at the adapter, never persisted).
+func subWithFirstInvoiceJSON(subID, invID, invStatus string) string {
+	return fmt.Sprintf(`{"id":%q,"object":"subscription","customer":"cus_shell","status":"incomplete","latest_invoice":{"id":%q,"object":"invoice","status":%q}}`, subID, invID, invStatus)
+}
+
+func paidInvoiceJSON(invID string) string {
+	return fmt.Sprintf(`{"id":%q,"object":"invoice","status":"paid"}`, invID)
+}
+
+// --- pay the shell's first invoice (P0 ruling 2026-11-21) -------------------
+
+func TestPaySubscriptionInvoicePaysOpenInvoiceWithRequestLevelKey(t *testing.T) {
+	ctx := context.Background()
+	stub, hc := stubClient(t, func(r recordedRequest) stubResponse {
+		switch {
+		case r.Method == "GET" && r.Path == "/v1/subscriptions/sub_shell_1":
+			return stubResponse{status: 200, body: subWithFirstInvoiceJSON("sub_shell_1", "in_shell_1", "open")}
+		case r.Method == "POST" && r.Path == "/v1/invoices/in_shell_1/pay":
+			return stubResponse{status: 200, body: paidInvoiceJSON("in_shell_1")}
+		default:
+			return stubResponse{status: 500, body: stripeErrBody("api_error", "unexpected call")}
+		}
+	})
+	acct, err := NewAccount(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: hc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := NewSubscriptionPort(acct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := port.PaySubscriptionInvoice(ctx, PaySubscriptionInvoiceRequest{
+		SubscriptionRef: "sub_shell_1", PaymentMethodRef: "pm_777", IdempotencyKey: "intent-key-pay-1",
+	})
+	if err != nil {
+		t.Fatalf("pay first invoice: %v", err)
+	}
+	if res.Status != InvoicePaid || res.SubscriptionRef != "sub_shell_1" || res.InvoiceRef != "in_shell_1" {
+		t.Fatalf("result = %+v", res)
+	}
+	calls := stub.captured()
+	var retrieve, pay *recordedRequest
+	retrieveIdx, payIdx := -1, -1
+	postCount := 0
+	for i := range calls {
+		if calls[i].Method == "GET" && calls[i].Path == "/v1/subscriptions/sub_shell_1" {
+			retrieve, retrieveIdx = &calls[i], i
+		}
+		if calls[i].Method == "POST" && strings.HasSuffix(calls[i].Path, "/pay") {
+			postCount++
+			pay, payIdx = &calls[i], i
+		}
+	}
+	if retrieve == nil || pay == nil {
+		t.Fatalf("missing wire call: retrieve=%v pay=%v", retrieve != nil, pay != nil)
+	}
+	if postCount != 1 {
+		t.Fatalf("V1Invoices.Pay calls = %d, want exactly 1", postCount)
+	}
+	// The retrieve must precede the pay; and the pay reaching the wire at
+	// all proves latest_invoice was expanded (an unexpanded ref carries no
+	// status and would fail closed before this call).
+	if retrieveIdx >= payIdx {
+		t.Fatalf("call order retrieve=%d pay=%d — retrieve must precede pay", retrieveIdx, payIdx)
+	}
+	if pay.Path != "/v1/invoices/in_shell_1/pay" {
+		t.Fatalf("pay path = %q", pay.Path)
+	}
+	if got := pay.Header.Get("Idempotency-Key"); got != "intent-key-pay-1" {
+		t.Fatalf("pay key = %q, want verbatim request-level key", got)
+	}
+	if !strings.Contains(string(pay.Body), "pm_777") {
+		t.Fatalf("pay body missing attached PM: %s", pay.Body)
+	}
+	// The caller key never enters the form body / metadata — request
+	// header only (the no-key-in-metadata pin).
+	if strings.Contains(string(pay.Body), "intent-key-pay-1") || strings.Contains(string(pay.Body), "metadata") {
+		t.Fatalf("key or metadata rode the pay body: %s", pay.Body)
+	}
+}
+
+// Re-entry: an already-paid invoice is a VERIFIED success no-op — no
+// second charge reaches the wire.
+func TestPaySubscriptionInvoicePaidInvoiceIsSuccessNoOp(t *testing.T) {
+	ctx := context.Background()
+	stub, hc := stubClient(t, func(r recordedRequest) stubResponse {
+		if r.Method == "GET" && r.Path == "/v1/subscriptions/sub_shell_paid" {
+			return stubResponse{status: 200, body: subWithFirstInvoiceJSON("sub_shell_paid", "in_shell_paid", "paid")}
+		}
+		return stubResponse{status: 500, body: stripeErrBody("api_error", "second charge on a paid invoice")}
+	})
+	acct, err := NewAccount(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: hc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := NewSubscriptionPort(acct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := port.PaySubscriptionInvoice(ctx, PaySubscriptionInvoiceRequest{
+		SubscriptionRef: "sub_shell_paid", PaymentMethodRef: "pm_777", IdempotencyKey: "intent-key-pay-2",
+	})
+	if err != nil || res.Status != InvoicePaid {
+		t.Fatalf("paid re-entry: res=%+v err=%v", res, err)
+	}
+	for _, r := range stub.captured() {
+		if r.Method == "POST" && strings.HasSuffix(r.Path, "/pay") {
+			t.Fatal("second charge issued against an already-paid invoice")
+		}
+	}
+}
+
+// Stateful replay: the first attempt pays an open invoice; the second
+// re-entry sees the paid invoice and issues no second pay call.
+func TestPaySubscriptionInvoiceReplayNoSecondCharge(t *testing.T) {
+	ctx := context.Background()
+	paid := false
+	_, hc := stubClient(t, func(r recordedRequest) stubResponse {
+		status := "open"
+		if paid {
+			status = "paid"
+		}
+		if r.Method == "GET" && r.Path == "/v1/subscriptions/sub_shell_replay" {
+			return stubResponse{status: 200, body: subWithFirstInvoiceJSON("sub_shell_replay", "in_shell_replay", status)}
+		}
+		if r.Method == "POST" && r.Path == "/v1/invoices/in_shell_replay/pay" {
+			paid = true
+			return stubResponse{status: 200, body: paidInvoiceJSON("in_shell_replay")}
+		}
+		return stubResponse{status: 500, body: stripeErrBody("api_error", "unexpected")}
+	})
+	acct, err := NewAccount(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: hc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := NewSubscriptionPort(acct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		res, err := port.PaySubscriptionInvoice(ctx, PaySubscriptionInvoiceRequest{
+			SubscriptionRef: "sub_shell_replay", PaymentMethodRef: "pm_777", IdempotencyKey: "intent-key-pay-3",
+		})
+		if err != nil || res.Status != InvoicePaid {
+			t.Fatalf("attempt %d: res=%+v err=%v", i, res, err)
+		}
+	}
+	if !paid {
+		t.Fatal("first attempt never reached V1Invoices.Pay")
+	}
+}
+
+func TestPaySubscriptionInvoiceFailClosed(t *testing.T) {
+	ctx := context.Background()
+	portFor := func(t *testing.T, handler func(recordedRequest) stubResponse) *StripeSubscriptionPort {
+		t.Helper()
+		_, hc := stubClient(t, handler)
+		acct, err := NewAccount(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: hc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		port, err := NewSubscriptionPort(acct)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return port
+	}
+	req := PaySubscriptionInvoiceRequest{SubscriptionRef: "sub_x", PaymentMethodRef: "pm_1", IdempotencyKey: "k"}
+	t.Run("no first invoice", func(t *testing.T) {
+		port := portFor(t, func(r recordedRequest) stubResponse {
+			return stubResponse{status: 200, body: `{"id":"sub_x","object":"subscription","status":"incomplete","latest_invoice":null}`}
+		})
+		if _, err := port.PaySubscriptionInvoice(ctx, req); !errors.Is(err, ErrFirstInvoiceUnresolved) {
+			t.Fatalf("want ErrFirstInvoiceUnresolved, got %v", err)
+		}
+	})
+	t.Run("unopen invoice states", func(t *testing.T) {
+		for _, st := range []string{"draft", "uncollectible", "void", "trialing", ""} {
+			port := portFor(t, func(r recordedRequest) stubResponse {
+				return stubResponse{status: 200, body: subWithFirstInvoiceJSON("sub_x", "in_x", st)}
+			})
+			if _, err := port.PaySubscriptionInvoice(ctx, req); !errors.Is(err, ErrInvoiceNotPayable) {
+				t.Fatalf("status %q: want ErrInvoiceNotPayable, got %v", st, err)
+			}
+		}
+	})
+	t.Run("subscription 404", func(t *testing.T) {
+		port := portFor(t, func(r recordedRequest) stubResponse {
+			return stubResponse{status: 404, body: stripeErrBody("resource_missing", "No such subscription")}
+		})
+		if _, err := port.PaySubscriptionInvoice(ctx, req); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("want ErrNotFound, got %v", err)
+		}
+	})
+	t.Run("pay transport error", func(t *testing.T) {
+		port := portFor(t, func(r recordedRequest) stubResponse {
+			if r.Method == "GET" {
+				return stubResponse{status: 200, body: subWithFirstInvoiceJSON("sub_x", "in_x", "open")}
+			}
+			return stubResponse{status: 500, body: stripeErrBody("api_error", "declined")}
+		})
+		if _, err := port.PaySubscriptionInvoice(ctx, req); err == nil {
+			t.Fatal("pay failure must refuse, never report success")
+		}
+	})
+	t.Run("pay result not verified paid", func(t *testing.T) {
+		port := portFor(t, func(r recordedRequest) stubResponse {
+			if r.Method == "GET" {
+				return stubResponse{status: 200, body: subWithFirstInvoiceJSON("sub_x", "in_x", "open")}
+			}
+			return stubResponse{status: 200, body: `{"id":"in_x","object":"invoice","status":"open"}`}
+		})
+		if _, err := port.PaySubscriptionInvoice(ctx, req); !errors.Is(err, ErrInvoiceNotPayable) {
+			t.Fatalf("unverified pay result: want ErrInvoiceNotPayable, got %v", err)
+		}
+	})
+}
+
+func TestPaySubscriptionInvoicePANBoundary(t *testing.T) {
+	ctx := context.Background()
+	pan := "4111111111111111"
+	_, hc := stubClient(t, func(r recordedRequest) stubResponse {
+		return stubResponse{status: 500, body: stripeErrBody("api_error", "must not be reached")}
+	})
+	acct, err := NewAccount(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: hc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := NewSubscriptionPort(acct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []PaySubscriptionInvoiceRequest{
+		{SubscriptionRef: pan, PaymentMethodRef: "pm_1", IdempotencyKey: "k"},
+		{SubscriptionRef: "sub_1", PaymentMethodRef: pan, IdempotencyKey: "k"},
+		{SubscriptionRef: "sub_1", PaymentMethodRef: "pm_1", IdempotencyKey: pan},
+	} {
+		if _, err := port.PaySubscriptionInvoice(ctx, tc); !errors.Is(err, ErrPANRejected) {
+			t.Fatalf("PAN field must refuse before the wire: %+v → %v", tc, err)
+		}
+	}
+}
+
 // --- construction (D6(a)) ------------------------------------------------
 
 func TestSubscriptionPortConstructionRefusalMatrix(t *testing.T) {

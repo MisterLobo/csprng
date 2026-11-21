@@ -68,9 +68,12 @@ type stubSubscriptionPort struct {
 	creates            []payments.CreateSubscriptionRequest
 	swaps              []payments.UpdateSubscriptionPlanRequest
 	unactivatedCreates []payments.CreateUnactivatedSubscriptionRequest
+	pays               []payments.PaySubscriptionInvoiceRequest
 	createErr          error
 	swapErr            error
 	unactivatedErr     error
+	payErr             error
+	payStatus          string // verified result status; "" ⇒ paid
 	unactivatedRef     string
 	firstInvoiceRef    string
 	omitFirstInvoice   bool
@@ -119,6 +122,24 @@ func (p *stubSubscriptionPort) CreateUnactivatedSubscription(_ context.Context, 
 		SubscriptionRef: ref,
 		Status:          payments.SubscriptionIncomplete,
 		FirstInvoiceRef: invoice,
+	}, nil
+}
+
+// PaySubscriptionInvoice records the pay leg and returns the verified
+// status. The default is paid (the happy-path shell fixture).
+func (p *stubSubscriptionPort) PaySubscriptionInvoice(_ context.Context, req payments.PaySubscriptionInvoiceRequest) (payments.PaySubscriptionInvoiceResult, error) {
+	p.pays = append(p.pays, req)
+	if p.payErr != nil {
+		return payments.PaySubscriptionInvoiceResult{}, p.payErr
+	}
+	status := p.payStatus
+	if status == "" {
+		status = payments.InvoicePaid
+	}
+	return payments.PaySubscriptionInvoiceResult{
+		SubscriptionRef: req.SubscriptionRef,
+		InvoiceRef:      "in_shell_4242",
+		Status:          status,
 	}, nil
 }
 
@@ -518,5 +539,118 @@ func TestSavePaymentMethodResponseCarriesNoPMId(t *testing.T) {
 	}
 	if strings.Contains(fmt.Sprintf("%+v", res), "pm_card_005_srcretish") {
 		t.Fatal("pm id leaked onto the response struct")
+	}
+}
+
+// --- pay the shell's first invoice at save (P0 ruling 2026-11-21) -----------
+
+// Happy path: a shell-anchored tenant on the payment-owing stage pays
+// exactly one first invoice against the attached PM, using the same
+// caller key under a distinct, stable pay-leg namespace (so a replay
+// cannot collide with the attach/swap leg's charge).
+func TestSavePaymentMethodPaysShellFirstInvoice(t *testing.T) {
+	f := newPaymentFixture()
+	createWizard(t, f.testFixture, "shell-pay-happy")
+	setPlan(t, f, "shell-pay-happy", "Pro")
+	setStatus(t, f, "shell-pay-happy", StatusWaitForPayment)
+	setSubscription(t, f, "shell-pay-happy", "sub_shell_4242")
+	sess := boundSess(mustTenant(t, f, "shell-pay-happy").ID)
+	res, err := f.svc.SavePaymentMethod(context.Background(), sess, "shell-pay-happy", "pm_shell_001", "shell-save-key")
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if !res.Saved {
+		t.Fatal("Saved=false after a verified paid invoice")
+	}
+	if n := len(f.sub.pays); n != 1 {
+		t.Fatalf("invoice pay calls = %d, want exactly 1", n)
+	}
+	p := f.sub.pays[0]
+	if p.SubscriptionRef != "sub_shell_4242" || p.PaymentMethodRef != "pm_shell_001" {
+		t.Fatalf("pay request = %+v, want shell anchor + attached PM", p)
+	}
+	if p.IdempotencyKey != "shell-save-key:invoice_pay" {
+		t.Fatalf("pay key = %q, want the pay-leg namespace", p.IdempotencyKey)
+	}
+	if p.IdempotencyKey == "shell-save-key:subscriptions" {
+		t.Fatal("pay leg reused the attach/swap key namespace — replay could double-charge")
+	}
+	// Re-entry attach/swap fired, never a second subscription create.
+	if len(f.sub.creates) != 0 || len(f.sub.swaps) != 1 {
+		t.Fatalf("creates=%d swaps=%d, want 0/1", len(f.sub.creates), len(f.sub.swaps))
+	}
+	// No lifecycle drift: status is unchanged by this save.
+	if got := mustTenant(t, f, "shell-pay-happy").Status; got != StatusWaitForPayment {
+		t.Fatalf("status drifted to %q", got)
+	}
+}
+
+// Replay: the same save intent (same caller key) is deduped at the
+// service layer, so only one pay leg is ever issued — one charge.
+func TestSavePaymentMethodPaysShellFirstInvoiceOnceOnReplay(t *testing.T) {
+	f := newPaymentFixture()
+	createWizard(t, f.testFixture, "shell-pay-replay")
+	setPlan(t, f, "shell-pay-replay", "Pro")
+	setSubscription(t, f, "shell-pay-replay", "sub_shell_4242")
+	sess := boundSess(mustTenant(t, f, "shell-pay-replay").ID)
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		res, err := f.svc.SavePaymentMethod(ctx, sess, "shell-pay-replay", "pm_shell_002", "shell-replay-key")
+		if err != nil || !res.Saved {
+			t.Fatalf("save %d: res=%+v err=%v", i, res, err)
+		}
+	}
+	if n := len(f.sub.pays); n != 1 {
+		t.Fatalf("invoice pay calls = %d, want exactly 1 on replay", n)
+	}
+}
+
+// Fail closed: an unpayable/absent first invoice refuses the save with
+// the payment-backend class — no fabricated success, no status drift.
+func TestSavePaymentMethodPayFailureNoAck(t *testing.T) {
+	for name, payErr := range map[string]error{
+		"no_invoice":  payments.ErrFirstInvoiceUnresolved,
+		"not_payable": payments.ErrInvoiceNotPayable,
+		"circuit":     payments.ErrCircuitOpen,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPaymentFixture()
+			createWizard(t, f.testFixture, "shell-pay-fail")
+			setPlan(t, f, "shell-pay-fail", "Pro")
+			setStatus(t, f, "shell-pay-fail", StatusWaitForPayment)
+			setSubscription(t, f, "shell-pay-fail", "sub_shell_4242")
+			f.sub.payErr = payErr
+			sess := boundSess(mustTenant(t, f, "shell-pay-fail").ID)
+			res, err := f.svc.SavePaymentMethod(context.Background(), sess, "shell-pay-fail", "pm_shell_003", "shell-fail-key")
+			if code, status := codeOf(err); code != CodePaymentBackendUnavailable || status != 503 {
+				t.Fatalf("code=%s status=%d, want payment_unavailable/503", code, status)
+			}
+			if res.Saved {
+				t.Fatal("Saved=true on a failed invoice pay — fabricated success")
+			}
+			if got := mustTenant(t, f, "shell-pay-fail").Status; got != StatusWaitForPayment {
+				t.Fatalf("status drifted to %q on a failed pay", got)
+			}
+		})
+	}
+}
+
+// The pay leg's key is derived from the caller key only — no pm id, no
+// landlord e-mail, no invoice reference — and stays a bounded opaque
+// string (the no-PII discipline at the service seam).
+func TestPayLegKeyCarriesNoPMIdOrInvoiceRef(t *testing.T) {
+	f := newPaymentFixture()
+	createWizard(t, f.testFixture, "shell-pay-no-pii")
+	setPlan(t, f, "shell-pay-no-pii", "Pro")
+	setSubscription(t, f, "shell-pay-no-pii", "sub_shell_4242")
+	sess := boundSess(mustTenant(t, f, "shell-pay-no-pii").ID)
+	if _, err := f.svc.SavePaymentMethod(context.Background(), sess, "shell-pay-no-pii", "pm_secret_4444", "caller-key-5555"); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	key := f.sub.pays[0].IdempotencyKey
+	for _, secret := range []string{"pm_secret_4444", "in_shell_4242", "admin@acme.test"} {
+		if strings.Contains(key, secret) {
+			t.Fatalf("pay key leaked %q", secret)
+		}
 	}
 }

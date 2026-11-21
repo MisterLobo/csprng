@@ -343,6 +343,25 @@ func (s *Service) SavePaymentMethod(ctx context.Context, sess *authz.BootstrapSe
 		}
 	}
 
+	// P0 ruling 2026-11-21 (verbatim): "/payment captures and settles
+	// first-bill Subscription" — pay the shell's already-open first
+	// invoice against the PM just attached, on the SAME platform ordinary
+	// account this port is bound to. Scope fence: the first-bill
+	// Subscription only; add-ons / cart-preview are a separate future gate.
+	//
+	// The adapter resolves the first Invoice via latest_invoice and NEVER
+	// persists the ref (ADR-027b D10). A distinct, stable key namespace
+	// keeps this charge separate from the attach/swap leg, so one save
+	// intent replay yields one charge. The verified pay result gates the
+	// Saved ack below: no verified paid state ⇒ no fabricated success.
+	if _, perr := s.Subscriptions.PaySubscriptionInvoice(ctx, payments.PaySubscriptionInvoiceRequest{
+		SubscriptionRef:  subAnchor,
+		PaymentMethodRef: pmID,
+		IdempotencyKey:   key + ":invoice_pay",
+	}); perr != nil {
+		return empty, paymentFireError(perr)
+	}
+
 	out := SavePaymentMethodResponse{Saved: true}
 	s.storeOutcome(ctx, op, key, 200, out)
 	return out, nil

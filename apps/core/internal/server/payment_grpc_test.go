@@ -84,6 +84,14 @@ func (p *stubSubscriptionPort) CreateUnactivatedSubscription(_ context.Context, 
 	}, nil
 }
 
+func (p *stubSubscriptionPort) PaySubscriptionInvoice(_ context.Context, req payments.PaySubscriptionInvoiceRequest) (payments.PaySubscriptionInvoiceResult, error) {
+	return payments.PaySubscriptionInvoiceResult{
+		SubscriptionRef: req.SubscriptionRef,
+		InvoiceRef:      "in_grpc_shell_4242",
+		Status:          payments.InvoicePaid,
+	}, nil
+}
+
 // paymentAssertionFx is a journey fixture wired for the tenant-admin
 // assertion path with stub payment seams injected.
 type paymentAssertionFx struct {

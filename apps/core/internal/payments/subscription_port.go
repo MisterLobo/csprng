@@ -85,6 +85,13 @@ type SubscriptionPort interface {
 	// charge, no entitlement. This is a distinct verb; CreateSubscription
 	// (the charged path) is never loosened to express a shell.
 	CreateUnactivatedSubscription(ctx context.Context, req CreateUnactivatedSubscriptionRequest) (CreateUnactivatedSubscriptionResult, error)
+	// PaySubscriptionInvoice resolves the anchored subscription's
+	// auto-created first Invoice through Stripe (latest_invoice expanded;
+	// the ref is NEVER persisted — ADR-027b D10) and pays it with the
+	// attached PM. The caller key rides request-level verbatim. A paid
+	// invoice on re-entry is a VERIFIED success no-op; a missing/unopen/
+	// unmapped invoice or an open circuit fails closed.
+	PaySubscriptionInvoice(ctx context.Context, req PaySubscriptionInvoiceRequest) (PaySubscriptionInvoiceResult, error)
 }
 
 // CreateSubscriptionRequest carries the customer ref, the opaque plan
@@ -167,6 +174,43 @@ type CreateUnactivatedSubscriptionResult struct {
 	SubscriptionRef string
 	Status          string
 	FirstInvoiceRef string
+}
+
+// Closed pay-leg invoice vocabulary. Only OPEN (pay it) and PAID (verified
+// success no-op) are decidable at this seam; every other provider value
+// fails closed (ErrInvoiceNotPayable).
+const (
+	InvoiceOpen = "open"
+	InvoicePaid = "paid"
+)
+
+// ErrFirstInvoiceUnresolved is returned when the anchored subscription
+// carries no first Invoice ref — the ruled three-artefact shell was not
+// produced, so there is nothing honest to pay.
+var ErrFirstInvoiceUnresolved = errors.New("payments: subscription carries no first invoice")
+
+// ErrInvoiceNotPayable is returned when the resolved first Invoice is in
+// no state this seam may pay or verify (draft/uncollectible/void/unknown,
+// or a pay call whose result did not verify as paid).
+var ErrInvoiceNotPayable = errors.New("payments: first invoice is not payable")
+
+// PaySubscriptionInvoiceRequest carries the subscription anchor (the
+// tenants.subscription_id ref), the PM ref just attached to the platform
+// customer, and the caller-minted key for the pay leg. There is NO invoice
+// ref by construction (ADR-027b D10): the adapter resolves it via Stripe.
+type PaySubscriptionInvoiceRequest struct {
+	SubscriptionRef  string
+	PaymentMethodRef string
+	IdempotencyKey   string
+}
+
+// PaySubscriptionInvoiceResult carries the opaque refs and the verified
+// closed-vocabulary status. InvoiceRef is for verification only — it is
+// never persisted (D10), never logged, never sent on the wire.
+type PaySubscriptionInvoiceResult struct {
+	SubscriptionRef string
+	InvoiceRef      string
+	Status          string
 }
 
 // StripeSubscriptionPort is the Stripe-backed SubscriptionPort — a
@@ -590,4 +634,116 @@ func (p *StripeSubscriptionPort) SubscriptionStatus(ctx context.Context, req Sub
 		return SubscriptionStatusResult{}, err
 	}
 	return SubscriptionStatusResult{SubscriptionRef: sub.ID, Status: status}, nil
+}
+
+// mapPayableInvoiceStatus maps the two decidable invoice states. Every
+// other provider value (draft/uncollectible/void/trialing/empty/…) is a
+// deterministic refusal — never a fabricated pay-leg status.
+func mapPayableInvoiceStatus(s string) (string, error) {
+	switch s {
+	case InvoiceOpen:
+		return InvoiceOpen, nil
+	case InvoicePaid:
+		return InvoicePaid, nil
+	default:
+		return "", ErrInvoiceNotPayable
+	}
+}
+
+// retrieveFirstInvoice resolves the anchored subscription's auto-created
+// first Invoice by expanding latest_invoice (D10 — the ref is never
+// persisted). 404 → ErrNotFound; open circuit → ErrCircuitOpen; anything
+// else → a body-free wrapped error. A missing ref is ErrFirstInvoiceUnresolved.
+func (p *StripeSubscriptionPort) retrieveFirstInvoice(ctx context.Context, subRef string) (*stripe.Invoice, error) {
+	var sub *stripe.Subscription
+	err := p.policy.do(ctx, "subscription_retrieve_for_invoice", func(callCtx context.Context) error {
+		params := &stripe.SubscriptionRetrieveParams{}
+		params.Params = p.apiParams("")
+		params.AddExpand("latest_invoice")
+		params.Context = callCtx
+		var e error
+		sub, e = p.client.V1Subscriptions.Retrieve(callCtx, subRef, params)
+		return e
+	})
+	if err != nil {
+		if errors.Is(err, ErrCircuitOpen) {
+			return nil, ErrCircuitOpen
+		}
+		if stripeNotFound(err) {
+			return nil, ErrNotFound
+		}
+		return nil, stripeCallError("retrieve subscription for first invoice", err)
+	}
+	if sub == nil || sub.LatestInvoice == nil || strings.TrimSpace(sub.LatestInvoice.ID) == "" {
+		return nil, ErrFirstInvoiceUnresolved
+	}
+	return sub.LatestInvoice, nil
+}
+
+// PaySubscriptionInvoice pays the shell's already-open first Invoice
+// against the PM just attached, on this port's own account (the platform
+// ordinary account at the composition root). Sequence:
+//  1. retrieve the anchored subscription with latest_invoice expanded;
+//  2. verify the resolved invoice state — PAID is a verified success
+//     no-op (idempotent re-entry); OPEN proceeds; anything else fails
+//     closed;
+//  3. V1Invoices.Pay(invoiceID, {payment_method: pm, off_session: true})
+//     with the caller key at REQUEST level (never metadata), under the
+//     same resilience policy;
+//  4. verify the pay result is PAID before reporting success — a pay
+//     call that did not verify as paid is a deterministic refusal.
+//
+// The invoice ref is resolved here, never persisted or logged (D10).
+func (p *StripeSubscriptionPort) PaySubscriptionInvoice(ctx context.Context, req PaySubscriptionInvoiceRequest) (PaySubscriptionInvoiceResult, error) {
+	if err := RejectPAN(req.SubscriptionRef, req.PaymentMethodRef, req.IdempotencyKey); err != nil {
+		return PaySubscriptionInvoiceResult{}, err
+	}
+	subRef := strings.TrimSpace(req.SubscriptionRef)
+	pm := strings.TrimSpace(req.PaymentMethodRef)
+	if subRef == "" || pm == "" {
+		return PaySubscriptionInvoiceResult{}, errors.New("payments: missing subscription or payment method ref")
+	}
+
+	inv, err := p.retrieveFirstInvoice(ctx, subRef)
+	if err != nil {
+		return PaySubscriptionInvoiceResult{}, err
+	}
+	state, err := mapPayableInvoiceStatus(string(inv.Status))
+	if err != nil {
+		return PaySubscriptionInvoiceResult{}, err
+	}
+	if state == InvoicePaid {
+		// Re-entry after a successful pay: the invoice is verified paid
+		// on the anchored subscription — a success no-op, no second charge.
+		return PaySubscriptionInvoiceResult{SubscriptionRef: subRef, InvoiceRef: inv.ID, Status: InvoicePaid}, nil
+	}
+
+	pp := &stripe.InvoicePayParams{
+		PaymentMethod: stripe.String(pm),
+		OffSession:    stripe.Bool(true),
+	}
+	pp.Params = p.apiParams(req.IdempotencyKey)
+	var paid *stripe.Invoice
+	err = p.policy.do(ctx, "first_invoice_pay", func(callCtx context.Context) error {
+		pp.Context = callCtx
+		var e error
+		paid, e = p.client.V1Invoices.Pay(callCtx, inv.ID, pp)
+		return e
+	})
+	if err != nil {
+		if errors.Is(err, ErrCircuitOpen) {
+			return PaySubscriptionInvoiceResult{}, ErrCircuitOpen
+		}
+		if stripeNotFound(err) {
+			return PaySubscriptionInvoiceResult{}, ErrNotFound
+		}
+		return PaySubscriptionInvoiceResult{}, stripeCallError("pay first invoice", err)
+	}
+	paidState, err := mapPayableInvoiceStatus(string(paid.Status))
+	if err != nil || paidState != InvoicePaid {
+		// Never fabricate success: a pay call that did not verify as
+		// paid is a deterministic refusal, not a reported charge.
+		return PaySubscriptionInvoiceResult{}, ErrInvoiceNotPayable
+	}
+	return PaySubscriptionInvoiceResult{SubscriptionRef: subRef, InvoiceRef: paid.ID, Status: InvoicePaid}, nil
 }
