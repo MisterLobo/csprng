@@ -23,6 +23,7 @@ import (
 	workflowpb "go.temporal.io/api/workflow/v1"
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 )
 
@@ -179,10 +180,12 @@ func TestWorkerRegistration(t *testing.T) {
 
 	// Failure leg: first infra step fails (after the pinned 3 attempts),
 	// the body stops, and the SAME final settle carrier still fires —
-	// this is the silent-wedge class AC24 exists to catch.
+	// this is the silent-wedge class AC24 exists to catch. TKT-378: the
+	// wrapper now also fails the workflow execution (non-nil error) so the
+	// run is terminal FAILED and the retry can re-enter under the same ID.
 	failRec := &recordedCalls{stepErr: errors.New("infra down")}
 	failed, err := runProvisioningFixture(t, newRecordingActivities(failRec), ProvisionEnvelope{TenantID: testTenantID})
-	require.NoError(t, err)
+	require.Error(t, err, "failed provisioning must end FAILED, not COMPLETED (TKT-378)")
 	require.False(t, failed.Succeeded)
 	require.Len(t, failRec.settles, 1)
 	require.False(t, failRec.settles[0].Succeeded)
@@ -453,4 +456,57 @@ func TestCarrierFailClosed(t *testing.T) {
 	require.Error(t, err)
 	_, err = NewTemporalCarrier(&stubTemporalClient{}, TemporalWorkflowConfig{}, OnboardingTaskQueue)
 	require.Error(t, err)
+}
+
+// ---------------------------------------------------------------------------
+// TKT-378 — a failed provisioning run is a terminal FAILED execution, not a
+// COMPLETED result with Succeeded:false. ALLOW_DUPLICATE_FAILED_ONLY only
+// re-enters the same workflowID after terminal FAILED, so recording success
+// permanently wedges the retry edge (ADR-049 D2 row 5 / TKT-368a :149).
+// ---------------------------------------------------------------------------
+
+// TestFailedProvisionWorkflowIsFailed is AC1 + AC5: a failed infra step makes
+// the wrapper return a non-nil, non-retryable ApplicationError carrying only
+// mask-only failure vocabulary (no step error text / PII). AC3: the settle
+// activity still runs on the failed leg and records the failed row class.
+func TestFailedProvisionWorkflowIsFailed(t *testing.T) {
+	const stepErrText = "infra down: slug=acme-corp-founder detail"
+	failRec := &recordedCalls{stepErr: errors.New(stepErrText)}
+	_, err := runProvisioningFixture(t, newRecordingActivities(failRec), ProvisionEnvelope{TenantID: testTenantID})
+	require.Error(t, err, "a failed run must return a workflow error so Temporal marks it FAILED")
+	require.Contains(t, err.Error(), "provisioning_failed", "error must carry mask-only failure vocabulary")
+	require.NotContains(t, err.Error(), stepErrText, "no step error text / PII in the workflow failure")
+	require.NotContains(t, err.Error(), "acme-corp-founder", "no slug/PII in the workflow failure")
+
+	var appErr *temporal.ApplicationError
+	require.ErrorAs(t, err, &appErr, "failure must be a typed Temporal ApplicationError")
+	require.Equal(t, provisioningFailureErrorType, appErr.Type())
+	require.True(t, appErr.NonRetryable(), "activities already retried per policy; do not retry the whole workflow")
+
+	require.Len(t, failRec.settles, 1)
+	require.False(t, failRec.settles[0].Succeeded)
+	require.Equal(t, "provisioning_failed", failRec.settles[0].FailureReason)
+}
+
+// TestFailedRunReusePolicyPin is AC2's hermetic half: the retry of a failed
+// provisioning run starts under the same workflowID with
+// ALLOW_DUPLICATE_FAILED_ONLY — the policy under which the server creates a
+// fresh run (distinct runID) after a terminal FAILED execution. The in-memory
+// testsuite and stub client have no workflowID-dedup notion, so the
+// distinct-runID observation is the live-venue bar recorded in TKT-378
+// ## Verification.
+func TestFailedRunReusePolicyPin(t *testing.T) {
+	c := &stubTemporalClient{}
+	exec, err := NewTemporalWorkflowExecutor(c, stubConfig())
+	require.NoError(t, err)
+	first, err := exec.Start(context.Background(), ProvisionWorkflowInput{TenantID: testTenantID, Slug: "acme"})
+	require.NoError(t, err)
+	second, err := exec.Start(context.Background(), ProvisionWorkflowInput{TenantID: testTenantID, Slug: "acme"})
+	require.NoError(t, err)
+	require.Equal(t, WorkflowIDForTenant(testTenantID), first.WorkflowID)
+	require.Equal(t, first.WorkflowID, second.WorkflowID)
+	require.Len(t, c.calls, 2)
+	for _, call := range c.calls {
+		require.Equal(t, enums.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE_FAILED_ONLY, call.Options.WorkflowIDReusePolicy)
+	}
 }

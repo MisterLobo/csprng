@@ -253,8 +253,27 @@ func ProvisioningWorkflow(ctx workflow.Context, in ProvisionEnvelope) (WorkflowR
 	}).Get(settleCtx, nil); err != nil {
 		return res, fmt.Errorf("journey: final settle: %w", err)
 	}
+	// TKT-378: a failed business result must be a terminal FAILED execution,
+	// not COMPLETED-with-Succeeded:false. The reuse policy
+	// (ALLOW_DUPLICATE_FAILED_ONLY) only re-enters after terminal failure —
+	// recording success makes the retry a permanent no-op. The message is
+	// mask-only vocabulary (AC5/AC9: no step error text or PII). NonRetryable
+	// keeps the whole workflow from being retried on top of the per-activity
+	// retries already applied by TemporalActivityOptions.
+	if !res.Succeeded {
+		return res, temporal.NewApplicationErrorWithOptions(
+			"journey: provisioning run failed ("+settleFailureVocabulary(res)+")",
+			provisioningFailureErrorType,
+			temporal.ApplicationErrorOptions{NonRetryable: true},
+		)
+	}
 	return res, nil
 }
+
+// provisioningFailureErrorType is the stable ApplicationError type carried by
+// a failed provisioning run (TKT-378). It is closed vocabulary: no PII, no
+// tenant data, no step error text.
+const provisioningFailureErrorType = "ProvisioningFailed"
 
 // settleFailureVocabulary reduces a failed WorkflowResult to a mask-only code
 // (never the error text) for the settle activity's audit row.

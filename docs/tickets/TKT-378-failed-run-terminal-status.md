@@ -61,12 +61,37 @@ When a provisioning step fails, the Temporal workflow execution ends in status *
 
 Record: `temporal workflow describe` showing a deliberately-failed run in status FAILED, and a subsequent retry producing a new runID (live venue, env-gated). Foreign dirty paths are NOT yours — do not stage/revert.
 
+### Fix landed (production change)
+
+- `apps/core/internal/journey/temporal_workflow.go:257-268` — `ProvisioningWorkflow`, after the unchanged `SettleTenant` activity, now returns a non-nil, non-retryable `ProvisioningFailed` ApplicationError when `!res.Succeeded`; message = `"journey: provisioning run failed (" + settleFailureVocabulary(res) + ")"`. Settle still runs first and still settles the row `provisioning_failed` (AC3). No other production file changed; `LifecycleWorkflow` deliberately untouched (decision log above).
+
+### Static gates (all exit 0, no output), from `apps/core`
+
+- `go build ./...` → 0; `go vet ./...` → 0; `go tool staticcheck -checks SA1019 ./internal/journey/...` → 0; `go build -tags devfake ./...` → 0; `gofmt -l` on both touched Go files → empty.
+
+### Tests
+
+- AC1 bar: `go test ./internal/journey/ -run '^TestFailedProvisionWorkflowIsFailed$' -count=1 -v` → `--- PASS`. Asserts non-nil error, typed `*temporal.ApplicationError`, `Type()=="ProvisioningFailed"`, `NonRetryable()==true`, mask code `provisioning_failed` present, injected step text / slug absent, settle fired with `Succeeded:false` and `FailureReason=="provisioning_failed"`.
+- AC2 hermetic half: `TestFailedRunReusePolicyPin` PASS — same `WorkflowIDForTenant` on both Starts with `ALLOW_DUPLICATE_FAILED_ONLY`. (The in-memory testsuite/stub have no workflowID-dedup notion; the distinct-runID observation is the live bar below.)
+- AC4/AC6 regression set: 40/40 named fixtures PASS in one scoped `-run` (13 368a + 26 368g/retry/dedup/idempotency + 2 TKT-378); `TestTemporalNamespaceSeam` (config) PASS. Existing `TestWorkerRegistration` success leg still COMPLETED/`Succeeded:true`/dedups; its failure leg now asserts the workflow error.
+- Full `go test ./internal/journey/ -count=1` → RC=1 on the **pre-existing/foreign** `codeOf(nil)` panic family (`TestCreatePaymentSetupIntentBackendAbsent503`, `payment_test.go:250` via `service_test.go:122`) — disclosed, not attributable to this ticket, excluded by the `-run` selection; `payment.go`/`service.go` untouched by this lane. Discriminant + venue-gated DB failures likewise pre-existing/foreign.
+
+### Live venue (127.0.0.1:7233, `csprng-onboarding`) — AC2 evidence
+
+Isolated ephemeral worker on a **distinct task queue** `tkt378-verify-…` (shared `TenantProvisioning` worker untouched), fresh tenant `378aaaa0-0000-4000-8000-495862042050`, first infra step fails via injected fake (settle fake succeeds), worker stopped after the run. Protected rows `c03f9bc3-…` / `ab0eb9c6-…` untouched.
+
+- `temporal workflow describe --namespace csprng-onboarding --workflow-id tenant-provision-378aaaa0-0000-4000-8000-495862042050 --run-id 73065b63-f92b-4733-b2e6-54c1ab509283` → `Status FAILED`, `Failure Message: journey: provisioning run failed (provisioning_failed)` (no PII; `DO-NOT-LEAK` scan count 0). SDK error: `type: ProvisioningFailed, retryable: false`.
+- Retry, same workflowID + `ALLOW_DUPLICATE_FAILED_ONLY` → new runID `4f3a6a1d-e311-4207-9cd2-8ec7d22a12a7` (distinct from `73065b63-…`) — terminal FAILED re-enters; the COMPLETED-with-failure-result wedge is gone.
+- Pre-existing `tenant-provision-ab0eb9c6-…` still `Completed`, `c03f9bc3-…` untouched — historical artifacts of the old binary; operator action, out of scope.
+
 ## Decision log (reasoning required)
 
 | Date | Decision | Reasoning | Alternatives rejected |
 | ---- | -------- | --------- | --------------------- |
 | 2026-11-21 | Return a workflow error on failed result so Temporal marks FAILED | ADR-049 D2 row 5 and TKT-368a `:149` pin re-entry on terminal FAILED; COMPLETED-with-failure-result is a terminal success to Temporal and permanently blocks retry. Failing the run honors the existing dedup contract with a one-line semantic fix. | Deleting workflow history manually (unacceptable in prod — no self-healing); changing IDReusePolicy to ALLOW_DUPLICATE (would allow duplicate successful runs, break exactly-once); changing the ID scheme (large redesign; TKT-375 just fixed it). |
 | 2026-11-21 | P0 | Any transient provisioning failure in prod produces an unrecoverable row. | Lower priority (prod cannot self-heal). |
+| 2026-11-21 | Use `temporal.NewApplicationErrorWithOptions` with error type `ProvisioningFailed`, `NonRetryable: true`, and a message built only from `settleFailureVocabulary(res)` | The SDK v1.49.0 `NewApplicationError(message, errType, details...)` signature has no retryable bool — the non-retryable flag lives in `ApplicationErrorOptions`, and the typed `errType` gives the failure a stable, PII-free identity the tests can assert. Returning it from `ProvisioningWorkflow` marks the run FAILED (the reuse contract) while `NonRetryable: true` avoids retrying the whole workflow on top of the already-applied per-activity retry policy. The message uses only the closed mask code `provisioning_failed`, never `StepResult.Error` (which can carry step text / PII). | Plain `fmt.Errorf` (loses typed identity and explicit non-retryable pin); `NewApplicationError` (retryable-by-default; wrong SDK signature for the flag); embedding `res.Steps[i].Error` in the message (PII leak, AC5/AC9). |
+| 2026-11-21 | Do NOT change `LifecycleWorkflow` (`:281-294`); only `ProvisioningWorkflow` gains the terminal-failure error | The refused-terminal-class wedge is specific to the provisioning retry edge (ADR-049 D2 row 5 / TKT-368a `:149`): those reuse policies allow re-entry only after a *failed* run. `LifecycleWorkflow` already returns a non-nil error on every failure leg (empty envelope, apply-activity error, empty terminal envelope at `:283/:288/:291`), so its executions are already terminal FAILED and need no change. Touching it would be a drive-by outside a narrow bugfix. | Adding a redundant failure wrapper to `LifecycleWorkflow` (no behavior change, widens the fix); changing the shared reuse policy (TKT-368a pinned contract, out of scope). |
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
