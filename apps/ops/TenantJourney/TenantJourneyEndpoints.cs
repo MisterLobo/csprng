@@ -136,7 +136,7 @@ public static class TenantJourneyEndpoints
 
     // -- context / envelope helpers (frozen controller ports) -----------------
 
-    private static ForwardContext Context(HttpContext context, string? idempotencyKey)
+    private static ForwardContext Context(HttpContext context, string? idempotencyKey, int deadlineMs = TenantJourneyService.ForwardDeadlineMs)
     {
         // context(): requestIdHeader?.trim() || randomUUID() (frozen controller).
         var requestId = context.Request.Headers["x-request-id"].ToString().Trim();
@@ -161,7 +161,7 @@ public static class TenantJourneyEndpoints
             requestId,
             caller,
             idempotencyKey,
-            TenantJourneyService.ForwardDeadlineMs,
+            deadlineMs,
             assertion);
     }
 
@@ -563,7 +563,7 @@ public static class TenantJourneyEndpoints
         IAdminJourneyAuditSink audit,
         AdminEdgeOptions edgeOptions)
     {
-        var ctx = Context(context, Header(context, "idempotency-key"));
+        var ctx = Context(context, Header(context, "idempotency-key"), TenantJourneyService.SavePaymentMethodDeadlineMs);
         var slugFailure = TenantJourneyValidators.ValidateSlugParam(slug);
         if (slugFailure is not null)
         {

@@ -897,6 +897,41 @@ public sealed class TenantJourneyContract : IClassFixture<WebApplicationFactory<
         Console.WriteLine($"Passed {nameof(SavePaymentMethod_TenantAdminInWindow_200_Ack_AndPmidNeverEchoed)}");
     }
 
+    // TKT-316g P0 (2026-11-21): SavePaymentMethod is the single endpoint whose
+    // core path makes four sequential Stripe legs (get-or-create customer,
+    // attach PM, subscription attach/swap, invoice pay); it alone gets the
+    // longer forward deadline. Every other forward — including setup-intent —
+    // keeps the generic 5s deadline. Assert on the forwarded ForwardContext so
+    // the end-to-end contract is graded, not a private helper.
+    [Fact]
+    public async Task PaymentForward_Deadline_SaveMethodOnlyExtended()
+    {
+        var session = TenantSession("acme");
+        using var client = CreateEdgeClient();
+
+        var setup = WithTenantSession(
+            CreateRequest(HttpMethod.Post, "/v1/tenants/acme/payment/setup-intent", TenantHost),
+            session,
+            TenantHost);
+        setup.Headers.TryAddWithoutValidation("Idempotency-Key", "idem-deadline-setup");
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(setup)).StatusCode);
+
+        var save = WithTenantSession(
+            CreateRequest(HttpMethod.Post, "/v1/tenants/acme/payment/save-method", TenantHost),
+            session,
+            TenantHost);
+        save.Content = Json(new { payment_method_id = "pm_test_deadline_opaque" });
+        save.Headers.TryAddWithoutValidation("Idempotency-Key", "idem-deadline-save");
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(save)).StatusCode);
+
+        var setupCall = Assert.Single(_stub.Calls, c => c.Method == "CreatePaymentSetupIntent");
+        var saveCall = Assert.Single(_stub.Calls, c => c.Method == "SavePaymentMethod");
+        Assert.Equal(TenantJourneyService.ForwardDeadlineMs, setupCall.Ctx.DeadlineMs);
+        Assert.Equal(TenantJourneyService.SavePaymentMethodDeadlineMs, saveCall.Ctx.DeadlineMs);
+        Assert.True(TenantJourneyService.SavePaymentMethodDeadlineMs > TenantJourneyService.ForwardDeadlineMs);
+        Console.WriteLine($"Passed {nameof(PaymentForward_Deadline_SaveMethodOnlyExtended)}");
+    }
+
     // TKT-316g: the accepted two-phase lifecycle (ADR-011a D11 / ADR-049 /
     // ADR-027b) puts the first-admin card step at waiting_for_payment,
     // reached from pending_accept on invite accept. Both payment-owing

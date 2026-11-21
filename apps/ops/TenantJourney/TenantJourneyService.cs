@@ -152,6 +152,19 @@ public sealed class TenantJourneyService
     public const int ForwardDeadlineMs = 5000;
 
     /// <summary>
+    /// Forward deadline for SavePaymentMethod alone (TKT-316g, 2026-11-21 P0).
+    /// Save is the one endpoint whose core path makes FOUR sequential Stripe
+    /// calls — get-or-create customer, attach PaymentMethod,
+    /// UpdateSubscriptionPlan/CreateSubscription, then PaySubscriptionInvoice —
+    /// each individually capped at 10s but shrunk to the parent forward deadline.
+    /// Under the generic 5s parent the context is exhausted before the fourth
+    /// (invoice-pay) leg, which then fails `context canceled` → payment_unavailable.
+    /// 30s clears four worst-case legs with headroom while still bounding the
+    /// caller's wait; every other forward keeps <see cref="ForwardDeadlineMs"/>.
+    /// </summary>
+    public const int SavePaymentMethodDeadlineMs = 30000;
+
+    /// <summary>
     /// The generic 404-style denial body (TKT-352a / ADR-041 D3): pinned
     /// literal, UTF-8, no BOM, byte-identical at every emitter (the
     /// handler-compare site pre-forward and the <see cref="MapError(string, ForwardContext, JourneyBackendError, DateTime)"/>
