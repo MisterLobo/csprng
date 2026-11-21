@@ -352,6 +352,11 @@ func TestSubscriptionStatusClosedVocabulary(t *testing.T) {
 			if res.Status != status {
 				t.Fatalf("status = %q, want %q", res.Status, status)
 			}
+			// The canonical Customer is resolved from the retrieve and
+			// surfaced on the result (TKT-316g, 2026-11-21).
+			if res.CustomerRef != "cus_1" {
+				t.Fatalf("CustomerRef = %q, want the subscription's customer cus_1", res.CustomerRef)
+			}
 		})
 	}
 	// Unknown provider states are deterministic errors — never a fabricated port status.
@@ -371,6 +376,39 @@ func TestSubscriptionStatusClosedVocabulary(t *testing.T) {
 			_, err = port.SubscriptionStatus(ctx, SubscriptionStatusRequest{SubscriptionRef: "sub_0002"})
 			if err == nil {
 				t.Fatalf("unknown provider status %q must deterministically error", status)
+			}
+		})
+	}
+}
+
+// The retrieve expands `customer` to the Customer OBJECT; a nil/blank
+// expanded object is a deterministic refusal, never a fabricated ref and
+// never a re-search by tenant metadata (TKT-316g, 2026-11-21).
+func TestSubscriptionStatusRequiresExpandedCustomer(t *testing.T) {
+	ctx := context.Background()
+	for name, body := range map[string]string{
+		"null_customer":   `{"id":"sub_no_cus","object":"subscription","customer":null,"status":"active"}`,
+		"blank_customer":  `{"id":"sub_no_cus","object":"subscription","customer":"","status":"active"}`,
+		"absent_customer": `{"id":"sub_no_cus","object":"subscription","status":"active"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, hc := stubClient(t, func(r recordedRequest) stubResponse {
+				if r.Method == "GET" && r.Path == "/v1/subscriptions/sub_no_cus" {
+					return stubResponse{status: 200, body: body}
+				}
+				return stubResponse{status: 500, body: stripeErrBody("api_error", "unexpected")}
+			})
+			acct, err := NewAccount(Credentials{APIKey: tenantAPIKey, WebhookSecret: tenantSecret, AccountRef: tenantAcctRef, HTTPClient: hc})
+			if err != nil {
+				t.Fatal(err)
+			}
+			port, err := NewSubscriptionPort(acct)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = port.SubscriptionStatus(ctx, SubscriptionStatusRequest{SubscriptionRef: "sub_no_cus"})
+			if !errors.Is(err, ErrSubscriptionCustomerUnresolved) {
+				t.Fatalf("missing expanded Customer: err=%v, want ErrSubscriptionCustomerUnresolved", err)
 			}
 		})
 	}

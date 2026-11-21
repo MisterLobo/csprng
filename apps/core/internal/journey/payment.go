@@ -209,10 +209,40 @@ func paymentRefSelection(t *Tenant) (string, bool) {
 	return s, true
 }
 
+// canonicalCustomerRef is the SINGLE source for the platform Customer on
+// every payment path (TKT-316g, 2026-11-21 live-Stripe correction). No
+// Customer ref is persisted anywhere in the DB, and GetOrCreateCustomer
+// re-searches Stripe by metadata['tenant_id'] on each call; Stripe Customer
+// Search is eventually consistent and may resolve a pre-existing Customer,
+// so the subscription + invoice landed on one Customer while the payment
+// SetupIntent/Elements/PM landed on another (invoice.pay 400: "customer
+// does not have a payment method with the ID …"). The subscription ref IS
+// canonical and persisted on tenants.subscription_id, so the Customer is
+// derived from that anchor via one SubscriptionStatus read. Fails closed
+// — no fabricated success — when the anchor, port or customer ref is
+// absent. The ref is an opaque Stripe id used internally only: never
+// logged, never on the wire, no PII in errors.
+func (s *Service) canonicalCustomerRef(ctx context.Context, t *Tenant) (string, error) {
+	subRef, hasSub := paymentRefSelection(t)
+	if !hasSub || s.Subscriptions == nil {
+		return "", paymentBackendUnavailable("")
+	}
+	st, err := s.Subscriptions.SubscriptionStatus(ctx, payments.SubscriptionStatusRequest{SubscriptionRef: subRef})
+	if err != nil {
+		return "", paymentBackendUnavailable("")
+	}
+	ref := strings.TrimSpace(st.CustomerRef)
+	if ref == "" {
+		return "", paymentBackendUnavailable("")
+	}
+	return ref, nil
+}
+
 // CreatePaymentSetupIntent mints the SetupIntent the browser confirms
-// against the tenant-anchored platform customer (get-or-create, keyed
-// to the canonical tenants.id; a D5 retry never double-creates the
-// customer). The client secret is returned and never logged.
+// against the subscription-anchored canonical platform customer
+// (TKT-316g, 2026-11-21): the Customer is derived from the tenant's
+// anchored subscription, never re-searched by tenant metadata. The client
+// secret is returned and never logged.
 func (s *Service) CreatePaymentSetupIntent(ctx context.Context, sess *authz.BootstrapSession, slug, idemKey string) (PaymentSetupIntentResponse, error) {
 	var empty PaymentSetupIntentResponse
 	t, err := s.paymentSession(ctx, sess, slug)
@@ -234,15 +264,12 @@ func (s *Service) CreatePaymentSetupIntent(ctx context.Context, sess *authz.Boot
 	if s.Payment == nil {
 		return empty, paymentBackendUnavailable("")
 	}
-	cust, err := s.Payment.GetOrCreateCustomer(ctx, payments.GetOrCreateCustomerRequest{
-		TenantID:       t.ID,
-		IdempotencyKey: key,
-	})
+	custRef, err := s.canonicalCustomerRef(ctx, t)
 	if err != nil {
-		return empty, paymentBackendUnavailable("")
+		return empty, err
 	}
 	si, err := s.Payment.CreateSetupIntent(ctx, payments.CreateSetupIntentRequest{
-		CustomerRef:    cust.CustomerRef,
+		CustomerRef:    custRef,
 		IdempotencyKey: key,
 	})
 	if err != nil {
@@ -298,19 +325,16 @@ func (s *Service) SavePaymentMethod(ctx context.Context, sess *authz.BootstrapSe
 	// setup_future_usage, so confirming the SetupIntent does NOT attach the
 	// PM to that Customer; Stripe's V1Invoices.Pay then refuses with
 	// invalid_request_error ("The payment method must be attached to the
-	// customer" — param payment_method). The customer is therefore resolved
-	// and the PM explicitly attached here, before the row write, the
-	// subscription fire and the invoice pay. The pre-confirm
-	// UpdateCustomerDetails RPC is separate and unchanged.
-	cust, err := s.Payment.GetOrCreateCustomer(ctx, payments.GetOrCreateCustomerRequest{
-		TenantID:       t.ID,
-		IdempotencyKey: requestKey(key, "customers"),
-	})
+	// customer" — param payment_method). The canonical Customer is therefore
+	// derived from the anchored subscription and the PM explicitly attached
+	// here, before the row write, the subscription fire and the invoice pay.
+	// The pre-confirm UpdateCustomerDetails RPC is separate and unchanged.
+	custRef, err := s.canonicalCustomerRef(ctx, t)
 	if err != nil {
-		return empty, paymentBackendUnavailable("")
+		return empty, err
 	}
 	if _, err := s.Payment.SavePaymentMethod(ctx, payments.SavePaymentMethodRequest{
-		CustomerRef:      cust.CustomerRef,
+		CustomerRef:      custRef,
 		PaymentMethodRef: pmID,
 		IdempotencyKey:   requestKey(key, "payment_methods"),
 	}); err != nil {
@@ -349,8 +373,14 @@ func (s *Service) SavePaymentMethod(ctx context.Context, sess *authz.BootstrapSe
 		}
 		subAnchor = res.SubscriptionRef
 	} else {
+		// Legacy create fallback: canonicalCustomerRef requires the
+		// subscription anchor, so with the anchored-only resolution above
+		// this branch is unreachable in practice (no anchor ⇒ fail closed).
+		// It keeps its current behavior — a CreateSubscription on the same
+		// canonical customer ref that the attach just used, with the new
+		// anchor persisted below — should a caller ever reach it.
 		res, cerr := s.Subscriptions.CreateSubscription(ctx, payments.CreateSubscriptionRequest{
-			CustomerRef:      cust.CustomerRef,
+			CustomerRef:      custRef,
 			PlanKey:          t.Plan,
 			PaymentMethodRef: pmID,
 			IdempotencyKey:   requestKey(key, "subscriptions"),
@@ -405,11 +435,12 @@ func (s *Service) SavePaymentMethod(ctx context.Context, sess *authz.BootstrapSe
 // it with the OPAQUE ctoken_…-class ref BEFORE confirmSetup consumes the
 // single-use token, so Stripe's live token still carries the billing
 // name/email the FA user entered on the Payment Element. The SAME
-// founder-minted platform Customer (D8) is resolved via
-// GetOrCreateCustomer and updated by the port. No PII crosses our wire:
-// only opaque refs; name/email are read from Stripe in memory and never
-// logged, echoed, audited or persisted. Same window binding and replay
-// discipline as the other payment RPCs; fail closed on every error.
+// canonical platform Customer (D8) — derived from the anchored
+// subscription, never re-searched by tenant metadata (TKT-316g) — is
+// updated by the port. No PII crosses our wire: only opaque refs;
+// name/email are read from Stripe in memory and never logged, echoed,
+// audited or persisted. Same window binding and replay discipline as the
+// other payment RPCs; fail closed on every error.
 func (s *Service) UpdateCustomerDetails(ctx context.Context, sess *authz.BootstrapSession, slug, confirmationTokenID, idemKey string) (UpdateCustomerDetailsResponse, error) {
 	var empty UpdateCustomerDetailsResponse
 	t, err := s.paymentSession(ctx, sess, slug)
@@ -435,15 +466,12 @@ func (s *Service) UpdateCustomerDetails(ctx context.Context, sess *authz.Bootstr
 		return empty, paymentBackendUnavailable("")
 	}
 
-	cust, err := s.Payment.GetOrCreateCustomer(ctx, payments.GetOrCreateCustomerRequest{
-		TenantID:       t.ID,
-		IdempotencyKey: key + ":customers",
-	})
+	custRef, err := s.canonicalCustomerRef(ctx, t)
 	if err != nil {
-		return empty, paymentBackendUnavailable("")
+		return empty, err
 	}
 	if _, err := s.Payment.UpdateCustomerDetailsFromConfirmationToken(ctx, payments.UpdateCustomerDetailsRequest{
-		CustomerRef:          cust.CustomerRef,
+		CustomerRef:          custRef,
 		ConfirmationTokenRef: tokenID,
 		IdempotencyKey:       key + ":customer_details",
 	}); err != nil {

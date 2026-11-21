@@ -97,6 +97,10 @@ type stubSubscriptionPort struct {
 	unactivatedRef     string
 	firstInvoiceRef    string
 	omitFirstInvoice   bool
+	statusCalls        []payments.SubscriptionStatusRequest
+	statusErr          error
+	statusCustomerRef  string // canonical customer on the subscription (default cus_sub_4242)
+	omitCustomerRef    bool   // simulate a subscription with no customer ref
 	callOrder          *[]string
 }
 
@@ -128,8 +132,22 @@ func (p *stubSubscriptionPort) CancelSubscription(_ context.Context, _ payments.
 	return payments.CancelSubscriptionResult{SubscriptionRef: "sub_test_4242", Status: "canceled"}, nil
 }
 
-func (p *stubSubscriptionPort) SubscriptionStatus(_ context.Context, _ payments.SubscriptionStatusRequest) (payments.SubscriptionStatusResult, error) {
-	return payments.SubscriptionStatusResult{SubscriptionRef: "sub_test_4242", Status: "active"}, nil
+func (p *stubSubscriptionPort) SubscriptionStatus(_ context.Context, req payments.SubscriptionStatusRequest) (payments.SubscriptionStatusResult, error) {
+	p.statusCalls = append(p.statusCalls, req)
+	p.record("status")
+	if p.statusErr != nil {
+		return payments.SubscriptionStatusResult{}, p.statusErr
+	}
+	ref := p.statusCustomerRef
+	if ref == "" && !p.omitCustomerRef {
+		// Distinct from the credentialing stub's cus_test_4242 so a
+		// re-searched customer can never satisfy the canonical assertions.
+		ref = "cus_sub_4242"
+	}
+	if p.omitCustomerRef {
+		ref = ""
+	}
+	return payments.SubscriptionStatusResult{SubscriptionRef: req.SubscriptionRef, Status: "active", CustomerRef: ref}, nil
 }
 
 func (p *stubSubscriptionPort) CreateUnactivatedSubscription(_ context.Context, req payments.CreateUnactivatedSubscriptionRequest) (payments.CreateUnactivatedSubscriptionResult, error) {
@@ -259,6 +277,7 @@ func TestCreatePaymentSetupIntentProvisioningWindowAdmitted(t *testing.T) {
 	f := newPaymentFixture()
 	createWizard(t, f.testFixture, "prov-window")
 	setStatus(t, f, "prov-window", StatusProvisioning)
+	setSubscription(t, f, "prov-window", "sub_window_4242")
 	sess := boundSess(mustTenant(t, f, "prov-window").ID)
 	res, err := f.svc.CreatePaymentSetupIntent(context.Background(), sess, "prov-window", "key-2")
 	if err != nil {
@@ -301,6 +320,7 @@ func TestCreatePaymentSetupIntentPaymentOwingStagesAdmitted(t *testing.T) {
 			f := newPaymentFixture()
 			createWizard(t, f.testFixture, slug)
 			setStatus(t, f, slug, status)
+			setSubscription(t, f, slug, "sub_pay_window_4242")
 			sess := boundSess(mustTenant(t, f, slug).ID)
 			res, err := f.svc.CreatePaymentSetupIntent(context.Background(), sess, slug, "key-pay-window")
 			if err != nil {
@@ -412,14 +432,15 @@ func TestSavePaymentMethodHappyPathMaskOnlyProjection(t *testing.T) {
 	if len(f.sub.creates) != 0 {
 		t.Fatalf("unexpected second create: %+v", f.sub.creates)
 	}
-	// Live-Stripe correction: the customer is resolved and the PM attached
-	// before the fire — invoice.pay refuses an unattached PM.
-	if len(f.pay.getOrCreateCalls) != 1 || len(f.pay.saves) != 1 {
-		t.Fatalf("get-or-create=%d attach=%d, want 1/1",
-			len(f.pay.getOrCreateCalls), len(f.pay.saves))
+	// Live-Stripe correction: the canonical customer (from the anchored
+	// subscription) is resolved and the PM attached before the fire —
+	// invoice.pay refuses an unattached PM. ZERO get-or-create calls.
+	if len(f.pay.getOrCreateCalls) != 0 || len(f.pay.saves) != 1 || len(f.sub.statusCalls) != 1 {
+		t.Fatalf("get-or-create=%d attach=%d status=%d, want 0/1/1",
+			len(f.pay.getOrCreateCalls), len(f.pay.saves), len(f.sub.statusCalls))
 	}
-	if a := f.pay.saves[0]; a.CustomerRef != "cus_test_4242" || a.PaymentMethodRef != "pm_card_001" {
-		t.Fatalf("attach request = %+v", a)
+	if a := f.pay.saves[0]; a.CustomerRef != "cus_sub_4242" || a.PaymentMethodRef != "pm_card_001" {
+		t.Fatalf("attach request = %+v, want the subscription's customer", a)
 	}
 }
 
@@ -471,10 +492,13 @@ func TestSavePaymentMethodReplayRecordedAckNoSecondFire(t *testing.T) {
 	if !first.Saved || !second.Saved {
 		t.Fatal("replay lost the recorded ack")
 	}
-	// The first save resolves the customer and attaches the PM; the replay
-	// short-circuits at the replay ledger and issues neither again.
-	if n := len(f.pay.getOrCreateCalls); n != 1 {
-		t.Fatalf("get-or-create calls = %d, want exactly 1 (replay short-circuits)", n)
+	// The first save resolves the canonical customer and attaches the PM;
+	// the replay short-circuits at the replay ledger and issues neither again.
+	if n := len(f.pay.getOrCreateCalls); n != 0 {
+		t.Fatalf("get-or-create calls = %d, want 0 (canonical from anchor)", n)
+	}
+	if n := len(f.sub.statusCalls); n != 1 {
+		t.Fatalf("subscription status calls = %d, want exactly 1 (replay short-circuits)", n)
 	}
 	if n := len(f.pay.saves); n != 1 {
 		t.Fatalf("attach calls = %d, want exactly 1", n)
@@ -542,6 +566,7 @@ func TestPaymentIdempotencyKeyShapeFailures(t *testing.T) {
 func TestCreatePaymentSetupIntentHappyPath(t *testing.T) {
 	f := newPaymentFixture()
 	createWizard(t, f.testFixture, "seti-happy")
+	setSubscription(t, f, "seti-happy", "sub_seti_4242")
 	sess := boundSess(mustTenant(t, f, "seti-happy").ID)
 	res, err := f.svc.CreatePaymentSetupIntent(context.Background(), sess, "seti-happy", "intent-key-6")
 	if err != nil {
@@ -550,12 +575,19 @@ func TestCreatePaymentSetupIntentHappyPath(t *testing.T) {
 	if res.ClientSecret != "seti_test_4242_secret_test" {
 		t.Fatalf("client secret = %q", res.ClientSecret)
 	}
-	if n := len(f.pay.getOrCreateCalls); n != 1 {
-		t.Fatalf("get-or-create calls = %d, want 1", n)
+	// Canonical resolution: ZERO get-or-create calls; the SetupIntent is
+	// minted against the subscription's Customer, not a re-searched one.
+	if n := len(f.pay.getOrCreateCalls); n != 0 {
+		t.Fatalf("get-or-create calls = %d, want 0 (canonical from anchor)", n)
 	}
-	g := f.pay.getOrCreateCalls[0]
-	if g.TenantID != mustTenant(t, f, "seti-happy").ID {
-		t.Fatalf("customer keyed to %q, want tenant id", g.TenantID)
+	if n := len(f.sub.statusCalls); n != 1 {
+		t.Fatalf("subscription status calls = %d, want 1", n)
+	}
+	if got := f.sub.statusCalls[0].SubscriptionRef; got != "sub_seti_4242" {
+		t.Fatalf("status read ref = %q, want the anchored subscription", got)
+	}
+	if got := f.pay.createSetupIntents[0].CustomerRef; got != "cus_sub_4242" {
+		t.Fatalf("SetupIntent CustomerRef = %q, want the subscription's customer", got)
 	}
 }
 
@@ -700,6 +732,7 @@ func TestUpdateCustomerDetailsFromLiveToken(t *testing.T) {
 	f := newPaymentFixture()
 	createWizard(t, f.testFixture, "customer-details-happy")
 	setPlan(t, f, "customer-details-happy", "Pro")
+	setSubscription(t, f, "customer-details-happy", "sub_details_4242")
 	sess := boundSess(mustTenant(t, f, "customer-details-happy").ID)
 	res, err := f.svc.UpdateCustomerDetails(
 		context.Background(), sess, "customer-details-happy", "ctoken_live_001", "details-key")
@@ -713,8 +746,14 @@ func TestUpdateCustomerDetailsFromLiveToken(t *testing.T) {
 		t.Fatalf("update-customer calls = %d, want 1", len(f.pay.updateCustomerCalls))
 	}
 	call := f.pay.updateCustomerCalls[0]
-	if call.CustomerRef != "cus_test_4242" {
-		t.Fatalf("customer ref = %q, want the GetOrCreateCustomer ref", call.CustomerRef)
+	if call.CustomerRef != "cus_sub_4242" {
+		t.Fatalf("customer ref = %q, want the subscription-anchored canonical ref", call.CustomerRef)
+	}
+	if n := len(f.pay.getOrCreateCalls); n != 0 {
+		t.Fatalf("get-or-create calls = %d, want 0 (canonical from anchor)", n)
+	}
+	if n := len(f.sub.statusCalls); n != 1 {
+		t.Fatalf("subscription status calls = %d, want 1", n)
 	}
 	if call.ConfirmationTokenRef != "ctoken_live_001" {
 		t.Fatalf("token ref = %q, want the opaque ref verbatim", call.ConfirmationTokenRef)
@@ -736,6 +775,7 @@ func TestUpdateCustomerDetailsFailureNoAck(t *testing.T) {
 	f := newPaymentFixture()
 	createWizard(t, f.testFixture, "customer-details-fail")
 	setPlan(t, f, "customer-details-fail", "Pro")
+	setSubscription(t, f, "customer-details-fail", "sub_details_fail_4242")
 	sess := boundSess(mustTenant(t, f, "customer-details-fail").ID)
 	f.pay.updateCustomerErr = errors.New("adapter refused")
 	res, err := f.svc.UpdateCustomerDetails(
@@ -785,22 +825,21 @@ func TestSavePaymentMethodResolvesCustomerAndAttaches(t *testing.T) {
 	if !res.Saved {
 		t.Fatal("expected Saved ack")
 	}
-	if n := len(f.pay.getOrCreateCalls); n != 1 {
-		t.Fatalf("get-or-create calls = %d, want 1", n)
+	if n := len(f.pay.getOrCreateCalls); n != 0 {
+		t.Fatalf("get-or-create calls = %d, want 0 (canonical from anchor)", n)
 	}
-	g := f.pay.getOrCreateCalls[0]
-	if g.TenantID != mustTenant(t, f, "resolve-attach-happy").ID {
-		t.Fatalf("customer keyed to %q, want tenant id", g.TenantID)
+	if n := len(f.sub.statusCalls); n != 1 {
+		t.Fatalf("subscription status calls = %d, want 1", n)
 	}
-	if g.IdempotencyKey != "resolve-attach-key:customers" {
-		t.Fatalf("get-or-create key = %q, want the caller key + :customers", g.IdempotencyKey)
+	if got := f.sub.statusCalls[0].SubscriptionRef; got != "sub_existing_4242" {
+		t.Fatalf("status read ref = %q, want the anchored subscription", got)
 	}
 	if n := len(f.pay.saves); n != 1 {
 		t.Fatalf("attach calls = %d, want 1", n)
 	}
 	a := f.pay.saves[0]
-	if a.CustomerRef != "cus_test_4242" || a.PaymentMethodRef != "pm_resolve_attach" {
-		t.Fatalf("attach request = %+v", a)
+	if a.CustomerRef != "cus_sub_4242" || a.PaymentMethodRef != "pm_resolve_attach" {
+		t.Fatalf("attach request = %+v, want the subscription's customer", a)
 	}
 	if a.IdempotencyKey != "resolve-attach-key:payment_methods" {
 		t.Fatalf("attach key = %q, want the caller key + :payment_methods", a.IdempotencyKey)
@@ -812,48 +851,74 @@ func TestSavePaymentMethodResolvesCustomerAndAttaches(t *testing.T) {
 	if p := f.sub.pays[0]; p.PaymentMethodRef != "pm_resolve_attach" {
 		t.Fatalf("pay attached the wrong PM: %+v", p)
 	}
-	// Ordering: resolve customer → attach PM → fire subscription → pay the
-	// invoice. The live 400 proves attach must precede invoice.pay.
-	if got := strings.Join(f.callOrder, ","); got != "get_or_create,attach,swap,pay" {
-		t.Fatalf("call order = %q, want get_or_create,attach,swap,pay", got)
+	// Ordering: read the anchored subscription's customer → attach PM →
+	// fire subscription → pay the invoice. The live 400 proves attach must
+	// precede invoice.pay, and the customer must be the subscription's.
+	if got := strings.Join(f.callOrder, ","); got != "status,attach,swap,pay" {
+		t.Fatalf("call order = %q, want status,attach,swap,pay", got)
 	}
 }
 
-// The restored CustomerRef makes the no-anchored-subscription fallback work
-// again: one CreateSubscription against the operator-pinned plan carrying
-// the attached PM, with its anchor persisted (ruling 4).
-func TestSavePaymentMethodNoSubscriptionCreatesWithCustomerRef(t *testing.T) {
+// No subscription anchor ⇒ canonicalCustomerRef fails closed. There is no
+// Customer ref persisted in the DB and re-searching Stripe by tenant
+// metadata is exactly the defect being fixed, so a save with no anchor
+// must refuse rather than fabricate a customer or a second subscription.
+func TestSavePaymentMethodNoAnchorFailsClosed(t *testing.T) {
 	f := newPaymentFixture()
-	createWizard(t, f.testFixture, "no-sub-create")
-	setPlan(t, f, "no-sub-create", "Pro")
-	sess := boundSess(mustTenant(t, f, "no-sub-create").ID)
-	res, err := f.svc.SavePaymentMethod(context.Background(), sess, "no-sub-create", "pm_no_sub", "no-sub-key")
-	if err != nil {
-		t.Fatalf("save: %v", err)
+	createWizard(t, f.testFixture, "no-anchor")
+	setPlan(t, f, "no-anchor", "Pro")
+	sess := boundSess(mustTenant(t, f, "no-anchor").ID)
+	res, err := f.svc.SavePaymentMethod(context.Background(), sess, "no-anchor", "pm_no_anchor", "no-anchor-key")
+	if code, status := codeOf(err); code != CodePaymentBackendUnavailable || status != 503 {
+		t.Fatalf("code=%s status=%d, want payment_unavailable/503", code, status)
 	}
-	if !res.Saved {
-		t.Fatal("expected Saved ack on the create fallback")
+	if res.Saved {
+		t.Fatal("Saved=true with no subscription anchor — fabricated success")
 	}
-	if n := len(f.sub.creates); n != 1 {
-		t.Fatalf("subscription creates = %d, want 1", n)
+	if n := len(f.sub.statusCalls); n != 0 {
+		t.Fatalf("subscription status calls = %d, want 0 (no anchor to read)", n)
 	}
-	c := f.sub.creates[0]
-	if c.CustomerRef != "cus_test_4242" || c.PlanKey != "Pro" || c.PaymentMethodRef != "pm_no_sub" {
-		t.Fatalf("create request = %+v", c)
+	if n := len(f.pay.getOrCreateCalls); n != 0 {
+		t.Fatalf("get-or-create calls = %d, want 0", n)
 	}
-	if c.IdempotencyKey != "no-sub-key:subscriptions" {
-		t.Fatalf("create key = %q, want the subscriptions namespace", c.IdempotencyKey)
+	if n := len(f.pay.saves) + len(f.sub.creates) + len(f.sub.swaps) + len(f.sub.pays); n != 0 {
+		t.Fatalf("a payment leg fired with no anchor (attach=%d create=%d swap=%d pay=%d)",
+			len(f.pay.saves), len(f.sub.creates), len(f.sub.swaps), len(f.sub.pays))
 	}
-	if anchor := mustTenant(t, f, "no-sub-create").SubscriptionID; anchor == nil || *anchor != "sub_test_4242" {
-		t.Fatalf("subscription_id = %v, want sub_test_4242 (anchor persisted on create)", anchor)
+	if row := mustTenant(t, f, "no-anchor"); row.PaymentMethodID != nil {
+		t.Fatal("pm id stored despite a failed canonical resolution")
 	}
-	if n := len(f.pay.saves); n != 1 || f.pay.saves[0].CustomerRef != "cus_test_4242" {
-		t.Fatalf("attach before create = %+v", f.pay.saves)
-	}
-	if n := len(f.sub.pays); n != 1 || f.sub.pays[0].PaymentMethodRef != "pm_no_sub" {
-		t.Fatalf("invoice pay = %+v", f.sub.pays)
-	}
-	if got := strings.Join(f.callOrder, ","); got != "get_or_create,attach,create,pay" {
-		t.Fatalf("call order = %q, want get_or_create,attach,create,pay", got)
-	}
+}
+
+// Fail-closed variants for the two other canonical-resolution failures:
+// a port error, and a subscription carrying no customer ref.
+func TestPaymentPathsFailClosedOnCanonicalResolutionError(t *testing.T) {
+	t.Run("port_error", func(t *testing.T) {
+		f := newPaymentFixture()
+		createWizard(t, f.testFixture, "canon-port-err")
+		setSubscription(t, f, "canon-port-err", "sub_port_err")
+		f.sub.statusErr = errors.New("subscription port down")
+		sess := boundSess(mustTenant(t, f, "canon-port-err").ID)
+		_, err := f.svc.CreatePaymentSetupIntent(context.Background(), sess, "canon-port-err", "key-port-err")
+		if code, status := codeOf(err); code != CodePaymentBackendUnavailable || status != 503 {
+			t.Fatalf("code=%s status=%d, want payment_unavailable/503", code, status)
+		}
+		if n := len(f.pay.createSetupIntents); n != 0 {
+			t.Fatalf("SetupIntent created on a port error: %d", n)
+		}
+	})
+	t.Run("missing_customer_ref", func(t *testing.T) {
+		f := newPaymentFixture()
+		createWizard(t, f.testFixture, "canon-no-cus")
+		setSubscription(t, f, "canon-no-cus", "sub_no_cus")
+		f.sub.omitCustomerRef = true
+		sess := boundSess(mustTenant(t, f, "canon-no-cus").ID)
+		_, err := f.svc.UpdateCustomerDetails(context.Background(), sess, "canon-no-cus", "ctoken_canon_1", "key-no-cus")
+		if code, status := codeOf(err); code != CodePaymentBackendUnavailable || status != 503 {
+			t.Fatalf("code=%s status=%d, want payment_unavailable/503", code, status)
+		}
+		if n := len(f.pay.updateCustomerCalls); n != 0 {
+			t.Fatalf("customer update issued with no canonical ref: %d", n)
+		}
+	})
 }

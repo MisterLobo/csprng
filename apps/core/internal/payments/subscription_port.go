@@ -55,6 +55,15 @@ var ErrPlanPriceAmbiguous = errors.New("payments: ambiguous plan price resolutio
 // metadata_mismatch-adjacent class.
 var ErrPlanPriceMetadataMismatch = errors.New("payments: plan price metadata mismatch")
 
+// ErrSubscriptionCustomerUnresolved is returned when the anchored
+// Subscription carries no customer ref. The subscription's Customer is
+// the canonical payment target (TKT-316g, 2026-11-21 live-Stripe
+// correction); without it the money path fails closed rather than
+// re-searching Stripe by tenant metadata, which is eventually consistent
+// and can resolve a different Customer than the one holding the
+// subscription and invoice.
+var ErrSubscriptionCustomerUnresolved = errors.New("payments: subscription carries no customer ref")
+
 // SubscriptionPort is the closed subscription surface. No other value
 // is legal; no caller may treat an unknown port response as accepted.
 type SubscriptionPort interface {
@@ -146,10 +155,15 @@ type SubscriptionStatusRequest struct {
 	SubscriptionRef string
 }
 
-// SubscriptionStatusResult carries the opaque ref and mapped status.
+// SubscriptionStatusResult carries the opaque ref, the mapped status and
+// the subscription's canonical CustomerRef. CustomerRef is an opaque
+// Stripe id resolved from the retrieve (sub.Customer.ID) — used internally
+// only, never logged, never sent on the wire, no PII. Its absence is a
+// deterministic refusal, never a re-search by tenant metadata.
 type SubscriptionStatusResult struct {
 	SubscriptionRef string
 	Status          string
+	CustomerRef     string
 }
 
 // CreateUnactivatedSubscriptionRequest carries the customer ref, the
@@ -336,12 +350,17 @@ func (p *StripeSubscriptionPort) resolveSellablePrice(ctx context.Context, planK
 
 // retrieveSubscription fetches the subscription under the policy;
 // 404 maps to ErrNotFound; everything else to a body-free wrapped
-// error.
+// error. The `customer` field is expanded (user ruling 2026-11-21)
+// so Stripe returns the Customer OBJECT rather than a bare id string:
+// SubscriptionStatus derives the canonical CustomerRef from the expanded
+// sub.Customer.ID (TKT-316g). The expand is request-level only — no
+// metadata, no persistence, no logging.
 func (p *StripeSubscriptionPort) retrieveSubscription(ctx context.Context, ref string) (*stripe.Subscription, error) {
 	var sub *stripe.Subscription
 	err := p.policy.do(ctx, "subscription_retrieve", func(callCtx context.Context) error {
 		params := &stripe.SubscriptionRetrieveParams{}
 		params.Params = p.apiParams("")
+		params.AddExpand("customer")
 		params.Context = callCtx
 		var e error
 		sub, e = p.client.V1Subscriptions.Retrieve(callCtx, ref, params)
@@ -629,11 +648,23 @@ func (p *StripeSubscriptionPort) SubscriptionStatus(ctx context.Context, req Sub
 	if err != nil {
 		return SubscriptionStatusResult{}, err
 	}
+	// The subscription's Customer is the canonical payment target. The
+	// retrieve expands `customer`, so sub.Customer is the Customer OBJECT
+	// and its .ID is the canonical CustomerRef (user ruling 2026-11-21).
+	// Never re-search Stripe by metadata tenant_id: its eventual
+	// consistency can resolve a pre-existing Customer and leave the
+	// subscription/invoice on one Customer while the SetupIntent/PM land
+	// on another (TKT-316g, 2026-11-21 live 400). A nil/blank expanded
+	// object or id is a deterministic refusal; no fabricated ref.
+	if sub == nil || sub.Customer == nil || strings.TrimSpace(sub.Customer.ID) == "" {
+		return SubscriptionStatusResult{}, ErrSubscriptionCustomerUnresolved
+	}
+	customerRef := strings.TrimSpace(sub.Customer.ID)
 	status, err := mapSubscriptionStatus(string(sub.Status))
 	if err != nil {
 		return SubscriptionStatusResult{}, err
 	}
-	return SubscriptionStatusResult{SubscriptionRef: sub.ID, Status: status}, nil
+	return SubscriptionStatusResult{SubscriptionRef: sub.ID, Status: status, CustomerRef: customerRef}, nil
 }
 
 // mapPayableInvoiceStatus maps the two decidable invoice states. Every

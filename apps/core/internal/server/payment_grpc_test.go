@@ -60,8 +60,9 @@ func (p *stubCredentialingPort) CreateShellCustomer(_ context.Context, req payme
 
 // stubSubscriptionPort records fire calls against the plan cell.
 type stubSubscriptionPort struct {
-	creates []payments.CreateSubscriptionRequest
-	swaps   []payments.UpdateSubscriptionPlanRequest
+	creates     []payments.CreateSubscriptionRequest
+	swaps       []payments.UpdateSubscriptionPlanRequest
+	statusCalls []payments.SubscriptionStatusRequest
 }
 
 func (p *stubSubscriptionPort) CreateSubscription(_ context.Context, req payments.CreateSubscriptionRequest) (payments.CreateSubscriptionResult, error) {
@@ -78,8 +79,13 @@ func (p *stubSubscriptionPort) CancelSubscription(_ context.Context, _ payments.
 	return payments.CancelSubscriptionResult{SubscriptionRef: "sub_grpc_4242", Status: "canceled"}, nil
 }
 
-func (p *stubSubscriptionPort) SubscriptionStatus(_ context.Context, _ payments.SubscriptionStatusRequest) (payments.SubscriptionStatusResult, error) {
-	return payments.SubscriptionStatusResult{SubscriptionRef: "sub_grpc_4242", Status: "active"}, nil
+func (p *stubSubscriptionPort) SubscriptionStatus(_ context.Context, req payments.SubscriptionStatusRequest) (payments.SubscriptionStatusResult, error) {
+	p.statusCalls = append(p.statusCalls, req)
+	return payments.SubscriptionStatusResult{
+		SubscriptionRef: req.SubscriptionRef,
+		Status:          "active",
+		CustomerRef:     "cus_grpc_sub_4242",
+	}, nil
 }
 
 func (p *stubSubscriptionPort) CreateUnactivatedSubscription(_ context.Context, req payments.CreateUnactivatedSubscriptionRequest) (payments.CreateUnactivatedSubscriptionResult, error) {
@@ -253,15 +259,18 @@ func TestPaymentRPCsTenantAdminInWindowHappyPath(t *testing.T) {
 	require.NotContains(t, string(raw), "pm_grpc_001")
 
 	// The subscription attach/swap fired against the plan cell from the
-	// record (read back verbatim — never client-supplied, never re-selected),
-	// with no redundant customer resolution or explicit attach.
+	// record (read back verbatim — never client-supplied, never re-selected).
 	require.Len(t, fx.sub.swaps, 1)
 	require.Equal(t, "Pro", fx.sub.swaps[0].PlanKey)
 	require.Equal(t, "pm_grpc_001", fx.sub.swaps[0].PaymentMethodRef)
-	// One get-or-create belongs to the earlier SetupIntent mint; the save
-	// itself adds none and issues no explicit PM attach.
-	require.Len(t, fx.pay.getOrCreateCalls, 1)
-	require.Empty(t, fx.pay.saves)
+	// TKT-316g (2026-11-21): every payment path derives the canonical
+	// Customer from the anchored subscription. ZERO get-or-create calls;
+	// one status read per RPC (SetupIntent + save); the explicit PM attach
+	// targets the subscription's Customer, not a re-searched one.
+	require.Empty(t, fx.pay.getOrCreateCalls)
+	require.Len(t, fx.sub.statusCalls, 2)
+	require.Len(t, fx.pay.saves, 1)
+	require.Equal(t, "cus_grpc_sub_4242", fx.pay.saves[0].CustomerRef)
 }
 
 // ADR-027b D15/D16 + Deferred row 7 (successor ruling 2026-11-21): the
@@ -273,6 +282,7 @@ func TestUpdateCustomerDetailsRPCForwardsOpaqueTokenRef(t *testing.T) {
 	tid := fx.createTenant(t, "ggwp-details")
 	fx.grantRole(t, "ggwp-details", authz.Role("b2.org_admin"))
 	fx.setPlan(t, "ggwp-details", "Pro")
+	fx.setSubscription(t, "ggwp-details", "sub_grpc_details")
 	ctx := assertionCtx(mintTenantAssertion(t, tid, "ggwp-details", "admin@pay.example", "b2.org_admin"))
 
 	res, err := fx.srv.UpdateCustomerDetails(ctx, &tenantv1.UpdateCustomerDetailsRequest{
@@ -284,7 +294,9 @@ func TestUpdateCustomerDetailsRPCForwardsOpaqueTokenRef(t *testing.T) {
 
 	require.Len(t, fx.pay.updateCustomerCalls, 1)
 	call := fx.pay.updateCustomerCalls[0]
-	require.Equal(t, "cus_grpc_4242", call.CustomerRef)
+	require.Equal(t, "cus_grpc_sub_4242", call.CustomerRef)
+	require.Empty(t, fx.pay.getOrCreateCalls)
+	require.Len(t, fx.sub.statusCalls, 1)
 	require.Equal(t, "ctoken_grpc_live", call.ConfirmationTokenRef)
 	require.Equal(t, "grpc-details-key:customer_details", call.IdempotencyKey)
 	// The ack never echoes the token ref (nor any billing PII).
