@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
   JourneyApiError,
+  type TenantStatus,
   type TenantStatusResponse,
 } from '@/lib/tenant-journey/api';
 import { tenantJourneyApi } from '@/lib/bootstrap-tenant-journey/api';
@@ -46,6 +47,7 @@ type Phase =
   | 'completing'
   | 'polling'
   | 'done'
+  | 'pending_accept'
   | 'failed'
   | 'unavailable';
 
@@ -84,6 +86,22 @@ function friendlyError(err: unknown): string {
   return 'Something went wrong. Please try again.';
 }
 
+/**
+ * Phase 1 terminal classification (ADR-049 F-TOJ / ADR-011a two-phase model).
+ * The pinned Phase 1 terminal is `pending_accept`: the invite has been sent
+ * and the first admin has not accepted yet — a SUCCESS, not the legacy
+ * "active/done" screen. `active` is kept for legacy/completed journeys so
+ * they still render the existing success state. Every terminal read (poll,
+ * reload, complete response) goes through here so the two cannot drift.
+ */
+function phase1Terminal(
+  status: TenantStatus,
+): 'done' | 'pending_accept' | null {
+  if (status === 'pending_accept') return 'pending_accept';
+  if (status === 'active') return 'done';
+  return null;
+}
+
 function CompleteStepInner() {
   const searchParams = useSearchParams();
   const slug = searchParams.get('slug') ?? loadWizardDraft()?.slug ?? '';
@@ -111,15 +129,23 @@ function CompleteStepInner() {
 
   const pollUntilTerminal = useCallback(async () => {
     setPhase('polling');
+    // A terminal hit on the FIRST tick must not be followed by scheduling a
+    // new interval (stopPolling() can only clear a timer that already exists).
+    let stopped = false;
+    const halt = () => {
+      stopped = true;
+      stopPolling();
+    };
     const tick = async () => {
       try {
         const res = await fetchStatus();
-        if (res.status === 'active') {
-          stopPolling();
-          setPhase('done');
+        const terminal = phase1Terminal(res.status);
+        if (terminal) {
+          halt();
+          setPhase(terminal);
           clearWizardDraft();
         } else if (res.status === 'provisioning_failed') {
-          stopPolling();
+          halt();
           setPhase('failed');
           setError(
             'Setup did not finish. Nothing was charged and your data is intact — retry below.',
@@ -128,14 +154,14 @@ function CompleteStepInner() {
           res.status === 'provisioning' ||
           res.status === 'wizard_in_progress'
         ) {
-          // keep polling
+          // keep polling — Phase 1 is still in its provisioning window
         } else {
-          stopPolling();
+          halt();
           setPhase('done');
         }
       } catch (err) {
         if (err instanceof JourneyApiError && err.isBackendAbsent) {
-          stopPolling();
+          halt();
           setPhase('unavailable');
           setError(friendlyError(err));
         } else {
@@ -144,11 +170,12 @@ function CompleteStepInner() {
       }
     };
     await tick();
-    if (pollTimer.current) return;
+    if (stopped || pollTimer.current) return;
     pollTimer.current = setInterval(() => void tick(), POLL_INTERVAL_MS);
   }, [fetchStatus, stopPolling]);
 
-  // If the tenant is already active (e.g. re-completion / refresh), show success.
+  // Re-completion / refresh: a Phase 1 terminal (pending_accept, or legacy
+  // active) renders its success state directly — no poll, no blank/404 fallthrough.
   useEffect(() => {
     if (!slug) return;
     let cancelled = false;
@@ -156,8 +183,9 @@ function CompleteStepInner() {
       try {
         const res = await fetchStatus();
         if (cancelled) return;
-        if (res.status === 'active') {
-          setPhase('done');
+        const terminal = phase1Terminal(res.status);
+        if (terminal) {
+          setPhase(terminal);
           clearWizardDraft();
         } else if (res.status === 'provisioning_failed') {
           setPhase('failed');
@@ -181,8 +209,9 @@ function CompleteStepInner() {
       const res = await tenantJourneyApi.completeTenant(slug, {
         idempotencyKey: stableIdempotencyKey(slug, 'complete'),
       });
-      if (res.status === 'active') {
-        setPhase('done');
+      const terminal = phase1Terminal(res.status);
+      if (terminal) {
+        setPhase(terminal);
         clearWizardDraft();
       } else {
         await pollUntilTerminal();
@@ -237,16 +266,37 @@ function CompleteStepInner() {
     );
   }
 
-  if (phase === 'done' && status?.status === 'active') {
+  // One success block for both Phase 1 terminals. `pending_accept` is the
+  // pinned terminal (invite sent, first admin not yet accepted, ADR-049 F-TOJ
+  // / ADR-011a); legacy `active` keeps its original wording. No duplicate UI.
+  const pendingAccept =
+    phase === 'pending_accept' || status?.status === 'pending_accept';
+
+  if (
+    phase === 'pending_accept' ||
+    (phase === 'done' && status?.status === 'active')
+  ) {
     return (
       <WizardShell
         activeStep={5}
-        title="You're All Set!"
-        subtitle="Your organization is ready to go"
+        title={pendingAccept ? 'Invite Sent' : "You're All Set!"}
+        subtitle={
+          pendingAccept
+            ? 'Waiting for the first administrator to accept'
+            : 'Your organization is ready to go'
+        }
       >
         <div className={wzSuccessHeader}>
-          <h1 className={wzSuccessTitle}>🎉 Setup complete</h1>
-          <p className={wzSuccessSub}>{slug} is live and ready to go</p>
+          <h1 className={wzSuccessTitle}>
+            {pendingAccept
+              ? '🎉 Setup complete — invite sent'
+              : '🎉 Setup complete'}
+          </h1>
+          <p className={wzSuccessSub}>
+            {pendingAccept
+              ? `${slug} is ready. We emailed the first-admin invite; setup finishes when they accept it.`
+              : `${slug} is live and ready to go`}
+          </p>
         </div>
         <div className="pt-6">
           <h2 className="mb-3 text-base font-semibold text-slate-800 dark:text-slate-100">
