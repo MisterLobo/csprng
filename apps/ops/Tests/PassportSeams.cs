@@ -38,6 +38,10 @@ internal sealed class FakePassportBacking : IPassportBacking
     public int InvalidateCalls { get; private set; }
     public string? LastInvalidateReason { get; private set; }
     public int MintCalls { get; private set; }
+
+    /// <summary>Failure injection for the accept-denies-on-mint-failure proof.</summary>
+    public PassportStoreStatus MintStatusOverride { get; set; } = PassportStoreStatus.Ok;
+    public string MintDispositionOverride { get; set; } = "unavailable";
     private readonly HashSet<string> _boundHashes = new(StringComparer.Ordinal);
 
     public Task<(PassportStoreStatus Status, PassportBinding? Binding, string Disposition)> MintOrJoinAsync(
@@ -45,6 +49,10 @@ internal sealed class FakePassportBacking : IPassportBacking
         CancellationToken cancellationToken)
     {
         MintCalls++;
+        if (MintStatusOverride != PassportStoreStatus.Ok)
+        {
+            return Task.FromResult((MintStatusOverride, (PassportBinding?)null, MintDispositionOverride));
+        }
         _boundHashes.Add(request.InviteTokenHash);
         if (LivePassportId == Guid.Empty)
         {
@@ -210,6 +218,14 @@ public sealed class PassportSeams : IClassFixture<WebApplicationFactory<Program>
                 TenantId, slug, role, InviteeEmail, passportId, DateTimeOffset.UtcNow.AddDays(7));
     }
 
+    private AdminSessionEntry SessionByCookie(string sessionId)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<AdminSessionStore>();
+        Assert.True(store.TryGet(AdminSurfaceOrigin.Tenant, sessionId, out var session));
+        return session;
+    }
+
     private static HttpRequestMessage RefreshRequest(AdminSessionEntry session, string? step)
     {
         // The seam resolves the tenant from the session binding — no slug.
@@ -261,29 +277,33 @@ public sealed class PassportSeams : IClassFixture<WebApplicationFactory<Program>
         var secondBody = JsonDocument.Parse(await secondResponse.Content.ReadAsStringAsync());
         Assert.Equal("resumed", secondBody.RootElement.GetProperty("passport").GetString());
         Assert.Equal(2, _backing.MintCalls);
+        // The successor invite reuses the SAME passport — idempotent re-issue
+        // (ADR-004b D4: one passport per (email, tenant)), never a second one.
+        var firstSession = SessionByCookie(ExtractCookie(firstResponse, AdminSurfaceOrigins.TenantSessionCookieName)!);
+        var secondSession = SessionByCookie(ExtractCookie(secondResponse, AdminSurfaceOrigins.TenantSessionCookieName)!);
+        Assert.Equal(_backing.LivePassportId.ToString(), firstSession.PassportID);
+        Assert.Equal(firstSession.PassportID, secondSession.PassportID);
     }
 
     [Fact]
-    public async Task AcceptOutOfWindowStageMintsNoPassport_BehaviourOtherwiseUnchanged()
+    public async Task AcceptNeverReadsTenantStage_MintsFromCapabilityAndCoreAccept()
     {
+        // P0 root-cause fix (2026-11-21, Refs TKT-316o): the removed stage
+        // gate forwarded GetTenant with no session assertion, so it could
+        // never observe a stage and swallowed the mint. The accept now
+        // trusts TryView + core AcceptInvitationAsync; NO GetTenant forward
+        // is issued and the passport is minted.
         var token = UniqueToken();
         SeedInvite(token, "b2.org_admin");
-        _stub.GetTenantStatusValue = "active";
-        try
-        {
-            using var client = CreateEdgeClient();
-            var response = await client.SendAsync(AcceptRequest(token));
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            Assert.False(body.RootElement.GetProperty("first_admin").GetBoolean());
-            Assert.Equal("out_of_window", body.RootElement.GetProperty("passport").GetString());
-            Assert.Equal(0, _backing.MintCalls);
-            Assert.False(string.IsNullOrEmpty(ExtractCookie(response, AdminSurfaceOrigins.TenantSessionCookieName)));
-        }
-        finally
-        {
-            _stub.GetTenantStatusValue = "wizard_in_progress";
-        }
+        _stub.GetTenantStatusValue = "wizard_in_progress";
+        using var client = CreateEdgeClient();
+        var response = await client.SendAsync(AcceptRequest(token));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.True(body.RootElement.GetProperty("first_admin").GetBoolean());
+        Assert.Equal("minted", body.RootElement.GetProperty("passport").GetString());
+        Assert.Equal(1, _backing.MintCalls);
+        Assert.DoesNotContain(_stub.Calls, c => c.Method == "GetTenant");
     }
 
     [Fact]
@@ -303,6 +323,66 @@ public sealed class PassportSeams : IClassFixture<WebApplicationFactory<Program>
         Assert.True(body.RootElement.GetProperty("first_admin").GetBoolean());
         Assert.Equal("minted", body.RootElement.GetProperty("passport").GetString());
         Assert.Equal(1, _backing.MintCalls);
+        // The mint is bound into the freshly created session — no prior
+        // session exists at accept, so this is the passport binding proof.
+        var sessionCookie = ExtractCookie(response, AdminSurfaceOrigins.TenantSessionCookieName);
+        Assert.False(string.IsNullOrEmpty(sessionCookie));
+        Assert.Equal(_backing.LivePassportId.ToString(), SessionByCookie(sessionCookie!).PassportID);
+        Assert.False(string.IsNullOrEmpty(ExtractCookie(response, AdminSurfaceOrigins.TenantCsrfCookieName)));
+    }
+
+    [Fact]
+    public async Task AcceptMintFailure_Denies_NoSessionlessSession()
+    {
+        // P0 root-cause fix (2026-11-21, Refs TKT-316o): a first-admin accept
+        // that cannot mint a passport must not produce a sessionless,
+        // unresumable session. It fails loudly with the ONE generic denial.
+        var token = UniqueToken();
+        SeedInvite(token, "b2.org_admin");
+        _backing.MintStatusOverride = PassportStoreStatus.Unavailable;
+        try
+        {
+            using var client = CreateEdgeClient();
+            var response = await client.SendAsync(AcceptRequest(token));
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.Equal("{\"error\":\"invite_not_found\"}", await response.Content.ReadAsStringAsync());
+            Assert.Null(ExtractCookie(response, AdminSurfaceOrigins.TenantSessionCookieName));
+            Assert.Equal(1, _backing.MintCalls);
+        }
+        finally
+        {
+            _backing.MintStatusOverride = PassportStoreStatus.Ok;
+        }
+    }
+
+    [Fact]
+    public async Task Accept_IssuesPairedCsrfCookie_RefreshWithIssuedPairReachesHandler()
+    {
+        // P0 root-cause fix (2026-11-21, Refs TKT-316o): the accept response
+        // must reissue the tenant CSRF cookie mirroring the NEW session token,
+        // so a refresh POST echoing only that cookie passes the session-bound
+        // sync-token check instead of 400 csrf-validation-failed.
+        var token = UniqueToken();
+        SeedInvite(token, "b2.org_admin");
+        using var client = CreateEdgeClient();
+        var accept = await client.SendAsync(AcceptRequest(token));
+        Assert.Equal(HttpStatusCode.OK, accept.StatusCode);
+        var sessionCookie = ExtractCookie(accept, AdminSurfaceOrigins.TenantSessionCookieName);
+        var csrfCookie = ExtractCookie(accept, AdminSurfaceOrigins.TenantCsrfCookieName);
+        Assert.False(string.IsNullOrEmpty(sessionCookie));
+        Assert.False(string.IsNullOrEmpty(csrfCookie));
+
+        var refresh = new HttpRequestMessage(HttpMethod.Post, "/v1/passport/refresh");
+        refresh.Headers.Host = TenantHost;
+        refresh.Headers.Add("Cookie",
+            $"{AdminSurfaceOrigins.TenantSessionCookieName}={sessionCookie}; " +
+            $"{AdminSurfaceOrigins.TenantCsrfCookieName}={csrfCookie}");
+        refresh.Headers.Add("X-CSRF-Token", csrfCookie!);
+        refresh.Content = JsonContent.Create(new Dictionary<string, string>());
+        var result = await client.SendAsync(refresh);
+        Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+        using var body = JsonDocument.Parse(await result.Content.ReadAsStringAsync());
+        Assert.Equal("ok", body.RootElement.GetProperty("status").GetString());
     }
 
     [Fact]

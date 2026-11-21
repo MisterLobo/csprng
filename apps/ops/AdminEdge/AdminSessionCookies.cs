@@ -26,6 +26,32 @@ internal static class AdminSessionCookies
         });
     }
 
+    /// <summary>
+    /// Mirrors a session's bound CSRF token into the per-origin CSRF cookie
+    /// (sync-token pattern — D6(c)). Used by ceremonies that CREATE a session
+    /// inside the handler (invite accept): the CSRF middleware's POST branch
+    /// validates the anonymous double-submit but never reissues the cookie,
+    /// so without this the browser jar keeps the stale pre-auth token and the
+    /// next session-bound POST (e.g. /v1/passport/refresh) is refused 400
+    /// csrf-validation-failed. Cookie attributes mirror the middleware's own
+    /// AppendCsrfCookie byte-for-byte.
+    /// </summary>
+    public static void AppendCsrf(
+        HttpContext context,
+        AdminEdgeOptions options,
+        AdminSurfaceOrigin origin,
+        AdminSessionEntry session)
+    {
+        context.Response.Cookies.Append(origin.CsrfCookieName(), session.CsrfToken, new CookieOptions
+        {
+            HttpOnly = false,
+            Secure = options.SessionCookieSecure,
+            SameSite = SameSiteMode.Lax,
+            Path = "/",
+            IsEssential = true,
+        });
+    }
+
     /// <summary>Clears the session cookie (invalidation — D6(c)).</summary>
     public static void Clear(HttpContext context, AdminSurfaceOrigin origin)
     {

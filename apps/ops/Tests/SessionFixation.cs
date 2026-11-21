@@ -54,6 +54,10 @@ public sealed class SessionFixation : IClassFixture<WebApplicationFactory<Progra
             {
                 services.RemoveAll<ITenantJourneyBackend>();
                 services.AddSingleton<ITenantJourneyBackend>(_stub);
+                // TKT-316o: the accept subject is session fixation, not the
+                // passport; give the first-admin accept a working mint seam.
+                services.RemoveAll<IPassportBacking>();
+                services.AddSingleton<IPassportBacking, OkPassportBacking>();
             });
         });
     }

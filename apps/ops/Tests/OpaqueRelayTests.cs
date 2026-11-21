@@ -83,6 +83,10 @@ public sealed class OpaqueRelayTests : IClassFixture<WebApplicationFactory<Progr
                 services.AddSingleton<IOpaqueRegistrationRelay>(_relay);
                 services.RemoveAll<ITenantJourneyBackend>();
                 services.AddSingleton<ITenantJourneyBackend>(_stub);
+                // TKT-316o: the enroll relay shares the accept path; the
+                // first-admin accept needs a working mint seam to reach it.
+                services.RemoveAll<IPassportBacking>();
+                services.AddSingleton<IPassportBacking, OkPassportBacking>();
             });
         });
 

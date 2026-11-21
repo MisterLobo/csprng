@@ -61,6 +61,10 @@ public sealed class AdminEdge : IClassFixture<WebApplicationFactory<Program>>
                 // is empty — this override is the deployment's decision.
                 var options = AdminEdgeOptions.FromEnvironment();
                 services.AddSingleton(options with { OperatorAllowlist = new HashSet<string> { AllowlistedOperator } });
+                // TKT-316o: a first-admin accept fails closed without a mint
+                // seam; this class exercises the edge, not the passport.
+                services.RemoveAll<IPassportBacking>();
+                services.AddSingleton<IPassportBacking, OkPassportBacking>();
             });
             builder.UseEnvironment("Testing");
         });
@@ -332,6 +336,8 @@ public sealed class AdminEdge : IClassFixture<WebApplicationFactory<Program>>
             {
                 services.RemoveAll<ITenantJourneyBackend>();
                 services.AddSingleton<ITenantJourneyBackend>(stub);
+                services.RemoveAll<IPassportBacking>();
+                services.AddSingleton<IPassportBacking, OkPassportBacking>();
                 services.RemoveAll<AdminEdgeOptions>();
                 services.AddSingleton(
                     AdminEdgeOptions.FromEnvironment() with { SessionCookieSecure = false });

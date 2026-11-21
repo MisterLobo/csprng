@@ -144,6 +144,10 @@ public sealed class TenantJourneyContract : IClassFixture<WebApplicationFactory<
             {
                 services.RemoveAll<ITenantJourneyBackend>();
                 services.AddSingleton<ITenantJourneyBackend>(_stub);
+                // TKT-316o: the accept-path contract subject is the session
+                // binding, not the passport; give mint a working seam.
+                services.RemoveAll<IPassportBacking>();
+                services.AddSingleton<IPassportBacking, OkPassportBacking>();
             });
         });
     }

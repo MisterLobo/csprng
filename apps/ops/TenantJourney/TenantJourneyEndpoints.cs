@@ -1173,15 +1173,18 @@ public static class TenantJourneyEndpoints
             return Results.Empty;
         }
 
-        // TKT-316o: the first-admin stage gate (M-Admittance-Read ruling,
-        // build pre-flight). The D1 window {wizard_in_progress, provisioning}
-        // re-read through the same GetTenant hop the payment-window guard
-        // uses; fail-closed on any error (an unreadable stage never mints).
-        // By addition 2026-11-21 (TKT-380 P0 regression, Refs TKT-316o):
-        // "pending_accept" joins the window — the invite-accept fact
-        // (ADR-011a D2 row 7) — so the first-admin passport is minted at
-        // accept. ADR-004b:83's pin needs a separate architect amendment;
-        // not edited here (see TKT-316o's Decision log).
+        // TKT-316o (2026-11-21 P0 root-cause fix): there is NO stage gate
+        // here. The removed gate read stage through journey.GetTenantAsync,
+        // whose Forward called Context() -> MaybeMintAssertion(SessionOf(context)).
+        // At accept there is NO session yet (sessions.Create is below), so
+        // MaybeMintAssertion returned null; the unauthenticated journeySession
+        // forward was refused by core, the catch collapsed stage to "", and
+        // MintOrJoinAsync was NEVER CALLED — leaving a session with no passport.
+        // The invite capability was already validated by TryView above, and
+        // core's AcceptInvitationAsync is the authority (it already rejects
+        // out-of-window / expired tokens). Mint unconditionally for the
+        // first-admin seat; a first-admin accept that cannot mint is denied
+        // rather than turned into a sessionless, unresumable session.
         // A mint happens only for the first-admin seat (b2.org_admin) —
         // never beyond first-admin; any other role's accept proceeds
         // exactly as at HEAD (AC11a/AC11b: byte-identical behaviour).
@@ -1192,60 +1195,34 @@ public static class TenantJourneyEndpoints
         var passportExpires = default(DateTimeOffset);
         if (firstAdminSeat)
         {
-            string stage;
-            try
-            {
-                stage = (await journey.GetTenantAsync(
+            firstAdmin = true;
+            var tokenHash = AdminAcceptDenial.HashToken(token);
+            var (mintStatus, binding, disposition) = await passports.MintOrJoinAsync(
+                new PassportMintRequest(
                     accepted.TenantSlug,
-                    Context(context, Header(context, "idempotency-key")))).Status ?? string.Empty;
-            }
-            catch (Exception)
+                    record.TenantId,
+                    record.Role,
+                    record.Email,
+                    tokenHash,
+                    record.ExpiresAt),
+                context.RequestAborted);
+            if (mintStatus != PassportStoreStatus.Ok || binding is null)
             {
-                stage = string.Empty;
+                // No passport means no resumable walk. Fail loudly with the
+                // ONE generic denial — no session, no cookies, no half-built
+                // state. A spent/replayed invite that core already accepted
+                // is the RESUME seam's job (GetInvitationView re-attaches the
+                // EXISTING passport without re-minting); a live passport is
+                // joined by MintOrJoin's idempotent `resumed` branch above.
+                await denials.DenyInviteAsync(context, origin.Value, token);
+                return Results.Empty;
             }
-            if (stage is "wizard_in_progress" or "provisioning" or "pending_accept")
-            {
-                firstAdmin = true;
-                var tokenHash = AdminAcceptDenial.HashToken(token);
-                var (mintStatus, binding, disposition) = await passports.MintOrJoinAsync(
-                    new PassportMintRequest(
-                        accepted.TenantSlug,
-                        record.TenantId,
-                        record.Role,
-                        record.Email,
-                        tokenHash,
-                        record.ExpiresAt),
-                    context.RequestAborted);
-                if (mintStatus == PassportStoreStatus.Ok && binding is not null)
-                {
-                    passportId = binding.PassportId.ToString();
-                    passportExpires = binding.ExpiresAt;
-                    // minted | resumed — the succession path (a new invite
-                    // for the same invitee joins the same passport; AC5a).
-                    passportOutcome = disposition;
-                }
-                else if (mintStatus == PassportStoreStatus.NotFound)
-                {
-                    // The invite's own TTL is spent at the mint point — no
-                    // passport; the accept itself already succeeded against
-                    // core (the token was consumed there), and a mint can
-                    // never be revived for a spent TTL.
-                    passportOutcome = "expired";
-                }
-                else
-                {
-                    // Fail-closed, accept proceeds: the passport is never
-                    // an authorization widener, so its absence denies every
-                    // resume path without denying the accept itself. A 503
-                    // here would strand the user with a consumed token and a
-                    // live session — worse, not safer. Audited loudly below.
-                    passportOutcome = "unavailable";
-                }
-            }
-            else
-            {
-                passportOutcome = "out_of_window";
-            }
+            passportId = binding.PassportId.ToString();
+            passportExpires = binding.ExpiresAt;
+            // minted | resumed — idempotent re-issue; a successor invite
+            // joins the same passport (ADR-004b D4: one passport per
+            // (email, tenant)), never a second one.
+            passportOutcome = disposition;
         }
 
         var founderIdentity = AdminInviteAcceptService.FounderIdentityFor(record);
@@ -1259,6 +1236,14 @@ public static class TenantJourneyEndpoints
             passportId,
             passportExpires);
         AdminSessionCookies.Append(context, edgeOptions, AdminSurfaceOrigin.Tenant, session);
+        // TKT-316o (2026-11-21 P0 CSRF fix): the accept POST is anonymous, so
+        // AdminCsrfMiddleware validated a double-submit and did NOT reissue the
+        // CSRF cookie; the jar still holds the pre-auth token while the freshly
+        // created session carries a different CsrfToken. Mirror the session's
+        // token into the tenant CSRF cookie here so the pair matches and the
+        // subsequent /v1/passport/refresh POST (which echoes this cookie) is
+        // accepted by the session-bound sync-token check.
+        AdminSessionCookies.AppendCsrf(context, edgeOptions, AdminSurfaceOrigin.Tenant, session);
 
         // M-Audit-Action ruling (build pre-flight): the passport outcome
         // rides the EXISTING InviteAccept act's detail cell — no new audit

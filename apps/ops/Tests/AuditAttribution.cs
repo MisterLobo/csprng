@@ -51,6 +51,10 @@ public sealed class AuditAttribution : IClassFixture<WebApplicationFactory<Progr
             {
                 services.RemoveAll<ITenantJourneyBackend>();
                 services.AddSingleton<ITenantJourneyBackend>(_stub);
+                // TKT-316o: the audit subject is attribution, not the
+                // passport; give the first-admin accept a working mint seam.
+                services.RemoveAll<IPassportBacking>();
+                services.AddSingleton<IPassportBacking, OkPassportBacking>();
             });
         });
     }
