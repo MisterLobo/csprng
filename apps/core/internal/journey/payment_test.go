@@ -539,6 +539,10 @@ func TestSavePaymentMethodResponseCarriesNoPMId(t *testing.T) {
 	f := newPaymentFixture()
 	createWizard(t, f.testFixture, "pm-noleak")
 	setPlan(t, f, "pm-noleak", "Pro")
+	// ADR-027b shell mint anchors subscription_id before payment; this
+	// success-expecting fixture needs the same anchor as the happy-path
+	// sibling (the no-sub save now fails closed by ruling).
+	setSubscription(t, f, "pm-noleak", "sub_existing_4242")
 	sess := boundSess(mustTenant(t, f, "pm-noleak").ID)
 	res, err := f.svc.SavePaymentMethod(context.Background(), sess, "pm-noleak", "pm_card_005_srcretish", "save-key-6")
 	if err != nil {
