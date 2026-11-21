@@ -68,6 +68,7 @@ import (
 	"github.com/csprng/core/internal/cataloginfo"
 	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/payments"
+	"github.com/csprng/core/internal/tenantstatus"
 )
 
 // StreamName is the per-domain tenant stream (ADR-042 D5 discipline;
@@ -203,7 +204,12 @@ type OutboxBinding struct {
 // tenant registry lookup (by subject slug) and the outbox binding
 // (by snapshot_uuid). It never writes; it never opens custody.
 type PublicReader interface {
-	LookupActiveTenantBySlug(ctx context.Context, slug string) (*TenantBinding, error)
+	// LookupTenantBySlug resolves the subject's slug to a live tenant
+	// binding. It admits the canonical in-walk status set
+	// (mintLiveTenantStatuses), not just `active`: this is a routing /
+	// liveness gate — authority is the public.mint_outbox binding — not an
+	// admission / no-oracle door. Terminal statuses resolve to nil.
+	LookupTenantBySlug(ctx context.Context, slug string) (*TenantBinding, error)
 	LookupMintOutbox(ctx context.Context, snapshotUUID uuid.UUID) (*OutboxBinding, error)
 }
 
@@ -855,8 +861,9 @@ func HandleMint(ctx context.Context, deps Deps, msg Message) error {
 		slog.Error("market_mint: refused message — subject outside the pinned grammar", "subject", msg.Subject())
 		return msg.Ack() // deterministic; never redelivered
 	}
-	// 2) tenant binding by SUBJECT slug — pg-pinned lookup.
-	binding, err := deps.Public.LookupActiveTenantBySlug(ctx, slug)
+	// 2) tenant binding by SUBJECT slug — pg-pinned lookup (admits the
+	// canonical in-walk statuses; see mintLiveTenantStatuses).
+	binding, err := deps.Public.LookupTenantBySlug(ctx, slug)
 	if err != nil {
 		slog.Error("market_mint: tenant lookup failed (transient)", "err", err)
 		return msg.NakWithDelay(RedeliveryDelayInitial) // pg blip; budget bounds redelivery
@@ -1032,7 +1039,43 @@ type sqlPublicReader struct {
 
 var _ PublicReader = sqlPublicReader{}
 
-func (r sqlPublicReader) LookupActiveTenantBySlug(ctx context.Context, slug string) (*TenantBinding, error) {
+// mintLiveTenantStatuses is the canonical in-walk status set admitted by
+// the subject-slug lookup. It is built from the tenantstatus leaf package
+// and mirrors the journey assertion set at
+// internal/server/journey_grpc.go:450 (which also carries
+// provisioning_failed) — retry-affordance rows must be mintable. Reaching
+// the mint is a routing / liveness decision (the subject is introspected
+// from NATS and authority is the public.mint_outbox binding), NOT an
+// admission / no-oracle door, so admitting in-walk tenants is safe.
+// Terminal statuses (suspended, deleted, abandoned) are deliberately
+// absent and continue to resolve to nil. No caller supplies this set.
+var mintLiveTenantStatuses = []string{
+	string(tenantstatus.StatusActive),
+	string(tenantstatus.StatusWizardInProgress),
+	string(tenantstatus.StatusProvisioning),
+	string(tenantstatus.StatusPending),
+	string(tenantstatus.StatusPendingAccept),
+	string(tenantstatus.StatusProvisioningFailed),
+	string(tenantstatus.StatusWaitForPayment),
+	string(tenantstatus.StatusPastDue),
+	string(tenantstatus.StatusPaymentFailed),
+}
+
+// tenantBySlugSQL binds the in-walk vocabulary as a parameter (bun.List
+// expands the second placeholder into a comma-separated quoted list);
+// no status literal appears in the SQL text. bun.List is used rather than
+// the deprecated bun.In (SA1019). deleted_at IS NULL is retained
+// byte-for-byte.
+const tenantBySlugSQL = `SELECT id::text AS id, slug, schema_name
+		   FROM public.tenants
+		  WHERE slug = ? AND status IN (?) AND deleted_at IS NULL`
+
+// tenantBySlugArgs pins the argument order the predicate depends on.
+func tenantBySlugArgs(slug string) []any {
+	return []any{slug, bun.List(mintLiveTenantStatuses)}
+}
+
+func (r sqlPublicReader) LookupTenantBySlug(ctx context.Context, slug string) (*TenantBinding, error) {
 	if err := models.ValidateTenantID(slug); err != nil {
 		return nil, fmt.Errorf("mint: slug %q refused (shape)", slug)
 	}
@@ -1041,10 +1084,7 @@ func (r sqlPublicReader) LookupActiveTenantBySlug(ctx context.Context, slug stri
 		Slug       string `bun:"slug"`
 		SchemaName string `bun:"schema_name"`
 	}
-	err := r.db.NewRaw(
-		`SELECT id::text AS id, slug, schema_name
-		   FROM public.tenants
-		  WHERE slug = ? AND status = 'active' AND deleted_at IS NULL`, slug).
+	err := r.db.NewRaw(tenantBySlugSQL, tenantBySlugArgs(slug)...).
 		Scan(ctx, &row)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

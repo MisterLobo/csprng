@@ -35,7 +35,7 @@ type fakePublicReader struct {
 	outboxErr error
 }
 
-func (f fakePublicReader) LookupActiveTenantBySlug(_ context.Context, _ string) (*TenantBinding, error) {
+func (f fakePublicReader) LookupTenantBySlug(_ context.Context, _ string) (*TenantBinding, error) {
 	return f.tenant, f.tenantErr
 }
 
