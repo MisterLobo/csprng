@@ -431,6 +431,12 @@ type TenantResolution struct {
 	// seam needs the row's slug to build a channel, and it must be the
 	// row's value rather than anything a client presented.
 	Slug string
+	// Status is the row's OWN stored status, reported only for the
+	// log-only `core.accept.resolve_row` diagnostic on the invite-accept
+	// path (TKT-316o). It is NEVER used in an authorization decision —
+	// the servability gate stays in the directory's status predicate —
+	// and it is empty on a denied resolve (no row is disclosed).
+	Status string
 }
 
 // TenantDirectory is the entry-channel slug seam: app slug (client
@@ -789,7 +795,7 @@ func (d *InMemoryTenantDirectory) ResolveTenant(_ context.Context, slug string, 
 	if !permitted {
 		return TenantResolution{}, ErrEnrollmentDenied
 	}
-	return TenantResolution{ID: id, SchemaName: d.schemas[slug], Slug: slug}, nil
+	return TenantResolution{ID: id, SchemaName: d.schemas[slug], Slug: slug, Status: status}, nil
 }
 
 // ResolveTenantByID implements the optional TenantIDDirectory seam

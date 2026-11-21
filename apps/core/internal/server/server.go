@@ -963,6 +963,12 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	}
 	defer log.Sync()
 
+	// TKT-316o: the invite-accept decision is made in authz
+	// (AcceptInvite), not in the ops edge. Wire the same core logger into
+	// that path so the exact rejection is visible server-side; nil in
+	// hermetic tests, where the core.accept.* helpers are no-ops.
+	authz.SetAcceptLog(log)
+
 	// Production cursor configuration is a boot invariant, not a
 	// route-registration fallback. Validate it before opening external
 	// dependencies so a missing/short stable secret cannot be hidden by

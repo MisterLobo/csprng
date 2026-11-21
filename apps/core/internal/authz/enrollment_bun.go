@@ -91,8 +91,11 @@ ON CONFLICT DO NOTHING
 	// (ResolveTenantChannelByID) needs the ROW's own slug to build a
 	// channel and to run the same F3 cross-check, and reporting it from
 	// this query keeps one projection for both doors.
+	// `status` is projected for the log-only core.accept.resolve_row
+	// diagnostic (TKT-316o); the servability gate stays in WHERE, so a
+	// denied resolve still returns no row and discloses no status.
 	selectActiveTenantBySlugSQL = `
-SELECT id, slug, schema_name
+SELECT id, slug, schema_name, status
 FROM public.tenants
 WHERE slug = ? AND status IN (?)
 `
@@ -105,7 +108,7 @@ WHERE slug = ? AND status IN (?)
 	// holding an id learns nothing about tenants it does not hold.
 	// Columns stay named (house rule: never SELECT *).
 	selectActiveTenantByIDSQL = `
-SELECT id, slug, schema_name
+SELECT id, slug, schema_name, status
 FROM public.tenants
 WHERE id = ? AND status = 'active'
 `
@@ -398,7 +401,7 @@ func (d *BunTenantDirectory) ResolveTenant(ctx context.Context, slug string, sta
 		if rows[0].ID == uuid.Nil {
 			return TenantResolution{}, fmt.Errorf("authz: tenant row has nil id")
 		}
-		return TenantResolution{ID: rows[0].ID, SchemaName: rows[0].SchemaName, Slug: rows[0].Slug}, nil
+		return TenantResolution{ID: rows[0].ID, SchemaName: rows[0].SchemaName, Slug: rows[0].Slug, Status: rows[0].Status}, nil
 	default:
 		return TenantResolution{}, fmt.Errorf("authz: multiple tenants share one slug")
 	}
@@ -450,7 +453,7 @@ func (d *BunTenantDirectory) ResolveTenantByID(ctx context.Context, id uuid.UUID
 			// a tenant the caller never named.
 			return TenantResolution{}, fmt.Errorf("authz: tenant row does not match the requested id")
 		}
-		return TenantResolution{ID: rows[0].ID, SchemaName: rows[0].SchemaName, Slug: rows[0].Slug}, nil
+		return TenantResolution{ID: rows[0].ID, SchemaName: rows[0].SchemaName, Slug: rows[0].Slug, Status: rows[0].Status}, nil
 	default:
 		return TenantResolution{}, fmt.Errorf("authz: multiple tenants share one id")
 	}

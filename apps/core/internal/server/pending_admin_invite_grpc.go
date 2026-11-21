@@ -41,10 +41,33 @@ import (
 	"github.com/csprng/core/internal/journey"
 	"github.com/csprng/core/internal/openbao"
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+// acceptGRPCErrorClass reduces the AcceptInviteFn outcome to a fixed class
+// via errors.Is — the error's own message is never logged (it may carry
+// store detail). The token is identified only by its SHA-256 fingerprint.
+func acceptGRPCErrorClass(err error) string {
+	switch {
+	case err == nil:
+		return "none"
+	case errors.Is(err, authz.ErrEmailAlreadyTaken):
+		return "already_taken"
+	case errors.Is(err, authz.ErrInvitationExpired):
+		return "expired"
+	case errors.Is(err, authz.ErrEnrollmentDenied):
+		return "denied"
+	case errors.Is(err, authz.ErrEnrollmentInvalid):
+		return "invalid"
+	case errors.Is(err, authz.ErrEnrollmentUnavailable):
+		return "unavailable"
+	default:
+		return "other"
+	}
+}
 
 // pendingAdminInviteRow is the explicit-shape read of one
 // public.pending_admin_invites row (never SELECT *; the plaintext
@@ -265,10 +288,24 @@ func (s *JourneyGRPCServer) AcceptInvitation(ctx context.Context, req *tenantv1.
 	if req != nil {
 		token, email, record = req.GetToken(), req.GetEmail(), req.GetRecord()
 	}
+	// Fingerprint only — the raw bearer capability and the OPAQUE record
+	// bytes never reach a log. authLogInfo/LogWarn go through the package
+	// `log *zap.Logger` (nil in hermetic tests, where they are no-ops).
+	fp := authz.TokenFingerprint(token)
+	authLogInfo("core.accept.rpc.entry",
+		zap.String("fingerprint", fp),
+		zap.Bool("token_present", strings.TrimSpace(token) != ""),
+		zap.Bool("email_present", strings.TrimSpace(email) != ""),
+		zap.Int("record_len", len(record)))
 	if strings.TrimSpace(token) == "" || strings.TrimSpace(email) == "" || len(record) == 0 {
+		authLogWarn("core.accept.rpc.shape_denied", zap.String("fingerprint", fp), zap.String("reason", "invalid_shape"))
 		return nil, status.Error(codes.InvalidArgument, "invalid_or_expired: invite not accepted")
 	}
 	out, err := s.AcceptInviteFn(ctx, token, authz.NormalizeEmail(email), record)
+	authLogInfo("core.accept.rpc.result",
+		zap.String("fingerprint", fp),
+		zap.Bool("ok", err == nil),
+		zap.String("error_class", acceptGRPCErrorClass(err)))
 	if err != nil {
 		if errors.Is(err, authz.ErrEmailAlreadyTaken) {
 			// Cross-identity duplicate (TKT-331i user ruling): the
@@ -288,8 +325,11 @@ func (s *JourneyGRPCServer) AcceptInvitation(ctx context.Context, req *tenantv1.
 	// with an unmoved row. The wire message stays generic — no tenant id,
 	// token, email or store detail (no PII in failures).
 	if err := s.Svc.ApplyAcceptFactStatus(ctx, out.Identity.TenantID.String()); err != nil {
+		authLogWarn("core.accept.rpc.lifecycle",
+			zap.String("fingerprint", fp), zap.Bool("ok", false), zap.String("error_class", "unavailable"))
 		return nil, status.Error(codes.Unavailable, "internal error")
 	}
+	authLogInfo("core.accept.rpc.complete", zap.String("fingerprint", fp), zap.Bool("ok", true))
 	return &tenantv1.AcceptInvitationResponse{
 		TenantId:   out.Identity.TenantID.String(),
 		TenantSlug: out.Channel.Slug,
