@@ -132,8 +132,14 @@ type TenantDetail struct {
 	// Never carries the raw id or any card material. Absent ⇐ older core
 	// (proto3 explicit presence; Go *bool; serialized only when set).
 	PaymentMethodPresent *bool `protobuf:"varint,14,opt,name=payment_method_present,json=paymentMethodPresent,proto3,oneof" json:"payment_method_present,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Booking-fee policy (TKT-316f): decimal strings on the wire — never
+	// floats. 12/13/14 are occupied, so 15/16/17 are the pinned additive
+	// fields; closed enums and the money bound are validated at core only.
+	FeeApplication string `protobuf:"bytes,15,opt,name=fee_application,json=feeApplication,proto3" json:"fee_application,omitempty"`
+	FeeKind        string `protobuf:"bytes,16,opt,name=fee_kind,json=feeKind,proto3" json:"fee_kind,omitempty"`
+	FeeValue       string `protobuf:"bytes,17,opt,name=fee_value,json=feeValue,proto3" json:"fee_value,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *TenantDetail) Reset() {
@@ -262,6 +268,27 @@ func (x *TenantDetail) GetPaymentMethodPresent() bool {
 		return *x.PaymentMethodPresent
 	}
 	return false
+}
+
+func (x *TenantDetail) GetFeeApplication() string {
+	if x != nil {
+		return x.FeeApplication
+	}
+	return ""
+}
+
+func (x *TenantDetail) GetFeeKind() string {
+	if x != nil {
+		return x.FeeKind
+	}
+	return ""
+}
+
+func (x *TenantDetail) GetFeeValue() string {
+	if x != nil {
+		return x.FeeValue
+	}
+	return ""
 }
 
 // ProvisioningStep mirrors journey.ProvisioningStep (one infra-artifact line).
@@ -814,16 +841,22 @@ func (x *GetTenantResponse) GetClass() int32 {
 }
 
 type PatchTenantRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Slug          string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"` // lookup key (not updatable here)
-	Name          *string                `protobuf:"bytes,2,opt,name=name,proto3,oneof" json:"name,omitempty"`
-	Industry      *string                `protobuf:"bytes,3,opt,name=industry,proto3,oneof" json:"industry,omitempty"`
-	Timezone      *string                `protobuf:"bytes,4,opt,name=timezone,proto3,oneof" json:"timezone,omitempty"`
-	Currency      *string                `protobuf:"bytes,5,opt,name=currency,proto3,oneof" json:"currency,omitempty"`
-	Website       *string                `protobuf:"bytes,6,opt,name=website,proto3,oneof" json:"website,omitempty"`
-	Plan          *string                `protobuf:"bytes,7,opt,name=plan,proto3,oneof" json:"plan,omitempty"` // Free|Pro|Enterprise selection
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Slug     string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"` // lookup key (not updatable here)
+	Name     *string                `protobuf:"bytes,2,opt,name=name,proto3,oneof" json:"name,omitempty"`
+	Industry *string                `protobuf:"bytes,3,opt,name=industry,proto3,oneof" json:"industry,omitempty"`
+	Timezone *string                `protobuf:"bytes,4,opt,name=timezone,proto3,oneof" json:"timezone,omitempty"`
+	Currency *string                `protobuf:"bytes,5,opt,name=currency,proto3,oneof" json:"currency,omitempty"`
+	Website  *string                `protobuf:"bytes,6,opt,name=website,proto3,oneof" json:"website,omitempty"`
+	Plan     *string                `protobuf:"bytes,7,opt,name=plan,proto3,oneof" json:"plan,omitempty"` // Free|Pro|Enterprise selection
+	// Booking-fee policy (TKT-316f): optional, absent ⇒ leave the persisted
+	// value untouched; present-but-empty is refused at core (400). 8 is
+	// unused; 9/10/11 are the pinned additive fields.
+	FeeApplication *string `protobuf:"bytes,9,opt,name=fee_application,json=feeApplication,proto3,oneof" json:"fee_application,omitempty"`
+	FeeKind        *string `protobuf:"bytes,10,opt,name=fee_kind,json=feeKind,proto3,oneof" json:"fee_kind,omitempty"`
+	FeeValue       *string `protobuf:"bytes,11,opt,name=fee_value,json=feeValue,proto3,oneof" json:"fee_value,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *PatchTenantRequest) Reset() {
@@ -901,6 +934,27 @@ func (x *PatchTenantRequest) GetWebsite() string {
 func (x *PatchTenantRequest) GetPlan() string {
 	if x != nil && x.Plan != nil {
 		return *x.Plan
+	}
+	return ""
+}
+
+func (x *PatchTenantRequest) GetFeeApplication() string {
+	if x != nil && x.FeeApplication != nil {
+		return *x.FeeApplication
+	}
+	return ""
+}
+
+func (x *PatchTenantRequest) GetFeeKind() string {
+	if x != nil && x.FeeKind != nil {
+		return *x.FeeKind
+	}
+	return ""
+}
+
+func (x *PatchTenantRequest) GetFeeValue() string {
+	if x != nil && x.FeeValue != nil {
+		return *x.FeeValue
 	}
 	return ""
 }
@@ -2446,7 +2500,7 @@ var File_csprng_tenant_v1_tenant_proto protoreflect.FileDescriptor
 
 const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\n" +
-	"\x1dcsprng/tenant/v1/tenant.proto\x12\x10csprng.tenant.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xbe\x04\n" +
+	"\x1dcsprng/tenant/v1/tenant.proto\x12\x10csprng.tenant.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x9f\x05\n" +
 	"\fTenantDetail\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x12\n" +
@@ -2465,7 +2519,10 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\n" +
 	"updated_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x126\n" +
 	"\x14subscription_present\x18\r \x01(\bH\x00R\x13subscriptionPresent\x88\x01\x01\x129\n" +
-	"\x16payment_method_present\x18\x0e \x01(\bH\x01R\x14paymentMethodPresent\x88\x01\x01B\x17\n" +
+	"\x16payment_method_present\x18\x0e \x01(\bH\x01R\x14paymentMethodPresent\x88\x01\x01\x12'\n" +
+	"\x0ffee_application\x18\x0f \x01(\tR\x0efeeApplication\x12\x19\n" +
+	"\bfee_kind\x18\x10 \x01(\tR\afeeKind\x12\x1b\n" +
+	"\tfee_value\x18\x11 \x01(\tR\bfeeValueB\x17\n" +
 	"\x15_subscription_presentB\x19\n" +
 	"\x17_payment_method_present\"T\n" +
 	"\x10ProvisioningStep\x12\x12\n" +
@@ -2510,7 +2567,7 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\"a\n" +
 	"\x11GetTenantResponse\x126\n" +
 	"\x06tenant\x18\x01 \x01(\v2\x1e.csprng.tenant.v1.TenantDetailR\x06tenant\x12\x14\n" +
-	"\x05class\x18\x02 \x01(\x05R\x05class\"\xa1\x02\n" +
+	"\x05class\x18\x02 \x01(\x05R\x05class\"\xc0\x03\n" +
 	"\x12PatchTenantRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x17\n" +
 	"\x04name\x18\x02 \x01(\tH\x00R\x04name\x88\x01\x01\x12\x1f\n" +
@@ -2518,14 +2575,22 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\btimezone\x18\x04 \x01(\tH\x02R\btimezone\x88\x01\x01\x12\x1f\n" +
 	"\bcurrency\x18\x05 \x01(\tH\x03R\bcurrency\x88\x01\x01\x12\x1d\n" +
 	"\awebsite\x18\x06 \x01(\tH\x04R\awebsite\x88\x01\x01\x12\x17\n" +
-	"\x04plan\x18\a \x01(\tH\x05R\x04plan\x88\x01\x01B\a\n" +
+	"\x04plan\x18\a \x01(\tH\x05R\x04plan\x88\x01\x01\x12,\n" +
+	"\x0ffee_application\x18\t \x01(\tH\x06R\x0efeeApplication\x88\x01\x01\x12\x1e\n" +
+	"\bfee_kind\x18\n" +
+	" \x01(\tH\aR\afeeKind\x88\x01\x01\x12 \n" +
+	"\tfee_value\x18\v \x01(\tH\bR\bfeeValue\x88\x01\x01B\a\n" +
 	"\x05_nameB\v\n" +
 	"\t_industryB\v\n" +
 	"\t_timezoneB\v\n" +
 	"\t_currencyB\n" +
 	"\n" +
 	"\b_websiteB\a\n" +
-	"\x05_plan\"M\n" +
+	"\x05_planB\x12\n" +
+	"\x10_fee_applicationB\v\n" +
+	"\t_fee_kindB\f\n" +
+	"\n" +
+	"_fee_value\"M\n" +
 	"\x13PatchTenantResponse\x126\n" +
 	"\x06tenant\x18\x01 \x01(\v2\x1e.csprng.tenant.v1.TenantDetailR\x06tenant\"&\n" +
 	"\x10GetStatusRequest\x12\x12\n" +
