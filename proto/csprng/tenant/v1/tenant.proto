@@ -461,10 +461,19 @@ message CreatePaymentSetupIntentResponse {
 // TKT-316g — SavePaymentMethodRequest carries the tenant slug, the
 // pm_…-class payment method id confirmed client-side, and the caller's
 // idempotency key (same key minted at save-intent creation).
+//
+// TKT-316g / ADR-027b D15/D16 Deferred row 7 (successor ruling 2026-11-21):
+// name/email are OPTIONAL and carry whatever the FA user entered in the
+// Stripe Payment Element, so Core can update the SAME founder-minted
+// platform Customer (D8) on the save path. They are PII: Stripe ONLY —
+// never logged, audited, echoed, persisted in a tenant row, or placed in
+// Stripe metadata. Additive fields 4/5; never renumber.
 message SavePaymentMethodRequest {
   string slug = 1;
   string payment_method_id = 2;
   optional string idempotency_key = 3;
+  optional string name = 4;
+  optional string email = 5;
 }
 
 message SavePaymentMethodResponse {
