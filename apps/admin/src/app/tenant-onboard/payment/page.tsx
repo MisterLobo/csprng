@@ -313,11 +313,20 @@ function PaymentInner() {
         router.push(`/settings/tenant?slug=${encodeURIComponent(slug)}`);
         return;
       }
-      // Journey mount gate: an already-subscribed tenant skips the payment
-      // step entirely — replace, never push, no mint, no card chrome. The
-      // subscription signal alone is the skip discriminant; a payment method
-      // on file without a subscription is the attach/swap recovery path.
-      if (detail.subscription_present === true) {
+      // Journey mount gate: a tenant with an ACTIVE (paid) subscription skips
+      // the payment step — replace, never push, no mint, no card chrome.
+      // Presence alone is NOT the paid discriminant: the ADR-027b SaaS shell
+      // mints an unactivated subscription (default_incomplete) with an unpaid
+      // first invoice, so subscription_present is true while payment is still
+      // owed. The wire carries no subscription status; the tenant's
+      // `waiting_for_payment` status is the client-available signal that the
+      // shell still needs to be paid, so such a tenant keeps the Elements
+      // form. A payment method on file without a subscription is the
+      // attach/swap recovery path.
+      if (
+        detail.subscription_present === true &&
+        detail.status !== 'waiting_for_payment'
+      ) {
         router.replace(
           `/tenant-onboard/organization?slug=${encodeURIComponent(slug)}`,
         );

@@ -678,7 +678,12 @@ describe('tenant-onboard payment gate', () => {
     );
   });
 
-  it('skips to organization via replace when the tenant is already subscribed (AC9)', async () => {
+  // Deliberately narrowed: this skip is the genuinely-active case (status is
+  // not waiting_for_payment). The ADR-027b unactivated shell also sets
+  // subscription_present=true but still owes payment — see the next case,
+  // which supersedes the blanket "presence always skips" reading for that
+  // status.
+  it('skips to organization via replace for an active subscription (status not waiting_for_payment) (AC9)', async () => {
     const calls = installFetch({ ...TENANT, subscription_present: true });
     mockSearch = 'slug=demo-org';
     const { container } = render(<PaymentPage />);
@@ -700,6 +705,41 @@ describe('tenant-onboard payment gate', () => {
     ).toBe(false);
     expect(container.querySelector('#card-element')).toBeNull();
     expect(screen.queryByTestId('payment-element')).toBeNull();
+  });
+
+  it('renders the Elements form for the unactivated subscription shell at waiting_for_payment (subscription_present=true)', async () => {
+    // The SaaS shell (ADR-027b) sets subscription_present=true with an
+    // unactivated subscription and an unpaid first invoice. Presence is not
+    // the paid discriminant: this tenant must still see the Elements form and
+    // mint a SetupIntent, not be redirected to organization.
+    const calls = installFetch({
+      ...TENANT,
+      status: 'waiting_for_payment',
+      subscription_present: true,
+    });
+    mockSearch = 'slug=demo-org';
+    const { container } = render(<PaymentPage />);
+    expect(
+      await screen.findByRole('button', {
+        name: /Save card and start your plan/,
+      }),
+    ).toBeTruthy();
+    const mount = container.querySelector('#card-element');
+    expect(mount).not.toBeNull();
+    expect(mount?.getAttribute('data-testid')).toBe('payment-element');
+    await waitFor(() => {
+      expect(
+        calls.some(
+          ([url, init]) =>
+            url.endsWith('/payment/setup-intent') &&
+            (init?.method ?? 'GET').toUpperCase() === 'POST',
+        ),
+      ).toBe(true);
+    });
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(mockRouter.push).not.toHaveBeenCalledWith(
+      expect.stringContaining('/tenant-onboard/organization'),
+    );
   });
 
   it('continues to the card form when a payment method is on file but no subscription exists (AC9)', async () => {
