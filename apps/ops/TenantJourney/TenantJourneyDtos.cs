@@ -112,7 +112,13 @@ public sealed record TenantDetail(
     // Additive mask-only projection (TKT-316g, 000049): presence of the
     // tenant's platform SaaS payment method. Same mask-only discipline —
     // the raw pm id never crosses this payload or any log line.
-    [property: JsonPropertyName("payment_method_present"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PaymentMethodPresent = null);
+    [property: JsonPropertyName("payment_method_present"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PaymentMethodPresent = null,
+    // Booking-fee policy (TKT-316f): decimal strings on the wire, never
+    // floats. Core emits the persisted values (defaults commission /
+    // percent / 0.00); ops decodes verbatim with no validation of its own.
+    [property: JsonPropertyName("fee_application")] string FeeApplication = "commission",
+    [property: JsonPropertyName("fee_kind")] string FeeKind = "percent",
+    [property: JsonPropertyName("fee_value")] string FeeValue = "0.00");
 
 /// <summary>
 /// POST /v1/tenants/{slug}/payment/setup-intent → 200. Carries the
@@ -146,7 +152,13 @@ public sealed record PatchTenantRequest(
     [property: JsonPropertyName("timezone"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Timezone,
     [property: JsonPropertyName("currency"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Currency,
     [property: JsonPropertyName("website"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Website,
-    [property: JsonPropertyName("plan"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Plan);
+    [property: JsonPropertyName("plan"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Plan,
+    // Booking-fee policy (TKT-316f): optional, forwarded verbatim to the
+    // core PATCH. Ops admits only the field SHAPE — enums, the decimal
+    // form and the money bound are validated at core (single authority).
+    [property: JsonPropertyName("fee_application"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FeeApplication = null,
+    [property: JsonPropertyName("fee_kind"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FeeKind = null,
+    [property: JsonPropertyName("fee_value"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FeeValue = null);
 
 /// <summary>One infra artifact's progress line on the T4 page.</summary>
 public sealed record ProvisioningStep(
@@ -357,6 +369,9 @@ public static class TenantJourneyValidators
         var patchFields = new HashSet<string>(StringComparer.Ordinal)
         {
             "name", "industry", "timezone", "currency", "website", "plan",
+            // TKT-316f: fee fields are known public-shape keys. Only their
+            // shape is admitted here; enum/value validation stays at core.
+            "fee_application", "fee_kind", "fee_value",
         };
 
         // dto.ts counts keys whose value !== undefined. In JSON there is no
@@ -419,7 +434,10 @@ public static class TenantJourneyValidators
             Timezone: GetStringNull(body, "timezone"),
             Currency: GetStringNull(body, "currency"),
             Website: GetStringNull(body, "website"),
-            Plan: GetStringNull(body, "plan"));
+            Plan: GetStringNull(body, "plan"),
+            FeeApplication: GetStringNull(body, "fee_application"),
+            FeeKind: GetStringNull(body, "fee_kind"),
+            FeeValue: GetStringNull(body, "fee_value"));
         return null;
     }
 

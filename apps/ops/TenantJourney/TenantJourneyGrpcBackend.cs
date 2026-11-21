@@ -272,6 +272,11 @@ public sealed class TenantJourneyGrpcBackend : ITenantJourneyBackend, IDisposabl
         if (body.Currency is not null) request.Currency = body.Currency;
         if (body.Website is not null) request.Website = body.Website;
         if (body.Plan is not null) request.Plan = body.Plan;
+        // TKT-316f: forward the fee fields verbatim. Ops adds no enum or
+        // money validation — core is the single fail-closed authority.
+        if (body.FeeApplication is not null) request.FeeApplication = body.FeeApplication;
+        if (body.FeeKind is not null) request.FeeKind = body.FeeKind;
+        if (body.FeeValue is not null) request.FeeValue = body.FeeValue;
         try
         {
             var response = await _journey.PatchTenantAsync(request, Call(ctx));
@@ -542,7 +547,12 @@ public sealed class TenantJourneyGrpcBackend : ITenantJourneyBackend, IDisposabl
         UpdatedAt: tenant.UpdatedAt is not null ? TimestampToIso(tenant.UpdatedAt) : string.Empty,
         // Mask-only hop: presence only; raw id never decodes here.
         SubscriptionPresent: tenant.HasSubscriptionPresent ? tenant.SubscriptionPresent : (bool?)null,
-        PaymentMethodPresent: tenant.HasPaymentMethodPresent ? tenant.PaymentMethodPresent : (bool?)null);
+        PaymentMethodPresent: tenant.HasPaymentMethodPresent ? tenant.PaymentMethodPresent : (bool?)null,
+        // TKT-316f: core already emits the canonical defaults for rows with
+        // no fee configured; decode verbatim (no ops-side reinterpretation).
+        FeeApplication: tenant.FeeApplication,
+        FeeKind: tenant.FeeKind,
+        FeeValue: tenant.FeeValue);
 
     private static ProvisioningStep ToRestStep(Proto.ProvisioningStep step) => new(
         Name: step.Name,

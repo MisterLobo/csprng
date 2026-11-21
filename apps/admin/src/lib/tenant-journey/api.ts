@@ -93,6 +93,14 @@ export interface TenantDetail extends CreateTenantResponse {
    * crosses this payload, any log line or any audit row.
    */
   payment_method_present?: boolean;
+  /**
+   * Booking-fee policy (TKT-316f): decimal strings on the wire — never JS
+   * numbers. Additive; older cores may omit them, hence optional. The
+   * enums are closed at core; no client-side duplicate validation.
+   */
+  fee_application?: 'commission' | 'surcharge';
+  fee_kind?: 'percent' | 'fixed';
+  fee_value?: string;
 }
 
 export interface PatchTenantRequest {
@@ -102,6 +110,10 @@ export interface PatchTenantRequest {
   currency?: string;
   website?: string;
   plan?: string;
+  /** Booking-fee policy (TKT-316f): flat body members, sent only when supplied. */
+  fee_application?: 'commission' | 'surcharge';
+  fee_kind?: 'percent' | 'fixed';
+  fee_value?: string;
 }
 
 export interface ProvisioningStep {
