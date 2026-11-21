@@ -80,3 +80,9 @@ Record the live reconciliation: terminal result (all 5 done) + row transition. F
 | (pending) | backend-lead | Code review (QA stage) — grade A floor | (pending) |
 | (pending) | devops-qa | Doc-integrity gate (FINAL, read-only) | (pending) |
 | (pending) | backend-lead | Close verdict + commits | (pending) |
+
+## Files touched (TKT-379)
+
+| File | Date | Commit |
+| ---- | ---- | ------ |
+| (filled at close from the commit set carrying `Refs: TKT-379`) | 2026-11-21 | — |
