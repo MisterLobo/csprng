@@ -99,7 +99,7 @@ Record the live reconciliation: terminal result (all 5 done) + row transition. F
 | ---- | ----- | ------------- | ------------- |
 | (pending) | backend-testing | QA gate: scoped `go test` + coverage | (pending) |
 | (pending) | QA | Static gate: `go vet` + staticcheck SA1019 | (pending) |
-| (pending) | backend-lead | Code review (QA stage) — grade A floor | (pending) |
+| 2026-11-21 | backend-lead | Code review (QA stage), commit b99fb6a8 | grade A — seven criteria A..G all A; preconditions met (scoped status clean, Refs: TKT-379 on b99fb6a8, build/vet/staticcheck SA1019/devfake/gofmt exit 0); named tests 4/4 subtests + TestTerminalResultReadSeam PASS RC=0; 40-fixture regression set + full journey suite (8 known foreign failures skipped) RC=0; foreign DEBUG hunk NOT in committed slice; cause (row-status-only retry ignoring terminal result) fixed via D2-R2 row-5 carrier edge, no re-provision, no invented gated states; AC5 live recovery honestly deferred. Reviewer did not tick ACs, flip status, or close. |
 | (pending) | devops-qa | Doc-integrity gate (FINAL, read-only) | (pending) |
 | (pending) | backend-lead | Close verdict + commits | (pending) |
 
