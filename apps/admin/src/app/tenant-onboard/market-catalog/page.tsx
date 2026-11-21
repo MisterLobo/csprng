@@ -91,6 +91,30 @@ const ROW_ORDER = [
   'org-scale',
 ] as const satisfies readonly MarketCatalogRungKey[];
 
+/**
+ * Canonical human-facing rung labels, verbatim from the ratified TKT-316n
+ * product packet — product-row tables at
+ * `docs/tickets/TKT-316n-market-catalogue-stripe-mint-lane.md:170-180` and
+ * `:207-211`. DISPLAY ONLY: the opaque rung key stays on the wire and in
+ * `ROW_ORDER` (Stripe Product keeps the key); never a tenant-editable name.
+ * Typed exhaustively over `MarketCatalogRungKey` — a missed key is a compile
+ * error.
+ */
+const MARKET_CATALOG_RUNG_DISPLAY_NAME: Record<MarketCatalogRungKey, string> = {
+  free: 'Free',
+  'consumer-basic': 'Basic',
+  'consumer-pro': 'Pro',
+  'consumer-premium': 'Premium',
+  'provider-basic': 'Basic',
+  'provider-pro': 'Pro',
+  'provider-premium': 'Premium',
+  'guardian-solo': 'Solo',
+  'guardian-family': 'Family',
+  'org-starter': 'Starter',
+  'org-team': 'Team',
+  'org-scale': 'Scale',
+};
+
 type MarketCatalogInterval =
   | typeof MARKET_CATALOG_INTERVAL_MONTH
   | typeof MARKET_CATALOG_INTERVAL_YEAR;
@@ -704,7 +728,8 @@ function MarketCatalogInner() {
                                 className="sr-only"
                                 htmlFor={`include-${key}`}
                               >
-                                Include {key}
+                                Include {MARKET_CATALOG_RUNG_DISPLAY_NAME[key]}{' '}
+                                ({key})
                               </label>
                               <input
                                 className="h-[18px] w-[18px] cursor-pointer accent-brand"
@@ -714,7 +739,17 @@ function MarketCatalogInner() {
                               />
                             </td>
                             <td className={cell}>
-                              <code className={KEY_CODE}>{key}</code>
+                              <span
+                                className="block font-semibold text-slate-900"
+                                title={key}
+                              >
+                                {MARKET_CATALOG_RUNG_DISPLAY_NAME[key]}
+                              </span>
+                              <code
+                                className={`${KEY_CODE} mt-0.5 inline-block`}
+                              >
+                                {key}
+                              </code>
                               {failedRung ? (
                                 <span className={FAILED_MARKER}>
                                   {failedRung}

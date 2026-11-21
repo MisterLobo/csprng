@@ -9,7 +9,13 @@
  * with the per-row failed_rung marker. Enforcement lives at the server;
  * nothing here re-implements it.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 
 const mockSearch = 'slug=demo-org';
 const mockRouter = { push: jest.fn() };
@@ -54,6 +60,26 @@ const PINNED_ROW_ORDER = [
   'org-team',
   'org-scale',
 ];
+
+/**
+ * Canonical display names asserted INDEPENDENTLY of the implementation —
+ * transcribed from the ratified TKT-316n product-row tables (`:170-180`,
+ * `:207-211`). The raw kebab key is never the human-facing row label.
+ */
+const CANONICAL_DISPLAY_NAME: Record<string, string> = {
+  free: 'Free',
+  'consumer-basic': 'Basic',
+  'consumer-pro': 'Pro',
+  'consumer-premium': 'Premium',
+  'provider-basic': 'Basic',
+  'provider-pro': 'Pro',
+  'provider-premium': 'Premium',
+  'guardian-solo': 'Solo',
+  'guardian-family': 'Family',
+  'org-starter': 'Starter',
+  'org-team': 'Team',
+  'org-scale': 'Scale',
+};
 
 function jsonResponse(status: number, body: unknown): Response {
   return {
@@ -172,12 +198,56 @@ test('renders the twelve rungs in pinned packet order with the free row locked',
   expect(freeInterval.disabled).toBe(true);
 });
 
+test('each rung renders its canonical TKT-316n display name as the primary row label', async () => {
+  await renderAndLoad(() =>
+    jsonResponse(200, { accepted: true, snapshot_id: SNAPSHOT_ID }),
+  );
+  const bodyRows = screen
+    .getAllByRole('row')
+    .filter((row) => row.querySelector('code') != null);
+  expect(bodyRows).toHaveLength(12);
+  PINNED_ROW_ORDER.forEach((key, index) => {
+    const row = bodyRows[index];
+    // The proper name is the primary label, not the raw kebab-case key.
+    expect(within(row).getByText(CANONICAL_DISPLAY_NAME[key])).toBeDefined();
+    // The sr-only include label names the display name AND the exact key.
+    expect(
+      within(row).getByLabelText(
+        `Include ${CANONICAL_DISPLAY_NAME[key]} (${key})`,
+      ),
+    ).toBeDefined();
+  });
+});
+
+test('the raw rung key stays inspectable as a sub-label beside the display name', async () => {
+  await renderAndLoad(() =>
+    jsonResponse(200, { accepted: true, snapshot_id: SNAPSHOT_ID }),
+  );
+  const row = screen
+    .getAllByRole('row')
+    .find(
+      (candidate) =>
+        candidate.querySelector('code')?.textContent === 'consumer-basic',
+    );
+  expect(row).toBeDefined();
+  const keyCode = row.querySelector('code');
+  expect(keyCode?.textContent).toBe('consumer-basic');
+  // The key sits on a distinct sub-label under the proper name; the name
+  // element carries the key as a title inspection affordance.
+  expect(within(row).getByText('Basic')).toBeDefined();
+  expect(keyCode?.previousElementSibling?.getAttribute('title')).toBe(
+    'consumer-basic',
+  );
+});
+
 test('zero included rows disables Save and fires no server call', async () => {
   const calls = await renderAndLoad(() =>
     jsonResponse(200, { accepted: true, snapshot_id: SNAPSHOT_ID }),
   );
   for (const key of ['free', 'consumer-basic', 'provider-pro', 'org-starter']) {
-    fireEvent.click(screen.getByLabelText(`Include ${key}`));
+    fireEvent.click(
+      screen.getByLabelText(`Include ${CANONICAL_DISPLAY_NAME[key]} (${key})`),
+    );
   }
   const save = screen.getByRole('button', { name: 'Save catalog snapshot' });
   expect(save).toHaveProperty('disabled', true);
