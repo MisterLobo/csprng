@@ -16,8 +16,16 @@
 //	transition into provisioning        → tenant.provisioning_started
 //	transition into provisioning_failed → tenant.provisioning_failed
 //	transition into complete            → tenant.provisioning_completed
+//	transition into pending_accept      → tenant.provisioning_completed (Phase 1 terminal, TKT-380)
+//	transition into waiting_for_payment → tenant.updated
+//	transition into payment_failed      → tenant.updated
+//	transition into past_due            → tenant.updated
 //	transition into suspended|abandoned → tenant.updated
 //	consumer announce marker row        → tenant.provisioning_retry
+//
+// The two-phase lifecycle to_stages above reuse existing tokens — no new
+// class is minted (TKT-316m; ADR-041d D5). `pending`, `wizard_in_progress`
+// and `complete` as a wire value stay unmapped (fail closed).
 //
 // (tenant.provisioning_retry is disjoint from every carrier mapping above —
 // the read-through distinguishes the consumer's marker from the emitter's
@@ -67,13 +75,18 @@ const (
 // journeyStepCompletedActionByToStage maps the universal D2 to_stage onto
 // the existing HEAD registry token. It is the one registry enumeration this
 // build pins; the table is total over the stages this build can emit and
-// refuses everything else (fail closed, never a guess).
+// refuses everything else (fail closed, never a guess). The two-phase
+// lifecycle to_stages reuse existing tokens — zero net-new classes.
 var journeyStepCompletedActionByToStage = map[string]string{
 	"provisioning":        actionTenantProvisioningStarted,
 	"provisioning_failed": actionTenantProvisioningFailed,
 	"complete":            actionTenantProvisioningCompleted,
 	"suspended":           actionTenantUpdated,
 	"abandoned":           actionTenantUpdated,
+	"pending_accept":      actionTenantProvisioningCompleted,
+	"waiting_for_payment": actionTenantUpdated,
+	"payment_failed":      actionTenantUpdated,
+	"past_due":            actionTenantUpdated,
 }
 
 // JourneyStepCompletedActionForToStage returns the existing HEAD

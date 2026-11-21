@@ -403,7 +403,10 @@ func TestJourneyStepCompletedActionForToStageFailsClosed(t *testing.T) {
 			t.Errorf("to_stage %q mapped to %q — want fail-closed (no carrier row)", unmapped, action)
 		}
 	}
-	for _, mapped := range []string{"provisioning", "provisioning_failed", "complete", "suspended", "abandoned"} {
+	for _, mapped := range []string{
+		"provisioning", "provisioning_failed", "complete", "suspended", "abandoned",
+		"pending_accept", "waiting_for_payment", "payment_failed", "past_due",
+	} {
 		if _, ok := JourneyStepCompletedActionForToStage(mapped); !ok {
 			t.Errorf("emittable to_stage %q must map", mapped)
 		}

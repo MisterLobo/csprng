@@ -27,24 +27,19 @@ func TestJourneyStatusStageMappingMatchesWire(t *testing.T) {
 			wantOK    bool
 		}
 		table := []d2Row{
-			{StagePending, "", false},                     // invitation-derived; no carrier
-			{StagePending, StatusWizardInProgress, false}, // pending has no carrier at all
+			{StagePending, StatusPending, true}, // two-phase mint (ADR-011a D11)
 			{StageWizardInProgress, StatusWizardInProgress, true},
 			{StageProvisioning, StatusProvisioning, true},
+			{StagePendingAccept, StatusPendingAccept, true}, // Phase 1 terminal (TKT-380)
+			{StageWaitForPayment, StatusWaitForPayment, true},
+			{StagePaymentFailed, StatusPaymentFailed, true},
+			{StagePastDue, StatusPastDue, true},
 			{StageComplete, StatusActive, true},
 			{StageProvisioningFailed, StatusProvisioningFailed, true},
 			{StageSuspended, StatusSuspended, true},
 			{StageAbandoned, StatusAbandoned, true},
 		}
 		for _, row := range table {
-			if row.universal == StagePending {
-				// pending is the only D2 member with no carrier.
-				if got, ok := HeadCarrierFor(StagePending); ok {
-					t.Errorf("HeadCarrierFor(pending) = %q, true — want no carrier", got)
-				}
-				_ = row
-				continue
-			}
 			got, ok := UniversalStageFor(row.wire)
 			if ok != row.wantOK {
 				t.Errorf("UniversalStageFor(%q) ok = %v, want %v", row.wire, ok, row.wantOK)
@@ -63,11 +58,12 @@ func TestJourneyStatusStageMappingMatchesWire(t *testing.T) {
 			}
 		}
 
-		// Closed-set totality: every D2 universal member except `pending`
-		// has exactly one HEAD carrier, and every carrier maps back.
+		// Closed-set totality: every universal member (including `pending`,
+		// now a persisted two-phase row) has exactly one HEAD carrier, and
+		// every carrier maps back.
 		stages := UniversalStages()
-		if len(stages) != 7 {
-			t.Fatalf("UniversalStages() has %d members, want 7 (D2 closed set)", len(stages))
+		if len(stages) != 11 {
+			t.Fatalf("UniversalStages() has %d members, want 11 (D2 closed set + two-phase lifecycle stages)", len(stages))
 		}
 		seen := map[Stage]bool{}
 		for _, s := range stages {
@@ -75,7 +71,7 @@ func TestJourneyStatusStageMappingMatchesWire(t *testing.T) {
 				t.Fatalf("UniversalStages() duplicates %q", s)
 			}
 			seen[s] = true
-			if _, ok := HeadCarrierFor(s); !ok && s != StagePending {
+			if _, ok := HeadCarrierFor(s); !ok {
 				t.Errorf("HeadCarrierFor(%q) ok = false — totality over the closed set broken", s)
 			}
 		}
@@ -85,13 +81,13 @@ func TestJourneyStatusStageMappingMatchesWire(t *testing.T) {
 			t.Errorf("UniversalStageFor(deleted) = %q, true — deleted must map out-of-family", got)
 		}
 
-		// The two universal-ONLY literals never resolve as wire values:
-		// `pending` (invitation-derived, no row) and `complete` (universal
-		// name for `active`) mint no wire token (ADR-041d D2). The other
-		// five universal names coincide with HEAD wire literals BY the D2
-		// table itself and map to themselves — that is the mapping, not a
-		// leak.
-		for _, universalOnly := range []Stage{StagePending, StageComplete} {
+		// `complete` is the only universal-ONLY literal: it is the universal
+		// name for `active` and mints no wire token (ADR-041d D2). `pending`
+		// is no longer universal-only — the two-phase mint is a persisted
+		// row (ADR-011a D11). Every other universal name coincides with a
+		// HEAD wire literal BY the mapping itself — that is the mapping,
+		// not a leak.
+		for _, universalOnly := range []Stage{StageComplete} {
 			if got, ok := UniversalStageFor(TenantStatus(universalOnly)); ok {
 				t.Errorf("UniversalStageFor(universal-only literal %q) = %q, true — universal-only literals must not be wire values", universalOnly, got)
 			}
@@ -169,4 +165,62 @@ func TestJourneyStatusForTenantFailsClosedOnUnmapped(t *testing.T) {
 			t.Errorf("view = %+v, want stage=complete status=active", view)
 		}
 	})
+}
+
+// TestUniversalStageForResolvesEveryD2R2Status pins the TKT-380 QA follow-up
+// fix: every persisted TenantStatus in the authoritative ADR-049a D2-R2 edge
+// set (transition_d2.go) resolves through UniversalStageFor and round-trips
+// through HeadCarrierFor. `deleted` stays out-of-family.
+func TestUniversalStageForResolvesEveryD2R2Status(t *testing.T) {
+	statuses := map[TenantStatus]Stage{
+		StatusPending:            StagePending,
+		StatusWizardInProgress:   StageWizardInProgress,
+		StatusProvisioning:       StageProvisioning,
+		StatusPendingAccept:      StagePendingAccept,
+		StatusWaitForPayment:     StageWaitForPayment,
+		StatusPaymentFailed:      StagePaymentFailed,
+		StatusPastDue:            StagePastDue,
+		StatusActive:             StageComplete,
+		StatusProvisioningFailed: StageProvisioningFailed,
+		StatusSuspended:          StageSuspended,
+		StatusAbandoned:          StageAbandoned,
+	}
+	// The D2-R2 table is the authoritative edge set: both endpoints of
+	// every row must be covered by the universal map.
+	for _, edge := range D2R2Table {
+		for _, wire := range []TenantStatus{edge.From, edge.To} {
+			if _, ok := statuses[wire]; !ok {
+				t.Errorf("D2-R2 row %d wire status %q absent from the universal stage map", edge.Row, wire)
+			}
+		}
+	}
+	for wire, want := range statuses {
+		got, ok := UniversalStageFor(wire)
+		if !ok || got != want {
+			t.Errorf("UniversalStageFor(%q) = (%q, %v), want (%q, true)", wire, got, ok, want)
+			continue
+		}
+		back, ok := HeadCarrierFor(got)
+		if !ok || back != wire {
+			t.Errorf("HeadCarrierFor(%q) = (%q, %v), want (%q, true)", got, back, ok, wire)
+		}
+	}
+	if _, ok := UniversalStageFor(StatusDeleted); ok {
+		t.Error("deleted must remain out-of-family")
+	}
+}
+
+// TestJourneyStatusForTenantProjectsPhase1Terminal is the exact P0 regression:
+// after TKT-380 a provisioned tenant sits at `pending_accept`. The universal
+// journey view must project that terminal instead of failing closed.
+func TestJourneyStatusForTenantProjectsPhase1Terminal(t *testing.T) {
+	now := time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC)
+	row := &Tenant{ID: "id-pa", Slug: "acme", Status: StatusPendingAccept, UpdatedAt: now}
+	view, err := JourneyStatusForTenant(row)
+	if err != nil {
+		t.Fatalf("pending_accept must project through the universal view: %v", err)
+	}
+	if view.Stage != StagePendingAccept || view.Status != StatusPendingAccept || view.TenantID != "id-pa" || view.UpdatedAt != now {
+		t.Errorf("view = %+v, want stage=status=pending_accept", view)
+	}
 }

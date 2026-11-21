@@ -477,6 +477,36 @@ func TestEmitJourneyStepCompletedConformanceGateRefusesBadLoggerInput(t *testing
 	})
 }
 
+// TestEmitJourneyStepCompletedPhase1Terminal pins the TKT-380 QA follow-up
+// end-to-end: a committed transition into the Phase 1 terminal
+// `pending_accept` must mint exactly one carrier row. Before the fix this
+// failed closed at UniversalStageFor (no D2 mapping); with new stage names it
+// would still fail at the registry gate — both halves must hold.
+func TestEmitJourneyStepCompletedPhase1Terminal(t *testing.T) {
+	cap := newCaptureJourneyAudit()
+	emitJourneyStepCompleted(context.Background(), cap, journeyStepTransition{
+		tenantID: "t-pa", slug: "acme", from: StatusProvisioning, to: StatusPendingAccept,
+		committedAt: time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC), actorType: audit.ActorTypeSystem,
+	})
+	rows := cap.snapshot()
+	if len(rows) != 1 {
+		t.Fatalf("pending_accept emitted %d carrier rows, want exactly 1", len(rows))
+	}
+	row := rows[0]
+	if row.action != "tenant.provisioning_completed" {
+		t.Errorf("action = %q, want tenant.provisioning_completed", row.action)
+	}
+	if row.stage != string(StagePendingAccept) {
+		t.Errorf("stage = %q, want %q", row.stage, StagePendingAccept)
+	}
+	if row.outboxPayload["from_stage"] != string(StageProvisioning) {
+		t.Errorf("from_stage = %v, want %q", row.outboxPayload["from_stage"], StageProvisioning)
+	}
+	if row.outboxPayload["to_stage"] != string(StagePendingAccept) {
+		t.Errorf("to_stage = %v, want %q", row.outboxPayload["to_stage"], StagePendingAccept)
+	}
+}
+
 // TestCaptureJourneyAuditFromStageToStage pins the stage pair on every
 // carrier row minted at the six commit sites enumerated in Implementation
 // details 3. It is the regression fence for A-1: at HEAD-before-the-fix the
