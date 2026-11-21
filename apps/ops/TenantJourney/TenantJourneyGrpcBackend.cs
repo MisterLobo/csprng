@@ -126,6 +126,9 @@ public sealed class TenantJourneyGrpcBackend : ITenantJourneyBackend, IDisposabl
                     Timezone = body.Timezone ?? string.Empty,
                     Currency = body.Currency ?? string.Empty,
                     Website = body.Website ?? string.Empty,
+                    // TKT-316z R11: forward the SaaS-lane class admitted at
+                    // the edge; null (out-of-lane/legacy) travels as 0.
+                    Class = body.Class ?? 0,
                     IdempotencyKey = ctx.IdempotencyKey ?? string.Empty,
                     // No local verification in this slice: ops never derives
                     // the creator identity itself, so the JWT-derived
@@ -489,6 +492,11 @@ public sealed class TenantJourneyGrpcBackend : ITenantJourneyBackend, IDisposabl
         Proto.TenantStatus.Suspended => "suspended",
         Proto.TenantStatus.Deleted => "deleted",
         Proto.TenantStatus.Abandoned => "abandoned",
+        Proto.TenantStatus.Pending => "pending",
+        Proto.TenantStatus.PendingAccept => "pending_accept",
+        Proto.TenantStatus.WaitingForPayment => "waiting_for_payment",
+        Proto.TenantStatus.PastDue => "past_due",
+        Proto.TenantStatus.PaymentFailed => "payment_failed",
         _ => throw new JourneyBackendError(
             StatusCode.Internal,
             $"mapStatus: unexpected TenantStatus {(int)statusValue}"),
