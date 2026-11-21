@@ -1110,10 +1110,21 @@ public static class TenantJourneyEndpoints
         IPassportBacking passports)
     {
         var logger = loggerFactory.CreateLogger("AdminJourney.Accept");
+        // TKT-316o diagnostics: correlate every decision with a SHA-256 token
+        // FINGERPRINT (the audit port's hashed-actor shape), never the bearer
+        // capability itself. No token bytes, email, record, subject or passport
+        // id travels in any of these log lines.
+        var tokenFp = AdminAcceptDenial.HashToken(token);
         var origin = AdminSurfaceOrigins.ForHost(context.Request.Host.Host, edgeOptions);
+        logger.LogInformation(
+            "accept.entry event=accept.entry origin_class={OriginClass} token_fp={TokenFp}",
+            origin?.ToString() ?? "unresolved", tokenFp);
         if (origin is null || origin.Value != AdminSurfaceOrigin.Tenant)
         {
             // No accept entry point on the operator origin (D8): routing 404.
+            logger.LogWarning(
+                "accept.origin_denied event=accept.origin_denied origin_class={OriginClass} token_fp={TokenFp}",
+                origin?.ToString() ?? "unresolved", tokenFp);
             return Results.StatusCode(StatusCodes.Status404NotFound);
         }
 
@@ -1137,8 +1148,14 @@ public static class TenantJourneyEndpoints
         // fields, record base64. A submission missing either is never
         // forwarded (public-shape violation, R2's shape class).
         var opaqueRecord = DecodeOpaqueRecord(recordBase64);
+        logger.LogInformation(
+            "accept.body event=accept.body email_present={EmailPresent} record_len={RecordLen} token_fp={TokenFp}",
+            !string.IsNullOrWhiteSpace(email), opaqueRecord?.Length ?? 0, tokenFp);
         if (string.IsNullOrWhiteSpace(email) || opaqueRecord is null || opaqueRecord.Length == 0)
         {
+            logger.LogWarning(
+                "accept.shape_invalid event=accept.shape_invalid email_present={EmailPresent} record_len={RecordLen} token_fp={TokenFp}",
+                !string.IsNullOrWhiteSpace(email), opaqueRecord?.Length ?? 0, tokenFp);
             await denials.DenyInvalidRequestAsync(context, origin.Value, token);
             return Results.Empty;
         }
@@ -1147,9 +1164,13 @@ public static class TenantJourneyEndpoints
         // tokens deny here without a Core hop (same generic 404).
         if (!accept.TryView(token, out _))
         {
+            logger.LogWarning(
+                "accept.view event=accept.view result=fail token_fp={TokenFp}", tokenFp);
             await denials.DenyInviteAsync(context, origin.Value, token);
             return Results.Empty;
         }
+        logger.LogInformation(
+            "accept.view event=accept.view result=pass token_fp={TokenFp}", tokenFp);
 
         // TKT-277k forward BEFORE the Ops consume: a Core denial (envelope
         // or email mismatch) must not burn the single-use Ops token.
@@ -1164,11 +1185,20 @@ public static class TenantJourneyEndpoints
                 new AcceptInvitationPayload(token, email.Trim().ToLowerInvariant(), opaqueRecord),
                 Context(context, Header(context, "idempotency-key")));
         }
-        catch (JourneyHttpException)
+        catch (JourneyHttpException e)
         {
+            // TKT-316o: the stray Console.WriteLine is replaced by the
+            // handler's structured logger. The envelope message is the frozen
+            // generic reason (never token, email or record bytes).
+            logger.LogWarning(
+                "accept.forward event=accept.forward result=denied status_code={StatusCode} reason={Reason} message={Message} token_fp={TokenFp}",
+                e.StatusCode, e.Envelope.Code, e.Message, tokenFp);
             await denials.DenyInviteAsync(context, origin.Value, token);
             return Results.Empty;
         }
+        logger.LogInformation(
+            "accept.forward event=accept.forward result=ok tenant_slug={TenantSlug} status={Status} token_fp={TokenFp}",
+            accepted.TenantSlug, accepted.Status, tokenFp);
 
         // D8 order is load-bearing: consume the token FIRST (invariant 1),
         // then create the session (invariant 4 — no window where both
@@ -1177,9 +1207,13 @@ public static class TenantJourneyEndpoints
         // bound to the tenant the accept materializes (invariant 3).
         if (!accept.TryAccept(token, email, out var record))
         {
+            logger.LogWarning(
+                "accept.consume event=accept.consume result=fail token_fp={TokenFp}", tokenFp);
             await denials.DenyInviteAsync(context, origin.Value, token);
             return Results.Empty;
         }
+        logger.LogInformation(
+            "accept.consume event=accept.consume result=pass token_fp={TokenFp}", tokenFp);
 
         // TKT-316o (2026-11-21 P0 root-cause fix): there is NO stage gate
         // here. The removed gate read stage through journey.GetTenantAsync,
@@ -1197,6 +1231,11 @@ public static class TenantJourneyEndpoints
         // never beyond first-admin; any other role's accept proceeds
         // exactly as at HEAD (AC11a/AC11b: byte-identical behaviour).
         var firstAdminSeat = string.Equals(record.Role, "b2.org_admin", StringComparison.Ordinal);
+        // Role CLASS only — the role string is not needed for diagnosis and
+        // is kept out of the log line (defense in depth).
+        logger.LogInformation(
+            "accept.role_class event=accept.role_class role_class={RoleClass} first_admin_seat={FirstAdminSeat} token_fp={TokenFp}",
+            firstAdminSeat ? "first_admin" : "non_first_admin", firstAdminSeat, tokenFp);
         var firstAdmin = false;
         var passportOutcome = "not_applicable";
         var passportId = string.Empty;
@@ -1216,6 +1255,21 @@ public static class TenantJourneyEndpoints
                 context.RequestAborted);
             if (mintStatus != PassportStoreStatus.Ok || binding is null)
             {
+                // TKT-316o diagnostics: pin WHICH non-Ok branch fired. Enum
+                // and disposition only — the passport id and token never
+                // travel in a log line (bearer material).
+                logger.LogWarning(
+                    "accept.mint event=accept.mint mint_status={MintStatus} disposition={Disposition} binding_present={BindingPresent} token_fp={TokenFp}",
+                    mintStatus, disposition, binding is not null, tokenFp);
+                var mintBranch = mintStatus switch
+                {
+                    PassportStoreStatus.NotFound => "not_found",
+                    PassportStoreStatus.Unavailable => "unavailable",
+                    _ => "non_ok",
+                };
+                logger.LogWarning(
+                    "accept.mint.denied event=accept.mint.denied branch={Branch} mint_status={MintStatus} token_fp={TokenFp}",
+                    mintBranch, mintStatus, tokenFp);
                 // No passport means no resumable walk. Fail loudly with the
                 // ONE generic denial — no session, no cookies, no half-built
                 // state. A spent/replayed invite that core already accepted
@@ -1225,6 +1279,9 @@ public static class TenantJourneyEndpoints
                 await denials.DenyInviteAsync(context, origin.Value, token);
                 return Results.Empty;
             }
+            logger.LogInformation(
+                "accept.mint event=accept.mint mint_status={MintStatus} disposition={Disposition} binding_present={BindingPresent} token_fp={TokenFp}",
+                mintStatus, disposition, true, tokenFp);
             passportId = binding.PassportId.ToString();
             passportExpires = binding.ExpiresAt;
             // minted | resumed — idempotent re-issue; a successor invite
@@ -1243,6 +1300,11 @@ public static class TenantJourneyEndpoints
             record.Email,
             passportId,
             passportExpires);
+        // Boolean only — the passport id is bearer material and is NEVER
+        // written to a log line.
+        logger.LogInformation(
+            "accept.session event=accept.session passport_id_present={PassportIdPresent} token_fp={TokenFp}",
+            !string.IsNullOrEmpty(passportId), tokenFp);
         AdminSessionCookies.Append(context, edgeOptions, AdminSurfaceOrigin.Tenant, session);
         // TKT-316o (2026-11-21 P0 CSRF fix): the accept POST is anonymous, so
         // AdminCsrfMiddleware validated a double-submit and did NOT reissue the
