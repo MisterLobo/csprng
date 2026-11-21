@@ -185,12 +185,13 @@ func TestD2TransitionTableEqualSet(t *testing.T) {
 		if !IsRegisteredTransitionClass(e.Class) {
 			t.Errorf("edge %q has unregistered class %q", key, e.Class)
 		}
-		// Phase 1 = D2-R2 rows 2,3,4,5 (HEAD-frozen onboarding) + row 6
-		// (provisioning completion, un-gated by TKT-380 — the invite step
-		// applies it in-process through the lifecycle seam) + row 7
+		// Rows 2,3,4,5 (HEAD-frozen onboarding) + row 6 (provisioning
+		// completion, un-gated by TKT-380 — the invite step) + row 7
 		// (invite-accept fact, un-gated by TKT-368b — the core AcceptInvitation
-		// RPC applies it in-process through the same seam).
-		wantGated := !(e.Row >= 2 && e.Row <= 7)
+		// RPC) + row 8 (phase-2 payment captured, un-gated by TKT-368b — the
+		// core PatchTenant plan-confirm RPC) all have landed in-process
+		// handlers through the lifecycle seam; rows 1 and 9-14 stay gated.
+		wantGated := !(e.Row >= 2 && e.Row <= 8)
 		if e.Gated != wantGated {
 			t.Errorf("row %d gated=%v, want %v", e.Row, e.Gated, wantGated)
 		}
