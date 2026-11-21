@@ -167,7 +167,7 @@ func TestPartyRowWriterScratchVenue(t *testing.T) {
 		DisplayName: "Rollback Consumer",
 	}
 	err = tenantDB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		if _, _, err := ensureTenantIdentityTx(ctx, tx, rollbackReq, time.Now()); err != nil {
+		if _, _, err := ensureTenantIdentityTx(ctx, tx, rollbackReq, time.Now(), false); err != nil {
 			return err
 		}
 		return errors.New("forced failure (TKT-208c rollback arm)")

@@ -527,6 +527,70 @@ func TestBunTenantAcceptPendingAdminInviteLive(t *testing.T) {
 	}
 }
 
+// TKT-316o (P0, live SQL): a repeat first-admin invite to the same
+// (email, tenant) carries a new token and a NEW OPAQUE record. The B1
+// store must resume the one established identity, keep its verifier,
+// keep the org-admin grant active, and consume BOTH capabilities —
+// never return ErrEmailAlreadyTaken (core's AlreadyExists → the ops
+// generic 404) and never materialize a second identity.
+func TestBunTenantAcceptPendingAdminInviteRepeatResumesLive(t *testing.T) {
+	ctx := context.Background()
+	s := openScratchTenantDB(t)
+	tenant := newScratchTenant(t, s, "tkt316o-repeat-"+randomHex(t, 4))
+
+	email := "founder-" + randomHex(t, 2) + "@example.com"
+	anchorID := uuid.New()
+	firstToken, secondToken := "tok-b1-first", "tok-b1-second"
+	for _, token := range []string{firstToken, secondToken} {
+		if _, err := tenant.Store.CreatePendingAdminInvite(ctx, PendingAdminInvite{
+			TenantSlug: tenant.Channel.Slug,
+			Email:      email,
+			Role:       RoleOrgAdmin,
+			Token:      token,
+			ExpiresAt:  itestNow.Add(time.Hour),
+		}); err != nil {
+			t.Fatalf("CreatePendingAdminInvite(%s): %v", token, err)
+		}
+	}
+	firstRecord := testRecordBytes("b1-first-verifier")
+	secondRecord := testRecordBytes("b1-second-verifier")
+
+	first, err := tenant.Store.AcceptPendingAdminInvite(ctx, tenant.Channel, firstToken,
+		roleFreeCeremony(t, tenant.Channel, anchorID, email, firstRecord), itestNow)
+	if err != nil {
+		t.Fatalf("first AcceptPendingAdminInvite: %v", err)
+	}
+	second, err := tenant.Store.AcceptPendingAdminInvite(ctx, tenant.Channel, secondToken,
+		roleFreeCeremony(t, tenant.Channel, anchorID, email, secondRecord), itestNow)
+	if err != nil {
+		t.Fatalf("repeat AcceptPendingAdminInvite with a new OPAQUE record: %v", err)
+	}
+
+	if second.UserID != first.UserID || second.LoginID != first.LoginID {
+		t.Errorf("repeat accept forked the identity: %s/%q vs %s/%q",
+			second.UserID, second.LoginID, first.UserID, first.LoginID)
+	}
+	if got := tenantIdentCount(t, tenant.DB); got != 1 {
+		t.Errorf("ident rows = %d, want 1 (no second identity)", got)
+	}
+	var stored []byte
+	if err := tenant.DB.NewRaw(`SELECT record FROM ident WHERE user_id = ?`, first.UserID).Scan(ctx, &stored); err != nil {
+		t.Fatalf("read stored verifier: %v", err)
+	}
+	if string(stored) != string(firstRecord) {
+		t.Error("repeat accept overwrote the established verifier with the new invite's envelope")
+	}
+	if got := tenantRoles(t, tenant.DB, first.UserID); len(got) != 1 || got[0] != string(RoleOrgAdmin) {
+		t.Errorf("stored grants = %v, want exactly [%s]", got, RoleOrgAdmin)
+	}
+	// Both capabilities are consumed-and-destroyed; a replay denies.
+	for _, token := range []string{firstToken, secondToken} {
+		if _, err := tenant.Store.PeekPendingAdminInvite(ctx, token); !errors.Is(err, ErrInvitationNotFound) {
+			t.Errorf("pending row %s survived its accept: %v", token, err)
+		}
+	}
+}
+
 // TestAcceptInviteUnitLive drives the ACCEPT UNIT against the real
 // adapters — BunUserDirectory (anchor), BunTenantDirectory (channel
 // resolution), BunTenantIdentityStore (both accept branches) — the
@@ -874,7 +938,7 @@ func TestEnsureTenantIdentityTxRefusesAB1RoleAtTheWriterLive(t *testing.T) {
 
 	var writeErr error
 	if err := tenant.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		_, _, writeErr = ensureTenantIdentityTx(ctx, tx, forged, itestNow)
+		_, _, writeErr = ensureTenantIdentityTx(ctx, tx, forged, itestNow, false)
 		return nil
 	}); err != nil {
 		t.Fatalf("writer transaction: %v", err)
@@ -897,7 +961,7 @@ func TestEnsureTenantIdentityTxRefusesAB1RoleAtTheWriterLive(t *testing.T) {
 	unknown.Role = Role("no.such.role")
 	writeErr = nil
 	if err := tenant.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		_, _, writeErr = ensureTenantIdentityTx(ctx, tx, unknown, itestNow)
+		_, _, writeErr = ensureTenantIdentityTx(ctx, tx, unknown, itestNow, false)
 		return nil
 	}); err != nil {
 		t.Fatalf("writer transaction: %v", err)
@@ -914,7 +978,7 @@ func TestEnsureTenantIdentityTxRefusesAB1RoleAtTheWriterLive(t *testing.T) {
 	var ident TenantIdentity
 	if err := tenant.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		var err error
-		ident, _, err = ensureTenantIdentityTx(ctx, tx, legit, itestNow)
+		ident, _, err = ensureTenantIdentityTx(ctx, tx, legit, itestNow, false)
 		return err
 	}); err != nil {
 		t.Fatalf("an in-matrix role must be written by the writer: %v", err)

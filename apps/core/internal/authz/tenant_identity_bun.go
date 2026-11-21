@@ -723,7 +723,7 @@ func (s *BunTenantIdentityStore) EnsureIdentity(ctx context.Context, req TenantE
 	)
 	err := s.withTenantHandle(ctx, req.Channel, func(handle *bun.DB) error {
 		return handle.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-			ident, made, err := ensureTenantIdentityTx(ctx, tx, req, s.clock())
+			ident, made, err := ensureTenantIdentityTx(ctx, tx, req, s.clock(), false)
 			if err != nil {
 				return err
 			}
@@ -783,7 +783,7 @@ func (s *BunTenantIdentityStore) AcceptTenantInvitation(ctx context.Context, ch 
 			}
 			// The role comes from the ROW, never the request.
 			req.Role = inviteRole
-			ident, _, err := ensureTenantIdentityTx(ctx, tx, req, now)
+			ident, _, err := ensureTenantIdentityTx(ctx, tx, req, now, false)
 			if err != nil {
 				return err
 			}
@@ -865,7 +865,12 @@ func (s *BunTenantIdentityStore) AcceptPendingAdminInvite(ctx context.Context, c
 				return ErrInvitationNotFound
 			}
 			req.Role = pendingRole
-			ident, _, err := ensureTenantIdentityTx(ctx, tx, req, now)
+			// TKT-316o: a repeat invite for this (email, tenant) carries
+			// a genuinely NEW OPAQUE record. Resume the established
+			// identity instead of colliding on its verifier — but let
+			// the core re-assert the invited role and tenancy before it
+			// returns, so this is never an authz bypass.
+			ident, _, err := ensureTenantIdentityTx(ctx, tx, req, now, true)
 			if err != nil {
 				return err
 			}
@@ -1052,7 +1057,12 @@ func validateTenantRole(role Role) error {
 //     id encodes the presented email's (tenant, blind tag), so a
 //     different credential is a different subject claiming the
 //     established identity — a named cross-identity conflict, not a
-//     silent overwrite and not the generic denial).
+//     silent overwrite and not the generic denial). The ONE exception
+//     is the B1 first-admin repeat accept (resumeEstablished, TKT-316o):
+//     a genuinely new invite for the same (email, tenant) carries a
+//     NEW OPAQUE record, so that path resumes the established identity
+//     and keeps its verifier (never adopts the new envelope), but only
+//     while the identity still holds the invited role in this tenant.
 //  3. Fresh materialization, ordered users → ident → memberships →
 //     party row (consumers for RoleConsumer, providers for
 //     RoleProvider / RoleIndependent, none otherwise), so the row
@@ -1063,7 +1073,7 @@ func validateTenantRole(role Role) error {
 // row, so it is the authority that "no grant is ever written from an
 // unvalidated role" holds for. The accept branches reach it with the
 // role they bound from the invite row, never with a caller's.
-func ensureTenantIdentityTx(ctx context.Context, tx bun.Tx, req TenantEnrollment, now time.Time) (TenantIdentity, bool, error) {
+func ensureTenantIdentityTx(ctx context.Context, tx bun.Tx, req TenantEnrollment, now time.Time, resumeEstablished bool) (TenantIdentity, bool, error) {
 	if err := validateTenantRole(req.Role); err != nil {
 		return TenantIdentity{}, false, err
 	}
@@ -1089,12 +1099,27 @@ func ensureTenantIdentityTx(ctx context.Context, tx bun.Tx, req TenantEnrollment
 	err = tx.NewRaw(selectTenantIdentByUserSQL, req.UserID).Scan(ctx, &byUser)
 	switch {
 	case err == nil:
-		if subtle.ConstantTimeCompare(byUser.Record, req.Record) != 1 {
+		recordMatches := subtle.ConstantTimeCompare(byUser.Record, req.Record) == 1
+		if !recordMatches && !resumeEstablished {
+			// TKT-331i: a different credential claiming an established
+			// identity is the named cross-identity conflict on the
+			// self-serve and tenant-bound paths — never a silent
+			// overwrite. Only the B1 first-admin repeat accept opts in
+			// to resuming with a new envelope.
 			return TenantIdentity{}, false, ErrEmailAlreadyTaken
 		}
 		roles, rerr := tenantActiveRoles(ctx, tx, byUser.UserID)
 		if rerr != nil {
 			return TenantIdentity{}, false, rerr
+		}
+		if !recordMatches {
+			// The new invite's record is NOT adopted — the existing
+			// verifier stays authoritative. Fail closed unless the
+			// established identity still holds the role the pending
+			// invite bound, in this tenant handle.
+			if !hasActiveRole(roles, req.Role) {
+				return TenantIdentity{}, false, ErrEmailAlreadyTaken
+			}
 		}
 		return TenantIdentity{UserID: byUser.UserID, LoginID: byUser.Sub, TenantID: req.Channel.TenantID, Roles: roles}, false, nil
 	case errors.Is(err, sql.ErrNoRows):
@@ -1174,6 +1199,18 @@ func ensureTenantIdentityTx(ctx context.Context, tx bun.Tx, req TenantEnrollment
 // is not a superset of both.
 type rawQuerier interface {
 	NewRaw(query string, args ...any) *bun.RawQuery
+}
+
+// hasActiveRole reports whether want is one of the already-filtered
+// ACTIVE grants. The B1 repeat-accept resume uses it to fail closed
+// when the established identity no longer holds the invited role.
+func hasActiveRole(roles []Role, want Role) bool {
+	for _, role := range roles {
+		if role == want {
+			return true
+		}
+	}
+	return false
 }
 
 // tenantActiveRoles reads an identity's ACTIVE grants, sorted by role

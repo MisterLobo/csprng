@@ -710,8 +710,18 @@ func (s *InMemoryTenantIdentityStore) GetTenantVerifier(_ context.Context, ch Te
 }
 
 // EnsureIdentity implements TenantIdentityStore: the idempotent
-// per-tenant ceremony.
-func (s *InMemoryTenantIdentityStore) EnsureIdentity(_ context.Context, req TenantEnrollment) (TenantIdentity, bool, error) {
+// per-tenant ceremony. The self-serve and tenant-bound paths keep the
+// TKT-331i cross-identity refusal; only the B1 first-admin repeat accept
+// opts in to resuming with a new OPAQUE envelope (TKT-316o).
+func (s *InMemoryTenantIdentityStore) EnsureIdentity(ctx context.Context, req TenantEnrollment) (TenantIdentity, bool, error) {
+	return s.ensureIdentity(ctx, req, false)
+}
+
+// ensureIdentity is the ceremony core behind EnsureIdentity. resumeEstablished
+// is true ONLY for the B1 first-admin repeat accept: an established identity
+// whose OPAQUE record differs from the new invite's envelope is resumed
+// (verifier kept, role re-asserted), never cloned or overwritten.
+func (s *InMemoryTenantIdentityStore) ensureIdentity(_ context.Context, req TenantEnrollment, resumeEstablished bool) (TenantIdentity, bool, error) {
 	if s == nil {
 		return TenantIdentity{}, false, fmt.Errorf("%w: no tenant identity store", ErrTenancyUnavailable)
 	}
@@ -755,10 +765,16 @@ func (s *InMemoryTenantIdentityStore) EnsureIdentity(_ context.Context, req Tena
 	// (ADR-025:119 N-credential UX, Deferred) that must not arrive
 	// as a silent overwrite of a live credential.
 	if established, ok := b.byUserID[req.UserID]; ok {
-		if subtle.ConstantTimeCompare(b.records[established], req.Record) != 1 {
+		recordMatches := subtle.ConstantTimeCompare(b.records[established], req.Record) == 1
+		if !recordMatches && !resumeEstablished {
 			return TenantIdentity{}, false, ErrEmailAlreadyTaken
 		}
 		roles := b.roles[req.UserID]
+		if !recordMatches && !hasActiveRole(roles, req.Role) {
+			// The new invite's envelope is not adopted; the established
+			// identity must still hold the invited role in this tenant.
+			return TenantIdentity{}, false, ErrEmailAlreadyTaken
+		}
 		out := TenantIdentity{
 			UserID:   req.UserID,
 			LoginID:  established,
@@ -966,7 +982,10 @@ func (s *InMemoryTenantIdentityStore) AcceptPendingAdminInvite(ctx context.Conte
 		return TenantIdentity{}, ErrInvitationNotFound
 	}
 	req.Role = row.Role
-	ident, _, err := s.EnsureIdentity(ctx, req)
+	// TKT-316o: a repeat first-admin invite for the same (email, tenant)
+	// carries a new OPAQUE record. Resume the established identity with
+	// its verifier kept; the invited role is re-asserted inside.
+	ident, _, err := s.ensureIdentity(ctx, req, true)
 	if err != nil {
 		return TenantIdentity{}, err
 	}
