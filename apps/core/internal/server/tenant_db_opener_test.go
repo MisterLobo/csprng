@@ -114,7 +114,7 @@ func TestTenantDBOpenerFailsClosedWithoutIDDirectory(t *testing.T) {
 // capability: it resolves a slug and nothing else.
 type slugOnlyDirectory struct{}
 
-func (slugOnlyDirectory) ResolveTenant(context.Context, string) (authz.TenantResolution, error) {
+func (slugOnlyDirectory) ResolveTenant(context.Context, string, ...string) (authz.TenantResolution, error) {
 	return authz.TenantResolution{}, authz.ErrEnrollmentDenied
 }
 

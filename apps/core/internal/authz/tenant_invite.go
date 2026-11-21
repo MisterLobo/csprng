@@ -207,7 +207,7 @@ func AcceptInvite(ctx context.Context, deps EnrollmentDeps, req InviteAcceptRequ
 		}
 		return nil, mapTenantCeremonyError(perr)
 	}
-	ch, cerr := ResolveTenantChannel(ctx, deps.Tenants, pending.TenantSlug)
+	ch, cerr := ResolveTenantChannel(ctx, deps.Tenants, pending.TenantSlug, enrollmentActiveTenantStatus, inviteAcceptTenantStatus)
 	if cerr != nil {
 		// The addressed tenant is unknown or not servable. Deny
 		// generically — the same denial an unknown token produces —

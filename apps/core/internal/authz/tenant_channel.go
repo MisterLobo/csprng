@@ -185,7 +185,7 @@ var ErrNoTenantChannel = errors.New("authz: request carries no tenant channel")
 //
 // A nil directory fails closed as ErrEnrollmentUnavailable (a missing
 // seam is a misconfiguration, never "unknown tenant").
-func ResolveTenantChannel(ctx context.Context, tenants TenantDirectory, slug string) (TenantChannel, error) {
+func ResolveTenantChannel(ctx context.Context, tenants TenantDirectory, slug string, statuses ...string) (TenantChannel, error) {
 	if tenants == nil {
 		return TenantChannel{}, fmt.Errorf("%w: missing tenant directory", ErrEnrollmentUnavailable)
 	}
@@ -200,7 +200,7 @@ func ResolveTenantChannel(ctx context.Context, tenants TenantDirectory, slug str
 		// from existence.
 		return TenantChannel{}, err
 	}
-	row, err := tenants.ResolveTenant(ctx, trimmed)
+	row, err := tenants.ResolveTenant(ctx, trimmed, statuses...)
 	if err != nil {
 		if errors.Is(err, ErrEnrollmentDenied) {
 			return TenantChannel{}, ErrEnrollmentDenied

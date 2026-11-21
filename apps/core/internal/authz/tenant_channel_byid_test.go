@@ -100,8 +100,8 @@ type authzDir = TenantDirectory
 // cross-regime fallback ADR-025:111 bans.
 type slugOnlyDirectory struct{ inner TenantDirectory }
 
-func (s slugOnlyDirectory) ResolveTenant(ctx context.Context, slug string) (TenantResolution, error) {
-	return s.inner.ResolveTenant(ctx, slug)
+func (s slugOnlyDirectory) ResolveTenant(ctx context.Context, slug string, statuses ...string) (TenantResolution, error) {
+	return s.inner.ResolveTenant(ctx, slug, statuses...)
 }
 
 func TestResolveTenantChannelByIDFailsClosedWithoutTheIDDoor(t *testing.T) {
@@ -137,8 +137,8 @@ func TestResolveTenantChannelByIDDeniesSchemaMismatch(t *testing.T) {
 // the minted token will carry, so a mismatch here is an isolation break.
 type lyingDirectory struct{ inner *InMemoryTenantDirectory }
 
-func (l lyingDirectory) ResolveTenant(ctx context.Context, slug string) (TenantResolution, error) {
-	return l.inner.ResolveTenant(ctx, slug)
+func (l lyingDirectory) ResolveTenant(ctx context.Context, slug string, statuses ...string) (TenantResolution, error) {
+	return l.inner.ResolveTenant(ctx, slug, statuses...)
 }
 
 func (lyingDirectory) ResolveTenantByID(context.Context, uuid.UUID) (TenantResolution, error) {

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/uptrace/bun"
 )
 
 // Production adapter gates (TKT-102): SQL shape + hermetic miss paths
@@ -48,9 +49,9 @@ func TestBunEnrollmentConstructorsPanicOnNil(t *testing.T) {
 // index (NormalizeEmail fold + TKT-127 Transit HMAC tag computed
 // caller-side; the plaintext users.email column was dropped in
 // 000014); the insert carries the lookup tag with a
-// conflict-tolerant upsert; the tenant resolution gates slug AND the
-// frozen 'active' status in one predicate (no-oracle at the SQL
-// layer).
+// conflict-tolerant upsert; the tenant resolution gates slug AND a
+// bound allowed-status set (default {'active'}) in one predicate
+// (no-oracle at the SQL layer).
 func TestBunEnrollmentSQLShapes(t *testing.T) {
 	db := newFakeBunDB(t)
 	render := func(raw string, args ...any) string {
@@ -72,7 +73,7 @@ func TestBunEnrollmentSQLShapes(t *testing.T) {
 			t.Errorf("user insert SQL missing %q:\n%s", want, userInsert)
 		}
 	}
-	tenantResolve := render(selectActiveTenantBySlugSQL, "acme")
+	tenantResolve := render(selectActiveTenantBySlugSQL, "acme", bun.List([]string{enrollmentActiveTenantStatus}))
 	for _, want := range []string{"select", "from public.tenants", "slug", "'active'"} {
 		if !strings.Contains(tenantResolve, want) {
 			t.Errorf("tenant resolve SQL missing %q:\n%s", want, tenantResolve)

@@ -451,7 +451,12 @@ type TenantDirectory interface {
 	// the cross-check against the naming rule is the caller's, and it
 	// is only meaningful if the directory reports the row, not a
 	// recomputation of it (TKT-141 F3).
-	ResolveTenant(ctx context.Context, slug string) (TenantResolution, error)
+	//
+	// `statuses` is optional and defaults to {'active'} — every
+	// existing caller keeps the no-oracle active-only gate. Only
+	// AcceptInvite's B1 branch passes {'active','pending_accept'} for
+	// a tenant that still awaits first-admin acceptance (TKT-368b).
+	ResolveTenant(ctx context.Context, slug string, statuses ...string) (TenantResolution, error)
 }
 
 // TenantIDDirectory is the ID-keyed half of the entry-channel seam:
@@ -640,20 +645,22 @@ func (d *InMemoryUserDirectory) Count() int {
 // {id, schema, active}. Resolve denies unknown and inactive
 // identically.
 type InMemoryTenantDirectory struct {
-	mu         sync.Mutex
-	ids        map[string]uuid.UUID
-	schemas    map[string]string // the schema the ROW claims (TKT-141 F3)
-	active     map[string]bool
-	industries map[uuid.UUID]string // tenancy id → stored industry text (TKT-103d)
-	failAll    error                // when non-nil, every call fails closed with it
+	mu            sync.Mutex
+	ids           map[string]uuid.UUID
+	schemas       map[string]string // the schema the ROW claims (TKT-141 F3)
+	active        map[string]bool
+	pendingAccept map[string]bool // status 'pending_accept' (invite-issued, not yet accepted)
+	industries    map[uuid.UUID]string
+	failAll       error
 }
 
 // NewInMemoryTenantDirectory returns an empty directory.
 func NewInMemoryTenantDirectory() *InMemoryTenantDirectory {
 	return &InMemoryTenantDirectory{
-		ids:     make(map[string]uuid.UUID),
-		schemas: make(map[string]string),
-		active:  make(map[string]bool),
+		ids:           make(map[string]uuid.UUID),
+		schemas:       make(map[string]string),
+		active:        make(map[string]bool),
+		pendingAccept: make(map[string]bool),
 	}
 }
 
@@ -681,10 +688,36 @@ func (d *InMemoryTenantDirectory) SeedTenantRow(slug string, id uuid.UUID, activ
 		d.ids = make(map[string]uuid.UUID)
 		d.schemas = make(map[string]string)
 		d.active = make(map[string]bool)
+		d.pendingAccept = make(map[string]bool)
+	}
+	if d.pendingAccept == nil {
+		d.pendingAccept = make(map[string]bool)
 	}
 	d.ids[slug] = id
 	d.schemas[slug] = schemaName
 	d.active[slug] = active
+}
+
+// SeedPendingAcceptTenant registers slug → id at status 'pending_accept'
+// (provisioned, first-admin invite not yet accepted). It is the
+// in-memory mirror of the B1 resolver's widened status set; the default
+// ResolveTenant call still denies this row (TKT-368b).
+func (d *InMemoryTenantDirectory) SeedPendingAcceptTenant(slug string, id uuid.UUID) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.ids == nil {
+		d.ids = make(map[string]uuid.UUID)
+		d.schemas = make(map[string]string)
+		d.active = make(map[string]bool)
+		d.pendingAccept = make(map[string]bool)
+	}
+	if d.pendingAccept == nil {
+		d.pendingAccept = make(map[string]bool)
+	}
+	d.ids[slug] = id
+	d.schemas[slug] = ChannelSchemaName(slug)
+	d.active[slug] = false
+	d.pendingAccept[slug] = true
 }
 
 // FailAll arms a fail-closed outage (test helper).
@@ -724,10 +757,10 @@ func (d *InMemoryTenantDirectory) IndustryForTenant(id uuid.UUID) (string, error
 	return industry, nil
 }
 
-// ResolveTenant implements TenantDirectory. Unknown and inactive
-// collapse onto the single generic denial; the returned SchemaName is
-// the seeded row's own value, never a recomputation.
-func (d *InMemoryTenantDirectory) ResolveTenant(_ context.Context, slug string) (TenantResolution, error) {
+// ResolveTenant implements TenantDirectory. Unknown and non-allowed
+// statuses collapse onto the single generic denial; the returned
+// SchemaName is the seeded row's own value, never a recomputation.
+func (d *InMemoryTenantDirectory) ResolveTenant(_ context.Context, slug string, statuses ...string) (TenantResolution, error) {
 	if d == nil {
 		return TenantResolution{}, fmt.Errorf("%w: no tenant directory", ErrEnrollmentUnavailable)
 	}
@@ -737,7 +770,23 @@ func (d *InMemoryTenantDirectory) ResolveTenant(_ context.Context, slug string) 
 		return TenantResolution{}, d.failAll
 	}
 	id, ok := d.ids[slug]
-	if !ok || !d.active[slug] {
+	if !ok {
+		return TenantResolution{}, ErrEnrollmentDenied
+	}
+	status := "inactive"
+	if d.active[slug] {
+		status = enrollmentActiveTenantStatus
+	} else if d.pendingAccept[slug] {
+		status = inviteAcceptTenantStatus
+	}
+	permitted := false
+	for _, s := range resolveTenantStatuses(statuses) {
+		if s == status {
+			permitted = true
+			break
+		}
+	}
+	if !permitted {
 		return TenantResolution{}, ErrEnrollmentDenied
 	}
 	return TenantResolution{ID: id, SchemaName: d.schemas[slug], Slug: slug}, nil

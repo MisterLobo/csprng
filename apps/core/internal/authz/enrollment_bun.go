@@ -64,12 +64,19 @@ ON CONFLICT DO NOTHING
 `
 
 	// selectActiveTenantBySlugSQL is the entry-channel resolution:
-	// slug (client routing hint) → the row, gated on the frozen
-	// 'active' status (journey contracts_draft StatusActive + 000006
+	// slug (client routing hint) → the row, gated on the allowed status
+	// set passed by the caller (frozen journey statuses; 000006
 	// tenants_status_journey_chk). Existence and servability resolve
-	// in ONE predicate so unknown and inactive are indistinguishable
-	// downstream — the no-oracle rule holds at the SQL layer, not
-	// just in Go.
+	// in ONE predicate so unknown and non-allowed statuses are
+	// indistinguishable downstream — the no-oracle rule holds at the
+	// SQL layer, not just in Go. Default callers pass no set and get
+	// {'active'}; only AcceptInvite's B1 branch widens it to
+	// {'active','pending_accept'} (the tenant awaits first-admin
+	// acceptance at that point, ADR-011a D2 row 7). This is ONE
+	// resolver and ONE predicate — no parallel invite-only door.
+	// bun.List expands the []string into the IN list; a bare slice would
+	// be formatted as a quoted JSON literal. bun.In is deprecated in
+	// Bun v1.2.18 (SA1019) — List is its nondeprecated equivalent.
 	//
 	// `schema_name` is selected because the isolation boundary IS the
 	// schema (architecture.md:93) and TKT-141 F3 makes the row the
@@ -86,7 +93,7 @@ ON CONFLICT DO NOTHING
 	selectActiveTenantBySlugSQL = `
 SELECT id, slug, schema_name
 FROM public.tenants
-WHERE slug = ? AND status = 'active'
+WHERE slug = ? AND status IN (?)
 `
 
 	// selectActiveTenantByIDSQL is the TKT-191 id-keyed twin: the wire
@@ -143,6 +150,25 @@ WHERE id = ?
 // vocabulary ever changes, this constant and the SQL above change
 // together; the SQL-shape test pins the literal.
 const enrollmentActiveTenantStatus = "active"
+
+// inviteAcceptTenantStatus is the TKT-368b status the B1 first-admin
+// invite-accept edge owns: the tenant has been provisioned but the
+// first admin has not accepted yet (ADR-011a D2 row 7 / D11's
+// provisioning → pending_accept → waiting_for_payment fact). It is a
+// frozen journey/status-vocabulary literal, mirrored from
+// journey.StatusPendingAccept; authz cannot import journey (cycle).
+const inviteAcceptTenantStatus = "pending_accept"
+
+// resolveTenantStatuses applies the active-only default. Every existing
+// caller of ResolveTenant / ResolveTenantChannel passes no statuses and
+// is therefore byte-identical in behavior; only the B1 invite-accept
+// call site opts in to {active, pending_accept}.
+func resolveTenantStatuses(statuses []string) []string {
+	if len(statuses) == 0 {
+		return []string{enrollmentActiveTenantStatus}
+	}
+	return statuses
+}
 
 // BunUserDirectory is the SQL-backed UserDirectory. The DB handle is
 // caller-owned (server.Run builds it once at startup); a nil handle
@@ -327,28 +353,31 @@ var _ TenantDirectory = (*BunTenantDirectory)(nil)
 // shared regime.
 var _ TenantIDDirectory = (*BunTenantDirectory)(nil)
 
-// ResolveTenant implements TenantDirectory. Zero rows (unknown slug
-// or non-active status — the SQL predicate does not distinguish)
-// collapse onto ErrEnrollmentDenied with the single generic message:
-// the no-oracle rule holds at the storage layer. Multiple rows is
-// corrupt data (slug UNIQUE should make it unreachable) and fails
-// closed loud. A nil handle fails closed non-Denied (never "unknown
-// tenant" on outage).
+// ResolveTenant implements TenantDirectory. The optional statuses
+// argument defaults to {'active'}; passing {'active','pending_accept'}
+// is the invite-accept-only widening (see selectActiveTenantBySlugSQL).
+// Zero rows (unknown slug or a non-allowed status — the SQL predicate
+// does not distinguish) collapse onto ErrEnrollmentDenied with the
+// single generic message: the no-oracle rule holds at the storage
+// layer. Multiple rows is corrupt data (slug UNIQUE should make it
+// unreachable) and fails closed loud. A nil handle fails closed
+// non-Denied (never "unknown tenant" on outage).
 //
 // The returned SchemaName is the ROW's stored value, read in the same
 // query as the id — not a value recomputed from the slug. That is the
 // whole point of TKT-141 F3: the resolver's cross-check is only
 // meaningful if this seam reports the row.
-func (d *BunTenantDirectory) ResolveTenant(ctx context.Context, slug string) (TenantResolution, error) {
+func (d *BunTenantDirectory) ResolveTenant(ctx context.Context, slug string, statuses ...string) (TenantResolution, error) {
 	if d == nil || d.DB == nil {
 		return TenantResolution{}, fmt.Errorf("authz: BunTenantDirectory has no *bun.DB")
 	}
 	if slug == "" {
 		return TenantResolution{}, ErrEnrollmentDenied
 	}
+	allowed := bun.List(resolveTenantStatuses(statuses))
 	rows, err := recordRetry(ctx, func() ([]models.Tenant, error) {
 		var out []models.Tenant
-		if err := d.DB.NewRaw(selectActiveTenantBySlugSQL, slug).Scan(ctx, &out); err != nil {
+		if err := d.DB.NewRaw(selectActiveTenantBySlugSQL, slug, allowed).Scan(ctx, &out); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, nil
 			}
