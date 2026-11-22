@@ -60,7 +60,7 @@ var D2R2Table = []D2Edge{
 	{12, StatusPaymentFailed, StatusPastDue, ClassPaymentAttemptsExhausted, true},    // dunning exhaustion
 	{13, StatusPastDue, StatusSuspended, ClassTThirtySweep, true},                    // T+30 sweep only
 	{14, StatusPastDue, StatusWizardInProgress, ClassFirstInvoicePaid, true},         // first invoice paid (confirm fact)
-	{15, StatusWizardInProgress, StatusActive, ClassWizardCompletion, false},        // complete = active (ADR-011a D11 / TKT-383)
+	{15, StatusWizardInProgress, StatusActive, ClassWizardCompletion, false},         // complete = active (ADR-011a D11 / TKT-383)
 }
 
 // d2EdgeKey is the canonical edge identity used by the equal-set and

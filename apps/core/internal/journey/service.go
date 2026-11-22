@@ -490,6 +490,7 @@ func (s *Service) adoptContinuation(sess *authz.BootstrapSession, tenantID strin
 		return nil
 	}
 	if err := s.Registry.BindTenant(sess.JTI, sess.Subject, tenantID); err != nil {
+		fmt.Printf("[DEBUG] adopt err: %v\n", err)
 		return &JourneyError{Code: CodeForbidden, Message: "credential already bound to another tenant", HTTPStatus: 403}
 	}
 	sess.BoundTenantID = tenantID
