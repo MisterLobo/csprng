@@ -242,14 +242,15 @@ func TestD2TransitionTableEqualSet(t *testing.T) {
 		if !IsRegisteredTransitionClass(e.Class) {
 			t.Errorf("edge %q has unregistered class %q", key, e.Class)
 		}
-		// Rows 2,3,4,5 (HEAD-frozen onboarding) + row 6 (provisioning
-		// completion, un-gated by TKT-380 — the invite step) + row 7
-		// (invite-accept fact, un-gated by TKT-368b — the core AcceptInvitation
-		// RPC) + row 8 (phase-2 payment captured, un-gated by TKT-368b — the
-		// core PatchTenant plan-confirm RPC) + row 15 (complete = active,
-		// un-gated by TKT-383 — the lifecycle seam) all have landed handlers;
-		// rows 1 and 9-14 stay gated.
-		wantGated := !((e.Row >= 2 && e.Row <= 8) || e.Row == 15)
+		// Row 1 (first save / step-1, un-gated by TKT-383 — the in-process
+		// first-save finalizer) + rows 2,3,4,5 (HEAD-frozen onboarding) +
+		// row 6 (provisioning completion, un-gated by TKT-380 — the invite
+		// step) + row 7 (invite-accept fact, un-gated by TKT-368b — the core
+		// AcceptInvitation RPC) + row 8 (phase-2 payment captured, un-gated
+		// by TKT-368b — the core PatchTenant plan-confirm RPC) + row 15
+		// (complete = active, un-gated by TKT-383 — the lifecycle seam) all
+		// have landed handlers; rows 9-14 stay gated.
+		wantGated := !((e.Row >= 1 && e.Row <= 8) || e.Row == 15)
 		if e.Gated != wantGated {
 			t.Errorf("row %d gated=%v, want %v", e.Row, e.Gated, wantGated)
 		}

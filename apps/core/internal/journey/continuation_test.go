@@ -30,6 +30,11 @@ func createWizardAs(t *testing.T, f *testFixture, slug, sub, jti string) string 
 	if status != 201 {
 		t.Fatalf("CreateTenant(%q) status = %d, want 201", slug, status)
 	}
+	// TKT-383: the mint is `pending`; drive the first-save fact so this
+	// helper still returns a wizard row for continuation fixtures.
+	if err := f.svc.ApplyFirstSaveStatus(context.Background(), out.ID); err != nil {
+		t.Fatalf("ApplyFirstSaveStatus(%q) = %v", slug, err)
+	}
 	return out.ID
 }
 

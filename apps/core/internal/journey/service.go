@@ -623,12 +623,16 @@ func (s *Service) CreateTenant(ctx context.Context, sess *authz.BootstrapSession
 		Subdomain:  req.Slug,
 		Name:       strings.TrimSpace(req.Name),
 		SchemaName: "tenant_" + req.Slug, // mirrors provision.SchemaNameForSlug
-		Status:     StatusWizardInProgress,
-		Plan:       "starter",
-		Industry:   canonIndustry,
-		Timezone:   req.Timezone,
-		Currency:   req.Currency,
-		Website:    req.Website,
+		// TKT-383 / ADR-011a D11: the mint sits at `pending` until the
+		// first save / step-1 wizard dispatch commits D2 row 1. The
+		// canonical transition is pending → wizard_in_progress, never a
+		// direct write of wizard_in_progress at create.
+		Status:   StatusPending,
+		Plan:     "starter",
+		Industry: canonIndustry,
+		Timezone: req.Timezone,
+		Currency: req.Currency,
+		Website:  req.Website,
 		// TKT-316f: a fresh tenant starts as a no-fee tenant; PATCH is
 		// the only writer of the fee policy on this path.
 		FeeApplication: defaultFeeApplication,
@@ -742,6 +746,20 @@ func (s *Service) PatchTenant(ctx context.Context, sess *authz.BootstrapSession,
 	}
 	if err := s.adoptContinuation(sess, t.ID); err != nil {
 		return empty, err
+	}
+	// TKT-383 / ADR-011a D11: a minted row sits at `pending`; the first
+	// PATCH is the first save / step-1 wizard dispatch that opens the
+	// wizard. Commit D2 row 1 IN-PROCESS before the slug-lock check below,
+	// so step 1 can still rename the reserved slug (the lock applies only
+	// once status != wizard_in_progress). Repeat saves are a no-op.
+	if t.Status == StatusPending {
+		if err := s.ApplyFirstSaveStatus(ctx, t.ID); err != nil {
+			return empty, err
+		}
+		t, err = s.Tenants.FindBySlug(ctx, slug)
+		if err != nil {
+			return empty, &JourneyError{Code: CodeTenantNotFound, Message: "tenant not found", HTTPStatus: 404}
+		}
 	}
 	if err := validateFeePatch(in.PatchTenantRequest, t); err != nil {
 		return empty, err

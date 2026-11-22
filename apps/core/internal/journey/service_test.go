@@ -104,14 +104,21 @@ func itoa(n int64) string {
 
 func createWizard(t *testing.T, f *testFixture, slug string) string {
 	t.Helper()
-	out, status, err := f.svc.CreateTenant(context.Background(), unboundSess(), CreateTenantRequest{
+	ctx := context.Background()
+	out, status, err := f.svc.CreateTenant(ctx, unboundSess(), CreateTenantRequest{
 		Name: "Acme", Slug: slug, AdminEmail: "admin@acme.test",
 	}, "")
 	if err != nil {
 		t.Fatalf("CreateTenant(%q) = %v", slug, err)
 	}
-	if status != 201 || out.Status != StatusWizardInProgress {
-		t.Fatalf("CreateTenant(%q) = %d/%q, want 201/wizard_in_progress", slug, status, out.Status)
+	// TKT-383: the mint is `pending`; drive the first-save fact (D2 row 1)
+	// so downstream fixtures start on the canonical wizard row. The mint
+	// itself is asserted by TestFirstSaveStatus_MintAndTransition.
+	if status != 201 || out.Status != StatusPending {
+		t.Fatalf("CreateTenant(%q) = %d/%q, want 201/pending", slug, status, out.Status)
+	}
+	if err := f.svc.ApplyFirstSaveStatus(ctx, out.ID); err != nil {
+		t.Fatalf("ApplyFirstSaveStatus(%q) = %v", slug, err)
 	}
 	return out.ID
 }

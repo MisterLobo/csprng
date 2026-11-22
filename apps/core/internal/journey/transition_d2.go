@@ -46,7 +46,7 @@ type D2Edge struct {
 // lane. It is appended (not inserted) so the landed row-5/6/7/8 indices
 // the finalize fixtures address by position stay stable.
 var D2R2Table = []D2Edge{
-	{1, StatusPending, StatusWizardInProgress, ClassFirstSave, true},                 // first save / step-1 (gated: mint carrier)
+	{1, StatusPending, StatusWizardInProgress, ClassFirstSave, false},                // first save / step-1 (TKT-383 in-process finalizer)
 	{2, StatusWizardInProgress, StatusProvisioning, ClassWizardCompletion, false},    // HEAD-frozen /complete ride
 	{3, StatusWizardInProgress, StatusAbandoned, ClassWizardAbandoned, false},        // HEAD-frozen reap
 	{4, StatusProvisioning, StatusProvisioningFailed, ClassProvisionFailed, false},   // HEAD-frozen provisioning fail

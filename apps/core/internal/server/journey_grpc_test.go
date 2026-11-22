@@ -125,6 +125,10 @@ func journeyCreate(t *testing.T, fx *journeyFx, token, slug, key string) *tenant
 	})
 	require.NoError(t, err)
 	require.Equal(t, slug, resp.GetSlug())
+	// TKT-383: the mint is `pending`; drive the first-save fact (D2 row 1)
+	// so downstream RPC fixtures start on the canonical wizard row. The
+	// gRPC PATCH trigger itself is exercised by its own first-save fixture.
+	require.NoError(t, fx.svc.ApplyFirstSaveStatus(context.Background(), resp.GetId()))
 	return resp
 }
 
@@ -262,7 +266,12 @@ func TestJourneyBootstrapAcceptOwnRow(t *testing.T) {
 	tok := journeyMint(t, fx, uuid.NewString())
 
 	created := journeyCreate(t, fx, tok, "own-row", "")
-	require.Equal(t, tenantv1.TenantStatus_TENANT_STATUS_WIZARD_IN_PROGRESS, created.GetStatus())
+	// TKT-383: CreateTenant mints at `pending`; journeyCreate then drives
+	// the first-save fact so the stored row opens the wizard.
+	require.Equal(t, tenantv1.TenantStatus_TENANT_STATUS_PENDING, created.GetStatus())
+	row, err := fx.svc.Tenants.FindBySlug(context.Background(), "own-row")
+	require.NoError(t, err)
+	require.Equal(t, journey.StatusWizardInProgress, row.Status)
 
 	// Same (now bound) credential reads its own row.
 	got, err := fx.srv.GetTenant(journeyCtx(tok), &tenantv1.GetTenantRequest{Slug: "own-row"})
