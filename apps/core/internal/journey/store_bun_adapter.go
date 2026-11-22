@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/csprng/core/internal/db"
+	"github.com/csprng/core/internal/feetypes"
 	"github.com/csprng/core/internal/models"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
@@ -39,8 +40,8 @@ func tenantIDToUUID(id string) uuid.UUID {
 	return uuid.NewSHA1(uuid.Nil, []byte(id))
 }
 
-func toDBTenant(t *Tenant) *models.TenantBun {
-	return &models.TenantBun{
+func toDBTenant(t *Tenant) *models.Tenant {
+	return &models.Tenant{
 		ID:                 tenantIDToUUID(t.ID),
 		Subdomain:          t.Subdomain,
 		Slug:               t.Slug,
@@ -61,13 +62,13 @@ func toDBTenant(t *Tenant) *models.TenantBun {
 		SubscriptionID:     t.SubscriptionID,
 		SubscriptionStatus: t.SubscriptionStatus,
 		PaymentMethodID:    t.PaymentMethodID,
-		FeeApplication:     orDefault(t.FeeApplication, defaultFeeApplication),
-		FeeKind:            orDefault(t.FeeKind, defaultFeeKind),
+		FeeApplication:     feetypes.FeeApplication(orDefault(t.FeeApplication, defaultFeeApplication)),
+		FeeKind:            feetypes.FeeKind(orDefault(t.FeeKind, defaultFeeKind)),
 		FeeValue:           t.FeeValue,
 	}
 }
 
-func fromDBTenant(dbT *models.TenantBun) *Tenant {
+func fromDBTenant(dbT *models.Tenant) *Tenant {
 	return &Tenant{
 		ID:                 dbT.ID.String(),
 		Slug:               dbT.Slug,
@@ -89,14 +90,14 @@ func fromDBTenant(dbT *models.TenantBun) *Tenant {
 		SubscriptionID:     dbT.SubscriptionID,
 		SubscriptionStatus: dbT.SubscriptionStatus,
 		PaymentMethodID:    dbT.PaymentMethodID,
-		FeeApplication:     orDefault(dbT.FeeApplication, defaultFeeApplication),
-		FeeKind:            orDefault(dbT.FeeKind, defaultFeeKind),
+		FeeApplication:     orDefault(string(dbT.FeeApplication), defaultFeeApplication),
+		FeeKind:            orDefault(string(dbT.FeeKind), defaultFeeKind),
 		FeeValue:           dbT.FeeValue,
 	}
 }
 
 func (s *BunTenantStore) FindBySlug(ctx context.Context, slug string) (*Tenant, error) {
-	dbT := new(models.TenantBun)
+	dbT := new(models.Tenant)
 	// Use tenant_bun alias to avoid ambiguous column references when
 	// bun auto-joins the model's table with the explicit Table() target.
 	err := s.db.NewSelect().Table("public.tenants").Model(dbT).Where("tenant_bun.slug = ?", slug).Scan(ctx, dbT)
@@ -110,7 +111,7 @@ func (s *BunTenantStore) FindBySlug(ctx context.Context, slug string) (*Tenant, 
 }
 
 func (s *BunTenantStore) FindByID(ctx context.Context, id string) (*Tenant, error) {
-	dbT := new(models.TenantBun)
+	dbT := new(models.Tenant)
 	err := s.db.NewSelect().Table("public.tenants").Model(dbT).Where("tenant_bun.id = ?", tenantIDToUUID(id)).Scan(ctx, dbT)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTenantNotFound

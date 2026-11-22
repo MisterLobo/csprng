@@ -3,6 +3,7 @@ package models
 import (
 	"time"
 
+	"github.com/csprng/core/internal/feetypes"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 )
@@ -107,14 +108,17 @@ type Tenant struct {
 	// percent when fee_kind=percent (1250 = 12.50%, bound 0..10000).
 	// Never a string or float. The plain `bigint` tag (no comma) makes
 	// Bun's parseLen succeed, removing the dev AutoMigrate warning.
-	// Defaults describe a no-fee tenant.
-	FeeApplication string     `bun:"fee_application,notnull,default:'commission',type:text"`
-	FeeKind        string     `bun:"fee_kind,notnull,default:'percent',type:text"`
-	FeeValue       int64      `bun:"fee_value,notnull,default:0,type:bigint"`
-	AdminEmail     string     `bun:"admin_email,nullzero,type:text"`
-	CreatedAt      time.Time  `bun:"created_at,notnull,default:now()"`
-	UpdatedAt      time.Time  `bun:"updated_at,notnull,default:now()"`
-	DeletedAt      *time.Time `bun:"deleted_at,soft_delete,nullzero"`
+	// No DB DEFAULT / NOT NULL (ADR-012f D4 + nullzero amendment): the
+	// service alone supplies commission/percent/zero via orDefault;
+	// nullzero writes a zero int64 as SQL NULL and reads it back as zero,
+	// so zero remains the effective default with no DB DEFAULT clause.
+	FeeApplication feetypes.FeeApplication `bun:"fee_application,type:text"`
+	FeeKind        feetypes.FeeKind        `bun:"fee_kind,type:text"`
+	FeeValue       int64                   `bun:"fee_value,nullzero,type:bigint"`
+	AdminEmail     string                  `bun:"admin_email,nullzero,type:text"`
+	CreatedAt      time.Time               `bun:"created_at,notnull,default:now()"`
+	UpdatedAt      time.Time               `bun:"updated_at,notnull,default:now()"`
+	DeletedAt      *time.Time              `bun:"deleted_at,soft_delete,nullzero"`
 }
 
 // WebhookEndpoint is public.webhook_endpoints — the Transit-ciphered

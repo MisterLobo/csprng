@@ -10,53 +10,33 @@ package journey
 import (
 	"strings"
 	"time"
+
+	"github.com/csprng/core/internal/feetypes"
 )
 
-// Booking-fee closed option sets (TKT-316f R5, pinned by ADR-012f D4).
-// Typed string constants make an off-set value unrepresentable at a call
-// site; Valid()/Parse* are the single closed-set authority. The DB keeps
-// plain TEXT columns with no CHECK — the journey service is the sole
-// fail-closed validator, so these types carry meaning, not a second rule.
-type FeeApplication string
+// Booking-fee closed option sets (TKT-316f R5, ADR-012f D4). The types and
+// byte values live ONCE in the leaf package internal/feetypes so the
+// canonical Bun model and journey can both name them without an import cycle
+// (models cannot import journey). These aliases keep every journey call site
+// byte-identical; Valid() comes with the aliased type, Parse* are thin
+// forwarders. The DB keeps plain TEXT columns with no CHECK — the journey
+// service is the sole fail-closed validator.
+type FeeApplication = feetypes.FeeApplication
+type FeeKind = feetypes.FeeKind
 
 const (
-	FeeApplicationCommission FeeApplication = "commission"
-	FeeApplicationSurcharge  FeeApplication = "surcharge"
+	FeeApplicationCommission = feetypes.FeeApplicationCommission
+	FeeApplicationSurcharge  = feetypes.FeeApplicationSurcharge
+	FeeKindFixed             = feetypes.FeeKindFixed
+	FeeKindPercent           = feetypes.FeeKindPercent
 )
-
-func (v FeeApplication) Valid() bool {
-	switch v {
-	case FeeApplicationCommission, FeeApplicationSurcharge:
-		return true
-	default:
-		return false
-	}
-}
 
 func ParseFeeApplication(s string) (FeeApplication, bool) {
-	v := FeeApplication(s)
-	return v, v.Valid()
-}
-
-type FeeKind string
-
-const (
-	FeeKindFixed   FeeKind = "fixed"
-	FeeKindPercent FeeKind = "percent"
-)
-
-func (v FeeKind) Valid() bool {
-	switch v {
-	case FeeKindFixed, FeeKindPercent:
-		return true
-	default:
-		return false
-	}
+	return feetypes.ParseFeeApplication(s)
 }
 
 func ParseFeeKind(s string) (FeeKind, bool) {
-	v := FeeKind(s)
-	return v, v.Valid()
+	return feetypes.ParseFeeKind(s)
 }
 
 const (
