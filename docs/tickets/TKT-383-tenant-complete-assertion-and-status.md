@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P0
 - **Tags:** core, auth, journey
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** backend-dev
 - **Agents (lifecycle):** Supervisor (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-lead (QA + closer, pending)
 - **Created:** 2026-11-22
@@ -15,7 +15,7 @@
 
 ## Goal
 
-Make the tenant-admin onboarding `/complete` CTA work end-to-end: a validated first-admin tenant assertion must be admitted by core's `Complete` RPC, and a successful complete must actually advance `tenants.status` from `wizard_in_progress` to `provisioning`.
+Make the tenant-admin onboarding `/complete` CTA work end-to-end: a validated first-admin tenant assertion must be admitted by core's `Complete` RPC, and a successful complete must actually advance `tenants.status` from `wizard_in_progress` to `active`.
 
 ## Requirements
 
@@ -43,13 +43,13 @@ User ruling (2026-11-22, verbatim): **"flip Complete to true then fix the tenant
 
 ## Scope
 
-In scope: core `Complete` assertion admission; the status-advance path for the `wizard_in_progress → provisioning` edge; the minimum adapter/assertion-gate work required for the live first-admin call to reach and complete the transition; by-addition records in ADR-041 / TKT-352b / TKT-316o; tests + gates.
+In scope: core `Complete` assertion admission; the status-advance path for the `wizard_in_progress → active` edge; the minimum adapter/assertion-gate work required for the live first-admin call to reach and complete the transition; by-addition records in ADR-041 / TKT-352b / TKT-316o; tests + gates.
 
 Out of scope: ADR status changes (`accepted` is user-only), fee/model/migration changes, dev-DB 5432 convergence, service restart, other journey RPCs' auth posture.
 
 ## Reproduction
 
-**Expected:** tenant-origin POST `/v1/tenants/ggwp/complete` with a valid first-admin passport assertion → 202, and a subsequent `GET /v1/tenants/ggwp` shows `status: "provisioning"`.
+**Expected:** tenant-origin POST `/v1/tenants/ggwp/complete` with a valid first-admin passport assertion → 202, and a subsequent `GET /v1/tenants/ggwp` shows `status: "active"`.
 
 **Actual (live, 2026-11-22):** core logs `journey grpc: tenant assertion on an operator-only rpc denied` and returns PermissionDenied → generic 404 at the ops edge. User additionally reports that on a successful complete the row stays at `wizard_in_progress`.
 
@@ -83,14 +83,16 @@ Reproduces at: core `journeySession` (`:382`) reached from `Complete` (`:1104`);
 | 2026-11-22 | **Cleared both blocking findings of the independent QA code review (grade B / REQUESTED-CHANGES, filed `42c47ac7f`), restoring the A floor.** | **B1 — criterion B (Pragmatic), drive-by deletion:** commit `2df09e3aa` deleted `fmt.Printf("[DEBUG] adopt err: %v\n", err)` at `service.go:493` in `adoptContinuation`. Root cause: a hand-built patch correctly staged only the `CompleteTenant` hunks, but the later explicit-pathspec `git add -- service.go` overwrote that index blob with the working-tree copy, which carried the deletion. The line is *committed* history (`bb9ef6674` TKT-088; present byte-identically at `f50791dc:493`), not a foreign uncommitted hunk, so its removal was out of scope. Fix: restored the exact line at its original position; byte proof — `od -An -tx1` of `git show f50791dc:… | sed -n 493p` equals that of the working-tree line (`09 09 66 6d 74 2e 50 72 69 6e 74 66 28 22 5b 44 45 42 55 47 5d 20 61 64 6f 70 74 20 65 72 72 3a 20 25 76 5c 6e 22 2c 20 65 72 72 29 0a`). **B2 — criterion G (Hygiene), introduced gofmt defect:** row 15's trailing comment in `transition_d2.go:63` was one column short; `gofmt -w` on that file only added the single space, and `gofmt -l` is now empty on both touched files. Neither fix touches the `## Audit` row, any AC, the Status field, the foreign `store_bun_adapter.go` qualifier hunk, or any ADR text. Re-review is owed to the independent backend-lead at the A floor; this row does not close the ticket. |
 | 2026-11-22 | **Canonical mint edge restored (user ruling, verbatim): "that is wrong and not following the canonical transition. the initial status should be 'pending'".** Fixed inside TKT-383 by the user's choice. `CreateTenant` now writes `StatusPending` at the mint; D2 row 1 (`pending → wizard_in_progress`, `ClassFirstSave`) is un-gated with an in-process finalizer `ApplyFirstSaveStatus` landed in `first_save_finalize.go`. | ADR-011a D11 (accepted, `:156`) pins `pending → wizard_in_progress` "at the first save / step-1 wizard dispatch only — the row exists at mint and sits in `pending` until that moment"; `contracts_draft.go:86-88` defines `StatusPending` as the out-of-band mint / in-app onboarding row-open. Writing `wizard_in_progress` directly at create skipped the canonical edge. **Trigger chosen: the first `PatchTenant` (first save / step-1 wizard dispatch) on a `pending` row.** Reasoning: `PatchTenant` is the only mutation on that path that carries the step-1 payload, and its slug-lock rule (`contracts_draft.go:271`: immutable once status != wizard_in_progress) requires the transition to commit **before** the slug-edit check — verified by `TestPatchTenant_FirstSaveOpensWizardAndAllowsStepOneSlugEdit`, which renames the reserved slug on the first save. Mechanism: in-process `s.ApplyLifecycleTransition`, never `routeTransition` — a second enqueue under a completed `tenant-lifecycle-<id>` can return a burned terminal-success without re-running the CAS (TKT-375/379), leaving the row at `pending`. Idempotence mirrors the sibling finalizers: a re-read at-or-beyond `wizard_in_progress` while in-walk returns success with NO write and NO new D9 receipt; out-of-walk sources (suspended/abandoned/deleted) fail closed. All prior TKT-383 work is intact (assertion admission, complete→active with no provisioning, D2 row 15, adapter binding, restored `[DEBUG]` line, gofmt'd table). DB CHECK (000061) and wire stage maps already carry `pending` — proven by `TestBunAdapterInsertPendingStatus` against scratch 15432. **Owed to the architect lane (not edited here):** an ADR-011a / ADR-049a by-addition note recording that the mint now persists at `pending` and D2 row 1 is un-gated with an in-process first-save finalizer. This row does not close the ticket; independent A-floor re-review is still owed. |
 | 2026-11-22 | **Architect by-addition records landed for the canonical mint ruling (reference row — records the two ADR rows owed above; does not itself change code, status, or ACs).** The mint-ruling decision row above records an obligation: "an ADR-011a / ADR-049a by-addition note recording that the mint now persists at `pending` and D2 row 1 is un-gated with an in-process first-save finalizer." That obligation is now discharged by two newly appended rows: (1) ADR-011a `## Decision log` — by-addition implementation note that D11's `pending`-at-mint / first-save edge is implemented at `CreateTenant` + `PatchTenant` first-save with the in-process finalizer; (2) ADR-049a `## Decision log` — new row A31 recording that D2-R2 row 1 is un-gated by the in-process first-save handler, complementing A30. | Both rows cite the 2026-11-22 verbatim ruling and TKT-383, and the implementation commits `f568477c3` + `354377fee` (`Refs: TKT-383`). Neither ADR status was flipped (`accepted` stays in both), no ADR body byte or D2-R2 row 1 byte was rewritten, no AC checkbox was touched, and no code was edited by this architect lane — the Go implementation and its fixtures remain with this ticket's backend-dev slice. This reference row records only that those by-addition records landed; the ticket is not closed by it. |
+| 2026-11-22 | **Close-time bookkeeping reconciliation (closer, backend-lead):** reconciled the ticket's descriptive prose to the recorded `active` terminal edge — `## Goal`, `## Scope`, `## Reproduction` (Expected), and AC3 now read `active` instead of the superseded `provisioning`; added AC6 for the third (mint-at-`pending`) ruling; ticked AC1–AC6 with per-AC evidence and flipped `Status: done`. | The `wizard_in_progress → active` correction was already recorded by addition in the 2026-11-22 decision row above (user verbatim: "no the status transitions to 'active' on-complete not 'provisioning'. tenant provisioning already done in the SaaS lane!!") and implemented in code (`To: StatusActive`, no `StartProvisioning`); the third ruling's verbatim text and its ADR-011a / ADR-049a by-addition records are filed above and at `588f1792e`. This row is bookkeeping only: it corrects descriptive prose, not any decision-log row — no prior row was rewritten, no ADR status flipped, no code, service, DB or session-log change was made. Grade-A independent re-review `ad1ed8a15` is cited in `## Close` with full SHA traceability. |
 
 ## Acceptance criteria
 
-- [ ] AC1 — `Complete` admits a valid tenant assertion and still denies absent/invalid material; bootstrap-leg complete unchanged. Pass bar: named gRPC fixtures for both legs + membership-mismatch denial.
-- [ ] AC2 — The first-admin passport session's pre-complete membership state is verified; if it lacks active `b2.org_admin`, the blocker is recorded with evidence (no silent gate widening).
-- [ ] AC3 — A successful complete from `wizard_in_progress` re-reads the row as `provisioning` in a hermetic fixture (no burned-terminal-success); the fix addresses the cause.
-- [ ] AC4 — `BunTenantStore.FindBySlug`/`FindByID` resolve on the current model alias; insert→FindBySlug proof green; no 42P01.
-- [ ] AC5 — Decision logs updated by addition; no ADR status flip; gates green: build/vet/staticcheck/devfake, scoped tests, doc-integrity + ADR gates REGRESSION=0, stamp gates.
+- [x] AC1 — `Complete` admits a valid tenant assertion and still denies absent/invalid material; bootstrap-leg complete unchanged. Pass bar: named gRPC fixtures for both legs + membership-mismatch denial. Evidence: `Test_Complete_TenantAdminAdmitted_OperatorUnchanged`, `Test_Complete_TenantAdminMismatch_DeniedWithOneEnvelope`, `TestJourneyCompleteRetryLifecycle`, `TestJourneySeamFailureAndUseRetry` — server fixtures green (`ad1ed8a15` P3 re-run).
+- [x] AC2 — The first-admin passport session's pre-complete membership state is verified; if it lacks active `b2.org_admin`, the blocker is recorded with evidence (no silent gate widening). Evidence: decision row at line 78 — `bun_repo.go:327-333`, `tenant_identity_bun.go:863-873`/`:1150`, `TestAcceptInviteB1FirstAdminBranchConsumesAndDestroys` (asserts `RoleOrgAdmin` at accept); `tenantAssertionGate` byte-unchanged, no bypass.
+- [x] AC3 — A successful complete from `wizard_in_progress` re-reads the row as `active` in a hermetic fixture (no burned-terminal-success); the fix addresses the cause. Evidence: `TestCompleteTenant_AdvancesRowToActiveNoBurn` (first/replay/fresh-key re-read, `NoopProvisionStarter.Started == 0`), `TestFullWalk_PendingThroughFirstSaveToActive`; D2 row 15 registered, `To: StatusActive`, no `StartProvisioning` (`2df09e3aa`, `39d915538`).
+- [x] AC4 — `BunTenantStore.FindBySlug`/`FindByID` resolve on the current model alias; insert→FindBySlug proof green; no 42P01. Evidence: `TestBunAdapterIntegration` (insert→FindBySlug→FindByID→Update→FindBySlug, sanctioned scratch venue 15432), `4cc3c3b3f`.
+- [x] AC5 — Decision logs updated by addition; no ADR status flip; gates green: build/vet/staticcheck/devfake, scoped tests, doc-integrity + ADR gates REGRESSION=0, stamp gates. Evidence: by-addition commits `fdc99ce46` + `588f1792e` (all ADR statuses stay `accepted`); `go build`/`go vet`/`staticcheck SA1019`/`go build -tags devfake` exit 0; named journey+server fixtures ok; doc-integrity, ADR-review-integrity, stamp-order, stamp-future gates REGRESSION=0 / exit 0.
+- [x] AC6 — Fresh tenant re-reads as `pending`; first save commits the in-process `pending → wizard_in_progress` edge and re-reads as `wizard_in_progress`; repeat first-save is a no-op; full walk reaches `active`. Evidence: `TestFirstSaveStatus_MintAndTransition` (mint `pending` → transition `wizard_in_progress`, D9 receipt then zero extra on replay), `TestFirstSaveStatus_RefusesOutOfWalkSources`, `TestPatchTenant_FirstSaveOpensWizardAndAllowsStepOneSlugEdit`, `TestFullWalk_PendingThroughFirstSaveToActive`; D2 row 1 un-gated, in-process `ApplyFirstSaveStatus`, commits `f568477c3` + `354377fee`.
 
 ## Verification
 
@@ -167,6 +169,23 @@ Re-review at HEAD `588f1792e` of the FULL current slice after both prior blocker
 - **G — Hygiene & currency: A.** Prior gofmt blocker fixed (row-15 comment aligned; `gofmt -l` empty). `go build`/`go vet`/`staticcheck SA1019`/`devfake` all 0; no deprecated API in touched paths; no ADR status flip.
 
 **Blocking findings: none.** Non-blocking note for the closer (documentation wording, not a code defect and outside this review's edit scope): the ticket's `## Goal` (line 18) and unticked AC3 (line 91) still name `provisioning`, while the 2026-11-22 decision log (line 77) records the user's correction to `active` and the code implements `active`. The closer should reconcile that wording when ticking ACs at close. ACs left unticked, `Status: open`, no close, no code edited by this review.
+
+## Close
+
+**Close verdict — DONE (owner: `backend-lead`).** Closed at HEAD `ad1ed8a1586ae4fd0e80f3f752f4d53f8931f589` on the independent backend-lead code re-review **grade A — PASS**, filed in `## Audit` (row dated 2026-11-22, owner `backend-lead`, SHAs reviewed at `588f1792e`); blocking findings: none. The earlier grade-B row in `## Audit` is retained as landed history and is superseded by that grade-A row. All six ACs are ticked with the per-AC fixture/gate evidence recorded above; `Status` flipped `open → done`; the README index row mirrors the flip. This close changed ticket documentation only — no code edit, service restart, DB mutation, session-log edit, or push.
+
+**Commit SHA traceability — every commit below verified to carry `Refs: TKT-383` (`git show -s --format='%h %s%n%b'`):**
+
+- `2df09e3aa372c3d7f4cb71882ed5658e870eb0c2` — assertion admission + complete→active, D2 row 15.
+- `4cc3c3b3f1a7ef1ee0885018c9ede61df681a097` — `BunTenantStore` binds `TenantBun`.
+- `2bb61f2ca637cf2b3584efdf944d040419be1c86` — implementation decisions.
+- `fdc99ce46d7401a1a8b40af1aa8080652f1ba6db` — ADR-041 / ADR-049a / TKT-352b / TKT-316o by-addition records.
+- `2c705b4db2c201256dafc25f59fede2ab441aa67` — README index row for TKT-383.
+- `42c47ac7fbfb426894e11119ab676616232f940b` — grade-B QA code review verdict (superseded, retained as history).
+- `39d9155388c698120bf274771426ffc57c77636a` — QA blockers fixed (restored committed `[DEBUG]` line, gofmt-aligned D2 table).
+- `f568477c37a54edd69e877256e5ce1cfbcd15a2d` + `354377feeacad04203cc847bb0dc55dbf73fece0` — mint at `pending` + first-save `pending → wizard_in_progress` finalizer and decisions.
+- `588f1792ec55f8faccdcdfbe33dd2ae5e260d49a` — ADR by-addition notes for the canonical mint ruling.
+- `ad1ed8a1586ae4fd0e80f3f752f4d53f8931f589` — independent grade-A code re-review (no blocking findings).
 
 ## Files touched (TKT-383)
 
