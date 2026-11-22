@@ -900,11 +900,14 @@ func (s *Service) GetStatus(ctx context.Context, sess *authz.BootstrapSession, s
 	return TenantStatusResponse{ID: t.ID, Slug: t.Slug, Status: t.Status, Steps: steps, Class: t.Class}, nil
 }
 
-// CompleteTenant implements POST /v1/tenants/{slug}/complete — the
-// wizard_in_progress → active edge (TKT-383 / ADR-011a D11: "complete is
-// an alias for active"). Infra provisioning already happened on the SaaS
-// lane; this finalizer only records completion through the lifecycle
-// carrier and starts no provisioning. Returns 202 with the active state.
+// CompleteTenant implements POST /v1/tenants/{slug}/complete — the edge
+// that finalizes a wizard row. Two legs share this RPC (TKT-384) and the
+// discriminator is the presenting credential's capability, not the HTTP
+// path: a bootstrap/operator credential (b1.platform_admin) may provision
+// and drives wizard_in_progress → provisioning; a first-admin tenant
+// assertion (b2.org_admin) may complete the journey at active with no
+// provisioning after the first-admin email match. Any other role denies
+// by default. The replay/no-op envelope is unchanged.
 func (s *Service) CompleteTenant(ctx context.Context, sess *authz.BootstrapSession, slug string, idemKey string) (CompleteTenantResponse, int, error) {
 	var empty CompleteTenantResponse
 	t, err := s.Tenants.FindBySlug(ctx, slug)
@@ -940,24 +943,69 @@ func (s *Service) CompleteTenant(ctx context.Context, sess *authz.BootstrapSessi
 	default:
 		return empty, 0, &JourneyError{Code: CodeInvalidTransition, Message: "cannot complete from status " + string(t.Status), HTTPStatus: 409}
 	}
+	// TKT-384: read the capability from the validated credential's roles
+	// through the closed authz matrix. Provision wins over completion if
+	// a session carries both (it never does at the auth seam, but a
+	// capability must not be silently dropped). No matching capability
+	// refuses before any state write.
+	canProvision, canComplete := false, false
+	for _, r := range sess.Roles {
+		if ok, _ := authz.Permission(r, authz.ActTenantProvision); ok {
+			canProvision = true
+		}
+		if ok, _ := authz.Permission(r, authz.ActJourneyComplete); ok {
+			canComplete = true
+		}
+	}
+	target := StatusActive
+	if canProvision {
+		target = StatusProvisioning
+	} else if canComplete {
+		// User ruling (TKT-384): in the FA lane resolve the email from
+		// the passport token and compare against admin_email; match
+		// passes, mismatch refuses. The assertion `sub` is already
+		// NormalizeEmail-folded at the verifier, and t.AdminEmail is
+		// folded here for a case/whitespace-insensitive compare.
+		if authz.NormalizeEmail(sess.Subject) != authz.NormalizeEmail(t.AdminEmail) {
+			return empty, 0, &JourneyError{Code: CodeForbidden, Message: "first-admin email mismatch", HTTPStatus: 403}
+		}
+	} else {
+		return empty, 0, &JourneyError{Code: CodeForbidden, Message: "credential cannot complete the journey", HTTPStatus: 403}
+	}
 	// TKT-368g / ADR-049 D1: the request path never writes tenants.status.
 	// It enqueues the wizard-completion edge on the lifecycle carrier and
 	// bound-polls its terminal class; the workflow applies the CAS + audit
-	// seam and emits JourneyStepCompleted after commit. TKT-383: the edge
-	// target is active (ADR-011a D11 — "complete is an alias for active"),
-	// and no provisioning is started: the SaaS lane already provisioned.
+	// seam and emits JourneyStepCompleted after commit. TKT-384: the edge
+	// target is capability-driven — provisioning (D2 row 2) for the
+	// bootstrap leg, active (D2 row 15, TKT-383) for the FA leg.
 	spec := TransitionSpec{
 		TenantID: t.ID,
 		Slug:     t.Slug,
 		From:     StatusWizardInProgress,
-		To:       StatusActive,
+		To:       target,
 		Class:    ClassWizardCompletion,
 		Fact:     FactDecided, // the boundary's own D5(v) status switch decided this edge
 	}
 	if _, je := s.routeTransition(ctx, spec); je != nil {
 		return empty, 0, je
 	}
-	out := CompleteTenantResponse{ID: t.ID, Slug: t.Slug, Status: StatusActive}
+	if target == StatusProvisioning {
+		// D2 row 4 compensation: provisioning → provisioning_failed is a
+		// workflow edge, never a second request-path status write.
+		if err := s.provisioner().StartProvisioning(ctx, TenantRef{ID: t.ID, Slug: t.Slug, SchemaName: t.SchemaName, CreatorUserID: sess.Subject, AdminEmail: t.AdminEmail}); err != nil {
+			failSpec := TransitionSpec{
+				TenantID: t.ID,
+				Slug:     t.Slug,
+				From:     StatusProvisioning,
+				To:       StatusProvisioningFailed,
+				Class:    ClassProvisionFailed,
+				Fact:     FactDecided,
+			}
+			_, _ = s.routeTransition(ctx, failSpec)
+			return empty, 0, &JourneyError{Code: CodeProvisionStartFailed, Message: "failed to start provisioning", HTTPStatus: 502}
+		}
+	}
+	out := CompleteTenantResponse{ID: t.ID, Slug: t.Slug, Status: target}
 	s.storeOutcome(ctx, op, idemKey, 202, out)
 	return out, 202, nil
 }

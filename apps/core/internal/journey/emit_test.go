@@ -132,7 +132,7 @@ func TestJourneyStepCompletedEmittedOncePerTransition(t *testing.T) {
 		t.Run("complete tenant commit emits wizard to active", func(t *testing.T) {
 			f, cap := newEmitFixture(t)
 			id := createWizard(t, f, "acme")
-			sess := boundSess(id)
+			sess := faSessForTenant(t, f, id)
 			out, code, err := f.svc.CompleteTenant(ctx, sess, "acme", "idem-1")
 			if err != nil {
 				t.Fatalf("CompleteTenant = %v (%d)", err, code)
@@ -167,7 +167,7 @@ func TestJourneyStepCompletedEmittedOncePerTransition(t *testing.T) {
 			f, cap := newEmitFixture(t)
 			id := createWizard(t, f, "acme")
 			f.svc.Provisioner = failingProvisionStarter{err: errors.New("infra down")}
-			sess := boundSess(id)
+			sess := faSessForTenant(t, f, id)
 			out, code, err := f.svc.CompleteTenant(ctx, sess, "acme", "idem-1")
 			if err != nil || code != 202 || out.Status != StatusActive {
 				t.Fatalf("CompleteTenant = %v (%d) %+v, want active/202", err, code, out)
@@ -536,7 +536,7 @@ func TestCaptureJourneyAuditFromStageToStage(t *testing.T) {
 	t.Run("site 1 complete tenant commit: wizard_in_progress -> active", func(t *testing.T) {
 		f, cap := newEmitFixture(t)
 		id := createWizard(t, f, "acme")
-		sess := boundSess(id)
+		sess := faSessForTenant(t, f, id)
 		if _, code, err := f.svc.CompleteTenant(ctx, sess, "acme", "idem-stage-1"); err != nil || code != 202 {
 			t.Fatalf("CompleteTenant = %v (%d)", err, code)
 		}
@@ -557,7 +557,7 @@ func TestCaptureJourneyAuditFromStageToStage(t *testing.T) {
 		f, cap := newEmitFixture(t)
 		id := createWizard(t, f, "acme")
 		f.svc.Provisioner = failingProvisionStarter{err: errors.New("infra down")}
-		sess := boundSess(id)
+		sess := faSessForTenant(t, f, id)
 		if _, code, err := f.svc.CompleteTenant(ctx, sess, "acme", "idem-stage-2"); err != nil || code != 202 {
 			t.Fatalf("CompleteTenant = %v (%d)", err, code)
 		}

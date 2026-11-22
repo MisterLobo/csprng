@@ -77,15 +77,24 @@ func newFixture() *testFixture {
 // needs its own credential (mirroring one mint per user).
 var unboundCounter atomic.Int64
 
-// unboundSess is a fresh bootstrap session (may only create).
+// unboundSess is a fresh bootstrap session (may only create). TKT-384:
+// a real bootstrap credential carries the B1 capability from mint;
+// service-level fixtures carry it too so /complete exercises the
+// provisioning leg by default. FA-leg tests opt in via faSessForTenant.
 func unboundSess() *authz.BootstrapSession {
 	n := unboundCounter.Add(1)
-	return &authz.BootstrapSession{Subject: "user-1", JTI: "jti-test-" + itoa(n)}
+	return &authz.BootstrapSession{
+		Subject: "user-1", JTI: "jti-test-" + itoa(n),
+		Roles: []authz.Role{authz.RoleB1PlatformAdmin},
+	}
 }
 
-// boundSess scopes to the created tenant row.
+// boundSess scopes to the created tenant row (bootstrap capability).
 func boundSess(tenantID string) *authz.BootstrapSession {
-	return &authz.BootstrapSession{Subject: "user-1", JTI: "jti-test-bound", BoundTenantID: tenantID}
+	return &authz.BootstrapSession{
+		Subject: "user-1", JTI: "jti-test-bound", BoundTenantID: tenantID,
+		Roles: []authz.Role{authz.RoleB1PlatformAdmin},
+	}
 }
 
 func itoa(n int64) string {
@@ -343,16 +352,16 @@ func codeOfErr(t *testing.T, err error) string {
 func TestCompleteRetryMachine(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("complete flips to active and starts no provisioning", func(t *testing.T) {
+	t.Run("FA first-admin completes to active and starts no provisioning", func(t *testing.T) {
 		f := newFixture()
 		id := createWizard(t, f, "acme")
-		sess := boundSess(id)
+		sess := faSessForTenant(t, f, id)
 		out, status, err := f.svc.CompleteTenant(ctx, sess, "acme", "")
 		if err != nil || status != 202 || out.Status != StatusActive {
 			t.Fatalf("complete = %+v/%d/%v", out, status, err)
 		}
-		// TKT-383: provisioning already happened on the SaaS lane — the
-		// complete leg must never call the provision starter seam.
+		// TKT-383/384: the FA leg's provisioning already happened on the
+		// SaaS lane — this leg must never call the provision starter seam.
 		noop := f.svc.Provisioner.(*NoopProvisionStarter)
 		if len(noop.Started) != 0 {
 			t.Fatalf("seam calls = %+v, want none on the complete leg", noop.Started)
@@ -434,11 +443,11 @@ func TestCompleteRetryMachine(t *testing.T) {
 		}
 	})
 
-	t.Run("a failing provisioner cannot block the complete leg", func(t *testing.T) {
+	t.Run("a failing provisioner cannot block the FA complete leg", func(t *testing.T) {
 		f := newFixture()
 		id := createWizard(t, f, "acme")
 		f.svc.Provisioner = errStarter{}
-		out, status, err := f.svc.CompleteTenant(ctx, boundSess(id), "acme", "")
+		out, status, err := f.svc.CompleteTenant(ctx, faSessForTenant(t, f, id), "acme", "")
 		if err != nil || status != 202 || out.Status != StatusActive {
 			t.Fatalf("got %+v/%d/%v, want active/202", out, status, err)
 		}

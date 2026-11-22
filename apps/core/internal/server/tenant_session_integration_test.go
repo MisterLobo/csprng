@@ -82,8 +82,12 @@ func newTenantAssertionFx(t *testing.T) *tenantAssertionFx {
 	fx.anchor = uuid.New()
 	fx.tenantIDs = map[string]uuid.UUID{}
 
-	// The anchor → tag mapping the blind-index bus rides.
+	// The anchor → tag mapping the blind-index bus rides. TKT-384: the
+	// FA first-admin email must match admin_email (admin@<slug>.test from
+	// journeyCreate), so seed that tag too; the .example tag stays for
+	// the pre-existing non-Complete fixtures.
 	fx.repo.SeedUserLookup(fx.anchor, "test-hmac:admin@ggwp.example")
+	fx.repo.SeedUserLookup(fx.anchor, "test-hmac:admin@ggwp.test")
 
 	fx.srv = &JourneyGRPCServer{
 		Svc:                      fx.svc,
@@ -328,7 +332,9 @@ func Test_Complete_TenantAdminAdmitted_OperatorUnchanged(t *testing.T) {
 	fx.createTenant(t, ggwpSlug)
 	fx.grantRole(t, ggwpSlug, authz.Role("b2.org_admin"))
 
-	assertion := mintTenantAssertion(t, fx.tenantIDs[ggwpSlug], ggwpSlug, "admin@ggwp.example", "b2.org_admin")
+	// TKT-384: the FA first-admin email must match admin_email; journeyCreate
+	// seeds "admin@<slug>.test", so the assertion subject uses that anchor.
+	assertion := mintTenantAssertion(t, fx.tenantIDs[ggwpSlug], ggwpSlug, "admin@ggwp.test", "b2.org_admin")
 	ctx := assertionCtx(assertion)
 
 	resp, err := fx.srv.Complete(ctx, &tenantv1.CompleteRequest{Slug: ggwpSlug, IdempotencyKey: "idem-complete-assert"})
@@ -351,7 +357,9 @@ func Test_Complete_TenantAdminAdmitted_OperatorUnchanged(t *testing.T) {
 	journeyCreate(t, &fx.journeyFx, operator, "op-complete", "idem-complete-op")
 	opResp, err := fx.srv.Complete(journeyCtx(operator), &tenantv1.CompleteRequest{Slug: "op-complete", IdempotencyKey: "idem-complete-op-call"})
 	require.NoError(t, err)
-	require.Equal(t, tenantv1.TenantStatus_TENANT_STATUS_ACTIVE, opResp.GetStatus())
+	// TKT-384: the bootstrap/operator leg carries b1.platform_admin and
+	// drives the provisioning edge (D2 row 2); the FA leg above stays active.
+	require.Equal(t, tenantv1.TenantStatus_TENANT_STATUS_PROVISIONING, opResp.GetStatus())
 }
 
 // TKT-383: admitting the assertion does not widen the gate — a tid, slug,

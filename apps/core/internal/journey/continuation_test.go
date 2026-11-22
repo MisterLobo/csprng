@@ -39,7 +39,10 @@ func createWizardAs(t *testing.T, f *testFixture, slug, sub, jti string) string 
 }
 
 func freshSess(sub, jti string) *authz.BootstrapSession {
-	return &authz.BootstrapSession{Subject: sub, JTI: jti}
+	return &authz.BootstrapSession{
+		Subject: sub, JTI: jti,
+		Roles: []authz.Role{authz.RoleB1PlatformAdmin},
+	}
 }
 
 func TestSubjectContinuationSameSubject(t *testing.T) {
@@ -75,14 +78,14 @@ func TestSubjectContinuationSameSubject(t *testing.T) {
 		t.Fatalf("CreateInvitation continuation = %v", err)
 	}
 	out, status, err := f.svc.CompleteTenant(ctx, fresh, "acme", "")
-	if err != nil || status != 202 || out.Status != StatusActive {
+	if err != nil || status != 202 || out.Status != StatusProvisioning {
 		t.Fatalf("CompleteTenant continuation = %+v/%d/%v", out, status, err)
 	}
-	// TKT-383: the continuation still reaches the active edge; no
-	// provisioning is started on this leg (SaaS lane owns provisioning).
+	// TKT-384: the bootstrap continuation leg carries the B1 capability
+	// and starts provisioning on /complete (D2 row 2).
 	noop := f.svc.Provisioner.(*NoopProvisionStarter)
-	if len(noop.Started) != 0 {
-		t.Fatalf("seam calls = %+v, want none on the complete leg", noop.Started)
+	if len(noop.Started) != 1 {
+		t.Fatalf("seam calls = %+v, want one provisioning start", noop.Started)
 	}
 
 	// Retry path likewise continues.

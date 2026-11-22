@@ -148,7 +148,7 @@ func TestFullWalk_PendingThroughFirstSaveToActive(t *testing.T) {
 
 	spy := &NoopProvisionStarter{}
 	f.svc.Provisioner = spy
-	done, code, err := f.svc.CompleteTenant(ctx, sess, out.Slug, "walk-complete-key")
+	done, code, err := f.svc.CompleteTenant(ctx, faSessForTenant(t, f, out.ID), out.Slug, "walk-complete-key")
 	if err != nil || code != 202 || done.Status != StatusActive {
 		t.Fatalf("complete = %+v/%d/%v, want active/202", done, code, err)
 	}

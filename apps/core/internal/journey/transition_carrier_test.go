@@ -29,7 +29,7 @@ func seedWizard(t *testing.T, f *testFixture, slug, id string) {
 	if err := f.tn.Insert(context.Background(), &Tenant{
 		ID: id, Slug: slug, Subdomain: slug, Name: "Acme",
 		SchemaName: "tenant_" + slug, Status: StatusWizardInProgress,
-		Plan: "starter", CreatedAt: now, UpdatedAt: now,
+		Plan: "starter", AdminEmail: "admin@" + slug + ".test", CreatedAt: now, UpdatedAt: now,
 	}); err != nil {
 		t.Fatalf("seed wizard %q: %v", slug, err)
 	}
@@ -78,7 +78,7 @@ func TestCompleteTenantRoutesThroughWorkflow(t *testing.T) {
 	}
 	done := make(chan call, 1)
 	go func() {
-		out, code, err := f.svc.CompleteTenant(ctx, boundSess(id), "acme", "idem-workflow")
+		out, code, err := f.svc.CompleteTenant(ctx, faSessForTenant(t, f, id), "acme", "idem-workflow")
 		done <- call{code: code, out: out, err: err}
 	}()
 
@@ -127,7 +127,7 @@ func TestCompleteTenant_AdvancesRowToActiveNoBurn(t *testing.T) {
 	seedWizard(t, f, "acme", id)
 	spy := &NoopProvisionStarter{}
 	f.svc.Provisioner = spy
-	sess := boundSess(id)
+	sess := faSessForTenant(t, f, id)
 
 	before, err := f.tn.FindByID(ctx, id)
 	if err != nil {

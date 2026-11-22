@@ -46,8 +46,12 @@ import (
 //
 // The wire envelope is an HS256 JWT (kid-dispatched, allowlisted)
 // mirroring the Phase 1 Core mint mechanics — but with a disjoint
-// claim profile (sub + purpose + aud + exp + iat + jti; NO roles,
-// NO tenant_id), so the two credentials are never confusable.
+// claim profile (sub + purpose + aud + exp + iat + jti + roles;
+// NO tenant_id), so the two credentials are never confusable. The
+// purpose-bound `roles` claim (TKT-384) carries exactly the stamped
+// b1.platform_admin capability; it is NOT a Core JWT roles grant — the
+// dedicated purpose/aud separation still denies this token on every
+// Core auth path, and journey.Service scopes it to the bound row.
 
 // BootstrapPurposeTenantBootstrap is the `purpose` claim value
 // carried by every bootstrap registration-session credential. The
@@ -193,9 +197,12 @@ func (c BootstrapConfig) bootstrapKeyFunc() func(kid string) (any, error) {
 }
 
 // bootstrapJWTClaims is the jwt/v5 mirror of the bootstrap
-// credential profile: sub + purpose + aud + iss + exp + iat + jti.
-// Deliberately NO roles and NO tenant_id — there is nothing for a
-// validator to mistake for a grant.
+// credential profile: sub + purpose + aud + iss + exp + iat + jti +
+// roles. Deliberately NO tenant_id. TKT-384 adds the purpose-bound
+// roles claim: the mint stamps exactly b1.platform_admin so the
+// capability matrix can discriminate the bootstrap leg at /complete.
+// It is NOT a Core JWT grant (the dedicated aud denies it on those
+// paths) and the journey service still scopes it to the bound row.
 type bootstrapJWTClaims struct {
 	Subject  string           `json:"sub"`
 	Purpose  string           `json:"purpose"`
@@ -204,6 +211,7 @@ type bootstrapJWTClaims struct {
 	Expiry   int64            `json:"exp,omitempty"`
 	IssuedAt int64            `json:"iat,omitempty"`
 	JTI      string           `json:"jti,omitempty"`
+	Roles    []string         `json:"roles"`
 }
 
 // GetExpirationTime implements jwt.Claims.
@@ -249,6 +257,9 @@ var (
 	errBootstrapJTI       = fmt.Errorf("%w: missing jti", ErrInvalidBootstrap)
 	errBootstrapSig       = fmt.Errorf("%w: signature invalid", ErrInvalidBootstrap)
 	errBootstrapMalformed = fmt.Errorf("%w: malformed credential", ErrInvalidBootstrap)
+	// errBootstrapRoles is returned when the purpose-bound roles claim
+	// is missing or names a role outside the closed matrix (TKT-384).
+	errBootstrapRoles = fmt.Errorf("%w: invalid roles", ErrInvalidBootstrap)
 )
 
 // ErrBootstrapRevoked is returned when a revoked bootstrap
@@ -307,6 +318,14 @@ func MintBootstrapCredential(sub string, cfg BootstrapConfig) (token, jti string
 		Expiry:   n.Add(ttl).Unix(),
 		IssuedAt: n.Unix(),
 		JTI:      uuid.NewString(),
+		// TKT-384: the bootstrap credential's capability label for
+		// the SaaS/B1 provisioning leg. The operator process grants
+		// the founder's b1_admins row before minting (recorded as a
+		// process invariant in the TKT-384 Decision log); this mint
+		// path's trust boundary is unchanged — still shape-only, no
+		// repository consult. The role is scoped by the dedicated
+		// purpose/aud and the jti↔tenant binding, never a global grant.
+		Roles: []string{string(RoleB1PlatformAdmin)},
 	}
 	// The signing key is resolved ONLY for the HS256 path: when a Transit
 	// client is wired (TKT-309) the secret is never consulted — Transit
@@ -404,6 +423,13 @@ type BootstrapSession struct {
 	BoundTenantID string
 	Expiry        int64
 	IssuedAt      int64
+	// Roles are the typed capabilities parsed from the credential's
+	// purpose-bound roles claim (TKT-384). journey.Service reads them
+	// through the authz matrix to discriminate the two /complete legs.
+	// Empty on a session constructed outside ValidateBootstrapCredential
+	// (e.g. in-process callers); such a session denies every capability
+	// by default.
+	Roles []Role
 }
 
 // ValidateBootstrapCredential parses the raw bootstrap credential,
@@ -497,12 +523,28 @@ func ValidateBootstrapCredential(raw string, cfg BootstrapConfig, reg *Bootstrap
 	if now().Add(cfg.Leeway).After(time.Unix(parsed.Expiry, 0)) {
 		return nil, errBootstrapExpired
 	}
+	// TKT-384: the capability claim is mandatory and closed. An empty
+	// roles array, or any role outside the seven-role matrix, denies —
+	// never default to an implicit grant (deny by default is pinned in
+	// the matrix Decision log).
+	if len(parsed.Roles) == 0 {
+		return nil, errBootstrapRoles
+	}
+	roles := make([]Role, 0, len(parsed.Roles))
+	for _, raw := range parsed.Roles {
+		r, err := ParseRole(raw)
+		if err != nil {
+			return nil, errBootstrapRoles
+		}
+		roles = append(roles, r)
+	}
 
 	sess := &BootstrapSession{
 		Subject:  parsed.Subject,
 		JTI:      parsed.JTI,
 		Expiry:   parsed.Expiry,
 		IssuedAt: parsed.IssuedAt,
+		Roles:    roles,
 	}
 	if reg != nil {
 		bound, err := reg.lookup(parsed.JTI, parsed.Subject, parsed.IssuedAt)

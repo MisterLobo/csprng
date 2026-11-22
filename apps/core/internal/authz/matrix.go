@@ -152,6 +152,19 @@ const (
 	// ActOrgSettingsWrite — write org_settings table in the tenant
 	// schema (§5).
 	ActOrgSettingsWrite Action = "tenant.org_settings.write"
+
+	// ActTenantProvision — start infra provisioning on the SaaS/B1
+	// /complete leg (TKT-384). Granted to B1PlatformAdmin only: the
+	// bootstrap/operator credential owns the provisioning edge; the
+	// FA tenant-admin assertion may not provision (ADR-041 D4).
+	ActTenantProvision Action = "tenant.provision"
+
+	// ActJourneyComplete — finalize a tenant at active on the FA
+	// tenant-admin /complete leg with no provisioning (TKT-384).
+	// Granted to OrgAdmin only. The first-admin email match is an
+	// ABAC gate in journey.Service.CompleteTenant, not a matrix
+	// decision.
+	ActJourneyComplete Action = "tenant.journey.complete"
 )
 
 // AllActions returns every defined Action.
@@ -167,6 +180,8 @@ func AllActions() []Action {
 		ActConsumerProfileManage,
 		ActOrgSettingsRead,
 		ActOrgSettingsWrite,
+		ActTenantProvision,
+		ActJourneyComplete,
 	}
 }
 
@@ -197,8 +212,11 @@ type roleAction struct {
 // Mapping rationale (see docs/architecture/rbac-rls.md §2.1 + §2.2):
 //
 //   - B1PlatformAdmin: every platform + tenant action (cross-tenant
-//     escape hatch for ops; §2.4 admin operations row).
-//   - OrgAdmin: all tenant.* actions within its tenant (§2.1).
+//     escape hatch for ops; §2.4 admin operations row), plus the
+//     TKT-384 provisioning edge. The journey-completion edge stays
+//     FA-only (ActJourneyComplete is NOT granted here).
+//   - OrgAdmin: all tenant.* actions within its tenant (§2.1), plus
+//     the TKT-384 FA journey-completion edge (ActJourneyComplete).
 //   - OrgMember: read tenant data, write own profile, book sessions;
 //     cannot manage the org or team.
 //   - OrgViewer: read-only across the tenant.
@@ -211,7 +229,8 @@ type roleAction struct {
 //     org-provider — schema scoping is enforced by the search_path
 //     setter, not the matrix.
 var permissions = map[roleAction]struct{}{
-	// B1PlatformAdmin — every defined action.
+	// B1PlatformAdmin — every action except the FA-only
+	// ActJourneyComplete (TKT-384: two legs share /complete).
 	{RoleB1PlatformAdmin, ActPlatformSettingsRead}:  {},
 	{RoleB1PlatformAdmin, ActPlatformSettingsWrite}: {},
 	{RoleB1PlatformAdmin, ActTenantManage}:          {},
@@ -222,6 +241,7 @@ var permissions = map[roleAction]struct{}{
 	{RoleB1PlatformAdmin, ActConsumerProfileManage}: {},
 	{RoleB1PlatformAdmin, ActOrgSettingsRead}:       {},
 	{RoleB1PlatformAdmin, ActOrgSettingsWrite}:      {},
+	{RoleB1PlatformAdmin, ActTenantProvision}:       {},
 
 	// OrgAdmin — every tenant.* action in its own tenant.
 	{RoleOrgAdmin, ActTenantManage}:          {},
@@ -232,6 +252,7 @@ var permissions = map[roleAction]struct{}{
 	{RoleOrgAdmin, ActConsumerProfileManage}: {},
 	{RoleOrgAdmin, ActOrgSettingsRead}:       {},
 	{RoleOrgAdmin, ActOrgSettingsWrite}:      {},
+	{RoleOrgAdmin, ActJourneyComplete}:       {},
 
 	// OrgMember — read tenant data, manage own profile, write
 	// bookings (e.g. a member who is also a Provider in the same

@@ -386,17 +386,30 @@ func (s *JourneyGRPCServer) journeySession(ctx context.Context, slug string, ten
 		if err := s.tenantAssertionGate(ctx, sess, slug); err != nil {
 			return nil, err
 		}
+		// TKT-384: the gate above runs FIRST (tid/slug echo + active
+		// b2.org_admin membership). Only then is the assertion's role
+		// literal parsed into the typed capability carried to the
+		// service; an invalid role fails closed with the one generic
+		// assertion envelope, never a role-shaped oracle.
+		role, err := authz.ParseRole(sess.Role)
+		if err != nil {
+			authLogWarn("journey grpc: tenant assertion has invalid role",
+				zap.String("fingerprint", authz.TokenFingerprint(raw)))
+			return nil, status.Error(codes.Unauthenticated, tenantAssertionUnauthenticatedEnvelope)
+		}
 		// The tenant-admin session rides the same BootstrapSession
 		// carrier: Subject is the assertion's NormalizeEmail-folded
 		// anchor email (a distinguishable Subject class — bootstrap
 		// subjects are always UUIDs), BoundTenantID carries the tid
-		// (the registry never binds it on this path).
+		// (the registry never binds it on this path), and Roles carries
+		// the typed assertion role (b2.org_admin → ActJourneyComplete).
 		return &authz.BootstrapSession{
 			Subject:       sess.Subject,
 			JTI:           sess.JTI,
 			BoundTenantID: sess.TID.String(),
 			Expiry:        sess.Expiry,
 			IssuedAt:      sess.IssuedAt,
+			Roles:         []authz.Role{role},
 		}, nil
 	}
 	raw := journeyBearerFromMetadata(ctx)
