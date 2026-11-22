@@ -20,12 +20,14 @@ package feetypes
 // (Bun v1.2.18 schema/table.go:196-214, table_test.go:98-112). The wire and
 // generated DDL are unchanged; this is a Go-model-only refactor.
 //
-// The typed carriers satisfy ADR-012f D4 at the Go/Bun layer. No DB defaults
-// or NOT NULL: the service supplies commission/percent/zero; nullzero maps a
-// zero int64 to SQL NULL on write and NULL back to zero on read.
+// The typed carriers satisfy ADR-012f D4 at the Go/Bun layer. The two TEXT
+// fields carry the canonical NOT NULL / DEFAULT clauses from landed 000062
+// (the same status/plan pattern in public.tenants): TEXT/VARCHAR fully
+// support string defaults. Only fee_value keeps the accepted ADR-012f
+// nullzero shape — no NOT NULL / DB default — with NULL equivalent to zero.
 type FeeConfig struct {
-	Application FeeApplication `bun:",type:text"`
-	Kind        FeeKind        `bun:",type:text"`
+	Application FeeApplication `bun:",notnull,default:'commission',type:text"`
+	Kind        FeeKind        `bun:",notnull,default:'percent',type:text"`
 	Value       int64          `bun:",nullzero,type:bigint"`
 }
 

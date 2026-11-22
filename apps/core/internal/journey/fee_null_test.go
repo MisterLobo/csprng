@@ -86,6 +86,66 @@ func TestFeeConfigEmbedScan(t *testing.T) {
 	}
 }
 
+// freshFeeRow is a shadow of the canonical embedded model used to generate
+// the fresh-venue DDL from the pinned FeeConfig tags (no hand-written SQL).
+type freshFeeRow struct {
+	bun.BaseModel `bun:"table:_freshfee.tenants"`
+	ID            string             `bun:"id,pk,type:text"`
+	Fee           feetypes.FeeConfig `bun:"embed:fee_"`
+}
+
+// TestFeeNotNullOnFreshVenue is OPT-IN. It proves the generated-from-model
+// table carries NOT NULL/DEFAULT on the two TEXT fee columns (NULL insert is
+// refused) while a row that omits the fee fields reads back commission /
+// percent / zero.
+func TestFeeNotNullOnFreshVenue(t *testing.T) {
+	dsn := os.Getenv("CSPRNG_FEE_XFORM_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("CSPRNG_FEE_XFORM_TEST_DATABASE_URL not set (infra-free default)")
+	}
+	ctx := context.Background()
+	sqldb, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqldb.Close()
+	db := bun.NewDB(sqldb, pgdialect.New())
+	for _, q := range []string{`DROP SCHEMA IF EXISTS _freshfee CASCADE`, `CREATE SCHEMA _freshfee`} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() { _, _ = db.ExecContext(ctx, `DROP SCHEMA IF EXISTS _freshfee CASCADE`) }()
+	if _, err := db.NewCreateTable().Model((*freshFeeRow)(nil)).Exec(ctx); err != nil {
+		t.Fatalf("create from model: %v", err)
+	}
+
+	// A NULL in either TEXT field is impossible on a fresh venue.
+	_, err = db.ExecContext(ctx, `INSERT INTO _freshfee.tenants (id, fee_application, fee_kind, fee_value) VALUES ('bad', NULL, 'fixed', 0)`)
+	if err == nil {
+		t.Fatal("fresh venue accepted a NULL fee_application (NOT NULL missing)")
+	}
+	_, err = db.ExecContext(ctx, `INSERT INTO _freshfee.tenants (id, fee_application, fee_kind, fee_value) VALUES ('bad2', 'commission', NULL, 0)`)
+	if err == nil {
+		t.Fatal("fresh venue accepted a NULL fee_kind (NOT NULL missing)")
+	}
+
+	// Omitting the fee fields entirely uses the DB defaults and the nullzero
+	// zero-equivalent: commission / percent / 0.
+	if _, err := db.ExecContext(ctx, `INSERT INTO _freshfee.tenants (id) VALUES ('good')`); err != nil {
+		t.Fatalf("insert with defaults: %v", err)
+	}
+	var row freshFeeRow
+	if err := db.NewSelect().Model(&row).Where("id = 'good'").Scan(ctx); err != nil {
+		t.Fatalf("scan defaults: %v", err)
+	}
+	if row.Fee.Application != feetypes.FeeApplicationCommission ||
+		row.Fee.Kind != feetypes.FeeKindPercent || row.Fee.Value != 0 {
+		t.Fatalf("fresh defaults = %q/%q/%d, want commission/percent/0",
+			row.Fee.Application, row.Fee.Kind, row.Fee.Value)
+	}
+}
+
 // TestFeeNullCellsScan is OPT-IN (needs the scratch venue). It plants a row
 // with SQL NULL in all three fee cells and proves Bun scans NULL -> "" for
 // the TEXT fields (so orDefault supplies the closed-set defaults) and NULL

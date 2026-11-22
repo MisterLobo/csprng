@@ -128,6 +128,7 @@ The booking-fee policy (application mode, kind, and value) is a real, persisted,
 | 2026-11-22 | Canonical model ruling (user, verbatim "public.go Tenants should be the canonical"): public.go Tenant is the single source of truth; TenantBun becomes a type alias and the store adapter names models.Tenant explicitly. | Verified identity: both declared bun table public.tenants with the same 24 fields and PublicModels registers (*Tenant)(nil) only, so the duplicate struct was a second tag set that drifted (the fee tags did). One declaration removes that drift class; historical comments and call sites stay valid through the alias. | Deleting tenants_bun.go (rejected — historical comments reference it); keeping two structs (rejected — drift class recurs); editing historical migration comments (rejected — byte-frozen). |
 | 2026-11-22 | Typed fee consts on the canonical model (user, verbatim "why still not string consts in Tenant model"): leaf package internal/feetypes owns `type FeeApplication string` / `type FeeKind string` and all four consts with Valid()/Parse; journey declares aliases and forwarders; models.Tenant uses the typed carriers directly. | ADR-012f D4 (ADR :96) pins typed string constants at the Go/Bun layer. models cannot import journey (journey imports models), so the types must live in a leaf package — internal/tenantstatus is the house precedent. Aliases keep every journey call site byte-identical; one declaration removes the drift class. | Duplicating the types in models (rejected — drift returns); importing journey from models (rejected — import cycle); plain string fields (rejected — D4 requires closed named types). |
 | 2026-11-22 | Embedded fee struct on the canonical model (user, verbatim "OR an embedded struct"): replace the three flat fee fields on models.Tenant with `Fee feetypes.FeeConfig bun:"embed:fee_"`; FeeConfig lives in the feetypes leaf with Application/Kind/Value subfields. | Bun v1.2.18 embed flattens prefix + subfield name (schema/table.go:196-214, schema/table_test.go:98-112): `fee_` + `application`/`kind`/`value` = the byte-identical columns `fee_application`/`fee_kind`/`fee_value`. Go-model-only refactor; ADR-012f D4 typed consts are kept, no ADR/wire/migration change. Verified: BunModelInspector desired state has exactly the three columns; CreateSQLMigrations shadow physical columns are exactly fee_application text / fee_kind text / fee_value bigint with no fee_fee_*; 5432 read-only probe emits 0 fee-related lines. | JSONB cell (rejected — would change the DB/wire shape); flat fields (rejected — the ruling asks for one embedded carrier); regenerating 000063 (rejected — no DDL drift, so no new migration bytes). |
+| 2026-11-22 | Restore the DB defaults on the embedded FeeConfig (user, verbatim "now set defaults on the FeeConfig"): `Application bun:",notnull,default:'commission',type:text"` and `Kind bun:",notnull,default:'percent',type:text"`; `Value` stays `bun:",nullzero,type:bigint"`. | Root cause of the earlier dev AutoMigrate failure was the DRIFTED public.tenants table, not the column tags: TEXT/VARCHAR fully support string defaults (live proof in the same table: `status TEXT NOT NULL DEFAULT 'active'`, `plan TEXT NOT NULL DEFAULT 'starter'`). This SUPERSEDES BY ADDITION the 2026-11-22 row "Fix the dev AutoMigrate failure at the source" that dropped the DB defaults. Value keeps the accepted ADR-012f nullzero amendment at 345691df2 (NULL equivalent to zero; D2 NOT NULL DEFAULT 0 superseded). Regenerated 000063 touches ONLY fee_value; fresh venue: TEXT NN defaults / BIGINT nullable no-default. | Keeping the no-default workaround (rejected — symptom fix for a drifted table); changing Value to notnull/default:0 (rejected — superseded ADR ruling); editing 000062 or the dev table (rejected — byte-frozen history / 5432 off limits). |
 ## Acceptance criteria
 
 - [ ] **AC1 — Migration and Bun model land in one commit, and the real CLI applies the pair (R2).** Pass bar: (a) `cd apps/core && DATABASE_URL='postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable' go run ./cmd/migrate status` exits 0 and lists the new `NNNNNN_booking_fee.up.sql`; (b) `cd apps/core && DATABASE_URL=<same DSN> go run ./cmd/migrate up-to <name>` exits 0 and a second `status` no longer lists it as pending; (c) `schema_migrations` gains exactly one row named `<name>` (count = prior + 1; all pre-existing rows byte-identical); (d) `git show --name-only --format=%B <landing SHA>` shows `apps/core/internal/models/public.go`, the new `.up.sql` + `.down.sql`, and `docs/architecture/schema-erd.md` together with the `Refs: TKT-316f` footer. No `core migrate status`, `./cmd/migrate diff`, or `bun migrate` appears in the bar.
@@ -254,6 +255,30 @@ GENERATED 5432 PROBE: 0 fee-related line(s), no fee_fee_* token
 EMBED DDL PARITY: PASS
 ```
 `go test ./internal/models -run '^TestFeeModelDDLParity$'` PASS (BunModelInspector desired state has exactly the three fee columns, no duplicates). Opt-in `go test ./internal/journey -run '^TestFeeConfigEmbedScan$'` PASS on 15432 (NULL and typed non-NULL rows scan through the embed into the named carriers). No migration was regenerated: the generated bytes are unchanged.
+
+### Restored FeeConfig defaults evidence (2026-11-22, by addition)
+
+`FeeConfig` tags after the ruling (verbatim, `feetypes.go:26-30`): `Application bun:",notnull,default:'commission',type:text"`, `Kind bun:",notnull,default:'percent',type:text"`, `Value bun:",nullzero,type:bigint"` unchanged.
+
+Single `CreateSQLMigrations` run against a fresh 000062 shadow state (throwaway `_bfregen` driver, deleted; verbatim bytes + schema remap only):
+```
+--- up ---
+ALTER TABLE "_bfregen"."tenants" ALTER COLUMN "fee_value" SET DATA TYPE bigint, ALTER COLUMN "fee_value" DROP NOT NULL, ALTER COLUMN "fee_value" DROP DEFAULT;
+--- down ---
+ALTER TABLE "_bfregen"."tenants" ALTER COLUMN "fee_value" SET DATA TYPE numeric, ALTER COLUMN "fee_value" SET NOT NULL, ALTER COLUMN "fee_value" SET DEFAULT 0.00;
+CHECK: no bare string default, no fee_fee_*, TEXT fields untouched
+```
+Committed 000063 = those bytes with `_bfregen` → `public`. No `DEFAULT commission` / `DEFAULT percent` token, no TEXT-field DDL at all — the two TEXT columns already match 000062.
+
+Fresh-schema chain proof on 15432 (`_chain3` driver, deleted; stale ledger untouched):
+```
+AFTER 000062:       fee_application text NN 'commission' | fee_kind text NN 'percent' | fee_value numeric NN 0.00
+TRANSFORM: 0 row(s), err=<nil>
+AFTER 000063:       fee_application text NN 'commission' | fee_kind text NN 'percent' | fee_value bigint nullable none
+AFTER down+inverse: fee_application text NN 'commission' | fee_kind text NN 'percent' | fee_value numeric NN 0.00
+CHAIN COHERENCE: PASS
+```
+DDL parity `go test ./internal/models -run '^TestFeeModelDDLParity$'` PASS: exactly `fee_application text NN 'commission'`, `fee_kind text NN 'percent'`, `fee_value bigint nullable none`, no `fee_fee_*`. Opt-in `TestFeeNotNullOnFreshVenue` PASS on 15432: a table generated from the model rejects NULL in either TEXT field (DB NOT NULL), and a row omitting all fee fields reads back `commission`/`percent`/0. `TestFeeDefaultsInMemory` and the legacy-cell fixtures remain PASS (`orDefault` still covers drifted cells).
 
 ## Audit
 

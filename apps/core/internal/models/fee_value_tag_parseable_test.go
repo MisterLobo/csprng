@@ -15,11 +15,11 @@ import (
 // TestFeeModelDDLParity is the TKT-316f regression guard for the canonical
 // embedded fee model. It drives the exact Bun inspector path dev AutoMigrate
 // uses (schema.NewTables(PublicModels()...) + BunModelInspector.Inspect,
-// bun v1.2.18 migrate/auto.go:185-188) and asserts that the `bun:"embed:fee_"`
-// flattening produces EXACTLY the three landed public.tenants fee columns —
-// no fee_fee_* duplication, no renamed/dropped column. It also asserts the
-// subfield tags are parseable (no parenthesized length: sqlschema.parseLen
-// Atoi's the contents and rejects a comma) and carry the pinned types.
+// bun v1.2.18 migrate/auto.go:185-188) and asserts the embedded `embed:fee_`
+// flattening yields EXACTLY the three landed public.tenants fee columns with
+// their pinned shape: the two TEXT fields NOT NULL DEFAULT 'commission' /
+// 'percent' (matching 000062's status/plan pattern) and fee_value a nullable
+// BIGINT with no DB default (nullzero). No fee_fee_* duplication or renames.
 func TestFeeModelDDLParity(t *testing.T) {
 	ctx := context.Background()
 	tables := schema.NewTables(pgdialect.New())
@@ -40,21 +40,35 @@ func TestFeeModelDDLParity(t *testing.T) {
 		t.Fatal("public.tenants missing from the model desired state")
 	}
 
-	got := map[string]string{}
+	got := map[string]sqlschema.Column{}
 	for _, col := range tenants.GetColumns() {
-		name := col.GetName()
-		if strings.HasPrefix(name, "fee_") {
-			got[name] = strings.ToUpper(col.GetSQLType())
+		if strings.HasPrefix(col.GetName(), "fee_") {
+			got[col.GetName()] = col
 		}
 	}
-	want := map[string]string{
-		"fee_application": "TEXT",
-		"fee_kind":        "TEXT",
-		"fee_value":       "BIGINT",
+	type shape struct {
+		typ, def string
+		nullable bool
 	}
-	for name, typ := range want {
-		if got[name] != typ {
-			t.Errorf("fee column %s SQL type = %q, want %q (all fee columns: %v)", name, got[name], typ, got)
+	want := map[string]shape{
+		"fee_application": {"TEXT", "commission", false},
+		"fee_kind":        {"TEXT", "percent", false},
+		"fee_value":       {"BIGINT", "", true},
+	}
+	for name, w := range want {
+		col, ok := got[name]
+		if !ok {
+			t.Errorf("fee column %s missing (all fee columns: %v)", name, got)
+			continue
+		}
+		if typ := strings.ToUpper(col.GetSQLType()); typ != w.typ {
+			t.Errorf("fee column %s SQL type = %q, want %q", name, typ, w.typ)
+		}
+		if col.GetIsNullable() != w.nullable {
+			t.Errorf("fee column %s nullable = %v, want %v", name, col.GetIsNullable(), w.nullable)
+		}
+		if d := col.GetDefaultValue(); d != w.def {
+			t.Errorf("fee column %s default = %q, want %q", name, d, w.def)
 		}
 	}
 	for name := range got {
@@ -63,12 +77,15 @@ func TestFeeModelDDLParity(t *testing.T) {
 		}
 	}
 
-	// Subfield tags: parseable and pinned; no DB DEFAULT / NOT NULL.
+	// Subfield tags: parseable, pinned types, and the rulings' defaults.
 	feeType := reflect.TypeOf(feetypes.FeeConfig{})
-	for _, tc := range []struct{ field, wantType string }{
-		{"Application", "type:text"},
-		{"Kind", "type:text"},
-		{"Value", "type:bigint"},
+	for _, tc := range []struct {
+		field, wantType, wantDefault string
+		notnull, nullzero            bool
+	}{
+		{"Application", "type:text", "default:'commission'", true, false},
+		{"Kind", "type:text", "default:'percent'", true, false},
+		{"Value", "type:bigint", "", false, true},
 	} {
 		f, ok := feeType.FieldByName(tc.field)
 		if !ok {
@@ -81,8 +98,14 @@ func TestFeeModelDDLParity(t *testing.T) {
 		if !strings.Contains(tag, tc.wantType) {
 			t.Errorf("FeeConfig.%s bun tag %q missing %q", tc.field, tag, tc.wantType)
 		}
-		if strings.Contains(tag, "default:") || strings.Contains(tag, "notnull") {
-			t.Errorf("FeeConfig.%s bun tag %q must not carry DB default/NOT NULL", tc.field, tag)
+		if strings.Contains(tag, "notnull") != tc.notnull {
+			t.Errorf("FeeConfig.%s bun tag %q notnull mismatch (want %v)", tc.field, tag, tc.notnull)
+		}
+		if strings.Contains(tag, "nullzero") != tc.nullzero {
+			t.Errorf("FeeConfig.%s bun tag %q nullzero mismatch (want %v)", tc.field, tag, tc.nullzero)
+		}
+		if tc.wantDefault != "" && !strings.Contains(tag, tc.wantDefault) {
+			t.Errorf("FeeConfig.%s bun tag %q missing %q", tc.field, tag, tc.wantDefault)
 		}
 	}
 }
