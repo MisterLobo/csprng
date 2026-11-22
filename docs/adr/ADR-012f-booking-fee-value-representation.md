@@ -2,7 +2,7 @@
 
 # ADR-012f: Booking-fee value representation — one int64 minor-unit value for fixed and percent alike, closed option consts, percent as an interpretation carve-out (lettered sibling of ADR-012e, by addition)
 
-- **Status:** draft
+- **Status:** reviewed (round-2 all-half ACCEPT at grade A, review HEAD `64f62bfcd`; promoted 2026-11-22 by the author per `docs/adr/README.md:12`; `accepted` remains the user's alone)
 - **Tags:** database, backend, security — max 3, most-specific first
 - **Date:** 2026-11-22
 - **Linked ticket:** `docs/tickets/TKT-316f-booking-fee-schema-and-live.md` (open, dispatched). This ADR, once `accepted`, **supersedes TKT-316f R1's `fee_value` decimal-string / `numeric(11,2)` / regex reading for BOTH fee modes**, and names the implementation revision that ticket must make. **This file does not edit, open, close, tick, or dispatch that ticket** — the revision is a named follow-up, owned by the ticket's own lead, dispatched by the user's separate ruling.
@@ -215,26 +215,29 @@ Named honestly; **none of the rows below is built by this ADR** — each is an o
 
 ## Review rubric
 
-The rubric (`docs/adr/README.md` → *The review rubric and the round cap*) grades this ADR on six criteria — **A Context · B Goal · C Substance · D Alternatives · E Deferred · F Exposure** — on the house scale `A+ · A · A− · B+ · B · B− · C+ · C · C− · D+ · D · D− · F`, with **`B−` as the floor**. Each reviewer grades **its own domain's half** and names that half; the overall grade is the **lowest** half grade. **Cut as a draft: no grade is issued by the author — every cell below is ungraded.**
+The rubric (`docs/adr/README.md` → *The review rubric and the round cap*) grades this ADR on six criteria — **A Context · B Goal · C Substance · D Alternatives · E Deferred · F Exposure** — on the house scale `A+ · A · A− · B+ · B · B− · C+ · C · C− · D+ · D · D− · F`, with **`B−` as the floor**. Each reviewer grades **its own domain's half** and names that half; the overall grade is the **lowest** half grade. **Final grades filed 2026-11-22 (round 2, review HEAD `64f62bfcd`): all three halves returned ACCEPT at grade A; the author issues no grade of its own.**
 
 | Criterion | Grade | The finding that sets it |
 | --------- | ----- | ------------------------ |
-| A — Context | not yet graded | — |
-| B — Goal | not yet graded | — |
-| C — Substance | not yet graded | — |
-| D — Alternatives | not yet graded | — |
-| E — Deferred | not yet graded | — |
-| F — Exposure | not yet graded | — |
+| **A — Context** | **A** | All three halves: every tree-state reason cited from the record (ADR-012e minor-unit pins, TKT-316f R1, TKT-293k's `*int32` precedent, TKT-316ab stub, TKT-188f ownership); forcing problem named. Dated 2026-11-22 verdicts in §Review record. |
+| **B — Goal** | **A** | All three halves: the decision is bounded and complete across D1–D12 + F1–F4 — one int64 minor-unit representation, fee-only percent carve-out, per-value widths with reasoning, three-class scope fence. |
+| **C — Substance** | **A** | All three halves: every rule correct, reachable and expressible — `optional int64` presence carrier, service bounds, `(v*100)::bigint` conversion with a fail-closed guard, typed const carriers, named follow-ups with mechanical checks. |
+| **D — Alternatives** | **A** | All three halves: every rejection carries a reason, including bare ALTER with executed evidence, proto3 scalar without presence, and one-global-width rejection grounded in `TKT-293k:174`. |
+| **E — Deferred** | **A** | All three halves: every open item carries owner, what it blocks and trigger — TKT-316f revision, TKT-188f charge, TKT-293k carrier, product bounds, promotion gate dependency. |
+| **F — Exposure** | **A** | All three halves: every failure direction fails closed — no float, presence-based absent-unchanged, bounds refusal, migration guard, percent-never-currency bar; whole-decision exposure stated. |
 
-**Halves and the overall grade:** `security` — security half — not yet graded; `backend-lead` — buildability half — not yet graded; `database-lead` — schema half — not yet graded. **Overall: not yet graded** (the lowest half grade; the floor is `B−`).
+**Halves and the overall grade:** `security` — security half — **ACCEPT, A** · `backend-lead` — buildability half — **ACCEPT, A** · `database-lead` — schema half — **ACCEPT, A**. **Overall: A** (lowest half grade; the floor `B−` is cleared). Verdicts dated 2026-11-22 at review HEAD `64f62bfcd`; see §Review record.
 
 ## Review record
 
 | Date | Reviewer | Verdict | Items raised / disposition |
 | ---- | -------- | ------- | -------------------------- |
 | 2026-11-22 | architect (author, no grade) | **NOT YET REVIEWED — full re-read required** | Cut 2026-11-22 at draft HEAD `a12b439a3`. Owed: `security` (full text — the no-float boundary, the fail-closed empty/off-set refusal, the percent-never-currency guard, no amount/PII echo introduced by the typed carriers), `backend-lead` (full text — the `string` → `int64` wire-type change at existing field numbers, the shipped-consumer check, the typed Go/TS/C# const carriers, the TKT-316f follow-up's expressibility without touching another lane's ticket), `database-lead` (full text — `BIGINT` vs the landed `numeric(11,2)`, Go-first model≡SQL regeneration with no `migrate diff` instrument, TEXT option columns with no DB CHECK). Floor `B−`; hard cap 10 rounds; acceptance is the user's alone; `Status` stays `draft`; no grade issued by this author. |
+| 2026-11-22 | `backend-lead` | **ACCEPT — buildability half, grade A (house floor B−, cleared)** | NONE ×0 — round 2, review HEAD `64f62bfcd`, re-delivered unprimed over D1–D12 + F1–F4; all six criteria graded A with executed evidence; no blockers. Informational: the foreign gate REGRESSION noted at round 2 has since cleared; scratch-venue cast evidence was done arithmetically. |
+| 2026-11-22 | `security` | **ACCEPT — security half, grade A (house floor B−, cleared)** | NONE ×0 — round 2, review HEAD `64f62bfcd`, re-delivered unprimed over D1–D12 + F1–F4; all six criteria graded A with executed evidence; no blockers. Noted the foreign TKT-051k gate finding (now cleared) and that the named enforcement instruments (`fee-ac-minor-literals`, `fee-wire-consumer-inventory`) are owed follow-ups, correct for a draft. |
+| 2026-11-22 | `database-lead` | **ACCEPT — schema half, grade A (house floor B−, cleared)** | NONE ×0 — round 2, review HEAD `64f62bfcd`, re-delivered unprimed over D1–D12 + F1–F4; all six criteria graded A with executed evidence; no blockers. Verified `(v*100)::bigint` exact and the down inverse on real PostgreSQL; noted a stale comment in the landed `000062` header, not this ADR's claim. |
 
-Append one row per review round. `Status: reviewed` requires ACCEPT rows here from every summoned half; `accepted` requires the user's alone.
+Append one row per review round. `Status: reviewed` requires ACCEPT rows here from every summoned half; `accepted` requires the user's alone. The three round-2 ACCEPT rows above discharge the step-4 bar; the ADR now awaits the user's `accepted` decision.
 
 ## Decision log (append-only)
 
