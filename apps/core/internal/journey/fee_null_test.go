@@ -35,6 +35,57 @@ type nullScanRow struct {
 	FeeValue       int64                   `bun:"fee_value,nullzero,type:bigint"`
 }
 
+// embeddedRow exercises the canonical embed tag end-to-end through Bun.
+type embeddedRow struct {
+	bun.BaseModel `bun:"table:_embedcells.tenants"`
+	Fee           feetypes.FeeConfig `bun:"embed:fee_"`
+}
+
+// TestFeeConfigEmbedScan is OPT-IN (needs the scratch venue). It proves the
+// embedded struct flattens to the SAME three columns and scans both NULL and
+// non-NULL rows into the typed carriers.
+func TestFeeConfigEmbedScan(t *testing.T) {
+	dsn := os.Getenv("CSPRNG_FEE_XFORM_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("CSPRNG_FEE_XFORM_TEST_DATABASE_URL not set (infra-free default)")
+	}
+	ctx := context.Background()
+	sqldb, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqldb.Close()
+	db := bun.NewDB(sqldb, pgdialect.New())
+	for _, q := range []string{
+		`DROP SCHEMA IF EXISTS _embedcells CASCADE`,
+		`CREATE SCHEMA _embedcells`,
+		`CREATE TABLE _embedcells.tenants (id text primary key, fee_application text, fee_kind text, fee_value bigint)`,
+		`INSERT INTO _embedcells.tenants VALUES ('a', NULL, NULL, NULL), ('b', 'commission', 'fixed', 250)`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatalf("setup %q: %v", q, err)
+		}
+	}
+	defer func() { _, _ = db.ExecContext(ctx, `DROP SCHEMA IF EXISTS _embedcells CASCADE`) }()
+
+	var rows []embeddedRow
+	if err := db.NewSelect().Model(&rows).Scan(ctx); err != nil {
+		t.Fatalf("scan via embed: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("embed scan returned %d rows, want 2", len(rows))
+	}
+	a := rows[0] // id='a': all three cells NULL
+	if a.Fee.Application != "" || a.Fee.Kind != "" || a.Fee.Value != 0 {
+		t.Fatalf("embed NULL scan = %q/%q/%d, want empty/empty/0", a.Fee.Application, a.Fee.Kind, a.Fee.Value)
+	}
+	b := rows[1] // id='b': typed non-NULL values
+	if b.Fee.Application != feetypes.FeeApplicationCommission ||
+		b.Fee.Kind != feetypes.FeeKindFixed || b.Fee.Value != 250 {
+		t.Fatalf("embed typed scan = %q/%q/%d, want commission/fixed/250", b.Fee.Application, b.Fee.Kind, b.Fee.Value)
+	}
+}
+
 // TestFeeNullCellsScan is OPT-IN (needs the scratch venue). It plants a row
 // with SQL NULL in all three fee cells and proves Bun scans NULL -> "" for
 // the TEXT fields (so orDefault supplies the closed-set defaults) and NULL

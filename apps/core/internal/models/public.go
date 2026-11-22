@@ -112,13 +112,14 @@ type Tenant struct {
 	// service alone supplies commission/percent/zero via orDefault;
 	// nullzero writes a zero int64 as SQL NULL and reads it back as zero,
 	// so zero remains the effective default with no DB DEFAULT clause.
-	FeeApplication feetypes.FeeApplication `bun:"fee_application,type:text"`
-	FeeKind        feetypes.FeeKind        `bun:"fee_kind,type:text"`
-	FeeValue       int64                   `bun:"fee_value,nullzero,type:bigint"`
-	AdminEmail     string                  `bun:"admin_email,nullzero,type:text"`
-	CreatedAt      time.Time               `bun:"created_at,notnull,default:now()"`
-	UpdatedAt      time.Time               `bun:"updated_at,notnull,default:now()"`
-	DeletedAt      *time.Time              `bun:"deleted_at,soft_delete,nullzero"`
+	// One embedded typed struct (user ruling "OR an embedded struct"): the
+	// `embed:fee_` prefix flattens Application/Kind/Value into the SAME three
+	// columns fee_application / fee_kind / fee_value — no DB or wire drift.
+	Fee        feetypes.FeeConfig `bun:"embed:fee_"`
+	AdminEmail string             `bun:"admin_email,nullzero,type:text"`
+	CreatedAt  time.Time          `bun:"created_at,notnull,default:now()"`
+	UpdatedAt  time.Time          `bun:"updated_at,notnull,default:now()"`
+	DeletedAt  *time.Time         `bun:"deleted_at,soft_delete,nullzero"`
 }
 
 // WebhookEndpoint is public.webhook_endpoints — the Transit-ciphered

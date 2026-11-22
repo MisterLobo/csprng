@@ -13,6 +13,22 @@
 // is no second declaration that can drift.
 package feetypes
 
+// FeeConfig is the persisted booking-fee policy carried by public.tenants.
+// It is embedded into the canonical Bun model with `bun:"embed:fee_"`, so the
+// subfield names deliberately carry NO fee_ prefix: Application/Kind/Value
+// become the byte-identical columns fee_application / fee_kind / fee_value
+// (Bun v1.2.18 schema/table.go:196-214, table_test.go:98-112). The wire and
+// generated DDL are unchanged; this is a Go-model-only refactor.
+//
+// The typed carriers satisfy ADR-012f D4 at the Go/Bun layer. No DB defaults
+// or NOT NULL: the service supplies commission/percent/zero; nullzero maps a
+// zero int64 to SQL NULL on write and NULL back to zero on read.
+type FeeConfig struct {
+	Application FeeApplication `bun:",type:text"`
+	Kind        FeeKind        `bun:",type:text"`
+	Value       int64          `bun:",nullzero,type:bigint"`
+}
+
 // FeeApplication is the closed {commission,surcharge} option set: commission
 // deducts from the tenant payout, surcharge is added to the booker's charge.
 type FeeApplication string
