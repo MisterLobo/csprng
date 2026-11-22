@@ -4,7 +4,6 @@
 package journey
 
 import (
-	"bytes"
 	"context"
 	"reflect"
 	"sort"
@@ -54,62 +53,65 @@ func mustEncodeCommand(t *testing.T, spec TransitionSpec) TransitionEnvelope {
 	return env
 }
 
-// AC1b — /complete rides the workflow: the fake receives the enqueue, the row
-// stays untouched until the workflow's terminal class, and the request path
-// returns 202 on enqueue (the terminal poll resolves after RunTerminal).
-func TestCompleteTenantRoutesThroughWorkflow(t *testing.T) {
+// burnedLifecycleCarrier is the hermetic TKT-379/384 poisoned carrier: it hands
+// back a cached "transitioned" terminal for an already-completed
+// `tenant-lifecycle-<id>` WITHOUT ever applying the seam (no CAS, no row write).
+// It proves a /complete status write cannot trust a workflow terminal result.
+type burnedLifecycleCarrier struct {
+	enqueued int
+}
+
+func (c *burnedLifecycleCarrier) Enqueue(_ context.Context, _ TransitionEnvelope) (CarrierReceipt, error) {
+	c.enqueued++
+	return CarrierReceipt{WorkflowID: "tenant-lifecycle-burned"}, nil
+}
+
+func (c *burnedLifecycleCarrier) AwaitTerminal(_ context.Context, _ CarrierReceipt) (TransitionEnvelope, error) {
+	return mustEncodeResult(transitionResult{
+		Verdict: TerminalTransitioned, Code: "",
+		From: string(StatusWizardInProgress), To: string(StatusActive),
+	}), nil
+}
+
+// TKT-384 reopen — supersedes TKT-368g AC1b (formerly
+// TestCompleteTenantRoutesThroughWorkflow). That bar asserted /complete rides
+// the lifecycle carrier and writes the row only at the workflow's terminal
+// class. That mechanism IS the defect: a `tenant-lifecycle-<id>` can be burned
+// by a terminal-success run so the CAS activity never re-runs (TKT-379,
+// reproduced live under TKT-384: 202 active while the row stayed
+// wizard_in_progress). The bar now asserts the corrected in-process mechanism:
+// even with a carrier deliberately poisoned to return a cached "transitioned"
+// terminal, /complete reaches the row through the row-writing seam and never
+// touches the carrier. The D9 receipt and after-commit event still fire.
+func TestCompleteTenant_BurnedWorkflowStillReachesTarget(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture()
 	id := testTenantID
 	seedWizard(t, f, "acme", id)
+	spy := &NoopProvisionStarter{}
+	f.svc.Provisioner = spy
 	sink := newCaptureJourneyAudit()
-	receipts := &captureReceiptSink{}
-	seam := &CombinedSeam{Store: &tenantStoreTransitionStore{tenants: f.tn, receipts: receipts}}
-	carrier, err := NewInMemoryCarrier(LifecycleDeps{Seam: seam, JourneyAudit: sink}, false)
-	if err != nil {
-		t.Fatalf("NewInMemoryCarrier: %v", err)
-	}
-	f.svc.Carrier = carrier
+	f.svc.JourneyAudit = sink
+	burned := &burnedLifecycleCarrier{}
+	f.svc.Carrier = burned
 
-	type call struct {
-		code int
-		out  CompleteTenantResponse
-		err  error
-	}
-	done := make(chan call, 1)
-	go func() {
-		out, code, err := f.svc.CompleteTenant(ctx, faSessForTenant(t, f, id), "acme", "idem-workflow")
-		done <- call{code: code, out: out, err: err}
-	}()
-
-	deadline := time.Now().Add(2 * time.Second)
-	for len(carrier.Enqueued()) == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	enqueued := carrier.Enqueued()
-	if len(enqueued) != 1 {
-		t.Fatalf("enqueued %d envelopes, want 1", len(enqueued))
-	}
-	for _, pii := range []string{"email", "card", "cvv", "phone", "address"} {
-		if bytes.Contains(bytes.ToLower(enqueued[0]), []byte(pii)) {
-			t.Fatalf("opaque envelope carries PII token %q: %s", pii, enqueued[0])
-		}
-	}
 	before, err := f.tn.FindByID(ctx, id)
 	if err != nil || before.Status != StatusWizardInProgress {
-		t.Fatalf("row before terminal = %v/%v, want wizard_in_progress", before, err)
+		t.Fatalf("precondition = %v/%v, want wizard_in_progress", before, err)
 	}
-
-	if _, err := carrier.RunTerminal(ctx, CarrierReceipt{WorkflowID: WorkflowIDForTenant(id)}); err != nil {
-		t.Fatalf("RunTerminal: %v", err)
-	}
-	got := <-done
-	if got.err != nil || got.code != 202 {
-		t.Fatalf("CompleteTenant = %v/%d, want nil/202", got.err, got.code)
+	out, code, err := f.svc.CompleteTenant(ctx, faSessForTenant(t, f, id), "acme", "burned-carrier")
+	if err != nil || code != 202 || out.Status != StatusActive {
+		t.Fatalf("complete under burned carrier = %+v/%d/%v, want active/202", out, code, err)
 	}
 	after, err := f.tn.FindByID(ctx, id)
 	if err != nil || after.Status != StatusActive {
-		t.Fatalf("row after terminal = %v/%v, want active", after, err)
+		t.Fatalf("row after burned-carrier complete = %+v/%v, want active (CAS must re-run in-process)", after, err)
+	}
+	if burned.enqueued != 0 {
+		t.Fatalf("burned carrier enqueued %d time(s), want 0 (in-process seam bypasses it)", burned.enqueued)
+	}
+	if len(spy.Started) != 0 {
+		t.Fatalf("FA leg started provisioning %d time(s), want 0", len(spy.Started))
 	}
 	if rows := sink.snapshot(); len(rows) != 1 || rows[0].action != "tenant.provisioning_completed" {
 		t.Fatalf("JourneyStepCompleted rows = %+v, want one provisioning_completed (complete = active)", rows)

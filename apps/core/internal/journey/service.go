@@ -925,7 +925,17 @@ func (s *Service) CompleteTenant(ctx context.Context, sess *authz.BootstrapSessi
 	if hit, _, err := s.replay(ctx, op, idemKey, &replayed); err != nil {
 		return empty, 0, err
 	} else if hit {
-		return replayed, 200, nil
+		// TKT-384 reopen: a stored body is replayed only while the row still
+		// reflects that outcome. The stale-binary defect stored a 202 `active`
+		// body while the row never left wizard_in_progress; re-serving it
+		// masked the missing status write. Re-read the row and compare before
+		// replaying: a read error or a stale/mismatched row falls through to
+		// re-run the transition (fail closed), while a genuine current record
+		// is still served with 200 (idempotency unchanged).
+		current, rerr := s.Tenants.FindByID(ctx, t.ID)
+		if rerr == nil && completeReplayIsCurrent(current, replayed) {
+			return replayed, 200, nil
+		}
 	}
 	switch t.Status {
 	case StatusActive:
@@ -972,12 +982,12 @@ func (s *Service) CompleteTenant(ctx context.Context, sess *authz.BootstrapSessi
 	} else {
 		return empty, 0, &JourneyError{Code: CodeForbidden, Message: "credential cannot complete the journey", HTTPStatus: 403}
 	}
-	// TKT-368g / ADR-049 D1: the request path never writes tenants.status.
-	// It enqueues the wizard-completion edge on the lifecycle carrier and
-	// bound-polls its terminal class; the workflow applies the CAS + audit
-	// seam and emits JourneyStepCompleted after commit. TKT-384: the edge
-	// target is capability-driven — provisioning (D2 row 2) for the
-	// bootstrap leg, active (D2 row 15, TKT-383) for the FA leg.
+	// ADR-049 D1: the request path never writes tenants.status directly.
+	// The guarded edge is committed IN-PROCESS through the row-writing
+	// lifecycle seam (TKT-384 reopen — see applyCompleteEdge), which applies
+	// the CAS + audit seam and emits JourneyStepCompleted after commit.
+	// TKT-384: the edge target is capability-driven — provisioning (D2 row 2)
+	// for the bootstrap leg, active (D2 row 15, TKT-383) for the FA leg.
 	spec := TransitionSpec{
 		TenantID: t.ID,
 		Slug:     t.Slug,
@@ -986,12 +996,20 @@ func (s *Service) CompleteTenant(ctx context.Context, sess *authz.BootstrapSessi
 		Class:    ClassWizardCompletion,
 		Fact:     FactDecided, // the boundary's own D5(v) status switch decided this edge
 	}
-	if _, je := s.routeTransition(ctx, spec); je != nil {
+	// TKT-384 reopen: commit the wizard-completion edge IN-PROCESS and verify
+	// the row actually reached target before reporting 202. routeTransition is
+	// not used here: a completed `tenant-lifecycle-<id>` returns a burned
+	// terminal-success without re-running the CAS (TKT-379), which left the row
+	// at wizard_in_progress while core reported active.
+	if je := s.applyCompleteEdge(ctx, spec, target); je != nil {
 		return empty, 0, je
 	}
 	if target == StatusProvisioning {
 		// D2 row 4 compensation: provisioning → provisioning_failed is a
-		// workflow edge, never a second request-path status write.
+		// guarded edge, never a second request-path status write. It rides the
+		// same in-process seam (a burned lifecycle workflow would skip the CAS
+		// here too); best-effort — the primary provision-start failure is the
+		// error surfaced to the caller.
 		if err := s.provisioner().StartProvisioning(ctx, TenantRef{ID: t.ID, Slug: t.Slug, SchemaName: t.SchemaName, CreatorUserID: sess.Subject, AdminEmail: t.AdminEmail}); err != nil {
 			failSpec := TransitionSpec{
 				TenantID: t.ID,
@@ -1001,7 +1019,7 @@ func (s *Service) CompleteTenant(ctx context.Context, sess *authz.BootstrapSessi
 				Class:    ClassProvisionFailed,
 				Fact:     FactDecided,
 			}
-			_, _ = s.routeTransition(ctx, failSpec)
+			_ = s.applyCompleteEdge(ctx, failSpec, StatusProvisioningFailed)
 			return empty, 0, &JourneyError{Code: CodeProvisionStartFailed, Message: "failed to start provisioning", HTTPStatus: 502}
 		}
 	}

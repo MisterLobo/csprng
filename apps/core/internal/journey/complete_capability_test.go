@@ -8,6 +8,7 @@ package journey
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/csprng/core/internal/authz"
@@ -156,5 +157,65 @@ func TestCompleteTenant_BothCapabilityEdgesRegistered(t *testing.T) {
 		if !ok || e.Gated {
 			t.Fatalf("wizard_in_progress -> %s must be registered and ungated, got %+v ok=%v", to, e, ok)
 		}
+	}
+}
+
+// TKT-384 reopen (a): a stored 202 `active` outcome left behind by the stale
+// binary, with the row still wizard_in_progress, must NOT be replayed. The
+// status-aware guard re-reads the row, rejects the stale body and lets the
+// re-run actually write active (the live defect: 202 active, row unchanged).
+func TestCompleteTenant_StaleActiveRecordReruns(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	id := createWizard(t, f, "acme")
+	spy := &NoopProvisionStarter{}
+	f.svc.Provisioner = spy
+
+	stale := CompleteTenantResponse{ID: id, Slug: "acme", Status: StatusActive}
+	body, err := json.Marshal(stale)
+	if err != nil {
+		t.Fatalf("marshal stale body: %v", err)
+	}
+	if err := f.svc.Idem.Save(ctx, &IdempotentRecord{
+		Op: "complete:" + id, Key: "stale-active", Status: 202, Body: body,
+	}); err != nil {
+		t.Fatalf("seed stale idempotency record: %v", err)
+	}
+	if row, _ := f.tn.FindByID(ctx, id); row.Status != StatusWizardInProgress {
+		t.Fatalf("precondition status = %q, want wizard_in_progress", row.Status)
+	}
+
+	out, code, err := f.svc.CompleteTenant(ctx, faSessForTenant(t, f, id), "acme", "stale-active")
+	if err != nil || code != 202 || out.Status != StatusActive {
+		t.Fatalf("stale-record complete = %+v/%d/%v, want active/202", out, code, err)
+	}
+	row, err := f.tn.FindByID(ctx, id)
+	if err != nil || row.Status != StatusActive {
+		t.Fatalf("row after stale-record re-run = %+v/%v, want active", row, err)
+	}
+	if n := len(spy.Started); n != 0 {
+		t.Fatalf("FA leg started provisioning %d time(s), want 0", n)
+	}
+}
+
+// TKT-384 reopen (b): a stored active outcome whose row really is active is
+// still replayed with 200 and the exact stored body — genuine idempotency is
+// unchanged by the new guard.
+func TestCompleteTenant_CurrentActiveRecordStillReplays(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	id := createWizard(t, f, "acme")
+
+	first, code, err := f.svc.CompleteTenant(ctx, faSessForTenant(t, f, id), "acme", "current-active")
+	if err != nil || code != 202 || first.Status != StatusActive {
+		t.Fatalf("first complete = %+v/%d/%v, want active/202", first, code, err)
+	}
+	replay, code, err := f.svc.CompleteTenant(ctx, faSessForTenant(t, f, id), "acme", "current-active")
+	if err != nil || code != 200 || replay != first {
+		t.Fatalf("genuine replay = %+v/%d/%v (first %+v)", replay, code, err, first)
+	}
+	row, err := f.tn.FindByID(ctx, id)
+	if err != nil || row.Status != StatusActive {
+		t.Fatalf("row after genuine replay = %+v/%v, want active", row, err)
 	}
 }
