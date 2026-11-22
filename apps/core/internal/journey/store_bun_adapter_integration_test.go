@@ -54,7 +54,7 @@ func TestBunAdapterIntegration(t *testing.T) {
 		ID: testTenantID.String(), Slug: testSlug,
 		Subdomain: testSlug, Name: "Integration Test",
 		SchemaName: "test_integ_" + testTenantID.String()[:8], Status: StatusWizardInProgress,
-		Plan: "starter", Industry: "tech", Timezone: "UTC",
+		Plan: "starter", Industry: "general", Timezone: "UTC",
 		Currency: "USD", Website: "https://test-integ.app",
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
@@ -162,7 +162,7 @@ func TestBunAdapterIntegration(t *testing.T) {
 	updatedTenant := tenant
 	updatedTenant.Status = StatusProvisioning
 	updatedTenant.Plan = "pro"
-	updatedTenant.Industry = "tech-updated"
+	updatedTenant.Industry = "consulting"
 	if err := store.Update(ctx, updatedTenant); err != nil {
 		t.Errorf("Update tenant: %v", err)
 	}

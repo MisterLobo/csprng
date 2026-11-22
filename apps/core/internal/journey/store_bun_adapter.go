@@ -70,6 +70,19 @@ func toDBTenant(t *Tenant) *models.Tenant {
 	}
 }
 
+// bunTenantModel unwraps the canonical Tenant row from a TenantBun scan
+// row. The registered model embeds the value; tolerate a pointer embed as
+// well so the TKT-383 binding fix is independent of the embed shape.
+func bunTenantModel(dbT *models.TenantBun) *models.Tenant {
+	if m, ok := any(dbT.Tenant).(*models.Tenant); ok {
+		return m
+	}
+	if m, ok := any(dbT.Tenant).(models.Tenant); ok {
+		return &m
+	}
+	return new(models.Tenant)
+}
+
 func fromDBTenant(dbT *models.Tenant) *Tenant {
 	return &Tenant{
 		ID:                 dbT.ID.String(),
@@ -99,7 +112,10 @@ func fromDBTenant(dbT *models.Tenant) *Tenant {
 }
 
 func (s *BunTenantStore) FindBySlug(ctx context.Context, slug string) (*Tenant, error) {
-	dbT := new(models.Tenant)
+	// TKT-383: bind TenantBun so the model's Bun alias is `tenant_bun`,
+	// matching the qualifier on the lookup column. Binding models.Tenant
+	// (alias `tenant`) with a `tenant_bun.*` predicate is 42P01.
+	dbT := new(models.TenantBun)
 	// Use tenant_bun alias to avoid ambiguous column references when
 	// bun auto-joins the model's table with the explicit Table() target.
 	err := s.db.NewSelect().Table("public.tenants").Model(dbT).Where("tenant_bun.slug = ?", slug).Scan(ctx, dbT)
@@ -109,11 +125,12 @@ func (s *BunTenantStore) FindBySlug(ctx context.Context, slug string) (*Tenant, 
 	if err != nil {
 		return nil, err
 	}
-	return fromDBTenant(dbT), nil
+	return fromDBTenant(bunTenantModel(dbT)), nil
 }
 
 func (s *BunTenantStore) FindByID(ctx context.Context, id string) (*Tenant, error) {
-	dbT := new(models.Tenant)
+	// TKT-383: TenantBun binds alias `tenant_bun` for the qualified predicate.
+	dbT := new(models.TenantBun)
 	err := s.db.NewSelect().Table("public.tenants").Model(dbT).Where("tenant_bun.id = ?", tenantIDToUUID(id)).Scan(ctx, dbT)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTenantNotFound
@@ -121,7 +138,7 @@ func (s *BunTenantStore) FindByID(ctx context.Context, id string) (*Tenant, erro
 	if err != nil {
 		return nil, err
 	}
-	return fromDBTenant(dbT), nil
+	return fromDBTenant(bunTenantModel(dbT)), nil
 }
 
 func (s *BunTenantStore) Insert(ctx context.Context, t *Tenant) error {
