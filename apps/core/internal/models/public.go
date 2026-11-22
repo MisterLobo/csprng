@@ -90,28 +90,31 @@ type Tenant struct {
 	// onto any wire shape (getTenant projects presence only), never
 	// logged, never enters audit metadata. Nullable: no pm exists
 	// until the first-admin save.
-	PaymentMethodID *string    `bun:"payment_method_id,nullzero,type:text,unique"`
-	Industry        string     `bun:"industry,notnull,type:text"`
-	IndustrySource  string     `bun:"industry_source,nullzero,type:text"`
-	RequirementList string     `bun:"requirement_list,nullzero,type:text"`
-	Timezone        string     `bun:"timezone,nullable"`
-	Currency        string     `bun:"currency,nullable"`
-	Website         string     `bun:"website,nullable"`
-	// Booking-fee policy (TKT-316f): application mode × value kind × value.
-	// The closed vocabularies {commission,surcharge} and {percent,fixed}
-	// and the money bound are enforced ONLY at the journey validator
-	// (single fail-closed authority); the DB stores plain TEXT / NUMERIC
-	// with no CHECK. FeeValue is a decimal STRING in canonical form
-	// ^\d{1,9}(\.\d{1,2})?$ — never a Go float — in numeric(11,2)
-	// (nine integer digits + two fraction digits; max 999,999,999.99).
+	PaymentMethodID *string `bun:"payment_method_id,nullzero,type:text,unique"`
+	Industry        string  `bun:"industry,notnull,type:text"`
+	IndustrySource  string  `bun:"industry_source,nullzero,type:text"`
+	RequirementList string  `bun:"requirement_list,nullzero,type:text"`
+	Timezone        string  `bun:"timezone,nullable"`
+	Currency        string  `bun:"currency,nullable"`
+	Website         string  `bun:"website,nullable"`
+	// Booking-fee policy (TKT-316f, revised under accepted ADR-012f):
+	// application mode × value kind × value. The closed vocabularies
+	// {commission,surcharge} and {percent,fixed} and the money bound are
+	// enforced ONLY at the journey validator (single fail-closed authority);
+	// the DB stores plain TEXT / BIGINT with no CHECK. FeeValue is a single
+	// int64 INTEGER MINOR-UNIT value for BOTH modes (000063): currency
+	// minor units when fee_kind=fixed (3000 = $30.00), hundredths of a
+	// percent when fee_kind=percent (1250 = 12.50%, bound 0..10000).
+	// Never a string or float. The plain `bigint` tag (no comma) makes
+	// Bun's parseLen succeed, removing the dev AutoMigrate warning.
 	// Defaults describe a no-fee tenant.
-	FeeApplication string `bun:"fee_application,notnull,default:'commission',type:text"`
-	FeeKind        string `bun:"fee_kind,notnull,default:'percent',type:text"`
-	FeeValue       string `bun:"fee_value,notnull,default:'0.00',type:numeric"`
-	AdminEmail      string     `bun:"admin_email,nullzero,type:text"`
-	CreatedAt       time.Time  `bun:"created_at,notnull,default:now()"`
-	UpdatedAt       time.Time  `bun:"updated_at,notnull,default:now()"`
-	DeletedAt       *time.Time `bun:"deleted_at,soft_delete,nullzero"`
+	FeeApplication string     `bun:"fee_application,notnull,default:'commission',type:text"`
+	FeeKind        string     `bun:"fee_kind,notnull,default:'percent',type:text"`
+	FeeValue       int64      `bun:"fee_value,notnull,default:0,type:bigint"`
+	AdminEmail     string     `bun:"admin_email,nullzero,type:text"`
+	CreatedAt      time.Time  `bun:"created_at,notnull,default:now()"`
+	UpdatedAt      time.Time  `bun:"updated_at,notnull,default:now()"`
+	DeletedAt      *time.Time `bun:"deleted_at,soft_delete,nullzero"`
 }
 
 // WebhookEndpoint is public.webhook_endpoints — the Transit-ciphered
