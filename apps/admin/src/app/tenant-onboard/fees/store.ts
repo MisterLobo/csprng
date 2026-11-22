@@ -9,15 +9,43 @@
 import { useState } from 'react';
 import { createStore as newUiStore, useStore } from 'zustand';
 
-export type FeeApplication = 'commission' | 'surcharge';
-export type FeeKind = 'percent' | 'fixed';
+/** Closed option sets (ADR-012f D4) — no bare literals at call sites. */
+export const FEE_APPLICATIONS = ['commission', 'surcharge'] as const;
+export type FeeApplication = (typeof FEE_APPLICATIONS)[number];
+export const FEE_KINDS = ['fixed', 'percent'] as const;
+export type FeeKind = (typeof FEE_KINDS)[number];
 
 /** Pinned stub notice — verbatim; names TKT-316f as the live-wire ticket. */
 export const FEE_STUB_NOTICE =
   'Not persisted — TKT-316f wires this to the live fee config (this page is the stub).';
 
+/** Human-unit input bounds; the wire carries integer minor units. */
 const MAX_PERCENT_VALUE = 100;
 const MAX_FIXED_VALUE = 999_999_999.99;
+const MAX_FIXED_MINOR = 99_999_999_999;
+const MAX_PERCENT_MINOR = 10_000;
+
+/** Human-major units -> exact integer minor units at the wire seam (ADR-012f). */
+export function toFeeMinorUnits(value: number, kind: FeeKind): number {
+  const minor = Math.round(value * 100);
+  if (!Number.isSafeInteger(minor) || minor < 0) {
+    throw new RangeError('fee minor units must be a non-negative safe integer');
+  }
+  const bound = kind === 'percent' ? MAX_PERCENT_MINOR : MAX_FIXED_MINOR;
+  if (minor > bound) {
+    throw new RangeError(`fee minor units must be at most ${bound}`);
+  }
+  return minor;
+}
+
+/** Integer minor units -> display text. Percent is NEVER currency-formatted. */
+export function toFeeDisplay(minor: number, kind: FeeKind): string {
+  if (!Number.isSafeInteger(minor) || minor < 0) {
+    throw new RangeError('fee minor units must be a non-negative safe integer');
+  }
+  const major = (minor / 100).toFixed(2);
+  return kind === 'percent' ? `${major}%` : `$${major}`;
+}
 
 export interface FinanceUiState {
   application: FeeApplication;

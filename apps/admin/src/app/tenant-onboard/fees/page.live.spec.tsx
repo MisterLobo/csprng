@@ -18,7 +18,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import FeesPage from './page';
-import { createFinanceUiStore } from './store';
+import { createFinanceUiStore, toFeeMinorUnits } from './store';
 import { tenantJourneyApi } from '@/lib/tenant-journey/api';
 
 let mockSearch = 'slug=demo-org';
@@ -55,7 +55,7 @@ beforeEach(() => {
       updated_at: '2026-11-22T00:00:00Z',
       fee_application: 'commission',
       fee_kind: 'percent',
-      fee_value: '25',
+      fee_value: 2500,
     }),
   );
   (globalThis as unknown as { fetch: jest.Mock }).fetch = fetchMock;
@@ -94,16 +94,16 @@ describe('booking fee page seam (TKT-316f)', () => {
     expect(value.getAttribute('max')).toBe('999999999.99');
   });
 
-  it('transmits the selected fee fields as canonical strings on save', async () => {
+  it('transmits the selected fee fields as integer minor units on save', async () => {
     const store = createFinanceUiStore();
     store.getState().setApplication('surcharge');
     store.getState().setKind('fixed');
     store.getState().setValue(2.5);
     const s = store.getState();
 
-    // The live page's boundary conversion: number -> two-fraction-digit
-    // string, never a JS number on the wire (R1).
-    const feeValue = s.value.toFixed(2);
+    // ADR-012f: human-major units -> exact integer minor units at the wire
+    // seam. Math.round + Number.isSafeInteger; never a decimal string.
+    const feeValue = toFeeMinorUnits(s.value, s.kind);
     await tenantJourneyApi.patchTenant('demo-org', {
       fee_application: s.application,
       fee_kind: s.kind,
@@ -115,10 +115,11 @@ describe('booking fee page seam (TKT-316f)', () => {
     const body = JSON.parse(init.body as string);
     expect(body.fee_application).toBe('surcharge');
     expect(body.fee_kind).toBe('fixed');
-    expect(body.fee_value).toBe('2.50');
+    expect(body.fee_value).toBe(250);
+    expect(Number.isSafeInteger(body.fee_value)).toBe(true);
   });
 
-  it('transmits the fixed max with no float artifact', async () => {
+  it('transmits the fixed max as an exact integer, with no float artifact', async () => {
     const store = createFinanceUiStore();
     store.getState().setKind('fixed');
     store.getState().setValue(999999999.99);
@@ -126,21 +127,22 @@ describe('booking fee page seam (TKT-316f)', () => {
     await tenantJourneyApi.patchTenant('demo-org', {
       fee_application: store.getState().application,
       fee_kind: store.getState().kind,
-      fee_value: store.getState().value.toFixed(2),
+      fee_value: toFeeMinorUnits(store.getState().value, store.getState().kind),
     });
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(JSON.parse(init.body as string).fee_value).toBe('999999999.99');
+    expect(JSON.parse(init.body as string).fee_value).toBe(99999999999);
   });
 
-  it('decodes persisted fee strings for reload render', async () => {
+  it('decodes persisted integer minor units for reload render', async () => {
     const detail = await tenantJourneyApi.getTenant('demo-org');
     expect(detail.fee_application).toBe('commission');
     expect(detail.fee_kind).toBe('percent');
-    expect(detail.fee_value).toBe('25');
-    // The live page hydrates the store from these exact strings.
+    expect(detail.fee_value).toBe(2500);
+    // The live page renders value/100 and hydrates the store from the integer.
     const store = createFinanceUiStore();
-    expect(typeof detail.fee_value).toBe('string');
+    expect(typeof detail.fee_value).toBe('number');
+    expect(Number.isSafeInteger(detail.fee_value)).toBe(true);
     expect(store.getState()).toHaveProperty('application');
   });
 });

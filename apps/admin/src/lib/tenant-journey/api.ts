@@ -70,6 +70,12 @@ export interface CreateTenantResponse {
   status: TenantStatus;
 }
 
+/** Booking-fee closed option sets (TKT-316f, ADR-012f D4). */
+export const FEE_APPLICATIONS = ['commission', 'surcharge'] as const;
+export type FeeApplication = (typeof FEE_APPLICATIONS)[number];
+export const FEE_KINDS = ['fixed', 'percent'] as const;
+export type FeeKind = (typeof FEE_KINDS)[number];
+
 export interface TenantDetail extends CreateTenantResponse {
   plan: string;
   industry?: string;
@@ -94,13 +100,16 @@ export interface TenantDetail extends CreateTenantResponse {
    */
   payment_method_present?: boolean;
   /**
-   * Booking-fee policy (TKT-316f): decimal strings on the wire — never JS
-   * numbers. Additive; older cores may omit them, hence optional. The
-   * enums are closed at core; no client-side duplicate validation.
+   * Booking-fee policy (TKT-316f, revised under ADR-012f): fee_value is an
+   * int64 INTEGER-MINOR-UNIT value for BOTH modes, carried as a JS number
+   * only at the render edge (the pinned max is far below MAX_SAFE_INTEGER).
+   * Never a decimal string or a float artifact. Additive; older cores may
+   * omit the trio, hence optional. Options are the closed const sets above;
+   * no client-side duplicate validation.
    */
-  fee_application?: 'commission' | 'surcharge';
-  fee_kind?: 'percent' | 'fixed';
-  fee_value?: string;
+  fee_application?: FeeApplication;
+  fee_kind?: FeeKind;
+  fee_value?: number;
 }
 
 export interface PatchTenantRequest {
@@ -110,10 +119,12 @@ export interface PatchTenantRequest {
   currency?: string;
   website?: string;
   plan?: string;
-  /** Booking-fee policy (TKT-316f): flat body members, sent only when supplied. */
-  fee_application?: 'commission' | 'surcharge';
-  fee_kind?: 'percent' | 'fixed';
-  fee_value?: string;
+  /** Booking-fee policy (TKT-316f/ADR-012f): flat body members, sent only
+   * when supplied. fee_value is an integer minor-unit number, never a
+   * decimal string; absence means unchanged, an explicit 0 sets to zero. */
+  fee_application?: FeeApplication;
+  fee_kind?: FeeKind;
+  fee_value?: number;
 }
 
 export interface ProvisioningStep {

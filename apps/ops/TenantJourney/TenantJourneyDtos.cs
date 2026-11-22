@@ -15,6 +15,39 @@ using System.Text.RegularExpressions;
 
 namespace CsPrng.Ops.TenantJourney;
 
+/// <summary>
+/// Booking-fee closed option sets (TKT-316f, ADR-012f D4). Typed enums with
+/// an explicit string mapping at the DTO edge: the wire stays the landed
+/// TEXT, but an off-set option is unrepresentable at a call site and ops
+/// duplicates no validation — the core journey service is sole authority.
+/// </summary>
+public enum FeeApplicationOption { Commission, Surcharge }
+public enum FeeKindOption { Fixed, Percent }
+
+public static class FeeOptions
+{
+    // const so record defaults remain compile-time constants; the wire
+    // strings are single-sourced here, never repeated at a call site.
+    public const string Commission = "commission";
+    public const string Surcharge = "surcharge";
+    public const string Fixed = "fixed";
+    public const string Percent = "percent";
+
+    public static string ToWire(FeeApplicationOption option) => option switch
+    {
+        FeeApplicationOption.Commission => Commission,
+        FeeApplicationOption.Surcharge => Surcharge,
+        _ => throw new ArgumentOutOfRangeException(nameof(option)),
+    };
+
+    public static string ToWire(FeeKindOption option) => option switch
+    {
+        FeeKindOption.Fixed => Fixed,
+        FeeKindOption.Percent => Percent,
+        _ => throw new ArgumentOutOfRangeException(nameof(option)),
+    };
+}
+
 /// <summary>Frozen slug rule (contracts_draft.go): 1–63 chars, DNS label safe.</summary>
 public static class TenantJourneyContract
 {
@@ -113,12 +146,15 @@ public sealed record TenantDetail(
     // tenant's platform SaaS payment method. Same mask-only discipline —
     // the raw pm id never crosses this payload or any log line.
     [property: JsonPropertyName("payment_method_present"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PaymentMethodPresent = null,
-    // Booking-fee policy (TKT-316f): decimal strings on the wire, never
-    // floats. Core emits the persisted values (defaults commission /
-    // percent / 0.00); ops decodes verbatim with no validation of its own.
-    [property: JsonPropertyName("fee_application")] string FeeApplication = "commission",
-    [property: JsonPropertyName("fee_kind")] string FeeKind = "percent",
-    [property: JsonPropertyName("fee_value")] string FeeValue = "0.00");
+    // Booking-fee policy (TKT-316f, revised under ADR-012f): fee_value is
+    // an int64 INTEGER-MINOR-UNIT value for BOTH modes (fixed = currency
+    // minor units, percent = hundredths), never a decimal string or float.
+    // Core emits the persisted values (defaults commission / percent / 0);
+    // ops decodes verbatim with no validation of its own. The string defaults
+    // come from the closed typed option sets above, never bare literals.
+    [property: JsonPropertyName("fee_application")] string FeeApplication = FeeOptions.Commission,
+    [property: JsonPropertyName("fee_kind")] string FeeKind = FeeOptions.Percent,
+    [property: JsonPropertyName("fee_value")] long FeeValue = 0);
 
 /// <summary>
 /// POST /v1/tenants/{slug}/payment/setup-intent → 200. Carries the
@@ -153,12 +189,14 @@ public sealed record PatchTenantRequest(
     [property: JsonPropertyName("currency"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Currency,
     [property: JsonPropertyName("website"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Website,
     [property: JsonPropertyName("plan"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Plan,
-    // Booking-fee policy (TKT-316f): optional, forwarded verbatim to the
-    // core PATCH. Ops admits only the field SHAPE — enums, the decimal
-    // form and the money bound are validated at core (single authority).
+    // Booking-fee policy (TKT-316f, revised under ADR-012f): optional,
+    // forwarded verbatim to the core PATCH. fee_value is a nullable int64:
+    // null = absent (leave unchanged), a present 0 = set to zero. Ops admits
+    // only the field SHAPE (integral JSON number); enums and bounds stay at
+    // core (single authority).
     [property: JsonPropertyName("fee_application"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FeeApplication = null,
     [property: JsonPropertyName("fee_kind"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FeeKind = null,
-    [property: JsonPropertyName("fee_value"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FeeValue = null);
+    [property: JsonPropertyName("fee_value"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? FeeValue = null);
 
 /// <summary>One infra artifact's progress line on the T4 page.</summary>
 public sealed record ProvisioningStep(
@@ -427,6 +465,13 @@ public static class TenantJourneyValidators
                     $"plan must be one of: {string.Join(", ", TenantJourneyContract.KnownPlans)}");
             }
         }
+        // ADR-012f: fee_value is an int64 minor-unit INTEGER on the wire.
+        // Ops admits only this shape (integral number); the closed enums and
+        // the money bounds are still validated solely at core.
+        if (HasNonNull(body, "fee_value") && GetInt64Null(body, "fee_value") is null)
+        {
+            return new ValidationFailure("validation_failed", "fee_value must be an integer minor-unit value");
+        }
 
         request = new PatchTenantRequest(
             Name: GetStringNull(body, "name"),
@@ -437,7 +482,7 @@ public static class TenantJourneyValidators
             Plan: GetStringNull(body, "plan"),
             FeeApplication: GetStringNull(body, "fee_application"),
             FeeKind: GetStringNull(body, "fee_kind"),
-            FeeValue: GetStringNull(body, "fee_value"));
+            FeeValue: GetInt64Null(body, "fee_value"));
         return null;
     }
 
@@ -635,6 +680,14 @@ public static class TenantJourneyValidators
         body.TryGetProperty(name, out var value)
             && value.ValueKind == JsonValueKind.Number
             && value.TryGetInt32(out var number)
+            ? number
+            : null;
+
+    /// <summary>Optional int64 member for fee_value (ADR-012f); null when absent or non-integral, so the boundary refuses the shape before the core sees it.</summary>
+    private static long? GetInt64Null(JsonElement body, string name) =>
+        body.TryGetProperty(name, out var value)
+            && value.ValueKind == JsonValueKind.Number
+            && value.TryGetInt64(out var number)
             ? number
             : null;
 }
