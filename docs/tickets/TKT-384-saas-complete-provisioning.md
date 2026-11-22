@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P0
 - **Tags:** core, journey, auth
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** backend-dev
 - **Agents (lifecycle):** Supervisor (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-lead (QA + closer, pending)
 - **Created:** 2026-11-22
@@ -100,11 +100,11 @@ The user ruled the discriminator must be **role → permitted-action matrix**, n
 
 ## Acceptance criteria
 
-- [ ] AC1 — Operator/bootstrap `/complete` starts provisioning, transitions to `provisioning`, response `202 provisioning`; provisioner `Started==1`.
-- [ ] AC2 — FA tenant-assertion `/complete` stays `active`, no provisioning (`Started==0`), as TKT-383 ruled.
-- [ ] AC3 — Both legs replay idempotently; invalid/mismatch assertion denied with the one envelope; bootstrap leg still fails closed when no credential.
-- [ ] AC4 — D2 rows 2 and 15 both registered; equal-set/gating invariants hold; no ADR status flip, no token-format change.
-- [ ] AC5 — By-addition decision records; gates green (build/vet/staticcheck/devfake, scoped tests, doc-integrity + ADR REGRESSION=0, stamp gates).
+- [x] AC1 — Operator/bootstrap `/complete` starts provisioning, transitions to `provisioning`, response `202 provisioning`; provisioner `Started==1`. (Evidence: `TestCompleteTenant_B1CapabilityProvisions`, `Test_Complete_TenantAdminAdmitted_OperatorUnchanged` — operator leg; review grade A+ at `1382948b6`.)
+- [x] AC2 — FA tenant-assertion `/complete` stays `active`, no provisioning (`Started==0`), as TKT-383 ruled. (Evidence: `TestCompleteTenant_FirstAdminEmailMatchGoesActive`, `Test_Complete_TenantAdminAdmitted_OperatorUnchanged` — FA leg.)
+- [x] AC3 — Both legs replay idempotently; invalid/mismatch assertion denied with the one envelope; bootstrap leg still fails closed when no credential. (Evidence: `TestCompleteTenant_B1CapabilityProvisions_Replays`, `TestCompleteTenant_FirstAdminEmailMismatchRefusesWithZeroWrites`, `TestCompleteTenant_NoCapabilityRefuses`, `TestCompleteTenant_InvalidRoleRefuses`, `TestBootstrapValidateRejectsUnknownRole|EmptyRoles|MissingRolesClaim`.)
+- [x] AC4 — D2 rows 2 and 15 both registered; equal-set/gating invariants hold; no ADR status flip, no token-format change. (Evidence: `TestCompleteTenant_BothCapabilityEdgesRegistered`; review criterion F at `1382948b6`; `gate-adr-review-integrity` REGRESSION=0, `gate-ticket-adr-propagation` PASS.)
+- [x] AC5 — By-addition decision records; gates green (build/vet/staticcheck/devfake, scoped tests, doc-integrity + ADR REGRESSION=0, stamp gates). (Evidence: commit `46fc6bf2a` (ADR-049a A32 / ADR-041 D4 / ADR-011a D11 by-addition rows); `go build`/`go vet`/`staticcheck SA1019`/`devfake` all 0; scoped TKT-384 fixtures green; `gate-doc-integrity` REGRESSION=0/exit 0, stamp gates PASS.)
 
 ## Verification
 
@@ -145,6 +145,7 @@ node scripts/gate-adr-citations.mjs                          → REGRESSION=42 h
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-22 | backend-lead | Code review (QA stage, independent lead — never the implementer) — SHAs reviewed at HEAD `46fc6bf2a`: `6b0642c7e` (implementation) and `46fc6bf2a` (architect by-addition records) | **grade A+ — PASS** (house `A` floor met). All seven criteria A, zero findings; all three user rulings delivered and verified; preconditions P1–P3 verified; all three scoped security checks pass; no ADR status flip, no AC checkbox edit, no new b1_admins gate, no new state token, and the two `/complete` legs are discriminated by the role→action matrix (not by path). Per-criterion findings + executed evidence below. No AC ticked, `Status: open`, no close, no code edited by this review. |
+| 2026-11-22 | backend-lead | Ticket close verdict — grade `grade A+` review recorded at `1382948b6` (row above, unmodified); close SHAs: `6b0642c7e` (implementation), `46fc6bf2a` (architect by-addition records), `1382948b6` (A+ review) | **CLOSE — PASS.** All AC1–AC5 ticked with inline evidence; `Status: done`. Independent review `grade A+` (owner backend-lead) stands unmodified in the row above; zero blocking findings. No code edits, no service restart, no DB mutation, no session-log edit, no push by this close. The three full SHAs above are the traceability link for this close. |
 
 **Verdict: grade A+ — PASS.** Preconditions all hold (see P1–P3), so the review proceeded; the grade is set by all seven criteria at A with no below-A findings, executed evidence for each, and the security-critical checks (highest weight) clean. This bugfix touches auth/authz, so the full review applies regardless of line count; the production change is +296/−19 lines across four files, well above the 5-line narrow-path exemption anyway. No drive-by or scope creep found. No AC ticked, `Status: open`, no close, no code edited by this review.
 
