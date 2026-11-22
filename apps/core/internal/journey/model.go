@@ -12,21 +12,67 @@ import (
 	"time"
 )
 
-// Booking-fee vocabulary (TKT-316f R5). The closed enums and the money
-// bound are enforced at the journey validator only — no DB CHECK — so
-// there is a single fail-closed authority on this path.
+// Booking-fee closed option sets (TKT-316f R5, pinned by ADR-012f D4).
+// Typed string constants make an off-set value unrepresentable at a call
+// site; Valid()/Parse* are the single closed-set authority. The DB keeps
+// plain TEXT columns with no CHECK — the journey service is the sole
+// fail-closed validator, so these types carry meaning, not a second rule.
+type FeeApplication string
+
 const (
-	feeApplicationCommission = "commission"
-	feeApplicationSurcharge  = "surcharge"
-	feeKindPercent           = "percent"
-	feeKindFixed             = "fixed"
-	defaultFeeApplication    = feeApplicationCommission
-	defaultFeeKind           = feeKindPercent
-	defaultFeeValue          = "0.00"
+	FeeApplicationCommission FeeApplication = "commission"
+	FeeApplicationSurcharge  FeeApplication = "surcharge"
+)
+
+func (v FeeApplication) Valid() bool {
+	switch v {
+	case FeeApplicationCommission, FeeApplicationSurcharge:
+		return true
+	default:
+		return false
+	}
+}
+
+func ParseFeeApplication(s string) (FeeApplication, bool) {
+	v := FeeApplication(s)
+	return v, v.Valid()
+}
+
+type FeeKind string
+
+const (
+	FeeKindFixed   FeeKind = "fixed"
+	FeeKindPercent FeeKind = "percent"
+)
+
+func (v FeeKind) Valid() bool {
+	switch v {
+	case FeeKindFixed, FeeKindPercent:
+		return true
+	default:
+		return false
+	}
+}
+
+func ParseFeeKind(s string) (FeeKind, bool) {
+	v := FeeKind(s)
+	return v, v.Valid()
+}
+
+const (
+	defaultFeeApplication = string(FeeApplicationCommission)
+	defaultFeeKind        = string(FeeKindPercent)
+	// ADR-012f D1/D2/F1: one int64 INTEGER MINOR-UNIT value for both modes.
+	// fixed bound 999,999,999.99 -> 99999999999; percent bound 100.00%
+	// -> 10000 hundredths. Zero is a real value, not an unset sentinel.
+	defaultFeeValue    int64 = 0
+	maxFeeValueFixed   int64 = 99999999999
+	maxFeeValuePercent int64 = 10000
 )
 
 // orDefault maps a zero-value persisted cell to its TKT-316f default.
-// A fresh/legacy row with no fee configured reads as a no-fee tenant.
+// A fresh/legacy row with no fee application/kind reads as the no-fee
+// tenant. FeeValue is NOT passed here: its integer zero is a real value.
 func orDefault(v, def string) string {
 	if v == "" {
 		return def
@@ -79,12 +125,14 @@ type Tenant struct {
 	// never logged, never read at an admission seam. Detail() projects
 	// presence only.
 	PaymentMethodID *string
-	// Booking-fee policy (TKT-316f): application mode × value kind ×
-	// decimal-string value. Carried to/from the Bun row by the store
-	// adapter and projected onto TenantDetail by Detail().
+	// Booking-fee policy (TKT-316f, revised under ADR-012f): application
+	// mode × value kind × int64 integer-minor-unit value. Carried to/from
+	// the Bun row by the store adapter and projected onto TenantDetail by
+	// Detail(). FeeValue is currency minor units for fixed and hundredths
+	// of a percent for percent; never a string or float.
 	FeeApplication string
 	FeeKind        string
-	FeeValue       string
+	FeeValue       int64
 }
 
 // CanTransition reports whether the frozen state machine
@@ -118,7 +166,7 @@ func (t *Tenant) Detail() TenantDetail {
 		PaymentMethodPresent: t.PaymentMethodID != nil && *t.PaymentMethodID != "", // mask-only presence; raw id never crosses
 		FeeApplication:       orDefault(t.FeeApplication, defaultFeeApplication),
 		FeeKind:              orDefault(t.FeeKind, defaultFeeKind),
-		FeeValue:             orDefault(t.FeeValue, defaultFeeValue),
+		FeeValue:             t.FeeValue,
 	}
 }
 

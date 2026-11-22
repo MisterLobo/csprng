@@ -238,12 +238,14 @@ type TenantDetail struct {
 	// mask-only presence (TKT-316g, 000049). The raw id and any card
 	// material never enter the wire shape.
 	PaymentMethodPresent bool `json:"payment_method_present"`
-	// Booking-fee policy (TKT-316f): persisted tenant configuration,
-	// emitted as decimal strings on the wire — never floats. Legacy rows
-	// with no fee configured read back as commission / percent / 0.00.
+	// Booking-fee policy (TKT-316f, revised under ADR-012f): persisted
+	// tenant configuration. fee_value is an int64 INTEGER-MINOR-UNIT value
+	// for BOTH modes (fixed = currency minor units, percent = hundredths),
+	// never a string or float. Legacy rows read back as commission /
+	// percent / 0. The application/kind strings are the closed sets of D4.
 	FeeApplication string `json:"fee_application"`
 	FeeKind        string `json:"fee_kind"`
-	FeeValue       string `json:"fee_value"`
+	FeeValue       int64  `json:"fee_value"`
 }
 
 // PaymentSetupIntentResponse is create-payment-setup-intent → 200.
@@ -276,12 +278,14 @@ type PatchTenantRequest struct {
 	Currency *string `json:"currency,omitempty"`
 	Website  *string `json:"website,omitempty"`
 	Plan     *string `json:"plan,omitempty"` // Free|Pro|Enterprise selection
-	// Booking-fee policy (TKT-316f). nil = absent (partial patch leaves the
-	// persisted value untouched); a present-but-empty string is a
-	// validation failure, not "unset". All three are decimal strings.
+	// Booking-fee policy (TKT-316f, revised under ADR-012f). nil = absent
+	// (partial patch leaves the persisted value untouched). A present but
+	// empty application/kind is a validation failure, not "unset".
+	// FeeValue is a *int64 with explicit presence: absent ⇒ unchanged,
+	// present 0 ⇒ set to zero (ADR-012f F1). Never a string or float.
 	FeeApplication *string `json:"fee_application,omitempty"`
 	FeeKind        *string `json:"fee_kind,omitempty"`
-	FeeValue       *string `json:"fee_value,omitempty"`
+	FeeValue       *int64  `json:"fee_value,omitempty"`
 }
 
 // ---------------------------------------------------------------------------

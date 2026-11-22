@@ -693,13 +693,16 @@ func TestStatusStepsProjection(t *testing.T) {
 	}
 }
 
-// TestPatchTenant_FeeRoundTrip is the AC4 seven-case bar for TKT-316f.
-// It runs entirely on the in-memory tenant-store seam (no DSN, no venue).
-// Rejections are CodeValidationFailed at core — the gRPC edge maps that
-// class to InvalidArgument -> HTTP 400 with a generic client denial.
+// TestPatchTenant_FeeRoundTrip is the AC4 seven-case bar for TKT-316f,
+// revised under accepted ADR-012f: fee_value is an int64 INTEGER-MINOR-UNIT
+// value for BOTH modes. It runs entirely on the in-memory tenant-store seam
+// (no DSN, no venue). Rejections are CodeValidationFailed at core — the
+// gRPC edge maps that class to InvalidArgument -> HTTP 400 with a generic
+// client denial.
 func TestPatchTenant_FeeRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	sp := func(s string) *string { return &s }
+	ip := func(v int64) *int64 { return &v }
 
 	cases := []struct {
 		name     string
@@ -707,23 +710,23 @@ func TestPatchTenant_FeeRoundTrip(t *testing.T) {
 		reject   bool
 		wantApp  string
 		wantKind string
-		wantVal  string
+		wantVal  int64
 	}{
 		{
-			name:    "commission_percent_25",
-			in:      PatchTenantRequest{FeeApplication: sp("commission"), FeeKind: sp("percent"), FeeValue: sp("25")},
-			wantApp: "commission", wantKind: "percent", wantVal: "25",
+			name:    "commission_percent_2500",
+			in:      PatchTenantRequest{FeeApplication: sp("commission"), FeeKind: sp("percent"), FeeValue: ip(2500)},
+			wantApp: string(FeeApplicationCommission), wantKind: string(FeeKindPercent), wantVal: 2500,
 		},
 		{
-			name:    "surcharge_fixed_2.50",
-			in:      PatchTenantRequest{FeeApplication: sp("surcharge"), FeeKind: sp("fixed"), FeeValue: sp("2.50")},
-			wantApp: "surcharge", wantKind: "fixed", wantVal: "2.50",
+			name:    "surcharge_fixed_250",
+			in:      PatchTenantRequest{FeeApplication: sp("surcharge"), FeeKind: sp("fixed"), FeeValue: ip(250)},
+			wantApp: string(FeeApplicationSurcharge), wantKind: string(FeeKindFixed), wantVal: 250,
 		},
 		{name: "unknown_application_400", in: PatchTenantRequest{FeeApplication: sp("bogus")}, reject: true},
 		{name: "unknown_kind_400", in: PatchTenantRequest{FeeKind: sp("bogus")}, reject: true},
-		{name: "malformed_value_25.100_400", in: PatchTenantRequest{FeeValue: sp("25.100")}, reject: true},
-		{name: "malformed_value_abc_400", in: PatchTenantRequest{FeeValue: sp("abc")}, reject: true},
-		{name: "percent_101_400", in: PatchTenantRequest{FeeKind: sp("percent"), FeeValue: sp("101")}, reject: true},
+		{name: "negative_value_400", in: PatchTenantRequest{FeeValue: ip(-1)}, reject: true},
+		{name: "fixed_over_max_100000000000_400", in: PatchTenantRequest{FeeKind: sp("fixed"), FeeValue: ip(100000000000)}, reject: true},
+		{name: "percent_over_max_10001_400", in: PatchTenantRequest{FeeKind: sp("percent"), FeeValue: ip(10001)}, reject: true},
 	}
 
 	for _, tc := range cases {
@@ -752,16 +755,80 @@ func TestPatchTenant_FeeRoundTrip(t *testing.T) {
 			}
 
 			// Round-trip through the in-memory store (no venue): the
-			// persisted values must survive a fresh GET unchanged, as
-			// decimal strings — never coerced through a float.
+			// persisted int64 minor units survive a fresh GET unchanged.
 			d, err := f.svc.GetTenant(ctx, sess, "fee-tenant")
 			if err != nil {
 				t.Fatalf("GetTenant = %v", err)
 			}
 			if d.FeeApplication != tc.wantApp || d.FeeKind != tc.wantKind || d.FeeValue != tc.wantVal {
-				t.Fatalf("fee round-trip = %q/%q/%q, want %q/%q/%q",
+				t.Fatalf("fee round-trip = %q/%q/%d, want %q/%q/%d",
 					d.FeeApplication, d.FeeKind, d.FeeValue, tc.wantApp, tc.wantKind, tc.wantVal)
 			}
 		})
 	}
+}
+
+// TestPatchTenant_FeeBoundsAndPresence covers the ADR-012f F1/F2 enforcement
+// surfaces not shared with the AC4 seven-case bar: the inclusive maxima and
+// zero are accepted, 101 hundredths is a legal 1.01% (the old AC literal was
+// stale), and an absent fee_value on a partial patch leaves the persisted
+// value untouched — distinct from a present zero, which clears it.
+func TestPatchTenant_FeeBoundsAndPresence(t *testing.T) {
+	ctx := context.Background()
+	sp := func(s string) *string { return &s }
+	ip := func(v int64) *int64 { return &v }
+
+	accepted := []struct {
+		name  string
+		kind  string
+		value int64
+	}{
+		{"percent_101_is_1_01pct", string(FeeKindPercent), 101},
+		{"percent_max_10000", string(FeeKindPercent), maxFeeValuePercent},
+		{"fixed_max_99999999999", string(FeeKindFixed), maxFeeValueFixed},
+		{"present_zero", string(FeeKindFixed), 0},
+	}
+	for _, tc := range accepted {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			id := createWizard(t, f, "fee-tenant")
+			sess := boundSess(id)
+			if _, err := f.svc.PatchTenant(ctx, sess, "fee-tenant", PatchTenantInput{
+				PatchTenantRequest: PatchTenantRequest{FeeKind: sp(tc.kind), FeeValue: ip(tc.value)},
+			}); err != nil {
+				t.Fatalf("PatchTenant = %v", err)
+			}
+			d, err := f.svc.GetTenant(ctx, sess, "fee-tenant")
+			if err != nil {
+				t.Fatalf("GetTenant = %v", err)
+			}
+			if d.FeeValue != tc.value || d.FeeKind != tc.kind {
+				t.Fatalf("fee = %d/%q, want %d/%q", d.FeeValue, d.FeeKind, tc.value, tc.kind)
+			}
+		})
+	}
+
+	t.Run("absent_fee_value_leaves_persisted_value_unchanged", func(t *testing.T) {
+		f := newFixture()
+		id := createWizard(t, f, "fee-tenant")
+		sess := boundSess(id)
+		if _, err := f.svc.PatchTenant(ctx, sess, "fee-tenant", PatchTenantInput{
+			PatchTenantRequest: PatchTenantRequest{FeeKind: sp(string(FeeKindFixed)), FeeValue: ip(250)},
+		}); err != nil {
+			t.Fatalf("first PatchTenant = %v", err)
+		}
+		// A partial patch that omits fee_value must not zero the money value.
+		if _, err := f.svc.PatchTenant(ctx, sess, "fee-tenant", PatchTenantInput{
+			PatchTenantRequest: PatchTenantRequest{Name: sp("Renamed")},
+		}); err != nil {
+			t.Fatalf("second PatchTenant = %v", err)
+		}
+		d, err := f.svc.GetTenant(ctx, sess, "fee-tenant")
+		if err != nil {
+			t.Fatalf("GetTenant = %v", err)
+		}
+		if d.FeeValue != 250 {
+			t.Fatalf("absent fee_value changed persisted value to %d, want 250", d.FeeValue)
+		}
+	})
 }
