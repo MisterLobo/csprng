@@ -426,17 +426,18 @@ func TestJourneyCompleteRetryLifecycle(t *testing.T) {
 	journeyCreate(t, fx, tok, "lifecycle", "")
 	ctx := journeyCtx(tok)
 
-	// Complete → provisioning (Noop starter holds the state honestly).
+	// TKT-383: Complete → active (ADR-011a D11: complete is an alias for
+	// active); no provisioning is started on this leg.
 	done, err := fx.srv.Complete(ctx, &tenantv1.CompleteRequest{Slug: "lifecycle"})
 	require.NoError(t, err)
-	require.Equal(t, tenantv1.TenantStatus_TENANT_STATUS_PROVISIONING, done.GetStatus())
+	require.Equal(t, tenantv1.TenantStatus_TENANT_STATUS_ACTIVE, done.GetStatus())
 
-	// Complete again from provisioning → current state (no new work).
+	// Complete again from active → current state (no new work).
 	again, err := fx.srv.Complete(ctx, &tenantv1.CompleteRequest{Slug: "lifecycle"})
 	require.NoError(t, err)
-	require.Equal(t, tenantv1.TenantStatus_TENANT_STATUS_PROVISIONING, again.GetStatus())
+	require.Equal(t, tenantv1.TenantStatus_TENANT_STATUS_ACTIVE, again.GetStatus())
 
-	// Retry from provisioning (not failed) → invalid_transition.
+	// Retry from active (not failed) → invalid_transition.
 	_, err = fx.srv.Retry(ctx, &tenantv1.RetryRequest{Slug: "lifecycle"})
 	code, msg := journeyCode(t, err)
 	require.Equal(t, codes.FailedPrecondition, code)
@@ -450,15 +451,22 @@ func TestJourneySeamFailureAndUseRetry(t *testing.T) {
 	journeyCreate(t, fx, tok, "seam-fail", "")
 	ctx := journeyCtx(tok)
 
-	// Seam failure → provisioning_failed row + provision_start_failed.
-	_, err := fx.srv.Complete(ctx, &tenantv1.CompleteRequest{Slug: "seam-fail"})
-	code, msg := journeyCode(t, err)
-	require.Equal(t, codes.Internal, code)
-	require.Contains(t, msg, journey.CodeProvisionStartFailed)
+	// TKT-383: complete starts no provisioning (SaaS lane owns it), so a
+	// failing starter cannot block the active commit or its wire status.
+	done, err := fx.srv.Complete(ctx, &tenantv1.CompleteRequest{Slug: "seam-fail"})
+	require.NoError(t, err)
+	require.Equal(t, tenantv1.TenantStatus_TENANT_STATUS_ACTIVE, done.GetStatus())
+
+	// Seed the retry precondition directly: no provisioning leg exists on
+	// complete, so provisioning_failed is reached only by its own carrier.
+	row, err := fx.svc.Tenants.FindBySlug(ctx, "seam-fail")
+	require.NoError(t, err)
+	row.Status = journey.StatusProvisioningFailed
+	require.NoError(t, fx.svc.Tenants.Update(ctx, row))
 
 	// Complete from failed → use_retry (retry is the only edge).
 	_, err = fx.srv.Complete(ctx, &tenantv1.CompleteRequest{Slug: "seam-fail"})
-	code, msg = journeyCode(t, err)
+	code, msg := journeyCode(t, err)
 	require.Equal(t, codes.FailedPrecondition, code)
 	require.Contains(t, msg, journey.CodeUseRetry)
 

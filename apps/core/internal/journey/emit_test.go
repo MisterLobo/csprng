@@ -129,7 +129,7 @@ func TestJourneyStepCompletedEmittedOncePerTransition(t *testing.T) {
 	t.Run("journey-step-completed-emitted-once-per-transition", func(t *testing.T) {
 		ctx := context.Background()
 
-		t.Run("complete tenant commit emits wizard to provisioning", func(t *testing.T) {
+		t.Run("complete tenant commit emits wizard to active", func(t *testing.T) {
 			f, cap := newEmitFixture(t)
 			id := createWizard(t, f, "acme")
 			sess := boundSess(id)
@@ -137,15 +137,15 @@ func TestJourneyStepCompletedEmittedOncePerTransition(t *testing.T) {
 			if err != nil {
 				t.Fatalf("CompleteTenant = %v (%d)", err, code)
 			}
-			if out.Status != StatusProvisioning {
+			if out.Status != StatusActive {
 				t.Fatalf("status = %q", out.Status)
 			}
 			rows := cap.snapshot()
 			if len(rows) != 1 {
 				t.Fatalf("emitted %d carrier rows, want exactly 1", len(rows))
 			}
-			if rows[0].action != "tenant.provisioning_started" {
-				t.Errorf("action = %q, want tenant.provisioning_started", rows[0].action)
+			if rows[0].action != "tenant.provisioning_completed" {
+				t.Errorf("action = %q, want tenant.provisioning_completed (complete = active)", rows[0].action)
 			}
 			// TKT-368g: the transition is committed by the durable workflow
 			// body, which emits as the system actor — the caller's subject is
@@ -159,64 +159,52 @@ func TestJourneyStepCompletedEmittedOncePerTransition(t *testing.T) {
 			}
 		})
 
-		t.Run("complete tenant provision-start failure persists and emits provisioning_failed", func(t *testing.T) {
+		// TKT-383: complete no longer starts provisioning (the SaaS lane
+		// already provisioned), so the old complete-side provision-start
+		// failure legs are gone. A failing provisioner cannot block the
+		// active commit or its single event.
+		t.Run("complete with failing provisioner still commits active and emits one row", func(t *testing.T) {
 			f, cap := newEmitFixture(t)
 			id := createWizard(t, f, "acme")
 			f.svc.Provisioner = failingProvisionStarter{err: errors.New("infra down")}
 			sess := boundSess(id)
-			_, _, err := f.svc.CompleteTenant(ctx, sess, "acme", "idem-1")
-			if AsJourneyError(err) == nil || AsJourneyError(err).Code != CodeProvisionStartFailed {
-				t.Fatalf("CompleteTenant = %v, want CodeProvisionStartFailed", err)
-			}
-			rows := cap.snapshot()
-			if len(rows) != 2 {
-				t.Fatalf("emitted %d carrier rows, want 2 (provisioning commit + provisioning_failed commit)", len(rows))
-			}
-			if rows[0].action != "tenant.provisioning_started" {
-				t.Errorf("rows[0].action = %q, want tenant.provisioning_started", rows[0].action)
-			}
-			if rows[1].action != "tenant.provisioning_failed" {
-				t.Errorf("rows[1].action = %q, want tenant.provisioning_failed", rows[1].action)
-			}
-		})
-
-		t.Run("complete tenant provision-start failure persist-failure emits nothing on the failure leg", func(t *testing.T) {
-			f, cap := newEmitFixture(t)
-			id := createWizard(t, f, "acme")
-			f.svc.Provisioner = failingProvisionStarter{err: errors.New("infra down")}
-			f.svc.Tenants = failCompleteProvisioningTenantStore{f.tn, StatusProvisioningFailed}
-			sess := boundSess(id)
-			_, _, err := f.svc.CompleteTenant(ctx, sess, "acme", "idem-1")
-			if AsJourneyError(err) == nil || AsJourneyError(err).Code != CodeProvisionStartFailed {
-				t.Fatalf("CompleteTenant = %v, want CodeProvisionStartFailed", err)
+			out, code, err := f.svc.CompleteTenant(ctx, sess, "acme", "idem-1")
+			if err != nil || code != 202 || out.Status != StatusActive {
+				t.Fatalf("CompleteTenant = %v (%d) %+v, want active/202", err, code, out)
 			}
 			rows := cap.snapshot()
 			if len(rows) != 1 {
-				t.Fatalf("emitted %d carrier rows, want 1 (the commit emitted; the failed persist must emit nothing)", len(rows))
+				t.Fatalf("emitted %d carrier rows, want exactly 1", len(rows))
 			}
-			if rows[0].action != "tenant.provisioning_started" {
-				t.Errorf("rows[0].action = %q, want tenant.provisioning_started", rows[0].action)
+			if rows[0].action != "tenant.provisioning_completed" {
+				t.Errorf("action = %q, want tenant.provisioning_completed", rows[0].action)
 			}
 		})
 
 		t.Run("retry tenant commit emits provisioning and failure leg emits provisioning_failed", func(t *testing.T) {
 			f, cap := newEmitFixture(t)
 			id := createWizard(t, f, "acme")
-			f.svc.Provisioner = failingProvisionStarter{err: errors.New("infra down")}
 			sess := boundSess(id)
-			if _, _, err := f.svc.CompleteTenant(ctx, sess, "acme", "idem-1"); err == nil {
-				t.Fatal("CompleteTenant with failing provisioner must 502")
+			// Seed the retry precondition directly: no provisioning leg
+			// runs on complete after TKT-383.
+			row, err := f.tn.FindByID(ctx, id)
+			if err != nil {
+				t.Fatalf("FindByID: %v", err)
 			}
-			rowsAfterComplete := len(cap.snapshot())
+			row.Status = StatusProvisioningFailed
+			if err := f.tn.Update(ctx, row); err != nil {
+				t.Fatalf("Update to provisioning_failed: %v", err)
+			}
+			rowsBefore := len(cap.snapshot())
 
 			// Retry with a failing provisioner: the commit lands
 			// (provisioning_started) then the failure leg commits
 			// (provisioning_failed).
-			f.svc.Provisioner = failingProvisionStarter{err: errors.New("infra down again")}
+			f.svc.Provisioner = failingProvisionStarter{err: errors.New("infra down")}
 			if _, _, err := f.svc.RetryTenant(ctx, sess, "acme", "idem-2"); AsJourneyError(err) == nil || AsJourneyError(err).Code != CodeProvisionStartFailed {
 				t.Fatalf("RetryTenant failing provisioner = %v, want CodeProvisionStartFailed", err)
 			}
-			rows := cap.snapshot()[rowsAfterComplete:]
+			rows := cap.snapshot()[rowsBefore:]
 			if len(rows) != 2 {
 				t.Fatalf("retry failure rows = %+v, want [tenant.provisioning_started tenant.provisioning_failed]", rows)
 			}
@@ -229,9 +217,9 @@ func TestJourneyStepCompletedEmittedOncePerTransition(t *testing.T) {
 			if _, _, err := f.svc.RetryTenant(ctx, sess, "acme", "idem-3"); err != nil {
 				t.Fatalf("RetryTenant: %v", err)
 			}
-			rows = cap.snapshot()[rowsAfterComplete:]
+			rows = cap.snapshot()[rowsBefore:]
 			if len(rows) != 3 || rows[2].action != "tenant.provisioning_started" {
-				t.Fatalf("rows since complete = %+v, want last=tenant.provisioning_started", rows)
+				t.Fatalf("rows since retry precondition = %+v, want last=tenant.provisioning_started", rows)
 			}
 		})
 
@@ -545,7 +533,7 @@ func TestCaptureJourneyAuditFromStageToStage(t *testing.T) {
 		}
 	}
 
-	t.Run("site 1 complete tenant commit: wizard_in_progress -> provisioning", func(t *testing.T) {
+	t.Run("site 1 complete tenant commit: wizard_in_progress -> active", func(t *testing.T) {
 		f, cap := newEmitFixture(t)
 		id := createWizard(t, f, "acme")
 		sess := boundSess(id)
@@ -556,63 +544,75 @@ func TestCaptureJourneyAuditFromStageToStage(t *testing.T) {
 		if len(rows) != 1 {
 			t.Fatalf("emitted %d rows, want exactly 1", len(rows))
 		}
-		assertStagePair(t, rows[0], "wizard_in_progress", "provisioning", "tenant.provisioning_started")
+		// ADR-011a D11 / ADR-004b: the audit stage token for `active`
+		// is `complete` (complete is an alias for active), never a new
+		// status literal.
+		assertStagePair(t, rows[0], "wizard_in_progress", "complete", "tenant.provisioning_completed")
 	})
 
-	t.Run("site 2 complete tenant provision-start failure leg: provisioning -> provisioning_failed", func(t *testing.T) {
+	// TKT-383: the complete-side provision-start failure legs are gone
+	// (no provisioning is started on complete); the audit stage pair is
+	// now wizard_in_progress -> active, and a failing provisioner is inert.
+	t.Run("site 2 complete with failing provisioner still emits wizard_in_progress -> active", func(t *testing.T) {
 		f, cap := newEmitFixture(t)
 		id := createWizard(t, f, "acme")
 		f.svc.Provisioner = failingProvisionStarter{err: errors.New("infra down")}
 		sess := boundSess(id)
-		_, _, err := f.svc.CompleteTenant(ctx, sess, "acme", "idem-stage-2")
-		if AsJourneyError(err) == nil || AsJourneyError(err).Code != CodeProvisionStartFailed {
-			t.Fatalf("CompleteTenant = %v, want CodeProvisionStartFailed", err)
+		if _, code, err := f.svc.CompleteTenant(ctx, sess, "acme", "idem-stage-2"); err != nil || code != 202 {
+			t.Fatalf("CompleteTenant = %v (%d)", err, code)
 		}
 		rows := cap.snapshot()
-		if len(rows) != 2 {
-			t.Fatalf("emitted %d rows, want 2", len(rows))
+		if len(rows) != 1 {
+			t.Fatalf("emitted %d rows, want 1", len(rows))
 		}
-		assertStagePair(t, rows[0], "wizard_in_progress", "provisioning", "tenant.provisioning_started")
-		assertStagePair(t, rows[1], "provisioning", "provisioning_failed", "tenant.provisioning_failed")
+		assertStagePair(t, rows[0], "wizard_in_progress", "complete", "tenant.provisioning_completed")
 	})
 
 	t.Run("site 3 retry tenant commit: provisioning_failed -> provisioning", func(t *testing.T) {
 		f, cap := newEmitFixture(t)
 		id := createWizard(t, f, "acme")
 		sess := boundSess(id)
-		f.svc.Provisioner = failingProvisionStarter{err: errors.New("infra down")}
-		if _, _, err := f.svc.CompleteTenant(ctx, sess, "acme", "idem-stage-3a"); err == nil {
-			t.Fatal("CompleteTenant with failing provisioner must fail")
+		// Seed the retry precondition directly (no provisioning on complete).
+		row, err := f.tn.FindByID(ctx, id)
+		if err != nil {
+			t.Fatalf("FindByID: %v", err)
 		}
-		f.svc.Provisioner = &NoopProvisionStarter{}
+		row.Status = StatusProvisioningFailed
+		if err := f.tn.Update(ctx, row); err != nil {
+			t.Fatalf("Update to provisioning_failed: %v", err)
+		}
 		if _, code, err := f.svc.RetryTenant(ctx, sess, "acme", "idem-stage-3b"); err != nil || code != 202 {
 			t.Fatalf("RetryTenant = %v (%d)", err, code)
 		}
 		rows := cap.snapshot()
-		if len(rows) != 3 {
-			t.Fatalf("emitted %d rows, want 3", len(rows))
+		if len(rows) != 1 {
+			t.Fatalf("emitted %d rows, want 1", len(rows))
 		}
-		assertStagePair(t, rows[2], "provisioning_failed", "provisioning", "tenant.provisioning_started")
+		assertStagePair(t, rows[0], "provisioning_failed", "provisioning", "tenant.provisioning_started")
 	})
 
 	t.Run("site 4 retry tenant provision-start failure leg: provisioning -> provisioning_failed", func(t *testing.T) {
 		f, cap := newEmitFixture(t)
 		id := createWizard(t, f, "acme")
 		sess := boundSess(id)
-		f.svc.Provisioner = failingProvisionStarter{err: errors.New("infra down")}
-		if _, _, err := f.svc.CompleteTenant(ctx, sess, "acme", "idem-stage-4a"); err == nil {
-			t.Fatal("CompleteTenant with failing provisioner must fail")
+		row, err := f.tn.FindByID(ctx, id)
+		if err != nil {
+			t.Fatalf("FindByID: %v", err)
 		}
-		f.svc.Provisioner = failingProvisionStarter{err: errors.New("infra down again")}
+		row.Status = StatusProvisioningFailed
+		if err := f.tn.Update(ctx, row); err != nil {
+			t.Fatalf("Update to provisioning_failed: %v", err)
+		}
+		f.svc.Provisioner = failingProvisionStarter{err: errors.New("infra down")}
 		if _, _, err := f.svc.RetryTenant(ctx, sess, "acme", "idem-stage-4b"); AsJourneyError(err) == nil || AsJourneyError(err).Code != CodeProvisionStartFailed {
 			t.Fatalf("RetryTenant failing provisioner = %v, want CodeProvisionStartFailed", err)
 		}
 		rows := cap.snapshot()
-		if len(rows) != 4 {
-			t.Fatalf("emitted %d rows, want 4", len(rows))
+		if len(rows) != 2 {
+			t.Fatalf("emitted %d rows, want 2", len(rows))
 		}
-		assertStagePair(t, rows[2], "provisioning_failed", "provisioning", "tenant.provisioning_started")
-		assertStagePair(t, rows[3], "provisioning", "provisioning_failed", "tenant.provisioning_failed")
+		assertStagePair(t, rows[0], "provisioning_failed", "provisioning", "tenant.provisioning_started")
+		assertStagePair(t, rows[1], "provisioning", "provisioning_failed", "tenant.provisioning_failed")
 	})
 
 	t.Run("site 5 reap abandoned: wizard_in_progress -> abandoned", func(t *testing.T) {

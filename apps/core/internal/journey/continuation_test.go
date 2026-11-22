@@ -70,13 +70,14 @@ func TestSubjectContinuationSameSubject(t *testing.T) {
 		t.Fatalf("CreateInvitation continuation = %v", err)
 	}
 	out, status, err := f.svc.CompleteTenant(ctx, fresh, "acme", "")
-	if err != nil || status != 202 || out.Status != StatusProvisioning {
+	if err != nil || status != 202 || out.Status != StatusActive {
 		t.Fatalf("CompleteTenant continuation = %+v/%d/%v", out, status, err)
 	}
-	// The seam still attributes the creator to the continuing subject.
+	// TKT-383: the continuation still reaches the active edge; no
+	// provisioning is started on this leg (SaaS lane owns provisioning).
 	noop := f.svc.Provisioner.(*NoopProvisionStarter)
-	if len(noop.Started) != 1 || noop.Started[0].CreatorUserID != "user-1" {
-		t.Fatalf("seam calls = %+v, want CreatorUserID user-1", noop.Started)
+	if len(noop.Started) != 0 {
+		t.Fatalf("seam calls = %+v, want none on the complete leg", noop.Started)
 	}
 
 	// Retry path likewise continues.

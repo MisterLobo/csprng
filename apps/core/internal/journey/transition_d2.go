@@ -41,6 +41,10 @@ type D2Edge struct {
 
 // D2R2Table is the accepted ADR-049a D2-R2 table, by edge and class. Row
 // numbers are the contiguous D2-R2 numbers, not parent ADR-049 numbers.
+// Row 15 is a TKT-383 by-addition (ADR-011a D11: complete is an alias for
+// active); the ADR-049a D2-R2 by-addition record is owed to the architect
+// lane. It is appended (not inserted) so the landed row-5/6/7/8 indices
+// the finalize fixtures address by position stay stable.
 var D2R2Table = []D2Edge{
 	{1, StatusPending, StatusWizardInProgress, ClassFirstSave, true},                 // first save / step-1 (gated: mint carrier)
 	{2, StatusWizardInProgress, StatusProvisioning, ClassWizardCompletion, false},    // HEAD-frozen /complete ride
@@ -56,6 +60,7 @@ var D2R2Table = []D2Edge{
 	{12, StatusPaymentFailed, StatusPastDue, ClassPaymentAttemptsExhausted, true},    // dunning exhaustion
 	{13, StatusPastDue, StatusSuspended, ClassTThirtySweep, true},                    // T+30 sweep only
 	{14, StatusPastDue, StatusWizardInProgress, ClassFirstInvoicePaid, true},         // first invoice paid (confirm fact)
+	{15, StatusWizardInProgress, StatusActive, ClassWizardCompletion, false},        // complete = active (ADR-011a D11 / TKT-383)
 }
 
 // d2EdgeKey is the canonical edge identity used by the equal-set and

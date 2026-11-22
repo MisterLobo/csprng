@@ -108,11 +108,67 @@ func TestCompleteTenantRoutesThroughWorkflow(t *testing.T) {
 		t.Fatalf("CompleteTenant = %v/%d, want nil/202", got.err, got.code)
 	}
 	after, err := f.tn.FindByID(ctx, id)
-	if err != nil || after.Status != StatusProvisioning {
-		t.Fatalf("row after terminal = %v/%v, want provisioning", after, err)
+	if err != nil || after.Status != StatusActive {
+		t.Fatalf("row after terminal = %v/%v, want active", after, err)
 	}
-	if rows := sink.snapshot(); len(rows) != 1 || rows[0].action != "tenant.provisioning_started" {
-		t.Fatalf("JourneyStepCompleted rows = %+v, want one provisioning_started", rows)
+	if rows := sink.snapshot(); len(rows) != 1 || rows[0].action != "tenant.provisioning_completed" {
+		t.Fatalf("JourneyStepCompleted rows = %+v, want one provisioning_completed (complete = active)", rows)
+	}
+}
+
+// TKT-383 regression: a successful /complete from wizard_in_progress must
+// re-read the row as active, on the replay leg and on a fresh key alike —
+// no burned terminal-success leaving the row in its predecessor state. The
+// SaaS lane owns provisioning, so the complete leg starts no provisioning.
+func TestCompleteTenant_AdvancesRowToActiveNoBurn(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	id := testTenantID
+	seedWizard(t, f, "acme", id)
+	spy := &NoopProvisionStarter{}
+	f.svc.Provisioner = spy
+	sess := boundSess(id)
+
+	before, err := f.tn.FindByID(ctx, id)
+	if err != nil {
+		t.Fatalf("precondition FindByID: %v", err)
+	}
+	if before.Status != StatusWizardInProgress {
+		t.Fatalf("precondition status = %q, want wizard_in_progress", before.Status)
+	}
+
+	// First complete: 202, response active, row re-read active.
+	first, code, err := f.svc.CompleteTenant(ctx, sess, "acme", "complete-key-1")
+	if err != nil || code != 202 || first.Status != StatusActive {
+		t.Fatalf("first complete = %+v/%d/%v", first, code, err)
+	}
+	after, err := f.tn.FindByID(ctx, id)
+	if err != nil || after.Status != StatusActive {
+		t.Fatalf("row after first complete = %+v/%v, want active", after, err)
+	}
+
+	// Same-key replay: 200 original body, row still active (no re-run).
+	replay, code, err := f.svc.CompleteTenant(ctx, sess, "acme", "complete-key-1")
+	if err != nil || code != 200 || replay.Status != StatusActive || replay != first {
+		t.Fatalf("same-key replay = %+v/%d/%v (first %+v)", replay, code, err, first)
+	}
+	after, err = f.tn.FindByID(ctx, id)
+	if err != nil || after.Status != StatusActive {
+		t.Fatalf("row after replay = %+v/%v, want active", after, err)
+	}
+
+	// Fresh key at active: 200 no-op, row still active, no new work.
+	fresh, code, err := f.svc.CompleteTenant(ctx, sess, "acme", "complete-key-2")
+	if err != nil || code != 200 || fresh.Status != StatusActive {
+		t.Fatalf("fresh-key complete = %+v/%d/%v", fresh, code, err)
+	}
+	after, err = f.tn.FindByID(ctx, id)
+	if err != nil || after.Status != StatusActive {
+		t.Fatalf("row after fresh key = %+v/%v, want active", after, err)
+	}
+
+	if len(spy.Started) != 0 {
+		t.Fatalf("provision starter called %d times, want 0 on the complete leg", len(spy.Started))
 	}
 }
 
@@ -166,6 +222,7 @@ func TestD2TransitionTableEqualSet(t *testing.T) {
 		"payment_failed->past_due",
 		"past_due->suspended",
 		"past_due->wizard_in_progress",
+		"wizard_in_progress->active",
 	}
 	if len(D2R2Table) != len(want) {
 		t.Fatalf("table has %d rows, want %d", len(D2R2Table), len(want))
@@ -189,9 +246,10 @@ func TestD2TransitionTableEqualSet(t *testing.T) {
 		// completion, un-gated by TKT-380 — the invite step) + row 7
 		// (invite-accept fact, un-gated by TKT-368b — the core AcceptInvitation
 		// RPC) + row 8 (phase-2 payment captured, un-gated by TKT-368b — the
-		// core PatchTenant plan-confirm RPC) all have landed in-process
-		// handlers through the lifecycle seam; rows 1 and 9-14 stay gated.
-		wantGated := !(e.Row >= 2 && e.Row <= 8)
+		// core PatchTenant plan-confirm RPC) + row 15 (complete = active,
+		// un-gated by TKT-383 — the lifecycle seam) all have landed handlers;
+		// rows 1 and 9-14 stay gated.
+		wantGated := !((e.Row >= 2 && e.Row <= 8) || e.Row == 15)
 		if e.Gated != wantGated {
 			t.Errorf("row %d gated=%v, want %v", e.Row, e.Gated, wantGated)
 		}
@@ -212,8 +270,8 @@ func TestD2TransitionTableEqualSet(t *testing.T) {
 	}
 }
 
-// AC5 — 14 rows × both directions; a reverse direction succeeds only when it
-// is itself a registered, non-gated row (rows 4↔5 are both HEAD-frozen).
+// AC5 — every row × both directions; a reverse direction succeeds only when
+// it is itself a registered, non-gated row (rows 4↔5 are both HEAD-frozen).
 func TestGuardExclusionExhaustive(t *testing.T) {
 	ctx := context.Background()
 	for _, e := range D2R2Table {
@@ -316,10 +374,11 @@ func TestInvalidTransitionReturns409(t *testing.T) {
 	receipts := &captureReceiptSink{}
 	f.svc.TransitionReceipts = receipts
 
-	// wizard_in_progress → active is excluded from the 14-row D2-R2 set.
+	// wizard_in_progress → suspended is unlisted in the closed D2-R2 set.
+	// (TKT-383 registered wizard_in_progress → active as row 15.)
 	_, je := f.svc.routeTransition(ctx, TransitionSpec{
 		TenantID: id, Slug: "acme", From: StatusWizardInProgress,
-		To: StatusActive, Class: ClassPaymentCaptured, Fact: FactDecided,
+		To: StatusSuspended, Class: ClassPaymentCaptured, Fact: FactDecided,
 	})
 	if je == nil || je.HTTPStatus != 409 || je.Code != CodeInvalidTransition {
 		t.Fatalf("wire refusal = %+v, want 409 invalid_transition", je)

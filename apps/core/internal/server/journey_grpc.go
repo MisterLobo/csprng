@@ -1101,7 +1101,12 @@ func (s *JourneyGRPCServer) Complete(ctx context.Context, req *tenantv1.Complete
 	if req != nil {
 		slug, idemKey = req.GetSlug(), req.GetIdempotencyKey()
 	}
-	sess, err := s.journeySession(ctx, slug, false)
+	// TKT-383: /complete is the tenant-admin completion CTA. A validated
+	// first-admin `b2.org_admin` assertion is admitted here (ADR-011a D11:
+	// complete is an alias for active); the tenantAssertionGate still
+	// enforces tid/slug echo + active b2.org_admin membership. The
+	// bootstrap/operator leg is unchanged.
+	sess, err := s.journeySession(ctx, slug, true)
 	if err != nil {
 		return nil, err
 	}

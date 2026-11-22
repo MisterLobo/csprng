@@ -127,6 +127,7 @@ func codeOf(err error) (string, int) {
 func TestAllowedTransitionsFrozenMachine(t *testing.T) {
 	allowed := [][2]TenantStatus{
 		{StatusWizardInProgress, StatusProvisioning},
+		{StatusWizardInProgress, StatusActive}, // TKT-383: complete is an alias for active (ADR-011a D11)
 		{StatusWizardInProgress, StatusAbandoned},
 		{StatusProvisioning, StatusActive},
 		{StatusProvisioning, StatusProvisioningFailed},
@@ -142,7 +143,6 @@ func TestAllowedTransitionsFrozenMachine(t *testing.T) {
 		}
 	}
 	denied := [][2]TenantStatus{
-		{StatusWizardInProgress, StatusActive},       // must go through provisioning
 		{StatusProvisioning, StatusWizardInProgress}, // no backwards edge
 		{StatusProvisioningFailed, StatusActive},     // must go through retry
 		{StatusActive, StatusProvisioning},           // no re-provision
@@ -336,22 +336,31 @@ func codeOfErr(t *testing.T, err error) string {
 func TestCompleteRetryMachine(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("complete flips to provisioning and calls the seam", func(t *testing.T) {
+	t.Run("complete flips to active and starts no provisioning", func(t *testing.T) {
 		f := newFixture()
 		id := createWizard(t, f, "acme")
 		sess := boundSess(id)
 		out, status, err := f.svc.CompleteTenant(ctx, sess, "acme", "")
-		if err != nil || status != 202 || out.Status != StatusProvisioning {
+		if err != nil || status != 202 || out.Status != StatusActive {
 			t.Fatalf("complete = %+v/%d/%v", out, status, err)
 		}
+		// TKT-383: provisioning already happened on the SaaS lane — the
+		// complete leg must never call the provision starter seam.
 		noop := f.svc.Provisioner.(*NoopProvisionStarter)
-		if len(noop.Started) != 1 || noop.Started[0].ID != id || noop.Started[0].Slug != "acme" || noop.Started[0].SchemaName != "tenant_acme" {
-			t.Fatalf("seam calls = %+v", noop.Started)
+		if len(noop.Started) != 0 {
+			t.Fatalf("seam calls = %+v, want none on the complete leg", noop.Started)
 		}
-		// Repeat while provisioning → 202 same state.
+		row, err := f.tn.FindByID(ctx, id)
+		if err != nil || row.Status != StatusActive {
+			t.Fatalf("row after complete = %+v/%v, want active", row, err)
+		}
+		// Repeat at active → 200 no-op, still active, still no provisioning.
 		out2, s2, err := f.svc.CompleteTenant(ctx, sess, "acme", "")
-		if err != nil || s2 != 202 || out2.Status != StatusProvisioning {
+		if err != nil || s2 != 200 || out2.Status != StatusActive {
 			t.Fatalf("re-complete = %+v/%d/%v", out2, s2, err)
+		}
+		if len(noop.Started) != 0 {
+			t.Fatalf("re-complete started provisioning: %+v", noop.Started)
 		}
 	})
 
@@ -418,17 +427,17 @@ func TestCompleteRetryMachine(t *testing.T) {
 		}
 	})
 
-	t.Run("seam failure marks provisioning_failed with 502", func(t *testing.T) {
+	t.Run("a failing provisioner cannot block the complete leg", func(t *testing.T) {
 		f := newFixture()
 		id := createWizard(t, f, "acme")
 		f.svc.Provisioner = errStarter{}
-		_, _, err := f.svc.CompleteTenant(ctx, boundSess(id), "acme", "")
-		if code, status := codeOf(err); code != CodeProvisionStartFailed || status != 502 {
-			t.Fatalf("got %v/%d, want provision_start_failed/502", code, status)
+		out, status, err := f.svc.CompleteTenant(ctx, boundSess(id), "acme", "")
+		if err != nil || status != 202 || out.Status != StatusActive {
+			t.Fatalf("got %+v/%d/%v, want active/202", out, status, err)
 		}
 		row, _ := f.tn.FindByID(ctx, id)
-		if row.Status != StatusProvisioningFailed {
-			t.Fatalf("status = %q, want provisioning_failed", row.Status)
+		if row.Status != StatusActive {
+			t.Fatalf("status = %q, want active", row.Status)
 		}
 	})
 }

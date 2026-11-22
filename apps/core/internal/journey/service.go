@@ -490,7 +490,6 @@ func (s *Service) adoptContinuation(sess *authz.BootstrapSession, tenantID strin
 		return nil
 	}
 	if err := s.Registry.BindTenant(sess.JTI, sess.Subject, tenantID); err != nil {
-		fmt.Printf("[DEBUG] adopt err: %v\n", err)
 		return &JourneyError{Code: CodeForbidden, Message: "credential already bound to another tenant", HTTPStatus: 403}
 	}
 	sess.BoundTenantID = tenantID
@@ -883,8 +882,10 @@ func (s *Service) GetStatus(ctx context.Context, sess *authz.BootstrapSession, s
 }
 
 // CompleteTenant implements POST /v1/tenants/{slug}/complete — the
-// ONLY wizard_in_progress → provisioning edge. Returns 202 with the
-// provisioning state; infra itself is Slice B's via the seam.
+// wizard_in_progress → active edge (TKT-383 / ADR-011a D11: "complete is
+// an alias for active"). Infra provisioning already happened on the SaaS
+// lane; this finalizer only records completion through the lifecycle
+// carrier and starts no provisioning. Returns 202 with the active state.
 func (s *Service) CompleteTenant(ctx context.Context, sess *authz.BootstrapSession, slug string, idemKey string) (CompleteTenantResponse, int, error) {
 	var empty CompleteTenantResponse
 	t, err := s.Tenants.FindBySlug(ctx, slug)
@@ -923,33 +924,21 @@ func (s *Service) CompleteTenant(ctx context.Context, sess *authz.BootstrapSessi
 	// TKT-368g / ADR-049 D1: the request path never writes tenants.status.
 	// It enqueues the wizard-completion edge on the lifecycle carrier and
 	// bound-polls its terminal class; the workflow applies the CAS + audit
-	// seam and emits JourneyStepCompleted after commit.
+	// seam and emits JourneyStepCompleted after commit. TKT-383: the edge
+	// target is active (ADR-011a D11 — "complete is an alias for active"),
+	// and no provisioning is started: the SaaS lane already provisioned.
 	spec := TransitionSpec{
 		TenantID: t.ID,
 		Slug:     t.Slug,
 		From:     StatusWizardInProgress,
-		To:       StatusProvisioning,
+		To:       StatusActive,
 		Class:    ClassWizardCompletion,
 		Fact:     FactDecided, // the boundary's own D5(v) status switch decided this edge
 	}
 	if _, je := s.routeTransition(ctx, spec); je != nil {
 		return empty, 0, je
 	}
-	if err := s.provisioner().StartProvisioning(ctx, TenantRef{ID: t.ID, Slug: t.Slug, SchemaName: t.SchemaName, CreatorUserID: sess.Subject, AdminEmail: t.AdminEmail}); err != nil {
-		// Compensate through the carrier too: provisioning → provisioning_failed
-		// is a workflow edge, never a second request-path status write.
-		failSpec := TransitionSpec{
-			TenantID: t.ID,
-			Slug:     t.Slug,
-			From:     StatusProvisioning,
-			To:       StatusProvisioningFailed,
-			Class:    ClassProvisionFailed,
-			Fact:     FactDecided,
-		}
-		_, _ = s.routeTransition(ctx, failSpec)
-		return empty, 0, &JourneyError{Code: CodeProvisionStartFailed, Message: "failed to start provisioning", HTTPStatus: 502}
-	}
-	out := CompleteTenantResponse{ID: t.ID, Slug: t.Slug, Status: StatusProvisioning}
+	out := CompleteTenantResponse{ID: t.ID, Slug: t.Slug, Status: StatusActive}
 	s.storeOutcome(ctx, op, idemKey, 202, out)
 	return out, 202, nil
 }

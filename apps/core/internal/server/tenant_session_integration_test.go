@@ -318,23 +318,91 @@ func Test_InjectedAssertion_NeverFallbackToBootstrap(t *testing.T) {
 	require.Equal(t, codes.Unauthenticated, code)
 }
 
-func Test_CompleteTenant_TenantAdminDenied_OperatorAllowed(t *testing.T) {
+// TKT-383: /complete is the tenant-admin completion CTA. A validated
+// first-admin b2.org_admin assertion is admitted (ADR-011a D11: complete
+// is an alias for active); the operator/bootstrap leg is unchanged. The
+// assertion still runs the tid/slug/membership gate, and the row actually
+// advances to active through the lifecycle seam.
+func Test_Complete_TenantAdminAdmitted_OperatorUnchanged(t *testing.T) {
 	fx := newTenantAssertionFx(t)
-	ggwpID := fx.createTenant(t, ggwpSlug)
+	fx.createTenant(t, ggwpSlug)
 	fx.grantRole(t, ggwpSlug, authz.Role("b2.org_admin"))
 
-	// Tenant-admin assertion on the operator-only RPC: denied.
-	assertion := mintTenantAssertion(t, ggwpID, ggwpSlug, "admin@ggwp.example", "b2.org_admin")
-	_, err := fx.srv.Complete(assertionCtx(assertion), &tenantv1.CompleteRequest{Slug: ggwpSlug, IdempotencyKey: "idem-complete-assert"})
-	code, _ := journeyCode(t, err)
-	require.Equal(t, codes.PermissionDenied, code)
+	assertion := mintTenantAssertion(t, fx.tenantIDs[ggwpSlug], ggwpSlug, "admin@ggwp.example", "b2.org_admin")
+	ctx := assertionCtx(assertion)
 
-	// Operator bootstrap credential bound at its tenant: the same RPC
-	// reaches the service (operator leg is unchanged by this ticket).
+	resp, err := fx.srv.Complete(ctx, &tenantv1.CompleteRequest{Slug: ggwpSlug, IdempotencyKey: "idem-complete-assert"})
+	require.NoError(t, err)
+	require.Equal(t, tenantv1.TenantStatus_TENANT_STATUS_ACTIVE, resp.GetStatus())
+
+	// The live row is re-read as active (not just the response envelope).
+	row, err := fx.svc.Tenants.FindBySlug(ctx, ggwpSlug)
+	require.NoError(t, err)
+	require.Equal(t, journey.StatusActive, row.Status)
+
+	// Repeat with the same key: idempotent replay, still active.
+	replay, err := fx.srv.Complete(ctx, &tenantv1.CompleteRequest{Slug: ggwpSlug, IdempotencyKey: "idem-complete-assert"})
+	require.NoError(t, err)
+	require.Equal(t, resp.GetId(), replay.GetId())
+	require.Equal(t, resp.GetStatus(), replay.GetStatus())
+
+	// Operator bootstrap credential bound at its tenant: unchanged.
 	operator := journeyMint(t, &fx.journeyFx, uuid.NewString())
 	journeyCreate(t, &fx.journeyFx, operator, "op-complete", "idem-complete-op")
-	_, err = fx.srv.Complete(journeyCtx(operator), &tenantv1.CompleteRequest{Slug: "op-complete", IdempotencyKey: "idem-complete-op-call"})
+	opResp, err := fx.srv.Complete(journeyCtx(operator), &tenantv1.CompleteRequest{Slug: "op-complete", IdempotencyKey: "idem-complete-op-call"})
 	require.NoError(t, err)
+	require.Equal(t, tenantv1.TenantStatus_TENANT_STATUS_ACTIVE, opResp.GetStatus())
+}
+
+// TKT-383: admitting the assertion does not widen the gate — a tid, slug,
+// or membership mismatch on /complete still denies with the one envelope.
+func Test_Complete_TenantAdminMismatch_DeniedWithOneEnvelope(t *testing.T) {
+	assertDenied := func(t *testing.T, err error) {
+		t.Helper()
+		st, ok := status.FromError(err)
+		require.True(t, ok)
+		require.Equal(t, codes.PermissionDenied, st.Code())
+		require.Equal(t, tenantAssertionDeniedEnvelope, st.Message())
+	}
+
+	t.Run("tid mismatch", func(t *testing.T) {
+		fx := newTenantAssertionFx(t)
+		fx.createTenant(t, ggwpSlug)
+		fx.grantRole(t, ggwpSlug, authz.Role("b2.org_admin"))
+		bad := mintTenantAssertion(t, uuid.New(), ggwpSlug, "admin@ggwp.example", "b2.org_admin")
+		_, err := fx.srv.Complete(assertionCtx(bad), &tenantv1.CompleteRequest{Slug: ggwpSlug})
+		assertDenied(t, err)
+	})
+
+	t.Run("slug mismatch", func(t *testing.T) {
+		fx := newTenantAssertionFx(t)
+		otherID := fx.createTenant(t, otherSlug)
+		fx.createTenant(t, ggwpSlug)
+		fx.grantRole(t, otherSlug, authz.Role("b2.org_admin"))
+		// tid matches `other`, but the assertion echoes the ggwp slug.
+		bad := mintTenantAssertion(t, otherID, ggwpSlug, "admin@ggwp.example", "b2.org_admin")
+		_, err := fx.srv.Complete(assertionCtx(bad), &tenantv1.CompleteRequest{Slug: otherSlug})
+		assertDenied(t, err)
+	})
+
+	t.Run("membership not org admin", func(t *testing.T) {
+		fx := newTenantAssertionFx(t)
+		tid := fx.createTenant(t, ggwpSlug)
+		fx.grantRole(t, ggwpSlug, authz.Role("b2.org_member"))
+		bad := mintTenantAssertion(t, tid, ggwpSlug, "admin@ggwp.example", "b2.org_member")
+		_, err := fx.srv.Complete(assertionCtx(bad), &tenantv1.CompleteRequest{Slug: ggwpSlug})
+		assertDenied(t, err)
+	})
+
+	t.Run("revoked membership", func(t *testing.T) {
+		fx := newTenantAssertionFx(t)
+		tid := fx.createTenant(t, ggwpSlug)
+		fx.grantRole(t, ggwpSlug, authz.Role("b2.org_admin"))
+		fx.revokeOrgAdmin(t, ggwpSlug)
+		bad := mintTenantAssertion(t, tid, ggwpSlug, "admin@ggwp.example", "b2.org_admin")
+		_, err := fx.srv.Complete(assertionCtx(bad), &tenantv1.CompleteRequest{Slug: ggwpSlug})
+		assertDenied(t, err)
+	})
 }
 
 func Test_GetTenant_WrongSlug_AssertionSeesSameBytes(t *testing.T) {
