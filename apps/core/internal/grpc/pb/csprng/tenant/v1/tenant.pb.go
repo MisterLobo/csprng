@@ -132,12 +132,21 @@ type TenantDetail struct {
 	// Never carries the raw id or any card material. Absent ⇐ older core
 	// (proto3 explicit presence; Go *bool; serialized only when set).
 	PaymentMethodPresent *bool `protobuf:"varint,14,opt,name=payment_method_present,json=paymentMethodPresent,proto3,oneof" json:"payment_method_present,omitempty"`
-	// Booking-fee policy (TKT-316f): decimal strings on the wire — never
-	// floats. 12/13/14 are occupied, so 15/16/17 are the pinned additive
-	// fields; closed enums and the money bound are validated at core only.
+	// Booking-fee policy (TKT-316f, revised under accepted ADR-012f):
+	// fee_value is a NON-OPTIONAL int64 INTEGER-MINOR-UNIT value for BOTH
+	// modes — currency minor units for fixed (3000 = $30.00), hundredths of
+	// a percent for percent (1250 = 12.50%). Never a string or float; the
+	// response always carries the value, so presence is not needed here.
+	// Named closed const sets (ADR-012f D4):
+	//
+	//	FEE_APPLICATION = {commission, surcharge}
+	//	FEE_KIND        = {fixed, percent}
+	//
+	// They stay TEXT on the wire and are validated at core only; 12/13/14
+	// are occupied, so 15/16/17 remain the pinned field numbers.
 	FeeApplication string `protobuf:"bytes,15,opt,name=fee_application,json=feeApplication,proto3" json:"fee_application,omitempty"`
 	FeeKind        string `protobuf:"bytes,16,opt,name=fee_kind,json=feeKind,proto3" json:"fee_kind,omitempty"`
-	FeeValue       string `protobuf:"bytes,17,opt,name=fee_value,json=feeValue,proto3" json:"fee_value,omitempty"`
+	FeeValue       int64  `protobuf:"varint,17,opt,name=fee_value,json=feeValue,proto3" json:"fee_value,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -284,11 +293,11 @@ func (x *TenantDetail) GetFeeKind() string {
 	return ""
 }
 
-func (x *TenantDetail) GetFeeValue() string {
+func (x *TenantDetail) GetFeeValue() int64 {
 	if x != nil {
 		return x.FeeValue
 	}
-	return ""
+	return 0
 }
 
 // ProvisioningStep mirrors journey.ProvisioningStep (one infra-artifact line).
@@ -849,12 +858,17 @@ type PatchTenantRequest struct {
 	Currency *string                `protobuf:"bytes,5,opt,name=currency,proto3,oneof" json:"currency,omitempty"`
 	Website  *string                `protobuf:"bytes,6,opt,name=website,proto3,oneof" json:"website,omitempty"`
 	Plan     *string                `protobuf:"bytes,7,opt,name=plan,proto3,oneof" json:"plan,omitempty"` // Free|Pro|Enterprise selection
-	// Booking-fee policy (TKT-316f): optional, absent ⇒ leave the persisted
-	// value untouched; present-but-empty is refused at core (400). 8 is
-	// unused; 9/10/11 are the pinned additive fields.
+	// Booking-fee policy (TKT-316f, revised under accepted ADR-012f).
+	// fee_value is OPTIONAL int64: absent ⇒ leave the persisted value
+	// untouched, present 0 ⇒ set to zero. A bare proto3 scalar has no
+	// presence and would silently zero money on a partial PATCH (F1), so
+	// the oneof carrier is load-bearing. fee_application/kind keep the
+	// named closed const sets FEE_APPLICATION={commission,surcharge} and
+	// FEE_KIND={fixed,percent}; a present-but-empty value is refused at
+	// core (400). 8 is unused; 9/10/11 remain the pinned field numbers.
 	FeeApplication *string `protobuf:"bytes,9,opt,name=fee_application,json=feeApplication,proto3,oneof" json:"fee_application,omitempty"`
 	FeeKind        *string `protobuf:"bytes,10,opt,name=fee_kind,json=feeKind,proto3,oneof" json:"fee_kind,omitempty"`
-	FeeValue       *string `protobuf:"bytes,11,opt,name=fee_value,json=feeValue,proto3,oneof" json:"fee_value,omitempty"`
+	FeeValue       *int64  `protobuf:"varint,11,opt,name=fee_value,json=feeValue,proto3,oneof" json:"fee_value,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -952,11 +966,11 @@ func (x *PatchTenantRequest) GetFeeKind() string {
 	return ""
 }
 
-func (x *PatchTenantRequest) GetFeeValue() string {
+func (x *PatchTenantRequest) GetFeeValue() int64 {
 	if x != nil && x.FeeValue != nil {
 		return *x.FeeValue
 	}
-	return ""
+	return 0
 }
 
 type PatchTenantResponse struct {
@@ -2522,7 +2536,7 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x16payment_method_present\x18\x0e \x01(\bH\x01R\x14paymentMethodPresent\x88\x01\x01\x12'\n" +
 	"\x0ffee_application\x18\x0f \x01(\tR\x0efeeApplication\x12\x19\n" +
 	"\bfee_kind\x18\x10 \x01(\tR\afeeKind\x12\x1b\n" +
-	"\tfee_value\x18\x11 \x01(\tR\bfeeValueB\x17\n" +
+	"\tfee_value\x18\x11 \x01(\x03R\bfeeValueB\x17\n" +
 	"\x15_subscription_presentB\x19\n" +
 	"\x17_payment_method_present\"T\n" +
 	"\x10ProvisioningStep\x12\x12\n" +
@@ -2579,7 +2593,7 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x0ffee_application\x18\t \x01(\tH\x06R\x0efeeApplication\x88\x01\x01\x12\x1e\n" +
 	"\bfee_kind\x18\n" +
 	" \x01(\tH\aR\afeeKind\x88\x01\x01\x12 \n" +
-	"\tfee_value\x18\v \x01(\tH\bR\bfeeValue\x88\x01\x01B\a\n" +
+	"\tfee_value\x18\v \x01(\x03H\bR\bfeeValue\x88\x01\x01B\a\n" +
 	"\x05_nameB\v\n" +
 	"\t_industryB\v\n" +
 	"\t_timezoneB\v\n" +

@@ -185,12 +185,19 @@ message TenantDetail {
   // Never carries the raw id or any card material. Absent ⇐ older core
   // (proto3 explicit presence; Go *bool; serialized only when set).
   optional bool payment_method_present = 14;
-  // Booking-fee policy (TKT-316f): decimal strings on the wire — never
-  // floats. 12/13/14 are occupied, so 15/16/17 are the pinned additive
-  // fields; closed enums and the money bound are validated at core only.
+  // Booking-fee policy (TKT-316f, revised under accepted ADR-012f):
+  // fee_value is a NON-OPTIONAL int64 INTEGER-MINOR-UNIT value for BOTH
+  // modes — currency minor units for fixed (3000 = $30.00), hundredths of
+  // a percent for percent (1250 = 12.50%). Never a string or float; the
+  // response always carries the value, so presence is not needed here.
+  // Named closed const sets (ADR-012f D4):
+  //   FEE_APPLICATION = {commission, surcharge}
+  //   FEE_KIND        = {fixed, percent}
+  // They stay TEXT on the wire and are validated at core only; 12/13/14
+  // are occupied, so 15/16/17 remain the pinned field numbers.
   string fee_application = 15;
   string fee_kind = 16;
-  string fee_value = 17;
+  int64 fee_value = 17;
 }
 
 // ProvisioningStep mirrors journey.ProvisioningStep (one infra-artifact line).
@@ -289,12 +296,17 @@ message PatchTenantRequest {
   optional string currency = 5;
   optional string website = 6;
   optional string plan = 7; // Free|Pro|Enterprise selection
-  // Booking-fee policy (TKT-316f): optional, absent ⇒ leave the persisted
-  // value untouched; present-but-empty is refused at core (400). 8 is
-  // unused; 9/10/11 are the pinned additive fields.
+  // Booking-fee policy (TKT-316f, revised under accepted ADR-012f).
+  // fee_value is OPTIONAL int64: absent ⇒ leave the persisted value
+  // untouched, present 0 ⇒ set to zero. A bare proto3 scalar has no
+  // presence and would silently zero money on a partial PATCH (F1), so
+  // the oneof carrier is load-bearing. fee_application/kind keep the
+  // named closed const sets FEE_APPLICATION={commission,surcharge} and
+  // FEE_KIND={fixed,percent}; a present-but-empty value is refused at
+  // core (400). 8 is unused; 9/10/11 remain the pinned field numbers.
   optional string fee_application = 9;
   optional string fee_kind = 10;
-  optional string fee_value = 11;
+  optional int64 fee_value = 11;
 }
 
 message PatchTenantResponse {
