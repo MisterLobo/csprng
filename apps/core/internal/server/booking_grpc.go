@@ -48,6 +48,18 @@ type bookingReader interface {
 	List(ctx context.Context, c booking.Caller, in booking.ListInput) ([]booking.View, string, *booking.APIError)
 }
 
+// bookingWriter is the narrow write-service seam the three terminal
+// transitions use (TKT-051y). It is deliberately SEPARATE from bookingReader:
+// the read leg (TKT-051g) and the write leg own different domain calls and
+// different close bars, so one must not share the other's fate. *booking.Service
+// satisfies it (Confirm service.go:710, Reject service.go:734, Cancel
+// cancel.go:101); the saga does not own these transitions (ADR-039 D6d).
+type bookingWriter interface {
+	Confirm(ctx context.Context, c booking.Caller, bookingID string, in booking.ConfirmInput) (booking.View, *booking.APIError)
+	Reject(ctx context.Context, c booking.Caller, bookingID string, in booking.RejectInput) (booking.View, *booking.APIError)
+	Cancel(ctx context.Context, c booking.Caller, bookingID string, in booking.CancelInput) (booking.TransitionOutcome, *booking.APIError)
+}
+
 // BookingGRPCServer implements csprng.booking.v1.BookingJourneyServiceServer.
 // It adapts the booking journey service RPCs through the SAGA pipeline
 // (ADR-039 D6d) for mutations and through a read-service seam for the
@@ -57,8 +69,13 @@ type bookingReader interface {
 // D30e read-audit record.
 type BookingGRPCServer struct {
 	bookingv1.UnimplementedBookingJourneyServiceServer
-	saga      *booking.SagaService
-	read      bookingReader
+	saga *booking.SagaService
+	read bookingReader
+	// write is the narrow terminal-transition seam (TKT-051y). Production
+	// derives it from the read dependency (a *booking.Service satisfies both);
+	// tests may inject a fake explicitly. A nil write fails the three write
+	// RPCs closed (codes.Unavailable) without reaching the domain.
+	write     bookingWriter
 	identity  booking.CallerIdentityResolver
 	readAudit booking.ReadAuditSink
 	tenantDir authz.TenantIDDirectory
@@ -83,7 +100,17 @@ func NewBookingGRPCServer(service *booking.SagaService) *BookingGRPCServer {
 // wired. Used by production composition and tests; the read dependency and
 // the tenant directory are never nil on the read path.
 func NewBookingGRPCServerWithSeams(saga *booking.SagaService, read bookingReader, identity booking.CallerIdentityResolver, readAudit booking.ReadAuditSink, tenantDir authz.TenantIDDirectory, workflowClient workflowStarter) *BookingGRPCServer {
-	return &BookingGRPCServer{saga: saga, read: read, identity: identity, readAudit: readAudit, tenantDir: tenantDir, workflowClient: workflowClient, rolePicker: pickConsumerRole}
+	srv := &BookingGRPCServer{saga: saga, read: read, identity: identity, readAudit: readAudit, tenantDir: tenantDir, workflowClient: workflowClient, rolePicker: pickConsumerRole}
+	// Production supplies *booking.Service as the read dependency; it also
+	// satisfies bookingWriter. Deriving the write seam here keeps the
+	// constructor signature (and server.go's production composition)
+	// unchanged while giving the three write RPCs a narrow, separately
+	// mockable dependency. A read double that is not a writer leaves write
+	// nil, which the handlers answer with codes.Unavailable (fail closed).
+	if w, ok := read.(bookingWriter); ok {
+		srv.write = w
+	}
+	return srv
 }
 
 // CreateBooking adapts the CreateBooking RPC. Two paths:
@@ -515,7 +542,82 @@ func (s *BookingGRPCServer) auditCanAccept() bool {
 	return true
 }
 
-// ConfirmBooking adapts the ConfirmBooking RPC.
+// writeCaller resolves the server-derived Caller for a write RPC, mirroring
+// GetBooking's exact order: tenant scope from the context (never the request),
+// UUID parse, ResolveTenantByID, role selection (D31a), identity resolution
+// (D25b). Every Caller field is server-derived; no field of any write request
+// is read beyond booking_id. The rpc label is only used in caller-safe error
+// messages.
+func (s *BookingGRPCServer) writeCaller(ctx context.Context, rpc string) (booking.Caller, error) {
+	if s.tenantDir == nil {
+		return booking.Caller{}, status.Error(codes.Unavailable, rpc+": tenant directory not wired")
+	}
+	tc, ok := authz.TenantContextFrom(ctx)
+	if !ok || tc.TenantID == "" {
+		return booking.Caller{}, status.Error(codes.InvalidArgument, rpc+": missing tenant scope in context")
+	}
+	tenantID, err := uuid.Parse(tc.TenantID)
+	if err != nil {
+		return booking.Caller{}, status.Error(codes.Unauthenticated, rpc+": tenant_id claim is not a UUID")
+	}
+	resolution, err := s.tenantDir.ResolveTenantByID(ctx, tenantID)
+	if err != nil {
+		return booking.Caller{}, status.Error(codes.Unauthenticated, rpc+": tenant scope resolution failed")
+	}
+	role, ok := s.rolePicker(tc.Roles)
+	if !ok {
+		role, ok = pickConsumerRole(tc.Roles)
+		if !ok {
+			return booking.Caller{}, status.Error(codes.Unauthenticated, rpc+": multi-role claim is not permitted")
+		}
+	}
+	ident, err := s.identity.ResolveIdentity(ctx, resolution.Slug, tc.UserID, role)
+	if err != nil {
+		return booking.Caller{}, status.Error(codes.Internal, rpc+": resolve identity: "+err.Error())
+	}
+	return booking.Caller{
+		Kid:           resolution.Slug,
+		Role:          role,
+		UserID:        tc.UserID,
+		ProviderID:    ident.ProviderID,
+		ConsumerID:    ident.ConsumerID,
+		OrgID:         ident.OrgID,
+		Authenticated: true,
+	}, nil
+}
+
+// transitionFromView assembles a TransitionResponse from a domain View.
+// Confirm/Reject project the TransitionOutcome down to a View, so the two
+// derived flags come from the reached state, not from an adapter-side rule:
+// slot_released is the inverse of SlotOccupied, and refunded is true exactly
+// for the RELEASED terminal state (a reject that succeeded necessarily
+// settled its deposit through the domain's refund-first path — a refusal
+// leaves the row HELD and never returns a View).
+func transitionFromView(view booking.View) *bookingv1.TransitionResponse {
+	return &bookingv1.TransitionResponse{
+		Booking:      toProtoBookingView(view),
+		Transitioned: true,
+		SlotReleased: !view.SlotOccupied,
+		Refunded:     view.Status == booking.StatusReleased,
+	}
+}
+
+// transitionFromOutcome assembles a TransitionResponse from a full domain
+// TransitionOutcome (the Cancel path). Every flag is copied from the domain
+// result; none is recomputed in the adapter.
+func transitionFromOutcome(out booking.TransitionOutcome) *bookingv1.TransitionResponse {
+	return &bookingv1.TransitionResponse{
+		Booking:      toProtoBookingView(out.Booking),
+		Transitioned: out.Transitioned,
+		SlotReleased: out.SlotReleased,
+		Refunded:     out.Refund.Refunded,
+	}
+}
+
+// ConfirmBooking adapts the ConfirmBooking RPC. Flow (same seam order as
+// GetBooking): nil seams → codes.Unavailable; server-derived Caller; the
+// D30e audit-capability decision BEFORE the domain call; Service.Confirm;
+// *APIError through the sentinel fold; TransitionResponse from the View.
 func (s *BookingGRPCServer) ConfirmBooking(ctx context.Context, req *bookingv1.ConfirmBookingRequest) (*bookingv1.ConfirmBookingResponse, error) {
 	if s.saga == nil {
 		return nil, status.Error(codes.Unavailable, "booking saga service not available")
@@ -526,10 +628,29 @@ func (s *BookingGRPCServer) ConfirmBooking(ctx context.Context, req *bookingv1.C
 	if s.readAudit == nil {
 		return nil, status.Error(codes.Unavailable, "confirm booking: read audit sink not wired (D30)")
 	}
-	return nil, status.Error(codes.Unavailable, "confirm booking: not yet wired")
+	if s.write == nil {
+		return nil, status.Error(codes.Unavailable, "confirm booking: write service not wired")
+	}
+
+	caller, err := s.writeCaller(ctx, "confirm booking")
+	if err != nil {
+		return nil, err
+	}
+	if !s.auditCanAccept() {
+		return nil, status.Error(codes.Unavailable, "confirm booking: read audit sink unavailable")
+	}
+
+	view, apiErr := s.write.Confirm(ctx, caller, req.BookingId, booking.ConfirmInput{})
+	if apiErr != nil {
+		return nil, mapAPIErrorToGRPC(apiErr)
+	}
+	return &bookingv1.ConfirmBookingResponse{Transition: transitionFromView(view)}, nil
 }
 
-// RejectBooking adapts the RejectBooking RPC.
+// RejectBooking adapts the RejectBooking RPC. Same flow as ConfirmBooking,
+// through Service.Reject. The refund-first ordering and the 503 refusal when
+// no payment port is wired belong to the domain; the adapter only folds the
+// *APIError and renders the returned View.
 func (s *BookingGRPCServer) RejectBooking(ctx context.Context, req *bookingv1.RejectBookingRequest) (*bookingv1.RejectBookingResponse, error) {
 	if s.saga == nil {
 		return nil, status.Error(codes.Unavailable, "booking saga service not available")
@@ -540,16 +661,56 @@ func (s *BookingGRPCServer) RejectBooking(ctx context.Context, req *bookingv1.Re
 	if s.readAudit == nil {
 		return nil, status.Error(codes.Unavailable, "reject booking: read audit sink not wired (D30)")
 	}
-	return nil, status.Error(codes.Unavailable, "reject booking: not yet wired")
+	if s.write == nil {
+		return nil, status.Error(codes.Unavailable, "reject booking: write service not wired")
+	}
+
+	caller, err := s.writeCaller(ctx, "reject booking")
+	if err != nil {
+		return nil, err
+	}
+	if !s.auditCanAccept() {
+		return nil, status.Error(codes.Unavailable, "reject booking: read audit sink unavailable")
+	}
+
+	view, apiErr := s.write.Reject(ctx, caller, req.BookingId, booking.RejectInput{})
+	if apiErr != nil {
+		return nil, mapAPIErrorToGRPC(apiErr)
+	}
+	return &bookingv1.RejectBookingResponse{Transition: transitionFromView(view)}, nil
 }
 
-// CancelBooking adapts the CancelBooking RPC.
+// CancelBooking adapts the CancelBooking RPC. Service.Cancel derives the
+// canceller from the authenticated Caller (A3) and returns a full
+// TransitionOutcome; the adapter copies its flags and never reads an actor
+// field from the request (CancelBookingRequest carries only booking_id).
 func (s *BookingGRPCServer) CancelBooking(ctx context.Context, req *bookingv1.CancelBookingRequest) (*bookingv1.CancelBookingResponse, error) {
 	if s.saga == nil {
 		return nil, status.Error(codes.Unavailable, "booking saga service not available")
 	}
-	// TODO: wire through saga Cancel path
-	return nil, status.Error(codes.Unavailable, "cancel booking: not yet wired")
+	if s.identity == nil {
+		return nil, status.Error(codes.Unavailable, "cancel booking: identity resolver not wired (D25)")
+	}
+	if s.readAudit == nil {
+		return nil, status.Error(codes.Unavailable, "cancel booking: read audit sink not wired (D30)")
+	}
+	if s.write == nil {
+		return nil, status.Error(codes.Unavailable, "cancel booking: write service not wired")
+	}
+
+	caller, err := s.writeCaller(ctx, "cancel booking")
+	if err != nil {
+		return nil, err
+	}
+	if !s.auditCanAccept() {
+		return nil, status.Error(codes.Unavailable, "cancel booking: read audit sink unavailable")
+	}
+
+	out, apiErr := s.write.Cancel(ctx, caller, req.BookingId, booking.CancelInput{})
+	if apiErr != nil {
+		return nil, mapAPIErrorToGRPC(apiErr)
+	}
+	return &bookingv1.CancelBookingResponse{Transition: transitionFromOutcome(out)}, nil
 }
 
 // ApplyPaymentSignal adapts the ApplyPaymentSignal RPC. Credential-authenticated
