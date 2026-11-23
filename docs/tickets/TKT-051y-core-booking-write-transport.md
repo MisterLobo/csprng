@@ -110,6 +110,8 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-11-23 | Merged **pass-1 fix set** from both roster lanes (both returned HOLD) — **text only**, Status stays `draft`: re-anchor every stale code citation to HEAD by **symbol name + file path** with parenthetical HEAD line numbers; re-scope AC8 to a ticket-created spec with positive write-path assertions; correct the false "cancel returns the transition body" sentence and hand the gateway rendering change to its owner; re-scope AC9 to this ticket's own `Refs:` commits; replace the STOP-LINE probe with an IPv4 fail-closed form that separates tool-unavailable from port-closed; make the `-run` zero-match failure explicit; record AC11's environmental RED | Cause of citation rot: same-day commit `a1a08487d` (TKT-307a) shifted lines by roughly 99 in `booking_grpc.go` and neighbors, so bare line numbers went stale again; symbol names plus file paths are the durable anchor and HEAD numbers are only parenthetical. This row supersedes the stale `server.go:1425` and `booking_grpc.go:417-422,431-436` parentheticals in the two 2026-11-06 rows above; those rows stay byte-identical because decision logs are append-only. AC8's old command proved nothing: the 12 pre-existing create/cancel/expiry cases contain zero confirm/reject cases and the cancel case asserts `{}`, so a green run was vacuous and the false claim had to be corrected. AC9's old `git diff HEAD` measured foreign uncommitted work, not this ticket. `nc` is absent and `localhost` may resolve to `::1`, so `nc -z localhost 15432` failed as command-not-found while the port may be open. `go test -run` can exit 0 on zero matches. AC11 is RED on foreign/pre-existing failures plus a transient `ListByProvider` break; recording it honestly beats rewriting another lane's tests. | Keep bare line numbers — rejected: they rot on the next same-day commit and already caused this rework. Accept the 12 pre-existing cases as AC8 proof — rejected: vacuous green with no confirm/reject coverage. Keep `git diff HEAD` for AC9 — rejected: it fails on other lanes' hunks such as `000062` and would make an honest bar unsatisfiable. Keep `nc -z localhost` — rejected: tool-absent and IPv6 ambiguity misreads venue-down. Tick AC11 or rewrite the foreign tests — rejected: dishonest and out of scope. Rewrite the two earlier decision-log rows in place — rejected: append-only; supersession is by addition. |
 | 2026-11-23 | Merged **pass-2 technical-lane HOLD fix** — **text only**, Status stays `draft`, no AC ticks, no status/index change: AC8's jest pass bar `-v` → `--verbose`; AC9's SHA iteration rewritten to a portable `printf`-into-`while read -r sha` pipe | Pass-2 technical lane returned HOLD on a single defect: AC8's `npx jest ... -v` is rejected by Jest 30.3.0 (`Unrecognized option "v"`); `npx jest --help` lists only `--verbose`. With `--verbose` the bar parses and still fails closed on the absent `booking-write.controller.spec.ts` through `--passWithNoTests=false` — the correct fail-closed result for a draft whose spec is created by the implementer. AC9's `for sha in $commits` relied on shell word-splitting that zsh does not perform, collapsing to one iteration and risking a vacuous pass; feeding the SHAs through `while read -r sha` iterates portably, and the retained `test -n "$commits"` guard keeps the zero-commits case fail-closed. Prior rows stay byte-identical (decision logs are append-only). | Widen AC8 to a broad glob or `--passWithNoTests=true` — rejected: lets the absent spec pass vacuously, the exact defect AC8 was re-scoped to prevent. Pin an older Jest to keep `-v` — rejected: downgrades a dependency for a one-token text fix outside this ticket's scope. Drop AC9's `test -n "$commits"` guard — rejected: zero landing commits would make the schema bar pass vacuously. Rewrite an earlier decision row — rejected: append-only; supersede by addition instead. |
 | 2026-11-23 | **Auto-promoted draft → open** — pre-flight pass-3 dual-lane re-review returned ACCEPT at HEAD `d9bf5956` (ticket-doc only: no dispatch instruction, no AC ticks) | Promotion review-loop history, all re-read at the single HEAD `d9bf5956`: pass 1 — both roster lanes (backend-qa technical + project-manager lifecycle) returned HOLD and a merged text-only fix set landed in `f1b8f641`; pass 2 — technical lane returned HOLD on AC8's jest `-v` flag (rejected by Jest 30.3.0) and a text-only fix (`-v` → `--verbose`) landed in `d9bf5956`; pass 3 — both lanes re-read `d9bf5956` and returned ACCEPT: the technical lane confirmed every AC pass bar sound and non-vacuous with implementation-detail grade A−, the lifecycle lane confirmed no DEFECT and metadata fresh. Under the standing **2026-11-14 auto-promotion ruling**, all-ACCEPT at one HEAD flips `Status: draft → open` in the same commit as its record, with the README index row mirrored and no separate dispatch instruction required. ACs stay unticked (11 boxes), dispatch of the build remains the user's explicit ruling, and ADR acceptance stays user-only; `## Requirements` is absent (pre-2026-11-18 ticket) and is owed at dispatch, not in this flip commit. Prior decision rows remain byte-identical (append-only). | Hold at `draft` pending a separate flip instruction — rejected: the 2026-11-14 ruling makes the flip automatic on all-ACCEPT at one HEAD. Tick ACs or dispatch implementation in this commit — rejected: ACs stay unticked until close and dispatch is the user's separate ruling; neither belongs to a promotion flip. Rewrite earlier decision rows — rejected: decision logs are append-only; supersede by addition only. |
+| 2026-11-23 | Implement the three write handlers behind a **separate narrow `bookingWriter`** seam, derived from the existing `read` dependency by type assertion inside `NewBookingGRPCServerWithSeams` (constructor signature and `server.go:1830` production composition unchanged); assemble confirm/reject responses from `View.Status`/`SlotOccupied` and cancel from `TransitionOutcome`; take the D30e audit-capability decision before the domain call **without** emitting a `ReadAuditRecord` on writes | The 2026-11-06 Decision log already rejected growing `bookingReader` (it would couple two tickets' close bars); the dispatch brief's paraphrase "extend `bookingReader`" conflicts with that explicit, reasoned rule and with the brief's own "follow the ticket's Implementation details exactly", so the ticket governs. Deriving the writer from `read` (production supplies `*booking.Service`, which satisfies both narrow interfaces) gives the adapter a narrow, independently fakeable write seam with **zero production-composition diff**: adding a constructor parameter would force edits at eight call sites including the one the brief forbids to change, and a reader that is not a writer simply leaves the seam nil so all three RPCs fail closed. `Service.Confirm/Reject` return only `View`: `slot_released = !SlotOccupied` and `refunded = (Status == RELEASED)` are honest facts of the reached state (a reject whose refund failed never returns a View — it leaves the row HELD and 503s), so no adapter-side derivation is invented. The audit-capability decision mirrors `GetBooking`'s ordering; no `ReadAuditRecord` is emitted for a write because `ReadAuditSink` accepts only the `booking.read` action (ADR-039 D30c) and transition audits are domain-owned (TKT-188d). | Growing `bookingReader` — rejected: reverses a recorded decision and reopens the read leg's close bar. Adding a `write` constructor parameter — rejected: eight call-site edits including production composition, which the brief forbids; type assertion yields the same narrow seam with no production diff. A new adapter flag for `refunded` — rejected: `View` carries no such flag and inventing one would be contract drift. Emitting `booking.read` after a write — rejected: wrong sink action plus duplication of the domain's transition audit. |
+| 2026-11-23 | Verification posture: run every AC bar verbatim; report **AC7 BLOCKED** with dependency statuses and **AC11 RED** on pre-existing foreign failures, with no status flip and no AC ticks by the implementer | AC7's registration test would require faking the very TKT-051h identity / TKT-051f audit seams it is meant to gate — fabricating it would violate "never fabricate" — so it is deliberately not written; the bar is run and yields `no tests to run` (zero-match FAIL) and is reported BLOCKED on TKT-051h (`open`) + TKT-051f (`qa`). AC11's scoped suite is RED on three pre-existing unrelated failures (two venue-env-gated composed-search tests and one journey settle-hook test), not on booking-write code; the coverage line is 71.6% total (server 69.4%, booking 75.9%), which meets the ≥60% bar, but the AC stays unticked because the bar's exit is non-zero. Rewriting those foreign tests to force green is out of scope and forbidden. | Writing a fake registration test to make AC7 pass — rejected: fabricates the gated seams. Waiving AC7 — rejected: the ticket says report BLOCKED, never waive. Rewriting the three foreign failures — rejected: another lane's scope and a dishonest green. Ticking any AC at implementation time — rejected: QA owns ticks and no status flip is authorized here. |
 
 ## Acceptance criteria
 
@@ -151,11 +153,89 @@ The responsible agent must record every material decision here WITH its reasonin
 
 ## Verification
 
-Commands run and their evidence (implementer pastes outputs at close):
+Implementer record. Every AC bar was run verbatim; outputs are summarized with
+the exact command, exit code, and the `--- PASS:` evidence the zero-match guard
+requires. Base HEAD at kickoff: `a2fc536a5`. Code landed in `73f7d516` (core)
+and `04c5243d` (gateway). AC ticks and the close verdict remain with QA / team
+lead; this section changes no AC box and no `Status`.
 
 ```
-<command 1>  → <exit 0 + summary>
-<command 2>  → <exit 0 + summary>
+AC1  cd apps/core && go test ./internal/server/ -run 'TestConfirmBooking|TestBookingGRPC.*Confirm' -count=1 -v
+     === RUN   TestConfirmBookingWritePath
+     === RUN   TestConfirmBookingWritePath/happy_path_renders_the_domain_view_through_the_shared_builder
+     === RUN   TestConfirmBookingWritePath/illegal_transition_refusal_folds_through_the_existing_sentinel_map
+     === RUN   TestConfirmBookingWritePath/domain_sentinels_map_to_their_gRPC_codes
+     === RUN   TestConfirmBookingWritePath/domain_sentinels_map_to_their_gRPC_codes/not_found
+     === RUN   TestConfirmBookingWritePath/domain_sentinels_map_to_their_gRPC_codes/forbidden
+     === RUN   TestConfirmBookingWritePath/domain_sentinels_map_to_their_gRPC_codes/unprocessable
+     === RUN   TestConfirmBookingWritePath/domain_sentinels_map_to_their_gRPC_codes/internal
+     === RUN   TestConfirmBookingWritePath/drives_a_real_Service.Confirm_over_an_in-memory_store
+     --- PASS: TestConfirmBookingWritePath (0.00s)
+     PASS  ok  github.com/csprng/core/internal/server  → exit 0, 9 --- PASS: lines (≥3)
+
+AC2  cd apps/core && go test ./internal/server/ -run 'TestRejectBooking|TestBookingGRPC.*Reject' -count=1 -v
+     === RUN   TestRejectBookingWritePath/{happy_path_RELEASED,refund-port-unavailable_refusal,domain_sentinels/{4}}
+     --- PASS: TestRejectBookingWritePath (0.00s)
+     PASS  ok  github.com/csprng/core/internal/server  → exit 0, 8 --- PASS: lines (≥3)
+     (refund-port case uses a real *Service with PutDeposit seeded; refusal is 503 → Unavailable, row stays HELD)
+
+AC3  cd apps/core && go test ./internal/server/ -run 'TestCancelBooking|TestBookingGRPC.*Cancel' -count=1 -v
+     === RUN   TestCancelBookingWritePath/happy_path_builds_the_response_from_the_domain_outcome
+     === RUN   TestCancelBookingWritePath/canceller_is_server-derived_from_the_identity-resolved_caller
+     === RUN   TestCancelBookingWritePath/handler_reads_only_req.BookingId
+     === RUN   TestCancelBookingWritePath/drives_a_real_Service.Cancel_from_PENDING
+     --- PASS: TestCancelBookingWritePath (0.00s)
+     PASS  ok  github.com/csprng/core/internal/server  → exit 0, 5 --- PASS: lines (≥3)
+     (canceller assertion: ServerDerivedCanceller(caller) == "user-alpha" == JWT sub; only booking_id read from the request)
+
+AC4  cd apps/core && go test ./internal/server/ -run 'TestBookingGRPC.*(CrossTenant|Authz|Forbidden)' -count=1 -v
+     === RUN   TestBookingGRPCCrossTenantDenial/{confirm,reject,cancel}
+     --- PASS: TestBookingGRPCCrossTenantDenial (0.00s)
+     PASS  ok  github.com/csprng/core/internal/server  → exit 0, 4 --- PASS: lines (≥1 per RPC)
+     (each asserts codes.PermissionDenied from the Forbidden sentinel fold and that the error message omits the booking id)
+
+AC5  cd apps/core && go test ./internal/server/ -run 'TestBookingGRPC.*(NilSeam|FailClosed|Unavailable)' -count=1 -v
+     === RUN   TestBookingGRPCNilSeamFailClosed/{confirm,reject,cancel} × {nil saga, nil identity, nil read audit, nil write seam}
+     === RUN   TestBookingGRPCNilSeamFailClosed/a_non-writer_read_double_leaves_the_write_seam_nil
+     --- PASS: TestBookingGRPCNilSeamFailClosed (0.00s)
+     PASS  ok  github.com/csprng/core/internal/server  → exit 0, 14 --- PASS: lines (≥1 per RPC); zero domain calls on every refused path
+
+AC6  grep -c 'BookingJourneyService_\(Confirm\|Reject\|Cancel\)Booking_FullMethodName' apps/core/internal/server/jwt_tenant_interceptor.go
+     3  → exit 0
+
+AC7  cd apps/core && go test ./internal/server/ -run 'TestBookingGRPC.*(Registration|Composition)' -count=1 -v
+     testing: warning: no tests to run
+     PASS  ok  github.com/csprng/core/internal/server  [no tests to run]
+     → exit 0 BUT ZERO --- PASS: lines ⇒ FAIL by the binding zero-match guard.
+     BLOCKED ON DEPENDENCY, NOT WAIVED: TKT-051h Status: open; TKT-051f Status: qa
+     (checked at a2fc536a5). No registration test was fabricated against fake
+     051h/051f seams; it lands when both owners close.
+
+AC8  cd apps/gateway && npx jest src/booking/booking-write.controller.spec.ts --runTestsByPath --passWithNoTests=false --verbose
+     PASS gateway src/booking/booking-write.controller.spec.ts
+       BookingController write legs (TKT-051y AC8)
+         ✓ confirmBooking renders the confirm TransitionResponse
+         ✓ rejectBooking renders the reject TransitionResponse
+         ✓ cancelBooking consumes the TransitionResponse and returns 200
+     Test Suites: 1 passed, 1 total · Tests: 3 passed, 3 total → exit 0
+
+AC9  commits=$(git log --format='%H' --grep='Refs: TKT-051y'); test -n "$commits" && test -z "$(printf '%s\n' "$commits" | while read -r sha; do git diff-tree --no-commit-id --name-only -r "$sha"; done | grep -E '^apps/core/(internal/models/|migrations/)')"
+     → exit 0. Seven TKT-051y commits inspected (cut/pre-flight/promotion + 73f7d516 + 04c5243d);
+       landing paths are booking_grpc.go, booking_grpc_write_test.go, booking-write.controller.spec.ts and docs only — no model or migration file.
+
+AC10 cd apps/core && go vet ./internal/server/ ./internal/booking/  → exit 0, no diagnostics
+
+AC11 cd apps/core && go test ./internal/server/ ./internal/booking/ -count=1 -coverprofile=coverage.out && go tool cover -func=coverage.out | tail -1
+     coverage: 69.4% of statements  (internal/server)
+     ok  github.com/csprng/core/internal/booking  75.9% of statements
+     FAIL github.com/csprng/core/internal/server (exit 1) — 3 pre-existing, unrelated failures:
+       --- FAIL: TestComposedSearchDenialWritesOneDenyPathAuditRecord — CSPRNG_RLS_TEST_DATABASE_URL is not set
+       --- FAIL: TestComposedSearchWritesAuditRow — CSPRNG_RLS_TEST_DATABASE_URL is not set
+       --- FAIL: TestNewJourneyServiceSettleTargetsServiceStore — journey settle hook targets wrong store
+     go tool cover -func=coverage.out | tail -1 → total: (statements) 71.6%  (≥60.0% met)
+     coverage.out deleted after reading. No foreign test was rewritten. AC11 stays
+     unticked at implementer stage: the bar's exit is non-zero on foreign failures;
+     the pass-1 "four failures" note below recorded an earlier transient state.
 ```
 
 **Pass-1 review — AC11 environmental RED (recorded 2026-11-23, not an AC result):** the scoped AC11 suite (`cd apps/core && go test ./internal/server/ ./internal/booking/ -count=1 -coverprofile=coverage.out`) is currently RED for reasons outside this ticket: **four pre-existing failures on foreign uncommitted work** plus a **transient `ListByProvider` build break**. These are recorded, not repaired — this text-only pass touches no test and no production file, and no foreign test is rewritten to make AC11 green. At close the implementer re-runs the AC11 bar verbatim on a clean tree (all foreign hunks committed or reverted by their owners) and pastes the fresh output above; AC11 stays unticked until that run shows total coverage ≥60.0%.
@@ -175,6 +255,9 @@ Commands run and their evidence (implementer pastes outputs at close):
 | Date | File | Change | Commit SHA |
 | ---- | ---- | ------ | ---------- |
 | 2026-11-06 | `docs/tickets/TKT-051y-core-booking-write-transport.md` | Draft ticket cut (this file) | — |
+| 2026-11-23 | `apps/core/internal/server/booking_grpc.go` | Three write handlers wired; narrow `bookingWriter` seam + shared caller/response helpers | `73f7d516abbb2bd47be1e21c5fadc8d2d1bc5ffe` |
+| 2026-11-23 | `apps/core/internal/server/booking_grpc_write_test.go` | New adapter tests for AC1–AC5 | `73f7d516abbb2bd47be1e21c5fadc8d2d1bc5ffe` |
+| 2026-11-23 | `apps/gateway/src/booking/booking-write.controller.spec.ts` | New ticket-created AC8 spec | `04c5243d814124445e64727b5b03cbd3a8e5aba6` |
 
 ## Risks / open questions
 
