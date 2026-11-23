@@ -84,7 +84,7 @@ type Record struct {
 	EphemeralConsumerWrappedPrivkeyNonce []byte `bun:"ephemeral_consumer_wrapped_privkey_nonce,nullzero,type:bytea"`
 	CiphertextEphemeral                  []byte `bun:"ciphertext_ephemeral,nullzero,type:bytea"`
 	CiphertextEphemeralNonce             []byte `bun:"ciphertext_ephemeral_nonce,nullzero,type:bytea"`
-	EnvelopeBookingID                   string `bun:"envelope_booking_id,nullzero,type:text"`
+	EnvelopeBookingID                    string `bun:"envelope_booking_id,nullzero,type:text"`
 }
 
 // Transition is a state change request against a row.
@@ -167,6 +167,15 @@ type Store interface {
 	// empty cursor reads from the head. limit is the page size; the
 	// returned next_cursor is empty when the page is exhausted.
 	ListByConsumer(ctx context.Context, kid, consumerID string, cursor string, limit int) ([]Record, string, error)
+
+	// ListByProvider returns one page of a provider's bookings within the
+	// tenant scope, ordered slot_start DESC, id ASC (TKT-307a widening,
+	// 2026-11-23). Independent callers carry the provider booking role
+	// (RoleFromAuthz maps c.independent to provider) and scope by their own
+	// ProviderID inside their own tenant schema. cursor is opaque; an empty
+	// cursor reads from the head; next_cursor is empty when exhausted.
+	// The kid-first signature keeps tenant scope a compile-time obligation.
+	ListByProvider(ctx context.Context, kid, providerID string, cursor string, limit int) ([]Record, string, error)
 
 	// Transition moves a row from t.From to t.To, stamping t.At. It
 	// returns ErrIllegalTransition (with the current row) when the row

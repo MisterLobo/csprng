@@ -65,6 +65,8 @@ type BookingGRPCServer struct {
 	// rolePicker selects the consumer role from the claim's roles.
 	// Multi-role claims are refused (D31a). TKT-051h wires the
 	// production implementation; nil falls back to pickConsumerRole.
+	// The list path uses pickCSideListRole instead: it is the unified
+	// C-side surface and must admit provider and independent too.
 	rolePicker     func([]authz.Role) (booking.Role, bool)
 	workflowClient workflowStarter
 }
@@ -307,10 +309,11 @@ func toProtoBookingView(view booking.View) *bookingv1.BookingView {
 	}
 }
 
-// ListBookings adapts the ListBookings RPC (TKT-307a), following
-// GetBooking's exact order: nil seams → codes.Unavailable;
+// ListBookings adapts the ListBookings RPC (TKT-307a, widened 2026-11-23),
+// following GetBooking's exact order: nil seams → codes.Unavailable;
 // TenantContextFrom → UUID parse → ResolveTenantByID (failure fails
-// closed); role pick via pickConsumerRole (multi-role refused);
+// closed); C-side role pick via pickCSideListRole (one C-side role only;
+// provider and independent resolve to the provider booking role);
 // ResolveIdentity; audit-capability check before the store call;
 // read.List; mapAPIErrorToGRPC on error. One read-audit record per
 // list call (ResourceID "bookings-list"), emitted after a successful
@@ -345,12 +348,16 @@ func (s *BookingGRPCServer) ListBookings(ctx context.Context, req *bookingv1.Lis
 		return nil, status.Error(codes.Unauthenticated, "list bookings: tenant scope resolution failed")
 	}
 
-	role, ok := s.rolePicker(tc.Roles)
+	// One unified list surface serves every C-side actor (2026-11-23
+	// ruling): consumer, provider and independent. The strict picker
+	// resolves a single C-side role — independent maps to the provider
+	// booking role via RoleFromAuthz — and fails closed on an ambiguous
+	// (two distinct C-side roles) or unknown/no-C-side-role claim instead
+	// of resolving by precedence or defaulting to consumer. B-side roles
+	// never decide C-side scope; the service denies them independently.
+	role, ok := pickCSideListRole(tc.Roles)
 	if !ok {
-		role, ok = pickConsumerRole(tc.Roles)
-		if !ok {
-			return nil, status.Error(codes.Unauthenticated, "list bookings: multi-role claim is not permitted")
-		}
+		return nil, status.Error(codes.Unauthenticated, "list bookings: a single C-side role is required")
 	}
 
 	ident, err := s.identity.ResolveIdentity(ctx, resolution.Slug, tc.UserID, role)
@@ -661,6 +668,51 @@ func pickConsumerRole(roles []authz.Role) (bookingconfig.Role, bool) {
 		}
 	}
 	return bookingconfig.RoleConsumer, true
+}
+
+// pickCSideListRole resolves the single C-side role of a claim for the
+// bookings-list read (TKT-307a widening, 2026-11-23 unified-page ruling).
+//
+// C-side roles are c.consumer, c.provider and c.independent. RoleFromAuthz
+// maps c.independent to the provider booking role, so both provider-shaped
+// actors collapse to RoleProvider and resolve their own ProviderID; a
+// consumer resolves to RoleConsumer and its own ConsumerID. Non-bookable
+// and B-side authz roles (b1 platform admin, b2 org member/admin, unknown
+// roles) do not decide C-side scope and are ignored here — the service
+// still denies a B-side role if one is ever passed to it.
+//
+// The picker is strict in both directions: two DISTINCT C-side roles are
+// ambiguous (no precedence pick — the caller would have two own-data
+// scopes), and no C-side role at all is refuse-by-default (never a zero
+// value or a default consumer). provider+independent is a single distinct
+// role (RoleProvider) with a single scope, so it is not ambiguous.
+func pickCSideListRole(roles []authz.Role) (booking.Role, bool) {
+	var consumer, provider bool
+	for _, r := range roles {
+		bc, ok := bookingconfig.RoleFromAuthz(r)
+		if !ok || !bc.IsValid() {
+			continue
+		}
+		switch bc {
+		case booking.RoleConsumer:
+			consumer = true
+		case booking.RoleProvider:
+			provider = true
+		default:
+			continue // B-side booking roles are out of C-side scope.
+		}
+		if consumer && provider {
+			return "", false
+		}
+	}
+	switch {
+	case consumer && !provider:
+		return booking.RoleConsumer, true
+	case provider && !consumer:
+		return booking.RoleProvider, true
+	default:
+		return "", false
+	}
 }
 
 func adaptWorkflowClient(c client.Client) workflowStarter {

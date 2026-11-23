@@ -78,8 +78,10 @@ func TestList_RoleDenied(t *testing.T) {
 	f := newFixture(t)
 	seedListRow(f, "bk-list-a1", fixtureKid, fixtureConsumer, fixtureNow.Add(48*time.Hour))
 
+	// TKT-307a widening 2026-11-23: provider (and independent, which carries
+	// the provider booking role) is now a C-side list actor and is proved on
+	// the allowed path in list_cside_test.go. Only B-side roles stay denied.
 	for name, caller := range map[string]Caller{
-		"provider":       providerCaller(),
 		"org admin":      {Authenticated: true, Role: RoleOrgAdmin, UserID: "sub-org", Kid: fixtureKid, OrgID: fixtureOrg},
 		"platform admin": {Authenticated: true, Role: RolePlatformAdmin, UserID: "sub-plat", Kid: fixtureKid},
 	} {
