@@ -111,11 +111,77 @@ Local tools `kubectl` and `tilt` are present on the host (verified 2026-11-23). 
 
 ## Verification
 
-Commands run and their evidence (implementer pastes outputs at close):
+Implementer run — all 12 AC bars executed exactly as pinned, static/offline only (no cluster, no `kubectl apply`, no Tilt, no `setup-local.sh` invocation beyond the AC4 `--help` path). Final run at the staged-state (AC12 green once all three deliverables are in the index; committed as `da2dc7c54`):
 
 ```
-<command>  → <exit 0 + summary>
+=== AC1 ===
+$ bash -n infrastructure/scripts/setup-local.sh
+exit: 0 (expected: 0)
+output: (empty)
+
+=== AC2 ===
+$ grep -Fq -- '--staging)' infrastructure/scripts/setup-local.sh
+exit: 0 (expected: 0)
+output: (empty)
+
+=== AC3 ===
+$ grep -Fq 'TILT_MODE="staging"' infrastructure/scripts/setup-local.sh
+exit: 0 (expected: 0)
+output: (empty)
+
+=== AC4 ===
+$ test "$(bash infrastructure/scripts/setup-local.sh --help | grep -c -- "--staging")" -ge 1
+exit: 0 (expected: 0)
+output: (empty)
+
+=== AC5 ===
+$ grep -Fq 'Error: --staging and --infra-only are mutually exclusive' infrastructure/scripts/setup-local.sh
+exit: 0 (expected: 0)
+output: (empty)
+
+=== AC6 ===
+$ grep -Fq "mode = cfg.get('mode', 'fullstack')" Tiltfile
+exit: 0 (expected: 0)
+output: (empty)
+
+=== AC7 ===
+$ grep -Fq "('fullstack', 'infra-only', 'staging')" Tiltfile
+exit: 0 (expected: 0)
+output: (empty)
+
+=== AC8 ===
+$ grep -Fq "kustomize('infrastructure/kustomize/overlays/staging')" Tiltfile
+exit: 0 (expected: 0)
+output: (empty)
+
+=== AC9 ===
+$ test "$(awk '/# STAGING MODE RESOURCES/,/^$/' Tiltfile | grep -c 'k8s_resource(')" -eq 5
+exit: 0 (expected: 0)
+output: (empty)
+
+=== AC10 ===
+$ grep -Fq 'includeSelectors: false' infrastructure/kustomize/overlays/staging/kustomization.yaml
+exit: 0 (expected: 0)
+output: (empty)
+
+=== AC11 ===
+$ grep -riE 'password:|token:|secret:' infrastructure/kustomize/overlays/staging/kustomization.yaml Tiltfile infrastructure/scripts/setup-local.sh
+exit: 1 (expected: 1 — no match is the required result)
+output: (empty)
+
+=== AC12 ===
+$ test "$(git ls-files -- Tiltfile infrastructure/scripts/setup-local.sh infrastructure/kustomize/overlays/staging/kustomization.yaml | wc -l)" -eq 3
+exit: 0 (expected: 0)
+output: (empty)
 ```
+
+Supporting detail (read-only):
+- AC4 matched three help lines: `Usage: ... [--infra-only] [--staging] [--recreate]`, `  --staging`, and the `sudo ... --staging  # staging on the local cluster` example.
+- AC9 awk range resolved to the marker plus the five consecutive calls `gateway`, `core`, `signal`, `ai`, `ops` (count 5, no loop).
+- Extra offline sanity check: `python3 -c "compile(open('Tiltfile').read(),'Tiltfile','exec')"` → exit 0, `Tiltfile parses OK` (syntax parse only, no execution).
+- Pre-commit observation: AC12 exited 1 while the staging overlay was untracked; it turned green after the explicit `git add` of the three paths and stayed green after commit (as the ticket's committed-state bar predicts).
+- No secret/credential/token/password string introduced in any of the three files (AC11 no-match).
+- Commit gate output at landing: atomic-commit gate `PASS staged=3 roots=(top-level files)|infrastructure dirty=349`; doc-integrity `REGRESSION=0` / `VERDICT: PASS`; session stamp order + future gates `PASS`.
 
 ## Audit (QA result + close-out)
 
@@ -131,9 +197,9 @@ Commands run and their evidence (implementer pastes outputs at close):
 
 | File | Date | Commit |
 | ---- | ---- | ------ |
-| Tiltfile | <YYYY-MM-DD> | <short SHA> |
-| infrastructure/scripts/setup-local.sh | <YYYY-MM-DD> | <short SHA> |
-| infrastructure/kustomize/overlays/staging/kustomization.yaml | <YYYY-MM-DD> | <short SHA> |
+| Tiltfile | 2026-11-23 | da2dc7c54 |
+| infrastructure/scripts/setup-local.sh | 2026-11-23 | da2dc7c54 |
+| infrastructure/kustomize/overlays/staging/kustomization.yaml | 2026-11-23 | da2dc7c54 |
 
 ## Risks / open questions
 
