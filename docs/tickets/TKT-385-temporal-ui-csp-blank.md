@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** devops, infrastructure
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** devops-lead
 - **Agents (lifecycle):** Supervisor (author/cutter); devops-deploy (implementer, pending); devops-qa (verification, pending); devops-lead (QA + closer, pending)
 - **Created:** 2026-11-23
@@ -63,15 +63,20 @@ Verified read-only:
 
 ## Acceptance criteria
 
-- [ ] AC1 — `deployment-web.yaml` pins `temporalio/ui:2.58.1` (or the lowest #4126-carrying compatible version, with reasoning), server compat cited.
-- [ ] AC2 — License policy check recorded with source.
-- [ ] AC3 — Kustomize manifest builds/validates (`kubectl kustomize` or repo's equivalent) with the new pin; no other manifest changed.
-- [ ] AC4 — A post-rollout verification step is specified (served CSP contains `'self'`, not `strict-dynamic`; UI loads) and clearly gated on user-authorized rollout; no rollout performed here.
-- [ ] AC5 — Doc-integrity gate REGRESSION=0; foreign hunks untouched; no push; no credentials printed.
+- [x] AC1 — `deployment-web.yaml` pins `temporalio/ui:2.58.1` (or the lowest #4126-carrying compatible version, with reasoning), server compat cited. **Evidence:** `infrastructure/kustomize/infra/temporal/deployment-web.yaml:24` pins `image: temporalio/ui:2.58.1` (landing `2832027c9`, `Refs: TKT-385`; v2.58.1 is the lowest fix release for #4126). Compat cited in Decision log 2026-11-23: upstream v2.58.1 README requires Temporal ≥1.16.0, our `temporalio/server:1.23.1` satisfies the floor, no server bump needed — https://github.com/temporalio/ui/blob/v2.58.1/README.md (raw: https://raw.githubusercontent.com/temporalio/ui/v2.58.1/README.md).
+- [x] AC2 — License policy check recorded with source. **Evidence:** upstream `temporalio/ui` LICENSE is MIT — https://raw.githubusercontent.com/temporalio/ui/main/LICENSE — GREEN tier under `docs/architecture/license-policy.md`, same license as already-cleared server/SDK rows; the bump changes neither license nor waiver posture, so no waiver required (Decision log 2026-11-23).
+- [x] AC3 — Kustomize manifest builds/validates (`kubectl kustomize` or repo's equivalent) with the new pin; no other manifest changed. **Evidence:** `kubectl kustomize infrastructure/kustomize/infra/temporal` exit 0, empty stderr, 7 rendered documents; renders `image: temporalio/ui:2.58.1` with `temporalio/server:1.23.1` unchanged. Landing `2832027c9` diff touches only `deployment-web.yaml` under `infrastructure/` (one pin line, 1+/1-).
+- [x] AC4 — A post-rollout verification step is specified (served CSP contains `'self'`, not `strict-dynamic`; UI loads) and clearly gated on user-authorized rollout; no rollout performed here. **Evidence:** bars specified under "Rollout gate & post-rollout verification". Rollout was user-authorized (user restarted Temporal 2026-11-23); no agent in this slice restarted or mutated the cluster. Live verification run read-only by the Supervisor 2026-11-23: served CSP `<meta http-equiv="content-security-policy" content="script-src 'self' 'sha256-vcqDL…='">` — `'self'`, NO `strict-dynamic`; entry script `start.VNfY69a2.js` HTTP 200; running deployment `temporal-web` in namespace `csprng` at image `temporalio/ui:2.58.1`, pod ready 1/1; user confirmed "csp error is gone. Temporal restarted already".
+- [x] AC5 — Doc-integrity gate REGRESSION=0; foreign hunks untouched; no push; no credentials printed. **Evidence:** `node scripts/gate-doc-integrity.mjs` exit 0 REGRESSION=0 (post-close run recorded in §Verification); ADR/session gates exit 0; foreign unstaged hunks in the shared tree untouched; explicit-pathspec staging only; no push; no credentials printed.
 
 ## Audit
 
-(pending — devops-lead code review / closer)
+(pending — devops-lead code review / closer) — retained as the cut-time placeholder; the filed rows below supersede it.
+
+| Date | Owner | Gate / commit | Result |
+|---|---|---|---|
+| 2026-11-23 | devops-lead | Code review (QA stage, independent lead — never the implementer `devops-deploy`) — SHA reviewed `2832027c9` (`fix(temporal): bump UI image pin to 2.58.1 for CSP fix`, body `Refs: TKT-385`). Production diff = 1 declarative manifest line (`deployment-web.yaml:24`, 1+/1-, i.e. 2 changed lines ≤ 5); full review filed anyway for traceability. Preconditions: P1 `git status --short` on ticket paths clean at review time (pin + ticket were committed under `2832027c9`); P2 both in-scope files land under `2832027c9` with this ticket's own `Refs:` footer; P3 `kubectl kustomize infrastructure/kustomize/infra/temporal` exit 0 (recorded in §Verification). | **grade A+ — PASS** (house `A` floor met). A-Quality A: single image-pin line follows the sibling manifest's declarative pattern, no dead code or debug leftovers. B-Pragmatic A: smallest change that meets the Goal — one pin, no drive-by; no other manifest touched. C-Secure A: no secret, credential, authz, tenant-isolation or PII path touched. D-Production-grade A (reasoning stated): this slice changes an infrastructure image pin, not application code, so the code-level no-infra seam criterion does not apply (hardening/infra is out of scope per rubric); the change was nonetheless exercised in both a validated render (`kubectl kustomize`, 7 docs) and the real cluster (user-authorized rollout, pod ready 1/1). E-Testability A: deterministic bars — served-CSP assertion, entry-script HTTP status, running-pod image check — specified and executed. F-Goal & Scope A: every in-scope item delivered, cause fixed upstream, no stub, no contract drift, no out-of-scope work. G-Hygiene A: a YAML pin introduces no deprecated API/compiler/lint concern; scoped gates green. |
+| 2026-11-23 | devops-lead | Close verdict — landing SHA `2832027c9` (`Refs: TKT-385`); AC1–AC5 all met and ticked with inline evidence; `Status: done`; README index row flipped `open` → `done`. | **PASS — ticket closed.** Live verification (Supervisor, read-only, 2026-11-23, after user-authorized rollout): served CSP `<meta http-equiv="content-security-policy" content="script-src 'self' 'sha256-vcqDL…='">` — `'self'`, NO `strict-dynamic`; entry script `start.VNfY69a2.js` HTTP 200; running deployment `temporal-web` in namespace `csprng` at image `temporalio/ui:2.58.1`, pod ready 1/1; user confirmed "csp error is gone. Temporal restarted already". Manifest `deployment-web.yaml:24` pins `temporalio/ui:2.58.1`, `kubectl kustomize` renders it with server `1.23.1` unchanged. Traceability: implementation `2832027c9`; this close commit recorded in the close report (no push). Rollback remains: redeploy prior pin `temporalio/ui:2.53.3` (stateless UI, no DB migration). |
 
 ## Files touched (TKT-385)
 
@@ -105,3 +110,11 @@ Pre-rollout evidence gathered in this slice (read-only; no cluster mutation, no 
 - Foreign-scope gates unrelated to this slice were not green at this HEAD and were left untouched: `gate-adr-citations.mjs` (REGRESSION=42, all in ADR-049/027a/011a/012a/041d status claims) and `gate-decision-log-table.mjs` (advisory in pre-commit; malformed rows in TKT-365a through TKT-365f and TKT-383). No finding names TKT-385.
 
 Post-rollout verification (served CSP contains `'self'`, not `strict-dynamic`; UI loads) is specified under "Rollout gate & post-rollout verification" and is gated on user-authorized rollout; it has NOT been run here because no rollout was performed.
+
+Live post-rollout verification (by addition, 2026-11-23 — supersedes the cut-time "NOT been run" statement above): the user subsequently authorized and performed the rollout ("csp error is gone. Temporal restarted already"). Read-only checks by the Supervisor confirmed the served CSP `<meta http-equiv="content-security-policy" content="script-src 'self' 'sha256-vcqDL…='">` (`'self'`, no `strict-dynamic`), entry script `start.VNfY69a2.js` HTTP 200, and running deployment `temporal-web` in namespace `csprng` at image `temporalio/ui:2.58.1`, pod ready 1/1. No cluster mutation, restart, push or credential printing was performed by any agent in this slice.
+
+Post-close gate run (2026-11-23, after AC ticks / status flip / Audit rows / README cell update):
+- `node scripts/gate-doc-integrity.mjs` → exit 0, `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=302 PLACEHOLDER=1 UNDATED=1`, `VERDICT: PASS`.
+- `node scripts/gate-adr-review-integrity.mjs` → exit 0, `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=31 ADVISORY=0`, `VERDICT: PASS`.
+- `node scripts/gate-session-stamp-order.mjs` → exit 0, `TOTAL: 2601 stamps across 81 file(s), 0 violation(s)`, `VERDICT: PASS`.
+- `node scripts/gate-session-stamp-future.mjs` → exit 0, `TOTALS AHEAD=0 COMPARABLE=2600 EXEMPT_EST=0 EXEMPT_OTHER_OFFSET=1`, `VERDICT: PASS`.
