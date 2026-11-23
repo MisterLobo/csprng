@@ -113,7 +113,7 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | [ADR-018a-search-enrichment-placement](ADR-018a-search-enrichment-placement.md) | Search enrichment placement — R sits out the v1 request path | architecture, backend, security, database | accepted |
 | [ADR-018b-discovery-pipeline-topology-reorder](ADR-018b-discovery-pipeline-topology-reorder.md) | Discovery pipeline topology reorder — NGPN (authz-first gate …) | architecture, backend, security, database | accepted |
 | [ADR-019-server-semantic-retrieval](ADR-019-server-semantic-retrieval.md) | Server-Side Semantic Retrieval (pgvector ANN, embedding model, index construction …) | architecture, backend, security | accepted |
-| [ADR-020-client-side-stt-wasm-parser](ADR-020-client-side-stt-wasm-parser.md) | Client-Side STT as WASM Parser Input | architecture, frontend, security | draft |
+| [ADR-020-client-side-stt-wasm-parser](ADR-020-client-side-stt-wasm-parser.md) | Client-Side STT as WASM Parser Input | architecture, frontend, security | reviewed |
 | [ADR-021-encrypted-query-transport](ADR-021-encrypted-query-transport.md) | Encrypted Query Text Transport via Ephemeral DHKE | architecture, backend, security, crypto | draft |
 | [ADR-022-webrtc-sfu-signaling](ADR-022-webrtc-sfu-signaling.md) | WebRTC SFU + Signaling Architecture (mediasoup-rust, coturn, co-located socket.io …) | architecture, backend, security | accepted |
 | [ADR-022a-rtc-control-plane](ADR-022a-rtc-control-plane.md) | RTC control plane — socket.io signaling owns room lifecycle and TURN minting | architecture, backend, security | reviewed |
