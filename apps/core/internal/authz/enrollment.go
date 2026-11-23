@@ -1446,29 +1446,15 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 	}
 
 	// ---- 6/7. The tenant ceremony. ----
-	// The tenant-local id is DERIVED deterministically so a retry
-	// converges and one human holds exactly one identity per tenant;
-	// the login identifier is FRESH per ceremony so two tenancies of
-	// the same human share nothing at all (ADR-025:29, :67 — verifier
-	// rows are populated only by fresh per-tenant ceremonies).
-	//
-	// TKT-396: for the auto-released independent/provider audience the
-	// deterministic id is the auto-release derivation — the same
-	// (tenant, blind tag) inputs the release sealed at intake and the
-	// JWT `sub` it minted — so the ceremony converges onto the existing
-	// users/membership row instead of writing a second user. The tag is
-	// the server-derived blind index from step 5b (never a plaintext
-	// address, R4); the consumer and org branches keep the anchor-
-	// derived DeriveTenantUserID byte-for-byte (R2).
-	var tenantUserID uuid.UUID
-	if req.Audience == AudienceIndependent && blindTag != "" {
-		tenantUserID = DeriveAutoReleaseUserID(ch.TenantID.String(), blindTag)
-	} else {
-		var err error
-		tenantUserID, err = DeriveTenantUserID(uid, ch)
-		if err != nil {
-			return nil, err
-		}
+	// The tenant-local id is DERIVED from (anchor id, channel) so a
+	// retry converges and one human holds exactly one identity per
+	// tenant; the login identifier is FRESH per ceremony so two
+	// tenancies of the same human share nothing at all (ADR-025:29,
+	// :67 — verifier rows are populated only by fresh per-tenant
+	// ceremonies).
+	tenantUserID, err := DeriveTenantUserID(uid, ch)
+	if err != nil {
+		return nil, err
 	}
 	loginID, err := NewTenantLoginID()
 	if err != nil {

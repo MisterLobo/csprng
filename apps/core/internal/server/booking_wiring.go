@@ -10,6 +10,7 @@ import (
 	"github.com/csprng/core/internal/availability"
 	"github.com/csprng/core/internal/booking"
 	"github.com/csprng/core/internal/models"
+	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 	"go.uber.org/zap"
 )
@@ -36,25 +37,27 @@ func quoteIdentSafe(s string) string {
 	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
 }
 
-// ResolveIdentity resolves (kid, sub, role) → CallerIdentity by looking
-// up the caller's user_id in the tenant's ident table. For consumer role
-// the user_id IS the consumer identity on the booking row: bookings.consumer_id
-// is an opaque TEXT with no FK to consumers.id — the ident.user_id is the
-// server-derived actor (ADR-025:159-162 confirms no stored join exists,
-// and client-side resolution by the authenticated sub is the contract).
+// ResolveIdentity resolves (kid, sub, role) → CallerIdentity. Scope
+// resolution (kid → tenant schema) is shared by every role; the caller's
+// already-authenticated role then selects which tenant-schema lookup runs,
+// BEFORE any ident query (TKT-396).
 //
-// Subject shape (TKT-301): the `sub` argument is the JWT's `sub` claim,
-// which on the tenant-channel path the mint stamps as ident.user_id
-// (signal_envelope.go:317 — "the minted token carries the tenant-local
-// identity id as its sub"): a v5 UUID over the anchor id + channel scope.
-// It is NEVER ident.sub — that column holds the enrollment-minted opaque
-// login identifier (NewTenantLoginID), which appears in the token under
-// no name — so the lookup must grip user_id (UNIQUE per migration 000025),
-// the same key class the authz store's selectTenantIdentByUserSQL uses.
-// Provider and org roles are not yet wired: there is no stored join from
-// users.id to providers.id (the providers table carries no user_id column).
-// TKT-070 Phase 2 owns that mapping; for now a provider/org caller fails
-// closed with an error rather than guessing. ADR-039 D25b.
+//   - RoleConsumer: the JWT `sub` is the tenant-local ident.user_id — the
+//     v5 UUID over the anchor id + channel scope the mint stamps as `sub`
+//     (signal_envelope.go:317). bookings.consumer_id is opaque TEXT with no
+//     FK to consumers.id, so ident.user_id (UNIQUE per migration 000025) is
+//     the consumer identity on the booking row; ident.sub holds the
+//     enrollment-minted opaque login identifier (NewTenantLoginID) and is
+//     never the JWT sub. ADR-025:159-162.
+//   - RoleProvider: the JWT `sub` is the tenant users-row id carried in
+//     providers.user_id. The provider id is read from the tenant providers
+//     table via `SELECT id FROM providers WHERE user_id = ?` inside the
+//     same tenant transaction; no ident row is read or written (TKT-396).
+//   - RoleOrgAdmin / unsupported: no stored tenant org join exists, so
+//     these fail closed rather than guessing an identity. ADR-039 D25b.
+//
+// The role and sub are server-bound (authenticated JWT claims) — no
+// request-supplied role or id reaches any query. TKT-301, TKT-396.
 func (r *bookingIdentityResolver) ResolveIdentity(ctx context.Context, kid, sub string, role booking.Role) (booking.CallerIdentity, error) {
 	if r == nil {
 		return booking.CallerIdentity{}, fmt.Errorf("booking: identity resolver not configured")
@@ -71,26 +74,39 @@ func (r *bookingIdentityResolver) ResolveIdentity(ctx context.Context, kid, sub 
 		return booking.CallerIdentity{}, fmt.Errorf("booking: resolved tenant scope carries no schema name")
 	}
 
-	var ti models.TenantIdent
-	err = r.db.RunInTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead}, func(ctx context.Context, tx bun.Tx) error {
-		_, e := tx.ExecContext(ctx, fmt.Sprintf("SET LOCAL search_path TO %s", quoteIdentSafe(scope.SchemaName)))
-		if e != nil {
-			return e
-		}
-		return tx.NewSelect().Model(&ti).Where("user_id = ?", sub).Scan(ctx)
-	})
-	if err != nil {
-		logBookingFailure("booking.ResolveIdentity.ident", classifyBookingCause(err), sub)
-		return booking.CallerIdentity{}, fmt.Errorf("booking: resolve identity for sub %q: %w", sub, err)
-	}
-
+	// TKT-396: branch on the authenticated role BEFORE any ident query so a
+	// provider caller resolves from its tenant providers grant, not from an
+	// ident row it does not have. Consumer's ident select and result stay
+	// byte-identical; org/unsupported keep their fail-closed errors.
 	switch role {
 	case booking.RoleConsumer:
+		var ti models.TenantIdent
+		err = r.db.RunInTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead}, func(ctx context.Context, tx bun.Tx) error {
+			_, e := tx.ExecContext(ctx, fmt.Sprintf("SET LOCAL search_path TO %s", quoteIdentSafe(scope.SchemaName)))
+			if e != nil {
+				return e
+			}
+			return tx.NewSelect().Model(&ti).Where("user_id = ?", sub).Scan(ctx)
+		})
+		if err != nil {
+			logBookingFailure("booking.ResolveIdentity.ident", classifyBookingCause(err), sub)
+			return booking.CallerIdentity{}, fmt.Errorf("booking: resolve identity for sub %q: %w", sub, err)
+		}
 		return booking.CallerIdentity{ConsumerID: ti.UserID.String()}, nil
 	case booking.RoleProvider:
-		// No stored join from users.id to providers.id
-		// (tenant_identity.go:159-162). TKT-070 Phase 2.
-		return booking.CallerIdentity{}, fmt.Errorf("booking: provider identity resolution not wired")
+		var providerID uuid.UUID
+		err = r.db.RunInTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead}, func(ctx context.Context, tx bun.Tx) error {
+			_, e := tx.ExecContext(ctx, fmt.Sprintf("SET LOCAL search_path TO %s", quoteIdentSafe(scope.SchemaName)))
+			if e != nil {
+				return e
+			}
+			return tx.NewRaw("SELECT id FROM providers WHERE user_id = ?", sub).Scan(ctx, &providerID)
+		})
+		if err != nil {
+			logBookingFailure("booking.ResolveIdentity.provider", classifyBookingCause(err), sub)
+			return booking.CallerIdentity{}, fmt.Errorf("booking: resolve provider identity for sub %q: %w", sub, err)
+		}
+		return booking.CallerIdentity{ProviderID: providerID.String()}, nil
 	case booking.RoleOrgAdmin:
 		return booking.CallerIdentity{}, fmt.Errorf("booking: org admin identity resolution not wired")
 	default:
