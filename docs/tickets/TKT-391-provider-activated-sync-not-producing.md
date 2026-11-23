@@ -1,0 +1,83 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: TKT-391 — SaaS onboarding leg: no provider graph schema/embeddings — root cause found (consumer leg skip)
+
+- **Type:** bugfix
+- **Priority:** P1
+- **Tags:** backend, search, devops
+- **Status:** draft
+- **Responsible agent:** backend-lead (ruling + dispatch)
+- **Agents (lifecycle):** project-manager (author/cutter); (pending) backend-dev; (pending) QA/closer
+- **Created:** 2026-11-23
+- **Linked sessions:** `docs/sessions/2026-11-23.md`
+
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+## Goal
+
+Find and fix why the SaaS tenant onboarding leg produced no graph schema for the tenant and no embeddings for enrolled providers. Root cause is identified below; the fix scope needs a ruling.
+
+## Background / context
+
+User report (2026-11-23): "the SaaS tenant onboarding leg did not generate graph schema for tenant. providers enrolled also did not generate embeddings. find out why."
+
+Verified READ-ONLY against the live durable DB (`localhost:5432`, `csprng`), no mutation, no credentials printed:
+- Only tenant is `ggwp` / schema `tenant_ggwp`, `status=active`. One provider `4ee4ce3a-…510a`, `status=active`.
+- `tenant_ggwp.provider_embeddings` = **0 rows**.
+- `tenant_ggwp.provider_activation_outbox` = **1 row**, `processed=t`, `attempts=0`, `last_error=''`, `dead_letter=f`, created 15:37:01, processed 15:37:44 (2026-11-22) — i.e. the RELAY published it (processed is set on JetStream PubAck, `nats.go:189-197`), but `attempts=0`/no error/dead-letter means the CONSUMER never recorded a failure nor a dead-letter.
+- AGE graph `graph_tenant_ggwp` **exists** with labels `Consumer/Provider/Booking/Session/Preference/Org` + edges `BOOKED/PROVIDED/…` — so `CreateGraph + EnsureSchema` DID run for this tenant (my initial "no graph" read was a mis-join, corrected).
+- Graph *vertex* for this provider not directly confirmed (AGE `agtype` type is not in the default search_path from a plain psql session; AGE extension is installed).
+- NATS port 4222 listening; embedding service port **50053** listening (`cfg.AIGRPCURL` default `localhost:50053`); AGE extension installed.
+
+## Root cause (mechanism — verified in code)
+
+Both artifacts are produced by the **`provider.activated` NATS consumer** (`apps/core/internal/server/provider_activated.go:91`, started at `server.go:1897`), not by the onboarding request path. The request path only writes `provider_activation_outbox` (`auto_release.go:116`, re-armed on profile save `profile_carrier.go:206`). The consumer runs `providersync.SyncProvider` (`nats.go:397`) which runs two legs:
+
+1. **Embedding leg** (`syncer.go:165`): **fail-open skip-and-log** in two cases — `deps.Generator == nil` ("embedding service not configured") or any generic `Generate` error (connection refused to P, empty/oversized/wrong-dimension result → `syncer.go:170-178` logs "skipped" and returns **nil**). Only `ErrEmbeddingAuth` returns an error that triggers retry. So if the embedding service at `localhost:50053` was unreachable at consume time, or the G→P token mint was unusable at boot (`provider_activated.go:145-155` leaves `generator=nil` with a warn), the embedding leg silently skips, `SyncProvider` continues, and the message is ACKed (`nats.go:399-400`). No outbox error, no dead-letter, no retry — embeddings stay 0 forever.
+2. **Graph leg** (`syncer.go:129-137`): `AgeChecker.CheckAge` error → "AGE unavailable" → skip; `PrepareGraph` (`nats.go:388`, CreateGraph+EnsureSchema) AGE-unavailable is also skip-and-log. The schema existing here means prep ran, but the **per-provider vertex insert** (`syncer.go:202`, `InsertVertex`) only happens if the graph leg ran for that message.
+
+The outbox row shape (`processed=t, attempts=0, last_error=''`) is the signature of **publish-and-ACK with a skipped leg**, not a failed leg (failures call `settleError` → `RecordFailure`/dead-letter, `nats.go:409+`). The fail-open design means "no embeddings / no vertex" is indistinguishable from success at the outbox level.
+
+## Contributing factors / open questions (not yet ruled)
+- Whether the embedding skip was (a) `generator=nil` at boot (token mint failure) vs (b) generic `Generate` error at consume time — needs the server startup/consume logs, not in-repo.
+- Whether the provider vertex was inserted (schema exists ≠ vertex) — needs an AGE query with `agtype` on the search_path.
+- Whether the message was consumed at all, or only published (processed=t is relay-set) — needs JetStream consumer state (`provider-activated-core` durable) / consumer logs.
+- Fix options: make embedding failures non-fail-open (return error → retry/dead-letter so a skip is visible), add a stale-outbox/embedding reconciliation sweep, or pin an "embedding required before walk completion" gate. Product ruling needed.
+
+## Scope
+
+- In scope: diagnose why the SaaS onboarding leg produced no tenant graph schema and no provider embeddings; record the root cause with executed evidence; propose fix postures.
+- Out of scope: changing the fail-open skip design without a ruling; mutating the live DB; service restart; touching the provider.activated outbox/consumer code until the fix posture is ruled.
+
+## Implementation details
+
+The eventual fix (post-ruling) will land in the `provider.activated` consumer path: `apps/core/internal/providersync/{nats.go,syncer.go,embedding_grpc.go}` and `apps/core/internal/server/provider_activated.go`. The skip branches this ticket identifies are `syncer.go:165-178` (nil generator / generic Generate error → skip-and-log nil) and `nats.go:388-395` (AGE-unavailable graph-prep skip). No code is committed in this diagnosis cut.
+
+## Verification
+
+Read-only evidence (2026-11-23, durable 5432, credentials redacted): `tenant_ggwp.provider_embeddings` = 0; `provider_activation_outbox` = 1 row `processed=t, attempts=0, last_error='', dead_letter=f`; AGE graph `graph_tenant_ggwp` with Provider/Booking/etc. labels exists. Code proof: `nats.go:189-197` relay sets processed on PubAck; `nats.go:397-405` consumer ACKs on `SyncProvider == nil`; `syncer.go:165-178` generic Generate error returns nil (skip); `provider_activated.go:145-155` nil generator on token-mint failure. Exact skip branch (generator-nil vs generate-error vs never-consumed) needs operator logs / JetStream state (AC1).
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning |
+|---|---|---|
+| 2026-11-23 | Cut as a draft bugfix; root cause recorded, no code changed | The user asked to "find out why" — the diagnosis is the deliverable; the fix shape (fail-open vs reconciliation vs completion gate) is a product/backend ruling, not a speculative edit. |
+
+## Acceptance criteria
+
+- [ ] AC1 — Confirm which skip fired (generator nil vs Generate error vs message never consumed) with evidence (logs/JetStream state).
+- [ ] AC2 — Ruling on fix posture (retry-on-skip / reconciliation sweep / completion gate).
+- [ ] AC3 — Fix lands with a hermetic fixture reproducing the skip and proving embeddings/vertex are produced (or visibly dead-lettered).
+- [ ] AC4 — Live re-run on scratch venue proves the enrolled provider gets an embedding + graph vertex.
+- [ ] AC5 — QA ladder green; close cites SHAs.
+
+## Audit
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-11-23 | Supervisor (author/cutter) | Cut + ticket-uniqueness + doc-integrity | Draft cut with root-cause finding; no implementation, no QA gate run yet. |
+
+## Risks / open questions
+
+- The fail-open skip is by design (TKT-340/331q) — changing it affects composed search posture; needs product sign-off.
+- No in-repo server logs from the live run; diagnosis of the exact skip branch may require the operator's logs.
