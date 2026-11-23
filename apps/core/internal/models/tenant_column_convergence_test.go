@@ -426,3 +426,68 @@ func TestT262NeedsColumnConvergenceProbe(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, needs, "restored shape must probe clean")
 }
+
+// TestT262ConvergenceProvidersSessionPrice is the TKT-293k AC4 proof: an
+// existing tenant schema born before the price column gains it through the
+// landed TKT-262 model-driven pass — ZERO new convergence code. The test
+// creates the providers table from the LIVE model (which now carries the
+// column), seeds a pre-existing row, ages the schema by dropping only this
+// column, then proves the pass restores it with the model's exact shape
+// (INTEGER, nullable, no default) and preserves the row as NULL/unset.
+func TestT262ConvergenceProvidersSessionPrice(t *testing.T) {
+	ctx := context.Background()
+	pingT262Venue(t, ctx)
+	admin := openT262Admin(t)
+
+	slug := t262ScratchSlug(t)
+	schema, err := SchemaName(slug)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = admin.ExecContext(context.Background(), "DROP SCHEMA IF EXISTS "+quoteIdent(schema)+" CASCADE")
+	})
+	_, err = admin.ExecContext(ctx, "CREATE SCHEMA "+quoteIdent(schema))
+	require.NoError(t, err)
+	quoted := quoteIdent(schema)
+
+	_, err = admin.NewCreateTable().Model((*Provider)(nil)).
+		ModelTableExpr(quoted + `."providers"`).IfNotExists().Exec(ctx)
+	require.NoError(t, err, "providers table renders from the live model")
+
+	providerID := uuid.New()
+	_, err = admin.ExecContext(ctx, `INSERT INTO `+quoted+`."providers"
+		(id, slug, display_name, status) VALUES (?, 'p_price_aged', 'aged provider', 'active')`, providerID)
+	require.NoError(t, err)
+
+	// Simulate a schema provisioned before TKT-293k: it has every model
+	// column except session_price_minor.
+	_, err = admin.ExecContext(ctx, `ALTER TABLE `+quoted+`."providers" DROP COLUMN "session_price_minor"`)
+	require.NoError(t, err)
+
+	needs, err := TenantSchemaNeedsColumnConvergence(ctx, admin, schema)
+	require.NoError(t, err)
+	require.True(t, needs, "aged providers schema must probe as needing column convergence")
+
+	// The landed pass is the entire convergence mechanism — no new code.
+	require.NoError(t, EnsureTenantColumns(ctx, admin, slug))
+
+	var dataType, nullable, def string
+	require.NoError(t, admin.QueryRowContext(ctx,
+		`SELECT data_type, is_nullable, COALESCE(column_default, '')
+		 FROM information_schema.columns
+		 WHERE table_schema = ? AND table_name = 'providers' AND column_name = 'session_price_minor'`,
+		schema).Scan(&dataType, &nullable, &def))
+	require.Equal(t, "integer", dataType, "converged column must land in its model type")
+	require.Equal(t, "YES", nullable, "unset must be representable as NULL")
+	require.Empty(t, def, "no fabricated zero default (TKT-208b nullzero lesson)")
+
+	needs, err = TenantSchemaNeedsColumnConvergence(ctx, admin, schema)
+	require.NoError(t, err)
+	require.False(t, needs, "converged schema must probe clean")
+
+	// Pre-existing row survived, and the new column reads as unset.
+	tenantDB := openT262Tenant(t, schema)
+	var got Provider
+	require.NoError(t, tenantDB.NewSelect().Model(&got).Where("id = ?", providerID).Scan(ctx))
+	require.Nil(t, got.SessionPriceMinor, "pre-existing row must read NULL/unset after convergence")
+	require.Equal(t, 1, t262RowCount(t, ctx, admin, schema, "providers"))
+}

@@ -1,0 +1,60 @@
+-- 000064_provider_session_price — TKT-293k: the provider-set session price
+-- on tenant_template.providers, in integer minor units of the tenant currency.
+--
+-- WHY (naming the production-only purpose per migration-policy §1): providers
+-- need a durable, provider-set base session price that survives restarts so
+-- the authenticated profile carrier (contracts 4/5, GET/PUT /provider/profile)
+-- can round-trip it and the join wizard's profile stage can set it once. Without
+-- this column the price has nowhere to live and every set is lost. This is the
+-- storage half only: the Go model field, the Bun profile store column list, the
+-- proto field, the Core carrier, the gateway seam and the web form land with it
+-- across this ticket's slices. Booking-fee math (TKT-316f) and consumer-facing
+-- price rendering (TKT-106) remain their owners' halves over this column.
+--
+-- SHAPE: INTEGER, NULLABLE, no default. NULL = price not yet set; 0 = free
+-- session. The Go field is a pointer (*int32, nullzero) so the two states stay
+-- distinct — a fabricated 0 default would lie about every existing row (the
+-- TKT-208b nullzero lesson). int32 matches the repo's minor-unit precedent
+-- (models.PriceChanges.UnitAmountMinor, public.plan_prices.unit_amount_minor).
+-- The amount is denominated in the tenant currency (public.tenants.currency);
+-- there is deliberately NO currency column on the provider row. The exponent-2
+-- assumption (ISO 4217 default) is disclosed in the ticket and the form copy;
+-- a zero-exponent currency needs a user ruling before this lane serves one.
+-- No data is written; existing rows take NULL (unset) for the new column.
+--
+-- GENERATION (migration-policy §1 Go-first chain, stage 4): the statement
+-- below is transcribed from Bun's own schema-diff engine —
+-- migrate.NewAutoMigrator(...).CreateSQLMigrations (bun v1.2.18,
+-- migrate/auto.go:239) — run with models.Provider as the target state against
+-- a chain-state providers table (the full model with this column dropped) in
+-- a throwaway database on the pgtest venue (port 15432), 2026-11-23, exactly
+-- the 000041 render-and-transcribe method. Bun emitted:
+--   ALTER TABLE "public"."providers" ADD COLUMN "session_price_minor" integer;
+-- Nothing is hand-written about the column itself: the model field is the
+-- Go-first source of truth (apps/core/internal/models/tenant.go
+-- Provider.SessionPriceMinor).
+--
+-- TWO DISCLOSED TRANSCRIPTION EDITS (the only deviations from Bun's raw
+-- output, both the 000041 class):
+--   (1) Schema qualifier: Bun emitted "public"."providers" (the throwaway
+--       database's default schema, because the untagged model registers with
+--       the dialect default schema). Remapped to bare tenant_template.providers,
+--       the executable template form (000020 header: three-part names are
+--       rejected by Postgres).
+--   (2) Diff-engine noise excluded: Bun additionally emitted
+--       ALTER COLUMN "pubkey"/"wrapped_privkey" SET DEFAULT [] on this run.
+--       Those are pre-existing bytea-default drift owned by their lanes —
+--       the exact artifacts 000041 excluded for the same reason. Landing them
+--       here would smuggle an unrelated default change into a price column
+--       migration. The model tags are untouched by this exclusion (ddlparity
+--       compares type/nullability/default, and the bytea defaults predate this
+--       ticket).
+--
+-- NO IDENTITY COLUMN AND NO ROW-LEVEL POLICY: the schema-per-tenant boundary
+-- is the isolation mechanism (ADR-004); tenant tables carry no discriminator
+-- column and need no policy. The provider id is derived server-side from
+-- subject binding and never arrives on the wire, so it is never written here.
+-- ADD COLUMN is not idempotent by itself; the chain runs in order inside a
+-- transaction, so re-running is not a scenario (the 000040 precedent).
+
+ALTER TABLE tenant_template.providers ADD COLUMN "session_price_minor" integer;

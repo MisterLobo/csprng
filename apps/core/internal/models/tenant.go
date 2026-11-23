@@ -156,15 +156,15 @@ type Booking struct {
 	// ruled ONE home per party, and it is the party row. The retirement
 	// condition is Phase 3 blinding the booking PII into ciphertext_lt /
 	// ciphertext_ephemeral — the columns above.
-	CiphertextLT                         []byte `bun:"ciphertext_lt,nullzero,type:bytea"`
-	CiphertextLTNonce                    []byte `bun:"ciphertext_lt_nonce,nullzero,type:bytea"`
-	DHSalt                               []byte `bun:"dh_salt,nullzero,type:bytea"`
-	EphemeralConsumerPubkey              []byte `bun:"ephemeral_consumer_pubkey,nullzero,type:bytea"`
-	EphemeralConsumerWrappedPrivkey      []byte `bun:"ephemeral_consumer_wrapped_privkey,nullzero,type:bytea"`
-	EphemeralConsumerWrappedPrivkeyNonce []byte `bun:"ephemeral_consumer_wrapped_privkey_nonce,nullzero,type:bytea"`
-	CiphertextEphemeral                  []byte `bun:"ciphertext_ephemeral,nullzero,type:bytea"`
-	CiphertextEphemeralNonce             []byte `bun:"ciphertext_ephemeral_nonce,nullzero,type:bytea"`
-	EnvelopeBookingID                   *string `bun:"envelope_booking_id,nullzero,type:text"`
+	CiphertextLT                         []byte  `bun:"ciphertext_lt,nullzero,type:bytea"`
+	CiphertextLTNonce                    []byte  `bun:"ciphertext_lt_nonce,nullzero,type:bytea"`
+	DHSalt                               []byte  `bun:"dh_salt,nullzero,type:bytea"`
+	EphemeralConsumerPubkey              []byte  `bun:"ephemeral_consumer_pubkey,nullzero,type:bytea"`
+	EphemeralConsumerWrappedPrivkey      []byte  `bun:"ephemeral_consumer_wrapped_privkey,nullzero,type:bytea"`
+	EphemeralConsumerWrappedPrivkeyNonce []byte  `bun:"ephemeral_consumer_wrapped_privkey_nonce,nullzero,type:bytea"`
+	CiphertextEphemeral                  []byte  `bun:"ciphertext_ephemeral,nullzero,type:bytea"`
+	CiphertextEphemeralNonce             []byte  `bun:"ciphertext_ephemeral_nonce,nullzero,type:bytea"`
+	EnvelopeBookingID                    *string `bun:"envelope_booking_id,nullzero,type:text"`
 }
 
 // Session is tenant.sessions.
@@ -213,14 +213,14 @@ type Provider struct {
 	// tenantEntityReferences orphan preflight — the same enforcement
 	// shape as every other tenant-table relation (logical, no FK).
 	UserID         *uuid.UUID `bun:"user_id,unique,nullzero,type:uuid"`
-	Slug           string    `bun:"slug,unique,notnull,type:text"`
-	OrgID          *string   `bun:"org_id,nullzero,type:text"` // NULL for independent providers
-	DisplayName    string    `bun:"display_name,notnull,type:text"`
-	Status         string    `bun:"status,notnull,type:text"` // active|inactive|suspended
-	KYCStatus      string    `bun:"kyc_status,notnull,default:'pending',type:text"`
-	Credentials    []byte    `bun:"credentials,notnull,default:'[]',type:jsonb"`
-	Pubkey         []byte    `bun:"pubkey,notnull,default:'[]'"`
-	WrappedPrivkey []byte    `bun:"wrapped_privkey,notnull,default:'[]'"`
+	Slug           string     `bun:"slug,unique,notnull,type:text"`
+	OrgID          *string    `bun:"org_id,nullzero,type:text"` // NULL for independent providers
+	DisplayName    string     `bun:"display_name,notnull,type:text"`
+	Status         string     `bun:"status,notnull,type:text"` // active|inactive|suspended
+	KYCStatus      string     `bun:"kyc_status,notnull,default:'pending',type:text"`
+	Credentials    []byte     `bun:"credentials,notnull,default:'[]',type:jsonb"`
+	Pubkey         []byte     `bun:"pubkey,notnull,default:'[]'"`
+	WrappedPrivkey []byte     `bun:"wrapped_privkey,notnull,default:'[]'"`
 
 	// ---- L1 provider wrap fetch columns (TKT-125f, ADR-026 §6) ----
 	//
@@ -257,6 +257,16 @@ type Provider struct {
 	AvatarURL    string `bun:"avatar_url,nullzero,type:text"`
 	ServiceTypes []byte `bun:"service_types,notnull,default:'[]',type:jsonb"`
 	Timezone     string `bun:"timezone,nullzero,type:text"`
+
+	// SessionPriceMinor is the provider-set session price in integer minor
+	// units of the TENANT's currency (TKT-293k): NULL = not yet set,
+	// 0 = free session. The pointer + nullzero pair keeps those two states
+	// distinct — a fabricated 0 default would lie about every existing row
+	// (the TKT-208b nullzero lesson). int32/INTEGER matches the repo's
+	// minor-unit precedent (models.PriceChanges.UnitAmountMinor). There is
+	// no per-provider currency column: the denomination is
+	// public.tenants.currency (exponent 2 assumed, disclosed in the ticket).
+	SessionPriceMinor *int32 `bun:"session_price_minor,nullzero,type:integer"`
 
 	DefaultSchedule *uuid.UUID `bun:"default_schedule_id,nullzero,type:uuid"`
 	CreatedAt       time.Time  `bun:"created_at,notnull,default:now()"`
@@ -320,10 +330,10 @@ type Consumer struct {
 	// orphan preflight — the same logical-only shape as every other
 	// tenant-table relation.
 	UserID      *uuid.UUID `bun:"user_id,unique,nullzero,type:uuid"`
-	DisplayName string    `bun:"display_name,notnull,type:text"`
-	Status      string    `bun:"status,notnull,default:'active',type:text"`
-	CreatedAt   time.Time `bun:"created_at,notnull,default:now()"`
-	UpdatedAt   time.Time `bun:"updated_at,notnull,default:now()"`
+	DisplayName string     `bun:"display_name,notnull,type:text"`
+	Status      string     `bun:"status,notnull,default:'active',type:text"`
+	CreatedAt   time.Time  `bun:"created_at,notnull,default:now()"`
+	UpdatedAt   time.Time  `bun:"updated_at,notnull,default:now()"`
 }
 
 // ProviderSchedule is tenant.provider_schedules — a provider can define

@@ -553,6 +553,7 @@ erDiagram
         TEXT avatar_url "NULL=unset, URL ref only (TKT-050b)"
         JSONB service_types "NN, DEFAULT [] (TKT-050b)"
         TEXT timezone "NULL=unset, IANA (TKT-050b)"
+        INTEGER session_price_minor "NULL=unset, 0=free; minor units of tenant currency (TKT-293k)"
         TEXT status "NN"
         TEXT kyc_status "NN, DEFAULT pending"
         JSONB credentials "NN"
