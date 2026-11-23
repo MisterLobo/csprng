@@ -7,18 +7,20 @@
  *
  * POSITIVE fee-field assertions on the seam the live `/tenant-onboard/fees`
  * page consumes: the page renders the two closed-enum fee controls plus the
- * bounded value input; the store's selected values convert to canonical
- * decimal strings at the patchTenant boundary with no float artifact; and a
- * persisted GET's fee strings decode back into the store for reload render.
- *
- * The stub→live page.tsx flip is step 5 (a separate lane); this spec asserts
- * the contract seam that flip wires, so it is green against the stub today
- * and remains the page's fee-transmission regression test after the flip.
+ * bounded value input; a persisted GET hydrates the store and the values
+ * render; Save issues one PATCH with integer minor units and no stub notice
+ * is present; and the store's selected values convert to canonical integer
+ * minor units at the patchTenant boundary with no float artifact. The
+ * stub→live page flip is landed; this is its fee-transmission regression test.
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import FeesPage from './page';
-import { createFinanceUiStore, toFeeMinorUnits } from './store';
+import {
+  createFinanceUiStore,
+  FEE_STUB_NOTICE,
+  toFeeMinorUnits,
+} from './store';
 import { tenantJourneyApi } from '@/lib/tenant-journey/api';
 
 let mockSearch = 'slug=demo-org';
@@ -37,27 +39,27 @@ function jsonResponse(status: number, body: unknown): Response {
   } as Response;
 }
 
+const persistedDetail = {
+  id: 'tenant-1',
+  slug: 'demo-org',
+  name: 'Acme',
+  status: 'active',
+  plan: 'starter',
+  schema_name: 'tenant_demo-org',
+  created_at: '2026-11-22T00:00:00Z',
+  updated_at: '2026-11-22T00:00:00Z',
+  fee_application: 'commission',
+  fee_kind: 'percent',
+  fee_value: 2500,
+};
+
 let fetchMock: jest.Mock;
 const realFetch = globalThis.fetch;
 
 beforeEach(() => {
   mockSearch = 'slug=demo-org';
   mockRouter.push.mockClear();
-  fetchMock = jest.fn(async () =>
-    jsonResponse(200, {
-      id: 'tenant-1',
-      slug: 'demo-org',
-      name: 'Acme',
-      status: 'active',
-      plan: 'starter',
-      schema_name: 'tenant_demo-org',
-      created_at: '2026-11-22T00:00:00Z',
-      updated_at: '2026-11-22T00:00:00Z',
-      fee_application: 'commission',
-      fee_kind: 'percent',
-      fee_value: 2500,
-    }),
-  );
+  fetchMock = jest.fn(async () => jsonResponse(200, persistedDetail));
   (globalThis as unknown as { fetch: jest.Mock }).fetch = fetchMock;
 });
 
@@ -65,6 +67,13 @@ afterEach(() => {
   (globalThis as unknown as { fetch: typeof fetch }).fetch = realFetch;
   jest.restoreAllMocks();
 });
+
+/** Wait for the mount GET to settle (the loading status region disappears). */
+async function waitForLoaded() {
+  await waitFor(() =>
+    expect(screen.queryByText(/loading booking fees/i)).toBeNull(),
+  );
+}
 
 describe('booking fee page seam (TKT-316f)', () => {
   it('renders the closed-enum fee controls and the bounded value input', () => {
@@ -92,6 +101,63 @@ describe('booking fee page seam (TKT-316f)', () => {
     expect(value.getAttribute('max')).toBe('100'); // default kind = percent
     fireEvent.click(fixed);
     expect(value.getAttribute('max')).toBe('999999999.99');
+  });
+
+  it('hydrates the store from a persisted GET and renders the values', async () => {
+    fetchMock.mockImplementation(async () =>
+      jsonResponse(200, {
+        ...persistedDetail,
+        fee_application: 'surcharge',
+        fee_kind: 'fixed',
+        fee_value: 250,
+      }),
+    );
+    render(<FeesPage />);
+    await waitForLoaded();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(
+      (screen.getByRole('radio', { name: /surcharge/i }) as HTMLInputElement)
+        .checked,
+    ).toBe(true);
+    expect(
+      (
+        screen.getByRole('radio', {
+          name: /fixed amount/i,
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(true);
+    expect(
+      (screen.getByLabelText(/^fee value$/i) as HTMLInputElement).value,
+    ).toBe('2.5');
+  });
+
+  it('renders no stub notice after the flip', async () => {
+    render(<FeesPage />);
+    await waitForLoaded();
+    expect(screen.queryByText(FEE_STUB_NOTICE)).toBeNull();
+    expect(screen.queryByText(/TKT-316e stub/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: /\(stub\)/i })).toBeNull();
+  });
+
+  it('clicking Save issues one PATCH with integer minor units', async () => {
+    render(<FeesPage />);
+    await waitForLoaded();
+    fetchMock.mockClear();
+
+    const save = screen.getByRole('button', { name: /^save booking fees$/i });
+    expect(save).toHaveProperty('disabled', false);
+    fireEvent.click(save);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/v1/tenants/demo-org');
+    expect(init.method).toBe('PATCH');
+    const body = JSON.parse(init.body as string);
+    expect(body.fee_application).toBe('commission');
+    expect(body.fee_kind).toBe('percent');
+    expect(body.fee_value).toBe(2500);
+    expect(Number.isSafeInteger(body.fee_value)).toBe(true);
+    expect(await screen.findByText(/booking fees saved/i)).toBeTruthy();
   });
 
   it('transmits the selected fee fields as integer minor units on save', async () => {

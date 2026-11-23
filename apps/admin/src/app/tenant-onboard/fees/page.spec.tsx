@@ -3,21 +3,30 @@
 // `src/**/*.spec.ts`, which does not match `.spec.tsx`; jest globals
 // are provided at runtime.
 /**
- * TKT-316e Slice E — booking-fee stub spec. Store semantics (toggles,
- * feeValue clamps at bounds for both kinds, empty/NaN = 0, kind-switch
- * re-clamp, restore defaults), inert Save (no network call, spied and
- * asserted never called), and the pinned stub notice text. The stub
- * notice phrase is asserted verbatim; network access is replaced with
- * a mock global and asserted untouched.
+ * Booking-fee page/store spec. Store semantics (toggles, bounds for both
+ * kinds, empty/NaN = 0, kind-switch re-clamp, restore defaults) and the
+ * backward-compatible `FEE_STUB_NOTICE`/`notice` API are retained. The
+ * page-level stub assertions (notice rendered, inert disabled Save, no
+ * network) are replaced by the live contract: no stub notice in the DOM,
+ * GET hydration on mount with a visible status region, an enabled Save that
+ * issues one PATCH with integer minor units, and a visible generic error on
+ * a failed load. The TKT-371 forward affordance stays pinned.
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import FeesPage from './page';
-import { createFinanceUiStore, FEE_STUB_NOTICE } from './store';
+import {
+  createFinanceUiStore,
+  FEE_STUB_NOTICE,
+  fromFeeMinorUnits,
+  isFeeApplication,
+  isFeeKind,
+} from './store';
 import { wzBtnPrimary } from '@/app/onboarding/wizard-ui';
 
 const PINNED_NOTICE =
   'Not persisted — TKT-316f wires this to the live fee config (this page is the stub).';
+const GENERIC_LOAD = /booking fees could not be loaded right now/i;
 
 let mockSearch = 'slug=demo-org';
 
@@ -28,13 +37,35 @@ jest.mock('next/navigation', () => ({
   useRouter: () => mockRouter,
 }));
 
+function jsonResponse(status: number, body: unknown): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  } as Response;
+}
+
+const detail = {
+  id: 'tenant-1',
+  slug: 'demo-org',
+  name: 'Acme',
+  status: 'active',
+  plan: 'starter',
+  schema_name: 'tenant_demo-org',
+  created_at: '2026-11-22T00:00:00Z',
+  updated_at: '2026-11-22T00:00:00Z',
+  fee_application: 'commission',
+  fee_kind: 'percent',
+  fee_value: 0,
+};
+
 const realFetch = globalThis.fetch;
 let fetchMock: jest.Mock;
 
 beforeEach(() => {
   mockSearch = 'slug=demo-org';
   mockRouter.push.mockClear();
-  fetchMock = jest.fn();
+  fetchMock = jest.fn(async () => jsonResponse(200, detail));
   (globalThis as unknown as { fetch: jest.Mock }).fetch = fetchMock;
 });
 
@@ -43,8 +74,15 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-describe('fees store (TKT-316e)', () => {
-  it('pins the stub notice text verbatim and names TKT-316f', () => {
+/** Wait for the mount GET to settle (the loading status region disappears). */
+async function waitForLoaded() {
+  await waitFor(() =>
+    expect(screen.queryByText(/loading booking fees/i)).toBeNull(),
+  );
+}
+
+describe('fees store (TKT-316e semantics, retained)', () => {
+  it('pins the stub notice text verbatim for backward API compatibility', () => {
     expect(FEE_STUB_NOTICE).toBe(PINNED_NOTICE);
     const store = createFinanceUiStore();
     expect(store.getState().notice).toBe(PINNED_NOTICE);
@@ -132,27 +170,109 @@ describe('fees store (TKT-316e)', () => {
     expect(st().value).toBe(0);
     expect(st().notice).toBe(PINNED_NOTICE);
   });
+
+  it('hydrates validated fee values from a persisted GET', () => {
+    const store = createFinanceUiStore();
+    store.getState().hydrate({
+      application: 'surcharge',
+      kind: 'fixed',
+      value: fromFeeMinorUnits(250, 'fixed'),
+    });
+    const s = store.getState();
+    expect(s.application).toBe('surcharge');
+    expect(s.kind).toBe('fixed');
+    expect(s.value).toBe(2.5);
+  });
+
+  it('refuses unknown fee strings and unsafe integers', () => {
+    expect(isFeeApplication('commission')).toBe(true);
+    expect(isFeeApplication('foo')).toBe(false);
+    expect(isFeeKind('percent')).toBe(true);
+    expect(isFeeKind('foo')).toBe(false);
+    expect(() => fromFeeMinorUnits(10001, 'percent')).toThrow(RangeError);
+    expect(() => fromFeeMinorUnits(99999999999 + 1, 'fixed')).toThrow(
+      RangeError,
+    );
+    expect(() => fromFeeMinorUnits(1.5, 'fixed')).toThrow(RangeError);
+  });
 });
 
-describe('fees page (TKT-316e)', () => {
-  it('renders the pinned stub notice and names TKT-316e and TKT-316f', () => {
+describe('fees page (TKT-316f live)', () => {
+  it('does not render the stub notice or stub phrasing', async () => {
     render(<FeesPage />);
-    expect(screen.getAllByText(PINNED_NOTICE).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/TKT-316e/)).toBeTruthy();
+    await waitForLoaded();
+    expect(screen.queryByText(PINNED_NOTICE)).toBeNull();
+    expect(screen.queryByText(/TKT-316e stub/i)).toBeNull();
+    expect(screen.queryByText(/Save booking fees \(stub\)/i)).toBeNull();
   });
 
-  it('Save is inert: disabled, aria-disabled, titled for TKT-316f', () => {
+  it('GETs the tenant on mount and hydrates the fee controls', async () => {
+    fetchMock.mockImplementation(async () =>
+      jsonResponse(200, {
+        ...detail,
+        fee_application: 'surcharge',
+        fee_kind: 'fixed',
+        fee_value: 250,
+      }),
+    );
     render(<FeesPage />);
-    const save = screen.getByRole('button', { name: /save booking fees/i });
-    expect(save).toHaveProperty('disabled', true);
-    expect(save.getAttribute('aria-disabled')).toBe('true');
-    expect(save.getAttribute('title')).toContain('TKT-316f');
+    await waitForLoaded();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1].method).toBe('GET');
+    expect(
+      (screen.getByRole('radio', { name: /surcharge/i }) as HTMLInputElement)
+        .checked,
+    ).toBe(true);
+    expect(
+      (
+        screen.getByRole('radio', {
+          name: /fixed amount/i,
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(true);
+    expect(
+      (screen.getByLabelText(/^fee value$/i) as HTMLInputElement).value,
+    ).toBe('2.5');
+  });
+
+  it('Save is enabled and PATCHes the three fee fields as integer minor units', async () => {
+    render(<FeesPage />);
+    await waitForLoaded();
+    fetchMock.mockClear();
+
+    const save = screen.getByRole('button', { name: /^save booking fees$/i });
+    expect(save).toHaveProperty('disabled', false);
+    expect(save.getAttribute('aria-disabled')).toBeNull();
     fireEvent.click(save);
-    expect(fetchMock).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/v1/tenants/demo-org');
+    expect(init.method).toBe('PATCH');
+    const body = JSON.parse(init.body as string);
+    expect(body.fee_application).toBe('commission');
+    expect(body.fee_kind).toBe('percent');
+    expect(body.fee_value).toBe(0);
+    expect(Number.isSafeInteger(body.fee_value)).toBe(true);
+    expect(await screen.findByText(/booking fees saved/i)).toBeTruthy();
   });
 
-  it('Restore defaults resets the form to commission / percent / 0', () => {
+  it('shows a visible generic error when the load fails (no fabricated success)', async () => {
+    fetchMock.mockImplementation(async () =>
+      jsonResponse(503, {
+        error: { code: 'upstream_unavailable', message: 'backend down' },
+      }),
+    );
     render(<FeesPage />);
+    await waitForLoaded();
+    expect(screen.getByRole('status').textContent).toMatch(GENERIC_LOAD);
+    expect(screen.queryByText(/booking fees saved/i)).toBeNull();
+    expect(screen.queryByText('backend down')).toBeNull();
+  });
+
+  it('Restore defaults resets the form to commission / percent / 0', async () => {
+    render(<FeesPage />);
+    await waitForLoaded();
     fireEvent.click(screen.getByRole('radio', { name: /surcharge/i }));
     fireEvent.click(screen.getByRole('radio', { name: /fixed amount/i }));
     const value = screen.getByLabelText(/^fee value$/i);
@@ -175,13 +295,10 @@ describe('fees page (TKT-316e)', () => {
     ).toBe('0');
   });
 
-  it('never calls the network when rendered', () => {
+  it('Continue to Market catalog renders pinned (wzBtnPrimary, type=button) and pushes the market-catalog target (TKT-371)', async () => {
     render(<FeesPage />);
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('Continue to Market catalog renders pinned (wzBtnPrimary, type=button) and pushes the market-catalog target (TKT-371)', () => {
-    render(<FeesPage />);
+    await waitForLoaded();
+    fetchMock.mockClear();
     const continueStep = screen.getByTestId('continue-step');
     expect(continueStep.textContent).toBe('Continue to Market catalog');
     expect((continueStep as HTMLButtonElement).type).toBe('button');

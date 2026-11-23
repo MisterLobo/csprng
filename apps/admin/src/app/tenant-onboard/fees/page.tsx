@@ -1,24 +1,34 @@
 'use client';
 
 /**
- * Tenant-admin onboard — booking-fee settings (TKT-316e Slice E).
+ * Tenant-admin onboard — booking-fee settings (TKT-316e shell, TKT-316f live).
  *
- * Stub-only until TKT-316f: the page fetches nothing, transmits nothing,
- * and persists nothing. The booking-fee policy (feeApplication × feeKind
- * × feeValue) lives in an instance-scoped, feature-local zustand store
- * (ADR-034 D1/D6) that dies with the page. Save is inert by construction —
- * there is no network seam in this slice. TKT-316f wires the live fee
- * config through the frozen client and the PATCH /v1/tenants/{slug}
- * contract; the flip is one focused edit in this file.
+ * The booking-fee policy (feeApplication × feeKind × feeValue) lives in an
+ * instance-scoped, feature-local zustand store (ADR-034 D1/D6). On mount the
+ * page GETs the persisted trio from the tenant record and hydrates the store;
+ * Save PATCHes the three canonical fields as integer minor units (ADR-012f)
+ * through the frozen client. A refusal, a missing/unsafe value, or an absent
+ * backend is a visible generic error — success is never fabricated. The
+ * TKT-371 forward affordance is unchanged.
  */
 
-import { Suspense } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
-import { FEE_STUB_NOTICE, useFinanceUiStore } from './store';
+import {
+  fromFeeMinorUnits,
+  isFeeApplication,
+  isFeeKind,
+  toFeeMinorUnits,
+  useFinanceUiStore,
+} from './store';
+import { tenantJourneyApi } from '@/lib/tenant-journey/api';
+import { handleTenantJourneyError } from '@/lib/session-error';
 import {
   wzAlert,
+  wzAlertError,
   wzAlertInfo,
+  wzAlertSuccess,
   wzBody,
   wzBtn,
   wzBtnGroup,
@@ -36,12 +46,106 @@ import {
 } from '@/app/onboarding/wizard-ui';
 import { usePassportRefresh } from '@/lib/use-passport-refresh';
 
+const GENERIC_LOAD_FAILURE =
+  'Booking fees could not be loaded right now. Please try again, or resume this step later.';
+const GENERIC_SAVE_FAILURE =
+  'We could not save your booking fees right now. Nothing was changed — please try again.';
+const MISSING_SLUG =
+  'Missing tenant slug. Open this page from provisioning status or the tenant settings page.';
+const LOADING_NOTICE = 'Loading booking fees…';
+const SAVING_NOTICE = 'Saving booking fees…';
+const SAVED_NOTICE = 'Booking fees saved.';
+
+type Notice = { kind: 'info' | 'error' | 'success'; text: string } | null;
+
 function FeesInner() {
   usePassportRefresh('fees');
   const searchParams = useSearchParams();
   const router = useRouter();
   const slug = searchParams?.get('slug')?.trim() ?? '';
   const state = useFinanceUiStore();
+  const [notice, setNotice] = useState<Notice>(null);
+  const [saving, setSaving] = useState(false);
+
+  // Store actions are stable across state changes (vanilla zustand set merges
+  // without replacing the action functions), so this does not re-run the load
+  // effect after hydration.
+  const hydrate = state.hydrate;
+
+  const load = useCallback(async () => {
+    if (!slug) {
+      setNotice({ kind: 'error', text: MISSING_SLUG });
+      return;
+    }
+    setNotice({ kind: 'info', text: LOADING_NOTICE });
+    let detail;
+    try {
+      detail = await tenantJourneyApi.getTenant(slug);
+    } catch (err) {
+      const handled = handleTenantJourneyError(err, router);
+      if (handled.outcome === 'redirect') return;
+      setNotice({ kind: 'error', text: GENERIC_LOAD_FAILURE });
+      return;
+    }
+    // Fail closed: the persisted trio must be present and well-formed.
+    if (
+      detail.fee_application === undefined ||
+      detail.fee_kind === undefined ||
+      detail.fee_value === undefined ||
+      !isFeeApplication(detail.fee_application) ||
+      !isFeeKind(detail.fee_kind)
+    ) {
+      setNotice({ kind: 'error', text: GENERIC_LOAD_FAILURE });
+      return;
+    }
+    let value: number;
+    try {
+      value = fromFeeMinorUnits(detail.fee_value, detail.fee_kind);
+    } catch {
+      setNotice({ kind: 'error', text: GENERIC_LOAD_FAILURE });
+      return;
+    }
+    hydrate({
+      application: detail.fee_application,
+      kind: detail.fee_kind,
+      value,
+    });
+    setNotice(null);
+  }, [slug, router, hydrate]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function onSave() {
+    if (saving) return;
+    setSaving(true);
+    setNotice({ kind: 'info', text: SAVING_NOTICE });
+    const s = state;
+    let feeValue: number;
+    try {
+      feeValue = toFeeMinorUnits(s.value, s.kind);
+    } catch {
+      setNotice({ kind: 'error', text: GENERIC_SAVE_FAILURE });
+      setSaving(false);
+      return;
+    }
+    try {
+      await tenantJourneyApi.patchTenant(slug, {
+        fee_application: s.application,
+        fee_kind: s.kind,
+        fee_value: feeValue,
+      });
+      setNotice({ kind: 'success', text: SAVED_NOTICE });
+    } catch (err) {
+      const handled = handleTenantJourneyError(err, router);
+      if (handled.outcome === 'redirect') return;
+      // Generic only — never echo the server's error text back as an oracle.
+      setNotice({ kind: 'error', text: GENERIC_SAVE_FAILURE });
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
     <div className={wzPage}>
@@ -50,13 +154,24 @@ function FeesInner() {
           <h1 className={wzHeaderTitle}>Booking fees</h1>
           <p className={wzHeaderSub}>
             Booking-fee policy for {slug ? <code>{slug}</code> : 'your tenant'}{' '}
-            — TKT-316e stub; configuration arrives with TKT-316f.
+            — changes are saved to your tenant when you click Save.
           </p>
         </div>
         <div className={wzBody}>
-          <div className={`${wzAlert} ${wzAlertInfo}`} role="status">
-            {FEE_STUB_NOTICE}
-          </div>
+          {notice ? (
+            <div
+              className={`${wzAlert} ${
+                notice.kind === 'error'
+                  ? wzAlertError
+                  : notice.kind === 'success'
+                    ? wzAlertSuccess
+                    : wzAlertInfo
+              }`}
+              role="status"
+            >
+              {notice.text}
+            </div>
+          ) : null}
 
           <div className={wzField}>
             <span className={wzLabel} id="fee-application-label">
@@ -158,11 +273,11 @@ function FeesInner() {
               <button
                 type="button"
                 className={`${wzBtn} ${wzBtnPrimary}`}
-                disabled
-                aria-disabled="true"
-                title="TKT-316f wires this to the live fee config — not wired yet."
+                onClick={() => {
+                  void onSave();
+                }}
               >
-                Save booking fees (stub)
+                Save booking fees
               </button>
               <button
                 type="button"
@@ -172,10 +287,9 @@ function FeesInner() {
                 Restore defaults
               </button>
             </div>
-            <p className={wzHelp}>{FEE_STUB_NOTICE}</p>
           </div>
 
-          {/* TKT-371 — forward affordance; the stub save above stays untouched. */}
+          {/* TKT-371 — forward affordance; kept unchanged by the TKT-316f flip. */}
           <div className={wzField}>
             <button
               type="button"

@@ -1,10 +1,11 @@
 /**
- * Feature-local bounded store (ADR-034 D1/D6): the booking-fee stub's four
+ * Feature-local bounded store (ADR-034 D1/D6): the booking-fee form's four
  * mutually-coupled values — fee application, fee kind, fee value, and the
- * stub notice string — instance-scoped to the page and dying with it.
- * Holds NO tenant data, NO token, NO server response; nothing persisted,
- * nothing sent over the network (D6). TKT-316f flips the page to the live
- * fee config; until then this store is the only owner of the values.
+ * backward-compatible notice string — instance-scoped to the page and dying
+ * with it. Holds NO token and NO server response; the live page (TKT-316f)
+ * hydrates the three fee values from a GET and transmits them on Save via
+ * `patchTenant`. `FEE_STUB_NOTICE` and the `notice` field are retained for
+ * backward API compatibility only — the live page no longer renders them.
  */
 import { useState } from 'react';
 import { createStore as newUiStore, useStore } from 'zustand';
@@ -15,7 +16,7 @@ export type FeeApplication = (typeof FEE_APPLICATIONS)[number];
 export const FEE_KINDS = ['fixed', 'percent'] as const;
 export type FeeKind = (typeof FEE_KINDS)[number];
 
-/** Pinned stub notice — verbatim; names TKT-316f as the live-wire ticket. */
+/** Pinned stub notice — verbatim; retained for backward API compatibility (the live page does not render it). */
 export const FEE_STUB_NOTICE =
   'Not persisted — TKT-316f wires this to the live fee config (this page is the stub).';
 
@@ -47,6 +48,37 @@ export function toFeeDisplay(minor: number, kind: FeeKind): string {
   return kind === 'percent' ? `${major}%` : `$${major}`;
 }
 
+/** Closed-set guards for persisted fee strings — fail-closed decode. */
+export function isFeeApplication(value: unknown): value is FeeApplication {
+  return (
+    typeof value === 'string' &&
+    (FEE_APPLICATIONS as readonly string[]).includes(value)
+  );
+}
+
+export function isFeeKind(value: unknown): value is FeeKind {
+  return (
+    typeof value === 'string' &&
+    (FEE_KINDS as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * Integer minor units -> human-major number: the safe inverse of
+ * `toFeeMinorUnits`. Refuses unsafe/out-of-bound integers instead of
+ * fabricating a display value (ADR-012f).
+ */
+export function fromFeeMinorUnits(minor: number, kind: FeeKind): number {
+  if (!Number.isSafeInteger(minor) || minor < 0) {
+    throw new RangeError('fee minor units must be a non-negative safe integer');
+  }
+  const bound = kind === 'percent' ? MAX_PERCENT_MINOR : MAX_FIXED_MINOR;
+  if (minor > bound) {
+    throw new RangeError(`fee minor units must be at most ${bound}`);
+  }
+  return minor / 100;
+}
+
 export interface FinanceUiState {
   application: FeeApplication;
   kind: FeeKind;
@@ -55,6 +87,12 @@ export interface FinanceUiState {
   setApplication: (value: FeeApplication) => void;
   setKind: (value: FeeKind) => void;
   setValue: (value: number) => void;
+  /** Hydrate all three validated fee values from a persisted GET (TKT-316f). */
+  hydrate: (next: {
+    application: FeeApplication;
+    kind: FeeKind;
+    value: number;
+  }) => void;
   reset: () => void;
 }
 
@@ -81,6 +119,12 @@ export const createFinanceUiStore = () =>
       })),
     setValue: (value) =>
       set((state) => ({ value: normalizeFeeValue(value, state.kind) })),
+    hydrate: (next) =>
+      set({
+        application: next.application,
+        kind: next.kind,
+        value: normalizeFeeValue(next.value, next.kind),
+      }),
     reset: () => set({ application: 'commission', kind: 'percent', value: 0 }),
   }));
 
