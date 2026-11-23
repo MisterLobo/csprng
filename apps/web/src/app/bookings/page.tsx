@@ -304,9 +304,11 @@ export default function BookingsPage() {
                       {entry.providerDisplayName}
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-[13px] text-text-secondary dark:text-slate-400">
-                      <span className="inline-flex rounded bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-600 dark:bg-violet-950/60 dark:text-violet-200">
-                        {entry.serviceLabel}
-                      </span>
+                      {entry.serviceLabel && (
+                        <span className="inline-flex rounded bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-600 dark:bg-violet-950/60 dark:text-violet-200">
+                          {entry.serviceLabel}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="flex flex-col items-end gap-1">

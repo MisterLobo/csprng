@@ -74,6 +74,7 @@ Parent [TKT-307](TKT-307-calendar-bookings-list.md) (`open`, P3) built the unifi
 | 2026-11-23 | **One unified `/bookings` page for all C-side actors (parent TKT-307 ruling, verbatim): "the bookings list page should be unified for all C-side actors".** This supersedes the consumer-only framing of every row above: Goal, Background, Scope/Boundary, Risks and this log's rationale now describe one page serving `c.consumer`, `c.provider`, and `c.independent` with role-appropriate scoping and display inside it — not a consumer page plus a future provider page. | User ruling of 2026-11-23; product owns surface inventory and the C-side audience taxonomy (one audience — the consumer/invocation layer — per ADR-004a `matrix.go:35-44`, `:122`). One surface means one place to fix bugs and one contract to hold; a per-role page would drift in filters, cards and status vocabulary. Grounded in the tree: the landed `ListBookings` is consumer-only (`pickConsumerRole` at `booking_grpc.go:348-354`, `Service.List` `c.Role != RoleConsumer` deny at `list.go:112`), so the ruling widens the backend contract, not the surface count. The web fetch URL and wire shape are unchanged; actor scoping stays server-side from the bearer JWT. The widening is therefore a named prerequisite child under TKT-307 (dispatched by the user), with a stop line in `## Prerequisites` and Plan step 1. | Separate provider bookings page (rejected: two surfaces would drift; ruling says one). Consumer-only page (rejected: excludes `c.provider` and `c.independent`, contradicts the ruling). Role-gated page or a per-role door (rejected: role governs data scoping and display inside the one page; no C-side actor is redirected away; non-C-side b1/b2 admins remain out of scope). Backend widening inside this ticket (rejected: frontend lane, second scope and close bar — it is the named prerequisite child under TKT-307, not this ticket's work). |
 | 2026-11-23 | Record the promotion pre-flight pass-1 verdict by addition: both read-only lanes returned HOLD; the merged fix set was verified at HEAD `2a6e2b47` and landed as `96490e19`, with Status left `draft` and no AC ticked. The verdict and its commands had lived only in `## Verification`. | The fix set retired the vacuous-green AC9 (existence bar AC9 + six-behavior minimum AC9a + exact-path run AC9b), re-anchored stale TKT-307a background metadata, anchored AC3 on the literal fetch expression, switched AC10/AC11 to bunx, folded the 2026-11-23 unified-page ruling by addition, and updated the parent subticket map (307a cell draft → done). Every prior Decision-log row was left byte-identical; this row only adds the lifecycle record. | Rewriting or reordering existing Decision-log rows (rejected: decision logs are append-only — new dated rows supersede, never rewrite). Flipping Status to `open` or ticking ACs here (rejected: a fresh unprimed dual-lane re-review at one HEAD is still owed; this fix set does not license promotion). |
 | 2026-11-23 | **Draft-to-open auto-promotion:** flip `Status` from `draft` to `open` after promotion pre-flight pass 3 returned ACCEPT from both read-only roster lanes at HEAD `b5b13490` — frontend-qa technical lane: all 16 AC pass bars sound and non-vacuous, implementation-detail grade A; project-manager lifecycle lane: no DEFECT. Full pass history: pass 1 both lanes HOLD → merged fix verified at HEAD `2a6e2b47` and landed as `96490e19`; pass 2 technical ACCEPT, lifecycle HOLD on two doc claims → fix landed as `b5b13490`; pass 3 both lanes ACCEPT at `b5b13490`. Per the 2026-11-14 standing auto-promotion ruling, this same commit carries the flip, the README index row mirror, and this record. | Both halves ACCEPT at one HEAD is the promotion criterion (TKT-258); each half re-read the full HEAD after every fold, and pass 3 is clean. The flip changes lifecycle status only — it does not authorize implementation dispatch (the user's separate explicit ruling), does not move ADR acceptance (user-only), and does not tick ACs (close bars met at QA close). `## Requirements` is absent on this pre-2026-11-18 ticket and is owed at dispatch, not in this promotion commit. | Flipping to `in-progress` or dispatching the build here (rejected: dispatch remains the user's separate ruling, and `open` is the correct stage on all-ACCEPT with dispatch pending). Ticking ACs now (rejected: they are close bars, met and evidenced at QA close). Rewriting prior Decision-log rows or session logs (rejected: append-only). Adding `## Requirements` in this promotion commit (rejected: owed at dispatch, not promotion). |
+| 2026-11-23 | **Implementation landed (frontend-dev, this row by addition).** Re-verified the start gate first (`grep -c 'c.Role != RoleConsumer' apps/core/internal/booking/list.go` = 0; `isCSideListRole` present at `list.go:95`, `ListByProvider` at `:141`). Replaced the fail-closed `listBookings` body with the real cursor-paginated `GET /api/v1/bookings` fetch via the shared `gatewayBase()` origin, `JourneyApiError` mapping mirrored from `bookingRequest`, wire-row → `BookingListEntry` mapping (`booking_id` → `id`; `provider_id` → `providerDisplayName` verbatim; `status` validated at map time via `statusLabel`), the repeated-cursor loop guard, and the `invalid_bookings_list_response` 502 body guard. The only page edit is the `{entry.serviceLabel && …}` badge conditional; loading/error/empty blocks are untouched. Added the six fetch-mocked adapter cases plus one badge-conditional page case. Extended the existing narrow TKT-051e `.spec.ts` exception list in the repo-root `eslint.config.mjs` with the new spec path. | Every behavior is pinned by the ticket's Implementation details and AC1–AC14; the fetch URL, wire keys and interim id-as-name mapping are unchanged by the widening, so no contract decision was invented. The eslint exception is the documented, established remedy for a pre-existing config fault (`apps/web/tsconfig.json` excludes `src/**/*.spec.ts`, which makes typescript-eslint's projectService fail every such spec); without it AC11 cannot pass on the required path, and the change is two path entries in an existing allow-list — no rule is weakened for any other file. Status stays `open` and no AC is ticked: dispatch, QA code review (`A` floor) and close remain with the lead per the supervisor's instruction. | Client-side role field or a second page (rejected: server derives scope from the bearer; one unified C-side surface). Partial/empty entry list on a bad row (rejected: fail-closed). Exporting `bookingRequest` or hardcoding an origin (rejected: founder/booking lane ownership and the no-second-origin rule). Renaming the spec to `.spec.tsx` to dodge the lint fault (rejected: AC9/AC9a/AC9b pin the exact `.ts` path). Editing `apps/web/tsconfig.json` to include specs (rejected: would change `tsc --noEmit` behavior for the whole app; the narrow lint allow-list is the established pattern). |
 
 ## Acceptance criteria
 
@@ -152,6 +153,53 @@ node scripts/gate-session-stamp-future.mjs           → exit 0, AHEAD=0
 ```
 
 Migration policy: read and confirmed not engaged — read-only web adapter over an existing read contract, no schema/model/migration change (`docs/architecture/migration-policy.md` §0 out of scope).
+
+### Implementation verification (2026-11-23, frontend-dev, all AC bars verbatim)
+
+Start gate re-verified before code: `grep -c 'c.Role != RoleConsumer' apps/core/internal/booking/list.go` → `0`; `grep -c 'isCSideListRole' …` → `3` (`list.go:95,126`, `ListByProvider` at `:141`); widening landed at `8492850a0` (`Refs: TKT-307a`).
+
+```
+AC1  node scripts/gate-ticket-uniqueness.mjs
+       → exit 0, "PASS — 645 ticket files, 377 unique numeric IDs, 0 duplicates", VERDICT: PASS
+AC2  grep -c 'bookings_list_not_ruled' apps/web/src/lib/booking/list-bookings.ts       → 0 (grep exit 1 = no match; required count)
+AC3  grep -cF '${gatewayBase()}/api/v1/bookings' …list-bookings.ts                     → 1
+AC4  grep -c 'nextCursor' …list-bookings.ts                                            → 5
+AC5  grep -c 'provider_id' …list-bookings.ts                                           → 3
+AC6  grep -c 'booking_id' …list-bookings.ts                                            → 3
+AC7  grep -c 'invalid_bookings_list_response' …list-bookings.ts                        → 1
+AC8  grep -c 'serviceLabel &&' apps/web/src/app/bookings/page.tsx                      → 1
+AC9  test -f apps/web/src/lib/booking/list-bookings.spec.ts                            → exit 0
+AC12 grep -c 'role="status"' apps/web/src/app/bookings/page.tsx                        → 1
+AC13 grep -c 'aria-label="Empty state"' apps/web/src/app/bookings/page.tsx             → 1
+
+AC9a cd apps/web && npx jest --runTestsByPath src/lib/booking/list-bookings.spec.ts --silent
+       → exit 0, Test Suites: 1 passed, 1 total; Tests: 6 passed, 6 total
+       (six cases: single page + URL/page_size/bearer, two-page concat + cursor=c1,
+        repeated-cursor guard = 2 fetches, non-array bookings → 502 invalid_bookings_list_response,
+        unknown status → unmapped_booking_status, bookings: [] → [])
+       npm warn "Unknown project config package-manager" is .npmrc noise, not a diagnostic (per AC10/AC11 wording).
+AC9b cd apps/web && npx jest --runTestsByPath src/lib/booking/list-bookings.spec.ts src/app/bookings/page.spec.tsx --silent
+       → exit 0, Test Suites: 2 passed, 2 total; Tests: 11 passed, 11 total
+       (adapter six + page five: empty/tabs/toggle, filter+now boundary, error+retry, badge conditional)
+AC10 cd apps/web && bunx tsc --noEmit -p tsconfig.json                                  → exit 0, no diagnostics
+AC11 cd apps/web && bunx eslint src/lib/booking/list-bookings.ts src/lib/booking/list-bookings.spec.ts src/app/bookings/page.tsx src/app/bookings/page.spec.tsx
+       → exit 0 after extending the existing narrow TKT-051e `.spec.ts` allow-list in root eslint.config.mjs
+       (before: parsing error "not found by the project service" on the new spec — pre-existing config fault)
+AC14 node scripts/gate-doc-integrity.mjs --quiet
+       → exit 0, TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=302 PLACEHOLDER=1 UNDATED=1, VERDICT: PASS
+       (re-run post-commit against the committed tree for the final close gate)
+```
+
+Repo-root gates at this tree (all clean):
+```
+node scripts/gate-adr-review-integrity.mjs      → exit 0, REGRESSION=0 HISTORICAL-DISCLOSED=31, VERDICT: PASS
+node scripts/gate-session-stamp-order.mjs       → exit 0, PASS (2608 stamps pre-append / post-append ordered, 0 violations)
+node scripts/gate-session-stamp-future.mjs      → exit 0, PASS (AHEAD=0)
+go build ./apps/core/internal/booking/...       → exit 0 (contract source; no Go file in this slice)
+go vet ./apps/core/internal/booking/...          → exit 0
+go tool staticcheck -checks SA1019 ./apps/core/internal/booking/... ./apps/core/internal/server/... → exit 0
+gofmt -l apps/core/internal/booking/list.go apps/core/internal/server/booking_grpc.go → empty
+```
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 

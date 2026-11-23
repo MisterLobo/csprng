@@ -141,4 +141,20 @@ describe('TKT-307 — bookings list page', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeDefined();
     expect(screen.queryByText('No bookings in this view')).toBeNull();
   });
+
+  it('renders the service badge only when serviceLabel is non-empty', async () => {
+    const noLabel: BookingListEntry = {
+      ...PAST,
+      id: 'no-label',
+      serviceLabel: '',
+    };
+    mockListBookings.mockResolvedValue([noLabel, FUTURE]);
+    const { container } = render(<BookingsPage />);
+
+    expect(await screen.findByText('Future Provider')).toBeDefined();
+    // The violet pill belongs only to the entry carrying a label.
+    const badges = container.querySelectorAll('.bg-violet-50');
+    expect(badges).toHaveLength(1);
+    expect(badges[0]?.textContent).toBe('Career Coaching');
+  });
 });

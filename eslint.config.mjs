@@ -62,9 +62,13 @@ export default [
     // all other rules still run. Repo-wide .spec.ts lint coverage is a
     // pre-existing config fault (every web spec.ts hits this); covering all
     // specs is out of 051e scope — recorded in the TKT-051e decision log.
+    // TKT-307b: the new bookings-list adapter spec is added to this same
+    // narrow list so AC11 can lint it without a projectService parse error.
     files: [
       'apps/web/src/lib/provisional/api.spec.ts',
       'src/lib/provisional/api.spec.ts',
+      'apps/web/src/lib/booking/list-bookings.spec.ts',
+      'src/lib/booking/list-bookings.spec.ts',
     ],
     languageOptions: {
       parserOptions: {
