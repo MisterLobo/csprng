@@ -131,6 +131,8 @@ The booking-fee policy (application mode, kind, and value) is a real, persisted,
 | 2026-11-22 | Restore the DB defaults on the embedded FeeConfig (user, verbatim "now set defaults on the FeeConfig"): `Application bun:",notnull,default:'commission',type:text"` and `Kind bun:",notnull,default:'percent',type:text"`; `Value` stays `bun:",nullzero,type:bigint"`. | Root cause of the earlier dev AutoMigrate failure was the DRIFTED public.tenants table, not the column tags: TEXT/VARCHAR fully support string defaults (live proof in the same table: `status TEXT NOT NULL DEFAULT 'active'`, `plan TEXT NOT NULL DEFAULT 'starter'`). This SUPERSEDES BY ADDITION the 2026-11-22 row "Fix the dev AutoMigrate failure at the source" that dropped the DB defaults. Value keeps the accepted ADR-012f nullzero amendment at 345691df2 (NULL equivalent to zero; D2 NOT NULL DEFAULT 0 superseded). Regenerated 000063 touches ONLY fee_value; fresh venue: TEXT NN defaults / BIGINT nullable no-default. | Keeping the no-default workaround (rejected — symptom fix for a drifted table); changing Value to notnull/default:0 (rejected — superseded ADR ruling); editing 000062 or the dev table (rejected — byte-frozen history / 5432 off limits). |
 | 2026-11-22 | Embed the canonical `Tenant` in `TenantBun` as a real struct to restore Bun's `tenant_bun` alias (user, verbatim "should have just embedded the Tenant to TenantBun like bun.BaseModel"; follow-up ruling verbatim "revert the agent previous changes") | Commit 491b12096 turned `type TenantBun struct` into `type TenantBun = Tenant`; Bun derives a model's table alias from the outer Go type name (`bun@v1.2.18/schema/table.go:86-90`, `internal.Underscore(Type.Name())`), so the alias became `tenant` and the committed `tenant_bun.slug/id/status/created_at` qualifiers raised `missing FROM-clause entry for table tenant_bun` (SQLSTATE 42P01). Restoring a real `TenantBun` struct that embeds the canonical `Tenant` and re-declares `bun.BaseModel` with `bun:"table:public.tenants"` re-derives alias `tenant_bun`; anonymous embedding inlines all 24 canonical columns with no duplication (`schema/table.go:128-196`). This SUPERSEDES BY ADDITION the 2026-11-22 "canonical model ruling" row that made `TenantBun` an alias. The stopped lane's uncommitted qualifier workaround and its untracked `tenant_alias_test.go` were reverted and deleted per the follow-up ruling; neither was ever committed. No adapter, migration, proto, ADR or status byte is touched by this change. Disclosed residual (measured after this change, not fixed here because it is outside the one-line scope): `cd apps/core && go test ./internal/journey -run '^TestBunAdapterIntegration$' -count=1 -v` still reports `missing FROM-clause entry for table tenant_bun (SQLSTATE 42P01)` at the `FindBySlug`/`FindByID` steps, because the committed adapter's `.Model(dbT)` binds `models.Tenant` (alias `tenant`) while the committed predicates qualify `tenant_bun`; making those predicates effective requires rebinding the adapter to `models.TenantBun`, which needs a separate ruling. | Keeping `type TenantBun = Tenant` (rejected — alias `tenant` breaks the committed qualifiers); keeping the `tenant.*` qualifier workaround (rejected — user ruled to revert it and fix the model instead); deleting `tenants_bun.go` (rejected — historical comments reference it); editing the adapter (rejected — explicit one-line scope). |
 | 2026-11-23 | Land the TKT-316e fee stub → live flip in this slice (frontend-dev, `Refs: TKT-316f`), with AC7 Playwright explicitly deferred | The user dispatched the flip: `apps/admin/src/app/tenant-onboard/fees/page.tsx` now GETs the tenant on mount, validates `fee_application`/`fee_kind` against the closed `FEE_APPLICATIONS`/`FEE_KINDS` sets and `fee_value` through the safe inverse `fromFeeMinorUnits`, hydrates the instance store, and PATCHes the three canonical fields as integer minor units on Save. Missing, unknown or unsafe fee values and any 4xx/503 produce a visible generic error; no success is fabricated and no server error text is echoed. Both `FEE_STUB_NOTICE` renders and the stub header phrasing are removed; `FEE_STUB_NOTICE` and the store's `notice` field stay in `store.ts` for backward API compatibility, and the TKT-371 `data-testid="continue-step"` affordance is untouched. The stub spec was reconciled by addition and rewrite — store semantics, the verbatim notice pin and the TKT-371 pin are retained while the page-level stub assertions (notice rendered, inert disabled Save, no network) are replaced with live GET/Save/no-notice assertions — and `page.live.spec.tsx` gained flip-specific assertions. AC7 (composed Playwright fee spec on the scratch venues) is a SEPARATE follow-up owed to the frontend-testing lane and is NOT created in this slice; its AC remains unticked. | Deferring the flip to another ticket (rejected: bureaucracy — schema, contract, client and specs are already landed and the user dispatched the flip now); fabricating defaults for absent fee fields (rejected: fail-closed, no invented config); echoing server error text (rejected: no oracle); building AC7 here (rejected: a separate venue/Playwright lane, this slice is scoped to the flip). |
+| 2026-11-23 | Build the fee-scoped Playwright harness under `apps/admin-e2e` and file the AC7 venue-binding blocker (by addition) | The user dispatched AC7 as a fee-scoped slice, not the full TKT-316p journey: `playwright.config.mts` uses `baseURL=http://localhost:3002`, reuses the already-running admin (there is no `webServer` block, so nothing is started or restarted), one chromium worker; `src/fees.spec.mts` drives the real OPAQUE accept flow in the browser, intercepts the one Save PATCH and asserts `fee_application=commission` / `fee_kind=fixed` / `fee_value=99999999999`, asserts the reload renders all three persisted values with no stub notice, and sends one direct `fee_application=foo` PATCH asserting HTTP 400. The Nx `@nx/playwright` plugin infers the `e2e` target from the config filename and `nx show projects` lists `@csprng/admin-e2e`. The run cannot pass at this HEAD: read-only probes of the live processes show core, Ops and gateway all carry `DATABASE_URL` on durable port 5432, while the only writable scratch venue is 15432 and its `csprngtest` database currently has zero application tables. A scratch-seeded invite is therefore invisible to the running accept endpoint — the browser renders the one generic denial and the spec fails fast with the named cause. `nxE2EPreset` is deliberately not imported: at this HEAD its `@nx/devkit` chain crashes Playwright's loader in both this app and the sibling web-e2e app. This row records the blocker; AC7 stays unticked, Status unchanged, no ADR text. | Seed the durable 5432 venue and aim the accept flow there (rejected: explicit READ-ONLY on 5432); restart or reconfigure the running core/Ops/gateway onto 15432 (rejected: no service restart); stand up a parallel scratch stack with its own admin/Ops ports (rejected: that is the un-dispatched full TKT-316p harness); mint a session cookie directly or mock the tenant-journey network (rejected: fabrication, explicitly forbidden). |
+
 ## Acceptance criteria
 
 - [ ] **AC1 — Migration and Bun model land in one commit, and the real CLI applies the pair (R2).** Pass bar: (a) `cd apps/core && DATABASE_URL='postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable' go run ./cmd/migrate status` exits 0 and lists the new `NNNNNN_booking_fee.up.sql`; (b) `cd apps/core && DATABASE_URL=<same DSN> go run ./cmd/migrate up-to <name>` exits 0 and a second `status` no longer lists it as pending; (c) `schema_migrations` gains exactly one row named `<name>` (count = prior + 1; all pre-existing rows byte-identical); (d) `git show --name-only --format=%B <landing SHA>` shows `apps/core/internal/models/public.go`, the new `.up.sql` + `.down.sql`, and `docs/architecture/schema-erd.md` together with the `Refs: TKT-316f` footer. No `core migrate status`, `./cmd/migrate diff`, or `bun migrate` appears in the bar.
@@ -281,6 +283,75 @@ AFTER down+inverse: fee_application text NN 'commission' | fee_kind text NN 'per
 CHAIN COHERENCE: PASS
 ```
 DDL parity `go test ./internal/models -run '^TestFeeModelDDLParity$'` PASS: exactly `fee_application text NN 'commission'`, `fee_kind text NN 'percent'`, `fee_value bigint nullable none`, no `fee_fee_*`. Opt-in `TestFeeNotNullOnFreshVenue` PASS on 15432: a table generated from the model rejects NULL in either TEXT field (DB NOT NULL), and a row omitting all fee fields reads back `commission`/`percent`/0. `TestFeeDefaultsInMemory` and the legacy-cell fixtures remain PASS (`orDefault` still covers drifted cells).
+
+### AC7 venue round-trip (2026-11-23 — BLOCKED, verbatim evidence, not a pass)
+
+Harness filed at `apps/admin-e2e/` (`package.json`, `playwright.config.mts`, `tsconfig.json`, `eslint.config.mjs`, `src/fees.spec.mts`). Nx inference verified: `NX_CLOUD=false npx nx show projects` lists `@csprng/admin-e2e`; `NX_CLOUD=false npx nx show project @csprng/admin-e2e --json` carries the inferred `e2e` target; `NX_CLOUD=false npx playwright test --list` → `Total: 1 test in 1 file`.
+
+Command run (token minted in-process via `node:crypto` and withheld; no credential, DSN or token is reproduced here or in any fixture):
+
+```
+cd apps/admin-e2e
+AC7_INVITE_TOKEN=<in-process minted, withheld> AC7_TENANT_SLUG=<unique e2e slug> \
+AC7_ADMIN_EMAIL=<withheld> AC7_ADMIN_PASSWORD=<withheld> \
+NX_CLOUD=false npx playwright test
+```
+
+Verbatim stdout:
+
+```
+npm warn Unknown project config "package-manager". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+Running 1 test using 1 worker
+
+  ✘  1 [chromium] › src/fees.spec.mts:31:1 › AC7 venue round-trip: commission/fixed max, reload persistence, invalid PATCH 400 (465ms)
+
+
+  1) [chromium] › src/fees.spec.mts:31:1 › AC7 venue round-trip: commission/fixed max, reload persistence, invalid PATCH 400 
+
+    Error: AC7 VENUE BLOCKER: the running admin -> Ops -> core stack is bound to the durable 5432 database; an invite seeded on the scratch 15432 venue is invisible to it. No 5432 mutation and no service restart are permitted, so a real accept-session tenant cannot be established at this HEAD. No session or network response is fabricated.
+
+      55 |   // eslint-disable-next-line playwright/no-conditional-in-test -- venue fail-fast: the denial and the form are both legitimate page states here
+      56 |   if (await page.getByText(GENERIC_DENIAL).isVisible()) {
+    > 57 |     throw new Error(
+         |           ^
+      58 |       'AC7 VENUE BLOCKER: the running admin -> Ops -> core stack is bound to ' +
+      59 |         'the durable 5432 database; an invite seeded on the scratch 15432 ' +
+      60 |         'venue is invisible to it. No 5432 mutation and no service restart ' +
+        at <workspace-redacted>/apps/admin-e2e/src/fees.spec.mts:57:11
+
+    Error Context: test-output/playwright/output/fees-AC7-venue-round-trip--642b4-rsistence-invalid-PATCH-400-chromium/error-context.md
+
+  1 failed
+    [chromium] › src/fees.spec.mts:31:1 › AC7 venue round-trip: commission/fixed max, reload persistence, invalid PATCH 400 
+```
+
+Only the machine-specific workspace-root prefix in Playwright's stack frame is redacted above (the repo's staged `gate-path-leak.mjs` forbids absolute local paths in docs); every other byte of the command and stdout is verbatim.
+
+The captured page snapshot at the failure names the visible result (no fabricated session, no mocked response):
+
+```
+- heading "Accept invitation" [level=1]
+- paragraph: This invite cannot be accepted.
+- alert: This invite is invalid, expired, or already used. Ask your administrator for a new invite.
+```
+
+Read-only venue evidence for the blocker (credentials redacted at capture; no 5432 write was performed):
+
+```
+core   (pid 132453): DATABASE_URL=postgres://csprng:***@localhost:5432/csprng
+Ops    (pid 147952): DATABASE_URL=postgres://csprng:***@localhost:5432/csprng
+gateway(pid 147227): DATABASE_URL=postgres://csprng:***@localhost:5432/csprng
+admin  (pid 152458, port 3002): NEXT_PUBLIC_OPS_URL=http://localhost:8083 (rewrite target only)
+
+pg_isready -h localhost -p 15432            -> accepting connections
+scratch csprngtest BASE TABLE count         -> 0 application tables (public schema empty)
+GET /tenant-onboard/fees?slug=<probe>       -> 307 -> /accept/invite (session gate works)
+GET /v1/invitations/<non-existent token>     -> 404
+GET /v1/tenants/<probe slug>                 -> 401
+```
+
+Verdict: **BLOCKED — AC7 NOT MET.** The three required verbatim observations (PATCH payload/reload-rendered values/invalid-value 400) do not exist because the accept-session step cannot be completed: the running admin → Ops → core stack reads only durable 5432, the writable scratch venue 15432 is not connected to it and is currently unmigrated, 5432 mutation is forbidden, and no service restart or parallel stack is authorized by this dispatch. No AC tick, no Status flip, no close; escalation is owed to the Supervisor (venue owner must bind a running stack to 15432, or authorize the TKT-316p harness explicitly).
 
 ## Audit
 
