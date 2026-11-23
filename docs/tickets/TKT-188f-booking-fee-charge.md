@@ -111,6 +111,7 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-11-23 | **Placing this errata row inside the contiguous decision-log table (mechanical, by addition).** It sits directly after the fold row and before the blank line separating the table from the `### Product-ruling note`, so `gate-doc-integrity.mjs` check D1 sees one contiguous table. | D1 flags a "decision-log table split by a blank line" as a REGRESSION; a row inserted after the separator blank would split the table. | Inserting after the blank line (rejected: D1 REGRESSION — observed and corrected in this pass). |
 | 2026-11-23 | **Stale money contract corrected by addition — `fee_value` is int64 integer minor units, not a decimal string.** R1 (`:24`) and Implementation details `#8` (`:74`) still pin `fee_value` as decimal string / `numeric(11,2)` / `^\d{1,9}(\.\d{1,2})?$` with percent `0.00`–`100.00`; that reading is **superseded for BOTH modes** by the accepted ADR-012f D1/D2/D3 and the TKT-316f R1 addendum. The authoritative charge-time contract is: `fee_value` is a single int64 integer-minor-unit value — `fixed` = currency minor units `0..99999999999`, `percent` = hundredths of a percent `0..10000` — carried by `feetypes.FeeConfig.Value int64` (`bun:",nullzero,type:bigint"`, `feetypes.go:28-32`) in a `BIGINT` column; negative, over-bound, and percent `10001` values are refusals. AC2's failure cases are aligned to negative / over-bound / `10001` hundredths. | The landed model and accepted ADR settle the representation: keeping the decimal-string reading would make this ticket's fail-closed ACs assert a contract that no longer exists at the seam it reads, so the bars would be vacuous or wrong. Supersession is by addition — R1 and the D-F1/D-F2 rows stand byte-identical as landed record; only new rows carry the correction. | Rewriting R1 or D-F1/D-F2 in place (rejected: decision logs are append-only — supersede by addition); leaving the stale reading (rejected: contradicts `feetypes.go`, ADR-012f D1/D2/D3 and TKT-316f's R1 addendum); inventing a new bound (rejected: `99999999999`/`10000` are ADR-012f's bounds, not this ticket's). |
 | 2026-11-23 | **Draft→open auto-promotion (by addition).** `Status` `draft → open` on pass-2 dual-lane ACCEPT at HEAD `e178abc1b`; the README index row flips in the same commit; all 10 AC boxes stay unticked and implementation dispatch remains the user's separate ruling. | Pre-flight promotion (TKT-258) pass 1 returned a technical HOLD (AC pass bars not yet sound/non-vacuous plus implementation-detail defects) and a lifecycle ACCEPT at the then-current HEAD. The technical findings were fixed in commit `e178abc1b` (pass-1 technical bars and money contract); pass 2 at that same HEAD `e178abc1b` returned ACCEPT from both roster lanes — backend-qa technical: all AC bars sound and non-vacuous, implementation-detail A−; project-manager lifecycle: 10/10 checks PASS at pass 1, no new defect. Both halves ACCEPT at one HEAD is the 2026-11-14 standing auto-promotion trigger, so the flip needs no dispatch instruction of its own; the D-F1/D-F2 money rulings it validates landed at `177bdada` (pin), `ed63b3ae` (tenant-as-Connect-platform topology fold) and `a12d7f41` (US-spelling normalization). Per the ruling the flip does NOT authorize the implementation lane — dispatch stays the user's explicit word, ADR acceptance stays user-only, and ACs stay unticked until each bar is met at close. Non-blocking disclosures noted, NOT acted on here: the ADR-008a Express-amendment `d921d9d6` reaffirms D-F1 arithmetic but awaits user acceptance (the tree HEAD has advanced one commit past the review HEAD; no re-read is owed because that is a separate ADR amendment, not a TKT-188f fold); a host-package note for two tests; a grandfathered P2 finding. | Holding at draft after dual ACCEPT (rejected: contradicts the 2026-11-14 standing auto-promotion ruling); flipping on pass 1's split verdict (rejected: technical lane HOLD — no all-ACCEPT at one HEAD); ticking ACs or dispatching implementation in this commit (rejected: dispatch is the user's ruling and ACs are met only at close); editing cited ADRs or acting on the disclosures (rejected: out of this promotion's scope). |
+| 2026-11-23 | **Implementation landing — saga-side fee composition and two-phase charge wired on the unchanged port (by addition).** `ChargeService` (new `apps/core/internal/booking/fee_charge.go`) reads the base deposit and the persisted tenant `FeeConfig` through the `Store` seam in `kid` scope, applies the pinned D-F1 integer-minor-unit arithmetic with overflow checks, authorizes at `SagaService.ReserveSlot` and captures the identical amount at `Service.ApplyPaymentSignal` after A1 passes. `ExpectedDeposit` now returns the composed fee-inclusive amount so A1 and all three refund paths mirror it under the single per-deposit key. No config refuses fail-closed; refusals reuse existing API codes and mask-only reason codes; no fee field or application-fee parameter was added to `apps/core/internal/payments/**` (zero-line diff). Two modes exercised: in-memory fake and a testmode-fixture real adapter; no live money, prod wiring, Product/Price artefact or push. D-F1 arithmetic is implemented as the pinned formula `fee=(B×V+5000)/10000`; the `B=20000, percent V=1250` illustrative row's printed `250` in the ruling table is a transcription error (the tie row derives 1251 from the same formula), so the formula is treated as authoritative. | The user dispatched this open ticket; the money direction and the authorize/capture sites were already pinned by D-F1/D-F2, so no money-bearing choice was made here. The `Store` seam is the server-side reader of tenant state keyed by `kid` (the `payment.go:294-297` discipline); the port and universal adapter belong to TKT-156b and must stay fee-agnostic per R8 and AC8/AC9. Composing at authorize persists the fee-inclusive figure as `ExpectedDeposit`, the one value A1 asserts and refunds read, which keeps verify-before-mutate and one-key refund parity without editing `settlement.go`. A missing resolver or adapter is refused rather than defaulted to a zero fee. Hermetic fakes satisfy R9 without infra; the real adapter is only constructed against a testmode fixture because D-F3 reserves live money. No status flip, AC tick or close is filed by the implementer. | Adding a `Fee*` field to `AuthorizeRequest`/`CaptureRequest`, a Stripe application fee, a Transfer, or a Product/Price artefact (rejected: R8, ADR-008a D2/D5, ADR-029 D2, AC8 and AC9 zero-diff fences); defaulting a missing config to a zero fee (rejected: R3); a new denial code or money-bearing audit field (rejected: R4/R5); live Stripe or production wiring (rejected: D-F3 and the no-live-money constraint); editing cited ADRs or schema (rejected: AC9 scope fence). |
 
 ### Product-ruling note — AC3/AC8 unblocked, D-F3 unchanged (by addition, 2026-11-23)
 
@@ -163,11 +164,71 @@ AC10    — node scripts/gate-doc-integrity.mjs exit 0, REGRESSION=0
 
 No evidence is claimed at draft. The live Stripe round-trip is a Deferred D-F3 artifact, not an AC box.
 
+### Implementer evidence (backend-dev, 2026-11-23) — every AC bar run verbatim
+
+All `go` bars run with cwd `apps/core`, no DSN, no Stripe live account. `S` (AC8/AC9) is the single implementation landing SHA filed in `## Audit`; this documentation commit is excluded from `S` per the range fence at `:195`.
+
+```
+AC1  go build ./internal/booking/... ./internal/payments/...                       -> EXIT=0
+     go vet ./internal/booking/... ./internal/payments/...                          -> EXIT=0
+     go tool staticcheck -checks SA1019 ./internal/booking/... ./internal/payments/... -> EXIT=0
+
+AC2  go test ./internal/booking -list '^TestChargeFee_ConfigAuthority$' | grep -c '^TestChargeFee_ConfigAuthority$'
+       -> 1
+     -run '^TestChargeFee_ConfigAuthority$' -count=1 -v -> EXIT=0; subtests:
+       commission_percent_reads_stored_config / surcharge_fixed_reads_stored_config /
+       missing_config_row_refuses / unknown_application_refuses /
+       negative_fixed_refuses / over-bound_fixed_100000000000_refuses /
+       percent_over_bound_10001_refuses  (all --- PASS)
+
+AC3  -list '^TestChargeFee_MathAuthority$' | grep -c  -> 1
+     -run '^TestChargeFee_MathAuthority$' -v -> EXIT=0, --- PASS parent + 5 D-F1 rows
+       (grep -c -- '--- PASS: TestChargeFee_MathAuthority' = 6 >= 1)
+     git grep -nE 'fee_application|fee_kind|fee_value' -- 'apps/core/internal/payments/*.go' | grep -v '_test.go'
+       -> zero lines (pipeline exit 1) = PASS
+
+AC4  -list '^TestChargeFee_A1AssertionParity$' | grep -c -> 1
+     -run -v -> EXIT=0; --- PASS count = 3; match subtest: exactly one PENDING->HELD,
+       capture ask == authorized fee-inclusive amount; mismatch subtest: 0 transitions,
+       CodeAmountMismatch, alert fired, 0 captures.
+
+AC5  -list '^TestChargeFee_RefundMirrorsCharge$' | grep -c -> 1
+     -run -v -> EXIT=0; --- PASS count = 5; consumer cancel / provider reject / Timer-B
+       each refunded 7500 minor units (base 5000 + fixed 2500) with
+       booking:{booking_id}:payment:deposit-refund; race subtest: two asks, one honoured key.
+
+AC6  -list '^TestChargeFee_DenialAndAuditMask$' | grep -c -> 1
+     -run -v -> EXIT=0; --- PASS count = 4; all fee refusals mapped to existing codes;
+       no fee_value / fee amount / charge amount / currency / customer token in records.
+
+AC7  per-test -list guards (all seven, in internal/booking) -> 1 each:
+       ConfigAuthority, MathAuthority, A1AssertionParity, RefundMirrorsCharge,
+       DenialAndAuditMask, FakeRefusesProdBoot, ProdVariantTestmodeFixture
+     combined -run across ./internal/booking/... ./internal/payments/... -> EXIT=0;
+       seven '--- PASS:' lines; FakeRefusesProdBoot grep -c = 1;
+       ProdVariantTestmodeFixture grep -c = 1. No DSN, no live key.
+
+AC8  S = 4586f892 (## Audit). git grep -nE 'AuthorizeDeposit|CaptureDeposit' --
+       'apps/core/internal/booking/*.go' -> 6 lines (fee_charge.go:66,67,219,257 and
+       fee_charge_test.go:27,50) = saga-side call sites present.
+     git diff --name-only 4586f892^..4586f892 -- apps/core/internal/payments -> 0 lines.
+
+AC9  git diff --name-only 4586f892^..4586f892 -- <models|migrations|ADR-008|ADR-008a|
+       ADR-029|ADR-012e|marketplace-settlement-model.md|monetization.md> -> 0 lines.
+     git grep -nE 'V1Products|V1Prices|ProductCreate|PriceCreate' -- <changed Go paths> -> 0 lines.
+
+AC10 node scripts/gate-doc-integrity.mjs -> EXIT=0, REGRESSION=0
+       (TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=302 PLACEHLD=1; VERDICT PASS)
+```
+
+Hygiene and lifecycle gates: `gofmt -l` empty over all seven touched Go paths; `gate-adr-review-integrity.mjs` REGRESSION=0 PASS; `gate-session-stamp-order.mjs` PASS (2644 stamps, 0 violations); `gate-session-stamp-future.mjs` PASS (AHEAD=0); `gate-go-deprecated.sh` PASS (NEW=0). Disclosed, non-blocking and unrelated to this slice: `gate-adr-citations.mjs` reports 42 pre-existing REGRESSION findings in ADR-049 and siblings; this ticket touched no ADR (AC9 zero-line ADR diff) and that script is not a commit-wired gate.
+
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-22 | project-manager | Cut (draft) | Ticket-document cut only: new TKT-188f ticket, README index row, session append. No source code, no AC tick, no ADR edit, no dispatch, no prod wiring, no push. Pre-flight promotion (TKT-258) owed before this ticket can be promoted; no code-review grade filed because no code shipped. |
+| 2026-11-23 | backend-dev | Implementation landing `4586f8923c19ea54304f85c5792e9d61092084c5` | `feat(booking): apply persisted booking fee at charge time` — 7 files under `apps/core/internal/booking` (new `fee_charge.go` + `fee_charge_test.go`, edits to `store.go`, `bun_store.go`, `saga.go`, `service.go`, `payment.go`). AC1-AC10 bars green with verbatim output in `## Verification`; S for AC8/AC9 = {4586f892}. Dev-fail-closed fake + testmode prod-variant seam exercised; no live money, prod wiring, Product/Price, or push. No code-review grade filed by the implementer (the lead grades at QA). Refs: TKT-188f. |
 
 ## Files touched (TKT-188f)
 
@@ -178,10 +239,10 @@ Placeholder rows — the landing lane fills each `Commit` cell with the short SH
 | `docs/tickets/TKT-188f-booking-fee-charge.md` (new) | 2026-11-22 | (pending) |
 | `docs/tickets/README.md` (index row) | 2026-11-22 | (pending) |
 | `docs/sessions/2026-11-22.md` (session append) | 2026-11-22 | (pending) |
-| `apps/core/internal/booking/` (saga composition + charge wiring, files named at dispatch) | (at landing) | (pending) |
-| `apps/core/internal/booking/payment.go` (A1 expected amount) | (at landing) | (pending) |
-| `apps/core/internal/booking/settlement.go` (refund parity) | (at landing) | (pending) |
-| `apps/core/internal/booking/` new fee specs (names at dispatch) | (at landing) | (pending) |
+| `apps/core/internal/booking/fee_charge.go`, `store.go`, `bun_store.go`, `saga.go`, `service.go` (saga composition + charge wiring) | 2026-11-23 | 4586f892 |
+| `apps/core/internal/booking/payment.go` (A1 expected amount) | 2026-11-23 | 4586f892 |
+| `apps/core/internal/booking/settlement.go` (refund parity) | 2026-11-23 | n/a — parity achieved via the composed `ExpectedDeposit` read by the existing `resolveDeposit`/`RefundRequestFor`/`settleRefund`; no edit required |
+| `apps/core/internal/booking/fee_charge_test.go` (seven named fee specs) | 2026-11-23 | 4586f892 |
 
 ## Risks / open questions
 
