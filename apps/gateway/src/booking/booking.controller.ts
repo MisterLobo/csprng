@@ -10,6 +10,7 @@ import {
   Query,
   Request,
   Inject,
+  Logger,
 } from '@nestjs/common';
 import { Metadata } from '@grpc/grpc-js';
 import type { BookingEnvelope } from '../proto/csprng/booking/v1/booking';
@@ -35,6 +36,28 @@ import { translateBookingStatus } from './booking-status';
 import { firstValueFrom } from 'rxjs';
 
 /**
+ * Closed cause classes for the gateway masked-failure log (TKT-394 R10).
+ * The gateway only knows the resolved allowlist code, so an unrecognised
+ * code maps to `other` with no raw downstream prose.
+ */
+type GatewayCauseClass =
+  | 'identity_not_found'
+  | 'scope_uuid_parse_failed'
+  | 'tenant_resolve_failed'
+  | 'grpc_downstream_unavailable'
+  | 'other';
+
+function gatewayBookingCauseClass(code: string): GatewayCauseClass {
+  if (
+    code === 'booking_store_unavailable' ||
+    code === 'booking_read_audit_unavailable'
+  ) {
+    return 'grpc_downstream_unavailable';
+  }
+  return 'other';
+}
+
+/**
  * Gateway route handlers for the booking leg (AC14, AC20, AC24).
  *
  * - POST /v1/bookings    (AC14): create booking, fail-closed on missing consumer identity
@@ -48,6 +71,7 @@ import { firstValueFrom } from 'rxjs';
  */
 @Controller('v1/bookings')
 export class BookingController {
+  private readonly logger = new Logger(BookingController.name);
   private readonly bookingClient: BookingJourneyServiceClient;
   private readonly availabilityClient: AvailabilityServiceClient;
 
@@ -66,6 +90,16 @@ export class BookingController {
     const message =
       err instanceof Error ? err.message : typeof err === 'string' ? err : '';
     const mapped = mapBookingMachineCode(message || fallbackCode);
+    // TKT-394 R8: one structured error record per masked downstream failure.
+    // Never log the raw message — it can carry PII/SQL. Only the resolved
+    // allowlist code and a closed cause class are emitted (R10). No
+    // request_id is threaded to this seam, so it is omitted per the dispatch
+    // ruling; the thrown envelope stays byte-identical.
+    this.logger.error({
+      event: 'booking failure',
+      code: mapped.body.code,
+      cause_class: gatewayBookingCauseClass(mapped.body.code),
+    });
     throw toHttpException(mapped);
   }
 

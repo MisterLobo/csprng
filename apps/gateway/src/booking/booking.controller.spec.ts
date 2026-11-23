@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, HttpException, Logger } from '@nestjs/common';
 import { Metadata } from '@grpc/grpc-js';
 import { BookingController } from './booking.controller';
 import { of, throwError } from 'rxjs';
@@ -349,6 +349,76 @@ describe('BookingController (TKT-051a AC14/AC20/AC24)', () => {
         reqWith({ 'x-consumer-id': 'c-1', 'idempotency-key': 'k1' }),
       )) as any;
       expect('expires_at' in out).toBe(false);
+    });
+  });
+
+  describe('TKT-394 structured failure logging (AC6)', () => {
+    it('TKT-394 refuse logs one structured error record', async () => {
+      const records: unknown[][] = [];
+      const spy = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation((...args: unknown[]) => {
+          records.push(args);
+        });
+
+      // A raw downstream failure carrying PII/SQL-shaped prose must be
+      // masked to the generic 502 envelope and reduced to a closed class.
+      const downstream = {
+        listBookings: () =>
+          throwError(
+            () =>
+              new Error(
+                'resolve tenant scope for kid ggwp: invalid UUID length: 4',
+              ),
+          ),
+      } as any;
+
+      let thrown: unknown;
+      try {
+        const handler = new BookingController(downstream, availabilityOk);
+        await handler.listBookings({}, reqWith({}));
+      } catch (err) {
+        thrown = err;
+      } finally {
+        spy.mockRestore();
+      }
+
+      // Envelope byte-identical: generic allowlisted 502 / upstream_error.
+      expect(thrown).toBeInstanceOf(HttpException);
+      expect((thrown as HttpException).getStatus()).toBe(502);
+      expect((thrown as HttpException).getResponse()).toEqual({
+        code: 'upstream_error',
+        message: 'upstream error',
+      });
+
+      // Exactly one structured error record per masked failure.
+      expect(records).toHaveLength(1);
+      const payload = records[0][0] as {
+        event: string;
+        code: string;
+        cause_class: string;
+        request_id?: string;
+      };
+      expect(payload.code).toBe('upstream_error');
+      expect([
+        'identity_not_found',
+        'scope_uuid_parse_failed',
+        'tenant_resolve_failed',
+        'grpc_downstream_unavailable',
+        'other',
+      ]).toContain(payload.cause_class);
+      // No request_id is threaded to refuse(); the dispatch ruling omits it
+      // rather than inventing cross-handler threading.
+      expect(payload).not.toHaveProperty('request_id');
+      // The raw downstream prose must never reach the log record.
+      expect(JSON.stringify(payload)).not.toContain('invalid UUID');
+      expect(JSON.stringify(payload)).not.toContain('ggwp');
+
+      // Render the captured record to stdout in the pinned space-delimited
+      // form the AC8 closed-set grep reads.
+      process.stdout.write(
+        `TKT-394 structured record: code=${payload.code} cause_class=${payload.cause_class}\n`,
+      );
     });
   });
 });
