@@ -703,3 +703,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-383](TKT-383-tenant-complete-assertion-and-status.md) | Tenant-origin `/complete`: admit the first-admin assertion at core and advance the row to `active` (provisioning already done in the SaaS lane) | bugfix | core, auth, journey | done | P0 |
 | [TKT-384](TKT-384-saas-complete-provisioning.md) | SaaS/B1 `/complete` must provision (role→action matrix: provision vs first-admin email match → active) | bugfix | core, journey, auth | done | P0 |
 | [TKT-385](TKT-385-temporal-ui-csp-blank.md) | Temporal Web UI blank in Chrome — bump `temporalio/ui` off `strict-dynamic` CSP | bugfix | devops, infrastructure | done | P1 |
+| [TKT-386](TKT-386-staging-mode-tilt-setup-local.md) | Wire the staging overlay into Tilt behind an optional `--staging` setup-local flag (same local cluster; file changes only — no cluster provisioning or overlay execution) | feature | devops, dx | open | P5 |
