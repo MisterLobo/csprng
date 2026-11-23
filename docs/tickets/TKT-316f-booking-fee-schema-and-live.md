@@ -289,6 +289,8 @@ DDL parity `go test ./internal/models -run '^TestFeeModelDDLParity$'` PASS: exac
 | 2026-11-12 | Cut | architect | n/a (draft) | — | Paired with TKT-316e (stub). Contract-widen slice; pre-flight owed before promotion. |
 | 2026-11-21 | Promotion pre-flight pass 1 fix | project-manager | HOLD (security + backend-lead, architect cross-check) → 18 blockers fixed by addition; no status flip, no AC tick, no source/schema/ADR change | (this commit; SHA reported at hand-off — a commit cannot name itself) | Ticket-document fixes only. Landing SHAs for AC9 are filed here by the implementation lane at QA/close. |
 | 2026-11-21 | Promotion pre-flight pass 2 ACCEPT + draft→open flip | security, backend-lead (pass-2 verdicts); Supervisor (re-verify); project-manager (flip record) | dual ACCEPT at HEAD `7d39289e0` → Status draft→open | `7d39289e0` (pass-1 fix landing; same HEAD as dual ACCEPT) | Pass-1 HOLD (security + backend-lead, architect cross-check) fixed by the single PM fix set landing in `7d39289e0`; pass-2 dual ACCEPT at that HEAD. Supervisor re-verified at `7d39289e0`: TenantDetail 12/13/14 occupied and 15/16/17 free; migrate CLI has no `diff` subcommand; `make proto` target exists; `node scripts/gate-doc-integrity.mjs` → REGRESSION=0 / PASS. Flip rides the same change as its record per the 2026-11-14 auto-promotion ruling; README index row mirrored. This flip does NOT dispatch implementation — dispatch remains the user's explicit ruling at this HEAD; ACs unticked; ADR statuses unchanged. No code-review grade filed (no code shipped — ticket-document promotion only). |
+| 2026-11-23 | Landing commits filed (bookkeeping, by addition) | project-manager (subagent) | filing only — no AC tick, no Status flip, no close | `6a5b20a0a` (model + 000062 up/down + ERD — AC1(d)/AC2); `a3a47cc8d` (000063 pair + feetypes + fee_null_test + ERD refresh); `98d5ecb85` (journey contracts/service/test validation + persist); `793c76663` (journey int64 minor-unit enforcement); `b8b024601` (proto source + regenerated tenant.pb.go); `c707bd848` (ops dto/grpc forward + admin widen + two fee specs); `56bcdd721` (ops/admin int64 widen + api.ts + fee spec); `bdae6f610` (fees page stub→live flip + page.live spec); `7d39289e0` (promotion fix landing), `9fecb5dbc` (draft→open flip), `a12b439a3` (numeric tag relax), `7a6acddba` (ADR-012f AC revision), `491b12096` (canonical model + typed consts), `bb16cece1` (embedded fee carrier), `f50791dc5` (TenantBun alias restore) — ticket-doc lane | Full SHA set filed into `## Files touched (TKT-316f)`; every SHA above was verified with `git show -s --format='%h %s%n%b' <sha>` to carry `Refs: TKT-316f`. `471703ada` is the most recent service.go commit but was checked and EXCLUDED — it carries `Refs: TKT-384`; `bb16cece1` was checked and does not touch service.go. Three rows carry a `(pending — owner owed)` note (tenant_grpc.pb.go, validation.ts, session log) rather than a fabricated SHA. This filing commit cannot name its own SHA. No code, no AC tick, no Status flip, no close, no session-log edit in this slice. |
+| 2026-11-23 | Disclosed blocker — AC7 venue proof still owed (by addition) | project-manager (subagent) | BLOCKED — disclosed, not a pass; AC7 remains unticked | — | AC7 (composed Playwright fee round-trip on the scratch venues) has no filed artifact: `## Verification` holds only the scaffold line `AC7 venue round-trip` with no verbatim PATCH/reload/invalid-400 output. The sole e2e proof carrier, TKT-316p (`docs/tickets/README.md:690`), is still `draft` and marked "NOT dispatched; pre-flight owed", so the venue harness does not yet exist to execute the bar. This is a disclosed blocker, not a pass — no AC tick, no Status flip, no close in this slice. |
 
 ## Files touched (TKT-316f)
 
@@ -296,24 +298,24 @@ Placeholder rows — the landing lane fills each `Commit` cell with the short SH
 
 | File | Date | Commit |
 | ---- | ---- | ------ |
-| `apps/core/internal/models/public.go` | (at landing) | (pending) |
-| `apps/core/migrations/NNNNNN_booking_fee.up.sql` (new) | (at landing) | (pending) |
-| `apps/core/migrations/NNNNNN_booking_fee.down.sql` (new) | (at landing) | (pending) |
-| `docs/architecture/schema-erd.md` | (at landing) | (pending) |
-| `apps/core/internal/journey/contracts_draft.go` | (at landing) | (pending) |
-| `apps/core/internal/journey/service.go` | (at landing) | (pending) |
-| `apps/core/internal/journey/service_test.go` | (at landing) | (pending) |
-| `proto/csprng/tenant/v1/tenant.proto` | (at landing) | (pending) |
-| `apps/core/internal/grpc/pb/csprng/tenant/v1/tenant.pb.go` (regenerated) | (at landing) | (pending) |
-| `apps/core/internal/grpc/pb/csprng/tenant/v1/tenant_grpc.pb.go` (regenerated) | (at landing) | (pending) |
-| `apps/ops/TenantJourney/*.cs` | (at landing) | (pending) |
-| `apps/admin/src/lib/tenant-journey/api.ts` | (at landing) | (pending) |
-| `apps/admin/src/lib/tenant-journey/validation.ts` | (at landing) | (pending) |
-| `apps/admin/src/lib/tenant-journey/fee-contract.spec.ts` (new) | (at landing) | (pending) |
-| `apps/admin/src/app/tenant-onboard/fees/page.tsx` | (at landing) | (pending) |
-| `apps/admin/src/app/tenant-onboard/fees/page.live.spec.tsx` (new) | (at landing) | (pending) |
-| `docs/tickets/TKT-316f-booking-fee-schema-and-live.md` | (at landing) | (pending) |
-| `docs/sessions/2026-11-12.md` | (at landing) | (pending) |
+| `apps/core/internal/models/public.go` | (at landing) | `6a5b20a0a` |
+| `apps/core/migrations/NNNNNN_booking_fee.up.sql` (new) | (at landing) | `6a5b20a0a` |
+| `apps/core/migrations/NNNNNN_booking_fee.down.sql` (new) | (at landing) | `6a5b20a0a` |
+| `docs/architecture/schema-erd.md` | (at landing) | `6a5b20a0a, a3a47cc8d` |
+| `apps/core/internal/journey/contracts_draft.go` | (at landing) | `98d5ecb85, 793c76663` |
+| `apps/core/internal/journey/service.go` | (at landing) | `98d5ecb85, 793c76663` |
+| `apps/core/internal/journey/service_test.go` | (at landing) | `98d5ecb85, 793c76663` |
+| `proto/csprng/tenant/v1/tenant.proto` | (at landing) | `b8b024601` |
+| `apps/core/internal/grpc/pb/csprng/tenant/v1/tenant.pb.go` (regenerated) | (at landing) | `b8b024601` |
+| `apps/core/internal/grpc/pb/csprng/tenant/v1/tenant_grpc.pb.go` (regenerated) | (at landing) | (pending — owner owed: no commit carrying `Refs: TKT-316f` touched this file; the fee widen changed message fields only, so the generated gRPC service stub stayed byte-identical and has no separate landing) |
+| `apps/ops/TenantJourney/*.cs` | (at landing) | `c707bd848, 56bcdd721` |
+| `apps/admin/src/lib/tenant-journey/api.ts` | (at landing) | `56bcdd721` |
+| `apps/admin/src/lib/tenant-journey/validation.ts` | (at landing) | (pending — owner owed: no commit carrying `Refs: TKT-316f` touched this file; the int64 revision pins the closed option consts in `feetypes`/`api.ts`, so no fee edit landed here) |
+| `apps/admin/src/lib/tenant-journey/fee-contract.spec.ts` (new) | (at landing) | `c707bd848, 56bcdd721` |
+| `apps/admin/src/app/tenant-onboard/fees/page.tsx` | (at landing) | `bdae6f610` |
+| `apps/admin/src/app/tenant-onboard/fees/page.live.spec.tsx` (new) | (at landing) | `c707bd848, 56bcdd721, bdae6f610` |
+| `docs/tickets/TKT-316f-booking-fee-schema-and-live.md` | (at landing) | `7d39289e0, 9fecb5dbc, a12b439a3, 7a6acddba, 491b12096, bb16cece1, a3a47cc8d, f50791dc5, bdae6f610` (self-referential doc lane; this filing commit cannot name its own SHA) |
+| `docs/sessions/2026-11-12.md` | (at landing) | (pending — owner owed: no commit carrying `Refs: TKT-316f` touched this session file; session logs belong to their date's lane and this bookkeeping slice does not edit session logs) |
 
 ## Risks / open questions
 
