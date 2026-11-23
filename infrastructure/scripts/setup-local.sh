@@ -1,10 +1,13 @@
 #!/bin/bash
 # setup-local.sh - Set up local k3d cluster for csprng development
-# Usage: sudo ./infrastructure/scripts/setup-local.sh [--infra-only] [--recreate]
+# Usage: sudo ./infrastructure/scripts/setup-local.sh [--infra-only] [--staging] [--recreate]
 #          [--observability] [--mtls] [-h|--help]
 #   --infra-only   Native-dev mode: hand off to Tilt in `infra-only` mode
 #                  (infra in k8s, apps natively on the host reaching infra via
 #                  localhost port-forwards). Omitting means `fullstack` default.
+#   --staging      Staging mode: hand off to Tilt in `staging` mode, applying
+#                  `infrastructure/kustomize/overlays/staging` on this same
+#                  local cluster. Mutually exclusive with --infra-only.
 #   --recreate     Delete the existing cluster first, then create it fresh.
 #                  Omitting --recreate reuses a healthy existing cluster.
 #   --observability Include loki/tempo/mimir/grafana (excluded by default).
@@ -12,10 +15,11 @@
 #                  Implies TLS (always enabled). Takes longer to start.
 #   -h, --help     Show help and exit.
 #
-# --infra-only IS the mode switch: present → Tilt `infra-only`, omitted →
-# Tilt `fullstack` (default). It ONLY selects the Tilt handoff mode —
-# provisioning is identical either way. Dev always runs through Tilt — there
-# is no skip-Tilt path.
+# --infra-only / --staging ARE the mode switches: they ONLY select the Tilt
+# handoff mode — `--infra-only` → `infra-only`, `--staging` → `staging`,
+# neither → `fullstack` (default). They are mutually exclusive; provisioning
+# is identical either way. Dev always runs through Tilt — there is no
+# skip-Tilt path.
 #
 # Infra is applied from static Kustomize manifests (no Helm in dev):
 #   kubectl apply -k infrastructure/kustomize/overlays/infra
@@ -47,9 +51,10 @@ REGISTRIES_CONFIG="$SCRIPT_DIR/k3d-registries.yaml"
 CLUSTER_NAME="${CLUSTER_NAME:-csprng}"
 REGISTRY_NAME="${REGISTRY_NAME:-localhost:5000}"
 
-# --infra-only IS the mode switch: it derives the Tilt handoff mode.
+# --infra-only / --staging are the mode switches: they derive the Tilt handoff mode.
 # Parsed before step 1 so --help/invalid usage exits before any cluster command.
 INFRA_ONLY="false"
+STAGING="false"
 # --recreate restores the old delete-first behavior explicitly; default reuses
 # a healthy existing cluster.
 RECREATE="false"
@@ -60,7 +65,7 @@ MTLS="false"
 
 print_usage() {
   cat <<'USAGE'
-Usage: sudo ./infrastructure/scripts/setup-local.sh [--infra-only] [--recreate]
+Usage: sudo ./infrastructure/scripts/setup-local.sh [--infra-only] [--staging] [--recreate]
          [--observability] [--mtls] [-h|--help]
 
 Set up local k3d cluster for csprng development, then hand off to Tilt.
@@ -73,6 +78,10 @@ Options:
       apps natively on the host reaching infra via localhost port-forwards).
       Omitting --infra-only means `fullstack`: Tilt watch-builds runtime
       images into k8s (default).
+  --staging
+      Staging mode: hand off to Tilt in `staging` mode, applying
+      `infrastructure/kustomize/overlays/staging` on this same local cluster.
+      Mutually exclusive with --infra-only. Omitting means `fullstack` (default).
   --recreate
       Delete the existing cluster (if any) and create it fresh.
       By default an existing healthy cluster is reused.
@@ -89,6 +98,7 @@ Examples:
   sudo ./infrastructure/scripts/setup-local.sh                           # fullstack (default)
   sudo ./infrastructure/scripts/setup-local.sh --infra-only              # native dev via Tilt
   sudo ./infrastructure/scripts/setup-local.sh --infra-only --observability  # with observability
+  sudo ./infrastructure/scripts/setup-local.sh --staging                  # staging on the local cluster
   sudo ./infrastructure/scripts/setup-local.sh --mtls                     # mutual TLS
 USAGE
 }
@@ -97,6 +107,10 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --infra-only)
       INFRA_ONLY="true"
+      shift
+      ;;
+    --staging)
+      STAGING="true"
       shift
       ;;
     --recreate)
@@ -132,8 +146,17 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# --infra-only IS the mode switch: it derives the Tilt handoff mode.
-if [ "$INFRA_ONLY" = "true" ]; then
+# --staging and --infra-only are mutually exclusive Tilt handoff modes. Guard
+# here, before step 1, so invalid usage never touches the cluster.
+if [ "$STAGING" = "true" ] && [ "$INFRA_ONLY" = "true" ]; then
+  echo "Error: --staging and --infra-only are mutually exclusive" >&2
+  exit 2
+fi
+
+# --infra-only / --staging derive the Tilt handoff mode.
+if [ "$STAGING" = "true" ]; then
+  TILT_MODE="staging"
+elif [ "$INFRA_ONLY" = "true" ]; then
   TILT_MODE="infra-only"
 else
   TILT_MODE="fullstack"
@@ -292,7 +315,7 @@ echo "OpenBao token is manual: run infrastructure/scripts/openbao-status.sh, the
 # no need to wait sequentially here. Tilt blocks by design so it replaces this
 # script via exec. Tilt must never run as root: under sudo it is re-executed
 # as the invoking user ($SUDO_USER).
-# --infra-only selected `infra-only` above; otherwise the mode is `fullstack`.
+# --staging → `staging`, --infra-only → `infra-only`, otherwise `fullstack`.
 # Tilt blocks by design, so it replaces this script via exec. Tilt must never
 # run as root: under sudo it is re-executed as the invoking user ($SUDO_USER).
 if ! command -v tilt >/dev/null 2>&1; then

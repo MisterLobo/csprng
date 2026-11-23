@@ -2,6 +2,7 @@
 # Usage:
 #   tilt up -- --mode=fullstack   # watch-build images into k8s (default)
 #   tilt up -- --mode=infra-only  # Tilt-managed infra in k8s, apps natively on host
+#   tilt up -- --mode=staging     # staging overlay on the same cluster, 5 app resources in UI
 #
 # Docs: https://docs.tilt.dev/
 # Requires: k3d cluster (run: sudo ./infrastructure/scripts/setup-local.sh)
@@ -12,21 +13,24 @@ registry = 'localhost:5000'
 default_registry(host='localhost:5000', host_from_cluster='10.43.109.94:5000')
 
 # =============================================================================
-# Config flag: --mode=fullstack (default) or --mode=infra-only
+# Config flag: --mode=fullstack (default), --mode=infra-only or --mode=staging
 #   fullstack  = watch-build runtime images into k8s (default)
 #   infra-only = Tilt-managed infra in k8s + Tilt-supervised native apps
+#   staging    = staging overlay on the same cluster + 5 app resources in UI
 # =============================================================================
 
-config.define_string('mode', usage='fullstack or infra-only')
+config.define_string('mode', usage='fullstack, infra-only, or staging')
 cfg = config.parse()
 mode = cfg.get('mode', 'fullstack')
-if mode not in ('fullstack', 'infra-only'):
-    fail('Invalid --mode=' + mode + ': must be fullstack or infra-only')
+if mode not in ('fullstack', 'infra-only', 'staging'):
+    fail('Invalid --mode=' + mode + ': must be fullstack, infra-only, or staging')
 
 # =============================================================================
 # Infra: Kustomize overlay (all components, no Helm in dev — TKT-038)
-# Loaded in BOTH modes: fullstack runs apps in-cluster against it, infra-only
-# runs apps natively on the host reaching it via the port-forwards below.
+# Loaded in fullstack and infra-only: fullstack runs apps in-cluster against
+# it, infra-only runs apps natively on the host reaching it via the
+# port-forwards below. Staging loads overlays/staging INSTEAD (it already
+# contains base + infra) — the two overlays are never loaded together.
 # =============================================================================
 
 # pgtest image: Percona 18.4 + Apache AGE compiled from source (preserves
@@ -56,7 +60,12 @@ if mode not in ('fullstack', 'infra-only'):
 # empty on the next `tilt up`. ALL PVCs live in
 # infrastructure/kustomize/data/ (applied by setup-local.sh, outside Tilt);
 # workloads here keep only `claimName:` references.
-k8s_yaml(kustomize('infrastructure/kustomize/overlays/infra'))
+if mode == 'staging':
+    # Staging overlay already contains base + infra: load it INSTEAD of
+    # overlays/infra, never both (allow_duplicates for the shared objects).
+    k8s_yaml(kustomize('infrastructure/kustomize/overlays/staging'), allow_duplicates=True)
+else:
+    k8s_yaml(kustomize('infrastructure/kustomize/overlays/infra'))
 
 # Ordering: postgres -> nats/openbao/valkey (all gate on postgres).
 # Port-forwards expose the host endpoints native apps dial by default.
@@ -218,29 +227,13 @@ k8s_resource(
 )
 
 # =============================================================================
-# Mode: fullstack — watch-build runtime images into k8s + observability
+# Runtime images — shared by fullstack and staging (TKT-386).
+# default_registry (above) rewrites each registry + '/csprng/...' ref to the
+# pinned in-cluster registry for BOTH modes; declaring the builds once avoids
+# drift between them.
 # =============================================================================
 
-if mode == 'fullstack':
-    # Observability stack — loki -> tempo -> mimir -> grafana
-    k8s_yaml(kustomize('infrastructure/kustomize/infra/observability'))
-
-    k8s_resource(
-        workload='tempo',
-        port_forwards='4317',
-        resource_deps=['loki'],
-    )
-
-    k8s_resource(
-        workload='mimir',
-        resource_deps=['tempo'],
-    )
-
-    k8s_resource(
-        workload='grafana',
-        port_forwards='3030',
-        resource_deps=['mimir'],
-    )
+def runtime_images():
     # gateway (NestJS) — live sync
     docker_build(
         registry + '/csprng/gateway',
@@ -305,6 +298,33 @@ if mode == 'fullstack':
         only=['apps/ops'],
     )
 
+# =============================================================================
+# Mode: fullstack — watch-build runtime images into k8s + observability
+# =============================================================================
+
+if mode == 'fullstack':
+    # Observability stack — loki -> tempo -> mimir -> grafana
+    k8s_yaml(kustomize('infrastructure/kustomize/infra/observability'))
+
+    k8s_resource(
+        workload='tempo',
+        port_forwards='4317',
+        resource_deps=['loki'],
+    )
+
+    k8s_resource(
+        workload='mimir',
+        resource_deps=['tempo'],
+    )
+
+    k8s_resource(
+        workload='grafana',
+        port_forwards='3030',
+        resource_deps=['mimir'],
+    )
+
+    runtime_images()
+
     # Apply runtime app manifests from base/ (gateway, core, signal, ai, ops).
     # infra (postgres, nats, valkey, openbao) is already loaded via overlays/infra.
     # Images are set by docker_build, not kustomize image transforms.
@@ -335,6 +355,22 @@ if mode == 'fullstack':
         workload='ops',
         port_forwards='8083',
     )
+
+# =============================================================================
+# Mode: staging — staging overlay on the same cluster, five apps in Tilt UI
+# =============================================================================
+
+if mode == 'staging':
+    # The staging overlay (loaded above) already contains base + infra, so
+    # only the runtime image builds and the app resources are added here.
+    runtime_images()
+
+    # STAGING MODE RESOURCES
+    k8s_resource(workload='gateway')
+    k8s_resource(workload='core')
+    k8s_resource(workload='signal')
+    k8s_resource(workload='ai')
+    k8s_resource(workload='ops')
 
 # =============================================================================
 # Mode: infra-only — Tilt-managed infra in k8s + native apps on host
