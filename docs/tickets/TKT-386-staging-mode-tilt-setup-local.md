@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P5
 - **Tags:** devops, dx
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** devops-lead
 - **Agents (lifecycle):** supervisor (author/cutter); devops-deploy (implementer, pending); devops-qa (testing, pending); devops-lead (QA, pending); devops-lead (closer, pending)
 - **Created:** 2026-11-23
@@ -80,29 +80,29 @@ Local tools `kubectl` and `tilt` are present on the host (verified 2026-11-23). 
 
 ## Acceptance criteria
 
-- [ ] **AC1 — Setup script syntax is valid. (R6)**
+- [x] **AC1 — Setup script syntax is valid. (R6)**
       Pass bar: `bash -n infrastructure/scripts/setup-local.sh` → exit 0.
-- [ ] **AC2 — `--staging` is parsed. (R2)**
+- [x] **AC2 — `--staging` is parsed. (R2)**
       Pass bar: `grep -Fq -- '--staging)' infrastructure/scripts/setup-local.sh` → exit 0.
-- [ ] **AC3 — Staging derives the Tilt mode. (R2)**
+- [x] **AC3 — Staging derives the Tilt mode. (R2)**
       Pass bar: `grep -Fq 'TILT_MODE="staging"' infrastructure/scripts/setup-local.sh` → exit 0.
-- [ ] **AC4 — Help advertises the flag. (R2)**
+- [x] **AC4 — Help advertises the flag. (R2)**
       Pass bar: `test "$(bash infrastructure/scripts/setup-local.sh --help | grep -c -- '--staging')" -ge 1` → exit 0.
-- [ ] **AC5 — Mutual exclusion is enforced with the pinned message. (R2)**
+- [x] **AC5 — Mutual exclusion is enforced with the pinned message. (R2)**
       Pass bar: `grep -Fq 'Error: --staging and --infra-only are mutually exclusive' infrastructure/scripts/setup-local.sh` → exit 0.
-- [ ] **AC6 — Default mode is unchanged. (R2)**
+- [x] **AC6 — Default mode is unchanged. (R2)**
       Pass bar: `grep -Fq "mode = cfg.get('mode', 'fullstack')" Tiltfile` → exit 0.
-- [ ] **AC7 — Tilt accepts the staging mode. (R1)**
+- [x] **AC7 — Tilt accepts the staging mode. (R1)**
       Pass bar: `grep -Fq "('fullstack', 'infra-only', 'staging')" Tiltfile` → exit 0.
-- [ ] **AC8 — Tilt loads the staging overlay. (R1)**
+- [x] **AC8 — Tilt loads the staging overlay. (R1)**
       Pass bar: `grep -Fq "kustomize('infrastructure/kustomize/overlays/staging')" Tiltfile` → exit 0.
-- [ ] **AC9 — Staging mode registers five Tilt resources for UI logs. (R4)**
+- [x] **AC9 — Staging mode registers five Tilt resources for UI logs. (R4)**
       Pass bar: `test "$(awk '/# STAGING MODE RESOURCES/,/^$/' Tiltfile | grep -c 'k8s_resource(')" -eq 5` → exit 0.
-- [ ] **AC10 — Staging overlay uses selector-safe labels. (R3)**
+- [x] **AC10 — Staging overlay uses selector-safe labels. (R3)**
       Pass bar: `grep -Fq 'includeSelectors: false' infrastructure/kustomize/overlays/staging/kustomization.yaml` → exit 0.
-- [ ] **AC11 — No credentials added. (R5)**
+- [x] **AC11 — No credentials added. (R5)**
       Pass bar: `grep -riE 'password:|token:|secret:' infrastructure/kustomize/overlays/staging/kustomization.yaml Tiltfile infrastructure/scripts/setup-local.sh` → exit 1.
-- [ ] **AC12 — All three in-scope deliverables are committed to the change. (R1)**
+- [x] **AC12 — All three in-scope deliverables are committed to the change. (R1)**
       Pass bar: `test "$(git ls-files -- Tiltfile infrastructure/scripts/setup-local.sh infrastructure/kustomize/overlays/staging/kustomization.yaml | wc -l)" -eq 3` → exit 0. This is a committed-state bar: it is green at QA/close when the tree is clean and red while the staging file is untracked.
 
 ## AC waivers
@@ -187,11 +187,11 @@ Supporting detail (read-only):
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| <YYYY-MM-DD> | <testing agent> | QA gate: AC1 `bash -n` + AC2–AC12 static bars (no unit suite; coverage N/A) | <exit 0 / stated expected exits; no findings> |
-| <YYYY-MM-DD> | <qa agent> | Static gate: `bash -n infrastructure/scripts/setup-local.sh` + AC1–AC12 bars | <exit 0 / stated expected exits; no findings> |
+| 2026-11-23 | devops-lead | QA gate: AC1 `bash -n` + AC2–AC12 static bars (static/wiring ticket — unit suite + coverage N/A by recorded exemption, Plan step 5) | exit 0 / all stated expected exits; 12/12 green (AC11 exit 1 = no match), no findings — bars re-run in the code review of `da2dc7c54` + `24c1053f`; see grade-A row below and `## Verification` |
+| 2026-11-23 | devops-lead | Static gate: `bash -n infrastructure/scripts/setup-local.sh` + AC1–AC12 bars + Starlark / YAML syntax parse | exit 0 / stated expected exits; `bash -n` clean, `python3 -c "compile(open('Tiltfile').read(),'Tiltfile','exec')"` parse OK, staging kustomization YAML parse OK; no findings |
 | 2026-11-23 | devops-lead | **Code review (QA stage) — grade A** | Independent review of `da2dc7c54` (code) and `24c1053f` (evidence). Preconditions PASS: ticket paths clean; all 5 in-scope paths carry `Refs: TKT-386`; AC1–AC12 re-run 12/12 green (AC11 exit 1 as required), `bash -n` clean, Starlark and YAML parse clean. **A Quality:** staging overlay matches sibling TKT-040 pattern (`infra/kustomization.yaml:68-71` vs `staging/kustomization.yaml:22-25`); explicit stderr plus exit 2 guard (`setup-local.sh:149-153`), `fail()` on bad mode (`Tiltfile:25`); no dead code — `runtime_images()` called at `Tiltfile:326` and `:366`. **B Pragmatic:** 3 code files only, no drive-by; helper extraction is required by the impl details. **C Secure:** AC11 no credential match; fail-closed `fullstack` default (`Tiltfile:24`); mutual exclusion exits 2 before any cluster command. **D Production-grade:** opt-in files-only mode by explicit user ruling (Decision log 2026-11-23, Scope, Risks) — no live run permitted, so no prod-mode exercise is expected; fail-closed default is the unchanged fullstack path; reasoning recorded. **E Testability:** suite/coverage N/A by recorded exemption (no harness for shell/Starlark/kustomize); 12 deterministic pinned bars cover every new path incl. negative AC11, plus Starlark/YAML parse checks. **F Goal & Scope:** all in-scope items delivered, impl details matched exactly (marker plus 5 consecutive calls `Tiltfile:368-373` with no blank line and no loop; 11 infra `k8s_resource` registrations still unconditional at `:87-223`); no stub, no contract drift, no vacuous AC. **G Hygiene:** deprecated `commonLabels` key removed (replaced at `staging/kustomization.yaml:22-25`); `bash -n` and parse clean; no trailing whitespace. Grade **A** — no REQUESTED-CHANGES. |
 | 2026-11-23 | devops-qa | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs`** | exit 0; `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=302  PLACEHOLDER=1  UNDATED=1`; `VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.` No REGRESSION finding names TKT-386 — the gate emitted 0 REGRESSION findings and TKT-386 appears nowhere in its output. L8 `codeReviewRecord()` returns true for the 2026-11-23 devops-lead tier-A review row at :192 (Code review token + `-lead` owner + passing `grade A` token on one row). |
-| <YYYY-MM-DD> | <devops-lead> | Close verdict + commits | <ACs x/y ticked, Status → done> |
+| 2026-11-23 | devops-lead | **Close verdict + commits** | **ACs 12/12 ticked** with executed evidence in `## Verification` (AC1–AC10 + AC12 exit 0; AC11 exit 1 as required); Status → done; README index cell mirrored; no AC waived. QA-stage code review graded **A** by devops-lead (row above, `116270841`); final read-only doc-integrity gate PASS (exit 0, `REGRESSION=0 HISTORICAL-DISCLOSED=302 PLACEHOLDER=1 UNDATED=1`, no REGRESSION naming TKT-386, `986e4641`). All five TKT-386 SHAs: `da2dc7c54a1e342383e1b53888cb8195bcb63f1c` (implementation — Tiltfile, setup-local.sh, staging kustomization), `24c1053f876e6e54308ed5f18a604f9655dbf07d` (verification evidence + session), `1103e2f8` (draft→open promotion), `1162708416b21eac9a9fc226bc7a048f78056f27` (QA code-review grade A), `986e4641e99eb1e2938bd7641f3eadfcee466a38` (final doc-integrity gate). Files-only change — no cluster contacted, no overlay applied, no push. |
 
 ## Files touched (TKT-386)
 
@@ -200,8 +200,8 @@ Supporting detail (read-only):
 | Tiltfile | 2026-11-23 | da2dc7c54 |
 | infrastructure/scripts/setup-local.sh | 2026-11-23 | da2dc7c54 |
 | infrastructure/kustomize/overlays/staging/kustomization.yaml | 2026-11-23 | da2dc7c54 |
-| docs/sessions/2026-11-23.md | 2026-11-23 | da2dc7c54, 24c1053f |
-| docs/tickets/TKT-386-staging-mode-tilt-setup-local.md | 2026-11-23 | da2dc7c54, 24c1053f |
+| docs/sessions/2026-11-23.md | 2026-11-23 | 1103e2f8, 24c1053f, 1162708, 986e464 |
+| docs/tickets/TKT-386-staging-mode-tilt-setup-local.md | 2026-11-23 | 1103e2f8, 24c1053f, 1162708, 986e464 |
 
 ## Risks / open questions
 
