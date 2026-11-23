@@ -276,7 +276,7 @@ func (s *BookingGRPCServer) GetBooking(ctx context.Context, req *bookingv1.GetBo
 		}
 	}
 
-	ident, err := s.identity.ResolveIdentity(ctx, resolution.Slug, tc.UserID, role)
+	ident, err := s.identity.ResolveIdentity(ctx, tc.TenantID, tc.UserID, role)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "get booking: resolve identity: "+err.Error())
 	}
@@ -387,7 +387,7 @@ func (s *BookingGRPCServer) ListBookings(ctx context.Context, req *bookingv1.Lis
 		return nil, status.Error(codes.Unauthenticated, "list bookings: a single C-side role is required")
 	}
 
-	ident, err := s.identity.ResolveIdentity(ctx, resolution.Slug, tc.UserID, role)
+	ident, err := s.identity.ResolveIdentity(ctx, tc.TenantID, tc.UserID, role)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "list bookings: resolve identity: "+err.Error())
 	}
@@ -571,7 +571,7 @@ func (s *BookingGRPCServer) writeCaller(ctx context.Context, rpc string) (bookin
 			return booking.Caller{}, status.Error(codes.Unauthenticated, rpc+": multi-role claim is not permitted")
 		}
 	}
-	ident, err := s.identity.ResolveIdentity(ctx, resolution.Slug, tc.UserID, role)
+	ident, err := s.identity.ResolveIdentity(ctx, tc.TenantID, tc.UserID, role)
 	if err != nil {
 		return booking.Caller{}, status.Error(codes.Internal, rpc+": resolve identity: "+err.Error())
 	}
