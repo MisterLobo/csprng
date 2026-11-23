@@ -5,7 +5,7 @@
 - **Type:** docs
 - **Priority:** P3
 - **Tags:** architecture, security, docs
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** architect
 - **Agents (lifecycle):** supervisor (author/cutter); architect (spec author, pending); security (content review, pending); backend-lead (QA docs-class code review, pending); devops-qa (final gate, pending); architect (closer, pending)
 - **Created:** 2026-11-23
@@ -83,43 +83,43 @@ None. The deliverable is a documentation file; all verification is static/offlin
 
 ## Acceptance criteria
 
-- [ ] **AC1 — The design document exists. (R7)**
+- [x] **AC1 — The design document exists. (R7)**
       Pass bar: `test -f docs/architecture/passkey-passwordless-auth.md` → exit 0.
-- [ ] **AC2 — The nine required sections are present. (R7)**
+- [x] **AC2 — The nine required sections are present. (R7)**
       Pass bar: `test "$(grep -oE '^## (Overview|Credential model|Enrollment and linking|Login policy|Recovery|Step-up and user verification|Key hierarchy and PRF|Open ADR-017 items|References)$' docs/architecture/passkey-passwordless-auth.md | sort -u | wc -l)" -eq 9` → exit 0. (Distinct exact headings; a duplicate or a drifting heading cannot mask a missing one.)
-- [ ] **AC3 — ADR-017 is crossreferenced. (R1, R7)**
+- [x] **AC3 — ADR-017 is crossreferenced. (R1, R7)**
       Pass bar: `grep -Fq '../adr/ADR-017-auth-constructions.md' docs/architecture/passkey-passwordless-auth.md` → exit 0.
-- [ ] **AC4 — The ratified credential model is stated. (R2)**
+- [x] **AC4 — The ratified credential model is stated. (R2)**
       Pass bar: `grep -Fq 'passkey-first, OPAQUE fallback' docs/architecture/passkey-passwordless-auth.md` → exit 0.
-- [ ] **AC5 — One stable subject is stated. (R2)**
+- [x] **AC5 — One stable subject is stated. (R2)**
       Pass bar: `grep -Fq 'stable sub' docs/architecture/passkey-passwordless-auth.md` → exit 0.
-- [ ] **AC6 — `rpId` immutability is stated. (R3)**
+- [x] **AC6 — `rpId` immutability is stated. (R3)**
       Pass bar: `grep -Fq 'rpId fixed day one' docs/architecture/passkey-passwordless-auth.md` → exit 0.
-- [ ] **AC7 — Recovery-kit restoration is specified. (R4)**
+- [x] **AC7 — Recovery-kit restoration is specified. (R4)**
       Pass bar: `grep -Fq 'recovery-kit restoration' docs/architecture/passkey-passwordless-auth.md` → exit 0.
-- [ ] **AC8 — Email-link reset is rejected. (R4, R8)**
+- [x] **AC8 — Email-link reset is rejected. (R4, R8)**
       Pass bar: `grep -Fq 'email-link reset is rejected' docs/architecture/passkey-passwordless-auth.md` → exit 0.
-- [ ] **AC9 — Step-up linking is specified. (R5)**
+- [x] **AC9 — Step-up linking is specified. (R5)**
       Pass bar: `grep -Fq 'step-up' docs/architecture/passkey-passwordless-auth.md` → exit 0.
-- [ ] **AC10 — Non-asymmetric factors are excluded. (R5, R8)**
+- [x] **AC10 — Non-asymmetric factors are excluded. (R5, R8)**
       Pass bar: `grep -Fq 'No TOTP' docs/architecture/passkey-passwordless-auth.md` → exit 0.
-- [ ] **AC11 — All three OPEN ADR values are named without being decided. (R1)**
+- [x] **AC11 — All three OPEN ADR values are named without being decided. (R1)**
       Pass bar: `test "$(grep -oiE 'attestation expectations|UV posture values|fallback and linking' docs/architecture/passkey-passwordless-auth.md | tr '[:upper:]' '[:lower:]' | sort -u | wc -l)" -eq 3` → exit 0. (Counts case-normalized distinct literals, not matching lines.)
-- [ ] **AC12 — The key-hierarchy boundary is stated. (R6)**
+- [x] **AC12 — The key-hierarchy boundary is stated. (R6)**
       Pass bar: `grep -Fq 'rootKEK' docs/architecture/passkey-passwordless-auth.md` → exit 0.
-- [ ] **AC13 — Generic errors are required. (R8)**
+- [x] **AC13 — Generic errors are required. (R8)**
       Pass bar: `grep -Fq 'generic errors' docs/architecture/passkey-passwordless-auth.md` → exit 0.
-- [ ] **AC14 — PRF-salt capability is treated as a distinct probed capability. (R9)**
+- [x] **AC14 — PRF-salt capability is treated as a distinct probed capability. (R9)**
       Pass bar: `grep -Fq 'PRF-salt capability' docs/architecture/passkey-passwordless-auth.md` → exit 0.
-- [ ] **AC15 — The non-PRF-salt class is named. (R9)**
+- [x] **AC15 — The non-PRF-salt class is named. (R9)**
       Pass bar: `grep -Fq 'non-PRF-salt' docs/architecture/passkey-passwordless-auth.md` → exit 0.
-- [ ] **AC16 — Silent downgrade is forbidden. (R9)**
+- [x] **AC16 — Silent downgrade is forbidden. (R9)**
       Pass bar: `grep -Fq 'no silent downgrade' docs/architecture/passkey-passwordless-auth.md` → exit 0.
-- [ ] **AC17 — The privacy document is crossreferenced by its real path. (R7)**
+- [x] **AC17 — The privacy document is crossreferenced by its real path. (R7)**
       Pass bar: `grep -Fq '../design/privacy-ux.md' docs/architecture/passkey-passwordless-auth.md` → exit 0.
-- [ ] **AC18 — The spec carries no status line. (R7)**
+- [x] **AC18 — The spec carries no status line. (R7)**
       Pass bar: `! grep -q '^- \*\*Status:\*\*' docs/architecture/passkey-passwordless-auth.md` → exit 0.
-- [ ] **AC19 — No re-encryption on a path switch is stated. (R6)**
+- [x] **AC19 — No re-encryption on a path switch is stated. (R6)**
       Pass bar: `grep -Fq 'no re-encryption' docs/architecture/passkey-passwordless-auth.md` → exit 0.
 
 ## AC waivers
@@ -241,13 +241,16 @@ construction at adoption); no REGRESSION-class finding was introduced by this sl
 | 2026-11-23 | security (content reviewer) | QA gate: content review vs ADR-017 §6 | **ACCEPT** — 19/19 AC bars PASS; `node scripts/check-doc-anchors.mjs docs/architecture/passkey-passwordless-auth.md` → ALL ANCHORS RESOLVE (exit 0). ADR-017 §6's 8 ratified rules present with §0 verify/mint/proxy boundary intact (spec:14-29, 51-55, 89-94, 133-149, 151-168, 206-208); 3 OPEN values named with TKT-242 evidence, undecided/narrowed/sequenced nowhere (spec:200-219); PRF-salt branch complete — distinct probed capability, non-blocking metadata, `non-PRF-salt` still first-class phishing-resistant factor, explicit OPAQUE unlock under same sub, no sub fork/re-encryption, `no silent downgrade` forbidding emulated salt / server-known or stored PRF output / excluded factors (spec:63-67, 81-104, 114-131, 176-194); WebAuthn-only factor class, generic errors, no PII/secrets, no downgrade path (spec:27, 57-59, 102-104, 142); plain-path crossrefs only, no new construction, design-only form. |
 | 2026-11-23 | backend-lead | **Code review (QA stage; docs class) — grade A+** | Independent docs-class QA review of delivered spec + ticket record. Preconditions all PASS: scoped `git status` empty; landing commits `3ce109b5f`, `3e1c2bd89`, `178c5ed3c`, `1d45050a0` all carry `Refs: TKT-388`; 19/19 AC bars re-run PASS, `check-doc-anchors.mjs` ALL ANCHORS RESOLVE exit 0, `gate-doc-integrity.mjs` REGRESSION=0 exit 0. **A Quality:** exact nine `##` headings in order (spec:12,43,74,106,133,151,170,200,221; `grep -cE '^## '` = 9), all five crossref targets exist and all anchors resolve, design-only form with no Status/AC/Audit heading (AC2/AC18 + anchor gate exit 0), no dead or contradictory prose on full read. **B Pragmatic:** one new file (spec:1-232); the four TKT-388 commits touch only spec + ticket + session + README index mirror, no `apps/*`, no ADR, no other existing doc; PRF/OPAQUE KEK paths cited from `key-hierarchy-auth.md` §2/§4, no invented construction. **C Secure:** fail-closed posture verified — `no silent downgrade` forbids software-emulated salt, server-known/server-stored PRF output and excluded factors (spec:96-100,128-129,191-194), recovery is kit-not-reset with `email-link reset is rejected` (spec:135-142), `generic errors` throughout (spec:31-34,69-72,102-104,145-146,167-168); targeted grep of every emulat/server-known/stored/fabricat/password-reset/email/TOTP/SMS/push/secret occurrence appears only in forbidding or excluding contexts; no PII or secret introduced. **D Production-grade:** N/A by design — design/spec-only doc with no runtime surface, no running modes and no infra to exercise; TKT-312 precedent; reasoning recorded, not graded down. **E Testability:** 19 deterministic static bars with exact exit assertions — negative case AC18 (`! grep` status line), distinct-literal cases AC2 (9 distinct exact headings) and AC11 (3 case-normalized distinct OPEN literals); all 19 re-run PASS; anchor + doc-integrity gates green. **F Goal & scope conformance:** Goal met — one design doc, nine sections, OPEN section, five plain-path crossrefs, non-binding form; no ADR authored; no OPEN value decided (spec:200-219 names attestation expectations / UV posture values / fallback and linking with TKT-242 evidence and decides, narrows or sequences nothing); R1-R9 all traced to ACs, all 19 ACs cite an R, no stub or contract drift. **G Hygiene & currency:** docs class — no compiler, lint or deprecation instrument applicable; doc-integrity REGRESSION=0 exit 0; decision-log table cells uniform (4 cells per row; D2 gate does not flag TKT-388). No REQUESTED-CHANGES. |
 | 2026-11-23 | devops-qa | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs`** (no `--fix`, no report/write flag) | exit 0; `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=302  PLACEHOLDER=1  UNDATED=1`; `VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.` `REGRESSION findings — BLOCK (exit 1) — 0` / `(none)`; TKT-388 appears in no finding. L8 `codeReviewRecord()` returns `true` for the 2026-11-23 `backend-lead` row (all three conjuncts on one row: `code review` token, `-lead` owner, `grade A+` passing token), verified read-only with the gate's own three regexes (`/code review/i`, `/\b[a-z]+-lead\b/`, `/\bgrade\s*A(?:\+)?(?![−-])/i`). L8 binds only to `done` tickets — TKT-388 stays `open`, ACs unticked; the review row is pre-filed for the architect's close. |
-| <YYYY-MM-DD> | <architect> | Close verdict + commits | <ACs x/y ticked, Status → done> |
+| 2026-11-23 | architect | **Close verdict** — gate order: security content ACCEPT → docs-class QA code review grade A+ → final read-only doc-integrity PASS; six `Refs: TKT-388` commits | **PASS** — ACs 19/19 ticked, each with executed command + exit 0 in `## Verification`; closer re-ran all 19 bars (PASS=19 FAIL=0) and the anchor gate (ALL ANCHORS RESOLVE, exit 0). Status → `done`, README index row mirrored. Six SHAs: `3ce109b5f` (spec landing), `3e1c2bd89` (SHA record), `178c5ed3c` (promotion), `1d45050a0` (security ACCEPT), `088f1e1d71e9f64066a7e2b5fae05daa7b5e7d14` (code review grade A+), `9ef13d270f4bda1e956778b25e73b769153161d4` (final gate: exit 0, REGRESSION=0, HISTORICAL-DISCLOSED=302, PLACEHOLDER=1, UNDATED=1). No cluster contacted; no ADR authored. |
 
 ## Files touched (TKT-388)
 
 | File | Date | Commit |
 | ---- | ---- | ------ |
-| docs/architecture/passkey-passwordless-auth.md | 2026-11-23 | 3ce109b5 |
+| docs/architecture/passkey-passwordless-auth.md | 2026-11-23 | 3ce109b5f |
+| docs/tickets/TKT-388-passkey-passwordless-auth-design-spec.md | 2026-11-23 | 178c5ed3c (promotion), 3e1c2bd89 (SHA record), 1d45050a0 (security ACCEPT), 088f1e1d7 (code review A+), 9ef13d270 (final gate), this close commit |
+| docs/tickets/README.md (index row) | 2026-11-23 | 178c5ed3c (promotion), this close commit |
+| docs/sessions/2026-11-23.md | 2026-11-23 | 178c5ed3c, 3ce109b5f, 1d45050a0, 088f1e1d7, 9ef13d270, this close commit |
 
 ## Risks / open questions
 
