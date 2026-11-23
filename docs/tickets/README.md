@@ -713,5 +713,5 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-393](TKT-393-nav-bookings-link.md) | Nav "Booking" → "Bookings" pointing at the unified /bookings page | patch | frontend | done | P3 |
 | [TKT-394](TKT-394-booking-read-identity-tenant-uuid.md) | Booking read RPCs 502 — ResolveIdentity gets slug where the scope seam wants a UUID | bugfix | backend, booking | done | P0 |
 | [TKT-395](TKT-395-ticket-index-order-gate.md) | Ticket index ascending-order gate — fail-closed at pre-commit, zero baseline | feature | docs, process, devops | done | P6 |
-| [TKT-396](TKT-396-auto-release-enrollment-user-id.md) | Booking reads 502 for freshly auto-released providers — identity ceremony writes a second user row (auto-release id not in ident) | bugfix | backend, booking, security | draft | P0 |
+| [TKT-396](TKT-396-auto-release-enrollment-user-id.md) | Booking reads 502 for freshly auto-released providers — identity ceremony writes a second user row (auto-release id not in ident) | bugfix | backend, booking, security | open | P0 |
 | [TKT-397](TKT-397-booking-mapper-401-409-status-gap.md) | Booking read errors with status 401/409 fall through mapAPIErrorToGRPC to "other"/Unavailable | bugfix | backend, booking | draft | P1 |
