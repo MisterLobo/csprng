@@ -166,3 +166,7 @@ The rubric (`docs/adr/README.md` → *The review rubric and the round cap*) grad
 - D-1's row closure in ADR-029 — ADR-029's own lane (D5; R5).
 - Anything on the SaaS lane — ADR-041/ADR-012a (D6).
 - Compliance/facilitator determinations — product + legal (ADR-029 D-6).
+
+## Cross-reference (by addition, 2026-11-23) — TKT-188f D-F1
+
+Product ruling **D-F1** in `docs/tickets/TKT-188f-booking-fee-charge.md` (draft; a recommendation to the user) resolves the charge-time booking-fee arithmetic by reading this ADR's D2/D5 and Alternatives as forbidding a **platform-side** application fee/conduit only. The "commission" application is the tenant's **own** booking fee, retained inside the tenant's Standard Connect account (the tenant is the Connect platform for its own providers); it is never a platform-side fee, never platform revenue, and never a funds conduit. The ruling is therefore compatible with ADR-008a and supersedes no ADR. This is a cross-reference only — no byte of this ADR's decisions, rejection table, status, or lifecycle is amended; `Status` stays `accepted`.
