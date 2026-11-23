@@ -53,6 +53,10 @@ The outbox row shape (`processed=t, attempts=0, last_error=''`) is the signature
 
 The eventual fix (post-ruling) will land in the `provider.activated` consumer path: `apps/core/internal/providersync/{nats.go,syncer.go,embedding_grpc.go}` and `apps/core/internal/server/provider_activated.go`. The skip branches this ticket identifies are `syncer.go:165-178` (nil generator / generic Generate error → skip-and-log nil) and `nats.go:388-395` (AGE-unavailable graph-prep skip). No code is committed in this diagnosis cut.
 
+## USER RULING (2026-11-23, verbatim, twice)
+
+"the sync must call the embedding rpc not http". So the fix for the embedding leg is NOT to normalize the HTTP address — it is to make `cmd/sync` call the **embedding gRPC service** (`searchv1.EmbeddingService.EmbedQuery`) via `providersync.GRPCEmbeddingGenerator`, exactly as the production consumer does (`provider_activated.go:151`). The HTTP `NewHTTPEmbeddingGenerator` path in `cmd/sync` is to be replaced, not repaired. This is the binding fix posture for the embedding leg; AC2's "fix posture" ruling is resolved for embeddings by this ruling (the graph-orphan posture remains open).
+
 ## CONFIRMED ROOT CAUSE (user-supplied live `sync all` output, 2026-11-23)
 
 The exact skip branches are now confirmed by live CLI output — no longer inferred:
