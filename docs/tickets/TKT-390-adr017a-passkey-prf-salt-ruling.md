@@ -5,7 +5,7 @@
 - **Type:** docs
 - **Priority:** P3
 - **Tags:** security, crypto, backend
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** architect
 - **Agents (lifecycle):** supervisor (author/cutter); architect (ADR author, pending); security (reviewer, pending); backend-lead (reviewer + QA docs-class code review, pending); devops-qa (final gate, pending); architect (closer, pending)
 - **Created:** 2026-11-23
@@ -86,57 +86,57 @@ None. All work and verification are static/offline documentation edits and read-
 
 ## Acceptance criteria
 
-- [ ] **AC1 — The sibling ADR exists. (R3)**
+- [x] **AC1 — The sibling ADR exists. (R3)**
       Pass bar: `test -f docs/adr/ADR-017a-passkey-prf-salt-policy.md` → exit 0.
-- [ ] **AC2 — The ADR is at `reviewed`. (R3)**
+- [x] **AC2 — The ADR is at `reviewed`. (R3)**
       Pass bar: `grep -Fq -- '- **Status:** reviewed' docs/adr/ADR-017a-passkey-prf-salt-policy.md` → exit 0.
-- [ ] **AC3 — No agent set `accepted`. (R3)**
+- [x] **AC3 — No agent set `accepted`. (R3)**
       Pass bar: `! grep -qE '^\- \*\*Status:\*\* accepted' docs/adr/ADR-017a-passkey-prf-salt-policy.md` → exit 0.
-- [ ] **AC4 — Purpose and Audience are present. (R7)**
+- [x] **AC4 — Purpose and Audience are present. (R7)**
       Pass bar: `test "$(grep -oE '^## (Purpose|Audience)$' docs/adr/ADR-017a-passkey-prf-salt-policy.md | sort -u | wc -l)" -eq 2` → exit 0.
-- [ ] **AC5 — The ADR spine headings are present. (R7)**
+- [x] **AC5 — The ADR spine headings are present. (R7)**
       Pass bar: `test "$(grep -oE '^## (Context|Decision|Alternatives rejected|Consequences|Deferred|References|Review rubric|Review record|Decision log \(append-only\))$' docs/adr/ADR-017a-passkey-prf-salt-policy.md | sort -u | wc -l)" -eq 9` → exit 0.
-- [ ] **AC6 — PRF-salt capability is pinned. (R1)**
+- [x] **AC6 — PRF-salt capability is pinned. (R1)**
       Pass bar: `grep -Fq 'PRF-salt capability' docs/adr/ADR-017a-passkey-prf-salt-policy.md` → exit 0.
-- [ ] **AC7 — The non-PRF-salt class is named. (R2)**
+- [x] **AC7 — The non-PRF-salt class is named. (R2)**
       Pass bar: `grep -Fq 'non-PRF-salt' docs/adr/ADR-017a-passkey-prf-salt-policy.md` → exit 0.
-- [ ] **AC8 — The fail-closed rule is pinned verbatim. (R2)**
+- [x] **AC8 — The fail-closed rule is pinned verbatim. (R2)**
       Pass bar: `grep -Fq 'no silent downgrade' docs/adr/ADR-017a-passkey-prf-salt-policy.md` → exit 0.
-- [ ] **AC9 — Server-known PRF output is forbidden in text. (R2)**
+- [x] **AC9 — Server-known PRF output is forbidden in text. (R2)**
       Pass bar: `grep -Fq 'server-known' docs/adr/ADR-017a-passkey-prf-salt-policy.md` → exit 0.
-- [ ] **AC10 — No re-encryption is pinned. (R2)**
+- [x] **AC10 — No re-encryption is pinned. (R2)**
       Pass bar: `grep -Fq 'no re-encryption' docs/adr/ADR-017a-passkey-prf-salt-policy.md` → exit 0.
-- [ ] **AC11 — The parent ADR is referenced. (R3, R6)**
+- [x] **AC11 — The parent ADR is referenced. (R3, R6)**
       Pass bar: `grep -Fq 'ADR-017-auth-constructions.md' docs/adr/ADR-017a-passkey-prf-salt-policy.md` → exit 0.
-- [ ] **AC12 — ADR-025 is referenced. (R6)**
+- [x] **AC12 — ADR-025 is referenced. (R6)**
       Pass bar: `grep -Fq 'ADR-025-tenant-isolated-identity.md' docs/adr/ADR-017a-passkey-prf-salt-policy.md` → exit 0.
-- [ ] **AC13 — ADR-026 is referenced. (R6)**
+- [x] **AC13 — ADR-026 is referenced. (R6)**
       Pass bar: `grep -Fq 'ADR-026-recording-key-hierarchy.md' docs/adr/ADR-017a-passkey-prf-salt-policy.md` → exit 0.
-- [ ] **AC14 — All three OPEN values are named case-insensitively as distinct literals. (R4)**
+- [x] **AC14 — All three OPEN values are named case-insensitively as distinct literals. (R4)**
       Pass bar: `test "$(grep -oiE 'attestation expectations|UV posture values|fallback and linking' docs/adr/ADR-017a-passkey-prf-salt-policy.md | tr '[:upper:]' '[:lower:]' | sort -u | wc -l)" -eq 3` → exit 0.
-- [ ] **AC15 — TKT-242 is the named evidence gate. (R4)**
+- [x] **AC15 — TKT-242 is the named evidence gate. (R4)**
       Pass bar: `grep -Fq 'TKT-242' docs/adr/ADR-017a-passkey-prf-salt-policy.md` → exit 0.
-- [ ] **AC16 — Both named reviewers returned ACCEPT. (R5)**
+- [x] **AC16 — Both named reviewers returned ACCEPT. (R5)**
       Pass bar: ``test "$(grep -E '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| .(security|backend-lead). \| ACCEPT' docs/adr/ADR-017a-passkey-prf-salt-policy.md | sed -E 's/.*\| .(security|backend-lead). \|.*/\1/' | sort -u | wc -l)" -eq 2`` → exit 0. (Distinct reviewer names; two ACCEPTs from one reviewer cannot pass.)
-- [ ] **AC17 — Six distinct rubric criteria are graded in gate-accepted bold form. (R5)**
+- [x] **AC17 — Six distinct rubric criteria are graded in gate-accepted bold form. (R5)**
       Pass bar: `test "$(grep -E '^\| \*\*(A — Context|B — Goal|C — Substance|D — Alternatives|E — Deferred|F — Exposure)\*\* \| [A-F][+−-]?' docs/adr/ADR-017a-passkey-prf-salt-policy.md | sed -E 's/^\| \*\*([A-F]) — .*/\1/' | sort -u | wc -l)" -eq 6` → exit 0. (Requires bold criterion cells, a grade cell, and six distinct criteria; unbolded or duplicate rows fail.)
-- [ ] **AC18 — The ADR index mirrors `reviewed`. (R3)**
+- [x] **AC18 — The ADR index mirrors `reviewed`. (R3)**
       Pass bar: `grep -qE '^\| \[ADR-017a\].*\| reviewed \|' docs/adr/README.md` → exit 0.
-- [ ] **AC19 — The parent carries the acceptance pointer. (R3)**
+- [x] **AC19 — The parent carries the acceptance pointer. (R3)**
       Pass bar: `grep -Fq 'ADR-017a' docs/adr/ADR-017-auth-constructions.md` → exit 0.
-- [ ] **AC20 — The parent gained exactly one added line. (R3)**
+- [x] **AC20 — The parent gained exactly one added line. (R3)**
       Pass bar: `test "$(git diff bff3ebf974fa27f36502ca31fcdd38b1156ae358 HEAD -- docs/adr/ADR-017-auth-constructions.md | grep -c '^+[^+]')" -eq 1` → exit 0.
-- [ ] **AC21 — The parent lost no lines. (R3)**
+- [x] **AC21 — The parent lost no lines. (R3)**
       Pass bar: `test "$(git diff bff3ebf974fa27f36502ca31fcdd38b1156ae358 HEAD -- docs/adr/ADR-017-auth-constructions.md | grep -c '^-[^-]')" -eq 0` → exit 0.
-- [ ] **AC22 — The documentation-integrity gate is green. (R7)**
+- [x] **AC22 — The documentation-integrity gate is green. (R7)**
       Pass bar: `node scripts/gate-doc-integrity.mjs >/dev/null` → exit 0.
-- [ ] **AC23 — The ADR review-integrity gate is green. (R7)**
+- [x] **AC23 — The ADR review-integrity gate is green. (R7)**
       Pass bar: `node scripts/gate-adr-review-integrity.mjs >/dev/null` → exit 0.
-- [ ] **AC24 — Both ACCEPT rows carry a class token. (R5)**
+- [x] **AC24 — Both ACCEPT rows carry a class token. (R5)**
       Pass bar: `test "$(grep -E '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| .(security|backend-lead). \| ACCEPT' docs/adr/ADR-017a-passkey-prf-salt-policy.md | grep -cE '\| (DESIGN|REACH|EXPRESS|PROPAGATE|MECHANIC|STALE|NONE) ×[0-9]+ —')" -eq 2` → exit 0.
-- [ ] **AC25 — The ADR's tags match the reviewer roster. (R7)**
+- [x] **AC25 — The ADR's tags match the reviewer roster. (R7)**
       Pass bar: `grep -Fq -- '- **Tags:** security, crypto, backend' docs/adr/ADR-017a-passkey-prf-salt-policy.md` → exit 0.
-- [ ] **AC26 — The ticket's own document links resolve. (R7)**
+- [x] **AC26 — The ticket's own document links resolve. (R7)**
       Pass bar: `node scripts/check-doc-anchors.mjs docs/tickets/TKT-390-adr017a-passkey-prf-salt-ruling.md` → exit 0.
 
 ## AC waivers
@@ -177,22 +177,26 @@ Gate detail: both gates exit `0` with `REGRESSION=0`; the ADR review-integrity g
 
 **Review fold (Supervisor, after dual ACCEPT):** AC2 → 0 (status `reviewed`); AC16 → 0 (two distinct backticked ACCEPTs: `security`, `backend-lead`); AC17 → 0 (six distinct bold graded criteria); AC18 → 0 (index cell mirrored to `reviewed`); AC20 → 0 (1 added parent line); AC21 → 0 (0 removed); AC24 → 0 (both rows carry `NONE ×0 —`); AC25 → 0; AC26 → 0. `node scripts/gate-adr-review-integrity.mjs` → exit 0, REGRESSION=0 (F8/F10/F11/F14 now satisfied at `reviewed`); `node scripts/gate-doc-integrity.mjs` → exit 0, REGRESSION=0. All 26 AC bars are green at this HEAD. ADR overall grade **A−** (security A−, backend-lead A; floor B−). No agent set `accepted`.
 
+**Close-out re-run (architect, at HEAD `aa016fe866e8eb4e9e318fac4af48aeb639cea78`):** all 26 pass bars executed unchanged from the Acceptance criteria section via a throwaway local script (not committed) — AC1–AC26 every exit 0 (TOTAL pass=26 fail=0), including negated AC3, distinct counts AC14=3 / AC16=2 / AC17=6 / AC24=2, byte-frozen parent guards AC20=1 added / AC21=0 removed vs base `bff3ebf974fa27f36502ca31fcdd38b1156ae358`, both corpus gates REGRESSION=0, and `check-doc-anchors.mjs` resolving every ticket anchor. Every AC box is therefore ticked and every evidence bar is recorded above; no AC waiver applies. No cluster or service was contacted (static/offline docs only).
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| <YYYY-MM-DD> | <security/backend-lead> | ADR review loop: ACCEPT verdicts | <both ACCEPT, grades, class tokens> |
+| 2026-11-23 | security, backend-lead | ADR review loop: dual ACCEPT verdicts (`721c7a00`) | `security` ACCEPT grade A− (security / exposure / crypto half), `backend-lead` ACCEPT grade A (buildability half); both disposition cells carry NONE ×0 class tokens; ADR overall A− (floor B−); author `architect` was not a reviewer; round 1 of a hard 10-round cap. |
 | 2026-11-23 | backend-lead | **Code review (QA stage; docs class) — grade A** | A floor met; grade A (not A+, one non-blocking hygiene follow-up). **A Quality** — template spine verified: Purpose/Audience + 9 spine headings (AC4=0, AC5=0), 6 distinct bold rubric rows (AC17=0), backticked distinct reviewers (AC16=0), class tokens (AC24=0), index mirror (AC18=0), parent byte-frozen 1 added / 0 removed (AC20=0, AC21=0), cited anchors spot-checked (`ADR-017:19-25/62-66`, session `:443/447`, spec `:3-10`). **B Pragmatic** — exactly one ADR + one index row + one parent pointer line (commit file lists `ce43d8194`, `721c7a00`), no drive-by. **C Secure** — fail-closed `no silent downgrade` (ADR `:38`), no emulated salt / `server-known` PRF, no `sub` fork / re-encryption, no OPEN value decided, no agent set `accepted` (AC3=0). **D Production-grade** — N/A-by-design: policy ADR, no running modes, no seam/infra; reasoning recorded here per docs-class ruling, not graded down. **E Testability** — 26 deterministic bars all exit 0 incl negated AC3, distinct counts AC14=3 / AC16=2 / AC17=6 / AC24=2, byte-frozen guards AC20/21, both gates REGRESSION=0. **F Goal & scope** — R1–R7 delivered, no stub/drift, status `reviewed` (AC2=0), three OPEN values named but undecided. **G Hygiene & currency** — both gates exit 0 (`REGRESSION=0`), AC26 anchor check exit 0, no deprecated API. **Non-blocking follow-up (owner architect)** — ADR `:83-84` reference links use `../../tickets/` and return NOFILE under `check-doc-anchors.mjs`; it is the only ADR in the corpus with that depth (siblings use `../tickets/`), target files exist at `docs/tickets/`; fix `../../tickets/` → `../tickets/`. Outside the ticket's designated link instrument (AC26 checks the ticket, green) and the IDs remain in text, so not a floor failure — but must be fixed before close. Reviewer independence: `backend-lead`, not the author (`architect`). |
 | 2026-11-23 | devops-qa | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs`** | exit 0; `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=302 PLACEHOLDER=1 UNDATED=1`; VERDICT: PASS — no REGRESSION-class finding, nothing under `docs/` modified. No REGRESSION names TKT-390 or ADR-017a (gate output contains neither literal). L8 pre-filed code-review row (`backend-lead`, `grade A`) satisfies the three conjuncts when the ticket flips `done`. ACs left unticked, `Status` remains `open`, ADR remains `reviewed` (no agent set `accepted`) — close belongs to architect. |
-| <YYYY-MM-DD> | <architect> | Close verdict + commits | <ACs x/y ticked, Status → done> |
+| 2026-11-23 | architect | **Close verdict — TKT-390 `done`; seven landing commits all carry `Refs: TKT-390`** | ACs **26/26 ticked** (all 26 pass bars re-run exit 0 at `aa016fe866e8eb4e9e318fac4af48aeb639cea78`); Status `open → done` with the `docs/tickets/README.md` index cell mirrored in the same commit; ADR-017a stays `reviewed` on dual ACCEPT (`security` A− / `backend-lead` A, overall A−) with no agent setting `accepted`; docs-class QA-stage code review grade A by `backend-lead` (`5fd68485`); final read-only `node scripts/gate-doc-integrity.mjs` PASS exit 0, REGRESSION=0 (`aa016fe86`). Seven commits: `a5d64f48` (four-pass pre-flight ACCEPT / promotion), `ce43d8194` (ADR draft), `9b6ab0ba` (draft verification evidence), `721c7a00` (review fold, dual ACCEPT, `reviewed`), `5fd68485` (docs-class code review grade A), `b608bc98` (ADR reference-link correction), `aa016fe866e8eb4e9e318fac4af48aeb639cea78` (final doc-integrity PASS). ADR index row left `reviewed` — not accepted. Follow-ups: user-only `accepted` prompt; TKT-242 device-matrix / recovery-kit evidence still gates ADR-017 §6's three OPEN values. Static/offline only — no cluster contacted. |
 
 ## Files touched (TKT-390)
 
 | File | Date | Commit |
 | ---- | ---- | ------ |
-| docs/adr/ADR-017a-passkey-prf-salt-policy.md | 2026-11-23 | ce43d8194 |
-| docs/adr/README.md | 2026-11-23 | ce43d8194 |
-| docs/adr/ADR-017-auth-constructions.md | 2026-11-23 | ce43d8194 |
+| docs/adr/ADR-017a-passkey-prf-salt-policy.md | 2026-11-23 | ce43d8194 (draft), 721c7a00 (reviewed + verdict fold), b608bc98 (reference-link correction) |
+| docs/adr/README.md | 2026-11-23 | ce43d8194 (index row at draft), 721c7a00 (index cell mirrored to `reviewed`) |
+| docs/adr/ADR-017-auth-constructions.md | 2026-11-23 | ce43d8194 (single acceptance-pointer line; parent otherwise byte-frozen) |
+| docs/tickets/TKT-390-adr017a-passkey-prf-salt-ruling.md | 2026-11-23 | a5d64f48 (promotion), 9b6ab0ba (evidence), 721c7a00 (review fold), 5fd68485 (code review grade), aa016fe86 (final gate result) |
+| docs/sessions/2026-11-23.md | 2026-11-23 | a5d64f48, 9b6ab0ba, 721c7a00, 5fd68485, b608bc98, aa016fe86 (closer's section lands in the close commit) |
 
 ## Risks / open questions
 
