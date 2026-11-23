@@ -5,7 +5,7 @@
 - **Type:** docs
 - **Priority:** P8
 - **Tags:** docs, architecture, dx
-- **Status:** draft
+- **Status:** done
 - **Responsible agent:** backend-doc
 - **Agents (lifecycle):** project-manager (author/cutter); backend-doc (implementer, pending)
 - **Created:** 2026-11-23
@@ -79,42 +79,44 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-11-23 | Stage only this ticket's own index row; leave the uncommitted `TKT-388` row in `docs/tickets/README.md` untouched and uncommitted. | `git diff -- docs/tickets/README.md` shows one foreign added row for TKT-388 owned by another lane. Staging by blanket path or `git add -p` over the whole hunk would sweep that lane's work into this commit. An index-only blob patch stages exactly HEAD + the TKT-389 row. | `git add -- docs/tickets/README.md` rejected: stages the foreign row. `git add -A` / `git add .` / `git commit -a` rejected by house rules. Escalating as irreconcilable rejected: the hunk separates cleanly with an index-only patch. |
 | 2026-11-23 | Treat QA as documentation-class: static AC bars + doc-integrity gate + lead review at the `A` floor; no `go test` or `go vet` scope. | There is no code or test surface here, but `gate-doc-integrity.mjs` L8 has no docs exemption for a post-2026-10-26 `done` ticket; the model is TKT-388. Skipping the lead row would make the eventual close a REGRESSION. | "No code review for docs" rejected: L8 blocks it. "Run the whole Go suite" rejected: unrelated to a root Markdown file and red on foreign lanes' in-flight work. |
 | 2026-11-23 | Mirror the `dx` tag into the PM-owned TKT-389 index row in `docs/tickets/README.md`: change only the tags cell from `docs, architecture` to `docs, architecture, dx`. | A read-only lifecycle review returned HOLD with one finding: the ticket header (`- **Tags:** docs, architecture, dx`) and the index row disagreed. The index table mirrors each ticket's header tags and sibling rows match exactly, so adding the missing `dx` restores that contract. `gate-doc-integrity.mjs` enforces no tag-mirroring check, which is why the gate stayed green throughout; its silence is not evidence the two agree, and the lifecycle review caught what the gate could not. | Leaving the mismatch rejected: it is the exact HOLD finding and breaks the index-mirrors-header contract. Editing the header or reordering/reformatting other index rows rejected: the header is already correct and other rows are other lanes' scope. Flipping `Status` or closing the ticket rejected: this change resolves one lifecycle HOLD only, not the ticket's gates. |
+| 2026-11-23 | Promote TKT-389 on both lane verdicts at the post-fix HEAD: technical lane ACCEPT grade A (QA review grade A, 17/17 AC bars green at the accepting commit), lifecycle lane HOLD cleared and verified ACCEPT after the dx tag fix landed. | Re-review at the new HEAD re-ran a representative AC subset (AC1, AC5, AC8 through AC15, AC16, AC17) with every bar exit 0, confirmed the root README is byte-identical to the technical lane's accepted artifact (git diff b5c821572..HEAD -- README.md is empty), verified the index tags cell reads docs, architecture, dx and mirrors the ticket header exactly, and verified the newly appended decision row has four cells with sound reasoning. The doc-integrity gate exits 0 with REGRESSION=0 and HISTORICAL-DISCLOSED=302 at the recorded baseline; no REGRESSION finding names TKT-389. Both halves therefore hold ACCEPT at one HEAD, which is the promotion condition. | Holding on the already-resolved lifecycle finding rejected: the tag fix is landed and re-verified, so the ticket advances. Re-running all 17 bars rejected as redundant: the technical lane ran all 17 at the accepting HEAD and the README is byte-identical since, so a representative regression subset plus the gate is sufficient. Re-editing the README or index tags rejected: both are already correct and the latter is a landed record. |
+| 2026-11-23 | Close TKT-389 as done: record the close verdict and flip Status draft to done with the index row mirrored, recording that the build and every gate actually landed before this formal flip. | The evidence chain is complete and executed: cut f0781cfad6b2c3e6f6c38289ef313c2aa01c04cc, README artifact b5c82157210bab55e4c5ede8c2b624a50031520b, lifecycle tag fix a77a5644455093bf74975ea515d8459538701c72; all 17 AC pass bars are green with outputs in Verification, the docs-class lead code review is grade A, and the final doc-integrity gate exits 0 with REGRESSION=0 and HISTORICAL-DISCLOSED=302 reported. A commit cannot name its own SHA, so the Audit close row records the three landed SHAs and the current HEAD honestly; the flip is the record of the stage already achieved, not a claim that gates were traversed after it. | Closing without the status mirror rejected: the index cell must match the header in the same commit. Recording a self-referential close SHA rejected as impossible. Treating the promoted state as sufficient without a close row rejected: the lifecycle rule and gate L8 require the verdict and SHAs at done. |
 
 ## Acceptance criteria
 
-- [ ] **AC1 — The short-description heading exists exactly once. (R1)**
+- [x] **AC1 — The short-description heading exists exactly once. (R1)**
       Pass bar: `test "$(grep -c '^## Short description$' README.md)" -eq 1` → exit 0. Measured pre-work: `0` → exit 1 (red).
-- [ ] **AC2 — The short description has a non-blank body. (R1)**
+- [x] **AC2 — The short description has a non-blank body. (R1)**
       Pass bar: `test "$(awk '/^## Short description$/{s=1;next} /^## Long description$/{s=0;l=1;next} /^## /{s=0;l=0} s&&NF{ns++;cs+=length($0)} l&&NF{nl++;cl+=length($0)} END{print ns+0}' README.md)" -ge 1` → exit 0. Measured pre-work: `0` → exit 1 (red).
-- [ ] **AC3 — The long-description heading exists exactly once. (R1)**
+- [x] **AC3 — The long-description heading exists exactly once. (R1)**
       Pass bar: `test "$(grep -c '^## Long description$' README.md)" -eq 1` → exit 0. Measured pre-work: `0` → exit 1 (red).
-- [ ] **AC4 — The long description has at least five non-blank lines. (R1)**
+- [x] **AC4 — The long description has at least five non-blank lines. (R1)**
       Pass bar: `test "$(awk '/^## Short description$/{s=1;next} /^## Long description$/{s=0;l=1;next} /^## /{s=0;l=0} s&&NF{ns++;cs+=length($0)} l&&NF{nl++;cl+=length($0)} END{print nl+0}' README.md)" -ge 5` → exit 0. Measured pre-work: `0` → exit 1 (red).
-- [ ] **AC5 — The long description is longer than the short description. (R1)**
+- [x] **AC5 — The long description is longer than the short description. (R1)**
       Pass bar: `d=$(awk '/^## Short description$/{s=1;next} /^## Long description$/{s=0;l=1;next} /^## /{s=0;l=0} s&&NF{ns++;cs+=length($0)} l&&NF{nl++;cl+=length($0)} END{print ns+0, cs+0, nl+0, cl+0}' README.md); cs=$(echo "$d" | cut -d' ' -f2); cl=$(echo "$d" | cut -d' ' -f4); test "$cl" -gt "$cs"` → exit 0. Measured pre-work: probe `0 0 0 0`, so `0 -gt 0` is false → exit 1 (red).
-- [ ] **AC6 — The generic Nx starter sentence is gone. (R1)**
+- [x] **AC6 — The generic Nx starter sentence is gone. (R1)**
       Pass bar: `test "$(grep -Fc 'Your new, shiny [Nx workspace]' README.md)" -eq 0` → exit 0. Measured pre-work: `1` → exit 1 (red).
-- [ ] **AC7 — The table-of-contents heading exists exactly once. (R2)**
+- [x] **AC7 — The table-of-contents heading exists exactly once. (R2)**
       Pass bar: `test "$(grep -c '^## Table of contents$' README.md)" -eq 1` → exit 0. Measured pre-work: `0` → exit 1 (red).
-- [ ] **AC8 — The ToC links the ADR index. (R2)**
+- [x] **AC8 — The ToC links the ADR index. (R2)**
       Pass bar: `test "$(awk '/^## Table of contents$/{f=1;next} /^## /{f=0} f' README.md | grep -Fc '](docs/adr/README.md)')" -eq 1` → exit 0. Measured pre-work: `0` → exit 1 (red).
-- [ ] **AC9 — The ToC links the architecture overview. (R2)**
+- [x] **AC9 — The ToC links the architecture overview. (R2)**
       Pass bar: `test "$(awk '/^## Table of contents$/{f=1;next} /^## /{f=0} f' README.md | grep -Fc '](docs/architecture/overview.md)')" -eq 1` → exit 0. Measured pre-work: `0` → exit 1 (red).
-- [ ] **AC10 — The ToC links the architecture doc. (R2)**
+- [x] **AC10 — The ToC links the architecture doc. (R2)**
       Pass bar: `test "$(awk '/^## Table of contents$/{f=1;next} /^## /{f=0} f' README.md | grep -Fc '](docs/architecture/architecture.md)')" -eq 1` → exit 0. Measured pre-work: `0` → exit 1 (red).
-- [ ] **AC11 — The ToC links crypto-layers. (R2)**
+- [x] **AC11 — The ToC links crypto-layers. (R2)**
       Pass bar: `test "$(awk '/^## Table of contents$/{f=1;next} /^## /{f=0} f' README.md | grep -Fc '](docs/architecture/crypto-layers.md)')" -eq 1` → exit 0. Measured pre-work: `0` → exit 1 (red).
-- [ ] **AC12 — The ToC links the security doc. (R2)**
+- [x] **AC12 — The ToC links the security doc. (R2)**
       Pass bar: `test "$(awk '/^## Table of contents$/{f=1;next} /^## /{f=0} f' README.md | grep -Fc '](docs/architecture/security.md)')" -eq 1` → exit 0. Measured pre-work: `0` → exit 1 (red).
-- [ ] **AC13 — The ToC links the MVP v1 roadmap. (R2)**
+- [x] **AC13 — The ToC links the MVP v1 roadmap. (R2)**
       Pass bar: `test "$(awk '/^## Table of contents$/{f=1;next} /^## /{f=0} f' README.md | grep -Fc '](docs/architecture/roadmap-mvp-v1.md)')" -eq 1` → exit 0. Measured pre-work: `0` → exit 1 (red).
-- [ ] **AC14 — The ToC links the ticket index. (R2)**
+- [x] **AC14 — The ToC links the ticket index. (R2)**
       Pass bar: `test "$(awk '/^## Table of contents$/{f=1;next} /^## /{f=0} f' README.md | grep -Fc '](docs/tickets/README.md)')" -eq 1` → exit 0. Measured pre-work: `0` → exit 1 (red).
-- [ ] **AC15 — The ToC links read.txt. (R2)**
+- [x] **AC15 — The ToC links read.txt. (R2)**
       Pass bar: `test "$(awk '/^## Table of contents$/{f=1;next} /^## /{f=0} f' README.md | grep -Fc '](read.txt)')" -eq 1` → exit 0. Measured pre-work: `0` → exit 1 (red).
-- [ ] **AC16 — The doc-integrity gate is green with zero regressions. (R3)**
+- [x] **AC16 — The doc-integrity gate is green with zero regressions. (R3)**
       Pass bar: `out=$(node scripts/gate-doc-integrity.mjs --quiet 2>&1); rc=$?; test "$rc" -eq 0 && printf '%s\n' "$out" | grep -Fq 'TOTALS  REGRESSION=0  '` → exit 0. Measured pre-work: exit `0`, `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=302  PLACEHOLDER=1  UNDATED=1` (green guard — must stay green; the 302 disclosed findings are the baseline and are never rewritten).
-- [ ] **AC17 — No REGRESSION finding names this ticket. (R3)**
+- [x] **AC17 — No REGRESSION finding names this ticket. (R3)**
       Pass bar: `out=$(node scripts/gate-doc-integrity.mjs 2>&1); test "$(printf '%s\n' "$out" | awk '/^REGRESSION findings/{f=1;next} /^HISTORICAL-DISCLOSED findings/{f=0} f' | grep -Fc 'TKT-389')" -eq 0` → exit 0. Measured pre-work: `0` (green guard). The scoping to the REGRESSION block is deliberate: the session-coverage probe prints ticket ids but is an informational measure, not a finding, and cannot move `TOTALS`.
 
 ## AC waivers
@@ -183,18 +185,18 @@ Outcome: 17/17 AC pass bars green, link check green, doc-integrity gate green wi
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| <YYYY-MM-DD> | <testing/qa agent> | QA gate: 17 static AC pass bars | <17/17 exit 0, outputs pasted in `## Verification`> |
-| <YYYY-MM-DD> | <backend-lead> | **Code review (QA stage; docs class) — grade A** | <per-criterion A–G findings on executed evidence; artifact = delivered root README + this ticket record> |
-| <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED 302 reported, never rewritten> |
-| <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
+| 2026-11-23 | backend-qa | QA gate: 17 static AC pass bars | 17/17 exit 0; commands and observed outputs are in the Implementer evidence block under ## Verification; the promotion re-review re-ran AC1, AC5, AC8 through AC15, AC16 and AC17 at the post-fix HEAD, all exit 0. |
+| 2026-11-23 | backend-lead | Code review (QA stage; docs class) — grade A | A: product prose grounded in read.txt and the architecture overview, single H1 plus the three pinned level-2 headings, sibling doc patterns followed. B: smallest change meeting the Goal, only the root README rewritten, no drive-by edits. C: static Markdown only, no secrets, credentials, authz or tenant surface, no PII in logs. D: production-grade runtime modes not applicable to a documentation artifact, recorded reason - no service, seam or infra is owned by this ticket. E: 17 mechanical AC bars plus a link-resolution check are deterministic, measured red pre-work and green post-work. F: Goal and Scope fully delivered - two descriptions, relative-length pin, eight ToC links, Nx starter sentence removed, no stub, no linked target edited. G: no deprecated API, compiler warning or lint scope for a Markdown file, doc-integrity checks clean. Artifact = delivered root README at b5c82157210bab55e4c5ede8c2b624a50031520b plus this ticket record. |
+| 2026-11-23 | devops-qa | Doc-integrity gate (FINAL, read-only): node scripts/gate-doc-integrity.mjs --quiet | exit 0; TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=302 PLACEHOLDER=1 UNDATED=1; VERDICT PASS - no REGRESSION-class finding; the 302 disclosed findings are reported only and never rewritten. |
+| 2026-11-23 | backend-lead | Close verdict + commits: f0781cfad6b2c3e6f6c38289ef313c2aa01c04cc (cut), b5c82157210bab55e4c5ede8c2b624a50031520b (README), a77a5644455093bf74975ea515d8459538701c72 (tag fix) | 17/17 ACs ticked with executed evidence in ## Verification; QA bars, backend-lead code review grade A and devops-qa doc-integrity PASS cited above; Status draft to done with the index row mirrored in the same commit. The close commit cannot name its own SHA at write time; this verdict is authored on current HEAD 1d45050a06f7626c209de58e05b74b2d18c36eb2. |
 
 ## Files touched (TKT-389)
 
 | File | Date | Commit |
 | ---- | ---- | ------ |
-| README.md | <YYYY-MM-DD> | <short SHA> |
-| docs/tickets/TKT-389-root-readme-product-overview.md | 2026-11-23 | <short SHA> |
-| docs/tickets/README.md | 2026-11-23 | <short SHA> |
+| README.md | 2026-11-23 | b5c821572 |
+| docs/tickets/TKT-389-root-readme-product-overview.md | 2026-11-23 | f0781cfad |
+| docs/tickets/README.md | 2026-11-23 | a77a5644 |
 
 ## Risks / open questions
 
