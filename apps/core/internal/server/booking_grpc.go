@@ -516,10 +516,14 @@ func mapAPIErrorToGRPC(apiErr *booking.APIError) error {
 		return nil
 	}
 	switch apiErr.Status {
+	case booking.StatusUnauthorized:
+		return status.Error(codes.Unauthenticated, apiErr.Message)
 	case booking.StatusNotFound:
 		return status.Error(codes.NotFound, apiErr.Message)
 	case booking.StatusForbidden:
 		return status.Error(codes.PermissionDenied, apiErr.Message)
+	case booking.StatusConflict:
+		return status.Error(codes.Aborted, apiErr.Message)
 	case booking.StatusUnprocessable:
 		return status.Error(codes.FailedPrecondition, apiErr.Message)
 	case booking.StatusInternal:
