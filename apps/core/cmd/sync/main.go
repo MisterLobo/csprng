@@ -98,9 +98,12 @@ type SyncOptions struct {
 }
 
 // EmbeddingGenerator abstracts the embedding generation service.
-// The real implementation calls the OpenAI-compatible embedding service
-// over HTTP (see HTTPEmbeddingGenerator). Moved into providersync by
-// the TKT-331g extraction; this alias keeps every existing reference
+// The CLI's active implementation calls the embedding gRPC seam
+// (searchv1.EmbeddingService.EmbedQuery via providersync.GRPCEmbeddingGenerator),
+// matching the provider.activated consumer; the legacy HTTP client
+// (HTTPEmbeddingGenerator) is retained for other callers but is no
+// longer wired into this command. Moved into providersync by the
+// TKT-331g extraction; this alias keeps every existing reference
 // (SyncOptions, tests) compiling against the one canonical interface.
 type EmbeddingGenerator = providersync.EmbeddingGenerator
 
@@ -256,9 +259,17 @@ func runSync(ctx context.Context, action, tenantID string, dryRun bool, output s
 		DB:       db,
 	}
 
-	// Create embedding generator if service address is configured.
+	// TKT-391: the embedding leg calls the embedding gRPC seam, matching
+	// the provider.activated consumer — never the legacy HTTP client.
+	// The dial is lazy, so an unreachable service is a Generate-time
+	// error; an unusable mint config fails loudly here instead.
 	if addr := strings.TrimSpace(config.GetEnv("CSPRNG_EMBEDDING_SERVICE_ADDR", "")); addr != "" {
-		opts.EmbeddingGenerator = NewHTTPEmbeddingGenerator(addr)
+		gen, closeConn, err := newGRPCEmbeddingGenerator(ctx, addr)
+		if err != nil {
+			return fmt.Errorf("embedding service configuration: %w", err)
+		}
+		defer closeConn()
+		opts.EmbeddingGenerator = gen
 	}
 
 	return run(ctx, opts)
@@ -794,13 +805,12 @@ func quantizeToInt8(vec []float64) []int32 {
 // HTTPEmbeddingGenerator calls the OpenAI-compatible embedding service at
 // POST {addr}/v1/embeddings.
 //
-// The transport is HTTP, not gRPC, because that is what the service
-// actually exposes: apps/ai/src/embedding_service.py serves /v1/embeddings
-// and apps/ai/src/grpc_server.py registers only Health, Signal and
-// SemanticRetrieval — there is no embedding gRPC RPC to call. The service
-// is a thin client of the vLLM serve process and returns float vectors
-// stamped with the model_version the staleness flag keys on; this client
-// quantizes them to int8 exactly as the registration writer does.
+// Retained for callers that still speak HTTP; cmd/sync no longer uses it
+// (TKT-391): the CLI now calls searchv1.EmbeddingService.EmbedQuery via
+// providersync.GRPCEmbeddingGenerator, as the provider.activated consumer
+// does. The service returns float vectors stamped with the model_version
+// the staleness flag keys on; this client quantizes them to int8 exactly
+// as the registration writer does.
 type HTTPEmbeddingGenerator struct {
 	addr   string
 	client *http.Client
