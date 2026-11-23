@@ -109,7 +109,7 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | [ADR-015-hexagonal-go-core](ADR-015-hexagonal-go-core.md) | Hexagonal dependency rule for Go core (membership context …) | backend, docs | proposed |
 | [ADR-016-delegated-authorization-ai](ADR-016-delegated-authorization-ai.md) | Delegated authorization for background AI services outside authenticated contexts | backend, security, ai | draft |
 | [ADR-017-auth-constructions](ADR-017-auth-constructions.md) | OPAQUE, JWT profile, passkeys, migration gates | security, crypto, backend | accepted |
-| [ADR-017a](ADR-017a-passkey-prf-salt-policy.md) | Passkey PRF-salt policy — probed capability, first-class non-PRF-salt login, `no silent downgrade` (lettered sibling of ADR-017) | security, crypto, backend | draft |
+| [ADR-017a](ADR-017a-passkey-prf-salt-policy.md) | Passkey PRF-salt policy — probed capability, first-class non-PRF-salt login, `no silent downgrade` (lettered sibling of ADR-017) | security, crypto, backend | reviewed |
 | [ADR-018-discovery-search-pipeline](ADR-018-discovery-search-pipeline.md) | Discovery Search Pipeline Architecture (Client-Side AI, Structured Envelope, Sequential Stages …) | architecture, docs, backend, frontend, security | accepted |
 | [ADR-018a-search-enrichment-placement](ADR-018a-search-enrichment-placement.md) | Search enrichment placement — R sits out the v1 request path | architecture, backend, security, database | accepted |
 | [ADR-018b-discovery-pipeline-topology-reorder](ADR-018b-discovery-pipeline-topology-reorder.md) | Discovery pipeline topology reorder — NGPN (authz-first gate …) | architecture, backend, security, database | accepted |

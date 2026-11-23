@@ -175,6 +175,8 @@ AC21  git diff bff3ebf… HEAD -- <parent> | grep -c '^-[^-]'             → pr
 
 Gate detail: both gates exit `0` with `REGRESSION=0`; the ADR review-integrity gate's `F8/F10/F11` checks are skipped at `draft` (they bind at `reviewed`), and `F15` confirms the index cell `draft` matches the ADR's `- **Status:** draft`. Parent ADR-017 was byte-identical to base `bff3ebf…` before this slice (0 added / 0 removed) and gained exactly the single acceptance-pointer line (`:10`).
 
+**Review fold (Supervisor, after dual ACCEPT):** AC2 → 0 (status `reviewed`); AC16 → 0 (two distinct backticked ACCEPTs: `security`, `backend-lead`); AC17 → 0 (six distinct bold graded criteria); AC18 → 0 (index cell mirrored to `reviewed`); AC20 → 0 (1 added parent line); AC21 → 0 (0 removed); AC24 → 0 (both rows carry `NONE ×0 —`); AC25 → 0; AC26 → 0. `node scripts/gate-adr-review-integrity.mjs` → exit 0, REGRESSION=0 (F8/F10/F11/F14 now satisfied at `reviewed`); `node scripts/gate-doc-integrity.mjs` → exit 0, REGRESSION=0. All 26 AC bars are green at this HEAD. ADR overall grade **A−** (security A−, backend-lead A; floor B−). No agent set `accepted`.
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |

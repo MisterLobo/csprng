@@ -1,7 +1,7 @@
 <!-- Structure: docs/adr/TEMPLATE.md — read before cutting, editing, or implementing -->
 # ADR-017a: Passkey PRF-salt policy — probed capability, first-class non-PRF-salt login, and no silent downgrade (lettered sibling of ADR-017)
 
-- **Status:** draft
+- **Status:** reviewed
 - **Tags:** security, crypto, backend
 - **Date:** 2026-11-23
 - **Linked ticket:** `docs/tickets/TKT-390-adr017a-passkey-prf-salt-ruling.md`
@@ -85,11 +85,25 @@ Both named evidence artefacts are owed by TKT-242 and remain draft. ADR-017 §6'
 
 ## Review rubric
 
-<pending review — the six bold criterion rows (`| **A — Context** | <grade> | <finding> |` through `| **F — Exposure** | … |`) and `**Overall: <grade>**` are filed here on the reviewers' ACCEPT, on the `A+ · A · A− · B+ · B · B− · C+ · C · C− · D+ · D · D− · F` scale with the `B−` floor. Each reviewer grades its own half; the overall grade is the lowest half grade. A bare letter without the finding that sets it is not a grade.>
+| Criterion | Grade | The finding that sets it |
+| --------- | ----- | ------------------------ |
+| **A — Context** | A | Every tree-state reason cited with `file:line` and verified: ADR-017 §0/§6 (`ADR-017-auth-constructions.md:20-26,63-66`), ADR-025 §§1–2 (`:25-38`), ADR-026 passkey leg (`:14,23,56,168,233,241`), design spec (`docs/architecture/passkey-passwordless-auth.md:3-10,36-41,81-87,96-100,114-131,170-194,200-219`), user ruling (`docs/sessions/2026-11-23.md:443,447`); forcing problem concrete — §6 pins no PRF-salt distinction and only the non-binding spec carried it. |
+| **B — Goal** | A | D1–D5 state shape (non-blocking metadata + two unlock paths), invariant (one tenant-scoped `sub`, `no re-encryption`, `no silent downgrade`) and boundary (reference-only bindings, three named deferrals); done-condition carried by TKT-390 AC6–AC10, AC14–AC15 and the review-close bars AC2/AC16/AC17/AC24. |
+| **C — Substance** | A− | Rules correct and non-contradictory against ADR-026 `:56`; reachable via real TKT-390 bars AC6–AC10/AC14 (each can fail), behavior gated on TKT-242; expressible via the WebAuthn PRF-salt probe / credential metadata field / login unlock branch / OPAQUE-to-same-`rootKEK` seams. Inherited rules carry in TKT-070/TKT-125/TKT-141; new rules assigned to named auth implementation lanes downstream of acceptance. `REACH ×0`, `EXPRESS ×0`. |
+| **D — Alternatives** | A | Eight rejections each carry a reason (`ADR-017a:46-53`), including the expected passkey-only/OPAQUE-drop argument and the emulated-`server-known`-salt pole. |
+| **E — Deferred** | A | Three ADR-017 §6 OPEN values (`attestation expectations`, `UV posture values`, `fallback and linking`) each carry DRI `frontend-lead` / acceptor `security`, what it blocks, and a TKT-242 revisit trigger (`:69-75`); "no value pinned here"; the expired 2026-10-12 review is recorded, not extended. |
+| **F — Exposure** | A | D3 fails closed on software-emulated salt, `server-known`/stored PRF output and excluded factors (`:38`); generic-error posture inherited from ADR-017 §6; whole-decision exposure and trust assumptions stated at Consequences `:55-63`; no rule fails open. |
+
+**Halves and the overall grade:** `security` — security / exposure / crypto — A−; `backend-lead` — buildability — A. **Overall: A−** (lowest half grade; the floor is `B−`).
 
 ## Review record
 
-<pending review — no rounds have run. Dated ACCEPT verdicts from `security` and `backend-lead`, each carrying a grade and a leading class token, are appended here before `Status` may become `reviewed`. The author (`architect`) is not a reviewer. Hard cap: 10 rounds.>
+| Date | Reviewer | Verdict | Items raised / disposition |
+| ---- | -------- | ------- | -------------------------- |
+| 2026-11-23 | `security` | ACCEPT — security / exposure / crypto half, grade A− (house floor B−) | NONE ×0 — all six security criteria at A or A−. Verified: user ruling at session `2026-11-23T14:21:27+08:00`; §6 OPEN list at `ADR-017-auth-constructions.md:66`; three OPEN values left open with DRI `frontend-lead` / acceptor `security` / TKT-242 trigger; no agent set `accepted`; no failure mode fails open; `gate-adr-review-integrity.mjs` has no finding against this ADR. Non-blocking: §6 cite range `:62-65` stops one line short of `:66`; new implementation carriers are downstream of acceptance. |
+| 2026-11-23 | `backend-lead` | ACCEPT — buildability half, grade A (house floor B−) | NONE ×0 — all six buildability criteria at A; parent byte-frozen (1 added / 0 removed vs base `bff3ebf974fa27f36502ca31fcdd38b1156ae358`); index mirrors ADR status; no ADR-017 §6 OPEN value silently decided; rules reachable via TKT-390 AC6–AC10/AC14–AC15 and expressible in real auth seams; `REACH`/`EXPRESS`/`PROPAGATE`/`MECHANIC`/`STALE` ×0. |
+
+Review round 1 only — both halves ACCEPT, no REQUEST-CHANGES. The author (`architect`) was not a reviewer. Hard cap: 10 rounds; not reached.
 
 ## Decision log (append-only)
 
