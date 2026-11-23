@@ -238,7 +238,7 @@ construction at adoption); no REGRESSION-class finding was introduced by this sl
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| <YYYY-MM-DD> | <security agent> | QA gate: content review vs ADR-017 §6 | <ACCEPT or REQUESTED-CHANGES with evidence> |
+| 2026-11-23 | security (content reviewer) | QA gate: content review vs ADR-017 §6 | **ACCEPT** — 19/19 AC bars PASS; `node scripts/check-doc-anchors.mjs docs/architecture/passkey-passwordless-auth.md` → ALL ANCHORS RESOLVE (exit 0). ADR-017 §6's 8 ratified rules present with §0 verify/mint/proxy boundary intact (spec:14-29, 51-55, 89-94, 133-149, 151-168, 206-208); 3 OPEN values named with TKT-242 evidence, undecided/narrowed/sequenced nowhere (spec:200-219); PRF-salt branch complete — distinct probed capability, non-blocking metadata, `non-PRF-salt` still first-class phishing-resistant factor, explicit OPAQUE unlock under same sub, no sub fork/re-encryption, `no silent downgrade` forbidding emulated salt / server-known or stored PRF output / excluded factors (spec:63-67, 81-104, 114-131, 176-194); WebAuthn-only factor class, generic errors, no PII/secrets, no downgrade path (spec:27, 57-59, 102-104, 142); plain-path crossrefs only, no new construction, design-only form. |
 | <YYYY-MM-DD> | <backend-lead> | **Code review (QA stage; docs class) — grade A** | <per-criterion A–G findings on executed evidence; artifact = delivered spec + ticket record> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs`** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <architect> | Close verdict + commits | <ACs x/y ticked, Status → done> |
