@@ -189,7 +189,7 @@ Supporting detail (read-only):
 | ---- | ----- | ------------- | ------------- |
 | <YYYY-MM-DD> | <testing agent> | QA gate: AC1 `bash -n` + AC2–AC12 static bars (no unit suite; coverage N/A) | <exit 0 / stated expected exits; no findings> |
 | <YYYY-MM-DD> | <qa agent> | Static gate: `bash -n infrastructure/scripts/setup-local.sh` + AC1–AC12 bars | <exit 0 / stated expected exits; no findings> |
-| <YYYY-MM-DD> | <devops-lead> | **Code review (QA stage) — grade A** | <per-criterion findings with evidence> |
+| 2026-11-23 | devops-lead | **Code review (QA stage) — grade A** | Independent review of `da2dc7c54` (code) and `24c1053f` (evidence). Preconditions PASS: ticket paths clean; all 5 in-scope paths carry `Refs: TKT-386`; AC1–AC12 re-run 12/12 green (AC11 exit 1 as required), `bash -n` clean, Starlark and YAML parse clean. **A Quality:** staging overlay matches sibling TKT-040 pattern (`infra/kustomization.yaml:68-71` vs `staging/kustomization.yaml:22-25`); explicit stderr plus exit 2 guard (`setup-local.sh:149-153`), `fail()` on bad mode (`Tiltfile:25`); no dead code — `runtime_images()` called at `Tiltfile:326` and `:366`. **B Pragmatic:** 3 code files only, no drive-by; helper extraction is required by the impl details. **C Secure:** AC11 no credential match; fail-closed `fullstack` default (`Tiltfile:24`); mutual exclusion exits 2 before any cluster command. **D Production-grade:** opt-in files-only mode by explicit user ruling (Decision log 2026-11-23, Scope, Risks) — no live run permitted, so no prod-mode exercise is expected; fail-closed default is the unchanged fullstack path; reasoning recorded. **E Testability:** suite/coverage N/A by recorded exemption (no harness for shell/Starlark/kustomize); 12 deterministic pinned bars cover every new path incl. negative AC11, plus Starlark/YAML parse checks. **F Goal & Scope:** all in-scope items delivered, impl details matched exactly (marker plus 5 consecutive calls `Tiltfile:368-373` with no blank line and no loop; 11 infra `k8s_resource` registrations still unconditional at `:87-223`); no stub, no contract drift, no vacuous AC. **G Hygiene:** deprecated `commonLabels` key removed (replaced at `staging/kustomization.yaml:22-25`); `bash -n` and parse clean; no trailing whitespace. Grade **A** — no REQUESTED-CHANGES. |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL): `node scripts/gate-doc-integrity.mjs`** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <devops-lead> | Close verdict + commits | <ACs x/y ticked, Status → done> |
 
@@ -200,6 +200,8 @@ Supporting detail (read-only):
 | Tiltfile | 2026-11-23 | da2dc7c54 |
 | infrastructure/scripts/setup-local.sh | 2026-11-23 | da2dc7c54 |
 | infrastructure/kustomize/overlays/staging/kustomization.yaml | 2026-11-23 | da2dc7c54 |
+| docs/sessions/2026-11-23.md | 2026-11-23 | da2dc7c54, 24c1053f |
+| docs/tickets/TKT-386-staging-mode-tilt-setup-local.md | 2026-11-23 | da2dc7c54, 24c1053f |
 
 ## Risks / open questions
 
