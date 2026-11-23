@@ -198,3 +198,72 @@ func TestBunProfileStoreMissingRow(t *testing.T) {
 		t.Fatalf("Upsert missing = %v, want ErrProfileNotFound", err)
 	}
 }
+
+// TestBunProfileStoreSessionPriceNullZeroRoundTrip is the TKT-293k AC5
+// proof: the pointer price survives the durable store on 15432 with its
+// two states distinct — NULL (unset), pointer-to-0 (free), a real amount,
+// then back to NULL. No fabricated zero default anywhere in the chain.
+// It uses the same t262/050b scratch-SCHEMA pattern as the sibling tests
+// (loud Skipf on an unreachable venue; a skip emits no PASS line).
+func TestBunProfileStoreSessionPriceNullZeroRoundTrip(t *testing.T) {
+	admin := openT050bAdmin(t)
+	tenantID, handle := t050bTenant(t, admin)
+	providerID := t050bSeedProvider(t, handle)
+	store := NewBunProfileStore(handle, tenantID)
+	ctx := context.Background()
+
+	base := ProviderProfile{ProviderID: providerID, DisplayName: "Price Test"}
+
+	// Fresh row: the column is NULL, so Get returns a nil pointer.
+	got, err := store.Get(ctx, tenantID, providerID)
+	if err != nil {
+		t.Fatalf("Get fresh row: %v", err)
+	}
+	if got.SessionPriceMinor != nil {
+		t.Fatalf("fresh row price = %d, want nil (unset)", *got.SessionPriceMinor)
+	}
+
+	// Pointer-to-0 is FREE, distinct from unset.
+	zero := int32(0)
+	free := base
+	free.SessionPriceMinor = &zero
+	if err := store.Upsert(ctx, tenantID, free); err != nil {
+		t.Fatalf("Upsert free: %v", err)
+	}
+	got, err = store.Get(ctx, tenantID, providerID)
+	if err != nil {
+		t.Fatalf("Get free: %v", err)
+	}
+	if got.SessionPriceMinor == nil || *got.SessionPriceMinor != 0 {
+		t.Fatalf("free row price = %v, want pointer-to-0", got.SessionPriceMinor)
+	}
+
+	// A real amount round-trips byte-for-byte.
+	amount := int32(12345)
+	paid := base
+	paid.SessionPriceMinor = &amount
+	if err := store.Upsert(ctx, tenantID, paid); err != nil {
+		t.Fatalf("Upsert amount: %v", err)
+	}
+	got, err = store.Get(ctx, tenantID, providerID)
+	if err != nil {
+		t.Fatalf("Get amount: %v", err)
+	}
+	if got.SessionPriceMinor == nil || *got.SessionPriceMinor != amount {
+		t.Fatalf("paid row price = %v, want %d", got.SessionPriceMinor, amount)
+	}
+
+	// Explicit nil writes NULL again — the round trip is symmetric.
+	unset := base
+	unset.SessionPriceMinor = nil
+	if err := store.Upsert(ctx, tenantID, unset); err != nil {
+		t.Fatalf("Upsert unset: %v", err)
+	}
+	got, err = store.Get(ctx, tenantID, providerID)
+	if err != nil {
+		t.Fatalf("Get unset: %v", err)
+	}
+	if got.SessionPriceMinor != nil {
+		t.Fatalf("unset row price = %d, want nil", *got.SessionPriceMinor)
+	}
+}

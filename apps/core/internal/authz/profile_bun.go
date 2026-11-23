@@ -65,7 +65,10 @@ var _ ProfileStore = (*BunProfileStore)(nil)
 // appends a []byte value as bytea, which Postgres stores in a jsonb
 // column as a base64-quoted JSON string instead of the JSON document —
 // a string parameter is the only correct wire form.
-var profileColumns = []string{"display_name", "bio", "avatar_url", "timezone"}
+// session_price_minor rides the same explicit list (TKT-293k): a nil pointer
+// writes SQL NULL (unset), a pointer-to-0 writes 0 (free) — the two states
+// stay distinct in both store modes.
+var profileColumns = []string{"display_name", "bio", "avatar_url", "timezone", "session_price_minor"}
 
 // checkScope fails closed before touching the database when the store
 // is unwired or the call's tenant does not match the bound tenant.
@@ -102,6 +105,7 @@ func (s *BunProfileStore) Upsert(ctx context.Context, tenantID string, profile P
 	row.Bio = profile.Bio
 	row.AvatarURL = profile.Avatar
 	row.Timezone = profile.Timezone
+	row.SessionPriceMinor = profile.SessionPriceMinor
 	res, err := s.db.NewUpdate().Model(&row).
 		Column(profileColumns...).
 		Set("service_types = ?", string(encoded)).
@@ -143,11 +147,12 @@ func (s *BunProfileStore) Get(ctx context.Context, tenantID string, providerID u
 		return ProviderProfile{}, fmt.Errorf("authz: get provider profile: %w", err)
 	}
 	profile := ProviderProfile{
-		ProviderID:  row.ID,
-		DisplayName: row.DisplayName,
-		Bio:         row.Bio,
-		Avatar:      row.AvatarURL,
-		Timezone:    row.Timezone,
+		ProviderID:        row.ID,
+		DisplayName:       row.DisplayName,
+		Bio:               row.Bio,
+		Avatar:            row.AvatarURL,
+		Timezone:          row.Timezone,
+		SessionPriceMinor: row.SessionPriceMinor,
 	}
 	if len(row.ServiceTypes) > 0 {
 		var serviceTypes []string

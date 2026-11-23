@@ -1974,14 +1974,23 @@ func (*GetProviderProfileRequest) Descriptor() ([]byte, []int) {
 }
 
 type SaveProviderProfileRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	DisplayName   string                 `protobuf:"bytes,1,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
-	Bio           string                 `protobuf:"bytes,2,opt,name=bio,proto3" json:"bio,omitempty"`
-	AvatarUrl     string                 `protobuf:"bytes,3,opt,name=avatar_url,json=avatarUrl,proto3" json:"avatar_url,omitempty"`
-	ServiceTypes  []string               `protobuf:"bytes,4,rep,name=service_types,json=serviceTypes,proto3" json:"service_types,omitempty"`
-	Timezone      string                 `protobuf:"bytes,5,opt,name=timezone,proto3" json:"timezone,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	DisplayName  string                 `protobuf:"bytes,1,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	Bio          string                 `protobuf:"bytes,2,opt,name=bio,proto3" json:"bio,omitempty"`
+	AvatarUrl    string                 `protobuf:"bytes,3,opt,name=avatar_url,json=avatarUrl,proto3" json:"avatar_url,omitempty"`
+	ServiceTypes []string               `protobuf:"bytes,4,rep,name=service_types,json=serviceTypes,proto3" json:"service_types,omitempty"`
+	Timezone     string                 `protobuf:"bytes,5,opt,name=timezone,proto3" json:"timezone,omitempty"`
+	// TKT-293k: provider-set session price in integer minor units of the
+	// tenant currency. ABSENT = preserve the stored value (the carrier
+	// reads first); a present value (including 0 = free) is written.
+	SessionPriceMinor *int32 `protobuf:"varint,6,opt,name=session_price_minor,json=sessionPriceMinor,proto3,oneof" json:"session_price_minor,omitempty"`
+	// TKT-293k: request-only explicit-unset flag. proto3 optional scalars
+	// collapse a JSON null to absence at the gateway's proto-loader boundary,
+	// so empty form input rides this flag instead. Setting both this flag and
+	// session_price_minor is INVALID_ARGUMENT.
+	UnsetSessionPrice *bool `protobuf:"varint,7,opt,name=unset_session_price,json=unsetSessionPrice,proto3,oneof" json:"unset_session_price,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *SaveProviderProfileRequest) Reset() {
@@ -2049,15 +2058,32 @@ func (x *SaveProviderProfileRequest) GetTimezone() string {
 	return ""
 }
 
+func (x *SaveProviderProfileRequest) GetSessionPriceMinor() int32 {
+	if x != nil && x.SessionPriceMinor != nil {
+		return *x.SessionPriceMinor
+	}
+	return 0
+}
+
+func (x *SaveProviderProfileRequest) GetUnsetSessionPrice() bool {
+	if x != nil && x.UnsetSessionPrice != nil {
+		return *x.UnsetSessionPrice
+	}
+	return false
+}
+
 type ProviderProfileResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	DisplayName   string                 `protobuf:"bytes,1,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
-	Bio           string                 `protobuf:"bytes,2,opt,name=bio,proto3" json:"bio,omitempty"`
-	AvatarUrl     string                 `protobuf:"bytes,3,opt,name=avatar_url,json=avatarUrl,proto3" json:"avatar_url,omitempty"`
-	ServiceTypes  []string               `protobuf:"bytes,4,rep,name=service_types,json=serviceTypes,proto3" json:"service_types,omitempty"`
-	Timezone      string                 `protobuf:"bytes,5,opt,name=timezone,proto3" json:"timezone,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	DisplayName  string                 `protobuf:"bytes,1,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	Bio          string                 `protobuf:"bytes,2,opt,name=bio,proto3" json:"bio,omitempty"`
+	AvatarUrl    string                 `protobuf:"bytes,3,opt,name=avatar_url,json=avatarUrl,proto3" json:"avatar_url,omitempty"`
+	ServiceTypes []string               `protobuf:"bytes,4,rep,name=service_types,json=serviceTypes,proto3" json:"service_types,omitempty"`
+	Timezone     string                 `protobuf:"bytes,5,opt,name=timezone,proto3" json:"timezone,omitempty"`
+	// TKT-293k: absent = unset (NULL in the store), 0 = free. No clear flag
+	// on the response.
+	SessionPriceMinor *int32 `protobuf:"varint,6,opt,name=session_price_minor,json=sessionPriceMinor,proto3,oneof" json:"session_price_minor,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *ProviderProfileResponse) Reset() {
@@ -2123,6 +2149,13 @@ func (x *ProviderProfileResponse) GetTimezone() string {
 		return x.Timezone
 	}
 	return ""
+}
+
+func (x *ProviderProfileResponse) GetSessionPriceMinor() int32 {
+	if x != nil && x.SessionPriceMinor != nil {
+		return *x.SessionPriceMinor
+	}
+	return 0
 }
 
 var File_csprng_provider_v1_provider_proto protoreflect.FileDescriptor
@@ -2286,21 +2319,27 @@ const file_csprng_provider_v1_provider_proto_rawDesc = "" +
 	"\x06record\x18\x02 \x01(\fR\x06record\"6\n" +
 	"\x18AcceptRedemptionResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\"\x1b\n" +
-	"\x19GetProviderProfileRequest\"\xb1\x01\n" +
+	"\x19GetProviderProfileRequest\"\xcb\x02\n" +
 	"\x1aSaveProviderProfileRequest\x12!\n" +
 	"\fdisplay_name\x18\x01 \x01(\tR\vdisplayName\x12\x10\n" +
 	"\x03bio\x18\x02 \x01(\tR\x03bio\x12\x1d\n" +
 	"\n" +
 	"avatar_url\x18\x03 \x01(\tR\tavatarUrl\x12#\n" +
 	"\rservice_types\x18\x04 \x03(\tR\fserviceTypes\x12\x1a\n" +
-	"\btimezone\x18\x05 \x01(\tR\btimezone\"\xae\x01\n" +
+	"\btimezone\x18\x05 \x01(\tR\btimezone\x123\n" +
+	"\x13session_price_minor\x18\x06 \x01(\x05H\x00R\x11sessionPriceMinor\x88\x01\x01\x123\n" +
+	"\x13unset_session_price\x18\a \x01(\bH\x01R\x11unsetSessionPrice\x88\x01\x01B\x16\n" +
+	"\x14_session_price_minorB\x16\n" +
+	"\x14_unset_session_price\"\xfb\x01\n" +
 	"\x17ProviderProfileResponse\x12!\n" +
 	"\fdisplay_name\x18\x01 \x01(\tR\vdisplayName\x12\x10\n" +
 	"\x03bio\x18\x02 \x01(\tR\x03bio\x12\x1d\n" +
 	"\n" +
 	"avatar_url\x18\x03 \x01(\tR\tavatarUrl\x12#\n" +
 	"\rservice_types\x18\x04 \x03(\tR\fserviceTypes\x12\x1a\n" +
-	"\btimezone\x18\x05 \x01(\tR\btimezone2\x9d\x01\n" +
+	"\btimezone\x18\x05 \x01(\tR\btimezone\x123\n" +
+	"\x13session_price_minor\x18\x06 \x01(\x05H\x00R\x11sessionPriceMinor\x88\x01\x01B\x16\n" +
+	"\x14_session_price_minor2\x9d\x01\n" +
 	"\x13ProviderReadService\x12\x85\x01\n" +
 	"\x18GetPublicProviderProfile\x123.csprng.provider.v1.GetPublicProviderProfileRequest\x1a4.csprng.provider.v1.GetPublicProviderProfileResponse2\xe7\x0e\n" +
 	"\x16ProviderJourneyService\x12m\n" +
@@ -2433,6 +2472,8 @@ func file_csprng_provider_v1_provider_proto_init() {
 	file_csprng_provider_v1_provider_proto_msgTypes[3].OneofWrappers = []any{}
 	file_csprng_provider_v1_provider_proto_msgTypes[19].OneofWrappers = []any{}
 	file_csprng_provider_v1_provider_proto_msgTypes[21].OneofWrappers = []any{}
+	file_csprng_provider_v1_provider_proto_msgTypes[33].OneofWrappers = []any{}
+	file_csprng_provider_v1_provider_proto_msgTypes[34].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

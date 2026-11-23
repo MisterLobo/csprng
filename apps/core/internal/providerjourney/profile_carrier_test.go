@@ -175,3 +175,75 @@ func TestProfileCarrier_WizardRoleLegs(t *testing.T) {
 	require.Equal(t, codes.PermissionDenied, st.Code())
 	require.Equal(t, "provider role required", st.Message())
 }
+
+// TKT-293k — session-price carrier contract (in-memory seam, infra-free).
+
+// TestSaveProviderProfileRejectsNegativeSessionPrice is AC6: a negative
+// price is refused fail-closed at the RPC and the stored profile is
+// unchanged (no sentinel, no partial write).
+func TestSaveProviderProfileRejectsNegativeSessionPrice(t *testing.T) {
+	svc, _ := carrierSvc(t, authz.NewInMemoryProfileStore())
+	ctx := ctxFor("tenant-a", "user-1", authz.RoleProvider)
+
+	seed := int32(100)
+	_, err := svc.SaveProviderProfile(ctx, &providerv1.SaveProviderProfileRequest{
+		DisplayName: "Dr. Ada", SessionPriceMinor: &seed,
+	})
+	require.NoError(t, err)
+
+	negative := int32(-1)
+	_, err = svc.SaveProviderProfile(ctx, &providerv1.SaveProviderProfileRequest{
+		DisplayName: "Dr. Ada", Bio: "should not land", SessionPriceMinor: &negative,
+	})
+	st, ok := status.FromError(err)
+	require.True(t, ok)
+	require.Equal(t, codes.InvalidArgument, st.Code())
+
+	got, err := svc.GetProviderProfile(ctx, &providerv1.GetProviderProfileRequest{})
+	require.NoError(t, err)
+	require.Equal(t, seed, got.GetSessionPriceMinor(), "stored price must be unchanged")
+	require.Empty(t, got.GetBio(), "no field of the refused save may land")
+}
+
+// TestSaveProviderProfileSessionPriceAbsentPreservesNullUnsets is AC7:
+// absent = preserve (read-modify-write), the clear flag writes NULL, and
+// both signals together are a fail-closed INVALID_ARGUMENT.
+func TestSaveProviderProfileSessionPriceAbsentPreservesNullUnsets(t *testing.T) {
+	svc, _ := carrierSvc(t, authz.NewInMemoryProfileStore())
+	ctx := ctxFor("tenant-a", "user-1", authz.RoleProvider)
+
+	seed := int32(12345)
+	_, err := svc.SaveProviderProfile(ctx, &providerv1.SaveProviderProfileRequest{
+		DisplayName: "Dr. Ada", SessionPriceMinor: &seed,
+	})
+	require.NoError(t, err)
+
+	// Leg 1: a request that omits the field preserves the stored price.
+	_, err = svc.SaveProviderProfile(ctx, &providerv1.SaveProviderProfileRequest{
+		DisplayName: "Dr. Ada", Bio: "updated without the price field",
+	})
+	require.NoError(t, err)
+	got, err := svc.GetProviderProfile(ctx, &providerv1.GetProviderProfileRequest{})
+	require.NoError(t, err)
+	require.Equal(t, seed, got.GetSessionPriceMinor(), "absent must preserve the stored price")
+	require.Equal(t, "updated without the price field", got.GetBio())
+
+	// Leg 2: the clear flag writes NULL (unset), distinct from 0 = free.
+	flag := true
+	_, err = svc.SaveProviderProfile(ctx, &providerv1.SaveProviderProfileRequest{
+		DisplayName: "Dr. Ada", UnsetSessionPrice: &flag,
+	})
+	require.NoError(t, err)
+	got, err = svc.GetProviderProfile(ctx, &providerv1.GetProviderProfileRequest{})
+	require.NoError(t, err)
+	require.Nil(t, got.SessionPriceMinor, "clear flag must write NULL/unset")
+
+	// Leg 3: both a present price and the clear flag is refused.
+	value := int32(500)
+	_, err = svc.SaveProviderProfile(ctx, &providerv1.SaveProviderProfileRequest{
+		DisplayName: "Dr. Ada", SessionPriceMinor: &value, UnsetSessionPrice: &flag,
+	})
+	st, ok := status.FromError(err)
+	require.True(t, ok)
+	require.Equal(t, codes.InvalidArgument, st.Code())
+}

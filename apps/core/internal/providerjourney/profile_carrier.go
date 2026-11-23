@@ -38,11 +38,12 @@ func (s *Service) providerUUID(p *principal) (uuid.UUID, error) {
 
 func profileToProto(profile authz.ProviderProfile) *providerv1.ProviderProfileResponse {
 	return &providerv1.ProviderProfileResponse{
-		DisplayName:  profile.DisplayName,
-		Bio:          profile.Bio,
-		AvatarUrl:    profile.Avatar,
-		ServiceTypes: append([]string(nil), profile.ServiceTypes...),
-		Timezone:     profile.Timezone,
+		DisplayName:       profile.DisplayName,
+		Bio:               profile.Bio,
+		AvatarUrl:         profile.Avatar,
+		ServiceTypes:      append([]string(nil), profile.ServiceTypes...),
+		Timezone:          profile.Timezone,
+		SessionPriceMinor: profile.SessionPriceMinor,
 	}
 }
 
@@ -81,13 +82,52 @@ func (s *Service) SaveProviderProfile(ctx context.Context, req *providerv1.SaveP
 	if err != nil {
 		return nil, err
 	}
+
+	// TKT-293k — the session-price write contract (R3, R9):
+	//   * a present price AND the clear flag is contradictory -> fail
+	//     closed with INVALID_ARGUMENT;
+	//   * a negative price is refused (no sentinel - negatives are not a
+	//     valid price); the int32 wire type bounds the upper end;
+	//   * ABSENT price AND absent flag = NO CHANGE: read the stored
+	//     profile first and preserve its price (read-modify-write), so an
+	//     old client that omits the field never clobbers a stored price;
+	//   * the clear flag writes NULL (the pinned explicit-unset form,
+	//     because proto3 optional scalars collapse JSON null at the
+	//     gateway's proto-loader boundary).
+	// The preserve read's not-found (or any read failure) preserves nil;
+	// the Upsert below still owns missing-row handling - it is UPDATE-only
+	// and never inserts (the landed five-field seam posture). The pair is
+	// last-writer-wins and non-atomic by disclosure, not a transaction.
+	var price *int32
+	var clear bool
+	if req != nil {
+		price = req.SessionPriceMinor
+		clear = req.GetUnsetSessionPrice()
+	}
+	if price != nil && clear {
+		return nil, status.Error(codes.InvalidArgument,
+			"session_price_minor and unset_session_price are mutually exclusive")
+	}
+	if price != nil && *price < 0 {
+		return nil, status.Error(codes.InvalidArgument,
+			"session_price_minor must not be negative")
+	}
+	if price == nil && clear {
+		price = nil // explicit unset: write NULL
+	} else if price == nil {
+		if existing, getErr := s.deps.Profiles.Get(ctx, p.tc.TenantID, providerID); getErr == nil {
+			price = existing.SessionPriceMinor
+		}
+	}
+
 	profile := authz.ProviderProfile{
-		ProviderID:   providerID,
-		DisplayName:  req.GetDisplayName(),
-		Bio:          req.GetBio(),
-		Avatar:       req.GetAvatarUrl(),
-		ServiceTypes: append([]string(nil), req.GetServiceTypes()...),
-		Timezone:     req.GetTimezone(),
+		ProviderID:        providerID,
+		DisplayName:       req.GetDisplayName(),
+		Bio:               req.GetBio(),
+		Avatar:            req.GetAvatarUrl(),
+		ServiceTypes:      append([]string(nil), req.GetServiceTypes()...),
+		Timezone:          req.GetTimezone(),
+		SessionPriceMinor: price,
 	}
 	if err := s.deps.Profiles.Upsert(ctx, p.tc.TenantID, profile); err != nil {
 		return nil, status.Error(codes.Unavailable, "profile store unavailable")

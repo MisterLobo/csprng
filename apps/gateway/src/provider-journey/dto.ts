@@ -58,6 +58,12 @@ export interface ProviderProfile {
   avatar_url: string;
   service_types: string[];
   timezone: string;
+  /**
+   * TKT-293k: provider-set session price in integer minor units of the
+   * tenant currency. null = explicit unset; omitted = preserve the stored
+   * value (the service maps null to the wire's unset_session_price flag).
+   */
+  session_price_minor?: number | null;
 }
 
 /** GET /v1/provider/availability → 200. */

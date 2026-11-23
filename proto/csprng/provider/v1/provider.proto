@@ -338,6 +338,15 @@ message SaveProviderProfileRequest {
   string avatar_url = 3;
   repeated string service_types = 4;
   string timezone = 5;
+  // TKT-293k: provider-set session price in integer minor units of the
+  // tenant currency. ABSENT = preserve the stored value (the carrier
+  // reads first); a present value (including 0 = free) is written.
+  optional int32 session_price_minor = 6;
+  // TKT-293k: request-only explicit-unset flag. proto3 optional scalars
+  // collapse a JSON null to absence at the gateway's proto-loader boundary,
+  // so empty form input rides this flag instead. Setting both this flag and
+  // session_price_minor is INVALID_ARGUMENT.
+  optional bool unset_session_price = 7;
 }
 
 message ProviderProfileResponse {
@@ -346,4 +355,7 @@ message ProviderProfileResponse {
   string avatar_url = 3;
   repeated string service_types = 4;
   string timezone = 5;
+  // TKT-293k: absent = unset (NULL in the store), 0 = free. No clear flag
+  // on the response.
+  optional int32 session_price_minor = 6;
 }

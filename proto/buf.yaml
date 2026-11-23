@@ -18,6 +18,9 @@ lint:
       - csprng/rtc/v1/group.proto
       - csprng/rtc/v1/rtc.proto
       - grpc/health/v1/health.proto
+      # TKT-293k: the 331j-landed profile RPCs share ProviderProfileResponse;
+      # the wire-breaking rename is forbidden (R9 additive-only).
+      - csprng/provider/v1/provider.proto
     RPC_REQUEST_STANDARD_NAME:
       - csprng/signal/v1/signal.proto
       - csprng/rtc/v1/group.proto
@@ -26,6 +29,8 @@ lint:
       - csprng/signal/v1/signal.proto
       - csprng/rtc/v1/group.proto
       - grpc/health/v1/health.proto
+      # TKT-293k: see RPC_REQUEST_RESPONSE_UNIQUE above (331j legacy name).
+      - csprng/provider/v1/provider.proto
     ENUM_VALUE_PREFIX:
       - grpc/health/v1/health.proto
     ENUM_ZERO_VALUE_SUFFIX:
