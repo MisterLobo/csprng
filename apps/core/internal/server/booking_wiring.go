@@ -64,6 +64,7 @@ func (r *bookingIdentityResolver) ResolveIdentity(ctx context.Context, kid, sub 
 	}
 	scope, err := r.scope(ctx, kid)
 	if err != nil {
+		logBookingFailure("booking.ResolveIdentity.scope", classifyBookingCause(err), sub)
 		return booking.CallerIdentity{}, fmt.Errorf("booking: resolve tenant scope for kid %s: %w", kid, err)
 	}
 	if scope.SchemaName == "" {
@@ -79,6 +80,7 @@ func (r *bookingIdentityResolver) ResolveIdentity(ctx context.Context, kid, sub 
 		return tx.NewSelect().Model(&ti).Where("user_id = ?", sub).Scan(ctx)
 	})
 	if err != nil {
+		logBookingFailure("booking.ResolveIdentity.ident", classifyBookingCause(err), sub)
 		return booking.CallerIdentity{}, fmt.Errorf("booking: resolve identity for sub %q: %w", sub, err)
 	}
 

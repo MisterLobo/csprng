@@ -278,6 +278,7 @@ func (s *BookingGRPCServer) GetBooking(ctx context.Context, req *bookingv1.GetBo
 
 	ident, err := s.identity.ResolveIdentity(ctx, tc.TenantID, tc.UserID, role)
 	if err != nil {
+		logBookingFailure("booking.GetBooking.resolve", classifyBookingCause(err), tc.UserID)
 		return nil, status.Error(codes.Internal, "get booking: resolve identity: "+err.Error())
 	}
 
@@ -389,6 +390,7 @@ func (s *BookingGRPCServer) ListBookings(ctx context.Context, req *bookingv1.Lis
 
 	ident, err := s.identity.ResolveIdentity(ctx, tc.TenantID, tc.UserID, role)
 	if err != nil {
+		logBookingFailure("booking.ListBookings.resolve", classifyBookingCause(err), tc.UserID)
 		return nil, status.Error(codes.Internal, "list bookings: resolve identity: "+err.Error())
 	}
 
@@ -523,6 +525,9 @@ func mapAPIErrorToGRPC(apiErr *booking.APIError) error {
 	case booking.StatusInternal:
 		return status.Error(codes.Internal, apiErr.Message)
 	default:
+		// Unknown API status is the closed "other" class — never the raw
+		// Message prose, which must not reach the log (R10).
+		logBookingFailure("booking.mapAPIErrorToGRPC", bookingCauseOther, "")
 		return status.Error(codes.Unavailable, apiErr.Message)
 	}
 }
@@ -573,6 +578,7 @@ func (s *BookingGRPCServer) writeCaller(ctx context.Context, rpc string) (bookin
 	}
 	ident, err := s.identity.ResolveIdentity(ctx, tc.TenantID, tc.UserID, role)
 	if err != nil {
+		logBookingFailure("booking.writeCaller.resolve", classifyBookingCause(err), tc.UserID)
 		return booking.Caller{}, status.Error(codes.Internal, rpc+": resolve identity: "+err.Error())
 	}
 	return booking.Caller{
