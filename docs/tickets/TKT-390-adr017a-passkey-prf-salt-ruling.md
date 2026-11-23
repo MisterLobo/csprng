@@ -145,11 +145,35 @@ None. All work and verification are static/offline documentation edits and read-
 
 ## Verification
 
-Commands run and their evidence (implementer pastes outputs at close):
+Author evidence at HEAD `ce43d8194d2621a4cf31a98cbb360952520e7395` (draft landing). Pass bars from the AC section were executed unchanged via a throwaway local verification script (not committed); `<ADR>` below abbreviates `docs/adr/ADR-017a-passkey-prf-salt-policy.md`. ACs are **not** ticked — review/status close bars remain open by dispatch.
 
 ```
-<command>  → <exit 0 + summary>
+AC1   test -f <ADR>                                                   → PASS (exit 0)
+AC3   ! grep -qE '^\- \*\*Status:\*\* accepted' <ADR>                  → PASS (exit 0)
+AC4   grep -oE '^## (Purpose|Audience)$' <ADR> | sort -u | wc -l        → PASS (2)
+AC5   nine spine headings matched | sort -u | wc -l                    → PASS (9)
+AC6   grep -Fq 'PRF-salt capability' <ADR>                             → PASS (exit 0)
+AC7   grep -Fq 'non-PRF-salt' <ADR>                                    → PASS (exit 0)
+AC8   grep -Fq 'no silent downgrade' <ADR>                             → PASS (exit 0)
+AC9   grep -Fq 'server-known' <ADR>                                    → PASS (exit 0)
+AC10  grep -Fq 'no re-encryption' <ADR>                                → PASS (exit 0)
+AC11  grep -Fq 'ADR-017-auth-constructions.md' <ADR>                   → PASS (exit 0)
+AC12  grep -Fq 'ADR-025-tenant-isolated-identity.md' <ADR>             → PASS (exit 0)
+AC13  grep -Fq 'ADR-026-recording-key-hierarchy.md' <ADR>              → PASS (exit 0)
+AC14  three OPEN literals | tr lower | sort -u | wc -l                 → PASS (3)
+AC15  grep -Fq 'TKT-242' <ADR>                                         → PASS (exit 0)
+AC18  grep -qE '^\| \[ADR-017a\].*\| reviewed \|' README.md            → FAIL (expected at draft: index mirrors `draft`; flips with the ADR on dual ACCEPT)
+AC19  grep -Fq 'ADR-017a' docs/adr/ADR-017-auth-constructions.md        → PASS (exit 0)
+AC22  node scripts/gate-doc-integrity.mjs                              → PASS (exit 0; TOTALS REGRESSION=0, HISTORICAL-DISCLOSED=302, PLACEHOLDER=1, UNDATED=1)
+AC23  node scripts/gate-adr-review-integrity.mjs                        → PASS (exit 0; TOTALS REGRESSION=0, HISTORICAL-DISCLOSED=31, ADVISORY=0)
+AC25  grep -Fq -- '- **Tags:** security, crypto, backend' <ADR>         → PASS (exit 0)
+AC26  node scripts/check-doc-anchors.mjs docs/tickets/TKT-390-...md     → PASS (exit 0; all anchors resolve)
+AC2 / AC16 / AC17 / AC24 — deliberately not run: close bars gated on the dual-ACCEPT review loop and the `reviewed` status flip.
+AC20  git diff bff3ebf… HEAD -- <parent> | grep -c '^+[^+]'             → pre-commit 0 (uncommitted); POST-COMMIT 1 at ce43d8194
+AC21  git diff bff3ebf… HEAD -- <parent> | grep -c '^-[^-]'             → pre-commit 0; POST-COMMIT 0 at ce43d8194
 ```
+
+Gate detail: both gates exit `0` with `REGRESSION=0`; the ADR review-integrity gate's `F8/F10/F11` checks are skipped at `draft` (they bind at `reviewed`), and `F15` confirms the index cell `draft` matches the ADR's `- **Status:** draft`. Parent ADR-017 was byte-identical to base `bff3ebf…` before this slice (0 added / 0 removed) and gained exactly the single acceptance-pointer line (`:10`).
 
 ## Audit (QA result + close-out)
 
@@ -164,9 +188,9 @@ Commands run and their evidence (implementer pastes outputs at close):
 
 | File | Date | Commit |
 | ---- | ---- | ------ |
-| docs/adr/ADR-017a-passkey-prf-salt-policy.md | <YYYY-MM-DD> | <short SHA> |
-| docs/adr/README.md | <YYYY-MM-DD> | <short SHA> |
-| docs/adr/ADR-017-auth-constructions.md | <YYYY-MM-DD> | <short SHA> |
+| docs/adr/ADR-017a-passkey-prf-salt-policy.md | 2026-11-23 | ce43d8194 |
+| docs/adr/README.md | 2026-11-23 | ce43d8194 |
+| docs/adr/ADR-017-auth-constructions.md | 2026-11-23 | ce43d8194 |
 
 ## Risks / open questions
 
