@@ -80,8 +80,8 @@ Both named evidence artefacts are owed by TKT-242 and remain draft. ADR-017 §6'
 - [ADR-025-tenant-isolated-identity.md](ADR-025-tenant-isolated-identity.md) — §§1–2 own per-tenant C-side identity and observational unlinkability.
 - [ADR-026-recording-key-hierarchy.md](ADR-026-recording-key-hierarchy.md) — owns the passkey leg: non-PRF enrollment, OPAQUE fallback, tenant-scoped `sub`, wrap-not-derived `rootKEK`.
 - [passkey-passwordless-auth.md](../architecture/passkey-passwordless-auth.md) — non-binding design spec that first described the PRF-salt branch; cited for shape only (from TKT-388).
-- [TKT-242](../../tickets/TKT-242-passkey-device-matrix-recovery.md) — owns the device-matrix report and recovery-kit flow review that gate the three deferrals.
-- [TKT-390](../../tickets/TKT-390-adr017a-passkey-prf-salt-ruling.md) — authoring ticket; pre-flight, promotion and close evidence.
+- [TKT-242](../tickets/TKT-242-passkey-device-matrix-recovery.md) — owns the device-matrix report and recovery-kit flow review that gate the three deferrals.
+- [TKT-390](../tickets/TKT-390-adr017a-passkey-prf-salt-ruling.md) — authoring ticket; pre-flight, promotion and close evidence.
 
 ## Review rubric
 
