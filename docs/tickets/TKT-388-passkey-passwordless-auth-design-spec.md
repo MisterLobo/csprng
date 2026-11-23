@@ -247,7 +247,7 @@ construction at adoption); no REGRESSION-class finding was introduced by this sl
 
 | File | Date | Commit |
 | ---- | ---- | ------ |
-| docs/architecture/passkey-passwordless-auth.md | <YYYY-MM-DD> | <short SHA> |
+| docs/architecture/passkey-passwordless-auth.md | 2026-11-23 | 3ce109b5 |
 
 ## Risks / open questions
 
