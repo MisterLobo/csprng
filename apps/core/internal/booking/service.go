@@ -245,6 +245,10 @@ type Service struct {
 	// (ErrRefundPortUnavailable) rather than end a paid booking whose
 	// deposit nobody returned.
 	refunds PaymentPort
+	// charge is the saga-side fee composition + capture seam. nil preserves
+	// the pre-fee behavior; when wired, the verified PENDING → HELD signal
+	// captures the identical fee-inclusive amount authorized at create.
+	charge *ChargeService
 	// events receives lifecycle events. nil is survivable and REPORTED
 	// (EventPending on the outcome), never silently dropped.
 	events BookingEventSink
@@ -338,6 +342,13 @@ func WithAlertSink(a Alert) Option {
 // deployment wire one and believe it wired both.
 func WithRefundPort(p PaymentPort) Option {
 	return func(s *Service) { s.refunds = p }
+}
+
+// WithChargeService injects the saga-side fee composition + capture seam into
+// the endpoint Service. It must be the same instance wired into SagaService
+// (WithSagaChargeService) so capture finds the create-time authorization.
+func WithChargeService(c *ChargeService) Option {
+	return func(s *Service) { s.charge = c }
 }
 
 // WithLifecycleEventSink injects the lifecycle event sink that receives
@@ -1055,6 +1066,12 @@ const (
 	// denialReasonNoCaller is a service constructed without the caller the
 	// transport was supposed to inject.
 	denialReasonNoCaller = "caller-absent"
+	// denialReasonChargeUnavailable / denialReasonChargeCaptureFailed are the
+	// mask-only reason codes for the fee-charge refusals (TKT-188f). They name
+	// the failure class only — never a fee, a charge amount, a currency, a
+	// tenant id, or customer data (R5).
+	denialReasonChargeUnavailable   = "charge-unavailable"
+	denialReasonChargeCaptureFailed = "charge-capture-failed"
 )
 
 // recordDenial emits ONE denial audit for a refusal that is attributable to

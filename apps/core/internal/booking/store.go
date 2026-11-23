@@ -7,6 +7,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/csprng/core/internal/feetypes"
 )
 
 // Money is an amount in the currency's MINOR unit (cents, pence, …)
@@ -201,6 +203,17 @@ type Store interface {
 	// MarkPaymentEvent records the event id as applied. It must be
 	// idempotent: recording the same event twice is not an error.
 	MarkPaymentEvent(ctx context.Context, kid, eventID, bookingID string) error
+
+	// FeeConfig returns the persisted booking-fee policy for the tenant in
+	// kid scope (TKT-316f columns, int64 minor units per ADR-012f). It is
+	// read from server-side state in the booking's tenant scope, never from
+	// a client payload. ErrFeeConfigUnavailable means no config row exists.
+	FeeConfig(ctx context.Context, kid string) (feetypes.FeeConfig, error)
+
+	// SetExpectedDeposit persists the fee-inclusive charge composed at
+	// authorize time as this booking's ExpectedDeposit, so A1 and refund
+	// settlement both read the amount the booker actually pays (D-F2).
+	SetExpectedDeposit(ctx context.Context, kid, bookingID string, m Money) error
 }
 
 // Store errors. The service maps each to a wire code; none of them
@@ -243,10 +256,12 @@ type HistoryEntry struct {
 type MemoryStore struct {
 	mu        sync.RWMutex
 	providers map[string]ProviderRef
-	byKey     map[string]string // namespaced key -> booking id
-	rows      map[string]Record // booking id -> row
-	deposits  map[string]Money
-	events    map[string]string // event id -> booking id
+	byKey     map[string]string             // namespaced key -> booking id
+	rows      map[string]Record             // booking id -> row
+	deposits  map[string]Money              // base deposit B (PutDeposit)
+	composed  map[string]Money              // fee-inclusive expectation (SetExpectedDeposit)
+	fees      map[string]feetypes.FeeConfig // persisted fee config, by kid
+	events    map[string]string             // event id -> booking id
 	history   []HistoryEntry
 	err       error
 }
@@ -261,6 +276,8 @@ func NewMemoryStore() *MemoryStore {
 		byKey:     make(map[string]string),
 		rows:      make(map[string]Record),
 		deposits:  make(map[string]Money),
+		composed:  make(map[string]Money),
+		fees:      make(map[string]feetypes.FeeConfig),
 		events:    make(map[string]string),
 	}
 }
@@ -297,6 +314,65 @@ func (s *MemoryStore) PutDeposit(bookingID string, m Money) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.deposits[bookingID] = m
+}
+
+// PutFeeConfig seeds the persisted fee config for a tenant. It is the test
+// fixture seam for TKT-316f's already-validated tenant row; a tenant with no
+// seeded config has none, and the charge refuses fail-closed (R3).
+func (s *MemoryStore) PutFeeConfig(kid string, cfg feetypes.FeeConfig) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fees == nil {
+		s.fees = make(map[string]feetypes.FeeConfig)
+	}
+	s.fees[kid] = cfg
+}
+
+// FeeConfig implements Store. A missing config is a refusal, never a
+// zero-fee default (R3).
+func (s *MemoryStore) FeeConfig(_ context.Context, kid string) (feetypes.FeeConfig, error) {
+	if s == nil {
+		return feetypes.FeeConfig{}, ErrFeeConfigUnavailable
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.err != nil {
+		return feetypes.FeeConfig{}, s.err
+	}
+	cfg, ok := s.fees[kid]
+	if !ok {
+		return feetypes.FeeConfig{}, ErrFeeConfigUnavailable
+	}
+	return cfg, nil
+}
+
+// SetExpectedDeposit implements Store. It persists the fee-inclusive charge
+// as this booking's expectation; PutDeposit's base value stays untouched so a
+// retry cannot read the composed amount back as the base and double-charge.
+func (s *MemoryStore) SetExpectedDeposit(_ context.Context, kid, bookingID string, m Money) error {
+	if s == nil {
+		return ErrChargeUnavailable
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return s.err
+	}
+	rec, ok := s.rows[bookingID]
+	if !ok || rec.Kid != kid {
+		return ErrDepositUnknown
+	}
+	if m.AmountMinor <= 0 || m.Currency == "" {
+		return ErrDepositUnknown
+	}
+	if s.composed == nil {
+		s.composed = make(map[string]Money)
+	}
+	s.composed[bookingID] = m
+	return nil
 }
 
 // SeedRow inserts a row directly, bypassing create. It is the fixture
@@ -382,6 +458,7 @@ func (s *MemoryStore) Reset() {
 	defer s.mu.Unlock()
 	s.byKey = make(map[string]string)
 	s.rows = make(map[string]Record)
+	s.composed = make(map[string]Money)
 	s.events = make(map[string]string)
 	s.history = nil
 }
@@ -530,6 +607,12 @@ func (s *MemoryStore) ExpectedDeposit(_ context.Context, kid, bookingID string) 
 	rec, ok := s.rows[bookingID]
 	if !ok || rec.Kid != kid {
 		return Money{}, ErrDepositUnknown
+	}
+	// A fee-inclusive expectation composed at authorize time takes precedence
+	// over the base deposit: A1 and refund settlement must read the amount the
+	// booker actually pays (D-F1/D-F2).
+	if m, composed := s.composed[bookingID]; composed {
+		return m, nil
 	}
 	m, ok := s.deposits[bookingID]
 	if !ok {

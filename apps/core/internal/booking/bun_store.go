@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/csprng/core/internal/feetypes"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/uptrace/bun"
@@ -69,6 +70,14 @@ type BunStore struct {
 	// deposits resolves the A1 deposit expectation. Optional; nil means
 	// ErrDepositUnknown for every booking (see the type comment).
 	deposits DepositResolver
+	// feeConfig reads the persisted tenant fee config in kid scope. Optional;
+	// nil fails closed with ErrFeeConfigUnavailable — the tenant/journey lane
+	// owns the public.tenants reader and injects it here (R1/R3).
+	feeConfig func(context.Context, string) (feetypes.FeeConfig, error)
+	// writeDeposit persists a composed fee-inclusive expectation. Optional;
+	// nil fails closed, matching ExpectedDeposit while payments has no
+	// migration (no column is invented by this ticket).
+	writeDeposit func(context.Context, string, string, Money) error
 	// statementTimeout bounds a single statement per transaction.
 	statementTimeout string
 	// schemaResolver maps a tenant kid to the authoritative schema name.
@@ -121,6 +130,39 @@ type BunStoreOption func(*BunStore)
 // WithDepositResolver injects the A1 deposit expectation source.
 func WithDepositResolver(r DepositResolver) BunStoreOption {
 	return func(s *BunStore) { s.deposits = r }
+}
+
+// WithFeeConfigResolver injects the persisted tenant fee-config reader (the
+// public.tenants fee_* columns owned by TKT-316f). Without it, fee reads fail
+// closed rather than defaulting to a zero fee (R3).
+func WithFeeConfigResolver(fn func(context.Context, string) (feetypes.FeeConfig, error)) BunStoreOption {
+	return func(s *BunStore) { s.feeConfig = fn }
+}
+
+// WithDepositWriter injects the persistence seam for a composed fee-inclusive
+// expectation. Without it the durable charge path refuses at SetExpectedDeposit
+// rather than inventing a payments column (schema-free by TKT-188f).
+func WithDepositWriter(fn func(context.Context, string, string, Money) error) BunStoreOption {
+	return func(s *BunStore) { s.writeDeposit = fn }
+}
+
+// FeeConfig implements Store through the injected tenant-row reader. It fails
+// closed when no reader is wired: a missing config is a refusal, not a zero
+// fee (R3).
+func (s *BunStore) FeeConfig(ctx context.Context, kid string) (feetypes.FeeConfig, error) {
+	if s == nil || s.feeConfig == nil {
+		return feetypes.FeeConfig{}, ErrFeeConfigUnavailable
+	}
+	return s.feeConfig(ctx, kid)
+}
+
+// SetExpectedDeposit implements Store through the injected writer. It fails
+// closed when no writer is wired (payments has no migration yet).
+func (s *BunStore) SetExpectedDeposit(ctx context.Context, kid, bookingID string, m Money) error {
+	if s == nil || s.writeDeposit == nil {
+		return ErrChargeUnavailable
+	}
+	return s.writeDeposit(ctx, kid, bookingID, m)
 }
 
 // WithStatementTimeout overrides the per-statement ceiling inside a tenant
@@ -286,7 +328,7 @@ type bunBookingRow struct {
 	EphemeralConsumerWrappedPrivkeyNonce []byte
 	CiphertextEphemeral                  []byte
 	CiphertextEphemeralNonce             []byte
-	EnvelopeBookingID                   sql.NullString
+	EnvelopeBookingID                    sql.NullString
 }
 
 // recordFromRow maps a row onto the domain Record, crossing the status

@@ -704,6 +704,10 @@ type SagaService struct {
 	// `HELD → EXPIRED` REFUSE (ErrRefundPortUnavailable) — it never
 	// expires a paid booking without the refund.
 	payments PaymentPort
+	// charge is the saga-side fee composition + authorize/capture seam. nil
+	// preserves the pre-fee behavior (no authorize at create); an injected
+	// charge composes the fee-inclusive money at ReserveSlot (D-F2).
+	charge *ChargeService
 	// events receives lifecycle events. nil is survivable and reported
 	// (Expiry.EventPending), never silently dropped.
 	events BookingEventSink
@@ -740,6 +744,13 @@ func WithSlotChecker(c SlotChecker) SagaOption {
 // WithPaymentPort injects the money seam Timer-B refunds through.
 func WithPaymentPort(p PaymentPort) SagaOption {
 	return func(s *SagaService) { s.payments = p }
+}
+
+// WithSagaChargeService injects the saga-side fee composition + charge seam.
+// The same instance must be wired into Service (WithChargeService) so the
+// capture step finds the authorization recorded at create.
+func WithSagaChargeService(c *ChargeService) SagaOption {
+	return func(s *SagaService) { s.charge = c }
 }
 
 // WithBookingEventSink injects the lifecycle event sink.
@@ -1040,6 +1051,19 @@ func (s *SagaService) ReserveSlot(ctx context.Context, in CreationArgs) (Reserva
 	}
 	if outcome.SlotUnavailable {
 		return Reservation{}, ErrSlotUnavailable
+	}
+
+	// D-F2: authorize at the create → PENDING transition, composing the
+	// fee-inclusive money from the store-resolved base and persisted fee
+	// config. A deduplicated replay above never re-authorizes. On failure no
+	// money moves, the failure is alerted on the existing channel, and the
+	// reservation is left PENDING for Timer-A to expire (no capture, no
+	// refund). No new denial class is introduced.
+	if s.charge != nil {
+		if _, authErr := s.charge.Authorize(ctx, in.TenantScope, outcome.BookingID); authErr != nil {
+			s.alert(denialReasonChargeUnavailable)
+			return Reservation{}, authErr
+		}
 	}
 	return Reservation{BookingID: outcome.BookingID, Status: StatusPending, SlotHeld: true}, nil
 }
