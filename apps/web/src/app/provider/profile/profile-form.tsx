@@ -18,6 +18,44 @@ const TIMEZONES = [
   'Europe/Paris',
 ];
 
+/** Upper bound on the stored int32 minor amount (TKT-293k). */
+const MAX_MINOR = 2147483647n;
+
+/**
+ * TKT-293k: parse a major-unit decimal string into integer minor units
+ * (exponent 2, disclosed ISO-4217 default). Empty = explicit unset (null).
+ * Refuses negatives, more than 2 fraction digits, non-numeric input, and
+ * values above int32 max rather than rounding or silently wrapping.
+ * Integer-string math (BigInt) avoids floating-point drift on the ×100.
+ */
+function majorToMinor(
+  raw: string,
+): { ok: true; minor: number | null } | { ok: false; error: string } {
+  const text = raw.trim();
+  if (text === '') return { ok: true, minor: null };
+  if (!/^\d+(\.\d{1,2})?$/.test(text)) {
+    return {
+      ok: false,
+      error:
+        'Session price must be non-negative with at most 2 decimal places.',
+    };
+  }
+  const [whole, frac = ''] = text.split('.');
+  const minor = BigInt(whole) * 100n + BigInt(frac.padEnd(2, '0'));
+  if (minor > MAX_MINOR) {
+    return { ok: false, error: 'Session price is too large.' };
+  }
+  return { ok: true, minor: Number(minor) };
+}
+
+/** Format a stored minor amount for the major-unit input (2 fraction digits). */
+function minorToMajor(minor: number | null | undefined): string {
+  if (minor === null || minor === undefined) return '';
+  const whole = Math.trunc(minor / 100);
+  const frac = Math.abs(minor) % 100;
+  return `${whole}.${String(frac).padStart(2, '0')}`;
+}
+
 /**
  * Provider profile form (TKT-331i wizard amendment).
  *
@@ -51,6 +89,10 @@ export function ProfileForm({
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
   });
   const [serviceTypesText, setServiceTypesText] = useState('');
+  // TKT-293k: the price is edited in MAJOR units as text; the wire carries
+  // integer minor units. Empty text = explicit unset (null on the PUT).
+  const [priceText, setPriceText] = useState('');
+  const [priceError, setPriceError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   // No storage upload transport (object store / signed URL) exists at HEAD
   // for avatar files, and `providerApi.saveProfile` only accepts the JSON
@@ -78,6 +120,7 @@ export function ProfileForm({
     onSuccess: (out) => {
       setProfile(out);
       setServiceTypesText((out.service_types ?? []).join(', '));
+      setPriceText(minorToMajor(out.session_price_minor));
       setSaved(true);
       onSaved?.();
     },
@@ -108,6 +151,7 @@ export function ProfileForm({
         'UTC',
     });
     setServiceTypesText((profileData.service_types ?? []).join(', '));
+    setPriceText(minorToMajor(profileData.session_price_minor));
   }, [profileData]);
 
   useEffect(() => {
@@ -136,8 +180,16 @@ export function ProfileForm({
   async function onSubmit(event: React.SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaved(false);
+    setPriceError(null);
+    const parsed = majorToMinor(priceText);
+    if (!parsed.ok) {
+      // Fail closed: a refused price makes NO save call.
+      setPriceError(parsed.error);
+      return;
+    }
     const next: ProviderProfile = {
       ...profile,
+      session_price_minor: parsed.minor,
       service_types: serviceTypesText
         .split(',')
         .map((s) => s.trim())
@@ -244,6 +296,32 @@ export function ProfileForm({
               </option>
             ))}
           </select>
+        </label>
+        <label className="block">
+          <span>Session price</span>
+          <input
+            type="text"
+            inputMode="decimal"
+            className="w-full border"
+            value={priceText}
+            onChange={(e) => {
+              setPriceText(e.target.value);
+              setPriceError(null);
+            }}
+            aria-describedby={priceError ? 'session-price-error' : undefined}
+          />
+          <span className="text-sm text-gray-500">
+            Major units (e.g. 12.50). Leave empty to unset; 0 is a free session.
+          </span>
+          {priceError ? (
+            <span
+              id="session-price-error"
+              role="alert"
+              className="mt-1 block text-sm text-red-600"
+            >
+              {priceError}
+            </span>
+          ) : null}
         </label>
         <button
           type="submit"

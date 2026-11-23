@@ -627,6 +627,47 @@ test('profile saved → continue to availability renders the shared availability
 });
 
 // ---------------------------------------------------------------------------
+// TKT-293k — the provider-set session price rides ONLY the authenticated
+// profile stage (AC11): the shared ProfileForm's price input maps major ->
+// minor into SaveProviderProfile, never into the unauthenticated intake POST.
+// ---------------------------------------------------------------------------
+
+test('profile stage renders the price input and saves its minor value through the authenticated PUT', async () => {
+  setCachedToken('minted-jwt');
+  mockGetProfile.mockResolvedValue({ ...profile, session_price_minor: 0 });
+  mockSaveProfile.mockResolvedValue({ ...profile, session_price_minor: 12345 });
+  render(
+    <TestProviders>
+      <SelfJoinPage />
+    </TestProviders>,
+  );
+  await waitFor(() => expect(screen.getByDisplayValue('Maya')).toBeTruthy());
+  // A saved 0 renders as 0.00 (free), distinct from unset (empty).
+  expect(
+    (screen.getByLabelText(/session price/i) as HTMLInputElement).value,
+  ).toBe('0.00');
+  fireEvent.change(screen.getByLabelText(/session price/i), {
+    target: { value: '123.45' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: /save profile/i }));
+  await waitFor(() =>
+    expect(mockSaveProfile).toHaveBeenCalledWith(
+      expect.objectContaining({ session_price_minor: 12345 }),
+      'minted-jwt',
+    ),
+  );
+  await screen.findByText(/^Saved$/i);
+});
+
+test('unauthenticated intake POST body never carries session_price_minor', async () => {
+  await driveToSetPassword();
+  await waitFor(() => expect(mockSubmit).toHaveBeenCalled());
+  const vars = mockSubmit.mock.calls[0]?.[0] as Record<string, unknown>;
+  expect(vars).not.toHaveProperty('session_price_minor');
+  expect(vars.evidence).not.toHaveProperty('session_price_minor');
+});
+
+// ---------------------------------------------------------------------------
 // TKT-331p — wizard enroll call-site wrapped-keys provisioning (five cases).
 // Each test name carries exactly one of the AC4 phrases so the count bar
 // (grep -cE over the five phrases, >= 5) counts cases one-to-one.

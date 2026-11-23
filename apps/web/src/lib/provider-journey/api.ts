@@ -148,6 +148,8 @@ export interface ProviderProfile {
   avatar_url: string;
   service_types: string[];
   timezone: string;
+  /** TKT-293k: integer minor units; null = explicit unset (clear flag on the wire). */
+  session_price_minor?: number | null;
 }
 
 export interface AvailabilityBlock {

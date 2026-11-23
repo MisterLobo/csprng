@@ -212,6 +212,153 @@ describe('provider profile', () => {
     });
   });
 
+  // ---- TKT-293k: session price major<->minor (AC10) ----
+
+  function mockGetPrice(price: number | null | undefined) {
+    (global as any).fetch = jest
+      .fn()
+      .mockImplementation((_url: string, init?: RequestInit) => {
+        if ((init?.method ?? 'GET') === 'PUT') {
+          return Promise.resolve({ ok: true, json: async () => ({}) });
+        }
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            display_name: 'Maya',
+            bio: 'Hello bio',
+            avatar_url: '',
+            service_types: [],
+            timezone: 'America/Los_Angeles',
+            session_price_minor: price,
+          }),
+        });
+      });
+  }
+
+  function putBody(): Record<string, unknown> {
+    const calls = ((global as any).fetch as jest.Mock).mock.calls;
+    const write = calls.find(
+      (c: any[]) =>
+        String(c[0]).includes('/provider/profile') && c[1]?.method === 'PUT',
+    );
+    expect(write).toBeTruthy();
+    return JSON.parse(write[1].body);
+  }
+
+  it('submits major-unit price 123.45 as 12345 minor units', async () => {
+    mockGetPrice(undefined);
+    render(
+      <TestProviders>
+        <ProviderProfilePage />
+      </TestProviders>,
+    );
+    await waitFor(() => expect(screen.getByDisplayValue('Maya')).toBeTruthy());
+    fireEvent.change(screen.getByLabelText(/session price/i), {
+      target: { value: '123.45' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /save profile/i }));
+    await waitFor(() => expect(putBody().session_price_minor).toBe(12345));
+  });
+
+  it('submits 0 as a free session and empty input as null (unset)', async () => {
+    mockGetPrice(undefined);
+    const { unmount } = render(
+      <TestProviders>
+        <ProviderProfilePage />
+      </TestProviders>,
+    );
+    await waitFor(() => expect(screen.getByDisplayValue('Maya')).toBeTruthy());
+    fireEvent.change(screen.getByLabelText(/session price/i), {
+      target: { value: '0' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /save profile/i }));
+    await waitFor(() => expect(putBody().session_price_minor).toBe(0));
+    unmount();
+
+    mockGetPrice(undefined);
+    render(
+      <TestProviders>
+        <ProviderProfilePage />
+      </TestProviders>,
+    );
+    await waitFor(() => expect(screen.getByDisplayValue('Maya')).toBeTruthy());
+    // Leave the price input empty.
+    fireEvent.click(screen.getByRole('button', { name: /save profile/i }));
+    await waitFor(() => expect(putBody().session_price_minor).toBeNull());
+  });
+
+  it('renders a saved 12345 as 123.45, a saved 0 as 0.00, and a saved null as empty', async () => {
+    mockGetPrice(12345);
+    const paid = render(
+      <TestProviders>
+        <ProviderProfilePage />
+      </TestProviders>,
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText(/session price/i) as HTMLInputElement).value,
+      ).toBe('123.45'),
+    );
+    paid.unmount();
+
+    mockGetPrice(0);
+    const free = render(
+      <TestProviders>
+        <ProviderProfilePage />
+      </TestProviders>,
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText(/session price/i) as HTMLInputElement).value,
+      ).toBe('0.00'),
+    );
+    free.unmount();
+
+    mockGetPrice(null);
+    render(
+      <TestProviders>
+        <ProviderProfilePage />
+      </TestProviders>,
+    );
+    await waitFor(() => expect(screen.getByDisplayValue('Maya')).toBeTruthy());
+    expect(
+      (screen.getByLabelText(/session price/i) as HTMLInputElement).value,
+    ).toBe('');
+  });
+
+  it.each([
+    ['negative', '-1'],
+    ['three fraction digits', '1.234'],
+    ['above int32 max minor', '21474836.48'],
+  ])(
+    'refuses a %s price with a validation error and NO save call',
+    async (_label, bad) => {
+      mockGetPrice(undefined);
+      render(
+        <TestProviders>
+          <ProviderProfilePage />
+        </TestProviders>,
+      );
+      await waitFor(() =>
+        expect(screen.getByDisplayValue('Maya')).toBeTruthy(),
+      );
+      fireEvent.change(screen.getByLabelText(/session price/i), {
+        target: { value: bad },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /save profile/i }));
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toBeTruthy();
+      const calls = ((global as any).fetch as jest.Mock).mock.calls;
+      expect(
+        calls.some(
+          (c: any[]) =>
+            String(c[0]).includes('/provider/profile') &&
+            c[1]?.method === 'PUT',
+        ),
+      ).toBe(false);
+    },
+  );
+
   it('sends no profile request when the cached token is null (redirect owns the route)', async () => {
     setCachedToken(null);
     render(
