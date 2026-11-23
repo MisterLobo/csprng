@@ -128,11 +128,111 @@ None. The deliverable is a documentation file; all verification is static/offlin
 
 ## Verification
 
-Commands run and their evidence (implementer pastes outputs at close):
+Commands run by the implementer (static/offline; all bars executed against the delivered
+spec at the same HEAD before commit). `grep -Fq` / `test` emit no stdout, so their output
+is recorded as `(empty)`; exit code is the assertion.
 
 ```
-<command>  → <exit 0 + summary>
+=== AC1 ===
+$ test -f docs/architecture/passkey-passwordless-auth.md
+exit: 0 · stdout: (empty)
+
+=== AC2 ===
+$ test "$(grep -oE '^## (Overview|Credential model|Enrollment and linking|Login policy|Recovery|Step-up and user verification|Key hierarchy and PRF|Open ADR-017 items|References)$' docs/architecture/passkey-passwordless-auth.md | sort -u | wc -l)" -eq 9
+exit: 0 · stdout: (empty)   # 9 distinct exact level-2 headings
+
+=== AC3 ===
+$ grep -Fq '../adr/ADR-017-auth-constructions.md' docs/architecture/passkey-passwordless-auth.md
+exit: 0 · stdout: (empty)
+
+=== AC4 ===
+$ grep -Fq 'passkey-first, OPAQUE fallback' docs/architecture/passkey-passwordless-auth.md
+exit: 0 · stdout: (empty)
+
+=== AC5 ===
+$ grep -Fq 'stable sub' docs/architecture/passkey-passwordless-auth.md
+exit: 0 · stdout: (empty)
+
+=== AC6 ===
+$ grep -Fq 'rpId fixed day one' docs/architecture/passkey-passwordless-auth.md
+exit: 0 · stdout: (empty)
+
+=== AC7 ===
+$ grep -Fq 'recovery-kit restoration' docs/architecture/passkey-passwordless-auth.md
+exit: 0 · stdout: (empty)
+
+=== AC8 ===
+$ grep -Fq 'email-link reset is rejected' docs/architecture/passkey-passwordless-auth.md
+exit: 0 · stdout: (empty)
+
+=== AC9 ===
+$ grep -Fq 'step-up' docs/architecture/passkey-passwordless-auth.md
+exit: 0 · stdout: (empty)
+
+=== AC10 ===
+$ grep -Fq 'No TOTP' docs/architecture/passkey-passwordless-auth.md
+exit: 0 · stdout: (empty)
+
+=== AC11 ===
+$ test "$(grep -oiE 'attestation expectations|UV posture values|fallback and linking' docs/architecture/passkey-passwordless-auth.md | tr '[:upper:]' '[:lower:]' | sort -u | wc -l)" -eq 3
+exit: 0 · stdout: (empty)   # 3 case-normalized distinct OPEN literals
+
+=== AC12 ===
+$ grep -Fq 'rootKEK' docs/architecture/passkey-passwordless-auth.md
+exit: 0 · stdout: (empty)
+
+=== AC13 ===
+$ grep -Fq 'generic errors' docs/architecture/passkey-passwordless-auth.md
+exit: 0 · stdout: (empty)
+
+=== AC14 ===
+$ grep -Fq 'PRF-salt capability' docs/architecture/passkey-passwordless-auth.md
+exit: 0 · stdout: (empty)
+
+=== AC15 ===
+$ grep -Fq 'non-PRF-salt' docs/architecture/passkey-passwordless-auth.md
+exit: 0 · stdout: (empty)
+
+=== AC16 ===
+$ grep -Fq 'no silent downgrade' docs/architecture/passkey-passwordless-auth.md
+exit: 0 · stdout: (empty)
+
+=== AC17 ===
+$ grep -Fq '../design/privacy-ux.md' docs/architecture/passkey-passwordless-auth.md
+exit: 0 · stdout: (empty)
+
+=== AC18 ===
+$ ! grep -q '^- \*\*Status:\*\*' docs/architecture/passkey-passwordless-auth.md
+exit: 0 · stdout: (empty)
+
+=== AC19 ===
+$ grep -Fq 'no re-encryption' docs/architecture/passkey-passwordless-auth.md
+exit: 0 · stdout: (empty)
+
+=== ANCHOR GATE ===
+$ node scripts/check-doc-anchors.mjs docs/architecture/passkey-passwordless-auth.md
+ALL ANCHORS RESOLVE
+exit: 0
+
+=== DOC-INTEGRITY GATE (read-only; no --fix) ===
+$ node scripts/gate-doc-integrity.mjs
+Documentation-integrity gate — READ-ONLY (never writes docs/)
+corpus root: <repo root — redacted for path-leak gate>  |  gate in force from: 2026-10-05  |  sessions: 81 files  |  tickets: 648 files
+  L1     ticket-status-present-and-in-vocabulary (C2 C3)                 648 ticket headers       648      0           1           0         0        no
+  L2     index-row-resolves-and-no-orphan-ticket (C4 C5 C6 C13 C15 C16)  648 index rows           1296     0           0           0         0        no
+  L7     audit-section-present (C12)                                     648 tickets              648      0           0           0         0        no
+  L8     (note) 257 pre-anchor done tickets grandfathered; no REGRESSION
+REGRESSION findings — BLOCK (exit 1) — 0
+  (none)
+TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=302  PLACEHLD=1  UNDATED=1
+VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.
+exit: 0
 ```
+
+`HISTORICAL-DISCLOSED=302` is the disclosed pre-existing baseline (the gate is green by
+construction at adoption); no REGRESSION-class finding was introduced by this slice. All
+19 ACs pass; the doc-integrity gate is the final read-only gate and was run without
+`--fix`.
 
 ## Audit (QA result + close-out)
 
