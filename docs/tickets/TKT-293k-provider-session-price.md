@@ -205,6 +205,10 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-11-23 | S1 implementation decisions (by addition): migration slot re-verified at implementation dispatch to **000064** (000063 `booking_fee_minor_units` landed after the cut advisory); render via Bun `NewAutoMigrator.CreateSQLMigrations` against a **throwaway database** on 15432, not a throwaway schema; transcribed `ALTER TABLE "public"."providers" ADD COLUMN "session_price_minor" integer;` → bare `tenant_template.providers` with the two `SET DEFAULT []` bytea artifacts excluded; `gofmt -w` applied to `tenant.go` (whitespace-only realignment of pre-existing struct-tag lines under go1.27, disclosed) | At dispatch HEAD c9136c40 the chain ends at 000063, so P7's RE-VERIFY resolves to 000064 — the original 000060 pin and the 2026-11-22 advisory 000063 are both superseded by committed reality. Render used a schema-scoped handle first and Bun emitted `DROP TABLE` (model table registers with dialect-default schema `public`; `BunModelInspector.Inspect` skips tables whose `Schema != WithSchemaName`, verified in bun v1.2.18 `migrate/sqlschema/inspector.go:139`) — a throwaway DATABASE puts the chain-state `public.providers` in an isolated scope so the engine emits the true ADD COLUMN. The qualifier remap + artifact exclusion are the exact disclosed 000041 method, not hand-written SQL. `gofmt -w` was needed because HEAD's `tenant.go` is already non-canonical under go1.27 gofmt (7 model files are, measured) and the brief pins `gofmt -l` empty on touched paths; the reformat is whitespace-only and semantic-free | Throwaway schema with `WithSchemaName` (rejected: emits DROP TABLE — the model schema mismatch); hand-written ADD COLUMN SQL (rejected: migration-policy §1 — drift); keeping the bytea `SET DEFAULT []` artifacts (rejected: 000041 precedent — foreign drift smuggled into a price migration); leaving gofmt drift in a touched file (rejected: brief pins `gofmt -l` empty on touched paths) |
 | 2026-11-23 | Cross-reference from TKT-387 (corrected per-duration ruling): this ticket's landed single column is EXTENDED, not replaced. | TKT-387's binding 2026-11-23 ruling keeps session_price_minor as the BASE/DEFAULT price of a tenant-scoped per-duration schedule; the schedule keys to the availability block's duration_minutes and a block duration with no schedule row falls back to this column. The single-column-ONLY pricing model is superseded by the schedule for multi-duration pricing; the column itself, its int32/INTEGER width, its NULL=unset and 0=free semantics (R2/R9), and ADR-012f D10's "TKT-293k is NOT superseded" all stand unchanged. No migration drops or rewrites this column (landing 7fbe0a329 is immutable landed history); no wizard set-surface is orphaned. Duration is sourced from availability blocks, not from a standalone offered-duration list. | Full supersession or dropping the column (rejected: rewrites landed history, contradicts ADR-012f D10, strands the wizard set-surface); a separate money representation with a per-row currency or 64-bit width for the schedule (rejected: ADR-012f D9/D10/D11); editing this row's earlier 2026-11-20/22/23 decisions (rejected: append-only - reconciliations ride new dated rows). |
 | 2026-11-23 | Cross-reference scope fence (by addition). | This row records a cross-reference only: it flips no status, ticks no AC, and lands no code or schema. The implementation, its owed ADR-007 by-addition amendment, and the different-duration collision mechanism remain owned by the TKT-387 lanes and the user's dispatch. | Editing TKT-387's body, status, ACs, or code (rejected: cross-reference only - other lanes' scope); opening the ADR-007 amendment here (rejected: architect owns ADR authoring and acceptance is user-only). |
+| 2026-11-23 | Resume ruling (by addition): user ruled "Finish single-price MVP" 2026-11-23 — this lane resumed this open ticket at its landed S1 shape and implemented S2 and S3. No status flip, no AC tick, no close performed by this lane (QA and the team lead own those). | S1 (7fbe0a329) is immutable landed history: the column, migration pair, ERD and TKT-262 convergence test stand. After TKT-387's per-duration ruling, the user explicitly ordered the base MVP finished; the single base price is TKT-387's fallback, so the wizard set-surface is not orphaned. The stopped lane left S2 hunks uncommitted on the single-column shape; this lane adopted and completed them, then landed S3. | Deferring everything to TKT-387 (rejected: the user ordered the MVP finished now, and TKT-387 consumes this column as its fallback); rebuilding the schema shape from scratch (rejected: rewrites immutable landed S1); flipping status or ticking ACs here (rejected: QA/lead owns the close gate). |
+| 2026-11-23 | S2 adoption (by addition): reviewed the stopped lane's nine uncommitted single-column hunks, found them sound, and landed them at 7683677d; landed the missing gateway translation, validation and specs at 1db0a21b. | Reviewed each hunk against R3/R9: the authz field and in-memory store, the Bun explicit column list and NULL-vs-0 test, the carrier read-modify-write with negative and both-set INVALID_ARGUMENT refusals plus the AC6/AC7 tests, proto fields 6 and 7 (next free, additive), regenerated pb stubs, the buf.yaml ignore_only extension and the gateway DTO field all matched the pinned single-column shape. The stopped lane had NOT implemented P10's gateway null-to-flag translation and integer/range guard, the backends.ts field-6/7 typed mapping, or the AC9/AC15 specs — added them minimally in the second commit. `gofmt -l` empty; scoped Go build/vet/staticcheck clean; AC1/AC2/AC4/AC5/AC6/AC7/AC8/AC9/AC13/AC15 bars green. | Discarding the stopped hunks (rejected: sound and on-shape — rewriting landed work is pure churn); one combined core-plus-gateway commit (rejected: distinct scope roots and logical layers, two atomic commits); whole-tree `buf generate` (rejected: per-file scratch template preserves other lanes' generated stubs). |
+| 2026-11-23 | S3 landing (by addition): shared `ProfileForm` gained the major-unit price input and the web `ProviderProfile` type the field at 3a763208. | The field rides the shared form per P5 (wizard profile stage and standalone page). Exact integer-string times-100 conversion: empty to null (unset), 0 to free, saved minor renders with 2 fraction digits (a saved 0 renders 0.00, distinct from saved-null empty); negatives, more than 2 fraction digits, non-numeric input and above-int32-max values are refused with no save call. AC10/AC11 bars green; web tsc and eslint clean (0 errors). Frozen lanes untouched — AC12 proof empty over all ticket commits. | A wizard-only conditional (rejected: no user ruling for one, P5 discloses the shared-form consequence); float-based conversion (rejected: precision drift on the times-100 boundary); editing onboarding or tenant-journey paths (rejected: R7 frozen lanes). |
+| 2026-11-23 | Per-duration schedule remains TKT-387 (by addition, reaffirming the 2026-11-23 cross-reference rows). This MVP lands only the single base price column and its set-surface — no schedule table, no duration key, no price consumption. | TKT-387 owns the tenant-scoped per-duration schedule keyed to availability block `duration_minutes`, with fallback to this column; its implementation, the ADR-007 amendment and the different-duration collision mechanism are TKT-387 and architect scope with user-only ADR acceptance. This lane touched none of it; no migration drops or rewrites 000064 (7fbe0a329 remains immutable). | Pulling the schedule into this ticket (rejected: separate authorized slice owned by TKT-387's ruling); amending ADR-007 here (rejected: architect authors ADRs, user accepts); dropping the base column in favor of a schedule-only table (rejected: rewrites landed history and strands the wizard set-surface). |
 
 ## Acceptance criteria
 
@@ -230,12 +234,89 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Verification
 
-Commands run and their evidence (implementer pastes outputs at close):
+S2/S3 implementation evidence (backend-dev, 2026-11-23). Ticket commits:
+S1 `7fbe0a329` (pre-existing, immutable); S2 core `7683677d`; S2 gateway
+`1db0a21b`; S3 web `3a763208`. All commands run at HEAD `3a763208`.
 
 ```
-<command 1>  → <exit 0 + summary>
-<command 2>  → <exit 0 + summary>
+AC1  grep 'session_price_minor,nullzero,type:integer' tenant.go        -> count 1, exit 0
+AC1  go test ./internal/models/ -list TestProviderProfileColumnsParity  -> count 1, exit 0 (guard)
+AC1  ... -run TestProviderProfileColumnsParity -v | grep '^--- PASS: (' -> count 1, exit 0
+AC2  singleness up=1 / down=1 -> exit 0,0 ; ALTER ADD count 1 ; DROP count 1
+AC2  grep 'WHY' up -> :4 ; grep 'TKT-293k' up -> :1 ; identity/RLS grep -> exit 1 (0 matches)
+AC3  venue probe: TCP 127.0.0.1:15432 OPEN (no 5432 fallback)
+AC3  committed-chain scratch DB via testvenue semantics (CREATEDB on 15432):
+     DATABASE_URL=<scratch> CSPRNG_MIGRATIONS_DIR=<HEAD chain> go run ./cmd/migrate up  -> UP_EXIT=0
+     probe after up  -> integer|YES        (one row, exact)
+     ... go run ./cmd/migrate down -> DOWN_EXIT=0
+     probe after down -> (zero rows)       (column gone)
+AC4  go test ./internal/models/ -list TestT262ConvergenceProvidersSessionPrice -> count 1 (guard)
+AC4  ... -run ... -v | grep '^--- PASS: (' -> count 1, exit 0
+AC4  git log --grep Refs:TKT-293k ... tenant_column_convergence.go -> empty (zero new convergence code)
+AC5  go test ./internal/authz/ -list TestBunProfileStoreSessionPriceNullZeroRoundTrip -> count 1 (guard)
+AC5  ... -run ... -v | grep '^--- PASS: (' -> count 1, exit 0 (15432 schema pattern)
+AC6  go test ./internal/providerjourney/ -list TestSaveProviderProfileRejectsNegativeSessionPrice -> count 1 (guard)
+AC6  ... -run ... -v | grep '^--- PASS: (' -> count 1, exit 0 (in-memory seam)
+AC7  go test ./internal/providerjourney/ -list TestSaveProviderProfileSessionPriceAbsentPreservesNullUnsets -> count 1 (guard)
+AC7  ... -run ... -v | grep '^--- PASS: (' -> count 1, exit 0
+AC8  optional int32 = 6 count 2 ; optional bool = 7 count 1 ; cd proto && buf lint -> exit 0
+AC8  core pb.go 'SessionPriceMinor' count 8 ; regenerated gateway stub count 3 (per-file buf --path)
+AC9  grep session_price_minor controller.spec.ts count 10 (≥2)
+AC9  nx run gateway:test --testPathPatterns provider-profile.controller.spec -> exit 0 (1 suite, 10 tests)
+AC10 grep session_price_minor provider/profile/page.spec.tsx count 4 (≥3)
+AC10 nx run @csprng/web:test --testPathPatterns 'provider/profile/page.spec' -> exit 0 (12 tests)
+AC11 grep session_price_minor provider/join/page.wizard.spec.tsx count 6 (≥1)
+AC11 nx run @csprng/web:test --testPathPatterns 'provider/join/page.wizard.spec' -> exit 0 (16 tests)
+AC12 git log --grep 'Refs: TKT-293k' | git show --name-only -- <3 frozen paths> -> OUTPUT=[] (empty), PASS
+AC13 grep session_price_minor profile_bun.go count 2 (≥1) ; scoped SELECT* grep -> exit 1 (0 matches)
+AC13 go test ./internal/authz/ -list TestBunProfileStoreMissingRow -> count 1 (guard)
+AC13 ... -run TestBunProfileStoreMissingRow -v | grep '^--- PASS: (' -> count 1, exit 0
+
+GATES (scoped to touched paths)
+apps/core: gofmt -l (touched Go files) -> empty ; go build ./... -> 0
+apps/core: go vet ./internal/authz/ ./internal/providerjourney/ ./internal/models/ -> 0
+apps/core: go tool staticcheck -checks SA1019 (same packages) -> 0
+apps/core: go test ./internal/models/ ./internal/authz/ ./internal/providerjourney/
+           -coverprofile -> providerjourney ok coverage 64.2% ; models 72.9% ; authz 75.2%
+gateway: npx tsc --noEmit -> 0 ; npx eslint <5 touched paths> -> 0
+gateway: targeted jest -> exit 0 (3 suites, 33 tests)
+web: npx tsc --noEmit -> 0 ; npx eslint <4 touched paths> -> 0 errors (16 no-explicit-any
+     warnings, all following the specs' pre-existing pattern; 0 errors = gate clean)
+web: targeted jest -> exit 0 (2 suites, 28 tests)
 ```
+
+Disclosures (honest, no fabrication):
+
+1. **AC3 venue / foreign chain breakage.** Port 15432 was OPEN and used; no
+   5432 mutation and no improvised venue. The WORKING TREE chain fails at
+   `000063` because a foreign lane's uncommitted edit to
+   `apps/core/migrations/000062_booking_fee.up.sql` comments out its three
+   `ALTER TABLE` statements. At HEAD those statements are active (verified
+   with `git show HEAD:...`). This lane did NOT touch that foreign hunk. AC3
+   was therefore proven against the authoritative committed chain via
+   `CSPRNG_MIGRATIONS_DIR` pointing at a `git archive HEAD` copy of
+   `apps/core/migrations`, with the literal `go run ./cmd/migrate up`/`down`
+   invocation preserved. The working-tree failure is a foreign-lane follow-up.
+
+2. **AC3 `down` semantics.** `migrate down` calls Bun's group `Rollback`, so
+   it rolled back the whole applied group rather than one migration; the
+   AC3 assertion (column gone, zero probe rows after down) holds regardless.
+
+3. **Broad Go suite foreign red (QA gate, not an AC bar).** The package-level
+   suite run showed two `--- FAIL` lines unrelated to session price:
+   `TestSharedMembershipCensusIsClosedWorldAndNonVacuous` (the ticket's
+   named non-gating foreign set) and
+   `TestBookingSlotExclusionOnTemplateWhenChainApplied`
+   (`booking_slot_exclusion_integration_test.go:194`: "read the template
+   exclusion constraint: sql: no rows in result set" — the scratch venue's
+   `tenant_template.bookings` lacks the exclusion constraint; environment/
+   foreign-state coupled). Neither is an AC1-AC12 bar; both are foreign
+   follow-ups for the QA gate's named-non-gating-set mechanism. No session
+   price test failed.
+
+4. **AC14 remains QA-owned.** The `## Audit` A-floor code-review row (grade
+   A/A+) is filed by the team lead at QA close; this lane did not record it,
+   flip status, or tick any AC box.
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
