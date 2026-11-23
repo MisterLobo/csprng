@@ -143,16 +143,16 @@ func TestConfirmBookingWritePath(t *testing.T) {
 	})
 
 	t.Run("illegal transition refusal folds through the existing sentinel map", func(t *testing.T) {
-		// The domain's 409 ILLEGAL_TRANSITION is not one of the four statuses
-		// the established fold names, so it takes the fold's Unavailable
-		// default. Re-mapping 409 would be a new taxonomy (out of scope).
+		// TKT-397 R2: the domain's 409 ILLEGAL_TRANSITION now maps to
+		// codes.Aborted rather than the closed "other" default. The 401
+		// and 409 re-mapping is this ticket's explicit contract.
 		w := &fakeBookingWriter{apiErr: &booking.APIError{
 			Status: booking.StatusConflict, Code: booking.CodeIllegalTransition,
 			Message: "booking is not in a state that allows this transition",
 		}}
 		srv := newWriteTestServer(w, &testIdentityResolver{}, &recordingReadAuditSink{})
 		resp, err := srv.ConfirmBooking(writeCtx(authz.RoleProvider), &bookingv1.ConfirmBookingRequest{BookingId: "bk-confirm"})
-		require.Equal(t, codes.Unavailable, status.Code(err))
+		require.Equal(t, codes.Aborted, status.Code(err))
 		require.Nil(t, resp)
 		require.Equal(t, 1, w.confirmCalls)
 	})
