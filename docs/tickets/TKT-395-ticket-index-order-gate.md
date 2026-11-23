@@ -1,0 +1,266 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: Ticket index ascending-order gate — fail-closed at pre-commit, zero baseline
+
+- **Type:** feature
+- **Priority:** P6
+- **Tags:** docs, process, devops
+- **Status:** draft
+- **Responsible agent:** devops-qa
+- **Agents (lifecycle):** project-manager (author/cutter); devops-qa (implementer, pending); devops-ci (testing, pending); devops-lead (QA, pending); devops-lead (closer, pending)
+- **Created:** 2026-11-23
+- **Linked sessions:** `docs/sessions/2026-11-23.md`
+
+## Goal
+
+A new read-only gate asserts that the ticket rows in
+`docs/tickets/README.md` are listed in ascending order by ticket ID: numeric ID
+ascending, then natural lettered-suffix order within one numeric ID. It is wired
+fail-closed into `.husky/pre-commit`. The index is repaired to that order before
+the gate lands, so the gate ships with a **zero baseline** — green by measurement
+on its first run, with every later out-of-order row a REGRESSION.
+
+## Requirements
+
+- **R1 — Sort key is fixed and byte-checkable.** The comparison key is the pair
+  `(numeric ID, (suffix length, suffix string))`, where a row with no suffix
+  (the parent) sorts before its lettered children. This yields `TKT-9` before
+  `TKT-10`, `TKT-100` before `TKT-100a`, and `a…z, aa, ab, …` in natural order.
+  No locale-aware or numeric-string comparison may be used. `Supersedes: none`.
+  Traced by AC1.
+- **R2 — Zero baseline, not pinning.** The strict detector must find ZERO
+  violations on the repaired corpus at adoption. The script must carry no
+  HISTORICAL-DISCLOSED pin, no date cutoff and no suppression list: from its
+  first commit, every finding is a REGRESSION. `Supersedes: none`. Traced by
+  AC2, AC3.
+- **R3 — Fail-closed pre-commit wiring.** `.husky/pre-commit` must invoke the
+  gate as `node scripts/gate-ticket-index-order.mjs --staged` with no
+  `--advisory` flag and no `|| echo` suffix. A non-zero exit must abort the
+  commit. `Supersedes: none`. Traced by AC4, AC5.
+- **R4 — Classifier self-test.** The gate must ship `--self-test` with fixtures
+  for numeric order, parent-before-child, the `z`→`aa` boundary, `aa`→`ab`, a
+  descending pair, a duplicate ID, a malformed row and an empty scan. All must
+  be asserted in-process with no filesystem involvement. `Supersedes: none`.
+  Traced by AC1, AC7.
+- **R5 — Read-only.** The gate must contain no write call site and no `--fix`
+  flag; it reports and exits, never rewrites the index. `Supersedes: none`.
+  Traced by AC6.
+- **R6 — Blocking path proven.** Recognition must be proved by the gate's own
+  staged scan in a scratch git fixture: an out-of-order staged row exits 1 and
+  names the row; the canonical order exits 0; an empty staged set exits 0. The
+  probe stays out of the committed tree. `Supersedes: none`. Traced by AC7.
+- **R7 — Commit attribution.** The gate and its wiring land under this ticket's
+  own `Refs: TKT-395` footer; the shared working tree is never evidence of
+  scope. `Supersedes: none`. Traced by AC8.
+- **R8 — Repair precedes adoption.** Before the gate is wired, every existing
+  row in `docs/tickets/README.md` is repositioned into ascending order and the
+  TKT-395 row is appended at its numeric position, so the corpus the gate first
+  scans is already clean. `Supersedes: none`. Traced by AC2.
+
+## Background / context
+
+The user asked for a gate that asserts the ticket index list is in ascending
+order and is wired fail-closed at pre-commit. At cut time the index held **653**
+ticket rows and was not in ascending order: 17 adjacent descending pairs, plus
+whole lettered-family blocks appended after later numeric IDs (for example the
+TKT-103a–g, TKT-106a–z, TKT-125a–v, TKT-207i–z and TKT-316e–af blocks). Measured
+by comparing the before and after sequences, **569** existing rows change
+position under the defined sort key.
+
+The sibling gates (`gate-session-stamp-order.mjs`,
+`gate-session-stamp-future.mjs`, `gate-ticket-uniqueness.mjs`,
+`gate-doc-integrity.mjs`) each assert one property and are read-only. None reads
+the ORDER of the README rows, so an out-of-order row commits silently. This
+ticket adds that one assertion as its own named gate; it does not widen
+`gate-doc-integrity.mjs`, which is the heavy final QA gate run once per close,
+nor `gate-ticket-uniqueness.mjs`, which answers a different question.
+
+Because the invariant is zero-tolerance, the gate-script-authoring rule forbids
+pinning a baseline: repairing the corpus is part of the adoption work, not a
+follow-up. That repair lands in the cut commit recorded here, so the gate's
+first full scan is green by measurement rather than by suppression.
+
+## Scope
+
+- In scope:
+  - The cut of this ticket and its index row, plus the one-time repair of all
+    ticket rows in `docs/tickets/README.md` into ascending order (the zero
+    baseline). This is the part already landed at cut; it is the gate's
+    adoption corpus.
+  - New read-only script `scripts/gate-ticket-index-order.mjs` with `--staged`,
+    `--quiet`, `--self-test` and `--help`, and exit contract 0/1/2.
+  - Fail-closed wiring of that script in `.husky/pre-commit` (`--staged`, no
+    advisory, no `|| echo`).
+  - A `scripts/README.md` entry naming the gate.
+  - The self-test fixtures, the scratch-fixture blocking-path proof and the
+    verification evidence in this ticket's `## Verification` / `## Audit`.
+- Out of scope / non-goals:
+  - Any `--fix` path, rewrite or normalization of the index by the gate. The
+    gate never writes; a future out-of-order row is reported for its owner to
+    correct, never silently sorted.
+  - Changes to the README prose, column schema, status cells, tags, priority
+    values or any row's contents. The repair repositions rows only; it does not
+    edit a cell. Column mirroring stays the doc-integrity gate's rule.
+  - Changes to `gate-ticket-uniqueness.mjs`, `gate-doc-integrity.mjs` or any
+    sibling gate; this is one new script owning one rule.
+  - Ticket numbering changes. The sort reads the IDs as written; it never
+    renumbers a ticket, and lettered children stay children of their parent.
+  - A baseline pin, HISTORICAL-DISCLOSED suppression or date cutoff of any kind.
+
+## Implementation details
+
+- **Row recognition.** A row is a line matching `^\| \[TKT-(\d+)([a-z]*)\]`.
+  Non-row lines (the table header, the separator, blank lines and the TKT-286
+  family HTML comment) are ignored, never reclassified as violations. The gate
+  must report a `SCANNED=<n>` count equal to the number of recognized rows, so a
+  green run is proved by recognition rather than by an empty scan.
+- **Key construction** (R1). For `TKT-395` the key is `(395, (0, ""))`; for
+  `TKT-395a` it is `(395, (1, "a"))`; for `TKT-316aa` it is `(316, (2, "aa"))`.
+  Compare the numeric field first, then the suffix pair. An empty suffix has
+  length 0 and sorts before every lettered suffix of the same numeric ID.
+  Comparing by `(length, string)` is the natural order `a…z, aa, ab, …` without
+  a hardcoded alphabet.
+- **Violation class.** One class, `F1 out-of-order row`: for each adjacent pair
+  of recognized rows, if `key(prev) > key(curr)` the later row is reported with
+  both IDs and its README line number. Duplicate full IDs are not this gate's
+  rule (`gate-ticket-uniqueness.mjs` owns them); a duplicate is classified as
+  `F2 duplicate ID` in the self-test but is not a corpus blocker here. A row
+  whose link does not match the recognition regex is skipped and counted in
+  `SKIPPED=n`, never silently dropped.
+- **`--staged`** reads `git diff --cached --name-only --diff-filter=ACM`, filters
+  to `docs/tickets/README.md`, and checks the working-tree content of that file
+  so the hook judges the bytes it is about to commit. No README staged means an
+  empty scan, which exits 0. A full scan with no flags checks the whole file and
+  is the manual/adoption probe.
+- **Exit contract** (R1): `0` pass · `1` at least one out-of-order adjacency ·
+  `2` usage error or unreadable input. `--quiet` suppresses per-finding lines
+  but always prints the TOTALS/SCANNED line.
+- **Report** prints `SCANNED`, `SKIPPED`, `VIOLATIONS` and a PASS/FAIL verdict,
+  so a green gate is auditable by count. Exemptions are printed, never silent.
+- **Read-only** (R5): no `writeFileSync` / `appendFileSync` / `mkdirSync` /
+  `rmSync` / `unlinkSync` / `renameSync` / `copyFileSync` / `createWriteStream`
+  call site and no `--fix` flag.
+- **Interface boundaries consumed.** This ticket consumes the hook file
+  `.husky/pre-commit` (owned by devops) — it adds exactly one invocation line
+  and changes no other line; and the README index (owned by the PM) — the PM
+  repairs the rows at cut, and the gate only reads them. The gate does not
+  consume or alter the ticket files themselves.
+- **Wiring shape.** The added pre-commit line is exactly
+  `node scripts/gate-ticket-index-order.mjs --staged`, placed with the other
+  ticket gates and before the doc-integrity gate. No `--advisory`, no
+  `|| echo`, no commit-msg counterpart — this rule needs no commit message.
+
+## Plan
+
+1. PM: cut this ticket, append its index row, and reposition every existing
+   README row into ascending order (the 569-row repair). Record the measurement
+   in `## Verification` and the Decision log.
+2. devops-qa: write `scripts/gate-ticket-index-order.mjs` — the recognition
+   regex, the sort key, `F1`/`F2`, `--staged`/`--quiet`/`--self-test`/`--help`,
+   the SCANNED/SKIPPED/VIOLATIONS report and the 0/1/2 exit contract.
+3. devops-qa: add the `scripts/README.md` entry and the single fail-closed
+   `--staged` line in `.husky/pre-commit`; lint the script before staging it.
+4. devops-qa: run `--self-test` and the full corpus scan; prove the blocking
+   path with a scratch git fixture carrying one out-of-order staged row, then
+   remove the probe. Paste all outputs into `## Verification`.
+5. QA gate (owner: devops-ci + devops-lead): self-test green, corpus green with
+   `VIOLATIONS=0`, blocking probe red, canonical and empty probes green; team
+   lead performs the seven-criterion code review (`A` floor) and files the
+   grade with per-criterion findings in `## Audit`.
+6. Lead close-out (owner: devops-lead): verify 100% ACs ticked, all commits
+   landed, QA green cited from `## Audit`; record the close verdict + commit
+   SHAs in `## Audit` and flip `Status` in the same commit.
+
+## Decision log (reasoning required)
+
+The responsible agent must record every material decision here WITH its reasoning.
+A decision without reasoning is incomplete — explain the why, not just the what.
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ------------ | -------- | --------- | ------------------------------- |
+| 2026-11-23 | A standalone gate, not a check on an existing gate | `gate-doc-integrity.mjs` is the heavy FINAL gate run once at close; this assertion must fire at commit time, when a row is added. `gate-ticket-uniqueness.mjs` answers whether an ID is unique, not whether rows are ordered. One script, one rule keeps each exit-1 meaningful | Adding a check to `gate-doc-integrity.mjs` (rejected: fires too late and swells the final gate); adding it to `gate-ticket-uniqueness.mjs` (rejected: two rules under one name); no gate (rejected: the user explicitly asked for one) |
+| 2026-11-23 | Ship ZERO baseline — repair the index before the gate lands | This is a zero-tolerance invariant: every out-of-order row is a REGRESSION from the first run. Repairing the 569 displaced rows at cut makes the strict detector find 0 violations, so the gate is green by measurement and every future finding is real. The gate-script-authoring rule forbids pinning such invariants | HISTORICAL-DISCLOSED pin (rejected: launders every violation written between adoption and a later retune); `--staged`-only adoption over an unsorted corpus (rejected: the full scan stays red and the gate is green by blind spot, not by measurement); date cutoff (rejected: same laundering problem with an invented anchor) |
+| 2026-11-23 | Sort key = numeric ID, then `(suffix length, suffix string)` with the parent first | This is the user's stated key. Numeric-first makes `TKT-9 < TKT-10`; the empty parent suffix sorts before its children; `(length, string)` produces `a…z, aa, ab, …` without a hardcoded alphabet and keeps lettered families together | Plain string sort (rejected: `TKT-100aa` before `TKT-100b`, `TKT-9` after `TKT-10`); creation-date order (rejected: not what the index claims); case-insensitive collation (rejected: locale-dependent and not reproducible) |
+| 2026-11-23 | Fail-closed in `.husky/pre-commit` with `--staged`, no advisory and no `|| echo` | A row enters through a commit that stages the README, so `--staged` catches exactly the introducing act without blocking on historical files. The user asked for fail-closed; an advisory or `|| echo` gate prints a finding and commits anyway, which is not enforcement | `commit-msg` phase (rejected: this rule needs no message); advisory wiring (rejected: user asked fail-closed); full-scan in the hook (rejected: any future foreign historical violation would block unrelated commits) |
+| 2026-11-23 | The repair repositions rows only and edits no cell | The doc-integrity gate owns status/tag/priority mirroring; changing a cell in a sweep would mix a bookkeeping repair with content decisions and risk sweeping another lane's in-flight row. Repositioning preserves every row byte-for-byte | Rewriting rows to normalize column widths (rejected: a formatting diff unrelated to order); editing status cells while sorting (rejected: belongs to the owning lane's evidenced stage flip) |
+| 2026-11-23 | No session-log amendment in the cut commit | Today's session file is active in the shared tree; appending into it risks an interleave with another live lane. The cut evidence lives in this ticket's `## Verification`, which is append-only and owned by this ticket | Appending to `docs/sessions/2026-11-23.md` (rejected: active shared file, interleave hazard under the concurrency protocol) |
+
+## Acceptance criteria
+
+- [ ] **AC1 — Sort-key self-test green (R1, R4).** Pass bar:
+      `node scripts/gate-ticket-index-order.mjs --self-test` → exit 0 and stdout
+      contains `SELF-TEST PASS`, with fixtures asserting `TKT-9 < TKT-10`,
+      `TKT-100 < TKT-100a`, `TKT-100z < TKT-100aa`, `TKT-100aa < TKT-100ab`,
+      one descending pair classified F1, a duplicate classified F2, a malformed
+      row skipped and an empty scan clean.
+- [ ] **AC2 — Corpus green at zero baseline (R2, R8).** Pass bar:
+      `node scripts/gate-ticket-index-order.mjs --quiet` → exit 0 with
+      `VIOLATIONS=0`, and its `SCANNED=<n>` equals
+      `grep -c '^| \[TKT-' docs/tickets/README.md`.
+- [ ] **AC3 — No baseline pin in the script (R2).** Pass bar:
+      `grep -cE 'BASELINE|HISTORICAL-DISCLOSED|RULE_ADOPTED_FROM' scripts/gate-ticket-index-order.mjs`
+      → `0`.
+- [ ] **AC4 — Fail-closed invocation wired (R3).** Pass bar:
+      `grep -cE '^node scripts/gate-ticket-index-order\.mjs --staged$' .husky/pre-commit`
+      → `1`.
+- [ ] **AC5 — No advisory or exit-swallowing wiring (R3).** Pass bar:
+      `grep -cE 'gate-ticket-index-order.*(--advisory|\|\| *echo)' .husky/pre-commit`
+      → `0`.
+- [ ] **AC6 — Gate is read-only (R5).** Pass bar:
+      `grep -cE 'writeFileSync|appendFileSync|mkdirSync|rmSync|unlinkSync|renameSync|copyFileSync|createWriteStream|--fix' scripts/gate-ticket-index-order.mjs`
+      → `0`.
+- [ ] **AC7 — Blocking path proven in a scratch fixture (R4, R6).** Pass bar:
+      in a scratch git fixture with one out-of-order staged README row,
+      `node scripts/gate-ticket-index-order.mjs --staged` → exit 1 naming that
+      row; after restoring canonical order → exit 0; with no README staged →
+      exit 0. The probe is removed and absent from the committed tree.
+- [ ] **AC8 — Commit attribution (R7).** Pass bar:
+      `git log --format='%H%n%s%n%b' -- docs/tickets/TKT-395.md | grep -c '^Refs: TKT-395$'`
+      → at least `1`.
+
+## Verification
+
+Cut-time evidence (the index repair, before the gate script exists):
+
+```
+grep -c '^| \[TKT-' docs/tickets/README.md  → 654 (653 existing + TKT-395)
+independent sort probe on the 653 pre-existing rows → 569 changed position
+independent sort probe after repair → 0 descending adjacencies, exit 0
+```
+
+Implementation-time evidence (implementer pastes outputs at close):
+
+```
+node scripts/gate-ticket-index-order.mjs --self-test  → <exit 0 + SELF-TEST PASS>
+node scripts/gate-ticket-index-order.mjs --quiet      → <exit 0 + SCANNED=654 VIOLATIONS=0>
+<scratch-fixture out-of-order probe>                 → <exit 1, row named>
+```
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary, coverage %> |
+| <YYYY-MM-DD> | <qa agent> | Static gate: `go vet ./...` | <exit 0, no findings> |
+| <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings, each with its evidence> |
+| <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten> |
+| <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
+
+## Files touched (TKT-395)
+
+| File | Date | Commit |
+| ---- | ---- | ------ |
+| docs/tickets/TKT-395-ticket-index-order-gate.md | <YYYY-MM-DD> | <short SHA> |
+| docs/tickets/README.md | <YYYY-MM-DD> | <short SHA> |
+
+## Risks / open questions
+
+- The README is a shared file every lane appends to. A lane adding a row below
+  the tail between this repair and the gate landing would reintroduce a
+  violation; the gate's first full scan at implementation time is the check that
+  the tail is still ordered, and any such row is reported for its owner rather
+  than silently moved.
+- The gate reads only the README rows it recognizes. A future ticket-link format
+  change would silently increase `SKIPPED`; the SCANNED/SKIPPED counts make that
+  visible, and a format change is a separate ticket that updates the recognition
+  regex and the self-test together.
