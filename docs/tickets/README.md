@@ -711,5 +711,5 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-391](TKT-391-provider-activated-sync-not-producing.md) | SaaS onboarding: no provider graph/embeddings — root cause (fail-open consumer leg skip) found | bugfix | backend, workflow, devops | open | P1 |
 | [TKT-392](TKT-392-provider-price-currency-display.md) | Display the tenant currency next to the provider session-price input via a minimal read endpoint | patch | frontend | draft | P3 |
 | [TKT-393](TKT-393-nav-bookings-link.md) | Nav "Booking" → "Bookings" pointing at the unified /bookings page | patch | frontend | done | P3 |
-| [TKT-394](TKT-394-booking-read-identity-tenant-uuid.md) | Booking read RPCs 502 — ResolveIdentity gets slug where the scope seam wants a UUID | bugfix | backend, booking | open | P0 |
+| [TKT-394](TKT-394-booking-read-identity-tenant-uuid.md) | Booking read RPCs 502 — ResolveIdentity gets slug where the scope seam wants a UUID | bugfix | backend, booking | done | P0 |
 | [TKT-395](TKT-395-ticket-index-order-gate.md) | Ticket index ascending-order gate — fail-closed at pre-commit, zero baseline | feature | docs, process, devops | done | P6 |
