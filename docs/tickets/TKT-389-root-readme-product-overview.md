@@ -140,6 +140,44 @@ each of the eight ToC link counts                 → 0
 node scripts/gate-doc-integrity.mjs --quiet       → exit 0; TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=302 PLACEHOLDER=1 UNDATED=1; TKT-389 mentions 0
 ```
 
+### Implementer evidence (post-work, 2026-11-23, backend-doc)
+
+All bars below were run from the repo root at HEAD `f0781cfad` after rewriting the root `README.md`. Each entry is `<command> → exit <rc>; <observed output>`.
+
+```
+AC1  test "$(grep -c '^## Short description$' README.md)" -eq 1
+       → exit 0; grep count 1
+AC2  awk '…END{print ns+0}' README.md  (short-body non-blank lines)
+       → exit 0; ns = 1 (>= 1)
+AC3  test "$(grep -c '^## Long description$' README.md)" -eq 1
+       → exit 0; grep count 1
+AC4  awk '…END{print nl+0}' README.md  (long-body non-blank lines)
+       → exit 0; nl = 23 (>= 5)
+AC5  d=$(awk '…END{print ns+0, cs+0, nl+0, cl+0}' README.md); cs=field2; cl=field4; test "$cl" -gt "$cs"
+       → exit 0; probe = "1 639 23 5123" (short-chars 639 < long-chars 5123; the pre-prettier run measured 5072, table padding raised it, both > 639)
+AC6  test "$(grep -Fc 'Your new, shiny [Nx workspace]' README.md)" -eq 0
+       → exit 0; grep count 0
+AC7  test "$(grep -c '^## Table of contents$' README.md)" -eq 1
+       → exit 0; grep count 1
+AC8  awk '/^## Table of contents$/{f=1;next} /^## /{f=0} f' README.md | grep -Fc '](docs/adr/README.md)'  → exit 0; count 1
+AC9  … grep -Fc '](docs/architecture/overview.md)'          → exit 0; count 1
+AC10 … grep -Fc '](docs/architecture/architecture.md)'      → exit 0; count 1
+AC11 … grep -Fc '](docs/architecture/crypto-layers.md)'     → exit 0; count 1
+AC12 … grep -Fc '](docs/architecture/security.md)'          → exit 0; count 1
+AC13 … grep -Fc '](docs/architecture/roadmap-mvp-v1.md)'    → exit 0; count 1
+AC14 … grep -Fc '](docs/tickets/README.md)'                 → exit 0; count 1
+AC15 … grep -Fc '](read.txt)'                               → exit 0; count 1
+AC16 out=$(node scripts/gate-doc-integrity.mjs --quiet 2>&1); rc=$?; test "$rc" -eq 0 && printf '%s\n' "$out" | grep -Fq 'TOTALS  REGRESSION=0  '
+       → exit 0; gate exit 0; "TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=302  PLACEHOLDER=1  UNDATED=1"; "VERDICT: PASS — no REGRESSION-class finding"
+AC17 out=$(node scripts/gate-doc-integrity.mjs 2>&1); count REGRESSION-block 'TKT-389'; test count -eq 0
+       → exit 0; REGRESSION_TKT389_COUNT = 0 (the informational session-coverage probe lists the TKT-389 cut commit, but it cannot move TOTALS per AC17)
+LINK CHECK python3 scratch extractor: all markdown links in README.md extracted and repo-relative targets resolved with os.path.exists
+       → exit 0; 56 markdown links total, 30 repo-relative, 24 unique relative targets, 0 broken
+README HEADINGS (final order): # Csprng; ## Short description; ## Long description; ## Table of contents; ## Developer guide; ## Commit conventions; ## Useful links
+```
+
+Outcome: 17/17 AC pass bars green, link check green, doc-integrity gate green with REGRESSION=0. No REGRESSION finding names TKT-389.
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
