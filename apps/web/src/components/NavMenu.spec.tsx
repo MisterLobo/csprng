@@ -60,7 +60,7 @@ describe('NavMenu', () => {
       const links = container.querySelectorAll('a');
       const linkTexts = Array.from(links).map((a) => a.textContent);
       expect(linkTexts).toContain('Home');
-      expect(linkTexts).toContain('Booking');
+      expect(linkTexts).toContain('Bookings');
     });
 
     it('does NOT show authenticated-only links', () => {
@@ -111,7 +111,7 @@ describe('NavMenu', () => {
       expect(linkTexts).toContain('Home');
       expect(linkTexts).toContain('Dashboard');
       expect(linkTexts).toContain('Onboarding');
-      expect(linkTexts).toContain('Booking');
+      expect(linkTexts).toContain('Bookings');
     });
 
     it('shows Sign out button', () => {
@@ -138,5 +138,23 @@ describe('NavMenu', () => {
         expect(homeLink).toBeDefined();
       });
     });
+  });
+
+  it('uses the /bookings href in public and authenticated navs', () => {
+    // Public nav state (no cached token).
+    mockGetCachedToken.mockReturnValue(null);
+    const { container: publicContainer } = render(<NavMenu />);
+    const publicBookingsLink = Array.from(
+      publicContainer.querySelectorAll('a'),
+    ).find((a) => a.textContent === 'Bookings');
+    expect(publicBookingsLink?.getAttribute('href')).toBe('/bookings');
+
+    // Authenticated nav state (cached token present).
+    mockGetCachedToken.mockReturnValue('mock-jwt-token');
+    const { container: authContainer } = render(<NavMenu />);
+    const authBookingsLink = Array.from(
+      authContainer.querySelectorAll('a'),
+    ).find((a) => a.textContent === 'Bookings');
+    expect(authBookingsLink?.getAttribute('href')).toBe('/bookings');
   });
 });
