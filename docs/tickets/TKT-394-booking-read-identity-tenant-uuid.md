@@ -40,7 +40,7 @@ The /bookings page (TKT-307b) was the first flow to drive these read handlers wi
 - Out of scope / non-goals:
   - Changing `caller.Kid = resolution.Slug` at `:292/:400/:579`; changing the `CallerIdentityResolver` or `ScopeResolver` contracts (both are owned elsewhere — this ticket consumes them and changes only the argument value at its own call sites).
   - Gateway/web/proto/migration changes, DB restart, or any change to the availability seam's UUID parse.
-  - The user's diagnostic debug prints: they are ABSENT at HEAD (removed by a concurrent lane) and are neither touched nor depended on by this ticket.
+  - The user's diagnostic debug print (`fmt.Println("ListBookings:", ident, err)` plus its `fmt` import): when present in the working tree of `apps/core/internal/server/booking_grpc.go` it is foreign/stopped-dev-lane work that is NOT part of this ticket and MUST be EXCLUDED from this ticket's `Refs: TKT-394` commit. Verified at pass 2 (HEAD `ead784c23`): no such print bytes and no `fmt` import appear in the worktree file or its diff, which contains only the three ticket fix hunks; `:392` is a `return nil, status.Error(…)`, not a print. Because another lane may re-add a diagnostic hunk before dispatch, the implementer MUST still use `git add -p` / precise-patch staging and verify no print bytes are staged (see Implementation details). Neither the print nor its absence is depended on by this ticket.
 
 ## Reproduction / root cause
 
@@ -54,7 +54,7 @@ The /bookings page (TKT-307b) was the first flow to drive these read handlers wi
 
 **Actual:** `502`; the page shows "Bookings list is not available yet. Please try again later."
 
-**Reproduces on:** local dev stack, 2026-11-23. Historical evidence (provenance: the user's diagnostic debug print, since removed by a concurrent lane — NOT part of this ticket's code and NOT present at HEAD): the wrapped resolver error `booking: resolve tenant scope for kid ggwp: resolve tenant by ID: invalid UUID length: 4`.
+**Reproduces on:** local dev stack, 2026-11-23. Historical evidence (provenance: the wrapped-resolver error was observed through the user's diagnostic `fmt.Println("ListBookings:", ident, err)` print — foreign/stopped-dev-lane work, NOT part of this ticket's code and excluded from its `Refs: TKT-394` commit; that print is not required to be present in the tree for the bug to reproduce, and pass 2 verified no such print bytes are present in `booking_grpc.go` at this HEAD): the wrapped resolver error `booking: resolve tenant scope for kid ggwp: resolve tenant by ID: invalid UUID length: 4`.
 
 **Root cause (line numbers are HEAD `1df9678af` actuals):**
 
@@ -71,7 +71,7 @@ The /bookings page (TKT-307b) was the first flow to drive these read handlers wi
 - Keep `Kid:           resolution.Slug` at `booking_grpc.go:292` (GetBooking), `:400` (ListBookings), `:579` (writeCaller) byte-identical. Note the source uses aligned spacing, so the check is the whitespace-tolerant `grep -cE 'Kid:[[:space:]]+resolution\.Slug'`, not a single-space literal.
 - Fixture: `apps/core/internal/server/booking_grpc_identity_test.go` — `TestBookingReadResolveIdentityTenantUUID` with three subtests (ListBookings, GetBooking, ConfirmBooking write path). It uses a `CallerIdentityResolver` fake that records every `kid`, with a directory double returning the deliberately non-UUID slug `ggwp`. Each subtest positively asserts `require.Equal(t, []string{testTenantUUID}, ident.kids, …)` and separately asserts the RPC still returns its list/view. Negative slug behavior is already covered by the real seam's `uuid.Parse`.
 - Interface boundary: this ticket consumes `booking.CallerIdentityResolver` (port owned by booking) and `availability.ScopeResolver` (owned by availability); it changes only the argument value at its own three call sites and adds a recording fake. It does not edit either interface, the wiring at `booking_wiring.go:58,65-67`, or the seam at `server.go:1233-1241`.
-- Commit discipline: stage only the ticket's own paths with explicit pathspec (`git add -- <paths>`). Do NOT use `git add -p`/`git add -A` against `booking_grpc.go` on the assumption that foreign diagnostic-print hunks are present — they are not. Do not stage, revert, or otherwise touch the other 42+ unrelated working-tree modifications.
+- Commit discipline: stage only the ticket's own paths with explicit pathspec. Because this shared tree carries foreign/stopped-dev-lane modifications, the implementer MUST use `git add -p` (or an equivalent precise patch such as `git apply --cached` built from HEAD plus only the three intended hunks) against `booking_grpc.go` — NOT a blanket `git add`/`git add -A`. In particular, any foreign diagnostic `fmt.Println("ListBookings:", ident, err)` hunk plus its `fmt` import, if present in the working tree, MUST be EXCLUDED from the `Refs: TKT-394` commit. After staging, verify `git diff --cached` contains NO `fmt.Println` / `ListBookings:` bytes and only the three `ResolveIdentity(ctx, tc.TenantID, …)` rewrites. Do not stage, revert, or otherwise touch the other 42+ unrelated working-tree modifications.
 
 ## Prerequisites
 
@@ -98,6 +98,7 @@ The /bookings page (TKT-307b) was the first flow to drive these read handlers wi
 | 2026-11-23 | Cut as a narrow bugfix, not a reopen of closed TKT-307a | The bug spans three read handlers owned across 051g/307a/051y; a new ticket keeps the fixed call sites reviewable and leaves closed tickets intact. |
 | 2026-11-23 | Reconcile the in-flight dev slice as STOPPED, pre-existing, uncommitted work (`Refs:` count = ZERO) | At HEAD `1df9678af` the three `ResolveIdentity(ctx, tc.TenantID, …)` hunks in `booking_grpc.go` are unstaged and `apps/core/internal/server/booking_grpc_identity_test.go` (`TestBookingReadResolveIdentityTenantUUID`) is untracked; `git log --grep='Refs: TKT-394'` returns nothing. Implementation was prematurely started before pre-flight and is stopped. Owner: backend-dev. These files will be committed under `Refs: TKT-394` after promotion + dispatch, not by this gate. This document-only pass touched neither the hunks nor the test. Alternatives rejected: folding them into this pre-flight commit (would launder unpromoted implementation and stage another lane's work), reverting them (destroys another lane's work), or ignoring them (leaves scope ambiguity). |
 | 2026-11-23 | Land the merged pass-1 pre-flight fix set as TEXT ONLY | Ground truth re-verified at HEAD: the user's diagnostic debug prints are ABSENT (removed by a concurrent lane), so every premise that they are uncommitted foreign hunks and every `git add -p` instruction built on it was deleted; all line cites were re-keyed to HEAD actuals (`:279/:390/:574`, `:176`, `Kid` at `:292/:400/:579`, `server.go:1241/1820`, `booking_wiring.go:58,65-67`); ACs were made single-outcome with exact commands, expected counts/output and R-ID citations; missing lifecycle sections (Requirements, Background, Prerequisites, Plan, Verification, Files touched) were added. Alternatives rejected: a partial fix (premise and cite drift would still fail pass-2), a status flip or AC ticks (no dispatch, no QA), and committing code (pre-flight is read-only on the build). Note: the deprecation gate is `bash scripts/gate-go-deprecated.sh` at repo root, not under `apps/core` — AC5 names the working path. |
+| 2026-11-23 | Pass-2 LIFECYCLE fix: commit the orphan README index row and correct the diagnostic-print premise (append-only; prior rows byte-identical) | Two verified defects at HEAD `ead784c23`. (1) INDEX ORPHAN: the TKT-394 README row existed only in the working tree (`docs/tickets/README.md:711`) and was absent at HEAD (`git show HEAD:docs/tickets/README.md \| grep -c TKT-394` = 0), an `L2` orphan. Fixed by staging that single hunk with explicit pathspec (`git add -- docs/tickets/README.md`), verifying `git diff --cached` contained ONLY the TKT-394 row and zero code/print bytes, and committing under `Refs: TKT-394`; `git show HEAD:docs/tickets/README.md \| grep -c TKT-394` = 1 after. (2) PRINT PREMISE: the pass-1 text asserted the diagnostic print was unconditionally ABSENT and forbade `git add -p`; the Supervisor's pass-2 brief reported a `fmt.Println("ListBookings:", ident, err)` + `fmt` import present in `booking_grpc.go` at `:392`/`:7`. Re-verification at this pass found NO such print bytes and NO `fmt` import in that file (worktree or HEAD): `git diff -- apps/core/internal/server/booking_grpc.go` contains ONLY the three `ResolveIdentity` slug→`tc.TenantID` hunks, line 392 is `return nil, status.Error(…)`, and the file mtime (2026-11-23 20:29:06 +0800) postdates the pass-1 commit (20:21:24), so the tree changed after that pass. To stay TRUE in either state, the print clauses now (a) treat any diagnostic `fmt.Println` / `fmt` hunk as foreign/stopped-dev-lane work that MUST be excluded from the `Refs: TKT-394` commit, (b) MANDATE `git add -p` / precise-patch staging, and (c) keep an achievable `git diff --cached` no-print-bytes guard — rather than falsely asserting the print is unconditionally present or absent. No premise that `git add -p` is unnecessary remains. Supersedes the print premise in the 2026-11-23 pass-1 row above, which is retained byte-identically per append-only. Alternatives rejected: writing the literal "a print IS present" (false of this tree and would fail pass-3 re-review), leaving the ABSENT/`no git add -p` text (same defect as pass 1), and touching code or ACs (this pass is text-only). No code, no AC ticks, no `Status` flip — `Status` remains `draft`; a fresh dual-lane pass-3 re-review is owed before promotion. |
 
 ## Acceptance criteria
 
@@ -121,6 +122,24 @@ node scripts/gate-ticket-scope-clarity.mjs --staged     → PASS
 node scripts/gate-session-stamp-order.mjs               → PASS
 node scripts/gate-session-stamp-future.mjs              → PASS
 ```
+
+### Document-gate evidence — pass-2 LIFECYCLE fix (2026-11-23, ticket-doc + README index only)
+
+```
+README orphan at HEAD ead784c2: git show HEAD:docs/tickets/README.md | grep -c TKT-394 → 0
+README row landed:       git show HEAD:docs/tickets/README.md | grep -c TKT-394 → 1  (commit a544fa1e, Refs: TKT-394)
+README staged proof:     git diff --cached contained ONLY the TKT-394 row; 0 code/print bytes
+
+node scripts/gate-doc-integrity.mjs --quiet                  → exit 0; REGRESSION=0
+node scripts/gate-ticket-required-sections.mjs --staged      → PASS (TKT-394; corpus green once a foreign
+                                                               incomplete ticket briefly staged by another lane was withdrawn)
+node scripts/gate-ticket-scope-clarity.mjs --staged          → PASS
+node scripts/gate-session-stamp-order.mjs                    → PASS (0 violations)
+node scripts/gate-session-stamp-future.mjs                   → PASS (AHEAD=0)
+```
+
+This pass staged only `docs/tickets/README.md` (commit `a544fa1e`) and this ticket file; no code path,
+no `fmt.Println`/`ListBookings:` code bytes, no AC tick, no `Status` flip. `Status` remains `draft`.
 
 ### Build/test evidence — owed by the implementer at QA (not run by this text-only pass)
 
