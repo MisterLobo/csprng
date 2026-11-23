@@ -7,6 +7,7 @@
 - **Accepted:** 2026-09-12 by security review against the must-fix list (alg binding, OPAQUE properties, passkey ceremony, KDF floor, JWT day-one set, secret floor, lifecycle + process); verifier-store direction SELECTED as A-narrow (implementation gated), values still OPEN with 2026-10-12 expiry
 - **Review expiry:** 2026-10-12
 - **Linked tickets:** TKT-009 (auth design; secreview advisories A1–A7), TKT-070 (OPAQUE full layer; Repair R1–R5 authoritative; Day-one ACs)
+- **Letter acceptance pointer:** [ADR-017a](ADR-017a-passkey-prf-salt-policy.md) pins the passkey PRF-salt policy ruling; this parent stays byte-frozen except this line.
 
 ## Context
 
