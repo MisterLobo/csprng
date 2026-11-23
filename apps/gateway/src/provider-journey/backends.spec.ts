@@ -55,3 +55,126 @@ describe('ProviderJourneyGrpcBackend SubmitEvidence', () => {
     expect(out).not.toHaveProperty('redemption_token');
   });
 });
+
+/**
+ * TKT-293k AC15: the typed-request / response mapping seam at backends.ts.
+ * `saveProviderProfile` (:730) reads the two presence signals off the
+ * normalized payload; `toRestProfile` (:224) maps the response price with
+ * `?? null` (absent = unset, present 0 = free).
+ */
+interface ProfileRequestCapture {
+  method: string;
+  request: Record<string, unknown>;
+}
+
+function fakeProfileBackend(response: Record<string, unknown>) {
+  const captured: ProfileRequestCapture[] = [];
+  const service = {
+    getProviderProfile: (request: Record<string, unknown>) => {
+      captured.push({ method: 'GetProviderProfile', request });
+      return of(response);
+    },
+    saveProviderProfile: (request: Record<string, unknown>) => {
+      captured.push({ method: 'SaveProviderProfile', request });
+      return of(response);
+    },
+  };
+  const grpc = {
+    getService: () => service,
+    getClientByServiceName: () => ({ close: () => undefined }),
+  } as unknown as ClientGrpc;
+  const backend = new ProviderJourneyGrpcBackend(grpc);
+  backend.onModuleInit();
+  return { backend, captured };
+}
+
+const PROTO_PROFILE = {
+  displayName: 'Dr. Ada',
+  bio: 'Math tutor',
+  avatarUrl: 'https://cdn.example/a.png',
+  serviceTypes: ['Math'],
+  timezone: 'America/New_York',
+};
+
+describe('ProviderJourneyGrpcBackend profile session price (TKT-293k)', () => {
+  const baseBody = {
+    display_name: 'Dr. Ada',
+    bio: 'Math tutor',
+    avatar_url: 'https://cdn.example/a.png',
+    service_types: ['Math'],
+    timezone: 'America/New_York',
+  };
+
+  it('toRestProfile maps a present sessionPriceMinor through unchanged', async () => {
+    const { backend } = fakeProfileBackend({
+      ...PROTO_PROFILE,
+      sessionPriceMinor: 12345,
+    });
+    const out = await backend.invoke<Record<string, unknown>>(
+      'GetProviderProfile',
+      {},
+      ctx,
+    );
+    expect(out.session_price_minor).toBe(12345);
+  });
+
+  it('toRestProfile maps an absent response price to null (unset) and 0 to free', async () => {
+    const absent = fakeProfileBackend({ ...PROTO_PROFILE });
+    const outAbsent = await absent.backend.invoke<Record<string, unknown>>(
+      'GetProviderProfile',
+      {},
+      ctx,
+    );
+    expect(outAbsent.session_price_minor).toBeNull();
+
+    const free = fakeProfileBackend({ ...PROTO_PROFILE, sessionPriceMinor: 0 });
+    const outFree = await free.backend.invoke<Record<string, unknown>>(
+      'GetProviderProfile',
+      {},
+      ctx,
+    );
+    expect(outFree.session_price_minor).toBe(0);
+  });
+
+  it('saveProviderProfile reads session_price_minor into the typed request', async () => {
+    const { backend, captured } = fakeProfileBackend({
+      ...PROTO_PROFILE,
+      sessionPriceMinor: 12345,
+    });
+    await backend.invoke(
+      'SaveProviderProfile',
+      {
+        ...baseBody,
+        session_price_minor: 12345,
+      },
+      ctx,
+    );
+    expect(captured).toHaveLength(1);
+    expect(captured[0].method).toBe('SaveProviderProfile');
+    expect(captured[0].request.sessionPriceMinor).toBe(12345);
+    expect(captured[0].request).not.toHaveProperty('unsetSessionPrice');
+  });
+
+  it('saveProviderProfile maps the clear flag with the price key omitted', async () => {
+    const { backend, captured } = fakeProfileBackend({ ...PROTO_PROFILE });
+    await backend.invoke(
+      'SaveProviderProfile',
+      {
+        ...baseBody,
+        unset_session_price: true,
+      },
+      ctx,
+    );
+    expect(captured).toHaveLength(1);
+    expect(captured[0].request.unsetSessionPrice).toBe(true);
+    expect(captured[0].request).not.toHaveProperty('sessionPriceMinor');
+  });
+
+  it('saveProviderProfile sends neither signal when the price is absent', async () => {
+    const { backend, captured } = fakeProfileBackend({ ...PROTO_PROFILE });
+    await backend.invoke('SaveProviderProfile', { ...baseBody }, ctx);
+    expect(captured).toHaveLength(1);
+    expect(captured[0].request).not.toHaveProperty('sessionPriceMinor');
+    expect(captured[0].request).not.toHaveProperty('unsetSessionPrice');
+  });
+});

@@ -228,6 +228,9 @@ function toRestProfile(p: ProtoProviderProfileResponse): ProviderProfile {
     avatar_url: p.avatarUrl,
     service_types: p.serviceTypes ?? [],
     timezone: p.timezone,
+    // TKT-293k: an absent response field is unset (null); a present 0
+    // stays 0 = free. The distinction is the R2/R9 money contract.
+    session_price_minor: p.sessionPriceMinor ?? null,
   };
 }
 
@@ -743,6 +746,19 @@ export class ProviderJourneyGrpcBackend
         : [],
       timezone: asString(body['timezone']),
     };
+    // TKT-293k: read the two presence signals the service normalized in
+    // saveProfile. A present rendered price (including 0 = free) rides
+    // field 6; the request-only clear flag rides field 7 with the price
+    // omitted. An absent price + absent flag preserves the stored value
+    // Core-side (the service leaves the key absent in that case).
+    if (body['unset_session_price'] === true) {
+      request.unsetSessionPrice = true;
+    } else if (
+      Object.prototype.hasOwnProperty.call(body, 'session_price_minor') &&
+      typeof body['session_price_minor'] === 'number'
+    ) {
+      request.sessionPriceMinor = body['session_price_minor'] as number;
+    }
     return this.call('SaveProviderProfile', ctx, async (metadata) => {
       const response: ProtoProviderProfileResponse = await firstValueFrom(
         this.journey

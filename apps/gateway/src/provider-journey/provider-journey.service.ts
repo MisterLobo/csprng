@@ -384,11 +384,45 @@ export class ProviderJourneyService {
     return this.forward('GetProviderProfile', {}, ctx);
   }
 
-  /** Upsert the caller's own provider profile (TKT-331j). */
+  /**
+   * Upsert the caller's own provider profile (TKT-331j; session price
+   * added by TKT-293k).
+   *
+   * TKT-293k P10: the JSON null -> wire clear-flag translation and the
+   * integer/range guard run HERE, before `forward`/`backend.invoke`, so a
+   * refusal makes NO upstream call and is observable by the controller
+   * spec (which mocks `backend.invoke`). The guard is load-bearing: the
+   * gateway's protobufjs int32 encoding (`d.prop | 0`) would otherwise
+   * wrap 4294967296 to 0 = FREE (a money fail-open) and truncate floats.
+   */
   saveProfile(
     body: ProviderProfile,
     ctx: ProviderJourneyCallContext,
   ): Promise<ProviderProfile> {
-    return this.forward('SaveProviderProfile', body, ctx);
+    const price = body.session_price_minor;
+    const payload: Record<string, unknown> = { ...body };
+    if (price === null) {
+      // Explicit unset: the request-only clear flag carries it (proto3
+      // optional scalars collapse JSON null at the proto-loader boundary).
+      delete payload['session_price_minor'];
+      payload['unset_session_price'] = true;
+    } else if (price !== undefined) {
+      if (
+        typeof price !== 'number' ||
+        !Number.isInteger(price) ||
+        price < 0 ||
+        price > 2147483647
+      ) {
+        throw new HttpException(
+          toEnvelope(
+            'invalid_argument',
+            'session_price_minor must be an integer between 0 and 2147483647',
+            ctx.requestId,
+          ),
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+    }
+    return this.forward('SaveProviderProfile', payload, ctx);
   }
 }
