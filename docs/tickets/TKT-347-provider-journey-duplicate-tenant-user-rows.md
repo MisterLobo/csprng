@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P2
 - **Tags:** backend, architecture, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** architect (ruling owner)
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending — only after the Decision-log ruling); backend-qa (QA, pending); backend-lead (closer, pending); architect (consulted — ADR-038/ADR-040 touch, pending)
 - **Created:** 2026-11-10
@@ -193,6 +193,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-11-24 | SETTLED P2-R2 — parent non-blocking hygiene: add `from apps/core` to Plan step 5, file the landed fix SHA d995a695 in Audit/Files-touched, and reconcile the 13-versus-16 citation counts. | These do not set the verdict, but they belong in the same fix set to avoid a fourth review cycle on the same file. | Rejected: leaving an unrecorded landed SHA as a baseline for the next loop. |
 | 2026-11-24 | FIX P3-R1 — parent AC2: delete the semicolon-joined clause asserting which header lines the count-emitting `rg -c` prints; the box now carries one outcome (count 5), one command and its expected output. | P2-R1 verified the second clause has no command and cannot be checked by a count-only bar. Executed after the edit: `rg -c` over the header-field regex prints 5, exit 0; Verification's AC2 line was already count-only and needed no change. | Rejected: splitting into a second `rg -n` box with exact expected lines — more surface for the same single fact; deletion leaves one checkable outcome. |
 | 2026-11-24 | FIX P3-R2 — parent non-blocking hygiene: add "from `apps/core`" to Plan step 5; file the landed pre-flight fix commit `d995a695` in `## Audit` and both 2026-11-24 `## Files touched` rows; reconcile the transposed counts — C1 claimed 13 at the fix HEAD (verified 16) while R8 claimed 16 at 26fe8a5a3 (verified 13) — by correction, leaving existing Decision rows byte-identical. | Executed: plain alternation over this file is 13 lines at 26fe8a5a3 and 16 at both d995a695 and HEAD 84a1ec32, so the two parentheticals were swapped. C1 is common-claim prose and was corrected in place; R8 is an existing Decision row and stays untouched — this row supersedes its number. F13's escaped pipe sits inside a quoted old command in the child, not an active bar, so no edit. Status stays `draft`; no AC ticked. | Rejected: rewriting R8 or any other Decision row (append-only), or leaving an unfiled baseline SHA for the next loop. |
+| 2026-11-24 | Promotion pre-flight dual ACCEPT (pass 3) at HEAD 40cdc5f48; Status draft → open in the same change as this flip record. | Technical lane graded implementation details A and lifecycle lane ACCEPT at the same HEAD; all 11 parent bars executable and non-vacuous, the 2 red bars are deliverable or user-authorization absent (children closed, backfill authorization). No unaccepted-ADR hard stop. Supervisor re-verified the load-bearing claims: AC8 row-dependency positive exit 0 and negative exit 1, doc-integrity REGRESSION=0. | Rejected: promotion on a single lane or at differing HEADs — the standing rule requires both halves at one HEAD. This flip does NOT authorise implementation dispatch; that remains the user's explicit ruling at this HEAD. |
 
 ## Acceptance criteria
 
