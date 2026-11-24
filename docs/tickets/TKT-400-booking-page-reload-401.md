@@ -142,6 +142,7 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-11-24 | Full QA-stage code review required regardless of line count | The change introduces the server-side bearer attach point and touches auth/authz and serialization/wire-header handling; house rules risk-escalate these regardless of the production line count. The review must be by `frontend-lead`, never the implementer, `A` floor, with a `## Audit` grade row for `L8`. | Narrow ≤5-line path (rejected: risk escalation overrides the count); implementer self-review (rejected: independence is the point). |
 | 2026-11-24 | Migration policy §0 out of scope; no ADR authored | Pure web transport fix: no schema, model, migration, RLS, seed/backfill, or stored-shape change; the §0 Go-first chain does not bind. ADR authorship belongs to the architect lane and no architecture decision is being made — the cookie→bearer BFF pattern is already established by TKT-290a/TKT-399. | Adding a migration or ADR (rejected: out of scope; nothing to decide beyond this ticket's log). |
 | 2026-11-24 | This slice is ticket docs only; no session-log edit, no code, no AC ticks, no status flip beyond `draft`, no dispatch, no push | The brief scopes the slice to the new ticket and the README index row; the linked session file already exists and coverage is the Supervisor's call. Staging is by explicit pathspec to protect the many other lanes' uncommitted work in the shared tree. | Appending a session section here (rejected: outside "ticket docs only" — flagged as a coverage follow-up for the Supervisor); `git add -A` / `git add .` (rejected: would sweep other lanes' work); `git push` (rejected: unconditional hard rule). |
+| 2026-11-24 | Correct AC3's test-path pattern by addition before promotion: the bracketed catch-all directory must be backslash-escaped | Measured after the cut commit (`f948eaf3`) against the existing sibling spec: Jest 30 treats `--testPathPatterns` values as **regex**, so the raw string `booking/[...path]/route.spec.ts` is a character class and selects zero tests (`provider-journey` probe: `No tests found`, exit 1). The escaped form `'provider-journey/\[\.\.\.path\]/route.spec.ts'` selects 1 suite / 16 passing tests (exit 0). AC3's command, the verification evidence line, and the cut-time probe record are updated to the escaped form so the bar selects the named spec; the `Test Suites: 1 passed, 1 total` + positive `Tests:` + `Ran all test suites` guards would already have failed the raw form closed, but a permanently unsatisfiable bar is a class-2 defect. This row supersedes the raw-pattern command in the prior cut text by addition; the decision log is append-only and no earlier row is rewritten. | Keeping the raw bracket pattern (rejected: verified zero-test selection, unsatisfiable bar); dropping the named-case guards to make the raw pattern pass (rejected: would remove the non-vacuous-green protection); using a broad pattern that also matches other suites (rejected: would break the `Test Suites: 1 passed, 1 total` guard); editing the earlier decision row in place (rejected: append-only). |
 
 ## Acceptance criteria
 
@@ -196,7 +197,7 @@ All AC shell blocks below assume `set -euo pipefail` and run from the repository
   grep -qF 'request.text()' "$R"
   x=$(grep -cF 'x-idempotency-key' "$R" || true); test "$x" -eq 0
   mkdir -p tmp
-  bunx nx test @csprng/web --testPathPatterns='booking/[...path]/route.spec.ts' --runInBand --skip-nx-cache 2>&1 | tee tmp/tkt400-ac3.out
+  bunx nx test @csprng/web --testPathPatterns='booking/\[\.\.\.path\]/route.spec.ts' --runInBand --skip-nx-cache 2>&1 | tee tmp/tkt400-ac3.out
   test -s tmp/tkt400-ac3.out
   c=$(sed -E 's/\x1B\[[0-9;]*[mK]//g' tmp/tkt400-ac3.out)
   grep -qF 'Test Suites: 1 passed, 1 total' <<<"$c"
@@ -306,7 +307,7 @@ Commands run and their evidence (implementer pastes outputs at close):
 ```
 AC1  route file present; cookie=csprng_auth_token; cache refs=0/0; four path families present
 AC2  leak=0 quoted-cookie=0/0 bearer-attaches=1 header-reads=1 consumer-id=0
-AC3  bunx nx test @csprng/web --testPathPatterns='booking/[...path]/route.spec.ts' --runInBand --skip-nx-cache → tmp/tkt400-ac3.out, 1 suite + six named cases; idempotency-key present, x-idempotency-key=0
+AC3  bunx nx test @csprng/web --testPathPatterns='booking/\[\.\.\.path\]/route.spec.ts' --runInBand --skip-nx-cache → tmp/tkt400-ac3.out, 1 suite + six named cases; idempotency-key present, x-idempotency-key=0 (brackets escaped: Jest treats the pattern as regex)
 AC4  bunx nx test @csprng/web --testPathPatterns=<four adapter specs> → four logs, positive counts, relative /api/booking URLs, no client bearer
 AC5  bunx nx test @csprng/web --testPathPatterns=booking/page.spec.tsx → tmp/tkt400-ac5.out, named cases
 AC6  Refs: TKT-400 path set = true allowlist (grep -vE inverse empty); forbidden count = 0
@@ -320,6 +321,8 @@ HEAD = efc52eac0ff311481dfbf653dcf22d663ed5a346
 bunx nx show projects                                  → @csprng/web present (project name pinned)
 bunx nx test @csprng/web --testPathPatterns=slots.spec.ts --runInBand --skip-nx-cache → exit 0; 1 suite, 3 tests passed
 bunx nx test @csprng/web --testPathPattern=slots.spec.ts --runInBand --skip-nx-cache → exit 1 (Jest 30: option replaced by --testPathPatterns)
+bunx nx test @csprng/web --testPathPatterns='provider-journey/[...path]/route.spec.ts' ... → exit 1 (No tests found: Jest treats the pattern as regex; raw brackets are a character class)
+bunx nx test @csprng/web --testPathPatterns='provider-journey/\[\.\.\.path\]/route.spec.ts' ... → exit 0; 1 suite, 16 tests passed (escaped pattern selects the bracketed directory)
 bunx nx test @csprng/web --testPathPatterns=create-booking.spec.ts ... → exit 1 (2 failed, 17 passed; absolute-vs-relative URL baseline)
 bunx nx test @csprng/web --testPathPatterns=provider-pubkey.spec.ts ... → exit 1 (1 failed, 2 passed; same baseline)
 bunx nx test @csprng/web --testPathPatterns=get-booking.spec.ts ... → exit 1 (1 failed, 1 total; same baseline)
