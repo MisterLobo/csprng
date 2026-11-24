@@ -1,0 +1,47 @@
+syntax = "proto3";
+
+// App-local additive contract for TKT-307c. The shared `proto/` module is the
+// corpus source of truth and is owned by backend-lead; this additive surface
+// stays runtime-local until upstreamed by that lane. The gateway carries a
+// byte-identical copy so the two runtimes cannot drift. Additive only: no
+// existing message or field is changed.
+package csprng.booking.v1;
+
+option go_package = "github.com/csprng/core/internal/grpc/pb/csprng/booking/v1;bookingv1";
+
+// ConsumerSetupIntentRequest carries only the addressed booking id and the
+// caller-minted idempotency key. The consumer id and tenant are NEVER carried
+// on the wire: Core derives both from the validated bearer claims.
+message ConsumerSetupIntentRequest {
+  string booking_id = 1;
+  string idempotency_key = 2;
+}
+
+// ConsumerSetupIntentResponse carries the Stripe client secret for the
+// Payment Element. Nothing logs or persists it; the gateway echoes it to the
+// browser and drops it.
+message ConsumerSetupIntentResponse {
+  string client_secret = 1;
+}
+
+// ConsumerSaveMethodRequest carries a mask-only pm_ ref. PAN-shaped input is
+// refused at the boundary before any port call.
+message ConsumerSaveMethodRequest {
+  string booking_id = 1;
+  string payment_method_ref = 2;
+  string idempotency_key = 3;
+}
+
+// ConsumerSaveMethodResponse carries only the saved fact — no provider ref,
+// no customer ref, no PII.
+message ConsumerSaveMethodResponse {
+  bool saved = 1;
+}
+
+// ConsumerPaymentService is the C-side card-collection surface. It reuses
+// the credentialing port the FA lane uses; it adds no money movement (the
+// deposit is already authorized at create by TKT-188f).
+service ConsumerPaymentService {
+  rpc CreatePaymentSetupIntent(ConsumerSetupIntentRequest) returns (ConsumerSetupIntentResponse);
+  rpc SavePaymentMethod(ConsumerSaveMethodRequest) returns (ConsumerSaveMethodResponse);
+}
