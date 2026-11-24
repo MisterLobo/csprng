@@ -17,13 +17,11 @@
  * surfaces as a `JourneyApiError` the caller renders honestly — success is
  * never fabricated client-side.
  *
- * TRANSPORT DISCIPLINE — shared foundations imported, discipline body
- * duplicated. The two FOUNDATIONS that the founder module exports are taken
- * from it, so the booking lane invents neither an origin nor an error class:
- *   - `gatewayBase()` (the gateway-only origin override, dev `:3001`), and
- *   - `JourneyApiError` (re-exported below so one class identity serves the
- *     whole app — an error thrown here is the class the rest of the app
- *     already catches).
+ * TRANSPORT DISCIPLINE — the error class is shared, the discipline body is
+ * booking-local. The `JourneyApiError` FOUNDATION that the founder module
+ * exports is re-exported below, so the booking lane invents neither an error
+ * class nor an origin: every call is same-origin and goes through the
+ * `/api/booking` BFF, which reads the durable session cookie server-side.
  * The discipline BODY — `Idempotency-Key` default on POST, the envelope
  * mapping, the no-fabricated-success mapping — is implemented by the
  * booking-local `bookingRequest()` below, because the founder module's
@@ -33,13 +31,11 @@
  */
 
 import {
-  gatewayBase,
   JourneyApiError,
   type ErrorEnvelope,
   type RequestOptions,
 } from '../tenant-journey/api';
 import { mintIdempotencyKey } from './idempotency';
-import { getCachedToken } from '@/lib/token-store';
 import { base64ToBytes } from '../crk/ceremony';
 export { JourneyApiError };
 export type { RequestOptions };
@@ -195,12 +191,16 @@ function newIdempotencyKey(): string {
   return mintIdempotencyKey();
 }
 
+/** The same-origin catch-all BFF that owns the server-side bearer attach. */
+const BOOKING_BFF_BASE = '/api/booking';
+
 /**
  * The booking lane's own `request()`: the founder module's discipline,
  * re-implemented because that module's `request()` is private and the
- * founder lane's file is not this lane's to edit. Same origin
- * (`gatewayBase()` + `/api/v1`), same POST `Idempotency-Key` default, same
- * `JourneyApiError` mapping, same no-fabricated-success posture.
+ * founder lane's file is not this lane's to edit. Same-origin BFF transport
+ * (`/api/booking` + the `/api/v1` path family), same POST `Idempotency-Key`
+ * default, same `JourneyApiError` mapping, same no-fabricated-success
+ * posture. No credential is attached here — the BFF owns that.
  */
 async function bookingRequest<T>(
   path: string,
@@ -209,8 +209,6 @@ async function bookingRequest<T>(
   const method = opts.method ?? 'GET';
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-  const bearer = opts.bearer ?? getCachedToken();
-  if (bearer) headers['Authorization'] = `Bearer ${bearer}`;
   if (method === 'POST') {
     headers['Idempotency-Key'] = opts.idempotencyKey ?? newIdempotencyKey();
   } else if (opts.idempotencyKey) {
@@ -219,7 +217,7 @@ async function bookingRequest<T>(
 
   let res: Response;
   try {
-    res = await fetch(`${gatewayBase()}/api/v1${path}`, {
+    res = await fetch(`${BOOKING_BFF_BASE}${path}`, {
       method,
       headers,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
@@ -406,9 +404,9 @@ export function fetchProviderPublic(
  * this helper performs the decode only — no curve arithmetic, no key
  * derivation (that is TKT-125b).
  *
- * `token` is attached verbatim as the bearer; the caller owns its source.
- * Typed errors (JourneyApiError) propagate on miss (404) and auth (401)
- * so callers can branch on `code`/`status`.
+ * The same-origin BFF owns the session credential; the caller passes no
+ * token. Typed errors (JourneyApiError) propagate on miss (404) and auth
+ * (401) so callers can branch on `code`/`status`.
  */
 export interface ProviderPubkeyResponse {
   pubkey: string;
@@ -416,11 +414,10 @@ export interface ProviderPubkeyResponse {
 
 export async function fetchProviderPubkey(
   providerId: string,
-  token: string,
 ): Promise<Uint8Array> {
   const data = await bookingRequest<ProviderPubkeyResponse>(
     `/providers/${encodeURIComponent(providerId)}/pubkey`,
-    { method: 'GET', bearer: token },
+    { method: 'GET' },
   );
   if (
     !data ||

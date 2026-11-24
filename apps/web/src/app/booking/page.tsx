@@ -17,7 +17,6 @@ import {
 } from '@/lib/booking/api';
 import { createBooking, type OwnData } from '@/lib/booking/create-booking';
 import { readProvisionalSession } from '@/lib/provisional/api';
-import { getCachedToken } from '@/lib/token-store';
 import { getCrkStore } from '@/lib/stores/crk-store';
 /* Contract shapes (ADR-039 / TKT-051a gateway REST)                   */
 /* ------------------------------------------------------------------ */
@@ -394,10 +393,7 @@ function BookingPageInner() {
           crkEntry.kekSalt.length > 0
         ) {
           try {
-            providerLongtermPubkey = await fetchProviderPubkey(
-              providerId,
-              getCachedToken() ?? '',
-            );
+            providerLongtermPubkey = await fetchProviderPubkey(providerId);
             ownData = {
               crk: crkEntry.crk,
               wrappedKey: crkEntry.wrappedKey,
@@ -437,7 +433,7 @@ function BookingPageInner() {
                   }
                 : undefined,
           },
-          { idempotencyKey, bearer: getCachedToken() },
+          { idempotencyKey },
           sealCtx,
         );
         // Consume server-issued expiry; fall back to created_at + 15min only

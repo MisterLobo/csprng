@@ -23,9 +23,8 @@ describe('fetchProviderPubkey', () => {
     const spy = jest.fn(async () => jsonResponse(200, { pubkey: b64 }));
     global.fetch = spy as unknown as typeof fetch;
 
-    const token = 'test-token-123';
     const providerId = 'prov-1';
-    const result = await fetchProviderPubkey(providerId, token);
+    const result = await fetchProviderPubkey(providerId);
 
     expect(result).toBeInstanceOf(Uint8Array);
     expect(result).toHaveLength(32);
@@ -33,11 +32,12 @@ describe('fetchProviderPubkey', () => {
 
     const call = spy.mock.calls[0] as unknown as [string, RequestInit];
     expect(call[0]).toBe(
-      `/api/v1/providers/${encodeURIComponent(providerId)}/pubkey`,
+      `/api/booking/providers/${encodeURIComponent(providerId)}/pubkey`,
     );
     expect(call[1].method).toBe('GET');
+    // No client-side credential: the BFF attaches the session bearer.
     const headers = call[1].headers as Record<string, string>;
-    expect(headers['Authorization']).toBe(`Bearer ${token}`);
+    expect(Object.keys(headers)).toEqual([]);
   });
 
   it('fetchProviderPubkey throws typed error on miss', async () => {
@@ -46,11 +46,11 @@ describe('fetchProviderPubkey', () => {
     );
     global.fetch = spy as unknown as typeof fetch;
 
-    await expect(fetchProviderPubkey('prov-missing', 'tok')).rejects.toBeInstanceOf(
+    await expect(fetchProviderPubkey('prov-missing')).rejects.toBeInstanceOf(
       JourneyApiError,
     );
     try {
-      await fetchProviderPubkey('prov-missing', 'tok');
+      await fetchProviderPubkey('prov-missing');
     } catch (err) {
       expect((err as JourneyApiError).status).toBe(404);
     }
@@ -62,11 +62,11 @@ describe('fetchProviderPubkey', () => {
     );
     global.fetch = spy as unknown as typeof fetch;
 
-    await expect(fetchProviderPubkey('prov-1', 'bad')).rejects.toBeInstanceOf(
+    await expect(fetchProviderPubkey('prov-1')).rejects.toBeInstanceOf(
       JourneyApiError,
     );
     try {
-      await fetchProviderPubkey('prov-1', 'bad');
+      await fetchProviderPubkey('prov-1');
     } catch (err) {
       expect((err as JourneyApiError).status).toBe(401);
     }

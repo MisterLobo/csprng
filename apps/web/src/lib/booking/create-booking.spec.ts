@@ -282,13 +282,13 @@ async function postSealedBooking(
 /* ------------------------------------------------------------------ */
 
 describe('AC1: the create posts through the EXISTING gateway surface', () => {
-  it('POSTs /api/v1/bookings under the request() helper', async () => {
+  it('POSTs /api/booking/bookings under the request() helper', async () => {
     const spy = mockGateway(201, BOOKING_VIEW);
     const body = await postSealedBooking(spy);
 
     const call = postedCall(spy);
-    // Gateway-only origin: the global `/api/v1` prefix + the frozen path.
-    expect(call.url).toBe('/api/v1/bookings');
+    // Same-origin BFF: `/api/booking` + the frozen gateway path family.
+    expect(call.url).toBe('/api/booking/bookings');
     expect(call.init.method).toBe('POST');
     // Idempotency-Key is the helper's POST default.
     const headers = call.init.headers as Record<string, string>;
@@ -469,7 +469,7 @@ describe('AC6: degradation to the Phase-0 plaintext row', () => {
     // The POST still goes through the SAME surface and resolves.
     expect(spy).toHaveBeenCalledTimes(1);
     const call = postedCall(spy);
-    expect(call.url).toBe('/api/v1/bookings');
+    expect(call.url).toBe('/api/booking/bookings');
     expect(call.init.method).toBe('POST');
     expect(view.status).toBe('PENDING');
 

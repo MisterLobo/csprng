@@ -61,7 +61,9 @@ describe('getBooking', () => {
     expect(result.booking_envelope?.booking_id).toBe('booking-1');
 
     const call = spy.mock.calls[0] as unknown as [string, RequestInit];
-    expect(call[0]).toBe(`/api/v1/bookings/${encodeURIComponent('booking-1')}`);
+    expect(call[0]).toBe(
+      `/api/booking/bookings/${encodeURIComponent('booking-1')}`,
+    );
     expect(call[1].method).toBe('GET');
   });
 });
