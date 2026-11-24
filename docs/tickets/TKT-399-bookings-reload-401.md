@@ -26,7 +26,7 @@ The `/bookings` page loads bookings successfully both on first navigation and af
 
 ## Background / context
 
-At HEAD `c0c862e4` (HEAD at cut, verified read-only) the bookings read path is browser-direct and rides an in-memory bearer:
+At HEAD `2b83e56e` (HEAD at cut, verified read-only; its parent `c0c862e4` is the pre-cut code state — docs-only session delta, all cited code bytes identical) the bookings read path is browser-direct and rides an in-memory bearer:
 
 - `apps/web/src/app/bookings/page.tsx:144` — `setEntries(await listBookings(getCachedToken()));`; `getCachedToken` is imported at `:13` from `@/lib/token-store`.
 - `apps/web/src/lib/token-store.ts:1-6` — the module doc states the cache "survives page navigation but not hard refreshes"; `:11` is module-level `let cachedToken: string | null = null`, and `:19-21` returns it. A hard reload creates a fresh module instance, so it returns `null`.
@@ -69,7 +69,7 @@ Migration policy §0 (`docs/architecture/migration-policy.md#0-scope`) is explic
 
 **Steps to reproduce**
 
-1. At commit `c0c862e4` (HEAD at cut), sign in so the durable HttpOnly `csprng_auth_token` cookie is set and the TKT-070 in-memory token cache is warm.
+1. At commit `2b83e56e` (HEAD at cut), sign in so the durable HttpOnly `csprng_auth_token` cookie is set and the TKT-070 in-memory token cache is warm.
 2. Navigate to `/bookings` via in-app navigation (NavMenu link, TKT-393): the page loads bookings (cache is warm; TKT-398 backend fix gets the read past the store).
 3. Hard-reload the page (Ctrl/Cmd+R or F5). A fresh JS module instance resets `cachedToken` to `null` (`apps/web/src/lib/token-store.ts:11`).
 4. `load()` (`apps/web/src/app/bookings/page.tsx:144`) calls `listBookings(getCachedToken())` → `null` bearer. `fetchBookingsPage` (`apps/web/src/lib/booking/list-bookings.ts:154-155`) omits `Authorization` and fetches `${gatewayBase()}/api/v1/bookings?...` from the browser at `:159`.
@@ -79,7 +79,7 @@ Migration policy §0 (`docs/architecture/migration-policy.md#0-scope`) is explic
 
 **Actual:** 401 on `/bookings` after hard reload; user symptom (2026-11-24): "works at first but after page reload 401 / bookings page 401 after page reload." Deterministic from source: null bearer ⇒ no `Authorization` header ⇒ gateway 401.
 
-**Reproduces on:** commit `c0c862e4` (HEAD at cut), web app in a browser with a valid session; no gateway or DB change needed to observe the header omission.
+**Reproduces on:** commit `2b83e56e` (HEAD at cut), web app in a browser with a valid session; no gateway or DB change needed to observe the header omission.
 
 **The fix** — narrow, cause-level, no symptom patch:
 
@@ -133,6 +133,7 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-11-24 | Full QA-stage code review required regardless of line count | The change introduces the server-side bearer attach point and touches the auth/cookie path; house rules risk-escalate auth/authz and wire/header handling regardless of the production line count. The review must be by `frontend-lead`, never the implementer, `A` floor, with a `## Audit` grade row for `L8`. | Narrow ≤5-line path (rejected: risk escalation overrides the count); implementer self-review (rejected: independence is the point). |
 | 2026-11-24 | Migration policy §0 out of scope; no ADR authored | Pure web transport fix: no schema, model, migration, RLS, seed/backfill, or stored-shape change; the §0 Go-first chain does not bind. ADR authorship belongs to the architect lane and no architecture decision is being made — the TKT-290a pattern is already the established one. | Adding a migration or ADR (rejected: out of scope; nothing to decide beyond this ticket's log). |
 | 2026-11-24 | This slice is ticket docs only; no session-log edit, no code, no AC ticks, no dispatch, no push | The brief scopes the slice to the new ticket and the README index row; the linked session file already exists and session coverage for this cut is the Supervisor's call. Staging is by explicit pathspec to protect the many other lanes' uncommitted work in the shared tree. | Appending a session section here (rejected: outside "ticket docs only" — flagged as a coverage follow-up for the Supervisor); `git add -A` / `git add .` (rejected: would sweep other lanes' work); `git push` (rejected: unconditional hard rule). |
+| 2026-11-24 | Apply pass-1 pre-flight fix set (F1 blocking, F2/F3 advisory) as ticket text only, with one new decision row | Lifecycle lane ACCEPTed; technical lane HOLDed on F1. F1: the R4 non-OK non-JSON relay mandated by this ticket's Implementation details adds a second `headers: {` block (sibling `apps/web/src/app/api/discovery/providers/route.ts` verified at 2), so the old `h -eq 1` bar failed a faithful implementation; replaced it with an exactly-one bearer-attach count plus a zero `request.headers` forward count, and aligned AC2's explanatory prose and cut-time evidence echo. F2: tightened AC6's allowlist from the whole `docs/tickets/` + `docs/sessions/` trees to the TKT-399 ticket, the README and `docs/sessions/2026-11-24.md`, keeping empty-set fail-closed and the forbidden-path count guard. F3: corrected HEAD at cut from the pre-cut parent `c0c862e4` to `2b83e56e` (`git rev-parse HEAD` and `git show --stat 2b83e56e`), keeping the parent labeled as the pre-cut code state. Ticket stays `draft`, all 7 ACs unticked; fresh dual-lane pass-2 re-review owed within the 10-pass cap. | Keeping `h -eq 1` and dropping the R4 plain-text relay (rejected: passes the AC by breaking a mandated contract — a symptom patch); keeping the broad `docs/tickets/` + `docs/sessions/` allowlist (rejected: a stray `TKT-398` edit would pass); keeping `c0c862e4` as HEAD at cut (rejected: factually wrong — it is the parent with a docs-only delta); editing code, ticking ACs, flipping status, changing the README, or pushing (rejected: pass-1 is ticket text only and dispatch is the user's ruling). |
 
 ## Acceptance criteria
 
@@ -158,14 +159,15 @@ All AC shell blocks below assume `set -euo pipefail` and run from the repository
   test -f apps/web/src/app/api/bookings/route.ts
   leak=$(grep -cE 'console\.(log|error|warn)|Set-Cookie|res\.headers|response\.headers' apps/web/src/app/api/bookings/route.ts || true); test "$leak" -eq 0
   ck=$(grep -cE "['\"]cookie['\"]" apps/web/src/app/api/bookings/route.ts || true); test "$ck" -eq 0
-  h=$(grep -cF 'headers: {' apps/web/src/app/api/bookings/route.ts || true); test "$h" -eq 1
+  b=$(grep -cF 'Authorization: `Bearer ${token}`' apps/web/src/app/api/bookings/route.ts || true); test "$b" -eq 1
+  fh=$(grep -cE 'request\.headers|\.\.\.request\.headers' apps/web/src/app/api/bookings/route.ts || true); test "$fh" -eq 0
   grep -qF 'upstream.status' apps/web/src/app/api/bookings/route.ts
   grep -qF 'NextResponse.json' apps/web/src/app/api/bookings/route.ts
   test -f apps/web/src/app/api/bookings/route.spec.ts
   grep -qF 'never echoes the token to the browser' apps/web/src/app/api/bookings/route.spec.ts
-  echo "AC2: leak=$leak quoted-cookie=$ck upstream-header-blocks=$h"
+  echo "AC2: leak=$leak quoted-cookie=$ck bearer-attaches=$b forwarded-headers=$fh"
   ```
-  `leak=0` covers logging, `Set-Cookie` echo, and response-header forwarding; `quoted-cookie=0` forbids a `Cookie` header literal while `request.cookies.get` (AC1) remains the only cookie access; exactly one `headers: {` block is the upstream bearer attach. The named proxy-spec case pins the no-echo assertion.
+  `leak=0` covers logging, `Set-Cookie` echo, and response-header forwarding; `quoted-cookie=0` forbids a `Cookie` header literal while `request.cookies.get` (AC1) remains the only cookie access. `bearer-attaches=1` pins exactly one upstream bearer attach (the same literal AC1 checks), and `forwarded-headers=0` forbids any `request.headers` read or spread. The `headers: {` block count is deliberately not pinned: R4 requires the non-OK non-JSON relay to carry a second `headers: {` block with `Content-Type: text/plain; charset=utf-8` (the TKT-290a pattern — the sibling route has 2 blocks, verified), so a faithful implementation has two and the old count guard fails it. The named proxy-spec case pins the no-echo assertion.
 
 - [ ] **AC3 — Proxy contract spec is green with all five named cases (R3, R4).** Pass bar:
   ```
@@ -233,11 +235,11 @@ All AC shell blocks below assume `set -euo pipefail` and run from the repository
   paths=$(git log --format='%H' --grep='Refs: TKT-399' | while read s; do git show --pretty=format: --name-only "$s"; done | sed '/^$/d' | sort -u)
   printf '%s\n' "$paths" | grep -qF 'apps/web/src/app/api/bookings/route.ts'
   printf '%s\n' "$paths" | grep -qF 'apps/web/src/lib/booking/list-bookings.ts'
-  out=$(printf '%s\n' "$paths" | grep -vE '^apps/web/src/app/api/bookings/(route\.ts|route\.spec\.ts)$|^apps/web/src/lib/booking/list-bookings(\.spec)?\.ts$|^apps/web/src/app/bookings/page(\.spec)?\.tsx$|^docs/(tickets|sessions)/' || true); test -z "$out"
+  out=$(printf '%s\n' "$paths" | grep -vE '^apps/web/src/app/api/bookings/(route\.ts|route\.spec\.ts)$|^apps/web/src/lib/booking/list-bookings(\.spec)?\.ts$|^apps/web/src/app/bookings/page(\.spec)?\.tsx$|^docs/tickets/(README\.md|TKT-399-bookings-reload-401\.md)$|^docs/sessions/2026-11-24\.md$' || true); test -z "$out"
   bad=$(printf '%s\n' "$paths" | grep -cE '(^|/)apps/(core|gateway|admin|ops|signal|ai|parser|web-e2e)/|\.proto$|apps/core/internal/models/|apps/core/migrations/|^eslint\.config\.|^apps/web/jest\.config|^apps/web/tsconfig' || true); test "$bad" -eq 0
   echo "AC6: paths=$(printf '%s\n' "$paths" | wc -l); out-of-scope=$out; forbidden=$bad"
   ```
-  The two `grep -qF` guards make an empty path set fail closed. The `grep -vE` allowlist-inverse is a true allowlist: the two new BFF files, the adapter and its spec, the page and its spec, and the `docs/tickets/` + `docs/sessions/` trees (ticket file, README row, any session record) are the **only** permitted paths; a novel path fails even if the denylist misses it. The separate forbidden-path guard names the other app trees, proto, models, migrations, and shared config. Paths are derived only from commit messages carrying `Refs: TKT-399`, never from AC text.
+  The two `grep -qF` guards make an empty path set fail closed. The `grep -vE` allowlist-inverse is a true allowlist: the two new BFF files, the adapter and its spec, the page and its spec, and exactly three docs paths — `docs/tickets/README.md`, `docs/tickets/TKT-399-bookings-reload-401.md`, and `docs/sessions/2026-11-24.md` (the session record stays allowed for close) — are the **only** permitted paths; a novel path or a stray `docs/tickets/TKT-398-...md` edit fails even if the denylist misses it. The separate forbidden-path guard names the other app trees, proto, models, migrations, and shared config. Paths are derived only from commit messages carrying `Refs: TKT-399`, never from AC text.
 
 - [ ] **AC7 — Toolchain and documentation gates are green (R6).** Pass bar:
   ```
@@ -256,7 +258,7 @@ Commands run and their evidence (implementer pastes outputs at close):
 
 ```
 AC1  route file present; cookie=csprng_auth_token; cache refs=0/0 (echoed by the bar)
-AC2  leak=0 quoted-cookie=0 upstream-header-blocks=1; named no-echo case present in spec
+AC2  leak=0 quoted-cookie=0 bearer-attaches=1 forwarded-headers=0; named no-echo case present in spec
 AC3  bunx nx test @csprng/web --testPathPatterns=bookings/route.spec.ts --runInBand --skip-nx-cache → tmp/tkt399-ac3.out, 1 suite + named cases
 AC4  bunx nx test @csprng/web --testPathPatterns=list-bookings.spec.ts --runInBand --skip-nx-cache → tmp/tkt399-ac4.out, 6 cases, relative route, no bearer
 AC5  bunx nx test @csprng/web --testPathPatterns=bookings/page.spec.tsx --runInBand --skip-nx-cache → tmp/tkt399-ac5.out, 5 cases
