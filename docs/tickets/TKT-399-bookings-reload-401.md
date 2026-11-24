@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P0
 - **Tags:** frontend, booking, security
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** frontend-lead
 - **Agents (lifecycle):** project-manager (author/cutter); (pending) implementer; (pending) testing; (pending) QA; (pending) closer
 - **Created:** 2026-11-24
@@ -141,7 +141,7 @@ The responsible agent must record every material decision here WITH its reasonin
 
 All AC shell blocks below assume `set -euo pipefail` and run from the repository root (the path printed by `git rev-parse --show-toplevel`) unless a `cd` is shown. Every `grep -c` count is captured with `|| true` and compared to an exact integer so a zero count cannot pass by grep's exit 1; `test -f` fails a missing file explicitly. Every test run writes a nonempty log under repo-root `tmp/` and is guarded by the exact `Test Suites: 1 passed, 1 total` line, a positive `Tests: <n> passed, <n> total` line, and a source guard naming the expected test cases — so "0 tests selected, exit 0" and a silently renamed/removed test both fail the bar. Jest's ANSI color codes are stripped into a shell variable before those greps (verified at cut: raw output carries `\x1b[...m` between the label and the count).
 
-- [ ] **AC1 — BFF route exists and is reload-safe (R1, R2, R3).** Pass bar:
+- [x] **AC1 — BFF route exists and is reload-safe (R1, R2, R3).** Evidence: testing lane green (route guards echoed; cookie=csprng_auth_token, cache refs 0/0) + grade A review (87eb32e5). Pass bar:
   ```
   test -f apps/web/src/app/api/bookings/route.ts
   grep -qF 'request.cookies.get' apps/web/src/app/api/bookings/route.ts
@@ -156,7 +156,7 @@ All AC shell blocks below assume `set -euo pipefail` and run from the repository
   ```
   The token is read from the durable cookie server-side and no in-memory token-cache symbol appears in the route. A differently named cookie or a missing header literal fails closed.
 
-- [ ] **AC2 — No token leakage and no upstream Cookie/header forwarding (R1, R4).** Pass bar:
+- [x] **AC2 — No token leakage and no upstream Cookie/header forwarding (R1, R4).** Evidence: testing lane green (leak=0 quoted-cookie=0 bearer-attaches=1 forwarded-headers=0) + grade A review (87eb32e5). Pass bar:
   ```
   test -f apps/web/src/app/api/bookings/route.ts
   leak=$(grep -cE 'console\.(log|error|warn)|Set-Cookie|res\.headers|response\.headers' apps/web/src/app/api/bookings/route.ts || true); test "$leak" -eq 0
@@ -171,7 +171,7 @@ All AC shell blocks below assume `set -euo pipefail` and run from the repository
   ```
   `leak=0` covers logging, `Set-Cookie` echo, and response-header forwarding; `quoted-cookie=0` forbids a `Cookie` header literal while `request.cookies.get` (AC1) remains the only cookie access. `bearer-attaches=1` pins exactly one upstream bearer attach (the same literal AC1 checks), and `forwarded-headers=0` forbids any `request.headers` read or spread. The `headers: {` block count is deliberately not pinned: R4 requires the non-OK non-JSON relay to carry a second `headers: {` block with `Content-Type: text/plain; charset=utf-8` (the TKT-290a pattern — the sibling route has 2 blocks, verified), so a faithful implementation has two and the old count guard fails it. The named proxy-spec case pins the no-echo assertion.
 
-- [ ] **AC3 — Proxy contract spec is green with all five named cases (R3, R4).** Pass bar:
+- [x] **AC3 — Proxy contract spec is green with all five named cases (R3, R4).** Evidence: testing lane green (proxy spec 5/5 named cases) + grade A review (87eb32e5). Pass bar:
   ```
   mkdir -p tmp
   bunx nx test @csprng/web --testPathPatterns=bookings/route.spec.ts --runInBand --skip-nx-cache 2>&1 | tee tmp/tkt399-ac3.out
@@ -192,7 +192,7 @@ All AC shell blocks below assume `set -euo pipefail` and run from the repository
   ```
   The project name and flag spelling are pinned from the verified cut-time commands (`@csprng/web`, `--testPathPatterns`). A missing/renamed spec, a zero-test selection, or any missing named case fails closed.
 
-- [ ] **AC4 — Adapter and page call the BFF with no client bearer (R2, R5).** Pass bar:
+- [x] **AC4 — Adapter and page call the BFF with no client bearer (R2, R5).** Evidence: testing lane green (adapter spec 6/6, relative route, no bearer; AC1/2 guards) + grade A review (87eb32e5). Pass bar:
   ```
   grep -qF '/api/bookings' apps/web/src/lib/booking/list-bookings.ts
   g=$(grep -cF 'gatewayBase()' apps/web/src/lib/booking/list-bookings.ts || true); test "$g" -eq 0
@@ -216,7 +216,7 @@ All AC shell blocks below assume `set -euo pipefail` and run from the repository
   ```
   The six adapter cases stay named and green; the mock now asserts the relative route and no bearer. Any direct gateway call or client bearer in the adapter fails closed.
 
-- [ ] **AC5 — Bookings page spec stays green; rendering/filter/status behavior unchanged (R5).** Pass bar:
+- [x] **AC5 — Bookings page spec stays green; rendering/filter/status behavior unchanged (R5).** Evidence: testing lane green (page spec 5/5 named cases) + grade A review (87eb32e5). Pass bar:
   ```
   mkdir -p tmp
   bunx nx test @csprng/web --testPathPatterns=bookings/page.spec.tsx --runInBand --skip-nx-cache 2>&1 | tee tmp/tkt399-ac5.out
@@ -232,7 +232,7 @@ All AC shell blocks below assume `set -euo pipefail` and run from the repository
   ```
   All five named page cases must remain in the spec and the suite must report a positive passing count; a renamed or dropped case fails closed.
 
-- [ ] **AC6 — Commit path set is the narrow allowlist (R6).** Pass bar (run after this ticket's commits exist; no self-matching ADDED greps used):
+- [x] **AC6 — Commit path set is the narrow allowlist (R6).** Evidence: testing lane green (Refs path set 7/7 allowlisted, out-of-scope empty, forbidden 0) + grade A review (87eb32e5). Pass bar (run after this ticket's commits exist; no self-matching ADDED greps used):
   ```
   paths=$(git log --format='%H' --grep='Refs: TKT-399' | while read s; do git show --pretty=format: --name-only "$s"; done | sed '/^$/d' | sort -u)
   printf '%s\n' "$paths" | grep -qF 'apps/web/src/app/api/bookings/route.ts'
@@ -243,7 +243,7 @@ All AC shell blocks below assume `set -euo pipefail` and run from the repository
   ```
   The two `grep -qF` guards make an empty path set fail closed. The `grep -vE` allowlist-inverse is a true allowlist: the two new BFF files, the adapter and its spec, the page and its spec, and exactly three docs paths — `docs/tickets/README.md`, `docs/tickets/TKT-399-bookings-reload-401.md`, and `docs/sessions/2026-11-24.md` (the session record stays allowed for close) — are the **only** permitted paths; a novel path or a stray `docs/tickets/TKT-398-...md` edit fails even if the denylist misses it. The separate forbidden-path guard names the other app trees, proto, models, migrations, and shared config. Paths are derived only from commit messages carrying `Refs: TKT-399`, never from AC text.
 
-- [ ] **AC7 — Toolchain and documentation gates are green (R6).** Pass bar:
+- [x] **AC7 — Toolchain and documentation gates are green (R6).** Evidence: testing lane green (tsc + scoped eslint clean; doc-integrity REGRESSION=0; stamp gates PASS) + grade A review (87eb32e5). Pass bar:
   ```
   (cd apps/web && bunx tsc --noEmit -p tsconfig.json)
   lint=$(cd apps/web && bunx eslint src/app/api/bookings/route.ts src/lib/booking/list-bookings.ts src/app/bookings/page.tsx 2>&1); test -z "$lint"
@@ -288,6 +288,7 @@ node scripts/gate-session-stamp-future.mjs              → PASS, AHEAD=0
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-24 | project-manager (cut) | Ticket cut from TEMPLATE (draft); no QA yet | — |
 | 2026-11-24 | frontend-lead | Code review — SHAs reviewed: a9b1bb0031860ee4c5055cd5bbc3628b33e4023f (implementation), f9d7d021b571352a858a0751d391598fda58478d (decision row), 4f73d55cfd338a43371a0df82f839dff3194e856 / 78068a9f4 / 2b83e56ee (ticket lifecycle) | **grade A** — PASS; A floor met. Preconditions: ticket paths clean; all 5 changed code files land under Refs: TKT-399; tsc exit 0; scoped eslint exit 0 with empty output; doc-integrity REGRESSION=0 exit 0; stamp order/future PASS. A Quality=A+ (route.ts mirrors sibling discovery/providers/route.ts:86-124 with only cursor/page_size forwarding added; explicit error paths; no dead code). B Pragmatic=A (5-file bookings-only diff; AC6 path set 7 of 7 allowlisted, out-of-scope empty, forbidden 0; wire validation/statusLabel/filters untouched). C Secure=A+ (route.ts:77 server-side cookie read; :95 the single bearer attach, grep count 1; quoted-cookie=0, request.headers=0, console/Set-Cookie/res.headers=0; generic 401/503/502; only status+body relayed, no upstream headers copied; GET no body so no CSRF surface; route.spec.ts:114-127 asserts only the Authorization header and no Cookie, :171-179 asserts no token in the body or any response header). D Production-grade=A (single production code path, no env-conditional dev mode that could serve prod traffic; gatewayBase() env-driven at lib/auth/api.ts:53-55; hermetic fetch-stub tests; durable HttpOnly cookie survives hard reload so the reload cause is removed). E Testability=A (re-run green: proxy 5 of 5, adapter 6 of 6, page 5 of 5; negative paths covered, assertions on behavior). F Goal & Scope=A (cause-level BFF seam fix, not a symptom patch; no stub; no TKT-398/core/gateway change; no contract drift). G Hygiene=A (no deprecated API, US English, no new warnings). Non-blocking residuals: full nx lint red baseline of 104 pre-existing problems (not this diff); reports-only session-coverage probe. ACs, status and code untouched by reviewer. |
+| 2026-11-24 | frontend-lead | Close-out verdict (team lead) — cites grade A code review row at 87eb32e5 | **done**: all 7 ACs ticked with testing-lane + grade A evidence; the 2026-11-24 frontend-lead **grade A** review row at 87eb32e5 satisfies L8. Landing commits (all carry Refs: TKT-399): cut 2b83e56eec6b4cb89349919a071614903dcc6674, preflight fix 78068a9f42f57dec274486c9b25578ffc34bc2b6, promote 4f73d55cfd338a43371a0df82f839dff3194e856, fix a9b1bb0031860ee4c5055cd5bbc3628b33e4023f, impl decision f9d7d021b571352a858a0751d391598fda58478d, review 87eb32e549ec6f765476a50350b764317b709362. Final gates: doc-integrity REGRESSION=0 (L8 satisfied), adr-review-integrity exit 0, done-ac-ticked exit 0, audit-placeholder exit 0, ticket-index-order exit 0, session stamp order/future exit 0. Residuals (non-blocking, recorded): pre-existing full-lint red baseline of 104 problems (not this diff); reports-only session-coverage probe (6 TKT-399 commits); no live-session gateway re-drive (no credentials/infra) — fix proven by hermetic fetch-stub specs + grade A review; TKT-398 backend untouched. |
 
 ## Files touched (TKT-399)
 
