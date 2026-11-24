@@ -62,6 +62,22 @@ const EXPIRED: BookingListEntry = {
   status: 'EXPIRED',
 };
 
+const PENDING: BookingListEntry = {
+  id: 'pending-1',
+  providerDisplayName: 'Pending Provider',
+  serviceLabel: 'Math Tutoring',
+  slotStartUtc: '2099-03-01T10:00:00Z',
+  slotEndUtc: '2099-03-01T11:00:00Z',
+  status: 'PENDING',
+};
+
+const HELD: BookingListEntry = {
+  ...FUTURE,
+  id: 'held-1',
+  providerDisplayName: 'Held Provider',
+  status: 'HELD',
+};
+
 beforeEach(() => {
   mockListBookings.mockReset();
 });
@@ -156,5 +172,46 @@ describe('TKT-307 — bookings list page', () => {
     const badges = container.querySelectorAll('.bg-violet-50');
     expect(badges).toHaveLength(1);
     expect(badges[0]?.textContent).toBe('Career Coaching');
+  });
+
+  it('renders the Continue to payment button only for PENDING entries', async () => {
+    mockListBookings.mockResolvedValue([
+      PENDING,
+      HELD,
+      FUTURE,
+      CANCELLED,
+      EXPIRED,
+    ]);
+    render(<BookingsPage />);
+
+    const buttons = await screen.findAllByRole('link', {
+      name: 'Continue to payment',
+    });
+    // HELD maps to the same "Pending" chip but is payment-in-flight, so it
+    // must NEVER render the action; neither may any terminal status.
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]?.getAttribute('href')).toBe(
+      '/bookings/pending-1/checkout',
+    );
+  });
+
+  it('Continue to payment is keyboard reachable with its name from visible text', async () => {
+    mockListBookings.mockResolvedValue([PENDING, HELD]);
+    render(<BookingsPage />);
+
+    const link = await screen.findByRole('link', {
+      name: 'Continue to payment',
+    });
+    expect(link.tagName).toBe('A');
+    expect(link.getAttribute('href')).toBe('/bookings/pending-1/checkout');
+    expect(link.textContent).toBe('Continue to payment');
+    // Native control: no tabIndex=-1, no drifting aria-label.
+    expect(link.getAttribute('tabindex')).toBeNull();
+    expect(link.getAttribute('aria-label')).toBeNull();
+    // Both entries show the Pending chip; only the PENDING one has the link.
+    expect(screen.getAllByText('Pending')).toHaveLength(2);
+    expect(
+      screen.getAllByRole('link', { name: 'Continue to payment' }),
+    ).toHaveLength(1);
   });
 });

@@ -319,6 +319,18 @@ export default function BookingsPage() {
                     <span className="text-xs text-text-muted dark:text-slate-400">
                       {formatTimeRange(entry)}
                     </span>
+                    {/* TKT-307c: pay-to-advance action. Rendered ONLY for the
+                        raw PENDING wire status — HELD/CONFIRMED/CANCELLED/
+                        EXPIRED/unmapped never see it. Native Link keeps it
+                        keyboard reachable with an accessible name from text. */}
+                    {entry.status === 'PENDING' ? (
+                      <Link
+                        href={`/bookings/${encodeURIComponent(entry.id)}/checkout`}
+                        className="mt-1 rounded-[8px] bg-primary px-3 py-1.5 text-xs font-medium text-white no-underline transition-colors duration-150 hover:bg-primary-hover"
+                      >
+                        Continue to payment
+                      </Link>
+                    ) : null}
                   </div>
                 </article>
               );
