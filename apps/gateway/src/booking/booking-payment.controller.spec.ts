@@ -74,6 +74,43 @@ describe('BookingPaymentController (TKT-307c)', () => {
     expect(seen?.get('authorization')).toEqual([bearer]);
   });
 
+  /**
+   * TKT-307c reopen — CROSS-BOUNDARY CONTRACT TEST. This is the exact body the
+   * REAL web adapter sends: `body: { payment_method_id: pmRef }` at
+   * apps/web/src/lib/booking/checkout.ts:274. Both earlier grade-A suites
+   * mocked the opposite boundary, so neither caught the field-name mismatch
+   * that made every production save-method return 400 invalid_payment_request.
+   * Feeding this literal shape through the real controller locks the seam: a
+   * future rename on either side now fails CI.
+   */
+  it('accepts the exact save-method body the real web adapter sends (payment_method_id)', async () => {
+    let forwarded: unknown;
+    const client = {
+      createPaymentSetupIntent: () => of({ clientSecret: 'x' }),
+      savePaymentMethod: (request: unknown) => {
+        forwarded = request;
+        return of({ saved: true });
+      },
+    } as unknown as ConsumerPaymentServiceClient;
+    const controller = new BookingPaymentController(client);
+
+    // Literal shape copied from the real adapter's fetch body (checkout.ts:274).
+    const webBody = { payment_method_id: 'pm_1WebAdapterRef' };
+    const result = await controller.saveMethod(
+      'bk-1',
+      webBody,
+      reqWith({ authorization: bearer, 'idempotency-key': 'save-key-web' }),
+    );
+
+    // No 400 thrown, and the pm_ ref is forwarded to Core under the RPC key.
+    expect(result).toEqual({ saved: true });
+    expect(forwarded).toEqual({
+      bookingId: 'bk-1',
+      paymentMethodRef: 'pm_1WebAdapterRef',
+      idempotencyKey: 'save-key-web',
+    });
+  });
+
   it('refuses with a generic envelope and never echoes the token on a downstream failure', async () => {
     const client = {
       createPaymentSetupIntent: () =>

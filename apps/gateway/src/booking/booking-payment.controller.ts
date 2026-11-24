@@ -110,7 +110,14 @@ export class BookingPaymentController {
     @Request() req: { headers?: HeaderBag },
   ) {
     const idempotencyKey = header(req, 'idempotency-key');
-    const rawRef = body?.['payment_method_ref'] ?? body?.['paymentMethodRef'];
+    // Canonical key is `payment_method_id` (what the real web adapter sends at
+    // apps/web/src/lib/booking/checkout.ts:274, and Stripe/FA-lane naming).
+    // The two legacy keys stay accepted so no existing client breaks: the
+    // cross-boundary contract spec pins every accepted shape (TKT-307c reopen).
+    const rawRef =
+      body?.['payment_method_id'] ??
+      body?.['payment_method_ref'] ??
+      body?.['paymentMethodRef'];
     const paymentMethodRef = typeof rawRef === 'string' ? rawRef : '';
     if (!bookingId || !idempotencyKey || !paymentMethodRef) {
       throw new HttpException(
