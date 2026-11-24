@@ -315,8 +315,8 @@ gofmt -l apps/core/internal/server/enrollment_wiring_channel_test.go  → flagge
 | apps/core/internal/server/enrollment_wiring_channel_test.go | 2026-11-25 | a6f15039e512caab9e0e9df47b8321d09c8e2534 |
 | apps/core/internal/server/independent_login_test.go | 2026-11-25 | a6f15039e512caab9e0e9df47b8321d09c8e2534 |
 | apps/core/internal/server/tenant_identity_email_shafirst_test.go | 2026-11-25 | a6f15039e512caab9e0e9df47b8321d09c8e2534 |
-| docs/tickets/TKT-347a-write-bind.md | 2026-11-25 | (pending doc-evidence commit) |
-| docs/sessions/2026-11-25.md | 2026-11-25 | (pending doc-evidence commit) |
+| docs/tickets/TKT-347a-write-bind.md | 2026-11-25 | ba248e85f2cb8c259c817db3dc959473a01b2793 (evidence); SHA-text fixup in the follow-up doc commit |
+| docs/sessions/2026-11-25.md | 2026-11-25 | ba248e85f2cb8c259c817db3dc959473a01b2793 (evidence); SHA-text fixup in the follow-up doc commit |
 
 ## Risks / open questions
 
