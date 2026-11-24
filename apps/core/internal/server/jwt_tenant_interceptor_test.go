@@ -429,17 +429,20 @@ func TestEnforcedSetCoversSearchService(t *testing.T) {
 
 func TestEnforcedSetCoversEachService(t *testing.T) {
 	set := NewAvailabilityBookingSearchEnforcedMethodSet()
-	// 20, not 19: ADR-040 D1 (TKT-331b) removed SubmitEvidence
+	// 22, not 19: ADR-040 D1 (TKT-331b) removed SubmitEvidence
 	// from the enforced set — it is anonymous and takes the
 	// x-tenant-id branch instead. TKT-331j then added the two
-	// authenticated wave-2 profile RPCs (Get/SaveProviderProfile).
-	require.Len(t, set, 20)
+	// authenticated wave-2 profile RPCs (Get/SaveProviderProfile),
+	// and TKT-307c added the two C-side consumer payment RPCs.
+	require.Len(t, set, 22)
 
 	mustContain := []string{
 		availv1.AvailabilityService_QuerySlots_FullMethodName,
 		bookingv1.BookingJourneyService_CreateBooking_FullMethodName,
 		bookingv1.BookingJourneyService_GetBooking_FullMethodName,
 		bookingv1.BookingJourneyService_ListBookings_FullMethodName,
+		bookingv1.ConsumerPaymentService_CreatePaymentSetupIntent_FullMethodName,
+		bookingv1.ConsumerPaymentService_SavePaymentMethod_FullMethodName,
 		bookingv1.BookingJourneyService_ConfirmBooking_FullMethodName,
 		bookingv1.BookingJourneyService_RejectBooking_FullMethodName,
 		bookingv1.BookingJourneyService_CancelBooking_FullMethodName,

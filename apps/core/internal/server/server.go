@@ -1830,6 +1830,26 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			NewBookingGRPCServerWithSeams(sagaSvc, readSvc, identity, auditSink, tenantDir, adaptWorkflowClient(deps.WorkflowClient)),
 		)
 		log.Info("server: booking journey service registered with Temporal workflow client")
+
+		// TKT-307c: C-side consumer card-collection RPCs. Same identity and
+		// tenant seams as the booking read path; the live credentialing port
+		// is the platform leg already wired onto journeySvc. Fake mode is an
+		// explicit opt-in and is refused in production at construction; no
+		// adapter means the service stays unregistered (UNIMPLEMENTED), never
+		// a silently empty success.
+		consumerPaymentSrv, cpErr := NewConsumerPaymentGRPCServer(ConsumerPaymentConfig{
+			Identity:  identity,
+			TenantDir: tenantDir,
+			Read:      readSvc,
+			Backend:   consumerPaymentBackendFromEnv(),
+			Port:      journeySvc.Payment,
+		})
+		if cpErr != nil {
+			log.Warn("server: consumer payment path refused; C-side checkout stays fail-closed", zap.Error(cpErr))
+		} else {
+			bookingv1.RegisterConsumerPaymentServiceServer(grpcServer, consumerPaymentSrv)
+			log.Info("server: consumer payment service registered")
+		}
 	}
 
 	// TKT-368a — the real onboarding execution substrate. The namespace is

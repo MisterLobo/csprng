@@ -176,7 +176,12 @@ func NewAvailabilityBookingSearchEnforcedMethodSet() map[string]struct{} {
 		bookingv1.BookingJourneyService_GetBooking_FullMethodName:    {},
 		// TKT-307a: ListBookings joins the enforced set so the tenant
 		// context its handler resolves is actually populated in prod.
-		bookingv1.BookingJourneyService_ListBookings_FullMethodName:                 {},
+		bookingv1.BookingJourneyService_ListBookings_FullMethodName: {},
+		// TKT-307c: the C-side card-collection RPCs read their tenant and
+		// consumer identity from the validated claims this interceptor
+		// injects — they must be enforced or every call fails closed.
+		bookingv1.ConsumerPaymentService_CreatePaymentSetupIntent_FullMethodName:    {},
+		bookingv1.ConsumerPaymentService_SavePaymentMethod_FullMethodName:           {},
 		bookingv1.BookingJourneyService_ConfirmBooking_FullMethodName:               {},
 		bookingv1.BookingJourneyService_RejectBooking_FullMethodName:                {},
 		bookingv1.BookingJourneyService_CancelBooking_FullMethodName:                {},
