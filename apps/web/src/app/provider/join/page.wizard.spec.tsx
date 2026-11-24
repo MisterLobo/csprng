@@ -496,6 +496,29 @@ test('enrolls before acceptInvite', async () => {
   );
 });
 
+test('echoes the captured redemption token as invite_token on both enroll legs', async () => {
+  await driveToSetPassword();
+
+  await waitFor(() => expect(mockEnrollRequests).toHaveLength(2));
+  // TKT-396: Core verifies the signed provider capability only when the
+  // browser echoes it on BOTH legs; `redemptionToken` is the in-memory
+  // value captured from the SubmitEvidence response.
+  expect(mockEnrollRequests[0]?.body['invite_token']).toBe('redemption-tok-1');
+  expect(mockEnrollRequests[1]?.body['invite_token']).toBe('redemption-tok-1');
+  expect(
+    Object.prototype.hasOwnProperty.call(
+      mockEnrollRequests[0]?.body ?? {},
+      'invite_token',
+    ),
+  ).toBe(true);
+  expect(
+    Object.prototype.hasOwnProperty.call(
+      mockEnrollRequests[1]?.body ?? {},
+      'invite_token',
+    ),
+  ).toBe(true);
+});
+
 test('does not call acceptInvite when enroll fails', async () => {
   mockEnrollStartStatus = 500;
   await driveToSetPassword();

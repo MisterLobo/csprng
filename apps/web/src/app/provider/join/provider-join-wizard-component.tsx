@@ -389,9 +389,14 @@ export function ProviderJoinWizardComponent() {
       // TKT-335: no audience is sent — the principal role is derived
       // server-side from the tenant-local membership row Core writes;
       // a client-presented audience hint is never trusted.
+      // TKT-396: echo the captured capability on BOTH enroll legs so Core
+      // can verify it and reuse the auto-release user id. `token` is the
+      // in-memory redemption token (SubmitEvidence response or `?token=`,
+      // stripped from the URL); it is never logged or persisted anew.
       const startResult = await authApi.authEnrollStart(
         ceremonyEmail,
         registrationRequest,
+        token,
       );
 
       const finishResult = finishOpaqueRegistration(
@@ -406,6 +411,7 @@ export function ProviderJoinWizardComponent() {
       const enrollFinish = await authApi.authEnrollFinish(
         ceremonyEmail,
         finishResult.registrationRecord,
+        token,
       );
 
       // TKT-331p: stage the post-accept wrapped-keys provisioning inputs

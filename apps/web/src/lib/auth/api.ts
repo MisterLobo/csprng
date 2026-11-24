@@ -438,25 +438,42 @@ export const authApi = {
     });
   },
 
-  /** Enroll step 1: start OPAQUE registration. */
+  /**
+   * Enroll step 1: start OPAQUE registration.
+   *
+   * TKT-396: `inviteToken` is the server-signed provider capability the
+   * wizard captured from SubmitEvidence. It is echoed opaquely on BOTH
+   * enroll legs (the gateway DTO binds `invite_token` on each) and omitted
+   * entirely for legacy callers such as `/auth/register`.
+   */
   async authEnrollStart(
     sub: string,
     registrationRequest: string,
+    inviteToken?: string,
   ): Promise<{ registration_response: string }> {
     return request<{ registration_response: string }>('/auth/enroll', {
       method: 'POST',
-      body: { sub, registration_request: registrationRequest },
+      body: {
+        sub,
+        registration_request: registrationRequest,
+        ...(inviteToken === undefined ? {} : { invite_token: inviteToken }),
+      },
     });
   },
 
-  /** Enroll step 2: finish OPAQUE registration. */
+  /** Enroll step 2: finish OPAQUE registration (TKT-396: capability echo). */
   async authEnrollFinish(
     sub: string,
     registrationUpload: string,
+    inviteToken?: string,
   ): Promise<EnrollFinishResponse> {
     return request<EnrollFinishResponse>('/auth/enroll', {
       method: 'POST',
-      body: { sub, registration_upload: registrationUpload },
+      body: {
+        sub,
+        registration_upload: registrationUpload,
+        ...(inviteToken === undefined ? {} : { invite_token: inviteToken }),
+      },
     });
   },
 
