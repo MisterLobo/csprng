@@ -254,6 +254,13 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-11-24 | APPLIED P5-R2 (BLOCKER 2) — AC6's `gofmt -l` sub-check now asserts emptiness with `test -z "$UG"` after printing the listing, instead of asserting "exit 0 and prints nothing" | `gofmt -l` exits 0 whether or not it lists files, so the old bar passed with unformatted code: measured, `printf '%s\n' "$PSET" \| xargs -r gofmt -l` printed `tmp/tkt401-pass5/unformatted.go` and still exited 0. The sub-check now captures `UG=$(printf '%s\n' "$PSET" \| xargs -r gofmt -l)`, prints `AC6 gofmt -l output:` plus `$UG` as the evidence line, then runs `test -z "$UG"`, which is non-zero whenever anything is listed and aborts the bar under the global `set -euo pipefail`. Executed controls: a clean temp `.go` file → guard exit 0 (negative control PASS); a deliberately unformatted temp `.go` file → listing printed and guard exit 1 (positive control PASS); one clean plus one unformatted path → exit 1 (mixed control PASS). | Rejected: asserting the command's exit status (cannot fail); `gofmt -d` (same blind spot — exit 0 while printing a diff); editing a real test file to build the control (temp copies only, in a shared tree). |
 | 2026-11-24 | APPLIED P5-F1–F5 — AC2 pins a per-fixture reason/cause pair inside an executed loop; AC2 and AC5 prose "for each" loops became executed loops; the boundary table and fix bullet reuse the existing `authLogInfo`; the `enrollment_wiring.go` citation is corrected; AC1c's drop-and-add bound is disclosed in `## Risks / open questions` | F1: AC2's executable grep accepted any `reason_code=[a-z_]+` while the pinned classes lived only in prose, so a right code with the wrong class passed — the loop now pins `auth_claim_denied`/`role_denied`, `validation_failed`/`invalid_request`, `backend_outage`/`grpc_downstream_unavailable`, `success`/`ok`, and the validation and success classes are pinned in `## Implementation details` so the bars have a stated producer. F2: AC1c was executable while AC2/AC5 still described loops in prose; both are executed now, and AC5's inner per-name guard `test "$(printf '%s\n' "$FAILED" \| grep -cFx "$B" \|\| true)" -eq 1` is byte-identical inside the new `for B in …; do …; done`. F3: `authLogInfo` already exists at `apps/core/internal/server/handlers.go:261` (byte-verified: `func authLogInfo` at :261, `func authLogWarn` at :268), so the boundary table and the `## Reproduction` fix bullet instruct reuse, not a new info path. F4: the citation is `:66-130`; byte check shows `enrollmentDefaultSlug` at :71, `isProductionEnv` at :81, `resolveAppSlug` at :116 with its body closing at :129 and :130 blank, so the ticket cites the region and names `resolveAppSlug` at :116 rather than asserting a false end line. F5: the chosen option is the disclosed bound — an executable drop guard needs either the hand-built 51-token literal that P1-R4 removed or per-group floors a same-group swap still passes — recorded as Risks item 7 with its residual mitigation (AC1b/AC1d/AC1e still classify and cover the token; R1 still makes a missed qualifying path review-blocking). Executed controls: AC2 loop guard body on synthetic captures → all four pinned pairs pass; wrong class `membership_denied` exit 1; generic class `other` exit 1 (the old prose bar would have passed); missing fixture func exit 1. AC5 guards re-run on synthetic captures → exactly four FAIL names exit 0 with `AC5_GUARDS_REACHED_END`; three names exit 1; five names exit 1. | Rejected: leaving pinned classes in prose (the F1 defect); a second prose loop (F2); "add a nil-safe info path" (F3 — duplicates `authLogInfo`); the stale `:66-126` citation (F4); a partial executable drop guard presented as complete (F5). |
 | 2026-11-25 | **PASS-6 promotion pre-flight: both halves ACCEPT at one HEAD `d97b8aa041f252c9f159f9186b6b012f6e596f5a` (technical implementation-details A− above floor, lifecycle clean); `draft → open` with README index mirror in this same change.** | Six capped passes were used (P1 dual HOLD → P2 lifecycle ACCEPT/technical HOLD → P3 dual HOLD → P4 lifecycle ACCEPT/technical HOLD → P5 technical HOLD with 2 blockers → P6 both ACCEPT). Both final lanes re-executed all 18 AC bars at HEAD `d97b8aa04`: every RED is solely absent deliverable, every GREEN is a legitimate negative/regression guard; AC3 mask-first and AC6 `test -z` fixes verified with controls, AC8 Audit-body extraction cannot self-tick, AC4a/AC9a commit-scoped guards isolate foreign lanes. The lifecycle lane's advisory `gate-decision-log-table` findings at `:230/:232/:251/:252` are documented false positives (gate splits `\|` inside inline code spans; canonical doc-integrity reports REGRESSION=0 with no TKT-401 finding) and predate this ACCEPT — no ticket edit. Per standing auto-promotion the flip needs no separate instruction; the user's "begin 401" is the implementation dispatch. | **Promote without the loop** (rejected: standing pre-flight directive). **Promote on one half's ACCEPT** (rejected: dual halves at one HEAD). **Tick ACs at promotion** (rejected: close gates on the built slice). |
+| 2026-11-25 | Implementer classification: 51 pinned tokens in-scope, 29 enumerated registered handlers excluded, 80 tokens total | `--enumerate` derives tokens from every `Register.*Server` call in `server.go` cross-checked against `rpc` declarations in root `proto/csprng/**/*.proto`, `proto/grpc/health/v1/health.proto` and `apps/core/proto/.../consumer_payment.proto`, plus 11 verified Core-side boundary symbols (the other four of the 15-token Payments group are registered RPCs). Exclusions are the quiet infrastructure, wrapped-key, passport, pending-admin, admin-config and embedding-storage handlers named in the Scope. One dated decision row is the classification contract; no token is dropped and no qualifying token was found beyond the 51. | Inventing a hand-built 51-token literal (rejected: P1-R4 removed it, and it drifts from the tables); logging excluded infrastructure handlers (rejected: not critical, hot or failure-prone). |
+| 2026-11-25 | Shared emitter in new `apps/core/internal/coreexit` with a getter hook to the existing `server.log` | The 11 named Core-side payment and booking boundary exits live in `internal/payments`, `internal/journey` and `internal/booking`, which cannot import `internal/server` (import cycle) and own no logger. The shared package holds only a getter function set by `init()` in `critical_path_logging.go`; it creates no logger instance, no configuration, no env accessor and no second info helper. `--cover` therefore accepts either `logCoreExit("rpc"` or `coreexit.LogCoreExit("rpc"` as the literal call at the named file. No domain logic, Stripe SDK call or composition-root registration was changed. | A second `*zap.Logger` in each domain package (rejected: new global logger and divergent config); moving boundary logging to unrelated server call sites (rejected: several boundary tokens have no server call site and the ticket pins the named boundary files); editing domain internals beyond the single exit call (rejected: byte-identical domain requirement). |
+| 2026-11-25 | `logCoreExit(rpc, reason, cause, status, fields...)` — rpc first, no `ctx` parameter | The pinned `--cover` contract greps for the literal `logCoreExit("rpc"`, which requires the rpc token to be the first argument. The helper renders only the fields it receives, so a context parameter would be unused dead weight. Success routes to the existing nil-safe Info path and refusals/outages to the existing nil-safe Warn path through the single emitter; no second info helper is introduced. Error prose is classified by `coreCauseFromError`/`coreStatusFromError` into closed tokens and never forwarded. | A ctx-first signature matching the prose fix bullet (rejected: breaks the executable cover contract and adds an unused parameter); passing raw error prose as a field (rejected: R3 and AC3). |
+| 2026-11-25 | Six fixtures use the pinned fake sentinels and print captured fields via `t.Log`; AC3 mask-first bar left byte-identical | The four representative fixtures assert a pinned reason/cause pair and exactly one record; the sensitive fixture drives real consumer-payment exits plus the closed-field seam with every pinned sentinel (bearer, email, display name, subject UUID, PAN, idem key, Stripe refs and secrets) and asserts zero raw values with at least one `fingerprint=`. `authz.TokenFingerprint` is the only identity field producer. The AC3 mask of `fingerprint=` and `ts`/`time`/`timestamp` was NOT weakened — masking happens before the sensitive scan, so a random hex digit run cannot trip the numeric guard. | Weakening the mask to make the scan simpler (rejected: pass-5 BLOCKER fix and random-failure regression); logging raw request structs to make the fixture "more real" (rejected: R3 and AC3). |
+| 2026-11-25 | Wire and behavior byte-frozen; exactly one classified record per terminal exit | No error value, gRPC status, refusal message, response field, proto, schema or env var was changed. Where `consumerCaller` already logs the failing predicate, the public method deliberately does not log a second record for the same exit. The wire fixture pins `codes.PermissionDenied` plus the unchanged `consumerPaymentRefusal` message. | A second generic refusal record at the handler wrapper (rejected: violates one-record-per-exit); adding a reason field to the response (rejected: R4 wire drift). |
+| 2026-11-25 | Interleaved foreign hunks staged by hand-built patches; accidental formatting restored | `pipeline_wiring.go` and `credentialing_port.go` carried uncommitted foreign hunks from other lanes. Only this ticket's hunks were staged with `git apply --cached` patches, verified free of the foreign `authLogWarn` diagnostics and `fmt.Printf` PII print. A broad `gofmt -w` inadvertently reformatted 14 untouched files; each was verified as `gofmt(HEAD) == working tree` and restored byte-for-byte from HEAD before staging. No blanket add, stash, restore, push or history rewrite was used. | Staging whole files (rejected: would sweep another lane's work); reverting the foreign hunks (rejected: destroys another lane's work). |
+| 2026-11-25 | Implementer-stage verification complete; AC8 left for the independent lead | AC1a–AC9b were executed exactly as written: AC1a ENUM=80, AC1b CLS=80, AC1c 51/51 pinned, AC1d IN_SCOPE=51 COVERED=51, AC1e MISSING=0, AC1f `exclusions-summary 29`, AC2 four pinned reason/cause pairs, AC3 zero sensitive hits with 20 fingerprints, AC4a/AC9a 31 TKT-401 files with zero frozen hits, AC4b PASS, AC5 exactly the four disclosed FAILs, AC6 build/vet 0 + empty gofmt + NEW=0, AC7a-c PASS, AC9b 849 added lines with zero env accessors. AC8 is lead-owned and stays RED until a non-author lead files the A-floor review row. | Filing the review row myself (rejected: independence requirement); ticking ACs before QA (rejected: close gates run on the built slice). |
 
 ## Acceptance criteria
 
@@ -306,7 +313,38 @@ node scripts/gate-session-stamp-order.mjs                    → exit 0, TOTAL: 
 node scripts/gate-session-stamp-future.mjs                   → exit 0, TOTALS AHEAD=0 COMPARABLE=2666 EXEMPT_EST=0 EXEMPT_OTHER_OFFSET=1; VERDICT: PASS (run at cut)
 ```
 
-Post-build verification owed from the implementing lane: AC1 `--enumerate`/`--classify`/`--cover` captures; AC2–AC4 named test captures with `^--- PASS:` counts; AC5 full-suite capture with the baseline diff; AC6–AC9 gate outputs; coverage via `go test ./internal/server -coverprofile=coverage.out` and `go tool cover -func=coverage.out`.
+Post-build evidence from the implementing lane (all bars executed from the repo root under `bash -c 'set -euo pipefail'`, at commit `1f7f74b739597fe6aacd34f038142106911aca8a`; captures in gitignored `tmp/`):
+
+```
+AC1a  bash apps/core/scripts/check-critical-path-logging.sh --enumerate   → exit 0, ENUM=80
+AC1b  ... --classify                                                     → exit 0, CLS=80 (= ENUM)
+AC1c  51 pinned tokens extracted, each exactly once as in-scope          → exit 0, tokens=51
+AC1d  ... --cover                                                        → exit 0, IN_SCOPE=51 COVERED=51
+AC1e  test -s tmp/tkt401-cover.txt; MISSING=0                             → exit 0
+AC1f  grep -qE '^exclusions-summary [0-9]+'                               → exit 0, 'exclusions-summary 29 ...'
+AC2   four named fixtures, pinned reason/cause pairs                     → exit 0, four '--- PASS: <name> (0.00s)', 1 each
+      auth_claim_denied/role_denied, validation_failed/invalid_request,
+      backend_outage/grpc_downstream_unavailable, success/ok
+AC3   TestCriticalPathLogsCarryNoSensitiveValues                         → exit 0, one PASS line, mask-first hits=0, fingerprint=20
+AC4a  TKT-401 file set = 31 paths, zero frozen-prefix hits               → exit 0
+AC4b  TestCriticalPathWireEnvelopeUnchanged                              → exit 0, one PASS line, codes.PermissionDenied present
+AC5   go test ./internal/server -count=1 (|| true for expected RC=1)     → exit 0, FAIL_COUNT=4, exactly:
+      TestComposedSearchDenialWritesOneDenyPathAuditRecord
+      TestComposedSearchWritesAuditRow
+      TestMintReadsResolvedIDMembershipsDigest
+      TestNewJourneyServiceSettleTargetsServiceStore
+AC6   (cd apps/core && go build ./... && go vet ./...)                    → exit 0
+      gofmt -l over 26 committed .go paths                               → empty output, test -z exit 0
+      bash scripts/gate-go-deprecated.sh                                 → exit 0, FINDINGS=1 BASELINE=3 NEW=0, VERDICT PASS
+AC7a  node scripts/gate-doc-integrity.mjs                                → exit 0, REGRESSION=0 HISTORICAL-DISCLOSED=302 PLACEHOLDER=1 UNDATED=1
+AC7b  node scripts/gate-session-stamp-order.mjs                          → exit 0, 2683 stamps / 83 files / 0 violations
+AC7c  node scripts/gate-session-stamp-future.mjs                         → exit 0, AHEAD=0 COMPARABLE=2682
+AC8   lead-owned review row                                              → RED at implementer stage (grade_rows=0); pending independent A-floor review
+AC9a  TKT-401 file set = 31 paths, zero schema/proto/wire/gateway hits   → exit 0
+AC9b  849 added apps/core lines, 0 os.Getenv/os.LookupEnv/envconfig.     → exit 0
+```
+
+Coverage and static instruments were re-run on the landed slice: `go build ./...` and `go vet ./...` exit 0; the migration policy is not engaged (no schema/model/migration file touched); the four AC5 FAILs are pre-existing and unchanged. QA-owned coverage (`go test -coverprofile` / `go tool cover -func`) and the A-floor code review remain with `backend-testing`/`backend-qa`/`backend-lead`.
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
@@ -319,7 +357,34 @@ Rows are filed by the testing/QA agents and the team lead as gates complete; the
 
 | File | Date | Commit |
 | ---- | ---- | ------ |
-| <path> | <YYYY-MM-DD> | <short SHA> |
+| apps/core/internal/coreexit/coreexit.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/server/critical_path_logging.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/server/critical_path_logging_test.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/server/consumer_payment_grpc.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/server/auth_grpc.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/server/auth_grpc_join_ticket.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/server/availability_grpc.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/server/booking_grpc.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/server/enrollment_wiring.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/server/journey_grpc.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/server/pending_admin_invite_grpc.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/server/pipeline_wiring.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/server/provider_grpc.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/server/semantic_retrieval_grpc.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/server/stripe_wiring.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/server/webhooks_grpc.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/providerjourney/evidence.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/providerjourney/intake.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/providerjourney/accept_redemption.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/providerjourney/service.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/payments/credentialing_port.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/payments/stripe_adapter.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/payments/subscription_port.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/journey/plan_confirm_saas.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/journey/payment_capture_finalize.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/internal/booking/payment.go | 2026-11-25 | 1f7f74b7 |
+| apps/core/scripts/check-critical-path-logging.sh | 2026-11-25 | 1f7f74b7 |
+| docs/tickets/TKT-401-core-path-logging.md | 2026-11-25 | (this evidence commit) |
 
 Planned landing paths (filled at landing time, not at cut): `docs/tickets/TKT-401-core-path-logging.md`, `docs/tickets/README.md`, `apps/core/internal/server/critical_path_logging.go`, `apps/core/internal/server/critical_path_logging_test.go`, the 51 classified handler and payment-boundary files under `apps/core/internal/server/`, `apps/core/internal/payments/`, `apps/core/internal/journey/` and `apps/core/internal/booking/`, and `apps/core/scripts/check-critical-path-logging.sh`. No path outside this list may land under `Refs: TKT-401`; any additional path needs a dated decision-log row first.
 
