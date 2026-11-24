@@ -27,7 +27,7 @@ use tracing::{info, warn};
 
 use crate::auth::opaque::{AuthError, LoginAttemptId, SetupLoadError, SignalSuite, VerifierStore};
 use crate::auth::openbao::{ASSERTION_TRANSIT_MOUNT, OpenBaoReadClient};
-use crate::auth::records::CoreRecordClient;
+use crate::auth::records::{CoreRecordClient, invite_token_from_request};
 use crate::grpc::signal::{
     FinishLoginRequest, FinishLoginResponse, FinishRegistrationRequest, FinishRegistrationResponse,
     GetPublicInfoRequest, GetPublicInfoResponse, StartLoginRequest, StartLoginResponse,
@@ -138,6 +138,14 @@ impl OpaqueAuthService {
     /// Test constructor: always local, never reads the environment.
     #[cfg(test)]
     pub(crate) fn for_tests() -> Self {
+        Self::for_tests_with_records(None)
+    }
+
+    /// Test constructor with an injectable narrow record client. `Some`
+    /// drives enrollment through Core (the relay path); `None` keeps the
+    /// local spike store. Never reads the environment.
+    #[cfg(test)]
+    pub(crate) fn for_tests_with_records(records: Option<CoreRecordClient>) -> Self {
         // Fixed 32-byte test vector (same bytes as the
         // `export_success_wires_deterministic_key` unit's key): a held test
         // issuer gated through the SAME construction seam production uses
@@ -155,7 +163,7 @@ impl OpaqueAuthService {
             issuer: Arc::new(Mutex::new(AssertionIssuer::from_key_str(
                 TEST_ISSUER_KEY_HEX,
             ))),
-            records: None,
+            records,
             openbao: None,
             login_subs: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -248,6 +256,10 @@ impl OpaqueAuthProto for OpaqueAuthService {
         request: Request<FinishRegistrationRequest>,
     ) -> Result<Response<FinishRegistrationResponse>, Status> {
         self.enrollment_allowed()?;
+        // Pure relay: capture the opaque metadata value before consuming the
+        // Request. No verification, interpretation or logging in Signal —
+        // Core owns the token-presence branch and all verification.
+        let invite_token = invite_token_from_request(&request);
         let req = request.into_inner();
         if let Some(records) = &self.records {
             // A-narrow: remote-configured insertion through Core (`public.opaque_records`).
@@ -256,7 +268,9 @@ impl OpaqueAuthProto for OpaqueAuthService {
             let record_bytes = ServerRegistration::<SignalSuite>::finish(upload)
                 .serialize()
                 .to_vec();
-            records.put_record(&req.sub, record_bytes).await?;
+            records
+                .put_record(&req.sub, record_bytes, invite_token.as_ref())
+                .await?;
         } else {
             self.store
                 .lock()
@@ -443,6 +457,84 @@ mod tests {
                 .into_inner()
                 .assertion
         }
+    }
+
+    /// Service-level relay fixture: a valid OPAQUE registration upload
+    /// carrying an incoming `x-invite-token` must reach the fake Core
+    /// byte-identically. Signal never parses, validates or logs the value.
+    #[tokio::test]
+    async fn finish_registration_relays_invite_token_to_core_verbatim() {
+        const TOKEN: &str = "signed.service/token+value:xyz789==";
+        let (endpoint, core, server) =
+            crate::auth::records::test_support::spawn_capturing_core().await;
+        let svc =
+            OpaqueAuthService::for_tests_with_records(Some(CoreRecordClient::for_tests(endpoint)));
+
+        let logs = crate::auth::records::test_support::LogCapture::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(logs.clone())
+            .with_ansi(false)
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+
+        // Drive a real OPAQUE registration (start + finish) through the RPC
+        // handlers, attaching the opaque metadata to the finish request
+        // exactly as the gateway presents it.
+        let mut rng = OsRng;
+        let sub = "sub_service_relay";
+        let credential = b"service relay credential";
+        let start = ClientRegistration::<SignalSuite>::start(&mut rng, credential).unwrap();
+        let start_resp = svc
+            .start_registration(Request::new(StartRegistrationRequest {
+                sub: sub.to_string(),
+                registration_request: start.message.serialize().to_vec(),
+            }))
+            .await
+            .expect("start_registration succeeds")
+            .into_inner();
+        let finish = start
+            .state
+            .finish(
+                &mut rng,
+                credential,
+                RegistrationResponse::deserialize(&start_resp.registration_response).unwrap(),
+                ClientRegistrationFinishParameters::new(
+                    Identifiers::default(),
+                    Some(&client_ksf_memory_constrained().expect("valid mirrored KSF params")),
+                ),
+            )
+            .unwrap();
+        let mut finish_req = Request::new(FinishRegistrationRequest {
+            sub: sub.to_string(),
+            registration_upload: finish.message.serialize().to_vec(),
+        });
+        finish_req.metadata_mut().insert(
+            crate::auth::records::INVITE_TOKEN_KEY,
+            TOKEN.parse().expect("fixture header"),
+        );
+        svc.finish_registration(finish_req)
+            .await
+            .expect("finish_registration succeeds");
+        drop(guard);
+        server.abort();
+
+        let puts = core.puts.lock().expect("capture lock");
+        assert_eq!(puts.len(), 1, "exactly one PutRecord reached Core");
+        let relayed = puts[0]
+            .metadata
+            .get(crate::auth::records::INVITE_TOKEN_KEY)
+            .expect("x-invite-token attached on outgoing PutRecord");
+        assert_eq!(
+            relayed.as_bytes(),
+            TOKEN.as_bytes(),
+            "byte-identical relay through finish_registration"
+        );
+        assert_eq!(puts[0].sub, sub);
+        assert!(!puts[0].record.is_empty(), "real OPAQUE record uploaded");
+
+        let captured = logs.0.lock().expect("log lock");
+        let text = String::from_utf8_lossy(&captured);
+        assert!(!text.contains(TOKEN), "Signal must not log the token value");
     }
 
     #[tokio::test]
