@@ -1496,6 +1496,14 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 					if present, rerr := rows.VerifyAutoReleaseRows(ctx, ch, cap.UserID, cap.ProviderID, cap.MembershipRole); rerr == nil && present {
 						if writer, wok := deps.TenantIdent.(TenantIdentOnlyWriter); wok {
 							tenantUserID = cap.UserID
+							// The OrgProvider branch deliberately leaves role ZERO
+							// (the invite row owns it), but a verified capability's
+							// membership role is server-side already: VerifyCapability
+							// and VerifyAutoReleaseRows both enforce valid +
+							// provider-side. The production ident-only writer validates
+							// req.Role, so the ceremony must carry this role. The
+							// outcome role is still read back from the stored grant.
+							role = Role(cap.MembershipRole)
 							capabilityAdopted = true
 							identOnlyWriter = writer
 						}

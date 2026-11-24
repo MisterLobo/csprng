@@ -417,3 +417,72 @@ func TestEnrollmentRejectsMissingAutoReleaseRows(t *testing.T) {
 	_, lookErr := h.ident.LookupIdentityByUserID(h.ctx, ch, userID)
 	require.Error(t, lookErr, "no ident row written for a missing provider")
 }
+
+// productionShapeIdentOnlyWriter mirrors the production Bun store's
+// top-of-method role gate on the capability path. It records every
+// ceremony it receives so the role Enroll supplied can be inspected, and
+// enforces the same validateTenantCeremony gate the production
+// EnsureIdentOnly runs before any write (empty/invalid role → ErrInvalidRole).
+// The old suite never exercised this shape: it used AudienceConsumer, whose
+// role is a non-empty server constant, so an empty ceremony role was never
+// handed to a role-validating writer on the live OrgProvider path.
+//
+// Embedding the in-memory store promotes the full TenantIdentityStore
+// surface plus AutoReleaseRowVerifier, so only the role gate differs.
+type productionShapeIdentOnlyWriter struct {
+	*InMemoryTenantIdentityStore
+	received []TenantEnrollment
+}
+
+func (f *productionShapeIdentOnlyWriter) EnsureIdentOnly(ctx context.Context, req TenantEnrollment) (TenantIdentity, bool, error) {
+	f.received = append(f.received, req)
+	// Same top-of-method gate as BunTenantIdentityStore.EnsureIdentOnly.
+	if err := validateTenantCeremony(req); err != nil {
+		return TenantIdentity{}, false, err
+	}
+	return f.InMemoryTenantIdentityStore.EnsureIdentOnly(ctx, req)
+}
+
+// TestEnrollmentCapabilityPassesValidRoleToIdentOnlyWriter reproduces the
+// LIVE OrgProvider capability path the old suite never exercised: the
+// gateway sets aud = AudienceOrgProvider when an invite token is present,
+// that switch branch deliberately leaves the role ZERO, and the production
+// ident-only writer validates req.Role at the top (empty role →
+// ErrInvalidRole → ErrEnrollmentDenied → "enrollment putrecord: not
+// enrolled"). The ceremony MUST carry the capability's validated,
+// provider-side membership role instead.
+func TestEnrollmentCapabilityPassesValidRoleToIdentOnlyWriter(t *testing.T) {
+	const email = "org-provider-capability-role@example.com"
+	h, ch, usersByID, codec, _ := capHarness(t, email)
+
+	membershipRole := RoleIndependent
+	userID := uuid.New()
+	providerID := uuid.New()
+	usersByID.add(userID)
+	h.ident.SeedAutoReleaseRows(ch, userID, providerID, membershipRole)
+	token := capMint(t, codec, h, ch, userID, providerID, string(membershipRole))
+
+	writer := &productionShapeIdentOnlyWriter{InMemoryTenantIdentityStore: h.ident}
+	h.deps.TenantIdent = writer
+
+	out, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
+		Email: email, Audience: AudienceOrgProvider, AppSlug: "acme",
+		Record: testRecordBytes("tkt396-org-provider-role"), InviteToken: token,
+	})
+	require.NoError(t, err, "capability ident-only enrollment must succeed on the live OrgProvider path")
+
+	require.Len(t, writer.received, 1, "exactly one ident-only ceremony reached the writer")
+	gotRole := writer.received[0].Role
+	require.NotEmpty(t, string(gotRole), "ceremony role must not be empty")
+	require.True(t, gotRole.IsValid(), "ceremony role must be a defined role")
+	require.True(t, gotRole.IsProviderSide(), "ceremony role must be provider-side")
+	require.Equal(t, membershipRole, gotRole, "ceremony role must be the capability's membership role")
+
+	capFoldCeremony(h, ch, usersByID)
+	ident, err := h.ident.LookupIdentityByUserID(h.ctx, ch, userID)
+	require.NoError(t, err)
+	require.Equal(t, 1, len(usersByID.ids()), "exactly one users row — no second row")
+	require.NotContains(t, ident.Roles, RoleConsumer, "ident-only path adds no consumer grant")
+	require.Contains(t, ident.Roles, membershipRole, "auto-release provider grant intact")
+	require.Equal(t, membershipRole, out.Role, "outcome role is read back from the stored grant")
+}
