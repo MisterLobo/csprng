@@ -294,12 +294,66 @@ gofmt -l on touched Go files (enrollment.go, enrollment_write_bind.go, enrollmen
 gofmt -l apps/core/internal/server/enrollment_wiring_channel_test.go  → flagged, but the only diff is a pre-existing typographic quote in an untouched comment at line 346 (the file is flagged at HEAD too); left byte-identical as a recorded follow-up, not a drive-by fix.
 ```
 
+**QA-lane re-execution at HEAD `ece35d1bbcf932254ceaa0a0b9afb9699dc51ffe` (independent of the implementer's block above; exact command + exit; no AC ticked, no status flip, no close verdict):**
+
+```
+Tree/footer preconditions:
+  git status --short -- docs/tickets/TKT-347a-write-bind.md docs/sessions/2026-11-25.md  → empty output, exit 0
+  git log --oneline --grep='Refs: TKT-347a'  → ece35d1bb, ba248e85f, a6f15039e, b8b7de265, a5a5df9ed, 48748fcea, a0c5b55f3, 7a6a6369f
+  git show -s --format=%B a6f15039e / ba248e85f / ece35d1bb  → each body carries "Refs: TKT-347a"; a6f15039e holds the six apps/core paths, ba248e85f the ticket + session, ece35d1bb the ticket
+
+Suite (full captured output; the noisy per-test application-log lines are omitted here but the complete raw stream is preserved at apps/core/tmp/tkt347a-ac4.out and at the shell capture):
+  cd apps/core && go test ./internal/authz/ ./internal/providerjourney/ ./internal/server/ -count=1 -coverprofile=coverage.out  → exit 1
+  --- FAIL: TestSharedMembershipCensusIsClosedWorldAndNonVacuous (0.61s)
+  --- FAIL: TestComposedSearchDenialWritesOneDenyPathAuditRecord (0.00s)
+  --- FAIL: TestNewJourneyServiceSettleTargetsServiceStore (0.00s)
+  --- FAIL: TestComposedSearchWritesAuditRow (0.00s)
+  --- FAIL: TestMintReadsResolvedIDMembershipsDigest (0.00s)
+  FAIL	github.com/csprng/core/internal/authz	24.327s
+  ok  	github.com/csprng/core/internal/providerjourney	0.031s	coverage: 65.4% of statements
+  FAIL	github.com/csprng/core/internal/server	37.075s
+  coverage: 74.9% of statements
+  coverage: 70.3% of statements
+  Five FAIL names = exactly the AC4 allowlist; zero non-allowlisted FAILs. Not fixed, not attributed to 347a.
+
+Coverage:
+  cd apps/core && go tool cover -func=coverage.out  → exit 0
+  github.com/csprng/core/internal/authz/enrollment_write_bind.go:28:		bindEnrollmentUserID				100.0%
+  total:										(statements)					71.9%
+
+AC bars (all re-executed exactly as written):
+  AC1  test "$( (cd apps/core && set -o pipefail && go test ./internal/authz -run '^TestEnrollConsumerBindsShaDerivedUserID$' -count=1 -v) 2>&1 | tee tmp/tkt347a-ac1.out | grep -cE '^--- PASS: TestEnrollConsumerBindsShaDerivedUserID' )" -eq 1  → exit 0 (captured "--- PASS: TestEnrollConsumerBindsShaDerivedUserID (0.00s)")
+       grep -qF 'func TestEnrollConsumerBindsShaDerivedUserID' apps/core/internal/authz/enrollment_write_bind_test.go  → exit 0
+  AC2  same form for ^TestEnrollIntakeBindsShaDerivedUserID$  → exit 0 (captured "--- PASS: TestEnrollIntakeBindsShaDerivedUserID (0.00s)"); func guard → exit 0
+  AC3  test "$(grep -cF 'DeriveTenantUserID(' apps/core/internal/authz/enrollment.go)" -eq 0  → exit 0 (raw count 0)
+  AC4  suite bar  → exit 1 (exactly the five allowlisted FAILs above)
+       test "$(grep -E '^--- FAIL:' apps/core/tmp/tkt347a-ac4.out | sed -E ... | grep -vE '^(five-name allowlist)$' | grep -c .)" -eq 0  → exit 0
+       test "$(grep -cE '^ok[[:space:]]+github.com/csprng/core/internal/providerjourney' apps/core/tmp/tkt347a-ac4.out)" -eq 1  → exit 0
+       both func guards  → exit 0 / exit 0
+  AC5  git merge-base --is-ancestor 7a6a6369f2b1423c3930366318a74b4a64b6a9d9 HEAD  → exit 0
+       PSET = six apps/core paths + docs/sessions/2026-11-24.md + docs/sessions/2026-11-25.md + docs/tickets/README.md + docs/tickets/TKT-347a-write-bind.md
+       test -n "$PSET"  → exit 0; printf '%s\n' "$PSET" | grep -cE 'proto/|apps/gateway/'  → 0 (grep exit 1)
+       printf '%s\n' "$PSET" | grep -cE '^apps/core/'  → 6; test "$(...)" -ge 1  → exit 0
+  AC6  node scripts/gate-doc-integrity.mjs  → exit 0, TOTALS REGRESSION=0 (HISTORICAL-DISCLOSED=302, PLACEHOLDER=1, UNDATED=1 reported only); VERDICT PASS
+  AC7  rg -c '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| (backend-lead|security) \| .*grade A\+?' docs/tickets/TKT-347a-write-bind.md  → no line printed, exit 1 (expected RED at QA stage: the A-floor review row is the team lead's, not filed by this lane)
+       companion guard in the canonical zsh  → exit 0 (raw rg -c prints no line and exits 1, i.e. zero sub-floor rows). Shell-portability note: the identical `test "$(rg -c ... || true)" -eq 0` text under `bash -c` exits 2 (`test: : integer expected`, empty stdout under bash arithmetic); the property checked — zero sub-floor review rows — holds in both shells.
+
+Toolchain:
+  cd apps/core && go vet ./...  → exit 0 (empty output)
+  cd apps/core && go build ./...  → exit 0 (empty output)
+  gofmt -l on the six touched Go files  → only apps/core/internal/server/enrollment_wiring_channel_test.go; diff against HEAD for that file is empty (worktree byte-identical), so the typographic quote in the untouched comment at :346 is pre-existing and left byte-identical as a disclosed follow-up
+
+Verdict for the code-review precondition: scoped tree clean, every touched path committed under this ticket's own footer, toolchain clean for the touched packages — gates are GREEN to hand to the team lead. AC7 remains RED solely for the lead's review row; ACs stay unticked, Status unchanged.
+```
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-10 | project-manager | Ticket cut: `docs/tickets/TKT-347a-write-bind.md` | draft; findings verified against HEAD at cut (enrollment.go:1340/1400, tenant_identity_bun.go:1066/1119-1154, tenant_provider_identity.go:39-43, tenant_identity.go:355/422-431, auto_release.go:206/216, tenant_invite.go:257, founder_seed.go:145); no code, no ACs ticked; execution blocked on promotion pre-flight |
 | 2026-11-24 | project-manager | Re-scope by addition: AC bars, citations, Decision-log rows, template hygiene | draft; Status unchanged, 0/7 ACs ticked; all bars re-executed RED for deliverable absence; no code, no other ticket, no README; landing SHA recorded in Files touched at commit time |
+| 2026-11-25 | backend-testing | QA test gate re-run at HEAD ece35d1bbcf932254ceaa0a0b9afb9699dc51ffe; `cd apps/core && go test ./internal/authz/ ./internal/providerjourney/ ./internal/server/ -count=1 -coverprofile=coverage.out` | exit 1 with exactly the five AC4-allowlisted pre-existing FAILs (no new FAIL); `go tool cover -func=coverage.out` exit 0 with new logic `bindEnrollmentUserID` 100.0% and total 71.9% (authz 74.9%, providerjourney 65.4%, server 70.3%) — all above the 60% internal-package floor; AC1 0/0, AC2 0/0, AC3 0, AC4 suite 1 plus non-allow 0 and providerjourney-ok 0 and both func guards 0/0, AC5 ancestor 0 and PSET 6 apps/core paths with 0 proto/gateway and positive guard 0, AC6 0 with REGRESSION 0; AC7 review-row bar 1 (lead's row pending) and companion guard 0 in zsh. Full commands and pasted log lines in `## Verification`. Refs: TKT-347a |
+| 2026-11-25 | backend-qa | Static analysis at HEAD ece35d1bbcf932254ceaa0a0b9afb9699dc51ffe; `cd apps/core && go vet ./...` and `go build ./...`; `gofmt -l` on the six touched Go files | `go vet ./...` exit 0 (empty output); `go build ./...` exit 0 (empty output); `gofmt -l` empty except apps/core/internal/server/enrollment_wiring_channel_test.go, whose only diff is a pre-existing typographic quote in an untouched comment at :346 (file byte-identical to HEAD) — disclosed follow-up, not changed and not this ticket's finding. Toolchain precondition for the code review is clean for the touched packages. No code-review row filed by this lane (lead-owned); no AC ticked; Status unchanged. Refs: TKT-347a |
 
 ## Files touched (TKT-347a)
 
