@@ -1,6 +1,6 @@
 <!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
 
-# Ticket: TKT-402 — Ambiguous Stripe customer refusal is retried and counted as a breaker failure unit
+# Ticket: TKT-402 — Marketplace consumer checkout writes a consumer id into the SaaS tenant-anchor customer seam
 
 - **Type:** bugfix
 - **Priority:** P2
@@ -13,87 +13,97 @@
 
 ## Goal
 
-A deterministic credentialing refusal — more than one Stripe customer matching the canonical `tenant_id` anchor — is classified as a permanent denial: it is returned as one named sentinel error, is never retried, and is never counted by the `payments/platform-saas` circuit breaker. Consumer checkout therefore no longer trips the shared platform breaker from a non-transient refusal, and a genuine Stripe outage still keeps its existing three-attempt retry and breaker accounting. No wire response, status, log field or configuration value changes.
+A marketplace consumer's Stripe SetupIntent is keyed by a **consumer** anchor in a consumer-specific metadata namespace, while SaaS onboarding keeps its tenant-anchored customer seam byte-identical. No consumer id is ever written into `metadata['tenant_id']`, so a consumer checkout cannot collide with a SaaS shell customer or trip the shared platform breaker through an ambiguous-match refusal. Genuine transport, HTTP 429 and HTTP 5xx failures keep their existing retry and breaker behavior. No wire field, gRPC status, HTTP envelope, schema or configuration value changes.
+
+This is a **re-scope in place** of the ticket originally cut for classifier misclassification. The earlier scope is held as a symptom patch and its reasoning is preserved byte-for-byte in the Decision log below; this re-scope supersedes its *disposition*, not its history. The original filename slug is retained so inbound links and the index row keep resolving.
 
 ## Requirements
 
-- **R1 — Named sentinel.** The ambiguous-customer branch returns one package-level sentinel error (`ErrAmbiguousCustomer`) carrying the existing refusal prose, instead of an anonymous `errors.New`. The sentinel's error text stays byte-identical to today's message. Supersedes: none.
-- **R2 — Permanent-class classification.** The production Stripe attempt classifier returns `classDeny` for that sentinel, so `DoRetry` makes exactly one attempt and the breaker's `Exclusion` neither counts nor excludes-as-success any other error class. All other classifier outcomes — in particular transport errors, `context.DeadlineExceeded`, HTTP 429 and HTTP 5xx — keep their current `classFailureUnit` behavior. Supersedes: none.
-- **R3 — Toolchain clean for touched paths.** `go build ./...` and `go vet ./...` exit 0 in `apps/core`, and `gofmt -l` prints nothing for every touched Go file. Supersedes: none.
-- **R4 — Documentation integrity.** `node scripts/gate-doc-integrity.mjs` exits 0 with no REGRESSION finding. Supersedes: none.
-- **R5 — Full A-floor code review.** Because this fix changes retry/breaker accounting (a resource-limit and concurrency-adjacent path), the ≤5-line narrow path does not apply: a non-author team lead files an `## Audit` row with `grade A` or `grade A+` and per-criterion evidence. Supersedes: none.
+- **R1 — Tenant seam frozen.** `GetOrCreateCustomer`, `GetOrCreateCustomerRequest.TenantID`, `CreateShellCustomer`, the `metadata['tenant_id']` search literal and the create metadata for the tenant path stay byte-identical. SaaS onboarding and the subscription-derived customer seam are untouched. Supersedes: none.
+- **R2 — Consumer-anchored seam.** The payments package exposes a separate consumer-anchored get-or-create method that searches and creates by `metadata['consumer_id']`, never by `metadata['tenant_id']`. It reuses the existing PAN guard and search-value validation, and returns the existing customer result type. Supersedes: none.
+- **R3 — Consumer lane migrated.** `ConsumerPaymentServer.CreatePaymentSetupIntent` and `SavePaymentMethod` obtain the customer through the consumer-anchored seam; neither calls `GetOrCreateCustomer`. The `consumerPaymentPort` narrow interface and its test fake carry the new method. Supersedes: none.
+- **R4 — No classifier or policy change.** Retry limits, backoff, breaker thresholds/cooldown, error classification and all wire responses stay byte-identical. Supersedes: none.
+- **R5 — Behavior proof.** Hermetic tests prove the consumer seam writes and searches `consumer_id`, the consumer handler routes both RPCs through that seam, and the tenant contract is unchanged. Supersedes: none.
+- **R6 — Non-regression.** The full existing payments test set, including the resilience suite that pins `classFailureUnit` for transport/429/5xx and the five-failure breaker trip, stays green. Supersedes: none.
+- **R7 — Toolchain clean.** `go build ./...` and `go vet ./...` exit 0 in `apps/core`; `gofmt -l` prints nothing for every touched Go file, with an explicit existence guard for each new file. Supersedes: none.
+- **R8 — Documentation integrity and review.** `node scripts/gate-doc-integrity.mjs` exits 0, and a non-author team lead files an `## Audit` row with `grade A` or `grade A+` plus per-criterion evidence. This fix changes a payment custody-anchor contract and spans more than five production lines, so the narrow path does not apply. Supersedes: none.
 
 ## Background / context
 
-A consumer completes discovery, picks a provider and confirms a booking, then clicks "Continue to payment" on `/bookings`. The checkout page fetches a SetupIntent and shows "Payment details are not available right now. Please try again." At the same time, logs show `payments.stripe.attempt_failed account_ref=platform-saas op=customer_lookup attempt=1..3 class=failure_unit` twice each, followed by `resilience.breaker.stateChange breaker=payments/platform-saas from=closed to=open`.
+User report: discover provider → pick a slot → confirm booking → `/bookings` → "Continue to payment" → "Payment details are not available right now. Please try again.", accompanied by `payments.stripe.attempt_failed … op=customer_lookup attempt=1..3 class=failure_unit` twice and `resilience.breaker.stateChange breaker=payments/platform-saas from=closed to=open`.
 
-The chain is: the checkout page's untyped catch-all renders one generic message for every failed fetch (`apps/web/src/app/bookings/[bookingId]/checkout/page.tsx:268-271`); the gateway collapses every downstream error into one 403 `payment_unavailable` envelope (`apps/gateway/src/booking/booking-payment.controller.ts:100-102`); Core's `CreatePaymentSetupIntent` requires `GetOrCreateCustomer` to succeed before it can mint a SetupIntent (`apps/core/internal/server/consumer_payment_grpc.go:192-198`).
+The first diagnosis attributed this to a classifier defect: an anonymous `errors.New` from the ambiguous-customer branch falls through to `classFailureUnit` (`stripe_adapter.go:135-138`), is retried, and is counted by the breaker. A narrow classifier ticket was cut and both promotion pre-flight halves rejected it (grades C+ and C), independently confirming the user's superseding ruling.
 
-The defect sits one level lower. `GetOrCreateCustomer` returns `errors.New("payments: ambiguous customer found for tenant anchor")` when the search finds more than one matching customer (`apps/core/internal/payments/credentialing_port.go:271`). The production classifier maps **every** non-Stripe, non-cancellation error to `classFailureUnit` (`apps/core/internal/payments/stripe_adapter.go:135-138`), so this deterministic refusal is retried up to three times per logical lookup (`stripe_resilience.go:121-129`) and is counted by the breaker (`stripe_resilience.go:106-112`). Two lookups × three attempts supply six failure units, crossing the `ConsecutiveFailures >= 5` trip bar (`stripe_resilience.go:103`) and opening `payments/platform-saas`. Once open, every later checkout is refused before a wire send for the 30 s cooldown (`stripe_resilience.go:158-163`, `credentialing_port.go:275-277`).
+The cause is **the customer-anchor contract**, not the classifier. `GetOrCreateCustomerRequest.TenantID` is documented as the canonical `tenants.id` (`credentialing_port.go:43-48,78-86`) and becomes Stripe `metadata['tenant_id']` in both search (`:254-259`) and create (`:287-290`). `ConsumerPaymentServer` is the marketplace consumer handler, yet `consumer_payment_grpc.go:177` defines `customerAnchor(c) { return c.ConsumerID }` and `:192-195`/`:226-229` pass that consumer UUID into `TenantID`. The alias is acknowledged in a call-site comment but no ADR or ticket authorizes it. Both tenant ids and consumer ids are bare UUIDs with no prefix, so the two populations share one unlabeled metadata namespace on the `platform-saas` account.
 
-Related, explicitly **out of scope**: [TKT-401](TKT-401-core-path-logging.md) adds root-cause logging on these paths and byte-freezes behavior; [TKT-347](TKT-347-provider-journey-duplicate-tenant-user-rows.md) owns duplicate identity rows, which may be the upstream source of duplicate Stripe customers; [TKT-307c](TKT-307c-consumer-checkout-payment.md) owns the checkout page and its generic copy.
+SaaS onboarding already has its own handler and customer seam: `tenant.CreatePaymentSetupIntent` → `journey.Service.CreatePaymentSetupIntent` → `canonicalCustomerRef` (`journey/payment.go:224-251`), which derives the customer from the persisted subscription and never re-searches by tenant metadata. The missing half is the consumer-anchored equivalent, not a new SaaS handler.
+
+Related, explicitly out of scope: [TKT-401](TKT-401-core-path-logging.md) owns root-cause logging and byte-freezes behavior; [TKT-347](TKT-347-provider-journey-duplicate-tenant-user-rows.md) owns duplicate identity rows; [TKT-307c](TKT-307c-consumer-checkout-payment.md) owns the checkout page and its generic copy; [TKT-316g](TKT-316g-first-admin-payment-credentialing.md) owns the SaaS credentialing ruling; [TKT-156b](TKT-156b-stripe-adapter-live.md) owns the pinned retry/breaker behavior.
 
 ## Scope
 
 - **In scope:**
-  - The ambiguous-customer refusal branch in `apps/core/internal/payments/credentialing_port.go:271` and the named sentinel it returns.
-  - The classifier branch in `apps/core/internal/payments/stripe_adapter.go:118-139` that recognizes the sentinel.
-  - Hermetic regression tests proving the sentinel is permanent-class, is attempted once, and does not open the breaker.
-  - The `## Decision log`, `## Verification`, `## Audit` and status/index updates that this ticket's lifecycle requires.
+  - A new consumer-anchored get-or-create method in `apps/core/internal/payments/`, with consumer-specific Stripe metadata.
+  - The `consumerPaymentPort` narrow interface and its test fake in `apps/core/internal/server/`.
+  - The two consumer handler call sites in `apps/core/internal/server/consumer_payment_grpc.go`.
+  - Hermetic tests in `apps/core/internal/payments/` and `apps/core/internal/server/`.
+  - This ticket's decision log, verification, audit and status/index records.
 - **Out of scope / non-goals:**
-  - Retry limits, backoff values, breaker threshold/cooldown, or any other value in `stripe_resilience.go`.
-  - Gateway 403 envelope, web generic message, gRPC status or any wire field.
-  - Stripe wiring, account refs, SDK usage, or the customer search query itself.
-  - Investigating or fixing why duplicate Stripe customers exist (TKT-347 territory).
-  - Root-cause logging (TKT-401 territory), schema, migrations, proto, generated stubs, env vars, service restarts or live-venue mutation.
+  - Any change to `GetOrCreateCustomer`, `GetOrCreateCustomerRequest`, `CreateShellCustomer`, the tenant metadata literal, or the SaaS/journey customer seam.
+  - Retry counts, backoff, breaker threshold/cooldown and error classification (`stripe_resilience.go`, `stripe_adapter.go`).
+  - Gateway 403 envelope, web generic message, gRPC statuses, proto, generated stubs or any wire field.
+  - Schema, migrations, env vars, account refs or Stripe SDK usage.
+  - Repairing or deleting Stripe customers already written under the wrong metadata key (TKT-347 territory).
+  - Root-cause logging (TKT-401 territory), service restarts or live-venue mutation.
 
 ### Scope boundary table — interfaces this ticket consumes
 
 | Interface consumed | This ticket's half | Owning lane / ticket half |
 | --- | --- | --- |
-| `stripeAttemptClassify` (`stripe_adapter.go:118`) | Add one `errors.Is` guard for the sentinel before the generic fallback | The classifier's other branches and all other error types stay byte-identical |
-| `classifyFunc` / `classDeny` / `classFailureUnit` (`stripe_resilience.go:29-45`) | Consume the existing enum; no constant added or changed | Resilience package owns the enum and the policy config; unchanged |
-| `resilience.DoRetry` / `resilience.BreakerDo` (`stripe_resilience.go:145,152`) | Rely on their existing permanent-error and exclusion behavior; no edit | Resilience package owns both primitives; unchanged |
-| `GetOrCreateCustomer` (`credentialing_port.go:245-301`) | Replace the anonymous error at the ambiguous branch with the sentinel | The search, create and idempotency logic in that function stays byte-identical |
-| Gateway `paymentUnavailable()` (`booking-payment.controller.ts:45-54`) | Nothing; it is frozen evidence of the diagnostic gap | Gateway lane owns any future error pass-through (possibly under TKT-401) |
-| Checkout page catch-all (`checkout/page.tsx:268-271`) | Nothing; the UI copy is unchanged | TKT-307c / a future web lane owns any message refinement |
+| `payments.CredentialingPort` (`credentialing_port.go:42-48`) | Add a new consumer-anchored method on the concrete port; do not change the existing tenant method or widen the broad interface used by SaaS | Payments lane owns the tenant seam; its contract stays byte-identical |
+| `consumerPaymentPort` (`consumer_payment_ports.go:23-36`) | Add the new method to the narrow interface and its fake | The composition root's assignment of `journeySvc.Payment` stays unchanged |
+| `stripeSearchQueryValue` / `RejectPAN` (`credentialing_port.go:202-220`, `payments.go:181-189`) | Reuse both validators for the consumer value | Their implementations stay byte-identical |
+| `consumer_payment_grpc.go:177,192-195,226-229` | Replace the tenant-seam alias with the consumer-anchored call in both RPCs | Ownership/gating (`consumerCaller`) and all response statuses stay unchanged |
+| `journey/payment.go:224-251` (`canonicalCustomerRef`) | Nothing; it is the SaaS precedent, not a modified target | SaaS/journey lane owns it |
+| Gateway `paymentUnavailable()` and checkout catch-all | Nothing; both are frozen evidence of the diagnostic gap | Gateway/web lanes own any future message change |
 
 ## Reproduction
 
 **Steps to reproduce**
 
-1. Make `StripeCredentialingPort.GetOrCreateCustomer` receive a customer search response with more than one match for the derived `tenant_id` anchor (the branch at `credentialing_port.go:263-272`), or run the hermetic fixture that drives that branch.
-2. Observe the error value returned and the calls made to `p.policy.do` (`stripe_resilience.go:143-175`) and to the breaker's `Exclusion` (`:106-112`).
-3. Repeat twice, then inspect `payments.stripe.attempt_failed` and `resilience.breaker.stateChange` output.
+1. On the affected dev venue, as a consumer with a `PENDING` booking, open `/bookings/<id>/checkout` (or call `POST /api/v1/bookings/<id>/payment/setup-intent` with the consumer bearer).
+2. Inspect the Stripe customer search issued by `GetOrCreateCustomer` during `CreatePaymentSetupIntent`, and the metadata on any customer it creates.
+3. Repeat for a SaaS first-admin shell mint and compare the metadata key and anchor value.
 
-**Expected:** one attempt per logical lookup, `class=deny` (no `attempt_failed` line), breaker state stays `closed`, and the caller receives a stable sentinel error that `errors.Is` can identify.
+**Expected:** the consumer flow searches and creates by a consumer-specific metadata key using `caller.ConsumerID`; the SaaS flow keeps `metadata['tenant_id'] = tenants.id`. The two populations are distinguishable and cannot collide.
 
-**Actual:** the anonymous `errors.New` is classified `classFailureUnit`, so each lookup logs `attempt_failed` at attempts 1, 2 and 3, the breaker counts up to five consecutive failures and emits `stateChange ... from=closed to=open`, and subsequent lookups are refused with `ErrCircuitOpen`.
+**Actual:** both flows query `metadata['tenant_id']`; the consumer flow supplies a consumer UUID (`consumer_payment_grpc.go:177,193`). When the ambiguous branch fires, the anonymous refusal is retried three times and breaker-counted, producing the `attempt=1..3` ×2 plus `closed→open` log shape. The UI renders the generic fallback for every failed fetch.
 
-**Reproduces on:** live 2026-11-25 report at HEAD `3fa6ea670` (tree carries concurrent lanes' uncommitted work; the relevant production lines are clean). Deterministic hermetic reproduction is the new test named in AC3/AC4.
+**Reproduces on:** live 2026-11-25 report; cut HEAD `3fa6ea670`, re-scope HEAD recorded in `## Verification`. The current working tree also carries two foreign uncommitted hunks in `credentialing_port.go`; both must be preserved.
 
-**The fix** — not landed at cut; the implementer will:
-1. Declare `var ErrAmbiguousCustomer = errors.New("payments: ambiguous customer found for tenant anchor")` in `apps/core/internal/payments/credentialing_port.go` near `GetOrCreateCustomer`.
-2. Change `credentialing_port.go:271` from the anonymous `errors.New(...)` to `return ErrAmbiguousCustomer` (one line rewritten).
-3. Add, in `stripeAttemptClassify` (`apps/core/internal/payments/stripe_adapter.go`, immediately before the generic `return classFailureUnit, 0, false`), a guard `if errors.Is(err, ErrAmbiguousCustomer) { return classDeny, 0, false }` with a short comment naming why a deterministic refusal is not a transport failure.
-4. Add hermetic regression tests with no Stripe credentials, no DSN and no service.
+**The fix** — not landed; the implementer will:
+1. Add `GetOrCreateConsumerCustomer` to `apps/core/internal/payments/`, searching `metadata['consumer_id']:'<consumerID>'` and creating with `{"consumer_id": consumerID}`, reusing the existing validators; leave `GetOrCreateCustomer` byte-identical.
+2. Add that method to `consumerPaymentPort` and its fake.
+3. Replace both `GetOrCreateCustomer` calls in `consumer_payment_grpc.go` with the new method and remove the tenant-anchor alias comment.
+4. Add the hermetic fixtures named in `## Implementation details`.
 
-This is a cause fix, not a symptom patch: it removes the misclassification that converts the refusal into retries and breaker failures. It does not suppress the UI message or change any response.
+This is a cause fix: it separates the two anchor namespaces instead of suppressing the breaker symptom or hiding the refusal.
 
 ## Implementation details
 
-- **Sentinel identity:** `ErrAmbiguousCustomer`, package `payments`, declared with `errors.New`; message exactly `payments: ambiguous customer found for tenant anchor`; no wrapping, no new error type, no sentinel in another package.
-- **Classifier placement:** the `errors.Is` guard goes after the `context.Canceled` branch and before the final generic fallback in `stripeAttemptClassify`, so no `*stripe.Error` or cancellation outcome changes.
-- **Retry semantics:** returning `classDeny` makes both `Retryable` (`stripe_resilience.go:126-129`) and `Exclusion` (`:106-112`) reject the error; `DoRetry` returns after the first attempt, and gobreaker records neither a success nor a failure.
-- **Tests:** a new hermetic test file under `apps/core/internal/payments/` with exactly two named top-level tests — `TestStripeAttemptClassifyDeniesAmbiguousCustomer` (asserts `classDeny` from the real `stripeAttemptClassify`) and `TestAmbiguousCustomerNotRetriedOrBreakerCounted` (drives `newStripeCallPolicy("tkt402", time.Second, stripeAttemptClassify)` through `do()` with a function returning the sentinel; asserts one function invocation per call and breaker still closed after at least five calls). No `t.Run`, no network, no env var, no venue.
-- **Interleave discipline:** `credentialing_port.go` carries uncommitted changes from another lane near `:423-430`, unrelated to this fix. The implementer must leave those hunks untouched and stage only this ticket's hunks with `git add -p`; committing the whole file would sweep another lane's work.
-- **Interfaces — boundary:** this ticket owns the sentinel and the one classifier guard; the resilience primitives, the retry/breaker configuration, the Stripe SDK, the gateway envelope and the web page belong to their existing owners and are not edited.
+- **Method contract:** `GetOrCreateConsumerCustomer(ctx context.Context, consumerID, idempotencyKey string) (GetOrCreateCustomerResult, error)` on `*StripeCredentialingPort`. No new request struct, no discriminator field, no change to `GetOrCreateCustomerRequest`. The result type is reused unchanged.
+- **Metadata key:** exactly `consumer_id`. Search literal `metadata['consumer_id']:'<value>'`; create metadata `map[string]string{"consumer_id": value}`. The existing `tenant_id` literal stays only in the tenant method.
+- **Validation:** call `RejectPAN(consumerID, idempotencyKey)` and `stripeSearchQueryValue(consumerID)` before any Stripe call; mirror the tenant method's zero-hit/create, one-hit/return, >1-hit/refuse decision shape. The ambiguous refusal stays a deterministic error and must not acquire retry semantics by accident.
+- **Narrow seam:** `consumerPaymentPort` gains the new method; the fake in `apps/core/internal/server/consumer_payment_ports.go` implements it with a recorded consumer anchor. `NewConsumerPaymentGRPCServer` composition and `server.go` registration stay byte-identical.
+- **Anchors:** cite symbols rather than brittle line numbers. The current tree has two foreign uncommitted hunks in `credentialing_port.go` — debug prints immediately above the ambiguous `switch` and an `Expand` hunk near the end of the file. Both are another lane's work: preserve them verbatim, re-verify all line references at the implementation HEAD, and stage only this ticket's hunks with `git add -p`. Never `git add` the whole file.
+- **Tests (filenames pinned):** `apps/core/internal/payments/consumer_customer_test.go` with top-level tests `TestGetOrCreateConsumerCustomerUsesConsumerMetadata`, `TestGetOrCreateCustomerContractUnchanged`; `apps/core/internal/server/consumer_payment_anchor_test.go` with `TestConsumerPaymentUsesConsumerAnchorSeam`. No `t.Run`, no network, no DSN, no env var.
+- **Interfaces — boundary:** this ticket owns the new consumer method, the narrow interface addition and the two handler call sites. The broad payments port, SaaS/journey seam, resilience policy, gateway and web page belong to their existing owners and are not edited.
 
 ## Plan
 
-1. Cutter: file this ticket and append the index row, then stop before dispatch (the Supervisor runs the two-lane draft pre-flight).
-2. Implementer (after explicit dispatch and pre-flight ACCEPT): add the sentinel and the classifier guard, add the two hermetic tests, run the local AC bars, and commit the production + test slice under `Refs: TKT-402` with explicit pathspecs.
-3. Testing agent: run the payments package suite with coverage and paste outputs into `## Verification`.
+1. Implementer (after explicit dispatch and a clean two-half pre-flight at one HEAD): add the consumer-anchored method and the narrow-interface method, update the fake, and route both consumer RPCs through it.
+2. Implementer: add the three named hermetic fixtures, run the local AC bars, and commit the production + test slice under `Refs: TKT-402` with explicit pathspecs and `git add -p` for `credentialing_port.go`.
+3. Testing agent: run the payments suite with coverage and paste outputs into `## Verification`.
 4. QA agent: run static gates and file `## Audit` rows; the non-author `backend-lead` performs the A-floor code review with per-criterion evidence.
 5. QA gate (owner: testing + QA agents + team lead): run the scoped suite with coverage, run static analysis (`go vet ./...`), and **have the team lead perform the code review** — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`.
 6. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed under `Refs: TKT-402`, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
@@ -113,19 +123,25 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-11-25 | Draft promotion pre-flight pass 1 (lifecycle half): REQUEST-CHANGES, grade **C+** (house floor B−); status stays `draft`, no dispatch | The `project-manager` read-only lane executed all ten AC bars and all five structural gates at HEAD `35a494431`. Gates pass (`doc-integrity` 0, `ticket-uniqueness` 0, `required-sections` 0, `index-order` 0, `scope-clarity --staged` 0). Blockers: (F1) the two mandatory template sections `## Files touched (TKT-402)` and `## Risks / open questions` are absent, and `gate-ticket-required-sections.mjs` does not cover them; (F2) AC10 joins a mechanical grep with an unencoded "row appears inside `## Audit`" eyeball condition, violating one-outcome/no-manual-check; (F3) AC8's `gofmt -l` bar can pass when the planned new test file is absent (`gofmt -l` writes to stderr and the `test -z` still exits 0; measured). F4 (session section not yet naming TKT-402) is expected at cut and is the Supervisor's discharge. The foreign `TKT-353` scope-clarity REGRESSION is explicitly not attributed here. | Rejecting the verdict (rejected: C+ is below the B− floor and the two missing sections are mandatory from cut, not addable later); fixing the foreign TKT-353 finding in this slice (rejected: another lane's scope); dispatching before both pre-flight halves ACCEPT at one HEAD (rejected: draft pre-flight is a hard gate). |
 | 2026-11-25 | **Superseding user ruling (by addition): the classifier fix as cut is HELD and is not the correct fix.** SaaS onboarding needs its own handler for its lane; `ConsumerPaymentServer` is the marketplace consumer handler, not SaaS. `GetOrCreateCustomer` is a SaaS/tenant-onboarding seam whose `TenantID` field becomes Stripe `metadata['tenant_id']`, yet `CreatePaymentSetupIntent` supplies `customerAnchor(caller)` — a *consumer* id — into that field. The anchor contract violation, not the retry classification, is the cause of the ambiguous match. A classifier-only change would stop the breaker trip while leaving the cause alive — a `C` under criterion `F` (symptom patch) regardless of size, so it must not be dispatched. | The user ruled the lane split directly after the first diagnosis. Adopting the narrower fix would make the reproduction pass while the wrong identity key keeps writing into the SaaS metadata contract; the house rules explicitly grade that as a symptom patch. The decision-log rows above are retained byte-identically as the reasoning that was true at cut; this row supersedes their *disposition*, not their text. | Dispatching TKT-402 as written (rejected: symptom patch and user supersession); patching only the classifier plus the pre-flight mechanical fixes (rejected: same cause survives); folding the SaaS handler into `ConsumerPaymentServer` (rejected: the user ruled they are separate lanes with separate handlers). This ticket stays `draft`, ACs unticked, pending a re-scope that names both lane halves and their owners. |
 | 2026-11-25 | Draft promotion pre-flight pass 1 (technical half): REQUEST-CHANGES, grade **C** (house floor B−); status stays `draft`, no dispatch | The `backend-lead` read-only lane executed all ten AC bars at HEAD `35a494431` and re-ran AC9/AC10 at the later HEADs. AC1–AC5, AC10 RED with the deliverable absent (correct); AC6/AC7/AC9 GREEN state bars (legitimate); AC8 GREEN-VACUOUS (`gofmt -l` exits 2 on the absent named file but `test -z "$(…)"` discards that status). Blockers: (1) decisive — the cut fix is a symptom patch, capping `F` at `C`, byte-verified at `consumer_payment_grpc.go:177,193` and `credentialing_port.go:256,290`; (2) the interleave disclosure names only one of two foreign hunks — debug prints at `:263-267` were undisclosed — and `:271` anchors are true at HEAD but false in the worktree where the error sits at `:275`; (3) AC8 is vacuous and the test filename appears nowhere outside that AC; (4) R2's non-regression half (transport/429/5xx stay `classFailureUnit`) has no AC; (5) AC10 is compound with an eyeball clause. Both halves now agree the ticket cannot be promoted as cut. | Rejecting the verdict (rejected: C is below the floor and finding 1 independently confirms the user's supersession); repairing only the mechanical bars (rejected: the symptom-patch blocker survives); re-anchoring brittle `:NNN` pins into the worktree (rejected: they would drift again — remove or re-verify at the re-scope HEAD). No implementation dispatches. |
+| 2026-11-25 | **Re-scope in place (user ruling): the fix is a consumer-anchored customer seam, not a classifier change.** `GetOrCreateCustomerRequest.TenantID` is documented as the canonical `tenants.id` and becomes Stripe `metadata['tenant_id']`, yet the marketplace `ConsumerPaymentServer` passes `caller.ConsumerID` into it (`consumer_payment_grpc.go:177,193`). The tenant and consumer populations are both bare UUIDs in one unlabeled namespace on `platform-saas`. SaaS onboarding already has its own handler and subscription-derived seam (`journey/payment.go:224-251`); the missing half is the consumer equivalent. Both pre-flight halves rejected the classifier scope (C+ lifecycle, C technical), with the technical lane independently byte-confirming the symptom patch. The ticket number and filename are retained for link stability; all earlier rows stay byte-identical and this row supersedes their disposition only. | The user ruled the lane split directly; research confirmed the alias is acknowledged only in a call-site comment and is unauthorized by any ADR or ticket. A classifier guard would stop the breaker trip while wrong-anchor writes continue — a `C` under `F` regardless of size. Separating namespaces fixes the cause and leaves SaaS onboarding byte-identical. | Closing TKT-402 and cutting a new ticket (rejected by the user: re-scope in place); patching only the classifier (rejected: symptom patch); widening `GetOrCreateCustomer` with a second mutually exclusive field (rejected: a discriminator and `exactly one` validation become inventable contract decisions, and the tenant seam's byte-identity is weakened); changing the Stripe account topology (rejected: out of scope and owned by the port-family lane). |
 
 ## Acceptance criteria
 
-- [ ] **AC1 — The ambiguous refusal is a named sentinel (R1).** Pass bar: `test "$(grep -cE '^var ErrAmbiguousCustomer[[:space:]]*=[[:space:]]*errors\.New\("payments: ambiguous customer found for tenant anchor"\)' apps/core/internal/payments/credentialing_port.go)" -eq 1` → exit 0.
-- [ ] **AC2 — The ambiguous branch returns that sentinel (R1).** Pass bar: `test "$(grep -cF 'return ErrAmbiguousCustomer' apps/core/internal/payments/credentialing_port.go)" -eq 1` → exit 0.
-- [ ] **AC3 — The real classifier denies the sentinel (R2).** Pass bar: `cd apps/core && { set -o pipefail; go test ./internal/payments -run '^TestStripeAttemptClassifyDeniesAmbiguousCustomer$' -v -count=1 2>&1 | grep -E -- '--- PASS: TestStripeAttemptClassifyDeniesAmbiguousCustomer \('; }` → exit 0 with one matching `--- PASS:` line.
-- [ ] **AC4 — The sentinel is attempted once and never counted by the breaker (R2).** Pass bar: `cd apps/core && { set -o pipefail; go test ./internal/payments -run '^TestAmbiguousCustomerNotRetriedOrBreakerCounted$' -v -count=1 2>&1 | grep -E -- '--- PASS: TestAmbiguousCustomerNotRetriedOrBreakerCounted \('; }` → exit 0 with one matching `--- PASS:` line.
-- [ ] **AC5 — The existing ambiguity test asserts sentinel identity (R1).** Pass bar: `test "$(grep -cF 'errors.Is(err, ErrAmbiguousCustomer)' apps/core/internal/payments/credentialing_port_test.go)" -eq 1` → exit 0.
-- [ ] **AC6 — The payments package builds (R3).** Pass bar: `cd apps/core && go build ./...` → exit 0.
-- [ ] **AC7 — The payments package vets clean (R3).** Pass bar: `cd apps/core && go vet ./...` → exit 0.
-- [ ] **AC8 — Touched Go files are formatted (R3).** Pass bar: `test -z "$(gofmt -l apps/core/internal/payments/credentialing_port.go apps/core/internal/payments/stripe_adapter.go apps/core/internal/payments/stripe_ambiguous_customer_test.go)"` → exit 0.
-- [ ] **AC9 — Documentation integrity is green (R4).** Pass bar: `node scripts/gate-doc-integrity.mjs` → exit 0.
-- [ ] **AC10 — A-floor review is filed (R5).** Pass bar: `test "$(grep -cE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| [a-z-]*-lead \| .*grade A\+?' docs/tickets/TKT-402-ambiguous-customer-retry-classification.md)" -ge 1` → exit 0, and the matching row appears inside the `## Audit` table.
+- [ ] **AC1 — The tenant search literal is unchanged (R1).** Pass bar: `cd apps/core && test "$(grep -cF "metadata['tenant_id']:'" internal/payments/credentialing_port.go)" -eq 1` → exit 0.
+- [ ] **AC2 — A consumer metadata seam exists (R2).** Pass bar: `cd apps/core && test "$(grep -cF "metadata['consumer_id']:'" internal/payments/credentialing_port.go)" -eq 1` → exit 0.
+- [ ] **AC3 — The consumer handler no longer calls the tenant seam (R3).** Pass bar: `cd apps/core && test "$(grep -cF 'GetOrCreateCustomer' internal/server/consumer_payment_grpc.go)" -eq 0` → exit 0.
+- [ ] **AC4 — Both consumer RPCs route through the consumer seam (R3).** Pass bar: `cd apps/core && test "$(grep -cF 'GetOrCreateConsumerCustomer' internal/server/consumer_payment_grpc.go)" -eq 2` → exit 0.
+- [ ] **AC5 — The consumer seam writes the consumer metadata key (R2, R5).** Pass bar: `cd apps/core && { set -o pipefail; go test ./internal/payments -run '^TestGetOrCreateConsumerCustomerUsesConsumerMetadata$' -v -count=1 2>&1 | grep -E -- '--- PASS: TestGetOrCreateConsumerCustomerUsesConsumerMetadata \('; }` → exit 0 with one matching `--- PASS:` line.
+- [ ] **AC6 — The tenant customer contract is provably unchanged (R1, R5).** Pass bar: `cd apps/core && { set -o pipefail; go test ./internal/payments -run '^TestGetOrCreateCustomerContractUnchanged$' -v -count=1 2>&1 | grep -E -- '--- PASS: TestGetOrCreateCustomerContractUnchanged \('; }` → exit 0 with one matching `--- PASS:` line.
+- [ ] **AC7 — The consumer handler passes the consumer anchor (R3, R5).** Pass bar: `cd apps/core && { set -o pipefail; go test ./internal/server -run '^TestConsumerPaymentUsesConsumerAnchorSeam$' -v -count=1 2>&1 | grep -E -- '--- PASS: TestConsumerPaymentUsesConsumerAnchorSeam \('; }` → exit 0 with one matching `--- PASS:` line.
+- [ ] **AC8 — The payments suite non-regression set is green (R4, R6).** Pass bar: `cd apps/core && { set -o pipefail; go test ./internal/payments -count=1 -v -run '^(TestStripePortResilience|TestGetOrCreateCustomerAmbiguousRefuses|TestGetOrCreateConsumerCustomerUsesConsumerMetadata|TestGetOrCreateCustomerContractUnchanged)$' 2>&1 | grep -cE '^--- PASS:' | test "$(cat)" -ge 4; }` → exit 0 with at least four top-level `--- PASS:` lines, so the two new fixtures cannot be absent while the bar is green.
+- [ ] **AC9 — Core builds (R7).** Pass bar: `cd apps/core && go build ./...` → exit 0.
+- [ ] **AC10 — Core vets clean (R7).** Pass bar: `cd apps/core && go vet ./...` → exit 0.
+- [ ] **AC11 — The payments test file exists (R5, R7).** Pass bar: `test -f apps/core/internal/payments/consumer_customer_test.go` → exit 0.
+- [ ] **AC12 — The server test file exists (R5, R7).** Pass bar: `test -f apps/core/internal/server/consumer_payment_anchor_test.go` → exit 0.
+- [ ] **AC13 — Touched Go files are formatted (R7).** Pass bar: `test -z "$(gofmt -l apps/core/internal/payments/credentialing_port.go apps/core/internal/payments/consumer_customer_test.go apps/core/internal/server/consumer_payment_grpc.go apps/core/internal/server/consumer_payment_ports.go apps/core/internal/server/consumer_payment_anchor_test.go)"` → exit 0. Existence is pinned separately by AC11/AC12.
+- [ ] **AC14 — Documentation integrity is green (R8).** Pass bar: `node scripts/gate-doc-integrity.mjs` → exit 0.
+- [ ] **AC15 — An A-floor review row is filed in `## Audit` (R8).** Pass bar: `test "$(sed -n '/^## Audit/,$p' docs/tickets/TKT-402-ambiguous-customer-retry-classification.md | grep -cE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| [a-z-]*-lead \|.*grade A')" -ge 1` → exit 0. The `sed` scope keeps the grep out of the AC box's own text.
 
 ## Verification
 
@@ -133,14 +149,34 @@ Each row is filled with the executed command and its observed output at the stag
 
 | AC | Runner | Stage | Command / output |
 | -- | ------ | ----- | ---------------- |
-| AC1–AC2 | backend-dev | build | pending — paste grep exit codes and matching lines |
-| AC3–AC5 | backend-testing | test | pending — paste `go test -v` `--- PASS:` lines with positive guards |
-| AC6–AC8 | backend-qa | static | pending — paste `go build`, `go vet`, `gofmt -l` outputs |
-| AC9 | devops-qa | doc integrity | pending — paste gate totals line and exit code |
-| AC10 | backend-lead | code review | pending — paste `## Audit` row and grade evidence |
+| AC1–AC4 | backend-dev | build | pending — paste grep exit codes and counts |
+| AC5–AC8 | backend-testing | test | pending — paste `go test -v` `--- PASS:` lines and the suite summary |
+| AC9–AC13 | backend-qa | static | pending — paste `go build`, `go vet`, `test -f`, `gofmt -l` outputs |
+| AC14 | devops-qa | doc integrity | pending — paste gate totals line and exit code |
+| AC15 | backend-lead | code review | pending — paste the `## Audit` row and per-criterion evidence |
 
 ## Audit
 
 | Date | Verifier | Verdict / grade | Evidence |
 | ---- | -------- | --------------- | -------- |
 | — | — | — | — |
+
+## Files touched (TKT-402)
+
+| Path | Intended change | Landing commit |
+| ---- | --------------- | -------------- |
+| `apps/core/internal/payments/credentialing_port.go` | Add the consumer-anchored method; preserve both foreign hunks verbatim | pending |
+| `apps/core/internal/server/consumer_payment_grpc.go` | Replace two tenant-seam calls and the alias comment | pending |
+| `apps/core/internal/server/consumer_payment_ports.go` | Add the method to the narrow interface and its fake | pending |
+| `apps/core/internal/payments/consumer_customer_test.go` | New hermetic consumer-metadata and tenant-contract fixtures | pending |
+| `apps/core/internal/server/consumer_payment_anchor_test.go` | New hermetic handler-routing fixture | pending |
+| `docs/tickets/TKT-402-ambiguous-customer-retry-classification.md` | Re-scope record (this change) | pending |
+| `docs/tickets/README.md` | Index description mirror | pending (project-manager lane) |
+
+## Risks / open questions
+
+- **Duplicate Stripe customers already written under the wrong key.** Consumer UUIDs were written into `metadata['tenant_id']`; after the seam split, the same consumer will be searched under `consumer_id` and a new customer may be created. Repair or dedup of the mis-keyed rows belongs to TKT-347 and is out of this ticket's scope. Record this as a known transition consequence at close.
+- **Shared platform account.** Both lanes still use `payments/platform-saas`; the split separates metadata namespaces, not Stripe accounts. A platform-account outage still affects both lanes, with unchanged retry and breaker behavior by design.
+- **Interleave.** `credentialing_port.go` carries two foreign uncommitted hunks (debug prints above the ambiguous `switch`, and an `Expand` hunk near the end). Both must survive untouched; stage only this ticket's hunks with `git add -p`. Re-verify every byte citation at the implementation HEAD before using it in evidence.
+- **Pre-flight must be re-run.** Both halves returned REQUEST-CHANGES (C+ and C) against the classifier-scoped text. After this re-scope, the full two-lane promotion loop must be executed again at one HEAD; no implementation may be dispatched before both halves ACCEPT.
+- **No live venue or service authorization.** All proof is hermetic; no DSN, credential, port-forward, Tilt/K8s context or service restart is used or implied.
