@@ -10,7 +10,6 @@ import {
   type BookingListEntry,
   type BookingView,
 } from '@/lib/booking/list-bookings';
-import { getCachedToken } from '@/lib/token-store';
 
 const FILTERS: BookingFilter[] = ['All', 'Upcoming', 'Past', 'Cancelled'];
 const VIEWS: BookingView[] = ['List', 'Week', 'Month'];
@@ -141,7 +140,7 @@ export default function BookingsPage() {
     setLoading(true);
     setError(null);
     try {
-      setEntries(await listBookings(getCachedToken()));
+      setEntries(await listBookings());
     } catch {
       setError('Bookings list is not available yet. Please try again later.');
       setEntries([]);

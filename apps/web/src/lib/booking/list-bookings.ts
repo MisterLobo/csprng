@@ -2,20 +2,21 @@
  * Bookings-list adapter seam (TKT-307, wired by TKT-307b).
  *
  * The page at `apps/web/src/app/bookings/page.tsx` consumes ONLY
- * `listBookings` below; the function is the seam. Since TKT-307b the
- * production body performs the real cursor-paginated fetch against the
- * unified `GET /api/v1/bookings` route (TKT-307a, widened to all C-side
- * actors). ONE page serves `c.consumer`, `c.provider` and `c.independent`:
- * row scope is resolved server-side from the bearer JWT, so the client
- * sends no role field and no second page exists.
+ * `listBookings` below; the function is the seam. Since TKT-399 the
+ * production body performs the cursor-paginated fetch against the
+ * same-origin BFF at `/api/bookings`, which reads the durable session
+ * cookie server-side and forwards to the gateway's bookings-list route
+ * (TKT-307a, widened to all C-side actors). ONE page serves `c.consumer`,
+ * `c.provider` and `c.independent`: row scope is resolved server-side
+ * from the bearer JWT, so the client sends no role field and no second
+ * page exists.
  *
- * Transport discipline mirrors the booking lane's `bookingRequest`: the
- * gateway is the only origin, `JourneyApiError` is the shared class, and
- * every failure (network, non-OK, malformed body, unruled status) fails
- * closed rather than fabricating a partial list.
+ * The browser holds no credential on this path. `JourneyApiError` is the
+ * shared class, and every failure (network, non-OK, malformed body,
+ * unruled status) fails closed rather than fabricating a partial list.
  */
 import { JourneyApiError, type BookingStatus } from './api';
-import { gatewayBase, type ErrorEnvelope } from '../tenant-journey/api';
+import { type ErrorEnvelope } from '../tenant-journey/api';
 
 export type { BookingStatus };
 
@@ -138,27 +139,22 @@ function isWireRow(value: unknown): value is BookingListWireRow {
 }
 
 /**
- * Fetch one page through the shared gateway origin. Error mapping mirrors
+ * Fetch one page through the same-origin BFF. Error mapping mirrors
  * the booking lane's `bookingRequest`: network failure is unreachable, a
  * non-OK status surfaces the envelope (or a generic fallback), and a 200
  * whose body is not the pinned shape fails closed — never a partial list.
  */
 async function fetchBookingsPage(
   cursor: string,
-  bearer: string | null,
 ): Promise<BookingListWireResponse> {
   const params = new URLSearchParams();
   if (cursor) params.set('cursor', cursor);
   params.set('page_size', String(BOOKINGS_LIST_PAGE_SIZE));
 
-  const headers: Record<string, string> = {};
-  if (bearer) headers['Authorization'] = `Bearer ${bearer}`;
-
   let res: Response;
   try {
-    res = await fetch(`${gatewayBase()}/api/v1/bookings?${params.toString()}`, {
+    res = await fetch(`/api/bookings?${params.toString()}`, {
       method: 'GET',
-      headers,
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err;
@@ -232,12 +228,10 @@ function mapWireRow(row: BookingListWireRow): BookingListEntry {
  *
  * Follows the cursor to exhaustion and returns the full history in wire
  * order (the server orders `slot_start_utc DESC, id ASC`; the client does
- * not re-sort). `bearer` is sent verbatim; a null bearer omits the header
- * so the gateway's 401 envelope surfaces as the page's error state.
+ * not re-sort). The same-origin BFF attaches the session credential
+ * server-side; a 401 envelope surfaces as the page's error state.
  */
-export async function listBookings(
-  bearer: string | null,
-): Promise<BookingListEntry[]> {
+export async function listBookings(): Promise<BookingListEntry[]> {
   const entries: BookingListEntry[] = [];
   // `cursor` is the cursor just used; `nextCursor` is the server's answer.
   // The `initial` sentinel forces the first fetch (which sends no cursor).
@@ -246,7 +240,7 @@ export async function listBookings(
   let nextCursor = 'initial';
   while (nextCursor !== '' && nextCursor !== cursor) {
     const requested = nextCursor === 'initial' ? '' : nextCursor;
-    const page = await fetchBookingsPage(requested, bearer);
+    const page = await fetchBookingsPage(requested);
     for (const row of page.bookings) {
       entries.push(mapWireRow(row));
     }

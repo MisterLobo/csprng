@@ -2,10 +2,10 @@
  * TKT-307b — bookings-list adapter spec (fetch-mocked, six pinned cases).
  *
  * The REAL `listBookings` runs unmocked; only `global.fetch` is replaced,
- * so the URL, headers, cursor loop, wire→entry mapping and fail-closed
- * validation are all exercised. Every case sends a bearer so server-side
- * C-side scoping is driven through the pinned seam; no client role field
- * exists to assert. No gateway, no DB — deterministic in jsdom.
+ * so the URL, request shape, cursor loop, wire→entry mapping and fail-closed
+ * validation are all exercised. No case sends a credential: the same-origin
+ * BFF attaches it server-side; no client role field exists to assert.
+ * No gateway, no DB — deterministic in jsdom.
  */
 import { JourneyApiError } from './api';
 import { listBookings } from './list-bookings';
@@ -38,8 +38,8 @@ afterEach(() => {
   global.fetch = realFetch;
 });
 
-describe('TKT-307b — listBookings against GET /api/v1/bookings', () => {
-  it('1. single page: maps the wire row and sends page_size=100 with the bearer', async () => {
+describe('TKT-307b/399 — listBookings against GET /api/bookings', () => {
+  it('1. single page: maps the wire row and sends page_size=100 through the BFF', async () => {
     const spy = jest.fn(async () =>
       jsonResponse(200, {
         bookings: [
@@ -54,7 +54,7 @@ describe('TKT-307b — listBookings against GET /api/v1/bookings', () => {
     );
     global.fetch = spy as unknown as typeof fetch;
 
-    const entries = await listBookings('bearer-token-307b');
+    const entries = await listBookings();
 
     expect(entries).toHaveLength(1);
     expect(entries[0]).toEqual({
@@ -66,13 +66,11 @@ describe('TKT-307b — listBookings against GET /api/v1/bookings', () => {
       status: 'PENDING',
     });
     const [url, init] = spy.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toContain('/api/v1/bookings');
+    expect(url).toContain('/api/bookings');
     expect(url).toContain('page_size=100');
     expect(url).not.toContain('cursor=');
     expect(init.method).toBe('GET');
-    expect((init.headers as Record<string, string>)['Authorization']).toBe(
-      'Bearer bearer-token-307b',
-    );
+    expect(init.headers).toBeUndefined();
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
@@ -100,7 +98,7 @@ describe('TKT-307b — listBookings against GET /api/v1/bookings', () => {
       );
     global.fetch = spy as unknown as typeof fetch;
 
-    const entries = await listBookings('tok');
+    const entries = await listBookings();
 
     expect(entries.map((entry) => entry.id)).toEqual(['b1', 'b2']);
     expect(entries.map((entry) => entry.providerDisplayName)).toEqual([
@@ -130,7 +128,7 @@ describe('TKT-307b — listBookings against GET /api/v1/bookings', () => {
       );
     global.fetch = spy as unknown as typeof fetch;
 
-    const entries = await listBookings('tok');
+    const entries = await listBookings();
 
     expect(entries.map((entry) => entry.id)).toEqual(['b1', 'b2']);
     expect(spy).toHaveBeenCalledTimes(2);
@@ -141,7 +139,7 @@ describe('TKT-307b — listBookings against GET /api/v1/bookings', () => {
       jsonResponse(200, { bookings: 'not-an-array', next_cursor: '' }),
     ) as unknown as typeof fetch;
 
-    const err = await listBookings('tok').catch((e: unknown) => e);
+    const err = await listBookings().catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(JourneyApiError);
     expect((err as JourneyApiError).code).toBe(
@@ -158,7 +156,7 @@ describe('TKT-307b — listBookings against GET /api/v1/bookings', () => {
       }),
     ) as unknown as typeof fetch;
 
-    const err = await listBookings('tok').catch((e: unknown) => e);
+    const err = await listBookings().catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(JourneyApiError);
     expect((err as JourneyApiError).code).toBe('unmapped_booking_status');
@@ -169,6 +167,6 @@ describe('TKT-307b — listBookings against GET /api/v1/bookings', () => {
       jsonResponse(200, { bookings: [], next_cursor: '' }),
     ) as unknown as typeof fetch;
 
-    await expect(listBookings('tok')).resolves.toEqual([]);
+    await expect(listBookings()).resolves.toEqual([]);
   });
 });
