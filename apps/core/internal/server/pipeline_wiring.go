@@ -142,6 +142,13 @@ func (s *SemanticRetrievalGRPCServer) Search(ctx context.Context, req *searchv1.
 	// Get tenant from context — the ONLY tenant source.
 	tc, ok := authz.TenantContextFrom(ctx)
 	if !ok || tc == nil || tc.TenantID == "" {
+		// TenantContextFrom reports presence, not failure — there is no
+		// error to carry, so the two rejection modes are distinguished by
+		// the predicates themselves: no context at all, or a context whose
+		// tenant id is empty.
+		authLogWarn("search: missing tenant context",
+			zap.Bool("context_present", ok),
+			zap.Bool("tenant_id_present", tc != nil && tc.TenantID != ""))
 		return nil, status.Error(codes.Unauthenticated, searchNotPermitted)
 	}
 	tenantID := tc.TenantID
@@ -546,7 +553,6 @@ func buildSearchResponse(result *pipeline.Result) *searchv1.SearchResponse {
 			resp.Notice = availabilityDegradedNotice
 		}
 	}
-
 
 	return resp
 }

@@ -31,8 +31,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/csprng/core/internal/coreexit"
 	"strings"
+
+	"github.com/csprng/core/internal/coreexit"
 
 	stripe "github.com/stripe/stripe-go/v87"
 )
@@ -426,7 +427,9 @@ func (p *StripeCredentialingPort) UpdateCustomerDetailsFromConfirmationToken(ctx
 	// mirroring the customer search path.
 	var tok *stripe.ConfirmationToken
 	retrieveErr := p.policy.do(ctx, "confirmation_token_retrieve", func(callCtx context.Context) error {
-		params := &stripe.ConfirmationTokenRetrieveParams{}
+		params := &stripe.ConfirmationTokenRetrieveParams{
+			Expand: []*string{stripe.String("payment_method_preview.billing_details")},
+		}
 		params.Context = callCtx
 		var e error
 		tok, e = p.client.V1ConfirmationTokens.Retrieve(callCtx, token, params)
