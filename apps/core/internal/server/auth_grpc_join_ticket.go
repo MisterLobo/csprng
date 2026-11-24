@@ -95,6 +95,7 @@ func (a *AuthGRPCServer) IssueSessionTicket(ctx context.Context, req *authv1.Iss
 		return nil, status.Error(codes.Unavailable, "internal error")
 	}
 	if req == nil {
+		logCoreExit("auth.IssueSessionTicket", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
 	roomID := strings.TrimSpace(req.GetRoomId())

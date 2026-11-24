@@ -153,6 +153,7 @@ func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.Exch
 	}
 	raw := req.GetAssertion()
 	if len(bytes.TrimSpace(raw)) == 0 {
+		logCoreExit("auth.ExchangeAssertion", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
 
@@ -1223,6 +1224,7 @@ func (a *AuthGRPCServer) ReadCallerIdentity(ctx context.Context, req *authv1.Rea
 	}
 	raw := journeyBearerFromMetadata(ctx)
 	if raw == "" {
+		logCoreExit("auth.ReadCallerIdentity", coreReasonAuthClaimDenied, coreCauseMissingClaim, coreStatusUnauthenticated)
 		return nil, grpcAuthDenied
 	}
 	if a.Svc.IsDenied(raw) {

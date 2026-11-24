@@ -31,6 +31,7 @@ type WebhookIngressGRPCServer struct {
 // or the uniform refusal class); no error envelope is minted.
 func (s *WebhookIngressGRPCServer) HandleStripeWebhookIngress(ctx context.Context, req *webhookv1.HandleStripeWebhookIngressRequest) (*webhookv1.HandleStripeWebhookIngressResponse, error) {
 	if s == nil || s.Ingress == nil || req == nil {
+		logCoreExit("webhook.HandleStripeWebhookIngress", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusError)
 		return refusalWebhookResponse(), nil
 	}
 	resp := s.Ingress.Handle(ctx, payments.WebhookIngressRequest{

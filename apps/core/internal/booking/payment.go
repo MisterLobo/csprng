@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/csprng/core/internal/coreexit"
 	"strings"
 	"time"
 )
@@ -495,6 +496,7 @@ type PaymentFailure struct {
 // asserting it would assert something untrue.
 func (s *Service) ApplyPaymentFailure(ctx context.Context, kid string, sig PaymentSignal) (PaymentFailure, *APIError) {
 	if apiErr := s.applyEvent(kid, sig); apiErr != nil {
+		coreexit.LogCoreExit("booking.ApplyPaymentFailure", coreexit.ReasonBackendOutage, coreexit.CauseStoreUnavailable, coreexit.StatusError)
 		return PaymentFailure{}, apiErr
 	}
 	if sig.EventType != EventPaymentIntentFailed {

@@ -156,6 +156,7 @@ func (s *SemanticRetrievalGRPCServer) Retrieve(ctx context.Context, req *searchv
 		return nil, status.Error(codes.Unavailable, "internal error")
 	}
 	if req == nil {
+		logCoreExit("search.Retrieve", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
 
@@ -289,6 +290,7 @@ func (s *SemanticRetrievalGRPCServer) FilterByAvailability(ctx context.Context, 
 		return nil, status.Error(codes.Unavailable, "internal error")
 	}
 	if req == nil {
+		logCoreExit("search.FilterByAvailability", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
 

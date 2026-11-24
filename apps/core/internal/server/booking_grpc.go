@@ -128,6 +128,7 @@ func NewBookingGRPCServerWithSeams(saga *booking.SagaService, read bookingReader
 // The proto CreateBookingRequest uses SlotStartUtc/SlotEndUtc field names.
 func (s *BookingGRPCServer) CreateBooking(ctx context.Context, req *bookingv1.CreateBookingRequest) (*bookingv1.CreateBookingResponse, error) {
 	if s.saga == nil {
+		logCoreExit("booking.CreateBooking", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, status.Error(codes.Unavailable, "booking saga service not available")
 	}
 
@@ -251,6 +252,7 @@ func (s *BookingGRPCServer) CreateBooking(ctx context.Context, req *bookingv1.Cr
 //     fold; on success, emit the read-audit record through the sink.
 func (s *BookingGRPCServer) GetBooking(ctx context.Context, req *bookingv1.GetBookingRequest) (*bookingv1.GetBookingResponse, error) {
 	if s.saga == nil {
+		logCoreExit("booking.GetBooking", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, status.Error(codes.Unavailable, "booking saga service not available")
 	}
 	if s.read == nil {
@@ -356,6 +358,7 @@ func toProtoBookingView(view booking.View) *bookingv1.BookingView {
 // list; emit failure → codes.Unavailable.
 func (s *BookingGRPCServer) ListBookings(ctx context.Context, req *bookingv1.ListBookingsRequest) (*bookingv1.ListBookingsResponse, error) {
 	if s.saga == nil {
+		logCoreExit("booking.ListBookings", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, status.Error(codes.Unavailable, "booking saga service not available")
 	}
 	if s.read == nil {
@@ -640,6 +643,7 @@ func transitionFromOutcome(out booking.TransitionOutcome) *bookingv1.TransitionR
 // *APIError through the sentinel fold; TransitionResponse from the View.
 func (s *BookingGRPCServer) ConfirmBooking(ctx context.Context, req *bookingv1.ConfirmBookingRequest) (*bookingv1.ConfirmBookingResponse, error) {
 	if s.saga == nil {
+		logCoreExit("booking.ConfirmBooking", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, status.Error(codes.Unavailable, "booking saga service not available")
 	}
 	if s.identity == nil {
@@ -673,6 +677,7 @@ func (s *BookingGRPCServer) ConfirmBooking(ctx context.Context, req *bookingv1.C
 // *APIError and renders the returned View.
 func (s *BookingGRPCServer) RejectBooking(ctx context.Context, req *bookingv1.RejectBookingRequest) (*bookingv1.RejectBookingResponse, error) {
 	if s.saga == nil {
+		logCoreExit("booking.RejectBooking", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, status.Error(codes.Unavailable, "booking saga service not available")
 	}
 	if s.identity == nil {
@@ -706,6 +711,7 @@ func (s *BookingGRPCServer) RejectBooking(ctx context.Context, req *bookingv1.Re
 // field from the request (CancelBookingRequest carries only booking_id).
 func (s *BookingGRPCServer) CancelBooking(ctx context.Context, req *bookingv1.CancelBookingRequest) (*bookingv1.CancelBookingResponse, error) {
 	if s.saga == nil {
+		logCoreExit("booking.CancelBooking", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, status.Error(codes.Unavailable, "booking saga service not available")
 	}
 	if s.identity == nil {
@@ -743,6 +749,7 @@ func (s *BookingGRPCServer) ApplyPaymentSignal(ctx context.Context, req *booking
 	// per-tenant secrets (D21/D21a). Return a controlled error so the
 	// interceptor does not need to enumerate this method, and so callers
 	// receive a clear message.
+	logCoreExit("booking.ApplyPaymentSignal", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 	return nil, status.Error(
 		codes.Unavailable,
 		"payment signal not available: per-tenant secret not configured",

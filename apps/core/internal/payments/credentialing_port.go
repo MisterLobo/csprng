@@ -31,6 +31,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/csprng/core/internal/coreexit"
 	"strings"
 
 	stripe "github.com/stripe/stripe-go/v87"
@@ -244,6 +245,7 @@ func mapSetupIntentStatus(s string) (string, error) {
 // not, and no key ever enters metadata.
 func (p *StripeCredentialingPort) GetOrCreateCustomer(ctx context.Context, req GetOrCreateCustomerRequest) (GetOrCreateCustomerResult, error) {
 	if err := RejectPAN(req.TenantID, req.IdempotencyKey); err != nil {
+		coreexit.LogCoreExit("payments.GetOrCreateCustomer", coreexit.ReasonValidationFailed, coreexit.CauseInvalidRequest, coreexit.StatusError)
 		return GetOrCreateCustomerResult{}, err
 	}
 	if err := stripeSearchQueryValue(req.TenantID); err != nil {
@@ -320,6 +322,7 @@ func (p *StripeCredentialingPort) apiParams(idempotencyKey string) stripe.Params
 // this file logs, stores or echoes it.
 func (p *StripeCredentialingPort) CreateSetupIntent(ctx context.Context, req CreateSetupIntentRequest) (CreateSetupIntentResult, error) {
 	if err := RejectPAN(req.CustomerRef, req.IdempotencyKey); err != nil {
+		coreexit.LogCoreExit("payments.CreateSetupIntent", coreexit.ReasonValidationFailed, coreexit.CauseInvalidRequest, coreexit.StatusError)
 		return CreateSetupIntentResult{}, err
 	}
 	if strings.TrimSpace(req.CustomerRef) == "" {

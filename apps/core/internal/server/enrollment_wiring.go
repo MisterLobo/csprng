@@ -709,6 +709,7 @@ func withAudit(s signalv1.OpaqueRecordServiceServer, audit audit.AuditLogger) si
 // classification in the body.
 func (s *EnrollmentRecordServer) GetRecord(ctx context.Context, req *signalv1.GetRecordRequest) (*signalv1.GetRecordResponse, error) {
 	if s == nil || s.inner == nil {
+		logCoreExit("opaque.GetRecord", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, recordUnavailable
 	}
 	sub := ""
@@ -972,6 +973,7 @@ func (s *EnrollmentRecordServer) getRecordBlindIndex(ctx context.Context, sub st
 // record triple), non-email subs take the legacy path.
 func (s *EnrollmentRecordServer) PutRecord(ctx context.Context, req *signalv1.PutRecordRequest) (*signalv1.PutRecordResponse, error) {
 	if s == nil || s.inner == nil {
+		logCoreExit("opaque.PutRecord", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, recordUnavailable
 	}
 	sub := ""

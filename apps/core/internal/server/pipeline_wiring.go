@@ -135,6 +135,7 @@ func (s *SemanticRetrievalGRPCServer) Search(ctx context.Context, req *searchv1.
 		return nil, status.Error(codes.Unavailable, "internal error")
 	}
 	if req == nil {
+		logCoreExit("search.Search", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
 

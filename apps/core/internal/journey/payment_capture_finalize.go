@@ -33,6 +33,7 @@ package journey
 import (
 	"context"
 	"fmt"
+	"github.com/csprng/core/internal/coreexit"
 )
 
 // ApplyPaymentCapturedStatus commits the pinned phase-2 payment transition
@@ -43,6 +44,7 @@ import (
 // first payment (TKT-368b).
 func (s *Service) ApplyPaymentCapturedStatus(ctx context.Context, tenantID string) error {
 	if s == nil || s.Tenants == nil {
+		coreexit.LogCoreExit("journey.ApplyPaymentCapturedStatus", coreexit.ReasonBackendOutage, coreexit.CauseStoreUnavailable, coreexit.StatusError)
 		return fmt.Errorf("journey: payment captured status: nil service or tenant store")
 	}
 	// Verify-and-return for an already-committed fact. The row is the source

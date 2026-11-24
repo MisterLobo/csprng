@@ -27,6 +27,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/csprng/core/internal/coreexit"
 	"strings"
 
 	stripe "github.com/stripe/stripe-go/v87"
@@ -384,6 +385,7 @@ func (p *StripeSubscriptionPort) retrieveSubscription(ctx context.Context, ref s
 // request-level verbatim.
 func (p *StripeSubscriptionPort) CreateSubscription(ctx context.Context, req CreateSubscriptionRequest) (CreateSubscriptionResult, error) {
 	if err := RejectPAN(req.CustomerRef, req.PlanKey, req.PaymentMethodRef, req.IdempotencyKey); err != nil {
+		coreexit.LogCoreExit("payments.CreateSubscription", coreexit.ReasonValidationFailed, coreexit.CauseInvalidRequest, coreexit.StatusError)
 		return CreateSubscriptionResult{}, err
 	}
 	customer := strings.TrimSpace(req.CustomerRef)
@@ -507,6 +509,7 @@ func (p *StripeSubscriptionPort) CreateUnactivatedSubscription(ctx context.Conte
 // a deterministic no-op returning the current mapped status.
 func (p *StripeSubscriptionPort) UpdateSubscriptionPlan(ctx context.Context, req UpdateSubscriptionPlanRequest) (UpdateSubscriptionPlanResult, error) {
 	if err := RejectPAN(req.SubscriptionRef, req.PlanKey, req.PaymentMethodRef, req.IdempotencyKey); err != nil {
+		coreexit.LogCoreExit("payments.UpdateSubscriptionPlan", coreexit.ReasonValidationFailed, coreexit.CauseInvalidRequest, coreexit.StatusError)
 		return UpdateSubscriptionPlanResult{}, err
 	}
 	subRef := strings.TrimSpace(req.SubscriptionRef)

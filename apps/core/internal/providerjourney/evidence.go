@@ -27,6 +27,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"github.com/csprng/core/internal/coreexit"
 	"strings"
 	"time"
 
@@ -113,6 +114,7 @@ func (s *Service) SubmitEvidence(ctx context.Context, req *providerv1.SubmitEvid
 	// fails closed identically.
 	tc, ok := authz.TenantContextFrom(ctx)
 	if !ok || tc == nil || tc.TenantID == "" {
+		coreexit.LogCoreExit("provider.SubmitEvidence", coreexit.ReasonIdentityResolveFailed, coreexit.CauseTenantResolveFailed, coreexit.StatusNotFound)
 		return nil, status.Error(codes.NotFound, "not found")
 	}
 	if _, err := uuid.Parse(tc.TenantID); err != nil {

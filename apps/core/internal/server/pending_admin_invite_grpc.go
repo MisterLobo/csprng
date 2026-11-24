@@ -197,6 +197,7 @@ func (s *JourneyGRPCServer) tenantForSlug(ctx context.Context, slug string) (*jo
 // only in the request; it is never logged and never returned.
 func (s *JourneyGRPCServer) ResolvePendingInvite(ctx context.Context, req *tenantv1.ResolvePendingInviteRequest) (*tenantv1.ResolvePendingInviteResponse, error) {
 	if s == nil || s.Svc == nil {
+		logCoreExit("tenant.ResolvePendingInvite", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, status.Error(codes.Unavailable, "internal error")
 	}
 	token := ""
@@ -278,6 +279,7 @@ func (s *JourneyGRPCServer) GetPendingAdminInvites(ctx context.Context, req *ten
 // the generic code; infrastructure failures are Unavailable.
 func (s *JourneyGRPCServer) AcceptInvitation(ctx context.Context, req *tenantv1.AcceptInvitationRequest) (*tenantv1.AcceptInvitationResponse, error) {
 	if s == nil || s.Svc == nil {
+		logCoreExit("tenant.AcceptInvitation", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, status.Error(codes.Unavailable, "internal error")
 	}
 	if s.AcceptInviteFn == nil {
@@ -352,6 +354,7 @@ func (s *JourneyGRPCServer) AcceptInvitation(ctx context.Context, req *tenantv1.
 // ResolvePendingInvite / AcceptInvitation).
 func (s *JourneyGRPCServer) DeclineInvitation(ctx context.Context, req *tenantv1.DeclineInvitationRequest) (*tenantv1.DeclineInvitationResponse, error) {
 	if s == nil || s.Svc == nil {
+		logCoreExit("tenant.DeclineInvitation", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, status.Error(codes.Unavailable, "internal error")
 	}
 	if s.DeclineInviteFn == nil {

@@ -37,6 +37,7 @@ package journey
 import (
 	"context"
 	"errors"
+	"github.com/csprng/core/internal/coreexit"
 	"strings"
 
 	"github.com/csprng/core/internal/payments"
@@ -84,6 +85,7 @@ var _ PlanConfirmSeam = OrdinarySaaSPlanConfirm{}
 func (o OrdinarySaaSPlanConfirm) ConfirmPlan(ctx context.Context, tenantID, planKey string) PlanConfirmVerdict {
 	plan := strings.TrimSpace(planKey)
 	if plan == "" {
+		coreexit.LogCoreExit("journey.ConfirmPlan", coreexit.ReasonValidationFailed, coreexit.CauseInvalidRequest, coreexit.StatusError)
 		return PlanConfirmRefusedSanityUndecidable
 	}
 	if o.Tenants == nil || o.Subscriptions == nil || o.Prices == nil {

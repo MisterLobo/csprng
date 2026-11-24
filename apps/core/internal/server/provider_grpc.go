@@ -32,6 +32,7 @@ func NewProviderReadGRPCServer(opener func(tenantID string) (*bun.DB, error)) *P
 // only the public, consumer-facing fields.
 func (s *ProviderReadGRPCServer) GetPublicProviderProfile(ctx context.Context, req *providerv1.GetPublicProviderProfileRequest) (*providerv1.GetPublicProviderProfileResponse, error) {
 	if s.TenantDBOpener == nil {
+		logCoreExit("provider.GetPublicProviderProfile", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, status.Error(codes.Unavailable, "provider read service not available")
 	}
 

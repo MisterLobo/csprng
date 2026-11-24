@@ -33,6 +33,7 @@ func NewAvailabilityGRPCServer(service *availability.QueryService) *Availability
 // carries only bookable entries with provider_id / start_utc / end_utc.
 func (s *AvailabilityGRPCServer) QuerySlots(ctx context.Context, req *availv1.QuerySlotsRequest) (*availv1.QuerySlotsResponse, error) {
 	if s.service == nil {
+		logCoreExit("availability.QuerySlots", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, status.Error(codes.Unavailable, "availability query service not available")
 	}
 

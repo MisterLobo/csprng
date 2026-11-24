@@ -147,6 +147,7 @@ func WireStripe(ctx context.Context, req StripeWireRequest) (StripeWired, error)
 		return StripeWired{}, nil
 	}
 	if req.Unwrap == nil {
+		logCoreExit("stripe.WireStripe", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusError)
 		return StripeWired{}, errStripeWiringNoUnwrapSeam
 	}
 	tenantTouched := strings.TrimSpace(req.TenantAccountRef) != "" ||
@@ -301,6 +302,7 @@ func StripeRefundBridge() booking.PaymentPort {
 		// req is deliberately ignored: the refusal is unconditional,
 		// and the key is never logged.
 		_ = req
+		logCoreExit("stripe.StripeRefundBridge", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return booking.RefundReceipt{}, booking.ErrRefundPortUnavailable
 	})
 }

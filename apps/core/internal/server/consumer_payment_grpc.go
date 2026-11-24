@@ -26,6 +26,7 @@ import (
 	bookingv1 "github.com/csprng/core/internal/grpc/pb/csprng/booking/v1"
 	"github.com/csprng/core/internal/payments"
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -122,38 +123,49 @@ func NewConsumerPaymentGRPCServer(cfg ConsumerPaymentConfig) (*ConsumerPaymentSe
 // and returns the own-PENDING booking's caller. Every failure on this path
 // maps to the SAME generic refusal at the call site — no reason detail, no
 // existence oracle, no identity in the wire body.
-func (s *ConsumerPaymentServer) consumerCaller(ctx context.Context, bookingID string) (booking.Caller, error) {
+func (s *ConsumerPaymentServer) consumerCaller(ctx context.Context, bookingID, rpc string) (booking.Caller, error) {
 	if s == nil || s.identity == nil || s.tenantDir == nil || s.read == nil || s.port == nil {
+		logCoreExit(rpc, coreReasonBackendOutage, coreCauseOther, coreStatusError)
 		return booking.Caller{}, errConsumerPaymentSeams
 	}
 	tc, ok := authz.TenantContextFrom(ctx)
 	if !ok || tc == nil || tc.TenantID == "" || tc.UserID == "" {
+		logCoreExit(rpc, coreReasonAuthClaimDenied, coreCauseMissingClaim, coreStatusPermissionDenied)
 		return booking.Caller{}, errConsumerPaymentClaim
 	}
+	subject := coreIdentityField(tc.UserID)
 	// The consumer path is exclusive: a second or B-side role never decides
 	// C-side payment scope (TKT-396 / ADR-039 D25b).
 	var consumerRole bool
 	for _, r := range tc.Roles {
 		if r != authz.RoleConsumer {
+			logCoreExit(rpc, coreReasonAuthClaimDenied, coreCauseRoleDenied, coreStatusPermissionDenied,
+				zap.String("role", "consumer"), subject)
 			return booking.Caller{}, errConsumerPaymentClaim
 		}
 		consumerRole = true
 	}
 	if !consumerRole {
+		logCoreExit(rpc, coreReasonAuthClaimDenied, coreCauseRoleDenied, coreStatusPermissionDenied,
+			zap.String("role", "consumer"), subject)
 		return booking.Caller{}, errConsumerPaymentClaim
 	}
 	tenantID, err := uuid.Parse(tc.TenantID)
 	if err != nil {
+		logCoreExit(rpc, coreReasonAuthClaimDenied, coreCauseTokenInvalid, coreStatusPermissionDenied, subject)
 		return booking.Caller{}, errConsumerPaymentClaim
 	}
 	if _, err := s.tenantDir.ResolveTenantByID(ctx, tenantID); err != nil {
+		logCoreExit(rpc, coreReasonIdentityResolveFailed, coreCauseTenantResolveFailed, coreStatusPermissionDenied, subject)
 		return booking.Caller{}, errConsumerPaymentClaim
 	}
 	ident, err := s.identity.ResolveIdentity(ctx, tc.TenantID, tc.UserID, booking.RoleConsumer)
 	if err != nil {
+		logCoreExit(rpc, coreReasonIdentityResolveFailed, coreCauseIdentityNotFound, coreStatusPermissionDenied, subject)
 		return booking.Caller{}, errConsumerPaymentClaim
 	}
 	if ident.ConsumerID == "" {
+		logCoreExit(rpc, coreReasonIdentityResolveFailed, coreCauseIdentityNotFound, coreStatusPermissionDenied, subject)
 		return booking.Caller{}, errConsumerPaymentClaim
 	}
 	caller := booking.Caller{
@@ -164,7 +176,12 @@ func (s *ConsumerPaymentServer) consumerCaller(ctx context.Context, bookingID st
 		Authenticated: true,
 	}
 	view, apiErr := s.read.Get(ctx, caller, bookingID)
-	if apiErr != nil || view.Status != booking.StatusPending {
+	if apiErr != nil {
+		logCoreExit(rpc, coreReasonNotFoundConflict, coreCauseNotFound, coreStatusNotFound, subject)
+		return booking.Caller{}, errConsumerPaymentClaim
+	}
+	if view.Status != booking.StatusPending {
+		logCoreExit(rpc, coreReasonValidationFailed, coreCauseOutOfWindow, coreStatusFailedPrecondition, subject)
 		return booking.Caller{}, errConsumerPaymentClaim
 	}
 	return caller, nil
@@ -179,14 +196,19 @@ func customerAnchor(c booking.Caller) string { return c.ConsumerID }
 // CreatePaymentSetupIntent implements the C-side setup-intent route. The
 // client secret is returned on the wire only — it is never logged or stored.
 func (s *ConsumerPaymentServer) CreatePaymentSetupIntent(ctx context.Context, req *bookingv1.ConsumerSetupIntentRequest) (*bookingv1.ConsumerSetupIntentResponse, error) {
+	const rpc = "consumerpayment.CreatePaymentSetupIntent"
 	if req == nil || strings.TrimSpace(req.GetBookingId()) == "" {
+		logCoreExit("consumerpayment.CreatePaymentSetupIntent", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
 	if err := validPaymentKey(req.GetIdempotencyKey()); err != nil {
+		logCoreExit("consumerpayment.CreatePaymentSetupIntent", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
-	caller, err := s.consumerCaller(ctx, req.GetBookingId())
+	caller, err := s.consumerCaller(ctx, req.GetBookingId(), rpc)
 	if err != nil {
+		// consumerCaller already logged the failing predicate; do not emit a
+		// second record for this terminal exit.
 		return nil, status.Error(codes.PermissionDenied, consumerPaymentRefusal)
 	}
 	customer, err := s.port.GetOrCreateCustomer(ctx, payments.GetOrCreateCustomerRequest{
@@ -194,6 +216,8 @@ func (s *ConsumerPaymentServer) CreatePaymentSetupIntent(ctx context.Context, re
 		IdempotencyKey: req.GetIdempotencyKey(),
 	})
 	if err != nil {
+		logCoreExit("consumerpayment.CreatePaymentSetupIntent", coreReasonBackendOutage,
+			coreCauseFromError(err), coreStatusFromError(err), coreIdentityField(caller.UserID))
 		return nil, status.Error(codes.Unavailable, consumerPaymentUnavailable)
 	}
 	intent, err := s.port.CreateSetupIntent(ctx, payments.CreateSetupIntentRequest{
@@ -201,8 +225,11 @@ func (s *ConsumerPaymentServer) CreatePaymentSetupIntent(ctx context.Context, re
 		IdempotencyKey: req.GetIdempotencyKey(),
 	})
 	if err != nil || intent.ClientSecret == "" {
+		logCoreExit("consumerpayment.CreatePaymentSetupIntent", coreReasonBackendOutage,
+			coreCauseStripeUnavailable, coreStatusUnavailable, coreIdentityField(caller.UserID))
 		return nil, status.Error(codes.Unavailable, consumerPaymentUnavailable)
 	}
+	logCoreExit("consumerpayment.CreatePaymentSetupIntent", coreReasonSuccess, coreCauseOK, coreStatusOK)
 	return &bookingv1.ConsumerSetupIntentResponse{ClientSecret: intent.ClientSecret}, nil
 }
 
@@ -210,17 +237,22 @@ func (s *ConsumerPaymentServer) CreatePaymentSetupIntent(ctx context.Context, re
 // a mask-only pm_ reference; a PAN-shaped or malformed value is refused
 // before the port is reached. No provider or customer ref is returned.
 func (s *ConsumerPaymentServer) SavePaymentMethod(ctx context.Context, req *bookingv1.ConsumerSaveMethodRequest) (*bookingv1.ConsumerSaveMethodResponse, error) {
+	const rpc = "consumerpayment.SavePaymentMethod"
 	if req == nil || strings.TrimSpace(req.GetBookingId()) == "" {
+		logCoreExit("consumerpayment.SavePaymentMethod", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
 	if err := maskOnlyPaymentMethodRef(req.GetPaymentMethodRef()); err != nil {
+		logCoreExit("consumerpayment.SavePaymentMethod", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
 	if err := validPaymentKey(req.GetIdempotencyKey()); err != nil {
+		logCoreExit("consumerpayment.SavePaymentMethod", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
-	caller, err := s.consumerCaller(ctx, req.GetBookingId())
+	caller, err := s.consumerCaller(ctx, req.GetBookingId(), rpc)
 	if err != nil {
+		// consumerCaller already logged the failing predicate.
 		return nil, status.Error(codes.PermissionDenied, consumerPaymentRefusal)
 	}
 	customer, err := s.port.GetOrCreateCustomer(ctx, payments.GetOrCreateCustomerRequest{
@@ -228,6 +260,8 @@ func (s *ConsumerPaymentServer) SavePaymentMethod(ctx context.Context, req *book
 		IdempotencyKey: req.GetIdempotencyKey(),
 	})
 	if err != nil {
+		logCoreExit("consumerpayment.SavePaymentMethod", coreReasonBackendOutage,
+			coreCauseFromError(err), coreStatusFromError(err), coreIdentityField(caller.UserID))
 		return nil, status.Error(codes.Unavailable, consumerPaymentUnavailable)
 	}
 	if _, err := s.port.SavePaymentMethod(ctx, payments.SavePaymentMethodRequest{
@@ -235,7 +269,10 @@ func (s *ConsumerPaymentServer) SavePaymentMethod(ctx context.Context, req *book
 		PaymentMethodRef: strings.TrimSpace(req.GetPaymentMethodRef()),
 		IdempotencyKey:   req.GetIdempotencyKey(),
 	}); err != nil {
+		logCoreExit("consumerpayment.SavePaymentMethod", coreReasonBackendOutage,
+			coreCauseStripeUnavailable, coreStatusUnavailable, coreIdentityField(caller.UserID))
 		return nil, status.Error(codes.Unavailable, consumerPaymentUnavailable)
 	}
+	logCoreExit("consumerpayment.SavePaymentMethod", coreReasonSuccess, coreCauseOK, coreStatusOK)
 	return &bookingv1.ConsumerSaveMethodResponse{Saved: true}, nil
 }

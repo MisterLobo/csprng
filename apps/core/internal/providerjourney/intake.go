@@ -17,6 +17,7 @@ package providerjourney
 
 import (
 	"context"
+	"github.com/csprng/core/internal/coreexit"
 
 	"github.com/csprng/core/internal/authz"
 	providerv1 "github.com/csprng/core/internal/grpc/pb/csprng/provider/v1"
@@ -46,6 +47,7 @@ func (s *Service) GetIntakeRequirements(ctx context.Context, req *providerv1.Get
 	// SubmitEvidence).
 	tc, ok := authz.TenantContextFrom(ctx)
 	if !ok || tc == nil || tc.TenantID == "" {
+		coreexit.LogCoreExit("provider.GetIntakeRequirements", coreexit.ReasonIdentityResolveFailed, coreexit.CauseTenantResolveFailed, coreexit.StatusNotFound)
 		return nil, status.Error(codes.NotFound, "not found")
 	}
 	tenantID, err := uuid.Parse(tc.TenantID)

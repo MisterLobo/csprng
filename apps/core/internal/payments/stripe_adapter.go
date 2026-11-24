@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/csprng/core/internal/coreexit"
 	"net/http"
 	"strconv"
 	"strings"
@@ -328,6 +329,7 @@ func (p *StripePort) CaptureDeposit(ctx context.Context, req CaptureRequest) (Ca
 // (Stripe idempotent replay), never a second refund.
 func (p *StripePort) RefundPayment(ctx context.Context, req RefundRequest) (RefundResult, error) {
 	if err := RejectPAN(req.PaymentRef, req.Reason, req.IdempotencyKey); err != nil {
+		coreexit.LogCoreExit("payments.RefundPayment", coreexit.ReasonValidationFailed, coreexit.CauseInvalidRequest, coreexit.StatusError)
 		return RefundResult{}, err
 	}
 	pi, err := p.retrievePI(ctx, req.PaymentRef)
@@ -429,6 +431,7 @@ func (p *StripePort) verify(evt RawEvent) error {
 // ErrUnhandledWebhookEvent and no Transition.
 func (p *StripePort) IngestWebhook(_ context.Context, evt RawEvent) (Transition, error) {
 	if err := RejectPAN(evt.ID, evt.Type, string(evt.Payload)); err != nil {
+		coreexit.LogCoreExit("payments.IngestWebhook", coreexit.ReasonValidationFailed, coreexit.CauseInvalidRequest, coreexit.StatusError)
 		return Transition{}, err
 	}
 	if err := p.verify(evt); err != nil {

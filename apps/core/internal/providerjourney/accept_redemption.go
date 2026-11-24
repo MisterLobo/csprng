@@ -40,6 +40,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/csprng/core/internal/coreexit"
 	"strings"
 	"time"
 
@@ -208,6 +209,7 @@ func (s *Service) AcceptRedemption(ctx context.Context, req *providerv1.AcceptRe
 	// oracle. No JWT is consulted on this RPC (see file doc).
 	tc, ok := authz.TenantContextFrom(ctx)
 	if !ok || tc == nil || tc.TenantID == "" {
+		coreexit.LogCoreExit("provider.AcceptRedemption", coreexit.ReasonNotFoundConflict, coreexit.CauseInviteMissing, coreexit.StatusNotFound)
 		return nil, status.Error(codes.NotFound, "invite not found")
 	}
 	if _, err := uuid.Parse(tc.TenantID); err != nil {

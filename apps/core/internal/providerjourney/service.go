@@ -12,6 +12,7 @@ package providerjourney
 import (
 	"context"
 	"errors"
+	"github.com/csprng/core/internal/coreexit"
 	"time"
 
 	"github.com/csprng/core/internal/audit"
@@ -198,6 +199,7 @@ func (s *Service) authorize(ctx context.Context) (*principal, error) {
 func (s *Service) ListAvailability(ctx context.Context, _ *providerv1.ListAvailabilityRequest) (*providerv1.ListAvailabilityResponse, error) {
 	p, err := s.authorize(ctx)
 	if err != nil {
+		coreexit.LogCoreExit("provider.ListAvailability", coreexit.ReasonAuthClaimDenied, coreexit.CauseMembershipDenied, coreexit.StatusPermissionDenied)
 		return nil, err
 	}
 	if s.deps.Store == nil {
@@ -232,6 +234,7 @@ func (s *Service) ListAvailability(ctx context.Context, _ *providerv1.ListAvaila
 func (s *Service) GetProviderSettings(ctx context.Context, _ *providerv1.GetProviderSettingsRequest) (*providerv1.GetProviderSettingsResponse, error) {
 	p, err := s.authorize(ctx)
 	if err != nil {
+		coreexit.LogCoreExit("provider.GetProviderSettings", coreexit.ReasonAuthClaimDenied, coreexit.CauseMembershipDenied, coreexit.StatusPermissionDenied)
 		return nil, err
 	}
 	if s.deps.Settings == nil {

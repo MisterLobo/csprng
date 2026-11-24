@@ -815,6 +815,7 @@ func journeyInvitationToProto(v journey.InvitationView) *tenantv1.InvitationView
 // rate-limits this edge).
 func (s *JourneyGRPCServer) SlugAvailable(ctx context.Context, req *tenantv1.SlugAvailableRequest) (*tenantv1.SlugAvailableResponse, error) {
 	if s == nil || s.Svc == nil {
+		logCoreExit("tenant.SlugAvailable", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, status.Error(codes.Unavailable, "internal error")
 	}
 	slug := ""
@@ -857,6 +858,7 @@ func (s *JourneyGRPCServer) CreateTenant(ctx context.Context, req *tenantv1.Crea
 	}
 	sess, err := s.journeySession(ctx, in.Slug, false)
 	if err != nil {
+		logCoreExit("tenant.CreateTenant", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, err
 	}
 	out, _, err := s.Svc.CreateTenant(ctx, sess, in, idemKey)
@@ -896,6 +898,7 @@ func (s *JourneyGRPCServer) GetTenant(ctx context.Context, req *tenantv1.GetTena
 	}
 	sess, err := s.journeySession(ctx, slug, true)
 	if err != nil {
+		logCoreExit("tenant.GetTenant", coreReasonAuthClaimDenied, coreCauseMissingClaim, coreStatusUnauthenticated)
 		return nil, err
 	}
 	out, err := s.Svc.GetTenant(ctx, sess, slug)
@@ -929,6 +932,7 @@ func (s *JourneyGRPCServer) PatchTenant(ctx context.Context, req *tenantv1.Patch
 	}
 	sess, err := s.journeySession(ctx, slug, true)
 	if err != nil {
+		logCoreExit("tenant.PatchTenant", coreReasonAuthClaimDenied, coreCauseMissingClaim, coreStatusUnauthenticated)
 		return nil, err
 	}
 	out, err := s.Svc.PatchTenant(ctx, sess, slug, in)
@@ -988,6 +992,7 @@ func (s *JourneyGRPCServer) CreatePaymentSetupIntent(ctx context.Context, req *t
 	}
 	sess, err := s.journeySession(ctx, slug, true)
 	if err != nil {
+		logCoreExit("tenant.CreatePaymentSetupIntent", coreReasonAuthClaimDenied, coreCauseMissingClaim, coreStatusUnauthenticated)
 		return nil, err
 	}
 	out, err := s.Svc.CreatePaymentSetupIntent(ctx, sess, slug, idemKey)
@@ -1009,6 +1014,7 @@ func (s *JourneyGRPCServer) SavePaymentMethod(ctx context.Context, req *tenantv1
 	}
 	sess, err := s.journeySession(ctx, slug, true)
 	if err != nil {
+		logCoreExit("tenant.SavePaymentMethod", coreReasonAuthClaimDenied, coreCauseMissingClaim, coreStatusUnauthenticated)
 		return nil, err
 	}
 	out, err := s.Svc.SavePaymentMethod(ctx, sess, slug, pmID, idemKey)
@@ -1032,6 +1038,7 @@ func (s *JourneyGRPCServer) UpdateCustomerDetails(ctx context.Context, req *tena
 	}
 	sess, err := s.journeySession(ctx, slug, true)
 	if err != nil {
+		logCoreExit("tenant.UpdateCustomerDetails", coreReasonAuthClaimDenied, coreCauseMissingClaim, coreStatusUnauthenticated)
 		return nil, err
 	}
 	out, err := s.Svc.UpdateCustomerDetails(ctx, sess, slug, tokenID, idemKey)
@@ -1056,6 +1063,7 @@ func (s *JourneyGRPCServer) UpdateCustomerDetails(ctx context.Context, req *tena
 // wholesale — this RPC mints no tenant-scope admission anywhere.
 func (s *JourneyGRPCServer) ValidateBootstrap(ctx context.Context, req *tenantv1.ValidateBootstrapRequest) (*tenantv1.ValidateBootstrapResponse, error) {
 	if s == nil || s.Svc == nil {
+		logCoreExit("tenant.ValidateBootstrap", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, status.Error(codes.Unavailable, "internal error")
 	}
 	_ = req // empty request by contract — never inspected
@@ -1085,6 +1093,7 @@ func (s *JourneyGRPCServer) GetStatus(ctx context.Context, req *tenantv1.GetStat
 	}
 	sess, err := s.journeySession(ctx, slug, true)
 	if err != nil {
+		logCoreExit("tenant.GetStatus", coreReasonAuthClaimDenied, coreCauseMissingClaim, coreStatusUnauthenticated)
 		return nil, err
 	}
 	out, err := s.Svc.GetStatus(ctx, sess, slug)
@@ -1121,6 +1130,7 @@ func (s *JourneyGRPCServer) Complete(ctx context.Context, req *tenantv1.Complete
 	// bootstrap/operator leg is unchanged.
 	sess, err := s.journeySession(ctx, slug, true)
 	if err != nil {
+		logCoreExit("tenant.Complete", coreReasonAuthClaimDenied, coreCauseMissingClaim, coreStatusUnauthenticated)
 		return nil, err
 	}
 	out, _, err := s.Svc.CompleteTenant(ctx, sess, slug, idemKey)
@@ -1159,6 +1169,7 @@ func (s *JourneyGRPCServer) Retry(ctx context.Context, req *tenantv1.RetryReques
 	}
 	sess, err := s.journeySession(ctx, slug, false)
 	if err != nil {
+		logCoreExit("tenant.Retry", coreReasonAuthClaimDenied, coreCauseMissingClaim, coreStatusUnauthenticated)
 		return nil, err
 	}
 	out, _, err := s.Svc.RetryTenant(ctx, sess, slug, idemKey)
@@ -1200,6 +1211,7 @@ func (s *JourneyGRPCServer) CreateInvitation(ctx context.Context, req *tenantv1.
 	}
 	sess, err := s.journeySession(ctx, slug, true)
 	if err != nil {
+		logCoreExit("tenant.CreateInvitation", coreReasonAuthClaimDenied, coreCauseMissingClaim, coreStatusUnauthenticated)
 		return nil, err
 	}
 	out, _, err := s.Svc.CreateInvitation(ctx, sess, slug, in, idemKey)
