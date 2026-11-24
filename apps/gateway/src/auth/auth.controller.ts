@@ -20,6 +20,7 @@ import {
   parseRefreshBody,
   parseValidateBody,
   parseEnrollBody,
+  parseInviteToken,
   parseJoinTicketBody,
   parseWrappedKeysBody,
   parseProviderWrappedKeysBody,
@@ -139,6 +140,7 @@ export class AuthController {
     @Body() body: unknown,
     @Headers('x-request-id') requestIdHeader?: string,
     @Headers('authorization') authorization?: string,
+    @Headers('x-invite-token') inviteTokenHeader?: string,
   ): Promise<Record<string, unknown>> {
     const requestId = requestIdHeader?.trim() || randomUUID();
     const ctx = authContext(requestId, extractBearerToken(authorization));
@@ -151,14 +153,30 @@ export class AuthController {
         HttpStatus.BAD_REQUEST,
       );
     }
+    // TKT-396: the signed auto-release capability is an auth-style HEADER,
+    // never a JSON body field. Reuse the DTO's exact boundary rule so a
+    // present-but-invalid header (empty or oversized) fails closed with the
+    // same 400 envelope; an ABSENT header is optional and simply proxies as
+    // absence, leaving the normal consumer enrollment path untouched.
+    const invite = parseInviteToken({ invite_token: inviteTokenHeader });
+    if ('failure' in invite) {
+      this.fail(
+        invite.failure.code,
+        invite.failure.message,
+        requestId,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    const inviteToken = invite.inviteToken;
     if (parsed.input.kind === 'start') {
       const out = await this.auth.enrollStart(
         {
           sub: parsed.input.sub,
           registrationRequest: parsed.input.registrationRequest,
           // TKT-396: the signed auto-release capability is an opaque
-          // pass-through — forwarded downstream, never interpreted here.
-          inviteToken: parsed.input.inviteToken,
+          // pass-through from the x-invite-token header — forwarded
+          // downstream, never interpreted, verified, logged or echoed here.
+          inviteToken,
         },
         ctx,
       );
@@ -174,8 +192,8 @@ export class AuthController {
       {
         sub: parsed.input.sub,
         registrationUpload: parsed.input.registrationUpload,
-        // TKT-396: same opaque capability, forwarded on the finish leg.
-        inviteToken: parsed.input.inviteToken,
+        // TKT-396: same opaque header capability on the finish leg.
+        inviteToken,
       },
       ctx,
     );

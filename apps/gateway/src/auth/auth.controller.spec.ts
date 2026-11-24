@@ -30,7 +30,7 @@ import {
 } from './backends';
 import type { ClientGrpc } from '@nestjs/microservices';
 import { extractBearerToken } from '../tenant-journey/jwt-hook';
-import { parseIdentityBody } from './dto';
+import { MAX_INVITE_TOKEN_CHARS, parseIdentityBody } from './dto';
 import { AuthModule } from './auth.module';
 import { AuthMiddleware } from './auth.middleware';
 
@@ -2364,16 +2364,17 @@ describe('Auth thin-proxy gateway slice', () => {
 
   /**
    * TKT-396: the signed auto-release capability is minted by Core into the
-   * wizard response, echoed by the web client as `invite_token` on BOTH
-   * enroll legs, and must reach Core's `EnrollmentRequest.InviteToken`.
+   * wizard response, echoed by the web client as the `x-invite-token` HEADER
+   * on BOTH enroll legs, and must reach Core's `EnrollmentRequest.InviteToken`.
    * Core reads gRPC metadata key `x-invite-token` (`enrollment_wiring.go:62`,
    * bound at :441/:465). The Gateway is an OPAQUE carrier: it never
-   * interprets, verifies, logs, or echoes the token.
+   * interprets, verifies, logs, or echoes the token. The header is OPTIONAL:
+   * its absence proxies as absence and leaves the consumer path untouched.
    *
    * These fixtures drive the REAL `SignalOpaqueGrpcBackend` against a fake
    * `ClientGrpc` (the fake IS the Signal answer), wired through the real
    * controller + service — so the captured `Metadata` is exactly what
-   * `metadataFor` assembles after the body token crosses the whole path,
+   * `metadataFor` assembles after the header token crosses the whole path,
    * not just a service-layer input assertion.
    */
   describe('TKT-396 invite-token reaches gRPC metadata opaquely', () => {
@@ -2432,6 +2433,7 @@ describe('Auth thin-proxy gateway slice', () => {
     async function postEnrollCapturing(
       body: Record<string, unknown>,
       captured: CapturedCall[],
+      headers: Record<string, string> = {},
     ): Promise<{
       status: number;
       body: Record<string, unknown>;
@@ -2445,7 +2447,11 @@ describe('Auth thin-proxy gateway slice', () => {
       let status = 0;
       let responseBody: Record<string, unknown> = {};
       const logs = await captureLogs(async () => {
-        const res = await postJson(`${baseUrl}/api/v1/auth/enroll`, body);
+        const res = await postJson(
+          `${baseUrl}/api/v1/auth/enroll`,
+          body,
+          headers,
+        );
         status = res.status;
         responseBody = res.body;
       });
@@ -2453,20 +2459,20 @@ describe('Auth thin-proxy gateway slice', () => {
       return { status, body: responseBody, logs };
     }
 
-    it('TKT-396 start leg: x-invite-token equals the body invite_token, never logged or echoed', async () => {
+    it('TKT-396 start leg: header x-invite-token reaches gRPC metadata, never logged or echoed', async () => {
       const captured: CapturedCall[] = [];
       const { status, body, logs } = await postEnrollCapturing(
         {
           sub: 'alice@example.com',
           registration_request: B64('reg-request'),
-          invite_token: INVITE_TOKEN,
         },
         captured,
+        { 'x-invite-token': INVITE_TOKEN },
       );
       expect(status).toBe(200);
       expect(captured.length).toBe(1);
       expect(captured[0]?.method).toBe('startRegistration');
-      // Core's exact metadata key, with the body value byte-for-byte.
+      // Core's exact metadata key, with the header value byte-for-byte.
       expect(captured[0]?.metadata.get('x-invite-token')).toEqual([
         INVITE_TOKEN,
       ]);
@@ -2479,15 +2485,15 @@ describe('Auth thin-proxy gateway slice', () => {
       }
     });
 
-    it('TKT-396 finish leg: x-invite-token equals the body invite_token, never logged or echoed', async () => {
+    it('TKT-396 finish leg: header x-invite-token reaches gRPC metadata, never logged or echoed', async () => {
       const captured: CapturedCall[] = [];
       const { status, body, logs } = await postEnrollCapturing(
         {
           sub: 'alice@example.com',
           registration_upload: B64('reg-upload'),
-          invite_token: INVITE_TOKEN,
         },
         captured,
+        { 'x-invite-token': INVITE_TOKEN },
       );
       expect(status).toBe(200);
       expect(captured.length).toBe(1);
@@ -2502,7 +2508,7 @@ describe('Auth thin-proxy gateway slice', () => {
       }
     });
 
-    it('TKT-396 no invite_token in the body: x-invite-token is absent on both legs', async () => {
+    it('TKT-396 absent x-invite-token header: both legs proceed normally with no metadata', async () => {
       for (const paque of [
         { registration_request: B64('reg-request') },
         { registration_upload: B64('reg-upload') },
@@ -2515,7 +2521,48 @@ describe('Auth thin-proxy gateway slice', () => {
         expect(status).toBe(200);
         expect(captured.length).toBe(1);
         expect(captured[0]?.metadata.get('x-invite-token')).toEqual([]);
+        expect(captured[0]?.metadata.get('x-request-id')).toHaveLength(1);
       }
+    });
+
+    it('TKT-396 present-but-invalid x-invite-token header fails closed with 400', async () => {
+      const oversized = 'x'.repeat(MAX_INVITE_TOKEN_CHARS + 1);
+      for (const invalid of ['', oversized]) {
+        const captured: CapturedCall[] = [];
+        const { status, body, logs } = await postEnrollCapturing(
+          {
+            sub: 'alice@example.com',
+            registration_request: B64('reg-request'),
+          },
+          captured,
+          { 'x-invite-token': invalid },
+        );
+        expect(status).toBe(400);
+        expect(body['code']).toBe('validation_failed');
+        expect(captured).toHaveLength(0);
+        // The oversized sentinel is never logged; an empty value carries no
+        // bytes to leak (and `not.toContain('')` is vacuously false).
+        if (invalid.length > 0) {
+          for (const line of logs) {
+            expect(line).not.toContain(invalid);
+          }
+        }
+      }
+    });
+
+    it('TKT-396 the header is authoritative: a body invite_token is never forwarded', async () => {
+      const captured: CapturedCall[] = [];
+      const { status } = await postEnrollCapturing(
+        {
+          sub: 'alice@example.com',
+          registration_request: B64('reg-request'),
+          invite_token: INVITE_TOKEN,
+        },
+        captured,
+      );
+      expect(status).toBe(200);
+      expect(captured.length).toBe(1);
+      expect(captured[0]?.metadata.get('x-invite-token')).toEqual([]);
     });
   });
 });
