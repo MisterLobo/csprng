@@ -9,6 +9,8 @@ package authz
 
 import (
 	"context"
+	"encoding/base64"
+	"strings"
 	"testing"
 	"time"
 
@@ -304,14 +306,22 @@ func TestEnrollmentRejectsInvalidCapability(t *testing.T) {
 
 	badTokens := make([]string, 0, 6)
 
-	// (1) bad signature: tamper the final signature character.
+	// (1) bad signature: flip a bit in a DEFINITE signature byte.
+	// Tampering only the trailing base64url character is flaky: the
+	// final char of a 32-byte HMAC-SHA256 signature carries 4 significant
+	// bits plus 2 ignored padding bits, and RawURLEncoding is non-strict,
+	// so ~6% of swaps decode to the SAME signature bytes and the
+	// "invalid" token verifies. Decoding, flipping a real byte, and
+	// re-encoding guarantees a different signature every run.
 	good := capMint(t, codec, h, ch, uid, pid, string(RoleIndependent))
-	tampered := good[:len(good)-1]
-	if good[len(good)-1] == 'A' {
-		tampered = good[:len(good)-1] + "B"
-	} else {
-		tampered = good[:len(good)-1] + "A"
-	}
+	parts := strings.Split(good, ".")
+	require.Len(t, parts, 3)
+	sig, decErr := base64.RawURLEncoding.DecodeString(parts[2])
+	require.NoError(t, decErr)
+	require.NotEmpty(t, sig)
+	sig[0] ^= 0x01
+	parts[2] = base64.RawURLEncoding.EncodeToString(sig)
+	tampered := strings.Join(parts, ".")
 	badTokens = append(badTokens, tampered)
 
 	// (2) wrong purpose (valid signature, wrong flow scoping).
