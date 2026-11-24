@@ -263,7 +263,7 @@ func (s *BookingGRPCServer) GetBooking(ctx context.Context, req *bookingv1.GetBo
 	if err != nil {
 		return nil, status.Error(codes.Unauthenticated, "get booking: tenant_id claim is not a UUID")
 	}
-	resolution, err := s.tenantDir.ResolveTenantByID(ctx, tenantID)
+	_, err = s.tenantDir.ResolveTenantByID(ctx, tenantID)
 	if err != nil {
 		return nil, status.Error(codes.Unauthenticated, "get booking: tenant scope resolution failed")
 	}
@@ -290,7 +290,7 @@ func (s *BookingGRPCServer) GetBooking(ctx context.Context, req *bookingv1.GetBo
 	}
 
 	caller := booking.Caller{
-		Kid:           resolution.Slug,
+		Kid:           tc.TenantID,
 		Role:          role,
 		UserID:        tc.UserID,
 		ProviderID:    ident.ProviderID,
@@ -371,7 +371,7 @@ func (s *BookingGRPCServer) ListBookings(ctx context.Context, req *bookingv1.Lis
 	if err != nil {
 		return nil, status.Error(codes.Unauthenticated, "list bookings: tenant_id claim is not a UUID")
 	}
-	resolution, err := s.tenantDir.ResolveTenantByID(ctx, tenantID)
+	_, err = s.tenantDir.ResolveTenantByID(ctx, tenantID)
 	if err != nil {
 		return nil, status.Error(codes.Unauthenticated, "list bookings: tenant scope resolution failed")
 	}
@@ -399,7 +399,7 @@ func (s *BookingGRPCServer) ListBookings(ctx context.Context, req *bookingv1.Lis
 	}
 
 	caller := booking.Caller{
-		Kid:           resolution.Slug,
+		Kid:           tc.TenantID,
 		Role:          role,
 		UserID:        tc.UserID,
 		ProviderID:    ident.ProviderID,
@@ -528,6 +528,8 @@ func mapAPIErrorToGRPC(apiErr *booking.APIError) error {
 		return status.Error(codes.FailedPrecondition, apiErr.Message)
 	case booking.StatusInternal:
 		return status.Error(codes.Internal, apiErr.Message)
+	case booking.StatusUnavailable:
+		return status.Error(codes.Unavailable, apiErr.Message)
 	default:
 		// Unknown API status is the closed "other" class — never the raw
 		// Message prose, which must not reach the log (R10).
@@ -569,7 +571,7 @@ func (s *BookingGRPCServer) writeCaller(ctx context.Context, rpc string) (bookin
 	if err != nil {
 		return booking.Caller{}, status.Error(codes.Unauthenticated, rpc+": tenant_id claim is not a UUID")
 	}
-	resolution, err := s.tenantDir.ResolveTenantByID(ctx, tenantID)
+	_, err = s.tenantDir.ResolveTenantByID(ctx, tenantID)
 	if err != nil {
 		return booking.Caller{}, status.Error(codes.Unauthenticated, rpc+": tenant scope resolution failed")
 	}
@@ -586,7 +588,7 @@ func (s *BookingGRPCServer) writeCaller(ctx context.Context, rpc string) (bookin
 		return booking.Caller{}, status.Error(codes.Internal, rpc+": resolve identity: "+err.Error())
 	}
 	return booking.Caller{
-		Kid:           resolution.Slug,
+		Kid:           tc.TenantID,
 		Role:          role,
 		UserID:        tc.UserID,
 		ProviderID:    ident.ProviderID,

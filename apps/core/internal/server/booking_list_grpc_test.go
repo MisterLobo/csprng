@@ -56,7 +56,7 @@ func TestListBookings_HappyPath(t *testing.T) {
 	require.Equal(t, 1, store.listCalls, "store List must be called exactly once")
 	require.Len(t, sink.records, 1, "one audit record per list call, not per row")
 	require.Equal(t, "bookings-list", sink.records[0].ResourceID)
-	require.Equal(t, "kid-TKT-188e-0001", sink.records[0].TenantScope)
+	require.Equal(t, testTenantUUID, sink.records[0].TenantScope)
 	require.Equal(t, "user-alpha", sink.records[0].Sub)
 }
 
@@ -118,7 +118,7 @@ func TestListBookings_AuditEmitFailureFailsClosed(t *testing.T) {
 func TestListBookings_RealServiceRoundTrip(t *testing.T) {
 	mem := booking.NewMemoryStore()
 	mem.SeedRow(booking.Record{
-		ID: "bk-real-1", Kid: "kid-TKT-188e-0001", OrgID: "org-alpha",
+		ID: "bk-real-1", Kid: testTenantUUID, OrgID: "org-alpha",
 		ProviderID: "prov-alpha", ConsumerID: "cons-alpha",
 		SlotStart: time.Now().Add(24 * time.Hour), SlotEnd: time.Now().Add(25 * time.Hour),
 		Status:    booking.StatusPending,

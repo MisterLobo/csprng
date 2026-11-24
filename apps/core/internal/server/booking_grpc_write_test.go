@@ -136,7 +136,7 @@ func TestConfirmBookingWritePath(t *testing.T) {
 		require.False(t, resp.Transition.Refunded)
 		// Server-derived caller: no request field supplied any of this.
 		require.Equal(t, "bk-confirm", w.bookingID)
-		require.Equal(t, testWriteKid, w.caller.Kid)
+		require.Equal(t, testTenantUUID, w.caller.Kid)
 		require.Equal(t, booking.RoleProvider, w.caller.Role)
 		require.Equal(t, "prov-alpha", w.caller.ProviderID)
 		require.True(t, w.caller.Authenticated)
@@ -180,7 +180,7 @@ func TestConfirmBookingWritePath(t *testing.T) {
 	t.Run("drives a real Service.Confirm over an in-memory store", func(t *testing.T) {
 		store := booking.NewMemoryStore()
 		store.SeedRow(booking.Record{
-			ID: "bk-real-confirm", Kid: testWriteKid, ProviderID: "prov-alpha",
+			ID: "bk-real-confirm", Kid: testTenantUUID, ProviderID: "prov-alpha",
 			ConsumerID: "cons-alpha", Status: booking.StatusHeld,
 		})
 		srv := realWriteServer(booking.NewService(store),
@@ -211,7 +211,7 @@ func TestRejectBookingWritePath(t *testing.T) {
 		require.True(t, resp.Transition.SlotReleased)
 		require.True(t, resp.Transition.Refunded)
 		require.Equal(t, "bk-reject", w.bookingID)
-		require.Equal(t, testWriteKid, w.caller.Kid)
+		require.Equal(t, testTenantUUID, w.caller.Kid)
 	})
 
 	t.Run("refund-port-unavailable refusal folds to Unavailable", func(t *testing.T) {
@@ -220,7 +220,7 @@ func TestRejectBookingWritePath(t *testing.T) {
 		// Unavailable default. The row must stay HELD.
 		store := booking.NewMemoryStore()
 		store.SeedRow(booking.Record{
-			ID: "bk-no-port", Kid: testWriteKid, ProviderID: "prov-alpha",
+			ID: "bk-no-port", Kid: testTenantUUID, ProviderID: "prov-alpha",
 			ConsumerID: "cons-alpha", Status: booking.StatusHeld,
 		})
 		// A real deposit expectation is required so resolveDeposit succeeds
@@ -232,7 +232,7 @@ func TestRejectBookingWritePath(t *testing.T) {
 		resp, err := srv.RejectBooking(writeCtx(authz.RoleProvider), &bookingv1.RejectBookingRequest{BookingId: "bk-no-port"})
 		require.Equal(t, codes.Unavailable, status.Code(err))
 		require.Nil(t, resp)
-		got, getErr := store.Get(context.Background(), testWriteKid, "bk-no-port")
+		got, getErr := store.Get(context.Background(), testTenantUUID, "bk-no-port")
 		require.NoError(t, getErr)
 		require.Equal(t, booking.StatusHeld, got.Status, "a refused refund must leave the row HELD")
 	})
@@ -298,7 +298,7 @@ func TestCancelBookingWritePath(t *testing.T) {
 		require.NoError(t, derr)
 		require.Equal(t, "user-alpha", canceller)
 		require.Equal(t, "cons-alpha", w.caller.ConsumerID, "consumer id comes from the identity seam")
-		require.Equal(t, testWriteKid, w.caller.Kid)
+		require.Equal(t, testTenantUUID, w.caller.Kid)
 	})
 
 	t.Run("handler reads only req.BookingId", func(t *testing.T) {
@@ -316,7 +316,7 @@ func TestCancelBookingWritePath(t *testing.T) {
 	t.Run("drives a real Service.Cancel from PENDING", func(t *testing.T) {
 		store := booking.NewMemoryStore()
 		store.SeedRow(booking.Record{
-			ID: "bk-real-cancel", Kid: testWriteKid, ConsumerID: "cons-alpha",
+			ID: "bk-real-cancel", Kid: testTenantUUID, ConsumerID: "cons-alpha",
 			Status: booking.StatusPending,
 		})
 		srv := realWriteServer(booking.NewService(store),

@@ -27,6 +27,7 @@ func TestMapAPIErrorToGRPCStatusCoverage(t *testing.T) {
 		{"not found 404", booking.StatusNotFound, codes.NotFound},
 		{"unprocessable 422", booking.StatusUnprocessable, codes.FailedPrecondition},
 		{"internal 500", booking.StatusInternal, codes.Internal},
+		{"unavailable 503", booking.StatusUnavailable, codes.Unavailable},
 	}
 
 	for _, tc := range cases {

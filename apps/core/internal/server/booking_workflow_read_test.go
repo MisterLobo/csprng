@@ -103,7 +103,7 @@ func TestGetBookingReadPath(t *testing.T) {
 	store := booking.NewMemoryStore()
 	rec := booking.Record{
 		ID:         "bk-read-path",
-		Kid:        "kid-TKT-188e-0001",
+		Kid:        testTenantUUID,
 		OrgID:      "org-alpha",
 		ProviderID: "prov-alpha",
 		ConsumerID: "cons-alpha",
@@ -178,11 +178,9 @@ func TestGetBookingAuditDecisionBeforeStore(t *testing.T) {
 }
 
 // TestBookingTenantScopeResolver is the tenant-scope resolver test for AC5.
-// The tenant UUID resolves to the booking Kid (row slug) through the tenant
-// directory, and the read adapter must hand that resolved slug to the
-// booking read service. A raw UUID must never reach the row lookup: if it
-// did, the seeded row (whose Kid is the slug) would be unknown and the read
-// would fail.
+// The tenant directory resolves the tenant UUID to a slug, but TKT-398 pins
+// caller.Kid to tc.TenantID: the read adapter hands the authenticated tenant
+// UUID to the booking read service, and the row is keyed by that same UUID.
 func TestBookingTenantScopeResolver(t *testing.T) {
 	// The tenant directory resolves the opaque tenant UUID to the booking
 	// Kid (row slug), which the read adapter must hand to the booking read
@@ -193,7 +191,7 @@ func TestBookingTenantScopeResolver(t *testing.T) {
 	store := booking.NewMemoryStore()
 	rec := booking.Record{
 		ID:         "bk-scope",
-		Kid:        kid,
+		Kid:        testTenantUUID,
 		OrgID:      "org-alpha",
 		ProviderID: "prov-alpha",
 		ConsumerID: "cons-alpha",
@@ -226,6 +224,7 @@ func TestBookingTenantScopeResolver(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, resp.Booking)
 	require.Equal(t, rec.ID, resp.Booking.Id)
-	// The resolved slug is what the read service received, not the raw UUID.
+	// The directory still resolves a slug; the adapter deliberately discards
+	// it and keys the row by the authenticated tenant UUID (TKT-398).
 	require.Equal(t, kid, dir.resolution.Slug)
 }

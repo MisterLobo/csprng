@@ -107,6 +107,10 @@ const (
 	StatusConflict      = 409
 	StatusUnprocessable = 422
 	StatusInternal      = 500
+
+	// StatusUnavailable is the fail-closed 503 for an unavailable dependency;
+	// it is deliberately distinct from the internal-error 500 above.
+	StatusUnavailable = 503
 )
 
 // deny403 builds an authorization denial. Reason is the audit reason
@@ -148,7 +152,7 @@ func unprocessable(code, message string) *APIError {
 // legitimate, the dependency is not.
 func unavailable() *APIError {
 	return &APIError{
-		Status:  503,
+		Status:  StatusUnavailable,
 		Code:    CodeStoreUnavailable,
 		Message: "booking data is temporarily unavailable",
 	}

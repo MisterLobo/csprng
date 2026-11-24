@@ -49,7 +49,7 @@ func newCSideListServer(reader bookingReader, ident booking.CallerIdentity) *Boo
 		reader,
 		&testIdentityResolver{identity: ident},
 		&listAuditSink{},
-		testTenantDirWithSlug("kid-TKT-188e-0001"), nil,
+		testTenantDirWithSlug(testTenantUUID), nil,
 	)
 }
 
@@ -101,7 +101,7 @@ func TestListBookings_CSideRoleDerivation(t *testing.T) {
 			require.Equal(t, tc.wantRole, reader.caller.Role)
 			require.Equal(t, tc.wantProvider, reader.caller.ProviderID)
 			require.Equal(t, tc.wantConsumer, reader.caller.ConsumerID)
-			require.Equal(t, "kid-TKT-188e-0001", reader.caller.Kid, "tenant scope is server-derived")
+			require.Equal(t, testTenantUUID, reader.caller.Kid, "tenant scope is server-derived")
 			require.True(t, reader.caller.Authenticated)
 		})
 	}
@@ -135,7 +135,7 @@ func TestListBookings_ProviderListScopesRows(t *testing.T) {
 	mem := booking.NewMemoryStore()
 	seed := func(id, provider string) {
 		mem.SeedRow(booking.Record{
-			ID: id, Kid: "kid-TKT-188e-0001", OrgID: "org-alpha",
+			ID: id, Kid: testTenantUUID, OrgID: "org-alpha",
 			ProviderID: provider, ConsumerID: "cons-x",
 			SlotStart: time.Now().Add(24 * time.Hour), SlotEnd: time.Now().Add(25 * time.Hour),
 			Status: booking.StatusPending, CreatedAt: time.Now(),
@@ -150,7 +150,7 @@ func TestListBookings_ProviderListScopesRows(t *testing.T) {
 		booking.NewService(mem),
 		&testIdentityResolver{identity: booking.CallerIdentity{ProviderID: "prov-alpha"}},
 		sink,
-		testTenantDirWithSlug("kid-TKT-188e-0001"), nil,
+		testTenantDirWithSlug(testTenantUUID), nil,
 	)
 	resp, err := srv.ListBookings(csideListContext(authz.RoleProvider), &bookingv1.ListBookingsRequest{PageSize: 10})
 	require.NoError(t, err)
