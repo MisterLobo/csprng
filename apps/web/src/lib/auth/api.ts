@@ -291,6 +291,12 @@ export interface RequestOptions {
   body?: unknown;
   bearer?: string | null;
   idempotencyKey?: string;
+  /**
+   * Opaque provider capability (TKT-396). Sent as an auth-style
+   * `x-invite-token` header, never in a JSON body. Optional: absent means
+   * no header at all (legacy callers keep their original request shape).
+   */
+  inviteToken?: string;
   signal?: AbortSignal;
 }
 
@@ -306,6 +312,11 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
   if (opts.bearer) headers['Authorization'] = `Bearer ${opts.bearer}`;
+  // TKT-396: the signed auto-release capability is an opaque pass-through
+  // carried as `x-invite-token` (Core's gRPC metadata key). Set it only when
+  // a token is actually present — no empty header for legacy callers — and
+  // never log the value.
+  if (opts.inviteToken) headers['x-invite-token'] = opts.inviteToken;
   if (method === 'POST') {
     headers['Idempotency-Key'] = opts.idempotencyKey ?? newIdempotencyKey();
   } else if (opts.idempotencyKey) {
@@ -442,9 +453,9 @@ export const authApi = {
    * Enroll step 1: start OPAQUE registration.
    *
    * TKT-396: `inviteToken` is the server-signed provider capability the
-   * wizard captured from SubmitEvidence. It is echoed opaquely on BOTH
-   * enroll legs (the gateway DTO binds `invite_token` on each) and omitted
-   * entirely for legacy callers such as `/auth/register`.
+   * wizard captured from SubmitEvidence. It is echoed opaquely as the
+   * `x-invite-token` header on BOTH enroll legs and omitted entirely for
+   * legacy callers such as `/auth/register`. It never appears in the body.
    */
   async authEnrollStart(
     sub: string,
@@ -453,15 +464,12 @@ export const authApi = {
   ): Promise<{ registration_response: string }> {
     return request<{ registration_response: string }>('/auth/enroll', {
       method: 'POST',
-      body: {
-        sub,
-        registration_request: registrationRequest,
-        ...(inviteToken === undefined ? {} : { invite_token: inviteToken }),
-      },
+      body: { sub, registration_request: registrationRequest },
+      inviteToken,
     });
   },
 
-  /** Enroll step 2: finish OPAQUE registration (TKT-396: capability echo). */
+  /** Enroll step 2: finish OPAQUE registration (TKT-396: capability header echo). */
   async authEnrollFinish(
     sub: string,
     registrationUpload: string,
@@ -469,11 +477,8 @@ export const authApi = {
   ): Promise<EnrollFinishResponse> {
     return request<EnrollFinishResponse>('/auth/enroll', {
       method: 'POST',
-      body: {
-        sub,
-        registration_upload: registrationUpload,
-        ...(inviteToken === undefined ? {} : { invite_token: inviteToken }),
-      },
+      body: { sub, registration_upload: registrationUpload },
+      inviteToken,
     });
   },
 
