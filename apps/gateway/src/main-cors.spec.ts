@@ -29,7 +29,14 @@ describe('gateway CORS allowlist (TKT-333)', () => {
 
   it('covers the full web enroll client header set', () => {
     const allowed = allowedHeaders();
-    for (const header of ['content-type', 'idempotency-key']) {
+    // x-invite-token is the optional capability header added by TKT-396:
+    // the browser preflights it, so the gateway must allow it or the
+    // enroll POST is never sent.
+    for (const header of [
+      'content-type',
+      'idempotency-key',
+      'x-invite-token',
+    ]) {
       expect(allowed).toContain(header);
     }
   });
