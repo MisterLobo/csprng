@@ -81,9 +81,10 @@ type BookingGRPCServer struct {
 	tenantDir authz.TenantIDDirectory
 	// rolePicker selects the consumer role from the claim's roles.
 	// Multi-role claims are refused (D31a). TKT-051h wires the
-	// production implementation; nil falls back to pickConsumerRole.
-	// The list path uses pickCSideListRole instead: it is the unified
-	// C-side surface and must admit provider and independent too.
+	// production implementation bookingconfig.SelectRole; it is the
+	// default and a nil picker falls back to it too. The list path uses
+	// pickCSideListRole instead: it is the unified C-side surface and
+	// must admit provider and independent too.
 	rolePicker     func([]authz.Role) (booking.Role, bool)
 	workflowClient workflowStarter
 }
@@ -100,7 +101,7 @@ func NewBookingGRPCServer(service *booking.SagaService) *BookingGRPCServer {
 // wired. Used by production composition and tests; the read dependency and
 // the tenant directory are never nil on the read path.
 func NewBookingGRPCServerWithSeams(saga *booking.SagaService, read bookingReader, identity booking.CallerIdentityResolver, readAudit booking.ReadAuditSink, tenantDir authz.TenantIDDirectory, workflowClient workflowStarter) *BookingGRPCServer {
-	srv := &BookingGRPCServer{saga: saga, read: read, identity: identity, readAudit: readAudit, tenantDir: tenantDir, workflowClient: workflowClient, rolePicker: pickConsumerRole}
+	srv := &BookingGRPCServer{saga: saga, read: read, identity: identity, readAudit: readAudit, tenantDir: tenantDir, workflowClient: workflowClient, rolePicker: bookingconfig.SelectRole}
 	// Production supplies *booking.Service as the read dependency; it also
 	// satisfies bookingWriter. Deriving the write seam here keeps the
 	// constructor signature (and server.go's production composition)
@@ -169,13 +170,20 @@ func (s *BookingGRPCServer) CreateBooking(ctx context.Context, req *bookingv1.Cr
 	if !ok || tc.TenantID == "" {
 		return nil, status.Error(codes.InvalidArgument, "create booking: missing tenant scope in context")
 	}
-	bRole, ok := pickConsumerRole(tc.Roles)
+	bRole, ok := bookingconfig.SelectRole(tc.Roles)
 	if !ok {
 		return nil, status.Error(codes.Unavailable, "create booking: multi-role claim is not permitted")
 	}
 	ident, err := s.identity.ResolveIdentity(ctx, tc.TenantID, tc.UserID, bRole)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "resolve identity: %s", err)
+	}
+	// TKT-396 R12: a resolved identity with no ConsumerID cannot create
+	// a booking. Refuse before any saga/workflow start so a provider-role
+	// or ambiguous claim cannot produce a 201 followed by a saga failure
+	// and an orphan booking row (precedent consumer_payment_grpc.go:156).
+	if ident.ConsumerID == "" {
+		return nil, status.Error(codes.FailedPrecondition, "create booking: consumer identity not resolved")
 	}
 	creationArgs.TenantScope = tc.TenantID
 	creationArgs.BookingID = booking.NewBookingID()
@@ -270,7 +278,7 @@ func (s *BookingGRPCServer) GetBooking(ctx context.Context, req *bookingv1.GetBo
 
 	role, ok := s.rolePicker(tc.Roles)
 	if !ok {
-		role, ok = pickConsumerRole(tc.Roles)
+		role, ok = bookingconfig.SelectRole(tc.Roles)
 		if !ok {
 			return nil, status.Error(codes.Unauthenticated, "get booking: multi-role claim is not permitted")
 		}
@@ -577,7 +585,7 @@ func (s *BookingGRPCServer) writeCaller(ctx context.Context, rpc string) (bookin
 	}
 	role, ok := s.rolePicker(tc.Roles)
 	if !ok {
-		role, ok = pickConsumerRole(tc.Roles)
+		role, ok = bookingconfig.SelectRole(tc.Roles)
 		if !ok {
 			return booking.Caller{}, status.Error(codes.Unauthenticated, rpc+": multi-role claim is not permitted")
 		}
@@ -828,19 +836,6 @@ func mapWorkflowErrorToGRPC(err error) error {
 		return status.Errorf(codes.InvalidArgument, "slot unavailable: %s", appErr.Message())
 	}
 	return status.Errorf(codes.Internal, "workflow execution: %s", err.Error())
-}
-
-// pickConsumerRole returns the first role in roles that is eligible to
-// create a booking. The caller must already hold at least one such role;
-// the gRPC auth interceptor enforces that before the handler runs.
-// This is a fallback only: TKT-051h wires bookingconfig.SelectRole.
-func pickConsumerRole(roles []authz.Role) (bookingconfig.Role, bool) {
-	for _, r := range roles {
-		if bRole, ok := bookingconfig.RoleFromAuthz(r); ok {
-			return bRole, true
-		}
-	}
-	return bookingconfig.RoleConsumer, true
 }
 
 // pickCSideListRole resolves the single C-side role of a claim for the

@@ -1456,6 +1456,30 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 	if err != nil {
 		return nil, err
 	}
+	// TKT-396 R11: when the server-side blind tag is present AND the
+	// (tenant, tag)-derived auto-release user already holds a provider
+	// grant in this channel, converge onto that existing row so the
+	// ceremony writes the ident, consumers party row and consumer
+	// membership onto the SAME tenant user the release created — one
+	// user row per human instead of a forked anchor-derived second row.
+	// No audience gate: the decision uses only the blind tag and the
+	// membership read. The roles read rides the existing optional
+	// TenantRolesByUserIDStore capability on the members repository;
+	// a repository without it keeps the anchor derivation (fail closed).
+	if blindTag != "" {
+		if rolesStore, ok := deps.Members.(TenantRolesByUserIDStore); ok && rolesStore != nil {
+			autoID := DeriveAutoReleaseUserID(ch.TenantID.String(), blindTag)
+			roles, rerr := rolesStore.TenantRolesByUserID(ctx, ch, autoID)
+			if rerr == nil {
+				for _, r := range roles {
+					if r.IsProviderSide() {
+						tenantUserID = autoID
+						break
+					}
+				}
+			}
+		}
+	}
 	loginID, err := NewTenantLoginID()
 	if err != nil {
 		return nil, fmt.Errorf("%w: mint tenant login id: %v", ErrEnrollmentUnavailable, err)
