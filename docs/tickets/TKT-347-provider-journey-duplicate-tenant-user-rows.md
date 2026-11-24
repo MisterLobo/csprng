@@ -21,31 +21,31 @@ All findings below were verified against HEAD on 2026-11-10 by reading the named
 
 ### Row A — the auto-release identity (written at anonymous `SubmitEvidence`, empty requirement set)
 
-- `INSERT INTO users` executes at `apps/core/internal/providerjourney/auto_release.go:216` (SQL const at `:73-77`), inside the single release transaction.
-- Row id = `DeriveAutoReleaseUserID(tenantID, emailLookup)` = `uuid.FromBytes(sha256(tenantID+"\x00"+emailLookup)[:16])` (`apps/core/internal/authz/tenant_provider_identity.go:39-43`; delegating wrapper at `apps/core/internal/providerjourney/auto_release.go:166`).
-- The same transaction writes: memberships (`c.independent`, TKT-103e `verified` columns — `auto_release.go:219`), the `providers` row (created `pending` — `:222`), the sole `'active'` write on this path (`autoReleaseActivateProviderSQL`, `:227`), and the `provider_activation_outbox` row (`:252`, same transaction — the TKT-331q producer).
-- **No ident row, no anchor row.** The pending record carries `email_lookup`/`encrypted_email` only; the anchor binding is the email_lookup tag, never a minted anchor (`auto_release.go:21-27`; `tenant_provider_identity.go:17-30`).
+- `INSERT INTO users` executes at `apps/core/internal/providerjourney/auto_release.go:233` (SQL const `autoReleaseInsertUserSQL` at `:85-89`), inside the single release transaction.
+- Row id = `DeriveAutoReleaseUserID(tenantID, emailLookup)` = `uuid.FromBytes(sha256(tenantID+"\x00"+emailLookup)[:16])` (`apps/core/internal/authz/tenant_provider_identity.go:39-42`; delegating wrapper at `apps/core/internal/providerjourney/auto_release.go:183-184`).
+- The same transaction writes: memberships (`c.independent`, TKT-103e `verified` columns — `auto_release.go:236`), the `providers` row (created `pending` — `:246`), the sole `'active'` write on this path (`autoReleaseActivateProviderSQL`, exec at `:251`), and the `provider_activation_outbox` row (`:277`, same transaction — the TKT-331q producer).
+- **No ident row, no anchor row.** The pending record carries `email_lookup`/`encrypted_email` only; the anchor binding is the email_lookup tag, never a minted anchor (`auto_release.go:21-28`; `tenant_provider_identity.go:3-18`).
 
 ### Row B — the ceremony identity (written at link click)
 
-- `INSERT INTO users` executes at `apps/core/internal/authz/tenant_identity_bun.go:1119`, inside `BunTenantIdentityStore.EnsureIdentity`.
-- Row id = `DeriveTenantUserID(anchorID, ch)` = `uuid.NewSHA1(uuid.NameSpaceOID, []byte("csprng-tenant-identity:"+anchorID.String()+"|"+ch.ScopeKey()))` (`apps/core/internal/authz/tenant_identity.go:422-431`; namespace constant `tenantIdentityNamespace` at `:355`).
-- `req.UserID` is set at `apps/core/internal/authz/enrollment.go:1400` (path is `authz/enrollment.go`, not `authz/enroll.go`), from the anchor id minted moments earlier by `GetOrCreateUser` (`enrollment.go:1340` → Bun impl `enrollment_bun.go:184`, insert executed at `:236`).
-- Row B is written **with an ident row** (`tenant_identity_bun.go:1122` — the only place the OPAQUE verifier is stored), memberships (`c.consumer`, `:1125`), and a **consumers party row** (`:1146`; triple + party row span `:1119-1154`).
+- `INSERT INTO users` executes at `apps/core/internal/authz/tenant_identity_bun.go:1237`, inside `BunTenantIdentityStore.EnsureIdentity`.
+- Row id = `DeriveTenantUserID(anchorID, ch)` = `uuid.NewSHA1(uuid.NameSpaceOID, []byte("csprng-tenant-identity:"+anchorID.String()+"|"+ch.ScopeKey()))` (`apps/core/internal/authz/tenant_identity.go:429-437`; namespace constant `tenantIdentityNamespace` at `:362`).
+- `req.UserID` is set at `apps/core/internal/authz/enrollment.go:1521` (path is `authz/enrollment.go`, not `authz/enroll.go`), from the anchor id minted moments earlier by `GetOrCreateUser` (`enrollment.go:1404` → Bun impl `enrollment_bun.go:216`, insert executed at `:268`).
+- Row B is written **with an ident row** (`tenant_identity_bun.go:1240` — the only place the OPAQUE verifier is stored), memberships (`c.consumer`, `:1243`), and a **consumers party row** (`:1269`; triple + party row span `:1237-1270`).
 
 ### The anchor (public.users)
 
-- The `public.users` anchor row is written **exactly once**, at enroll finish (`insertUserSQL`, `enrollment_bun.go:60-64`; insert executed at `:236`).
+- The `public.users` anchor row is written **exactly once**, at enroll finish (`insertUserSQL`, `enrollment_bun.go:61-65`; insert executed at `:268`).
 
 ### Why the two rows cannot converge
 
-- The two derivations are different functions (SHA-256 truncated vs SHA-1 v5) over different inputs — and the anchor id is a **fresh random UUID** per anchor (`uuid.New()`, `enrollment_bun.go:234`), not the (tenant, email_lookup) pair. `ON CONFLICT (id) DO NOTHING` (`auto_release.go:76`, `tenant_identity_bun.go:113`) can therefore **never** converge rows A and B.
+- The two derivations are different functions (SHA-256 truncated vs SHA-1 v5) over different inputs — and the anchor id is a **fresh random UUID** per anchor (`uuid.New()`, `enrollment_bun.go:266`), not the (tenant, email_lookup) pair. `ON CONFLICT (id) DO NOTHING` (`auto_release.go:88`, `tenant_identity_bun.go:113`) can therefore **never** converge rows A and B.
 - **No merge/delete path exists anywhere in the tree** for tenant-local `users` rows.
 
 ### Flow order and the consumer-grant asymmetry
 
 - Journey order: step 4 anonymous submission (auto-release, row A) precedes anchor creation at step 7 (enroll) and row B at step 9 (ceremony). Row A exists *before* row B.
-- The wizard path carries **no `x-invite-token`** (`apps/core/internal/server/enrollment_wiring.go:417-421` resolves `AudienceConsumer` for the self-join), so the ceremony grants **consumer, not provider** — the provider grant exists **only on row A**.
+- The wizard path carries **no `x-invite-token`** (`apps/core/internal/server/enrollment_wiring.go:440-444` resolves `AudienceConsumer` for the self-join), so the ceremony grants **consumer, not provider** — the provider grant exists **only on row A**.
 
 ### Live consequences (verified this session and at TKT-335/TKT-345 time)
 
@@ -57,8 +57,8 @@ All findings below were verified against HEAD on 2026-11-10 by reading the named
 
 The state is recorded in prose, but no dedicated ticket existed:
 
-- `apps/core/internal/authz/tenant_provider_identity.go:1-16` (file header — "a SECOND tenant-local user id derived from (tenant, email_lookup)");
-- `apps/core/internal/providerjourney/auto_release.go:21-27` ("no anchor row is created here");
+- `apps/core/internal/authz/tenant_provider_identity.go:3-18` (file header — "a SECOND tenant-local user id derived from (tenant, email_lookup)");
+- `apps/core/internal/providerjourney/auto_release.go:21-28` ("no anchor row is created here");
 - `docs/tickets/TKT-335-independent-login-derivation.md:259-336` (§Live re-diagnosis);
 - `docs/sessions/2026-11-09.md:452` (live re-diagnosis paragraph).
 
@@ -66,84 +66,82 @@ Parent ruling pinned: [TKT-331](TKT-331-adr040-unauthenticated-provider-intake-p
 
 ### Residual mismatch (doc comment vs reality)
 
-`DeriveTenantUserID`'s doc comment claims "one identity per (human, tenant) … so a tenant never accumulates a second account for one human" (`tenant_identity.go:392-396`). **That is false for the intake population as of ADR-040** — and the falsehood is live in `tenant_ggwp`.
+`DeriveTenantUserID`'s doc comment claims "one identity per (human, tenant) … so a tenant never accumulates a second account for one human" (`tenant_identity.go:389-403`, false claim at `:403`). **That is false for the population the 2026-11-10 ruling covers** — the row-A/row-B duplicate class is live in `tenant_ggwp` until 347a/347b land and 347d fixes the comment.
 
 ## Scope
 
 - In scope:
   - **(a) Recording the diagnosis** — done in this file; this ticket is the tracking artifact the state lacked.
   - **(b) Obtaining and recording the ruling** — the ruling itself (owner: user/architect; recorded in the Decision log with owner + reasoning). This ticket **BLOCKS** implementation on it.
-  - **(c) Executing the ruling** — code + tests for option 1/2, or ADR/docs edits + the `tenant_identity.go:392-396` doc-comment fix for option 3 (exact bars pinned at ruling time, see ACs).
-  - **(d) Backfill disposition for already-landed live rows** — the live ggwp rows derived pre-click (both ids present) get an explicit disposition stated at ruling time: re-key (option 1), forward-only fix + accept the residue (option 2), or accept as-is with documentation (option 3). "Stated explicitly" is a close bar, not a maybe.
+  - **(c) Executing the ruling** — the universal-derivation ruling (Decision-log row dated 2026-11-10, `RULING — universal derivation`) is executed by the four lettered children below: 347a (write bind), 347b (sha-first read + v5 legacy fallback), 347c (backfill migrator), 347d (docs/residual sync, including the false `tenant_identity.go:389-403` doc comment). Options 1/2/3 in the historical section below are **superseded**, not live candidates; the child close bars in AC8/AC9/AC10 are the execution bars.
+  - **(d) Backfill disposition for already-landed live rows** — the live ggwp rows (both ids present) are dispositioned by 347c: re-key v5-bound rows onto sha ids, one transaction per (anchor × tenant), pgtest 15432 first; the remaining blocker is **explicit backfill authorization for anything beyond 15432 plus the four children closing**. "Stated explicitly" is a close bar, not a maybe.
 - Out of scope / non-goals:
-  - Implementing any option **before** the ruling lands (the ruling is the deliverable of step 2; dispatching a dev lane earlier is a gate violation).
+  - Re-litigating options 1/2/3 — the 2026-11-10 ruling chose universal derivation over all three; those sections are retained only as the historical record of the choice.
   - Onboarding; TKT-125 (L1 client root key); TKT-331g/331l/331i scopes (see boundary table).
-  - Changing ADR-040 itself — that stays with the **ADR lane**; this ticket only **proposes amendment text** if option 3 is ruled, and never edits the ADR.
+  - Changing ADR-040 itself — that stays with the **ADR lane**; 347d adds pointer addenda only and never edits the ADR.
 
 ### Scope boundary (interfaces consumed)
 
 | Interface / ticket | This ticket owns | Other ticket owns |
 |---|---|---|
 | TKT-335 login mint (mint `sub` = row A) | Nothing — **unchanged**; AC4 is the regression bar | TKT-335 is `done`; the mint-hop fix stands as landed |
-| TKT-331l general release carrier (non-empty D4) | Consumed if option 2 is ruled; otherwise untouched | TKT-331l (draft) owns the carrier; this ticket never builds it |
-| TKT-331i redemption / ceremony transport | The ceremony/accept path is the candidate re-key site under options 1/2; otherwise untouched | TKT-331i is `done`; ceremony layering stands as landed |
+| TKT-331l general release carrier (non-empty D4) | Untouched under the universal-derivation ruling | TKT-331l (draft) owns the carrier; this ticket never builds it |
+| TKT-331i redemption / ceremony transport | Consumed by 347a's write-path bind at the ceremony; this ticket never edits the transport | TKT-331i is `done`; ceremony layering stands as landed |
 | TKT-335 follow-up (the duplicate-row defect) | This ticket — none existed | — |
-| ADR-038 / ADR-040 text | Propose amendment text **only** if option 3 is ruled | ADR lane owns ADR edits; this ticket never edits ADRs |
-| Live ggwp rows (pre-click, both ids) | Backfill/disposition decision at ruling time; execution per ruling | Dev-cluster execution only with explicit user authorization (see Prerequisites) |
+| ADR-038 / ADR-040 text | Pointer addenda only, executed by 347d | ADR lane owns ADR edits; this ticket never edits ADRs |
+| Live ggwp rows (pre-click, both ids) | Backfill disposition recorded here; execution by 347c | Dev-cluster execution only with explicit user authorization (see Prerequisites) |
 
 ## Reproduction (bugfix tickets — REQUIRED)
 
 **Steps to reproduce**
 
-1. As an anonymous visitor on a fresh email, submit an empty-requirement provider intake on a tenant (e.g. `ggwp`): `SubmitEvidence` with an empty resolved requirement set → auto-release fires (`auto_release.go:216-252`).
+1. As an anonymous visitor on a fresh email, submit an empty-requirement provider intake on a tenant (e.g. `ggwp`): `SubmitEvidence` with an empty resolved requirement set → auto-release fires (`auto_release.go:233-277`).
 2. Inspect the tenant schema: a `users` row exists with id `DeriveAutoReleaseUserID(tenant, email_lookup)`, a `c.independent` membership, a `providers` row (`active`), a `provider_activation_outbox` row; no `ident` row; no `public.users` anchor involvement.
-3. Complete the wizard password stage → enroll: the ceremony writes a **second** `users` row (`tenant_identity_bun.go:1119`) with id `DeriveTenantUserID(anchorID, ch)`, an `ident` row, a `c.consumer` membership, a `consumers` party row; the anchor lands in `public.users` (`enrollment_bun.go:236`).
+3. Complete the wizard password stage → enroll: the ceremony writes a **second** `users` row (`tenant_identity_bun.go:1237`) with id `DeriveTenantUserID(anchorID, ch)`, an `ident` row, a `c.consumer` membership, a `consumers` party row; the anchor lands in `public.users` (`enrollment_bun.go:268`).
 4. Log in: the TKT-335 mint-hop fix mints `sub` = row A with `roles=["c.independent"]` (live: JWT `sub=dfb93262-…`, tenant ggwp, 2026-11-09).
 5. Inspect again: **two tenant-local `users` rows for one human**; row B is unreferenced by the provider path; the provider grant lives only on row A.
 
-**Expected:** the invariant the code documents — one human holds one tenant-local identity per tenant (`tenant_identity.go:392-396`; `DeriveTenantUserID` convergence on `ident.user_id` UNIQUE).
+**Expected:** the invariant the code documents — one human holds one tenant-local identity per tenant (`tenant_identity.go:389-403`; `DeriveTenantUserID` convergence on `ident.user_id` UNIQUE).
 
-**Actual:** two distinct tenant-local `users` rows for one human (row A auto-release, row B ceremony); row B is a designed-but-unreferenced consumer identity; the documented invariant is false for the intake population.
+**Actual:** two distinct tenant-local `users` rows for one human (row A auto-release, row B ceremony); row B is a designed-but-unreferenced consumer identity; the documented invariant is false for the population the ruling covers (both C-side roles).
 
 **Reproduces on:** dev stack, 2026-11-09 live trace (tenant `ggwp`), recorded in [TKT-335 §Live re-diagnosis](TKT-335-independent-login-derivation.md) and `docs/sessions/2026-11-09.md:452`; verified against HEAD on 2026-11-10 (citations above).
 
-**The fix** — **NOT YET CHOSEN.** This is a decision ticket: the fix direction is the ruling this ticket obtains. The three candidate fixes are enumerated with trade-offs in the Decision log (row dated 2026-11-10, "three ruling options"). The 5-line bugfix threshold is assessed per the executed option at implementation time; any option touching authz/key-handling/tenant-identity derivation takes the **full QA-stage code review** regardless of size.
+**The fix** — **RULED 2026-11-10:** universal sha256(tenant, email_lookup-tag) derivation for **both** C-side roles, with v5 kept only as a legacy read fallback until 347c re-keys history. The fix is executed by the four lettered children; no code lands in this parent. Any child touching authz/key-handling/tenant-identity derivation takes the **full QA-stage code review** regardless of size (347b's review is additionally a mandatory security review).
 
 ## Implementation details
 
-This section pins the **ruling space**, not the fix. Each option below names its exact steps, its verification bar, and its rollback. A detail the ticket does not fix is not left to the implementer — it is explicitly deferred to the ruling, and the ticket is not dispatchable until the ruling lands.
+This section pins the **ruling that landed**, plus the historical option record that produced it. The 2026-11-10 Decision-log row `RULING — universal derivation` supersedes options 1/2/3; the option blocks below are kept **only** as the record of the choice (they are not candidate fixes and no AC bar references them). The live implementation bars are the four children's ACs (see `## Lettered subtickets` and AC8/AC9/AC10).
 
-**Common claim bars (runnable now, all must hold):**
+**Common claim bars (runnable now — each is one single-outcome box):**
 
-- `rg -n "second tenant-local user id" apps/core/internal/authz/tenant_provider_identity.go` → exit 0 (acknowledgment header present);
-- `rg -n "no anchor row is created" apps/core/internal/providerjourney/auto_release.go` → exit 0;
-- `rg -n "so a tenant never accumulates a second account" apps/core/internal/authz/tenant_identity.go` → exit 0 (the residual mismatch this ticket tracks; fixed under option 3, or explicitly superseded/annotated under option 1/2 at ruling time);
-- `rg -n "DeriveAutoReleaseUserID|DeriveTenantUserID" docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md` → exit 0, ≥ 4 hits.
+- **C1** — `rg -n 'DeriveAutoReleaseUserID|DeriveTenantUserID' docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md` → exit 0, **≥ 11 hits** (13 at the fix HEAD; use plain alternation, never a literal backslash-pipe).
+- **C2** — `rg -c '^- \*\*(Type|Priority|Tags|Status|Responsible agent|Agents):\*\*' docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md` → exit 0, prints **5** (≥ 4 required).
+- **C3** — `rg -c '^\| 2026-11-10 \|' docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md` → exit 0, prints **9** (≥ 2 required).
+- **C4** — `rg -n 'SECOND tenant-local user id' apps/core/internal/authz/tenant_provider_identity.go` → exit 0 (acknowledgment header present; exact capitalization verified at HEAD).
+- **C5** — `rg -n 'no anchor row is created' apps/core/internal/providerjourney/auto_release.go` → exit 0.
+- **C6** — `rg -n 'so a tenant never accumulates a second account' apps/core/internal/authz/tenant_identity.go` → exit 0 (the residual mismatch this ticket tracks; fixed by 347d under the ruling, not by any historical option).
 
 **Verification venue (all options):** the sanctioned scratch Postgres — DSN `postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable`, assert `15432` is open before use — never the durable cluster on 5432, never superuser/BYPASSRLS venues for isolation claims. **Touching the dev/durable cluster to backfill live ggwp rows requires explicit user authorization, recorded in this ticket's Decision log; absent that authorization the lane stops and records the missing path.**
 
-### Option 1 — Converge at click
+### Historical option 1 — Converge at click (SUPERSEDED by the 2026-11-10 universal-derivation ruling)
 
 Steps: (i) at ceremony completion (accept path / `EnsureIdentity` success, or immediately after the TKT-331i ceremony in `AcceptRedemption`), detect the auto-release row A for (tenant, email_lookup) via the `TenantProviderIdentityForEmailInChannel` read shape; (ii) in **one tenant-handle transaction**, re-key row A's `providers` / `memberships` / `provider_activation_outbox` (and any other `user_id`-keyed tenant rows) onto row B's id — or, the inverse variant pinned at ruling time, migrate the grant onto row A and re-key `ident`; (iii) keep `ON CONFLICT` idempotence and the TKT-335 mint replacement working unchanged (mint reads provider-side roles; after re-key they live under row B); (iv) venue test on pgtest 15432 — placeholder name `TestCeremonyRekeysAutoReleaseRows` (final name set at ruling time): seed intake-derived rows A-shape + ceremony row B, run the ceremony completion path, assert single-identity grant visible under the ceremony id and zero rows left under A; (v) live ggwp backfill **only with explicit user authorization** (see venue note); rollback = reverse re-key transaction (both ids deterministic, so A↔B swap is mechanical) or redeploy the pre-ruling core image; forward-fix only if partial re-key is detected.
 Mechanical costs: a re-key step on **every intake+click pair** (idempotent, keyed by the pair (A,B)); idempotence on re-click (already re-keyed → no-op); rollback story; fork risk for live identities that already hold both ids.
 
-### Option 2 — Converge at release
+### Historical option 2 — Converge at release (SUPERSEDED by the 2026-11-10 universal-derivation ruling)
 
 Steps: (i) make the ceremony **not** create row B when the ceremony is reaching an intake-derived provider grant (or create row A with anchor inputs) — concretely, anchor creation must move to intake/release time so one derivation wins; (ii) requires an **ADR-040 amendment** (round-9 email_lookup binding rationale / pre-hijacking ruling: minting identity from an unverified anonymous email is refused) — this ticket only proposes the amendment text; the ADR lane owns the ADR; (iii) venue test — placeholder name `TestReleaseCreatesAnchorBoundIdentity` (final name set at ruling time): intake creates the anchor-bound identity in one transaction; the click path then finds no second row to write and resumes/converges; (iv) rollback = revert commit; rows created under the new rule keep a single identity (forward-only). Existing ggwp rows keep both ids and still need an option-1-style re-key or an option-3-style accepted-residue ruling — **option 2 does not heal history**.
 Blocked by design on ADR grounds: creating the anchor at intake contradicts the round-9 email_lookup binding rationale (mailbox possession is proven only at click; minting identity from an unverified anonymous email is pre-hijacking).
 
-### Option 3 — Accept + document
+### Historical option 3 — Accept + document (SUPERSEDED by the 2026-11-10 universal-derivation ruling)
 
-Steps: (i) fix the `tenant_identity.go:392-396` doc comment to state the intake-population exception (a provider-side auto-release grant for the same (tenant, email) yields a second tenant-local user row by design as of ADR-040); (ii) rule the **consumer-grant fate** at the ceremony for emails holding a provider-side grant: keep (row B remains the consumer login identity for any future consumer-facing surface) vs suppress (skip the `consumers` party row / `c.consumer` membership when a provider-side grant exists for the same (tenant, email)) — the ruling picks one, and the seam change is pinned there; (iii) docs reconciliation: ADR-038/ADR-040 pointer row + a house note (docs/architecture/ or house-rules reference), proposed here, applied by the ADR lane; (iv) verification = `rg` bars over the edited docs + `node scripts/gate-doc-integrity.mjs` exit 0; rollback = revert the doc commit.
+Steps: (i) fix the `tenant_identity.go:389-403` doc comment (false claim at `:403`); (ii) rule the **consumer-grant fate** at the ceremony for emails holding a provider-side grant: keep (row B remains the consumer login identity for any future consumer-facing surface) vs suppress (skip the `consumers` party row / `c.consumer` membership when a provider-side grant exists for the same (tenant, email)) — the ruling picks one, and the seam change is pinned there; (iii) docs reconciliation: ADR-038/ADR-040 pointer row + a house note (docs/architecture/ or house-rules reference), proposed here, applied by the ADR lane; (iv) verification = `rg` bars over the edited docs + `node scripts/gate-doc-integrity.mjs` exit 0; rollback = revert the doc commit.
 Cost: **zero writes** for existing ggwp rows (they stay dual-identity, accepted as-is); the only code touch is the doc comment (optionally the party-row suppression branch).
 
-**All options — backfill cost for already-landed live ggwp rows (derived pre-click):**
+**Ruled backfill path (replaces the historical per-option costs above):** 347c re-keys v5-bound `users`/`ident`/`memberships`/`consumers`/`providers` onto sha ids, one tenant transaction per (anchor × tenant), dry-run default, venue-proven on pgtest 15432 first; dev-cluster execution is blocked on explicit user authorization. The ruling row itself defers the final "migrate vs permanent fallback" choice to that gated slice.
 
-- Option 1: one transaction per affected (A,B) pair, re-keying `providers`/`memberships`/`provider_activation_outbox` (+ any `user_id`-keyed stragglers); venue-proven on 15432 first; dev-cluster backfill only with explicit user authorization.
-- Option 2: no backfill of history (forward-only); pre-click rows keep both ids and need a recorded disposition (accept-as-is, or an option-1-style one-off).
-- Option 3: no backfill at all; the residue is documented as accepted.
-
-**ACs are parameterized on the ruling outcome.** AC1, AC2, AC4, AC5 are mechanically checkable from this cut. AC3's exact bar is pinned once the ruling lands — that is this ticket's **documented blocker**, not vagueness: until then the ticket is not dispatchable and AC3 is not tickable. The plan below is structured ruling-first so promotion review can grade it.
+**All ACs are now pinned to executable bars.** AC1–AC8 and AC11 are checkable at HEAD; AC9 (children closed) and AC10 (backfill authorization recorded) are the remaining close blockers — their bars are exact and fail closed, so they are RED at HEAD by construction (deliverable absent), not vacuous.
 
 ## Prerequisites
 
@@ -154,9 +152,9 @@ Cost: **zero writes** for existing ggwp rows (they stay dual-identity, accepted 
 ## Plan
 
 1. **PM cut** (this slice): cut this ticket from the template, paste the verified findings, mirror the README index row, append the session section, gates green, one atomic commit `Refs: TKT-347`.
-2. **Obtain the user/architect ruling** on options 1/2/3 (**BLOCKED — recorded as such in the Decision log**). No dev lane is dispatched before the ruling row lands. If option 3 is ruled, the ADR lane applies the ADR pointer/amendment; this ticket proposes text only. If option 1/2 is ruled, the execution bar (test names, backfill disposition) is pinned in the ruling row in the same change.
-3. **Implement per the ruling** (steps under the ruled option above); record the executed bar in the Decision log in the same change as the landing commit(s).
-4. **Backfill disposition for already-landed live ggwp rows** — stated explicitly at ruling time and carried out per the ruling (or explicitly waived/accepted in it); never executed without the recorded authorization.
+2. **Ruling — DONE 2026-11-10.** The user/architect ruled universal derivation; the row dated 2026-11-10 (`RULING — universal derivation`) is the record. Options 1/2/3 are historical only.
+3. **Implement per the ruling in the four children** (347a write bind, 347b read fallback, 347c backfill, 347d docs/residual sync); each child records its executed bar and SHA in its own Decision log / Audit and appends a handoff line here.
+4. **Backfill disposition for already-landed live ggwp rows** — 347c re-keys v5-bound rows in one tenant transaction per (anchor × tenant), dry-run first on pgtest 15432; anything beyond 15432 is **BLOCKED** on explicit user authorization recorded in 347c's Decision log and mirrored here (AC7).
 5. QA gate (owner: testing + QA agents + team lead): run the ticket's scoped suite with coverage (`go test ./internal/server/ ./internal/authz/ ./internal/providerjourney/ -coverprofile=coverage.out`, `go tool cover -func=coverage.out`), run static analysis (`go vet ./internal/server/ ./internal/authz/ ./internal/providerjourney/`), and **have the team lead perform the code review** — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`.
 6. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit`; flip `Status` and mirror the README index row in the same commit; docs (ADR-040/ADR-038 pointer row) per the ruling.
 
@@ -181,30 +179,53 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-11-24 | SETTLED R5 — parent detail bar at line 118: use a case-insensitive flag or the exact recorded capitalization. | Re-verified: `rg -n 'second tenant-local user id'` exited 1 while the file says `SECOND tenant-local user id`. The claim is a case mismatch, not a missing pattern. | Rejected: dropping the bar — the common-claim check is load-bearing. |
 | 2026-11-24 | SETTLED R6 — parent: re-verify and correct every stale file-line citation against HEAD 378d1a335, with one append-only correction row per finding. | The 2026-11-23/24 TKT-396 commits moved the cited code: DeriveTenantUserID is now at 429-437 (not 422-431), namespace const at 362 (not 355), auto_release.go SQL and insert sites shifted (86/233/236/251), tenant_identity_bun.go execs at 1237/1240/1243 (not 1119/1122/1125), enrollment.go at 1404/1521, enrollment_bun.go at 266/268. The diagnosis itself survives. | Rejected: redesigning the ticket — only the citations are stale; the ruling and scope stand. |
 | 2026-11-24 | SETTLED R7 — parent and child: fix Files-touched column header to Date and place the section before Risks; backfill the Requirements section at dispatch (grandfathered at cut). | Lifecycle lane found template deviations that are minor individually but part of the same fix set; combining them avoids a second review cycle. | Rejected: treating grandfathered Requirements as a pre-flight blocker — the template's own applicability clause defers it to dispatch. |
+| 2026-11-24 | FIX R8 — AC1 split into three single-outcome boxes and the literal backslash-pipe replaced by plain alternation (expected counts now 11/4/2 minimum). | Executed at fix HEAD 26fe8a5a3 after all edits: plain alternation `rg -n ... \| wc -l` over this file returns 16 lines (≥ 11 required); the header regex `rg -c` prints 5 (≥ 4 required); `rg -c '^\| 2026-11-10 \|'` prints 9 (≥ 2 required). The old literal `DeriveAutoReleaseUserID\|DeriveTenantUserID` matched 1 line and could not assert its own text. Each box now carries one command and one expected count. | Rejected: one compound box joined by semicolons — section 3a of the review reference makes it pass when only one branch holds. |
+| 2026-11-24 | FIX R9 — AC2 re-pinned to the recorded `RULING — universal derivation` row with four separate command boxes (row presence, owner, reasoning, backfill disposition). | Executed: the four bars are scoped to decision-log rows (`rg -c '^\| 2026-11-10 \|.*<token>'`) so the AC's own text cannot tick them; each prints 1. An unscoped `rg -cF` printed 3-4 after the fix prose was added — self-reference, which the row scope removes. The old regex `RULING: \*\*(1\|2\|3)` exits 1 — no row expresses the ruling as options 1/2/3. | Rejected: keeping the dead regex or a prose-only owner/reasoning assertion — both fail the exact-command requirement. |
+| 2026-11-24 | FIX R10 — the old AC3 re-pinned to the executed universal-derivation bars with real test names and an exact pass count, plus two new close boxes for the remaining blockers (children closed; backfill authorization). | Executed at HEAD: `cd apps/core && set -o pipefail && go test ./internal/server/ -run '^(TestAutoReleasedProviderMintReplacesConsumerMint\|TestIndependentEmailLogsInEndToEnd)$' -count=1 -v 2>&1 \| grep -c -- '--- PASS'` prints 2, exit 0 (guard exits 1 on zero matches). The two option-1/2 placeholder names ran with `no tests to run` and exit 0 — vacuous green. The `intake population` rg exited 1. AC9 (all four children `Status: done`) and AC10 (backfill authorization row in this Decision log) are exact and RED at HEAD by construction. | Rejected: leaving option-parameterized bars or the `<test pinned in the ruling row>` placeholder — they pass before any implementation exists. |
+| 2026-11-24 | FIX R11 — common claim bar corrected to the exact recorded capitalization `SECOND tenant-local user id`. | Executed: `rg -n 'SECOND tenant-local user id' apps/core/internal/authz/tenant_provider_identity.go` exits 0 (line 6); the lowercase form exits 1. C4 now pins the exact bytes. | Rejected: dropping the bar — the acknowledgment-header check is load-bearing. |
+| 2026-11-24 | FIX R12 — every stale file:line citation re-verified against HEAD 26fe8a5a3 and corrected; the false doc-comment claim re-pinned from 392-396 to 389-403 (line 403). | Executed with `grep -n` / `sed -n`: DeriveTenantUserID 429-437, namespace const 362, doc-claim 403, auto_release.go SQL 85-89 / inserts 233/236/246/251/277, wrapper 183-184, tenant_identity_bun.go 1237/1240/1243/1269, enrollment.go 1404/1521, Bun GetOrCreateUser 216 / insert 266/268, enrollment_wiring.go 440-444, provider-identity header 3-18. ADR-040:96/104, TKT-331:63, TKT-335:259, session 2026-11-09:452 and independent_login_test.go:36/128 verified unchanged. Existing Decision-log rows are byte-identical — this row supersedes, never rewrites. | Rejected: adopting the ruling's shift numbers blindly — each was re-verified at dispatch HEAD and two additional shifts (doc comment, wiring) were found. |
+| 2026-11-24 | FIX R13 — `## Files touched (TKT-347)` header changed to the template form (`File / Date / Commit`) and the whole section moved before `## Risks / open questions`; the same fix is applied to TKT-347b. | Template lines 468-472 mandate the Date column and the placement before Risks. `## Requirements` is grandfathered (ticket created 2026-11-10 per the template applicability clause) and is deliberately NOT added. | Rejected: adding a placeholder Requirements section to satisfy a cycle — the applicability clause defers it to dispatch. |
+| 2026-11-24 | FIX R14 — the superseded options 1/2/3 are retained as explicitly labeled HISTORICAL prose; Scope, Plan and Implementation details now describe the universal-derivation execution only. | Pre-flight grades the implementation-detail contract, not just section presence; leaving live-sounding option bars alongside the ruling was the C+ finding. Every Decision-log row documenting the options stays byte-identical; only non-log prose was re-pinned. | Rejected: deleting the option record — the ruling's reasoning references it; relabeling preserves history without admitting a second contract. |
+| 2026-11-24 | FIX R15 — the four ruling-text token bars and the backfill-authorization bar are scoped to Decision-log rows (`rg -c '^\| 2026-11-10 \|.*<token>'` and the dated-row form). | Self-check after the first edit pass: unscoped `rg -cF` counts rose from 1 to 3-4 because the new AC and Verification text repeated the same tokens, and AC10 went green at HEAD (2 hits) off its own prose — a vacuous bar. Row-scoping restores 1 for AC4-AC7 and leaves AC10 RED (0) until a real dated authorization row lands. | Rejected: keeping unscoped greps — they can tick without the decision record, the exact defect pre-flight was called in to remove. |
+| 2026-11-24 | FIX R16 — AC8's positive pass-count bar wrapped in `test "$(...)" -eq 2`. | `grep -c` exits 0 for any positive count, so the bare form could tick with 1 or 3 PASS lines while the AC claimed exactly 2; the wrapper makes the stated count mechanical (and still fails on zero matches). Verified: inner count 2 at HEAD, guard exit 0. | Rejected: relying on `grep -c`'s exit code to assert an exact count — it only asserts "at least one". |
 
 ## Acceptance criteria
 
-- [ ] AC1 — **Cut contents exist (runnable now):** `rg -n "DeriveAutoReleaseUserID\|DeriveTenantUserID" docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md` exits 0 with ≥ 4 hits; `rg -n "^- \*\*(Type|Priority|Tags|Status|Responsible agent|Agents):\*\*" docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md` shows Type=`bugfix`, Priority=`P2`, Tags=`backend, architecture, security`, Status=`draft`; `rg -c "^\| 2026-11-10 \|" docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md` prints ≥ 2.
-- [ ] AC2 — **Ruling recorded with owner + reasoning:** `rg -n "RULING: \*\*(1|2|3)" docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md` matches a dated Decision-log row whose reasoning cell names the owner (user/architect) and the why, and states the backfill disposition for already-landed live ggwp rows. (The `RULING: pending` marker in this cut becomes the concrete option only when the ruling lands — this AC is untickable until then.)
-- [ ] AC3 — **Execution per the ruling:** the ruled option's pinned bar passes — option 1/2: `go test ./internal/server/ ./internal/authz/ ./internal/providerjourney/ -run '<test pinned in the ruling row>' -count=1 -v` exits 0 with the pass count the ruling row names, or placeholder test names `TestCeremonyRekeysAutoReleaseRows` / `TestReleaseCreatesAnchorBoundIdentity` recorded there; option 3: the doc-comment hunk at `tenant_identity.go:392-396` + the doc/ADR pointer artifacts land, proven by `rg -n "intake population" apps/core/internal/authz/tenant_identity.go` exiting 0 (or the wording pinned in the ruling row) and `node scripts/gate-doc-integrity.mjs` exiting 0. **The exact bar is pinned once the ruling lands — that is this ticket's documented blocker, not vagueness; AC3 stays unticked until then.**
-- [ ] AC4 — **No regression on the TKT-335 mint path:** `cd apps/core && go test ./internal/server/ -run '^(TestAutoReleasedProviderMintReplacesConsumerMint|TestIndependentEmailLogsInEndToEnd)$' -count=1 -v` exits 0 with exactly 2 `--- PASS` lines.
-- [ ] AC5 — **Doc integrity:** `node scripts/gate-doc-integrity.mjs` exits 0 (REGRESSION 0) after all edits for this ticket.
+- [ ] AC1 — **Cut contents — derivation names present:** `rg -n 'DeriveAutoReleaseUserID|DeriveTenantUserID' docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md | wc -l` exits 0 printing **≥ 11** (16 at the fix HEAD). Plain alternation only — the old literal backslash-pipe matched 1.
+- [ ] AC2 — **Cut contents — header fields pinned:** `rg -c '^- \*\*(Type|Priority|Tags|Status|Responsible agent|Agents):\*\*' docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md` exits 0 printing **5** (≥ 4 required); the emitted lines are Type=bugfix, Priority=P2, Tags=backend/architecture/security, Status=draft, Responsible agent=architect.
+- [ ] AC3 — **Cut contents — dated Decision rows present:** `rg -c '^\| 2026-11-10 \|' docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md` exits 0 printing **9** (≥ 2 required).
+- [ ] AC4 — **Ruling row exists:** `rg -c '^\| 2026-11-10 \|.*RULING — universal derivation' docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md` exits 0 printing **1** — scoped to Decision-log rows so the AC's own text cannot tick it.
+- [ ] AC5 — **Ruling names the owner:** `rg -c '^\| 2026-11-10 \|.*User ruled on 2026-11-10' docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md` exits 0 printing **1** (same row scope).
+- [ ] AC6 — **Ruling records the reasoning:** `rg -c '^\| 2026-11-10 \|.*The two-derivation design is the defect' docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md` exits 0 printing **1** (same row scope).
+- [ ] AC7 — **Ruling states the backfill disposition:** `rg -c '^\| 2026-11-10 \|.*Backfill disposition' docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md` exits 0 printing **1** (same row scope).
+- [ ] AC8 — **Universal-derivation execution — real tests, exact pass count:** `test "$(cd apps/core && set -o pipefail && go test ./internal/server/ -run '^(TestAutoReleasedProviderMintReplacesConsumerMint|TestIndependentEmailLogsInEndToEnd)$' -count=1 -v 2>&1 | grep -c -- '--- PASS')" -eq 2` exits 0 with empty stdout. The guard rejects both zero matches (no-tests-to-run) and a wrong count; a bare `grep -c` would exit 0 on any positive count. These are the two real tests that pin the TKT-335 mint digest under the ruling; the option-1/2 placeholder names and the `intake population` claim are removed. **Remaining close blockers: backfill authorization + all four children closed (AC9, AC10).**
+- [ ] AC9 — **All four children closed:** `test "$(rg -l -F -- '- **Status:** done' docs/tickets/TKT-347a-write-bind.md docs/tickets/TKT-347b-read-fallback.md docs/tickets/TKT-347c-backfill.md docs/tickets/TKT-347d-docs-residual-sync.md | wc -l)" -eq 4` exits 0 with empty stdout (0 of 4 at HEAD; RED by construction, not vacuous).
+- [ ] AC10 — **Backfill authorization recorded:** `rg -c '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \|.*BACKFILL AUTHORIZATION GRANTED' docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md` exits 0 printing **≥ 1** — the exact token a dated Decision-log row must carry before 347c touches anything beyond pgtest 15432 (0 at HEAD; RED by construction; row-scoped so this AC's own text cannot tick it).
+- [ ] AC11 — **Doc integrity:** `node scripts/gate-doc-integrity.mjs` exits 0 (REGRESSION 0) after all edits for this ticket.
 
 ## Verification
 
-Cut-time gates (this slice, 2026-11-10) are recorded in `## Audit` and the session log; the implementation-time verification block is pinned at ruling time and pasted here by the implementer:
+Cut-time gates (this slice, 2026-11-10) are recorded in `## Audit` and the session log. Every AC bar below was executed once at the pre-flight fix HEAD 26fe8a5a3; the RED bars are named as such (deliverable absent, not vacuous). The implementation-time block is pasted here by the implementer at close:
 
 ```
-AC2  rg -n "RULING: \*\*(1|2|3)" docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md  → exit 0 (after ruling lands)
-AC4  cd apps/core && go test ./internal/server/ -run '^(TestAutoReleasedProviderMintReplacesConsumerMint|TestIndependentEmailLogsInEndToEnd)$' -count=1 -v  → exit 0, 2 PASS lines
-AC5  node scripts/gate-doc-integrity.mjs  → exit 0
+AC1  rg -n 'DeriveAutoReleaseUserID|DeriveTenantUserID' docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md | wc -l             → exit 0, 16 (≥ 11)
+AC2  rg -c '^- \*\*(Type|Priority|Tags|Status|Responsible agent|Agents):\*\*' docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md    → exit 0, 5 (≥ 4)
+AC3  rg -c '^\| 2026-11-10 \|' docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md                                                 → exit 0, 9 (≥ 2)
+AC4  rg -c '^\| 2026-11-10 \|.*RULING — universal derivation' docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md                → exit 0, 1
+AC5  rg -c '^\| 2026-11-10 \|.*User ruled on 2026-11-10' docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md                   → exit 0, 1
+AC6  rg -c '^\| 2026-11-10 \|.*The two-derivation design is the defect' docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md      → exit 0, 1
+AC7  rg -c '^\| 2026-11-10 \|.*Backfill disposition' docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md                        → exit 0, 1
+AC8  test "$(cd apps/core && set -o pipefail && go test ./internal/server/ -run '^(TestAutoReleasedProviderMintReplacesConsumerMint|TestIndependentEmailLogsInEndToEnd)$' -count=1 -v 2>&1 | grep -c -- '--- PASS')" -eq 2  → exit 0 (inner count 2)
+AC9  test "$(rg -l -F -- '- **Status:** done' docs/tickets/TKT-347a-write-bind.md docs/tickets/TKT-347b-read-fallback.md docs/tickets/TKT-347c-backfill.md docs/tickets/TKT-347d-docs-residual-sync.md | wc -l)" -eq 4  → exit 1 at HEAD (0/4); exit 0 at close
+AC10 rg -c '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \|.*BACKFILL AUTHORIZATION GRANTED' docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md → exit 1 at HEAD (0); exit 0 with ≥ 1 at close
+AC11 node scripts/gate-doc-integrity.mjs                                                                                                         → exit 0 (REGRESSION 0)
 ```
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| 2026-11-10 | project-manager | Ticket cut: `docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md` | draft; findings verified against HEAD at cut (auto_release.go:216/219/222/227/252, tenant_identity_bun.go:1119/1122/1125/1146, tenant_identity.go:355/392-396/422-431, enrollment.go:1340/1400, enrollment_bun.go:60-64/184/234/236, enrollment_wiring.go:417-421, ADR-040:96/104, TKT-331:63); no code, no ACs ticked; implementation blocked on the ruling |
+| 2026-11-10 | project-manager | Ticket cut: `docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md` | draft; findings verified against HEAD at cut (then-current pins: auto_release.go:216/219/222/227/252, tenant_identity_bun.go:1119/1122/1125/1146, tenant_identity.go:355/392-396/422-431, enrollment.go:1340/1400, enrollment_bun.go:60-64/184/234/236, enrollment_wiring.go:417-421, ADR-040:96/104, TKT-331:63). Citations re-verified 2026-11-24 against HEAD 26fe8a5a3 and corrected in the Background (Decision-log rows R12); the as-built pins are auto_release.go:233/236/246/251/277, tenant_identity_bun.go:1237/1240/1243/1269, tenant_identity.go:362/389-403/429-437, enrollment.go:1404/1521, enrollment_bun.go:216/266/268, enrollment_wiring.go:440-444. No code, no ACs ticked; implementation blocked on the backfill gate |
 | 2026-11-10 | Supervisor | Appended the user's live ggwp DB-report evidence + the TKT-348 interlock row to the Decision log; append-only | no ACs ticked, no ruling picked; the implement-side verification bars unchanged; interlock recorded so the identity ruling and the AAD-binding ruling land as one consistent contract for the provider population |
 | 2026-11-10 | Supervisor | Recorded the user's 2026-11-10 ruling (universal sha256(tenant, tag) derivation for both roles) into the Decision log; audit bookkeeping | no ACs ticked; backfill disposition + dev-cluster authorization explicitly pending; the recorded blocker now covers only the backfill/migration gate, not the direction |
 
@@ -217,27 +238,29 @@ Cut 2026-11-10, implementing the universal-derivation ruling (Decision-log row d
 | [TKT-347a](TKT-347a-write-bind.md) | bugfix | draft | P2 | Write path: enrollment ceremony binds `DeriveAutoReleaseUserID(tenant, tag)` (sha256(tenant, tag)) for `c.consumer` and `c.independent`; `DeriveTenantUserID` stops being called on the enroll path (legacy read fallback → 347b) | ADR-025 §6 (routing-only untouched); [ADR-026:125](../adr/ADR-026-recording-key-hierarchy.md#L125) |
 | [TKT-347b](TKT-347b-read-fallback.md) | bugfix | draft | P2 | Read path: sha-first resolution with v5 anchor derivation as legacy fallback ONLY for pre-existing rows; both login legs (`GetRecord` email arm + `ExchangeAssertion`) + resolver call sites; indistinguishability preserved both branches; mandatory security review at close | [ADR-025:105](../adr/ADR-025-tenant-isolated-identity.md#L105); [ADR-026:125](../adr/ADR-026-recording-key-hierarchy.md#L125) |
 | [TKT-347c](TKT-347c-backfill.md) | bugfix | draft | P2 | Legacy v5 identity backfill migrator: per (anchor × tenant) one transaction re-keys v5-bound `users`/`ident`/`memberships`/`consumers`/`providers` onto sha ids; dry-run default; BLOCKED on 347a+347b closed AND explicit user authorization for anything beyond pgtest 15432 | [ADR-026:125](../adr/ADR-026-recording-key-hierarchy.md#L125); ADR-025 §6 |
-| [TKT-347d](TKT-347d-docs-residual-sync.md) | bugfix | draft | P3 | Docs/residual sync: fix the false `DeriveTenantUserID` invariant doc comment (`tenant_identity.go:392-396`); ADR-025 §6 + ADR-026:125 pointer addenda (statuses unchanged); TKT-335 superseded-replacement row; TKT-141 F4 residual re-model (equal class); conditional TKT-125k/125l provenance rows; append-only | [ADR-025 §6](../adr/ADR-025-tenant-isolated-identity.md#6-shared-anchor-doctrine); [ADR-026:125](../adr/ADR-026-recording-key-hierarchy.md#L125) |
+| [TKT-347d](TKT-347d-docs-residual-sync.md) | bugfix | draft | P3 | Docs/residual sync: fix the false `DeriveTenantUserID` invariant doc comment (`tenant_identity.go:389-403`, claim at `:403`); ADR-025 §6 + ADR-026:125 pointer addenda (statuses unchanged); TKT-335 superseded-replacement row; TKT-141 F4 residual re-model (equal class); conditional TKT-125k/125l provenance rows; append-only | [ADR-025 §6](../adr/ADR-025-tenant-isolated-identity.md#6-shared-anchor-doctrine); [ADR-026:125](../adr/ADR-026-recording-key-hierarchy.md#L125) |
 
 Parent-of-record for sequencing: TKT-347a and TKT-347b are wave 1 (both may run now, after their draft pre-flight loops accept); TKT-347c is wave 2 (starts only after both close + the user's explicit execution authorization); TKT-347d is wave 2 as well (starts after 347a/347b land). The parent's own close still requires children-closed + ONE parent-owned end-to-end AC, re-pinned to the executed bars at that time.
 
-## Risks / open questions
-
-- **Live ggwp rows already hold both ids** (row A from auto-release, row B from the ceremony). Any re-key (option 1) may fork live identities — login `sub` and every `user_id`-keyed tenant row must move together in one transaction per pair, venue-proven on pgtest 15432 **before** any dev-cluster step, and the dev/durable cluster is off-limits without explicit user authorization.
-- **ADR-040 deviation already shipped** — implementation creates the anchor at click (D7 Step 3, ADR-040:104), not in the release transaction (D7 Part 2 / D4 round 9, ADR-040:96); parent ruling TKT-331:63 pins the as-built shape. Option 2 re-litigates that recorded ruling; options 1/3 leave it standing.
-- **"Ghost" row B consumers party row** may break consumer-facing counts (intake providers counted as consumers via `consumers` party rows / `c.consumer` memberships) — the option-3 consumer-grant-fate ruling must address it explicitly.
-- **The verifier's only home is row B's ident row** — any option that orphans or drops row B must state what happens to the stored OPAQUE verifier (the login credential); option 1 re-keys around it, option 2 avoids it forward-only, option 3 keeps it.
-- **Unfixed doc comment risk (option 3)** — if option 3 is chosen, `tenant_identity.go:392-396` asserts a false invariant until fixed; future lanes may rely on it.
-- Open question for the ruling: does the option-1 re-key direction (A→B vs B→A) change the TKT-335 mint hop (mint reads provider-side roles post-replacement)? Expected no — the mint replacement is id-agnostic — but the executor confirms against `TestAutoReleasedProviderMintReplacesConsumerMint` (AC4).
-
 ## Files touched (TKT-347)
 
-| File | Change | Commit |
-| ---- | ------ | ------ |
-| docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md | New ticket (this file) | — |
-| docs/tickets/README.md | Index row appended (draft, P2) | — |
-| docs/sessions/2026-11-10.md | Session section appended | — |
-| docs/tickets/TKT-347a-write-bind.md | New lettered child — universal derivation on the write path | — |
-| docs/tickets/TKT-347b-read-fallback.md | New lettered child — universal derivation on the read path (sha-first + v5 fallback) | — |
-| docs/tickets/TKT-347c-backfill.md | New lettered child — legacy v5 backfill migrator (blocked: a+b closed + user authorization) | — |
-| docs/tickets/TKT-347d-docs-residual-sync.md | New lettered child — docs/ADRs/comments/derivation residual sync | — |
+| File | Date | Commit |
+| ---- | ---- | ------ |
+| docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md | 2026-11-10 | — |
+| docs/tickets/README.md | 2026-11-10 | — |
+| docs/sessions/2026-11-10.md | 2026-11-10 | — |
+| docs/tickets/TKT-347a-write-bind.md | 2026-11-10 | — |
+| docs/tickets/TKT-347b-read-fallback.md | 2026-11-10 | — |
+| docs/tickets/TKT-347c-backfill.md | 2026-11-10 | — |
+| docs/tickets/TKT-347d-docs-residual-sync.md | 2026-11-10 | — |
+| docs/tickets/TKT-347-provider-journey-duplicate-tenant-user-rows.md | 2026-11-24 | — |
+| docs/tickets/TKT-347b-read-fallback.md | 2026-11-24 | — |
+
+## Risks / open questions
+
+- **Live ggwp rows already hold both ids** (row A from auto-release, row B from the ceremony). 347c's re-key may fork live identities — login `sub` and every `user_id`-keyed tenant row must move together in one transaction per (anchor × tenant), venue-proven on pgtest 15432 **before** any dev-cluster step, and the dev/durable cluster is off-limits without the explicit authorization tracked by AC10.
+- **ADR-040 deviation already shipped** — implementation creates the anchor at click (D7 Step 3, ADR-040:104), not in the release transaction (D7 Part 2 / D4 round 9, ADR-040:96); parent ruling TKT-331:63 pins the as-built shape. The universal-derivation ruling does not re-litigate it; 347d adds pointer addenda only.
+- **"Ghost" row B consumers party row** may break consumer-facing counts (intake providers counted as consumers via `consumers` party rows / `c.consumer` memberships) — 347c's re-key must account for it explicitly in its per-transaction inventory.
+- **The verifier's only home is row B's ident row** — 347c re-keys the ident/verifier together with the membership and party rows; an ident left behind would orphan the login credential.
+- **Unfixed doc comment (347d)** — `tenant_identity.go:389-403` asserts a false invariant until 347d lands; future lanes may rely on it.
+- **Mint-hop shape after the ruling** — the TKT-335 replacement reduces to legacy-belt coverage for v5-resolved rows (see 347b AC6); the executor confirms the digest stays in class against `TestAutoReleasedProviderMintReplacesConsumerMint` (AC8).
