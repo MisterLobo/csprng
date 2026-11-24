@@ -249,6 +249,8 @@ Cut 2026-11-10, implementing the universal-derivation ruling (Decision-log row d
 
 Parent-of-record for sequencing: TKT-347a and TKT-347b are wave 1 (both may run now, after their draft pre-flight loops accept); TKT-347c is wave 2 (starts only after both close + the user's explicit execution authorization); TKT-347d is wave 2 as well (starts after 347a/347b land). The parent's own close still requires children-closed + ONE parent-owned end-to-end AC, re-pinned to the executed bars at that time.
 
+**Handoff 2026-11-25 — TKT-347a closed:** [TKT-347a](TKT-347a-write-bind.md) is `done` with 7/7 ACs ticked, an independent code review graded A and a final doc-integrity gate PASS (REGRESSION=0). Close evidence, the full QA gate chain and every commit SHA (`b8b7de26`, `a6f15039e`, `ba248e85f`, `ece35d1bb`, `3fa6ea67`, `af4002f3f`, `0fdcfaa0`, plus the close commit) are recorded in that ticket's `## Audit` table. **Next: [TKT-347c](TKT-347c-backfill.md) — wave 2, BLOCKED on 347a AND 347b both being closed AND the user's explicit execution authorization; do not start it.** This handoff does not change the 347b/347c/347d status cells in the table above.
+
 ## Files touched (TKT-347)
 
 | File | Date | Commit |
