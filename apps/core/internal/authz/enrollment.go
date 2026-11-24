@@ -1484,7 +1484,11 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 			cap.UserID != uuid.Nil {
 			// Single-use first: a replay is refused before any row check
 			// or write, and burns nothing further.
-			if consumed, cerr := deps.CapabilityConsumer.Consume(ctx, cap.Nonce); cerr == nil && consumed {
+			// TKT-396: ch.Schema is the server-resolved tenant schema
+			// (never a client hint). Thread it on ctx so the production
+			// single-use store opens the tenant-scoped handle; the
+			// CapabilityConsumer interface stays (ctx, tokenHash).
+			if consumed, cerr := deps.CapabilityConsumer.Consume(WithCapabilityConsumeSchema(ctx, ch.Schema), cap.Nonce); cerr == nil && consumed {
 				// Both capabilities ride on TenantIdent (the production
 				// Bun store and the in-memory store implement them). A
 				// store without either declines token authority.

@@ -133,6 +133,68 @@ func (s *BunRedemptionTokenStore) ConsumeToken(ctx context.Context, tokenHash st
 	return nil
 }
 
+// SchemaScopedRedemptionTokenStore is the capability single-use path's
+// production authz.RedemptionTokenStore. Unlike BunRedemptionTokenStore
+// (bound to one already-open handle), it opens a tenant-scoped handle per
+// call from the schema Enroll placed on ctx via
+// authz.WithCapabilityConsumeSchema. provider_redemption_tokens is a
+// TENANT-schema table with unqualified SQL, so the handle's search_path
+// IS the tenancy boundary — a platform handle would read the wrong
+// schema and fail closed. A missing schema, missing opener or open
+// failure is an error (the ceremony declines token authority), never a
+// fallback to a shared handle. Both calls reuse BunRedemptionTokenStore's
+// SQL verbatim; no statement is duplicated.
+type SchemaScopedRedemptionTokenStore struct {
+	OpenTenant func(schema string) (*bun.DB, error)
+}
+
+var _ authz.RedemptionTokenStore = (*SchemaScopedRedemptionTokenStore)(nil)
+
+// NewSchemaScopedRedemptionTokenStore binds the adapter to a tenant-handle
+// opener. A nil opener keeps every consume fail-closed.
+func NewSchemaScopedRedemptionTokenStore(openTenant func(schema string) (*bun.DB, error)) *SchemaScopedRedemptionTokenStore {
+	return &SchemaScopedRedemptionTokenStore{OpenTenant: openTenant}
+}
+
+// scoped opens the tenant handle named by the ctx schema. The caller
+// MUST close the returned handle.
+func (s *SchemaScopedRedemptionTokenStore) scoped(ctx context.Context) (*BunRedemptionTokenStore, func(), error) {
+	if s == nil || s.OpenTenant == nil {
+		return nil, nil, fmt.Errorf("providerjourney: capability redemption tenant opener unavailable")
+	}
+	schema := authz.CapabilityConsumeSchemaFrom(ctx)
+	if strings.TrimSpace(schema) == "" {
+		return nil, nil, fmt.Errorf("providerjourney: capability redemption tenant schema unavailable")
+	}
+	handle, err := s.OpenTenant(schema)
+	if err != nil || handle == nil {
+		return nil, nil, fmt.Errorf("providerjourney: open tenant handle for capability redemption: %v", err)
+	}
+	return NewBunRedemptionTokenStore(handle), func() { _ = handle.Close() }, nil
+}
+
+// FindTokenByHash reads the token row inside the ctx tenant schema.
+func (s *SchemaScopedRedemptionTokenStore) FindTokenByHash(ctx context.Context, tokenHash string) (*authz.RedemptionTokenRecord, error) {
+	store, closeHandle, err := s.scoped(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer closeHandle()
+	return store.FindTokenByHash(ctx, tokenHash)
+}
+
+// ConsumeToken marks the row used inside the ctx tenant schema. The
+// consumed_at IS NULL guard in BunRedemptionTokenStore keeps the write
+// atomic; the two calls each hold their own short-lived tenant handle.
+func (s *SchemaScopedRedemptionTokenStore) ConsumeToken(ctx context.Context, tokenHash string, now time.Time) error {
+	store, closeHandle, err := s.scoped(ctx)
+	if err != nil {
+		return err
+	}
+	defer closeHandle()
+	return store.ConsumeToken(ctx, tokenHash, now)
+}
+
 // AcceptRedemption consumes one redemption token as the caller's
 // credential and proceeds through the ceremony layering the
 // record carries. The token check runs first: only an unconsumed,

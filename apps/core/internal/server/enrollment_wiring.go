@@ -228,6 +228,16 @@ func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.M
 	if db == nil || store == nil || repo == nil {
 		return nil
 	}
+	// TKT-396: the capability single-use consume must run on a
+	// tenant-scoped handle — provider_redemption_tokens is a TENANT-schema
+	// table and its SQL is unqualified. Reuse the identity store's DSN
+	// opener; a missing DSN leaves it nil so Consume fails closed.
+	capabilityTenantOpener, openerErr := newProductionTenantOpener()
+	if openerErr != nil {
+		capabilityTenantOpener = nil
+		log.Warn("server: capability redemption tenant opener unavailable; signed-capability path fails closed",
+			zap.Error(openerErr))
+	}
 	blind := newBlindIndexer()
 	encrypt := newEmailEncryptor()
 	usersDir := authz.NewBunUserDirectory(db)
@@ -352,7 +362,7 @@ func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.M
 			// byte-identical and fail closed: Enroll's gate needs both.
 			EnrollmentCapability: capabilityCodec,
 			CapabilityConsumer: authz.RedemptionCapabilityConsumer{
-				Store: providerjourney.NewBunRedemptionTokenStore(db),
+				Store: providerjourney.NewSchemaScopedRedemptionTokenStore(capabilityTenantOpener),
 			},
 		},
 		DefaultAppSlug: defaultSlug,
@@ -362,30 +372,32 @@ func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.M
 	}
 }
 
-// newTenantIdentityStore builds the production tenant-scoped identity
-// store over the shared platform handle plus a tenant-handle OPENER.
-//
-// Why the opener is needed at all: a tenant-scoped handle must be born
-// with the tenant's `search_path` (models.NewSchemaScopedDB), because a
-// shared pool cannot carry per-tenant session state (see NewTenantDB's
-// doc). Bun exposes no DSN accessor on a handle, so the DSN is read
-// from the same environment the server config reads it from
-// (config.LoadConfig) rather than threaded through RunWithDeps — whose
-// call site is inside another slice's uncommitted hunk, and the
-// dirty-workspace rule forbids staging it here. Recorded follow-up:
-// pass cfg.DatabaseURL in explicitly when that hunk is committed.
-//
-// A missing/empty DSN fails LOUD (the enrollment path then fails closed
-// UNAVAILABLE, never as a denial): a registration surface that cannot
-// reach its tenant must not look like a rejected user.
-func newTenantIdentityStore(db *bun.DB) (*authz.BunTenantIdentityStore, error) {
+// newProductionTenantOpener builds the one DSN-based tenant-handle
+// opener shared by the identity store (TKT-141) and the capability
+// single-use store (TKT-396). A tenant-scoped handle must be born with
+// the tenant's `search_path` (models.NewSchemaScopedDB): a shared pool
+// cannot carry per-tenant session state. Bun exposes no DSN accessor on
+// a handle, so the DSN comes from the same environment the server config
+// reads (config.LoadConfig). A missing/empty DSN fails loudly — the
+// enrollment path then fails closed UNAVAILABLE, never as a denial.
+func newProductionTenantOpener() (func(schema string) (*bun.DB, error), error) {
 	dsn := config.LoadConfig().DatabaseURL
 	if strings.TrimSpace(dsn) == "" {
-		return nil, fmt.Errorf("server: DATABASE_URL is not set; tenant identity store cannot open tenant handles")
+		return nil, fmt.Errorf("server: DATABASE_URL is not set; tenant handles cannot be opened")
 	}
-	return authz.NewBunTenantIdentityStore(db, func(schema string) (*bun.DB, error) {
+	return func(schema string) (*bun.DB, error) {
 		return models.NewSchemaScopedDB(dsn, schema)
-	}), nil
+	}, nil
+}
+
+// newTenantIdentityStore builds the production tenant-scoped identity
+// store over the shared platform handle plus the tenant-handle opener.
+func newTenantIdentityStore(db *bun.DB) (*authz.BunTenantIdentityStore, error) {
+	opener, err := newProductionTenantOpener()
+	if err != nil {
+		return nil, err
+	}
+	return authz.NewBunTenantIdentityStore(db, opener), nil
 }
 
 // resolveEnrollmentRequest maps a PutRecord call onto the unit's contract.

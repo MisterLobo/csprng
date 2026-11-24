@@ -353,6 +353,32 @@ type CapabilityConsumer interface {
 	Consume(ctx context.Context, tokenHash string) (bool, error)
 }
 
+// capabilityConsumeSchemaKey carries the tenant schema into the single-use
+// consume. The CapabilityConsumer interface deliberately takes only
+// (ctx, tokenHash), so the schema Enroll resolved from its server-side
+// TenantChannel rides on ctx — never a client hint, never a package global.
+// No schema means the production store adapter fails closed.
+type capabilityConsumeSchemaKey struct{}
+
+// WithCapabilityConsumeSchema returns ctx carrying the tenant schema for
+// this capability's single-use consume. Empty schemas are a no-op so the
+// store adapter still fails closed instead of defaulting to a schema.
+func WithCapabilityConsumeSchema(ctx context.Context, schema string) context.Context {
+	if schema == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, capabilityConsumeSchemaKey{}, schema)
+}
+
+// CapabilityConsumeSchemaFrom returns the tenant schema set by
+// WithCapabilityConsumeSchema, or "" when absent. It is exported so the
+// production redemption-store adapter (which lives in providerjourney,
+// below authz in the dependency order) can open the tenant handle.
+func CapabilityConsumeSchemaFrom(ctx context.Context) string {
+	schema, _ := ctx.Value(capabilityConsumeSchemaKey{}).(string)
+	return schema
+}
+
 // RedemptionCapabilityConsumer is the production single-use adapter.
 // It reuses the existing provider_redemption_tokens.consumed_at marker
 // (TKT-331e) keyed by the capability jti (the SHA-256 hex of the

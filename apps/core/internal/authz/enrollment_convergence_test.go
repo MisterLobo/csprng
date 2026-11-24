@@ -207,6 +207,55 @@ func TestEnrollmentUsesSignedProviderCapability(t *testing.T) {
 	require.Contains(t, ident.Roles, RoleIndependent)
 }
 
+// schemaRecordingRedemptionStore is the authz-side hermetic stand-in for
+// the production schema-scoped store. It records the schema Enroll put on
+// ctx at both consume seams, proving the server-resolved TenantChannel
+// schema reaches the single-use adapter — never a client hint.
+type schemaRecordingRedemptionStore struct {
+	schemas  []string
+	consumed map[string]struct{}
+}
+
+func (s *schemaRecordingRedemptionStore) FindTokenByHash(ctx context.Context, hash string) (*RedemptionTokenRecord, error) {
+	s.schemas = append(s.schemas, CapabilityConsumeSchemaFrom(ctx))
+	return &RedemptionTokenRecord{TokenHash: hash, ExpiresAt: time.Now().Add(time.Hour)}, nil
+}
+
+func (s *schemaRecordingRedemptionStore) ConsumeToken(ctx context.Context, hash string, _ time.Time) error {
+	s.schemas = append(s.schemas, CapabilityConsumeSchemaFrom(ctx))
+	s.consumed[hash] = struct{}{}
+	return nil
+}
+
+// TestEnrollmentThreadsTenantSchemaToCapabilityConsume closes the loop
+// from a minted capability through Enroll's verify gate to the real
+// RedemptionCapabilityConsumer: the tenant schema resolved server-side
+// from the TenantChannel is what the consume seam sees.
+func TestEnrollmentThreadsTenantSchemaToCapabilityConsume(t *testing.T) {
+	const email = "capability-schema@example.com"
+	h, ch, usersByID, codec, _ := capHarness(t, email)
+	store := &schemaRecordingRedemptionStore{consumed: make(map[string]struct{})}
+	h.deps.CapabilityConsumer = RedemptionCapabilityConsumer{Store: store}
+
+	userID := uuid.New()
+	providerID := uuid.New()
+	usersByID.add(userID)
+	h.ident.SeedAutoReleaseRows(ch, userID, providerID, RoleIndependent)
+	token := capMint(t, codec, h, ch, userID, providerID, string(RoleIndependent))
+
+	out, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
+		Email: email, Audience: AudienceConsumer, AppSlug: "acme",
+		Record: testRecordBytes("tkt396-schema-thread"), InviteToken: token,
+	})
+	require.NoError(t, err)
+	require.Equal(t, userID, out.TenantUserID, "valid capability must be adopted")
+	require.Len(t, store.schemas, 2, "find + consume both carry the schema")
+	for _, schema := range store.schemas {
+		require.Equal(t, ch.Schema, schema, "consume must run on the resolved tenant schema")
+	}
+	require.Len(t, store.consumed, 1)
+}
+
 // TestEnrollmentAcceptsProviderRoleCapability — membership_role is taken
 // from what auto-release granted; a signed c.provider capability (also
 // provider-side) is accepted, not just c.independent.

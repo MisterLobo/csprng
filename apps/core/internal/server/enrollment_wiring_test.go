@@ -34,6 +34,7 @@ import (
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/availability"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
+	"github.com/csprng/core/internal/providerjourney"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/uptrace/bun"
@@ -672,6 +673,8 @@ func TestNewEnrollmentWiringSignedCapability(t *testing.T) {
 	consumer, ok := w.Deps.CapabilityConsumer.(authz.RedemptionCapabilityConsumer)
 	require.True(t, ok, "production consumer must be the redemption adapter, got %T", w.Deps.CapabilityConsumer)
 	require.NotNil(t, consumer.Store, "single-use consumer must carry a redemption store")
+	_, schemaScoped := consumer.Store.(*providerjourney.SchemaScopedRedemptionTokenStore)
+	require.True(t, schemaScoped, "production store must open tenant-scoped handles, got %T", consumer.Store)
 
 	// No codec: the verify gate requires the codec too, so the ceremony
 	// stays byte-identical and fail-closed even with a consumer present.
