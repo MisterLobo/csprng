@@ -183,7 +183,6 @@ Migration policy: read and confirmed not engaged — read path over the existing
 | `docs/tickets/TKT-307a-consumer-bookings-list-rpc.md` | New draft ticket (this file): consumer-scoped bookings-list read (proto/core/gRPC/gateway/RLS scope, pinned details, mechanical ACs) | `Refs: TKT-307a` (cut commit) |
 | `docs/tickets/README.md` | Index mirror row for TKT-307a (cutter-opened; PM owns the index going forward — see Decision log) | `Refs: TKT-307a` (cut commit) |
 | `docs/sessions/2026-11-06.md` | Session-log section for this cut | `Refs: TKT-307a` (cut commit) |
-
 | `docs/tickets/TKT-307a-consumer-bookings-list-rpc.md` | Pre-flight pass-1 fix: `slot_start` column pin, armed AC7 + PASS anchors (AC5/6/7/8), `## Prerequisites`, decision rows | `Refs: TKT-307a` (fix commit) |
 | `docs/tickets/TKT-307-calendar-bookings-list.md` | Parent subticket tracking map for 307a/307b (guest edit, additive-only: decision row + map) | `Refs: TKT-307a` (fix commit) |
 | `docs/tickets/TKT-307a-consumer-bookings-list-rpc.md` + `docs/tickets/README.md` | Promotion: Status draft→open, one Decision-log row + one Audit row recording dual-ACCEPT verdicts (technical grade A-, lifecycle ACCEPT), README index mirror | `Refs: TKT-307a` (promotion commit) |
