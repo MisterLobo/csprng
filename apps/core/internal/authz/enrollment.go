@@ -1455,13 +1455,13 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 	}
 
 	// ---- 6/7. The tenant ceremony. ----
-	// The tenant-local id is DERIVED from (anchor id, channel) so a
-	// retry converges and one human holds exactly one identity per
-	// tenant; the login identifier is FRESH per ceremony so two
-	// tenancies of the same human share nothing at all (ADR-025:29,
-	// :67 — verifier rows are populated only by fresh per-tenant
-	// ceremonies).
-	tenantUserID, err := DeriveTenantUserID(uid, ch)
+	// The tenant-local id is BOUND by the write-path helper: the sha
+	// derivation of (tenant, blind tag) for a plain consumer, so every
+	// new row shares ONE id with the auto-release row; the v5 (anchor,
+	// channel) derivation survives only as its no-tag legacy fallback.
+	// The login identifier is FRESH per ceremony so two tenancies of
+	// the same human share nothing (ADR-025:29, :67).
+	tenantUserID, err := bindEnrollmentUserID(uid, ch, blindTag)
 	if err != nil {
 		return nil, err
 	}

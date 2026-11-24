@@ -135,18 +135,20 @@ func (fx *channelWireFixture) seedOperatorEmail(t *testing.T, email string, reco
 // loginIDFor reads back the tenant-local login identifier the ceremony
 // minted for email. The tenant store holds no email index BY DESIGN (no
 // cross-tenant correlator at rest), so the id is re-derived the way the
-// ceremony derives it — anchor row id plus channel — and the identity is
-// read by that id. A ceremony that keyed on anything else misses here,
-// which is the point: this is the value the CLIENT must present.
+// ceremony derives it — TKT-347a binds the sha of (tenant, blind tag)
+// for a plain consumer — and the identity is read by that id. A ceremony
+// that keyed on anything else misses here, which is the point: this is
+// the value the CLIENT must present.
 func (fx *channelWireFixture) loginIDFor(t *testing.T, email string) string {
 	t.Helper()
 	ctx := context.Background()
 	ch, err := authz.ResolveTenantChannel(ctx, fx.tenants, fx.slug)
 	require.NoError(t, err)
-	u, ok := fx.users.Find(email)
+	_, ok := fx.users.Find(email)
 	require.True(t, ok, "anchor row must exist for %q", email)
-	uid, err := authz.DeriveTenantUserID(u.ID, ch)
+	tag, err := fx.srv.enroll.BlindIndex.BlindIndexEmailLookup(ctx, authz.NormalizeEmail(email))
 	require.NoError(t, err)
+	uid := authz.DeriveAutoReleaseUserID(ch.TenantID.String(), tag)
 	ident, err := fx.ident.IdentityByUserIDForTest(ch, uid)
 	require.NoError(t, err, "tenant %s holds no identity for %q", ch.Schema, email)
 	require.NotEmpty(t, ident.LoginID)

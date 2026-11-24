@@ -63,14 +63,16 @@ func TestIndependentEmailLogsInEndToEnd(t *testing.T) {
 	u, ok := fx.users.Find(email)
 	require.True(t, ok, "the ceremony must leave the anchor row for routing")
 	fx.repo.SeedUser(authz.User{ID: u.ID, Email: u.Email})
-	fx.repo.SeedUserLookup(u.ID, "test-hmac:"+authz.NormalizeEmail(email))
+	tag := "test-hmac:" + authz.NormalizeEmail(email)
+	fx.repo.SeedUserLookup(u.ID, tag)
 
 	// The grant must live in the deterministic ind_ scope, with the
 	// provider-side role — the precondition the login legs restore.
+	// TKT-347a binds the plain ceremony's tenant-local id to the sha
+	// derivation of (scope, blind tag), so read it back the same way.
 	indCh := authz.IndependentChannel(u.ID)
 	require.Contains(t, indCh.Schema, "ind_")
-	tenantUserID, err := authz.DeriveTenantUserID(u.ID, indCh)
-	require.NoError(t, err)
+	tenantUserID := authz.DeriveAutoReleaseUserID(indCh.TenantID.String(), tag)
 	ident, err := fx.ident.LookupIdentityByUserID(ctx, indCh, tenantUserID)
 	require.NoError(t, err, "the ind_ scope must hold the independent identity")
 	require.Equal(t, []authz.Role{authz.RoleIndependent}, ident.Roles,
@@ -117,8 +119,11 @@ func TestIndependentEmailLogsInEndToEnd(t *testing.T) {
 // re-diagnosis regression (2026-11-09, after TKT-335): the wizard's
 // provider grant lives in the SAME derived default-slug channel
 // under the (tenant, email_lookup)-derived user id the ADR-040
-// auto-release wrote — beside, not instead of, the ceremony's
-// anchor-derived c.consumer identity. The mint leg resolved only
+// auto-release wrote. TKT-347a converges the plain consumer ceremony
+// onto that same sha id, so the mint leg no longer has two derivations
+// to choose between; it still must prefer the provider-side membership
+// when one exists and fall back to the consumer identity when it does
+// not. The mint leg originally resolved only
 // the anchor derivation, succeeded consumer-only, and the TKT-335
 // ErrNoTenancy-gated retry never fired (live: JWT roles
 // [c.consumer], tenant ggwp, profile GET 403). The derived-channel
@@ -185,8 +190,10 @@ func TestAutoReleasedProviderMintReplacesConsumerMint(t *testing.T) {
 	require.NotEmpty(t, minted.GetToken())
 
 	// ---- The negative: consumer-only (no provider grant) mints
-	// consumer unchanged — the fallback must not fire. ----
-	fx.ident.SeedTenantRolesForTest(ch, providerUID) // clear the grant
+	// consumer unchanged — the fallback must not fire. The consumer
+	// ident lives at the converged sha id, so leaving its c.consumer
+	// role in place is the converged-world shape of "no provider". ----
+	fx.ident.SeedTenantRolesForTest(ch, providerUID, authz.RoleConsumer) // clear the provider grant
 	minted2, err := authSrv.ExchangeAssertion(ctx, &authv1.ExchangeAssertionRequest{
 		Assertion: assertionFor(t, email),
 	})

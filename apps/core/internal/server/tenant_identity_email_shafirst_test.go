@@ -58,10 +58,11 @@ func TestShaFirstFreshEnrollmentResolvesAndMints(t *testing.T) {
 }
 
 // TestLegacyV5RowStillResolvesAndMints pins the fallback half of the
-// ruling: a pre-existing v5-bound row (from the enrollment ceremony)
-// must keep working byte-for-byte until TKT-347c re-keys it. The sha key
-// for the same email is deliberately empty, so only the legacy branch can
-// produce the pass.
+// ruling: a pre-existing v5-bound row must keep working byte-for-byte
+// until TKT-347c re-keys it. The sha key for the same email is
+// deliberately empty, so only the legacy branch can produce the pass.
+// TKT-347a binds NEW ceremonies to the sha id, so the legacy row is
+// seeded directly — the pre-existing population this fallback serves.
 func TestLegacyV5RowStillResolvesAndMints(t *testing.T) {
 	t.Setenv(authz.PIIReadSwitchEnv, "1")
 	fx := newChannelWireFixture(t, "acme", true)
@@ -69,24 +70,19 @@ func TestLegacyV5RowStillResolvesAndMints(t *testing.T) {
 
 	const email = "legacy-v5@example.com"
 	verifier := []byte("legacy-v5-opaque-envelope")
-	fx.srv.enroll.Deps.SoloAudit = &authz.RecordingSoloAuditSink{}
-	_, err := authz.Enroll(ctx, fx.srv.enroll.Deps, authz.EnrollmentRequest{
-		Email: email, Audience: authz.AudienceConsumer, AppSlug: fx.slug, Record: verifier,
-	})
-	require.NoError(t, err, "the legacy ceremony must succeed")
-
-	u, ok := fx.users.Find(email)
-	require.True(t, ok, "the ceremony must leave its anchor for routing")
-	fx.repo.SeedUser(authz.User{ID: u.ID, Email: u.Email})
-	tag := "test-hmac:" + authz.NormalizeEmail(email)
-	fx.repo.SeedUserLookup(u.ID, tag)
+	u, _, err := fx.users.GetOrCreateUser(ctx, email)
+	require.NoError(t, err, "a legacy anchor row must exist for routing")
 
 	ch, err := authz.ResolveTenantChannel(ctx, fx.tenants, fx.slug)
 	require.NoError(t, err)
+	tag := "test-hmac:" + authz.NormalizeEmail(email)
 	v5ID, err := authz.DeriveTenantUserID(u.ID, ch)
 	require.NoError(t, err)
 	require.NotEqual(t, v5ID, authz.DeriveAutoReleaseUserID(ch.TenantID.String(), tag),
 		"the two derivations must be distinct, or this test cannot observe the fallback")
+	fx.ident.SeedIdentity(ch, "legacyV5TenantLoginID0000000", v5ID, verifier, authz.RoleConsumer)
+	fx.repo.SeedUser(authz.User{ID: u.ID, Email: u.Email})
+	fx.repo.SeedUserLookup(u.ID, tag)
 
 	// Leg 1 — the v5-bound verifier still serves.
 	read, err := fx.srv.GetRecord(ctx, &signalv1.GetRecordRequest{Sub: email})
