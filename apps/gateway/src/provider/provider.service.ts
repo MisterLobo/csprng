@@ -33,8 +33,9 @@ export class ProviderReadBackendError extends Error {
  * Thin provider-read proxy (public endpoint slice).
  *
  * The gateway dials Core's ProviderReadService over gRPC. The call is
- * tenant-scoped: the gateway forwards the resolved tenant_id from the
- * subdomain context alongside the provider_id from the URL.
+ * tenant-scoped: when the subdomain context resolved a tenant_id it is
+ * forwarded alongside the provider_id from the URL; otherwise the field
+ * is omitted so Core can apply its dev-only default (TKT-396).
  */
 @Injectable()
 export class ProviderReadService {
@@ -51,18 +52,23 @@ export class ProviderReadService {
 
   async getPublicProviderProfile(
     providerId: string,
-    tenantId: string,
+    tenantId: string | undefined,
     requestId: string,
   ): Promise<GetPublicProviderProfileResponse> {
     const started = Date.now();
     this.logger.log(
-      `provider.read request_id=${requestId} provider_id=${providerId} tenant_id=${tenantId}`,
+      `provider.read request_id=${requestId} provider_id=${providerId} tenant_id=${tenantId ?? 'absent'}`,
     );
 
-    const req: GetPublicProviderProfileRequest = {
+    // TKT-396: omit tenant_id entirely when no tenant context was
+    // resolved — Core applies its dev-only CSPRNG_DEFAULT_APP_SLUG default.
+    // Never fabricate a value and never accept a client-supplied hint.
+    // The generated TS type marks the proto3 scalar as required even though
+    // the wire treats "" and absent identically, hence the narrow cast.
+    const req = {
       providerId,
-      tenantId,
-    };
+      ...(tenantId ? { tenantId } : {}),
+    } as GetPublicProviderProfileRequest;
 
     try {
       const out = await firstValueFrom(

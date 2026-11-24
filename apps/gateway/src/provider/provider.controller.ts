@@ -46,8 +46,10 @@ function toEnvelope(
  * credentials are ever emitted on this wire.
  *
  * Tenant scope is resolved server-side from the subdomain (the
- * SubdomainMiddleware + TenantContextMiddleware pair). If no tenant
- * can be resolved, the call fails closed with 404.
+ * SubdomainMiddleware + TenantContextMiddleware pair). When no tenant
+ * can be resolved, no tenant_id is forwarded and Core applies its
+ * dev-only CSPRNG_DEFAULT_APP_SLUG default (TKT-396); Core fails closed
+ * when that default is unset (production).
  */
 @Controller('v1/providers')
 export class ProviderController {
@@ -62,8 +64,8 @@ export class ProviderController {
    * GET /v1/providers/:provider_id/public → 200 with the public profile.
    *
    * - Reads tenant_id from the resolved subdomain context (req.tenantId).
-   * - Forwards provider_id + tenant_id to Core's ProviderReadService over
-   *   gRPC.
+   * - Forwards provider_id and the resolved tenant_id (when present) to
+   *   Core's ProviderReadService over gRPC.
    * - Projects only display_name, service_types, avatar_url,
    *   slot_duration_minutes; price is omitted (reserved for future use).
    * - Unauthenticated: no Authorization header required or accepted.
@@ -78,23 +80,17 @@ export class ProviderController {
   ): Promise<GetPublicProviderProfileResponse> {
     const requestId = requestIdHeader?.trim() || randomUUID();
 
-    // Resolve tenant from the subdomain context (set by middleware).
+    // Resolve tenant from the subdomain context (set by middleware). When
+    // absent (e.g. localhost dev without a subdomain), forward with no
+    // tenant_id so Core can apply its dev-only CSPRNG_DEFAULT_APP_SLUG
+    // default (TKT-396). Core still fails closed when neither source is
+    // available. No client-supplied tenant hint is ever read here.
     const tenantId = (req as unknown as Record<string, unknown>)['tenantId'] as
       | string
       | undefined;
     if (!tenantId) {
       this.logger.warn(
-        `provider.read request_id=${requestId} outcome=no_tenant_context`,
-      );
-      // No tenant context: fail closed rather than leaking a 401 that
-      // suggests auth is required.
-      throw new HttpException(
-        toEnvelope(
-          'tenant_required',
-          'Tenant context is required for provider lookup',
-          requestId,
-        ),
-        HttpStatus.NOT_FOUND,
+        `provider.read request_id=${requestId} outcome=no_tenant_context (deferring to Core dev default)`,
       );
     }
 
