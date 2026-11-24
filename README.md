@@ -1,5 +1,7 @@
 # Csprng
 
+_Book the expert. Keep the secret._
+
 ## Short description
 
 CSPRNG is a white-labeled, multi-tenant, privacy-first B2B2C platform for live 1-1 sessions: a B1 platform owner hosts branded marketplaces for B2 tenants, C-side providers (consultants, tutors, recruiters, coaches, counselors) offer their services, and consumers discover and book them. Its defining property is that the platform itself cannot read session content — live media and confidential documents are end-to-end encrypted between the endpoints, stored PII is blinded, and no operator holds a standing decryption right or a break-glass path. Sources: [read.txt](read.txt) and the [platform overview](docs/architecture/overview.md).
