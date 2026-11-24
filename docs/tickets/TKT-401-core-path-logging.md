@@ -346,12 +346,71 @@ AC9b  849 added apps/core lines, 0 os.Getenv/os.LookupEnv/envconfig.     → exi
 
 Coverage and static instruments were re-run on the landed slice: `go build ./...` and `go vet ./...` exit 0; the migration policy is not engaged (no schema/model/migration file touched); the four AC5 FAILs are pre-existing and unchanged. QA-owned coverage (`go test -coverprofile` / `go tool cover -func`) and the A-floor code review remain with `backend-testing`/`backend-qa`/`backend-lead`.
 
+QA/testing-lane re-run at HEAD `e6567d93ebeac7ffb8c161ba8f3e7bf1f9a45c6b` (repo root, `bash -c 'set -euo pipefail'`, pinned `BASE=87e3c2a779b0362c8d3bcab015dcca016e695b1e`, captures in gitignored repo-root `tmp/`). Verbatim per-bar output:
+
+```
+AC1a  ENUM=80 END (exit 0)
+AC1b  CLS=80 ENUM=80 END (exit 0)
+AC1c  tokens=51 END (exit 0)   [each of the 51 pinned tokens exactly once, in-scope]
+AC1d  IN_SCOPE=51 COVERED=51 END (exit 0)
+AC1e  MISSING=0 END (exit 0)
+AC1f  exclusions-summary 29 ... END (exit 0)
+AC2  4 x PASS lines, one per pinned pair (exit 0):
+      TestCriticalPathPaymentRoleDenialLogsRootCause auth_claim_denied role_denied
+      TestCriticalPathValidationLogsRootCause validation_failed invalid_request
+      TestCriticalPathOutageLogsRootCause backend_outage grpc_downstream_unavailable
+      TestCriticalPathSuccessLogsReasonCode success ok
+AC3  RC=0, PASS=1, sensitive_hits=0, fingerprints=20 END (exit 0)
+AC4a  TKT-401 file set=31 paths, frozen_hits=0 END (exit 0)
+AC4b  RC=0, PASS lines=1, codes.PermissionDenied present END (exit 0)
+AC5  FAIL_COUNT=4 END (exit 0); raw go test tail: FAIL / FAIL github.com/csprng/core/internal/server 33.153s / FAIL
+      TestComposedSearchDenialWritesOneDenyPathAuditRecord
+      TestComposedSearchWritesAuditRow
+      TestMintReadsResolvedIDMembershipsDigest
+      TestNewJourneyServiceSettleTargetsServiceStore
+AC6  build+vet exit 0; AC6 gofmt -l output: (empty); files=26; gate-go-deprecated.sh NEW=0 VERDICT PASS END (exit 0)
+AC7a node scripts/gate-doc-integrity.mjs → TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=302 PLACEHOLDER=1 UNDATED=1; VERDICT: PASS (exit 0)
+AC7b node scripts/gate-session-stamp-order.mjs → TOTAL: 2684 stamps across 83 file(s), 0 violation(s); VERDICT: PASS (exit 0)
+AC7c node scripts/gate-session-stamp-future.mjs → TOTALS AHEAD=0 COMPARABLE=2683 EXEMPT_EST=0 EXEMPT_OTHER_OFFSET=1; VERDICT: PASS (exit 0)
+AC8  EXIT=1 — lead-owned review row not yet filed; no grade row in ## Audit (expected RED at this stage)
+AC9a TKT-401 file set=31 paths, frozen_hits=0 END (exit 0)
+AC9b added_lines=849, env_accessors=0 END (exit 0)
+```
+
+Commit/footer verification: all 27 paths in `1f7f74b7` resolve to that single landing commit with `Refs: TKT-401` (per-path `git log -1 --format='%B'` footer count = 1); `git show --format= --unified=0 1f7f74b7 -- apps/core/internal/server/pipeline_wiring.go` contains only `+ logCoreExit("search.Search", ...)` and `credentialing_port.go` only the `coreexit` import plus two `coreexit.LogCoreExit` calls — no foreign `authLogWarn` block, no `fmt.Printf`, no `Expand` param. The foreign hunks remain uncommitted in the working tree and were neither staged nor reverted by this lane.
+
+Coverage/static commands re-run verbatim (from `apps/core` unless noted):
+
+```
+go test ./internal/server/ ./internal/authz/ ./internal/providerjourney/ -count=1 -coverprofile=coverage.out
+  → exit 1, 5 FAIL lines: the 4 pinned server baselines above PLUS
+    --- FAIL: TestSharedMembershipCensusIsClosedWorldAndNonVacuous (0.90s)
+      memberships_census_bun_integration_test.go:314: grant the enforced role inside the scratch DB: ERROR: role "csprng_rls_test" does not exist (SQLSTATE 42704)
+    ok github.com/csprng/core/internal/providerjourney 0.029s coverage: 65.5% of statements
+    coverage: 70.0% (server), 74.9% (authz)
+  DISCLOSURE: the fifth FAIL is a scratch-DB venue dependency in internal/authz (openCensusScratchDB), not a TKT-401 path and not one of the foreign-hunk files; no venue was authorized or contacted for this ticket. AC5 (server-only) still has exactly the four pinned baselines. Not allowlisted, not attributed to TKT-401.
+go tool cover -func=coverage.out
+  → exit 0; critical_path_logging.go: init 100.0%, coreStatusFromError 20.0%, coreCauseFromError 30.0%, coreIdentityField 100.0%, logCoreExit 100.0%; total (statements) 71.8%
+  coreexit has 0 lines in this profile (dependency package, not instrumented by the three-package -coverprofile run). Supplementary, non-gate probe:
+  go test ./internal/server -run '^TestCriticalPath' -count=1 -coverpkg=./internal/coreexit -coverprofile=../tmp/tkt401-coreexit-cover.out → exit 0, coverage: 89.5% of statements in ./internal/coreexit; SetSource 100.0%, current 83.3%, LogCoreExit 90.0%
+go build ./... → exit 0
+go vet ./... → exit 0
+bash scripts/gate-go-deprecated.sh → exit 0, TOTALS FINDINGS=1 BASELINE=3 NEW=0, VERDICT PASS (1 pinned baseline hit, internal/provisional/imports_test.go:24)
+node scripts/gate-doc-integrity.mjs → exit 0, REGRESSION=0, read-only, no docs/ write
+```
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 Rows are filed by the testing/QA agents and the team lead as gates complete; the code review row (grade `A`/`A+`, `backend-lead`) and the close verdict row with full commit SHAs are mandatory before `done`. The doc-integrity gate is the final, read-only gate and sits immediately above the close verdict.
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-11-25 | backend-testing | All 18 AC bars re-run at HEAD e6567d93, pinned BASE, set -euo pipefail, repo-root tmp/ captures | exit 0 for AC1a-AC1f, AC2, AC3, AC4a/AC4b, AC5, AC6, AC7a/AC7b/AC7c, AC9a/AC9b; AC8 exit 1 (lead review row not yet filed, expected RED). AC5 exactly the 4 disclosed FAILs, no fifth. Verbatim output in ## Verification. |
+| 2026-11-25 | backend-testing | go test ./internal/server/ ./internal/authz/ ./internal/providerjourney/ -count=1 -coverprofile=coverage.out plus go tool cover -func=coverage.out | test exit 1 with 5 FAIL lines: the 4 pinned server baselines plus 1 disclosed authz scratch-DB venue FAIL (TestSharedMembershipCensusIsClosedWorldAndNonVacuous, role csprng_rls_test absent, no venue used) — not allowlisted, not attributable to TKT-401. Cover exit 0: critical_path_logging.go init 100.0, coreStatusFromError 20.0, coreCauseFromError 30.0, coreIdentityField 100.0, logCoreExit 100.0, total 71.8; supplementary coreexit coverpkg probe 89.5 (SetSource 100.0, current 83.3, LogCoreExit 90.0). |
+| 2026-11-25 | backend-qa | go build ./... and go vet ./... at HEAD e6567d93 | exit 0 both; no compiler, build or vet finding in the touched packages. |
+| 2026-11-25 | backend-qa | bash scripts/gate-go-deprecated.sh | exit 0, TOTALS FINDINGS=1 BASELINE=3 NEW=0, VERDICT PASS; sole SA1019 hit is the pinned untouched baseline internal/provisional/imports_test.go:24. |
+| 2026-11-25 | backend-qa | node scripts/gate-doc-integrity.mjs (read-only) plus the two session-stamp gates | doc-integrity exit 0, REGRESSION=0 HISTORICAL-DISCLOSED=302 PLACEHOLDER=1 UNDATED=1; stamp-order exit 0, 2684 stamps across 83 files, 0 violations; stamp-future exit 0, AHEAD=0 COMPARABLE=2683 EXEMPT_OTHER_OFFSET=1. |
+| 2026-11-25 | backend-qa | Commit-footer and diff audit of 1f7f74b7 and e6567d93 | both commits carry Refs: TKT-401; all 27 landed paths resolve to 1f7f74b7 with per-path footer count 1; --unified=0 diff of the two interleaved files contains only TKT-401 log lines (no foreign authLogWarn block, fmt.Printf PII or Expand param). Foreign hunks remain uncommitted and untouched; QA-stage review precondition 1 (empty git status over ticket paths) is NOT met while they remain. |
 
 ## Files touched (TKT-401)
 
