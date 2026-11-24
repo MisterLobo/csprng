@@ -636,18 +636,48 @@ func TestNewEnrollmentWiringNilFailsClosed(t *testing.T) {
 	defer db.Close()
 	store := authz.NewInMemoryOpaqueRecordStore()
 	repo := authz.NewInMemoryMembershipRepository()
-	if newEnrollmentWiring(nil, store, repo, "acme", nil, nil) != nil {
+	if newEnrollmentWiring(nil, store, repo, "acme", nil, nil, nil) != nil {
 		t.Error("nil db must yield nil wiring")
 	}
-	if newEnrollmentWiring(db, nil, repo, "acme", nil, nil) != nil {
+	if newEnrollmentWiring(db, nil, repo, "acme", nil, nil, nil) != nil {
 		t.Error("nil record store must yield nil wiring")
 	}
-	if newEnrollmentWiring(db, store, nil, "acme", nil, nil) != nil {
+	if newEnrollmentWiring(db, store, nil, "acme", nil, nil, nil) != nil {
 		t.Error("nil membership repo must yield nil wiring")
 	}
-	if newEnrollmentWiring(db, store, repo, "acme", nil, nil) == nil {
+	if newEnrollmentWiring(db, store, repo, "acme", nil, nil, nil) == nil {
 		t.Error("full handles must yield wiring")
 	}
+}
+
+// TKT-396: the production construction must inject ONE capability codec
+// on the verify side and the production single-use consumer, so the
+// capability gate in authz.Enroll (which requires both non-nil) is live.
+// A nil codec keeps the ceremony byte-identical and fail-closed.
+func TestNewEnrollmentWiringSignedCapability(t *testing.T) {
+	sqldb, err := sql.Open("pgx", "postgres://localhost:1/postgres?sslmode=disable")
+	require.NoError(t, err)
+	defer sqldb.Close()
+	db := bun.NewDB(sqldb, pgdialect.New())
+	defer db.Close()
+	store := authz.NewInMemoryOpaqueRecordStore()
+	repo := authz.NewInMemoryMembershipRepository()
+
+	codec := authz.NewJWTCapabilityCodec([]byte("wiring-test-secret"), nil)
+	w := newEnrollmentWiring(db, store, repo, "acme", nil, nil, codec)
+	require.NotNil(t, w)
+	gotCodec, ok := w.Deps.EnrollmentCapability.(*authz.JWTCapabilityCodec)
+	require.True(t, ok, "production verify dep must be the JWT codec, got %T", w.Deps.EnrollmentCapability)
+	require.Same(t, codec, gotCodec, "verify side must share the mint-side codec instance")
+	consumer, ok := w.Deps.CapabilityConsumer.(authz.RedemptionCapabilityConsumer)
+	require.True(t, ok, "production consumer must be the redemption adapter, got %T", w.Deps.CapabilityConsumer)
+	require.NotNil(t, consumer.Store, "single-use consumer must carry a redemption store")
+
+	// No codec: the verify gate requires the codec too, so the ceremony
+	// stays byte-identical and fail-closed even with a consumer present.
+	bare := newEnrollmentWiring(db, store, repo, "acme", nil, nil, nil)
+	require.NotNil(t, bare)
+	require.Nil(t, bare.Deps.EnrollmentCapability)
 }
 
 // ---- TKT-050a F1/F2: production solo-audit + intake-limiter wiring ----
@@ -672,7 +702,7 @@ func TestNewEnrollmentWiringSoloAuditAndLimiter(t *testing.T) {
 
 	sink := &availability.RecordingAuditSink{}
 	counter := availability.NewInMemoryCounter()
-	w := newEnrollmentWiring(db, store, repo, "acme", sink, counter)
+	w := newEnrollmentWiring(db, store, repo, "acme", sink, counter, nil)
 	require.NotNil(t, w)
 
 	// F1: the solo seam is the production adapter, and a routing record
@@ -699,13 +729,13 @@ func TestNewEnrollmentWiringSoloAuditAndLimiter(t *testing.T) {
 	require.NoError(t, w.IntakeLimiter.Check(context.Background(), "iph-wiring-pin"))
 
 	// Absent ports: solo fails closed, edge gate unwired (legacy defense).
-	bare := newEnrollmentWiring(db, store, repo, "acme", nil, nil)
+	bare := newEnrollmentWiring(db, store, repo, "acme", nil, nil, nil)
 	require.NotNil(t, bare)
 	require.Nil(t, bare.Deps.SoloAudit, "no durable sink must leave SoloAudit nil (unit fails solo closed)")
 	require.Nil(t, bare.IntakeLimiter, "no Counter backend must leave the limiter unwired (legacy gates defend)")
 
 	// Non-durable sink: solo still fails closed even with counters present.
-	nopWired := newEnrollmentWiring(db, store, repo, "acme", availability.NopAuditSink{}, counter)
+	nopWired := newEnrollmentWiring(db, store, repo, "acme", availability.NopAuditSink{}, counter, nil)
 	require.NotNil(t, nopWired)
 	require.Nil(t, nopWired.Deps.SoloAudit, "Nop sink must not stand in for a durable solo record")
 	require.NotNil(t, nopWired.IntakeLimiter, "counters present must still wire the limiter (its denials fail closed)")
@@ -1045,7 +1075,7 @@ func TestProductionEnrollmentWiringCarriesThePolicyHook(t *testing.T) {
 	store := authz.NewInMemoryOpaqueRecordStore()
 	repo := authz.NewInMemoryMembershipRepository()
 
-	w := newEnrollmentWiring(db, store, repo, "acme", nil, nil)
+	w := newEnrollmentWiring(db, store, repo, "acme", nil, nil, nil)
 	require.NotNil(t, w, "full handles must yield wiring")
 	require.NotNil(t, w.Deps.Policy, "production wiring must carry the tenancy-bound engine")
 	_, isPolicyHook := w.Deps.StatusHook.(authz.PolicyVerificationHook)

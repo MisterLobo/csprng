@@ -1407,6 +1407,14 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	if recordSvc.AllowPlaintext {
 		log.Warn("server: CSPRNG_RECORD_ALLOW_PLAINTEXT=1 — record peer check permits plaintext (INTERIM dev-only, never in production)")
 	}
+	// TKT-396: one production capability codec, shared by the auto-release
+	// mint (pjDeps.EnrollmentCapability) and the Enroll verify seam
+	// (EnrollmentDeps.EnrollmentCapability). It derives its key from the
+	// same CSPRNG_JWT_SECRET source as the Core JWT minter, domain-separated
+	// so a capability can never be accepted as a session token. An unset
+	// secret leaves the key empty and both halves fail closed; no key
+	// material is logged or persisted.
+	capabilityCodec := authz.NewJWTCapabilityCodec([]byte(config.GetEnv("CSPRNG_JWT_SECRET", "csprng-dev-secret-do-not-use-in-prod")), nil)
 	enrollWire := deps.Enrollment
 	if enrollWire == nil {
 		// TKT-050a F1/F2: the solo routing record and the
@@ -1423,7 +1431,7 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		if availabilityAudit != nil {
 			soloSink = availabilityAudit
 		}
-		enrollWire = newEnrollmentWiring(bunDBHandle, recordStore, repo, enrollmentDefaultSlug(), soloSink, deps.Cache)
+		enrollWire = newEnrollmentWiring(bunDBHandle, recordStore, repo, enrollmentDefaultSlug(), soloSink, deps.Cache, capabilityCodec)
 	}
 	if enrollWire != nil {
 		slug := enrollWire.DefaultAppSlug
@@ -1720,6 +1728,10 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			// defaults (Transit decrypt, env-gated mailer).
 			SendApprovalLink: providerjourney.NewProductionSendApprovalLink(tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir), nil, nil),
 			AutoRelease:      &providerjourney.BunAutoReleaseWriter{},
+			// TKT-396: the same codec instance Enroll verifies with mints
+			// the signed capability on the auto-release path; without it
+			// the response's redemption-token slot stays byte-identical.
+			EnrollmentCapability: capabilityCodec,
 		}
 	}
 	providerv1.RegisterProviderJourneyServiceServer(grpcServer, providerjourney.NewService(pjDeps))

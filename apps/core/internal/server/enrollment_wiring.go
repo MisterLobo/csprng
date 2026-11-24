@@ -45,6 +45,7 @@ import (
 	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/openbao"
 	"github.com/csprng/core/internal/policy"
+	"github.com/csprng/core/internal/providerjourney"
 	"github.com/uptrace/bun"
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
@@ -223,7 +224,7 @@ func newBlindIndexer() authz.BlindIndexer {
 // (deps.Cache, the pooled Valkey port — nil when unconfigured). Both are
 // optional: absent ports degrade to the documented fail-safe postures below,
 // never to silent unaudited/unlimited intake.
-func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.MembershipRepository, defaultSlug string, soloSink availability.AuditSink, intakeCounter availability.Counter) *EnrollmentWiring {
+func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.MembershipRepository, defaultSlug string, soloSink availability.AuditSink, intakeCounter availability.Counter, capabilityCodec authz.CapabilityCodec) *EnrollmentWiring {
 	if db == nil || store == nil || repo == nil {
 		return nil
 	}
@@ -343,6 +344,16 @@ func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.M
 			SoloAudit:  soloAudit,
 			BlindIndex: blind,
 			Encryptor:  encrypt,
+			// TKT-396: production capability verify + single-use. The
+			// codec is the same instance the auto-release mint uses; the
+			// consumer reuses the existing redemption-token consumed_at
+			// marker keyed by the capability nonce. A nil codec (injected
+			// wiring and tests that pass none) keeps the ceremony
+			// byte-identical and fail closed: Enroll's gate needs both.
+			EnrollmentCapability: capabilityCodec,
+			CapabilityConsumer: authz.RedemptionCapabilityConsumer{
+				Store: providerjourney.NewBunRedemptionTokenStore(db),
+			},
 		},
 		DefaultAppSlug: defaultSlug,
 		BlindIndex:     blind,
