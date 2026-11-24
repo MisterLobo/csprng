@@ -239,8 +239,19 @@ func (s *Service) AcceptRedemption(ctx context.Context, req *providerv1.AcceptRe
 	if bare == "" {
 		return nil, status.Error(codes.NotFound, "invite not found")
 	}
+	// TKT-396 Option B: the wizard forwards the capability JWT in this
+	// field when a codec is wired; its jti IS sha256(bare token), the
+	// key the redemption row was written under. Verify first and use
+	// the nonce as the row hash; a verify failure (no codec, a bare
+	// token, or a tampered JWT) keeps the byte-identical sha256(bare)
+	// fallback, so a tampered JWT names no row and refuses generically.
 	sum := sha256.Sum256([]byte(bare))
 	tokenHash := hex.EncodeToString(sum[:])
+	if s.deps.EnrollmentCapability != nil {
+		if cap, err := s.deps.EnrollmentCapability.VerifyCapability(ctx, bare); err == nil {
+			tokenHash = cap.Nonce
+		}
+	}
 
 	// Validate + consume atomically (single-use); the returned
 	// row carries the email_lookup the anchor identity binds.
