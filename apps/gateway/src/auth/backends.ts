@@ -87,12 +87,15 @@ export class BackendError extends Error {
 }
 
 export interface SignalAuthBackend {
+  /** `inviteToken` is the signed auto-release capability (TKT-396): an
+   *  opaque pass-through forwarded as gRPC metadata `x-invite-token` —
+   *  never interpreted, verified, logged, or echoed by the Gateway. */
   startRegistration(
-    input: { sub: string; registrationRequest: Buffer },
+    input: { sub: string; registrationRequest: Buffer; inviteToken?: string },
     ctx: BackendCallContext,
   ): Promise<{ registrationResponse: Buffer }>;
   finishRegistration(
-    input: { sub: string; registrationUpload: Buffer },
+    input: { sub: string; registrationUpload: Buffer; inviteToken?: string },
     ctx: BackendCallContext,
   ): Promise<void>;
   startLogin(
@@ -331,11 +334,19 @@ export interface CoreToken {
   roles: string[];
 }
 
-function metadataFor(ctx: BackendCallContext): Metadata {
+function metadataFor(ctx: BackendCallContext, inviteToken?: string): Metadata {
   const metadata = new Metadata();
   metadata.set('x-request-id', ctx.requestId);
   if (ctx.bearerToken) {
     metadata.set('authorization', `Bearer ${ctx.bearerToken}`);
+  }
+  // TKT-396: the signed auto-release capability is an OPAQUE pass-through.
+  // Core reads this exact key (`x-invite-token`, enrollment_wiring.go:62)
+  // and binds it to `EnrollmentRequest.InviteToken` (:441/:465). The Gateway
+  // never interprets, verifies, logs, or echoes the value — absent stays
+  // absent on the wire. The token itself is verified fail-closed by Core.
+  if (inviteToken) {
+    metadata.set('x-invite-token', inviteToken);
   }
   return metadata;
 }
@@ -466,7 +477,7 @@ export class SignalOpaqueGrpcBackend
 
   /** Signal StartRegistration: enrollment step 1 (salt-serve). */
   async startRegistration(
-    input: { sub: string; registrationRequest: Buffer },
+    input: { sub: string; registrationRequest: Buffer; inviteToken?: string },
     ctx: BackendCallContext,
   ): Promise<{ registrationResponse: Buffer }> {
     try {
@@ -477,7 +488,7 @@ export class SignalOpaqueGrpcBackend
               sub: input.sub,
               registrationRequest: toProtoBytes(input.registrationRequest),
             },
-            metadataFor(ctx),
+            metadataFor(ctx, input.inviteToken),
           )
           .pipe(timeout({ each: ctx.deadlineMs })),
       );
@@ -491,7 +502,7 @@ export class SignalOpaqueGrpcBackend
 
   /** Signal FinishRegistration: enrollment step 2 (store record). */
   async finishRegistration(
-    input: { sub: string; registrationUpload: Buffer },
+    input: { sub: string; registrationUpload: Buffer; inviteToken?: string },
     ctx: BackendCallContext,
   ): Promise<void> {
     try {
@@ -502,7 +513,7 @@ export class SignalOpaqueGrpcBackend
               sub: input.sub,
               registrationUpload: toProtoBytes(input.registrationUpload),
             },
-            metadataFor(ctx),
+            metadataFor(ctx, input.inviteToken),
           )
           .pipe(timeout({ each: ctx.deadlineMs })),
       );

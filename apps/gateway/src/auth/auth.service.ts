@@ -350,7 +350,7 @@ export class AuthProxyService {
 
   /** Enroll step 1: `sub` + registration request → Signal `StartRegistration` (salt-serve). */
   async enrollStart(
-    input: { sub: string; registrationRequest: Buffer },
+    input: { sub: string; registrationRequest: Buffer; inviteToken?: string },
     ctx: AuthForwardContext,
   ): Promise<{ registrationResponse: Buffer }> {
     const started = Date.now();
@@ -382,7 +382,7 @@ export class AuthProxyService {
 
   /** Enroll step 2: `sub` + registration upload → Signal `FinishRegistration` (store record). */
   async enrollFinish(
-    input: { sub: string; registrationUpload: Buffer },
+    input: { sub: string; registrationUpload: Buffer; inviteToken?: string },
     ctx: AuthForwardContext,
   ): Promise<{
     sub: string;

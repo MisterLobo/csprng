@@ -156,6 +156,9 @@ export class AuthController {
         {
           sub: parsed.input.sub,
           registrationRequest: parsed.input.registrationRequest,
+          // TKT-396: the signed auto-release capability is an opaque
+          // pass-through — forwarded downstream, never interpreted here.
+          inviteToken: parsed.input.inviteToken,
         },
         ctx,
       );
@@ -171,6 +174,8 @@ export class AuthController {
       {
         sub: parsed.input.sub,
         registrationUpload: parsed.input.registrationUpload,
+        // TKT-396: same opaque capability, forwarded on the finish leg.
+        inviteToken: parsed.input.inviteToken,
       },
       ctx,
     );

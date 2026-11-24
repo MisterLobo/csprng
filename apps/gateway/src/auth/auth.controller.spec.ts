@@ -19,6 +19,7 @@ import {
   CORE_AUTH_BACKEND,
   CoreAuthGrpcBackend,
   SIGNAL_AUTH_BACKEND,
+  SignalOpaqueGrpcBackend,
   type BackendCallContext,
   type CoreAuthBackend,
   type CoreToken,
@@ -2357,6 +2358,163 @@ describe('Auth thin-proxy gateway slice', () => {
         if (savedRedis !== undefined) process.env.REDIS_URL = savedRedis;
         if (savedValkey !== undefined) process.env.VALKEY_URL = savedValkey;
         if (savedJwt !== undefined) process.env.JWT_SECRET = savedJwt;
+      }
+    });
+  });
+
+  /**
+   * TKT-396: the signed auto-release capability is minted by Core into the
+   * wizard response, echoed by the web client as `invite_token` on BOTH
+   * enroll legs, and must reach Core's `EnrollmentRequest.InviteToken`.
+   * Core reads gRPC metadata key `x-invite-token` (`enrollment_wiring.go:62`,
+   * bound at :441/:465). The Gateway is an OPAQUE carrier: it never
+   * interprets, verifies, logs, or echoes the token.
+   *
+   * These fixtures drive the REAL `SignalOpaqueGrpcBackend` against a fake
+   * `ClientGrpc` (the fake IS the Signal answer), wired through the real
+   * controller + service — so the captured `Metadata` is exactly what
+   * `metadataFor` assembles after the body token crosses the whole path,
+   * not just a service-layer input assertion.
+   */
+  describe('TKT-396 invite-token reaches gRPC metadata opaquely', () => {
+    const INVITE_TOKEN = 'sentinel-provider-capability-jwt-tkt396';
+
+    interface CapturedCall {
+      method: 'startRegistration' | 'finishRegistration';
+      metadata: Metadata;
+    }
+
+    function capturingSignalBackend(
+      captured: CapturedCall[],
+    ): SignalOpaqueGrpcBackend {
+      const backend = new SignalOpaqueGrpcBackend({
+        getService: <T>(): T =>
+          ({
+            startRegistration: (
+              _request: Record<string, unknown>,
+              metadata: Metadata,
+            ) => {
+              captured.push({ method: 'startRegistration', metadata });
+              return of({
+                registrationResponse: new Uint8Array(REGISTRATION_RESPONSE),
+              });
+            },
+            finishRegistration: (
+              _request: Record<string, unknown>,
+              metadata: Metadata,
+            ) => {
+              captured.push({ method: 'finishRegistration', metadata });
+              return of({});
+            },
+          }) as unknown as T,
+        getClientByServiceName: () => ({ close: () => undefined }),
+      } as unknown as ClientGrpc);
+      backend.onModuleInit();
+      return backend;
+    }
+
+    function emptyCalls(): StubCalls {
+      return {
+        startLogin: [],
+        finishLogin: [],
+        startRegistration: [],
+        finishRegistration: [],
+        exchange: [],
+        fetchKeys: [],
+        storeKeys: [],
+        mintBootstrap: [],
+        identity: [],
+        providerKeys: [],
+        mintTicket: [],
+      };
+    }
+
+    async function postEnrollCapturing(
+      body: Record<string, unknown>,
+      captured: CapturedCall[],
+    ): Promise<{
+      status: number;
+      body: Record<string, unknown>;
+      logs: string[];
+    }> {
+      const stubs = makeStubs(emptyCalls());
+      const { app, baseUrl } = await startApp({
+        signal: capturingSignalBackend(captured),
+        core: stubs.core,
+      });
+      let status = 0;
+      let responseBody: Record<string, unknown> = {};
+      const logs = await captureLogs(async () => {
+        const res = await postJson(`${baseUrl}/api/v1/auth/enroll`, body);
+        status = res.status;
+        responseBody = res.body;
+      });
+      await app.close();
+      return { status, body: responseBody, logs };
+    }
+
+    it('TKT-396 start leg: x-invite-token equals the body invite_token, never logged or echoed', async () => {
+      const captured: CapturedCall[] = [];
+      const { status, body, logs } = await postEnrollCapturing(
+        {
+          sub: 'alice@example.com',
+          registration_request: B64('reg-request'),
+          invite_token: INVITE_TOKEN,
+        },
+        captured,
+      );
+      expect(status).toBe(200);
+      expect(captured.length).toBe(1);
+      expect(captured[0]?.method).toBe('startRegistration');
+      // Core's exact metadata key, with the body value byte-for-byte.
+      expect(captured[0]?.metadata.get('x-invite-token')).toEqual([
+        INVITE_TOKEN,
+      ]);
+      // The established per-call metadata is untouched.
+      expect(captured[0]?.metadata.get('x-request-id')).toHaveLength(1);
+      // Opaque pass-through: never logged, never echoed in the response.
+      expect(JSON.stringify(body)).not.toContain(INVITE_TOKEN);
+      for (const line of logs) {
+        expect(line).not.toContain(INVITE_TOKEN);
+      }
+    });
+
+    it('TKT-396 finish leg: x-invite-token equals the body invite_token, never logged or echoed', async () => {
+      const captured: CapturedCall[] = [];
+      const { status, body, logs } = await postEnrollCapturing(
+        {
+          sub: 'alice@example.com',
+          registration_upload: B64('reg-upload'),
+          invite_token: INVITE_TOKEN,
+        },
+        captured,
+      );
+      expect(status).toBe(200);
+      expect(captured.length).toBe(1);
+      expect(captured[0]?.method).toBe('finishRegistration');
+      expect(captured[0]?.metadata.get('x-invite-token')).toEqual([
+        INVITE_TOKEN,
+      ]);
+      expect(captured[0]?.metadata.get('x-request-id')).toHaveLength(1);
+      expect(JSON.stringify(body)).not.toContain(INVITE_TOKEN);
+      for (const line of logs) {
+        expect(line).not.toContain(INVITE_TOKEN);
+      }
+    });
+
+    it('TKT-396 no invite_token in the body: x-invite-token is absent on both legs', async () => {
+      for (const paque of [
+        { registration_request: B64('reg-request') },
+        { registration_upload: B64('reg-upload') },
+      ]) {
+        const captured: CapturedCall[] = [];
+        const { status } = await postEnrollCapturing(
+          { sub: 'alice@example.com', ...paque },
+          captured,
+        );
+        expect(status).toBe(200);
+        expect(captured.length).toBe(1);
+        expect(captured[0]?.metadata.get('x-invite-token')).toEqual([]);
       }
     });
   });
