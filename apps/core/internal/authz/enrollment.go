@@ -1102,6 +1102,15 @@ type EnrollmentDeps struct {
 	BlindIndex      BlindIndexer
 	EncryptedWriter EncryptedEmailWriter // TKT-128: L3 AES-GCM ciphertext dual-write
 	Encryptor       EmailEncryptor       // TKT-128: L3 AES-GCM encryption (SMTP-boundary-only)
+	// TKT-396 signed capability: EnrollmentCapability verifies the
+	// auto-release token carried on req.InviteToken; CapabilityConsumer
+	// enforces single-use. Both nil (the zero value in every existing
+	// caller/test) keeps the ceremony byte-identical — the anchor
+	// derivation below is the sole authority. A missing or failing seam
+	// never creates a new denial class: it simply declines token
+	// authority and keeps DeriveTenantUserID (fail closed).
+	EnrollmentCapability CapabilityCodec
+	CapabilityConsumer   CapabilityConsumer
 }
 
 func (d EnrollmentDeps) clock() time.Time {
@@ -1456,25 +1465,36 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 	if err != nil {
 		return nil, err
 	}
-	// TKT-396 R11: when the server-side blind tag is present AND the
-	// (tenant, tag)-derived auto-release user already holds a provider
-	// grant in this channel, converge onto that existing row so the
-	// ceremony writes the ident, consumers party row and consumer
-	// membership onto the SAME tenant user the release created — one
-	// user row per human instead of a forked anchor-derived second row.
-	// No audience gate: the decision uses only the blind tag and the
-	// membership read. The roles read rides the existing optional
-	// TenantRolesByUserIDStore capability on the members repository;
-	// a repository without it keeps the anchor derivation (fail closed).
-	if blindTag != "" {
-		if rolesStore, ok := deps.Members.(TenantRolesByUserIDStore); ok && rolesStore != nil {
-			autoID := DeriveAutoReleaseUserID(ch.TenantID.String(), blindTag)
-			roles, rerr := rolesStore.TenantRolesByUserID(ctx, ch, autoID)
-			if rerr == nil {
-				for _, r := range roles {
-					if r.IsProviderSide() {
-						tenantUserID = autoID
-						break
+	// TKT-396 signed-capability redesign (supersedes the blind-tag
+	// convergence, by addition): a valid, single-use signed provider
+	// capability whose claimed (users, providers, memberships) tuple
+	// still exists in THIS tenant is the authority for the ident write.
+	// No blind tag, audience gate or consumer fork is involved. All
+	// checks are fail-closed: any absence, mismatch or failure keeps
+	// the anchor derivation and the ordinary ceremony byte-identical
+	// (no new denial class).
+	var (
+		capabilityAdopted bool
+		identOnlyWriter   TenantIdentOnlyWriter
+	)
+	if strings.TrimSpace(req.InviteToken) != "" && deps.EnrollmentCapability != nil && deps.CapabilityConsumer != nil {
+		if cap, verr := deps.EnrollmentCapability.VerifyCapability(ctx, req.InviteToken); verr == nil &&
+			cap.Kind == CapabilityKindProvider &&
+			cap.TenantID == ch.TenantID.String() &&
+			cap.UserID != uuid.Nil {
+			// Single-use first: a replay is refused before any row check
+			// or write, and burns nothing further.
+			if consumed, cerr := deps.CapabilityConsumer.Consume(ctx, cap.Nonce); cerr == nil && consumed {
+				// Both capabilities ride on TenantIdent (the production
+				// Bun store and the in-memory store implement them). A
+				// store without either declines token authority.
+				if rows, ok := deps.TenantIdent.(AutoReleaseRowVerifier); ok {
+					if present, rerr := rows.VerifyAutoReleaseRows(ctx, ch, cap.UserID, cap.ProviderID, cap.MembershipRole); rerr == nil && present {
+						if writer, wok := deps.TenantIdent.(TenantIdentOnlyWriter); wok {
+							tenantUserID = cap.UserID
+							capabilityAdopted = true
+							identOnlyWriter = writer
+						}
 					}
 				}
 			}
@@ -1497,7 +1517,18 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 		ident  TenantIdentity
 		madeIt bool
 	)
-	if req.Audience == AudienceOrgProvider {
+	if capabilityAdopted {
+		// Provider onboarding: the only write is the ident row
+		// (sub → user_id → verifier). Auto-release already wrote the
+		// users row, the provider-side membership and the providers
+		// row; no consumer membership or party row is created. The
+		// capability itself is the approval, so the consumer status
+		// hook is not re-run here.
+		ident, madeIt, err = identOnlyWriter.EnsureIdentOnly(ctx, ceremony)
+		if err != nil {
+			return nil, mapTenantCeremonyError(err)
+		}
+	} else if req.Audience == AudienceOrgProvider {
 		// The tenant-bound INVITE ACCEPT is the org path's ceremony:
 		// it validates the token in this tenant's invitations table,
 		// takes the role from that row (never from the request), and

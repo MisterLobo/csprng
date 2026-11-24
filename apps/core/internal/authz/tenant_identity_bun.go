@@ -737,6 +737,78 @@ func (s *BunTenantIdentityStore) EnsureIdentity(ctx context.Context, req TenantE
 	return out, created, nil
 }
 
+// EnsureIdentOnly implements TenantIdentOnlyWriter: the TKT-396
+// verified-capability path writes ONLY the ident row; auto-release
+// already wrote the users row, the provider-side membership and the
+// providers row. Same transaction/scope as EnsureIdentity, with the
+// ident-only marker set on the flight-only request.
+func (s *BunTenantIdentityStore) EnsureIdentOnly(ctx context.Context, req TenantEnrollment) (TenantIdentity, bool, error) {
+	if err := validateTenantCeremony(req); err != nil {
+		return TenantIdentity{}, false, err
+	}
+	req.IdentOnly = true
+	var (
+		out     TenantIdentity
+		created bool
+	)
+	err := s.withTenantHandle(ctx, req.Channel, func(handle *bun.DB) error {
+		return handle.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+			ident, made, err := ensureTenantIdentityTx(ctx, tx, req, s.clock(), false)
+			if err != nil {
+				return err
+			}
+			out, created = ident, made
+			return nil
+		})
+	})
+	if err != nil {
+		return TenantIdentity{}, false, err
+	}
+	return out, created, nil
+}
+
+// VerifyAutoReleaseRows implements AutoReleaseRowVerifier on the
+// production Bun store: it confirms the exact tuple a signed capability
+// claims still exists in the attached tenant schema — a users row with
+// id = userID, a providers row with id = providerID AND user_id =
+// userID, and an ACTIVE membership whose composite PK is
+// (user_id, role = membershipRole). Explicit columns, never SELECT *.
+// Any miss, mismatch or error fails closed (false).
+func (s *BunTenantIdentityStore) VerifyAutoReleaseRows(ctx context.Context, ch TenantChannel, userID, providerID uuid.UUID, membershipRole string) (bool, error) {
+	role := Role(membershipRole)
+	if !role.IsValid() || !role.IsProviderSide() {
+		return false, nil
+	}
+	ok := false
+	err := s.withTenantHandle(ctx, ch, func(handle *bun.DB) error {
+		var one int
+		if err := handle.NewRaw(`SELECT 1 FROM users WHERE id = ?`, userID).Scan(ctx, &one); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil // miss → false, fail closed
+			}
+			return err
+		}
+		if err := handle.NewRaw(`SELECT 1 FROM providers WHERE id = ? AND user_id = ?`, providerID, userID).Scan(ctx, &one); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		if err := handle.NewRaw(`SELECT 1 FROM memberships WHERE user_id = ? AND role = ? AND revoked_at IS NULL`, userID, membershipRole).Scan(ctx, &one); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		ok = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return ok, nil
+}
+
 // AcceptTenantInvitation implements TenantIdentityStore: the
 // tenant-bound accept branch (ADR-025:112), one transaction.
 //
@@ -1137,6 +1209,27 @@ func ensureTenantIdentityTx(ctx context.Context, tx bun.Tx, req TenantEnrollment
 	// guards the PARTY row's NOT NULL display_name instead, for the
 	// same honesty reason: no authorization or audit decision reads
 	// display_name, and the profile write later replaces it.
+	// TKT-396 verified-capability path: auto-release already wrote the
+	// users row, the c.independent membership and the providers row.
+	// Write ONLY the ident row (sub → user_id → verifier), then read
+	// back the STORED active grants so the caller reports the real role
+	// set. No users/membership/party/consumer insert happens here.
+	if req.IdentOnly {
+		if _, err := tx.NewRaw(insertTenantIdentSQL, req.LoginID, req.UserID, req.Record).Exec(ctx); err != nil {
+			return TenantIdentity{}, false, fmt.Errorf("%w: insert tenant ident: %v", ErrTenancyUnavailable, err)
+		}
+		roles, err := tenantActiveRoles(ctx, tx, req.UserID)
+		if err != nil {
+			return TenantIdentity{}, false, err
+		}
+		return TenantIdentity{
+			UserID:   req.UserID,
+			LoginID:  req.LoginID,
+			TenantID: req.Channel.TenantID,
+			Roles:    roles,
+		}, true, nil
+	}
+
 	displayName := req.DisplayName
 	if displayName == "" {
 		displayName = "pending"

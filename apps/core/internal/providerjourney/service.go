@@ -111,6 +111,13 @@ type Deps struct {
 	// NewProductionSendApprovalLink (TKT-331k), so the
 	// auto-release response carries the minted token.
 	SendApprovalLink func(ctx context.Context, submissionKey string) (string, error)
+	// EnrollmentCapability mints the signed, single-use enrollment
+	// capability returned on the auto-release path (TKT-396). It shares
+	// the HMAC key with the Enroll-side verifier. Nil leaves the
+	// response's redemption-token slot byte-identical (legacy paths and
+	// tests that never wire it); production wires one codec instance
+	// into both this dep and authz.EnrollmentDeps.
+	EnrollmentCapability authz.CapabilityCodec
 }
 
 // TenantIndustryReader is the tenant-vertical read seam for

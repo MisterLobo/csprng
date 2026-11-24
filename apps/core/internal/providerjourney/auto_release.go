@@ -42,6 +42,12 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// AutoReleaseMembershipRole is the role auto-release grants. ONE
+// source used by both the membership insert and the signed
+// capability's `membership_role` claim, so a future role change follows
+// automatically without duplicating the literal.
+const AutoReleaseMembershipRole = authz.RoleIndependent
+
 // AutoReleaseInput is the release transaction's read shape of one
 // pending record: only the key, the requirement-set key, and the
 // email tag the identity derivation keys on. Evidence values were
@@ -52,6 +58,12 @@ type AutoReleaseInput struct {
 	SubmissionKey     string
 	RequirementSetKey string
 	EmailLookup       string
+	// ProviderID, when non-nil, is the Go-minted id written to the
+	// providers row so the SAME value can be carried in the signed
+	// capability (not a derivable guess). When nil the writer keeps
+	// its historical gen_random_uuid() behavior — existing callers
+	// and fixtures are byte-identical.
+	ProviderID uuid.UUID
 }
 
 // AutoReleaseWriter is the empty-set release seam: it consumes one
@@ -83,6 +95,11 @@ ON CONFLICT (user_id, role) DO NOTHING
 `
 
 	autoReleaseInsertProviderSQL = `
+INSERT INTO providers (id, user_id, slug, display_name, status, created_at, updated_at)
+VALUES (?, ?, ?, ?, 'registered', NOW(), NOW())
+ON CONFLICT (user_id) DO NOTHING
+`
+	autoReleaseInsertProviderSQLFallback = `
 INSERT INTO providers (id, user_id, slug, display_name, status, created_at, updated_at)
 VALUES (gen_random_uuid(), ?, ?, ?, 'registered', NOW(), NOW())
 ON CONFLICT (user_id) DO NOTHING
@@ -216,10 +233,17 @@ func (w *BunAutoReleaseWriter) AutoRelease(ctx context.Context, handle *bun.DB, 
 	if _, err := tx.NewRaw(autoReleaseInsertUserSQL, userID).Exec(ctx); err != nil {
 		return fmt.Errorf("providerjourney: auto-release user: %w", err)
 	}
-	if _, err := tx.NewRaw(autoReleaseInsertMembershipSQL, userID, string(authz.RoleIndependent), now, in.RequirementSetKey).Exec(ctx); err != nil {
+	if _, err := tx.NewRaw(autoReleaseInsertMembershipSQL, userID, string(AutoReleaseMembershipRole), now, in.RequirementSetKey).Exec(ctx); err != nil {
 		return fmt.Errorf("providerjourney: auto-release membership: %w", err)
 	}
-	if _, err := tx.NewRaw(autoReleaseInsertProviderSQL, userID, autoReleaseSlugForUser(userID), "pending").Exec(ctx); err != nil {
+	// TKT-396: when a capability is being minted, SubmitEvidence supplies
+	// a Go-minted provider id so the capability can carry the exact row
+	// id (not a guess). Otherwise the historical SQL default is kept.
+	providerSQL, providerArgs := autoReleaseInsertProviderSQLFallback, []any{userID, autoReleaseSlugForUser(userID), "pending"}
+	if in.ProviderID != uuid.Nil {
+		providerSQL, providerArgs = autoReleaseInsertProviderSQL, []any{in.ProviderID, userID, autoReleaseSlugForUser(userID), "pending"}
+	}
+	if _, err := tx.NewRaw(providerSQL, providerArgs...).Exec(ctx); err != nil {
 		return fmt.Errorf("providerjourney: auto-release provider: %w", err)
 	}
 	// D6g: the release decision writes 'active' — this
@@ -228,8 +252,9 @@ func (w *BunAutoReleaseWriter) AutoRelease(ctx context.Context, handle *bun.DB, 
 		return fmt.Errorf("providerjourney: auto-release activate: %w", err)
 	}
 	// TKT-331q producer: the outbox row in the SAME transaction.
-	// The provider id is read back on the handle (the insert above
-	// mints it via gen_random_uuid); the slug comes from the handle's
+	// The provider id is read back on the handle (minted either in Go
+	// for the capability path or via SQL gen_random_uuid otherwise);
+	// the slug comes from the handle's
 	// own schema (tenancy is the schema). Either read failing rolls
 	// the whole release back — an activation without its event
 	// carrier must never commit.

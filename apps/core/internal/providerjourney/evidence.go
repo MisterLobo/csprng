@@ -28,6 +28,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/csprng/core/internal/authz"
 	providerv1 "github.com/csprng/core/internal/grpc/pb/csprng/provider/v1"
@@ -287,6 +288,13 @@ func (s *Service) SubmitEvidence(ctx context.Context, req *providerv1.SubmitEvid
 	// link page (?token=) in this session. A nil hook (tests
 	// that never wire it) leaves the field empty.
 	redemptionToken := ""
+	// TKT-396: only mint a Go provider id when a capability codec is
+	// wired, so the exact id can be carried in the signed token and the
+	// no-codec path stays byte-identical (SQL gen_random_uuid).
+	var capabilityProviderID uuid.UUID
+	if released && s.deps.EnrollmentCapability != nil {
+		capabilityProviderID = uuid.New()
+	}
 	if released {
 		if s.deps.SendApprovalLink != nil {
 			tok, err := s.deps.SendApprovalLink(ctx, submissionKey)
@@ -300,8 +308,38 @@ func (s *Service) SubmitEvidence(ctx context.Context, req *providerv1.SubmitEvid
 			SubmissionKey:     submissionKey,
 			RequirementSetKey: requirementSetKey,
 			EmailLookup:       tag,
+			ProviderID:        capabilityProviderID,
 		}); err != nil {
 			return nil, status.Error(codes.Unavailable, "verification store unavailable")
+		}
+		// TKT-396 signed-capability mint: carry the capability JWT in
+		// the SAME response. The existing `redemption_token` field is
+		// reused as the carrier (no proto/gateway change): when a codec
+		// is wired the field holds the signed capability, whose jti is
+		// SHA-256(bare redemption token) so single-use binds to the
+		// existing provider_redemption_tokens.consumed_at marker. With
+		// no codec wired the field stays byte-identical (bare token) —
+		// existing callers and fixtures are unchanged. No token, nonce
+		// or key is logged, and no new row is persisted.
+		if s.deps.EnrollmentCapability != nil {
+			userID := DeriveAutoReleaseUserID(tc.TenantID, tag)
+			nonce := authz.RedemptionNonce(redemptionToken)
+			if redemptionToken == "" {
+				nonce = uuid.NewString()
+			}
+			cap, mintErr := s.deps.EnrollmentCapability.MintCapability(ctx, authz.EnrollmentCapability{
+				UserID:         userID,
+				ProviderID:     capabilityProviderID,
+				MembershipRole: string(AutoReleaseMembershipRole),
+				Kind:           authz.CapabilityKindProvider,
+				TenantID:       tc.TenantID,
+				ExpiresAt:      time.Now().Add(authz.EnrollmentCapabilityTTL).Unix(),
+				Nonce:          nonce,
+			})
+			if mintErr != nil {
+				return nil, status.Error(codes.Unavailable, "verification store unavailable")
+			}
+			redemptionToken = cap
 		}
 	}
 	return &providerv1.SubmitEvidenceResponse{SubmissionId: record.ID.String(), RedemptionToken: redemptionToken}, nil

@@ -1,29 +1,28 @@
 package authz
 
-// TKT-396 R11 (2026-11-24 corrective slice): the enrollment ceremony must
-// converge onto the tenant user row the ADR-040 auto-release already wrote
-// (id = DeriveAutoReleaseUserID(tenant, blind tag)) when that row holds a
-// provider grant, instead of forking a second anchor-derived user row.
-// Hermetic: in-memory seams only — no DSN, no plaintext tag persisted, no
-// audience gate (convergence derives only from blindTag + membership read).
+// TKT-396 signed-capability fixtures (2026-11-24 redesign). The enrollment
+// ceremony adopts the auto-release user id ONLY from a verified,
+// single-use, signed JWT capability whose claimed (users, providers,
+// memberships) tuple still exists in the tenant. On that path the only
+// write is the ident row — no consumer membership or party row. All
+// seams are in-memory: no DSN, no plaintext tag, no global client.
 
 import (
+	"context"
 	"testing"
+	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
 
-// convTenantUsers is a test-local model of the tenant `users` table: one
-// row per tenant-local user id. Auto-release writes the derived id; the
-// ceremony's EnsureIdentity writes the id it was handed. A converged
-// ceremony leaves exactly one row.
+// convTenantUsers is a test-local model of the tenant `users` table. A
+// converged ceremony writes its ident against an EXISTING auto-release
+// row, so a second users row must never appear.
 type convTenantUsers map[uuid.UUID]struct{ ID uuid.UUID }
 
-func (u convTenantUsers) add(id uuid.UUID) {
-	u[id] = struct{ ID uuid.UUID }{ID: id}
-}
-
+func (u convTenantUsers) add(id uuid.UUID) { u[id] = struct{ ID uuid.UUID }{ID: id} }
 func (u convTenantUsers) ids() []uuid.UUID {
 	out := make([]uuid.UUID, 0, len(u))
 	for id := range u {
@@ -32,32 +31,81 @@ func (u convTenantUsers) ids() []uuid.UUID {
 	return out
 }
 
-// convHarness wires the hermetic enrollment world with a blind tag so
-// the ceremony's derivation matches the release's (tenant, tag) input.
-// The consumer audience is used deliberately: convergence must fire with
-// no AudienceIndependent gate (R11 / AC11).
-func convHarness(t *testing.T, email string) (*enrollHarness, TenantChannel, string, convTenantUsers) {
+// fakeCapabilityConsumer is the hermetic single-use seam. A nonce is
+// consumed once; a replay is refused.
+type fakeCapabilityConsumer struct {
+	consumed map[string]struct{}
+}
+
+func (f *fakeCapabilityConsumer) Consume(_ context.Context, tokenHash string) (bool, error) {
+	if _, seen := f.consumed[tokenHash]; seen {
+		return false, nil
+	}
+	f.consumed[tokenHash] = struct{}{}
+	return true, nil
+}
+
+// capHarness wires a hermetic enrollment world with the signed-capability
+// codec and single-use consumer on the shared harness deps. The consumer
+// audience is used deliberately: there is no audience gate.
+func capHarness(t *testing.T, email string) (*enrollHarness, TenantChannel, convTenantUsers, *JWTCapabilityCodec, *fakeCapabilityConsumer) {
 	t.Helper()
 	h := newEnrollHarness()
-	h.deps.BlindIndex = &fakeBlindIndexer{}
-	tag := fakeTag(email)
 	_, ch := h.seedTenant("acme")
-	return h, ch, tag, convTenantUsers{}
+	codec := NewJWTCapabilityCodec([]byte("tkt396-capability-test-secret"), func() time.Time { return h.now })
+	consumer := &fakeCapabilityConsumer{consumed: make(map[string]struct{})}
+	h.deps.EnrollmentCapability = codec
+	h.deps.CapabilityConsumer = consumer
+	_ = email
+	return h, ch, convTenantUsers{}, codec, consumer
 }
 
-// convSeedRelease models the release's write: a tenant users row and an
-// ACTIVE c.independent membership under the derived id, with NO ident
-// row — exactly the grant the ceremony must adopt.
-func convSeedRelease(h *enrollHarness, ch TenantChannel, tag string, users convTenantUsers) uuid.UUID {
-	id := DeriveAutoReleaseUserID(ch.TenantID.String(), tag)
-	users.add(id)
-	h.ident.SeedTenantRolesForTest(ch, id, RoleIndependent)
-	return id
+// capMint mints a valid signed capability for the exact auto-release tuple.
+func capMint(t *testing.T, codec *JWTCapabilityCodec, h *enrollHarness, ch TenantChannel, userID, providerID uuid.UUID, membershipRole string) string {
+	t.Helper()
+	token, err := codec.MintCapability(h.ctx, EnrollmentCapability{
+		UserID:         userID,
+		ProviderID:     providerID,
+		MembershipRole: membershipRole,
+		Kind:           CapabilityKindProvider,
+		TenantID:       ch.TenantID.String(),
+		ExpiresAt:      h.now.Add(EnrollmentCapabilityTTL).Unix(),
+		Nonce:          uuid.NewString(),
+	})
+	require.NoError(t, err)
+	return token
 }
 
-// convFoldCeremony folds the user id the ceremony wrote (read back from
-// the in-memory store) into the users map, deduplicating by id.
-func convFoldCeremony(h *enrollHarness, ch TenantChannel, users convTenantUsers) {
+// mintRawCapability signs an arbitrary claim shape with the codec's key
+// (same package) so wrong-purpose / wrong-label / expired negatives are
+// exercised with a VALID signature — only the claim under test differs.
+func mintRawCapability(t *testing.T, codec *JWTCapabilityCodec, claims capabilityClaims) string {
+	t.Helper()
+	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	tok.Header["kid"] = CapabilityKid
+	s, err := tok.SignedString(codec.key)
+	require.NoError(t, err)
+	return s
+}
+
+func validRawClaims(h *enrollHarness, ch TenantChannel, userID, providerID uuid.UUID) capabilityClaims {
+	return capabilityClaims{
+		Subject:        userID.String(),
+		UserID:         userID.String(),
+		ProviderID:     providerID.String(),
+		MembershipRole: string(RoleIndependent),
+		TenantID:       ch.TenantID.String(),
+		Role:           string(CapabilityKindProvider),
+		Purpose:        ProviderEnrollmentPurpose,
+		Nonce:          uuid.NewString(),
+		Audience:       []string{CapabilityAudience},
+		Issuer:         CapabilityIssuer,
+		Expiry:         h.now.Add(EnrollmentCapabilityTTL).Unix(),
+		IssuedAt:       h.now.Unix(),
+	}
+}
+
+func capFoldCeremony(h *enrollHarness, ch TenantChannel, users convTenantUsers) {
 	b, ok := h.ident.bySchema[ch.ScopeKey()]
 	if !ok {
 		return
@@ -67,69 +115,246 @@ func convFoldCeremony(h *enrollHarness, ch TenantChannel, users convTenantUsers)
 	}
 }
 
-// TestEnrollmentConvergesOntoAutoReleaseUserID (AC9): with a provider
-// grant present under the blind-tag-derived id, the ceremony writes the
-// ident onto that row — one tenant users row whose id equals the derived
-// id, and no forked anchor-derived second row.
+// TestEnrollmentConvergesOntoAutoReleaseUserID (AC9): a valid signed
+// provider capability converges the ident onto the auto-release user
+// row — ONE users row whose id is the token's user id, ident.user_id is
+// that same id, and NO consumer membership is added.
 func TestEnrollmentConvergesOntoAutoReleaseUserID(t *testing.T) {
-	const email = "provider-converge@example.com"
-	h, ch, tag, usersByID := convHarness(t, email)
+	const email = "provider-capability@example.com"
+	h, ch, usersByID, codec, _ := capHarness(t, email)
 
-	// The id the release derived from the server-side blind tag only.
-	wantID := DeriveAutoReleaseUserID(ch.TenantID.String(), tag)
-	convSeedRelease(h, ch, tag, usersByID)
+	// The exact tuple auto-release wrote (DeriveAutoReleaseUserID is the
+	// mint-side source; the token carries the result, not a re-derivation).
+	userID := DeriveAutoReleaseUserID(ch.TenantID.String(), "tag-auto-1")
+	providerID := uuid.New()
+	usersByID.add(userID)
+	h.ident.SeedAutoReleaseRows(ch, userID, providerID, RoleIndependent)
+	token := capMint(t, codec, h, ch, userID, providerID, string(RoleIndependent))
 
 	out, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
-		Email:    email,
-		Audience: AudienceConsumer,
-		AppSlug:  "acme",
-		Record:   testRecordBytes("tkt396-converge"),
+		Email: email, Audience: AudienceConsumer, AppSlug: "acme",
+		Record: testRecordBytes("tkt396-capability"), InviteToken: token,
 	})
 	require.NoError(t, err)
 
-	convFoldCeremony(h, ch, usersByID)
-	ident, err := h.ident.LookupIdentityByUserID(h.ctx, ch, wantID)
+	capFoldCeremony(h, ch, usersByID)
+	ident, err := h.ident.LookupIdentityByUserID(h.ctx, ch, userID)
 	require.NoError(t, err)
 	ids := usersByID.ids()
 
-	require.Equal(t, 1, len(ids))          // exactly ONE tenant users row
-	require.Equal(t, wantID, ids[0])       // it is the auto-release row
-	require.Equal(t, wantID, ident.UserID) // ident.user_id == derived id
-	require.Equal(t, wantID, out.TenantUserID)
-	require.Contains(t, ident.Roles, RoleConsumer) // ceremony grant written onto the release row
+	require.Equal(t, 1, len(ids))          // exactly ONE users row
+	require.Equal(t, userID, ids[0])       // the auto-release row
+	require.Equal(t, userID, ident.UserID) // ident.user_id == token sub/user_id
+	require.Equal(t, userID, out.TenantUserID)
+	require.NotContains(t, ident.Roles, RoleConsumer) // NO consumer fork
+	require.Contains(t, ident.Roles, RoleIndependent) // provider grant intact
 }
 
 // TestEnrollmentWithoutAutoReleaseGrantUsesDeriveTenantUserID (AC10):
-// no provider grant under the derived id → the ceremony keeps the
-// byte-identical DeriveTenantUserID fallback, so a plain consumer with no
-// auto-release history is unchanged.
+// no capability token → the byte-identical DeriveTenantUserID anchor path.
 func TestEnrollmentWithoutAutoReleaseGrantUsesDeriveTenantUserID(t *testing.T) {
 	const email = "consumer-nogrant@example.com"
-	h, ch, tag, usersByID := convHarness(t, email)
+	h, ch, usersByID, _, _ := capHarness(t, email)
 
-	// Pre-create the anchor so its id is known before the ceremony.
 	anchor, _, err := h.dir.GetOrCreateUser(h.ctx, email)
 	require.NoError(t, err)
 	wantID, err := DeriveTenantUserID(anchor.ID, ch)
 	require.NoError(t, err)
-	// No call to convSeedRelease: no auto-release grant exists.
-	_ = tag
 
 	out, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
-		Email:    email,
-		Audience: AudienceConsumer,
-		AppSlug:  "acme",
-		Record:   testRecordBytes("tkt396-no-grant"),
+		Email: email, Audience: AudienceConsumer, AppSlug: "acme",
+		Record: testRecordBytes("tkt396-no-grant"),
 	})
 	require.NoError(t, err)
 
-	convFoldCeremony(h, ch, usersByID)
+	capFoldCeremony(h, ch, usersByID)
 	ident, err := h.ident.LookupIdentityByUserID(h.ctx, ch, wantID)
 	require.NoError(t, err)
 	ids := usersByID.ids()
-
 	require.Equal(t, 1, len(ids))
 	require.Equal(t, wantID, ids[0])
 	require.Equal(t, wantID, ident.UserID)
 	require.Equal(t, wantID, out.TenantUserID)
+	require.Contains(t, ident.Roles, RoleConsumer) // ordinary consumer ceremony unchanged
+}
+
+// TestEnrollmentUsesSignedProviderCapability — the primary positive
+// (ident-only write, one row, no consumer grant). Mirrors AC9 with the
+// designated name used by the new capability ACs.
+func TestEnrollmentUsesSignedProviderCapability(t *testing.T) {
+	const email = "signed-capability@example.com"
+	h, ch, usersByID, codec, _ := capHarness(t, email)
+
+	userID := uuid.New()
+	providerID := uuid.New()
+	usersByID.add(userID)
+	h.ident.SeedAutoReleaseRows(ch, userID, providerID, RoleIndependent)
+	token := capMint(t, codec, h, ch, userID, providerID, string(RoleIndependent))
+
+	out, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
+		Email: email, Audience: AudienceConsumer, AppSlug: "acme",
+		Record: testRecordBytes("tkt396-signed"), InviteToken: token,
+	})
+	require.NoError(t, err)
+
+	capFoldCeremony(h, ch, usersByID)
+	ident, err := h.ident.LookupIdentityByUserID(h.ctx, ch, userID)
+	require.NoError(t, err)
+	require.Equal(t, 1, len(usersByID.ids()))
+	require.Equal(t, userID, ident.UserID)
+	require.Equal(t, userID, out.TenantUserID)
+	require.NotContains(t, ident.Roles, RoleConsumer)
+	require.Contains(t, ident.Roles, RoleIndependent)
+}
+
+// TestEnrollmentAcceptsProviderRoleCapability — membership_role is taken
+// from what auto-release granted; a signed c.provider capability (also
+// provider-side) is accepted, not just c.independent.
+func TestEnrollmentAcceptsProviderRoleCapability(t *testing.T) {
+	const email = "provider-role-capability@example.com"
+	h, ch, usersByID, codec, _ := capHarness(t, email)
+
+	userID := uuid.New()
+	providerID := uuid.New()
+	usersByID.add(userID)
+	h.ident.SeedAutoReleaseRows(ch, userID, providerID, RoleProvider)
+	token := capMint(t, codec, h, ch, userID, providerID, string(RoleProvider))
+
+	out, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
+		Email: email, Audience: AudienceConsumer, AppSlug: "acme",
+		Record: testRecordBytes("tkt396-provider-role"), InviteToken: token,
+	})
+	require.NoError(t, err)
+
+	capFoldCeremony(h, ch, usersByID)
+	ident, err := h.ident.LookupIdentityByUserID(h.ctx, ch, userID)
+	require.NoError(t, err)
+	require.Equal(t, 1, len(usersByID.ids()))
+	require.Equal(t, userID, ident.UserID)
+	require.Equal(t, userID, out.TenantUserID)
+	require.Contains(t, ident.Roles, RoleProvider)
+}
+
+// TestEnrollmentRejectsInvalidCapability — every bad-token class keeps
+// the anchor derivation and NEVER adopts the token's user id. All are
+// fail-closed with no new denial class.
+func TestEnrollmentRejectsInvalidCapability(t *testing.T) {
+	const email = "invalid-capability@example.com"
+	// ONE harness/tenant for every case so only the specific invalidity
+	// under test differs — the tenant always matches the resolved channel.
+	h, ch, usersByID, codec, _ := capHarness(t, email)
+	uid := uuid.New()
+	pid := uuid.New()
+	h.ident.SeedAutoReleaseRows(ch, uid, pid, RoleIndependent)
+	usersByID.add(uid)
+	anchor, _, err := h.dir.GetOrCreateUser(h.ctx, email)
+	require.NoError(t, err)
+	wantID, err := DeriveTenantUserID(anchor.ID, ch)
+	require.NoError(t, err)
+	valid := validRawClaims(h, ch, uid, pid)
+
+	badTokens := make([]string, 0, 6)
+
+	// (1) bad signature: tamper the final signature character.
+	good := capMint(t, codec, h, ch, uid, pid, string(RoleIndependent))
+	tampered := good[:len(good)-1]
+	if good[len(good)-1] == 'A' {
+		tampered = good[:len(good)-1] + "B"
+	} else {
+		tampered = good[:len(good)-1] + "A"
+	}
+	badTokens = append(badTokens, tampered)
+
+	// (2) wrong purpose (valid signature, wrong flow scoping).
+	wrongPurpose := valid
+	wrongPurpose.Purpose = "other-flow"
+	badTokens = append(badTokens, mintRawCapability(t, codec, wrongPurpose))
+
+	// (3) wrong capability label (a signed non-provider label).
+	wrongLabel := valid
+	wrongLabel.Role = "consumer"
+	badTokens = append(badTokens, mintRawCapability(t, codec, wrongLabel))
+
+	// (4) wrong tenant.
+	wrongTenant := valid
+	wrongTenant.TenantID = uuid.NewString()
+	badTokens = append(badTokens, mintRawCapability(t, codec, wrongTenant))
+
+	// (5) expired.
+	expired := valid
+	expired.Expiry = h.now.Add(-time.Minute).Unix()
+	badTokens = append(badTokens, mintRawCapability(t, codec, expired))
+
+	// (6) unknown / consumer membership role (not provider-side).
+	badRole := valid
+	badRole.MembershipRole = string(RoleConsumer)
+	badTokens = append(badTokens, mintRawCapability(t, codec, badRole))
+
+	for i, token := range badTokens {
+		out, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
+			Email: email, Audience: AudienceConsumer, AppSlug: "acme",
+			Record: testRecordBytes("tkt396-invalid"), InviteToken: token,
+		})
+		require.NoError(t, err, "case %d", i)
+		// Fail-closed keeps the ordinary anchor ceremony: the ident
+		// lands on the anchor-derived user, NEVER the token's user id.
+		require.Equal(t, wantID, out.TenantUserID, "case %d: must keep anchor derivation", i)
+		anchorIdent, lookErr := h.ident.LookupIdentityByUserID(h.ctx, ch, wantID)
+		require.NoError(t, lookErr, "case %d: anchor ident written", i)
+		require.Equal(t, wantID, anchorIdent.UserID, "case %d", i)
+		_, tokenLookErr := h.ident.LookupIdentityByUserID(h.ctx, ch, uid)
+		require.Error(t, tokenLookErr, "case %d: no ident adopted on token user id", i)
+	}
+}
+
+// TestCapabilitySingleUse — a replayed token is refused after its
+// single-use marker is consumed, so the second Enroll keeps the anchor
+// derivation and writes no ident onto the token's user id.
+func TestCapabilitySingleUse(t *testing.T) {
+	const email = "capability-replay@example.com"
+	h, ch, _, codec, consumer := capHarness(t, email)
+
+	userID := uuid.New()
+	providerID := uuid.New()
+	h.ident.SeedAutoReleaseRows(ch, userID, providerID, RoleIndependent)
+	token := capMint(t, codec, h, ch, userID, providerID, string(RoleIndependent))
+
+	first, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
+		Email: email, Audience: AudienceConsumer, AppSlug: "acme",
+		Record: testRecordBytes("tkt396-single"), InviteToken: token,
+	})
+	require.NoError(t, err)
+	require.Equal(t, userID, first.TenantUserID)
+
+	second, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
+		Email: email, Audience: AudienceConsumer, AppSlug: "acme",
+		Record: testRecordBytes("tkt396-single"), InviteToken: token,
+	})
+	require.NoError(t, err)
+	require.NotEqual(t, userID, second.TenantUserID, "replay must not adopt the token user id")
+	require.Len(t, consumer.consumed, 1, "nonce consumed exactly once")
+}
+
+// TestEnrollmentRejectsMissingAutoReleaseRows — the claimed rows must
+// still exist: a valid signed token whose providers row was removed
+// writes NO ident and keeps the anchor derivation.
+func TestEnrollmentRejectsMissingAutoReleaseRows(t *testing.T) {
+	const email = "missing-rows@example.com"
+	h, ch, _, codec, _ := capHarness(t, email)
+
+	userID := uuid.New()
+	providerID := uuid.New()
+	// Only the users row + membership exist; NO providers row for the
+	// claimed provider id → VerifyAutoReleaseRows fails closed.
+	h.ident.SeedAutoReleaseRows(ch, userID, uuid.New(), RoleIndependent)
+	token := capMint(t, codec, h, ch, userID, providerID, string(RoleIndependent))
+
+	out, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
+		Email: email, Audience: AudienceConsumer, AppSlug: "acme",
+		Record: testRecordBytes("tkt396-missing-rows"), InviteToken: token,
+	})
+	require.NoError(t, err)
+	require.NotEqual(t, userID, out.TenantUserID)
+	_, lookErr := h.ident.LookupIdentityByUserID(h.ctx, ch, userID)
+	require.Error(t, lookErr, "no ident row written for a missing provider")
 }

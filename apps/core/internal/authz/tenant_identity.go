@@ -144,6 +144,13 @@ type TenantEnrollment struct {
 	// address (ADR-025 §3 issuer rule) and so the caller can address
 	// SMTP. Keep it out of any persisted struct.
 	BoundEmail string
+	// IdentOnly is a flight-only marker for the TKT-396 verified
+	// capability path: auto-release already wrote the users row, the
+	// c.independent membership and the providers row, so the ceremony
+	// writes ONLY the ident row (sub → user_id → verifier) and reads
+	// the stored grants back. It is never persisted. The no-token
+	// consumer path leaves it false and keeps every write byte-identical.
+	IdentOnly bool
 }
 
 // TenantIdentityStore is the tenant-scoped identity seam.
@@ -463,6 +470,11 @@ type tenantSchemaBucket struct {
 	roles      map[uuid.UUID][]Role
 	invites    map[string]TenantInvitationRow
 	displayNam map[uuid.UUID]string
+	// TKT-396: in-memory model of the auto-release rows the capability
+	// claims, so VerifyAutoReleaseRows can prove the exact tuple before
+	// the ident write. autoProviders maps provider id → user id.
+	autoUsers     map[uuid.UUID]struct{}
+	autoProviders map[uuid.UUID]uuid.UUID
 }
 
 // NewInMemoryTenantIdentityStore returns an empty store.
@@ -495,12 +507,14 @@ func (s *InMemoryTenantIdentityStore) bucket(ch TenantChannel) *tenantSchemaBuck
 	b, ok := s.bySchema[ch.ScopeKey()]
 	if !ok {
 		b = &tenantSchemaBucket{
-			byLoginID:  make(map[string]TenantIdentity),
-			byUserID:   make(map[uuid.UUID]string),
-			records:    make(map[string][]byte),
-			roles:      make(map[uuid.UUID][]Role),
-			invites:    make(map[string]TenantInvitationRow),
-			displayNam: make(map[uuid.UUID]string),
+			byLoginID:     make(map[string]TenantIdentity),
+			byUserID:      make(map[uuid.UUID]string),
+			records:       make(map[string][]byte),
+			roles:         make(map[uuid.UUID][]Role),
+			invites:       make(map[string]TenantInvitationRow),
+			displayNam:    make(map[uuid.UUID]string),
+			autoUsers:     make(map[uuid.UUID]struct{}),
+			autoProviders: make(map[uuid.UUID]uuid.UUID),
 		}
 		s.bySchema[ch.ScopeKey()] = b
 	}
@@ -531,6 +545,48 @@ func (s *InMemoryTenantIdentityStore) SeedTenantRolesForTest(ch TenantChannel, u
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.bucket(ch).roles[userID] = append([]Role(nil), roles...)
+}
+
+// SeedAutoReleaseRows models the exact tuple auto-release wrote (test
+// helper; NOT part of TenantIdentityStore): a tenant users row, a
+// providers row (id → user_id) and an ACTIVE membership role. Used by
+// VerifyAutoReleaseRows fixtures for the TKT-396 capability path.
+func (s *InMemoryTenantIdentityStore) SeedAutoReleaseRows(ch TenantChannel, userID, providerID uuid.UUID, role Role) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.bucket(ch)
+	b.autoUsers[userID] = struct{}{}
+	b.autoProviders[providerID] = userID
+	b.roles[userID] = []Role{role}
+}
+
+// EnsureIdentOnly implements TenantIdentOnlyWriter: it calls the shared
+// ceremony core with IdentOnly set, so only the ident mapping is written
+// and the auto-release grant is left intact.
+func (s *InMemoryTenantIdentityStore) EnsureIdentOnly(ctx context.Context, req TenantEnrollment) (TenantIdentity, bool, error) {
+	req.IdentOnly = true
+	return s.ensureIdentity(ctx, req, false)
+}
+
+// VerifyAutoReleaseRows implements AutoReleaseRowVerifier on the
+// in-memory store: the exact (users, providers, memberships) tuple the
+// capability claims must all still be present.
+func (s *InMemoryTenantIdentityStore) VerifyAutoReleaseRows(_ context.Context, ch TenantChannel, userID, providerID uuid.UUID, membershipRole string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.bucket(ch)
+	if _, ok := b.autoUsers[userID]; !ok {
+		return false, nil
+	}
+	if linked, ok := b.autoProviders[providerID]; !ok || linked != userID {
+		return false, nil
+	}
+	for _, r := range b.roles[userID] {
+		if r == Role(membershipRole) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // TenantRolesByUserID implements TenantRolesByUserIDStore: the
@@ -791,15 +847,21 @@ func (s *InMemoryTenantIdentityStore) ensureIdentity(_ context.Context, req Tena
 	b.byLoginID[req.LoginID] = TenantIdentity{UserID: req.UserID, LoginID: req.LoginID, TenantID: req.Channel.TenantID}
 	b.byUserID[req.UserID] = req.LoginID
 	b.records[req.LoginID] = append([]byte(nil), req.Record...)
-	b.roles[req.UserID] = []Role{req.Role}
-	if req.DisplayName != "" {
-		b.displayNam[req.UserID] = req.DisplayName
+	// TKT-396 verified capability: write ONLY the ident mapping. The
+	// auto-release grant (c.independent) already lives in b.roles — do
+	// NOT overwrite it with a consumer membership or add a party row.
+	if !req.IdentOnly {
+		b.roles[req.UserID] = []Role{req.Role}
+		if req.DisplayName != "" {
+			b.displayNam[req.UserID] = req.DisplayName
+		}
 	}
+	roles := append([]Role(nil), b.roles[req.UserID]...)
 	return TenantIdentity{
 		UserID:   req.UserID,
 		LoginID:  req.LoginID,
 		TenantID: req.Channel.TenantID,
-		Roles:    []Role{req.Role},
+		Roles:    roles,
 	}, created, nil
 }
 
