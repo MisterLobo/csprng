@@ -96,7 +96,7 @@ Every pin not named above is unchanged by this ADR.
 
 ## Deferred
 
-> **Living-text note (added 2026-11-25):** this section is living text, not a frozen record. Rows D-S1, D-S2, D-S4 and D-S5 were **ruled** by the 2026-11-25 user rulings recorded in the Amendment at EOF (A1, A2, A3 and A4 respectively); they are retained here only as the historical record of what was open at cut, and their `Disposition` cells name the ruling that superseded them. The genuinely open rows are **D-S3** (SKU/cadence/vocabulary and rung-to-Price binding) and the new **D-S6** and **D-S7** in the Amendment. No Decision-log or Review-record row was rewritten by this truing. *(Trued again 2026-11-25 by the dispatched-packet fold: D-S3, D-S6 and D-S7 are now **PARTLY RULED** — see their Disposition cells and the Amendment at EOF; their open remainders are the named user/wizard-owned rows D-S8 through D-S13.)* *(Trued a third time 2026-11-25 by the four-ruling fold at EOF: D-S8, D-S12 and D-S13 are RULED, D-S11 is PARTLY RULED with field-level wire spec open as D-S11a; D-S9 and D-S10 remain OPEN. The SKU/amount remainder of D-S3 is closed by C1.)* *(Trued a fourth time 2026-11-25: D-S9 is RULED as to ownership/dispatch and its copy contract has returned and been folded at E1/E2 — build remains gated on ADR acceptance. D-S10 remains OPEN with the user as owner.)* *(Trued a fifth time 2026-11-25: D-S10 is RULED — Free consumer-only, providers paid-only (F1, by addition). A5 is narrowed by addition; no prior row rewritten.)*
+> **Living-text note (added 2026-11-25):** this section is living text, not a frozen record. Rows D-S1, D-S2, D-S4 and D-S5 were **ruled** by the 2026-11-25 user rulings recorded in the Amendment at EOF (A1, A2, A3 and A4 respectively); they are retained here only as the historical record of what was open at cut, and their `Disposition` cells name the ruling that superseded them. The genuinely open rows are **D-S3** (SKU/cadence/vocabulary and rung-to-Price binding) and the new **D-S6** and **D-S7** in the Amendment. No Decision-log or Review-record row was rewritten by this truing. *(Trued again 2026-11-25 by the dispatched-packet fold: D-S3, D-S6 and D-S7 are now **PARTLY RULED** — see their Disposition cells and the Amendment at EOF; their open remainders are the named user/wizard-owned rows D-S8 through D-S13.)* *(Trued a third time 2026-11-25 by the four-ruling fold at EOF: D-S8, D-S12 and D-S13 are RULED, D-S11 is PARTLY RULED with field-level wire spec open as D-S11a; D-S9 and D-S10 remain OPEN. The SKU/amount remainder of D-S3 is closed by C1.)* *(Trued a fourth time 2026-11-25: D-S9 is RULED as to ownership/dispatch and its copy contract has returned and been folded at E1/E2 — build remains gated on ADR acceptance. D-S10 remains OPEN with the user as owner.)* *(Trued a fifth time 2026-11-25: D-S10 is RULED — Free consumer-only, providers paid-only (F1, by addition). A5 is narrowed by addition; no prior row rewritten.)* *(Pointer added by a later 2026-11-25 fold: provider bookability now also requires the composite gate at the EOF `## Amendment (by addition, 2026-11-25) — composite bookability gate` — active-or-trialing subscription AND KYC complete AND identity verification complete; unbookable providers are hidden. This is a new predicate, not a reopening of any ruled row above.)*
 
 | # | Item | Owner | What it blocks | Trigger to revisit | Disposition |
 | - | ---- | ----- | -------------- | ------------------ | ----------- |
@@ -201,6 +201,19 @@ The rubric (`docs/adr/README.md` → *The review rubric and the round cap*) grad
 
 **Round-6 halves and current grade:** `security` — custody half — **A−**; `backend-lead` — subscription-contract half — **A**. **Overall grade after round 6: A−** (lowest half; floor `B−`). Both halves ACCEPT on the fully amended text; `Status` stays `reviewed`.
 
+### Round-7 rubric (composite bookability gate, 2026-11-25) — added by addition; earlier rubric rows stand byte-identical
+
+| Criterion | Grade | The finding that sets it |
+| --------- | ----- | ------------------------ |
+| **A — Context** | A− | Booking gate cited at `bun_store.go:503-527` and `saga.go:1008-1019`; trialing refusal at `subscription_port.go:286`/`:674`; inert KYC column at `tenant.go:220`, unenforced `verification_status` at `auto_release.go:91-95`, ident-only write at `authz/tenant_identity_bun.go:1217-1230`, no ident read at `booking_wiring.go:96-109`; carried `ADR-012a:39` advisory holds A−. |
+| **B — Goal** | A | Three AND-ed predicates with the trial-not-a-bypass invariant, placement boundary at the booking/domain gate, unbookable-hidden rule with no new wire field, 1-month trial default, and authoritative-state requirement with carriers owed by future tickets; decided vs owed boundary explicit. |
+| **C — Substance** | A | Predicate reachable at the actually-enforced gate; no schema, wire, SKU or column invented; A5/F1/D-S10 not narrowed and MoR unchanged; trial is a paid-plan state. |
+| **D — Alternatives** | A | Every exclusion reasoned: visible-disabled card, trial bypass, trial-as-Free, code-default duration, discovery badge/field, wizard-only/render-only gating, inert KYC source. |
+| **E — Deferred / gaps** | A | Four implementation gaps named as future tickets with governing sections; no new open decision row; all prior dispositions untouched; none authorizes a build while `reviewed`. |
+| **F — Exposure** | A | Any missing predicate ⇒ unbookable; skip ⇒ unbookable until verification; unbookable ⇒ hidden; no fail-open rule; compact prohibition and consumer-Connect refusal unchanged. |
+
+**Round-7 halves and current grade:** `security` — custody half — **A−**; `backend-lead` — subscription-contract half — **A**. **Overall grade after round 7: A−** (lowest half; floor `B−`). Both halves ACCEPT on the composite-gate fold; `Status` stays `reviewed`.
+
 ## Review record
 
 | Date | Reviewer | Verdict | Items raised / disposition |
@@ -218,6 +231,8 @@ The rubric (`docs/adr/README.md` → *The review rubric and the round cap*) grad
 | 2026-11-25 | `backend-lead` | **ACCEPT — subscription-contract half, grade A (house floor B−)** (round 5, full re-read of the four-ruling fold) | MECHANIC ×2 — non-blocking anchor/label drift: `provider-join-wizard.tsx:27-40` points past EOF (stage comment at `:7`, component comment at `provider-join-wizard-component.tsx:37-40`; substance carried by `provider-join-wizard.ts:27-40`); D-S10 readings are in the handoff bullet and B2, not C4. Zero DESIGN / REACH / EXPRESS / PROPAGATE / STALE; zero blockers; no frozen row rewritten. |
 | 2026-11-25 | `security` | **ACCEPT — custody half, grade A− (house floor B−)** (round 6, full re-read of the copy fold and D-S10 ruling) | STALE ×1, MECHANIC ×2 — carried `ADR-012a:39` advisory; F1's A5 anchor published as stale (A5 now at the actor-boundary section, quoted verbatim); D-S6 disposition cell still read "OPEN: provider Free …" — trued by addition to RULED B2+F1 in this fold. Zero blockers; no frozen Decision-log or Review-record row rewritten; no credential/KYC/payout object created. |
 | 2026-11-25 | `backend-lead` | **ACCEPT — subscription-contract half, grade A (house floor B−)** (round 6, full re-read of the copy fold and D-S10 ruling) | MECHANIC ×2, STALE ×5 — non-blocking anchor drift from the inserted round-5 rubric/review rows (published by addition below) and historical "D-S10 stays OPEN" phrasing in E2 that F1 supersedes; canonical D-S10 row reads RULED. Zero DESIGN / REACH / EXPRESS / PROPAGATE; zero blockers; status `reviewed`. |
+| 2026-11-25 | `security` | **ACCEPT — custody half, grade A− (house floor B−)** (round 7, full re-read of the composite-gate fold) | MECHANIC ×2 — carried `ADR-012a:39` advisory; new G4 directory-path imprecision (`models/` → `authz/` for `tenant_identity_bun.go:1217-1230`, substance verified) corrected in this fold's living text. Zero DESIGN / REACH / EXPRESS / PROPAGATE / STALE; zero blockers; fail-closed predicate and authoritative-state requirement verified. |
+| 2026-11-25 | `backend-lead` | **ACCEPT — subscription-contract half, grade A (house floor B−)** (round 7, full re-read of the composite-gate fold) | MECHANIC ×2 — non-blocking citation precision: G4 ident path corrected to `authz/tenant_identity_bun.go:1217-1230`; G2 hot reads attributed to TKT-401 `:50`/`:144-148` (not TKT-396). Both corrected in this fold's living text. Zero DESIGN / REACH / EXPRESS / PROPAGATE / STALE; zero blockers; no frozen row rewritten. |
 
 Append one row per review round; `Status: reviewed` requires ACCEPT rows. The verdict cell carries the grade and the half; the disposition cell begins with the round's class token.
 
@@ -465,3 +480,55 @@ D-S10 now reads `RULED 2026-11-25 — Free consumer-only; providers paid-only`; 
 - Round-6 reviewers published these internal anchor corrections after the round-5 rubric/review rows shifted the file: A2 actor nouns `ADR-029a:218-219` → the named actor-boundary table in A2; B2 `ADR-029a:290` → the B2 subsection at EOF; the no-chooser gap `ADR-029a:257` → the implementation-gaps bullet; E2's "A4 `:216`" → the A4 subsection at EOF; F1's "A5 `:220`" → the A5 section. All quoted text is carried verbatim and searchable; no rule depends on a bare line number.
 - E2's historical "D-S10 stays OPEN" statements (in the copy-contract bullets and the D-S9 disposition) are superseded by F1: D-S10 is RULED — Free consumer-only, providers paid-only. The canonical D-S10 disposition cell and the F1 section are authoritative; the earlier text stands as history.
 - The D-S6 disposition cell was trued by addition from "OPEN: provider Free entitlement content" to RULED B2+F1, since F1 discharges that remainder. No Decision-log or Review-record row was rewritten.
+
+## Amendment (by addition, 2026-11-25) — composite bookability gate
+
+Every prior row of this ADR stands byte-identical: A5, F1, D-S10 and all dispositions are untouched, and no merchant-of-record rule is changed. This section adds a provider-eligibility predicate only. No code, no schema decision, no implementation ticket and no build authorization: `Status` remains `reviewed`, and `accepted` is the user's alone.
+
+### G1 — The composite predicate
+
+A provider is **bookable** iff **all three** predicates hold together:
+
+1. **Active subscription** — a paid plan in `active` **or** `trialing` state (trialing counts as an active subscription for this predicate only);
+2. **KYC complete** — authoritative tenant-side KYC state, tenant-sponsored during onboarding (`ADR-008a:54-56`, `:60`; A4 at the identity section);
+3. **Identity verification complete** — the skippable verification of A4, completed (not skipped).
+
+Any missing predicate ⇒ **unbookable**. A trial is **not a bypass**: it satisfies only the subscription predicate; KYC and identity verification remain mandatory. The predicate belongs in the existing **booking/domain gate**, not in the wizard: today's enforced check is `providers.status = 'active'` at `apps/core/internal/booking/bun_store.go:503-527` (`Active: row.Status == providerStatusActive`, literal pinned at `:527`) consumed by `apps/core/internal/booking/saga.go:1008-1019` (`ErrTargetProviderUnavailable` on `!provider.Active`). Placing the composite check there means a **post-onboarding lapse** (subscription cancellation, KYC/identity regression) also removes bookability. *Reasoning:* a wizard-only check would be true at enrollment and false forever after the first lapse; the booking gate is the single surface every reservation already crosses. *Rejected:* a wizard-only gate (misses lapses); treating trialing as satisfying KYC or identity (a trial buys neither); placing the check in discovery rendering (too late for the booking saga).
+
+### G2 — Unbookable means hidden
+
+An unbookable provider is **hidden**: absent from **rankings** and from **discovery results**. There is **no visible-but-disabled card**. The rule is stated as a **predicate on provider eligibility** — the same composite predicate at G1 gates both bookability and visibility — and **no new wire or UI field is invented** for it. The read paths named in the TKT-401 record (`:50`, `:144-148`: `search.Search`, `search.FilterByAvailability`, `provider.GetPublicProviderProfile`, `availability.QuerySlots`) are hot discovery reads; no discovery route carries plan, KYC or identity state today, so this amendment does not add one. *Reasoning:* a visible-but-disabled card advertises a provider the system refuses to book, which is a false offer; hiding removes the inconsistency without a new client contract. *Rejected:* a visible disabled card (false offer); a discovery wire field carrying plan/KYC/identity state (unauthorized surface expansion); a render-time filter that leaves the booking gate unguarded (G1 keeps both on one predicate).
+
+### G3 — Trial duration and non-exposure
+
+Default trial duration is **1 month**. **Any other period requires a product ruling**, never implementer inference. Trial is a **temporary state of a paid plan** — not Free, not `free.month.usd` — consistent with D-S10's provider-paid-only rule. The Stripe `trialing` value is currently refused/unhandled in `apps/core/internal/payments/subscription_port.go:286` and `:674`; the mapping to bookability is owed by a future ticket, not decided here. **Trial status is not rendered on discovery results** — no new field on the discovery wire, and no trial badge. *Reasoning:* the one-month default is a decided value; other durations are product's; the enrolment state must not leak into the discovery contract. *Rejected:* an implementer-chosen duration (rejected — product ruling required); trial as Free (rejected — D-S10); a discovery trial badge/field (rejected — no new wire field).
+
+### G4 — Authoritative state sources and the identity link
+
+- **KYC:** the gate reads **authoritative tenant-side KYC state**, not the inert `Provider.kyc_status` local string (`apps/core/internal/models/tenant.go:220`). `memberships.verification_status` is stored but not enforced at HEAD (`apps/core/internal/providerjourney/auto_release.go:91-95` writes `'verified'`), and `policy.PredicateClause` has no production consumer. A durable authoritative KYC carrier is **owed by a future ticket**; no schema decision is made here.
+- **Identity:** A4's skip is a real fail-closed state (badge hidden, money-gate attestation unavailable); this amendment adds: **skip also means unbookable until verification completes**. Enrollment writes only the ident with `user_id = providers.user_id` (`apps/core/internal/authz/enrollment.go:1480-1539`; `apps/core/internal/authz/tenant_identity_bun.go:1217-1230`), while provider booking resolves via `providers.user_id` with **no ident read** (`apps/core/internal/server/booking_wiring.go:96-109`). An identity-state carrier readable by the booking gate is **owed by a future ticket**; no schema decision is made here.
+
+*Reasoning:* the gate must read authoritative state, and neither inert column nor the unread ident is authoritative today; naming the gap is safer than inventing a column. *Rejected:* gating on `kyc_status`'s inert string (would assert a state nobody writes); gating on an ident read that does not exist (would assert a join the booking path never makes); deciding a schema here (future ticket's).
+
+### Supersession / clarification map (by addition)
+
+| Earlier artifact | What is narrowed or clarified | Why |
+| ---------------- | ----------------------------- | --- |
+| The earlier "plan choice optional, gates bookability" proposal | Replaced by the composite predicate: active-or-trialing subscription **AND** KYC complete **AND** identity complete; unbookable ⇒ hidden | User ruling 2026-11-25; a plan alone never gated bookability |
+| A5, F1, D-S10 (`:248`, F1 section, D-S10 disposition) | **Not narrowed** — providers remain paid-only, trial is a state of a paid plan | The trial predicate changes no plan authority |
+| Merchant-of-record rule (D1 and following) | **Unchanged** | This amendment is a provider-eligibility predicate only |
+
+### Implementation gaps (future tickets, not ADR decisions)
+
+- **Authoritative KYC carrier** readable by the booking gate (G4).
+- **Trial-status mapping** from Stripe `trialing` to the bookability predicate (G3).
+- **Discovery/ranking filter predicate** applying the composite gate on the named hot read paths (G2).
+- **Identity-state carrier** readable by the booking gate from the provider's `user_id` ident (G4).
+
+No gap is a decision here, and none authorizes a build while the ADR is `reviewed`.
+
+### Decision-log addition (append-only)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-25 | Composite bookability gate added: active subscription (paid or trialing) AND KYC complete AND identity verification complete; unbookable providers hidden from rankings and discovery; trial default 1 month with product ruling for any other period; trial status not rendered on discovery | The user ruled each atom; the gate is placed at the existing booking/domain check so post-onboarding lapses remove bookability. Trial satisfies only the subscription predicate. Authoritative KYC and identity state are read by the gate; their carriers are future-ticket gaps, not schema decisions. No MoR or plan-authority rule changes. | Visible-but-disabled providers (rejected — false offer); trial bypassing KYC/identity (rejected — user); trial as Free (rejected — D-S10); 1 month as a code default for other durations (rejected — product ruling required); trial badge/field on discovery (rejected — no new wire field); wizard-only or render-only gating (rejected — lapses); inert `kyc_status` as the source (rejected — not authoritative) |
