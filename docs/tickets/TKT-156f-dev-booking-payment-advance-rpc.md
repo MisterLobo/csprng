@@ -192,6 +192,7 @@ files, none in this ticket's paths. They were recorded, never rewritten.
 | <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings with evidence> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs`** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits | <ACs ticked, QA cited, Status → done> |
+| 2026-11-26 | backend-qa (static gate) | Static gate: `cd apps/core && go build ./internal/server/... ./internal/grpc/...`; `cd apps/core && go vet ./internal/server/... ./internal/grpc/...`; `cd apps/core && go tool staticcheck -checks SA1019 ./internal/server/... ./internal/grpc/...`; `gofmt -l` over all nine touched Go paths | exit 0 on all four, no findings: build clean, vet clean, staticcheck SA1019 clean, `gofmt -l` empty. `git status --short` empty for all 13 ticket paths; every in-scope path lands under `Refs: TKT-156f` (code `5a349fa14c549d327cddf56aa03112eb4f20c082`, ticket file + session `1ca61ac767c9c291a36c9da7292655df6621196d`, README `c80538decb8a`). Static gate only; no code review grade issued (team lead owns that). |
 
 ## Files touched (TKT-156f)
 
