@@ -115,6 +115,27 @@ export default function TenantOnboardPassKeyPage() {
               the TKT-388 design spec. This stub fixes none of them.
             </p>
           </div>
+
+          <div className={wzField}>
+            <div className="flex gap-3 max-[400px]:flex-col">
+              <button
+                type="button"
+                className={`${wzBtn} ${wzBtnSecondary}`}
+                data-testid="passkey-back"
+                disabled
+              >
+                Back
+              </button>
+              <button
+                type="button"
+                className={`${wzBtn} ${wzBtnSecondary}`}
+                data-testid="passkey-continue"
+                disabled
+              >
+                Continue: Complete (stub)
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

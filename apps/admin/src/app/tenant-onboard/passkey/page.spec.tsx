@@ -81,6 +81,14 @@ describe('tenant-onboard PassKey stub (TKT-316ab AC8)', () => {
     fireEvent.click(screen.getByTestId('passkey-enable'));
     fireEvent.click(screen.getByTestId('passkey-add-device'));
     fireEvent.click(screen.getByTestId('passkey-remove-device'));
+    const [backControl, continueControl] = [
+      screen.getByTestId('passkey-back'),
+      screen.getByTestId('passkey-continue'),
+    ];
+    expect(backControl).toBeDisabled();
+    expect(continueControl).toBeDisabled();
+    fireEvent.click(backControl);
+    fireEvent.click(continueControl);
     expect(fetchSpy).toHaveBeenCalledTimes(0);
     expect(navigator.credentials.create).toHaveBeenCalledTimes(0);
     expect(navigator.credentials.get).toHaveBeenCalledTimes(0);

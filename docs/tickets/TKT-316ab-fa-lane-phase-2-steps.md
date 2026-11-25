@@ -227,6 +227,7 @@ Global for every AC shell block below (by addition 2026-11-25): assume `set -euo
 | 2026-11-25 | **Two pre-existing task-runner / AC text defects recorded as follow-ups, not repaired in this slice.** | `bunx nx run admin:lint` exits 1 on a pre-existing projectService parsing error in `apps/admin/jest.config.cts` plus three pre-existing warnings in untouched files; scoped `npx eslint` on all six landed files exits 0. `npx tsc --noEmit -p apps/admin/tsconfig.json` exits 2 on three pre-existing errors in `onboarding/contract/page.tsx` and `lib/market-wrap/wrap.ts`, none in landed files. `bunx nx run admin:test --runInBand` has five pre-existing failing suites, none importing this slice's files; all three scoped jest specs pass. AC4's dispatch-state `git grep -n 'func IsTenantAdminRouteFor' apps/ops/AdminEdge/` exits 1 because the landed signature is C# `internal static bool IsTenantAdminRouteFor` at `AdminEdgeApplicationBuilderExtensions.cs:305`; the file is byte-identical to dispatch base `55a0832df` (zero diff lines), the source-level `b2.org_admin_first` count outside docs is zero, so the fence invariant holds despite the unmeetable grep. | **Fixing another lane's lint/typecheck/test failures** (rejected: out of scope, shared tree). **Changing the C# signature to match a Go-shaped grep** (rejected: frozen fence byte must not move). **Editing AC4's grep here** (rejected: lead/pre-flight-owned, by addition). |
 | 2026-11-25 | **By addition — AC8 cut-state grep re-scoped post-landing to the SaaS lane plus byte-frozen gateway only; the all-FA cut bar is a superseded pre-landing gate** | Lead ruling on the escalated contradiction after landing commits `13b150935` (code) and `a9cc94b8a` (evidence). Re-verified at HEAD `9d3a9cbff65946fdbe8988b75bfb0cea4c5f8c8e`: the old cut bar over `apps/admin/src/app/tenant-onboard/` counts `a=27` and exits 1 because the landed FA stub at `passkey/page.tsx` and `passkey/page.spec.tsx` legitimately carries the pinned `passkey` / `webauthn` / `navigator.credentials` tokens — the very tokens AC8 dispatch-state requires. The only non-contradictory cut bar is the scope AC8 dispatch-state's own final grep already uses: `git grep -n -iE 'passkey\|webauthn\|navigator\.credentials' apps/admin/src/app/onboarding/ apps/gateway/src/tenant-journey/` → count 0 (executed: combined `n=0`, SaaS-only 0, gateway-only `b=0`, mockup `test -f` exit 0). The original all-FA bar was a pre-landing gate valid only while no FA page or spec existed; by addition its scope is superseded and its command is retained in AC8 as annotated evidence, not executed. No token obfuscated; no code, mockup, README, status flip or AC tick changed. | **Dropping the dispatch-state token greps** (rejected: would hide the inert-stub contract and vacuousize AC8). **Obfuscating or untracking the landed page and spec** (rejected: R10 testid contract, shared-tree commit duty and QA preconditions). **Keeping a red cut bar and closing anyway** (rejected: no QA bypass; no AC tick on a failing bar). **Editing code or the design lane's files** (rejected: ticket-text-only fix). |
 | 2026-11-25 | **By addition — AC4 dispatch-state grep corrected from a Go-shaped `func` token to the C# declaration token `IsTenantAdminRouteFor`** | Re-verified at HEAD `9d3a9cbff65946fdbe8988b75bfb0cea4c5f8c8e`: `git grep -n 'func IsTenantAdminRouteFor' apps/ops/AdminEdge/` exits 1 because the allowlist is C# `internal static bool IsTenantAdminRouteFor(string method, string path)` at `apps/ops/AdminEdge/AdminEdgeApplicationBuilderExtensions.cs:305`. The operative bar by addition is `git grep -n 'IsTenantAdminRouteFor' apps/ops/AdminEdge/` with count at least 1 — executed count `c=3` (declaration at `:305` plus references at `AdminEdgeMiddleware.cs:116,120`), exit 0. The invariant is untouched and re-verified: the fence file is byte-identical to dispatch base `55a0832df5369ab70eeecfbd983d680c15b88c9d` (zero diff lines) and the source-level `b2.org_admin_first` count outside docs is 0, so the FA fence still admits only `/tenant-onboard/*` and no class is minted. | **Changing the C# signature to satisfy a Go-shaped grep** (rejected: would move the byte-frozen fence). **Dropping the allowlist assertion or accepting a vacuous grep** (rejected: AC4 must still prove the single admit). **Editing code, README or another ticket** (rejected: ticket-text-only fix, append-only). |
+| 2026-11-25 | **By addition — inert Back / Continue footer controls land on the PassKey stub page and spec (reopen implementation).** | The user-directed reopen required the mockup's `tenant-admin-onboard-passkey.html:527-530` footer: two disabled buttons carrying `data-testid="passkey-back"` / `passkey-continue`, styled with the already-imported `wzBtn` / `wzBtnSecondary` tokens. The spec asserts both disabled through the existing local matcher and clicks them inside the existing zero-call spy test (fetch / `patchTenant` / `navigator.credentials` / storage); no router, `href`, form submit, WebAuthn, fetch or write was added. AC10's literal diff base `6b4f1e8f` predates the landed stub homes (four files, 229 insertions), so the verbatim bar exits 1 with 253 lines; the operative reopen-scope guard uses the reopen commit `e34e46a558af4cb67ae0bad183a9ebcd3990345f` (equivalently the pre-reopen close commit `ad6e3be63`), both yielding 0 lines. No AC tick, status change, code review or close. | Live navigation (rejected: R10 stub-only); importing new tokens or editing the design lane's mockup (rejected: byte-identical imports, mockup owned by the design lane); rewriting AC10 text unilaterally (rejected: lead/pre-flight-owned by addition — the defect is disclosed here for a lead ruling instead). |
 
 - [ ] **AC9 — PassKey stub exposes the FA walk navigation controls (by addition 2026-11-25, user-directed reopen; R10).** Pass bar: `test "$(grep -cF 'data-testid="passkey-back"' apps/admin/src/app/tenant-onboard/passkey/page.tsx)" -eq 1` → exit 0; `test "$(grep -cF 'data-testid="passkey-continue"' apps/admin/src/app/tenant-onboard/passkey/page.tsx)" -eq 1` → exit 0; `test "$(grep -cF 'getByTestId('"'"'passkey-back'"'"')' apps/admin/src/app/tenant-onboard/passkey/page.spec.tsx)" -eq 1` → exit 0; `test "$(grep -cF 'getByTestId('"'"'passkey-continue'"'"')' apps/admin/src/app/tenant-onboard/passkey/page.spec.tsx)" -eq 1` → exit 0; and the scoped spec exits 0 with both controls asserted disabled and zero navigation calls (`(cd apps/admin && npx jest src/app/tenant-onboard/passkey/page.spec.tsx)` → `Test Suites: 1 passed, 1 total`). Both controls are inert: disabled, no router/`href`/form submit, no WebAuthn/fetch/write — the walk position `settings → passkey → complete` is visible but non-navigable in the stub, matching the landed mockup `tenant-admin-onboard-passkey.html:527-530`.
 - [ ] **AC10 — Reopen scope stays FA-only (by addition 2026-11-25; R1).** Pass bar: `x=$(git grep -n -iE 'passkey|webauthn|navigator\.credentials' apps/admin/src/app/onboarding/ apps/gateway/src/tenant-journey/ | wc -l || true); test "$x" -eq 0` → exit 0; and `git diff 6b4f1e8f HEAD -- apps/admin/src/app/tenant-onboard/assurance/ apps/admin/src/app/tenant-onboard/add-ons/ apps/admin/src/app/tenant-onboard/deposit/` → zero lines (only the passkey page and its spec may change in the reopen).
@@ -421,6 +422,52 @@ So every file the red targets complain about is byte-identical at committed HEAD
 
 Read-only gates re-run at this HEAD: `node scripts/gate-doc-integrity.mjs` exit 0 — `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=302 PLACEHOLDER=1 UNDATED=1`, verdict PASS; `node scripts/gate-session-stamp-order.mjs` exit 0 — `2709 stamps / 83 files, 0 violations`; `node scripts/gate-session-stamp-future.mjs` exit 0 — `AHEAD=0, COMPARABLE=2708, EXEMPT_OTHER_OFFSET=1`. Both stamp gates were re-run immediately before the session append.
 
+### Reopen implementation verification (2026-11-25, frontend-dev; user-directed reopen, no new ticket)
+
+Executed from the repository root at HEAD `ebcd3db520497c1dca2303681e8d66854f355338` (a concurrent docs lane advanced HEAD during the run; `git status --short -- <the two code files>` showed only this lane's edits). Every exit below was executed, not copied. The bars were run from a scratch shell script (not committed); each was run verbatim and its exit captured.
+
+```
+AC1 cut                  exit 0   SaaS-lane evidence-policy hits=0
+AC2 cut                  exit 0   FA invented-policy-option hits=0
+AC3 cut                  exit 0   FA ack-byte carrier hits=0
+AC4 cut                  exit 0   FA passport-class hits=0
+AC4 dispatch (operative) exit 0   allowlist hits=3 (C# IsTenantAdminRouteFor)
+AC4 invariants           exit 0   fence diff vs 55a0832df lines=0; source b2.org_admin_first outside docs=0
+AC5 cut                  exit 0   frozen-lane residue hits=0
+AC5 dispatch diff        exit 0   web-onboarding + gateway-tenant-journey diff lines=0
+AC6 cut                  exit 0   FA add-on mutation hits=0; core seed-law markers s=1 m=1
+AC6 dispatch             exit 0   phase2-stub.spec.tsx green (1 suite / 3 tests); FA charge-token hits=0
+AC7 cut                  exit 0   FA hits=0 gateway hits=0
+AC7 dispatch             exit 0   deposit/page.spec.tsx green (1 suite / 3 tests); FA deposit wire hits=0
+AC8 cut (operative)      exit 0   SaaS+gateway passkey hits=0; mockup test -f exit 0
+AC8 dispatch             exit 0   passkey/page.spec.tsx green (1 suite / 4 tests); all ten pinned tokens present; SaaS+gateway hits=0
+AC9 page back token      exit 0   grep -cF 'data-testid="passkey-back"' page.tsx -> 1
+AC9 page continue token  exit 0   grep -cF 'data-testid="passkey-continue"' page.tsx -> 1
+AC9 spec back token      exit 0   grep -cF "getByTestId('passkey-back')" page.spec.tsx -> 1
+AC9 spec continue token  exit 0   grep -cF "getByTestId('passkey-continue')" page.spec.tsx -> 1
+AC9 jest                 exit 0   Test Suites: 1 passed, 1 total / Tests: 4 passed, 4 total / Ran all test suites
+AC10 SaaS+gateway grep   exit 0   hits=0
+AC10 literal diff guard  exit 1   253 lines — stale base 6b4f1e8f predates the landed stub homes (see Decision log)
+AC10 operative guard     exit 0   git diff e34e46a558af4cb67ae0bad183a9ebcd3990345f HEAD -- the three stub dirs -> 0 lines
+```
+
+The AC10 literal SaaS/gateway bar passed; its literal diff bar failed only because `6b4f1e8f` is the pre-flight promotion commit, before `13b150935` landed `assurance/page.tsx`, `deposit/page.tsx`, `deposit/page.spec.tsx` and `add-ons/phase2-stub.spec.tsx` (four `A` files, 229 insertions). The reopen-base guard (`e34e46a558...`, equivalently the pre-reopen close commit `ad6e3be63`) proves the three stub homes are byte-identical across the reopen. This is a ticket-text base defect, disclosed by addition for a lead ruling; AC10 is not ticked or rewritten here.
+
+```
+cd apps/admin && npx jest src/app/tenant-onboard/passkey/page.spec.tsx -> exit 0
+  Test Suites: 1 passed, 1 total / Tests: 4 passed, 4 total / Ran all test suites matching src/app/tenant-onboard/passkey/page.spec.tsx.
+npx eslint apps/admin/src/app/tenant-onboard/passkey/page.tsx apps/admin/src/app/tenant-onboard/passkey/page.spec.tsx -> exit 0
+  (two non-fatal shared-toolchain notices: npm "Unknown project config package-manager"; ESLint .eslintignore deprecation)
+forbidden added-line tokens (router / href / onClick / fetch / navigator.credentials / <form / navigate) -> none; the only hits are the pre-existing zero-call spy assertions
+node scripts/gate-doc-integrity.mjs -> exit 0; TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=302 PLACEHOLDER=1 UNDATED=1; VERDICT PASS (pre-append, read-only)
+node scripts/gate-session-stamp-order.mjs -> exit 0; 2716 stamps / 83 files, 0 violations (pre-append)
+node scripts/gate-session-stamp-future.mjs -> exit 0; AHEAD=0, COMPARABLE=2715, EXEMPT_OTHER_OFFSET=1 (pre-append)
+```
+
+No cluster or dev server was contacted. No AC was ticked, no status or index row flipped, no code review grade filed and no close verdict recorded by this lane.
+
+Post-append read-only gate re-run after the session section `2026-11-25T22:06:44+08:00` was filed: `node scripts/gate-doc-integrity.mjs` → exit 0 (`REGRESSION=0 HISTORICAL-DISCLOSED=302 PLACEHOLDER=1 UNDATED=1`, VERDICT PASS); `node scripts/gate-session-stamp-order.mjs` → exit 0 (`2717 stamps / 83 files, 0 violations`); `node scripts/gate-session-stamp-future.mjs` → exit 0 (`AHEAD=0 COMPARABLE=2716 EXEMPT_OTHER_OFFSET=1`). All three gates are read-only; no documentation history was rewritten.
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -453,6 +500,10 @@ The **code-review row is lead-owned and deliberately not filed by this lane** �
 | docs/sessions/2026-11-25.md (implementation section) | 2026-11-25 | `a9cc94b8a` |
 | docs/tickets/README.md (index row → `done`) | 2026-11-25 | (this commit) |
 | docs/tickets/TKT-316-tenant-admin-onboard-mockup-family.md (build-slice map `AB` → `done`) | 2026-11-25 | (this commit) |
+| apps/admin/src/app/tenant-onboard/passkey/page.tsx (inert Back / Continue footer) | 2026-11-25 | (this commit) |
+| apps/admin/src/app/tenant-onboard/passkey/page.spec.tsx (disabled nav assertions + zero-call clicks) | 2026-11-25 | (this commit) |
+| docs/tickets/TKT-316ab-fa-lane-phase-2-steps.md (reopen decision row + verification + files-touched rows) | 2026-11-25 | (this commit) |
+| docs/sessions/2026-11-25.md (reopen implementation section) | 2026-11-25 | (this commit) |
 
 ## Risks / open questions
 
