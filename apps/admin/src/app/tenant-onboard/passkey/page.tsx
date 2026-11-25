@@ -40,7 +40,7 @@ import {
 } from '@/app/onboarding/wizard-ui';
 
 const STUB_NOTICE =
-  'STUB — no functionality. Every control is disabled and every device row is mock data. Nothing here is wired to a credential store or an enrollment flow.';
+  'STUB — no WebAuthn enrollment. Enable/Add/Remove and the device rows are inert mock controls; only the walk navigation (Back / Continue to Complete) is live. Nothing here is wired to a credential store or an enrollment flow.';
 
 const PERIMETER_NOTICE =
   'FA perimeter: tenant origin, tenant-session gated — the same admission rule as /settings. The bootstrap credential is never requested, accepted or stored here.';
