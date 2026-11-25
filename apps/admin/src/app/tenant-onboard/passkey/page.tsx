@@ -1,3 +1,5 @@
+'use client';
+
 /**
  * Tenant-admin onboard — PassKey enable / device enrollment (TKT-316ab
  * Phase-2 stub home, R10).
@@ -12,7 +14,14 @@
  * made: ADR-017 §6 (accepted, OPEN values) and ADR-017a (accepted, PRF-salt
  * ruling) are cited, not decided. Real enrollment waits on a future
  * dispatched sibling under those ADRs plus TKT-242 evidence and TKT-388.
+ *
+ * By addition 2026-11-25 (USER REVERSAL, AC11): the Back / Continue footer
+ * controls navigate the FA walk like the sibling steps, preserving `slug`;
+ * the enable / device controls stay inert (R10).
  */
+
+import { Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 
 import {
   wzAlert,
@@ -44,7 +53,11 @@ const DEVICE_ROWS = [
   },
 ] as const;
 
-export default function TenantOnboardPassKeyPage() {
+function PassKeyInner() {
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const slug = searchParams?.get('slug')?.trim() ?? '';
+
   return (
     <div className={wzPage}>
       <div className={wzContainer}>
@@ -123,22 +136,38 @@ export default function TenantOnboardPassKeyPage() {
                 type="button"
                 className={`${wzBtn} ${wzBtnSecondary}`}
                 data-testid="passkey-back"
-                disabled
+                onClick={() =>
+                  router.push(
+                    `/tenant-onboard/settings?slug=${encodeURIComponent(slug)}`,
+                  )
+                }
               >
                 Back
               </button>
               <button
                 type="button"
-                className={`${wzBtn} ${wzBtnSecondary}`}
+                className={`${wzBtn} ${wzBtnPrimary}`}
                 data-testid="passkey-continue"
-                disabled
+                onClick={() =>
+                  router.push(
+                    `/tenant-onboard/complete?slug=${encodeURIComponent(slug)}`,
+                  )
+                }
               >
-                Continue: Complete (stub)
+                Continue to Complete
               </button>
             </div>
           </div>
         </div>
       </div>
     </div>
+  );
+}
+
+export default function TenantOnboardPassKeyPage() {
+  return (
+    <Suspense fallback={null}>
+      <PassKeyInner />
+    </Suspense>
   );
 }

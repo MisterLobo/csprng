@@ -3,13 +3,22 @@
 // `src/**/*.spec.ts`, which does not match `.spec.tsx`; jest globals
 // are provided at runtime.
 /**
- * TKT-316ab AC8 — FA PassKey stub spec. The page is inert: disabled enable
- * control, mock enrolled-device list with disabled device actions, zero
- * inputs, zero credentials calls, zero network / patch / write calls on
- * render and on interaction. Consumes the design mockup by reference only.
+ * TKT-316ab AC8 / AC11 — FA PassKey stub spec. The enable / device controls
+ * are inert, the enrolled-device list is mock data, and there are zero inputs,
+ * zero credentials calls and zero network / patch / write calls on render and
+ * on interaction. By addition the Back / Continue walk controls navigate like
+ * the sibling FA steps, preserving `slug`. Consumes the design mockup by
+ * reference only.
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import { tenantJourneyApi } from '@/lib/tenant-journey/api';
+
+const mockRouter = { push: jest.fn() };
+
+jest.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams('slug=demo-org'),
+  useRouter: () => mockRouter,
+}));
 
 import PassKeyPage from './page';
 
@@ -42,6 +51,7 @@ beforeEach(() => {
   }
   noCredentials.create.mockClear();
   noCredentials.get.mockClear();
+  mockRouter.push.mockClear();
 });
 
 afterEach(() => {
@@ -73,7 +83,7 @@ describe('tenant-onboard PassKey stub (TKT-316ab AC8)', () => {
     );
   });
 
-  it('makes zero fetch, credentials, patch or write calls on render and interaction', () => {
+  it('navigates the FA walk with slug preserved and makes zero fetch, credentials, patch or write calls', () => {
     const fetchSpy = jest.spyOn(global, 'fetch');
     const patchSpy = jest.spyOn(tenantJourneyApi, 'patchTenant');
     const storageSpy = jest.spyOn(Storage.prototype, 'setItem');
@@ -85,10 +95,16 @@ describe('tenant-onboard PassKey stub (TKT-316ab AC8)', () => {
       screen.getByTestId('passkey-back'),
       screen.getByTestId('passkey-continue'),
     ];
-    expect(backControl).toBeDisabled();
-    expect(continueControl).toBeDisabled();
+    expect(backControl).not.toBeDisabled();
+    expect(continueControl).not.toBeDisabled();
     fireEvent.click(backControl);
+    expect(mockRouter.push).toHaveBeenCalledWith(
+      '/tenant-onboard/settings?slug=demo-org',
+    );
     fireEvent.click(continueControl);
+    expect(mockRouter.push).toHaveBeenCalledWith(
+      '/tenant-onboard/complete?slug=demo-org',
+    );
     expect(fetchSpy).toHaveBeenCalledTimes(0);
     expect(navigator.credentials.create).toHaveBeenCalledTimes(0);
     expect(navigator.credentials.get).toHaveBeenCalledTimes(0);
