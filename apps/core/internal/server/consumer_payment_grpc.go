@@ -86,6 +86,10 @@ type ConsumerPaymentConfig struct {
 	Backend string
 	// Port is the live adapter; required for "stripe", unused for "fake".
 	Port consumerPaymentPort
+	// Customers is the consumer-only customer port. It is the separate
+	// TKT-402 seam keyed by both server-derived ids; Port stays the
+	// credentialing-backed adapter for the two non-customer methods.
+	Customers payments.ConsumerCustomerPort
 }
 
 // ConsumerPaymentServer implements csprng.booking.v1.ConsumerPaymentService.
@@ -95,6 +99,7 @@ type ConsumerPaymentServer struct {
 	tenantDir authz.TenantIDDirectory
 	read      bookingReader
 	port      consumerPaymentPort
+	customers payments.ConsumerCustomerPort
 }
 
 var _ bookingv1.ConsumerPaymentServiceServer = (*ConsumerPaymentServer)(nil)
@@ -111,11 +116,23 @@ func NewConsumerPaymentGRPCServer(cfg ConsumerPaymentConfig) (*ConsumerPaymentSe
 	if err != nil {
 		return nil, err
 	}
+	customers := cfg.Customers
+	if customers == nil && strings.EqualFold(strings.TrimSpace(cfg.Backend), ConsumerPaymentBackendFake) {
+		// The in-memory adapter stands behind both seams in fake mode;
+		// composition supplies the real consumer port in stripe mode.
+		if fake, ok := port.(payments.ConsumerCustomerPort); ok {
+			customers = fake
+		}
+	}
+	if customers == nil {
+		customers = failClosedConsumerCustomerPort{}
+	}
 	return &ConsumerPaymentServer{
 		identity:  cfg.Identity,
 		tenantDir: cfg.TenantDir,
 		read:      cfg.Read,
 		port:      port,
+		customers: customers,
 	}, nil
 }
 
@@ -187,12 +204,6 @@ func (s *ConsumerPaymentServer) consumerCaller(ctx context.Context, bookingID, r
 	return caller, nil
 }
 
-// customerAnchor is the server-derived consumer id. The credentialing port's
-// tenant-anchor field is reused as an opaque storage key; no client value
-// ever reaches it. Stripe is the system of record — there is no schema change
-// on this path.
-func customerAnchor(c booking.Caller) string { return c.ConsumerID }
-
 // CreatePaymentSetupIntent implements the C-side setup-intent route. The
 // client secret is returned on the wire only — it is never logged or stored.
 func (s *ConsumerPaymentServer) CreatePaymentSetupIntent(ctx context.Context, req *bookingv1.ConsumerSetupIntentRequest) (*bookingv1.ConsumerSetupIntentResponse, error) {
@@ -211,10 +222,7 @@ func (s *ConsumerPaymentServer) CreatePaymentSetupIntent(ctx context.Context, re
 		// second record for this terminal exit.
 		return nil, status.Error(codes.PermissionDenied, consumerPaymentRefusal)
 	}
-	customer, err := s.port.GetOrCreateCustomer(ctx, payments.GetOrCreateCustomerRequest{
-		TenantID:       customerAnchor(caller),
-		IdempotencyKey: req.GetIdempotencyKey(),
-	})
+	customer, err := s.customers.EnsureConsumerCustomer(ctx, caller.ConsumerID, caller.Kid, req.GetIdempotencyKey())
 	if err != nil {
 		logCoreExit("consumerpayment.CreatePaymentSetupIntent", coreReasonBackendOutage,
 			coreCauseFromError(err), coreStatusFromError(err), coreIdentityField(caller.UserID))
@@ -255,10 +263,7 @@ func (s *ConsumerPaymentServer) SavePaymentMethod(ctx context.Context, req *book
 		// consumerCaller already logged the failing predicate.
 		return nil, status.Error(codes.PermissionDenied, consumerPaymentRefusal)
 	}
-	customer, err := s.port.GetOrCreateCustomer(ctx, payments.GetOrCreateCustomerRequest{
-		TenantID:       customerAnchor(caller),
-		IdempotencyKey: req.GetIdempotencyKey(),
-	})
+	customer, err := s.customers.EnsureConsumerCustomer(ctx, caller.ConsumerID, caller.Kid, req.GetIdempotencyKey())
 	if err != nil {
 		logCoreExit("consumerpayment.SavePaymentMethod", coreReasonBackendOutage,
 			coreCauseFromError(err), coreStatusFromError(err), coreIdentityField(caller.UserID))

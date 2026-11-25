@@ -181,6 +181,11 @@ type Service struct {
 	// of sibling ports rides the composition root's platform instance,
 	// never this package.
 	Payment payments.CredentialingPort
+	// ConsumerCustomers carries the consumer-only customer seam for the
+	// marketplace checkout RPCs (TKT-402). It is a separate port keyed by
+	// both server-derived ids; the credentialing Payment seam above stays
+	// tenant-anchored and untouched. nil fails the consumer path closed.
+	ConsumerCustomers payments.ConsumerCustomerPort
 	// Subscriptions carries the ordinary SaaS attach/swap surface
 	// (TKT-316g): fired by the save leg against the plan cell read
 	// back from the tenant record — never from the client. nil fails

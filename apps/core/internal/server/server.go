@@ -1855,6 +1855,7 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			Read:      readSvc,
 			Backend:   consumerPaymentBackendFromEnv(),
 			Port:      journeySvc.Payment,
+			Customers: journeySvc.ConsumerCustomers,
 		})
 		if cpErr != nil {
 			log.Warn("server: consumer payment path refused; C-side checkout stays fail-closed", zap.Error(cpErr))

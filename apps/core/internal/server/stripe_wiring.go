@@ -107,7 +107,12 @@ type StripeWired struct {
 	// backend-absent state).
 	PlatformCredentialing *payments.StripeCredentialingPort
 	PlatformSubscriptions *payments.StripeSubscriptionPort
-	RefundBridge          booking.PaymentPort
+	// PlatformConsumerCustomers is the marketplace checkout customer seam
+	// (TKT-402), built over the same platform hop as the sibling ports. It
+	// is separate from the tenant-anchored credentialing port; the zero
+	// value leaves the consumer path fail-closed.
+	PlatformConsumerCustomers *payments.StripeConsumerCustomerPort
+	RefundBridge              booking.PaymentPort
 }
 
 // WireStripe is the composition-root construction entry point.
@@ -181,12 +186,17 @@ func WireStripe(ctx context.Context, req StripeWireRequest) (StripeWired, error)
 	if err != nil {
 		return StripeWired{}, errors.New("stripe wiring: construction refused (class: platform subscription port)")
 	}
+	platformConsumerCustomers, err := payments.NewConsumerCustomerPort(platformHop)
+	if err != nil {
+		return StripeWired{}, errors.New("stripe wiring: construction refused (class: platform consumer customer port)")
+	}
 	return StripeWired{
-		Tenant:                tenant,
-		Platform:              platform,
-		PlatformCredentialing: platformCredentialing,
-		PlatformSubscriptions: platformSubscriptions,
-		RefundBridge:          StripeRefundBridge(),
+		Tenant:                    tenant,
+		Platform:                  platform,
+		PlatformCredentialing:     platformCredentialing,
+		PlatformSubscriptions:     platformSubscriptions,
+		PlatformConsumerCustomers: platformConsumerCustomers,
+		RefundBridge:              StripeRefundBridge(),
 	}, nil
 }
 
@@ -256,8 +266,8 @@ func isCiphertextAtPlaintextSeam(v string) bool {
 // It reports (false, nil) honestly. A refusal returns the class-only
 // error for the caller to log — the service is left on its fail-closed
 // defaults, never a fabricated success. Only a succeeded construction
-// sets svc.Payment, svc.Subscriptions and the ordinary SaaS
-// OrdinarySaaSPlanConfirm binding.
+// sets svc.Payment, svc.Subscriptions, svc.ConsumerCustomers and the
+// ordinary SaaS OrdinarySaaSPlanConfirm binding.
 func wireStripeJourney(ctx context.Context, svc *journey.Service, req *StripeWireRequest) (bool, error) {
 	if svc == nil {
 		return false, errors.New("stripe wiring: journey service absent at the composition seam")
@@ -275,6 +285,7 @@ func wireStripeJourney(ctx context.Context, svc *journey.Service, req *StripeWir
 	}
 	svc.Payment = wired.PlatformCredentialing
 	svc.Subscriptions = wired.PlatformSubscriptions
+	svc.ConsumerCustomers = wired.PlatformConsumerCustomers
 	svc.PlanConfirm = journey.OrdinarySaaSPlanConfirm{
 		Tenants:       svc.Tenants,
 		Subscriptions: wired.PlatformSubscriptions,

@@ -18,14 +18,16 @@ import (
 	"sync"
 
 	"github.com/csprng/core/internal/payments"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // consumerPaymentPort is the narrow credentialing surface the C-side card
-// collection path needs. payments.CredentialingPort satisfies it; the fake
-// below is the no-infra adapter used by tests. Neither side carries money
+// collection path needs for its two non-customer methods. Customer identity
+// lives on the separate payments.ConsumerCustomerPort (TKT-402); the fake
+// below implements both seams in no-infra mode. Neither side carries money
 // movement — no authorize, capture or refund verb exists on this seam.
 type consumerPaymentPort interface {
-	GetOrCreateCustomer(ctx context.Context, req payments.GetOrCreateCustomerRequest) (payments.GetOrCreateCustomerResult, error)
 	CreateSetupIntent(ctx context.Context, req payments.CreateSetupIntentRequest) (payments.CreateSetupIntentResult, error)
 	SavePaymentMethod(ctx context.Context, req payments.SavePaymentMethodRequest) (payments.SavePaymentMethodResult, error)
 }
@@ -96,7 +98,18 @@ type fakeConsumerPaymentPort struct {
 	intents       map[string]payments.CreateSetupIntentResult
 	setupRequests []payments.CreateSetupIntentRequest
 	saved         []payments.SavePaymentMethodRequest
+	customerCalls []consumerCustomerCall
 }
+
+// consumerCustomerCall records both server-derived anchors carried by one
+// customer resolution. No PAN or client value is ever stored.
+type consumerCustomerCall struct {
+	ConsumerID string
+	TenantID   string
+	Key        string
+}
+
+var _ payments.ConsumerCustomerPort = (*fakeConsumerPaymentPort)(nil)
 
 func newFakeConsumerPaymentPort() *fakeConsumerPaymentPort {
 	return &fakeConsumerPaymentPort{
@@ -105,22 +118,42 @@ func newFakeConsumerPaymentPort() *fakeConsumerPaymentPort {
 	}
 }
 
-func (f *fakeConsumerPaymentPort) GetOrCreateCustomer(_ context.Context, req payments.GetOrCreateCustomerRequest) (payments.GetOrCreateCustomerResult, error) {
-	if err := payments.RejectPAN(req.TenantID, req.IdempotencyKey); err != nil {
-		return payments.GetOrCreateCustomerResult{}, err
+// EnsureConsumerCustomer mirrors the live consumer port's decision shape
+// with in-memory state: both ids are PAN-asserted and non-empty, one ref is
+// minted per consumer, and both anchors are recorded for hermetic assertion.
+// The legacy map key keeps the older fake-mode reader working without
+// carrying a consumer value into any tenant metadata field.
+func (f *fakeConsumerPaymentPort) EnsureConsumerCustomer(_ context.Context, consumerID, tenantID, idempotencyKey string) (payments.ConsumerCustomerResult, error) {
+	if err := payments.RejectPAN(consumerID, tenantID, idempotencyKey); err != nil {
+		return payments.ConsumerCustomerResult{}, err
 	}
-	anchor := strings.TrimSpace(req.TenantID)
-	if anchor == "" {
-		return payments.GetOrCreateCustomerResult{}, errors.New("consumer payment: empty customer anchor")
+	consumer := strings.TrimSpace(consumerID)
+	if consumer == "" || strings.TrimSpace(tenantID) == "" || strings.TrimSpace(idempotencyKey) == "" {
+		return payments.ConsumerCustomerResult{}, errors.New("consumer payment: customer needs both anchors and a key")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if ref, ok := f.customers[anchor]; ok {
-		return payments.GetOrCreateCustomerResult{CustomerRef: ref}, nil
+	ref, ok := f.customers[consumer]
+	if !ok {
+		ref = fmt.Sprintf("cus_fake_%08x", stableAnchor(consumer+"|"+strings.TrimSpace(tenantID)))
+		f.customers[consumer] = ref
 	}
-	ref := fmt.Sprintf("cus_fake_%08x", stableAnchor(anchor))
-	f.customers[anchor] = ref
-	return payments.GetOrCreateCustomerResult{CustomerRef: ref}, nil
+	f.customerCalls = append(f.customerCalls, consumerCustomerCall{
+		ConsumerID: consumerID, TenantID: tenantID, Key: idempotencyKey,
+	})
+	return payments.ConsumerCustomerResult{CustomerRef: ref}, nil
+}
+
+// failClosedConsumerCustomerPort is the honest backend-absent posture when
+// no consumer customer port was supplied at composition. It never fabricates
+// a customer; the handler's existing outage exit maps its Unavailable status
+// to the same closed cause class as any other downstream failure.
+type failClosedConsumerCustomerPort struct{}
+
+var _ payments.ConsumerCustomerPort = failClosedConsumerCustomerPort{}
+
+func (failClosedConsumerCustomerPort) EnsureConsumerCustomer(context.Context, string, string, string) (payments.ConsumerCustomerResult, error) {
+	return payments.ConsumerCustomerResult{}, status.Error(codes.Unavailable, "consumer payment: customer port not wired")
 }
 
 func (f *fakeConsumerPaymentPort) CreateSetupIntent(_ context.Context, req payments.CreateSetupIntentRequest) (payments.CreateSetupIntentResult, error) {
