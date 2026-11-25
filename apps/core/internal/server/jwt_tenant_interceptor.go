@@ -208,6 +208,10 @@ func NewAvailabilityBookingSearchEnforcedMethodSet() map[string]struct{} {
 		// sibling reads — deliberately NOT the anonymous slug branch.
 		providerv1.ProviderJourneyService_GetProviderProfile_FullMethodName:  {},
 		providerv1.ProviderJourneyService_SaveProviderProfile_FullMethodName: {},
+		// TKT-156f: the dev-only consumer payment-simulation RPC reads
+		// tenant and consumer from the validated claims this interceptor
+		// injects. ApplyPaymentSignal stays deliberately OUT (D9a(b)).
+		bookingv1.BookingJourneyService_SimulateBookingPayment_FullMethodName: {},
 	}
 }
 

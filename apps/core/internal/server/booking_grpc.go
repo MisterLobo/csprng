@@ -93,6 +93,13 @@ type BookingGRPCServer struct {
 	// in booking_payment_advance.go and is called only by the dev selector.
 	timerADelay time.Duration
 	timerBDelay time.Duration
+
+	// advance is the dev-only booking-payment orchestrator (TKT-156f). It is
+	// nil in production: the composition-root selector fails closed, so
+	// SimulateBookingPayment answers Unavailable even if the env gate is
+	// bypassed. Kept in its own alignment group so gofmt leaves the field
+	// declaration byte-exact.
+	advance *noopBookingAdvance
 }
 
 // NewBookingGRPCServer constructs a new gRPC adapter for the booking journey

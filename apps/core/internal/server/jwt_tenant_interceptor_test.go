@@ -433,8 +433,9 @@ func TestEnforcedSetCoversEachService(t *testing.T) {
 	// from the enforced set — it is anonymous and takes the
 	// x-tenant-id branch instead. TKT-331j then added the two
 	// authenticated wave-2 profile RPCs (Get/SaveProviderProfile),
-	// and TKT-307c added the two C-side consumer payment RPCs.
-	require.Len(t, set, 22)
+	// and TKT-307c added the two C-side consumer payment RPCs. TKT-156f
+	// adds the dev-only SimulateBookingPayment consumer RPC (23 total).
+	require.Len(t, set, 23)
 
 	mustContain := []string{
 		availv1.AvailabilityService_QuerySlots_FullMethodName,

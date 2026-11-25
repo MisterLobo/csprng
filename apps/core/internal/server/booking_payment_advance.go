@@ -82,6 +82,18 @@ func (s *BookingGRPCServer) SetTimerOverride(a, b time.Duration) {
 	s.timerBDelay = b
 }
 
+// SetBookingPaymentAdvance installs the dev-only advance orchestrator on the
+// gRPC server (TKT-156f). Declared here — next to the selector that builds it
+// and like SetTimerOverride — so production composition is the only caller.
+// A nil s or a nil adapter is a no-op; the handler still fails closed on a nil
+// carrier even if the environment gate is bypassed.
+func (s *BookingGRPCServer) SetBookingPaymentAdvance(a *noopBookingAdvance) {
+	if s == nil {
+		return
+	}
+	s.advance = a
+}
+
 // SimulatedEffect is one in-memory settlement effect of a dev advance.
 // Kind is one of the five closed R6 kinds; Side is "provider" or "consumer".
 type SimulatedEffect struct {

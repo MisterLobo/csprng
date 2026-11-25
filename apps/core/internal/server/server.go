@@ -1844,8 +1844,16 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		// override) and requires CSPRNG_BOOKING_PAYMENT_NOOP=1 elsewhere.
 		// In prod the refusal is expected and silent; outside prod a missing
 		// opt-in or signing key is reported without blocking the server.
-		if _, err := selectBookingPaymentAdvance(bookingSrv, bookingStore, deps.WorkflowClient); err != nil && !isProdBookingPaymentEnv() {
+		adv, err := selectBookingPaymentAdvance(bookingSrv, bookingStore, deps.WorkflowClient)
+		if err != nil && !isProdBookingPaymentEnv() {
 			log.Warn("server: dev booking payment advance not wired; money path stays unchanged", zap.Error(err))
+		}
+		// TKT-156f: install the advance carrier only outside prod. In prod
+		// the selector fails closed and returns a nil adapter, so the field
+		// stays nil and the handler answers Unavailable even if the env
+		// gate is bypassed.
+		if !isProdBookingPaymentEnv() && adv != nil {
+			bookingSrv.SetBookingPaymentAdvance(adv)
 		}
 		bookingv1.RegisterBookingJourneyServiceServer(grpcServer, bookingSrv)
 		log.Info("server: booking journey service registered with Temporal workflow client")

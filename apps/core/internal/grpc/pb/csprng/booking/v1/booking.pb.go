@@ -851,6 +851,100 @@ func (x *ApplyPaymentSignalResponse) GetDuplicate() bool {
 	return false
 }
 
+// SimulateBookingPaymentRequest carries ONLY the opaque booking id (TKT-156f
+// R6). No amount, currency, status, event id, role, consumer id, tenant id,
+// user id, kid or caller field: the tenant, consumer and money all come from
+// validated JWT claims and the server-side row, never the request.
+type SimulateBookingPaymentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BookingId     string                 `protobuf:"bytes,1,opt,name=booking_id,json=bookingId,proto3" json:"booking_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SimulateBookingPaymentRequest) Reset() {
+	*x = SimulateBookingPaymentRequest{}
+	mi := &file_csprng_booking_v1_booking_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SimulateBookingPaymentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SimulateBookingPaymentRequest) ProtoMessage() {}
+
+func (x *SimulateBookingPaymentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_booking_v1_booking_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SimulateBookingPaymentRequest.ProtoReflect.Descriptor instead.
+func (*SimulateBookingPaymentRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_booking_v1_booking_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *SimulateBookingPaymentRequest) GetBookingId() string {
+	if x != nil {
+		return x.BookingId
+	}
+	return ""
+}
+
+// SimulateBookingPaymentResponse projects the advanced booking.View into the
+// same BookingView shape ApplyPaymentSignalResponse carries (TKT-156f R1).
+type SimulateBookingPaymentResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Booking       *BookingView           `protobuf:"bytes,1,opt,name=booking,proto3" json:"booking,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SimulateBookingPaymentResponse) Reset() {
+	*x = SimulateBookingPaymentResponse{}
+	mi := &file_csprng_booking_v1_booking_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SimulateBookingPaymentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SimulateBookingPaymentResponse) ProtoMessage() {}
+
+func (x *SimulateBookingPaymentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_booking_v1_booking_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SimulateBookingPaymentResponse.ProtoReflect.Descriptor instead.
+func (*SimulateBookingPaymentResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_booking_v1_booking_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *SimulateBookingPaymentResponse) GetBooking() *BookingView {
+	if x != nil {
+		return x.Booking
+	}
+	return nil
+}
+
 // ListBookingsRequest carries only cursor + page_size (TKT-307a). No
 // tenant/consumer field: scope is resolved server-side from the JWT claim
 // (D25/D18b precedent). Empty cursor reads from the head.
@@ -864,7 +958,7 @@ type ListBookingsRequest struct {
 
 func (x *ListBookingsRequest) Reset() {
 	*x = ListBookingsRequest{}
-	mi := &file_csprng_booking_v1_booking_proto_msgTypes[13]
+	mi := &file_csprng_booking_v1_booking_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -876,7 +970,7 @@ func (x *ListBookingsRequest) String() string {
 func (*ListBookingsRequest) ProtoMessage() {}
 
 func (x *ListBookingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_csprng_booking_v1_booking_proto_msgTypes[13]
+	mi := &file_csprng_booking_v1_booking_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -889,7 +983,7 @@ func (x *ListBookingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBookingsRequest.ProtoReflect.Descriptor instead.
 func (*ListBookingsRequest) Descriptor() ([]byte, []int) {
-	return file_csprng_booking_v1_booking_proto_rawDescGZIP(), []int{13}
+	return file_csprng_booking_v1_booking_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ListBookingsRequest) GetCursor() string {
@@ -919,7 +1013,7 @@ type ListBookingsResponse struct {
 
 func (x *ListBookingsResponse) Reset() {
 	*x = ListBookingsResponse{}
-	mi := &file_csprng_booking_v1_booking_proto_msgTypes[14]
+	mi := &file_csprng_booking_v1_booking_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -931,7 +1025,7 @@ func (x *ListBookingsResponse) String() string {
 func (*ListBookingsResponse) ProtoMessage() {}
 
 func (x *ListBookingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_csprng_booking_v1_booking_proto_msgTypes[14]
+	mi := &file_csprng_booking_v1_booking_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -944,7 +1038,7 @@ func (x *ListBookingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBookingsResponse.ProtoReflect.Descriptor instead.
 func (*ListBookingsResponse) Descriptor() ([]byte, []int) {
-	return file_csprng_booking_v1_booking_proto_rawDescGZIP(), []int{14}
+	return file_csprng_booking_v1_booking_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ListBookingsResponse) GetBookings() []*BookingView {
@@ -997,7 +1091,7 @@ type BookingView struct {
 
 func (x *BookingView) Reset() {
 	*x = BookingView{}
-	mi := &file_csprng_booking_v1_booking_proto_msgTypes[15]
+	mi := &file_csprng_booking_v1_booking_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1009,7 +1103,7 @@ func (x *BookingView) String() string {
 func (*BookingView) ProtoMessage() {}
 
 func (x *BookingView) ProtoReflect() protoreflect.Message {
-	mi := &file_csprng_booking_v1_booking_proto_msgTypes[15]
+	mi := &file_csprng_booking_v1_booking_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1022,7 +1116,7 @@ func (x *BookingView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BookingView.ProtoReflect.Descriptor instead.
 func (*BookingView) Descriptor() ([]byte, []int) {
-	return file_csprng_booking_v1_booking_proto_rawDescGZIP(), []int{15}
+	return file_csprng_booking_v1_booking_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *BookingView) GetId() string {
@@ -1134,7 +1228,7 @@ type TransitionResponse struct {
 
 func (x *TransitionResponse) Reset() {
 	*x = TransitionResponse{}
-	mi := &file_csprng_booking_v1_booking_proto_msgTypes[16]
+	mi := &file_csprng_booking_v1_booking_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1146,7 +1240,7 @@ func (x *TransitionResponse) String() string {
 func (*TransitionResponse) ProtoMessage() {}
 
 func (x *TransitionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_csprng_booking_v1_booking_proto_msgTypes[16]
+	mi := &file_csprng_booking_v1_booking_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1159,7 +1253,7 @@ func (x *TransitionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransitionResponse.ProtoReflect.Descriptor instead.
 func (*TransitionResponse) Descriptor() ([]byte, []int) {
-	return file_csprng_booking_v1_booking_proto_rawDescGZIP(), []int{16}
+	return file_csprng_booking_v1_booking_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *TransitionResponse) GetBooking() *BookingView {
@@ -1267,7 +1361,12 @@ const file_csprng_booking_v1_booking_proto_rawDesc = "" +
 	"\x1aApplyPaymentSignalResponse\x128\n" +
 	"\abooking\x18\x01 \x01(\v2\x1e.csprng.booking.v1.BookingViewR\abooking\x12\x18\n" +
 	"\aapplied\x18\x02 \x01(\bR\aapplied\x12\x1c\n" +
-	"\tduplicate\x18\x03 \x01(\bR\tduplicate\"J\n" +
+	"\tduplicate\x18\x03 \x01(\bR\tduplicate\">\n" +
+	"\x1dSimulateBookingPaymentRequest\x12\x1d\n" +
+	"\n" +
+	"booking_id\x18\x01 \x01(\tR\tbookingId\"Z\n" +
+	"\x1eSimulateBookingPaymentResponse\x128\n" +
+	"\abooking\x18\x01 \x01(\v2\x1e.csprng.booking.v1.BookingViewR\abooking\"J\n" +
 	"\x13ListBookingsRequest\x12\x16\n" +
 	"\x06cursor\x18\x01 \x01(\tR\x06cursor\x12\x1b\n" +
 	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\"s\n" +
@@ -1313,7 +1412,7 @@ const file_csprng_booking_v1_booking_proto_rawDesc = "" +
 	"\x18BOOKING_STATUS_CANCELLED\x10\x05\x12\x1b\n" +
 	"\x17BOOKING_STATUS_RELEASED\x10\x06\x12\x1c\n" +
 	"\x18BOOKING_STATUS_COMPLETED\x10\a\x12\x1a\n" +
-	"\x16BOOKING_STATUS_NO_SHOW\x10\b2\xd9\x05\n" +
+	"\x16BOOKING_STATUS_NO_SHOW\x10\b2\xd8\x06\n" +
 	"\x15BookingJourneyService\x12b\n" +
 	"\rCreateBooking\x12'.csprng.booking.v1.CreateBookingRequest\x1a(.csprng.booking.v1.CreateBookingResponse\x12Y\n" +
 	"\n" +
@@ -1322,7 +1421,8 @@ const file_csprng_booking_v1_booking_proto_rawDesc = "" +
 	"\x0eConfirmBooking\x12(.csprng.booking.v1.ConfirmBookingRequest\x1a).csprng.booking.v1.ConfirmBookingResponse\x12b\n" +
 	"\rRejectBooking\x12'.csprng.booking.v1.RejectBookingRequest\x1a(.csprng.booking.v1.RejectBookingResponse\x12b\n" +
 	"\rCancelBooking\x12'.csprng.booking.v1.CancelBookingRequest\x1a(.csprng.booking.v1.CancelBookingResponse\x12q\n" +
-	"\x12ApplyPaymentSignal\x12,.csprng.booking.v1.ApplyPaymentSignalRequest\x1a-.csprng.booking.v1.ApplyPaymentSignalResponseB\xd0\x01\n" +
+	"\x12ApplyPaymentSignal\x12,.csprng.booking.v1.ApplyPaymentSignalRequest\x1a-.csprng.booking.v1.ApplyPaymentSignalResponse\x12}\n" +
+	"\x16SimulateBookingPayment\x120.csprng.booking.v1.SimulateBookingPaymentRequest\x1a1.csprng.booking.v1.SimulateBookingPaymentResponseB\xd0\x01\n" +
 	"\x15com.csprng.booking.v1B\fBookingProtoP\x01ZCgithub.com/csprng/core/internal/grpc/pb/csprng/booking/v1;bookingv1\xa2\x02\x03CBX\xaa\x02\x11Csprng.Booking.V1\xca\x02\x11Csprng\\Booking\\V1\xe2\x02\x1dCsprng\\Booking\\V1\\GPBMetadata\xea\x02\x13Csprng::Booking::V1b\x06proto3"
 
 var (
@@ -1338,58 +1438,63 @@ func file_csprng_booking_v1_booking_proto_rawDescGZIP() []byte {
 }
 
 var file_csprng_booking_v1_booking_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_csprng_booking_v1_booking_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_csprng_booking_v1_booking_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_csprng_booking_v1_booking_proto_goTypes = []any{
-	(BookingStatus)(0),                 // 0: csprng.booking.v1.BookingStatus
-	(*CreateBookingRequest)(nil),       // 1: csprng.booking.v1.CreateBookingRequest
-	(*BookingEnvelope)(nil),            // 2: csprng.booking.v1.BookingEnvelope
-	(*GetBookingRequest)(nil),          // 3: csprng.booking.v1.GetBookingRequest
-	(*GetBookingResponse)(nil),         // 4: csprng.booking.v1.GetBookingResponse
-	(*ConfirmBookingRequest)(nil),      // 5: csprng.booking.v1.ConfirmBookingRequest
-	(*CreateBookingResponse)(nil),      // 6: csprng.booking.v1.CreateBookingResponse
-	(*ConfirmBookingResponse)(nil),     // 7: csprng.booking.v1.ConfirmBookingResponse
-	(*RejectBookingRequest)(nil),       // 8: csprng.booking.v1.RejectBookingRequest
-	(*RejectBookingResponse)(nil),      // 9: csprng.booking.v1.RejectBookingResponse
-	(*CancelBookingRequest)(nil),       // 10: csprng.booking.v1.CancelBookingRequest
-	(*CancelBookingResponse)(nil),      // 11: csprng.booking.v1.CancelBookingResponse
-	(*ApplyPaymentSignalRequest)(nil),  // 12: csprng.booking.v1.ApplyPaymentSignalRequest
-	(*ApplyPaymentSignalResponse)(nil), // 13: csprng.booking.v1.ApplyPaymentSignalResponse
-	(*ListBookingsRequest)(nil),        // 14: csprng.booking.v1.ListBookingsRequest
-	(*ListBookingsResponse)(nil),       // 15: csprng.booking.v1.ListBookingsResponse
-	(*BookingView)(nil),                // 16: csprng.booking.v1.BookingView
-	(*TransitionResponse)(nil),         // 17: csprng.booking.v1.TransitionResponse
+	(BookingStatus)(0),                     // 0: csprng.booking.v1.BookingStatus
+	(*CreateBookingRequest)(nil),           // 1: csprng.booking.v1.CreateBookingRequest
+	(*BookingEnvelope)(nil),                // 2: csprng.booking.v1.BookingEnvelope
+	(*GetBookingRequest)(nil),              // 3: csprng.booking.v1.GetBookingRequest
+	(*GetBookingResponse)(nil),             // 4: csprng.booking.v1.GetBookingResponse
+	(*ConfirmBookingRequest)(nil),          // 5: csprng.booking.v1.ConfirmBookingRequest
+	(*CreateBookingResponse)(nil),          // 6: csprng.booking.v1.CreateBookingResponse
+	(*ConfirmBookingResponse)(nil),         // 7: csprng.booking.v1.ConfirmBookingResponse
+	(*RejectBookingRequest)(nil),           // 8: csprng.booking.v1.RejectBookingRequest
+	(*RejectBookingResponse)(nil),          // 9: csprng.booking.v1.RejectBookingResponse
+	(*CancelBookingRequest)(nil),           // 10: csprng.booking.v1.CancelBookingRequest
+	(*CancelBookingResponse)(nil),          // 11: csprng.booking.v1.CancelBookingResponse
+	(*ApplyPaymentSignalRequest)(nil),      // 12: csprng.booking.v1.ApplyPaymentSignalRequest
+	(*ApplyPaymentSignalResponse)(nil),     // 13: csprng.booking.v1.ApplyPaymentSignalResponse
+	(*SimulateBookingPaymentRequest)(nil),  // 14: csprng.booking.v1.SimulateBookingPaymentRequest
+	(*SimulateBookingPaymentResponse)(nil), // 15: csprng.booking.v1.SimulateBookingPaymentResponse
+	(*ListBookingsRequest)(nil),            // 16: csprng.booking.v1.ListBookingsRequest
+	(*ListBookingsResponse)(nil),           // 17: csprng.booking.v1.ListBookingsResponse
+	(*BookingView)(nil),                    // 18: csprng.booking.v1.BookingView
+	(*TransitionResponse)(nil),             // 19: csprng.booking.v1.TransitionResponse
 }
 var file_csprng_booking_v1_booking_proto_depIdxs = []int32{
 	2,  // 0: csprng.booking.v1.CreateBookingRequest.booking_envelope:type_name -> csprng.booking.v1.BookingEnvelope
-	16, // 1: csprng.booking.v1.GetBookingResponse.booking:type_name -> csprng.booking.v1.BookingView
-	17, // 2: csprng.booking.v1.CreateBookingResponse.transition:type_name -> csprng.booking.v1.TransitionResponse
-	17, // 3: csprng.booking.v1.ConfirmBookingResponse.transition:type_name -> csprng.booking.v1.TransitionResponse
-	17, // 4: csprng.booking.v1.RejectBookingResponse.transition:type_name -> csprng.booking.v1.TransitionResponse
-	17, // 5: csprng.booking.v1.CancelBookingResponse.transition:type_name -> csprng.booking.v1.TransitionResponse
-	16, // 6: csprng.booking.v1.ApplyPaymentSignalResponse.booking:type_name -> csprng.booking.v1.BookingView
-	16, // 7: csprng.booking.v1.ListBookingsResponse.bookings:type_name -> csprng.booking.v1.BookingView
-	0,  // 8: csprng.booking.v1.BookingView.status:type_name -> csprng.booking.v1.BookingStatus
-	2,  // 9: csprng.booking.v1.BookingView.booking_envelope:type_name -> csprng.booking.v1.BookingEnvelope
-	16, // 10: csprng.booking.v1.TransitionResponse.booking:type_name -> csprng.booking.v1.BookingView
-	1,  // 11: csprng.booking.v1.BookingJourneyService.CreateBooking:input_type -> csprng.booking.v1.CreateBookingRequest
-	3,  // 12: csprng.booking.v1.BookingJourneyService.GetBooking:input_type -> csprng.booking.v1.GetBookingRequest
-	14, // 13: csprng.booking.v1.BookingJourneyService.ListBookings:input_type -> csprng.booking.v1.ListBookingsRequest
-	5,  // 14: csprng.booking.v1.BookingJourneyService.ConfirmBooking:input_type -> csprng.booking.v1.ConfirmBookingRequest
-	8,  // 15: csprng.booking.v1.BookingJourneyService.RejectBooking:input_type -> csprng.booking.v1.RejectBookingRequest
-	10, // 16: csprng.booking.v1.BookingJourneyService.CancelBooking:input_type -> csprng.booking.v1.CancelBookingRequest
-	12, // 17: csprng.booking.v1.BookingJourneyService.ApplyPaymentSignal:input_type -> csprng.booking.v1.ApplyPaymentSignalRequest
-	6,  // 18: csprng.booking.v1.BookingJourneyService.CreateBooking:output_type -> csprng.booking.v1.CreateBookingResponse
-	4,  // 19: csprng.booking.v1.BookingJourneyService.GetBooking:output_type -> csprng.booking.v1.GetBookingResponse
-	15, // 20: csprng.booking.v1.BookingJourneyService.ListBookings:output_type -> csprng.booking.v1.ListBookingsResponse
-	7,  // 21: csprng.booking.v1.BookingJourneyService.ConfirmBooking:output_type -> csprng.booking.v1.ConfirmBookingResponse
-	9,  // 22: csprng.booking.v1.BookingJourneyService.RejectBooking:output_type -> csprng.booking.v1.RejectBookingResponse
-	11, // 23: csprng.booking.v1.BookingJourneyService.CancelBooking:output_type -> csprng.booking.v1.CancelBookingResponse
-	13, // 24: csprng.booking.v1.BookingJourneyService.ApplyPaymentSignal:output_type -> csprng.booking.v1.ApplyPaymentSignalResponse
-	18, // [18:25] is the sub-list for method output_type
-	11, // [11:18] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	18, // 1: csprng.booking.v1.GetBookingResponse.booking:type_name -> csprng.booking.v1.BookingView
+	19, // 2: csprng.booking.v1.CreateBookingResponse.transition:type_name -> csprng.booking.v1.TransitionResponse
+	19, // 3: csprng.booking.v1.ConfirmBookingResponse.transition:type_name -> csprng.booking.v1.TransitionResponse
+	19, // 4: csprng.booking.v1.RejectBookingResponse.transition:type_name -> csprng.booking.v1.TransitionResponse
+	19, // 5: csprng.booking.v1.CancelBookingResponse.transition:type_name -> csprng.booking.v1.TransitionResponse
+	18, // 6: csprng.booking.v1.ApplyPaymentSignalResponse.booking:type_name -> csprng.booking.v1.BookingView
+	18, // 7: csprng.booking.v1.SimulateBookingPaymentResponse.booking:type_name -> csprng.booking.v1.BookingView
+	18, // 8: csprng.booking.v1.ListBookingsResponse.bookings:type_name -> csprng.booking.v1.BookingView
+	0,  // 9: csprng.booking.v1.BookingView.status:type_name -> csprng.booking.v1.BookingStatus
+	2,  // 10: csprng.booking.v1.BookingView.booking_envelope:type_name -> csprng.booking.v1.BookingEnvelope
+	18, // 11: csprng.booking.v1.TransitionResponse.booking:type_name -> csprng.booking.v1.BookingView
+	1,  // 12: csprng.booking.v1.BookingJourneyService.CreateBooking:input_type -> csprng.booking.v1.CreateBookingRequest
+	3,  // 13: csprng.booking.v1.BookingJourneyService.GetBooking:input_type -> csprng.booking.v1.GetBookingRequest
+	16, // 14: csprng.booking.v1.BookingJourneyService.ListBookings:input_type -> csprng.booking.v1.ListBookingsRequest
+	5,  // 15: csprng.booking.v1.BookingJourneyService.ConfirmBooking:input_type -> csprng.booking.v1.ConfirmBookingRequest
+	8,  // 16: csprng.booking.v1.BookingJourneyService.RejectBooking:input_type -> csprng.booking.v1.RejectBookingRequest
+	10, // 17: csprng.booking.v1.BookingJourneyService.CancelBooking:input_type -> csprng.booking.v1.CancelBookingRequest
+	12, // 18: csprng.booking.v1.BookingJourneyService.ApplyPaymentSignal:input_type -> csprng.booking.v1.ApplyPaymentSignalRequest
+	14, // 19: csprng.booking.v1.BookingJourneyService.SimulateBookingPayment:input_type -> csprng.booking.v1.SimulateBookingPaymentRequest
+	6,  // 20: csprng.booking.v1.BookingJourneyService.CreateBooking:output_type -> csprng.booking.v1.CreateBookingResponse
+	4,  // 21: csprng.booking.v1.BookingJourneyService.GetBooking:output_type -> csprng.booking.v1.GetBookingResponse
+	17, // 22: csprng.booking.v1.BookingJourneyService.ListBookings:output_type -> csprng.booking.v1.ListBookingsResponse
+	7,  // 23: csprng.booking.v1.BookingJourneyService.ConfirmBooking:output_type -> csprng.booking.v1.ConfirmBookingResponse
+	9,  // 24: csprng.booking.v1.BookingJourneyService.RejectBooking:output_type -> csprng.booking.v1.RejectBookingResponse
+	11, // 25: csprng.booking.v1.BookingJourneyService.CancelBooking:output_type -> csprng.booking.v1.CancelBookingResponse
+	13, // 26: csprng.booking.v1.BookingJourneyService.ApplyPaymentSignal:output_type -> csprng.booking.v1.ApplyPaymentSignalResponse
+	15, // 27: csprng.booking.v1.BookingJourneyService.SimulateBookingPayment:output_type -> csprng.booking.v1.SimulateBookingPaymentResponse
+	20, // [20:28] is the sub-list for method output_type
+	12, // [12:20] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_csprng_booking_v1_booking_proto_init() }
@@ -1399,14 +1504,14 @@ func file_csprng_booking_v1_booking_proto_init() {
 	}
 	file_csprng_booking_v1_booking_proto_msgTypes[0].OneofWrappers = []any{}
 	file_csprng_booking_v1_booking_proto_msgTypes[1].OneofWrappers = []any{}
-	file_csprng_booking_v1_booking_proto_msgTypes[15].OneofWrappers = []any{}
+	file_csprng_booking_v1_booking_proto_msgTypes[17].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_csprng_booking_v1_booking_proto_rawDesc), len(file_csprng_booking_v1_booking_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   17,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

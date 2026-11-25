@@ -19,13 +19,14 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	BookingJourneyService_CreateBooking_FullMethodName      = "/csprng.booking.v1.BookingJourneyService/CreateBooking"
-	BookingJourneyService_GetBooking_FullMethodName         = "/csprng.booking.v1.BookingJourneyService/GetBooking"
-	BookingJourneyService_ListBookings_FullMethodName       = "/csprng.booking.v1.BookingJourneyService/ListBookings"
-	BookingJourneyService_ConfirmBooking_FullMethodName     = "/csprng.booking.v1.BookingJourneyService/ConfirmBooking"
-	BookingJourneyService_RejectBooking_FullMethodName      = "/csprng.booking.v1.BookingJourneyService/RejectBooking"
-	BookingJourneyService_CancelBooking_FullMethodName      = "/csprng.booking.v1.BookingJourneyService/CancelBooking"
-	BookingJourneyService_ApplyPaymentSignal_FullMethodName = "/csprng.booking.v1.BookingJourneyService/ApplyPaymentSignal"
+	BookingJourneyService_CreateBooking_FullMethodName          = "/csprng.booking.v1.BookingJourneyService/CreateBooking"
+	BookingJourneyService_GetBooking_FullMethodName             = "/csprng.booking.v1.BookingJourneyService/GetBooking"
+	BookingJourneyService_ListBookings_FullMethodName           = "/csprng.booking.v1.BookingJourneyService/ListBookings"
+	BookingJourneyService_ConfirmBooking_FullMethodName         = "/csprng.booking.v1.BookingJourneyService/ConfirmBooking"
+	BookingJourneyService_RejectBooking_FullMethodName          = "/csprng.booking.v1.BookingJourneyService/RejectBooking"
+	BookingJourneyService_CancelBooking_FullMethodName          = "/csprng.booking.v1.BookingJourneyService/CancelBooking"
+	BookingJourneyService_ApplyPaymentSignal_FullMethodName     = "/csprng.booking.v1.BookingJourneyService/ApplyPaymentSignal"
+	BookingJourneyService_SimulateBookingPayment_FullMethodName = "/csprng.booking.v1.BookingJourneyService/SimulateBookingPayment"
 )
 
 // BookingJourneyServiceClient is the client API for BookingJourneyService service.
@@ -59,6 +60,11 @@ type BookingJourneyServiceClient interface {
 	// Apply a payment signal (signature + raw body). Credential-authenticated
 	// only; OUT of the JWT-claims interceptor's enforced set (D10/D10b/D9a(b)).
 	ApplyPaymentSignal(ctx context.Context, in *ApplyPaymentSignalRequest, opts ...grpc.CallOption) (*ApplyPaymentSignalResponse, error)
+	// Dev-only consumer payment simulation (TKT-156f). Advances one of the
+	// consumer's own PENDING bookings through the noop advance seam. In the
+	// JWT-claims enforced set; refused in production at the handler and the
+	// wiring seam. No Stripe call occurs.
+	SimulateBookingPayment(ctx context.Context, in *SimulateBookingPaymentRequest, opts ...grpc.CallOption) (*SimulateBookingPaymentResponse, error)
 }
 
 type bookingJourneyServiceClient struct {
@@ -139,6 +145,16 @@ func (c *bookingJourneyServiceClient) ApplyPaymentSignal(ctx context.Context, in
 	return out, nil
 }
 
+func (c *bookingJourneyServiceClient) SimulateBookingPayment(ctx context.Context, in *SimulateBookingPaymentRequest, opts ...grpc.CallOption) (*SimulateBookingPaymentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SimulateBookingPaymentResponse)
+	err := c.cc.Invoke(ctx, BookingJourneyService_SimulateBookingPayment_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // BookingJourneyServiceServer is the server API for BookingJourneyService service.
 // All implementations must embed UnimplementedBookingJourneyServiceServer
 // for forward compatibility.
@@ -170,6 +186,11 @@ type BookingJourneyServiceServer interface {
 	// Apply a payment signal (signature + raw body). Credential-authenticated
 	// only; OUT of the JWT-claims interceptor's enforced set (D10/D10b/D9a(b)).
 	ApplyPaymentSignal(context.Context, *ApplyPaymentSignalRequest) (*ApplyPaymentSignalResponse, error)
+	// Dev-only consumer payment simulation (TKT-156f). Advances one of the
+	// consumer's own PENDING bookings through the noop advance seam. In the
+	// JWT-claims enforced set; refused in production at the handler and the
+	// wiring seam. No Stripe call occurs.
+	SimulateBookingPayment(context.Context, *SimulateBookingPaymentRequest) (*SimulateBookingPaymentResponse, error)
 	mustEmbedUnimplementedBookingJourneyServiceServer()
 }
 
@@ -200,6 +221,9 @@ func (UnimplementedBookingJourneyServiceServer) CancelBooking(context.Context, *
 }
 func (UnimplementedBookingJourneyServiceServer) ApplyPaymentSignal(context.Context, *ApplyPaymentSignalRequest) (*ApplyPaymentSignalResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ApplyPaymentSignal not implemented")
+}
+func (UnimplementedBookingJourneyServiceServer) SimulateBookingPayment(context.Context, *SimulateBookingPaymentRequest) (*SimulateBookingPaymentResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SimulateBookingPayment not implemented")
 }
 func (UnimplementedBookingJourneyServiceServer) mustEmbedUnimplementedBookingJourneyServiceServer() {}
 func (UnimplementedBookingJourneyServiceServer) testEmbeddedByValue()                               {}
@@ -348,6 +372,24 @@ func _BookingJourneyService_ApplyPaymentSignal_Handler(srv interface{}, ctx cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _BookingJourneyService_SimulateBookingPayment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SimulateBookingPaymentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(BookingJourneyServiceServer).SimulateBookingPayment(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: BookingJourneyService_SimulateBookingPayment_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(BookingJourneyServiceServer).SimulateBookingPayment(ctx, req.(*SimulateBookingPaymentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // BookingJourneyService_ServiceDesc is the grpc.ServiceDesc for BookingJourneyService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -382,6 +424,10 @@ var BookingJourneyService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ApplyPaymentSignal",
 			Handler:    _BookingJourneyService_ApplyPaymentSignal_Handler,
+		},
+		{
+			MethodName: "SimulateBookingPayment",
+			Handler:    _BookingJourneyService_SimulateBookingPayment_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
