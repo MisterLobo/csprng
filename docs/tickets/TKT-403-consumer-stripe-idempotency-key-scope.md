@@ -19,7 +19,7 @@ A consumer checkout's single browser-minted idempotency key is still the only ke
 
 - **R1 — Wire key unchanged.** The proto, HTTP envelope, `Idempotency-Key` header and the caller-minted key value are unchanged; no new field, header or client-side key minting. Supersedes: none.
 - **R2 — Endpoint-scoped derivation.** A closed helper in the consumer server package derives a key per Stripe purpose from the validated caller key (`customer`, `setup_intent`, `save_method`). Derivation is deterministic (same caller key → same derived key for a purpose), distinct across purposes, and the derived key still passes `validPaymentKey`. Supersedes: none.
-- **R3 — All three call sites migrated.** Both consumer RPCs use derived keys for `EnsureConsumerCustomer`, `CreateSetupIntent` and `SavePaymentMethod`; no raw caller key is forwarded directly to any Stripe call. Supersedes: none.
+- **R3 — All four call sites migrated.** Both consumer RPCs use derived keys for `EnsureConsumerCustomer`, `CreateSetupIntent` and `SavePaymentMethod`; no raw caller key is forwarded directly to any Stripe call. Supersedes: none.
 - **R4 — No cross-lane change.** `payments.ConsumerCustomerPort`, `credentialing_port.go`, the tenant/FA/journey path, Stripe metadata, retry/breaker config and all statuses stay byte-identical. Supersedes: none.
 - **R5 — Hermetic proof.** Tests prove distinct keys per endpoint, stability on replay, key-shape bounds, and that the raw key remains the wire value. Supersedes: none.
 - **R6 — Toolchain clean.** `go build ./...`, `go vet ./...` and `gofmt -l` clean for touched paths. Supersedes: none.
@@ -36,7 +36,7 @@ Related: [TKT-402](TKT-402-ambiguous-customer-retry-classification.md) (`done`) 
 ## Scope
 
 - **In scope:**
-  - One derivation helper in `apps/core/internal/server/` and its three call sites in `consumer_payment_grpc.go`.
+  - One derivation helper **in `consumer_payment_grpc.go` itself** and its four call sites in that same file.
   - Hermetic tests in `apps/core/internal/server/`.
   - This ticket's decision log, verification, audit and status/index records.
 - **Out of scope / non-goals:**
@@ -70,19 +70,19 @@ Related: [TKT-402](TKT-402-ambiguous-customer-retry-classification.md) (`done`) 
 
 **Reproduces on:** live 2026-11-25 report at HEAD `1a5e52d1` (after TKT-402 close). Hermetic reproduction is the new fixture in AC3.
 
-**The fix** — not landed; the implementer will add `derivedStripeKey(base, purpose string) string` in the consumer server package with closed purposes `customer`, `setup_intent`, `save_method`, validate each derived key with `validPaymentKey`, and replace the three raw-key forwards at `consumer_payment_grpc.go:225,233,266,275` with derived keys. This fixes the cause — endpoint-scoped idempotency — rather than masking the 400.
+**The fix** — not landed; the implementer will add `derivedStripeKey(base, purpose string) string` in the consumer server package with closed purposes `customer`, `setup_intent`, `save_method`, validate each derived key with `validPaymentKey`, and replace the four raw-key forwards at `consumer_payment_grpc.go:225,233,266,275` with derived keys. This fixes the cause — endpoint-scoped idempotency — rather than masking the 400.
 
 ## Implementation details
 
-- **Helper:** `derivedStripeKey(base, purpose string) string` in `apps/core/internal/server/`; closed purpose constants `consumerKeyPurposeCustomer = "customer"`, `consumerKeyPurposeSetupIntent = "setup_intent"`, `consumerKeyPurposeSaveMethod = "save_method"`; result `base + ":" + purpose`. No hashing, no encoding, no randomness, no new dependency. The `:43` browser key plus suffix is ≤ 56 chars, under `validPaymentKey`'s 200-char bound.
+- **Helper:** `derivedStripeKey(base, purpose string) string` in `apps/core/internal/server/consumer_payment_grpc.go`; closed purpose constants `consumerKeyPurposeCustomer = "customer"`, `consumerKeyPurposeSetupIntent = "setup_intent"`, `consumerKeyPurposeSaveMethod = "save_method"`; result `base + ":" + purpose`. No hashing, no encoding, no randomness, no new dependency. The `:43` browser key plus suffix is ≤ 56 chars, under `validPaymentKey`'s 200-char bound.
 - **Call sites:** `CreatePaymentSetupIntent` uses the `customer` key for `EnsureConsumerCustomer` and the `setup_intent` key for `CreateSetupIntent`; `SavePaymentMethod` uses the `customer` key and the `save_method` key. The caller key itself is validated once per RPC exactly as today.
 - **Replay semantics:** same caller key + same purpose always yields the same Stripe key, so a retried save intent replays on each endpoint independently. Keys minted before this fix are not reused for the derived endpoints; that transition is accepted and recorded in Risks.
 - **Tests:** new `apps/core/internal/server/consumer_payment_idempotency_test.go` with top-level tests `TestConsumerPaymentUsesDistinctStripeIdempotencyKeys` and `TestDerivedStripeKeyIsStableAndBounded`. Hermetic fakes capture the keys actually passed to the customer port and to `CreateSetupIntent`/`SavePaymentMethod`; assert three distinct values, no raw key among them, stability across two calls, and `validPaymentKey` acceptance. No `t.Run`, no network, no DSN, no env var.
-- **Interfaces — boundary:** this ticket owns the helper, the three call sites and the new fixture. The browser key contract, ports, tenant lanes and `coreexit` vocabulary belong to their existing owners and are not edited.
+- **Interfaces — boundary:** this ticket owns the helper, the four call sites and the new fixture. The browser key contract, ports, tenant lanes and `coreexit` vocabulary belong to their existing owners and are not edited.
 
 ## Plan
 
-1. Implementer (after explicit dispatch and a clean two-half pre-flight at one HEAD): add the helper and update the three call sites; add the named hermetic fixture; run local AC bars; commit under `Refs: TKT-403` with explicit pathspecs.
+1. Implementer (after explicit dispatch and a clean two-half pre-flight at one HEAD): add the helper and update the four call sites; add the named hermetic fixture; run local AC bars; commit under `Refs: TKT-403` with explicit pathspecs.
 2. Testing agent: run the scoped server suite with coverage and paste outputs into `## Verification`.
 3. QA agent: run static gates and file `## Audit` rows.
 4. QA gate (owner: testing + QA agents + team lead): run the scoped suite with coverage, run static analysis, and **have the team lead perform the code review** — seven criteria, `A` floor, grade + per-criterion findings in `## Audit`.
@@ -99,10 +99,11 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-11-25 | Derive endpoint-scoped keys inside Core instead of minting more client keys | Stripe scopes idempotency by endpoint, so the client's single logical save intent must remain one key; deriving in Core keeps that contract and makes replay independent per endpoint. The 200-char Core bound leaves ample room for a short suffix. | Three browser keys (rejected: wire change and client rollout); no idempotency on some legs (rejected: loses replay safety); random per-call keys (rejected: breaks replay entirely). |
 | 2026-11-25 | Full A-floor code review regardless of diff size | This changes idempotency keys on a payment wire, an explicitly escalated class, and the production diff exceeds five lines. | Narrow ≤5-line path (rejected: risk escalation overrides line count). |
 | 2026-11-25 | Do not record the live key or dashboard URL from the report | The pasted key is a credential-like request identifier and the URL is machine- and account-specific; the reproduction uses `<KEY>` and the 43-char shape only. | Copying the raw line (rejected: secret/path hygiene and no durable value needed). |
+| 2026-11-25 | Draft promotion pre-flight pass 1: both halves REQUEST-CHANGES, grade **C+** (below B−). Fixes applied by addition; no earlier row rewritten. | Technical and lifecycle lanes agreed on the load-bearing defects: AC1 expected 4 occurrences while the pinned design (one definition + four call sites, all in `consumer_payment_grpc.go`) yields 5, and the `|| echo 0` guard produced `0\n0` so `test` exited 2 — RED-broken. AC2's struct-field regex missed the two positional `EnsureConsumerCustomer` forwards; R1 (wire key unchanged) was traced by no AC; the linked session had no TKT-403 section. Fixes: AC1 now greps the pinned file, expects 5, and normalizes via `awk`; AC12 pins the two positional forwards to zero; AC13 adds a `git diff --name-only` wire guard citing R1; every `three call sites`/`three raw-key forwards` phrasing was corrected to four (the three *endpoints* wording stands); this session section is appended with the verdict. | Rejecting the verdict (rejected: C+ below floor and AC1 unmeetable); leaving the helper file unstated (rejected: a green would depend on an implementer guessing placement); dropping R1 (rejected: the wire key contract is the invariant this fix must preserve). |
 
 ## Acceptance criteria
 
-- [ ] **AC1 — The derivation helper exists (R2).** Pass bar: `cd apps/core && test "$(grep -cF 'derivedStripeKey(' internal/server/consumer_payment_grpc.go 2>/dev/null || echo 0)" -eq 4` → exit 0 once the helper and its three call sites exist. The `|| echo 0` makes the absent-symbol case a clean RED.
+- [ ] **AC1 — The derivation helper exists in the pinned file (R2).** Pass bar: `cd apps/core && test "$(grep -cF 'derivedStripeKey(' internal/server/consumer_payment_grpc.go 2>/dev/null | awk '{n=$1} END{print n+0}')" -eq 5` → exit 0 for one definition plus four call sites in `consumer_payment_grpc.go`. The `awk` normalizes both a zero-match count and a missing file to `0`, so the draft state is a clean RED (1), not a grep error (2).
 - [ ] **AC2 — Raw keys are no longer forwarded to Stripe (R3).** Pass bar: `cd apps/core && test "$(grep -cE 'IdempotencyKey:[[:space:]]+req\.GetIdempotencyKey\(\)' internal/server/consumer_payment_grpc.go)" -eq 0` → exit 0.
 - [ ] **AC3 — Three endpoint-scoped keys are observed (R2, R5).** Pass bar: `cd apps/core && { set -o pipefail; go test ./internal/server -run '^TestConsumerPaymentUsesDistinctStripeIdempotencyKeys$' -v -count=1 2>&1 | grep -E -- '--- PASS: TestConsumerPaymentUsesDistinctStripeIdempotencyKeys \('; }` → exit 0 with one matching `--- PASS:` line.
 - [ ] **AC4 — Derived keys are stable and bounded (R2, R5).** Pass bar: `cd apps/core && { set -o pipefail; go test ./internal/server -run '^TestDerivedStripeKeyIsStableAndBounded$' -v -count=1 2>&1 | grep -E -- '--- PASS: TestDerivedStripeKeyIsStableAndBounded \('; }` → exit 0 with one matching `--- PASS:` line.
@@ -112,6 +113,8 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 - [ ] **AC8 — The new test file exists (R5, R6).** Pass bar: `test -f apps/core/internal/server/consumer_payment_idempotency_test.go` → exit 0.
 - [ ] **AC9 — Touched Go files are formatted (R6).** Pass bar: `test -z "$(gofmt -l apps/core/internal/server/consumer_payment_grpc.go apps/core/internal/server/consumer_payment_idempotency_test.go)"` → exit 0. Existence is pinned by AC8.
 - [ ] **AC10 — Documentation integrity is green (R7).** Pass bar: `node scripts/gate-doc-integrity.mjs` → exit 0.
+- [ ] **AC12 — No raw customer-seam key forward remains (R3).** Pass bar: `cd apps/core && test "$(grep -cF 'caller.Kid, req.GetIdempotencyKey())' internal/server/consumer_payment_grpc.go 2>/dev/null | awk '{n=$1} END{print n+0}')" -eq 0` → exit 0. This closes the two positional forwards AC2's struct-field regex cannot see.
+- [ ] **AC13 — The wire contract is unchanged (R1).** Pass bar: `test -z "$(git diff --name-only fa3c2568..HEAD -- proto/ apps/web/src/lib/booking/idempotency.ts apps/web/src/app/bookings/ apps/gateway/src/booking/)"` → exit 0. The browser key, header and all wire artifacts stay byte-identical.
 - [ ] **AC11 — An A-floor review row is filed (R7).** Pass bar: `test "$(sed -n '/^## Audit/,$p' docs/tickets/TKT-403-consumer-stripe-idempotency-key-scope.md | grep -cE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| [a-z-]*-lead \|.*grade A')" -ge 1` → exit 0.
 
 ## Verification
@@ -120,7 +123,7 @@ Each row is filled with executed command and observed output at the stage named.
 
 | AC | Runner | Stage | Command / output |
 | -- | ------ | ----- | ---------------- |
-| AC1, AC2 | backend-dev | build | pending — paste grep exit codes and counts |
+| AC1, AC2, AC12, AC13 | backend-dev | build | pending — paste grep exit codes and counts |
 | AC3–AC5 | backend-testing | test | pending — paste `--- PASS:` lines and suite summary |
 | AC6–AC9 | backend-qa | static | pending — paste build/vet/gofmt/test -f outputs |
 | AC10 | devops-qa | doc integrity | pending — paste totals line and exit code |
@@ -136,7 +139,7 @@ Each row is filled with executed command and observed output at the stage named.
 
 | Path | Intended change | Landing commit |
 | ---- | --------------- | -------------- |
-| `apps/core/internal/server/consumer_payment_grpc.go` | Add derivation helper and replace three raw-key forwards | pending |
+| `apps/core/internal/server/consumer_payment_grpc.go` | Add derivation helper and replace four raw-key forwards | pending |
 | `apps/core/internal/server/consumer_payment_idempotency_test.go` | New hermetic endpoint-key fixtures | pending |
 | `docs/tickets/TKT-403-consumer-stripe-idempotency-key-scope.md` | Ticket cut | pending |
 | `docs/tickets/README.md` | Index row | pending |
