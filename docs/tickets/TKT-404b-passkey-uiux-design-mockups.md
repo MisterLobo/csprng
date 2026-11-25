@@ -1,0 +1,164 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: TKT-404b — Passkey UI/UX design mockups (frozen for 404e/404f)
+
+- **Type:** feature
+- **Priority:** P3
+- **Tags:** frontend, security
+- **Status:** draft
+- **Responsible agent:** ui-ux-design
+- **Agents (lifecycle):** project-manager (author/cutter); implementers (pending); testing (pending); QA (pending); closer (pending)
+- **Created:** 2026-11-25
+- **Linked sessions:** `docs/sessions/2026-11-25.md`
+
+Parent: [TKT-404](../tickets/TKT-404-adr017a-passkey-prf-salt-family.md) (draft). This is its lettered child 404b. Sibling slices: TKT-404a (PRF-evaluation parameter pin), TKT-404c (credential + capability metadata model), TKT-404d (capability transport contract), TKT-404e (WebAuthn enrollment probe), TKT-404f (WebAuthn login unlock branch), TKT-404g (negative-path verification). [ADR-017a-passkey-prf-salt-policy.md](../adr/ADR-017a-passkey-prf-salt-policy.md) is **accepted**; this child renders its D1–D3 and decides none of its deferred values.
+
+## Goal
+
+A new design artifact, `docs/design/passkey-auth-mockups.md`, freezes the wireframes-in-words and interaction specification for passkey enrollment and login: the PRF-salt probe is non-blocking and capability-invisible, a salt-capable and a `non-PRF-salt` passkey render identically, login is passkey-first with the explicit OPAQUE unlock route, and no excluded factor is ever offered. The artifact is the frozen contract that TKT-404e and TKT-404f implement; this ticket is design-only and therefore carries no subtickets (`TEMPLATE.md:58-62`).
+
+## Requirements
+
+- **R1 — Single design artifact.** The deliverable MUST be exactly one new file, `docs/design/passkey-auth-mockups.md`, containing wireframes-in-words and an interaction specification; no `apps/` path, ADR, sibling ticket or other document is modified, and no subtickets are cut. `Supersedes: none`
+- **R2 — Enrollment rendering.** The enrollment mockup MUST show the PRF-salt probe as non-blocking, MUST render salt-capable and `non-PRF-salt` outcomes identically, MUST carry no rejection, demotion or lesser-account state, and MUST surface a failed probe only as the generic error. `Supersedes: none`
+- **R3 — Login rendering.** The login mockup MUST be passkey-first, MUST name the explicit OPAQUE unlock route for the `non-PRF-salt` case with no visible standing change, and MUST offer no TOTP, email OTP, SMS or push affordance. `Supersedes: none`
+- **R4 — States and invariant.** Both flows MUST specify `loading`, `generic error` and `success` states and MUST state the `no-capability-signal invariant`: no copy, control, timing cue or state badge reveals the probe result. `Supersedes: none`
+- **R5 — Deferral boundary.** The artifact MUST name ADR-017 §6's `attestation expectations`, `UV posture values` and `fallback and linking` only as out of scope and TKT-242-gated; step-up UX is out of scope; no value is decided or narrowed here. `Supersedes: none`
+- **R6 — Review and acceptance.** `security` MUST return a no-enumeration review verdict and `frontend-lead` MUST accept the frozen mockups; both verdicts are filed in `## Audit` before close. `Supersedes: none`
+- **R7 — Lineage is checkable.** This ticket MUST cite the accepted ADR-017a, name parent TKT-404 as draft, and name all six sibling slices by ID. `Supersedes: none`
+
+## Background / context
+
+ADR-017a (accepted 2026-11-23; TKT-390 `done`) pins PRF-salt capability as a distinct probed capability recorded as non-blocking metadata (D1), a `non-PRF-salt` passkey as a first-class phishing-resistant factor with explicit OPAQUE key unlock under the same tenant-scoped `sub` (D2), and fail-closed `no silent downgrade` (D3). TKT-388's non-binding spec describes the same branch at `docs/architecture/passkey-passwordless-auth.md:36-41,81-87,96-100,114-131`, but the parent's R7 requires the frontend children to implement a frozen interaction contract, not re-derive one from prose. The parent's `## Subtickets` map places 404b in wave 1 ahead of both frontend consumers.
+
+The no-enumeration exposure is the reason this is a separate design lane: an enrollment or login screen that treats the probe outcome as a visible standing change would leak a capability signal and could be read as a demotion, contradicting ADR-017a D1/D2. `security` reviews that posture; `frontend-lead` accepts the interaction shape. ADR-017 §6's three OPEN values are owned by `frontend-lead` with `security` as acceptor and gated on TKT-242's device-matrix and recovery-kit evidence; this child names them only to keep them out of scope.
+
+## Scope
+
+- In scope:
+  - One new file `docs/design/passkey-auth-mockups.md`, listed in `## Files touched` as the expected artifact (not created by the cut).
+  - Wireframes-in-words plus interaction spec for enrollment and login, their `loading` / `generic error` / `success` states, and the no-capability-signal invariant.
+  - Review evidence: no-enumeration verdict from `security`, acceptance from `frontend-lead`, both in `## Audit`.
+- Out of scope / non-goals:
+  - Creating or editing any `apps/` file: no web components, routes, CSS, code or tests are written here.
+  - Deciding or narrowing ADR-017 §6's `attestation expectations`, `UV posture values` or `fallback and linking` (TKT-242-gated), or designing step-up UX.
+  - Editing ADR-017, ADR-017a, ADR-026, TKT-388, the parent ticket, any sibling ticket, the README or a session file.
+  - Implementing the mockups (TKT-404e/404f consume them), running the device matrix, or composing the end-to-end proof (TKT-404g and the parent DRI).
+  - Cutting subtickets: design-only tickets are already phase-sized (`TEMPLATE.md:58-62`).
+
+**Interface boundaries (consumed):** this child consumes ADR-017a D1–D3 (accepted; non-blocking probe, first-class non-capable factor, fail-closed no silent downgrade), TKT-388's non-binding spec for flow shape only, and the parent's R7 (frozen mockups are the frontend contract). The half owned here is the artifact's copy, states and interaction rules; the half owned by ADR-017a is the ruling being rendered, and the half owned by TKT-242 is the three OPEN values this artifact only names. TKT-404e/404f consume the artifact verbatim; any divergence needs a dated decision row in this child and the parent before it lands.
+
+## Implementation details
+
+- Create exactly one file: `docs/design/passkey-auth-mockups.md`. Do not create it at cut — it is the expected artifact and its ACs are correctly RED until the lane delivers it.
+- The artifact MUST contain these exact literals (each carries an AC): `PRF-salt probe`, `non-blocking`, `render identically`, `no rejection, no demotion, no lesser-account state`, `probe failure surfaces only the generic error`, `passkey-first`, `OPAQUE unlock`, `no visible standing change`, `No TOTP, no email OTP, no SMS, no push approval`, `loading`, `generic error`, `success`, `no-capability-signal invariant`.
+- The enrollment wireframe-in-words MUST place the probe beside the passkey ceremony without gating submission: both outcomes continue to the same success view, the failed-probe branch goes to the same `generic error` view as any other enrollment failure, and there is no retry-only-for-capability path.
+- The login wireframe-in-words MUST present the passkey entry first, route the `non-PRF-salt` case through `OPAQUE unlock` after the WebAuthn assertion, and show no different badge, standing label or account-tier copy for either probe outcome.
+- The interaction spec MUST enumerate exactly three named states per flow — `loading`, `generic error`, `success` — and MUST state the no-capability-signal invariant in words covering copy, controls, timing cues and state badges.
+- The artifact's out-of-scope section MUST name `attestation expectations`, `UV posture values`, `fallback and linking` as TKT-242-gated and `step-up UX` as excluded, deciding none of them.
+- The `## Audit` rows owned by `security` and `frontend-lead` start with pending gate labels and are filled with dated verdicts at close; no verdict is claimed at cut.
+- `## Files touched (TKT-404b)` lists only the design artifact and this ticket; no `apps/` row, no subticket list.
+
+## Plan
+
+1. Draft `docs/design/passkey-auth-mockups.md` with both wireframes-in-words, the interaction spec, the three named states and the no-capability-signal invariant; keep all TKT-242-gated values explicitly open.
+2. Submit the artifact to `security` for the no-enumeration review and to `frontend-lead` for acceptance; file both verdicts in `## Audit`. Run every AC pass bar and paste command + exit into `## Verification`. Gate class: **design-only** — the artifact ACs are exact grep bars on the mockup path, which is absent at cut (RED is correct); no runtime suite applies.
+3. QA gate (owner: testing + QA agents + team lead): run the ticket's scoped suite with coverage (`go test ./... -coverprofile=coverage.out`, `go tool cover -func=coverage.out`), run static analysis (`go vet ./...`), and **have the team lead perform the code review** — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`.
+4. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
+
+## Decision log (reasoning required)
+
+The responsible agent must record every material decision here WITH its reasoning. A decision without reasoning is incomplete.
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-25 | Freeze one design artifact ahead of both frontend children, with no subtickets. | The parent's R7 needs a single contract that TKT-404e and TKT-404f implement byte-for-byte; the template's design-only exception (`TEMPLATE.md:58-62`) makes the accepted artifact the close bar, so splitting a design phase into design children adds bureaucracy without a second deliverable. | **Split into mockup and review children** (rejected: design-only exception; one artifact, one close bar). **Fold the mockups into TKT-404e** (rejected: one file would both define and implement the contract, losing R7's frozen boundary). **Append as TKT-404h** (rejected: frontend children would start before their contract). |
+| 2026-11-25 | Render salt-capable and `non-PRF-salt` outcomes identically, with no rejection, demotion or lesser-account state, and a `no-capability-signal invariant`. | ADR-017a D1 makes the probe non-blocking metadata and D2 keeps a non-capable passkey a first-class factor; any visible difference would leak a capability result and would read as a demotion, breaking the no-enumeration posture that `security` reviews. | **Show a capability badge or tier** (rejected: enumeration and demotion signal). **Block or reject the non-capable enrollment** (rejected: ADR-017a D1/D2). **Distinct error text for probe failure** (rejected: capability oracle; use the generic error). |
+| 2026-11-25 | Login is `passkey-first` with `OPAQUE unlock` for the non-capable case and no TOTP, email OTP, SMS or push affordance. | ADR-017a D2 names the explicit OPAQUE fallback under the same `sub`, and D3 forbids switching to an excluded factor; the parent's wave plan puts this design ahead of TKT-404f's unlock branch. | **Offer an excluded factor when the salt is absent** (rejected: D3 `no silent downgrade`). **Present OPAQUE as the default login** (rejected: ADR-017 §6 passkey-first). **Offer both as equal visible choices** (rejected: reveals the unlock route and invites factor shopping). |
+| 2026-11-25 | Name ADR-017 §6's three OPEN values only as out of scope and TKT-242-gated; exclude step-up UX. | The accepted ADR names them with DRI `frontend-lead`, acceptor `security` and TKT-242 evidence, and the parent's R6 forbids any child from deciding or inheriting one by implication. | **Pick attestation or UV values for the mockup** (rejected: wrong gate, no evidence). **Design step-up elevation screens here** (rejected: separate OPEN item). **Omit the boundary** (rejected: hides a known blocker). |
+
+## Acceptance criteria
+
+- [ ] **AC1 — The mockup artifact exists. (R1)**
+      Pass bar: `test -f docs/design/passkey-auth-mockups.md` → exit 0. RED at cut by design: the artifact does not exist until the design lane delivers it.
+- [ ] **AC2 — The enrollment probe is described as non-blocking. (R2)**
+      Pass bar: `grep -Fq 'PRF-salt probe' docs/design/passkey-auth-mockups.md` → exit 0.
+- [ ] **AC3 — Both probe outcomes render identically. (R2)**
+      Pass bar: `grep -Fq 'render identically' docs/design/passkey-auth-mockups.md` → exit 0.
+- [ ] **AC4 — No demotion state is present. (R2)**
+      Pass bar: `grep -Fq 'no rejection, no demotion, no lesser-account state' docs/design/passkey-auth-mockups.md` → exit 0.
+- [ ] **AC5 — Probe failure uses the generic error. (R2)**
+      Pass bar: `grep -Fq 'probe failure surfaces only the generic error' docs/design/passkey-auth-mockups.md` → exit 0.
+- [ ] **AC6 — Login is passkey-first. (R3)**
+      Pass bar: `grep -Fq 'passkey-first' docs/design/passkey-auth-mockups.md` → exit 0.
+- [ ] **AC7 — The OPAQUE unlock route is specified. (R3)**
+      Pass bar: `grep -Fq 'OPAQUE unlock' docs/design/passkey-auth-mockups.md` → exit 0.
+- [ ] **AC8 — No standing change is visible. (R3)**
+      Pass bar: `grep -Fq 'no visible standing change' docs/design/passkey-auth-mockups.md` → exit 0.
+- [ ] **AC9 — Excluded factors are named as absent. (R3)**
+      Pass bar: `grep -Fq 'No TOTP, no email OTP, no SMS, no push approval' docs/design/passkey-auth-mockups.md` → exit 0.
+- [ ] **AC10 — All three named states are present. (R4)**
+      Pass bar: `test "$(grep -oiE 'loading|generic error|success' docs/design/passkey-auth-mockups.md | tr '[:upper:]' '[:lower:]' | sort -u | wc -l)" -eq 3` → exit 0.
+- [ ] **AC11 — The no-capability-signal invariant is stated. (R4)**
+      Pass bar: `grep -Fq 'no-capability-signal invariant' docs/design/passkey-auth-mockups.md` → exit 0.
+- [ ] **AC12 — The three OPEN values are named as out of scope. (R5)**
+      Pass bar: `test "$(grep -oiE 'attestation expectations|UV posture values|fallback and linking' docs/design/passkey-auth-mockups.md | tr '[:upper:]' '[:lower:]' | sort -u | wc -l)" -eq 3` → exit 0.
+- [ ] **AC13 — Security filed the no-enumeration verdict. (R6)**
+      Pass bar: `grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| security \|.*ACCEPT' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md` → exit 0. Close bar: RED at cut, filed by the reviewer.
+- [ ] **AC14 — Frontend lead accepted the frozen mockups. (R6)**
+      Pass bar: `grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| frontend-lead \|.*ACCEPT' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md` → exit 0. Close bar: RED at cut, filed by the acceptor.
+- [ ] **AC15 — No subtickets were cut. (R1)**
+      Pass bar: `! grep -q '^## Subtickets' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md` → exit 0.
+- [ ] **AC16 — No application code is in scope. (R1)**
+      Pass bar: `test "$(grep -cE '^\| apps/' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md)" -eq 0` → exit 0.
+- [ ] **AC17 — All seven family IDs are named. (R7)**
+      Pass bar: `test "$(grep -oE 'TKT-404[a-g]' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | sort -u | wc -l)" -eq 7` → exit 0.
+- [ ] **AC18 — Accepted ADR-017a is cited. (R7)**
+      Pass bar: `grep -Fq 'ADR-017a-passkey-prf-salt-policy.md' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md` → exit 0.
+
+## Verification
+
+Cut-time evidence: the mockup artifact is absent, so AC1–AC12 are RED for the single reason "deliverable absent at cut" (template §2a); AC13/AC14 are close bars awaiting reviewer verdicts; AC15–AC18 are PASS. No runtime command or venue applies to a design-only artifact, and no service was started.
+
+```
+AC1  test -f docs/design/passkey-auth-mockups.md                         → RED at cut (artifact owed by the design lane)
+AC2  grep -Fq 'PRF-salt probe' <artifact>                               → RED at cut (artifact absent)
+AC3  grep -Fq 'render identically' <artifact>                           → RED at cut (artifact absent)
+AC4  grep -Fq 'no rejection, no demotion, no lesser-account state' …    → RED at cut (artifact absent)
+AC5  grep -Fq 'probe failure surfaces only the generic error' …         → RED at cut (artifact absent)
+AC6  grep -Fq 'passkey-first' …                                         → RED at cut (artifact absent)
+AC7  grep -Fq 'OPAQUE unlock' …                                         → RED at cut (artifact absent)
+AC8  grep -Fq 'no visible standing change' …                            → RED at cut (artifact absent)
+AC9  grep -Fq 'No TOTP, no email OTP, no SMS, no push approval' …       → RED at cut (artifact absent)
+AC10 three distinct state literals | tr lower | sort -u | wc -l          → RED at cut (artifact absent)
+AC11 grep -Fq 'no-capability-signal invariant' …                        → RED at cut (artifact absent)
+AC12 three distinct OPEN literals | tr lower | sort -u | wc -l           → RED at cut (artifact absent)
+AC13 security no-enumeration verdict                                    → RED at cut (close bar, reviewer not yet dispatched)
+AC14 frontend-lead acceptance verdict                                   → RED at cut (close bar, acceptor not yet dispatched)
+AC15 no '^## Subtickets' heading                                        → PASS (exit 0)
+AC16 no '^| apps/' Files-touched row                                    → PASS (0)
+AC17 distinct TKT-404[a-g] IDs                                          → PASS (7)
+AC18 grep -Fq 'ADR-017a-passkey-prf-salt-policy.md'                      → PASS (exit 0)
+```
+
+## Audit (QA result + close-out)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-11-25 | security | No-enumeration review (pending) | Not filed at cut. Reviewer files a dated verdict on capability-invisible rendering, generic errors and the excluded-factor boundary before close. |
+| 2026-11-25 | frontend-lead | Artifact acceptance (pending) | Not filed at cut. Acceptor files a dated verdict that the frozen mockups are implementable by TKT-404e/404f before close. |
+| 2026-11-25 | project-manager (author/cutter) | Cut placeholder — remaining QA gates owed, not run | `Status: draft`; no verdict at cut. At close: both verdicts above, team-lead code review `A` or `A+`, read-only doc-integrity gate, then lead close verdict with full commit SHAs. |
+
+## Files touched (TKT-404b)
+
+| File | Date | Commit |
+| ---- | ---- | ------ |
+| docs/design/passkey-auth-mockups.md | 2026-11-25 | TBD (expected artifact; not created at cut) |
+| docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | 2026-11-25 | TBD (cut commit) |
+
+## Risks / open questions
+
+- The artifact is deliberately absent at cut; every artifact AC is RED until the design lane delivers it. A reviewer must not read those REDs as a defect in the cut.
+- TKT-404e/404f may diverge from the frozen mockups under implementation pressure; the parent's R7 requires a dated decision row in this child and the parent before any divergence lands.
+- ADR-017 §6's three OPEN values remain TKT-242-gated; naming them here as out of scope must not be read as deciding or sequencing them.
+- The no-capability-signal invariant is a security review bar: timing cues are part of it, so the interaction spec must address them in words even though the mockups are wireframes-in-words.
