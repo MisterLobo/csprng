@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** backend, booking
-- **Status:** open
+- **Status:** qa
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** Supervisor (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-25
@@ -124,9 +124,9 @@ Each row is filled with executed command and observed output at the stage named.
 
 | AC | Runner | Stage | Command / output |
 | -- | ------ | ----- | ---------------- |
-| AC1, AC2, AC12, AC13 | backend-dev | build | pending — paste grep exit codes and counts |
-| AC3–AC5 | backend-testing | test | pending — paste `--- PASS:` lines and suite summary |
-| AC6–AC9 | backend-qa | static | pending — paste build/vet/gofmt/test -f outputs |
+| AC1, AC2, AC12, AC13 | backend-dev | build | exit 0 each — helper count 5 (1 definition + 4 calls), raw struct forwards 0, positional customer forwards 0, wire diff empty (commit `9aeff123`) |
+| AC3–AC5 | backend-testing | test | exit 0 each — AC3/AC4 one pinned `--- PASS:` line; AC5 seven top-level PASS lines; consumer family 4/4 PASS; full-package total 70.1% ≥60%, `derivedStripeKey` 100%, changed call sites hit; hermetic, no DSN/env |
+| AC6–AC9 | backend-qa | static | exit 0 — `go build ./...`, `go vet ./...`, SA1019 zero hits, `gofmt -l` silent on all three committed paths; `test -f` new fixture file |
 | AC10 | devops-qa | doc integrity | pending — paste totals line and exit code |
 | AC11 | backend-lead | code review | pending — paste the `## Audit` row |
 
@@ -134,14 +134,16 @@ Each row is filled with executed command and observed output at the stage named.
 
 | Date | Verifier | Verdict / grade | Evidence |
 | ---- | -------- | --------------- | -------- |
-| — | — | — | — |
+| 2026-11-25 | backend-testing | Testing gate — scoped suites with coverage | PASS — AC3/AC4 one pinned `--- PASS:` line each; AC5 seven top-level PASS lines; consumer family 4/4; full-package 70.1% (floor 60%), `derivedStripeKey` 100%, `CreatePaymentSetupIntent` 79.3%, `SavePaymentMethod` 67.7%; four unrelated full-suite failures disclosed, not attributed. |
+| 2026-11-25 | backend-qa | Static gate — build, vet, staticcheck, gofmt, added-line audit | PASS — build/vet 0; SA1019 0 hits; gofmt silent on all three committed Go files; no secret, raw id in logs, deprecated API or dead code; no proto/gateway/web/credentialing/journey/retry config edit. Disclosed: Files touched table listed 2 Go paths but the commit has 3 (the TKT-402 anchor fixture was updated to the derived keys) — corrected in this close record. |
 
 ## Files touched (TKT-403)
 
 | Path | Intended change | Landing commit |
 | ---- | --------------- | -------------- |
-| `apps/core/internal/server/consumer_payment_grpc.go` | Add derivation helper and replace four raw-key forwards | pending |
-| `apps/core/internal/server/consumer_payment_idempotency_test.go` | New hermetic endpoint-key fixtures | pending |
+| `apps/core/internal/server/consumer_payment_grpc.go` | Add derivation helper and replace four raw-key forwards | `9aeff123` |
+| `apps/core/internal/server/consumer_payment_idempotency_test.go` | New hermetic endpoint-key fixtures | `9aeff123` |
+| `apps/core/internal/server/consumer_payment_anchor_test.go` | Update TKT-402 anchor fixture to expect derived `:customer` keys | `9aeff123` |
 | `docs/tickets/TKT-403-consumer-stripe-idempotency-key-scope.md` | Ticket cut | pending |
 | `docs/tickets/README.md` | Index row | pending |
 
