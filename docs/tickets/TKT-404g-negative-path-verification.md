@@ -69,6 +69,8 @@ Committed commands, log paths and expected printed values (no discretion at run 
 
 Boundary statement: the fakes inside the 404e/404f specs are their owners' work; this lane only invokes and records them. No local replacement fake is written here.
 
+- Composed-evidence carrier for parent TKT-404 AC8: this child owns exactly five composed tokens, `COMPOSED_NON_PRF_UNLOCK_VIA_OPAQUE`, `COMPOSED_ROAM_NO_SUB_FORK_NO_REENCRYPT`, `COMPOSED_NO_EXCLUDED_FACTOR`, `COMPOSED_NO_SERVER_PRF_OUTPUT` and `COMPOSED_PROBE_FAILURE_GENERIC_ERRORS`, one per case bar in R1. When AC1–AC11 are green, this lane appends all five literals to `tmp/tkt-404g/composed-evidence.txt` and pastes them, the exact grep loop and its exit into this ticket's `## Verification` (new AC12). The evidence file is absent at cut and this pre-flight does not create it; the tokens are therefore not present in `## Verification` at draft (RED by design). The carrier stays hermetic: no venue, port, credential, browser or Playwright run is involved, and the parent DRI still owns the acceptance box (R5).
+
 ## Plan
 
 1. Cut this ticket and cite parent/sibling paths; write no code and run no bar at cut.
@@ -87,6 +89,7 @@ Boundary statement: the fakes inside the 404e/404f specs are their owners' work;
 | 2026-11-25 | Add static greps for absent server-side PRF material and excluded factors alongside the dynamic tests. | "No PRF output persisted server-side" and "no excluded factor admitted" are absence properties that a passing positive test cannot prove; a zero-count grep is the mechanical form of absence. | Eyeballing schema and code (rejected: no exit code, not reproducible). |
 | 2026-11-25 | Keep all runs hermetic and logs under `tmp/tkt-404g/`. | The web specs use fakes and the Go suite uses a fake clock and in-memory store; any live venue would add collision risk and prove nothing extra. Logs under `docs/` would be committed artifacts. | Durable or scratch Postgres (rejected: unnecessary venue, and isolation tests against a superuser assert nothing). |
 | 2026-11-25 | Verify Jest 30's padded summary form before writing the expected literals. | Earlier tickets record that Nx adds ANSI color and Jest pads `Tests:` columns, so an unpadded expected string would make a green run read as red. | Unpadded `Tests: 1 passed...` (rejected: mechanical false negative). |
+| 2026-11-25 | Add AC12 and an Implementation-details carrier for the five `COMPOSED_*` tokens, written to `tmp/tkt-404g/composed-evidence.txt` and pasted into this child's `## Verification` at close. | Pre-flight pass 2 found that parent TKT-404 AC8 greps eight `COMPOSED_*` tokens from 404e/404f/404g `## Verification` but no child committed to producing them: this child could close all its ACs green with no token, leaving the parent's only end-to-end AC unsatisfiable. Making each case token an explicit close bar with a named evidence file gives the parent a real carrier while keeping the run hermetic under R4; existing rows are not rewritten. | **Add a `TKT-404h` Playwright child to mint the tokens** (rejected: expands the family without user authorization and contradicts R4's no-venue rule); **let the parent DRI supply the missing tokens** (rejected: the parent would play and referee its own proof, breaking R5 custody); **leave the tokens implicit in Implementation details** (rejected: parent AC8 reads only `## Verification`, so a mention elsewhere cannot satisfy it). |
 
 ## Acceptance criteria
 
@@ -112,6 +115,8 @@ Boundary statement: the fakes inside the 404e/404f specs are their owners' work;
       Pass bar: `git log --format='%H' --grep='^Refs: TKT-404g$' HEAD | wc -l` PRINTS `0`.
 - [ ] **AC11 — Every named evidence log is non-empty. (R3)**
       Pass bar: `test -s tmp/tkt-404g/opaque-unlock.log && test -s tmp/tkt-404g/roam-no-fork.log && test -s tmp/tkt-404g/no-excluded-factor.log && test -s tmp/tkt-404g/no-server-prf.log && test -s tmp/tkt-404g/enroll-generic.log && test -s tmp/tkt-404g/full-web-scope.log && test -s tmp/tkt-404g/full-go-scope.log` exits 0.
+- [ ] **AC12 — Composed evidence tokens pasted into `## Verification`. (R3, R4)**
+      Pass bar: after AC1–AC11 are green, append the five literals `COMPOSED_NON_PRF_UNLOCK_VIA_OPAQUE`, `COMPOSED_ROAM_NO_SUB_FORK_NO_REENCRYPT`, `COMPOSED_NO_EXCLUDED_FACTOR`, `COMPOSED_NO_SERVER_PRF_OUTPUT` and `COMPOSED_PROBE_FAILURE_GENERIC_ERRORS` to `tmp/tkt-404g/composed-evidence.txt` and to this ticket's `## Verification`, then run `for t in COMPOSED_NON_PRF_UNLOCK_VIA_OPAQUE COMPOSED_ROAM_NO_SUB_FORK_NO_REENCRYPT COMPOSED_NO_EXCLUDED_FACTOR COMPOSED_NO_SERVER_PRF_OUTPUT COMPOSED_PROBE_FAILURE_GENERIC_ERRORS; do grep -Fq "$t" tmp/tkt-404g/composed-evidence.txt || exit 1; done; echo "ALL COMPOSED TOKENS PRESENT"` → exit 0 with stdout `ALL COMPOSED TOKENS PRESENT` (a missing token exits 1). This is the hermetic carrier for parent TKT-404 AC8; no venue, browser, credential or manual check is involved. At cut and during the pre-flight that adds this AC the evidence file is absent (the loop exits 1) — RED by design; this pre-flight does not create the file and no box is ticked.
 
 ## Verification
 
@@ -133,6 +138,8 @@ AC11 seven log files under tmp/tkt-404g/ exist and are non-empty
 
 No bar is run at cut. AC boxes stay unticked until the test-owner lane executes them at the post-landing HEAD and pastes the outputs above.
 
+AC12's composed-evidence file `tmp/tkt-404g/composed-evidence.txt` is absent at cut (RED by design) and is not created by the pre-flight that filed AC12; the test-owner lane pastes its five tokens here at close with no venue, port or credential.
+
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -149,6 +156,7 @@ No bar is run at cut. AC boxes stay unticked until the test-owner lane executes 
 | ---- | ---- | ------ |
 | docs/tickets/TKT-404g-negative-path-verification.md | 2026-11-25 | — (cut commit; SHA filled by landing lane) |
 | tmp/tkt-404g/*.log (expected evidence; untracked, never committed) | 2026-11-25 (expected) | — (not a commit) |
+| tmp/tkt-404g/composed-evidence.txt (expected; written at close by the test-owner lane, untracked) | 2026-11-25 (expected) | — (not a commit; landing lane fills) |
 
 ## Risks / open questions
 
