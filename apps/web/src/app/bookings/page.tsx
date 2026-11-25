@@ -10,6 +10,7 @@ import {
   type BookingListEntry,
   type BookingView,
 } from '@/lib/booking/list-bookings';
+import { simulateBookingPayment } from '@/lib/booking/api';
 
 const FILTERS: BookingFilter[] = ['All', 'Upcoming', 'Past', 'Cancelled'];
 const VIEWS: BookingView[] = ['List', 'Week', 'Month'];
@@ -135,6 +136,13 @@ export default function BookingsPage() {
   const [entries, setEntries] = useState<BookingListEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [simulatingId, setSimulatingId] = useState<string | null>(null);
+  const [simulateError, setSimulateError] = useState<string | null>(null);
+
+  // Public build-time affordance, read at render time so a dev bundle gated
+  // off in production never renders the control. No signing material here.
+  const devPaymentEnabled =
+    process.env['NEXT_PUBLIC_CSPRNG_DEV_PAYMENT'] === '1';
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -152,6 +160,24 @@ export default function BookingsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const handleSimulate = useCallback(
+    async (id: string) => {
+      setSimulatingId(id);
+      setSimulateError(null);
+      try {
+        await simulateBookingPayment(id);
+        await load();
+      } catch {
+        setSimulateError(
+          'Payment simulation is not available. Please try again later.',
+        );
+      } finally {
+        setSimulatingId(null);
+      }
+    },
+    [load],
+  );
 
   const visible = filterBookings(entries, filter);
 
@@ -231,6 +257,15 @@ export default function BookingsPage() {
         </div>
 
         {view !== 'List' && <CalendarGrid entries={visible} />}
+
+        {simulateError ? (
+          <p
+            role="alert"
+            className="mb-4 rounded-[12px] border border-border bg-surface p-3 text-sm text-text dark:border-slate-800 dark:bg-slate-900"
+          >
+            {simulateError}
+          </p>
+        ) : null}
 
         {loading ? (
           <p
@@ -330,6 +365,21 @@ export default function BookingsPage() {
                       >
                         Continue to payment
                       </Link>
+                    ) : null}
+                    {/* TKT-156g: dev-only sibling action. The flag is public;
+                        the security boundary lives in the Gateway/Core gate. */}
+                    {devPaymentEnabled && entry.status === 'PENDING' ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleSimulate(entry.id)}
+                        disabled={simulatingId === entry.id}
+                        aria-busy={simulatingId === entry.id}
+                        className="mt-1 rounded-[8px] border border-primary px-3 py-1.5 text-xs font-medium text-primary transition-colors duration-150 hover:bg-primary-light disabled:opacity-60"
+                      >
+                        {simulatingId === entry.id
+                          ? 'Simulating…'
+                          : 'Simulate Payment'}
+                      </button>
                     ) : null}
                   </div>
                 </article>

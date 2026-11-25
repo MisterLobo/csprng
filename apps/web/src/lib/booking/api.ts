@@ -343,6 +343,22 @@ export function rejectBooking(bookingId: string): Promise<BookingView> {
   );
 }
 
+/**
+ * Dev-only payment simulation (TKT-156g). Uses the same booking-local helper
+ * and same-origin BFF as every other booking call, so the durable HttpOnly
+ * cookie is resolved server-side into the single upstream bearer. This module
+ * attaches no credential and never reads a cached token.
+ */
+export function simulateBookingPayment(
+  id: string,
+  signal?: AbortSignal,
+): Promise<BookingView> {
+  return bookingRequest(
+    '/bookings/' + encodeURIComponent(id) + '/payment/simulate',
+    { method: 'POST', signal },
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* Provider public — discovery→booking handoff                         */
 /* ------------------------------------------------------------------ */

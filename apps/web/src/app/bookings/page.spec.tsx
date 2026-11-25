@@ -11,12 +11,24 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 
 const mockListBookings = jest.fn();
+const mockSimulateBookingPayment = jest.fn();
 
 jest.mock('@/lib/booking/list-bookings', () => {
   const actual = jest.requireActual('@/lib/booking/list-bookings');
   return {
     ...actual,
     listBookings: (...args: unknown[]) => mockListBookings(...args),
+  };
+});
+
+// The dev affordance is stubbed at the helper seam: no fetch, no bearer, no
+// network in this suite. Everything else in the module stays real.
+jest.mock('@/lib/booking/api', () => {
+  const actual = jest.requireActual('@/lib/booking/api');
+  return {
+    ...actual,
+    simulateBookingPayment: (...args: unknown[]) =>
+      mockSimulateBookingPayment(...args),
   };
 });
 
@@ -78,8 +90,20 @@ const HELD: BookingListEntry = {
   status: 'HELD',
 };
 
+const DEV_PAYMENT_KEY = 'NEXT_PUBLIC_CSPRNG_DEV_PAYMENT';
+let savedDevPayment: string | undefined;
+
 beforeEach(() => {
   mockListBookings.mockReset();
+  mockSimulateBookingPayment.mockReset();
+  mockSimulateBookingPayment.mockResolvedValue({});
+  savedDevPayment = process.env[DEV_PAYMENT_KEY];
+  delete process.env[DEV_PAYMENT_KEY];
+});
+
+afterEach(() => {
+  if (savedDevPayment === undefined) delete process.env[DEV_PAYMENT_KEY];
+  else process.env[DEV_PAYMENT_KEY] = savedDevPayment;
 });
 
 describe('TKT-307 — bookings list page', () => {
@@ -213,5 +237,54 @@ describe('TKT-307 — bookings list page', () => {
     expect(
       screen.getAllByRole('link', { name: 'Continue to payment' }),
     ).toHaveLength(1);
+  });
+
+  /**
+   * TKT-156g — distinctive prefixes so each AC pass bar selects exactly one
+   * case (Jest 30 exits 0 on a zero-match filter; the bars also assert that
+   * numPassedTests === 1).
+   */
+  it('Simulate Payment button dev pending visible', async () => {
+    process.env[DEV_PAYMENT_KEY] = '1';
+    mockListBookings.mockResolvedValue([PENDING, HELD]);
+    render(<BookingsPage />);
+
+    const button = await screen.findByRole('button', {
+      name: 'Simulate Payment',
+    });
+    expect(button).toBeDefined();
+  });
+
+  it('Simulate Payment button prod absent', async () => {
+    delete process.env[DEV_PAYMENT_KEY];
+    mockListBookings.mockResolvedValue([PENDING]);
+    render(<BookingsPage />);
+
+    await screen.findByText('Pending Provider');
+    expect(
+      screen.queryByRole('button', { name: 'Simulate Payment' }),
+    ).toBeNull();
+  });
+
+  it('Simulate Payment button held absent', async () => {
+    process.env[DEV_PAYMENT_KEY] = '1';
+    mockListBookings.mockResolvedValue([HELD]);
+    render(<BookingsPage />);
+
+    await screen.findByText('Held Provider');
+    expect(
+      screen.queryByRole('button', { name: 'Simulate Payment' }),
+    ).toBeNull();
+  });
+
+  it('Simulate Payment button confirmed absent', async () => {
+    process.env[DEV_PAYMENT_KEY] = '1';
+    mockListBookings.mockResolvedValue([FUTURE]);
+    render(<BookingsPage />);
+
+    await screen.findByText('Future Provider');
+    expect(
+      screen.queryByRole('button', { name: 'Simulate Payment' }),
+    ).toBeNull();
   });
 });
