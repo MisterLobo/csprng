@@ -20,6 +20,7 @@ import {
   wzBody,
   wzBtn,
   wzBtnSecondary,
+  wzBtnPrimary,
   wzContainer,
   wzField,
   wzHeader,
