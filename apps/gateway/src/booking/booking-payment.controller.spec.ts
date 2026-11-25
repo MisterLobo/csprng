@@ -1,6 +1,7 @@
 import { Metadata } from '@grpc/grpc-js';
 import { of, throwError } from 'rxjs';
 import type { ConsumerPaymentServiceClient } from './booking-payment-grpc-tokens';
+import type { BookingJourneyServiceClient } from './booking-grpc-tokens';
 import { BookingPaymentController } from './booking-payment.controller';
 
 /**
@@ -152,5 +153,111 @@ describe('BookingPaymentController (TKT-307c)', () => {
     ).rejects.toMatchObject({ status: 400 });
     expect(client.createPaymentSetupIntent).not.toHaveBeenCalled();
     expect(client.savePaymentMethod).not.toHaveBeenCalled();
+  });
+
+  /**
+   * TKT-156g — the dev-only simulation route. Named with a distinctive prefix
+   * so the AC pass bars select exactly one case each (Jest 30 exits 0 on a
+   * zero-match filter, so the bars also assert numPassedTests === 1).
+   */
+  describe('Simulate Payment (TKT-156g)', () => {
+    const DEV_KEYS = [
+      'CSPRNG_BOOKING_PAYMENT_NOOP',
+      'APP_ENV',
+      'CSPRNG_ENV',
+      'ENV',
+    ] as const;
+    let savedEnv: Record<string, string | undefined>;
+
+    beforeEach(() => {
+      savedEnv = {};
+      for (const key of DEV_KEYS) {
+        savedEnv[key] = process.env[key];
+        delete process.env[key];
+      }
+    });
+
+    afterEach(() => {
+      for (const key of DEV_KEYS) {
+        const value = savedEnv[key];
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+
+    function noopPaymentClient(): ConsumerPaymentServiceClient {
+      return {
+        createPaymentSetupIntent: jest.fn(),
+        savePaymentMethod: jest.fn(),
+      } as unknown as ConsumerPaymentServiceClient;
+    }
+
+    it('Simulate Payment dev enabled forwards bearer', async () => {
+      process.env['CSPRNG_BOOKING_PAYMENT_NOOP'] = '1';
+      let seen: Metadata | undefined;
+      let forwarded: unknown;
+      const journey = {
+        simulateBookingPayment: (request: unknown, metadata?: Metadata) => {
+          forwarded = request;
+          seen = metadata;
+          return of({ booking: undefined });
+        },
+      } as unknown as BookingJourneyServiceClient;
+      const controller = new BookingPaymentController(
+        noopPaymentClient(),
+        journey,
+      );
+
+      const result = await controller.simulatePayment(
+        'bk-sim-1',
+        reqWith({ authorization: bearer, 'x-consumer-id': 'fabricated' }),
+      );
+
+      // Only the opaque path id and the one validated bearer cross the seam.
+      expect(forwarded).toEqual({ bookingId: 'bk-sim-1' });
+      expect(seen?.get('authorization')).toEqual([bearer]);
+      expect(result).toEqual({ booking: undefined });
+    });
+
+    it('Simulate Payment disabled returns 404', async () => {
+      process.env['CSPRNG_BOOKING_PAYMENT_NOOP'] = '0';
+      const simulate = jest.fn();
+      const journey = {
+        simulateBookingPayment: simulate,
+      } as unknown as BookingJourneyServiceClient;
+      const controller = new BookingPaymentController(
+        noopPaymentClient(),
+        journey,
+      );
+
+      await expect(
+        controller.simulatePayment(
+          'bk-sim-1',
+          reqWith({ authorization: bearer }),
+        ),
+      ).rejects.toMatchObject({ status: 404 });
+      expect(simulate).not.toHaveBeenCalled();
+    });
+
+    it('Simulate Payment prod env returns 404', async () => {
+      process.env['CSPRNG_BOOKING_PAYMENT_NOOP'] = '1';
+      process.env['APP_ENV'] = ' Production ';
+      const simulate = jest.fn();
+      const journey = {
+        simulateBookingPayment: simulate,
+      } as unknown as BookingJourneyServiceClient;
+      const controller = new BookingPaymentController(
+        noopPaymentClient(),
+        journey,
+      );
+
+      await expect(
+        controller.simulatePayment(
+          'bk-sim-1',
+          reqWith({ authorization: bearer }),
+        ),
+      ).rejects.toMatchObject({ status: 404 });
+      expect(simulate).not.toHaveBeenCalled();
+    });
   });
 });

@@ -169,6 +169,24 @@ export interface ApplyPaymentSignalResponse {
 }
 
 /**
+ * SimulateBookingPaymentRequest carries ONLY the opaque booking id (TKT-156f
+ * R6). No amount, currency, status, event id, role, consumer id, tenant id,
+ * user id, kid or caller field: the tenant, consumer and money all come from
+ * validated JWT claims and the server-side row, never the request.
+ */
+export interface SimulateBookingPaymentRequest {
+  bookingId: string;
+}
+
+/**
+ * SimulateBookingPaymentResponse projects the advanced booking.View into the
+ * same BookingView shape ApplyPaymentSignalResponse carries (TKT-156f R1).
+ */
+export interface SimulateBookingPaymentResponse {
+  booking: BookingView | undefined;
+}
+
+/**
  * ListBookingsRequest carries only cursor + page_size (TKT-307a). No
  * tenant/consumer field: scope is resolved server-side from the JWT claim
  * (D25/D18b precedent). Empty cursor reads from the head.
@@ -312,6 +330,18 @@ export interface BookingJourneyServiceClient {
     request: ApplyPaymentSignalRequest,
     metadata?: Metadata,
   ): Observable<ApplyPaymentSignalResponse>;
+
+  /**
+   * Dev-only consumer payment simulation (TKT-156f). Advances one of the
+   * consumer's own PENDING bookings through the noop advance seam. In the
+   * JWT-claims enforced set; refused in production at the handler and the
+   * wiring seam. No Stripe call occurs.
+   */
+
+  simulateBookingPayment(
+    request: SimulateBookingPaymentRequest,
+    metadata?: Metadata,
+  ): Observable<SimulateBookingPaymentResponse>;
 }
 
 /**
@@ -407,6 +437,21 @@ export interface BookingJourneyServiceController {
     | Promise<ApplyPaymentSignalResponse>
     | Observable<ApplyPaymentSignalResponse>
     | ApplyPaymentSignalResponse;
+
+  /**
+   * Dev-only consumer payment simulation (TKT-156f). Advances one of the
+   * consumer's own PENDING bookings through the noop advance seam. In the
+   * JWT-claims enforced set; refused in production at the handler and the
+   * wiring seam. No Stripe call occurs.
+   */
+
+  simulateBookingPayment(
+    request: SimulateBookingPaymentRequest,
+    metadata?: Metadata,
+  ):
+    | Promise<SimulateBookingPaymentResponse>
+    | Observable<SimulateBookingPaymentResponse>
+    | SimulateBookingPaymentResponse;
 }
 
 export function BookingJourneyServiceControllerMethods() {
@@ -419,6 +464,7 @@ export function BookingJourneyServiceControllerMethods() {
       'rejectBooking',
       'cancelBooking',
       'applyPaymentSignal',
+      'simulateBookingPayment',
     ];
     for (const method of grpcMethods) {
       const descriptor: any = Reflect.getOwnPropertyDescriptor(

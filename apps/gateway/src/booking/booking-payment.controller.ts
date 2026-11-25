@@ -4,6 +4,7 @@ import {
   HttpException,
   HttpStatus,
   Inject,
+  NotFoundException,
   Param,
   Post,
   Request,
@@ -14,6 +15,10 @@ import {
   CONSUMER_PAYMENT_GRPC_CLIENT,
   type ConsumerPaymentServiceClient,
 } from './booking-payment-grpc-tokens';
+import {
+  BOOKING_JOURNEY_GRPC_CLIENT,
+  type BookingJourneyServiceClient,
+} from './booking-grpc-tokens';
 
 /**
  * C-side payment forwarding (TKT-307c). Two routes under the bookings family:
@@ -53,14 +58,32 @@ function paymentUnavailable(): never {
   );
 }
 
+/**
+ * TKT-156g: the simulation affordance is an explicit opt-in and refuses every
+ * production-shaped environment. Anything other than the literal dev token,
+ * or any production env marker, fails closed before a row is touched.
+ */
+function simulatePaymentEnabled(): boolean {
+  if (process.env['CSPRNG_BOOKING_PAYMENT_NOOP'] !== '1') return false;
+  for (const key of ['APP_ENV', 'CSPRNG_ENV', 'ENV']) {
+    const value = (process.env[key] ?? '').trim().toLowerCase();
+    if (value === 'prod' || value === 'production') return false;
+  }
+  return true;
+}
+
 @Controller('v1/bookings')
 export class BookingPaymentController {
   private readonly client: ConsumerPaymentServiceClient;
+  private readonly bookingClient: BookingJourneyServiceClient | undefined;
 
   constructor(
     @Inject(CONSUMER_PAYMENT_GRPC_CLIENT) client: ConsumerPaymentServiceClient,
+    @Inject(BOOKING_JOURNEY_GRPC_CLIENT)
+    bookingClient?: BookingJourneyServiceClient,
   ) {
     this.client = client;
+    this.bookingClient = bookingClient;
   }
 
   /** Forward the caller's bearer verbatim; never derive or stamp an identity. */
@@ -139,6 +162,32 @@ export class BookingPaymentController {
         ),
       );
       return { saved: true };
+    } catch {
+      return paymentUnavailable();
+    }
+  }
+
+  /**
+   * Dev-only: POST /v1/bookings/:bookingId/payment/simulate.
+   * Returns 404 unless the explicit dev flag is on and no production-shaped
+   * env marker is present. Core receives only the path id and the caller's
+   * verbatim bearer — nothing else crosses this boundary.
+   */
+  @Post(':bookingId/payment/simulate')
+  async simulatePayment(
+    @Param('bookingId') bookingId: string,
+    @Request() req: { headers?: HeaderBag },
+  ) {
+    if (!simulatePaymentEnabled() || !this.bookingClient) {
+      throw new NotFoundException();
+    }
+    try {
+      return await firstValueFrom(
+        this.bookingClient.simulateBookingPayment(
+          { bookingId },
+          this.metadata(req),
+        ),
+      );
     } catch {
       return paymentUnavailable();
     }
