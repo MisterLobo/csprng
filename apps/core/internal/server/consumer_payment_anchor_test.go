@@ -55,6 +55,6 @@ func TestConsumerPaymentPassesBothAnchors(t *testing.T) {
 		require.Equal(t, testTenantUUID, call.TenantID, "RPC %d carries the validated tenant claim", i)
 		require.NotEqual(t, call.ConsumerID, call.TenantID, "consumer id never stands in for tenant id")
 	}
-	require.Equal(t, "anchor-setup-key", calls[0].Key)
-	require.Equal(t, "anchor-save-key", calls[1].Key)
+	require.Equal(t, "anchor-setup-key:customer", calls[0].Key, "customer key is endpoint-scoped (TKT-403)")
+	require.Equal(t, "anchor-save-key:customer", calls[1].Key, "customer key is endpoint-scoped (TKT-403)")
 }

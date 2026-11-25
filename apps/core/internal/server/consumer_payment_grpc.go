@@ -76,6 +76,22 @@ func validPaymentKey(key string) error {
 	return payments.RejectPAN(k)
 }
 
+// Stripe scopes idempotency replay to the endpoint on which a key was first
+// used. The browser mints one key per save intent; Core derives one key per
+// Stripe purpose from that validated caller key (TKT-403).
+const (
+	consumerKeyPurposeCustomer    = "customer"
+	consumerKeyPurposeSetupIntent = "setup_intent"
+	consumerKeyPurposeSaveMethod  = "save_method"
+)
+
+// derivedStripeKey scopes a validated caller key to a single Stripe purpose.
+// The derivation is deterministic and plain-text: replaying the same caller
+// key replays against the same endpoint, and no new secret is introduced.
+func derivedStripeKey(base, purpose string) string {
+	return base + ":" + purpose
+}
+
 // ConsumerPaymentConfig carries the four seams the handlers need. All are
 // required; a missing seam is a boot error rather than a runtime nil panic.
 type ConsumerPaymentConfig struct {
@@ -216,13 +232,24 @@ func (s *ConsumerPaymentServer) CreatePaymentSetupIntent(ctx context.Context, re
 		logCoreExit("consumerpayment.CreatePaymentSetupIntent", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
+	baseKey := req.GetIdempotencyKey()
+	customerKey := derivedStripeKey(baseKey, consumerKeyPurposeCustomer)
+	setupIntentKey := derivedStripeKey(baseKey, consumerKeyPurposeSetupIntent)
+	if err := validPaymentKey(customerKey); err != nil {
+		logCoreExit("consumerpayment.CreatePaymentSetupIntent", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	if err := validPaymentKey(setupIntentKey); err != nil {
+		logCoreExit("consumerpayment.CreatePaymentSetupIntent", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
 	caller, err := s.consumerCaller(ctx, req.GetBookingId(), rpc)
 	if err != nil {
 		// consumerCaller already logged the failing predicate; do not emit a
 		// second record for this terminal exit.
 		return nil, status.Error(codes.PermissionDenied, consumerPaymentRefusal)
 	}
-	customer, err := s.customers.EnsureConsumerCustomer(ctx, caller.ConsumerID, caller.Kid, req.GetIdempotencyKey())
+	customer, err := s.customers.EnsureConsumerCustomer(ctx, caller.ConsumerID, caller.Kid, customerKey)
 	if err != nil {
 		logCoreExit("consumerpayment.CreatePaymentSetupIntent", coreReasonBackendOutage,
 			coreCauseFromError(err), coreStatusFromError(err), coreIdentityField(caller.UserID))
@@ -230,7 +257,7 @@ func (s *ConsumerPaymentServer) CreatePaymentSetupIntent(ctx context.Context, re
 	}
 	intent, err := s.port.CreateSetupIntent(ctx, payments.CreateSetupIntentRequest{
 		CustomerRef:    customer.CustomerRef,
-		IdempotencyKey: req.GetIdempotencyKey(),
+		IdempotencyKey: setupIntentKey,
 	})
 	if err != nil || intent.ClientSecret == "" {
 		logCoreExit("consumerpayment.CreatePaymentSetupIntent", coreReasonBackendOutage,
@@ -258,12 +285,23 @@ func (s *ConsumerPaymentServer) SavePaymentMethod(ctx context.Context, req *book
 		logCoreExit("consumerpayment.SavePaymentMethod", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
+	baseKey := req.GetIdempotencyKey()
+	customerKey := derivedStripeKey(baseKey, consumerKeyPurposeCustomer)
+	saveMethodKey := derivedStripeKey(baseKey, consumerKeyPurposeSaveMethod)
+	if err := validPaymentKey(customerKey); err != nil {
+		logCoreExit("consumerpayment.SavePaymentMethod", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	if err := validPaymentKey(saveMethodKey); err != nil {
+		logCoreExit("consumerpayment.SavePaymentMethod", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
 	caller, err := s.consumerCaller(ctx, req.GetBookingId(), rpc)
 	if err != nil {
 		// consumerCaller already logged the failing predicate.
 		return nil, status.Error(codes.PermissionDenied, consumerPaymentRefusal)
 	}
-	customer, err := s.customers.EnsureConsumerCustomer(ctx, caller.ConsumerID, caller.Kid, req.GetIdempotencyKey())
+	customer, err := s.customers.EnsureConsumerCustomer(ctx, caller.ConsumerID, caller.Kid, customerKey)
 	if err != nil {
 		logCoreExit("consumerpayment.SavePaymentMethod", coreReasonBackendOutage,
 			coreCauseFromError(err), coreStatusFromError(err), coreIdentityField(caller.UserID))
@@ -272,7 +310,7 @@ func (s *ConsumerPaymentServer) SavePaymentMethod(ctx context.Context, req *book
 	if _, err := s.port.SavePaymentMethod(ctx, payments.SavePaymentMethodRequest{
 		CustomerRef:      customer.CustomerRef,
 		PaymentMethodRef: strings.TrimSpace(req.GetPaymentMethodRef()),
-		IdempotencyKey:   req.GetIdempotencyKey(),
+		IdempotencyKey:   saveMethodKey,
 	}); err != nil {
 		logCoreExit("consumerpayment.SavePaymentMethod", coreReasonBackendOutage,
 			coreCauseStripeUnavailable, coreStatusUnavailable, coreIdentityField(caller.UserID))
