@@ -75,6 +75,8 @@ Committed names and shapes (no discretion left to the implementer):
 
 Boundary statement: the spec drives only `enrollPasskey`/`probePrfSaltCapability`; the fake recorder is a local stub standing in for 404d, never a second implementation of the wire.
 
+- Composed-evidence carrier for parent TKT-404 AC8: this child owns exactly one composed token, `COMPOSED_BOTH_OUTCOMES_ENROLL_GENERIC`. When AC1–AC11 are green, the implementation lane appends that literal to `tmp/tkt-404e/composed-evidence.txt` and pastes the same literal, the exact grep command and its exit into this ticket's `## Verification` (new AC12). The evidence file is absent at cut and this pre-flight does not create it; the token is therefore not present in `## Verification` at draft (RED by design). No venue, port, credential, browser or Playwright run is involved in this carrier.
+
 ## Plan
 
 1. Cut this ticket and cite the parent/sibling paths; write no `apps/` code at cut.
@@ -94,6 +96,7 @@ Boundary statement: the spec drives only `enrollPasskey`/`probePrfSaltCapability
 | 2026-11-25 | Hand the result to 404d's recorder instead of defining a field or wire shape here. | The field and transport belong to 404c/404d; defining them here would duplicate a contract and let an enrollment-only lane decide the server wire. | Local field/wire definition (rejected: contract drift and duplicate ownership). |
 | 2026-11-25 | Verify the Nx project name from the workspace instead of guessing it in ACs. | `NX_CLOUD=false npx nx show projects --json` lists `@csprng/web`; every AC uses that exact name and Jest 30's `--testPathPatterns`, so the bars are runnable by any agent. | `npx nx run web:test` (rejected: project name not in the workspace list). |
 | 2026-11-25 | Record an ownership-repair commit with this ticket's own footer after a parallel lane swept the cut file into its commit. | The shared index carried this staged file when commit `3dda3a675` (`docs(tickets): cut TKT-404a PRF-evaluation parameter pin`, `Refs: TKT-404a`) landed; the cut was thereby attributed to the wrong footer. History is not rewritten: this append-only decision row and a `git commit --only` on this path give the ticket its own `Refs: TKT-404e` landing without touching the other lane's commit. | Amending or reverting the foreign commit (rejected: destroys another lane's work and rewrites history); leaving the misattributed footer (rejected: no traceable link between ticket and its own slice). |
+| 2026-11-25 | Add AC12 and an Implementation-details carrier for `COMPOSED_BOTH_OUTCOMES_ENROLL_GENERIC`, written to `tmp/tkt-404e/composed-evidence.txt` and pasted into this child's `## Verification` at close. | Pre-flight pass 2 found that parent TKT-404 AC8 greps eight `COMPOSED_*` tokens from 404e/404f/404g `## Verification` but no child committed to producing them: this child could close all its ACs green with no token, leaving the parent's only end-to-end AC unsatisfiable. Making the token an explicit close bar with a named evidence file gives the parent a real carrier; existing rows are not rewritten. | **Add a `TKT-404h` Playwright child to mint the tokens** (rejected: expands the family without user authorization and contradicts 404g's hermetic R4); **let the parent DRI supply the missing tokens** (rejected: the parent would play and referee its own proof, breaking R8 custody); **leave the token implicit in Implementation details** (rejected: parent AC8 reads only `## Verification`, so a mention elsewhere cannot satisfy it). |
 
 ## Acceptance criteria
 
@@ -119,6 +122,8 @@ Boundary statement: the spec drives only `enrollPasskey`/`probePrfSaltCapability
       Pass bar: `rg -ni 'fetch\(|authApi\.' apps/web/src/lib/auth/passkey-enroll.ts | wc -l` PRINTS `0`.
 - [ ] **AC11 — The scoped web suite is green with all five tests. (R2, R3, R4)**
       Pass bar: `NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/lib/auth/passkey-enroll'` exits 0 and its ANSI-stripped output contains `Tests:       5 passed, 5 total` (zero skipped, zero failed).
+- [ ] **AC12 — Composed evidence token pasted into `## Verification`. (R3, R4)**
+      Pass bar: after AC1–AC11 are green, append the literal `COMPOSED_BOTH_OUTCOMES_ENROLL_GENERIC` to `tmp/tkt-404e/composed-evidence.txt` and to this ticket's `## Verification`, then run `grep -Fq 'COMPOSED_BOTH_OUTCOMES_ENROLL_GENERIC' tmp/tkt-404e/composed-evidence.txt` → exit 0, stdout empty (an absent token exits 1). This is the carrier for parent TKT-404 AC8 and needs no venue, browser or manual check. At cut and during the pre-flight that adds this AC the evidence file is absent (the command exits 2) — RED by design; this pre-flight does not create the file and no box is ticked.
 
 ## Verification
 
@@ -140,6 +145,8 @@ AC11  NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatte
 
 `scoped run` above abbreviates `NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/lib/auth/passkey-enroll' 2>&1 | sed 's/\x1b\[[0-9;]*m//g'`. No bar is run at cut: the AC boxes stay unticked until the implementation lane lands the module and spec.
 
+AC12's composed-evidence file `tmp/tkt-404e/composed-evidence.txt` is absent at cut (RED by design) and is not created by the pre-flight that filed AC12; the implementation lane pastes its evidence here at close.
+
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -157,6 +164,7 @@ AC11  NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatte
 | docs/tickets/TKT-404e-webauthn-enrollment-probe.md | 2026-11-25 | — (cut commit; SHA filled by landing lane) |
 | apps/web/src/lib/auth/passkey-enroll.ts (expected; not created at cut) | 2026-11-25 (expected) | — (landing lane fills) |
 | apps/web/src/lib/auth/passkey-enroll.spec.ts (expected; not created at cut) | 2026-11-25 (expected) | — (landing lane fills) |
+| tmp/tkt-404e/composed-evidence.txt (expected; written at close by the implementation lane, untracked) | 2026-11-25 (expected) | — (not a commit; landing lane fills) |
 
 ## Risks / open questions
 
