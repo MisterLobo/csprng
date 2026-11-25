@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** backend, booking
-- **Status:** qa
+- **Status:** done
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** Supervisor (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-25
@@ -104,19 +104,19 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Acceptance criteria
 
-- [ ] **AC1 — The derivation helper exists in the pinned file (R2).** Pass bar: `cd apps/core && test "$(grep -cF 'derivedStripeKey(' internal/server/consumer_payment_grpc.go 2>/dev/null | awk '{n=$1} END{print n+0}')" -eq 5` → exit 0 for one definition plus four call sites in `consumer_payment_grpc.go`. The `awk` normalizes both a zero-match count and a missing file to `0`, so the draft state is a clean RED (1), not a grep error (2).
-- [ ] **AC2 — Raw keys are no longer forwarded to Stripe (R3).** Pass bar: `cd apps/core && test "$(grep -cE 'IdempotencyKey:[[:space:]]+req\.GetIdempotencyKey\(\)' internal/server/consumer_payment_grpc.go)" -eq 0` → exit 0.
-- [ ] **AC3 — Three endpoint-scoped keys are observed (R2, R5).** Pass bar: `cd apps/core && { set -o pipefail; go test ./internal/server -run '^TestConsumerPaymentUsesDistinctStripeIdempotencyKeys$' -v -count=1 2>&1 | grep -E -- '--- PASS: TestConsumerPaymentUsesDistinctStripeIdempotencyKeys \('; }` → exit 0 with one matching `--- PASS:` line.
-- [ ] **AC4 — Derived keys are stable and bounded (R2, R5).** Pass bar: `cd apps/core && { set -o pipefail; go test ./internal/server -run '^TestDerivedStripeKeyIsStableAndBounded$' -v -count=1 2>&1 | grep -E -- '--- PASS: TestDerivedStripeKeyIsStableAndBounded \('; }` → exit 0 with one matching `--- PASS:` line.
-- [ ] **AC5 — The TKT-402 consumer fixtures still pass (R4).** Pass bar: `cd apps/core && { set -o pipefail; go test ./internal/server -count=1 -v -run '^(TestConsumerPaymentPassesBothAnchors|TestCriticalPath.*)$' 2>&1 | grep -cE '^--- PASS:' | awk '{exit !($1>=7)}'; }` → exit 0 with at least seven top-level `--- PASS:` lines.
-- [ ] **AC6 — Core builds (R6).** Pass bar: `cd apps/core && go build ./...` → exit 0.
-- [ ] **AC7 — Core vets clean (R6).** Pass bar: `cd apps/core && go vet ./...` → exit 0.
-- [ ] **AC8 — The new test file exists (R5, R6).** Pass bar: `test -f apps/core/internal/server/consumer_payment_idempotency_test.go` → exit 0.
-- [ ] **AC9 — Touched Go files are formatted (R6).** Pass bar: `test -z "$(gofmt -l apps/core/internal/server/consumer_payment_grpc.go apps/core/internal/server/consumer_payment_idempotency_test.go)"` → exit 0. Existence is pinned by AC8.
-- [ ] **AC10 — Documentation integrity is green (R7).** Pass bar: `node scripts/gate-doc-integrity.mjs` → exit 0.
-- [ ] **AC12 — No raw customer-seam key forward remains (R3).** Pass bar: `cd apps/core && test "$(grep -cF 'caller.Kid, req.GetIdempotencyKey())' internal/server/consumer_payment_grpc.go 2>/dev/null | awk '{n=$1} END{print n+0}')" -eq 0` → exit 0. This closes the two positional forwards AC2's struct-field regex cannot see.
-- [ ] **AC13 — The wire contract is unchanged (R1).** Pass bar: `test -z "$(git diff --name-only fa3c2568..HEAD -- proto/ apps/web/src/lib/booking/idempotency.ts apps/web/src/app/bookings/ apps/gateway/src/booking/)"` → exit 0. The browser key, header and all wire artifacts stay byte-identical.
-- [ ] **AC11 — An A-floor review row is filed (R7).** Pass bar: `test "$(sed -n '/^## Audit/,$p' docs/tickets/TKT-403-consumer-stripe-idempotency-key-scope.md | grep -cE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| [a-z-]*-lead \|.*grade A')" -ge 1` → exit 0.
+- [x] **AC1 — The derivation helper exists in the pinned file (R2).** Pass bar: `cd apps/core && test "$(grep -cF 'derivedStripeKey(' internal/server/consumer_payment_grpc.go 2>/dev/null | awk '{n=$1} END{print n+0}')" -eq 5` → exit 0 for one definition plus four call sites in `consumer_payment_grpc.go`. The `awk` normalizes both a zero-match count and a missing file to `0`, so the draft state is a clean RED (1), not a grep error (2).
+- [x] **AC2 — Raw keys are no longer forwarded to Stripe (R3).** Pass bar: `cd apps/core && test "$(grep -cE 'IdempotencyKey:[[:space:]]+req\.GetIdempotencyKey\(\)' internal/server/consumer_payment_grpc.go)" -eq 0` → exit 0.
+- [x] **AC3 — Three endpoint-scoped keys are observed (R2, R5).** Pass bar: `cd apps/core && { set -o pipefail; go test ./internal/server -run '^TestConsumerPaymentUsesDistinctStripeIdempotencyKeys$' -v -count=1 2>&1 | grep -E -- '--- PASS: TestConsumerPaymentUsesDistinctStripeIdempotencyKeys \('; }` → exit 0 with one matching `--- PASS:` line.
+- [x] **AC4 — Derived keys are stable and bounded (R2, R5).** Pass bar: `cd apps/core && { set -o pipefail; go test ./internal/server -run '^TestDerivedStripeKeyIsStableAndBounded$' -v -count=1 2>&1 | grep -E -- '--- PASS: TestDerivedStripeKeyIsStableAndBounded \('; }` → exit 0 with one matching `--- PASS:` line.
+- [x] **AC5 — The TKT-402 consumer fixtures still pass (R4).** Pass bar: `cd apps/core && { set -o pipefail; go test ./internal/server -count=1 -v -run '^(TestConsumerPaymentPassesBothAnchors|TestCriticalPath.*)$' 2>&1 | grep -cE '^--- PASS:' | awk '{exit !($1>=7)}'; }` → exit 0 with at least seven top-level `--- PASS:` lines.
+- [x] **AC6 — Core builds (R6).** Pass bar: `cd apps/core && go build ./...` → exit 0.
+- [x] **AC7 — Core vets clean (R6).** Pass bar: `cd apps/core && go vet ./...` → exit 0.
+- [x] **AC8 — The new test file exists (R5, R6).** Pass bar: `test -f apps/core/internal/server/consumer_payment_idempotency_test.go` → exit 0.
+- [x] **AC9 — Touched Go files are formatted (R6).** Pass bar: `test -z "$(gofmt -l apps/core/internal/server/consumer_payment_grpc.go apps/core/internal/server/consumer_payment_idempotency_test.go)"` → exit 0. Existence is pinned by AC8.
+- [x] **AC10 — Documentation integrity is green (R7).** Pass bar: `node scripts/gate-doc-integrity.mjs` → exit 0.
+- [x] **AC12 — No raw customer-seam key forward remains (R3).** Pass bar: `cd apps/core && test "$(grep -cF 'caller.Kid, req.GetIdempotencyKey())' internal/server/consumer_payment_grpc.go 2>/dev/null | awk '{n=$1} END{print n+0}')" -eq 0` → exit 0. This closes the two positional forwards AC2's struct-field regex cannot see.
+- [x] **AC13 — The wire contract is unchanged (R1).** Pass bar: `test -z "$(git diff --name-only fa3c2568..HEAD -- proto/ apps/web/src/lib/booking/idempotency.ts apps/web/src/app/bookings/ apps/gateway/src/booking/)"` → exit 0. The browser key, header and all wire artifacts stay byte-identical.
+- [x] **AC11 — An A-floor review row is filed (R7).** Pass bar: `test "$(sed -n '/^## Audit/,$p' docs/tickets/TKT-403-consumer-stripe-idempotency-key-scope.md | grep -cE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| [a-z-]*-lead \|.*grade A')" -ge 1` → exit 0.
 
 ## Verification
 
@@ -127,8 +127,8 @@ Each row is filled with executed command and observed output at the stage named.
 | AC1, AC2, AC12, AC13 | backend-dev | build | exit 0 each — helper count 5 (1 definition + 4 calls), raw struct forwards 0, positional customer forwards 0, wire diff empty (commit `9aeff123`) |
 | AC3–AC5 | backend-testing | test | exit 0 each — AC3/AC4 one pinned `--- PASS:` line; AC5 seven top-level PASS lines; consumer family 4/4 PASS; full-package total 70.1% ≥60%, `derivedStripeKey` 100%, changed call sites hit; hermetic, no DSN/env |
 | AC6–AC9 | backend-qa | static | exit 0 — `go build ./...`, `go vet ./...`, SA1019 zero hits, `gofmt -l` silent on all three committed paths; `test -f` new fixture file |
-| AC10 | devops-qa | doc integrity | pending — paste totals line and exit code |
-| AC11 | backend-lead | code review | pending — paste the `## Audit` row |
+| AC10 | devops-qa | doc integrity | PASS — `node scripts/gate-doc-integrity.mjs --quiet` exit 0 at HEAD `66179df5`; TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=302 PLACEHOLDER=1 UNDATED=1; VERDICT PASS |
+| AC11 | backend-lead | code review | PASS — grade A code-review row filed in `## Audit` by backend-lead on 2026-11-25 at commit `66179df5` (independent team lead, not the implementer) |
 
 ## Audit
 
@@ -137,6 +137,7 @@ Each row is filled with executed command and observed output at the stage named.
 | 2026-11-25 | backend-testing | Testing gate — scoped suites with coverage | PASS — AC3/AC4 one pinned `--- PASS:` line each; AC5 seven top-level PASS lines; consumer family 4/4; full-package 70.1% (floor 60%), `derivedStripeKey` 100%, `CreatePaymentSetupIntent` 79.3%, `SavePaymentMethod` 67.7%; four unrelated full-suite failures disclosed, not attributed. |
 | 2026-11-25 | backend-qa | Static gate — build, vet, staticcheck, gofmt, added-line audit | PASS — build/vet 0; SA1019 0 hits; gofmt silent on all three committed Go files; no secret, raw id in logs, deprecated API or dead code; no proto/gateway/web/credentialing/journey/retry config edit. Disclosed: Files touched table listed 2 Go paths but the commit has 3 (the TKT-402 anchor fixture was updated to the derived keys) — corrected in this close record. |
 | 2026-11-25 | backend-lead | Code review — seven criteria, A floor (independent team lead, not the implementer) | **PASS — grade A** — Preconditions: ticket-path `git status --short` empty; all 3 impl files in `9aeff123` with `Refs: TKT-403`; `go build ./...` 0, `go vet ./...` 0, `gofmt -l` silent, `go tool staticcheck -checks SA1019 ./internal/server/...` 0. A Quality: closed purpose constants + `derivedStripeKey` at `consumer_payment_grpc.go:79-93`, result `base + ":" + purpose`; validation at :231-243/:284-296 reuses the existing InvalidArgument envelope; grep count 5 (1 def + 4 calls), no dead code. B Pragmatic: commit touches exactly 3 in-scope paths; no dependency, proto, gateway, web, credentialing, journey or retry change. C Secure: 0 raw struct forwards and 0 positional customer forwards; raw key read only at :231/:235/:284/:288; no key in any `logCoreExit`/zap call; no live key or dashboard URL in code, tests, ticket or session (`<KEY>` placeholder only); negative test proves no Stripe call after a derived-key refusal (`consumer_payment_idempotency_test.go:113-142`). D Production-grade: two-mode interface seam intact (`consumer_payment_ports.go:30-88`) — fake exercised hermetically, live `StripeCredentialingPort` pinned at :38 receiving the same derived keys via the interface, fake opt-in and refused in production (:73-88); skipping a live Stripe boot is deliberate and recorded in `## Risks` — the change is pure deterministic string derivation with no live-only behavior. E Testability: two new top-level hermetic tests assert three distinct keys across four forwards, wire key unchanged, replay stability, ≤200 bound and the InvalidArgument negative path; executed `-count=1` → 3/3 `--- PASS`, `ok 0.016s`. F Goal & Scope: R1-R6 and AC1-AC9/AC12/AC13 verified; wire diff empty; anchor update is the legitimate derived `:customer` assertion; no stub or contract drift; ticket implementation details (:75-82) match the tree and agree with the ACs. G Hygiene: build/vet/staticcheck/gofmt clean on touched paths; no new dependency or deprecated API. |
+| 2026-11-25 | backend-lead | Close — done, 13/13 ACs ticked, grade A review at 66179df5 | PASS — implementation `9aeff1232d0af8458396ccbb51cd8e9c976aa239`; QA evidence `d5b2388327eb07267ce91a5449f7b3ca20d2efda`; code review `66179df5268c0d555d0b6ac18a65e011222de1fa`; final doc-integrity PASS (exit 0, REGRESSION=0); done-ac-ticked PASS; audit-placeholder PASS. Open follow-ups: persisted customer ref ticket; TKT-347 mis-keyed cleanup; transition note that pre-fix Stripe keys are not reused for derived endpoints. |
 
 ## Files touched (TKT-403)
 
