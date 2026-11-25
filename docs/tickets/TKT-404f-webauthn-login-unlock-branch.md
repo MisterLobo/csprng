@@ -78,6 +78,8 @@ Committed names and shapes:
 
 Boundary statement: the spec drives only `loginWithPasskey`/`selectUnlockBranch`; the fake step-up client stands in for the existing core arm and is not a second authority implementation.
 
+- Composed-evidence carrier for parent TKT-404 AC8: this child owns exactly two composed tokens, `COMPOSED_SAME_SUB_BOTH_ROUTES` and `COMPOSED_SAME_ROOTKEK_BOTH_ROUTES`. When AC1–AC12 are green, the implementation lane appends both literals to `tmp/tkt-404f/composed-evidence.txt` and pastes them, the exact grep commands and their exits into this ticket's `## Verification` (new AC13). The evidence file is absent at cut and this pre-flight does not create it; the tokens are therefore not present in `## Verification` at draft (RED by design). No venue, port, credential, browser or Playwright run is involved in this carrier.
+
 ## Plan
 
 1. Cut this ticket and cite the parent/sibling paths; write no `apps/` code at cut.
@@ -97,6 +99,7 @@ Boundary statement: the spec drives only `loginWithPasskey`/`selectUnlockBranch`
 | 2026-11-25 | Six single-outcome specs with printed markers rather than one broad integration test. | Each ADR-017a D2/D3 property gets its own exit-coded bar, so a failing negative case cannot be averaged away by other passing tests. | One combined test (rejected: hides which invariant failed); manual browser check (rejected: not agent-verifiable). |
 | 2026-11-25 | Verify the Nx project name from `nx show projects` before writing ACs. | `@csprng/web` is the real project name; `web:test` would be a guessed target and a vacuous AC. | Guessed project name (rejected: bar would not run). |
 | 2026-11-25 | Record an ownership-repair commit with this ticket's own footer after a parallel lane swept the cut file into its commit. | The shared index carried this staged file when commit `b30fd2fad` (`docs(tickets): cut TKT-404a PRF-evaluation parameter pin`, `Refs: TKT-404a`) landed; the cut was thereby attributed to the wrong footer. History is not rewritten: this append-only decision row and a `git commit --only` on this path give the ticket its own `Refs: TKT-404f` landing without touching the other lane's commit. | Amending or reverting the foreign commit (rejected: destroys another lane's work and rewrites history); leaving the misattributed footer (rejected: no traceable link between ticket and its own slice). |
+| 2026-11-25 | Add AC13 and an Implementation-details carrier for `COMPOSED_SAME_SUB_BOTH_ROUTES` and `COMPOSED_SAME_ROOTKEK_BOTH_ROUTES`, written to `tmp/tkt-404f/composed-evidence.txt` and pasted into this child's `## Verification` at close. | Pre-flight pass 2 found that parent TKT-404 AC8 greps eight `COMPOSED_*` tokens from 404e/404f/404g `## Verification` but no child committed to producing them: this child could close all its ACs green with no token, leaving the parent's only end-to-end AC unsatisfiable. Making both tokens explicit close bars with a named evidence file gives the parent a real carrier; existing rows are not rewritten. | **Add a `TKT-404h` Playwright child to mint the tokens** (rejected: expands the family without user authorization and contradicts 404g's hermetic R4); **let the parent DRI supply the missing tokens** (rejected: the parent would play and referee its own proof, breaking R8 custody); **leave the tokens implicit in Implementation details** (rejected: parent AC8 reads only `## Verification`, so a mention elsewhere cannot satisfy it). |
 
 ## Acceptance criteria
 
@@ -124,6 +127,8 @@ Boundary statement: the spec drives only `loginWithPasskey`/`selectUnlockBranch`
       Pass bar: `rg -ni 'fallback.?sequenc|link(ing)?.?rule|re-?enroll' apps/web/src/lib/auth/passkey-login.ts | wc -l` PRINTS `0`.
 - [ ] **AC12 — The scoped web suite is green with all six tests. (R2, R3, R4)**
       Pass bar: `NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/lib/auth/passkey-login'` exits 0 and its ANSI-stripped output contains `Tests:       6 passed, 6 total` (zero skipped, zero failed).
+- [ ] **AC13 — Composed evidence tokens pasted into `## Verification`. (R3)**
+      Pass bar: after AC1–AC12 are green, append the literals `COMPOSED_SAME_SUB_BOTH_ROUTES` and `COMPOSED_SAME_ROOTKEK_BOTH_ROUTES` to `tmp/tkt-404f/composed-evidence.txt` and to this ticket's `## Verification`, then run `grep -Fq 'COMPOSED_SAME_SUB_BOTH_ROUTES' tmp/tkt-404f/composed-evidence.txt && grep -Fq 'COMPOSED_SAME_ROOTKEK_BOTH_ROUTES' tmp/tkt-404f/composed-evidence.txt` → exit 0, stdout empty (either token absent exits 1). This is the carrier for parent TKT-404 AC8 and needs no venue, browser or manual check. At cut and during the pre-flight that adds this AC the evidence file is absent (the command exits 2) — RED by design; this pre-flight does not create the file and no box is ticked.
 
 ## Verification
 
@@ -146,6 +151,8 @@ AC12  NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatte
 
 `scoped run` above abbreviates `NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/lib/auth/passkey-login' 2>&1 | sed 's/\x1b\[[0-9;]*m//g'`. No bar is run at cut; AC boxes stay unticked until the implementation lane lands the module and spec.
 
+AC13's composed-evidence file `tmp/tkt-404f/composed-evidence.txt` is absent at cut (RED by design) and is not created by the pre-flight that filed AC13; the implementation lane pastes its evidence here at close.
+
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -163,6 +170,7 @@ AC12  NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatte
 | docs/tickets/TKT-404f-webauthn-login-unlock-branch.md | 2026-11-25 | — (cut commit; SHA filled by landing lane) |
 | apps/web/src/lib/auth/passkey-login.ts (expected; not created at cut) | 2026-11-25 (expected) | — (landing lane fills) |
 | apps/web/src/lib/auth/passkey-login.spec.ts (expected; not created at cut) | 2026-11-25 (expected) | — (landing lane fills) |
+| tmp/tkt-404f/composed-evidence.txt (expected; written at close by the implementation lane, untracked) | 2026-11-25 (expected) | — (not a commit; landing lane fills) |
 
 ## Risks / open questions
 
