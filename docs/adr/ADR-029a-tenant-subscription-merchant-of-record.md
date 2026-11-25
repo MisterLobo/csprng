@@ -8,6 +8,7 @@
 - **Decision source:** user ruling 2026-11-25 (verbatim): **"the consumer/provider Subscription MoR is the tenant not platform"**. The related rulings carried in the authoring brief — a Connect Account created during provider onboarding; KYC mandatory during onboarding; identity verification after onboarding possibly serving a badge and a purpose-bound money gate; either consumer or provider needing a Stripe Subscription — are **not** decided here; each is a Deferred row below.
 - **Vehicle:** a lettered sibling of accepted ADR-029 (`docs/adr/ADR-029-settlement-merchant-of-record.md:3`) — the repository's rule that verdict-level amendments to an accepted ADR take a lettered suffix under the parent number (`docs/adr/README.md:3`) — written **by addition**. ADR-029's bytes are untouched; the MoR attribution this ruling narrows is pinned at ADR-029 D1 (`:166-172`).
 - **Framing:** this ADR states the tenant side of the subscription only. The Supersession map records exactly which accepted pins are narrowed; it does not re-argue any other arrangement.
+- **Amendment (2026-11-25, by addition):** five further user rulings are recorded in `## Amendment (by addition, 2026-11-25) — five further user rulings` at EOF. They supersede the "not decided here" clause of the Decision-source line above and the Deferred rows D-S1, D-S2, D-S4 and D-S5 **by reference only** — every prior row stands byte-identical. The status remains `reviewed`; `accepted` remains the user's act alone.
 
 ## Purpose
 
@@ -133,6 +134,19 @@ The rubric (`docs/adr/README.md` → *The review rubric and the round cap*) grad
 
 **Halves and the overall grade:** `security` — custody half — **A−**; `backend-lead` — subscription-contract half — **A**. **Overall: A−** (the lowest half grade; the floor is `B−`). Both halves ACCEPT at the same HEAD in round 1.
 
+### Round-2 rubric (amended ADR, 2026-11-25) — added by addition; round-1 rows above stand byte-identical
+
+| Criterion | Grade | The finding that sets it |
+| --------- | ----- | ------------------------ |
+| **A — Context** | A− | Every new custody tree-state reason cited and resolved at HEAD: A1 → `ADR-008a:181-234`/`:187`/`:191`/`:54-56`/`:60`, `ADR-041f:309`/`:330`/`:444`; A3 → `ADR-041c:139`, `ADR-041g:80`, zero-hit measurement on `apps/web/src/app/provider/join/`; A4 → `ADR-008a:54-56`/`:60`; A5 → `TKT-316n:33`/`:166`/`:195`, `market_seed.go:52`. One non-blocking over-broad anchor (`ADR-012a:39` cited for badge token; corroborated at `ADR-041g:82-84`) sets A− rather than A. |
+| **B — Goal** | A | Shape, invariant, boundary and timing explicit for all five rulings: Express account type (A1), named actor table (A2), provider-only onboarding Connect with route deferred (A3), mandatory KYC plus skippable verification with a real fail-closed state (A4), and the provider-onboarding / consumer-dashboard timing split (A5). |
+| **C — Substance** | A | Every new rule correct and reachable at a named seam/record: U4 `Account.create` (`ADR-041c:136`), `ProviderJourneyService` (`backends.ts:262`), Customer + identity seams (`ADR-041c:139`, `ADR-041g:80`, `consumer_customer.go:93-157`), already-minted tenant Prices (`TKT-316n:33`/`:166`/`:195`; `market_seed.go:52`; `stripe_production.go:229`). No SKU, number, cadence or route invented (D-S3, D-S6, D-S7). |
+| **D — Alternatives** | A | Every exclusion carries a reason: guardian/plain org reserved for later ADRs, consumer Connect a firm user prohibition, skip-as-absence and platform-run KYC rejected, inventing a SKU or claiming prices absent rejected. No other settlement arrangement re-argued. |
+| **E — Deferred** | A | Original D-S3 stands byte-identical and is reaffirmed; new D-S6 (product / provider Free entitlement / product ruling) and D-S7 (product + backend-lead / provider Connect onboarding carrier / wizard dispatch) carry owner, blocker and trigger; ruled rows D-S1/S2/S4/S5 stand as historical record with their supersession named. |
+| **F — Exposure** | A | Consumer Connect refusal at creation (A3), skip state fail-closed with hidden badge and unavailable money-gate attestation (A4), unchanged compact prohibition at `:64` and D3 at `:68`, and whole-decision exposure at `:91-95`: no fail-open rule, no hole opened. |
+
+**Round-2 halves and current grade:** `security` — custody half — **A−**; `backend-lead` — subscription-contract half — **A**. **Overall grade after round 2: A−** (lowest half; floor `B−`). Both halves ACCEPT at the same amended HEAD; `Status` stays `reviewed`.
+
 ## Review record
 
 | Date | Reviewer | Verdict | Items raised / disposition |
@@ -140,6 +154,8 @@ The rubric (`docs/adr/README.md` → *The review rubric and the round cap*) grad
 | 2026-11-25 | architect (author) | **Draft cut submitted** (round 1) | `NONE ×0` — submitted to `security` (custody half) and `backend-lead` (subscription-contract half), the reviewers named by the ADR's tags; the author is not a reviewer. |
 | 2026-11-25 | `security` | **ACCEPT — custody half, grade A− (house floor B−)** (round 1) | MECHANIC ×2 — two non-blocking citation/precision advisories: (1) `TKT-316n:60` is the M-MintRecovery row, not the mint-lane anchor — trued to `:39`/`:45`/`:128`/`:194` at Context 2 and D1; (2) the absence phrase at `:48` could read past the tenant row — scoped to `public.tenants` with `public.go:153` named as an unrelated webhook-endpoint column. Neither sets a grade below A−; no blocker. |
 | 2026-11-25 | `backend-lead` | **ACCEPT — subscription-contract half, grade A (house floor B−)** (round 1) | NONE ×0 — no blocking findings; B=A, C=A, D=A, E=A; three Supersession pins and D-S2/S3/S4 owners/triggers verified against read lines; no number, SKU, cadence or rung-to-Price binding invented; security's two advisories noted and not re-raised. |
+| 2026-11-25 | `security` | **ACCEPT — custody half, grade A− (house floor B−)** (round 2, full re-read of the amended ADR) | MECHANIC ×1 — one non-blocking citation-precision advisory: A4 and D-S6 cite `ADR-012a:39` for "Free never purchases verification or a badge"; `:39` pins "verification never purchasable" without a literal badge token (badge posture corroborated at `ADR-041g:82-84`). Substance resolves; no blocker. Byte-integrity verified additive-only (ADR-029a 68/0, ADR-008a 35/0), ADR-041f untouched; status stays `reviewed`. |
+| 2026-11-25 | `backend-lead` | **ACCEPT — subscription-contract half, grade A (house floor B−)** (round 2, full re-read of the amended ADR) | MECHANIC ×1 — one disclosed, non-blocking line-anchor drift from the additive header insertion (`:63` → `:64` for the compact prohibition); corrected anchor published here, no prior row rewritten. Zero DESIGN / REACH / EXPRESS / PROPAGATE / STALE findings; zero blockers; all five folded rulings reachable and expressible at named seams; ADR-008a D1 and every prior ADR-029a row byte-intact; status remains `reviewed`, acceptance user-only. |
 
 Append one row per review round; `Status: reviewed` requires ACCEPT rows. The verdict cell carries the grade and the half; the disposition cell begins with the round's class token.
 
@@ -152,3 +168,72 @@ Append one row per review round; `Status: reviewed` requires ACCEPT rows. The ve
 | 2026-11-25 | The narrative is framed on the tenant side only; the accepted pins narrowed are recorded in a compact Supersession map | The user ruled that introducing the other settlement context confuses the decision; the map names each narrowed pin and its reason without narrating what is excluded. | Re-arguing other MoR arrangements in Context or Consequences (rejected — adds no rule and obscures the one decided) |
 | 2026-11-25 | The related open rulings are Deferred with owners and triggers, not decided | Connect account type is user-owned STOP-and-surface (`ADR-041f:309`, `:330`); subscriber persona, SKU/cadence and onboarding surface are product's; the identity status carrier is split between product/security and the user's money-gate ruling. No agent may record any of them. | Deciding any of them by implication from the MoR ruling (rejected — the ruling answers attribution only) |
 | 2026-11-25 | Round-1 review: both summoned halves ACCEPT (security A− custody, backend-lead A subscription-contract); the two non-blocking citation advisories are trued; `Status` promoted `draft → reviewed` by the author on the step-4 bar | `docs/adr/README.md:10-12` — the author is not the sole reviewer, every requested change is addressed, and ACCEPT on both halves at the same HEAD permits the `reviewed` flip. The advisories were citation precision (`:60` → `:39`/`:45`/`:128`/`:194`; absence phrase scoped to the tenant row), not design changes; both were trued before the flip. Overall grade is the lowest half grade, A−, above the B− floor. `accepted` is the user's act alone (`README.md:13`) and no agent sets it. | Recording `accepted` on an ACCEPT verdict (rejected — acceptance is user-only); promoting on one half (rejected — both halves at one HEAD required); spending a second round on already-trued non-blocking advisories (rejected — no blocking item remained) |
+
+## Amendment (by addition, 2026-11-25) — five further user rulings
+
+Every prior byte of this ADR stands as recorded: no Decision-log row, Deferred row, map row or prior review verdict is rewritten. The five rulings below are user acts of 2026-11-25; the author records them, never invents them. Framing stays strictly tenant MoR — no other settlement arrangement is re-argued.
+
+### A1 — Connected-account type: Express (D-S1 ruled)
+
+The provider connected-account type is **Express**, inside the tenant's own Connect platform, tenant-sponsored. The user's 2026-11-25 ruling **accepts** the proposal appended at `ADR-008a:181-234` (the 2026-11-23 "providers are Express connected accounts not Standard" ruling as corrected the same day at `:187` and `:191`) and **discharges `M-ProviderAccountType`** (`ADR-041f:309`, `:330`, named again as owed at its acceptance `:444`). ADR-008a D1's "Standard only" bytes are not rewritten; acceptance is recorded by addition in ADR-008a in the same change. All other D1 topology survives: one tenant Stripe account, providers as the tenant's connected accounts, no standing platform-to-provider Connect relation. The tenant remains KYC sponsor; the platform has no KYC surface (`ADR-008a:54-56`, `:60`).
+
+### A2 — Actor scope: consumer and provider only (D-S2 ruled); named boundary
+
+The subscriptions governed by this ADR are bought by **consumers and providers** of the tenant's marketplace and by no other actor class. The boundary is named, not implied:
+
+| Actor class | In scope | Consequence |
+| ----------- | -------- | ----------- |
+| Consumer | yes | Tenant-account Stripe Customer; plan choice from the dashboard (A5); no Connect account (A3) |
+| Provider | yes | Express connected account on the tenant's Connect platform; plan choice during onboarding (A5); mandatory KYC (A4) |
+| Guardian | no | Reserved for a later ADR or amendment — nothing here grants, prices or attaches a subscription to a guardian |
+| Plain org | no | Reserved for a later ADR or amendment — nothing here grants, prices or attaches a subscription to a plain org |
+
+Guardian and plain-org plans and entitlements are explicitly outside this ADR; no implementer may infer one from a tenant catalogue rung.
+
+### A3 — Connect creation: providers only, during onboarding (D-S4 partly ruled); consumer prohibition
+
+Only **providers** create Connect accounts, and they do so **during provider onboarding**, tenant-sponsored inside the tenant's Connect platform (A1). **Consumers do not get Connect accounts — a firm prohibition.** A consumer is anchored by the tenant-account Stripe Customer seam (`ADR-041c:139`, U4 `Customer.create`; `TKT-316i`) plus the identity-verification seam (`ADR-041g:80`, D1's Stripe-Identity default); neither is a payout-bearing Connect account. Any code path that creates a Connect account for a consumer, or grants a consumer a payout capability, is refused at creation. The exact onboarding surface and route that hosts provider Connect creation remain open (Deferred D-S7) — the actor and timing are ruled; the route is not invented here.
+
+### A4 — Provider KYC and skippable identity verification (D-S5 ruled)
+
+Provider **KYC is mandatory during onboarding**, tenant-sponsored, inside the tenant's Connect platform; the platform has no KYC surface, document handling or review queue (`ADR-008a:54-56`, `:60`). Identity verification is **offered but skippable**: the actor may choose "continue later". A skipped verification is a **real state, not an absence**: (i) the badge stays hidden; (ii) the purpose-bound money-gate attestation is unavailable; (iii) both fail closed until verification completes. No surface may render a badge or exercise the money gate from a skipped state, and "skip" must never be read as an implicit pass. This does not widen Free: Free never purchases verification or a badge (`ADR-012a:39`).
+
+### A5 — Plan choice and timing
+
+Every in-scope actor chooses **either Free or one of the paid subscription plans**. The consumer `$0` Free artefact is already pinned tenant-side (`TKT-316n:166`) and tenant market-catalogue Products/Prices are already minted on the tenant's own account (`TKT-316n:33`, `:195`; `market_seed.go:52`); this rule adds the choice and its timing split only. **Providers choose during onboarding; consumers choose from their dashboard.** No number, SKU, cadence or rung-to-Price binding is invented: what Free grants **for providers** is product-owned Deferred D-S6, and the exact subscription SKU/cadence/vocabulary and rung-to-Price binding remain product-owned Deferred D-S3 (reaffirmed, unchanged).
+
+### Supersession map additions (by addition; the named artifacts are not edited)
+
+The three rows in the original Supersession map stand byte-identical. These rows are appended to it:
+
+| Accepted pin | What this ruling narrows | Why |
+| ------------ | ------------------------ | --- |
+| ADR-008a D1 (`:54-56`) "providers are Standard only" | The account type is Express; all other D1 topology survives unchanged | A1, user ruling 2026-11-25; ADR-008a is byte-frozen and its acceptance is recorded by addition |
+| ADR-008a 2026-11-23 Express amendment (`:181-234`, status note `:183` "NOT accepted") | That proposal is accepted by the user 2026-11-25; its recommendation status ends | A1; no agent set any status |
+| ADR-041f `M-ProviderAccountType` (`:309`, `:330`, `:444`) | The STOP-and-surface row is discharged | A1; the user ruled the account type |
+| This ADR's Deferred D-S1, D-S2, D-S4, D-S5 | Ruled by A1–A4; the rows stand as the historical open record | Dated user rulings supersede them by addition |
+
+### Deferred additions (open rows, not decided)
+
+| # | Item | Owner | What it blocks | Trigger to revisit |
+| - | ---- | ----- | -------------- | ------------------ |
+| D-S6 | **What "Free" grants for providers** — the entitlement content of the consumer-pinned `$0` Free rung when bought by a provider. No grant, badge or verification is invented; Free never purchases verification or a badge (`ADR-012a:39`). | **product** | Any provider Free entitlement row or badge outcome | A product ruling before any provider plan-chooser build |
+| D-S7 | **Exact provider-onboarding surface and route owning Connect creation.** The actor and timing are ruled (A3); the carrier is not. The `/provider/join` wizard (`apps/web/src/app/provider/join/`) has no Connect step at HEAD, and `ProviderJourneyService` (`apps/gateway/src/provider-journey/backends.ts:262`) is the onboarding carrier today. | **product** + **backend-lead** | The provider Connect onboarding build; the durable connected-account reference carrier | The onboarding wizard dispatch; never by implementer inference |
+
+### Implementation gaps (recorded, not decided here)
+
+- **No consumer plan chooser exists at HEAD** (measured: zero plan-chooser code under `apps/`). A future ticket owns it; this ADR rules the choice and its timing only.
+- **No tenant-side subscription port is wired** (`apps/core/internal/server/stripe_wiring.go:185`). A future ticket owns the attach seam.
+- **No Connect step exists in the provider onboarding wizard** (`apps/web/src/app/provider/join/` carries zero `Connect` references; `ProviderJourneyService` is the onboarding carrier). D-S7 owns the surface question; no code decision is made here.
+
+### Decision-log additions (append-only)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-25 | D-S1 ruled: provider connected accounts are Express, tenant-sponsored inside the tenant's Connect platform; M-ProviderAccountType discharged | The user ruled the account type; ADR-008a's 2026-11-23 Express proposal (`ADR-008a:181-234`) is accepted by that ruling, and the owed row at ADR-041f:444 is discharged. ADR-008a D1's Standard-only bytes stay frozen; acceptance is recorded by addition there and in this ADR's Supersession map. | Keeping Standard (rejected — user ruled Express); rewriting ADR-008a D1 in place (rejected — by-addition only); leaving M-ProviderAccountType open (rejected — the user discharged it) |
+| 2026-11-25 | D-S2 ruled: consumer and provider only; guardian and plain-org are named out of scope | The user picked the two actor classes; a named boundary row prevents a tenant catalogue rung from being read as a guardian/org subscription. | Including guardian or plain org (rejected — reserved for later ADRs); leaving the boundary implied (rejected — an implementer would infer one) |
+| 2026-11-25 | D-S4 partly ruled: providers create Connect accounts during onboarding; consumers get no Connect account, as a firm prohibition | The user ruled the actor and timing. Consumer identity/customer anchoring stays the tenant-account Customer seam plus the identity-verification seam, neither a payout-bearing account. A Connect account for a consumer is refused at creation. | Consumer Connect accounts (rejected — firm user prohibition); inventing the onboarding route (rejected — D-S7 owns it) |
+| 2026-11-25 | D-S5 ruled: provider KYC mandatory during onboarding; identity verification offered but skippable, with skip as a real fail-closed state | The user ruled both halves. A skipped state hides the badge and withholds the purpose-bound money-gate attestation; neither opens until verification completes. The platform still has no KYC surface. | Treating skip as absence or implicit pass (rejected — fail closed); platform-run KYC (rejected — tenant-sponsored, no platform KYC surface) |
+| 2026-11-25 | Plan choice ruled: in-scope actors choose Free or a paid plan; providers during onboarding, consumers from the dashboard | The user ruled the choice and the timing split. Tenant-side Free `$0` and catalogue Prices already exist (`TKT-316n:166`, `:195`, `:33`); only the choice is added. Provider Free content and SKU/cadence/rung binding stay product Deferred (D-S6, D-S3). | Inventing a SKU, cadence or provider Free grant (rejected — product-owned); claiming prices are absent (rejected — TKT-316n minted them) |
+| 2026-11-25 | Round-2 review of the amended ADR: both summoned halves ACCEPT (security A− custody, backend-lead A subscription-contract); `Status` stays `reviewed` | `docs/adr/README.md:10-12` — full re-reads of the amended text by both non-author reviewers, no blocking findings, overall A− above the B− floor. The amendment is additive (68/0 on ADR-029a, 35/0 on ADR-008a); ADR-041f untouched; every prior row stands byte-identical. | Re-opening the round-1 verdicts (rejected — append-only); promoting to `accepted` on ACCEPTs (rejected — acceptance is user-only); rewriting the frozen ADR-008a D1 bytes (rejected — by-addition only) |
+| 2026-11-25 | Two non-blocking citation disclosures filed by addition, no prior byte rewritten | (1) `ADR-012a:39` pins "verification never purchasable" but carries no literal badge token; the badge posture is corroborated at `ADR-041g:82-84` — the substance holds and the anchor is disclosed, not silently broadened. (2) The additive header-bullet insertion shifted the round-1 compact-prohibition anchor from `:63` to `:64`; the corrected anchor is published in the round-2 Review record, and the frozen line is not edited. | Editing frozen round-1 rubric/record rows or the ADR-012a anchor (rejected — append-only; disclose by addition) |

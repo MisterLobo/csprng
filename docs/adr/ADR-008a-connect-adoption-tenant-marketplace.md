@@ -232,3 +232,38 @@ ADR-029 §4.2.1 (`msm:97-98`, §4.2.1 "Settlement Schedule — current"; carried
 ### A6 — Scope fence of this amendment
 
 No code, no acceptance-criteria ticks, no status flip, no push, no credentials, and no edit to ADR-029, ADR-008, ADR-012f or any ticket (including TKT-188f). Nothing here answers "why Standard over Express" — that is a separate user-facing explanation, not an ADR rule. The only bytes added by this cut are this appended section and one decision-log row; every pre-existing byte of this ADR stands as recorded.
+
+## Amendment (by addition, 2026-11-25) — Express account type accepted; M-ProviderAccountType discharged
+
+**Status of this section — the user's acceptance, not an agent's.** `Status` stays `accepted` (`:4`); this is a by-addition amendment to an already-accepted artifact and no agent flips or re-opens any status byte. The appended 2026-11-23 amendment (`:181-234`) was filed as *"a recommendation to the user, NOT accepted"* (`:183`); the user's 2026-11-25 ruling supplied below ends that recommendation status. The author records the ruling; no agent fabricates a review verdict for it. Every pre-existing byte of this file — including D1's "Standard only" text at `:54-56` — stands as recorded.
+
+**User ruling (2026-11-25, as delivered to the authoring lane):** *"D-S1 = Express connected-account type. This accepts the previously unaccepted Express-on-tenant-platform proposal (ADR-008a:181-234) and discharges M-ProviderAccountType (ADR-041f:444)."*
+
+### A1 — Express accepted
+
+Providers are **Express** connected accounts created inside the tenant's own Stripe account, where the tenant is the Connect platform and the **Express sponsor**. Not Standard, not on the platform's Stripe account, not platform-sponsored: the platform has no provider-KYC sponsorship role and no KYC surface (`ADR-008a:54-56`, `:60`). This is the account type already proposed at `:195-197` (A1) and kept in force by the same-day correction at `:187`/`:191`. All other D1 topology survives unchanged: one Stripe account per tenant, providers as the tenant's connected accounts, the B2 first-admin owning Connect configuration on the tenant journey, and no standing platform-to-tenant or platform-to-provider Connect relation.
+
+### A2 — M-ProviderAccountType discharged
+
+`M-ProviderAccountType` — the STOP-and-surface row at `ADR-041f:309` and `:330`, named again as owed at that ADR's acceptance (`:444`) — is **discharged** by the user's 2026-11-25 ruling. No agent decided it; the user did. ADR-041f's bytes are not edited by this cut; the discharge is recorded here and in `ADR-029a`'s 2026-11-25 Supersession map addition.
+
+### A3 — Supersession by addition (named, nothing rewritten)
+
+| Accepted pin | What is narrowed | Why |
+| ------------ | ---------------- | --- |
+| D1 `:54-56` "providers are Standard only" | Account type is Express | User ruling 2026-11-25; all other D1 topology survives |
+| The Express rejection in the Alternatives table (`:92`) | Its rejection of Express as an account type is ended | The platform-sponsored reason is not revived — the adopted Express is tenant-sponsored |
+| 2026-11-23 amendment status note (`:183`, "NOT accepted") | That proposal is accepted by the user | User ruling 2026-11-25; no agent set any status |
+| ADR-041f `M-ProviderAccountType` (`:309`, `:330`, `:444`) | STOP-and-surface row discharged | User ruled the account type |
+
+D2 (`:58-60`), D3 (`:64-70`), D4 (`:72-74`), D5 (`:76-78`), the tenant-side ledger and the ADR-041 D11.8 single-use ensure-grant carve-out are **reaffirmed unchanged**. The tenant default / provider override settings rule filed at `:199-207` survives unchanged; it is not re-argued here.
+
+### A4 — Byte-integrity fence
+
+Only this appended section is added. No code, no ticket, no acceptance-criterion tick, no status flip, no push, no credentials and no edit to ADR-029, ADR-008, ADR-041f or any ticket. The question "why Standard over Express" remains a separate user-facing explanation, not an ADR rule.
+
+### Decision-log addition (append-only)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-25 | The 2026-11-23 Express proposal is accepted by the user; connected-account type is Express, tenant-sponsored inside the tenant's account; `M-ProviderAccountType` discharged | The user ruled directly; the recommendation status at `:183` is ended by that ruling, not by an agent verdict. D1's Standard-only bytes stay byte-frozen; the change reaches them by the Supersession map above. The owed row at ADR-041f:444 is discharged here and in ADR-029a. | Keeping Standard (rejected — the user ruled Express); rewriting D1 in place (rejected — by-addition only on an accepted artifact); platform-sponsored Express (rejected — the tenant is the sponsor) |
