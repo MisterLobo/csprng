@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P2
 - **Tags:** backend, booking
-- **Status:** open
+- **Status:** qa
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** Supervisor (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-25
@@ -161,9 +161,9 @@ Each row is filled with the executed command and its observed output at the stag
 
 | AC | Runner | Stage | Command / output |
 | -- | ------ | ----- | ---------------- |
-| AC1–AC3, AC6, AC7, AC18 | backend-dev | build | pending — paste grep exit codes and counts |
-| AC4, AC5, AC8–AC10 | backend-testing | test | pending — paste `go test -v` `--- PASS:` lines and the suite summary |
-| AC11–AC15 | backend-qa | static | pending — paste `go build`, `go vet`, `test -f`, `gofmt -l` outputs |
+| AC1–AC3, AC6, AC7, AC18 | backend-dev | build | exit 0 each — AC1 tenant literal count 1; AC2 new port file present; AC3 join fragment count 1; AC18 consumer prefix count 1; AC6 `GetOrCreateCustomer` count 0; AC7 `EnsureConsumerCustomer` count 2 (commit `44747955`) |
+| AC4, AC5, AC8–AC10 | backend-testing | test | exit 0 each with one `--- PASS:` line per pinned test; AC9 exit 0 with 4 top-level PASS lines; `go test ./internal/payments -count=1` ok (20.604s), coverage 67.5%, `EnsureConsumerCustomer` 64.3%, `NewConsumerCustomerPort` 77.8%, `apiParams` 100%; server scoped run 7/7 PASS; no DSN/credential/env used |
+| AC11–AC15 | backend-qa | static | exit 0 — `go build ./...`, `go vet ./...`, `staticcheck -checks SA1019` (0 hits), `test -f` both new test files, `gofmt -l` silent on all eight touched Go files |
 | AC16 | devops-qa | doc integrity | pending — paste gate totals line and exit code |
 | AC17 | backend-lead | code review | pending — paste the `## Audit` row and per-criterion evidence |
 
@@ -171,20 +171,21 @@ Each row is filled with the executed command and its observed output at the stag
 
 | Date | Verifier | Verdict / grade | Evidence |
 | ---- | -------- | --------------- | -------- |
-| — | — | — | — |
+| 2026-11-25 | backend-testing | Testing gate — scoped suites with coverage | PASS — AC4/AC5/AC8/AC10 one pinned `--- PASS:` line each; AC9 4 top-level PASS lines; payments package 67.5% (floor 60%), new logic 64.3–100%; server scoped 7/7 PASS; hermetic, no DSN/env. |
+| 2026-11-25 | backend-qa | Static gate — build, vet, staticcheck, gofmt, added-line audit | PASS — build/vet 0; SA1019 0 hits; gofmt silent on all eight committed Go files; no secret, PII-in-log, deprecated API or dead code in added lines; no edit to credentialing_port.go, proto, stubs, retry/breaker config or journey RPC handlers. AC15 enumerates only 5 of 8 files — all 8 verified clean; disclosed non-blocking. |
 
 ## Files touched (TKT-402)
 
 | Path | Intended change | Landing commit |
 | ---- | --------------- | -------------- |
-| `apps/core/internal/payments/consumer_customer.go` | New consumer-only port and Stripe implementation with both metadata keys | pending |
-| `apps/core/internal/payments/consumer_customer_test.go` | New hermetic consumer-anchor and real-classifier fixtures | pending |
-| `apps/core/internal/server/consumer_payment_grpc.go` | Replace two credentialing calls with the new port; remove alias comment | pending |
-| `apps/core/internal/server/consumer_payment_ports.go` | Replace the narrow-interface method and its fake | pending |
-| `apps/core/internal/server/consumer_payment_anchor_test.go` | New hermetic handler-routing fixture | pending |
-| `apps/core/internal/server/server.go` | Add the `Customers` field supply; keep `Port: journeySvc.Payment` unchanged | pending |
-| `apps/core/internal/server/stripe_wiring.go` | Construct the new consumer port over the existing platform hop | pending |
-| `apps/core/internal/journey/service.go` | Consumer-customer port field (wiring only; no RPC change) | pending |
+| `apps/core/internal/payments/consumer_customer.go` | New consumer-only port and Stripe implementation with both metadata keys | `44747955` |
+| `apps/core/internal/payments/consumer_customer_test.go` | New hermetic consumer-anchor and real-classifier fixtures | `44747955` |
+| `apps/core/internal/server/consumer_payment_grpc.go` | Replace two credentialing calls with the new port; remove alias comment | `44747955` |
+| `apps/core/internal/server/consumer_payment_ports.go` | Replace the narrow-interface method and its fake | `44747955` |
+| `apps/core/internal/server/consumer_payment_anchor_test.go` | New hermetic handler-routing fixture | `44747955` |
+| `apps/core/internal/server/server.go` | Add the `Customers` field supply; keep `Port: journeySvc.Payment` unchanged | `44747955` |
+| `apps/core/internal/server/stripe_wiring.go` | Construct the new consumer port over the existing platform hop | `44747955` |
+| `apps/core/internal/journey/service.go` | Consumer-customer port field (wiring only; no RPC change) | `44747955` |
 | `docs/tickets/TKT-402-ambiguous-customer-retry-classification.md` | Re-scope record (this change) | pending |
 | `docs/tickets/README.md` | Index mirror | pending |
 
