@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>
+      Tenant Admin Onboarding — PassKey (stub) · Tenant Admin Onboard · CSPRNG
+    </title>
+    <style>
+      :root {
+        --color-primary-600: #667eea;
+        --color-primary-700: #764ba2;
+        --color-gray-50: #f9fafb;
+        --color-gray-100: #f3f4f6;
+        --color-gray-200: #e5e7eb;
+        --color-gray-300: #d1d5db;
+        --color-gray-400: #9ca3af;
+        --color-gray-500: #6b7280;
+        --color-gray-600: #4b5563;
+        --color-gray-700: #374151;
+        --color-gray-800: #1f2937;
+        --color-gray-900: #111827;
+        --color-success: #10b981;
+        --color-warning: #f59e0b;
+        --color-error: #ef4444;
+        --color-accent: #1f2937;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: var(--color-gray-100);
+        color: var(--color-gray-800);
+        min-height: 100vh;
+        line-height: 1.5;
+      }
+      .app-shell {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 32px 24px;
+      }
+      .header {
+        margin-bottom: 32px;
+      }
+      .header h1 {
+        font-size: 28px;
+        font-weight: 700;
+        color: var(--color-gray-900);
+        letter-spacing: -0.02em;
+      }
+      .header .subtitle {
+        color: var(--color-gray-500);
+        font-size: 15px;
+        margin-top: 4px;
+      }
+      .badge-row {
+        display: flex;
+        gap: 8px;
+        margin-top: 12px;
+        flex-wrap: wrap;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+      .badge-platform {
+        background: #eef2ff;
+        color: var(--color-primary-700);
+      }
+      .badge-admin {
+        background: #ecfdf5;
+        color: #047857;
+      }
+      .badge-neutral {
+        background: #f3f4f6;
+        color: #4b5563;
+      }
+      .steps {
+        display: flex;
+        gap: 6px;
+        margin: 24px 0 8px;
+        flex-wrap: wrap;
+      }
+      .steps span {
+        padding: 6px 12px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        background: #fff;
+        border: 1px solid var(--color-gray-200);
+        color: var(--color-gray-500);
+      }
+      .steps span.now {
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600),
+          var(--color-primary-700)
+        );
+        color: #fff;
+        border: none;
+      }
+      .steps span.done {
+        background: #ecfdf5;
+        color: #047857;
+        border: none;
+      }
+      .walk-note {
+        font-size: 12px;
+        color: var(--color-gray-500);
+        margin: 2px 0 24px;
+      }
+      .stub-banner {
+        background: #fff7ed;
+        border: 1px solid #fed7aa;
+        border-left: 4px solid var(--color-warning);
+        border-radius: 10px;
+        padding: 14px 18px;
+        margin-bottom: 16px;
+        font-size: 14px;
+        color: #92400e;
+      }
+      .stub-banner strong {
+        color: #7c2d12;
+        font-size: 15px;
+      }
+      .perimeter-banner {
+        background: #eef2ff;
+        border: 1px solid #c7d2fe;
+        border-left: 4px solid var(--color-primary-600);
+        border-radius: 10px;
+        padding: 14px 18px;
+        margin-bottom: 16px;
+        font-size: 13px;
+        color: #3730a3;
+      }
+      .perimeter-banner strong {
+        color: var(--color-primary-700);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+        gap: 24px;
+      }
+      .card {
+        background: #fff;
+        border: 1px solid var(--color-gray-200);
+        border-radius: 14px;
+        padding: 28px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+      }
+      .card h2 {
+        font-size: 16px;
+        font-weight: 600;
+        color: var(--color-gray-900);
+        margin-bottom: 12px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .card-icon {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600),
+          var(--color-primary-700)
+        );
+        color: #fff;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 13px;
+        flex-shrink: 0;
+      }
+      .card-body p,
+      .card-body li {
+        font-size: 14px;
+        color: var(--color-gray-600);
+      }
+      .card-body p {
+        margin-bottom: 12px;
+      }
+      .field {
+        margin-bottom: 16px;
+      }
+      .field label {
+        display: block;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--color-gray-800);
+        margin-bottom: 4px;
+      }
+      .field .hint {
+        font-size: 12px;
+        color: var(--color-gray-500);
+        margin-top: 4px;
+      }
+      .field input {
+        width: 100%;
+        padding: 10px 12px;
+        border: 1px solid var(--color-gray-300);
+        border-radius: 8px;
+        font-size: 14px;
+        color: var(--color-gray-500);
+        background: var(--color-gray-50);
+      }
+      .tag {
+        display: inline-block;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        padding: 2px 8px;
+        border-radius: 999px;
+        margin-left: 8px;
+        vertical-align: middle;
+      }
+      .tag-lock {
+        background: #fef3c7;
+        color: #92400e;
+      }
+      .device-list {
+        list-style: none;
+        margin-top: 8px;
+      }
+      .device-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 12px 0;
+        border-bottom: 1px solid var(--color-gray-100);
+      }
+      .device-row:last-child {
+        border-bottom: none;
+      }
+      .device-icon {
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+        background: var(--color-gray-100);
+        color: var(--color-gray-600);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 15px;
+        flex-shrink: 0;
+      }
+      .device-info {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+      .device-name {
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--color-gray-800);
+      }
+      .device-meta {
+        font-size: 12px;
+        color: var(--color-gray-500);
+        margin-top: 2px;
+      }
+      .device-status {
+        display: inline-block;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #fef3c7;
+        color: #92400e;
+      }
+      .note {
+        font-size: 12px;
+        color: var(--color-gray-500);
+        margin-top: 10px;
+      }
+      .callout {
+        background: #fff7ed;
+        border-left: 4px solid var(--color-warning);
+        padding: 16px 16px 16px 20px;
+        border-radius: 8px;
+        margin-top: 8px;
+      }
+      .callout-title {
+        font-weight: 600;
+        color: #92400e;
+        font-size: 13px;
+        margin-bottom: 4px;
+      }
+      .callout p {
+        color: #78350f;
+        font-size: 13px;
+      }
+      .callout-info {
+        background: #eef2ff;
+        border-left-color: var(--color-primary-600);
+      }
+      .callout-info .callout-title {
+        color: var(--color-primary-700);
+      }
+      .callout-info p {
+        color: #3730a3;
+      }
+      .btn-row {
+        display: flex;
+        gap: 12px;
+        margin-top: 24px;
+        flex-wrap: wrap;
+      }
+      .btn {
+        padding: 10px 20px;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 600;
+        border: 1px solid var(--color-gray-300);
+        background: #fff;
+        color: var(--color-gray-700);
+      }
+      .btn-primary {
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600),
+          var(--color-primary-700)
+        );
+        color: #fff;
+        border: none;
+      }
+      .btn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+      .btn-small {
+        padding: 6px 12px;
+        font-size: 12px;
+      }
+      .footer-bar {
+        margin-top: 48px;
+        padding-top: 20px;
+        border-top: 1px solid var(--color-gray-200);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 12px;
+        color: var(--color-gray-400);
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .footer-bar a {
+        color: var(--color-primary-600);
+        text-decoration: none;
+        font-weight: 500;
+      }
+      @media (max-width: 640px) {
+        .app-shell {
+          padding: 20px 16px;
+        }
+        .header h1 {
+          font-size: 22px;
+        }
+        .grid {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- MOCK DATA: every device row, status and value on this page is illustrative only. No real credential, no rpId, no attestation / UV / PRF-salt value is rendered. Design-only stub; no functionality. -->
+    <div class="app-shell">
+      <div class="header">
+        <h1>Tenant Admin Onboarding — PassKey (stub)</h1>
+        <div class="subtitle">
+          PassKey enrollment is coming soon. This page shows the shape of the
+          FA-lane step only — no credential, enrollment or verification mechanic
+          exists here.
+        </div>
+        <div class="badge-row">
+          <span class="badge badge-platform">B2 Organization Admin</span
+          ><span class="badge badge-admin">Tenant Admin / Staff</span
+          ><span class="badge badge-neutral">Step 6 of 7 · Stub</span>
+        </div>
+      </div>
+
+      <div class="stub-banner" role="note">
+        <strong>STUB — no functionality.</strong> Design-only mockup; nothing on
+        this page is wired to a backend, a credential store, or any enrollment
+        flow. Every control is disabled and every device row is mock data.
+      </div>
+
+      <div class="perimeter-banner" role="note">
+        <strong>FA perimeter.</strong> Tenant origin only, operated by
+        <code>b2.org_admin</code> / tenant staff, tenant-session gated — the
+        same admission rule as <code>/settings</code>. The B1 bootstrap
+        credential is never requested, accepted or stored here.
+      </div>
+
+      <div class="steps" aria-label="FA onboarding walk position">
+        <span class="done">1 · Welcome</span
+        ><span class="done">2 · Organization</span
+        ><span class="done">3 · Team</span><span class="done">4 · Billing</span
+        ><span class="done">5 · Settings</span
+        ><span class="now">6 · PassKey (stub)</span
+        ><span class="">7 · Complete</span>
+      </div>
+      <p class="walk-note">
+        Walk position: settings &rarr; passkey &rarr; complete — a sibling to
+        Settings, immediately before Complete.
+      </p>
+
+      <div class="grid">
+        <article class="card">
+          <h2>
+            <span class="card-icon">&#9673;</span>Enable PassKey<span
+              class="tag tag-lock"
+              >STUB — no functionality</span
+            >
+          </h2>
+          <div class="card-body">
+            <p>
+              The real step will let an FA-lane staff member add a
+              phishing-resistant credential. In this stub the control is inert:
+              no ceremony, no key material, no state change.
+            </p>
+            <div class="field">
+              <label for="pk-status">Credential state (mock readout)</label>
+              <input
+                id="pk-status"
+                type="text"
+                value="Stub — no real state"
+                readonly
+                disabled
+              />
+              <div class="hint">
+                Read-only and disabled. This value is illustrative; it is not a
+                credential record.
+              </div>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-primary" type="button" disabled>
+                Enable PassKey (stub)
+              </button>
+            </div>
+            <div class="note">
+              Disabled on purpose: this mockup promises no behavior. “Coming
+              soon” follows the TKT-045 passkey-stub precedent.
+            </div>
+          </div>
+        </article>
+
+        <article class="card">
+          <h2>
+            <span class="card-icon">&#9635;</span>Enrolled devices (mock)<span
+              class="tag tag-lock"
+              >MOCK DATA</span
+            >
+          </h2>
+          <div class="card-body">
+            <p>
+              Illustrative rows only. They describe no real device, no real
+              credential and no enrollment record.
+            </p>
+            <ul class="device-list">
+              <li class="device-row">
+                <span class="device-icon" aria-hidden="true">&#9635;</span>
+                <span class="device-info">
+                  <span class="device-name">MacBook Pro — Touch ID</span>
+                  <span class="device-meta"
+                    >Mock row — no credential metadata</span
+                  >
+                </span>
+                <span class="device-status">MOCK</span>
+                <button class="btn btn-small" type="button" disabled>
+                  Remove
+                </button>
+              </li>
+              <li class="device-row">
+                <span class="device-icon" aria-hidden="true">&#9678;</span>
+                <span class="device-info">
+                  <span class="device-name">Security key — USB</span>
+                  <span class="device-meta"
+                    >Mock row — no credential metadata</span
+                  >
+                </span>
+                <span class="device-status">MOCK</span>
+                <button class="btn btn-small" type="button" disabled>
+                  Remove
+                </button>
+              </li>
+            </ul>
+            <div class="btn-row">
+              <button class="btn btn-small" type="button" disabled>
+                Add device (stub)
+              </button>
+            </div>
+            <div class="note">
+              Add device and Remove are disabled. No attestation, UV or PRF-salt
+              value is shown — those values are deliberately absent, not
+              defaulted.
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <div class="callout" style="margin-top: 24px">
+        <div class="callout-title">
+          Real enrollment is a future dispatched lane
+        </div>
+        <p>
+          It is gated on ADR-017 §6 OPEN values (attestation expectations, UV
+          posture values, fallback/linking detail), the TKT-242 device-matrix
+          and recovery-kit evidence gate, and the TKT-388 non-binding design
+          spec. This page fixes no value, no route contract and no mechanic; no
+          implementation is dispatched from it.
+        </p>
+      </div>
+
+      <div class="btn-row">
+        <button class="btn" type="button" disabled>Back</button
+        ><button class="btn btn-primary" type="button" disabled>
+          Continue: Complete (stub)
+        </button>
+      </div>
+
+      <div class="footer-bar">
+        <span>UI Mockup · Design-only · Not a production route</span>
+        <span
+          >Refs: <a href="#">TKT-316ab</a> · <a href="#">TKT-045</a> ·
+          <a href="#">tenant-admin-onboard-spec.md</a></span
+        >
+      </div>
+    </div>
+  </body>
+</html>
