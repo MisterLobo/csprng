@@ -11,7 +11,7 @@
 - **Created:** 2026-11-25
 - **Linked sessions:** `docs/sessions/2026-11-25.md`
 
-Parent: [TKT-404](../tickets/TKT-404-adr017a-passkey-prf-salt-family.md) (draft). This is its lettered child 404b. Sibling slices: TKT-404a (PRF-evaluation parameter pin), TKT-404c (credential + capability metadata model), TKT-404d (capability transport contract), TKT-404e (WebAuthn enrollment probe), TKT-404f (WebAuthn login unlock branch), TKT-404g (negative-path verification). [ADR-017a-passkey-prf-salt-policy.md](../adr/ADR-017a-passkey-prf-salt-policy.md) is **accepted**; this child renders its D1–D3 and decides none of its deferred values.
+Parent: [TKT-404](../tickets/TKT-404-adr017a-passkey-prf-salt-family.md) (open). This is its lettered child 404b. Sibling slices: TKT-404a (PRF-evaluation parameter pin), TKT-404c (credential + capability metadata model), TKT-404d (capability transport contract), TKT-404e (WebAuthn enrollment probe), TKT-404f (WebAuthn login unlock branch), TKT-404g (negative-path verification). [ADR-017a-passkey-prf-salt-policy.md](../adr/ADR-017a-passkey-prf-salt-policy.md) is **accepted**; this child renders its D1–D3 and decides none of its deferred values.
 
 ## Goal
 
@@ -25,7 +25,7 @@ A new design artifact, `docs/design/passkey-auth-mockups.md`, freezes the wirefr
 - **R4 — States and invariant.** Both flows MUST specify `loading`, `generic error` and `success` states and MUST state the `no-capability-signal invariant`: no copy, control, timing cue or state badge reveals the probe result. `Supersedes: none`
 - **R5 — Deferral boundary.** The artifact MUST name ADR-017 §6's `attestation expectations`, `UV posture values` and `fallback and linking` only as out of scope and TKT-242-gated; step-up UX is out of scope; no value is decided or narrowed here. `Supersedes: none`
 - **R6 — Review and acceptance.** `security` MUST return a no-enumeration review verdict and `frontend-lead` MUST accept the frozen mockups; both verdicts are filed in `## Audit` before close. `Supersedes: none`
-- **R7 — Lineage is checkable.** This ticket MUST cite the accepted ADR-017a, name parent TKT-404 as draft, and name all six sibling slices by ID. `Supersedes: none`
+- **R7 — Lineage is checkable.** This ticket MUST cite the accepted ADR-017a, name parent TKT-404 by ID as `open` (its current promoted status), and name all six sibling slices by ID. `Supersedes: none`
 
 ## Background / context
 
@@ -76,13 +76,16 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-11-25 | Render salt-capable and `non-PRF-salt` outcomes identically, with no rejection, demotion or lesser-account state, and a `no-capability-signal invariant`. | ADR-017a D1 makes the probe non-blocking metadata and D2 keeps a non-capable passkey a first-class factor; any visible difference would leak a capability result and would read as a demotion, breaking the no-enumeration posture that `security` reviews. | **Show a capability badge or tier** (rejected: enumeration and demotion signal). **Block or reject the non-capable enrollment** (rejected: ADR-017a D1/D2). **Distinct error text for probe failure** (rejected: capability oracle; use the generic error). |
 | 2026-11-25 | Login is `passkey-first` with `OPAQUE unlock` for the non-capable case and no TOTP, email OTP, SMS or push affordance. | ADR-017a D2 names the explicit OPAQUE fallback under the same `sub`, and D3 forbids switching to an excluded factor; the parent's wave plan puts this design ahead of TKT-404f's unlock branch. | **Offer an excluded factor when the salt is absent** (rejected: D3 `no silent downgrade`). **Present OPAQUE as the default login** (rejected: ADR-017 §6 passkey-first). **Offer both as equal visible choices** (rejected: reveals the unlock route and invites factor shopping). |
 | 2026-11-25 | Name ADR-017 §6's three OPEN values only as out of scope and TKT-242-gated; exclude step-up UX. | The accepted ADR names them with DRI `frontend-lead`, acceptor `security` and TKT-242 evidence, and the parent's R6 forbids any child from deciding or inheriting one by implication. | **Pick attestation or UV values for the mockup** (rejected: wrong gate, no evidence). **Design step-up elevation screens here** (rejected: separate OPEN item). **Omit the boundary** (rejected: hides a known blocker). |
+| 2026-11-25 | Reconcile the lineage status after the parent's promotion: line 14 and R7 now name parent TKT-404 by ID as `open` (its current promoted status), and new AC19 checks that header mechanically (pre-flight pass 1 F1, supersedes the earlier draft-state lineage wording). | Pre-flight pass 1 found line 14 and R7 stale: parent TKT-404 was promoted to `open` by commit `57ec77697` with its README index row mirrored, and sibling 404a is also `open`. A MUST that names a superseded status is a stale binding constraint that would force an implementer to record a false state. The reconciliation is in-place prose plus this append-only row and a new unticked AC; the parent, README and sibling bytes are untouched by this child. Sibling slices 404e and 404f still carry the same stale `draft` token in their own headers, but they belong to their own lanes and are NOT repaired here. | **Keep `draft` in R7 and line 14** (rejected: asserts a superseded state contradicting the parent header and index). **Edit the parent, README or siblings 404e/404f to restore `draft`** (rejected: out of scope, reverses a user-ruled promotion, violates this child's single-file boundary). **Drop R7's status clause** (rejected: removes a checkable lineage obligation instead of correcting it). **Tick AC19 at cut because it is green** (rejected: AC boxes are close bars and stay unticked until close). |
+| 2026-11-25 | Tighten AC13/AC14 verdict bars from whole-ticket greps to `## Audit`-scoped compounds that also require a subject token (pre-flight pass 1 F2, supersedes the earlier bare whole-ticket `ACCEPT` greps). | Pre-flight pass 1 found the old bars grep the entire ticket, so any `ACCEPT` row anywhere (or the pass-bar text itself) could satisfy them regardless of section or subject. Each replacement first extracts only the `## Audit` section with awk, requires a dated row for the named owner carrying `ACCEPT`, and then requires the subject token (`no-enumeration` for security, `frozen mockups` for frontend-lead) in that same section. Non-vacuity was proved with scratch fixtures outside the repo: a correct section row exits 0, while ACCEPT outside `## Audit`, a whole-ticket row without the subject token, and no row at all each exit 1. Both ACs stay RED at cut and unticked until the reviewers file real verdicts. | **Keep the bare whole-ticket `ACCEPT` grep** (rejected: fail-open across sections and subjects). **Section-scope only, without a subject token** (rejected: an unrelated ACCEPT row in `## Audit` still passes). **Tick either AC on a synthetic fixture** (rejected: fixtures are outside the repo and are proof of the bar, not filed verdicts). |
+| 2026-11-25 | Add a second exact grep for the literal `non-blocking` to AC2's pass bar (pre-flight pass 1 F3, lifecycle-lane advisory). | `Implementation details` claims every listed literal carries an AC, but `non-blocking` appeared only in AC2's title while its bar grepped `PRF-salt probe`, leaving the literal title-only and unenforced. The added grep is the same one-AC outcome (compound AND), stays runnable, and remains RED at cut because the artifact is absent. | **Leave it title-only and rely on the prose claim** (rejected: an uncheckable literal contradicting the `each carries an AC` statement). **Add a separate AC** (rejected: needless proliferation for one literal of the same R2 outcome). **Tick AC2 at cut** (rejected: artifact absent, AC is a close bar). |
 
 ## Acceptance criteria
 
 - [ ] **AC1 — The mockup artifact exists. (R1)**
       Pass bar: `test -f docs/design/passkey-auth-mockups.md` → exit 0. RED at cut by design: the artifact does not exist until the design lane delivers it.
 - [ ] **AC2 — The enrollment probe is described as non-blocking. (R2)**
-      Pass bar: `grep -Fq 'PRF-salt probe' docs/design/passkey-auth-mockups.md` → exit 0.
+      Pass bar: `grep -Fq 'PRF-salt probe' docs/design/passkey-auth-mockups.md && grep -Fq 'non-blocking' docs/design/passkey-auth-mockups.md` → exit 0. Both literals are the same outcome of this one AC; the second grep makes the `non-blocking` literal named at `Implementation details` checkable instead of title-only.
 - [ ] **AC3 — Both probe outcomes render identically. (R2)**
       Pass bar: `grep -Fq 'render identically' docs/design/passkey-auth-mockups.md` → exit 0.
 - [ ] **AC4 — No demotion state is present. (R2)**
@@ -104,9 +107,9 @@ The responsible agent must record every material decision here WITH its reasonin
 - [ ] **AC12 — The three OPEN values are named as out of scope. (R5)**
       Pass bar: `test "$(grep -oiE 'attestation expectations|UV posture values|fallback and linking' docs/design/passkey-auth-mockups.md | tr '[:upper:]' '[:lower:]' | sort -u | wc -l)" -eq 3` → exit 0.
 - [ ] **AC13 — Security filed the no-enumeration verdict. (R6)**
-      Pass bar: `grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| security \|.*ACCEPT' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md` → exit 0. Close bar: RED at cut, filed by the reviewer.
+      Pass bar: `awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| security \|.*ACCEPT' && awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qi 'no-enumeration'` → exit 0. Close bar: RED at cut, filed by the reviewer. Section-scoped to `## Audit` and keyed to the no-enumeration subject token so an ACCEPT elsewhere or on an unrelated row cannot pass.
 - [ ] **AC14 — Frontend lead accepted the frozen mockups. (R6)**
-      Pass bar: `grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| frontend-lead \|.*ACCEPT' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md` → exit 0. Close bar: RED at cut, filed by the acceptor.
+      Pass bar: `awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| frontend-lead \|.*ACCEPT' && awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qi 'frozen mockups'` → exit 0. Close bar: RED at cut, filed by the acceptor. Section-scoped to `## Audit` and keyed to the frozen-mockups acceptance criterion so an ACCEPT elsewhere or on an unrelated row cannot pass.
 - [ ] **AC15 — No subtickets were cut. (R1)**
       Pass bar: `! grep -q '^## Subtickets' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md` → exit 0.
 - [ ] **AC16 — No application code is in scope. (R1)**
@@ -115,30 +118,81 @@ The responsible agent must record every material decision here WITH its reasonin
       Pass bar: `test "$(grep -oE 'TKT-404[a-g]' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | sort -u | wc -l)" -eq 7` → exit 0.
 - [ ] **AC18 — Accepted ADR-017a is cited. (R7)**
       Pass bar: `grep -Fq 'ADR-017a-passkey-prf-salt-policy.md' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md` → exit 0.
+- [ ] **AC19 — The parent is named open in the lineage. (R7)**
+      Pass bar: `rg '^- \*\*Status:\*\* open\b' docs/tickets/TKT-404-adr017a-passkey-prf-salt-family.md` → exit 0. GREEN at cut (parent promoted under `57ec7769`, README index row mirrored), but the box stays unticked until close per the AC-tick-at-close rule. Cites R7.
 
 ## Verification
 
-Cut-time evidence: the mockup artifact is absent, so AC1–AC12 are RED for the single reason "deliverable absent at cut" (template §2a); AC13/AC14 are close bars awaiting reviewer verdicts; AC15–AC18 are PASS. No runtime command or venue applies to a design-only artifact, and no service was started.
+Cut-time evidence (pre-flight pass 1 cure, every bar executed at this HEAD): AC1–AC12 are RED for the single reason "deliverable absent at cut" (template §2a); AC13/AC14 are RED because no verdict row is filed; AC19 is GREEN (parent promoted under `57ec7769`) but stays unticked per the AC-tick-at-close rule; AC15–AC18 are PASS. No runtime command or venue applies to a design-only artifact, and no service was started. Each entry below gives the exact command, exit code and captured output.
 
 ```
-AC1  test -f docs/design/passkey-auth-mockups.md                         → RED at cut (artifact owed by the design lane)
-AC2  grep -Fq 'PRF-salt probe' <artifact>                               → RED at cut (artifact absent)
-AC3  grep -Fq 'render identically' <artifact>                           → RED at cut (artifact absent)
-AC4  grep -Fq 'no rejection, no demotion, no lesser-account state' …    → RED at cut (artifact absent)
-AC5  grep -Fq 'probe failure surfaces only the generic error' …         → RED at cut (artifact absent)
-AC6  grep -Fq 'passkey-first' …                                         → RED at cut (artifact absent)
-AC7  grep -Fq 'OPAQUE unlock' …                                         → RED at cut (artifact absent)
-AC8  grep -Fq 'no visible standing change' …                            → RED at cut (artifact absent)
-AC9  grep -Fq 'No TOTP, no email OTP, no SMS, no push approval' …       → RED at cut (artifact absent)
-AC10 three distinct state literals | tr lower | sort -u | wc -l          → RED at cut (artifact absent)
-AC11 grep -Fq 'no-capability-signal invariant' …                        → RED at cut (artifact absent)
-AC12 three distinct OPEN literals | tr lower | sort -u | wc -l           → RED at cut (artifact absent)
-AC13 security no-enumeration verdict                                    → RED at cut (close bar, reviewer not yet dispatched)
-AC14 frontend-lead acceptance verdict                                   → RED at cut (close bar, acceptor not yet dispatched)
-AC15 no '^## Subtickets' heading                                        → PASS (exit 0)
-AC16 no '^| apps/' Files-touched row                                    → PASS (0)
-AC17 distinct TKT-404[a-g] IDs                                          → PASS (7)
-AC18 grep -Fq 'ADR-017a-passkey-prf-salt-policy.md'                      → PASS (exit 0)
+AC1   CMD: test -f docs/design/passkey-auth-mockups.md
+      EXIT: 1  OUT: (empty)                         → RED (artifact absent)
+AC2   CMD: grep -Fq 'PRF-salt probe' docs/design/passkey-auth-mockups.md && grep -Fq 'non-blocking' docs/design/passkey-auth-mockups.md
+      EXIT: 2  OUT: grep: docs/design/passkey-auth-mockups.md: No such file or directory   → RED
+AC3   CMD: grep -Fq 'render identically' docs/design/passkey-auth-mockups.md
+      EXIT: 2  OUT: grep: docs/design/passkey-auth-mockups.md: No such file or directory   → RED
+AC4   CMD: grep -Fq 'no rejection, no demotion, no lesser-account state' docs/design/passkey-auth-mockups.md
+      EXIT: 2  OUT: grep: docs/design/passkey-auth-mockups.md: No such file or directory   → RED
+AC5   CMD: grep -Fq 'probe failure surfaces only the generic error' docs/design/passkey-auth-mockups.md
+      EXIT: 2  OUT: grep: docs/design/passkey-auth-mockups.md: No such file or directory   → RED
+AC6   CMD: grep -Fq 'passkey-first' docs/design/passkey-auth-mockups.md
+      EXIT: 2  OUT: grep: docs/design/passkey-auth-mockups.md: No such file or directory   → RED
+AC7   CMD: grep -Fq 'OPAQUE unlock' docs/design/passkey-auth-mockups.md
+      EXIT: 2  OUT: grep: docs/design/passkey-auth-mockups.md: No such file or directory   → RED
+AC8   CMD: grep -Fq 'no visible standing change' docs/design/passkey-auth-mockups.md
+      EXIT: 2  OUT: grep: docs/design/passkey-auth-mockups.md: No such file or directory   → RED
+AC9   CMD: grep -Fq 'No TOTP, no email OTP, no SMS, no push approval' docs/design/passkey-auth-mockups.md
+      EXIT: 2  OUT: grep: docs/design/passkey-auth-mockups.md: No such file or directory   → RED
+AC10  CMD: test "$(grep -oiE 'loading|generic error|success' docs/design/passkey-auth-mockups.md | tr '[:upper:]' '[:lower:]' | sort -u | wc -l)" -eq 3
+      EXIT: 1  OUT: grep: docs/design/passkey-auth-mockups.md: No such file or directory   → RED
+AC11  CMD: grep -Fq 'no-capability-signal invariant' docs/design/passkey-auth-mockups.md
+      EXIT: 2  OUT: grep: docs/design/passkey-auth-mockups.md: No such file or directory   → RED
+AC12  CMD: test "$(grep -oiE 'attestation expectations|UV posture values|fallback and linking' docs/design/passkey-auth-mockups.md | tr '[:upper:]' '[:lower:]' | sort -u | wc -l)" -eq 3
+      EXIT: 1  OUT: grep: docs/design/passkey-auth-mockups.md: No such file or directory   → RED
+AC13  CMD: awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| security \|.*ACCEPT' && awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qi 'no-enumeration'
+      EXIT: 1  OUT: (empty)                         → RED (no filed verdict)
+AC14  CMD: awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| frontend-lead \|.*ACCEPT' && awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qi 'frozen mockups'
+      EXIT: 1  OUT: (empty)                         → RED (no filed verdict)
+AC15  CMD: ! grep -q '^## Subtickets' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md
+      EXIT: 0  OUT: (empty)                         → PASS
+AC16  CMD: test "$(grep -cE '^\| apps/' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md)" -eq 0
+      EXIT: 0  OUT: (empty)                         → PASS
+AC17  CMD: test "$(grep -oE 'TKT-404[a-g]' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | sort -u | wc -l)" -eq 7
+      EXIT: 0  OUT: (empty)                         → PASS
+AC18  CMD: grep -Fq 'ADR-017a-passkey-prf-salt-policy.md' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md
+      EXIT: 0  OUT: (empty)                         → PASS
+AC19  CMD: rg '^- \*\*Status:\*\* open\b' docs/tickets/TKT-404-adr017a-passkey-prf-salt-family.md
+      EXIT: 0  OUT: - **Status:** open              → GREEN at cut, box unticked
+```
+
+AC13/AC14 non-vacuity oracle — same compounds run against scratch copies in the harness scratch area (never in the repo); only the ticket-path argument was substituted:
+
+```
+AC13  sec-good.md      (dated security ACCEPT row inside ## Audit, with token)   → exit 0
+AC13  sec-outside.md   (dated security ACCEPT row outside ## Audit)              → exit 1
+AC13  sec-notoken.md   (dated security ACCEPT row in ## Audit, token absent)      → exit 1
+AC13  sec-none.md      (no verdict row)                                           → exit 1
+AC14  fe-good.md       (dated frontend-lead ACCEPT row inside ## Audit, token)    → exit 0
+AC14  fe-outside.md    (dated frontend-lead ACCEPT row outside ## Audit)          → exit 1
+AC14  fe-notoken.md    (dated frontend-lead ACCEPT row in ## Audit, token absent) → exit 1
+AC14  fe-none.md       (no verdict row)                                           → exit 1
+```
+
+Gate results (run from the repo root at the same HEAD, read-only):
+
+```
+node scripts/gate-doc-integrity.mjs --quiet
+      EXIT: 0  TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=305 PLACEHOLDER=1 UNDATED=1
+      VERDICT: PASS — no REGRESSION-class finding; zero findings naming TKT-404b.
+node scripts/gate-ticket-uniqueness.mjs
+      EXIT: 0  PASS — 673 ticket files, 395 unique numeric IDs, 0 duplicates; zero findings naming TKT-404b.
+node scripts/gate-ticket-scope-clarity.mjs
+      EXIT: 1  TOTALS REGRESSION=1 HISTORICAL-DISCLOSED=366 — the single REGRESSION is
+               [F4] docs/tickets/TKT-353-readonly-preconfigured-fields.md (no Implementation details section).
+               It is an untracked foreign lane's file, NOT repaired here; zero findings naming TKT-404b.
+node scripts/gate-ticket-required-sections.mjs
+      EXIT: 0  TOTALS REGRESSION=0 — all post-rule tickets have required sections; zero findings naming TKT-404b.
 ```
 
 ## Audit (QA result + close-out)
