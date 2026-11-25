@@ -240,6 +240,7 @@ func TestCreationArgs_CarryOpaqueIDsOnly(t *testing.T) {
 			"TenantScope": true, "BookingID": true, "ProviderID": true,
 			"ConsumerID": true, "CreatedBy": true, "SlotStart": true,
 			"SlotEnd": true, "IdempotencyToken": true, "MaxSlotDuration": true,
+			"TimerADelay": true, "TimerBDelay": true,
 			"TenantScope2": true, "TimerID": true, "FiredAt": true,
 			"EventID": true, "Exists": true, "Status": true, "BookingID2": true,
 			"Available": true, "ConflictBookingID": true, "Deduplicated": true,
@@ -260,6 +261,37 @@ func TestCreationArgs_CarryOpaqueIDsOnly(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestCreationArgsValidate_RejectsNegativeTimerOverride pins R9's negative
+// boundary: the two optional timer overrides may be zero (production
+// constants) or positive (dev), never negative. A zero-valued override is
+// accepted so production args stay unchanged.
+func TestCreationArgsValidate_RejectsNegativeTimerOverride(t *testing.T) {
+	f := newSagaFixture(t)
+	for _, tc := range []struct {
+		name   string
+		mutate func(*CreationArgs)
+	}{
+		{"timer A negative", func(in *CreationArgs) { in.TimerADelay = -time.Second }},
+		{"timer B negative", func(in *CreationArgs) { in.TimerBDelay = -time.Second }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := f.args()
+			tc.mutate(&in)
+			if err := in.Validate(); err == nil {
+				t.Fatalf("Validate accepted a negative timer override: %+v", in)
+			}
+		})
+	}
+	base := f.args()
+	if err := base.Validate(); err != nil {
+		t.Fatalf("Validate rejected zero-valued overrides: %v", err)
+	}
+	base.TimerADelay, base.TimerBDelay = time.Second, time.Second
+	if err := base.Validate(); err != nil {
+		t.Fatalf("Validate rejected positive overrides: %v", err)
+	}
 }
 
 // temporalBoundTypes is the registry of every type that crosses a Temporal

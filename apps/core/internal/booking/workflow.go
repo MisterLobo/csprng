@@ -14,7 +14,6 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
-
 // The ADR-007 §3.1 booking-creation workflow (TKT-188b), on Temporal.
 //
 // # TRANSPORT: Temporal, and that is a ruled constraint, not a preference
@@ -462,8 +461,15 @@ func BookingCreationWorkflow(ctx workflow.Context, args CreationArgs) (CreationR
 		payment PaymentVerifiedSignal
 		holdA   HoldState
 	)
+	// The production constants stay the default. A positive override is a
+	// server-side dev input (never client-supplied) and only shortens a
+	// timer; zero keeps the constant byte-identical in production.
+	aDelay := TimerAPendingExpiry
+	if args.TimerADelay > 0 {
+		aDelay = args.TimerADelay
+	}
 	timerCtxA, cancelTimerA := workflow.WithCancel(ctx)
-	timerA := workflow.NewTimerWithOptions(timerCtxA, TimerAPendingExpiry, workflow.TimerOptions{Summary: timerAID})
+	timerA := workflow.NewTimerWithOptions(timerCtxA, aDelay, workflow.TimerOptions{Summary: timerAID})
 	for {
 		selector := workflow.NewSelector(ctx)
 		selector.AddReceive(paymentCh, func(c workflow.ReceiveChannel, _ bool) {
@@ -547,8 +553,12 @@ holdWindow:
 		"booking_id", args.BookingID, "timer", timerBID)
 
 	{
+		bDelay := TimerBHoldExpiry
+		if args.TimerBDelay > 0 {
+			bDelay = args.TimerBDelay
+		}
 		timerCtx, cancelTimer := workflow.WithCancel(ctx)
-		timerB := workflow.NewTimerWithOptions(timerCtx, TimerBHoldExpiry, workflow.TimerOptions{Summary: timerBID})
+		timerB := workflow.NewTimerWithOptions(timerCtx, bDelay, workflow.TimerOptions{Summary: timerBID})
 		resolvedCh := workflow.GetSignalChannel(ctx, SignalHoldResolved)
 		var resolved HoldResolvedSignal
 		selector := workflow.NewSelector(ctx)

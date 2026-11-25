@@ -87,6 +87,12 @@ type BookingGRPCServer struct {
 	// must admit provider and independent too.
 	rolePicker     func([]authz.Role) (booking.Role, bool)
 	workflowClient workflowStarter
+	// timerADelay / timerBDelay are OPTIONAL dev-only saga timer overrides.
+	// They are zero in production and are copied into CreationArgs at
+	// CreateBooking; no client request field can set them. The setter lives
+	// in booking_payment_advance.go and is called only by the dev selector.
+	timerADelay time.Duration
+	timerBDelay time.Duration
 }
 
 // NewBookingGRPCServer constructs a new gRPC adapter for the booking journey
@@ -193,6 +199,11 @@ func (s *BookingGRPCServer) CreateBooking(ctx context.Context, req *bookingv1.Cr
 
 	// Production path: execute the Temporal workflow end-to-end.
 	if s.workflowClient != nil {
+		// Dev-only timer overrides are injected server-side immediately
+		// before the workflow starts. Both are zero in production, which
+		// keeps the production timer constants in force.
+		creationArgs.TimerADelay = s.timerADelay
+		creationArgs.TimerBDelay = s.timerBDelay
 		workflowID, err := booking.CreationWorkflowID(creationArgs.TenantScope, creationArgs.BookingID)
 		if err != nil {
 			return nil, status.Errorf(codes.InvalidArgument, "invalid booking identity: %s", err)

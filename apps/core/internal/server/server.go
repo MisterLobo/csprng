@@ -1838,9 +1838,16 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 
 		tenantDir := tenantDir.(authz.TenantIDDirectory)
 
-		bookingv1.RegisterBookingJourneyServiceServer(grpcServer,
-			NewBookingGRPCServerWithSeams(sagaSvc, readSvc, identity, auditSink, tenantDir, adaptWorkflowClient(deps.WorkflowClient)),
-		)
+		bookingSrv := NewBookingGRPCServerWithSeams(sagaSvc, readSvc, identity, auditSink, tenantDir, adaptWorkflowClient(deps.WorkflowClient))
+		// TKT-156e: the ONLY composition-root call to the dev-only advance
+		// selector. It fails closed in production (no adapter, no timer
+		// override) and requires CSPRNG_BOOKING_PAYMENT_NOOP=1 elsewhere.
+		// In prod the refusal is expected and silent; outside prod a missing
+		// opt-in or signing key is reported without blocking the server.
+		if _, err := selectBookingPaymentAdvance(bookingSrv, bookingStore, deps.WorkflowClient); err != nil && !isProdBookingPaymentEnv() {
+			log.Warn("server: dev booking payment advance not wired; money path stays unchanged", zap.Error(err))
+		}
+		bookingv1.RegisterBookingJourneyServiceServer(grpcServer, bookingSrv)
 		log.Info("server: booking journey service registered with Temporal workflow client")
 
 		// TKT-307c: C-side consumer card-collection RPCs. Same identity and

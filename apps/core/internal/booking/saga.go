@@ -178,6 +178,14 @@ type CreationArgs struct {
 	// a provider's calendar indefinitely. Zero means unbounded, which is
 	// refused by Validate (a bound is required, not optional).
 	MaxSlotDuration time.Duration
+	// TimerADelay and TimerBDelay are OPTIONAL overrides for the two saga
+	// timer durations. Zero keeps the production constants
+	// (TimerAPendingExpiry / TimerBHoldExpiry); a positive value shortens a
+	// timer for dev walks; a negative value is refused by Validate. No wire
+	// request carries these fields — the dev composition root sets them
+	// server-side at CreateBooking only.
+	TimerADelay time.Duration
+	TimerBDelay time.Duration
 }
 
 // Validate is the boundary check for everything that crosses into the saga.
@@ -213,6 +221,9 @@ func (in CreationArgs) Validate() error {
 	}
 	if in.SlotEnd.Sub(in.SlotStart) > in.MaxSlotDuration {
 		return errors.New("requested slot exceeds the maximum bookable duration")
+	}
+	if in.TimerADelay < 0 || in.TimerBDelay < 0 {
+		return errors.New("timer duration overrides must not be negative")
 	}
 	return ValidateIdempotencyToken(in.IdempotencyToken)
 }
