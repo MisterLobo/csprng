@@ -1,6 +1,6 @@
 # ADR-029a: The consumer/provider subscription's merchant of record is the tenant (by-addition amendment to ADR-029)
 
-- **Status:** reviewed
+- **Status:** accepted
 - **Tags:** security, backend
 - **Date:** 2026-11-25
 - **Linked ticket:** none. This is ADR authoring only — no implementation ticket is opened, no acceptance criterion is ticked, and nothing is dispatched. A consuming ticket, if any, is the user's later cut after acceptance.
@@ -233,6 +233,7 @@ The rubric (`docs/adr/README.md` → *The review rubric and the round cap*) grad
 | 2026-11-25 | `backend-lead` | **ACCEPT — subscription-contract half, grade A (house floor B−)** (round 6, full re-read of the copy fold and D-S10 ruling) | MECHANIC ×2, STALE ×5 — non-blocking anchor drift from the inserted round-5 rubric/review rows (published by addition below) and historical "D-S10 stays OPEN" phrasing in E2 that F1 supersedes; canonical D-S10 row reads RULED. Zero DESIGN / REACH / EXPRESS / PROPAGATE; zero blockers; status `reviewed`. |
 | 2026-11-25 | `security` | **ACCEPT — custody half, grade A− (house floor B−)** (round 7, full re-read of the composite-gate fold) | MECHANIC ×2 — carried `ADR-012a:39` advisory; new G4 directory-path imprecision (`models/` → `authz/` for `tenant_identity_bun.go:1217-1230`, substance verified) corrected in this fold's living text. Zero DESIGN / REACH / EXPRESS / PROPAGATE / STALE; zero blockers; fail-closed predicate and authoritative-state requirement verified. |
 | 2026-11-25 | `backend-lead` | **ACCEPT — subscription-contract half, grade A (house floor B−)** (round 7, full re-read of the composite-gate fold) | MECHANIC ×2 — non-blocking citation precision: G4 ident path corrected to `authz/tenant_identity_bun.go:1217-1230`; G2 hot reads attributed to TKT-401 `:50`/`:144-148` (not TKT-396). Both corrected in this fold's living text. Zero DESIGN / REACH / EXPRESS / PROPAGATE / STALE; zero blockers; no frozen row rewritten. |
+| 2026-11-25 | user (acceptance) | **ACCEPT — user acceptance** | Verbatim user reply: **"accept"** (2026-11-25), in answer to the author's acceptance prompt. Final review state reached at round 7 of 10: `security` **ACCEPT — custody half, grade A−** and `backend-lead` **ACCEPT — subscription-contract half, grade A**; overall **A−**, above the `B−` floor (`docs/adr/README.md:15-73`). Acceptance is the user's act alone; no agent set it. This row records it; no prior Review-record or Decision-log row is rewritten. |
 
 Append one row per review round; `Status: reviewed` requires ACCEPT rows. The verdict cell carries the grade and the half; the disposition cell begins with the round's class token.
 
@@ -532,3 +533,9 @@ No gap is a decision here, and none authorizes a build while the ADR is `reviewe
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-11-25 | Composite bookability gate added: active subscription (paid or trialing) AND KYC complete AND identity verification complete; unbookable providers hidden from rankings and discovery; trial default 1 month with product ruling for any other period; trial status not rendered on discovery | The user ruled each atom; the gate is placed at the existing booking/domain check so post-onboarding lapses remove bookability. Trial satisfies only the subscription predicate. Authoritative KYC and identity state are read by the gate; their carriers are future-ticket gaps, not schema decisions. No MoR or plan-authority rule changes. | Visible-but-disabled providers (rejected — false offer); trial bypassing KYC/identity (rejected — user); trial as Free (rejected — D-S10); 1 month as a code default for other durations (rejected — product ruling required); trial badge/field on discovery (rejected — no new wire field); wizard-only or render-only gating (rejected — lapses); inert `kyc_status` as the source (rejected — not authoritative) |
+
+## Acceptance (by addition, 2026-11-25)
+
+The user replied verbatim **"accept"** on 2026-11-25 to the author's prompt asking whether to accept ADR-029a. This is the user's acceptance act, recorded here and in the appended `## Review record` row; no agent decided it. The final review state was round 7 of 10 with both summoned halves ACCEPT — `security` custody half **A−**, `backend-lead` subscription-contract half **A**, overall **A−**, above the `B−` floor. `Status` is now `accepted`.
+
+Acceptance permits implementation tickets to be **cut** under the normal ticket-first and pre-flight rules; **no implementation ticket is cut by this change**, and no code, schema, wire, build or dispatch is authorized here. The sole remaining open decision atom is D-S11a (field-level Connect wire specification, owner backend-lead), plus the named implementation gaps; each rides its own future ticket. PM will mirror the index status separately; no index byte was written by this change.
