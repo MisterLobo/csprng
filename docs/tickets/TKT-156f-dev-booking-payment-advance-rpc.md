@@ -83,42 +83,110 @@ Evidence for R1: [`booking_grpc.go:753-757`](../../apps/core/internal/server/boo
 
 ## Acceptance criteria
 
-- [ ] **AC1 — RPC declared in proto (R1).** Pass bar: `grep -q 'rpc SimulateBookingPayment' proto/csprng/booking/v1/booking.proto && echo OK` → exit 0, output `OK`.
-- [ ] **AC2 — Go stubs regenerated (R1).** Pass bar: `grep -rq 'SimulateBookingPayment' apps/core/internal/grpc/pb/csprng/booking/v1/ && echo OK` → exit 0, output `OK`.
-- [ ] **AC3 — Method is in the enforced set (R2).** Pass bar: `grep -q 'BookingJourneyService_SimulateBookingPayment_FullMethodName' apps/core/internal/server/jwt_tenant_interceptor.go && echo OK` → exit 0, output `OK`.
-- [ ] **AC4 — `ApplyPaymentSignal` OUT assertion is byte-unchanged (R1).** Pass bar: `grep -Fq 'require.False(t, ok, "ApplyPaymentSignal must be OUT of enforced set")' apps/core/internal/server/jwt_tenant_interceptor_test.go && echo OK` → exit 0, output `OK`.
-- [ ] **AC4b — Enforced-set certification still passes (R1, R2).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestEnforcedSetCoversEachService$' -count=1 -v | grep -F -- '--- PASS: TestEnforcedSetCoversEachService'` → exit 0 with that PASS line; the ticket updates `require.Len(t, set, 22)` → `require.Len(t, set, 23)` at `jwt_tenant_interceptor_test.go:437`.
-- [ ] **AC4c — Count assertion updated (R2).** Pass bar: `grep -Fq 'require.Len(t, set, 23)' apps/core/internal/server/jwt_tenant_interceptor_test.go && echo OK` → exit 0, output `OK`; the OUT assertion of AC4 stays intact.
-- [ ] **AC5 — New enforced-set test passes (R2).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestSimulateBookingPayment_EnforcedSet$' -count=1 -v | grep -F -- '--- PASS: TestSimulateBookingPayment_EnforcedSet'` → exit 0 with that PASS line.
-- [ ] **AC6 — Prod refusal (R4).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestSimulateBookingPayment_ProdRefuses$' -count=1 -v | grep -F -- '--- PASS: TestSimulateBookingPayment_ProdRefuses'` → exit 0 with that PASS line.
-- [ ] **AC6b — Refusal changes no state and builds no adapter (R4).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestSimulateBookingPayment_ProdRefuses$' -count=1 -v | grep -Ec 'refusalStateUnchanged=true|adapterConstructed=false'` → exit 0, output `2`; see AC6 for the test's PASS line.
-- [ ] **AC7 — Consumer ownership is enforced (R3).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestSimulateBookingPayment_ConsumerOwnership$' -count=1 -v | grep -F -- '--- PASS: TestSimulateBookingPayment_ConsumerOwnership'` → exit 0 with that PASS line.
-- [ ] **AC7b — Denial reasons are token-enforced (R3).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestSimulateBookingPayment_ConsumerOwnership$' -count=1 -v | grep -Ec 'denial=(role-denied|not-owning-party|tenant-mismatch)|tenantMismatch=true|stateUnchanged=true'` → exit 0, output `3`; see AC7 for the test's PASS line. The named test covers foreign consumer, provider caller and cross-tenant caller.
-- [ ] **AC8 — Dev advance delegation (R5).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestSimulateBookingPayment_DevAdvances$' -count=1 -v | grep -F -- '--- PASS: TestSimulateBookingPayment_DevAdvances'` → exit 0 with that PASS line.
-- [ ] **AC8b — Delegation token is logged (R5).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestSimulateBookingPayment_DevAdvances$' -count=1 -v | grep -Fq 'delegated=true'` → exit 0 with that token present.
-- [ ] **AC8c — Handler delegates through the carrier (R5).** Pass bar: `grep -Fq 's.advance.Advance(ctx, kid, bookingID)' apps/core/internal/server/booking_simulate_grpc.go && echo OK` → exit 0, output `OK`.
-- [ ] **AC8d — Carrier field exists (R4, R5).** Pass bar: `grep -Fq 'advance *noopBookingAdvance' apps/core/internal/server/booking_grpc.go && echo OK` → exit 0, output `OK`.
-- [ ] **AC8e — Handler copies no money logic (R5).** Pass bar: `test -s apps/core/internal/server/booking_simulate_grpc.go && ! grep -rEn 'ApplyPaymentSignal|\.Sign\(|\.Transition\(' apps/core/internal/server/booking_simulate_grpc.go && echo OK` → exit 0, output `OK`. The `test -s` guard prevents a vacuous green on a missing file.
-- [ ] **AC8f — Carrier setter exists (R4, R5).** Pass bar: `grep -Fq 'func (s *BookingGRPCServer) SetBookingPaymentAdvance' apps/core/internal/server/booking_payment_advance.go && echo OK` → exit 0, output `OK`.
-- [ ] **AC8g — Non-prod carrier install exists (R4, R5).** Pass bar: `grep -Fq 'SetBookingPaymentAdvance(adv)' apps/core/internal/server/server.go && echo OK` → exit 0, output `OK`. Prod nil is covered by AC6b.
-- [ ] **AC9a — Request message exists with the opaque id (R6).** Pass bar: `awk '/^message SimulateBookingPaymentRequest/{f=1} f{print} f&&/^}/{exit}' proto/csprng/booking/v1/booking.proto | grep -Fq 'string booking_id = 1;' && echo OK` → exit 0, output `OK`.
-- [ ] **AC9b — No money or identity fields in the request (R6).** Pass bar: `awk '/^message SimulateBookingPaymentRequest/{f=1;s=1} f&&/amount|currency|status|event_id|role|consumer_id|tenant_id|user_id|kid|caller/{b=1} f&&/^}/{f=0} END{exit (s&&!b)?0:1}' proto/csprng/booking/v1/booking.proto && echo OK` → exit 0, output `OK`.
-- [ ] **AC10a — Handler file exists (R5).** Pass bar: `test -f apps/core/internal/server/booking_simulate_grpc.go && echo OK` → exit 0, output `OK`.
-- [ ] **AC10b — No schema surface (R7).** Pass bar: `test -z "$(git log --format='%H' --grep='Refs: TKT-156f' -- apps/core/internal/models apps/core/migrations)" && echo OK` → exit 0, output `OK`.
-- [ ] **AC11a — Scoped build clean (R1-R7).** Pass bar: `cd apps/core && go build ./internal/server/... ./internal/grpc/...` → exit 0 with no findings.
-- [ ] **AC11b — Scoped vet clean (R1-R7).** Pass bar: `cd apps/core && go vet ./internal/server/...` → exit 0 with no findings.
-- [ ] **AC11c — Scoped deprecation check clean (R1-R7).** Pass bar: `cd apps/core && go tool staticcheck -checks SA1019 ./internal/server/...` → exit 0 with no findings.
+- [x] **AC1 — RPC declared in proto (R1).** Pass bar: `grep -q 'rpc SimulateBookingPayment' proto/csprng/booking/v1/booking.proto && echo OK` → exit 0, output `OK`.
+- [x] **AC2 — Go stubs regenerated (R1).** Pass bar: `grep -rq 'SimulateBookingPayment' apps/core/internal/grpc/pb/csprng/booking/v1/ && echo OK` → exit 0, output `OK`.
+- [x] **AC3 — Method is in the enforced set (R2).** Pass bar: `grep -q 'BookingJourneyService_SimulateBookingPayment_FullMethodName' apps/core/internal/server/jwt_tenant_interceptor.go && echo OK` → exit 0, output `OK`.
+- [x] **AC4 — `ApplyPaymentSignal` OUT assertion is byte-unchanged (R1).** Pass bar: `grep -Fq 'require.False(t, ok, "ApplyPaymentSignal must be OUT of enforced set")' apps/core/internal/server/jwt_tenant_interceptor_test.go && echo OK` → exit 0, output `OK`.
+- [x] **AC4b — Enforced-set certification still passes (R1, R2).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestEnforcedSetCoversEachService$' -count=1 -v | grep -F -- '--- PASS: TestEnforcedSetCoversEachService'` → exit 0 with that PASS line; the ticket updates `require.Len(t, set, 22)` → `require.Len(t, set, 23)` at `jwt_tenant_interceptor_test.go:437`.
+- [x] **AC4c — Count assertion updated (R2).** Pass bar: `grep -Fq 'require.Len(t, set, 23)' apps/core/internal/server/jwt_tenant_interceptor_test.go && echo OK` → exit 0, output `OK`; the OUT assertion of AC4 stays intact.
+- [x] **AC5 — New enforced-set test passes (R2).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestSimulateBookingPayment_EnforcedSet$' -count=1 -v | grep -F -- '--- PASS: TestSimulateBookingPayment_EnforcedSet'` → exit 0 with that PASS line.
+- [x] **AC6 — Prod refusal (R4).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestSimulateBookingPayment_ProdRefuses$' -count=1 -v | grep -F -- '--- PASS: TestSimulateBookingPayment_ProdRefuses'` → exit 0 with that PASS line.
+- [x] **AC6b — Refusal changes no state and builds no adapter (R4).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestSimulateBookingPayment_ProdRefuses$' -count=1 -v | grep -Ec 'refusalStateUnchanged=true|adapterConstructed=false'` → exit 0, output `2`; see AC6 for the test's PASS line.
+- [x] **AC7 — Consumer ownership is enforced (R3).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestSimulateBookingPayment_ConsumerOwnership$' -count=1 -v | grep -F -- '--- PASS: TestSimulateBookingPayment_ConsumerOwnership'` → exit 0 with that PASS line.
+- [x] **AC7b — Denial reasons are token-enforced (R3).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestSimulateBookingPayment_ConsumerOwnership$' -count=1 -v | grep -Ec 'denial=(role-denied|not-owning-party|tenant-mismatch)|tenantMismatch=true|stateUnchanged=true'` → exit 0, output `3`; see AC7 for the test's PASS line. The named test covers foreign consumer, provider caller and cross-tenant caller.
+- [x] **AC8 — Dev advance delegation (R5).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestSimulateBookingPayment_DevAdvances$' -count=1 -v | grep -F -- '--- PASS: TestSimulateBookingPayment_DevAdvances'` → exit 0 with that PASS line.
+- [x] **AC8b — Delegation token is logged (R5).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestSimulateBookingPayment_DevAdvances$' -count=1 -v | grep -Fq 'delegated=true'` → exit 0 with that token present.
+- [x] **AC8c — Handler delegates through the carrier (R5).** Pass bar: `grep -Fq 's.advance.Advance(ctx, kid, bookingID)' apps/core/internal/server/booking_simulate_grpc.go && echo OK` → exit 0, output `OK`.
+- [x] **AC8d — Carrier field exists (R4, R5).** Pass bar: `grep -Fq 'advance *noopBookingAdvance' apps/core/internal/server/booking_grpc.go && echo OK` → exit 0, output `OK`.
+- [x] **AC8e — Handler copies no money logic (R5).** Pass bar: `test -s apps/core/internal/server/booking_simulate_grpc.go && ! grep -rEn 'ApplyPaymentSignal|\.Sign\(|\.Transition\(' apps/core/internal/server/booking_simulate_grpc.go && echo OK` → exit 0, output `OK`. The `test -s` guard prevents a vacuous green on a missing file.
+- [x] **AC8f — Carrier setter exists (R4, R5).** Pass bar: `grep -Fq 'func (s *BookingGRPCServer) SetBookingPaymentAdvance' apps/core/internal/server/booking_payment_advance.go && echo OK` → exit 0, output `OK`.
+- [x] **AC8g — Non-prod carrier install exists (R4, R5).** Pass bar: `grep -Fq 'SetBookingPaymentAdvance(adv)' apps/core/internal/server/server.go && echo OK` → exit 0, output `OK`. Prod nil is covered by AC6b.
+- [x] **AC9a — Request message exists with the opaque id (R6).** Pass bar: `awk '/^message SimulateBookingPaymentRequest/{f=1} f{print} f&&/^}/{exit}' proto/csprng/booking/v1/booking.proto | grep -Fq 'string booking_id = 1;' && echo OK` → exit 0, output `OK`.
+- [x] **AC9b — No money or identity fields in the request (R6).** Pass bar: `awk '/^message SimulateBookingPaymentRequest/{f=1;s=1} f&&/amount|currency|status|event_id|role|consumer_id|tenant_id|user_id|kid|caller/{b=1} f&&/^}/{f=0} END{exit (s&&!b)?0:1}' proto/csprng/booking/v1/booking.proto && echo OK` → exit 0, output `OK`.
+- [x] **AC10a — Handler file exists (R5).** Pass bar: `test -f apps/core/internal/server/booking_simulate_grpc.go && echo OK` → exit 0, output `OK`.
+- [x] **AC10b — No schema surface (R7).** Pass bar: `test -z "$(git log --format='%H' --grep='Refs: TKT-156f' -- apps/core/internal/models apps/core/migrations)" && echo OK` → exit 0, output `OK`.
+- [x] **AC11a — Scoped build clean (R1-R7).** Pass bar: `cd apps/core && go build ./internal/server/... ./internal/grpc/...` → exit 0 with no findings.
+- [x] **AC11b — Scoped vet clean (R1-R7).** Pass bar: `cd apps/core && go vet ./internal/server/...` → exit 0 with no findings.
+- [x] **AC11c — Scoped deprecation check clean (R1-R7).** Pass bar: `cd apps/core && go tool staticcheck -checks SA1019 ./internal/server/...` → exit 0 with no findings.
 
 ## Verification
 
+All 25 AC bars were re-run verbatim at the landed tree (code commit
+`5a349fa14c549d327cddf56aa03112eb4f20c082`). Static greps were run from the
+repo root; test/build/vet/staticcheck bars were run from `apps/core`.
+Exact output, in AC order:
+
 ```
-<command>  → <exit 0 + summary>
+AC1   grep -q 'rpc SimulateBookingPayment' proto/csprng/booking/v1/booking.proto && echo OK
+      → OK (exit 0)
+AC2   grep -rq 'SimulateBookingPayment' apps/core/internal/grpc/pb/csprng/booking/v1/ && echo OK
+      → OK (exit 0)
+AC3   grep -q 'BookingJourneyService_SimulateBookingPayment_FullMethodName' apps/core/internal/server/jwt_tenant_interceptor.go && echo OK
+      → OK (exit 0)
+AC4   grep -Fq 'require.False(t, ok, "ApplyPaymentSignal must be OUT of enforced set")' apps/core/internal/server/jwt_tenant_interceptor_test.go && echo OK
+      → OK (exit 0)
+AC4b  go test ./internal/server/... -run '^TestEnforcedSetCoversEachService$' -count=1 -v | grep -F -- '--- PASS: TestEnforcedSetCoversEachService'
+      → --- PASS: TestEnforcedSetCoversEachService (0.00s) (exit 0)
+AC4c  grep -Fq 'require.Len(t, set, 23)' apps/core/internal/server/jwt_tenant_interceptor_test.go && echo OK
+      → OK (exit 0)
+AC5   go test ./internal/server/... -run '^TestSimulateBookingPayment_EnforcedSet$' -count=1 -v | grep -F -- '--- PASS: TestSimulateBookingPayment_EnforcedSet'
+      → --- PASS: TestSimulateBookingPayment_EnforcedSet (0.00s) (exit 0)
+AC6   go test ./internal/server/... -run '^TestSimulateBookingPayment_ProdRefuses$' -count=1 -v | grep -F -- '--- PASS: TestSimulateBookingPayment_ProdRefuses'
+      → --- PASS: TestSimulateBookingPayment_ProdRefuses (0.00s) (exit 0)
+AC6b  go test ./internal/server/... -run '^TestSimulateBookingPayment_ProdRefuses$' -count=1 -v | grep -Ec 'refusalStateUnchanged=true|adapterConstructed=false'
+      → 2 (exit 0)
+AC7   go test ./internal/server/... -run '^TestSimulateBookingPayment_ConsumerOwnership$' -count=1 -v | grep -F -- '--- PASS: TestSimulateBookingPayment_ConsumerOwnership'
+      → --- PASS: TestSimulateBookingPayment_ConsumerOwnership (0.00s)
+        --- PASS: TestSimulateBookingPayment_ConsumerOwnership/foreign-consumer (0.00s)
+        --- PASS: TestSimulateBookingPayment_ConsumerOwnership/provider-caller (0.00s)
+        --- PASS: TestSimulateBookingPayment_ConsumerOwnership/cross-tenant-caller (0.00s) (exit 0)
+AC7b  go test ./internal/server/... -run '^TestSimulateBookingPayment_ConsumerOwnership$' -count=1 -v | grep -Ec 'denial=(role-denied|not-owning-party|tenant-mismatch)|tenantMismatch=true|stateUnchanged=true'
+      → 3 (exit 0)
+AC8   go test ./internal/server/... -run '^TestSimulateBookingPayment_DevAdvances$' -count=1 -v | grep -F -- '--- PASS: TestSimulateBookingPayment_DevAdvances'
+      → --- PASS: TestSimulateBookingPayment_DevAdvances (0.00s) (exit 0)
+AC8b  go test ./internal/server/... -run '^TestSimulateBookingPayment_DevAdvances$' -count=1 -v | grep -Fq 'delegated=true'
+      → exit 0, token present (no stdout from grep -q)
+AC8c  grep -Fq 's.advance.Advance(ctx, kid, bookingID)' apps/core/internal/server/booking_simulate_grpc.go && echo OK
+      → OK (exit 0)
+AC8d  grep -Fq 'advance *noopBookingAdvance' apps/core/internal/server/booking_grpc.go && echo OK
+      → OK (exit 0)
+AC8e  test -s apps/core/internal/server/booking_simulate_grpc.go && ! grep -rEn 'ApplyPaymentSignal|\.Sign\(|\.Transition\(' apps/core/internal/server/booking_simulate_grpc.go && echo OK
+      → OK (exit 0)
+AC8f  grep -Fq 'func (s *BookingGRPCServer) SetBookingPaymentAdvance' apps/core/internal/server/booking_payment_advance.go && echo OK
+      → OK (exit 0)
+AC8g  grep -Fq 'SetBookingPaymentAdvance(adv)' apps/core/internal/server/server.go && echo OK
+      → OK (exit 0)
+AC9a  awk '/^message SimulateBookingPaymentRequest/{f=1} f{print} f&&/^}/{exit}' proto/csprng/booking/v1/booking.proto | grep -Fq 'string booking_id = 1;' && echo OK
+      → OK (exit 0)
+AC9b  awk '/^message SimulateBookingPaymentRequest/{f=1;s=1} f&&/amount|currency|status|event_id|role|consumer_id|tenant_id|user_id|kid|caller/{b=1} f&&/^}/{f=0} END{exit (s&&!b)?0:1}' proto/csprng/booking/v1/booking.proto && echo OK
+      → OK (exit 0)
+AC10a test -f apps/core/internal/server/booking_simulate_grpc.go && echo OK
+      → OK (exit 0)
+AC10b test -z "$(git log --format='%H' --grep='Refs: TKT-156f' -- apps/core/internal/models apps/core/migrations)" && echo OK
+      → OK (exit 0)
+AC11a cd apps/core && go build ./internal/server/... ./internal/grpc/...
+      → exit 0, no output/findings
+AC11b cd apps/core && go vet ./internal/server/...
+      → exit 0, no output/findings
+AC11c cd apps/core && go tool staticcheck -checks SA1019 ./internal/server/...
+      → exit 0, no output/findings
 ```
+
+Additional hygiene (not an AC bar): `gofmt -l` over all nine touched Go paths
+returned an empty list; the carrier field remains the literal
+`advance *noopBookingAdvance` at `booking_grpc.go:102` (single space, own
+alignment group). Repo-wide `go test ./internal/server/... -count=1` exits 1
+on exactly four FAILs — `TestComposedSearchDenialWritesOneDenyPathAuditRecord`,
+`TestComposedSearchWritesAuditRow`, `TestMintReadsResolvedIDMembershipsDigest`,
+`TestNewJourneyServiceSettleTargetsServiceStore` — all in foreign-lane test
+files, none in this ticket's paths. They were recorded, never rewritten.
 
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-11-26 | backend-dev (implementer) | Implementation commit `5a349fa14c549d327cddf56aa03112eb4f20c082` (`feat(booking): dev-only simulate booking payment RPC`, 10 paths) | exit 0; additive proto RPC + regenerated Go stubs, one enforced-set entry with count 22→23, carrier field/setter/non-prod install, thin handler with prod-first gate and caller-scoped ownership, and four hermetic tests. `gofmt -l` empty on all nine touched Go paths; carrier literal preserved at `booking_grpc.go:102`. Gate-Override recorded for the proto+Core-scope-root atomicity of the wire addition. |
+| 2026-11-26 | backend-dev (implementer) | Verification: all 25 AC bars re-run verbatim (see `## Verification`) | 25/25 exit 0: fourteen `OK` grep bars, five `--- PASS` test bars, AC6b `2`, AC7b `3`, AC8b token present, AC11a/b/c clean. Full `internal/server` suite exits 1 on exactly four documented foreign reds in unowned test files; none rewritten. Status stays `open` — lead owns the code review, close verdict and status flip. |
 | <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary> |
 | <YYYY-MM-DD> | <qa agent> | Static gate: `go vet ./...` | <exit 0, no findings> |
 | <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings with evidence> |
@@ -131,16 +199,18 @@ Evidence for R1: [`booking_grpc.go:753-757`](../../apps/core/internal/server/boo
 | ---- | ---- | ------ |
 | docs/tickets/TKT-156f-dev-booking-payment-advance-rpc.md | 2026-11-25 | (cut, uncommitted) |
 | docs/tickets/README.md | 2026-11-25 | (index row; previously swept under a foreign footer, re-landed here) |
-| proto/csprng/booking/v1/booking.proto | 2026-11-25 | (planned) |
-| apps/core/internal/grpc/pb/csprng/booking/v1/booking.pb.go | 2026-11-25 | (planned) |
-| apps/core/internal/grpc/pb/csprng/booking/v1/booking_grpc.pb.go | 2026-11-25 | (planned) |
-| apps/core/internal/server/jwt_tenant_interceptor.go | 2026-11-25 | (planned) |
-| apps/core/internal/server/jwt_tenant_interceptor_test.go | 2026-11-25 | (planned) |
-| apps/core/internal/server/booking_grpc.go | 2026-11-25 | (planned) |
-| apps/core/internal/server/booking_payment_advance.go | 2026-11-25 | (planned) |
-| apps/core/internal/server/server.go | 2026-11-25 | (planned) |
-| apps/core/internal/server/booking_simulate_grpc.go | 2026-11-25 | (planned, new) |
-| apps/core/internal/server/booking_simulate_grpc_test.go | 2026-11-25 | (planned, new) |
+| proto/csprng/booking/v1/booking.proto | 2026-11-26 | `5a349fa14c549d327cddf56aa03112eb4f20c082` |
+| apps/core/internal/grpc/pb/csprng/booking/v1/booking.pb.go | 2026-11-26 | `5a349fa14c549d327cddf56aa03112eb4f20c082` |
+| apps/core/internal/grpc/pb/csprng/booking/v1/booking_grpc.pb.go | 2026-11-26 | `5a349fa14c549d327cddf56aa03112eb4f20c082` |
+| apps/core/internal/server/jwt_tenant_interceptor.go | 2026-11-26 | `5a349fa14c549d327cddf56aa03112eb4f20c082` |
+| apps/core/internal/server/jwt_tenant_interceptor_test.go | 2026-11-26 | `5a349fa14c549d327cddf56aa03112eb4f20c082` |
+| apps/core/internal/server/booking_grpc.go | 2026-11-26 | `5a349fa14c549d327cddf56aa03112eb4f20c082` |
+| apps/core/internal/server/booking_payment_advance.go | 2026-11-26 | `5a349fa14c549d327cddf56aa03112eb4f20c082` |
+| apps/core/internal/server/server.go | 2026-11-26 | `5a349fa14c549d327cddf56aa03112eb4f20c082` |
+| apps/core/internal/server/booking_simulate_grpc.go | 2026-11-26 | `5a349fa14c549d327cddf56aa03112eb4f20c082` (new) |
+| apps/core/internal/server/booking_simulate_grpc_test.go | 2026-11-26 | `5a349fa14c549d327cddf56aa03112eb4f20c082` (new) |
+| docs/tickets/TKT-156f-dev-booking-payment-advance-rpc.md | 2026-11-26 | verification + 25/25 AC ticks land in this slice's docs commit; SHA recorded by the closer |
+| docs/sessions/2026-11-26.md | 2026-11-26 | session section for this slice lands in the same docs commit; SHA recorded by the closer |
 
 ## Risks / open questions
 
