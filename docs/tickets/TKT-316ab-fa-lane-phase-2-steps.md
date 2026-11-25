@@ -218,6 +218,10 @@ Global for every AC shell block below (by addition 2026-11-25): assume `set -euo
 | 2026-11-25 | **AC6 re-scoped away from a vacuous green: the add-ons seed law is checked in `apps/core`, and a NEW implementer-owned residue spec is required** | The old bar ran jest against `apps/admin/src/app/tenant-onboard/add-ons/page.spec.tsx`, which is TKT-371's already-committed file, so the green proved no new work; the old seed grep scanned only the FA page dir, but the no-add-on-row law lives in `apps/core/cmd/provision-catalog/seed.go` and `apps/core/internal/catalogprovision/market_seed.go`. AC6 now has a cut-state bar that checks both law files (`test -f` plus their pinned no-add-on-row markers), verifies zero seed/charge tokens on the FA page, and a dispatch-state bar with `test -f` on the new implementer-owned `phase2-stub.spec.tsx` plus the padding-tolerant jest count and zero charge-token greps. AC1 and AC7's cut greps were converted to the global count form in the same pass. AC6 stays unticked with a fail-closed dispatch state (the new spec does not exist at cut). | Rejected: continuing to run TKT-371's spec as this ticket's proof (vacuous green); grepping the FA page for a law owned by `apps/core` (wrong carrier); a bare grep whose zero-hit exit 1 would read as failure; adding a seed or charge to make a positive assertion pass (R8 forbids it). |
 | 2026-11-25 | **By addition — four stale tree claims corrected, one TKT-316ab row appended to the parent build-slice map** | Verified with executed commands: ADR-027a is `accepted` at `docs/adr/ADR-027a-saas-bootstrap-on-tenant-origin.md:5`, so the header token was corrected by addition; the landed ADR-045 file is `ADR-045-data-privacy-and-retention.md`, so that link target was repaired as metadata (no decision row touched); the quoted S8 note is `TKT-316z:184`, while `docs/sessions/2026-11-19.md:377` carries the user's verbatim Phase-2 ruling, so the pointer was re-pinned by addition; source-level `b2.org_admin_first` has zero hits and ADR-004b:50 records no literal in source, so the claim is now stated as pinned facet with no source class. The parent map gained one by-addition row for TKT-316ab (`draft`, P3, SHAs pending) without editing any other child row. | Rejected: rewriting existing decision rows or session sections (append-only); leaving a false status or broken link in the header (later reviewers would inherit it); inventing a source class or a session location to rescue the old prose; editing the README index or another ticket to fix those claims (outside this lane's scope). |
 | 2026-11-25 | **PASS-2 promotion pre-flight: both halves ACCEPT at one HEAD `55a0832df5369ab70eeecfbd983d680c15b88c9d` (technical implementation-details grade A, lifecycle clean); `draft → open` with README index + parent-map mirror in this same change.** | Two passes were used (P1 dual HOLD on unexecutable/compound ACs, missing Plan, tracing gaps, false tree claims, missing parent row → P2 both ACCEPT after one fix lane). The two halves initially returned ACCEPT at different HEADs because concurrent ADR/session lanes kept moving HEAD; both were re-run at `55a0832df` with the ticket byte-identical and returned ACCEPT again. All eight cut-state bars green in worktree and committed tree; dispatch-state spec paths absent and fail-closed; four false-tree corrections verified; all R1–R10 traced; Plan ends QA gate → lead close-out. Per standing auto-promotion the flip needs no separate instruction; the user's "begin 316ab" is the dispatch authorization. | **Promote without the loop** (rejected: standing pre-flight directive). **Promote on one half's ACCEPT** (rejected: dual halves at one HEAD). **Tick ACs at promotion** (rejected: close gates on built stubs). |
+| 2026-11-25 | **Dispatch implementation: S8 renders an inert zero-option placeholder because the brief named no dated product-approved attested list.** | R2 and Implementation details make the option set dispatch-owned, never invented at runtime. The dispatch brief at this HEAD explicitly says that when the product list is not named in the brief or ticket, the implementer must not invent options and must render an inert placeholder with zero policy options. No dated list, list path, recording HEAD or carrier (constant vs venue table) was named, so `apps/admin/src/app/tenant-onboard/assurance/page.tsx` renders a placeholder only: zero options, no selection, no ack byte, no carrier, no PATCH, no spec fabricating `toHaveBeenCalledTimes(1)`. AC2 and AC3 cut-state greps stay zero at close. | **Inventing accept / auto-review / signoff options** (rejected: R2, and would turn AC2's zero-hit bar red). **Guessing a dated artifact path or carrier** (rejected: dispatch-owned, never runtime-invented). **Minting an ack byte or FALSE-404 gate without the ruling** (rejected: R3/R6; the byte's single carrier and route spelling remain unowned at this dispatch). |
+| 2026-11-25 | **Dispatch implementation: four Phase-2 stub homes land inert at `13b15093`, one landing commit, six files, zero mechanics.** | Add-ons: no page re-implementation — `phase2-stub.spec.tsx` proves the landed TKT-371 AC8 catalogue stays read-only with zero fetch / patch / storage writes and zero charge tokens; the no-seed law stays in `apps/core` and its cut-state bar is green. Deposit: new inert `deposit/` sibling to `fees/` with a disabled readout, zero inputs, zero save controls, zero fetch / patch / charge / write calls and zero deposit wire fields; no figure invented. PassKey: new inert `passkey/` sibling to `settings/` before `complete/`, consuming the design mockup and spec extension by reference only, with pinned testids, disabled controls, mock device row, zero inputs and zero fetch / `navigator.credentials` / patch / storage calls; no rpId, attestation or PRF value, no credential rendered. The FA fence, `b2.org_admin_first`, the frozen web lane and the gateway were untouched. | **Seeding an add-on row or calling a payment provider** (rejected: R8, no granted contract). **Copying TKT-316f's fee trio or inventing a deposit figure** (rejected: R9; real charge belongs to a future TKT-188 sibling). **Implementing WebAuthn enrollment** (rejected: R10; ADR-017 §6 OPEN values, TKT-242 evidence and TKT-388 are not decided here). **Editing the design lane's mockup or spec** (rejected: consumed by reference only). |
+| 2026-11-25 | **BLOCKER escalated: AC8's two states are mutually unsatisfiable in a committed tree; no unilateral AC rewrite was made.** | AC8 cut-state requires `git grep -n -iE 'passkey|webauthn|navigator\.credentials' apps/admin/src/app/tenant-onboard/` to be zero at close, while AC8 dispatch-state requires a committed `passkey/page.tsx` and spec carrying literal `getByTestId('passkey-...')` and `navigator.credentials` tokens in that same directory. Both bars were executed verbatim: before the landing commit (files untracked) all eleven states green; after `13b15093` (files tracked) AC8 cut-state exits 1 with `a=27` while AC8 dispatch-state exits 0 and the SaaS-lane plus gateway count stays 0. No option exists to satisfy both with a committed page, so the implementer did not obfuscate tokens, leave files untracked, or edit the AC text. Lead ruling needed on a by-addition re-scope of the cut-state grep to the SaaS lane plus gateway (the scope already used by AC8's dispatch-state final bar). This ticket stays open and unclosed pending that ruling. | **Leaving the new files untracked to force a green cut bar** (rejected: shared-tree commit duty and QA precondition). **Obfuscating testids or spec tokens** (rejected: would break the dispatch bar's exact-token greps and the real page contract). **Rewriting AC8 at implementation stage** (rejected: AC contract change belongs to the lead/pre-flight lane, by addition with reasoning). |
+| 2026-11-25 | **Two pre-existing task-runner / AC text defects recorded as follow-ups, not repaired in this slice.** | `bunx nx run admin:lint` exits 1 on a pre-existing projectService parsing error in `apps/admin/jest.config.cts` plus three pre-existing warnings in untouched files; scoped `npx eslint` on all six landed files exits 0. `npx tsc --noEmit -p apps/admin/tsconfig.json` exits 2 on three pre-existing errors in `onboarding/contract/page.tsx` and `lib/market-wrap/wrap.ts`, none in landed files. `bunx nx run admin:test --runInBand` has five pre-existing failing suites, none importing this slice's files; all three scoped jest specs pass. AC4's dispatch-state `git grep -n 'func IsTenantAdminRouteFor' apps/ops/AdminEdge/` exits 1 because the landed signature is C# `internal static bool IsTenantAdminRouteFor` at `AdminEdgeApplicationBuilderExtensions.cs:305`; the file is byte-identical to dispatch base `55a0832df` (zero diff lines), the source-level `b2.org_admin_first` count outside docs is zero, so the fence invariant holds despite the unmeetable grep. | **Fixing another lane's lint/typecheck/test failures** (rejected: out of scope, shared tree). **Changing the C# signature to match a Go-shaped grep** (rejected: frozen fence byte must not move). **Editing AC4's grep here** (rejected: lead/pre-flight-owned, by addition). |
 
 ## AC waivers
 
@@ -225,8 +229,69 @@ None.
 
 ## Verification
 
+Dispatch implementation verification (2026-11-25, implementer). Every AC bar below was executed verbatim from the repository root with `set -euo pipefail`; each exit is recorded. "Pre-landing" = new files present but untracked at that moment; "committed" = at landing `13b15093` with the files tracked.
+
 ```
-<nothing verified at this cut — draft only; dispatch owed>
+# Pre-landing (files untracked) — all eleven states green:
+AC1 cut                  exit 0   SaaS-lane evidence-policy hits=0
+AC2 cut                  exit 0   FA invented-policy-option hits=0
+AC3 cut                  exit 0   FA ack-byte carrier hits=0
+AC4 cut                  exit 0   FA passport-class hits=0
+AC5 cut                  exit 0   frozen-lane residue hits=0
+AC6 cut                  exit 0   FA add-on mutation hits=0; core seed-law markers s=1 m=1
+AC6 dispatch             exit 0   implementer-owned spec green; FA charge-token hits=0
+AC7 cut                  exit 0   FA hits=0 gateway hits=0
+AC7 dispatch             exit 0   spec green; FA deposit wire hits=0
+AC8 cut                  exit 0   FA passkey hits=0 gateway hits=0; mockup present
+AC8 dispatch             exit 0   jest green; all ten pinned tokens present; SaaS+gateway hits=0
+
+# Committed at 13b15093 — identical bars re-run:
+git rev-parse HEAD -> 13b150935fabc05e221c9667a489036e761c715d
+AC1 cut                  exit 0   hits=0
+AC2 cut                  exit 0   hits=0
+AC3 cut                  exit 0   hits=0
+AC4 cut                  exit 0   hits=0
+AC5 cut                  exit 0   hits=0
+AC6 cut                  exit 0   a=0 s=1 m=1
+AC6 dispatch             exit 0   npx jest src/app/tenant-onboard/add-ons/phase2-stub.spec.tsx
+                                  Test Suites: 1 passed, 1 total / Tests: 3 passed, 3 total / Ran all test suites
+                                  charge-token hits w=0
+AC7 cut                  exit 0   FA hits=0 gateway hits=0
+AC7 dispatch             exit 0   npx jest src/app/tenant-onboard/deposit/page.spec.tsx
+                                  Test Suites: 1 passed, 1 total / Tests: 3 passed, 3 total
+                                  FA deposit wire hits z=0
+AC8 cut                  exit 1   a=27 (PASSKEY/WEBAuthn/navigator.credentials bytes in the
+                                  now-tracked FA passkey page + spec) — ticket-internal
+                                  contradiction escalated in the Decision log; gateway b=0,
+                                  mockup test -f exit 0
+AC8 dispatch             exit 0   npx jest src/app/tenant-onboard/passkey/page.spec.tsx
+                                  Test Suites: 1 passed, 1 total / Tests: 4 passed, 4 total / Ran all test suites
+                                  all ten exact tokens present; SaaS+gateway hits n=0
+
+# Other dispatch-state / fence checks (committed tree):
+git diff --name-only 55a0832df5369ab70eeecfbd983d680c15b88c9d HEAD --
+  apps/web/src/app/onboarding/ apps/gateway/src/tenant-journey/       -> 0 lines (exit 0)
+git diff --name-only 55a0832df5369ab70eeecfbd983d680c15b88c9d HEAD --
+  apps/ops/AdminEdge/AdminEdgeApplicationBuilderExtensions.cs        -> 0 lines (exit 0)
+git grep -n 'b2.org_admin_first' outside docs/                        -> 0 lines (exit 0)
+git grep -n 'func IsTenantAdminRouteFor' apps/ops/AdminEdge/          -> exit 1 (pre-existing
+  Go-shaped bar against a C# signature; actual: internal static bool
+  IsTenantAdminRouteFor at AdminEdgeApplicationBuilderExtensions.cs:305)
+
+# Task runner / static checks:
+cd apps/admin && npx jest src/app/tenant-onboard/add-ons/phase2-stub.spec.tsx   -> exit 0
+cd apps/admin && npx jest src/app/tenant-onboard/deposit/page.spec.tsx         -> exit 0
+cd apps/admin && npx jest src/app/tenant-onboard/passkey/page.spec.tsx         -> exit 0
+bunx nx run admin:lint                                                  -> exit 1 (pre-existing
+  jest.config.cts projectService parse error + 3 warnings in untouched files)
+cd apps/admin && npx eslint <the six landed files>                      -> exit 0
+npx tsc --noEmit -p apps/admin/tsconfig.json                            -> exit 2 (pre-existing
+  onboarding/contract/page.tsx x2 and lib/market-wrap/wrap.ts x1; none landed here)
+bunx nx run admin:test --runInBand                                     -> exit 1 (5 pre-existing
+  failing suites: market-wrap/wrap, integrations/pages, tenant-journey/api,
+  admin-accept/no-gateway, onboarding/contract/page; 36 passed, 41 total)
+node scripts/gate-doc-integrity.mjs                                     -> see appended session section
+node scripts/gate-session-stamp-order.mjs / gate-session-stamp-future.mjs -> see appended session section
 ```
 
 ## Audit (QA result + close-out)
@@ -240,6 +305,14 @@ To be written at dispatch.
 | (draft commit — this file's cut) | 2026-11-19 | (this commit) |
 | docs/tickets/TKT-316ab-fa-lane-phase-2-steps.md | 2026-11-25 | — |
 | docs/sessions/2026-11-25.md | 2026-11-25 | — |
+| apps/admin/src/app/tenant-onboard/add-ons/phase2-stub.spec.tsx | 2026-11-25 | `13b150935fabc05e221c9667a489036e761c715d` |
+| apps/admin/src/app/tenant-onboard/assurance/page.tsx | 2026-11-25 | `13b150935fabc05e221c9667a489036e761c715d` |
+| apps/admin/src/app/tenant-onboard/deposit/page.tsx | 2026-11-25 | `13b150935fabc05e221c9667a489036e761c715d` |
+| apps/admin/src/app/tenant-onboard/deposit/page.spec.tsx | 2026-11-25 | `13b150935fabc05e221c9667a489036e761c715d` |
+| apps/admin/src/app/tenant-onboard/passkey/page.tsx | 2026-11-25 | `13b150935fabc05e221c9667a489036e761c715d` |
+| apps/admin/src/app/tenant-onboard/passkey/page.spec.tsx | 2026-11-25 | `13b150935fabc05e221c9667a489036e761c715d` |
+| docs/tickets/TKT-316ab-fa-lane-phase-2-steps.md (verification + 5 decision rows) | 2026-11-25 | (this commit) |
+| docs/sessions/2026-11-25.md (implementation section) | 2026-11-25 | (this commit) |
 
 ## Risks / open questions
 
