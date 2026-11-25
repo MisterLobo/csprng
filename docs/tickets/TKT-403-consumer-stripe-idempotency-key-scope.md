@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** backend, booking
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** Supervisor (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-25
@@ -100,6 +100,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-11-25 | Full A-floor code review regardless of diff size | This changes idempotency keys on a payment wire, an explicitly escalated class, and the production diff exceeds five lines. | Narrow ≤5-line path (rejected: risk escalation overrides line count). |
 | 2026-11-25 | Do not record the live key or dashboard URL from the report | The pasted key is a credential-like request identifier and the URL is machine- and account-specific; the reproduction uses `<KEY>` and the 43-char shape only. | Copying the raw line (rejected: secret/path hygiene and no durable value needed). |
 | 2026-11-25 | Draft promotion pre-flight pass 1: both halves REQUEST-CHANGES, grade **C+** (below B−). Fixes applied by addition; no earlier row rewritten. | Technical and lifecycle lanes agreed on the load-bearing defects: AC1 expected 4 occurrences while the pinned design (one definition + four call sites, all in `consumer_payment_grpc.go`) yields 5, and the `|| echo 0` guard produced `0\n0` so `test` exited 2 — RED-broken. AC2's struct-field regex missed the two positional `EnsureConsumerCustomer` forwards; R1 (wire key unchanged) was traced by no AC; the linked session had no TKT-403 section. Fixes: AC1 now greps the pinned file, expects 5, and normalizes via `awk`; AC12 pins the two positional forwards to zero; AC13 adds a `git diff --name-only` wire guard citing R1; every `three call sites`/`three raw-key forwards` phrasing was corrected to four (the three *endpoints* wording stands); this session section is appended with the verdict. | Rejecting the verdict (rejected: C+ below floor and AC1 unmeetable); leaving the helper file unstated (rejected: a green would depend on an implementer guessing placement); dropping R1 (rejected: the wire key contract is the invariant this fix must preserve). |
+| 2026-11-25 | Draft promotion pre-flight pass 2 at HEAD `a5bff319e715f1d760168b45e81abff7c90db4bc`: both halves ACCEPT — technical **A−**, lifecycle **A** — and the ticket flips `draft` → `open` by the 2026-11-14 auto-promotion rule. | All 13 AC bars executed at one HEAD; AC1 control-proved (awk normalizer gives clean RED 1, one-definition-plus-four-calls gives 0); AC2+AC12 jointly cover all four raw forwards; AC13 wire guard non-vacuous; R1–R7 traced; nine gates green. Non-blocking residuals recorded by the technical lane: AC13's pathspec omits the app-local consumer proto (out of implementer scope), a max-length base key could exceed `validPaymentKey` after suffix (existing InvalidArgument envelope applies), and AC9 is partly vacuous but jointly guarded by AC8. | Dispatching without explicit user ruling (rejected: auto-promotion changes only status); keeping `draft` after both halves ACCEPT at one HEAD (rejected: standing rule). |
 
 ## Acceptance criteria
 
