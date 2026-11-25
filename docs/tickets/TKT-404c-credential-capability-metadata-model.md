@@ -6,7 +6,7 @@
 - **Priority:** P3
 - **Tags:** database, security
 - **Status:** draft
-- **Responsible agent:** database-lead
+- **Responsible agent:** database-modeling
 - **Agents (lifecycle):** project-manager (author/cutter); database-modeling (implementer — Bun model + migrate diff SQL, pending); backend-testing (testing, pending); security (QA static, pending); database-lead (QA code review + closer, pending); devops-qa (doc-integrity, pending)
 - **Created:** 2026-11-25
 - **Linked sessions:** `docs/sessions/2026-11-25.md`
@@ -83,6 +83,7 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-11-25 | Use `migrate diff` for 000065 and register that exact basename in the parity chain. | `migration-policy.md §1` and ADR-050 require model-first generation, model equals SQL, one atomic commit, and a reviewable template comparison; a migration outside the chain is unreviewed by the only bidirectional gate (`booking_slot_exclusion_test.go:126` precedent). | **Hand-written SQL** (rejected: dev-prod drift); **SQL-only change** (rejected: no typed mapping); **unregistered migration** (rejected: unreviewed template drift). |
 | 2026-11-25 | Own storage only; leave transport to TKT-404d and consumption to TKT-404e/404f. | The parent fixes one lane per child and one close bar; re-defining the wire field or the unlock branch here would duplicate contracts and create drift. | **Add proto fields here** (rejected: TKT-404d owns wire); **implement the probe or unlock branch here** (rejected: TKT-404e/404f own them). |
 | 2026-11-25 | Correct the `Agents (lifecycle)` roster to name the owning lanes for every lifecycle stage up front, with `(pending)` on stages not yet run. | At cut the roster read `project-manager (author/cutter); implementers (pending); testing (pending); QA (pending); closer (pending)` — a generic placeholder naming no owning lane, which is a cut-time defect. The replacement names the actual owning lane for each stage and matches this ticket's declared scope and lane plus the house precedent at `TKT-207w:10`, `TKT-316f:10`, `TKT-316k:10` and `TEMPLATE.md:15-31`. Only the placeholder roster text changed; no Status, AC box, index, scope or other header field was touched. | Leave the generic placeholders (rejected: no pre-commit ownership — the roster names no lane); fill the roster only after the work lands (rejected: the roster is the forward ownership record, not a retrospective log); rename roles that already happened (rejected: none did — only the placeholder text changed). |
+| 2026-11-25 | Correct the `Responsible agent` dispatch pointer to `database-modeling` — the implementing lane accountable for the next action. | At cut the field was `database-lead`, a lead pointer rather than the implementing lane; the user ruling 2026-11-25 makes it the dispatch pointer to the implementing lane or the lead accountable for the next action, and this child's next action is the Bun model plus `migrate diff` SQL owned by `database-modeling`. `architect` is excluded because it authors ADRs, not tickets. | Leave the lead/PM pointer (rejected: names no owner of the next action); name `architect` (rejected: ADR-only DRI, not a ticket lane). |
 
 ## Acceptance criteria
 
