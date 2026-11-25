@@ -224,6 +224,7 @@ Known foreign condition at cut (unchanged): `go test ./internal/server/...` is R
 | <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings, each with its evidence> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
+| 2026-11-25 | backend-qa (QA static gate) | Static gate: `cd apps/core && go build ./internal/payments/... ./internal/booking/... ./internal/server/...`; `go vet <same>`; `go tool staticcheck -checks SA1019 <same>`; `gofmt -l` on nine touched Go paths | All four commands exit 0, no findings/output; `gofmt -l` empty. Scoped `git status --short` on nine Go paths + ticket empty; all ten paths landed under `Refs: TKT-156e` (code `3b1d6556`, evidence `521755a3`). No grade filed — QA static gate only; code review belongs to the team lead. |
 
 ## Files touched (TKT-156e)
 
