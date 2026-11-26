@@ -73,6 +73,7 @@ Landed seams, resolved by symbol:
 ## Prerequisites
 
 - **ADR-052 acceptance** (user-only; `reviewed`, on HOLD) and **H2** (TKT-207z AC re-pointing + two-lane pre-flight at one HEAD) gate the family; this ticket resolves H5 but does not itself authorize dispatch.
+- **By addition (2026-11-27) — ADR-052 HOLD discharged; the original bullet above stays as landed history.** The user ruled 2026-11-27 that ADR-052 is `accepted` (verbatim: "ok accept ADR then begin 207ae/aa/ab/z in sequence"); the architect recorded it at commits `03b62a9a` (ADR status + decision row) and `70d7e7bb` (session record), and this ticket's header now reads `accepted`. H5 is live; **H2** remains a separate gate and dispatch remains the user's ruling. This bullet supplements the original by addition — the original `reviewed`/HOLD text is not rewritten or removed, because it is landed cut-time history.
 - **No live infra** — all five ACs are read-only grep/existence bars and the doc-integrity gate; no venue, port or credential is needed. STOP LINE: if a gate cannot read the policy file or `cmd/migrate/main.go`, record the missing path and stop — never guess the subcommand set.
 
 ## Plan
@@ -92,6 +93,7 @@ Landed seams, resolved by symbol:
 | 2026-11-27 | Name the model/migration lane as the ERD-refresh owner | The same lane lands model + SQL and is the reviewer's reference point; ownership is otherwise implicit in `migration-policy.md:28`. | devops-doc owns the ERD content — rejected: it does not author the schema change; no owner — rejected: an unowned same-commit obligation is decoration. |
 | 2026-11-27 | Doc-only: no schema, model, migration or CLI edits | ADR-052 H5 owns only the tooling claim; TKT-207aa owns the actual carrier SQL and ERD refresh; no status promotion or ADR acceptance happens here. | Bundling TKT-207aa's migration here — rejected: one ticket = one lane, one close bar; promoting statuses — rejected: cut-only mandate. |
 | 2026-11-27 | By addition: ADR-052 is `accepted` (user ruling 2026-11-27); ticket header was stale at `reviewed`/HOLD at cut | The user accepted ADR-052 with the verbatim message "ok accept ADR then begin 207ae/aa/ab/z in sequence"; the architect recorded it in the ADR and index at commits `03b62a9a`/`70d7e7bb`. This ticket is the first in the authorized sequence and its H5 gate is now live. No AC, scope, or prior row is rewritten. | Leaving the stale HOLD line (rejected: a reviewer would read a false gate state); flipping status to anything beyond `draft` (rejected: pre-flight and promotion are separate gates). |
+| 2026-11-27 | Land the pre-flight pass-1 fix set by addition: a Prerequisites discharge note, AC6 (ERD-owner token), AC7 (`one <name>` token) and a verification note | Both pass-1 lanes returned HOLD. Technical (devops-lead): STALE — the Prerequisites ADR-052 `reviewed`/HOLD bullet contradicts the header and the ADR, now `accepted`. Lifecycle (devops-qa): EXPRESS — AC3 is vacuous because `schema-erd.md` is already green at HEAD and does not test ownership; AC4 under-covers because it checks only `up-to` while R3 and Implementation details require both `one <name>` and `up-to <name>`. AC6 pins `model/migration lane` and AC7 pins `one <name>`; both needles were measured ABSENT in `docs/architecture/migration-policy.md` at HEAD, so each bar is RED at draft for the right reason (deliverable absent) and goes GREEN only when implementation lands the token. AC3 and AC4 remain byte-identical and are SUPPLEMENTED, not replaced; the original Prerequisites bullet stays as landed history, per this ticket's earlier by-addition decision row. Status stays `draft`; this lane ran no pre-flight, promotion or dispatch. | Rewrite the stale bullet or AC3/AC4 in place — rejected: the earlier by-addition decision row forbids rewriting landed history, and a rewrite destroys the very text the lanes graded; ignore the two HOLD lanes — rejected: pre-flight is the promotion gate and a HOLD must be closed before re-review; promote without re-review — rejected: promotion needs both lanes ACCEPT at one HEAD, and this lane is cutter/PM only. |
 
 ## Acceptance criteria
 
@@ -100,6 +102,8 @@ Landed seams, resolved by symbol:
 - [ ] **AC3 — The ERD refresh owner/artifact is named (R2).** Pass bar: `grep -Fq 'schema-erd.md' docs/architecture/migration-policy.md && echo OK` → exit 0, output `OK`.
 - [ ] **AC4 — The real CLI subcommand set is documented (R3).** Pass bar: `grep -Fq 'up-to' docs/architecture/migration-policy.md && echo OK` → exit 0, output `OK` (the `up-to` subcommand, previously absent from the policy, is now named alongside `up`/`down`/`status`).
 - [ ] **AC5 — The change set is doc-only (R4).** Pass bar: `test -n "$(git log --format='%H' --grep='Refs: TKT-207ae')" && git log --format='%H' --grep='Refs: TKT-207ae' | xargs -I{} git diff --name-only {}^! -- apps | wc -l | grep -qx '0' && echo OK` → exit 0, output `OK` (the `test -n` guard prevents an empty-commit vacuous green; no `apps/` path changes under this ticket's footer).
+- [ ] **AC6 — The ERD-refresh owner is named (R2; supplements AC3 by addition).** Pass bar: `grep -Fq 'model/migration lane' docs/architecture/migration-policy.md && echo OK` → exit 0, output `OK`. AC3's `schema-erd.md` needle only proves the artifact is mentioned and is already green at HEAD; this bar pins the literal owner token the §1 ERD bullet must name — the model/migration lane landing the model + migration — so it is green only when the implementation lands that claim. Needle measured ABSENT at HEAD: RED at draft by deliverable absence, not by a path or syntax error. AC3 is unchanged and stays green; this bar supplements it, never replaces it.
+- [ ] **AC7 — The `one <name>` CLI subcommand is documented (R3; supplements AC4 by addition).** Pass bar: `grep -Fq 'one <name>' docs/architecture/migration-policy.md && echo OK` → exit 0, output `OK`. The needle is the exact `Use:` spelling at `apps/core/cmd/migrate/main.go:65`; AC4's `up-to` needle alone cannot prove the full subcommand set that R3 and Implementation details require (`one <name>` and `up-to <name>`). Needle measured ABSENT at HEAD: RED at draft by deliverable absence, not by a path or syntax error. AC4 is unchanged; this bar supplements it, never replaces it.
 
 ## AC waivers
 
@@ -118,6 +122,17 @@ grep -n 'schema-erd.md' docs/architecture/migration-policy.md → hit (same-comm
 ```
 
 Implementation runs the five AC bars plus `node scripts/gate-doc-integrity.mjs --quiet` and pastes outputs here; QA rows are filed under `## Audit`.
+
+**Pre-flight pass-1 fix note (2026-11-27, by addition).** Both lanes returned HOLD; all three blockers are closed here by addition only: (1) STALE — Prerequisites gains a dated ADR-052 discharge bullet (`accepted`, user ruling 2026-11-27, ADR commits `03b62a9a` / `70d7e7bb`), original bullet untouched; (2) EXPRESS/vacuous AC3 — AC6 adds an owner needle that is not green at HEAD; (3) EXPRESS/under-coverage AC4 — AC7 adds the missing `one <name>` needle. Measured at HEAD (`ddcc8c66c`) before this edit, with the policy file confirmed readable:
+
+```
+test -s docs/architecture/migration-policy.md                                     → exit 0 (path readable — not a path error)
+grep -Fq 'model/migration lane' docs/architecture/migration-policy.md && echo OK  → exit 1, no output (needle ABSENT — RED by deliverable absence)
+grep -Fq 'one <name>' docs/architecture/migration-policy.md && echo OK            → exit 1, no output (needle ABSENT — RED by deliverable absence)
+grep -Fq 'schema-erd.md' docs/architecture/migration-policy.md && echo OK         → exit 0, OK (AC3 vacuous at HEAD — why AC6 was needed)
+```
+
+RED is expected at `draft`: the deliverable (the policy edit) is intentionally absent. AC3/AC4 stay byte-identical and are supplemented, not replaced; the cut-time "all five ACs" wording in Prerequisites is landed history and now covers AC1–AC7. No status flip, no promotion, no dispatch and no pre-flight were run by this lane.
 
 ## Audit (QA result + close-out)
 
