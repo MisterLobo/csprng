@@ -99,61 +99,100 @@ Sibling tickets: [TKT-156e](TKT-156e-noop-booking-payment-advance.md) (core seam
 | 2026-11-26 | Clarified that this ticket does NOT redo 156e's adapter/orchestrator | The word "adapter" in Plan step 2 could be read as a second `payments.PaymentPort` implementation. 156e already landed `NoopPort`, the env gate, the signal minter, the orchestrator and `SetTimerOverride`; this ticket supplies a `DepositResolver`/writer for the durable `BunStore`, changes 156e's timer constant to 60s, and adds amount fixtures. Plan step 2 now names the exact artifacts and forbids re-implementation. | Replacing 156e's noop port (rejected: it is correct and already reviewed/done); adding a second orchestrator (rejected: duplicate behavior and a new seam). |
 | 2026-11-26 | Promoted TKT-156h `draft → open` after both pre-flight halves returned ACCEPT at HEAD `88f360c79` | Both halves ACCEPT at the same HEAD `88f360c79c`: the technical lane was `security` (summoned from the `security` tag) and graded implementation details `A−`, explicitly requesting no fix; the lifecycle lane was `backend-qa` (from the roster) and was clean, also explicitly requesting no fix. Per the draft→open auto-promotion ruling I flipped `- **Status:** draft` to `open` and mirrored the README index row in the same change, leaving all ACs unticked and dispatch user-only. Promotion gates at this HEAD: the scope-clarity gate's sole REGRESSION is foreign TKT-353 (not this ticket), while gate-ticket-uniqueness is PASS and gate-doc-integrity is REGRESSION=0. | Keeping `Status: draft` (rejected: both halves ACCEPT at one HEAD makes auto-promotion mandatory); dispatching the build or ticking ACs on the flip (rejected: dispatch is user-only and ACs stay unticked until their bars are met at close); re-grading the halves (rejected: the cutter does not re-grade); touching foreign TKT-353 or any other lane's path (rejected: stage by explicit pathspec only). |
 | 2026-11-26 | Folded the user's 60s dev-timer ruling into TKT-156h (R6, implementation detail, AC13/AC14) instead of cutting a new ticket | User directed "do not cut new ticket, fold it to current one": with `DevTimerDuration = time.Second`, bookings expired before a human could click Simulate Payment; raising both saga timers to 60s fixes that while payment signals still advance the workflow instantly through the A1 path, and the change stays dev-gated with production timer constants unchanged. | Cutting a separate ticket (rejected: user ruling to fold into TKT-156h); leaving the 1s timer (rejected: bookings expire before a human click); changing production timer constants (rejected: dev-only and fail-closed in prod); widening to the saga/crypto timer design (rejected: out of scope). |
+| 2026-11-26 | Attached the dev `BunStore` options by applying the exported `BunStoreOption` functions directly to the already-constructed store pointer, rather than constructing a second store in the dev block | Passing extra options to a second `NewBunStore` call would duplicate the 12-line TKT-299 schema-resolver closure and leave two store instances in one composition root. Calling `booking.WithDepositResolver(devDeposits)(bookingStore)` and `booking.WithDepositWriter(devDeposits.Set)(bookingStore)` is exactly what `NewBunStore` does internally with its options, keeps the production construction byte-identical, and guarantees `buildBookingSagaService`/`selectBookingPaymentAdvance` receive the same wired value. AC5's marker-delimited bar is green. | Second `NewBunStore` with duplicated schema resolver (rejected: duplicate composition and drift risk); extracting a shared schema-resolver variable (rejected: changes the production construction bytes). |
 
 ## Acceptance criteria
 
-- [ ] **AC1 — Deposit adapter exists (R1).** Pass bar: `test -f apps/core/internal/server/dev_deposit_expectation.go && grep -q 'type devDepositExpectation struct' apps/core/internal/server/dev_deposit_expectation.go && echo OK` → exit 0, output `OK`.
-- [ ] **AC2 — Resolver seam implemented (R1).** Pass bar: `grep -q 'func (d \*devDepositExpectation) ExpectedDeposit' apps/core/internal/server/dev_deposit_expectation.go && echo OK` → exit 0, output `OK`.
-- [ ] **AC3 — Writer seam implemented (R1).** Pass bar: `grep -q 'func (d \*devDepositExpectation) Set' apps/core/internal/server/dev_deposit_expectation.go && echo OK` → exit 0, output `OK`.
-- [ ] **AC4a — Resolver option wired (R2).** Pass bar: `grep -q 'booking.WithDepositResolver' apps/core/internal/server/server.go && echo OK` → exit 0, output `OK`.
-- [ ] **AC4b — Writer option wired (R2).** Pass bar: `grep -q 'booking.WithDepositWriter' apps/core/internal/server/server.go && echo OK` → exit 0, output `OK`.
-- [ ] **AC5 — Wiring is inside the dev block (R2).** Pass bar: `awk '/TKT-156h dev deposit wiring$/{f=1} f{print} f&&/TKT-156h dev deposit wiring end$/{exit}' apps/core/internal/server/server.go | grep -c 'WithDepositResolver'` → exit 0, output `1`. The marker comments delimit the block so multi-line option syntax and the later production `NewBunStore` call cannot false-fail or false-pass the bar.
-- [ ] **AC6 — A1 untouched (R4).** Pass bar: `test -z "$(git log --format='%H' --grep='Refs: TKT-156h' -- apps/core/internal/booking/payment.go)" && echo OK` → exit 0, output `OK`.
-- [ ] **AC7 — No schema surface (R4).** Pass bar: `test -z "$(git log --format='%H' --grep='Refs: TKT-156h' -- apps/core/internal/models apps/core/migrations)" && echo OK` → exit 0, output `OK`.
-- [ ] **AC8 — Deterministic unit test passes (R3).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestDevDepositExpectation_DeterministicAndOverride$' -count=1 -v | grep -F -- '--- PASS: TestDevDepositExpectation_DeterministicAndOverride'` → exit 0 with that PASS line.
-- [ ] **AC8b — Fixture value pinned (R3).** Pass bar: `grep -Eq 'AmountMinor:[[:space:]]*5000' apps/core/internal/server/dev_deposit_expectation.go && grep -q '"USD"' apps/core/internal/server/dev_deposit_expectation.go && echo OK` → exit 0, output `OK`.
-- [ ] **AC9 — Existing simulate tests stay green (R1-R4).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestSimulateBookingPayment_' -count=1 -v | grep -c '^--- PASS:'` → exit 0, output `4`.
-- [ ] **AC10a — All ten refusal branches logged (R5).** Pass bar: `test "$(grep -c 'logCoreExit("booking.SimulateBookingPayment"' apps/core/internal/server/booking_simulate_grpc.go)" -eq 10 && echo OK` → exit 0, output `OK`. The pre-existing file has exactly 1 such site, so this cannot green before the fix.
-- [ ] **AC10b — Logs carry no variable data (R5).** Pass bar: `awk '/logCoreExit\("booking.SimulateBookingPayment"/{print}' apps/core/internal/server/booking_simulate_grpc.go | grep -cE 'AmountMinor|Currency|bookingID|tenantID|zap\.Any|%\+v'` → exit 1 with output `0`. The `awk` restricts the scan to log call lines, so ordinary code identifiers cannot false-fail it; `%\+v` escapes the literal plus for ERE.
-- [ ] **AC11a — Wired resolver answers the A1 amount (R1).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestDevDepositExpectation_SeamContract$' -count=1 -v | grep -F -- '--- PASS: TestDevDepositExpectation_SeamContract'` → exit 0 with that PASS line. The test is hermetic (no Postgres venue, no sqlmock) and asserts the resolver answers the A1 amount expectation with the 5000/USD fixture.
-- [ ] **AC11b — Bare store still refuses (R1).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestDevDepositExpectation_SeamContract$' -count=1 -v | grep -Fq 'bareStoreRefused=true'` → exit 0. This proves the fix does not make A1 assume an amount globally.
-- [ ] **AC12a — Scoped build clean (R1-R7).** Pass bar: `cd apps/core && go build ./internal/server/... ./internal/booking/...` → exit 0 with no findings.
-- [ ] **AC12b — Scoped vet clean (R1-R7).** Pass bar: `cd apps/core && go vet ./internal/server/...` → exit 0 with no findings.
-- [ ] **AC12c — Scoped deprecation check clean (R1-R7).** Pass bar: `cd apps/core && go tool staticcheck -checks SA1019 ./internal/server/...` → exit 0 with no findings.
-- [ ] **AC13 — 60s dev timer test passes (R6).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestNoopAdvance_InstantTimers$' -count=1 -v | grep -F -- '--- PASS: TestNoopAdvance_InstantTimers'` → exit 0 with that PASS line.
-- [ ] **AC14 — DevTimerDuration pinned to 60s (R6).** Pass bar: `grep -q 'DevTimerDuration = 60 \* time.Second' apps/core/internal/server/booking_payment_advance.go && echo OK` → exit 0, output `OK`.
-- [ ] **AC15 — Distinct balance/settlement fixtures pinned (R7).** Pass bar: `grep -q 'DevBalanceMinor = 10000' apps/core/internal/server/booking_payment_advance.go && grep -q 'DevProviderSettlementMinor = 4800' apps/core/internal/server/booking_payment_advance.go && grep -q 'DevConsumerSettlementMinor = 14800' apps/core/internal/server/booking_payment_advance.go && echo OK` → exit 0, output `OK`.
-- [ ] **AC16 — Distinct effect test passes (R7).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestNoopAdvance_DistinctBalanceSettlement$' -count=1 -v | grep -F -- '--- PASS: TestNoopAdvance_DistinctBalanceSettlement'` → exit 0 with that PASS line.
+- [x] **AC1 — Deposit adapter exists (R1).** Pass bar: `test -f apps/core/internal/server/dev_deposit_expectation.go && grep -q 'type devDepositExpectation struct' apps/core/internal/server/dev_deposit_expectation.go && echo OK` → exit 0, output `OK`.
+- [x] **AC2 — Resolver seam implemented (R1).** Pass bar: `grep -q 'func (d \*devDepositExpectation) ExpectedDeposit' apps/core/internal/server/dev_deposit_expectation.go && echo OK` → exit 0, output `OK`.
+- [x] **AC3 — Writer seam implemented (R1).** Pass bar: `grep -q 'func (d \*devDepositExpectation) Set' apps/core/internal/server/dev_deposit_expectation.go && echo OK` → exit 0, output `OK`.
+- [x] **AC4a — Resolver option wired (R2).** Pass bar: `grep -q 'booking.WithDepositResolver' apps/core/internal/server/server.go && echo OK` → exit 0, output `OK`.
+- [x] **AC4b — Writer option wired (R2).** Pass bar: `grep -q 'booking.WithDepositWriter' apps/core/internal/server/server.go && echo OK` → exit 0, output `OK`.
+- [x] **AC5 — Wiring is inside the dev block (R2).** Pass bar: `awk '/TKT-156h dev deposit wiring$/{f=1} f{print} f&&/TKT-156h dev deposit wiring end$/{exit}' apps/core/internal/server/server.go | grep -c 'WithDepositResolver'` → exit 0, output `1`. The marker comments delimit the block so multi-line option syntax and the later production `NewBunStore` call cannot false-fail or false-pass the bar.
+- [x] **AC6 — A1 untouched (R4).** Pass bar: `test -z "$(git log --format='%H' --grep='Refs: TKT-156h' -- apps/core/internal/booking/payment.go)" && echo OK` → exit 0, output `OK`.
+- [x] **AC7 — No schema surface (R4).** Pass bar: `test -z "$(git log --format='%H' --grep='Refs: TKT-156h' -- apps/core/internal/models apps/core/migrations)" && echo OK` → exit 0, output `OK`.
+- [x] **AC8 — Deterministic unit test passes (R3).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestDevDepositExpectation_DeterministicAndOverride$' -count=1 -v | grep -F -- '--- PASS: TestDevDepositExpectation_DeterministicAndOverride'` → exit 0 with that PASS line.
+- [x] **AC8b — Fixture value pinned (R3).** Pass bar: `grep -Eq 'AmountMinor:[[:space:]]*5000' apps/core/internal/server/dev_deposit_expectation.go && grep -q '"USD"' apps/core/internal/server/dev_deposit_expectation.go && echo OK` → exit 0, output `OK`.
+- [x] **AC9 — Existing simulate tests stay green (R1-R4).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestSimulateBookingPayment_' -count=1 -v | grep -c '^--- PASS:'` → exit 0, output `4`.
+- [x] **AC10a — All ten refusal branches logged (R5).** Pass bar: `test "$(grep -c 'logCoreExit("booking.SimulateBookingPayment"' apps/core/internal/server/booking_simulate_grpc.go)" -eq 10 && echo OK` → exit 0, output `OK`. The pre-existing file has exactly 1 such site, so this cannot green before the fix.
+- [x] **AC10b — Logs carry no variable data (R5).** Pass bar: `awk '/logCoreExit\("booking.SimulateBookingPayment"/{print}' apps/core/internal/server/booking_simulate_grpc.go | grep -cE 'AmountMinor|Currency|bookingID|tenantID|zap\.Any|%\+v'` → exit 1 with output `0`. The `awk` restricts the scan to log call lines, so ordinary code identifiers cannot false-fail it; `%\+v` escapes the literal plus for ERE.
+- [x] **AC11a — Wired resolver answers the A1 amount (R1).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestDevDepositExpectation_SeamContract$' -count=1 -v | grep -F -- '--- PASS: TestDevDepositExpectation_SeamContract'` → exit 0 with that PASS line. The test is hermetic (no Postgres venue, no sqlmock) and asserts the resolver answers the A1 amount expectation with the 5000/USD fixture.
+- [x] **AC11b — Bare store still refuses (R1).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestDevDepositExpectation_SeamContract$' -count=1 -v | grep -Fq 'bareStoreRefused=true'` → exit 0. This proves the fix does not make A1 assume an amount globally.
+- [x] **AC12a — Scoped build clean (R1-R7).** Pass bar: `cd apps/core && go build ./internal/server/... ./internal/booking/...` → exit 0 with no findings.
+- [x] **AC12b — Scoped vet clean (R1-R7).** Pass bar: `cd apps/core && go vet ./internal/server/...` → exit 0 with no findings.
+- [x] **AC12c — Scoped deprecation check clean (R1-R7).** Pass bar: `cd apps/core && go tool staticcheck -checks SA1019 ./internal/server/...` → exit 0 with no findings.
+- [x] **AC13 — 60s dev timer test passes (R6).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestNoopAdvance_InstantTimers$' -count=1 -v | grep -F -- '--- PASS: TestNoopAdvance_InstantTimers'` → exit 0 with that PASS line.
+- [x] **AC14 — DevTimerDuration pinned to 60s (R6).** Pass bar: `grep -q 'DevTimerDuration = 60 \* time.Second' apps/core/internal/server/booking_payment_advance.go && echo OK` → exit 0, output `OK`.
+- [x] **AC15 — Distinct balance/settlement fixtures pinned (R7).** Pass bar: `grep -q 'DevBalanceMinor = 10000' apps/core/internal/server/booking_payment_advance.go && grep -q 'DevProviderSettlementMinor = 4800' apps/core/internal/server/booking_payment_advance.go && grep -q 'DevConsumerSettlementMinor = 14800' apps/core/internal/server/booking_payment_advance.go && echo OK` → exit 0, output `OK`.
+- [x] **AC16 — Distinct effect test passes (R7).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestNoopAdvance_DistinctBalanceSettlement$' -count=1 -v | grep -F -- '--- PASS: TestNoopAdvance_DistinctBalanceSettlement'` → exit 0 with that PASS line.
 
 ## Verification
 
+All 22 AC pass bars were run verbatim from `docs/tickets/TKT-156h-dev-deposit-expectation-wiring.md` at working tree state after commit `9cd97bf040674bea19b3dcff6f574f14aa9c8d4d` (via a throwaway driver that ran each bar verbatim and echoed its exit code). Exact output:
+
 ```
-<command>  → <exit 0 + summary>
+AC1  → OK / exit 0
+AC2  → OK / exit 0
+AC3  → OK / exit 0
+AC4a → OK / exit 0
+AC4b → OK / exit 0
+AC5  → 1 / exit 0
+AC6  → OK / exit 0
+AC7  → OK / exit 0
+AC8  → --- PASS: TestDevDepositExpectation_DeterministicAndOverride (0.00s) / exit 0
+AC8b → OK / exit 0
+AC9  → 4 / exit 0
+AC10a → OK / exit 0
+AC10b → 0 / exit 1   (specified pass: output 0, grep exit 1)
+AC11a → --- PASS: TestDevDepositExpectation_SeamContract (0.00s) / exit 0
+AC11b → (no output; grep -Fq matched) / exit 0
+AC12a → (no output; go build clean) / exit 0
+AC12b → (no output; go vet clean) / exit 0
+AC12c → (no output; staticcheck SA1019 clean) / exit 0
+AC13 → --- PASS: TestNoopAdvance_InstantTimers (0.00s) / exit 0
+AC14 → OK / exit 0
+AC15 → OK / exit 0
+AC16 → --- PASS: TestNoopAdvance_DistinctBalanceSettlement (0.00s) / exit 0
+```
+
+Additional scoped checks (all run from `apps/core`, no Postgres venue, no sqlmock, no services started):
+
+```
+go test ./internal/server/... -count=1  → exit 1 with exactly the four documented foreign reds:
+  --- FAIL: TestComposedSearchDenialWritesOneDenyPathAuditRecord
+  --- FAIL: TestNewJourneyServiceSettleTargetsServiceStore
+  --- FAIL: TestComposedSearchWritesAuditRow
+  --- FAIL: TestMintReadsResolvedIDMembershipsDigest
+  (unchanged, foreign lane scope; no new red introduced)
+go test ./internal/server/... -run '^TestNoopAdvance_SimulatedEffects$' -count=1 -v
+  → --- PASS: TestNoopAdvance_SimulatedEffects (0.00s); ok github.com/csprng/core/internal/server
+gofmt -l <six touched Go paths>  → empty output / exit 0
 ```
 
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary> |
-| <YYYY-MM-DD> | <qa agent> | Static gate: `go vet ./...` | <exit 0, no findings> |
-| <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings with evidence> |
-| <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs`** | <exit 0; REGRESSION 0> |
-| <YYYY-MM-DD> | <team lead> | Close verdict + commits | <ACs ticked, QA cited, Status → done> |
+| 2026-11-26 | backend-dev (implementer) | Dev bars: all 22 AC pass bars, run verbatim (see `## Verification`) | 22/22 green; AC10b is the specified `exit 1` with output `0`, all others pinned output with exit 0 |
+| 2026-11-26 | backend-dev (implementer) | Tests: `cd apps/core && go test ./internal/server/... -count=1` | exit 1 with exactly the four documented foreign reds; every new/changed named test PASS; no new red |
+| 2026-11-26 | backend-dev (implementer) | Static: `go build ./internal/server/... ./internal/booking/...`; `go vet ./internal/server/...`; `go tool staticcheck -checks SA1019 ./internal/server/...`; `gofmt -l` on the six touched Go paths | all exit 0, no findings; gofmt output empty |
+| pending | backend-lead | **Code review (QA stage) — grade pending** | Not self-graded by the implementer; lead review at `A` floor required before close |
+| pending | devops-qa | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs`** | pending final gate run by devops-qa |
+| pending | backend-lead | Close verdict + commits | ACs ticked here against green bars; status flip and grade row owned by lead |
 
 ## Files touched (TKT-156h)
 
 | File | Date | Commit |
 | ---- | ---- | ------ |
-| docs/tickets/TKT-156h-dev-deposit-expectation-wiring.md | 2026-11-26 | (cut, uncommitted) |
-| docs/tickets/README.md | 2026-11-26 | (index row, uncommitted) |
-| apps/core/internal/server/dev_deposit_expectation.go | 2026-11-26 | (planned, new) |
-| apps/core/internal/server/dev_deposit_expectation_test.go | 2026-11-26 | (planned, new) |
-| apps/core/internal/server/server.go | 2026-11-26 | (planned) |
-| apps/core/internal/server/booking_simulate_grpc.go | 2026-11-26 | (planned) |
-| docs/sessions/2026-11-26.md | 2026-11-26 | (planned, append section) |
-| apps/core/internal/server/booking_payment_advance.go | 2026-11-26 | (planned — 60s timer constant + distinct effect amounts) |
-| apps/core/internal/server/booking_payment_advance_test.go | 2026-11-26 | (planned — timer 60s assertion + distinct effect test) |
+| docs/tickets/TKT-156h-dev-deposit-expectation-wiring.md | 2026-11-26 | `9cd97bf040674bea19b3dcff6f574f14aa9c8d4d` (implementation evidence rows added in a following docs commit by the same lane) |
+| docs/tickets/README.md | 2026-11-26 | promotion commit `2e92a1060` (unchanged by this slice — status stays open until lead close) |
+| apps/core/internal/server/dev_deposit_expectation.go | 2026-11-26 | `9cd97bf040674bea19b3dcff6f574f14aa9c8d4d` (new) |
+| apps/core/internal/server/dev_deposit_expectation_test.go | 2026-11-26 | `9cd97bf040674bea19b3dcff6f574f14aa9c8d4d` (new) |
+| apps/core/internal/server/server.go | 2026-11-26 | `9cd97bf040674bea19b3dcff6f574f14aa9c8d4d` |
+| apps/core/internal/server/booking_simulate_grpc.go | 2026-11-26 | `9cd97bf040674bea19b3dcff6f574f14aa9c8d4d` |
+| docs/sessions/2026-11-26.md | 2026-11-26 | appended in the docs commit following the code landing |
+| apps/core/internal/server/booking_payment_advance.go | 2026-11-26 | `9cd97bf040674bea19b3dcff6f574f14aa9c8d4d` (60s timer + distinct effect amounts) |
+| apps/core/internal/server/booking_payment_advance_test.go | 2026-11-26 | `9cd97bf040674bea19b3dcff6f574f14aa9c8d4d` (60s assertion + distinct effect test) |
 
 ## Risks / open questions
 
