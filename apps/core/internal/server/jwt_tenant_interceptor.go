@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/csprng/core/internal/authz"
@@ -134,6 +135,23 @@ type JWTClaimsInterceptorConfig struct {
 	// exists to remove. Exactly one key belongs here today; see
 	// NewSearchEnforcedMethodSet.
 	Enforced map[string]struct{}
+}
+
+// anonymousMethods is the closed list of full-method names that
+// bypass JWT enforcement and enter the anonymous tenant branch below.
+// Each member is deliberate and carries its own tenancy story: the
+// three ProviderJourneyService RPCs are unauthenticated end-to-end
+// (ADR-040 D1 / TKT-331b / TKT-331k / TKT-331i), and the public
+// provider read is @Public on the gateway (TKT-155g). Membership here
+// does NOT make a method safe on its own — the handler and its
+// fail-closed tenant resolution remain the authority. Nothing else
+// may be added without the same ruling; in particular the enforced
+// set above is separate and a method must never be in both.
+var anonymousMethods = []string{
+	providerv1.ProviderJourneyService_SubmitEvidence_FullMethodName,
+	providerv1.ProviderJourneyService_GetIntakeRequirements_FullMethodName,
+	providerv1.ProviderJourneyService_AcceptRedemption_FullMethodName,
+	providerv1.ProviderReadService_GetPublicProviderProfile_FullMethodName,
 }
 
 // NewSearchEnforcedMethodSet returns the enforced-method set: the
@@ -424,11 +442,7 @@ func NewJWTClaimsTenantInterceptor(cfg JWTClaimsInterceptorConfig) grpc.UnarySer
 		// default tenant via db.TenantIDFromContext (provider_grpc.go:
 		// 44-51), so the RLS key is attached too — only for this
 		// method; the siblings keep their authz-only behavior.
-		isPublicProviderRead := method == providerv1.ProviderReadService_GetPublicProviderProfile_FullMethodName
-		if method == providerv1.ProviderJourneyService_SubmitEvidence_FullMethodName ||
-			method == providerv1.ProviderJourneyService_GetIntakeRequirements_FullMethodName ||
-			method == providerv1.ProviderJourneyService_AcceptRedemption_FullMethodName ||
-			isPublicProviderRead {
+		if slices.Contains(anonymousMethods, method) {
 			md, _ := metadata.FromIncomingContext(ctx)
 			slug := firstMetadataValue(md, "x-tenant-slug")
 			if cfg.DefaultTenantSlug != "" {
@@ -443,7 +457,11 @@ func NewJWTClaimsTenantInterceptor(cfg JWTClaimsInterceptorConfig) grpc.UnarySer
 						RequestID: firstMetadataValue(md, "x-request-id"),
 					}
 					ctx = authz.WithTenantContext(ctx, tc)
-					if isPublicProviderRead {
+					if method == providerv1.ProviderReadService_GetPublicProviderProfile_FullMethodName {
+						// Only the public provider read additionally
+						// attaches the DB/RLS tenant scope: its handler
+						// degrades via db.TenantIDFromContext, while the
+						// three intake RPCs keep authz-only context.
 						// An unparseable resolved id attaches no RLS
 						// scope; the handler then fails closed on the
 						// missing tenant_id, exactly as for an absent

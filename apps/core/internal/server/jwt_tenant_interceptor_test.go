@@ -544,6 +544,20 @@ func TestAcceptRedemptionAnonymousBranch(t *testing.T) {
 // adding it there would 401 every anonymous public read. The handler degrades
 // to the dev default via db.TenantIDFromContext (provider_grpc.go:44-51), so
 // the RLS key must be attached as well as the authz identity key.
+func TestAnonymousMethodsIsClosed(t *testing.T) {
+	require.Len(t, anonymousMethods, 4, "the anonymous branch must be an explicit closed list of four full-method names")
+	for _, method := range []string{
+		providerv1.ProviderJourneyService_SubmitEvidence_FullMethodName,
+		providerv1.ProviderJourneyService_GetIntakeRequirements_FullMethodName,
+		providerv1.ProviderJourneyService_AcceptRedemption_FullMethodName,
+		providerv1.ProviderReadService_GetPublicProviderProfile_FullMethodName,
+	} {
+		require.Contains(t, anonymousMethods, method)
+	}
+	_, enforced := NewAvailabilityBookingSearchEnforcedMethodSet()[providerv1.ProviderReadService_GetPublicProviderProfile_FullMethodName]
+	require.False(t, enforced, "the public provider read must never be in the enforced set")
+}
+
 func TestPublicProviderReadAnonymousBranch(t *testing.T) {
 	set := NewAvailabilityBookingSearchEnforcedMethodSet()
 	_, enforced := set[providerv1.ProviderReadService_GetPublicProviderProfile_FullMethodName]
