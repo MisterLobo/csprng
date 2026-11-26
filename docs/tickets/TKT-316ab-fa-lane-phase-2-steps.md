@@ -688,6 +688,36 @@ Commit/footer and landing-scope audit (executed): `git show -s --format='%H%n%s%
 
 Pre-edit read-only gates at this HEAD (executed): `node scripts/gate-doc-integrity.mjs` → exit 0, `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=305 PLACEHOLDER=1 UNDATED=1`, VERDICT PASS; `node scripts/gate-session-stamp-order.mjs` → exit 0, `TOTAL: 2727 stamps across 83 file(s), 0 violation(s)`, `2026-11-25.md` = 51 ordered stamps; `node scripts/gate-session-stamp-future.mjs` → exit 0, `TOTALS AHEAD=0 COMPARABLE=2726 EXEMPT_EST=0 EXEMPT_OTHER_OFFSET=1`, VERDICT PASS. Pre-existing full-app `admin:lint`, `tsc --noEmit` and `admin:test` failures already disclosed above remain untouched and were not re-run or repaired. No cluster or dev server was contacted; no AC ticked, no status flipped, no lead-grade row filed and no close verdict recorded by this lane.
 
+### AC13 implementation verification (2026-11-26, frontend-dev; code commit `d9c7e27392b185026c65bda0decf631c4aed1d96`)
+
+Reproduction and fix (bugfix narrow-path record): the user reported "no step continues to it". At the pre-fix tree, `apps/admin/src/app/tenant-onboard/settings/page.tsx:197-202` (the `PRECONFIGURED_READONLY` Continue branch) pushed `/tenant-onboard/complete?slug=…` with label `Continue to Complete`, so the FA walk reached `complete/` directly and no step continued into `passkey/`. Fix: `settings/page.tsx:198` now pushes `` `/tenant-onboard/passkey?slug=${encodeURIComponent(key)}` `` and `:202` reads `Continue to PassKey`; `apps/admin/src/app/tenant-onboard/pages.spec.tsx:150,153,158` asserts the new label and push. The non-readonly branch is a `type="submit"` `Save settings` button with no Continue target and was left byte-identical; `data-testid="continue-step"`, button class/type and every other byte in both files are unchanged. The passkey page and its spec were not touched — their Back → settings / Continue → complete wiring stays green. No WebAuthn, fetch, write, persistence, new import, form or `href` was added.
+
+All bars below were executed from the repository root under `set -euo pipefail` at pre-commit HEAD `e1a3184a105e1bb3022465cdf6da84f82c706734` with the two code files in the working tree; **35 bars, 35 exit 0, 0 failures** (7 AC13 bars + 28 AC1–AC12 bars):
+
+```
+AC13 grep passkey push             exit 0   grep -cF '/tenant-onboard/passkey?slug=${encodeURIComponent(' settings/page.tsx -> ge 1
+AC13 spec label assertion          exit 0   exact `Continue to PassKey` assertion present (=1)
+AC13 spec push assertion           exit 0   exact `'/tenant-onboard/passkey?slug=demo-org',` assertion present (=1)
+AC13 settings spec jest            exit 0   Test Suites: 1 passed, 1 total / Tests: 6 passed, 6 total / Snapshots: 0 total / Ran all test suites matching src/app/tenant-onboard/pages.spec.tsx
+AC13 passkey back push bar         exit 0   settings push in passkey/page.tsx =1
+AC13 passkey continue push bar     exit 0   complete push in passkey/page.tsx =1
+AC13 passkey spec both targets     exit 0   demo-org settings push =1; demo-org complete push =1
+AC1 cut / AC2 cut / AC3 cut        exit 0   hits=0 / hits=0 / hits=0
+AC4 cut / AC4 dispatch / invariants exit 0 hits=0 / allowlist hits=3 / fence diff=0, source class=0
+AC5 cut / AC5 dispatch diff        exit 0   hits=0 / diff lines=0
+AC6 cut / AC6 dispatch             exit 0   FA mutation=0, seed-law s=1 m=1 / charge-token hits=0, spec green
+AC7 cut / AC7 dispatch             exit 0   FA=0 gateway=0 / deposit wire hits=0, spec green
+AC8 cut / AC8 dispatch             exit 0   SaaS+gateway hits=0, mockup present / ten tokens present, SaaS+gateway hits=0
+AC9 four exact tokens + jest       exit 0   page back=1 continue=1; spec back=1 continue=1; 1 suite / 4 tests
+AC10 SaaS+gateway + diff guard     exit 0   hits=0 / diff lines=0
+AC11 page tokens / spec navigation exit 0   back=1 continue=1 router.push>=2 slug-encode>=1 / enabled=2, both targets=1, zero-call=5
+AC11 zero-call spies / notice/jest exit 0   five spies =1 each / old notice=0 new notice=1 / 1 suite / 4 tests
+AC12 diff guard + SaaS+gateway     exit 0   diff lines=0 / hits=0
+TOTAL                              35 bars, 35 exit 0, 0 failures
+```
+
+Scoped checks at the same state (executed): `npx eslint apps/admin/src/app/tenant-onboard/settings/page.tsx apps/admin/src/app/tenant-onboard/pages.spec.tsx` → exit 0 (two non-fatal shared-toolchain notices: npm `Unknown project config "package-manager"`, ESLint `.eslintignore` deprecation). `cd apps/admin && npx jest src/app/tenant-onboard/pages.spec.tsx` → exit 0, `Test Suites: 1 passed, 1 total`, `Tests: 6 passed, 6 total`; the new assertion is present in the file and all other settings assertions remain unchanged. `cd apps/admin && npx jest src/app/tenant-onboard/passkey/page.spec.tsx` → exit 0, `Test Suites: 1 passed, 1 total`, `Tests: 4 passed, 4 total`. Read-only gates re-run pre-append: `node scripts/gate-doc-integrity.mjs` exit 0 — `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=306 PLACEHOLDER=1 UNDATED=1`, VERDICT PASS; `node scripts/gate-session-stamp-order.mjs` exit 0 — `2743 stamps across 84 file(s), 0 violation(s)`; `node scripts/gate-session-stamp-future.mjs` exit 0 — `AHEAD=0 COMPARABLE=2742 EXEMPT_EST=0 EXEMPT_OTHER_OFFSET=1`, VERDICT PASS. Code commit `d9c7e27392b185026c65bda0decf631c4aed1d96` carries the `Refs: TKT-316ab` footer and touches exactly the two code files (`5 insertions, 5 deletions`). No AC ticked, no `Status` flip, no code-review grade and no close verdict filed by this lane; no cluster or dev server contacted.
+
 ## Audit (QA result + close-out)
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
@@ -737,6 +767,10 @@ The **code-review row is lead-owned and deliberately not filed by this lane** �
 | apps/admin/src/app/tenant-onboard/passkey/page.spec.tsx (`next/navigation` mock; enabled + slug-preserving push assertions; zero-call spies retained) | 2026-11-25 | `dbc08a91cba4b22309ce595356cdb807f5dde343` |
 | docs/tickets/TKT-316ab-fa-lane-phase-2-steps.md (USER REVERSAL implementation decision row + verification + files-touched rows) | 2026-11-25 | (this docs commit) |
 | docs/sessions/2026-11-25.md (USER REVERSAL implementation section) | 2026-11-25 | (this docs commit) |
+| apps/admin/src/app/tenant-onboard/settings/page.tsx (PRECONFIGURED_READONLY Continue → passkey + label) | 2026-11-26 | `d9c7e27392b185026c65bda0decf631c4aed1d96` |
+| apps/admin/src/app/tenant-onboard/pages.spec.tsx (settings Continue assertion → passkey) | 2026-11-26 | `d9c7e27392b185026c65bda0decf631c4aed1d96` |
+| docs/tickets/TKT-316ab-fa-lane-phase-2-steps.md (AC13 verification block + files-touched rows) | 2026-11-26 | (this docs commit) |
+| docs/sessions/2026-11-26.md (AC13 implementation section) | 2026-11-26 | (this docs commit) |
 
 ## Risks / open questions
 
