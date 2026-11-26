@@ -1792,6 +1792,21 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 				}
 				return scope.SchemaName, nil
 			}))
+		// TKT-156h dev deposit wiring
+		// TKT-156h: the durable store needs a deposit expectation for A1's
+		// amount assertion. In dev behind the explicit noop gate, attach the
+		// deterministic in-process resolver and writer to this SAME store
+		// value before it is handed to the saga service, the read service and
+		// the advance selector. Production never enters this block and the
+		// construction above stays byte-identical. Applying the exported
+		// BunStoreOption functions to the already-built pointer is exactly
+		// what NewBunStore does with them; no second store is constructed.
+		if checkBookingPaymentNoopGate() == nil && !isProdBookingPaymentEnv() {
+			devDeposits := NewDevDepositExpectation()
+			booking.WithDepositResolver(devDeposits)(bookingStore)
+			booking.WithDepositWriter(devDeposits.Set)(bookingStore)
+		}
+		// TKT-156h dev deposit wiring end
 		// TKT-302 (ADR-039 D20b): the saga service gets the schedule-aware
 		// production SlotChecker, wired by construction through
 		// buildBookingSagaService. The checker store follows the same

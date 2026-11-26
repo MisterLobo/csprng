@@ -163,11 +163,58 @@ func TestNoopAdvance_SimulatedEffects(t *testing.T) {
 		if effect.Kind != wantKinds[i] || effect.Side != wantSides[i] {
 			t.Errorf("effect[%d] = %s/%s, want %s/%s", i, effect.Kind, effect.Side, wantKinds[i], wantSides[i])
 		}
-		if effect.AmountMinor != deposit.AmountMinor || effect.Currency != deposit.Currency {
-			t.Errorf("effect[%d] money = %d %s, want %d %s", i,
+		// Only the two deposit steps carry the store-sourced amount; the
+		// three post-payment effects have their own pinned fixtures, which
+		// TestNoopAdvance_DistinctBalanceSettlement asserts in full.
+		if i < 2 && (effect.AmountMinor != deposit.AmountMinor || effect.Currency != deposit.Currency) {
+			t.Errorf("deposit effect[%d] money = %d %s, want %d %s", i,
 				effect.AmountMinor, effect.Currency, deposit.AmountMinor, deposit.Currency)
 		}
 	}
+}
+
+func TestNoopAdvance_DistinctBalanceSettlement(t *testing.T) {
+	setDevAdvanceEnv(t)
+	store, kid, bookingID, _ := devAdvanceFixture(t)
+	// The dev resolver supplies the pinned 5000 USD deposit in real dev; seed
+	// the same fixture here so the post-payment currency assertion is exact.
+	deposit := booking.Money{AmountMinor: 5000, Currency: "USD"}
+	store.PutDeposit(bookingID, deposit)
+	adv := devAdvanceOrFatal(t, &BookingGRPCServer{}, store, &devSignaller{t: t})
+
+	_, effects, err := adv.Advance(t.Context(), kid, bookingID)
+	if err != nil {
+		t.Fatalf("Advance: %v", err)
+	}
+	want := map[string]struct {
+		side   string
+		amount int64
+	}{
+		"balance_captured": {side: "consumer", amount: DevBalanceMinor},
+		"provider_settled": {side: "provider", amount: DevProviderSettlementMinor},
+		"consumer_settled": {side: "consumer", amount: DevConsumerSettlementMinor},
+	}
+	seen := make(map[string]bool, 3)
+	for _, effect := range effects {
+		w, ok := want[effect.Kind]
+		if !ok {
+			continue // the two deposit steps keep the store-sourced amount
+		}
+		seen[effect.Kind] = true
+		if effect.Side != w.side || effect.AmountMinor != w.amount || effect.Currency != deposit.Currency {
+			t.Errorf("effect %s = %s/%d/%s, want %s/%d/%s",
+				effect.Kind, effect.Side, effect.AmountMinor, effect.Currency,
+				w.side, w.amount, deposit.Currency)
+		}
+		if effect.AmountMinor == deposit.AmountMinor {
+			t.Errorf("effect %s reused the deposit figure %d", effect.Kind, deposit.AmountMinor)
+		}
+		t.Logf("effect=%s side=%s amount=%d currency=%s", effect.Kind, effect.Side, effect.AmountMinor, effect.Currency)
+	}
+	if len(seen) != len(want) {
+		t.Fatalf("post-payment effects = %v, want all three kinds", seen)
+	}
+	t.Logf("distinctBalanceSettlement=true")
 }
 
 func TestNoopAdvance_ProdRefuses(t *testing.T) {
@@ -283,8 +330,8 @@ func TestNoopAdvance_A1IsReal(t *testing.T) {
 
 func TestNoopAdvance_InstantTimers(t *testing.T) {
 	setDevAdvanceEnv(t)
-	if DevTimerDuration != time.Second {
-		t.Fatalf("DevTimerDuration = %s, want 1s", DevTimerDuration)
+	if DevTimerDuration != 60*time.Second {
+		t.Fatalf("DevTimerDuration = %s, want 60s", DevTimerDuration)
 	}
 	devSrv := &BookingGRPCServer{}
 	devAdvanceOrFatal(t, devSrv, booking.NewMemoryStore(), &devSignaller{t: t})

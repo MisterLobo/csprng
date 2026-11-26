@@ -39,10 +39,12 @@ func (s *BookingGRPCServer) SimulateBookingPayment(ctx context.Context, req *boo
 	// refused with the same opaque reason.
 	tc, ok := authz.TenantContextFrom(ctx)
 	if !ok {
+		logCoreExit("booking.SimulateBookingPayment", coreReasonAuthClaimDenied, coreCauseMissingClaim, coreStatusPermissionDenied)
 		return nil, status.Error(codes.PermissionDenied, "payment simulation not permitted")
 	}
 	role, ok := bookingconfig.SelectRole(tc.Roles)
 	if !ok || role != booking.RoleConsumer {
+		logCoreExit("booking.SimulateBookingPayment", coreReasonAuthClaimDenied, coreCauseRoleDenied, coreStatusPermissionDenied)
 		return nil, status.Error(codes.PermissionDenied, "payment simulation not permitted")
 	}
 
@@ -51,13 +53,16 @@ func (s *BookingGRPCServer) SimulateBookingPayment(ctx context.Context, req *boo
 	// second identity resolution happens here, and no request field carries
 	// an identity.
 	if s.tenantDir == nil || s.identity == nil {
+		logCoreExit("booking.SimulateBookingPayment", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, status.Error(codes.Unavailable, "payment simulation: identity seams not wired")
 	}
 	caller, err := s.writeCaller(ctx, simulateBookingPaymentRPC)
 	if err != nil {
+		logCoreExit("booking.SimulateBookingPayment", coreReasonIdentityResolveFailed, coreCauseIdentityNotFound, coreStatusUnauthenticated)
 		return nil, err
 	}
 	if s.read == nil {
+		logCoreExit("booking.SimulateBookingPayment", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, status.Error(codes.Unavailable, "payment simulation: read service not wired")
 	}
 
@@ -66,9 +71,11 @@ func (s *BookingGRPCServer) SimulateBookingPayment(ctx context.Context, req *boo
 	// derived id is refused as well.
 	row, apiErr := s.read.Get(ctx, caller, bookingID)
 	if apiErr != nil {
+		logCoreExit("booking.SimulateBookingPayment", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, mapAPIErrorToGRPC(apiErr)
 	}
 	if caller.ConsumerID == "" || caller.ConsumerID != row.ConsumerID {
+		logCoreExit("booking.SimulateBookingPayment", coreReasonAuthClaimDenied, coreCauseMembershipDenied, coreStatusPermissionDenied)
 		return nil, status.Error(codes.PermissionDenied, "payment simulation not permitted")
 	}
 
@@ -76,11 +83,13 @@ func (s *BookingGRPCServer) SimulateBookingPayment(ctx context.Context, req *boo
 	// the environment gate is bypassed. The returned view is authoritative:
 	// no second store read follows the delegation.
 	if s.advance == nil {
+		logCoreExit("booking.SimulateBookingPayment", coreReasonBackendOutage, coreCauseStoreUnavailable, coreStatusUnavailable)
 		return nil, status.Error(codes.Unavailable, "payment simulation: advance adapter not wired")
 	}
 	kid := caller.Kid
 	view, _, err := s.advance.Advance(ctx, kid, bookingID)
 	if err != nil {
+		logCoreExit("booking.SimulateBookingPayment", coreReasonBackendOutage, coreCauseOther, coreStatusUnavailable)
 		return nil, status.Error(codes.Unavailable, "payment simulation: advance failed")
 	}
 	return &bookingv1.SimulateBookingPaymentResponse{Booking: toProtoBookingView(view)}, nil

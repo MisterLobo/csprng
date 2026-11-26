@@ -26,11 +26,23 @@ import (
 // only AFTER those gates pass, so a production boot never even looks at it.
 
 const (
-	// DevTimerDuration is the single short, NON-ZERO duration handed to both
-	// saga timers by the dev selector. A literal zero would let Timer-A win
-	// its selector before the PaymentVerified signal arrives and expire the
-	// booking instead of reaching HELD.
-	DevTimerDuration = time.Second
+	// DevTimerDuration is the single NON-ZERO duration handed to both saga
+	// timers by the dev selector. A literal zero would let Timer-A win its
+	// selector before the PaymentVerified signal arrives and expire the
+	// booking instead of reaching HELD. Sixty seconds gives a human time to
+	// click Simulate Payment; the signal still advances A1 instantly.
+	DevTimerDuration = 60 * time.Second
+
+	// Dev-only in-memory effect fixtures. The deposit steps keep using the
+	// store-sourced expectation; only the three post-payment effects carry
+	// these distinct minor-unit amounts. Provider settlement is the deposit
+	// fixture less a fixed 200 dev fee; consumer settlement is deposit plus
+	// balance less the same fee. No port verb, provider call or schema.
+	DevBalanceMinor = 10000
+
+	DevProviderSettlementMinor = 4800
+
+	DevConsumerSettlementMinor = 14800
 
 	devNoopOptInVar   = "CSPRNG_BOOKING_PAYMENT_NOOP"
 	devSigningKeyVar  = "CSPRNG_BOOKING_NOOP_SIGNING_KEY"
@@ -222,7 +234,7 @@ func (a *noopBookingAdvance) Advance(ctx context.Context, kid string, bookingID 
 	}
 	a.appendEffect(SimulatedEffect{
 		Kind: "balance_captured", Side: devEffectConsumer,
-		AmountMinor: expected.AmountMinor, Currency: expected.Currency,
+		AmountMinor: DevBalanceMinor, Currency: expected.Currency,
 	})
 
 	// 8. Derive the workflow ID with the existing helper and signal the
@@ -241,11 +253,11 @@ func (a *noopBookingAdvance) Advance(ctx context.Context, kid string, bookingID 
 	// 9. Both sides of the simulated settlement are local facts only.
 	a.appendEffect(SimulatedEffect{
 		Kind: "provider_settled", Side: devEffectProvider,
-		AmountMinor: expected.AmountMinor, Currency: expected.Currency,
+		AmountMinor: DevProviderSettlementMinor, Currency: expected.Currency,
 	})
 	a.appendEffect(SimulatedEffect{
 		Kind: "consumer_settled", Side: devEffectConsumer,
-		AmountMinor: expected.AmountMinor, Currency: expected.Currency,
+		AmountMinor: DevConsumerSettlementMinor, Currency: expected.Currency,
 	})
 
 	// 10. Confirm as the OWNING provider, derived from the server-side row:
