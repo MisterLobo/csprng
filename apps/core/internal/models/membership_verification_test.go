@@ -69,8 +69,8 @@ func TestTenantMembershipStillInTenantModels(t *testing.T) {
 	if found != 1 {
 		t.Errorf("TenantMembership registered %d times in TenantModels(), want exactly 1", found)
 	}
-	if got := len(TenantModels()); got != 33 {
-		t.Errorf("TenantModels() has %d entries, want 33 (TKT-103g: +policy_overrides; TKT-331a: +provider_evidence_submissions; TKT-331e: +provider_redemption_tokens; TKT-367: +provider_activation_outbox; TKT-316n: +price_changes +mint_dedup_ledger; TKT-316r: +market_wrapped_api_key; TKT-316o: +first_admin_passports +first_admin_passport_invites +walk_positions; TKT-207aa: +booking_confirmed_outbox)", got)
+	if got := len(TenantModels()); got != 34 {
+		t.Errorf("TenantModels() has %d entries, want 34 (TKT-103g: +policy_overrides; TKT-331a: +provider_evidence_submissions; TKT-331e: +provider_redemption_tokens; TKT-367: +provider_activation_outbox; TKT-316n: +price_changes +mint_dedup_ledger; TKT-316r: +market_wrapped_api_key; TKT-316o: +first_admin_passports +first_admin_passport_invites +walk_positions; TKT-207aa: +booking_confirmed_outbox; TKT-207ab: +live_session_trigger_job)", got)
 	}
 	if got := len(PublicModels()); got != 20 {
 		t.Errorf("PublicModels() has %d entries, want 20 (TKT-365b: +Plan additive PublicModels() registration; TKT-367; TKT-365d: +PlanManifest; TKT-316n: +MarketTemplate +MintOutbox; TKT-316s: +MarketTransitVerdict; TKT-316i: +WebhookEndpoint +WebhookEvent; TKT-316z/000059: +PlanPrices)", got)
