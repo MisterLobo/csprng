@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend, security
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** frontend-lead
 - **Agents (lifecycle):** author/cutter
 - **Created:** 2026-10-07
@@ -65,19 +65,19 @@ The §6 RATIFIED properties include: dual-credential under the same `sub`; `rpId
 
 ## Acceptance criteria
 
-- [ ] **AC1 — Device-matrix test report filed covering target browsers, OS versions, and devices**
+- [x] **AC1 — Device-matrix test report filed covering target browsers, OS versions, and devices**
   - Pass bar: `test -s docs/research/passkey-device-matrix.md && grep -qiF 'device matrix' docs/research/passkey-device-matrix.md` → exit 0.
   - RED at cut: `docs/research/passkey-device-matrix.md` does not exist, so `test -s` exits 1 and the grep never runs — deliverable-absent (promotion-review §2a), not an unmeetable bar.
-- [ ] **AC2 — Recovery-kit flow review recorded showing "forgot" → recovery-kit restoration → credential re-enrollment**
+- [x] **AC2 — Recovery-kit flow review recorded showing "forgot" → recovery-kit restoration → credential re-enrollment**
   - Pass bar: `test -s docs/research/passkey-recovery-kit-review.md && grep -qiF 'recovery-kit' docs/research/passkey-recovery-kit-review.md` → exit 0.
   - RED at cut: `docs/research/passkey-recovery-kit-review.md` does not exist, so `test -s` exits 1 — deliverable-absent (promotion-review §2a).
-- [ ] **AC3 — Linking-ceremony review recorded (A1 evidence)**
+- [x] **AC3 — Linking-ceremony review recorded (A1 evidence)**
   - Pass bar: `test -s docs/research/passkey-linking-ceremony-review.md && grep -qiF 'linking' docs/research/passkey-linking-ceremony-review.md` → exit 0.
   - RED at cut: `docs/research/passkey-linking-ceremony-review.md` does not exist, so `test -s` exits 1 — deliverable-absent (promotion-review §2a).
-- [ ] **AC4 — `rpId`/domain rule note recorded (A5 evidence)**
+- [x] **AC4 — `rpId`/domain rule note recorded (A5 evidence)**
   - Pass bar: `test -s docs/research/passkey-rpid-domain-note.md && grep -qiF 'rpId' docs/research/passkey-rpid-domain-note.md` → exit 0.
   - RED at cut: `docs/research/passkey-rpid-domain-note.md` does not exist, so `test -s` exits 1 — deliverable-absent (promotion-review §2a).
-- [ ] **AC5 — All artefacts linked from ADR-017 §6**
+- [x] **AC5 — All artefacts linked from ADR-017 §6**
   - Pass bar: `test "$(grep -lF 'ADR-017' docs/research/passkey-device-matrix.md docs/research/passkey-recovery-kit-review.md docs/research/passkey-linking-ceremony-review.md docs/research/passkey-rpid-domain-note.md 2>/dev/null | wc -l)" -eq 4` → exit 0.
   - Meaning pinned by the 2026-11-26 decision row: one-way link — all four artefacts cite accepted ADR-017 §6; ADR-017 itself is NOT edited (parent TKT-245 forbids it; accepted ADRs need the architect review loop plus user-only acceptance). This supersedes the original bidirectional reading of the title retained above.
   - RED at cut: all four artefact files are absent, so `grep -lF` matches 0 files and `test 0 -eq 4` exits 1 — deliverable-absent (promotion-review §2a).
@@ -105,6 +105,16 @@ node scripts/gate-ticket-uniqueness.mjs
 node scripts/gate-ticket-required-sections.mjs
 ```
 
+### Close-time re-run (2026-11-26)
+
+AC1 `test -s docs/research/passkey-device-matrix.md && grep -qiF 'device matrix' docs/research/passkey-device-matrix.md` → exit 0
+AC2 `test -s docs/research/passkey-recovery-kit-review.md && grep -qiF 'recovery-kit' docs/research/passkey-recovery-kit-review.md` → exit 0
+AC3 `test -s docs/research/passkey-linking-ceremony-review.md && grep -qiF 'linking' docs/research/passkey-linking-ceremony-review.md` → exit 0
+AC4 `test -s docs/research/passkey-rpid-domain-note.md && grep -qiF 'rpId' docs/research/passkey-rpid-domain-note.md` → exit 0
+AC5 `test "$(grep -lF 'ADR-017' docs/research/passkey-device-matrix.md docs/research/passkey-recovery-kit-review.md docs/research/passkey-linking-ceremony-review.md docs/research/passkey-rpid-domain-note.md 2>/dev/null | wc -l)" -eq 4` → exit 0
+
+GATES: landing SHAs — cure `b3c07faf2b04b739c72db48685d1702f6f4a757d`, promotion `2976113c978c27638263ee31f279d0dae184f932`, artefact lanes `99c4b780dd8e026cc29ad55e65f5a4a02accbb9c` + `a51de28b658ccd0a27734dd542abe4203c8c4fd6`, final gate `4f4abe1ea922d00369bc2c95acb2d633cfbec398`, gate-row correction `9620a6d4d7c74da70451254b5236c3b633ff2c39`; `node scripts/gate-doc-integrity.mjs --quiet` exit 0 REGRESSION=0 (zero findings naming TKT-242); `node scripts/gate-ticket-uniqueness.mjs` exit 0 (683 files / 397 IDs / 0 duplicates); `node scripts/gate-ticket-required-sections.mjs` exit 0 REGRESSION=0; `node scripts/gate-done-ac-ticked.mjs` exit 0 REGRESSION=0; `node scripts/gate-audit-placeholder.mjs` exit 0 REGRESSION=0; `node scripts/gate-session-stamp-order.mjs` + `node scripts/gate-session-stamp-future.mjs` exit 0 (AHEAD=0).
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -114,6 +124,7 @@ node scripts/gate-ticket-required-sections.mjs
 | — | devops-qa | Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs` | pending |
 | — | team lead | Close verdict | pending |
 | 2026-11-26 | devops-qa | Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs` | exit 0; TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1; VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified. AC1–AC5 re-run exit 0 (four artefacts in 99c4b780d and a51de28b6, both Refs: TKT-242); gate-ticket-uniqueness exit 0 (683 files / 397 IDs / 0 duplicates), gate-ticket-required-sections exit 0 REGRESSION=0, gate-done-ac-ticked exit 0 REGRESSION=0, gate-audit-placeholder exit 0 REGRESSION=0, session stamp order/future exit 0; zero findings naming TKT-242; no L8 code-review row owed (ticket created 2026-10-07, pre-2026-10-26, documentation/evidence-only class pinned at b3c07faf2); AC1–AC5 stay unticked and Status stays open for the lead close. |
+| 2026-11-26 | frontend-lead | Close verdict — TKT-242 `done`; primary commits all carry `Refs: TKT-242` | ACs 5/5 ticked; all five bars re-run exit 0 at close; Status `open → done` with README index + parent TKT-245 subticket cell mirrored in this same commit (house status-mirroring rule: every Status flip rides its index/map cells in the same commit; TKT-245 evidence-family map carries the §6 child row); cure `b3c07faf2`, promotion `2976113c9`, four artefacts `99c4b780d` + `a51de28b6`, final doc gate `4f4abe1ea`, gate-row correction `9620a6d4d`; documentation/evidence-only class, no ADR-017 byte changed (one-way citation), no device or email infra contacted; no L8 code-review grade owed (ticket created 2026-10-07, pre-2026-10-26); ADR-017 §6 OPEN values remain TKT-242-gated evidence, not decided here. |
 
 ## Risks / open questions
 
