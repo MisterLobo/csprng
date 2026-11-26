@@ -12,7 +12,7 @@
 - **Linked sessions:** `docs/sessions/2026-11-27.md`
 - **Depends on:** TKT-207 (parent), TKT-207aa (outbox/event vocabulary), TKT-207ae (H5 carrier), ADR-052 (acceptance + H2)
 - **Parent:** [TKT-207](TKT-207-live-session-connect.md)
-- **Governing ADR:** [ADR-052](../adr/ADR-052-live-session-ownership.md) D3, D10 — `reviewed`, **user HOLD, not accepted**; preserves [ADR-051](../adr/ADR-051-live-session-workflow.md) D6/D7
+- **Governing ADR:** [ADR-052](../adr/ADR-052-live-session-ownership.md) D3, D10 — **`accepted` 2026-11-27** (user ruling); gates discharged; preserves [ADR-051](../adr/ADR-051-live-session-workflow.md) D6/D7
 
 ## Goal
 
@@ -80,6 +80,7 @@ The outbox row's event vocabulary is pinned by TKT-207aa: `BookingConfirmed` for
 ## Prerequisites
 
 - **ADR-052 acceptance** (user-only; `reviewed`, on HOLD) and **H2** (TKT-207z AC re-pointing + two-lane pre-flight at one HEAD).
+- **By addition (2026-11-27) — ADR-052 HOLD discharged; the original bullet above stays as landed history.** The user ruled 2026-11-27 that ADR-052 is `accepted` (verbatim: "ok accept ADR then begin 207ae/aa/ab/z in sequence"); the architect recorded it at commits `03b62a9a` (ADR status + decision row) and `70d7e7bb` (session record), and this ticket's header now reads `accepted`. This discharges the ADR-acceptance gate only; **H2** remains a separate gate and dispatch remains the user's explicit ruling. This bullet supplements the original by addition — the original `reviewed`/HOLD text is not rewritten or removed, because it is landed cut-time history.
 - **TKT-207aa `done`** — the shared outbox carrier and event vocabulary must exist before cancel/reschedule events can be emitted.
 - **TKT-207aa's H5 gate** — SQL authored only after [TKT-207ae](TKT-207ae-migration-policy-carrier-truth.md) names the carrier; this ticket itself adds no schema.
 - **No live venue for the bars** — all five ACs are hermetic `go test` runs against fake booking-store/clock seams. If manual iteration needs Postgres, use the sanctioned scratch venue at `localhost:15432` only; STOP LINE: record the missing port and continue hermetically, never point at 5432.
@@ -101,6 +102,7 @@ The outbox row's event vocabulary is pinned by TKT-207aa: `BookingConfirmed` for
 | 2026-11-27 | Interim ABA rule: no end/refund from a stale observation; generation column deferred | `bookings` has no version/`updated_at` and external reschedules are not serialized with workflow writes; a column needs a Go-first migration and its own AC (Deferred 7). | Inventing a generation column here — rejected: out of scope and H5-gated; ignoring ABA — rejected: stale money writes. |
 | 2026-11-27 | Re-read at every timer fire before any end/refund | ADR-051 D6 requires the workflow to re-verify every signal against the store; the booking row is authoritative for time. | Trusting signal payload slot times — rejected: widens the opaque payload set and goes stale. |
 | 2026-11-27 | No session writer change and no binding/mint work | ADR-051 D1 is preserved; ADR-052 D5 is STANDING-only with no amendment owed. | Moving the writer to the consumer — withdrawn; participant-binding ticket — rejected: Deferred 2 owns it. |
+| 2026-11-27 | By addition: ADR-052 is `accepted` (user ruling 2026-11-27); this ticket's header was stale at `reviewed`/HOLD at cut | The user accepted ADR-052 with the verbatim message "ok accept ADR then begin 207ae/aa/ab/z in sequence"; the architect recorded it at commits `03b62a9a` (ADR status + decision row) and `70d7e7bb` (session record). TKT-207ae recorded the same discharge first at `ddcc8c66`; this row follows that precedent for the remaining family children. A reviewer reading the stale `reviewed`/HOLD gate state would return a STALE pre-flight finding and block promotion, so the header clause and a by-addition Prerequisites note are corrected now while the original cut-time text and all prior rows stay byte-identical. Status stays `draft`; no AC is ticked and this cutter lane runs no pre-flight, promotion or dispatch. | Rewrite the stale header/bullet in place — rejected: append-only discipline, and a rewrite destroys the landed cut-time text the pre-flight lanes grade; ignore the stale line — rejected: a reviewer would read a false gate state, the 207ae pass-1 STALE blocker; promote before pre-flight — rejected: promotion needs both read-only lanes ACCEPT at one HEAD, and dispatch remains the user's explicit ruling. |
 
 ## Acceptance criteria
 

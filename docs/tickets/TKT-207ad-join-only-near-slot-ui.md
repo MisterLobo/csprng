@@ -12,7 +12,7 @@
 - **Linked sessions:** `docs/sessions/2026-11-27.md`
 - **Depends on:** TKT-207 (parent), TKT-155g (superseded by addition — its enabled entry is the carrier), ADR-052 (acceptance + H2); product must pin the near-slot window (non-ticket gate, stays in Prerequisites)
 - **Parent:** [TKT-207](TKT-207-live-session-connect.md)
-- **Governing ADR:** [ADR-052](../adr/ADR-052-live-session-ownership.md) D6, D7, D8 — `reviewed`, **user HOLD, not accepted**
+- **Governing ADR:** [ADR-052](../adr/ADR-052-live-session-ownership.md) D6, D7, D8 — **`accepted` 2026-11-27** (user ruling); gates discharged
 
 ## Goal
 
@@ -75,6 +75,7 @@ Landed seams, resolved by symbol:
 ## Prerequisites
 
 - **ADR-052 acceptance** (user-only; `reviewed`, on HOLD) and **H2** (TKT-207z AC re-pointing + two-lane pre-flight at one HEAD).
+- **By addition (2026-11-27) — ADR-052 HOLD discharged; the original bullet above stays as landed history.** The user ruled 2026-11-27 that ADR-052 is `accepted` (verbatim: "ok accept ADR then begin 207ae/aa/ab/z in sequence"); the architect recorded it at commits `03b62a9a` (ADR status + decision row) and `70d7e7bb` (session record), and this ticket's header now reads `accepted`. This discharges the ADR-acceptance gate only; **H2** remains a separate gate and dispatch remains the user's explicit ruling. This bullet supplements the original by addition — the original `reviewed`/HOLD text is not rewritten or removed, because it is landed cut-time history.
 - **Product pin** — the near-slot window value must be recorded by `product` in this ticket's Decision log before implementation. **STOP LINE:** until that row exists, the lane records the missing decision and stops; it does not guess a number or ship a placeholder constant. This is a named dependency, never an AC (AC STANDARD rule 3).
 - **No live venue** — all four ACs are hermetic Jest runs plus one scoped git probe. If manual visual iteration is wanted, use the existing dev stack; STOP LINE: if unreachable, rely on the hermetic specs and record the not-run visual check, never mark it as passed.
 
@@ -94,6 +95,7 @@ Landed seams, resolved by symbol:
 | 2026-11-27 | Near-slot visibility is UX-only from already-fetched `slot_start`/`slot_end` | ADR-052 D6: the page already fetches both fields; a client-side gate is bypassable and therefore cannot be admission control. No new endpoint or field is needed. | Server-side window in UI/consumer/job/workflow/Signal — rejected: D5/D6 own any admission predicate; new endpoint — rejected: data already present. |
 | 2026-11-27 | Window value owned by `product`, recorded before implementation | ADR-052 Deferred 3 assigns a server-side window to product + security; inventing a number here repeats the "exact value at implementation" defect (ADR-022:326). | Implementer picks a constant — rejected: unpinned contract decision; no gate at all — rejected: contradicts the requested near-slot behavior. |
 | 2026-11-27 | No Core mint / BFF / Signal / session-row change | ADR-052 D7: media is Temporal-free and `IssueSessionTicket` reads no session row; D5 keeps mint STANDING-only with no amendment owed. | Adding a mint-time check — rejected: D5's amendment owns it; reading a session row on the web path — rejected: violates D7. |
+| 2026-11-27 | By addition: ADR-052 is `accepted` (user ruling 2026-11-27); this ticket's header was stale at `reviewed`/HOLD at cut | The user accepted ADR-052 with the verbatim message "ok accept ADR then begin 207ae/aa/ab/z in sequence"; the architect recorded it at commits `03b62a9a` (ADR status + decision row) and `70d7e7bb` (session record). TKT-207ae recorded the same discharge first at `ddcc8c66`; this row follows that precedent for the remaining family children. A reviewer reading the stale `reviewed`/HOLD gate state would return a STALE pre-flight finding and block promotion, so the header clause and a by-addition Prerequisites note are corrected now while the original cut-time text and all prior rows stay byte-identical. Status stays `draft`; no AC is ticked and this cutter lane runs no pre-flight, promotion or dispatch. | Rewrite the stale header/bullet in place — rejected: append-only discipline, and a rewrite destroys the landed cut-time text the pre-flight lanes grade; ignore the stale line — rejected: a reviewer would read a false gate state, the 207ae pass-1 STALE blocker; promote before pre-flight — rejected: promotion needs both read-only lanes ACCEPT at one HEAD, and dispatch remains the user's explicit ruling. |
 
 ## Acceptance criteria
 

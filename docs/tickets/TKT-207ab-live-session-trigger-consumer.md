@@ -13,7 +13,7 @@
 - **Depends on:** TKT-207 (parent), TKT-207aa (outbox carrier must exist), TKT-207ae (H5 carrier for job SQL), ADR-052 (acceptance + H2)
 - **Depended on by:** TKT-207z (cannot close until the real workflow start caller lands)
 - **Parent:** [TKT-207](TKT-207-live-session-connect.md)
-- **Governing ADR:** [ADR-052](../adr/ADR-052-live-session-ownership.md) D2 steps 2–3, D4, D7, D9 — `reviewed`, **user HOLD, not accepted**
+- **Governing ADR:** [ADR-052](../adr/ADR-052-live-session-ownership.md) D2 steps 2–3, D4, D7, D9 — **`accepted` 2026-11-27** (user ruling); gates discharged
 
 ## Goal
 
@@ -84,6 +84,7 @@ The job carrier is a Go-first tenant model in this ticket's scope (model → `Te
 ## Prerequisites
 
 - **ADR-052 acceptance** (user-only; `reviewed`, on HOLD) and **H2** (TKT-207z AC re-pointing + two-lane pre-flight at one HEAD).
+- **By addition (2026-11-27) — ADR-052 HOLD discharged; the original bullet above stays as landed history.** The user ruled 2026-11-27 that ADR-052 is `accepted` (verbatim: "ok accept ADR then begin 207ae/aa/ab/z in sequence"); the architect recorded it at commits `03b62a9a` (ADR status + decision row) and `70d7e7bb` (session record), and this ticket's header now reads `accepted`. This discharges the ADR-acceptance gate only; **H2** remains a separate gate and dispatch remains the user's explicit ruling. This bullet supplements the original by addition — the original `reviewed`/HOLD text is not rewritten or removed, because it is landed cut-time history.
 - **TKT-207aa `done`** — the outbox carrier and confirm emit must exist; this consumer has nothing to drain otherwise.
 - **H5 / TKT-207ae** must name the migration carrier before this ticket authors its job-carrier SQL.
 - **No live venue for the bars.** All five ACs are hermetic (`go test` with fake seams) or scoped git probes. If a lane needs manual prod-mode iteration, use the sanctioned scratch venue `postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable` (never 5432) and a scratch NATS; STOP LINE: if either is unreachable, record the exact missing URL/port, run the hermetic bars only, and do not point at the durable cluster.
@@ -105,6 +106,7 @@ The job carrier is a Go-first tenant model in this ticket's scope (model → `Te
 | 2026-11-27 | Job mints a v4 UUID once and records it before `ExecuteWorkflow`; `AlreadyStarted` is success | ADR-052 D2/D3: the workflow ID embeds `session_id`, so it must exist before start; recording it on the durable job makes replay safe. | UUIDv5 from `booking_id` — rejected: rewrites the PK convention and needs a namespace decision; minting per delivery — rejected: replays fork the ID. |
 | 2026-11-27 | Production refuses NATS/JetStream absence and a superuser/BYPASSRLS role; non-prod warn-and-skip disclosed | ADR-052 D9: the inherited relay warns and skips in every venue, which has no production discriminator; the default DSN is superuser. | Claiming the landed relay is already fail-closed — rejected: false at HEAD; opening tenant handles as superuser — rejected: RLS inert. |
 | 2026-11-27 | No session write, no binding/mint change | ADR-051 D1 is preserved (workflow is writer) and ADR-052 D5 is STANDING-only with no amendment owed. | Consumer-as-writer (rounds 1–2 reading) — withdrawn; participant-binding ticket — rejected: no amendment owed, Deferred 2 owns it. |
+| 2026-11-27 | By addition: ADR-052 is `accepted` (user ruling 2026-11-27); this ticket's header was stale at `reviewed`/HOLD at cut | The user accepted ADR-052 with the verbatim message "ok accept ADR then begin 207ae/aa/ab/z in sequence"; the architect recorded it at commits `03b62a9a` (ADR status + decision row) and `70d7e7bb` (session record). TKT-207ae recorded the same discharge first at `ddcc8c66`; this row follows that precedent for the remaining family children. A reviewer reading the stale `reviewed`/HOLD gate state would return a STALE pre-flight finding and block promotion, so the header clause and a by-addition Prerequisites note are corrected now while the original cut-time text and all prior rows stay byte-identical. Status stays `draft`; no AC is ticked and this cutter lane runs no pre-flight, promotion or dispatch. | Rewrite the stale header/bullet in place — rejected: append-only discipline, and a rewrite destroys the landed cut-time text the pre-flight lanes grade; ignore the stale line — rejected: a reviewer would read a false gate state, the 207ae pass-1 STALE blocker; promote before pre-flight — rejected: promotion needs both read-only lanes ACCEPT at one HEAD, and dispatch remains the user's explicit ruling. |
 
 ## Acceptance criteria
 

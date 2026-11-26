@@ -13,7 +13,7 @@
 - **Depends on:** TKT-207 (parent), TKT-207ae (H5 — migration carrier must be named before SQL is authored), ADR-052 (user acceptance gates the family)
 - **Depended on by:** TKT-207ab, TKT-207ac
 - **Parent:** [TKT-207](TKT-207-live-session-connect.md)
-- **Governing ADR:** [ADR-052](../adr/ADR-052-live-session-ownership.md) D2 step 1, D3, D4, D10 — `reviewed`, **user HOLD, not accepted**
+- **Governing ADR:** [ADR-052](../adr/ADR-052-live-session-ownership.md) D2 step 1, D3, D4, D10 — **`accepted` 2026-11-27** (user ruling); gates discharged
 
 ## Goal
 
@@ -79,6 +79,7 @@ The new SQL is transcribed in the shape of `apps/core/migrations/000028_bookings
 ## Prerequisites
 
 - **ADR-052 acceptance** (user-only; ADR is `reviewed`, on HOLD). No implementation lands before acceptance.
+- **By addition (2026-11-27) — ADR-052 HOLD discharged; the original bullet above stays as landed history.** The user ruled 2026-11-27 that ADR-052 is `accepted` (verbatim: "ok accept ADR then begin 207ae/aa/ab/z in sequence"); the architect recorded it at commits `03b62a9a` (ADR status + decision row) and `70d7e7bb` (session record), and this ticket's header now reads `accepted`. This discharges the ADR-acceptance gate only; **H2** remains a separate gate and dispatch remains the user's explicit ruling. This bullet supplements the original by addition — the original `reviewed`/HOLD text is not rewritten or removed, because it is landed cut-time history.
 - **H2** — TKT-207z AC re-pointing plus the two-lane draft pre-flight at one HEAD must clear before this family is dispatched; this ticket's own pre-flight is not run at cut.
 - **H5** — [TKT-207ae](TKT-207ae-migration-policy-carrier-truth.md) resolves the `migrate diff` drift; this ticket is **blocked by H5** for its migration artifact. Do not author the SQL until the carrier is named there.
 - **No live infra is required for the bars below** — the parity test and the hermetic booking tests use fake seams, so they run with no DSN and no NATS. If a lane needs manual iteration against Postgres, use the sanctioned scratch venue at `localhost:15432` (role `csprngtest_app`, NOSUPERUSER/NOBYPASSRLS), never port 5432; STOP LINE: if unreachable, record the exact missing port and continue with the hermetic bars only — never improvise access.
@@ -100,6 +101,7 @@ The new SQL is transcribed in the shape of `apps/core/migrations/000028_bookings
 | 2026-11-27 | `RoutingTenant` from the transaction's server-side identity; caller-supplied tenant refused | ADR-052 D4 marks provenance `verify` and owes an assertion + negative test. The two landed outbox models carry `RoutingTenant` but no write site proves server-side provenance; this ticket closes that bar. | Trusting a request header/field — rejected: tenant confusion and an authz bypass on a cross-tenant trigger path. |
 | 2026-11-27 | Render-and-transcribe + parity gate, not `migrate diff` | `cmd/migrate` exposes only `up/down/fresh/status/one/up-to`; the policy's `migrate diff` claim is the H5 drift. The landed `000028` precedent and `TestTenantModelsParityWithTenantTemplate` are executable today. | Calling a nonexistent `migrate diff` — rejected: the command does not exist; hand-written dev SQL — rejected: model≡SQL drift. |
 | 2026-11-27 | No session write and no participant binding in this ticket | ADR-051 D1 is preserved by the user's final ruling; the workflow writes `tenant.sessions`. ADR-052 D5 keeps mint STANDING-only and owes no amendment, so no binding/mint ticket is cut. | Consumer/emit as first writer — rejected: would supersede a preserved accepted decision. |
+| 2026-11-27 | By addition: ADR-052 is `accepted` (user ruling 2026-11-27); this ticket's header was stale at `reviewed`/HOLD at cut | The user accepted ADR-052 with the verbatim message "ok accept ADR then begin 207ae/aa/ab/z in sequence"; the architect recorded it at commits `03b62a9a` (ADR status + decision row) and `70d7e7bb` (session record). TKT-207ae recorded the same discharge first at `ddcc8c66`; this row follows that precedent for the remaining family children. A reviewer reading the stale `reviewed`/HOLD gate state would return a STALE pre-flight finding and block promotion, so the header clause and a by-addition Prerequisites note are corrected now while the original cut-time text and all prior rows stay byte-identical. Status stays `draft`; no AC is ticked and this cutter lane runs no pre-flight, promotion or dispatch. | Rewrite the stale header/bullet in place — rejected: append-only discipline, and a rewrite destroys the landed cut-time text the pre-flight lanes grade; ignore the stale line — rejected: a reviewer would read a false gate state, the 207ae pass-1 STALE blocker; promote before pre-flight — rejected: promotion needs both read-only lanes ACCEPT at one HEAD, and dispatch remains the user's explicit ruling. |
 
 ## Acceptance criteria
 
