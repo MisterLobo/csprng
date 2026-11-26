@@ -69,6 +69,7 @@ The list page ([`bookings/page.tsx`](../../apps/web/src/app/bookings/page.tsx)) 
 | 2026-11-26 | Reuse `getBooking` + `fetchProviderPublic` rather than adding a detail endpoint | Both helpers already pin the read contract and entitlement behavior; a new endpoint would duplicate transport and authz. | New REST/gRPC route (rejected: out of scope and duplicate). |
 | 2026-11-26 | Applied the dual pre-flight fix set: guarded negative bars, detail-vs-checkout link bar, UTC/params/mask pins | Both lanes found AC6/AC7 vacuous on a missing file and AC8 permanently green because its substring matched the pre-existing checkout href; the technical lane also found AC2 compound and UTC rendering left to drift toward local time. Fixed with `test -f` guards, a checkout-excluding grep count, split AC2a/2b, and explicit `Intl.DateTimeFormat` with `timeZone: 'UTC'`, `useParams()`, and an 8-char consumer mask. AC1–AC5/AC11 red at cut are deliverable-absent (§2a); AC9/AC10 green at cut are honest baseline notes. | Keeping the substring bar (rejected: cannot distinguish detail from checkout); reusing the list page's local-time `formatTimeRange` (rejected: violates R3's UTC pin); editing foreign TKT-353 (rejected: its scope-clarity REGRESSION is another lane's). |
 | 2026-11-26 | Promote TKT-155g from draft to open on dual pre-flight ACCEPT at HEAD 3300675a60c963eb976873f6fe0fb28a32599a40 | Both read-only pre-flight halves returned ACCEPT at the same HEAD: the technical lane was frontend-lead (from the `frontend` tag), implementation-details grade A- with no fix set; the lifecycle lane was frontend-qa, with no blockers. The guarded-bar and UTC fixes already recorded above were in place at that HEAD, so every AC is mechanically checkable (negative bars fail closed on a missing file, AC8 excludes the pre-existing checkout href, AC2 is split, and UTC rendering is pinned against drift to local time). Per the standing draft-to-open auto-promotion ruling, the ticket `Status` and its README index row flip to `open` in the same commit as this record. ACs stay unticked, dispatch remains the user's explicit ruling, and ADR acceptance stays user-only. The 155g README row was pre-landed under a foreign `Refs: TKT-155f` commit; that attribution is deliberately left untouched as another lane's. | Keeping the ticket in draft (rejected: the auto-promotion directive requires the flip on all-ACCEPT at one HEAD); re-grading the two halves (rejected: the cutter does not re-grade and the verdicts are final); reverting to the unguarded negative bars and the original substring link bar (rejected: vacuous greens and detail-vs-checkout confusion); reusing the list page's local-time `formatTimeRange` (rejected: violates R3's UTC pin); re-attributing or rewriting the pre-landed README row to this ticket (rejected: foreign lane attribution must stand). |
+| 2026-11-26 | Fix the live `/providers/undefined/public` defect by extending the Gateway read projection and failing closed in the detail page | Evidence: on the running dev stack a bookings-row click opened the detail page, which did not load; the Gateway answered `GET /providers/undefined/public` 502. Cause: `BookingController.readBooking` (`apps/gateway/src/booking/booking.controller.ts:455-459`) returned only `booking_id`, `status`, `created_at`, `booking_envelope`, while the web detail page (`apps/web/src/app/bookings/[bookingId]/page.tsx:66-67`) passed `view.provider_id` to `fetchProviderPublic`; the original spec mocked a fictional full `BookingView`, so 17/17 green tests never exercised the real wire shape. The fix adds `id`, `provider_id`, `slot_start`, `slot_end` (mapped from Core's `slotStartUtc`/`slotEndUtc`) to the read body, keeps the existing keys and envelope intact, and guards the detail page against a missing or empty provider id before any provider fetch. The read contract deliberately omits `consumer_id`, so the consumer-id mask now renders an empty suffix rather than crashing the ready state. New AC13-AC15 pin the body, the real-shape mock and the negative case; AC9's no-backend guard is narrowed to `apps/core`/`proto` because the Gateway read projection is now in scope. | Narrowing the page to the old read shape (rejected: R2/R3 require provider name and slot window, neither present in the old body); inventing a provider name/title in Gateway (rejected: Core's `BookingView` carries neither); adding `consumer_id` to the read body (rejected: Core's proto BookingView omits it by D6a/D18b); leaving the original full-view mock in place (rejected: that is the exact blind spot that shipped the defect). |
 
 ## Acceptance criteria
 
@@ -81,9 +82,12 @@ The list page ([`bookings/page.tsx`](../../apps/web/src/app/bookings/page.tsx)) 
 - [x] **AC6 — No session call (R4).** Pass bar: `test -f 'apps/web/src/app/bookings/[bookingId]/page.tsx' && ! grep -rEnE '/sessions?|startSession|joinSession|createSession' 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK` → exit 0, output `OK`. The `test -f` guard prevents a vacuous green on a missing page.
 - [x] **AC7 — No hand-rolled fetch or bearer (R5).** Pass bar: `test -f 'apps/web/src/app/bookings/[bookingId]/page.tsx' && ! grep -nE 'fetch\(|Authorization|getCachedToken' 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK` → exit 0, output `OK`. Same guard.
 - [x] **AC8 — List links to detail, not checkout (R1).** Pass bar: `grep -F '/bookings/${encodeURIComponent(entry.id)}' apps/web/src/app/bookings/page.tsx | grep -vc '/checkout'` → exit 0, output `1`. The second grep discards the pre-existing `/checkout` href at `page.tsx:363`, so a substring match cannot green this bar; at cut the count is 0 and the command exits 1.
-- [x] **AC9 — No backend surface (R6).** Pass bar: `test -z "$(git log --format='%H' --grep='Refs: TKT-155g' -- apps/core apps/gateway proto)" && echo OK` → exit 0, output `OK`.
+- [x] **AC9 — No backend surface (R6).** Pass bar: `test -z "$(git log --format='%H' --grep='Refs: TKT-155g' -- apps/core apps/gateway proto)" && echo OK` → exit 0, output `OK`. **Reopened-slice amendment (2026-11-26, appended not rewritten):** the live defect requires a Gateway read projection, now owned by AC13; the no-backend guard is therefore narrowed to `apps/core proto` — `test -z "$(git log --format='%H' --grep='Refs: TKT-155g' -- apps/core proto)" && echo OK` → exit 0, output `OK`. Verified at the reopened HEAD: no TKT-155g commit touches `apps/core` or `proto`. The original bar's text stands above as the record of the pre-reopen scope.
 - [x] **AC10 — Web typecheck clean (R1-R6).** Pass bar: `cd apps/web && npx tsc --noEmit -p tsconfig.json` → exit 0 (npm project-config notice allowed).
 - [x] **AC11 — Web lint clean (R1-R6).** Pass bar: `cd apps/web && npx eslint --quiet 'src/app/bookings/[bookingId]/page.tsx' src/app/bookings/page.tsx` → exit 0, no errors.
+- [x] **AC13 — Gateway read body carries provider id and slot fields (reopened defect).** Pass bar: `cd apps/gateway && npx jest --config jest.config.ts --runTestsByPath src/booking/booking.controller.read.spec.ts src/booking/booking.read.http.spec.ts --silent --json | node -e '<indexOf("{") JSON guard; numPassedTestSuites===2 && numPassedTests===3>'` → exit 0; both exact-body `toEqual` assertions include `id`, `booking_id`, `provider_id`, `slot_start`, `slot_end` alongside the intact `status`, `created_at` and `booking_envelope` keys.
+- [x] **AC14 — Detail spec mocks the real wire shape (reopened defect).** Pass bar: `cd apps/web && npx jest --runTestsByPath 'src/app/bookings/[bookingId]/page.spec.tsx' --silent --json | node -e '<indexOf("{") JSON guard; numPassedTests===6>' && grep -Fq 'BOOKING_WIRE' 'src/app/bookings/[bookingId]/page.spec.tsx' && ! grep -Fq 'consumer_id:' 'src/app/bookings/[bookingId]/page.spec.tsx'` → exit 0. The mock is the Gateway read projection (no fictional full `BookingView`, no consumer id, no provider display name).
+- [x] **AC15 — Missing provider id fails closed (reopened defect).** Pass bar: `cd apps/web && npx jest --runTestsByPath 'src/app/bookings/[bookingId]/page.spec.tsx' -t 'Booking detail fails closed when provider id is missing' --silent --json | node -e '<indexOf("{") JSON guard; numPassedTests===1>'` → exit 0; the named case asserts `role="alert"`, zero `fetchProviderPublic` calls, and no rendered participant card or live-session button.
 
 ## Verification
 
@@ -137,6 +141,54 @@ fail in foreign slices (`booking/booking.spec.tsx`, `onboarding/organization`,
 among them; both are green in isolation and in the full run. Reported as a
 pre-existing/out-of-scope baseline, not fixed here.
 
+### Reopened-slice verification (2026-11-26, appended)
+
+All 15 AC bars were re-run after the fix and each exited 0 at the working tree
+that became commit `6a0e5515e1eae57e28e074847e6d965db2619e75`:
+
+```
+AC1   test -f <detail page> && echo OK                       → OK (exit 0)
+AC2a  grep -Fq 'getBooking' <detail page> && echo OK         → OK (exit 0)
+AC2b  grep -Fq 'fetchProviderPublic' <detail page> && echo OK→ OK (exit 0)
+AC3   named case 'Booking detail shows provider and consumer participants'
+      → 1 suite passed, numPassedTests=1 (5 skipped, 6 total; exit 0)
+AC4   named case 'Booking detail shows status and UTC slot'
+      → 1 suite passed, numPassedTests=1 (exit 0)
+AC5   named case 'Booking detail live-session button is disabled with explanation'
+      → 1 suite passed, numPassedTests=1 (exit 0)
+AC6   no session-call surface in the page, with test -f guard → OK (exit 0)
+AC7   no fetch(/Authorization/getCachedToken, with guard      → OK (exit 0)
+AC8   checkout-excluding link count                            → 1 (exit 0)
+AC9   amended: no TKT-155g commit under apps/core or proto    → OK (exit 0)
+AC10  cd apps/web && npx tsc --noEmit -p tsconfig.json        → exit 0
+AC11  cd apps/web && npx eslint --quiet <two ticket paths>    → exit 0
+AC13  gateway read specs (controller + HTTP), numPassedTestSuites=2,
+      numPassedTests=3; exact bodies include provider_id/slot_start/slot_end
+      and the intact envelope                                  → exit 0
+AC14  detail spec 6/6 + BOOKING_WIRE grep + no 'consumer_id:' → exit 0
+AC15  named case 'Booking detail fails closed when provider id is missing'
+      → 1 suite passed, numPassedTests=1 (exit 0)
+```
+
+Additional gates:
+
+```
+cd apps/gateway && npx jest --config jest.config.ts --testPathPatterns='src/booking/' --silent
+  → 10 suites / 48 tests passed (exit 0)
+cd apps/gateway && npx tsc --noEmit -p tsconfig.app.json      → exit 0
+cd apps/gateway && npx eslint --quiet <three touched paths>   → exit 0
+cd apps/web && npx jest --runTestsByPath <detail spec> <list spec> --silent
+  → 2 suites / 18 tests passed (exit 0; 17 original + 1 new negative case)
+node scripts/gate-doc-integrity.mjs --quiet (before doc edit) → REGRESSION=0, VERDICT: PASS
+```
+
+Pre-existing/out-of-scope, reported only: `cd apps/gateway && npx tsc --noEmit -p
+tsconfig.spec.json` reports errors in untouched foreign specs
+(`src/discovery/dto.spec.ts`, `src/provider-journey/provider-journey.service.spec.ts`,
+`src/tenant-journey/tenant-journey.registration.spec.ts`,
+`src/booking/booking.controller.spec.ts`); none is in a path this slice touched,
+and the app-config typecheck plus all gateway booking suites are green.
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -150,6 +202,9 @@ pre-existing/out-of-scope baseline, not fixed here.
 | 2026-11-26 | frontend-lead (code review) | **Code review (QA stage) — grade A** (independent evidence: `scratch/tkt155g-review-toolchain.out`, `scratch/tkt155g-review-coverage.out`; reviewer is not the implementer) | Preconditions: scoped `git status --short` on the ticket + four web files empty; all four landed under `0a1a77b5` with `Refs: TKT-155g`; toolchain re-run clean (12/12 AC bars incl. AC8 checkout-excluding count 1). A Quality: `page.tsx:1-193` follows the sibling `checkout/page.tsx` 'use client' + `useParams` pattern (guard :49-62), explicit loading (`role="status"` :97-105), error (`role="alert"` :107-125) and ready states, no dead code — `formatUtcSlot`/`maskConsumerId` both used (:35-46), no debug leftovers. B Pragmatic: `0a1a77b5` is 4 files +370/-1 (detail page, spec, one list link, one list case); AC9 OK confirms no core/gateway/proto commit; no new endpoint. C Secure: AC7 OK — no `fetch(`/`Authorization`/`getCachedToken` in page; `maskConsumerId` :44-46 shows first 8 chars only and spec :81-87 asserts no full id or tail in the DOM; AC5 OK — button :173-180 is `disabled` with no onClick and spec :125-127 proves a click adds no read; reads stay on the established entitlement-carrying helpers, no authz bypass, no secrets. D Production-grade: no new adapter or infra — the seam is `@/lib/booking/api`, stubbed in jest and served by the same real helper the list page already runs in prod; the disabled affordance is the honest fail-closed prod state until TKT-207z (deliberate absence recorded at ticket :35 and :68), so no dev fake can serve prod traffic. E Testability: 5 named cases (3 AC-selected + 2 fail-closed :130-148), deterministic seam mocks, `numPassedTests===1` guards AC3-5 all exit 0; independent coverage 33/34 (97.06%) detail statements, 44/66 (66.67%) list statements, 11/21 and 5/6 functions, 2 suites/17 tests green (testing agent's fully-covered-branch method reports 0/7 and 5/20; same underlying data). F Goal & Scope: participants, `statusLabel` + UTC window (:155-169), disabled button + explanation (:172-187) and detail link (:340-346) all delivered, AC1-AC11 verified; no stub (real helper calls), no backend change. G Hygiene: `npx tsc --noEmit` exit 0 and `npx eslint --quiet <4 paths>` exit 0; `no-deprecated` is 'error' at `eslint.config.mjs:53`, so no deprecated API in touched paths; full-suite red baseline (12 suites/18 tests in foreign slices) is reported-only per `## Verification`, out of ticket scope. Implementation-details grade: A — scope boundaries name their owners (web/client helpers, transport views, TKT-207z writer) and details pin the exact file, `useParams`, UTC formatter, 8-char mask, button markup, named tests and the checkout-excluding AC8 bar; ACs agree with the stated details. Verdict: A — A floor met, no REQUESTED-CHANGES; doc-integrity (devops-qa) and close remain their owners' gates. |
 | 2026-11-26 | frontend-lead | Close verdict + landing commits (promotion, code, evidence, static QA, testing QA, code review A, final doc gate) | 12/12 AC boxes ticked, zero waivers. QA rows above cited: frontend-testing all 12 AC bars exit 0 plus 17/17 tests with coverage; frontend-qa tsc and eslint exit 0; code review grade A filed by frontend-lead; final doc-integrity gate PASS, REGRESSION=0. Full SHAs: promotion 147489b77ab229f21ccd9fb3870518b261b37a11; code 0a1a77b54882623077980d2df566b7f57836171e; evidence 48d757e3593fc3ff90847901ddfb461c6ef32e13; static QA fa1668e490a449ad6d50d116df43900fcf8115a3; testing QA a827fc545b27a0839e24b219c204df631f480dfc; code review A fb5524874122e218cf8a35b4ed7427292f7330a2; final doc gate 0356548133365031e938cded8d02b029b34c9e8a. Reported-only: full apps/web jest baseline red 12 suites/18 tests in foreign slices, out of scope and not fixed here. Live-session button stays disabled until TKT-207z supplies the tenant.sessions writer under ADR-051. Status open to done. |
 | 2026-11-26 | supervisor | **Back-step `done → in-progress` after live defect found post-close** | User reproduced on the running dev stack: clicking a bookings row opens the detail page, which does not load; Gateway returns `GET /providers/undefined/public` 502. Root cause: `BookingController.readBooking` ([`booking.controller.ts:455`](../../apps/gateway/src/booking/booking.controller.ts#L455)) returns only `booking_id`, `status`, `created_at`, `booking_envelope`, while the detail page reads `view.provider_id` from the full `BookingView` type ([`api.ts:165`](../../apps/web/src/lib/booking/api.ts#L165)); the 155g spec mocked that full view, so its 17/17 green suite never exercised the real wire shape. The close verdict stands as the record of what was verified; it is superseded by addition, not rewritten. Fix scope: narrow the detail page to the actual read contract OR extend the read contract with `provider_id` + slot fields — to be pinned in the next edit. Rejected: opening a new ticket for a defect in a just-closed ticket; claiming the mechanical QA was end-to-end proof. |
+| 2026-11-26 | frontend-dev (implementer) | Reopened-slice code landing `6a0e5515e1eae57e28e074847e6d965db2619e75` | `fix(booking): project provider and slot fields on read`; 5 files, +74/-13; `Refs: TKT-155g`; `Gate-Override:` recorded because the single defect spans two app roots (`apps/gateway`, `apps/web`). Explicit-pathspec staging; no foreign path staged or unstaged. |
+| 2026-11-26 | frontend-dev (implementer) | All 15 AC bars re-run at the reopened HEAD, plus gateway/web suites and static gates | All exit 0: AC1/2a/2b/6/7/9 OK; AC8 count 1; AC3-5 and AC15 each `numPassedTests===1`; AC10/11 tsc+eslint clean; AC13 gateway read specs 2 suites/3 tests with exact bodies carrying `provider_id`/`slot_start`/`slot_end` and the intact envelope; AC14 detail spec 6/6 with `BOOKING_WIRE` and no fictional `consumer_id:`. Gateway booking suite 10/10 suites, 48/48 tests; web ticket specs 2/2 suites, 18/18 tests; gateway app-config tsc and touched-path eslint clean. Full detail in `## Verification`. |
+| 2026-11-26 | devops-qa (doc-integrity gate) | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | Both the pre-doc-edit run and the run after this ticket's reopened-slice edit: exit 0, TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1, VERDICT: PASS. Gate is read-only; nothing under `docs/` was rewritten. Closer re-runs it at close-out. |
 
 ## Files touched (TKT-155g)
 
@@ -161,6 +216,12 @@ pre-existing/out-of-scope baseline, not fixed here.
 | apps/web/src/app/bookings/[bookingId]/page.spec.tsx | 2026-11-26 | `0a1a77b54882623077980d2df566b7f57836171e` |
 | apps/web/src/app/bookings/page.tsx | 2026-11-26 | `0a1a77b54882623077980d2df566b7f57836171e` |
 | apps/web/src/app/bookings/page.spec.tsx | 2026-11-26 | `0a1a77b54882623077980d2df566b7f57836171e` |
+| apps/gateway/src/booking/booking.controller.ts | 2026-11-26 | `6a0e5515e1eae57e28e074847e6d965db2619e75` (reopened-slice fix) |
+| apps/gateway/src/booking/booking.controller.read.spec.ts | 2026-11-26 | `6a0e5515e1eae57e28e074847e6d965db2619e75` (reopened-slice fix) |
+| apps/gateway/src/booking/booking.read.http.spec.ts | 2026-11-26 | `6a0e5515e1eae57e28e074847e6d965db2619e75` (reopened-slice fix) |
+| apps/web/src/app/bookings/[bookingId]/page.tsx | 2026-11-26 | `6a0e5515e1eae57e28e074847e6d965db2619e75` (reopened-slice fix; supersedes the prior row without rewriting it) |
+| apps/web/src/app/bookings/[bookingId]/page.spec.tsx | 2026-11-26 | `6a0e5515e1eae57e28e074847e6d965db2619e75` (reopened-slice fix; supersedes the prior row without rewriting it) |
+| docs/tickets/TKT-155g-booking-detail-page.md | 2026-11-26 | (this evidence landing; `Refs: TKT-155g`) |
 
 ## Risks / open questions
 
