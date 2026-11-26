@@ -28,13 +28,13 @@ import (
 type LiveSessionTriggerJob struct {
 	bun.BaseModel `bun:"table:live_session_trigger_job"`
 
-	ID          uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
-	TenantID    string     `bun:"tenant_id,notnull,type:text"`
-	BookingID   uuid.UUID  `bun:"booking_id,notnull,type:uuid"`
-	SessionID   uuid.UUID  `bun:"session_id,notnull,type:uuid"`
-	WorkflowID  string     `bun:"workflow_id,notnull,type:text"`
-	CreatedAt   time.Time  `bun:"created_at,notnull,default:now()"`
-	ProcessedAt *time.Time `bun:"processed_at,nullzero"`
+	ID            uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
+	RoutingTenant string     `bun:"tenant_id,notnull,type:text"`
+	BookingID     uuid.UUID  `bun:"booking_id,notnull,type:uuid"`
+	SessionID     uuid.UUID  `bun:"session_id,notnull,type:uuid"`
+	WorkflowID    string     `bun:"workflow_id,notnull,type:text"`
+	CreatedAt     time.Time  `bun:"created_at,notnull,default:now()"`
+	ProcessedAt   *time.Time `bun:"processed_at,nullzero"`
 }
 
 // UniqueConstraints is the Go-first source of the UNIQUE (tenant_id,
