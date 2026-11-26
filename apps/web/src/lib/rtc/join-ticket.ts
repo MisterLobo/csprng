@@ -1,24 +1,35 @@
 /**
- * Join-ticket contract for the primary call surfaces (TKT-207j).
+ * Join-ticket contract for the primary call surfaces (TKT-207j; BFF switch TKT-155g).
  *
- * The client obtains a FRESH join ticket from the signal runtime's
- * on-demand mint on EVERY connection attempt. The server consumes the
- * ticket's `jti` at first success, so a frozen value replayed on an
- * auto-reconnect is refused with the generic `unauthorized`. The
- * socket.io `auth` CALLBACK form is what makes the per-attempt fetch
+ * The client obtains a FRESH join ticket on EVERY connection attempt. The
+ * server consumes the ticket's `jti` at first success, so a frozen value
+ * replayed on an auto-reconnect is refused with the generic `unauthorized`.
+ * The socket.io `auth` CALLBACK form is what makes the per-attempt fetch
  * possible: `socket.io-client` re-invokes it on every transport open
  * (`node_modules/socket.io-client/build/esm/socket.js:405-412`).
  *
- * The signaling origin arrives as a CALL ARGUMENT — this module performs
- * NO environment lookup of its own; the pages import `SIGNAL_URL` from
- * `@/lib/rtc/config`.
+ * The mint hop is the web app's REGISTERED BFF route
+ * `POST /api/rtc/join-ticket` (TKT-207y): it bridges the durable HttpOnly
+ * session cookie to the gateway mint server-side and sends the exact
+ * `{ room_id, peer_id }` body. The Signal `/mint` GET used previously is a
+ * DEV-ONLY route — it is registered only when `CSPRNG_DEV_ISSUER=1`
+ * (`apps/signal/src/initializers/initialize_socketio.rs`), so a browser that
+ * calls it in a non-dev venue gets no route at all.
  *
- * The room id is appended RAW to the `/mint` query: the server parses the
- * value raw (`parse_room_param`,
- * `apps/signal/src/rtc/signaling/auth.rs:428-436` — split on `&`, the
- * first `room=` wins, no percent-decoding), so a percent-encoded form
- * would bind a DIFFERENT room than the one the user asked for.
+ * The `signalUrl` argument stays in the public signature so the existing
+ * session pages and their injected deps keep working unchanged; the BFF
+ * resolves the signaling origin server-side and does not need it.
+ *
+ * The room id is still checked against the accepted charset BEFORE any
+ * request: the signal room map would otherwise bind a different room than
+ * the one the user asked for.
  */
+
+/**
+ * The registered app-side mint route. Same-origin: the browser sends no
+ * bearer here — the BFF reads the `csprng_auth_token` cookie server-side.
+ */
+export const JOIN_TICKET_BFF_PATH = '/api/rtc/join-ticket';
 
 /**
  * The accepted room-id charset. A strict subset of the server's own
@@ -43,23 +54,47 @@ export function isValidJoinRoom(roomId: string): boolean {
 }
 
 /**
- * Mint one join ticket for `roomId` from `${signalUrl}/mint`.
+ * A fresh opaque peer handle per mint (ADR-022b N-b: unique, high-entropy,
+ * request-scoped — it keys signal's peer count and the TURN username).
+ * There is no weak fallback: without a CSPRNG the client refuses the join
+ * rather than presenting a predictable handle.
+ */
+function newPeerHandle(): string {
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj && typeof cryptoObj.randomUUID === 'function') {
+    return cryptoObj.randomUUID();
+  }
+  throw new Error(JOIN_TICKET_MINT_FAILED);
+}
+
+/**
+ * Mint one join ticket for `roomId` from the registered web BFF.
  *
- * A GET, no cache, no retry: every call is a fresh attempt, and the
- * server consumes the previous ticket's `jti` at first success. Rejects
- * when the room id is outside the accepted charset (BEFORE any request)
- * and when the mint refuses (the dev issuer answers 403 while its gate
- * is off) or answers without a ticket string.
+ * A POST with `cache: 'no-store'` and no retry: every call is a fresh
+ * attempt with a fresh peer handle, and the server consumes the previous
+ * ticket's `jti` at first success. Rejects when the room id is outside the
+ * accepted charset (BEFORE any request), when the BFF refuses (401/403/4xx
+ * with its generic error envelope) or answers without a ticket string.
+ *
+ * `peerId` is an explicit per-attempt seam for hermetic tests; production
+ * callers leave it unset so a new handle is generated on every call. It is
+ * NEVER reused across attempts.
  */
 export async function fetchJoinTicket(
   roomId: string,
   signalUrl: string,
+  peerId: string = newPeerHandle(),
 ): Promise<{ ticket: string }> {
+  // `signalUrl` is intentionally unused: it stays in the signature for
+  // call-site compatibility, and the BFF owns the signaling origin.
   if (!isValidJoinRoom(roomId)) {
     throw new Error(JOIN_TICKET_INVALID_ROOM);
   }
-  const response = await fetch(`${signalUrl}/mint?room=${roomId}`, {
+  const response = await fetch(JOIN_TICKET_BFF_PATH, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
     cache: 'no-store',
+    body: JSON.stringify({ room_id: roomId, peer_id: peerId }),
   });
   if (response.status !== 200) {
     throw new Error(JOIN_TICKET_MINT_FAILED);
@@ -75,9 +110,10 @@ export async function fetchJoinTicket(
  * The socket.io `auth` FUNCTION form: one fresh ticket per invocation.
  *
  * `socket.io-client` calls it on EVERY connection attempt (auto-reconnect
- * included), so each attempt presents a never-consumed `jti`. On a
- * refusal the callback receives an empty object, which the server denies
- * deterministically — the pages' existing error copy reports it.
+ * included), so each attempt presents a never-consumed `jti` and a fresh
+ * peer handle. On a refusal the callback receives an empty object, which
+ * the server denies deterministically — the pages' existing error copy
+ * reports it.
  */
 export function createJoinTicketAuth(
   roomId: string,

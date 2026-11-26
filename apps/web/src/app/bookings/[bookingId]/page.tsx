@@ -4,10 +4,11 @@
  * TKT-155g — per-booking detail surface.
  *
  * A consumer opens one booking and sees both participants, the canonical
- * status label and the UTC slot window. The live-session control is a
- * disabled affordance: no writer for the session relation exists yet, so the
- * control never acts. Every read goes through the booking client seam; this
- * module holds no credential and authors no transport of its own.
+ * status label and the UTC slot window. The live-session control is an
+ * enabled entry to the already-durable session surface: the server-derived
+ * booking id is the tenant-scoped room id. Every read goes through the
+ * booking client seam; this module holds no credential and authors no
+ * transport of its own.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
@@ -183,20 +184,12 @@ export default function BookingDetailPage() {
             </div>
 
             <div className="rounded-[12px] border border-border bg-surface p-4 dark:border-slate-800 dark:bg-slate-900">
-              <button
-                type="button"
-                disabled
-                aria-describedby="live-session-unavailable"
-                className="rounded-[8px] bg-primary px-5 py-2.5 text-sm font-medium text-white opacity-60"
+              <Link
+                href={`/session/${encodeURIComponent(detail.view.id)}`}
+                className="inline-block rounded-[8px] bg-primary px-5 py-2.5 text-sm font-medium text-white no-underline"
               >
                 Start / Join live session
-              </button>
-              <p
-                id="live-session-unavailable"
-                className="mt-2 text-sm text-text-muted dark:text-slate-400"
-              >
-                Live sessions are not available yet.
-              </p>
+              </Link>
             </div>
           </section>
         ) : null}

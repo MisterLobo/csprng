@@ -10,7 +10,7 @@
  * one case (Jest 30 exits 0 on a zero-match filter, so the bars also assert
  * numPassedTests === 1).
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 
 let mockParams: { bookingId?: string | string[] } = {
   bookingId: 'booking-detail-1',
@@ -114,28 +114,37 @@ describe('TKT-155g — booking detail page', () => {
     expect(document.body.textContent).not.toContain(BOOKING.slot_start);
   });
 
-  it('Booking detail live-session button is disabled with explanation', async () => {
+  it('Booking detail live-session entry navigates to the durable session', async () => {
     render(<BookingDetailPage />);
 
-    const button = await screen.findByRole('button', {
+    const link = await screen.findByRole('link', {
       name: 'Start / Join live session',
     });
-    expect(button.tagName).toBe('BUTTON');
-    expect((button as HTMLButtonElement).disabled).toBe(true);
-    expect(button.getAttribute('type')).toBe('button');
-    expect(button.getAttribute('aria-describedby')).toBe(
-      'live-session-unavailable',
+    expect(link.tagName).toBe('A');
+    expect(link.hasAttribute('disabled')).toBe(false);
+    expect(link.getAttribute('href')).toBe(
+      `/session/${encodeURIComponent(BOOKING_WIRE.id)}`,
     );
     expect(
-      screen.getByText('Live sessions are not available yet.'),
-    ).toBeDefined();
-    expect(document.getElementById('live-session-unavailable')).not.toBeNull();
+      screen.queryByText('Live sessions are not available yet.'),
+    ).toBeNull();
 
-    // No handler, no navigation and no extra read: the control is inert.
-    expect(button.onclick).toBeNull();
-    fireEvent.click(button);
+    // The entry is a plain navigation: no session read or API call of its own.
     expect(mockGetBooking).toHaveBeenCalledTimes(1);
     expect(mockFetchProviderPublic).toHaveBeenCalledTimes(1);
+  });
+
+  it('Booking detail encodes the server booking id in the session href', async () => {
+    mockGetBooking.mockResolvedValue({
+      ...BOOKING_WIRE,
+      id: 'room with spaces',
+    });
+    render(<BookingDetailPage />);
+
+    const link = await screen.findByRole('link', {
+      name: 'Start / Join live session',
+    });
+    expect(link.getAttribute('href')).toBe('/session/room%20with%20spaces');
   });
 
   it('Booking detail fails closed on a missing booking id without reading', async () => {
@@ -146,7 +155,7 @@ describe('TKT-155g — booking detail page', () => {
     expect(mockGetBooking).not.toHaveBeenCalled();
     expect(mockFetchProviderPublic).not.toHaveBeenCalled();
     expect(
-      screen.queryByRole('button', { name: 'Start / Join live session' }),
+      screen.queryByRole('link', { name: 'Start / Join live session' }),
     ).toBeNull();
   });
 
@@ -170,7 +179,7 @@ describe('TKT-155g — booking detail page', () => {
     expect(mockFetchProviderPublic).not.toHaveBeenCalled();
     expect(screen.queryByText('Sunrise Tutoring')).toBeNull();
     expect(
-      screen.queryByRole('button', { name: 'Start / Join live session' }),
+      screen.queryByRole('link', { name: 'Start / Join live session' }),
     ).toBeNull();
   });
 });
