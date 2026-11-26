@@ -161,22 +161,22 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 - [x] **AC29 — Dev sets a short non-zero override; prod leaves zero (R9).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestNoopAdvance_InstantTimers$' -count=1 -v | grep -F -- '--- PASS: TestNoopAdvance_InstantTimers'` → exit 0 with that PASS line; the test asserts both fields equal `DevTimerDuration = time.Second` in dev and remain zero in prod.
 - [x] **AC30 — The wire request has no timer field (R9).** Pass bar: `grep -rEn 'TimerADelay|TimerBDelay|timer_a_delay|timer_b_delay' proto/csprng/booking/v1/booking.proto` → exit 1 (no matches).
 - [x] **AC31 — Only the dev selector calls the timer setter (R9).** Pass bar: `grep -rq 'SetTimerOverride' apps/core/internal/server/booking_payment_advance.go && test "$(grep -rl 'SetTimerOverride' apps/core/internal/server --include='*.go' --exclude='*_test.go' | wc -l)" -eq 1 && echo OK` → exit 0, output `OK`. Tests must reach the setter via the selector, never name it directly, or the count would exceed one.
-- [ ] **AC32 — Boot-time override call is gone (reopen ruling).** Pass bar: `test -n "$(awk '/^func selectBookingPaymentAdvance/{f=1} f{print} f&&/^}/{exit}' apps/core/internal/server/booking_payment_advance.go)" && ! awk '/^func selectBookingPaymentAdvance/{f=1} f{print} f&&/^}/{exit}' apps/core/internal/server/booking_payment_advance.go | grep -qF 'SetTimerOverride' && echo OK` → exit 0, output `OK`. The positive `test -n` guard prevents a vacuous green on a missing function.
-- [ ] **AC33 — The dev selector leaves both server delays at zero (reopen ruling).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestNoopAdvance_InstantTimers$' -count=1 -v | grep -F 'bootTimers=15m/48h selectorDelays=0/0'` → exit 0 with that token; the test fails if either field is non-zero after selection.
-- [ ] **AC34 — Production timer constants are still exact (AC25 re-affirmed).** Pass bar: `grep -q 'TimerAPendingExpiry = 15 \* time.Minute' apps/core/internal/booking/saga.go && grep -q 'TimerBHoldExpiry = 48 \* time.Hour' apps/core/internal/booking/saga.go && echo OK` → exit 0, output `OK`.
-- [ ] **AC35 — Ordinary Timer-A still fires at 15m with no override signal (proof a).** Pass bar: `cd apps/core && go test ./internal/booking/... -run '^TestTimerA_PendingExpiry_FiresAt15Minutes$' -count=1 -v | grep -F -- '--- PASS: TestTimerA_PendingExpiry_FiresAt15Minutes'` → exit 0 with that PASS line; the test measures the activity's scheduled time, not a claimed constant.
-- [ ] **AC36 — Ordinary Timer-B still fires at 48h with no override signal (proof a).** Pass bar: `cd apps/core && go test ./internal/booking/... -run '^TestTimerB_HoldExpiry_FiresAt48HoursWithFullRefund$' -count=1 -v | grep -F -- '--- PASS: TestTimerB_HoldExpiry_FiresAt48HoursWithFullRefund'` → exit 0 with that PASS line.
-- [ ] **AC37 — The simulation sends TimerOverride with the 60s values (proof b).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestNoopAdvance_ConfirmsAndSignals$' -count=1 -v | grep -F 'timerOverride=true a=1m0s b=1m0s'` → exit 0 with that token; the named test asserts tenant/booking identity and both durations before logging it.
-- [ ] **AC38 — The three signals are ordered override → PaymentVerified → HoldResolved.** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestNoopAdvance_ConfirmsAndSignals$' -count=1 -v | grep -E 'timerOverride=true|signal=PaymentVerified|signal=HoldResolved' | awk 'NR==1&&/timerOverride=true/{a=1} NR==2&&/signal=PaymentVerified/{b=1} NR==3&&/signal=HoldResolved/{c=1} END{if(a&&b&&c) print "ORDER_OK"; else exit 1}'` → exit 0, output `ORDER_OK`.
-- [ ] **AC39 — The real workflow re-arms Timer-A at 60s (proof b).** Pass bar: `cd apps/core && go test ./internal/booking/... -run '^TestDevTimerOverride_ReArmsTimerAAtDevDuration$' -count=1 -v | grep -F -- '--- PASS: TestDevTimerOverride_ReArmsTimerAAtDevDuration'` → exit 0 with that PASS line; the Temporal test env measures a 1m0s fire, not 15m.
-- [ ] **AC40 — The real workflow arms Timer-B at 60s (proof b).** Pass bar: `cd apps/core && go test ./internal/booking/... -run '^TestDevTimerOverride_ReArmsTimerBAtDevDuration$' -count=1 -v | grep -F -- '--- PASS: TestDevTimerOverride_ReArmsTimerBAtDevDuration'` → exit 0 with that PASS line; the fire is 60s after the payment, not 48h.
-- [ ] **AC41 — The simulation still advances PENDING → HELD → CONFIRMED through real signals (proof b).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestNoopAdvance_ConfirmsAndSignals$' -count=1 -v | grep -F 'simulationAdvanced=true from=PENDING to=CONFIRMED timers=1m0s/1m0s'` → exit 0 with that token; the named test also asserts the stored row is `CONFIRMED` and both signal payloads.
-- [ ] **AC42 — Prod simulation emits no override signal (proof c).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestNoopAdvance_ProdRefuses$' -count=1 -v | grep -F 'prodNoOverrideSignal=true'` → exit 0 with that token; the test asserts zero recorded signals across all six padded/mixed-case prod variants.
-- [ ] **AC43 — Prod wiring still refuses altogether (proof c).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestSelectBookingPaymentAdvance_ProdRefuses$' -count=1 -v | grep -F -- '--- PASS: TestSelectBookingPaymentAdvance_ProdRefuses'` → exit 0 with that PASS line; the test also asserts both delays stay zero.
-- [ ] **AC44 — The normal checkout RPC never triggers the override (proof d).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestCheckoutDoesNotOverrideTimers$' -count=1 -v | grep -F 'checkoutOverride=false timerDelays=0/0'` → exit 0 with that token; the test runs `CreatePaymentSetupIntent` in dev with the opt-in present and asserts no signal and zero delays.
-- [ ] **AC45 — A foreign identity cannot re-arm a timer (fail-closed negative).** Pass bar: `cd apps/core && go test ./internal/booking/... -run '^TestDevTimerOverride_RefusesForeignIdentity$' -count=1 -v | grep -F -- '--- PASS: TestDevTimerOverride_RefusesForeignIdentity'` → exit 0 with that PASS line; the test asserts Timer-A still fires at 15m.
-- [ ] **AC46 — Only the simulation path sends the new signal (proof d, structural).** Pass bar: `test "$(grep -rhF 'SignalWorkflow(ctx, workflowID, "", booking.SignalTimerOverride' apps/core/internal/server --include='*.go' --exclude='*_test.go' | wc -l)" -eq 1 && grep -Fq 'SignalTimerOverride' apps/core/internal/server/booking_payment_advance.go && echo OK` → exit 0, output `OK`; `consumer_payment_grpc.go` contains no `SignalTimerOverride`/`SetTimerOverride`/`timerADelay`/`timerBDelay` token.
-- [ ] **AC47 — Scoped toolchain clean after the reopen slice.** Pass bar: `cd apps/core && go build ./... && go vet ./... && go tool staticcheck -checks SA1019 ./internal/booking/ ./internal/server/ && cd .. && gofmt -l apps/core/internal/booking/workflow.go apps/core/internal/booking/timer_test.go apps/core/internal/server/booking_payment_advance.go apps/core/internal/server/booking_payment_advance_test.go apps/core/internal/server/booking_grpc.go` → exit 0 with no findings and empty `gofmt -l` output.
+- [x] **AC32 — Boot-time override call is gone (reopen ruling).** Pass bar: `test -n "$(awk '/^func selectBookingPaymentAdvance/{f=1} f{print} f&&/^}/{exit}' apps/core/internal/server/booking_payment_advance.go)" && ! awk '/^func selectBookingPaymentAdvance/{f=1} f{print} f&&/^}/{exit}' apps/core/internal/server/booking_payment_advance.go | grep -qF 'SetTimerOverride' && echo OK` → exit 0, output `OK`. The positive `test -n` guard prevents a vacuous green on a missing function.
+- [x] **AC33 — The dev selector leaves both server delays at zero (reopen ruling).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestNoopAdvance_InstantTimers$' -count=1 -v | grep -F 'bootTimers=15m/48h selectorDelays=0/0'` → exit 0 with that token; the test fails if either field is non-zero after selection.
+- [x] **AC34 — Production timer constants are still exact (AC25 re-affirmed).** Pass bar: `grep -q 'TimerAPendingExpiry = 15 \* time.Minute' apps/core/internal/booking/saga.go && grep -q 'TimerBHoldExpiry = 48 \* time.Hour' apps/core/internal/booking/saga.go && echo OK` → exit 0, output `OK`.
+- [x] **AC35 — Ordinary Timer-A still fires at 15m with no override signal (proof a).** Pass bar: `cd apps/core && go test ./internal/booking/... -run '^TestTimerA_PendingExpiry_FiresAt15Minutes$' -count=1 -v | grep -F -- '--- PASS: TestTimerA_PendingExpiry_FiresAt15Minutes'` → exit 0 with that PASS line; the test measures the activity's scheduled time, not a claimed constant.
+- [x] **AC36 — Ordinary Timer-B still fires at 48h with no override signal (proof a).** Pass bar: `cd apps/core && go test ./internal/booking/... -run '^TestTimerB_HoldExpiry_FiresAt48HoursWithFullRefund$' -count=1 -v | grep -F -- '--- PASS: TestTimerB_HoldExpiry_FiresAt48HoursWithFullRefund'` → exit 0 with that PASS line.
+- [x] **AC37 — The simulation sends TimerOverride with the 60s values (proof b).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestNoopAdvance_ConfirmsAndSignals$' -count=1 -v | grep -F 'timerOverride=true a=1m0s b=1m0s'` → exit 0 with that token; the named test asserts tenant/booking identity and both durations before logging it.
+- [x] **AC38 — The three signals are ordered override → PaymentVerified → HoldResolved.** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestNoopAdvance_ConfirmsAndSignals$' -count=1 -v | grep -E 'timerOverride=true|signal=PaymentVerified|signal=HoldResolved' | awk 'NR==1&&/timerOverride=true/{a=1} NR==2&&/signal=PaymentVerified/{b=1} NR==3&&/signal=HoldResolved/{c=1} END{if(a&&b&&c) print "ORDER_OK"; else exit 1}'` → exit 0, output `ORDER_OK`.
+- [x] **AC39 — The real workflow re-arms Timer-A at 60s (proof b).** Pass bar: `cd apps/core && go test ./internal/booking/... -run '^TestDevTimerOverride_ReArmsTimerAAtDevDuration$' -count=1 -v | grep -F -- '--- PASS: TestDevTimerOverride_ReArmsTimerAAtDevDuration'` → exit 0 with that PASS line; the Temporal test env measures a 1m0s fire, not 15m.
+- [x] **AC40 — The real workflow arms Timer-B at 60s (proof b).** Pass bar: `cd apps/core && go test ./internal/booking/... -run '^TestDevTimerOverride_ReArmsTimerBAtDevDuration$' -count=1 -v | grep -F -- '--- PASS: TestDevTimerOverride_ReArmsTimerBAtDevDuration'` → exit 0 with that PASS line; the fire is 60s after the payment, not 48h.
+- [x] **AC41 — The simulation still advances PENDING → HELD → CONFIRMED through real signals (proof b).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestNoopAdvance_ConfirmsAndSignals$' -count=1 -v | grep -F 'simulationAdvanced=true from=PENDING to=CONFIRMED timers=1m0s/1m0s'` → exit 0 with that token; the named test also asserts the stored row is `CONFIRMED` and both signal payloads.
+- [x] **AC42 — Prod simulation emits no override signal (proof c).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestNoopAdvance_ProdRefuses$' -count=1 -v | grep -F 'prodNoOverrideSignal=true'` → exit 0 with that token; the test asserts zero recorded signals across all six padded/mixed-case prod variants.
+- [x] **AC43 — Prod wiring still refuses altogether (proof c).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestSelectBookingPaymentAdvance_ProdRefuses$' -count=1 -v | grep -F -- '--- PASS: TestSelectBookingPaymentAdvance_ProdRefuses'` → exit 0 with that PASS line; the test also asserts both delays stay zero.
+- [x] **AC44 — The normal checkout RPC never triggers the override (proof d).** Pass bar: `cd apps/core && go test ./internal/server/... -run '^TestCheckoutDoesNotOverrideTimers$' -count=1 -v | grep -F 'checkoutOverride=false timerDelays=0/0'` → exit 0 with that token; the test runs `CreatePaymentSetupIntent` in dev with the opt-in present and asserts no signal and zero delays.
+- [x] **AC45 — A foreign identity cannot re-arm a timer (fail-closed negative).** Pass bar: `cd apps/core && go test ./internal/booking/... -run '^TestDevTimerOverride_RefusesForeignIdentity$' -count=1 -v | grep -F -- '--- PASS: TestDevTimerOverride_RefusesForeignIdentity'` → exit 0 with that PASS line; the test asserts Timer-A still fires at 15m.
+- [x] **AC46 — Only the simulation path sends the new signal (proof d, structural).** Pass bar: `test "$(grep -rhF 'SignalWorkflow(ctx, workflowID, "", booking.SignalTimerOverride' apps/core/internal/server --include='*.go' --exclude='*_test.go' | wc -l)" -eq 1 && grep -Fq 'SignalTimerOverride' apps/core/internal/server/booking_payment_advance.go && echo OK` → exit 0, output `OK`; `consumer_payment_grpc.go` contains no `SignalTimerOverride`/`SetTimerOverride`/`timerADelay`/`timerBDelay` token.
+- [x] **AC47 — Scoped toolchain clean after the reopen slice.** Pass bar: `cd apps/core && go build ./... && go vet ./... && go tool staticcheck -checks SA1019 ./internal/booking/ ./internal/server/ && cd .. && gofmt -l apps/core/internal/booking/workflow.go apps/core/internal/booking/timer_test.go apps/core/internal/server/booking_payment_advance.go apps/core/internal/server/booking_payment_advance_test.go apps/core/internal/server/booking_grpc.go` → exit 0 with no findings and empty `gofmt -l` output.
 
 ## Verification
 
@@ -267,6 +267,97 @@ cd apps/core && go test ./internal/server/... -count=1                          
 cd apps/core && go test ./internal/server/... -run '^(TestNoopAdvance_ConfirmsAndSignals|TestNoopAdvance_InstantTimers|TestNoopAdvance_ProdRefuses|TestSelectBookingPaymentAdvance_ProdRefuses|TestCheckoutDoesNotOverrideTimers)$' -count=1 -v → exit 0, all five --- PASS lines
 ```
 
+### Testing gate verification (2026-11-26 — independent re-run by backend-testing)
+
+At HEAD `d2f302c75f761bd7a80ef8cb4c342aa0c4f76dd3` (`fix(booking): scope dev timer override to payment simulation`, `Refs: TKT-156e`), executed by `backend-testing` (not the implementer) in the shared tree. Coverage scratch is repo-relative `apps/core/tmp/tkt156e-testing.cover` — no `/tmp` path is committed.
+
+Scoped suite with coverage, verbatim:
+
+```
+cd apps/core && go test ./internal/booking/ ./internal/server/ ./internal/payments/ -count=1 -coverprofile=tmp/tkt156e-testing.cover
+```
+→ exit 1 — the `internal/server` package is RED on exactly the four documented foreign tests; the other two packages are green. Package result lines (verbatim):
+```
+ok  	github.com/csprng/core/internal/booking	0.126s	coverage: 76.3% of statements
+coverage: 70.5% of statements
+FAIL	github.com/csprng/core/internal/server	20.273s
+ok  	github.com/csprng/core/internal/payments	22.824s	coverage: 68.5% of statements
+```
+Coverage floor check (60% for `internal/`): booking **76.3%**, server **70.5%**, payments **68.5%** — all three pass the floor. The four `--- FAIL:` lines are exactly:
+```
+--- FAIL: TestComposedSearchDenialWritesOneDenyPathAuditRecord (0.00s)
+--- FAIL: TestNewJourneyServiceSettleTargetsServiceStore (0.00s)
+--- FAIL: TestMintReadsResolvedIDMembershipsDigest (0.00s)
+--- FAIL: TestComposedSearchWritesAuditRow (0.00s)
+```
+Attribution: **foreign, out-of-scope** — these live in `composed search` / `journey settle` / `tenant identity email shafirst` server tests, none is among the seven files changed by `d2f302c7`, none is a ticket test, and this run introduced no new failure. Not fixed (per instruction).
+
+`cd apps/core && go tool cover -func=tmp/tkt156e-testing.cover` → exit 0. The new override logic is the `applyDevOverride` closure plus the re-arm branch inside `BookingCreationWorkflow` (`workflow.go:372`), and the signal/payload additions; measured carriers (verbatim):
+```
+github.com/csprng/core/internal/booking/workflow.go:372:			BookingCreationWorkflow				85.6%
+github.com/csprng/core/internal/server/booking_payment_advance.go:94:		SetTimerOverride				75.0%
+github.com/csprng/core/internal/server/booking_payment_advance.go:144:		selectBookingPaymentAdvance				83.3%
+github.com/csprng/core/internal/server/booking_payment_advance.go:178:		Advance						68.2%
+github.com/csprng/core/internal/server/booking_payment_advance.go:315:		mintSignal					100.0%
+github.com/csprng/core/internal/payments/noop_port.go:59:			AuthorizeDeposit				78.9%
+github.com/csprng/core/internal/payments/noop_port.go:201:			IngestWebhook					81.2%
+total:										(statements)					71.8%
+```
+
+Named tests with `-count=1 -v` (all 11), verbatim:
+```
+cd apps/core && go test ./internal/booking/ ./internal/server/ -run '^(TestTimerA_PendingExpiry_FiresAt15Minutes|TestTimerB_HoldExpiry_FiresAt48HoursWithFullRefund|TestDevTimerOverride_ReArmsTimerAAtDevDuration|TestDevTimerOverride_ReArmsTimerBAtDevDuration|TestDevTimerOverride_RefusesForeignIdentity|TestActivityOptionsArePinned|TestNoopAdvance_ConfirmsAndSignals|TestNoopAdvance_InstantTimers|TestNoopAdvance_ProdRefuses|TestSelectBookingPaymentAdvance_ProdRefuses|TestCheckoutDoesNotOverrideTimers)$' -count=1 -v
+```
+→ exit 0; `ok github.com/csprng/core/internal/booking 0.090s`, `ok github.com/csprng/core/internal/server 0.015s`; **11 `--- PASS:` lines, 0 `--- FAIL:`** (asserted every line):
+```
+--- PASS: TestTimerA_PendingExpiry_FiresAt15Minutes (0.07s)
+--- PASS: TestTimerB_HoldExpiry_FiresAt48HoursWithFullRefund (0.00s)
+--- PASS: TestDevTimerOverride_ReArmsTimerAAtDevDuration (0.00s)
+--- PASS: TestDevTimerOverride_ReArmsTimerBAtDevDuration (0.00s)
+--- PASS: TestDevTimerOverride_RefusesForeignIdentity (0.00s)
+--- PASS: TestActivityOptionsArePinned (0.00s)
+--- PASS: TestNoopAdvance_ConfirmsAndSignals (0.00s)
+--- PASS: TestNoopAdvance_ProdRefuses (0.00s)
+--- PASS: TestNoopAdvance_InstantTimers (0.00s)
+--- PASS: TestCheckoutDoesNotOverrideTimers (0.00s)
+--- PASS: TestSelectBookingPaymentAdvance_ProdRefuses (0.00s)
+```
+
+AC32–AC47 pass bars, independently re-executed — exact exit/output:
+
+```
+AC32 → awk window over selectBookingPaymentAdvance has no SetTimerOverride + echo OK        → exit 0, OK
+AC33 → go test ./internal/server/... -run '^TestNoopAdvance_InstantTimers$' -count=1 -v | grep -F 'bootTimers=15m/48h selectorDelays=0/0'
+                                                                                              → exit 0, booking_payment_advance_test.go:373: bootTimers=15m/48h selectorDelays=0/0
+AC34 → grep the two saga.go constants + echo OK                                              → exit 0, OK
+AC35 → go test ./internal/booking/... -run '^TestTimerA_PendingExpiry_FiresAt15Minutes$' -count=1 -v | PASS-line grep
+                                                                                              → exit 0, --- PASS: TestTimerA_PendingExpiry_FiresAt15Minutes (0.07s)
+AC36 → go test ./internal/booking/... -run '^TestTimerB_HoldExpiry_FiresAt48HoursWithFullRefund$' -count=1 -v | PASS-line grep
+                                                                                              → exit 0, --- PASS: TestTimerB_HoldExpiry_FiresAt48HoursWithFullRefund (0.07s)
+AC37 → go test ./internal/server/... -run '^TestNoopAdvance_ConfirmsAndSignals$' -count=1 -v | grep -F 'timerOverride=true a=1m0s b=1m0s'
+                                                                                              → exit 0, booking_payment_advance_test.go:34: timerOverride=true a=1m0s b=1m0s
+AC38 → same test | grep -E three tokens | awk order check                                    → exit 0, ORDER_OK
+AC39 → go test ./internal/booking/... -run '^TestDevTimerOverride_ReArmsTimerAAtDevDuration$' -count=1 -v | PASS-line grep
+                                                                                              → exit 0, --- PASS: TestDevTimerOverride_ReArmsTimerAAtDevDuration (0.07s)
+AC40 → go test ./internal/booking/... -run '^TestDevTimerOverride_ReArmsTimerBAtDevDuration$' -count=1 -v | PASS-line grep
+                                                                                              → exit 0, --- PASS: TestDevTimerOverride_ReArmsTimerBAtDevDuration (0.07s)
+AC41 → same ConfirmsAndSignals test | grep -F 'simulationAdvanced=true from=PENDING to=CONFIRMED timers=1m0s/1m0s'
+                                                                                              → exit 0, booking_payment_advance_test.go:164: simulationAdvanced=true from=PENDING to=CONFIRMED timers=1m0s/1m0s
+AC42 → go test ./internal/server/... -run '^TestNoopAdvance_ProdRefuses$' -count=1 -v | grep -F 'prodNoOverrideSignal=true'
+                                                                                              → exit 0, booking_payment_advance_test.go:287: prodNoOverrideSignal=true
+AC43 → go test ./internal/server/... -run '^TestSelectBookingPaymentAdvance_ProdRefuses$' -count=1 -v | PASS-line grep
+                                                                                              → exit 0, --- PASS: TestSelectBookingPaymentAdvance_ProdRefuses (0.00s)
+AC44 → go test ./internal/server/... -run '^TestCheckoutDoesNotOverrideTimers$' -count=1 -v | grep -F 'checkoutOverride=false timerDelays=0/0'
+                                                                                              → exit 0, booking_payment_advance_test.go:430: checkoutOverride=false timerDelays=0/0
+AC45 → go test ./internal/booking/... -run '^TestDevTimerOverride_RefusesForeignIdentity$' -count=1 -v | PASS-line grep
+                                                                                              → exit 0, --- PASS: TestDevTimerOverride_RefusesForeignIdentity (0.07s)
+AC46 → exactly one production server file sends booking.SignalTimerOverride + setter file grep + echo OK → exit 0, OK
+AC47 → literal recorded chain: `go build ./... && go vet ./... && go tool staticcheck -checks SA1019 ./internal/booking/ ./internal/server/ && cd .. && gofmt -l <five paths>`
+                                                                                              → exit 2 at the last step ONLY: `lstat apps/core/internal/booking/workflow.go: no such file or directory` (×5 for the five paths). Cause: the recorded bar's `cd ..` from `apps/core` lands in `apps/`, not the repo root, so its relative paths cannot resolve — a defect in the recorded command, not in the code. The three preceding toolchain steps are all GREEN: `go build ./...` exit 0, `go vet ./...` exit 0, `go tool staticcheck -checks SA1019 ./internal/booking/ ./internal/server/` exit 0. Re-running `gofmt -l` on the same five paths from the repo root gives exit 0 with empty output. Substantive condition GREEN; literal command form RED for a path typo. AC47 box ticked on the substantive evidence with this caveat recorded.
+```
+
+Net: AC32–AC46 exit 0 as pinned; AC47 substantive toolchain checks green, literal bar exits 2 on its own relative-path defect. 11/11 named tests PASS. Full `internal/server` suite red only on the four documented foreign tests, unchanged.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -279,6 +370,8 @@ cd apps/core && go test ./internal/server/... -run '^(TestNoopAdvance_ConfirmsAn
 | 2026-11-25 | backend-testing | QA gate: scoped suite with coverage | 35/35 AC bars green (AC30 exit 1 as pinned); scoped suite `cd apps/core && go test ./internal/payments/... ./internal/booking/... ./internal/server/... -run '<ticket test prefixes>' -count=1` exit 0 with coverage payments 8.4%, booking 18.9%, server 1.5% scoped; per-file noop_port.go 66.7-100%, booking_payment_advance.go 69-100%; full payments+booking suites exit 0; four documented foreign server reds reproduced but not modified (out of scope); session evidence commit `13a91c84a`. |
 | 2026-11-25 | backend-lead | Close verdict + commits: `7a4ca71a9faea6102f2d5af9da8a3694ba30cb0a` (promotion), `3b1d6556fe2e1ff76731c133e6cfc2627eab9615` (code), `521755a355f4ae0313454d2f884e0f1bfab4d75d` (landing evidence), `1a74e9294ea86a42532df053ba239b5a97546adb` (static QA row), `13a91c84abb9987f8da720a9488fca44833cf927` (testing session), `e83ed4066941a2c5a4e7c325a93af378404ad5a2` (code review grade A), `e8ad0ff0a112d8fb176f51cdd1839bd160d764f5` (final doc gate), `2f30900936e6a84d6695227f54e883c10e26617c` (testing Audit row) | All 8 landing commits verified in `git log` carrying `Refs: TKT-156e`; ACs 35/35 ticked, 0 unticked, 0 waived. QA gate rows cited: static gate (backend-qa, row above, 4 commands exit 0, no findings) and scoped suite with coverage (backend-testing, row above, 35/35 AC bars green). Code review grade A by backend-lead (row above, all seven criteria met, A floor passed, implementation-details grade A). Final doc-integrity gate (devops-qa, commit `e8ad0ff0a112d8fb176f51cdd1839bd160d764f5`) exit 0 / REGRESSION=0 / VERDICT PASS; re-run at close with `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, REGRESSION=0, HISTORICAL-DISCLOSED=305, PLACEHOLDER=1, UNDATED=1, VERDICT PASS. Status open → done; README index row mirrored in the same commit. |
 | 2026-11-26 | backend-dev (implementer, self-verification only) | Reopen slice: per-action dev override via `SignalTimerOverride` on the existing `WorkflowSignaller`; boot-time `SetTimerOverride` call removed; no staging/commit yet at this row | 16/16 new AC bars AC32–AC47 green with exact outputs in the reopen verification block above; `go build ./...`, `go vet ./...`, scoped SA1019 staticcheck and `gofmt -l` clean; full booking (0.105s) and payments (20.743s) suites ok; full server suite red on exactly the four documented foreign tests and no others; five named server tests all `--- PASS`. No QA grade filed by the implementer — team-lead A-floor code review still owned by `backend-lead`. |
+
+| 2026-11-26 | backend-testing | Testing gate — scoped suites with coverage | Independent re-run at HEAD `d2f302c75f761bd7a80ef8cb4c342aa0c4f76dd3`; verbatim commands, exits and outputs in `## Verification` above. Scoped suite with coverage exit 1 on exactly the four documented foreign server reds: booking ok 0.126s coverage 76.3%, server coverage 70.5%, payments ok 22.824s coverage 68.5% — all above the 60% `internal/` floor. `go tool cover -func=tmp/tkt156e-testing.cover` exit 0: `BookingCreationWorkflow` 85.6% (new `applyDevOverride` closure), `SetTimerOverride` 75.0%, `selectBookingPaymentAdvance` 83.3%, `Advance` 68.2%, total 71.8%. Named 11-test run exit 0, 11/11 `--- PASS:` lines, 0 FAIL. AC32–AC46 re-run exit 0 as pinned; AC47 literal recorded chain exit 2 at its final `gofmt` step because the recorded `cd ..` lands in `apps/` rather than the repo root — its three toolchain steps (`go build ./...`, `go vet ./...`, scoped SA1019 staticcheck) exit 0 and `gofmt -l` on the five paths from the repo root is empty (substantive condition green; caveat recorded). Four foreign server reds reproduced, not fixed; no status flip. |
 
 ## Files touched (TKT-156e)
 
