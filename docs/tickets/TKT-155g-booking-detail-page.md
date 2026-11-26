@@ -70,6 +70,7 @@ The list page ([`bookings/page.tsx`](../../apps/web/src/app/bookings/page.tsx)) 
 | 2026-11-26 | Applied the dual pre-flight fix set: guarded negative bars, detail-vs-checkout link bar, UTC/params/mask pins | Both lanes found AC6/AC7 vacuous on a missing file and AC8 permanently green because its substring matched the pre-existing checkout href; the technical lane also found AC2 compound and UTC rendering left to drift toward local time. Fixed with `test -f` guards, a checkout-excluding grep count, split AC2a/2b, and explicit `Intl.DateTimeFormat` with `timeZone: 'UTC'`, `useParams()`, and an 8-char consumer mask. AC1–AC5/AC11 red at cut are deliverable-absent (§2a); AC9/AC10 green at cut are honest baseline notes. | Keeping the substring bar (rejected: cannot distinguish detail from checkout); reusing the list page's local-time `formatTimeRange` (rejected: violates R3's UTC pin); editing foreign TKT-353 (rejected: its scope-clarity REGRESSION is another lane's). |
 | 2026-11-26 | Promote TKT-155g from draft to open on dual pre-flight ACCEPT at HEAD 3300675a60c963eb976873f6fe0fb28a32599a40 | Both read-only pre-flight halves returned ACCEPT at the same HEAD: the technical lane was frontend-lead (from the `frontend` tag), implementation-details grade A- with no fix set; the lifecycle lane was frontend-qa, with no blockers. The guarded-bar and UTC fixes already recorded above were in place at that HEAD, so every AC is mechanically checkable (negative bars fail closed on a missing file, AC8 excludes the pre-existing checkout href, AC2 is split, and UTC rendering is pinned against drift to local time). Per the standing draft-to-open auto-promotion ruling, the ticket `Status` and its README index row flip to `open` in the same commit as this record. ACs stay unticked, dispatch remains the user's explicit ruling, and ADR acceptance stays user-only. The 155g README row was pre-landed under a foreign `Refs: TKT-155f` commit; that attribution is deliberately left untouched as another lane's. | Keeping the ticket in draft (rejected: the auto-promotion directive requires the flip on all-ACCEPT at one HEAD); re-grading the two halves (rejected: the cutter does not re-grade and the verdicts are final); reverting to the unguarded negative bars and the original substring link bar (rejected: vacuous greens and detail-vs-checkout confusion); reusing the list page's local-time `formatTimeRange` (rejected: violates R3's UTC pin); re-attributing or rewriting the pre-landed README row to this ticket (rejected: foreign lane attribution must stand). |
 | 2026-11-26 | Fix the live `/providers/undefined/public` defect by extending the Gateway read projection and failing closed in the detail page | Evidence: on the running dev stack a bookings-row click opened the detail page, which did not load; the Gateway answered `GET /providers/undefined/public` 502. Cause: `BookingController.readBooking` (`apps/gateway/src/booking/booking.controller.ts:455-459`) returned only `booking_id`, `status`, `created_at`, `booking_envelope`, while the web detail page (`apps/web/src/app/bookings/[bookingId]/page.tsx:66-67`) passed `view.provider_id` to `fetchProviderPublic`; the original spec mocked a fictional full `BookingView`, so 17/17 green tests never exercised the real wire shape. The fix adds `id`, `provider_id`, `slot_start`, `slot_end` (mapped from Core's `slotStartUtc`/`slotEndUtc`) to the read body, keeps the existing keys and envelope intact, and guards the detail page against a missing or empty provider id before any provider fetch. The read contract deliberately omits `consumer_id`, so the consumer-id mask now renders an empty suffix rather than crashing the ready state. New AC13-AC15 pin the body, the real-shape mock and the negative case; AC9's no-backend guard is narrowed to `apps/core`/`proto` because the Gateway read projection is now in scope. | Narrowing the page to the old read shape (rejected: R2/R3 require provider name and slot window, neither present in the old body); inventing a provider name/title in Gateway (rejected: Core's `BookingView` carries neither); adding `consumer_id` to the read body (rejected: Core's proto BookingView omits it by D6a/D18b); leaving the original full-view mock in place (rejected: that is the exact blind spot that shipped the defect). |
+| 2026-11-26 | Keep `@Public()` on the gateway provider read; exclude `ProviderReadService_GetPublicProviderProfile` from Core's JWT-claims interceptor and attach the default tenant on BOTH context keys | User's final ruling after two superseded attempts. Root cause at `jwt_tenant_interceptor.go:418-438`: the public read is deliberately outside the enforced set, so the JWT interceptor passed it through without the anonymous branch's tenant context, while the handler (`provider_grpc.go:44-51`) degrades to the dev default only through `db.TenantIDFromContext` — an RLS key that branch never populated — so the read failed closed as `provider_read_error` (502). The fix joins the existing anonymous branch with the SAME fail-closed precedence (`DefaultTenantSlug` overrides the Host slug; absent or unresolvable slug attaches nothing and the handler denies generically) and additionally attaches the db/RLS key for THIS method only, leaving the three sibling RPCs' authz-only behavior byte-identical. The method stays OUT of the enforced set — adding it there would 401 every anonymous public read. Supersedes by addition the two unlanded attempts (middleware path exemption; removing `@Public()` and adding a browser bearer). | Gateway AuthMiddleware path exemption (rejected: opens a provider path-prefix hole and duplicates the decorator's intent); removing `@Public()` and adding a browser or BFF bearer (rejected: the BFF already attaches ONE bearer at `route.ts:85-87`, pinned by `route.spec.ts:149,178,189`, so it changes nothing and contradicts the anonymous-by-design contract); adding the RPC to the enforced set (rejected: 401s anonymous callers). |
 
 ## Acceptance criteria
 
@@ -88,6 +89,7 @@ The list page ([`bookings/page.tsx`](../../apps/web/src/app/bookings/page.tsx)) 
 - [x] **AC13 — Gateway read body carries provider id and slot fields (reopened defect).** Pass bar: `cd apps/gateway && npx jest --config jest.config.ts --runTestsByPath src/booking/booking.controller.read.spec.ts src/booking/booking.read.http.spec.ts --silent --json | node -e '<indexOf("{") JSON guard; numPassedTestSuites===2 && numPassedTests===3>'` → exit 0; both exact-body `toEqual` assertions include `id`, `booking_id`, `provider_id`, `slot_start`, `slot_end` alongside the intact `status`, `created_at` and `booking_envelope` keys.
 - [x] **AC14 — Detail spec mocks the real wire shape (reopened defect).** Pass bar: `cd apps/web && npx jest --runTestsByPath 'src/app/bookings/[bookingId]/page.spec.tsx' --silent --json | node -e '<indexOf("{") JSON guard; numPassedTests===6>' && grep -Fq 'BOOKING_WIRE' 'src/app/bookings/[bookingId]/page.spec.tsx' && ! grep -Fq 'consumer_id:' 'src/app/bookings/[bookingId]/page.spec.tsx'` → exit 0. The mock is the Gateway read projection (no fictional full `BookingView`, no consumer id, no provider display name).
 - [x] **AC15 — Missing provider id fails closed (reopened defect).** Pass bar: `cd apps/web && npx jest --runTestsByPath 'src/app/bookings/[bookingId]/page.spec.tsx' -t 'Booking detail fails closed when provider id is missing' --silent --json | node -e '<indexOf("{") JSON guard; numPassedTests===1>'` → exit 0; the named case asserts `role="alert"`, zero `fetchProviderPublic` calls, and no rendered participant card or live-session button.
+- [x] **AC16 — Core excludes the public provider read; `@Public()` retained (final ruling).** Pass bar: `cd apps/core && go test ./internal/server/ -run 'TestPublicProviderReadAnonymousBranch|TestPublicProviderReadUnresolvedDefaultFailsClosed' -count=1` → exit 0, `ok github.com/csprng/core/internal/server`; AND `cd apps/gateway && npx jest --config jest.config.ts --runTestsByPath src/provider/provider.controller.spec.ts -t 'keeps @Public on GET' --silent --json | node -e '<indexOf("{") JSON guard; numPassedTests===1>'` → exit 0. The Core case asserts the method is OUT of the enforced set, passes with no JWT under `DefaultTenantSlug` (overriding a bogus Host slug), and attaches BOTH the authz identity and the db/RLS tenant keys; the fail-closed case attaches neither. The gateway case reads the controller source and asserts `@Get(':providerId/public')` is immediately followed by `@Public()`.
 
 ## Verification
 
@@ -189,6 +191,62 @@ tsconfig.spec.json` reports errors in untouched foreign specs
 `src/booking/booking.controller.spec.ts`); none is in a path this slice touched,
 and the app-config typecheck plus all gateway booking suites are green.
 
+### Final-ruling verification (2026-11-26, appended)
+
+The middleware-exemption and auth-header attempts were reverted in full before
+this slice; `git diff` over `auth.middleware.ts`,
+`auth.middleware.bootstrap.spec.ts`, `provider.controller.ts` and the earlier
+version of `provider.controller.spec.ts` was empty at the point the Core
+exclusion was applied. No browser-side bearer was added: the web detail page
+already uses `fetchProviderPublic` -> `bookingRequest` -> the same-origin
+`/api/booking` BFF, which attaches ONE server-side bearer
+(`apps/web/src/app/api/booking/[...path]/route.ts:85-87`, already pinned by
+`route.spec.ts:149,178,189`).
+
+```
+AC16 core   cd apps/core && go test ./internal/server/ -run
+            'TestPublicProviderReadAnonymousBranch|TestPublicProviderReadUnresolvedDefaultFailsClosed' -count=1
+            → ok github.com/csprng/core/internal/server 0.018s (exit 0)
+AC16 gw     cd apps/gateway && npx jest --config jest.config.ts
+            --runTestsByPath src/provider/provider.controller.spec.ts
+            -t 'keeps @Public on GET' --silent --json
+            → {"numPassedTests":1,"numTotalTests":7} (exit 0)
+```
+
+Additional gates:
+
+```
+cd apps/core && go test ./internal/server/ -run
+  'TestPublicProviderRead|TestAcceptRedemptionAnonymousBranch|TestAnonymous|TestProviderJourneyEnforcedSet|TestEnforcedMethodSet' -count=1 -v
+  → all listed tests PASS, including the existing SubmitEvidence /
+    GetIntakeRequirements / AcceptRedemption anonymous cases (exit 0)
+cd apps/core && go vet ./internal/server/                  → exit 0
+cd apps/core && go build ./internal/server/                → exit 0
+cd apps/gateway && npx jest --config jest.config.ts
+  --runTestsByPath src/provider/provider.controller.spec.ts --silent --json
+  → 1 suite / 7 tests passed (exit 0)
+cd apps/gateway && npx tsc --noEmit -p tsconfig.app.json   → exit 0
+cd apps/gateway && npx eslint --quiet
+  src/provider/provider.controller.spec.ts                  → exit 0
+node scripts/gate-doc-integrity.mjs --quiet (pre-edit)     → REGRESSION=0, VERDICT: PASS
+```
+
+Probe: `curl http://127.0.0.1:3001/api/v1/providers/a9368f77-8a60-4021-8b96-322773d45d88/public`
+with no bearer still returns `401 invalid_or_expired` from the gateway
+AuthMiddleware; the running process was NOT restarted (no service control in
+this lane), so this probe records the pre-change behavior only and the
+Core/gateway unit evidence is the proof. No valid browser session bearer was
+available for a post-change live probe.
+
+Pre-existing/out-of-scope, reported only: the full
+`go test ./internal/server/` run is red in four foreign tests
+(`TestComposedSearchDenialWritesOneDenyPathAuditRecord` and
+`TestComposedSearchWritesAuditRow` fail with `CSPRNG_RLS_TEST_DATABASE_URL is
+not set`; `TestNewJourneyServiceSettleTargetsServiceStore` fails on a service
+store expectation; `TestMintReadsResolvedIDMembershipsDigest` fails on
+`Unauthenticated`). None exercises the provider-public method or the anonymous
+branch changed here.
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -207,6 +265,9 @@ and the app-config typecheck plus all gateway booking suites are green.
 | 2026-11-26 | devops-qa (doc-integrity gate) | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | Both the pre-doc-edit run and the run after this ticket's reopened-slice edit: exit 0, TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1, VERDICT: PASS. Gate is read-only; nothing under `docs/` was rewritten. Closer re-runs it at close-out. |
 | 2026-11-26 | frontend-qa (static gate) | Reopened-slice static gate at HEAD `dc0361158a4ec957e0faf7ace166bca2896a7de7` (fix `6a0e5515e1eae57e28e074847e6d965db2619e75`): `cd apps/gateway && npx tsc --noEmit -p tsconfig.json`; `cd apps/web && npx tsc --noEmit -p tsconfig.json`; `cd apps/gateway && npx eslint --quiet src/booking/booking.controller.ts src/booking/booking.controller.read.spec.ts src/booking/booking.read.http.spec.ts`; `cd apps/web && npx eslint --quiet 'src/app/bookings/[bookingId]/page.tsx' 'src/app/bookings/[bookingId]/page.spec.tsx'` | All four commands exit 0, zero lint/type findings. Only output on each: the AC10-permitted npm "Unknown project config \"package-manager\"" notice. Preconditions: scoped `git status --short` on the five reopened-slice touched paths plus this ticket is empty; each of the five landed under `6a0e5515e1eae57e28e074847e6d965db2619e75` with `Refs: TKT-155g` (plus a `Gate-Override:` for the two-app-root span); the ticket itself last landed under `dc0361158a4ec957e0faf7ace166bca2896a7de7` with `Refs: TKT-155g`. Static gate PASS; no code re-grade performed, as instructed. |
 | 2026-11-26 | frontend-testing (testing agent) | QA re-run at current HEAD `fbbbe2ca2e8c3172b29ab0777cfaa56d9594370f` (reopened fix `6a0e5515` code / `dc036115` evidence; all 15 bars also green at `dc0361158a4ec957e0faf7ace166bca2896a7de7`) | All 15 AC bars re-run verbatim, every exit 0: AC1/2a/2b/6/7/9 output `OK`; AC3/4/5/15 each numPassedTests=1 with 5 skipped / 6 total under the indexOf("{") JSON guard; AC8 checkout-excluding count 1; AC10 web tsc and AC11 web eslint exit 0; AC13 gateway read specs 2 suites / 3 tests; AC14 detail spec 6/6 plus `BOOKING_WIRE` present and no `consumer_id:`. Coverage (`--coverage --silent --json`, indexOf("{") parser): gateway read specs success=true, 2/2 suites, 3/3 tests; `booking.controller.ts` statements 38/157 (24.20%), functions 5/13 (38.46%), branches 25/125 (20.00%). Web detail+list specs success=true, 2/2 suites, 18/18 tests; detail `page.tsx` statements 39/40 (97.50%), functions 5/6 (83.33%), branches 19/20 (95.00%) per `istanbul-lib-coverage` per-location summary. Static: gateway tsc `tsconfig.app.json` exit 0; gateway `eslint --quiet` on 3 touched files exit 0; web tsc `tsconfig.json` exit 0; web `eslint --quiet` on 4 touched files exit 0. Gateway tsc `tsconfig.spec.json` exit 2 solely in 9 foreign untouched specs (incl. `booking.controller.spec.ts`); none of the 3 touched gateway paths; reported-only pre-existing baseline. Full web/gateway suites not re-run here; this row records AC-bar, scoped-suite, coverage and static evidence only. `docs/sessions/2026-11-26.md` left untouched. |
+| 2026-11-26 | frontend-dev (implementer) | **Final-ruling code landing `c3c51be80086396043130b94482ad6c2c62b1bf5`** | `fix(core): exclude public provider read from JWT tenant enforcement`; 3 files, +127/−1 (`apps/core/internal/server/jwt_tenant_interceptor.go` +21/−1, `jwt_tenant_interceptor_test.go` +80, `apps/gateway/src/provider/provider.controller.spec.ts` +26); `Refs: TKT-155g`; `Gate-Override:` recorded because the single defect spans `apps/core` and `apps/gateway`. Explicit-pathspec staging; the two superseded attempts were reverted to zero diff and no middleware/web file was staged. |
+| 2026-11-26 | frontend-dev (implementer) | AC16 + scoped gates at the final-ruling HEAD | AC16 both halves exit 0: Core named cases `ok github.com/csprng/core/internal/server`; gateway `@Public` source case `numPassedTests===1` (6 skipped, 7 total). Core `go vet`/`go build` on `./internal/server/` both exit 0; gateway provider spec 1 suite / 7 tests; gateway tsc `tsconfig.app.json` and eslint on the touched spec both exit 0. Full Core server package remains red in four foreign env-dependent tests (reported only, see `## Verification`); the full gateway/middleware spec was not edited. |
+| 2026-11-26 | devops-qa (doc-integrity gate) | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | Pre-edit live-tree run: exit 0, TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1, VERDICT: PASS. Post-edit live-tree re-runs: exit 1, REGRESSION=2 at the first re-run and REGRESSION=8 at the attempted evidence commit — EVERY finding is on concurrent FOREIGN untracked tickets of the `TKT-405*` family (`TKT-405-adr029a-impl-family.md`, `TKT-405a-kyc-identity-carriers.md`, `TKT-405b-subscription-state-and-gate.md`, `TKT-405c-discovery-visibility-filter.md`; none indexed in README; created by another lane from 19:49 while this slice was landing), none on a TKT-155g path. Hermetic re-run on a copy with ONLY the `TKT-405*` foreign files excluded: exit 0, REGRESSION=0, VERDICT: PASS — this ticket's edits add no REGRESSION. The foreign files are deliberately untouched; the fail-closed pre-commit doc gate therefore BLOCKS the evidence commit and the slice is held on that gate (no `--no-verify`, no waiver exists for this gate). The gate is read-only and rewrote nothing under `docs/`. |
 
 ## Files touched (TKT-155g)
 
@@ -224,6 +285,10 @@ and the app-config typecheck plus all gateway booking suites are green.
 | apps/web/src/app/bookings/[bookingId]/page.tsx | 2026-11-26 | `6a0e5515e1eae57e28e074847e6d965db2619e75` (reopened-slice fix; supersedes the prior row without rewriting it) |
 | apps/web/src/app/bookings/[bookingId]/page.spec.tsx | 2026-11-26 | `6a0e5515e1eae57e28e074847e6d965db2619e75` (reopened-slice fix; supersedes the prior row without rewriting it) |
 | docs/tickets/TKT-155g-booking-detail-page.md | 2026-11-26 | (this evidence landing; `Refs: TKT-155g`) |
+| apps/core/internal/server/jwt_tenant_interceptor.go | 2026-11-26 | `c3c51be80086396043130b94482ad6c2c62b1bf5` (final-ruling fix) |
+| apps/core/internal/server/jwt_tenant_interceptor_test.go | 2026-11-26 | `c3c51be80086396043130b94482ad6c2c62b1bf5` (final-ruling fix) |
+| apps/gateway/src/provider/provider.controller.spec.ts | 2026-11-26 | `c3c51be80086396043130b94482ad6c2c62b1bf5` (final-ruling fix; `@Public` retained in source) |
+| docs/tickets/TKT-155g-booking-detail-page.md | 2026-11-26 | (this final-ruling evidence landing; `Refs: TKT-155g`) |
 
 ## Risks / open questions
 
