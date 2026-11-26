@@ -1,0 +1,143 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: Join-only near-slot UI on the booking detail page — UX gate from already-fetched slot times
+
+- **Type:** feature
+- **Priority:** P3
+- **Tags:** frontend, booking
+- **Status:** draft
+- **Responsible agent:** frontend-lead
+- **Agents (lifecycle):** project-manager (author/cutter); product (window pin, pending); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-qa (QA, pending); frontend-lead (closer, pending)
+- **Created:** 2026-11-27
+- **Linked sessions:** `docs/sessions/2026-11-27.md`
+- **Parent:** [TKT-207](TKT-207-live-session-connect.md)
+- **Governing ADR:** [ADR-052](../adr/ADR-052-live-session-ownership.md) D6, D7, D8 — `reviewed`, **user HOLD, not accepted**
+
+## Goal
+
+The booking detail page's live-session affordance reads **Join** (not "Start / Join") and shows that affordance only when the booking's slot is near, using the `slot_start`/`slot_end` values the page already fetches. The visibility rule is a UX gate, not admission control: Core mint, the BFF token hop and Signal room state stay byte-identical, and no new endpoint, field or session-row read is introduced.
+
+## Requirements
+
+- **R1 — Join-only label.** Replace the landed `Start / Join live session` label with `Join live session` on the booking detail page; the navigation to `/session/<server-derived booking id>` stays unchanged. This supersedes [TKT-155g](TKT-155g-booking-detail-page.md)'s label **by addition**; TKT-155g is `done` and is not reopened. Supersedes: TKT-155g's "Start / Join" label, via this ticket's by-addition ruling (R1).
+- **R2 — Near-slot visibility from already-fetched times.** Compute visibility from `BookingView.slot_start`/`slot_end` already present on the page; add no endpoint, no field and no backend call. Supersedes: none.
+- **R3 — UX gate, not admission.** The rule lives only in the page's rendering; no Core mint predicate, no session-row read, no Signal change, and no change to the BFF join-ticket route. Supersedes: none.
+- **R4 — Product-pinned window.** The near-slot window value is pinned by `product` in this ticket's Decision log before implementation; no numeric value is invented by the implementer. Supersedes: none.
+- **R5 — No PII/full identifiers in the new label path.** The page continues to mask the consumer id to its first 8 characters and adds no full id to the DOM or logs. Supersedes: none.
+
+## Background / context
+
+ADR-052 D6 verifies that the session page gates only on `joinReady = SIGNAL_URL !== ''` and that TKT-155g's enable has no slot-time check, so a UX-only gate is true of landed code; there is no assigned host, so the affordance is **Join** only. D6 further rules that if a server-side window is ever required it belongs at Core mint time with fail-closed absence handling through D5's amendment — never in the UI, consumer, job, workflow or Signal. D7 records that start/join is Temporal-free and reads no session row; D8 pins the server-derived booking id as the room id.
+
+Landed seams, resolved by symbol:
+
+- `apps/web/src/app/bookings/[bookingId]/page.tsx` → the live-session `Link` (label `Start / Join live session`) and its `formatUtcSlot(detail.view.slot_start)` / `formatUtcSlot(detail.view.slot_end)` rendering. The slot values are already fetched and displayed in UTC; no new fetch is needed.
+- `apps/web/src/app/bookings/[bookingId]/page.spec.tsx` → the named cases asserting the participants, the UTC slot, the enabled affordance and the masked consumer id — the specs to extend hermetically.
+- `apps/web/src/app/api/rtc/join-ticket/route.ts` → the registered BFF route the link's destination uses through `/session/[roomId]`; it stays byte-identical (ADR-052 D7).
+- `apps/signal/src/initializers/initialize_socketio.rs` → the room create-or-get path; ADR-052 D5 keeps mint STANDING-only and D6 forbids any server-side time predicate in the UI or Signal.
+
+[TKT-155g](TKT-155g-booking-detail-page.md) is `done`: it replaced the disabled affordance with an enabled navigation to `/session/<booking id>` and fixed the Gateway read projection that supplies `slot_start`/`slot_end`. This ticket changes **only** the label and the local visibility rule; it does not reopen that ticket or alter its commit history.
+
+## Scope
+
+- In scope:
+  - The label change to `Join live session` on the booking detail page and its spec.
+  - A local visibility predicate over the already-fetched `slot_start`/`slot_end`, with the product-pinned window recorded in the Decision log.
+  - Hermetic Jest cases for the label, near-slot visibility, the no-admission-change boundary and the masked-id rule.
+  - The product window decision row and the by-addition supersession of TKT-155g's label.
+- Out of scope / non-goals:
+  - Any Core mint predicate, session-row read, Signal change, BFF route change or new endpoint — ADR-052 D6/D7.
+  - Changing the room id (server-derived booking id) or adding a server-issued id — ADR-052 D8.
+  - Participant binding / mint enforcement / ADR-022b amendment — ADR-052 D5 STANDING-only, no amendment owed.
+  - Reopening TKT-155g or editing its landed commits — it stays `done`; this supersedes the label by addition.
+  - The outbox/consumer/job/workflow chain — [TKT-207aa](TKT-207aa-tenant-session-outbox-carrier.md), [TKT-207ab](TKT-207ab-live-session-trigger-consumer.md), [TKT-207ac](TKT-207ac-booking-session-reconciliation.md).
+  - Migration-policy edits — [TKT-207ae](TKT-207ae-migration-policy-carrier-truth.md) (H5).
+
+### Boundary table
+
+| Interface consumed | This ticket's half | Owning ticket's half |
+| ------------------ | ------------------ | -------------------- |
+| Gateway read body (`slot_start`, `slot_end`, `id`, `provider_id`) | Read the two slot fields locally for the visibility predicate; no new field | TKT-155g owns the read projection; unchanged here |
+| `/session/[roomId]` destination + registered BFF join-ticket route | Keep the link target byte-identical; change label/visibility only | TKT-207t/x/y own the mint + BFF; unchanged here |
+| TKT-155g label (`Start / Join live session`) | Supersede the label by addition in this ticket; leave TKT-155g `done` | TKT-155g's landed commits stay byte-identical |
+| Product near-slot window | Record the pinned value in this ticket's Decision log; implement it locally | `product` owns the number; no implementer invention |
+
+## Implementation details
+
+- **Label** — the affordance's accessible name becomes `Join live session`; no `Start` wording remains on that control. The link target stays `encodeURIComponent(detail.view.id)` → `/session/<booking id>`.
+- **Visibility predicate** — a page-local function of `detail.view.slot_start`, `detail.view.slot_end` and a product-pinned window constant (recorded in the Decision log). When the predicate is false, the affordance is not shown; the slot text itself continues to render as today. The window is expressed in the same UTC frame as `formatUtcSlot`; no time-zone guess and no client clock dependency beyond what the page already uses for rendering.
+- **No admission semantics** — the predicate is rendering-only: it does not disable or gate a mint call, does not read `tenant.sessions`, and does not appear in Core, Gateway, Signal or the BFF route. A client that bypasses the UI still follows the unchanged STANDING mint path (ADR-052 D5).
+- **Product pin first** — implementation does not start until `product` records the window value in this ticket's Decision log; STOP LINE in Prerequisites applies.
+- **Masking** — the consumer-id first-8-character mask from TKT-155g stays byte-identical; no new full identifier enters the DOM or logs.
+- **Boundary** — consumed-interface splits are in the Scope boundary table; no contract decision is left to the implementer.
+
+## Prerequisites
+
+- **ADR-052 acceptance** (user-only; `reviewed`, on HOLD) and **H2** (TKT-207z AC re-pointing + two-lane pre-flight at one HEAD).
+- **Product pin** — the near-slot window value must be recorded by `product` in this ticket's Decision log before implementation. **STOP LINE:** until that row exists, the lane records the missing decision and stops; it does not guess a number or ship a placeholder constant. This is a named dependency, never an AC (AC STANDARD rule 3).
+- **No live venue** — all four ACs are hermetic Jest runs plus one scoped git probe. If manual visual iteration is wanted, use the existing dev stack; STOP LINE: if unreachable, rely on the hermetic specs and record the not-run visual check, never mark it as passed.
+
+## Plan
+
+1. Obtain the product window pin and record it in the Decision log (with reasoning); add the by-addition supersession row for TKT-155g's label.
+2. Change the label and add the local near-slot visibility predicate; extend `page.spec.tsx` hermetically.
+3. QA gate (owner: testing + QA agents + team lead): run the scoped Jest suite with coverage, run the TS static gates (`npx tsc --noEmit`, scoped `npx eslint`), and have the team lead perform the code review — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`.
+4. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-27 | Cut under TKT-207 as `207ad`, `draft` | The live-session surface is the 207 family; double-letter suffixes are within `gate-ticket-uniqueness.mjs`'s five-letter bound and used by `TKT-316aa`. | Standalone 407 family — rejected by user ruling. |
+| 2026-11-27 | Supersede TKT-155g's "Start / Join" label BY ADDITION; do not reopen TKT-155g | ADR-052 D6: there is no assigned host, so the affordance is Join only. TKT-155g is `done` and its landed commits stay byte-identical; the new label is a forward-only change. | Reopening TKT-155g — rejected: it is done and the change is a new UX decision; keeping "Start" — rejected: no start role exists. |
+| 2026-11-27 | Near-slot visibility is UX-only from already-fetched `slot_start`/`slot_end` | ADR-052 D6: the page already fetches both fields; a client-side gate is bypassable and therefore cannot be admission control. No new endpoint or field is needed. | Server-side window in UI/consumer/job/workflow/Signal — rejected: D5/D6 own any admission predicate; new endpoint — rejected: data already present. |
+| 2026-11-27 | Window value owned by `product`, recorded before implementation | ADR-052 Deferred 3 assigns a server-side window to product + security; inventing a number here repeats the "exact value at implementation" defect (ADR-022:326). | Implementer picks a constant — rejected: unpinned contract decision; no gate at all — rejected: contradicts the requested near-slot behavior. |
+| 2026-11-27 | No Core mint / BFF / Signal / session-row change | ADR-052 D7: media is Temporal-free and `IssueSessionTicket` reads no session row; D5 keeps mint STANDING-only with no amendment owed. | Adding a mint-time check — rejected: D5's amendment owns it; reading a session row on the web path — rejected: violates D7. |
+
+## Acceptance criteria
+
+- [ ] **AC1 — Affordance reads Join only (R1).** Pass bar: `cd apps/web && npx jest --runTestsByPath 'src/app/bookings/[bookingId]/page.spec.tsx' -t 'Join-only affordance' --silent --json | node -e 'const s=require("fs").readFileSync(0,"utf8");const i=s.indexOf("{");if(i<0)process.exit(1);const j=JSON.parse(s.slice(i));process.exit(j.numPassedTests===1?0:1)'` → exit 0 (exactly 1 named test passing; asserts accessible name `Join live session` and no `Start` wording).
+- [ ] **AC2 — Near-slot visibility uses the fetched slot fields (R2).** Pass bar: `cd apps/web && npx jest --runTestsByPath 'src/app/bookings/[bookingId]/page.spec.tsx' -t 'near-slot visibility' --silent --json | node -e 'const s=require("fs").readFileSync(0,"utf8");const i=s.indexOf("{");if(i<0)process.exit(1);const j=JSON.parse(s.slice(i));process.exit(j.numPassedTests===1?0:1)'` → exit 0 (exactly 1 named test passing: in-window shows the link, out-of-window hides it, both from mocked `slot_start`/`slot_end`).
+- [ ] **AC3 — No admission-control change (R3).** Pass bar: `cd apps/web && npx jest --runTestsByPath 'src/app/bookings/[bookingId]/page.spec.tsx' -t 'no admission control change' --silent --json | node -e 'const s=require("fs").readFileSync(0,"utf8");const i=s.indexOf("{");if(i<0)process.exit(1);const j=JSON.parse(s.slice(i));process.exit(j.numPassedTests===1?0:1)'` → exit 0 (exactly 1 named test passing: link target unchanged, no mint/fetch/session call added).
+- [ ] **AC4 — Product window pin is recorded before implementation (R4).** Pass bar: `test -s docs/tickets/TKT-207ad-join-only-near-slot-ui.md && grep -Fq 'near-slot window' docs/tickets/TKT-207ad-join-only-near-slot-ui.md && echo OK` → exit 0, output `OK` (`test -s` guards against a vacuous green on a missing file; the Decision log names the product-owned window).
+- [ ] **AC5 — Masked consumer id is preserved (R5).** Pass bar: `cd apps/web && npx jest --runTestsByPath 'src/app/bookings/[bookingId]/page.spec.tsx' -t 'masked consumer id' --silent --json | node -e 'const s=require("fs").readFileSync(0,"utf8");const i=s.indexOf("{");if(i<0)process.exit(1);const j=JSON.parse(s.slice(i));process.exit(j.numPassedTests===1?0:1)'` → exit 0 (exactly 1 named test passing: first-8-char mask present, no full id in DOM).
+
+## AC waivers
+
+| AC | Reason | Approver | Date |
+| -- | ------ | -------- | ---- |
+
+## Verification
+
+Cut-time baseline probes (repo root, 2026-11-27):
+
+```
+grep -n 'Start / Join live session' 'apps/web/src/app/bookings/[bookingId]/page.tsx' → hit (label to supersede)
+grep -n 'slot_start\|slot_end' 'apps/web/src/app/bookings/[bookingId]/page.tsx' → hit (already fetched/rendered)
+grep -n 'Start / Join live session' docs/tickets/TKT-155g-booking-detail-page.md → hit (done ticket, not reopened)
+ls docs/tickets/TKT-207ad* → exit 1 (new file, not yet cut)
+```
+
+Implementation runs the five AC bars above and pastes their outputs here; QA rows are filed under `## Audit`.
+
+## Audit (QA result + close-out)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-11-27 | project-manager | Cut: ticket authored, Status draft, P3 | AC1–AC5 written with command pass bars; 5 decision rows seeded; product window pin is a named prerequisite |
+
+## Files touched (TKT-207ad)
+
+| File | Date | Commit |
+| ---- | ---- | ------ |
+| `docs/tickets/TKT-207ad-join-only-near-slot-ui.md` | 2026-11-27 | (pending) |
+| `docs/tickets/README.md` (index row) | 2026-11-27 | (pending) |
+| `apps/web/src/app/bookings/[bookingId]/page.tsx` (implementation) | (pending) | (pending) |
+| `apps/web/src/app/bookings/[bookingId]/page.spec.tsx` (implementation) | (pending) | (pending) |
+
+## Risks / open questions
+
+- **Product window is blocking.** Without the pin the ticket cannot be implemented; the STOP LINE is deliberate, not a delay tactic.
+- **UX gate is bypassable by design.** A client can reach `/session/<id>` directly; that is correct under ADR-052 D6/D7 because admission stays at Core mint. Do not "fix" this by adding a server-side check in the UI slice.
+- **TKT-155g is done.** The label change is by addition; any edit to that ticket's landed commits is out of scope and would break append-only history.
+- **ADR-052 is on user HOLD** — dispatch remains the user's explicit ruling after acceptance and H2; the product pin alone does not authorize implementation.
