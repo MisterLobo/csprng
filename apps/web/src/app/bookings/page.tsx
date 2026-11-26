@@ -335,7 +335,14 @@ export default function BookingsPage() {
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="mb-0.5 text-base font-semibold">
-                      {entry.providerDisplayName}
+                      {/* TKT-155g: native link to the per-booking detail page.
+                          The bare id path is distinct from the checkout path. */}
+                      <Link
+                        href={`/bookings/${encodeURIComponent(entry.id)}`}
+                        className="no-underline hover:underline"
+                      >
+                        {entry.providerDisplayName}
+                      </Link>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-[13px] text-text-secondary dark:text-slate-400">
                       {entry.serviceLabel && (

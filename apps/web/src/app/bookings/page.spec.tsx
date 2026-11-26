@@ -287,4 +287,24 @@ describe('TKT-307 — bookings list page', () => {
       screen.queryByRole('button', { name: 'Simulate Payment' }),
     ).toBeNull();
   });
+
+  /** TKT-155g: the row's detail link is the bare id path, never checkout. */
+  it('Booking list links to detail', async () => {
+    mockListBookings.mockResolvedValue([PENDING, FUTURE]);
+    render(<BookingsPage />);
+
+    const detailLink = await screen.findByRole('link', {
+      name: 'Pending Provider',
+    });
+    expect(detailLink.tagName).toBe('A');
+    expect(detailLink.getAttribute('href')).toBe('/bookings/pending-1');
+    expect(detailLink.getAttribute('href')).not.toContain('/checkout');
+
+    const checkoutLink = screen.getByRole('link', {
+      name: 'Continue to payment',
+    });
+    expect(checkoutLink.getAttribute('href')).toBe(
+      '/bookings/pending-1/checkout',
+    );
+  });
 });
