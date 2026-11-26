@@ -13,7 +13,7 @@
 - **Depends on:** TKT-207 (parent), ADR-052 (H5 drift this ticket resolves)
 - **Depended on by:** TKT-207aa, TKT-207ab, TKT-207ac
 - **Parent:** [TKT-207](TKT-207-live-session-connect.md)
-- **Governing ADR:** [ADR-052](../adr/ADR-052-live-session-ownership.md) Context ("Migration carrier drift", H5, Deferred 8) — `reviewed`, **user HOLD, not accepted**
+- **Governing ADR:** [ADR-052](../adr/ADR-052-live-session-ownership.md) Context ("Migration carrier drift", H5, Deferred 8) — **`accepted` 2026-11-27** (user ruling); this ticket resolves H5 and is unblocked
 
 ## Goal
 
@@ -91,6 +91,7 @@ Landed seams, resolved by symbol:
 | 2026-11-27 | Document all six real CLI subcommands | `cmd/migrate/main.go` exposes `up`, `down`, `fresh`, `status`, `one`, `up-to`; the policy's three-command list is incomplete. | Guessing a `diff` flag — rejected: invented tooling; leaving the list stale — rejected: the drift is the defect this ticket exists to fix. |
 | 2026-11-27 | Name the model/migration lane as the ERD-refresh owner | The same lane lands model + SQL and is the reviewer's reference point; ownership is otherwise implicit in `migration-policy.md:28`. | devops-doc owns the ERD content — rejected: it does not author the schema change; no owner — rejected: an unowned same-commit obligation is decoration. |
 | 2026-11-27 | Doc-only: no schema, model, migration or CLI edits | ADR-052 H5 owns only the tooling claim; TKT-207aa owns the actual carrier SQL and ERD refresh; no status promotion or ADR acceptance happens here. | Bundling TKT-207aa's migration here — rejected: one ticket = one lane, one close bar; promoting statuses — rejected: cut-only mandate. |
+| 2026-11-27 | By addition: ADR-052 is `accepted` (user ruling 2026-11-27); ticket header was stale at `reviewed`/HOLD at cut | The user accepted ADR-052 with the verbatim message "ok accept ADR then begin 207ae/aa/ab/z in sequence"; the architect recorded it in the ADR and index at commits `03b62a9a`/`70d7e7bb`. This ticket is the first in the authorized sequence and its H5 gate is now live. No AC, scope, or prior row is rewritten. | Leaving the stale HOLD line (rejected: a reviewer would read a false gate state); flipping status to anything beyond `draft` (rejected: pre-flight and promotion are separate gates). |
 
 ## Acceptance criteria
 
