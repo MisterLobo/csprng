@@ -44,6 +44,7 @@ import (
 	"github.com/csprng/core/internal/policy"
 	"github.com/csprng/core/internal/providerjourney"
 	"github.com/csprng/core/internal/provision"
+	"github.com/csprng/core/internal/session"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/golang-jwt/jwt/v5"
@@ -1761,6 +1762,9 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// enforced by the JWT interceptor and a missing server returns
 	// UNIMPLEMENTED, not an internal error).
 	var bookingWorker worker.Worker
+	// TKT-207z: the live-session worker shares the booking Temporal client
+	// but owns its own task queue (session.WorkflowTypeLiveSession).
+	var liveSessionWorker worker.Worker
 	// TKT-368a: the onboarding worker is a separate worker on a separate
 	// namespace-bound client; both stop from the same tear-down below.
 	var onboardingWorker worker.Worker
@@ -1845,6 +1849,54 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		go func() {
 			if wErr := bookingWorker.Run(nil); wErr != nil {
 				log.Error("booking Temporal worker stopped", zap.Error(wErr))
+			}
+		}()
+
+		// TKT-207z: the live-session saga worker. Same fail-closed schema
+		// resolver as the booking store, same already-open DB handle, and
+		// the same DisableRegistrationAliasing posture: both registrations
+		// are string-named and must not resolve to a wrong binding.
+		sessionSchemaResolver := func(ctx context.Context, kid string) (string, error) {
+			if deps.AvailabilityScopeResolver == nil {
+				return "", fmt.Errorf("live session: scope resolver not configured")
+			}
+			scope, err := deps.AvailabilityScopeResolver(ctx, kid)
+			if err != nil {
+				return "", fmt.Errorf("live session: resolve tenant scope: %w", err)
+			}
+			return scope.SchemaName, nil
+		}
+		grace, graceErr := session.GraceFromEnv()
+		if graceErr != nil {
+			// The product value is TBD; zero means immediate teardown. A
+			// malformed value is never replaced with an invented literal.
+			grace = 0
+			log.Warn("server: live session grace period product value unavailable; using immediate teardown",
+				zap.Error(graceErr))
+		}
+		liveSessionSvc := session.NewLiveSessionService(
+			session.NewBunSessionStore(bunDBHandle, sessionSchemaResolver),
+			session.NewBunBookingReader(bunDBHandle, sessionSchemaResolver, func() time.Duration { return grace }),
+			// The payment lane owns money movement. Its exported trigger
+			// port is plugged here when wired; until then every money
+			// branch fails closed rather than moving funds without it.
+			nil,
+			&session.LogEventSink{EmitFunc: func(_ context.Context, event session.SessionEvent) error {
+				log.Info("server: live.session lifecycle trigger",
+					zap.String("kind", event.Kind), zap.String("tenant", event.TenantScope),
+					zap.String("session", event.SessionID), zap.String("booking", event.BookingID))
+				return nil
+			}},
+			session.WithLiveSessionConfig(session.LiveSessionConfig{GracePeriod: grace}),
+		)
+		liveSessionWorker = worker.New(
+			deps.WorkflowClient, session.WorkflowTypeLiveSession,
+			worker.Options{DisableRegistrationAliasing: true},
+		)
+		session.RegisterLiveSessionWorker(liveSessionWorker, liveSessionSvc)
+		go func() {
+			if wErr := liveSessionWorker.Run(nil); wErr != nil {
+				log.Error("live session Temporal worker stopped", zap.Error(wErr))
 			}
 		}()
 
@@ -2064,6 +2116,10 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// DB pool it may still be draining work against.
 	if bookingWorker != nil {
 		bookingWorker.Stop()
+	}
+	// TKT-207z: stop the live-session worker before the DB pool closes.
+	if liveSessionWorker != nil {
+		liveSessionWorker.Stop()
 	}
 	// TKT-368a: same for the onboarding worker (separate namespace client).
 	if onboardingWorker != nil {
