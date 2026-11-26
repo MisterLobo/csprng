@@ -3,7 +3,7 @@
 # ADR-052 — Live-session trigger chain: confirmed-booking outbox → JetStream consumer → async job → `LiveSessionWorkflow`; Temporal is prod hardening
 
 - **Status:** reviewed
-**Family:** ADR-022 / ADR-051 — sibling in the live-session control-plane domain; ADR-052 extends the RTC control-plane boundary (ADR-022a/b/c) and the workflow ownership line (ADR-051) without superseding either.
+- **Family:** ADR-022 / ADR-051 — sibling in the live-session control-plane domain; ADR-052 extends the RTC control-plane boundary (ADR-022a/b/c) and the workflow ownership line (ADR-051) without superseding either.
 - **Tags:** security, backend, database — max 3, most-specific first
 - **Date:** 2026-11-26
 - **Linked ticket:** `docs/tickets/TKT-207z-live-session-workflow.md` (this ADR must be `accepted` before that ticket, or an outbox/consumer slice cut from it, implements the chain below)
