@@ -198,6 +198,67 @@ node scripts/gate-ticket-required-sections.mjs
       EXIT: 0  TOTALS REGRESSION=0 — all post-rule tickets have required sections; zero findings naming TKT-404b.
 ```
 
+### Delivery-time bars (2026-11-26)
+
+The frozen mockup artifact `docs/design/passkey-auth-mockups.md` was delivered by
+`ui-ux-design` under the user's "begin 404b" dispatch ruling. All 19 pass bars below were
+re-executed verbatim from `## Acceptance criteria` at delivery time; the commands are
+copied byte-for-byte and each exit was captured from the executed process. AC1–AC12 are
+now GREEN because the artifact exists and carries every literal; AC13/AC14 stay RED
+because the `security` no-enumeration verdict and the `frontend-lead` artifact acceptance
+are reviewer-owned and have not been filed — RED is correct at delivery, not a defect.
+AC15–AC19 remain GREEN. No AC box is ticked here: boxes are close bars and stay unticked
+until close. No runtime suite or venue applies to a design-only artifact, and no service
+was started.
+
+```
+AC1   CMD: test -f docs/design/passkey-auth-mockups.md
+      EXIT: 0  OUT: (empty)                         → GREEN (artifact present)
+AC2   CMD: grep -Fq 'PRF-salt probe' docs/design/passkey-auth-mockups.md && grep -Fq 'non-blocking' docs/design/passkey-auth-mockups.md
+      EXIT: 0  OUT: (empty)                         → GREEN
+AC3   CMD: grep -Fq 'render identically' docs/design/passkey-auth-mockups.md
+      EXIT: 0  OUT: (empty)                         → GREEN
+AC4   CMD: grep -Fq 'no rejection, no demotion, no lesser-account state' docs/design/passkey-auth-mockups.md
+      EXIT: 0  OUT: (empty)                         → GREEN
+AC5   CMD: grep -Fq 'probe failure surfaces only the generic error' docs/design/passkey-auth-mockups.md
+      EXIT: 0  OUT: (empty)                         → GREEN
+AC6   CMD: grep -Fq 'passkey-first' docs/design/passkey-auth-mockups.md
+      EXIT: 0  OUT: (empty)                         → GREEN
+AC7   CMD: grep -Fq 'OPAQUE unlock' docs/design/passkey-auth-mockups.md
+      EXIT: 0  OUT: (empty)                         → GREEN
+AC8   CMD: grep -Fq 'no visible standing change' docs/design/passkey-auth-mockups.md
+      EXIT: 0  OUT: (empty)                         → GREEN
+AC9   CMD: grep -Fq 'No TOTP, no email OTP, no SMS, no push approval' docs/design/passkey-auth-mockups.md
+      EXIT: 0  OUT: (empty)                         → GREEN
+AC10  CMD: test "$(grep -oiE 'loading|generic error|success' docs/design/passkey-auth-mockups.md | tr '[:upper:]' '[:lower:]' | sort -u | wc -l)" -eq 3
+      EXIT: 0  OUT: (empty)                         → GREEN (unique states: generic error, loading, success)
+AC11  CMD: grep -Fq 'no-capability-signal invariant' docs/design/passkey-auth-mockups.md
+      EXIT: 0  OUT: (empty)                         → GREEN
+AC12  CMD: test "$(grep -oiE 'attestation expectations|UV posture values|fallback and linking' docs/design/passkey-auth-mockups.md | tr '[:upper:]' '[:lower:]' | sort -u | wc -l)" -eq 3
+      EXIT: 0  OUT: (empty)                         → GREEN (unique values: attestation expectations, fallback and linking, uv posture values)
+AC13  CMD: awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| security \|.*ACCEPT' && awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qi 'no-enumeration'
+      EXIT: 1  OUT: (empty)                         → RED (security verdict not yet filed; correct at delivery)
+AC14  CMD: awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| frontend-lead \|.*ACCEPT' && awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qi 'frozen mockups'
+      EXIT: 1  OUT: (empty)                         → RED (frontend-lead acceptance not yet filed; correct at delivery)
+AC15  CMD: ! grep -q '^## Subtickets' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md
+      EXIT: 0  OUT: (empty)                         → GREEN
+AC16  CMD: test "$(grep -cE '^\| apps/' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md)" -eq 0
+      EXIT: 0  OUT: (empty)                         → GREEN
+AC17  CMD: test "$(grep -oE 'TKT-404[a-g]' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | sort -u | wc -l)" -eq 7
+      EXIT: 0  OUT: (empty)                         → GREEN
+AC18  CMD: grep -Fq 'ADR-017a-passkey-prf-salt-policy.md' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md
+      EXIT: 0  OUT: (empty)                         → GREEN
+AC19  CMD: rg '^- \*\*Status:\*\* open\b' docs/tickets/TKT-404-adr017a-passkey-prf-salt-family.md
+      EXIT: 0  OUT: - **Status:** open              → GREEN (parent still open; box unticked)
+```
+
+Literal spot-check (all 13 exact strings, `grep -Fq`): `PRF-salt probe`, `non-blocking`,
+`render identically`, `no rejection, no demotion, no lesser-account state`,
+`probe failure surfaces only the generic error`, `passkey-first`, `OPAQUE unlock`,
+`no visible standing change`, `No TOTP, no email OTP, no SMS, no push approval`,
+`loading`, `generic error`, `success`, `no-capability-signal invariant` — all present;
+AC10 and AC12 unique-count bars both exit 0 (3 of 3 each).
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
