@@ -204,12 +204,12 @@ Each row is filled with the executed command and its observed output at the stag
 | `apps/core/internal/server/server.go` (reopened slice) | Stop feeding `journeySvc.Payment`/`journeySvc.ConsumerCustomers` to the consumer handler; document absent tenant carrier | `3b1142bd` |
 | `apps/core/internal/server/consumer_payment_tenant_ports_test.go` (new) | Tenant-vs-platform routing proof, fail-closed cases, fake-mode parity | `3b1142bd` |
 | `apps/core/internal/server/consumer_payment_grpc_test.go`, `consumer_payment_anchor_test.go`, `consumer_payment_idempotency_test.go`, `critical_path_logging_test.go` (reopened slice) | Existing hermetic fixtures adapted to the resolver seam | `3b1142bd` |
-| `apps/core/internal/server/consumer_payment_tenant_resolver.go` (new) | Real production tenant-payment resolver: shared lookup → per-call unwrap → one receipt → one tenant account hop → two thin ports | pending |
-| `apps/core/internal/server/consumer_payment_prod_resolver_test.go` (new) | Hermetic proof of the production resolver path: tenant account ref, tenant key path, byte-exact kid receipt, wipe, fail-closed atoms | pending |
-| `apps/core/internal/marketkey/lookup.go` (new) | Shared wrapped-key lookup extracted from the mint carrier; one grammar and refusal discipline | pending |
-| `apps/core/cmd/core/market_lookup.go` | Delegate to the shared `marketkey` lookup (mint behavior unchanged) | pending |
-| `apps/core/internal/payments/account.go`, `stripe_adapter.go` | Explicit `APIOnly` hop so API-only tenant ports need no fabricated webhook secret | pending |
-| `apps/core/internal/audit/tenant_unwrap.go` | Export scope/policy literals; add the closed `consumer-payment` unwrap tag | pending |
+| `apps/core/internal/server/consumer_payment_tenant_resolver.go` (new) | Real production tenant-payment resolver: shared lookup → per-call unwrap → one receipt → one tenant account hop → two thin ports | `fbf4c987` |
+| `apps/core/internal/server/consumer_payment_prod_resolver_test.go` (new) | Hermetic proof of the production resolver path: tenant account ref, tenant key path, byte-exact kid receipt, wipe, fail-closed atoms | `fbf4c987` |
+| `apps/core/internal/marketkey/lookup.go` (new) | Shared wrapped-key lookup extracted from the mint carrier; one grammar and refusal discipline | `fbf4c987` |
+| `apps/core/cmd/core/market_lookup.go` | Delegate to the shared `marketkey` lookup (mint behavior unchanged) | `fbf4c987` |
+| `apps/core/internal/payments/account.go`, `stripe_adapter.go` | Explicit `APIOnly` hop so API-only tenant ports need no fabricated webhook secret | `fbf4c987` |
+| `apps/core/internal/audit/tenant_unwrap.go` | Export scope/policy literals; add the closed `consumer-payment` unwrap tag | `fbf4c987` |
 
 ## Risks / open questions
 
