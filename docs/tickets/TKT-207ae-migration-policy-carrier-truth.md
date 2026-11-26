@@ -188,6 +188,7 @@ git diff -- docs/architecture/migration-policy.md → exactly four hunks: Stage 
 | `docs/tickets/TKT-207ae-migration-policy-carrier-truth.md` | 2026-11-27 | (pending) |
 | `docs/tickets/README.md` (index row) | 2026-11-27 | (pending) |
 | `docs/architecture/migration-policy.md` (implementation) | (pending) | (pending) |
+| `docs/architecture/migration-policy.md` (implementation, landing SHA by addition) | 2026-11-27 | `99a562f61c3f833c000ef734f3f6cfc2bbefca03` — `docs: correct migration-policy carrier claim` |
 
 ## Risks / open questions
 
