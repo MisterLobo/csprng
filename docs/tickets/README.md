@@ -392,7 +392,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-207w](TKT-207w-tenant-room-room-map-key.md) | Signal's room map keyed by `(tenant, room_id)` — tenant-blind room → Router path + TURN revocation record, no first-joiner rule | feature | backend, security | done | P3 |
 | [TKT-207x](TKT-207x-gateway-mint-route.md) | Gateway mint route + one new `CoreAuthGrpcBackend` method (opaque bearer forward, no local verify) | feature | backend, security | done | P3 |
 | [TKT-207y](TKT-207y-app-join-ticket-route.md) | App-side route: browser → web app API route → gateway (cookie→bearer bridge + hop's own CSRF boundary) | feature | frontend, security | done | P3 |
-| [TKT-207z](TKT-207z-live-session-workflow.md) | Temporal LiveSessionWorkflow — session lifecycle as the sessions-table writer | feature | backend, workflow, booking | open | P3 |
+| [TKT-207z](TKT-207z-live-session-workflow.md) | Temporal LiveSessionWorkflow — session lifecycle as the sessions-table writer | feature | backend, workflow, booking | done | P3 |
 | [TKT-207aa](TKT-207aa-tenant-session-outbox-carrier.md) | Tenant booking-confirmed outbox carrier — same-transaction emit keyed by `booking_id` | feature | database, backend, booking | done | P3 |
 | [TKT-207ab](TKT-207ab-live-session-trigger-consumer.md) | Live-session trigger relay/consumer — tenant context, durable job, one `session_id`, workflow start | feature | backend, security, booking | done | P3 |
 | [TKT-207ac](TKT-207ac-booking-session-reconciliation.md) | Booking session reconciliation — cancel ends, reschedule re-arms, no stale money write | feature | backend, booking | draft | P3 |
