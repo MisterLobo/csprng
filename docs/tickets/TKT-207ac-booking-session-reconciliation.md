@@ -76,6 +76,9 @@ The outbox row's event vocabulary is pinned by TKT-207aa: `BookingConfirmed` for
 - **Money boundary** — no-show/refund edges in `saga.go` fire only from a fresh re-read; cancellation itself owns its refund through the existing cancel path. This ticket never introduces a second refund writer.
 - **Determinism** — the workflow body reads only `workflow.Now()` / the injected clock seam; no `time.Now()`/`time.Sleep()` in production paths, mirroring `saga.go`'s clock pattern.
 - **Boundary** — consumed-interface splits are in the Scope boundary table; no contract decision is left to the implementer.
+- **PASS-1 fix set — cancellation status seam (by addition; every bullet above stands byte-identically).** `end_reason=cancelled` has no production path at HEAD: `BookingSnapshot` (`apps/core/internal/session/service.go:71-93`) exposes no status field, and `endAndSettle` (`apps/core/internal/session/workflow.go:331`) is called only with `EndReasonCompleted`/`EndReasonNoShow`/`EndReasonTimeout` (`:483`, `:521`, `:543`, `:568`). The implementer therefore adds `Status booking.Status` to `BookingSnapshot`, sourced by `BunBookingReader.LoadBooking` (`apps/core/internal/session/adapters.go:239,260`) from the authoritative tenant row; `LoadSessionState` (`apps/core/internal/session/service.go:516`) re-reads at fire time; when `Status == booking.StatusCancelled` (symbols verified at `apps/core/internal/booking/status.go:17,27`), the workflow ends via `endAndSettle(EndReasonCancelled, …)` (`EndReasonCancelled` exists at `apps/core/internal/session/service.go:32`) with timers canceled and no re-arm. This supersedes by addition the false "sibling delivery already landed" claim in the Decision log row `Replace the five ## Files touched placeholder rows with the real sibling-delivery SHAs, naming the actual files that carried the reconciliation outcome`; that row and the original `## Files touched` rows stay byte-identical. AC13/AC14 are the operative bars.
+- **PASS-1 fix set — consumer-side cancel trigger (by addition).** At HEAD `processLiveSessionMessage` (`apps/core/internal/server/live_session_trigger.go:401-405`) drops every event other than `liveSessionEventType` with a bare `return nil`, so `booking.EventBookingCancelled` produces no workflow signal. This ticket's own consumer-side edit (not TKT-207ab's) makes the outbox row with `event_type == booking.EventBookingCancelled` produce `SessionEnded` into the workflow; no fourth signal is added (ADR-051 D6 closed set, ADR-052 D3). The relay/job carrier and the workflow's signal definitions stay as landed (TKT-207aa/TKT-207ab/TKT-207z). AC15/AC16 are the operative bars.
+- **PASS-1 fix set — ABA / Deferred 7 record (by addition).** The interim fail-closed rule is **no end/refund from a stale observation**; the durable generation counter is ADR-052 Deferred 7, owner **database-lead** (ADR-052 Deferred row 7: trigger "money-bearing no-show implementation", repayment "Go-first migration + new AC"). This names the deferred owner for AC12 without implementing a column or changing the original decision row.
 
 ## Prerequisites
 
@@ -105,6 +108,7 @@ The outbox row's event vocabulary is pinned by TKT-207aa: `BookingConfirmed` for
 | 2026-11-27 | By addition: ADR-052 is `accepted` (user ruling 2026-11-27); this ticket's header was stale at `reviewed`/HOLD at cut | The user accepted ADR-052 with the verbatim message "ok accept ADR then begin 207ae/aa/ab/z in sequence"; the architect recorded it at commits `03b62a9a` (ADR status + decision row) and `70d7e7bb` (session record). TKT-207ae recorded the same discharge first at `ddcc8c66`; this row follows that precedent for the remaining family children. A reviewer reading the stale `reviewed`/HOLD gate state would return a STALE pre-flight finding and block promotion, so the header clause and a by-addition Prerequisites note are corrected now while the original cut-time text and all prior rows stay byte-identical. Status stays `draft`; no AC is ticked and this cutter lane runs no pre-flight, promotion or dispatch. | Rewrite the stale header/bullet in place — rejected: append-only discipline, and a rewrite destroys the landed cut-time text the pre-flight lanes grade; ignore the stale line — rejected: a reviewer would read a false gate state, the 207ae pass-1 STALE blocker; promote before pre-flight — rejected: promotion needs both read-only lanes ACCEPT at one HEAD, and dispatch remains the user's explicit ruling. |
 | 2026-11-27 | Replace the five `## Files touched` placeholder rows with the real sibling-delivery SHAs, naming the actual files that carried the reconciliation outcome | The user reported the placeholder rows were incomplete. This draft ticket has no implementation under its own footer; its scope landed under TKT-207aa (`4b458b363` — outbox emit with `EventBookingCancelled` and latest-event upsert) and TKT-207z (`9085418b5`/`f6628cba5` — `SessionEnded` handling, reschedule re-arm, no stale money). The ticket and README rows cite their real cut SHAs. No status flip, AC tick, or prior row rewrite. | Keeping placeholders (rejected: the user asked for real landings); claiming an implementation this ticket never dispatched (rejected: false attribution); closing the ticket without a close bar (rejected: no QA verdict exists under this footer). |
 | 2026-11-27 | By addition: the `## Risks` line saying ADR-052 is on user HOLD is discharged; the original line stays byte-identical | The user accepted ADR-052 on 2026-11-27 with the verbatim message "ok accept ADR then begin 207ae/aa/ab/z in sequence". The architect recorded it in the ADR and index at `03b62a9a`/`70d7e7bb`; the ADR is `accepted` and its H2 gates are discharged in sibling tickets. The header already carries this; the Risks line was missed at cut. No AC, status or prior row changed. | Leaving the false risk line (rejected: a pre-flight reader would see a discharged gate as live); rewriting it in place (rejected: append-only decision discipline). |
+| 2026-11-27 | PASS-1 fix set: append AC6–AC16 and by-addition corrections after both read-only lanes returned HOLD (technical database-lead C, lifecycle database-qa C+) | Both lanes found the same vacuous-green defect: AC1–AC4 run `go test ./internal/booking -run '^TestX$'`, which exits 0 with `[no tests to run]`, while the behaviors live in `apps/core/internal/session`; AC1/3/5 are compound. `end_reason=cancelled` has no production path at HEAD and the consumer drops `EventBookingCancelled`, so the sibling-delivery claim is false. The fix is addition-only: AC6–AC16 are single-outcome guarded bars naming implementer-created tests that express each outcome separately; the status seam and consumer-side carrier are pinned as implementation details; false file/SHA pins are corrected by new `## Files touched` rows. Every original AC, decision row, section and the false pins stay byte-identical; this cutter lane runs no pre-flight, promotion or dispatch, and ACs stay unticked. | Rewrite AC1–AC5 in place — rejected: append-only discipline and the TKT-155g tick rule require landed text and boxes to stand verbatim; claim sibling delivery for an unlanded behavior — rejected: both lanes graded C because no production path sets `end_reason=cancelled` and the consumer drops the cancel event; promote/flip `draft → open` without re-flight — rejected: promotion needs both halves ACCEPT at one HEAD after the fix, and dispatch remains the user's explicit ruling. |
 
 ## Acceptance criteria
 
@@ -113,6 +117,19 @@ The outbox row's event vocabulary is pinned by TKT-207aa: `BookingConfirmed` for
 - [ ] **AC3 — Stale observation writes no end and no refund (R3).** Pass bar: `cd apps/core && go test ./internal/booking -run '^TestReconciliationNoStaleMoneyWrite$' -count=1 -v` → exit 0, `--- PASS: TestReconciliationNoStaleMoneyWrite` in output (hermetic: cancelled/superseded re-read suppresses both writes).
 - [ ] **AC4 — Latest outbox event wins on one row (R4).** Pass bar: `cd apps/core && go test ./internal/booking -run '^TestOutboxLatestEventWins$' -count=1 -v` → exit 0, `--- PASS: TestOutboxLatestEventWins` in output (hermetic: confirm → cancel → reschedule leaves one `booking_id` row with the last event/payload).
 - [ ] **AC5 — ABA `verify` and Deferred 7 are recorded in this ticket (R5).** Pass bar: `test -s docs/tickets/TKT-207ac-booking-session-reconciliation.md && grep -Fq 'Deferred 7' docs/tickets/TKT-207ac-booking-session-reconciliation.md && echo OK` → exit 0, output `OK` (`test -s` guards against a vacuous green on a missing file).
+- [ ] **AC6 — Cancellation ends the row and cancels timers in the session package (R1; operative replacement for AC1).** Pass bar: `cd apps/core && out=$(go test ./internal/session -run '^TestSessionCancelledEndsRowAndCancelsTimers$' -count=1 -v 2>&1) && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestSessionCancelledEndsRowAndCancelsTimers' && echo OK` → exit 0, output `OK`. Single outcome; the implementer creates the named test, which asserts the ended row and timer cancellation in `apps/core/internal/session`; the no-re-arm outcome is isolated by AC10.
+- [ ] **AC7 — Reschedule re-arms from the re-read slot in the session package (R2; operative replacement for AC2).** Pass bar: `cd apps/core && out=$(go test ./internal/session -run '^TestSessionRescheduleReArmsFromReReadSlot$' -count=1 -v 2>&1) && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestSessionRescheduleReArmsFromReReadSlot' && echo OK` → exit 0, output `OK`. Single outcome; the named test asserts that a changed authoritative slot re-arms the timers with no new signal.
+- [ ] **AC8 — No stale money write in the session package (R3; operative replacement for AC3).** Pass bar: `cd apps/core && out=$(go test ./internal/session -run '^TestReconciliationNoStaleMoneyWrite$' -count=1 -v 2>&1) && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestReconciliationNoStaleMoneyWrite' && echo OK` → exit 0, output `OK`. Single outcome; the named test asserts that a stale re-read suppresses the end write; the refund half is isolated by AC11.
+- [ ] **AC9 — Latest outbox event wins on one row in the session package (R4; operative replacement for AC4).** Pass bar: `cd apps/core && out=$(go test ./internal/session -run '^TestOutboxLatestEventWinsOnOneRow$' -count=1 -v 2>&1) && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestOutboxLatestEventWinsOnOneRow' && echo OK` → exit 0, output `OK`. Single outcome; the named test asserts one `booking_id` row retaining the last event/payload after confirm → cancel → reschedule.
+- [ ] **AC10 — No re-arm after cancellation (R1; compound half of AC1).** Pass bar: `cd apps/core && out=$(go test ./internal/session -run '^TestSessionCancelledNeverReArms$' -count=1 -v 2>&1) && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestSessionCancelledNeverReArms' && echo OK` → exit 0, output `OK`. Single outcome; cancellation never re-arms a timer.
+- [ ] **AC11 — Refund never fires on a stale observation (R3; compound half of AC3).** Pass bar: `cd apps/core && out=$(go test ./internal/session -run '^TestReconciliationNoRefundOnStale$' -count=1 -v 2>&1) && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestReconciliationNoRefundOnStale' && echo OK` → exit 0, output `OK`. Single outcome; no refund write follows a stale re-read.
+- [ ] **AC12 — ABA interim rule and Deferred 7 owner are both recorded in this ticket (R5; compound half of AC5).** Pass bar: `test -s docs/tickets/TKT-207ac-booking-session-reconciliation.md && grep -Fq 'no end/refund from a stale observation' docs/tickets/TKT-207ac-booking-session-reconciliation.md && grep -Fq 'Deferred 7, owner **database-lead**' docs/tickets/TKT-207ac-booking-session-reconciliation.md && echo OK` → exit 0, output `OK`. Single outcome; `test -s` fails closed on a missing file, and the two greps check the interim rule and the named deferred owner together.
+- [ ] **AC13 — Cancellation uses the authoritative status seam (R1; deliverable source bar for the Implementation-details pin).** Pass bar: `cd apps/core && grep -Fq 'Status booking.Status' internal/session/service.go && grep -Fq 'booking.StatusCancelled' internal/session/service.go && grep -Fq 'endAndSettle(EndReasonCancelled' internal/session/workflow.go && echo OK` → exit 0, output `OK`. Single outcome; the field, the re-read branch and the end call are all required (no fourth signal).
+- [ ] **AC14 — Cancellation end reason is `cancelled` (R1; companion to AC13).** Pass bar: `cd apps/core && out=$(go test ./internal/session -run '^TestSessionCancelledUsesEndReasonCancelled$' -count=1 -v 2>&1) && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestSessionCancelledUsesEndReasonCancelled' && echo OK` → exit 0, output `OK`. Single outcome; the named test asserts `EndReasonCancelled` on the ended row.
+- [ ] **AC15 — The outbox cancel event is carried into the workflow by this ticket's consumer edit (R1; ADR-051 D6 closed set).** Pass bar: `cd apps/core && grep -Fq 'EventBookingCancelled' internal/server/live_session_trigger.go && grep -Fq 'SessionEnded' internal/server/live_session_trigger.go && echo OK` → exit 0, output `OK`. Single outcome; the cancel observation produces the existing `SessionEnded` signal, never a fourth signal type, and the relay/job carrier stays as landed.
+- [ ] **AC16 — Canceled outbox signals session end (R1; companion to AC15).** Pass bar: `cd apps/core && out=$(go test ./internal/session -run '^TestCancelledOutboxSignalsSessionEnded$' -count=1 -v 2>&1) && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestCancelledOutboxSignalsSessionEnded' && echo OK` → exit 0, output `OK`. Single outcome; the named test drives `EventBookingCancelled` through the consumer to `SessionEnded`.
+
+**Supersession by addition (PASS-1 fix set, 2026-11-27).** AC1–AC4 are SUPERSEDED at the close bar by AC6–AC9 under the TKT-155g tick rule: AC1 → AC6 + AC10, AC2 → AC7, AC3 → AC8 + AC11, AC4 → AC9, and AC5 → AC12. The original AC1–AC5 text and unchecked boxes stay byte-identical and are not re-run as operative gates; AC6–AC16 are the operative bars. All named tests are implementer-created outcomes in `apps/core/internal/session`; every guarded bar fails closed when the named test or source symbol is absent.
 
 ## AC waivers
 
@@ -132,6 +149,58 @@ grep -n 'slot_start\|slot_end' apps/core/internal/booking/booking_grpc.go → hi
 
 Implementation runs the five AC bars above and pastes their outputs here; QA rows are filed under `## Audit`.
 
+**PASS-1 fix-set verification (executed at HEAD `d3d60db8bbb6fd7125bd08077923111edc0ff004`, 2026-11-27, read-only before this edit unless marked "after addition"):**
+
+```
+cd apps/core && ls -d internal/session                       -> internal/session (package exists)
+for each of the 8 new test names: grep -Fqr "func <name>(" internal/session -> ABSENT
+grep -Fn 'emitBookingCancelled' apps/core/internal/booking/*.go -> no hit (symbol absent)
+find apps/core -name booking_grpc.go                          -> apps/core/internal/server/booking_grpc.go
+test -e apps/core/internal/booking/booking_grpc.go            -> NO
+grep -Fn 'EventBookingCancelled' apps/core/internal/booking/saga.go -> :81 (declaration)
+grep -Fn 'EventBookingCancelled' apps/core/internal/booking/service.go -> :682 (transitionEventName mapping)
+grep -Fn 'StatusCancelled' apps/core/internal/booking/status.go -> :27 (type Status at :17)
+grep -Fn 'EndReasonCancelled' apps/core/internal/session/service.go -> :32
+grep -Fn 'endAndSettle' apps/core/internal/session/workflow.go -> :331 (calls :483/:521/:543/:568)
+git show --stat 9085418b5 -> server.go + 7 internal/session/* files; NO cancel.go
+git show --stat f6628cba5 -> docs/sessions/2026-11-27.md + docs/tickets/TKT-207z-...md only
+```
+
+Old vacuous bars, executed at HEAD (expected false green, which is the defect both lanes found):
+
+```
+cd apps/core && go test ./internal/booking -run '^TestSessionCancelledReconciliation$' -count=1 -v
+  -> testing: warning: no tests to run / ok ... [no tests to run]   exit 0
+cd apps/core && go test ./internal/booking -run '^TestReconciliationNoStaleMoneyWrite$' -count=1 -v
+  -> testing: warning: no tests to run / ok ... [no tests to run]   exit 0
+```
+
+RED at HEAD for every new deliverable bar (guarded, single-outcome; `echo OK` never runs):
+
+```
+AC6  TestSessionCancelledEndsRowAndCancelsTimers        -> no tests to run; exit 1
+AC7  TestSessionRescheduleReArmsFromReReadSlot          -> no tests to run; exit 1
+AC8  TestReconciliationNoStaleMoneyWrite                -> no tests to run; exit 1
+AC9  TestOutboxLatestEventWinsOnOneRow                  -> no tests to run; exit 1
+AC10 TestSessionCancelledNeverReArms                    -> no tests to run; exit 1
+AC11 TestReconciliationNoRefundOnStale                  -> no tests to run; exit 1
+AC13 source-pin bar (Status field + endAndSettle call)  -> exit 1 (symbols absent)
+AC14 TestSessionCancelledUsesEndReasonCancelled         -> no tests to run; exit 1
+AC15 source-pin bar (cancel event -> SessionEnded)      -> exit 1 (symbols absent)
+AC16 TestCancelledOutboxSignalsSessionEnded             -> no tests to run; exit 1
+```
+
+GREEN doc-state bars (after addition, ticket file only):
+
+```
+AC5  -> OK, exit 0
+AC12 -> OK, exit 0 (interim rule and "Deferred 7, owner **database-lead**" both present)
+```
+
+Two further verified corrections recorded by addition: the fix brief's `service.go:660` pin resolves at this HEAD to `service.go:682` for the mapping (the constant is declared at `saga.go:81`), and `9085418b5` carries **7** `internal/session/*` files, not eight. No original line is rewritten to apply either correction.
+
+Gate results for this addition-only slice (all read-only): `node scripts/gate-doc-integrity.mjs --quiet` → `REGRESSION=0`, `VERDICT: PASS`; `node scripts/gate-ticket-uniqueness.mjs` → `PASS` (690 files, 397 numeric IDs, 0 duplicates); `node scripts/gate-ticket-index-order.mjs --quiet` → `VIOLATIONS=0`, `PASS`; `node scripts/gate-ticket-scope-clarity.mjs --staged --quiet` → `REGRESSION=0`, `PASS`; `node scripts/gate-session-stamp-order.mjs` → 2799 stamps, 0 violations, `PASS`; `node scripts/gate-session-stamp-future.mjs --quiet` → `AHEAD=0`, `PASS`; `node scripts/gate-adr-review-integrity.mjs --staged` → `REGRESSION=0`, `PASS`. **Foreign red disclosed, not owned:** the corpus-wide (non-staged) scope-clarity run reports `REGRESSION=1` for `TKT-353` (missing `## Implementation details`) and a pre-rule disclosure for `TKT-135`; both are other lanes' tickets, untouched by this slice, and neither appears in the staged gate.
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -147,6 +216,14 @@ Implementation runs the five AC bars above and pastes their outputs here; QA row
 | `apps/core/internal/booking/confirmed_outbox.go` (implementation, sibling delivery) | 2026-11-27 | `4b458b363` (TKT-207aa) |
 | `apps/core/internal/booking/cancel.go` (no TKT-207ac edit; cancel reuses the closed signal set) | 2026-11-27 | `9085418b5` (TKT-207z, `SessionEnded` handling) |
 | `apps/core/internal/session/` workflow handlers (implementation, sibling delivery) | 2026-11-27 | `9085418b5`, `f6628cba5` (TKT-207z) |
+| `apps/core/internal/server/booking_grpc.go` (verified location of the `slot_start`/`slot_end` pin; the original `internal/booking/booking_grpc.go` pin is false and superseded by addition; no edit by this ticket) | 2026-11-27 | PASS-1 fix-set verification note (TKT-207ac; no source commit) |
+| `apps/core/internal/booking/saga.go` (declares `booking.EventBookingCancelled` at `:81`; no edit by this ticket) | 2026-11-27 | PASS-1 fix-set verification note (TKT-207ac; no source commit) |
+| `apps/core/internal/booking/service.go` (`transitionEventName` maps `StatusCancelled` to `EventBookingCancelled` at `:682`; `emitBookingCancelled` is absent; no edit by this ticket) | 2026-11-27 | PASS-1 fix-set verification note (TKT-207ac; no source commit) |
+| `apps/core/internal/server/server.go` + 7 `apps/core/internal/session/*` files (verified full file set of `9085418b5`; supersedes the false `cancel.go` pin; no edit by this ticket) | 2026-11-27 | `9085418b5` (TKT-207z, verification only) |
+| `docs/sessions/2026-11-27.md` + `docs/tickets/TKT-207z-live-session-workflow.md` (verified full file set of `f6628cba5` — docs-only evidence, supersedes the false implementation-attribution claim; no edit by this ticket) | 2026-11-27 | `f6628cba5` (TKT-207z, verification only) |
+| `docs/tickets/TKT-207ac-booking-session-reconciliation.md` (PASS-1 fix set: AC6–AC16, implementation pins, decision row, verification and these by-addition corrections) | 2026-11-27 | this commit (`Refs: TKT-207ac`) |
+
+**Files-touched corrections by addition.** The three original rows carrying `internal/booking/booking_grpc.go`, `emitBookingCancelled`/`cancel.go` under `9085418b5`, and `f6628cba5` as implementation are explicitly SUPERSEDED by the new rows above; their bytes, the earlier decision row and all other original section text stay byte-identical. No code file is edited or attributed by this cutter lane.
 
 ## Risks / open questions
 
