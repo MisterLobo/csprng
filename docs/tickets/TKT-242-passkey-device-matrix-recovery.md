@@ -113,7 +113,7 @@ node scripts/gate-ticket-required-sections.mjs
 | — | project-manager | Ticket gate: `node scripts/gate-ticket-required-sections.mjs` | pending |
 | — | devops-qa | Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs` | pending |
 | — | team lead | Close verdict | pending |
-| 2026-11-26 | devops-qa | Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs` | exit 0; TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1; VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified. <all five AC bars exit 0; other gate exits; zero findings naming TKT-242; no L8 row owed, doc-only class; ACs stay unticked and Status stays open for the lead close> |
+| 2026-11-26 | devops-qa | Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs` | exit 0; TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1; VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified. AC1–AC5 re-run exit 0 (four artefacts in 99c4b780d and a51de28b6, both Refs: TKT-242); gate-ticket-uniqueness exit 0 (683 files / 397 IDs / 0 duplicates), gate-ticket-required-sections exit 0 REGRESSION=0, gate-done-ac-ticked exit 0 REGRESSION=0, gate-audit-placeholder exit 0 REGRESSION=0, session stamp order/future exit 0; zero findings naming TKT-242; no L8 code-review row owed (ticket created 2026-10-07, pre-2026-10-26, documentation/evidence-only class pinned at b3c07faf2); AC1–AC5 stay unticked and Status stays open for the lead close. |
 
 ## Risks / open questions
 
