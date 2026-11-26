@@ -50,15 +50,17 @@ type recordedActivity struct {
 }
 
 type harness struct {
-	env         *testsuite.TestWorkflowEnvironment
-	store       *fakeStore
-	bookings    *fakeBookingPort
-	settlement  *fakeSettlement
-	sink        *fakeSink
-	service     *LiveSessionService
-	calls       []recordedActivity
-	timers      []time.Duration
-	createInput []CreateSessionInput
+	env            *testsuite.TestWorkflowEnvironment
+	store          *fakeStore
+	bookings       *fakeBookingPort
+	settlement     *fakeSettlement
+	sink           *fakeSink
+	service        *LiveSessionService
+	calls          []recordedActivity
+	timers         []time.Duration
+	canceledTimers []string
+	timerDurations map[string]time.Duration
+	createInput    []CreateSessionInput
 }
 
 func newHarness(t *testing.T, row BookingSnapshot) *harness {
@@ -66,6 +68,7 @@ func newHarness(t *testing.T, row BookingSnapshot) *harness {
 	h := &harness{
 		store: newFakeStore(true), bookings: &fakeBookingPort{snapshot: row},
 		settlement: &fakeSettlement{}, sink: &fakeSink{},
+		timerDurations: make(map[string]time.Duration),
 	}
 	h.service = NewLiveSessionService(h.store, h.bookings, h.settlement, h.sink,
 		WithLiveSessionClock(func() time.Time { return testStart }),
@@ -86,7 +89,11 @@ func newHarness(t *testing.T, row BookingSnapshot) *harness {
 			}
 		}
 	})
-	h.env.SetOnTimerScheduledListener(func(_ string, d time.Duration) { h.timers = append(h.timers, d) })
+	h.env.SetOnTimerScheduledListener(func(id string, d time.Duration) {
+		h.timers = append(h.timers, d)
+		h.timerDurations[id] = d
+	})
+	h.env.SetOnTimerCanceledListener(func(id string) { h.canceledTimers = append(h.canceledTimers, id) })
 	h.env.SetTestTimeout(48 * time.Hour)
 	return h
 }

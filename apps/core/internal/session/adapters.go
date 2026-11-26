@@ -254,6 +254,7 @@ type bunBookingRow struct {
 	ConsumerID string    `bun:"consumer_id"`
 	SlotStart  time.Time `bun:"slot_start"`
 	SlotEnd    time.Time `bun:"slot_end"`
+	Status     string    `bun:"status"`
 	GraceMin   int32     `bun:"no_show_grace_minutes"`
 }
 
@@ -267,12 +268,19 @@ func (r *BunBookingReader) LoadBooking(ctx context.Context, tenantScope, booking
 	}
 	var row bunBookingRow
 	err = r.db.NewRaw(`SELECT b.id::text AS booking_id, b.provider_id::text, b.consumer_id::text,
-		b.slot_start, b.slot_end, coalesce(p.no_show_grace_minutes, 0) AS no_show_grace_minutes
+		b.slot_start, b.slot_end, b.status, coalesce(p.no_show_grace_minutes, 0) AS no_show_grace_minutes
 		FROM ?.bookings b
 		LEFT JOIN ?.org_booking_policies p
 		  ON p.org_id = (SELECT org_id FROM ?.providers WHERE id = b.provider_id)
 		WHERE b.id = ?::uuid`,
 		bun.Ident(schema), bun.Ident(schema), bun.Ident(schema), bookingID).Scan(ctx, &row)
+	if err != nil {
+		return BookingSnapshot{}, err
+	}
+	// The row holds the lowercase stored form; the domain speaks only the
+	// canonical vocabulary. An unknown stored value fails closed — a status
+	// this package cannot name must never be treated as an ordinary session.
+	status, err := booking.CanonicalStatus(row.Status)
 	if err != nil {
 		return BookingSnapshot{}, err
 	}
@@ -284,6 +292,7 @@ func (r *BunBookingReader) LoadBooking(ctx context.Context, tenantScope, booking
 		TenantScope: tenantScope, BookingID: row.BookingID,
 		ProviderID: row.ProviderID, ConsumerID: row.ConsumerID,
 		SlotStart: row.SlotStart, SlotEnd: row.SlotEnd,
+		Status:      status,
 		GracePeriod: grace,
 	}
 	if row.GraceMin > 0 {

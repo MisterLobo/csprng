@@ -15,6 +15,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/csprng/core/internal/booking"
 )
 
 // GracePeriodEnvName is the EXISTING product-owned parameter name
@@ -76,6 +78,11 @@ type BookingSnapshot struct {
 	SlotStart   time.Time
 	SlotEnd     time.Time
 
+	// Status is the canonical booking state from the authoritative tenant
+	// row. It is the only source for a cancellation end: the workflow's
+	// closed signal set carries no status field (ADR-051 D6, ADR-052 D3).
+	Status booking.Status
+
 	SessionPriceMinor int64
 	BookingFeeMinor   int64
 	Currency          string
@@ -107,6 +114,15 @@ func (b BookingSnapshot) Validate() error {
 	return nil
 }
 
+// Cancelled reports whether the authoritative row is in the cancellation
+// terminal state. A cancelled booking re-uses the closed SessionEnded signal
+// with EndReasonCancelled; it never re-arms a timer (ADR-052 D3). The zero
+// status is deliberately NOT cancelled: a legacy row without status keeps
+// the pre-reconciliation behavior instead of ending a live session.
+func (b BookingSnapshot) Cancelled() bool {
+	return b.Status == booking.StatusCancelled
+}
+
 // SameSlot reports whether two observations describe the same authoritative
 // window. It is the ABA guard: a reschedule between a timer's arming and its
 // firing makes the old observation stale, and a stale observation may end no
@@ -126,6 +142,11 @@ type SessionSnapshot struct {
 	ConsumerID  string
 	Status      string
 	EndReason   string
+
+	// BookingStatus is the canonical booking state from the same
+	// authoritative re-read that supplied the slot below. It is a domain
+	// result, not a sessions column.
+	BookingStatus booking.Status
 
 	LobbyEnteredAt time.Time
 	LiveStartedAt  time.Time
@@ -534,6 +555,7 @@ func (s *LiveSessionService) LoadSessionState(ctx context.Context, in LoadSessio
 		return SessionSnapshot{}, ErrSessionNotFound
 	}
 	row.SlotStart, row.SlotEnd = booking.SlotStart, booking.SlotEnd
+	row.BookingStatus = booking.Status
 	row.BookingChanged = !in.ObservedSlotStart.IsZero() && !booking.SameSlot(BookingSnapshot{
 		SlotStart: in.ObservedSlotStart, SlotEnd: in.ObservedSlotEnd,
 	})
@@ -546,6 +568,13 @@ func (s *LiveSessionService) LoadSessionState(ctx context.Context, in LoadSessio
 	// error that would fail the workflow: the caller sees an empty verified
 	// set and changes nothing.
 	return row, nil
+}
+
+// BookingCancelled reports whether the authoritative re-read behind this
+// state says the booking was cancelled. It is the workflow-facing half of
+// BookingSnapshot.Cancelled: no status is carried in a signal payload.
+func (s SessionSnapshot) BookingCancelled() bool {
+	return s.BookingStatus == booking.StatusCancelled
 }
 
 func appendUnique(ids []string, id string) []string {

@@ -93,3 +93,12 @@ func upsertConfirmedOutbox(ctx context.Context, tx bun.Tx, routingTenant, caller
 	).Exec(ctx)
 	return err
 }
+
+// EmitReconciliationCarrier is the narrow exported half of the landed upsert:
+// it calls upsertConfirmedOutbox with the SERVER-derived tenant and supplies
+// no caller tenant by construction. The reschedule re-emit and the hermetic
+// session reconciliation test use this seam; the SQL and the event vocabulary
+// stay in exactly one place above. No new event constant or second upsert.
+func EmitReconciliationCarrier(ctx context.Context, tx bun.Tx, routingTenant string, rec Record, eventType string, at time.Time) error {
+	return upsertConfirmedOutbox(ctx, tx, routingTenant, "", rec, eventType, at)
+}

@@ -56,6 +56,19 @@ const (
 	SignalSessionEnded  = "SessionEnded"
 )
 
+// ReconciliationSignalForEvent is the outbox-event -> closed-signal seam.
+// The TKT-207aa cancel event is carried into an already-running workflow as
+// the existing SessionEnded signal (ADR-051 D6, ADR-052 D3); no fourth signal
+// type and no new payload field is introduced. The consumer in internal/server
+// calls this helper, and the hermetic session tests drive the same seam.
+// A confirm event is a workflow START, not a signal, so it maps to none.
+func ReconciliationSignalForEvent(eventType string) (string, bool) {
+	if eventType == booking.EventBookingCancelled {
+		return SignalSessionEnded, true
+	}
+	return "", false
+}
+
 // Timer identity suffixes, appended to the workflow ID.
 const (
 	TimerSuffixNoShow  = ":no-show"
@@ -311,6 +324,11 @@ func LiveSessionWorkflow(ctx workflow.Context, input LiveSessionStartInput) (Liv
 		if err := fresh.Validate(); err != nil {
 			return ErrBookingReadUnavailable
 		}
+		if fresh.Cancelled() {
+			// A cancelled booking has no future timer: this is the
+			// fail-closed half of "never re-arm after cancellation".
+			return ErrStaleBookingObservation
+		}
 		if fresh.SlotStart.Equal(bookingRow.SlotStart) && fresh.SlotEnd.Equal(bookingRow.SlotEnd) {
 			return nil
 		}
@@ -412,22 +430,50 @@ func LiveSessionWorkflow(ctx workflow.Context, input LiveSessionStartInput) (Liv
 
 		for _, event := range signals {
 			sig := event.sig
+			// A cancellation carrier has only opaque tenant/booking ids: the
+			// closed payload carries no status and no participant id to add
+			// (ADR-051 D6). Every other signal still needs one participant
+			// id that the authoritative row can verify.
+			cancelCarrier := event.kind == SignalSessionEnded && sig.ParticipantID == ""
 			if sig.TenantScope != input.TenantID || sig.SessionID != input.SessionID ||
-				sig.BookingID != input.BookingID || sig.ParticipantID == "" {
+				sig.BookingID != input.BookingID || sig.ParticipantID == "" && !cancelCarrier {
 				result.IgnoredSignals++
 				logger.Info("ignored a foreign or malformed live session signal", "session_id", input.SessionID)
 				continue
 			}
+			participants := []string{sig.ParticipantID}
+			if cancelCarrier {
+				participants = nil
+			}
 			var state SessionSnapshot
 			err := workflow.ExecuteActivity(actx, ActivityLoadSessionState, LoadSessionStateInput{
-				Start: input, ParticipantIDs: []string{sig.ParticipantID},
+				Start: input, ParticipantIDs: participants,
 				ObservedSlotStart: bookingRow.SlotStart, ObservedSlotEnd: bookingRow.SlotEnd,
 			}).Get(actx, &state)
 			if err != nil {
 				return LiveSessionResult{}, err
 			}
-			// The re-read is the authority. A forged or replayed id that is
-			// not on the authoritative booking row changes NOTHING.
+			// The re-read is the authority for both the participant and the
+			// status. A cancelled booking ends via the existing end signal
+			// with end_reason=cancelled; it cancels every timer and arms
+			// none, and a stale slot cannot trigger a money write.
+			if state.BookingCancelled() {
+				bookingRow.SlotStart, bookingRow.SlotEnd = state.SlotStart, state.SlotEnd
+				done, err := endAndSettle(EndReasonCancelled,
+					mustTimerID(input.TenantID, input.SessionID, TimerSuffixGrace))
+				if err != nil {
+					return LiveSessionResult{}, err
+				}
+				return done, nil
+			}
+			if cancelCarrier {
+				// Without a cancelled authoritative row this is not an
+				// end: the carrier supplies no participant to verify.
+				result.IgnoredSignals++
+				continue
+			}
+			// A forged or replayed id that is not on the authoritative
+			// booking row changes NOTHING.
 			if len(state.VerifiedParticipants) != 1 || state.VerifiedParticipants[0] != sig.ParticipantID {
 				result.IgnoredSignals++
 				logger.Info("ignored an unverified signal participant", "session_id", input.SessionID)
@@ -505,6 +551,14 @@ func LiveSessionWorkflow(ctx workflow.Context, input LiveSessionStartInput) (Liv
 				}).Get(actx, &state); err != nil {
 					return LiveSessionResult{}, err
 				}
+				if state.BookingCancelled() {
+					bookingRow.SlotStart, bookingRow.SlotEnd = state.SlotStart, state.SlotEnd
+					done, err := endAndSettle(EndReasonCancelled, timer.id)
+					if err != nil {
+						return LiveSessionResult{}, err
+					}
+					return done, nil
+				}
 				if state.BookingChanged {
 					if err := reArmFrom(bookingRow.withSlot(state.SlotStart, state.SlotEnd)); err != nil {
 						return LiveSessionResult{}, err
@@ -532,9 +586,28 @@ func LiveSessionWorkflow(ctx workflow.Context, input LiveSessionStartInput) (Liv
 				if err := fresh.Validate(); err != nil {
 					return LiveSessionResult{}, ErrBookingReadUnavailable
 				}
+				if fresh.Cancelled() {
+					bookingRow = fresh
+					done, err := endAndSettle(EndReasonCancelled, timer.id)
+					if err != nil {
+						return LiveSessionResult{}, err
+					}
+					return done, nil
+				}
 				if !bookingRow.SameSlot(fresh) {
 					// The old timer observed a superseded slot. Re-arm from
 					// the re-read row: no end and no money on a stale firing.
+					// A re-read slot that has already passed is enforced
+					// against workflow.Now(), not the old slot: it ends at
+					// the authoritative deadline without a stale write.
+					if !workflow.Now(ctx).Before(fresh.SlotEnd) {
+						bookingRow = fresh
+						done, err := endAndSettle(EndReasonTimeout, timer.id)
+						if err != nil {
+							return LiveSessionResult{}, err
+						}
+						return done, nil
+					}
 					if err := reArmFrom(fresh); err != nil {
 						return LiveSessionResult{}, err
 					}
@@ -553,6 +626,14 @@ func LiveSessionWorkflow(ctx workflow.Context, input LiveSessionStartInput) (Liv
 				}
 				if err := fresh.Validate(); err != nil {
 					return LiveSessionResult{}, ErrBookingReadUnavailable
+				}
+				if fresh.Cancelled() {
+					bookingRow = fresh
+					done, err := endAndSettle(EndReasonCancelled, timer.id)
+					if err != nil {
+						return LiveSessionResult{}, err
+					}
+					return done, nil
 				}
 				if !bookingRow.SameSlot(fresh) {
 					if err := reArmFrom(fresh); err != nil {
