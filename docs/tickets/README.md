@@ -437,7 +437,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-239](TKT-239-jwt-validator-rotation-rehearsal.md)      | ADR-017 §3 JWT validator-rotation rehearsal log + dual-issuance runbook     | feature | security, backend               | draft       | P3 |
 | [TKT-240](TKT-240-migration-trigger-gates.md)               | ADR-017 §4 Migration trigger numeric gates                                    | research | architecture, backend, security | draft       | P3 |
 | [TKT-241](TKT-241-hsm-custody-rehearsal.md)                 | ADR-017 §5 HSM custody rehearsal                                             | feature | security, devops, crypto        | draft       | P3 |
-| [TKT-242](TKT-242-passkey-device-matrix-recovery.md)        | ADR-017 §6 Passkey device-matrix + recovery-kit flow review                  | feature | frontend, security              | draft       | P3 |
+| [TKT-242](TKT-242-passkey-device-matrix-recovery.md)        | ADR-017 §6 Passkey device-matrix + recovery-kit flow review                  | feature | frontend, security              | open        | P3 |
 | [TKT-243](TKT-243-enrollment-revocation-sizing.md)          | ADR-017 §7 Enrollment-revocation sizing + offboard rehearsal                 | feature | backend, security               | draft       | P3 |
 | [TKT-244](TKT-244-done-ac-ticked-gate.md)                    | Done-ticket AC gate — no unticked AC without a recorded waiver               | feature  | process, devops                 | qa          | P6 |
 | [TKT-245](TKT-245-adr-017-evidence-artefacts.md)             | ADR-017 evidence artefacts — parent for §0–§7 OPEN-item evidence             | feature  | security, process, architecture | draft       | P3 |
