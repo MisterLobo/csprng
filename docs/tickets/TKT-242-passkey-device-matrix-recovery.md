@@ -113,6 +113,7 @@ node scripts/gate-ticket-required-sections.mjs
 | — | project-manager | Ticket gate: `node scripts/gate-ticket-required-sections.mjs` | pending |
 | — | devops-qa | Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs` | pending |
 | — | team lead | Close verdict | pending |
+| 2026-11-26 | devops-qa | Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs` | exit 0; TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1; VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified. <all five AC bars exit 0; other gate exits; zero findings naming TKT-242; no L8 row owed, doc-only class; ACs stay unticked and Status stays open for the lead close> |
 
 ## Risks / open questions
 
