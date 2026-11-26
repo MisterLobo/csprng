@@ -26,6 +26,7 @@ A Go `LiveSessionWorkflow` in Core (`csprng-saga`) supervises the durable sessio
 - **The pattern to mirror.** `apps/core/internal/booking/workflow.go` (`BookingCreationWorkflow`, `WorkflowTypeCreate = "BookingCreation"`, `WorkflowTypeCreate` as task queue, deterministic body, activities by string name via `CreationActivities`, signals `PaymentVerified`/`HoldResolved` re-verified against the store, timers as the only waiting) + `apps/core/internal/booking/saga.go` (domain layer separate from the workflow, ports as interfaces, nil port fails closed). `ExecuteWorkflow` is called from `apps/core/internal/server/booking_grpc.go:159` with `booking.WorkflowTypeCreate` as both task queue and workflow argument.
 - **Adjacent, not replaced.** TKT-207r (W2, landed) implements `JetStreamRoomLifecycle` behind `RoomLifecyclePort` (`apps/signal/src/rtc/signaling/mod.rs:47`) — durable room state across signal restarts. That is the signal layer's room state; this ticket owns the Core booking/session control plane. The two layers meet at the session identity, not at the room map.
 - **Migration policy.** Read `docs/architecture/migration-policy.md`; concluded not engaged at cut time: this ticket writes existing `tenant.sessions` columns only (no new table/column), so the Go-first chain is not triggered. If implementation needs a new column, the chain engages in that commit and an AC citing it must be added first.
+- **2026-11-27 — H2 discharged by addition (PM cutter only).** ADR-052 is now `accepted` (user ruling 2026-11-27, recorded at `docs/adr/ADR-052-live-session-ownership.md:271`), and TKT-207ae / TKT-207aa / TKT-207ab are `done`. TKT-207ab landed the real async-job caller `apps/core/internal/server/live_session_trigger.go` (commits `bd8a08ca`, `ba9d8de4`, `cea2ed58`; closed at `0bb0cb534`): `startLiveSessionWorkflow` calls `starter.ExecuteWorkflow` with the deterministic ID `{tenant}:session:lifecycle:{session_id}` and treats `WorkflowExecutionAlreadyStarted` as success, with one v4 `session_id` minted and recorded on `live_session_trigger_job` before the start. H2 (ADR-052:80) is therefore discharged at the caller anchor: AC10/AC11 below re-point the superseded AC1/AC2 at that landed caller by addition, leaving every original line byte-identical. This note does not tick an AC, promote the ticket, or dispatch the workflow build.
 
 ## Scope
 
@@ -91,6 +92,7 @@ rg -n 'LiveSessionWorkflow' apps
 | 2026-11-04 | Lifecycle roster uses only defined roles; no supervisor entry | The brief pins the roster (author/cutter project-manager, implementer backend-dev, testing backend-testing, QA backend-qa, closer backend-lead). The Supervisor does not cut or implement; adding it would fabricate attribution. | Adding a supervisor entry — rejected: no supervisor act happened on this ticket. |
 | 2026-11-04 | Renamed TKT-309 → TKT-207z under TKT-207 (user ruling 2026-11-04, "the tickets should be under 207"), superseding the standalone TKT-309 cut and the parentless decision above | Lettered children share the parent's numeric ID by design (uniqueness gate excludes them), so the LiveSessionWorkflow — named as TKT-207's Temporal follow-up in its Handoffs — belongs in the 207t-y wave-1 family as the next free letter z (a-y all exist, verified), not as a standalone number. Parent set to TKT-207 with family reasoning; status stays draft. | Keeping standalone TKT-309 — rejected: contradicts the user ruling. |
 | 2026-11-04 | Flag slot_end enforcement for overrunning sessions on this ticket (user directive 2026-11-04) | Prevention at booking time is not enforcement at session time: `bookings_slot_no_overlap` stops creating an overlapping booking but does not end a session already live, the join-ticket TTL (600s) is admission freshness not a session deadline, and the grace timer starts only after the last leave — so today nothing auto-terminates a live session at slot_end. The workflow must own overrun handling: at slot_end it enforces end-of-session (signal teardown trigger + `sessions` row `end_reason` `timeout`/`overrun` + settlement input). An unattended overrun is a provider-attention collision with the next booking's separate room, even though the rooms themselves are distinct ids. | Relying on booking-create-time prevention alone — rejected: it prevents a new overlap but never ends the running session. Treating the join-ticket TTL as the deadline — rejected: it bounds admission, not session lifetime. Relying on the grace timer — rejected: it fires only after last leave, so a session with a peer still present never reaches it. |
+| 2026-11-27 | Discharge ADR-052 H2 on this draft by addition; AC10/AC11 supersede AC1/AC2 at the close bar, with no status or AC-box change | ADR-052 is `accepted` (user ruling at `ADR-052-live-session-ownership.md:271`) and TKT-207ae/aa/ab are `done`; TKT-207ab landed the real caller at `apps/core/internal/server/live_session_trigger.go` (`bd8a08ca`, `ba9d8de4`, `cea2ed58`), so H2's re-pointing is verifiable state, not future work. By-addition keeps AC1/AC2 and every earlier row byte-identical while AC10/AC11 carry the executable bars and the close-bar supersession (TKT-155g precedent). The minting responsibility split is preserved: the caller mints one v4 `session_id`, records it on `live_session_trigger_job` before `ExecuteWorkflow`, and formats the deterministic workflow ID; the workflow's `CreateSession` consumes that supplied id and writes the first `tenant.sessions` row (ADR-052 D2 steps 3–4, ADR-051 D1 intact). | Leaving stale AC1/AC2 — rejected: they still describe a missing caller and leave H2 open against an accepted ADR. Rewriting AC1/AC2 in place — rejected: it breaks append-only record discipline and destroys the cut-time evidence. Promoting `draft → open` without re-flight — rejected: H2 was a pre-flight trigger and the two read-only lanes must still re-read at one HEAD; this edit only records state and neither promotes nor dispatches. |
 
 ## Acceptance criteria
 
@@ -103,6 +105,31 @@ rg -n 'LiveSessionWorkflow' apps
 - [ ] AC7 — No-show resolves to `end_reason='no-show'`: the domain test for the no-show edge asserts the ended row carries `no-show` and the refund trigger fired. Command: `go test ./apps/core/internal/... -run 'TestLiveSessionNoShow' -count=1 -v` → exit 0, test name present in output.
 - [ ] AC8 — JetStream room state untouched by the close bar: `git diff --stat HEAD -- apps/signal` over the implementation commits is empty. Command: `git log --format='%H' --grep='Refs: TKT-207z' | xargs -I{} git diff --stat {}^! -- apps/signal` → exit 0, empty output.
 - [ ] AC9 — Slot_end overrun enforcement without peer action: a session still live at slot_end transitions to `ended` with the recorded `end_reason` (`timeout`/`overrun`) and no leave/join signal from any peer. Command: `go test ./apps/core/internal/session -run 'TestLiveSessionSlotEndOverrun' -count=1 -v` → exit 0, test name present in output (test to be created by the implementer in `apps/core/internal/session/live_session_test.go`, advancing the workflow clock past slot_end with no peer signal and asserting `status=ended` plus the recorded `end_reason`).
+- [ ] AC10 — Real caller + SLO, **SUPERSEDES AC1 at the close bar** (TKT-155g precedent; AC1 stays byte-identical as history). The landed caller `apps/core/internal/server/live_session_trigger.go` starts `LiveSessionWorkflow` through `starter.ExecuteWorkflow` with `ID: LiveSessionWorkflowID(tenant, sessionID)` = `{tenant}:session:lifecycle:{session_id}` (ADR-051 D4) on the workflow-type task queue `LiveSession`, and classifies `WorkflowExecutionAlreadyStarted` as success: the ADR-051 D3 SLO of an idempotent start on confirmed booking slot reach. State bar: `cd apps/core && rg -n 'LiveSessionWorkflow|WorkflowExecutionAlreadyStarted' internal/server/live_session_trigger.go | head -5` → exit 0, pinned output (4 hits at HEAD):
+  ```
+  9:// opaque session_id, and starts LiveSessionWorkflow by its deterministic
+  429:	if err := startLiveSessionWorkflow(ctx, deps.workflows, workflowID, ch.TenantID.String(), bookingID, sessionID); err != nil {
+  448:func startLiveSessionWorkflow(ctx context.Context, starter workflowStarter, workflowID, tenantID string, bookingID, sessionID uuid.UUID) error {
+  475:	var exists *serviceerror.WorkflowExecutionAlreadyStarted
+  ```
+  The requested pattern matches the wrapper name at `:448/:429` and the classifier at `:475`; the literal call is the next line, pinned by companion `cd apps/core && rg -n 'ExecuteWorkflow|WorkflowExecutionAlreadyStarted' internal/server/live_session_trigger.go` → exit 0, pinned output:
+  ```
+  449:	_, err := starter.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
+  475:	var exists *serviceerror.WorkflowExecutionAlreadyStarted
+  ```
+- [ ] AC11 — Job-supplied `session_id`, **SUPERSEDES AC2 at the close bar** (AC2 stays byte-identical as history). The caller takes the id from the job row instead of minting it at start. State bars (all executed GREEN at HEAD):
+  - (a) `cd apps/core && rg -n 'sessionID' internal/server/live_session_trigger.go | rg 'session:lifecycle|SessionID:'` → exit 0, pinned output:
+    ```
+    257:	workflowID := fmt.Sprintf("%s:session:lifecycle:%s", tenantID, sessionID)
+    262:			SessionID:     sessionID,
+    455:		SessionID: sessionID.String(),
+    ```
+  - (b) `cd apps/core && rg -n 'bun:"session_id' internal/models/live_session_trigger_job.go` → exit 0, pinned output:
+    ```
+    34:	SessionID     uuid.UUID  `bun:"session_id,notnull,type:uuid"`
+    ```
+  - (c) `cd apps/core && rg -n 'SessionID: sessionID.String\(\)' internal/server/live_session_trigger.go` → exit 0, pinned output `455:		SessionID: sessionID.String(),`.
+  The minting split is pinned: the caller mints one v4 id (`uuid.New()`, live_session_trigger.go:256), records it on `live_session_trigger_job` before `ExecuteWorkflow`, and formats the workflow ID; the workflow's `CreateSession` must consume the supplied `liveSessionStartInput.SessionID` for the `tenant.sessions` insert and must never mint a new id at create (ADR-052 D2 steps 3–4, ADR-052 D1 and ADR-051 D1 preserved). Workflow-side close bar (deliverable, not a state claim): `cd apps/core && rg -n 'func \(.*\) CreateSession\(' internal --glob '*.go'` → exit 0 with ≥1 hit plus a negative mint check in that file; at HEAD it is exit 1 because the workflow body is this ticket's build.
 
 ## AC waivers
 
@@ -126,6 +153,17 @@ node scripts/gate-doc-integrity.mjs --quiet  → exit 0 (REGRESSION=0, HISTORICA
 ```
 
 Migration policy read and concluded not engaged (no schema change; §0 out of scope). Gates re-run after the ticket + README + session edits land; final exit codes are recorded in `## Audit`.
+
+H2 re-pointing bars executed 2026-11-27 at HEAD `0bb0cb5346ec3e5c5da65f394bc13e4219d24419` (state bars — they prove the landed caller, not a completed TKT-207z build; no AC box is ticked and the ticket stays `draft`):
+
+```
+AC10 primary  cd apps/core && rg -n 'LiveSessionWorkflow|WorkflowExecutionAlreadyStarted' internal/server/live_session_trigger.go | head -5  → exit 0, GREEN — 4 pinned hits (9, 429, 448, 475)
+AC10 pin      cd apps/core && rg -n 'ExecuteWorkflow|WorkflowExecutionAlreadyStarted' internal/server/live_session_trigger.go  → exit 0, GREEN — 2 pinned hits (449 literal starter.ExecuteWorkflow, 475 WorkflowExecutionAlreadyStarted)
+AC11a         cd apps/core && rg -n 'sessionID' internal/server/live_session_trigger.go | rg 'session:lifecycle|SessionID:'  → exit 0, GREEN — 3 pinned hits (257 workflow-ID format, 262 job insert SessionID, 455 input SessionID)
+AC11b         cd apps/core && rg -n 'bun:"session_id' internal/models/live_session_trigger_job.go  → exit 0, GREEN — 1 pinned hit (34, notnull uuid column)
+AC11c         cd apps/core && rg -n 'SessionID: sessionID.String\(\)' internal/server/live_session_trigger.go  → exit 0, GREEN — 1 pinned hit (455)
+AC11d (workflow-side close bar)  cd apps/core && rg -n 'func \(.*\) CreateSession\(' internal --glob '*.go'  → exit 1, RED at HEAD — the workflow body is TKT-207z's own deliverable, not a state bar; AC11's create-with-supplied-id clause stays open until that build lands
+```
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
