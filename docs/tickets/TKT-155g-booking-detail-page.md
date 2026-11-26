@@ -72,44 +72,100 @@ The list page ([`bookings/page.tsx`](../../apps/web/src/app/bookings/page.tsx)) 
 
 ## Acceptance criteria
 
-- [ ] **AC1 — Detail page exists (R1).** Pass bar: `test -f 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK` → exit 0, output `OK`.
-- [ ] **AC2a — Booking read helper used (R1, R5).** Pass bar: `grep -Fq 'getBooking' 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK` → exit 0, output `OK`.
-- [ ] **AC2b — Provider read helper used (R1, R5).** Pass bar: `grep -Fq 'fetchProviderPublic' 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK` → exit 0, output `OK`.
-- [ ] **AC3 — Participants rendered (R2).** Pass bar: `cd apps/web && npx jest --runTestsByPath 'src/app/bookings/[bookingId]/page.spec.tsx' -t 'Booking detail shows provider and consumer participants' --silent --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const i=s.indexOf("{");const r=JSON.parse(s.slice(i));process.exit(r.numPassedTests===1?0:1)})'` → exit 0.
-- [ ] **AC4 — Status and slot rendered (R3).** Pass bar: same form with `-t 'Booking detail shows status and UTC slot'` → exit 0 with one passed test.
-- [ ] **AC5 — Live-session button disabled (R4).** Pass bar: same form with `-t 'Booking detail live-session button is disabled with explanation'` → exit 0 with one passed test.
-- [ ] **AC6 — No session call (R4).** Pass bar: `test -f 'apps/web/src/app/bookings/[bookingId]/page.tsx' && ! grep -rEnE '/sessions?|startSession|joinSession|createSession' 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK` → exit 0, output `OK`. The `test -f` guard prevents a vacuous green on a missing page.
-- [ ] **AC7 — No hand-rolled fetch or bearer (R5).** Pass bar: `test -f 'apps/web/src/app/bookings/[bookingId]/page.tsx' && ! grep -nE 'fetch\(|Authorization|getCachedToken' 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK` → exit 0, output `OK`. Same guard.
-- [ ] **AC8 — List links to detail, not checkout (R1).** Pass bar: `grep -F '/bookings/${encodeURIComponent(entry.id)}' apps/web/src/app/bookings/page.tsx | grep -vc '/checkout'` → exit 0, output `1`. The second grep discards the pre-existing `/checkout` href at `page.tsx:363`, so a substring match cannot green this bar; at cut the count is 0 and the command exits 1.
-- [ ] **AC9 — No backend surface (R6).** Pass bar: `test -z "$(git log --format='%H' --grep='Refs: TKT-155g' -- apps/core apps/gateway proto)" && echo OK` → exit 0, output `OK`.
-- [ ] **AC10 — Web typecheck clean (R1-R6).** Pass bar: `cd apps/web && npx tsc --noEmit -p tsconfig.json` → exit 0 (npm project-config notice allowed).
-- [ ] **AC11 — Web lint clean (R1-R6).** Pass bar: `cd apps/web && npx eslint --quiet 'src/app/bookings/[bookingId]/page.tsx' src/app/bookings/page.tsx` → exit 0, no errors.
+- [x] **AC1 — Detail page exists (R1).** Pass bar: `test -f 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK` → exit 0, output `OK`.
+- [x] **AC2a — Booking read helper used (R1, R5).** Pass bar: `grep -Fq 'getBooking' 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK` → exit 0, output `OK`.
+- [x] **AC2b — Provider read helper used (R1, R5).** Pass bar: `grep -Fq 'fetchProviderPublic' 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK` → exit 0, output `OK`.
+- [x] **AC3 — Participants rendered (R2).** Pass bar: `cd apps/web && npx jest --runTestsByPath 'src/app/bookings/[bookingId]/page.spec.tsx' -t 'Booking detail shows provider and consumer participants' --silent --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const i=s.indexOf("{");const r=JSON.parse(s.slice(i));process.exit(r.numPassedTests===1?0:1)})'` → exit 0.
+- [x] **AC4 — Status and slot rendered (R3).** Pass bar: same form with `-t 'Booking detail shows status and UTC slot'` → exit 0 with one passed test.
+- [x] **AC5 — Live-session button disabled (R4).** Pass bar: same form with `-t 'Booking detail live-session button is disabled with explanation'` → exit 0 with one passed test.
+- [x] **AC6 — No session call (R4).** Pass bar: `test -f 'apps/web/src/app/bookings/[bookingId]/page.tsx' && ! grep -rEnE '/sessions?|startSession|joinSession|createSession' 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK` → exit 0, output `OK`. The `test -f` guard prevents a vacuous green on a missing page.
+- [x] **AC7 — No hand-rolled fetch or bearer (R5).** Pass bar: `test -f 'apps/web/src/app/bookings/[bookingId]/page.tsx' && ! grep -nE 'fetch\(|Authorization|getCachedToken' 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK` → exit 0, output `OK`. Same guard.
+- [x] **AC8 — List links to detail, not checkout (R1).** Pass bar: `grep -F '/bookings/${encodeURIComponent(entry.id)}' apps/web/src/app/bookings/page.tsx | grep -vc '/checkout'` → exit 0, output `1`. The second grep discards the pre-existing `/checkout` href at `page.tsx:363`, so a substring match cannot green this bar; at cut the count is 0 and the command exits 1.
+- [x] **AC9 — No backend surface (R6).** Pass bar: `test -z "$(git log --format='%H' --grep='Refs: TKT-155g' -- apps/core apps/gateway proto)" && echo OK` → exit 0, output `OK`.
+- [x] **AC10 — Web typecheck clean (R1-R6).** Pass bar: `cd apps/web && npx tsc --noEmit -p tsconfig.json` → exit 0 (npm project-config notice allowed).
+- [x] **AC11 — Web lint clean (R1-R6).** Pass bar: `cd apps/web && npx eslint --quiet 'src/app/bookings/[bookingId]/page.tsx' src/app/bookings/page.tsx` → exit 0, no errors.
 
 ## Verification
 
+All 12 pass bars were run verbatim on 2026-11-26 at the working tree that became
+commit `0a1a77b54882623077980d2df566b7f57836171e`. Outputs:
+
 ```
-<command>  → <exit 0 + summary>
+AC1  test -f 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK
+     → OK (exit 0)
+AC2a grep -Fq 'getBooking' 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK
+     → OK (exit 0)
+AC2b grep -Fq 'fetchProviderPublic' 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK
+     → OK (exit 0)
+AC3  npx jest --runTestsByPath 'src/app/bookings/[bookingId]/page.spec.tsx' -t 'Booking detail shows provider and consumer participants' --silent --json | node -e '<indexOf("{") JSON guard; numPassedTests===1>'
+     → Test Suites: 1 passed, 1 total; Tests: 4 skipped, 1 passed, 5 total (exit 0)
+AC4  same form, -t 'Booking detail shows status and UTC slot'
+     → Test Suites: 1 passed, 1 total; Tests: 4 skipped, 1 passed, 5 total (exit 0)
+AC5  same form, -t 'Booking detail live-session button is disabled with explanation'
+     → Test Suites: 1 passed, 1 total; Tests: 4 skipped, 1 passed, 5 total (exit 0)
+AC6  test -f <page> && ! grep -rEnE '/sessions?|startSession|joinSession|createSession' <page> && echo OK
+     → OK (exit 0)
+AC7  test -f <page> && ! grep -nE 'fetch\(|Authorization|getCachedToken' <page> && echo OK
+     → OK (exit 0)
+AC8  grep -F '/bookings/${encodeURIComponent(entry.id)}' apps/web/src/app/bookings/page.tsx | grep -vc '/checkout'
+     → 1 (exit 0)
+AC9  test -z "$(git log --format='%H' --grep='Refs: TKT-155g' -- apps/core apps/gateway proto)" && echo OK
+     → OK (exit 0)
+AC10 cd apps/web && npx tsc --noEmit -p tsconfig.json
+     → exit 0 (only the npm "Unknown project config package-manager" notice)
+AC11 cd apps/web && npx eslint --quiet 'src/app/bookings/[bookingId]/page.tsx' src/app/bookings/page.tsx
+     → exit 0, no errors
 ```
+
+Additional gates run by the implementer:
+
+```
+npx jest --runTestsByPath 'src/app/bookings/[bookingId]/page.spec.tsx' --silent
+  → Test Suites: 1 passed, 1 total; Tests: 5 passed, 5 total (exit 0)
+npx jest --runTestsByPath 'src/app/bookings/page.spec.tsx' --silent
+  → Test Suites: 1 passed, 1 total; Tests: 12 passed, 12 total (exit 0)
+npx eslint --quiet 'src/app/bookings/[bookingId]/page.spec.tsx' src/app/bookings/page.spec.tsx
+  → exit 0, no errors
+node scripts/gate-doc-integrity.mjs --quiet
+  → REGRESSION=0, VERDICT: PASS (baseline, before ticket edit)
+```
+
+The full `apps/web` jest run is not green at this HEAD: 12 suites / 18 tests
+fail in foreign slices (`booking/booking.spec.tsx`, `onboarding/organization`,
+`provisional`, `NavMenu`, `lib/auth`, `lib/crk`, `lib/provisional`,
+`lib/rtc/interim`, `lib/tenant-journey/api`). None of the two TKT-155g specs is
+among them; both are green in isolation and in the full run. Reported as a
+pre-existing/out-of-scope baseline, not fixed here.
 
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-11-26 | frontend-dev (implementer) | Implementation landing `0a1a77b54882623077980d2df566b7f57836171e` | `feat(web): add booking detail page with disabled live-session affordance`; 4 files, +370/−1; staged set verified isolated to `apps/web` by the commit gate |
+| 2026-11-26 | frontend-dev (implementer) | Acceptance bars: all 12 AC commands from `## Acceptance criteria` | All exit 0; AC8 count exactly `1`; AC3–AC5 each `numPassedTests===1`; details in `## Verification` |
+| 2026-11-26 | frontend-dev (implementer) | Static gates: `npx tsc --noEmit -p tsconfig.json`; `npx eslint --quiet <touched paths>` | Both exit 0, no findings; both specs green in isolation (5/5 and 12/12) |
 | <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary> |
 | <YYYY-MM-DD> | <qa agent> | Static gate: `tsc`/`eslint` | <exit 0, no findings> |
 | <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings with evidence> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs`** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits | <ACs ticked, QA cited, Status → done> |
 
+The four template rows above remain deliberately unfilled: the QA-stage code
+review (`A` floor) is lead-owned and must be filed by a `-lead` owner, the
+final doc-integrity gate belongs to `devops-qa`, and close-out plus the
+`Status` flip belong to the team lead. The implementer does not grade its own
+change.
+
 ## Files touched (TKT-155g)
 
 | File | Date | Commit |
 | ---- | ---- | ------ |
-| docs/tickets/TKT-155g-booking-detail-page.md | 2026-11-26 | (cut, uncommitted) |
-| docs/tickets/README.md | 2026-11-26 | (index row, uncommitted) |
-| apps/web/src/app/bookings/[bookingId]/page.tsx | 2026-11-26 | (planned, new) |
-| apps/web/src/app/bookings/[bookingId]/page.spec.tsx | 2026-11-26 | (planned, new) |
-| apps/web/src/app/bookings/page.tsx | 2026-11-26 | (planned, detail link) |
+| docs/tickets/TKT-155g-booking-detail-page.md | 2026-11-26 | (this evidence landing; `Refs: TKT-155g`) |
+| docs/tickets/README.md | 2026-11-26 | (index row pre-landed under foreign `Refs: TKT-155f`; deliberately untouched) |
+| apps/web/src/app/bookings/[bookingId]/page.tsx | 2026-11-26 | `0a1a77b54882623077980d2df566b7f57836171e` |
+| apps/web/src/app/bookings/[bookingId]/page.spec.tsx | 2026-11-26 | `0a1a77b54882623077980d2df566b7f57836171e` |
+| apps/web/src/app/bookings/page.tsx | 2026-11-26 | `0a1a77b54882623077980d2df566b7f57836171e` |
+| apps/web/src/app/bookings/page.spec.tsx | 2026-11-26 | `0a1a77b54882623077980d2df566b7f57836171e` |
 
 ## Risks / open questions
 
