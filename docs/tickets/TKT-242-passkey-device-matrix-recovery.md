@@ -9,6 +9,7 @@
 - **Created:** 2026-10-07
 - **Linked sessions:** `docs/sessions/2026-10-07.md`
 - **Parent:** [TKT-245](TKT-245-adr-017-evidence-artefacts.md)
+- **Depends on:** parent TKT-245 (draft), ADR-017 §6 (accepted 2026-09-12, byte-frozen — one-way citation only), A1/A5 advisory evidence (ADR-017:99 and ADR-017:103, advisory table).
 
 ## Goal
 
@@ -35,6 +36,8 @@ The §6 RATIFIED properties include: dual-credential under the same `sub`; `rpId
   - §1 envelope format, §2 KDF params, §3 JWT profile, §4 migration gates, §5 HSM custody, §7 enrollment-revocation
   - Production passkey deployment
   - Changes to the passkey implementation
+  - No edit to accepted ADR-017; the four artefacts reference §6 one-way (the ADR is byte-frozen, and any amendment needs the architect review loop plus user-only acceptance)
+  - Device-matrix / email-infra limits are recorded inside the reports as available + deferred portions, not as unmeetable close bars — none of the five bars needs a device, service, venue or email infra to RUN
 
 ## Plan
 
@@ -46,7 +49,7 @@ The §6 RATIFIED properties include: dual-credential under the same `sub`; `rpId
 6. Review the linking ceremony (A1) and record the review
 7. Draft the `rpId`/domain rule note (A5) and record it
 8. File all artefacts under ADR-017 §6 evidence
-9. QA gate (owner: testing + QA agents): run the ticket's scoped suite with coverage and static analysis; record results in `## Audit`
+9. QA gate (owner: project-manager + devops-qa agents — documentation/evidence-only class): run the three read-only gates `node scripts/gate-doc-integrity.mjs`, `node scripts/gate-ticket-uniqueness.mjs`, `node scripts/gate-ticket-required-sections.mjs`; record exit codes in `## Audit`. No `go test ./... -coverprofile` or `go vet ./...` applies — this ticket produces four evidence documents only, no Go code.
 10. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit
 
 ## Decision log (reasoning required)
@@ -54,26 +57,60 @@ The §6 RATIFIED properties include: dual-credential under the same `sub`; `rpId
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-10-07 | Ticket cut for §6 evidence artefacts | ADR-017 §6 names the device-matrix test report and recovery-kit flow review record as evidence for the OPEN passkey-policy item. The 2026-10-12 review expiry requires these to be produced. | (1) Combining with TKT-238 — rejected: different section, different evidence. (2) Deferring until after the review — rejected: the review expiry is the deadline for evidence. |
+| 2026-11-26 | Cure ACs into five mechanical bars over four named artefact paths | AC1–AC5 were bare prose — no command, expected exit or pass bar — so promotion pre-flight (TKT-258) could not execute them. The four paths are now pinned under `docs/research/` and every bar carries `→ exit 0` plus a RED-at-cut note. Red at draft is deliverable-absent (promotion-review §2a), not unpromotable: the bars are executable and non-vacuous. | (1) Keep bare prose ACs — rejected: no machine-checkable pass bar, so the draft cannot be pre-flighted. (2) File artefacts under `docs/design/` — rejected: ADR-017 §6 names evidence reports, which belong under `docs/research/`; none exists at cut. |
+| 2026-11-26 | One-way ADR link: artefacts cite ADR-017 §6; the ADR is not edited | Supersedes the cut-time AC5 phrasing "All artefacts linked from ADR-017 §6" in its bidirectional reading — the AC title is kept verbatim, but the pinned meaning is one-way: all four artefacts contain the literal `ADR-017` (AC5), while ADR-017 stays byte-identical. Parent TKT-245:39 forbids changes to the accepted ADR, and no agent may amend an accepted ADR without the architect review loop plus user-only acceptance. | (1) Edit ADR-017 §6 to add back-links — rejected: accepted ADR, parent forbids it, architect review + user acceptance required. (2) Drop AC5 — rejected: it is the evidence-linkage bar the section needs. |
+| 2026-11-26 | Documentation/evidence-only QA gate class | This ticket's deliverables are four Markdown evidence documents; no Go code is written or built. `## Audit` and Plan step 9 therefore carry the three read-only gates (`gate-doc-integrity.mjs`, `gate-ticket-uniqueness.mjs`, `gate-ticket-required-sections.mjs`) and the close-out step; no `go test`/`go vet` row or code-review grade applies. | (1) Keep the inherited `go test ./... -coverprofile` and `go vet ./...` rows — rejected: wrong gate class for a docs-only ticket (promotion-review §4). (2) Add a code-review grade row — rejected: reserved for code-change tickets. |
+| 2026-11-26 | Deferred device/email portions are report content, not close bars | The bars run hermetically (`test -s`, `grep -lF`, `wc -l`) with no device, service, venue or email infra; unavailable iOS/Android devices or recovery-kit email delivery are recorded inside the reports as available + deferred portions. This keeps promotion review from treating an environmental RED as an unmeetable bar (promotion-review §9). | (1) Make physical-device availability or email delivery an AC — rejected: turns a docs deliverable into an infra-dependent close bar. (2) Claim full matrix coverage without recording deferrals — rejected: untrue report content. |
 
 ## Acceptance criteria
 
-- [ ] Device-matrix test report filed covering target browsers, OS versions, and devices
-- [ ] Recovery-kit flow review recorded showing "forgot" → recovery-kit restoration → credential re-enrollment
-- [ ] Linking-ceremony review recorded (A1 evidence)
-- [ ] `rpId`/domain rule note recorded (A5 evidence)
-- [ ] All artefacts linked from ADR-017 §6
+- [ ] **AC1 — Device-matrix test report filed covering target browsers, OS versions, and devices**
+  - Pass bar: `test -s docs/research/passkey-device-matrix.md && grep -qiF 'device matrix' docs/research/passkey-device-matrix.md` → exit 0.
+  - RED at cut: `docs/research/passkey-device-matrix.md` does not exist, so `test -s` exits 1 and the grep never runs — deliverable-absent (promotion-review §2a), not an unmeetable bar.
+- [ ] **AC2 — Recovery-kit flow review recorded showing "forgot" → recovery-kit restoration → credential re-enrollment**
+  - Pass bar: `test -s docs/research/passkey-recovery-kit-review.md && grep -qiF 'recovery-kit' docs/research/passkey-recovery-kit-review.md` → exit 0.
+  - RED at cut: `docs/research/passkey-recovery-kit-review.md` does not exist, so `test -s` exits 1 — deliverable-absent (promotion-review §2a).
+- [ ] **AC3 — Linking-ceremony review recorded (A1 evidence)**
+  - Pass bar: `test -s docs/research/passkey-linking-ceremony-review.md && grep -qiF 'linking' docs/research/passkey-linking-ceremony-review.md` → exit 0.
+  - RED at cut: `docs/research/passkey-linking-ceremony-review.md` does not exist, so `test -s` exits 1 — deliverable-absent (promotion-review §2a).
+- [ ] **AC4 — `rpId`/domain rule note recorded (A5 evidence)**
+  - Pass bar: `test -s docs/research/passkey-rpid-domain-note.md && grep -qiF 'rpId' docs/research/passkey-rpid-domain-note.md` → exit 0.
+  - RED at cut: `docs/research/passkey-rpid-domain-note.md` does not exist, so `test -s` exits 1 — deliverable-absent (promotion-review §2a).
+- [ ] **AC5 — All artefacts linked from ADR-017 §6**
+  - Pass bar: `test "$(grep -lF 'ADR-017' docs/research/passkey-device-matrix.md docs/research/passkey-recovery-kit-review.md docs/research/passkey-linking-ceremony-review.md docs/research/passkey-rpid-domain-note.md 2>/dev/null | wc -l)" -eq 4` → exit 0.
+  - Meaning pinned by the 2026-11-26 decision row: one-way link — all four artefacts cite accepted ADR-017 §6; ADR-017 itself is NOT edited (parent TKT-245 forbids it; accepted ADRs need the architect review loop plus user-only acceptance). This supersedes the original bidirectional reading of the title retained above.
+  - RED at cut: all four artefact files are absent, so `grep -lF` matches 0 files and `test 0 -eq 4` exits 1 — deliverable-absent (promotion-review §2a).
+  - All five bars are hermetic: no device, service, venue or email infra is needed to RUN them; unavailable devices or email delivery are reported as deferred portions inside the artefacts, not as close bars.
 
 ## Verification
 
-<Commands run and their evidence, e.g. `npx nx run @csprng/web:test` — output summary.>
+Owed at close — execute each bar and paste its exit code here:
+
+| AC | Command | Expected exit |
+| -- | ------- | ------------- |
+| AC1 | `test -s docs/research/passkey-device-matrix.md && grep -qiF 'device matrix' docs/research/passkey-device-matrix.md` | exit 0 |
+| AC2 | `test -s docs/research/passkey-recovery-kit-review.md && grep -qiF 'recovery-kit' docs/research/passkey-recovery-kit-review.md` | exit 0 |
+| AC3 | `test -s docs/research/passkey-linking-ceremony-review.md && grep -qiF 'linking' docs/research/passkey-linking-ceremony-review.md` | exit 0 |
+| AC4 | `test -s docs/research/passkey-rpid-domain-note.md && grep -qiF 'rpId' docs/research/passkey-rpid-domain-note.md` | exit 0 |
+| AC5 | `test "$(grep -lF 'ADR-017' docs/research/passkey-device-matrix.md docs/research/passkey-recovery-kit-review.md docs/research/passkey-linking-ceremony-review.md docs/research/passkey-rpid-domain-note.md 2>/dev/null \| wc -l)" -eq 4` (pipe escaped for GFM only; exact bar is in AC5 above) | exit 0 |
+
+All five bars are RED at draft **solely** because the four artefact files do not exist at cut (template/§2a: red-at-HEAD from a missing deliverable is not unpromotable). Each bar is executable and non-vacuous: AC1–AC4 fail at `test -s`, AC5 counts 0 matching files against 4. No device, service, venue or email infra is needed to run any bar.
+
+Read-only gates to run at close (documentation/evidence-only class; no `go test` / `go vet` applies):
+
+```
+node scripts/gate-doc-integrity.mjs
+node scripts/gate-ticket-uniqueness.mjs
+node scripts/gate-ticket-required-sections.mjs
+```
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| — | testing | QA gate: `go test ./... -coverprofile=coverage.out` | pending |
-| — | QA | Static gate: `go vet ./...` | pending |
-| — | devops-qa | Doc-integrity gate: `node scripts/gate-doc-integrity.mjs` | pending |
+| — | project-manager | Ticket gate: `node scripts/gate-ticket-uniqueness.mjs` | pending |
+| — | project-manager | Ticket gate: `node scripts/gate-ticket-required-sections.mjs` | pending |
+| — | devops-qa | Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs` | pending |
 | — | team lead | Close verdict | pending |
 
 ## Risks / open questions
