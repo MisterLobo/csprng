@@ -10,6 +10,8 @@
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); security (security review, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-27
 - **Linked sessions:** `docs/sessions/2026-11-27.md`
+- **Depends on:** TKT-207 (parent), TKT-207aa (outbox carrier must exist), TKT-207ae (H5 carrier for job SQL), ADR-052 (acceptance + H2)
+- **Depended on by:** TKT-207z (cannot close until the real workflow start caller lands)
 - **Parent:** [TKT-207](TKT-207-live-session-connect.md)
 - **Governing ADR:** [ADR-052](../adr/ADR-052-live-session-ownership.md) D2 steps 2–3, D4, D7, D9 — `reviewed`, **user HOLD, not accepted**
 

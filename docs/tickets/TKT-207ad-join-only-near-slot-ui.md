@@ -10,6 +10,7 @@
 - **Agents (lifecycle):** project-manager (author/cutter); product (window pin, pending); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-qa (QA, pending); frontend-lead (closer, pending)
 - **Created:** 2026-11-27
 - **Linked sessions:** `docs/sessions/2026-11-27.md`
+- **Depends on:** TKT-207 (parent), TKT-155g (superseded by addition — its enabled entry is the carrier), ADR-052 (acceptance + H2); product must pin the near-slot window (non-ticket gate, stays in Prerequisites)
 - **Parent:** [TKT-207](TKT-207-live-session-connect.md)
 - **Governing ADR:** [ADR-052](../adr/ADR-052-live-session-ownership.md) D6, D7, D8 — `reviewed`, **user HOLD, not accepted**
 

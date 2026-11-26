@@ -10,6 +10,8 @@
 - **Agents (lifecycle):** project-manager (author/cutter); database-modeling (implementer — model + migration, pending); backend-dev (implementer — booking emit, pending); backend-testing (testing, pending); backend-qa (QA, pending); database-lead (closer, pending)
 - **Created:** 2026-11-27
 - **Linked sessions:** `docs/sessions/2026-11-27.md`
+- **Depends on:** TKT-207 (parent), TKT-207ae (H5 — migration carrier must be named before SQL is authored), ADR-052 (user acceptance gates the family)
+- **Depended on by:** TKT-207ab, TKT-207ac
 - **Parent:** [TKT-207](TKT-207-live-session-connect.md)
 - **Governing ADR:** [ADR-052](../adr/ADR-052-live-session-ownership.md) D2 step 1, D3, D4, D10 — `reviewed`, **user HOLD, not accepted**
 

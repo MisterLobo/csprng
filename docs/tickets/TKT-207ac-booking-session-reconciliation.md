@@ -10,6 +10,7 @@
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); database-lead (schema/uniqueness review, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-27
 - **Linked sessions:** `docs/sessions/2026-11-27.md`
+- **Depends on:** TKT-207 (parent), TKT-207aa (outbox/event vocabulary), TKT-207ae (H5 carrier), ADR-052 (acceptance + H2)
 - **Parent:** [TKT-207](TKT-207-live-session-connect.md)
 - **Governing ADR:** [ADR-052](../adr/ADR-052-live-session-ownership.md) D3, D10 — `reviewed`, **user HOLD, not accepted**; preserves [ADR-051](../adr/ADR-051-live-session-workflow.md) D6/D7
 

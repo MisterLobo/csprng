@@ -10,6 +10,8 @@
 - **Agents (lifecycle):** project-manager (author/cutter); devops-doc (implementer, pending); devops-qa (testing/QA — gate evidence, pending); devops-lead (closer, pending)
 - **Created:** 2026-11-27
 - **Linked sessions:** `docs/sessions/2026-11-27.md`
+- **Depends on:** TKT-207 (parent), ADR-052 (H5 drift this ticket resolves)
+- **Depended on by:** TKT-207aa, TKT-207ab, TKT-207ac
 - **Parent:** [TKT-207](TKT-207-live-session-connect.md)
 - **Governing ADR:** [ADR-052](../adr/ADR-052-live-session-ownership.md) Context ("Migration carrier drift", H5, Deferred 8) — `reviewed`, **user HOLD, not accepted**
 
