@@ -1,11 +1,16 @@
 package server
 
-// TKT-307c — C-side consumer card-collection RPCs (ADR-008 Stripe-only).
+// TKT-307c / TKT-402 — C-side consumer card-collection RPCs (ADR-008
+// Stripe-only).
 //
-// This surface reuses the FA-lane credentialing port and adds NO money
-// movement: the fee-inclusive deposit is already authorized at create→PENDING
-// (TKT-188f D-F1/D-F2), and the balance is captured at provider approval by
-// the saga. A SetupIntent only collects a mask-only pm_ reference.
+// Every Stripe call on this surface runs over the TENANT account hop: the
+// tenant is MoR on the consumer charge (ADR-029), so neither the platform
+// credentialing port nor the platform consumer-customer port may serve these
+// handlers. Ports come from a tenant-payment resolver after the claim and
+// ownership gates; with no tenant carrier the RPC refuses honestly. No money
+// movement is added: the fee-inclusive deposit is already authorized at
+// create→PENDING (TKT-188f D-F1/D-F2), and the balance is captured at provider
+// approval by the saga. A SetupIntent only collects a mask-only pm_ reference.
 //
 // Authorization is server-bound end to end. The gRPC JWT interceptor has
 // already validated the bearer and injected an authz.TenantContext; this
@@ -92,79 +97,84 @@ func derivedStripeKey(base, purpose string) string {
 	return base + ":" + purpose
 }
 
-// ConsumerPaymentConfig carries the four seams the handlers need. All are
-// required; a missing seam is a boot error rather than a runtime nil panic.
+// ConsumerPaymentConfig carries the seams the handlers need. The three
+// boundary seams are required at construction. There is deliberately NO
+// platform port field: the tenant is MoR on the consumer charge (ADR-029),
+// so both Stripe verbs must come from the tenant-anchored resolver.
 type ConsumerPaymentConfig struct {
 	Identity  booking.CallerIdentityResolver
 	TenantDir authz.TenantIDDirectory
 	Read      bookingReader
-	// Backend selects the credentialing adapter ("fake" or "stripe").
+	// Backend selects the adapter ("fake" or "stripe").
 	Backend string
-	// Port is the live adapter; required for "stripe", unused for "fake".
-	Port consumerPaymentPort
-	// Customers is the consumer-only customer port. It is the separate
-	// TKT-402 seam keyed by both server-derived ids; Port stays the
-	// credentialing-backed adapter for the two non-customer methods.
-	Customers payments.ConsumerCustomerPort
+	// TenantPorts supplies the tenant hop's port pair for a validated tenant.
+	// Nil in stripe mode is the honest backend-absent state: the service
+	// registers and every consumer RPC refuses with the generic envelope.
+	TenantPorts TenantPaymentPortResolver
 }
 
 // ConsumerPaymentServer implements csprng.booking.v1.ConsumerPaymentService.
 type ConsumerPaymentServer struct {
 	bookingv1.UnimplementedConsumerPaymentServiceServer
-	identity  booking.CallerIdentityResolver
-	tenantDir authz.TenantIDDirectory
-	read      bookingReader
-	port      consumerPaymentPort
-	customers payments.ConsumerCustomerPort
+	identity    booking.CallerIdentityResolver
+	tenantDir   authz.TenantIDDirectory
+	read        bookingReader
+	tenantPorts TenantPaymentPortResolver
 }
 
 var _ bookingv1.ConsumerPaymentServiceServer = (*ConsumerPaymentServer)(nil)
 
-// NewConsumerPaymentGRPCServer resolves the adapter behind the seam and
-// builds the adapter. A fake backend is refused under a production marker;
-// the live backend requires a wired credentialing port. Both checks are at
-// construction, never a branch in a request handler.
+// NewConsumerPaymentGRPCServer resolves the tenant-port carrier behind the
+// seam. A fake backend is refused under a production marker; a missing live
+// resolver is NOT a boot error — the process starts and the handlers refuse
+// honestly at call time, never falling back to a platform port.
 func NewConsumerPaymentGRPCServer(cfg ConsumerPaymentConfig) (*ConsumerPaymentServer, error) {
 	if cfg.Identity == nil || cfg.TenantDir == nil || cfg.Read == nil {
 		return nil, errConsumerPaymentSeams
 	}
-	port, err := selectConsumerPaymentPort(cfg.Backend, cfg.Port)
+	ports, err := selectTenantPaymentPortResolver(cfg.Backend, cfg.TenantPorts)
 	if err != nil {
 		return nil, err
 	}
-	customers := cfg.Customers
-	if customers == nil && strings.EqualFold(strings.TrimSpace(cfg.Backend), ConsumerPaymentBackendFake) {
-		// The in-memory adapter stands behind both seams in fake mode;
-		// composition supplies the real consumer port in stripe mode.
-		if fake, ok := port.(payments.ConsumerCustomerPort); ok {
-			customers = fake
-		}
-	}
-	if customers == nil {
-		customers = failClosedConsumerCustomerPort{}
-	}
 	return &ConsumerPaymentServer{
-		identity:  cfg.Identity,
-		tenantDir: cfg.TenantDir,
-		read:      cfg.Read,
-		port:      port,
-		customers: customers,
+		identity:    cfg.Identity,
+		tenantDir:   cfg.TenantDir,
+		read:        cfg.Read,
+		tenantPorts: ports,
 	}, nil
 }
 
-// consumerCaller validates the claim, resolves the consumer id server-side
-// and returns the own-PENDING booking's caller. Every failure on this path
-// maps to the SAME generic refusal at the call site — no reason detail, no
-// existence oracle, no identity in the wire body.
-func (s *ConsumerPaymentServer) consumerCaller(ctx context.Context, bookingID, rpc string) (booking.Caller, error) {
-	if s == nil || s.identity == nil || s.tenantDir == nil || s.read == nil || s.port == nil {
+// tenantPaymentPortsFor validates the carrier and the port pair for one
+// already-resolved tenant row. Every failure is one closed outage record and
+// one internal sentinel; no resolver error prose reaches the wire or a log.
+func (s *ConsumerPaymentServer) tenantPaymentPortsFor(ctx context.Context, rpc string, tenant authz.TenantResolution) (tenantPaymentPorts, error) {
+	if s == nil || s.tenantPorts == nil {
 		logCoreExit(rpc, coreReasonBackendOutage, coreCauseOther, coreStatusError)
-		return booking.Caller{}, errConsumerPaymentSeams
+		return tenantPaymentPorts{}, errConsumerPaymentTenantPorts
+	}
+	ports, err := s.tenantPorts.ResolveTenantPaymentPorts(ctx, tenant)
+	if err != nil || ports.Payment == nil || ports.Customers == nil {
+		logCoreExit(rpc, coreReasonBackendOutage, coreCauseOther, coreStatusError)
+		return tenantPaymentPorts{}, errConsumerPaymentTenantPorts
+	}
+	return ports, nil
+}
+
+// consumerCaller validates the claim, resolves the consumer id server-side
+// and returns the own-PENDING booking's caller plus the tenant directory row.
+// The row's id and stored slug are the ONLY inputs to tenant port resolution;
+// neither is taken from the request. Every failure on this path maps to the
+// SAME generic refusal at the call site — no reason detail, no existence
+// oracle, no identity in the wire body.
+func (s *ConsumerPaymentServer) consumerCaller(ctx context.Context, bookingID, rpc string) (booking.Caller, authz.TenantResolution, error) {
+	if s == nil || s.identity == nil || s.tenantDir == nil || s.read == nil {
+		logCoreExit(rpc, coreReasonBackendOutage, coreCauseOther, coreStatusError)
+		return booking.Caller{}, authz.TenantResolution{}, errConsumerPaymentSeams
 	}
 	tc, ok := authz.TenantContextFrom(ctx)
 	if !ok || tc == nil || tc.TenantID == "" || tc.UserID == "" {
 		logCoreExit(rpc, coreReasonAuthClaimDenied, coreCauseMissingClaim, coreStatusPermissionDenied)
-		return booking.Caller{}, errConsumerPaymentClaim
+		return booking.Caller{}, authz.TenantResolution{}, errConsumerPaymentClaim
 	}
 	subject := coreIdentityField(tc.UserID)
 	// The consumer path is exclusive: a second or B-side role never decides
@@ -174,32 +184,33 @@ func (s *ConsumerPaymentServer) consumerCaller(ctx context.Context, bookingID, r
 		if r != authz.RoleConsumer {
 			logCoreExit(rpc, coreReasonAuthClaimDenied, coreCauseRoleDenied, coreStatusPermissionDenied,
 				zap.String("role", "consumer"), subject)
-			return booking.Caller{}, errConsumerPaymentClaim
+			return booking.Caller{}, authz.TenantResolution{}, errConsumerPaymentClaim
 		}
 		consumerRole = true
 	}
 	if !consumerRole {
 		logCoreExit(rpc, coreReasonAuthClaimDenied, coreCauseRoleDenied, coreStatusPermissionDenied,
 			zap.String("role", "consumer"), subject)
-		return booking.Caller{}, errConsumerPaymentClaim
+		return booking.Caller{}, authz.TenantResolution{}, errConsumerPaymentClaim
 	}
 	tenantID, err := uuid.Parse(tc.TenantID)
 	if err != nil {
 		logCoreExit(rpc, coreReasonAuthClaimDenied, coreCauseTokenInvalid, coreStatusPermissionDenied, subject)
-		return booking.Caller{}, errConsumerPaymentClaim
+		return booking.Caller{}, authz.TenantResolution{}, errConsumerPaymentClaim
 	}
-	if _, err := s.tenantDir.ResolveTenantByID(ctx, tenantID); err != nil {
+	resolved, err := s.tenantDir.ResolveTenantByID(ctx, tenantID)
+	if err != nil {
 		logCoreExit(rpc, coreReasonIdentityResolveFailed, coreCauseTenantResolveFailed, coreStatusPermissionDenied, subject)
-		return booking.Caller{}, errConsumerPaymentClaim
+		return booking.Caller{}, authz.TenantResolution{}, errConsumerPaymentClaim
 	}
 	ident, err := s.identity.ResolveIdentity(ctx, tc.TenantID, tc.UserID, booking.RoleConsumer)
 	if err != nil {
 		logCoreExit(rpc, coreReasonIdentityResolveFailed, coreCauseIdentityNotFound, coreStatusPermissionDenied, subject)
-		return booking.Caller{}, errConsumerPaymentClaim
+		return booking.Caller{}, authz.TenantResolution{}, errConsumerPaymentClaim
 	}
 	if ident.ConsumerID == "" {
 		logCoreExit(rpc, coreReasonIdentityResolveFailed, coreCauseIdentityNotFound, coreStatusPermissionDenied, subject)
-		return booking.Caller{}, errConsumerPaymentClaim
+		return booking.Caller{}, authz.TenantResolution{}, errConsumerPaymentClaim
 	}
 	caller := booking.Caller{
 		Kid:           tc.TenantID,
@@ -211,13 +222,13 @@ func (s *ConsumerPaymentServer) consumerCaller(ctx context.Context, bookingID, r
 	view, apiErr := s.read.Get(ctx, caller, bookingID)
 	if apiErr != nil {
 		logCoreExit(rpc, coreReasonNotFoundConflict, coreCauseNotFound, coreStatusNotFound, subject)
-		return booking.Caller{}, errConsumerPaymentClaim
+		return booking.Caller{}, authz.TenantResolution{}, errConsumerPaymentClaim
 	}
 	if view.Status != booking.StatusPending {
 		logCoreExit(rpc, coreReasonValidationFailed, coreCauseOutOfWindow, coreStatusFailedPrecondition, subject)
-		return booking.Caller{}, errConsumerPaymentClaim
+		return booking.Caller{}, authz.TenantResolution{}, errConsumerPaymentClaim
 	}
-	return caller, nil
+	return caller, resolved, nil
 }
 
 // CreatePaymentSetupIntent implements the C-side setup-intent route. The
@@ -243,19 +254,24 @@ func (s *ConsumerPaymentServer) CreatePaymentSetupIntent(ctx context.Context, re
 		logCoreExit("consumerpayment.CreatePaymentSetupIntent", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
-	caller, err := s.consumerCaller(ctx, req.GetBookingId(), rpc)
+	caller, resolved, err := s.consumerCaller(ctx, req.GetBookingId(), rpc)
 	if err != nil {
 		// consumerCaller already logged the failing predicate; do not emit a
 		// second record for this terminal exit.
 		return nil, status.Error(codes.PermissionDenied, consumerPaymentRefusal)
 	}
-	customer, err := s.customers.EnsureConsumerCustomer(ctx, caller.ConsumerID, caller.Kid, customerKey)
+	ports, err := s.tenantPaymentPortsFor(ctx, rpc, resolved)
+	if err != nil {
+		// tenantPaymentPortsFor already logged one closed outage record.
+		return nil, status.Error(codes.Unavailable, consumerPaymentUnavailable)
+	}
+	customer, err := ports.Customers.EnsureConsumerCustomer(ctx, caller.ConsumerID, caller.Kid, customerKey)
 	if err != nil {
 		logCoreExit("consumerpayment.CreatePaymentSetupIntent", coreReasonBackendOutage,
 			coreCauseFromError(err), coreStatusFromError(err), coreIdentityField(caller.UserID))
 		return nil, status.Error(codes.Unavailable, consumerPaymentUnavailable)
 	}
-	intent, err := s.port.CreateSetupIntent(ctx, payments.CreateSetupIntentRequest{
+	intent, err := ports.Payment.CreateSetupIntent(ctx, payments.CreateSetupIntentRequest{
 		CustomerRef:    customer.CustomerRef,
 		IdempotencyKey: setupIntentKey,
 	})
@@ -296,18 +312,23 @@ func (s *ConsumerPaymentServer) SavePaymentMethod(ctx context.Context, req *book
 		logCoreExit("consumerpayment.SavePaymentMethod", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
-	caller, err := s.consumerCaller(ctx, req.GetBookingId(), rpc)
+	caller, resolved, err := s.consumerCaller(ctx, req.GetBookingId(), rpc)
 	if err != nil {
 		// consumerCaller already logged the failing predicate.
 		return nil, status.Error(codes.PermissionDenied, consumerPaymentRefusal)
 	}
-	customer, err := s.customers.EnsureConsumerCustomer(ctx, caller.ConsumerID, caller.Kid, customerKey)
+	ports, err := s.tenantPaymentPortsFor(ctx, rpc, resolved)
+	if err != nil {
+		// tenantPaymentPortsFor already logged one closed outage record.
+		return nil, status.Error(codes.Unavailable, consumerPaymentUnavailable)
+	}
+	customer, err := ports.Customers.EnsureConsumerCustomer(ctx, caller.ConsumerID, caller.Kid, customerKey)
 	if err != nil {
 		logCoreExit("consumerpayment.SavePaymentMethod", coreReasonBackendOutage,
 			coreCauseFromError(err), coreStatusFromError(err), coreIdentityField(caller.UserID))
 		return nil, status.Error(codes.Unavailable, consumerPaymentUnavailable)
 	}
-	if _, err := s.port.SavePaymentMethod(ctx, payments.SavePaymentMethodRequest{
+	if _, err := ports.Payment.SavePaymentMethod(ctx, payments.SavePaymentMethodRequest{
 		CustomerRef:      customer.CustomerRef,
 		PaymentMethodRef: strings.TrimSpace(req.GetPaymentMethodRef()),
 		IdempotencyKey:   saveMethodKey,

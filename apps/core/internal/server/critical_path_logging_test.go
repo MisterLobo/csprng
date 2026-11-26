@@ -64,14 +64,24 @@ func (p tkt401UnavailablePort) GetOrCreateCustomer(context.Context, payments.Get
 	return payments.GetOrCreateCustomerResult{}, status.Error(codes.Unavailable, "tkt401 downstream unavailable prose")
 }
 
+// tkt401UnavailableCustomerPort makes the tenant customer seam report a
+// downstream gRPC Unavailable. Its prose must never reach a log record.
+type tkt401UnavailableCustomerPort struct{}
+
+func (tkt401UnavailableCustomerPort) EnsureConsumerCustomer(context.Context, string, string, string) (payments.ConsumerCustomerResult, error) {
+	return payments.ConsumerCustomerResult{}, status.Error(codes.Unavailable, "tkt401 downstream unavailable prose")
+}
+
 func tkt401ServerWithPort(t *testing.T, port consumerPaymentPort) *ConsumerPaymentServer {
 	t.Helper()
+	resolver := tenantResolverFor(port)
+	resolver.customer = tkt401UnavailableCustomerPort{}
 	srv, err := NewConsumerPaymentGRPCServer(ConsumerPaymentConfig{
-		Identity:  &testIdentityResolver{identity: booking.CallerIdentity{ConsumerID: "cons-alpha"}},
-		TenantDir: testTenantDirWithSlug(testTenantUUID),
-		Read:      booking.NewService(booking.NewMemoryStore()),
-		Backend:   ConsumerPaymentBackendStripe,
-		Port:      port,
+		Identity:    &testIdentityResolver{identity: booking.CallerIdentity{ConsumerID: "cons-alpha"}},
+		TenantDir:   testTenantDirWithSlug(testTenantUUID),
+		Read:        booking.NewService(booking.NewMemoryStore()),
+		Backend:     ConsumerPaymentBackendStripe,
+		TenantPorts: resolver,
 	})
 	require.NoError(t, err)
 	return srv

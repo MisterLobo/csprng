@@ -35,12 +35,11 @@ func TestConsumerPaymentUsesDistinctStripeIdempotencyKeys(t *testing.T) {
 	})
 	pay := newFakeConsumerPaymentPort()
 	srv, err := NewConsumerPaymentGRPCServer(ConsumerPaymentConfig{
-		Identity:  &testIdentityResolver{identity: booking.CallerIdentity{ConsumerID: "cons-alpha"}},
-		TenantDir: testTenantDirWithSlug(testTenantUUID),
-		Read:      booking.NewService(store),
-		Backend:   ConsumerPaymentBackendStripe,
-		Port:      pay,
-		Customers: pay,
+		Identity:    &testIdentityResolver{identity: booking.CallerIdentity{ConsumerID: "cons-alpha"}},
+		TenantDir:   testTenantDirWithSlug(testTenantUUID),
+		Read:        booking.NewService(store),
+		Backend:     ConsumerPaymentBackendStripe,
+		TenantPorts: tenantResolverFor(pay),
 	})
 	require.NoError(t, err)
 
@@ -124,12 +123,11 @@ func TestDerivedStripeKeyIsStableAndBounded(t *testing.T) {
 	})
 	pay := newFakeConsumerPaymentPort()
 	srv, err := NewConsumerPaymentGRPCServer(ConsumerPaymentConfig{
-		Identity:  &testIdentityResolver{identity: booking.CallerIdentity{ConsumerID: "cons-alpha"}},
-		TenantDir: testTenantDirWithSlug(testTenantUUID),
-		Read:      booking.NewService(store),
-		Backend:   ConsumerPaymentBackendStripe,
-		Port:      pay,
-		Customers: pay,
+		Identity:    &testIdentityResolver{identity: booking.CallerIdentity{ConsumerID: "cons-alpha"}},
+		TenantDir:   testTenantDirWithSlug(testTenantUUID),
+		Read:        booking.NewService(store),
+		Backend:     ConsumerPaymentBackendStripe,
+		TenantPorts: tenantResolverFor(pay),
 	})
 	require.NoError(t, err)
 	_, err = srv.CreatePaymentSetupIntent(consumerPaymentTestContext(), &bookingv1.ConsumerSetupIntentRequest{

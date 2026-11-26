@@ -1,13 +1,15 @@
 package server
 
-// TKT-307c — the credentialing seam behind the C-side consumer payment RPCs.
+// TKT-307c / TKT-402 — the tenant-anchored seams behind the C-side consumer
+// payment RPCs.
 //
-// Two running modes, both behind one interface (house D criterion): a fake
-// in-memory adapter (no DSN, no Stripe account, no network) used by the
-// hermetic suite, and the real per-tenant Stripe credentialing adapter wired
-// at composition. The fake is explicit opt-in and refuses to boot under a
-// production environment marker — an in-memory payment surface must never
-// serve a live consumer.
+// Two running modes, both behind one resolver interface (house D criterion):
+// a fake in-memory adapter (no DSN, no Stripe account, no network) used by the
+// hermetic suite, and a tenant-anchored Stripe pair injected at composition.
+// The fake is explicit opt-in and refuses to boot under a production
+// environment marker — an in-memory payment surface must never serve a live
+// consumer. No platform-leg port can be supplied here: the tenant is MoR on
+// the consumer charge (ADR-029), so a platform account ref is not a fallback.
 
 import (
 	"context"
@@ -17,37 +19,53 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/payments"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
-// consumerPaymentPort is the narrow credentialing surface the C-side card
-// collection path needs for its two non-customer methods. Customer identity
-// lives on the separate payments.ConsumerCustomerPort (TKT-402); the fake
-// below implements both seams in no-infra mode. Neither side carries money
-// movement — no authorize, capture or refund verb exists on this seam.
+// consumerPaymentPort is the narrow surface the C-side card collection path
+// needs for its two non-customer methods. Customer identity lives on the
+// separate payments.ConsumerCustomerPort (TKT-402); the fake below implements
+// both seams in no-infra mode. Neither side carries money movement — no
+// authorize, capture or refund verb exists on this seam.
 type consumerPaymentPort interface {
 	CreateSetupIntent(ctx context.Context, req payments.CreateSetupIntentRequest) (payments.CreateSetupIntentResult, error)
 	SavePaymentMethod(ctx context.Context, req payments.SavePaymentMethodRequest) (payments.SavePaymentMethodResult, error)
 }
 
-// Compile-time pin: the live Stripe adapter is the production adapter behind
-// this seam. The gateway/Core composition wires the platform credentialing
-// port; no second custody pass is introduced here.
+// Compile-time pin: a Stripe port built over the TENANT hop satisfies this
+// seam. The platform leg is never supplied to the consumer handlers.
 var _ consumerPaymentPort = (*payments.StripeCredentialingPort)(nil)
 
+// tenantPaymentPorts is the tenant-anchored pair consumed by both consumer
+// RPCs. Both ports must be built over the SAME tenant account hop: one custody
+// pass per tenant, never a platform account ref.
+type tenantPaymentPorts struct {
+	Payment   consumerPaymentPort
+	Customers payments.ConsumerCustomerPort
+}
+
+// TenantPaymentPortResolver constructs the consumer port pair for one
+// validated tenant. The resolution argument is the tenant directory row
+// (server-derived id and the row's OWN stored slug) — never client input, and
+// never platform credential material. A resolver that cannot build the tenant
+// hop returns an error; it never degrades to a platform port.
+type TenantPaymentPortResolver interface {
+	ResolveTenantPaymentPorts(ctx context.Context, tenant authz.TenantResolution) (tenantPaymentPorts, error)
+}
+
 // Backend selectors. The environment default is fail-closed "stripe": a fake
-// is never chosen by accident, and an unwired stripe port is a boot error.
+// is never chosen by accident. An unwired stripe resolver is not a boot error
+// — the service registers and each consumer RPC refuses honestly at call time.
 const (
 	ConsumerPaymentBackendFake   = "fake"
 	ConsumerPaymentBackendStripe = "stripe"
 )
 
 var (
-	errConsumerPaymentFakeInProd   = errors.New("consumer payment: fake backend refused in production")
-	errConsumerPaymentBackendEmpty = errors.New("consumer payment: no credentialing adapter wired")
-	errConsumerPaymentBackendKind  = errors.New("consumer payment: unknown backend")
+	errConsumerPaymentFakeInProd  = errors.New("consumer payment: fake backend refused in production")
+	errConsumerPaymentBackendKind = errors.New("consumer payment: unknown backend")
+	errConsumerPaymentTenantPorts = errors.New("consumer payment: tenant port pair not wired")
 )
 
 // consumerPaymentProductionEnv mirrors the corpus production markers
@@ -67,24 +85,40 @@ func consumerPaymentBackendFromEnv() string {
 	return os.Getenv("CONSUMER_PAYMENT_BACKEND")
 }
 
-// selectConsumerPaymentPort resolves one backend. A fake is constructed only
-// by explicit opt-in AND only outside production; the live mode requires a
-// real adapter to have been wired by the composition root.
-func selectConsumerPaymentPort(backend string, live consumerPaymentPort) (consumerPaymentPort, error) {
+// selectTenantPaymentPortResolver resolves one backend. A fake is constructed
+// only by explicit opt-in AND only outside production; its single in-memory
+// adapter stands behind both seams. Live mode returns the injected resolver
+// verbatim — nil is the honest backend-absent state, not a platform fallback.
+func selectTenantPaymentPortResolver(backend string, live TenantPaymentPortResolver) (TenantPaymentPortResolver, error) {
 	switch strings.ToLower(strings.TrimSpace(backend)) {
 	case ConsumerPaymentBackendFake:
 		if consumerPaymentProductionEnv() {
 			return nil, errConsumerPaymentFakeInProd
 		}
-		return newFakeConsumerPaymentPort(), nil
+		fake := newFakeConsumerPaymentPort()
+		return &fakeTenantPaymentPortResolver{ports: tenantPaymentPorts{
+			Payment: fake, Customers: fake,
+		}}, nil
 	case ConsumerPaymentBackendStripe, "":
-		if live == nil {
-			return nil, errConsumerPaymentBackendEmpty
-		}
 		return live, nil
 	default:
 		return nil, errConsumerPaymentBackendKind
 	}
+}
+
+// fakeTenantPaymentPortResolver is the no-infra carrier: one fake adapter
+// serves both tenant-anchored seams in hermetic tests and dev mode.
+type fakeTenantPaymentPortResolver struct {
+	ports tenantPaymentPorts
+}
+
+var _ TenantPaymentPortResolver = (*fakeTenantPaymentPortResolver)(nil)
+
+func (r *fakeTenantPaymentPortResolver) ResolveTenantPaymentPorts(context.Context, authz.TenantResolution) (tenantPaymentPorts, error) {
+	if r == nil {
+		return tenantPaymentPorts{}, errConsumerPaymentTenantPorts
+	}
+	return r.ports, nil
 }
 
 // fakeConsumerPaymentPort is the deterministic in-memory credentialing
@@ -142,18 +176,6 @@ func (f *fakeConsumerPaymentPort) EnsureConsumerCustomer(_ context.Context, cons
 		ConsumerID: consumerID, TenantID: tenantID, Key: idempotencyKey,
 	})
 	return payments.ConsumerCustomerResult{CustomerRef: ref}, nil
-}
-
-// failClosedConsumerCustomerPort is the honest backend-absent posture when
-// no consumer customer port was supplied at composition. It never fabricates
-// a customer; the handler's existing outage exit maps its Unavailable status
-// to the same closed cause class as any other downstream failure.
-type failClosedConsumerCustomerPort struct{}
-
-var _ payments.ConsumerCustomerPort = failClosedConsumerCustomerPort{}
-
-func (failClosedConsumerCustomerPort) EnsureConsumerCustomer(context.Context, string, string, string) (payments.ConsumerCustomerResult, error) {
-	return payments.ConsumerCustomerResult{}, status.Error(codes.Unavailable, "consumer payment: customer port not wired")
 }
 
 func (f *fakeConsumerPaymentPort) CreateSetupIntent(_ context.Context, req payments.CreateSetupIntentRequest) (payments.CreateSetupIntentResult, error) {

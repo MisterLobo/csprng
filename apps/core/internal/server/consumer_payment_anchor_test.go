@@ -26,13 +26,13 @@ func TestConsumerPaymentPassesBothAnchors(t *testing.T) {
 		ProviderID: "prov-alpha", Status: booking.StatusPending,
 	})
 	pay := newFakeConsumerPaymentPort()
+	resolver := tenantResolverFor(pay)
 	srv, err := NewConsumerPaymentGRPCServer(ConsumerPaymentConfig{
-		Identity:  &testIdentityResolver{identity: booking.CallerIdentity{ConsumerID: "cons-alpha"}},
-		TenantDir: testTenantDirWithSlug(testTenantUUID),
-		Read:      booking.NewService(store),
-		Backend:   ConsumerPaymentBackendStripe,
-		Port:      pay,
-		Customers: pay,
+		Identity:    &testIdentityResolver{identity: booking.CallerIdentity{ConsumerID: "cons-alpha"}},
+		TenantDir:   testTenantDirWithSlug(testTenantUUID),
+		Read:        booking.NewService(store),
+		Backend:     ConsumerPaymentBackendStripe,
+		TenantPorts: resolver,
 	})
 	require.NoError(t, err)
 

@@ -63,8 +63,11 @@ func newConsumerPaymentTestServer(t *testing.T, backend string) (*ConsumerPaymen
 		Backend:   backend,
 	})
 	require.NoError(t, err)
-	// Fake mode constructs its own adapter behind the seam; inspect that one.
-	fake, ok := srv.port.(*fakeConsumerPaymentPort)
+	// Fake mode constructs its own resolver and adapter behind the seam;
+	// inspect the adapter that resolver actually supplies.
+	resolver, ok := srv.tenantPorts.(*fakeTenantPaymentPortResolver)
+	require.True(t, ok)
+	fake, ok := resolver.ports.Payment.(*fakeConsumerPaymentPort)
 	require.True(t, ok)
 	return srv, fake
 }
@@ -166,27 +169,39 @@ func TestConsumerPaymentTwoModes(t *testing.T) {
 	require.Implements(t, (*consumerPaymentPort)(nil), &payments.StripeCredentialingPort{})
 
 	fakeSrv, _ := newConsumerPaymentTestServer(t, ConsumerPaymentBackendFake)
-	require.NotNil(t, fakeSrv.port, "no-infra fake mode is available behind the seam")
+	require.NotNil(t, fakeSrv.tenantPorts, "no-infra fake resolver is available behind the seam")
 
 	live := newFakeConsumerPaymentPort()
 	liveSrv, err := NewConsumerPaymentGRPCServer(ConsumerPaymentConfig{
-		Identity:  &testIdentityResolver{identity: booking.CallerIdentity{ConsumerID: "cons-alpha"}},
-		TenantDir: testTenantDirWithSlug(testTenantUUID),
-		Read:      booking.NewService(booking.NewMemoryStore()),
-		Backend:   ConsumerPaymentBackendStripe,
-		Port:      live,
+		Identity:    &testIdentityResolver{identity: booking.CallerIdentity{ConsumerID: "cons-alpha"}},
+		TenantDir:   testTenantDirWithSlug(testTenantUUID),
+		Read:        booking.NewService(booking.NewMemoryStore()),
+		Backend:     ConsumerPaymentBackendStripe,
+		TenantPorts: tenantResolverFor(live),
 	})
 	require.NoError(t, err)
-	require.Same(t, live, liveSrv.port, "the wired adapter is the port the handlers call")
+	resolver, ok := liveSrv.tenantPorts.(*recordingTenantPortResolver)
+	require.True(t, ok)
+	require.Same(t, live, resolver.tenant, "the wired tenant adapter is the port the handlers call")
 
-	_, err = NewConsumerPaymentGRPCServer(ConsumerPaymentConfig{
+	// No tenant carrier is wired: the process still starts, and the RPC
+	// refuses with the generic envelope instead of using a platform port.
+	store := booking.NewMemoryStore()
+	store.SeedRow(booking.Record{
+		ID: "bk-unwired", Kid: testTenantUUID, ConsumerID: "cons-alpha", Status: booking.StatusPending,
+	})
+	unwiredSrv, err := NewConsumerPaymentGRPCServer(ConsumerPaymentConfig{
 		Identity:  &testIdentityResolver{identity: booking.CallerIdentity{ConsumerID: "cons-alpha"}},
 		TenantDir: testTenantDirWithSlug(testTenantUUID),
-		Read:      booking.NewService(booking.NewMemoryStore()),
+		Read:      booking.NewService(store),
 		Backend:   ConsumerPaymentBackendStripe,
 	})
-	require.Error(t, err, "the live mode refuses to boot without an adapter")
-	require.ErrorIs(t, err, errConsumerPaymentBackendEmpty)
+	require.NoError(t, err)
+	_, err = unwiredSrv.CreatePaymentSetupIntent(consumerPaymentTestContext(), &bookingv1.ConsumerSetupIntentRequest{
+		BookingId: "bk-unwired", IdempotencyKey: "unwired-key",
+	})
+	require.Equal(t, codes.Unavailable, status.Code(err))
+	require.Equal(t, consumerPaymentUnavailable, status.Convert(err).Message())
 
 	t.Setenv("CSPRNG_ENV", "production")
 	_, err = NewConsumerPaymentGRPCServer(ConsumerPaymentConfig{
