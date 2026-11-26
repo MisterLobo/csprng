@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -36,6 +37,12 @@ const (
 
 // --- fake SQL driver (established pattern: providerjourney/accept_redemption_test.go) ---
 
+// bun inlines `?` arguments into the SQL text and hands the driver zero bound
+// parameters. A literal `$N` therefore reaches pgx unbound and fails with
+// "expected N arguments, got 0" (the TKT-155g live 502). The fake mirrors that
+// fail-closed behavior so the old query shape cannot pass silently.
+var providerPositionalParam = regexp.MustCompile(`\$[0-9]+`)
+
 type providerFakeDriver struct{}
 
 func (providerFakeDriver) Open(string) (driver.Conn, error) {
@@ -49,6 +56,9 @@ func (d providerFakeDriver) Driver() driver.Driver { return d }
 type providerFakeConn struct{}
 
 func (providerFakeConn) Prepare(query string) (driver.Stmt, error) {
+	if param := providerPositionalParam.FindString(query); param != "" {
+		return nil, fmt.Errorf("provider fake: expected arguments for %s, got 0", param)
+	}
 	return providerFakeStmt{query: query}, nil
 }
 func (providerFakeConn) Close() error              { return nil }
@@ -172,4 +182,27 @@ func TestProviderPublicPresentTenantUnchanged(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{providerFixtureTenant}, *opened,
 		"explicit tenant_id must win over the context tenant")
+}
+
+// TestPublicProviderReadQueryUsesBunPlaceholders pins the TKT-155g live-502
+// fix: both raw SELECTs must leave their value to bun's `?` formatter. With
+// the old `$1` form the fake rejects the unbound parameter (as pgx does), so
+// this case fails before either projection is returned.
+func TestPublicProviderReadQueryUsesBunPlaceholders(t *testing.T) {
+	srv, _ := newProviderTestServer()
+
+	out, err := srv.GetPublicProviderProfile(
+		context.Background(),
+		&providerv1.GetPublicProviderProfileRequest{
+			ProviderId: providerFixtureID,
+			TenantId:   providerFixtureTenant,
+		},
+	)
+
+	require.NoError(t, err)
+	require.Equal(t, providerFixtureID, out.ProviderId)
+	require.Equal(t, providerFixtureName, out.DisplayName,
+		"provider SELECT must bind its id through bun's ? placeholder")
+	require.Equal(t, int32(providerFixtureSlot), out.SlotDurationMinutes,
+		"settings SELECT must bind its provider_id through bun's ? placeholder")
 }

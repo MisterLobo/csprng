@@ -66,7 +66,7 @@ func (s *ProviderReadGRPCServer) GetPublicProviderProfile(ctx context.Context, r
 	providerQuery := `
 		SELECT display_name
 		FROM providers
-		WHERE id = $1
+		WHERE id = ?
 	`
 	err = db.NewRaw(providerQuery, providerID).Scan(ctx, &displayName)
 	if err != nil {
@@ -81,7 +81,7 @@ func (s *ProviderReadGRPCServer) GetPublicProviderProfile(ctx context.Context, r
 	settingsQuery := `
 		SELECT slot_duration_minutes
 		FROM provider_settings
-		WHERE provider_id = $1
+		WHERE provider_id = ?
 	`
 	err = db.NewRaw(settingsQuery, providerID).Scan(ctx, &slotDuration)
 	if err != nil {
