@@ -179,6 +179,7 @@ gofmt -l <six touched Go paths>  → empty output / exit 0
 | pending | backend-lead | **Code review (QA stage) — grade pending** | Not self-graded by the implementer; lead review at `A` floor required before close |
 | pending | devops-qa | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs`** | pending final gate run by devops-qa |
 | pending | backend-lead | Close verdict + commits | ACs ticked here against green bars; status flip and grade row owned by lead |
+| 2026-11-26 | backend-qa (static gate) | Static gate at code commit `9cd97bf040674bea19b3dcff6f574f14aa9c8d4d`: `cd apps/core && go build ./internal/server/... ./internal/booking/...`; `cd apps/core && go vet ./internal/server/... ./internal/booking/...`; `cd apps/core && go tool staticcheck -checks SA1019 ./internal/server/... ./internal/booking/...`; `gofmt -l` on the six touched Go paths | All four exit 0, no output/findings (gofmt list empty). Scoped `git status --short` on the six Go paths + ticket is clean; all six in-scope Go paths land in code commit `9cd97bf040674bea19b3dcff6f574f14aa9c8d4d` carrying `Refs: TKT-156h`. Static gate PASS; SHA: `9cd97bf040674bea19b3dcff6f574f14aa9c8d4d` |
 
 ## Files touched (TKT-156h)
 
