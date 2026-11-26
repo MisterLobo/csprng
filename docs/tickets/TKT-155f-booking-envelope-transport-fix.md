@@ -166,6 +166,7 @@ reported-only and were deliberately left untouched.
 | pending | frontend-lead | **Code review (QA stage) — grade A or A+** | pending owner (A floor; the implementer is never the reviewer) |
 | pending | devops-qa | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs`** | pending owner |
 | pending | frontend-lead | Close verdict + commits | pending owner (ACs cited, Status → done) |
+| 2026-11-26 | frontend-qa (static gate) | Static re-run: `cd apps/gateway && npx tsc --noEmit -p tsconfig.json` + `npx eslint --quiet src/booking/booking.controller.ts src/booking/booking.controller.spec.ts` | exit 0 / exit 0; only the pre-existing npm `Unknown project config "package-manager"` notice, no findings. Scoped `git status --short -- <ticket> <controller.ts> <controller.spec.ts>` clean; both in-scope files landed in `058a98ed240007be08aa1b66b9ae2d07c4650587` under `Refs: TKT-155f`. Verdict: static gate PASS. |
 
 ## Files touched (TKT-155f)
 
