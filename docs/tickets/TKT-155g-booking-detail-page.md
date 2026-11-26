@@ -149,6 +149,7 @@ pre-existing/out-of-scope baseline, not fixed here.
 | <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings with evidence> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs`** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits | <ACs ticked, QA cited, Status → done> |
+| 2026-11-26 | frontend-qa (static gate) | Static gate at HEAD `48d757e3593fc3ff90847901ddfb461c6ef32e13`: `cd apps/web && npx tsc --noEmit -p tsconfig.json`; `cd apps/web && npx eslint --quiet 'src/app/bookings/[bookingId]/page.tsx' 'src/app/bookings/[bookingId]/page.spec.tsx' src/app/bookings/page.tsx src/app/bookings/page.spec.tsx` | tsc exit 0 (only the npm "Unknown project config package-manager" notice); eslint exit 0, no findings. Scoped `git status --short` on the four web files plus this ticket is empty; each file's HEAD commit is `0a1a77b54882623077980d2df566b7f57836171e` with `Refs: TKT-155g`. Static gate PASS; no code re-grade performed. |
 
 The four template rows above remain deliberately unfilled: the QA-stage code
 review (`A` floor) is lead-owned and must be filed by a `-lead` owner, the
