@@ -381,6 +381,76 @@ failures (`TestBookingSlotExclusionOnTemplateWhenChainApplied`,
 000067 and no new parity difference was introduced.
 
 
+### Testing gate (2026-11-27, backend-testing) — scoped suites with coverage
+
+All 38 AC bars re-executed verbatim at HEAD `f6628cba5645d7ae1647de82948b8fcb7a47c179` (the 38/38 AC-evidence landing). Coverage and exact command outputs:
+
+```
+cd apps/core && go test ./internal/session/ -count=1 -coverprofile=tmp/tkt207z.cover  → exit 0, `ok github.com/csprng/core/internal/session 0.074s	coverage: 62.8% of statements`
+cd apps/core && go tool cover -func=tmp/tkt207z.cover  → exit 0, `total:								(statements)			62.8%`  (60% internal floor CLEARED by +2.8 points)
+cd apps/core && go test ./internal/session/ ./internal/models/ ./internal/provision/ -count=1  → exit 1 (foreign reds ONLY — disclosure below)
+```
+
+`go tool cover -func` highlights: `workflow.go:LiveSessionWorkflow 69.7%`, `service.go:CreateSession 86.4%`, `service.go:EndSession 83.9%`, `service.go:SettleSession 80.5%`, `activities.go` write points 80.0% each; real-infra `adapters.go` DB methods 0.0% (driven through fakes in the hermetic suite, as pinned by the two-mode seam).
+
+AC verdict table (exit codes and literal output lines — verbatim commands are in the AC text above):
+
+| AC | command | exit | literal output |
+| -- | ------- | ---- | -------------- |
+| AC1 (superseded by AC26+AC12) | `rg ExecuteWorkflow` over `internal/server` filtered by `session` | 0 | `live_session_trigger.go:449` call site; not relied on at close |
+| AC2 (superseded by AC27+AC31) | `rg func LiveSession.* (CreateSession,MarkLive,EndSession)` | 0 | 6 hits (`activities.go:55/65/88`, `service.go:461/501/563`); not relied on |
+| AC3 | `rg socket.io,mediasoup,turn_` over session+booking non-test | 1 | no hits (negative bar green) |
+| AC4 | `rg rtc/v1,RtcClient,RtcServer,CreateRoom,DestroyRoom` | 1 | no hits (negative bar green) |
+| AC5 (superseded by AC19) | `go test ./apps/core/internal/... -run LiveSession -count=1` | 0 | `ok .../internal/session`; vacuous at close, not relied on |
+| AC6 (superseded by AC38) | `rg time.After,time.Sleep,time.Now()` over non-test session | 0 | `service.go:366: return time.Now()` (injected clock seam only); not relied on |
+| AC7 (superseded by AC20) | `go test ./apps/core/internal/... -run TestLiveSessionNoShow -count=1 -v` | 0 | no `--- PASS:` (vacuous name); not relied on |
+| AC8 | `git log --grep Refs: TKT-207z` + `git diff --stat ... apps/signal` | 0 | empty output |
+| AC9 (superseded by AC29) | `go test ./apps/core/internal/session -run TestLiveSessionSlotEndOverrun -count=1 -v` | 0 | `testing: warning: no tests to run`; vacuous, not relied on |
+| AC10 (superseded by AC30) | `rg LiveSessionWorkflow,WorkflowExecutionAlreadyStarted` + `rg ExecuteWorkflow,...` | 0 | 4 pins (9,429,448,475); 2 pins (449,475); state only |
+| AC11 (superseded by AC31) | `rg sessionID` + `rg bun:"session_id` + `rg SessionID: sessionID.String()` + workflow-side create bar | 0 | 3 pins (257,262,455); 1 pin (34); 1 pin (455); 2 `CreateSession` hits; state only |
+| AC12 | `rg uuid.New(),session:lifecycle,SessionID,ExecuteWorkflow,AlreadyStarted` | 0 | 5 hits (256,257,449,455,475) |
+| AC13 | `rg UNIQUE carriers` over outbox+job models | 0 | 7 hits (outbox 16/44/47/63; job 15/40/44) |
+| AC14 (deferral discharged by AC36) | `rg ON CONFLICT DO UPDATE,EventBookingCancelled` | 0 | hits at 21 and 73 |
+| AC15 | `rg F3 resolver,search_path,current_schema denial` | 0 | hits 166,189,213,393,395 |
+| AC16 | `rg caller-supplied tenant refused,superuser,BYPASSRLS` | 0 | `confirmed_outbox.go:68`; `live_session_trigger.go:790,793` |
+| AC17 | `rg session/workflow needles` over `auth_grpc_join_ticket.go` | 1 | no hits (negative bar green) |
+| AC18 | `rg relay+consumer starting,opaque ids,No full id` | 0 | hits 440,595,863 |
+| AC19 | `go test ./internal/session -run TestLiveSessionWorkflow_CreateSessionWritesLobby -count=1 -v` | 0 | `--- PASS: TestLiveSessionWorkflow_CreateSessionWritesLobby (0.05s)`; `ok ... 0.060s` |
+| AC20 | `go test ./internal/session -run TestLiveSessionWorkflow_NoShow -count=1 -v` | 0 | `--- PASS:` parent + `(a) provider absent`/`(b) consumer absent`/`(c) neither joined`/`(d) both joined` + `TestLiveSessionWorkflow_NoShowBookingFeeNotRefunded (0.00s)`; `ok ... 0.064s` |
+| AC21 | `go test ./internal/session -run TestLiveSessionWorkflow_SignalPayloadClosedSet -count=1 -v` | 0 | `--- PASS: TestLiveSessionWorkflow_SignalPayloadClosedSet (0.05s)`; `ok ... 0.060s` |
+| AC22 | `rg func LiveSessionActivities.LoadBooking,type BookingReadPort` | 0 | `activities.go:45`; `service.go:285` |
+| AC23 | model tag + up SQL + ERD + commit footer chain | 0 | `tenant.go:182 bun:"booking_id,notnull,unique,type:uuid"`; `000067_sessions_booking_unique.up.sql:50`; `schema-erd.md:900`; footer in `2840afd7` |
+| AC24 | `go test ... SlotEndArmsFromBookingRow` + negative `overrun` guard | 0 | `--- PASS: TestLiveSessionWorkflow_SlotEndArmsFromBookingRow (0.05s)`; `rg 'overrun'` exit 1 |
+| AC25 | exported trigger methods + `bun:"id,pk` target | 0 | `service.go:266,273`; `tenant.go:177` |
+| AC26 | `sed -n 216,223p booking_grpc.go` | 0 | `220` ExecuteWorkflow; `221` ID; `222` TaskQueue; `223` workflow type |
+| AC27 | session-write needles over booking+server | 1 | no hits (negative bar green) |
+| AC28 | `test -d session` + negative hot-path guard | 0 | directory present; no hits |
+| AC29 | `go test ... SlotEndNoPeerSignal -count=1 -v` | 0 | `--- PASS: TestLiveSessionWorkflow_SlotEndNoPeerSignal (0.05s)`; `ok ... 0.059s` |
+| AC30 | workflow-side constant/ID builder + caller-side task queue | 0 | `workflow.go:33,137`; `live_session_trigger.go:68,71` (stale `:67` corrected by addition) |
+| AC31 | `go test ... CreateSessionUsesSuppliedID -count=1 -v` | 0 | `--- PASS: TestLiveSessionWorkflow_CreateSessionUsesSuppliedID (0.05s)`; `ok ... 0.059s` |
+| AC32 | `go test ... LoadSessionStateReverifiesSignal` guard | 0 | literal `OK`; `--- PASS: TestLiveSessionWorkflow_LoadSessionStateReverifiesSignal` |
+| AC33 | `go test ... NilPortFailClosed` guard | 0 | literal `OK`; `--- PASS: TestLiveSessionWorkflow_NilPortFailClosed` |
+| AC34 | `go test ... ValidateTenantScopeKeying` guard | 0 | literal `OK`; `--- PASS: TestLiveSessionWorkflow_ValidateTenantScopeKeying` |
+| AC35 | `go test ... WorkerRegistration` guard | 0 | literal `OK`; `--- PASS: TestLiveSessionWorkflow_WorkerRegistration` |
+| AC36 | `go test ... RescheduleReArmsAndNoStaleMoney` guard | 0 | literal `OK`; `--- PASS: TestLiveSessionWorkflow_RescheduleReArmsAndNoStaleMoney` |
+| AC37 | two landed negative tests (`booking` + `server`) guards | 0 | literal `OK`; `--- PASS: TestConfirmedOutboxRoutingTenantProvenance (0.00s)` + `--- PASS: TestLiveSessionTriggerRejectsBypassRLS (0.00s)` |
+| AC38 | `go test ... ClockSeamScoped` guard | 0 | literal `OK`; `--- PASS: TestLiveSessionWorkflow_ClockSeamScoped (0.00s)` |
+
+Named workflow tests, `-count=1 -v`: `cd apps/core && go test ./internal/session -count=1 -v` → exit 0, **21 top-level `--- PASS:` lines (25 including subtests), 0 `--- FAIL:`**. All 13 named `TestLiveSessionWorkflow_*` tests pass: `CreateSessionWritesLobby`, `NoShow` (+4 case subtests), `NoShowBookingFeeNotRefunded`, `SignalPayloadClosedSet`, `SlotEndArmsFromBookingRow`, `SlotEndNoPeerSignal`, `CreateSessionUsesSuppliedID`, `LoadSessionStateReverifiesSignal`, `NilPortFailClosed`, `ValidateTenantScopeKeying`, `WorkerRegistration`, `RescheduleReArmsAndNoStaleMoney`, `ClockSeamScoped`.
+
+Superseded bars confirmed not relied on: AC1/AC2/AC5/AC10/AC11 are state/vacuous bars only; AC7 and AC9 match no test (`no tests to run`) and carry no `--- PASS:`; AC6's own bar reads exit 0 on the injected clock seam at `service.go:366` and is not the determinism evidence. Their replacements are all green above: AC26+AC12 → AC1, AC27+AC31 → AC2, AC19 → AC5, AC20 → AC7, AC29 → AC9, AC30 → AC10, AC31 → AC11, AC36 → AC14, AC37 → AC16's executing claim, AC38 → AC6.
+
+Gates (all three PASS):
+
+```
+node scripts/gate-doc-integrity.mjs --quiet   → exit 0, REGRESSION=0, HISTORICAL-DISCLOSED=308, PLACEHOLDER=1, UNDATED=1
+node scripts/gate-done-ac-ticked.mjs          → exit 0, REGRESSION=0, HISTORICAL-DISCLOSED=59, VERDICT: PASS
+node scripts/gate-audit-placeholder.mjs       → exit 0, REGRESSION=0, HISTORICAL-DISCLOSED=43, VERDICT: PASS
+```
+
+Foreign-red disclosure: the three-package run's exit 1 comes only from the pre-existing foreign-lane failures already disclosed above at lines 371–381 — `TestBookingSlotExclusionOnTemplateWhenChainApplied` (models), `TestProvisionPostgresSchemaCreatesTablesLive` and `TestTenantModelsParityWithTenantTemplate` (provision). The session package is green and the failure SET is unchanged by TKT-207z; no new failure was introduced. This testing-gate record is NOT a code-review grade and NOT a close verdict — QA code review and close remain owed to `backend-lead`.
+
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -388,6 +458,7 @@ failures (`TestBookingSlotExclusionOnTemplateWhenChainApplied`,
 | 2026-11-04 | project-manager | Cut: ticket + README row + session section authored, Status draft, P3 | AC1–AC8 written with command pass bars; 7 Decision rows seeded; baseline probes above |
 
 | 2026-11-27 | backend-dev (implementer) | Workflow build landed in `9085418b5043befdf9e699df9dadb6eb9eea9231`; schema carrier in `2840afd7e7849939ac849faa2499f1376b82ca28` | 38/38 AC bars ticked on the evidence above; `go build ./...`, `go vet ./...` and scoped SA1019 staticcheck green; session suite 62.8% coverage; doc-integrity REGRESSION=0. QA code-review grade and ticket close remain owed to `backend-lead`; this implementer row is NOT a review verdict. |
+| 2026-11-27 | backend-testing (verifier) | Testing gate — scoped suites with coverage | Session suite `go test ./internal/session/ -count=1 -coverprofile=tmp/tkt207z.cover` exit 0, 62.8% statements (60% internal floor cleared); verbose suite 21 top-level `--- PASS:` (25 incl. subtests), 0 FAIL; 38/38 AC bars re-executed verbatim, all operative bars green, 8 superseded bars (AC1/AC2/AC5/AC7/AC9/AC10/AC11/AC14) not relied on with green replacements; gates doc-integrity / done-ac-ticked / audit-placeholder all exit 0 REGRESSION=0. `go test ./internal/session/ ./internal/models/ ./internal/provision/ -count=1` exit 1 on pre-existing foreign reds ONLY (`TestBookingSlotExclusionOnTemplateWhenChainApplied`, `TestProvisionPostgresSchemaCreatesTablesLive`, `TestTenantModelsParityWithTenantTemplate`) — no new failure. This is a testing-gate record, NOT a code-review grade and NOT a close verdict; QA review and close remain owed to `backend-lead`. |
 
 ## Files touched (TKT-207z)
 
