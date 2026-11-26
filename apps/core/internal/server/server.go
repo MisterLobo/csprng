@@ -1982,8 +1982,13 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// TKT-207ab: live-session trigger relay + durable consumer in this
 	// process, registered beside the provider lane with the same already-open
 	// DB handle, config and deferred teardown. The id-keyed tenant directory
-	// is the F3 seam the consumer uses before any job write.
-	liveSessionTriggerStop := startLiveSessionTrigger(ctx, cfg, bunDBHandle, adaptWorkflowClient(deps.WorkflowClient), nil, liveSessionTriggerDeps{tenantDir: tenantDir})
+	// is the F3 seam the consumer uses before any job write. The tenant
+	// scope opener is built here from the already-loaded cfg.DatabaseURL
+	// (same seam as provider_activated.go), so real deliveries run the
+	// verified bun adapter chain rather than the test-only nil-opener
+	// fail-closed branch.
+	liveSessionDeps := liveSessionTriggerDepsForRun(cfg, tenantDir, liveSessionTriggerDeps{})
+	liveSessionTriggerStop := startLiveSessionTrigger(ctx, cfg, bunDBHandle, adaptWorkflowClient(deps.WorkflowClient), nil, liveSessionDeps)
 
 	go func() {
 		log.Info("gRPC server starting", zap.String("addr", grpcAddr))

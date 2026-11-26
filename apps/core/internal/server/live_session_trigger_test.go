@@ -6,8 +6,12 @@ package server
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"fmt"
+	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
 	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/dialect/pgdialect"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 	"go.uber.org/zap"
@@ -515,5 +520,182 @@ func TestLiveSessionTriggerLogsNoFullIdentifiers(t *testing.T) {
 		if strings.Contains(out, forbidden) {
 			t.Fatalf("log leaked %q: %s", forbidden, out)
 		}
+	}
+}
+
+// --- hermetic production-adapter venue ------------------------------------
+// A no-network database/sql driver that records statements and answers
+// current_schema() with the resolved tenant schema. It lets the REAL bun
+// adapter chain (bunLiveSessionTenantScope → bunLiveSessionContextTx →
+// bunLiveSessionJobStore) run in a test with a fake DSN/handle: no live
+// Postgres, no NATS, no Temporal.
+
+type liveSessionFakeVenue struct {
+	mu        sync.Mutex
+	stmts     []string
+	schema    string
+	requested []string
+}
+
+func (v *liveSessionFakeVenue) record(stmt string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.stmts = append(v.stmts, stmt)
+}
+func (v *liveSessionFakeVenue) snapshot() []string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return append([]string(nil), v.stmts...)
+}
+
+type liveSessionFakeConnector struct{ venue *liveSessionFakeVenue }
+
+func (c liveSessionFakeConnector) Connect(context.Context) (driver.Conn, error) {
+	return &liveSessionFakeConn{venue: c.venue}, nil
+}
+func (liveSessionFakeConnector) Driver() driver.Driver { return liveSessionFakeDriver{} }
+
+type liveSessionFakeDriver struct{}
+
+func (liveSessionFakeDriver) Open(string) (driver.Conn, error) {
+	return nil, fmt.Errorf("live.session fake driver: use the OpenDB connector")
+}
+
+type liveSessionFakeConn struct{ venue *liveSessionFakeVenue }
+
+func (*liveSessionFakeConn) Prepare(string) (driver.Stmt, error) {
+	return nil, fmt.Errorf("live.session fake driver: no prepared statements")
+}
+func (*liveSessionFakeConn) Close() error { return nil }
+func (c *liveSessionFakeConn) Begin() (driver.Tx, error) {
+	c.venue.record("BEGIN")
+	return &liveSessionFakeTx{conn: c}, nil
+}
+func (c *liveSessionFakeConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
+	c.venue.record(query)
+	return liveSessionFakeResult{}, nil
+}
+func (c *liveSessionFakeConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	c.venue.record(query)
+	lower := strings.ToLower(query)
+	switch {
+	case strings.Contains(lower, "current_schema"):
+		return &liveSessionFakeRows{cols: []string{"current_schema"}, rows: [][]driver.Value{{c.venue.schema}}}, nil
+	case strings.Contains(lower, "insert into") && strings.Contains(lower, "live_session_trigger_job"):
+		// pgdialect renders the INSERT with RETURNING; answer it with the
+		// inserted row so bun reports RowsAffected = 1.
+		return &liveSessionFakeRows{
+			cols: []string{"id", "created_at", "processed_at"},
+			rows: [][]driver.Value{{uuid.New().String(), time.Now(), nil}},
+		}, nil
+	case strings.Contains(lower, "select") && strings.Contains(lower, "live_session_trigger_job"):
+		// No job yet: the insert path mints the one session id.
+		return &liveSessionFakeRows{cols: []string{"session_id", "workflow_id"}}, nil
+	default:
+		return &liveSessionFakeRows{cols: []string{"result"}}, nil
+	}
+}
+
+type liveSessionFakeRows struct {
+	cols []string
+	rows [][]driver.Value
+	idx  int
+}
+
+func (r *liveSessionFakeRows) Columns() []string { return r.cols }
+func (*liveSessionFakeRows) Close() error        { return nil }
+func (r *liveSessionFakeRows) Next(dest []driver.Value) error {
+	if r.idx >= len(r.rows) {
+		return io.EOF
+	}
+	copy(dest, r.rows[r.idx])
+	r.idx++
+	return nil
+}
+
+type liveSessionFakeResult struct{}
+
+func (liveSessionFakeResult) LastInsertId() (int64, error) { return 0, nil }
+func (liveSessionFakeResult) RowsAffected() (int64, error) { return 1, nil }
+
+type liveSessionFakeTx struct{ conn *liveSessionFakeConn }
+
+func (t *liveSessionFakeTx) Commit() error {
+	t.conn.venue.record("COMMIT")
+	return nil
+}
+func (t *liveSessionFakeTx) Rollback() error {
+	t.conn.venue.record("ROLLBACK")
+	return nil
+}
+
+func TestLiveSessionTriggerProductionScopeWiring(t *testing.T) {
+	defer withLiveSessionLogger(t)()
+
+	cfg := &config.Config{Env: "dev", NATSURL: "nats://fake:4222", DatabaseURL: "postgres://fake/db"}
+	// The exact builder RunWithDeps calls: production must wire a non-nil
+	// opener from the already-loaded cfg.DatabaseURL.
+	prod := liveSessionTriggerDepsForRun(cfg, nil, liveSessionTriggerDeps{})
+	if prod.openScope == nil {
+		t.Fatal("production deps builder left openScope nil")
+	}
+	// A test may still inject its own opener; the production default is not
+	// allowed to overwrite it.
+	injected := &fakeLiveSessionScope{jobs: map[string]fakeLiveSessionJob{}}
+	if got := liveSessionTriggerDepsForRun(cfg, nil, liveSessionTriggerDeps{openScope: func(context.Context, authz.TenantChannel) (liveSessionTenantScope, error) {
+		return injected, nil
+	}}); got.openScope == nil {
+		t.Fatal("injected opener was dropped")
+	}
+
+	tenantID := uuid.MustParse("99999999-aaaa-4bbb-8ccc-dddddddddddd")
+	bookingID := uuid.MustParse("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+	ch := authz.TenantChannel{Slug: "acme", TenantID: tenantID, Schema: "tenant_acme"}
+	venue := &liveSessionFakeVenue{schema: ch.Schema}
+	opener := openBunLiveSessionScopeWith(cfg.DatabaseURL, func(dsn, schema string) (*bun.DB, error) {
+		if dsn != cfg.DatabaseURL {
+			return nil, fmt.Errorf("factory dsn = %q", dsn)
+		}
+		venue.mu.Lock()
+		venue.requested = append(venue.requested, schema)
+		venue.mu.Unlock()
+		return bun.NewDB(sql.OpenDB(liveSessionFakeConnector{venue: venue}), pgdialect.New()), nil
+	})
+	starter := &fakeLiveSessionStarter{}
+	deps := liveSessionTriggerDeps{
+		openScope:     opener,
+		resolveTenant: func(context.Context, uuid.UUID) (authz.TenantChannel, error) { return ch, nil },
+		workflows:     starter,
+	}
+
+	if err := processLiveSessionMessage(context.Background(), deps, tenantID.String(), bookingID, liveSessionEventType); err != nil {
+		t.Fatalf("message through the real adapter chain: %v (statements: %v)", err, venue.snapshot())
+	}
+	if len(venue.requested) != 1 || venue.requested[0] != ch.Schema {
+		t.Fatalf("tenant handle factory schemas = %v", venue.requested)
+	}
+	stmts := venue.snapshot()
+	joined := strings.Join(stmts, " | ")
+	if len(stmts) < 6 || !strings.Contains(stmts[1], `SET LOCAL search_path TO "tenant_acme"`) {
+		t.Fatalf("search_path was not the first transaction statement: %v", stmts)
+	}
+	if !strings.Contains(joined, "set_config('app.current_tenant'") ||
+		!strings.Contains(joined, "current_schema()") ||
+		!strings.Contains(joined, "live_session_trigger_job") ||
+		!strings.Contains(joined, "ON CONFLICT") ||
+		stmts[len(stmts)-1] != "COMMIT" {
+		t.Fatalf("real adapter chain did not run the full sequence: %s", joined)
+	}
+	for _, stmt := range stmts {
+		if strings.Contains(strings.ToLower(stmt), "sessions") {
+			t.Fatalf("consumer wrote a session statement: %s", stmt)
+		}
+	}
+	prefix := fmt.Sprintf("%s:session:lifecycle:", tenantID.String())
+	if len(starter.options) != 1 || !strings.HasPrefix(starter.options[0].ID, prefix) {
+		t.Fatalf("workflow start options = %v", starter.options)
+	}
+	if _, err := uuid.Parse(strings.TrimPrefix(starter.options[0].ID, prefix)); err != nil {
+		t.Fatalf("workflow id suffix is not the recorded session uuid: %q", starter.options[0].ID)
 	}
 }

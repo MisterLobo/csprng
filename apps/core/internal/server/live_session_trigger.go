@@ -179,7 +179,9 @@ func (t bunLiveSessionContextTx) CurrentSchema(ctx context.Context) (string, err
 }
 
 func (t bunLiveSessionContextTx) Jobs() liveSessionJobStore {
-	return bunLiveSessionJobStore{tx: t.tx}
+	// Both adapters carry the same single bun.Tx field; a direct conversion
+	// avoids the S1016 struct-literal copy and keeps one transaction handle.
+	return bunLiveSessionJobStore(t)
 }
 
 // runLiveSessionTenantContext applies the fixed order:
@@ -303,17 +305,48 @@ func (s *bunLiveSessionTenantScope) Run(ctx context.Context, ch authz.TenantChan
 
 func (s *bunLiveSessionTenantScope) Close() error { return s.db.Close() }
 
-func openBunLiveSessionScope(dsn string) func(context.Context, authz.TenantChannel) (liveSessionTenantScope, error) {
+// liveSessionDBFactory is the narrow handle-opening seam behind the
+// production tenant scope. Production passes models.NewSchemaScopedDB;
+// hermetic tests inject a fake bun handle over a fake database/sql driver
+// so the REAL adapter chain (search_path → GUC → current_schema → job
+// insert) is exercised with no live venue.
+type liveSessionDBFactory func(dsn, schema string) (*bun.DB, error)
+
+func openBunLiveSessionScopeWith(dsn string, open liveSessionDBFactory) func(context.Context, authz.TenantChannel) (liveSessionTenantScope, error) {
 	return func(_ context.Context, ch authz.TenantChannel) (liveSessionTenantScope, error) {
 		if ch.IsZero() {
 			return nil, errors.New("live.session: refused to open a zero tenant channel")
 		}
-		tdb, err := models.NewSchemaScopedDB(dsn, ch.Schema)
+		if open == nil {
+			return nil, errors.New("live.session: no tenant db factory wired")
+		}
+		tdb, err := open(dsn, ch.Schema)
 		if err != nil {
 			return nil, fmt.Errorf("live.session: open tenant schema handle: %w", err)
 		}
 		return &bunLiveSessionTenantScope{db: tdb}, nil
 	}
+}
+
+func openBunLiveSessionScope(dsn string) func(context.Context, authz.TenantChannel) (liveSessionTenantScope, error) {
+	return openBunLiveSessionScopeWith(dsn, models.NewSchemaScopedDB)
+}
+
+// liveSessionTriggerDepsForRun is the production wiring called from
+// RunWithDeps beside startLiveSessionTrigger. It fills the real tenant
+// scope opener from the ALREADY-LOADED cfg.DatabaseURL (the same seam
+// provider_activated.go uses for tenant handles), so production messages
+// reach the verified tenant context instead of the test-only fail-closed
+// "no opener wired" branch. Hermetic tests call this builder too and can
+// assert the opener is non-nil without a live venue.
+func liveSessionTriggerDepsForRun(cfg *config.Config, tenantDir authz.TenantDirectory, inject liveSessionTriggerDeps) liveSessionTriggerDeps {
+	if inject.tenantDir == nil {
+		inject.tenantDir = tenantDir
+	}
+	if inject.openScope == nil && cfg != nil && cfg.DatabaseURL != "" {
+		inject.openScope = openBunLiveSessionScope(cfg.DatabaseURL)
+	}
+	return inject
 }
 
 // ---------------------------------------------------------------------------
