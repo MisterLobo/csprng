@@ -103,6 +103,7 @@ The outbox row's event vocabulary is pinned by TKT-207aa: `BookingConfirmed` for
 | 2026-11-27 | Re-read at every timer fire before any end/refund | ADR-051 D6 requires the workflow to re-verify every signal against the store; the booking row is authoritative for time. | Trusting signal payload slot times — rejected: widens the opaque payload set and goes stale. |
 | 2026-11-27 | No session writer change and no binding/mint work | ADR-051 D1 is preserved; ADR-052 D5 is STANDING-only with no amendment owed. | Moving the writer to the consumer — withdrawn; participant-binding ticket — rejected: Deferred 2 owns it. |
 | 2026-11-27 | By addition: ADR-052 is `accepted` (user ruling 2026-11-27); this ticket's header was stale at `reviewed`/HOLD at cut | The user accepted ADR-052 with the verbatim message "ok accept ADR then begin 207ae/aa/ab/z in sequence"; the architect recorded it at commits `03b62a9a` (ADR status + decision row) and `70d7e7bb` (session record). TKT-207ae recorded the same discharge first at `ddcc8c66`; this row follows that precedent for the remaining family children. A reviewer reading the stale `reviewed`/HOLD gate state would return a STALE pre-flight finding and block promotion, so the header clause and a by-addition Prerequisites note are corrected now while the original cut-time text and all prior rows stay byte-identical. Status stays `draft`; no AC is ticked and this cutter lane runs no pre-flight, promotion or dispatch. | Rewrite the stale header/bullet in place — rejected: append-only discipline, and a rewrite destroys the landed cut-time text the pre-flight lanes grade; ignore the stale line — rejected: a reviewer would read a false gate state, the 207ae pass-1 STALE blocker; promote before pre-flight — rejected: promotion needs both read-only lanes ACCEPT at one HEAD, and dispatch remains the user's explicit ruling. |
+| 2026-11-27 | Replace the five `## Files touched` placeholder rows with the real sibling-delivery SHAs, naming the actual files that carried the reconciliation outcome | The user reported the placeholder rows were incomplete. This draft ticket has no implementation under its own footer; its scope landed under TKT-207aa (`4b458b363` — outbox emit with `EventBookingCancelled` and latest-event upsert) and TKT-207z (`9085418b5`/`f6628cba5` — `SessionEnded` handling, reschedule re-arm, no stale money). The ticket and README rows cite their real cut SHAs. No status flip, AC tick, or prior row rewrite. | Keeping placeholders (rejected: the user asked for real landings); claiming an implementation this ticket never dispatched (rejected: false attribution); closing the ticket without a close bar (rejected: no QA verdict exists under this footer). |
 
 ## Acceptance criteria
 
@@ -140,11 +141,11 @@ Implementation runs the five AC bars above and pastes their outputs here; QA row
 
 | File | Date | Commit |
 | ---- | ---- | ------ |
-| `docs/tickets/TKT-207ac-booking-session-reconciliation.md` | 2026-11-27 | (pending) |
-| `docs/tickets/README.md` (index row) | 2026-11-27 | (pending) |
-| `apps/core/internal/booking/service.go` (implementation) | (pending) | (pending) |
-| `apps/core/internal/booking/cancel.go` (implementation) | (pending) | (pending) |
-| `apps/core/internal/session/` workflow handlers (implementation) | (pending) | (pending) |
+| `docs/tickets/TKT-207ac-booking-session-reconciliation.md` | 2026-11-27 | `342c7a204` (cut), `eb3ed4bf1` (ADR-acceptance header) |
+| `docs/tickets/README.md` (index row) | 2026-11-27 | `342c7a204` (cut) |
+| `apps/core/internal/booking/confirmed_outbox.go` (implementation, sibling delivery) | 2026-11-27 | `4b458b363` (TKT-207aa) |
+| `apps/core/internal/booking/cancel.go` (no TKT-207ac edit; cancel reuses the closed signal set) | 2026-11-27 | `9085418b5` (TKT-207z, `SessionEnded` handling) |
+| `apps/core/internal/session/` workflow handlers (implementation, sibling delivery) | 2026-11-27 | `9085418b5`, `f6628cba5` (TKT-207z) |
 
 ## Risks / open questions
 
