@@ -26,11 +26,14 @@ import (
 // only AFTER those gates pass, so a production boot never even looks at it.
 
 const (
-	// DevTimerDuration is the single NON-ZERO duration handed to both saga
-	// timers by the dev selector. A literal zero would let Timer-A win its
-	// selector before the PaymentVerified signal arrives and expire the
-	// booking instead of reaching HELD. Sixty seconds gives a human time to
-	// click Simulate Payment; the signal still advances A1 instantly.
+	// DevTimerDuration is the DEV SIMULATION's per-action override, carried
+	// by booking.TimerOverrideSignal from noopBookingAdvance.Advance to the
+	// running creation workflow immediately before SignalPaymentVerified.
+	// It is NEVER applied by composition: selectBookingPaymentAdvance leaves
+	// every created booking on the production 15m/48h constants until a
+	// consumer explicitly clicks "Simulate Payment". A literal zero would
+	// let Timer-A win its selector before the signal arrives, so the dev
+	// value is non-zero; production never sends the signal at all.
 	DevTimerDuration = 60 * time.Second
 
 	// Dev-only in-memory effect fixtures. The deposit steps keep using the
@@ -85,7 +88,9 @@ func checkBookingPaymentNoopGate() error {
 
 // SetTimerOverride injects the dev timer durations into the gRPC server.
 // Declared here — not in booking_grpc.go — so the wire handler holds only
-// the two fields and production composition is the only caller.
+// the two fields. It is an EXPLICIT, dev-only seam: composition no longer
+// calls it. The per-action simulation override travels through
+// booking.TimerOverrideSignal on the existing WorkflowSignaller instead.
 func (s *BookingGRPCServer) SetTimerOverride(a, b time.Duration) {
 	if s == nil {
 		return
@@ -131,12 +136,14 @@ type noopBookingAdvance struct {
 
 // selectBookingPaymentAdvance is the single composition-root gate. It is
 // called from RunWithDeps at the booking gRPC server construction. On refusal
-// it builds NO adapter and applies NO timer override. On success it wires one
-// HMACVerifier into both the dev Service and the orchestrator, and shortens
-// both saga timers to DevTimerDuration.
+// it builds NO adapter. On success it wires one HMACVerifier into both the
+// dev Service and the orchestrator. It NEVER shortens a timer: the 60s
+// override belongs to the "Simulate payment" action and is sent only from
+// Advance, for that one booking, through booking.TimerOverrideSignal. The
+// srv argument stays in the pinned signature but is deliberately untouched.
 func selectBookingPaymentAdvance(srv *BookingGRPCServer, store booking.Store, signals booking.WorkflowSignaller) (*noopBookingAdvance, error) {
 	// The production check runs FIRST: a production boot never reads the
-	// dev signing key, and never installs a timer override.
+	// dev signing key, and never arms a short timer.
 	if err := checkBookingPaymentNoopGate(); err != nil {
 		return nil, err
 	}
@@ -160,9 +167,6 @@ func selectBookingPaymentAdvance(srv *BookingGRPCServer, store booking.Store, si
 		signer:  verifier,
 		now:     now,
 		signals: signals,
-	}
-	if srv != nil {
-		srv.SetTimerOverride(DevTimerDuration, DevTimerDuration)
 	}
 	return adv, nil
 }
@@ -243,6 +247,18 @@ func (a *noopBookingAdvance) Advance(ctx context.Context, kid string, bookingID 
 	workflowID, err := booking.CreationWorkflowID(kid, bookingID)
 	if err != nil {
 		return booking.View{}, nil, fmt.Errorf("booking payment advance: workflow identity: %w", err)
+	}
+
+	// 8a. DEV-ONLY per-action timer override. Sent to the ALREADY RUNNING
+	// workflow before PaymentVerified so it can cancel/re-arm Timer-A at 60s
+	// and use the same 60s when Timer-B opens. Production never reaches this
+	// code: the gate at the top of Advance refuses first, so no short timer
+	// can be armed in prod and no normal booking is affected.
+	if err := a.signals.SignalWorkflow(ctx, workflowID, "", booking.SignalTimerOverride, booking.TimerOverrideSignal{
+		TenantScope: kid, BookingID: bookingID,
+		TimerADelay: DevTimerDuration, TimerBDelay: DevTimerDuration,
+	}); err != nil {
+		return booking.View{}, nil, fmt.Errorf("booking payment advance: TimerOverride signal: %w", err)
 	}
 	if err := a.signals.SignalWorkflow(ctx, workflowID, "", booking.SignalPaymentVerified, booking.PaymentVerifiedSignal{
 		TenantScope: kid, BookingID: bookingID, EventID: sig.EventID,

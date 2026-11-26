@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/csprng/core/internal/booking"
+	bookingv1 "github.com/csprng/core/internal/grpc/pb/csprng/booking/v1"
 )
 
 // Hermetic tests for the dev-only booking-payment advance. No Temporal
@@ -28,6 +29,9 @@ type devSignaller struct {
 func (s *devSignaller) SignalWorkflow(_ context.Context, workflowID, runID, name string, arg any) error {
 	s.calls = append(s.calls, devSignallerCall{workflowID: workflowID, runID: runID, name: name, arg: arg})
 	switch name {
+	case booking.SignalTimerOverride:
+		ov := arg.(booking.TimerOverrideSignal)
+		s.t.Logf("timerOverride=true a=%s b=%s", ov.TimerADelay, ov.TimerBDelay)
 	case booking.SignalPaymentVerified:
 		sig := arg.(booking.PaymentVerifiedSignal)
 		s.t.Logf("signal=PaymentVerified eventID=%s", sig.EventID)
@@ -96,6 +100,11 @@ func TestNoopAdvance_ConfirmsAndSignals(t *testing.T) {
 	srv := &BookingGRPCServer{}
 	signals := &devSignaller{t: t}
 	adv := devAdvanceOrFatal(t, srv, store, signals)
+	// Wiring NEVER shortens a timer: every booking created on this server
+	// keeps the production 15m/48h constants until the simulation action.
+	if srv.timerADelay != 0 || srv.timerBDelay != 0 {
+		t.Fatalf("dev selector set timer overrides %s/%s, want zero", srv.timerADelay, srv.timerBDelay)
+	}
 
 	workflowID, err := booking.CreationWorkflowID(kid, bookingID)
 	if err != nil {
@@ -115,12 +124,23 @@ func TestNoopAdvance_ConfirmsAndSignals(t *testing.T) {
 		t.Fatalf("stored row = %+v, %v; want CONFIRMED", row, err)
 	}
 
-	if signals.count() != 2 {
-		t.Fatalf("signals = %d, want 2", signals.count())
+	if signals.count() != 3 {
+		t.Fatalf("signals = %d, want 3", signals.count())
 	}
-	first, second := signals.calls[0], signals.calls[1]
+	override, first, second := signals.calls[0], signals.calls[1], signals.calls[2]
+	if override.name != booking.SignalTimerOverride {
+		t.Fatalf("first signal = %s, want TimerOverride", override.name)
+	}
+	ov, ok := override.arg.(booking.TimerOverrideSignal)
+	if !ok || ov.TenantScope != kid || ov.BookingID != bookingID ||
+		ov.TimerADelay != DevTimerDuration || ov.TimerBDelay != DevTimerDuration {
+		t.Fatalf("TimerOverride payload = %+v, want %s/%s for this booking", override.arg, DevTimerDuration, DevTimerDuration)
+	}
+	if override.workflowID != workflowID || override.runID != "" {
+		t.Fatalf("TimerOverride workflow id = %q/%q, want %q and empty run", override.workflowID, override.runID, workflowID)
+	}
 	if first.name != booking.SignalPaymentVerified {
-		t.Fatalf("first signal = %s, want PaymentVerified", first.name)
+		t.Fatalf("second signal = %s, want PaymentVerified", first.name)
 	}
 	verified, ok := first.arg.(booking.PaymentVerifiedSignal)
 	if !ok || verified.TenantScope != kid || verified.BookingID != bookingID ||
@@ -131,7 +151,7 @@ func TestNoopAdvance_ConfirmsAndSignals(t *testing.T) {
 		t.Fatalf("PaymentVerified workflow id = %q/%q, want %q and empty run", first.workflowID, first.runID, workflowID)
 	}
 	if second.name != booking.SignalHoldResolved {
-		t.Fatalf("second signal = %s, want HoldResolved", second.name)
+		t.Fatalf("third signal = %s, want HoldResolved", second.name)
 	}
 	resolved, ok := second.arg.(booking.HoldResolvedSignal)
 	if !ok || resolved.TenantScope != kid || resolved.BookingID != bookingID || resolved.Status != booking.StatusConfirmed {
@@ -141,6 +161,7 @@ func TestNoopAdvance_ConfirmsAndSignals(t *testing.T) {
 		t.Fatalf("HoldResolved workflow id = %q/%q, want %q and empty run", second.workflowID, second.runID, workflowID)
 	}
 	t.Logf("a1Applied=true")
+	t.Logf("simulationAdvanced=true from=PENDING to=CONFIRMED timers=%s/%s", DevTimerDuration, DevTimerDuration)
 }
 
 func TestNoopAdvance_SimulatedEffects(t *testing.T) {
@@ -224,7 +245,8 @@ func TestNoopAdvance_ProdRefuses(t *testing.T) {
 	// The adapter is built while the environment is still dev; flipping the
 	// environment afterwards proves the guard runs on EVERY Advance, not
 	// just on wiring.
-	adv := devAdvanceOrFatal(t, &BookingGRPCServer{}, store, &devSignaller{t: t})
+	signals := &devSignaller{t: t}
+	adv := devAdvanceOrFatal(t, &BookingGRPCServer{}, store, signals)
 
 	variants := []struct {
 		variable   string
@@ -257,8 +279,12 @@ func TestNoopAdvance_ProdRefuses(t *testing.T) {
 	if err != nil || row.Status != booking.StatusPending {
 		t.Fatalf("post-refusal row = %+v, %v; want PENDING", row, err)
 	}
+	if signals.count() != 0 {
+		t.Fatalf("prod Advance sent %d signals, want 0", signals.count())
+	}
 	t.Logf("refusalStateUnchanged=true")
 	t.Logf("adapterConstructed=false")
+	t.Logf("prodNoOverrideSignal=true")
 }
 
 func TestNoopAdvance_RequiresOptIn(t *testing.T) {
@@ -330,24 +356,78 @@ func TestNoopAdvance_A1IsReal(t *testing.T) {
 
 func TestNoopAdvance_InstantTimers(t *testing.T) {
 	setDevAdvanceEnv(t)
+	// The 60s value is a per-action dev capability, never a boot value.
 	if DevTimerDuration != 60*time.Second {
 		t.Fatalf("DevTimerDuration = %s, want 60s", DevTimerDuration)
 	}
 	devSrv := &BookingGRPCServer{}
-	devAdvanceOrFatal(t, devSrv, booking.NewMemoryStore(), &devSignaller{t: t})
+	devSignals := &devSignaller{t: t}
+	devAdvanceOrFatal(t, devSrv, booking.NewMemoryStore(), devSignals)
+	if devSrv.timerADelay != 0 || devSrv.timerBDelay != 0 {
+		t.Fatalf("dev selector timer overrides = %s/%s, want zero (15m/48h in force)",
+			devSrv.timerADelay, devSrv.timerBDelay)
+	}
+	if devSignals.count() != 0 {
+		t.Fatalf("wiring sent %d signals, want 0", devSignals.count())
+	}
+	t.Logf("bootTimers=15m/48h selectorDelays=0/0")
+
+	// The explicitly invoked seam still works when a dev caller chooses it;
+	// no composition path does so on its own.
+	devSrv.SetTimerOverride(DevTimerDuration, DevTimerDuration)
 	if devSrv.timerADelay != DevTimerDuration || devSrv.timerBDelay != DevTimerDuration {
-		t.Fatalf("dev timer overrides = %s/%s, want %s/%s",
+		t.Fatalf("explicit timer overrides = %s/%s, want %s/%s",
 			devSrv.timerADelay, devSrv.timerBDelay, DevTimerDuration, DevTimerDuration)
 	}
+	t.Logf("explicitOverride=true a=%s b=%s", devSrv.timerADelay, devSrv.timerBDelay)
 
 	t.Setenv("APP_ENV", "production")
 	prodSrv := &BookingGRPCServer{}
-	if _, err := selectBookingPaymentAdvance(prodSrv, booking.NewMemoryStore(), &devSignaller{t: t}); err == nil {
+	prodSignals := &devSignaller{t: t}
+	if _, err := selectBookingPaymentAdvance(prodSrv, booking.NewMemoryStore(), prodSignals); err == nil {
 		t.Fatal("prod wiring did not refuse")
 	}
 	if prodSrv.timerADelay != 0 || prodSrv.timerBDelay != 0 {
 		t.Fatalf("prod timer overrides = %s/%s, want zero", prodSrv.timerADelay, prodSrv.timerBDelay)
 	}
+	if prodSignals.count() != 0 {
+		t.Fatalf("prod wiring sent %d signals, want 0", prodSignals.count())
+	}
+}
+
+// TestCheckoutDoesNotOverrideTimers proves the OTHER UI button cannot arm a
+// short timer. The normal checkout RPC lives on ConsumerPaymentServer, which
+// has no timer fields and no signaller; even in dev with the opt-in present,
+// running it leaves the booking server's delays at zero and sends no signal.
+func TestCheckoutDoesNotOverrideTimers(t *testing.T) {
+	setDevAdvanceEnv(t)
+	store := booking.NewMemoryStore()
+	store.SeedRow(booking.Record{
+		ID: "bk-checkout", Kid: testTenantUUID, ConsumerID: "cons-alpha",
+		ProviderID: "prov-alpha", Status: booking.StatusPending,
+	})
+	signals := &devSignaller{t: t}
+	bookingSrv := &BookingGRPCServer{}
+	devAdvanceOrFatal(t, bookingSrv, store, signals)
+
+	checkout, fake := newConsumerPaymentTestServer(t, ConsumerPaymentBackendFake)
+	checkout.read = booking.NewService(store)
+	resp, err := checkout.CreatePaymentSetupIntent(consumerPaymentTestContext(), &bookingv1.ConsumerSetupIntentRequest{
+		BookingId: "bk-checkout", IdempotencyKey: "checkout-no-override-key",
+	})
+	if err != nil || resp.GetClientSecret() == "" {
+		t.Fatalf("checkout = %v / %v, want a setup intent", resp, err)
+	}
+	if len(fake.createSetupIntentsForTest()) != 1 {
+		t.Fatalf("checkout created %d setup intents, want 1", len(fake.createSetupIntentsForTest()))
+	}
+	if signals.count() != 0 {
+		t.Fatalf("checkout sent %d signals, want 0", signals.count())
+	}
+	if bookingSrv.timerADelay != 0 || bookingSrv.timerBDelay != 0 {
+		t.Fatalf("checkout set timer overrides %s/%s, want zero", bookingSrv.timerADelay, bookingSrv.timerBDelay)
+	}
+	t.Logf("checkoutOverride=false timerDelays=0/0")
 }
 
 func TestSelectBookingPaymentAdvance_ProdRefuses(t *testing.T) {

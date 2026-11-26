@@ -159,6 +159,15 @@ const (
 	// movement for those transitions belongs to the sibling slice that
 	// owns them.
 	SignalHoldResolved = "HoldResolved"
+
+	// SignalTimerOverride is DEV-ONLY (TKT-156e): the noop payment
+	// simulation sends it for ONE booking, immediately before
+	// SignalPaymentVerified, to shorten that booking's two expiry timers to
+	// DevTimerDuration. Production never sends it. The workflow accepts at
+	// most one per run, only from its own tenant/booking identity, and only
+	// while Timer-A is still running — repeated or foreign signals cannot
+	// push the unpaid window forward.
+	SignalTimerOverride = "TimerOverride"
 )
 
 // PaymentVerifiedSignal is the PaymentVerified payload: the opaque tenant
@@ -180,6 +189,19 @@ type HoldResolvedSignal struct {
 	TenantScope string
 	BookingID   string
 	Status      Status
+}
+
+// TimerOverrideSignal is the DEV-ONLY TimerOverride payload (TKT-156e). It
+// carries no money effect and no client-supplied value: both durations are
+// minted server-side by the dev orchestrator from DevTimerDuration. The
+// workflow validates the tenant scope, booking id and both positive delays
+// before honoring it, and accepts at most one per run. Production never
+// sends this signal, so a production execution keeps the 15m/48h constants.
+type TimerOverrideSignal struct {
+	TenantScope string
+	BookingID   string
+	TimerADelay time.Duration
+	TimerBDelay time.Duration
 }
 
 // CreationResult is the workflow's return value: what happened to the
@@ -455,12 +477,30 @@ func BookingCreationWorkflow(ctx workflow.Context, args CreationArgs) (CreationR
 	// booking sends the workflow back to waiting on the SAME timer, never a
 	// freshly armed one: re-arming would let anyone who can signal the
 	// workflow push the unpaid window forward forever, which is a hold
-	// extension the state machine never approved.
+	// extension the state machine never approved. The ONE exception is the
+	// dev-only TimerOverride signal (TKT-156e): a single identity-checked
+	// re-arm sent by the dev payment simulation, never by production.
 	paymentCh := workflow.GetSignalChannel(ctx, SignalPaymentVerified)
+	overrideCh := workflow.GetSignalChannel(ctx, SignalTimerOverride)
 	var (
-		payment PaymentVerifiedSignal
-		holdA   HoldState
+		payment         PaymentVerifiedSignal
+		holdA           HoldState
+		overrideApplied bool
 	)
+	// applyDevOverride records one dev override for THIS booking. It never
+	// arms a timer itself — the caller decides which timer is still live.
+	applyDevOverride := func(ov TimerOverrideSignal) bool {
+		if overrideApplied || ov.TenantScope != args.TenantScope ||
+			ov.BookingID != args.BookingID || ov.TimerADelay <= 0 || ov.TimerBDelay <= 0 {
+			logger.Warn("ignored an invalid dev timer override",
+				"booking_id", args.BookingID, "reason", "identity-or-duration")
+			return false
+		}
+		args.TimerADelay = ov.TimerADelay
+		args.TimerBDelay = ov.TimerBDelay
+		overrideApplied = true
+		return true
+	}
 	// The production constants stay the default. A positive override is a
 	// server-side dev input (never client-supplied) and only shortens a
 	// timer; zero keeps the constant byte-identical in production.
@@ -473,10 +513,39 @@ func BookingCreationWorkflow(ctx workflow.Context, args CreationArgs) (CreationR
 	for {
 		selector := workflow.NewSelector(ctx)
 		selector.AddReceive(paymentCh, func(c workflow.ReceiveChannel, _ bool) {
+			// The dev simulation sends TimerOverride first. Drain any queued
+			// override here so Timer-B sees the short delay even if the
+			// selector picked the payment branch first.
+			for {
+				var ov TimerOverrideSignal
+				if !overrideCh.ReceiveAsync(&ov) {
+					break
+				}
+				applyDevOverride(ov)
+			}
 			c.Receive(ctx, &payment)
+		})
+		var overrideReceived bool
+		selector.AddReceive(overrideCh, func(c workflow.ReceiveChannel, _ bool) {
+			var ov TimerOverrideSignal
+			c.Receive(ctx, &ov)
+			overrideReceived = applyDevOverride(ov)
 		})
 		selector.AddFuture(timerA, func(workflow.Future) {})
 		selector.Select(ctx)
+
+		if overrideReceived && !timerA.IsReady() {
+			// Timer-A has not fired: re-arm it on the dev duration for THIS
+			// booking only, once per run. Timer-B reads the same args when
+			// the hold window opens. A fired timer is never rescued.
+			cancelTimerA()
+			timerCtxA, cancelTimerA = workflow.WithCancel(ctx)
+			timerA = workflow.NewTimerWithOptions(timerCtxA, args.TimerADelay, workflow.TimerOptions{Summary: timerAID})
+			logger.Info("dev timer override applied",
+				"booking_id", args.BookingID,
+				"timer_a", args.TimerADelay, "timer_b", args.TimerBDelay)
+			continue
+		}
 
 		// Read the timer's state BEFORE anything can cancel it: cancelling
 		// also makes the future ready, so an IsReady() read taken after a

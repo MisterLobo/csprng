@@ -88,9 +88,11 @@ type BookingGRPCServer struct {
 	rolePicker     func([]authz.Role) (booking.Role, bool)
 	workflowClient workflowStarter
 	// timerADelay / timerBDelay are OPTIONAL dev-only saga timer overrides.
-	// They are zero in production and are copied into CreationArgs at
+	// They are zero in every environment and are copied into CreationArgs at
 	// CreateBooking; no client request field can set them. The setter lives
-	// in booking_payment_advance.go and is called only by the dev selector.
+	// in booking_payment_advance.go; composition no longer calls it. The
+	// per-action simulation override instead travels on the existing
+	// WorkflowSignaller as booking.SignalTimerOverride.
 	timerADelay time.Duration
 	timerBDelay time.Duration
 
