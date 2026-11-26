@@ -1,0 +1,118 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: Booking detail page with fail-closed live-session affordance
+
+- **Type:** feature
+- **Priority:** P3
+- **Tags:** frontend, booking
+- **Status:** open
+- **Responsible agent:** frontend-lead
+- **Agents (lifecycle):** project-manager (author/cutter only); frontend-lead (pre-flight technical, from the `frontend` tag); frontend-qa (pre-flight lifecycle, from the roster); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-qa (QA, pending); frontend-lead (closer, pending)
+- **Created:** 2026-11-26
+- **Linked sessions:** `docs/sessions/2026-11-26.md`
+
+## Goal
+
+A consumer can open a per-booking detail page from `/bookings` that shows the booking's participants, status and slot window, with a visible **Start / Join live session** affordance that is disabled and explains why: no production writer for `tenant.sessions` exists yet. No session row is fabricated, no new endpoint is called, and no backend code changes.
+
+## Requirements
+
+- **R1 — Detail route.** Add `apps/web/src/app/bookings/[bookingId]/page.tsx`, linked from the existing list page, using the established `getBooking` and `fetchProviderPublic` helpers. Supersedes: none
+- **R2 — Participants.** Render the provider's public display name and the consumer side (the authenticated "You", with the server-derived consumer id available but not presented as a lookup surface). No client-fabricated identity. Supersedes: none
+- **R3 — Status and slot.** Render the canonical status label and UTC slot window from `BookingView`; unmapped statuses fail closed as today. Supersedes: none
+- **R4 — Fail-closed live-session affordance.** Show a `Start / Join live session` button that is `disabled`, with an accessible explanation that live sessions are not yet available. It MUST NOT call any endpoint, mint a session, or navigate. Supersedes: none
+- **R5 — Established client only.** All data comes from `apps/web/src/lib/booking/api.ts`; no hand-rolled `fetch`, no browser bearer, no token cache. Supersedes: none
+- **R6 — Client-only scope.** No proto, Core, Gateway, schema, Temporal or session-writer change; the writer is TKT-207z under ADR-051 and remains a named handoff. Supersedes: none
+
+## Background / context
+
+Parent: [TKT-155](TKT-155-client-surface.md), client surface for the scheduling engine; [155b](TKT-155b-consumer-booking-ux.md) owns consumer booking UX. This is `155g`.
+
+User ruling 2026-11-26: "there should be a detail page for each booking showing the participants, etc, then a button to start or join live session"; and, on scope, "Fail-closed affordance only".
+
+The list page ([`bookings/page.tsx`](../../apps/web/src/app/bookings/page.tsx)) renders rows with `providerDisplayName` and a checkout link; a sibling dynamic route already exists at `bookings/[bookingId]/checkout/page.tsx`. `getBooking(bookingId): Promise<BookingView>` ([`api.ts:319`](../../apps/web/src/lib/booking/api.ts#L319)) and `fetchProviderPublic(providerId): Promise<ProviderPublicView>` with `displayName` ([`api.ts:374-387`](../../apps/web/src/lib/booking/api.ts#L374)) are the read surface.
+
+`tenant.sessions` has no production writer: ADR-051 assigns it to a `LiveSessionWorkflow` and TKT-207z is still draft; `Confirm` never creates a session row. Therefore the button is a disabled affordance, not a dead link or a fake success.
+
+## Scope
+
+- In scope: the detail page component, its spec, one list-page link per row, ticket evidence.
+- Out of scope: session creation, live-session API, backend/Gateway/Core changes, provider-key or CRK work, styling beyond existing design tokens.
+
+### Interface boundaries consumed
+
+- `getBooking` / `fetchProviderPublic` / `statusLabel` — **owned by the web/client lane;** consumed unchanged.
+- `BookingView` / `ProviderPublicView` — **owned by the booking transport lane;** read-only.
+- `tenant.sessions` writer — **owned by TKT-207z under ADR-051;** this ticket neither calls nor implements it; named handoff only.
+
+## Implementation details
+
+- File: `apps/web/src/app/bookings/[bookingId]/page.tsx` ('use client' at the page boundary, matching sibling routes). Resolve `bookingId` with `useParams()` — the established pattern at `checkout/page.tsx:28,211-213`; a missing/empty id renders an error state and performs no fetch. Load `getBooking` and then `fetchProviderPublic(view.provider_id)`; show a deterministic loading/error state, never a fabricated participant.
+- Header: provider `displayName`; consumer label "You" plus the opaque `consumer_id` shown as its **first 8 characters** only (never a lookup input or a full identifier); `statusLabel(view.status)`; and UTC rendering of `view.slot_start`/`view.slot_end` via `Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' })`. The module-local `formatTimeRange` in the list page uses local time and is explicitly NOT reused — R3 requires UTC. The named AC4 test asserts a UTC-formatted value with `timeZone: 'UTC'`.
+- Affordance: `<button type="button" disabled aria-describedby="live-session-unavailable">Start / Join live session</button>` with a sibling `<p id="live-session-unavailable">Live sessions are not available yet.</p>`. No `onClick`, no router push, no API call. Accessible name from visible text.
+- List link: add a native `Link` from each row to `/bookings/${encodeURIComponent(entry.id)}` in `apps/web/src/app/bookings/page.tsx`, keeping the existing "Continue to payment" action untouched.
+- Named jest cases in `apps/web/src/app/bookings/[bookingId]/page.spec.tsx`: `Booking detail shows provider and consumer participants` (asserts the masked first-8-char consumer id and NO full id in the DOM), `Booking detail shows status and UTC slot` (asserts the UTC-formatted window), `Booking detail live-session button is disabled with explanation` (asserts `disabled`, accessible name and the explanation text; no click handler). Mock `getBooking` / `fetchProviderPublic`; no network.
+- Existing `page.spec.tsx` for the list must stay green; add one named case `Booking list links to detail` asserting an anchor whose href is the bare booking id path (not `/checkout`). AC8 enforces the same distinction mechanically.
+
+## Plan
+
+1. Cut this ticket and run the two-lane draft pre-flight (`frontend-lead` from tag, `frontend-qa` from roster); flip `draft → open` with the README mirror in the same ACCEPT commit.
+2. Implement the page, list link and named tests (owner: frontend-dev); commit with `Refs: TKT-155g`.
+3. QA gate: jest with coverage, `tsc`/`eslint`, team-lead code review (`A` floor) recorded in `## Audit`.
+4. Lead close-out: tick all ACs, cite commits and QA, flip `Status` in the same commit.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-26 | Detail page shows a disabled live-session affordance instead of calling a session API | ADR-051 assigns `tenant.sessions` writing to a `LiveSessionWorkflow` that does not exist; TKT-207z is draft. A live button would either fail or fabricate a session row. | Calling a not-yet-existing endpoint (rejected: dead button); creating a session client-side (rejected: no writer and tenant-scope breach). |
+| 2026-11-26 | Reuse `getBooking` + `fetchProviderPublic` rather than adding a detail endpoint | Both helpers already pin the read contract and entitlement behavior; a new endpoint would duplicate transport and authz. | New REST/gRPC route (rejected: out of scope and duplicate). |
+| 2026-11-26 | Applied the dual pre-flight fix set: guarded negative bars, detail-vs-checkout link bar, UTC/params/mask pins | Both lanes found AC6/AC7 vacuous on a missing file and AC8 permanently green because its substring matched the pre-existing checkout href; the technical lane also found AC2 compound and UTC rendering left to drift toward local time. Fixed with `test -f` guards, a checkout-excluding grep count, split AC2a/2b, and explicit `Intl.DateTimeFormat` with `timeZone: 'UTC'`, `useParams()`, and an 8-char consumer mask. AC1–AC5/AC11 red at cut are deliverable-absent (§2a); AC9/AC10 green at cut are honest baseline notes. | Keeping the substring bar (rejected: cannot distinguish detail from checkout); reusing the list page's local-time `formatTimeRange` (rejected: violates R3's UTC pin); editing foreign TKT-353 (rejected: its scope-clarity REGRESSION is another lane's). |
+| 2026-11-26 | Promote TKT-155g from draft to open on dual pre-flight ACCEPT at HEAD 3300675a60c963eb976873f6fe0fb28a32599a40 | Both read-only pre-flight halves returned ACCEPT at the same HEAD: the technical lane was frontend-lead (from the `frontend` tag), implementation-details grade A- with no fix set; the lifecycle lane was frontend-qa, with no blockers. The guarded-bar and UTC fixes already recorded above were in place at that HEAD, so every AC is mechanically checkable (negative bars fail closed on a missing file, AC8 excludes the pre-existing checkout href, AC2 is split, and UTC rendering is pinned against drift to local time). Per the standing draft-to-open auto-promotion ruling, the ticket `Status` and its README index row flip to `open` in the same commit as this record. ACs stay unticked, dispatch remains the user's explicit ruling, and ADR acceptance stays user-only. The 155g README row was pre-landed under a foreign `Refs: TKT-155f` commit; that attribution is deliberately left untouched as another lane's. | Keeping the ticket in draft (rejected: the auto-promotion directive requires the flip on all-ACCEPT at one HEAD); re-grading the two halves (rejected: the cutter does not re-grade and the verdicts are final); reverting to the unguarded negative bars and the original substring link bar (rejected: vacuous greens and detail-vs-checkout confusion); reusing the list page's local-time `formatTimeRange` (rejected: violates R3's UTC pin); re-attributing or rewriting the pre-landed README row to this ticket (rejected: foreign lane attribution must stand). |
+
+## Acceptance criteria
+
+- [ ] **AC1 — Detail page exists (R1).** Pass bar: `test -f 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK` → exit 0, output `OK`.
+- [ ] **AC2a — Booking read helper used (R1, R5).** Pass bar: `grep -Fq 'getBooking' 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK` → exit 0, output `OK`.
+- [ ] **AC2b — Provider read helper used (R1, R5).** Pass bar: `grep -Fq 'fetchProviderPublic' 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK` → exit 0, output `OK`.
+- [ ] **AC3 — Participants rendered (R2).** Pass bar: `cd apps/web && npx jest --runTestsByPath 'src/app/bookings/[bookingId]/page.spec.tsx' -t 'Booking detail shows provider and consumer participants' --silent --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const i=s.indexOf("{");const r=JSON.parse(s.slice(i));process.exit(r.numPassedTests===1?0:1)})'` → exit 0.
+- [ ] **AC4 — Status and slot rendered (R3).** Pass bar: same form with `-t 'Booking detail shows status and UTC slot'` → exit 0 with one passed test.
+- [ ] **AC5 — Live-session button disabled (R4).** Pass bar: same form with `-t 'Booking detail live-session button is disabled with explanation'` → exit 0 with one passed test.
+- [ ] **AC6 — No session call (R4).** Pass bar: `test -f 'apps/web/src/app/bookings/[bookingId]/page.tsx' && ! grep -rEnE '/sessions?|startSession|joinSession|createSession' 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK` → exit 0, output `OK`. The `test -f` guard prevents a vacuous green on a missing page.
+- [ ] **AC7 — No hand-rolled fetch or bearer (R5).** Pass bar: `test -f 'apps/web/src/app/bookings/[bookingId]/page.tsx' && ! grep -nE 'fetch\(|Authorization|getCachedToken' 'apps/web/src/app/bookings/[bookingId]/page.tsx' && echo OK` → exit 0, output `OK`. Same guard.
+- [ ] **AC8 — List links to detail, not checkout (R1).** Pass bar: `grep -F '/bookings/${encodeURIComponent(entry.id)}' apps/web/src/app/bookings/page.tsx | grep -vc '/checkout'` → exit 0, output `1`. The second grep discards the pre-existing `/checkout` href at `page.tsx:363`, so a substring match cannot green this bar; at cut the count is 0 and the command exits 1.
+- [ ] **AC9 — No backend surface (R6).** Pass bar: `test -z "$(git log --format='%H' --grep='Refs: TKT-155g' -- apps/core apps/gateway proto)" && echo OK` → exit 0, output `OK`.
+- [ ] **AC10 — Web typecheck clean (R1-R6).** Pass bar: `cd apps/web && npx tsc --noEmit -p tsconfig.json` → exit 0 (npm project-config notice allowed).
+- [ ] **AC11 — Web lint clean (R1-R6).** Pass bar: `cd apps/web && npx eslint --quiet 'src/app/bookings/[bookingId]/page.tsx' src/app/bookings/page.tsx` → exit 0, no errors.
+
+## Verification
+
+```
+<command>  → <exit 0 + summary>
+```
+
+## Audit (QA result + close-out)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary> |
+| <YYYY-MM-DD> | <qa agent> | Static gate: `tsc`/`eslint` | <exit 0, no findings> |
+| <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings with evidence> |
+| <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs`** | <exit 0; REGRESSION 0> |
+| <YYYY-MM-DD> | <team lead> | Close verdict + commits | <ACs ticked, QA cited, Status → done> |
+
+## Files touched (TKT-155g)
+
+| File | Date | Commit |
+| ---- | ---- | ------ |
+| docs/tickets/TKT-155g-booking-detail-page.md | 2026-11-26 | (cut, uncommitted) |
+| docs/tickets/README.md | 2026-11-26 | (index row, uncommitted) |
+| apps/web/src/app/bookings/[bookingId]/page.tsx | 2026-11-26 | (planned, new) |
+| apps/web/src/app/bookings/[bookingId]/page.spec.tsx | 2026-11-26 | (planned, new) |
+| apps/web/src/app/bookings/page.tsx | 2026-11-26 | (planned, detail link) |
+
+## Risks / open questions
+
+- The live-session writer (TKT-207z) remains a named handoff; when it lands, R4's disabled affordance should be replaced by a real action under a new ticket.
+- The session section for this cut is Supervisor-owned and owed at the next commit boundary.
+- The tree carries foreign uncommitted/staged work; stage by explicit pathspec only.
