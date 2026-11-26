@@ -174,8 +174,12 @@ type Booking struct {
 type Session struct {
 	bun.BaseModel `bun:"table:sessions"`
 
-	ID             uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
-	BookingID      uuid.UUID  `bun:"booking_id,notnull,type:uuid"`
+	ID uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
+	// TKT-207z (ADR-052 D3): one session row per booking. The UNIQUE
+	// carrier is the belt-and-braces guard behind the workflow's
+	// DO UPDATE ... RETURNING id upsert; its rendered table constraint is
+	// carried by 000067 and its runtime-index twin by SessionIndexes.
+	BookingID      uuid.UUID  `bun:"booking_id,notnull,unique,type:uuid"`
 	ProviderID     uuid.UUID  `bun:"provider_id,notnull,type:uuid"`
 	ConsumerID     uuid.UUID  `bun:"consumer_id,notnull,type:uuid"`
 	Status         string     `bun:"status,notnull,type:text"` // lobby|live|ended
@@ -185,6 +189,22 @@ type Session struct {
 	EndReason      *string    `bun:"end_reason,nullzero,type:text"` // completed|cancelled|no-show|timeout
 	ConsentReceipt *string    `bun:"consent_receipt,nullzero,type:text"`
 	CreatedAt      time.Time  `bun:"created_at,notnull,default:now()"`
+}
+
+// SessionIndexes is the runtime carrier of the TKT-207z UNIQUE (booking_id)
+// pin on tenant.sessions. A tag-derived UNIQUE reaches only schemas born
+// after 000067; EnsureTenantSchema applies this descriptor to schemas that
+// already exist. Its name is the migration's constraint name, so IF NOT
+// EXISTS sees the constraint's backing index and creates no duplicate.
+// Unique is checked through pg_index.indisunique, refusing a same-named
+// plain index (the TKT-207aa/207ab posture).
+var SessionIndexes = []TableIndex{
+	{
+		Table:   "sessions",
+		Name:    "sessions_booking_id_key",
+		Columns: "(booking_id)",
+		Unique:  true,
+	},
 }
 
 // Provider is tenant.providers.
@@ -789,11 +809,12 @@ func insertTenantSentinelOrgsRow(ctx context.Context, tx bun.Tx, quotedSchema st
 // template's CREATE TABLE only helps schemas born after its migration),
 // plus the TKT-207ab UNIQUE (tenant_id, booking_id) carrier for
 // live_session_trigger_job (same reason: 000066's CREATE TABLE cannot add
-// the constraint to an existing tenant schema). All five sets are consumed
-// by their migration SQL too, so the template shape and the runtime shape
-// cannot drift.
+// the constraint to an existing tenant schema), plus the TKT-207z UNIQUE
+// (booking_id) carrier for sessions (same reason: 000067's ALTER only
+// reaches the template). All six sets are consumed by their migration SQL
+// too, so the template shape and the runtime shape cannot drift.
 func tenantExtraIndexes() []TableIndex {
-	return append(append(append(append(append([]TableIndex{}, AvailabilityIndexes...), RecordingConsentIndexes...), PaymentEventIndexes...), BookingConfirmedOutboxIndexes...), LiveSessionTriggerJobIndexes...)
+	return append(append(append(append(append(append([]TableIndex{}, AvailabilityIndexes...), RecordingConsentIndexes...), PaymentEventIndexes...), BookingConfirmedOutboxIndexes...), LiveSessionTriggerJobIndexes...), SessionIndexes...)
 }
 
 // tenantExtraExclusions returns every EXCLUDE constraint applied at

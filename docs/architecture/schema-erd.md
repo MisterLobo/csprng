@@ -532,7 +532,7 @@ erDiagram
     }
     tenant_sessions {
         UUID id PK
-        UUID booking_id "NN"
+        UUID booking_id "NN, UNIQUE (000067, TKT-207z)"
         UUID provider_id "NN"
         UUID consumer_id "NN"
         TEXT status "NN"
@@ -897,6 +897,15 @@ Notes on the tenant group:
   is the server-derived routing key; the row is a job, never a
   `tenant.sessions` row — the workflow remains the sole session writer
   (ADR-051 D1).
+- `tenant_sessions` gains `UNIQUE (booking_id)` from 000067 (TKT-207z,
+  ADR-052 D3): one session row per booking. The named constraint
+  `sessions_booking_id_key` is also applied to materialized tenant schemas
+  by `EnsureTenantSchema` through `models.SessionIndexes`, whose
+  `indisunique` probe refuses a same-named plain index. The
+  `LiveSessionWorkflow` `CreateSession` upsert uses `DO UPDATE … RETURNING
+  id` with an explicit `SELECT id FROM sessions WHERE booking_id = ?`
+  fallback — `DO NOTHING … RETURNING` yields zero rows on conflict and is
+  forbidden.
 - Booking `status` ∈ slot|hold|confirm|cancel|no-show;
   session `status` ∈ lobby|live|ended. (The bookings `status` vocabulary is
   itself under reconciliation by the parent booking lane; the exclusion
