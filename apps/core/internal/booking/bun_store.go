@@ -720,6 +720,29 @@ func (s *BunStore) Transition(ctx context.Context, kid, bookingID string, t Tran
 		).Scan(ctx, &got)
 		if scanErr == nil {
 			updated = true
+			// TKT-207aa / ADR-052 D2 step 1: the outbox row belongs to THIS
+			// transaction, after the expected-state write succeeds. A
+			// rollback of the transition rolls the row back with it, so no
+			// event can fire for an unconfirmed booking. Re-read the row
+			// through the same tx: the slot fields in the payload are the
+			// authoritative ones, never caller-supplied. withTenant has
+			// already validated kid and resolved the schema server-side;
+			// "" is passed as the caller tenant deliberately — there is no
+			// request field that could carry one, and upsertConfirmedOutbox
+			// refuses any non-empty value.
+			if eventType := confirmedOutboxEventType(t); eventType != "" {
+				var authoritative bunBookingRow
+				if err := tx.NewRaw(bookingByIDQuery, key).Scan(ctx, &authoritative); err != nil {
+					return err
+				}
+				carrier, err := authoritative.record()
+				if err != nil {
+					return err
+				}
+				if err := upsertConfirmedOutbox(ctx, tx, kid, "", carrier, eventType, t.At); err != nil {
+					return err
+				}
+			}
 			return nil
 		}
 		if !errors.Is(scanErr, sql.ErrNoRows) {
