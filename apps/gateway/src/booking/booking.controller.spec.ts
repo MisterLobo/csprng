@@ -299,6 +299,157 @@ describe('BookingController (TKT-051a AC14/AC20/AC24)', () => {
       expect(bookingCalls).toHaveLength(1);
       expect(bookingCalls[0].request.bookingEnvelope).toEqual(envelope);
     });
+
+    it('Bookings create forwards flat web envelope to gRPC', async () => {
+      // TKT-155f: the exact body shape built by create-booking.ts:202-222
+      // (web bookingRequestBody). Every envelope key is FLAT at the top
+      // level; the gateway must map it into the nested gRPC envelope.
+      const bookingCalls: Array<{ request: any; metadata: Metadata }> = [];
+      const capturedClient = {
+        createBooking: (request: any, metadata: Metadata) => {
+          bookingCalls.push({ request, metadata });
+          return of({
+            transition: {
+              booking: {
+                id: 'bk-1',
+                status: 'HELD',
+                createdAt: '2026-11-01T08:00:00Z',
+              },
+            },
+          });
+        },
+        cancelBooking: () => of({}),
+      } as any;
+      const capturedAvailability = {
+        querySlots: () => availabilityOk.querySlots(),
+      } as any;
+      const handler = new BookingController(
+        capturedClient,
+        capturedAvailability,
+      );
+
+      const expectedEnvelope = {
+        alg: 'AES-256-GCM',
+        version: 1,
+        bookingId: 'client-bk-1',
+        ciphertextEphemeralB64: 'AAAA',
+        ciphertextEphemeralNonceB64: 'BBBB',
+        ciphertextLtB64: 'CCCC',
+        ciphertextLtNonceB64: 'DDDD',
+        dhSaltB64: 'EEEE',
+        ephemeralConsumerPubkeyB64: 'FFFF',
+        ephemeralConsumerWrappedPrivkeyB64: 'GGGG',
+        ephemeralConsumerWrappedPrivkeyNonceB64: 'HHHH',
+      };
+
+      await handler.createBooking(
+        {
+          provider_id: 'prov-1',
+          slot_start: '2026-11-01T09:00:00Z',
+          slot_end: '2026-11-01T10:00:00Z',
+          alg: 'AES-256-GCM',
+          version: 1,
+          bookingId: 'client-bk-1',
+          ciphertextEphemeralB64: 'AAAA',
+          ciphertextEphemeralNonceB64: 'BBBB',
+          ciphertextLtB64: 'CCCC',
+          ciphertextLtNonceB64: 'DDDD',
+          dhSaltB64: 'EEEE',
+          ephemeralConsumerPubkeyB64: 'FFFF',
+          ephemeralConsumerWrappedPrivkeyB64: 'GGGG',
+          ephemeralConsumerWrappedPrivkeyNonceB64: 'HHHH',
+        } as any,
+        reqWith({ 'x-consumer-id': 'c-1', 'idempotency-key': 'k1' }),
+      );
+
+      expect(bookingCalls).toHaveLength(1);
+      expect(bookingCalls[0].request.bookingEnvelope).toEqual(expectedEnvelope);
+    });
+
+    it('Bookings create forwards no envelope as undefined', async () => {
+      const bookingCalls: Array<{ request: any; metadata: Metadata }> = [];
+      const capturedClient = {
+        createBooking: (request: any, metadata: Metadata) => {
+          bookingCalls.push({ request, metadata });
+          return of({
+            transition: {
+              booking: {
+                id: 'bk-1',
+                status: 'HELD',
+                createdAt: '2026-11-01T08:00:00Z',
+              },
+            },
+          });
+        },
+        cancelBooking: () => of({}),
+      } as any;
+      const capturedAvailability = {
+        querySlots: () => availabilityOk.querySlots(),
+      } as any;
+      const handler = new BookingController(
+        capturedClient,
+        capturedAvailability,
+      );
+
+      await handler.createBooking(
+        {
+          provider_id: 'prov-1',
+          slot_start: '2026-11-01T09:00:00Z',
+          slot_end: '2026-11-01T10:00:00Z',
+        } as any,
+        reqWith({ 'x-consumer-id': 'c-1', 'idempotency-key': 'k1' }),
+      );
+
+      expect(bookingCalls).toHaveLength(1);
+      expect(bookingCalls[0].request.bookingEnvelope).toBeUndefined();
+    });
+
+    it('Bookings create prefers flat envelope over nested on a mixed body', async () => {
+      // TKT-155f: flat wins; the nested form is a fallback, never merged.
+      const bookingCalls: Array<{ request: any; metadata: Metadata }> = [];
+      const capturedClient = {
+        createBooking: (request: any, metadata: Metadata) => {
+          bookingCalls.push({ request, metadata });
+          return of({
+            transition: {
+              booking: {
+                id: 'bk-1',
+                status: 'HELD',
+                createdAt: '2026-11-01T08:00:00Z',
+              },
+            },
+          });
+        },
+        cancelBooking: () => of({}),
+      } as any;
+      const capturedAvailability = {
+        querySlots: () => availabilityOk.querySlots(),
+      } as any;
+      const handler = new BookingController(
+        capturedClient,
+        capturedAvailability,
+      );
+
+      await handler.createBooking(
+        {
+          provider_id: 'prov-1',
+          slot_start: '2026-11-01T09:00:00Z',
+          slot_end: '2026-11-01T10:00:00Z',
+          alg: 'AES-256-GCM',
+          version: 1,
+          bookingId: 'flat-bk',
+          bookingEnvelope: { alg: 'nested-only', bookingId: 'nested-bk' },
+        } as any,
+        reqWith({ 'x-consumer-id': 'c-1', 'idempotency-key': 'k1' }),
+      );
+
+      expect(bookingCalls).toHaveLength(1);
+      expect(bookingCalls[0].request.bookingEnvelope).toEqual({
+        alg: 'AES-256-GCM',
+        version: 1,
+        bookingId: 'flat-bk',
+      });
+    });
   });
 
   describe('POST /v1/bookings/:id/cancel (AC24)', () => {

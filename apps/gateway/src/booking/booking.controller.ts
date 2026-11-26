@@ -229,12 +229,19 @@ export class BookingController {
     // The core adapter already implements this; the gateway just wires
     // the request through the BookingJourneyService.CreateBooking RPC.
     try {
+      // TKT-155f: the web posts the envelope as eleven FLAT camelCase keys
+      // (api.ts BookingEnvelopeFields), never as a nested `bookingEnvelope`.
+      // Shadow the slot-field `bodyFields` (a string-only cast at the top of
+      // the handler) with an unknown-valued cast: `version` is numeric, so it
+      // cannot be read through the string-typed cast.
+      const bodyFields = body as unknown as Record<string, unknown>;
       const createReq: CreateBookingRequest = {
         providerId,
         slotStartUtc,
         slotEndUtc,
         idempotencyKey,
-        bookingEnvelope: body.bookingEnvelope,
+        bookingEnvelope:
+          flatBookingEnvelope(bodyFields) ?? body.bookingEnvelope,
       };
 
       // Bearer metadata was extracted above and forwarded on both the
@@ -584,6 +591,53 @@ export class BookingController {
       throw new Error(JSON.stringify(errorBody));
     }
   }
+}
+
+/**
+ * TKT-155f: map the web's FLAT camelCase envelope keys onto the nested gRPC
+ * BookingEnvelope. `api.ts` (BookingEnvelopeFields) posts these eleven keys
+ * at the top level of the create body; the proto type expects a nested
+ * `bookingEnvelope`, so the gateway bridges the two at this boundary.
+ *
+ * No key present → undefined (a well-formed Phase-0 plaintext booking).
+ * Any key present → an object holding ONLY the present declared keys,
+ * verbatim: no base64 decode, no re-encode, no defaults, and no unknown
+ * keys forwarded. Core's closed-set validation stays the authority.
+ */
+function flatBookingEnvelope(
+  body: Record<string, unknown>,
+): BookingEnvelope | undefined {
+  const env: BookingEnvelope = {};
+  let present = false;
+
+  const stringFields = [
+    'alg',
+    'bookingId',
+    'ciphertextEphemeralB64',
+    'ciphertextEphemeralNonceB64',
+    'ciphertextLtB64',
+    'ciphertextLtNonceB64',
+    'dhSaltB64',
+    'ephemeralConsumerPubkeyB64',
+    'ephemeralConsumerWrappedPrivkeyB64',
+    'ephemeralConsumerWrappedPrivkeyNonceB64',
+  ] as const;
+  for (const key of stringFields) {
+    const value = body[key];
+    if (typeof value === 'string' && value.length > 0) {
+      env[key] = value;
+      present = true;
+    }
+  }
+
+  // `version` keeps its declared wire type: a numeric 1, not a string.
+  const version = body['version'];
+  if (typeof version === 'number' && version === 1) {
+    env.version = version;
+    present = true;
+  }
+
+  return present ? env : undefined;
 }
 
 /**
