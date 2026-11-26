@@ -106,6 +106,10 @@ The list page ([`bookings/page.tsx`](../../apps/web/src/app/bookings/page.tsx)) 
 - [x] **AC19 — Session href encodes the server booking id (reopened ruling).** Pass bar: same JSON form with `-t 'Booking detail encodes the server booking id in the session href'` → exit 0 with one passed test. The case sets `BOOKING_WIRE.id` to `room with spaces` and asserts `href === '/session/room%20with%20spaces'`. **AC14 count amendment (appended, not rewritten):** AC14's original `numPassedTests===6` guard now exits 1 because the detail spec has seven named cases after this fix; the operative full-spec bar is `numPassedTests===7` with `BOOKING_WIRE` present and no `consumer_id:`, and its verbatim output is recorded in `## Verification`.
 - [x] **AC20 — Join ticket uses the registered BFF with a fresh peer handle (non-dev venue).** Pass bar: `cd apps/web && npx jest --runTestsByPath src/lib/rtc/join-ticket.spec.ts src/lib/rtc/join-ticket-reconnect.spec.ts --silent --json | node -e '<indexOf("{") JSON guard; numPassedTestSuites===2 && numPassedTests===4>' && grep -Fq 'fetch(JOIN_TICKET_BFF_PATH' src/lib/rtc/join-ticket.ts && ! grep -Fq '/mint?room=' src/lib/rtc/join-ticket.ts && echo OK` → exit 0, output `OK`. The hermetic cases pin the POST to `/api/rtc/join-ticket`, the `{ room_id, peer_id }` body with a fresh handle per attempt, `cache: 'no-store'`, the local charset refusal and the empty-auth callback on a refusal; no Signal dev route, server or browser bearer is contacted.
 
+- [x] **AC21 — Enabled session anchor, no stale copy (testing gate; supersedes AC5/AC6 by addition).** Pass bar: `cd apps/web && npx jest --runTestsByPath 'src/app/bookings/[bookingId]/page.spec.tsx' -t 'Booking detail live-session entry navigates to the durable session' --silent --json | node -e '<indexOf("{") JSON guard; numPassedTests===1>' && grep -Fq '/session/${encodeURIComponent(detail.view.id)}' 'src/app/bookings/[bookingId]/page.tsx' && ! grep -Fq 'Live sessions are not available yet.' 'src/app/bookings/[bookingId]/page.tsx' && echo OK` → exit 0, output `OK` (single outcome). The named case asserts an `A` element with no `disabled` attribute whose `href` is `/session/<booking id>` and no "not available yet" copy; the two greps pin the same facts in source. AC5's disabled-case name no longer exists and AC6's negative grep now matches the session href, so both exit 1 by design; their text and ticks stay byte-identical and this bar is the operative replacement.
+- [x] **AC22 — No stale disabled assertion; registered BFF with fresh peer (testing gate; supersedes AC14's stale count by addition).** Pass bar: `cd apps/web && ! grep -Fq 'disabled === true' 'src/app/bookings/[bookingId]/page.spec.tsx' && grep -Fq 'fetch(JOIN_TICKET_BFF_PATH' src/lib/rtc/join-ticket.ts && grep -Fq 'JSON.stringify({ room_id: roomId, peer_id: peerId })' src/lib/rtc/join-ticket.ts && ! grep -Fq '/mint?room=' src/lib/rtc/join-ticket.ts && grep -Fq 'randomUUID' src/lib/rtc/join-ticket.ts && npx jest --runTestsByPath src/lib/rtc/join-ticket.spec.ts src/lib/rtc/join-ticket-reconnect.spec.ts --silent --json | node -e '<indexOf("{") JSON guard; numPassedTestSuites===2 && numPassedTests===4>' && echo OK` → exit 0, output `OK`. The detail spec no longer asserts a disabled control; `fetchJoinTicket` POSTs the registered BFF path with `{ room_id, peer_id }`, never `/mint?room=`, and the fresh-CSPRNG peer per attempt is pinned both in source (`randomUUID`) and by the reconnect case's distinct peer-1/peer-2 bodies. AC14's original `numPassedTests===6` guard is stale (the spec now has seven cases) and is kept verbatim/checked; AC14B (`===7`) plus this bar are operative.
+- [x] **AC23 — Corrected toolchain check (testing gate).** Pass bar: `cd apps/web && npx tsc --noEmit -p tsconfig.json && npx eslint --quiet 'src/app/bookings/[bookingId]/page.tsx' src/app/bookings/page.tsx src/lib/rtc/join-ticket.ts && cd .. && bunx nx test @csprng/web --testPathPatterns='src/app/bookings/|src/lib/rtc/join-ticket' --runInBand --silent --skip-nx-cache && echo OK` → exit 0, output `OK` (tsc emits only the permitted npm package-config notice; `nx` 5 suites / 32 tests). Scoped eslint is applied to the three production paths only — the two join-ticket `.spec.ts` files fail the repo-wide web `projectService` fault recorded in `## Verification` and are intentionally excluded here rather than "fixed" by this ticket.
+
 ## Verification
 
 All 12 pass bars were run verbatim on 2026-11-26 at the working tree that became
@@ -386,6 +390,89 @@ cd apps/web && npx eslint --quiet 'src/app/bookings/[bookingId]/page.spec.tsx' \
 
 No running service was started, probed or restarted by this slice; no Signal/Rust venue was touched.
 
+### Testing-gate verification (2026-11-26, appended by frontend-testing)
+
+Run at HEAD `59ce8e694dfd6fafbc669bbacd57a66978bf6e5d` (commit `59ce8e69`,
+`feat(web): enable live-session entry and use registered join-ticket BFF`,
+`Refs: TKT-155g`). The ticket file was already committed at this HEAD; the
+surrounding tree carried foreign dirty/untracked work, none of which was
+staged, modified or reverted by this gate. **Supersede by addition:** AC5,
+AC6 and AC14's old `===6` count are stale by design; their text and `[x]`
+boxes are left byte-identical and are NOT re-ticked or rewritten. AC21–AC23
+are appended as the operative superseding bars and ticked only after the
+executions below returned green.
+
+Step 1 — scoped suites (both commands captured verbatim):
+
+```
+bunx nx test @csprng/web --testPathPatterns='src/app/bookings/|src/lib/rtc/join-ticket' --runInBand --silent
+  → Test Suites: 5 passed, 5 total; Tests: 32 passed, 32 total; NX Successfully ran (exit 0)
+    (first invocation was an Nx cache hit; genuine re-run with --skip-nx-cache:
+     5 suites / 32 tests passed, Run duration 2.4s, Cache: Skipped, exit 0)
+cd apps/web && npx jest --runTestsByPath 'src/app/bookings/[bookingId]/page.spec.tsx' \
+  src/app/bookings/page.spec.tsx src/lib/rtc/join-ticket.spec.ts \
+  src/lib/rtc/join-ticket-reconnect.spec.ts --silent
+  → Test Suites: 4 passed, 4 total; Tests: 23 passed, 23 total (exit 0)
+```
+
+Step 2 — all operative AC bars re-run; each exit recorded. The three stale
+bars were re-run as expected-exit-1 negative controls only:
+
+```
+AC1                 OK                                              exit 0
+AC2a                OK                                              exit 0
+AC2b                OK                                              exit 0
+AC3                 1 suite / 1 passed + 6 skipped of 7             exit 0
+AC4                 1 suite / 1 passed + 6 skipped of 7             exit 0
+AC5  (STALE)        0 matched (7 skipped, 1 suite skipped)          exit 1  [expected]
+AC6  (STALE)        188: href={`/session/${encodeURIComponent(detail.view.id)}`}
+                                                                    exit 1  [expected]
+AC7                 OK                                              exit 0
+AC8                 1                                               exit 0
+AC9                 OK (operative proto-only bar)                   exit 0
+AC10                tsc exit 0 (only npm package-config notice)     exit 0
+AC11                eslint exit 0, no findings                      exit 0
+AC13                gateway read specs 2 suites / 3 tests           exit 0
+AC14 (STALE ===6)   7 passed guard mismatch                         exit 1  [expected]
+AC14B (OPERATIVE)   7 passed + BOOKING_WIRE + no consumer_id:       exit 0
+AC15                1 suite / 1 passed + 6 skipped of 7             exit 0
+AC16 core           ok github.com/csprng/core/internal/server 0.024s exit 0
+AC16 gateway        numPassedTests=1 (6 skipped, 7 total)           exit 0
+AC17                go build + go vet clean; 7 named cases PASS;
+                    ok github.com/csprng/core/internal/server 0.027s exit 0
+AC18                OK                                              exit 0
+AC19                1 suite / 1 passed + 6 skipped of 7             exit 0
+AC20                OK — join-ticket specs 2 suites / 4 tests       exit 0
+```
+
+Step 3 — the three appended superseding bars (each executed, then ticked):
+
+```
+AC21  OK — named navigate case 1/1 + source href pin + no stale copy  exit 0
+AC22  OK — no 'disabled === true'; BFF POST {room_id,peer_id}; no /mint?room=;
+      randomUUID present; join-ticket specs 2 suites / 4 tests         exit 0
+AC23  OK — web tsc + scoped eslint (3 production paths) + nx 5/32     exit 0
+```
+
+The only exit-1 results in this gate are the three stale bars above, all
+intentional and all left verbatim. No running service was started, probed or
+restarted; no foreign path was staged or altered.
+
+Step 4 — the three read-only gates (pre-commit evidence, all exit 0):
+
+```
+node scripts/gate-doc-integrity.mjs --quiet
+  → TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1
+    VERDICT: PASS — no REGRESSION-class finding (exit 0)
+node scripts/gate-done-ac-ticked.mjs
+  → TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=59; VERDICT: PASS (exit 0)
+node scripts/gate-audit-placeholder.mjs
+  → TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=43; VERDICT: PASS (exit 0)
+```
+
+Status is deliberately left `in-progress` by this gate; no close verdict,
+no index mirror, no push.
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -418,6 +505,7 @@ No running service was started, probed or restarted by this slice; no Signal/Rus
 
 | 2026-11-26 | frontend-lead (closer) | Close verdict — reopened fix slice (QA rows + grade A re-review + final doc gate) | Reopened fix slice closed: 17/17 AC boxes ticked (AC9 proto-only operative bar, AC16 both halves, AC17 bun placeholders), zero waivers. QA rows cited: frontend-testing all AC bars green with coverage (rows at 48d757e3/fbbbe2ca), frontend-qa tsc+eslint clean (static rows), REQUESTED-CHANGES row 622a9e914f5f65f23323583dec2b0ca958689486 (no grade issued), re-review grade A by frontend-lead 017008457ccdb2f5056557b487c503bc0689e36e, final doc-integrity gate PASS REGRESSION=0 e226ae879fc7d1773706a6d5cdb94a98beb51b2e. Re-verified at close: gate-doc-integrity --quiet exit 0 REGRESSION=0, gate-done-ac-ticked exit 0, gate-audit-placeholder exit 0. Two live defects fixed: (1) read projection dropped provider_id — BookingController.readBooking returned only booking_id/status/created_at/booking_envelope while the detail page read view.provider_id, producing GET /providers/undefined/public 502; fixed by projecting id/provider_id/slot_start/slot_end. (2) bun raw SELECTs used $1 placeholders though NewRaw formats ? and binds zero params, so pgx returned expected 1 arguments, got 0; both switched to ?. Full SHAs: c8018cba8264949f92849fc37a467291a30fbee6 (back-step), 6a0e5515e1eae57e28e074847e6d965db2619e75 + dc0361158a4ec957e0faf7ace166bca2896a7de7 (read contract), fbbbe2ca2e8c3172b29ab0777cfaa56d9594370f (static), 7e4ffd62967f194c029b35fadcdf584cfb5c4c69 (testing), c3c51be80086396043130b94482ad6c2c62b1bf5 + ca93528f758a4f2927e0753cae27ef229c4dad00 (Core exclusion + closed-list refactor), 68af984f2e98ac5e84470dbf4a7fa14c63f50ee0 + fbd48fae02c43a1ae72ea3afdc3a47364aaa7bdd (query fix + AC9 repair), 622a9e914f5f65f23323583dec2b0ca958689486 (REQUESTED-CHANGES), 017008457ccdb2f5056557b487c503bc0689e36e (re-review grade A), e226ae879fc7d1773706a6d5cdb94a98beb51b2e (final doc gate). Status in-progress to done; README row mirrored in the same commit. |
 | 2026-11-26 | frontend-dev (implementer) | **Live-session-entry landing (this slice; commit SHA recorded by the closer at QA close)** | `feat(web): enable live-session entry and use the registered join-ticket BFF` — four files: booking detail page (disabled button and unavailable copy replaced by an enabled `/session/<booking id>` link), its spec (enabled/navigation/encoding cases), `lib/rtc/join-ticket.ts` (BFF POST with fresh peer handle), and its two hermetic specs; `Refs: TKT-155g`. Explicit-pathspec staging; no foreign path staged. Verification: all operative AC bars green (AC18/19/20 new), superseded AC5/AC6 and AC14's stale count exit 1 by design and are recorded above; nx 5 suites / 32 tests green, direct jest 4 suites / 23 tests green, tsc and production eslint clean; the two `.spec.ts` eslint projectService failures are the known pre-existing repo-wide fault, disclosed above and not fixed. Status remains `in-progress`; QA/lead close is not performed by the implementer. |
+| 2026-11-26 | frontend-testing (testing agent) | **Testing gate at HEAD `59ce8e694dfd6fafbc669bbacd57a66978bf6e5d`** (code commit `59ce8e69`): `bunx nx test @csprng/web --testPathPatterns='src/app/bookings/\|src/lib/rtc/join-ticket' --runInBand --silent` (cache hit, then genuine `--skip-nx-cache` re-run); direct jest on the four touched specs; all operative AC bars; AC21–AC23 | nx 5 suites / 32 tests exit 0 (both runs); direct jest 4 suites / 23 tests exit 0. All operative bars exit 0 (AC1/2a/2b/7/9/18/20 `OK`; AC8 count `1`; AC3/4/15/19 each 1/7 with `numPassedTests===1`; AC13 2 suites / 3 tests; AC14B `===7` + `BOOKING_WIRE` + no `consumer_id:`; AC16 core `ok github.com/csprng/core/internal/server 0.024s` and gateway 1/7; AC17 build+vet clean, 7 named cases PASS; AC10 tsc and AC11 eslint clean). AC5, AC6 and AC14's old `===6` exit 1 by design and remain byte-identical/checked. AC21/22/23 executed green and ticked as the superseding bars (enabled anchor + no stale copy; no `disabled === true` + registered BFF `{room_id,peer_id}` with fresh peer; tsc + scoped production eslint + nx 5/32). **Supersede by addition** — no prior AC text or box rewritten. Full commands/outputs in `## Verification`. No foreign path staged; no status flip; no push. |
 
 ## Files touched (TKT-155g)
 
