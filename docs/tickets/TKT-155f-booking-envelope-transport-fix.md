@@ -92,43 +92,89 @@ Already built and green: `create-booking.ts` produces the sealed handoff (TKT-12
 
 ## Acceptance criteria
 
-- [ ] **AC1 — Flat mapper exists (R1).** Pass bar: `grep -q 'function flatBookingEnvelope' apps/gateway/src/booking/booking.controller.ts && echo OK` → exit 0, output `OK`.
-- [ ] **AC2 — Eleven flat keys declared (R1).** Pass bar: `b=$(awk '/function flatBookingEnvelope/{f=1} f{print} f&&/^}/{exit}' apps/gateway/src/booking/booking.controller.ts); for k in alg version bookingId ciphertextEphemeralB64 ciphertextEphemeralNonceB64 ciphertextLtB64 ciphertextLtNonceB64 dhSaltB64 ephemeralConsumerPubkeyB64 ephemeralConsumerWrappedPrivkeyB64 ephemeralConsumerWrappedPrivkeyNonceB64; do printf '%s' "$b" | grep -Fq "$k" || exit 1; done; echo OK` → exit 0, output `OK`. All eleven keys, including `alg` and `version`, are checked; a loop-based mapper cannot false-fail a line count.
-- [ ] **AC3 — Flat-first precedence pinned (R3).** Pass bar: `grep -q 'flatBookingEnvelope(bodyFields) ?? body.bookingEnvelope' apps/gateway/src/booking/booking.controller.ts && echo OK` → exit 0, output `OK`. Flat wins on a mixed body; nested is the fallback.
-- [ ] **AC4 — Flat-web test exists (R5).** Pass bar: `grep -Fq 'Bookings create forwards flat web envelope to gRPC' apps/gateway/src/booking/booking.controller.spec.ts && echo OK` → exit 0, output `OK`.
-- [ ] **AC5 — Flat-web test passes (R5).** Pass bar: `cd apps/gateway && npx jest --runTestsByPath src/booking/booking.controller.spec.ts -t 'Bookings create forwards flat web envelope to gRPC' --silent --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s);process.exit(r.numPassedTests===1?0:1)})'` → exit 0.
-- [ ] **AC6 — Envelope-free body forwards undefined (R2).** Pass bar: `cd apps/gateway && npx jest --runTestsByPath src/booking/booking.controller.spec.ts -t 'Bookings create forwards no envelope as undefined' --silent --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s);process.exit(r.numPassedTests===1?0:1)})'` → exit 0.
-- [ ] **AC7 — Existing nested case still passes (R3).** Pass bar: `cd apps/gateway && npx jest --runTestsByPath src/booking/booking.controller.spec.ts --silent --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const i=s.indexOf("{");if(i<0)process.exit(1);const r=JSON.parse(s.slice(i));process.exit(r.numFailedTests===0&&r.numPassedTests>0?0:1)})'` → exit 0. The `indexOf("{")` slice discards the pre-existing `TKT-394 structured record: …` stdout line that otherwise makes `JSON.parse` throw.
-- [ ] **AC8 — No Core or client changes (R4).** Pass bar: `test -z "$(git log --format='%H' --grep='Refs: TKT-155f' -- apps/core apps/web proto)" && echo OK` → exit 0, output `OK`.
-- [ ] **AC9 — Gateway typecheck clean (R1).** Pass bar: `cd apps/gateway && npx tsc --noEmit -p tsconfig.json` → exit 0; the only allowed output is the pre-existing npm `Unknown project config "package-manager"` notice. R6 is a decision-log-only scope ruling, not a code check.
-- [ ] **AC10 — Gateway lint clean (R1).** Pass bar: `cd apps/gateway && npx eslint --quiet src/booking/booking.controller.ts src/booking/booking.controller.spec.ts` → exit 0, no findings. `--quiet` suppresses the 37 pre-existing warnings while still failing on errors; those warnings are reported-only, not this ticket's.
-- [ ] **AC11 — Core DB writer round-trip stays green (R5).** Pass bar: `cd apps/core && go test ./internal/booking/... -run '^TestBookingCryptoEnvelopeRoundTrip$' -count=1 -v | grep -F -- '--- PASS: TestBookingCryptoEnvelopeRoundTrip'` → exit 0 with that PASS line. This is a read-only verification of the writer landed by TKT-051m; it does not authorize a Core code change (AC8 still forbids one).
-- [ ] **AC12 — Flat test asserts all eleven keys (R5).** Pass bar: `b=$(awk '/Bookings create forwards flat web envelope to gRPC/{f=1} f{print} f&&/^  });/{exit}' apps/gateway/src/booking/booking.controller.spec.ts); for k in alg version bookingId ciphertextEphemeralB64 ciphertextEphemeralNonceB64 ciphertextLtB64 ciphertextLtNonceB64 dhSaltB64 ephemeralConsumerPubkeyB64 ephemeralConsumerWrappedPrivkeyB64 ephemeralConsumerWrappedPrivkeyNonceB64; do printf '%s' "$b" | grep -Fq "$k" || exit 1; done; echo OK` → exit 0, output `OK`.
+- [x] **AC1 — Flat mapper exists (R1).** Pass bar: `grep -q 'function flatBookingEnvelope' apps/gateway/src/booking/booking.controller.ts && echo OK` → exit 0, output `OK`.
+- [x] **AC2 — Eleven flat keys declared (R1).** Pass bar: `b=$(awk '/function flatBookingEnvelope/{f=1} f{print} f&&/^}/{exit}' apps/gateway/src/booking/booking.controller.ts); for k in alg version bookingId ciphertextEphemeralB64 ciphertextEphemeralNonceB64 ciphertextLtB64 ciphertextLtNonceB64 dhSaltB64 ephemeralConsumerPubkeyB64 ephemeralConsumerWrappedPrivkeyB64 ephemeralConsumerWrappedPrivkeyNonceB64; do printf '%s' "$b" | grep -Fq "$k" || exit 1; done; echo OK` → exit 0, output `OK`. All eleven keys, including `alg` and `version`, are checked; a loop-based mapper cannot false-fail a line count.
+- [x] **AC3 — Flat-first precedence pinned (R3).** Pass bar: `grep -q 'flatBookingEnvelope(bodyFields) ?? body.bookingEnvelope' apps/gateway/src/booking/booking.controller.ts && echo OK` → exit 0, output `OK`. Flat wins on a mixed body; nested is the fallback.
+- [x] **AC4 — Flat-web test exists (R5).** Pass bar: `grep -Fq 'Bookings create forwards flat web envelope to gRPC' apps/gateway/src/booking/booking.controller.spec.ts && echo OK` → exit 0, output `OK`.
+- [x] **AC5 — Flat-web test passes (R5).** Pass bar: `cd apps/gateway && npx jest --runTestsByPath src/booking/booking.controller.spec.ts -t 'Bookings create forwards flat web envelope to gRPC' --silent --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s);process.exit(r.numPassedTests===1?0:1)})'` → exit 0.
+- [x] **AC6 — Envelope-free body forwards undefined (R2).** Pass bar: `cd apps/gateway && npx jest --runTestsByPath src/booking/booking.controller.spec.ts -t 'Bookings create forwards no envelope as undefined' --silent --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s);process.exit(r.numPassedTests===1?0:1)})'` → exit 0.
+- [x] **AC7 — Existing nested case still passes (R3).** Pass bar: `cd apps/gateway && npx jest --runTestsByPath src/booking/booking.controller.spec.ts --silent --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const i=s.indexOf("{");if(i<0)process.exit(1);const r=JSON.parse(s.slice(i));process.exit(r.numFailedTests===0&&r.numPassedTests>0?0:1)})'` → exit 0. The `indexOf("{")` slice discards the pre-existing `TKT-394 structured record: …` stdout line that otherwise makes `JSON.parse` throw.
+- [x] **AC8 — No Core or client changes (R4).** Pass bar: `test -z "$(git log --format='%H' --grep='Refs: TKT-155f' -- apps/core apps/web proto)" && echo OK` → exit 0, output `OK`.
+- [x] **AC9 — Gateway typecheck clean (R1).** Pass bar: `cd apps/gateway && npx tsc --noEmit -p tsconfig.json` → exit 0; the only allowed output is the pre-existing npm `Unknown project config "package-manager"` notice. R6 is a decision-log-only scope ruling, not a code check.
+- [x] **AC10 — Gateway lint clean (R1).** Pass bar: `cd apps/gateway && npx eslint --quiet src/booking/booking.controller.ts src/booking/booking.controller.spec.ts` → exit 0, no findings. `--quiet` suppresses the 37 pre-existing warnings while still failing on errors; those warnings are reported-only, not this ticket's.
+- [x] **AC11 — Core DB writer round-trip stays green (R5).** Pass bar: `cd apps/core && go test ./internal/booking/... -run '^TestBookingCryptoEnvelopeRoundTrip$' -count=1 -v | grep -F -- '--- PASS: TestBookingCryptoEnvelopeRoundTrip'` → exit 0 with that PASS line. This is a read-only verification of the writer landed by TKT-051m; it does not authorize a Core code change (AC8 still forbids one).
+- [x] **AC12 — Flat test asserts all eleven keys (R5).** Pass bar: `b=$(awk '/Bookings create forwards flat web envelope to gRPC/{f=1} f{print} f&&/^  });/{exit}' apps/gateway/src/booking/booking.controller.spec.ts); for k in alg version bookingId ciphertextEphemeralB64 ciphertextEphemeralNonceB64 ciphertextLtB64 ciphertextLtNonceB64 dhSaltB64 ephemeralConsumerPubkeyB64 ephemeralConsumerWrappedPrivkeyB64 ephemeralConsumerWrappedPrivkeyNonceB64; do printf '%s' "$b" | grep -Fq "$k" || exit 1; done; echo OK` → exit 0, output `OK`.
 
 ## Verification
 
+All 12 AC pass bars were run **verbatim** at HEAD `058a98ed240007be08aa1b66b9ae2d07c4650587` (the code landing). Every bar exited 0. Raw outputs:
+
 ```
-<command>  → <exit 0 + summary>
+AC1 → exit 0, output: OK
+AC2 → exit 0, output: OK
+AC3 → exit 0, output: OK
+AC4 → exit 0, output: OK
+AC8 → exit 0, output: OK
+AC12 → exit 0, output: OK
+
+AC5 → exit 0
+  PASS gateway src/booking/booking.controller.spec.ts
+  Test Suites: 1 passed, 1 total
+  Tests:       15 skipped, 1 passed, 16 total
+  Time:        1.047 s
+
+AC6 → exit 0
+  PASS gateway src/booking/booking.controller.spec.ts
+  Test Suites: 1 passed, 1 total
+  Tests:       15 skipped, 1 passed, 16 total
+  Time:        0.858 s, estimated 1 s
+
+AC7 → exit 0 (parser-safe `indexOf("{")` slice discards the pre-existing
+        `TKT-394 structured record:` stdout line; no JSON.parse throw)
+  PASS gateway src/booking/booking.controller.spec.ts
+  Test Suites: 1 passed, 1 total
+  Tests:       16 passed, 16 total
+  Time:        0.894 s, estimated 1 s
+
+AC9 → exit 0 (tsc clean; only the npm `Unknown project config "package-manager"` notice)
+AC10 → exit 0 (eslint --quiet: no findings)
+AC11 → exit 0, output: --- PASS: TestBookingCryptoEnvelopeRoundTrip (0.00s)
 ```
+
+Additional verification (same HEAD):
+
+```
+cd apps/gateway && npx tsc --noEmit -p tsconfig.json               → exit 0
+cd apps/gateway && npx eslint --quiet src/booking/booking.controller.ts \
+  src/booking/booking.controller.spec.ts                          → exit 0, no findings
+cd apps/gateway && npx jest --runTestsByPath \
+  src/booking/booking.controller.spec.ts --silent                 → exit 0, 16/16 passed
+```
+
+Note: the 37 pre-existing eslint warnings and the TKT-394 stdout line are
+reported-only and were deliberately left untouched.
 
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary> |
-| <YYYY-MM-DD> | <qa agent> | Static gate: `tsc`/`eslint` | <exit 0, no findings> |
-| <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings with evidence> |
-| <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs`** | <exit 0; REGRESSION 0> |
-| <YYYY-MM-DD> | <team lead> | Close verdict + commits | <ACs ticked, QA cited, Status → done> |
+| 2026-11-26 | frontend-dev (implementer verification, per dispatch) | AC pass bars: all 12 run verbatim | 12/12 exit 0; see `## Verification` |
+| 2026-11-26 | frontend-dev (implementer verification, per dispatch) | Tests: `npx jest --runTestsByPath src/booking/booking.controller.spec.ts --silent` | exit 0; 16/16 passed (3 new cases; nested case unchanged) |
+| 2026-11-26 | frontend-dev (implementer verification, per dispatch) | Static: `npx tsc --noEmit -p tsconfig.json` + `npx eslint --quiet <paths>` | exit 0, no findings (npm notice only) |
+| 2026-11-26 | frontend-dev (implementer verification, per dispatch) | Read-only Core writer bar: `TestBookingCryptoEnvelopeRoundTrip` | exit 0; `--- PASS` observed; no Core change |
+| pending | frontend-testing / frontend-qa | Independent QA re-run of the gates above | pending owner |
+| pending | frontend-lead | **Code review (QA stage) — grade A or A+** | pending owner (A floor; the implementer is never the reviewer) |
+| pending | devops-qa | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs`** | pending owner |
+| pending | frontend-lead | Close verdict + commits | pending owner (ACs cited, Status → done) |
 
 ## Files touched (TKT-155f)
 
 | File | Date | Commit |
 | ---- | ---- | ------ |
-| docs/tickets/TKT-155f-booking-envelope-transport-fix.md | 2026-11-26 | (cut, uncommitted) |
-| docs/tickets/README.md | 2026-11-26 | (index row, uncommitted) |
-| apps/gateway/src/booking/booking.controller.ts | 2026-11-26 | (planned) |
-| apps/gateway/src/booking/booking.controller.spec.ts | 2026-11-26 | (planned) |
+| docs/tickets/TKT-155f-booking-envelope-transport-fix.md | 2026-11-26 | `90c8fab26c27ffe4e346031b1cc3e51bf335e45c` (cut/promotion); evidence: this commit |
+| docs/tickets/README.md | 2026-11-26 | `90c8fab26c27ffe4e346031b1cc3e51bf335e45c` (index row mirror) |
+| apps/gateway/src/booking/booking.controller.ts | 2026-11-26 | `058a98ed240007be08aa1b66b9ae2d07c4650587` |
+| apps/gateway/src/booking/booking.controller.spec.ts | 2026-11-26 | `058a98ed240007be08aa1b66b9ae2d07c4650587` |
 
 ## Risks / open questions
 
