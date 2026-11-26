@@ -5,6 +5,7 @@ import type {
   Request as ExpressRequest,
   Response,
 } from 'express';
+import { readFileSync } from 'node:fs';
 import { AddressInfo } from 'node:net';
 import { of } from 'rxjs';
 import { AuthProxyService } from '../auth/auth.service';
@@ -133,6 +134,31 @@ describe('public provider read — tenant context (TKT-396)', () => {
       expect(status).toBe(200);
       const args = read.getPublicProviderProfile.mock.calls[0];
       expect(args[1]).toBeUndefined();
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('TKT-155g public read stays @Public (Core anonymous exclusion)', () => {
+  it('keeps @Public on GET :providerId/public', () => {
+    const source = readFileSync(`${__dirname}/provider.controller.ts`, 'utf8');
+    expect(source).toMatch(/@Get\(':providerId\/public'\)\s*@Public\(\)/);
+  });
+
+  it('returns the profile for the BFF-style authenticated request', async () => {
+    const read = makeReadStub();
+    const { app, baseUrl } = await startApp(read);
+    try {
+      // The web bookingRequest -> /api/booking BFF attaches this single
+      // bearer server-side; no browser-side credential is authored here.
+      const { status, body } = await fetchJson(
+        `${baseUrl}/api/v1/providers/${PROVIDER_FIXTURE_ID}/public`,
+        { headers: { authorization: 'Bearer tkt155g-bff-session-token' } },
+      );
+      expect(status).toBe(200);
+      expect(body['displayName']).toBe('Dr. Ada');
+      expect(read.getPublicProviderProfile).toHaveBeenCalledTimes(1);
     } finally {
       await app.close();
     }

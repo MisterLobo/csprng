@@ -415,9 +415,20 @@ func NewJWTClaimsTenantInterceptor(cfg JWTClaimsInterceptorConfig) grpc.UnarySer
 		// token-bearing accept (exactly the defect this branch
 		// exists to prevent), and no other method's JWT rule
 		// changes.
+		// TKT-155g: the browser-facing public provider read is @Public
+		// on the gateway and reaches Core with no JWT. It joins this
+		// branch with the SAME slug / DefaultTenantSlug fail-closed
+		// precedence, and is deliberately NOT added to the enforced
+		// set (that would 401 every anonymous public read). Unlike
+		// the three sibling RPCs, its handler degrades to the dev
+		// default tenant via db.TenantIDFromContext (provider_grpc.go:
+		// 44-51), so the RLS key is attached too — only for this
+		// method; the siblings keep their authz-only behavior.
+		isPublicProviderRead := method == providerv1.ProviderReadService_GetPublicProviderProfile_FullMethodName
 		if method == providerv1.ProviderJourneyService_SubmitEvidence_FullMethodName ||
 			method == providerv1.ProviderJourneyService_GetIntakeRequirements_FullMethodName ||
-			method == providerv1.ProviderJourneyService_AcceptRedemption_FullMethodName {
+			method == providerv1.ProviderJourneyService_AcceptRedemption_FullMethodName ||
+			isPublicProviderRead {
 			md, _ := metadata.FromIncomingContext(ctx)
 			slug := firstMetadataValue(md, "x-tenant-slug")
 			if cfg.DefaultTenantSlug != "" {
@@ -432,6 +443,15 @@ func NewJWTClaimsTenantInterceptor(cfg JWTClaimsInterceptorConfig) grpc.UnarySer
 						RequestID: firstMetadataValue(md, "x-request-id"),
 					}
 					ctx = authz.WithTenantContext(ctx, tc)
+					if isPublicProviderRead {
+						// An unparseable resolved id attaches no RLS
+						// scope; the handler then fails closed on the
+						// missing tenant_id, exactly as for an absent
+						// or unresolvable slug.
+						if rlsTenantID, parseErr := uuid.Parse(tenantID); parseErr == nil {
+							ctx = db.WithTenantContext(ctx, rlsTenantID, false)
+						}
+					}
 				}
 			}
 			return handler(ctx, req)

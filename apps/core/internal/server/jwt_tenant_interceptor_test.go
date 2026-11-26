@@ -538,6 +538,86 @@ func TestAcceptRedemptionAnonymousBranch(t *testing.T) {
 	require.True(t, resp.(*providerv1.AcceptRedemptionResponse).GetAccepted())
 }
 
+// TestPublicProviderReadAnonymousBranch proves TKT-155g: the browser-facing
+// public provider read passes through the JWT interceptor with NO bearer and
+// receives the default-tenant context. It stays OUT of the enforced set —
+// adding it there would 401 every anonymous public read. The handler degrades
+// to the dev default via db.TenantIDFromContext (provider_grpc.go:44-51), so
+// the RLS key must be attached as well as the authz identity key.
+func TestPublicProviderReadAnonymousBranch(t *testing.T) {
+	set := NewAvailabilityBookingSearchEnforcedMethodSet()
+	_, enforced := set[providerv1.ProviderReadService_GetPublicProviderProfile_FullMethodName]
+	require.False(t, enforced, "public provider read must be OUT of the enforced set (anonymous @Public read)")
+
+	cfg := JWTClaimsInterceptorConfig{
+		Enforced: set,
+		TenantSlugResolver: func(_ context.Context, slug string) (string, bool) {
+			if slug == testKnownSlug {
+				return testSlugTenantID, true
+			}
+			return "", false
+		},
+		DefaultTenantSlug: testKnownSlug,
+	}
+	interceptor := NewJWTClaimsTenantInterceptor(cfg)
+
+	seen := false
+	var gotAuthz *authz.TenantContext
+	var gotRLS uuid.UUID
+	var rlsOK bool
+	handler := func(ctx context.Context, _ any) (any, error) {
+		seen = true
+		gotAuthz, _ = authz.TenantContextFrom(ctx)
+		gotRLS, rlsOK = db.TenantIDFromContext(ctx)
+		return &providerv1.GetPublicProviderProfileResponse{}, nil
+	}
+	// A bogus Host slug must be ignored: DefaultTenantSlug takes precedence.
+	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-tenant-slug", "bogus-host-slug-xyz"))
+	info := &grpc.UnaryServerInfo{FullMethod: providerv1.ProviderReadService_GetPublicProviderProfile_FullMethodName}
+	_, err := interceptor(ctx, &providerv1.GetPublicProviderProfileRequest{}, info, handler)
+	require.NoError(t, err, "a no-bearer public provider read with a default slug must reach the handler")
+	require.True(t, seen, "the handler must have been invoked")
+	require.NotNil(t, gotAuthz, "the anonymous authz tenant context must be attached")
+	require.Equal(t, testSlugTenantID, gotAuthz.TenantID, "DefaultTenantSlug overrides the Host slug")
+	require.True(t, rlsOK, "the RLS key must be attached: the handler degrades via db.TenantIDFromContext")
+	require.Equal(t, testSlugTenantID, gotRLS.String())
+}
+
+// TestPublicProviderReadUnresolvedDefaultFailsClosed proves the fail-closed
+// half of TKT-155g: a set-but-unresolvable DefaultTenantSlug attaches nothing
+// even when the Host slug is known. The interceptor passes the call through;
+// the real handler then denies generically on the missing tenant_id.
+func TestPublicProviderReadUnresolvedDefaultFailsClosed(t *testing.T) {
+	cfg := JWTClaimsInterceptorConfig{
+		Enforced: NewAvailabilityBookingSearchEnforcedMethodSet(),
+		TenantSlugResolver: func(_ context.Context, slug string) (string, bool) {
+			if slug == testKnownSlug {
+				return testSlugTenantID, true
+			}
+			return "", false
+		},
+		DefaultTenantSlug: "no-such-default-slug",
+	}
+	interceptor := NewJWTClaimsTenantInterceptor(cfg)
+
+	seen := false
+	var gotAuthz *authz.TenantContext
+	var rlsOK bool
+	handler := func(ctx context.Context, _ any) (any, error) {
+		seen = true
+		gotAuthz, _ = authz.TenantContextFrom(ctx)
+		_, rlsOK = db.TenantIDFromContext(ctx)
+		return &providerv1.GetPublicProviderProfileResponse{}, nil
+	}
+	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-tenant-slug", testKnownSlug))
+	info := &grpc.UnaryServerInfo{FullMethod: providerv1.ProviderReadService_GetPublicProviderProfile_FullMethodName}
+	_, err := interceptor(ctx, &providerv1.GetPublicProviderProfileRequest{}, info, handler)
+	require.NoError(t, err, "the anonymous branch passes the call through; the handler denies")
+	require.True(t, seen, "the handler must have been invoked")
+	require.Nil(t, gotAuthz, "no authz tenant may be attached for an unresolvable default slug")
+	require.False(t, rlsOK, "no RLS tenant may be attached for an unresolvable default slug")
+}
+
 // TKT-332 fixtures: the fake slug resolver (submit_evidence_wiring_test.go)
 // knows exactly this one slug.
 const (
