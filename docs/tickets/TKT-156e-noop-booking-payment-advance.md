@@ -177,6 +177,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 - [x] **AC45 — A foreign identity cannot re-arm a timer (fail-closed negative).** Pass bar: `cd apps/core && go test ./internal/booking/... -run '^TestDevTimerOverride_RefusesForeignIdentity$' -count=1 -v | grep -F -- '--- PASS: TestDevTimerOverride_RefusesForeignIdentity'` → exit 0 with that PASS line; the test asserts Timer-A still fires at 15m.
 - [x] **AC46 — Only the simulation path sends the new signal (proof d, structural).** Pass bar: `test "$(grep -rhF 'SignalWorkflow(ctx, workflowID, "", booking.SignalTimerOverride' apps/core/internal/server --include='*.go' --exclude='*_test.go' | wc -l)" -eq 1 && grep -Fq 'SignalTimerOverride' apps/core/internal/server/booking_payment_advance.go && echo OK` → exit 0, output `OK`; `consumer_payment_grpc.go` contains no `SignalTimerOverride`/`SetTimerOverride`/`timerADelay`/`timerBDelay` token.
 - [x] **AC47 — Scoped toolchain clean after the reopen slice.** Pass bar: `cd apps/core && go build ./... && go vet ./... && go tool staticcheck -checks SA1019 ./internal/booking/ ./internal/server/ && cd .. && gofmt -l apps/core/internal/booking/workflow.go apps/core/internal/booking/timer_test.go apps/core/internal/server/booking_payment_advance.go apps/core/internal/server/booking_payment_advance_test.go apps/core/internal/server/booking_grpc.go` → exit 0 with no findings and empty `gofmt -l` output.
+- [x] **AC48 — Scoped toolchain clean, corrected repo-root bar (supersedes AC47's defective recorded command by addition).** Pass bar: `cd "$(git rev-parse --show-toplevel)" && test -z "$(gofmt -l apps/core/internal/booking/workflow.go apps/core/internal/booking/timer_test.go apps/core/internal/server/booking_payment_advance.go apps/core/internal/server/booking_payment_advance_test.go apps/core/internal/server/booking_grpc.go 2>&1)" && cd apps/core && go build ./... && go vet ./... && go tool staticcheck -checks SA1019 ./internal/booking/ ./internal/server/ && echo AC48_OK` → exit 0, output `AC48_OK`. The leading `cd "$(git rev-parse --show-toplevel)"` anchors to the repo root without a machine-specific absolute path; the gofmt assertion folds stderr into the emptiness check (`2>&1`), so a `lstat`-style path error cannot yield a vacuous green; AC47 is left byte-identical and ticked, and this AC restates the same substantive bar with one explicit success token.
 
 ## Verification
 
@@ -357,6 +358,15 @@ AC47 → literal recorded chain: `go build ./... && go vet ./... && go tool stat
 ```
 
 Net: AC32–AC46 exit 0 as pinned; AC47 substantive toolchain checks green, literal bar exits 2 on its own relative-path defect. 11/11 named tests PASS. Full `internal/server` suite red only on the four documented foreign tests, unchanged.
+
+### AC48 verification — supersedes AC47's defective recorded command by addition (2026-11-26)
+
+Appended by addition, not rewrite: AC47 and its recorded pass bar stay byte-identical and ticked. AC47's literal `cd ..` from `apps/core` landed in `apps/`, so its relative `gofmt -l` paths failed `lstat`. AC48 restates the same substantive bar with a repo-root anchor resolved dynamically via `git rev-parse --show-toplevel` (no machine-specific absolute path), folds gofmt stderr into the emptiness assertion so a path error cannot read as a vacuous green, and emits one success token. Executed verbatim from `apps/core` (a subdirectory, proving the anchor works from anywhere in the tree); exact command and observed output:
+
+```
+cd "$(git rev-parse --show-toplevel)" && test -z "$(gofmt -l apps/core/internal/booking/workflow.go apps/core/internal/booking/timer_test.go apps/core/internal/server/booking_payment_advance.go apps/core/internal/server/booking_payment_advance_test.go apps/core/internal/server/booking_grpc.go 2>&1)" && cd apps/core && go build ./... && go vet ./... && go tool staticcheck -checks SA1019 ./internal/booking/ ./internal/server/ && echo AC48_OK
+```
+→ exit 0, output `AC48_OK` (gofmt printed nothing; `go build ./...`, `go vet ./...` and scoped `go tool staticcheck -checks SA1019 ./internal/booking/ ./internal/server/` all exit 0 with no findings). This row supersedes AC47's defective recorded command by addition only; AC47 itself is not rewritten or unticked.
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
