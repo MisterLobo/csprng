@@ -419,8 +419,11 @@ export class BookingController {
   /**
    * GET /v1/bookings/:booking_id (AC20).
    *
-   * Returns booking details — same projection as the create response
-   * (only booking_id, status, created_at).
+   * Returns booking details — the read projection consumed by the web
+   * detail page: the booking id (both `id` and the legacy `booking_id`),
+   * the provider id, the UTC slot window in the web's snake_case names,
+   * status, created_at and the sealed envelope. No provider name or title
+   * is invented: neither is carried by Core's BookingView.
    */
   @Get(':bookingId')
   async readBooking(
@@ -453,7 +456,11 @@ export class BookingController {
         booking as { bookingEnvelope?: BookingEnvelope | undefined }
       ).bookingEnvelope;
       return {
+        id: booking.id,
         booking_id: booking.id,
+        provider_id: booking.providerId,
+        slot_start: booking.slotStartUtc,
+        slot_end: booking.slotEndUtc,
         status: translateBookingStatus(booking.status),
         created_at: booking.createdAt,
         booking_envelope: toSnakeBookingEnvelope(envelope),

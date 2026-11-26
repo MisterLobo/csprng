@@ -19,6 +19,9 @@ describe('Booking read HTTP', () => {
           of({
             booking: {
               id: req.bookingId,
+              providerId: 'prov-read-1',
+              slotStartUtc: '2026-11-05T10:00:00Z',
+              slotEndUtc: '2026-11-05T11:00:00Z',
               status: 1,
               createdAt: '2026-01-01T00:00:00Z',
               bookingEnvelope: {
@@ -54,7 +57,11 @@ describe('Booking read HTTP', () => {
     const body = await res.json();
     expect(res.status).toBe(200);
     expect(body).toEqual({
+      id: 'b1',
       booking_id: 'b1',
+      provider_id: 'prov-read-1',
+      slot_start: '2026-11-05T10:00:00Z',
+      slot_end: '2026-11-05T11:00:00Z',
       status: expect.any(String),
       created_at: '2026-01-01T00:00:00Z',
       booking_envelope: {

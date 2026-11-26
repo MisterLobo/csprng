@@ -40,9 +40,13 @@ function formatUtcSlot(utc: string): string {
   }).format(new Date(utc));
 }
 
-/** Opaque consumer handle: only the first eight characters are ever shown. */
-function maskConsumerId(consumerId: string): string {
-  return consumerId.slice(0, 8);
+/**
+ * Opaque consumer handle: only the first eight characters are ever shown.
+ * The read projection deliberately omits consumer_id, so an absent handle
+ * renders no suffix rather than crashing the whole detail surface.
+ */
+function maskConsumerId(consumerId: string | undefined): string {
+  return typeof consumerId === 'string' ? consumerId.slice(0, 8) : '';
 }
 
 export default function BookingDetailPage() {
@@ -64,7 +68,16 @@ export default function BookingDetailPage() {
     setError(null);
     try {
       const view = await getBooking(bookingId);
-      const provider = await fetchProviderPublic(view.provider_id);
+      const providerId = view?.provider_id;
+      // Fail closed on a read response without a provider id: no provider
+      // lookup with `undefined`, and no partial participant card.
+      if (typeof providerId !== 'string' || providerId.length === 0) {
+        setDetail(null);
+        setError(LOAD_FAILURE);
+        setPhase('error');
+        return;
+      }
+      const provider = await fetchProviderPublic(providerId);
       // statusLabel throws on an unruled state; resolving it inside the try
       // keeps an unmapped status in the error state instead of a partial card.
       const status = statusLabel(view.status);
