@@ -255,10 +255,10 @@ func (s bunLiveSessionJobStore) Record(ctx context.Context, tenantID string, boo
 	workflowID := fmt.Sprintf("%s:session:lifecycle:%s", tenantID, sessionID)
 	res, err := s.tx.NewInsert().
 		Model(&models.LiveSessionTriggerJob{
-			TenantID:   tenantID,
-			BookingID:  bookingID,
-			SessionID:  sessionID,
-			WorkflowID: workflowID,
+			RoutingTenant: tenantID,
+			BookingID:     bookingID,
+			SessionID:     sessionID,
+			WorkflowID:    workflowID,
 		}).
 		On("CONFLICT (tenant_id, booking_id) DO NOTHING").
 		Exec(ctx)
