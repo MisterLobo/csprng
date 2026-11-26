@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend, security
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** ui-ux-design
 - **Agents (lifecycle):** project-manager (author/cutter); ui-ux-design (implementer — frozen mockup artifact, pending); security (no-enumeration review, pending); frontend-lead (artifact acceptance, pending); testing (n/a — design-only artifact); frontend-qa (QA, pending); devops-qa (doc-integrity, pending); frontend-lead (closer, pending)
 - **Created:** 2026-11-25
@@ -85,43 +85,43 @@ The responsible agent must record every material decision here WITH its reasonin
 
 ## Acceptance criteria
 
-- [ ] **AC1 — The mockup artifact exists. (R1)**
+- [x] **AC1 — The mockup artifact exists. (R1)**
       Pass bar: `test -f docs/design/passkey-auth-mockups.md` → exit 0. RED at cut by design: the artifact does not exist until the design lane delivers it.
-- [ ] **AC2 — The enrollment probe is described as non-blocking. (R2)**
+- [x] **AC2 — The enrollment probe is described as non-blocking. (R2)**
       Pass bar: `grep -Fq 'PRF-salt probe' docs/design/passkey-auth-mockups.md && grep -Fq 'non-blocking' docs/design/passkey-auth-mockups.md` → exit 0. Both literals are the same outcome of this one AC; the second grep makes the `non-blocking` literal named at `Implementation details` checkable instead of title-only.
-- [ ] **AC3 — Both probe outcomes render identically. (R2)**
+- [x] **AC3 — Both probe outcomes render identically. (R2)**
       Pass bar: `grep -Fq 'render identically' docs/design/passkey-auth-mockups.md` → exit 0.
-- [ ] **AC4 — No demotion state is present. (R2)**
+- [x] **AC4 — No demotion state is present. (R2)**
       Pass bar: `grep -Fq 'no rejection, no demotion, no lesser-account state' docs/design/passkey-auth-mockups.md` → exit 0.
-- [ ] **AC5 — Probe failure uses the generic error. (R2)**
+- [x] **AC5 — Probe failure uses the generic error. (R2)**
       Pass bar: `grep -Fq 'probe failure surfaces only the generic error' docs/design/passkey-auth-mockups.md` → exit 0.
-- [ ] **AC6 — Login is passkey-first. (R3)**
+- [x] **AC6 — Login is passkey-first. (R3)**
       Pass bar: `grep -Fq 'passkey-first' docs/design/passkey-auth-mockups.md` → exit 0.
-- [ ] **AC7 — The OPAQUE unlock route is specified. (R3)**
+- [x] **AC7 — The OPAQUE unlock route is specified. (R3)**
       Pass bar: `grep -Fq 'OPAQUE unlock' docs/design/passkey-auth-mockups.md` → exit 0.
-- [ ] **AC8 — No standing change is visible. (R3)**
+- [x] **AC8 — No standing change is visible. (R3)**
       Pass bar: `grep -Fq 'no visible standing change' docs/design/passkey-auth-mockups.md` → exit 0.
-- [ ] **AC9 — Excluded factors are named as absent. (R3)**
+- [x] **AC9 — Excluded factors are named as absent. (R3)**
       Pass bar: `grep -Fq 'No TOTP, no email OTP, no SMS, no push approval' docs/design/passkey-auth-mockups.md` → exit 0.
-- [ ] **AC10 — All three named states are present. (R4)**
+- [x] **AC10 — All three named states are present. (R4)**
       Pass bar: `test "$(grep -oiE 'loading|generic error|success' docs/design/passkey-auth-mockups.md | tr '[:upper:]' '[:lower:]' | sort -u | wc -l)" -eq 3` → exit 0.
-- [ ] **AC11 — The no-capability-signal invariant is stated. (R4)**
+- [x] **AC11 — The no-capability-signal invariant is stated. (R4)**
       Pass bar: `grep -Fq 'no-capability-signal invariant' docs/design/passkey-auth-mockups.md` → exit 0.
-- [ ] **AC12 — The three OPEN values are named as out of scope. (R5)**
+- [x] **AC12 — The three OPEN values are named as out of scope. (R5)**
       Pass bar: `test "$(grep -oiE 'attestation expectations|UV posture values|fallback and linking' docs/design/passkey-auth-mockups.md | tr '[:upper:]' '[:lower:]' | sort -u | wc -l)" -eq 3` → exit 0.
-- [ ] **AC13 — Security filed the no-enumeration verdict. (R6)**
+- [x] **AC13 — Security filed the no-enumeration verdict. (R6)**
       Pass bar: `awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| security \|.*ACCEPT' && awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qi 'no-enumeration'` → exit 0. Close bar: RED at cut, filed by the reviewer. Section-scoped to `## Audit` and keyed to the no-enumeration subject token so an ACCEPT elsewhere or on an unrelated row cannot pass.
-- [ ] **AC14 — Frontend lead accepted the frozen mockups. (R6)**
+- [x] **AC14 — Frontend lead accepted the frozen mockups. (R6)**
       Pass bar: `awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| frontend-lead \|.*ACCEPT' && awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qi 'frozen mockups'` → exit 0. Close bar: RED at cut, filed by the acceptor. Section-scoped to `## Audit` and keyed to the frozen-mockups acceptance criterion so an ACCEPT elsewhere or on an unrelated row cannot pass.
-- [ ] **AC15 — No subtickets were cut. (R1)**
+- [x] **AC15 — No subtickets were cut. (R1)**
       Pass bar: `! grep -q '^## Subtickets' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md` → exit 0.
-- [ ] **AC16 — No application code is in scope. (R1)**
+- [x] **AC16 — No application code is in scope. (R1)**
       Pass bar: `test "$(grep -cE '^\| apps/' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md)" -eq 0` → exit 0.
-- [ ] **AC17 — All seven family IDs are named. (R7)**
+- [x] **AC17 — All seven family IDs are named. (R7)**
       Pass bar: `test "$(grep -oE 'TKT-404[a-g]' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | sort -u | wc -l)" -eq 7` → exit 0.
-- [ ] **AC18 — Accepted ADR-017a is cited. (R7)**
+- [x] **AC18 — Accepted ADR-017a is cited. (R7)**
       Pass bar: `grep -Fq 'ADR-017a-passkey-prf-salt-policy.md' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md` → exit 0.
-- [ ] **AC19 — The parent is named open in the lineage. (R7)**
+- [x] **AC19 — The parent is named open in the lineage. (R7)**
       Pass bar: `rg '^- \*\*Status:\*\* open\b' docs/tickets/TKT-404-adr017a-passkey-prf-salt-family.md` → exit 0. GREEN at cut (parent promoted under `57ec7769`, README index row mirrored), but the box stays unticked until close per the AC-tick-at-close rule. Cites R7.
 
 ## Verification
@@ -259,6 +259,34 @@ Literal spot-check (all 13 exact strings, `grep -Fq`): `PRF-salt probe`, `non-bl
 `loading`, `generic error`, `success`, `no-capability-signal invariant` — all present;
 AC10 and AC12 unique-count bars both exit 0 (3 of 3 each).
 
+### Close-time re-run (2026-11-26)
+
+All 19 pass bars were re-executed verbatim from `## Acceptance criteria` at close HEAD `3995c5041` before the status flip and AC ticks, and again after them. Every bar exited 0, so AC1–AC19 are ticked below. AC13/AC14 are green from the filed `## Audit` verdicts. No runtime suite or venue applies to a design-only artifact, and no service was started.
+
+```
+AC1   CMD: test -f docs/design/passkey-auth-mockups.md → EXIT 0
+AC2   CMD: grep -Fq 'PRF-salt probe' docs/design/passkey-auth-mockups.md && grep -Fq 'non-blocking' docs/design/passkey-auth-mockups.md → EXIT 0
+AC3   CMD: grep -Fq 'render identically' docs/design/passkey-auth-mockups.md → EXIT 0
+AC4   CMD: grep -Fq 'no rejection, no demotion, no lesser-account state' docs/design/passkey-auth-mockups.md → EXIT 0
+AC5   CMD: grep -Fq 'probe failure surfaces only the generic error' docs/design/passkey-auth-mockups.md → EXIT 0
+AC6   CMD: grep -Fq 'passkey-first' docs/design/passkey-auth-mockups.md → EXIT 0
+AC7   CMD: grep -Fq 'OPAQUE unlock' docs/design/passkey-auth-mockups.md → EXIT 0
+AC8   CMD: grep -Fq 'no visible standing change' docs/design/passkey-auth-mockups.md → EXIT 0
+AC9   CMD: grep -Fq 'No TOTP, no email OTP, no SMS, no push approval' docs/design/passkey-auth-mockups.md → EXIT 0
+AC10  CMD: test "$(grep -oiE 'loading|generic error|success' docs/design/passkey-auth-mockups.md | tr '[:upper:]' '[:lower:]' | sort -u | wc -l)" -eq 3 → EXIT 0
+AC11  CMD: grep -Fq 'no-capability-signal invariant' docs/design/passkey-auth-mockups.md → EXIT 0
+AC12  CMD: test "$(grep -oiE 'attestation expectations|UV posture values|fallback and linking' docs/design/passkey-auth-mockups.md | tr '[:upper:]' '[:lower:]' | sort -u | wc -l)" -eq 3 → EXIT 0
+AC13  CMD: awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| security \|.*ACCEPT' && awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qi 'no-enumeration' → EXIT 0
+AC14  CMD: awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| frontend-lead \|.*ACCEPT' && awk '/^## Audit/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | grep -qi 'frozen mockups' → EXIT 0
+AC15  CMD: ! grep -q '^## Subtickets' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md → EXIT 0
+AC16  CMD: test "$(grep -cE '^\| apps/' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md)" -eq 0 → EXIT 0
+AC17  CMD: test "$(grep -oE 'TKT-404[a-g]' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md | sort -u | wc -l)" -eq 7 → EXIT 0
+AC18  CMD: grep -Fq 'ADR-017a-passkey-prf-salt-policy.md' docs/tickets/TKT-404b-passkey-uiux-design-mockups.md → EXIT 0
+AC19  CMD: rg '^- \*\*Status:\*\* open\b' docs/tickets/TKT-404-adr017a-passkey-prf-salt-family.md → EXIT 0
+```
+
+GATES: artifact `954f1266e99923a3713a98dadd5bcc69f97e209c` (`Refs: TKT-404b`) EXIT 0; security no-enumeration ACCEPT grade A `db856c350a50239673282722d7403087d88d1cb5` EXIT 0; frontend-lead frozen-mockups acceptance `01b220b28786221a52d278d1db4f35a3026b5e94` EXIT 0; frontend-lead docs-class code review grade A `abe46c1d2649d91ae92847f4094ad29334cbcc83` EXIT 0; devops-qa final read-only doc-integrity PASS `3995c5041d85906d5e4b19d3fb6ac35b216b4e95` EXIT 0 REGRESSION=0. After close edits: `node scripts/gate-doc-integrity.mjs --quiet` EXIT 0 REGRESSION=0, `node scripts/gate-done-ac-ticked.mjs` EXIT 0 REGRESSION=0, `node scripts/gate-audit-placeholder.mjs` EXIT 0 REGRESSION=0, `node scripts/gate-ticket-uniqueness.mjs` EXIT 0, `node scripts/gate-session-stamp-order.mjs` EXIT 0, `node scripts/gate-session-stamp-future.mjs` EXIT 0.
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -270,6 +298,7 @@ AC10 and AC12 unique-count bars both exit 0 (3 of 3 each).
 | 2026-11-26 | frontend-lead | Artifact acceptance | ACCEPT — grade A. The frozen mockups are implementable verbatim by TKT-404e/404f: §2.1:45-84 places the PRF-salt probe beside the passkey ceremony without gating submit, joins both probe outcomes to the same success view, sends a failed probe to the same generic error, and forbids any retry-only-for-capability path; §3.1:107-143 is passkey-first with explicit OPAQUE unlock after the WebAuthn assertion, no visible standing change and no TOTP, email OTP, SMS or push affordance; §2.2:90-99 and §3.2:147-156 each enumerate exactly three named states (loading, generic error, success); §5:181-204 states the no-capability-signal invariant over copy, controls, timing cues and state badges; §6:208-222 names attestation expectations, UV posture values and fallback and linking as TKT-242-gated and excludes step-up UX while deciding and narrowing none of the three OPEN values. This matches accepted ADR-017a D1–D3, the parent's R7 frozen-contract boundary and the 404e/404f consumed boundaries, so both consumers can render and branch against it without inventing a contract decision. Non-blocking implementer guidance: the copy quoted inside the wireframes is illustrative view copy, so the consumers render their own pinned generic error literals while preserving the one-generic-error, no-capability-hint invariant; any substantive change still needs the dated decision rows required by parent R7. |
 | 2026-11-26 | frontend-lead | Code review (QA stage; docs class) — grade A | Grade A — floor met on all seven criteria; A not A+ per the TKT-390:187 docs-class precedent and the TKT-404a:212 sibling row. Preconditions checked before grading: `git status --short` on both scope paths empty; all eight TKT-404b landing commits (`e3b3a7fe9` through `01b220b28`) carry `Refs: TKT-404b`, including the artifact `954f1266e`; toolchain re-run by me — 19/19 AC bars exit 0. **A Quality** — artifact follows repo design-doc patterns (structure comment :1, US-English style :18-19, seven sections with rules, invariant and handoff :23-233); ticket template spine intact (:1, :86-125, :262-270); no lint/type surface, no dead code, no debug leftovers; comparator TKT-404a:212. **B Pragmatic** — smallest change meeting Goal :18: one artifact file landed in `954f1266e`, no drive-by; AC15–AC19 exit 0 (no subtickets, no apps rows, all seven family IDs, ADR-017a cited, parent open); git log shows no ADR, apps, sibling or parent edit under this footer. **C Secure** — fail-closed rendering at artifact §2.1:81-84 and §2.2:98 (failed probe to same generic error, no capability retry), §3.1:140-143 (no TOTP, email OTP, SMS or push in any state), §3.2:155 (one generic error, no capability/factor/account-existence hint), §5:183-200 (invariant over copy, controls, timing cues and state badges), §6:208-222 (no OPEN value decided); no secret, credential, PII, authz or tenant-isolation surface; security ACCEPT grade A at ticket :269. **D Production-grade** — N/A-by-design with recorded reasoning, not a grade-down: design-only artifact, ticket Scope :42-47 forbids apps work and Plan :65 says no runtime suite applies; no running mode, seam, datastore, env value or infra exists to exercise, so two-mode parity and fail-closed-against-prod have no carrier (house rule :62; TKT-404a:212 precedent). **E Testability** — I re-ran all 19 bars verbatim from ticket :88-125: AC1–AC19 each exit 0 with deterministic grep/test/awk outcomes; AC10/AC12 unique-count bars return exactly 3; AC13/AC14 section-scoped compounds are non-vacuous — scratch fixtures outside the repo reproduced 0 for a correct row and 1 for ACCEPT outside the Audit section, token absent, and no row (ticket :172-183 oracle re-executed). **F Goal & Scope conformance** — every in-scope item delivered and verified at artifact §§2-7 and ticket :269-270; no out-of-scope edit (AC15–AC19 green, clean scope paths), no stub, TODO or unwired marker, no contract drift from accepted ADR-017a D1–D3; the non-binding spec is cited for shape only at §1:13-16. **G Hygiene & currency** — no deprecated API or compiler/lint instrument applies to a design-only file (house table :86-92 has no carrier here); `node scripts/gate-doc-integrity.mjs --quiet` exit 0 REGRESSION=0 and `node scripts/gate-ticket-uniqueness.mjs` exit 0; Audit table has header, separator and six contiguous data rows, each with exactly four escape-aware cells and no blank-line split; US English at artifact :18-19. Reviewer independence — I am frontend-lead, not the artifact author (`ui-ux-design`, commit `954f1266e`) and not the security verdict author (`db856c350a`); I authored none of the reviewed bytes. L8 conjuncts — owner matching `-lead` (frontend-lead), literal Code review, and a `grade A` token are all present in this row, satisfying gate-doc-integrity L8 for the later close. |
 | 2026-11-26 | devops-qa | Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs` | exit 0; TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1; VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified. L8 precondition for close confirmed: the `## Audit` table carries the frontend-lead `Code review` row with `grade A` at :271, plus the security no-enumeration ACCEPT verdict at :269 and the frontend-lead frozen-mockups ACCEPT verdict at :270; zero findings naming TKT-404b; ACs stay unticked and Status stays open for the frontend-lead close. |
+| 2026-11-26 | frontend-lead | Close verdict — TKT-404b `done`; primary gate commits all carry `Refs: TKT-404b` | ACs 19/19 ticked; all 19 bars re-run exit 0 at `3995c5041` and again after the status flip and ticks; Status `open → done` with README index + parent map mirrored in this same commit; artifact `954f1266e`, security ACCEPT grade A (`db856c350a`), artifact acceptance (`01b220b287`), docs-class code review grade A (`abe46c1d2`), final read-only doc-integrity PASS exit 0 REGRESSION=0 (`3995c5041`); no apps/ artifact or OPEN value decided; TKT-404e/404f implement the frozen contract verbatim. Mirroring reasoning: the house status-mirroring rule requires the README index row and any family-map status cell to flip in the same commit as the `Status` flip, and the parent's R7 needs the 404b handoff line updated; only one cell changed in each of README and the parent. |
 
 ## Files touched (TKT-404b)
 
