@@ -1979,6 +1979,12 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// never lost).
 	providerActivatedStop := startProviderActivated(ctx, cfg, bunDBHandle, embeddingClient, authSvc.Mint)
 
+	// TKT-207ab: live-session trigger relay + durable consumer in this
+	// process, registered beside the provider lane with the same already-open
+	// DB handle, config and deferred teardown. The id-keyed tenant directory
+	// is the F3 seam the consumer uses before any job write.
+	liveSessionTriggerStop := startLiveSessionTrigger(ctx, cfg, bunDBHandle, adaptWorkflowClient(deps.WorkflowClient), nil, liveSessionTriggerDeps{tenantDir: tenantDir})
+
 	go func() {
 		log.Info("gRPC server starting", zap.String("addr", grpcAddr))
 		if err := grpcServer.Serve(mustListen(grpcAddr)); err != nil {
@@ -2063,6 +2069,9 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// servers drain; the relay/consumer goroutines observe ctx
 	// cancellation and exit before this runs.
 	providerActivatedStop()
+	// TKT-207ab: close the live-session trigger NATS connection after the
+	// servers drain; its relay/consumer goroutines observe ctx cancellation.
+	liveSessionTriggerStop()
 
 	if serverDB != nil {
 		_ = serverDB.Close()
