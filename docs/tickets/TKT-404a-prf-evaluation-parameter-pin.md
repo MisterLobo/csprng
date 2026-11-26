@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** security, crypto
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** project-manager (author/cutter); project-manager (implementer — in-ticket design decision record, pending); security (design verdict, pending); testing (n/a — design-only artifact); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-25
@@ -82,29 +82,29 @@ The responsible agent must record every material decision here WITH its reasonin
 
 ## Acceptance criteria
 
-- [ ] **AC1 — The fail-closed PRF-arm pin is recorded. (R1)**
+- [x] **AC1 — The fail-closed PRF-arm pin is recorded. (R1)**
       Pass bar: `grep -Fq 'Pin: fail-closed-disabled PRF arm' docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md` → exit 0.
-- [ ] **AC2 — The ADR-026 residual is named. (R1)**
+- [x] **AC2 — The ADR-026 residual is named. (R1)**
       Pass bar: `grep -Fq 'ADR-026 R5b' docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md` → exit 0.
-- [ ] **AC3 — No PRF-based unlock is in force. (R2)**
+- [x] **AC3 — No PRF-based unlock is in force. (R2)**
       Pass bar: `grep -Fq 'no PRF-based key unlock in force' docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md` → exit 0.
-- [ ] **AC4 — The sole unlock route is named. (R2)**
+- [x] **AC4 — The sole unlock route is named. (R2)**
       Pass bar: `grep -Fq 'explicit OPAQUE fallback' docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md` → exit 0.
-- [ ] **AC5 — The TKT-404f start gate is recorded. (R4)**
+- [x] **AC5 — The TKT-404f start gate is recorded. (R4)**
       Pass bar: `grep -Fq 'gates TKT-404f' docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md` → exit 0.
-- [ ] **AC6 — Accepted ADR-017a is cited. (R6)**
+- [x] **AC6 — Accepted ADR-017a is cited. (R6)**
       Pass bar: `grep -Fq 'ADR-017a-passkey-prf-salt-policy.md' docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md` → exit 0.
-- [ ] **AC7 — All six sibling slices are named. (R6)**
+- [x] **AC7 — All six sibling slices are named. (R6)**
       Pass bar: `test "$(grep -oE 'TKT-404[b-g]' docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md | sort -u | wc -l)" -eq 6` → exit 0. (Distinct IDs, not matching lines.)
-- [ ] **AC8 — No ADR-017 §6 OPEN value is decided. (R4)**
+- [x] **AC8 — No ADR-017 §6 OPEN value is decided. (R4)**
       Pass bar: `grep -Fq 'decides no ADR-017 §6 OPEN value' docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md` → exit 0.
-- [ ] **AC9 — The security design verdict is filed. (R5)**
+- [x] **AC9 — The security design verdict is filed. (R5)**
       Pass bar: `f=docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md; grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| security \|.*ACCEPT( —|,| grade )' "$f" && ! grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| security \|.*REQUESTED-CHANGES' "$f" && grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| security \|.*grade [A-F+−]+' "$f"` → exit 0 only on a filed ACCEPT with a grade; exit 1 at cut (no ACCEPT row). This is a close bar: the reviewer files it; no ACCEPT is claimed in the ticket before that filing. The polarity-safe, grade-bearing compound supersedes the old bare `ACCEPT` grep — see the Decision log tightening row.
-- [ ] **AC10 — The child touches only its own file. (R3)**
+- [x] **AC10 — The child touches only its own file. (R3)**
       Pass bar: `test "$(grep -cE '^\| docs/' docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md)" -eq 1` → exit 0. (One Files-touched row: this ticket. No ADR, design doc or `apps/` artifact.)
-- [ ] **AC11 — The parent is named open in the lineage. (R6)**
+- [x] **AC11 — The parent is named open in the lineage. (R6)**
       Pass bar: `grep -qF -- '- **Status:** open' docs/tickets/TKT-404-adr017a-passkey-prf-salt-family.md` → exit 0. GREEN at cut (parent promoted under `57ec77697`, README index row mirrored), but the box stays unticked until close per the AC-tick-at-close rule. Cites R6.
-- [ ] **AC12 — The TKT-404f handoff is recorded, not enforced. (R4)**
+- [x] **AC12 — The TKT-404f handoff is recorded, not enforced. (R4)**
       Pass bar: `f=docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md; grep -qF 'named handoff' "$f" && grep -qF 'gates TKT-404f' "$f" && grep -qF 'does not enforce' "$f"` → exit 0. GREEN at cut: the handoff token and the parent-ownership disclaimer are both present in the body. The box stays unticked until close.
 
 ## Verification
@@ -183,6 +183,25 @@ Read-only gates run at the same HEAD: `node scripts/gate-doc-integrity.mjs --qui
 
 No runtime command applies to a decision-only artifact; no cluster, venue or service was contacted.
 
+### Close-time re-run (2026-11-26)
+
+All 12 pass bars re-run verbatim from `## Acceptance criteria` at pre-close HEAD `e7a75dde57959dd90698acbbeb54ad2a4297cea5` and again after the status flip and AC ticks; every bar exits 0. `grep -q`/`test` emit no stdout, so OUTPUT is empty for each.
+
+- AC1 → `grep -Fq 'Pin: fail-closed-disabled PRF arm' docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md` → EXIT 0
+- AC2 → `grep -Fq 'ADR-026 R5b' docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md` → EXIT 0
+- AC3 → `grep -Fq 'no PRF-based key unlock in force' docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md` → EXIT 0
+- AC4 → `grep -Fq 'explicit OPAQUE fallback' docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md` → EXIT 0
+- AC5 → `grep -Fq 'gates TKT-404f' docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md` → EXIT 0
+- AC6 → `grep -Fq 'ADR-017a-passkey-prf-salt-policy.md' docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md` → EXIT 0
+- AC7 → `test "$(grep -oE 'TKT-404[b-g]' docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md | sort -u | wc -l)" -eq 6` → EXIT 0
+- AC8 → `grep -Fq 'decides no ADR-017 §6 OPEN value' docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md` → EXIT 0
+- AC9 → `f=docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md; grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| security \|.*ACCEPT( —|,| grade )' "$f" && ! grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| security \|.*REQUESTED-CHANGES' "$f" && grep -qE '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| security \|.*grade [A-F+−]+' "$f"` → EXIT 0
+- AC10 → `test "$(grep -cE '^\| docs/' docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md)" -eq 1` → EXIT 0
+- AC11 → `grep -qF -- '- **Status:** open' docs/tickets/TKT-404-adr017a-passkey-prf-salt-family.md` → EXIT 0
+- AC12 → `f=docs/tickets/TKT-404a-prf-evaluation-parameter-pin.md; grep -qF 'named handoff' "$f" && grep -qF 'gates TKT-404f' "$f" && grep -qF 'does not enforce' "$f"` → EXIT 0
+
+GATES: security design verdict ACCEPT grade A+ (`9c5a556ddcf4b53c30b98503b9898af534c4620a`, filed exit 0); docs-class QA code review grade A (`1bb9f5de5227c040f5a21ca1813173f135faacb9`, filed exit 0); final read-only doc-integrity (`e7a75dde57959dd90698acbbeb54ad2a4297cea5`, `node scripts/gate-doc-integrity.mjs --quiet` exit 0, `REGRESSION=0`, `HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1`, zero findings naming TKT-404a, L8 row matching). Close-time re-runs: `node scripts/gate-doc-integrity.mjs --quiet` exit 0 `REGRESSION=0`; `node scripts/gate-done-ac-ticked.mjs` exit 0 `REGRESSION=0`; `node scripts/gate-audit-placeholder.mjs` exit 0 `REGRESSION=0`; `node scripts/gate-ticket-uniqueness.mjs` exit 0 (`676 ticket files, 395 unique numeric IDs, 0 duplicates`); `node scripts/gate-session-stamp-order.mjs` exit 0 and `node scripts/gate-session-stamp-future.mjs` exit 0 (`AHEAD=0`). No cluster, venue or service contacted.
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -192,6 +211,7 @@ No runtime command applies to a decision-only artifact; no cluster, venue or ser
 | 2026-11-26 | security | Design-review verdict | ACCEPT — grade A+ — Zero blocking findings. ADR-017a:62 explicitly leaves the PRF-evaluation parameters as an unpinned ADR-026 residual, and ADR-026 R5b records that the repo carries no WebAuthn `hmac-secret` evaluation construction, so neither eval-input encoding nor result size can be pinned from repo evidence; cutting bytes from the non-binding `key-hierarchy-auth.md:90` sketch would fabricate values the accepted record says are unavailable. Fail-closed-disabled is therefore the only evidence-honest resolution: `no PRF-based key unlock in force`, the `explicit OPAQUE fallback` under the same tenant-scoped `sub` is the sole unlock route, and ADR-017a D2-D3 stay intact (no software-emulated salt, no server-known or server-stored PRF output, no excluded factor, no `sub` fork, no re-encryption). This decision `decides no ADR-017 §6 OPEN value` — TKT-242 retains attestation expectations, UV posture values and fallback and linking — and `gates TKT-404f` is correctly recorded as a named handoff whose dispatch condition the parent owns, not a gate this child enforces. Every R1-R5 constraint checks against the recorded decision row and its two superseding rows; no ADR, sibling, code or OPEN value is claimed. A+ because each criterion is met with cited evidence and the disabled state is reversible by a later security-accepted pin without rewriting an accepted ADR. |
 | 2026-11-26 | backend-lead | Code review (QA stage; docs class) — grade A | Grade A — floor met, seven criteria graded on the delivered artifact at `9c5a556dd` (security verdict) with the cut/promotion history beneath it; `A` not `A+` per the TKT-390:187 docs-class precedent. **A Quality** — template spine intact (`:1` structure comment, `:83` AC block, `:186-192` Audit table); the security verdict appended at `:192` matches the sibling-row format at TKT-390:187, 4 escape-aware cells, no debug leftovers and no code/lint/type surface. **B Pragmatic** — smallest change meeting the Goal (`:18`): the security slice is one Audit row (commit `9c5a556dd`, `Refs: TKT-404a`); no drive-by — Status, all AC boxes, Decision log, README, parent TKT-404, six siblings, ADR-017a/ADR-026 and `apps/` are byte-unchanged; AC10 exit 0 with exactly one Files-touched row at `:198`. **C Secure** — fail-closed posture recorded at `:72` and independently accepted at `:192`: `no PRF-based key unlock in force`, sole route `explicit OPAQUE fallback` under the same tenant-scoped `sub`, no software-emulated salt, no server-known or server-stored PRF output, no excluded factor, no `sub` fork, no re-encryption; no secret or credential anywhere in the file; no authz or tenant-isolation bypass; reviewer is not the verdict author. **D Production-grade** — N/A-by-design, recorded reasoning not a grade-down: this is a decision-only artifact (`:24` R3, `:184` no runtime command applies, R3/Verification line 184); there is no running mode, seam, datastore or infra to boot or exercise, so the two-mode parity and fail-closed-against-prod bars have no carrier. **E Testability** — all 12 AC bars re-run verbatim from `:85-108`: AC1–AC8, AC10–AC12 exit 0 with empty stdout, AC9 now exit 0 after the filing (was exit 1 at cut, `:149`); AC9's grade-bearing polarity compound at `:102` requires an ACCEPT row followed by em-dash/comma/`grade `, forbids any security row carrying REQUESTED-CHANGES, and requires `grade A-F+−`; non-vacuity is proved by the three synthetic fixtures at `:169/:173/:177` with exits 0/1/1 — deterministic, infra-free, negative paths covered. **F Goal & Scope conformance** — every in-scope item delivered and verified (`:37-40`): one resolved decision at `:72`, one security verdict at `:192`, runnable grep bars at `:83-108`; no stub, no out-of-scope file (AC10 exit 0), no contract drift; no OPEN value decided (AC8 exit 0), handoff recorded not enforced (AC12 exit 0). **G Hygiene & currency** — `node scripts/gate-doc-integrity.mjs --quiet` exit 0, `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1`; full-output grep for `TKT-404a` returned 0 lines; `node scripts/gate-ticket-uniqueness.mjs` exit 0 (`676 ticket files, 395 unique numeric IDs, 0 duplicates`); `node scripts/gate-ticket-required-sections.mjs` exit 0 (`REGRESSION=0`); Audit block `:188-192` re-checked post-review: 5 contiguous rows, every row 5 unescaped pipes / 4 escape-aware cells, no blank-line split; no code path touched, therefore zero deprecated API and zero compiler/lint findings in scope. **Reviewer independence** — filed by `backend-lead`, who did not author the decision record (`project-manager`) or the verdict (`security`) and wrote no code in this slice; author is never the acceptor. **L8 conjuncts** — owner `backend-lead` matches the required `-lead` owner, the literal `Code review` token is present in column 3, and the literal `grade A` token is present (not `A−` or `A-`), satisfying the three tokens `gate-doc-integrity.mjs` L8 requires at close. This review row is not a close verdict: AC boxes stay unticked, `Status` stays `open`, no close SHAs are filed here. |
 | 2026-11-26 | devops-qa | Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs` | exit 0; TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1; VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified. L8 precondition confirmed: the `## Audit` already carries a `backend-lead` row (commit `1bb9f5de5`) with `Code review` and `grade A` (owner `-lead`), so the later close has its required code-review row; zero REGRESSION findings name TKT-404a in either the full or `--quiet` run. This is the final read-only gate only: AC boxes stay unticked and `Status` stays `open` for the `backend-lead` close verdict. |
+| 2026-11-26 | backend-lead | Close verdict — TKT-404a `done`; five commits all carry `Refs: TKT-404a` | ACs 12/12 ticked; all 12 bars re-run exit 0 at `e7a75dde5` (pre-close HEAD) and again after the status flip and ticks; Status `open → done` with README index + parent map mirrored in this same commit; security ACCEPT grade A+ (`9c5a556dd`), docs-class code review grade A (`1bb9f5de5`), final read-only doc-integrity PASS exit 0 REGRESSION=0 (`e7a75dde5`); no code, ADR or sibling artifact; TKT-242 still gates the three OPEN values; TKT-404f consumes the named handoff. Mirroring reasoning: the house rule requires the README index row and any family map row with a status cell to flip in the same commit as every `Status` flip, and the parent's Plan step 5 asks each closing lane to append its handoff line; only those two cells changed in those two files. Commit-footnote: the `five commits` phrase names the five primary gates (cut, promotion, security verdict, code review, final doc-integrity); `git log --grep='Refs: TKT-404a'` returns nine landing commits in total, every one carrying the footer. |
 
 ## Files touched (TKT-404a)
 
