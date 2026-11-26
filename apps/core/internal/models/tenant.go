@@ -441,6 +441,12 @@ func TenantModels() []any {
 		// — one row per booking, rendered UNIQUE (booking_id). Its
 		// tag-inexpressible index registration rides the registry below.
 		(*BookingConfirmedOutbox)(nil),
+		// TKT-207ab: the durable live-session trigger job
+		// (tenant.live_session_trigger_job) — one job per (tenant_id,
+		// booking_id), minting and recording the single session_id before
+		// the workflow start. Its UNIQUE (tenant_id, booking_id) is rendered
+		// from this model's UniqueConstraints() and carried in 000066.
+		(*LiveSessionTriggerJob)(nil),
 	}
 }
 
