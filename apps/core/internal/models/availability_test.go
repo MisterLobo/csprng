@@ -336,6 +336,10 @@ func TestExtraDDLRenderers(t *testing.T) {
 	// tenantExtraIndexes() contributor; its model is registered in
 	// TenantModels(), not in this slice's availability models.
 	tables["booking_confirmed_outbox"] = true
+	// TKT-207ab: the UNIQUE (tenant_id, booking_id) carrier index is the
+	// fifth tenantExtraIndexes() contributor; its model is registered in
+	// TenantModels(), not in this slice's availability models.
+	tables["live_session_trigger_job"] = true
 	for _, chk := range tenantExtraChecks() {
 		if !tables[chk.Table] {
 			t.Errorf("check %q names unknown table %q", chk.Name, chk.Table)

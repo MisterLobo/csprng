@@ -786,11 +786,14 @@ func insertTenantSentinelOrgsRow(ctx context.Context, tx bun.Tx, quotedSchema st
 // payment-event dedup ledger indexes (per-booking triage lookup +
 // ephemeral-state sweep), plus the TKT-207aa UNIQUE (booking_id) carrier
 // that reaches ALREADY-materialized booking_confirmed_outbox tables (the
-// template's CREATE TABLE only helps schemas born after its migration).
-// All four sets are consumed by their migration SQL too, so the template
-// shape and the runtime shape cannot drift.
+// template's CREATE TABLE only helps schemas born after its migration),
+// plus the TKT-207ab UNIQUE (tenant_id, booking_id) carrier for
+// live_session_trigger_job (same reason: 000066's CREATE TABLE cannot add
+// the constraint to an existing tenant schema). All five sets are consumed
+// by their migration SQL too, so the template shape and the runtime shape
+// cannot drift.
 func tenantExtraIndexes() []TableIndex {
-	return append(append(append(append([]TableIndex{}, AvailabilityIndexes...), RecordingConsentIndexes...), PaymentEventIndexes...), BookingConfirmedOutboxIndexes...)
+	return append(append(append(append(append([]TableIndex{}, AvailabilityIndexes...), RecordingConsentIndexes...), PaymentEventIndexes...), BookingConfirmedOutboxIndexes...), LiveSessionTriggerJobIndexes...)
 }
 
 // tenantExtraExclusions returns every EXCLUDE constraint applied at

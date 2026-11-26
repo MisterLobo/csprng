@@ -144,6 +144,10 @@ The job carrier is a Go-first tenant model in this ticket's scope (model → `Te
 - **By addition (2026-11-27) — AC1/AC14 split (COMPOUND).** AC1's "registered and torn down" is two outcomes; AC1 stays byte-identical and AC14 carries the teardown-outcome assertion with its own named test. AC1 and AC14 TOGETHER carry the split; each box is ticked at close only on guarded evidence (TKT-155g).
 - **By addition (2026-11-27) — AC4/AC15/AC8 split (COMPOUND).** AC4's "boot fails closed and logs carry no full identifiers" is two outcomes; AC4 stays byte-identical. AC8 (BYPASSRLS refusal), AC15 (no full identifiers in logs) and AC4 TOGETHER carry the split, each with its own named test/guard; boxes are ticked at close only on guarded evidence (TKT-155g).
 
+- [x] **AC16 — Composite UNIQUE reaches EXISTING tenant schemas through the runtime renderer (R1, R3).** Pass bar (single outcome `OK`): `cd apps/core && a=internal/models/availability.go && t=internal/models/tenant.go && grep -Fq 'LiveSessionTriggerJobIndexes' "$a" && grep -Eq 'Unique:[[:space:]]*true' "$a" && grep -Fq 'LiveSessionTriggerJobIndexes' "$t" && grep -Fq 'indisunique' "$t" && echo OK` → exit 0, output `OK`. All four needles were absent at HEAD `6cadc25dcb4738fbfff3a67940090bf8f9957d9b` and are made true by this follow-up: the `TableIndex` descriptor with `Unique: true` in `availability.go`, its registration through `tenantExtraIndexes()`, and the inherited fail-closed `pg_index.indisunique` probe in `ensureTenantIndexes`. Migration 000066's named constraint `live_session_trigger_job_tenant_id_booking_id_key` already matches the runtime-rendered index name, so no migration edit was needed; new schemas see no duplicate object and existing schemas gain the invariant.
+
+- **By addition (2026-11-27) — AC16 closes the runtime-renderer gap** disclosed in the Verification row: Bun v1.2.18's `CreateTable` cannot render a composite UNIQUE from `UniqueConstraints()`, so 000066 alone would leave already-materialized tenant schemas without the replay carrier. The fix mirrors TKT-207aa's `BookingConfirmedOutboxIndexes` posture verbatim — `tenantExtraIndexes()` → `createIndexSQL` (`CREATE UNIQUE INDEX IF NOT EXISTS`) → `ensureTenantIndexes` (`pg_index.indisunique` probe that refuses provisioning when a same-named plain index stands in). AC9–AC12 stay byte-identical and green; no prior row or AC was rewritten.
+
 ## AC waivers
 
 | AC | Reason | Approver | Date |
@@ -199,12 +203,24 @@ Needle-discrimination probes used disposable fixtures OUTSIDE the repo (a scratc
 | Build / static / gates | `cd apps/core && go build ./... && go vet ./...`; `go tool staticcheck -checks SA1019 ./internal/models ./internal/provision`; `node scripts/gate-doc-integrity.mjs --quiet`; `node scripts/gate-ticket-uniqueness.mjs`; `node scripts/gate-ticket-index-order.mjs` | BUILD_OK; VET_OK; staticcheck exit 0; doc-integrity `REGRESSION=0`, `VERDICT: PASS`; uniqueness `PASS` (690 ticket files, 397 unique numeric IDs, 0 duplicates); index-order `PASS` (690 scanned, 0 violations) |
 | DDL render probe (disclosed) | throwaway `apps/core/internal/models/zz_render_probe_test.go`, `go test ./internal/models -run '^TestZZRenderProbe$' -count=1 -v`; deleted immediately, never staged | Bun v1.2.18 rendered `CREATE TABLE "live_session_trigger_job" ("id" uuid NOT NULL DEFAULT gen_random_uuid(), "tenant_id" text NOT NULL, "booking_id" uuid NOT NULL, "session_id" uuid NOT NULL, "workflow_id" text NOT NULL, "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(), "processed_at" TIMESTAMPTZ, PRIMARY KEY ("id"))`. The composite UNIQUE is added in 000066 from the model's `UniqueConstraints()` literal (Bun's `CreateTable` has no struct-tag form for a composite pair); both deviations are disclosed in the up migration header. No runtime `TableIndex` descriptor was added — outside this half's named scope — flagged to the backend-lead as an open modeling question for already-materialized tenant schemas. |
 
+**By addition (2026-11-27) — implementer (`database-modeling`) AC16 follow-up: runtime UNIQUE carrier for EXISTING tenant schemas. Pre-fix evidence is from HEAD `6cadc25dcb4738fbfff3a67940090bf8f9957d9b` (the prior evidence commit); post-fix evidence is from the working tree before this follow-up's landing commit:**
+
+| Bar / gate | Command (bar body verbatim where applicable) | Output |
+| --- | --- | --- |
+| AC16 needles pre-fix | `git show HEAD:apps/core/internal/models/availability.go \| grep -Fq 'LiveSessionTriggerJobIndexes'`; same file with `grep -Eq 'Unique:[[:space:]]*true'`; `git show HEAD:apps/core/internal/models/tenant.go \| grep -Fq 'LiveSessionTriggerJobIndexes'` | exit 1, exit 1, exit 1 — all three new needles absent; `indisunique` already present (exit 0) as the inherited 207aa posture |
+| AC16 post-fix | `cd apps/core && a=internal/models/availability.go && t=internal/models/tenant.go && grep -Fq 'LiveSessionTriggerJobIndexes' "$a" && grep -Eq 'Unique:[[:space:]]*true' "$a" && grep -Fq 'LiveSessionTriggerJobIndexes' "$t" && grep -Fq 'indisunique' "$t" && echo OK` | `OK`, exit 0 |
+| Registry completeness | `cd apps/core && go test ./internal/models -run '^TestExtraDDLRenderers$' -count=1 -v` | `--- PASS: TestExtraDDLRenderers (0.00s)`, `ok github.com/csprng/core/internal/models`, exit 0 |
+| Build / static | `cd apps/core && go build ./... && go vet ./...`; `go tool staticcheck -checks SA1019 ./internal/models ./internal/provision` | BUILD_OK; VET_OK; staticcheck exit 0 |
+| Doc integrity | `node scripts/gate-doc-integrity.mjs --quiet` | `REGRESSION=0`, `VERDICT: PASS` (recorded below with the final ticket bytes) |
+| Migration alignment | `grep -n 'CONSTRAINT' apps/core/migrations/000066_live_session_trigger_job.up.sql` | `live_session_trigger_job_tenant_id_booking_id_key` already matches the runtime `TableIndex.Name`; 000066 left unchanged |
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-27 | project-manager | Cut: ticket authored, Status draft, P3 | AC1–AC5 written with command pass bars; 6 decision rows seeded; depends on 207aa + H5 |
 | 2026-11-27 | database-modeling | Implementer, DATABASE/GO-FIRST CARRIER half; commit `bd8a08ca2a9bb16d288759624259827ca5fe617a` | AC9, AC10, AC11, AC12 green with verbatim bar outputs above; build/vet, scoped SA1019 staticcheck, doc-integrity `REGRESSION=0`, ticket uniqueness and index-order all green. No code-review grade claimed by the implementer — team lead owns QA review; Status stays `open`; AC1–AC8 and AC13–AC15 untouched for the backend lane. |
+| 2026-11-27 | database-modeling | Implementer, AC16 runtime-carrier follow-up; this commit | AC16 `OK` exit 0 with all four needles proven absent at HEAD `6cadc25d` first; `TestExtraDDLRenderers` PASS; build/vet/scoped SA1019 staticcheck green; doc-integrity `REGRESSION=0`. Existing tenant schemas now receive the composite UNIQUE via `tenantExtraIndexes()` → `createIndexSQL` → `ensureTenantIndexes` fail-closed `pg_index.indisunique` probe. No code-review grade claimed by the implementer — team lead owns QA review; Status stays `open`. |
 
 ## Files touched (TKT-207ab)
 
@@ -222,6 +238,11 @@ Needle-discrimination probes used disposable fixtures OUTSIDE the repo (a scratc
 | `apps/core/migrations/000066_live_session_trigger_job.up.sql` / `.down.sql` (database carrier half) | 2026-11-27 | `bd8a08ca2a9bb16d288759624259827ca5fe617a` |
 | `docs/architecture/schema-erd.md` (AC11 same-commit refresh) | 2026-11-27 | `bd8a08ca2a9bb16d288759624259827ca5fe617a` |
 | `docs/tickets/TKT-207ab-live-session-trigger-consumer.md` (AC9–AC12 ticks + Verification / Audit / Files rows) | 2026-11-27 | (this commit) |
+| `apps/core/internal/models/availability.go` (`LiveSessionTriggerJobIndexes`, `Unique: true`) | 2026-11-27 | (this commit) |
+| `apps/core/internal/models/tenant.go` (`tenantExtraIndexes()` registration of the runtime carrier) | 2026-11-27 | (this commit) |
+| `apps/core/internal/models/availability_test.go` (registry-completeness pin for the new index's table) | 2026-11-27 | (this commit) |
+| `apps/core/migrations/000066_live_session_trigger_job.up.sql` / `.down.sql` (name alignment checked; unchanged) | 2026-11-27 | (unchanged — no edit needed) |
+| `docs/tickets/TKT-207ab-live-session-trigger-consumer.md` (AC16 by addition + Verification / Audit / Files rows) | 2026-11-27 | (this commit) |
 
 ## Risks / open questions
 
