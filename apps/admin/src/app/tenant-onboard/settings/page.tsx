@@ -195,11 +195,11 @@ function SettingsInner() {
                     data-testid="continue-step"
                     onClick={() =>
                       router.push(
-                        `/tenant-onboard/complete?slug=${encodeURIComponent(key)}`,
+                        `/tenant-onboard/passkey?slug=${encodeURIComponent(key)}`,
                       )
                     }
                   >
-                    Continue to Complete
+                    Continue to PassKey
                   </button>
                 </div>
               ) : (

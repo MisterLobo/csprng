@@ -147,15 +147,15 @@ describe('tenant-onboard pages (TKT-316a)', () => {
     ).toBe(true);
     // TKT-371 fold (flag-conditional contract, readonly branch): the
     // dead no-op Save control is not rendered; the affordance is
-    // Continue to Complete (type=button, wzBtnPrimary, push-only).
+    // Continue to PassKey (type=button, wzBtnPrimary, push-only).
     expect(screen.queryByRole('button', { name: /Save settings/ })).toBeNull();
     const continueButton = screen.getByTestId('continue-step');
-    expect(continueButton.textContent).toBe('Continue to Complete');
+    expect(continueButton.textContent).toBe('Continue to PassKey');
     expect((continueButton as HTMLButtonElement).type).toBe('button');
     expect(continueButton.className).toContain(wzBtnPrimary);
     fireEvent.click(continueButton);
     expect(mockRouter.push).toHaveBeenCalledWith(
-      '/tenant-onboard/complete?slug=demo-org',
+      '/tenant-onboard/passkey?slug=demo-org',
     );
     expect(calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
   });
