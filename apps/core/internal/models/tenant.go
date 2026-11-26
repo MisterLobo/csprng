@@ -437,6 +437,10 @@ func TenantModels() []any {
 		(*FirstAdminPassport)(nil),
 		(*FirstAdminPassportInvite)(nil),
 		(*WalkPosition)(nil),
+		// TKT-207aa: the confirm-outbox carrier (booking_confirmed_outbox)
+		// — one row per booking, rendered UNIQUE (booking_id). Its
+		// tag-inexpressible index registration rides the registry below.
+		(*BookingConfirmedOutbox)(nil),
 	}
 }
 
@@ -679,7 +683,7 @@ func EnsureTenantSchema(ctx context.Context, db *bun.DB, tenantID string) error 
 		if err := ensureTenantChecks(ctx, tx, schema, quotedSchema); err != nil {
 			return err
 		}
-		if err := ensureTenantIndexes(ctx, tx, quotedSchema); err != nil {
+		if err := ensureTenantIndexes(ctx, tx, schema, quotedSchema); err != nil {
 			return err
 		}
 		// Third tag-inexpressible seam (TKT-213): the EXCLUDE constraints
@@ -774,10 +778,13 @@ func insertTenantSentinelOrgsRow(ctx context.Context, tx bun.Tx, quotedSchema st
 // EnsureTenantSchema: AvailabilityIndexes, plus the TKT-180 recording
 // consent indexes (playback lookup + timeout sweep) and the TKT-188
 // payment-event dedup ledger indexes (per-booking triage lookup +
-// ephemeral-state sweep). All three sets are consumed by their migration
-// SQL too, so the template shape and the runtime shape cannot drift.
+// ephemeral-state sweep), plus the TKT-207aa UNIQUE (booking_id) carrier
+// that reaches ALREADY-materialized booking_confirmed_outbox tables (the
+// template's CREATE TABLE only helps schemas born after its migration).
+// All four sets are consumed by their migration SQL too, so the template
+// shape and the runtime shape cannot drift.
 func tenantExtraIndexes() []TableIndex {
-	return append(append(append([]TableIndex{}, AvailabilityIndexes...), RecordingConsentIndexes...), PaymentEventIndexes...)
+	return append(append(append(append([]TableIndex{}, AvailabilityIndexes...), RecordingConsentIndexes...), PaymentEventIndexes...), BookingConfirmedOutboxIndexes...)
 }
 
 // tenantExtraExclusions returns every EXCLUDE constraint applied at
@@ -828,8 +835,15 @@ func checkConstraintSQL(quotedSchema string, chk TableCheck) string {
 // createIndexSQL renders the idempotent CREATE INDEX for idx on the
 // schema-qualified table. The index name is unqualified so it lands in
 // the table's schema; idx.Columns is code-defined, identifiers quoted.
+// A Unique descriptor renders CREATE UNIQUE INDEX: IF NOT EXISTS matches
+// by name only, so a pre-existing plain index is NOT silently accepted —
+// ensureTenantIndexes verifies pg_index.indisunique after the statement.
 func createIndexSQL(quotedSchema string, idx TableIndex) string {
-	return "CREATE INDEX IF NOT EXISTS " + quoteIdent(idx.Name) +
+	kind := "CREATE INDEX"
+	if idx.Unique {
+		kind = "CREATE UNIQUE INDEX"
+	}
+	return kind + " IF NOT EXISTS " + quoteIdent(idx.Name) +
 		" ON " + quotedSchema + "." + quoteIdent(idx.Table) + " " + idx.Columns
 }
 
@@ -874,10 +888,29 @@ func ensureTenantChecks(ctx context.Context, tx bun.Tx, schema, quotedSchema str
 
 // ensureTenantIndexes creates every tenantExtraIndexes() index missing
 // from the schema. CREATE INDEX IF NOT EXISTS is natively idempotent.
-func ensureTenantIndexes(ctx context.Context, tx bun.Tx, quotedSchema string) error {
+//
+// TKT-207aa UNIQUE carriers are fail-closed: after the CREATE, the catalog
+// is probed for pg_index.indisunique under that exact name in that exact
+// schema. A missing UNIQUE index (including the case where IF NOT EXISTS
+// skipped a same-named PLAIN index) fails the whole schema transaction;
+// provisioning never completes with the carrier absent.
+func ensureTenantIndexes(ctx context.Context, tx bun.Tx, schema, quotedSchema string) error {
 	for _, idx := range tenantExtraIndexes() {
 		if _, err := tx.ExecContext(ctx, createIndexSQL(quotedSchema, idx)); err != nil {
 			return fmt.Errorf("create index %q: %w", idx.Name, err)
+		}
+		if !idx.Unique {
+			continue
+		}
+		var unique bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid `+
+				`WHERE c.relname = ? AND c.relnamespace = to_regnamespace(?) AND i.indisunique)`,
+			idx.Name, schema).Scan(&unique); err != nil {
+			return fmt.Errorf("probe unique index %q in %q: %w", idx.Name, schema, err)
+		}
+		if !unique {
+			return fmt.Errorf("unique index %q is absent in %q; refusing to provision without the UNIQUE carrier", idx.Name, schema)
 		}
 	}
 	return nil

@@ -160,10 +160,14 @@ var AvailabilityChecks = []TableCheck{
 
 // TableIndex is a secondary index Bun cannot render from struct tags.
 // Columns is the parenthesised column list, e.g. "(provider_id, is_active)".
+// Unique marks a UNIQUE carrier (TKT-207aa): createIndexSQL renders
+// CREATE UNIQUE INDEX and ensureTenantIndexes verifies indisunique in the
+// catalog, so a same-named non-unique index can never stand in for it.
 type TableIndex struct {
 	Table   string
 	Name    string
 	Columns string
+	Unique  bool
 }
 
 // AvailabilityIndexes is the single source for the R1/R2 hot-path

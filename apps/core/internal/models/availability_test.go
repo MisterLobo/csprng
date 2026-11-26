@@ -300,6 +300,13 @@ func TestExtraDDLRenderers(t *testing.T) {
 	if got, want := createIndexSQL(qs, idx), `CREATE INDEX IF NOT EXISTS "availability_overrides_provider_dates_idx" ON "tenant_acme"."availability_overrides" (provider_id, start_date, end_date)`; got != want {
 		t.Errorf("createIndexSQL = %q, want %q", got, want)
 	}
+	// TKT-207aa: the UNIQUE capability renders a unique index, never a
+	// plain one — IF NOT EXISTS alone would silently accept a same-named
+	// non-unique index and lose the carrier on existing schemas.
+	uidx := TableIndex{Table: "booking_confirmed_outbox", Name: "booking_confirmed_outbox_booking_id_key", Columns: "(booking_id)", Unique: true}
+	if got, want := createIndexSQL(qs, uidx), `CREATE UNIQUE INDEX IF NOT EXISTS "booking_confirmed_outbox_booking_id_key" ON "tenant_acme"."booking_confirmed_outbox" (booking_id)`; got != want {
+		t.Errorf("createIndexSQL(unique) = %q, want %q", got, want)
+	}
 	// Registry completeness: every check/index/exclusion names a real
 	// tenant table from a registered slice (availability + the TKT-180
 	// recording consent contract + the TKT-188 payment-event dedup ledger
@@ -325,6 +332,10 @@ func TestExtraDDLRenderers(t *testing.T) {
 	// TenantModels() but is not one of this slice's availability
 	// models, so it is named explicitly here.
 	tables["orgs"] = true
+	// TKT-207aa: the UNIQUE (booking_id) carrier index is the fourth
+	// tenantExtraIndexes() contributor; its model is registered in
+	// TenantModels(), not in this slice's availability models.
+	tables["booking_confirmed_outbox"] = true
 	for _, chk := range tenantExtraChecks() {
 		if !tables[chk.Table] {
 			t.Errorf("check %q names unknown table %q", chk.Name, chk.Table)

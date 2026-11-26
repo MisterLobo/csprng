@@ -239,6 +239,10 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 		"000046_provider_redemption_tokens.up.sql",
 		"000047_provider_activation_outbox.up.sql",
 		"000052_market_catalogue.up.sql",
+		// TKT-207aa: the confirm-outbox carrier's rendered up SQL. The
+		// named list is the model≡SQL gate; omitting this file would
+		// report a false missing-table difference for the new model.
+		"000065_booking_confirmed_outbox.up.sql",
 		"000057_ephemeral_passport_session.up.sql",
 		// TKT-368b: the status CHECK widening. All statements target
 		// public.tenants, which template-mode ddlparity skips; CHECKs are not

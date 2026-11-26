@@ -227,7 +227,7 @@ func ensureTenantMissingTables(ctx context.Context, tx bun.Tx, db *bun.DB, schem
 	if err := ensureTenantChecks(ctx, tx, schema, quotedSchema); err != nil {
 		return wrapTenantExtensionErr(err)
 	}
-	if err := ensureTenantIndexes(ctx, tx, quotedSchema); err != nil {
+	if err := ensureTenantIndexes(ctx, tx, schema, quotedSchema); err != nil {
 		return wrapTenantExtensionErr(err)
 	}
 	if err := ensureTenantExclusions(ctx, tx, schema, quotedSchema); err != nil {
