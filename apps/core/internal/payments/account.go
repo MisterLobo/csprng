@@ -55,8 +55,13 @@ type Account struct {
 // present for the cutover but this lane pins no flavor preference.
 func NewAccount(c Credentials) (*Account, error) {
 	if strings.TrimSpace(c.APIKey) == "" || looksPlaceholder(c.APIKey) ||
-		strings.TrimSpace(c.WebhookSecret) == "" {
+		(!c.APIOnly && strings.TrimSpace(c.WebhookSecret) == "") {
 		return nil, errors.New("refusing to build: stripe port requires explicit, non-placeholder credentials")
+	}
+	// An API-only hop never verifies a webhook; force the field empty so no
+	// caller can smuggle fabricated webhook material into an API-only port.
+	if c.APIOnly {
+		c.WebhookSecret = ""
 	}
 	timeout := defaultPerCallTimeout
 	if c.PerCallTimeout != nil {

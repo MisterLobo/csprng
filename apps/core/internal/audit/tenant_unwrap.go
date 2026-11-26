@@ -13,8 +13,9 @@
 //   - policy_version — "auction_shape_v1" (the ratified literal; refusing
 //     anything else fail-closed is deliberate)
 //   - tag            — the closed callsite tag set (M-TagCeiling ruling
-//     2026-11-17: exactly market-mint | market-verify | market-reconcile,
-//     one tag per row)
+//     2026-11-17: market-mint | market-verify | market-reconcile, plus
+//     consumer-payment added by TKT-402 for the tenant MoR unwrap, one
+//     tag per row)
 //
 // Plaintext is never accepted here: the struct has no field for it. An
 // unwrap that cannot be receipted is never granted by the caller
@@ -45,6 +46,15 @@ const tenantUnwrapMarketScope = "tenant_market"
 // ActionTenantUnwrapOp is refused fail-closed.
 const tenantUnwrapPolicyVersion = "auction_shape_v1"
 
+// TenantUnwrapMarketScope and TenantUnwrapPolicyVersion are the exported
+// literals other production call sites must use when receipting a tenant
+// key unwrap (TKT-402 consumer-payment resolver). They name the SAME pinned
+// values; nothing here widens the closed payload.
+const (
+	TenantUnwrapMarketScope   = tenantUnwrapMarketScope
+	TenantUnwrapPolicyVersion = tenantUnwrapPolicyVersion
+)
+
 // tenantUnwrapVerdicts is the closed verdict set for this class.
 const (
 	TenantUnwrapVerdictUnwrapped     = "unwrapped"
@@ -52,11 +62,14 @@ const (
 )
 
 // tenantUnwrapTags is the closed callsite tag set (M-TagCeiling ruling,
-// 2026-11-17). One tag per row; anything else refuses fail-closed.
+// 2026-11-17; consumer-payment added by TKT-402 for the tenant MoR
+// customer/SetupIntent unwrap). One tag per row; anything else refuses
+// fail-closed.
 var tenantUnwrapTags = map[string]struct{}{
 	"market-mint":      {},
 	"market-verify":    {},
 	"market-reconcile": {},
+	"consumer-payment": {},
 }
 
 // TenantUnwrapAuditSink forwards market-mint unwrap receipts onto an

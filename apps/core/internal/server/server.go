@@ -285,6 +285,13 @@ type Deps struct {
 	// assembles one itself — tests inject directly.
 	StripeWireRequest *StripeWireRequest
 
+	// TenantPaymentPorts, when non-nil, replaces the production tenant MoR
+	// consumer-payment resolver with a caller-supplied carrier (hermetic
+	// injection for tests). Nil builds the real resolver at the composition
+	// root from DATABASE_URL + OPENBAO_ADDR + the platform audit logger;
+	// a missing custody atom leaves the consumer RPCs fail-closed.
+	TenantPaymentPorts TenantPaymentPortResolver
+
 	// Cache, when non-nil, injects the pooled Valkey rate-limit
 	// counter backend (TKT-163: internal/cache adapter over the
 	// availability.Counter port). The field is interface-typed so
@@ -1875,16 +1882,30 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 
 		// TKT-307c / TKT-402: C-side consumer card-collection RPCs. Same
 		// identity and tenant seams as the booking read path. The tenant is
-		// MoR on the consumer charge, so the platform leg wired onto
-		// journeySvc is NEVER supplied here — no TenantPorts carrier exists
-		// at this composition root, and the handlers refuse honestly rather
-		// than falling back to platform-saas. Fake mode is an explicit opt-in
-		// and is refused in production at construction.
+		// MoR on the consumer charge: both Stripe verbs come from a tenant
+		// account hop, never from the platform leg wired onto journeySvc.
+		// The real resolver is composed here from the process DSN, the
+		// OpenBao Transit client and the platform audit logger — no new env
+		// name or Vault path. A missing atom leaves the carrier nil, so the
+		// handlers refuse honestly with the generic envelope. Fake mode is
+		// an explicit opt-in and is refused in production at construction.
+		tenantPorts := deps.TenantPaymentPorts
+		if tenantPorts == nil {
+			transit, tcErr := provision.NewOpenBaoTransitClient(cfg.OpenBaoAddr, 30*time.Second)
+			if tcErr != nil {
+				log.Warn("server: tenant consumer payment custody unavailable (transit client); RPCs fail closed", zap.Error(tcErr))
+			} else if built, bErr := NewTenantPaymentPortResolver(cfg.DatabaseURL, transit, deps.PlatformAudit); bErr != nil {
+				log.Warn("server: tenant consumer payment custody unavailable (custody atom); RPCs fail closed", zap.Error(bErr))
+			} else {
+				tenantPorts = built
+			}
+		}
 		consumerPaymentSrv, cpErr := NewConsumerPaymentGRPCServer(ConsumerPaymentConfig{
-			Identity:  identity,
-			TenantDir: tenantDir,
-			Read:      readSvc,
-			Backend:   consumerPaymentBackendFromEnv(),
+			Identity:    identity,
+			TenantDir:   tenantDir,
+			Read:        readSvc,
+			Backend:     consumerPaymentBackendFromEnv(),
+			TenantPorts: tenantPorts,
 		})
 		if cpErr != nil {
 			log.Warn("server: consumer payment path refused; C-side checkout stays fail-closed", zap.Error(cpErr))

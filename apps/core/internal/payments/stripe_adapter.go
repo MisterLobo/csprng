@@ -21,9 +21,15 @@ type Credentials struct {
 	WebhookSecret  string         // this instance's webhook secret (plaintext at this seam; see custody note)
 	PerCallTimeout *time.Duration // nil ⇒ closed constant defaultPerCallTimeout (10 * time.Second); non-nil with ≤ 0 ⇒ construction refuses at build time
 	AccountRef     string         // opaque caller-supplied id for breaker naming + log attribution; never tid, never APIKey, never PII; empty ⇒ `account_ref="unknown"`, `breakerName="payments/unknown"`
-	BaseURL        string         // optional test seam (stub server); empty = api.stripe.com
-	HTTPClient     *http.Client   // optional test seam (stub RoundTripper)
-	Clock          Clock          // optional; nil defaults to WallClock()
+	// APIOnly marks a hop for thin API-only ports that never verify webhooks
+	// (the tenant consumer customer + credentialing pair). When true,
+	// WebhookSecret may be empty and is forced empty: no fabricated webhook
+	// material ever enters the hop. Default false keeps the deposit/webhook
+	// contract byte-identical.
+	APIOnly    bool
+	BaseURL    string       // optional test seam (stub server); empty = api.stripe.com
+	HTTPClient *http.Client // optional test seam (stub RoundTripper)
+	Clock      Clock        // optional; nil defaults to WallClock()
 }
 
 // ErrUnhandledWebhookEvent is returned by IngestWebhook for any event
