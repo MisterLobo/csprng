@@ -10,13 +10,13 @@
 - **Agents (lifecycle):** project-manager (author/cutter); database-modeling (implementer — Bun model + migrate diff SQL, pending); backend-testing (testing, pending); security (QA static, pending); database-lead (QA code review + closer, pending); devops-qa (doc-integrity, pending)
 - **Created:** 2026-11-25
 - **Linked sessions:** `docs/sessions/2026-11-25.md`
-- **Depends on:** ADR-017a (accepted), ADR-050 (accepted), parent TKT-404 R5; wave-2 START is gated on the first wave-1 close (TKT-404a or TKT-404b), both now done.
+- **Depends on:** ADR-017a (accepted), ADR-050 (accepted), ADR-026 §5/§6 and ADR-001 R2(v)/R3 (consumed for the per-device re-wrap registry), TKT-125e (done; multi-device sync), parent TKT-404 R5; wave-2 START is gated on the first wave-1 close (TKT-404a or TKT-404b), both now done; the PRF arm stays fail-closed-disabled by TKT-404a (done).
 
 Parent: [TKT-404](../tickets/TKT-404-adr017a-passkey-prf-salt-family.md) (draft). This is its lettered child 404c. Sibling slices: TKT-404a (PRF-evaluation parameter pin), TKT-404b (UI/UX mockups), TKT-404d (capability transport contract), TKT-404e (WebAuthn enrollment probe), TKT-404f (WebAuthn login unlock branch), TKT-404g (negative-path verification). [ADR-017a-passkey-prf-salt-policy.md](../adr/ADR-017a-passkey-prf-salt-policy.md) is **accepted**; this child stores only its non-blocking capability metadata, never PRF output or salt material.
 
 ## Goal
 
-A tenant-schema passkey credential record carries a nullable, non-blocking `prf_salt_capability` field, landed under the Go-first discipline of [the migration policy](../architecture/migration-policy.md) and [ADR-050](../adr/ADR-050-bun-go-first-model-discipline.md): the Bun model and the generated `migrate diff` SQL land in one commit, the model is registered in `TenantModels()`, the migration is in the model≡SQL parity chain, and model equals SQL. The field describes an unlock capability only — it never promotes, demotes or rejects a credential, and it never stores PRF bytes or salt material.
+A tenant-schema passkey credential record carries a nullable, non-blocking `prf_salt_capability` field, landed under the Go-first discipline of [the migration policy](../architecture/migration-policy.md) and [ADR-050](../adr/ADR-050-bun-go-first-model-discipline.md): the Bun model and the generated `migrate diff` SQL land in one commit, the model is registered in `TenantModels()`, the migration is in the model≡SQL parity chain, and model equals SQL. The field describes an unlock capability only — it never promotes, demotes or rejects a credential, and it never stores PRF bytes or salt material. This child also owns a **separate** tenant-schema registry, `tenant_{tid}.passkey_device_bundles`, holding one wrapped-rootKEK bundle per enrolled device/credential: a second model and a second generated migration pair, not a column on the capability carrier and not a second wrap on `tenant_{tid}.users.wrapped_crk`. Both models share the same Go-first chain and the same atomic commit; R1 and R2 for `passkey_credentials` remain exactly as pinned.
 
 ## Requirements
 
@@ -27,6 +27,8 @@ A tenant-schema passkey credential record carries a nullable, non-blocking `prf_
 - **R5 — Tenant boundary and non-blocking semantics.** The table is tenant-schema only with no `tenant_id` column and no SQL FK to `public.*`; structural schema isolation is the boundary, and any policy needed later rides Go registries, never hand-written SQL. The capability value MUST NOT gate enrollment, change the tenant-scoped `sub`, re-wrap or re-encrypt stored data. `Supersedes: none`
 - **R6 — Gates.** Scoped `go test ./internal/models/...` MUST exit 0 and `go vet ./...` MUST exit 0 from `apps/core`. `Supersedes: none`
 - **R7 — Lineage is checkable.** This ticket MUST cite the accepted ADR-017a, name parent TKT-404 as draft, name all six sibling slices, and state that TKT-404d owns transport while TKT-404e/404f consume the field. `Supersedes: none`
+- **R8 — Per-device bundle registry shape.** The separate registry MUST be `tenant_{tid}.passkey_device_bundles`, modeled by `PasskeyDeviceBundle` in `apps/core/internal/models/passkey_device_bundle.go`, with the exact fields pinned in `## Implementation details`: PK `ID`, inherited tenant-scoped `sub`, `credential_id` bytea UNIQUE (one wrap per credential), opaque `wrap_kid`, `wrapped_rootkek` bytea, first-class `wrapped_rootkek_nonce` bytea, non-secret 32B `rootkek_wrap_salt` bytea and `CreatedAt`. It MUST carry no plaintext key, no PRF-output or PRF-result column, no salt-material column (the wrap salt is non-secret ceremony salt, not PRF material), no `tenant_id` and no SQL FK to `public.*`. `Supersedes: none`
+- **R9 — Multi-device re-wrap, never re-mint or overwrite.** Enrolling a new device MUST write a NEW registry row containing a re-wrap of the SAME `rootKEK` bytes under that device's KEK (ADR-001 R2(v) re-wrap-not-re-mint; ADR-026:245); it MUST NOT overwrite another device's row, MUST NOT change `tenant_{tid}.users.wrapped_crk`, MUST NOT fork the tenant-scoped `sub`, and MUST NOT re-encrypt stored data. This is device enrollment, NOT the forbidden "capability-change re-wrap" in parent R1. The blob is KEK-source-agnostic: `wrap_kid` records which arm sealed it; today the only implemented KEK source is OPAQUE export (`ceremony.ts`) and the PRF arm stays fail-closed-disabled by TKT-404a. This child MUST NOT pin PRF evaluation parameters or store PRF output. `Supersedes: none`
 
 ## Background / context
 
@@ -41,13 +43,20 @@ At HEAD the latest tenant migration pair is `000064_provider_session_price`; the
   - One registration line in `apps/core/internal/models/tenant.go` inside `TenantModels()`.
   - One generated migration pair `apps/core/migrations/000065_passkey_credential_prf_capability.up.sql` / `.down.sql` and one parity-chain entry in `apps/core/internal/provision/tenant_tables_test.go`.
   - The `docs/architecture/schema-erd.md` refresh and the scoped Go gates.
+  - One new Bun model `apps/core/internal/models/passkey_device_bundle.go` declaring `PasskeyDeviceBundle` with the per-device bundle fields fixed below.
+  - A second registration line in `apps/core/internal/models/tenant.go` inside `TenantModels()` for `(*PasskeyDeviceBundle)(nil)`, never in `PublicModels()`.
+  - One generated migration pair `apps/core/migrations/000066_passkey_device_bundles.up.sql` / `.down.sql` and one parity-chain entry for that exact up basename in `apps/core/internal/provision/tenant_tables_test.go` (000065 remains the capability field's pair).
 - Out of scope / non-goals:
   - Transport, proto or gateway DTO work (TKT-404d); enrollment ceremony or login unlock logic (TKT-404e/404f); UI rendering (TKT-404b); negative-path suite execution (TKT-404g).
   - Storing PRF output, PRF result bytes or salt material; changing the `sub`; re-encryption or re-wrapping key material.
   - Hand-written SQL, `PublicModels()` registration, public-schema tables, SQL FKs to `public.*`, RLS policies written in SQL, or a `tenant_id` column on the new table.
   - Editing ADR-017, ADR-017a, ADR-026, ADR-050, the parent, any sibling ticket, the README or a session file.
+  - Any second wrap on `tenant_{tid}.users.wrapped_crk`, any mutation of that column or of `public.*`, any change to the R1/R2 capability carrier, any per-device key re-mint, and any client ceremony or login-unlock code (TKT-404e/404f own those).
+  - PRF evaluation inputs or parameters, stored PRF output/result or PRF salt material, and any live venue, port, credential or service contact.
 
 **Interface boundaries (consumed):** this child consumes ADR-017a D1–D3 (accepted; metadata semantics and fail-closed factor class), ADR-050 (Bun idiom, registry disjointness, zero-FK tenant carriers), and `migration-policy.md §1` (Go-first chain). The half owned here is the stored field shape, its registration and its generated SQL; the half owned by those sources is the ruling and the discipline being followed, cited rather than rewritten. TKT-404d consumes this exact three-state shape as `optional bool` on the wire and does not reinterpret it; TKT-404e/404f consume the stored value without changing enrollment standing or stored key material.
+
+**Interface boundaries consumed for the per-device registry:** ADR-026 §5/§6 (`:91-98`, `:114-122`, `:217`) owns the tenant-scoped placement, the wrap AAD/nonce rule (fresh CSPRNG 96-bit per wrap; the nonce is a first-class non-secret column, never an envelope copy) and the opaque `wrap_kid` grammar (`tenant/{tid}/kek/{purpose}/v{n}`, never a slug, name or `sub`); this child stores the resulting bundle only and writes no crypto construction. ADR-001 R2(v)/R3 (`:194-200`) own re-wrap-not-re-mint and the single-`wrapped_crk`-row overwrite doctrine; TKT-125:245 records the concrete multi-device hazard. The registry removes that one-row-per-person overwrite by giving each credential its own row, without touching the identity-row wrap. TKT-125e (done) owns multi-device sync consumption of wrapped blobs; this child fixes only the stored shape. TKT-404a (done) owns the fail-closed-disabled PRF arm; this child records only which arm sealed a blob through `wrap_kid` and never pins PRF evaluation or stores PRF bytes.
 
 ## Implementation details
 
@@ -65,10 +74,23 @@ At HEAD the latest tenant migration pair is `000064_provider_session_price`; the
 - Add the exact basename `"000065_passkey_credential_prf_capability.up.sql",` to the list at `apps/core/internal/provision/tenant_tables_test.go:213-249` so the model≡SQL parity gate applies it.
 - Refresh `docs/architecture/schema-erd.md` with the new table and column in the same commit; model, registration, migration pair, parity entry and ERD share one atomic commit carrying the `Refs: TKT-404c` footer.
 - No live venue is required: the named gates are hermetic (`ddlparity` reads SQL files; `go test ./internal/models/...` runs on a clean machine). Do not provision or contact the scratch venue for this child.
+- Second model `apps/core/internal/models/passkey_device_bundle.go` declares `type PasskeyDeviceBundle struct` with `bun.BaseModel` embedded first and tag `bun:"table:passkey_device_bundles"`. Exact field layout (names, types and tags are pinned, not left to the implementer):
+  - `ID uuid.UUID` primary key with `bun:"id,pk,type:uuid,default:gen_random_uuid()"` (the sibling `PasskeyCredential` tag shape).
+  - `Subject string` with `bun:"sub,notnull,type:text"` — the inherited tenant-scoped `sub`, never forked.
+  - `CredentialID []byte` with `bun:"credential_id,notnull,type:bytea,unique"` — one wrap per credential, so a second enrollment of the SAME credential cannot overwrite a device's row.
+  - `WrapKid string` with `bun:"wrap_kid,notnull,type:text"` — the opaque ADR-026 §6 grammar label, never a slug, a name or `sub`.
+  - `WrappedRootKEK []byte` with `bun:"wrapped_rootkek,nullzero,type:bytea"`.
+  - `WrappedRootKEKNonce []byte` with `bun:"wrapped_rootkek_nonce,nullzero,type:bytea"` — first-class non-secret column with a fresh 12B CSPRNG value per wrap, never an envelope copy.
+  - `RootKEKWrapSalt []byte` with `bun:"rootkek_wrap_salt,nullzero,type:bytea"` — a 32B non-secret HKDF salt.
+  - `CreatedAt time.Time` with `bun:"created_at,notnull,default:now()"`.
+- No plaintext key column, no PRF-output/PRF-result column and no PRF salt-material column; `rootkek_wrap_salt` is ceremony wrap salt, not PRF material. No `tenant_id`, no SQL FK to `public.*`, and no PRF evaluation parameter in this model or its SQL.
+- Register `(*PasskeyDeviceBundle)(nil)` in `TenantModels()` only (a second line beside `(*PasskeyCredential)(nil)` at `apps/core/internal/models/tenant.go`), never in `PublicModels()` (ADR-050 D6 registry direction law).
+- Generate `apps/core/migrations/000066_passkey_device_bundles.up.sql` and `apps/core/migrations/000066_passkey_device_bundles.down.sql` with `migrate diff` (000065 stays the capability field's pair); the up file carries a `WHY` comment. Add the exact basename `"000066_passkey_device_bundles.up.sql",` to the parity list at `apps/core/internal/provision/tenant_tables_test.go`. Refresh `docs/architecture/schema-erd.md` with the new table and columns. Model + both registrations + both SQL pairs + both parity entries + ERD land in ONE atomic commit carrying `Refs: TKT-404c`. No hand-written SQL and no live venue.
 
 ## Plan
 
-1. Write the Bun model and register it in `TenantModels()`; run `migrate diff` to generate the 000065 up/down pair; add the up basename to the parity chain and refresh the ERD. Commit model + SQL + registration + parity entry + ERD together under `Refs: TKT-404c`.
+0. Because this ruling expands 404c after its earlier draft pre-flight ACCEPT, re-run the draft-ticket pre-flight promotion review loop (TKT-258) at the new HEAD before any promotion or dispatch: two read-only lanes, every AC pass bar executed, fix then re-review until dual ACCEPT, max 10 passes. No AC is ticked and `Status` stays `draft` in this authoring change.
+1. Write both Bun models and both registrations in `TenantModels()`; run `migrate diff` to generate the 000065 and 000066 up/down pairs; add both up basenames to the parity chain and refresh the ERD. Commit both models + both SQL pairs + both registrations + both parity entries + ERD together under `Refs: TKT-404c`.
 2. Run every AC pass bar and paste command + exit into `## Verification`; gate class is schema/model work with hermetic Go tests — no venue and no service start.
 3. QA gate (owner: testing + QA agents + team lead): run the ticket's scoped suite with coverage (`go test ./... -coverprofile=coverage.out`, `go tool cover -func=coverage.out`), run static analysis (`go vet ./...`), and **have the team lead perform the code review** — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`.
 4. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
@@ -86,6 +108,11 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-11-25 | Correct the `Agents (lifecycle)` roster to name the owning lanes for every lifecycle stage up front, with `(pending)` on stages not yet run. | At cut the roster read `project-manager (author/cutter); implementers (pending); testing (pending); QA (pending); closer (pending)` — a generic placeholder naming no owning lane, which is a cut-time defect. The replacement names the actual owning lane for each stage and matches this ticket's declared scope and lane plus the house precedent at `TKT-207w:10`, `TKT-316f:10`, `TKT-316k:10` and `TEMPLATE.md:15-31`. Only the placeholder roster text changed; no Status, AC box, index, scope or other header field was touched. | Leave the generic placeholders (rejected: no pre-commit ownership — the roster names no lane); fill the roster only after the work lands (rejected: the roster is the forward ownership record, not a retrospective log); rename roles that already happened (rejected: none did — only the placeholder text changed). |
 | 2026-11-25 | Correct the `Responsible agent` dispatch pointer to `database-modeling` — the implementing lane accountable for the next action. | At cut the field was `database-lead`, a lead pointer rather than the implementing lane; the user ruling 2026-11-25 makes it the dispatch pointer to the implementing lane or the lead accountable for the next action, and this child's next action is the Bun model plus `migrate diff` SQL owned by `database-modeling`. `architect` is excluded because it authors ADRs, not tickets. | Leave the lead/PM pointer (rejected: names no owner of the next action); name `architect` (rejected: ADR-only DRI, not a ticket lane). |
 | 2026-11-26 | Add a `Depends on` header naming this ticket's consumed interfaces and wave start gates. | The family recorded dependencies only in the parent wave map and each child's `Interface boundaries (consumed)`; a stale handoff such as TKT-404f consuming TKT-404a's `pinned parameters` that were never pinned was therefore invisible to a header-level planner. The header is additive documentation only, with no AC, Status, scope, sibling or ADR byte changed, and makes the dependency greppable. | **Omit it** (rejected: dependencies stay invisible in the field a planner checks). **Rewrite the wave map or Interface boundaries** (rejected: those are accurate; the defect is a missing summary, not wrong substance). **Add a `Blocks` header too** (rejected: the parent wave map already owns forward sequencing; a second forward index would drift). |
+| 2026-11-26 | **User ruling — fold the per-device wrapped-bundle registry into 404c as a SEPARATE registry table.** | The user ruled directly that "the per-device bundle is separate registry but folded into 404c". A prior session entry declined a key-registry expansion under the then-current 404c R2; this ruling expands the ticket's scope, while R1 and R2 of the capability carrier stay byte-identical. A separate table gives each enrolled credential its own row, so a second device re-wraps the same `rootKEK` without overwriting another device's row — the single-row hazard recorded at TKT-125:245 and ADR-001 R3 — and R2's "no key material in the carrier" remains true because no key column is added to `passkey_credentials`. PM-authored edits to the README index row and the session coverage log record this scope change; they are not part of the implementation slice's scope. | **A column on `passkey_credentials`** (rejected: R2 forbids key material in the carrier and one row per credential would recreate the single-row overwrite); **a new lettered child 404h** (rejected: the user ruled fold-in, not a new ticket); **a new sequential ticket** (rejected: same reason, and it breaks the family roll-up). |
+| 2026-11-26 | Do not replace or second-wrap `tenant_{tid}.users.wrapped_crk`; store per-device re-wraps in the new registry only. | ADR-026 §5 row 1 (`:91`) places the identity-row wrap at `tenant_{id}.users.wrapped_crk`; replacing it would orphan every `wrapped_srk_p`, `wrapped_eph_priv_p` and recording derived from the existing `rootKEK` — the permanent loss ADR-001 R3 records. The registry is additive: one new row per enrolled credential, the same `rootKEK` bytes under a device-specific KEK. | **Overwrite `users.wrapped_crk` per device** (rejected: ADR-001 R3 permanent destruction of derived material); **add a second wrap column to `users`** (rejected: still an identity-row single wrap, no per-device fan-out, drift from ADR-026 §5 row 1). |
+| 2026-11-26 | The registry stores no PRF output, PRF result or salt material, and pins no PRF evaluation parameters. | ADR-017a D3 forbids server-known or stored PRF output, and TKT-404a (done today) pins the PRF arm fail-closed-disabled; the only implemented KEK source is OPAQUE export in `ceremony.ts`. `wrap_kid` is an opaque label recording which arm sealed a blob, so the registry is KEK-source-agnostic without carrying PRF material. `rootkek_wrap_salt` is non-secret ceremony wrap salt, not PRF salt material. | **Store PRF output for later unlock** (rejected: ADR-017a D3 plus 404a's disabled arm); **pin WebAuthn hmac-secret evaluation parameters here** (rejected: the ADR-026 R5b residual and 404f's lane still need a cited construction). |
+| 2026-11-26 | A newly enrolled device re-wraps the SAME `rootKEK` under its device KEK; it never re-mints. | ADR-001 R2(v) (`:194`) pins rotation as re-wrap-never-re-mint and ADR-026:245 records the same discipline; this is even more load-bearing for enrollment, where a re-mint would orphan existing derived material. The new row is device enrollment, expressly NOT the capability-change re-wrap forbidden by parent R1 — no key material, `sub` or stored data changes. | **Mint a fresh `rootKEK` per device** (rejected: re-wrap never re-mint; orphans derived blobs); **reuse one shared wrap row for all devices** (rejected: the TKT-125:245 overwrite hazard). |
+| 2026-11-26 | Generate 000066 with `migrate diff` and land model + registration + SQL pair + parity entry + ERD in one atomic commit. | `docs/architecture/migration-policy.md §1` and ADR-050 require model-first generation, model equals SQL, no hand-written dev SQL, and the same-commit ERD refresh; the parity chain at `tenant_tables_test.go` is the only bidirectional model-SQL gate. No venue is needed by the bars. | **Hand-written SQL** (rejected: dev-prod drift, migration policy §5); **SQL-only change** (rejected: no typed Bun mapping); **unregistered migration or separate commit** (rejected: unreviewed drift and broken atomicity). |
 
 ## Acceptance criteria
 
@@ -119,6 +146,38 @@ The responsible agent must record every material decision here WITH its reasonin
       Pass bar: `grep -Fq 'ADR-017a-passkey-prf-salt-policy.md' docs/tickets/TKT-404c-credential-capability-metadata-model.md` → exit 0.
 - [ ] **AC15 — All six sibling slices are named. (R7)**
       Pass bar: `test "$(grep -oE 'TKT-404[a-g]' docs/tickets/TKT-404c-credential-capability-metadata-model.md | sort -u | wc -l)" -eq 7` → exit 0. (Seven family IDs including the parent.)
+- [ ] **AC16 — The per-device bundle model file exists. (R8)**
+      Pass bar: `test -f apps/core/internal/models/passkey_device_bundle.go` → exit 0.
+- [ ] **AC17 — The bundle model type and table are declared. (R8)**
+      Pass bar: `grep -Fq 'type PasskeyDeviceBundle struct' apps/core/internal/models/passkey_device_bundle.go && grep -Fq 'bun:"table:passkey_device_bundles"' apps/core/internal/models/passkey_device_bundle.go` → exit 0.
+- [ ] **AC18 — Every pinned field tag is present in the bundle model. (R8)**
+      Pass bar: `for t in 'sub,notnull,type:text' 'credential_id,notnull,type:bytea,unique' 'wrap_kid,notnull,type:text' 'wrapped_rootkek,nullzero,type:bytea' 'wrapped_rootkek_nonce,nullzero,type:bytea' 'rootkek_wrap_salt,nullzero,type:bytea'; do grep -Fq "$t" apps/core/internal/models/passkey_device_bundle.go || exit 1; done` → exit 0.
+- [ ] **AC19 — The bundle model is registered in the tenant registry only. (R8)**
+      Pass bar: `grep -Fq '(*PasskeyDeviceBundle)(nil)' apps/core/internal/models/tenant.go && ! grep -Fq '(*PasskeyDeviceBundle)(nil)' apps/core/internal/models/public.go` → exit 0.
+- [ ] **AC20 — The generated up migration for 000066 exists. (R8)**
+      Pass bar: `test -f apps/core/migrations/000066_passkey_device_bundles.up.sql` → exit 0.
+- [ ] **AC21 — The matching 000066 down migration exists. (R8)**
+      Pass bar: `test -f apps/core/migrations/000066_passkey_device_bundles.down.sql` → exit 0.
+- [ ] **AC22 — The 000066 up basename is in the parity chain. (R4, R8)**
+      Pass bar: `grep -Fq '"000066_passkey_device_bundles.up.sql"' apps/core/internal/provision/tenant_tables_test.go` → exit 0.
+- [ ] **AC23 — The ERD carries the new registry. (R4, R8)**
+      Pass bar: `grep -Fq 'passkey_device_bundles' docs/architecture/schema-erd.md` → exit 0.
+- [ ] **AC24 — The bundle model carries no tenant_id column. (R5, R8)**
+      Pass bar: `! grep -q 'tenant_id' apps/core/internal/models/passkey_device_bundle.go` → exit 0.
+- [ ] **AC25 — No PRF output/result/salt-material bytea column is in the up migration. (R2, R8)**
+      Pass bar: `! grep -iE 'prf[_-]?(output|result|salt).*bytea' apps/core/migrations/000066_passkey_device_bundles.up.sql` → exit 0.
+- [ ] **AC26 — The credential-id unique constraint is present in the up migration. (R8)**
+      Pass bar: `grep -iqE 'unique.*credential_id|credential_id.*unique' apps/core/migrations/000066_passkey_device_bundles.up.sql` → exit 0.
+- [ ] **AC27 — The fresh nonce and wrap-salt columns are present in the up migration. (R8)**
+      Pass bar: `grep -iqE 'wrapped_rootkek_nonce[[:space:]]+bytea' apps/core/migrations/000066_passkey_device_bundles.up.sql && grep -iqE 'rootkek_wrap_salt[[:space:]]+bytea' apps/core/migrations/000066_passkey_device_bundles.up.sql` → exit 0.
+- [ ] **AC28 — The up migration never touches wrapped_crk. (R9)**
+      Pass bar: `! grep -q 'wrapped_crk' apps/core/migrations/000066_passkey_device_bundles.up.sql` → exit 0.
+- [ ] **AC29 — The bundle model stores no plaintext key, PRF output or PRF evaluation parameters. (R2, R9)**
+      Pass bar: `! grep -iE 'plaintext|prf[_-]?(output|result|eval|param)' apps/core/internal/models/passkey_device_bundle.go` → exit 0.
+- [ ] **AC30 — Scoped model tests pass (both models). (R6)**
+      Pass bar: `cd apps/core && go test ./internal/models/... -count=1` → exit 0 (no failures, no venue required).
+- [ ] **AC31 — Static analysis passes. (R6)**
+      Pass bar: `cd apps/core && go vet ./...` → exit 0 (no findings).
 
 ## Verification
 
@@ -140,6 +199,22 @@ AC12 cd apps/core && go vet ./...                                               
 AC13 grep -Fq 'TKT-404d owns transport' docs/tickets/TKT-404c-...md                                      → PASS (exit 0)
 AC14 grep -Fq 'ADR-017a-passkey-prf-salt-policy.md' docs/tickets/TKT-404c-...md                          → PASS (exit 0)
 AC15 distinct TKT-404[a-g] IDs                                                                           → PASS (7)
+AC16 test -f apps/core/internal/models/passkey_device_bundle.go                                         → owed at close: exit 0
+AC17 grep 'type PasskeyDeviceBundle struct' and 'bun:"table:passkey_device_bundles"'                    → owed at close: exit 0
+AC18 all six pinned model field tags present (for-loop grep -Fq)                                        → owed at close: exit 0
+AC19 '(*PasskeyDeviceBundle)(nil)' in tenant.go and absent from public.go                              → owed at close: exit 0
+AC20 test -f apps/core/migrations/000066_passkey_device_bundles.up.sql                                  → owed at close: exit 0
+AC21 test -f apps/core/migrations/000066_passkey_device_bundles.down.sql                                → owed at close: exit 0
+AC22 grep -Fq '"000066_passkey_device_bundles.up.sql"' <parity test>                                    → owed at close: exit 0
+AC23 grep -Fq 'passkey_device_bundles' docs/architecture/schema-erd.md                                  → owed at close: exit 0
+AC24 ! grep -q 'tenant_id' <bundle model>                                                                → owed at close: exit 0
+AC25 ! grep -iE 'prf[_-]?(output|result|salt).*bytea' <000066 up.sql>                                   → owed at close: exit 0
+AC26 grep -iqE 'unique.*credential_id|credential_id.*unique' <000066 up.sql>                           → owed at close: exit 0
+AC27 grep -iqE 'wrapped_rootkek_nonce[[:space:]]+bytea' and 'rootkek_wrap_salt[[:space:]]+bytea'        → owed at close: exit 0
+AC28 ! grep -q 'wrapped_crk' <000066 up.sql>                                                            → owed at close: exit 0
+AC29 ! grep -iE 'plaintext|prf[_-]?(output|result|eval|param)' <bundle model>                           → owed at close: exit 0
+AC30 cd apps/core && go test ./internal/models/... -count=1                                             → owed at close: exit 0
+AC31 cd apps/core && go vet ./...                                                                        → owed at close: exit 0
 ```
 
 ## Audit (QA result + close-out)
@@ -159,6 +234,12 @@ AC15 distinct TKT-404[a-g] IDs                                                  
 | apps/core/migrations/000065_passkey_credential_prf_capability.down.sql | 2026-11-25 | TBD (generated rollback) |
 | apps/core/internal/provision/tenant_tables_test.go | 2026-11-25 | TBD (one parity-chain basename) |
 | docs/architecture/schema-erd.md | 2026-11-25 | TBD (same commit) |
+| apps/core/internal/models/passkey_device_bundle.go | 2026-11-26 | TBD (expected; per-device bundle model, same commit as its SQL) |
+| apps/core/internal/models/tenant.go | 2026-11-26 | TBD (second registration line for `(*PasskeyDeviceBundle)(nil)`) |
+| apps/core/migrations/000066_passkey_device_bundles.up.sql | 2026-11-26 | TBD (generated by migrate diff) |
+| apps/core/migrations/000066_passkey_device_bundles.down.sql | 2026-11-26 | TBD (generated rollback) |
+| apps/core/internal/provision/tenant_tables_test.go | 2026-11-26 | TBD (second parity-chain basename) |
+| docs/architecture/schema-erd.md | 2026-11-26 | TBD (registry table and columns, same commit) |
 
 ## Risks / open questions
 
@@ -166,3 +247,5 @@ AC15 distinct TKT-404[a-g] IDs                                                  
 - `000065` is the next free number at cut; if another lane lands 000065 first, this child must renumber both files and the parity entry in the same commit and record the reason.
 - No venue is needed by these bars; if a lane tries to prove the SQL against the scratch venue and it is unreachable, that is a STOP line, not a reason to hand-write SQL or switch ports.
 - The capability field must remain advisory: TKT-404e/404f must not read `false` or `NULL` as rejection, demotion or a downgrade signal.
+- **Scope-change re-flight:** 404c was pre-flight ACCEPTed at an earlier HEAD, but this ruling expands Goal, Requirements, Scope, Interface boundaries, Implementation details, Plan and ACs after that HEAD. The draft pre-flight review loop (TKT-258) MUST be re-run at the new HEAD before promotion or dispatch — two read-only lanes, every AC pass bar executed, fix then re-review until dual ACCEPT, max 10 passes. No AC is ticked and `Status` stays `draft` in this authoring change.
+- **404f's PRF branch:** TKT-404a (done) pins the PRF arm fail-closed-disabled; 404f still needs a cited WebAuthn `hmac-secret` evaluation construction (ADR-026 R5b) or an explicit fail-closed amendment before its branch can be dispatched. This registry records only `wrap_kid` — never PRF parameters or PRF output.
