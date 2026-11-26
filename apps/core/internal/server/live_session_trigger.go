@@ -41,9 +41,11 @@ import (
 
 	"github.com/csprng/core/internal/audit/relay"
 	"github.com/csprng/core/internal/authz"
+	"github.com/csprng/core/internal/booking"
 	"github.com/csprng/core/internal/config"
 	"github.com/csprng/core/internal/db"
 	"github.com/csprng/core/internal/models"
+	"github.com/csprng/core/internal/session"
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
 	"github.com/uptrace/bun"
@@ -62,9 +64,14 @@ const (
 	// process (no separate Deployment, no new binary).
 	liveSessionConsumer = "live-session-trigger-core"
 	// liveSessionEventType is the TKT-207aa carrier's confirm event name
-	// (booking.EventBookingConfirmed). Other carrier events are acked with
-	// no job and no workflow start — reconciliation is TKT-207ac.
+	// (booking.EventBookingConfirmed). It starts the workflow below.
 	liveSessionEventType = "BookingConfirmed"
+	// The TKT-207aa cancel event (booking.EventBookingCancelled) is carried
+	// into the running workflow as the existing closed SessionEnded signal
+	// (session.SignalSessionEnded) — ADR-051 D6 adds no fourth signal.
+	// The event -> signal mapping itself is single-sourced in session.
+	liveSessionCancelEventType = booking.EventBookingCancelled
+	liveSessionCancelSignal    = session.SignalSessionEnded
 	// liveSessionWorkflowType is the workflow type AND task queue pinned by
 	// TKT-207z (mirroring booking.WorkflowTypeCreate = "BookingCreation").
 	// The workflow body lands in TKT-207z; this lane only starts it.
@@ -184,33 +191,42 @@ func (t bunLiveSessionContextTx) Jobs() liveSessionJobStore {
 	return bunLiveSessionJobStore(t)
 }
 
-// runLiveSessionTenantContext applies the fixed order:
+// verifyLiveSessionTenantContext applies the fixed order shared by the
+// start and cancel carriers:
 //
 //	(1) SET LOCAL search_path  (FIRST — no query may precede it)
 //	(2) app.current_tenant
 //	(3) current_schema() verified against the F3-resolved channel
-//	(4) only then record the job
 //
-// A zero channel, a GUC failure, a schema disagreement or a write failure
-// returns before step (4): no job, no session row, no public fallback.
-func runLiveSessionTenantContext(ctx context.Context, tx liveSessionContextTx, ch authz.TenantChannel, bookingID uuid.UUID) (uuid.UUID, string, error) {
+// A zero channel, a GUC failure or a schema disagreement refuses before any
+// job read or write: no session row, no public fallback.
+func verifyLiveSessionTenantContext(ctx context.Context, tx liveSessionContextTx, ch authz.TenantChannel) error {
 	if ch.IsZero() {
-		return uuid.Nil, "", errors.New("live.session: zero tenant channel denied")
+		return errors.New("live.session: zero tenant channel denied")
 	}
 	if err := tx.SetSearchPath(ctx, ch.Schema); err != nil {
-		return uuid.Nil, "", fmt.Errorf("live.session: set search_path: %w", err)
+		return fmt.Errorf("live.session: set search_path: %w", err)
 	}
 	if err := tx.SetCurrentTenant(ctx, ch.TenantID); err != nil {
-		return uuid.Nil, "", fmt.Errorf("live.session: set current tenant: %w", err)
+		return fmt.Errorf("live.session: set current tenant: %w", err)
 	}
 	got, err := tx.CurrentSchema(ctx)
 	if err != nil {
-		return uuid.Nil, "", fmt.Errorf("live.session: verify current_schema: %w", err)
+		return fmt.Errorf("live.session: verify current_schema: %w", err)
 	}
 	if got != ch.Schema {
 		// No public fallback and no write: a mismatch is a tenant-confusion
 		// attempt or a broken provisioning, never a reason to proceed.
-		return uuid.Nil, "", errors.New("live.session: current_schema mismatch denied")
+		return errors.New("live.session: current_schema mismatch denied")
+	}
+	return nil
+}
+
+// runLiveSessionTenantContext is the confirm carrier: verify, then record
+// the one durable job keyed (tenant_id, booking_id).
+func runLiveSessionTenantContext(ctx context.Context, tx liveSessionContextTx, ch authz.TenantChannel, bookingID uuid.UUID) (uuid.UUID, string, error) {
+	if err := verifyLiveSessionTenantContext(ctx, tx, ch); err != nil {
+		return uuid.Nil, "", err
 	}
 	sessionID, workflowID, err := tx.Jobs().Record(ctx, ch.TenantID.String(), bookingID)
 	if err != nil {
@@ -219,11 +235,28 @@ func runLiveSessionTenantContext(ctx context.Context, tx liveSessionContextTx, c
 	return sessionID, workflowID, nil
 }
 
+// lookupLiveSessionJob is the cancel carrier's verified read: it resolves
+// the already-recorded workflow id WITHOUT minting a session or starting a
+// workflow. A cancel for a booking with no job is a no-op, never a new job.
+func lookupLiveSessionJob(ctx context.Context, tx liveSessionContextTx, ch authz.TenantChannel, bookingID uuid.UUID) (uuid.UUID, string, bool, error) {
+	if err := verifyLiveSessionTenantContext(ctx, tx, ch); err != nil {
+		return uuid.Nil, "", false, err
+	}
+	sessionID, workflowID, found, err := tx.Jobs().Lookup(ctx, ch.TenantID.String(), bookingID)
+	if err != nil {
+		return uuid.Nil, "", false, fmt.Errorf("live.session: lookup job: %w", err)
+	}
+	return sessionID, workflowID, found, nil
+}
+
 // liveSessionJobStore records the durable job keyed (tenant_id,
 // booking_id). Record returns the ALREADY-recorded session_id on
 // redelivery; it never replaces it.
 type liveSessionJobStore interface {
 	Record(ctx context.Context, tenantID string, bookingID uuid.UUID) (sessionID uuid.UUID, workflowID string, err error)
+	// Lookup reads the already-recorded job; a missing row is found=false,
+	// never a minted id. The cancel carrier uses this half only.
+	Lookup(ctx context.Context, tenantID string, bookingID uuid.UUID) (sessionID uuid.UUID, workflowID string, found bool, err error)
 }
 
 // bunLiveSessionJobStore implements Record with read-then-insert-on-conflict
@@ -280,10 +313,24 @@ func (s bunLiveSessionJobStore) Record(ctx context.Context, tenantID string, boo
 	return winner.SessionID, winner.WorkflowID, nil
 }
 
+func (s bunLiveSessionJobStore) Lookup(ctx context.Context, tenantID string, bookingID uuid.UUID) (uuid.UUID, string, bool, error) {
+	job, err := s.recorded(ctx, tenantID, bookingID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return uuid.Nil, "", false, nil
+	}
+	if err != nil {
+		return uuid.Nil, "", false, err
+	}
+	return job.SessionID, job.WorkflowID, true, nil
+}
+
 // liveSessionTenantScope owns one tenant handle per message. Run commits
 // the tenant transaction only after the context sequence succeeds.
 type liveSessionTenantScope interface {
 	Run(ctx context.Context, ch authz.TenantChannel, bookingID uuid.UUID) (sessionID uuid.UUID, workflowID string, err error)
+	// Lookup resolves the existing job for the cancel carrier without
+	// recording one; a missing job is found=false.
+	Lookup(ctx context.Context, ch authz.TenantChannel, bookingID uuid.UUID) (sessionID uuid.UUID, workflowID string, found bool, err error)
 	Close() error
 }
 
@@ -301,6 +348,21 @@ func (s *bunLiveSessionTenantScope) Run(ctx context.Context, ch authz.TenantChan
 		return uuid.Nil, "", err
 	}
 	return sessionID, workflowID, nil
+}
+
+func (s *bunLiveSessionTenantScope) Lookup(ctx context.Context, ch authz.TenantChannel, bookingID uuid.UUID) (uuid.UUID, string, bool, error) {
+	var sessionID uuid.UUID
+	var workflowID string
+	found := false
+	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		var lookupErr error
+		sessionID, workflowID, found, lookupErr = lookupLiveSessionJob(ctx, bunLiveSessionContextTx{tx: tx}, ch, bookingID)
+		return lookupErr
+	})
+	if err != nil {
+		return uuid.Nil, "", false, err
+	}
+	return sessionID, workflowID, found, nil
 }
 
 func (s *bunLiveSessionTenantScope) Close() error { return s.db.Close() }
@@ -362,10 +424,14 @@ type liveSessionPayload struct {
 // only the parent-supplied values; hermetic tests replace the rest with
 // fakes. There is deliberately no `if env == "dev"` branch in the logic.
 type liveSessionTriggerDeps struct {
-	publicDB      *bun.DB
-	databaseURL   string
-	tenantDir     authz.TenantDirectory
-	workflows     workflowStarter
+	publicDB    *bun.DB
+	databaseURL string
+	tenantDir   authz.TenantDirectory
+	workflows   workflowStarter
+	// signals is the same injected Temporal client's narrow signalling half.
+	// Only the cancel carrier uses it; the confirm path still starts a
+	// workflow through workflows. A nil signaller fails closed.
+	signals       booking.WorkflowSignaller
 	resolveTenant func(context.Context, uuid.UUID) (authz.TenantChannel, error)
 	openScope     func(context.Context, authz.TenantChannel) (liveSessionTenantScope, error)
 	rlsCheck      func(context.Context, db.RLSVenueQuerier) (db.RLSVenue, error)
@@ -395,12 +461,67 @@ func resolveLiveSessionTenant(ctx context.Context, deps liveSessionTriggerDeps, 
 	return authz.ResolveTenantChannelByID(ctx, deps.tenantDir, id)
 }
 
+// signalLiveSessionEnded is the cancel carrier: the TKT-207aa cancel row
+// reuses the closed SessionEnded signal on the ALREADY-RUNNING workflow. It
+// never starts a workflow, mints a session id or writes a session row. A
+// cancel without a recorded job is a no-op (there is nothing to end).
+func signalLiveSessionEnded(ctx context.Context, deps liveSessionTriggerDeps, tenantID string, bookingID uuid.UUID, signalName string) error {
+	if deps.signals == nil {
+		return errors.New("live.session: no workflow signaller wired")
+	}
+	ch, err := resolveLiveSessionTenant(ctx, deps, tenantID)
+	if err != nil {
+		return fmt.Errorf("live.session: tenant context denied: %w", err)
+	}
+	if deps.openScope == nil {
+		return errors.New("live.session: no tenant scope opener wired")
+	}
+	scope, err := deps.openScope(ctx, ch)
+	if err != nil {
+		return fmt.Errorf("live.session: open tenant scope: %w", err)
+	}
+	defer func() { _ = scope.Close() }()
+
+	sessionID, workflowID, found, err := scope.Lookup(ctx, ch, bookingID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return nil
+	}
+	// The closed payload carries only opaque references. No participant id
+	// is invented by the consumer: the workflow re-reads the authoritative
+	// booking row before it ends, so a forged payload cannot end a session.
+	if err := deps.signals.SignalWorkflow(ctx, workflowID, "", signalName, session.LiveSessionSignal{
+		TenantScope: ch.TenantID.String(), SessionID: sessionID.String(),
+		BookingID: bookingID.String(),
+	}); err != nil {
+		return fmt.Errorf("live.session: SessionEnded signal: %w", err)
+	}
+	log.Info("server: live.session cancel signalled",
+		zap.String("consumer", liveSessionConsumer),
+		zap.String("tenant", ch.TenantID.String()),
+		zap.String("booking_prefix", liveSessionBookingPrefix(bookingID)),
+		zap.String("signal", signalName))
+	return nil
+}
+
 // processLiveSessionMessage resolves the tenant, opens the verified
-// context, records the job and starts the workflow. It writes no session
-// row. Errors are returned to the caller for retry/dead-letter settlement.
+// context, records the job and starts the workflow; a cancel row instead
+// signals the existing workflow. It writes no session row. Errors are
+// returned to the caller for retry/dead-letter settlement.
 func processLiveSessionMessage(ctx context.Context, deps liveSessionTriggerDeps, tenantID string, bookingID uuid.UUID, eventType string) error {
-	if eventType != "" && eventType != liveSessionEventType {
-		// Cancellation and any future vocabulary land no job/workflow here.
+	switch eventType {
+	case liveSessionCancelEventType:
+		signalName, ok := session.ReconciliationSignalForEvent(eventType)
+		if !ok || signalName != liveSessionCancelSignal {
+			return errors.New("live.session: cancel carrier is not mapped to the closed signal set")
+		}
+		return signalLiveSessionEnded(ctx, deps, tenantID, bookingID, signalName)
+	case "", liveSessionEventType:
+		// The confirm path below is unchanged.
+	default:
+		// A future carrier event lands no job and no workflow.
 		return nil
 	}
 	if bookingID == uuid.Nil {
@@ -818,6 +939,13 @@ func startLiveSessionTrigger(ctx context.Context, cfg *config.Config, publicDB *
 	}
 	deps.publicDB = publicDB
 	deps.workflows = workflows
+	if deps.signals == nil {
+		// The same injected Temporal client serves both halves: start on
+		// confirm, signal on cancel. No new client or signal type is added.
+		if signaller, ok := workflows.(booking.WorkflowSignaller); ok {
+			deps.signals = signaller
+		}
+	}
 	refuse := func(reason string) func() {
 		fields := []zap.Field{zap.String("reason", reason)}
 		if production {

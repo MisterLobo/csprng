@@ -924,3 +924,9 @@ type temporalWorkflowStarter struct {
 func (t *temporalWorkflowStarter) ExecuteWorkflow(ctx context.Context, options client.StartWorkflowOptions, workflow any, args ...any) (workflowRun, error) {
 	return t.client.ExecuteWorkflow(ctx, options, workflow, args...)
 }
+
+// SignalWorkflow exposes the same client's narrow signalling half to the
+// live-session cancel carrier (TKT-207ac). No new signal type is defined.
+func (t *temporalWorkflowStarter) SignalWorkflow(ctx context.Context, workflowID, runID, signalName string, arg any) error {
+	return t.client.SignalWorkflow(ctx, workflowID, runID, signalName, arg)
+}

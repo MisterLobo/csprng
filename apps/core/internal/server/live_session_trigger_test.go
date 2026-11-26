@@ -17,8 +17,10 @@ import (
 
 	"github.com/csprng/core/internal/audit/relay"
 	"github.com/csprng/core/internal/authz"
+	"github.com/csprng/core/internal/booking"
 	"github.com/csprng/core/internal/config"
 	"github.com/csprng/core/internal/db"
+	"github.com/csprng/core/internal/session"
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
 	"github.com/uptrace/bun"
@@ -38,11 +40,16 @@ type fakeLiveSessionJobStore struct {
 	workflowID string
 	err        error
 	recorded   int
+	found      bool
 }
 
 func (f *fakeLiveSessionJobStore) Record(_ context.Context, _ string, _ uuid.UUID) (uuid.UUID, string, error) {
 	f.recorded++
 	return f.sessionID, f.workflowID, f.err
+}
+
+func (f *fakeLiveSessionJobStore) Lookup(_ context.Context, _ string, _ uuid.UUID) (uuid.UUID, string, bool, error) {
+	return f.sessionID, f.workflowID, f.found, f.err
 }
 
 type fakeLiveSessionContextTx struct {
@@ -80,6 +87,7 @@ type fakeLiveSessionScope struct {
 	jobs       map[string]fakeLiveSessionJob
 	mints      int
 	runs       int
+	lookups    int
 	closes     int
 	fixedID    uuid.UUID
 	fixedModel bool
@@ -100,6 +108,14 @@ func (f *fakeLiveSessionScope) Run(_ context.Context, ch authz.TenantChannel, bo
 	f.jobs[key] = fakeLiveSessionJob{ch.TenantID.String(), bookingID, sessionID, workflowID}
 	return sessionID, workflowID, nil
 }
+func (f *fakeLiveSessionScope) Lookup(_ context.Context, ch authz.TenantChannel, bookingID uuid.UUID) (uuid.UUID, string, bool, error) {
+	f.lookups++
+	key := ch.TenantID.String() + ":" + bookingID.String()
+	if rec, ok := f.jobs[key]; ok {
+		return rec.sessionID, rec.workflowID, true, nil
+	}
+	return uuid.Nil, "", false, nil
+}
 func (f *fakeLiveSessionScope) Close() error { f.closes++; return nil }
 
 type fakeLiveSessionRun struct{}
@@ -107,9 +123,17 @@ type fakeLiveSessionRun struct{}
 func (fakeLiveSessionRun) Get(context.Context, any) error { return nil }
 func (fakeLiveSessionRun) GetID() string                  { return "" }
 
+type fakeLiveSessionSignal struct {
+	workflowID string
+	runID      string
+	name       string
+	arg        any
+}
+
 type fakeLiveSessionStarter struct {
 	options   []client.StartWorkflowOptions
 	workflows []any
+	signals   []fakeLiveSessionSignal
 	err       error
 }
 
@@ -120,6 +144,11 @@ func (f *fakeLiveSessionStarter) ExecuteWorkflow(_ context.Context, opts client.
 		return nil, f.err
 	}
 	return fakeLiveSessionRun{}, nil
+}
+
+func (f *fakeLiveSessionStarter) SignalWorkflow(_ context.Context, workflowID, runID, name string, arg any) error {
+	f.signals = append(f.signals, fakeLiveSessionSignal{workflowID, runID, name, arg})
+	return nil
 }
 
 type fakeLiveSessionNATS struct {
@@ -138,12 +167,13 @@ func (f *fakeLiveSessionNATS) PublishMsg(m *nats.Msg, _ ...nats.PubOpt) (*nats.P
 func (f *fakeLiveSessionNATS) Conn() *nats.Conn { return nil }
 func (f *fakeLiveSessionNATS) Close()           { f.closes++ }
 
-func fakeLiveSessionDeps(tenantID uuid.UUID, scope liveSessionTenantScope, starter workflowStarter) liveSessionTriggerDeps {
+func fakeLiveSessionDeps(tenantID uuid.UUID, scope liveSessionTenantScope, starter *fakeLiveSessionStarter) liveSessionTriggerDeps {
 	ch := authz.TenantChannel{Slug: "acme", TenantID: tenantID, Schema: "tenant_acme"}
 	return liveSessionTriggerDeps{
 		resolveTenant: func(context.Context, uuid.UUID) (authz.TenantChannel, error) { return ch, nil },
 		openScope:     func(context.Context, authz.TenantChannel) (liveSessionTenantScope, error) { return scope, nil },
 		workflows:     starter,
+		signals:       starter,
 	}
 }
 
@@ -291,6 +321,53 @@ func TestLiveSessionTriggerIdempotentStart(t *testing.T) {
 	}
 	if scope.mints != 1 {
 		t.Fatalf("failed start minted another id: %d", scope.mints)
+	}
+}
+
+// TKT-207ac AC15 — the booking cancel carrier signals the ALREADY-RUNNING
+// workflow with the existing closed SessionEnded signal. No new job, no
+// workflow start, no session row and no fourth signal.
+func TestLiveSessionTriggerCancelledEventSignalsEnd(t *testing.T) {
+	defer withLiveSessionLogger(t)()
+	tenantID := uuid.MustParse("aaaaaaaa-1111-4bbb-8ccc-dddddddddddd")
+	bookingID := uuid.MustParse("bbbbbbbb-2222-4ccc-8ddd-eeeeeeeeeeee")
+	sessionID := uuid.MustParse("cccccccc-3333-4ddd-8eee-ffffffffffff")
+	workflowID := fmt.Sprintf("%s:session:lifecycle:%s", tenantID.String(), sessionID)
+	scope := &fakeLiveSessionScope{jobs: map[string]fakeLiveSessionJob{
+		tenantID.String() + ":" + bookingID.String(): {tenantID.String(), bookingID, sessionID, workflowID},
+	}}
+	starter := &fakeLiveSessionStarter{}
+	deps := fakeLiveSessionDeps(tenantID, scope, starter)
+	ctx := context.Background()
+
+	if err := processLiveSessionMessage(ctx, deps, tenantID.String(), bookingID, booking.EventBookingCancelled); err != nil {
+		t.Fatalf("cancel carrier: %v", err)
+	}
+	if len(starter.options) != 0 || scope.mints != 0 || scope.runs != 0 {
+		t.Fatalf("cancel started a workflow or minted a job: starts=%d mints=%d runs=%d",
+			len(starter.options), scope.mints, scope.runs)
+	}
+	if len(starter.signals) != 1 {
+		t.Fatalf("cancel signalled %d time(s), want 1", len(starter.signals))
+	}
+	got := starter.signals[0]
+	if got.workflowID != workflowID || got.name != session.SignalSessionEnded || got.runID != "" {
+		t.Fatalf("signal = %+v, want %q / %q", got, workflowID, session.SignalSessionEnded)
+	}
+	payload, ok := got.arg.(session.LiveSessionSignal)
+	if !ok || payload.TenantScope != tenantID.String() || payload.SessionID != sessionID.String() ||
+		payload.BookingID != bookingID.String() || payload.ParticipantID != "" {
+		t.Fatalf("closed signal payload = %+v (type ok=%v)", payload, ok)
+	}
+
+	// A cancel for a booking with no recorded job is a no-op: no minted
+	// session, no signal to a workflow that does not exist.
+	unknown := uuid.MustParse("dddddddd-4444-4eee-8fff-000000000000")
+	if err := processLiveSessionMessage(ctx, deps, tenantID.String(), unknown, booking.EventBookingCancelled); err != nil {
+		t.Fatalf("cancel with no job: %v", err)
+	}
+	if len(starter.signals) != 1 || scope.mints != 0 {
+		t.Fatalf("unknown cancel minted or signalled: signals=%d mints=%d", len(starter.signals), scope.mints)
 	}
 }
 
