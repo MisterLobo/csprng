@@ -722,6 +722,188 @@ TOTAL                              35 bars, 35 exit 0, 0 failures
 
 Scoped checks at the same state (executed): `npx eslint apps/admin/src/app/tenant-onboard/settings/page.tsx apps/admin/src/app/tenant-onboard/pages.spec.tsx` → exit 0 (two non-fatal shared-toolchain notices: npm `Unknown project config "package-manager"`, ESLint `.eslintignore` deprecation). `cd apps/admin && npx jest src/app/tenant-onboard/pages.spec.tsx` → exit 0, `Test Suites: 1 passed, 1 total`, `Tests: 6 passed, 6 total`; the new assertion is present in the file and all other settings assertions remain unchanged. `cd apps/admin && npx jest src/app/tenant-onboard/passkey/page.spec.tsx` → exit 0, `Test Suites: 1 passed, 1 total`, `Tests: 4 passed, 4 total`. Read-only gates re-run pre-append: `node scripts/gate-doc-integrity.mjs` exit 0 — `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=306 PLACEHOLDER=1 UNDATED=1`, VERDICT PASS; `node scripts/gate-session-stamp-order.mjs` exit 0 — `2743 stamps across 84 file(s), 0 violation(s)`; `node scripts/gate-session-stamp-future.mjs` exit 0 — `AHEAD=0 COMPARABLE=2742 EXEMPT_EST=0 EXEMPT_OTHER_OFFSET=1`, VERDICT PASS. Code commit `d9c7e27392b185026c65bda0decf631c4aed1d96` carries the `Refs: TKT-316ab` footer and touches exactly the two code files (`5 insertions, 5 deletions`). No AC ticked, no `Status` flip, no code-review grade and no close verdict filed by this lane; no cluster or dev server contacted.
 
+### QA/testing re-run at current HEAD `2373d007736f0cbcdf5977a0eafa8ad4e9958730` (2026-11-26)
+
+QA/testing lane re-ran every operative AC bar AC1–AC13 verbatim from the repository root (`git rev-parse --show-toplevel`) under `set -euo pipefail` from a scratch script (not committed). `HEAD_AT_START` = `HEAD_AT_END` = `2373d007736f0cbcdf5977a0eafa8ad4e9958730` (no HEAD advance during the run). Every exit below was executed, not copied: **28 bars, 28 exit 0, 0 failures**. AC9's "both controls disabled / zero navigation calls" clause remains superseded by AC11 (recorded as annotation only); AC9's four exact token-count bars and its scoped passkey jest were executed. The three dispatch-state jest bars and the two scoped re-runs write their output to `tmp/tkt316ab-*-jest.out` (gitignored scratch).
+
+```
+AC1 cut:
+$ h=$(git grep -n 'evidence-policy' apps/admin/src/app/onboarding/ | wc -l || true); test "$h" -eq 0
+$ echo "AC1 cut-state: SaaS-lane evidence-policy hits=$h"
+-> exit 0; output: AC1 cut-state: SaaS-lane evidence-policy hits=0
+
+AC2 cut:
+$ x=$(git grep -n -iE 'auto.?review|mandatory.?signoff' apps/admin/src/app/tenant-onboard/ | wc -l || true); test "$x" -eq 0
+-> exit 0; output: AC2 cut-state: FA invented-policy-option hits=0
+
+AC3 cut:
+$ x=$(git grep -n 'evidence-policy' apps/admin/src/app/tenant-onboard/ | wc -l || true); test "$x" -eq 0
+-> exit 0; output: AC3 cut-state: FA ack-byte carrier hits=0
+
+AC4 cut:
+$ x=$(git grep -n 'b2.org_admin_first' apps/admin/src/app/tenant-onboard/ | wc -l || true); test "$x" -eq 0
+-> exit 0; output: AC4 cut-state: FA passport-class hits=0
+
+AC4 dispatch (operative C# token):
+$ x=$(git grep -n 'IsTenantAdminRouteFor' apps/ops/AdminEdge/ | wc -l || true); test "$x" -ge 1
+-> exit 0; output: AC4 dispatch: allowlist hits=3
+
+AC4 invariants:
+$ d=$(git diff --name-only 55a0832df5369ab70eeecfbd983d680c15b88c9d HEAD -- apps/ops/AdminEdge/AdminEdgeApplicationBuilderExtensions.cs | wc -l || true); test "$d" -eq 0
+$ c=$(git grep -n 'b2.org_admin_first' -- ':!docs' | wc -l || true); test "$c" -eq 0
+-> exit 0; output: AC4 invariants: fence diff lines=0; source b2.org_admin_first outside docs=0
+
+AC5 cut:
+$ x=$(git grep -n -iE 'passkey|webauthn|evidence.?policy|deposit.?amount' apps/web/src/app/onboarding/ apps/gateway/src/tenant-journey/ | wc -l || true); test "$x" -eq 0
+-> exit 0; output: AC5 cut-state: frozen-lane residue hits=0
+
+AC5 dispatch diff:
+$ d=$(git diff --name-only 55a0832df5369ab70eeecfbd983d680c15b88c9d HEAD -- apps/web/src/app/onboarding/ apps/gateway/src/tenant-journey/ | wc -l || true); test "$d" -eq 0
+-> exit 0; output: AC5 dispatch diff lines=0
+
+AC6 cut:
+$ P='apps/admin/src/app/tenant-onboard/add-ons'; S='apps/core/cmd/provision-catalog/seed.go'; M='apps/core/internal/catalogprovision/market_seed.go'; test -f "$S"; test -f "$M"
+$ a=$(git grep -n -iE "type='addon'|addon.?seed|Stripe" "$P" | wc -l || true); test "$a" -eq 0
+$ s=$(grep -cF "never a type='addon' row" "$S" || true); test "$s" -ge 1
+$ m=$(grep -cF "no type='addon' row" "$M" || true); test "$m" -ge 1
+-> exit 0; output: AC6 cut-state: FA add-on mutation hits=0; core seed-law markers s=1 m=1
+
+AC6 dispatch (verbatim bar plus output readback):
+$ S='apps/admin/src/app/tenant-onboard/add-ons/phase2-stub.spec.tsx'; test -f "$S"
+$ (cd apps/admin && npx jest src/app/tenant-onboard/add-ons/phase2-stub.spec.tsx) > tmp/tkt316ab-addons-jest.out 2>&1
+$ test -s tmp/tkt316ab-addons-jest.out; grep -qF 'Test Suites: 1 passed, 1 total' tmp/tkt316ab-addons-jest.out
+$ t=$(grep -cE '^Tests:[[:space:]]+[1-9][0-9]* passed, [1-9][0-9]* total' tmp/tkt316ab-addons-jest.out || true); test "$t" -eq 1
+$ grep -qF 'Ran all test suites' tmp/tkt316ab-addons-jest.out
+$ w=$(git grep -n -iE 'stripe\.checkout|createCheckoutSession|chargeAddon|addonCharge' apps/admin/src/app/tenant-onboard/add-ons/ | wc -l || true); test "$w" -eq 0
+-> exit 0; output: AC6 dispatch-state: implementer-owned spec green; FA charge-token hits=0
+   Test Suites: 1 passed, 1 total / Tests: 3 passed, 3 total / Ran all test suites matching src/app/tenant-onboard/add-ons/phase2-stub.spec.tsx.
+
+AC7 cut:
+$ f=$(git grep -n -iE 'deposit.?amount' apps/admin/src/app/tenant-onboard/ | wc -l || true); test "$f" -eq 0
+$ g=$(git grep -n -iE 'deposit.?amount' apps/gateway/src/tenant-journey/ | wc -l || true); test "$g" -eq 0
+-> exit 0; output: AC7 cut-state: FA hits=0 gateway hits=0
+
+AC7 dispatch (verbatim bar plus output readback):
+$ S='apps/admin/src/app/tenant-onboard/deposit/page.spec.tsx'; test -f "$S"
+$ (cd apps/admin && npx jest src/app/tenant-onboard/deposit/page.spec.tsx) > tmp/tkt316ab-deposit-jest.out 2>&1
+$ test -s tmp/tkt316ab-deposit-jest.out; grep -qF 'Test Suites: 1 passed, 1 total' tmp/tkt316ab-deposit-jest.out
+$ t=$(grep -cE '^Tests:[[:space:]]+[1-9][0-9]* passed, [1-9][0-9]* total' tmp/tkt316ab-deposit-jest.out || true); test "$t" -eq 1
+$ z=$(git grep -n -E 'deposit_amount|depositAmount|chargeDeposit' apps/admin/src/app/tenant-onboard/ | wc -l || true); test "$z" -eq 0
+-> exit 0; output: AC7 dispatch-state: spec green; FA deposit wire hits=0
+   Test Suites: 1 passed, 1 total / Tests: 3 passed, 3 total / Ran all test suites matching src/app/tenant-onboard/deposit/page.spec.tsx.
+
+AC8 cut (operative SaaS+gateway):
+$ M='docs/design/tenant-admin-onboard/tenant-admin-onboard-passkey.html'
+$ n=$(git grep -n -iE 'passkey|webauthn|navigator\.credentials' apps/admin/src/app/onboarding/ apps/gateway/src/tenant-journey/ | wc -l || true); test "$n" -eq 0
+$ test -f "$M"
+-> exit 0; output: AC8 cut-state: SaaS+gateway passkey hits=0; mockup present
+
+AC8 dispatch (verbatim bar, all eleven token/count greps):
+$ S='apps/admin/src/app/tenant-onboard/passkey/page.spec.tsx'; test -f "$S"
+$ (cd apps/admin && npx jest src/app/tenant-onboard/passkey/page.spec.tsx) > tmp/tkt316ab-passkey-jest.out 2>&1
+$ test -s tmp/tkt316ab-passkey-jest.out; grep -qF 'Test Suites: 1 passed, 1 total' tmp/tkt316ab-passkey-jest.out
+$ t=$(grep -cE '^Tests:[[:space:]]+[1-9][0-9]* passed, [1-9][0-9]* total' tmp/tkt316ab-passkey-jest.out || true); test "$t" -eq 1
+$ grep -qF 'Ran all test suites' tmp/tkt316ab-passkey-jest.out
+$ e=$(grep -cF "getByTestId('passkey-enable')" "$S" || true); test "$e" -ge 1
+$ d=$(grep -cF "getByTestId('passkey-devices')" "$S" || true); test "$d" -ge 1
+$ ad=$(grep -cF "getByTestId('passkey-add-device')" "$S" || true); test "$ad" -ge 1
+$ rd=$(grep -cF "getByTestId('passkey-remove-device')" "$S" || true); test "$rd" -ge 1
+$ dis=$(grep -cF 'toBeDisabled' "$S" || true); test "$dis" -ge 1
+$ zi=$(grep -cF "querySelectorAll('input')" "$S" || true); test "$zi" -ge 1
+$ f=$(grep -cF "jest.spyOn(global, 'fetch')" "$S" || true); test "$f" -ge 1
+$ c=$(grep -cF 'navigator.credentials' "$S" || true); test "$c" -ge 1
+$ w=$(grep -cF 'patchTenant' "$S" || true); test "$w" -ge 1
+$ z=$(grep -cF 'toHaveBeenCalledTimes(0)' "$S" || true); test "$z" -ge 1
+$ n=$(git grep -n -iE 'passkey|webauthn|navigator\.credentials' apps/admin/src/app/onboarding/ apps/gateway/src/tenant-journey/ | wc -l || true); test "$n" -eq 0
+-> exit 0; output: AC8 dispatch-state: all ten tokens present; SaaS+gateway hits=0
+   Test Suites: 1 passed, 1 total / Tests: 4 passed, 4 total / Ran all test suites matching src/app/tenant-onboard/passkey/page.spec.tsx.
+
+AC9 four token counts:
+$ test "$(grep -cF 'data-testid="passkey-back"' apps/admin/src/app/tenant-onboard/passkey/page.tsx)" -eq 1
+$ test "$(grep -cF 'data-testid="passkey-continue"' apps/admin/src/app/tenant-onboard/passkey/page.tsx)" -eq 1
+$ test "$(grep -cF 'getByTestId('"'"'passkey-back'"'"')' apps/admin/src/app/tenant-onboard/passkey/page.spec.tsx)" -eq 1
+$ test "$(grep -cF 'getByTestId('"'"'passkey-continue'"'"')' apps/admin/src/app/tenant-onboard/passkey/page.spec.tsx)" -eq 1
+-> exit 0; output: AC9 four exact token counts =1
+
+AC9 scoped jest (disabled clause superseded by AC11, annotation only):
+$ (cd apps/admin && npx jest src/app/tenant-onboard/passkey/page.spec.tsx)
+-> exit 0; output: Test Suites: 1 passed, 1 total / Tests: 4 passed, 4 total / Ran all test suites matching src/app/tenant-onboard/passkey/page.spec.tsx.
+
+AC10:
+$ x=$(git grep -n -iE 'passkey|webauthn|navigator\.credentials' apps/admin/src/app/onboarding/ apps/gateway/src/tenant-journey/ | wc -l || true); test "$x" -eq 0
+$ d=$(git diff e34e46a558af4cb67ae0bad183a9ebcd3990345f HEAD -- apps/admin/src/app/tenant-onboard/assurance/ apps/admin/src/app/tenant-onboard/add-ons/ apps/admin/src/app/tenant-onboard/deposit/ | wc -l || true); test "$d" -eq 0
+-> exit 0; output: AC10 SaaS+gateway hits=0; reopen-base FA diff lines=0
+
+AC11 page tokens:
+$ test "$(grep -cF 'data-testid="passkey-back"' apps/admin/src/app/tenant-onboard/passkey/page.tsx)" -eq 1
+$ test "$(grep -cF 'data-testid="passkey-continue"' apps/admin/src/app/tenant-onboard/passkey/page.tsx)" -eq 1
+$ b=$(grep -cF 'router.push(' apps/admin/src/app/tenant-onboard/passkey/page.tsx); test "$b" -ge 2
+$ s=$(grep -cF 'slug=${encodeURIComponent(slug)}' apps/admin/src/app/tenant-onboard/passkey/page.tsx); test "$s" -ge 1
+-> exit 0; output: AC11 back=1 continue=1 router.push=2 slug-encode=2
+
+AC11 spec navigation + zero-call spies + corrected notice:
+$ S='apps/admin/src/app/tenant-onboard/passkey/page.spec.tsx'
+$ en=$(grep -cF '.not.toBeDisabled()' "$S"); test "$en" -eq 2
+$ se=$(grep -cF "'/tenant-onboard/settings?slug=demo-org'," "$S"); test "$se" -eq 1
+$ co=$(grep -cF "'/tenant-onboard/complete?slug=demo-org'," "$S"); test "$co" -eq 1
+$ z=$(grep -cF 'toHaveBeenCalledTimes(0)' "$S"); test "$z" -ge 5
+$ fe=$(grep -cF "jest.spyOn(global, 'fetch')" "$S"); test "$fe" -eq 1
+$ pt=$(grep -cF "jest.spyOn(tenantJourneyApi, 'patchTenant')" "$S"); test "$pt" -eq 1
+$ cr=$(grep -cF 'navigator.credentials.create' "$S"); test "$cr" -ge 1
+$ cg=$(grep -cF 'navigator.credentials.get' "$S"); test "$cg" -ge 1
+$ st=$(grep -cF "jest.spyOn(Storage.prototype, 'setItem')" "$S"); test "$st" -eq 1
+$ old=$(grep -cF 'no functionality. Every control is disabled' apps/admin/src/app/tenant-onboard/passkey/page.tsx || true); test "$old" -eq 0
+$ new=$(grep -cF 'only the walk navigation (Back / Continue to Complete) is live' apps/admin/src/app/tenant-onboard/passkey/page.tsx || true); test "$new" -eq 1
+-> exit 0; output: AC11 enabled=2 settings=1 complete=1 zero-call=5 spies fe=1 pt=1 cr=1 cg=1 st=1 old=0 new=1
+
+AC11 scoped jest:
+$ (cd apps/admin && npx jest src/app/tenant-onboard/passkey/page.spec.tsx)
+-> exit 0; output: Test Suites: 1 passed, 1 total / Tests: 4 passed, 4 total / Ran all test suites matching src/app/tenant-onboard/passkey/page.spec.tsx.
+
+AC12:
+$ d=$(git diff e34e46a558af4cb67ae0bad183a9ebcd3990345f HEAD -- apps/admin/src/app/tenant-onboard/assurance/ apps/admin/src/app/tenant-onboard/add-ons/ apps/admin/src/app/tenant-onboard/deposit/ | wc -l || true); test "$d" -eq 0
+$ x=$(git grep -n -iE 'passkey|webauthn|navigator\.credentials' apps/admin/src/app/onboarding/ apps/gateway/src/tenant-journey/ | wc -l || true); test "$x" -eq 0
+-> exit 0; output: AC12 diff lines=0; hits=0
+
+AC13 grep passkey push (settings page):
+$ test "$(grep -cF '/tenant-onboard/passkey?slug=${encodeURIComponent(' apps/admin/src/app/tenant-onboard/settings/page.tsx)" -ge 1
+-> exit 0; output: AC13 settings passkey push count=1
+
+AC13 spec label assertion:
+$ test "$(grep -cF "expect(continueButton.textContent).toBe('Continue to PassKey')" apps/admin/src/app/tenant-onboard/pages.spec.tsx)" -eq 1
+-> exit 0; output: AC13 spec Continue to PassKey assertion present
+
+AC13 spec push assertion:
+$ test "$(grep -cF "'/tenant-onboard/passkey?slug=demo-org'," apps/admin/src/app/tenant-onboard/pages.spec.tsx)" -eq 1
+-> exit 0; output: AC13 spec passkey push assertion present
+
+AC13 settings spec jest:
+$ cd apps/admin && npx jest src/app/tenant-onboard/pages.spec.tsx
+-> exit 0; output: Test Suites: 1 passed, 1 total / Tests: 6 passed, 6 total / Snapshots: 0 total / Time: 0.87 s / Ran all test suites matching src/app/tenant-onboard/pages.spec.tsx.
+
+AC13 passkey Back -> settings push bar:
+$ test "$(grep -cF '/tenant-onboard/settings?slug=${encodeURIComponent(' apps/admin/src/app/tenant-onboard/passkey/page.tsx)" -eq 1
+-> exit 0; output: AC13 passkey Back -> settings push =1
+
+AC13 passkey Continue -> complete push bar:
+$ test "$(grep -cF '/tenant-onboard/complete?slug=${encodeURIComponent(' apps/admin/src/app/tenant-onboard/passkey/page.tsx)" -eq 1
+-> exit 0; output: AC13 passkey Continue -> complete push =1
+
+AC13 passkey spec both targets:
+$ S='apps/admin/src/app/tenant-onboard/passkey/page.spec.tsx'
+$ a=$(grep -cF "'/tenant-onboard/settings?slug=demo-org'," "$S"); test "$a" -eq 1
+$ b=$(grep -cF "'/tenant-onboard/complete?slug=demo-org'," "$S"); test "$b" -eq 1
+-> exit 0; output: AC13 passkey spec settings=1 complete=1
+
+TOTAL: 28 bars, 28 exit 0, 0 failures; HEAD_AT_START = HEAD_AT_END = 2373d007736f0cbcdf5977a0eafa8ad4e9958730
+```
+
+Commit/footer and landing-scope audit (executed): `git show -s --format='%H%n%s%n%b'` on `2373d007736f0cbcdf5977a0eafa8ad4e9958730` (AC13 ruling), `d9c7e27392b185026c65bda0decf631c4aed1d96` (code) and `ae67d6479286890d4478fdd12c5695a28fc1a185` (evidence) each carry `Refs: TKT-316ab`. `git diff-tree --name-status -r d9c7e2739` prints exactly two `M` rows — `apps/admin/src/app/tenant-onboard/pages.spec.tsx` (3/3) and `apps/admin/src/app/tenant-onboard/settings/page.tsx` (2/2), 5 insertions / 5 deletions total; `git diff e34e46a558af4cb67ae0bad183a9ebcd3990345f HEAD --` the three other stub dirs plus `apps/web/src/app/onboarding/` and `apps/gateway/src/tenant-journey/` prints zero lines, so no other stub home, frozen lane or gateway byte moved in this reachability fix.
+
+Scoped static checks at the same HEAD (executed): `npx eslint apps/admin/src/app/tenant-onboard/settings/page.tsx apps/admin/src/app/tenant-onboard/pages.spec.tsx` → exit 0 (two non-fatal shared-toolchain notices: npm `Unknown project config "package-manager"` and ESLint's `.eslintignore` deprecation). Direct scoped re-runs: `cd apps/admin && npx jest src/app/tenant-onboard/pages.spec.tsx` → exit 0, `Test Suites: 1 passed, 1 total` / `Tests: 6 passed, 6 total`; `cd apps/admin && npx jest src/app/tenant-onboard/passkey/page.spec.tsx` → exit 0, `Test Suites: 1 passed, 1 total` / `Tests: 4 passed, 4 total`.
+
+Read-only gates re-run before this documentation edit (executed): `node scripts/gate-doc-integrity.mjs` exit 0 — `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=306 PLACEHOLDER=1 UNDATED=1`, VERDICT PASS; `node scripts/gate-session-stamp-order.mjs` exit 0 — `TOTAL: 2744 stamps across 84 file(s), 0 violation(s)`; `node scripts/gate-session-stamp-future.mjs` exit 0 — `TOTALS AHEAD=0 COMPARABLE=2743 EXEMPT_EST=0 EXEMPT_OTHER_OFFSET=1`, VERDICT PASS. The three foreign TKT-156e/f/g README rows swept by `d131eefe8`, the prior misattribution and the corpus-wide lint/tsc/test failures remain disclosed owner follow-ups and were neither repaired nor attributed here. No cluster, Postgres venue or dev server was contacted; no AC ticked, no `Status` flip, no code-review grade and no close verdict filed by this lane.
+
 ## Audit (QA result + close-out)
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
@@ -741,6 +923,8 @@ Scoped checks at the same state (executed): `npx eslint apps/admin/src/app/tenan
 | 2026-11-25 | frontend-qa (static/QA lane — functional reversal re-run) | footer + landing-scope audit; scoped jest and eslint; read-only gates | PASS — `d131eefe8`, `dbc08a91c`, `a6be3ccb7`, `9152c78a6`, `64b74b277` each carry `Refs: TKT-316ab`; all five code-bearing commits over the four in-scope stub paths carry the same footer. `git diff-tree --name-status -r dbc08a91c` = two `M` rows (the two passkey files, 34/5 and 23/7); `git diff-tree --name-status -r 9152c78a6` = two `M` rows (`page.tsx` 1/1 plus session file 8/0); combined scope is the two passkey files plus ticket/session docs. `git diff e34e46a558af4cb67ae0bad183a9ebcd3990345f HEAD --` the three other stub dirs = 0 lines. The foreign TKT-156e/f/g README sweep in `d131eefe8` stays disclosed and byte-identical. Direct scoped jest exit 0 (1 suite / 4 tests); scoped `npx eslint` on the two passkey files exit 0 (two non-fatal shared-toolchain notices). Pre-edit read-only gates: `node scripts/gate-doc-integrity.mjs` exit 0 `REGRESSION=0 HISTORICAL-DISCLOSED=305 PLACEHOLDER=1 UNDATED=1` VERDICT PASS; `node scripts/gate-session-stamp-order.mjs` exit 0 `2727 stamps / 83 files, 0 violations`; `node scripts/gate-session-stamp-future.mjs` exit 0 `AHEAD=0 COMPARABLE=2726 EXEMPT_OTHER_OFFSET=1` VERDICT PASS. Post-append re-run at the same HEAD after session section `2026-11-25T23:12:02+08:00`: `node scripts/gate-doc-integrity.mjs` exit 0 `REGRESSION=0 HISTORICAL-DISCLOSED=305 PLACEHOLDER=1 UNDATED=1` VERDICT PASS; `node scripts/gate-session-stamp-order.mjs` exit 0 `2728 stamps / 83 files, 0 violations`; `node scripts/gate-session-stamp-future.mjs` exit 0 `AHEAD=0 COMPARABLE=2727 EXEMPT_OTHER_OFFSET=1` VERDICT PASS. Pre-existing corpus-wide lint/tsc/test failures remain disclosed and untouched. No lead-grade row filed by this lane. |
 | 2026-11-25 | frontend-lead | **Code review (QA stage) — grade A** (USER-REVERSAL PassKey walk navigation; independent reviewer, not implementer `frontend-dev`) | ACCEPT — A floor met; no REQUESTED-CHANGES; all seven criteria in this row. **Preconditions (executed):** (1) `git status --short --` on this ticket, `docs/sessions/2026-11-25.md` and both passkey files is empty; (2) `d131eefe8`, `dbc08a91c`, `a6be3ccb7`, `9152c78a6`, `64b74b277`, `f21efcf5` each carry `Refs: TKT-316ab`, `git diff-tree --name-status -r dbc08a91c` = exactly two `M` rows (`page.tsx` 34/5, `page.spec.tsx` 23/7) with no other stub home, and `git diff e34e46a558af4cb67ae0bad183a9ebcd3990345f HEAD --` over assurance/add-ons/deposit = 0 lines; (3) reviewer re-ran all 27 AC bars AC1–AC12 (27 exit 0), scoped passkey jest (1 suite / 4 tests) plus add-ons and deposit specs (1 suite / 3 tests each), scoped `npx eslint` on both passkey files (exit 0), `node scripts/gate-doc-integrity.mjs` (`REGRESSION=0`, `HISTORICAL-DISCLOSED=305`) and both stamp gates (0 violations, `AHEAD=0`). **A Quality A** — `apps/admin/src/app/tenant-onboard/passkey/page.tsx:1,23-24,56-59,167-173` converts to a client component with `Suspense` and `useRouter` / `useSearchParams` exactly like siblings `fees/page.tsx:15-16,63-64,299-300,315-317` and `add-ons/page.tsx:13-14,61-62,102-103,118-120`; all thirteen imported `wz*` symbols resolve in `apps/admin/src/app/onboarding/wizard-ui.ts`; stub notice at `page.tsx:42-43` was corrected by addition at `9152c78a6` after the reversal and is now truthful; no TODO / FIXME / debugger / dead code in either file. **B Pragmatic A** — code commit `dbc08a91c` changes only the two passkey files, notice fix `9152c78a6` changes one line of `page.tsx` plus session evidence, no re-implementation of TKT-371's add-ons page, no speculative abstraction or drive-by; the foreign TKT-156e/f/g README rows swept by `d131eefe8` stay a disclosed owner follow-up at session `2026-11-25T22:52:00+08:00`. **C Secure A** — added-line scan of `page.tsx` finds no executable `fetch` / `patchTenant` / `navigator.credentials` / storage / rpId / attestation / PRF value; the only such hits are negating prose at `:11-16,43,120`; the only navigation is `router.push` at `:140,152` to literal `/tenant-onboard/settings` and `/tenant-onboard/complete` with `encodeURIComponent(slug)` exactly like the siblings — no user-controlled path and no open redirect; FA fence byte-identical to base `55a0832df` (AC4 invariants diff 0) and SaaS plus gateway passkey hits 0 (AC12); spec `:108-112` asserts five zero-call spies. **D Production-grade A** — both modes exercised: the deployable real FA route uses current App Router `useRouter` / `useSearchParams` behind a `Suspense` boundary and is committed with no new config or env, while the no-infra hermetic jest mode runs the same component via `jest.mock('next/navigation')` with a `slug=demo-org` search params and a `mockRouter.push` spy (`page.spec.tsx:16-21`); deliberately not production WebAuthn by R10 with recorded reasoning at ticket Decision log 2026-11-25 and `page.tsx:10-16,42-43` — only walk navigation is live, enrollment stays a future dispatched sibling. **E Testability A** — `page.spec.tsx:62-113` asserts exact pinned testids, both controls ENABLED via `.not.toBeDisabled()`, both slug-preserving push targets, five `toHaveBeenCalledTimes(0)` assertions over five deterministic spies, with `mockRouter.push.mockClear()` in `beforeEach` and `jest.restoreAllMocks()` in `afterEach` (`:48-60`); 4/4 tests green. **F Goal & Scope A** — AC11 and AC12 delivered and verified at current HEAD; AC9's disabled clause is superseded by addition in AC11 (ticket `:237`) and not rewritten, its testid and zero-call guards re-executed; no ADR-017 §6 OPEN value or ADR-017a value decided (cited only at `page.tsx:13-16`); enable / add / remove controls remain disabled (`page.tsx:80-118`, `page.spec.tsx:63-75`) — no stub masquerading as live enrollment. **G Hygiene & currency A** — scoped `npx eslint` on both touched files exit 0; `Suspense` / `useRouter` / `useSearchParams` are current App Router APIs, no deprecated API or unattended warning in the touched paths; doc-integrity exit 0 `REGRESSION=0` with `HISTORICAL-DISCLOSED=305`; British-spelling scan of both code files returns zero (US English); the disclosed `catalogue` nit elsewhere and the foreign README misattribution in `d131eefe8` are owner follow-ups, not findings of this review. No AC ticked, no `Status` flip, no close verdict filed by this review. |
 | 2026-11-25 | devops-qa | `node scripts/gate-doc-integrity.mjs` (functional-reversal final read-only gate; no `--fix`, no write under `docs/`) | PASS — exit 0; TOTALS `REGRESSION=0 HISTORICAL-DISCLOSED=305 PLACEHOLDER=1 UNDATED=1`; VERDICT `PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.` The gate output contains zero `TKT-316ab` mentions and no REGRESSION names TKT-316ab. L8 `codeReviewRecord()` sees the functional `USER-REVERSAL PassKey walk navigation` `frontend-lead` `Code review (QA stage) — grade A` row: its Owner cell `frontend-lead` satisfies the `-lead` token, and that same row carries the `Code review` token and the passing `grade A` token (not `A−` / `A-`), so all three conjuncts hold on one row. Read-only — no AC11/AC12 tick, no `Status` flip, no close verdict; close remains lead-owned. |
+| 2026-11-26 | frontend-qa (testing/QA lane — AC13 reachability re-run) | AC1–AC13 operative bars verbatim at current HEAD `2373d007736f0cbcdf5977a0eafa8ad4e9958730` (28 executed bars) | PASS — 28 bars, 28 exit 0, 0 failures; `HEAD_AT_START` = `HEAD_AT_END` = `2373d007736f0cbcdf5977a0eafa8ad4e9958730`. AC13: settings-page passkey-push grep count=1; spec `Continue to PassKey` label assertion present (=1); spec `/tenant-onboard/passkey?slug=demo-org` push assertion present (=1); `cd apps/admin && npx jest src/app/tenant-onboard/pages.spec.tsx` exit 0 with `Test Suites: 1 passed, 1 total` / `Tests: 6 passed, 6 total`; passkey Back → settings and Continue → complete push bars both =1 and passkey spec both slug targets =1. AC1–AC8 cut/dispatch bars green (all cut hits 0; AC4 allowlist hits 3; fence diff 0 and source `b2.org_admin_first` outside docs 0; AC5 frozen diff 0 lines; AC6 cut `a=0 s=1 m=1`, dispatch jest 1 suite / 3 tests with charge hits 0; AC7 cut `f=0 g=0`, dispatch jest 1 suite / 3 tests with wire hits 0; AC8 operative cut `n=0` with mockup present, dispatch jest 1 suite / 4 tests with all ten tokens present and SaaS+gateway hits 0). AC9 four exact token counts =1 with scoped passkey jest 1 suite / 4 tests (disabled clause recorded as superseded by AC11, annotation only); AC10/AC12 SaaS+gateway hits 0 and reopen-base FA diff 0 lines; AC11 enabled=2, both push targets =1, five zero-call assertions and five spies intact, corrected notice old=0/new=1, scoped jest 1 suite / 4 tests. Full command + exit + output in `## Verification` above. No AC13 tick. |
+| 2026-11-26 | frontend-qa (static/QA lane — AC13 reachability re-run) | commit/footer + landing-scope audit; scoped eslint and jest; read-only gates | PASS — `2373d007736f0cbcdf5977a0eafa8ad4e9958730` (AC13 ruling), `d9c7e27392b185026c65bda0decf631c4aed1d96` (code) and `ae67d6479286890d4478fdd12c5695a28fc1a185` (evidence) each carry `Refs: TKT-316ab`; `git diff-tree --name-status -r d9c7e2739` = exactly two `M` rows (settings `page.tsx` 2/2, `pages.spec.tsx` 3/3; 5 insertions / 5 deletions), no other stub home, frozen web lane or gateway byte moved (`git diff e34e46a558af4cb67ae0bad183a9ebcd3990345f HEAD --` those dirs = 0 lines). Scoped `npx eslint` on the two touched files exit 0 (two non-fatal shared-toolchain notices); direct scoped `npx jest src/app/tenant-onboard/pages.spec.tsx` exit 0 (1 suite / 6 tests) and `npx jest src/app/tenant-onboard/passkey/page.spec.tsx` exit 0 (1 suite / 4 tests). Pre-edit read-only gates: `node scripts/gate-doc-integrity.mjs` exit 0 `REGRESSION=0 HISTORICAL-DISCLOSED=306 PLACEHOLDER=1 UNDATED=1` VERDICT PASS; `node scripts/gate-session-stamp-order.mjs` exit 0 `2744 stamps across 84 file(s), 0 violation(s)`; `node scripts/gate-session-stamp-future.mjs` exit 0 `AHEAD=0 COMPARABLE=2743 EXEMPT_OTHER_OFFSET=1` VERDICT PASS. Foreign TKT-156e/f/g README rows, prior misattribution and pre-existing corpus-wide lint/tsc/test failures stay disclosed owner follow-ups, untouched here. No code-review row, no AC tick, no `Status` flip and no close verdict filed by this lane. |
 
 The **code-review row is lead-owned and deliberately not filed by this lane** — no grade is recorded here. The reviewer's three preconditions are: (1) `git status --short -- docs/tickets/TKT-316ab-fa-lane-phase-2-steps.md docs/sessions/2026-11-25.md` empty after this QA slice's own commit; (2) every in-scope file landed under a `Refs: TKT-316ab` footer (verified above); (3) toolchain clean for the touched paths (verified above, scoped). `Status` stays `open`; all ACs stay unticked; close-out (grade `A`/`A+` row, AC ticks, status/index/parent-map flip) remains with the team lead.
 **By addition 2026-11-25 (code-review lane, frontend-lead):** the lead-owned code-review row is now filed above with **grade A** and all seven criterion findings in the same row. The paragraph above describes the QA-lane state before this review and is retained byte-identically; no AC was ticked, no status flipped, and the close verdict remains with the lead.
