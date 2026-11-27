@@ -163,6 +163,7 @@ Implementation runs the five AC bars above and pastes their outputs here; QA row
   - Seam carrier `grep -Fq 'joinWindowVisible(slotStart, slotEnd, nowUtc, isProduction)' <ticket>` → exit **0**.
   - Fix-set decision row `grep -Fq 'PASS-1 fix set landed by the PM cutter' <ticket>` → exit **0**.
   - Append-only proof `git diff -- <ticket> | grep '^-' | grep -v '^---'` → no output; `git diff --numstat` → **19 insertions, 0 deletions**. Every original AC box, AC text, decision row and section is byte-identical; AC2 is not ticked.
+  - Point-in-time disclosure (by addition): the `19 insertions, 0 deletions` figure above was measured after the AC/waiver/decision/stale-word additions and BEFORE this Verification block was appended — it is a snapshot, not the final commit stat. The load-bearing result, **zero deletions**, is unchanged.
   - AC boxes present: `grep -c '^- \[ \] \*\*AC' <ticket>` → **13**.
 
 ## Audit (QA result + close-out)
