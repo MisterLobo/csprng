@@ -1780,6 +1780,12 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		}
 		deps.WorkflowClient = temporalClient
 	}
+	// TKT-207ah: the live-session read service is the authoritative source
+	// for the opaque participant pair. Declared outside the worker block so
+	// the JetStream consumer can wire its narrow verifier from the SAME
+	// service the workflow activities use; nil stays fail-closed when the
+	// worker block is not entered.
+	var liveSessionSvc *session.LiveSessionService
 	if bunDBHandle != nil && deps.WorkflowClient != nil {
 		// TKT-299: the booking store resolves the tenant schema through the
 		// SAME row/directory-backed seam the bookingIdentityResolver
@@ -1874,7 +1880,7 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			log.Warn("server: live session grace period product value unavailable; using immediate teardown",
 				zap.Error(graceErr))
 		}
-		liveSessionSvc := session.NewLiveSessionService(
+		liveSessionSvc = session.NewLiveSessionService(
 			session.NewBunSessionStore(bunDBHandle, sessionSchemaResolver),
 			session.NewBunBookingReader(bunDBHandle, sessionSchemaResolver, func() time.Duration { return grace }),
 			// The payment lane owns money movement. Its exported trigger
@@ -2040,6 +2046,13 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// verified bun adapter chain rather than the test-only nil-opener
 	// fail-closed branch.
 	liveSessionDeps := liveSessionTriggerDepsForRun(cfg, tenantDir, liveSessionTriggerDeps{})
+	// TKT-207ah: production participant re-verification rides the same
+	// tenant-scoped LoadBooking service as the workflow, with no new read
+	// path. A missing service leaves the verifier nil and the bridge
+	// fail-closed (no presence signal).
+	if liveSessionSvc != nil {
+		liveSessionDeps.verifyPresenceParticipant = presenceVerifierFromService(liveSessionSvc)
+	}
 	liveSessionTriggerStop := startLiveSessionTrigger(ctx, cfg, bunDBHandle, adaptWorkflowClient(deps.WorkflowClient), nil, liveSessionDeps)
 
 	go func() {

@@ -235,6 +235,47 @@ func TestCancelledOutboxSignalsSessionEnded(t *testing.T) {
 	}
 }
 
+// TKT-207ah AC9 — the two presence carrier kinds map ONLY to the two
+// existing closed signals; confirm maps to none, cancel still maps to
+// SessionEnded, and IsPresenceEvent recognizes exactly the new pair.
+func TestPresenceSignalMapping(t *testing.T) {
+	cases := []struct {
+		event string
+		want  string
+		mapped bool
+	}{
+		{EventSessionPresenceJoined, SignalSessionJoined, true},
+		{EventSessionPresenceLeft, SignalSessionLeft, true},
+		{booking.EventBookingCancelled, SignalSessionEnded, true},
+		{booking.EventBookingConfirmed, "", false},
+		{"SessionPresenceForged", "", false},
+		{"", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := ReconciliationSignalForEvent(tc.event)
+		if got != tc.want || ok != tc.mapped {
+			t.Fatalf("event %q mapped to %q/%v, want %q/%v", tc.event, got, ok, tc.want, tc.mapped)
+		}
+	}
+
+	for _, event := range []string{EventSessionPresenceJoined, EventSessionPresenceLeft} {
+		if !IsPresenceEvent(event) {
+			t.Fatalf("IsPresenceEvent(%q) = false", event)
+		}
+	}
+	for _, event := range []string{booking.EventBookingCancelled, booking.EventBookingConfirmed, "SessionPresenceForged", ""} {
+		if IsPresenceEvent(event) {
+			t.Fatalf("IsPresenceEvent(%q) = true", event)
+		}
+	}
+
+	// The Temporal signal-name set stays closed at three names.
+	names := map[string]struct{}{SignalSessionJoined: {}, SignalSessionLeft: {}, SignalSessionEnded: {}}
+	if len(names) != 3 || SignalSessionJoined == SignalSessionLeft || SignalSessionEnded == SignalSessionJoined {
+		t.Fatalf("closed signal names drifted: %v", names)
+	}
+}
+
 // --- AC9: latest carrier event wins on ONE row, no re-implemented upsert ---
 
 type carrierRow struct {

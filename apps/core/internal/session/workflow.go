@@ -56,17 +56,39 @@ const (
 	SignalSessionEnded  = "SessionEnded"
 )
 
+// Presence carrier kinds (TKT-207ah). These are JetStream `event_type`
+// header values from Signal, NOT Temporal signal names: they map onto the
+// two existing join/left signals above, so the Temporal set stays closed.
+const (
+	EventSessionPresenceJoined = "SessionPresenceJoined"
+	EventSessionPresenceLeft   = "SessionPresenceLeft"
+)
+
 // ReconciliationSignalForEvent is the outbox-event -> closed-signal seam.
 // The TKT-207aa cancel event is carried into an already-running workflow as
-// the existing SessionEnded signal (ADR-051 D6, ADR-052 D3); no fourth signal
-// type and no new payload field is introduced. The consumer in internal/server
-// calls this helper, and the hermetic session tests drive the same seam.
-// A confirm event is a workflow START, not a signal, so it maps to none.
+// the existing SessionEnded signal (ADR-051 D6, ADR-052 D3); the TKT-207ah
+// presence carrier kinds map to the existing join/left signals. No fourth
+// signal type and no new payload field is introduced. The consumer in
+// internal/server calls this helper, and the hermetic session tests drive
+// the same seam. A confirm event is a workflow START, not a signal, so it
+// maps to none.
 func ReconciliationSignalForEvent(eventType string) (string, bool) {
-	if eventType == booking.EventBookingCancelled {
+	switch eventType {
+	case booking.EventBookingCancelled:
 		return SignalSessionEnded, true
+	case EventSessionPresenceJoined:
+		return SignalSessionJoined, true
+	case EventSessionPresenceLeft:
+		return SignalSessionLeft, true
+	default:
+		return "", false
 	}
-	return "", false
+}
+
+// IsPresenceEvent classifies a carrier kind without duplicating the two
+// literals at the consumer. Only the closed presence set is recognized.
+func IsPresenceEvent(eventType string) bool {
+	return eventType == EventSessionPresenceJoined || eventType == EventSessionPresenceLeft
 }
 
 // Timer identity suffixes, appended to the workflow ID.

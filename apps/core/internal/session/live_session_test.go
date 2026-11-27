@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -625,5 +626,54 @@ func TestLiveSessionWorkflow_ClockSeamScoped(t *testing.T) {
 	count := strings.Count(string(service), "time.Now()")
 	if count != 1 { // the clock fallback only; the constructor stores time.Now
 		t.Fatalf("time.Now() appears %d times in service.go; expected only the clock seam", count)
+	}
+}
+
+// TKT-207ah AC6/R5 — one hermetic Temporal run: a verified last leave arms
+// the workflow's existing :grace timer; a verified rejoin cancels it. The
+// harness listener seam supplies the timer events; no live venue and no
+// new workflow logic are involved.
+func TestLiveSessionWorkflowPresenceGrace(t *testing.T) {
+	row := testBookingRow()
+	h := newHarness(t, row)
+	joined := validSignal("provider")
+
+	h.env.RegisterDelayedCallback(func() {
+		h.env.SignalWorkflow(SignalSessionJoined, joined)
+	}, time.Minute)
+	h.env.RegisterDelayedCallback(func() {
+		h.env.SignalWorkflow(SignalSessionLeft, joined)
+	}, 2*time.Minute)
+	h.env.RegisterDelayedCallback(func() {
+		h.env.SignalWorkflow(SignalSessionJoined, joined)
+	}, 3*time.Minute)
+	h.env.RegisterDelayedCallback(func() {
+		h.env.SignalWorkflow(SignalSessionEnded, validSignal("consumer"))
+	}, 10*time.Minute)
+
+	res := h.run(t, testInput())
+	if res.Joined != 1 {
+		t.Fatalf("verified join count = %d, want 1: %+v", res.Joined, res)
+	}
+
+	graceArmed := false
+	for _, delay := range h.timers {
+		if delay == row.GracePeriod {
+			graceArmed = true
+		}
+	}
+	if !graceArmed {
+		t.Fatalf("last leave did not arm the %v grace timer: timers=%v", row.GracePeriod, h.timers)
+	}
+	fmt.Println("GRACE_ARMED_ON_LAST_LEAVE")
+
+	if !canceledDelay(h, row.GracePeriod) {
+		t.Fatalf("rejoin did not cancel the grace timer: canceled=%v ids=%v durations=%v",
+			h.canceledTimers, h.timerDurations, h.canceledTimers)
+	}
+	fmt.Println("GRACE_CANCELLED_ON_REJOIN")
+
+	if res.EndReason != EndReasonCompleted {
+		t.Fatalf("end reason = %q, want completed after the explicit end", res.EndReason)
 	}
 }

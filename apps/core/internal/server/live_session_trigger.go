@@ -37,6 +37,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/csprng/core/internal/audit/relay"
@@ -415,9 +416,15 @@ func liveSessionTriggerDepsForRun(cfg *config.Config, tenantDir authz.TenantDire
 // Message processing and workflow start
 // ---------------------------------------------------------------------------
 
+// liveSessionPayload is the closed carrier shape. `participant_id` is an
+// OPAQUE string all the way from Signal's `peer_id` to
+// `session.LiveSessionSignal.ParticipantID`: it is never parsed as a uuid
+// on the Core path (TKT-207ah AC12/AC13). The confirm/cancel carriers
+// leave it empty; the presence branch is the only reader.
 type liveSessionPayload struct {
-	BookingID string `json:"booking_id"`
-	TenantID  string `json:"tenant_id"`
+	BookingID     string `json:"booking_id"`
+	TenantID      string `json:"tenant_id"`
+	ParticipantID string `json:"participant_id"`
 }
 
 // liveSessionTriggerDeps is the interface/config seam. Production fills
@@ -431,15 +438,21 @@ type liveSessionTriggerDeps struct {
 	// signals is the same injected Temporal client's narrow signalling half.
 	// Only the cancel carrier uses it; the confirm path still starts a
 	// workflow through workflows. A nil signaller fails closed.
-	signals       booking.WorkflowSignaller
-	resolveTenant func(context.Context, uuid.UUID) (authz.TenantChannel, error)
-	openScope     func(context.Context, authz.TenantChannel) (liveSessionTenantScope, error)
-	rlsCheck      func(context.Context, db.RLSVenueQuerier) (db.RLSVenue, error)
-	jsFactory     func(relay.NATSClient) (nats.JetStreamContext, error)
-	ensureStream  func(nats.JetStreamContext, *nats.StreamConfig) error
-	runRelay      func(context.Context, relay.NATSClient, liveSessionTriggerDeps)
-	runConsumer   func(context.Context, nats.JetStreamContext, liveSessionTriggerDeps) error
-	fatal         func(string, ...zap.Field)
+	signals booking.WorkflowSignaller
+	// verifyPresenceParticipant is the narrow, tenant-scoped authoritative
+	// booking read used by the presence forwarder. It returns true only on
+	// a byte-exact match with ProviderID or ConsumerID; a nil verifier, a
+	// read error or a non-match sends no signal. No uuid conversion of the
+	// opaque id exists on this path.
+	verifyPresenceParticipant func(ctx context.Context, tenantScope, sessionID, bookingID, participantID string) (bool, error)
+	resolveTenant             func(context.Context, uuid.UUID) (authz.TenantChannel, error)
+	openScope                 func(context.Context, authz.TenantChannel) (liveSessionTenantScope, error)
+	rlsCheck                  func(context.Context, db.RLSVenueQuerier) (db.RLSVenue, error)
+	jsFactory                 func(relay.NATSClient) (nats.JetStreamContext, error)
+	ensureStream              func(nats.JetStreamContext, *nats.StreamConfig) error
+	runRelay                  func(context.Context, relay.NATSClient, liveSessionTriggerDeps)
+	runConsumer               func(context.Context, nats.JetStreamContext, liveSessionTriggerDeps) error
+	fatal                     func(string, ...zap.Field)
 }
 
 func resolveLiveSessionTenant(ctx context.Context, deps liveSessionTriggerDeps, tenantID string) (authz.TenantChannel, error) {
@@ -504,6 +517,173 @@ func signalLiveSessionEnded(ctx context.Context, deps liveSessionTriggerDeps, te
 		zap.String("booking_prefix", liveSessionBookingPrefix(bookingID)),
 		zap.String("signal", signalName))
 	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Presence forwarder (TKT-207ah)
+// ---------------------------------------------------------------------------
+
+// presenceGateKey is the process-local replay key: the tenant scope, the
+// booking id (the only room identity Signal has) and the opaque participant
+// id. No workflow id and no session id belong here.
+type presenceGateKey struct {
+	tenant      string
+	booking     string
+	participant string
+}
+
+// liveSessionPresenceGate is the second replay layer behind JetStream's
+// bounded Nats-Msg-Id dedup window. It is process-local by design (Risk R1):
+// a join is recorded only after a successful signal, a leave only once for
+// a recorded join, and a replayed leave or leave-without-join changes
+// nothing. The mutex is held across the signal so a concurrent duplicate
+// cannot pass the check before the first signal commits.
+var liveSessionPresenceGate = struct {
+	mu      sync.Mutex
+	present map[presenceGateKey]struct{}
+}{present: make(map[presenceGateKey]struct{})}
+
+// resetLiveSessionPresenceGate is test-only state hygiene; production never
+// clears presence. The map is otherwise process-local and append-on-success.
+func resetLiveSessionPresenceGate() {
+	liveSessionPresenceGate.mu.Lock()
+	defer liveSessionPresenceGate.mu.Unlock()
+	liveSessionPresenceGate.present = make(map[presenceGateKey]struct{})
+}
+
+// presenceGateAccepts is called with the gate lock held. A join is accepted
+// only for a previously unseen key; a leave only for a recorded join.
+func presenceGateAccepts(eventType string, key presenceGateKey) bool {
+	_, present := liveSessionPresenceGate.present[key]
+	switch eventType {
+	case session.EventSessionPresenceJoined:
+		return !present
+	case session.EventSessionPresenceLeft:
+		return present
+	default:
+		return false
+	}
+}
+
+// presenceGateCommit is called with the gate lock held, AFTER a successful
+// SignalWorkflow; a failed signal leaves the gate untouched.
+func presenceGateCommit(eventType string, key presenceGateKey) {
+	switch eventType {
+	case session.EventSessionPresenceJoined:
+		liveSessionPresenceGate.present[key] = struct{}{}
+	case session.EventSessionPresenceLeft:
+		delete(liveSessionPresenceGate.present, key)
+	}
+}
+
+// presenceVerifierFromService is the production verifier: one tenant-scoped
+// authoritative read through the existing LoadBooking service, followed by
+// a byte-exact string comparison with the row's opaque participant pair.
+// There is deliberately no uuid.Parse on the participant id: both booking
+// fields and the signal payload are strings (ADR-051 D6).
+func presenceVerifierFromService(svc *session.LiveSessionService) func(context.Context, string, string, string, string) (bool, error) {
+	return func(ctx context.Context, tenantScope, sessionID, bookingID, participantID string) (bool, error) {
+		if svc == nil || participantID == "" {
+			return false, errors.New("live.session: presence verifier unavailable")
+		}
+		row, err := svc.LoadBooking(ctx, session.LiveSessionStartInput{
+			TenantID: tenantScope, BookingID: bookingID, SessionID: sessionID,
+		})
+		if err != nil {
+			return false, fmt.Errorf("live.session: presence booking read: %w", err)
+		}
+		return row.ProviderID == participantID || row.ConsumerID == participantID, nil
+	}
+}
+
+// signalLiveSessionPresence is the TKT-207ah forwarder: the same fixed
+// tenant-context verification and recorded-job lookup as the cancel
+// carrier, plus one authoritative participant re-verification, followed
+// by an existing closed signal to the ALREADY-RUNNING workflow. It never
+// starts a workflow, mints a session id or writes a session row. Every
+// missing atom (signaller, verifier, tenant context, scope opener, job,
+// participant match) refuses before any signal is sent.
+func signalLiveSessionPresence(ctx context.Context, deps liveSessionTriggerDeps, tenantID string, bookingID uuid.UUID, participantID, eventType string) error {
+	if deps.signals == nil {
+		return errors.New("live.session: no workflow signaller wired")
+	}
+	if deps.verifyPresenceParticipant == nil {
+		return errors.New("live.session: no presence participant verifier wired")
+	}
+	signalName, mapped := session.ReconciliationSignalForEvent(eventType)
+	if !mapped || !session.IsPresenceEvent(eventType) {
+		return errors.New("live.session: presence carrier is not mapped to the closed signal set")
+	}
+	if participantID == "" {
+		return fmt.Errorf("%w: missing participant id", errLiveSessionPoison)
+	}
+
+	ch, err := resolveLiveSessionTenant(ctx, deps, tenantID)
+	if err != nil {
+		return fmt.Errorf("live.session: tenant context denied: %w", err)
+	}
+	if ch.IsZero() {
+		return errors.New("live.session: zero tenant channel denied")
+	}
+	if deps.openScope == nil {
+		return errors.New("live.session: no tenant scope opener wired")
+	}
+	scope, err := deps.openScope(ctx, ch)
+	if err != nil {
+		return fmt.Errorf("live.session: open tenant scope: %w", err)
+	}
+	defer func() { _ = scope.Close() }()
+
+	sessionID, workflowID, found, err := scope.Lookup(ctx, ch, bookingID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		// A presence carrier arriving before the confirm job is a no-op:
+		// there is no running workflow to signal (Risk R2).
+		return nil
+	}
+	verified, err := deps.verifyPresenceParticipant(ctx, ch.TenantID.String(),
+		sessionID.String(), bookingID.String(), participantID)
+	if err != nil {
+		return fmt.Errorf("live.session: presence participant verification: %w", err)
+	}
+	if !verified {
+		return errors.New("live.session: presence participant refused")
+	}
+
+	key := presenceGateKey{ch.TenantID.String(), bookingID.String(), participantID}
+	liveSessionPresenceGate.mu.Lock()
+	defer liveSessionPresenceGate.mu.Unlock()
+	if !presenceGateAccepts(eventType, key) {
+		// A repeated join, replayed leave or leave without a join is
+		// dropped before the signal; no state changes anywhere.
+		return nil
+	}
+	if err := deps.signals.SignalWorkflow(ctx, workflowID, "", signalName, session.LiveSessionSignal{
+		TenantScope: ch.TenantID.String(), SessionID: sessionID.String(),
+		BookingID: bookingID.String(), ParticipantID: participantID,
+	}); err != nil {
+		return fmt.Errorf("live.session: %s signal: %w", signalName, err)
+	}
+	presenceGateCommit(eventType, key)
+	log.Info("server: live.session presence signalled",
+		zap.String("consumer", liveSessionConsumer),
+		zap.String("tenant", ch.TenantID.String()),
+		zap.String("booking_prefix", liveSessionBookingPrefix(bookingID)),
+		zap.String("signal", signalName))
+	return nil
+}
+
+// processLiveSessionPresenceMessage is the presence-specific sibling of
+// processLiveSessionMessage: it carries the opaque participant id from the
+// payload into the verified forwarder and leaves the confirm path's
+// five-argument signature byte-identical.
+func processLiveSessionPresenceMessage(ctx context.Context, deps liveSessionTriggerDeps, tenantID string, bookingID uuid.UUID, participantID, eventType string) error {
+	if bookingID == uuid.Nil {
+		return fmt.Errorf("%w: missing booking id", errLiveSessionPoison)
+	}
+	return signalLiveSessionPresence(ctx, deps, tenantID, bookingID, participantID, eventType)
 }
 
 // processLiveSessionMessage resolves the tenant, opens the verified
@@ -829,8 +1009,16 @@ func consumeLiveSessionMessage(ctx context.Context, deps liveSessionTriggerDeps,
 	if err != nil {
 		return settleLiveSessionMessage(msg, fmt.Errorf("%w: invalid booking id", errLiveSessionPoison))
 	}
+	eventType := msg.Header().Get(liveSessionEventHeader)
+	if session.IsPresenceEvent(eventType) {
+		// The participant id stays an opaque string end-to-end: no
+		// uuid.Parse is applied to it (the only parse above is the
+		// pre-existing booking id parse).
+		return settleLiveSessionMessage(msg,
+			processLiveSessionPresenceMessage(ctx, deps, tenantID, bookingID, payload.ParticipantID, eventType))
+	}
 	return settleLiveSessionMessage(msg,
-		processLiveSessionMessage(ctx, deps, tenantID, bookingID, msg.Header().Get(liveSessionEventHeader)))
+		processLiveSessionMessage(ctx, deps, tenantID, bookingID, eventType))
 }
 
 type liveSessionPullSubscription interface {
