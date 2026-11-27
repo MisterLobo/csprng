@@ -190,6 +190,9 @@ message BookingView {
 	// Derived: engine-issued instant at which the PENDING/HELD hold expires
 	// (Timer-A/B value); absent when no expiry timer applies. Never stored.
 	optional string hold_expires_at = 13;
+	// Server-derived owning Consumer id, carried ONLY on a verified, entitled
+	// detail read (ADR-039a D1/D3); OMITTED, not nulled, on every other path.
+	optional string consumer_id = 14;
 }
 
 // BookingStatus mirrors the domain's canonical UPPER_SNAKE vocabulary
