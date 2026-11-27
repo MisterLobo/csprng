@@ -173,6 +173,46 @@ Foreign-work disclosure: `apps/signal/src/initializers/initialize_socketio.rs:22
 
 Residual disclosures (carried forward, non-blocking): the runtime Secret `csprng-turn-secret`/`static-auth-secret` must be provisioned by the user's tilt-up — no cluster apply, port-forward or live venue proof was performed (house rule 5), so these are static/mechanical bars only, not a composed-flow proof; AC14's "value must be a placeholder" prose is broader than its bar, which only asserts the key exists; AC2's bar only asserts `33001` appears in the Tiltfile, with no qualifier naming the forward resource (the observed hit is the signal resource's `port_forwards`); AC18's bar probes the unbraced `$CSPRNG_TURN_SECRET` substring although the pinned seam uses the braced `${CSPRNG_TURN_SECRET:?…}` expansion; and several bars chain `rg` conjunctions, so a partial match reports red without isolating which needle failed.
 
+### Testing gate verification (appended 2026-11-28 — backend-testing)
+
+No code changes by this gate. Delivered commits `3dfe9c28e`, `32c5acf27a`, `dce5fbb44a` and evidence commit `cbb65810b` were re-verified at HEAD `7769485ae`; each carries `Refs: TKT-207k`. All 15 operative bars were re-executed verbatim from `## Acceptance criteria`, each exiting 0:
+
+- **AC2** — `rg -n '33001' Tiltfile` → exit 0; output `352:        port_forwards=['8081', '33001'],`.
+- **AC6** — named `socketio` port / `33001` / `socketio-port` triple in `base/signal.yaml` → exit 0 (`rg -q`, no output).
+- **AC7** — `SOCKETIO_PORT` env with `value: "33001"` → exit 0.
+- **AC8** — `CSPRNG_DEV_ISSUER` with `value: "1"` in `overlays/dev/signal-dev.yaml` → exit 0.
+- **AC9** — signal `CSPRNG_TURN_SECRET` via `secretKeyRef` to `csprng-turn-secret` / `static-auth-secret` → exit 0.
+- **AC10** — coturn `CSPRNG_TURN_SECRET` + `static-auth-secret` key + `render-coturn-config.sh` entrypoint → exit 0.
+- **AC11** — neither dev token appears under `infrastructure/kustomize/base/` → exit 0.
+- **AC12 / AC13 / AC14** — `env.example` carries `CSPRNG_DEV_ISSUER=`, `SOCKETIO_PORT=`, `CSPRNG_TURN_SECRET=` → each exit 0.
+- **AC15** — `node scripts/gate-doc-integrity.mjs --quiet` → exit 0; `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=308  PLACEHOLDER=1  UNDATED=1` and `VERDICT: PASS — no REGRESSION-class finding`. Read-only; nothing written under `docs/`.
+- **AC16** — explicit five-manifest `Y.parseAllDocuments` parse (`base/signal.yaml`, `base/turn.yaml`, dev `kustomization.yaml`, `signal-dev.yaml`, `coturn-dev.yaml`) → exit 0; no `d.errors`, no ENOENT, no empty set.
+- **AC17** — `SignalingConfig::from_env()` at both initializer sites, zero `SignalingConfig::default()` occurrences, `CSPRNG_TURN_SECRET` read in `mod.rs` → exit 0.
+- **AC18** — `render-coturn-config.sh` carries `static-auth-secret`, the braced `${CSPRNG_TURN_SECRET:?…}` fail-closed guard and `$CSPRNG_TURN_SECRET` → exit 0.
+- **AC19** — no committed base secret (`static-auth-secret:` / `stringData:` / `CSPRNG_TURN_SECRET` / 24+ char base64 value) → exit 0.
+
+Supersession ledger verified from the record, not re-run: AC1 → AC6 + AC7; AC3 → AC8 + AC9 + AC10 + AC11; AC4 → AC12 + AC13 + AC14; AC5 → AC15 + AC16; AC2 stays operative. The original compound/count bars were not re-executed as a tick basis, per the 2026-11-28 decision row and the SUPERSEDED-BY-ADDITION note.
+
+Toolchain and hygiene:
+
+- `cargo fmt --check -p signal` → exit 0 (no diff).
+- `cargo check -p signal --tests` → exit 0 (`Finished dev profile [unoptimized + debuginfo] target(s) in 1.82s`).
+- `cargo clippy -p signal --tests` → exit 0 with exactly two pre-existing FOREIGN findings, both in files this ticket did not touch: (1) `apps/signal/src/rtc/signaling/auth.rs:167` `clippy::manual_contains` (lib + lib-test duplicate); (2) `apps/signal/tests/rtc_presence_bridge.rs:312-313` two `clippy::doc_lazy_continuation` warnings. Disclosed, not fixed — out of ticket scope (also recorded in `docs/sessions/2026-11-28.md`).
+
+Secret carrier and live-venue disclosure:
+
+- No Secret value is committed by this ticket: the only `CSPRNG_TURN_SECRET=` added by the implementation commits is `env.example:56` = `your-turn-static-auth-secret-here` (placeholder, AC14). Both dev-overlay deployments reference the runtime Secret only (`secretKeyRef`, `name: csprng-turn-secret`, `key: static-auth-secret` at `signal-dev.yaml:22-24` and `coturn-dev.yaml:18-20`); none of the three implementation commits added a `kind: Secret` or `stringData`. Pre-existing `infrastructure/kustomize/infra/{pgadmin,seaweedfs,valkey}` Secrets are foreign and outside the `base/` + `overlays/dev/` scope barred by AC19.
+- The runtime Secret `csprng-turn-secret`/`static-auth-secret` is provisioned externally by the venue operator through the user's tilt-up; the render seam fails closed when it is unset or empty. No cluster apply, port-forward, credential or live venue was used by this gate — static/mechanical bars only (house rule 5), not a composed-flow proof.
+- Foreign uncommitted `println!("state: {:#?}", state);` at `initialize_socketio.rs:223` remains byte-identical and untouched; it appears in none of the three implementation commits. No foreign path was staged.
+
+Gates (all exit 0):
+
+- `node scripts/gate-doc-integrity.mjs --quiet` → `REGRESSION=0`, VERDICT PASS (AC15 above).
+- `node scripts/gate-done-ac-ticked.mjs` → `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=59`, VERDICT PASS.
+- `node scripts/gate-audit-placeholder.mjs` → `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=43`, VERDICT PASS.
+- `node scripts/gate-ticket-uniqueness.mjs` → `PASS — 702 ticket files, 402 unique numeric IDs, 0 duplicates`, VERDICT PASS.
+- `node scripts/gate-ticket-index-order.mjs` → `TOTALS SCANNED=702 SKIPPED=62 VIOLATIONS=0`, VERDICT PASS.
+
 ## Files touched (TKT-207k)
 
 | File | Change | Commit SHA |
@@ -184,6 +224,7 @@ Residual disclosures (carried forward, non-blocking): the runtime Secret `csprng
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-28 | devops-deploy | Implementation commits `3dfe9c28e`, `32c5acf27a`, `dce5fbb44a` | Implementation — dev signaling exposure and TURN carriers |
+| 2026-11-28 | backend-testing | Testing gate — static manifest/source bars and all operative ACs | PASS — 15/15 operative bars exit 0 (AC2, AC6–AC19); AC1/AC3/AC4/AC5 superseded by record; `cargo fmt --check -p signal` / `cargo check -p signal --tests` exit 0 (2 pre-existing foreign clippy findings disclosed, auth.rs:167 + rtc_presence_bridge.rs:312-313); no Secret value committed, runtime Secret provisioned externally, no live venue used; doc-integrity REGRESSION=0, done-ac-ticked / audit-placeholder / uniqueness / index-order all PASS; no code changes, no push. |
 
 ## Risks / open questions
 
