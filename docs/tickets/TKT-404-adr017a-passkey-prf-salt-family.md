@@ -74,7 +74,7 @@ Implement the accepted [ADR-017a passkey PRF-salt ruling](../adr/ADR-017a-passke
 | ----- | ----- | ---- | ------ | ------------------ |
 | [TKT-404a](TKT-404a-prf-evaluation-parameter-pin.md) | PRF-evaluation parameter pin (design; ADR-026 residual) | project-manager + security (lead: backend-lead) | done | see child ## Audit |
 | [TKT-404b](TKT-404b-passkey-uiux-design-mockups.md) | Passkey UI/UX design mockups (frozen for 404e/404f) | ui-ux-design | done | see child ## Audit |
-| [TKT-404c](TKT-404c-credential-capability-metadata-model.md) | Credential and capability metadata model + separate per-device wrapped-bundle registry (Go-first) | database | draft | TBD |
+| [TKT-404c](TKT-404c-credential-capability-metadata-model.md) | Credential and capability metadata model + separate per-device wrapped-bundle registry (Go-first) | database | open | TBD |
 | [TKT-404d](TKT-404d-capability-transport-contract.md) | Capability transport contract and generic error envelope | backend | draft | TBD |
 | [TKT-404e](TKT-404e-webauthn-enrollment-probe.md) | WebAuthn enrollment and non-blocking capability probe | frontend | draft | TBD |
 | [TKT-404f](TKT-404f-webauthn-login-unlock-branch.md) | WebAuthn login and PRF-salt or OPAQUE unlock branch | frontend | draft | TBD |
