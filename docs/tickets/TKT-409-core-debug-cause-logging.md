@@ -180,7 +180,7 @@ The responsible agent must record every material decision here WITH its reasonin
 
 AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25–AC27 are the by-addition WARN bars. **Corrected (2026-11-27 fix pass):** the earlier claim that each bar is "single-outcome" was false — several bars asserted more than one condition. The authoritative rule is now that every bar is a **single fail-closed shell command** exiting 0 only when all of its guards pass and emitting exactly one decisive positive token (`OK` or one summary line). The lanes' flagged compound bars (AC5, AC6, AC7, AC8, AC12, AC14, AC20, AC22, AC25, AC27) have been reduced to **one decisive positive guard each** — a `--- PASS:` needle for named-test bars, or one `set -e`-chained summary for static bars; supporting assertions belong to the named fixture or to the pinned byte needles, not to extra shell greps. No AC is split or waived. Static shell blocks start with `set -e`. All blocks capture output before grepping — no bare `go test | grep -q` or `nx test | grep -q` under pipefail.
 
-- [ ] **AC1 — The DEBUG=1 config seam is reused by the new helper (R1).** Pass bar:
+- [x] **AC1 — The DEBUG=1 config seam is reused by the new helper (R1).** Pass bar:
   ```
   set -e
   grep -qF 'GetEnv("DEBUG"' apps/core/internal/config/config.go
@@ -192,7 +192,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   ```
   A missing helper file, a helper that does not reference `cfg.Debug`, or a second `DEBUG` env read fails closed.
 
-- [ ] **AC2 — Debug log is emitted when DEBUG is enabled (R2, R7).** Named test `TestAuthLogDebugEmitsWhenEnabled` in `apps/core/internal/server/debug_logging_test.go`: with the gate on and an observer logger installed, `authLogDebug` emits one record at `Debug` level. Pass bar:
+- [x] **AC2 — Debug log is emitted when DEBUG is enabled (R2, R7).** Named test `TestAuthLogDebugEmitsWhenEnabled` in `apps/core/internal/server/debug_logging_test.go`: with the gate on and an observer logger installed, `authLogDebug` emits one record at `Debug` level. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestAuthLogDebugEmitsWhenEnabled$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -201,7 +201,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   ```
   → exit 0 with `OK`; a missing, renamed, or skipped test yields no `--- PASS:` line.
 
-- [ ] **AC3 — Debug log is silent when DEBUG is disabled (R2, R7).** Named test `TestAuthLogDebugSilentWhenDisabled`: gate off, observer captures zero records. Pass bar:
+- [x] **AC3 — Debug log is silent when DEBUG is disabled (R2, R7).** Named test `TestAuthLogDebugSilentWhenDisabled`: gate off, observer captures zero records. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestAuthLogDebugSilentWhenDisabled$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -209,7 +209,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   SH
   ```
 
-- [ ] **AC4 — Nil logger in dev is a no-op (R2, R7).** Named test `TestAuthLogDebugNilLoggerIsNoopInDev`: gate on but `log == nil`, no panic and no output. Pass bar:
+- [x] **AC4 — Nil logger in dev is a no-op (R2, R7).** Named test `TestAuthLogDebugNilLoggerIsNoopInDev`: gate on but `log == nil`, no panic and no output. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestAuthLogDebugNilLoggerIsNoopInDev$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -217,7 +217,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   SH
   ```
 
-- [ ] **AC5 — The silent tenant branch emits its raw cause in debug (R3, R4, R7).** Named test `TestJoinTicketTenantBranchLogsRawCauseInDebug` owns the per-case DEBUG-field and unchanged-denial assertions pinned in `## Implementation details`; the AC's **single decisive positive guard** is the `--- PASS:` line for that one fixture. Pass bar:
+- [x] **AC5 — The silent tenant branch emits its raw cause in debug (R3, R4, R7).** Named test `TestJoinTicketTenantBranchLogsRawCauseInDebug` owns the per-case DEBUG-field and unchanged-denial assertions pinned in `## Implementation details`; the AC's **single decisive positive guard** is the `--- PASS:` line for that one fixture. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestJoinTicketTenantBranchLogsRawCauseInDebug$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -225,7 +225,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   SH
   ```
 
-- [ ] **AC6 — Adversarial token and claims are redacted (R3, R7).** Named test `TestJoinTicketDebugLogsRedactSecretsAndPII` owns the sentinel and allowlist-scan assertions pinned in `## Implementation details`; the AC's **single decisive positive guard** is the `--- PASS:` line for that one fixture. Pass bar:
+- [x] **AC6 — Adversarial token and claims are redacted (R3, R7).** Named test `TestJoinTicketDebugLogsRedactSecretsAndPII` owns the sentinel and allowlist-scan assertions pinned in `## Implementation details`; the AC's **single decisive positive guard** is the `--- PASS:` line for that one fixture. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestJoinTicketDebugLogsRedactSecretsAndPII$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -233,7 +233,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   SH
   ```
 
-- [ ] **AC7 — The other named refusal branches emit their raw cause in debug (R4, R7).** Named test `TestJoinTicketOtherRefusalBranchesLogRawCauseInDebug` owns the five named branch assertions pinned in `## Implementation details`; the AC's **single decisive positive guard** is the `--- PASS:` line for that one fixture. Pass bar:
+- [x] **AC7 — The other named refusal branches emit their raw cause in debug (R4, R7).** Named test `TestJoinTicketOtherRefusalBranchesLogRawCauseInDebug` owns the five named branch assertions pinned in `## Implementation details`; the AC's **single decisive positive guard** is the `--- PASS:` line for that one fixture. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestJoinTicketOtherRefusalBranchesLogRawCauseInDebug$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -241,7 +241,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   SH
   ```
 
-- [ ] **AC8 — Production plus DEBUG yields a non-empty refusal reason (R5, R7).** Named test `TestDebugBootRefusalReasonProdDebugFailsClosed` owns the `cfg.Debug` × `cfg.Env` reason matrix pinned in `## Implementation details`; the AC's **single decisive positive guard** is the `--- PASS:` line for that one fixture. Pass bar:
+- [x] **AC8 — Production plus DEBUG yields a non-empty refusal reason (R5, R7).** Named test `TestDebugBootRefusalReasonProdDebugFailsClosed` owns the `cfg.Debug` × `cfg.Env` reason matrix pinned in `## Implementation details`; the AC's **single decisive positive guard** is the `--- PASS:` line for that one fixture. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestDebugBootRefusalReasonProdDebugFailsClosed$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -249,7 +249,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   SH
   ```
 
-- [ ] **AC9 — The production gate is FATAL with no service start (R5, R7).** Named test `TestDebugBootGateRefusesBeforeServiceStart`: `cfg.Env="prod"`, `Debug=true`, injected `debugBootFatal` recorder captures one call with a non-empty reason and no listener, relay, or consumer start recorded. Pass bar:
+- [x] **AC9 — The production gate is FATAL with no service start (R5, R7).** Named test `TestDebugBootGateRefusesBeforeServiceStart`: `cfg.Env="prod"`, `Debug=true`, injected `debugBootFatal` recorder captures one call with a non-empty reason and no listener, relay, or consumer start recorded. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestDebugBootGateRefusesBeforeServiceStart$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -257,7 +257,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   SH
   ```
 
-- [ ] **AC10 — The global gate is wired before the first production gate (R5).** Byte-and-order check on `server.go`: both needles exist, the DEBUG gate's `debugBootRefusalReason` call precedes `validateAvailabilityCursorForBoot`, and no gate call appears in `live_session_trigger.go`. Pass bar:
+- [x] **AC10 — The global gate is wired before the first production gate (R5).** Byte-and-order check on `server.go`: both needles exist, the DEBUG gate's `debugBootRefusalReason` call precedes `validateAvailabilityCursorForBoot`, and no gate call appears in `live_session_trigger.go`. Pass bar:
   ```
   set -e
   S=apps/core/internal/server/server.go
@@ -268,7 +268,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   echo "AC10: debug gate line=$g first prod gate line=$v trigger refs=$z"
   ```
 
-- [ ] **AC11 — The 401 denial envelope is unchanged (R6, R7).** Named test `TestJoinTicketDenialEnvelopeUnchanged`: `IssueSessionTicket` still returns `codes.Unauthenticated` with the byte-identical `grpcAuthDenied` message and no new field. Pass bar:
+- [x] **AC11 — The 401 denial envelope is unchanged (R6, R7).** Named test `TestJoinTicketDenialEnvelopeUnchanged`: `IssueSessionTicket` still returns `codes.Unauthenticated` with the byte-identical `grpcAuthDenied` message and no new field. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestJoinTicketDenialEnvelopeUnchanged$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -276,7 +276,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   SH
   ```
 
-- [ ] **AC12 — No out-of-scope or substrate path is landed (R6, R9).** With `set -e`, the fixture's single decisive positive outcome is the one `AC12:` summary line, emitted only when the footer-derived path set is non-empty and contains no foreign app tree, proto, model, migration, ADR, or config env path. Pass bar:
+- [x] **AC12 — No out-of-scope or substrate path is landed (R6, R9).** With `set -e`, the fixture's single decisive positive outcome is the one `AC12:` summary line, emitted only when the footer-derived path set is non-empty and contains no foreign app tree, proto, model, migration, ADR, or config env path. Pass bar:
   ```
   set -e
   paths=$(git log --format='%H' --grep='Refs: TKT-409' | while read s; do git show --pretty=format: --name-only "$s"; done | sed '/^$/d' | sort -u)
@@ -286,14 +286,14 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   ```
   Paths come only from commit messages carrying `Refs: TKT-409`, never from AC prose, so foreign lanes cannot change the verdict.
 
-- [ ] **AC13 — Build and static analysis are clean (R8).** Pass bar:
+- [x] **AC13 — Build and static analysis are clean (R8).** Pass bar:
   ```
   set -e
   (cd apps/core && go build ./... && go vet ./...)
   echo "AC13: go build and go vet exit 0"
   ```
 
-- [ ] **AC14 — Documentation and structure gates are green (R8).** With `set -e`, the fixture's single decisive positive outcome is the one `AC14:` summary line, emitted only when `REGRESSION=0` and every chained structure and stamp gate exits 0. Pass bar:
+- [x] **AC14 — Documentation and structure gates are green (R8).** With `set -e`, the fixture's single decisive positive outcome is the one `AC14:` summary line, emitted only when `REGRESSION=0` and every chained structure and stamp gate exits 0. Pass bar:
   ```
   set -e
   dri=$(node scripts/gate-doc-integrity.mjs --quiet 2>&1); printf '%s\n' "$dri" | grep -Fq -- 'REGRESSION=0'
@@ -416,7 +416,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
 
 **Additional bars (2026-11-27, by addition; user ruling "Yes — add redacted WARN").** AC25–AC27 are ADDITIONAL and supersede no existing AC; AC1–AC24 stay byte-identical.
 
-- [ ] **AC25 — The tenant denial emits exactly one redacted WARN with the allowed fields (R17, R19).** Named test `TestJoinTicketTenantDenialLogsRedactedWarn` in `apps/core/internal/server/debug_logging_test.go` owns the one-WARN-per-case field assertions pinned in `## Implementation details` and emits `WARN_CONTRACT_OK` via `t.Log`; the AC's **single decisive positive guard** is the `--- PASS:` line for that one fixture. Pass bar:
+- [x] **AC25 — The tenant denial emits exactly one redacted WARN with the allowed fields (R17, R19).** Named test `TestJoinTicketTenantDenialLogsRedactedWarn` in `apps/core/internal/server/debug_logging_test.go` owns the one-WARN-per-case field assertions pinned in `## Implementation details` and emits `WARN_CONTRACT_OK` via `t.Log`; the AC's **single decisive positive guard** is the `--- PASS:` line for that one fixture. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestJoinTicketTenantDenialLogsRedactedWarn$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -424,7 +424,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   SH
   ```
 
-- [ ] **AC26 — The tenant denial WARN contains no secrets or PII (R18).** Named test `TestJoinTicketTenantDenialWarnHasNoSecrets`: drives an adversarial bearer sentinel, a raw claim-map sentinel, a signing-secret sentinel, and a participant-id sentinel through the same branch and asserts none appears in the captured WARN, then emits `WARN_REDACTION_OK` via `t.Log`. Pass bar:
+- [x] **AC26 — The tenant denial WARN contains no secrets or PII (R18).** Named test `TestJoinTicketTenantDenialWarnHasNoSecrets`: drives an adversarial bearer sentinel, a raw claim-map sentinel, a signing-secret sentinel, and a participant-id sentinel through the same branch and asserts none appears in the captured WARN, then emits `WARN_REDACTION_OK` via `t.Log`. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestJoinTicketTenantDenialWarnHasNoSecrets$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -432,7 +432,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   SH
   ```
 
-- [ ] **AC27 — The redacted WARN is emitted in production mode while DEBUG=1 stays FATAL (R17, R19).** Named test `TestJoinTicketTenantDenialWarnInProductionMode` owns the production-mode WARN plus unchanged `debugBootRefusalReason` FATAL assertions pinned in `## Implementation details` and emits `WARN_PROD_OK` via `t.Log`; the AC's **single decisive positive guard** is the `--- PASS:` line for that one fixture. Pass bar:
+- [x] **AC27 — The redacted WARN is emitted in production mode while DEBUG=1 stays FATAL (R17, R19).** Named test `TestJoinTicketTenantDenialWarnInProductionMode` owns the production-mode WARN plus unchanged `debugBootRefusalReason` FATAL assertions pinned in `## Implementation details` and emits `WARN_PROD_OK` via `t.Log`; the AC's **single decisive positive guard** is the `--- PASS:` line for that one fixture. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestJoinTicketTenantDenialWarnInProductionMode$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -442,7 +442,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
 
 **Additional bars (2026-11-27, by addition; user ruling verbatim: "the debug log should print the raw jwt claims for faster diagnosis. Bun debug hook does similar logging raw sql queries").** AC28–AC30 are ADDITIONAL named-test bars that supersede **only** the DEBUG-side claim prohibition of R3/R18; they do **not** supersede the always-on WARN contract (R17/R18, R22, AC25–AC27), which stays byte-identical in dev and prod. AC1–AC27 stay byte-identical. Each bar is one fail-closed capture-then-grep shell command whose single decisive positive guard is the `--- PASS:` line for that one Go test, so a missing, renamed, or skipped fixture fails closed; the fixture itself owns the positive claim-pair assertion, the negative bearer/token/signature assertion, and the WARN-no-claim assertion respectively.
 
-- [ ] **AC28 — The DEBUG output prints the decoded claim map verbatim as a structured field (R20, R7).** Named test `TestDebugLogsRawDecodedClaims` in `apps/core/internal/server/debug_logging_test.go`: with the gate on and an observer logger installed, a hermetic fixture supplies decoded claims including `sub`, `roles`, `tenant`, and `exp`, and the fixture asserts the captured DEBUG output contains each exact key/value pair printed as the structured `claims` field. Pass bar:
+- [x] **AC28 — The DEBUG output prints the decoded claim map verbatim as a structured field (R20, R7).** Named test `TestDebugLogsRawDecodedClaims` in `apps/core/internal/server/debug_logging_test.go`: with the gate on and an observer logger installed, a hermetic fixture supplies decoded claims including `sub`, `roles`, `tenant`, and `exp`, and the fixture asserts the captured DEBUG output contains each exact key/value pair printed as the structured `claims` field. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestDebugLogsRawDecodedClaims$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -451,7 +451,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   ```
   → exit 0 with `OK`; a missing, renamed, or skipped test yields no `--- PASS:` line.
 
-- [ ] **AC29 — The DEBUG output never contains the bearer, serialized JWT, or signature (R21, R3, R7).** Named test `TestDebugNeverLogsTokenOrSignature`: an adversarial fixture drives a sentinel bearer string, its serialized JWT, and its signature segment through the same DEBUG-enabled branch, and the fixture asserts none of those three values appears in the captured output. Pass bar:
+- [x] **AC29 — The DEBUG output never contains the bearer, serialized JWT, or signature (R21, R3, R7).** Named test `TestDebugNeverLogsTokenOrSignature`: an adversarial fixture drives a sentinel bearer string, its serialized JWT, and its signature segment through the same DEBUG-enabled branch, and the fixture asserts none of those three values appears in the captured output. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestDebugNeverLogsTokenOrSignature$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -460,7 +460,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   ```
   → exit 0 with `OK`; a missing, renamed, or skipped test yields no `--- PASS:` line.
 
-- [ ] **AC30 — The always-on WARN stays redacted when a claim map is available (R22, R17, R18, R7).** Named test `TestWarnStillRedactedWithClaimsAvailable`: a decoded claim map is computed and available to the handler, the tenant denial still emits exactly one redacted WARN in dev and prod, and the fixture asserts no claim value from that map appears in the captured WARN. Pass bar:
+- [x] **AC30 — The always-on WARN stays redacted when a claim map is available (R22, R17, R18, R7).** Named test `TestWarnStillRedactedWithClaimsAvailable`: a decoded claim map is computed and available to the handler, the tenant denial still emits exactly one redacted WARN in dev and prod, and the fixture asserts no claim value from that map appears in the captured WARN. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestWarnStillRedactedWithClaimsAvailable$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -471,7 +471,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
 
 **Additional bars (2026-11-27, by addition; user ruling "the debug logger should also print stack trace dont you think" — answered YES with boundaries).** AC31–AC32 are ADDITIONAL named-test bars that supersede no existing AC; AC1–AC30 stay byte-identical. Each bar is one fail-closed capture-then-grep shell command whose single decisive positive guard is the `--- PASS:` line for that one Go test, so a missing, renamed, or skipped fixture fails closed; the fixture itself owns the positive and negative assertions described on its AC line. AC31 is cited to (R23, R7); AC32 is cited to (R23, R17, R18).
 
-- [ ] **AC31 — Every DEBUG refusal record carries a non-empty structured `stack` field whose top frame is the refusal site (R23, R7).** Named test `TestDebugIncludesStackAtRefusalSite` in `apps/core/internal/server/debug_logging_test.go`: with the gate on and an observer logger installed, a hermetic fixture drives a refusal and the fixture asserts the captured DEBUG entry has a field named `stack`, that the field is non-empty, and that it contains the refusal-site function name (not only `authLogDebug`). Pass bar (capture-then-grep with `-v`):
+- [x] **AC31 — Every DEBUG refusal record carries a non-empty structured `stack` field whose top frame is the refusal site (R23, R7).** Named test `TestDebugIncludesStackAtRefusalSite` in `apps/core/internal/server/debug_logging_test.go`: with the gate on and an observer logger installed, a hermetic fixture drives a refusal and the fixture asserts the captured DEBUG entry has a field named `stack`, that the field is non-empty, and that it contains the refusal-site function name (not only `authLogDebug`). Pass bar (capture-then-grep with `-v`):
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestDebugIncludesStackAtRefusalSite$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -480,7 +480,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   ```
   → exit 0 with `OK`; a missing, renamed, or skipped test yields no `--- PASS:` line.
 
-- [ ] **AC32 — The always-on tenant-denial WARN never carries a `stack` field even when DEBUG is enabled (R23, R17, R18).** Named test `TestWarnNeverIncludesStack` in `apps/core/internal/server/debug_logging_test.go`: with `DEBUG=1` enabled in dev and the tenant-denial branch driven, the fixture asserts the captured WARN entry has NO field named `stack` (the DEBUG `stack` field never leaks into the always-on WARN). Pass bar (capture-then-grep with `-v`):
+- [x] **AC32 — The always-on tenant-denial WARN never carries a `stack` field even when DEBUG is enabled (R23, R17, R18).** Named test `TestWarnNeverIncludesStack` in `apps/core/internal/server/debug_logging_test.go`: with `DEBUG=1` enabled in dev and the tenant-denial branch driven, the fixture asserts the captured WARN entry has NO field named `stack` (the DEBUG `stack` field never leaks into the always-on WARN). Pass bar (capture-then-grep with `-v`):
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestWarnNeverIncludesStack$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -555,6 +555,62 @@ Executed verbatim on 2026-11-27 at HEAD `ab3e14658959adeb9b94fe21a957908ffdbf638
 
 **No code was edited by this amendment (2026-11-27, by addition).** This is a PM cutter-only, by-addition ticket change: no code path, test file, ADR, session log, index row, status, AC box, dispatch, promotion, QA, close, or push was touched. A backend-dev slice-1 implementation lane is active in this shared tree and owns all `apps/core/internal/server` files; this amendment's only touched file was `docs/tickets/TKT-409-core-debug-cause-logging.md`.
 
+### Slice-1 implementer verification (2026-11-27, by addition)
+
+This block appends **executed evidence for slice 1 only**. Status stays `open`. **AC15–AC22 (slice-2 tenant-carrier), AC23 (requires a slice-2 `tenant-carrier` commit subject) and AC24 (Core two-operand comparison byte-identical *through* slice 2) are deliberately LEFT UNTICKED — no green is claimed for slice 2 here.** The 22 ticked boxes are AC1–AC14 and AC25–AC32.
+
+**Slice-1 landing commits** (executed `git log -1`/`git show --stat`), both with `debug-logging` in the subject and `Refs: TKT-409` in the body:
+
+- `9388af08f` — `feat(core): add debug-logging raw-cause tier and prod boot gate` — 4 Core files: `apps/core/internal/server/auth_grpc_join_ticket.go`, `debug_logging.go`, `debug_logging_test.go`, `server.go` (817 insertions).
+- `ffd5213b49` — `feat(core): add debug-logging stack field at the refusal site` — 2 debug_logging files: `apps/core/internal/server/debug_logging.go`, `debug_logging_test.go` (83 insertions, 7 deletions).
+
+**17 named fixtures green.** One capture-then-grep run (`go test ./internal/server -run '<17-name alternation>' -count=1 -v`) exited **0** with **17** `--- PASS:` lines and **0** `--- FAIL:` lines (each AC bar's own capture-then-grep form was verified to emit `OK`):
+
+```
+--- PASS: TestAuthLogDebugEmitsWhenEnabled (0.00s)
+--- PASS: TestAuthLogDebugSilentWhenDisabled (0.00s)
+--- PASS: TestAuthLogDebugNilLoggerIsNoopInDev (0.00s)
+--- PASS: TestJoinTicketTenantBranchLogsRawCauseInDebug (0.00s)
+--- PASS: TestJoinTicketDebugLogsRedactSecretsAndPII (0.00s)
+--- PASS: TestJoinTicketOtherRefusalBranchesLogRawCauseInDebug (0.00s)
+--- PASS: TestDebugBootRefusalReasonProdDebugFailsClosed (0.00s)
+--- PASS: TestDebugBootGateRefusesBeforeServiceStart (0.00s)
+--- PASS: TestJoinTicketDenialEnvelopeUnchanged (0.00s)
+--- PASS: TestJoinTicketTenantDenialLogsRedactedWarn (0.00s)
+--- PASS: TestJoinTicketTenantDenialWarnHasNoSecrets (0.00s)
+--- PASS: TestJoinTicketTenantDenialWarnInProductionMode (0.00s)
+--- PASS: TestDebugLogsRawDecodedClaims (0.00s)
+--- PASS: TestDebugNeverLogsTokenOrSignature (0.00s)
+--- PASS: TestWarnStillRedactedWithClaimsAvailable (0.00s)
+--- PASS: TestDebugIncludesStackAtRefusalSite (0.00s)
+--- PASS: TestWarnNeverIncludesStack (0.00s)
+exit=0; PASS count=17; FAIL count=0
+```
+
+AC31 distinctive stack evidence (executed `-v` capture): `debug_logging_test.go:620: STACK_TOP_FRAME_OK github.com/csprng/core/internal/server.(*AuthGRPCServer).IssueSessionTicket`. AC32 distinctive evidence: `debug_logging_test.go:648: WARN_NO_STACK_OK tenant-denial WARN has no stack field with DEBUG=1`.
+
+**Static / byte / structure bars (all exit 0):**
+
+```
+gofmt -l (4 touched Core files) -> '' (GOFMT_CLEAN)
+AC1: DEBUG seam present; GetEnv(DEBUG) occurrences=1
+AC10: debug gate line=982 first prod gate line=998 trigger refs=0
+AC12: paths=7; forbidden=0        (implementer capture at HEAD 9388af08f)
+AC13: go build and go vet exit 0
+go tool staticcheck -checks SA1019 ./internal/server/... -> exit 0 (STATICCHECK_CLEAN)
+AC14: doc integrity REGRESSION=0; structure and stamp gates PASS
+```
+
+AC12 re-run at current HEAD `ffd5213b4` yields `paths=8; forbidden=0`: the 8th path is `docs/tickets/TKT-404c-credential-capability-metadata-model.md`, swept by the disclosed `d2e3e09c3` interleave below. The decisive guard (`forbidden=0`) is unchanged; no foreign app tree, proto, model, migration, ADR, or config-env path is present. AC14 chained gates observed: `gate-doc-integrity.mjs --quiet` `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=0` / `VERDICT: PASS`; `gate-ticket-required-sections.mjs` PASS; `gate-ticket-uniqueness.mjs` `694 ticket files, 400 unique numeric IDs, 0 duplicates`; `gate-ticket-index-order.mjs` PASS (`VIOLATIONS=0`); `gate-ticket-scope-clarity.mjs --staged --quiet` PASS (0 files scanned); `gate-session-stamp-order.mjs` and `gate-session-stamp-future.mjs` PASS (`AHEAD=0`).
+
+**Claims-field implementation (verified by source read, not asserted from prose).** `debugDecodedClaims` at `debug_logging.go:146` uses `jwt.NewParser().ParseUnverified(raw, jwt.MapClaims{})` **only** to read the decoded payload map for diagnosis; signature/decision verification is still `authz.ValidateClaims(raw, a.Svc.Validate)` at `auth_grpc_join_ticket.go:113`. An unparseable or empty token returns `nil` (`debug_logging.go:141-155`), and `debugClaimFields` emits no `claims` field when the map is empty (`:175-181`) — no serialized JWT, signature segment, bearer, header, secret, or credential is emitted (R21). Every DEBUG refusal record gains exactly one structured `stack` field from `zap.StackSkip("stack", 1)` at `:110`, skipping the helper frame so the top frame is the calling refusal site (AC31 marker above). The always-on WARN at `auth_grpc_join_ticket.go:163-179` emits only `outcome`, `tenant_metadata_present`, `tenant_match`, and `request_id` when present — no `claims`, no `stack`, no error prose — and is byte-unchanged by the stack commit, which touched only `debug_logging.go` and `debug_logging_test.go` (AC32 marker above).
+
+**Disclosure — four foreign/unrelated full-server suite failures.** `go test ./internal/server -count=1` exits 1 with exactly four failures, all outside slice 1's hermetic fixtures: `TestComposedSearchDenialWritesOneDenyPathAuditRecord` and `TestComposedSearchWritesAuditRow` both report `CSPRNG_RLS_TEST_DATABASE_URL is not set; cannot run ...` (no scratch venue wired here); `TestNewJourneyServiceSettleTargetsServiceStore` reports `status = "provisioning", want active` (another lane's in-progress journey-settle work); `TestMintReadsResolvedIDMembershipsDigest` reports `rpc error: code = Unauthenticated desc = invalid or expired token` (other lanes' in-progress authz call-site fixes, still uncommitted in the shared tree). **No clean full-suite baseline exists** because those foreign authz call-site fixes are uncommitted; the 17 named slice-1 fixtures are hermetic (observer logger, no DB/service/port/credential) and green independently of them.
+
+**Disclosure — shared-index interleave.** Amendment commit `d2e3e09c3` (`Refs: TKT-409`) swept two foreign paths into its index: `docs/sessions/2026-11-27.md` and `docs/tickets/TKT-404c-credential-capability-metadata-model.md`. Their owner re-landed the record under its own footer in `dc4e5f5e3` (`Refs: TKT-404c`), whose message discloses the sweep (`Pass-3 hunks were swept into concurrent commit d2e3e09c (Refs: TKT-409)`); no history was rewritten. This ticket does not adopt or re-stage those foreign paths.
+
+**Disclosure — AC23 RED by design.** Executed `git log --format='%s' --grep='Refs: TKT-409' --reverse`: first `debug-logging` subject at line 10; no `tenant-carrier` subject exists yet. AC23 stays unticked and fails closed until slice 2 lands.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -564,6 +620,7 @@ Executed verbatim on 2026-11-27 at HEAD `ab3e14658959adeb9b94fe21a957908ffdbf638
 | <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings, each with its evidence> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
+| 2026-11-27 | backend-dev | Slice 1 implementation — Core DEBUG tier and prod boot gate | 9388af08f + ffd5213b49 (both `Refs: TKT-409`, `debug-logging` subject); 17 named fixtures `--- PASS:`; gofmt/build/vet/staticcheck exit 0; AC10 `982<998`, AC12 `forbidden=0`, AC14 `REGRESSION=0`. Implementer evidence only — no grade; lead owns the code-review grade. |
 
 ## Files touched (TKT-409)
 
