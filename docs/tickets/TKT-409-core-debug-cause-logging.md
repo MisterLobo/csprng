@@ -1,0 +1,427 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: TKT-409 — Core DEBUG=1 raw-cause logging (slice 1) and join-ticket tenant carrier (slice 2)
+
+- **Type:** feature
+- **Priority:** P1
+- **Tags:** backend, security, dx
+- **Status:** draft
+- **Responsible agent:** backend-lead
+- **Agents (lifecycle):** project-manager (author/cutter); (pending) implementer; (pending) testing; (pending) QA; (pending) closer
+- **Created:** 2026-11-27
+- **Linked sessions:** `docs/sessions/2026-11-27.md` (Supervisor owns that section; this ticket-doc cut does not edit it)
+- **Depends on:** [TKT-129](TKT-129-rls-enforcement.md) (tenant resolution, still `in-progress`; named handoff for slice 2, see `## Scope` and `## Risks / open questions`)
+- **Depended on by:** none yet
+- **Consolidation (2026-11-27, by addition):** Per user ruling "one ticket, debug first", the debug cause-logging cut and the join-ticket tenant-carrier cut are ONE ticket. Slice 1 (DEBUG=1 redacted raw-cause logging with production FATAL) lands FIRST; slice 2 (tenant-carrier fix) lands after. The debug slice's original text and AC1–AC14 stay byte-intact; everything for slice 2 is appended by addition. No second ticket was cut, so there is no duplicate to close.
+
+## Goal
+
+**Slice 1 (lands first).** When Core runs with the existing `DEBUG=1` setting in a non-production environment, every refusal branch of `IssueSessionTicket` emits one DEBUG-level structured record carrying the raw underlying cause (the underlying `err.Error()`, the gRPC status code, and presence or match booleans), under a strict allowlist that never includes request material. When `DEBUG=1` in a production environment, Core refuses boot FATALLY with a non-empty reason and starts no listener or relay/consumer.
+
+**Slice 2 (lands second).** The observed 401 in `login → discovery → book+confirm → booking detail → Join → Join → POST /api/rtc/join-ticket` is fixed at its root: the gateway passes a **server-resolved, Core-authoritative tenant UUID** to Core as the mint request's second operand, so the mint succeeds for a legitimate caller, while an absent operand still refuses and a mismatch still denies. The carrier shape is a design decision deferred to the pre-flight/architect ruling under an explicit trust-boundary constraint (R10).
+
+Across both slices, the browser-visible 401 envelope, the BFF's cookie-to-bearer shape, the gateway's opaque bearer forwarding, and [ADR-022b](../adr/ADR-022b-join-ticket-mint-authority.md) stay byte-identical. Slice 1 makes the original 401 diagnosable; slice 2 removes its cause. This ticket does **not** itself implement [TKT-129](TKT-129-rls-enforcement.md)'s tenant resolver — that remains the named dependency and handoff.
+
+**Amendment (2026-11-27, by addition; user ruling "Yes — add redacted WARN").** In addition to the DEBUG-only raw-cause tier, the previously silent tenant absence or mismatch refusal branch at `apps/core/internal/server/auth_grpc_join_ticket.go:146-150` emits exactly one **structured, redacted WARN in all environments, dev AND prod**, immediately before `grpcAuthDenied` is returned. The WARN carries only a stable outcome code (`tenant_absent` or `tenant_mismatch`), `request_id` when present in metadata, and presence booleans (`tenant_metadata_present`, `tenant_match`) — never a bearer, cookie, raw JWT claim, tenant secret, participant id, or full error string. This WARN is the always-on production diagnosability path for the exact 401 that was undiagnosable when the branch carried only an audit row; raw `err.Error()` detail remains exclusively in the DEBUG slice (dev/test only). The existing audit `denied` event and OTel signals remain the other production observability channels, and no full audit record is duplicated into the WARN. The 401 envelope, gateway, BFF, and ADR-022b are unchanged. **The decision that `DEBUG=1` in production is FATAL at boot is unchanged** — R5 and AC8/AC9 stay byte-identical and this amendment adds no exception to it.
+
+## Requirements
+
+- **R1 — Reuse the `DEBUG=1` config seam; add no new env name and no `--debug` CLI flag.** `cfg.Debug` is the single gate, already read at `apps/core/internal/config/config.go:138` as `GetEnv("DEBUG", "") == "1"`. The new helper consumes that field only; it does not add a config field, an env constant, or a command-line flag. Supersedes: none.
+- **R2 — DEBUG-level only, nil-safe, and silent when disabled.** The helper emits at `Debug` level exclusively; it is a no-op when `cfg.Debug` is false or the package logger is nil. New refusal branches emit no Warn or Info record, in any environment. Supersedes: none.
+- **R3 — Mandatory redaction with a closed allowlist and denylist.** The allowlist is exactly: underlying `err.Error()` cause text, gRPC status code, the closed branch token, `tenant_metadata_present`, `tenant_match`, and `authz.TokenFingerprint` output. The denylist forbids raw bearer or JWT bytes, `Authorization` and `Cookie` header values, any raw JWT claim or claim map, tenant or signing secrets, raw subject/room/peer identifiers, and participant PII. `err.Error()` values passed to the helper must never embed request material. Supersedes: none.
+- **R4 — Raw-cause coverage at every `IssueSessionTicket` refusal branch.** The seven named branches in `## Implementation details` each emit one DEBUG record when enabled; the previously silent tenant absence or mismatch branch at `apps/core/internal/server/auth_grpc_join_ticket.go:146-150` additionally carries `tenant_metadata_present` and `tenant_match` booleans. No status, envelope, or refusal behavior changes. Supersedes: none.
+- **R5 — Fail-closed production boot.** When `cfg.Debug` is true and `isProductionEnvironment(cfg.Env)` is true, Core refuses boot through a FATAL path with a non-empty reason before any HTTP or gRPC listener, relay, or consumer starts. The check is global (not inside the live-session trigger) and mirrors the TKT-408 precedent. Supersedes: none.
+- **R6 — Byte-identity of wire and external artifacts.** The 401 envelope `{code:'invalid_or_expired', message:'Authentication failed'}` at the BFF, Core's generic `grpcAuthDenied` (`apps/core/internal/server/auth_grpc.go:115`), the gateway, and ADR-022b are unchanged; no new wire field, no new status class, no browser header forwarding, no return to direct browser-to-gateway calls. Supersedes: none.
+- **R7 — Hermetic proof with negative cases.** Every named fixture runs with no database, service, port-forward, credential, or venue, using the in-package `*zap.Logger` observer seam. Cases include debug-on, debug-off, redaction under adversarial token and claims input, nil logger in dev, raw-cause coverage, production FATAL with no service start, and envelope byte-identity. Supersedes: none.
+- **R8 — Toolchain clean and full A-floor code review.** `cd apps/core && go build ./... && go vet ./...` exit 0; the read-only doc-integrity gate reports `REGRESSION=0`; a non-author team lead grades the delivered code on the seven criteria with `A` as the minimum pass bar and files the grade with per-criterion evidence in `## Audit`. Supersedes: none.
+- **R9 — No substrate or infra change.** No schema, Bun model, migration, SQL, `.proto`, generated stub, config field, env name, gateway, web, or service restart; no live venue is touched. Supersedes: none.
+- **R10 — Trust-boundary decision is a hard pre-flight gate for slice 2.** A browser-supplied `Host` or slug is spoofable unless overwritten by a trusted proxy; the carrier shape (trusted-proxy-overwritten Host, an internal slug header, or another trust-bounded seam) MUST be ruled on by pre-flight/architect and recorded as a dated decision-log row before any slice-2 implementation commit. The chosen carrier may carry only a source from which the **gateway** resolves a tenant via Core; it never carries a tenant UUID chosen by the caller. Supersedes: none.
+- **R11 — Gateway never synthesizes, caches, or guesses a tenant.** The request tenant UUID must stay server-resolved by the gateway via Core from a slug ([TKT-207x](TKT-207x-gateway-mint-route.md):38 and :66; [ADR-022b](../adr/ADR-022b-join-ticket-mint-authority.md):85). `tenantMetadataFor` omits `x-tenant-id` when unresolved (`apps/gateway/src/tenant-context.middleware.ts:78-85`), and an absent operand refuses the mint. Supersedes: none.
+- **R12 — Caller-supplied `x-tenant-id` is ignored and overwritten.** A UUID sent by the caller in a tenant header is never forwarded or used as the mint operand ([TKT-331c](TKT-331c-gateway-forced-tenancy-rename.md):70); the resolved value wins and a caller-only value produces no carrier at all. Supersedes: none.
+- **R13 — Two independently sourced operands are mandatory.** The credential's tenant comes from validated Core JWT claims and the request's tenant comes from server-side resolution; the request operand is never derived from bearer claims ([ADR-022b](../adr/ADR-022b-join-ticket-mint-authority.md):83-87). Absent refuses, mismatch denies, match mints — the comparison at `auth_grpc_join_ticket.go:146-150` stays as-is. Supersedes: none.
+- **R14 — No 401 envelope change, no cookie forwarding, no direct browser-to-gateway reversion.** The BFF keeps its cookie-to-bearer shape and relays only status and body; it never forwards browser `Cookie` or `Authorization` and never becomes a direct browser-to-gateway call (which would reintroduce TKT-400's hard-refresh defect). Supersedes: none.
+- **R15 — No credential or claim becomes tenant material in logs or metadata.** No bearer, cookie, or JWT claim value is logged, forwarded as a tenant carrier, or persisted by either slice. The separate uncommitted `console.log('token:', token)` at `apps/web/src/app/api/rtc/join-ticket/route.ts:138` is explicitly OUT of scope (see `## Risks / open questions`). Supersedes: none.
+- **R16 — Implementation order is load-bearing.** Slice 1 (DEBUG=1 redacted raw-cause logging with production fail-closed) lands FIRST in its own logical commit or commits under `Refs: TKT-409`; slice 2 (tenant-carrier fix) lands only after, in separate logical commit or commits under the same footer. One slice never carries the other's files or reverts the other's bars. Supersedes: none.
+- **R17 — Redacted WARN is emitted in all environments at the silent tenant branch.** At `apps/core/internal/server/auth_grpc_join_ticket.go:146-150`, immediately before each `return nil, grpcAuthDenied` on the tenant absence or mismatch path, exactly one structured WARN is emitted in dev AND prod through the existing `authLogWarn` (`handlers.go:268-272`) — no new wrapper, logger, env name, or config field. Its only fields are a stable outcome code (`tenant_absent` or `tenant_mismatch`), `request_id` when present in call metadata, and the presence booleans `tenant_metadata_present` / `tenant_match`. This rule supersedes R2's sentence "New refusal branches emit no Warn or Info record, in any environment" **solely** for this one branch; R2 stays byte-identical and governs every other new branch. Supersedes: none.
+- **R18 — WARN redaction is absolute.** The WARN never contains a bearer or cookie value, a raw JWT claim or claim map, a tenant or signing secret, a participant id or PII, or a full `err.Error()` string. Raw underlying error detail stays exclusively in the DEBUG slice (dev/test only). Supersedes: none.
+- **R19 — Production observability posture is otherwise unchanged.** `DEBUG=1` in production remains FATAL at boot with no partial service start (R5, AC8, AC9 — unchanged and not excepted by this amendment). The existing audit `denied` event and OTel signals stay the other production observability channels; no full audit record is duplicated into the WARN. The 401 envelope, gateway, BFF, and ADR-022b are byte-identical. Supersedes: none.
+
+## Background / context
+
+All line citations below were read-only verified at cut HEAD `ea1158fb4e75db49d8d34b45f9272f523a44ca74`.
+
+**The investigation gap (slice 1 motivation).** In the flow `login → discovery → book+confirm → booking detail → Join → Join → POST /api/rtc/join-ticket`, the browser BFF at `apps/web/src/app/api/rtc/join-ticket/route.ts:137,157-165` converts the HttpOnly cookie to a bearer and forwards only `Authorization`, `Content-Type`, and `Origin`; it has no tenant carrier and relays the upstream error envelope verbatim at `:177-184` (dropping any upstream `request_id`). Two 401 sources are byte-indistinguishable to the browser: the gateway `AuthMiddleware` generic denial (`apps/gateway/src/auth/auth.service.ts:128-129`, `invalid_or_expired` / "Authentication failed") and Core's tenant-denial branch. The silent branch at `apps/core/internal/server/auth_grpc_join_ticket.go:146-150` calls only `a.joinTicketAudit(ctx, "denied", ...)` at `:148` and returns `grpcAuthDenied` at `:149` — no warn log. Core's generic denial is `status.Error(codes.Unauthenticated, "invalid or expired token")` at `apps/core/internal/server/auth_grpc.go:115`. The roles branch at `:135-138` is also silent.
+
+**The root cause (slice 2 motivation).** Gateway subdomain extraction reads ONLY `req.headers.host` (`apps/gateway/src/subdomain.middleware.ts:19`); there is no `x-tenant-id` or `x-tenant-slug` fallback anywhere in gateway source. `tenantMetadataFor` returns `{}` when the tenant UUID is unresolved (`apps/gateway/src/tenant-context.middleware.ts:78-85`). Core refuses the mint when the request tenant operand is absent or mismatched (`auth_grpc_join_ticket.go:146-150`), the gateway maps that to HTTP 401, and the BFF relays it verbatim (`route.ts:183`). Login, discovery, book, confirm, and booking detail succeed because they have no **second** tenant operand — Core resolves the tenant from JWT claims on those paths. [TKT-207x](TKT-207x-gateway-mint-route.md):176 records "Absent `x-tenant-id` fails every mint until [TKT-129](TKT-129-rls-enforcement.md) lands"; [ADR-022b](../adr/ADR-022b-join-ticket-mint-authority.md):87 names the resolution as a build dependency; TKT-129 is **still `in-progress` with unchecked ACs**. `TenantContextMiddleware` is imported at `apps/gateway/src/main.ts:10` and constructed at `:96` with a resolver, but `apps/gateway/src/tenant-context.middleware.ts` is **untracked** at HEAD — a clean HEAD gateway build would fail on that import. Any slice-2 gateway work must coordinate file ownership with the lane that created it; never adopt or stage that foreign file.
+
+**Existing seams reused, not reinvented.** `cfg.Debug` at `config.go:138`; dev `.env` has `DEBUG=1` (`apps/core/.env:8`) and the example has `DEBUG=0` (`apps/core/env.example:8`). Logger initialization reads `DEBUG` directly in `initLogger` (`server.go:450-461`, gate at `:452`) and again in `RunWithDeps` (`:963-971`). `log.Debug` is used once today (`server.go:2304`). There is `authLogWarn` at `handlers.go:268-272` but no `authLogDebug`. The production discriminator is `isProductionEnvironment` at `availability_wiring.go:151-157`. On the mint path, `metadataFor` (`apps/gateway/src/auth/backends.ts`) forwards the bearer opaquely and `tenantMetadataFor` (`tenant-context.middleware.ts:78-85`) is the only tenant-carrier builder, first used on the mint call per TKT-207x:67.
+
+**User rulings (2026-11-27, verbatim and binding).**
+
+1. **"Reuse DEBUG=1 env"** — do NOT add a new `--debug` CLI flag; consume the existing `cfg.Debug` seam only.
+2. **"Fail closed if enabled in prod"** — `DEBUG=1` in production must be FATAL at boot (refuse to serve), matching the [TKT-408](TKT-408-dev-live-session-relay-venue.md) dev-flag precedent.
+3. **"One ticket, debug first"** — the two cuts are ONE ticket, with the DEBUG=1 cause-logging slice landing before the tenant-carrier fix.
+
+**Scope boundary with neighboring tickets.** [TKT-401](TKT-401-core-path-logging.md) defined the reason-code/cause-class vocabulary for Core's critical paths; this ticket adds a debug-only raw-cause tier for the join-ticket surface and does not edit that ticket's files. TKT-207x owns the gateway mint route and its backend method; this ticket changes only the tenant operand source feeding `tenantMetadataFor`, not the route body, Origin allowlist, or opaque bearer forwarding. [TKT-129](TKT-129-rls-enforcement.md) owns tenant resolution; this ticket consumes the seam and records the handoff, never invents a resolver. [migration-policy §0](../architecture/migration-policy.md#0-scope) is out of scope: no schema, model, migration, seed, or stored-shape change is made, so the Go-first chain does not bind.
+
+## Scope
+
+- In scope:
+  - Slice 1: new `apps/core/internal/server/debug_logging.go` (nil-safe DEBUG-gated `authLogDebug`, closed field allowlist/denylist, `authz.TokenFingerprint` identity rule, pure `debugBootRefusalReason`, injectable fatal seam); DEBUG records at the seven named branches of `auth_grpc_join_ticket.go`; the global boot gate in `RunWithDeps` after logger init before its first production gate; new `debug_logging_test.go` with the nine named hermetic fixtures (AC2–AC9, AC11).
+  - Slice 2: the tenant-carrier wiring that supplies a server-resolved tenant UUID to the mint call, under the trust-boundary carrier shape ruled in pre-flight; named hermetic gateway fixtures for the six behaviors in AC16–AC21; the unchanged two-operand comparison is pinned by AC24.
+  - This ticket file and the single `docs/tickets/README.md` index row.
+- Out of scope / non-goals:
+  - TKT-129's resolver implementation and any new config key for forced tenancy; the gateway resolver file is a foreign untracked artifact, not this ticket's to adopt or stage.
+  - A new env name, config field, `--debug` CLI flag, warn/info logging from the new branches, or production DEBUG logging.
+  - **By addition (2026-11-27) — scope correction:** the phrase "warn/info logging from the new branches" in the bullet above is LANDED HISTORY and is SUPERSEDED **only** for the single redacted WARN at `auth_grpc_join_ticket.go:146-150` authorized by R17–R19. Every other new branch stays silent at Warn and Info, and production DEBUG logging stays forbidden. No part of R5, AC8, or AC9 is superseded by this correction.
+  - The 401 response envelope, Core's `grpcAuthDenied`, the BFF's cookie-to-bearer shape, the browser-to-gateway transport, and ADR-022b — all byte-identical.
+  - Caller-supplied tenant material as an operand, bearer-derived request tenancy, cookie forwarding upstream, and any synthesized or cached tenant.
+  - The uncommitted `console.log('token:', token)` at `apps/web/src/app/api/rtc/join-ticket/route.ts:138` — a separate bearer-log leak, disclosed in `## Risks / open questions`, owned by a different narrow fix and not changed here.
+  - TKT-401's reason-code/cause-class table and files, `booking_failure_log.go`, and the live-session trigger's boot gates.
+  - Schema, Bun models, migrations, `.proto`, generated stubs, identities, secrets custody, service restarts, and live venues.
+- Interface boundaries (what this ticket owns vs. what its dependencies own):
+  - `cfg.Debug` (`config.go:138`) — **read-only consumed** by slice 1; the config loader and env names are untouched.
+  - `log *zap.Logger` (`server.go:72`), `authLogWarn` (`handlers.go:268-272`) — **read-only consumed**: slice 1 adds a sibling `authLogDebug` in a new file and never edits `handlers.go`.
+  - `authz.TokenFingerprint` and `grpcAuthDenied` (`auth_grpc.go:115`) — **read-only consumed**; only fingerprint output is logged; the generic denial value is unchanged.
+  - `isProductionEnvironment` (`availability_wiring.go:151-157`) — **read-only consumed** for the global gate; no other production discriminator is invented.
+  - Composition root (`Run` at `server.go:411`, `RunWithDeps` at `:952`) — **this ticket's half is the new gate only**; registration order and existing production gates are untouched.
+  - `tenantMetadataFor` (`apps/gateway/src/tenant-context.middleware.ts:78-85`) — **read-only consumed** by slice 2: this ticket supplies the resolved request that makes it return a UUID; its UUID guard and owner lane are unchanged, and the untracked file is never staged here.
+  - Gateway mint route and `CoreAuthGrpcBackend` (TKT-207x) — **read-only consumed**: route shape, Origin allowlist, opaque `metadataFor` bearer forwarding, and request/response bodies are unchanged; slice 2 touches only the tenant operand source.
+  - Core two-operand comparison (`auth_grpc_join_ticket.go:146-150`) — **read-only consumed**: slice 2 makes the request operand resolvable; it does not weaken absent-refuse or mismatch-deny.
+  - BFF relay (`route.ts:137,157-165,177-184`) — **read-only consumed**: cookie-to-bearer shape and generic envelope stay byte-identical; no browser header is forwarded.
+  - TKT-129 resolver / `TENANT_RESOLVER` — **named dependency and handoff**: owned by the in-progress TKT-129; this ticket records the dependency and stops if the seam is unavailable rather than synthesizing a tenant.
+
+## Implementation details
+
+### Slice 1 — DEBUG=1 redacted raw-cause logging (lands first)
+
+- **Helper seam (new file `apps/core/internal/server/debug_logging.go`).** Define `authLogDebug(msg string, fields ...zap.Field)` beside the existing warn helper's pattern: it is a no-op unless the DEBUG gate is enabled and `log != nil`, then calls `log.Debug(msg, fields...)`. Define one package-level `debugLoggingEnabled bool` set exactly once at boot from `cfg.Debug` through `configureDebugLogging(cfg)`, before any listener or relay starts; never mutate it afterwards. Tests mutate it only through a `debug_logging_test.go`-local setter. Define `debugBootRefusalReason(cfg *config.Config) string` returning a distinct non-empty reason when `cfg.Debug && isProductionEnvironment(cfg.Env)`, and empty otherwise. Define `var debugBootFatal = func(msg string, fields ...zap.Field) { log.Fatal(msg, fields...) }` as the fatal seam; production uses the default, tests replace it with a recorder.
+- **Exact allowlist (field names pinned).** `branch` (one closed token: `token_denied`, `issuer_untrusted`, `roles_invalid`, `tenant_absent`, `tenant_mismatch`, `secret_missing`, `mint_failed`), `cause` (the underlying `err.Error()` string, only where an error exists), `grpc_code` (gRPC code string where an error exists), `tenant_metadata_present` (bool), `tenant_match` (bool), and `fingerprint` (only `authz.TokenFingerprint(raw)` output). No other field name is emitted by the new helper.
+- **Exact denylist (asserted by the redaction fixture).** Raw bearer or JWT bytes; `Authorization`, `Cookie`, or `Origin` header values; any raw JWT claim value or claim map; `CSPRNG_JOIN_TICKET_SECRET`, `CSPRNG_JWT_SECRET`, or any secret value; raw `claims.Subject`; raw room or peer IDs; email, display name, UUID, or other participant PII. The `cause` value must be the underlying error only — the implementer must not format request material into an error that reaches this helper.
+- **Branch pins (`apps/core/internal/server/auth_grpc_join_ticket.go`).** `token_denied` at `:113-118`; `issuer_untrusted` at `:119-122`; `roles_invalid` at `:135-138`; **`tenant_absent` / `tenant_mismatch` at `:146-150`** (carry `tenant_metadata_present` and `tenant_match` computed from `joinTicketTenantFromMetadata(ctx)` and `claims.TenantID`); `secret_missing` at `:153-158`; `mint_failed` at `:171-175`. Each emits exactly one DEBUG record. Existing `authLogWarn` calls stay byte-identical.
+- **Boot gate seam (pin at cut; exact insertion line to be re-verified in pre-flight).** In `RunWithDeps` (`server.go:952`), wire `configureDebugLogging(cfg)` and the `debugBootRefusalReason` gate immediately after `:972` (`defer log.Sync()`) and **before** the first existing production gate `validateAvailabilityCursorForBoot` at `:984-988`: if the reason is non-empty, call `debugBootFatal("server: refusing production boot with DEBUG=1", zap.String("reason", reason))` so no listener, relay, or consumer starts. `Run` (`:411-437`) delegates at `:437`, so it is covered. **Disclosure:** `initLogger` (`:450-461`) and `RunWithDeps` (`:963-971`) read `DEBUG` via `os.Getenv` directly rather than `cfg.Debug`; pre-flight must verify that no production path reaches serving with a production `cfg.Env` and `cfg.Debug == true` without the new gate, and confirm the insertion line at review HEAD (line numbers are cut-time pins, not immutable).
+- **Hermetic named fixtures (`apps/core/internal/server/debug_logging_test.go`).** Use `observer.New(zap.DebugLevel)` + `log = zap.New(core)` (pattern at `booking_log_identity_test.go:70-72`). Top-level tests, no `t.Run`, exact names: `TestAuthLogDebugEmitsWhenEnabled` (AC2), `TestAuthLogDebugSilentWhenDisabled` (AC3), `TestAuthLogDebugNilLoggerIsNoopInDev` (AC4), `TestJoinTicketTenantBranchLogsRawCauseInDebug` (AC5), `TestJoinTicketDebugLogsRedactSecretsAndPII` (AC6), `TestJoinTicketOtherRefusalBranchesLogRawCauseInDebug` (AC7), `TestDebugBootRefusalReasonProdDebugFailsClosed` (AC8), `TestDebugBootGateRefusesBeforeServiceStart` (AC9), `TestJoinTicketDenialEnvelopeUnchanged` (AC11). The redaction fixture emits a `t.Log` line naming the allowlist fields it scanned.
+- **Redacted always-on WARN seam (by addition, 2026-11-27).** At `auth_grpc_join_ticket.go:146-150`, on both the `requestTenant == ""` / `claims.TenantID == ""` absence path and the `requestTenant != claims.TenantID` mismatch path, emit exactly one WARN immediately before `return nil, grpcAuthDenied`, using the existing nil-safe `authLogWarn` (`handlers.go:268-272`). No new helper, wrapper, logger, env name, config field, or fatal-path change is introduced. The existing `authLogWarn` calls at `:115`, `:120`, `:155`, and `:173` stay byte-identical, and the `joinTicketAudit(ctx, "denied", ...)` row at `:148` stays byte-identical; the WARN is an additional one-line structured signal, not a duplicated audit record.
+- **WARN field contract (pinned, closed).** Allowed fields are exactly: `outcome` (the stable token `tenant_absent` or `tenant_mismatch`), `request_id` (only when present in call metadata, otherwise omitted), `tenant_metadata_present` (bool), and `tenant_match` (bool). No `cause`, no `err.Error()`, no `grpc_code` prose, no `fingerprint`, no subject, no room or peer id, no header value, no claim value, and no secret appears in the WARN. The WARN is emitted regardless of `cfg.Debug`; the DEBUG record at the same branch remains gated and is the only carrier of raw error detail.
+- **Three additional named hermetic WARN fixtures (by addition).** In `debug_logging_test.go`, add top-level tests with no `t.Run`: `TestJoinTicketTenantDenialLogsRedactedWarn` (AC25 — one WARN, `outcome=tenant_absent` or `tenant_mismatch` plus both booleans, captured and emitted via `t.Log`), `TestJoinTicketTenantDenialWarnHasNoSecrets` (AC26 — adversarial bearer, claim map, and participant id sentinels drive the same branch; assert none appears in the captured WARN), and `TestJoinTicketTenantDenialWarnInProductionMode` (AC27 — production discriminator on, WARN still emitted, while the unchanged DEBUG=1 production gate still fails closed at boot). Each fixture emits a distinctive completion marker (`WARN_CONTRACT_OK`, `WARN_REDACTION_OK`, `WARN_PROD_OK`) via `t.Log` so its AC bar has a positive literal guard beyond the `--- PASS:` line. These three bars are ADDITIONAL: they supersede no existing AC, and AC1–AC24 stay byte-identical.
+
+### Slice 2 — tenant-carrier fix (lands second)
+
+- **Carrier decision first.** Pre-flight/architect records one dated decision-log row carrying the distinctive inline marker `TRUST-BOUNDARY-PIN`, naming the chosen carrier shape, how a trusted proxy overwrites any browser-supplied `Host` or slug, and the exact seam that makes the value non-spoofable. No slice-2 code is written before that row exists (AC15). The carrier may carry only a source for server-side resolution; it never carries a caller-chosen tenant UUID.
+- **Tenant operand seam.** The gateway resolves the slug to a tenant UUID via Core (TKT-129's resolver seam, consumed as-is) and passes the resolved request state to `tenantMetadataFor` (`tenant-context.middleware.ts:78-85`), which is the only place `x-tenant-id` is built. The mint backend merges `metadataFor(ctx)` with `tenantMetadataFor(req)` exactly as pinned at TKT-207x:67; no second metadata source is added. A missing resolver yields `{}`, therefore no carrier, therefore Core's absent-operand refusal — never a default, cached, or guessed UUID.
+- **Caller value handling.** Any caller-supplied `x-tenant-id` is dropped before metadata assembly and overwritten only by the resolved value; a caller-only value produces no carrier at all ([TKT-331c](TKT-331c-gateway-forced-tenancy-rename.md):70). The bearer is forwarded opaquely through `metadataFor` and is never parsed into the request tenant.
+- **Comparison stays fail-closed.** `auth_grpc_join_ticket.go:146-150` keeps the two-operand comparison unchanged: match mints, mismatch denies, absent refuses. No claim-derived fallback, no room-derived tenant, no empty-string match.
+- **Hermetic named gateway fixtures.** New spec `apps/gateway/src/auth/join-ticket-tenant.spec.ts` with exactly six named cases, driven by an injected fake resolver and a fake Core mint backend (no HTTP server, no gRPC channel, no DB, no Env): `resolvable tenant slug yields Core resolved x tenant id on the mint call` (AC16), `absent tenant carrier fails closed with no x tenant id and no mint` (AC17), `caller supplied x tenant id is overwritten and never forwarded` (AC18), `slug resolving to a different tenant than the bearer claim is denied` (AC19), `no bearer or cookie is logged or forwarded as tenant material` (AC20), and `browser visible 401 envelope is unchanged` (AC21). Every case uses the existing generic gateway error envelope; no new status or field.
+- **No substrate change.** No new env name, config key, proto field, generated stub, cookie attribute, or browser-visible field; the BFF's `Authorization` attach and status-plus-body relay stay byte-identical.
+
+### Shared execution rules (both slices)
+
+- **AC shell form (binds every test AC).** No bare `go test | grep -q` or bare `nx test | grep -q` under `pipefail`; each bar captures output before grepping:
+  ```
+  out=$(go test ./internal/server -run '^NAME$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- '--- PASS: NAME' && echo OK
+  ```
+  For gateway Jest bars, capture with `--verbose` and guard on `Test Suites: 1 passed, 1 total`, `Tests: 1 passed, 1 total`, and the exact case name. `grep -Fq` is an unanchored substring match, so Go's `(0.00s)` suffix cannot make a bar red by construction. A missing, renamed, or skipped fixture yields no positive needle and fails closed.
+- **Commit order (R16).** Slice 1 lands first with a commit subject containing `debug-logging`; slice 2 lands after with a commit subject containing `tenant-carrier`; both carry `Refs: TKT-409` in the body. No slice sweeps the other's files.
+
+## Prerequisites
+
+No live infrastructure is required or authorized. Cut-time baseline: `node scripts/gate-doc-integrity.mjs --quiet` exits 0 with `REGRESSION=0`; `node scripts/gate-ticket-uniqueness.mjs` is PASS with 0 duplicates; `GetEnv("DEBUG"` occurs exactly once in `config.go`; the prescribed capture-then-grep shell pattern exits 0 on a synthesized `--- PASS:` line; `apps/gateway/src/tenant-context.middleware.ts` is untracked and imported at `apps/gateway/src/main.ts:10`. **Stop lines:** (1) if pre-flight finds the boot-gate seam at `server.go:972-984` cannot carry the global check without touching a foreign production gate, record the conflict and stop; (2) if the `TRUST-BOUNDARY-PIN` ruling has not landed, slice 2 does not start; (3) if the untracked tenant-context file's owner cannot be identified, record the missing seam and stop — never stage a foreign file, never point at a shared venue, never synthesize a tenant.
+
+## Plan
+
+1. Implementer (after explicit dispatch, and after AC15's trust-boundary pin): land **slice 1** first — `debug_logging.go`, the global gate in `RunWithDeps`, the seven DEBUG records, and the nine hermetic fixtures — in one or more logical commits with `debug-logging` in the subject and `Refs: TKT-409` in the body.
+2. Implementer: land **slice 2** after slice 1 — the tenant-carrier wiring and the six named gateway fixtures — in separate logical commits with `tenant-carrier` in the subject and the same footer. Consume TKT-129's resolver seam as a named handoff; do not stage the untracked middleware file.
+3. Implementer: run AC1–AC12 and AC15–AC24 locally, paste outputs into `## Verification`. Testing agent: run the scoped Core and gateway suites with coverage and paste outputs. QA agent: run `go build ./...` and `go vet ./...` for Core and the scoped TS gates for gateway.
+4. QA gate (owner: testing + QA agents + team lead): with both suites green and static clean, have `backend-lead` perform the QA-stage code review — seven criteria, `A` floor, grade plus per-criterion findings recorded in `## Audit`. Full review is mandatory: the change touches auth, secrets-adjacent code, a production boot gate, and tenant isolation. `devops-qa` then runs the read-only `node scripts/gate-doc-integrity.mjs` as the FINAL gate.
+5. Lead close-out (owner: `backend-lead`): verify 100% ACs ticked with pasted evidence, all commits landed under `Refs: TKT-409` in slice order, QA and the `A`/`A+` code-review row cited from `## Audit`; record the close verdict and full commit SHAs in `## Audit` and flip `Status` in the same commit.
+
+## Decision log (reasoning required)
+
+The responsible agent must record every material decision here WITH its reasoning. Rows are append-only: new dated rows supersede, never rewrite existing rows.
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-27 | Cut a standalone `feature` ticket at `draft`, P2, tags `backend, security, dx`, with one lane and mechanically executable AC bars for the DEBUG cause-logging work. | The deliverable is new capability (a DEBUG-gated raw-cause helper plus a production fail-closed gate), not a defect fix: no product path returned a wrong answer and no data was at risk at that cut. P2 placed it with the TKT-401 observability work; priority orders selection only and never overrides an AC or gate. This row is LANDED HISTORY for the debug slice and is SUPERSEDED on scope and priority by the consolidation row below, not rewritten. | `bugfix` (would invite the ≤5-line review exemption on an auth-adjacent production boot change); `research` (the research content is seam verification in pre-flight, not the deliverable); an ADR (no architecture decision is made — DEBUG reuse and prod FATAL are user rulings, and ADR-022b stays byte-identical). |
+| 2026-11-27 | Record the user's verbatim rulings: "Reuse DEBUG=1 env" and "Fail closed if enabled in prod". | `cfg.Debug` already exists at `config.go:138` and `initLogger` / `RunWithDeps` already branch on `DEBUG=1` at `server.go:452` and `:963`; adding a second env name or a `--debug` flag would duplicate one setting and create a second production footgun. TKT-408 established that an explicit dev opt-in must be FATAL in production, never warn-and-skip, so DEBUG=1 in prod must refuse boot before any service starts. | New `--debug` CLI flag (rejected: second control surface, user ruled it out); a new env name such as `CSPRNG_DEBUG_CAUSE_LOGS` (rejected: duplicate configuration and a new prod misconfiguration path); DEBUG allowed in prod (rejected: raw causes would reach production logs and violate R3); warn-and-skip in prod (rejected: TKT-408 precedent, silent fail-open). |
+| 2026-11-27 | Log a closed allowlist of cause, gRPC code, branch token, presence booleans, and `authz.TokenFingerprint` output; never raw bearer, header, claim, secret, identifier, or PII. | The motivation is to discriminate a Core tenant denial from a gateway AuthMiddleware denial, which needs only the failing predicate and its underlying error — not request material. TKT-401's R3 and the house rule against secrets in logs forbid raw credential and PII fields; the BFF's byte-identical relay means the diagnostic value must come from Core's side. | Log `err.Error()` plus the full token or claims (rejected: bearer and claim leakage); log `claims.Subject` as identity (rejected: participant PII; fingerprint is the established primitive); log at Warn/Info in prod (rejected: R2 and the user's DEBUG-only framing); put the raw cause in the 401 body (rejected: R6 wire byte-identity and an existence oracle). |
+| 2026-11-27 | Leave the tenant operand, gateway, BFF, and ADR-022b untouched while scoping slice 1. | The silent branch makes the cause undiagnosable, but the cause itself is the absent `x-tenant-id` recorded at `auth_grpc_join_ticket.go:11-13` and TKT-207x:176; slice 1 only makes it visible. Cross-cutting a tenant fix into a logging slice would mix owners and turn a diagnosability change into an authz change. | Fix tenant resolution in slice 1 (rejected: TKT-129 owns it and is still in-progress; slice 2 owns the carrier); change the 401 envelope to carry a cause (rejected: R6 and no-surprise); revert to direct browser-to-gateway calls (rejected: reintroduces TKT-400's hard-refresh defect). |
+| 2026-11-27 | This slice is ticket docs only: no code, no AC ticks, no status flip beyond `draft`, no session-log edit, no dispatch, no push. | The brief scopes the slice to the new ticket and its README row; session-log coverage is the Supervisor's call per the standing coverage ruling. Staging is by explicit pathspec because many other lanes have uncommitted work in this shared tree. | Appending a session section here (rejected: outside the ticket-docs slice; flagged as a coverage follow-up for the Supervisor); `git add -A` or `git add .` (rejected: sweeps other lanes' work); `git push` (rejected: unconditional hard rule). |
+| 2026-11-27 | **Consolidation per user ruling "one ticket, debug first":** the debug cause-logging cut and the tenant-carrier cut are ONE ticket, TKT-409. All AC1–AC14 debug bars stay byte-identical; slice 2 is appended by addition. Priority moves P2 to P1 because the combined ticket now owns a live-path correctness defect (the Join 401). Status stays `draft`. | The user explicitly chose one ticket over two, with the debug slice landing first so the 401 becomes diagnosable before its cause is changed. Keeping the first ID avoids a second file and a second README row; by-addition preserves already-cut evidence. P1 matches the README band "live-path correctness defect" for a caller-visible 401 on a real journey, while P2 described the observability-only original cut. No second ticket was ever cut, so no duplicate exists to close. | Two independent tickets (rejected by the user's consolidation ruling: split ownership of one flow and force an artificial ordering across lanes); implement the root-cause fix first (rejected by "debug first" — diagnosability must land before the behavior change); create and then close a second TKT-410 duplicate (rejected: no such ticket was cut, and fabricating one would add a false closure record); silently drop any debug bar (rejected: "do not silently drop any bar"). |
+| 2026-11-27 | Record the trust-boundary constraint for slice 2 and defer the carrier shape to a pre-flight/architect ruling gated by AC15. | `apps/gateway/src/subdomain.middleware.ts:19` derives the slug from the client's `Host`; ADR-022b:85 concedes the slug is client-chosen and the UUID is server-resolved. A browser-supplied Host or slug is spoofable unless a trusted proxy overwrites it, so picking a wire carrier at cut would invent a security decision. The distinctive `TRUST-BOUNDARY-PIN` marker in a dated decision row is absent at cut and cannot be matched by the AC prose, so the gate is fail-closed and non-vacuous. | Pin a specific header or overwrite rule now (rejected: architecture decision belongs to pre-flight/architect and would be invented); accept the browser Host as authoritative (rejected: spoofable trust boundary); carry a caller-supplied tenant UUID (rejected: TKT-207x:38/:66 and TKT-331c:70 forbid synthesis and caller values). |
+| 2026-11-27 | Derive the request tenant ONLY from server-side resolution; never from bearer claims, and keep the absent-operand refusal byte-identical. | ADR-022b:83-87 requires two independently sourced operands — verified claims and a server-resolved request tenant — because a claim-derived request operand would make the comparison a tautology. TKT-207x:66 pins resolved-or-empty, never synthesized; Core's `auth_grpc_join_ticket.go:146-150` already refuses absent and mismatched operands, so slice 2 only makes the operand resolvable. | Read the tenant from `claims.TenantID` on the request side (rejected: tautology, violates ADR-022b:83-87); default to a platform tenant when unresolved (rejected: fail-open and cross-tenant risk); change Core's comparison to accept absent (rejected: destroys the fail-closed invariant). |
+| 2026-11-27 | Record TKT-129 as a dependency and named handoff; do not adopt or stage the untracked `tenant-context.middleware.ts`. | TKT-129 is still `in-progress` with unchecked ACs and owns the `TENANT_RESOLVER` wiring; ADR-022b:87 names it as the build dependency. `main.ts:10` imports the middleware and `:96` constructs it, but the file is untracked, so a clean HEAD build fails. Adopting a foreign untracked file in this slice would violate commit ownership and stage another lane's work. | Implement a resolver locally (rejected: TKT-129 owns it and a local guess would be server-synthesis); stage the untracked file (rejected: foreign scope and a shared-tree interleave); leave the dependency unrecorded (rejected: no-surprise principle). |
+| 2026-11-27 | Keep the bearer-log leak at `route.ts:138` OUT of scope. | The uncommitted `console.log('token:', token)` writes the raw session bearer to server logs but does not cause the 401. Folding it into this ticket would widen a narrow security fix into two unrelated slices and mix owners; it is recorded as a disclosed residual for a separate fix. | Fix it here (rejected: out of scope by R14/R15 and the slice boundary); ignore it silently (rejected: no-surprise principle); let it block slice 2 (rejected: it is not on the causal path). |
+| 2026-11-27 | By addition, user ruling "Yes — add redacted WARN": add an always-on structured redacted WARN at the tenant absence or mismatch branch, in dev AND prod, while every DEBUG=1 production FATAL decision stays byte-identical. | The exact 401 in the live flow was undiagnosable in production because `auth_grpc_join_ticket.go:146-150` carried only an audit `denied` row and no log; audit is a record, not an on-path diagnostic. A structured WARN with a stable outcome code, `request_id` when present, and presence booleans is the safe always-on channel: it discriminates a Core tenant denial from a gateway AuthMiddleware denial without exposing a bearer, cookie, claim, secret, participant id, or raw error prose. Raw `err.Error()` detail stays dev-only because it can embed request material, and R5 plus AC8/AC9 keep `DEBUG=1` in production FATAL. The existing audit event and OTel signals remain the other prod observability channels; no full audit record is copied into the WARN. The three new named tests are additional bars and supersede nothing. | Enable DEBUG in prod for diagnosability (rejected: R5 and AC8/AC9 are unchanged and raw causes must never reach prod logs); log raw `err.Error()` at WARN (rejected: R18 — full error strings can embed tokens or claims); rely on the audit row alone (rejected: it was the original blind spot and is not an on-path diagnostic); change the 401 envelope to carry a cause (rejected: R6/R19 byte-identity and an existence oracle); add a new env or wrapper for the WARN (rejected: R17 reuses `authLogWarn` and adds no config surface); fold the WARN into an existing AC (rejected: by-addition rule and 100% single-outcome bars). |
+
+## Acceptance criteria
+
+AC1–AC14 are the debug slice (preserved byte-identically from the original cut); AC15–AC24 are the tenant-carrier slice. Each test bar is single-outcome with a positive literal guard. Shell blocks capture output before grepping — no bare `go test | grep -q` or `nx test | grep -q` under pipefail.
+
+- [ ] **AC1 — The DEBUG=1 config seam is reused by the new helper (R1).** Pass bar:
+  ```
+  grep -qF 'GetEnv("DEBUG"' apps/core/internal/config/config.go
+  test -f apps/core/internal/server/debug_logging.go
+  grep -qF 'cfg.Debug' apps/core/internal/server/debug_logging.go
+  grep -qF 'authLogDebug' apps/core/internal/server/debug_logging.go
+  n=$(grep -cF 'GetEnv("DEBUG"' apps/core/internal/config/config.go || true); test "$n" -eq 1
+  echo "AC1: DEBUG seam present; GetEnv(DEBUG) occurrences=$n"
+  ```
+  A missing helper file, a helper that does not reference `cfg.Debug`, or a second `DEBUG` env read fails closed.
+
+- [ ] **AC2 — Debug log is emitted when DEBUG is enabled (R2, R7).** Named test `TestAuthLogDebugEmitsWhenEnabled` in `apps/core/internal/server/debug_logging_test.go`: with the gate on and an observer logger installed, `authLogDebug` emits one record at `Debug` level. Pass bar:
+  ```
+  cd apps/core && bash -o pipefail <<'SH'
+  out=$(go test ./internal/server -run '^TestAuthLogDebugEmitsWhenEnabled$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestAuthLogDebugEmitsWhenEnabled' && echo OK
+  SH
+  ```
+  → exit 0 with `OK`; a missing, renamed, or skipped test yields no `--- PASS:` line.
+
+- [ ] **AC3 — Debug log is silent when DEBUG is disabled (R2, R7).** Named test `TestAuthLogDebugSilentWhenDisabled`: gate off, observer captures zero records. Pass bar:
+  ```
+  cd apps/core && bash -o pipefail <<'SH'
+  out=$(go test ./internal/server -run '^TestAuthLogDebugSilentWhenDisabled$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestAuthLogDebugSilentWhenDisabled' && echo OK
+  SH
+  ```
+
+- [ ] **AC4 — Nil logger in dev is a no-op (R2, R7).** Named test `TestAuthLogDebugNilLoggerIsNoopInDev`: gate on but `log == nil`, no panic and no output. Pass bar:
+  ```
+  cd apps/core && bash -o pipefail <<'SH'
+  out=$(go test ./internal/server -run '^TestAuthLogDebugNilLoggerIsNoopInDev$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestAuthLogDebugNilLoggerIsNoopInDev' && echo OK
+  SH
+  ```
+
+- [ ] **AC5 — The silent tenant branch emits its raw cause in debug (R3, R4, R7).** Named test `TestJoinTicketTenantBranchLogsRawCauseInDebug`: drives an absent `x-tenant-id` and then a mismatched one; asserts one DEBUG record per case carrying `branch=tenant_absent` / `branch=tenant_mismatch` with `tenant_metadata_present=false` / `tenant_match=false` respectively, while `grpcAuthDenied` and the audit row stay unchanged. Pass bar:
+  ```
+  cd apps/core && bash -o pipefail <<'SH'
+  out=$(go test ./internal/server -run '^TestJoinTicketTenantBranchLogsRawCauseInDebug$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestJoinTicketTenantBranchLogsRawCauseInDebug' && echo OK
+  SH
+  ```
+
+- [ ] **AC6 — Adversarial token and claims are redacted (R3, R7).** Named test `TestJoinTicketDebugLogsRedactSecretsAndPII`: drives a bearer sentinel, a claim-map sentinel, a secret sentinel, and a PII sentinel through every refusal branch and asserts none appears in captured output; emits `t.Log` naming the allowlist fields it scanned. Pass bar:
+  ```
+  cd apps/core && bash -o pipefail <<'SH'
+  out=$(go test ./internal/server -run '^TestJoinTicketDebugLogsRedactSecretsAndPII$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestJoinTicketDebugLogsRedactSecretsAndPII' && echo OK
+  SH
+  ```
+
+- [ ] **AC7 — The other named refusal branches emit their raw cause in debug (R4, R7).** Named test `TestJoinTicketOtherRefusalBranchesLogRawCauseInDebug`: asserts one DEBUG record for each of `token_denied`, `issuer_untrusted`, `roles_invalid`, `secret_missing`, and `mint_failed`, with `cause` and `grpc_code` where an error exists and `fingerprint` where identity is needed. Pass bar:
+  ```
+  cd apps/core && bash -o pipefail <<'SH'
+  out=$(go test ./internal/server -run '^TestJoinTicketOtherRefusalBranchesLogRawCauseInDebug$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestJoinTicketOtherRefusalBranchesLogRawCauseInDebug' && echo OK
+  SH
+  ```
+
+- [ ] **AC8 — Production plus DEBUG yields a non-empty refusal reason (R5, R7).** Named test `TestDebugBootRefusalReasonProdDebugFailsClosed`: pure function of `cfg.Debug` and `cfg.Env`; `prod` plus `Debug=true` returns a non-empty reason, while non-prod or `Debug=false` returns empty. Pass bar:
+  ```
+  cd apps/core && bash -o pipefail <<'SH'
+  out=$(go test ./internal/server -run '^TestDebugBootRefusalReasonProdDebugFailsClosed$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestDebugBootRefusalReasonProdDebugFailsClosed' && echo OK
+  SH
+  ```
+
+- [ ] **AC9 — The production gate is FATAL with no service start (R5, R7).** Named test `TestDebugBootGateRefusesBeforeServiceStart`: `cfg.Env="prod"`, `Debug=true`, injected `debugBootFatal` recorder captures one call with a non-empty reason and no listener, relay, or consumer start recorded. Pass bar:
+  ```
+  cd apps/core && bash -o pipefail <<'SH'
+  out=$(go test ./internal/server -run '^TestDebugBootGateRefusesBeforeServiceStart$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestDebugBootGateRefusesBeforeServiceStart' && echo OK
+  SH
+  ```
+
+- [ ] **AC10 — The global gate is wired before the first production gate (R5).** Byte-and-order check on `server.go`: both needles exist, the DEBUG gate's `debugBootRefusalReason` call precedes `validateAvailabilityCursorForBoot`, and no gate call appears in `live_session_trigger.go`. Pass bar:
+  ```
+  S=apps/core/internal/server/server.go
+  g=$(grep -nF 'debugBootRefusalReason' "$S" | head -1 | cut -d: -f1); test -n "$g"
+  v=$(grep -nF 'validateAvailabilityCursorForBoot' "$S" | head -1 | cut -d: -f1); test -n "$v"
+  test "$g" -lt "$v"
+  z=$(grep -cF 'debugBootRefusalReason' apps/core/internal/server/live_session_trigger.go || true); test "$z" -eq 0
+  echo "AC10: debug gate line=$g first prod gate line=$v trigger refs=$z"
+  ```
+
+- [ ] **AC11 — The 401 denial envelope is unchanged (R6, R7).** Named test `TestJoinTicketDenialEnvelopeUnchanged`: `IssueSessionTicket` still returns `codes.Unauthenticated` with the byte-identical `grpcAuthDenied` message and no new field. Pass bar:
+  ```
+  cd apps/core && bash -o pipefail <<'SH'
+  out=$(go test ./internal/server -run '^TestJoinTicketDenialEnvelopeUnchanged$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestJoinTicketDenialEnvelopeUnchanged' && echo OK
+  SH
+  ```
+
+- [ ] **AC12 — No out-of-scope or substrate path is landed (R6, R9).** Derive the path set from this ticket's own commit footers only, require it non-empty, and reject foreign app trees, proto, models, migrations, ADRs, and config env files. Pass bar:
+  ```
+  paths=$(git log --format='%H' --grep='Refs: TKT-409' | while read s; do git show --pretty=format: --name-only "$s"; done | sed '/^$/d' | sort -u)
+  test -n "$paths"
+  bad=$(printf '%s\n' "$paths" | grep -cE '(^|/)apps/(web-e2e|admin|ops|signal|ai|parser)/|\.proto$|^apps/core/internal/models/|^apps/core/migrations/|^docs/adr/|apps/core/env.example|apps/core/\.env$' || true); test "$bad" -eq 0
+  echo "AC12: paths=$(printf '%s\n' "$paths" | wc -l); forbidden=$bad"
+  ```
+  Paths come only from commit messages carrying `Refs: TKT-409`, never from AC prose, so foreign lanes cannot change the verdict.
+
+- [ ] **AC13 — Build and static analysis are clean (R8).** Pass bar:
+  ```
+  (cd apps/core && go build ./... && go vet ./...)
+  echo "AC13: go build and go vet exit 0"
+  ```
+
+- [ ] **AC14 — Documentation and structure gates are green (R8).** Pass bar:
+  ```
+  dri=$(node scripts/gate-doc-integrity.mjs --quiet 2>&1); printf '%s\n' "$dri" | grep -Fq -- 'REGRESSION=0'
+  node scripts/gate-ticket-required-sections.mjs
+  node scripts/gate-ticket-uniqueness.mjs
+  node scripts/gate-ticket-index-order.mjs
+  node scripts/gate-ticket-scope-clarity.mjs --staged --quiet
+  node scripts/gate-session-stamp-order.mjs
+  node scripts/gate-session-stamp-future.mjs
+  echo "AC14: doc integrity REGRESSION=0; structure and stamp gates PASS"
+  ```
+
+- [ ] **AC15 — The trust-boundary carrier decision is pinned before implementation (R10).** A dated decision-log row carrying the distinctive marker exists; the marker appears in no explanatory prose and no earlier row at cut. Pass bar:
+  ```
+  T=docs/tickets/TKT-409-core-debug-cause-logging.md
+  rows=$(awk '/^\| 2026-/{print}' "$T")
+  printf '%s\n' "$rows" | grep -Fq -- 'TRUST-BOUNDARY-PIN' && echo OK
+  ```
+  `awk` scopes the grep to decision rows only, so the AC bar's own literal cannot satisfy it. At cut no such row exists, so the bar fails closed.
+
+- [ ] **AC16 — A resolvable tenant slug yields the Core-resolved tenant UUID on the mint call (R11, R13).** Named gateway Jest case `resolvable tenant slug yields Core resolved x tenant id on the mint call` in `apps/gateway/src/auth/join-ticket-tenant.spec.ts`: injected fake resolver returns tenant UUID `11111111-1111-4111-8111-000000000409`, fake Core mint backend records metadata; assert `x-tenant-id` equals the resolved UUID and the mint succeeds. Pass bar:
+  ```
+  out=$(bunx nx test gateway --testPathPatterns='auth/join-ticket-tenant.spec.ts' --testNamePattern='^resolvable tenant slug yields Core resolved x tenant id on the mint call$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Fq -- 'Tests: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Fq -- 'resolvable tenant slug yields Core resolved x tenant id on the mint call' && echo OK
+  ```
+
+- [ ] **AC17 — An absent tenant carrier fails closed with no mint (R11).** Named case `absent tenant carrier fails closed with no x tenant id and no mint`: fake resolver returns no tenant; assert no `x-tenant-id` on the mint metadata and no ticket is produced. Pass bar:
+  ```
+  out=$(bunx nx test gateway --testPathPatterns='auth/join-ticket-tenant.spec.ts' --testNamePattern='^absent tenant carrier fails closed with no x tenant id and no mint$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- 'Tests: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Fq -- 'absent tenant carrier fails closed with no x tenant id and no mint' && echo OK
+  ```
+
+- [ ] **AC18 — A caller-supplied tenant UUID is never forwarded (R12).** Named case `caller supplied x tenant id is overwritten and never forwarded`: caller injects UUID `22222222-2222-4222-8222-000000000409`; assert recorded mint metadata never contains it and carries only the resolved value. Pass bar:
+  ```
+  out=$(bunx nx test gateway --testPathPatterns='auth/join-ticket-tenant.spec.ts' --testNamePattern='^caller supplied x tenant id is overwritten and never forwarded$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- 'Tests: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Fq -- 'caller supplied x tenant id is overwritten and never forwarded' && echo OK
+  ```
+
+- [ ] **AC19 — A slug resolving to a different tenant than the bearer claim is denied (R13).** Named case `slug resolving to a different tenant than the bearer claim is denied`: resolver returns tenant A, bearer claims carry tenant B; assert the mint is denied and no ticket produced, with no fallback to the claim value. Pass bar:
+  ```
+  out=$(bunx nx test gateway --testPathPatterns='auth/join-ticket-tenant.spec.ts' --testNamePattern='^slug resolving to a different tenant than the bearer claim is denied$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- 'Tests: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Fq -- 'slug resolving to a different tenant than the bearer claim is denied' && echo OK
+  ```
+
+- [ ] **AC20 — No bearer, cookie, or claim is logged or forwarded as tenant material (R15).** Named case `no bearer or cookie is logged or forwarded as tenant material`: drives sentinel bearer and claim values and asserts none appears in captured logs or tenant metadata. Pass bar:
+  ```
+  out=$(bunx nx test gateway --testPathPatterns='auth/join-ticket-tenant.spec.ts' --testNamePattern='^no bearer or cookie is logged or forwarded as tenant material$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- 'Tests: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Fq -- 'no bearer or cookie is logged or forwarded as tenant material' && echo OK
+  ```
+
+- [ ] **AC21 — The browser-visible 401 envelope is unchanged (R14).** Named case `browser visible 401 envelope is unchanged`: asserts the BFF relay still returns the generic `{code, message}` envelope with the unchanged `unauthenticated` code and message and no new field. Pass bar:
+  ```
+  out=$(bunx nx test gateway --testPathPatterns='auth/join-ticket-tenant.spec.ts' --testNamePattern='^browser visible 401 envelope is unchanged$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- 'Tests: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Fq -- 'browser visible 401 envelope is unchanged' && echo OK
+  ```
+
+- [ ] **AC22 — No cookie header is forwarded and the BFF stays a BFF (R14).** Static byte guard on the BFF route: exactly one upstream bearer attach, no browser header spread, and no quoted cookie header literal. Pass bar:
+  ```
+  R=apps/web/src/app/api/rtc/join-ticket/route.ts
+  test -f "$R"
+  b=$(grep -cF 'Authorization:' "$R" || true); test "$b" -eq 1
+  s=$(grep -cF '...request.headers' "$R" || true); test "$s" -eq 0
+  k=$(grep -cF "'cookie'" "$R" || true); test "$k" -eq 0
+  q=$(grep -cF '"cookie"' "$R" || true); test "$q" -eq 0
+  echo "AC22: bearer attaches=$b header spreads=$s quoted cookie=$k/$q"
+  ```
+
+- [ ] **AC23 — Slice 1 commits precede slice 2 commits (R16).** Pass bar:
+  ```
+  subs=$(git log --format='%s' --grep='Refs: TKT-409' --reverse)
+  d=$(printf '%s\n' "$subs" | grep -nF 'debug-logging' | head -1 | cut -d: -f1); test -n "$d"
+  t=$(printf '%s\n' "$subs" | grep -nF 'tenant-carrier' | head -1 | cut -d: -f1); test -n "$t"
+  test "$d" -lt "$t"
+  echo "AC23: first debug-logging subject=$d first tenant-carrier subject=$t"
+  ```
+
+- [ ] **AC24 — Core's two-operand comparison stays byte-identical (R13).** Pass bar:
+  ```
+  C=apps/core/internal/server/auth_grpc_join_ticket.go
+  grep -qF 'joinTicketTenantFromMetadata(ctx)' "$C"
+  grep -qF 'requestTenant != claims.TenantID' "$C"
+  echo "AC24: request operand and two-operand comparison present"
+  ```
+
+**Additional bars (2026-11-27, by addition; user ruling "Yes — add redacted WARN").** AC25–AC27 are ADDITIONAL and supersede no existing AC; AC1–AC24 stay byte-identical.
+
+- [ ] **AC25 — The tenant denial emits exactly one redacted WARN with the allowed fields (R17, R19).** Named test `TestJoinTicketTenantDenialLogsRedactedWarn` in `apps/core/internal/server/debug_logging_test.go`: with an observer at Warn level, drives the absent and mismatched tenant operands through `auth_grpc_join_ticket.go:146-150`, asserts exactly one WARN per case carrying `outcome=tenant_absent` or `outcome=tenant_mismatch` plus `tenant_metadata_present` and `tenant_match`, emits `WARN_CONTRACT_OK` via `t.Log`, and leaves `grpcAuthDenied` and the audit row unchanged. Pass bar:
+  ```
+  cd apps/core && bash -o pipefail <<'SH'
+  out=$(go test ./internal/server -run '^TestJoinTicketTenantDenialLogsRedactedWarn$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestJoinTicketTenantDenialLogsRedactedWarn' && printf '%s\n' "$out" | grep -Fq -- 'WARN_CONTRACT_OK' && echo OK
+  SH
+  ```
+
+- [ ] **AC26 — The tenant denial WARN contains no secrets or PII (R18).** Named test `TestJoinTicketTenantDenialWarnHasNoSecrets`: drives an adversarial bearer sentinel, a raw claim-map sentinel, a signing-secret sentinel, and a participant-id sentinel through the same branch and asserts none appears in the captured WARN, then emits `WARN_REDACTION_OK` via `t.Log`. Pass bar:
+  ```
+  cd apps/core && bash -o pipefail <<'SH'
+  out=$(go test ./internal/server -run '^TestJoinTicketTenantDenialWarnHasNoSecrets$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestJoinTicketTenantDenialWarnHasNoSecrets' && printf '%s\n' "$out" | grep -Fq -- 'WARN_REDACTION_OK' && echo OK
+  SH
+  ```
+
+- [ ] **AC27 — The redacted WARN is emitted in production mode while DEBUG=1 stays FATAL (R17, R19).** Named test `TestJoinTicketTenantDenialWarnInProductionMode`: with the production discriminator on, drives the same tenant branch, asserts one WARN with the allowed fields is still emitted, re-asserts the unchanged `debugBootRefusalReason` FATAL behavior for `cfg.Debug=true`, emits `WARN_PROD_OK` via `t.Log`, and records no listener or service start. Pass bar:
+  ```
+  cd apps/core && bash -o pipefail <<'SH'
+  out=$(go test ./internal/server -run '^TestJoinTicketTenantDenialWarnInProductionMode$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestJoinTicketTenantDenialWarnInProductionMode' && printf '%s\n' "$out" | grep -Fq -- 'WARN_PROD_OK' && echo OK
+  SH
+  ```
+
+No AC is waived; every box is ticked at close only after its bar ran green.
+
+## AC waivers
+
+No waivers.
+
+## Verification
+
+Commands run and their evidence (implementer pastes outputs at close, slice by slice in order):
+
+```
+<command 1>  → <exit 0 + summary>
+<command 2>  → <exit 0 + summary>
+```
+
+**Amendment verification ledger (2026-11-27, by addition).** The three new WARN fixtures are RED-at-HEAD by absence: at HEAD `ea1158fb4e75db49d8d34b45f9272f523a44ca74` no `TestJoinTicketTenantDenialLogsRedactedWarn`, `TestJoinTicketTenantDenialWarnHasNoSecrets`, or `TestJoinTicketTenantDenialWarnInProductionMode` exists, and `auth_grpc_join_ticket.go:146-150` has no WARN call. A `go test -run '^NAME$' -count=1 -v` probe therefore yields no `--- PASS: NAME` line and no `*_OK` marker, so each bar below fails closed until the fixture and the WARN land. These bars are ADDITIONAL and supersede nothing; AC1–AC24 stay byte-identical and the DEBUG=1 production FATAL decision (R5, AC8, AC9) is unchanged.
+
+```
+out=$(cd apps/core && go test ./internal/server -run '^TestJoinTicketTenantDenialLogsRedactedWarn$' -count=1 -v 2>&1); printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestJoinTicketTenantDenialLogsRedactedWarn' || echo 'RED-at-HEAD: absent (AC25)'
+out=$(cd apps/core && go test ./internal/server -run '^TestJoinTicketTenantDenialWarnHasNoSecrets$' -count=1 -v 2>&1); printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestJoinTicketTenantDenialWarnHasNoSecrets' || echo 'RED-at-HEAD: absent (AC26)'
+out=$(cd apps/core && go test ./internal/server -run '^TestJoinTicketTenantDenialWarnInProductionMode$' -count=1 -v 2>&1); printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestJoinTicketTenantDenialWarnInProductionMode' || echo 'RED-at-HEAD: absent (AC27)'
+```
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| <YYYY-MM-DD> | <testing agent> | QA gate: `<command>` | <exit 0 + summary, coverage %> |
+| <YYYY-MM-DD> | <qa agent> | Static gate: `go build ./... && go vet ./...` | <exit 0, no findings> |
+| <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings, each with its evidence> |
+| <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten> |
+| <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
+
+## Files touched (TKT-409)
+
+| File | Date | Commit |
+| ---- | ---- | ------ |
+| docs/tickets/TKT-409-core-debug-cause-logging.md | 2026-11-27 | <short SHA at landing> |
+| docs/tickets/README.md | 2026-11-27 | <short SHA at landing> |
+
+## Risks / open questions
+
+- **Boot-gate seam is a cut-time pin.** `initLogger` (`server.go:450-461`) and `RunWithDeps` (`:963-971`) read `DEBUG` through `os.Getenv` directly, not `cfg.Debug`. Pre-flight must verify by bytes that no production path reaches serving with `cfg.Debug == true` without the new gate, and confirm the insertion point between `:972` and `:984` at review HEAD. If the seam cannot be used without touching a foreign production gate, stop and record the conflict (see `## Prerequisites`).
+- **Carrier trust boundary is unresolved at cut.** AC15 is a hard pre-flight gate; the architect must rule which carrier overwrites the browser-supplied slug and how, before slice 2 starts. No carrier shape is chosen in this ticket.
+- **TKT-129 dependency.** TKT-129 is still `in-progress` with unchecked ACs and owns the resolver; slice 2 records a handoff, not a fix. If its seam is unavailable, the lane stops and records the missing path (no synthesized tenant).
+- **Foreign untracked file.** `apps/gateway/src/tenant-context.middleware.ts` is untracked while `main.ts:10` imports it and `:96` constructs it; a clean HEAD gateway build fails. Its owner lane must land it before slice 2; this ticket never stages it.
+- **Disclosed residual, out of scope:** `apps/web/src/app/api/rtc/join-ticket/route.ts:138` contains an uncommitted `console.log('token:', token)` that writes the raw session bearer to server logs. It does not cause the 401 and is owned by a different narrow security fix; this ticket does not edit the BFF.
+- **Test roster.** No implementer, testing, QA, or closer has run yet; all are `(pending)` in the lifecycle field and every AC box is unticked at cut.
