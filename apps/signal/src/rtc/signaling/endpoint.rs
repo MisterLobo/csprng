@@ -48,6 +48,7 @@ use socketioxide::handler::ConnectHandler;
 use crate::rtc::Sfu;
 use crate::rtc::authorize::{Authorizer, ProducerRegistry};
 use crate::rtc::signaling::jetstream_lifecycle::JetStreamRoomLifecycle;
+use crate::rtc::signaling::{InMemoryPresencePublisher, JetStreamPresencePublisher};
 use crate::rtc::signaling::{
     PresenceKind, PresencePublisher, SignalingConfig,
     auth::{TicketValidator, now_secs},
@@ -58,7 +59,6 @@ use crate::rtc::signaling::{
     turn_mint::TurnMinter,
     turn_revoke::TurnRevoker,
 };
-use crate::rtc::signaling::{InMemoryPresencePublisher, JetStreamPresencePublisher};
 
 /// The shared signaling state handed to every socket.io handler.
 #[derive(Clone)]
@@ -963,9 +963,11 @@ pub async fn handle_leave(
             remaining: *remaining,
             transports_disposed,
         },
-        Err(e) => return ServerMessage::Error {
-            error: e.to_string(),
-        },
+        Err(e) => {
+            return ServerMessage::Error {
+                error: e.to_string(),
+            };
+        }
     };
 
     // TKT-207ah AC14: an Ok(LeaveResult::…) is the only leave publish
@@ -1009,25 +1011,27 @@ pub fn create_signaling_state(config: SignalingConfig) -> SignalingState {
 /// Production composition with live JetStream KV: connect to the NATS
 /// server (client name `signal-${process_id}`) and build the
 /// `JetStreamRoomLifecycle` over the real `async_nats::jetstream::Context`
-/// (`Tombstones/Sessions` KV buckets). Construction failure is surfaced,
-/// never silently replaced with the in-memory mode — a production boot
-/// that cannot reach JetStream must fail closed, not serve volatile
-/// session state (criterion D: the dev mode refuses to be the prod mode).
+/// (`Tombstones/Sessions` KV buckets). Failures are typed so the selector
+/// can distinguish a NATS connect failure (narrow degrade to the in-memory
+/// pair) from an internal composition error (fail closed).
 pub async fn create_signaling_state_jetstream(
     config: SignalingConfig,
     nats_server: &str,
-) -> Result<SignalingState, async_nats::Error> {
+) -> Result<SignalingState, super::store_selector::LiveComposeError> {
     let sfu = Arc::new(crate::rtc::Sfu::new(crate::rtc::RtcConfig::default()));
     let grace_period = std::time::Duration::from_secs(u64::from(config.grace_period_duration_secs));
-    let lifecycle =
-        JetStreamRoomLifecycle::connect(nats_server, Arc::clone(&sfu), grace_period).await?;
+    let lifecycle = JetStreamRoomLifecycle::connect(nats_server, Arc::clone(&sfu), grace_period)
+        .await
+        .map_err(|e| super::store_selector::LiveComposeError::Connect(e.to_string()))?;
     // Fail closed: a JetStream lifecycle without a context cannot carry
-    // presence; fall back to the in-memory recorder would be a silent
-    // downgrade to volatile state in production.
-    let context = lifecycle
-        .context()
-        .cloned()
-        .ok_or_else(|| async_nats::Error::from("jetstream context missing for presence publisher"))?;
+    // presence; falling back to the in-memory recorder would be a silent
+    // downgrade to volatile state. This is an INTERNAL error, deliberately
+    // NOT classified as a NATS connect failure for degradation.
+    let context = lifecycle.context().cloned().ok_or_else(|| {
+        super::store_selector::LiveComposeError::Internal(
+            "jetstream context missing for presence publisher".to_owned(),
+        )
+    })?;
     Ok(wire_signaling_state(
         config,
         sfu,

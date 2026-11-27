@@ -28,6 +28,7 @@ pub mod jetstream_lifecycle;
 pub mod offer_answer;
 pub mod origin;
 pub mod room_lifecycle;
+pub mod store_selector;
 pub mod turn_mint;
 pub mod turn_revoke;
 

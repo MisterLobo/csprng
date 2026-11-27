@@ -119,25 +119,51 @@ impl Initializer for SocketioServerInitializer {
 
         tokio::spawn(async move {
             // Signaling state (state contains Arc<TicketValidator> custom).
-            // TKT-207r W2 production composition: with `SIGNAL_JETSTREAM_URL`
-            // set, the lifecycle is backed by live JetStream KV; a connect
-            // failure is fail-closed (refuse to serve with the volatile
-            // in-memory mode — the dev mode must not be the prod mode).
-            // Unset (default/empty): the hermetic in-memory-backed
-            // JetStream composition above.
-            let state = match std::env::var("SIGNAL_JETSTREAM_URL") {
-                Ok(url) if !url.is_empty() => {
-                    match crate::rtc::signaling::endpoint::create_signaling_state_jetstream(
-                        crate::rtc::signaling::SignalingConfig::default(),
-                        &url,
-                    )
-                    .await
-                    {
-                        Ok(state) => state,
-                        Err(e) => {
-                            eprintln!(
-                                "signal jetstream connect failed ({e}); refusing to serve with in-memory lifecycle"
-                            );
+            // TKT-207ah: the boolean store selector is read FIRST, before
+            // the ambient SIGNAL_JETSTREAM_URL selector below. One decision
+            // drives BOTH the room lifecycle and the presence publisher; no
+            // independent override, no second env name and no venue check.
+            use crate::rtc::signaling::store_selector::{
+                StoreTarget, USE_JETSTREAM_STORE_DEFAULT, finish_live_attempt, select_store_target,
+            };
+            let flag = std::env::var(USE_JETSTREAM_STORE_DEFAULT).ok();
+            let url = std::env::var("SIGNAL_JETSTREAM_URL").ok();
+            let effective_url = match select_store_target(flag.as_deref(), url.as_deref()) {
+                StoreTarget::LiveJetStream => url,
+                StoreTarget::InMemory => None,
+                StoreTarget::RefuseInvalid => {
+                    eprintln!(
+                        "REFUSING TO SERVE: invalid {USE_JETSTREAM_STORE_DEFAULT}={flag:?}; expected exact lowercase true or false"
+                    );
+                    return;
+                }
+                StoreTarget::RefuseMissingUrl => {
+                    eprintln!(
+                        "REFUSING TO SERVE: {USE_JETSTREAM_STORE_DEFAULT}=true requires SIGNAL_JETSTREAM_URL; no URL carrier is set"
+                    );
+                    return;
+                }
+            };
+            let state = match effective_url {
+                Some(url) if !url.is_empty() => {
+                    let config = crate::rtc::signaling::SignalingConfig::default();
+                    let attempt =
+                        crate::rtc::signaling::endpoint::create_signaling_state_jetstream(
+                            config.clone(),
+                            &url,
+                        )
+                        .await;
+                    match finish_live_attempt(attempt, || {
+                        crate::rtc::signaling::endpoint::create_signaling_state(config)
+                    }) {
+                        Ok(composed) => {
+                            if let Some(warning) = composed.degradation_warning {
+                                eprintln!("{warning}");
+                            }
+                            composed.state
+                        }
+                        Err(refusal) => {
+                            eprintln!("REFUSING TO SERVE: {refusal}");
                             return;
                         }
                     }
