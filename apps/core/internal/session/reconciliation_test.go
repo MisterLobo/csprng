@@ -240,8 +240,8 @@ func TestCancelledOutboxSignalsSessionEnded(t *testing.T) {
 // SessionEnded, and IsPresenceEvent recognizes exactly the new pair.
 func TestPresenceSignalMapping(t *testing.T) {
 	cases := []struct {
-		event string
-		want  string
+		event  string
+		want   string
 		mapped bool
 	}{
 		{EventSessionPresenceJoined, SignalSessionJoined, true},
