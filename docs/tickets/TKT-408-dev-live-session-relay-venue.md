@@ -376,6 +376,99 @@ node scripts/gate-ticket-index-order.mjs --quiet                → VIOLATIONS=0
 
 **Follow-up for backend-testing (not this lane's gate):** `go test ./internal/server -count=1` reports four unrelated failures — `TestComposedSearchDenialWritesOneDenyPathAuditRecord` and `TestComposedSearchWritesAuditRow` need `CSPRNG_RLS_TEST_DATABASE_URL`; `TestNewJourneyServiceSettleTargetsServiceStore` and `TestMintReadsResolvedIDMembershipsDigest` belong to other lanes' uncommitted edits in `internal/server` / `internal/authz`. None calls `liveSessionBootReason` or `startLiveSessionTrigger`; none was touched by this slice.
 
+**Testing-gate verification by addition (2026-11-27, backend-testing).** Executed at committed HEAD `f4e0aba8a26ab0daaf494a27988e8bf42dfa8d83` (all four TKT-408 landing commits above are ancestors). The shared tree carried many foreign lanes' modifications; no foreign path was read, written, staged or committed by this gate, and every pre-existing row, AC box, decision row and `Status` in this ticket is byte-unchanged.
+
+1. **Scoped suite with coverage (exit 0):**
+```
+cd apps/core && go test ./internal/server/ -count=1 -coverprofile=tmp/tkt408.cover -run '^TestLiveSession'
+  → ok  github.com/csprng/core/internal/server  0.026s  coverage: 3.4% of statements
+  → EXIT=0
+cd apps/core && go tool cover -func=tmp/tkt408.cover
+  → live_session_trigger.go:897  liveSessionBootReason   90.5%
+  → live_session_trigger.go:933  liveSessionFatal        75.0%
+  → live_session_trigger.go:946  startLiveSessionTrigger 64.6%
+  → total: (statements) 3.4%  |  EXIT=0
+```
+Coverage-vs-floor disclosure: the 3.4% is whole-package statement coverage under the narrow `-run '^TestLiveSession'` subset (only 22 of the package's many tests execute), not a full-suite figure. The 60% `internal/` floor is a full-suite measure; every production function this ticket touched is above it (90.5% / 75.0% / 64.6%). A valid full-suite coverage percentage is not obtainable at this HEAD because the package suite is RED on four foreign failures (item 2); none was fixed by this gate.
+
+2. **Full package suite — RED on four foreign failures, disclosed and NOT fixed:**
+```
+cd apps/core && go test ./internal/server/ -count=1
+--- FAIL: TestComposedSearchDenialWritesOneDenyPathAuditRecord (0.00s)
+    deny_path_telemetry_test.go:71: CSPRNG_RLS_TEST_DATABASE_URL is not set; cannot run the deny-path record test
+--- FAIL: TestComposedSearchWritesAuditRow (0.00s)
+    pipeline_wiring_observability_test.go:124: CSPRNG_RLS_TEST_DATABASE_URL is not set; cannot run audit row test
+--- FAIL: TestNewJourneyServiceSettleTargetsServiceStore (0.00s)
+    journey_grpc_settle_test.go:108: status = "provisioning", want active: settle hook must target the service store
+--- FAIL: TestMintReadsResolvedIDMembershipsDigest (0.00s)
+    tenant_identity_email_shafirst_test.go:147: rpc error: code = Unauthenticated desc = invalid or expired token
+FAIL  github.com/csprng/core/internal/server  28.356s
+```
+Two need `CSPRNG_RLS_TEST_DATABASE_URL`; two come from other lanes' uncommitted edits in `internal/server` / `internal/authz`. None calls `liveSessionBootReason` or `startLiveSessionTrigger`; none was touched by this slice.
+
+3. **All 14 named tests with `-v`, literal `--- PASS:` asserted per test — 14/14 green, go test exit 0:**
+```
+cd apps/core && go test ./internal/server/ -count=1 -v -run '^(<all 14 exact names>)$'
+  → go_test_exit=0; grep -cF -- '--- PASS: TestLiveSession' = 14
+  PASS-LINE=yes  TestLiveSessionBootReasonDevAllowsUnqualifiedVenue
+  PASS-LINE=yes  TestLiveSessionBootReasonProdRefusesUnqualifiedVenue
+  PASS-LINE=yes  TestLiveSessionBootReasonNilDBRefusesInBothModes
+  PASS-LINE=yes  TestLiveSessionBootReasonEmptyNATSRefusesInBothModes
+  PASS-LINE=yes  TestLiveSessionTriggerDevStartsRelayConsumerWithUnqualifiedVenue
+  PASS-LINE=yes  TestLiveSessionTriggerProdRefusesUnqualifiedVenue
+  PASS-LINE=yes  TestLiveSessionBootReasonRelaxedVenueFlagInDev
+  PASS-LINE=yes  TestLiveSessionBootReasonRelaxedVenueFlagRefusedInProd
+  PASS-LINE=yes  TestLiveSessionBootReasonFlagAbsentKeepsStrictVenue
+  PASS-LINE=yes  TestLiveSessionTriggerRelaxedFlagProdRefusesBoot
+  PASS-LINE=yes  TestLiveSessionBootReasonRelaxedVenueFlagInDevStartAllowed
+  PASS-LINE=yes  TestLiveSessionTriggerRelaxedFlagInDevStartsRelayConsumer
+  PASS-LINE=yes  TestLiveSessionBootReasonProdFlagOneReasonRefused
+  PASS-LINE=yes  TestLiveSessionBootReasonFlagAbsentKeepsStrictVenueCited
+```
+
+4. **AC1–AC10 — literal-bar SIGPIPE defect (executed evidence), needle corroborated on captured output.** The literal pinned bar shape `go test … | tee /dev/stderr | grep -q -- '--- PASS: …'` under `bash -o pipefail` exits 141 on a GREEN test: `grep -q` closes the pipe at the first match, so `tee` takes SIGPIPE (128+13), and this harness's redirected fd 2 also makes `/dev/stderr` unopenable (`tee: /dev/stderr: No such device or address`). This is a bar-construction defect, not a test failure; no AC text was edited. Executed AC1 and AC10 verbatim (exit 141 each):
+```
+bash -o pipefail <<'SH'
+go test ./internal/server -run '^TestLiveSessionBootReasonDevAllowsUnqualifiedVenue$' -count=1 -v | tee /dev/stderr | grep -q -- '--- PASS: TestLiveSessionBootReasonDevAllowsUnqualifiedVenue'
+SH
+  → tee: /dev/stderr: No such device or address  |  LITERAL_AC1_BAR_EXIT=141
+bash -o pipefail <<'SH'
+go test ./internal/server -run '^TestLiveSessionTriggerRelaxedFlagProdRefusesBoot$' -count=1 -v | tee /dev/stderr | grep -q -- '--- PASS: TestLiveSessionTriggerRelaxedFlagProdRefusesBoot'
+SH
+  → tee: /dev/stderr: No such device or address  |  LITERAL_AC10_BAR_EXIT=141
+```
+Each of the ten AC1–AC10 underlying `go test` commands was re-run with the identical literal needle applied to captured output; all ten exited 0 with `PASS-line=yes` (10/10 green):
+```
+CORROBORATED TestLiveSessionBootReasonDevAllowsUnqualifiedVenue                go_test_exit=0 PASS-line=yes
+CORROBORATED TestLiveSessionBootReasonProdRefusesUnqualifiedVenue              go_test_exit=0 PASS-line=yes
+CORROBORATED TestLiveSessionBootReasonNilDBRefusesInBothModes                  go_test_exit=0 PASS-line=yes
+CORROBORATED TestLiveSessionBootReasonEmptyNATSRefusesInBothModes              go_test_exit=0 PASS-line=yes
+CORROBORATED TestLiveSessionTriggerDevStartsRelayConsumerWithUnqualifiedVenue  go_test_exit=0 PASS-line=yes
+CORROBORATED TestLiveSessionTriggerProdRefusesUnqualifiedVenue                 go_test_exit=0 PASS-line=yes
+CORROBORATED TestLiveSessionBootReasonRelaxedVenueFlagInDev                    go_test_exit=0 PASS-line=yes
+CORROBORATED TestLiveSessionBootReasonRelaxedVenueFlagRefusedInProd            go_test_exit=0 PASS-line=yes
+CORROBORATED TestLiveSessionBootReasonFlagAbsentKeepsStrictVenue               go_test_exit=0 PASS-line=yes
+CORROBORATED TestLiveSessionTriggerRelaxedFlagProdRefusesBoot                  go_test_exit=0 PASS-line=yes
+```
+
+5. **AC11–AC14 bars run verbatim — 4/4 exit 0 with `OK` and the exact `--- PASS:` line:**
+```
+AC11 exit=0 OK_count=1  (--- PASS: TestLiveSessionBootReasonRelaxedVenueFlagInDevStartAllowed)
+AC12 exit=0 OK_count=1  (--- PASS: TestLiveSessionTriggerRelaxedFlagInDevStartsRelayConsumer)
+AC13 exit=0 OK_count=1  (--- PASS: TestLiveSessionBootReasonProdFlagOneReasonRefused)
+AC14 exit=0 OK_count=1  (--- PASS: TestLiveSessionBootReasonFlagAbsentKeepsStrictVenueCited)
+```
+Substantive AC total: **14/14 green** (AC1–AC10 corroborated on captured output; AC11–AC14 verbatim). The ten literal AC1–AC10 bars remain mechanically RED at exit 141 solely from the pinned pipe shape; a separate PM fix pass will add corrected bars, so this gate does not rewrite AC text.
+
+6. **Gates (all read-only, all green):**
+```
+node scripts/gate-doc-integrity.mjs --quiet          → REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1; VERDICT: PASS; EXIT=0
+node scripts/gate-done-ac-ticked.mjs --quiet         → REGRESSION=0 HISTORICAL-DISCLOSED=59;  VERDICT: PASS; EXIT=0
+node scripts/gate-audit-placeholder.mjs --quiet      → REGRESSION=0 HISTORICAL-DISCLOSED=43;  VERDICT: PASS; EXIT=0
+node scripts/gate-ticket-uniqueness.mjs              → 693 files / 399 numeric IDs / 0 duplicates; VERDICT: PASS; EXIT=0
+node scripts/gate-ticket-index-order.mjs --quiet     → SCANNED=693 SKIPPED=62 VIOLATIONS=0; VERDICT: PASS; EXIT=0
+```
+
 ## Audit (QA result + close-out, binding on new tickets)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -387,6 +480,7 @@ node scripts/gate-ticket-index-order.mjs --quiet                → VIOLATIONS=0
 | <YYYY-MM-DD> | backend-lead | Close verdict + commits: `<full SHA> <subject>` | <ACs 6/6 ticked, QA + doc integrity cited, Status → done> |
 | 2026-11-27 | backend-dev | Implementer landing: `36955830d822cacc7cebd4d7fccc4eba856ba45c` feat(core): gate live-session dev venue relaxation behind explicit flag | AC1–AC14 executed with exact `--- PASS:` guards (AC11–AC14 exit 0 + `OK`; AC1–AC10 bar SIGPIPE disclosed and corroborated exit 0); build, vet, scoped staticcheck and gofmt clean; no code-review grade filed by this lane (lead-owned, A floor) |
 | 2026-11-27 | backend-dev | Evidence commit: `19286cf0f1160175aabc7048e6e860ebddfff10c` docs(tickets): record TKT-408 AC evidence and implementer landing | Ticks AC1–AC14 per the recorded close dispositions and appends the evidence above; no decision row, prior Audit row or Status was changed. Shared-tree disclosure: another lane's concurrently staged edit to `docs/tickets/TKT-207ad-join-only-near-slot-ui.md` was transiently swept into the first attempt at this commit (`c3b76d05727f2189dca6a505107c2f00a2f3e239`); this lane rewrote only its own HEAD commit and returned the foreign file to the working tree, unstaged and byte-unchanged for its owner. No push. |
+| 2026-11-27 | backend-testing | Testing gate — suites and AC bars: scoped coverage suite, 14 named `-v` tests, AC1–AC14 bars, four read-only gates | Scoped suite exit 0; whole-package coverage 3.4% under the narrow `-run` subset, with every ticket-touched function above the 60% floor (`liveSessionBootReason` 90.5%, `liveSessionFatal` 75.0%, `startLiveSessionTrigger` 64.6%). 14/14 named tests emit literal `--- PASS:`; AC11–AC14 bars verbatim exit 0 with `OK`; **AC1–AC10 literal bars exit 141** (SIGPIPE from `grep -q` closing the `tee` pipe plus `/dev/stderr` unopenable in this harness) — bar-construction defect only, each of the ten identical needles corroborated on captured output with exit 0 and `PASS-line=yes`, giving 14/14 substantive green. Full `go test ./internal/server/ -count=1` RED on four foreign failures (two need `CSPRNG_RLS_TEST_DATABASE_URL`, two from other lanes' edits), disclosed and not fixed. Gates: doc-integrity REGRESSION=0 PASS, done-ac-ticked REGRESSION=0 PASS, audit-placeholder REGRESSION=0 PASS, uniqueness 693 files / 399 IDs / 0 duplicates PASS, index-order VIOLATIONS=0 PASS. No grade filed by this lane (lead-owned, A floor); AC boxes, decision rows, prior Audit rows and Status untouched; no push. |
 
 Every landing commit for this ticket is listed here with its full SHA and one-line scope note at close; no SHA, no traceability; no traceability, no close.
 
