@@ -118,17 +118,18 @@ const ANNOTATE_TOOLS = [
 /* --------------------------- deps seam ---------------------------- */
 /* Venue-free tests inject socket/device/backend (207e injectables). */
 
-/** TKT-410: the local socket's role. Consumer has no authoritative id. */
+/** TKT-410: the local socket's role. */
 export type SessionRole = 'provider' | 'consumer';
 
 /**
- * TKT-410: the verified booking read's authoritative ProviderID. The
- * production route supplies `getBooking(roomId)`; the hermetic spec injects
- * a fake read. There is deliberately NO `consumer_id` field here — with no
- * carrier the Consumer role fails closed (no mint, no tile).
+ * A verified booking read. The production route supplies `getBooking(roomId)`;
+ * a hermetic spec injects its own fake. The authoritative ProviderID or the
+ * response-side ConsumerID (TKT-410e) may be carried here; neither is ever
+ * caller-asserted. With no carrier the role fails closed (no mint, no tile).
  */
 export interface SessionBookingRead {
   provider_id?: unknown;
+  consumer_id?: unknown;
 }
 
 export interface CallScreenDeps {
@@ -164,6 +165,13 @@ export interface CallScreenDeps {
    * the production route sets it; a venue-free spec injects its own fake.
    */
   bookingRead?: () => Promise<SessionBookingRead>;
+  /**
+   * TKT-410e: the verified detail read for the Consumer role. The production
+   * route supplies the same `getBooking(roomId)` read as `bookingRead`; a
+   * hermetic spec injects its own fake. ABSENT ⇒ the Consumer fails closed
+   * before any socket, join emit or mint attempt (TKT-410 AC24).
+   */
+  consumerBookingRead?: () => Promise<SessionBookingRead>;
   /**
    * TKT-410: the local role. ABSENT ⇒ the legacy non-participant seam:
    * no authoritative operand (random handle for non-participant uses only),
@@ -715,17 +723,34 @@ export function CallScreen({
       return;
     }
     const role = d.sessionRole;
-    // TKT-410: no verified ConsumerID carrier exists today. Refuse before
-    // any socket, mint attempt or tile rather than invent a participant id.
+    let authoritativePeerId: string | undefined;
+    // TKT-410e: the Consumer's peer id MUST be the authoritative ConsumerID
+    // carried by its verified booking read. With no carrier, refuse before
+    // any socket, join emit or mint attempt — never invent a participant id.
     if (role === 'consumer') {
-      setErrorKind('join-failed');
-      setErrorDetail(COPY_JOIN_FAILED);
-      setPhaseBoth('error');
-      return;
+      const read = d.consumerBookingRead;
+      if (read === undefined) {
+        setErrorKind('join-failed');
+        setErrorDetail(COPY_JOIN_FAILED);
+        setPhaseBoth('error');
+        return;
+      }
+      try {
+        const booking = await read();
+        const consumerId = booking?.consumer_id;
+        if (typeof consumerId !== 'string' || consumerId.length === 0) {
+          throw new Error('No authoritative ConsumerID');
+        }
+        authoritativePeerId = consumerId;
+      } catch {
+        setErrorKind('join-failed');
+        setErrorDetail(COPY_JOIN_FAILED);
+        setPhaseBoth('error');
+        return;
+      }
     }
     // A Provider's peer id MUST come from its verified booking read. Without
     // that read there is no authoritative operand, so refuse the join.
-    let authoritativePeerId: string | undefined;
     if (role === 'provider') {
       const read = d.bookingRead;
       if (read === undefined) {
@@ -1845,6 +1870,7 @@ function SessionRoomRoute() {
       navigate={navigate}
       deps={{
         bookingRead: () => getBooking(roomId),
+        consumerBookingRead: () => getBooking(roomId),
         sessionRole,
       }}
     />

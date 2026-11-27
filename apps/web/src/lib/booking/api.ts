@@ -161,11 +161,16 @@ export interface BookingEnvelopeView {
   ephemeral_consumer_wrapped_privkey_nonce_b64?: string;
 }
 
-/** The booking read seam's view, as a create echoes it back. */
+/**
+ * The booking read seam's view. `consumer_id` is a RESPONSE-SIDE carrier only:
+ * a verified, entitled detail read may carry the server-derived ConsumerID
+ * (TKT-410e). It is absent for every other caller — never an empty string and
+ * never fabricated client-side.
+ */
 export interface BookingView {
   id: string;
   provider_id: string;
-  consumer_id: string;
+  consumer_id?: string;
   org_id?: string;
   created_by?: string;
   slot_start: string;
@@ -316,13 +321,21 @@ export function createBooking(
   });
 }
 
-export function getBooking(bookingId: string): Promise<BookingView> {
-  return bookingRequest<BookingView>(
+export async function getBooking(bookingId: string): Promise<BookingView> {
+  const view = await bookingRequest<BookingView>(
     `/bookings/${encodeURIComponent(bookingId)}`,
     {
       method: 'GET',
     },
   );
+  if (view === null || typeof view !== 'object') return view;
+  const carried = (view as { consumer_id?: unknown }).consumer_id;
+  if (typeof carried === 'string' && carried.length > 0) return view;
+  // The read did not carry an authoritative ConsumerID. Omit the key
+  // entirely — never surface `""` and never invent a participant id.
+  const withoutCarrier: BookingView = { ...view };
+  delete withoutCarrier.consumer_id;
+  return withoutCarrier;
 }
 
 export function confirmBooking(bookingId: string): Promise<BookingView> {
