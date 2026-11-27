@@ -202,6 +202,92 @@ Landing commit `52e64f28c91680715c9125b7a6258fa7f61a294e` — `fix(signal): hard
 
 **Disclosure:** `cargo clippy -p signal --all-targets -- -D warnings` exits **101**, failing **only** on two pre-existing findings in files the implementer commit did not touch — `apps/signal/src/rtc/signaling/auth.rs:167` (`clippy::manual_contains`) and `apps/signal/tests/rtc_presence_bridge.rs:312-313` (`clippy::doc_lazy_continuation`, two lines). Adding only those two lint classes as allowed (`-A clippy::manual_contains -A clippy::doc_lazy_continuation`) makes the same scoped run exit **0** with `Finished dev profile`; neither finding is in this ticket's scope and neither is repaired here. No live venue, port-forward, Tilt/K8s, wall-clock wait or `tokio::time::sleep` was used: every assertion is driven by explicit booleans/timestamps against pure seams, and no Signal/Core service was started.
 
+**Testing-gate verification (2026-11-28, by addition — `backend-testing`).** This gate made NO code changes. Every bar below was re-executed here at HEAD `8b19ca911722e19cf8e271878655f738d998033f`, not copied from an earlier report. The shared tree carries foreign uncommitted paths (including the `println!("state: {:#?}", state);` line in `initialize_socketio.rs`); this gate stages only the ticket by explicit pathspec and leaves every foreign path untouched. That line matches none of the needles or awk patterns below and affects no bar result.
+
+Redaction note (honesty about the verbatim claim): the two captured `Running tests/...` lines below had their machine-specific absolute build-artifact path prefix shortened to the repo-relative form `target/debug/deps/...` so the committed ticket satisfies `scripts/gate-path-leak.mjs` (P1/P5). Nothing else was altered — test names, pass/fail counts, markers, and exit codes are reproduced exactly as observed.
+
+Full hardening suite, verbatim:
+
+```
+$ cd apps/signal && cargo test -p signal --test rtc_join_ticket_key_hardening -- --nocapture 2>&1
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.56s
+     Running tests/rtc_join_ticket_key_hardening.rs (target/debug/deps/rtc_join_ticket_key_hardening-bb9cef9f86b065fe)
+
+running 5 tests
+DEV_MISSING_SECRET_IS_LOUD=1
+PROD_POSTURE_UNCHANGED=1
+test missing_secret_is_loud_in_dev ... ok
+test production_startup_posture_is_unchanged ... ok
+DEV_OVERRIDE_REFUSED_IN_PROD=1
+test dev_override_is_inert_in_prod ... ok
+KID_FRESH_PAST_MAX_AGE=1
+test kid_stays_fresh_past_jwks_max_age ... okREFRESH_FAILURE_REFUSES_UNKNOWN_KID=1
+
+test refresh_failure_keeps_unknown_kid_refused ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+=== EXIT: 0 ===
+```
+
+All five markers present in that single run: `DEV_MISSING_SECRET_IS_LOUD=1`, `DEV_OVERRIDE_REFUSED_IN_PROD=1`, `KID_FRESH_PAST_MAX_AGE=1`, `REFRESH_FAILURE_REFUSES_UNKNOWN_KID=1`, `PROD_POSTURE_UNCHANGED=1` (the last two prints interleaved in the parallel capture; both are present). Legacy suite verbatim:
+
+```
+$ cd apps/signal && cargo test -p signal --test rtc_join_ticket_seeding -- --nocapture 2>&1
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.43s
+     Running tests/rtc_join_ticket_seeding.rs (target/debug/deps/rtc_join_ticket_seeding-1d424599f7011c07)
+
+running 3 tests
+RTC_JOIN_TICKET_DEV_ROUTE_SUPPRESSED_WHEN_FLAG_UNSET
+test dev_route_suppressed_when_flag_unset ... ok
+RTC_JOIN_TICKET_UNSET_REFUSES_START
+test unset_secret_with_flag_unset_refuses_startup ... ok
+RTC_JOIN_TICKET_SEEDED_KID_VERIFIES
+test seeded_kid_verifies_core_minted_ticket_shape ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+=== EXIT: 0 ===
+```
+
+Marker `RTC_JOIN_TICKET_UNSET_REFUSES_START` present — no-collateral-regression proof.
+
+Each named case was run individually through its verbatim AC bar (test run captured first, marker grepped with `grep -Fq`, then `echo OK`):
+
+```
+AC1  missing_secret_is_loud_in_dev                  -> OK  (exit 0), marker DEV_MISSING_SECRET_IS_LOUD=1
+AC2  dev_override_is_inert_in_prod                  -> OK  (exit 0), marker DEV_OVERRIDE_REFUSED_IN_PROD=1
+AC3  kid_stays_fresh_past_jwks_max_age              -> OK  (exit 0), marker KID_FRESH_PAST_MAX_AGE=1
+AC4  refresh_failure_keeps_unknown_kid_refused      -> OK  (exit 0), marker REFRESH_FAILURE_REFUSES_UNKNOWN_KID=1
+AC5  production_startup_posture_is_unchanged        -> OK  (exit 0), marker PROD_POSTURE_UNCHANGED=1
+```
+
+AC6–AC9, verbatim bars:
+
+```
+AC6  -> OK  (exit 0); both exact needles present: 'pub fn startup_refused(dev_enabled: bool, secret_present: bool) -> bool' and body '    !dev_enabled && !secret_present'
+AC7  -> OK  (exit 0); whole-file legacy run, marker RTC_JOIN_TICKET_UNSET_REFUSES_START present, 3 passed; 0 failed
+AC8  -> OK  (exit 0); positive source needle JOIN_TICKET_SECRET_MISSING present in initialize_socketio.rs
+AC9  verbatim bar (awk | grep -Fq -- 'OK') -> exit 0, stdout EMPTY: grep -Fq consumes the OK its stdin supplies
+AC9  underlying awk run alone               -> stdout 'OK', exit 0
+```
+
+AC9 is recorded honestly in both forms: the pinned verbatim bar exits 0 with empty stdout (that is its declared shape, not a silent failure), and the underlying awk prints `OK` and exits 0. No stdout `OK` is claimed for the verbatim form.
+
+Gates, verbatim summaries (all exit 0):
+
+```
+node scripts/gate-doc-integrity.mjs --quiet      -> TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=308  PLACEHOLDER=1  UNDATED=1 ; VERDICT: PASS
+node scripts/gate-done-ac-ticked.mjs --quiet     -> TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=59 ; VERDICT: PASS
+node scripts/gate-audit-placeholder.mjs --quiet  -> TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=43 ; VERDICT: PASS
+node scripts/gate-ticket-uniqueness.mjs          -> PASS — 702 ticket files, 402 unique numeric IDs, 0 duplicates ; VERDICT: PASS
+node scripts/gate-ticket-index-order.mjs --quiet -> TOTALS SCANNED=702 SKIPPED=62 VIOLATIONS=0 ; VERDICT: PASS
+```
+
+Disclosure (not fixed here): `cargo clippy -p signal --all-targets -- -D warnings` has two pre-existing findings in files this landing did not touch — `apps/signal/src/rtc/signaling/auth.rs:167` (`clippy::manual_contains`) and `apps/signal/tests/rtc_presence_bridge.rs:312-313` (`clippy::doc_lazy_continuation`). Both are foreign to TKT-410c and are carried forward as follow-ups, not repaired by this gate. No live venue was used or required: both suites are hermetic (explicit booleans and timestamps against pure seams), and no Signal/Core service, port-forward or Tilt/K8s resource was started.
+
+Count summary: hardening suite 5 passed / 0 failed; legacy suite 3 passed / 0 failed; AC1–AC9 all green (AC1–AC8 `OK` exit 0; AC9 verbatim exit 0 with empty stdout, awk alone `OK`); five gates all REGRESSION=0 / PASS. Status remains `open` and no code-review grade is issued by this gate.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -212,6 +298,7 @@ Landing commit `52e64f28c91680715c9125b7a6258fa7f61a294e` — `fix(signal): hard
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <backend-lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, Status → done> |
 | 2026-11-28 | backend-dev | Implementation commit `52e64f28c91680715c9125b7a6258fa7f61a294e` — `fix(signal): harden join-ticket startup and bounded kid refresh` | Implementation — join-ticket startup and bounded kid refresh; files `apps/signal/src/initializers/initialize_socketio.rs` (+98), `apps/signal/tests/rtc_join_ticket_key_hardening.rs` (+160, new); footer `Refs: TKT-410c`. Implementer evidence in `## Verification` above. No code-review grade — the QA-stage review and close verdict remain separate lead-owned gates. |
+| 2026-11-28 | backend-testing | Testing gate: scoped Rust suites with coverage + AC1–AC9 verbatim bars | Testing gate — Rust suites and all 9 AC bars — PASS; hardening 5 passed / 0 failed, legacy 3 passed / 0 failed, AC1–AC9 all green, five gates REGRESSION=0 / PASS. No code-review grade issued by this gate; Status stays `open`. Verbatim evidence in `## Verification` above. |
 
 ## Files touched (TKT-410c)
 
