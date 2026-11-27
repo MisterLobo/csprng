@@ -12,6 +12,7 @@
 - **Linked sessions:** `docs/sessions/2026-11-27.md`
 - **Depends on:** [TKT-207ab](TKT-207ab-live-session-trigger-consumer.md) (relay/consumer, done), [ADR-052](../adr/ADR-052-live-session-ownership.md) D9 "Boot posture and fail-closed when NATS/JetStream is unavailable" (boot posture, `accepted`), [ADR-051](../adr/ADR-051-live-session-workflow.md) D1 (the workflow, not the consumer, writes the first `tenant.sessions` row, `accepted`)
 - **Depended on by:** none yet
+- **Amendment (2026-11-27, by addition):** User ruling "why not just a flag that enables relaxed venue checks" supersedes the environment-derived dev bypass in this draft. The chosen seam is the explicit opt-in flag `CSPRNG_LIVE_SESSION_RELAXED_VENUE` (new env name, default off/empty; exactly `1` enables relaxed venue checks in non-prod **only**; production refuses boot **fatally** before the flag is read). Every pre-amendment line, AC1–AC6, decision row and section stays byte-identical; AC7–AC10 supplement AC1–AC6 at the close bar. `**Depends on:**` above stands unchanged; `Status` stays `draft` and the roster is unchanged.
 
 ## Goal
 
@@ -84,6 +85,7 @@ The full diagnosis is in [`docs/sessions/2026-11-27.md`](../sessions/2026-11-27.
 - **Hermetic named fixtures.** AC1–AC6 use fakes already present in `live_session_trigger_test.go`: a checker closure returning `db.RLSVenue{Superuser: true, BypassRLS: true}`, `new(bun.DB)` as a non-nil handle, `fakeLiveSessionNATS`, and `liveSessionTriggerDeps` with `fatal`, `jsFactory`, `ensureStream`, `runRelay`, `runConsumer` counters/channels. No real Postgres, NATS, JetStream, Temporal, DSN or env change is involved. The optional full-chain proof (drain a real outbox row into a workflow start) is **not** required by this ticket; the focused `deps.runRelay`/`deps.runConsumer` proof is authoritative.
 - **No-runtime-isolation-change boundary.** This is boot posture only: no change to `db/rls.go`, tenant context resolution, `SET LOCAL search_path` order, `app.current_tenant`, `current_schema()` verification, F3 deny-on-mismatch, outbox models/writes, job creation, workflow IDs, or `provider_activated.go`. No new env var, config field, opt-in flag, reason string or log message.
 - **Rejected outright:** deleting `db.CheckRLSVenue`; adding a dev opt-in env name; making production warn-and-skip; changing ProviderActivation to match; weakening any runtime tenant-scoped write guard.
+- **Amendment note — explicit flag seam, prod-fatal refusal and pinned check order (2026-11-27, by addition).** Supersedes the environment-derived `production bool` in the bullets above; those bullets stay as the cut record and are not edited. The seam is the explicit opt-in flag `CSPRNG_LIVE_SESSION_RELAXED_VENUE`, a **new** env name deliberately authorized by this ticket (declared as a new exported constant in `apps/core/internal/config/config.go` alongside the existing `DevStripeSecretKeyEnv` / `DevStripePublishableKeyEnv` / `TemporalNamespaceEnv` constants — a name only, never a value), read only through `config.GetEnv("CSPRNG_LIVE_SESSION_RELAXED_VENUE", "")` (`apps/core/internal/config/config.go:154`). Default off/empty; only the exact value `1` unlocks relaxed venue checks. Pinned order in `liveSessionBootReason` (`apps/core/internal/server/live_session_trigger.go:893`, called from the call site at `:959`): (a) `isProductionEnvironment(cfg.Env)` is evaluated **first**; when the venue is production AND the flag is `1`, the process refuses boot **fatally** via the existing `liveSessionFatal` path at `:949-954` — the production refusal wins before the flag is read, mirroring the `errStripeWiringProdEnvRefused` style (`apps/core/internal/server/stripe_wiring.go:57-60,145-153`); this is a fatal refusal, **never** a warn-and-skip and never a silent ignore, so a prod venue cannot silently relax; (b) only after the prod check passes, read the flag via `config.GetEnv("CSPRNG_LIVE_SESSION_RELAXED_VENUE", "")` (new exported constant in `config.go` alongside the existing ones, never a value); (c) if the flag is not `1`, keep the `db.CheckRLSVenue` block byte-identical (the current strict gate); if the flag is `1` in a non-prod venue, skip **only** the venue measurement (the `db.CheckRLSVenue` call and its superuser/BYPASSRLS verdicts), leaving the reason empty so execution continues; (d) the nil-DB and empty-NATS checks remain universal and first in every venue, including when the flag is `1`. The `production` value already computed at `:934` still drives the fatal-vs-warn closure at `:949-957`; the flag gates only the venue-measurement block, never the universal guards or the fatal production path. Runtime tenant-isolation checks are unchanged — no change to `SET LOCAL search_path`, `app.current_tenant`, `current_schema()` verification, F3 deny-on-mismatch, outbox/job/workflow bytes, and no change to `ProviderActivation`. The earlier ADR-052 pin is satisfied by the opt-in being explicit and prod-fatal; no existing env name is reused or renamed, and no reason string or log message is added.
 
 ## Prerequisites
 
@@ -112,6 +114,8 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-11-27 | Keep the production fatal path byte-identical and reject prod warn-and-skip. | ADR-052 D9 requires production to refuse a superuser/BYPASSRLS role and to refuse boot without NATS/JetStream. The user's ruling is explicitly dev-only; a production warn would turn a fail-closed assertion into a silent lifecycle outage. | Production warn-and-skip (D9 violation, silent fail-open for lifecycle work); a shared `production` branch that only changes logging (does not fix dev); changing `liveSessionFatal` (unrelated TKT-207ab seam). |
 | 2026-11-27 | Owe the ADR-052 D9 by-addition disclosure to `architect` and pin implementation after it; owe the TKT-207ab decision note to the closer at close. | ADR-052 is architect-owned and `accepted`; this ticket knowingly relaxes one dev posture clause, and ADR records are append-only. Editing it from the implementer slice would break ownership and currency; editing a `done` TKT-207ab record at cut would rewrite closed evidence. | Edit ADR-052 in this slice (architect-owned, append-only, would leave review verdicts stale); land code before the disclosure (an accepted ADR would temporarily contradict shipped behavior); edit TKT-207ab now (done ticket, append-only). |
 | 2026-11-27 | Full QA-stage code review regardless of line count. | The change decides whether an RLS venue qualification verdict gates a tenant-data consumer; house rules escalate any fix touching tenant isolation/RLS to the full `A`-floor review even at one line, and this change also updates a signature and tests. | Narrow ≤5-line path (inapplicable to an RLS decision); skipping review on a docs-only-looking ticket (wrong: production code and tests change). |
+| 2026-11-27 | Superseding seam: explicit opt-in flag `CSPRNG_LIVE_SESSION_RELAXED_VENUE` (new env name, default off/empty). Exactly `1` enables relaxed venue checks in a non-prod venue; unset or anything else keeps the strict `db.CheckRLSVenue` gate. Nil-DB and empty-NATS checks stay universal; runtime tenant-isolation checks are unchanged. **Prod is fail-closed and FATAL, not warn-and-skip:** when `isProductionEnvironment(cfg.Env)` is true AND the flag is `1`, the process refuses boot through the existing `liveSessionFatal` path (`apps/core/internal/server/live_session_trigger.go:949-954`) — the production refusal wins before the flag is read, so a prod venue can never silently relax or merely warn. Mirror the guard-class style of `errStripeWiringProdEnvRefused` (`apps/core/internal/server/stripe_wiring.go:57-60,145-153`). | User ruling 2026-11-27 "why not just a flag that enables relaxed venue checks" replaces the environment-derived bypass. An explicit flag is auditable and deliberate: relaxation happens only when an operator sets a dedicated name, never because `ENV` was mislabeled as dev. The prod refusal is FATAL via `liveSessionFatal`, not a warned reason, because a dangerous setting in prod must stop the process — warn-and-skip would silently ignore it, and ignoring the flag in prod would fail open to misconfiguration. The name is new and deliberately authorized by this ticket, so the earlier ADR-052 pin is satisfied by the opt-in being explicit and prod-refused, not by reusing any existing env name. | Environment-derived bypass (original ticket design — a mislabeled `ENV` could silently relax a prod venue); **warn-and-skip the flag in prod** (rejected: silently ignores a dangerous setting); **ignore the flag in prod** (rejected: fails open to misconfiguration); removing `db.CheckRLSVenue` (destroys the production D9 assertion); a new env that prod may enable (violates fail-closed); changing `startProviderActivated` / `provider_activated.go` (out of scope, unrelated lane). |
+| 2026-11-27 | This amendment supersedes the environment-derived design **by addition only**: every pre-amendment line, AC1–AC6, decision row and section stays byte-identical; the flag seam, implementation-order note, AC7–AC10 and verification notes are appended. Status stays `draft` and the roster stays unchanged. | The record is append-only (house rules): a superseding ruling is written as new dated rows and new bars, never by rewriting the cut. Preserving AC1–AC6 byte-for-byte keeps the already-pinned bars and their evidence intact while AC7–AC10 supplement them at the close bar; no acceptance criterion is weakened or removed. | Rewrite AC1–AC6 in place (would break byte-identity and the append-only rule); close or promote the draft (not authorized — PM cutter only, no pre-flight/dispatch); edit ADR-052 or any code (architect-owned and implementer-owned respectively); warn-and-skip in prod (rejected above — fails the fail-closed requirement). |
 
 ## Acceptance criteria
 
@@ -179,6 +183,48 @@ SH
 
 No AC is waived; all six boxes are ticked at close only after their bars ran green.
 
+- [ ] **AC7 — Relaxed-venue flag allows the unqualified venue in dev (added 2026-11-27).** Named test `TestLiveSessionBootReasonRelaxedVenueFlagInDev` in `apps/core/internal/server/live_session_trigger_test.go`: non-prod `cfg.Env`, the flag set to exactly `1` via `t.Setenv` using the new exported config constant for `CSPRNG_LIVE_SESSION_RELAXED_VENUE`, a non-nil `new(bun.DB)`, a non-blank NATS URL and a fake checker returning `db.RLSVenue{Superuser: true, BypassRLS: true}`; assert the returned reason is `""` (start allowed). Pass bar:
+
+```
+cd apps/core && bash -o pipefail <<'SH'
+go test ./internal/server -run '^TestLiveSessionBootReasonRelaxedVenueFlagInDev$' -count=1 -v | tee /dev/stderr | grep -q -- '--- PASS: TestLiveSessionBootReasonRelaxedVenueFlagInDev'
+SH
+```
+
+  → exit 0 (named test passed; a missing or renamed test yields no `--- PASS` line and fails).
+
+- [ ] **AC8 — Prod + flag=1 returns a non-empty refusal reason (added 2026-11-27).** Named test `TestLiveSessionBootReasonRelaxedVenueFlagRefusedInProd` in the same file: production `cfg.Env` (`prod`), the flag set to `1`, the same unqualified fake venue and inputs; assert the returned reason is non-empty (fail-closed). Pass bar:
+
+```
+cd apps/core && bash -o pipefail <<'SH'
+go test ./internal/server -run '^TestLiveSessionBootReasonRelaxedVenueFlagRefusedInProd$' -count=1 -v | tee /dev/stderr | grep -q -- '--- PASS: TestLiveSessionBootReasonRelaxedVenueFlagRefusedInProd'
+SH
+```
+
+  → exit 0 (named test passed).
+
+- [ ] **AC9 — Flag absent keeps the strict venue gate in dev (added 2026-11-27).** Named test `TestLiveSessionBootReasonFlagAbsentKeepsStrictVenue` in the same file: non-prod `cfg.Env`, the flag unset (empty default), non-nil DB, non-blank NATS and the same unqualified fake checker; assert the returned reason is non-empty (the strict `db.CheckRLSVenue` gate still applies). Pass bar:
+
+```
+cd apps/core && bash -o pipefail <<'SH'
+go test ./internal/server -run '^TestLiveSessionBootReasonFlagAbsentKeepsStrictVenue$' -count=1 -v | tee /dev/stderr | grep -q -- '--- PASS: TestLiveSessionBootReasonFlagAbsentKeepsStrictVenue'
+SH
+```
+
+  → exit 0 (named test passed).
+
+- [ ] **AC10 — Prod + flag=1 takes the FATAL refuse path, not warn-and-skip (added 2026-11-27).** Named test `TestLiveSessionTriggerRelaxedFlagProdRefusesBoot` in the same file: `cfg.Env="prod"`, the flag set to exactly `1` via `t.Setenv` using the new exported config constant for `CSPRNG_LIVE_SESSION_RELAXED_VENUE`, the unqualified fake checker, and an injected `deps.fatal` fake hook; assert the fake fatal hook records one fatal refusal with the production refusal reason (not a warn), and that `deps.runRelay` / `deps.runConsumer` are not invoked. Pass bar:
+
+```
+cd apps/core && bash -o pipefail <<'SH'
+go test ./internal/server -run '^TestLiveSessionTriggerRelaxedFlagProdRefusesBoot$' -count=1 -v | tee /dev/stderr | grep -q -- '--- PASS: TestLiveSessionTriggerRelaxedFlagProdRefusesBoot'
+SH
+```
+
+  → exit 0 (named test passed). This is the explicit fail-closed/fatal proof: the flag cannot be warn-and-skipped or silently ignored in prod.
+
+AC7–AC10 supplement AC1–AC6 and are additional close bars; AC1–AC6 stay byte-identical and none of the ten boxes is waived — all ten are ticked at close only after their bars ran green.
+
 ## Verification
 
 Commands run and their evidence (implementer pastes close-run outputs at close):
@@ -193,6 +239,29 @@ node scripts/gate-doc-integrity.mjs --quiet              → owed at close (FINA
 ```
 
 Cut-time evidence (read-only, no code changed by this cut): HEAD `cbe53e30ecd5311df1c467cfb95d5bceadcbea2b`; `live_session_trigger.go:893` holds the four-argument reason function and `:900-915` the venue block; `:934` computes `production`, `:949-957` holds the fatal/warn closure and `:959` the call site; `provider_activated.go:91-118` has no `CheckRLSVenue`; `availability_wiring.go:151-157` pins `prod`/`production`/`staging` as production; `live_session_trigger_test.go:443,449,455` are the direct reason-function callers to update; `:374` and `:440` hold the production-refusal tests that must stay green. Cut-time gate outputs are recorded in `docs/sessions/2026-11-27.md`.
+
+Amendment RED-at-HEAD evidence (executed 2026-11-27, read-only, no code changed; HEAD `845ba93a242942cdd29eff0d7cd050a605a30ef3`): each AC7–AC10 named test was probed at the current HEAD and is **absent**, so its bar is RED (no `--- PASS:` line can fire). Executed commands and observed outputs:
+
+```
+cd apps/core && go test ./internal/server -run '^TestLiveSessionBootReasonRelaxedVenueFlagInDev$' -count=1 -v
+  → testing: warning: no tests to run
+  → ok  github.com/csprng/core/internal/server  0.013s [no tests to run]
+  → grep -q -- '--- PASS: TestLiveSessionBootReasonRelaxedVenueFlagInDev' → exit 1 (no PASS line)
+cd apps/core && go test ./internal/server -run '^TestLiveSessionBootReasonRelaxedVenueFlagRefusedInProd$' -count=1 -v
+  → testing: warning: no tests to run
+  → ok  github.com/csprng/core/internal/server  0.013s [no tests to run]
+  → grep -q -- '--- PASS: TestLiveSessionBootReasonRelaxedVenueFlagRefusedInProd' → exit 1 (no PASS line)
+cd apps/core && go test ./internal/server -run '^TestLiveSessionBootReasonFlagAbsentKeepsStrictVenue$' -count=1 -v
+  → testing: warning: no tests to run
+  → ok  github.com/csprng/core/internal/server  0.013s [no tests to run]
+  → grep -q -- '--- PASS: TestLiveSessionBootReasonFlagAbsentKeepsStrictVenue' → exit 1 (no PASS line)
+cd apps/core && go test ./internal/server -run '^TestLiveSessionTriggerRelaxedFlagProdRefusesBoot$' -count=1 -v
+  → testing: warning: no tests to run
+  → ok  github.com/csprng/core/internal/server  0.013s [no tests to run]
+  → grep -q -- '--- PASS: TestLiveSessionTriggerRelaxedFlagProdRefusesBoot' → exit 1 (no PASS line)
+```
+
+All four bars are RED at HEAD as required: the named fixtures do not exist yet, so no `--- PASS:` guard can fire. They turn green only when `backend-dev` lands the named tests; at close the bar executes each AC1–AC10 verbatim with a positive `--- PASS:` guard. No service, venue or infra was started by this probe.
 
 ## Audit (QA result + close-out, binding on new tickets)
 
