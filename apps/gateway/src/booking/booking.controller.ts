@@ -455,6 +455,13 @@ export class BookingController {
       const envelope = (
         booking as { bookingEnvelope?: BookingEnvelope | undefined }
       ).bookingEnvelope;
+      // ADR-039a D1/D3/D4: Core emits consumer_id only on a verified, entitled
+      // owning-Consumer detail read (role Consumer AND the caller's authoritative
+      // ConsumerID equals the booking row's). The gateway is a transport site: it
+      // copies only what Core actually emitted, and omits the key entirely for
+      // every other caller (absent, never an empty string). No client-supplied
+      // actor id is accepted here (ADR-039 D9c).
+      const emittedConsumerId = booking.consumerId;
       return {
         id: booking.id,
         booking_id: booking.id,
@@ -464,6 +471,7 @@ export class BookingController {
         status: translateBookingStatus(booking.status),
         created_at: booking.createdAt,
         booking_envelope: toSnakeBookingEnvelope(envelope),
+        ...(emittedConsumerId ? { consumer_id: emittedConsumerId } : {}),
       };
     } catch (err) {
       if (

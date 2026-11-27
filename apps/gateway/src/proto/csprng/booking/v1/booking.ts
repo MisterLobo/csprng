@@ -239,6 +239,11 @@ export interface BookingView {
    * (Timer-A/B value); absent when no expiry timer applies. Never stored.
    */
   holdExpiresAt?: string | undefined;
+  /**
+   * Server-derived owning Consumer id, carried ONLY on a verified, entitled
+   * detail read (ADR-039a D1/D3); OMITTED, not nulled, on every other path.
+   */
+  consumerId?: string | undefined;
 }
 
 /**
