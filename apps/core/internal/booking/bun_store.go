@@ -739,7 +739,15 @@ func (s *BunStore) Transition(ctx context.Context, kid, bookingID string, t Tran
 				if err != nil {
 					return err
 				}
-				if err := upsertConfirmedOutbox(ctx, tx, kid, "", carrier, eventType, t.At); err != nil {
+				// TKT-207ac: this transition is the PRODUCTION caller of the
+				// shared carrier seam. On confirm the upsert re-emits
+				// BookingConfirmed with the slot re-read from the authoritative
+				// row inside this transaction; latest-event-wins replaces any
+				// stale payload on the single booking_id row. There is no slot
+				// UPDATE here -- reschedule is this re-emission. EmitReconciliationCarrier
+				// supplies no caller tenant by construction, so no request
+				// value can reach the routing key.
+				if err := EmitReconciliationCarrier(ctx, tx, kid, carrier, eventType, t.At); err != nil {
 					return err
 				}
 			}

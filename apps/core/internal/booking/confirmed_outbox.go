@@ -96,9 +96,13 @@ func upsertConfirmedOutbox(ctx context.Context, tx bun.Tx, routingTenant, caller
 
 // EmitReconciliationCarrier is the narrow exported half of the landed upsert:
 // it calls upsertConfirmedOutbox with the SERVER-derived tenant and supplies
-// no caller tenant by construction. The reschedule re-emit and the hermetic
-// session reconciliation test use this seam; the SQL and the event vocabulary
-// stay in exactly one place above. No new event constant or second upsert.
+// no caller tenant by construction. Its PRODUCTION caller is
+// BunStore.Transition's withTenant closure (bun_store.go): after a successful
+// expected-state write it re-reads the authoritative booking row and emits
+// BookingConfirmed (confirm / reschedule re-emit) or BookingCancelled from
+// that row in the SAME tenant transaction. The hermetic carrier tests drive
+// that same production path. The SQL and the event vocabulary stay in exactly
+// one place above. No new event constant or second upsert.
 func EmitReconciliationCarrier(ctx context.Context, tx bun.Tx, routingTenant string, rec Record, eventType string, at time.Time) error {
 	return upsertConfirmedOutbox(ctx, tx, routingTenant, "", rec, eventType, at)
 }

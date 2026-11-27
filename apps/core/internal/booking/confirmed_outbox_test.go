@@ -460,6 +460,83 @@ func TestConfirmedOutboxUpsertLatest(t *testing.T) {
 	}
 }
 
+// TKT-207ac AC17 — the production carrier caller, not the exported seam used
+// by the session-package AC9 test. BunStore.Transition's withTenant closure is
+// the ONLY production write of booking_confirmed_outbox: it re-reads the
+// authoritative booking row inside the same transaction as the expected-state
+// write and re-emits BookingConfirmed from that row. This service has no slot
+// UPDATE / reschedule endpoint (verified: updateStatusQuery touches status and
+// timestamps only), so an external reschedule is expressed as a changed
+// authoritative row that the next confirm transition re-emits, latest-event-
+// wins on the single booking_id row. The fixture moves the authoritative row
+// between the two production transitions; no test calls the seam directly.
+func TestConfirmedOutboxProductionRescheduleReemit(t *testing.T) {
+	id := NewBookingID()
+	venue := seedOutboxVenue(id, StatusHeld)
+	store := newOutboxStore(t, venue)
+	ctx := context.Background()
+
+	confirm := func(at time.Time) {
+		t.Helper()
+		if _, err := store.Transition(ctx, fixtureKid, id, Transition{
+			From: StatusHeld, To: StatusConfirmed, At: at,
+		}); err != nil {
+			t.Fatalf("production confirm transition: %v\n%s", err, joinedOutboxSQL(venue.statements()))
+		}
+	}
+
+	// First production transition: the carrier must carry the slot from the
+	// authoritative re-read row, not a caller-supplied value.
+	confirm(fixtureNow)
+	rows := venue.committedRows()
+	if len(rows) != 1 || rows[id].eventType != EventBookingConfirmed {
+		t.Fatalf("after confirm rows = %+v, want one BookingConfirmed row", rows)
+	}
+	if !strings.Contains(rows[id].payload, fixtureNow.Add(24*time.Hour).UTC().Format(time.RFC3339Nano)) {
+		t.Fatalf("confirm payload does not carry the authoritative slot: %s", rows[id].payload)
+	}
+
+	// External reschedule at the authoritative row (the fixture stands in for
+	// the out-of-service mutation), then re-drive the SAME production caller.
+	rescheduled := fixtureNow.Add(48 * time.Hour)
+	venue.mu.Lock()
+	row := venue.bookings[id]
+	row.status = MustStoredStatus(StatusHeld)
+	row.slotStart = rescheduled
+	row.slotEnd = rescheduled.Add(time.Hour)
+	venue.bookings[id] = row
+	venue.mu.Unlock()
+	confirm(fixtureNow.Add(2 * time.Hour))
+
+	rows = venue.committedRows()
+	if len(rows) != 1 {
+		t.Fatalf("after reschedule rows = %+v, want exactly one booking_id row", rows)
+	}
+	if rows[id].eventType != EventBookingConfirmed {
+		t.Fatalf("after reschedule event_type = %q, want %q", rows[id].eventType, EventBookingConfirmed)
+	}
+	if !strings.Contains(rows[id].payload, rescheduled.UTC().Format(time.RFC3339Nano)) {
+		t.Fatalf("reschedule payload does not carry the authoritative re-read slot: %s", rows[id].payload)
+	}
+
+	// Both carrier INSERTs must be paired with a status UPDATE in the same
+	// transaction: that pairing is what proves the production transition path
+	// ran, rather than a direct call to the exported emit seam.
+	stmts := venue.statements()
+	updates := outboxStatementsFor(stmts, "UPDATE bookings")
+	inserts := outboxStatementsFor(stmts, "INSERT INTO booking_confirmed_outbox")
+	if len(updates) != 2 || len(inserts) != 2 {
+		t.Fatalf("want two production confirm transitions (UPDATE+INSERT each), got %d updates and %d inserts:\n%s",
+			len(updates), len(inserts), joinedOutboxSQL(stmts))
+	}
+	for i := range inserts {
+		if inserts[i].txID != updates[i].txID {
+			t.Fatalf("carrier INSERT %d ran in tx %d, its status UPDATE in tx %d — not the production transition path:\n%s",
+				i, inserts[i].txID, updates[i].txID, joinedOutboxSQL(stmts))
+		}
+	}
+}
+
 // AC4 / AC11 — RoutingTenant is the kid withTenant validated and resolved
 // server-side, never the caller's header/field. The fake resolver answers a
 // schema name unrelated to the kid so a derived-schema path cannot pass.
