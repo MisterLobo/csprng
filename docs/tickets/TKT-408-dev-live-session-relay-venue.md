@@ -131,6 +131,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-11-27 | Count reconciliation by addition: the authoritative close set is AC1–AC14; every "six named cases", "six bars", "6/6" and "ten boxes" line above is LANDED HISTORY. | The cut, amendment and fix sets each recorded their own count at their own time; none is rewritten. The close lane ticks all 14 boxes: AC1–AC6 on their own guarded bars, AC7 on AC11 evidence, AC8 on AC13 evidence, AC9 on AC14 evidence, AC10 on its own bar, and AC11–AC14 on their own bars, per the TKT-155g precedent. | Rewrite the historical counts in place (append-only violation); treat only the first six bars as operative (drops the flag seam); treat only the new four as operative (drops the landed production and universal-guard bars). |
 | 2026-11-27 | PASS-1 fix set landed by addition only (PM cutter: no promotion, dispatch, pre-flight, implementation, QA, close or push): four new named bars AC11–AC14, R5–R8, the Scope, Prerequisites, Risks and Implementation-details amendments, and the ADR-posture record. | Both pass-1 lanes HOLD at technical C+ and lifecycle C+; each blocker was closed by an appended row, note or bar, never by rewriting a cut line, AC box, decision row or section. Landed evidence stays byte-identical while every operative outcome becomes cited, executable and non-contradictory; the ticket stays `draft` with all boxes unticked and dispatch remains the user's explicit ruling. | Edit prior lines in place (breaks append-only and byte-identity); amend the ADR (user ruling forbids it); promote with contradictory bars (would ship an unsatisfiable close gate); ignore the citations (technical HOLD persists). |
 | 2026-11-27 | Dual pre-flight ACCEPT and auto-promotion draft → open: technical lane (backend-lead) ACCEPT grade A− (14 bars executable and non-vacuous, implementation-detail A−, no blockers) and lifecycle lane (backend-qa) ACCEPT grade A− (structure, metadata, gates green); 2 of 10 passes — pass-1 HOLD C+ on five propagation blockers, pass-2 dual ACCEPT. Both lanes unprimed at HEAD 3aeddd276bab76662f5f7743c410dc87ede6cf7b. The pass-1 fix, landed by addition, closed every blocker: R5–R8 added and cited, new bars AC11–AC14, scope authorization of the new env name and config constant, ticket-only ADR posture, and the authoritative check order; supersession close set AC1→AC11 / AC5→AC12 / AC7→AC11 / AC8→AC13 / AC9→AC14 with every original byte-identical. Three non-blocking residuals are recorded, not repaired: AC10 uncited on its own line but cited via AC13 and this row; a stale internal pin at :129; and the provenance of two user rulings absent from the session log, with the operative fact verified (no ADR byte edited). To make this ticket the authoritative record, those rulings are recorded verbatim here: "why not just a flag that enables relaxed venue checks" and "do not amend the ADR only record the posture in the ticket". `Status` flips draft → open in this commit as the one-HEAD auto-promotion; ACs stay unticked and dispatch remains the user's explicit ruling; no QA, close, ADR edit or push by this lane. | House rule draft→open auto-promotion fires when both halves ACCEPT at one HEAD; that condition holds at 3aeddd276bab76662f5f7743c410dc87ede6cf7b, so the ticket file, its single README index status cell and this flip record change together in one commit. Both grades are A− with distinct scopes: the technical lane verified 14 executable non-vacuous bars with implementation-detail A− and no blockers, the lifecycle lane verified structure, metadata and green gates; neither is the A-floor code-review grade and neither runs a gate on an unbuilt slice. The residuals are explicitly non-blocking — AC10's citation is carried by AC13 plus this row instead of an in-place edit, the :129 pin is landed history preserved by append-only, and the missing session provenance is cured by recording both rulings verbatim here while the verified operative fact (ADR untouched) stands. Append-only forbids rewriting any prior line, row or AC box, so promotion is by addition only; leaving the draft up would deny the evidenced flip, and dispatching or ticking would pre-empt the user's ruling and the close bars. | Keep Status draft pending a separate dispatch instruction — rejected: house rule auto-promotes on dual ACCEPT at one HEAD and the flip needs no dispatch instruction. Dispatch the implementation lane now — rejected: dispatch stays the user's explicit ruling at that HEAD; this lane is PM cutter only. Tick ACs or run QA and close — rejected: ACs stay unticked until their bars are met at close and no build exists to grade. Amend ADR-052 or add a new ADR disclosure — rejected: the user ruled "do not amend the ADR only record the posture in the ticket" and the ADR is architect-owned and append-only. Rewrite AC1–AC10 or earlier decision rows in place to erase the residuals — rejected: append-only and byte-identity; every supersession is by addition. Edit other README cells or rows — rejected: PM mirrors only the status cell. Push — rejected: commits stay local. |
+| 2026-11-27 | AC1–AC10 are SUPERSEDED at close by AC15–AC24 (TKT-155g precedent); the originals stay byte-identical and their boxes stand ticked on the corrected bars' green evidence, never re-run with the broken `tee` form. | The ten original bars pin the `go test … tee /dev/stderr … grep -q` shape under `bash -o pipefail`: `grep -q` closes the pipe at the first match, `tee` takes SIGPIPE (128+13, exit 141), and this harness's redirected fd 2 also makes `/dev/stderr` unopenable. That is a mechanical bar-construction defect, not a test failure: the testing lane proved all 14 substantive ACs green on captured output, and this PM's re-execution of the ten corrected AC15–AC24 bars exited 0 with `OK` and the literal `--- PASS:` needle. Superseding by addition keeps the landed AC text and its evidence intact while making every close bar mechanically executable; byte-identity is the house append-only rule and the TKT-155g precedent governs the tick disposition. | Edit AC1–AC10 in place to the captured-output form (breaks byte-identity and the append-only rule and destroys landed evidence); ignore the 141 exits and close on the original bars (a mechanically red bar cannot be a close bar); close with the broken bars plus a prose waiver (no waivers section exists and 100% ticked ACs must rest on executable green bars); change any test, env name, config constant or production posture (the defect is in the bar, not the implementation, and implementation is out of this PM cutter lane's scope). |
 
 ## Acceptance criteria
 
@@ -272,6 +273,88 @@ cd apps/core && out=$(go test ./internal/server -run '^TestLiveSessionBootReason
   → exit 0 with output `OK` and the exact `--- PASS:` line; a missing or renamed fixture fails the guard.
 
 **By addition (2026-11-27) — close dispositions for uncited originals.** AC1, AC5, AC7, AC8 and AC9 stay byte-identical and unticked in this draft: AC1 is ticked at close only on AC11's green evidence, AC5 on AC12's, AC7 on AC11's, AC8 on AC13's and AC9 on AC14's (TKT-155g precedent). AC2, AC3, AC4, AC6 and AC10 stay byte-identical and are ticked on their own green bars; AC10's R6/R8 citation is carried by AC13 and the decision log. No box is waived and no waivers section exists.
+
+**By addition (2026-11-27, PM cutter) — corrected single-outcome re-bars AC15–AC24.** Each bar below mirrors one of AC1–AC10 exactly by name, named fixture and intent, in the AC11-style captured-output form, with no pipe to `tee` and no `pipefail` SIGPIPE. Each carries the requirement citation of the original it re-bars (for AC7–AC10, the citation the decision log assigns to their replacement bars AC11/AC13/AC14). AC1–AC10 stay byte-identical and are SUPERSEDED at close by these bars per the decision row above; no test, env name, config constant or production posture is changed by this pass.
+
+- [x] **AC15 — Non-prod accepts an unqualified venue (corrected re-bar of AC1; AC1 stays byte-identical). (R1)** Named test `TestLiveSessionBootReasonDevAllowsUnqualifiedVenue` in `apps/core/internal/server/live_session_trigger_test.go`: calls `liveSessionBootReason` with `production=false`, a non-nil `new(bun.DB)`, a non-blank NATS URL and a fake checker returning `db.RLSVenue{Superuser: true, BypassRLS: true}`, and asserts the returned reason is `""`. Pass bar (single outcome, captured output, positive guard):
+
+```
+cd apps/core && out=$(go test ./internal/server -run '^TestLiveSessionBootReasonDevAllowsUnqualifiedVenue$' -count=1 -v 2>&1) && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestLiveSessionBootReasonDevAllowsUnqualifiedVenue' && echo OK
+```
+
+  → exit 0 with `OK` and the literal `--- PASS: TestLiveSessionBootReasonDevAllowsUnqualifiedVenue` line in captured output; executed green 2026-11-27 (see Verification).
+
+- [x] **AC16 — Production still refuses the same venue (corrected re-bar of AC2; AC2 stays byte-identical). (R2)** Named test `TestLiveSessionBootReasonProdRefusesUnqualifiedVenue` in the same file: identical fake and inputs as AC15 with `production=true`, asserting a non-empty refusal reason. Pass bar (single outcome, captured output, positive guard):
+
+```
+cd apps/core && out=$(go test ./internal/server -run '^TestLiveSessionBootReasonProdRefusesUnqualifiedVenue$' -count=1 -v 2>&1) && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestLiveSessionBootReasonProdRefusesUnqualifiedVenue' && echo OK
+```
+
+  → exit 0 with `OK` and the literal `--- PASS: TestLiveSessionBootReasonProdRefusesUnqualifiedVenue` line in captured output; executed green 2026-11-27 (see Verification).
+
+- [x] **AC17 — Nil DB refuses in both modes (corrected re-bar of AC3; AC3 stays byte-identical). (R3)** Named test `TestLiveSessionBootReasonNilDBRefusesInBothModes` in the same file: calls the reason function with a nil `*bun.DB` under `production=false` and `production=true`, asserting a non-empty reason in each; no checker invocation is required. Pass bar (single outcome, captured output, positive guard):
+
+```
+cd apps/core && out=$(go test ./internal/server -run '^TestLiveSessionBootReasonNilDBRefusesInBothModes$' -count=1 -v 2>&1) && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestLiveSessionBootReasonNilDBRefusesInBothModes' && echo OK
+```
+
+  → exit 0 with `OK` and the literal `--- PASS: TestLiveSessionBootReasonNilDBRefusesInBothModes` line in captured output; executed green 2026-11-27 (see Verification).
+
+- [x] **AC18 — Empty NATS URL refuses in both modes (corrected re-bar of AC4; AC4 stays byte-identical). (R3)** Named test `TestLiveSessionBootReasonEmptyNATSRefusesInBothModes` in the same file: calls the reason function with a non-nil DB, a blank/whitespace NATS URL and both `production` values, asserting a non-empty reason in each; no checker invocation is required. Pass bar (single outcome, captured output, positive guard):
+
+```
+cd apps/core && out=$(go test ./internal/server -run '^TestLiveSessionBootReasonEmptyNATSRefusesInBothModes$' -count=1 -v 2>&1) && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestLiveSessionBootReasonEmptyNATSRefusesInBothModes' && echo OK
+```
+
+  → exit 0 with `OK` and the literal `--- PASS: TestLiveSessionBootReasonEmptyNATSRefusesInBothModes` line in captured output; executed green 2026-11-27 (see Verification).
+
+- [x] **AC19 — Dev boot reaches relay and consumer on the unqualified venue (corrected re-bar of AC5; AC5 stays byte-identical). (R4)** Named test `TestLiveSessionTriggerDevStartsRelayConsumerWithUnqualifiedVenue` in the same file: `cfg.Env` is a non-prod value, `deps.rlsCheck` returns a superuser/BYPASSRLS venue, and injected `jsFactory`/`ensureStream`/`runRelay`/`runConsumer` seams record that execution reaches `deps.runRelay` and `deps.runConsumer` (the start outcome). Pass bar (single outcome, captured output, positive guard):
+
+```
+cd apps/core && out=$(go test ./internal/server -run '^TestLiveSessionTriggerDevStartsRelayConsumerWithUnqualifiedVenue$' -count=1 -v 2>&1) && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestLiveSessionTriggerDevStartsRelayConsumerWithUnqualifiedVenue' && echo OK
+```
+
+  → exit 0 with `OK` and the literal `--- PASS: TestLiveSessionTriggerDevStartsRelayConsumerWithUnqualifiedVenue` line in captured output; executed green 2026-11-27 (see Verification). This is the focused hermetic proof in place of a full real-outbox→workflow-chain run.
+
+- [x] **AC20 — Production boot refuses the unqualified venue (corrected re-bar of AC6; AC6 stays byte-identical). (R4)** Named test `TestLiveSessionTriggerProdRefusesUnqualifiedVenue` in the same file: `cfg.Env="prod"`, the same unqualified fake checker, and the `deps.fatal` seam records one fatal refusal while `deps.runRelay`/`deps.runConsumer` are not invoked (the refuse outcome). Pass bar (single outcome, captured output, positive guard):
+
+```
+cd apps/core && out=$(go test ./internal/server -run '^TestLiveSessionTriggerProdRefusesUnqualifiedVenue$' -count=1 -v 2>&1) && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestLiveSessionTriggerProdRefusesUnqualifiedVenue' && echo OK
+```
+
+  → exit 0 with `OK` and the literal `--- PASS: TestLiveSessionTriggerProdRefusesUnqualifiedVenue` line in captured output; executed green 2026-11-27 (see Verification).
+
+- [x] **AC21 — Relaxed-venue flag allows the unqualified venue in dev (corrected re-bar of AC7; AC7 stays byte-identical). (R5) (R8)** Named test `TestLiveSessionBootReasonRelaxedVenueFlagInDev` in the same file: non-prod `cfg.Env`, the flag set to exactly `1` via `t.Setenv` using the new exported config constant for `CSPRNG_LIVE_SESSION_RELAXED_VENUE`, a non-nil `new(bun.DB)`, a non-blank NATS URL and a fake checker returning `db.RLSVenue{Superuser: true, BypassRLS: true}`; assert the returned reason is `""` (start allowed). Pass bar (single outcome, captured output, positive guard):
+
+```
+cd apps/core && out=$(go test ./internal/server -run '^TestLiveSessionBootReasonRelaxedVenueFlagInDev$' -count=1 -v 2>&1) && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestLiveSessionBootReasonRelaxedVenueFlagInDev' && echo OK
+```
+
+  → exit 0 with `OK` and the literal `--- PASS: TestLiveSessionBootReasonRelaxedVenueFlagInDev` line in captured output; executed green 2026-11-27 (see Verification). The R5/R8 citations are those the decision log assigns to AC11, AC7's replacement bar.
+
+- [x] **AC22 — Prod + flag=1 returns a non-empty refusal reason (corrected re-bar of AC8; AC8 stays byte-identical). (R6) (R8)** Named test `TestLiveSessionBootReasonRelaxedVenueFlagRefusedInProd` in the same file: production `cfg.Env` (`prod`), the flag set to `1`, the same unqualified fake venue and inputs; assert the returned reason is non-empty (fail-closed). Pass bar (single outcome, captured output, positive guard):
+
+```
+cd apps/core && out=$(go test ./internal/server -run '^TestLiveSessionBootReasonRelaxedVenueFlagRefusedInProd$' -count=1 -v 2>&1) && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestLiveSessionBootReasonRelaxedVenueFlagRefusedInProd' && echo OK
+```
+
+  → exit 0 with `OK` and the literal `--- PASS: TestLiveSessionBootReasonRelaxedVenueFlagRefusedInProd` line in captured output; executed green 2026-11-27 (see Verification). The R6/R8 citations are those the decision log assigns to AC13, AC8's replacement bar.
+
+- [x] **AC23 — Flag absent keeps the strict venue gate in dev (corrected re-bar of AC9; AC9 stays byte-identical). (R7)** Named test `TestLiveSessionBootReasonFlagAbsentKeepsStrictVenue` in the same file: non-prod `cfg.Env`, the flag unset (empty default), non-nil DB, non-blank NATS and the same unqualified fake checker; assert the returned reason is non-empty (the strict `db.CheckRLSVenue` gate still applies). Pass bar (single outcome, captured output, positive guard):
+
+```
+cd apps/core && out=$(go test ./internal/server -run '^TestLiveSessionBootReasonFlagAbsentKeepsStrictVenue$' -count=1 -v 2>&1) && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestLiveSessionBootReasonFlagAbsentKeepsStrictVenue' && echo OK
+```
+
+  → exit 0 with `OK` and the literal `--- PASS: TestLiveSessionBootReasonFlagAbsentKeepsStrictVenue` line in captured output; executed green 2026-11-27 (see Verification). The R7 citation is that the decision log assigns to AC14, AC9's replacement bar.
+
+- [x] **AC24 — Prod + flag=1 takes the FATAL refuse path, not warn-and-skip (corrected re-bar of AC10; AC10 stays byte-identical). (R6) (R8)** Named test `TestLiveSessionTriggerRelaxedFlagProdRefusesBoot` in the same file: `cfg.Env="prod"`, the flag set to exactly `1` via `t.Setenv` using the new exported config constant for `CSPRNG_LIVE_SESSION_RELAXED_VENUE`, the unqualified fake checker, and an injected `deps.fatal` fake hook; assert the fake fatal hook records one fatal refusal with the production refusal reason (not a warn), and that `deps.runRelay` / `deps.runConsumer` are not invoked. Pass bar (single outcome, captured output, positive guard):
+
+```
+cd apps/core && out=$(go test ./internal/server -run '^TestLiveSessionTriggerRelaxedFlagProdRefusesBoot$' -count=1 -v 2>&1) && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestLiveSessionTriggerRelaxedFlagProdRefusesBoot' && echo OK
+```
+
+  → exit 0 with `OK` and the literal `--- PASS: TestLiveSessionTriggerRelaxedFlagProdRefusesBoot` line in captured output; executed green 2026-11-27 (see Verification). This is the explicit fail-closed/fatal proof; the R6/R8 citations are those the decision log carries for AC10 via AC13.
 
 ## Verification
 
@@ -468,6 +551,25 @@ node scripts/gate-audit-placeholder.mjs --quiet      → REGRESSION=0 HISTORICAL
 node scripts/gate-ticket-uniqueness.mjs              → 693 files / 399 numeric IDs / 0 duplicates; VERDICT: PASS; EXIT=0
 node scripts/gate-ticket-index-order.mjs --quiet     → SCANNED=693 SKIPPED=62 VIOLATIONS=0; VERDICT: PASS; EXIT=0
 ```
+
+**Corrected-bar execution evidence (by addition, 2026-11-27, PM cutter; read-only re-bars, no code, ADR, session file, other ticket or status touched).** Each AC15–AC24 bar was executed verbatim from `apps/core` at HEAD `372f27b4c8efae4e1ddcd5f2d9c481c3f046dbff`; all ten exited 0, printed `OK`, and the captured `go test` output carried the exact literal `--- PASS:` line asserted by each `grep -Fq` guard:
+
+```
+AC15 exit=0 OK  --- PASS: TestLiveSessionBootReasonDevAllowsUnqualifiedVenue (0.00s)
+AC16 exit=0 OK  --- PASS: TestLiveSessionBootReasonProdRefusesUnqualifiedVenue (0.00s)
+AC17 exit=0 OK  --- PASS: TestLiveSessionBootReasonNilDBRefusesInBothModes (0.00s)
+AC18 exit=0 OK  --- PASS: TestLiveSessionBootReasonEmptyNATSRefusesInBothModes (0.00s)
+AC19 exit=0 OK  --- PASS: TestLiveSessionTriggerDevStartsRelayConsumerWithUnqualifiedVenue (0.00s)
+AC20 exit=0 OK  --- PASS: TestLiveSessionTriggerProdRefusesUnqualifiedVenue (0.00s)
+AC21 exit=0 OK  --- PASS: TestLiveSessionBootReasonRelaxedVenueFlagInDev (0.00s)
+AC22 exit=0 OK  --- PASS: TestLiveSessionBootReasonRelaxedVenueFlagRefusedInProd (0.00s)
+AC23 exit=0 OK  --- PASS: TestLiveSessionBootReasonFlagAbsentKeepsStrictVenue (0.00s)
+AC24 exit=0 OK  --- PASS: TestLiveSessionTriggerRelaxedFlagProdRefusesBoot (0.00s)
+```
+
+All 14 named tests are present in `apps/core/internal/server/live_session_trigger_test.go` and passing, matching the testing lane's 14/14 substantively green evidence. **Original-bar 141 evidence (re-probed at the same HEAD):** the ten AC1–AC10 literal `tee` bars were re-run; nine exited 141 on the sweep, and AC8 exited 0 once (the race where `tee` finished before `grep -q` closed the pipe) then exited 141 on all five immediate re-runs, so the pinned form is a nondeterministic SIGPIPE defect and is not a usable close bar. The testing lane's verbatim AC1 and AC10 executions likewise exited 141. None of those ten bars was edited or re-run against changed tests. **Authoritative close set (by addition):** AC1–AC24, with AC1–AC10 SUPERSEDED at close by AC15–AC24 per the decision row (originals byte-identical, boxes ticked on the corrected bars' green evidence) and AC11–AC14 standing on their own captured-output bars. No box was waived and no prior line, box, decision row, `Status`, code, ADR, session log or other ticket was changed by this pass.
+
+**Gate results for this by-addition pass (executed 2026-11-27, all read-only; no gate repaired or rewritten).** `node scripts/gate-doc-integrity.mjs --quiet` → REGRESSION=0, HISTORICAL-DISCLOSED=308, PLACEHOLDER=1, UNDATED=1, VERDICT PASS, EXIT=0; `node scripts/gate-ticket-uniqueness.mjs` → 693 files / 399 numeric IDs / 0 duplicates, PASS; `node scripts/gate-ticket-index-order.mjs --quiet` → SCANNED=693 SKIPPED=62 VIOLATIONS=0, PASS; `node scripts/gate-ticket-required-sections.mjs --quiet` → REGRESSION=0, PASS; `node scripts/gate-ticket-scope-clarity.mjs --staged --quiet` → 1 ticket file scanned, REGRESSION=0, PASS (the corpus-wide run reports one foreign F4 REGRESSION on `TKT-353-readonly-preconfigured-fields.md` and a HISTORICAL-DISCLOSED F4 on `TKT-135-opaque-enrollment-regression.md`; both belong to other lanes' files and are disclosed, never repaired here); `node scripts/gate-session-stamp-order.mjs` → 2816 stamps across 85 files, 0 violations, PASS; `node scripts/gate-session-stamp-future.mjs --quiet` → AHEAD=0, PASS; `node scripts/gate-adr-review-integrity.mjs --quiet` → REGRESSION=0, HISTORICAL-DISCLOSED=31, PASS. This pass is PM cutter only: no implementation, dispatch, promotion, QA, close, ADR edit, session-log edit, index edit, other-ticket edit or push.
 
 ## Audit (QA result + close-out, binding on new tickets)
 
