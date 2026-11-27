@@ -611,6 +611,112 @@ AC12 re-run at current HEAD `ffd5213b4` yields `paths=8; forbidden=0`: the 8th p
 
 **Disclosure — AC23 RED by design.** Executed `git log --format='%s' --grep='Refs: TKT-409' --reverse`: first `debug-logging` subject at line 10; no `tenant-carrier` subject exists yet. AC23 stays unticked and fails closed until slice 2 lands.
 
+### Testing-gate verification (2026-11-27, by addition)
+
+Executor: `backend-testing`. Scope: slice 1 only (AC1–AC14, AC25–AC32). This block appends executed evidence; it rewrites no prior row, adds no code-review grade, changes no `Status`, and claims no slice-2 delivery. AC15–AC24 were **not executed** — their ten boxes were verified unticked (`- [ ]`) by read-only grep at lines 309, 321, 331, 341, 351, 361, 371, 386, 398 and 408.
+
+**Coverage — narrow `-run`, whole-package % non-representative (TKT-408 precedent):**
+
+```
+cd apps/core && go test ./internal/server -count=1 -coverprofile=tmp/tkt409.cover -run '^TestAuthLogDebug|^TestJoinTicket|^TestDebug|^TestWarn'
+ok  	github.com/csprng/core/internal/server	0.041s	coverage: 2.4% of statements
+exit=0
+
+go tool cover -func=tmp/tkt409.cover
+debug_logging.go:84:                        configureDebugLogging          100.0%
+debug_logging.go:93:                        authLogDebug                    88.9%
+debug_logging.go:117:                       debugBootRefusalReason         100.0%
+debug_logging.go:141:                       debugDecodedClaims              70.0%
+debug_logging.go:162:                       debugRefusalFields             100.0%
+debug_logging.go:175:                       debugClaimFields                75.0%
+debug_logging.go:187:                       debugCauseFields                83.3%
+auth_grpc_join_ticket.go:74:               joinTicketTenantFromMetadata   85.7%
+auth_grpc_join_ticket.go:93:               IssueSessionTicket             65.1%
+auth_grpc_join_ticket.go:224:              joinTicketAudit                40.0%
+availability_wiring.go:151:                isProductionEnvironment       100.0%
+handlers.go:268:                           authLogWarn                    100.0%
+server.go:952:                             RunWithDeps                      3.4%
+total:                                     (statements)                   2.4%
+exit=0
+```
+
+The 60% `internal/` floor is a whole-package figure; under `-run` limited to the 17 named fixtures the 2.4% whole-package number is not the floor measurement (TKT-408 precedent). Each touched DEBUG helper function is 70–100%; the two low functions are the broad `IssueSessionTicket` dispatch (65.1%) and the whole-boot-path `RunWithDeps` (3.4%), neither a new debug helper. A clean full-suite floor measurement is unavailable because the full suite is red on four foreign tests (disclosed below).
+
+**Seventeen named tests, each run individually with `-count=1 -v`; literal `--- PASS:` asserted 17/17, each exit 0:**
+
+```
+--- PASS: TestAuthLogDebugEmitsWhenEnabled (0.00s)
+--- PASS: TestAuthLogDebugSilentWhenDisabled (0.00s)
+--- PASS: TestAuthLogDebugNilLoggerIsNoopInDev (0.00s)
+--- PASS: TestJoinTicketTenantBranchLogsRawCauseInDebug (0.00s)
+--- PASS: TestJoinTicketDebugLogsRedactSecretsAndPII (0.00s)
+--- PASS: TestJoinTicketOtherRefusalBranchesLogRawCauseInDebug (0.00s)
+--- PASS: TestDebugBootRefusalReasonProdDebugFailsClosed (0.00s)
+--- PASS: TestDebugBootGateRefusesBeforeServiceStart (0.00s)
+--- PASS: TestJoinTicketDenialEnvelopeUnchanged (0.00s)
+--- PASS: TestJoinTicketTenantDenialLogsRedactedWarn (0.00s)
+--- PASS: TestJoinTicketTenantDenialWarnHasNoSecrets (0.00s)
+--- PASS: TestJoinTicketTenantDenialWarnInProductionMode (0.00s)
+--- PASS: TestDebugLogsRawDecodedClaims (0.00s)
+--- PASS: TestDebugNeverLogsTokenOrSignature (0.00s)
+--- PASS: TestWarnStillRedactedWithClaimsAvailable (0.00s)
+--- PASS: TestDebugIncludesStackAtRefusalSite (0.00s)
+--- PASS: TestWarnNeverIncludesStack (0.00s)
+SUMMARY: tests=17 LITERAL_PASS_OK=17 FAIL=0
+```
+
+Distinctive fixture markers seen in the `-v` captures: `WARN_CONTRACT_OK outcome=tenant_absent request_id=req-409-warn booleans=false/false`; `WARN_REDACTION_OK adversarial bearer/claims/secret/participant sentinels absent from WARN`; `WARN_PROD_OK WARN emitted in production mode; DEBUG=1 prod still FATAL`; `STACK_TOP_FRAME_OK github.com/csprng/core/internal/server.(*AuthGRPCServer).IssueSessionTicket`; `WARN_NO_STACK_OK tenant-denial WARN has no stack field with DEBUG=1`.
+
+**AC bars executed verbatim from this ticket — all exit 0 (22 of 22 in scope):**
+
+```
+AC1:  DEBUG seam present; GetEnv(DEBUG) occurrences=1                         exit=0
+AC2:  OK        AC3:  OK        AC4:  OK        AC5:  OK        AC6:  OK
+AC7:  OK        AC8:  OK        AC9:  OK        AC11: OK
+AC10: debug gate line=982 first prod gate line=998 trigger refs=0            exit=0
+AC12: paths=8; forbidden=0                                                    exit=0
+AC13: go build and go vet exit 0                                             exit=0
+AC14: doc integrity REGRESSION=0; structure and stamp gates PASS            exit=0
+AC25: OK        AC26: OK        AC27: OK        AC28: OK        AC29: OK
+AC30: OK        AC31: OK        AC32: OK
+```
+(the `OK` bars are the ticket's capture-then-grep form, each asserting a literal `--- PASS: NAME` line.)
+
+**Named gates — all exit 0:**
+
+```
+node scripts/gate-doc-integrity.mjs --quiet
+  TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=308  PLACEHOLDER=1  UNDATED=1
+  VERDICT: PASS — no REGRESSION-class finding                                exit=0
+node scripts/gate-done-ac-ticked.mjs
+  TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=59 ; VERDICT: PASS                 exit=0
+node scripts/gate-audit-placeholder.mjs
+  TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=43 ; VERDICT: PASS                 exit=0
+node scripts/gate-ticket-uniqueness.mjs
+  PASS — 694 ticket files, 400 unique numeric IDs, 0 duplicates              exit=0
+node scripts/gate-ticket-index-order.mjs
+  TOTALS SCANNED=694 SKIPPED=62 VIOLATIONS=0 ; VERDICT: PASS                  exit=0
+```
+
+**Disclosure — four unrelated full-server failures (unchanged, not fixed).** `cd apps/core && go test ./internal/server -count=1` exits 1 (`FAIL github.com/csprng/core/internal/server 33.343s`) with exactly four failures, all outside slice 1's hermetic fixtures:
+
+```
+--- FAIL: TestComposedSearchDenialWritesOneDenyPathAuditRecord (0.00s)
+    deny_path_telemetry_test.go:71: CSPRNG_RLS_TEST_DATABASE_URL is not set; cannot run the deny-path record test
+--- FAIL: TestComposedSearchWritesAuditRow (0.00s)
+    pipeline_wiring_observability_test.go:124: CSPRNG_RLS_TEST_DATABASE_URL is not set; cannot run audit row test
+--- FAIL: TestNewJourneyServiceSettleTargetsServiceStore (0.00s)
+    journey_grpc_settle_test.go:108: status = "provisioning", want active: settle hook must target the service store
+--- FAIL: TestMintReadsResolvedIDMembershipsDigest (0.00s)
+    tenant_identity_email_shafirst_test.go:147:
+        Error: rpc error: code = Unauthenticated desc = invalid or expired token
+```
+Two need the un-wired scratch RLS venue; the other two belong to other lanes' in-progress journey-settle and authz call-site work. No clean full-suite baseline exists in this shared tree.
+
+**Disclosure — shared-index interleave (unchanged, not fixed).** Amendment commit `d2e3e09c3` (`Refs: TKT-409`) swept two foreign paths into its index: `docs/sessions/2026-11-27.md` and `docs/tickets/TKT-404c-credential-capability-metadata-model.md`. Their owner re-landed the record under its own footer `dc4e5f5e3` (`Refs: TKT-404c`), which discloses the sweep; no history was rewritten. This gate does not adopt, re-stage, or repair those paths.
+
+**Verdict:** GREEN for slice 1 scope — 22/22 in-scope AC bars exit 0, 17/17 named fixtures carry a literal `--- PASS:`, and all five gates report `REGRESSION=0` / PASS. The 60% package coverage floor is not asserted from the narrow run. No code-review grade is issued (the lead owns the A-floor review); `Status` stays `open`; AC15–AC24 stay unticked and slice 2 was not run; no push.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -621,6 +727,7 @@ AC12 re-run at current HEAD `ffd5213b4` yields `paths=8; forbidden=0`: the 8th p
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
 | 2026-11-27 | backend-dev | Slice 1 implementation — Core DEBUG tier and prod boot gate | 9388af08f + ffd5213b49 (both `Refs: TKT-409`, `debug-logging` subject); 17 named fixtures `--- PASS:`; gofmt/build/vet/staticcheck exit 0; AC10 `982<998`, AC12 `forbidden=0`, AC14 `REGRESSION=0`. Implementer evidence only — no grade; lead owns the code-review grade. |
+| 2026-11-27 | backend-testing | Testing gate — slice 1 suites, coverage and AC bars | Slice 1 scope GREEN: 17 of 17 named fixtures with literal `--- PASS:` (each exit 0); AC1–AC14 and AC25–AC32 all exit 0; coverage narrow-run whole-package 2.4 percent non-representative with touched DEBUG helpers 70–100 percent (60 percent floor not asserted from narrow run); doc-integrity REGRESSION=0, done-ac-ticked PASS, audit-placeholder PASS, uniqueness 0 duplicates, index-order VIOLATIONS=0; four disclosed foreign full-server failures and the d2e3e09c3 shared-index interleave left unchanged; AC15–AC24 left unticked and slice 2 not run. No grade, no Status change, no push. |
 
 ## Files touched (TKT-409)
 
