@@ -19,7 +19,9 @@
 //! transports, and the socket's `on_disconnect` handler runs the identical
 //! disposal for an abrupt close (security fix F2, 2026-10-15) — no orphaned
 //! transport, elevated peer count, or live TURN credential survives a socket
-//! close. Room accounting is peer-keyed (security fix F1): a `leave` only ever
+//! close. The same per-peer record holds the TKT-410 display alias, so a
+//! departed socket is removed from the discovery set at the same points.
+//! Room accounting is peer-keyed (security fix F1): a `leave` only ever
 //! decrements the count recorded for the leaving peer's own join, so a
 //! replayed `leave` or a never-joined ticket holder cannot destroy a room
 //! out from under the peers still in it. Every media action resolves through
@@ -55,6 +57,7 @@ use crate::rtc::signaling::{
     ice::{IceCandidate as TrickleCandidate, IceTrickle},
     offer_answer::OfferAnswerState,
     origin::OriginAllowlist,
+    peer_discovery::{self, PeerAliasRegistry, PeerDiscoveryPort, RoomPeers},
     room_lifecycle::{LeaveResult, RoomLifecycleError, RoomLifecyclePort},
     turn_mint::TurnMinter,
     turn_revoke::TurnRevoker,
@@ -117,6 +120,11 @@ impl std::fmt::Debug for SignalingState {
 #[derive(Default)]
 pub struct PeerTransports {
     inner: Mutex<HashMap<(String, String), Vec<TransportId>>>,
+    /// TKT-410 display aliases for peer discovery, keyed by
+    /// `(tenant, room, peer)`. Cleared at the same leave/disconnect points
+    /// as the transport entries, so a departed socket is never advertised
+    /// as a live peer.
+    pub aliases: PeerAliasRegistry,
 }
 
 impl PeerTransports {
@@ -144,6 +152,16 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[derive(Debug, Deserialize)]
 struct AuthData {
     ticket: String,
+}
+
+/// The client-supplied opaque display alias on `join` (TKT-410).
+///
+/// `TryData` is used on the handler so an absent or malformed payload is not
+/// a refusal: [`peer_discovery::display_alias`] substitutes a server-minted
+/// UUID. The value is a tile key only — never an identity or mint operand.
+#[derive(Debug, Deserialize)]
+struct JoinAlias {
+    alias: Option<String>,
 }
 
 /// The peer identity, captured from the validated join ticket and carried on
@@ -425,6 +443,51 @@ async fn connect_middleware(
     Ok(())
 }
 
+/// Production discovery adapter over the current socket.
+///
+/// `within` includes the joining socket as well as the other room members,
+/// so every member receives the closed peer set and filters its own alias
+/// client-side. The socket is added to the room before the emit, so the
+/// joiner cannot be skipped by a race with the room adapter.
+#[derive(Clone)]
+struct SocketPeerDiscovery {
+    socket: SocketRef,
+}
+
+impl SocketPeerDiscovery {
+    fn new(socket: SocketRef) -> Self {
+        Self { socket }
+    }
+}
+
+impl std::fmt::Debug for SocketPeerDiscovery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SocketPeerDiscovery")
+            .finish_non_exhaustive()
+    }
+}
+
+#[async_trait::async_trait]
+impl PeerDiscoveryPort for SocketPeerDiscovery {
+    async fn join_room(&self, room: &str) {
+        // `SocketRef::join` is a synchronous local-adapter operation; the
+        // room name is owned because `RoomParam` requires `'static`.
+        self.socket.join(room.to_owned());
+    }
+
+    async fn emit_peer_set(&self, room: &str, payload: &RoomPeers) {
+        if self
+            .socket
+            .within(room.to_owned())
+            .emit(peer_discovery::ROOM_PEERS_EVENT, payload)
+            .await
+            .is_err()
+        {
+            tracing::warn!("room:peers socket emit refused");
+        }
+    }
+}
+
 /// The connect handler: register the per-socket event handlers.
 ///
 /// Runs only after [`connect_middleware`] accepted the ticket, so the
@@ -436,7 +499,10 @@ async fn connect_handler(socket: SocketRef) {
     // Join handler — room create-or-get, TURN mint, per-peer transports.
     socket.on(
         "join",
-        |state: State<SignalingState>, socket: SocketRef, ack: AckSender| async move {
+        |state: State<SignalingState>,
+         socket: SocketRef,
+         TryData(alias): TryData<JoinAlias>,
+         ack: AckSender| async move {
             let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
                 ack.send(&ServerMessage::Error {
                     error: "no peer identity".to_owned(),
@@ -452,6 +518,27 @@ async fn connect_handler(socket: SocketRef) {
                 &identity.jti,
             )
             .await;
+            // TKT-410: a refused join admits nobody and emits nothing. Only
+            // the successful verified join joins the tenant-scoped room and
+            // publishes the closed alias-only peer set to its members.
+            if matches!(response, ServerMessage::Join { .. }) {
+                let discovery = SocketPeerDiscovery::new(socket.clone());
+                let alias = peer_discovery::display_alias(
+                    alias.ok().and_then(|payload| payload.alias).as_deref(),
+                );
+                if let Err(e) = peer_discovery::register_peer(
+                    &state.peer_transports.aliases,
+                    &discovery,
+                    &identity.tenant_id,
+                    &identity.room_id,
+                    &identity.peer_id,
+                    &alias,
+                )
+                .await
+                {
+                    tracing::warn!("room:peers join discovery refused: {e}");
+                }
+            }
             ack.send(&response).ok();
         },
     );
@@ -626,6 +713,22 @@ async fn connect_handler(socket: SocketRef) {
                 &identity.peer_id,
             )
             .await;
+            // TKT-410: re-emit the remaining aliases to the survivors after
+            // the lifecycle mutation. A refused leave removes nobody.
+            if matches!(response, ServerMessage::Leave { .. }) {
+                let discovery = SocketPeerDiscovery::new(socket.clone());
+                if let Err(e) = peer_discovery::on_leave(
+                    &state.peer_transports.aliases,
+                    &discovery,
+                    &identity.tenant_id,
+                    &identity.room_id,
+                    &identity.peer_id,
+                )
+                .await
+                {
+                    tracing::warn!("room:peers leave discovery refused: {e}");
+                }
+            }
             ack.send(&response).ok();
         },
     );
@@ -649,6 +752,20 @@ async fn connect_handler(socket: SocketRef) {
                     &identity.room_id,
                     &identity.peer_id,
                 );
+                // TKT-410: the closing socket is already out of the room;
+                // the updated set therefore reaches only the survivors.
+                let discovery = SocketPeerDiscovery::new(socket.clone());
+                if let Err(e) = peer_discovery::on_disconnect(
+                    &state.peer_transports.aliases,
+                    &discovery,
+                    &identity.tenant_id,
+                    &identity.room_id,
+                    &identity.peer_id,
+                )
+                .await
+                {
+                    tracing::warn!("room:peers disconnect discovery refused: {e}");
+                }
             }
         },
     );

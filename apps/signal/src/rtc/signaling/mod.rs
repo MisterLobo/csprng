@@ -27,6 +27,7 @@ pub mod ice;
 pub mod jetstream_lifecycle;
 pub mod offer_answer;
 pub mod origin;
+pub mod peer_discovery;
 pub mod room_lifecycle;
 pub mod store_selector;
 pub mod turn_mint;
