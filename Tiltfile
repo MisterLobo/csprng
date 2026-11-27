@@ -349,7 +349,7 @@ if mode == 'fullstack':
 
     k8s_resource(
         workload='signal',
-        port_forwards='8081',
+        port_forwards=['8081', '33001'],
     )
 
     k8s_resource(

@@ -1,0 +1,22 @@
+# TKT-207k — dev-only signal exposure/arming patch (R1, R2, R5, R9).
+# The dev issuer gate and the TURN static-auth secret belong ONLY here;
+# infrastructure/kustomize/base/signal.yaml stays posture-neutral. The Secret
+# `csprng-turn-secret` is provisioned at runtime by the venue operator — no
+# value is committed anywhere in this tree.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: signal
+spec:
+  template:
+    spec:
+      containers:
+        - name: signal
+          env:
+            - name: CSPRNG_DEV_ISSUER
+              value: '1'
+            - name: CSPRNG_TURN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: csprng-turn-secret
+                  key: static-auth-secret

@@ -24,12 +24,16 @@ spec:
           ports:
             - containerPort: 8080
               name: http
+            - containerPort: 33001
+              name: socketio-port
           env:
             - name: PORT
               valueFrom:
                 configMapKeyRef:
                   name: signal-config
                   key: PORT
+            - name: SOCKETIO_PORT
+              value: '33001'
             - name: CSPRNG_JOIN_TICKET_SECRET
               valueFrom:
                 configMapKeyRef:
@@ -63,6 +67,9 @@ metadata:
 spec:
   type: ClusterIP
   ports:
+    - name: socketio
+      port: 33001
+      targetPort: socketio-port
     - port: 8080
       targetPort: 8080
       name: http

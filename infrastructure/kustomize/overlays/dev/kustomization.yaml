@@ -13,6 +13,18 @@ resources:
 commonLabels:
   environment: dev
 
+# TKT-207k — dev-only carriers. StrategicMerge patches add the dev issuer
+# gate and the runtime TURN secret to signal + coturn (never to base); the
+# render script is packed as a ConfigMap and mounted by coturn-dev.yaml.
+patchesStrategicMerge:
+  - signal-dev.yaml
+  - coturn-dev.yaml
+
+configMapGenerator:
+  - name: coturn-dev-render
+    files:
+      - render-coturn-config.sh
+
 images:
   - name: csprng/gateway
     newTag: dev
