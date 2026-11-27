@@ -1,7 +1,7 @@
 <!-- Structure: docs/adr/TEMPLATE.md — read before cutting, editing, or implementing -->
 # ADR-017b: Remembered-session continuity — refresh-only "Remember me", `sid` denylist, server-issued cookies, and a Core-written session store (lettered sibling of ADR-017)
 
-- **Status:** draft
+- **Status:** reviewed
 - **Tags:** security, backend, frontend
 - **Date:** 2026-11-28
 - **Linked ticket:** `docs/tickets/TKT-189-account-device-continuity.md` — **research parent, `draft`**, not an implementing ticket. Consuming build tickets are cut **only after** this ADR is `accepted`; this draft cuts no ticket, assigns no implementation lane and authorizes no dispatch.
@@ -117,7 +117,7 @@ This ADR **names and gates** these items; it decides none of their values and le
 
 The remaining D8 surfaces are carried by acceptance criteria in the post-acceptance build tickets, not by this ADR.
 
-## Review rubric
+## Prior-round rubric (round 1)
 
 The rubric ([docs/adr/README.md](README.md#L15-L73) → *The review rubric and the round cap*) grades the ADR on six criteria — **A Context · B Goal · C Substance · D Alternatives · E Deferred · F Exposure** — on the house scale `A+ · A · A− · B+ · B · B− · C+ · C · C− · D+ · D · D− · F`, with **`B−` as the floor**. Each reviewer grades **its own domain's half** and names that half; the overall grade is the **lowest** half grade.
 
@@ -148,6 +148,33 @@ Round-1 grades from all three reviewers, six criteria each. Each row carries the
 
 **Halves and the overall grade:** security — C; backend-lead — C+; frontend-lead — B. **Overall: C** (the lowest half grade; the floor is `B−`).
 
+## Review rubric (round 2)
+
+Round-2 ACCEPT verdicts. Each row carries the grade that reviewer set for THAT criterion; the half grades are recorded in the halves line below.
+
+| Criterion | Grade | The finding that sets it |
+| --------- | ----- | ------------------------ |
+| **A — Context** | A | `security`: round-1 stale-handoff and provenance defects discharged; every tree-state reason re-verified at 5c06e95. |
+| **B — Goal** | A | `security`: D1–D8 state shape, invariant and boundary, with the refresh-only lifetime rule unambiguous. |
+| **C — Substance** | B+ | `security`: all six round-1 REACH/MECHANIC/STALE items carried; exact NATS subject remains Deferred with owner and trigger. |
+| **D — Alternatives** | A | `security`: every rejected option carries its reason and refusal path. |
+| **E — Deferred** | A | `security`: each OPEN item names owner, acceptor, evidence artifact and revisit trigger. |
+| **F — Exposure** | A | `security`: tenancy, replica, boot, step-up and limiter failure modes all fail closed. |
+| **A — Context** | A | `backend-lead`: PROPAGATE/MECHANIC round-1 items discharged; corrected citations resolve. |
+| **B — Goal** | A | `backend-lead`: `sid` denylist, `ExchangeAssertion` refresh seam and `auth_sessions` store are buildably specified. |
+| **C — Substance** | B | `backend-lead`: rotation seam, Core writer, Go-first parity and boot/refusal tests are named; exact wire subject stays Deferred. |
+| **D — Alternatives** | A | `backend-lead`: new-RPC rejection and denylist-hybrid rejection both argued. |
+| **E — Deferred** | A | `backend-lead`: ADR-023 promotion and NATS subject carry owners, evidence and triggers. |
+| **F — Exposure** | A− | `backend-lead`: error-deny inherited from ADR-017 §7 / ADR-023:105; propagated failures deny. |
+| **A — Context** | A | `frontend-lead`: checkbox, BFF cookie and C2 copy anchors re-verified at 5c06e95. |
+| **B — Goal** | A | `frontend-lead`: `POST /api/auth/refresh` consumer and its same-origin guard are named. |
+| **C — Substance** | A | `frontend-lead`: boolean-contract and disclosure negatives are carried in D8. |
+| **D — Alternatives** | A | `frontend-lead`: CSRF-token rejection is reasoned; no JS-readable credential introduced. |
+| **E — Deferred** | A | `frontend-lead`: no new deferrals; lifetime OPEN rows unchanged. |
+| **F — Exposure** | A | `frontend-lead`: cross-site POST denied; refresh cookie never JS-readable. |
+
+**Halves and the overall grade:** security — B+; backend-lead — B; frontend-lead — A. Overall: B (lowest half grade; B− floor cleared).
+
 ## Review record
 
 | Date | Reviewer | Verdict | Items raised / disposition |
@@ -156,8 +183,11 @@ Round-1 grades from all three reviewers, six criteria each. Each row carries the
 | 2026-11-28 | `security` | REQUEST-CHANGES — security half, grade C | REACH ×4, MECHANIC ×1, STALE ×1 — tenancy refusal, replica denial, boot refusal and step-up/limit bypass negatives carried in D3/D4/D7/D8; false gate claim corrected in D8; stale handoff span corrected to `:152-157` with a runnable check in `## Enforcement surfaces`. |
 | 2026-11-28 | `backend-lead` | REQUEST-CHANGES — buildability half, grade C+ | REACH ×5, MECHANIC ×3, PROPAGATE ×1 — rotation seam, `auth_sessions` Go-first, boot/replica tests and exact NATS subject named or Deferred; D1 TTL citation, denylist span and false gate claim fixed; handoff-span propagation recorded. |
 | 2026-11-28 | `frontend-lead` | REQUEST-CHANGES — frontend half, grade B | REACH ×2, DESIGN ×1, MECHANIC ×1 — boolean and disclosure negatives added to D8; `POST /api/auth/refresh` consumer with POST-only + `Origin`/`Referer` same-origin guard named in D3; handoff citation check made runnable. |
+| 2026-11-28 | `security` | ACCEPT — security half, grade B+ | NONE ×0 — round-1 REACH ×4, MECHANIC ×1, STALE ×1 discharged; all six items re-verified against tree and gate output; no residual blocking item. |
+| 2026-11-28 | `backend-lead` | ACCEPT — buildability half, grade B | REACH ×0, MECHANIC ×0, PROPAGATE ×0, STALE ×0 — 6/6 round-1 items discharged; no new round-2 findings; no writes. |
+| 2026-11-28 | `frontend-lead` | ACCEPT — frontend half, grade A | DESIGN ×0, REACH ×0, MECHANIC ×0 — round-1 frontend ledger discharged in full; five items re-verified at 5c06e95, no new findings. |
 
-Append one row per review round. `Status: reviewed` requires an ACCEPT row here. The verdict cell carries the grade and the half; the disposition cell begins with the round's class token (`DESIGN` / `REACH` / `EXPRESS` / `PROPAGATE` / `MECHANIC` / `STALE`). The 10-round class-ledger section is intentionally omitted: one round has run and the cap is not approached.
+Append one row per review round. `Status: reviewed` requires an ACCEPT row here. The verdict cell carries the grade and the half; the disposition cell begins with the round's class token (`DESIGN` / `REACH` / `EXPRESS` / `PROPAGATE` / `MECHANIC` / `STALE`). Two rounds have run; all three reviewers returned ACCEPT in round 2 and the 10-round cap is not approached. The 10-round class-ledger section is intentionally omitted.
 
 ## Decision log (append-only)
 
@@ -169,3 +199,4 @@ Record each material decision as a new dated row; never rewrite, reorder, or del
 | 2026-11-28 | Add `frontend-lead` to the reviewer roster (header, Audience and the Consequences roster reference), leaving `Status: draft` and D1–D8 unchanged. | The ADR carries the `frontend` tag, and [docs/adr/README.md:10](README.md#L10) says the tags name the reviewers, with `frontend-lead` reviewing its own domain — the web BFF/refresh-cookie/checkbox half. The initial two-reviewer brief was incomplete. The author (`architect`) still reviews none of its own ADR, and neither `reviewed` nor `accepted` is set by this change. | **Keep only two reviewers** (rejected: the `frontend` tag routes `frontend-lead` per `docs/adr/README.md:10`). **Drop the `frontend` tag** (rejected: it names a real implementation surface and would hide its owner from review routing). **Change D1–D8 substance** (rejected: the correction is roster-only). |
 | 2026-11-28 | Round-1 fold: carry the three REQUEST-CHANGES verdicts (overall C, below the B− floor) into the draft by addition; supersede the earlier tenancy-silent D3, replica-unqualified D4, broad D5/D7 bypass prose, the false F1/F2 gate claim in D8, the stale `handoff.ts:105-111` citations, the unnamed refresh consumer/rotation seam, and the interim-only TTL citation. | All three reviewers identified unreachable rules and two stale/mechanical defects; each is now carried by a named D8 surface or a runnable check, with the exact rotation seam (`ExchangeAssertion` refresh mode), `auth_sessions` Go-first home, `POST /api/auth/refresh` consumer with same-origin guard, and Deferred NATS subject. `MintConfig.TTL` replaces `InterimAccessTTL` as the server-issued lifetime citation; the `jti` provenance is ADR-017 §3; no lifetime value, `Status`, or D1–D8 rule was changed. | **Rewrite existing decision-log rows** (rejected: append-only). **Fabricate ticket IDs or carrier markers** (rejected: no build tickets exist before acceptance). **Invent lifetime or wire values** (rejected: ADR-017 §3/§7 remain OPEN). |
 | 2026-11-28 | Correct the round-1 rubric record by addition: restore each reviewer's per-criterion grade token and fix the review-record round count. | The source is the three round-1 verdicts (security half C, backend-lead half C+, frontend-lead half B, overall C). The prior fold's explanatory sentence incorrectly equated every criterion row with the half grade, and the review-record boilerplate incorrectly said zero rounds had run. This row supersedes those two clauses by addition only; the halves/overall line, finding text, D1–D8 and `Status: draft` are unchanged. | **Rewrite the landed rubric or review-record rows** (rejected: decision log is append-only). **Add the 10-round ledger** (rejected: one round has run, cap not approached). **Change half grades or overall C** (rejected: the verdicts set them). |
+| 2026-11-28 | Promote `Status: draft → reviewed` on three round-2 ACCEPT verdicts, and mirror the status cell in `docs/adr/README.md`. | `security` ACCEPT B+, `backend-lead` ACCEPT B, `frontend-lead` ACCEPT A; overall B clears the B− floor ([docs/adr/README.md:23](README.md#L23)). Round-2 rubric, three dated ACCEPT rows and the two-round boilerplate are recorded above. `accepted` remains the user's decision alone ([docs/adr/README.md:13](README.md#L13)); no code, D1–D8 or finding text changed. | **Set `accepted`** (rejected: user-only). **Promote on a subset of reviewers** (rejected: all three ACCEPT required). **Close at `draft`** (rejected: review loop step 4 reached). |
