@@ -12,6 +12,7 @@
 - **Linked sessions:** `docs/sessions/2026-11-27.md`
 - **Child of:** [TKT-410](TKT-410-live-session-peer-discovery.md) — the parent live-session work. This is a LETTERED CHILD of TKT-410 (like TKT-410a): TKT-410 owns browser join/room membership, peer discovery, and the authoritative participant operand; this ticket owns ONLY join-ticket key-material posture and `kid` freshness in Signal.
 - **Adjacent:** [TKT-410a](TKT-410a-real-media-negotiation.md) (real media, child of TKT-410 — no shared scope); [TKT-410b](TKT-410b-signal-disconnect-presence.md) (disconnect presence sibling — no shared paths); [TKT-207ah](TKT-207ah-presence-bridge.md) (presence bridge; consumed, not edited); [TKT-407](TKT-407-availability-slots-bearer-forwarding.md) (adjacent bearer-forwarding fix — no shared scope).
+- **Link correction (2026-11-28, by addition):** the TKT-410b hyperlink on the line above is broken — the canonical file in `docs/tickets/` is [TKT-410b-disconnect-presence.md](TKT-410b-disconnect-presence.md) (resolved at HEAD `d24e04b1c6`). The stale link stays verbatim above under the append-only rule; this link supersedes it for navigation.
 
 ## Goal
 
@@ -47,6 +48,7 @@ All pins below were read-only verified at cut HEAD `857fde6f8` on 2026-11-27.
   - Live venue runs, Tilt/K8s, port-forwards, real `.env` edits, and any test requiring a running Signal server or Core instance.
   - The dev-only `TEST_JWKS` mint route and its re-stamp task: retained as-is, not relied on for join-ticket kid freshness.
   - Disconnect presence ([TKT-410b](TKT-410b-signal-disconnect-presence.md)), `connect_error` UX ([TKT-410d](TKT-410d-socket-connect-error-ux.md)), browser join/peer discovery ([TKT-410](TKT-410-live-session-peer-discovery.md)), media leg ([TKT-410a](TKT-410a-real-media-negotiation.md)), and availability bearer forwarding ([TKT-407](TKT-407-availability-slots-bearer-forwarding.md)) — no shared paths.
+  - **Link correction (2026-11-28, by addition):** canonical TKT-410b file is [TKT-410b-disconnect-presence.md](TKT-410b-disconnect-presence.md); the stale hyperlink on the line above is retained verbatim under the append-only rule and is superseded by this one.
 - Interface boundaries (which half is whose):
   - `startup_refused` / `read_join_ticket_secret` / `seed_join_ticket_kid` (`initialize_socketio.rs:20-40,182-220`) — **this ticket's half** is the posture and refresh wiring; the env var name and claim set are owned by ADR-022b / TKT-207j and byte-identical.
   - `TicketValidator::is_kid_stale`, `cache_kid`, and `jwks_max_age_secs` (`auth.rs:382-419`, `mod.rs:336-337,367`) — **read-only consumed** for staleness and caching; this ticket reuses them, does not weaken them.
@@ -73,6 +75,12 @@ All pins below were read-only verified at cut HEAD `857fde6f8` on 2026-11-27.
 - **Refresh seam (pinned).** Reuse `seed_join_ticket_kid(validator, material, now)` at `initialize_socketio.rs:41-52` and `TicketValidator::cache_kid` at `auth.rs:395-400` with the existing `jwks_max_age_secs` accessor at `:419-420`; the interval is `jwks_max_age_secs / 2` (bounded, >0) and the task is spawned regardless of the dev flag. The dev-only `TEST_JWKS` re-stamp at `:196-216` remains untouched.
 - **Hermetic fixture (pinned).** New `apps/signal/tests/rtc_join_ticket_key_hardening.rs` with top-level tests named exactly `missing_secret_is_loud_in_dev`, `dev_override_is_inert_in_prod`, `kid_stays_fresh_past_jwks_max_age`, `refresh_failure_keeps_unknown_kid_refused`, and `production_startup_posture_is_unchanged`. Each prints its marker with `println!` AFTER its assertions: `DEV_MISSING_SECRET_IS_LOUD=1`, `DEV_OVERRIDE_REFUSED_IN_PROD=1`, `KID_FRESH_PAST_MAX_AGE=1`, `REFRESH_FAILURE_REFUSES_UNKNOWN_KID=1`, `PROD_POSTURE_UNCHANGED=1`. Time is simulated with explicit `now` values; no `tokio::time::sleep`, wall clock wait, env census, or live service.
 - **Shell form for every bar (pinned).** Each bar captures the test output first, then greps the printed marker with `grep -Fq`; no history scan and no literal-token env census.
+- **Pass-1 fix pins (2026-11-28, added by addition; these constrain the implementer where they name a seam, and no landed line above is rewritten):**
+  - **Legacy `startup_refused` is byte-identical and stays that way.** At HEAD `d24e04b1c6` it is `apps/signal/src/initializers/initialize_socketio.rs:33-35`, signature `pub fn startup_refused(dev_enabled: bool, secret_present: bool) -> bool`, body line exactly `    !dev_enabled && !secret_present`. This ticket does NOT change it. The legacy suite `apps/signal/tests/rtc_join_ticket_seeding.rs:20-21` asserts `!startup_refused(true,false)` and `!startup_refused(true,true)`; AC6 guards the exact source bytes and AC7 requires that suite to stay green.
+  - **New dev-loud decision seam (a SEPARATE function, pinned).** `pub fn join_ticket_startup_diagnostic(dev_enabled: bool, secret_present: bool, dev_loud_override: bool) -> Option<&'static str>` — pure: no env read, no clock read, no IO. It returns `Some("JOIN_TICKET_SECRET_MISSING: CSPRNG_JOIN_TICKET_SECRET is unset")` exactly when `dev_enabled && !secret_present && !dev_loud_override`, and `None` otherwise (including every production posture and the explicit override). The hermetic fixture `missing_secret_is_loud_in_dev` (AC1) calls this function with explicit booleans, asserts the full `Some`/`None` truth table, then prints `DEV_MISSING_SECRET_IS_LOUD=1` AFTER its assertions; the real startup initializer calls the SAME function and writes the returned string to stderr before continuing. No second env name, no silent dev tolerance, no change to the production refusal at `:178-180`.
+  - **Bounded refresh decision seam (pure, pinned).** `pub fn join_ticket_refresh_due(now: u64, last_stamp: u64, max_age_secs: u64) -> bool` — pure and dev-independent by construction (no dev-flag parameter, no clock read, no IO). Let `interval = if max_age_secs == 0 { 1 } else { max_age_secs / 2 + max_age_secs % 2 }` (ceiling of half the age, always > 0); return `true` iff `now >= last_stamp && now - last_stamp >= interval`. The hermetic fixture `kid_stays_fresh_past_jwks_max_age` (AC3) drives this function with explicit `now`, `last_stamp` and `max_age_secs = 3600`, asserting the boundary at half-age with no `dev_enabled` input and no `tokio::time::sleep`.
+  - **Dev-independent task wiring (pinned).** The startup initializer spawns the periodic join-ticket re-anchor task OUTSIDE the `if dev_enabled { ... }` block — after that block closes at `initialize_socketio.rs:219` and before `SocketIo::builder()` — on every startup regardless of `CSPRNG_DEV_ISSUER`. Each tick reads `now`, calls `join_ticket_refresh_due(now, last_stamp, state.validator.jwks_max_age_secs())`, and on `true` calls `seed_join_ticket_kid(state.validator.as_ref(), material, now)` and advances `last_stamp`. The dev-only `TEST_JWKS` re-stamp task inside `if dev_enabled` stays untouched and is NOT the join-ticket refresh path. AC9's source-needle bar fails unless that decision call exists outside the dev block.
+  - **Stale-pin re-anchors at HEAD `d24e04b1c6` (byte evidence; landed text above is not edited).** `seed_join_ticket_kid` is at `initialize_socketio.rs:44-51` — signature at `:45`, body `    validator.cache_kid(JOIN_TICKET_KID, material, now);` at `:50`, closing `}` at `:51` — not the `:41-52` pin above. The dev re-stamp/task block is at `:198-219` — comment starts `:198`, `let interval_secs = state.validator.jwks_max_age_secs() / 2;` at `:205`, `re_stamp_test_jwks(task_validator.as_ref(), now);` at `:216`, block closing `}` at `:219` — not the `:196-216` pin above. These re-anchored spans are the implementer's authority; the earlier spans stand as landed history.
 
 ## Plan
 
@@ -91,6 +99,7 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-11-27 | Cut as sibling `TKT-410c` (fix, P1), NOT folded into TKT-410 and NOT a TKT-207 lettered child; no new env name | User ruling 2026-11-27: "not necessarily 410 but could be sibling ticket instead". `startup_refused` at `initialize_socketio.rs:28-35` tolerates missing material under `CSPRNG_DEV_ISSUER=1`, the seed at `:182-190` is skipped, and the only re-stamp at `:196-216` is dev-gated; `auth.rs:182-187,382-392` then refuses every ticket. P1 matches a live-path correctness defect for real callers. No new env name is pinned because a second name would split custody of the same key material. | Folding into TKT-410 rejected: different lane, different close bar, and the user explicitly allowed siblings. Introducing a new env name rejected: two names for one key would invite divergent custody. Copying the corrected gitignored `.env` value into tracked code rejected: credential in code and a forbidden secret commit. Editing the gitignored venue rejected: it is already corrected manually and no tracked change exists. Dropping the dev issuer flag rejected: it is owned by TKT-207j and out of scope here. |
 | 2026-11-27 | Scope boundary: sibling of TKT-410; dev override is an explicit code-level seam, not a new env var | A loud marker plus a fail-closed default fixes the reported misconfiguration without creating a second configuration channel; the production posture is already correct and must stay unchanged. The bounded refresh reuses `jwks_max_age_secs` (`mod.rs:336-337,367`) rather than inventing a second TTL. | Relying on the dev-only `TEST_JWKS` re-stamp for join tickets rejected: it does not exist when the dev flag is off and is not the join-ticket key. Accepting unknown kids on refresh failure rejected: destroys the fail-closed verification the repo relies on. Touching TKT-411 (another lane's nats-nui ticket at `7ba83829f`) or TKT-407's bearer forwarding rejected: unrelated scopes. |
 | 2026-11-27 | **Rename by addition — numeric ID released for reuse:** this ticket is now `TKT-410c`, a lettered child of TKT-410; the former numeric ID `TKT-413` is deliberately released for reuse under the user's 2026-11-27 ruling that "412, 413, 414 should be renamed so can be reused for other purposes" | `git mv` preserved the cut history as a rename; the only content edits are the ID/title, header cross-references and this appended row — every other landed byte is unchanged. TKT-410's reciprocal cross-reference is owned by a separate pre-flight lane during this pass and is not claimed as updated here. | Keeping a closed `TKT-413` file rejected: the uniqueness gate maps every non-lettered TKT-NNN file to an ID, so the number would stay occupied. Rewriting landed rows rejected: append-only. Editing TKT-410 rejected: another lane owns it. |
+| 2026-11-28 | **Pass-1 pre-flight fix set — additive only; Status stays `draft` and all ACs stay unticked.** B1: keep `startup_refused` byte-identical (`initialize_socketio.rs:33-34`, body exactly `    !dev_enabled && !secret_present`); put the new dev-loud behavior in a SEPARATE pure function `join_ticket_startup_diagnostic(dev_enabled, secret_present, dev_loud_override) -> Option<&'static str>` called by AC1's fixture and by the real startup path; add AC6 source-byte guard and AC7 requiring `cargo test -p signal --test rtc_join_ticket_seeding` to stay green. B2: add AC8 positive source-needle guard for the exact literal `JOIN_TICKET_SECRET_MISSING`. B3: pin pure `join_ticket_refresh_due(now, last_stamp, max_age_secs) -> bool`, re-scope AC3 to it, add AC9 requiring the call after the `if dev_enabled` block closes. B4/L1: append corrected `TKT-410b-disconnect-presence.md` links at the Adjacent and out-of-scope lines with dated supersession notes; stale links retained verbatim. B5/L2: disclose the vacuous 0-file cut-time scope-clarity green and name the staged ticket-scoped form; full-corpus `REGRESSION=1` is solely foreign TKT-353 (F4). L4: the numeric-ID release is NOT true of committed state — `docs/tickets/TKT-413-signal-join-key-hardening.md` still resolves at HEAD `d24e04b1c6` and its deletion is a foreign uncommitted change; the task's `e6cf8c6ef` is an ancestor, not this HEAD. Stale pins re-anchored with byte evidence: `seed_join_ticket_kid` `:44-51` (not `:41-52`), dev re-stamp `:198-219` (not `:196-216`). | Legacy `startup_refused` is a TKT-207u seam and its two dev assertions at `rtc_join_ticket_seeding.rs:20-21` are landed evidence; byte-identical retention repairs the posture without breaking a sibling suite or rewriting landed assertions. A pure diagnostic and a pure due-decision seam make AC1/AC3 hermetic, deterministic and stub-resistant, and keep the dev override fail-closed in production by construction. Source needles (AC6, AC8, AC9) catch literal and wiring drift that a fixture token alone cannot: the marker literal and the refresh call are both absent at HEAD, so those bars are RED until implemented. Append-only link and pin corrections preserve landed history while making navigation current. The 0-file scan proved nothing, so the staged single-ticket form is named as the real bar; the foreign TKT-353 regression is reported, never repaired. The ID-release claim is disclosed rather than asserted because uniqueness is a property of committed files, and the deletion is another lane's uncommitted work. | Changing the `startup_refused` signature or repinning the legacy test's asserts rejected: breaks a sibling suite and rewrites landed evidence for no gain. Printing the marker only inside the fixture rejected: stub-passable and vacuous. Relying on the dev-only `TEST_JWKS` re-stamp rejected: absent when the dev flag is off. Rewriting the stale links or stale line pins in place rejected: append-only. Treating the 0-file `REGRESSION=0` as proof rejected: vacuous. Staging foreign deletions or repairing TKT-353 rejected: another lane's scope. Adding a new `CSPRNG_*` env name rejected: out of scope and splits custody of one key. |
 
 ## Acceptance criteria
 
@@ -124,6 +133,37 @@ The responsible agent must record every material decision here WITH its reasonin
   printf '%s\n' "$out" | grep -Fq -- 'PROD_POSTURE_UNCHANGED=1' && echo OK
   ```
   → exit 0, output `OK`.
+- [ ] **AC6 — `startup_refused` is byte-identical to the landed seam (R1, B1).** Pass bar:
+  ```
+  f=apps/signal/src/initializers/initialize_socketio.rs
+  grep -Fq -- 'pub fn startup_refused(dev_enabled: bool, secret_present: bool) -> bool' "$f" || exit 1
+  grep -Fq -- '    !dev_enabled && !secret_present' "$f" || exit 1
+  echo OK
+  ```
+  → exit 0, output `OK`. Both needles are the exact HEAD bytes at `:33-34`.
+- [ ] **AC7 — The legacy join-ticket seeding suite stays green (R1, B1).** Pass bar:
+  ```
+  out=$(cd apps/signal && cargo test -p signal --test rtc_join_ticket_seeding -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- 'RTC_JOIN_TICKET_UNSET_REFUSES_START' && echo OK
+  ```
+  → exit 0, output `OK`. Whole-file run (no `-t` filter), so an absent or renamed legacy test yields a missing token; both legacy dev assertions at `:20-21` must keep passing.
+- [ ] **AC8 — The exact failure-marker literal is present in source (R1, B2).** Pass bar:
+  ```
+  f=apps/signal/src/initializers/initialize_socketio.rs
+  grep -Fq -- 'JOIN_TICKET_SECRET_MISSING' "$f" && echo OK
+  ```
+  → exit 0, output `OK`. This is a positive fail-closed source-byte guard in addition to AC1's fixture token; the literal is ABSENT at HEAD, so the bar is RED until the implementer lands it.
+- [ ] **AC9 — The refresh decision is wired outside the dev block (R2, B3).** Pass bar:
+  ```
+  f=apps/signal/src/initializers/initialize_socketio.rs
+  awk '
+    /if dev_enabled \{/ { indev=1 }
+    indev && /^[[:space:]]*\}/ { indev=0; closebrace=NR }
+    /join_ticket_refresh_due\(/ { n++; call=NR }
+    END { if (n>=2 && closebrace>0 && call>closebrace) print "OK"; else exit 1 }
+  ' "$f" | grep -Fq -- 'OK'
+  ```
+  → exit 0, output `OK`. Requires a definition plus a call site (`n>=2`) whose last occurrence is AFTER the `if dev_enabled` block closes; it fails with no call, with the only call inside the dev block, and with a call placed before the block.
 
 ## Verification
 
@@ -134,6 +174,8 @@ AC1–AC5 → cd apps/signal && cargo test -p signal --test rtc_join_ticket_key_
 ```
 
 The named fixture file is absent at cut by design, so AC1–AC5 are necessarily RED until the implementer creates it; that is the fail-closed anchor. Cut-time read-only gates: doc-integrity `--quiet` REGRESSION=0, ticket-uniqueness 0 duplicates, ticket-index-order 0 violations, required-sections PASS, scope-clarity `--staged --quiet` REGRESSION=0, session stamp order/future PASS. No box is ticked at cut.
+
+**Cut-time verification disclosure (2026-11-28, by addition — supersedes the reading of the sentence above, not the sentence itself):** the cut-time `node scripts/gate-ticket-scope-clarity.mjs --staged --quiet` returned `REGRESSION=0` while scanning **0 ticket files** because the cut commit staged no ticket path; that green was vacuous. The non-vacuous ticket-scoped form is: stage only this ticket with `git add -- docs/tickets/TKT-410c-signal-join-key-hardening.md`, then run `node scripts/gate-ticket-scope-clarity.mjs --staged --quiet` and require the summary to say `1 ticket file(s) scanned` together with `TOTALS REGRESSION=0` and `VERDICT: PASS`. The full-corpus form `node scripts/gate-ticket-scope-clarity.mjs` was also run at this HEAD: it reports `TOTALS REGRESSION=1 HISTORICAL-DISCLOSED=366`, and the single REGRESSION is `[F4] docs/tickets/TKT-353-readonly-preconfigured-fields.md — no ## Implementation details section`. That file is a foreign, untracked lane's ticket: it is out of this ticket's scope, is not staged by this pass, and is not repaired here. This pass re-runs the staged form with this ticket actually staged, so its green is non-vacuous.
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
@@ -151,6 +193,7 @@ The named fixture file is absent at cut by design, so AC1–AC5 are necessarily 
 | ---- | ---- | ------ |
 | docs/tickets/TKT-410c-signal-join-key-hardening.md | 2026-11-27 | <short SHA at landing> |
 | docs/tickets/README.md | 2026-11-27 | <short SHA at landing> |
+| docs/tickets/TKT-410c-signal-join-key-hardening.md | 2026-11-28 | <short SHA at landing> |
 
 ## Risks / open questions
 
@@ -158,3 +201,4 @@ The named fixture file is absent at cut by design, so AC1–AC5 are necessarily 
 - The dev override is deliberately a code-level seam, not an env var; if an operator needs a runtime switch later, that is a separate ticket with a license/config decision and a named owner.
 - Foreign uncommitted paths (including `initialize_socketio.rs` bytes owned by another lane) remain in the shared tree at cut; only the two paths in `## Files touched` are staged, and any interleave is escalated rather than reverted.
 - No dispatch, pre-flight promotion, ADR change, or push is authorized by this cut; Status stays `draft` and every AC stays unticked.
+- **2026-11-28 disclosure (by addition):** the numeric-ID release claimed in the 2026-11-27 decision row is pending, not landed — `docs/tickets/TKT-413-signal-join-key-hardening.md` still resolves at HEAD `d24e04b1c6`; its deletion and the other numeric-ticket deletions are foreign, uncommitted working-tree changes. This pass stages and commits only this ticket file.
