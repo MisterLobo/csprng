@@ -49,7 +49,7 @@ use crate::rtc::Sfu;
 use crate::rtc::authorize::{Authorizer, ProducerRegistry};
 use crate::rtc::signaling::jetstream_lifecycle::JetStreamRoomLifecycle;
 use crate::rtc::signaling::{
-    SignalingConfig,
+    PresenceKind, PresencePublisher, SignalingConfig,
     auth::{TicketValidator, now_secs},
     ice::{IceCandidate as TrickleCandidate, IceTrickle},
     offer_answer::OfferAnswerState,
@@ -58,6 +58,7 @@ use crate::rtc::signaling::{
     turn_mint::TurnMinter,
     turn_revoke::TurnRevoker,
 };
+use crate::rtc::signaling::{InMemoryPresencePublisher, JetStreamPresencePublisher};
 
 /// The shared signaling state handed to every socket.io handler.
 #[derive(Clone)]
@@ -85,6 +86,12 @@ pub struct SignalingState {
     pub producers: Arc<ProducerRegistry>,
     /// Per-peer transport tracking for leave-time disposal.
     pub peer_transports: Arc<PeerTransports>,
+    /// Presence lifecycle-trigger port (TKT-207ah). The dev/test
+    /// composition wires the in-memory recorder; the production
+    /// composition wires the JetStream publisher. Non-optional: an absent
+    /// publisher cannot be constructed, so no handler can silently skip
+    /// the bridge.
+    pub presence_publisher: Arc<dyn PresencePublisher>,
 }
 
 impl std::fmt::Debug for SignalingState {
@@ -95,6 +102,7 @@ impl std::fmt::Debug for SignalingState {
             .field("room_lifecycle", &self.room_lifecycle)
             .field("turn_minter", &self.turn_minter)
             .field("turn_revoker", &self.turn_revoker)
+            .field("presence_publisher", &self.presence_publisher)
             .finish_non_exhaustive()
     }
 }
@@ -616,7 +624,8 @@ async fn connect_handler(socket: SocketRef) {
                 &identity.tenant_id,
                 &identity.room_id,
                 &identity.peer_id,
-            );
+            )
+            .await;
             ack.send(&response).ok();
         },
     );
@@ -649,7 +658,7 @@ async fn connect_handler(socket: SocketRef) {
 ///
 /// Order matters: TURN mint failure must not leave the peer holding
 /// transports, so the credentials are minted before any transport is created.
-async fn handle_join(
+pub async fn handle_join(
     state: &SignalingState,
     peer_id: &str,
     room_id: &str,
@@ -709,7 +718,7 @@ async fn handle_join(
         .ok()
         .map(|route| route.router().rtp_capabilities());
 
-    ServerMessage::Join {
+    let response = ServerMessage::Join {
         router_id,
         turn_username: cred.username,
         turn_credential: cred.shared_secret,
@@ -717,7 +726,21 @@ async fn handle_join(
         producer_transport: TransportParams::of(&producer),
         consumer_transport: TransportParams::of(&consumer),
         rtp_capabilities,
+    };
+
+    // TKT-207ah AC14: publish ONLY here — after room join, TURN mint and
+    // both transport creations succeeded. Every earlier error return is a
+    // refusal and emits nothing. Presence is a lifecycle trigger, never
+    // an admission gate: a publish failure is logged (no ids or payload)
+    // and never changes the successful join.
+    if let Err(e) = state
+        .presence_publisher
+        .publish(PresenceKind::Join, tenant_id, room_id, peer_id)
+        .await
+    {
+        tracing::warn!("presence join publish failed: {e}");
     }
+    response
 }
 
 /// The `clientmessage` handler: the tagged media-plane dispatch (AC18).
@@ -911,7 +934,7 @@ pub fn dispose_peer(
 /// The `leave` handler: dispose the peer's transports first — so the peer
 /// holds no live media path after it acknowledges — then room destroy on last
 /// peer and TURN revoke (AC20).
-fn handle_leave(
+pub async fn handle_leave(
     state: &SignalingState,
     tenant_id: &str,
     room_id: &str,
@@ -922,7 +945,7 @@ fn handle_leave(
         room,
     } = dispose_peer(state, tenant_id, room_id, peer_id);
 
-    match room {
+    let response = match &room {
         Ok(LeaveResult::RoomDestroyed) => ServerMessage::Leave {
             revoked: true,
             remaining: 0,
@@ -937,13 +960,26 @@ fn handle_leave(
         },
         Ok(LeaveResult::RoomSurvives { remaining }) => ServerMessage::Leave {
             revoked: false,
-            remaining,
+            remaining: *remaining,
             transports_disposed,
         },
-        Err(e) => ServerMessage::Error {
+        Err(e) => return ServerMessage::Error {
             error: e.to_string(),
         },
+    };
+
+    // TKT-207ah AC14: an Ok(LeaveResult::…) is the only leave publish
+    // point. `Err(PeerNotInRoom)` returned above emits nothing, and the
+    // `on_disconnect` disposal path never calls this handler (disclosed
+    // exclusion, Risk R6). A publish failure never changes the leave ack.
+    if let Err(e) = state
+        .presence_publisher
+        .publish(PresenceKind::Leave, tenant_id, room_id, peer_id)
+        .await
+    {
+        tracing::warn!("presence leave publish failed: {e}");
     }
+    response
 }
 
 /// Create the signaling state from the config.
@@ -962,7 +998,12 @@ pub fn create_signaling_state(config: SignalingConfig) -> SignalingState {
     let lifecycle: Arc<dyn RoomLifecyclePort> = Arc::new(
         JetStreamRoomLifecycle::in_memory_with_grace(Arc::clone(&sfu), grace_period),
     );
-    wire_signaling_state(config, sfu, lifecycle)
+    wire_signaling_state(
+        config,
+        sfu,
+        lifecycle,
+        Arc::new(InMemoryPresencePublisher::new()),
+    )
 }
 
 /// Production composition with live JetStream KV: connect to the NATS
@@ -980,7 +1021,19 @@ pub async fn create_signaling_state_jetstream(
     let grace_period = std::time::Duration::from_secs(u64::from(config.grace_period_duration_secs));
     let lifecycle =
         JetStreamRoomLifecycle::connect(nats_server, Arc::clone(&sfu), grace_period).await?;
-    Ok(wire_signaling_state(config, sfu, Arc::new(lifecycle)))
+    // Fail closed: a JetStream lifecycle without a context cannot carry
+    // presence; fall back to the in-memory recorder would be a silent
+    // downgrade to volatile state in production.
+    let context = lifecycle
+        .context()
+        .cloned()
+        .ok_or_else(|| async_nats::Error::from("jetstream context missing for presence publisher"))?;
+    Ok(wire_signaling_state(
+        config,
+        sfu,
+        Arc::new(lifecycle),
+        Arc::new(JetStreamPresencePublisher::new(context)),
+    ))
 }
 
 /// Assemble the shared signaling state around a room lifecycle: the
@@ -994,6 +1047,7 @@ fn wire_signaling_state(
     config: SignalingConfig,
     sfu: Arc<Sfu>,
     lifecycle: Arc<dyn RoomLifecyclePort>,
+    presence_publisher: Arc<dyn PresencePublisher>,
 ) -> SignalingState {
     let turn_revoker = Arc::new(TurnRevoker::new());
     let hook_revoker = Arc::clone(&turn_revoker);
@@ -1013,6 +1067,7 @@ fn wire_signaling_state(
         sfu,
         producers: Arc::new(ProducerRegistry::new()),
         peer_transports: Arc::new(PeerTransports::default()),
+        presence_publisher,
     }
 }
 

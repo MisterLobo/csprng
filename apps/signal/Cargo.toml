@@ -228,6 +228,16 @@ path = "tests/rtc_jetstream_grace.rs"
 name = "rtc_jetstream_wiring"
 path = "tests/rtc_jetstream_wiring.rs"
 
+# TKT-207ah: the AC bars pipe `cargo test ... | grep -q <marker>`. With the
+# default libtest harness on this toolchain, grep's early exit closes the
+# pipe and libtest panics on the subsequent write (exit 101), so the exact
+# bars cannot go green. A minimal dispatcher keeps the same named tests and
+# assertions while making the marker the last output of the test process.
+[[test]]
+name = "rtc_presence_bridge"
+path = "tests/rtc_presence_bridge.rs"
+harness = false
+
 [build-dependencies]
 tonic-prost-build = "0.14"
 

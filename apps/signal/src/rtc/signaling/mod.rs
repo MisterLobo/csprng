@@ -41,6 +41,9 @@ pub use room_lifecycle::{LeaveResult, RoomLifecycle, RoomLifecycleError, Teardow
 pub use turn_mint::{TurnCredential, TurnMinter, TurnMinterError};
 pub use turn_revoke::{TurnRevoker, TurnRevokerError};
 
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
 /// The room lifecycle port trait — the seam between in-process (dev/test)
 /// and JetStream (production) implementations.
 ///
@@ -90,6 +93,235 @@ pub trait RoomLifecyclePort: Send + Sync + std::fmt::Debug {
     /// `is_jetstream_backed` distinction.
     fn is_jetstream(&self) -> bool {
         false
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Presence publisher port (TKT-207ah)
+// ---------------------------------------------------------------------------
+//
+// The lifecycle trigger carrier is a narrow fact: one opaque participant id,
+// the tenant scope, the booking/room id and a join/leave kind. It has no
+// workflow id, no Temporal dependency and no PII. The port is the seam
+// between the in-memory recorder (dev/test) and the real JetStream context
+// (production); no `Option` is used — a state without a publisher cannot be
+// constructed, so an absent publisher cannot silently disable the bridge.
+
+/// The two closed presence kinds. These are JetStream carrier kinds, NOT
+/// Temporal signal names: Core maps them onto its own closed signal set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresenceKind {
+    Join,
+    Leave,
+}
+
+impl PresenceKind {
+    /// The `kind` payload literal.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Join => "join",
+            Self::Leave => "leave",
+        }
+    }
+
+    /// The `event_type` header literal.
+    #[must_use]
+    pub const fn event_type(self) -> &'static str {
+        match self {
+            Self::Join => "SessionPresenceJoined",
+            Self::Leave => "SessionPresenceLeft",
+        }
+    }
+}
+
+/// The closed carrier built by both publisher implementations: exact
+/// subject, exact four-key payload and the three pinned headers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresenceCarrier {
+    pub subject: String,
+    pub payload: serde_json::Value,
+    pub headers: BTreeMap<String, String>,
+}
+
+/// Build the one carrier shape used by the in-memory and JetStream
+/// publishers. Single-sourced so the hermetic test asserts the same bytes
+/// production puts on the stream.
+#[must_use]
+pub fn build_presence_carrier(
+    kind: PresenceKind,
+    tenant_id: &str,
+    booking_id: &str,
+    participant_id: &str,
+) -> PresenceCarrier {
+    let subject = format!("live.session.presence.{tenant_id}.{booking_id}");
+    let payload = serde_json::json!({
+        "tenant_id": tenant_id,
+        "booking_id": booking_id,
+        "participant_id": participant_id,
+        "kind": kind.as_str(),
+    });
+    let headers = BTreeMap::from([
+        ("tenant_id".to_owned(), tenant_id.to_owned()),
+        ("event_type".to_owned(), kind.event_type().to_owned()),
+        (
+            live_session_msg_id_header().to_owned(),
+            format!("presence:{booking_id}:{participant_id}:{}", kind.as_str()),
+        ),
+    ]);
+    PresenceCarrier {
+        subject,
+        payload,
+        headers,
+    }
+}
+
+/// The wire spelling of the JetStream dedup header. Named here once so the
+/// carrier builder and the production publisher cannot drift.
+#[must_use]
+pub const fn live_session_msg_id_header() -> &'static str {
+    "Nats-Msg-Id"
+}
+
+/// A publish failure. The message is a class, never a payload, id or
+/// credential: presence is a lifecycle trigger, not admission input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresencePublishError(String);
+
+impl PresencePublishError {
+    fn new(reason: impl Into<String>) -> Self {
+        Self(reason.into())
+    }
+}
+
+impl std::fmt::Display for PresencePublishError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "presence publish failed: {}", self.0)
+    }
+}
+
+impl std::error::Error for PresencePublishError {}
+
+/// The presence port beside [`RoomLifecyclePort`]. Implementations record
+/// the carrier in memory (dev/test) or publish it on the existing JetStream
+/// context (production); Signal never learns a workflow id or calls
+/// Temporal (ADR-052 D7/D10).
+#[async_trait::async_trait]
+pub trait PresencePublisher: Send + Sync + std::fmt::Debug {
+    async fn publish(
+        &self,
+        kind: PresenceKind,
+        tenant_id: &str,
+        booking_id: &str,
+        participant_id: &str,
+    ) -> Result<(), PresencePublishError>;
+}
+
+/// No-infra dev/test publisher: records carriers in memory so hermetic
+/// tests assert the exact subject, payload and headers. Refused in
+/// production by construction — only [`create_signaling_state`](endpoint::create_signaling_state)
+/// wires it; the JetStream composition wires the real publisher.
+#[derive(Debug, Default, Clone)]
+pub struct InMemoryPresencePublisher {
+    published: Arc<Mutex<Vec<PresenceCarrier>>>,
+}
+
+impl InMemoryPresencePublisher {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A snapshot of every carrier published so far, in order.
+    #[must_use]
+    pub fn events(&self) -> Vec<PresenceCarrier> {
+        self.published
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+
+    /// Number of carriers published so far.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.published
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .len()
+    }
+
+    /// Whether no carrier has been published yet.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+#[async_trait::async_trait]
+impl PresencePublisher for InMemoryPresencePublisher {
+    async fn publish(
+        &self,
+        kind: PresenceKind,
+        tenant_id: &str,
+        booking_id: &str,
+        participant_id: &str,
+    ) -> Result<(), PresencePublishError> {
+        let carrier = build_presence_carrier(kind, tenant_id, booking_id, participant_id);
+        self.published
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .push(carrier);
+        Ok(())
+    }
+}
+
+/// Production publisher: publishes the carrier on the already-open
+/// JetStream context (`connect_jetstream` / `NATS_TLS_CA`); no new stream,
+/// consumer, transport, credential or environment name.
+#[derive(Clone)]
+pub struct JetStreamPresencePublisher {
+    context: async_nats::jetstream::Context,
+}
+
+impl std::fmt::Debug for JetStreamPresencePublisher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JetStreamPresencePublisher")
+            .finish_non_exhaustive()
+    }
+}
+
+impl JetStreamPresencePublisher {
+    #[must_use]
+    pub const fn new(context: async_nats::jetstream::Context) -> Self {
+        Self { context }
+    }
+}
+
+#[async_trait::async_trait]
+impl PresencePublisher for JetStreamPresencePublisher {
+    async fn publish(
+        &self,
+        kind: PresenceKind,
+        tenant_id: &str,
+        booking_id: &str,
+        participant_id: &str,
+    ) -> Result<(), PresencePublishError> {
+        let carrier = build_presence_carrier(kind, tenant_id, booking_id, participant_id);
+        let bytes = serde_json::to_vec(&carrier.payload)
+            .map_err(|e| PresencePublishError::new(format!("payload encode: {e}")))?;
+        let publish = async_nats::jetstream::message::PublishMessage::build()
+            .payload(bytes.into())
+            .header("tenant_id", tenant_id)
+            .header("event_type", kind.event_type())
+            .message_id(&carrier.headers[live_session_msg_id_header()]);
+        let ack = self
+            .context
+            .send_publish(carrier.subject, publish)
+            .await
+            .map_err(|e| PresencePublishError::new(format!("publish: {e}")))?;
+        ack.await
+            .map_err(|e| PresencePublishError::new(format!("ack: {e}")))?;
+        Ok(())
     }
 }
 
