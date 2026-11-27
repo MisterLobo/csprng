@@ -173,6 +173,9 @@ const RECONNECT_BACKOFF_MS = [1000, 2000, 5000, 10000];
 /** TKT-410: fail-closed join refusal copy (same as the session room). */
 const COPY_JOIN_FAILED =
   "Couldn't join the call. Check your connection and try again.";
+// TKT-410d AC10 greps this literal verbatim on one line: do not reflow.
+// prettier-ignore
+const COPY_CONNECT_REFUSED = 'The call server refused this join. Ask the host for a fresh invite and try again.';
 
 /**
  * The room's display title: the room id, TITLE-CASED (TKT-207o).
@@ -222,10 +225,13 @@ type ErrorKind =
   | 'media-failed'
   | 'room-full'
   | 'ticket-invalid'
+  | 'connect-refused'
   | 'reconnect-failed';
 type NetState = 'live' | 'reconnecting';
 type RoomView = 'gallery' | 'speaker';
 type QualityLevel = 'Excellent' | 'Good' | 'Fair' | 'Poor';
+
+type PendingReject = (err: Error) => void;
 
 /**
  * Ask the signal server for its router id + RTP capabilities over the
@@ -234,8 +240,14 @@ type QualityLevel = 'Excellent' | 'Good' | 'Fair' | 'Poor';
  */
 async function requestRouterCaps(
   socket: SignalingSocket,
+  isRefused: () => boolean,
+  registerReject: (reject: PendingReject) => void,
 ): Promise<{ routerId: string; capabilities: types.RtpCapabilities }> {
-  const ack = await new Promise<unknown>((resolve) => {
+  // TKT-410d: a terminal connect_error fails closed before ANY emit.
+  if (isRefused()) {
+    throw new Error(COPY_CONNECT_REFUSED);
+  }
+  const ack = await new Promise<unknown>((resolve, reject) => {
     let settled = false;
     const timer = setTimeout(() => {
       if (!settled) {
@@ -243,6 +255,21 @@ async function requestRouterCaps(
         resolve(null);
       }
     }, 800);
+    registerReject((err: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+    if (isRefused()) {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(new Error(COPY_CONNECT_REFUSED));
+      }
+      return;
+    }
+    if (settled) return;
     try {
       socket.emit('get-router-caps', {}, (response: SignalingAck) => {
         if (settled) return;
@@ -426,6 +453,8 @@ export default function ConferenceRoomPage({
   const sessionRef = useRef<EphemeralSession | null>(null);
   const joinedRef = useRef(false);
   const phaseRef = useRef<RoomPhase>('lobby');
+  const connectRefusedRef = useRef(false);
+  const capsRejectRef = useRef<PendingReject | null>(null);
   const netStateRef = useRef<NetState>('live');
   const skipMediaRef = useRef(false);
   const pendingLocalStreamRef = useRef<MediaStream | null>(null);
@@ -740,6 +769,8 @@ export default function ConferenceRoomPage({
         return;
       }
     }
+    connectRefusedRef.current = false;
+    capsRejectRef.current = null;
     setErrorDetail('');
     setPhase('joining');
     joinTimerRef.current = setTimeout(() => {
@@ -764,8 +795,15 @@ export default function ConferenceRoomPage({
       const joinChannel = joinAckChannel(rawSocket);
       const socket = joinChannel.socket;
       socketRef.current = socket;
-      socket.on('connect_error', (e) => {
-        console.error('[conference socket connect_error]', e);
+      socket.on('connect_error', () => {
+        // TKT-410d: terminal refusal — only the boolean class is recorded.
+        // Never store, interpolate or log the socket error object, ticket,
+        // claims or tenant id.
+        if (!connectRefusedRef.current) {
+          connectRefusedRef.current = true;
+          capsRejectRef.current?.(new Error(COPY_CONNECT_REFUSED));
+        }
+        console.error('[conference socket connect_error] terminal refusal');
       });
       socket.on('disconnect', handleSocketDisconnect);
       socket.on('connect', handleSocketConnect);
@@ -790,7 +828,13 @@ export default function ConferenceRoomPage({
       socket.emit('join', { alias });
 
       const { routerId: joinedRouterId, capabilities } =
-        await requestRouterCaps(socket);
+        await requestRouterCaps(
+          socket,
+          () => connectRefusedRef.current,
+          (reject) => {
+            capsRejectRef.current = reject;
+          },
+        );
       // A real join ack is required in production; injected fake devices
       // get a short bounded wait so hermetic fixtures stay fast.
       const ack = await awaitJoinAck(
@@ -891,6 +935,10 @@ export default function ConferenceRoomPage({
     } catch (err) {
       console.error('[conference handleJoin] root:', err, 'trace:');
       console.trace();
+      if (connectRefusedRef.current) {
+        failJoin('connect-refused', COPY_CONNECT_REFUSED);
+        return;
+      }
       const message = err instanceof Error ? err.message : 'Join failed.';
       if (/invalid|expired/i.test(message)) {
         failJoin('ticket-invalid', message);
@@ -1272,6 +1320,18 @@ export default function ConferenceRoomPage({
             }}
           />
           <p className={styles.stateDetail}>Contact the host for a new link.</p>
+        </div>
+      );
+    }
+    if (errorKind === 'connect-refused') {
+      return (
+        <div className={styles.centerState}>
+          <CallBanner
+            variant="join-failed"
+            detail={COPY_CONNECT_REFUSED}
+            primary={{ label: 'Rejoin', onClick: () => void handleJoin() }}
+            secondary={{ label: 'Back', onClick: handleBackToLobby }}
+          />
         </div>
       );
     }

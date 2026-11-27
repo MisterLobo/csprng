@@ -90,6 +90,9 @@ const COPY_JOINING = 'Joining…';
 const COPY_JOIN_FAILED =
   "Couldn't join the call. Check your connection and try again.";
 const COPY_TICKET_INVALID = 'This invite link is invalid or expired.';
+// TKT-410d AC10 greps this literal verbatim on one line: do not reflow.
+// prettier-ignore
+const COPY_CONNECT_REFUSED = 'The call server refused this join. Ask the host for a fresh invite and try again.';
 const COPY_TBD_TRANSCRIPT = 'Transcripts are unavailable in this build.';
 const COPY_TBD_STATS = 'Connection stats are unavailable in this build.';
 const COPY_TBD_ANNOTATE = 'Annotation tools are preview-only in this build.';
@@ -180,9 +183,13 @@ const PROBE_FRAME = new Uint8Array([
   0x6c, 0x6f, 0x6f, 0x70, 0x2d, 0x64, 0x65, 0x62, 0x75, 0x67,
 ]);
 
+type PendingReject = (err: Error) => void;
+
+type JoinErrorKind = 'ticket-invalid' | 'join-failed' | 'connect-refused';
+
 class JoinError extends Error {
-  readonly kind: 'ticket-invalid' | 'join-failed';
-  constructor(kind: 'ticket-invalid' | 'join-failed', message: string) {
+  readonly kind: JoinErrorKind;
+  constructor(kind: JoinErrorKind, message: string) {
     super(message);
     this.kind = kind;
   }
@@ -228,8 +235,14 @@ function formatElapsed(totalSeconds: number): string {
 
 async function requestRouterCaps(
   socket: SignalingSocket,
+  isRefused: () => boolean,
+  registerReject: (reject: PendingReject) => void,
 ): Promise<{ routerId: string; capabilities: types.RtpCapabilities }> {
-  const ack = await new Promise<SignalingAck | null>((resolve) => {
+  // TKT-410d: a terminal connect_error fails closed before ANY emit.
+  if (isRefused()) {
+    throw new JoinError('connect-refused', COPY_CONNECT_REFUSED);
+  }
+  const ack = await new Promise<SignalingAck | null>((resolve, reject) => {
     let settled = false;
     const timer = setTimeout(() => {
       if (!settled) {
@@ -237,6 +250,21 @@ async function requestRouterCaps(
         resolve(null);
       }
     }, 3000);
+    registerReject((err: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+    if (isRefused()) {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(new JoinError('connect-refused', COPY_CONNECT_REFUSED));
+      }
+      return;
+    }
+    if (settled) return;
     try {
       socket.emit('get-router-caps', {}, (response: SignalingAck) => {
         if (settled) return;
@@ -436,6 +464,7 @@ type Phase =
 type ErrorKind =
   | 'join-failed'
   | 'ticket-invalid'
+  | 'connect-refused'
   | 'ended-by-host'
   | 'reconnect-failed';
 
@@ -514,6 +543,9 @@ export function CallScreen({
   const previewStreamRef = useRef<MediaStream | null>(null);
   const phaseRef = useRef<Phase>('lobby');
   const cancelJoinRef = useRef(false);
+  const connectRefusedRef = useRef(false);
+  const capsRejectRef = useRef<PendingReject | null>(null);
+  const pendingJoinRejectRef = useRef<PendingReject | null>(null);
   const timersRef = useRef<number[]>([]);
   const toastIdRef = useRef(0);
 
@@ -717,6 +749,9 @@ export function CallScreen({
       }
     }
     cancelJoinRef.current = false;
+    connectRefusedRef.current = false;
+    capsRejectRef.current = null;
+    pendingJoinRejectRef.current = null;
     setErrorDetail('');
     setPhaseBoth('joining');
     const joinTimeout = d.joinTimeoutMs ?? 15000;
@@ -734,8 +769,20 @@ export function CallScreen({
       const joinChannel = joinAckChannel(rawSocket);
       const socket = joinChannel.socket;
       socketRef.current = socket;
-      socket.on('connect_error', (e) => {
-        console.error('[session socket connect_error]', e);
+      socket.on('connect_error', () => {
+        // TKT-410d: terminal refusal — only the boolean class is recorded.
+        // Never store, interpolate or log the socket error object, ticket,
+        // claims or tenant id.
+        if (!connectRefusedRef.current) {
+          connectRefusedRef.current = true;
+          const refused = new JoinError(
+            'connect-refused',
+            COPY_CONNECT_REFUSED,
+          );
+          capsRejectRef.current?.(refused);
+          pendingJoinRejectRef.current?.(refused);
+        }
+        console.error('[session socket connect_error] terminal refusal');
       });
       socket.on('disconnect', () => {
         enterReconnectingRef.current();
@@ -775,7 +822,13 @@ export function CallScreen({
 
       const joined = (async () => {
         const { routerId: joinedRouterId, capabilities } =
-          await requestRouterCaps(socket);
+          await requestRouterCaps(
+            socket,
+            () => connectRefusedRef.current,
+            (reject) => {
+              capsRejectRef.current = reject;
+            },
+          );
         // A real join ack is required in production; injected fake devices
         // get a short bounded wait so hermetic fixtures stay fast.
         const ack = await awaitJoinAck(
@@ -784,6 +837,8 @@ export function CallScreen({
         );
         if (cancelJoinRef.current)
           throw new JoinError('join-failed', 'cancelled');
+        if (connectRefusedRef.current)
+          throw new JoinError('connect-refused', COPY_CONNECT_REFUSED);
         const media = await createMediaPlane({
           ack,
           capabilities,
@@ -832,6 +887,8 @@ export function CallScreen({
         setRtpCounters('in=1 out=1');
         setTicketConsumed(true);
         setDurationSecs(0);
+        if (connectRefusedRef.current)
+          throw new JoinError('connect-refused', COPY_CONNECT_REFUSED);
         setPhaseBoth('in-call');
 
         // Assert-then-print, never vacuous: the 207e stack is re-checked
@@ -855,6 +912,7 @@ export function CallScreen({
       await Promise.race([
         joined,
         new Promise<never>((_, reject) => {
+          pendingJoinRejectRef.current = reject;
           const timer = window.setTimeout(() => {
             reject(new JoinError('join-failed', COPY_JOIN_FAILED));
           }, joinTimeout);
@@ -871,6 +929,9 @@ export function CallScreen({
       }
       if (err instanceof JoinError && err.kind === 'ticket-invalid') {
         setErrorKind('ticket-invalid');
+        setErrorDetail('');
+      } else if (err instanceof JoinError && err.kind === 'connect-refused') {
+        setErrorKind('connect-refused');
         setErrorDetail('');
       } else {
         setErrorKind('join-failed');
@@ -1164,6 +1225,12 @@ export function CallScreen({
           ) : errorKind === 'reconnect-failed' ? (
             <CallBanner
               variant="connection-lost"
+              primary={{ label: 'Rejoin', onClick: () => void handleJoin() }}
+            />
+          ) : errorKind === 'connect-refused' ? (
+            <CallBanner
+              variant="join-failed"
+              detail={COPY_CONNECT_REFUSED}
               primary={{ label: 'Rejoin', onClick: () => void handleJoin() }}
             />
           ) : (
