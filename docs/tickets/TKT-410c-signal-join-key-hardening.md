@@ -104,37 +104,37 @@ The responsible agent must record every material decision here WITH its reasonin
 
 ## Acceptance criteria
 
-- [ ] **AC1 — Missing key material is loud in dev (R1).** Pass bar:
+- [x] **AC1 — Missing key material is loud in dev (R1).** Pass bar:
   ```
   out=$(cd apps/signal && cargo test -p signal --test rtc_join_ticket_key_hardening missing_secret_is_loud_in_dev -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'DEV_MISSING_SECRET_IS_LOUD=1' && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC2 — The dev override is inert in production (R1).** Pass bar:
+- [x] **AC2 — The dev override is inert in production (R1).** Pass bar:
   ```
   out=$(cd apps/signal && cargo test -p signal --test rtc_join_ticket_key_hardening dev_override_is_inert_in_prod -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'DEV_OVERRIDE_REFUSED_IN_PROD=1' && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC3 — The kid stays fresh past the old 3600 s window (R2).** Pass bar:
+- [x] **AC3 — The kid stays fresh past the old 3600 s window (R2).** Pass bar:
   ```
   out=$(cd apps/signal && cargo test -p signal --test rtc_join_ticket_key_hardening kid_stays_fresh_past_jwks_max_age -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'KID_FRESH_PAST_MAX_AGE=1' && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC4 — Refresh failure never admits an unknown kid (R3).** Pass bar:
+- [x] **AC4 — Refresh failure never admits an unknown kid (R3).** Pass bar:
   ```
   out=$(cd apps/signal && cargo test -p signal --test rtc_join_ticket_key_hardening refresh_failure_keeps_unknown_kid_refused -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'REFRESH_FAILURE_REFUSES_UNKNOWN_KID=1' && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC5 — The production startup posture is unchanged (R4).** Pass bar:
+- [x] **AC5 — The production startup posture is unchanged (R4).** Pass bar:
   ```
   out=$(cd apps/signal && cargo test -p signal --test rtc_join_ticket_key_hardening production_startup_posture_is_unchanged -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'PROD_POSTURE_UNCHANGED=1' && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC6 — `startup_refused` is byte-identical to the landed seam (R1, B1).** Pass bar:
+- [x] **AC6 — `startup_refused` is byte-identical to the landed seam (R1, B1).** Pass bar:
   ```
   f=apps/signal/src/initializers/initialize_socketio.rs
   grep -Fq -- 'pub fn startup_refused(dev_enabled: bool, secret_present: bool) -> bool' "$f" || exit 1
@@ -142,19 +142,19 @@ The responsible agent must record every material decision here WITH its reasonin
   echo OK
   ```
   → exit 0, output `OK`. Both needles are the exact HEAD bytes at `:33-34`.
-- [ ] **AC7 — The legacy join-ticket seeding suite stays green (R1, B1).** Pass bar:
+- [x] **AC7 — The legacy join-ticket seeding suite stays green (R1, B1).** Pass bar:
   ```
   out=$(cd apps/signal && cargo test -p signal --test rtc_join_ticket_seeding -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'RTC_JOIN_TICKET_UNSET_REFUSES_START' && echo OK
   ```
   → exit 0, output `OK`. Whole-file run (no `-t` filter), so an absent or renamed legacy test yields a missing token; both legacy dev assertions at `:20-21` must keep passing.
-- [ ] **AC8 — The exact failure-marker literal is present in source (R1, B2).** Pass bar:
+- [x] **AC8 — The exact failure-marker literal is present in source (R1, B2).** Pass bar:
   ```
   f=apps/signal/src/initializers/initialize_socketio.rs
   grep -Fq -- 'JOIN_TICKET_SECRET_MISSING' "$f" && echo OK
   ```
   → exit 0, output `OK`. This is a positive fail-closed source-byte guard in addition to AC1's fixture token; the literal is ABSENT at HEAD, so the bar is RED until the implementer lands it.
-- [ ] **AC9 — The refresh decision is wired outside the dev block (R2, B3).** Pass bar:
+- [x] **AC9 — The refresh decision is wired outside the dev block (R2, B3).** Pass bar:
   ```
   f=apps/signal/src/initializers/initialize_socketio.rs
   awk '
@@ -178,6 +178,30 @@ The named fixture file is absent at cut by design, so AC1–AC5 are necessarily 
 
 **Cut-time verification disclosure (2026-11-28, by addition — supersedes the reading of the sentence above, not the sentence itself):** the cut-time `node scripts/gate-ticket-scope-clarity.mjs --staged --quiet` returned `REGRESSION=0` while scanning **0 ticket files** because the cut commit staged no ticket path; that green was vacuous. The non-vacuous ticket-scoped form is: stage only this ticket with `git add -- docs/tickets/TKT-410c-signal-join-key-hardening.md`, then run `node scripts/gate-ticket-scope-clarity.mjs --staged --quiet` and require the summary to say `1 ticket file(s) scanned` together with `TOTALS REGRESSION=0` and `VERDICT: PASS`. The full-corpus form `node scripts/gate-ticket-scope-clarity.mjs` was also run at this HEAD: it reports `TOTALS REGRESSION=1 HISTORICAL-DISCLOSED=366`, and the single REGRESSION is `[F4] docs/tickets/TKT-353-readonly-preconfigured-fields.md — no ## Implementation details section`. That file is a foreign, untracked lane's ticket: it is out of this ticket's scope, is not staged by this pass, and is not repaired here. This pass re-runs the staged form with this ticket actually staged, so its green is non-vacuous.
 
+**Implementer verification (2026-11-28, by addition — `backend-dev`).** All bars below were re-executed by this lane at HEAD `52e64f28c91680715c9125b7a6258fa7f61a294e`, not copied from the implementer's report. The shared tree also carries a foreign, uncommitted `println!("state: {:#?}", state);` in `initialize_socketio.rs`; it was never staged and matches none of the needles or awk patterns below, so it does not affect any bar result.
+
+Landing commit `52e64f28c91680715c9125b7a6258fa7f61a294e` — `fix(signal): harden join-ticket startup and bounded kid refresh`, footer verbatim `Refs: TKT-410c` (`%B` = subject, blank line, footer). File list from `git show --name-status`: `apps/signal/src/initializers/initialize_socketio.rs` modified, **+98** lines; `apps/signal/tests/rtc_join_ticket_key_hardening.rs` added (new), **+160** lines. No other path in that commit.
+
+**AC bars — all nine re-run, each on its own bar:**
+
+- AC1 — exit 0, output `OK` (`missing_secret_is_loud_in_dev`, marker `DEV_MISSING_SECRET_IS_LOUD=1`).
+- AC2 — exit 0, output `OK` (`dev_override_is_inert_in_prod`, marker `DEV_OVERRIDE_REFUSED_IN_PROD=1`).
+- AC3 — exit 0, output `OK` (`kid_stays_fresh_past_jwks_max_age`, marker `KID_FRESH_PAST_MAX_AGE=1`).
+- AC4 — exit 0, output `OK` (`refresh_failure_keeps_unknown_kid_refused`, marker `REFRESH_FAILURE_REFUSES_UNKNOWN_KID=1`).
+- AC5 — exit 0, output `OK` (`production_startup_posture_is_unchanged`, marker `PROD_POSTURE_UNCHANGED=1`).
+- AC6 — exit 0, output `OK`; both exact needles found in `initialize_socketio.rs`: `pub fn startup_refused(dev_enabled: bool, secret_present: bool) -> bool` and body `    !dev_enabled && !secret_present` (source bytes at `:33-34`), so `startup_refused` is byte-identical to the landed seam.
+- AC7 — exit 0, output `OK`; whole-file legacy run `cargo test -p signal --test rtc_join_ticket_seeding -- --nocapture` → `test result: ok. 3 passed; 0 failed`, marker `RTC_JOIN_TICKET_UNSET_REFUSES_START` present.
+- AC8 — exit 0, output `OK`; positive source needle `JOIN_TICKET_SECRET_MISSING` present in `initialize_socketio.rs` (diagnostic string at `:57`).
+- AC9 — **verbatim bar** `awk '...' "$f" | grep -Fq -- 'OK'` exits **0** but prints **nothing**: `grep -Fq` consumes the `OK` its stdin supplies and emits no stdout. That is the pinned bar's declared shape, not a silent failure. Run separately, the underlying awk prints `OK` and exits 0. Both recorded honestly: verbatim = exit 0 / stdout empty; awk alone = `OK` / exit 0. The call at `:308` follows the `if dev_enabled` block close at `:278`, and the refresh task (`:280-317`) sits before `SocketIo::builder()` at `:320`.
+
+**Full fixture / legacy suite:** `cargo test -p signal --test rtc_join_ticket_key_hardening -- --nocapture` → `test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`, with all five markers in that single run: `DEV_MISSING_SECRET_IS_LOUD=1`, `DEV_OVERRIDE_REFUSED_IN_PROD=1`, `KID_FRESH_PAST_MAX_AGE=1`, `REFRESH_FAILURE_REFUSES_UNKNOWN_KID=1`, `PROD_POSTURE_UNCHANGED=1`. Legacy `rtc_join_ticket_seeding` suite: `3 passed; 0 failed`.
+
+**Pure seams (source + fixture assertions):** `join_ticket_startup_diagnostic(dev_enabled, secret_present, dev_loud_override)` returns `Some("JOIN_TICKET_SECRET_MISSING: CSPRNG_JOIN_TICKET_SECRET is unset")` only for `(true, false, false)` and `None` for the other seven rows of the truth table (fixture asserts all eight; AC2/AC5 assert the production rows and the override). `join_ticket_refresh_due` uses `join_ticket_refresh_interval` (`:84-90`), the ceiling of half the age with `max_age_secs = 0 → 1`, as the single source of truth shared by the decision and the ticker period. Fixture assertions: exact-interval boundary `!due(boot+interval-1, boot, 3600)` / `due(boot+interval, boot, 3600)`, `!due(boot, boot, 3600)`; backward clock never refreshes (`!due(boot, second_refresh, max_age)`); zero-age bound `!due(6, 6, 0)` / `due(7, 6, 0)`. Dev override `JOIN_TICKET_DEV_LOUD_OVERRIDE` is a `false` code constant (no new `CSPRNG_*` name) and is inert in production by construction: `join_ticket_startup_diagnostic(false, *, *)` is `None` for every override value, while the legacy `startup_refused` refusal truth table is unchanged (AC5). No new env name — the only `CSPRNG_*` names in the changed files are `CSPRNG_DEV_ISSUER` and `CSPRNG_JOIN_TICKET_SECRET`.
+
+**Gates (all exit 0):** `cargo fmt --check -p signal` → 0; `node scripts/gate-doc-integrity.mjs --quiet` → `TOTALS REGRESSION=0 ...` / `VERDICT: PASS`; `node scripts/gate-done-ac-ticked.mjs --quiet` → `REGRESSION=0` / `VERDICT: PASS`; `node scripts/gate-audit-placeholder.mjs --quiet` → `REGRESSION=0` / `VERDICT: PASS`; `node scripts/gate-ticket-uniqueness.mjs` → `0 duplicates` / `VERDICT: PASS`; `node scripts/gate-ticket-index-order.mjs --quiet` → `VIOLATIONS=0` / `VERDICT: PASS`.
+
+**Disclosure:** `cargo clippy -p signal --all-targets -- -D warnings` exits **101**, failing **only** on two pre-existing findings in files the implementer commit did not touch — `apps/signal/src/rtc/signaling/auth.rs:167` (`clippy::manual_contains`) and `apps/signal/tests/rtc_presence_bridge.rs:312-313` (`clippy::doc_lazy_continuation`, two lines). Adding only those two lint classes as allowed (`-A clippy::manual_contains -A clippy::doc_lazy_continuation`) makes the same scoped run exit **0** with `Finished dev profile`; neither finding is in this ticket's scope and neither is repaired here. No live venue, port-forward, Tilt/K8s, wall-clock wait or `tokio::time::sleep` was used: every assertion is driven by explicit booleans/timestamps against pure seams, and no Signal/Core service was started.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -187,6 +211,7 @@ The named fixture file is absent at cut by design, so AC1–AC5 are necessarily 
 | <YYYY-MM-DD> | <backend-lead> | **Code review (QA stage) — grade A or A+** | <per-criterion findings with evidence> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <backend-lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, Status → done> |
+| 2026-11-28 | backend-dev | Implementation commit `52e64f28c91680715c9125b7a6258fa7f61a294e` — `fix(signal): harden join-ticket startup and bounded kid refresh` | Implementation — join-ticket startup and bounded kid refresh; files `apps/signal/src/initializers/initialize_socketio.rs` (+98), `apps/signal/tests/rtc_join_ticket_key_hardening.rs` (+160, new); footer `Refs: TKT-410c`. Implementer evidence in `## Verification` above. No code-review grade — the QA-stage review and close verdict remain separate lead-owned gates. |
 
 ## Files touched (TKT-410c)
 
