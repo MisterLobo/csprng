@@ -43,6 +43,7 @@ The search chain above used the same tenant and succeeded, so the tenant resolve
 - In scope:
   - `apps/gateway/src/availability/availability.controller.ts` — accept `@Headers('authorization')`, construct `Metadata`, set `authorization` verbatim when present, pass metadata as the second argument of `availabilityClient.querySlots(request, metadata)`, and keep the denial path fail-closed through the availability leg's closed error allowlist.
   - `apps/gateway/src/availability/availability.controller.spec.ts` — hermetic fake-client cases proving bearer forwarding, absence of derived metadata, and the 403 denial mapping.
+  - **Owned deliverable (PASS-1 addition):** the existing case at `apps/gateway/src/availability/availability.controller.spec.ts:58-67` (`fails closed with BOOKING_READ_AUDIT_UNAVAILABLE when the gRPC call fails`, asserting `rejects.toThrow('BOOKING_READ_AUDIT_UNAVAILABLE')`) is REWRITTEN in the implementation slice to assert the availability 403 envelope (`AVAILABILITY_FORBIDDEN`, body code `forbidden`, `HttpStatus.FORBIDDEN` = 403) and named `TKT-407 legacy audit-unavailable case re-pinned to availability envelope` (AC10). It is an owned in-scope deliverable: never left broken, never left asserting the booking-leg code, never deleted.
 - Out of scope / non-goals:
   - Core interceptor, its anonymous method set, its enforced method set, and all Core handlers — they are correct and stay byte-identical.
   - The web BFF cookie→bearer proxy, gateway `AuthMiddleware`/`publicPaths`, `apps/gateway/src/main.ts`, and all other gateway routes.
@@ -84,6 +85,8 @@ The search chain above used the same tenant and succeeded, so the tenant resolve
   - `TKT-407 sends no derived identity metadata on QuerySlots`
   - `TKT-407 denies Core FORBIDDEN with availability 403 envelope`
 - Boundary caveat: if [TKT-406](TKT-406-gateway-auth-guard-migration.md) lands first and removes the literal `publicPaths` array, AC3's byte guard must be re-scoped by an appended decision-log row against the replacement public-route declaration — never by silently widening this fix.
+- **PASS-1 addition — catch extraction pin:** the rewritten catch must extract the downstream machine code as `const msg = err instanceof Error ? err.message : String(err)` before calling `mapAvailabilityMachineCode(msg)`; never read `err.message` off an `unknown` value directly, never stringify with a fallback that hides the machine code, and never widen the catch to swallow the refusal. This is the seam that keeps AC4 and AC9 fail-closed for both `Error` and non-`Error` throws.
+- **PASS-1 addition — named cases owed by the implementation slice (in addition to the three originals):** `TKT-407 no authorization header sends no authorization metadata` (AC8), `TKT-407 unlisted core code maps to generic availability envelope` (AC9), and `TKT-407 legacy audit-unavailable case re-pinned to availability envelope` (AC10, the rewrite of the case at `availability.controller.spec.ts:58-67`).
 
 ## Prerequisites
 
@@ -95,6 +98,7 @@ No live infrastructure is required. All proof runs against hermetic Jest fakes (
 2. `security` reviews the metadata seam (no derived identity, no credential logging, fail-closed denial) and records its verdict by addition in `## Audit`; this handoff is not a second implementation lane and does not gate the implementer's commit.
 3. QA gate (owner: `backend-testing` + `backend-qa` agents + `backend-lead`): run the scoped spec (`cd apps/gateway && npx jest --runTestsByPath src/availability/availability.controller.spec.ts --silent` plus the four named AC filters), TS hygiene (`npx tsc --noEmit` at the gateway tsconfig and `npx eslint` on the two touched paths), and **have `backend-lead` perform the QA-stage code review** — seven criteria, `A` floor, grade plus per-criterion findings recorded in `## Audit`. Because this is an auth path, the full review applies regardless of line count. `devops-qa` then runs the read-only `node scripts/gate-doc-integrity.mjs` as the final gate.
 4. Lead close-out (owner: `backend-lead`): verify 100% ACs ticked with pasted evidence, all commits landed under `Refs: TKT-407`, QA and the `A`/`A+` code-review row cited from `## Audit`; record the close verdict and full commit SHAs, and flip `Status` in the same commit.
+5. **PASS-1 addition — close the four HOLD blockers by addition:** run AC5/AC6/AC7 as three separate source probes in place of AC3's compound bar (AC3 stays byte-identical and unticked, SUPERSEDED at close bar); add the AC8 no-header and AC9 unlisted-code named cases; and re-pin the legacy `BOOKING_READ_AUDIT_UNAVAILABLE` case at `availability.controller.spec.ts:58-67` to the availability 403 envelope under the AC10 name, using the pinned `err instanceof Error ? err.message : String(err)` extraction. The full-spec close bar must be green with no booking-leg assertion left, then pre-flight re-runs at the new HEAD before any promotion.
 
 ## Decision log (reasoning required)
 
@@ -108,6 +112,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-11-27 | Keep QuerySlots enforced-only and the public route set unchanged. | `jwt_tenant_interceptor.go:145-155` documents a closed anonymous set in which a method must never be in both sets. Adding QuerySlots to the anonymous branch would bypass JWT validation and allow anonymous cross-tenant slot disclosure; adding the slots path to `publicPaths` would expose it at the HTTP edge. | Adding QuerySlots to `anonymousMethods` (cross-tenant disclosure, dual membership forbidden); adding `/api/v1/availability/slots` to `publicPaths` (anonymous HTTP access). |
 | 2026-11-27 | Route the denial through the availability leg's existing 403 mapping. | The controller documents a 403 fail-closed refusal but currently throws a booking-leg code that renders 503. AC4 pins the availability 403, so the catch must use the committed availability allowlist; that is still one narrow route and adds no new code or allowlist entry. | Editing the global booking exception filter (affects every route); adding a new machine code to the closed allowlist (new contract, wider scope). |
 | 2026-11-27 | Leave ADR-022b mint set, web BFF, env names and transport untouched. | Join-ticket minting is a separate accepted decision with its own build lane; the bearer needed here already exists on the HTTP request. No new credential or transport is required to move one header across one hop. | Touching the mint set (unrelated ADR build); changing the cookie→bearer BFF (already done in TKT-400); adding a call-credentials interceptor or env flag (new transport/credential surface). |
+| 2026-11-27 | PASS-1 fix set (by addition only): split AC3 into the single-outcome AC5/AC6/AC7, add AC8 and AC9 for the unbarred R1/R4 branches, and re-pin the legacy audit-unavailable case as AC10. AC3 and AC4 stay byte-identical and unticked. | Both promotion lanes HOLD at B: AC3 bundles three outcomes into one bar, R1's no-header branch and R4's unlisted-code branch have no bar, and AC4's catch rewrite breaks the existing case at `availability.controller.spec.ts:58-67` (`rejects.toThrow('BOOKING_READ_AUDIT_UNAVAILABLE')`), which would leave the full-spec close bar RED. Closing each blocker by addition preserves landed AC text and evidence: AC3 is SUPERSEDED at close bar by AC5–AC7 but never edited; the legacy case becomes an owned deliverable re-pinned to the availability 403 envelope, with the `err`-to-string extraction pinned in Implementation details so the catch cannot drift. | Rewrite AC3/AC4 in place (edits landed AC text and breaks append-only); leave the legacy test broken or delete it (full-spec close bar stays RED, or a regression is hidden); ignore the unbarred R1/R4 branches (no-header custody and fail-closed generic mapping would ship unverified); promote without re-flight (a B HOLD is not ACCEPT — pre-flight must re-run at the new HEAD after this fold). |
 
 ## Acceptance criteria
 
@@ -144,6 +149,58 @@ NODE
 
   ADR-039 D9a's certification test `TestEnforcedSetCoversEachService` is the named Go test that covers the enforced-set half at close; this source probe is the ticket's single mechanical outcome.
 - [ ] **AC4 — Core denial keeps the availability 403 fail-closed envelope (R4).** Pass bar: named Jest case `TKT-407 denies Core FORBIDDEN with availability 403 envelope` in `apps/gateway/src/availability/availability.controller.spec.ts`, with a fake client throwing `FORBIDDEN: auth_claim_denied` and asserting the refusal maps through `mapAvailabilityMachineCode` to `AVAILABILITY_FORBIDDEN` (status `HttpStatus.FORBIDDEN` = 403, body code `forbidden`) and emits no slot data. Command: `cd apps/gateway && npx jest --runTestsByPath src/availability/availability.controller.spec.ts -t 'TKT-407 denies Core FORBIDDEN with availability 403 envelope' --silent --json | node -e 'const s=require("fs").readFileSync(0,"utf8");const i=s.indexOf("{");if(i<0)process.exit(1);const r=JSON.parse(s.slice(i));process.exit(r.numPassedTests===1&&r.numFailedTests===0?0:1)'` → exit 0 (exactly one named test passed, no infra).
+- [ ] **AC5 — QuerySlots absent from the anonymous set (R3, single-outcome split of AC3).** Pass bar: one read-only Node source probe from the repo root, exit 0 only if the `anonymousMethods` block is found and does not contain `QuerySlots`:
+
+```
+node <<'NODE'
+const fs = require('fs');
+const core = fs.readFileSync('apps/core/internal/server/jwt_tenant_interceptor.go', 'utf8');
+const anon = core.match(/var anonymousMethods = \[\]string\{[\s\S]*?^\}/m)?.[0] ?? '';
+if (!anon) process.exit(1);
+if (anon.includes('QuerySlots')) process.exit(1);
+process.exit(0);
+NODE
+```
+
+  Close-state note: AC3 remains byte-identical and unticked. At the close bar AC3 is **SUPERSEDED** by AC5, AC6 and AC7, which carry its three outcomes as three single-outcome bars; none of AC3's text is edited.
+- [ ] **AC6 — QuerySlots present in the enforced set (R3, single-outcome split of AC3).** Pass bar: one read-only Node source probe from the repo root, exit 0 only if the enforced method set block is found and contains the QuerySlots full method name:
+
+```
+node <<'NODE'
+const fs = require('fs');
+const core = fs.readFileSync('apps/core/internal/server/jwt_tenant_interceptor.go', 'utf8');
+const enforced = core.match(/func NewAvailabilityBookingSearchEnforcedMethodSet\(\)[\s\S]*?^\}/m)?.[0] ?? '';
+if (!enforced) process.exit(1);
+if (!enforced.includes('availv1.AvailabilityService_QuerySlots_FullMethodName')) process.exit(1);
+process.exit(0);
+NODE
+```
+- [ ] **AC7 — publicPaths byte snapshot unchanged (R3, single-outcome split of AC3).** Pass bar: one read-only Node source probe from the repo root, exit 0 only if the `publicPaths` block equals the cut-time snapshot byte-for-byte:
+
+```
+node <<'NODE'
+const fs = require('fs');
+const gw = fs.readFileSync('apps/gateway/src/auth/auth.middleware.ts', 'utf8');
+const pub = gw.match(/    const publicPaths = \[[\s\S]*?^    \];/m)?.[0] ?? '';
+const expected = [
+  '    const publicPaths = [',
+  "      '/api/v1/auth/login',",
+  "      '/api/v1/auth/enroll',",
+  "      '/api/v1/auth/validate',",
+  "      '/api/v1/auth/logout',",
+  "      '/api/v1/auth/refresh',",
+  "      '/api/v1/auth/wrapped-keys',",
+  "      '/api/v1/auth/identity',",
+  "      '/api/v1/providers/join/evidence',",
+  '    ];',
+].join('\n');
+if (pub !== expected) process.exit(1);
+process.exit(0);
+NODE
+```
+- [ ] **AC8 — No authorization header sends no authorization metadata (R1 no-header branch).** Pass bar: named Jest case `TKT-407 no authorization header sends no authorization metadata` in `apps/gateway/src/availability/availability.controller.spec.ts`, driving the fake client with the inbound `authorization` header absent and asserting the captured `metadata.keys()` contains no `authorization`. Command: `cd apps/gateway && npx jest --runTestsByPath src/availability/availability.controller.spec.ts -t 'TKT-407 no authorization header sends no authorization metadata' --silent --json | node -e 'const s=require("fs").readFileSync(0,"utf8");const i=s.indexOf("{");if(i<0)process.exit(1);const r=JSON.parse(s.slice(i));process.exit(r.numPassedTests===1&&r.numFailedTests===0?0:1)'` → exit 0 (exactly one named test passed; an absent or renamed fixture yields zero passes and fails).
+- [ ] **AC9 — Unlisted core code maps to the generic availability envelope (R4 unlisted-code branch).** Pass bar: named Jest case `TKT-407 unlisted core code maps to generic availability envelope` in `apps/gateway/src/availability/availability.controller.spec.ts`, asserting `mapAvailabilityMachineCode('UNKNOWN_CODE: ...')` yields `AVAILABILITY_GENERIC_ERROR` (`HttpStatus.BAD_GATEWAY` = 502, body code `upstream_error`). Command: `cd apps/gateway && npx jest --runTestsByPath src/availability/availability.controller.spec.ts -t 'TKT-407 unlisted core code maps to generic availability envelope' --silent --json | node -e 'const s=require("fs").readFileSync(0,"utf8");const i=s.indexOf("{");if(i<0)process.exit(1);const r=JSON.parse(s.slice(i));process.exit(r.numPassedTests===1&&r.numFailedTests===0?0:1)'` → exit 0 (exactly one named test passed).
+- [ ] **AC10 — Legacy audit-unavailable case re-pinned to the availability envelope (AC4 catch-rewrite fallout).** Pass bar: the existing case at `availability.controller.spec.ts:58-67` is rewritten in the implementation slice to assert the availability 403 envelope (`AVAILABILITY_FORBIDDEN`, body code `forbidden`, `HttpStatus.FORBIDDEN` = 403) and named `TKT-407 legacy audit-unavailable case re-pinned to availability envelope`; the guard passes only if that named case runs green **and** the old `BOOKING_READ_AUDIT_UNAVAILABLE` assertion is gone from the spec. Command: `cd apps/gateway && npx jest --runTestsByPath src/availability/availability.controller.spec.ts -t 'TKT-407 legacy audit-unavailable case re-pinned to availability envelope' --silent --json | node -e 'const s=require("fs").readFileSync(0,"utf8");const i=s.indexOf("{");if(i<0)process.exit(1);const r=JSON.parse(s.slice(i));if(r.numPassedTests!==1||r.numFailedTests!==0)process.exit(1);const spec=require("fs").readFileSync("src/availability/availability.controller.spec.ts","utf8");if(spec.includes("BOOKING_READ_AUDIT_UNAVAILABLE"))process.exit(1);process.exit(0)'` → exit 0 (one named case passed and no booking-leg assertion left).
 
 ## Verification
 
@@ -157,6 +214,13 @@ node scripts/gate-doc-integrity.mjs --quiet  → owed at close: REGRESSION=0, VE
 ```
 
 Cut-time evidence (already run, read-only): HEAD `2d9eb10fa0f0d59b0d43711db657c7ec3450a7af`; `availability.controller.ts:48-67` calls `querySlots(request)` with no metadata; `availability.ts:78` accepts `(request, metadata?)`; `booking.controller.ts:151-162` holds the forwarding precedent; `jwt_tenant_interceptor.go:150-155` holds the closed anonymous set and `:192` QuerySlots in the enforced set; `auth.middleware.ts:154-163` holds the eight-entry `publicPaths` snapshot used by AC3. No code was changed by this cut.
+
+**PASS-1 verification notes (executed 2026-11-27, read-only, at HEAD `6e59ec5fcaede56effbaaa9d568a5372af764260`):**
+
+- **RED at HEAD for the newly added close bars AC5–AC10 — deliverable absent.** No implementation slice has landed, so all six bars are unticked and fail-closed as close bars. The three named Jest cases owed by AC8, AC9 and AC10 do not exist in `availability.controller.spec.ts` yet; each guarded positive bar was executed and returned `numPassedTests=0 numFailedTests=0 numTotalTests=2`, guard exit `1` (the `-t` filter matched nothing). AC5–AC7 are likewise unticked as close bars even though their underlying source state is already correct (see the GREEN note below): they are new bars with no implementation slice behind them at this HEAD.
+- **GREEN for the source probes carried over from AC3** (the three sub-assertions AC3 bundled, now AC5/AC6/AC7), executed from the repo root with the exact probe bodies pasted in those ACs: AC5 anonymous-absence probe exit `0`; AC6 enforced-presence probe exit `0`; AC7 `publicPaths` byte-snapshot probe exit `0`. Core's anonymous set and enforced set and the gateway's eight-entry `publicPaths` block are unchanged at this HEAD — consistent with AC3's cut-time evidence and with the "out of scope / non-goals" boundary.
+- **Legacy-case drift confirmed at HEAD:** `apps/gateway/src/availability/availability.controller.spec.ts:58` still names `fails closed with BOOKING_READ_AUDIT_UNAVAILABLE when the gRPC call fails` and `:66` still asserts `rejects.toThrow('BOOKING_READ_AUDIT_UNAVAILABLE')`. This is the concrete RED condition AC10's source guard detects: the bar cannot pass while that string remains, so a future close that skips the rewrite is refused.
+- **No promotion, dispatch or pre-flight was performed by this addition.** `Status: draft` and all unticked ACs are unchanged; the two HOLD grades (technical backend-lead B, lifecycle backend-qa B) still stand until the pre-flight review loop re-runs at a new HEAD after these bars are met.
 
 ## Audit (QA result + close-out, binding on new tickets)
 
