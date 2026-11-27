@@ -1,0 +1,183 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: Gateway availability slots: forward the caller bearer to Core's QuerySlots
+
+- **Type:** bugfix
+- **Priority:** P1
+- **Tags:** backend, security, booking
+- **Status:** draft
+- **Responsible agent:** backend-lead
+- **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); security (review, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
+- **Created:** 2026-11-27
+- **Linked sessions:** `docs/sessions/2026-11-27.md`
+- **Depends on:** [TKT-400](TKT-400-booking-page-reload-401.md) (web BFF cookie→bearer catch-all, done), [TKT-051s](TKT-051s-gateway-booking-create-bearer-forwarding.md) (booking.controller bearer-forwarding precedent, done), [ADR-039 D9a](../adr/ADR-039-client-journey-booking-slots-transport.md#L201) (QuerySlots in Core enforced JWT set), [ADR-022b](../adr/ADR-022b-join-ticket-mint-authority.md) (join-ticket mint — out of scope, unchanged)
+- **Depended on by:** none yet
+
+## Goal
+
+The C-side booking page's availability query succeeds with the authenticated consumer's bearer: gateway `GET /api/v1/availability/slots` forwards the caller's `authorization` header verbatim as gRPC `authorization` metadata on `AvailabilityService/QuerySlots`, while Core continues to validate the JWT and derive tenant and consumer identity from its claims. No anonymous path, derived identity header, transport, credential, or join-ticket mint surface changes.
+
+## Requirements
+
+- **R1 — Bearer custody at the gateway seam.** `AvailabilityController.querySlots` accepts the caller's `authorization` header and forwards its exact value as gRPC `authorization` metadata on its single `querySlots` call; with no header present, the gRPC call carries no `authorization` key. Supersedes: none
+- **R2 — Core remains the identity authority.** Core validates the JWT itself and derives tenant and consumer from claims. The gateway forwards only the bearer; it neither derives nor sends `x-tenant-id`, `x-consumer-id`, or any other derived identity header on this call. Supersedes: none
+- **R3 — Authentication surface stays closed.** `AvailabilityService/QuerySlots` remains in Core's enforced JWT method set and absent from the anonymous method set; the gateway's `publicPaths` set is unchanged; no new env var, name, or transport is introduced. Supersedes: none
+- **R4 — Fail-closed denial stays fail-closed.** A Core denial of `QuerySlots` produces the availability leg's closed `FORBIDDEN` 403 browser envelope with no slot data; an unlisted code still maps to the generic envelope. Supersedes: none
+
+## Background / context
+
+Live-log evidence at `2026-11-27T09:30:27-29+0800` (verbatim excerpt):
+
+```
+INFO server/handlers.go:263 semantic retrieval: completed {"tenant_id":"adc32ffc-...","candidates":10,...}
+INFO server/handlers.go:263 composed search: completed {"tenant_id":"adc32ffc-...","candidates_in":10,"candidates_out":3,"degraded":false,"graph_fallback":true}
+WARN coreexit: {"rpc":"tenant.GetTenant","reason_code":"auth_claim_denied","cause_class":"missing_claim","status":"Unauthenticated"}
+WARN server/handlers.go:270 jwt tenant interceptor: denied {"method":"/csprng.availability.v1.AvailabilityService/QuerySlots","reason":"server: missing Authorization header"}
+WARN coreexit: {"rpc":"tenant.GetTenant",...Unauthenticated}
+```
+
+The search chain above used the same tenant and succeeded, so the tenant resolver is working. The `tenant.GetTenant` warnings are a separate, expected fail-closed resolver side chain ([gateway/src/main.ts:81-95](../../apps/gateway/src/main.ts#L81)) and are **not** the cause of the `QuerySlots` denial. The web BFF ([apps/web/src/app/api/booking/[...path]/route.ts:74-87](../../apps/web/src/app/api/booking/[...path]/route.ts#L74)) and Gateway `AuthMiddleware` are correct: the BFF stamps one `Authorization: Bearer …` header from the session cookie, and the gateway verifies it. The bearer is dropped on the gateway→Core hop: [AvailabilityController.querySlots](../../apps/gateway/src/availability/availability.controller.ts#L48) (`:48-67`) calls `this.availabilityClient.querySlots(request)` with **no** gRPC metadata. Core's enforced JWT interceptor ([jwt_tenant_interceptor.go:192](../../apps/core/internal/server/jwt_tenant_interceptor.go#L192) enforced method set, `:477-486` bearer gate, `:279-286` `md.Get("authorization")` → `errMissingAuthHeader`) denies before the handler runs. The booking-create precedent is [TKT-051s](TKT-051s-gateway-booking-create-bearer-forwarding.md), whose forwarding block stands at [booking.controller.ts:151-162](../../apps/gateway/src/booking/booking.controller.ts#L151).
+
+## Scope
+
+- In scope:
+  - `apps/gateway/src/availability/availability.controller.ts` — accept `@Headers('authorization')`, construct `Metadata`, set `authorization` verbatim when present, pass metadata as the second argument of `availabilityClient.querySlots(request, metadata)`, and keep the denial path fail-closed through the availability leg's closed error allowlist.
+  - `apps/gateway/src/availability/availability.controller.spec.ts` — hermetic fake-client cases proving bearer forwarding, absence of derived metadata, and the 403 denial mapping.
+- Out of scope / non-goals:
+  - Core interceptor, its anonymous method set, its enforced method set, and all Core handlers — they are correct and stay byte-identical.
+  - The web BFF cookie→bearer proxy, gateway `AuthMiddleware`/`publicPaths`, `apps/gateway/src/main.ts`, and all other gateway routes.
+  - The generated proto and stubs — `apps/gateway/src/proto/csprng/availability/v1/availability.ts:78` already accepts `(request, metadata?)`.
+  - [ADR-022b](../adr/ADR-022b-join-ticket-mint-authority.md) join-ticket mint set, all credentials, env names, transports, and rate-limit policy.
+  - Adding `QuerySlots` to Core's anonymous branch, or forwarding any derived identity header.
+- Interface boundaries:
+  - **Web BFF (owned by TKT-400, done):** cookies → one `Authorization: Bearer …` HTTP header. This ticket consumes that header; it never touches cookie handling or the BFF.
+  - **Gateway (this ticket):** HTTP `authorization` header → gRPC `authorization` metadata, verbatim; denial → the availability leg's browser envelope.
+  - **Core (owned by [ADR-039](../adr/ADR-039-client-journey-booking-slots-transport.md), unchanged):** validates the bearer, derives `tenant_id`/consumer from claims, and generates slots. This ticket does not alter Core's enforcement or trust assumptions.
+
+## Reproduction (bugfix tickets — REQUIRED)
+
+**Steps to reproduce**
+
+1. With a valid consumer session cookie, hard-reload the C-side booking page so the web BFF proxy stamps `Authorization: Bearer <session token>` on the gateway call.
+2. Let the page issue `GET /api/v1/availability/slots?provider_id=…&start_date=…&end_date=…`; the gateway route reaches `AvailabilityController.querySlots`.
+3. Observe the fake/real `AvailabilityServiceClient.querySlots` invocation: it receives only `request`, with no second `metadata` argument (current [availability.controller.ts:63](../../apps/gateway/src/availability/availability.controller.ts#L63)).
+4. Core's enforced interceptor extracts no `authorization` metadata from the incoming MD and denies before the handler; the browser receives the fail-closed refusal instead of slots.
+
+**Expected:** the availability query succeeds under the authenticated consumer's claims and returns the consumer-projected slots.
+
+**Actual:** `jwt tenant interceptor: denied … /csprng.availability.v1.AvailabilityService/QuerySlots … "server: missing Authorization header"`; the log excerpt above is verbatim from `2026-11-27T09:30:27-29+0800`.
+
+**Reproduces on:** live log `2026-11-27T09:30:27-29+0800`; code state confirmed at cut HEAD `2d9eb10fa0f0d59b0d43711db657c7ec3450a7af` (`apps/gateway/src/availability/availability.controller.ts:48-67`).
+
+**The fix** — planned, to be landed by `backend-dev` in `apps/gateway/src/availability/availability.controller.ts`: add `@Headers('authorization') authHeader?: string` to `querySlots`, `const metadata = new Metadata()`, `if (authHeader) metadata.set('authorization', authHeader)`, and call `this.availabilityClient.querySlots(request, metadata)`; keep the catch fail-closed through `mapAvailabilityMachineCode`/`toHttpException` from `apps/gateway/src/availability/availability-error-allowlist.ts`. It touches only the defective gateway route and its hermetic spec. This is an authentication path, so the full QA-stage code review (`A` floor, team lead, `## Audit`, `L8`) applies regardless of the final `git diff --numstat` line count. A fix that only makes the reproduction pass by weakening Core enforcement is a symptom patch and fails `F`.
+
+## Implementation details
+
+- Import `@Headers` from `@nestjs/common` and `Metadata` from `@grpc/grpc-js` (the same imports `booking.controller.ts:5-16` uses); the precedent forwarding block is `booking.controller.ts:151-162`.
+- Add an optional final parameter `@Headers('authorization') authHeader?: string` to `querySlots`; existing four-argument unit calls remain valid.
+- Construct `const metadata = new Metadata()`; when `authHeader` is a non-empty string, call `metadata.set('authorization', authHeader)` — verbatim, no trimming, no scheme rewrite, no re-signing. When absent, pass an empty `Metadata` (no `authorization` key).
+- Pass `metadata` as the **second** argument to `this.availabilityClient.querySlots(request, metadata)`. The generated client at `apps/gateway/src/proto/csprng/availability/v1/availability.ts:78` already declares `querySlots(request: QuerySlotsRequest, metadata?: Metadata)`; no stub or proto edit is needed.
+- Never set `x-tenant-id`, `x-consumer-id`, `x-app-slug`, or any derived identity metadata on this call. Core derives identity from the bearer's claims; the gateway only transports it.
+- Denial path: the controller's JSDoc at `availability.controller.ts:26,45,86` promises a fail-closed `403` refusal, but the current catch throws a booking-leg code (`BOOKING_READ_AUDIT_UNAVAILABLE`) that the global booking filter maps to `503` (`apps/gateway/src/booking/booking-error-allowlist.ts:163-169`). AC4 requires the availability leg's `403`, so route the catch through the already-existing `mapAvailabilityMachineCode` / `toHttpException` in `apps/gateway/src/availability/availability-error-allowlist.ts`: `FORBIDDEN` maps to `AVAILABILITY_FORBIDDEN` (`HttpStatus.FORBIDDEN`, body code `forbidden`), an unlisted code maps to `AVAILABILITY_GENERIC_ERROR` (`502`). Do not add or change an allowlist entry, and do not touch the booking filter.
+- Hermetic spec fixtures: a fake `AvailabilityServiceClient` whose `querySlots` is a `jest.fn()` returning `rxjs.of(...)`; capture the second argument and inspect `metadata.get('authorization')` / `metadata.keys()`. No real Core, gRPC channel, cookie store, env change, or network is involved. Named cases (exact strings used by AC `-t` filters):
+  - `TKT-407 forwards caller bearer verbatim as QuerySlots authorization metadata`
+  - `TKT-407 sends no derived identity metadata on QuerySlots`
+  - `TKT-407 denies Core FORBIDDEN with availability 403 envelope`
+- Boundary caveat: if [TKT-406](TKT-406-gateway-auth-guard-migration.md) lands first and removes the literal `publicPaths` array, AC3's byte guard must be re-scoped by an appended decision-log row against the replacement public-route declaration — never by silently widening this fix.
+
+## Prerequisites
+
+No live infrastructure is required. All proof runs against hermetic Jest fakes (`rxjs.of`, a captured `@grpc/grpc-js` `Metadata`, and the committed availability error allowlist). No database, Core binary, gateway server, gRPC channel, credentials, or port-forward is used. Stop line: if the fake client cannot be driven without standing up a real service, record the missing seam in this ticket and stop; do not improvise a venue, token, or service, and never point a probe at a shared cluster.
+
+## Plan
+
+1. `backend-dev` edits `apps/gateway/src/availability/availability.controller.ts` for the verbatim bearer metadata and the availability-allowlist denial mapping, and adds the three named hermetic cases to `apps/gateway/src/availability/availability.controller.spec.ts`.
+2. `security` reviews the metadata seam (no derived identity, no credential logging, fail-closed denial) and records its verdict by addition in `## Audit`; this handoff is not a second implementation lane and does not gate the implementer's commit.
+3. QA gate (owner: `backend-testing` + `backend-qa` agents + `backend-lead`): run the scoped spec (`cd apps/gateway && npx jest --runTestsByPath src/availability/availability.controller.spec.ts --silent` plus the four named AC filters), TS hygiene (`npx tsc --noEmit` at the gateway tsconfig and `npx eslint` on the two touched paths), and **have `backend-lead` perform the QA-stage code review** — seven criteria, `A` floor, grade plus per-criterion findings recorded in `## Audit`. Because this is an auth path, the full review applies regardless of line count. `devops-qa` then runs the read-only `node scripts/gate-doc-integrity.mjs` as the final gate.
+4. Lead close-out (owner: `backend-lead`): verify 100% ACs ticked with pasted evidence, all commits landed under `Refs: TKT-407`, QA and the `A`/`A+` code-review row cited from `## Audit`; record the close verdict and full commit SHAs, and flip `Status` in the same commit.
+
+## Decision log (reasoning required)
+
+The responsible agent must record every material decision here WITH its reasoning.
+A decision without reasoning is incomplete — explain the why, not just the what.
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-27 | Cut as a gateway-only, P1 bugfix on ADR-039 D9a. | The enforced set already contains QuerySlots and Core correctly denies when the bearer is absent. The web BFF and AuthMiddleware are correct; the only broken seam is the gateway→Core metadata hop, so the smallest correct change is in one controller route. | Changing Core's interceptor or handler (wrong owner; interceptor is correct); widening to other gateway routes (drive-by). |
+| 2026-11-27 | Forward the caller's authorization value verbatim, never a derived identity header. | `booking.controller.ts:151-162` establishes the pattern: Core resolves identity from the bearer's `sub` claim. Forwarding `x-tenant-id` or `x-consumer-id` would make a client-stamped identity authoritative at the gateway hop and break defense-in-depth. | Sending `x-consumer-id` or `x-tenant-id` (authz bypass); re-minting or normalizing the token (gateway is not a mint authority). |
+| 2026-11-27 | Keep QuerySlots enforced-only and the public route set unchanged. | `jwt_tenant_interceptor.go:145-155` documents a closed anonymous set in which a method must never be in both sets. Adding QuerySlots to the anonymous branch would bypass JWT validation and allow anonymous cross-tenant slot disclosure; adding the slots path to `publicPaths` would expose it at the HTTP edge. | Adding QuerySlots to `anonymousMethods` (cross-tenant disclosure, dual membership forbidden); adding `/api/v1/availability/slots` to `publicPaths` (anonymous HTTP access). |
+| 2026-11-27 | Route the denial through the availability leg's existing 403 mapping. | The controller documents a 403 fail-closed refusal but currently throws a booking-leg code that renders 503. AC4 pins the availability 403, so the catch must use the committed availability allowlist; that is still one narrow route and adds no new code or allowlist entry. | Editing the global booking exception filter (affects every route); adding a new machine code to the closed allowlist (new contract, wider scope). |
+| 2026-11-27 | Leave ADR-022b mint set, web BFF, env names and transport untouched. | Join-ticket minting is a separate accepted decision with its own build lane; the bearer needed here already exists on the HTTP request. No new credential or transport is required to move one header across one hop. | Touching the mint set (unrelated ADR build); changing the cookie→bearer BFF (already done in TKT-400); adding a call-credentials interceptor or env flag (new transport/credential surface). |
+
+## Acceptance criteria
+
+- [ ] **AC1 — Caller bearer reaches QuerySlots verbatim (R1).** Pass bar: named Jest case `TKT-407 forwards caller bearer verbatim as QuerySlots authorization metadata` in `apps/gateway/src/availability/availability.controller.spec.ts`, driving a fake client and asserting `metadata.get('authorization')` equals the exact supplied `Bearer …` string. Command: `cd apps/gateway && npx jest --runTestsByPath src/availability/availability.controller.spec.ts -t 'TKT-407 forwards caller bearer verbatim as QuerySlots authorization metadata' --silent --json | node -e 'const s=require("fs").readFileSync(0,"utf8");const i=s.indexOf("{");if(i<0)process.exit(1);const r=JSON.parse(s.slice(i));process.exit(r.numPassedTests===1&&r.numFailedTests===0?0:1)'` → exit 0 (exactly one named test passed; a missing or renamed fixture yields zero passes and fails).
+- [ ] **AC2 — No derived identity metadata is sent (R2).** Pass bar: named Jest case `TKT-407 sends no derived identity metadata on QuerySlots` in `apps/gateway/src/availability/availability.controller.spec.ts`, asserting the captured `metadata.keys()` contains `authorization` and no `x-tenant-id`, `x-consumer-id`, `x-app-slug`, or other key. Command: `cd apps/gateway && npx jest --runTestsByPath src/availability/availability.controller.spec.ts -t 'TKT-407 sends no derived identity metadata on QuerySlots' --silent --json | node -e 'const s=require("fs").readFileSync(0,"utf8");const i=s.indexOf("{");if(i<0)process.exit(1);const r=JSON.parse(s.slice(i));process.exit(r.numPassedTests===1&&r.numFailedTests===0?0:1)'` → exit 0 (exactly one named test passed).
+- [ ] **AC3 — QuerySlots stays enforced-only and the public set stays byte-identical (R3).** Pass bar: one read-only Node source probe from the repo root, exit 0 only if all three sub-assertions hold (QuerySlots absent from `anonymousMethods`, present in `NewAvailabilityBookingSearchEnforcedMethodSet`, and the `publicPaths` block equals the cut-time snapshot byte-for-byte):
+
+```
+node <<'NODE'
+const fs = require('fs');
+const core = fs.readFileSync('apps/core/internal/server/jwt_tenant_interceptor.go', 'utf8');
+const gw = fs.readFileSync('apps/gateway/src/auth/auth.middleware.ts', 'utf8');
+const anon = core.match(/var anonymousMethods = \[\]string\{[\s\S]*?^\}/m)?.[0] ?? '';
+const enforced = core.match(/func NewAvailabilityBookingSearchEnforcedMethodSet\(\)[\s\S]*?^\}/m)?.[0] ?? '';
+const pub = gw.match(/    const publicPaths = \[[\s\S]*?^    \];/m)?.[0] ?? '';
+const expected = [
+  '    const publicPaths = [',
+  "      '/api/v1/auth/login',",
+  "      '/api/v1/auth/enroll',",
+  "      '/api/v1/auth/validate',",
+  "      '/api/v1/auth/logout',",
+  "      '/api/v1/auth/refresh',",
+  "      '/api/v1/auth/wrapped-keys',",
+  "      '/api/v1/auth/identity',",
+  "      '/api/v1/providers/join/evidence',",
+  '    ];',
+].join('\n');
+if (anon.includes('QuerySlots')) process.exit(1);
+if (!enforced.includes('availv1.AvailabilityService_QuerySlots_FullMethodName')) process.exit(1);
+if (pub !== expected) process.exit(1);
+process.exit(0);
+NODE
+```
+
+  ADR-039 D9a's certification test `TestEnforcedSetCoversEachService` is the named Go test that covers the enforced-set half at close; this source probe is the ticket's single mechanical outcome.
+- [ ] **AC4 — Core denial keeps the availability 403 fail-closed envelope (R4).** Pass bar: named Jest case `TKT-407 denies Core FORBIDDEN with availability 403 envelope` in `apps/gateway/src/availability/availability.controller.spec.ts`, with a fake client throwing `FORBIDDEN: auth_claim_denied` and asserting the refusal maps through `mapAvailabilityMachineCode` to `AVAILABILITY_FORBIDDEN` (status `HttpStatus.FORBIDDEN` = 403, body code `forbidden`) and emits no slot data. Command: `cd apps/gateway && npx jest --runTestsByPath src/availability/availability.controller.spec.ts -t 'TKT-407 denies Core FORBIDDEN with availability 403 envelope' --silent --json | node -e 'const s=require("fs").readFileSync(0,"utf8");const i=s.indexOf("{");if(i<0)process.exit(1);const r=JSON.parse(s.slice(i));process.exit(r.numPassedTests===1&&r.numFailedTests===0?0:1)'` → exit 0 (exactly one named test passed, no infra).
+
+## Verification
+
+Commands run and their evidence (implementer pastes close-run outputs at close):
+
+```
+cd apps/gateway && npx jest --runTestsByPath src/availability/availability.controller.spec.ts --silent  → owed at close: all specs green, including the three TKT-407 named cases
+cd apps/gateway && npx tsc --noEmit -p tsconfig.json  → owed at close: exit 0
+npx eslint apps/gateway/src/availability/availability.controller.ts apps/gateway/src/availability/availability.controller.spec.ts  → owed at close: exit 0
+node scripts/gate-doc-integrity.mjs --quiet  → owed at close: REGRESSION=0, VERDICT PASS
+```
+
+Cut-time evidence (already run, read-only): HEAD `2d9eb10fa0f0d59b0d43711db657c7ec3450a7af`; `availability.controller.ts:48-67` calls `querySlots(request)` with no metadata; `availability.ts:78` accepts `(request, metadata?)`; `booking.controller.ts:151-162` holds the forwarding precedent; `jwt_tenant_interceptor.go:150-155` holds the closed anonymous set and `:192` QuerySlots in the enforced set; `auth.middleware.ts:154-163` holds the eight-entry `publicPaths` snapshot used by AC3. No code was changed by this cut.
+
+## Audit (QA result + close-out, binding on new tickets)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| <YYYY-MM-DD> | <testing agent> | QA gate: `cd apps/gateway && npx jest --runTestsByPath src/availability/availability.controller.spec.ts --silent` | <exit 0 + named cases passed + coverage summary> |
+| <YYYY-MM-DD> | <qa agent> | Static gate: `npx tsc --noEmit` + `npx eslint` on the two touched paths | <exit 0, no findings> |
+| <YYYY-MM-DD> | <security agent> | Metadata/fail-closed review | <verdict + evidence> |
+| <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** (full review: auth path) | <per-criterion findings, each with its evidence> |
+| <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten> |
+| <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + code review + doc integrity cited, Status → done> |
+
+## Files touched (TKT-407)
+
+| File | Date | Commit |
+| ---- | ---- | ------ |
+| <path> | <YYYY-MM-DD> | <short SHA> |
+
+## Risks / open questions
+
+- **Auth-path severity:** the fix forwards a credential and touches an authz boundary, so the full QA-stage code review applies regardless of line count; a symptom patch (making the log quiet while Core still denies) is graded `C` under `F` at best.
+- **TKT-406 interleave:** that draft ticket migrates gateway auth middleware to a Reflector-aware guard and may remove the literal `publicPaths` array. AC3 pins the current snapshot; if TKT-406 lands first, the close lane must append a decision-log row re-scoping AC3 to the replacement public-route declaration rather than editing the existing AC text.
+- **No live proof at cut:** this ticket's bars are hermetic by design; no real Core JWT was exercised. Live end-to-end confirmation belongs to the implementer's or testing lane's disclosed residual, not to an AC.
+- **Dispatch is not authorized by this cut:** `Status: draft` stays until the dual pre-flight ACCEPT and the user's explicit dispatch ruling; no AC is ticked and no code was landed by the PM cutter.

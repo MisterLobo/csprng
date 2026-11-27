@@ -750,3 +750,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-405d](TKT-405d-tenant-subscription-and-chooser.md) | Tenant-MoR subscription port + per-persona plan chooser with ruled rungs and tenant-authored amounts (405d) | feature | frontend, backend, booking | draft | P3 |
 | [TKT-405e](TKT-405e-connect-onboarding-step.md) | Provider Connect onboarding step after enrollment + D-S11a field-level wire contract, opaque ref only (405e) | feature | frontend, backend, security | draft | P3 |
 | [TKT-406](TKT-406-gateway-auth-guard-migration.md) | Replace global Gateway AuthMiddleware with a Reflector-aware AuthGuard so `@Public()` actually exempts routes, preserving all current auth behavior | feature | backend, security, dx | draft | P2 |
+| [TKT-407](TKT-407-availability-slots-bearer-forwarding.md) | Gateway availability slots: forward the caller bearer to Core's QuerySlots | bugfix | backend, security, booking | draft | P1 |
