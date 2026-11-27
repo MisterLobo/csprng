@@ -26,6 +26,8 @@ Across both slices, the browser-visible 401 envelope, the BFF's cookie-to-bearer
 
 **Second amendment (2026-11-27, by addition; user ruling verbatim: "the debug log should print the raw jwt claims for faster diagnosis. Bun debug hook does similar logging raw sql queries").** Under `DEBUG=1` in a non-production environment, the DEBUG helper additionally logs the **DECODED JWT CLAIM MAP VERBATIM** — the claim key/value pairs themselves (e.g. `sub`, `iss`, `aud`, `roles`, `tenant`, `exp`, `iat`, `kid`) — as one structured claim field, so a refusal can be diagnosed from the claims themselves. "Raw claims" means the decoded payload map only: the helper never logs the raw bearer/token string, the serialized JWT, its signature segment, or any secret or credential material. The always-on redacted WARN of the first amendment (R17/R18, AC25–AC27) is **UNCHANGED** in dev AND prod: it still carries only the stable outcome code, `request_id` when present, and the presence booleans — no claim value, no PII — even when a decoded claim map is available to the handler. `DEBUG=1` in production remains FATAL at boot with no listener or relay started (R5, AC8, AC9, byte-identical), so the dev-only claim exposure is bounded by that production gate. Reasoning: the Bun debug hook's habit of logging raw SQL queries is the apt analogy — the diagnostic value here is at the claim level, where a `tenant` or `roles` mismatch is visible directly; the earlier blanket claim prohibition in R3/R18 was over-broad for a dev-only DEBUG tier and is superseded on that side only. This paragraph adds to, and never rewrites, the first amendment; AC1–AC27 stay byte-identical.
 
+**Existing corpus seam (not a new ruling) — by-addition clarification (2026-11-27).** The dev tenant source named in the earlier user clarification ("tenant resolution in dev is via the CSPRNG_DEFAULT_APP_SLUG in core") is an EXISTING CORPUS FACT, not a new requirement or design decision. `CSPRNG_DEFAULT_APP_SLUG` is read at `apps/core/internal/server/enrollment_wiring.go:72` (`enrollmentDefaultSlug`); `NewTenantContextInterceptor` (`apps/core/internal/server/tenant_interceptor.go:24-45`) resolves that slug to a tenant UUID and attaches it with `db.WithTenantContext`, read back through `db.TenantIDFromContext` (`apps/core/internal/db/rls.go:43-47`). A related existing seam, `cfg.DefaultTenantSlug` from `CSPRNG_DEFAULT_TENANT_SLUG` (`apps/core/internal/config/config.go:48-52,149`), is wired into `NewJWTClaimsTenantInterceptor` for the anonymous/dev method set at `apps/core/internal/server/server.go:1351,1362-1364`. The implementation task is to CONSUME those existing seams in `joinTicketTenantFromMetadata` (`auth_grpc_join_ticket.go:74-85`) for the DEV request operand when incoming `x-tenant-id` metadata is absent — not to invent a new seam, env name, config field, or ruling. The DEV fallback touches only the REQUEST operand: the PRINCIPAL operand remains `claims.TenantID` from validated claims, and Core's unchanged two-operand comparison at `auth_grpc_join_ticket.go:152-153` still decides — unresolved tenant refuses, mismatch denies, match mints. In PRODUCTION the strict absent-operand refusal is unchanged: any dev fallback must be gated by `!isProductionEnvironment(cfg.Env)` (or the equivalent existing production discriminator) and MUST be byte-verified by the implementer; `isProductionEnvironment` (`availability_wiring.go:151-157`) treats `prod`, `production`, and `staging` as production, so staging stays strict too. `CSPRNG_DEFAULT_APP_SLUG` is already refused in production at `enrollment_wiring.go:123,134`; no default tenant is synthesized in prod. This clarifies the DEV operand source only: the existing `TRUST-BOUNDARY-RULING-PINNED` row is NOT retracted and remains the PROD/STAGING carrier design and the named handoff to TKT-129/TKT-277f. AC16–AC24 (gateway carrier fixtures) stay byte-identical, unticked, and PROD/STAGING scope; AC15 stays green; this amendment adds no requirement, no decision row, and ticks no box.
+
 ## Requirements
 
 - **R1 — Reuse the `DEBUG=1` config seam; add no new env name and no `--debug` CLI flag.** `cfg.Debug` is the single gate, already read at `apps/core/internal/config/config.go:138` as `GetEnv("DEBUG", "") == "1"`. The new helper consumes that field only; it does not add a config field, an env constant, or a command-line flag. Supersedes: none.
@@ -130,6 +132,8 @@ All line citations below were read-only verified at cut HEAD `ea1158fb4e75db49d8
 - **Comparison stays fail-closed.** `auth_grpc_join_ticket.go:146-150` keeps the two-operand comparison unchanged: match mints, mismatch denies, absent refuses. No claim-derived fallback, no room-derived tenant, no empty-string match.
 - **Hermetic named gateway fixtures.** New spec `apps/gateway/src/auth/join-ticket-tenant.spec.ts` with exactly six named cases, driven by an injected fake resolver and a fake Core mint backend (no HTTP server, no gRPC channel, no DB, no Env). **All six are TOP-LEVEL `it(...)` calls with no enclosing `describe`**, so Jest's verbose reporter prints `✓ <case name>` at top level and the pass bars can grep that literal (nx's own `--testNamePattern` echo contains the case name but never the `✓ ` prefix). The cases are: `resolvable tenant slug yields Core resolved x tenant id on the mint call` (AC16), `absent tenant carrier fails closed with no x tenant id and no mint` (AC17), `caller supplied x tenant id is overwritten and never forwarded` (AC18), `slug resolving to a different tenant than the bearer claim is denied` (AC19), `no bearer or cookie is logged or forwarded as tenant material` (AC20), and `browser visible 401 envelope is unchanged` (AC21). Every case uses the existing generic gateway error envelope; no new status or field.
 - **No substrate change.** No new env name, config key, proto field, generated stub, cookie attribute, or browser-visible field; the BFF's `Authorization` attach and status-plus-body relay stay byte-identical.
+
+- **Existing corpus seam (not a new ruling) — DEV operand implementation task (by addition, 2026-11-27).** `joinTicketTenantFromMetadata` (`auth_grpc_join_ticket.go:74-85`) currently returns `""` when incoming `x-tenant-id` metadata is absent. In a NON-PRODUCTION Core process only, the implementer CONSUMES the already-landed dev tenant seams to supply that request operand: the slug read by `enrollmentDefaultSlug` (`enrollment_wiring.go:72`), resolved and attached by `NewTenantContextInterceptor` (`tenant_interceptor.go:24-45`), and read back with `db.TenantIDFromContext` (`db/rls.go:43-47`); the related `cfg.DefaultTenantSlug` from `CSPRNG_DEFAULT_TENANT_SLUG` is already wired into `NewJWTClaimsTenantInterceptor` at `server.go:1351,1362-1364` for the anonymous/dev method set. No new seam, env name, config field, metadata key, wire field, or ruling is introduced. The resolved value feeds the same request-operand variable at `auth_grpc_join_ticket.go:152` and the same comparison at `:153`; the claims operand (`claims.TenantID`, validated at `:113`) is never used to fill the request operand and is never overwritten. Any fallback MUST be behind `!isProductionEnvironment(cfg.Env)` (`availability_wiring.go:151-157`, true for `prod`, `production`, `staging`) or an equivalent existing production discriminator, byte-verified by the implementer; when the slug is unset, unresolvable, or the process is production/staging, behavior stays absent-operand refuse with no synthesized or cached tenant. The gateway carrier fixtures AC16–AC24 remain PROD/STAGING scope and are not touched here; the named Core fixtures are AC35/AC36.
 
 ### Shared execution rules (both slices)
 
@@ -524,6 +528,26 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   echo OK
   ```
 
+**Additional bars (2026-11-27, by addition; existing corpus seam, not a new ruling).** AC35–AC36 are ADDITIONAL, single-outcome, cited to the existing corpus seam (`enrollment_wiring.go:72`, `tenant_interceptor.go:24-45`, `db/rls.go:43-47`, `server.go:1351,1362-1364`), and supersede no requirement or AC; AC1–AC34 stay byte-identical. AC16–AC24 (gateway carrier fixtures) remain PROD/STAGING scope and untouched; AC15 stays green. Each bar is one fail-closed capture-then-grep shell command running the named Go test with `-v`, whose single decisive positive guard is the literal `--- PASS:` line for that one test; the fixture itself owns all positive and negative assertions.
+
+- [ ] **AC35 — DEV default-slug tenant supplies the join-ticket request operand; PROD still refuses (existing corpus seam).** Named Core test `TestDevDefaultSlugSuppliesJoinTicketRequestOperand` in `apps/core/internal/server/debug_logging_test.go`: with a NON-PRODUCTION Core process, no incoming `x-tenant-id` gRPC metadata, and the existing dev default slug set to a resolvable value, the mint succeeds with the tenant resolved from that slug as the REQUEST operand; with PRODUCTION mode and the same absent-metadata/default-slug conditions, the mint is still refused with no synthesized tenant. The fixture also asserts negatively that `claims.TenantID` is NEVER used to fill the request operand and that the unchanged two-operand comparison at `auth_grpc_join_ticket.go:152-153` still decides. Its single decisive positive guard is the `--- PASS:` line for that one fixture. Pass bar:
+  ```
+  cd apps/core && bash -o pipefail <<'SH'
+  out=$(go test ./internal/server -run '^TestDevDefaultSlugSuppliesJoinTicketRequestOperand$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestDevDefaultSlugSuppliesJoinTicketRequestOperand' && echo OK
+  SH
+  ```
+  → exit 0 with `OK`; a missing, renamed, or skipped test yields no `--- PASS:` line.
+
+- [ ] **AC36 — The dev fallback is never active in production (existing corpus seam).** Named Core test `TestDevFallbackNeverActiveInProd` in `apps/core/internal/server/debug_logging_test.go`: with production mode active, no incoming `x-tenant-id` metadata, and a dev default slug set and resolvable, the production discriminator keeps the dev seam OFF — Core never consults the dev default slug for the request operand, no ticket is minted, no tenant is synthesized, and the unchanged generic refusal and two-operand comparison hold. Its single decisive positive guard is the `--- PASS:` line for that one fixture. Pass bar:
+  ```
+  cd apps/core && bash -o pipefail <<'SH'
+  out=$(go test ./internal/server -run '^TestDevFallbackNeverActiveInProd$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestDevFallbackNeverActiveInProd' && echo OK
+  SH
+  ```
+  → exit 0 with `OK`; a missing, renamed, or skipped test yields no `--- PASS:` line.
+
 No AC is waived; every box is ticked at close only after its bar ran green.
 
 ## AC waivers
@@ -759,6 +783,34 @@ Two need the un-wired scratch RLS venue; the other two belong to other lanes' in
 **Disclosure — shared-index interleave (unchanged, not fixed).** Amendment commit `d2e3e09c3` (`Refs: TKT-409`) swept two foreign paths into its index: `docs/sessions/2026-11-27.md` and `docs/tickets/TKT-404c-credential-capability-metadata-model.md`. Their owner re-landed the record under its own footer `dc4e5f5e3` (`Refs: TKT-404c`), which discloses the sweep; no history was rewritten. This gate does not adopt, re-stage, or repair those paths.
 
 **Verdict:** GREEN for slice 1 scope — 22/22 in-scope AC bars exit 0, 17/17 named fixtures carry a literal `--- PASS:`, and all five gates report `REGRESSION=0` / PASS. The 60% package coverage floor is not asserted from the narrow run. No code-review grade is issued (the lead owns the A-floor review); `Status` stays `open`; AC15–AC24 stay unticked and slice 2 was not run; no push.
+
+**Existing-corpus-seam verification ledger (2026-11-27, by addition; no new ruling, no new requirement).** Both new named bars were executed verbatim at pre-amendment HEAD `f7b3fa2d25ad9fe31d8fcf17ea9698634b4c2282` (shared tree, other lanes committing concurrently). Neither `TestDevDefaultSlugSuppliesJoinTicketRequestOperand` nor `TestDevFallbackNeverActiveInProd` exists in `apps/core/internal/server`, so each `go test -run '^NAME$' -count=1 -v` probe prints `testing: warning: no tests to run`, `PASS`, and `ok ... [no tests to run]`, exits **0**, but emits no `--- PASS: NAME` line. Each bar therefore fails closed on its literal `--- PASS:` guard until its fixture lands; the green half of this exact shape is already demonstrated by the 17 slice-1 `--- PASS:` lines above. Pre-flight must re-run both probes at the review HEAD.
+
+```
+cd apps/core && go test ./internal/server -run '^TestDevDefaultSlugSuppliesJoinTicketRequestOperand$' -count=1 -v
+  → testing: warning: no tests to run / PASS / ok github.com/csprng/core/internal/server 0.015s [no tests to run]; exit=0; --- PASS: line absent → RED-at-HEAD: absent (AC35)
+cd apps/core && go test ./internal/server -run '^TestDevFallbackNeverActiveInProd$' -count=1 -v
+  → testing: warning: no tests to run / PASS / ok github.com/csprng/core/internal/server 0.014s [no tests to run]; exit=0; --- PASS: line absent → RED-at-HEAD: absent (AC36)
+```
+
+**Byte evidence for the existing seams (read-only at the same HEAD, by addition).** These are existing corpus facts to consume, not a new ruling; the implementer must byte-verify them again in the delivered code, including the production gate:
+
+```
+grep -nF 'config.GetEnv("CSPRNG_DEFAULT_APP_SLUG", "")' apps/core/internal/server/tenant_interceptor.go apps/core/internal/server/enrollment_wiring.go
+  → tenant_interceptor.go:26; enrollment_wiring.go:72 (enrollmentDefaultSlug)
+grep -nF 'errAppSlugNotAllowedInProduction = errors.New' apps/core/internal/server/enrollment_wiring.go
+  → :134; production refusal string at :123 ("CSPRNG_DEFAULT_APP_SLUG=%q is set in production")
+sed -n '24,45p' apps/core/internal/server/tenant_interceptor.go
+  → NewTenantContextInterceptor resolves the slug; db.WithTenantContext attached at :46; getter db.TenantIDFromContext at apps/core/internal/db/rls.go:43-47
+grep -nF 'DefaultTenantSlug: cfg.DefaultTenantSlug' apps/core/internal/server/server.go
+  → :1364 inside NewJWTClaimsTenantInterceptor at :1351 (anonymous/dev method set); cfg.DefaultTenantSlug read from CSPRNG_DEFAULT_TENANT_SLUG at config.go:48-52,149
+grep -nF 'requestTenant == "" || claims.TenantID == "" || requestTenant != claims.TenantID' apps/core/internal/server/auth_grpc_join_ticket.go
+  → :153 with request operand read at :152; grep -nF 'CSPRNG_DEFAULT_APP_SLUG' that file → ABSENT (the dev consume-step is not landed yet)
+grep -nF 'func isProductionEnvironment' apps/core/internal/server/availability_wiring.go
+  → :151; :151-157 returns true for "prod", "production", "staging"
+```
+
+No code, requirement row, decision row, status, AC box, ADR, session log, index row, dispatch, QA, close, or push was touched by this amendment; the pinned `TRUST-BOUNDARY-RULING-PINNED` row stays byte-identical and in force for PROD/STAGING.
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
