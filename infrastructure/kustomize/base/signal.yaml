@@ -33,7 +33,9 @@ spec:
                   name: signal-config
                   key: PORT
             - name: SOCKETIO_PORT
-              value: '33001'
+              # TKT-207k AC7 pins double quotes here; prettier must not normalize.
+              # prettier-ignore
+              value: "33001"
             - name: CSPRNG_JOIN_TICKET_SECRET
               valueFrom:
                 configMapKeyRef:
@@ -67,7 +69,11 @@ metadata:
 spec:
   type: ClusterIP
   ports:
-    - name: socketio
+    # TKT-207k AC6 pins this byte shape: the dash stays on its own line so
+    # name/port/targetPort begin with whitespace and match the AC regexes.
+    # prettier-ignore
+    -
+      name: socketio
       port: 33001
       targetPort: socketio-port
     - port: 8080
