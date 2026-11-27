@@ -16,7 +16,7 @@
 
 ## Goal
 
-**Slice 1 (lands first).** When Core runs with the existing `DEBUG=1` setting in a non-production environment, every refusal branch of `IssueSessionTicket` emits one DEBUG-level structured record carrying the raw underlying cause (the underlying `err.Error()`, the gRPC status code, and presence or match booleans), under a strict allowlist that never includes request material. When `DEBUG=1` in a production environment, Core refuses boot FATALLY with a non-empty reason and starts no listener or relay/consumer.
+**Slice 1 (lands first).** When Core runs with the existing `DEBUG=1` setting in a non-production environment, each of the **seven named refusal branches** of `IssueSessionTicket` pinned in `## Implementation details` (`token_denied`, `issuer_untrusted`, `roles_invalid`, `tenant_absent`, `tenant_mismatch`, `secret_missing`, `mint_failed`) emits one DEBUG-level structured record carrying the raw underlying cause — the underlying `err.Error()` and gRPC status code where an error exists; on the tenant branch, the `tenant_metadata_present` / `tenant_match` booleans in place of an `err`, because that branch has no error value — under a strict allowlist that never includes request material. The four early silent returns at `auth_grpc_join_ticket.go:94-95`, `:103-104`, `:107-108`, and `:110-111` are explicitly OUT of this coverage set (see the dated scope row in `## Decision log`). When `DEBUG=1` in a production environment, Core refuses boot FATALLY with a non-empty reason and starts no listener or relay/consumer.
 
 **Slice 2 (lands second).** The observed 401 in `login → discovery → book+confirm → booking detail → Join → Join → POST /api/rtc/join-ticket` is fixed at its root: the gateway passes a **server-resolved, Core-authoritative tenant UUID** to Core as the mint request's second operand, so the mint succeeds for a legitimate caller, while an absent operand still refuses and a mismatch still denies. The carrier shape is a design decision deferred to the pre-flight/architect ruling under an explicit trust-boundary constraint (R10).
 
@@ -29,12 +29,12 @@ Across both slices, the browser-visible 401 envelope, the BFF's cookie-to-bearer
 - **R1 — Reuse the `DEBUG=1` config seam; add no new env name and no `--debug` CLI flag.** `cfg.Debug` is the single gate, already read at `apps/core/internal/config/config.go:138` as `GetEnv("DEBUG", "") == "1"`. The new helper consumes that field only; it does not add a config field, an env constant, or a command-line flag. Supersedes: none.
 - **R2 — DEBUG-level only, nil-safe, and silent when disabled.** The helper emits at `Debug` level exclusively; it is a no-op when `cfg.Debug` is false or the package logger is nil. New refusal branches emit no Warn or Info record, in any environment. Supersedes: none.
 - **R3 — Mandatory redaction with a closed allowlist and denylist.** The allowlist is exactly: underlying `err.Error()` cause text, gRPC status code, the closed branch token, `tenant_metadata_present`, `tenant_match`, and `authz.TokenFingerprint` output. The denylist forbids raw bearer or JWT bytes, `Authorization` and `Cookie` header values, any raw JWT claim or claim map, tenant or signing secrets, raw subject/room/peer identifiers, and participant PII. `err.Error()` values passed to the helper must never embed request material. Supersedes: none.
-- **R4 — Raw-cause coverage at every `IssueSessionTicket` refusal branch.** The seven named branches in `## Implementation details` each emit one DEBUG record when enabled; the previously silent tenant absence or mismatch branch at `apps/core/internal/server/auth_grpc_join_ticket.go:146-150` additionally carries `tenant_metadata_present` and `tenant_match` booleans. No status, envelope, or refusal behavior changes. Supersedes: none.
+- **R4 — Raw-cause coverage at the seven named `IssueSessionTicket` refusal branches.** The seven named branches in `## Implementation details` each emit one DEBUG record when enabled; the previously silent tenant absence or mismatch branch at `apps/core/internal/server/auth_grpc_join_ticket.go:146-150` carries `tenant_metadata_present` and `tenant_match` booleans and no `err` (it has no error value). The four early silent returns at `:94-95`, `:103-104`, `:107-108`, and `:110-111` are out of scope for this coverage rule (dated scope row in `## Decision log`). No status, envelope, or refusal behavior changes. Supersedes: none.
 - **R5 — Fail-closed production boot.** When `cfg.Debug` is true and `isProductionEnvironment(cfg.Env)` is true, Core refuses boot through a FATAL path with a non-empty reason before any HTTP or gRPC listener, relay, or consumer starts. The check is global (not inside the live-session trigger) and mirrors the TKT-408 precedent. Supersedes: none.
-- **R6 — Byte-identity of wire and external artifacts.** The 401 envelope `{code:'invalid_or_expired', message:'Authentication failed'}` at the BFF, Core's generic `grpcAuthDenied` (`apps/core/internal/server/auth_grpc.go:115`), the gateway, and ADR-022b are unchanged; no new wire field, no new status class, no browser header forwarding, no return to direct browser-to-gateway calls. Supersedes: none.
+- **R6 — Byte-identity of wire and external artifacts.** Three distinct envelopes are pinned, not conflated: (1) the BFF's **own** no-cookie 401 `{code:'unauthenticated', message:'Session expired or invalid. Please sign in again.'}` at `apps/web/src/app/api/rtc/join-ticket/route.ts:69-72`; (2) the gateway's generic `{code:'invalid_or_expired', message:'Authentication failed'}` (`apps/gateway/src/auth/auth.service.ts:128-129`), which the BFF relays **verbatim** on an upstream refusal (`route.ts:177-184`); and (3) Core's `grpcAuthDenied = status.Error(codes.Unauthenticated, "invalid or expired token")` at `apps/core/internal/server/auth_grpc.go:115`. All three, plus ADR-022b, are unchanged; no new wire field, no new status class, no browser header forwarding, no return to direct browser-to-gateway calls. Supersedes: none.
 - **R7 — Hermetic proof with negative cases.** Every named fixture runs with no database, service, port-forward, credential, or venue, using the in-package `*zap.Logger` observer seam. Cases include debug-on, debug-off, redaction under adversarial token and claims input, nil logger in dev, raw-cause coverage, production FATAL with no service start, and envelope byte-identity. Supersedes: none.
 - **R8 — Toolchain clean and full A-floor code review.** `cd apps/core && go build ./... && go vet ./...` exit 0; the read-only doc-integrity gate reports `REGRESSION=0`; a non-author team lead grades the delivered code on the seven criteria with `A` as the minimum pass bar and files the grade with per-criterion evidence in `## Audit`. Supersedes: none.
-- **R9 — No substrate or infra change.** No schema, Bun model, migration, SQL, `.proto`, generated stub, config field, env name, gateway, web, or service restart; no live venue is touched. Supersedes: none.
+- **R9 — No substrate or infra change (slice 1 only).** For **slice 1**: no schema, Bun model, migration, SQL, `.proto`, generated stub, config field, env name, gateway, web, or service restart; no live venue is touched. This rule does **not** forbid the slice-2 deliverable: the gateway tenant-carrier wiring and its hermetic spec are in scope under R10–R15, and the BFF's cookie-to-bearer shape, the gateway's opaque bearer forwarding, and the 401 envelopes pinned in R6 remain byte-identical. Supersedes: none; the earlier corpus-wide reading is superseded by the dated scope row in `## Decision log`.
 - **R10 — Trust-boundary decision is a hard pre-flight gate for slice 2.** A browser-supplied `Host` or slug is spoofable unless overwritten by a trusted proxy; the carrier shape (trusted-proxy-overwritten Host, an internal slug header, or another trust-bounded seam) MUST be ruled on by pre-flight/architect and recorded as a dated decision-log row before any slice-2 implementation commit. The chosen carrier may carry only a source from which the **gateway** resolves a tenant via Core; it never carries a tenant UUID chosen by the caller. Supersedes: none.
 - **R11 — Gateway never synthesizes, caches, or guesses a tenant.** The request tenant UUID must stay server-resolved by the gateway via Core from a slug ([TKT-207x](TKT-207x-gateway-mint-route.md):38 and :66; [ADR-022b](../adr/ADR-022b-join-ticket-mint-authority.md):85). `tenantMetadataFor` omits `x-tenant-id` when unresolved (`apps/gateway/src/tenant-context.middleware.ts:78-85`), and an absent operand refuses the mint. Supersedes: none.
 - **R12 — Caller-supplied `x-tenant-id` is ignored and overwritten.** A UUID sent by the caller in a tenant header is never forwarded or used as the mint operand ([TKT-331c](TKT-331c-gateway-forced-tenancy-rename.md):70); the resolved value wins and a caller-only value produces no carrier at all. Supersedes: none.
@@ -42,13 +42,15 @@ Across both slices, the browser-visible 401 envelope, the BFF's cookie-to-bearer
 - **R14 — No 401 envelope change, no cookie forwarding, no direct browser-to-gateway reversion.** The BFF keeps its cookie-to-bearer shape and relays only status and body; it never forwards browser `Cookie` or `Authorization` and never becomes a direct browser-to-gateway call (which would reintroduce TKT-400's hard-refresh defect). Supersedes: none.
 - **R15 — No credential or claim becomes tenant material in logs or metadata.** No bearer, cookie, or JWT claim value is logged, forwarded as a tenant carrier, or persisted by either slice. The separate uncommitted `console.log('token:', token)` at `apps/web/src/app/api/rtc/join-ticket/route.ts:138` is explicitly OUT of scope (see `## Risks / open questions`). Supersedes: none.
 - **R16 — Implementation order is load-bearing.** Slice 1 (DEBUG=1 redacted raw-cause logging with production fail-closed) lands FIRST in its own logical commit or commits under `Refs: TKT-409`; slice 2 (tenant-carrier fix) lands only after, in separate logical commit or commits under the same footer. One slice never carries the other's files or reverts the other's bars. Supersedes: none.
-- **R17 — Redacted WARN is emitted in all environments at the silent tenant branch.** At `apps/core/internal/server/auth_grpc_join_ticket.go:146-150`, immediately before each `return nil, grpcAuthDenied` on the tenant absence or mismatch path, exactly one structured WARN is emitted in dev AND prod through the existing `authLogWarn` (`handlers.go:268-272`) — no new wrapper, logger, env name, or config field. Its only fields are a stable outcome code (`tenant_absent` or `tenant_mismatch`), `request_id` when present in call metadata, and the presence booleans `tenant_metadata_present` / `tenant_match`. This rule supersedes R2's sentence "New refusal branches emit no Warn or Info record, in any environment" **solely** for this one branch; R2 stays byte-identical and governs every other new branch. Supersedes: none.
+- **R17 — Redacted WARN is emitted in all environments at the silent tenant branch.** At `apps/core/internal/server/auth_grpc_join_ticket.go:146-150`, immediately before each `return nil, grpcAuthDenied` on the tenant absence or mismatch path, exactly one structured WARN is emitted in dev AND prod through the existing `authLogWarn` (`handlers.go:268-272`) — no new wrapper, logger, env name, or config field. Its only fields are a stable outcome code (`tenant_absent` or `tenant_mismatch`), `request_id` when present in call metadata, and the presence booleans `tenant_metadata_present` / `tenant_match`. This rule supersedes R2's sentence "New refusal branches emit no Warn or Info record, in any environment" **solely** for this one branch; **Supersedes: R2 (only for the tenant absence or mismatch branch at `auth_grpc_join_ticket.go:146-150`).** The old R2 row is left byte-intact and still governs every other new branch; the dated supersession row in `## Decision log` records this explicitly.
 - **R18 — WARN redaction is absolute.** The WARN never contains a bearer or cookie value, a raw JWT claim or claim map, a tenant or signing secret, a participant id or PII, or a full `err.Error()` string. Raw underlying error detail stays exclusively in the DEBUG slice (dev/test only). Supersedes: none.
 - **R19 — Production observability posture is otherwise unchanged.** `DEBUG=1` in production remains FATAL at boot with no partial service start (R5, AC8, AC9 — unchanged and not excepted by this amendment). The existing audit `denied` event and OTel signals stay the other production observability channels; no full audit record is duplicated into the WARN. The 401 envelope, gateway, BFF, and ADR-022b are byte-identical. Supersedes: none.
 
 ## Background / context
 
 All line citations below were read-only verified at cut HEAD `ea1158fb4e75db49d8d34b45f9272f523a44ca74`.
+
+**Cut-HEAD refresh (2026-11-27, by addition).** The `ea1158f…` citations above were verified at the original cut HEAD `ea1158fb4e75db49d8d34b45f9272f523a44ca74`. The fix pass runs at current HEAD `c08504ac85147466083f4ae375441adc105c1b06` (commit `docs(tickets): add redacted always-on WARN amendment to TKT-409`), whose only ticket change is the WARN amendment. Every historical "RED-at-HEAD" record below was verified at the cut HEAD and is retained byte-identically; pre-flight must re-verify all `file:line` pins at the review HEAD before relying on them. This note adds to, and does not rewrite, that evidence.
 
 **The investigation gap (slice 1 motivation).** In the flow `login → discovery → book+confirm → booking detail → Join → Join → POST /api/rtc/join-ticket`, the browser BFF at `apps/web/src/app/api/rtc/join-ticket/route.ts:137,157-165` converts the HttpOnly cookie to a bearer and forwards only `Authorization`, `Content-Type`, and `Origin`; it has no tenant carrier and relays the upstream error envelope verbatim at `:177-184` (dropping any upstream `request_id`). Two 401 sources are byte-indistinguishable to the browser: the gateway `AuthMiddleware` generic denial (`apps/gateway/src/auth/auth.service.ts:128-129`, `invalid_or_expired` / "Authentication failed") and Core's tenant-denial branch. The silent branch at `apps/core/internal/server/auth_grpc_join_ticket.go:146-150` calls only `a.joinTicketAudit(ctx, "denied", ...)` at `:148` and returns `grpcAuthDenied` at `:149` — no warn log. Core's generic denial is `status.Error(codes.Unauthenticated, "invalid or expired token")` at `apps/core/internal/server/auth_grpc.go:115`. The roles branch at `:135-138` is also silent.
 
@@ -103,15 +105,15 @@ All line citations below were read-only verified at cut HEAD `ea1158fb4e75db49d8
 - **Hermetic named fixtures (`apps/core/internal/server/debug_logging_test.go`).** Use `observer.New(zap.DebugLevel)` + `log = zap.New(core)` (pattern at `booking_log_identity_test.go:70-72`). Top-level tests, no `t.Run`, exact names: `TestAuthLogDebugEmitsWhenEnabled` (AC2), `TestAuthLogDebugSilentWhenDisabled` (AC3), `TestAuthLogDebugNilLoggerIsNoopInDev` (AC4), `TestJoinTicketTenantBranchLogsRawCauseInDebug` (AC5), `TestJoinTicketDebugLogsRedactSecretsAndPII` (AC6), `TestJoinTicketOtherRefusalBranchesLogRawCauseInDebug` (AC7), `TestDebugBootRefusalReasonProdDebugFailsClosed` (AC8), `TestDebugBootGateRefusesBeforeServiceStart` (AC9), `TestJoinTicketDenialEnvelopeUnchanged` (AC11). The redaction fixture emits a `t.Log` line naming the allowlist fields it scanned.
 - **Redacted always-on WARN seam (by addition, 2026-11-27).** At `auth_grpc_join_ticket.go:146-150`, on both the `requestTenant == ""` / `claims.TenantID == ""` absence path and the `requestTenant != claims.TenantID` mismatch path, emit exactly one WARN immediately before `return nil, grpcAuthDenied`, using the existing nil-safe `authLogWarn` (`handlers.go:268-272`). No new helper, wrapper, logger, env name, config field, or fatal-path change is introduced. The existing `authLogWarn` calls at `:115`, `:120`, `:155`, and `:173` stay byte-identical, and the `joinTicketAudit(ctx, "denied", ...)` row at `:148` stays byte-identical; the WARN is an additional one-line structured signal, not a duplicated audit record.
 - **WARN field contract (pinned, closed).** Allowed fields are exactly: `outcome` (the stable token `tenant_absent` or `tenant_mismatch`), `request_id` (only when present in call metadata, otherwise omitted), `tenant_metadata_present` (bool), and `tenant_match` (bool). No `cause`, no `err.Error()`, no `grpc_code` prose, no `fingerprint`, no subject, no room or peer id, no header value, no claim value, and no secret appears in the WARN. The WARN is emitted regardless of `cfg.Debug`; the DEBUG record at the same branch remains gated and is the only carrier of raw error detail.
-- **Three additional named hermetic WARN fixtures (by addition).** In `debug_logging_test.go`, add top-level tests with no `t.Run`: `TestJoinTicketTenantDenialLogsRedactedWarn` (AC25 — one WARN, `outcome=tenant_absent` or `tenant_mismatch` plus both booleans, captured and emitted via `t.Log`), `TestJoinTicketTenantDenialWarnHasNoSecrets` (AC26 — adversarial bearer, claim map, and participant id sentinels drive the same branch; assert none appears in the captured WARN), and `TestJoinTicketTenantDenialWarnInProductionMode` (AC27 — production discriminator on, WARN still emitted, while the unchanged DEBUG=1 production gate still fails closed at boot). Each fixture emits a distinctive completion marker (`WARN_CONTRACT_OK`, `WARN_REDACTION_OK`, `WARN_PROD_OK`) via `t.Log` so its AC bar has a positive literal guard beyond the `--- PASS:` line. These three bars are ADDITIONAL: they supersede no existing AC, and AC1–AC24 stay byte-identical.
+- **Three additional named hermetic WARN fixtures (by addition).** In `debug_logging_test.go`, add top-level tests with no `t.Run`: `TestJoinTicketTenantDenialLogsRedactedWarn` (AC25 — one WARN, `outcome=tenant_absent` or `tenant_mismatch` plus both booleans, captured and emitted via `t.Log`), `TestJoinTicketTenantDenialWarnHasNoSecrets` (AC26 — adversarial bearer, claim map, and participant id sentinels drive the same branch; assert none appears in the captured WARN), and `TestJoinTicketTenantDenialWarnInProductionMode` (AC27 — production discriminator on, WARN still emitted, while the unchanged DEBUG=1 production gate still fails closed at boot). Each fixture emits a distinctive completion marker (`WARN_CONTRACT_OK`, `WARN_REDACTION_OK`, `WARN_PROD_OK`) via `t.Log` so verbose output is diagnosable; each AC bar's **single decisive positive guard remains the `--- PASS:` line** for that fixture. These three bars are ADDITIONAL: they supersede no existing AC, and AC1–AC24 stay byte-identical.
 
 ### Slice 2 — tenant-carrier fix (lands second)
 
-- **Carrier decision first.** Pre-flight/architect records one dated decision-log row carrying the distinctive inline marker `TRUST-BOUNDARY-PIN`, naming the chosen carrier shape, how a trusted proxy overwrites any browser-supplied `Host` or slug, and the exact seam that makes the value non-spoofable. No slice-2 code is written before that row exists (AC15). The carrier may carry only a source for server-side resolution; it never carries a caller-chosen tenant UUID.
+- **Carrier decision first.** Pre-flight/architect records **one NEW dated decision-log row** (added after this cut) whose Decision cell carries the distinctive inline marker `TRUST-BOUNDARY-RULING-PINNED` and whose **Reasoning cell names BOTH the chosen carrier shape AND the trusted-proxy overwrite constraint** (how a trusted proxy overwrites any browser-supplied `Host` or slug, and the seam that makes the value non-spoofable). The marker is intentionally absent from every decision row at cut, so AC15 fails closed; no slice-2 code is written before that row exists (AC15). The carrier may carry only a source for server-side resolution; it never carries a caller-chosen tenant UUID.
 - **Tenant operand seam.** The gateway resolves the slug to a tenant UUID via Core (TKT-129's resolver seam, consumed as-is) and passes the resolved request state to `tenantMetadataFor` (`tenant-context.middleware.ts:78-85`), which is the only place `x-tenant-id` is built. The mint backend merges `metadataFor(ctx)` with `tenantMetadataFor(req)` exactly as pinned at TKT-207x:67; no second metadata source is added. A missing resolver yields `{}`, therefore no carrier, therefore Core's absent-operand refusal — never a default, cached, or guessed UUID.
 - **Caller value handling.** Any caller-supplied `x-tenant-id` is dropped before metadata assembly and overwritten only by the resolved value; a caller-only value produces no carrier at all ([TKT-331c](TKT-331c-gateway-forced-tenancy-rename.md):70). The bearer is forwarded opaquely through `metadataFor` and is never parsed into the request tenant.
 - **Comparison stays fail-closed.** `auth_grpc_join_ticket.go:146-150` keeps the two-operand comparison unchanged: match mints, mismatch denies, absent refuses. No claim-derived fallback, no room-derived tenant, no empty-string match.
-- **Hermetic named gateway fixtures.** New spec `apps/gateway/src/auth/join-ticket-tenant.spec.ts` with exactly six named cases, driven by an injected fake resolver and a fake Core mint backend (no HTTP server, no gRPC channel, no DB, no Env): `resolvable tenant slug yields Core resolved x tenant id on the mint call` (AC16), `absent tenant carrier fails closed with no x tenant id and no mint` (AC17), `caller supplied x tenant id is overwritten and never forwarded` (AC18), `slug resolving to a different tenant than the bearer claim is denied` (AC19), `no bearer or cookie is logged or forwarded as tenant material` (AC20), and `browser visible 401 envelope is unchanged` (AC21). Every case uses the existing generic gateway error envelope; no new status or field.
+- **Hermetic named gateway fixtures.** New spec `apps/gateway/src/auth/join-ticket-tenant.spec.ts` with exactly six named cases, driven by an injected fake resolver and a fake Core mint backend (no HTTP server, no gRPC channel, no DB, no Env). **All six are TOP-LEVEL `it(...)` calls with no enclosing `describe`**, so Jest's verbose reporter prints `✓ <case name>` at top level and the pass bars can grep that literal (nx's own `--testNamePattern` echo contains the case name but never the `✓ ` prefix). The cases are: `resolvable tenant slug yields Core resolved x tenant id on the mint call` (AC16), `absent tenant carrier fails closed with no x tenant id and no mint` (AC17), `caller supplied x tenant id is overwritten and never forwarded` (AC18), `slug resolving to a different tenant than the bearer claim is denied` (AC19), `no bearer or cookie is logged or forwarded as tenant material` (AC20), and `browser visible 401 envelope is unchanged` (AC21). Every case uses the existing generic gateway error envelope; no new status or field.
 - **No substrate change.** No new env name, config key, proto field, generated stub, cookie attribute, or browser-visible field; the BFF's `Authorization` attach and status-plus-body relay stay byte-identical.
 
 ### Shared execution rules (both slices)
@@ -121,12 +123,12 @@ All line citations below were read-only verified at cut HEAD `ea1158fb4e75db49d8
   out=$(go test ./internal/server -run '^NAME$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- '--- PASS: NAME' && echo OK
   ```
-  For gateway Jest bars, capture with `--verbose` and guard on `Test Suites: 1 passed, 1 total`, `Tests: 1 passed, 1 total`, and the exact case name. `grep -Fq` is an unanchored substring match, so Go's `(0.00s)` suffix cannot make a bar red by construction. A missing, renamed, or skipped fixture yields no positive needle and fails closed.
+  For gateway Jest bars, capture with `--verbose` and use the **greenable** guard: `Test Suites: 1 passed, 1 total` (literal), a `Tests:.*1 passed` regex (because `-t` over a six-case describe emits `Tests: 5 skipped, 1 passed, 6 total`, never `Tests: 1 passed, 1 total`), `grep -cF -- '✓ <case>'` equal to exactly `1`, and zero uppercase `FAIL` lines. `grep -Fq` is an unanchored substring match, so Go's `(0.00s)` suffix cannot make a bar red by construction; grepping the `✓ ` prefix prevents nx's own pattern-echo line from satisfying the case-name needle. A missing, renamed, or skipped fixture yields no positive needle and fails closed.
 - **Commit order (R16).** Slice 1 lands first with a commit subject containing `debug-logging`; slice 2 lands after with a commit subject containing `tenant-carrier`; both carry `Refs: TKT-409` in the body. No slice sweeps the other's files.
 
 ## Prerequisites
 
-No live infrastructure is required or authorized. Cut-time baseline: `node scripts/gate-doc-integrity.mjs --quiet` exits 0 with `REGRESSION=0`; `node scripts/gate-ticket-uniqueness.mjs` is PASS with 0 duplicates; `GetEnv("DEBUG"` occurs exactly once in `config.go`; the prescribed capture-then-grep shell pattern exits 0 on a synthesized `--- PASS:` line; `apps/gateway/src/tenant-context.middleware.ts` is untracked and imported at `apps/gateway/src/main.ts:10`. **Stop lines:** (1) if pre-flight finds the boot-gate seam at `server.go:972-984` cannot carry the global check without touching a foreign production gate, record the conflict and stop; (2) if the `TRUST-BOUNDARY-PIN` ruling has not landed, slice 2 does not start; (3) if the untracked tenant-context file's owner cannot be identified, record the missing seam and stop — never stage a foreign file, never point at a shared venue, never synthesize a tenant.
+No live infrastructure is required or authorized. Cut-time baseline: `node scripts/gate-doc-integrity.mjs --quiet` exits 0 with `REGRESSION=0`; `node scripts/gate-ticket-uniqueness.mjs` is PASS with 0 duplicates; `GetEnv("DEBUG"` occurs exactly once in `config.go`; the prescribed capture-then-grep shell pattern exits 0 on a synthesized `--- PASS:` line; `apps/gateway/src/tenant-context.middleware.ts` is untracked and imported at `apps/gateway/src/main.ts:10`. **Stop lines:** (1) if pre-flight finds the boot-gate seam at `server.go:972-984` cannot carry the global check without touching a foreign production gate, record the conflict and stop; (2) if the `TRUST-BOUNDARY-RULING-PINNED` ruling has not landed in a NEW dated decision row whose Reasoning names the carrier shape and the trusted-proxy overwrite constraint, slice 2 does not start; (3) if the untracked tenant-context file's owner cannot be identified, record the missing seam and stop — never stage a foreign file, never point at a shared venue, never synthesize a tenant.
 
 ## Plan
 
@@ -153,13 +155,15 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-11-27 | Record TKT-129 as a dependency and named handoff; do not adopt or stage the untracked `tenant-context.middleware.ts`. | TKT-129 is still `in-progress` with unchecked ACs and owns the `TENANT_RESOLVER` wiring; ADR-022b:87 names it as the build dependency. `main.ts:10` imports the middleware and `:96` constructs it, but the file is untracked, so a clean HEAD build fails. Adopting a foreign untracked file in this slice would violate commit ownership and stage another lane's work. | Implement a resolver locally (rejected: TKT-129 owns it and a local guess would be server-synthesis); stage the untracked file (rejected: foreign scope and a shared-tree interleave); leave the dependency unrecorded (rejected: no-surprise principle). |
 | 2026-11-27 | Keep the bearer-log leak at `route.ts:138` OUT of scope. | The uncommitted `console.log('token:', token)` writes the raw session bearer to server logs but does not cause the 401. Folding it into this ticket would widen a narrow security fix into two unrelated slices and mix owners; it is recorded as a disclosed residual for a separate fix. | Fix it here (rejected: out of scope by R14/R15 and the slice boundary); ignore it silently (rejected: no-surprise principle); let it block slice 2 (rejected: it is not on the causal path). |
 | 2026-11-27 | By addition, user ruling "Yes — add redacted WARN": add an always-on structured redacted WARN at the tenant absence or mismatch branch, in dev AND prod, while every DEBUG=1 production FATAL decision stays byte-identical. | The exact 401 in the live flow was undiagnosable in production because `auth_grpc_join_ticket.go:146-150` carried only an audit `denied` row and no log; audit is a record, not an on-path diagnostic. A structured WARN with a stable outcome code, `request_id` when present, and presence booleans is the safe always-on channel: it discriminates a Core tenant denial from a gateway AuthMiddleware denial without exposing a bearer, cookie, claim, secret, participant id, or raw error prose. Raw `err.Error()` detail stays dev-only because it can embed request material, and R5 plus AC8/AC9 keep `DEBUG=1` in production FATAL. The existing audit event and OTel signals remain the other prod observability channels; no full audit record is copied into the WARN. The three new named tests are additional bars and supersede nothing. | Enable DEBUG in prod for diagnosability (rejected: R5 and AC8/AC9 are unchanged and raw causes must never reach prod logs); log raw `err.Error()` at WARN (rejected: R18 — full error strings can embed tokens or claims); rely on the audit row alone (rejected: it was the original blind spot and is not an on-path diagnostic); change the 401 envelope to carry a cause (rejected: R6/R19 byte-identity and an existence oracle); add a new env or wrapper for the WARN (rejected: R17 reuses `authLogWarn` and adds no config surface); fold the WARN into an existing AC (rejected: by-addition rule and 100% single-outcome bars). |
+| 2026-11-27 | PASS-1 fix set for both pre-flight HOLD lanes: retarget the trust-boundary gate to a NEW distinctive ruling marker with a substantive NEW-row requirement; make AC16-AC21 Jest guards greenable and top-level-pinned; scope R9 to slice 1; correct R6's three-envelope pin and AC21's asserted envelope; narrow Goal and R4 to the seven named branches; drop the false single-outcome claim and reduce flagged compound bars to one decisive guard; add `set -e` to static bars; declare R17's supersession of R2; refresh cut-HEAD prose by addition. | Both lanes returned HOLD on the same underlying defects. The old deferral row claimed its marker was absent at cut while the literal sat in that very row, so the gate was vacuous: a NEW marker literal, absent from every decision row at cut, plus a Reasoning-cell requirement for carrier shape and trusted-proxy overwrite, is fail-closed; the false claim is corrected by this addition, not by rewriting the append-only row, and the literal is deliberately omitted from this row so this row cannot itself satisfy AC15. Jest with -t over a six-case describe prints `Tests: 5 skipped, 1 passed, 6 total`, never `Tests: 1 passed, 1 total`, so AC16-AC21 could never go green; a `Test Suites: 1 passed, 1 total` literal, a `Tests:.*1 passed` regex, a `grep -c` of exactly one `✓ <case>` line, and zero uppercase FAIL lines are greenable, and grepping the check prefix prevents nx's pattern echo from satisfying the case needle; top-level `it` calls with no `describe` wrapper make that prefix deterministic. R9's corpus-wide wording forbade the slice-2 gateway and web deliverable itself, so it is scoped to slice 1 with R10-R15 governing slice 2. R6 conflated three distinct byte-exact envelopes: the BFF's own 401, the gateway envelope relayed verbatim, and Core's `codes.Unauthenticated` status; these are now pinned separately and AC21 names which one it asserts. Goal and R4 said every refusal branch but only seven were pinned; the smallest coherent fix narrows the claim to those seven, excludes the four early silent returns and notes that the tenant branch has no `err`, rather than adding four branch tokens and fixtures to a seven-branch slice. The single-outcome claim was false for roughly fifteen bars; reducing the flagged bars to one decisive guard and moving supporting assertions into the named fixtures preserves all coverage with no renumbering and no ticked boxes. Static bars without `set -e` could echo PASS after a failed guard, so every static bar now fails closed. R17 declares its R2 supersession explicitly while R2 stays byte-intact. Historic `ea1158f` citations and RED-at-HEAD records remain byte-identical with an added provenance note at current HEAD `c08504ac8`. | Rejected: rewriting the append-only deferral row (immutability rule); keeping the old marker and merely tightening prose (still vacuous); putting the new marker literal in this row (would re-satisfy AC15); splitting the WARN markers into AC28+ single-outcome bars (renumbering churn with no coverage gain); adding four branch fixtures (scope growth against the seven-branch slice); leaving R9 corpus-wide (forbids the deliverable); editing R2 in place (L3 requires it byte-intact); rewriting RED-at-HEAD records (historical evidence); changing Status, ticking a box, touching code, ADR, sessions or the index, dispatching, or pushing (all outside the cutter brief). |
 
 ## Acceptance criteria
 
-AC1–AC14 are the debug slice (preserved byte-identically from the original cut); AC15–AC24 are the tenant-carrier slice. Each test bar is single-outcome with a positive literal guard. Shell blocks capture output before grepping — no bare `go test | grep -q` or `nx test | grep -q` under pipefail.
+AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25–AC27 are the by-addition WARN bars. **Corrected (2026-11-27 fix pass):** the earlier claim that each bar is "single-outcome" was false — several bars asserted more than one condition. The authoritative rule is now that every bar is a **single fail-closed shell command** exiting 0 only when all of its guards pass and emitting exactly one decisive positive token (`OK` or one summary line). The lanes' flagged compound bars (AC5, AC6, AC7, AC8, AC12, AC14, AC20, AC22, AC25, AC27) have been reduced to **one decisive positive guard each** — a `--- PASS:` needle for named-test bars, or one `set -e`-chained summary for static bars; supporting assertions belong to the named fixture or to the pinned byte needles, not to extra shell greps. No AC is split or waived. Static shell blocks start with `set -e`. All blocks capture output before grepping — no bare `go test | grep -q` or `nx test | grep -q` under pipefail.
 
 - [ ] **AC1 — The DEBUG=1 config seam is reused by the new helper (R1).** Pass bar:
   ```
+  set -e
   grep -qF 'GetEnv("DEBUG"' apps/core/internal/config/config.go
   test -f apps/core/internal/server/debug_logging.go
   grep -qF 'cfg.Debug' apps/core/internal/server/debug_logging.go
@@ -194,7 +198,7 @@ AC1–AC14 are the debug slice (preserved byte-identically from the original cut
   SH
   ```
 
-- [ ] **AC5 — The silent tenant branch emits its raw cause in debug (R3, R4, R7).** Named test `TestJoinTicketTenantBranchLogsRawCauseInDebug`: drives an absent `x-tenant-id` and then a mismatched one; asserts one DEBUG record per case carrying `branch=tenant_absent` / `branch=tenant_mismatch` with `tenant_metadata_present=false` / `tenant_match=false` respectively, while `grpcAuthDenied` and the audit row stay unchanged. Pass bar:
+- [ ] **AC5 — The silent tenant branch emits its raw cause in debug (R3, R4, R7).** Named test `TestJoinTicketTenantBranchLogsRawCauseInDebug` owns the per-case DEBUG-field and unchanged-denial assertions pinned in `## Implementation details`; the AC's **single decisive positive guard** is the `--- PASS:` line for that one fixture. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestJoinTicketTenantBranchLogsRawCauseInDebug$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -202,7 +206,7 @@ AC1–AC14 are the debug slice (preserved byte-identically from the original cut
   SH
   ```
 
-- [ ] **AC6 — Adversarial token and claims are redacted (R3, R7).** Named test `TestJoinTicketDebugLogsRedactSecretsAndPII`: drives a bearer sentinel, a claim-map sentinel, a secret sentinel, and a PII sentinel through every refusal branch and asserts none appears in captured output; emits `t.Log` naming the allowlist fields it scanned. Pass bar:
+- [ ] **AC6 — Adversarial token and claims are redacted (R3, R7).** Named test `TestJoinTicketDebugLogsRedactSecretsAndPII` owns the sentinel and allowlist-scan assertions pinned in `## Implementation details`; the AC's **single decisive positive guard** is the `--- PASS:` line for that one fixture. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestJoinTicketDebugLogsRedactSecretsAndPII$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -210,7 +214,7 @@ AC1–AC14 are the debug slice (preserved byte-identically from the original cut
   SH
   ```
 
-- [ ] **AC7 — The other named refusal branches emit their raw cause in debug (R4, R7).** Named test `TestJoinTicketOtherRefusalBranchesLogRawCauseInDebug`: asserts one DEBUG record for each of `token_denied`, `issuer_untrusted`, `roles_invalid`, `secret_missing`, and `mint_failed`, with `cause` and `grpc_code` where an error exists and `fingerprint` where identity is needed. Pass bar:
+- [ ] **AC7 — The other named refusal branches emit their raw cause in debug (R4, R7).** Named test `TestJoinTicketOtherRefusalBranchesLogRawCauseInDebug` owns the five named branch assertions pinned in `## Implementation details`; the AC's **single decisive positive guard** is the `--- PASS:` line for that one fixture. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestJoinTicketOtherRefusalBranchesLogRawCauseInDebug$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -218,7 +222,7 @@ AC1–AC14 are the debug slice (preserved byte-identically from the original cut
   SH
   ```
 
-- [ ] **AC8 — Production plus DEBUG yields a non-empty refusal reason (R5, R7).** Named test `TestDebugBootRefusalReasonProdDebugFailsClosed`: pure function of `cfg.Debug` and `cfg.Env`; `prod` plus `Debug=true` returns a non-empty reason, while non-prod or `Debug=false` returns empty. Pass bar:
+- [ ] **AC8 — Production plus DEBUG yields a non-empty refusal reason (R5, R7).** Named test `TestDebugBootRefusalReasonProdDebugFailsClosed` owns the `cfg.Debug` × `cfg.Env` reason matrix pinned in `## Implementation details`; the AC's **single decisive positive guard** is the `--- PASS:` line for that one fixture. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestDebugBootRefusalReasonProdDebugFailsClosed$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -236,6 +240,7 @@ AC1–AC14 are the debug slice (preserved byte-identically from the original cut
 
 - [ ] **AC10 — The global gate is wired before the first production gate (R5).** Byte-and-order check on `server.go`: both needles exist, the DEBUG gate's `debugBootRefusalReason` call precedes `validateAvailabilityCursorForBoot`, and no gate call appears in `live_session_trigger.go`. Pass bar:
   ```
+  set -e
   S=apps/core/internal/server/server.go
   g=$(grep -nF 'debugBootRefusalReason' "$S" | head -1 | cut -d: -f1); test -n "$g"
   v=$(grep -nF 'validateAvailabilityCursorForBoot' "$S" | head -1 | cut -d: -f1); test -n "$v"
@@ -252,8 +257,9 @@ AC1–AC14 are the debug slice (preserved byte-identically from the original cut
   SH
   ```
 
-- [ ] **AC12 — No out-of-scope or substrate path is landed (R6, R9).** Derive the path set from this ticket's own commit footers only, require it non-empty, and reject foreign app trees, proto, models, migrations, ADRs, and config env files. Pass bar:
+- [ ] **AC12 — No out-of-scope or substrate path is landed (R6, R9).** With `set -e`, the fixture's single decisive positive outcome is the one `AC12:` summary line, emitted only when the footer-derived path set is non-empty and contains no foreign app tree, proto, model, migration, ADR, or config env path. Pass bar:
   ```
+  set -e
   paths=$(git log --format='%H' --grep='Refs: TKT-409' | while read s; do git show --pretty=format: --name-only "$s"; done | sed '/^$/d' | sort -u)
   test -n "$paths"
   bad=$(printf '%s\n' "$paths" | grep -cE '(^|/)apps/(web-e2e|admin|ops|signal|ai|parser)/|\.proto$|^apps/core/internal/models/|^apps/core/migrations/|^docs/adr/|apps/core/env.example|apps/core/\.env$' || true); test "$bad" -eq 0
@@ -263,12 +269,14 @@ AC1–AC14 are the debug slice (preserved byte-identically from the original cut
 
 - [ ] **AC13 — Build and static analysis are clean (R8).** Pass bar:
   ```
+  set -e
   (cd apps/core && go build ./... && go vet ./...)
   echo "AC13: go build and go vet exit 0"
   ```
 
-- [ ] **AC14 — Documentation and structure gates are green (R8).** Pass bar:
+- [ ] **AC14 — Documentation and structure gates are green (R8).** With `set -e`, the fixture's single decisive positive outcome is the one `AC14:` summary line, emitted only when `REGRESSION=0` and every chained structure and stamp gate exits 0. Pass bar:
   ```
+  set -e
   dri=$(node scripts/gate-doc-integrity.mjs --quiet 2>&1); printf '%s\n' "$dri" | grep -Fq -- 'REGRESSION=0'
   node scripts/gate-ticket-required-sections.mjs
   node scripts/gate-ticket-uniqueness.mjs
@@ -279,52 +287,81 @@ AC1–AC14 are the debug slice (preserved byte-identically from the original cut
   echo "AC14: doc integrity REGRESSION=0; structure and stamp gates PASS"
   ```
 
-- [ ] **AC15 — The trust-boundary carrier decision is pinned before implementation (R10).** A dated decision-log row carrying the distinctive marker exists; the marker appears in no explanatory prose and no earlier row at cut. Pass bar:
+- [ ] **AC15 — The trust-boundary carrier decision is pinned before implementation (R10).** One **NEW dated decision-log row** (added by pre-flight/architect after this cut) carries the marker `TRUST-BOUNDARY-RULING-PINNED` in its Decision cell, and its Reasoning cell names **both** the chosen carrier shape **and** the trusted-proxy overwrite constraint. No decision row carries the marker at cut, so the bar fails closed. Pass bar:
   ```
+  set -e
   T=docs/tickets/TKT-409-core-debug-cause-logging.md
   rows=$(awk '/^\| 2026-/{print}' "$T")
-  printf '%s\n' "$rows" | grep -Fq -- 'TRUST-BOUNDARY-PIN' && echo OK
+  m=$(printf '%s\n' "$rows" | grep -cF -- 'TRUST-BOUNDARY-RULING-PINNED' || true); test "$m" -eq 1
+  printf '%s\n' "$rows" | grep -F -- 'TRUST-BOUNDARY-RULING-PINNED' | grep -Fq -- 'carrier'
+  printf '%s\n' "$rows" | grep -F -- 'TRUST-BOUNDARY-RULING-PINNED' | grep -Eiq -- 'trusted[- ]proxy'
+  echo OK
   ```
-  `awk` scopes the grep to decision rows only, so the AC bar's own literal cannot satisfy it. At cut no such row exists, so the bar fails closed.
+  `awk` scopes the grep to decision rows only, so this bar's own literal and the explanatory prose cannot satisfy it; the Reasoning-cell needles make the row substantive rather than a marker-only stub. At cut no such row exists, so the bar fails closed.
 
-- [ ] **AC16 — A resolvable tenant slug yields the Core-resolved tenant UUID on the mint call (R11, R13).** Named gateway Jest case `resolvable tenant slug yields Core resolved x tenant id on the mint call` in `apps/gateway/src/auth/join-ticket-tenant.spec.ts`: injected fake resolver returns tenant UUID `11111111-1111-4111-8111-000000000409`, fake Core mint backend records metadata; assert `x-tenant-id` equals the resolved UUID and the mint succeeds. Pass bar:
+- [ ] **AC16 — A resolvable tenant slug yields the Core-resolved tenant UUID on the mint call (R11, R13).** Top-level Jest case `resolvable tenant slug yields Core resolved x tenant id on the mint call` (no `describe` wrapper): injected fake resolver returns `11111111-1111-4111-8111-000000000409`, fake Core mint backend records metadata, and the fixture asserts `x-tenant-id` equals the resolved UUID with a successful mint; its single decisive positive guard is the greenable Jest guard below. Pass bar:
   ```
   out=$(bunx nx test gateway --testPathPatterns='auth/join-ticket-tenant.spec.ts' --testNamePattern='^resolvable tenant slug yields Core resolved x tenant id on the mint call$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
-  printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Fq -- 'Tests: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Fq -- 'resolvable tenant slug yields Core resolved x tenant id on the mint call' && echo OK
+  printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' || exit 1
+  printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' || exit 1
+  n=$(printf '%s\n' "$out" | grep -cF -- '✓ resolvable tenant slug yields Core resolved x tenant id on the mint call' || true); test "$n" -eq 1 || exit 1
+  f=$(printf '%s\n' "$out" | grep -cF -- 'FAIL' || true); test "$f" -eq 0 || exit 1
+  echo OK
   ```
 
-- [ ] **AC17 — An absent tenant carrier fails closed with no mint (R11).** Named case `absent tenant carrier fails closed with no x tenant id and no mint`: fake resolver returns no tenant; assert no `x-tenant-id` on the mint metadata and no ticket is produced. Pass bar:
+- [ ] **AC17 — An absent tenant carrier fails closed with no mint (R11).** Top-level Jest case `absent tenant carrier fails closed with no x tenant id and no mint` (no `describe` wrapper): fake resolver returns no tenant and the fixture asserts no `x-tenant-id` on mint metadata and no ticket produced; its single decisive positive guard is the greenable Jest guard below. Pass bar:
   ```
   out=$(bunx nx test gateway --testPathPatterns='auth/join-ticket-tenant.spec.ts' --testNamePattern='^absent tenant carrier fails closed with no x tenant id and no mint$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
-  printf '%s\n' "$out" | grep -Fq -- 'Tests: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Fq -- 'absent tenant carrier fails closed with no x tenant id and no mint' && echo OK
+  printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' || exit 1
+  printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' || exit 1
+  n=$(printf '%s\n' "$out" | grep -cF -- '✓ absent tenant carrier fails closed with no x tenant id and no mint' || true); test "$n" -eq 1 || exit 1
+  f=$(printf '%s\n' "$out" | grep -cF -- 'FAIL' || true); test "$f" -eq 0 || exit 1
+  echo OK
   ```
 
-- [ ] **AC18 — A caller-supplied tenant UUID is never forwarded (R12).** Named case `caller supplied x tenant id is overwritten and never forwarded`: caller injects UUID `22222222-2222-4222-8222-000000000409`; assert recorded mint metadata never contains it and carries only the resolved value. Pass bar:
+- [ ] **AC18 — A caller-supplied tenant UUID is never forwarded (R12).** Top-level Jest case `caller supplied x tenant id is overwritten and never forwarded` (no `describe` wrapper): caller injects `22222222-2222-4222-8222-000000000409` and the fixture asserts it never appears in recorded mint metadata, which carries only the resolved value; its single decisive positive guard is the greenable Jest guard below. Pass bar:
   ```
   out=$(bunx nx test gateway --testPathPatterns='auth/join-ticket-tenant.spec.ts' --testNamePattern='^caller supplied x tenant id is overwritten and never forwarded$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
-  printf '%s\n' "$out" | grep -Fq -- 'Tests: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Fq -- 'caller supplied x tenant id is overwritten and never forwarded' && echo OK
+  printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' || exit 1
+  printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' || exit 1
+  n=$(printf '%s\n' "$out" | grep -cF -- '✓ caller supplied x tenant id is overwritten and never forwarded' || true); test "$n" -eq 1 || exit 1
+  f=$(printf '%s\n' "$out" | grep -cF -- 'FAIL' || true); test "$f" -eq 0 || exit 1
+  echo OK
   ```
 
-- [ ] **AC19 — A slug resolving to a different tenant than the bearer claim is denied (R13).** Named case `slug resolving to a different tenant than the bearer claim is denied`: resolver returns tenant A, bearer claims carry tenant B; assert the mint is denied and no ticket produced, with no fallback to the claim value. Pass bar:
+- [ ] **AC19 — A slug resolving to a different tenant than the bearer claim is denied (R13).** Top-level Jest case `slug resolving to a different tenant than the bearer claim is denied` (no `describe` wrapper): resolver returns tenant A, bearer claims carry tenant B, and the fixture asserts mint denial, no ticket, and no fallback to the claim value; its single decisive positive guard is the greenable Jest guard below. Pass bar:
   ```
   out=$(bunx nx test gateway --testPathPatterns='auth/join-ticket-tenant.spec.ts' --testNamePattern='^slug resolving to a different tenant than the bearer claim is denied$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
-  printf '%s\n' "$out" | grep -Fq -- 'Tests: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Fq -- 'slug resolving to a different tenant than the bearer claim is denied' && echo OK
+  printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' || exit 1
+  printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' || exit 1
+  n=$(printf '%s\n' "$out" | grep -cF -- '✓ slug resolving to a different tenant than the bearer claim is denied' || true); test "$n" -eq 1 || exit 1
+  f=$(printf '%s\n' "$out" | grep -cF -- 'FAIL' || true); test "$f" -eq 0 || exit 1
+  echo OK
   ```
 
-- [ ] **AC20 — No bearer, cookie, or claim is logged or forwarded as tenant material (R15).** Named case `no bearer or cookie is logged or forwarded as tenant material`: drives sentinel bearer and claim values and asserts none appears in captured logs or tenant metadata. Pass bar:
+- [ ] **AC20 — No bearer, cookie, or claim is logged or forwarded as tenant material (R15).** Top-level Jest case `no bearer or cookie is logged or forwarded as tenant material` (no `describe` wrapper): the fixture drives sentinel bearer and claim values and owns the no-leak assertions pinned in `## Implementation details`; its single decisive positive guard is the greenable Jest guard below. Pass bar:
   ```
   out=$(bunx nx test gateway --testPathPatterns='auth/join-ticket-tenant.spec.ts' --testNamePattern='^no bearer or cookie is logged or forwarded as tenant material$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
-  printf '%s\n' "$out" | grep -Fq -- 'Tests: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Fq -- 'no bearer or cookie is logged or forwarded as tenant material' && echo OK
+  printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' || exit 1
+  printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' || exit 1
+  n=$(printf '%s\n' "$out" | grep -cF -- '✓ no bearer or cookie is logged or forwarded as tenant material' || true); test "$n" -eq 1 || exit 1
+  f=$(printf '%s\n' "$out" | grep -cF -- 'FAIL' || true); test "$f" -eq 0 || exit 1
+  echo OK
   ```
 
-- [ ] **AC21 — The browser-visible 401 envelope is unchanged (R14).** Named case `browser visible 401 envelope is unchanged`: asserts the BFF relay still returns the generic `{code, message}` envelope with the unchanged `unauthenticated` code and message and no new field. Pass bar:
+- [ ] **AC21 — The browser-visible 401 envelope is unchanged (R14, R6).** Top-level Jest case `browser visible 401 envelope is unchanged` (no `describe` wrapper) asserts **exactly** the BFF's own no-cookie 401 `{code:'unauthenticated', message:'Session expired or invalid. Please sign in again.'}` (`route.ts:69-72`), the verbatim relay of the gateway's `{code:'invalid_or_expired', message:'Authentication failed'}`, and Core's `codes.Unauthenticated` `grpcAuthDenied` (`auth_grpc.go:115`) — no new field. Its single decisive positive guard is the greenable Jest guard below. Pass bar:
   ```
   out=$(bunx nx test gateway --testPathPatterns='auth/join-ticket-tenant.spec.ts' --testNamePattern='^browser visible 401 envelope is unchanged$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
-  printf '%s\n' "$out" | grep -Fq -- 'Tests: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Fq -- 'browser visible 401 envelope is unchanged' && echo OK
+  printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' || exit 1
+  printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' || exit 1
+  n=$(printf '%s\n' "$out" | grep -cF -- '✓ browser visible 401 envelope is unchanged' || true); test "$n" -eq 1 || exit 1
+  f=$(printf '%s\n' "$out" | grep -cF -- 'FAIL' || true); test "$f" -eq 0 || exit 1
+  echo OK
   ```
 
 - [ ] **AC22 — No cookie header is forwarded and the BFF stays a BFF (R14).** Static byte guard on the BFF route: exactly one upstream bearer attach, no browser header spread, and no quoted cookie header literal. Pass bar:
   ```
+  set -e
   R=apps/web/src/app/api/rtc/join-ticket/route.ts
   test -f "$R"
   b=$(grep -cF 'Authorization:' "$R" || true); test "$b" -eq 1
@@ -336,6 +373,7 @@ AC1–AC14 are the debug slice (preserved byte-identically from the original cut
 
 - [ ] **AC23 — Slice 1 commits precede slice 2 commits (R16).** Pass bar:
   ```
+  set -e
   subs=$(git log --format='%s' --grep='Refs: TKT-409' --reverse)
   d=$(printf '%s\n' "$subs" | grep -nF 'debug-logging' | head -1 | cut -d: -f1); test -n "$d"
   t=$(printf '%s\n' "$subs" | grep -nF 'tenant-carrier' | head -1 | cut -d: -f1); test -n "$t"
@@ -345,6 +383,7 @@ AC1–AC14 are the debug slice (preserved byte-identically from the original cut
 
 - [ ] **AC24 — Core's two-operand comparison stays byte-identical (R13).** Pass bar:
   ```
+  set -e
   C=apps/core/internal/server/auth_grpc_join_ticket.go
   grep -qF 'joinTicketTenantFromMetadata(ctx)' "$C"
   grep -qF 'requestTenant != claims.TenantID' "$C"
@@ -353,11 +392,11 @@ AC1–AC14 are the debug slice (preserved byte-identically from the original cut
 
 **Additional bars (2026-11-27, by addition; user ruling "Yes — add redacted WARN").** AC25–AC27 are ADDITIONAL and supersede no existing AC; AC1–AC24 stay byte-identical.
 
-- [ ] **AC25 — The tenant denial emits exactly one redacted WARN with the allowed fields (R17, R19).** Named test `TestJoinTicketTenantDenialLogsRedactedWarn` in `apps/core/internal/server/debug_logging_test.go`: with an observer at Warn level, drives the absent and mismatched tenant operands through `auth_grpc_join_ticket.go:146-150`, asserts exactly one WARN per case carrying `outcome=tenant_absent` or `outcome=tenant_mismatch` plus `tenant_metadata_present` and `tenant_match`, emits `WARN_CONTRACT_OK` via `t.Log`, and leaves `grpcAuthDenied` and the audit row unchanged. Pass bar:
+- [ ] **AC25 — The tenant denial emits exactly one redacted WARN with the allowed fields (R17, R19).** Named test `TestJoinTicketTenantDenialLogsRedactedWarn` in `apps/core/internal/server/debug_logging_test.go` owns the one-WARN-per-case field assertions pinned in `## Implementation details` and emits `WARN_CONTRACT_OK` via `t.Log`; the AC's **single decisive positive guard** is the `--- PASS:` line for that one fixture. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestJoinTicketTenantDenialLogsRedactedWarn$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
-  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestJoinTicketTenantDenialLogsRedactedWarn' && printf '%s\n' "$out" | grep -Fq -- 'WARN_CONTRACT_OK' && echo OK
+  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestJoinTicketTenantDenialLogsRedactedWarn' && echo OK
   SH
   ```
 
@@ -365,15 +404,15 @@ AC1–AC14 are the debug slice (preserved byte-identically from the original cut
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestJoinTicketTenantDenialWarnHasNoSecrets$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
-  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestJoinTicketTenantDenialWarnHasNoSecrets' && printf '%s\n' "$out" | grep -Fq -- 'WARN_REDACTION_OK' && echo OK
+  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestJoinTicketTenantDenialWarnHasNoSecrets' && echo OK
   SH
   ```
 
-- [ ] **AC27 — The redacted WARN is emitted in production mode while DEBUG=1 stays FATAL (R17, R19).** Named test `TestJoinTicketTenantDenialWarnInProductionMode`: with the production discriminator on, drives the same tenant branch, asserts one WARN with the allowed fields is still emitted, re-asserts the unchanged `debugBootRefusalReason` FATAL behavior for `cfg.Debug=true`, emits `WARN_PROD_OK` via `t.Log`, and records no listener or service start. Pass bar:
+- [ ] **AC27 — The redacted WARN is emitted in production mode while DEBUG=1 stays FATAL (R17, R19).** Named test `TestJoinTicketTenantDenialWarnInProductionMode` owns the production-mode WARN plus unchanged `debugBootRefusalReason` FATAL assertions pinned in `## Implementation details` and emits `WARN_PROD_OK` via `t.Log`; the AC's **single decisive positive guard** is the `--- PASS:` line for that one fixture. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestJoinTicketTenantDenialWarnInProductionMode$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
-  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestJoinTicketTenantDenialWarnInProductionMode' && printf '%s\n' "$out" | grep -Fq -- 'WARN_PROD_OK' && echo OK
+  printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestJoinTicketTenantDenialWarnInProductionMode' && echo OK
   SH
   ```
 
@@ -393,6 +432,8 @@ Commands run and their evidence (implementer pastes outputs at close, slice by s
 ```
 
 **Amendment verification ledger (2026-11-27, by addition).** The three new WARN fixtures are RED-at-HEAD by absence: at HEAD `ea1158fb4e75db49d8d34b45f9272f523a44ca74` no `TestJoinTicketTenantDenialLogsRedactedWarn`, `TestJoinTicketTenantDenialWarnHasNoSecrets`, or `TestJoinTicketTenantDenialWarnInProductionMode` exists, and `auth_grpc_join_ticket.go:146-150` has no WARN call. A `go test -run '^NAME$' -count=1 -v` probe therefore yields no `--- PASS: NAME` line and no `*_OK` marker, so each bar below fails closed until the fixture and the WARN land. These bars are ADDITIONAL and supersede nothing; AC1–AC24 stay byte-identical and the DEBUG=1 production FATAL decision (R5, AC8, AC9) is unchanged.
+
+**Provenance of the RED-at-HEAD records (2026-11-27, by addition).** The RED-at-HEAD evidence above was captured at the original cut HEAD `ea1158fb4e75db49d8d34b45f9272f523a44ca74`; it is historical, retained byte-identically, and not re-asserted at the fix-pass HEAD `c08504ac85147466083f4ae375441adc105c1b06`. The absence conditions it records are unchanged by the WARN-amendment commit, but pre-flight re-runs each probe at the review HEAD rather than trusting the historical text.
 
 ```
 out=$(cd apps/core && go test ./internal/server -run '^TestJoinTicketTenantDenialLogsRedactedWarn$' -count=1 -v 2>&1); printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestJoinTicketTenantDenialLogsRedactedWarn' || echo 'RED-at-HEAD: absent (AC25)'
