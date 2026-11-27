@@ -100,6 +100,14 @@ const (
 	// TemporalNamespaceEnv is the env key that promotes the namespace
 	// through the seam in non-dev venues.
 	TemporalNamespaceEnv = "CSPRNG_TEMPORAL_NAMESPACE"
+
+	// CSPRNG_LIVE_SESSION_RELAXED_VENUE is the env NAME of the explicit
+	// dev-only opt-in that relaxes the live-session boot venue check
+	// (TKT-408). This is a name only, never a flag value: exactly "1"
+	// unlocks the relaxed verdict in a non-production venue, while a
+	// production venue refuses boot FATALLY when it is set. Read solely
+	// through GetEnv, never at a call site as a literal.
+	CSPRNG_LIVE_SESSION_RELAXED_VENUE = "CSPRNG_LIVE_SESSION_RELAXED_VENUE"
 )
 
 // LoadConfig returns a new Config populated from environment variables.

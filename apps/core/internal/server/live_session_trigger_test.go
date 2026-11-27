@@ -443,16 +443,16 @@ func TestLiveSessionTriggerRejectsBypassRLS(t *testing.T) {
 	if reason := liveSessionBootReason(ctx, new(bun.DB), "nats://fake:4222",
 		func(context.Context, db.RLSVenueQuerier) (db.RLSVenue, error) {
 			return db.RLSVenue{BypassRLS: true}, nil
-		}); !strings.Contains(reason, "BYPASSRLS") {
+		}, true); !strings.Contains(reason, "BYPASSRLS") {
 		t.Fatalf("BYPASSRLS verdict = %q", reason)
 	}
 	if reason := liveSessionBootReason(ctx, new(bun.DB), "nats://fake:4222",
 		func(context.Context, db.RLSVenueQuerier) (db.RLSVenue, error) {
 			return db.RLSVenue{Superuser: true}, nil
-		}); !strings.Contains(reason, "superuser") {
+		}, true); !strings.Contains(reason, "superuser") {
 		t.Fatalf("superuser verdict = %q", reason)
 	}
-	if reason := liveSessionBootReason(ctx, new(bun.DB), "nats://fake:4222", fakeLiveSessionVenue); reason != "" {
+	if reason := liveSessionBootReason(ctx, new(bun.DB), "nats://fake:4222", fakeLiveSessionVenue, true); reason != "" {
 		t.Fatalf("qualified venue verdict = %q, want empty", reason)
 	}
 
@@ -774,5 +774,311 @@ func TestLiveSessionTriggerProductionScopeWiring(t *testing.T) {
 	}
 	if _, err := uuid.Parse(strings.TrimPrefix(starter.options[0].ID, prefix)); err != nil {
 		t.Fatalf("workflow id suffix is not the recorded session uuid: %q", starter.options[0].ID)
+	}
+}
+
+// --- TKT-408: explicit dev opt-in boot posture -----------------------------
+// Every fixture below is hermetic: no DSN, NATS, JetStream, Temporal or
+// process-wide env beyond t.Setenv on the dedicated opt-in name. The
+// unqualified venue fake reports the dev bootstrap role (superuser with
+// BYPASSRLS); the boot probes record relay/consumer/fatal invocations on
+// buffered channels so goroutine starts are observed deterministically.
+
+func fakeLiveSessionUnqualifiedVenue(_ context.Context, _ db.RLSVenueQuerier) (db.RLSVenue, error) {
+	return db.RLSVenue{Superuser: true, BypassRLS: true}, nil
+}
+
+type liveSessionBootFatalCall struct {
+	msg    string
+	reason string
+}
+
+type liveSessionBootProbe struct {
+	client   *fakeLiveSessionNATS
+	relay    chan struct{}
+	consumer chan struct{}
+	fatals   chan liveSessionBootFatalCall
+}
+
+func newLiveSessionBootProbe(check func(context.Context, db.RLSVenueQuerier) (db.RLSVenue, error)) (liveSessionTriggerDeps, *liveSessionBootProbe) {
+	probe := &liveSessionBootProbe{
+		client:   &fakeLiveSessionNATS{},
+		relay:    make(chan struct{}, 4),
+		consumer: make(chan struct{}, 4),
+		fatals:   make(chan liveSessionBootFatalCall, 4),
+	}
+	deps := liveSessionTriggerDeps{
+		rlsCheck: check,
+		fatal: func(msg string, fields ...zap.Field) {
+			call := liveSessionBootFatalCall{msg: msg}
+			for _, field := range fields {
+				if field.Key == "reason" {
+					call.reason = field.String
+				}
+			}
+			probe.fatals <- call
+		},
+		jsFactory:    func(relay.NATSClient) (nats.JetStreamContext, error) { return nil, nil },
+		ensureStream: func(nats.JetStreamContext, *nats.StreamConfig) error { return nil },
+		runRelay: func(context.Context, relay.NATSClient, liveSessionTriggerDeps) {
+			probe.relay <- struct{}{}
+		},
+		runConsumer: func(ctx context.Context, _ nats.JetStreamContext, _ liveSessionTriggerDeps) error {
+			probe.consumer <- struct{}{}
+			<-ctx.Done()
+			return nil
+		},
+	}
+	return deps, probe
+}
+
+func awaitLiveSessionBootStart(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(time.Second):
+		t.Fatalf("%s did not start", what)
+	}
+}
+
+func awaitLiveSessionBootFatal(t *testing.T, ch <-chan liveSessionBootFatalCall) liveSessionBootFatalCall {
+	t.Helper()
+	select {
+	case call := <-ch:
+		return call
+	case <-time.After(time.Second):
+		t.Fatal("fatal hook was not invoked")
+		return liveSessionBootFatalCall{}
+	}
+}
+
+func TestLiveSessionBootReasonDevAllowsUnqualifiedVenue(t *testing.T) {
+	// TKT-408 close disposition: superseded by AC11. The shipped dev
+	// relaxation is flag-gated, so the opt-in is part of this fixture.
+	t.Setenv(config.CSPRNG_LIVE_SESSION_RELAXED_VENUE, "1")
+	reason := liveSessionBootReason(context.Background(), new(bun.DB), "nats://fake:4222",
+		fakeLiveSessionUnqualifiedVenue, false)
+	if reason != "" {
+		t.Fatalf("dev relaxed-venue reason = %q, want empty", reason)
+	}
+}
+
+func TestLiveSessionBootReasonProdRefusesUnqualifiedVenue(t *testing.T) {
+	reason := liveSessionBootReason(context.Background(), new(bun.DB), "nats://fake:4222",
+		fakeLiveSessionUnqualifiedVenue, true)
+	if reason == "" {
+		t.Fatal("production accepted an unqualified venue")
+	}
+}
+
+func TestLiveSessionBootReasonNilDBRefusesInBothModes(t *testing.T) {
+	checks := 0
+	check := func(context.Context, db.RLSVenueQuerier) (db.RLSVenue, error) {
+		checks++
+		return db.RLSVenue{Superuser: true, BypassRLS: true}, nil
+	}
+	for _, production := range []bool{false, true} {
+		if reason := liveSessionBootReason(context.Background(), nil, "nats://fake:4222", check, production); reason == "" {
+			t.Fatalf("nil DB accepted with production=%v", production)
+		}
+	}
+	if checks != 0 {
+		t.Fatalf("venue checker called %d time(s) with a nil DB", checks)
+	}
+}
+
+func TestLiveSessionBootReasonEmptyNATSRefusesInBothModes(t *testing.T) {
+	checks := 0
+	check := func(context.Context, db.RLSVenueQuerier) (db.RLSVenue, error) {
+		checks++
+		return db.RLSVenue{Superuser: true, BypassRLS: true}, nil
+	}
+	for _, production := range []bool{false, true} {
+		if reason := liveSessionBootReason(context.Background(), new(bun.DB), " \t ", check, production); reason == "" {
+			t.Fatalf("blank NATS URL accepted with production=%v", production)
+		}
+	}
+	if checks != 0 {
+		t.Fatalf("venue checker called %d time(s) with a blank NATS URL", checks)
+	}
+}
+
+func TestLiveSessionTriggerDevStartsRelayConsumerWithUnqualifiedVenue(t *testing.T) {
+	defer withLiveSessionLogger(t)()
+	// TKT-408 close disposition: superseded by AC12; the dev start
+	// outcome is reached only with the explicit opt-in.
+	t.Setenv(config.CSPRNG_LIVE_SESSION_RELAXED_VENUE, "1")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	deps, probe := newLiveSessionBootProbe(fakeLiveSessionUnqualifiedVenue)
+	cfg := &config.Config{Env: "dev", NATSURL: "nats://fake:4222", DatabaseURL: "postgres://fake/db"}
+	stop := startLiveSessionTrigger(ctx, cfg, new(bun.DB), nil, probe.client, deps)
+	if stop == nil {
+		t.Fatal("dev relaxed boot returned a nil stop func")
+	}
+	defer stop()
+	awaitLiveSessionBootStart(t, probe.relay, "relay")
+	awaitLiveSessionBootStart(t, probe.consumer, "consumer")
+	select {
+	case call := <-probe.fatals:
+		t.Fatalf("dev relaxed boot took the fatal path: %+v", call)
+	default:
+	}
+}
+
+func TestLiveSessionTriggerProdRefusesUnqualifiedVenue(t *testing.T) {
+	defer withLiveSessionLogger(t)()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	deps, probe := newLiveSessionBootProbe(fakeLiveSessionUnqualifiedVenue)
+	cfg := &config.Config{Env: "prod", NATSURL: "nats://fake:4222", DatabaseURL: "postgres://fake/db"}
+	stop := startLiveSessionTrigger(ctx, cfg, new(bun.DB), nil, probe.client, deps)
+	if stop == nil {
+		t.Fatal("production refusal returned a nil stop func")
+	}
+	call := awaitLiveSessionBootFatal(t, probe.fatals)
+	if call.msg != "server: live.session boot refused" || call.reason == "" {
+		t.Fatalf("production fatal = %+v, want refusal with a reason", call)
+	}
+	select {
+	case <-probe.relay:
+		t.Fatal("refused production boot started a relay")
+	default:
+	}
+	select {
+	case <-probe.consumer:
+		t.Fatal("refused production boot started a consumer")
+	default:
+	}
+	if probe.client.closes != 0 {
+		t.Fatalf("refused boot closed the NATS client %d time(s)", probe.client.closes)
+	}
+}
+
+func TestLiveSessionBootReasonRelaxedVenueFlagInDev(t *testing.T) {
+	t.Setenv(config.CSPRNG_LIVE_SESSION_RELAXED_VENUE, "1")
+	reason := liveSessionBootReason(context.Background(), new(bun.DB), "nats://fake:4222",
+		fakeLiveSessionUnqualifiedVenue, false)
+	if reason != "" {
+		t.Fatalf("dev flag-on reason = %q, want empty", reason)
+	}
+}
+
+func TestLiveSessionBootReasonRelaxedVenueFlagRefusedInProd(t *testing.T) {
+	t.Setenv(config.CSPRNG_LIVE_SESSION_RELAXED_VENUE, "1")
+	reason := liveSessionBootReason(context.Background(), new(bun.DB), "nats://fake:4222",
+		fakeLiveSessionUnqualifiedVenue, true)
+	if reason == "" {
+		t.Fatal("production accepted the relaxed-venue flag")
+	}
+}
+
+func TestLiveSessionBootReasonFlagAbsentKeepsStrictVenue(t *testing.T) {
+	reason := liveSessionBootReason(context.Background(), new(bun.DB), "nats://fake:4222",
+		fakeLiveSessionUnqualifiedVenue, false)
+	if reason == "" {
+		t.Fatal("flag-absent dev accepted an unqualified venue")
+	}
+}
+
+func TestLiveSessionTriggerRelaxedFlagProdRefusesBoot(t *testing.T) {
+	logs, restore := captureLiveSessionLogs(t)
+	defer restore()
+	t.Setenv(config.CSPRNG_LIVE_SESSION_RELAXED_VENUE, "1")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	deps, probe := newLiveSessionBootProbe(fakeLiveSessionUnqualifiedVenue)
+	cfg := &config.Config{Env: "prod", NATSURL: "nats://fake:4222", DatabaseURL: "postgres://fake/db"}
+	stop := startLiveSessionTrigger(ctx, cfg, new(bun.DB), nil, probe.client, deps)
+	if stop == nil {
+		t.Fatal("flag-on production refusal returned a nil stop func")
+	}
+	call := awaitLiveSessionBootFatal(t, probe.fatals)
+	if call.msg != "server: live.session boot refused" || call.reason == "" {
+		t.Fatalf("flag-on production fatal = %+v, want refusal with a reason", call)
+	}
+	for _, entry := range logs.All() {
+		if entry.Message == "server: live.session relay/consumer skipped" {
+			t.Fatal("flag-on production took warn-and-skip instead of FATAL")
+		}
+	}
+	select {
+	case <-probe.relay:
+		t.Fatal("flag-on production refusal started a relay")
+	default:
+	}
+	select {
+	case <-probe.consumer:
+		t.Fatal("flag-on production refusal started a consumer")
+	default:
+	}
+}
+
+func TestLiveSessionBootReasonRelaxedVenueFlagInDevStartAllowed(t *testing.T) {
+	t.Setenv(config.CSPRNG_LIVE_SESSION_RELAXED_VENUE, "1")
+	reason := liveSessionBootReason(context.Background(), new(bun.DB), "nats://fake:4222",
+		fakeLiveSessionUnqualifiedVenue, false)
+	if reason != "" {
+		t.Fatalf("dev flag-on reason = %q, want empty (start allowed)", reason)
+	}
+}
+
+func TestLiveSessionTriggerRelaxedFlagInDevStartsRelayConsumer(t *testing.T) {
+	defer withLiveSessionLogger(t)()
+	t.Setenv(config.CSPRNG_LIVE_SESSION_RELAXED_VENUE, "1")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	deps, probe := newLiveSessionBootProbe(fakeLiveSessionUnqualifiedVenue)
+	cfg := &config.Config{Env: "dev", NATSURL: "nats://fake:4222", DatabaseURL: "postgres://fake/db"}
+	stop := startLiveSessionTrigger(ctx, cfg, new(bun.DB), nil, probe.client, deps)
+	if stop == nil {
+		t.Fatal("dev flag-on boot returned a nil stop func")
+	}
+	defer stop()
+	awaitLiveSessionBootStart(t, probe.relay, "relay")
+	awaitLiveSessionBootStart(t, probe.consumer, "consumer")
+	select {
+	case call := <-probe.fatals:
+		t.Fatalf("dev flag-on boot took the fatal path: %+v", call)
+	default:
+	}
+	// Each seam starts exactly once: no second invocation is queued.
+	select {
+	case <-probe.relay:
+		t.Fatal("relay started more than once")
+	default:
+	}
+	select {
+	case <-probe.consumer:
+		t.Fatal("consumer started more than once")
+	default:
+	}
+}
+
+func TestLiveSessionBootReasonProdFlagOneReasonRefused(t *testing.T) {
+	t.Setenv(config.CSPRNG_LIVE_SESSION_RELAXED_VENUE, "1")
+	checks := 0
+	check := func(context.Context, db.RLSVenueQuerier) (db.RLSVenue, error) {
+		checks++
+		return db.RLSVenue{Superuser: true, BypassRLS: true}, nil
+	}
+	// The reason function has no fatal seam: it returns the class-only
+	// refusal; the unchanged refuse closure turns it FATAL downstream.
+	reason := liveSessionBootReason(context.Background(), new(bun.DB), "nats://fake:4222", check, true)
+	if reason == "" {
+		t.Fatal("production flag-on reason was empty (flag relaxed the venue block)")
+	}
+	if checks != 0 {
+		t.Fatalf("production flag-on measured the venue %d time(s)", checks)
+	}
+}
+
+func TestLiveSessionBootReasonFlagAbsentKeepsStrictVenueCited(t *testing.T) {
+	// No t.Setenv: the flag stays at its empty default and the strict
+	// db.CheckRLSVenue verdict applies in dev.
+	reason := liveSessionBootReason(context.Background(), new(bun.DB), "nats://fake:4222",
+		fakeLiveSessionUnqualifiedVenue, false)
+	if reason == "" {
+		t.Fatal("flag-absent dev accepted an unqualified venue (cited bar)")
 	}
 }

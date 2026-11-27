@@ -890,12 +890,26 @@ func runLiveSessionConsumer(ctx context.Context, js nats.JetStreamContext, deps 
 // string means the lane may start; production treats a non-empty verdict
 // as a boot refusal and every other venue warn-and-skips. The reason is a
 // CLASS, never a role name, id, token or other identifier.
-func liveSessionBootReason(ctx context.Context, publicDB *bun.DB, natsURL string, check func(context.Context, db.RLSVenueQuerier) (db.RLSVenue, error)) string {
+// The dev-only opt-in CSPRNG_LIVE_SESSION_RELAXED_VENUE=1 skips only the
+// venue measurement in non-production venues; in production the same
+// flag yields a refusal reason that the unchanged boot closure turns
+// FATAL (TKT-408).
+func liveSessionBootReason(ctx context.Context, publicDB *bun.DB, natsURL string, check func(context.Context, db.RLSVenueQuerier) (db.RLSVenue, error), production bool) string {
 	if publicDB == nil {
 		return "no database handle"
 	}
 	if strings.TrimSpace(natsURL) == "" {
 		return "no NATS URL configured"
+	}
+	// The flag is read through the config seam only (default empty), and
+	// only the exact value "1" is an opt-in. Universal guards above run
+	// first in every venue, regardless of this value.
+	relaxedVenue := config.GetEnv(config.CSPRNG_LIVE_SESSION_RELAXED_VENUE, "") == "1"
+	if relaxedVenue {
+		if production {
+			return "relaxed venue opt-in refused in production"
+		}
+		return ""
 	}
 	if check == nil {
 		check = db.CheckRLSVenue
@@ -956,7 +970,7 @@ func startLiveSessionTrigger(ctx context.Context, cfg *config.Config, publicDB *
 		return noop
 	}
 
-	if reason := liveSessionBootReason(ctx, publicDB, natsURL, deps.rlsCheck); reason != "" {
+	if reason := liveSessionBootReason(ctx, publicDB, natsURL, deps.rlsCheck, production); reason != "" {
 		return refuse(reason)
 	}
 	if client == nil {
