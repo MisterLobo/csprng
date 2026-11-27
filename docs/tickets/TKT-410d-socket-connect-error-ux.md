@@ -288,6 +288,64 @@ AC1/AC2/AC3/AC4/AC5/AC6 each ran with `--runInBand --skip-nx-cache`, `FORCE_COLO
 - No live venue used: every bar is hermetic (fake socket + Jest fake timers); no Signal server, env, credentials, port-forward or Tilt resource.
 - `// prettier-ignore` guards above `COPY_CONNECT_REFUSED` on both pages protect the pinned single-line literal that AC10 greps verbatim — the literal must not be reflowed.
 
+**Frontend-testing gate evidence (frontend-testing, 2026-11-28, by addition — every line above stays byte-identical; no code changed, no AC or Status edit by this gate).** Run from the repo root at HEAD `3dfc9f357cf5d1738eee1bbb6f707177591938c6` (implementer evidence commit `3dfc9f357`, landing commit `1a6381eb410cbf1534848d08ee3d08e288d860eb`).
+
+Full named suites (verbatim commands, both streams captured):
+
+```
+FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-connect-error.spec.tsx'
+  -> exit 0; Test Suites: 1 passed, 1 total; Tests: 4 passed, 4 total; Snapshots: 0 total;
+     markers AC410D_SESSION_REJECT_OK, AC410D_SESSION_NO_CAPS_EMIT_OK, AC410D_COPY_DISTINCT_OK, AC410D_NO_SECRET_LEAK_OK each exactly once (four-space-indented); zero uppercase FAIL lines.
+FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='conference/room-connect-error.spec.tsx'
+  -> exit 0; Test Suites: 1 passed, 1 total; Tests: 2 passed, 2 total; Snapshots: 0 total;
+     markers AC410D_CONFERENCE_REJECT_OK and AC410D_CONFERENCE_NO_CAPS_EMIT_OK each exactly once; zero uppercase FAIL lines.
+```
+
+Each of the six fixture cases was run individually through its anchored ticket `--testNamePattern` bar (AC1–AC6 below); every one exited 0 with output `OK` and its single four-space marker. All 10 AC bars were executed verbatim, each in its own subshell, with these results:
+
+```
+AC1  out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-connect-error.spec.tsx' --testNamePattern='^unauthorized connect error rejects join before the caps timeout$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
+     printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC410D_SESSION_REJECT_OK')" = 1 && echo OK
+     -> exit 0, output OK
+AC2  out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='conference/room-connect-error.spec.tsx' --testNamePattern='^unauthorized connect error rejects join before the caps timeout$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
+     printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC410D_CONFERENCE_REJECT_OK')" = 1 && echo OK
+     -> exit 0, output OK
+AC3  out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-connect-error.spec.tsx' --testNamePattern='^no router caps emit after a terminal connect error$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
+     printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC410D_SESSION_NO_CAPS_EMIT_OK')" = 1 && echo OK
+     -> exit 0, output OK
+AC4  out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='conference/room-connect-error.spec.tsx' --testNamePattern='^no router caps emit after a terminal connect error$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
+     printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC410D_CONFERENCE_NO_CAPS_EMIT_OK')" = 1 && echo OK
+     -> exit 0, output OK
+AC5  out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-connect-error.spec.tsx' --testNamePattern='^connect error copy is actionable and distinct from the generic failure$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
+     printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC410D_COPY_DISTINCT_OK')" = 1 && echo OK
+     -> exit 0, output OK
+AC6  out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-connect-error.spec.tsx' --testNamePattern='^connect error copy and logs carry no token claim or PII$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
+     printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC410D_NO_SECRET_LEAK_OK')" = 1 && echo OK
+     -> exit 0, output OK
+AC7  test -s apps/web/src/app/api/rtc/join-ticket/route.ts && rg -Fq "Session expired or invalid. Please sign in again." apps/web/src/app/api/rtc/join-ticket/route.ts && echo OK
+     -> exit 0, output OK  (401 envelope byte-identity guard green)
+AC8  test -s 'apps/web/src/app/session/[roomId]/page.tsx' && rg -Fq "This invite link is invalid or expired." 'apps/web/src/app/session/[roomId]/page.tsx' && echo OK
+     -> exit 0, output OK  (TKT-207j pinned invite-copy byte-identity guard green)
+AC9  s='apps/web/src/app/session/[roomId]/page.tsx'; c='apps/web/src/app/conference/[roomId]/page.tsx'; test -f "$s" && test -f "$c" && test "$(sed -n '/^type ErrorKind =/,+12p' "$s" | grep -cF -- "  | 'connect-refused'")" -eq 1 && test "$(sed -n '/^type ErrorKind =/,+12p' "$c" | grep -cF -- "  | 'connect-refused'")" -eq 1 && echo OK
+     -> exit 0, output OK  (bounded per-file ErrorKind source guard green)
+AC10 s='apps/web/src/app/session/[roomId]/page.tsx'; c='apps/web/src/app/conference/[roomId]/page.tsx'; test -f "$s" && test -f "$c" && test "$(grep -cF -- "errorKind === 'connect-refused'" "$s")" -eq 1 && test "$(grep -cF -- "errorKind === 'connect-refused'" "$c")" -eq 1 && sb=$(sed -n "/errorKind === 'connect-refused'/,+8p" "$s") && cb=$(sed -n "/errorKind === 'connect-refused'/,+8p" "$c") && printf '%s\n' "$sb" | grep -Fq -- 'variant="join-failed"' && printf '%s\n' "$sb" | grep -Fq -- 'detail={COPY_CONNECT_REFUSED}' && printf '%s\n' "$cb" | grep -Fq -- 'variant="join-failed"' && printf '%s\n' "$cb" | grep -Fq -- 'detail={COPY_CONNECT_REFUSED}' && grep -Fq -- "const COPY_CONNECT_REFUSED = 'The call server refused this join. Ask the host for a fresh invite and try again.';" "$s" && grep -Fq -- "const COPY_CONNECT_REFUSED = 'The call server refused this join. Ask the host for a fresh invite and try again.';" "$c" && echo OK
+     -> exit 0, output OK  (render-branch + pinned-literal source guard green)
+```
+
+Scoped regression on touched pages/RTC libs — `FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='(src/app/session/|src/app/conference/|src/lib/rtc/)' --skip-nx-cache` → `Test Suites: 3 failed, 26 passed, 29 total`; `Tests: 3 failed, 100 passed, 103 total`. The six ticket fixtures are green inside this run. The three reds are foreign/pre-existing and are disclosed, not fixed:
+
+```
+src/app/session/room.callscreen.spec.tsx    callscreen session room (TKT-207h Slice B) › join wires Device/Transport/E2EE... prints CALLSCREEN_JOIN_WIRED  -> expected "ticket-stub-1", received undefined (stale mock)
+src/app/conference/room.callscreen.spec.tsx conference call screen (TKT-207h Slice C) › join wires Device/Transport/E2EE... prints CALLSCREEN_JOIN_WIRED  -> expected "ticket-stub-conf-1", received undefined (stale mock)
+src/lib/rtc/interim.spec.ts                 AC3 › no rtc source performs an environment lookup (allowlist is empty) -> src/lib/rtc/config.ts:2 process.env.NEXT_PUBLIC_SIGNAL_URL; config.ts is clean at HEAD 3dfc9f357 and not in this ticket's scope
+```
+
+The two callscreen stale-mock failures are the pair disclosed by `frontend-dev` in the implementer evidence above; all three come from files this ticket did not touch and are left untouched. Full web corpus at this dirty shared-tree HEAD (`FORCE_COLOR=0 bunx nx test @csprng/web --skip-nx-cache`) → `Test Suites: 14 failed, 87 passed, 101 total`; `Tests: 20 failed, 833 passed, 853 total` — the wider red set is foreign shared-tree drift, not introduced by TKT-410d. A foreign uncommitted `apps/web/src/lib/rtc/media-negotiation.ts` edit (one added `console.log('ack value:', value)` in `awaitJoinAck`) is present in the tree and was left untouched and unstaged.
+
+Coverage (informational only; no numeric floor pinned for web): the two connect-error specs run with `--coverage` → `All files` Statements 27.67% (745/2692), Branches 12.6% (211/1674), Functions 16.45% (91/553), Lines 30.25% (720/2380), from `coverage/apps/web/index.html`.
+
+Gates re-run at this HEAD (all read-only): `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1`, `VERDICT: PASS`; `node scripts/gate-done-ac-ticked.mjs` → exit 0 PASS; `node scripts/gate-audit-placeholder.mjs` → exit 0 PASS; `node scripts/gate-ticket-uniqueness.mjs` → exit 0 PASS (702 ticket files, 402 unique numeric IDs, 0 duplicates); `node scripts/gate-ticket-index-order.mjs` → exit 0 PASS (`VIOLATIONS=0`). AC census at gate: 10 ticked, 0 unticked; Status remains `open`; no code changed by this gate.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -298,6 +356,7 @@ AC1/AC2/AC3/AC4/AC5/AC6 each ran with `--runInBand --skip-nx-cache`, `FORCE_COLO
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <frontend-lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, Status → done> |
 | 2026-11-28 | frontend-dev | Implementation commit `1a6381eb410cbf1534848d08ee3d08e288d860eb` — `fix(web): surface socket connect_error immediately and abort caps request` | Implementation — connect_error UX; four files (2 pages + 2 new specs), footer `Refs: TKT-410d`; all 10 AC bars re-run exit 0 / OK; tsc, eslint, prettier, doc-integrity, uniqueness and index-order clean. Implementer evidence only — no QA verdict. |
+| 2026-11-28 | frontend-testing | Testing gate — web suites and all 10 AC bars | Both full named specs green (session 4/4, conference 2/2, all six markers, zero FAIL, exit 0); all AC1–AC10 bars verbatim exit 0 / OK (AC7/AC8 byte-identity, AC9/AC10 source guards green); scoped regression 26/29 suites green with three disclosed foreign reds (2 callscreen stale-mock, 1 pre-existing interim env-lookup); coverage informational only at `coverage/apps/web/index.html`; doc-integrity REGRESSION=0, done-ac-ticked / audit-placeholder / uniqueness / index-order PASS (exit 0). No code changed; Status stays `open`; AC census 10/10. Evidence in `## Verification`. |
 
 ## Files touched (TKT-410d)
 
