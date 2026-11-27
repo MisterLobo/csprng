@@ -1,5 +1,5 @@
 //! TKT-207ah — hermetic presence bridge bars. No live NATS, Postgres or
-//! Temporal venue: the publisher is an in-memory recorder behind the
+//! workflow-server venue: the publisher is an in-memory recorder behind the
 //! `PresencePublisher` port, and join/leave are driven through the real
 //! endpoint handlers with an in-process SFU.
 //!

@@ -102,13 +102,13 @@ pub trait RoomLifecyclePort: Send + Sync + std::fmt::Debug {
 //
 // The lifecycle trigger carrier is a narrow fact: one opaque participant id,
 // the tenant scope, the booking/room id and a join/leave kind. It has no
-// workflow id, no Temporal dependency and no PII. The port is the seam
+// workflow id, no workflow-SDK dependency and no PII. The port is the seam
 // between the in-memory recorder (dev/test) and the real JetStream context
 // (production); no `Option` is used — a state without a publisher cannot be
 // constructed, so an absent publisher cannot silently disable the bridge.
 
 /// The two closed presence kinds. These are JetStream carrier kinds, NOT
-/// Temporal signal names: Core maps them onto its own closed signal set.
+/// workflow signal names: Core maps them onto its own closed signal set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PresenceKind {
     Join,
@@ -205,7 +205,7 @@ impl std::error::Error for PresencePublishError {}
 /// The presence port beside [`RoomLifecyclePort`]. Implementations record
 /// the carrier in memory (dev/test) or publish it on the existing JetStream
 /// context (production); Signal never learns a workflow id or calls
-/// Temporal (ADR-052 D7/D10).
+/// workflow SDK (ADR-052 D7/D10).
 #[async_trait::async_trait]
 pub trait PresencePublisher: Send + Sync + std::fmt::Debug {
     async fn publish(
