@@ -331,6 +331,74 @@ DISCLOSED, NOT FIXED (out of scope for this ticket):
   - `## Files touched` still lists the two cut-time doc paths; fill at close by the closer.
 ```
 
+frontend-testing gate evidence (frontend-testing, 2026-11-27, repo root, HEAD `5cf294acec42b290dad9ae39f0abe69638ced469`; every bar run verbatim via `bash -c`, exits exact):
+
+```
+FULL SPEC — verbatim:
+  FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/real-media-negotiation.spec.tsx' --runInBand --skip-nx-cache
+  → exit 0; Test Suites: 1 passed, 1 total; Tests: 10 passed, 10 total; zero uppercase FAIL.
+  Ten literal markers each exactly once at four-space indentation
+  (`grep -cFx -- '    <MARKER>'` = 1 for every one):
+    AC1_MEDIA_DEVICE_LOADED_OK       AC6_MEDIA_PRODUCE_OK
+    AC2_MEDIA_SEND_TRANSPORT_OK      AC7_MEDIA_CONSUME_OK
+    AC3_MEDIA_RECV_TRANSPORT_OK      AC8_MEDIA_OFFER_OK
+    AC4_MEDIA_CONNECT_PRODUCER_OK    AC9_MEDIA_ANSWER_OK
+    AC5_MEDIA_CONNECT_CONSUMER_OK    AC10_MEDIA_ICE_OK
+
+TEN NAMED CASES — verbatim per-marker AC bars with --testNamePattern=<MARKER>:
+  AC1_MEDIA_DEVICE_LOADED_OK … AC10_MEDIA_ICE_OK → exit 0 each, output OK each;
+  each `Test Suites: 1 passed, 1 total`, `Tests: 9 skipped, 1 passed, 10 total`,
+  zero uppercase FAIL, exactly one four-space marker.
+
+ALL 14 OPERATIVE AC BARS — verbatim, exit codes exact:
+  AC1–AC10 → exit 0 + OK each (per-marker evidence above).
+  AC11     → NOT re-run as a tick basis: superseded by AC13 + AC14 per the dated ledger
+             (Decision log PASS-1 fix-set row; AC13 "Supersedes AC11's stub-absence half";
+             AC14 "Supersedes AC11's byte-identity half"; Verification close-out note).
+             Box ticked by supersession only; compound bar byte-identical and not operative.
+  AC12     → node scripts/gate-doc-integrity.mjs --quiet → exit 0 + OK (REGRESSION=0).
+  AC13     → fail-closed absence of `class InlineNativeTransport implements MediaTransportLike`
+             in both pages → exit 0 + OK.
+  AC14     → five security-surface blob hashes vs parent close
+             78ec4f7d42de2b65d9c656a4090932e1b46d8ec5 → exit 0 + OK.
+
+SCOPED REGRESSION — verbatim:
+  FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='(app/session/|app/conference/|lib/rtc/)' --runInBand --skip-nx-cache
+  → exit 1; Test Suites: 3 failed, 24 passed, 27 total; Tests: 3 failed, 94 passed, 97 total.
+  Three failures, all pre-existing and byte-verified unrelated to 8cbed06db (that commit changed
+  only the two pages, media-negotiation.ts and real-media-negotiation.spec.tsx):
+    - session/room.callscreen.spec.tsx    — expected `ticket-stub-1`, received undefined;
+    - conference/room.callscreen.spec.tsx — expected `ticket-stub-conf-1`, received undefined;
+    - lib/rtc/interim.spec.ts             — "no rtc source performs an environment lookup"
+      reports `config.ts: env lookup`; config.ts and interim.spec.ts blobs are identical at
+      8cbed06db^ and 8cbed06db (6a7c7163… and 9e5178f7… respectively).
+  Disclosed, not fixed. This gate ran no source changes and staged no source path.
+
+COVERAGE:
+  The pinned AC commands do not collect coverage. An added `--coverage` run of the named spec
+  exited 0 and regenerated HTML under coverage/apps/web; the touched lib reports
+  media-negotiation.ts at 43.55% statements (71/163), 50.45% branches (56/111),
+  37.77% functions (17/45), 47.01% lines (71/151). No numeric coverage floor is pinned for
+  TKT-410a (the 60% internal/ Go floor does not apply to apps/web), so coverage is
+  informational only, not a pass bar.
+
+STATIC GATES:
+  bunx tsc --noEmit -p apps/web/tsconfig.json → exit 0, no findings.
+  bunx eslint 'apps/web/src/app/session/[roomId]/page.tsx' 'apps/web/src/app/conference/[roomId]/page.tsx' 'apps/web/src/app/session/real-media-negotiation.spec.tsx' 'apps/web/src/lib/rtc/media-negotiation.ts' → exit 0,
+    no findings; only the pre-existing `.eslintignore` deprecation notice from the Nx wrapper.
+
+REQUIRED GATES:
+  node scripts/gate-doc-integrity.mjs --quiet          → exit 0, REGRESSION=0, VERDICT: PASS
+  node scripts/gate-done-ac-ticked.mjs                 → exit 0, REGRESSION=0, VERDICT: PASS
+  node scripts/gate-audit-placeholder.mjs              → exit 0, REGRESSION=0, VERDICT: PASS
+  node scripts/gate-ticket-uniqueness.mjs              → exit 0, 402 unique numeric IDs, 0 duplicates, VERDICT: PASS
+  node scripts/gate-ticket-index-order.mjs --quiet     → exit 0, VIOLATIONS=0, VERDICT: PASS
+
+VERDICT: testing gate PASS on all 14 operative AC bars. Scoped regression is red only on three
+pre-existing failures unrelated to the delivered commit. No grade is filed by this lane and no
+Status change is made: the code-review grade and close verdict remain with frontend-lead.
+```
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -341,6 +409,7 @@ DISCLOSED, NOT FIXED (out of scope for this ticket):
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <frontend-lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, Status → done> |
 | 2026-11-27 | frontend-dev | Implementation — device-driven real media negotiation (`8cbed06db73755f74152b932ae8f4d588f02e076`, `feat(web): drive real device media transports from join ack`) | `Refs: TKT-410a`; 14/14 ACs ticked with recorded provenance (AC11 by supersession on AC13/AC14); implementer row only — no grade filed by this lane; QA-stage review and close verdict remain with the lead |
+| 2026-11-27 | frontend-testing | Testing gate — scoped web suite and all 14 AC bars | PASS — full spec exit 0 (1/1 suite, 10/10 tests, ten literal markers each once, zero FAIL); ten named per-marker bars exit 0 + OK; AC1–AC10, AC12, AC13, AC14 exit 0 + OK; AC11 ticked by supersession on AC13/AC14 and its compound bar not re-run as a tick basis; scoped regression exit 1 on three pre-existing failures (two `room.callscreen.spec.tsx` plus `lib/rtc/interim.spec.ts`), byte-verified unrelated to `8cbed06db`, disclosed and not fixed; tsc and scoped eslint exit 0; doc-integrity, done-ac-ticked, audit-placeholder, uniqueness and index-order gates all PASS; coverage informational (no floor pinned); no grade filed and Status unchanged (`open`). Evidence above in `## Verification`; `Refs: TKT-410a`. |
 
 ## Files touched (TKT-410a)
 
