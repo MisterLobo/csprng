@@ -395,7 +395,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-207z](TKT-207z-live-session-workflow.md) | Temporal LiveSessionWorkflow — session lifecycle as the sessions-table writer | feature | backend, workflow, booking | done | P3 |
 | [TKT-207aa](TKT-207aa-tenant-session-outbox-carrier.md) | Tenant booking-confirmed outbox carrier — same-transaction emit keyed by `booking_id` | feature | database, backend, booking | done | P3 |
 | [TKT-207ab](TKT-207ab-live-session-trigger-consumer.md) | Live-session trigger relay/consumer — tenant context, durable job, one `session_id`, workflow start | feature | backend, security, booking | done | P3 |
-| [TKT-207ac](TKT-207ac-booking-session-reconciliation.md) | Booking session reconciliation — cancel ends, reschedule re-arms, no stale money write | feature | backend, booking | open | P3 |
+| [TKT-207ac](TKT-207ac-booking-session-reconciliation.md) | Booking session reconciliation — cancel ends, reschedule re-arms, no stale money write | feature | backend, booking | done | P3 |
 | [TKT-207ad](TKT-207ad-join-only-near-slot-ui.md) | Join-only near-slot UI on the booking detail page — UX gate from already-fetched slot times | feature | frontend, booking | draft | P3 |
 | [TKT-207ae](TKT-207ae-migration-policy-carrier-truth.md) | Migration-policy carrier truth — replace nonexistent `migrate diff` with the landed render-and-transcribe + parity gate | docs | docs, devops, process | done | P6 |
 | [TKT-207af](TKT-207af-signal-room-presence-event.md) | Signal room presence event — display-only `room:state` with closed `{room_id, peer_count}` emitted from join/leave/disconnect via the real peer count | feature | backend, security, booking | draft | P2 |
