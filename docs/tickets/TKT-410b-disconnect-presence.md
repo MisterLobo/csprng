@@ -111,38 +111,38 @@ The responsible agent must record every material decision here WITH its reasonin
 
 ## Acceptance criteria
 
-- [ ] **AC1 — A real abrupt disconnect publishes exactly one leave carrier (R1).** Pass bar:
+- [x] **AC1 — A real abrupt disconnect publishes exactly one leave carrier (R1).** Pass bar:
   ```
   out=$(cd apps/signal && cargo test -p signal --test rtc_disconnect_presence abrupt_disconnect_publishes_exactly_one_session_left -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'DISCONNECT_PRESENCE_PUBLISHED_ONCE=1' && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC2 — A refused or no-op disposal publishes no carrier (R2).** Pass bar:
+- [x] **AC2 — A refused or no-op disposal publishes no carrier (R2).** Pass bar:
   ```
   out=$(cd apps/signal && cargo test -p signal --test rtc_disconnect_presence refused_disposal_publishes_no_presence -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'DISCONNECT_PRESENCE_PUBLISH_COUNT=0' && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC3 — The disconnect carrier is the closed four-field shape (R4).** Pass bar:
+- [x] **AC3 — The disconnect carrier is the closed four-field shape (R4).** Pass bar:
   ```
   out=$(cd apps/signal && cargo test -p signal --test rtc_disconnect_presence disconnect_presence_carrier_is_closed_four_field -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'PRESENCE_CARRIER_CLOSED=1' && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC4 — Core arms grace from the disconnect carrier (R3).** Pass bar:
+- [x] **AC4 — Core arms grace from the disconnect carrier (R3).** Pass bar:
   ```
   out=$(cd apps/core && go test ./internal/server -run '^TestDisconnectPresenceArmsGrace$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestDisconnectPresenceArmsGrace' && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC5 — A rejoin after that carrier cancels grace (R3).** Pass bar:
+- [x] **AC5 — A rejoin after that carrier cancels grace (R3).** Pass bar:
   ```
   out=$(cd apps/core && go test ./internal/server -run '^TestRejoinPresenceCancelsGrace$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestRejoinPresenceCancelsGrace' && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC6 — The browser-visible 401 envelope copy is byte-identical (R5).** Pass bar: `test -s apps/web/src/app/api/rtc/join-ticket/route.ts && rg -Fq "Session expired or invalid. Please sign in again." apps/web/src/app/api/rtc/join-ticket/route.ts && echo OK` → exit 0, output `OK`.
-- [ ] **AC7 — Core's unauthenticated denial string is byte-identical (R5).** Pass bar: `test -s apps/core/internal/server/auth_grpc.go && rg -Fq 'status.Error(codes.Unauthenticated, "invalid or expired token")' apps/core/internal/server/auth_grpc.go && echo OK` → exit 0, output `OK`.
+- [x] **AC6 — The browser-visible 401 envelope copy is byte-identical (R5).** Pass bar: `test -s apps/web/src/app/api/rtc/join-ticket/route.ts && rg -Fq "Session expired or invalid. Please sign in again." apps/web/src/app/api/rtc/join-ticket/route.ts && echo OK` → exit 0, output `OK`.
+- [x] **AC7 — Core's unauthenticated denial string is byte-identical (R5).** Pass bar: `test -s apps/core/internal/server/auth_grpc.go && rg -Fq 'status.Error(codes.Unauthenticated, "invalid or expired token")' apps/core/internal/server/auth_grpc.go && echo OK` → exit 0, output `OK`.
 
 ## Verification
 
@@ -158,6 +158,60 @@ The two named fixture files are absent at cut by design, so AC1–AC5 are necess
 
 > **Verification note — Pass-1 disclosure (2026-11-27, by addition).** The cut-time `scope-clarity --staged --quiet REGRESSION=0` evidence is VACUOUS at current HEAD: re-running `node scripts/gate-ticket-scope-clarity.mjs --staged --quiet` with zero staged ticket files reports `0 ticket file(s) scanned ... TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=0 ... VERDICT: PASS`, so it asserts nothing about TKT-410b. Full-corpus read `node scripts/gate-ticket-scope-clarity.mjs --quiet` at current HEAD `0a0ae98d2...` scanned 701 ticket files (353 gated) with `TOTALS REGRESSION=1 HISTORICAL-DISCLOSED=366`; the single REGRESSION is `[F4] docs/tickets/TKT-353-readonly-preconfigured-fields.md — missing implementation-details section`, a FOREIGN ticket and not TKT-410b. TKT-135, named in the pre-flight instruction, appears only in the HISTORICAL-DISCLOSED set (pre-rule violation, reported, never rewritten), not as a REGRESSION. All full-corpus findings belong to other lanes' files; none is repaired here. With this ticket's own path staged, `node scripts/gate-ticket-scope-clarity.mjs --staged --quiet` becomes the non-vacuous, ticket-scoped check.
 
+### Implementer verification evidence (2026-11-27, by addition)
+
+Re-run independently by `backend-dev` at HEAD `8274a9d69a648741ccccba158a7c9eafe73dea5f`, with every AC bar executed on its own terms (not merely transcribed from the implementer's report). All bars are hermetic: no NATS, DB, DSN, port, credential, or live venue. No prior decision row or prior Audit row was edited; `Status` stays `open`.
+
+| Row | Scope | Command / check | Exit | Evidence |
+| --- | ----- | --------------- | ---- | -------- |
+| V1 | Landing slice | `git show --stat 8274a9d69a648741ccccba158a7c9eafe73dea5f` | 0 | Exactly 3 files: `M apps/signal/src/rtc/signaling/endpoint.rs` (38 added, 1 removed); `A apps/signal/tests/rtc_disconnect_presence.rs` (160 lines); `A apps/core/internal/server/presence_grace_contract_test.go` (173 lines). Footer carries `Refs: TKT-410b` plus `Gate-Override: cross-cutting Signal emit and Core fixture; one logical change` — DISCLOSURE: the single logical change spans Signal + Core, so the atomic-commit single-scope-root gate was explicitly waived in the commit footer; no push. |
+| V2 | AC1 | `cargo test -p signal --test rtc_disconnect_presence abrupt_disconnect_publishes_exactly_one_session_left -- --nocapture` (from `apps/signal`) | 0 | Marker `DISCONNECT_PRESENCE_PUBLISHED_ONCE=1`; `test result: ok. 1 passed`. |
+| V3 | AC2 | `cargo test -p signal --test rtc_disconnect_presence refused_disposal_publishes_no_presence -- --nocapture` | 0 | Marker `DISCONNECT_PRESENCE_PUBLISH_COUNT=0`; `test result: ok. 1 passed`. |
+| V4 | AC3 | `cargo test -p signal --test rtc_disconnect_presence disconnect_presence_carrier_is_closed_four_field -- --nocapture` | 0 | Marker `PRESENCE_CARRIER_CLOSED=1`; `test result: ok. 1 passed`. |
+| V5 | AC4 | `go test ./internal/server -run '^TestDisconnectPresenceArmsGrace$' -count=1 -v` (from `apps/core`) | 0 | `--- PASS: TestDisconnectPresenceArmsGrace`. |
+| V6 | AC5 | `go test ./internal/server -run '^TestRejoinPresenceCancelsGrace$' -count=1 -v` | 0 | `--- PASS: TestRejoinPresenceCancelsGrace`. |
+| V7 | AC6 | `test -s apps/web/src/app/api/rtc/join-ticket/route.ts && rg -Fq "Session expired or invalid. Please sign in again." apps/web/src/app/api/rtc/join-ticket/route.ts && echo OK` | 0 | Source needle `OK`. |
+| V8 | AC7 | `test -s apps/core/internal/server/auth_grpc.go && rg -Fq 'status.Error(codes.Unauthenticated, "invalid or expired token")' apps/core/internal/server/auth_grpc.go && echo OK` | 0 | Source needle `OK`. |
+| V9 | Rust static | `cargo fmt --check -p signal` (from `apps/signal`) | 0 | No diff, no output. |
+| V10 | Rust static | `cargo clippy -p signal --all-targets -- -A clippy::manual_contains` | 0 | Finished, no errors. DISCLOSURE: two pre-existing `clippy::doc_lazy_continuation` warnings in untouched `tests/rtc_presence_bridge.rs:312-313`; the `manual_contains` finding is pre-existing at `src/rtc/signaling/auth.rs:167` (`.iter().any(...)`) and is explicitly ALLOWED for this scoped run — neither is introduced by TKT-410b. |
+| V11 | Rust suite | `cargo test -p signal --test rtc_disconnect_presence -- --nocapture` | 0 | `running 3 tests` → `3 passed; 0 failed`; all three markers printed. |
+| V12 | Go static | `go build ./...` then `go vet ./...` (from `apps/core`) | 0 | Both exit 0, no findings. |
+| V13 | Gates | `node scripts/gate-doc-integrity.mjs --quiet` | 0 | `REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1`, `VERDICT: PASS`. |
+| V14 | Gates | `node scripts/gate-done-ac-ticked.mjs` | 0 | `REGRESSION=0 HISTORICAL-DISCLOSED=59`, `VERDICT: PASS`. |
+| V15 | Gates | `node scripts/gate-audit-placeholder.mjs` | 0 | `REGRESSION=0 HISTORICAL-DISCLOSED=43`, `VERDICT: PASS`. |
+| V16 | Gates | `node scripts/gate-ticket-uniqueness.mjs` | 0 | `702 ticket files, 402 unique numeric IDs, 0 duplicates`, `VERDICT: PASS`. |
+| V17 | Gates | `node scripts/gate-ticket-index-order.mjs` | 0 | `SCANNED=702 SKIPPED=62 VIOLATIONS=0`, `VERDICT: PASS`. |
+
+All seven AC pass bars, verbatim, each re-run at HEAD `8274a9d69...` with exit 0 and output `OK`:
+
+```
+AC1:
+out=$(cd apps/signal && cargo test -p signal --test rtc_disconnect_presence abrupt_disconnect_publishes_exactly_one_session_left -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
+printf '%s\n' "$out" | grep -Fq -- 'DISCONNECT_PRESENCE_PUBLISHED_ONCE=1' && echo OK
+AC2:
+out=$(cd apps/signal && cargo test -p signal --test rtc_disconnect_presence refused_disposal_publishes_no_presence -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
+printf '%s\n' "$out" | grep -Fq -- 'DISCONNECT_PRESENCE_PUBLISH_COUNT=0' && echo OK
+AC3:
+out=$(cd apps/signal && cargo test -p signal --test rtc_disconnect_presence disconnect_presence_carrier_is_closed_four_field -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
+printf '%s\n' "$out" | grep -Fq -- 'PRESENCE_CARRIER_CLOSED=1' && echo OK
+AC4:
+out=$(cd apps/core && go test ./internal/server -run '^TestDisconnectPresenceArmsGrace$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
+printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestDisconnectPresenceArmsGrace' && echo OK
+AC5:
+out=$(cd apps/core && go test ./internal/server -run '^TestRejoinPresenceCancelsGrace$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
+printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestRejoinPresenceCancelsGrace' && echo OK
+AC6: test -s apps/web/src/app/api/rtc/join-ticket/route.ts && rg -Fq "Session expired or invalid. Please sign in again." apps/web/src/app/api/rtc/join-ticket/route.ts && echo OK
+AC7: test -s apps/core/internal/server/auth_grpc.go && rg -Fq 'status.Error(codes.Unauthenticated, "invalid or expired token")' apps/core/internal/server/auth_grpc.go && echo OK
+```
+
+No-double-publish proof (re-run inside AC2): a real `handle_join` + `handle_leave` leaves the recording publisher at count **2** (`assert_eq!(after_leave, 2, "join + leave each publish exactly once")`); the subsequent `dispose_peer` returns `Err(PeerNotInRoom)` and a further `publish_disconnect_presence(...)` leaves the count unchanged (`assert_eq!(publisher.len(), after_leave, "no double publish after a real leave")`). A never-joined peer's refused disposal publishes nothing (`assert!(publisher.is_empty())`).
+
+Helper placement disclosure: `rg -n 'publish_disconnect_presence|PresenceKind::Leave' apps/signal/src/rtc/signaling/endpoint.rs` shows the only call site at `endpoint.rs:759` inside `socket.on_disconnect`, the definition at `:1068`, and its single `.publish(PresenceKind::Leave, tenant_id, room_id, peer_id)` at `:1080`, gated on `disposal.room.is_ok()` via `if disposal.room.is_err() { return; }`. The other leave publish at `:1132` is the pre-existing `handle_leave` call. The helper is NOT invoked from `dispose_peer`, `handle_leave`, or the join path; a publish failure is warned and swallowed with no retry.
+
+Byte-identity disclosure: `git diff-tree --no-commit-id --name-status -r 8274a9d69a648741ccccba158a7c9eafe73dea5f` lists only the three files in V1; `git diff 8274a9d69^ 8274a9d69` confirms `apps/signal/Cargo.toml`, `apps/web/src/app/api/rtc/join-ticket/route.ts`, `apps/core/internal/server/auth_grpc.go`, `apps/core/internal/server/live_session_trigger.go`, and `apps/core/internal/session/workflow.go` are unchanged. Therefore `dispose_peer`, `handle_leave`, the join path, the 401 envelope, join-ticket signing, tenant key, `ServerMessage`, and the closed four-field carrier builder stay byte-identical.
+
+Additional disclosures: (1) the pre-existing `manual_contains` clippy finding at `apps/signal/src/rtc/signaling/auth.rs:167` is allowed for the scoped run, not fixed (foreign bytes, out of scope); (2) no live venue was used — all proof bars are hermetic in-process fixtures; (3) `handle_leave` error paths still emit no `SessionLeft` carrier (unchanged) — only the `on_disconnect` success path adds one.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -167,6 +221,7 @@ The two named fixture files are absent at cut by design, so AC1–AC5 are necess
 | <YYYY-MM-DD> | <backend-lead> | **Code review (QA stage) — grade A or A+** | <per-criterion findings with evidence> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <backend-lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, Status → done> |
+| 2026-11-27 | backend-dev | Implementation — abrupt-disconnect presence publish | Commit `8274a9d69a648741ccccba158a7c9eafe73dea5f` (`fix(signal): publish leave presence on abrupt disconnect`, footer `Refs: TKT-410b` + disclosed `Gate-Override`); AC1–AC7 ticked on independently re-run bars (V2–V8, 7/7 `OK`), Rust fixture 3/3, `cargo fmt --check -p signal` + scoped clippy exit 0, `go build ./...` + `go vet ./...` exit 0, all five gates PASS. Implementation evidence only, no grade: the QA-stage code-review row stays with the team lead. |
 
 ## Files touched (TKT-410b)
 
