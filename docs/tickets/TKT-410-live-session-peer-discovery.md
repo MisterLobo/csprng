@@ -295,7 +295,6 @@ Close-out note (owner `frontend-lead`, file in `## Audit` at close): AC6, AC9 an
 | docs/sessions/2026-11-27.md | 2026-11-27 | 3f7796c7a |
 | docs/sessions/2026-11-27.md | 2026-11-27 | 857fde6f8 |
 | docs/sessions/2026-11-27.md | 2026-11-27 | 7db007e9b |
-| docs/tickets/TKT-410-live-session-peer-discovery.md | 2026-11-27 | PASS-1 fix landing — SHA appended at commit |
 | apps/signal/src/rtc/signaling/endpoint.rs | pending | pending — TKT-410 join/leave reachability and `room:peers` emit points |
 | apps/signal/src/rtc/signaling/auth.rs | pending | pending — alias registry keyed from the verified `PeerIdentity` |
 | apps/signal/src/rtc/signaling/mod.rs | pending | pending — room-scoped state plumbing if the emit seam requires it |
