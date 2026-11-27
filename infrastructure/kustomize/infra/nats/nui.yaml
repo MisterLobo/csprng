@@ -17,7 +17,7 @@ metadata:
     app: nui
 data:
   context.json: |
-    {"url":"nats://nats.csprng.svc.cluster.local:4222","ca":"/nats-ca/ca.crt","cert":"/nats-client/nats-client.crt","key":"/nats-client/nats-client.key"}
+    {"url":"nats://nats.csprng.svc:4222","ca":"/nats-ca/ca.crt","cert":"/nats-client/nats-client.crt","key":"/nats-client/nats-client.key"}
 ---
 apiVersion: apps/v1
 kind: Deployment
