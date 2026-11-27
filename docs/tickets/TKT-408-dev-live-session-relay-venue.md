@@ -136,7 +136,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 Each bar is a single-outcome hermetic `go test` command in `apps/core/internal/server` with a positive guard: exit 0 requires both a successful test run and the exact `--- PASS: <test>` line, so an absent, renamed or skipped fixture cannot pass.
 
-- [ ] **AC1 — Non-prod accepts an unqualified venue (R1).** Named test `TestLiveSessionBootReasonDevAllowsUnqualifiedVenue` in `apps/core/internal/server/live_session_trigger_test.go`: calls `liveSessionBootReason` with `production=false`, a non-nil `new(bun.DB)`, a non-blank NATS URL and a fake checker returning `db.RLSVenue{Superuser: true, BypassRLS: true}`, and asserts the returned reason is `""`. Pass bar:
+- [x] **AC1 — Non-prod accepts an unqualified venue (R1).** Named test `TestLiveSessionBootReasonDevAllowsUnqualifiedVenue` in `apps/core/internal/server/live_session_trigger_test.go`: calls `liveSessionBootReason` with `production=false`, a non-nil `new(bun.DB)`, a non-blank NATS URL and a fake checker returning `db.RLSVenue{Superuser: true, BypassRLS: true}`, and asserts the returned reason is `""`. Pass bar:
 
 ```
 cd apps/core && bash -o pipefail <<'SH'
@@ -146,7 +146,7 @@ SH
 
   → exit 0 (named test passed; a missing or renamed test yields no `--- PASS` line and fails).
 
-- [ ] **AC2 — Production still refuses the same venue (R2).** Named test `TestLiveSessionBootReasonProdRefusesUnqualifiedVenue` in the same file: identical fake and inputs as AC1 with `production=true`, asserting a non-empty refusal reason. Pass bar:
+- [x] **AC2 — Production still refuses the same venue (R2).** Named test `TestLiveSessionBootReasonProdRefusesUnqualifiedVenue` in the same file: identical fake and inputs as AC1 with `production=true`, asserting a non-empty refusal reason. Pass bar:
 
 ```
 cd apps/core && bash -o pipefail <<'SH'
@@ -156,7 +156,7 @@ SH
 
   → exit 0 (named test passed).
 
-- [ ] **AC3 — Nil DB refuses in both modes (R3).** Named test `TestLiveSessionBootReasonNilDBRefusesInBothModes` in the same file: calls the reason function with a nil `*bun.DB` under `production=false` and `production=true`, asserting a non-empty reason in each; no checker invocation is required. Pass bar:
+- [x] **AC3 — Nil DB refuses in both modes (R3).** Named test `TestLiveSessionBootReasonNilDBRefusesInBothModes` in the same file: calls the reason function with a nil `*bun.DB` under `production=false` and `production=true`, asserting a non-empty reason in each; no checker invocation is required. Pass bar:
 
 ```
 cd apps/core && bash -o pipefail <<'SH'
@@ -166,7 +166,7 @@ SH
 
   → exit 0 (named test passed).
 
-- [ ] **AC4 — Empty NATS URL refuses in both modes (R3).** Named test `TestLiveSessionBootReasonEmptyNATSRefusesInBothModes` in the same file: calls the reason function with a non-nil DB, a blank/whitespace NATS URL and both `production` values, asserting a non-empty reason in each; no checker invocation is required. Pass bar:
+- [x] **AC4 — Empty NATS URL refuses in both modes (R3).** Named test `TestLiveSessionBootReasonEmptyNATSRefusesInBothModes` in the same file: calls the reason function with a non-nil DB, a blank/whitespace NATS URL and both `production` values, asserting a non-empty reason in each; no checker invocation is required. Pass bar:
 
 ```
 cd apps/core && bash -o pipefail <<'SH'
@@ -176,7 +176,7 @@ SH
 
   → exit 0 (named test passed).
 
-- [ ] **AC5 — Dev boot reaches relay and consumer on the unqualified venue (R4).** Named test `TestLiveSessionTriggerDevStartsRelayConsumerWithUnqualifiedVenue` in the same file: `cfg.Env` is a non-prod value, `deps.rlsCheck` returns a superuser/BYPASSRLS venue, and injected `jsFactory`/`ensureStream`/`runRelay`/`runConsumer` seams record that execution reaches `deps.runRelay` and `deps.runConsumer` (the start outcome). Pass bar:
+- [x] **AC5 — Dev boot reaches relay and consumer on the unqualified venue (R4).** Named test `TestLiveSessionTriggerDevStartsRelayConsumerWithUnqualifiedVenue` in the same file: `cfg.Env` is a non-prod value, `deps.rlsCheck` returns a superuser/BYPASSRLS venue, and injected `jsFactory`/`ensureStream`/`runRelay`/`runConsumer` seams record that execution reaches `deps.runRelay` and `deps.runConsumer` (the start outcome). Pass bar:
 
 ```
 cd apps/core && bash -o pipefail <<'SH'
@@ -186,7 +186,7 @@ SH
 
   → exit 0 (named test passed). This is the focused hermetic proof in place of a full real-outbox→workflow-chain run.
 
-- [ ] **AC6 — Production boot refuses the unqualified venue (R4).** Named test `TestLiveSessionTriggerProdRefusesUnqualifiedVenue` in the same file: `cfg.Env="prod"`, the same unqualified fake checker, and the `deps.fatal` seam records one fatal refusal while `deps.runRelay`/`deps.runConsumer` are not invoked (the refuse outcome). Pass bar:
+- [x] **AC6 — Production boot refuses the unqualified venue (R4).** Named test `TestLiveSessionTriggerProdRefusesUnqualifiedVenue` in the same file: `cfg.Env="prod"`, the same unqualified fake checker, and the `deps.fatal` seam records one fatal refusal while `deps.runRelay`/`deps.runConsumer` are not invoked (the refuse outcome). Pass bar:
 
 ```
 cd apps/core && bash -o pipefail <<'SH'
@@ -198,7 +198,7 @@ SH
 
 No AC is waived; all six boxes are ticked at close only after their bars ran green.
 
-- [ ] **AC7 — Relaxed-venue flag allows the unqualified venue in dev (added 2026-11-27).** Named test `TestLiveSessionBootReasonRelaxedVenueFlagInDev` in `apps/core/internal/server/live_session_trigger_test.go`: non-prod `cfg.Env`, the flag set to exactly `1` via `t.Setenv` using the new exported config constant for `CSPRNG_LIVE_SESSION_RELAXED_VENUE`, a non-nil `new(bun.DB)`, a non-blank NATS URL and a fake checker returning `db.RLSVenue{Superuser: true, BypassRLS: true}`; assert the returned reason is `""` (start allowed). Pass bar:
+- [x] **AC7 — Relaxed-venue flag allows the unqualified venue in dev (added 2026-11-27).** Named test `TestLiveSessionBootReasonRelaxedVenueFlagInDev` in `apps/core/internal/server/live_session_trigger_test.go`: non-prod `cfg.Env`, the flag set to exactly `1` via `t.Setenv` using the new exported config constant for `CSPRNG_LIVE_SESSION_RELAXED_VENUE`, a non-nil `new(bun.DB)`, a non-blank NATS URL and a fake checker returning `db.RLSVenue{Superuser: true, BypassRLS: true}`; assert the returned reason is `""` (start allowed). Pass bar:
 
 ```
 cd apps/core && bash -o pipefail <<'SH'
@@ -208,7 +208,7 @@ SH
 
   → exit 0 (named test passed; a missing or renamed test yields no `--- PASS` line and fails).
 
-- [ ] **AC8 — Prod + flag=1 returns a non-empty refusal reason (added 2026-11-27).** Named test `TestLiveSessionBootReasonRelaxedVenueFlagRefusedInProd` in the same file: production `cfg.Env` (`prod`), the flag set to `1`, the same unqualified fake venue and inputs; assert the returned reason is non-empty (fail-closed). Pass bar:
+- [x] **AC8 — Prod + flag=1 returns a non-empty refusal reason (added 2026-11-27).** Named test `TestLiveSessionBootReasonRelaxedVenueFlagRefusedInProd` in the same file: production `cfg.Env` (`prod`), the flag set to `1`, the same unqualified fake venue and inputs; assert the returned reason is non-empty (fail-closed). Pass bar:
 
 ```
 cd apps/core && bash -o pipefail <<'SH'
@@ -218,7 +218,7 @@ SH
 
   → exit 0 (named test passed).
 
-- [ ] **AC9 — Flag absent keeps the strict venue gate in dev (added 2026-11-27).** Named test `TestLiveSessionBootReasonFlagAbsentKeepsStrictVenue` in the same file: non-prod `cfg.Env`, the flag unset (empty default), non-nil DB, non-blank NATS and the same unqualified fake checker; assert the returned reason is non-empty (the strict `db.CheckRLSVenue` gate still applies). Pass bar:
+- [x] **AC9 — Flag absent keeps the strict venue gate in dev (added 2026-11-27).** Named test `TestLiveSessionBootReasonFlagAbsentKeepsStrictVenue` in the same file: non-prod `cfg.Env`, the flag unset (empty default), non-nil DB, non-blank NATS and the same unqualified fake checker; assert the returned reason is non-empty (the strict `db.CheckRLSVenue` gate still applies). Pass bar:
 
 ```
 cd apps/core && bash -o pipefail <<'SH'
@@ -228,7 +228,7 @@ SH
 
   → exit 0 (named test passed).
 
-- [ ] **AC10 — Prod + flag=1 takes the FATAL refuse path, not warn-and-skip (added 2026-11-27).** Named test `TestLiveSessionTriggerRelaxedFlagProdRefusesBoot` in the same file: `cfg.Env="prod"`, the flag set to exactly `1` via `t.Setenv` using the new exported config constant for `CSPRNG_LIVE_SESSION_RELAXED_VENUE`, the unqualified fake checker, and an injected `deps.fatal` fake hook; assert the fake fatal hook records one fatal refusal with the production refusal reason (not a warn), and that `deps.runRelay` / `deps.runConsumer` are not invoked. Pass bar:
+- [x] **AC10 — Prod + flag=1 takes the FATAL refuse path, not warn-and-skip (added 2026-11-27).** Named test `TestLiveSessionTriggerRelaxedFlagProdRefusesBoot` in the same file: `cfg.Env="prod"`, the flag set to exactly `1` via `t.Setenv` using the new exported config constant for `CSPRNG_LIVE_SESSION_RELAXED_VENUE`, the unqualified fake checker, and an injected `deps.fatal` fake hook; assert the fake fatal hook records one fatal refusal with the production refusal reason (not a warn), and that `deps.runRelay` / `deps.runConsumer` are not invoked. Pass bar:
 
 ```
 cd apps/core && bash -o pipefail <<'SH'
@@ -239,7 +239,7 @@ SH
   → exit 0 (named test passed). This is the explicit fail-closed/fatal proof: the flag cannot be warn-and-skipped or silently ignored in prod.
 
 AC7–AC10 supplement AC1–AC6 and are additional close bars; AC1–AC6 stay byte-identical and none of the ten boxes is waived — all ten are ticked at close only after their bars ran green.
-- [ ] **AC11 — Dev flag-on reason allows the unqualified venue, R5/R8-cited (new PASS-1 bar; supersedes AC1 and AC7 at close; both stay byte-identical). (R5) (R8)** Named test `TestLiveSessionBootReasonRelaxedVenueFlagInDevStartAllowed` in `apps/core/internal/server/live_session_trigger_test.go`: non-prod `cfg.Env`, `t.Setenv` of the new exported config constant for `CSPRNG_LIVE_SESSION_RELAXED_VENUE` set to exactly `1`, non-nil `new(bun.DB)`, non-blank NATS URL and a fake checker returning `db.RLSVenue{Superuser: true, BypassRLS: true}`; assert the returned reason is `""` (start allowed). Pass bar (single outcome, positive guard):
+- [x] **AC11 — Dev flag-on reason allows the unqualified venue, R5/R8-cited (new PASS-1 bar; supersedes AC1 and AC7 at close; both stay byte-identical). (R5) (R8)** Named test `TestLiveSessionBootReasonRelaxedVenueFlagInDevStartAllowed` in `apps/core/internal/server/live_session_trigger_test.go`: non-prod `cfg.Env`, `t.Setenv` of the new exported config constant for `CSPRNG_LIVE_SESSION_RELAXED_VENUE` set to exactly `1`, non-nil `new(bun.DB)`, non-blank NATS URL and a fake checker returning `db.RLSVenue{Superuser: true, BypassRLS: true}`; assert the returned reason is `""` (start allowed). Pass bar (single outcome, positive guard):
 
 ```
 cd apps/core && out=$(go test ./internal/server -run '^TestLiveSessionBootReasonRelaxedVenueFlagInDevStartAllowed$' -count=1 -v 2>&1) && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestLiveSessionBootReasonRelaxedVenueFlagInDevStartAllowed' && echo OK
@@ -247,7 +247,7 @@ cd apps/core && out=$(go test ./internal/server -run '^TestLiveSessionBootReason
 
   → exit 0 with output `OK` and the exact `--- PASS:` line; a missing, renamed or skipped fixture yields no `--- PASS:` line and exits 1. The longer name deliberately supersedes AC7's prefix name and AC1's flag-blind dev-reason outcome.
 
-- [ ] **AC12 — Dev flag-on boot reaches relay and consumer, R5/R8-cited (new PASS-1 bar; supersedes AC5 at close; AC5 stays byte-identical). (R5) (R8)** Named test `TestLiveSessionTriggerRelaxedFlagInDevStartsRelayConsumer` in the same file: non-prod `cfg.Env`, flag set to exactly `1` via `t.Setenv` with the new exported constant, unqualified fake checker, and injected `jsFactory`/`ensureStream`/`runRelay`/`runConsumer`/`fatal` seams; assert both `runRelay` and `runConsumer` are invoked once and `fatal` is not invoked (the start outcome). Pass bar (single outcome, positive guard):
+- [x] **AC12 — Dev flag-on boot reaches relay and consumer, R5/R8-cited (new PASS-1 bar; supersedes AC5 at close; AC5 stays byte-identical). (R5) (R8)** Named test `TestLiveSessionTriggerRelaxedFlagInDevStartsRelayConsumer` in the same file: non-prod `cfg.Env`, flag set to exactly `1` via `t.Setenv` with the new exported constant, unqualified fake checker, and injected `jsFactory`/`ensureStream`/`runRelay`/`runConsumer`/`fatal` seams; assert both `runRelay` and `runConsumer` are invoked once and `fatal` is not invoked (the start outcome). Pass bar (single outcome, positive guard):
 
 ```
 cd apps/core && out=$(go test ./internal/server -run '^TestLiveSessionTriggerRelaxedFlagInDevStartsRelayConsumer$' -count=1 -v 2>&1) && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestLiveSessionTriggerRelaxedFlagInDevStartsRelayConsumer' && echo OK
@@ -255,7 +255,7 @@ cd apps/core && out=$(go test ./internal/server -run '^TestLiveSessionTriggerRel
 
   → exit 0 with output `OK` and the exact `--- PASS:` line; a missing or renamed fixture fails the guard.
 
-- [ ] **AC13 — Prod + flag=1 returns a non-empty refusal reason before any venue skip, R6/R8-cited (new PASS-1 bar; supersedes AC8 at close; AC8 stays byte-identical). (R6) (R8)** Named test `TestLiveSessionBootReasonProdFlagOneReasonRefused` in the same file: `cfg.Env="prod"`, flag set to `1` via `t.Setenv` with the new exported constant, the same unqualified fake venue, non-nil DB and non-blank NATS; assert the returned reason is non-empty (prod wins: the flag cannot relax or skip the venue block) and that this function itself does not invoke any fatal hook — the unchanged `refuse` closure is what turns the returned reason FATAL. Pass bar (single outcome, positive guard):
+- [x] **AC13 — Prod + flag=1 returns a non-empty refusal reason before any venue skip, R6/R8-cited (new PASS-1 bar; supersedes AC8 at close; AC8 stays byte-identical). (R6) (R8)** Named test `TestLiveSessionBootReasonProdFlagOneReasonRefused` in the same file: `cfg.Env="prod"`, flag set to `1` via `t.Setenv` with the new exported constant, the same unqualified fake venue, non-nil DB and non-blank NATS; assert the returned reason is non-empty (prod wins: the flag cannot relax or skip the venue block) and that this function itself does not invoke any fatal hook — the unchanged `refuse` closure is what turns the returned reason FATAL. Pass bar (single outcome, positive guard):
 
 ```
 cd apps/core && out=$(go test ./internal/server -run '^TestLiveSessionBootReasonProdFlagOneReasonRefused$' -count=1 -v 2>&1) && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestLiveSessionBootReasonProdFlagOneReasonRefused' && echo OK
@@ -263,7 +263,7 @@ cd apps/core && out=$(go test ./internal/server -run '^TestLiveSessionBootReason
 
   → exit 0 with output `OK` and the exact `--- PASS:` line; a missing or renamed fixture fails the guard. This is the reason-return half of AC10's fatal invocation.
 
-- [ ] **AC14 — Flag absent keeps the strict venue gate in dev, R7-cited (new PASS-1 bar; supersedes AC9 at close; AC9 stays byte-identical; distinct longer needle). (R7)** Named test `TestLiveSessionBootReasonFlagAbsentKeepsStrictVenueCited` in the same file: non-prod `cfg.Env`, the flag unset or empty (no `t.Setenv`), non-nil DB, non-blank NATS and the same unqualified fake checker; assert the returned reason is non-empty because strict `db.CheckRLSVenue` still applies. Pass bar (single outcome, positive guard):
+- [x] **AC14 — Flag absent keeps the strict venue gate in dev, R7-cited (new PASS-1 bar; supersedes AC9 at close; AC9 stays byte-identical; distinct longer needle). (R7)** Named test `TestLiveSessionBootReasonFlagAbsentKeepsStrictVenueCited` in the same file: non-prod `cfg.Env`, the flag unset or empty (no `t.Setenv`), non-nil DB, non-blank NATS and the same unqualified fake checker; assert the returned reason is non-empty because strict `db.CheckRLSVenue` still applies. Pass bar (single outcome, positive guard):
 
 ```
 cd apps/core && out=$(go test ./internal/server -run '^TestLiveSessionBootReasonFlagAbsentKeepsStrictVenueCited$' -count=1 -v 2>&1) && printf '%s\n' "$out" && printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestLiveSessionBootReasonFlagAbsentKeepsStrictVenueCited' && echo OK
@@ -326,6 +326,56 @@ All four are absence-of-deliverable REDs, not path or syntax errors; they turn g
 **Count note by addition.** The authoritative close set is AC1–AC14 with the dispositions in the decision log; every earlier "six named cases", "six bars", "6/6", "ten bars" and "ten boxes" line is LANDED HISTORY and stays byte-identical.
 **Timing disclosure by addition (2026-11-27).** The exact pass bars copied from AC11–AC14 were re-executed at the same HEAD during this fix set; each exited 1 with `testing: warning: no tests to run` and no `--- PASS:` line. The `-v` package duration varied between runs (AC11/AC12/AC14 printed `0.014s` and AC13 `0.013s` on the re-run; the earlier probe printed `0.013s`/`0.014s` for different bars). Duration is nondeterministic and is not part of the guard — only the positive `--- PASS:` line and exit code are.
 
+**Implementer close evidence (by addition, 2026-11-27, backend-dev).** All 14 named fixtures were added at code commit `36955830d822cacc7cebd4d7fccc4eba856ba45c`; each pinned AC bar was executed verbatim at that commit and emitted its exact positive guard line:
+
+```
+AC1  --- PASS: TestLiveSessionBootReasonDevAllowsUnqualifiedVenue (0.00s)
+AC2  --- PASS: TestLiveSessionBootReasonProdRefusesUnqualifiedVenue (0.00s)
+AC3  --- PASS: TestLiveSessionBootReasonNilDBRefusesInBothModes (0.00s)
+AC4  --- PASS: TestLiveSessionBootReasonEmptyNATSRefusesInBothModes (0.00s)
+AC5  --- PASS: TestLiveSessionTriggerDevStartsRelayConsumerWithUnqualifiedVenue (0.00s)
+AC6  --- PASS: TestLiveSessionTriggerProdRefusesUnqualifiedVenue (0.00s)
+AC7  --- PASS: TestLiveSessionBootReasonRelaxedVenueFlagInDev (0.00s)
+AC8  --- PASS: TestLiveSessionBootReasonRelaxedVenueFlagRefusedInProd (0.00s)
+AC9  --- PASS: TestLiveSessionBootReasonFlagAbsentKeepsStrictVenue (0.00s)
+AC10 --- PASS: TestLiveSessionTriggerRelaxedFlagProdRefusesBoot (0.00s)
+AC11 --- PASS: TestLiveSessionBootReasonRelaxedVenueFlagInDevStartAllowed (0.00s) + OK, exit 0
+AC12 --- PASS: TestLiveSessionTriggerRelaxedFlagInDevStartsRelayConsumer (0.00s) + OK, exit 0
+AC13 --- PASS: TestLiveSessionBootReasonProdFlagOneReasonRefused (0.00s) + OK, exit 0
+AC14 --- PASS: TestLiveSessionBootReasonFlagAbsentKeepsStrictVenueCited (0.00s) + OK, exit 0
+```
+
+**Bar-construction disclosure (not a test failure).** AC1–AC10's pinned shape `go test … | tee /dev/stderr | grep -q -- '--- PASS: …'` under `bash -o pipefail` exits 141 in this harness even with a green test: `grep -q` closes the pipe on the first match, so `tee` takes SIGPIPE writing the trailing `PASS`/`ok` lines (the tool's redirected fd 2 also makes `/dev/stderr` unopenable on a direct invocation). No AC text was edited by this lane. The same ten `go test` commands were re-run with the identical literal needle applied to captured output; all ten exited 0 with `PASS-line=yes`, overall exit 0:
+
+```
+CORROBORATED TestLiveSessionBootReasonDevAllowsUnqualifiedVenue exit=0 PASS-line=yes
+CORROBORATED TestLiveSessionBootReasonProdRefusesUnqualifiedVenue exit=0 PASS-line=yes
+CORROBORATED TestLiveSessionBootReasonNilDBRefusesInBothModes exit=0 PASS-line=yes
+CORROBORATED TestLiveSessionBootReasonEmptyNATSRefusesInBothModes exit=0 PASS-line=yes
+CORROBORATED TestLiveSessionTriggerDevStartsRelayConsumerWithUnqualifiedVenue exit=0 PASS-line=yes
+CORROBORATED TestLiveSessionTriggerProdRefusesUnqualifiedVenue exit=0 PASS-line=yes
+CORROBORATED TestLiveSessionBootReasonRelaxedVenueFlagInDev exit=0 PASS-line=yes
+CORROBORATED TestLiveSessionBootReasonRelaxedVenueFlagRefusedInProd exit=0 PASS-line=yes
+CORROBORATED TestLiveSessionBootReasonFlagAbsentKeepsStrictVenue exit=0 PASS-line=yes
+CORROBORATED TestLiveSessionTriggerRelaxedFlagProdRefusesBoot exit=0 PASS-line=yes
+corroboration-exit=0
+```
+
+**Scoped toolchain and gates (executed at the code commit):**
+
+```
+cd apps/core && go build ./...                                  → exit 0 (BUILD_OK)
+cd apps/core && go vet ./...                                    → exit 0 (VET_OK)
+cd apps/core && go tool staticcheck -checks SA1019 ./internal/server/... → exit 0, 0 findings
+gofmt -l <the three landing files>                              → no output (clean)
+cd apps/core && go test ./internal/server -run '^TestLiveSession' -count=1 -v → PASS, ok (8 pre-existing + 14 new named cases)
+node scripts/gate-doc-integrity.mjs --quiet                     → REGRESSION=0, VERDICT: PASS (post-edit re-run below)
+node scripts/gate-ticket-uniqueness.mjs                         → 693 files / 399 numeric IDs / 0 duplicates, PASS
+node scripts/gate-ticket-index-order.mjs --quiet                → VIOLATIONS=0, PASS
+```
+
+**Follow-up for backend-testing (not this lane's gate):** `go test ./internal/server -count=1` reports four unrelated failures — `TestComposedSearchDenialWritesOneDenyPathAuditRecord` and `TestComposedSearchWritesAuditRow` need `CSPRNG_RLS_TEST_DATABASE_URL`; `TestNewJourneyServiceSettleTargetsServiceStore` and `TestMintReadsResolvedIDMembershipsDigest` belong to other lanes' uncommitted edits in `internal/server` / `internal/authz`. None calls `liveSessionBootReason` or `startLiveSessionTrigger`; none was touched by this slice.
+
 ## Audit (QA result + close-out, binding on new tickets)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -335,6 +385,7 @@ All four are absence-of-deliverable REDs, not path or syntax errors; they turn g
 | <YYYY-MM-DD> | backend-lead | **Code review (QA stage) — grade A/A+** | <seven criteria with per-criterion findings and executed evidence; A floor> |
 | <YYYY-MM-DD> | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten> |
 | <YYYY-MM-DD> | backend-lead | Close verdict + commits: `<full SHA> <subject>` | <ACs 6/6 ticked, QA + doc integrity cited, Status → done> |
+| 2026-11-27 | backend-dev | Implementer landing: `36955830d822cacc7cebd4d7fccc4eba856ba45c` feat(core): gate live-session dev venue relaxation behind explicit flag | AC1–AC14 executed with exact `--- PASS:` guards (AC11–AC14 exit 0 + `OK`; AC1–AC10 bar SIGPIPE disclosed and corroborated exit 0); build, vet, scoped staticcheck and gofmt clean; no code-review grade filed by this lane (lead-owned, A floor) |
 
 Every landing commit for this ticket is listed here with its full SHA and one-line scope note at close; no SHA, no traceability; no traceability, no close.
 
@@ -344,6 +395,9 @@ Every landing commit for this ticket is listed here with its full SHA and one-li
 | ---- | ---- | ------ |
 | `apps/core/internal/server/live_session_trigger.go` | pending landing | pending landing |
 | `apps/core/internal/server/live_session_trigger_test.go` | pending landing | pending landing |
+| `apps/core/internal/config/config.go` | 2026-11-27 | `36955830` (Refs: TKT-408) |
+| `apps/core/internal/server/live_session_trigger.go` | 2026-11-27 | `36955830` (Refs: TKT-408) |
+| `apps/core/internal/server/live_session_trigger_test.go` | 2026-11-27 | `36955830` (Refs: TKT-408) |
 
 Rows are filled at landing time with the short SHA from `git log --oneline` and the `Refs: TKT-408` footer; this cut touches only this ticket file, the index row and the session log. The architect's ADR-052 disclosure and the closer's TKT-207ab note are owed in other lanes and are appended to those files by their owners.
 
