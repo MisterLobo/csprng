@@ -33,7 +33,7 @@ jest.mock('@/lib/booking/api', () => {
   };
 });
 
-import BookingDetailPage from './page';
+import BookingDetailPage, { joinWindowVisible } from './page';
 import type { BookingView, ProviderPublicView } from '@/lib/booking/api';
 
 /**
@@ -118,7 +118,7 @@ describe('TKT-155g — booking detail page', () => {
     render(<BookingDetailPage />);
 
     const link = await screen.findByRole('link', {
-      name: 'Start / Join live session',
+      name: 'Join live session',
     });
     expect(link.tagName).toBe('A');
     expect(link.hasAttribute('disabled')).toBe(false);
@@ -142,7 +142,7 @@ describe('TKT-155g — booking detail page', () => {
     render(<BookingDetailPage />);
 
     const link = await screen.findByRole('link', {
-      name: 'Start / Join live session',
+      name: 'Join live session',
     });
     expect(link.getAttribute('href')).toBe('/session/room%20with%20spaces');
   });
@@ -155,7 +155,7 @@ describe('TKT-155g — booking detail page', () => {
     expect(mockGetBooking).not.toHaveBeenCalled();
     expect(mockFetchProviderPublic).not.toHaveBeenCalled();
     expect(
-      screen.queryByRole('link', { name: 'Start / Join live session' }),
+      screen.queryByRole('link', { name: 'Join live session' }),
     ).toBeNull();
   });
 
@@ -179,7 +179,148 @@ describe('TKT-155g — booking detail page', () => {
     expect(mockFetchProviderPublic).not.toHaveBeenCalled();
     expect(screen.queryByText('Sunrise Tutoring')).toBeNull();
     expect(
-      screen.queryByRole('link', { name: 'Start / Join live session' }),
+      screen.queryByRole('link', { name: 'Join live session' }),
     ).toBeNull();
+  });
+});
+
+describe('TKT-207ad — join-only near-slot UI', () => {
+  it('Join-only affordance', async () => {
+    render(<BookingDetailPage />);
+
+    const link = await screen.findByRole('link', { name: 'Join live session' });
+    expect(link.tagName).toBe('A');
+    expect(link.textContent).toBe('Join live session');
+    expect(link.getAttribute('href')).toBe(
+      `/session/${encodeURIComponent(BOOKING_WIRE.id)}`,
+    );
+    expect(screen.queryByRole('link', { name: /Start/ })).toBeNull();
+  });
+
+  it('near-slot visibility 5m production injected clock', () => {
+    const start = new Date(BOOKING_WIRE.slot_start).getTime();
+    const end = new Date(BOOKING_WIRE.slot_end).getTime();
+    // Product pin: 5 minutes, closed interval [slot_start - 5m, slot_end].
+    const lead = 5 * 60 * 1000;
+    const visibleAt = (iso: string, nowIso: string): boolean =>
+      joinWindowVisible(iso, BOOKING_WIRE.slot_end, new Date(nowIso), true);
+
+    expect(
+      visibleAt(BOOKING_WIRE.slot_start, new Date(start - lead).toISOString()),
+    ).toBe(true);
+    expect(
+      visibleAt(
+        BOOKING_WIRE.slot_start,
+        new Date(start - lead - 1).toISOString(),
+      ),
+    ).toBe(false);
+    expect(
+      visibleAt(BOOKING_WIRE.slot_start, new Date(start).toISOString()),
+    ).toBe(true);
+    expect(
+      visibleAt(BOOKING_WIRE.slot_start, new Date(end).toISOString()),
+    ).toBe(true);
+    expect(
+      visibleAt(BOOKING_WIRE.slot_start, new Date(end + 1).toISOString()),
+    ).toBe(false);
+  });
+
+  it('Join-only label no Start wording cited', async () => {
+    render(<BookingDetailPage />);
+
+    const link = await screen.findByRole('link', { name: 'Join live session' });
+    expect(link.textContent).toEqual('Join live session');
+    expect(screen.queryByText(/Start \/ Join/)).toBeNull();
+    expect(screen.queryByRole('link', { name: /Start/ })).toBeNull();
+  });
+
+  it('no admission control fetch added cited', async () => {
+    const originalFetch = globalThis.fetch;
+    const fetchSpy = jest.fn();
+    globalThis.fetch = fetchSpy;
+    try {
+      render(<BookingDetailPage />);
+
+      const link = await screen.findByRole('link', {
+        name: 'Join live session',
+      });
+      expect(link.getAttribute('href')).toBe(
+        `/session/${encodeURIComponent(BOOKING_WIRE.id)}`,
+      );
+      expect(mockGetBooking).toHaveBeenCalledTimes(1);
+      expect(mockFetchProviderPublic).toHaveBeenCalledTimes(1);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('no full consumer id in DOM cited', async () => {
+    mockGetBooking.mockResolvedValue({
+      ...BOOKING_WIRE,
+      consumer_id: ABSENT_CONSUMER_ID,
+    });
+    render(<BookingDetailPage />);
+
+    expect(await screen.findByText('Sunrise Tutoring')).toBeDefined();
+    const text = document.body.textContent ?? '';
+    expect(text).toContain(ABSENT_CONSUMER_ID.slice(0, 8));
+    expect(text).not.toContain(ABSENT_CONSUMER_ID);
+    expect(text).not.toContain('opaque-consumer-tail');
+  });
+
+  it('Join affordance dev always rendered production gate off', async () => {
+    const farSlot = new Date(
+      new Date(BOOKING_WIRE.slot_end).getTime() + 24 * 60 * 60 * 1000,
+    ).toISOString();
+    mockGetBooking.mockResolvedValue({
+      ...BOOKING_WIRE,
+      slot_start: farSlot,
+      slot_end: farSlot,
+    });
+    // The same slot is outside the production window: the always-render
+    // behavior below can only come from the non-production gate.
+    expect(
+      joinWindowVisible(
+        farSlot,
+        farSlot,
+        new Date(new Date(farSlot).getTime() + 24 * 60 * 60 * 1000),
+        true,
+      ),
+    ).toBe(false);
+    expect(process.env.NODE_ENV).not.toBe('production');
+
+    render(<BookingDetailPage />);
+    const link = await screen.findByRole('link', { name: 'Join live session' });
+    expect(link.getAttribute('href')).toBe(
+      `/session/${encodeURIComponent(BOOKING_WIRE.id)}`,
+    );
+  });
+
+  it('no admission control change', async () => {
+    mockGetBooking.mockResolvedValue({
+      ...BOOKING_WIRE,
+      id: 'room with spaces',
+    });
+    render(<BookingDetailPage />);
+
+    const link = await screen.findByRole('link', { name: 'Join live session' });
+    // Server-derived booking id remains the room id; no mint/session-row
+    // seam exists on this surface, so the two read helpers stay the only calls.
+    expect(link.getAttribute('href')).toBe('/session/room%20with%20spaces');
+    expect(link.hasAttribute('disabled')).toBe(false);
+    expect(mockGetBooking).toHaveBeenCalledTimes(1);
+    expect(mockFetchProviderPublic).toHaveBeenCalledTimes(1);
+  });
+
+  it('masked consumer id', async () => {
+    render(<BookingDetailPage />);
+
+    expect(await screen.findByText('Sunrise Tutoring')).toBeDefined();
+    expect(screen.getByText('You')).toBeDefined();
+    // The read projection carries no consumer_id: no fabricated suffix.
+    const text = document.body.textContent ?? '';
+    expect(text).not.toContain(ABSENT_CONSUMER_ID);
+    expect(text).not.toContain('opaque-consumer-tail');
   });
 });

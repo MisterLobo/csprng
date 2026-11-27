@@ -50,6 +50,35 @@ function maskConsumerId(consumerId: string | undefined): string {
   return typeof consumerId === 'string' ? consumerId.slice(0, 8) : '';
 }
 
+/**
+ * TKT-207ad — product-pinned UX window: five minutes before slot_start
+ * through slot_end, in UTC, production only. Rendering-only and bypassable;
+ * admission stays at Core mint (ADR-052 D5/D6). `nowUtc` is injected so the
+ * hermetic specs drive the production branch with a deterministic clock.
+ */
+const JOIN_LEAD_TIME_MS = 5 * 60 * 1000;
+
+export function joinWindowVisible(
+  slotStart: string,
+  slotEnd: string,
+  nowUtc: Date,
+  isProduction: boolean,
+): boolean {
+  if (!isProduction) return true;
+  const start = new Date(slotStart).getTime();
+  const end = new Date(slotEnd).getTime();
+  const now = nowUtc.getTime();
+  // Malformed slot times fail closed instead of widening the UX window.
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    !Number.isFinite(now)
+  ) {
+    return false;
+  }
+  return now >= start - JOIN_LEAD_TIME_MS && now <= end;
+}
+
 export default function BookingDetailPage() {
   const params = useParams();
   const rawBookingId = params?.bookingId;
@@ -183,14 +212,21 @@ export default function BookingDetailPage() {
               </p>
             </div>
 
-            <div className="rounded-[12px] border border-border bg-surface p-4 dark:border-slate-800 dark:bg-slate-900">
-              <Link
-                href={`/session/${encodeURIComponent(detail.view.id)}`}
-                className="inline-block rounded-[8px] bg-primary px-5 py-2.5 text-sm font-medium text-white no-underline"
-              >
-                Start / Join live session
-              </Link>
-            </div>
+            {joinWindowVisible(
+              detail.view.slot_start,
+              detail.view.slot_end,
+              new Date(),
+              process.env.NODE_ENV === 'production',
+            ) ? (
+              <div className="rounded-[12px] border border-border bg-surface p-4 dark:border-slate-800 dark:bg-slate-900">
+                <Link
+                  href={`/session/${encodeURIComponent(detail.view.id)}`}
+                  className="inline-block rounded-[8px] bg-primary px-5 py-2.5 text-sm font-medium text-white no-underline"
+                >
+                  Join live session
+                </Link>
+              </div>
+            ) : null}
           </section>
         ) : null}
       </div>
