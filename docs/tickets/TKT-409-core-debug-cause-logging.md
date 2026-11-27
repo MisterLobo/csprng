@@ -1021,7 +1021,12 @@ node scripts/gate-ticket-index-order.mjs
 
 | File | Date | Commit |
 | ---- | ---- | ------ |
-| docs/tickets/TKT-409-core-debug-cause-logging.md | 2026-11-27 | `f5a8f9d8f` (audit table repair); `c8589bb5c` (close); earlier cut/amendment/testing/static/review SHAs cited in the Audit rows above |
+| apps/core/internal/server/debug_logging.go | 2026-11-27 | `9388af08f` (new DEBUG tier), `ffd5213b49` (stack field) |
+| apps/core/internal/server/debug_logging_test.go | 2026-11-27 | `9388af08f` (15 fixtures), `ffd5213b49` (stack + WARN fixtures) |
+| apps/core/internal/server/auth_grpc_join_ticket.go | 2026-11-27 | `9388af08f` (DEBUG records + redacted WARN), `fea114a48` (dev tenant operand fallback) |
+| apps/core/internal/server/server.go | 2026-11-27 | `9388af08f` (prod FATAL boot gate) |
+| apps/core/internal/server/auth_grpc_join_ticket_dev_tenant_test.go | 2026-11-27 | `fea114a48` (new dev fallback fixtures) |
+| docs/tickets/TKT-409-core-debug-cause-logging.md | 2026-11-27 | `f5a8f9d8f` (audit table repair), `92e11605e` (Files touched SHAs); `c8589bb5c` (close); earlier cut/amendment/testing/static/review SHAs cited in the Audit rows above |
 | docs/tickets/README.md | 2026-11-27 | `c8589bb5c` (close mirror `open → done`); `0c6e8a814` (promotion mirror `draft → open`) |
 
 ## Risks / open questions
