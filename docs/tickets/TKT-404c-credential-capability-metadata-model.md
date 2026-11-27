@@ -269,6 +269,35 @@ AC39 awk '/^## Requirements/{v=1;next} /^## /{v=0} v' docs/tickets/TKT-404c-cred
 R4  cd apps/core && go test ./internal/provision/ -run '^TestTenantModelsParityWithTenantTemplate$' -count=1 → owed at close (enforcement point: database-lead, who runs and pastes the gate): exit 0; currently RED for pre-existing foreign drift (see Risks), never a green-able AC
 ```
 
+### Delivery-time bars (2026-11-27)
+
+Executed by `database-modeling` at HEAD `f7b3fa2d25ad9fe31d8fcf17ea9698634b4c2282` after landing both models, both registrations, both rendered-DDL migration pairs, both parity entries, the ERD refresh and both named tests. Every AC pass bar was extracted byte-for-byte from `## Acceptance criteria` above and run as `bash -c '<exact Pass bar>'` with cwd = repo root (39/39 extracted, no bar rewritten):
+
+```
+AC01=0 AC02=0 AC03=0 AC04=0 AC05=0 AC06=0 AC07=0 AC08=0 AC09=0 AC10=0
+AC11=0 AC12=0 AC13=0 AC14=0 AC15=0 AC16=0 AC17=0 AC18=0 AC19=0 AC20=0
+AC21=0 AC22=0 AC23=0 AC24=0 AC25=0 AC26=0 AC27=0 AC28=0 AC29=0 AC30=0
+AC31=0 AC32=0 AC33=0 AC34=0 AC35=0 AC36=0 AC37=0 AC38=0 AC39=0
+39 of 39 exit 0; no AC box ticked and Status unchanged (close gates).
+```
+
+Fix during implementation (before the green run): the first pass had AC9/AC24/AC32 RED because the literal `tenant_id` token appeared in new model/SQL comments, and AC36 RED because uppercase `BYTEA` defeats that bar's case-sensitive `sed` whitelist strip. Comments were reworded without the token and the bytea columns were written lowercase (byte-identical to Bun's rendered spelling, normalized identically by `ddlparity`); no contract, tag, column set or WHY comment changed.
+
+Scoped hermetic test (no DSN, no venue, no service):
+
+```
+$ cd apps/core && go test ./internal/models/... -run '^TestPasskey(Credential|DeviceBundle)ModelParity$' -count=1 -v
+=== RUN   TestPasskeyCredentialModelParity
+--- PASS: TestPasskeyCredentialModelParity (0.00s)
+=== RUN   TestPasskeyDeviceBundleModelParity
+--- PASS: TestPasskeyDeviceBundleModelParity (0.00s)
+PASS
+ok  	github.com/csprng/core/internal/models	0.009s
+SCOPED_TEST_EXIT=0
+```
+
+Static analysis: `cd apps/core && go vet ./...` → exit 0, no findings (`GO_VET_EXIT=0`). Formatting: `gofmt -l` over all touched Go paths → no output. Doc integrity: `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1`, `VERDICT: PASS` (`DOC_GATE_EXIT=0`). Family-level owed gate `cd apps/core && go test ./internal/provision/ -run '^TestTenantModelsParityWithTenantTemplate$' -count=1` still exits 1 with exactly the six pre-existing foreign findings recorded in `## Risks` (`live_session_trigger_job`, `market_wrapped_api_key`, `price_changes.currency/interval/unit_amount_minor`, `providers.session_price_minor`) — neither 000068 nor 000069 contributes a difference; it stays owed at close under database-lead and is not an AC.
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |

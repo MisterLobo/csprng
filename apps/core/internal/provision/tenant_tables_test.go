@@ -243,6 +243,11 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 		// named list is the model≡SQL gate; omitting this file would
 		// report a false missing-table difference for the new model.
 		"000065_booking_confirmed_outbox.up.sql",
+		// TKT-404c: the capability carrier (000068) and the per-device
+		// wrapped-rootKEK registry (000069) must be reviewed by this gate;
+		// omitting either basename would leave its model≡SQL drift unchecked.
+		"000068_passkey_credential_prf_capability.up.sql",
+		"000069_passkey_device_bundles.up.sql",
 		"000057_ephemeral_passport_session.up.sql",
 		// TKT-368b: the status CHECK widening. All statements target
 		// public.tenants, which template-mode ddlparity skips; CHECKs are not

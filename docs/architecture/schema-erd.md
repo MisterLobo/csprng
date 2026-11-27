@@ -1,6 +1,6 @@
 # DB Schema ERD (current, Mermaid)
 
-- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column; refreshed 2026-11-16, TKT-365b/000050 — value-free `public_plans` registry, new entity; refreshed 2026-11-16, TKT-365d/000051 — `public_plan_manifest` carrier, new entity; sentinel rows by migration, verified digests provisioner-only; refreshed 2026-11-17, TKT-316n/000052 — value-free `public_market_template` carrier (twelve ruled seed rows) + `public_mint_outbox` pre-publish carrier (new entities); tenant-schema `tenant_price_changes` (append-only D4 authoring history) + `tenant_mint_dedup_ledger` (mint pre-insert dedup); refreshed 2026-11-17, TKT-316n/000053 — `tenant_price_changes` gains three NULLABLE tenant-business cells (`unit_amount_minor INTEGER`, `currency TEXT`, `interval TEXT`) per the 2026-11-17 Option A user ruling; verdict-only and legacy rows carry NULL forever; refreshed 2026-11-18, TKT-316o/000057 — tenant-schema `tenant_first_admin_passports` + `tenant_first_admin_passport_invites` + `tenant_walk_positions` (durable walk-bound first-admin passport substrate; ADR-004b 2026-11-16 amendments); refreshed 2026-11-19, TKT-316i/000058 — `public_webhook_endpoints` (Transit-ciphered Stripe Webhooks custody record) + `public_webhook_events` (dedup ledger); both FORCE ROW LEVEL SECURITY, USING-only, `app.current_tenant`-first nullif-aware; refreshed 2026-11-19, TKT-316z/000059 — `public_plan_prices` platform price ledger (verdict-only NULL envelope, append-only BAR, REVOKE pair; never a tenant carrier; rows = 0 at cut); refreshed 2026-11-20, TKT-316z/000060 — `public_tenants.class` nullable tenant-class discriminant (1=tenant-as-org, 2=tenant-market-operator; no DB CHECK — admit-time lane-scoped bind only); refreshed 2026-11-22, TKT-316f/000062 — `public_tenants` three additive booking-fee columns `fee_application` / `fee_kind` (TEXT, closed enums enforced at the core journey validator only) and `fee_value` NUMERIC(11,2) decimal string, all NN with defaults; no DB CHECK — single fail-closed validation authority at PATCH; refreshed 2026-11-22, TKT-316f/000063 (accepted ADR-012f, by-addition carrier amendment) — `public_tenants.fee_value` re-encoded NUMERIC(11,2) -> BIGINT int64 INTEGER MINOR UNITS for BOTH modes (fixed = currency minor units, percent = hundredths 0..10000), default integer literal 0; the DATA change is a Go-first transform (`internal/feeunits`, exact x100, fail-closed) staging into a temporary BIGINT carrier before the generated DDL, and the SCHEMA change is emitted only by Bun `CreateSQLMigrations` (no hand-written SQL); TEXT option columns and no-DB-CHECK posture unchanged); refreshed 2026-11-22, TKT-316f canonical-model/nullzero ruling — public.go Tenant is the single canonical model (TenantBun is a type alias), fee_application/fee_kind keep the 000062 NOT NULL/DEFAULT TEXT shape on the embedded FeeConfig, fee_value is nullable BIGINT with no DB DEFAULT and nullzero zero-equivalent semantics; 000063 regenerated via CreateSQLMigrations to touch ONLY fee_value); refreshed 2026-11-27, TKT-207aa/000065 — tenant-schema `tenant_booking_confirmed_outbox` (same-transaction HELD → CONFIRMED emit carrier, `UNIQUE (booking_id)` with latest-event-wins upsert; writes no session row); refreshed 2026-11-27, TKT-207ab/000066 — tenant-schema `tenant_live_session_trigger_job` (durable one-job-per-`(tenant_id, booking_id)` trigger carrier; `UNIQUE (tenant_id, booking_id)`, single v4 `session_id` recorded before workflow start; never a session row))
+- **Generated:** 2026-10-09 (refreshed 2026-11-15, TKT-316h/000048 — two additive nullable `public_tenants` columns; refreshed 2026-11-15, TKT-316g/000049 — additive nullable `payment_method_id` column; refreshed 2026-11-16, TKT-365b/000050 — value-free `public_plans` registry, new entity; refreshed 2026-11-16, TKT-365d/000051 — `public_plan_manifest` carrier, new entity; sentinel rows by migration, verified digests provisioner-only; refreshed 2026-11-17, TKT-316n/000052 — value-free `public_market_template` carrier (twelve ruled seed rows) + `public_mint_outbox` pre-publish carrier (new entities); tenant-schema `tenant_price_changes` (append-only D4 authoring history) + `tenant_mint_dedup_ledger` (mint pre-insert dedup); refreshed 2026-11-17, TKT-316n/000053 — `tenant_price_changes` gains three NULLABLE tenant-business cells (`unit_amount_minor INTEGER`, `currency TEXT`, `interval TEXT`) per the 2026-11-17 Option A user ruling; verdict-only and legacy rows carry NULL forever; refreshed 2026-11-18, TKT-316o/000057 — tenant-schema `tenant_first_admin_passports` + `tenant_first_admin_passport_invites` + `tenant_walk_positions` (durable walk-bound first-admin passport substrate; ADR-004b 2026-11-16 amendments); refreshed 2026-11-19, TKT-316i/000058 — `public_webhook_endpoints` (Transit-ciphered Stripe Webhooks custody record) + `public_webhook_events` (dedup ledger); both FORCE ROW LEVEL SECURITY, USING-only, `app.current_tenant`-first nullif-aware; refreshed 2026-11-19, TKT-316z/000059 — `public_plan_prices` platform price ledger (verdict-only NULL envelope, append-only BAR, REVOKE pair; never a tenant carrier; rows = 0 at cut); refreshed 2026-11-20, TKT-316z/000060 — `public_tenants.class` nullable tenant-class discriminant (1=tenant-as-org, 2=tenant-market-operator; no DB CHECK — admit-time lane-scoped bind only); refreshed 2026-11-22, TKT-316f/000062 — `public_tenants` three additive booking-fee columns `fee_application` / `fee_kind` (TEXT, closed enums enforced at the core journey validator only) and `fee_value` NUMERIC(11,2) decimal string, all NN with defaults; no DB CHECK — single fail-closed validation authority at PATCH; refreshed 2026-11-22, TKT-316f/000063 (accepted ADR-012f, by-addition carrier amendment) — `public_tenants.fee_value` re-encoded NUMERIC(11,2) -> BIGINT int64 INTEGER MINOR UNITS for BOTH modes (fixed = currency minor units, percent = hundredths 0..10000), default integer literal 0; the DATA change is a Go-first transform (`internal/feeunits`, exact x100, fail-closed) staging into a temporary BIGINT carrier before the generated DDL, and the SCHEMA change is emitted only by Bun `CreateSQLMigrations` (no hand-written SQL); TEXT option columns and no-DB-CHECK posture unchanged); refreshed 2026-11-22, TKT-316f canonical-model/nullzero ruling — public.go Tenant is the single canonical model (TenantBun is a type alias), fee_application/fee_kind keep the 000062 NOT NULL/DEFAULT TEXT shape on the embedded FeeConfig, fee_value is nullable BIGINT with no DB DEFAULT and nullzero zero-equivalent semantics; 000063 regenerated via CreateSQLMigrations to touch ONLY fee_value); refreshed 2026-11-27, TKT-207aa/000065 — tenant-schema `tenant_booking_confirmed_outbox` (same-transaction HELD → CONFIRMED emit carrier, `UNIQUE (booking_id)` with latest-event-wins upsert; writes no session row); refreshed 2026-11-27, TKT-207ab/000066 — tenant-schema `tenant_live_session_trigger_job` (durable one-job-per-`(tenant_id, booking_id)` trigger carrier; `UNIQUE (tenant_id, booking_id)`, single v4 `session_id` recorded before workflow start; never a session row); refreshed 2026-11-27, TKT-404c/000068 — tenant-schema `tenant_passkey_credentials` (nullable advisory unlock-capability carrier with no default; no result bytes or salt material); refreshed 2026-11-27, TKT-404c/000069 — tenant-schema `tenant_passkey_device_bundles` (one wrapped-rootKEK bundle per credential, `UNIQUE (credential_id)`, first-class nonce and ceremony wrap salt))
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
@@ -748,6 +748,24 @@ erDiagram
         TIMESTAMPTZ created_at "NN, DEFAULT now()"
         TIMESTAMPTZ processed_at "NULL"
     }
+    tenant_passkey_credentials {
+        UUID id PK "DEFAULT gen_random_uuid()"
+        TEXT sub "NN; inherited tenant-scoped identity, never forked"
+        BYTEA credential_id "NN; WebAuthn credential id"
+        BYTEA public_key "NN; WebAuthn COSE public key, never result material"
+        BOOL prf_salt_capability "NULL=not probed/unknown; true=capable; false=not capable; no DEFAULT; advisory only, never gates enrollment (000068, TKT-404c)"
+        TIMESTAMPTZ created_at "NN, DEFAULT now()"
+    }
+    tenant_passkey_device_bundles {
+        UUID id PK "DEFAULT gen_random_uuid()"
+        TEXT sub "NN; inherited tenant-scoped identity, never forked"
+        BYTEA credential_id "NN UNIQUE; one wrapped-rootKEK bundle per credential (000069, TKT-404c)"
+        TEXT wrap_kid "NN; opaque ADR-026 §6 label, never a slug/name/sub"
+        BYTEA wrapped_rootkek "NULL until a device wrap is written; re-wrap of the SAME rootKEK, never re-minted"
+        BYTEA wrapped_rootkek_nonce "NULL until wrap; first-class fresh 12B CSPRNG nonce per wrap, never an envelope copy"
+        BYTEA rootkek_wrap_salt "NULL until wrap; 32B non-secret ceremony wrap salt, not unlock-test material"
+        TIMESTAMPTZ created_at "NN, DEFAULT now()"
+    }
     tenant_price_changes {
         UUID id PK "DEFAULT gen_random_uuid()"
         UUID snapshot_id "NN; the save snapshot identity; one row per changed rung per snapshot"
@@ -808,6 +826,7 @@ erDiagram
     tenant_providers ||--|| tenant_provider_activation_outbox : "logical 1:1 via provider_id UUID, UNIQUE, no FK (TKT-331g)"
     tenant_bookings ||--|| tenant_booking_confirmed_outbox : "logical 1:1 via booking_id UUID, UNIQUE, no FK (TKT-207aa)"
     tenant_bookings ||--|| tenant_live_session_trigger_job : "logical 1:1 via booking_id UUID, UNIQUE (tenant_id, booking_id), no FK (TKT-207ab)"
+    tenant_passkey_credentials ||--o| tenant_passkey_device_bundles : "logical via credential_id BYTEA UNIQUE, no FK (TKT-404c)"
     tenant_first_admin_passports ||--o{ tenant_first_admin_passport_invites : "logical passport_id UUID, no FK"
     tenant_first_admin_passports ||--|| tenant_walk_positions : "logical passport_id UUID 1:1, no FK"
     tenant_users {
@@ -897,6 +916,30 @@ Notes on the tenant group:
   is the server-derived routing key; the row is a job, never a
   `tenant.sessions` row — the workflow remains the sole session writer
   (ADR-051 D1).
+- `tenant_passkey_credentials` (000068, TKT-404c; accepted ADR-017a D1-D3)
+  is a tenant-schema credential record with one advisory, nullable
+  `prf_salt_capability BOOLEAN` and no default: NULL = not probed or
+  unknown, true = capable, false = not capable, and all three enroll
+  identically. The field never gates enrollment, changes the inherited
+  `sub`, re-wraps or re-encrypts stored data. There is no result byte
+  column and no salt-material column: the only two byte columns are the
+  WebAuthn credential id and the WebAuthn COSE public key. No `tenant_id`
+  column, no SQL FK and no new RLS policy — the schema is the boundary
+  (ADR-050 D4-D6).
+- `tenant_passkey_device_bundles` (000069, TKT-404c R8/R9) is the
+  per-device wrapped-rootKEK registry: one row per enrolled credential,
+  with `UNIQUE (credential_id)` so a second enrollment of the same
+  credential cannot overwrite a device's row. A new device writes a NEW
+  row containing a re-wrap of the SAME `rootKEK` under that device's KEK
+  (ADR-001 R2(v); ADR-026:245) — never a re-mint, never an overwrite of
+  `users.wrapped_crk`, never a re-encryption of stored data and never a
+  fork of the tenant-scoped `sub`. `wrap_kid` is the opaque ADR-026 §6
+  label recording which key arm sealed the blob; `wrapped_rootkek_nonce`
+  is a first-class fresh 12-byte CSPRNG nonce per wrap (never an envelope
+  copy) and `rootkek_wrap_salt` is a 32-byte non-secret ceremony wrap
+  salt, not result material. No cleartext key, no unlock-test bytes and
+  no derivation parameters are stored; no `tenant_id`, no SQL FK and no
+  new RLS policy.
 - `tenant_sessions` gains `UNIQUE (booking_id)` from 000067 (TKT-207z,
   ADR-052 D3): one session row per booking. The named constraint
   `sessions_booking_id_key` is also applied to materialized tenant schemas

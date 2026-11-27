@@ -467,6 +467,11 @@ func TenantModels() []any {
 		// the workflow start. Its UNIQUE (tenant_id, booking_id) is rendered
 		// from this model's UniqueConstraints() and carried in 000066.
 		(*LiveSessionTriggerJob)(nil),
+		// TKT-404c: the non-blocking capability carrier (000068) and the
+		// per-device wrapped-rootKEK registry (000069). Both are tenant-only
+		// and carry no tenant_id and no SQL FK to public.* (ADR-050 D4-D6).
+		(*PasskeyCredential)(nil),
+		(*PasskeyDeviceBundle)(nil),
 	}
 }
 
