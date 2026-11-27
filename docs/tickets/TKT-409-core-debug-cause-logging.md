@@ -1021,8 +1021,8 @@ node scripts/gate-ticket-index-order.mjs
 
 | File | Date | Commit |
 | ---- | ---- | ------ |
-| docs/tickets/TKT-409-core-debug-cause-logging.md | 2026-11-27 | <short SHA at landing> |
-| docs/tickets/README.md | 2026-11-27 | <short SHA at landing> |
+| docs/tickets/TKT-409-core-debug-cause-logging.md | 2026-11-27 | `f5a8f9d8f` (audit table repair); `c8589bb5c` (close); earlier cut/amendment/testing/static/review SHAs cited in the Audit rows above |
+| docs/tickets/README.md | 2026-11-27 | `c8589bb5c` (close mirror `open → done`); `0c6e8a814` (promotion mirror `draft → open`) |
 
 ## Risks / open questions
 
