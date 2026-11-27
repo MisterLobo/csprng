@@ -746,12 +746,24 @@ async fn connect_handler(socket: SocketRef) {
     socket.on_disconnect(
         |state: State<SignalingState>, socket: SocketRef| async move {
             if let Some(identity) = socket.extensions.get::<PeerIdentity>() {
-                dispose_peer(
+                let disposal = dispose_peer(
                     &state,
                     &identity.tenant_id,
                     &identity.room_id,
                     &identity.peer_id,
                 );
+                // TKT-410b: the ack-less presence emit lives on this path
+                // only. The `PeerDisposal` gate is the same success-only
+                // rule `handle_leave` applies, so a real `leave` followed
+                // by a disconnect emits nothing a second time.
+                publish_disconnect_presence(
+                    &state,
+                    &disposal,
+                    &identity.tenant_id,
+                    &identity.room_id,
+                    &identity.peer_id,
+                )
+                .await;
                 // TKT-410: the closing socket is already out of the room;
                 // the updated set therefore reaches only the survivors.
                 let discovery = SocketPeerDiscovery::new(socket.clone());
@@ -1045,6 +1057,30 @@ pub fn dispose_peer(
     PeerDisposal {
         transports_disposed,
         room,
+    }
+}
+
+/// The ack-less presence emit for an abrupt disconnect (TKT-410b). Called
+/// only from the `on_disconnect` caller with the `PeerDisposal` it just
+/// obtained — never from `dispose_peer`, `handle_leave` or the join path.
+/// A refused / no-op disposal publishes nothing, and a publish failure is
+/// logged and swallowed exactly as on `handle_leave`.
+pub async fn publish_disconnect_presence(
+    state: &SignalingState,
+    disposal: &PeerDisposal,
+    tenant_id: &str,
+    room_id: &str,
+    peer_id: &str,
+) {
+    if disposal.room.is_err() {
+        return;
+    }
+    if let Err(e) = state
+        .presence_publisher
+        .publish(PresenceKind::Leave, tenant_id, room_id, peer_id)
+        .await
+    {
+        tracing::warn!("presence leave publish failed: {e}");
     }
 }
 
