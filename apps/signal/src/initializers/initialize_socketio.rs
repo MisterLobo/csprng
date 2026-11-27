@@ -34,6 +34,32 @@ pub fn startup_refused(dev_enabled: bool, secret_present: bool) -> bool {
     !dev_enabled && !secret_present
 }
 
+/// Explicit code-level opt-in to silence the dev missing-material diagnostic
+/// (TKT-410c R1). Deliberately `false`: there is no new `CSPRNG_*` env name,
+/// and this seam has no effect outside the dev posture, where production
+/// refusal is owned by [`startup_refused`] and stays unchanged. Flip in
+/// source only for a deliberate local experiment.
+pub const JOIN_TICKET_DEV_LOUD_OVERRIDE: bool = false;
+
+/// Loud startup diagnostic for missing join-ticket key material in dev
+/// (TKT-410c R1). Pure by construction: no env read, no clock read, no IO.
+///
+/// Returns the exact marker only for the dev posture with absent material
+/// and no explicit override; every production posture and the deliberate
+/// override return `None`. The real startup path calls this SAME function.
+#[must_use]
+pub fn join_ticket_startup_diagnostic(
+    dev_enabled: bool,
+    secret_present: bool,
+    dev_loud_override: bool,
+) -> Option<&'static str> {
+    if dev_enabled && !secret_present && !dev_loud_override {
+        Some("JOIN_TICKET_SECRET_MISSING: CSPRNG_JOIN_TICKET_SECRET is unset")
+    } else {
+        None
+    }
+}
+
 /// Dev-route registration gate (TKT-207u): the dev mint route is
 /// registered only when the dev flag is exactly `=1`.
 #[must_use]
@@ -48,6 +74,28 @@ pub fn seed_join_ticket_kid(
     now: u64,
 ) {
     validator.cache_kid(JOIN_TICKET_KID, material, now);
+}
+
+/// Refresh cadence for the join-ticket kid (TKT-410c R2): ceiling of half the
+/// validator's JWKS max-age, always at least one second so a zero config
+/// cannot busy-loop. Single source of truth for both the decision seam and
+/// the ticker period, so they cannot drift apart.
+#[must_use]
+fn join_ticket_refresh_interval(max_age_secs: u64) -> u64 {
+    if max_age_secs == 0 {
+        1
+    } else {
+        max_age_secs / 2 + max_age_secs % 2
+    }
+}
+
+/// Bounded join-ticket kid refresh decision (TKT-410c R2). Pure and
+/// dev-independent by construction: no dev-flag parameter, no env read, no
+/// clock read, no IO. A clock that moved backwards never triggers a refresh.
+#[must_use]
+pub fn join_ticket_refresh_due(now: u64, last_stamp: u64, max_age_secs: u64) -> bool {
+    let interval = join_ticket_refresh_interval(max_age_secs);
+    now >= last_stamp && now - last_stamp >= interval
 }
 
 async fn mint_dev_ticket(
@@ -174,6 +222,17 @@ impl Initializer for SocketioServerInitializer {
             };
             let dev_enabled = dev_issuer_enabled();
             let join_ticket_material = read_join_ticket_secret();
+            // TKT-410c R1: the same pure diagnostic the hermetic suite drives
+            // runs in the real startup path, so a dev process with missing
+            // key material is loud on stderr instead of silently serving
+            // with no seeded kid. Production refusal below is unchanged.
+            if let Some(diagnostic) = join_ticket_startup_diagnostic(
+                dev_enabled,
+                join_ticket_material.is_some(),
+                JOIN_TICKET_DEV_LOUD_OVERRIDE,
+            ) {
+                eprintln!("{diagnostic}");
+            }
             if startup_refused(dev_enabled, join_ticket_material.is_some()) {
                 eprintln!("refusing to serve: missing required join-ticket key material");
                 std::process::exit(1);
@@ -217,6 +276,45 @@ impl Initializer for SocketioServerInitializer {
                     }
                 });
             }
+
+            // TKT-410c R2: re-anchor the join-ticket kid on a bounded interval
+            // derived from the validator's JWKS max-age on EVERY startup,
+            // outside the `if dev_enabled` block above. The dev-only TEST_JWKS
+            // re-stamp is a separate surface and is not this refresh path.
+            // Only the decision to seed is time-driven; an absent material
+            // snapshot leaves the validator's fail-closed unknown-kid default
+            // intact (no unsigned or in-memory fallback is introduced).
+            let refresh_validator = state.validator.clone();
+            let refresh_material = join_ticket_material.clone();
+            let boot_now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let refresh_period = std::time::Duration::from_secs(join_ticket_refresh_interval(
+                refresh_validator.jwks_max_age_secs(),
+            ));
+            tokio::spawn(async move {
+                let Some(material) = refresh_material else {
+                    return;
+                };
+                let mut last_stamp = boot_now;
+                let mut ticker = tokio::time::interval(refresh_period);
+                loop {
+                    ticker.tick().await;
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    if join_ticket_refresh_due(
+                        now,
+                        last_stamp,
+                        refresh_validator.jwks_max_age_secs(),
+                    ) {
+                        seed_join_ticket_kid(refresh_validator.as_ref(), &material, now);
+                        last_stamp = now;
+                    }
+                }
+            });
 
             let timeout = std::time::Duration::from_secs(state.config.unauth_socket_deadline_secs);
             let (layer, io) = socketioxide::SocketIo::builder()
