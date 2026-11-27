@@ -54,9 +54,13 @@ export function isValidJoinRoom(roomId: string): boolean {
 }
 
 /**
- * A fresh opaque peer handle per mint (ADR-022b N-b: unique, high-entropy,
- * request-scoped — it keys signal's peer count and the TURN username).
- * There is no weak fallback: without a CSPRNG the client refuses the join
+ * The NON-PARTICIPANT default handle. A live-session participant MUST NOT
+ * use it: the presence bridge compares the minted `peer_id` byte-exactly to
+ * the booking-authoritative participant id (TKT-410 R5), which a random
+ * UUID can never match. Participant callers supply that id explicitly;
+ * this random default exists only for non-participant uses.
+ *
+ * There is no weak fallback: without a CSPRNG the caller refuses the join
  * rather than presenting a predictable handle.
  */
 function newPeerHandle(): string {
@@ -76,9 +80,10 @@ function newPeerHandle(): string {
  * accepted charset (BEFORE any request), when the BFF refuses (401/403/4xx
  * with its generic error envelope) or answers without a ticket string.
  *
- * `peerId` is an explicit per-attempt seam for hermetic tests; production
- * callers leave it unset so a new handle is generated on every call. It is
- * NEVER reused across attempts.
+ * `peerId` is the supplied-value seam (TKT-410): a participant caller passes
+ * its own booking-authoritative id; a non-participant caller leaves it unset
+ * and gets the random `newPeerHandle()` default. It is NEVER reused across
+ * attempts.
  */
 export async function fetchJoinTicket(
   roomId: string,
@@ -107,20 +112,41 @@ export async function fetchJoinTicket(
 }
 
 /**
+ * Supplies the caller's OWN participant id for one mint attempt (TKT-410).
+ * `undefined` (or an empty string) is a REFUSAL: no mint request is issued
+ * at all. There is deliberately no ConsumerID carrier here — with no
+ * authoritative id the Consumer role fails closed (TKT-410 AC24).
+ */
+export type PeerIdSupplier = () => string | undefined;
+
+/**
  * The socket.io `auth` FUNCTION form: one fresh ticket per invocation.
  *
  * `socket.io-client` calls it on EVERY connection attempt (auto-reconnect
- * included), so each attempt presents a never-consumed `jti` and a fresh
- * peer handle. On a refusal the callback receives an empty object, which
- * the server denies deterministically — the pages' existing error copy
- * reports it.
+ * included), so each attempt presents a never-consumed `jti`. On a refusal
+ * the callback receives an empty object, which the server denies
+ * deterministically — the pages' existing error copy reports it.
+ *
+ * When a `peerIdSupplier` is supplied, its value is the `peer_id` operand;
+ * an absent operand stops the mint before any request. Callers without a
+ * participant id (non-participant uses only) leave it unset and keep the
+ * random-handle default.
  */
 export function createJoinTicketAuth(
   roomId: string,
   signalUrl: string,
+  peerIdSupplier?: PeerIdSupplier,
 ): (cb: (data: { ticket?: string }) => void) => void {
   return (cb) => {
-    void fetchJoinTicket(roomId, signalUrl)
+    let peerId: string | undefined;
+    if (peerIdSupplier !== undefined) {
+      peerId = peerIdSupplier();
+      if (typeof peerId !== 'string' || peerId.length === 0) {
+        cb({});
+        return;
+      }
+    }
+    void fetchJoinTicket(roomId, signalUrl, peerId)
       .then((minted) => {
         cb({ ticket: minted.ticket });
       })
