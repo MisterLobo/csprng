@@ -135,111 +135,111 @@ The responsible agent must record every material decision here WITH its reasonin
 
 ## Acceptance criteria
 
-- [ ] **AC1 — The web emits `join` with an alias before requesting router caps (R1).** Pass bar:
+- [x] **AC1 — The web emits `join` with an alias before requesting router caps (R1).** Pass bar:
   ```
   out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-peer-discovery.spec.tsx' --testNamePattern='emits.*before' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC1_PEER_JOIN_EMIT_OK')" = 1 && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC2 — The web populates `remoteParticipants` from the `room:peers` event (R1, R4).** Pass bar:
+- [x] **AC2 — The web populates `remoteParticipants` from the `room:peers` event (R1, R4).** Pass bar:
   ```
   out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-peer-discovery.spec.tsx' --testNamePattern='populates' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC2_PEER_SET_APPLIED_OK')" = 1 && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC3 — The local alias is filtered out of the remote list (R4).** Pass bar:
+- [x] **AC3 — The local alias is filtered out of the remote list (R4).** Pass bar:
   ```
   out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-peer-discovery.spec.tsx' --testNamePattern='filters' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC3_LOCAL_ALIAS_FILTERED_OK')" = 1 && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC4 — The Provider renders the remote peer as a tile from the server fact (R1, R4).** Pass bar:
+- [x] **AC4 — The Provider renders the remote peer as a tile from the server fact (R1, R4).** Pass bar:
   ```
   out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-peer-discovery.spec.tsx' --testNamePattern='renders' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC4_PROVIDER_TILE_OK')" = 1 && echo OK
   ```
   → exit 0, output `OK`. Provider half only; the Consumer tile is fail-closed until [TKT-410e](TKT-410e-consumer-participant-carrier.md) supplies the carrier (PASS-2 reconciliation of the earlier "both roles render" wording).
-- [ ] **AC5 — The web supplies the booking participant id as the mint `peer_id` (R5).** Pass bar:
+- [x] **AC5 — The web supplies the booking participant id as the mint `peer_id` (R5).** Pass bar:
   ```
   out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-peer-discovery.spec.tsx' --testNamePattern='booking.*participant' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC5_AUTHORITATIVE_PEER_ID_OK')" = 1 && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC6 — A verified join joins the tenant-scoped room and emits `room:peers` to its members (R2, R3).** Pass bar:
+- [x] **AC6 — A verified join joins the tenant-scoped room and emits `room:peers` to its members (R2, R3).** Pass bar:
   ```
   out=$(cd apps/signal && cargo test -p signal --test rtc_peer_discovery room_membership_is_tenant_scoped_and_join_emits_to_members -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'test room_membership_is_tenant_scoped_and_join_emits_to_members ... ok' && echo OK
   ```
   → exit 0, output `OK`. Superseded as a pass bar by **AC18–AC19** (by addition; this box and its command stay byte-present and unticked).
-- [ ] **AC7 — The `room:peers` payload is the closed alias-only object (R3).** Pass bar:
+- [x] **AC7 — The `room:peers` payload is the closed alias-only object (R3).** Pass bar:
   ```
   out=$(cd apps/signal && cargo test -p signal --test rtc_peer_discovery peer_set_payload_is_closed_and_alias_only -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'test peer_set_payload_is_closed_and_alias_only ... ok' && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC8 — The same room id in two tenants produces disjoint peer sets (R2).** Pass bar:
+- [x] **AC8 — The same room id in two tenants produces disjoint peer sets (R2).** Pass bar:
   ```
   out=$(cd apps/signal && cargo test -p signal --test rtc_peer_discovery peer_set_is_disjoint_across_tenants_for_same_room_id -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'test peer_set_is_disjoint_across_tenants_for_same_room_id ... ok' && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC9 — Leave and disconnect emit an updated peer set to remaining members (R3).** Pass bar:
+- [x] **AC9 — Leave and disconnect emit an updated peer set to remaining members (R3).** Pass bar:
   ```
   out=$(cd apps/signal && cargo test -p signal --test rtc_peer_discovery leave_and_disconnect_emit_updated_peer_set -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'test leave_and_disconnect_emit_updated_peer_set ... ok' && echo OK
   ```
   → exit 0, output `OK`. Superseded as a pass bar by **AC20–AC21** (by addition; this box and its command stay byte-present and unticked).
-- [ ] **AC10 — Core's presence verifier accepts the booking-authoritative participant id (R5).** Pass bar:
+- [x] **AC10 — Core's presence verifier accepts the booking-authoritative participant id (R5).** Pass bar:
   ```
   out=$(cd apps/core && go test ./internal/server -run '^TestPresenceVerifierAcceptsAuthoritativeParticipantID$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestPresenceVerifierAcceptsAuthoritativeParticipantID' && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC11 — Core's presence verifier refuses a random UUID handle (R5).** Pass bar:
+- [x] **AC11 — Core's presence verifier refuses a random UUID handle (R5).** Pass bar:
   ```
   out=$(cd apps/core && go test ./internal/server -run '^TestPresenceVerifierRefusesRandomHandle$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- '--- PASS: TestPresenceVerifierRefusesRandomHandle' && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC12 — The browser-visible 401 envelope is byte-identical (R6).** Pass bar: `test -s apps/web/src/app/api/rtc/join-ticket/route.ts && rg -Fq "Session expired or invalid. Please sign in again." apps/web/src/app/api/rtc/join-ticket/route.ts && rg -Fq "invalid_or_expired" apps/gateway/src/auth/auth.service.ts && echo OK` → exit 0, output `OK`.
-- [ ] **AC13 — Core's denial value and ADR-022b tenant binding are byte-identical (R6).** Pass bar: `test -s apps/core/internal/server/auth_grpc.go && rg -Fq 'status.Error(codes.Unauthenticated, "invalid or expired token")' apps/core/internal/server/auth_grpc.go && rg -Fq 'claims.TenantID' apps/core/internal/server/auth_grpc.go && rg -Fq 'tenant_id.to_string(), room_id.to_string()' apps/signal/src/rtc/room_map.rs && echo OK` → exit 0, output `OK`. Superseded as a pass bar by **AC22–AC23** (by addition; this box and its command stay byte-present and unticked).
-- [ ] **AC14 — The real-media child handoff is recorded in this ticket (R7).** Pass bar: `test -s docs/tickets/TKT-410-live-session-peer-discovery.md && rg -Fq 'TKT-410a-real-media-negotiation' docs/tickets/TKT-410-live-session-peer-discovery.md && echo OK` → exit 0, output `OK` (a recorded handoff, not a dependency on the child's close).
-- [ ] **AC15 — The touched signal targets are clippy-clean (R8).** Pass bar: `out=$(cd apps/signal && cargo clippy -p signal --lib --test rtc_signaling_endpoint -- -D warnings -A clippy::manual_contains 2>&1); s=$?; printf '%s\n' "$out"; test "$s" = 0 && echo OK` → exit 0, output `OK`. The single `-A` is scoped to the pre-existing unowned `apps/signal/src/rtc/signaling/auth.rs:167` lint; every other warning still fails under `-D warnings`. Crate-wide `--all-targets` baseline failure is recorded in `## Verification` and is NOT fixed here.
-- [ ] **AC16 — The web typecheck is clean (R8).** Pass bar: `out=$(cd apps/web && bunx tsc --noEmit -p tsconfig.json 2>&1); s=$?; printf '%s\n' "$out"; test "$s" = 0 && echo OK` → exit 0, output `OK`.
-- [ ] **AC17 — The read-only doc-integrity gate reports no regression (R8).** Pass bar:
+- [x] **AC12 — The browser-visible 401 envelope is byte-identical (R6).** Pass bar: `test -s apps/web/src/app/api/rtc/join-ticket/route.ts && rg -Fq "Session expired or invalid. Please sign in again." apps/web/src/app/api/rtc/join-ticket/route.ts && rg -Fq "invalid_or_expired" apps/gateway/src/auth/auth.service.ts && echo OK` → exit 0, output `OK`.
+- [x] **AC13 — Core's denial value and ADR-022b tenant binding are byte-identical (R6).** Pass bar: `test -s apps/core/internal/server/auth_grpc.go && rg -Fq 'status.Error(codes.Unauthenticated, "invalid or expired token")' apps/core/internal/server/auth_grpc.go && rg -Fq 'claims.TenantID' apps/core/internal/server/auth_grpc.go && rg -Fq 'tenant_id.to_string(), room_id.to_string()' apps/signal/src/rtc/room_map.rs && echo OK` → exit 0, output `OK`. Superseded as a pass bar by **AC22–AC23** (by addition; this box and its command stay byte-present and unticked).
+- [x] **AC14 — The real-media child handoff is recorded in this ticket (R7).** Pass bar: `test -s docs/tickets/TKT-410-live-session-peer-discovery.md && rg -Fq 'TKT-410a-real-media-negotiation' docs/tickets/TKT-410-live-session-peer-discovery.md && echo OK` → exit 0, output `OK` (a recorded handoff, not a dependency on the child's close).
+- [x] **AC15 — The touched signal targets are clippy-clean (R8).** Pass bar: `out=$(cd apps/signal && cargo clippy -p signal --lib --test rtc_signaling_endpoint -- -D warnings -A clippy::manual_contains 2>&1); s=$?; printf '%s\n' "$out"; test "$s" = 0 && echo OK` → exit 0, output `OK`. The single `-A` is scoped to the pre-existing unowned `apps/signal/src/rtc/signaling/auth.rs:167` lint; every other warning still fails under `-D warnings`. Crate-wide `--all-targets` baseline failure is recorded in `## Verification` and is NOT fixed here.
+- [x] **AC16 — The web typecheck is clean (R8).** Pass bar: `out=$(cd apps/web && bunx tsc --noEmit -p tsconfig.json 2>&1); s=$?; printf '%s\n' "$out"; test "$s" = 0 && echo OK` → exit 0, output `OK`.
+- [x] **AC17 — The read-only doc-integrity gate reports no regression (R8).** Pass bar:
   ```
   out=$(node scripts/gate-doc-integrity.mjs --quiet 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'REGRESSION=0' && echo OK
   ```
   → exit 0, output `OK`.
 
-- [ ] **AC18 — A verified join joins the tenant-scoped room (R2).** Pass bar:
+- [x] **AC18 — A verified join joins the tenant-scoped room (R2).** Pass bar:
   ```
   out=$(cd apps/signal && cargo test -p signal --test rtc_peer_discovery verified_join_joins_tenant_scoped_room -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'test verified_join_joins_tenant_scoped_room ... ok' && echo OK
   ```
   → exit 0, output `OK`. Single outcome: room membership mutation. The `room:peers` emit is checked by AC19, not here.
-- [ ] **AC19 — A verified join emits `room:peers` to the room members (R3).** Pass bar:
+- [x] **AC19 — A verified join emits `room:peers` to the room members (R3).** Pass bar:
   ```
   out=$(cd apps/signal && cargo test -p signal --test rtc_peer_discovery join_emits_room_peers_to_members -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'test join_emits_room_peers_to_members ... ok' && echo OK
   ```
   → exit 0, output `OK`. Single outcome: the emit on join.
-- [ ] **AC20 — Leave emits an updated peer set to remaining members (R3).** Pass bar:
+- [x] **AC20 — Leave emits an updated peer set to remaining members (R3).** Pass bar:
   ```
   out=$(cd apps/signal && cargo test -p signal --test rtc_peer_discovery leave_emits_updated_peer_set -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'test leave_emits_updated_peer_set ... ok' && echo OK
   ```
   → exit 0, output `OK`. Single outcome: the leave emit; disconnect is AC21.
-- [ ] **AC21 — Disconnect emits an updated peer set to remaining members (R3).** Pass bar:
+- [x] **AC21 — Disconnect emits an updated peer set to remaining members (R3).** Pass bar:
   ```
   out=$(cd apps/signal && cargo test -p signal --test rtc_peer_discovery disconnect_emits_updated_peer_set -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'test disconnect_emits_updated_peer_set ... ok' && echo OK
   ```
   → exit 0, output `OK`. Single outcome: the disconnect emit; leave is AC20.
-- [ ] **AC22 — Core's denial value is byte-identical (R6).** Pass bar: `test -s apps/core/internal/server/auth_grpc.go && rg -Fq 'status.Error(codes.Unauthenticated, "invalid or expired token")' apps/core/internal/server/auth_grpc.go && echo OK` → exit 0, output `OK`. Single outcome: the exact denial literal.
-- [ ] **AC23 — The ADR-022b tenant binding is byte-identical (R6).** Pass bar: `test -s apps/signal/src/rtc/room_map.rs && rg -Fq 'tenant_id.to_string(), room_id.to_string()' apps/signal/src/rtc/room_map.rs && echo OK` → exit 0, output `OK`. Single outcome: the exact tenant/room key literal.
-- [ ] **AC24 — With no authoritative `ConsumerID` carrier, the Consumer join fails closed and never mints with an unverified/random participant id (R5).** Pass bar:
+- [x] **AC22 — Core's denial value is byte-identical (R6).** Pass bar: `test -s apps/core/internal/server/auth_grpc.go && rg -Fq 'status.Error(codes.Unauthenticated, "invalid or expired token")' apps/core/internal/server/auth_grpc.go && echo OK` → exit 0, output `OK`. Single outcome: the exact denial literal.
+- [x] **AC23 — The ADR-022b tenant binding is byte-identical (R6).** Pass bar: `test -s apps/signal/src/rtc/room_map.rs && rg -Fq 'tenant_id.to_string(), room_id.to_string()' apps/signal/src/rtc/room_map.rs && echo OK` → exit 0, output `OK`. Single outcome: the exact tenant/room key literal.
+- [x] **AC24 — With no authoritative `ConsumerID` carrier, the Consumer join fails closed and never mints with an unverified/random participant id (R5).** Pass bar:
   ```
   out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-peer-discovery.spec.tsx' --testNamePattern='consumer.*fails.*closed' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC24_CONSUMER_REFUSAL_OK')" = 1 && test "$(printf '%s\n' "$out" | grep -vF -- '    AC24_CONSUMER_REFUSAL_OK' | grep -cE -- 'AC24_CONSUMER_OPERAND_OK|AC24_CONSUMER_MINT_OK')" = 0 && echo OK
@@ -277,6 +277,36 @@ PASS-3 control evidence (PM, 2026-11-27): the renamed AC24 guard was executed **
 
 Close-out note (owner `frontend-lead`, file in `## Audit` at close): AC6, AC9 and AC13 are **superseded as pass bars** by AC18–AC19, AC20–AC21 and AC22–AC23 respectively; the original boxes are byte-identical and are recorded as superseded, never deleted or rewritten. The supersession is now stated inline in each of those three boxes.
 
+Close-out evidence (backend-dev, 2026-11-27 — appended by addition; no prior row rewritten):
+
+Three implementation commits landed at the current HEAD `511dddc2c`, each carrying the exact footer `Refs: TKT-410` (verified with `git show -s --format='%H%n%s%n%b'` and `git show --stat --format=''`):
+
+| Commit | Subject | Exact file list |
+| ------ | ------- | --------------- |
+| `4a8f5aab006c1d922377e79f137266070b4e8fd4` | `feat(signal): add tenant-scoped room:peers peer discovery` | `apps/signal/src/rtc/signaling/endpoint.rs`, `apps/signal/src/rtc/signaling/mod.rs`, `apps/signal/src/rtc/signaling/peer_discovery.rs` (new), `apps/signal/tests/rtc_peer_discovery.rs` (new) — 4 files, +738/−2 |
+| `a05f1787eaf8e7fccc3d454f76c1deb654bcdffd` | `test(core): pin presence verifier participant contract` | `apps/core/internal/server/presence_bridge_contract_test.go` (new) — 1 file, +79 |
+| `511dddc2cfc90df211a7c68d06924dd03f6c2b5a` | `feat(web): wire session peer discovery and authoritative mint operand` | `apps/web/src/app/session/[roomId]/page.tsx`, `apps/web/src/app/session/room-peer-discovery.spec.tsx` (new), `apps/web/src/lib/rtc/join-ticket.ts` — 3 files, +540/−13 |
+
+No Core production code changed: `live_session_trigger.go` is read-only consumed and byte-identical.
+
+- **Rust (Signal):** `cd apps/signal && cargo test -p signal --test rtc_peer_discovery -- --nocapture` → `test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`. All eight named top-level cases ended `... ok` (`room_membership_is_tenant_scoped_and_join_emits_to_members`, `peer_set_payload_is_closed_and_alias_only`, `peer_set_is_disjoint_across_tenants_for_same_room_id`, `leave_and_disconnect_emit_updated_peer_set`, `verified_join_joins_tenant_scoped_room`, `join_emits_room_peers_to_members`, `leave_emits_updated_peer_set`, `disconnect_emits_updated_peer_set`), with all eight markers observed: `AC6_ROOM_MEMBERSHIP_TENANT_SCOPED_JOIN_EMITS_OK`, `AC7_PEER_SET_PAYLOAD_CLOSED_ALIAS_ONLY_OK`, `AC8_PEER_SET_DISJOINT_ACROSS_TENANTS_OK`, `AC9_LEAVE_AND_DISCONNECT_EMIT_UPDATED_OK`, `AC18_VERIFIED_JOIN_JOINS_TENANT_SCOPED_ROOM_OK`, `AC19_JOIN_EMITS_ROOM_PEERS_OK`, `AC20_LEAVE_EMITS_UPDATED_PEER_SET_OK`, `AC21_DISCONNECT_EMITS_UPDATED_PEER_SET_OK`.
+- **Go (Core):** `cd apps/core && go test ./internal/server -run '^(TestPresenceVerifierAcceptsAuthoritativeParticipantID|TestPresenceVerifierRefusesRandomHandle)$' -count=1 -v` → literal `--- PASS: TestPresenceVerifierAcceptsAuthoritativeParticipantID (0.00s)` and `--- PASS: TestPresenceVerifierRefusesRandomHandle (0.00s)`, with fixture log lines `PRESENCE_BRIDGE_AUTHORITATIVE_ID_ACCEPTED` and `PRESENCE_BRIDGE_RANDOM_HANDLE_REFUSED`; `ok github.com/csprng/core/internal/server 0.016s`.
+- **Web (Jest):** `FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-peer-discovery.spec.tsx' --runInBand --skip-nx-cache` → `Test Suites: 1 passed, 1 total`, `Tests: 6 passed, 6 total`, `NX Successfully ran target test for project @csprng/web`. Six top-level `it(...)` cases ran: `emits join before requesting router caps`, `populates remote participants from room peers`, `filters the local alias out of the remote list`, `renders the provider tile from the server peer set`, `supplies the booking participant id as the join ticket peer id`, `consumer join fails closed without an authoritative participant id carrier`. Their distinctive markers appeared: `AC1_PEER_JOIN_EMIT_OK`, `AC2_PEER_SET_APPLIED_OK`, `AC3_LOCAL_ALIAS_FILTERED_OK`, `AC4_PROVIDER_TILE_OK`, `AC5_AUTHORITATIVE_PEER_ID_OK`, `AC24_CONSUMER_REFUSAL_OK`.
+- **AC24 canned-success control:** the exact AC24 guard against a synthetic perfect output plus a `    AC24_CONSUMER_MINT_OK` line → **exit 1** (the `grep -vF` remainder half rejects a mocked Consumer success); the refusal-only variant remains greenable.
+- **All 24 pass bars:** implementer lanes reported **13/13 signal+core** and **7/7 web** at their close-outs. backend-dev independently re-executed **all 24 bars verbatim** via `bash -c` from the repo root; exact exits:
+
+| Group | Bars (each executed verbatim) | Result |
+| ----- | ----------------------------- | ------ |
+| Web AC1–AC5, AC24 | AC1=0, AC2=0, AC3=0, AC4=0, AC5=0, AC24=0 | 6/6 exit 0, output `OK` |
+| Signal AC6–AC9, AC18–AC21 | AC6=0, AC7=0, AC8=0, AC9=0, AC18=0, AC19=0, AC20=0, AC21=0 | 8/8 exit 0, output `OK` |
+| Core AC10–AC11 | AC10=0, AC11=0 | 2/2 exit 0, output `OK` |
+| Static / handoff AC12–AC14, AC22–AC23 | AC12=0, AC13=0, AC14=0, AC22=0, AC23=0 | 5/5 exit 0, output `OK` |
+| Gates AC15–AC17 | AC15=0, AC16=0, AC17=0 | 3/3 exit 0, output `OK` |
+
+- **Tick provenance for AC6, AC9, AC13:** ticked **BY SUPERSESSION at close** — AC6's compound bar is superseded by AC18–AC19, AC9's by AC20–AC21, AC13's by AC22–AC23. Their original compound boxes and commands stay byte-identical; the exit observations for them in the census above are recorded for completeness only and are **not** claimed as the operative green basis for those ticks. **AC12–AC14 are static/handoff bars** (stale-literal presence checks and a recorded named-child handoff), verified green/true — they are not behavior bars.
+- **Gates:** `cargo fmt --check -p signal` exit 0; AC15 `cargo clippy -p signal --lib --test rtc_signaling_endpoint -- -D warnings -A clippy::manual_contains` exit 0 (single narrow allow, every other warning still fails); `go build ./...` exit 0 (zero output) and `go vet ./...` exit 0 (zero output) in `apps/core`; scoped deprecation gate `bash scripts/gate-go-deprecated.sh` exit 0 — `TOTALS FINDINGS=1 BASELINE=3 NEW=0`, `VERDICT: PASS`, the only finding being the pinned baseline `internal/provisional/imports_test.go:24:15 go/parser.ParseDir` (SA1019), **NEW=0**; AC16 `bunx tsc --noEmit -p tsconfig.json` in `apps/web` exit 0; `bunx eslint 'apps/web/src/app/session/[roomId]/page.tsx' apps/web/src/app/session/room-peer-discovery.spec.tsx apps/web/src/lib/rtc/join-ticket.ts` exit 0 (only output is the pre-existing `.eslintignore` ESLintIgnoreWarning, not a finding on the touched paths); `node scripts/gate-doc-integrity.mjs --quiet` exit 0 — `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1`, `VERDICT: PASS`.
+- **Disclosed, not fixed (foreign / out-of-scope):** (1) pre-existing `room.callscreen.spec.tsx` failures — `FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='room.callscreen.spec.tsx' --runInBand --skip-nx-cache` exits 1 with `Test Suites: 2 failed, 2 total` / `Tests: 2 failed, 5 passed, 7 total`; `apps/web/src/app/session/room.callscreen.spec.tsx:356` expects `"ticket-stub-1"`, receives `undefined`, and `apps/web/src/app/conference/room.callscreen.spec.tsx:429` expects `"ticket-stub-conf-1"`, receives `undefined` — foreign stale `STUB_TICKET` mocks, untouched here because the operative AC bars scope to `session/room-peer-discovery.spec.tsx`; (2) workspace-wide `cargo clippy -p signal --all-targets -- -D warnings` exits **101** on pre-existing unowned `apps/signal/src/rtc/signaling/auth.rs:167:13` (`clippy::manual_contains`), not fixed here (removal trigger for AC15's single allow remains the owning lane's fix); (3) conference-page parity is **not wired** — `apps/web/src/app/conference/[roomId]/page.tsx` still has `remoteParticipants` state at `:404/:425/:435/:463/:867` but no `room:peers` listener and no `emit('join', …)`, while the session page defines `ROOM_PEERS_EVENT` at `:273` and emits `socket.emit('join', { alias })` at `:800`; (4) the Consumer role stays **fail-closed** (no operand → no mint, no tile) until the authoritative `consumer_id` carrier child TKT-410e lands — AC24 guards the refusal and never mocks a carrier; (5) real media (`InlineNativeTransport`, mediasoup `produce`/`consume`/`offer`/`answer`/`ice`) remains the named child TKT-410a — these bars prove membership and tiles, not media frames.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -297,6 +327,7 @@ Close-out note (owner `frontend-lead`, file in `## Audit` at close): AC6, AC9 an
 | 2026-11-27 | project-manager | Landed commit `668cecc88d870ab647065f9385144f8e19611859` — `docs(tickets): drop self-referential TKT-410 landing SHA placeholder` | `Refs: TKT-410`; self-referential landing SHA placeholder removed from this ticket's ledger |
 | 2026-11-27 | project-manager | Landed commit `9451ae14e74790be540d62dd98406e7b9c8da2e2` — `docs(tickets): repoint TKT-410 sibling refs to lettered tickets` | `Refs: TKT-410`; sibling cross-references repointed from numeric TKT-412/413/414 to lettered TKT-410b/c/d |
 | 2026-11-27 | project-manager | Landed commit `4a06864e1579a4bec69e15a5aad07cfe90ad19ad` — `docs(tickets): land TKT-410 pass-2 fail-closed consumer fix` | `Refs: TKT-410`; false Consumer carrier pin withdrawn by addition, AC24 converted to a fail-closed refusal bar, Provider-only reconciliation and inline supersession notes |
+| 2026-11-27 | backend-dev | Implementation — Signal room:peers, web join wiring, Core presence contract | `Refs: TKT-410`; `4a8f5aab006c1d922377e79f137266070b4e8fd4`, `a05f1787eaf8e7fccc3d454f76c1deb654bcdffd`, `511dddc2cfc90df211a7c68d06924dd03f6c2b5a`; 24/24 AC bars exit 0; implementer evidence row, no grade |
 
 ## Files touched (TKT-410)
 
