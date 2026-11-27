@@ -106,52 +106,52 @@ The responsible agent must record every material decision here WITH its reasonin
 
 ## Acceptance criteria
 
-- [ ] **AC1 — Session: an unauthorized connect_error rejects join before the caps timeout (R1).** Pass bar:
+- [x] **AC1 — Session: an unauthorized connect_error rejects join before the caps timeout (R1).** Pass bar:
   ```
   out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-connect-error.spec.tsx' --testNamePattern='^unauthorized connect error rejects join before the caps timeout$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC410D_SESSION_REJECT_OK')" = 1 && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC2 — Conference: an unauthorized connect_error rejects join before the caps timeout (R1).** Pass bar:
+- [x] **AC2 — Conference: an unauthorized connect_error rejects join before the caps timeout (R1).** Pass bar:
   ```
   out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='conference/room-connect-error.spec.tsx' --testNamePattern='^unauthorized connect error rejects join before the caps timeout$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC410D_CONFERENCE_REJECT_OK')" = 1 && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC3 — Session: no router caps emit after a terminal connect_error (R2).** Pass bar:
+- [x] **AC3 — Session: no router caps emit after a terminal connect_error (R2).** Pass bar:
   ```
   out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-connect-error.spec.tsx' --testNamePattern='^no router caps emit after a terminal connect error$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC410D_SESSION_NO_CAPS_EMIT_OK')" = 1 && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC4 — Conference: no router caps emit after a terminal connect_error (R2).** Pass bar:
+- [x] **AC4 — Conference: no router caps emit after a terminal connect_error (R2).** Pass bar:
   ```
   out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='conference/room-connect-error.spec.tsx' --testNamePattern='^no router caps emit after a terminal connect error$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC410D_CONFERENCE_NO_CAPS_EMIT_OK')" = 1 && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC5 — connect_error copy is actionable and distinct from the generic failure (R3).** Pass bar:
+- [x] **AC5 — connect_error copy is actionable and distinct from the generic failure (R3).** Pass bar:
   ```
   out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-connect-error.spec.tsx' --testNamePattern='^connect error copy is actionable and distinct from the generic failure$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC410D_COPY_DISTINCT_OK')" = 1 && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC6 — No token, claim, or PII in the copy or logs (R3).** Pass bar:
+- [x] **AC6 — No token, claim, or PII in the copy or logs (R3).** Pass bar:
   ```
   out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-connect-error.spec.tsx' --testNamePattern='^connect error copy and logs carry no token claim or PII$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC410D_NO_SECRET_LEAK_OK')" = 1 && echo OK
   ```
   → exit 0, output `OK`.
-- [ ] **AC7 — The 401 envelope copy is byte-identical (R4).** Pass bar: `test -s apps/web/src/app/api/rtc/join-ticket/route.ts && rg -Fq "Session expired or invalid. Please sign in again." apps/web/src/app/api/rtc/join-ticket/route.ts && echo OK` → exit 0, output `OK`.
-- [ ] **AC8 — The TKT-207j pinned invite copy is byte-identical (R4).** Pass bar: `test -s 'apps/web/src/app/session/[roomId]/page.tsx' && rg -Fq "This invite link is invalid or expired." 'apps/web/src/app/session/[roomId]/page.tsx' && echo OK` → exit 0, output `OK`.
-- [ ] **AC9 — Both `ErrorKind` unions declare `connect-refused` (R1/R3; PASS-1 B3, by addition).** Single-outcome positive source guard: extract only the two `type ErrorKind` blocks and require exactly one `  | 'connect-refused'` variant in each, so a stray declaration elsewhere cannot satisfy the bar. Pass bar:
+- [x] **AC7 — The 401 envelope copy is byte-identical (R4).** Pass bar: `test -s apps/web/src/app/api/rtc/join-ticket/route.ts && rg -Fq "Session expired or invalid. Please sign in again." apps/web/src/app/api/rtc/join-ticket/route.ts && echo OK` → exit 0, output `OK`.
+- [x] **AC8 — The TKT-207j pinned invite copy is byte-identical (R4).** Pass bar: `test -s 'apps/web/src/app/session/[roomId]/page.tsx' && rg -Fq "This invite link is invalid or expired." 'apps/web/src/app/session/[roomId]/page.tsx' && echo OK` → exit 0, output `OK`.
+- [x] **AC9 — Both `ErrorKind` unions declare `connect-refused` (R1/R3; PASS-1 B3, by addition).** Single-outcome positive source guard: extract only the two `type ErrorKind` blocks and require exactly one `  | 'connect-refused'` variant in each, so a stray declaration elsewhere cannot satisfy the bar. Pass bar:
   ```
   s='apps/web/src/app/session/[roomId]/page.tsx'; c='apps/web/src/app/conference/[roomId]/page.tsx'; test -f "$s" && test -f "$c" && test "$(sed -n '/^type ErrorKind =/,+12p' "$s" | grep -cF -- "  | 'connect-refused'")" -eq 1 && test "$(sed -n '/^type ErrorKind =/,+12p' "$c" | grep -cF -- "  | 'connect-refused'")" -eq 1 && echo OK
   ```
   → exit 0, output `OK`. RED at cut because neither union declares the kind; green only when both do, once each. Static source guard, not a fixture bar.
   **PASS-2 B1 (2026-11-28, by addition).** The superseded bar used `sed -n '/^type ErrorKind =/,/^;/p'`: the unions close on a variant line (`  | 'reconnect-failed';`) with no standalone `;`, so the range never terminated and extracted the entire remainder of both files (3027 lines at cut). Two variants anywhere in that remainder would satisfy `= 2` — a false-green. The bounded `,+12p` form above requires exactly one variant inside EACH bounded union, with `test -f` guards. Exact superseded bytes and executed controls are recorded in `## Verification`.
 
-- [ ] **AC10 — Both pages render the `connect-refused` branch with the pinned actionable copy (R3; PASS-2 B2, single-outcome static source guard).** Assert that each page has exactly one `errorKind === 'connect-refused'` render branch whose bounded 8-line window maps to `variant="join-failed"` with `detail={COPY_CONNECT_REFUSED}`, and that each page defines the exact fixed literal — with no shared `CallBannerVariant` change. Pass bar:
+- [x] **AC10 — Both pages render the `connect-refused` branch with the pinned actionable copy (R3; PASS-2 B2, single-outcome static source guard).** Assert that each page has exactly one `errorKind === 'connect-refused'` render branch whose bounded 8-line window maps to `variant="join-failed"` with `detail={COPY_CONNECT_REFUSED}`, and that each page defines the exact fixed literal — with no shared `CallBannerVariant` change. Pass bar:
   ```
   s='apps/web/src/app/session/[roomId]/page.tsx'; c='apps/web/src/app/conference/[roomId]/page.tsx'; test -f "$s" && test -f "$c" && test "$(grep -cF -- "errorKind === 'connect-refused'" "$s")" -eq 1 && test "$(grep -cF -- "errorKind === 'connect-refused'" "$c")" -eq 1 && sb=$(sed -n "/errorKind === 'connect-refused'/,+8p" "$s") && cb=$(sed -n "/errorKind === 'connect-refused'/,+8p" "$c") && printf '%s\n' "$sb" | grep -Fq -- 'variant="join-failed"' && printf '%s\n' "$sb" | grep -Fq -- 'detail={COPY_CONNECT_REFUSED}' && printf '%s\n' "$cb" | grep -Fq -- 'variant="join-failed"' && printf '%s\n' "$cb" | grep -Fq -- 'detail={COPY_CONNECT_REFUSED}' && grep -Fq -- "const COPY_CONNECT_REFUSED = 'The call server refused this join. Ask the host for a fresh invite and try again.';" "$s" && grep -Fq -- "const COPY_CONNECT_REFUSED = 'The call server refused this join. Ask the host for a fresh invite and try again.';" "$c" && echo OK
   ```
@@ -207,6 +207,87 @@ AC10 neg: no render branch           -> exit 1
 
 Both are static source guards, not fixture bars, so neither needs a marker; both are RED solely because the implementation is absent. The rendered-copy guard is hermetic by construction (fixed literal, no socket error object, no PII/token). AC census after this pass: 10 unticked boxes, 0 ticked. The Plan's "AC1–AC8 locally" line is not rewritten; AC9 and AC10 run alongside it at close.
 
+**Implementer close evidence (frontend-dev, 2026-11-28, by addition — every landed line above stays byte-identical):**
+
+Landing commit `1a6381eb410cbf1534848d08ee3d08e288d860eb` — `fix(web): surface socket connect_error immediately and abort caps request` — footer `Refs: TKT-410d`. Four files, staged by explicit pathspec, no others:
+
+| File | Role |
+| ---- | ---- |
+| `apps/web/src/app/session/[roomId]/page.tsx` | session page: terminal seam, distinct kind, late-IIFE guards, render branch |
+| `apps/web/src/app/conference/[roomId]/page.tsx` | conference page: terminal seam, `failJoin` mapping, render branch |
+| `apps/web/src/app/session/room-connect-error.spec.tsx` | NEW — four hermetic top-level fixtures (AC1/AC3/AC5/AC6) |
+| `apps/web/src/app/conference/room-connect-error.spec.tsx` | NEW — two hermetic top-level fixtures (AC2/AC4) |
+
+All 10 pass bars re-run verbatim from the repo root by `frontend-dev` at the landing commit (HEAD `1a6381eb…`); every bar executed on its own, each exit 0, output `OK`. Bars quoted verbatim from the AC section:
+
+```
+AC1  out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-connect-error.spec.tsx' --testNamePattern='^unauthorized connect error rejects join before the caps timeout$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
+     printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC410D_SESSION_REJECT_OK')" = 1 && echo OK
+     -> exit 0, output OK; marker AC410D_SESSION_REJECT_OK (exactly one four-space-indented line)
+
+AC2  out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='conference/room-connect-error.spec.tsx' --testNamePattern='^unauthorized connect error rejects join before the caps timeout$' --verbose --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
+     printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    AC410D_CONFERENCE_REJECT_OK')" = 1 && echo OK
+     -> exit 0, output OK; marker AC410D_CONFERENCE_REJECT_OK
+
+AC3  ... --testPathPatterns='session/room-connect-error.spec.tsx' --testNamePattern='^no router caps emit after a terminal connect error$' ... | grep -cFx -- '    AC410D_SESSION_NO_CAPS_EMIT_OK' ... && echo OK
+     -> exit 0, output OK; marker AC410D_SESSION_NO_CAPS_EMIT_OK
+
+AC4  ... --testPathPatterns='conference/room-connect-error.spec.tsx' --testNamePattern='^no router caps emit after a terminal connect error$' ... | grep -cFx -- '    AC410D_CONFERENCE_NO_CAPS_EMIT_OK' ... && echo OK
+     -> exit 0, output OK; marker AC410D_CONFERENCE_NO_CAPS_EMIT_OK
+
+AC5  ... --testPathPatterns='session/room-connect-error.spec.tsx' --testNamePattern='^connect error copy is actionable and distinct from the generic failure$' ... | grep -cFx -- '    AC410D_COPY_DISTINCT_OK' ... && echo OK
+     -> exit 0, output OK; marker AC410D_COPY_DISTINCT_OK
+
+AC6  ... --testPathPatterns='session/room-connect-error.spec.tsx' --testNamePattern='^connect error copy and logs carry no token claim or PII$' ... | grep -cFx -- '    AC410D_NO_SECRET_LEAK_OK' ... && echo OK
+     -> exit 0, output OK; marker AC410D_NO_SECRET_LEAK_OK
+
+AC7  test -s apps/web/src/app/api/rtc/join-ticket/route.ts && rg -Fq "Session expired or invalid. Please sign in again." apps/web/src/app/api/rtc/join-ticket/route.ts && echo OK
+     -> exit 0, output OK
+
+AC8  test -s 'apps/web/src/app/session/[roomId]/page.tsx' && rg -Fq "This invite link is invalid or expired." 'apps/web/src/app/session/[roomId]/page.tsx' && echo OK
+     -> exit 0, output OK
+
+AC9  s='apps/web/src/app/session/[roomId]/page.tsx'; c='apps/web/src/app/conference/[roomId]/page.tsx'; test -f "$s" && test -f "$c" && test "$(sed -n '/^type ErrorKind =/,+12p' "$s" | grep -cF -- "  | 'connect-refused'")" -eq 1 && test "$(sed -n '/^type ErrorKind =/,+12p' "$c" | grep -cF -- "  | 'connect-refused'")" -eq 1 && echo OK
+     -> exit 0, output OK
+
+AC10 s='apps/web/src/app/session/[roomId]/page.tsx'; c='apps/web/src/app/conference/[roomId]/page.tsx'; test -f "$s" && test -f "$c" && test "$(grep -cF -- "errorKind === 'connect-refused'" "$s")" -eq 1 && test "$(grep -cF -- "errorKind === 'connect-refused'" "$c")" -eq 1 && sb=$(sed -n "/errorKind === 'connect-refused'/,+8p" "$s") && cb=$(sed -n "/errorKind === 'connect-refused'/,+8p" "$c") && printf '%s\n' "$sb" | grep -Fq -- 'variant="join-failed"' && printf '%s\n' "$sb" | grep -Fq -- 'detail={COPY_CONNECT_REFUSED}' && printf '%s\n' "$cb" | grep -Fq -- 'variant="join-failed"' && printf '%s\n' "$cb" | grep -Fq -- 'detail={COPY_CONNECT_REFUSED}' && grep -Fq -- "const COPY_CONNECT_REFUSED = 'The call server refused this join. Ask the host for a fresh invite and try again.';" "$s" && grep -Fq -- "const COPY_CONNECT_REFUSED = 'The call server refused this join. Ask the host for a fresh invite and try again.';" "$c" && echo OK
+     -> exit 0, output OK
+```
+
+AC1/AC2/AC3/AC4/AC5/AC6 each ran with `--runInBand --skip-nx-cache`, `FORCE_COLOR=0`, both streams captured via `2>&1`, and each required `Test Suites: 1 passed, 1 total`, `Tests:.*1 passed`, zero uppercase `FAIL`, and exactly one four-space-indented fixture marker. AC census after this pass: 10 ticked boxes, 0 unticked.
+
+**Seam details (read from the landing commit's diff):**
+
+- Per-instance terminal ref + reject refs, never a module global: each page adds `const connectRefusedRef = useRef(false)`, `capsRejectRef = useRef<PendingReject | null>(null)` (session also `pendingJoinRejectRef`). All three are reset (`false`/`null`) at the start of each join attempt. The `connect_error` listener sets only the boolean class (`connectRefusedRef.current = true`) and calls the per-instance reject refs; the socket error object, message, ticket, claims and tenant id are never stored, interpolated or logged.
+- Fixed class-only error log: session `console.error('[session socket connect_error] terminal refusal')`, conference `console.error('[conference socket connect_error] terminal refusal')` — the parameter is gone (`(e) =>` → `() =>`), so no raw error is widened into any log line.
+- `requestRouterCaps` fails closed before emit: both pages check `if (isRefused())` and throw the fixed copy (`new JoinError('connect-refused', COPY_CONNECT_REFUSED)` session; `new Error(COPY_CONNECT_REFUSED)` conference) before `socket.emit('get-router-caps', …)`; a second `isRefused()` check after `registerReject` settles any pending caps promise via the reject ref (clearing the 3000 ms session / 800 ms conference timer) so neither timer can resolve it.
+- Session late-IIFE guards: `if (connectRefusedRef.current) throw new JoinError('connect-refused', COPY_CONNECT_REFUSED);` immediately before `createMediaPlane({...})` and immediately before `setPhaseBoth('in-call')`, so the race catch wins before either step; `cancelJoinRef.current` is deliberately NOT set on this path (its early return would drop the user to lobby instead of the error screen).
+- Conference mapping: catch adds `if (connectRefusedRef.current) { failJoin('connect-refused', COPY_CONNECT_REFUSED); return; }` ahead of the regex-derived `message` branch — `failJoin(ErrorKind, string)` tears down silently and sets the error phase with the fixed copy; no raw server string and no derived message.
+- Exact render branches: session error-kind ternary adds an `errorKind === 'connect-refused'` branch ahead of the `join-failed` fallback; conference `renderError` adds `if (errorKind === 'connect-refused')` ahead of the `room-full` fallback. Both render `<CallBanner variant="join-failed" detail={COPY_CONNECT_REFUSED} … />` with the existing Rejoin / Back actions. No `CallBannerVariant` change: `apps/web/src/components/call/CallBanner.tsx` is not in the commit's four files; the `detail` prop is the sole carrier.
+- The exact fixed literal is defined on one line on each page behind a `// prettier-ignore` guard: `const COPY_CONNECT_REFUSED = 'The call server refused this join. Ask the host for a fresh invite and try again.';`
+
+**Byte-identity (R4):**
+
+- 401 envelope: `apps/web/src/app/api/rtc/join-ticket/route.ts` carries `Session expired or invalid. Please sign in again.` verbatim (AC7 green); the file is not among the commit's four files.
+- TKT-207j pinned invite copy: `This invite link is invalid or expired.` (AC8 green) is unchanged in the session-page diff.
+- Parent `join` emit / `room:peers` listener: both fixtures assert `socket.count('join') === 1` (session AC3, conference AC4); the diffs do not touch the parent browser join emit or the `room:peers` listener.
+- TKT-410a media path: `createMediaPlane` / `apps/web/src/lib/rtc/media-negotiation.ts` are not touched by the commit (the session page only adds a guard before the existing call). A foreign uncommitted `M apps/web/src/lib/rtc/media-negotiation.ts` exists in the shared tree and is outside this ticket's scope — left untouched and not staged.
+
+**Gates (all re-run by `frontend-dev` at the landing commit):**
+
+- `bunx tsc --noEmit -p apps/web/tsconfig.json` → exit 0.
+- `bunx eslint` over the four touched paths → exit 0 (the `.eslintignore` migration notice is a pre-existing config warning, not a finding).
+- `bunx prettier --check` over the four touched paths → clean ("All matched files use Prettier code style!").
+- `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, REGRESSION 0.
+- `node scripts/gate-done-ac-ticked.mjs` → PASS (exit 0); `node scripts/gate-audit-placeholder.mjs` → PASS (exit 0).
+- `node scripts/gate-ticket-uniqueness.mjs` → PASS (exit 0, no duplicate TKT IDs); `node scripts/gate-ticket-index-order.mjs` → PASS (exit 0, no violations).
+
+**Disclosures:**
+
+- Full web suite shows two pre-existing foreign callscreen stale-mock failures (2 failed / 39 passed), reported by the implementer; they are unrelated to this ticket's file-scoped bars and are left untouched.
+- No live venue used: every bar is hermetic (fake socket + Jest fake timers); no Signal server, env, credentials, port-forward or Tilt resource.
+- `// prettier-ignore` guards above `COPY_CONNECT_REFUSED` on both pages protect the pinned single-line literal that AC10 greps verbatim — the literal must not be reflowed.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -216,6 +297,7 @@ Both are static source guards, not fixture bars, so neither needs a marker; both
 | <YYYY-MM-DD> | <frontend-lead> | **Code review (QA stage) — grade A or A+** | <per-criterion findings with evidence> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <frontend-lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, Status → done> |
+| 2026-11-28 | frontend-dev | Implementation commit `1a6381eb410cbf1534848d08ee3d08e288d860eb` — `fix(web): surface socket connect_error immediately and abort caps request` | Implementation — connect_error UX; four files (2 pages + 2 new specs), footer `Refs: TKT-410d`; all 10 AC bars re-run exit 0 / OK; tsc, eslint, prettier, doc-integrity, uniqueness and index-order clean. Implementer evidence only — no QA verdict. |
 
 ## Files touched (TKT-410d)
 
