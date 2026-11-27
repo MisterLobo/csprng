@@ -971,6 +971,19 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	}
 	defer log.Sync()
 
+	// TKT-409 slice 1: latch the single DEBUG gate from cfg.Debug, then
+	// refuse boot FATALLY when DEBUG=1 is set in a production environment.
+	// This is a GLOBAL gate (not the live-session trigger's venue gate) and
+	// sits before every production gate and before any listener, relay or
+	// consumer starts. `return` keeps an injected fatal recorder from
+	// falling through into a partial service start; production's default
+	// fatal exits the process before it is reached.
+	configureDebugLogging(cfg)
+	if reason := debugBootRefusalReason(cfg); reason != "" {
+		debugBootFatal("server: refusing production boot with DEBUG=1", zap.String("reason", reason))
+		return
+	}
+
 	// TKT-316o: the invite-accept decision is made in authz
 	// (AcceptInvite), not in the ops edge. Wire the same core logger into
 	// that path so the exact rejection is visible server-side; nil in

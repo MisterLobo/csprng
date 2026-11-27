@@ -114,11 +114,15 @@ func (a *AuthGRPCServer) IssueSessionTicket(ctx context.Context, req *authv1.Iss
 	if err != nil {
 		authLogWarn("auth grpc join ticket: token denied",
 			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		authLogDebug("auth grpc join ticket: token denied",
+			debugRefusalFields(debugBranchTokenDenied, raw, debugCauseFields(err, codes.Unauthenticated)...)...)
 		return nil, grpcAuthDenied
 	}
 	if len(a.Svc.CoreIssuers) > 0 && !authz.IssuerAllowed(claims.Issuer, a.Svc.CoreIssuers) {
 		authLogWarn("auth grpc join ticket: untrusted issuer",
 			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		authLogDebug("auth grpc join ticket: untrusted issuer",
+			debugRefusalFields(debugBranchIssuerUntrusted, raw)...)
 		return nil, grpcAuthDenied
 	}
 
@@ -134,6 +138,8 @@ func (a *AuthGRPCServer) IssueSessionTicket(ctx context.Context, req *authv1.Iss
 	}
 	if !rolesOK {
 		a.joinTicketAudit(ctx, "denied", claims.Subject, roomID, claims.TenantID)
+		authLogDebug("auth grpc join ticket: roles invalid",
+			debugRefusalFields(debugBranchRolesInvalid, raw)...)
 		return nil, grpcAuthDenied
 	}
 
@@ -146,6 +152,31 @@ func (a *AuthGRPCServer) IssueSessionTicket(ctx context.Context, req *authv1.Iss
 	requestTenant := joinTicketTenantFromMetadata(ctx)
 	if requestTenant == "" || claims.TenantID == "" || requestTenant != claims.TenantID {
 		a.joinTicketAudit(ctx, "denied", claims.Subject, roomID, claims.TenantID)
+		// This branch has no error value: the DEBUG raw-cause tier carries
+		// the two presence booleans in place of `cause`/`grpc_code`.
+		tenantMetadataPresent := requestTenant != ""
+		tenantMatch := tenantMetadataPresent && claims.TenantID != "" && requestTenant == claims.TenantID
+		outcome := debugBranchTenantAbsent
+		if tenantMetadataPresent && claims.TenantID != "" && !tenantMatch {
+			outcome = debugBranchTenantMismatch
+		}
+		authLogDebug("auth grpc join ticket: tenant refusal",
+			debugRefusalFields(outcome, raw,
+				zap.Bool("tenant_metadata_present", tenantMetadataPresent),
+				zap.Bool("tenant_match", tenantMatch))...)
+		// Always-on redacted WARN (dev AND prod): stable outcome code,
+		// request id when present, and presence booleans only. No claim
+		// value, bearer, secret, participant id, or error prose — even
+		// when the decoded claim map is available to this handler.
+		warnFields := []zap.Field{
+			zap.String("outcome", outcome),
+			zap.Bool("tenant_metadata_present", tenantMetadataPresent),
+			zap.Bool("tenant_match", tenantMatch),
+		}
+		if rid := journeyRequestID(ctx); rid != "" {
+			warnFields = append(warnFields, zap.String("request_id", rid))
+		}
+		authLogWarn("auth grpc join ticket: tenant denial", warnFields...)
 		return nil, grpcAuthDenied
 	}
 
@@ -153,6 +184,8 @@ func (a *AuthGRPCServer) IssueSessionTicket(ctx context.Context, req *authv1.Iss
 	secret := os.Getenv(joinTicketSecretEnv)
 	if secret == "" {
 		authLogWarn("auth grpc join ticket: signing secret not configured")
+		authLogDebug("auth grpc join ticket: signing secret not configured",
+			debugRefusalFields(debugBranchSecretMissing, raw)...)
 		a.joinTicketAudit(ctx, "denied", claims.Subject, roomID, claims.TenantID)
 		return nil, status.Error(codes.Unavailable, "internal error")
 	}
@@ -171,6 +204,8 @@ func (a *AuthGRPCServer) IssueSessionTicket(ctx context.Context, req *authv1.Iss
 	ticket, err := tok.SignedString([]byte(secret))
 	if err != nil {
 		authLogWarn("auth grpc join ticket: mint failed", zap.Error(err))
+		authLogDebug("auth grpc join ticket: mint failed",
+			debugRefusalFields(debugBranchMintFailed, raw, debugCauseFields(err, codes.Unavailable)...)...)
 		return nil, status.Error(codes.Unavailable, "internal error")
 	}
 
