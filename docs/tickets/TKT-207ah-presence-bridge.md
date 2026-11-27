@@ -220,8 +220,8 @@ The two bars below are appended by addition under the 2026-11-27 NATS-unavailabl
 
 The two bars below are appended by addition. AC38 is a corrected env-name census that counts only ACTUAL environment reads, and AC39 asserts that no credential, TLS, secret or key env name is read beyond that allowlist; both SUPERSEDE AT CLOSE the `NATS_*` census clauses of AC15, AC22 and AC35. The three original ACs stay byte-identical as landed history and their census clauses are never re-run by the closer. The needle matches only env-read call syntax — `env::var("NAME")`, `std::env::var("NAME")`, `env::var(CONSTANT)`, `Getenv("NAME")` and `GetEnv("NAME", …)` — never a bare `NATS_[A-Z0-9_]+` token, a literal string or a marker constant. The allowlist is exactly the one new name `USE_JETSTREAM_STORE_DEFAULT` plus the pre-existing `NATS_TLS_CA` NATS CA read and the pre-existing `SIGNAL_JETSTREAM_URL` carrier re-added by the flag diff; any other name read in added lines under `Refs: TKT-207ah` is refused. No existing box is changed or ticked by this amendment and `Status` stays `open`.
 
-- [ ] **AC38 — The env-name census counts actual reads only: the sole new name is `USE_JETSTREAM_STORE_DEFAULT` (R1; corrected census, supersedes the `NATS_*` census clauses of AC15 and AC22 and clause 3 of AC35 at close).** Pass bar: `set -o pipefail; test -n "$(git log --format='%H' --grep='Refs: TKT-207ah')" && { { git log --format='%H' --grep='Refs: TKT-207ah' | xargs -I{} git show --format= --unified=0 {} -- apps/signal apps/core/internal/server apps/core/internal/session | rg '^\+' | rg -o '(env::var|Getenv|GetEnv)\("?[A-Z][A-Z0-9_]*"?' | sed -E 's/.*\("?([A-Z][A-Z0-9_]*)"?/\1/' | sort -u || true; } | { rg -v '^(NATS_TLS_CA|USE_JETSTREAM_STORE_DEFAULT|SIGNAL_JETSTREAM_URL)$' || true; } | wc -l | grep -qx '0'; } && echo OK` → exit 0, output `OK` (single outcome: the count of disallowed names actually read in added lines is exactly 0; the `test -n` guard prevents an empty-history vacuous green; the `NATS_URL` venue constant, the `NATS_UNAVAILABLE` marker substring and every other literal or fixture token are ignored because they are not env reads). SUPERSEDES the census clauses of AC15, AC22 and AC35 at close; their original text is never re-run.
-- [ ] **AC39 — No new credential, TLS, secret or key env name is read under this footer (R1; same read-only needle, supersedes the `NATS_*` census clauses of AC15, AC22 and AC35 at close).** Pass bar: `set -o pipefail; test -n "$(git log --format='%H' --grep='Refs: TKT-207ah')" && { { git log --format='%H' --grep='Refs: TKT-207ah' | xargs -I{} git show --format= --unified=0 {} -- apps/signal apps/core/internal/server apps/core/internal/session | rg '^\+' | rg -o '(env::var|Getenv|GetEnv)\("?[A-Z][A-Z0-9_]*"?' | sed -E 's/.*\("?([A-Z][A-Z0-9_]*)"?/\1/' | sort -u || true; } | { rg '(SECRET|TOKEN|PASSWORD|CREDENTIAL|PRIVATE_KEY|API_KEY|TLS|CERT|CRED)' || true; } | { rg -v '^(NATS_TLS_CA|USE_JETSTREAM_STORE_DEFAULT|SIGNAL_JETSTREAM_URL)$' || true; } | wc -l | grep -qx '0'; } && echo OK` → exit 0, output `OK` (single outcome: zero names matching `SECRET|TOKEN|PASSWORD|CREDENTIAL|PRIVATE_KEY|API_KEY|TLS|CERT|CRED` survive the allowlist filter over actual env reads in added lines; `NATS_TLS_CA` is the pinned pre-existing TLS-named CA read and is allowed; `test -n` prevents a vacuous green). SUPERSEDES the census clauses of AC15, AC22 and AC35 at close; their original text is never re-run.
+- [x] **AC38 — The env-name census counts actual reads only: the sole new name is `USE_JETSTREAM_STORE_DEFAULT` (R1; corrected census, supersedes the `NATS_*` census clauses of AC15 and AC22 and clause 3 of AC35 at close).** Pass bar: `set -o pipefail; test -n "$(git log --format='%H' --grep='Refs: TKT-207ah')" && { { git log --format='%H' --grep='Refs: TKT-207ah' | xargs -I{} git show --format= --unified=0 {} -- apps/signal apps/core/internal/server apps/core/internal/session | rg '^\+' | rg -o '(env::var|Getenv|GetEnv)\("?[A-Z][A-Z0-9_]*"?' | sed -E 's/.*\("?([A-Z][A-Z0-9_]*)"?/\1/' | sort -u || true; } | { rg -v '^(NATS_TLS_CA|USE_JETSTREAM_STORE_DEFAULT|SIGNAL_JETSTREAM_URL)$' || true; } | wc -l | grep -qx '0'; } && echo OK` → exit 0, output `OK` (single outcome: the count of disallowed names actually read in added lines is exactly 0; the `test -n` guard prevents an empty-history vacuous green; the `NATS_URL` venue constant, the `NATS_UNAVAILABLE` marker substring and every other literal or fixture token are ignored because they are not env reads). SUPERSEDES the census clauses of AC15, AC22 and AC35 at close; their original text is never re-run.
+- [x] **AC39 — No new credential, TLS, secret or key env name is read under this footer (R1; same read-only needle, supersedes the `NATS_*` census clauses of AC15, AC22 and AC35 at close).** Pass bar: `set -o pipefail; test -n "$(git log --format='%H' --grep='Refs: TKT-207ah')" && { { git log --format='%H' --grep='Refs: TKT-207ah' | xargs -I{} git show --format= --unified=0 {} -- apps/signal apps/core/internal/server apps/core/internal/session | rg '^\+' | rg -o '(env::var|Getenv|GetEnv)\("?[A-Z][A-Z0-9_]*"?' | sed -E 's/.*\("?([A-Z][A-Z0-9_]*)"?/\1/' | sort -u || true; } | { rg '(SECRET|TOKEN|PASSWORD|CREDENTIAL|PRIVATE_KEY|API_KEY|TLS|CERT|CRED)' || true; } | { rg -v '^(NATS_TLS_CA|USE_JETSTREAM_STORE_DEFAULT|SIGNAL_JETSTREAM_URL)$' || true; } | wc -l | grep -qx '0'; } && echo OK` → exit 0, output `OK` (single outcome: zero names matching `SECRET|TOKEN|PASSWORD|CREDENTIAL|PRIVATE_KEY|API_KEY|TLS|CERT|CRED` survive the allowlist filter over actual env reads in added lines; `NATS_TLS_CA` is the pinned pre-existing TLS-named CA read and is allowed; `test -n` prevents a vacuous green). SUPERSEDES the census clauses of AC15, AC22 and AC35 at close; their original text is never re-run.
 
 ## AC waivers
 
@@ -767,6 +767,205 @@ $ actual env reads in added lines under this footer (robust needle) →
 
 **Needle controls (non-vacuous):** the needle `(env::var|Getenv|GetEnv)\("?[A-Z][A-Z0-9_]*"?` matched all four read forms on synthetic added lines — `std::env::var("NATS_URL")`, `env::var("NEW_SECRET_TOKEN")`, `std::env::var(USE_JETSTREAM_STORE_DEFAULT)` and `config.GetEnv("X_TLS_CERT", "d")` — yielding `NATS_URL`, `NEW_SECRET_TOKEN`, `USE_JETSTREAM_STORE_DEFAULT`, `X_TLS_CERT`; the same needle on the literal fixture lines `pub const NATS_URL: &str = "nats://localhost:4222";` and `emit_markers(&["…NATS_UNAVAILABLE"]);` produced no matches (exit 1), while the old bare-token needle on that same fixture produced `NATS_URL` and `NATS_UNAVAILABLE`, reproducing the defect. The bars therefore fail if a real new env or credential read lands, and do not fail on test fixture text.
 
+### Testing-gate verification (2026-11-27, backend-testing; committed HEAD `baeff17236234e2fdddc94e5e3b3ba313dcca5a4`)
+
+This subsection is appended by addition. It re-executes the scoped suites, coverage instruments, operative AC bars and read-only doc gates against the delivered landing set (`a4d305313`, `60797edea`, `0cf29b462`, `023a4128e`, `62f01f7cf`, `eaf50333`, `9cc84674`, `baeff172`). The shared tree carried foreign modifications throughout; no foreign path was read, written, staged or committed by this gate, and no pre-existing row, decision row, Audit row, code byte or `Status` was changed. The only boxes changed are AC38 and AC39, ticked below after their bars returned green. No push.
+
+**1 — Rust integration suite, verbatim command and output:**
+
+```
+$ cd apps/signal && cargo test -p signal --test rtc_presence_bridge -- --nocapture
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.81s
+     Running tests/rtc_presence_bridge.rs (<workspace>/target/debug/deps/rtc_presence_bridge-821d311fdcf15c93)
+PRESENCE_EMIT_JOIN_LEAVE
+PRESENCE_SUBJECT_AND_PAYLOAD_CLOSED
+PRESENCE_NO_EMIT_ON_FAILED_JOIN_OR_REFUSED_LEAVE
+USE_JETSTREAM_STORE_DEFAULT_FALSE_OVERRIDES_IN_ANY_VENUE
+USE_JETSTREAM_STORE_DEFAULT_TRUE_SELECTS_LIVE_IN_ANY_VENUE
+USE_JETSTREAM_STORE_DEFAULT_UNSET_FOLLOWS_AMBIENT
+USE_JETSTREAM_STORE_DEFAULT_INVALID_REFUSES
+ROOM_LIFECYCLE_DEGRADES_TO_INMEM_WHEN_NATS_UNAVAILABLE
+INVALID_FLAG_STILL_REFUSES
+RUST_SUITE_EXIT=0
+```
+
+Independent captured re-run, marker counts (all nine exactly 1):
+
+```
+suite exit=0
+PRESENCE_EMIT_JOIN_LEAVE                                       count=1
+PRESENCE_SUBJECT_AND_PAYLOAD_CLOSED                            count=1
+PRESENCE_NO_EMIT_ON_FAILED_JOIN_OR_REFUSED_LEAVE               count=1
+USE_JETSTREAM_STORE_DEFAULT_FALSE_OVERRIDES_IN_ANY_VENUE       count=1
+USE_JETSTREAM_STORE_DEFAULT_TRUE_SELECTS_LIVE_IN_ANY_VENUE     count=1
+USE_JETSTREAM_STORE_DEFAULT_UNSET_FOLLOWS_AMBIENT              count=1
+USE_JETSTREAM_STORE_DEFAULT_INVALID_REFUSES                    count=1
+ROOM_LIFECYCLE_DEGRADES_TO_INMEM_WHEN_NATS_UNAVAILABLE         count=1
+INVALID_FLAG_STILL_REFUSES                                     count=1
+```
+
+**2 — Each named Rust test individually** (`cargo test -p signal --test rtc_presence_bridge <name> -- --nocapture`), cargo exit and guarded-marker count:
+
+```
+AC14 TestPresenceNoEmitOnFailedJoinOrRefusedLeave              -> exit=0 marker_count=1
+AC26 TestUseJetstreamStoreDefaultFalseOverridesInAnyVenue      -> exit=0 marker_count=1
+AC27 TestUseJetstreamStoreDefaultTrueSelectsLiveInAnyVenue     -> exit=0 marker_count=1
+AC28 TestUseJetstreamStoreDefaultUnsetFollowsAmbient           -> exit=0 marker_count=1
+AC29 TestUseJetstreamStoreDefaultInvalidRefuses                -> exit=0 marker_count=1
+AC36 TestRoomLifecycleDegradesToInmemWhenNatsUnavailable       -> exit=0 marker_count=1
+AC37 TestInvalidFlagStillRefuses                               -> exit=0 marker_count=1
+```
+
+AC16/AC17 note: their original named tests/markers (`TestPresencePublisherSelectedBySignalJetstreamUrl`, `TestRoomLifecycleJetStreamSelectedBySignalJetstreamUrl`, `PRESENCE_PUBLISHER_SELECTED_BY_SIGNAL_JETSTREAM_URL`, `ROOM_LIFECYCLE_JETSTREAM_SELECTED_BY_SIGNAL_JETSTREAM_URL`) are absent from the delivered test file (verbatim grep: no matches); both ACs are ticked by the recorded supersession chain to AC26–AC29, not by those bars. The delivered file carries exactly seven named `Test*` functions (`:220`, `:358`, `:386`, `:425`, `:453`, `:479`, `:543`).
+
+**3 — Go suites with coverage (from `apps/core`):**
+
+```
+$ go test ./internal/session/ -count=1 -coverprofile=tmp/tkt207ah-session.cover
+ok  	github.com/csprng/core/internal/session	0.088s	coverage: 62.7% of statements
+GO_SESSION_EXIT=0
+$ go tool cover -func=tmp/tkt207ah-session.cover
+github.com/csprng/core/internal/session/workflow.go:75:		ReconciliationSignalForEvent	100.0%
+github.com/csprng/core/internal/session/workflow.go:90:		IsPresenceEvent			100.0%
+github.com/csprng/core/internal/session/workflow.go:681:	containsVerified		83.3%
+total:								(statements)			62.7%
+COVER_SESSION_EXIT=0
+
+$ go test ./internal/server/ -count=1 -coverprofile=tmp/tkt207ah-server.cover -run '^Test.*Presence|^TestLiveSession'
+ok  	github.com/csprng/core/internal/server	0.034s	coverage: 6.3% of statements
+GO_SERVER_EXIT=0
+$ go tool cover -func=tmp/tkt207ah-server.cover
+github.com/csprng/core/internal/server/live_session_trigger.go:548:	resetLiveSessionPresenceGate	100.0%
+github.com/csprng/core/internal/server/live_session_trigger.go:556:	presenceGateAccepts		80.0%
+github.com/csprng/core/internal/server/live_session_trigger.go:570:	presenceGateCommit		100.0%
+github.com/csprng/core/internal/server/live_session_trigger.go:584:	presenceVerifierFromService	100.0%
+github.com/csprng/core/internal/server/live_session_trigger.go:606:	signalLiveSessionPresence	80.5%
+github.com/csprng/core/internal/server/live_session_trigger.go:682:	processLiveSessionPresenceMessage	66.7%
+github.com/csprng/core/internal/server/live_session_trigger.go:693:	processLiveSessionMessage	74.1%
+github.com/csprng/core/internal/server/live_session_trigger.go:999:	consumeLiveSessionMessage	69.2%
+total:									(statements)		6.3%
+COVER_SERVER_EXIT=0
+```
+
+Coverage vs the 60% `internal/` floor: `internal/session` is a full-suite measure at **62.7%**, above the floor. `internal/server` is **6.3%** under the narrow `-run '^Test.*Presence|^TestLiveSession'` subset and is **not representative** of the package: per the TKT-408 precedent (`TKT-408-dev-live-session-relay-venue.md:475`) the floor is a full-suite measure, and a valid full-suite percentage is not obtainable here because the package suite is RED on four foreign failures (disclosure below). Every presence function this ticket touched is individually at or above the floor (100.0 / 80.0 / 100.0 / 100.0 / 80.5 / 66.7 / 74.1 / 69.2 percent above). No foreign failure was fixed.
+
+**4 — Five named Go tests with `-v`, literal `--- PASS:` asserted (plus the AC6 grace test):**
+
+```
+AC30 TestPresenceSignalMapping                          -> go_exit=0 PASS_LINE=--- PASS: TestPresenceSignalMapping (0.00s)
+AC31 TestSignalPresenceVerifiedForward                  -> go_exit=0 PASS_LINE=--- PASS: TestSignalPresenceVerifiedForward (0.00s)
+AC32 TestPresenceFailClosed                             -> go_exit=0 PASS_LINE=--- PASS: TestPresenceFailClosed (0.00s)
+AC33 TestPresenceParticipantIDSurvivesCarrier           -> go_exit=0 PASS_LINE=--- PASS: TestPresenceParticipantIDSurvivesCarrier (0.00s)
+AC34 TestPresenceOpaqueParticipantIDVerifiedWithoutParse -> go_exit=0 PASS_LINE=--- PASS: TestPresenceOpaqueParticipantIDVerifiedWithoutParse (0.00s)
+AC6  TestLiveSessionWorkflowPresenceGrace               -> go_exit=0 PASS_LINE=--- PASS: TestLiveSessionWorkflowPresenceGrace (0.05s)
+```
+
+**5 — AC bars, verbatim pass-bar text executed from the repo root** (exit and stdout recorded, no bar paraphrased):
+
+| AC | Bar form | Output | Exit |
+| -- | -------- | ------ | ---- |
+| AC1 | verbatim | `OK` | 0 |
+| AC2 | verbatim | `OK` | 0 |
+| AC6 | verbatim | `OK` | 0 |
+| AC7 | verbatim | `OK` | 0 |
+| AC14 | verbatim | `OK` | 0 |
+| AC15 | verbatim | empty (recorded RED census, superseded by AC38/AC39) | 1 |
+| AC26 | verbatim | `OK` | 0 |
+| AC27 | verbatim | `OK` | 0 |
+| AC28 | verbatim | `OK` | 0 |
+| AC29 | verbatim | `OK` | 0 |
+| AC30 | verbatim captured-output | `OK` | 0 |
+| AC31 | verbatim captured-output | `OK` | 0 |
+| AC32 | verbatim captured-output | `OK` | 0 |
+| AC33 | verbatim captured-output | `OK` | 0 |
+| AC34 | verbatim captured-output | `OK` | 0 |
+| AC35 | verbatim | `NATS_URL` x17 and `NATS_UNAVAILABLE` x2 (clauses 1–2 pass; census clause 3 RED, superseded by AC38/AC39) | 1 |
+| AC36 | verbatim captured-output | `OK` | 0 |
+| AC37 | verbatim captured-output | `OK` | 0 |
+| AC38 | verbatim | `OK` — disallowed actual env reads = 0 | 0 |
+| AC39 | verbatim | `OK` — disallowed credential/TLS/secret reads = 0 | 0 |
+
+Verbatim capture line for every executed bar:
+
+```
+AC1 exit=0 stdout=OK
+AC2 exit=0 stdout=OK
+AC6 exit=0 stdout=OK
+AC7 exit=0 stdout=OK
+AC14 exit=0 stdout=OK
+AC15 exit=1 stdout=''
+AC26 exit=0 stdout=OK
+AC27 exit=0 stdout=OK
+AC28 exit=0 stdout=OK
+AC29 exit=0 stdout=OK
+AC30 exit=0 stdout=OK
+AC31 exit=0 stdout=OK
+AC32 exit=0 stdout=OK
+AC33 exit=0 stdout=OK
+AC34 exit=0 stdout=OK
+AC35 exit=1 stdout=NATS_URL x17 and NATS_UNAVAILABLE x2
+AC36 exit=0 stdout=OK
+AC37 exit=0 stdout=OK
+AC38 exit=0 stdout=OK
+AC39 exit=0 stdout=OK
+```
+
+AC15 and AC35 reproduce the recorded RED census of Disclosure D2 and the PM-cutter census subsection (`:743-768`); they are not claimed green. AC38/AC39 are the authoritative replacement census bars and both printed `OK` at this HEAD; their boxes are ticked by this gate. The `test -n` guards make all four census bars non-vacuous.
+
+**6 — Superseded bars NOT re-run; chain verified instead:** AC3, AC4, AC5, AC8, AC9–AC13 and AC16–AC24 were not executed. The recorded chain was verified in the disposition ledger (`:627-667`) and decision rows (`:148`, `:154`): AC3→AC9→AC30, AC4→AC10→AC31, AC5→AC11→AC32 (`-v`-less and SIGPIPE-141 bars), AC12→AC33, AC13→AC34 (same 141 class), AC8→AC35, AC16/AC17/AC18–AC24→AC26–AC29, AC28 re-pins AC25's unset-ambient posture. The old census clauses of AC15/AC22/AC35 are superseded at close by AC38/AC39. AC tally re-measured: 41 boxes, 39 unique AC numbers, 39 ticked and 2 unticked before this gate; AC38/AC39 are now ticked, so 41/41 boxes and 39/39 unique ACs are ticked. The AC24 and AC25 duplicate rows are landed history and remain byte-identical.
+
+**7 — Read-only doc gates (verbatim totals):**
+
+```
+$ node scripts/gate-doc-integrity.mjs --quiet
+TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=308  PLACEHOLDER=1  UNDATED=1
+VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.
+EXIT=0
+$ node scripts/gate-done-ac-ticked.mjs --quiet
+TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=59
+VERDICT: PASS
+EXIT=0
+$ node scripts/gate-audit-placeholder.mjs --quiet
+TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=43
+VERDICT: PASS
+EXIT=0
+$ node scripts/gate-ticket-uniqueness.mjs
+PASS — 693 ticket files, 399 unique numeric IDs, 0 duplicates
+VERDICT: PASS
+EXIT=0
+$ node scripts/gate-ticket-index-order.mjs --quiet
+TOTALS SCANNED=693 SKIPPED=62 VIOLATIONS=0
+VERDICT: PASS
+EXIT=0
+```
+
+**8 — Disclosures, recorded and NOT fixed:**
+
+```
+$ cd apps/core && go test ./internal/server -count=1
+--- FAIL: TestComposedSearchDenialWritesOneDenyPathAuditRecord (0.00s)
+--- FAIL: TestNewJourneyServiceSettleTargetsServiceStore (0.00s)
+--- FAIL: TestComposedSearchWritesAuditRow (0.00s)
+--- FAIL: TestMintReadsResolvedIDMembershipsDigest (0.00s)
+FAIL	github.com/csprng/core/internal/server	33.925s
+GO_SERVER_FULL_EXIT=1
+```
+
+Exactly four failures, all in journey/search/mint paths this footer did not touch; none calls a presence function. Same four as D3 and the TKT-408 precedent. Workspace-wide `cargo fmt --check` is also RED on foreign files only:
+
+```
+$ cargo fmt --check
+CARGO_FMT_ALL_EXIT=1
+Diff in apps/parser/examples/smollm2_extract.rs:66:
+... 8 foreign paths: apps/parser/examples/smollm2_extract.rs, apps/parser/src/deterministic.rs,
+    apps/parser/src/parser.rs, apps/parser/tests/parse_integration.rs, crates/crypto/src/lib.rs,
+    crates/dr/src/lib.rs, crates/dr/tests/interop_vectors.rs, crates/dr/tests/zeroize_harness.rs
+$ cd apps/signal && cargo fmt --check -p signal
+SCOPED_FMT_EXIT=0
+```
+
+No foreign file was formatted, staged or reverted. The uncommitted foreign `println!("state: {:#?}", state);` at `apps/signal/src/initializers/initialize_socketio.rs:175` is still present, unstaged, and byte-identical; the index was empty when this gate began and only this ticket file is staged by this lane.
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -774,6 +973,7 @@ $ actual env reads in added lines under this footer (robust needle) →
 | 2026-11-27 | project-manager | Cut: ticket authored, Status draft, P2 | AC1–AC8 written with exact command pass bars; 8 decision rows seeded; no pre-flight, promotion or dispatch |
 | 2026-11-27 | backend-dev (implementer) | Build landed `a4d305313`, `60797edea`, `0cf29b462`; Status stays `open` | Green verbatim: AC1, AC2, AC6, AC7, AC14, AC15. AC9–AC13 substantive tests green via equivalent capture-then-grep bars (verbatim bars exit 141 on toolchain SIGPIPE). AC3/AC4/AC5 ticked by recorded supersession only. AC8 RED (historical comment token in landed commit) and AC16/AC17 RED (foreign post-dispatch additions) are blockers recorded in Verification. Go build/vet/staticcheck and Rust check clean; QA code-review grade NOT issued by this lane — lead review still required. |
 | 2026-11-27 | backend-dev (implementer / verifier) | Close evidence at HEAD `eaf50333`; landings `a4d305313`, `60797edea`, `0cf29b462`, `023a4128e`, `62f01f7cf`, `eaf50333`; `Status` stays `open` | Delivered scope: Signal presence publisher seam + emit points, Core mapper / forwarder / participant verifier / dedup gate with hermetic Rust and Go suites, and the `USE_JETSTREAM_STORE_DEFAULT` store selector with narrow NATS-unavailable degradation (`store_selector.rs`). AC disposition: all 37 boxes ticked — 19 operative, 18 by the recorded supersession chains (AC3/4/5→AC9/10/11→AC30/31/32, AC8→AC35, AC12/13→AC33/34, AC16/17/18–24→AC26–29, AC28 re-pins AC25); no green claimed from a broken bar. Gates executed: `cargo fmt --check -p signal` 0, `cargo check -p signal --tests` 0, full Rust integration suite 0 with 9/9 markers, each named test 0 with its marker, `go build ./...` / `go vet ./...` / scoped `staticcheck -checks SA1019` 0, AC26–AC29 + AC36–AC37 verbatim `OK` 0; doc-integrity `--quiet`, done-ac-ticked, audit-placeholder, uniqueness and index-order all PASS with REGRESSION=0. Disclosed: AC15/AC22/AC35 census bars RED at this HEAD on flag-commit test-only tokens; workspace-wide `cargo fmt --check` RED on foreign parser/crates files; four foreign full-server-suite failures; `true` with no URL carrier → `RefuseMissingUrl` distinct from NATS-unavailable degradation; foreign uncommitted `println!` unstaged and byte-identical. **No grade issued by this lane — lead code review owns the `A` floor.** |
+| 2026-11-27 | backend-testing | Testing gate — committed HEAD `baeff17236234e2fdddc94e5e3b3ba313dcca5a4` | Verdict: Testing gate — suites, coverage and AC bars. Rust suite 9/9 markers count=1 and 7/7 named tests green; `internal/session` 62.7% full-suite (above 60% floor), `internal/server` 6.3% under narrow `-run` (non-representative per TKT-408 precedent, touched functions 66.7–100%); five named Go tests emit literal `--- PASS:`; AC38/AC39 green `OK` and ticked, AC1/AC2/AC6/AC7/AC14/AC26–AC29/AC30–AC34/AC36/AC37 green, AC15/AC35 reproduce the recorded RED census superseded by AC38/AC39; doc-integrity REGRESSION=0, done-ac-ticked, audit-placeholder, uniqueness and index-order all PASS. Disclosed, not fixed: four foreign full-server-suite failures and workspace-wide `cargo fmt --check` foreign red (scoped `-p signal` clean). Superseded bars not re-run; chains verified. No code-review grade filed (lead-owned), no Status change, no code edit, no push. Refs: TKT-207ah. |
 
 ## Files touched (TKT-207ah)
 
