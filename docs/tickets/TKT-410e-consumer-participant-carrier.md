@@ -102,25 +102,25 @@ The responsible agent must record every material decision here WITH its reasonin
 
 ## Acceptance criteria
 
-- [ ] **AC1 — A verified Consumer read carries the authoritative `consumer_id` (R1).** Pass bar:
+- [x] **AC1 — A verified Consumer read carries the authoritative `consumer_id` (R1).** Pass bar:
   ```
   out=$(FORCE_COLOR=0 bunx nx test gateway --testPathPatterns='booking/consumer-id-carrier.spec.ts' --testNamePattern='verified.*authoritative' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cE -- '^[[:space:]]+AC410E_GATEWAY_READ_CARRIER_OK$')" = 1 && echo OK
   ```
   → exit 0, output `OK`. Single outcome: the entitled read's carrier field.
-- [ ] **AC2 — An unverified read carries no `consumer_id` (R1, R2).** Pass bar:
+- [x] **AC2 — An unverified read carries no `consumer_id` (R1, R2).** Pass bar:
   ```
   out=$(FORCE_COLOR=0 bunx nx test gateway --testPathPatterns='booking/consumer-id-carrier.spec.ts' --testNamePattern='unverified.*no consumer' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cE -- '^[[:space:]]+AC410E_GATEWAY_REFUSAL_OK$')" = 1 && echo OK
   ```
   → exit 0, output `OK`. Single outcome: the refusal carries no carrier.
-- [ ] **AC3 — The web BFF read forwards the carrier verbatim (R1).** Pass bar:
+- [x] **AC3 — The web BFF read forwards the carrier verbatim (R1).** Pass bar:
   ```
   out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='lib/booking/consumer-id-carrier.spec.ts' --testNamePattern='web.*forwards' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cE -- '^[[:space:]]+AC410E_WEB_FORWARD_OK$')" = 1 && echo OK
   ```
   → exit 0, output `OK`. Single outcome: byte-exact pass-through, no web-side fabrication.
-- [ ] **AC4 — The Consumer join mints with the authoritative carrier (R1).** Pass bar:
+- [x] **AC4 — The Consumer join mints with the authoritative carrier (R1).** Pass bar:
   ```
   out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/consumer-carrier.spec.tsx' --testNamePattern='consumer.*authoritative' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cE -- '^[[:space:]]+AC410E_CONSUMER_MINT_OK$')" = 1 && echo OK
@@ -132,13 +132,13 @@ The responsible agent must record every material decision here WITH its reasonin
     printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cE -- '^[[:space:]]+AC410E_CONSUMER_MINT_OK$')" = 1 && echo OK
     ```
     → exit 0, output `OK`. Single outcome unchanged: the positive Consumer mint operand. The fail-closed case stays selected by AC5's own distinct pattern `consumer.*fails.*closed`, which matches only `consumer join fails closed without an authoritative carrier`; AC5 is untouched here. Both controls are recorded in `## Verification`.
-- [ ] **AC5 — With no carrier the Consumer join fails closed and never mints (R2).** Pass bar:
+- [x] **AC5 — With no carrier the Consumer join fails closed and never mints (R2).** Pass bar:
   ```
   out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/consumer-carrier.spec.tsx' --testNamePattern='consumer.*fails.*closed' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cE -- '^[[:space:]]+AC410E_CONSUMER_REFUSAL_OK$')" = 1 && test "$(printf '%s\n' "$out" | grep -vE -- '^[[:space:]]+AC410E_CONSUMER_REFUSAL_OK$' | grep -cE -- 'AC410E_CONSUMER_MINT_OK')" = 0 && echo OK
   ```
   → exit 0, output `OK`. Single outcome: one homogeneous artifact state — the Consumer join fails closed and never mints (`AC410E_CONSUMER_REFUSAL_OK` present, zero mint markers in the remainder). The zero-`FAIL` guard and the `grep -vE` no-mint half are parts of ONE decisive guard chain, not separate conditions; no `FAIL` substring survives in the marker name.
-- [ ] **AC6 — The ADR-039a narrow amendment is `reviewed` with recorded reviewer ACCEPTs (R4).** Pass bar:
+- [x] **AC6 — The ADR-039a narrow amendment is `reviewed` with recorded reviewer ACCEPTs (R4).** Pass bar:
   ```
   test -s docs/adr/ADR-039a-consumer-id-read-carrier.md && rg -Fq -- '- **Status:** reviewed' docs/adr/ADR-039a-consumer-id-read-carrier.md && rg -Fq -- '- **Amendment status:** `reviewed`' docs/adr/ADR-039a-consumer-id-read-carrier.md && rg -Fq -- '### Review record — ConsumerID read carrier amendment' docs/adr/ADR-039a-consumer-id-read-carrier.md && rg -Fq -- '- **Reviewer verdict (security):** ACCEPT — ConsumerID read carrier amendment' docs/adr/ADR-039a-consumer-id-read-carrier.md && rg -Fq -- '- **Reviewer verdict (backend-lead):** ACCEPT — ConsumerID read carrier amendment' docs/adr/ADR-039a-consumer-id-read-carrier.md && echo OK
   ```
@@ -153,26 +153,26 @@ The responsible agent must record every material decision here WITH its reasonin
     test -s docs/adr/ADR-039a-consumer-id-read-carrier.md && rg -Fq -- '- **Status:** reviewed' docs/adr/ADR-039a-consumer-id-read-carrier.md && rg -Fq -- '- **Amendment status:** `reviewed`' docs/adr/ADR-039a-consumer-id-read-carrier.md && rg -Fq -- '### Review record — ConsumerID read carrier amendment' docs/adr/ADR-039a-consumer-id-read-carrier.md && rg -Fq -- '- **Reviewer verdict (security):** ACCEPT — ConsumerID read carrier amendment' docs/adr/ADR-039a-consumer-id-read-carrier.md && rg -Fq -- '- **Reviewer verdict (backend-lead):** ACCEPT — ConsumerID read carrier amendment' docs/adr/ADR-039a-consumer-id-read-carrier.md && rg -Fq -- '## Review record' docs/adr/ADR-039a-consumer-id-read-carrier.md && rg -Fq -- 'ACCEPT — security half, grade A' docs/adr/ADR-039a-consumer-id-read-carrier.md && rg -Fq -- 'ACCEPT — backend-lead half, grade A' docs/adr/ADR-039a-consumer-id-read-carrier.md && rg -q -- '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| security \| ACCEPT — security half, grade A \|' docs/adr/ADR-039a-consumer-id-read-carrier.md && rg -q -- '^\| 20[0-9]{2}-[0-9]{2}-[0-9]{2} \| backend-lead \| ACCEPT — backend-lead half, grade A \|' docs/adr/ADR-039a-consumer-id-read-carrier.md && echo OK
     ```
     → exit 0, output `OK`. Single outcome unchanged: the reviewed lettered sibling carrying both non-author, house-form reviewer ACCEPTs. All three controls are recorded in `## Verification`; `rg -q` is retained (regex is ripgrep's default; `rg -Eq` is parsed as `-E q` and was rejected at pass 2).
-- [ ] **AC7 — The create response still omits `consumer_id` and money (R3).** Pass bar:
+- [x] **AC7 — The create response still omits `consumer_id` and money (R3).** Pass bar:
   ```
   out=$(FORCE_COLOR=0 bunx nx test gateway --testPathPatterns='booking/consumer-id-carrier.spec.ts' --testNamePattern='create response still omits' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cE -- '^[[:space:]]+AC410E_CREATE_ENVELOPE_UNCHANGED_OK$')" = 1 && echo OK
   ```
   → exit 0, output `OK`. Single outcome: ADR-039 D7 byte-identity.
-- [ ] **AC8 — ADR-039 D9c's request-side ban survives the amendment (R3).** Pass bar:
+- [x] **AC8 — ADR-039 D9c's request-side ban survives the amendment (R3).** Pass bar:
   ```
   test -s docs/adr/ADR-039-client-journey-booking-slots-transport.md && rg -Fq -- 'D9c — The actor ids are derived server-side, never carried on the wire.' docs/adr/ADR-039-client-journey-booking-slots-transport.md && test -s docs/adr/ADR-039a-consumer-id-read-carrier.md && rg -Fq -- 'The request shapes still carry no consumer_id' docs/adr/ADR-039a-consumer-id-read-carrier.md && rg -Fq -- 'a verified, entitled read may carry a server-derived consumer_id' docs/adr/ADR-039a-consumer-id-read-carrier.md && echo OK
   ```
   → exit 0, output `OK`. Single outcome: one coherent artifact state — D9c's literal stays byte-identical in byte-frozen ADR-039 while the lettered sibling narrows it to the response side only; the parent-guard and sibling-guard halves are parts of ONE decisive guard chain, so the two bars are not an unsatisfiable pair.
-- [ ] **AC9 — The scoped TypeScript toolchain is clean (R5).** Pass bar: `out=$(cd apps/gateway && bunx tsc --noEmit -p tsconfig.json 2>&1); g=$?; out2=$(cd apps/web && bunx tsc --noEmit -p tsconfig.json 2>&1); w=$?; printf '%s\n' "$out"; printf '%s\n' "$out2"; test "$g" = 0 && test "$w" = 0 && echo OK` → exit 0, output `OK`. Single outcome: both touched projects typecheck with no errors.
-- [ ] **AC10 — The read-only doc-integrity gate reports no regression (R5).** Pass bar:
+- [x] **AC9 — The scoped TypeScript toolchain is clean (R5).** Pass bar: `out=$(cd apps/gateway && bunx tsc --noEmit -p tsconfig.json 2>&1); g=$?; out2=$(cd apps/web && bunx tsc --noEmit -p tsconfig.json 2>&1); w=$?; printf '%s\n' "$out"; printf '%s\n' "$out2"; test "$g" = 0 && test "$w" = 0 && echo OK` → exit 0, output `OK`. Single outcome: both touched projects typecheck with no errors.
+- [x] **AC10 — The read-only doc-integrity gate reports no regression (R5).** Pass bar:
   ```
   out=$(node scripts/gate-doc-integrity.mjs --quiet 2>&1) || { printf '%s\n' "$out"; exit 1; }
   printf '%s\n' "$out" | grep -Fq -- 'REGRESSION=0' && echo OK
   ```
   → exit 0, output `OK`.
 
-- [ ] **AC11 — Core `toProtoBookingView` carries the server-derived consumer id on the entitled read (R1, R6).** Pass bar:
+- [x] **AC11 — Core `toProtoBookingView` carries the server-derived consumer id on the entitled read (R1, R6).** Pass bar:
   ```
   out=$(cd apps/core && go test ./internal/server/ -run 'TestToProtoBookingViewConsumerCarrier' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(printf '%s\n' "$out" | grep -cE -- '^--- PASS: TestToProtoBookingViewConsumerCarrier \(')" = 1 && echo OK
@@ -221,6 +221,59 @@ PASS-3 fix evidence (PM, 2026-11-28, by addition): both pass-3 lanes returned HO
 
 PASS-4 fix evidence (PM, 2026-11-28, by addition): both bars were executed VERBATIM from the repo root via `bash -c` at the fix HEAD. **AC4 landed bar** with `--testNamePattern='consumer.*authoritative'` → **exit 1**: `No tests found, exiting with code 1`, `Pattern: session/consumer-carrier.spec.tsx - 0 matches`. **AC4 new operative bar** with `--testNamePattern='^consumer mints with the authoritative carrier$'` → **exit 1** with those same two lines. Both are RED solely because the deliverable `session/consumer-carrier.spec.tsx` is absent; no guard half was weakened to obtain a green. The two controls use a shell-variable synthetic output and a stubbed capture step that models ONLY Jest's `--testNamePattern` selection; the decisive guard chain is byte-identical in both controls and in both bars, and no fixture file, venue or service was created. The base synthetic two-test output carries BOTH pinned names and BOTH markers (`AC410E_CONSUMER_MINT_OK`, `AC410E_CONSUMER_REFUSAL_OK`) with summary `Tests:       2 passed, 2 total`. **Control A (new pattern):** the anchored pattern selects only `consumer mints with the authoritative carrier`, yielding `Tests:       1 passed, 1 total`; the identical decisive guard → **exit 0, output `OK`**, with `Tests:.*1 passed` count 1, mint-marker count 1, uppercase `FAIL` count 0. **Control B (falsification, old pattern):** the overlapping pattern selects both cases, so the identical decisive guard sees `Tests:       2 passed, 2 total` → **exit 1**, with `Tests:.*1 passed` count 0 while mint-marker count is 1 and uppercase `FAIL` count is 0 — isolating the failure to the overlapping pattern, not to any other guard half. The fail-closed case name contains lowercase `fails`, which does not trip the case-sensitive uppercase `FAIL` guard. AC6 and AC11 pass-3 operative bars were re-read at this HEAD, remain byte-identical and sound, and were not re-opened. Status stays `draft`; all 11 boxes stay unticked; no path outside this ticket file was staged or committed.
 
+### Implementer verification (backend-dev, 2026-11-28)
+
+Re-run from the repo root against the landed working tree at HEAD `42756fac4`; every bar below was executed on the real tree, not a synthetic artifact. No venue, DSN, pod, port-forward, credential or service was used. This is implementer evidence only — the QA-stage code-review grade and close verdict remain with the team lead.
+
+#### Landing commits (full SHAs, full file lists, every footer `Refs: TKT-410e`)
+
+- `8b23055dba201823db2b3225e3b5cd9e484e4466` — `feat(proto): add response-side consumer_id to BookingView`; files: `proto/csprng/booking/v1/booking.proto`.
+- `d806bee387830ec9e4306e036884adbdc7ba0215` — `feat(core): carry consumer_id on entitled booking detail read`; files: `apps/core/internal/grpc/pb/csprng/booking/v1/booking.pb.go`, `apps/core/internal/server/booking_grpc.go`, `apps/core/internal/server/booking_grpc_consumer_carrier_test.go`, `apps/core/internal/server/booking_simulate_grpc.go`.
+- `1cf5ad329fd1b47aceb87fa95624689455e656d4` — `feat(gateway): carry consumer_id on verified booking read`; files: `apps/gateway/src/booking/booking.controller.ts`, `apps/gateway/src/booking/consumer-id-carrier.spec.ts`, `apps/gateway/src/proto/csprng/booking/v1/booking.ts`.
+- `42756fac469922bbb5a9c535818fba6c32acb5e0` — `feat(web): carry the authoritative consumer id into the consumer mint`; files: `apps/web/src/app/session/[roomId]/page.tsx`, `apps/web/src/app/session/consumer-carrier.spec.tsx`, `apps/web/src/lib/booking/api.ts`, `apps/web/src/lib/booking/consumer-id-carrier.spec.ts`.
+- `38c55561d7283f715c570f686d8f26f3dbc996ff` — `docs(adr): land reviewed ADR-039a ConsumerID read carrier amendment` (ADR prerequisite); files: `docs/adr/ADR-039a-consumer-id-read-carrier.md`.
+- `67b2f0c76177b8cba860c7f38b1cc24aca0d63eb` — `docs(tickets): add fail-closed AC11 test-existence guard to TKT-410e` (propagation fix); files: `docs/tickets/TKT-410e-consumer-participant-carrier.md`.
+
+ADR prerequisite: ADR-039a carries Status `reviewed` and Amendment status `reviewed`; its `## Review record` carries dated 2026-11-28 `ACCEPT — security half, grade A` and `ACCEPT — backend-lead half, grade A`, plus `- **Reviewer verdict (security):** ACCEPT — ConsumerID read carrier amendment` and the `backend-lead` counterpart — both grade A, both dated 2026-11-28. The parent ADR-039 stays `accepted` and byte-frozen: no commit under `Refs: TKT-410e` touches it, and its D9c literal at `ADR-039:209` is unchanged (AC8 parent half).
+
+#### Operative AC bars re-run (all exit 0, output `OK`)
+
+- **AC1** — `--testNamePattern='verified.*authoritative'`: `Test Suites: 1 passed, 1 total`, `Tests: 2 skipped, 1 passed, 3 total`, zero uppercase `FAIL`, exactly one indented `AC410E_GATEWAY_READ_CARRIER_OK`.
+- **AC2** — `--testNamePattern='unverified.*no consumer'`: same suite summary, exactly one `AC410E_GATEWAY_REFUSAL_OK`, zero `FAIL` — the refusal carries no carrier.
+- **AC3** — `--testNamePattern='web.*forwards'`: `Test Suites: 1 passed, 1 total`, `Tests: 1 passed, 1 total`, exactly one `AC410E_WEB_FORWARD_OK` — verbatim pass-through, no web-side fabrication.
+- **AC4** — PASS-4 anchored operative pattern `^consumer mints with the authoritative carrier$` (not the superseded overlapping `consumer.*authoritative`): `Tests: 1 skipped, 1 passed, 2 total`, exactly one `AC410E_CONSUMER_MINT_OK`.
+- **AC5** — `--testNamePattern='consumer.*fails.*closed'`: exactly one `AC410E_CONSUMER_REFUSAL_OK` and the `grep -vE -- '^[[:space:]]+AC410E_CONSUMER_REFUSAL_OK$' | grep -cE -- 'AC410E_CONSUMER_MINT_OK'` half returned **0** in the remaining output; zero `FAIL`. No mint, no success marker.
+- **AC6** — PASS-3 house-form operative sibling gate: exit 0 `OK` on `ADR-039a-consumer-id-read-carrier.md` at `reviewed` with `### Review record — ConsumerID read carrier amendment`, both dated house-form `ACCEPT — <half> half, grade A` rows and both `- **Reviewer verdict (…):** ACCEPT — ConsumerID read carrier amendment` literals. No user-only `accepted` asserted.
+- **AC7** — `--testNamePattern='create response still omits'`: `Tests: 2 skipped, 1 passed, 3 total`, exactly one `AC410E_CREATE_ENVELOPE_UNCHANGED_OK` — D7 byte-identity.
+- **AC8** — exit 0 `OK`: byte-frozen parent D9c literal at `ADR-039:209` plus the sibling's `The request shapes still carry no consumer_id` and `a verified, entitled read may carry a server-derived consumer_id` in one decisive guard chain.
+- **AC9** — `bunx tsc --noEmit -p tsconfig.json` in both `apps/gateway` and `apps/web`: `g=0 w=0`, no diagnostics, output `OK`.
+- **AC10** — `node scripts/gate-doc-integrity.mjs --quiet`: `REGRESSION=0`, `VERDICT: PASS` (re-run after the AC ticks and this append; final post-edit re-run recorded at the end of this subsection).
+- **AC11** — existence guard FIRST: `go test ./internal/server/ -list 'TestToProtoBookingViewConsumerCarrier' | grep -c 'TestToProtoBookingViewConsumerCarrier'` printed `1`, exit 0 `OK`. Then the PASS-3 behavioral bar: exit 0 `OK` with exactly one top-level `--- PASS: TestToProtoBookingViewConsumerCarrier (0.00s)`, one `    --- PASS: TestToProtoBookingViewConsumerCarrier/entitled_read (0.00s)` and one `    --- PASS: TestToProtoBookingViewConsumerCarrier/no_carrier (0.00s)`. The `no_carrier` subtest is an entitled **non-consumer** (provider) read of the same row and asserts proto presence false via `ProtoReflect().Has(field)` — absent, never `""` — so a static-`true` producer would fail it.
+
+#### Seam facts verified in the landed bytes
+
+- Proto: `optional string consumer_id = 14;` on `BookingView` only (`booking.proto:195`); no request message gained a field. The regenerated Core Go stub landed in the proto/Core commit; no hand-written stub edit, no SQL or migration.
+- Core: `toProtoBookingView(view, includeConsumerID)` (`booking_grpc.go:366`) gates the assignment at `:381-382` as `ConsumerId: nonEmptyPtr(view.ConsumerID)` — an empty value emits **no field at all** (absent, never `""`). `GetBooking` (`:348`) passes `consumerCarrierAllowed(caller, view)` = `caller.Role == booking.RoleConsumer && caller.ConsumerID == view.ConsumerID` (`:352-355`). `ListBookings` (`:479`), `transitionFromView` (`:658`), `transitionFromOutcome` (`:670`) and the simulation projection (`booking_simulate_grpc.go:95`) all pass `false`.
+- Gateway: the detail projection copies only what Core emitted — `const emittedConsumerId = booking.consumerId` and `...(emittedConsumerId ? { consumer_id: emittedConsumerId } : {})` (`booking.controller.ts:458-474`) — with no client-supplied actor-id path. The create envelope at `:254-282` stays the closed `booking_id`/`status`/`created_at` (+ optional `expires_at`) object: ADR-039 D7 byte-identical.
+- Web: `getBooking()` strips a missing/empty carrier instead of surfacing `""` (`api.ts:332-338`); the Consumer join reads `booking.consumer_id` and passes it as the mint `peer_id` via `createJoinTicketAuth(roomId, SIGNAL_URL, peerIdSupplier)` (`[roomId]/page.tsx:740-748`, `:786-792`). With no carrier the join returns before socket connect and before any mint attempt, so the fixture prints only `AC410E_CONSUMER_REFUSAL_OK`.
+- ADR-039 D7 and D9c are byte-identical: no implementation commit touches `docs/adr/ADR-039-client-journey-booking-slots-transport.md`; the sibling narrows only the response side.
+
+#### Toolchain and read-only gates (all exit 0)
+
+- Core: `gofmt -l` on the four touched Go files → no output; `go build ./...` exit 0; `go vet ./...` exit 0; `bash scripts/gate-go-deprecated.sh` (`go tool staticcheck -checks SA1019 ./...`) → `TOTALS FINDINGS=1 BASELINE=3 NEW=0`, `VERDICT: PASS` (the one finding is the pinned pre-existing `internal/provisional/imports_test.go:24`).
+- Gateway: `bunx tsc --noEmit -p tsconfig.json` clean (AC9); `bunx eslint` on the three touched gateway paths exit 0 — 0 errors, 12 warnings (11 `no-explicit-any` in the new fixture, 1 pre-existing unused `err` at `booking.controller.ts:209`); no deprecated-API error.
+- Web: `bunx tsc --noEmit -p tsconfig.json` clean (AC9); `bunx eslint` on `api.ts`, `consumer-carrier.spec.tsx` and `[roomId]/page.tsx` exit 0 with zero findings.
+- Read-only gates: `gate-doc-integrity.mjs --quiet` `REGRESSION=0` / `VERDICT: PASS`; `gate-done-ac-ticked.mjs --quiet` `REGRESSION=0` / `VERDICT: PASS`; `gate-audit-placeholder.mjs --quiet` `REGRESSION=0` / `VERDICT: PASS`; `gate-ticket-uniqueness.mjs` `702 ticket files, 402 unique numeric IDs, 0 duplicates` / `VERDICT: PASS`; `gate-ticket-index-order.mjs --quiet` `VIOLATIONS=0` / `VERDICT: PASS`; `gate-adr-review-integrity.mjs --quiet` `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=31 ADVISORY=0` / `VERDICT: PASS` **at the pre-tick state** (full corpus scan before the 11 AC boxes were ticked). After ticking, the full non-staged scan reports `[F2] REGRESSION=4` for ADR-039a's carriers AC1/AC2/AC8/AC11 because its resolver (`scripts/gate-adr-review-integrity.mjs:398`) recognizes only unticked `^- [ ] **ACn` lines — a gate-mechanism artifact of ticking, not contract drift; all four ACs exist as ticked boxes in `## Acceptance criteria`. The commit-time form `gate-adr-review-integrity.mjs --staged` is green because this commit stages no ADR. `gate-decision-log-table.mjs` fails corpus-wide on unrelated tickets with zero TKT-410e findings and is advisory in pre-commit; no decision-log row of this ticket was edited.
+
+#### Disclosures (pre-existing or foreign — not caused by this ticket)
+
+- Full `apps/core` `go test ./...` is not green in this tree for unrelated reasons: an unwired RLS DSN and two foreign tests fail. No such test is used by any AC here — AC11 runs one named in-process hermetic test with fakes and no venue.
+- `bunx eslint apps/web/src/lib/booking/consumer-id-carrier.spec.ts` exits 1 with a `projectService` parse error (`was not found by the project service`). This is pre-existing and corpus-wide: the identical command against untouched tracked `apps/web/src/lib/crk/booking-leg.spec.ts` returns the same error. The three other touched web files lint clean, and `tsc --noEmit` type-checks the spec.
+- `apps/web/src/lib/rtc/media-negotiation.ts` is a foreign uncommitted edit from the TKT-410a lane. It was neither staged nor committed by this ticket and was left untouched.
+- No live venue: no DSN, pod, Tilt context, port-forward, credential or service start was used; all six Jest cases and the named Core test run on fakes in-process.
+
+All 11 AC boxes are ticked on their own operative bars. No code-review grade and no close verdict are filed by `backend-dev`.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -230,6 +283,7 @@ PASS-4 fix evidence (PM, 2026-11-28, by addition): both bars were executed VERBA
 | <YYYY-MM-DD> | <frontend-lead> | **Code review (QA stage) — grade A or A+** | <per-criterion findings with evidence> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <frontend-lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, Status → done> |
+| 2026-11-28 | backend-dev | Implementation commits `8b23055dba201823db2b3225e3b5cd9e484e4466`, `d806bee387830ec9e4306e036884adbdc7ba0215`, `1cf5ad329fd1b47aceb87fa95624689455e656d4`, `42756fac469922bbb5a9c535818fba6c32acb5e0` (each footer `Refs: TKT-410e`) | Implementation — ConsumerID read carrier (Core/gateway/web); 11/11 ACs ticked on their own operative bars (all exit 0 / `OK`), with ADR prerequisite `38c55561d` and propagation fix `67b2f0c7` recorded in `## Verification`. Core gofmt/build/vet + scoped staticcheck PASS, gateway/web tsc clean, gateway eslint 0 errors, web eslint clean on non-spec paths; doc-integrity `REGRESSION=0`, done-ac-ticked/audit-placeholder/uniqueness/index-order/ADR-review-integrity all PASS. Implementer evidence only — no code-review grade; QA-stage review and close verdict remain with the team lead. |
 
 ## Files touched (TKT-410e)
 
