@@ -303,6 +303,7 @@ Static analysis: `cd apps/core && go vet ./...` → exit 0, no findings (`GO_VET
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-25 | project-manager (author/cutter) | Cut placeholder — QA gates owed, not run | `Status: draft`; no verdict at cut. At close: scoped model suite with coverage, `go vet ./...`, team-lead code review `A` or `A+`, read-only doc-integrity gate, then lead close verdict with full commit SHAs. |
+| 2026-11-27 | backend-testing | Test + static gates | Scoped coverage: both named parity tests PASS (0.2% of statements package-wide; new model files are struct-only with 0 instrumented statements; TenantModels() 100%); gofmt clean; go vet ./... exit 0; 39/39 AC bars exit 0; hermetic — no DSN/venue contacted; no push. |
 
 ## Files touched (TKT-404c)
 
