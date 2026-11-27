@@ -1085,6 +1085,9 @@ type BookingView struct {
 	// Derived: engine-issued instant at which the PENDING/HELD hold expires
 	// (Timer-A/B value); absent when no expiry timer applies. Never stored.
 	HoldExpiresAt *string `protobuf:"bytes,13,opt,name=hold_expires_at,json=holdExpiresAt,proto3,oneof" json:"hold_expires_at,omitempty"`
+	// Server-derived owning Consumer id, carried ONLY on a verified, entitled
+	// detail read (ADR-039a D1/D3); OMITTED, not nulled, on every other path.
+	ConsumerId    *string `protobuf:"bytes,14,opt,name=consumer_id,json=consumerId,proto3,oneof" json:"consumer_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1206,6 +1209,13 @@ func (x *BookingView) GetBookingEnvelope() *BookingEnvelope {
 func (x *BookingView) GetHoldExpiresAt() string {
 	if x != nil && x.HoldExpiresAt != nil {
 		return *x.HoldExpiresAt
+	}
+	return ""
+}
+
+func (x *BookingView) GetConsumerId() string {
+	if x != nil && x.ConsumerId != nil {
+		return *x.ConsumerId
 	}
 	return ""
 }
@@ -1373,7 +1383,7 @@ const file_csprng_booking_v1_booking_proto_rawDesc = "" +
 	"\x14ListBookingsResponse\x12:\n" +
 	"\bbookings\x18\x01 \x03(\v2\x1e.csprng.booking.v1.BookingViewR\bbookings\x12\x1f\n" +
 	"\vnext_cursor\x18\x02 \x01(\tR\n" +
-	"nextCursor\"\x83\x05\n" +
+	"nextCursor\"\xb9\x05\n" +
 	"\vBookingView\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vprovider_id\x18\x02 \x01(\tR\n" +
@@ -1391,13 +1401,16 @@ const file_csprng_booking_v1_booking_proto_rawDesc = "" +
 	" \x01(\tH\x03R\fcancelReason\x88\x01\x01\x12#\n" +
 	"\rslot_occupied\x18\v \x01(\bR\fslotOccupied\x12R\n" +
 	"\x10booking_envelope\x18\f \x01(\v2\".csprng.booking.v1.BookingEnvelopeH\x04R\x0fbookingEnvelope\x88\x01\x01\x12+\n" +
-	"\x0fhold_expires_at\x18\r \x01(\tH\x05R\rholdExpiresAt\x88\x01\x01B\t\n" +
+	"\x0fhold_expires_at\x18\r \x01(\tH\x05R\rholdExpiresAt\x88\x01\x01\x12$\n" +
+	"\vconsumer_id\x18\x0e \x01(\tH\x06R\n" +
+	"consumerId\x88\x01\x01B\t\n" +
 	"\a_org_idB\x0f\n" +
 	"\r_confirmed_atB\x0f\n" +
 	"\r_cancelled_atB\x10\n" +
 	"\x0e_cancel_reasonB\x13\n" +
 	"\x11_booking_envelopeB\x12\n" +
-	"\x10_hold_expires_at\"\xb3\x01\n" +
+	"\x10_hold_expires_atB\x0e\n" +
+	"\f_consumer_id\"\xb3\x01\n" +
 	"\x12TransitionResponse\x128\n" +
 	"\abooking\x18\x01 \x01(\v2\x1e.csprng.booking.v1.BookingViewR\abooking\x12\"\n" +
 	"\ftransitioned\x18\x02 \x01(\bR\ftransitioned\x12#\n" +

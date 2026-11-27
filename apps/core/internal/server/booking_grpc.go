@@ -345,13 +345,26 @@ func (s *BookingGRPCServer) GetBooking(ctx context.Context, req *bookingv1.GetBo
 		return nil, status.Error(codes.Unavailable, "get booking: emit read audit: "+err.Error())
 	}
 
-	return &bookingv1.GetBookingResponse{Booking: toProtoBookingView(view)}, nil
+	return &bookingv1.GetBookingResponse{Booking: toProtoBookingView(view, consumerCarrierAllowed(caller, view))}, nil
+}
+
+// consumerCarrierAllowed pins ADR-039a D1: the response-side consumer id goes
+// only to a verified caller with the owning Consumer role whose own
+// server-derived consumer id matches this booking row. Entitled providers,
+// org/platform admins and non-owning consumers get no carrier. The decision is
+// made at the entitled GetBooking call site, never inside the mapper, so a
+// static "always emit" producer cannot disclose the row's consumer id.
+func consumerCarrierAllowed(caller booking.Caller, view booking.View) bool {
+	return caller.Role == booking.RoleConsumer && caller.ConsumerID == view.ConsumerID
 }
 
 // toProtoBookingView projects a domain View onto the proto BookingView
 // (shared by GetBooking and ListBookings so the two reads cannot drift).
-func toProtoBookingView(view booking.View) *bookingv1.BookingView {
-	return &bookingv1.BookingView{
+// includeConsumerID is the ADR-039a D3 gate: only the verified, entitled
+// detail read passes it true; list and transition projections pass false and
+// therefore omit the field entirely (absent, never an empty string).
+func toProtoBookingView(view booking.View, includeConsumerID bool) *bookingv1.BookingView {
+	pb := &bookingv1.BookingView{
 		Id:              view.ID,
 		ProviderId:      view.ProviderID,
 		OrgId:           nonEmptyPtr(view.OrgID),
@@ -365,6 +378,10 @@ func toProtoBookingView(view booking.View) *bookingv1.BookingView {
 		SlotOccupied:    view.SlotOccupied,
 		BookingEnvelope: toProtoEnvelope(view.Envelope),
 	}
+	if includeConsumerID {
+		pb.ConsumerId = nonEmptyPtr(view.ConsumerID)
+	}
+	return pb
 }
 
 // ListBookings adapts the ListBookings RPC (TKT-307a, widened 2026-11-23),
@@ -459,7 +476,7 @@ func (s *BookingGRPCServer) ListBookings(ctx context.Context, req *bookingv1.Lis
 
 	out := make([]*bookingv1.BookingView, 0, len(views))
 	for _, view := range views {
-		out = append(out, toProtoBookingView(view))
+		out = append(out, toProtoBookingView(view, false))
 	}
 	return &bookingv1.ListBookingsResponse{Bookings: out, NextCursor: next}, nil
 }
@@ -638,7 +655,7 @@ func (s *BookingGRPCServer) writeCaller(ctx context.Context, rpc string) (bookin
 // leaves the row HELD and never returns a View).
 func transitionFromView(view booking.View) *bookingv1.TransitionResponse {
 	return &bookingv1.TransitionResponse{
-		Booking:      toProtoBookingView(view),
+		Booking:      toProtoBookingView(view, false),
 		Transitioned: true,
 		SlotReleased: !view.SlotOccupied,
 		Refunded:     view.Status == booking.StatusReleased,
@@ -650,7 +667,7 @@ func transitionFromView(view booking.View) *bookingv1.TransitionResponse {
 // result; none is recomputed in the adapter.
 func transitionFromOutcome(out booking.TransitionOutcome) *bookingv1.TransitionResponse {
 	return &bookingv1.TransitionResponse{
-		Booking:      toProtoBookingView(out.Booking),
+		Booking:      toProtoBookingView(out.Booking, false),
 		Transitioned: out.Transitioned,
 		SlotReleased: out.SlotReleased,
 		Refunded:     out.Refund.Refunded,

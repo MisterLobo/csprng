@@ -92,5 +92,5 @@ func (s *BookingGRPCServer) SimulateBookingPayment(ctx context.Context, req *boo
 		logCoreExit("booking.SimulateBookingPayment", coreReasonBackendOutage, coreCauseOther, coreStatusUnavailable)
 		return nil, status.Error(codes.Unavailable, "payment simulation: advance failed")
 	}
-	return &bookingv1.SimulateBookingPaymentResponse{Booking: toProtoBookingView(view)}, nil
+	return &bookingv1.SimulateBookingPaymentResponse{Booking: toProtoBookingView(view, false)}, nil
 }
