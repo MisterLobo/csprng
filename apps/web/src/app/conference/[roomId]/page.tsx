@@ -39,7 +39,7 @@
  * and EndCallDialog (I7 confirm gate via shouldConfirmEndCall).
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ClientOnly } from '@/components/ClientOnly';
 import type { ReactNode } from 'react';
 import type { types } from 'mediasoup-client';
@@ -66,6 +66,17 @@ import { bytesEqual, isZeroed } from '@/lib/rtc/types';
 import { loadCryptoBackend, type CryptoBackend } from '@/lib/crk/wasm-crypto';
 import { SIGNAL_URL } from '@/lib/rtc/config';
 import { createJoinTicketAuth, isValidJoinRoom } from '@/lib/rtc/join-ticket';
+import { getBooking } from '@/lib/booking/api';
+// TKT-410: reuse the session room's closed peer-set parser, alias generator
+// and role/read types verbatim — the two room pages share one wire contract.
+import {
+  ROOM_PEERS_EVENT,
+  REMOTE_TILE_NAME,
+  newRoomAlias,
+  parseRoomPeers,
+  type SessionBookingRead,
+  type SessionRole,
+} from '../../session/[roomId]/page';
 import CallBanner from '@/components/call/CallBanner';
 import ParticipantGrid, {
   type MockParticipant,
@@ -111,6 +122,18 @@ export interface ConferenceRoomDeps {
    * shows NO seeded chat message.
    */
   mockMessages?: MockMessage[];
+  /**
+   * TKT-410: verified booking read for the authoritative ProviderID. The
+   * production surface supplies `getBooking(roomId)`; a venue-free spec
+   * injects its own fake. There is deliberately NO `consumer_id` carrier.
+   */
+  bookingRead?: () => Promise<SessionBookingRead>;
+  /**
+   * TKT-410: the local role. ABSENT ⇒ the legacy non-participant seam:
+   * no authoritative operand (random handle for non-participant uses only),
+   * no server-driven remote tile. Consumer is explicitly fail-closed.
+   */
+  sessionRole?: SessionRole;
 }
 
 /**
@@ -142,6 +165,10 @@ const PROBE_FRAME = new Uint8Array([
 const JOIN_TIMEOUT_MS = 15000;
 const RECONNECT_DEGRADE_MS = 60000;
 const RECONNECT_BACKOFF_MS = [1000, 2000, 5000, 10000];
+
+/** TKT-410: fail-closed join refusal copy (same as the session room). */
+const COPY_JOIN_FAILED =
+  "Couldn't join the call. Check your connection and try again.";
 
 /**
  * The room's display title: the room id, TITLE-CASED (TKT-207o).
@@ -337,7 +364,22 @@ export default function ConferenceRoomPage({
     params.roomId.length > 0
       ? params.roomId
       : 'q4-planning';
-  const d = deps ?? NO_DEPS;
+  /*
+   * TKT-410 production seam: the routing surface supplies the verified
+   * booking read and the role hint. `?role=consumer` can only DOWNGRADE to
+   * the fail-closed path — it never supplies a participant id or an
+   * admission decision. Venue-free suites inject `deps` and keep the
+   * legacy non-participant seam (no authoritative operand, no server tile).
+   */
+  const productionDeps = useMemo<ConferenceRoomDeps>(() => {
+    if (typeof window === 'undefined') return NO_DEPS;
+    const role: SessionRole =
+      new URLSearchParams(window.location.search).get('role') === 'consumer'
+        ? 'consumer'
+        : 'provider';
+    return { bookingRead: () => getBooking(roomId), sessionRole: role };
+  }, [roomId]);
+  const d = deps ?? productionDeps;
   // TKT-207o: the LIVE title is the room id through the existing
   // `titleFor` fallback (title-cased); the mock world's title is INJECTED.
   const title = d.mockRoom?.title ?? titleFor(roomId);
@@ -705,6 +747,34 @@ export default function ConferenceRoomPage({
       failJoin('ticket-invalid', 'Invalid room id');
       return;
     }
+    const role = d.sessionRole;
+    // TKT-410: no verified ConsumerID carrier exists today. Refuse before
+    // any socket, mint attempt or tile rather than invent a participant id.
+    if (role === 'consumer') {
+      failJoin('join-failed', COPY_JOIN_FAILED);
+      return;
+    }
+    // A Provider's peer id MUST come from its verified booking read. Without
+    // that read there is no authoritative operand, so refuse the join.
+    let authoritativePeerId: string | undefined;
+    if (role === 'provider') {
+      const read = d.bookingRead;
+      if (read === undefined) {
+        failJoin('join-failed', COPY_JOIN_FAILED);
+        return;
+      }
+      try {
+        const booking = await read();
+        const providerId = booking?.provider_id;
+        if (typeof providerId !== 'string' || providerId.length === 0) {
+          throw new Error('No authoritative ProviderID');
+        }
+        authoritativePeerId = providerId;
+      } catch {
+        failJoin('join-failed', COPY_JOIN_FAILED);
+        return;
+      }
+    }
     setErrorDetail('');
     setPhase('joining');
     joinTimerRef.current = setTimeout(() => {
@@ -716,9 +786,15 @@ export default function ConferenceRoomPage({
       }
     }, JOIN_TIMEOUT_MS);
     try {
+      // Fresh per join attempt, before ANY router-caps request.
+      const alias = newRoomAlias();
+      const peerIdSupplier =
+        role === undefined ? undefined : () => authoritativePeerId;
       const connector = d.signalingConnector ?? createRealSocket;
       const socket = connectSignaling(url, (u) =>
-        connector(u, { auth: createJoinTicketAuth(roomId, SIGNAL_URL) }),
+        connector(u, {
+          auth: createJoinTicketAuth(roomId, SIGNAL_URL, peerIdSupplier),
+        }),
       );
       socketRef.current = socket;
       socket.on('connect_error', (e) => {
@@ -728,6 +804,23 @@ export default function ConferenceRoomPage({
       socket.on('connect', handleSocketConnect);
       socket.on('call-ended', handleCallEnded);
       socket.on('room-full', handleRoomFull);
+      socket.on(ROOM_PEERS_EVENT, (payload: unknown) => {
+        // Only the Provider renders server-backed peers; no other role may
+        // turn a display alias into a tile (TKT-410 R4/AC24).
+        if (role !== 'provider') return;
+        const aliases = parseRoomPeers(payload, roomId, alias);
+        if (aliases === null) return;
+        setRemoteParticipants(
+          aliases.map((remoteAlias) => ({
+            id: remoteAlias,
+            name: REMOTE_TILE_NAME,
+            stream: null,
+          })),
+        );
+      });
+      // Room membership is established by the browser's own event BEFORE
+      // the existing caps request/timeout/ack path below.
+      socket.emit('join', { alias });
 
       const { routerId: joinedRouterId, capabilities } =
         await requestRouterCaps(socket);

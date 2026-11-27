@@ -270,15 +270,15 @@ async function requestRouterCaps(
 }
 
 /** TKT-410: the display-only server push, distinct from the ack enum. */
-const ROOM_PEERS_EVENT = 'room:peers';
-const REMOTE_TILE_NAME = 'Remote participant';
+export const ROOM_PEERS_EVENT = 'room:peers';
+export const REMOTE_TILE_NAME = 'Remote participant';
 
 /**
  * A fresh opaque tile key for this socket's join. The alias is NOT an
  * identity, role, tenant or principal — it only keys the remote tile. With
  * no CSPRNG the join is refused rather than using a predictable alias.
  */
-function newRoomAlias(): string {
+export function newRoomAlias(): string {
   const cryptoObj = globalThis.crypto;
   if (!cryptoObj || typeof cryptoObj.randomUUID !== 'function') {
     throw new Error('Room alias unavailable');
@@ -291,7 +291,7 @@ function newRoomAlias(): string {
  * A wrong room, a malformed entry or a non-array refuses the whole event;
  * the local alias is excluded so the local tile is never duplicated.
  */
-function parseRoomPeers(
+export function parseRoomPeers(
   payload: unknown,
   roomId: string,
   localAlias: string,
