@@ -587,3 +587,63 @@ func TestWarnStillRedactedWithClaimsAvailable(t *testing.T) {
 		t.Logf("%s: WARN redacted, DEBUG claims=%v", tc.name, tc.debug)
 	}
 }
+
+// TestDebugIncludesStackAtRefusalSite — AC31. The tenant-refusal DEBUG
+// record carries exactly one structured `stack` field whose top frame is
+// the refusal site (IssueSessionTicket), not the authLogDebug helper.
+func TestDebugIncludesStackAtRefusalSite(t *testing.T) {
+	debugSetGate(t, true)
+	logs := debugObserver(t)
+	t.Setenv(joinTicketSecretEnv, joinTicketTestSecret)
+	svc, _ := testAuthService()
+	srv := grpcTestServer(svc)
+	raw := joinTicketPrincipal(t, svc, joinTicketTestSub, joinTicketTestTenant, []string{"c.consumer"})
+
+	resp, err := joinTicketCall(t, srv, joinTicketTestCtx(raw, ""), joinTicketTestTenant, joinTicketTestRoom, joinTicketTestPeer)
+	joinTicketRequireDenied(t, resp, err)
+
+	e := debugFindEntry(t, logs, zap.DebugLevel, "tenant refusal")
+	stack, ok := e.ContextMap()["stack"].(string)
+	require.True(t, ok, "stack must be a structured string field, got %T", e.ContextMap()["stack"])
+	require.NotEmpty(t, stack)
+	top := strings.TrimSpace(strings.SplitN(stack, "\n", 2)[0])
+	require.Contains(t, top, "IssueSessionTicket", "top frame must be the refusal site: %s", top)
+	require.NotContains(t, top, "authLogDebug", "top frame must not be the helper: %s", top)
+	require.Contains(t, stack, "auth_grpc_join_ticket.go", "refusal site file must appear on the stack")
+	n := 0
+	for _, field := range e.Context {
+		if field.Key == "stack" {
+			n++
+		}
+	}
+	require.Equal(t, 1, n, "exactly one stack field per DEBUG record")
+	t.Logf("STACK_TOP_FRAME_OK %s", top)
+}
+
+// TestWarnNeverIncludesStack — AC32. With DEBUG=1 enabled in dev, the
+// always-on tenant-denial WARN still carries no `stack` field, while the
+// DEBUG record at the same branch does.
+func TestWarnNeverIncludesStack(t *testing.T) {
+	debugSetGate(t, true)
+	logs := debugObserver(t)
+	t.Setenv(joinTicketSecretEnv, joinTicketTestSecret)
+	svc, _ := testAuthService()
+	srv := grpcTestServer(svc)
+	raw := joinTicketPrincipal(t, svc, joinTicketTestSub, joinTicketTestTenant, []string{"c.consumer"})
+
+	resp, err := joinTicketCall(t, srv, joinTicketTestCtx(raw, ""), joinTicketTestTenant, joinTicketTestRoom, joinTicketTestPeer)
+	joinTicketRequireDenied(t, resp, err)
+
+	warns := logs.FilterLevelExact(zap.WarnLevel).All()
+	require.NotEmpty(t, warns, "the tenant denial must emit a WARN")
+	for _, warn := range warns {
+		require.NotContains(t, warn.ContextMap(), "stack")
+		for _, field := range warn.Context {
+			require.NotEqual(t, "stack", field.Key)
+		}
+	}
+	// Non-vacuous negative: the DEBUG record from the same refusal does
+	// carry the field while the gate is on.
+	require.Contains(t, debugFindEntry(t, logs, zap.DebugLevel, "tenant refusal").ContextMap(), "stack")
+	t.Log("WARN_NO_STACK_OK tenant-denial WARN has no stack field with DEBUG=1")
+}

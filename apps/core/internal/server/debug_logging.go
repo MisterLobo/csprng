@@ -16,6 +16,9 @@ package server
 //   - The decoded claim map is logged verbatim ONLY as the structured
 //     `claims` field (user ruling 2026-11-27). The serialized JWT, its
 //     signature segment, headers, secrets and credentials are never logged.
+//   - Every DEBUG refusal record carries exactly one structured `stack`
+//     field (R23), with the top frame at the calling refusal site. It is
+//     DEBUG-only: the always-on redacted WARN never carries it.
 //   - DEBUG=1 in a production environment is FATAL at boot, before any
 //     listener, relay or consumer starts (debugBootRefusalReason gate).
 
@@ -35,9 +38,11 @@ import (
 var debugLoggingEnabled bool
 
 // debugFieldAllowlist is the closed set of field names authLogDebug will
-// emit. Anything else is dropped, fail-closed. The always-on redacted WARN
-// has its own, narrower contract (outcome/request_id/presence booleans) and
-// does not pass through this helper.
+// emit. Anything else is dropped, fail-closed. The DEBUG-only `stack` field
+// (R23) lives here too; it is generated inside authLogDebug, never accepted
+// from a call site. The always-on redacted WARN has its own, narrower
+// contract (outcome/request_id/presence booleans) and does not pass through
+// this helper — in particular it never carries `stack`.
 var debugFieldAllowlist = map[string]bool{
 	"branch":                  true,
 	"cause":                   true,
@@ -46,6 +51,7 @@ var debugFieldAllowlist = map[string]bool{
 	"tenant_match":            true,
 	"fingerprint":             true,
 	"claims":                  true,
+	"stack":                   true,
 }
 
 // The closed branch-token vocabulary. Each named IssueSessionTicket
@@ -81,17 +87,27 @@ func configureDebugLogging(cfg *config.Config) {
 
 // authLogDebug emits one DEBUG record when the gate is on and the package
 // logger is non-nil; otherwise it is a no-op. Field names outside the
-// closed allowlist are dropped before they reach the logger.
+// closed allowlist are dropped before they reach the logger. Every emitted
+// record gains exactly one `stack` field generated here, never from a call
+// site, with the caller skip set so the top frame is the refusal branch.
 func authLogDebug(msg string, fields ...zap.Field) {
 	if !debugLoggingEnabled || log == nil {
 		return
 	}
-	allowed := make([]zap.Field, 0, len(fields))
+	allowed := make([]zap.Field, 0, len(fields)+1)
 	for _, field := range fields {
-		if debugFieldAllowlist[field.Key] {
-			allowed = append(allowed, field)
+		// The stack field is owned by this helper: a call site may not
+		// inject one (nor a second one alongside the generated field).
+		if field.Key == "stack" || !debugFieldAllowlist[field.Key] {
+			continue
 		}
+		allowed = append(allowed, field)
 	}
+	// zap.Stack("stack") is zap.StackSkip("stack", 1) in zap v1.28: the
+	// skip removes the constructor's own frame. Calling StackSkip directly
+	// with that same skip removes THIS helper's frame, so the top stack
+	// frame is the caller — the refusal site in auth_grpc_join_ticket.go.
+	allowed = append(allowed, zap.StackSkip("stack", 1))
 	log.Debug(msg, allowed...)
 }
 
