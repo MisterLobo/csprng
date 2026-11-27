@@ -3,15 +3,21 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Headers,
   Query,
   Inject,
 } from '@nestjs/common';
+import { Metadata } from '@grpc/grpc-js';
 import type { AvailabilityServiceClient } from '../proto/csprng/availability/v1/availability';
 import {
   QuerySlotsRequest,
   QuerySlotsResponse,
   TimeSlot,
 } from '../proto/csprng/availability/v1/availability';
+import {
+  mapAvailabilityMachineCode,
+  toHttpException,
+} from './availability-error-allowlist';
 import { firstValueFrom } from 'rxjs';
 
 /**
@@ -23,7 +29,7 @@ import { firstValueFrom } from 'rxjs';
  * `provider_id` / `start_utc` / `end_utc` per slot.
  *
  * If the gRPC call fails or returns unexpected data, refuses with
- * `403` + `BOOKING_READ_AUDIT_UNAVAILABLE`.
+ * the availability leg's fail-closed `403` + `forbidden` envelope.
  */
 @Controller('v1')
 export class AvailabilityController {
@@ -42,8 +48,8 @@ export class AvailabilityController {
    * - Projects through the CONSUMER branch only: only `provider_id`,
    *   `start_utc`, `end_utc` are emitted; `hold_id`, `name`, `reason`
    *   are never forwarded (ADR-039 D4a).
-   * - Returns 403 + BOOKING_READ_AUDIT_UNAVAILABLE on gRPC failure
-   *   or unexpected data (fail-closed).
+   * - Returns 403 + `forbidden` on gRPC failure or unexpected data
+   *   (fail-closed, availability leg).
    */
   @Get('availability/slots')
   @HttpCode(HttpStatus.OK)
@@ -52,6 +58,7 @@ export class AvailabilityController {
     @Query('start_date') startDate: string,
     @Query('end_date') endDate: string,
     @Query('cursor') cursor: string,
+    @Headers('authorization') authHeader?: string,
   ) {
     const request: QuerySlotsRequest = {
       providerId: providerId || '',
@@ -60,10 +67,18 @@ export class AvailabilityController {
       cursor: cursor || '',
     };
 
+    // Forward the caller's bearer verbatim as gRPC `authorization` metadata.
+    // Core resolves tenant and consumer identity from the bearer's claims;
+    // the gateway sends no derived identity metadata (ADR-039 D9a).
+    const metadata = new Metadata();
+    if (authHeader) {
+      metadata.set('authorization', authHeader);
+    }
+
     try {
       // gRPC client returns Observable; bridge with firstValueFrom
       const response: QuerySlotsResponse = await firstValueFrom(
-        this.availabilityClient.querySlots(request),
+        this.availabilityClient.querySlots(request, metadata),
       );
 
       // CONSUMER BRANCH PROJECTION:
@@ -82,13 +97,11 @@ export class AvailabilityController {
         windowAdjusted: response?.windowAdjusted,
       };
     } catch (err: unknown) {
-      // FAIL-CLOSED: gRPC failure or unexpected data refuses with 403
-      // and the documented audit message (ADR-039 D30/D30e).
-      const errorBody = {
-        code: 'BOOKING_READ_AUDIT_UNAVAILABLE',
-        message: 'BOOKING_READ_AUDIT_UNAVAILABLE',
-      };
-      throw new Error(JSON.stringify(errorBody)); // will be caught by exception filter
+      // FAIL-CLOSED: map the downstream machine code through the availability
+      // leg's closed allowlist (ADR-039 D30/D30e). Never leak raw downstream
+      // prose to the browser.
+      const msg = err instanceof Error ? err.message : String(err);
+      throw toHttpException(mapAvailabilityMachineCode(msg));
     }
   }
 }
