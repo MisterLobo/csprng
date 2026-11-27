@@ -178,6 +178,27 @@ Commands run and their evidence (implementer pastes outputs at close). Pre-fligh
 ```
 
 AC1–AC4 and AC6 start, stop, or probe no service. AC5 is the only reachability check (curl plus the platform port script) and is owned by the user after `sudo ./infrastructure/scripts/setup-local.sh --infra-only`; it is deliberately not run during pre-flight, and its draft RED is a documented user-acceptance state, not a §2a failure or a blocker.
+
+### Delivery-time bars (2026-11-27)
+
+Executed by `devops-deploy` from the repo root after the five implementation paths landed; all six pass bars were copied verbatim from `## Acceptance criteria` above.
+
+| Bar | Command (verbatim) | Exit |
+| --- | --- | --- |
+| AC1 | `test -s infrastructure/kustomize/infra/nats/nui.yaml && grep -q '^kind: Deployment$' infrastructure/kustomize/infra/nats/nui.yaml && grep -q '^kind: Service$' infrastructure/kustomize/infra/nats/nui.yaml` | 0 |
+| AC2 | `test "$(grep -Ec '^[[:space:]]*-[[:space:]]+nats/nui\.yaml[[:space:]]*$' infrastructure/kustomize/infra/kustomization.yaml)" -eq 1` | 0 |
+| AC3 | `test -s Tiltfile && grep -Fq "workload='nui'" Tiltfile` | 0 |
+| AC4 | `test -s Tiltfile && grep -Fq "port_forwards=['31311']" Tiltfile && grep -Fq "resource_deps=['nats']" Tiltfile` | 0 |
+| AC5 | `curl -fsS --max-time 5 http://localhost:31311/health && ./scripts/check-ports.sh` | **NOT EXECUTED** — USER-OWNED after `sudo ./infrastructure/scripts/setup-local.sh --infra-only`; agents may not start services (house rule 5 / no sudo). Owed by the user. |
+| AC6 | `grep -q '31311' docs/architecture/ports.md && grep -q '31311' scripts/check-ports.sh` | 0 |
+
+Hermetic static sanity (no cluster, container, port-forward, `curl`, `kubectl`, `tilt`, `docker`, `helm`, or `setup-local.sh` run):
+
+- `grep -Fq '31311' docs/architecture/ports.md && grep -Fq '31311' scripts/check-ports.sh` → exit 0.
+- `bash -n scripts/check-ports.sh` → exit 0.
+- `git diff --check -- infrastructure/kustomize/infra/nats/nui.yaml infrastructure/kustomize/infra/kustomization.yaml Tiltfile docs/architecture/ports.md scripts/check-ports.sh docs/tickets/TKT-411-nats-nui-dev-infra-tilt.md docs/sessions/2026-11-27.md` → exit 0.
+- `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, `TOTALS REGRESSION=0`, `VERDICT: PASS` (HISTORICAL-DISCLOSED findings reported only, never rewritten).
+- Optional parse check: `python3 yaml.safe_load_all` on `nui.yaml` → four documents `ServiceAccount/nui`, `ConfigMap/nui-context`, `Deployment/nui`, `Service/nui`.
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |

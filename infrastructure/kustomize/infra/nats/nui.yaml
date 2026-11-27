@@ -1,0 +1,111 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: nui
+  labels:
+    app: nui
+---
+# NUI (nats-nui) — self-hosted NATS/JetStream management GUI (TKT-411).
+# Static manifest: no Helm, no PVC, no second broker. The connection is
+# seeded from the CLI-context JSON below; TLS material comes from the
+# existing nats-tls Secret (read-only, consumed from nats.yaml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nui-context
+  labels:
+    app: nui
+data:
+  context.json: |
+    {"url":"nats://nats.csprng.svc.cluster.local:4222","ca":"/nats-ca/ca.crt","cert":"/nats-client/nats-client.crt","key":"/nats-client/nats-client.key"}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nui
+  labels:
+    app: nui
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nui
+  template:
+    metadata:
+      labels:
+        app: nui
+    spec:
+      serviceAccountName: nui
+      securityContext:
+        runAsUser: 1001
+        fsGroup: 1001
+      containers:
+        - name: nui
+          image: ghcr.io/nats-nui/nui@sha256:879b64b2f2fa4c3298681ed0bebfbcfd80cae281ff787a10c404bbd62160d18a
+          imagePullPolicy: IfNotPresent
+          args:
+            - --nats-cli-contexts=/nui-context
+          ports:
+            - containerPort: 31311
+          volumeMounts:
+            - name: nui-db
+              mountPath: /db
+            - name: nui-context
+              mountPath: /nui-context
+              readOnly: true
+            - name: nats-tls
+              mountPath: /nats-ca
+              readOnly: true
+            - name: nats-tls
+              mountPath: /nats-client
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 31311
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 31311
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: nui-db
+          emptyDir: {}
+        - name: nui-context
+          configMap:
+            name: nui-context
+        - name: nats-tls
+          secret:
+            secretName: nats-tls
+            items:
+              - key: ca.crt
+                path: ca.crt
+              - key: nats-client.crt
+                path: nats-client.crt
+              - key: nats-client.key
+                path: nats-client.key
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nui
+  labels:
+    app: nui
+spec:
+  type: ClusterIP
+  ports:
+    - port: 31311
+      targetPort: 31311
+      name: http
+  selector:
+    app: nui

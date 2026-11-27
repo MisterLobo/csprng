@@ -171,6 +171,7 @@ check_tcp localhost 5432  "postgres"
 check_tcp localhost 6379  "valkey (plaintext)"
 check_tcp localhost 6380  "valkey-tls"
 check_tcp localhost 4222  "nats"
+check_tcp localhost 31311  "nui (dev)"
 check_tcp localhost 8200  "openbao (HTTPS)"
 check_tcp localhost 8088  "temporal-web (HTTP)"
 check_tcp localhost 8443  "temporal-web (nginx TLS)"
@@ -248,6 +249,7 @@ check_http "http://localhost:8200/v1/sys/health"   "openbao health (may redirect
 check_http "http://localhost:8333/"                "seaweedfs-s3"
 check_http "http://localhost:9333/"                "seaweedfs-master"
 check_http "http://localhost:8222/varz"            "nats monitor"
+check_http "http://localhost:31311/health"         "nui health"
 if [[ "$OBSERVABILITY" == true ]]; then
   check_http "http://localhost:3030/"                "grafana"
 fi

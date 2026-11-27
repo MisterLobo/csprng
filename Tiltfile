@@ -194,6 +194,12 @@ k8s_resource(
 )
 
 k8s_resource(
+    workload='nui',
+    port_forwards=['31311'],
+    resource_deps=['nats'],
+)
+
+k8s_resource(
     workload='pgadmin',
     port_forwards='5050:80',
     resource_deps=['postgres'],
