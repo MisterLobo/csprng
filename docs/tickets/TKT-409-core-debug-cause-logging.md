@@ -412,7 +412,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   echo "AC22: bearer attaches=$b header spreads=$s quoted cookie=$k/$q"
   ```
 
-- [ ] **AC23 — Slice 1 commits precede slice 2 commits (R16).** Pass bar:
+- [x] **AC23 — Slice 1 commits precede slice 2 commits (R16).** Pass bar:
   ```
   set -e
   subs=$(git log --format='%s' --grep='Refs: TKT-409' --reverse)
@@ -422,7 +422,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   echo "AC23: first debug-logging subject=$d first tenant-carrier subject=$t"
   ```
 
-- [ ] **AC24 — Core's two-operand comparison stays byte-identical (R13).** Pass bar:
+- [x] **AC24 — Core's two-operand comparison stays byte-identical (R13).** Pass bar:
   ```
   set -e
   C=apps/core/internal/server/auth_grpc_join_ticket.go
@@ -530,7 +530,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
 
 **Additional bars (2026-11-27, by addition; existing corpus seam, not a new ruling).** AC35–AC36 are ADDITIONAL, single-outcome, cited to the existing corpus seam (`enrollment_wiring.go:72`, `tenant_interceptor.go:24-45`, `db/rls.go:43-47`, `server.go:1351,1362-1364`), and supersede no requirement or AC; AC1–AC34 stay byte-identical. AC16–AC24 (gateway carrier fixtures) remain PROD/STAGING scope and untouched; AC15 stays green. Each bar is one fail-closed capture-then-grep shell command running the named Go test with `-v`, whose single decisive positive guard is the literal `--- PASS:` line for that one test; the fixture itself owns all positive and negative assertions.
 
-- [ ] **AC35 — DEV default-slug tenant supplies the join-ticket request operand; PROD still refuses (existing corpus seam).** Named Core test `TestDevDefaultSlugSuppliesJoinTicketRequestOperand` in `apps/core/internal/server/debug_logging_test.go`: with a NON-PRODUCTION Core process, no incoming `x-tenant-id` gRPC metadata, and the existing dev default slug set to a resolvable value, the mint succeeds with the tenant resolved from that slug as the REQUEST operand; with PRODUCTION mode and the same absent-metadata/default-slug conditions, the mint is still refused with no synthesized tenant. The fixture also asserts negatively that `claims.TenantID` is NEVER used to fill the request operand and that the unchanged two-operand comparison at `auth_grpc_join_ticket.go:152-153` still decides. Its single decisive positive guard is the `--- PASS:` line for that one fixture. Pass bar:
+- [x] **AC35 — DEV default-slug tenant supplies the join-ticket request operand; PROD still refuses (existing corpus seam).** Named Core test `TestDevDefaultSlugSuppliesJoinTicketRequestOperand` in `apps/core/internal/server/debug_logging_test.go`: with a NON-PRODUCTION Core process, no incoming `x-tenant-id` gRPC metadata, and the existing dev default slug set to a resolvable value, the mint succeeds with the tenant resolved from that slug as the REQUEST operand; with PRODUCTION mode and the same absent-metadata/default-slug conditions, the mint is still refused with no synthesized tenant. The fixture also asserts negatively that `claims.TenantID` is NEVER used to fill the request operand and that the unchanged two-operand comparison at `auth_grpc_join_ticket.go:152-153` still decides. Its single decisive positive guard is the `--- PASS:` line for that one fixture. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestDevDefaultSlugSuppliesJoinTicketRequestOperand$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -539,7 +539,7 @@ AC1–AC14 are the debug slice; AC15–AC24 are the tenant-carrier slice; AC25�
   ```
   → exit 0 with `OK`; a missing, renamed, or skipped test yields no `--- PASS:` line.
 
-- [ ] **AC36 — The dev fallback is never active in production (existing corpus seam).** Named Core test `TestDevFallbackNeverActiveInProd` in `apps/core/internal/server/debug_logging_test.go`: with production mode active, no incoming `x-tenant-id` metadata, and a dev default slug set and resolvable, the production discriminator keeps the dev seam OFF — Core never consults the dev default slug for the request operand, no ticket is minted, no tenant is synthesized, and the unchanged generic refusal and two-operand comparison hold. Its single decisive positive guard is the `--- PASS:` line for that one fixture. Pass bar:
+- [x] **AC36 — The dev fallback is never active in production (existing corpus seam).** Named Core test `TestDevFallbackNeverActiveInProd` in `apps/core/internal/server/debug_logging_test.go`: with production mode active, no incoming `x-tenant-id` metadata, and a dev default slug set and resolvable, the production discriminator keeps the dev seam OFF — Core never consults the dev default slug for the request operand, no ticket is minted, no tenant is synthesized, and the unchanged generic refusal and two-operand comparison hold. Its single decisive positive guard is the `--- PASS:` line for that one fixture. Pass bar:
   ```
   cd apps/core && bash -o pipefail <<'SH'
   out=$(go test ./internal/server -run '^TestDevFallbackNeverActiveInProd$' -count=1 -v 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -812,6 +812,72 @@ grep -nF 'func isProductionEnvironment' apps/core/internal/server/availability_w
 
 No code, requirement row, decision row, status, AC box, ADR, session log, index row, dispatch, QA, close, or push was touched by this amendment; the pinned `TRUST-BOUNDARY-RULING-PINNED` row stays byte-identical and in force for PROD/STAGING.
 
+### Slice-2 dev tenant-operand fallback verification (2026-11-27, by addition)
+
+This block APPENDS executed evidence for the DEV fallback slice. It rewrites no prior row, adds no code-review grade, changes no `Status`, and claims no PROD/STAGING gateway-carrier delivery. **AC16–AC22 remain deliberately UNTICKED** (verified `- [ ]` by read-only grep); together with AC33/AC34 they are the named PROD/STAGING handoff — TKT-129 owns the resolver and TKT-277f owns the trusted-edge wiring — and are not delivered by this slice. The four newly ticked boxes are AC23, AC24, AC35, AC36 only.
+
+**Slice-2 landing commit `fea114a48` (executed `git show --stat` / `--name-only`):**
+
+```
+fea114a480043f01f5875ac1271d587e2af0213c
+feat(core): tenant-carrier dev fallback for join ticket request operand
+Refs: TKT-409
+
+ apps/core/internal/server/auth_grpc_join_ticket.go                 | 48 +++++++--
+ apps/core/internal/server/auth_grpc_join_ticket_dev_tenant_test.go | 117 ++++++++++++++
+ 2 files changed, 158 insertions(+), 7 deletions(-)
+```
+
+Exact file list (only two paths): `apps/core/internal/server/auth_grpc_join_ticket.go`, `apps/core/internal/server/auth_grpc_join_ticket_dev_tenant_test.go` (new). The subject contains `tenant-carrier`; the body footer is `Refs: TKT-409`; no gateway, web, ADR, schema, migration, or config path is in the commit.
+
+**AC23 (order) — executed pass bar verbatim.** `git log --format='%s' --grep='Refs: TKT-409' --reverse`: first `debug-logging` subject at line 10 (`9388af08f` — `feat(core): add debug-logging raw-cause tier and prod boot gate`), second at line 16 (`ffd5213b4` — `feat(core): add debug-logging stack field at the refusal site`); first `tenant-carrier` subject at line 21 (`fea114a48`). `10 < 21` → `AC23: first debug-logging subject=10 first tenant-carrier subject=21` (exit 0).
+
+**AC24 (byte identity) — exact needle and hash.** Needle: `if requestTenant == "" || claims.TenantID == "" || requestTenant != claims.TenantID {`. Extracted from HEAD `fea114a48`, the pre-slice parent `ac1b59706`, and the slice-1 commit `9388af08f`; all three SHA-256 hashes are identical:
+
+```
+ced3888c3c002981e074b002af01a359d065b45e39b279b399fef560713a8624  cmp-head.txt   (fea114a48)
+ced3888c3c002981e074b002af01a359d065b45e39b279b399fef560713a8624  cmp-pre.txt    (ac1b59706, pre-slice)
+ced3888c3c002981e074b002af01a359d065b45e39b279b399fef560713a8624  cmp-slice1.txt (9388af08f)
+```
+
+`cmp` of HEAD vs pre-slice is byte-identical (exit 0); the line moved from `:153` to `:187` only because the helper above it grew. `git show fea114a48 -- apps/core/internal/server/auth_grpc_join_ticket.go` touches only the imports, `joinTicketDevFallbackAllowed`, and `joinTicketTenantFromMetadata`; the comparison and the `joinTicketTenantFromMetadata(ctx)` request-operand read are unchanged. AC24 pass bar verbatim → `AC24: request operand and two-operand comparison present` (exit 0).
+
+**AC35 / AC36 pass bars verbatim — exact `-v` output:**
+
+```
+--- PASS: TestDevDefaultSlugSuppliesJoinTicketRequestOperand (0.00s)
+    auth_grpc_join_ticket_dev_tenant_test.go:70: DEV_FALLBACK_MINT_OK signed ticket tenant=3f2a1b4c-1111-4a2b-8c3d-000000000001
+    auth_grpc_join_ticket_dev_tenant_test.go:79: DEV_FALLBACK_NOT_CLAIMS_DERIVED mismatched claims tenant denied
+OK
+--- PASS: TestDevFallbackNeverActiveInProd (0.00s)
+    auth_grpc_join_ticket_dev_tenant_test.go:116: PROD_FALLBACK_INACTIVE absent-operand refusal byte-identical; no synthesized tenant
+OK
+```
+
+The fixtures live in the new `auth_grpc_join_ticket_dev_tenant_test.go`, not `debug_logging_test.go`; the AC prose's file name is landed text and is not rewritten here. Each pass bar used the ticket's capture-then-grep form (`out=$(go test ./internal/server -run '^NAME$' -count=1 -v 2>&1) || { ... }` then `grep -Fq -- '--- PASS: NAME' && echo OK`) and exited 0.
+
+**Existing-seam citations (read-only byte pins — no new surface).** `tenant_interceptor.go:24-45` — `NewTenantContextInterceptor` reads `config.GetEnv("CSPRNG_DEFAULT_APP_SLUG", "")` at `:26`, resolves via `tenantDir.ResolveTenant`, and attaches `ctx = db.WithTenantContext(ctx, row.ID, false)` at `:46`; the value is read back by `db.TenantIDFromContext` at `apps/core/internal/db/rls.go:43-47` (function at `:47`, `uuid.Nil`/`false` on absence). `enrollment_wiring.go:72,123,134` — `enrollmentDefaultSlug` reads the same slug at `:72`, production refuses it with `CSPRNG_DEFAULT_APP_SLUG=%q is set in production` at `:123`, and `errAppSlugNotAllowedInProduction` is declared at `:134`. `jwt_tenant_interceptor.go:477-478` — `if _, enforced := cfg.Enforced[method]; !enforced { return handler(ctx, req) }` is the existing pass-through for non-enforced methods. No new env name, config field, metadata key, wire field, resolver, or ruling is added: `git show fea114a48` adds no `CSPRNG_*` constant and no new `GetEnv` name. `joinTicketDevFallbackAllowed` (`auth_grpc_join_ticket.go:80-86`) calls only the existing `isProductionEnv()` (`enrollment_wiring.go:81-87`, `CSPRNG_ENV`-then-`ENV`) and `isProductionEnvironment(config.GetEnv("ENV", "development"))` (`availability_wiring.go:151-157`, true for `prod`, `production`, `staging`). The fallback supplies only the REQUEST operand; the principal operand stays `claims.TenantID`.
+
+**Gates — all exit 0 (executed at current HEAD `fea114a48`).**
+
+```
+gofmt -l (touched Core files)                           -> '' (GOFMT_CLEAN)
+go build ./...                                          -> exit 0
+go vet ./...                                            -> exit 0
+go tool staticcheck -checks SA1019 ./internal/server/... -> exit 0 (STATICCHECK_CLEAN)
+17 slice-1 named fixtures: exit=0 PASS=17 FAIL=0
+9 join-ticket named fixtures: exit=0 PASS=9 FAIL=0
+node scripts/gate-doc-integrity.mjs --quiet  -> TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1 / VERDICT: PASS, exit 0
+```
+
+The 9 join-ticket fixtures are the 7 slice-1 join-ticket cases plus the 2 new dev-tenant cases; the `DEV_FALLBACK_*` and `PROD_FALLBACK_INACTIVE` markers were present in the `-v` capture.
+
+**Disclosure — four foreign full-server failures (already recorded above, unchanged, not fixed).** `go test ./internal/server -count=1` remains red on exactly the four tests disclosed in the slice-1 blocks: `TestComposedSearchDenialWritesOneDenyPathAuditRecord` and `TestComposedSearchWritesAuditRow` (`CSPRNG_RLS_TEST_DATABASE_URL is not set`), `TestNewJourneyServiceSettleTargetsServiceStore` (`status = "provisioning", want active`), and `TestMintReadsResolvedIDMembershipsDigest` (`code = Unauthenticated desc = invalid or expired token`). No clean full-suite baseline exists in this shared tree; the named fixtures above are hermetic and green independently of those four.
+
+**Disclosure — d2e3e09c3 shared-index interleave (already recorded above, not fixed).** Amendment commit `d2e3e09c3` (`Refs: TKT-409`) swept `docs/sessions/2026-11-27.md` and `docs/tickets/TKT-404c-credential-capability-metadata-model.md`; their owner re-landed the record under `dc4e5f5e3` (`Refs: TKT-404c`), which discloses the sweep. No history was rewritten; this slice does not adopt, re-stage, or repair those paths.
+
+**Scope statement.** AC16–AC22 stay `- [ ]` and are NOT delivered here: they are the named PROD/STAGING gateway-carrier handoff (TKT-129 resolver + TKT-277f trusted edge). AC15 stays green as landed; AC33/AC34 stay unticked. No code-review grade is issued (the lead owns that gate), `Status` stays `open`, no prior row or decision row was rewritten, and no push was made.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -825,6 +891,7 @@ No code, requirement row, decision row, status, AC box, ADR, session log, index 
 | 2026-11-27 | backend-testing | Testing gate — slice 1 suites, coverage and AC bars | Slice 1 scope GREEN: 17 of 17 named fixtures with literal `--- PASS:` (each exit 0); AC1–AC14 and AC25–AC32 all exit 0; coverage narrow-run whole-package 2.4 percent non-representative with touched DEBUG helpers 70–100 percent (60 percent floor not asserted from narrow run); doc-integrity REGRESSION=0, done-ac-ticked PASS, audit-placeholder PASS, uniqueness 0 duplicates, index-order VIOLATIONS=0; four disclosed foreign full-server failures and the d2e3e09c3 shared-index interleave left unchanged; AC15–AC24 left unticked and slice 2 not run. No grade, no Status change, no push. |
 | 2026-11-27 | backend-qa | Static gate — Go toolchain, added-line audit (slice 1) | gofmt -l on the 4 touched Core files empty (GOFMT_CLEAN); go build ./... exit 0; go vet ./... exit 0; go tool staticcheck -checks SA1019 ./internal/server/... exit 0. Added-line audit of 9388af08f + ffd5213b49: existing cfg.Debug seam reused, GetEnv(DEBUG) occurrences=1, no new env name, flag or config field; authLogDebug nil-safe and DEBUG-gated; closed DEBUG allowlist includes branch, cause, grpc_code, tenant_metadata_present, tenant_match, fingerprint, claims, stack with zap.StackSkip("stack",1) top frame at the refusal site; decoded claim map via jwt.ParseUnverified for diagnosis only while signature verification stays authz.ValidateClaims and unparseable tokens yield no claims; no raw bearer, serialized JWT, signature segment, header or secret logged; prod+DEBUG=1 FATAL via injected debugBootFatal at server.go:982-983 before validateAvailabilityCursorForBoot:998; always-on WARN fields exactly outcome, request_id when present and presence booleans with no claims, stack or PII in dev and prod; grpcAuthDenied byte-identical at auth_grpc.go:115 and 401 envelope unchanged; no gateway, web, ADR, schema or migration path touched (commits touch only 4 Core server files). All 22 in-scope AC bars re-executed verbatim and green (AC1–AC14, AC25–AC32); AC15–AC24 verified unticked by read-only grep and not run; staged index empty and ticket file clean. Gates: doc-integrity REGRESSION=0 (exit 0), done-ac-ticked PASS, audit-placeholder PASS, uniqueness 0 duplicates, index-order VIOLATIONS=0. Four foreign full-server failures (two missing CSPRNG_RLS_TEST_DATABASE_URL, one journey-settle, one authz call-site) and the d2e3e09c3 shared-index interleave disclosed and left unchanged; AC12 paths=8 forbidden=0. No grade, no Status change, no prior row or AC rewritten, no push. |
 | 2026-11-27 | backend-lead | **Code review (QA stage, interim slice 1) — grade A** — commits `9388af08f` + `ffd5213b49` (both `Refs: TKT-409`) | Verdict **PASS (interim)**; A floor met; NOT a close (slice 2 AC15–AC24 unticked, no `tenant-carrier` commit). Preconditions held: ticket/code paths clean under `git status --short`; both impl commits carry `Refs: TKT-409` and touch only 4 Core server files; reviewer independently re-ran gofmt (clean), `go build ./...`=0, `go vet ./...`=0, `go tool staticcheck -checks SA1019 ./internal/server/...`=0, and 17/17 named fixtures `--- PASS:` with markers `STACK_TOP_FRAME_OK`, `WARN_NO_STACK_OK`, `WARN_CONTRACT_OK`, `WARN_REDACTION_OK`, `WARN_PROD_OK`. **A Quality** — follows sibling `authLogWarn`/observer patterns; closed allowlist `debug_logging.go:46-55` (branch, cause, grpc_code, tenant_metadata_present, tenant_match, fingerprint, claims, stack) filters call-site fields at `:101` and generates its own stack at `:110`; nil-safe `:94`; no dead code; gofmt/build/vet/staticcheck clean. **B Pragmatic** — smallest change meeting Goal: one helper file + 7 branch call sites + one boot gate + fixtures; two scoped impl commits (4 files, then 2 `debug_logging` files); no drive-by and no gateway/web/ADR/schema/proto/migration touched. **C Secure** — fail-closed defaults (nil cfg/logger, unparseable token → no claims `debug_logging.go:141-155`, prod DEBUG FATAL `server.go:982-983`); `ParseUnverified` is diagnosis-only while the decision stays `authz.ValidateClaims` (`auth_grpc_join_ticket.go:113`); bearer/JWT/signature/header/secret never logged (AC29, `debug_logging.go:98-104`, `:175-181`); always-on WARN at `auth_grpc_join_ticket.go:171-179` carries only outcome/request_id/presence booleans — no claim/PII/stack/error prose (AC25–AC27, AC30, AC32); `grpcAuthDenied` byte-identical (`auth_grpc.go:115`), BFF/gateway 401 envelopes unchanged; two-operand comparison `auth_grpc_join_ticket.go:152-153` untouched (no runtime tenant-isolation change). **D Production-grade** — two modes both exercised hermetically: dev/test DEBUG with raw decoded claims + stack under the observer logger (AC28/AC31), and prod FATAL-before-listen via injected `debugBootFatal` recorder plus `return` (`server.go:982-985`) ahead of `validateAvailabilityCursorForBoot` (`:998`), no partial start (AC8/AC9/AC27); dev mode fail-closed against prod; single `cfg.Debug` env seam (`GetEnv("DEBUG"` occurs once), no hardcoded env values, deployable as committed; no real-infra prod serving path exists by design because prod refuses boot before opening any dependency — reasoning stated. **E Testability** — seams (`debugLoggingEnabled` test setter, `debugBootFatal` recorder, observer logger, fake service), 17 deterministic top-level fixtures, negative paths (debug-off, nil logger, adversarial sentinels, token/signature leak, WARN-no-stack) and 70–100% coverage on touched DEBUG helpers. **F Goal & Scope** — every slice-1 in-scope item delivered and verified; no stub, no contract drift; slice 2 explicitly not delivered (22 ticked = AC1–14 + AC25–32; AC15–AC24 unticked; no `tenant-carrier` subject). **G Hygiene** — gofmt/build/vet/staticcheck SA1019 clean on touched packages; no deprecated API; no lint errors; no exception needed. Amendment note: the by-addition claims (`54dfc427f`) and stack (`d2e3e09c3`) contract changes were ticket-only, superseded by dated Decision-log rows (2026-11-27 R20/R23 rows), introducing no hygiene or contract issue; delivered code matches the amended contract; the stack commit touched only 2 `debug_logging` files, so the WARN is byte-unchanged. Disclosed, not implementer code defects: `d2e3e09c3` swept foreign paths re-landed by their owner at `dc4e5f5e3` (`Refs: TKT-404c`) — no implementation commit carries foreign code; four foreign full-server failures and the un-wired `CSPRNG_RLS_TEST_DATABASE_URL` are unrelated; scope-clarity `--staged` 0-file vacuity is a known advisory. No Status or AC change, no push. |
+| 2026-11-27 | backend-dev | Slice 2 dev tenant-operand fallback implementation | Commit fea114a48 (full fea114a480043f01f5875ac1271d587e2af0213c; subject contains tenant-carrier; footer Refs: TKT-409; only apps/core/internal/server/auth_grpc_join_ticket.go plus new auth_grpc_join_ticket_dev_tenant_test.go). AC23 order: debug-logging commits 9388af08f and ffd5213b4 at lines 10 and 16 precede tenant-carrier fea114a48 at line 21 (10 < 21). AC24 two-operand comparison needle SHA-256 ced3888c3c002981e074b002af01a359d065b45e39b279b399fef560713a8624 byte-identical at HEAD, pre-slice ac1b59706 and slice-1 9388af08f (cmp exit 0). AC35 PASS TestDevDefaultSlugSuppliesJoinTicketRequestOperand with DEV_FALLBACK_MINT_OK signed ticket tenant=3f2a1b4c-1111-4a2b-8c3d-000000000001 and DEV_FALLBACK_NOT_CLAIMS_DERIVED mismatched claims tenant denied; AC36 PASS TestDevFallbackNeverActiveInProd with PROD_FALLBACK_INACTIVE absent-operand refusal byte-identical; no synthesized tenant. Seams only: tenant_interceptor.go:24-45 to db.WithTenantContext to db/rls.go:43-47; enrollment_wiring.go:72,123,134; jwt_tenant_interceptor.go:477-478 pass-through; no new env/config/ruling; joinTicketDevFallbackAllowed uses existing isProductionEnv and isProductionEnvironment discriminators. Gates: gofmt clean, go build ./... exit 0, go vet ./... exit 0, staticcheck SA1019 exit 0; 17 slice-1 and 9 join-ticket fixtures green; doc-integrity --quiet REGRESSION=0. Four foreign full-server failures and the d2e3e09c3 interleave were already recorded, disclosed and not fixed. AC16-AC22 remain unticked: named PROD/STAGING handoff (TKT-129 resolver plus TKT-277f trusted edge), not delivered by this slice. No code-review grade issued; no Status change; no push. |
 
 ## Files touched (TKT-409)
 
