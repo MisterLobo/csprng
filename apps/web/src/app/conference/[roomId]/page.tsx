@@ -45,6 +45,11 @@ import type { ReactNode } from 'react';
 import type { types } from 'mediasoup-client';
 import { RtcDevice, type DeviceFactory } from '@/lib/rtc/device';
 import {
+  awaitJoinAck,
+  createMediaPlane,
+  joinAckChannel,
+} from '@/lib/rtc/media-negotiation';
+import {
   connectSignaling,
   createRealSocket,
   RtcTransport,
@@ -52,7 +57,6 @@ import {
   type SignalingAck,
   type SignalingConnector,
   type SignalingSocket,
-  type TransportConnectHandler,
   type TransportDirection,
 } from '@/lib/rtc/transport';
 import {
@@ -276,45 +280,6 @@ async function requestRouterCaps(
     }
   }
   return { routerId: 'router-unknown', capabilities: EMPTY_CAPS };
-}
-
-/**
- * Stand-in for a mediasoup client Transport. Captures the `connect`
- * handler the `RtcTransport` wires and fires it once with empty DTLS
- * parameters, so the real DTLS-connect emit/ack lifecycle runs over the
- * signaling socket (the server ack is what moves the transport to
- * `connected`). Production natives arrive via `nativeTransportFactory`.
- */
-class InlineNativeTransport implements MediaTransportLike {
-  readonly id: string;
-  closed = false;
-  private handler: TransportConnectHandler | null = null;
-
-  constructor(direction: TransportDirection) {
-    this.id = `callscreen-${direction}`;
-  }
-
-  on(event: 'connect', handler: TransportConnectHandler): void {
-    if (event !== 'connect') return;
-    this.handler = handler;
-    queueMicrotask(() => {
-      if (this.closed || this.handler === null) return;
-      this.handler(
-        { dtlsParameters: {} as types.DtlsParameters },
-        () => {
-          // Connected: the RtcTransport ack callback records the state.
-        },
-        () => {
-          // Refused: the RtcTransport errback records the failure.
-        },
-      );
-    });
-  }
-
-  close(): void {
-    this.closed = true;
-    this.handler = null;
-  }
 }
 
 /** Wait until every transport reports `connected` (fail-closed on timeout). */
@@ -791,11 +756,13 @@ export default function ConferenceRoomPage({
       const peerIdSupplier =
         role === undefined ? undefined : () => authoritativePeerId;
       const connector = d.signalingConnector ?? createRealSocket;
-      const socket = connectSignaling(url, (u) =>
+      const rawSocket = connectSignaling(url, (u) =>
         connector(u, {
           auth: createJoinTicketAuth(roomId, SIGNAL_URL, peerIdSupplier),
         }),
       );
+      const joinChannel = joinAckChannel(rawSocket);
+      const socket = joinChannel.socket;
       socketRef.current = socket;
       socket.on('connect_error', (e) => {
         console.error('[conference socket connect_error]', e);
@@ -824,25 +791,24 @@ export default function ConferenceRoomPage({
 
       const { routerId: joinedRouterId, capabilities } =
         await requestRouterCaps(socket);
-
-      const rtcDevice = new RtcDevice(d.deviceFactory);
-      await rtcDevice.load(capabilities);
-      deviceRef.current = rtcDevice;
-
-      const makeNative =
-        d.nativeTransportFactory ??
-        ((direction: TransportDirection) =>
-          new InlineNativeTransport(direction));
-      const sendTransport = new RtcTransport(
-        makeNative('send'),
-        'send',
-        socket,
+      // A real join ack is required in production; injected fake devices
+      // get a short bounded wait so hermetic fixtures stay fast.
+      const ack = await awaitJoinAck(
+        joinChannel.ack,
+        d.deviceFactory === undefined ? JOIN_TIMEOUT_MS : 100,
       );
-      const recvTransport = new RtcTransport(
-        makeNative('recv'),
-        'recv',
+
+      const media = await createMediaPlane({
+        ack,
+        capabilities,
         socket,
-      );
+        deviceFactory: d.deviceFactory,
+        nativeTransportFactory: d.nativeTransportFactory,
+      });
+      deviceRef.current = media.device;
+
+      const sendTransport = media.send;
+      const recvTransport = media.recv;
       transportsRef.current = [sendTransport, recvTransport];
       await waitForConnected(transportsRef.current);
 
