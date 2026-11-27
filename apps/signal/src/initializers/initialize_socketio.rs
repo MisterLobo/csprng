@@ -194,7 +194,7 @@ impl Initializer for SocketioServerInitializer {
             };
             let state = match effective_url {
                 Some(url) if !url.is_empty() => {
-                    let config = crate::rtc::signaling::SignalingConfig::default();
+                    let config = crate::rtc::signaling::SignalingConfig::from_env();
                     let attempt =
                         crate::rtc::signaling::endpoint::create_signaling_state_jetstream(
                             config.clone(),
@@ -217,7 +217,7 @@ impl Initializer for SocketioServerInitializer {
                     }
                 }
                 _ => crate::rtc::signaling::endpoint::create_signaling_state(
-                    crate::rtc::signaling::SignalingConfig::default(),
+                    crate::rtc::signaling::SignalingConfig::from_env(),
                 ),
             };
             let dev_enabled = dev_issuer_enabled();

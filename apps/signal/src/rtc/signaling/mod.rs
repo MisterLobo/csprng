@@ -378,3 +378,17 @@ impl Default for SignalingConfig {
         }
     }
 }
+
+impl SignalingConfig {
+    /// Startup-path constructor (TKT-207k): carry the runtime TURN static-auth
+    /// secret into `turn_secret` while every other field keeps its `Default`
+    /// value. `Default` itself stays empty/fail-closed; a missing secret is
+    /// rejected by the mint guard, never defaulted to a literal or logged.
+    #[must_use]
+    pub fn from_env() -> Self {
+        Self {
+            turn_secret: std::env::var("CSPRNG_TURN_SECRET").unwrap_or_default(),
+            ..Self::default()
+        }
+    }
+}
