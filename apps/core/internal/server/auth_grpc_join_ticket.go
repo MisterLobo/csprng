@@ -41,6 +41,8 @@ import (
 
 	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
+	"github.com/csprng/core/internal/config"
+	"github.com/csprng/core/internal/db"
 	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
@@ -67,19 +69,51 @@ const joinTicketTTL = 600 * time.Second
 // under a source-controlled value.
 const joinTicketSecretEnv = "CSPRNG_JOIN_TICKET_SECRET"
 
+// joinTicketDevFallbackAllowed reports whether this process may consume the
+// already-landed dev tenant-context seam as the join-ticket REQUEST operand.
+// Both existing production discriminators are consulted: cfg.Env's own source
+// (`ENV`, config.go:119) through isProductionEnvironment (prod/production/
+// staging), and the enrollment seam's `CSPRNG_ENV`-then-`ENV` convention
+// (enrollment_wiring.go:81-87). No new env name, config field, or ruling.
+// Prod/staging refuse CSPRNG_DEFAULT_APP_SLUG (enrollment_wiring.go:120-127)
+// so the global interceptor attaches no tenant context there; this explicit
+// gate keeps the strict absent-operand refusal fail-closed even if a context
+// somehow carried one.
+func joinTicketDevFallbackAllowed() bool {
+	if isProductionEnv() {
+		return false
+	}
+	return !isProductionEnvironment(config.GetEnv("ENV", "development"))
+}
+
 // joinTicketTenantFromMetadata reads the request tenant from the call's
 // `x-tenant-id` gRPC metadata — the gateway forwards the structurally
-// resolved tenant there. Empty when absent; the caller refuses per the
-// absent-operand rule rather than falling back anywhere.
+// resolved tenant there. When that carrier is absent in a NON-PRODUCTION
+// process only, it falls back to the tenant UUID that the globally
+// registered NewTenantContextInterceptor (server.go:1344) already resolved
+// from CSPRNG_DEFAULT_APP_SLUG and attached with db.WithTenantContext
+// (tenant_interceptor.go:24-47, db/rls.go:43-47). That is an EXISTING dev
+// seam: this function consumes it without adding an env name, config field,
+// resolver, metadata key, wire field, or default. It supplies ONLY the
+// request operand — the principal operand stays claims.TenantID and the
+// two-operand comparison below still decides (absent refuses, mismatch
+// denies, match mints); no claim-derived tenant is ever used here. In prod
+// and staging no tenant context is attached, so the absent-operand refusal
+// stays byte-identical.
 func joinTicketTenantFromMetadata(ctx context.Context) string {
 	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
+	if ok {
+		for _, v := range md.Get("x-tenant-id") {
+			if v = strings.TrimSpace(v); v != "" {
+				return v
+			}
+		}
+	}
+	if !joinTicketDevFallbackAllowed() {
 		return ""
 	}
-	for _, v := range md.Get("x-tenant-id") {
-		if v = strings.TrimSpace(v); v != "" {
-			return v
-		}
+	if id, ok := db.TenantIDFromContext(ctx); ok && id != uuid.Nil {
+		return id.String()
 	}
 	return ""
 }
