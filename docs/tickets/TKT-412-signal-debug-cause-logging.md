@@ -312,55 +312,55 @@ The responsible agent must record every material decision here WITH its reasonin
   ```
   → exit 0, output `OK`; single outcome. The `## Audit` `-lead grade A`/`grade A+` row is explicitly NOT part of this promotion bar (see the AC12 supersession note); it is the L8 close gate.
 
-- [ ] **AC17 — DEBUG=1 emits the successful join-ack stage indicator (R12).** Pass bar:
+- [x] **AC17 — DEBUG=1 emits the successful join-ack stage indicator (R12).** Pass bar:
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_live_session_indicators live_join_ack_indicator_is_emitted -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'LIVE_SESSION_JOIN_ACK_OK=1' <<< "$out")" -eq 1 && echo OK
   ```
   → exit 0, output `OK`; the fixture asserts the captured `live_session_stage` field carries `LIVE_SESSION_JOIN_ACK_OK` on the successful `ServerMessage::Join` ack, then prints the marker. Single outcome: the join-ack success stage is indicated.
-- [ ] **AC18 — DEBUG=1 emits the successful room-lifecycle stage indicator (R12).** Pass bar:
+- [x] **AC18 — DEBUG=1 emits the successful room-lifecycle stage indicator (R12).** Pass bar:
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_live_session_indicators live_room_lifecycle_indicator_is_emitted -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'LIVE_SESSION_ROOM_LIFECYCLE_OK=1' <<< "$out")" -eq 1 && echo OK
   ```
   → exit 0, output `OK`; the fixture asserts `live_session_stage == LIVE_SESSION_ROOM_LIFECYCLE_OK` after a successful `room_lifecycle.join`, then prints the marker. Single outcome: the room-lifecycle success stage is indicated.
-- [ ] **AC19 — DEBUG=1 emits the successful room:peers broadcast indicator (R12).** Pass bar:
+- [x] **AC19 — DEBUG=1 emits the successful room:peers broadcast indicator (R12).** Pass bar:
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_live_session_indicators live_room_peers_emit_indicator_is_emitted -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'LIVE_SESSION_PEERS_EMIT_OK=1' <<< "$out")" -eq 1 && echo OK
   ```
   → exit 0, output `OK`; the fixture asserts `live_session_stage == LIVE_SESSION_PEERS_EMIT_OK` after the successful `ROOM_PEERS_EVENT` emit, then prints the marker. Single outcome: the peer-set success stage is indicated.
-- [ ] **AC20 — DEBUG=1 emits the successful presence-publish indicator (R12).** Pass bar:
+- [x] **AC20 — DEBUG=1 emits the successful presence-publish indicator (R12).** Pass bar:
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_live_session_indicators live_presence_publish_indicator_is_emitted -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'LIVE_SESSION_PRESENCE_PUBLISH_OK=1' <<< "$out")" -eq 1 && echo OK
   ```
   → exit 0, output `OK`; the fixture asserts `live_session_stage == LIVE_SESSION_PRESENCE_PUBLISH_OK` on a successful presence publish, then prints the marker. Single outcome: the presence success stage is indicated.
-- [ ] **AC21 — DEBUG=1 emits both successful disposal-stage indicators (R12).** Pass bar:
+- [x] **AC21 — DEBUG=1 emits both successful disposal-stage indicators (R12).** Pass bar:
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_live_session_indicators live_disposal_indicators_are_emitted -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'LIVE_SESSION_DISPOSAL_OK=1' <<< "$out")" -eq 1 && echo OK
   ```
   → exit 0, output `OK`; one hermetic fixture drives the successful `handle_leave` and `on_disconnect` disposal paths, asserts both `LIVE_SESSION_LEAVE_OK` and `LIVE_SESSION_DISCONNECT_OK` in the capture, then prints one marker. Single outcome: both disposal success stages are indicated; one box covers both paths as the user permits, no lettered child AC is cut.
-- [ ] **AC22 — A failed live-session stage logs its `_FAILED` indicator plus the raw cause (R13).** Pass bar:
+- [x] **AC22 — A failed live-session stage logs its `_FAILED` indicator plus the raw cause (R13).** Pass bar:
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_live_session_indicators live_stage_failure_logs_indicator_and_raw_cause -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'LIVE_SESSION_ERROR_STAGE_AND_CAUSE=1' <<< "$out")" -eq 1 && echo OK
   ```
   → exit 0, output `OK`; the fixture drives the failure arm of every stage, asserts each captured `_FAILED` `live_session_stage` is paired with a `debug_cause` record carrying the exact raw underlying `Display`, and prints the marker. Single outcome: failure stages are traceable by indicator **and** raw cause, never class-only. The marker literal contains no `FAIL` substring by construction.
-- [ ] **AC23 — DEBUG=0 emits no stage indicator and no raw cause (R14).** Pass bar:
+- [x] **AC23 — DEBUG=0 emits no stage indicator and no raw cause (R14).** Pass bar:
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_live_session_indicators live_session_indicators_silent_when_debug_off -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'LIVE_SESSION_SILENT_WHEN_OFF=1' <<< "$out")" -eq 1 && echo OK
   ```
   → exit 0, output `OK`; the fixture replays the same success and failure paths with the flag off and asserts neither `live_session_stage` nor `cause` appears in the capture, then prints the marker. Single outcome: the existing silence contract extends to indicators.
-- [ ] **AC24 — Indicators and raw causes carry no sensitive bytes (R14).** Pass bar:
+- [x] **AC24 — Indicators and raw causes carry no sensitive bytes (R14).** Pass bar:
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_live_session_indicators live_session_indicators_carry_no_sensitive_bytes -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'LIVE_SESSION_NO_SENSITIVE_BYTES=1' <<< "$out")" -eq 1 && echo OK
   ```
   → exit 0, output `OK`; adversarial sentinels for tenant id, participant PII, alias, join ticket, bearer, JWT claim value, TURN secret and cookie are absent from every captured field value including indicator records and raw causes, while the disclosed `PeerNotInRoom` `<redacted>` exception is asserted intact. Single outcome: the secret/PII boundary holds for the new records.
-- [ ] **AC25 — The prod FATAL gate and the AC1–AC16 security surface stay byte-identical (R14, R9); static guard.** Pass bar:
+- [x] **AC25 — The prod FATAL gate and the AC1–AC16 security surface stay byte-identical (R14, R9); static guard.** Pass bar:
   ```
   git diff HEAD --exit-code -- apps/signal/src/bin/main.rs apps/gateway/src/auth/auth.service.ts apps/core/internal/server/auth_grpc.go apps/web/src/app/api/rtc/join-ticket/route.ts docs/adr/ADR-052-live-session-ownership.md docs/adr/ADR-022b-join-ticket-mint-authority.md || exit 1
   grep -Fq -- 'debug_fatal_reason(debug_enabled, is_production)' apps/signal/src/bin/main.rs || exit 1
@@ -672,6 +672,36 @@ Gates executed at reopen HEAD `10fe37b066b7a915786af1426561256f3d600afc` with th
 
 **Foreign paths untouched:** the Cargo.toml mediasoup bump, ADR-022 edit, `media-negotiation.ts` debug line, gate-script edits, Tiltfile, `ports.md`, session files and infra YAMLs are other lanes' work; none was staged, repaired or swept. Only this ticket and its README status cell are staged under `Refs: TKT-412`.
 
+### Live-session stage-indicator verification (2026-11-28, by addition; implementer)
+
+Implementer evidence for the reopen slice only. `Status` stays `open`; this pass files no close verdict and no code-review grade. AC1–AC16 remain ticked byte-identically; AC17–AC24 are ticked on their own bars below; AC25 is ticked on the static guard already executed green at reopen (`10fe37b066b7a915786af1426561256f3d600afc`). No landed decision row, Verification byte, or prior Audit row was rewritten.
+
+**Slice landing commit:** `df40098ad54fa100db32e5cb9e223f80622e5340` (short `df40098ad5`) — `feat(signal): emit live-session stage indicators with raw causes`, footer `Refs: TKT-412`; files `apps/signal/src/rtc/signaling/debug_cause.rs`, `apps/signal/src/rtc/signaling/endpoint.rs`, and the new `apps/signal/tests/rtc_live_session_indicators.rs`.
+
+**Eight named hermetic fixtures** — `FORCE_COLOR=0 cargo test -p signal --test rtc_live_session_indicators <case> -- --nocapture`, both streams captured before the exact-line count (`grep -cFx`), no bare piped grep and no `✓` dependency:
+
+- AC17 `live_join_ack_indicator_is_emitted` → marker `LIVE_SESSION_JOIN_ACK_OK=1` counted exactly once, `OK`, exit 0.
+- AC18 `live_room_lifecycle_indicator_is_emitted` → marker `LIVE_SESSION_ROOM_LIFECYCLE_OK=1` counted exactly once, `OK`, exit 0.
+- AC19 `live_room_peers_emit_indicator_is_emitted` → marker `LIVE_SESSION_PEERS_EMIT_OK=1` counted exactly once, `OK`, exit 0.
+- AC20 `live_presence_publish_indicator_is_emitted` → marker `LIVE_SESSION_PRESENCE_PUBLISH_OK=1` counted exactly once, `OK`, exit 0.
+- AC21 `live_disposal_indicators_are_emitted` → marker `LIVE_SESSION_DISPOSAL_OK=1` counted exactly once, `OK`, exit 0; asserts both `LIVE_SESSION_LEAVE_OK` and `LIVE_SESSION_DISCONNECT_OK` in the capture.
+- AC22 `live_stage_failure_logs_indicator_and_raw_cause` → marker `LIVE_SESSION_ERROR_STAGE_AND_CAUSE=1` counted exactly once, `OK`, exit 0; the marker literal contains no `FAIL` substring.
+- AC23 `live_session_indicators_silent_when_debug_off` → marker `LIVE_SESSION_SILENT_WHEN_OFF=1` counted exactly once, `OK`, exit 0.
+- AC24 `live_session_indicators_carry_no_sensitive_bytes` → marker `LIVE_SESSION_NO_SENSITIVE_BYTES=1` counted exactly once, `OK`, exit 0.
+
+Aggregate suite: `running 8 tests` / `test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out` — 8/0. Each AC17–AC24 bar above was executed verbatim with exit 0; AC25's static guard was already green at reopen and re-checked with exit 0. No fixture was skipped or renamed, and no marker is supplied by a bare piped grep.
+
+**Stage-indicator facts verified in the landed bytes:**
+
+- `apps/signal/src/rtc/signaling/debug_cause.rs:88-93` — pure `pub fn live_session_stage(token: &'static str, debug_enabled: bool)` with an early return when `debug_enabled == false` and exactly one `tracing::debug!(live_session_stage = %token)` at `:92`. It reads no environment, adds no dependency and changes no backtrace behavior; the boolean is the startup-carried value consumed by `debug_cause`.
+- Six success tokens — `LIVE_SESSION_JOIN_ACK_OK` (`:554`), `LIVE_SESSION_ROOM_LIFECYCLE_OK` (`:822`), `LIVE_SESSION_PEERS_EMIT_OK` (`:495`), `LIVE_SESSION_PRESENCE_PUBLISH_OK` (`:907`, `:1127`, `:1189`), `LIVE_SESSION_LEAVE_OK` (`:1147`), `LIVE_SESSION_DISCONNECT_OK` (`:787`) — and six exact `_FAILED` counterparts (`LIVE_SESSION_JOIN_ACK_FAILED` (`:517`, `:556`), `LIVE_SESSION_ROOM_LIFECYCLE_FAILED` (`:826`), `LIVE_SESSION_PEERS_EMIT_FAILED` (`:491`), `LIVE_SESSION_PRESENCE_PUBLISH_FAILED` (`:903`, `:1123`, `:1185`), `LIVE_SESSION_LEAVE_FAILED` (`:1168`), `LIVE_SESSION_DISCONNECT_FAILED` (`:1114`)) at the pinned seams in `apps/signal/src/rtc/signaling/endpoint.rs`.
+- Every failure branch emits the `_FAILED` indicator plus a three-argument `debug_cause` carrying the exact raw underlying `Display` (`join_ack`, `join_room_lifecycle`, `peers_emit`, `presence_join_publish`, `presence_leave_publish`, `disconnect_disposal`, `leave_disposal`); no class-only token replaces the cause. The disclosed `RedactedRoomError` wrapper is retained at both disposal sites (`:1114`, `:1168`) and the `PeerNotInRoom` `<redacted>/<redacted>` exception is intact.
+- Existing `warn!`, `ServerMessage::Error { error: e.to_string() }` lines, the 401 envelope, ADR-052 text and tenant isolation are byte-identical; no new env name, wire field or dependency was introduced.
+
+**Gates:** `cargo fmt --check -p signal` exit 0; `cargo check -p signal --tests` exit 0; scoped `cargo clippy -p signal --all-targets` exit 0 with exactly the two pre-existing foreign warnings (`apps/signal/src/rtc/signaling/auth.rs:167` manual_contains, `apps/signal/tests/rtc_presence_bridge.rs:312-313` doc_lazy_continuation), carried forward not repaired; `node scripts/gate-doc-integrity.mjs --quiet` → `REGRESSION=0`, `VERDICT: PASS`, exit 0; `node scripts/gate-done-ac-ticked.mjs` → `REGRESSION=0`, `VERDICT: PASS`; `node scripts/gate-audit-placeholder.mjs` → `REGRESSION=0`, `VERDICT: PASS`; `node scripts/gate-ticket-uniqueness.mjs` → 0 duplicates, PASS; `node scripts/gate-ticket-index-order.mjs --quiet` → `VIOLATIONS=0`, PASS.
+
+**Disclosures:** the `apps/signal/Cargo.toml` mediasoup `=0.28.1` → `=0.33.1` bump, ADR edits, `apps/web/src/lib/rtc/media-negotiation.ts` debug line and gate-script edits are other lanes' work and were left untouched; no live venue, service, credential or port-forward was used — all proof is hermetic. Earlier reopen-time RED bars (AC17–AC24 marker count 0 while the fixture file was absent) and the superseded AC2/AC10/AC11/AC12 bars are retained as history and not claimed green here.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -687,15 +717,31 @@ Gates executed at reopen HEAD `10fe37b066b7a915786af1426561256f3d600afc` with th
 | 2026-11-28 | backend-lead | **Code review (QA stage) — REQUESTED-CHANGES (no pass grade issued; A floor not met)**; verdict HEAD `cfc0c40a`, commits reviewed `6ed11020c`, `5efb46cf8`, `0ea8c30f6` | Seven criteria with executed file:line evidence. **A Quality:** `debug_cause.rs:72-78` is the exact 3-arg seam, `Backtrace::force_capture()` at `:76` runs only after the `:73-75` early return, no invented file/line/target; `main.rs:54-69` if/else installs one subscriber per arm, both arms carry `with_target/with_file/with_line_number`, and `:75-76` fixes the misleading init log; `git show 5efb46cf8` minus-lines contain zero removed `warn!`/`error: e.to_string()`/`ServerMessage::Error` lines (additive-only). **B Pragmatic:** smallest change; only the foreign mediasoup `=0.28.1→=0.33.1` bump is present (disclosed, unstaged). Static QA's AtomicBool observation is **ACCEPTED, not a deduction**: AC14 pins only the signature, `startup_debug_enabled()` preserves the single startup gate, no per-call env read, and the fail-closed default `AtomicBool::new(false)` (`debug_cause.rs:22`); threading a bool through every socket handler would be invasive. **C Secure — FINDING (house-rule F example: PII in a log):** `endpoint.rs:1089` calls `debug_cause("disconnect_disposal", e, debug_enabled)` and `:1136` calls `debug_cause("leave_disposal", &e, debug_enabled)` with the RAW `RoomLifecycleError`; `dispose_peer` at `:1064` can return `PeerNotInRoom{room_id,peer_id}` (documented at `:1037`), whose `Display` at `room_lifecycle.rs:54-56` renders `peer_not_in_room: {room_id}/{peer_id}` unredacted. The disclosed `RedactedRoomError` adapter is applied ONLY at `room_lifecycle.rs:224-228` (site `room_lifecycle_leave`); the AC8 fixture at `tests/rtc_signal_debug_logging.rs:301` wraps the error manually and never drives `handle_leave`/`publish_disconnect_presence`, so it passes while both real sites can emit ids the ticket declares may resolve to participant PII (R8, R5a, Decision log row 2026-11-28). DEBUG-off is silent and prod+DEBUG FATAL fires before any listener/subscriber (`main.rs:41-45`); no ticket/bearer/JWT/tenant/TURN-secret/cookie in log calls; `AuthError::InvalidTicket` reasons (`auth.rs:58-71`, `:237-255`) carry no claim value; no new dependency. **D Production-grade:** hermetic scoped subscriber + in-memory capture is the dev/test mode; no venue by scope — the change owns no datastore and forbids service start, and the only prod-specific behavior is the deterministic pre-listener FATAL verified at `main.rs:41-44`; reasoning stated, accepted. **E Testability:** eight deterministic named fixtures with negative controls (`:252-262`, `:264-330`), but the PII bar proves the wrapper, not the two production call sites (see C). **F Goal & Scope:** console+JSON subscriber, `debug,signal=trace` filter, 19 site tokens, 3-arg signature and unchanged wire/security surface are all delivered; the C finding is an R8 conformance gap. **G Hygiene:** `cargo fmt --check`/`cargo check --tests`/scoped clippy clean at static HEAD `cfc0c40a`; two pre-existing foreign warnings disclosed (`auth.rs:167`, `rtc_presence_bridge.rs:312-313`); two pre-existing env reads under `rtc/**` blamed to `3dfe9c28e` (TKT-207k) and `efcef4071`, none added here; AC10/AC11 landed bars RED only on foreign edits (ADR-022, mediasoup), superseded evidence used. **EXACT REPAIRS:** (1) `endpoint.rs:1089` wrap as `&RedactedRoomError(e)`; (2) `endpoint.rs:1136` wrap as `&RedactedRoomError(&e)`, adding the import of `RedactedRoomError` in that module; (3) extend the hermetic fixture or add a source-level guard so every `debug_cause` site receiving a `RoomLifecycleError` is proven redacted (drive `handle_leave`/`publish_disconnect_presence`, or assert no raw `RoomLifecycleError` reaches `debug_cause`); then re-run test → static → independent re-review before any close. Status, AC boxes and README index left untouched by this review. |
 | 2026-11-28 | backend-lead | **Code review (QA stage, re-file) — PASS, grade A**; verdict HEAD `166d209b1`, fix commit reviewed `166d209b1` (full `166d209b15956add0bed51a1e0d9458f9297cd0c`, footer `Refs: TKT-412`), original commits `6ed11020c`, `5efb46cf8`, `0ea8c30f6` | Independent re-read of the current tree, NOT a carry-forward of the `cfc0c40a` REQUESTED-CHANGES verdict. The prior C blocker is cured at all three PII-bearing sites: `endpoint.rs:1089` now `debug_cause("disconnect_disposal", &RedactedRoomError(e), debug_enabled)`, `endpoint.rs:1136` now `debug_cause("leave_disposal", &RedactedRoomError(e), debug_enabled)`, and `room_lifecycle.rs:224-228` retains `&RedactedRoomError(&err)`. The other raw `&e` debug_cause sites are out of the PII path: `join_room_lifecycle` at `:805` receives only `CreateFailed` (`room_lifecycle.rs:150-165` cannot produce `PeerNotInRoom` from `join`), `:1097`/`:1152` carry presence-publish errors, and teardown `:247`/`:384` pass a string literal. The brief's `&RedactedRoomError(&e)` vs implemented `&RedactedRoomError(e)` difference is ACCEPTED, not a defect: `e` is already `&RoomLifecycleError`, the wrapper type and redaction output are identical, and the implemented form avoids a clippy `needless_borrow` warning (zero new warnings). The AC8 fixture now drives the real `handle_leave` and `publish_disconnect_presence` through a `RefusingLifecycle` double and asserts both `cause` values equal `peer_not_in_room: <redacted>/<redacted>`, plus an `include_str!` source pin across all three sites; all six sentinel classes and both PII ids are absent from capture text and every field value. Executed evidence: eight named fixtures each `1 passed; 0 failed` with its marker and the verbatim AC8 bar `OK`; aggregate `8 passed; 0 failed` with all eight markers; `cargo fmt --check -p signal` exit 0; `cargo check -p signal --tests` exit 0 (Finished dev in 0.82s); scoped `cargo clippy -p signal --all-targets` exit 0 with exactly the two recorded pre-existing foreign warnings (`auth.rs:167` manual_contains, `rtc_presence_bridge.rs:312-313` doc_lazy_continuation), both in untouched files; `node scripts/gate-doc-integrity.mjs --quiet` `REGRESSION=0`, `VERDICT: PASS`, exit 0. Seven criteria: A Quality A (minimal additive fix; fmt/check/clippy clean; no removed warn or error lines); B Pragmatic A (smallest repair of the three-site gap, no drive-by or scope creep); C Secure A (all three id-bearing sites redacted, prod fail-closed gate intact, no secrets or PII in logs); D Production-grade A (hermetic no-infra doubles are the exercised dev/test mode, real Loco boot is the prod mode; this change owns no datastore and service start is forbidden by scope, leaving the deterministic pre-listener FATAL as the only prod-specific behavior — reasoning accepted); E Testability A (eight deterministic fixtures with negative controls; AC8 asserts real handler behavior and pins source); F Goal and Scope conformance A (R8 gap closed, no out-of-scope work, no stub, wire and security surface unchanged); G Hygiene and currency A (no deprecated API in touched paths, zero new warnings, doc gate clean). Status, AC boxes and README index untouched by this review. |
 | 2026-11-28 | devops-qa | **Doc-integrity gate (FINAL gate, read-only)** — `node scripts/gate-doc-integrity.mjs` and `node scripts/gate-doc-integrity.mjs --quiet` | Both forms exit 0. `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=308  PLACEHOLDER=1  UNDATED=1`; `VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.` No REGRESSION finding to attribute to any file; the 308 HISTORICAL-DISCLOSED and 1 UNDATED findings are reported only, never rewritten. Status remains `open`; no AC box, decision row, session file or prior Audit row touched. |
+| 2026-11-28 | backend-dev | Implementation — Signal live-session stage indicators | Implementer evidence in `## Verification`; slice commit `df40098ad54fa100db32e5cb9e223f80622e5340` (short `df40098ad5`, `Refs: TKT-412`). AC17–AC24 ticked on their own bars and AC25 on its static guard; eight named fixtures 8/0 with all markers, every AC17–AC24 bar exit 0; pure `live_session_stage` with six success tokens and six exact `_FAILED` counterparts, raw cause retained at every failure; toolchain, doc-integrity, done-ac-ticked, audit-placeholder, uniqueness and index-order gates green. No grade — implementer row, not an independent `-lead` code review; `Status` remains `open`. |
 
 **Fix-pass pin (2026-11-28, by addition; landed rows unchanged).** The code-review row's owner token is a concrete `-lead` role — for this ticket `backend-lead` — never the literal `<team lead>` placeholder. That row is a **CLOSE** gate enforced by `scripts/gate-doc-integrity.mjs` check `L8` for tickets created on/after 2026-10-26; it does not exist as a graded row at `draft` and is NOT a promotion bar. AC12's embedded audit-row bar is superseded for promotion by AC15 and AC16. The `<team lead>` and `<short SHA>` cells above are close-time placeholders, not promotion bars.
 
 ## Files touched (TKT-412)
 
+Every file landed under a `Refs: TKT-412` footer, verified against `git log --name-only --format='COMMIT %H %s' --grep='Refs: TKT-412'` (21 commits). One row per file; the Commit cell is the file's first landing under this footer, with later touch commits enumerated in `## Audit`. Short SHAs are 10 characters throughout.
+
 | File | Date | Commit |
 | ---- | ---- | ------ |
-| docs/tickets/TKT-412-signal-debug-cause-logging.md | 2026-11-28 | last prior `4aa9cf8128f8af1afeee920dbb236e2e025753c3`; close verdict in `## Audit` (full SHA list there) |
-| docs/tickets/README.md | 2026-11-28 | last prior `95c1e2352b24dee13a476d32eb9ba50c63ee8b27`; close verdict in `## Audit` (full SHA list there) |
+| apps/signal/src/bin/main.rs | 2026-11-28 | `6ed11020c0` |
+| apps/signal/src/rtc/signaling/debug_cause.rs | 2026-11-28 | `6ed11020c0` |
+| apps/signal/src/rtc/signaling/mod.rs | 2026-11-28 | `6ed11020c0` |
+| apps/signal/src/rtc/signaling/endpoint.rs | 2026-11-28 | `5efb46cf83` |
+| apps/signal/src/rtc/signaling/jetstream_lifecycle.rs | 2026-11-28 | `5efb46cf83` |
+| apps/signal/src/rtc/signaling/room_lifecycle.rs | 2026-11-28 | `5efb46cf83` |
+| apps/signal/src/rtc/signaling/turn_mint.rs | 2026-11-28 | `5efb46cf83` |
+| apps/signal/tests/rtc_signal_debug_logging.rs | 2026-11-28 | `0ea8c30f61` |
+| apps/signal/tests/rtc_live_session_indicators.rs | 2026-11-28 | `df40098ad5` |
+| docs/tickets/TKT-412-signal-debug-cause-logging.md | 2026-11-28 | `5770e1b4bd` |
+| docs/tickets/README.md | 2026-11-27 | `9a80d16fb4` |
+| docs/sessions/2026-11-28.md | 2026-11-28 | `8fbbf282f8` |
+| docs/tickets/TKT-412-signal-disconnect-presence.md | 2026-11-27 | `9a80d16fb4` |
+
+`docs/tickets/TKT-412-signal-disconnect-presence.md` is the superseded sibling cut from `9a80d16fb4`; it is listed because it landed under this footer and `git log --name-only` shows no omission. Files touched by several commits (`debug_cause.rs`, `endpoint.rs`, `rtc_signal_debug_logging.rs`, both ticket docs and the session file) carry only their first landing SHA here; every subsequent SHA is in the `## Audit` close-verdict row.
 
 ## Risks / open questions
 
