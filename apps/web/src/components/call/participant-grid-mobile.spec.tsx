@@ -1,18 +1,30 @@
 /**
  * Mobile tile split contract (TKT-207al).
  *
- * At <=768px the grid shows ONE full-width tile, TWO equal 50/50 tiles, and
- * an equal wrapping grid for three or more. jsdom has no layout engine, so
- * the proof is the CSS-module class contract plus the count/id hooks — never
- * a pixel measurement. The stream is a fabricated plain object, exactly as
- * in the existing grid spec; this file never assigns `srcObject` itself.
+ * At <=768px the grid shows ONE full-width tile, TWO equal side-by-side
+ * tiles, and an equal grid for three or more. jsdom has no layout engine, so
+ * the proof is the CSS-module class contract plus CSS-source assertions on
+ * the gap-aware flex sizing — never a pixel measurement. The stream is a
+ * fabricated plain object, exactly as in the existing grid spec; this file
+ * never assigns `srcObject` itself.
  *
  * Venue-free: no browser, no credential, no service start.
  */
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { render } from '@testing-library/react';
 import ParticipantGrid, { type ParticipantTile } from './ParticipantGrid';
 import styles from './ParticipantGrid.module.css';
+
+/** The declaration body of the first rule whose selector matches `selector`. */
+function ruleBlock(source: string, selector: string): string {
+  const start = source.indexOf(selector);
+  expect(start).toBeGreaterThanOrEqual(0);
+  const open = source.indexOf('{', start);
+  const close = source.indexOf('}', open);
+  return source.slice(open + 1, close);
+}
 
 /** jsdom has no `MediaStream` constructor. */
 function makeFakeStream(): MediaStream {
@@ -76,6 +88,32 @@ describe('participant grid mobile split (TKT-207al)', () => {
     expect(threeContainer.className).toContain(styles.gridMany);
     expect(threeContainer.className).not.toContain(styles.gridTwo);
     expect(threeContainer.className).not.toContain(styles.gridSingle);
+
+    // Gap-aware CSS contract: a zero flex basis splits the width LEFT AFTER
+    // the base gap, so tiles stay side by side; the gap itself is preserved.
+    const cssSource = readFileSync(
+      resolve(__dirname, 'ParticipantGrid.module.css'),
+      'utf8',
+    );
+    const mediaStart = cssSource.indexOf('@media (max-width: 768px)');
+    expect(mediaStart).toBeGreaterThanOrEqual(0);
+    const mobileCss = cssSource.slice(mediaStart);
+    expect(cssSource).toContain('gap: 16px');
+    expect(mobileCss).not.toContain('flex-direction: column');
+    expect(mobileCss).not.toContain('flex: 0 0 auto');
+
+    const twoUp = ruleBlock(mobileCss, '.gridTwo .tile {');
+    expect(twoUp).toContain('flex: 1 1 0');
+    expect(twoUp).not.toContain('width: 50%');
+    expect(twoUp).not.toContain('max-width: 50%');
+
+    const many = ruleBlock(mobileCss, '.gridMany {');
+    expect(many).toContain('flex-wrap: nowrap');
+
+    const manyTile = ruleBlock(mobileCss, '.gridMany .tile {');
+    expect(manyTile).toContain('flex: 1 1 0');
+    expect(manyTile).toContain('min-width: 0');
+    expect(cssSource).not.toContain('33.333%');
 
     console.log('MOBILE_GRID_EQUAL_SPLIT=1');
   });

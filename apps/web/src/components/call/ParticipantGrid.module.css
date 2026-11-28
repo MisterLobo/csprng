@@ -46,23 +46,24 @@
 }
 
 @media (max-width: 768px) {
-  /* Mobile stays a wrapping row — no stacking (TKT-207al). */
+  /* Mobile stays a single row — no stacking (TKT-207al). */
   .gridSingle .tile {
     width: 100%;
   }
 
+  /* Zero basis: equal tiles share the width LEFT AFTER the base gap. */
   .gridTwo .tile {
-    flex: 1 1 50%;
-    width: 50%;
-    max-width: 50%;
+    flex: 1 1 0;
+    width: auto;
+    max-width: none;
   }
 
   .gridMany {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
   }
 
   .gridMany .tile {
-    flex: 1 1 33.333%;
+    flex: 1 1 0;
     min-width: 0;
   }
 }
