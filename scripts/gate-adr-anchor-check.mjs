@@ -152,6 +152,34 @@ const ANCHORS = [
     '{RoleProvider, ActBookingsRead}',
   ],
   ['apps/core/internal/authz/claims.go:33', 'Subject string'],
+  // Round 5: the subject is a USER id; a Provider's booking party id must be
+  // RESOLVED from it (the Consumer arm is already the subject itself).
+  [
+    'apps/core/internal/authz/claims.go:19-23',
+    'stable opaque',
+    'never changes',
+  ],
+  ['apps/core/internal/session/adapters.go:270-274', 'b.provider_id'],
+  [
+    'apps/core/internal/server/booking_wiring.go:82-95',
+    'RoleConsumer',
+    'ConsumerID: ti.UserID.String()',
+  ],
+  [
+    'apps/core/internal/server/booking_wiring.go:96-109',
+    'RoleProvider',
+    'SELECT id FROM providers WHERE user_id = ?',
+  ],
+  [
+    'apps/core/internal/server/auth_grpc.go:592-594',
+    'providers.user_id',
+    'user_id = ?',
+  ],
+  ['apps/core/internal/booking/authz.go:311', 'c.ProviderID == r.ProviderID'],
+  [
+    'docs/tickets/TKT-396-auto-release-enrollment-user-id.md:164',
+    'Go-minted providers row id (not derivable)',
+  ],
   ['apps/core/internal/server/auth_grpc_join_ticket.go:174', 'claims.Subject'],
   ['apps/core/internal/server/auth_grpc_join_ticket.go:188', 'claims.Subject'],
   ['apps/core/internal/server/auth_grpc_join_ticket.go:223', 'claims.Subject'],
