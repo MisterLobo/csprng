@@ -123,6 +123,44 @@ const ANCHORS = [
     'room_lifecycle.leave',
   ],
   ['apps/signal/src/rtc/signaling/endpoint.rs:318-326', 'Join {'],
+  // Round 3: the Core mint is the only carrier that holds the verified role and
+  // the presented peer_id operand; the request/claims/server/booking bytes
+  // below are why D1c requires a server-sourced booking-reader port.
+  ['apps/core/internal/server/auth_grpc_join_ticket.go:136', 'GetPeerId'],
+  [
+    'apps/core/internal/server/auth_grpc_join_ticket.go:166-167',
+    'claims.Roles',
+  ],
+  [
+    'apps/core/internal/server/auth_grpc_join_ticket.go:230',
+    '"sub":    peerID',
+  ],
+  [
+    'apps/core/internal/grpc/pb/csprng/auth/v1/auth.pb.go:1186-1198',
+    'IssueSessionTicketRequest',
+    'PeerId',
+  ],
+  [
+    'apps/core/internal/authz/claims.go:29-69',
+    'type Claims struct',
+    'Roles []string',
+  ],
+  [
+    'apps/core/internal/server/auth_grpc.go:41-75',
+    'type AuthGRPCServer struct',
+    'Svc *AuthService',
+  ],
+  [
+    'apps/core/internal/session/service.go:73-101',
+    'BookingSnapshot',
+    'ProviderID',
+    'ConsumerID',
+  ],
+  [
+    'apps/core/internal/session/service.go:303-308',
+    'BookingReadPort',
+    'LoadBooking',
+  ],
   // Producer registry has no kind and no owner peer today; forget has no caller.
   [
     'apps/signal/src/rtc/authorize.rs:164-166',
@@ -218,6 +256,9 @@ const CORRECTIONS = [
   ['TKT-410a:27', 'TKT-410a:25'],
   ['endpoint.rs:312-323', 'endpoint.rs:318-326'],
   ['endpoint.rs:226-262', 'endpoint.rs:240-265'],
+  // Round 3 (backend-lead non-blocking note): TKT-410a:66's Join-ack span
+  // drifted; the operative Join variant is at 318-326.
+  ['endpoint.rs:838-846', 'endpoint.rs:318-326'],
 ];
 
 // An addition keeps superseded text byte-identical, so those old citations are
