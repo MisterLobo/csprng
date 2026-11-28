@@ -43,8 +43,9 @@ TKT-413 made Loki/Tempo/Mimir/Grafana start in both Tilt modes and exposed `loca
 | ----- | ----- | ----- | ------ | ----------- |
 | [TKT-414a](TKT-414a-core-otlp-log-exporter.md) | Core OTLP log exporter + hermetic tests | backend-dev | draft | pending |
 | [TKT-414b](TKT-414b-otel-collector-tilt-wiring.md) | Collector Deployment/config + Tilt 4317 retarget + ports note | devops-deploy | draft | pending |
+| [TKT-414c](TKT-414c-loki-memberlist-join.md) | Loki memberlist join target — one-line `join_members` fix (absorbs the former TKT-415) | devops-deploy | draft | pending |
 
-Parent closes only when both children close.
+Parent closes only when all three children close.
 
 ## Implementation details
 
@@ -59,11 +60,12 @@ Parent closes only when both children close.
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-11-28 | OTEL Collector on 4317 carries both traces and logs; ADR-006a amendment first. | User ruling; ADR-006:66/:168 pins Tempo's zero-translation 4317 endpoint, which this supersedes by reference. | Direct Loki push (rejected by user); Tempo as log sink (rejected: traces backend); no collector (rejected: logs have no OTLP consumer). |
 | 2026-11-28 | Deployed cluster deferred; Tilt-only wiring. | User ruling: focus on observability in Tilt, keep native-dev file log. | Alloy DaemonSet (rejected: cluster scope deferred); host-side curl shipper (rejected: misses fullstack Tilt). |
+| 2026-11-28 | Register TKT-414c in the child map and widen the parent close bar to all three children. | The lettered child was cut after the family closed; the independent lifecycle reviewer found the parent's child map named only 414a/414b and "both children close", so the child's parent pointer and the auto-promotion family status cell had no carrier. Registered at `draft` with SHA `pending`; the row flips with the child's status at promotion. | Leaving the parent map at two rows (rejected: false pointer and no status-cell carrier); renumbering the fix to a new numeric ticket (rejected: user ruled 414c is the surviving ID and 415 is freed). |
 
 ## Acceptance criteria
 
 - [ ] **AC1 — ADR accepted before dispatch. (R1)** Pass bar: `grep -Eq '^- \*\*Status:\*\* accepted' docs/adr/ADR-006a-otel-collector-at-4317.md && echo OK` → exit `0`, output `OK`.
-- [ ] **AC2 — Both children closed. (R2)** Pass bar: `grep -Fq 'Status: done' docs/tickets/TKT-414a-core-otlp-log-exporter.md && grep -Fq 'Status: done' docs/tickets/TKT-414b-otel-collector-tilt-wiring.md && echo OK` → exit `0`, output `OK`.
+- [ ] **AC2 — All three children closed. (R2)** Pass bar: `grep -Fq 'Status: done' docs/tickets/TKT-414a-core-otlp-log-exporter.md && grep -Fq 'Status: done' docs/tickets/TKT-414b-otel-collector-tilt-wiring.md && grep -Fq 'Status: done' docs/tickets/TKT-414c-loki-memberlist-join.md && echo OK` → exit `0`, output `OK`.
 - [ ] **AC3 — No cluster shipper / native file log intact. (R3/R5)** Pass bar: `! grep -Rqs 'kind: DaemonSet' infrastructure/kustomize/infra/observability && grep -Fq 'core-debug.log' apps/core/scripts/dev.sh && echo OK` → exit `0`, output `OK`.
 - [ ] **AC4 — Doc integrity. (R4)** Pass bar: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION=0`.
 
