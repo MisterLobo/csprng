@@ -77,6 +77,21 @@ pub fn debug_cause(site: &'static str, err: &dyn Display, debug_enabled: bool) {
     tracing::debug!(%site, cause = %err, stack = %stack);
 }
 
+/// Emit exactly one DEBUG record carrying a closed live-session stage token
+/// as the structured `live_session_stage` field (TKT-412 R12/R13).
+///
+/// The boolean is the same startup-carried value consumed by [`debug_cause`]:
+/// no environment is read here and nothing is captured when it is false. Each
+/// indicator marks one stage of the join → room → peers → presence →
+/// leave/disconnect progression; the `_FAILED` counterparts are paired at the
+/// call site with a [`debug_cause`] carrying the raw underlying error.
+pub fn live_session_stage(token: &'static str, debug_enabled: bool) {
+    if !debug_enabled {
+        return;
+    }
+    tracing::debug!(live_session_stage = %token);
+}
+
 /// Display adapter for the one disclosed redaction exception (TKT-412 R8 /
 /// R5a). `PeerNotInRoom` embeds room/peer ids, which may resolve to
 /// participant PII: the raw variant is kept, only that substring becomes

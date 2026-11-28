@@ -49,7 +49,9 @@ use socketioxide::handler::ConnectHandler;
 
 use crate::rtc::Sfu;
 use crate::rtc::authorize::{Authorizer, ProducerRegistry};
-use crate::rtc::signaling::debug_cause::{RedactedRoomError, debug_cause, startup_debug_enabled};
+use crate::rtc::signaling::debug_cause::{
+    RedactedRoomError, debug_cause, live_session_stage, startup_debug_enabled,
+};
 use crate::rtc::signaling::jetstream_lifecycle::JetStreamRoomLifecycle;
 use crate::rtc::signaling::{InMemoryPresencePublisher, JetStreamPresencePublisher};
 use crate::rtc::signaling::{
@@ -479,14 +481,18 @@ impl PeerDiscoveryPort for SocketPeerDiscovery {
     }
 
     async fn emit_peer_set(&self, room: &str, payload: &RoomPeers) {
-        if self
+        let debug_enabled = startup_debug_enabled();
+        if let Err(e) = self
             .socket
             .within(room.to_owned())
             .emit(peer_discovery::ROOM_PEERS_EVENT, payload)
             .await
-            .is_err()
         {
+            live_session_stage("LIVE_SESSION_PEERS_EMIT_FAILED", debug_enabled);
+            debug_cause("peers_emit", &e, debug_enabled);
             tracing::warn!("room:peers socket emit refused");
+        } else {
+            live_session_stage("LIVE_SESSION_PEERS_EMIT_OK", debug_enabled);
         }
     }
 }
@@ -506,7 +512,10 @@ async fn connect_handler(socket: SocketRef) {
          socket: SocketRef,
          TryData(alias): TryData<JoinAlias>,
          ack: AckSender| async move {
+            let debug_enabled = startup_debug_enabled();
             let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
+                live_session_stage("LIVE_SESSION_JOIN_ACK_FAILED", debug_enabled);
+                debug_cause("join_ack", &"no peer identity", debug_enabled);
                 ack.send(&ServerMessage::Error {
                     error: "no peer identity".to_owned(),
                 })
@@ -539,8 +548,14 @@ async fn connect_handler(socket: SocketRef) {
                 )
                 .await
                 {
-                    debug_cause("join_peer_discovery", &e, startup_debug_enabled());
+                    debug_cause("join_peer_discovery", &e, debug_enabled);
                     tracing::warn!("room:peers join discovery refused: {e}");
+                }
+                live_session_stage("LIVE_SESSION_JOIN_ACK_OK", debug_enabled);
+            } else {
+                live_session_stage("LIVE_SESSION_JOIN_ACK_FAILED", debug_enabled);
+                if let ServerMessage::Error { error } = &response {
+                    debug_cause("join_ack", error, debug_enabled);
                 }
             }
             ack.send(&response).ok();
@@ -768,6 +783,9 @@ async fn connect_handler(socket: SocketRef) {
                     &identity.peer_id,
                 )
                 .await;
+                if disposal.room.is_ok() {
+                    live_session_stage("LIVE_SESSION_DISCONNECT_OK", startup_debug_enabled());
+                }
                 // TKT-410: the closing socket is already out of the room;
                 // the updated set therefore reaches only the survivors.
                 let discovery = SocketPeerDiscovery::new(socket.clone());
@@ -800,8 +818,12 @@ pub async fn handle_join(
 ) -> ServerMessage {
     let debug_enabled = startup_debug_enabled();
     let router_id = match state.room_lifecycle.join(tenant_id, room_id, peer_id).await {
-        Ok(router_id) => router_id,
+        Ok(router_id) => {
+            live_session_stage("LIVE_SESSION_ROOM_LIFECYCLE_OK", debug_enabled);
+            router_id
+        }
         Err(e) => {
+            live_session_stage("LIVE_SESSION_ROOM_LIFECYCLE_FAILED", debug_enabled);
             debug_cause("join_room_lifecycle", &e, debug_enabled);
             return ServerMessage::Error {
                 error: e.to_string(),
@@ -878,8 +900,11 @@ pub async fn handle_join(
         .publish(PresenceKind::Join, tenant_id, room_id, peer_id)
         .await
     {
+        live_session_stage("LIVE_SESSION_PRESENCE_PUBLISH_FAILED", debug_enabled);
         debug_cause("presence_join_publish", &e, debug_enabled);
         tracing::warn!("presence join publish failed: {e}");
+    } else {
+        live_session_stage("LIVE_SESSION_PRESENCE_PUBLISH_OK", debug_enabled);
     }
     response
 }
@@ -1086,6 +1111,7 @@ pub async fn publish_disconnect_presence(
 ) {
     let debug_enabled = startup_debug_enabled();
     if let Err(e) = &disposal.room {
+        live_session_stage("LIVE_SESSION_DISCONNECT_FAILED", debug_enabled);
         debug_cause("disconnect_disposal", &RedactedRoomError(e), debug_enabled);
         return;
     }
@@ -1094,8 +1120,11 @@ pub async fn publish_disconnect_presence(
         .publish(PresenceKind::Leave, tenant_id, room_id, peer_id)
         .await
     {
+        live_session_stage("LIVE_SESSION_PRESENCE_PUBLISH_FAILED", debug_enabled);
         debug_cause("presence_leave_publish", &e, debug_enabled);
         tracing::warn!("presence leave publish failed: {e}");
+    } else {
+        live_session_stage("LIVE_SESSION_PRESENCE_PUBLISH_OK", debug_enabled);
     }
 }
 
@@ -1114,6 +1143,9 @@ pub async fn handle_leave(
         room,
     } = dispose_peer(state, tenant_id, room_id, peer_id);
 
+    if room.is_ok() {
+        live_session_stage("LIVE_SESSION_LEAVE_OK", debug_enabled);
+    }
     let response = match &room {
         Ok(LeaveResult::RoomDestroyed) => ServerMessage::Leave {
             revoked: true,
@@ -1133,6 +1165,7 @@ pub async fn handle_leave(
             transports_disposed,
         },
         Err(e) => {
+            live_session_stage("LIVE_SESSION_LEAVE_FAILED", debug_enabled);
             debug_cause("leave_disposal", &RedactedRoomError(e), debug_enabled);
             return ServerMessage::Error {
                 error: e.to_string(),
@@ -1149,8 +1182,11 @@ pub async fn handle_leave(
         .publish(PresenceKind::Leave, tenant_id, room_id, peer_id)
         .await
     {
+        live_session_stage("LIVE_SESSION_PRESENCE_PUBLISH_FAILED", debug_enabled);
         debug_cause("presence_leave_publish", &e, debug_enabled);
         tracing::warn!("presence leave publish failed: {e}");
+    } else {
+        live_session_stage("LIVE_SESSION_PRESENCE_PUBLISH_OK", debug_enabled);
     }
     response
 }
