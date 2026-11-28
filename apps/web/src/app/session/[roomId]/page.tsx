@@ -882,6 +882,43 @@ export function CallScreen({
           mediaStreamFactory: makeStream,
         });
         deviceRef.current = media.device;
+        // TKT-207aj: publish the lobby's REAL tracks as soon as the verified
+        // Join ack has built the media plane. A first joiner cannot wait for
+        // a carrier Signal never emits for an empty producer set, so this
+        // path is independent of room:peers / room:producers. The guard is
+        // shared with the carrier drain below, so overlapping events cannot
+        // publish the same local track twice.
+        let published = false;
+        let publishInFlight: Promise<void> | null = null;
+        const publishLocalTracksOnce = (): Promise<void> => {
+          if (published) return Promise.resolve();
+          if (publishInFlight !== null) return publishInFlight;
+          const tracks = previewStreamRef.current?.getTracks() ?? [];
+          if (tracks.length === 0) return Promise.resolve();
+          const inFlight = (async () => {
+            try {
+              for (const track of tracks) {
+                if (track.kind === 'audio') {
+                  await media.publishTrack('audio', track);
+                } else if (track.kind === 'video') {
+                  await media.publishTrack('video', track);
+                }
+              }
+            } finally {
+              // One attempt only: a partial failure must never re-publish a
+              // track Signal may already have accepted.
+              published = true;
+            }
+          })().catch((error: unknown) => {
+            console.error(
+              '[session media] local publish unavailable',
+              error instanceof Error ? error.message : '',
+            );
+          });
+          publishInFlight = inFlight;
+          return inFlight;
+        };
+        void publishLocalTracksOnce();
         if (cancelJoinRef.current)
           throw new JoinError('join-failed', 'cancelled');
 
@@ -972,7 +1009,6 @@ export function CallScreen({
             peerAliases.add(remoteAlias);
         }
         const remoteStreams = new Map<string, MediaStream>();
-        let published = false;
         let pendingProducers: ProducerEntry[] = [];
         let carrierApplying = false;
 
@@ -988,16 +1024,9 @@ export function CallScreen({
               const batch = pendingProducers;
               pendingProducers = [];
               try {
-                if (!published) {
-                  for (const track of previewStreamRef.current?.getTracks() ??
-                    []) {
-                    await media.publishTrack(
-                      track.kind === 'audio' ? 'audio' : 'video',
-                      track,
-                    );
-                  }
-                  published = true;
-                }
+                // Idempotent by construction: the post-ack publish above and
+                // every carrier event share the same one-shot helper.
+                await publishLocalTracksOnce();
                 for (const producer of batch) {
                   if (
                     producer.alias === alias ||
