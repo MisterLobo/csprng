@@ -9,6 +9,7 @@
 - **Related tickets:** TKT-070 (OPAQUE full layer — auth foundation), TKT-106a (client pipeline — browser-runnable WASM), TKT-057 (signal runtime Loco boilerplate), TKT-170 (socket.io amendment — author of the D2 rewrite)
 - **Resolves:** RTC plane architecture (previously deferred in `operations.md` §1 `clients -> R signaling -> LiveKit + coturn`, `tech-stacks.md` §RTC "ADR-001 decides MediaSoup vs LiveKit", `overview-diagram.mmd` RTC subgraph)
 - **Letter acceptance pointer (2026-11-28):** [ADR-022d-producer-advertisement-carrier](./ADR-022d-producer-advertisement-carrier.md) is an **accepted** verdict-level amendment (user ruling 2026-11-28) carrying the closed `room:producers` producer-advertisement carrier; this parent stays byte-frozen `accepted` except this single pointer line.
+- **Letter pointer (2026-11-29):** [ADR-022f-midcall-producer-removal](./ADR-022f-midcall-producer-removal.md) is a verdict-level lettered amendment under this parent (authored by `architect` for `TKT-207an`, currently `draft`, pending `security` + `backend-lead` review and the user's final decision) deciding mid-call producer removal; this parent stays byte-frozen except this single pointer line.
 
 ## Acceptance record (2026-09-25)
 
