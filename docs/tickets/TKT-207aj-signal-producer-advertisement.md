@@ -1,0 +1,220 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: TKT-207aj — Signal producer advertisement (`room:producers`) for late joiners
+
+- **Type:** feature
+- **Priority:** P1
+- **Tags:** backend, security, architecture
+- **Status:** draft
+- **Responsible agent:** backend-lead
+- **Agents (lifecycle):** project-manager (author/cutter); backend-lead (lead/review, pending); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (static/QA, pending); backend-lead (closer, pending)
+- **Created:** 2026-11-28
+- **Linked sessions:** `docs/sessions/2026-11-28.md`
+
+## Goal
+
+Signal advertises the authoritative in-room producer set to a late joiner through
+one closed server-initiated `room:producers` event, with an opaque tile alias,
+server-retained track kind and a deterministic full snapshot. The pinned
+`room:peers` payload and Join ack stay byte-identical, and the whole path is
+provable by hermetic Rust fixtures on an in-memory fake port with no venue,
+service start or credential.
+
+## Requirements
+
+- **R1 — Closed carrier.** The only new wire surface is a server-initiated
+  event named `room:producers` whose payload is exactly
+  `{room_id, producers:[{alias, producer_id, kind}]}` with `kind` in the closed
+  two-value set `audio`/`video`. No extra key, no tenant id, sub, peer id,
+  ticket, credential, SDP/ICE candidate or rtp parameter is ever emitted.
+  Supersedes: none (implements accepted [ADR-022d](../adr/ADR-022d-producer-advertisement-carrier.md) D3, which is consumed byte-for-byte).
+- **R2 — Authoritative operands.** Every emitted `producer_id` comes only from
+  `producers_in_room(tenant, room)`; every `alias` comes only from the new
+  `alias_for(tenant, room, peer_id)` lookup on the owner peer recorded at
+  Produce time; `kind` is server-retained, never echoed from a client payload.
+  A producer with no owner peer, or an owner with no alias in that room, is
+  omitted rather than emitted with a guessed or empty alias. Supersedes: none.
+- **R3 — Full deterministic snapshot.** Each emit carries the complete set,
+  sorted and deduplicated by `(alias, producer_id)`. The snapshot is emitted on
+  join and after each successful Produce; no delta event and no partial
+  snapshot. Supersedes: none.
+- **R4 — Tombstone on removal.** A producer removal emits a clearing snapshot;
+  when the last producer leaves the room the emit carries an empty
+  `producers` array so the client can drop the stale tile. This is the explicit
+  empty-set tombstone accepted with ADR-022d and narrows that ADR's general
+  "no emit on an empty snapshot" rule for the removal path only.
+  Supersedes: [ADR-022d](../adr/ADR-022d-producer-advertisement-carrier.md) D4 empty-set rule, via the 2026-11-28 user acceptance record (authorizer `user`, HEAD `47221241`).
+- **R5 — Byte-frozen surfaces.** The `room:peers` emit and the Join ack stay
+  byte-identical: no new field on either, no new `ServerMessage` variant, no
+  change to join-ticket signing, the auth envelope or the 401 path.
+  Supersedes: none.
+- **R6 — Two modes behind a port.** A `ProducerDiscoveryPort` sibling of
+  `PeerDiscoveryPort` owns `emit_producer_snapshot(room, payload)`. The
+  in-memory fake is the dev/test default behind explicit opt-in and refuses to
+  boot when the environment is production; the real mode emits through
+  socket.io. No snapshot, producer id, peer id or tenant id is written to any
+  log line. Supersedes: none.
+- **R7 — Final authorization gate unchanged.** `authorize_consume` remains the
+  final admission authority; a forged, stale or cross-room producer id is
+  refused there. No client-supplied id is accepted as authoritative by the
+  emitter. Supersedes: none.
+- **R8 — Hermetic proof.** Every acceptance bar runs without a database, port,
+  credential, service start or venue; absent source files and absent tests make
+  the bar fail, never pass. Supersedes: none.
+
+## Background / context
+
+Accepted [ADR-022d](../adr/ADR-022d-producer-advertisement-carrier.md) D2–D9
+settles the wire contract; its 2026-11-28 acceptance record names the Signal
+advertisement half as a follow-up implementation ticket cut after acceptance.
+Parent: [TKT-207](TKT-207-live-session-connect.md). The late-joiner symptom,
+reproduction and investigation are recorded in
+[TKT-207ai](TKT-207ai-late-joiner-remote-tile.md), which the user's 2026-11-28
+ruling narrowed to the web slice only. This ticket owns the Signal half that
+207ai explicitly hands off: `ProducerRegistry::producers_in_room` already holds
+the authoritative ids (`apps/signal/src/rtc/authorize.rs:195-201`) but is never
+advertised, and `room:peers` (`apps/signal/src/rtc/signaling/endpoint.rs:483-497`)
+is the only server-initiated room event today. The Core-mint half of the same
+ADR is owned by [TKT-207ak](TKT-207ak-core-mint-party-binding.md); neither
+sibling's ACs gate this ticket's close.
+
+## Scope
+
+- **In scope:**
+  - Signal `ProducerRegistry` owner-peer record and server-retained kind,
+    `PeerAliasRegistry::alias_for`, the `ProducerDiscoveryPort` sibling, the
+    closed `room:producers` event, its join/Produce emit and removal tombstone,
+    and the hermetic Rust fixtures that prove each rule.
+- **Out of scope / non-goals:**
+  - Web consumption, `consume` wiring and tile rendering (owned by TKT-207ai).
+  - Core mint, booking-read port threading and subject→party resolution (owned
+    by TKT-207ak).
+  - Any change to `room:peers`, the Join ack, join-ticket signing, the auth
+    envelope, the 401 path, `authorize_consume`, or ADR-039/039a.
+  - Live-venue e2e proof (TKT-207g), conference-page parity and display names.
+- **Interface boundary:** this ticket owns the emitting half of `room:producers`
+  and the two registry changes that feed it. TKT-207ai owns the consuming half
+  (cross-check against the pinned `room:peers` set and `consume` call) against a
+  fake socket that injects the carrier this ticket defines; no AC here depends
+  on that ticket's code landing.
+
+## Reproduction
+
+Not applicable — this is a feature ticket cutting a new wire contract, not a
+defect reproduction. The defect reproduction that motivates it is recorded in
+TKT-207ai `## Reproduction`; the negative case this ticket must prevent is a
+client-guessed producer id, asserted by AC7.
+
+## Implementation details
+
+- `apps/signal/src/rtc/authorize.rs:204-209`: extend `record` to retain the
+  socket-derived owner peer id and the server-known mediasoup kind; the owner
+  id comes from the socket extension, never a client payload. `forget` is
+  called from the peer-disposal path (`apps/signal/src/rtc/signaling/endpoint.rs`
+  disposal callers, gated on `PeerDisposal.room.is_ok()`), while the async
+  clearing emit lives in those async callers, not inside the sync disposal
+  function.
+- `apps/signal/src/rtc/signaling/peer_discovery.rs:95-136`: add
+  `alias_for(tenant, room, peer_id)` on the same `(tenant, room, peer)` key that
+  `insert` writes; reuse the existing sorted/deduped snapshot logic at
+  `:118-136`. The new port is a sibling of `PeerDiscoveryPort` at `:161-168` and
+  owns `emit_producer_snapshot(room, payload)`.
+- `apps/signal/src/rtc/producer_discovery.rs` (new) owns the closed payload
+  struct and snapshot builder. Source of ids is `producers_in_room`
+  (`authorize.rs:195-201`); alias source is `alias_for`; no other path may
+  contribute a producer. The final gate stays `authorize_consume`
+  (`authorize.rs:327-363`).
+- Byte guards: `room:peers` emit at `endpoint.rs:483-497` and `ServerMessage::Join`
+  at `endpoint.rs:318-326` are frozen; the older `:838-846` anchor in landed ADR
+  prose is historical and is not operative.
+- Test seam: `apps/signal/src/rtc/producer_discovery.rs` carries
+  `#[cfg(test)] mod tests` with exactly the six functions named in the ACs
+  below, each printing its marker line. The fake port is constructed in the
+  fixture; production boot with the fake is a fatal refusal before the listener
+  starts. No DB, port, credential or service start is used by the suite.
+- Consumed interface boundary: the accepted ADR's `alias_for` + owner-peer
+  `record` contract is owned and built by this ticket; TKT-207ai consumes only
+  the resulting `room:producers` carrier through a fake socket. No contract
+  decision is left to the implementer.
+
+## Plan
+
+1. Verify the cited source bytes at the current HEAD and record the six
+   fixture names before editing.
+2. Add the owner-peer/kind record fields, `alias_for`, the port and the closed
+   snapshot builder; wire join/Produce emit and the removal tombstone through
+   the port.
+3. Add the six hermetic Rust fixtures; run every AC bar verbatim and paste
+   outputs into `## Verification`.
+4. QA gate (owner: testing + QA agents + team lead): run the ticket's scoped
+   suite with coverage (`go test ./... -coverprofile=coverage.out`,
+   `go tool cover -func=coverage.out`), run static analysis
+   (`go vet ./...`), and **have the team lead perform the code review** —
+   seven criteria, `A` floor, grade + per-criterion findings recorded in
+   `## Audit`. (For this Rust slice the scoped equivalents are
+   `cargo test -p signal` and `cargo clippy -p signal`; the gate sequence is
+   unchanged.)
+5. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits
+   landed, QA green cited from `## Audit`; record the close verdict +
+   commit SHAs in `## Audit` and flip `Status` in the same commit.
+
+## Decision log (reasoning required)
+
+The responsible agent must record every material decision here WITH its reasoning.
+A decision without reasoning is incomplete — explain the why, not just the what.
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-28 | Cut the Signal half as its own lettered child of TKT-207 instead of landing it inside TKT-207ai | The user ruled "cut two more 207 children; narrow this one": TKT-207ai is the web slice only, and the Signal advertisement and Core mint are separate lanes with separate close bars. One ticket, one lane, one close bar; no AC of this ticket waits on either sibling. | Widening TKT-207ai would recreate the unowned cross-team handoff and make its web ACs depend on two foreign codebases; a plain numeric ticket would break the 207 family numbering. |
+| 2026-11-28 | Use a closed new server-initiated `room:producers` event, not a Join-ack field or a `room:peers` field | Both existing surfaces are byte-frozen (TKT-410 R3, TKT-410a R1/R2, accepted ADR-022d D6), and a late joiner's producer set can change after join, so a one-shot ack would be stale by construction. | Join-ack field (parser drift and stale after join), `room:peers` field (violates the byte guards), client enumeration (fails `authorize_consume`). |
+| 2026-11-28 | Emit an explicit empty `producers` array on removal-to-empty despite the ADR's general no-empty-emit rule | The accepted ADR's acceptance record names the "explicit empty-set tombstone" as part of the accepted scope; without it a client that already received a snapshot keeps a stale tile after the last producer leaves. R4 records the narrow supersession with an owner and reason. | Silent no-emit (stale tile), a delta removal event (new wire shape and ordering hazards), reusing `room:peers` (byte drift). |
+| 2026-11-28 | Thread the emit through a `ProducerDiscoveryPort` sibling with an in-memory fake | `PeerDiscoveryPort` already proves the two-mode seam (`peer_discovery.rs:161-168`) and TKT-410 R8 requires hermetic proof with no venue. A fake that could serve production is a data-loss hazard, so opt-in and production refusal are part of R6. | In-memory-only implementation (no production mode), `if env == "dev"` in emit logic (no seam), logging snapshots (ids on the paper trail). |
+| 2026-11-28 | Pin six named fixtures with marker lines instead of prose-only ACs | Draft pre-flight executes every AC bar mechanically; a bar with no exact command, no exit code or no positive file/test assertion is not checkable and is never dispatched. | Eyeball checks, venue-dependent tests, a single compound fixture that cannot isolate a failed rule. |
+
+## Acceptance criteria
+
+- [ ] **AC1 — Closed event shape and name. (R1, R8)** Pass bar: `d=apps/signal/src/rtc/producer_discovery.rs; test -f "$d" && test "$(grep -cF '"room:producers"' "$d")" -ge 1 && out=$(cargo test -p signal --lib -- --exact rtc::producer_discovery::tests::snapshot_shape_is_closed --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'ROOM_PRODUCERS_SHAPE_OK' && test "$(printf '%s\n' "$out" | grep -cF 'test result: ok. 1 passed')" -ge 1 && echo OK`.
+- [ ] **AC2 — Authoritative operands and server-retained kind. (R2, R8)** Pass bar: `d=apps/signal/src/rtc/producer_discovery.rs; test -f "$d" && test "$(grep -cF 'alias_for' "$d")" -ge 1 && out=$(cargo test -p signal --lib -- --exact rtc::producer_discovery::tests::ids_only_from_registry_and_alias_for --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'ROOM_PRODUCERS_SOURCE_OK' && test "$(printf '%s\n' "$out" | grep -cF 'test result: ok. 1 passed')" -ge 1 && echo OK`.
+- [ ] **AC3 — Sorted/deduped full snapshot on join and Produce. (R3, R8)** Pass bar: `d=apps/signal/src/rtc/producer_discovery.rs; test -f "$d" && out=$(cargo test -p signal --lib -- --exact rtc::producer_discovery::tests::snapshot_sorted_deduped_on_join_and_produce --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'ROOM_PRODUCERS_SNAPSHOT_OK' && test "$(printf '%s\n' "$out" | grep -cF 'test result: ok. 1 passed')" -ge 1 && echo OK`.
+- [ ] **AC4 — Removal tombstone clears the last snapshot. (R4, R8)** Pass bar: `d=apps/signal/src/rtc/producer_discovery.rs; test -f "$d" && out=$(cargo test -p signal --lib -- --exact rtc::producer_discovery::tests::removal_emits_clearing_tombstone --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'ROOM_PRODUCERS_TOMBSTONE_OK' && test "$(printf '%s\n' "$out" | grep -cF 'test result: ok. 1 passed')" -ge 1 && echo OK`.
+- [ ] **AC5 — Byte-frozen `room:peers` and Join ack. (R5, R8)** Pass bar: `head=0129aa1d; p=apps/signal/src/rtc/signaling/endpoint.rs; test -f "$p" && test "$(git show "$head:$p" | sed -n '483,497p' | git hash-object --stdin)" = "$(sed -n '483,497p' "$p" | git hash-object --stdin)" && test "$(git show "$head:$p" | sed -n '318,326p' | git hash-object --stdin)" = "$(sed -n '318,326p' "$p" | git hash-object --stdin)" && echo OK`.
+- [ ] **AC6 — Two modes, fake refuses production, no ids in logs. (R6, R8)** Pass bar: `d=apps/signal/src/rtc/producer_discovery.rs; test -f "$d" && test "$(grep -cF 'refuse' "$d")" -ge 1 && out=$(cargo test -p signal --lib -- --exact rtc::producer_discovery::tests::fake_port_refuses_production --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'PRODUCER_PORT_TWO_MODES_OK' && test "$(printf '%s\n' "$out" | grep -cF 'test result: ok. 1 passed')" -ge 1 && echo OK`.
+- [ ] **AC7 — `authorize_consume` refuses a client-guessed id. (R7, R8)** Pass bar: `d=apps/signal/src/rtc/producer_discovery.rs; test -f "$d" && out=$(cargo test -p signal --lib -- --exact rtc::producer_discovery::tests::client_guessed_id_refused_by_consume_gate --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'CONSUME_FINAL_GATE_OK' && test "$(printf '%s\n' "$out" | grep -cF 'test result: ok. 1 passed')" -ge 1 && echo OK`.
+- [ ] **AC8 — Hermetic suite, no venue. (R8)** Pass bar: `d=apps/signal/src/rtc/producer_discovery.rs; test -f "$d" && test "$(grep -cF 'pgtest' "$d")" = 0 && test "$(grep -cF '15432' "$d")" = 0 && test "$(grep -cF '#[cfg(test)]' "$d")" -ge 1 && out=$(cargo test -p signal --lib producer_discovery::tests -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'test result: ok. 6 passed' && echo OK`.
+
+## AC waivers
+
+None.
+
+## Verification
+
+Commands run and their evidence (implementer pastes outputs at close):
+
+- AC1–AC8 verbatim bars — outputs pasted here at close with exit 0 and `OK`.
+- `cargo test -p signal --lib producer_discovery::tests -- --nocapture` → exit 0, six named fixtures green.
+- `cargo clippy -p signal` → exit 0, no findings in the touched module.
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| — | — | — | Pending. |
+
+## Files touched (TKT-207aj)
+
+| File | Date | Commit |
+| ---- | ---- | ------ |
+| apps/signal/src/rtc/producer_discovery.rs | pending | pending |
+
+## Risks / open questions
+
+- The fake port must refuse production boot before the listener starts; if it is
+  ever reachable in a production build the two-mode bar R6 is void.
+- `forget` is called from the async disposal callers, not the sync disposal body;
+  a future refactor that moves the emit into the sync path will break the
+  tombstone ordering.
+- R4 carries the only supersession in this ticket: the empty-set tombstone is
+  the accepted narrowing of ADR-022d D4 and must not be silently widened to
+  emit on every empty snapshot.
+- No AC here depends on TKT-207ai or TKT-207ak landing; dispatch of a web or
+  Core lane is a separate user ruling.
