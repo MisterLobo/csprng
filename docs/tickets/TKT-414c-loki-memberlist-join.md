@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** devops, dx
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** devops-deploy (implementer accountable for the next action)
 - **Agents (lifecycle):** Supervisor — author/cutter and index row; devops-deploy (implementer, pending); devops-qa (testing + QA gates, pending); devops-lead (closer, pending)
 - **Created:** 2026-11-28
@@ -73,19 +73,20 @@ TKT-413 made the observability stack start in both Tilt modes; TKT-414b added th
 | 2026-11-28 | Replace the lifecycle reviewer and register TKT-414c in the parent TKT-414 child map. | User ruling: `project-manager` is the cutter/index owner, not a reviewer, so its pass-2 lane was stood down and `devops-lead` dispatched as the independent lifecycle reviewer. That lane returned ACCEPT on template/AC/detail quality but HOLD on one pointer defect: the parent's child map named only 414a/414b and its close bar said "both children", leaving this child's family pointer and family status cell with no carrier. Added the 414c row at `draft`/`pending` and widened the close bar and AC2 to all three children. The technical lane had already ACCEPTed at grade A−; no target AC or detail changed in this fold. | Keeping PM as reviewer (rejected by user: cutter cannot grade its own cut); leaving the parent map at two rows (rejected: false pointer and no auto-promotion status cell); renumbering back to 415 (rejected: 415 is freed). |
 | 2026-11-28 | Pass-3 HOLD fold: allowlist the parent ticket path in AC5, widen AC9 to the TEMPLATE Audit-row shape, and record the landed SHAs in Files touched. | Both pass-3 lanes HOLDed at HEAD `f9a8e048f` on the same blocker: the child-map registration commit landed under this ticket's own `Refs:` footer, but `docs/tickets/TKT-414-core-logs-via-otel-collector.md` was missing from AC5's allowlist and Files touched, so AC5 was RED on a pre-existing landed path that no future config commit could clear (§3a, not deliverable-absent). Independently verified the path in the Refs range. Lifecycle also found AC9's unbolded literal rejects TEMPLATE's canonical `**Code review (QA stage) — grade A**` row shape — an avoidable false-RED at close. Fixed both, refreshed the session SHA cell, and corrected the parent's residual "two children" wording. | Reverting the landed child-map commit (rejected: history rewrite forbidden); leaving AC5 red and waiting for the config line (rejected: the blocker is not deliverable-absent); weakening AC9 to accept any row (rejected: keeps the grade-A/devops-lead floor). |
 | 2026-11-28 | Promote `draft → open` after dual-lane ACCEPT; mirror the README and parent child-map status cells, tighten AC9's grade boundary, refresh the session SHA inventory, and clear the parent Scope's last "two child tickets" phrase. | Pass-4 unprimed lanes at one HEAD `5c383fded`: `devops-qa` technical ACCEPT (implementation details A−; all ten bars executable and non-vacuous; every RED is deliverable- or close-evidence-absent), `devops-lead` lifecycle ACCEPT (grade A; template/README/parent pointers clean). Per the standing auto-promotion ruling the flip rides the same change as its record, with README and family status cell mirrored. ACs stay unticked; implementation dispatch remains a fresh user ruling. Both non-blocking close advisories adopted: AC9 now requires a terminator after the grade so `grade A−` cannot tick it (L8 independently enforces the floor), and the session SHA cell lists all five landed commits. | Flipping before re-review (rejected: status must not advance ahead of ACCEPT); leaving AC9 loose (rejected: false green on A−); dispatching `devops-deploy` in this commit (rejected: dispatch needs a fresh user ruling at this HEAD). |
+| 2026-11-28 | Close TKT-414c — flip `Status: done`, tick AC1–AC10, file close evidence. | All ten bars green: devops-qa QA-PASS at AC1–AC7 (verbatim `OK`, exit `0` each), AC8–AC10 green after the non-author `devops-lead` grade-A review filed at `88f06a4987b4ce29bbd3163131137d7e946e60e4`; implementation landed at `d6c7beb48b24146d9003a3e062ed40ec64ebbd18` as the one-line `loki.yaml:53` join-target fix. Final `node scripts/gate-doc-integrity.mjs --quiet` exit `0`, `REGRESSION=0`, `VERDICT: PASS`, with L8 reading the grade-A Audit row. 100% ACs met, so the ticket closes; README and parent child-map status cells mirror in the same commit. | Holding at `open` or `qa` (rejected: every gate is green and close evidence is recorded); closing before the review landed (rejected: AC8–AC10 were RED on the placeholder and L8 required the grade-A row); running the live restart ourselves (rejected: R4 and hard rule 5 keep readiness user-run). |
 
 ## Acceptance criteria
 
-- [ ] **AC1 — Join target token present. (R1/R3)** Pass bar: `grep -Fq 'loki-memberlist:7946' infrastructure/kustomize/infra/observability/loki.yaml && echo OK` → exit `0`, output `OK`.
-- [ ] **AC2 — Empty join_members absent. (R3)** Pass bar: `! grep -Fq 'join_members: []' infrastructure/kustomize/infra/observability/loki.yaml && echo OK` → exit `0`, output `OK`. Fixed-string form with no backslashes: `grep -Fq 'join_members: \[\]'` is vacuous and never matches.
-- [ ] **AC3 — Rendered overlay carries it. (R1/R4)** Pass bar: `kubectl kustomize infrastructure/kustomize/overlays/infra > tmp/tkt414c-infra.yaml && grep -Fq 'loki-memberlist:7946' tmp/tkt414c-infra.yaml && echo OK` → exit `0`, output `OK`. Text-only fallback if `kubectl` absent: record `not-run` with exact missing command and use AC1.
-- [ ] **AC4 — Implementation commit lands the config line. (R2/R3)** Pass bar: `git log --format= --name-only --no-renames --grep='^Refs: TKT-414c$' 113beef90..HEAD | grep -qF 'infrastructure/kustomize/infra/observability/loki.yaml' && echo OK` → exit `0`, output `OK`. `--no-renames` is pinned so the bar does not depend on git's rename heuristic.
-- [ ] **AC5 — No out-of-scope paths under the Refs range. (R2/R3/R4)** Pass bar: `files=$(git log --format= --name-only --no-renames --grep='^Refs: TKT-414c$' 113beef90..HEAD | sed '/^$/d' | sort -u); printf '%s\n' "$files" | grep -vE '^(infrastructure/kustomize/infra/observability/loki\.yaml|docs/tickets/TKT-414c-.*\.md|docs/tickets/TKT-414-core-logs-via-otel-collector\.md|docs/tickets/TKT-415-.*\.md|docs/tickets/README\.md|docs/sessions/.*\.md)$' | grep -q . && exit 1 || echo OK` → exit `0`, output `OK`. The TKT-415 path is allowlisted for the consolidation deletion; the parent TKT-414 path is allowlisted for the landed child-map registration.
-- [ ] **AC6 — No launch-path edits by this ticket. (R4)** Pass bar: `git log --format= --name-only --no-renames --grep='^Refs: TKT-414c$' 113beef90..HEAD | grep -E '(^|/)(Tiltfile|[^/]+\.sh|scripts/)' && exit 1 || echo OK` → exit `0`, output `OK`. Artifact-based replacement for a self-attested marker; the user's readiness check is the live proof, not an agent bar.
-- [ ] **AC7 — Doc-integrity gate clean. (R5)** Pass bar: `node scripts/gate-doc-integrity.mjs --quiet >/dev/null 2>&1 && echo OK` → exit `0`, output `OK`.
-- [ ] **AC8 — Audit placeholder replaced. (R5)** Pass bar: `sed -n '/^## Audit/,$p' docs/tickets/TKT-414c-loki-memberlist-join.md | grep -Fq 'To be filled' && exit 1 || echo OK` → exit `0`, output `OK`; expected RED at draft on the placeholder.
-- [ ] **AC9 — devops-lead grade A row filed. (R5)** Pass bar: `sed -n '/^## Audit/,$p' docs/tickets/TKT-414c-loki-memberlist-join.md | grep -Eq '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| devops-lead \| \*{0,2}Code review( \(QA stage\))? — grade A\+?(\*\*)?([[:space:]]*\||$)' && echo OK` → exit `0`, output `OK`; expected RED at draft. Accepts the literal and TEMPLATE's bold shapes, and rejects a failing `grade A−` by requiring a terminator after the grade.
-- [ ] **AC10 — Seven per-criterion findings filed. (R5)** Pass bar: `[ "$(sed -n '/^## Audit/,$p' docs/tickets/TKT-414c-loki-memberlist-join.md | grep -cE '\*\*[A-G] —')" -ge 7 ] && echo OK` → exit `0`, output `OK`; expected RED at draft.
+- [x] **AC1 — Join target token present. (R1/R3)** Pass bar: `grep -Fq 'loki-memberlist:7946' infrastructure/kustomize/infra/observability/loki.yaml && echo OK` → exit `0`, output `OK`.
+- [x] **AC2 — Empty join_members absent. (R3)** Pass bar: `! grep -Fq 'join_members: []' infrastructure/kustomize/infra/observability/loki.yaml && echo OK` → exit `0`, output `OK`. Fixed-string form with no backslashes: `grep -Fq 'join_members: \[\]'` is vacuous and never matches.
+- [x] **AC3 — Rendered overlay carries it. (R1/R4)** Pass bar: `kubectl kustomize infrastructure/kustomize/overlays/infra > tmp/tkt414c-infra.yaml && grep -Fq 'loki-memberlist:7946' tmp/tkt414c-infra.yaml && echo OK` → exit `0`, output `OK`. Text-only fallback if `kubectl` absent: record `not-run` with exact missing command and use AC1.
+- [x] **AC4 — Implementation commit lands the config line. (R2/R3)** Pass bar: `git log --format= --name-only --no-renames --grep='^Refs: TKT-414c$' 113beef90..HEAD | grep -qF 'infrastructure/kustomize/infra/observability/loki.yaml' && echo OK` → exit `0`, output `OK`. `--no-renames` is pinned so the bar does not depend on git's rename heuristic.
+- [x] **AC5 — No out-of-scope paths under the Refs range. (R2/R3/R4)** Pass bar: `files=$(git log --format= --name-only --no-renames --grep='^Refs: TKT-414c$' 113beef90..HEAD | sed '/^$/d' | sort -u); printf '%s\n' "$files" | grep -vE '^(infrastructure/kustomize/infra/observability/loki\.yaml|docs/tickets/TKT-414c-.*\.md|docs/tickets/TKT-414-core-logs-via-otel-collector\.md|docs/tickets/TKT-415-.*\.md|docs/tickets/README\.md|docs/sessions/.*\.md)$' | grep -q . && exit 1 || echo OK` → exit `0`, output `OK`. The TKT-415 path is allowlisted for the consolidation deletion; the parent TKT-414 path is allowlisted for the landed child-map registration.
+- [x] **AC6 — No launch-path edits by this ticket. (R4)** Pass bar: `git log --format= --name-only --no-renames --grep='^Refs: TKT-414c$' 113beef90..HEAD | grep -E '(^|/)(Tiltfile|[^/]+\.sh|scripts/)' && exit 1 || echo OK` → exit `0`, output `OK`. Artifact-based replacement for a self-attested marker; the user's readiness check is the live proof, not an agent bar.
+- [x] **AC7 — Doc-integrity gate clean. (R5)** Pass bar: `node scripts/gate-doc-integrity.mjs --quiet >/dev/null 2>&1 && echo OK` → exit `0`, output `OK`.
+- [x] **AC8 — Audit placeholder replaced. (R5)** Pass bar: `sed -n '/^## Audit/,$p' docs/tickets/TKT-414c-loki-memberlist-join.md | grep -Fq 'To be filled' && exit 1 || echo OK` → exit `0`, output `OK`; expected RED at draft on the placeholder.
+- [x] **AC9 — devops-lead grade A row filed. (R5)** Pass bar: `sed -n '/^## Audit/,$p' docs/tickets/TKT-414c-loki-memberlist-join.md | grep -Eq '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| devops-lead \| \*{0,2}Code review( \(QA stage\))? — grade A\+?(\*\*)?([[:space:]]*\||$)' && echo OK` → exit `0`, output `OK`; expected RED at draft. Accepts the literal and TEMPLATE's bold shapes, and rejects a failing `grade A−` by requiring a terminator after the grade.
+- [x] **AC10 — Seven per-criterion findings filed. (R5)** Pass bar: `[ "$(sed -n '/^## Audit/,$p' docs/tickets/TKT-414c-loki-memberlist-join.md | grep -cE '\*\*[A-G] —')" -ge 7 ] && echo OK` → exit `0`, output `OK`; expected RED at draft.
 
 ## Files touched (TKT-414c)
 
@@ -105,7 +106,27 @@ TKT-413 made the observability stack start in both Tilt modes; TKT-414b added th
 
 ## Verification
 
-_To be filled by devops-qa._
+QA-PASS (`devops-qa`) — AC1–AC7 bars executed green; verbatim outputs:
+
+- AC1: `grep -Fq 'loki-memberlist:7946' infrastructure/kustomize/infra/observability/loki.yaml && echo OK` → `OK`, exit `0`.
+- AC2: `! grep -Fq 'join_members: []' infrastructure/kustomize/infra/observability/loki.yaml && echo OK` → `OK`, exit `0`.
+- AC3: `kubectl kustomize infrastructure/kustomize/overlays/infra > tmp/tkt414c-infra.yaml && grep -Fq 'loki-memberlist:7946' tmp/tkt414c-infra.yaml && echo OK` → `OK`, exit `0` (`kubectl` present at `/usr/local/bin/kubectl`, no text-only fallback needed).
+- AC4: `git log --format= --name-only --no-renames --grep='^Refs: TKT-414c$' 113beef90..HEAD | grep -qF 'infrastructure/kustomize/infra/observability/loki.yaml' && echo OK` → `OK`, exit `0`.
+- AC5: Refs-range path allowlist bar → `OK`, exit `0` (no out-of-scope paths).
+- AC6: launch-path edit guard → `OK`, exit `0` (no `Tiltfile`, script or `scripts/` edit).
+- AC7: `node scripts/gate-doc-integrity.mjs --quiet >/dev/null 2>&1 && echo OK` → `OK`, exit `0`.
+
+AC8–AC10 green after the filed review (non-author `devops-lead` grade A, seven findings in `## Audit`):
+
+- AC8: Audit placeholder absent → `OK`, exit `0`.
+- AC9: `devops-lead` grade-A row regex → `OK`, exit `0`.
+- AC10: `[ "$(sed -n '/^## Audit/,$p' docs/tickets/TKT-414c-loki-memberlist-join.md | grep -cE '\*\*[A-G] —')" -ge 7 ] && echo OK` → `OK`, exit `0` (seven per-criterion findings).
+
+Final doc-integrity gate: `node scripts/gate-doc-integrity.mjs --quiet` exit `0`, `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=308  PLACEHOLDER=1  UNDATED=1`, `VERDICT: PASS — no REGRESSION-class finding`. L8 sees the grade-A code-review row on this `done` ticket.
+
+Implementation SHA: `d6c7beb48b24146d9003a3e062ed40ec64ebbd18` (`fix(loki): set memberlist join target to loki-memberlist:7946`, one line at `loki.yaml:53`). Review SHA: `88f06a4987b4ce29bbd3163131137d7e946e60e4` (`docs(tkt-414c): file devops-lead code review grade A`).
+
+Live readiness (Loki `/ready` succeeds, no `localhost:8500` polling, `nc -z localhost 4317`) remains user-run by R4; no agent started or restarted a service.
 
 NO-LIVE-ACTIONS: no tilt trigger, no kubectl apply, no service start was executed by this lane.
 

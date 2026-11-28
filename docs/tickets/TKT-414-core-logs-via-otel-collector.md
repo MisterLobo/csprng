@@ -43,7 +43,7 @@ TKT-413 made Loki/Tempo/Mimir/Grafana start in both Tilt modes and exposed `loca
 | ----- | ----- | ----- | ------ | ----------- |
 | [TKT-414a](TKT-414a-core-otlp-log-exporter.md) | Core OTLP log exporter + hermetic tests | backend-dev | draft | pending |
 | [TKT-414b](TKT-414b-otel-collector-tilt-wiring.md) | Collector Deployment/config + Tilt 4317 retarget + ports note | devops-deploy | draft | pending |
-| [TKT-414c](TKT-414c-loki-memberlist-join.md) | Loki memberlist join target — one-line `join_members` fix (absorbs the former TKT-415) | devops-deploy | open | pending |
+| [TKT-414c](TKT-414c-loki-memberlist-join.md) | Loki memberlist join target — one-line `join_members` fix (absorbs the former TKT-415) | devops-deploy | done | d6c7beb48 |
 
 Parent closes only when all three children close.
 
