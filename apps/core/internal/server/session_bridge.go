@@ -19,15 +19,19 @@ package server
 // header, or a caller string.
 //
 // Boot posture (house criterion D, two running modes): the hermetic mode
-// injects a fake store, a fake family tracker and fake barriers — the
-// suite needs no DSN, no NATS and no venue. The production mode dials the
-// configured NATS endpoint and opens tenant handles from the loaded DSN;
-// missing DSN, subject namespace or signing configuration refuses boot in
-// production and warn-and-skips elsewhere. The in-memory fake refuses to
-// boot when the environment is production.
+// injects a fake store, a fake family tracker, a fake NATS client and fake
+// barriers — the suite needs no DSN, no NATS and no venue. The production
+// mode dials the configured NATS endpoint and opens real tenant-schema
+// handles from the loaded DSN through the same Bun pattern the live-session
+// lane uses; missing DSN, subject namespace or signing configuration
+// refuses boot in production and warn-and-skips elsewhere. The in-memory
+// fake refuses to boot when the environment is production. Production
+// construction, the fail-closed statement order and a no-infra boot are
+// exercised hermetically by TestSessionBridgeProdWiringBootsWithFakeNATS.
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,8 +43,10 @@ import (
 	"github.com/csprng/core/internal/audit/relay"
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
+	"github.com/csprng/core/internal/models"
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
+	"github.com/uptrace/bun"
 	"go.uber.org/zap"
 )
 
@@ -287,6 +293,199 @@ type sessionTenantTx interface {
 	RevokeKey(ctx context.Context, key string) error
 }
 
+// validSessionDedupKey pins the closed key vocabulary at the real store
+// seam. Any other shape is refused before a handle is opened.
+func validSessionDedupKey(key string) bool {
+	for _, prefix := range []string{"revoked:", "refreshed:"} {
+		if strings.HasPrefix(key, prefix) && len(key) > len(prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// pgSessionStore is the production SessionRevocationStore. Every operation
+// opens a fresh schema-scoped Bun handle from the configured DSN through
+// models.NewSchemaScopedDB — the same tenant-handle pattern as
+// live_session_trigger.go. The schema is always the F3-resolved tenant
+// channel's own schema, never a caller value, and a handle is closed on
+// every path. No DSN, driver cause or key value reaches a log.
+//
+// Confirmed means one successful read of the durable tenant ledger; a read
+// error or an unconfirmed view denies (sessionAdmits). Real multi-replica
+// mirroring is the fake-proven contract in AC13; wiring a replica DSN is a
+// named follow-up, not a silent assumption that a single node is a cluster.
+type pgSessionStore struct {
+	dsn        string
+	openTenant func(string, string) (*bun.DB, error)
+}
+
+func newPgSessionStore(dsn string) *pgSessionStore {
+	return &pgSessionStore{dsn: dsn, openTenant: models.NewSchemaScopedDB}
+}
+
+func (s *pgSessionStore) tenant(ctx context.Context, scope string, apply func(*bun.DB) error) error {
+	if s == nil || strings.TrimSpace(scope) == "" {
+		return errSessionRefused
+	}
+	open := s.openTenant
+	if open == nil {
+		open = models.NewSchemaScopedDB
+	}
+	db, err := open(s.dsn, scope)
+	if err != nil {
+		return errSessionRefused
+	}
+	defer func() { _ = db.Close() }()
+	return apply(db)
+}
+
+func (s *pgSessionStore) put(ctx context.Context, scope, key string) error {
+	if !validSessionDedupKey(key) {
+		return errSessionRefused
+	}
+	return s.tenant(ctx, scope, func(db *bun.DB) error {
+		_, err := db.NewInsert().Model(&models.AuthSessionDedup{Key: key}).
+			On("CONFLICT (key) DO NOTHING").Exec(ctx)
+		if err != nil {
+			return errSessionRefused
+		}
+		return nil
+	})
+}
+
+func (s *pgSessionStore) Revoke(ctx context.Context, scope, key string) error {
+	return s.put(ctx, scope, key)
+}
+
+func (s *pgSessionStore) RecordEvent(ctx context.Context, scope, key string) error {
+	return s.put(ctx, scope, key)
+}
+
+func (s *pgSessionStore) View(ctx context.Context, scope, key string) (SessionReplicaView, error) {
+	if !validSessionDedupKey(key) {
+		return SessionReplicaView{}, errSessionRefused
+	}
+	var row models.AuthSessionDedup
+	err := s.tenant(ctx, scope, func(db *bun.DB) error {
+		return db.NewSelect().Model(&row).Column("key").Where("key = ?", key).Scan(ctx)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return SessionReplicaView{Confirmed: true}, nil
+	}
+	if err != nil {
+		return SessionReplicaView{}, errSessionRefused
+	}
+	return SessionReplicaView{Confirmed: true, Revoked: true}, nil
+}
+
+// pgSessionTenantTx is the production sessionTenantTx. Each instance owns
+// exactly one tenant handle and one transaction: SetSearchPath is the
+// first statement (it opens the schema-scoped handle and begins the tx),
+// CurrentSchema verifies the resolved channel, and RevokeKey writes only
+// after that verification. Any mismatch or error closes the handle and
+// denies before the write. The caller commits through the bound Commit.
+type pgSessionTenantTx struct {
+	dsn        string
+	openTenant func(string, string) (*bun.DB, error)
+	db         *bun.DB
+	tx         bun.Tx
+}
+
+func newPgSessionTenantTx(dsn string) *pgSessionTenantTx {
+	return &pgSessionTenantTx{dsn: dsn, openTenant: models.NewSchemaScopedDB}
+}
+
+func (t *pgSessionTenantTx) SetSearchPath(ctx context.Context, schema string) error {
+	if t == nil || strings.TrimSpace(schema) == "" {
+		return errSessionRefused
+	}
+	open := t.openTenant
+	if open == nil {
+		open = models.NewSchemaScopedDB
+	}
+	db, err := open(t.dsn, schema)
+	if err != nil {
+		return errSessionRefused
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		_ = db.Close()
+		return errSessionRefused
+	}
+	// FIRST statement in the transaction, before any tenant query.
+	if _, err := tx.ExecContext(ctx, "SET LOCAL search_path TO "+quoteIdentSafe(schema)); err != nil {
+		_ = tx.Rollback()
+		_ = db.Close()
+		return errSessionRefused
+	}
+	t.db, t.tx = db, tx
+	return nil
+}
+
+// hasTx reports whether this instance still owns an open transaction.
+// bun.Tx is a struct wrapping *sql.Tx, so the embedded pointer is the
+// zero-value check — not a nil comparison on the struct itself.
+func (t *pgSessionTenantTx) hasTx() bool { return t != nil && t.tx.Tx != nil }
+
+func (t *pgSessionTenantTx) CurrentSchema(ctx context.Context) (string, error) {
+	if !t.hasTx() {
+		return "", errSessionRefused
+	}
+	var got string
+	if err := t.tx.NewRaw(`SELECT current_schema()`).Scan(ctx, &got); err != nil {
+		_ = t.Close()
+		return "", errSessionRefused
+	}
+	return got, nil
+}
+
+func (t *pgSessionTenantTx) RevokeKey(ctx context.Context, key string) error {
+	if !t.hasTx() || !validSessionDedupKey(key) {
+		return errSessionRefused
+	}
+	_, err := t.tx.NewInsert().Model(&models.AuthSessionDedup{Key: key}).
+		On("CONFLICT (key) DO NOTHING").Exec(ctx)
+	if err != nil {
+		_ = t.Close()
+		return errSessionRefused
+	}
+	return nil
+}
+
+func (t *pgSessionTenantTx) Commit() error {
+	if !t.hasTx() {
+		return errSessionRefused
+	}
+	committed := t.tx
+	t.tx = bun.Tx{}
+	if err := committed.Commit(); err != nil {
+		_ = t.Close()
+		return errSessionRefused
+	}
+	if t.db != nil {
+		_ = t.db.Close()
+		t.db = nil
+	}
+	return nil
+}
+
+func (t *pgSessionTenantTx) Close() error {
+	if t == nil {
+		return nil
+	}
+	var err error
+	if t.hasTx() {
+		err = t.tx.Rollback()
+		t.tx = bun.Tx{}
+	}
+	if t.db != nil {
+		_ = t.db.Close()
+		t.db = nil
+	}
+	return err
+}
+
 // writeSessionRevoke applies the fixed, fail-closed order shared with the
 // live-session relay: SET LOCAL search_path FIRST, then current_schema()
 // verified against the resolved channel, then — and only then — the
@@ -330,6 +529,14 @@ var _ sessionWriter = (*AuthService)(nil)
 func (s *AuthService) revokeSession(ctx context.Context, deps sessionBridgeDeps, tenantID, sid string) error {
 	if s == nil {
 		return errSessionRefused
+	}
+	if deps.newWriteTx != nil {
+		tx, commit, err := deps.newWriteTx()
+		if err != nil {
+			return errSessionRefused
+		}
+		// One transaction and one bound commit for this revoke only.
+		deps.tx, deps.commit = tx, commit
 	}
 	if deps.tx == nil {
 		return errSessionRefused
@@ -544,20 +751,77 @@ type sessionBridgeDeps struct {
 	resolve   func(context.Context, uuid.UUID) (authz.TenantChannel, error)
 	publish   func(context.Context, string, string, []byte) error
 	commit    func() error
+	// newWriteTx hands out one fresh tenant transaction and its bound
+	// commit per revoke. Production sets it so concurrent revokes cannot
+	// interleave on one handle; hermetic tests leave it nil and inject tx.
+	newWriteTx func() (sessionTenantTx, func() error, error)
+	// The remaining fields are hermetic seams. Production leaves them nil
+	// so the real NATS client and stream/consumer operations run; the
+	// no-infra boot proof injects all four and dials nothing.
+	client         relay.NATSClient
+	ensureStream   func(nats.JetStreamContext, *nats.StreamConfig) error
+	ensureConsumer func(nats.JetStreamContext, string, *nats.ConsumerConfig) error
+	runConsumer    func(context.Context, nats.JetStreamContext, string, sessionBridgeDeps) error
+}
+
+// sessionPublisher is the production fan-out carrier: an opaque dedup key
+// rides Nats-Msg-Id so JetStream's bounded dedup window cannot double-apply
+// a rotation. No token, subject or account value is placed on the wire.
+func sessionPublisher(client relay.NATSClient) func(context.Context, string, string, []byte) error {
+	return func(_ context.Context, subject, key string, body []byte) error {
+		if client == nil {
+			return errSessionRefused
+		}
+		msg := nats.NewMsg(subject)
+		msg.Data = body
+		msg.Header.Set("Nats-Msg-Id", key)
+		_, err := client.PublishMsg(msg)
+		return err
+	}
+}
+
+// sessionBridgeDepsForRun is the production construction called beside
+// the sibling lanes in RunWithDeps. It fills only parent-supplied values;
+// injected seams win, so hermetic tests can build the same shape with an
+// unreachable DSN and never open a connection.
+func sessionBridgeDepsForRun(cfg *config.Config, tenantDir authz.TenantDirectory, families authz.RefreshFamilyStore, inject sessionBridgeDeps) sessionBridgeDeps {
+	if inject.directory == nil {
+		inject.directory = tenantDir
+	}
+	if inject.families == nil {
+		inject.families = families
+	}
+	if cfg != nil && strings.TrimSpace(cfg.DatabaseURL) != "" {
+		dsn := cfg.DatabaseURL
+		if inject.store == nil {
+			inject.store = newPgSessionStore(dsn)
+		}
+		if inject.newWriteTx == nil {
+			inject.newWriteTx = func() (sessionTenantTx, func() error, error) {
+				tx := newPgSessionTenantTx(dsn)
+				return tx, tx.Commit, nil
+			}
+		}
+	}
+	return inject
 }
 
 // startSessionBridge mirrors the provider and live-session lanes: the
 // stream and durable consumer are ensured, the consumer is registered
 // beside the other lanes from RunWithDeps, and the stop func closes the
-// same NATS connection. The DSN/subject/signing triple is checked before
-// any connection is dialed. Production refusal is fatal; other venues
-// warn-and-skip.
-func startSessionBridge(ctx context.Context, cfg *config.Config, auth *AuthService, deps sessionBridgeDeps) func() {
+// same NATS connection. It is called with the shared deps pointer so the
+// live publish carrier reaches Core's writer after a successful boot.
+// The DSN/subject/signing triple is checked before any connection is
+// dialed. Production refusal is fatal; other venues warn-and-skip.
+// Hermetic callers inject client/ensureStream/ensureConsumer/runConsumer
+// and dial nothing; production leaves all four nil.
+func startSessionBridge(ctx context.Context, cfg *config.Config, auth *AuthService, deps *sessionBridgeDeps) func() {
 	noop := func() {}
-	if cfg == nil {
+	if deps == nil || cfg == nil {
 		log.Warn("server: session relay+consumer skipped (no config)")
 		return noop
 	}
+	d := *deps
 	production := isProductionEnvironment(cfg.Env)
 	signing := auth != nil && (len(auth.Mint.Secret) > 0 || len(auth.Mint.Keys) > 0 || auth.Mint.Transit != nil)
 	bootCfg := SessionStoreConfig{
@@ -573,43 +837,70 @@ func startSessionBridge(ctx context.Context, cfg *config.Config, auth *AuthServi
 		log.Warn("server: session relay+consumer skipped (boot configuration incomplete)")
 		return noop
 	}
-	if deps.directory != nil {
-		setSessionDirectory(deps.directory)
+	if d.directory != nil {
+		setSessionDirectory(d.directory)
 	}
-	client, err := relay.NewNATSClient(cfg.NATSURL, sessionNATSOptions()...)
-	if err != nil {
-		log.Warn("server: session relay+consumer skipped (NATS unreachable)")
-		return noop
+	if d.client == nil {
+		dialed, err := relay.NewNATSClient(cfg.NATSURL, sessionNATSOptions()...)
+		if err != nil {
+			log.Warn("server: session relay+consumer skipped (NATS unreachable)")
+			return noop
+		}
+		d.client = dialed
 	}
-	js, err := client.JetStream()
+	js, err := d.client.JetStream()
 	if err != nil {
-		client.Close()
+		d.client.Close()
 		log.Warn("server: session relay+consumer skipped (JetStream unavailable)")
 		return noop
 	}
-	if err := relay.EnsureStream(js, sessionStreamConfig()); err != nil {
-		client.Close()
+	ensureStream := d.ensureStream
+	if ensureStream == nil {
+		ensureStream = relay.EnsureStream
+	}
+	if err := ensureStream(js, sessionStreamConfig()); err != nil {
+		d.client.Close()
 		log.Warn("server: session relay+consumer skipped (stream ensure failed)")
 		return noop
 	}
-	ccfg := sessionConsumerConfig()
-	if _, err := js.AddConsumer(sessionStreamName, ccfg); err != nil {
-		if _, updateErr := js.UpdateConsumer(sessionStreamName, ccfg); updateErr != nil {
-			client.Close()
-			log.Warn("server: session relay+consumer skipped (consumer ensure failed)")
-			return noop
+	ensureConsumer := d.ensureConsumer
+	if ensureConsumer == nil {
+		ensureConsumer = func(js nats.JetStreamContext, stream string, ccfg *nats.ConsumerConfig) error {
+			if _, err := js.AddConsumer(stream, ccfg); err != nil {
+				_, err = js.UpdateConsumer(stream, ccfg)
+				return err
+			}
+			return nil
 		}
 	}
+	if err := ensureConsumer(js, sessionStreamName, sessionConsumerConfig()); err != nil {
+		d.client.Close()
+		log.Warn("server: session relay+consumer skipped (consumer ensure failed)")
+		return noop
+	}
+	runConsumer := d.runConsumer
+	if runConsumer == nil {
+		runConsumer = func(ctx context.Context, js nats.JetStreamContext, filter string, deps sessionBridgeDeps) error {
+			_, err := js.Subscribe(filter, func(msg *nats.Msg) {
+				consumeSessionMessage(ctx, deps, natsSessionMessage{msg: msg})
+			}, nats.Durable(sessionConsumerName), nats.BindStream(sessionStreamName), nats.ManualAck())
+			return err
+		}
+	}
+	if d.publish == nil {
+		d.publish = sessionPublisher(d.client)
+	}
+	// Publish the live seams back so Core's writer uses the same NATS
+	// connection after a successful boot. A failed boot leaves them nil.
+	*deps = d
 	log.Info("server: session relay+consumer starting",
 		zap.String("consumer", sessionConsumerName),
 		zap.String("stream", sessionStreamName))
-	_, err = js.Subscribe(sessionStreamFilter, func(msg *nats.Msg) {
-		consumeSessionMessage(ctx, deps, natsSessionMessage{msg: msg})
-	}, nats.Durable(sessionConsumerName), nats.BindStream(sessionStreamName), nats.ManualAck())
-	if err != nil {
-		client.Close()
+	if err := runConsumer(ctx, js, sessionStreamFilter, d); err != nil {
+		d.client.Close()
 		log.Warn("server: session relay+consumer stopped", zap.Error(err))
 		return noop
 	}
+	client := d.client
 	return func() { client.Close() }
 }

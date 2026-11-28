@@ -2091,6 +2091,16 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	}
 	liveSessionTriggerStop := startLiveSessionTrigger(ctx, cfg, bunDBHandle, adaptWorkflowClient(deps.WorkflowClient), nil, liveSessionDeps)
 
+	// TKT-416b: the session revocation relay + durable consumer in this
+	// process, registered beside the provider and live-session lanes with
+	// the same config and deferred teardown. The deps builder fills the
+	// real Postgres store and one-fresh-transaction-per-revoke factory
+	// from the already-loaded cfg.DatabaseURL; production NATS and stream
+	// operations run through startSessionBridge's own connection. No new
+	// process, venue, DSN or numeric TTL is introduced.
+	sessionDeps := sessionBridgeDepsForRun(cfg, tenantDir, nil, sessionBridgeDeps{})
+	sessionBridgeStop := startSessionBridge(ctx, cfg, authSvc, &sessionDeps)
+
 	go func() {
 		log.Info("gRPC server starting", zap.String("addr", grpcAddr))
 		if err := grpcServer.Serve(mustListen(grpcAddr)); err != nil {
@@ -2182,6 +2192,10 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// TKT-207ab: close the live-session trigger NATS connection after the
 	// servers drain; its relay/consumer goroutines observe ctx cancellation.
 	liveSessionTriggerStop()
+	// TKT-416b: close the session bridge NATS connection after the other
+	// lanes; its consumer observes the same ctx cancellation. No sibling
+	// stop call is moved or reordered.
+	sessionBridgeStop()
 
 	if serverDB != nil {
 		_ = serverDB.Close()

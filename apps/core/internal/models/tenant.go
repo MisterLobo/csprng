@@ -472,6 +472,11 @@ func TenantModels() []any {
 		// the isolation boundary — this model carries no row-level
 		// discriminator.
 		(*AuthSession)(nil),
+		// TKT-416b / ADR-017b D4: the durable dedup-key ledger
+		// (tenant.auth_session_dedup) behind the Core-only revocation
+		// store. Like auth_sessions it is tenant-only and carries no
+		// row-level discriminator; it holds opaque keys only.
+		(*AuthSessionDedup)(nil),
 		// TKT-404c: the non-blocking capability carrier (000068) and the
 		// per-device wrapped-rootKEK registry (000069). Both are tenant-only
 		// and carry no tenant_id and no SQL FK to public.* (ADR-050 D4-D6).

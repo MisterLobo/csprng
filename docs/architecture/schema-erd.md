@@ -1180,6 +1180,20 @@ DEFAULT 15` is the §7 literal pending the timeout ruling — no other seeds.
   is a cache with a durable backing, never a second source of truth for
   identity; the Core auth service is the sole writer.
 
+- `tenant.auth_session_dedup` (TKT-416b, 000071): the durable dedup-key
+  ledger behind the Core-only `SessionRevocationStore` (ADR-017b D4).
+  Columns: `key TEXT NN` (primary key; an opaque `revoked:<sid>` or
+  `refreshed:<jti>` value — no token, credential, subject, tenant id,
+  IP or user agent) and `recorded_at TIMESTAMPTZ NN DEFAULT now()`.
+  The tenant schema is the isolation boundary, so there is no row-level
+  discriminator. `auth_sessions` holds the session rows themselves; the
+  ruled revoke event carries no `sub`, so keying the denylist directly in
+  `auth_sessions` would be a silent zero-row write. Every production read
+  or write opens a schema-scoped Bun handle from the loaded DSN
+  (`models.NewSchemaScopedDB`), and the Core write path issues
+  `SET LOCAL search_path` first, verifies `current_schema()` against the
+  F3-resolved channel, and only then inserts the key.
+
 ## Footnotes (ERD-relevant discrepancies)
 
 - **F1/F2 resolved by TKT-154:** the effective template now includes all

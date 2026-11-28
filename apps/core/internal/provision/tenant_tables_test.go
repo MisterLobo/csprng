@@ -257,6 +257,10 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 		// TKT-416b: the durable auth_sessions carrier must be covered by
 		// this model≡SQL gate; omitting it hides its model drift.
 		"000070_auth_sessions.up.sql",
+		// TKT-416b: the dedup-key ledger (000071) is this child's second
+		// tenant model; omitting its carrier would leave its model≡SQL
+		// drift unchecked and report a false missing-table difference.
+		"000071_auth_session_dedup.up.sql",
 	} {
 		contents, err := os.ReadFile(filepath.Join(migrationsDir, name))
 		if err != nil {

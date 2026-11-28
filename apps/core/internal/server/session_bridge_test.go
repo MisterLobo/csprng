@@ -2,9 +2,11 @@ package server
 
 // TKT-416b: hermetic proof of the Core-only writer, the ruled wire
 // contract, the validating subject helper, error/replica denial, the
-// committed family fan-out and the cross-tenant write barrier. Every
-// adapter here is a fake: no DSN, no NATS server, no venue, and no
-// duration or propagation constant.
+// committed family fan-out and the cross-tenant write barrier. The
+// behavior adapters are fakes: no live DSN, no NATS server, no venue and
+// no duration or propagation constant. The production-shape proof builds
+// the real Postgres adapters against an unreachable DSN (constructors
+// never dial) and boots the bridge with a fake NATS client.
 
 import (
 	"context"
@@ -14,7 +16,10 @@ import (
 	"testing"
 
 	"github.com/csprng/core/internal/authz"
+	"github.com/csprng/core/internal/config"
 	"github.com/google/uuid"
+	"github.com/nats-io/nats.go"
+	"go.uber.org/zap"
 )
 
 // ---------------------------------------------------------------------------
@@ -396,6 +401,121 @@ func TestCrossTenantRevokeDenied(t *testing.T) {
 			if strings.HasPrefix(stmt, "REVOKE ") {
 				t.Fatalf("write ran after a tenant mismatch: %v", tx.statements)
 			}
+		}
+	})
+}
+
+// ---------------------------------------------------------------------------
+// Production-shape construction + no-infra boot (house criterion D)
+// ---------------------------------------------------------------------------
+
+type sessionFakeNATSClient struct {
+	closes int
+}
+
+func (f *sessionFakeNATSClient) JetStream(...nats.JSOpt) (nats.JetStreamContext, error) {
+	return nil, nil
+}
+func (f *sessionFakeNATSClient) PublishMsg(*nats.Msg, ...nats.PubOpt) (*nats.PubAck, error) {
+	return nil, nil
+}
+func (f *sessionFakeNATSClient) Conn() *nats.Conn { return nil }
+func (f *sessionFakeNATSClient) Close()           { f.closes++ }
+
+func TestSessionBridgeProdWiringBootsWithFakeNATS(t *testing.T) {
+	// Constructors and guards only: this DSN is never dialed by the test.
+	dsn := "postgres://invalid:invalid@127.0.0.1:1/invalid?sslmode=disable"
+
+	t.Run("prod_wiring_constructed", func(t *testing.T) {
+		cfg := &config.Config{Env: "test", DatabaseURL: dsn, NATSURL: "nats://127.0.0.1:1"}
+		built := sessionBridgeDepsForRun(cfg, nil, nil, sessionBridgeDeps{})
+		store, ok := built.store.(*pgSessionStore)
+		if !ok || store == nil || store.dsn != dsn {
+			t.Fatalf("store is not the concrete Postgres adapter: %#v", built.store)
+		}
+		if built.newWriteTx == nil {
+			t.Fatal("no per-revoke tenant transaction factory wired")
+		}
+		tx, commit, err := built.newWriteTx()
+		if err != nil || tx == nil || commit == nil {
+			t.Fatalf("tenant transaction factory failed: %v", err)
+		}
+		if _, ok := tx.(*pgSessionTenantTx); !ok {
+			t.Fatalf("tx is not the concrete tenant adapter: %#v", tx)
+		}
+	})
+
+	t.Run("fake_nats_boot", func(t *testing.T) {
+		// The package logger is wired by RunWithDeps in production; a
+		// hermetic boot installs a no-op logger and restores it.
+		previous := log
+		log = zap.NewNop()
+		t.Cleanup(func() { log = previous })
+		t.Setenv(sessionSubjectEnv, sessionStreamFilter)
+		cfg := &config.Config{Env: "test", DatabaseURL: dsn, NATSURL: "nats://127.0.0.1:1"}
+		auth := &AuthService{Mint: authz.MintConfig{Secret: []byte("test-only")}}
+		client := &sessionFakeNATSClient{}
+		streams, consumers, runs := 0, 0, 0
+		deps := sessionBridgeDeps{
+			client: client,
+			ensureStream: func(_ nats.JetStreamContext, sc *nats.StreamConfig) error {
+				if sc == nil || sc.Name != sessionStreamName {
+					return errors.New("wrong stream")
+				}
+				streams++
+				return nil
+			},
+			ensureConsumer: func(_ nats.JetStreamContext, stream string, cc *nats.ConsumerConfig) error {
+				if stream != sessionStreamName || cc == nil || cc.Durable != sessionConsumerName || cc.MaxDeliver != 3 {
+					return errors.New("wrong consumer")
+				}
+				consumers++
+				return nil
+			},
+			runConsumer: func(_ context.Context, _ nats.JetStreamContext, filter string, d sessionBridgeDeps) error {
+				if filter != sessionStreamFilter || d.publish == nil {
+					return errors.New("consumer not wired to the publish carrier")
+				}
+				runs++
+				return nil
+			},
+		}
+		stop := startSessionBridge(context.Background(), cfg, auth, &deps)
+		if stop == nil {
+			t.Fatal("boot returned no stop func")
+		}
+		if streams != 1 || consumers != 1 || runs != 1 {
+			t.Fatalf("boot did not exercise stream/consumer: %d/%d/%d", streams, consumers, runs)
+		}
+		if deps.publish == nil {
+			t.Fatal("live publish carrier was not handed to Core's writer")
+		}
+		stop()
+		if client.closes != 1 {
+			t.Fatalf("stop did not close the NATS client: %d", client.closes)
+		}
+	})
+
+	t.Run("pg_adapter_fails_closed", func(t *testing.T) {
+		store := newPgSessionStore(dsn)
+		if err := store.Revoke(context.Background(), "", revokedDedupKey("sid")); err == nil {
+			t.Fatal("empty tenant scope was admitted")
+		}
+		if _, err := store.View(context.Background(), "tenant_acme", "other:sid"); err == nil {
+			t.Fatal("a key outside the closed vocabulary was admitted")
+		}
+		tx := newPgSessionTenantTx(dsn)
+		if err := tx.SetSearchPath(context.Background(), ""); err == nil {
+			t.Fatal("empty schema was admitted")
+		}
+		if _, err := tx.CurrentSchema(context.Background()); err == nil {
+			t.Fatal("current_schema with no transaction was admitted")
+		}
+		if err := tx.RevokeKey(context.Background(), revokedDedupKey("sid")); err == nil {
+			t.Fatal("revoke with no transaction was admitted")
+		}
+		if err := tx.Commit(); err == nil {
+			t.Fatal("commit with no transaction was admitted")
 		}
 	})
 }
