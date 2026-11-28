@@ -5,7 +5,7 @@
 # infrastructure/helm/mimir-values.yaml: image grafana/mimir:2.13.0, server
 # ports 8080/9095, filesystem storage at /var/mimir/data, ingester ring
 # (127.0.0.1, replication_factor 1), limits, alertmanager off (via
-# -target=all,-alertmanager), resources, podSecurityContext, ServiceAccount.
+# -target=all), resources, podSecurityContext, ServiceAccount.
 # Storage is emptyDir (dev state is ephemeral).
 apiVersion: v1
 kind: ServiceAccount
@@ -77,7 +77,7 @@ spec:
           imagePullPolicy: IfNotPresent
           args:
             - -config.file=/etc/mimir/mimir.yaml
-            - -target=all,-alertmanager
+            - -target=all
           ports:
             - containerPort: 8080
               name: http
