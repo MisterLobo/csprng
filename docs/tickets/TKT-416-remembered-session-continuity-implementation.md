@@ -89,7 +89,7 @@ The responsible agent must record every material decision here WITH its reasonin
 | Child | Scope | Lane | Status | Landing SHA |
 | ----- | ----- | ---- | ------ | ----------- |
 | [TKT-416a](TKT-416a-sid-claim-and-refresh-rotation.md) | `sid` claim, `sid`-keyed denylist, single-use `jti` family-reuse revocation, `ExchangeAssertion` refresh mode | backend-auth | done | TBD |
-| [TKT-416b](TKT-416b-auth-sessions-and-subject-bridge.md) | Durable replicated `auth_sessions` in `tenant_{id}`, Go-first chain, `session.*` NATS bridge and ruled subject contract, error-deny / replica-deny | database + backend | draft | TBD |
+| [TKT-416b](TKT-416b-auth-sessions-and-subject-bridge.md) | Durable replicated `auth_sessions` in `tenant_{id}`, Go-first chain, `session.*` NATS bridge and ruled subject contract, error-deny / replica-deny | database + backend | open  | TBD |
 | [TKT-416c](TKT-416c-refresh-cookie-and-bff-consumer.md) | Boolean-only `remember`, separate HttpOnly refresh cookie, tenancy negatives, POST-only same-origin `POST /api/auth/refresh` | frontend / web BFF | done  | TBD |
 | [TKT-416d](TKT-416d-single-flight-refresh-and-signout.md) | D9 expiry-only single-flight client, sign-out and Core revoke path, disclosure copy, step-up and limiter negatives | frontend | draft | TBD |
 
