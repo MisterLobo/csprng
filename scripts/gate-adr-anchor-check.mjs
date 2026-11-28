@@ -140,6 +140,22 @@ const ANCHORS = [
     'apps/core/internal/server/auth_grpc_join_ticket.go:230',
     '"sub":    peerID',
   ],
+  // Round 4: roles are generic tenant roles, but claims.Subject is a verified
+  // identity already reaching the mint audit path on four named lines.
+  [
+    'apps/core/internal/authz/matrix.go:20-44',
+    'RoleB1PlatformAdmin',
+    'RoleProvider',
+  ],
+  [
+    'apps/core/internal/authz/matrix.go:273-275',
+    '{RoleProvider, ActBookingsRead}',
+  ],
+  ['apps/core/internal/authz/claims.go:33', 'Subject string'],
+  ['apps/core/internal/server/auth_grpc_join_ticket.go:174', 'claims.Subject'],
+  ['apps/core/internal/server/auth_grpc_join_ticket.go:188', 'claims.Subject'],
+  ['apps/core/internal/server/auth_grpc_join_ticket.go:223', 'claims.Subject'],
+  ['apps/core/internal/server/auth_grpc_join_ticket.go:246', 'claims.Subject'],
   [
     'apps/core/internal/grpc/pb/csprng/auth/v1/auth.pb.go:1186-1198',
     'IssueSessionTicketRequest',
