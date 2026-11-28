@@ -93,6 +93,18 @@ type MintConfig struct {
 	TTL      time.Duration
 	Now      func() time.Time
 	Transit  *openbao.TransitClient
+
+	// SID pins the session id on a minted token. Empty lets the
+	// claims envelope mint a fresh opaque sid; rotation pins the
+	// incoming sid so the denylist key survives the new access JWT.
+	// This is NOT a lifetime override — TTL remains the only one.
+	SID string
+	// JTI pins the single-use rotation nonce; set only for refresh
+	// credentials, never for access tokens.
+	JTI string
+	// RefreshFamilyID pins the rotation family; set only for refresh
+	// credentials, never for access tokens.
+	RefreshFamilyID string
 	// VerificationKeyFunc is used by MintForAssertion to verify the
 	// minted token when the Transit asymmetric path is armed (TKT-289b).
 	// It defaults to the production SPKI/Valkey KeyFunc when set.
@@ -172,14 +184,17 @@ func MintCoreJWT(sub, tenantID string, roles []string, cfg MintConfig) (string, 
 	}
 	n := now()
 	c := Claims{
-		Subject:  sub,
-		TenantID: tenantID,
-		Roles:    append([]string(nil), roles...),
-		Audience: []string{audience},
-		Issuer:   issuer,
-		Expiry:   n.Add(ttl).Unix(),
-		IssuedAt: n.Unix(),
-		Kid:      kid,
+		Subject:         sub,
+		TenantID:        tenantID,
+		Roles:           append([]string(nil), roles...),
+		Audience:        []string{audience},
+		Issuer:          issuer,
+		Expiry:          n.Add(ttl).Unix(),
+		IssuedAt:        n.Unix(),
+		Kid:             kid,
+		SessionID:       cfg.SID,
+		JTI:             cfg.JTI,
+		RefreshFamilyID: cfg.RefreshFamilyID,
 	}
 	return MintClaims(c, secret, cfg.Transit)
 }
@@ -462,6 +477,14 @@ type ExchangeConfig struct {
 
 	// Leeway absorbs clock skew between Signal and Core.
 	Leeway time.Duration
+
+	// RefreshExchange, when non-nil, selects the refresh-exchange MODE
+	// of this same AuthService.ExchangeAssertion seam: the credential
+	// in the request is a Core refresh token and the rotated pair is
+	// minted through this function's one mint contract. Nil keeps the
+	// Signal-assertion path unchanged (fail-closed). See
+	// refresh_exchange.go; ADR-017b D8.
+	RefreshExchange *RefreshExchangeConfig
 }
 
 // assertionClaims is the jwt/v5 mirror for the Signal assertion
@@ -958,6 +981,11 @@ func IsB1TenancyReason(roles []string) bool {
 // the MintForAssertion tail with ExchangeAssertionBytes (either
 // envelope form, one mint discipline — see signal_envelope.go).
 func ExchangeAssertion(ctx context.Context, rawAssertion string, ex ExchangeConfig, mint MintConfig, repo MembershipRepository) (string, *Claims, error) {
+	// The refresh-exchange mode is a branch of THIS exchange, not a
+	// second mint entry point or a new RPC (ADR-017b D8).
+	if ex.RefreshExchange != nil {
+		return exchangeAssertionRefresh(ctx, rawAssertion, *ex.RefreshExchange, mint, repo)
+	}
 	a, err := ValidateAssertion(rawAssertion, ex)
 	if err != nil {
 		return "", nil, err
@@ -969,9 +997,12 @@ func ExchangeAssertion(ctx context.Context, rawAssertion string, ex ExchangeConf
 // TTL-bound in-memory denylist + assertion jti single-use tracker
 // ---------------------------------------------------------------------------
 
-// TokenFingerprint returns the hex SHA-256 of the raw token. It is
-// the log-safe token identifier: fingerprints appear in logs while
-// raw tokens never do.
+// TokenFingerprint returns the hex SHA-256 of an opaque string. On a
+// log path it is the log-safe token identifier: the digest appears in
+// logs while the raw token never does. In the denylist it derives the
+// map key from the validated `sid` claim, so no session id or token
+// is stored at rest. A device fingerprint is never an authorization
+// input (ADR-017b D2/D5) — the digest here comes only from sid.
 func TokenFingerprint(raw string) string {
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
@@ -979,9 +1010,12 @@ func TokenFingerprint(raw string) string {
 
 // Denylist is the TTL-bound in-memory revocation set (auth.md §1:
 // entries live at most as long as the access lifetime they cancel).
-// Keys are token fingerprints (raw tokens are never stored); values
-// are the token's own expiry so entries die with the lifetime they
-// cancel — the bound is structural, notTimer-based. All methods are
+// Keys are digests of session ids (the `sid` claim, ADR-017b D2): one
+// revoke covers every access token minted in that session, including
+// the unbounded set produced by refresh rotation. No raw token,
+// device hint, IP or user-agent is stored or consulted. Values are
+// the token's own expiry so entries die with the lifetime they
+// cancel — the bound is structural, not timer-based. All methods are
 // safe for concurrent use.
 type Denylist struct {
 	mu      sync.Mutex
@@ -994,11 +1028,12 @@ func NewDenylist() *Denylist {
 	return &Denylist{entries: make(map[string]int64), now: time.Now}
 }
 
-// Revoke records the raw token as revoked until expiryUnix. Tokens
-// already past expiry are not stored (they are already dead);
-// entries whose lifetime passed are purged lazily on read.
-func (d *Denylist) Revoke(raw string, expiryUnix int64) {
-	if d == nil || raw == "" {
+// Revoke records the session id as revoked until expiryUnix. Sessions
+// already past expiry are not stored (they are already dead); entries
+// whose lifetime passed are purged lazily on read. The caller MUST
+// supply the validated `sid` claim — no token fingerprint fallback.
+func (d *Denylist) Revoke(sid string, expiryUnix int64) {
+	if d == nil || !validSessionSID(sid) {
 		return
 	}
 	now := d.now
@@ -1010,30 +1045,35 @@ func (d *Denylist) Revoke(raw string, expiryUnix int64) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.entries[TokenFingerprint(raw)] = expiryUnix
+	d.entries[TokenFingerprint(sid)] = expiryUnix
 }
 
-// IsRevoked reports whether the raw token is currently denied. It
-// purges the entry when its lifetime has passed (TTL bound), so a
-// revoked-then-expired token reads as not-revoked — correct, because
+// IsRevoked reports whether the session id is currently denied. An
+// unusable sid fails closed (denied) so a caller that skipped claim
+// validation cannot turn a missing sid into a bypass. It purges the
+// entry when its lifetime has passed (TTL bound), so a
+// revoked-then-expired session reads as not-revoked — correct, because
 // expiry already denies it.
-func (d *Denylist) IsRevoked(raw string) bool {
-	if d == nil || raw == "" {
-		return false
+func (d *Denylist) IsRevoked(sid string) bool {
+	if d == nil {
+		return true
+	}
+	if !validSessionSID(sid) {
+		return true
 	}
 	now := d.now
 	if now == nil {
 		now = time.Now
 	}
-	fp := TokenFingerprint(raw)
+	key := TokenFingerprint(sid)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	exp, ok := d.entries[fp]
+	exp, ok := d.entries[key]
 	if !ok {
 		return false
 	}
 	if now().Unix() >= exp {
-		delete(d.entries, fp)
+		delete(d.entries, key)
 		return false
 	}
 	return true
@@ -1051,9 +1091,9 @@ func (d *Denylist) Size() int {
 	cur := now().Unix()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for fp, exp := range d.entries {
+	for sid, exp := range d.entries {
 		if cur >= exp {
-			delete(d.entries, fp)
+			delete(d.entries, sid)
 		}
 	}
 	return len(d.entries)
