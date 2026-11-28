@@ -1,6 +1,6 @@
 # Observability stack — loki, tempo, mimir, grafana.
-# Applied by setup-local.sh when --observability is set.
-# Also applied by Tiltfile in fullstack mode.
+# Applied as part of shared infra (`infrastructure/kustomize/infra/kustomization.yaml`) via
+# `kubectl apply -k infrastructure/kustomize/overlays/infra`, and managed by Tilt in fullstack, infra-only and staging. Not applied separately.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 

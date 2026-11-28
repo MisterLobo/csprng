@@ -232,6 +232,24 @@ k8s_resource(
     resource_deps=['postgres'],
 )
 
+# Observability stack — loki -> tempo -> mimir -> grafana (TKT-413)
+k8s_resource(
+    workload='tempo',
+    port_forwards='4317',
+    resource_deps=['loki'],
+)
+
+k8s_resource(
+    workload='mimir',
+    resource_deps=['tempo'],
+)
+
+k8s_resource(
+    workload='grafana',
+    port_forwards='3030:3000',
+    resource_deps=['mimir'],
+)
+
 # =============================================================================
 # Runtime images — shared by fullstack and staging (TKT-386).
 # default_registry (above) rewrites each registry + '/csprng/...' ref to the
@@ -309,26 +327,6 @@ def runtime_images():
 # =============================================================================
 
 if mode == 'fullstack':
-    # Observability stack — loki -> tempo -> mimir -> grafana
-    k8s_yaml(kustomize('infrastructure/kustomize/infra/observability'))
-
-    k8s_resource(
-        workload='tempo',
-        port_forwards='4317',
-        resource_deps=['loki'],
-    )
-
-    k8s_resource(
-        workload='mimir',
-        resource_deps=['tempo'],
-    )
-
-    k8s_resource(
-        workload='grafana',
-        port_forwards='3030',
-        resource_deps=['mimir'],
-    )
-
     runtime_images()
 
     # Apply runtime app manifests from base/ (gateway, core, signal, ai, ops).

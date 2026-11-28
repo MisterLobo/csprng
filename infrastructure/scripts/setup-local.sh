@@ -1,7 +1,7 @@
 #!/bin/bash
 # setup-local.sh - Set up local k3d cluster for csprng development
 # Usage: sudo ./infrastructure/scripts/setup-local.sh [--infra-only] [--staging] [--recreate]
-#          [--observability] [--mtls] [-h|--help]
+#          [--observability (deprecated — always on)] [--mtls] [-h|--help]
 #   --infra-only   Native-dev mode: hand off to Tilt in `infra-only` mode
 #                  (infra in k8s, apps natively on the host reaching infra via
 #                  localhost port-forwards). Omitting means `fullstack` default.
@@ -10,7 +10,7 @@
 #                  local cluster. Mutually exclusive with --infra-only.
 #   --recreate     Delete the existing cluster first, then create it fresh.
 #                  Omitting --recreate reuses a healthy existing cluster.
-#   --observability Include loki/tempo/mimir/grafana (excluded by default).
+#   --observability Deprecated — loki/tempo/mimir/grafana are always on.
 #   --mtls         Enable mutual TLS: services verify each other's certificates.
 #                  Implies TLS (always enabled). Takes longer to start.
 #   -h, --help     Show help and exit.
@@ -58,7 +58,7 @@ STAGING="false"
 # --recreate restores the old delete-first behavior explicitly; default reuses
 # a healthy existing cluster.
 RECREATE="false"
-# --observability includes loki/tempo/mimir/grafana (excluded by default).
+# --observability is deprecated: loki/tempo/mimir/grafana are always on.
 OBSERVABILITY="false"
 # --mtls enables mutual TLS (each service verifies its peers' certificates).
 MTLS="false"
@@ -66,7 +66,7 @@ MTLS="false"
 print_usage() {
   cat <<'USAGE'
 Usage: sudo ./infrastructure/scripts/setup-local.sh [--infra-only] [--staging] [--recreate]
-         [--observability] [--mtls] [-h|--help]
+         [--observability (deprecated — always on)] [--mtls] [-h|--help]
 
 Set up local k3d cluster for csprng development, then hand off to Tilt.
 Dev always runs through Tilt: this script provisions the cluster + data-plane
@@ -86,8 +86,8 @@ Options:
       Delete the existing cluster (if any) and create it fresh.
       By default an existing healthy cluster is reused.
   --observability
-      Include loki/tempo/mimir/grafana (observability stack).
-      Excluded by default — add this flag to enable.
+      Deprecated — loki/tempo/mimir/grafana are always on.
+      Accepted for backward compatibility; no effect.
   --mtls
       Enable mutual TLS between services. Implies TLS.
       Each service presents a client cert to its peers.
@@ -97,7 +97,7 @@ Options:
 Examples:
   sudo ./infrastructure/scripts/setup-local.sh                           # fullstack (default)
   sudo ./infrastructure/scripts/setup-local.sh --infra-only              # native dev via Tilt
-  sudo ./infrastructure/scripts/setup-local.sh --infra-only --observability  # with observability
+  sudo ./infrastructure/scripts/setup-local.sh --infra-only --observability  # deprecated flag; stack is always on
   sudo ./infrastructure/scripts/setup-local.sh --staging                  # staging on the local cluster
   sudo ./infrastructure/scripts/setup-local.sh --mtls                     # mutual TLS
 USAGE
@@ -165,7 +165,7 @@ fi
 echo "=== csprng local cluster setup ==="
 echo "Cluster: $CLUSTER_NAME"
 echo "Registry: $REGISTRY_NAME"
-echo "Observability: $OBSERVABILITY"
+echo "Observability: always on (loki, tempo, mimir, grafana)"
 echo "mTLS: $MTLS"
 echo
 
@@ -296,12 +296,6 @@ else
   EXT_INIT_SQL="$(cd "$SCRIPT_DIR/../kustomize/infra/percona" && pwd)/ext-init.sql"
   kubectl exec -i -n csprng deploy/postgres -- env PGPASSWORD=csprng-dev psql -h localhost -U csprng -d csprng -v ON_ERROR_STOP=1 -f /dev/stdin < "$EXT_INIT_SQL"
   echo "Extensions (age/pgvector/pg_tde) re-asserted from $EXT_INIT_SQL."
-fi
-
-# Step 7: Observability stack (loki, tempo, mimir, grafana) — only if requested.
-if [ "$OBSERVABILITY" = "true" ]; then
-  echo "[7/9] Applying observability stack..."
-  kubectl apply -k infrastructure/kustomize/infra/observability --force
 fi
 
 # Step 8: OpenBao root-token handoff is MANUAL (TKT-072 manual delivery).
