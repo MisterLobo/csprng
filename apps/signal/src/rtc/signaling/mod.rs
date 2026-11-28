@@ -22,6 +22,7 @@
 //!   arrives via [`SignalingConfig`].
 
 pub mod auth;
+pub mod debug_cause;
 pub mod endpoint;
 pub mod ice;
 pub mod jetstream_lifecycle;

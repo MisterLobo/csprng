@@ -22,19 +22,35 @@ use rustls::crypto::CryptoProvider;
 use tracing::info;
 
 use signal::app::App;
+use signal::rtc::signaling::debug_cause::{
+    debug_fatal_reason, debug_filter_directive, install_startup_debug_enabled, signal_debug_enabled,
+};
 
 #[tokio::main]
 async fn main() -> loco_rs::Result<()> {
     dotenv().ok();
 
-    info!("Starting csprng-signal with cli::main::<App>().await");
+    // TKT-412: the only reads of the diagnostic switch live at this
+    // composition root, never under `apps/signal/src/rtc/**`.
+    let debug_flag = env::var("DEBUG").as_deref() == Ok("1");
+    let debug_enabled = signal_debug_enabled(debug_flag);
+    let is_production = env::var("LOCO_ENV").as_deref() == Ok("production");
 
-    let log_filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .or_else(|_| tracing_subscriber::EnvFilter::try_new("debug"))
-        .unwrap();
+    // Fail closed before any subscriber, listener, relay or consumer starts:
+    // a refused boot cannot leave a partially started service behind.
+    if let Some(reason) = debug_fatal_reason(debug_enabled, is_production) {
+        eprintln!("{reason}");
+        std::process::exit(1);
+    }
+    install_startup_debug_enabled(debug_enabled);
+
+    let filter = debug_filter_directive(debug_enabled, env::var("RUST_LOG").ok().as_deref());
+    let log_filter = tracing_subscriber::EnvFilter::try_new(&filter).unwrap();
 
     let is_json = env::var("LOG_FORMAT").as_deref() == Ok("json");
 
+    // One subscriber configuration, installed in BOTH modes. `LOG_FORMAT`
+    // changes the format only; console mode must still get a subscriber.
     if is_json {
         tracing_subscriber::fmt()
             .with_env_filter(log_filter)
@@ -43,9 +59,21 @@ async fn main() -> loco_rs::Result<()> {
             .with_line_number(true)
             .json()
             .init();
+    } else {
+        tracing_subscriber::fmt()
+            .with_env_filter(log_filter)
+            .with_target(true)
+            .with_file(true)
+            .with_line_number(true)
+            .init();
     }
 
-    tracing::info!("tracing subscriber initialized (OTLP + console)");
+    let mode = match is_json {
+        true => "json",
+        false => "console",
+    };
+    info!("Starting csprng-signal with cli::main::<App>().await");
+    tracing::info!("tracing subscriber initialized ({mode} mode)");
 
     CryptoProvider::install_default(rustls::crypto::ring::default_provider()).unwrap();
 
