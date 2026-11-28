@@ -254,6 +254,9 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 		// part of the model≡SQL compare. BA-AC18c asserts this pair's CHECK
 		// vocabulary in a dedicated fixture instead.
 		"000061_tenant_status_lifecycle_widening.up.sql",
+		// TKT-416b: the durable auth_sessions carrier must be covered by
+		// this model≡SQL gate; omitting it hides its model drift.
+		"000070_auth_sessions.up.sql",
 	} {
 		contents, err := os.ReadFile(filepath.Join(migrationsDir, name))
 		if err != nil {
