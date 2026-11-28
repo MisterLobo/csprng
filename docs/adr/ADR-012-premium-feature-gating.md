@@ -290,3 +290,25 @@ The rubric (`docs/adr/README.md` → *The review rubric and the round cap*) grad
 - `docs/tickets/TKT-247-recording-appeal-break-glass.md` — the appeal mechanism invariant: **appeal access is never gated by entitlement**; recorded as binding on this ADR (Context pin 14; Enforcement surfaces).
 - `docs/adr/ADR-041` `D12` + `docs/tickets/TKT-316h-saas-connect-subscriptions.md` — the SaaS Connect lane this ADR's acceptance unblocks; nothing here widens ADR-041's `patchTenant(slug, { plan })` surface.
 - `docs/adr/README.md` — the review rubric and the `architecture`-tag routing (`:9-10`); the reason this ADR carries no `architecture` tag.
+
+## Amendment 2026-11-29 — review record, rubric and precision notes (by addition)
+
+`Status` stays `accepted`; no agent sets or unsets it, and no landed byte above is edited. Reviewers owed by the tags: `security` + `backend-lead`, both full re-reads of the new material.
+
+| Date | Reviewer | Verdict | Items raised / disposition |
+| ---- | -------- | ------- | -------------------------- |
+| 2026-11-29 | `security` | ACCEPT — security half, grade A− (house floor B−) | STALE ×2, DESIGN ×0, REACH ×0, EXPRESS ×0, PROPAGATE ×0, MECHANIC ×0 — Round 1 of max 10, read at HEAD `d69c561fc` (additive-only: ADR-012 7+/0−, ADR-012a 10+/0−). Per-criterion: A Context A− · B Goal A · C Substance A · D Alternatives A · E Deferred A · F Exposure A; half = A−. Fail-closed interim verified at `:117,:119,:171,:324`; mask-only tuple and D6 refusal carrier at `:83,:91,:119`; D8 keyset coverage at `:119`, `ADR-012a:322`; crypto untiered at `ADR-022e:254`; statuses unchanged (`ADR-012:3`, `ADR-012a:5`). Two NON-BLOCKING STALE notes folded below; zero blocking findings. |
+| 2026-11-29 | `backend-lead` | ACCEPT — buildability half, grade A− (house floor B−) | MECHANIC ×2 — Round 1 of max 10. Per-criterion: A Context A− · B Goal A− · C Substance A− · D Alternatives A · E Deferred A · F Exposure A−; half = A−. Named seam implementable as an **obligation** (no middleware/catalog/lock claimed at HEAD: `ADR-012:57`, `ADR-012a:51`); D8/D6 correctly framed as build duties; D-23 owner + trigger at `:234`; TKT-356 `open` at `:7`. Two NON-BLOCKING MECHANIC notes folded below; zero blocking findings. |
+
+**Non-blocking precision notes (added by addition):** (1) re-label the anchor at `ADR-012a:324` — "Context pin 11" should read "HEAD-state bullet `ADR-012a:51`" (ADR-012a's numbered Context pins end at 10, `:44`); the claim itself is correct. (2) Carrier A's "fourteen rows" (`ADR-012a:129`) was true on 2026-11-13; after this amendment D7.1 has fifteen rows (`ADR-012:103-117`) and the Go-first seed must insert all fifteen including `durable_whiteboard` — the D8/D11 lock REJECTS a 14-key seed against a 15-key `EntitlementKeyset`; "fourteen" stands as the dated pre-amendment count. (3) `TKT-356` is `open` at `docs/tickets/TKT-356-plan-registry-subscription-mechanics.md:7`; "TKT-356 build dispatch" means the D-22 / D-6 build dispatch unblocked by that ticket. (4) namespace of the prerequisites: `ADR-012a` D-6 (registry carriers + seeds), `ADR-012` D-9 (`PlanCatalogLock` test, `ADR-012:220`), `ADR-012` D-22 (composite middleware).
+
+| Criterion | Grade | Finding that sets it |
+| --------- | ----- | -------------------- |
+| **A — Context** | **A−** (security) · **A−** (buildability) | Every load-bearing tree-state reason cites a resolving line (`ADR-012:57,73-75,83,91,117-119,140,142-144,222,234`; `ADR-012a:51,70-77,127-150,233,237`; `ADR-022e:254`; `TKT-356:7`); two stale anchors carried as non-blocking notes. |
+| **B — Goal** | **A** (security) · **A−** (buildability) | One platform `flag` key for persistence + export; refuse-flag/refuse-write invariant; interim refusal for every plan until both prerequisites land. |
+| **C — Substance** | **A** (security) · **A−** (buildability) | Seam, refusal, audit, mask, keyset/lock all expressible as obligations over named carriers; no present-at-HEAD claim. |
+| **D — Alternatives** | **A** (all) | Standalone ADR, ad-hoc web/Signal check, paid-only crypto, silent persistence, two keys — each argued at `ADR-012:277` / `ADR-012a:316`. |
+| **E — Deferred** | **A** (all) | D-23 carries product + backend-dev owners, blocks and the two-part trigger. |
+| **F — Exposure** | **A** (security) · **A−** (buildability) | "Never silently grant persistence, never warn-then-allow, never cached grant"; audit on refuse; lock REJECT on mismatch; crypto untiered. |
+
+**Halves and overall grade:** `security` — **A−**; `backend-lead` — **A−**. **Overall: A−**, clearing the `B−` floor. No status change, no build permission, no ticket cut.

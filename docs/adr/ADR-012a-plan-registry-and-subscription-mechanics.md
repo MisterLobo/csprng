@@ -323,3 +323,23 @@ Append one row per review round. `Status: reviewed` requires an ACCEPT row here;
 - **Seam and refusal:** the platform API seam's plan-check middleware (ADR-012 D2) at the booking/session durable-flag confirmation; refusal is the ADR-012 D3/D7.3 fail-closed class (`refuse the flag + refuse artifact write`, never warn-then-allow, never a cached grant), audited on the D6 carrier with the D4 mask-only tuple `(tenant_id, feature, verdict)`. Signal's teardown writer honours only a confirmed grant (`ADR-022e` D10); no plan check is added in the web app or Signal itself.
 - **Prerequisites, both required before any durable board:** (1) the **`TKT-356` / ADR-012 D-22 entitlement-enforcement build** lands (D-6 registry carriers + seeds, D-9 lock test, D-22 composite middleware, audit and refuse-path suite) — **entitlement enforcement is not built anywhere today** (Context pin 11, `ADR-012a:51`; ADR-012 Context pin 13, `ADR-012:57`; `TKT-356` is `open`); and (2) a **user ruling naming which existing closed-enum plan value carries the key** (product's inclusion matrix — ADR-012 D7.4; this amendment's Deferred D-3/D-7 — never invented here). Until both land, the ADR-012 D7.1 interim rule binds: **no durable board for anyone; room-lifetime-only**. Crypto for shared strokes is not plan-gated (`ADR-022e` D10).
 - **Status unchanged:** ADR-012 and ADR-012a remain `accepted`; this note adds neither acceptance nor build permission, cuts no ticket and changes no index row. Reviewers owed for this addition: `security` + `backend-lead` (ADR-012's named halves); verdicts are appended by addition below once returned.
+
+### D14 review record, rubric and precision notes (added by addition)
+
+| Date | Reviewer | Verdict | Items raised / disposition |
+| ---- | -------- | ------- | -------------------------- |
+| 2026-11-29 | `security` | ACCEPT — security half, grade A− (house floor B−) | STALE ×2 — Round 1 of max 10, additively-only diff verified (10+/0− in this file). Per-criterion: A Context A− · B Goal A · C Substance A · D Alternatives A · E Deferred A · F Exposure A; half = A−. Carrier `public.entitlement_catalog` (D10), `platform_keyset`/`EntitlementKeyset`/symmetric-difference REJECT (D11), and both prerequisites (TKT-356 build + user plan-value ruling) resolve; no new plan value; statuses unchanged. Two NON-BLOCKING STALE notes folded below. |
+| 2026-11-29 | `backend-lead` | ACCEPT — buildability half, grade A− (house floor B−) | MECHANIC ×2 — Round 1 of max 10. Per-criterion: A Context A− · B Goal A− · C Substance A− · D Alternatives A · E Deferred A · F Exposure A−; half = A−. Seam implementable as an obligation; D8/D6 obligations not present-facts; D-23 owner + trigger at ADR-012:234; TKT-356 open verified at `TKT-356:7`. Two NON-BLOCKING MECHANIC notes folded below. |
+
+**Precision notes (added by addition):** (1) the "Context pin 11" anchor in D14 is the unnumbered HEAD-state bullet `ADR-012a:51` (numbered pins end at 10, `:44`); the claim is correct. (2) Carrier A currently documents "fourteen rows" at `:129` — the pre-amendment count; D7.1 now has fifteen (`ADR-012:103-117`) and the migration seed must carry all fifteen or the D11 lock REJECTS. (3) `TKT-356` is open at `docs/tickets/TKT-356-plan-registry-subscription-mechanics.md:7`; "TKT-356 build dispatch" means the `ADR-012a` D-6 / `ADR-012` D-22 build dispatch unblocked by it. (4) prerequisite namespace: `ADR-012a` D-6 registry carriers + seeds, `ADR-012` D-9 lock test (`:220`), `ADR-012` D-22 composite middleware.
+
+| Criterion | Grade | Finding that sets it |
+| --------- | ----- | -------------------- |
+| **A — Context** | **A−** (all) | D10/D11/D12/D14 anchors resolve; TKT-356 open at `:7`; two stale anchors carried above. |
+| **B — Goal** | **A** (security) · **A−** (buildability) | Carrier home, keyset coverage and both prerequisites pinned; interim refusal binds until then. |
+| **C — Substance** | **A** (security) · **A−** (buildability) | Keyset/lock and refusal obligations expressible; no HEAD seam claimed. |
+| **D — Alternatives** | **A** (all) | New standalone ADR, new plan value, ad-hoc check, silent persistence — each argued. |
+| **E — Deferred** | **A** (all) | D-3/D-7/D-23 owners and triggers unchanged; interim owned. |
+| **F — Exposure** | **A** (security) · **A−** (buildability) | No grant before enforcement; lock REJECT; mask-only payload; no status/build permission. |
+
+**Halves and overall grade:** `security` — **A−**; `backend-lead` — **A−**. **Overall: A−**, above the `B−` floor. No status change, no ticket cut.
