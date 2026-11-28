@@ -369,6 +369,198 @@ This evidence pass does **not** change `Status` (still `open`) and does **not** 
 
 **Disclosures:** `apps/signal/Cargo.toml` carries a **foreign** mediasoup `=0.28.1` → `=0.33.1` bump that is untouched and unstaged here and makes the landed whole-file AC11 bar RED; ADR-022 carries a **foreign** edit that makes the landed AC10 bar RED; the superseded AC10/AC12/landed AC2/AC11 bars are retained byte-identically and not claimed green; no live venue, service, credential, or port-forward was used — all proof is hermetic.
 
+### Testing-gate verification (2026-11-28, by addition; implementer evidence above retained byte-identically)
+
+Verifier `backend-testing`; verdict HEAD `490e132ea1707d1f7805b492ca96b7745f48f6e9`. This gate changes no code, stages no foreign path, files no code-review grade, and leaves `Status: open` and all 16 ticked AC boxes untouched.
+
+**Verification rows (each executed verbatim at the verdict HEAD; exit as observed):**
+
+| Row | Evidence run verbatim | Observed outcome | Exit |
+| --- | --- | --- | --- |
+| T1 | `cargo test -p signal --test rtc_signal_debug_logging -- --nocapture` | `running 8 tests` → `8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`; all eight markers present | 0 |
+| T2 | eight named fixtures individually via the ticket's AC shell form (capture before grep) | each `running 1 test`, `1 passed; 0 failed`, one marker, `OK` | 0 (×8) |
+| T3 | `cargo test -p signal --lib` | `running 71 tests` → `71 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out` | 0 |
+| T4 | coverage tooling probe (informational) | `cargo-llvm-cov` and `cargo-tarpaulin` not installed; `cargo llvm-cov` → `no such command`; no coverage figure asserted | n/a |
+| T5 | AC2 operative guard / AC13 if-else guard | `OK` | 0 |
+| T6 | AC14 exact signature needle | `OK` | 0 |
+| T7 | AC11 scoped no-new-dependency guard | `OK` | 0 |
+| T8 | AC15 toolchain (`cargo fmt --check -p signal && cargo check -p signal --tests`) | `Finished dev profile [unoptimized + debuginfo] target(s) in 0.41s`, `OK` | 0 |
+| T9 | AC16 doc gate (`node scripts/gate-doc-integrity.mjs --quiet \| grep -Fq -- 'REGRESSION=0'`) | `OK` | 0 |
+| T10 | AC10 landed bar — **DISCLOSURE ONLY, NOT a tick basis** | exit 1 (RED) solely from the foreign ADR-022 edit | 1 (expected) |
+| T11 | AC10 replacement evidence (supersession tick basis) | five core security paths diff exit 0; `grep -cF` → 9 `error: e.to_string()` sites (807/820/832/841/917/928/947/972/1138) | 0 |
+| T12 | AC11 landed whole-file byte bar — **DISCLOSURE ONLY, NOT the operative tick** | exit 1 (RED) solely from the foreign mediasoup bump | 1 (expected) |
+| T13 | scoped `cargo clippy -p signal --all-targets` (disclosure) | exit 0 with exactly the two recorded pre-existing foreign findings | 0 |
+| T14 | AC7/AC8 independent confirmation over captured output | `PROD_DEBUG_FATAL=1`, `NO_SECRETS_IN_RAW=1`; six sentinel classes each 0 hits | 0 |
+| T15 | `node scripts/gate-doc-integrity.mjs --quiet` | `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1`, `VERDICT: PASS` | 0 |
+| T16 | `node scripts/gate-done-ac-ticked.mjs` | `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=59`, `VERDICT: PASS` | 0 |
+| T17 | `node scripts/gate-audit-placeholder.mjs` | `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=43`, `VERDICT: PASS` | 0 |
+| T18 | `node scripts/gate-ticket-uniqueness.mjs` | `PASS — 703 ticket files, 403 unique numeric IDs, 0 duplicates`, `VERDICT: PASS` | 0 |
+| T19 | `node scripts/gate-ticket-index-order.mjs --quiet` | `TOTALS SCANNED=703 SKIPPED=62 VIOLATIONS=0`, `VERDICT: PASS` | 0 |
+
+**T1 — aggregate suite, verbatim output:**
+
+```
+Finished `test` profile [unoptimized + debuginfo] target(s) in 0.57s
+     Running tests/rtc_signal_debug_logging.rs (<repo>/target/debug/deps/rtc_signal_debug_logging-4e8836ac95cb83d0)
+
+running 8 tests
+CONSOLE_SUB_FILE_LINE_TARGET=1
+DEBUG_OFF_NO_RAW_OR_STACK=1
+PROD_DEBUG_FATAL=1
+RUST_LOG_OVERRIDE_AND_FILTER=1
+test console_subscriber_installs_with_file_line_target ... ok
+test debug_off_emits_no_raw_or_stack ... ok
+test production_debug_fatal_is_fail_closed ... ok
+test rust_log_override_and_trace_directive ... ok
+RAW_CAUSE_CREATE_FAILED=1
+test debug_enabled_logs_raw_create_failed ... ok
+RAW_CAUSE_EMPTY_SECRET=1
+test debug_enabled_logs_raw_empty_secret ... ok
+STACK_FIELD_HAS_CALL_SITE=1
+test stack_field_is_nonempty_with_call_site ... ok
+NO_SECRETS_IN_RAW=1
+test captured_debug_has_no_ticket_secret_or_pii ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+EXIT=0
+```
+
+All eight markers observed: `CONSOLE_SUB_FILE_LINE_TARGET=1`, `RAW_CAUSE_EMPTY_SECRET=1`, `RAW_CAUSE_CREATE_FAILED=1`, `STACK_FIELD_HAS_CALL_SITE=1`, `DEBUG_OFF_NO_RAW_OR_STACK=1`, `PROD_DEBUG_FATAL=1`, `NO_SECRETS_IN_RAW=1`, `RUST_LOG_OVERRIDE_AND_FILTER=1`.
+
+**T2 — each named test individually, verbatim AC shell form** (`out=$(cd apps/signal && cargo test -p signal --test rtc_signal_debug_logging <case> -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }` then `printf '%s\n' "$out" | grep -Fq -- '<MARKER>' && echo OK`), each argument below substituted for `<case>` / `<MARKER>`:
+
+| AC | Case | Marker line (verbatim) | Fixture result line (verbatim) | Bar result |
+| --- | --- | --- | --- | --- |
+| AC1 | `console_subscriber_installs_with_file_line_target` | `CONSOLE_SUB_FILE_LINE_TARGET=1` | `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s` | `OK`, exit 0 |
+| AC3 | `debug_enabled_logs_raw_empty_secret` | `RAW_CAUSE_EMPTY_SECRET=1` | `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.40s` | `OK`, exit 0 |
+| AC4 | `debug_enabled_logs_raw_create_failed` | `RAW_CAUSE_CREATE_FAILED=1` | `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.40s` | `OK`, exit 0 |
+| AC5 | `stack_field_is_nonempty_with_call_site` | `STACK_FIELD_HAS_CALL_SITE=1` | `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.40s` | `OK`, exit 0 |
+| AC6 | `debug_off_emits_no_raw_or_stack` | `DEBUG_OFF_NO_RAW_OR_STACK=1` | `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s` | `OK`, exit 0 |
+| AC7 | `production_debug_fatal_is_fail_closed` | `PROD_DEBUG_FATAL=1` | `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s` | `OK`, exit 0 |
+| AC8 | `captured_debug_has_no_ticket_secret_or_pii` | `NO_SECRETS_IN_RAW=1` | `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.40s` | `OK`, exit 0 |
+| AC9 | `rust_log_override_and_trace_directive` | `RUST_LOG_OVERRIDE_AND_FILTER=1` | `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s` | `OK`, exit 0 |
+
+**T3 — full scoped lib suite, verbatim summary lines:**
+
+```
+     Running unittests src/lib.rs (<repo>/target/debug/deps/signal-1e1ccd9d2850b685)
+
+running 71 tests
+...
+test result: ok. 71 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.83s
+
+EXIT=0
+```
+
+**T5/T6/T7/T8/T9 — operative AC bars, verbatim results:**
+
+```
+===== AC2 operative guard / AC13 — VERBATIM =====
+OK
+EXIT=0
+===== AC14 signature needle — VERBATIM =====
+OK
+EXIT=0
+===== AC11 scoped operative guard — VERBATIM =====
+OK
+EXIT=0
+===== AC15 toolchain — VERBATIM =====
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.41s
+OK
+EXIT=0
+===== AC16 doc gate — VERBATIM =====
+OK
+EXIT=0
+```
+
+**T10/T12 — superseded landed bars, disclosure only (never a tick basis):**
+
+```
+===== AC10 LANDED BAR — DISCLOSURE ONLY (NOT a tick basis) =====
+diff --git a/docs/adr/ADR-022-webrtc-sfu-signaling.md b/docs/adr/ADR-022-webrtc-sfu-signaling.md
+@@ -263,6 +263,8 @@ The following stack is pinned for the RTC plane. License cells are primary-sourc
+ ### D6 — Control plane: Temporal drives lifecycle via gRPC
+ 
++**Status (2026-10-14):** Superseded by [ADR-022a](./ADR-022a-rtc-control-plane.md) D1/D3. Room lifecycle moved to socket.io signaling in-process; the `Rtc` gRPC contract removed from MVP scope. Temporal for durable RTC sessions is **deferred, not rejected** — the 2026-10-14 session ruling records lifecycle YES but NOT in MVP (no caller exists); re-entry needs a real caller. See [ADR-022a Context](./ADR-022a-rtc-control-plane.md#context) for the full deferral record.
++
+ **Decision:** The Temporal session-lifecycle workflow (`temporal-workflows.md` §1.6) drives room creation and destruction via the `Rtc` gRPC service (`proto/csprng/rtc/v1/rtc.proto`). The SFU exposes `CreateRoom`, `DestroyRoom`, `RoomStatus`, and `HealthCheck` RPCs. Temporal is the orchestrator; the SFU is the executor.
+EXIT=1
+===== AC11 LANDED WHOLE-FILE BAR — DISCLOSURE ONLY (NOT the operative tick) =====
+diff --git a/apps/signal/Cargo.toml b/apps/signal/Cargo.toml
+@@ -70,7 +70,7 @@ tower-resilience = { version = "0.13", features = [
+-mediasoup = "=0.28.1"
++mediasoup = "=0.33.1"
+EXIT=1
+```
+
+Both REDs are foreign edits, untouched and unstaged by this gate. AC12's landed compound bar is likewise **not** re-run as a tick basis: its supersession ledger stands (close-only `-lead grade A` audit row is an L8 CLOSE gate, not a promotion bar), and its promotion halves are AC15 and AC16, both green above.
+
+**T11 — AC10 replacement evidence (verbatim):**
+
+```
+core_paths_diff_EXIT=0
+grep -nF -- 'error: e.to_string()' apps/signal/src/rtc/signaling/endpoint.rs:
+807:                error: e.to_string(),
+820:                error: e.to_string(),
+832:                error: e.to_string(),
+841:                error: e.to_string(),
+917:                        error: e.to_string(),
+928:                    error: e.to_string(),
+947:                    error: e.to_string(),
+972:                error: e.to_string(),
+1138:                error: e.to_string(),
+grep -cF => 9
+```
+
+**T13 — scoped clippy, verbatim warning text (exit 0):**
+
+```
+warning: using `contains()` instead of `iter().any()` is more efficient
+   --> apps/signal/src/rtc/signaling/auth.rs:167:13
+    = note: `#[warn(clippy::manual_contains)]` on by default
+warning: `signal` (lib) generated 1 warning (run `cargo clippy --fix --lib -p signal` to apply 1 suggestion)
+warning: doc list item without indentation
+   --> apps/signal/tests/rtc_presence_bridge.rs:312:5
+    = note: `#[warn(clippy::doc_lazy_continuation)]` on by default
+warning: doc list item without indentation
+   --> apps/signal/tests/rtc_presence_bridge.rs:313:5
+warning: `signal` (test "rtc_presence_bridge") generated 2 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.67s
+EXIT=0
+```
+
+Exactly the two recorded pre-existing foreign findings; carried forward, not repaired by this gate.
+
+**T14 — AC7/AC8 independent confirmation, verbatim:**
+
+```
+AC7_MARKER=OK
+AC8_MARKER=OK
+--- sentinel grep over AC8 captured output (expect no hits) ---
+JOIN_TICKET_SENTINEL_DO_NOT_LOG => 0
+BEARER_SENTINEL_DO_NOT_LOG => 0
+JWT_CLAIM_SENTINEL_DO_NOT_LOG => 0
+TENANT_SECRET_SENTINEL_DO_NOT_LOG => 0
+TURN_SECRET_SENTINEL_DO_NOT_LOG => 0
+COOKIE_SENTINEL_DO_NOT_LOG => 0
+```
+
+Fixture source confirms the assertions behind those markers: `rtc_signal_debug_logging.rs:254-260` asserts `signal_debug_enabled(true)`, `!signal_debug_enabled(false)`, non-empty `debug_fatal_reason(true, true)`, and `None` for the other three combinations; `:266-329` asserts the six sentinels absent from both the capture text and every captured field value, plus `PeerNotInRoom` rendered `peer_not_in_room: <redacted>/<redacted>`. So prod+DEBUG is fail closed and no secret/PII appears in any captured raw log.
+
+**T15–T19 — gates, verbatim summary:**
+
+```
+gate-doc-integrity --quiet : TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=308  PLACEHOLDER=1  UNDATED=1
+                             VERDICT: PASS — no REGRESSION-class finding. ... EXIT=0
+gate-done-ac-ticked        : TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=59 / VERDICT: PASS / EXIT=0
+gate-audit-placeholder     : TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=43 / VERDICT: PASS / EXIT=0
+gate-ticket-uniqueness     : PASS — 703 ticket files, 403 unique numeric IDs, 0 duplicates / VERDICT: PASS / EXIT=0
+gate-ticket-index-order    : TOTALS SCANNED=703 SKIPPED=62 VIOLATIONS=0 / VERDICT: PASS / EXIT=0
+```
+
+**Disclosures (nothing repaired):** foreign `apps/signal/src/rtc/signaling/auth.rs:167` and `apps/signal/tests/rtc_presence_bridge.rs:312-313` clippy findings; foreign `docs/adr/ADR-022-webrtc-sfu-signaling.md` edit making the landed AC10 bar RED; foreign `apps/signal/Cargo.toml` mediasoup bump making the landed AC11 whole-file bar RED; three gate scripts (`gate-done-ac-ticked.mjs`, `gate-audit-placeholder.mjs`, `gate-ticket-uniqueness.mjs`) are themselves foreign-modified in the working tree and were executed as-found; the two pasted `Running …` lines redact the machine-specific repo prefix to `<repo>` to satisfy the read-only `gate-path-leak.mjs` (all other captured bytes are verbatim); no live venue, service, credential, or port-forward was used — all proof is hermetic.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -379,6 +571,7 @@ This evidence pass does **not** change `Status` (still `open`) and does **not** 
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA cited, Status → done> |
 | 2026-11-28 | backend-dev | Implementation — Signal DEBUG raw-cause tier | Implementer evidence in `## Verification`; commits `6ed11020c`, `5efb46cf8`, `0ea8c30f6` (all `Refs: TKT-412`); 16/16 operative ACs ticked, 8/8 fixtures and 71/0 lib green, toolchain and doc gate clean. No grade — implementer row, not an independent `-lead` code review; Status remains `open`. |
+| 2026-11-28 | backend-testing | Testing gate — Rust suites and all 16 AC bars | PASS — 8/8 integration fixtures with all eight markers, 71/0 lib, 16/16 operative AC bars green (AC2/AC13 guard, AC14 needle, AC11 scoped guard, AC15 toolchain, AC16 doc gate); doc-integrity, done-ac-ticked, audit-placeholder, uniqueness and index-order all REGRESSION=0 / PASS. AC10/AC12 ticked by supersession; landed bars re-run only as disclosures (RED from foreign ADR-022 edit and foreign mediasoup bump), never as tick basis; two foreign clippy findings disclosed, not repaired; no live venue. No review grade filed — testing lane, not the independent lead review; Status remains `open`. |
 
 **Fix-pass pin (2026-11-28, by addition; landed rows unchanged).** The code-review row's owner token is a concrete `-lead` role — for this ticket `backend-lead` — never the literal `<team lead>` placeholder. That row is a **CLOSE** gate enforced by `scripts/gate-doc-integrity.mjs` check `L8` for tickets created on/after 2026-10-26; it does not exist as a graded row at `draft` and is NOT a promotion bar. AC12's embedded audit-row bar is superseded for promotion by AC15 and AC16. The `<team lead>` and `<short SHA>` cells above are close-time placeholders, not promotion bars.
 
