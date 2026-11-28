@@ -24,7 +24,7 @@ Running [`infrastructure/scripts/setup-local.sh`](../../infrastructure/scripts/s
 - **R5 — No component drift.** No file under `infrastructure/kustomize/infra/observability/` is edited except the two header comment lines in its `kustomization.yaml` (R9). Versions, dashboards, admin secret generator, resources and labels stay byte-identical. [ADR-006](../../docs/adr/ADR-006-observability-stack.md)'s component choice and [TKT-015](../tickets/TKT-015-waiver-agpl-observability.md)'s waiver are untouched. Supersedes: none.
 - **R6 — No new substrate.** No schema, Bun model, migration, `.proto`, new environment variable, new credential, new PVC or new dependency. `infrastructure/kustomize/data/` is unchanged. Supersedes: none.
 - **R7 — Hermetic proof only.** Verification is text/render/gate based. No agent runs `tilt up`, `kubectl apply`, `setup-local.sh` or any service; live proof is the user's run. Supersedes: none.
-- **R8 — Gates and review.** Doc-integrity gate exits `0` with `REGRESSION=0`; a non-author devops-lead files in `## Audit` one code-review row of shape `| <YYYY-MM-DD> | devops-lead | Code review — grade A | <per-criterion findings> |` with at least seven `**<criterion letter> —` findings, grade `A`/`A+`. Supersedes: none.
+- **R8 — Gates and review.** Doc-integrity gate exits `0` with `REGRESSION=0`; a non-author devops-lead files in `## Audit` one code-review row of shape `| <YYYY-MM-DD> | devops-lead | Code review — grade A | <per-criterion findings> |` with at least seven `**<criterion letter> —` findings, grade `A`/`A+`. The placeholder in `## Audit` is replaced at close; the bar forbids placeholder tokens in the filed row. Supersedes: none.
 - **R9 — Truthful stale carriers.** The two header comments in `infrastructure/kustomize/infra/observability/kustomization.yaml`, all five setup-local flag carriers, and the two [`docs/architecture/ports.md`](../../docs/architecture/ports.md) note cells are updated to the always-on, both-modes reality. `scripts/check-ports.sh`'s `--observability` gate is a named follow-up with owner and trigger, not silently left false. Supersedes: none.
 
 ## Background / context
@@ -66,7 +66,7 @@ Running [`infrastructure/scripts/setup-local.sh`](../../infrastructure/scripts/s
   - No step renumbering; `[6b/9]`, `[8/9]`, `[9/9]` echoes stay byte-identical.
 - `infrastructure/kustomize/infra/observability/kustomization.yaml`: replace only the header comments at lines 2–3 with "Applied as part of shared infra (`infrastructure/kustomize/infra/kustomization.yaml`) via `kubectl apply -k infrastructure/kustomize/overlays/infra`, and managed by Tilt in fullstack, infra-only and staging. Not applied separately."
 - `docs/architecture/ports.md`: change the `3030` note from "fullstack only / Observability not in infra overlay" to "Tilt fwd in fullstack and infra-only / included in shared infra"; change the `4317` note from "Tilt fwd fullstack only" to "Tilt fwd in fullstack and infra-only". The `4318` row's "Tilt fwd fullstack only" is **not** in scope and must remain untouched.
-- `## Audit`: devops-lead files one row `| <YYYY-MM-DD> | devops-lead | Code review — grade A | <per-criterion findings> |` plus at least seven `**<A-G> —` finding lines; this shape is the AC9 bar.
+- `## Audit`: devops-lead files one row `| <YYYY-MM-DD> | devops-lead | Code review — grade A | <per-criterion findings> |` plus at least seven `**<A-G> —` finding lines; this shape is the AC9 bar. The current placeholder is replaced, not grepped as evidence.
 - Documentation: this ticket's `## Verification` records the exact commands run; no other architecture doc is edited.
 
 ## Prerequisites
@@ -92,18 +92,59 @@ Running [`infrastructure/scripts/setup-local.sh`](../../infrastructure/scripts/s
 | 2026-11-28 | Shared Tilt `k8s_resource` declarations, not per-mode copies. | One declaration keeps port-forwards and dependency order identical across modes. | Duplicating the block per mode (rejected: two sources of truth). |
 | 2026-11-28 | Pre-flight pass-1 fold: delete the standalone Tilt `k8s_yaml` rather than move it, make all AC bars mechanical, and correct the Goal/R2 contradiction. | Both pre-flight lanes returned HOLD (technical C+, composition C−): the draft said "move" while AC2 demanded deletion, used an impossible line anchor, and had six defective bars. Workloads arrive via the shared overlay load, so a standalone load is not needed. | Moving the `k8s_yaml` into the shared section (rejected: duplicate resources after R1); keeping per-mode copies (rejected: drift). |
 | 2026-11-28 | Pre-flight pass-2 fold: anchor AC2/AC3 on the unique `if mode == 'fullstack':`, scope AC6 to this ticket's `Refs:` commits, scope AC10 to the pinned `ports.md` rows, and pin the audit-row shape. | Both lanes returned HOLD C+: the first-staging anchor contradicted the shared-resource placement; `2ddf13fd..HEAD` sweeps other lanes' commits; AC10's global negation hit the unrelated 4318 row; AC3 had a literal ellipsis and AC9 self-referenced the whole file. The fullstack branch appears once, so it is a stable anchor. | Keeping the first-staging anchor (rejected: it precedes the overlay load); `HEAD~1`/full-range diffs (rejected: non-deterministic in a shared tree); global `ports.md` negation (rejected: false red). |
+| 2026-11-28 | Pre-flight pass-3 fold: replace AC6's variable expansion with a shell-portable `while IFS= read -r` pipeline, fail loudly on off-scope paths, tighten AC9 against its placeholder, fence the AC2/AC3 heredocs, and link the two bare references. | Both lanes returned HOLD C+: `for c in $commits` does not word-split in zsh, so `git diff-tree` died and `\|\| true` printed a vacuous `OK`; AC9's `grade A` grep was satisfied by its own placeholder. A bar that cannot fail is not a bar. | Keeping `\|\| true` (rejected: fail-open); `for` over an unquoted variable (rejected: shell-dependent); whole-file AC9 greps (rejected: self-referential). |
 
 ## Acceptance criteria
 
 - [ ] **AC1 — Shared and staging overlays render all four workloads. (R1)** Pass bar: `kubectl kustomize infrastructure/kustomize/overlays/infra > tmp/tkt413-infra.yaml && for w in loki tempo mimir grafana; do grep -qxF "  name: $w" tmp/tkt413-infra.yaml || exit 1; done && kubectl kustomize infrastructure/kustomize/overlays/staging > tmp/tkt413-staging.yaml && for w in loki tempo mimir grafana; do grep -qxF "  name: $w" tmp/tkt413-staging.yaml || exit 1; done; echo OK` → exit `0`, output `OK`. Text-only fallback if `kubectl` is absent: `grep -Fq '  - observability/' infrastructure/kustomize/infra/kustomization.yaml && ! grep -Rqs 'infra/observability' infrastructure/kustomize/overlays/*/kustomization.yaml && echo OK`.
-- [ ] **AC2 — No standalone Tilt load; declarations shared. (R2)** Pass bar: `test "$(grep -c "k8s_yaml(kustomize('infrastructure/kustomize/infra/observability'))" Tiltfile)" -eq 0 && python3 - <<'PY'` with verbatim body: `lines=open('Tiltfile').read().splitlines()`; `full=next(i for i,l in enumerate(lines) if l.strip()=="if mode == 'fullstack':")`; `loc={k:next(i for i,l in enumerate(lines) if "workload='%s'"%k in l) for k in ('tempo','mimir','grafana')}`; `assert all(i<full for i in loc.values()), (loc,full)`; `print('PASS')`; then `PY`. Expected at close: exit `0`, output `PASS`.
-- [ ] **AC3 — Port/dependency strings occur only before the fullstack branch. (R3)** Pass bar: `python3 - <<'PY'` with verbatim body: `lines=open('Tiltfile').read().splitlines()`; `full=next(i for i,l in enumerate(lines) if l.strip()=="if mode == 'fullstack':")`; `needles=("port_forwards='4317'","port_forwards='3030'","resource_deps=['loki']","resource_deps=['mimir']")`; `hits={n:[i for i,l in enumerate(lines) if n in l] for n in needles}`; `assert all(v and max(v)<full for v in hits.values()), hits`; `print('PASS')`; then `PY`. Expected at close: exit `0`, output `PASS`.
+- [ ] **AC2 — No standalone Tilt load; declarations shared. (R2)** Pass bar: `test "$(grep -c "k8s_yaml(kustomize('infrastructure/kustomize/infra/observability'))" Tiltfile)" -eq 0` followed by this exact heredoc:
+```bash
+python3 - <<'PY'
+lines=open('Tiltfile').read().splitlines()
+full=next(i for i,l in enumerate(lines) if l.strip()=="if mode == 'fullstack':")
+loc={k:next(i for i,l in enumerate(lines) if "workload='%s'"%k in l) for k in ('tempo','mimir','grafana')}
+assert all(i<full for i in loc.values()), (loc,full)
+print('PASS')
+PY
+```
+Expected at close: exit `0`, output `PASS`.
+- [ ] **AC3 — Port/dependency strings occur only before the fullstack branch. (R3)** Pass bar: this exact heredoc:
+```bash
+python3 - <<'PY'
+lines=open('Tiltfile').read().splitlines()
+full=next(i for i,l in enumerate(lines) if l.strip()=="if mode == 'fullstack':")
+needles=("port_forwards='4317'","port_forwards='3030'","resource_deps=['loki']","resource_deps=['mimir']")
+hits={n:[i for i,l in enumerate(lines) if n in l] for n in needles}
+assert all(v and max(v)<full for v in hits.values()), hits
+print('PASS')
+PY
+```
+Expected at close: exit `0`, output `PASS`.
 - [ ] **AC4 — setup-local needs no flag and all five carriers are corrected. (R4)** Pass bar: `! grep -Fq 'kubectl apply -k infrastructure/kustomize/infra/observability' infrastructure/scripts/setup-local.sh && ! grep -Fq 'if [ "$OBSERVABILITY" = "true" ]' infrastructure/scripts/setup-local.sh && grep -Fq -- '--observability)' infrastructure/scripts/setup-local.sh && grep -Fq 'Observability: always on (loki, tempo, mimir, grafana)' infrastructure/scripts/setup-local.sh && grep -Fq 'Deprecated — loki/tempo/mimir/grafana are always on.' infrastructure/scripts/setup-local.sh && ! grep -Fq 'Excluded by default' infrastructure/scripts/setup-local.sh && echo OK` → exit `0`, output `OK`. Plus `bash -n infrastructure/scripts/setup-local.sh` → exit `0`.
 - [ ] **AC5 — Component resources byte-identical. (R5)** Pass bar: `test -z "$(git diff --stat 2ddf13fd..HEAD -- infrastructure/kustomize/infra/observability/loki.yaml infrastructure/kustomize/infra/observability/tempo.yaml infrastructure/kustomize/infra/observability/mimir.yaml infrastructure/kustomize/infra/observability/grafana.yaml infrastructure/kustomize/infra/observability/grafana-admin.env)" && test -z "$(git log --oneline 2ddf13fd..HEAD -- infrastructure/kustomize/infra/observability/loki.yaml infrastructure/kustomize/infra/observability/tempo.yaml infrastructure/kustomize/infra/observability/mimir.yaml infrastructure/kustomize/infra/observability/grafana.yaml infrastructure/kustomize/infra/observability/grafana-admin.env)" && echo OK` → exit `0`, output `OK`.
-- [ ] **AC6 — No new substrate and no off-scope paths in this ticket's commits. (R6)** Pass bar: `commits=$(git log --format=%H --grep='Refs: TKT-413' 2ddf13fd..HEAD); for c in $commits; do git diff-tree --no-commit-id --name-only -r "$c"; done | sed '/^$/d' | sort -u | grep -vE '^(Tiltfile|infrastructure/kustomize/infra/kustomization.yaml|infrastructure/kustomize/overlays/infra/kustomization.yaml|infrastructure/kustomize/infra/observability/kustomization.yaml|infrastructure/scripts/setup-local.sh|docs/architecture/ports.md|docs/tickets/TKT-413-.*\.md|docs/tickets/README\.md)$' | grep -q . && exit 1 || true; ! git diff 2ddf13fd..HEAD -- Tiltfile infrastructure/scripts/setup-local.sh | grep -E '^\+.*(CSPRNG_[A-Z_]*OBSERV|PVC|environmentVariable)' && echo OK` → exit `0`, output `OK`.
+- [ ] **AC6 — No new substrate and no off-scope paths in this ticket's commits. (R6)** Pass bar (shell-portable, no `\|\| true` masking):
+```bash
+off=$(git log --format=%H --grep='^Refs: TKT-413$' 2ddf13fd..HEAD \
+      | while IFS= read -r c; do [ -n "$c" ] && git diff-tree --no-commit-id --name-only -r "$c"; done \
+      | sed '/^$/d' | sort -u \
+      | grep -vE '^(Tiltfile|infrastructure/kustomize/infra/kustomization.yaml|infrastructure/kustomize/overlays/infra/kustomization.yaml|infrastructure/kustomize/infra/observability/kustomization.yaml|infrastructure/scripts/setup-local.sh|docs/architecture/ports.md|docs/tickets/TKT-413-.*\.md|docs/tickets/README\.md)$')
+test -z "$off" || { printf 'off-scope paths:\n%s\n' "$off"; exit 1; }
+added=$(git log --format=%H --grep='^Refs: TKT-413$' 2ddf13fd..HEAD \
+        | while IFS= read -r c; do [ -n "$c" ] && git show --format= --unified=0 "$c" -- Tiltfile infrastructure/scripts/setup-local.sh; done)
+if printf '%s\n' "$added" | grep -qE '^\+.*(CSPRNG_[A-Z_]*OBSERV|PVC|environmentVariable)'; then exit 1; fi
+echo OK
+```
+Expected: exit `0`, output `OK`. Negative probe: inject one off-scope path into the range; the bar MUST exit non-zero with `off-scope paths:` printed.
 - [ ] **AC7 — No live action by the lane. (R7)** Pass bar: `grep -Fq 'NO-LIVE-ACTIONS: no tilt up, no kubectl apply, no setup-local.sh, no service start was executed by this lane.' docs/tickets/TKT-413-observability-in-shared-infra-both-modes.md && ! grep -qnE '^\$ (tilt up|kubectl apply|setup-local\.sh)' docs/tickets/TKT-413-observability-in-shared-infra-both-modes.md && test -s docs/tickets/TKT-413-observability-in-shared-infra-both-modes.md && echo OK` → exit `0`, output `OK`.
 - [ ] **AC8 — Doc integrity. (R8)** Pass bar: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION=0`.
-- [ ] **AC9 — A-floor code review filed in `## Audit`. (R8)** Pass bar: `sed -n '/^## Audit/,$p' docs/tickets/TKT-413-observability-in-shared-infra-both-modes.md > tmp/tkt413-audit.txt && grep -Fq 'grade A' tmp/tkt413-audit.txt && grep -qE '^\| [0-9-]+ \| devops-lead \| Code review — grade A' tmp/tkt413-audit.txt && [ "$(grep -cE '\*\*[A-G] —' tmp/tkt413-audit.txt)" -ge 7 ] && echo OK` → exit `0`, output `OK`.
+- [ ] **AC9 — A-floor code review filed in `## Audit`. (R8)** Pass bar:
+```bash
+sed -n '/^## Audit/,$p' docs/tickets/TKT-413-observability-in-shared-infra-both-modes.md > tmp/tkt413-audit.txt
+! grep -Fq '<YYYY-MM-DD>' tmp/tkt413-audit.txt && ! grep -Fq '<per-criterion findings>' tmp/tkt413-audit.txt &&
+grep -qE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| devops-lead \| Code review — grade A' tmp/tkt413-audit.txt &&
+[ "$(grep -cE '\*\*[A-G] —' tmp/tkt413-audit.txt)" -ge 7 ] && echo OK
+```
+Expected at close: exit `0`, output `OK`. At draft it must FAIL because the placeholder is present.
 - [ ] **AC10 — Stale carriers updated, 4318 untouched. (R9)** Pass bar: `rows=$(sed -n '/^| 3030 /p;/^| 4317 /p' docs/architecture/ports.md); printf '%s\n' "$rows" | grep -Fq 'included in shared infra' && printf '%s\n' "$rows" | grep -Fq 'Tilt fwd in fullstack and infra-only' && ! printf '%s\n' "$rows" | grep -Fq 'Tilt fwd fullstack only' && grep -Fq 'Not applied separately.' infrastructure/kustomize/infra/observability/kustomization.yaml && echo OK` → exit `0`, output `OK`.
 
 ## Files touched (TKT-413)
@@ -116,14 +157,14 @@ Running [`infrastructure/scripts/setup-local.sh`](../../infrastructure/scripts/s
 | `infrastructure/scripts/setup-local.sh` | delete step 7; update five flag carriers | pending |
 | `infrastructure/kustomize/infra/observability/kustomization.yaml` | two header comments only | pending |
 | `docs/architecture/ports.md` | `3030`/`4317` note cells | pending |
-| `docs/tickets/TKT-413-observability-in-shared-infra-both-modes.md` | cut + pre-flight folds + close evidence | `2ddf13fd`, `7cac7ddc` |
+| `docs/tickets/TKT-413-observability-in-shared-infra-both-modes.md` | cut + pre-flight folds + close evidence | `2ddf13fd`, `7cac7ddc`, `9add944b` (later folds recorded in Decision log) |
 | `docs/tickets/README.md` | index row | `2ddf13fd` |
 
 ## Risks / open questions
 
 - **No live proof.** Tilt/K8s are not started by any lane under R7; the user runs `setup-local.sh --infra-only` or `setup-local.sh` to confirm. `tilt file` validation is `not-run` (house rule 5); record the exact missing command.
 - **Named follow-up — `scripts/check-ports.sh`.** Its `--observability` flag still gates the 3030/4317 checks. Owner: devops-qa. Trigger: this ticket lands and the first user-run setup proves both modes; a separate ticket then decides whether to default those checks on. Not silently changed here.
-- **Pre-existing evidence — license waiver.** [TKT-015](../tickets/TKT-015-waiver-agpl-observability.md) is `draft` with unticked ACs while ADR-006 claims approval and `license-policy.md` says `waiver-needed`. Consumed pre-existing evidence, not reopened; owner devops-doc, trigger a separate license sweep.
+- **Pre-existing evidence — license waiver.** [TKT-015](../tickets/TKT-015-waiver-agpl-observability.md) is `draft` with unticked ACs while [ADR-006](../../docs/adr/ADR-006-observability-stack.md) claims approval and [license-policy.md](../../docs/architecture/license-policy.md) says `waiver-needed`. Consumed pre-existing evidence, not reopened; owner devops-doc, trigger a separate license sweep.
 - **Staging inheritance is intentional.** Adding the stack to shared infra gives staging the same four workloads; no staging-only wiring is added.
 - **Shared-tree interleave.** `docs/architecture/ports.md` carries another lane's uncommitted TKT-134 edits (audit date, coturn/4318/8889 rows). Stage only the two pinned note cells by explicit pathspec/`git add -p`; never sweep those hunks.
 
@@ -135,4 +176,4 @@ NO-LIVE-ACTIONS: no tilt up, no kubectl apply, no setup-local.sh, no service sta
 
 ## Audit
 
-_To be filled by devops-lead at close: `| <YYYY-MM-DD> | devops-lead | Code review — grade A | <per-criterion findings> |` plus at least seven `**<A-G> —` findings._
+_To be replaced at close by devops-lead: `| <YYYY-MM-DD> | devops-lead | Code review — grade A | <per-criterion findings> |` plus at least seven `**<A-G> —` findings._
