@@ -42,7 +42,7 @@ data:
     index_gateway:
       mode: simple
     limits_config:
-      allow_structured_metadata: false
+      allow_structured_metadata: true
       max_cache_freshness_per_query: 10m
       query_timeout: 300s
       reject_old_samples: true
@@ -68,21 +68,20 @@ data:
           prefix: loki_index_
         object_store: filesystem
         schema: v13
-        store: boltdb-shipper
+        store: tsdb
     server:
       grpc_listen_port: 9095
       http_listen_port: 3100
       http_server_read_timeout: 600s
       http_server_write_timeout: 600s
     storage_config:
-      boltdb_shipper:
-        index_gateway_client:
-          server_address: ""
       hedging:
         at: 250ms
         max_per_second: 20
         up_to: 3
       tsdb_shipper:
+        active_index_directory: /loki/tsdb-index
+        cache_location: /loki/tsdb-cache
         index_gateway_client:
           server_address: ""
     tracing:
@@ -263,6 +262,8 @@ spec:
             - name: runtime-config
               mountPath: /etc/loki/runtime-config
             - mountPath: /var/loki
+              name: storage
+            - mountPath: /loki
               name: storage
           resources:
             limits:

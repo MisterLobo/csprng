@@ -37,8 +37,8 @@ data:
         endpoint: tempo:4317
         tls:
           insecure: true
-      loki:
-        endpoint: http://loki:3100/loki/api/v1/push
+      otlphttp/loki:
+        endpoint: http://loki:3100/otlp
     # No attribute-derived Loki stream labels: closed OTLP attributes never
     # become stream labels (ADR-006a D2).
 
@@ -51,7 +51,7 @@ data:
         logs:
           receivers: [otlp]
           processors: [batch]
-          exporters: [loki]
+          exporters: [otlphttp/loki]
 ---
 apiVersion: v1
 kind: Service

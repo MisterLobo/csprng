@@ -29,7 +29,6 @@ mimir:
         replication_factor: 1
     limits:
       max_global_series_per_user: 0
-      max_bytes_per_metric: 50000
 
 persistence:
   enabled: true
