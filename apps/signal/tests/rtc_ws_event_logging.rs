@@ -356,9 +356,9 @@ fn opus_parameters() -> RtpCodecParameters {
     }
 }
 
-fn rtp_parameters() -> RtpParameters {
+fn rtp_parameters(mid: &str) -> RtpParameters {
     RtpParameters {
-        mid: Some("0".to_owned()),
+        mid: Some(mid.to_owned()),
         codecs: vec![opus_parameters()],
         header_extensions: vec![],
         encodings: vec![],
@@ -599,7 +599,7 @@ fn ws_clientmessage_actions_are_logged() {
                     ClientMessage::Produce {
                         transport_id: producer_transport.transport_id(),
                         kind: mediasoup::prelude::MediaKind::Audio,
-                        rtp_parameters: rtp_parameters(),
+                        rtp_parameters: rtp_parameters("0"),
                     },
                 )
                 .await;
@@ -619,7 +619,9 @@ fn ws_clientmessage_actions_are_logged() {
                         TENANT,
                         ROOM,
                         &producer_transport.transport_id(),
-                        ProducerOptions::new(MediaKind::Audio, rtp_parameters()),
+                        // A distinct MID: the first producer's RTP listener
+                        // entry can outlive its dropped handle briefly.
+                        ProducerOptions::new(MediaKind::Audio, rtp_parameters("1")),
                     )
                     .await
                     .expect("live producer for consume");
@@ -682,7 +684,7 @@ fn ws_clientmessage_actions_are_logged() {
                     ClientMessage::Produce {
                         transport_id: bogus_transport,
                         kind: mediasoup::prelude::MediaKind::Audio,
-                        rtp_parameters: rtp_parameters(),
+                        rtp_parameters: rtp_parameters("0"),
                     },
                     ClientMessage::Consume {
                         transport_id: bogus_transport,
