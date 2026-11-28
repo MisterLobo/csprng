@@ -1138,6 +1138,103 @@ EXIT=0
 
 **Disclosures (nothing repaired):** the foreign `apps/signal/Cargo.toml` mediasoup `=0.28.1` → `=0.33.1` bump, ADR edits, the `apps/web/src/lib/rtc/media-negotiation.ts` debug line, gate-script edits, Tiltfile, `ports.md`, session files, infra YAMLs and the gitignored `apps/signal/tmp/signal-debug.log` are other lanes' work and were left untouched and unstaged; the three code commits above plus this ticket are the only paths landed under `Refs: TKT-412` by this pass. No code-review grade is filed — this is an implementer row, not an independent `-lead` review; `Status` remains `open`.
 
+### Testing-gate verification — WS handler + file-sink slices and AC29–AC38 (2026-11-28, by addition)
+
+Verifier `backend-testing`; verdict HEAD `250415c26d4e9b96113d17f79d43ec724b197838`. Delivered slices `fd800e9cad25f089077314a6a572b3483e0e420b`, `45f00eea1c7fa7af345011f2ea2fd25525acd44d`, `74817bcafd23f0c1fb285bdb843b90d82d28db81`, `bd1964d22558de8da8679605d24de5fd186de3bc` — each verified by `git show -s --format='%B'` to carry the exact footer `Refs: TKT-412`, as does the evidence HEAD `250415c26`. This gate changes no code, stages no foreign path, files no code-review grade, and leaves `Status: open`, all 38 ticked AC boxes, and the CLOSE STOP LINE untouched/unresolved. Every row below was executed verbatim at the verdict HEAD; for the AC bars both streams were captured before the exact-line count (`grep -cFx`) with `FORCE_COLOR=0` and `--nocapture`, one exact-line marker and one decisive `OK` per bar — no bare piped grep and no `✓` dependency.
+
+**Verification rows:**
+
+| Row | Evidence run verbatim | Observed outcome | Exit |
+| --- | --- | --- | --- |
+| WFS1 | `cd apps/signal && cargo test -p signal --test rtc_ws_event_logging -- --nocapture` | `running 6 tests` → `test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`; all six markers observed (`WS_EVENT_JOIN_RECEIVED=1`, `WS_EVENT_MEDIA_ENTRIES_OK=1`, `WS_EVENT_STUB_ENTRIES_OK=1`, `WS_EVENT_TEARDOWN_ENTRIES_OK=1`, `WS_EVENT_FAILURE_CAUSE_OK=1`, `WS_CLIENTMESSAGE_ACTIONS_OK=1`) | 0 |
+| WFS2 | `cd apps/signal && cargo test -p signal --test rtc_debug_file_sink -- --nocapture` | `running 4 tests` → `test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`; all four markers observed (`DEBUG_FILE_HAS_ROOT_CAUSE=1`, `DEBUG_FILE_OFF_NO_WRITE=1`, `DEBUG_FILE_NO_SECRETS=1`, `DEBUG_FILE_PLAIN_TEXT=1`, including the plain-text case) | 0 |
+| WFS3 | `cd apps/signal && cargo test -p signal --test rtc_live_session_indicators -- --nocapture` | `running 10 tests` → `test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`; all ten markers observed | 0 |
+| WFS4 | `cd apps/signal && cargo test -p signal --test rtc_signal_debug_logging -- --nocapture` | `running 8 tests` → `test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`; all eight markers observed | 0 |
+| WFS5 | AC29–AC38 ten bars, verbatim capture-then-`grep -cFx` form, one decisive `OK` each | each bar `OK`; `AC29_EXIT` through `AC38_EXIT` all `0` (10/10 exit 0 with its exact-line marker counted once) | 0 (×10) |
+| WFS6 | AC1–AC28 regression spot-check: 18 fixture bars (AC1, AC3–AC9, AC17–AC24, AC26, AC27) plus static bars AC11-scoped, AC13, AC14, AC15, AC16, AC25, AC28 | every operative bar `OK`, exit 0; the three superseded landed bars (AC2 before/after awk, AC10 byte bar, AC11 whole-file byte bar) RED only from the known foreign edits and if/else structure, disclosed below | 0 (×25 operative) |
+| WFS7 | AC38 source confirmation (read-only) in `apps/signal/tests/rtc_debug_file_sink.rs:234-274` | asserts zero `0x1b` bytes, zero `\x1b[2m`/`\x1b[34m`/`\x1b[31m` and bare `[2m`/`[34m`/`[31m` sequences, and the plain-text `root_cause` line survives; marker `DEBUG_FILE_PLAIN_TEXT=1` printed after all assertions | n/a |
+| WFS8 | `cd apps/signal && cargo fmt --check -p signal` | no output, `FMT_EXIT=0` | 0 |
+| WFS9 | `cd apps/signal && cargo check -p signal --tests` | `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 0.68s` | 0 |
+| WFS10 | `cd apps/signal && cargo clippy -p signal --all-targets` | exit 0 with exactly the two recorded pre-existing foreign findings (`auth.rs:167` manual_contains; `rtc_presence_bridge.rs:312-313` doc_lazy_continuation), carried forward not repaired | 0 |
+| WFS11 | `node scripts/gate-doc-integrity.mjs --quiet` | `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1`; `VERDICT: PASS` | 0 |
+| WFS12 | `node scripts/gate-done-ac-ticked.mjs` | `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=59`; `VERDICT: PASS` | 0 |
+| WFS13 | `node scripts/gate-audit-placeholder.mjs` | `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=43`; `VERDICT: PASS` | 0 |
+| WFS14 | `node scripts/gate-ticket-uniqueness.mjs` | `PASS — 703 ticket files, 403 unique numeric IDs, 0 duplicates`; `VERDICT: PASS` | 0 |
+| WFS15 | `node scripts/gate-ticket-index-order.mjs --quiet` | `TOTALS SCANNED=703 SKIPPED=62 VIOLATIONS=0`; `VERDICT: PASS` | 0 |
+| WFS16 | `git show -s --format='%B' <sha>` over the four delivered slices and the evidence HEAD | all five print the exact footer `Refs: TKT-412` | 0 |
+
+**WFS1–WFS4 — aggregate suites, verbatim result lines:**
+
+```
+WS:    running 6 tests → test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s → EXIT=0
+FILE:  running 4 tests → test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s → EXIT=0
+LIVE:  running 10 tests → test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s → EXIT=0
+DEBUG: running 8 tests → test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s → EXIT=0
+```
+
+**WFS5 — AC29–AC38 bars, verbatim per-bar result:**
+
+```
+AC29 ws_join_handler_entry_is_logged            → WS_EVENT_JOIN_RECEIVED=1        → OK / AC29_EXIT=0
+AC30 ws_media_handler_entries_are_logged        → WS_EVENT_MEDIA_ENTRIES_OK=1     → OK / AC30_EXIT=0
+AC31 ws_stub_handler_entries_are_logged         → WS_EVENT_STUB_ENTRIES_OK=1      → OK / AC31_EXIT=0
+AC32 ws_leave_and_disconnect_entries_are_logged → WS_EVENT_TEARDOWN_ENTRIES_OK=1  → OK / AC32_EXIT=0
+AC33 ws_handler_failure_logs_raw_cause          → WS_EVENT_FAILURE_CAUSE_OK=1     → OK / AC33_EXIT=0
+AC34 ws_clientmessage_actions_are_logged        → WS_CLIENTMESSAGE_ACTIONS_OK=1   → OK / AC34_EXIT=0
+AC35 debug_file_has_root_cause                  → DEBUG_FILE_HAS_ROOT_CAUSE=1     → OK / AC35_EXIT=0
+AC36 debug_off_creates_no_file                  → DEBUG_FILE_OFF_NO_WRITE=1 + FATAL needle → OK / AC36_EXIT=0
+AC37 debug_file_has_no_secrets                  → DEBUG_FILE_NO_SECRETS=1         → OK / AC37_EXIT=0
+AC38 debug_file_has_no_ansi_escapes             → DEBUG_FILE_PLAIN_TEXT=1         → OK / AC38_EXIT=0
+```
+
+**WFS6 — AC1–AC28 spot-check, verbatim per-bar result:**
+
+```
+AC1/AC3-AC9  (8 fixture bars via AC shell form, printf | grep -Fq):
+  AC1 CONSOLE_SUB_FILE_LINE_TARGET=1 ... AC9 RUST_LOG_OVERRIDE_AND_FILTER=1 → each OK, EXIT=0
+AC17-AC24 + AC26/AC27 (10 fixture bars, FORCE_COLOR=0, grep -cFx count 1):
+  LIVE_SESSION_JOIN_ACK_OK=1 ... LIVE_SESSION_NO_ERROR_WHEN_OFF=1 → each OK, EXIT=0
+AC11 scoped / AC13 / AC14 / AC25 / AC28 static guards → each OK, EXIT=0
+AC15 toolchain (fmt + check) → Finished dev in 0.55s, OK, EXIT=0
+AC16 doc-integrity bar → OK, EXIT=0
+DISCLOSURE ONLY (not a tick basis, expected RED):
+  AC2_LANDED_EXIT=1  — landed before/after awk; source is now if/else with both .init() after 'if is_json'
+  AC10_LANDED_EXIT=1 — foreign docs/adr/ADR-022-webrtc-sfu-signaling.md edit (+2 lines)
+  AC11_LANDED_EXIT=1 — foreign apps/signal/Cargo.toml mediasoup =0.28.1 → =0.33.1 bump
+Every operative AC1–AC28 bar re-run green; no regression found.
+```
+
+**WFS10 — scoped clippy, verbatim warning text (exit 0):**
+
+```
+warning: using `contains()` instead of `iter().any()` is more efficient
+   --> apps/signal/src/rtc/signaling/auth.rs:167:13
+    = note: `#[warn(clippy::manual_contains)]` on by default
+warning: `signal` (lib) generated 1 warning
+warning: doc list item without indentation
+   --> apps/signal/tests/rtc_presence_bridge.rs:312:5
+warning: doc list item without indentation
+   --> apps/signal/tests/rtc_presence_bridge.rs:313:5
+    = note: `#[warn(clippy::doc_lazy_continuation)]` on by default
+warning: `signal` (test "rtc_presence_bridge") generated 2 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.03s
+CLIPPY_EXIT=0
+```
+
+Exactly the two recorded pre-existing foreign findings; carried forward, not repaired by this gate.
+
+**WFS11–WFS15 — gates, verbatim summary (all exit 0):**
+
+```
+gate-doc-integrity --quiet : TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1 / VERDICT: PASS / EXIT=0
+gate-done-ac-ticked        : TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=59 / VERDICT: PASS / EXIT=0
+gate-audit-placeholder     : TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=43 / VERDICT: PASS / EXIT=0
+gate-ticket-uniqueness     : PASS — 703 ticket files, 403 unique numeric IDs, 0 duplicates / VERDICT: PASS / EXIT=0
+gate-ticket-index-order    : TOTALS SCANNED=703 SKIPPED=62 VIOLATIONS=0 / VERDICT: PASS / EXIT=0
+```
+
+**Disclosures (nothing repaired):** the CLOSE STOP LINE in `## Prerequisites` remains UNRESOLVED — no `root_cause` line from a real join has been supplied, so this gate does not close, mark done, change `Status`, or file a grade; no live venue, service, credential or port-forward was used — all proof is hermetic. Foreign paths left untouched and unstaged: the `apps/signal/Cargo.toml` mediasoup bump, ADR edits, the `apps/web/src/lib/rtc/media-negotiation.ts` debug line, gate-script edits, the gitignored `apps/signal/tmp/signal-debug.log`, session files and infra YAMLs. The three superseded landed bars (AC2/AC10/AC11) are RED from those foreign files and the if/else structure and are never a tick basis; the operative guards are green. The two pre-existing foreign clippy findings are disclosed, not repaired. No absolute machine-specific repo paths are pasted — only relative paths and verbatim result lines are recorded, per the read-only path-leak convention. Only this ticket file is staged under `Refs: TKT-412`.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -1157,6 +1254,7 @@ EXIT=0
 | 2026-11-28 | backend-testing | Testing gate — live-session indicator suite and AC17–AC25 | PASS at verdict HEAD `9135daec22bc3a7f27bd65596771d8a00ac961e0` (delivered slice `df40098ad54fa100db32e5cb9e223f80622e5340`, footer `Refs: TKT-412`); aggregate `cargo test -p signal --test rtc_live_session_indicators -- --nocapture` → 8 passed; 0 failed with all eight markers; each of the eight named cases individually 1 passed; 0 failed, one exact-line marker and `OK`, exit 0; AC17–AC24 bars verbatim exit 0 with `OK`, AC25 static guard `OK` exit 0; AC21 drives both leave and disconnect paths, AC22 pairs all six `_FAILED` indicators with raw causes at every failure branch, AC23 silent under DEBUG=0, AC24 nine sentinel classes absent with the disclosed `<redacted>` exception intact; scoped lib suite 71 passed; 0 failed; scoped clippy exit 0 with exactly the two pre-existing foreign findings at `auth.rs:167` and `rtc_presence_bridge.rs:312-313`; doc-integrity `--quiet` REGRESSION=0 PASS, done-ac-ticked REGRESSION=0 PASS, audit-placeholder REGRESSION=0 PASS, uniqueness 0 duplicates PASS, index-order VIOLATIONS=0 PASS. Full verbatim evidence in the testing-gate subsection of `## Verification`. No code-review grade filed — testing lane, not the independent `-lead` review; no Status change, `Status` remains `open`. |
 | 2026-11-28 | project-manager | Evidence — ERROR-level root-cause logging | Implementer evidence pasted in `## Verification`; landing commit `2cf9364df171ec8b030ee135fef91387c1d07852` (`Refs: TKT-412`, two paths: `debug_cause.rs`, `rtc_live_session_indicators.rs`). AC26/AC27/AC28 ticked on their own bars (each `OK`, exit 0); all ten hermetic cases `10 passed; 0 failed` with all ten markers; 28/28 ACs ticked. ERROR-level `cause`/`site`/`stack`/`root_cause` field facts, DEBUG=0 silence, function-scoped AC28 guard, prod FATAL and redaction rules all verified; fmt/check/clippy (two disclosed foreign findings), doc-integrity, done-ac-ticked, audit-placeholder, uniqueness and index-order gates green. Stale "DEBUG record" doc comment above `debug_cause` disclosed to the reviewer; foreign Cargo/ADR/media-negotiation/gate-script edits untouched; no live venue. No grade — implementer evidence row, not an independent `-lead` code review; `Status` remains `open`. |
 | 2026-11-28 | backend-dev | Implementation — WS handler and plain-text file logging | Implementer evidence in `## Verification`; commits `fd800e9ca`, `45f00eea1`, `74817bcaf` and `bd1964d225` (all footer-verified `Refs: TKT-412`). AC29–AC38 ticked on their own bars (38/38 total); six WS cases plus four file-sink cases green with all ten markers; AC38 reads raw file bytes and proves zero ANSI escapes with the root-cause line intact; AC2/AC13, AC28 and AC11 static guards re-run green; fmt/check/clippy green with two disclosed foreign findings; doc-integrity, done-ac-ticked, audit-placeholder, uniqueness and index-order PASS. No grade — implementer row, not an independent `-lead` code review; `Status` remains `open`; CLOSE STOP LINE unresolved. |
+| 2026-11-28 | backend-testing | Testing gate — WS/file slices and AC29–AC38 | PASS at verdict HEAD `250415c26d4e9b96113d17f79d43ec724b197838` (delivered slices `fd800e9ca`, `45f00eea1`, `74817bcaf`, `bd1964d225`, all footer-verified `Refs: TKT-412`); aggregate suites 6/0 WS, 4/0 file sink, 10/0 live indicators, 8/0 signal debug logging with all markers; AC29–AC38 ten verbatim bars each `OK` exit 0; AC1–AC28 spot-check green (18 fixture bars plus AC11-scoped/AC13/AC14/AC15/AC16/AC25/AC28 static bars), three superseded landed bars RED only from disclosed foreign ADR-022/Cargo.toml edits and the if/else structure; AC38 source proves zero `0x1b` bytes and ANSI sequences with the plain-text root-cause line intact; fmt/check green; scoped clippy green with two disclosed foreign findings; doc-integrity `REGRESSION=0`, done-ac-ticked/audit-placeholder/uniqueness/index-order PASS. No grade filed — testing lane, not independent `-lead` review; `Status` stays `open`; CLOSE STOP LINE unresolved (no real-join `root_cause` line supplied); no live venue. |
 
 **Fix-pass pin (2026-11-28, by addition; landed rows unchanged).** The code-review row's owner token is a concrete `-lead` role — for this ticket `backend-lead` — never the literal `<team lead>` placeholder. That row is a **CLOSE** gate enforced by `scripts/gate-doc-integrity.mjs` check `L8` for tickets created on/after 2026-10-26; it does not exist as a graded row at `draft` and is NOT a promotion bar. AC12's embedded audit-row bar is superseded for promotion by AC15 and AC16. The `<team lead>` and `<short SHA>` cells above are close-time placeholders, not promotion bars.
 
