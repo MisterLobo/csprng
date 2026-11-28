@@ -90,10 +90,12 @@ The responsible agent must record every material decision here WITH its reasonin
 | ----- | ----- | ---- | ------ | ----------- |
 | [TKT-416a](TKT-416a-sid-claim-and-refresh-rotation.md) | `sid` claim, `sid`-keyed denylist, single-use `jti` family-reuse revocation, `ExchangeAssertion` refresh mode | backend-auth | done | TBD |
 | [TKT-416b](TKT-416b-auth-sessions-and-subject-bridge.md) | Durable replicated `auth_sessions` in `tenant_{id}`, Go-first chain, `session.*` NATS bridge and ruled subject contract, error-deny / replica-deny | database + backend | draft | TBD |
-| [TKT-416c](TKT-416c-refresh-cookie-and-bff-consumer.md) | Boolean-only `remember`, separate HttpOnly refresh cookie, tenancy negatives, POST-only same-origin `POST /api/auth/refresh` | frontend / web BFF | open  | TBD |
+| [TKT-416c](TKT-416c-refresh-cookie-and-bff-consumer.md) | Boolean-only `remember`, separate HttpOnly refresh cookie, tenancy negatives, POST-only same-origin `POST /api/auth/refresh` | frontend / web BFF | done  | TBD |
 | [TKT-416d](TKT-416d-single-flight-refresh-and-signout.md) | D9 expiry-only single-flight client, sign-out and Core revoke path, disclosure copy, step-up and limiter negatives | frontend | draft | TBD |
 
 Handoff (2026-11-29, TKT-416a close): first wave-1 close fires wave 2 → [TKT-416b](TKT-416b-auth-sessions-and-subject-bridge.md) enters at `draft` (still needs its own dual pre-flight ACCEPT + the user's explicit dispatch ruling; no implementation authorization from this line). Close evidence: `- Evidence: COMPOSED_416A_OK 1b1f6b3d4` pasted in TKT-416a `## Verification`, implementation commit `1b1f6b3d4a67077d40204ac8625e8a9426fc1782`, close commit: this commit; all 12 ACs ticked, grade-A code review in `## Audit`. Per parent R4 rule 6, the handoff fires wave 2 on the first wave-1 close; 416c closes on its own ACs and does not gate 416b's start. Parent itself stays `draft` (R7: status flips beyond draft are a separate user ruling).
+
+Handoff (2026-11-29, TKT-416c close): second wave-1 close fires wave 2 → [TKT-416d](TKT-416d-single-flight-refresh-and-signout.md) enters at `draft` (still needs its own dual pre-flight ACCEPT + the user's explicit dispatch ruling; no implementation authorization from this line). Close evidence: `- Evidence: COMPOSED_416C_OK 5dfe24ef0` pasted in TKT-416c `## Verification`, implementation commit `5dfe24ef0c005238713a18542b9ded4f8f3bf0b1`, close commit: this commit; 15/15 ACs ticked, grade-A code review in `## Audit`. 416b was fired by the 416a close; 416c closes on its own ACs and does not gate 416b's start. Parent stays `draft` (R7).
 
 ## R1–R9 ↔ D1–D9 traceability
 
