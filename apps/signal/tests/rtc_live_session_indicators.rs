@@ -50,6 +50,7 @@ const PEER: &str = "peer-412-live";
 #[derive(Debug, Clone)]
 struct CapturedEvent {
     fields: Vec<(String, String)>,
+    level: tracing::Level,
 }
 
 impl CapturedEvent {
@@ -97,6 +98,7 @@ impl<S: Subscriber> Layer<S> for CaptureLayer {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push(CapturedEvent {
                 fields: visitor.fields,
+                level: *event.metadata().level(),
             });
     }
 }
@@ -619,4 +621,71 @@ fn live_session_indicators_carry_no_sensitive_bytes() {
         );
     }
     println!("LIVE_SESSION_NO_SENSITIVE_BYTES=1");
+}
+
+// ---------------------------------------------------------------------------
+// Root-cause ERROR logging (AC26/AC27) — marker printed after assertions.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn debug_cause_emits_error_with_root_cause() {
+    let events = with_capture(|| {
+        debug_cause("root_cause_probe", &"unmasked raw cause: join failed", true);
+    });
+    assert_eq!(
+        events.len(),
+        1,
+        "expected exactly one record from debug_cause"
+    );
+    let event = &events[0];
+    assert_eq!(
+        event.level,
+        tracing::Level::ERROR,
+        "root cause must be logged at ERROR, not DEBUG"
+    );
+    assert_eq!(event.field("root_cause"), Some("LIVE_SESSION_ROOT_CAUSE"));
+    assert_eq!(
+        event.field("cause"),
+        Some("unmasked raw cause: join failed")
+    );
+    assert_eq!(event.field("site"), Some("root_cause_probe"));
+    let stack = event.field("stack").expect("missing stack field");
+    assert!(!stack.is_empty(), "captured stack field is empty");
+    println!("LIVE_SESSION_ROOT_CAUSE_ERROR=1");
+}
+
+#[test]
+fn debug_off_emits_no_error_record() {
+    let events = with_capture(|| {
+        debug_cause(
+            "root_cause_probe",
+            &"unmasked raw cause: join failed",
+            false,
+        );
+    });
+    assert!(
+        events.is_empty(),
+        "DEBUG off emitted {} record(s)",
+        events.len()
+    );
+    assert!(
+        events
+            .iter()
+            .all(|event| event.level != tracing::Level::ERROR),
+        "an ERROR record was emitted with DEBUG off"
+    );
+    assert!(
+        events
+            .iter()
+            .all(|event| event.field("root_cause").is_none()),
+        "a root_cause field was emitted with DEBUG off"
+    );
+    assert!(
+        !events.iter().any(|event| event
+            .fields
+            .iter()
+            .any(|(_, value)| value == "LIVE_SESSION_ROOT_CAUSE")),
+        "the root-cause marker was emitted with DEBUG off"
+    );
+    println!("LIVE_SESSION_NO_ERROR_WHEN_OFF=1");
 }

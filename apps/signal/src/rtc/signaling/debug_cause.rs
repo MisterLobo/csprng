@@ -74,7 +74,7 @@ pub fn debug_cause(site: &'static str, err: &dyn Display, debug_enabled: bool) {
         return;
     }
     let stack = std::backtrace::Backtrace::force_capture();
-    tracing::debug!(%site, cause = %err, stack = %stack);
+    tracing::error!(%site, cause = %err, stack = %stack, root_cause = "LIVE_SESSION_ROOT_CAUSE");
 }
 
 /// Emit exactly one DEBUG record carrying a closed live-session stage token
