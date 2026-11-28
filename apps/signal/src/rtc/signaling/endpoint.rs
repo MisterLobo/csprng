@@ -512,10 +512,13 @@ async fn connect_handler(socket: SocketRef) {
          socket: SocketRef,
          TryData(alias): TryData<JoinAlias>,
          ack: AckSender| async move {
+            live_session_stage("WS_EVENT_JOIN_RECEIVED", startup_debug_enabled());
             let debug_enabled = startup_debug_enabled();
             let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
                 live_session_stage("LIVE_SESSION_JOIN_ACK_FAILED", debug_enabled);
+                live_session_stage("WS_EVENT_JOIN_FAILED", startup_debug_enabled());
                 debug_cause("join_ack", &"no peer identity", debug_enabled);
+                debug_cause("ws_join", &"no peer identity", startup_debug_enabled());
                 ack.send(&ServerMessage::Error {
                     error: "no peer identity".to_owned(),
                 })
@@ -548,14 +551,18 @@ async fn connect_handler(socket: SocketRef) {
                 )
                 .await
                 {
+                    live_session_stage("WS_EVENT_JOIN_FAILED", startup_debug_enabled());
+                    debug_cause("ws_join", &e, startup_debug_enabled());
                     debug_cause("join_peer_discovery", &e, debug_enabled);
                     tracing::warn!("room:peers join discovery refused: {e}");
                 }
                 live_session_stage("LIVE_SESSION_JOIN_ACK_OK", debug_enabled);
             } else {
                 live_session_stage("LIVE_SESSION_JOIN_ACK_FAILED", debug_enabled);
+                live_session_stage("WS_EVENT_JOIN_FAILED", startup_debug_enabled());
                 if let ServerMessage::Error { error } = &response {
                     debug_cause("join_ack", error, debug_enabled);
+                    debug_cause("ws_join", error, startup_debug_enabled());
                 }
             }
             ack.send(&response).ok();
@@ -569,7 +576,14 @@ async fn connect_handler(socket: SocketRef) {
          socket: SocketRef,
          Data(message): Data<ClientMessage>,
          ack: AckSender| async move {
+            live_session_stage("WS_EVENT_CLIENTMESSAGE_RECEIVED", startup_debug_enabled());
             let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
+                live_session_stage("WS_EVENT_CLIENTMESSAGE_FAILED", startup_debug_enabled());
+                debug_cause(
+                    "ws_clientmessage",
+                    &"no peer identity",
+                    startup_debug_enabled(),
+                );
                 ack.send(&ServerMessage::Error {
                     error: "no peer identity".to_owned(),
                 })
@@ -590,7 +604,10 @@ async fn connect_handler(socket: SocketRef) {
          socket: SocketRef,
          Data(offer): Data<OfferData>,
          ack: AckSender| async move {
+            live_session_stage("WS_EVENT_OFFER_RECEIVED", startup_debug_enabled());
             let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
+                live_session_stage("WS_EVENT_OFFER_FAILED", startup_debug_enabled());
+                debug_cause("ws_offer", &"no peer identity", startup_debug_enabled());
                 ack.send(&ServerMessage::Error {
                     error: "no peer identity".to_owned(),
                 })
@@ -612,7 +629,10 @@ async fn connect_handler(socket: SocketRef) {
     socket.on(
         "answer",
         |state: State<SignalingState>, socket: SocketRef, ack: AckSender| async move {
+            live_session_stage("WS_EVENT_ANSWER_RECEIVED", startup_debug_enabled());
             let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
+                live_session_stage("WS_EVENT_ANSWER_FAILED", startup_debug_enabled());
+                debug_cause("ws_answer", &"no peer identity", startup_debug_enabled());
                 ack.send(&ServerMessage::Error {
                     error: "no peer identity".to_owned(),
                 })
@@ -636,7 +656,10 @@ async fn connect_handler(socket: SocketRef) {
          socket: SocketRef,
          Data(ice): Data<IceData>,
          ack: AckSender| async move {
+            live_session_stage("WS_EVENT_ICE_RECEIVED", startup_debug_enabled());
             let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
+                live_session_stage("WS_EVENT_ICE_FAILED", startup_debug_enabled());
+                debug_cause("ws_ice", &"no peer identity", startup_debug_enabled());
                 ack.send(&ServerMessage::Error {
                     error: "no peer identity".to_owned(),
                 })
@@ -661,6 +684,7 @@ async fn connect_handler(socket: SocketRef) {
     socket.on(
         "get-router-caps",
         |socket: SocketRef, ack: AckSender| async move {
+            live_session_stage("WS_EVENT_GET_ROUTER_CAPS_RECEIVED", startup_debug_enabled());
             let router_id = match socket.extensions.get::<PeerIdentity>() {
                 Some(id) => id.room_id.clone(),
                 None => "dev-router".to_owned(),
@@ -682,6 +706,10 @@ async fn connect_handler(socket: SocketRef) {
     // reach signal. RTCPeerConnection media is NOT negotiated here — that
     // is 207b/server-side cond and tracked separately.
     socket.on("transport-connect", |ack: AckSender| async move {
+        live_session_stage(
+            "WS_EVENT_TRANSPORT_CONNECT_RECEIVED",
+            startup_debug_enabled(),
+        );
         ack.send(&serde_json::json!({"ok": true})).ok();
     });
 
@@ -691,6 +719,7 @@ async fn connect_handler(socket: SocketRef) {
     socket.on(
         "get-router-caps",
         |_state: State<SignalingState>, socket: SocketRef, ack: AckSender| async move {
+            live_session_stage("WS_EVENT_GET_ROUTER_CAPS_RECEIVED", startup_debug_enabled());
             let router_id = match socket.extensions.get::<PeerIdentity>() {
                 Some(id) => id.room_id.clone(),
                 None => "dev-router".to_owned(),
@@ -710,6 +739,10 @@ async fn connect_handler(socket: SocketRef) {
     socket.on(
         "transport-connect",
         |_state: State<SignalingState>, ack: AckSender| async move {
+            live_session_stage(
+                "WS_EVENT_TRANSPORT_CONNECT_RECEIVED",
+                startup_debug_enabled(),
+            );
             ack.send(&serde_json::json!({"ok": true})).ok();
         },
     );
@@ -718,7 +751,10 @@ async fn connect_handler(socket: SocketRef) {
     socket.on(
         "leave",
         |state: State<SignalingState>, socket: SocketRef, ack: AckSender| async move {
+            live_session_stage("WS_EVENT_LEAVE_RECEIVED", startup_debug_enabled());
             let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
+                live_session_stage("WS_EVENT_LEAVE_FAILED", startup_debug_enabled());
+                debug_cause("ws_leave", &"no peer identity", startup_debug_enabled());
                 ack.send(&ServerMessage::Error {
                     error: "no peer identity".to_owned(),
                 })
@@ -745,6 +781,8 @@ async fn connect_handler(socket: SocketRef) {
                 )
                 .await
                 {
+                    live_session_stage("WS_EVENT_LEAVE_FAILED", startup_debug_enabled());
+                    debug_cause("ws_leave", &e, startup_debug_enabled());
                     tracing::warn!("room:peers leave discovery refused: {e}");
                 }
             }
@@ -764,6 +802,7 @@ async fn connect_handler(socket: SocketRef) {
     // room leave is refused.
     socket.on_disconnect(
         |state: State<SignalingState>, socket: SocketRef| async move {
+            live_session_stage("WS_EVENT_DISCONNECT_RECEIVED", startup_debug_enabled());
             if let Some(identity) = socket.extensions.get::<PeerIdentity>() {
                 let disposal = dispose_peer(
                     &state,
@@ -798,6 +837,8 @@ async fn connect_handler(socket: SocketRef) {
                 )
                 .await
                 {
+                    live_session_stage("WS_EVENT_DISCONNECT_FAILED", startup_debug_enabled());
+                    debug_cause("ws_disconnect", &e, startup_debug_enabled());
                     tracing::warn!("room:peers disconnect discovery refused: {e}");
                 }
             }
@@ -824,7 +865,9 @@ pub async fn handle_join(
         }
         Err(e) => {
             live_session_stage("LIVE_SESSION_ROOM_LIFECYCLE_FAILED", debug_enabled);
+            live_session_stage("WS_EVENT_JOIN_FAILED", debug_enabled);
             debug_cause("join_room_lifecycle", &e, debug_enabled);
+            debug_cause("ws_join", &e, debug_enabled);
             return ServerMessage::Error {
                 error: e.to_string(),
             };
@@ -913,20 +956,17 @@ pub async fn handle_join(
 ///
 /// Every action resolves through the map-scoped [`Authorizer`], whose
 /// require-in-room gate refuses a `TransportId` this room did not create.
-async fn handle_client_message(
+pub async fn handle_client_message(
     state: &SignalingState,
     tenant_id: &str,
     room_id: &str,
     message: ClientMessage,
 ) -> ServerMessage {
+    let debug_enabled = startup_debug_enabled();
     let auth = Authorizer::new(state.sfu.rooms(), state.sfu.transports(), &state.producers);
 
     match message {
         ClientMessage::ConnectProducerTransport {
-            transport_id,
-            dtls_parameters,
-        }
-        | ClientMessage::ConnectConsumerTransport {
             transport_id,
             dtls_parameters,
         } => {
@@ -935,7 +975,12 @@ async fn handle_client_message(
             // `TransportId` exactly like produce/consume, so they resolve
             // through the map-scoped Authorizer first — a transport this
             // room did not create is refused before the connect call.
-            let handle = match auth.authorize_connect(tenant_id, room_id, &transport_id) {
+            let authorized = auth.authorize_connect(tenant_id, room_id, &transport_id);
+            if let Err(e) = &authorized {
+                live_session_stage("WS_CLIENTMESSAGE_CONNECT_PRODUCER_FAILED", debug_enabled);
+                debug_cause("ws_clientmessage_connect_producer", e, debug_enabled);
+            }
+            let handle = match authorized {
                 Ok(handle) => handle,
                 Err(e) => {
                     return ServerMessage::Error {
@@ -943,11 +988,53 @@ async fn handle_client_message(
                     };
                 }
             };
-            match handle
+            let connected = handle
                 .transport()
                 .connect(WebRtcTransportRemoteParameters { dtls_parameters })
-                .await
-            {
+                .await;
+            match &connected {
+                Ok(()) => live_session_stage("WS_CLIENTMESSAGE_CONNECT_PRODUCER", debug_enabled),
+                Err(e) => {
+                    live_session_stage("WS_CLIENTMESSAGE_CONNECT_PRODUCER_FAILED", debug_enabled);
+                    debug_cause("ws_clientmessage_connect_producer", e, debug_enabled);
+                }
+            }
+            match connected {
+                Ok(()) => ServerMessage::TransportConnected { transport_id },
+                Err(e) => ServerMessage::Error {
+                    error: e.to_string(),
+                },
+            }
+        }
+        ClientMessage::ConnectConsumerTransport {
+            transport_id,
+            dtls_parameters,
+        } => {
+            let authorized = auth.authorize_connect(tenant_id, room_id, &transport_id);
+            if let Err(e) = &authorized {
+                live_session_stage("WS_CLIENTMESSAGE_CONNECT_CONSUMER_FAILED", debug_enabled);
+                debug_cause("ws_clientmessage_connect_consumer", e, debug_enabled);
+            }
+            let handle = match authorized {
+                Ok(handle) => handle,
+                Err(e) => {
+                    return ServerMessage::Error {
+                        error: e.to_string(),
+                    };
+                }
+            };
+            let connected = handle
+                .transport()
+                .connect(WebRtcTransportRemoteParameters { dtls_parameters })
+                .await;
+            match &connected {
+                Ok(()) => live_session_stage("WS_CLIENTMESSAGE_CONNECT_CONSUMER", debug_enabled),
+                Err(e) => {
+                    live_session_stage("WS_CLIENTMESSAGE_CONNECT_CONSUMER_FAILED", debug_enabled);
+                    debug_cause("ws_clientmessage_connect_consumer", e, debug_enabled);
+                }
+            }
+            match connected {
                 Ok(()) => ServerMessage::TransportConnected { transport_id },
                 Err(e) => ServerMessage::Error {
                     error: e.to_string(),
@@ -960,10 +1047,17 @@ async fn handle_client_message(
             rtp_parameters,
         } => {
             let options = ProducerOptions::new(kind, rtp_parameters);
-            match auth
+            let published = auth
                 .authorize_publish(tenant_id, room_id, &transport_id, options)
-                .await
-            {
+                .await;
+            match &published {
+                Ok(_) => live_session_stage("WS_CLIENTMESSAGE_PRODUCE", debug_enabled),
+                Err(e) => {
+                    live_session_stage("WS_CLIENTMESSAGE_PRODUCE_FAILED", debug_enabled);
+                    debug_cause("ws_clientmessage_produce", e, debug_enabled);
+                }
+            }
+            match published {
                 Ok(grant) => ServerMessage::Produce {
                     producer_id: grant.producer.id(),
                     kind,
@@ -977,26 +1071,35 @@ async fn handle_client_message(
             transport_id,
             producer_id,
             rtp_capabilities,
-        } => match auth
-            .authorize_consume(
-                tenant_id,
-                room_id,
-                &transport_id,
-                &producer_id,
-                rtp_capabilities,
-            )
-            .await
-        {
-            Ok(grant) => ServerMessage::Consume {
-                consumer_id: grant.consumer.id(),
-                kind: grant.consumer.kind(),
-                rtp_parameters: grant.consumer.rtp_parameters().clone(),
-                producer_id,
-            },
-            Err(e) => ServerMessage::Error {
-                error: e.to_string(),
-            },
-        },
+        } => {
+            let consumed = auth
+                .authorize_consume(
+                    tenant_id,
+                    room_id,
+                    &transport_id,
+                    &producer_id,
+                    rtp_capabilities,
+                )
+                .await;
+            match &consumed {
+                Ok(_) => live_session_stage("WS_CLIENTMESSAGE_CONSUME", debug_enabled),
+                Err(e) => {
+                    live_session_stage("WS_CLIENTMESSAGE_CONSUME_FAILED", debug_enabled);
+                    debug_cause("ws_clientmessage_consume", e, debug_enabled);
+                }
+            }
+            match consumed {
+                Ok(grant) => ServerMessage::Consume {
+                    consumer_id: grant.consumer.id(),
+                    kind: grant.consumer.kind(),
+                    rtp_parameters: grant.consumer.rtp_parameters().clone(),
+                    producer_id,
+                },
+                Err(e) => ServerMessage::Error {
+                    error: e.to_string(),
+                },
+            }
+        }
     }
 }
 
@@ -1112,7 +1215,9 @@ pub async fn publish_disconnect_presence(
     let debug_enabled = startup_debug_enabled();
     if let Err(e) = &disposal.room {
         live_session_stage("LIVE_SESSION_DISCONNECT_FAILED", debug_enabled);
+        live_session_stage("WS_EVENT_DISCONNECT_FAILED", debug_enabled);
         debug_cause("disconnect_disposal", &RedactedRoomError(e), debug_enabled);
+        debug_cause("ws_disconnect", &RedactedRoomError(e), debug_enabled);
         return;
     }
     if let Err(e) = state
@@ -1121,7 +1226,9 @@ pub async fn publish_disconnect_presence(
         .await
     {
         live_session_stage("LIVE_SESSION_PRESENCE_PUBLISH_FAILED", debug_enabled);
+        live_session_stage("WS_EVENT_DISCONNECT_FAILED", debug_enabled);
         debug_cause("presence_leave_publish", &e, debug_enabled);
+        debug_cause("ws_disconnect", &e, debug_enabled);
         tracing::warn!("presence leave publish failed: {e}");
     } else {
         live_session_stage("LIVE_SESSION_PRESENCE_PUBLISH_OK", debug_enabled);
@@ -1166,7 +1273,9 @@ pub async fn handle_leave(
         },
         Err(e) => {
             live_session_stage("LIVE_SESSION_LEAVE_FAILED", debug_enabled);
+            live_session_stage("WS_EVENT_LEAVE_FAILED", debug_enabled);
             debug_cause("leave_disposal", &RedactedRoomError(e), debug_enabled);
+            debug_cause("ws_leave", &RedactedRoomError(e), debug_enabled);
             return ServerMessage::Error {
                 error: e.to_string(),
             };
@@ -1183,7 +1292,9 @@ pub async fn handle_leave(
         .await
     {
         live_session_stage("LIVE_SESSION_PRESENCE_PUBLISH_FAILED", debug_enabled);
+        live_session_stage("WS_EVENT_LEAVE_FAILED", debug_enabled);
         debug_cause("presence_leave_publish", &e, debug_enabled);
+        debug_cause("ws_leave", &e, debug_enabled);
         tracing::warn!("presence leave publish failed: {e}");
     } else {
         live_session_stage("LIVE_SESSION_PRESENCE_PUBLISH_OK", debug_enabled);
