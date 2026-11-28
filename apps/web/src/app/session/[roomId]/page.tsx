@@ -863,6 +863,16 @@ export function CallScreen({
           throw new JoinError('join-failed', 'cancelled');
         if (connectRefusedRef.current)
           throw new JoinError('connect-refused', COPY_CONNECT_REFUSED);
+        // TEMPORARY diagnostic: opaque correlation handles only. Never log
+        // the ack object, TURN/ICE parameters, candidates or capabilities.
+        if (ack !== null) {
+          console.debug(
+            '[rtc-diag] stage=ack',
+            ack.router_id ?? joinedRouterId,
+            alias,
+            roomId,
+          );
+        }
         // The injected stream seam keeps jsdom hermetic; production builds
         // the tile stream from the real track with the browser constructor.
         const injectedFactory = (
@@ -898,10 +908,22 @@ export function CallScreen({
           const inFlight = (async () => {
             try {
               for (const track of tracks) {
+                let produced:
+                  | { readonly producer_id: string; readonly kind: string }
+                  | undefined;
                 if (track.kind === 'audio') {
-                  await media.publishTrack('audio', track);
+                  produced = await media.publishTrack('audio', track);
                 } else if (track.kind === 'video') {
-                  await media.publishTrack('video', track);
+                  produced = await media.publishTrack('video', track);
+                }
+                // TEMPORARY diagnostic: handles returned by the server,
+                // never the local track or any MediaStream contents.
+                if (produced !== undefined) {
+                  console.debug(
+                    '[rtc-diag] stage=published',
+                    produced.producer_id,
+                    produced.kind,
+                  );
                 }
               }
             } finally {
@@ -1008,6 +1030,9 @@ export function CallScreen({
             [])
             peerAliases.add(remoteAlias);
         }
+        // TEMPORARY diagnostic: the effective alias set drained from peers
+        // observed during the handshake (aliases only).
+        console.debug('[rtc-diag] stage=peers', [...peerAliases].sort());
         const remoteStreams = new Map<string, MediaStream>();
         let pendingProducers: ProducerEntry[] = [];
         let carrierApplying = false;
@@ -1023,6 +1048,7 @@ export function CallScreen({
             while (pendingProducers.length > 0) {
               const batch = pendingProducers;
               pendingProducers = [];
+              let attempted: ProducerEntry | null = null;
               try {
                 // Idempotent by construction: the post-ack publish above and
                 // every carrier event share the same one-shot helper.
@@ -1035,13 +1061,27 @@ export function CallScreen({
                   ) {
                     continue;
                   }
-                  remoteStreams.set(
+                  // TEMPORARY diagnostic: only opaque media handles are
+                  // printed; the returned MediaStream/track is never logged.
+                  attempted = producer;
+                  console.debug(
+                    '[rtc-diag] stage=consume',
+                    producer.producer_id,
+                    producer.kind,
                     producer.alias,
-                    await media.attachRemote(
-                      producer.producer_id,
-                      producer.kind,
-                    ),
                   );
+                  const stream = await media.attachRemote(
+                    producer.producer_id,
+                    producer.kind,
+                  );
+                  console.debug(
+                    '[rtc-diag] stage=track',
+                    producer.producer_id,
+                    typeof stream?.getTracks === 'function' &&
+                      stream.getTracks().length > 0,
+                  );
+                  remoteStreams.set(producer.alias, stream);
+                  attempted = null;
                 }
                 setRemoteParticipants((prev) => {
                   const byId = new Map(
@@ -1068,6 +1108,7 @@ export function CallScreen({
                 console.error(
                   '[session media] remote track unavailable',
                   error instanceof Error ? error.message : '',
+                  `producerId=${attempted?.producer_id ?? ''} alias=${attempted?.alias ?? ''}`,
                 );
               }
             }
@@ -1080,6 +1121,8 @@ export function CallScreen({
           for (const remoteAlias of parseRoomPeers(payload, roomId, alias) ??
             [])
             peerAliases.add(remoteAlias);
+          // TEMPORARY diagnostic: sorted opaque aliases only.
+          console.debug('[rtc-diag] stage=peers', [...peerAliases].sort());
           void applyProducerCarrier();
         });
         socket.on('room:producers', (payload: unknown) => {
@@ -1108,6 +1151,16 @@ export function CallScreen({
               producer_id: candidate.producer_id,
               kind: candidate.kind,
             });
+          }
+          // TEMPORARY diagnostic: each carrier entry's opaque handles only;
+          // the event payload itself is never logged.
+          for (const entry of parsed) {
+            console.debug(
+              '[rtc-diag] stage=carrier',
+              entry.alias,
+              entry.producer_id,
+              entry.kind,
+            );
           }
           pendingProducers = parsed;
           void applyProducerCarrier();
