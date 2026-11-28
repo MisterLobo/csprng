@@ -5,9 +5,9 @@
 - **Type:** feature
 - **Priority:** P2
 - **Tags:** devops, dx, backend
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** devops-deploy (implementer accountable for the next action)
-- **Agents (lifecycle):** Supervisor — author/cutter, pre-flight folds, and index row; devops-deploy (implementer, pending); devops-qa (testing + QA gates, pending); devops-lead (closer, pending)
+- **Agents (lifecycle):** Supervisor — author/cutter, pre-flight folds, and index row; devops-deploy (implementer, pending); devops-qa (testing + QA gates, pending); devops-lead (closer, pending); project-manager — promotion flip (draft→open)
 - **Created:** 2026-11-28
 - **Linked sessions:** `docs/sessions/2026-11-28.md`
 
@@ -93,6 +93,7 @@ Running [`infrastructure/scripts/setup-local.sh`](../../infrastructure/scripts/s
 | 2026-11-28 | Pre-flight pass-1 fold: delete the standalone Tilt `k8s_yaml` rather than move it, make all AC bars mechanical, and correct the Goal/R2 contradiction. | Both pre-flight lanes returned HOLD (technical C+, composition C−): the draft said "move" while AC2 demanded deletion, used an impossible line anchor, and had six defective bars. Workloads arrive via the shared overlay load, so a standalone load is not needed. | Moving the `k8s_yaml` into the shared section (rejected: duplicate resources after R1); keeping per-mode copies (rejected: drift). |
 | 2026-11-28 | Pre-flight pass-2 fold: anchor AC2/AC3 on the unique `if mode == 'fullstack':`, scope AC6 to this ticket's `Refs:` commits, scope AC10 to the pinned `ports.md` rows, and pin the audit-row shape. | Both lanes returned HOLD C+: the first-staging anchor contradicted the shared-resource placement; `2ddf13fd..HEAD` sweeps other lanes' commits; AC10's global negation hit the unrelated 4318 row; AC3 had a literal ellipsis and AC9 self-referenced the whole file. The fullstack branch appears once, so it is a stable anchor. | Keeping the first-staging anchor (rejected: it precedes the overlay load); `HEAD~1`/full-range diffs (rejected: non-deterministic in a shared tree); global `ports.md` negation (rejected: false red). |
 | 2026-11-28 | Pre-flight pass-3 fold: replace AC6's variable expansion with a shell-portable `while IFS= read -r` pipeline, fail loudly on off-scope paths, tighten AC9 against its placeholder, fence the AC2/AC3 heredocs, and link the two bare references. | Both lanes returned HOLD C+: `for c in $commits` does not word-split in zsh, so `git diff-tree` died and `\|\| true` printed a vacuous `OK`; AC9's `grade A` grep was satisfied by its own placeholder. A bar that cannot fail is not a bar. | Keeping `\|\| true` (rejected: fail-open); `for` over an unquoted variable (rejected: shell-dependent); whole-file AC9 greps (rejected: self-referential). |
+| 2026-11-28 | Standing draft→open auto-promotion: flip `Status: draft → open` in this ticket and the README index row after pre-flight pass 4 returned ACCEPT from both read-only lanes at HEAD `9008d6448`. | Both halves ACCEPT at the same HEAD: composition grade B+ (10/10 AC bars mechanical and deterministic, no blocking findings), technical grade A− (AC6 fail-closed with negative probe verified, good fixture green, no new ADR needed); four passes used. The house rule requires both halves ACCEPT at one HEAD before promotion, so this flip is automatic and skips no gate. ACs stay unticked and implementation dispatch remains the user's explicit ruling; `Responsible agent: devops-deploy` is unchanged. | Keeping `draft` pending a separate dispatch instruction (rejected: the house rule auto-promotes on all-ACCEPT at one HEAD); ticking ACs or setting `in-progress`/`qa`/`done` at promotion (rejected: bars are met at close and dispatch is user-only). |
 
 ## Acceptance criteria
 
@@ -157,7 +158,7 @@ Expected at close: exit `0`, output `OK`. At draft it must FAIL because the plac
 | `infrastructure/scripts/setup-local.sh` | delete step 7; update five flag carriers | pending |
 | `infrastructure/kustomize/infra/observability/kustomization.yaml` | two header comments only | pending |
 | `docs/architecture/ports.md` | `3030`/`4317` note cells | pending |
-| `docs/tickets/TKT-413-observability-in-shared-infra-both-modes.md` | cut + pre-flight folds + close evidence | `2ddf13fd`, `7cac7ddc`, `9add944b` (later folds recorded in Decision log) |
+| `docs/tickets/TKT-413-observability-in-shared-infra-both-modes.md` | cut + pre-flight folds + close evidence | `2ddf13fd`, `7cac7ddc`, `9add944b`, `9008d644` (later folds recorded in Decision log) |
 | `docs/tickets/README.md` | index row | `2ddf13fd` |
 
 ## Risks / open questions
