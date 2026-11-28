@@ -984,3 +984,125 @@ it('ending an in-call session emits the closed leave event, clears the hint and 
 
   process.stdout.write('    LEAVE_END_EMIT=1\n');
 });
+
+it('a verified in-call transition canonicalizes the URL without a remount and a marker-driven remount stays in the room (URL_CANONICAL_IN_CALL)', async () => {
+  const canonical = '/session/' + encodeURIComponent(ROOM_ID);
+  const originalHref = window.location.href;
+  let observer: MutationObserver | null = null;
+  let replaceStateSpy: jest.SpyInstance | null = null;
+  try {
+    // Arrive the way the lobby does: the canonical route with ?preview=1.
+    window.history.replaceState(null, '', canonical + '?preview=1');
+    expect(window.location.pathname).toBe(canonical);
+    expect(window.location.search).toContain('preview=1');
+
+    // Install the spy only after seeding the URL, so the seed itself is not
+    // counted as a canonicalization call.
+    replaceStateSpy = jest.spyOn(window.history, 'replaceState');
+
+    previewTracks = [
+      [
+        makeTrack('url-local-audio', 'audio'),
+        makeTrack('url-local-video', 'video'),
+      ],
+    ];
+    const firstWorld = makeWorld();
+    sockets = firstWorld.sockets;
+    authTickets = firstWorld.authTickets;
+    const first = await joinFromLobby(firstWorld);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // After the verified ack the marker is authoritative and the query is
+    // dropped — with replaceState, never a router navigation.
+    expect(window.location.pathname).toBe(canonical);
+    expect(window.location.search).not.toContain('preview');
+    expect(window.location.search).not.toContain('preview=1');
+    expect(replaceStateSpy).toHaveBeenCalledWith(null, '', canonical);
+    expect(
+      replaceStateSpy.mock.calls.every(
+        (args) => args.length === 3 && args[2] === canonical,
+      ),
+    ).toBe(true);
+    expect(storage.getItem(MARKER_KEY)).toBe(
+      JSON.stringify({ room_id: ROOM_ID, joined: true }),
+    );
+
+    // The URL rewrite did not remount or re-join: exactly one socket, one
+    // tagged join and one mint for the first mount.
+    expect(firstWorld.sockets).toHaveLength(1);
+    expect(firstWorld.sockets[0]?.joins()).toHaveLength(1);
+    expect(firstWorld.authTickets).toHaveLength(1);
+    expect(
+      first.container.querySelector('[aria-label="Participants"]'),
+    ).not.toBeNull();
+
+    first.unmount();
+
+    // Watch ONLY the remount: a same-tab reload with the marker must never
+    // paint the lobby, including its very first paint.
+    let lobbyPainted = false;
+    observer = new MutationObserver(() => {
+      if (
+        document.body.textContent?.includes('Check your devices') === true ||
+        document.querySelector('[aria-label="Join form"]') !== null
+      ) {
+        lobbyPainted = true;
+      }
+    });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+
+    const joinsBefore = wiredCount();
+    const secondWorld = makeWorld();
+    sockets = [...firstWorld.sockets, ...secondWorld.sockets];
+    const second = render(
+      <CallScreen
+        roomId={ROOM_ID}
+        preview={false}
+        autoJoin
+        deps={secondWorld.deps}
+      />,
+    );
+    await waitFor(() => expect(wiredCount()).toBe(joinsBefore + 1));
+    await waitFor(() => {
+      expect(secondWorld.authTickets).toHaveLength(1);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(lobbyPainted).toBe(false);
+    expect(
+      second.container.querySelector('[aria-label="Join form"]'),
+    ).toBeNull();
+    expect(second.container.textContent).not.toContain('Check your devices');
+    expect(
+      second.container.querySelector('[aria-label="Participants"]'),
+    ).not.toBeNull();
+
+    // One legitimate rejoin on the remount — not a second join caused by the
+    // URL rewrite — and the canonical URL stays canonical.
+    expect(secondWorld.sockets).toHaveLength(1);
+    expect(secondWorld.sockets[0]?.joins()).toHaveLength(1);
+    expect(window.location.pathname).toBe(canonical);
+    expect(window.location.search).not.toContain('preview');
+    const seenTickets = [...firstWorld.authTickets, ...secondWorld.authTickets];
+    expect(seenTickets).toHaveLength(2);
+    expect(new Set(seenTickets.map(jtiOf)).size).toBe(2);
+    expect(mintBodies).toHaveLength(2);
+    expect(storage.getItem(MARKER_KEY)).toBe(
+      JSON.stringify({ room_id: ROOM_ID, joined: true }),
+    );
+  } finally {
+    observer?.disconnect();
+    replaceStateSpy?.mockRestore();
+    window.history.replaceState(null, '', originalHref);
+  }
+
+  process.stdout.write('    URL_CANONICAL_IN_CALL=1\n');
+});

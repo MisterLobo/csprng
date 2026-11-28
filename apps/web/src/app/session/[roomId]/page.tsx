@@ -159,6 +159,25 @@ function clearRoomJoinMarker(): void {
 }
 
 /**
+ * TKT-207am: once the joined marker is authoritative, `?preview=1` is
+ * redundant in-call. Drop it without a router navigation so the live socket
+ * is never remounted. Best effort — a failed canonicalization only leaves the
+ * harmless query in place; the marker still drives reload behavior.
+ */
+function canonicalizeRoomUrl(roomId: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.history.replaceState(
+      null,
+      '',
+      '/session/' + encodeURIComponent(roomId),
+    );
+  } catch {
+    // Best effort: the marker remains authoritative on reload.
+  }
+}
+
+/**
  * TKT-207aj: the seven browser RTC diagnostics are dev/test-only.
  * Next.js inlines NODE_ENV at build time, so in a production bundle this
  * folds to `false` and the guarded console.debug blocks are dropped with
@@ -1090,6 +1109,9 @@ export function CallScreen({
         // Only after the verified ack and the in-call transition does the
         // tab-scoped hint become durable; any later failure clears it.
         writeRoomJoinMarker(roomId);
+        // The marker now proves a justified join; the URL no longer needs
+        // ?preview=1. replaceState keeps the live socket mounted.
+        canonicalizeRoomUrl(roomId);
 
         // Assert-then-print, never vacuous: the 207e stack is re-checked
         // before the marker fires (tile DOM attach is the shared VideoTile
