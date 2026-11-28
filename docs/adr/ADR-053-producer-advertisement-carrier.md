@@ -285,3 +285,7 @@ Round **2 of 10**. `backend-lead` returned **ACCEPT, grade A** on the Signal bui
 - **Async emit placement** — the removal snapshot is emitted from the async callers only on `PeerDisposal.room.is_ok()`; owner `backend-lead`.
 - **Web boundary** — `LATE_JOINER_TILE=1` fixture keeps the browser rule as defense-in-depth, with Core-side refusal proven independently; owner `frontend-lead`.
 - **Anchor gate** — `node scripts/gate-adr-anchor-check.mjs docs/adr/ADR-053-producer-advertisement-carrier.md` exits 0 with zero findings on this folded text; owner `architect`.
+
+## Superseded by ADR-022d (by addition, 2026-11-28)
+
+**This document is SUPERSEDED by [ADR-022d-producer-advertisement-carrier](./ADR-022d-producer-advertisement-carrier.md)** under the user's ruling: `room:producers` is a verdict-level amendment to the accepted ADR-022 (WebRTC SFU signaling family), not a standalone architecture. All operative rules, review verdicts, review rounds and gates now live in ADR-022d; the index row there is the one to consult. This file is retained byte-identically as landed history — no earlier header, Decision row, Review-record row, Deferred row or enforcement surface was rewritten or deleted by this note, and prior `ADR-053` self-references in it stand as history that resolves to ADR-022d. Nothing in this note promotes either document: ADR-022d is `draft`, no reviewer ACCEPT was filed by the author, and `accepted` remains the user's decision alone (`docs/adr/README.md:13`).
