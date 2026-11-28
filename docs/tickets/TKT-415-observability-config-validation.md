@@ -111,6 +111,8 @@ Recorded at close by devops-lead from the gate outputs below; AC1–AC9/AC11 bar
 
 Final doc-integrity gate at close: `node scripts/gate-doc-integrity.mjs --quiet` → exit `0`, `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=308  PLACEHOLDER=1  UNDATED=1`, `VERDICT: PASS — no REGRESSION-class finding`. All 11 ACs green; no REGRESSION-class finding blocks close.
 
+Reopen evidence (2026-11-28, after the third Mimir boot error): AC12 — `grep -Fq -- '- -target=all' infrastructure/kustomize/infra/observability/mimir.yaml && ! grep -Fq -- '-target=all,-alertmanager' infrastructure/kustomize/infra/observability/mimir.yaml && echo OK` → `OK`, exit `0`; rendered overlay (read-only) carries `- -target=all` and no `-target=all,-alertmanager`; `node scripts/gate-doc-integrity.mjs --quiet` → exit `0`, `REGRESSION=0`, `VERDICT: PASS`. Fix commit `ea79771bb57b85094985ad89f1595b5124cd2238` (`fix(mimir): use targetable all target`, body `Refs: TKT-415`) rewrote two lines in the one config file. **AC12 stays unticked and the ticket stays `in-progress` by user ruling — close is blocked until the user verifies the live Mimir boot.**
+
 NO-LIVE-ACTIONS: no tilt trigger, no kubectl apply, no service start was executed by this lane.
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
