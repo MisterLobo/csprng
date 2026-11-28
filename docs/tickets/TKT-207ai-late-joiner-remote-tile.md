@@ -786,6 +786,122 @@ probe reports TKT-207ai with 12 committed slices lacking a session section namin
 the ticket. It is REPORT-ONLY and cannot move TOTALS or the exit code; session-log
 coverage is not this lane's slice and no session file was touched.
 
+### Re-gate — 2026-11-28 (frontend-testing, by addition)
+
+Scope: TESTING + static re-gate only, at HEAD
+`db2cc4458a0e0b23cabdaba18828963888e5d5af` (repair commit `fix(web): obtain
+server consume grant before native consume on late join`, body carries
+`Refs: TKT-207ai`). No code change, no push, no Status flip, no AC tick, no
+grade. Every command below was executed verbatim in this working tree.
+
+**Repair delivery against the 2026-11-28 REQUESTED-CHANGES (grade C) findings
+— read at HEAD with `file:line`:**
+
+1. Signaling `consume` BEFORE native consume —
+   `apps/web/src/lib/rtc/media-negotiation.ts:583` `const grant = await
+   plane.consume(producerId);` precedes `:590` `await recvNative.consume({…})`.
+2. Server-granted `rtp_parameters` by identity —
+   `media-negotiation.ts:591-594` passes `id: grant.consumer_id`,
+   `kind: grant.kind ?? kind`, `rtpParameters: grant.rtp_parameters` (fail-closed
+   on empty grant at `:584-588`); the tagged `consume` clientmessage is sent by
+   `plane.consume` at `:542-550`. Fixture asserts identity at
+   `late-joiner-tile.spec.tsx:562-563` (`toBe(GRANTED_RTP_PARAMETERS)`,
+   `not.toBe(CAPS)`).
+3. Serialized carrier application — `page.tsx:977` `carrierApplying`, guard
+   `:984-985`, batch detach `:987-989`, `finally` reset `:1045-1047`; both event
+   handlers call `applyProducerCarrier()` at `:1054` and `:1084`.
+4. Peer listener before join — `joinAckChannel` installs its `room:peers`
+   listener at `media-negotiation.ts:650-655` (before the wrapped `join` emit at
+   `:666-672`); `page.tsx:794-795` creates it before `socket.emit('join')` at
+   `:845`, and `:966-973` drains `earlyRoomPeers` into `peerAliases`.
+5. Honest `published` flag — `page.tsx:991-1000`: all `publishTrack` awaits
+   finish before `published = true` (no early flag, so retry is not suppressed).
+6. Grant-less native listener fails closed —
+   `media-negotiation.ts:500-504`: `grantedConsumers.get(producerId)` and
+   `if (granted === undefined) throw new Error(MEDIA_ACK_REFUSED)` with `errback`;
+   no signaling re-issue, no invented id.
+
+**Operative AC bars (each executed verbatim; all exit 0 / `OK`):**
+
+| Bar | Exit | Output |
+| --- | ---- | ------ |
+| AC1 | 0 | `OK` |
+| AC6 | 0 | `OK` |
+| AC7 | 0 | `OK` |
+| AC8 | 0 | `OK` |
+| AC9 | 0 | `OK` |
+| AC11 | 0 | `OK` |
+| AC12 | 0 | `OK` |
+| AC13 | 0 | `OK` |
+| AC15 | 0 | `OK` |
+
+The AC11 scoped bar
+(`awk '/^## Verification/,/^## Audit/' … | grep -Fqx 'MECHANISM_PINNED=1' …`)
+was re-run after this subsection was appended: exit 0 / `OK`. The single
+mechanism marker stays the one landed at `:489`. Fixture markers each appear
+exactly once in their spec: `grep -cF 'LATE_JOINER_TILE=1'
+apps/web/src/app/session/late-joiner-tile.spec.tsx` → `1` (`:566`);
+`grep -cF 'R4_NARROWING_OK=1' apps/web/src/app/session/r4-narrowing.spec.tsx` →
+`1` (`:452`); each occurs in no other file under `apps/web/src`.
+
+**Scoped suites** (`FORCE_COLOR=0 bunx nx test @csprng/web
+--testPathPatterns=<pattern> --runInBand --skip-nx-cache`):
+
+| Pattern | Suites | Tests | Exit |
+| ------- | ------ | ----- | ---- |
+| `late-joiner-tile` | 1 passed / 1 total | 2 passed / 2 total | 0 — prints `    LATE_JOINER_TILE=1` |
+| `r4-narrowing` | 1 passed / 1 total | 1 passed / 1 total | 0 — prints `    R4_NARROWING_OK=1` |
+| `real-media-negotiation` | 1 passed / 1 total | 10 passed / 10 total | 0 |
+| `real-transport-connect` | 1 passed / 1 total | 1 passed / 1 total | 0 |
+| `room-peer-discovery` | 1 passed / 1 total | 6 passed / 6 total | 0 |
+| `consumer-carrier` | 1 passed / 1 total | 2 passed / 2 total | 0 |
+| `room-connect-error` | 2 passed / 2 total | 6 passed / 6 total | 0 |
+
+Total: 8 suite files, 28 tests passed. **Negative malformed-grant case:** the
+`CONSUME_ACK_REFUSED` test (`late-joiner-tile.spec.tsx:570-626`) was run by name
+(`--testNamePattern='CONSUME_ACK_REFUSED'`) → `Test Suites: 1 passed, 1 total`,
+`Tests: 1 skipped, 1 passed, 2 total`, exit 0; it asserts the empty grant is
+refused before any native consume (`:613-618`) and that no tile is fabricated
+(`:619-624`). **Ordered seam log:** `operationLog` records signaling consume at
+`late-joiner-tile.spec.tsx:215-218` and native consume at `:144-148`; the
+`LATE_JOINER_TILE` case asserts exactly one signaling entry and
+`indexOf(bobNative) > indexOf(bobSignaling)` at `:548-555`, plus grant identity
+at `:556-563`. These assertions execute in the green run cited above.
+
+**Static / byte evidence:** `bunx tsc --noEmit -p apps/web/tsconfig.json` → exit
+0, no output; scoped `bunx eslint <six TKT-207ai paths>` → exit 0, only the
+pre-existing `ESLintIgnoreWarning`. Baseline `380a3a987…`: `page.tsx:833`
+baseline/worktree both `c5812673341d612c4e78abe6a2803ac0c20c5613`; `^export `
+lines of `media-negotiation.ts` both `e1884b0d54e5d3bc3355e6c218c340a42c138c77`;
+`device.ts` blob both `19715e77e74df90b012630bdf4ad4fc80ba8778b`; AC15 baseline
+`726,852` normalized and worktree `726,851` both
+`f6e209583ef72993cfb5e098ce2d5d935d04bc3e`. Worktree `page.tsx`: `stream: null`
+count `0`, `new MediaStream()` `0`, `new MediaStream([])` `0`, `new MediaStream([`
+`1` (real-track carrier), `joinTimeout = d.joinTimeoutMs ?? 15000` count `1`,
+larger-timeout regex count `0`.
+
+**Footer:** `git show -s --format=%B db2cc4458a0e0b23cabdaba18828963888e5d5af`
+→ `Refs: TKT-207ai`; it is HEAD and touches exactly three paths (the two
+production files above plus `late-joiner-tile.spec.tsx`).
+
+**Gates:** `node scripts/gate-doc-integrity.mjs --quiet` → exit 0,
+`REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1`, `VERDICT: PASS`.
+`node scripts/gate-done-ac-ticked.mjs` → exit 0, `REGRESSION=0`, `VERDICT: PASS`.
+`node scripts/gate-audit-placeholder.mjs` → exit 0, `REGRESSION=0`,
+`VERDICT: PASS`. `node scripts/gate-ticket-uniqueness.mjs` → exit 0,
+`PASS — 712 ticket files, 405 unique numeric IDs, 0 duplicates`.
+`node scripts/gate-ticket-index-order.mjs` → exit 0,
+`TOTALS SCANNED=712 SKIPPED=62 VIOLATIONS=0`, `VERDICT: PASS`.
+
+**Gap disclosed (not repaired by this lane):** AC6's green result depends on an
+**uncommitted, foreign** edit to `apps/web/src/app/session/r4-narrowing.spec.tsx`
+(+6/−1) that gives its fake consume ack a non-empty `rtp_parameters` grant. The
+committed fixture at this HEAD still carries `rtp_parameters: {}`, which the new
+fail-closed check at `media-negotiation.ts:584-588` refuses, so AC6 would fail on
+a clean tree. The edit is another lane's work, was left untouched, and must be
+committed by its owner before a clean-tree close. No code-review grade is
+issued — this is a testing re-gate only, not the lead review or close.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -806,6 +922,7 @@ coverage is not this lane's slice and no session file was touched.
 | 2026-11-28 | project-manager | Record — AC15 corrected byte guard | Record — AC15 corrected byte guard. By addition only: AC15 added as the operative byte guard comparing the baseline `726,852` window (with the `stream: null` line normalized out on that side only) against the fixed worktree `726,851` window; executed at HEAD `f05767fc1` it exited 0 / `OK` with `f6e209583ef72993cfb5e098ce2d5d935d04bc3e` on both sides. AC14 retained as history and withdrawn as operative, superseded by AC15 (its baseline side hashed `3931ff8d9efd9b14dd47d950800e9f9aeb7b81e2` versus worktree `f6e209583ef72993cfb5e098ce2d5d935d04bc3e` after the one-line shift); AC6 line-833 hash unchanged (`c5812673341d612c4e78abe6a2803ac0c20c5613` on both sides) and AC8 `stream: null` count 0. Close tick set updated to AC1–AC15 with AC14 ticked BY SUPERSESSION on AC15's evidence; the five AC1–AC5 waiver rows are still deleted at close per the OPERATIVE CLOSE PLAN; conflict, executed hash proof and rejected alternatives filed in the Decision log. No AC ticked, `- **Status:** open` unchanged. No grade — cutter record only, not a QA or code-review row. |
 | 2026-11-28 | frontend-testing | Testing gate — TKT-207ai web slice | Verdict: Testing gate — TKT-207ai web slice. All operative AC bars green (AC1, AC6–AC9, AC11–AC13, AC15 exit 0 / `OK`); AC10 and AC14 raw bars exit 1 and are withdrawn as operative per the close-set notes (AC10 → AC14 → AC15), with AC15 green as the corrected byte guard. Both fixture markers print exactly once; positive R16 proof present (`late-joiner-tile.spec.tsx:496-510` asserts tagged `produce`/`consume` `clientmessage` actions with real tracks and carrier producer ids). Seven requested suite patterns green (8 Jest suite files, 27 tests passed); pre-existing stale `/mint` stub failure in `room.callscreen.spec.tsx` disclosed, out of scope, not repaired. `tsc --noEmit` exit 0; scoped eslint exit 0; export-lines, `device.ts` and `page.tsx:833` byte-identical to baseline `380a3a98`; six paths footer-owned by `687d8f0b6` / `158b9db0e`. All five gates PASS (doc-integrity `--quiet` REGRESSION=0; done-ac-ticked; audit-placeholder; uniqueness; index-order). No code-review grade issued — this is the testing gate only, not the lead review or close. No Status change, no AC ticked. HEAD `816135ad7c0c4b1544b9c217e5f21dbd0604de32`. |
 | 2026-11-28 | frontend-lead | QA-stage code review — TKT-207ai web slice (REQUESTED-CHANGES, grade C; A floor not met) | Verdict: REQUESTED-CHANGES, grade C — the A floor is not met. All three preconditions held (six paths clean; `687d8f0b6` / `158b9db0e` carry `Refs: TKT-207ai`; tsc/eslint/operative bars green). Blocking finding: the real consume half is a seam-only symptom patch — `media-negotiation.ts:570-588` calls `recvNative.consume({id:'pending-…', rtpParameters: native.rtpCapabilities})` and relies on a `consume` event (`media-negotiation.ts:511-513`) that mediasoup-client 3.24.5 never emits (`Transport.js:298/434`, zero `emit('consume')` in `node_modules/mediasoup-client/lib/`); `Transport.consume` validates `rtpParameters` with `ortc.canReceive`, which throws `TypeError: missing codec.payloadType` on router capabilities (executed probe). Signal creates the Consumer only on the tagged `consume` clientmessage (`endpoint.rs:1070-1095`), which the real path therefore never sends; the fixture's tagged-action assertion passes only because `FakeNativeTransport.consume` (`late-joiner-tile.spec.tsx:128-142`) synthesizes that event. No Signal/Core/mint file touched; ADR-022d accepted, no mint work found. Seven criteria with executed evidence in the subsection below. No AC ticked, no Status change, no close. |
+| 2026-11-28 | frontend-testing | Re-gate — TKT-207ai consume repair | Verdict: Re-gate — TKT-207ai consume repair. At HEAD `db2cc4458a0e0b23cabdaba18828963888e5d5af` (footer `Refs: TKT-207ai`) all ten operative bars (AC1, AC6–AC9, AC11–AC13, AC15) exit 0 / `OK`; both fixture markers print exactly once; seven scoped suites green (8 files, 28 tests), incl. the `CONSUME_ACK_REFUSED` negative case and the ordered signaling-before-native seam assertion with grant identity (`late-joiner-tile.spec.tsx:548-563`). tsc/eslint exit 0; all four byte hashes match baseline; no `stream: null`/`new MediaStream()`/`([])`, `new MediaStream([` present, timeout default unchanged. All five gates PASS (doc-integrity REGRESSION=0). Gap disclosed: AC6 depends on an uncommitted foreign edit to `r4-narrowing.spec.tsx` adding a valid grant — left untouched, owner must commit it before a clean-tree close. No grade issued — testing re-gate only, not the lead review or close; no Status change, no AC tick, no push. |
 
 ### QA-stage code review — 2026-11-28 (frontend-lead, by addition; REQUESTED-CHANGES, grade C)
 
