@@ -586,6 +586,206 @@ At the `done` flip the close lane must:
 
 **By addition — 2026-11-28 close-set restatement update for AC14 (by addition only; the two close-set subsections above stand byte-identically as history; no AC ticked):** The operative close tick set stated in the two subsections above is updated from AC1–AC13 to **AC1–AC14** by the note appended in `## AC waivers`. **AC10 is ticked BY SUPERSESSION on AC14's evidence** (the placeholder-normalized byte guard, exit 0 / `OK`), in addition to AC1 → AC11, AC2 → AC12, AC5 → AC13, AC3 → AC10 and AC4 → AC7/AC8/AC9; AC14 ticks on its own verbatim bar. AC10's raw bar is retained as history and is not claimed green. The five withdrawn `## AC waivers` rows are still deleted at close per the OPERATIVE CLOSE PLAN; nothing here ticks a box now or changes `- **Status:** open`.
 
+### Testing gate — 2026-11-28 (frontend-testing, by addition)
+
+Scope: TESTING + static-analysis gate only — no code changes, no push, no Status
+flip, no AC ticked. Delivered slices `687d8f0b6` (production wiring) and
+`158b9db0e` (two fixtures), verified at HEAD
+`816135ad7c0c4b1544b9c217e5f21dbd0604de32`. Each pass bar below was executed
+verbatim in its own subshell; `OK` is the bar's own stdout on success.
+
+| Bar | Exit | Output |
+| --- | ---- | ------ |
+| AC1 | 0 | `OK` |
+| AC6 | 0 | `OK` |
+| AC7 | 0 | `OK` |
+| AC8 | 0 | `OK` |
+| AC9 | 0 | `OK` |
+| AC10 | 1 | no output — raw bar withdrawn as operative |
+| AC11 | 0 | `OK` |
+| AC12 | 0 | `OK` |
+| AC13 | 0 | `OK` |
+| AC14 | 1 | no output — raw bar withdrawn as operative |
+| AC15 | 0 | `OK` |
+
+Verbatim commands (exact as executed):
+
+AC1:
+
+```sh
+grep -Fq 'MECHANISM_PINNED=1' docs/tickets/TKT-207ai-late-joiner-remote-tile.md && echo OK
+```
+exit 0, output `OK`.
+
+AC6:
+
+```sh
+out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/r4-narrowing.spec.tsx' --testNamePattern='R4_NARROWING_OK' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    R4_NARROWING_OK=1')" = 1 && test "$(git show 380a3a98788f32b61d9108b0ec1a068557b5300b:'apps/web/src/app/session/[roomId]/page.tsx' | sed -n '833p' | git hash-object --stdin)" = "$(sed -n '833p' 'apps/web/src/app/session/[roomId]/page.tsx' | git hash-object --stdin)" && echo OK
+```
+exit 0, output `OK`.
+
+AC7:
+
+```sh
+f='apps/web/src/app/session/[roomId]/page.tsx'; test -f "$f" && test "$(grep -cF 'setRemoteParticipants' "$f")" -ge 1 && test "$(grep -cF 'new MediaStream()' "$f")" = 0 && test "$(grep -cF 'new MediaStream([])' "$f")" = 0 && echo OK
+```
+exit 0, output `OK`.
+
+AC8:
+
+```sh
+f='apps/web/src/app/session/[roomId]/page.tsx'; test -f "$f" && test "$(grep -cF 'setRemoteParticipants' "$f")" -ge 1 && test "$(grep -cF 'stream: null' "$f")" = 0 && echo OK
+```
+exit 0, output `OK`.
+
+AC9:
+
+```sh
+f='apps/web/src/app/session/[roomId]/page.tsx'; test -f "$f" && test "$(grep -cF 'joinTimeout = d.joinTimeoutMs ?? 15000' "$f")" = 1 && test "$(grep -cE 'joinTimeoutMs \?\? (15001|[2-9][0-9]{4,})' "$f")" = 0 && echo OK
+```
+exit 0, output `OK`.
+
+AC10:
+
+```sh
+set -e; head=380a3a98788f32b61d9108b0ec1a068557b5300b; f='apps/web/src/app/session/[roomId]/page.tsx'; m=apps/web/src/lib/rtc/media-negotiation.ts; d=apps/web/src/lib/rtc/device.ts; test -f "$f" && test -f "$m" && test -f "$d" || exit 1; test "$(git show "${head}:$f" | sed -n '726,851p' | git hash-object --stdin)" = "$(sed -n '726,851p' "$f" | git hash-object --stdin)" || exit 1; test "$(git show "${head}:$m" | grep '^export ' | git hash-object --stdin)" = "$(grep '^export ' "$m" | git hash-object --stdin)" || exit 1; test "$(git rev-parse "${head}:apps/web/src/lib/rtc/device.ts")" = "$(git hash-object "$d")" || exit 1; echo OK
+```
+exit 1, no output. This raw bar is **withdrawn as operative** by this ticket's
+close-set notes (AC10 → AC14 → AC15); it fails only on the one-line shift from
+deleting the baseline `stream: null` line, not on a seam breach. Its export-line
+and `device.ts` halves were run separately and are green (below). AC15 is the
+operative byte guard.
+
+AC11:
+
+```sh
+awk '/^## Verification/,/^## Audit/' docs/tickets/TKT-207ai-late-joiner-remote-tile.md | grep -Fqx 'MECHANISM_PINNED=1' && awk '/^## Verification/,/^## Audit/' docs/tickets/TKT-207ai-late-joiner-remote-tile.md | grep -Fq 'VERDICT' && echo OK
+```
+exit 0, output `OK`. Re-run after this subsection was appended: still exit 0 / `OK`.
+
+AC12:
+
+```sh
+out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/late-joiner-tile.spec.tsx' --testNamePattern='LATE_JOINER_TILE' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    LATE_JOINER_TILE=1')" = 1 && echo OK
+```
+exit 0, output `OK`.
+
+AC13:
+
+```sh
+out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/late-joiner-tile.spec.tsx' --testNamePattern='LATE_JOINER_TILE' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    LATE_JOINER_TILE=1')" = 1 && grep -Fq 'new MediaStream([' apps/web/src/app/session/'[roomId]'/page.tsx && echo OK
+```
+exit 0, output `OK`.
+
+AC14:
+
+```sh
+set -e; head=380a3a98788f32b61d9108b0ec1a068557b5300b; f='apps/web/src/app/session/[roomId]/page.tsx'; test -f "$f" || exit 1; test "$(git show "${head}:$f" | sed -n '726,851p' | grep -vF 'stream: null' | git hash-object --stdin)" = "$(sed -n '726,851p' "$f" | grep -vF 'stream: null' | git hash-object --stdin)" && echo OK
+```
+exit 1, no output. Withdrawn as operative and superseded by AC15; the baseline
+`726,851` normalized side hashes `3931ff8d9efd9b14dd47d950800e9f9aeb7b81e2`
+while the worktree `726,851` side hashes
+`f6e209583ef72993cfb5e098ce2d5d935d04bc3e` (baseline line 852 shifted into the
+fixed window). Recorded as history only.
+
+AC15:
+
+```sh
+set -e; base=380a3a98788f32b61d9108b0ec1a068557b5300b; f='apps/web/src/app/session/[roomId]/page.tsx'; test -f "$f" || exit 1; test "$(git show "${base}:$f" | sed -n '726,852p' | grep -vF 'stream: null' | git hash-object --stdin)" = "$(sed -n '726,851p' "$f" | git hash-object --stdin)" && echo OK
+```
+exit 0, output `OK`. Both sides hash
+`f6e209583ef72993cfb5e098ce2d5d935d04bc3e`.
+
+Byte-guard diagnostics (executed): baseline `726,851` raw
+`61e990d485f484992827fe51d034e7b83d5076fa`; worktree `726,851` raw
+`f6e209583ef72993cfb5e098ce2d5d935d04bc3e`; baseline `726,851` normalized
+`3931ff8d...`; baseline `726,852` normalized
+`f6e209583ef72993cfb5e098ce2d5d935d04bc3e`; worktree `726,851` (AC15)
+`f6e209583ef72993cfb5e098ce2d5d935d04bc3e`; `page.tsx:833` baseline and worktree
+both `c5812673341d612c4e78abe6a2803ac0c20c5613`; worktree `stream: null` count
+`0`.
+
+**Fixture markers (each exactly once):** `grep -cF 'LATE_JOINER_TILE=1'
+apps/web/src/app/session/late-joiner-tile.spec.tsx` → `1` (line 513,
+`process.stdout.write('    LATE_JOINER_TILE=1\n')`);
+`grep -cF 'R4_NARROWING_OK=1'
+apps/web/src/app/session/r4-narrowing.spec.tsx` → `1` (line 447). Neither marker
+occurs in any other file under `apps/web/src`.
+
+**Positive R16 proof (pre-flight finding F2) — PRESENT.** The `LATE_JOINER_TILE`
+fixture does not assert only track identity. `late-joiner-tile.spec.tsx:496-510`
+asserts the tagged `clientmessage` `produce`/`consume` actions themselves:
+`bobSocket.actions('produce')` non-empty with `kind === 'video'` and
+`rtp_parameters.track === BOB_LOCAL_TRACK`; `bobSocket.actions('consume')`
+non-empty with `producer_id === PRODUCER_ALICE` and
+`transport_id === 'recv-bob'`; `aliceSocket.actions('produce')` carries
+`ALICE_LOCAL_TRACK`; `aliceSocket.actions('consume')[0].producer_id ===
+PRODUCER_BOB`. Both producer IDs come from the injected closed `room:producers`
+carrier, not a guess.
+
+**Scoped web suites** (`FORCE_COLOR=0 bunx nx test @csprng/web
+--testPathPatterns=<pattern> --runInBand --skip-nx-cache`):
+
+| Pattern | Suites | Tests | Exit |
+| ------- | ------ | ----- | ---- |
+| `real-media-negotiation` | 1 passed / 1 total | 10 passed / 10 total | 0 |
+| `real-transport-connect` | 1 passed / 1 total | 1 passed / 1 total | 0 |
+| `room-peer-discovery` | 1 passed / 1 total | 6 passed / 6 total | 0 |
+| `consumer-carrier` | 1 passed / 1 total | 2 passed / 2 total | 0 |
+| `room-connect-error` | 2 passed / 2 total | 6 passed / 6 total | 0 |
+| `late-joiner-tile` | 1 passed / 1 total | 1 passed / 1 total | 0 — prints `    LATE_JOINER_TILE=1` |
+| `r4-narrowing` | 1 passed / 1 total | 1 passed / 1 total | 0 — prints `    R4_NARROWING_OK=1` |
+
+**DISCLOSURE — pre-existing stale `/mint` stub failure (out of scope, not
+repaired).** `FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='room.callscreen' --runInBand --skip-nx-cache`
+exited 1: `Test Suites: 2 failed, 2 total`, `Tests: 2 failed, 5 passed, 7 total`.
+Both `src/app/session/room.callscreen.spec.tsx:356` and
+`src/app/conference/room.callscreen.spec.tsx:429` expect the stale mint stub
+(`ticket-stub-1` / `ticket-stub-conf-1`) and receive `undefined`. These are
+TKT-207h Slice B/C fixtures, not in this ticket's paths; no repair attempted.
+
+**Static analysis:** `bunx tsc --noEmit -p apps/web/tsconfig.json` → exit 0, no
+output. `bunx eslint 'apps/web/src/app/session/[roomId]/page.tsx'
+apps/web/src/lib/rtc/media-negotiation.ts apps/web/src/lib/rtc/transport.ts
+apps/web/src/components/call/ParticipantGrid.tsx
+apps/web/src/app/session/late-joiner-tile.spec.tsx
+apps/web/src/app/session/r4-narrowing.spec.tsx` → exit 0, no lint findings; it
+prints a pre-existing Node/tooling warning (`ESLintIgnoreWarning: The
+".eslintignore" file is no longer supported`), which is not a lint error in a
+touched path.
+
+**Byte identity vs baseline `380a3a98788f32b61d9108b0ec1a068557b5300b`:**
+`^export ` lines of `media-negotiation.ts` baseline/worktree both
+`e1884b0d54e5d3bc3355e6c218c340a42c138c77` (`EXPORT_IDENTICAL=1`); all of
+`device.ts` baseline/worktree both blob `19715e77e74df90b012630bdf4ad4fc80ba8778b`
+(`DEVICE_IDENTICAL=1`); `page.tsx:833` both
+`c5812673341d612c4e78abe6a2803ac0c20c5613` (`PAGE833_IDENTICAL=1`).
+
+**Footer ownership** (`git log --name-only --format='COMMIT %H %s'
+--grep='Refs: TKT-207ai'`): all six delivered paths are covered by a commit
+carrying this ticket's footer — `687d8f0b6` owns
+`apps/web/src/app/session/[roomId]/page.tsx`,
+`apps/web/src/lib/rtc/media-negotiation.ts`,
+`apps/web/src/lib/rtc/transport.ts`,
+`apps/web/src/components/call/ParticipantGrid.tsx`; `158b9db0e` owns
+`apps/web/src/app/session/late-joiner-tile.spec.tsx` and
+`apps/web/src/app/session/r4-narrowing.spec.tsx`.
+
+**Gates:** `node scripts/gate-doc-integrity.mjs --quiet` → exit 0,
+`TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1`,
+`VERDICT: PASS`. `node scripts/gate-done-ac-ticked.mjs` → exit 0,
+`TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=59`, `VERDICT: PASS`.
+`node scripts/gate-audit-placeholder.mjs` → exit 0,
+`TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=43`, `VERDICT: PASS`.
+`node scripts/gate-ticket-uniqueness.mjs` → exit 0, `PASS — 709 ticket files,
+404 unique numeric IDs, 0 duplicates`. `node scripts/gate-ticket-index-order.mjs`
+→ exit 0, `TOTALS SCANNED=709 SKIPPED=62 VIOLATIONS=0`, `VERDICT: PASS`.
+
+**Non-blocking gap (reported, not a gate):** the doc-integrity session-coverage
+probe reports TKT-207ai with 12 committed slices lacking a session section naming
+the ticket. It is REPORT-ONLY and cannot move TOTALS or the exit code; session-log
+coverage is not this lane's slice and no session file was touched.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -604,6 +804,7 @@ At the `done` flip the close lane must:
 | 2026-11-28 | project-manager | Pre-flight promotion gate (draft → open) | Verdict: Promotion — draft → open on dual pre-flight ACCEPT. Pass 5 both lanes ACCEPT at the same HEAD `0ea7d7640b89e956bfb326c85a280e6776f78a51`: technical implementation-detail grade B+ (B− floor cleared), lifecycle lane no blockers, every AC pass bar executed. Status flipped draft → open in this commit and the README TKT-207ai status cell mirrored; no AC ticked; implementation dispatch still requires the user's explicit ruling. No grade — cutter promotion record only, not a QA or code-review row. |
 | 2026-11-28 | project-manager | Record — resolve AC8/AC10 byte-guard conflict | Record — resolve AC8/AC10 byte-guard conflict. By addition only: AC14 added as the operative placeholder-normalized byte guard over `sed -n '726,851p'` (baseline `380a3a98788f32b61d9108b0ec1a068557b5300b`), verified exit 0 / `OK` at the current `open` HEAD before implementation; AC10 retained as history and withdrawn as operative for the `page.tsx:840` `stream: null` line, superseded by AC14 in combination with AC8; close tick set updated to AC1–AC14 with AC10 ticked BY SUPERSESSION on AC14's evidence, five waiver-row deletion unchanged; conflict, exact `file:line` evidence and rejected alternatives filed in the Decision log. No AC ticked, Status stays `open`. No grade — cutter record only, not a QA or code-review row. |
 | 2026-11-28 | project-manager | Record — AC15 corrected byte guard | Record — AC15 corrected byte guard. By addition only: AC15 added as the operative byte guard comparing the baseline `726,852` window (with the `stream: null` line normalized out on that side only) against the fixed worktree `726,851` window; executed at HEAD `f05767fc1` it exited 0 / `OK` with `f6e209583ef72993cfb5e098ce2d5d935d04bc3e` on both sides. AC14 retained as history and withdrawn as operative, superseded by AC15 (its baseline side hashed `3931ff8d9efd9b14dd47d950800e9f9aeb7b81e2` versus worktree `f6e209583ef72993cfb5e098ce2d5d935d04bc3e` after the one-line shift); AC6 line-833 hash unchanged (`c5812673341d612c4e78abe6a2803ac0c20c5613` on both sides) and AC8 `stream: null` count 0. Close tick set updated to AC1–AC15 with AC14 ticked BY SUPERSESSION on AC15's evidence; the five AC1–AC5 waiver rows are still deleted at close per the OPERATIVE CLOSE PLAN; conflict, executed hash proof and rejected alternatives filed in the Decision log. No AC ticked, `- **Status:** open` unchanged. No grade — cutter record only, not a QA or code-review row. |
+| 2026-11-28 | frontend-testing | Testing gate — TKT-207ai web slice | Verdict: Testing gate — TKT-207ai web slice. All operative AC bars green (AC1, AC6–AC9, AC11–AC13, AC15 exit 0 / `OK`); AC10 and AC14 raw bars exit 1 and are withdrawn as operative per the close-set notes (AC10 → AC14 → AC15), with AC15 green as the corrected byte guard. Both fixture markers print exactly once; positive R16 proof present (`late-joiner-tile.spec.tsx:496-510` asserts tagged `produce`/`consume` `clientmessage` actions with real tracks and carrier producer ids). Seven requested suite patterns green (8 Jest suite files, 27 tests passed); pre-existing stale `/mint` stub failure in `room.callscreen.spec.tsx` disclosed, out of scope, not repaired. `tsc --noEmit` exit 0; scoped eslint exit 0; export-lines, `device.ts` and `page.tsx:833` byte-identical to baseline `380a3a98`; six paths footer-owned by `687d8f0b6` / `158b9db0e`. All five gates PASS (doc-integrity `--quiet` REGRESSION=0; done-ac-ticked; audit-placeholder; uniqueness; index-order). No code-review grade issued — this is the testing gate only, not the lead review or close. No Status change, no AC ticked. HEAD `816135ad7c0c4b1544b9c217e5f21dbd0604de32`. |
 
 ## Files touched (TKT-207ai)
 
