@@ -52,6 +52,20 @@ not a placeholder, not an absent tile. Both participants must see each other.
   may be a prerequisite before dispatch. This requirement is added by addition;
   no acceptance criterion is ticked or rewritten by this record.
 
+**By addition — 2026-11-28 fix-pass-1 requirements (R7 above and R1–R6 stand
+byte-identical as history):**
+
+- **R8 — Web slice only, no cross-ticket AC dependency.** This ticket's ACs are
+  graded on a hermetic fake-socket seam that injects the closed `room:producers`
+  carrier defined by the accepted ADR-022d; they are never graded on Signal or
+  Core production code. Signal advertisement is owned by TKT-207aj and the
+  Core-mint party binding by TKT-207ak. Supersedes: none.
+- **R9 — R4/AC24 narrowing propagation.** A carrier-derived Consumer with a
+  matching `room:peers` alias and a real-media tile is allowed; an alias-only
+  `?role=consumer` tile stays suppressed and the byte-frozen suppression at
+  `page.tsx:833` is unchanged. Supersedes: ADR-022d D7 pin, via the 2026-11-28
+  user acceptance record (authorizer `user`, HEAD `47221241`).
+
 ## Background / context
 
 User-reported on 2026-11-28, immediately after the TKT-412 join deadlock fix
@@ -89,6 +103,12 @@ implementation is dispatched.
   `ADR-053` references above stand as history and resolve to ADR-022d per the
   relocation note already landed in this ticket.
 
+**By addition — 2026-11-28 ADR-022d acceptance and mint-rule withdrawal (no landed prose rewritten):**
+
+- ADR-022d is **accepted** by the user's 2026-11-28 ruling "Accept ADR-022d (Recommended)" (acceptance record authorizer `user`, HEAD `47221241`). This supersedes at its line the stale `draft` / `reviewed` prose above (the `:101-104` corpus-ownership note and the relocation/re-home risk notes at `:467-498`), which stands byte-identically as history. The ADR gate is discharged.
+- The operative dispatch gate is unchanged and still twofold: this draft must clear its **own** draft-ticket promotion pre-flight (two read-only lanes, every AC pass bar executed, fix → re-review to ACCEPT, hard cap 10 passes), and implementation still requires the **user's explicit dispatch ruling** at that HEAD. ADR acceptance alone authorizes no dev lane, dispatches no slice and ticks no AC.
+- ADR-022d D1b–D1e (the Core-mint party binding) were **withdrawn as operative rules by addition** at the 2026-11-28 user ruling "Yes — withdraw mint rules, drop 207ak (Recommended)"; their text stays byte-identically as history and **no mint-binding claim is operative** in this ticket or its siblings. TKT-207ak was closed on that basis. Any future binding requires a product ruling and then ADR-052's own lettered amendment.
+
 ## Scope
 
 - **In scope:** the web client's remote-participant/tile path and the real
@@ -103,6 +123,34 @@ implementation is dispatched.
   existing Join ack and `room:peers` event. The Signal join/peer-set contract is
   owned by the Signal lanes; if the defect is there, this ticket records the
   finding and hands off rather than changing Signal unilaterally.
+
+**By addition — 2026-11-28 web-slice narrowing (this note governs both `## Scope`
+and `## Implementation details`; every landed line above stands as history):**
+
+- **This ticket is the web slice only.** Its ACs are graded on a hermetic
+  fake-socket seam that injects the closed `room:producers` carrier from
+  **accepted** ADR-022d into the web client. They are **never** graded on Signal
+  or Core production code, and no AC here waits on either landing.
+- **Signal advertisement → TKT-207aj.** The `room:producers` emit, the
+  `PeerAliasRegistry::alias_for` lookup and the owner-peer `record` at
+  `authorize.rs:204-209` are built and owned by TKT-207aj. This ticket consumes
+  only the resulting carrier through the fake socket.
+- **Core-mint party binding → OUT OF SCOPE and owned by no ticket.** It belongs
+  to **ADR-052 Deferred row 2** (`ADR-052:132`, "Session-bound mint authorization
+  (D5)", owner `security + backend-lead`, trigger "Product ruling, then its own
+  lettered amendment"), not to a ticket. TKT-207ak, the ticket that would have
+  implemented it, is **closed**; ADR-052 D5 (`ADR-052:67`) and ADR-022c S1
+  (`ADR-022c:179`) reject participant binding in v1. ADR-022d D1b–D1e are
+  withdrawn as operative, so there is no contract for a mint-binding ticket.
+- **AC2 and AC5 are graded on the hermetic fake-socket seam** injecting the
+  accepted D2 carrier, never on Signal advertisement or Core mint production.
+  The single-outcome fixture asserts the exact tracked object is carried to the
+  late joiner's tile `srcObject`.
+- **Consumed D2 contract pin:** this ticket consumes `alias_for`
+  (`peer_discovery.rs:95-136`) plus the owner-peer `record` (`authorize.rs:204-209`)
+  that feed the carrier — both owned and built by TKT-207aj. It does not invent,
+  emit or modify either; it injects the resulting
+  `{room_id, producers:[{alias, producer_id, kind}]}` payload on a fake socket.
 
 ## Reproduction (bugfix tickets — REQUIRED)
 
@@ -167,6 +215,22 @@ ADR-053 is accepted; the earlier "Not yet pinned" line above stays as history):*
   handoff ticket under ADR-053. TKT-410 R4 is narrowed to "alias-only tiles are
   Provider-only" as part of ADR-053, not by a silent rule change.
 
+**By addition — 2026-11-28 consumed-contract pins (the pins above stand byte-identically as history):**
+
+- The D2 carrier is **consumed, never built**: `alias_for`
+  (`peer_discovery.rs:95-136`) and the owner-peer `record` (`authorize.rs:204-209`)
+  are owned by TKT-207aj; this web slice injects only the resulting closed
+  `room:producers` `{room_id, producers:[{alias, producer_id, kind}]}` payload
+  through the fake socket.
+- The hermetic fixture is the only grading venue for AC2/AC5; no AC here depends
+  on Signal or Core code landing, and no mint-binding rule is operative
+  (ADR-022d D1b–D1e withdrawn; TKT-207ak closed; any future binding is ADR-052
+  Deferred row 2's product ruling + lettered amendment).
+- `page.tsx:833` (`if (role !== 'provider') return;`) is byte-frozen by AC6 and
+  AC10. The R4/AC24 narrowing is **by addition only**: a carrier-derived Consumer
+  with a matching `room:peers` alias and a real-media tile renders; an alias-only
+  `?role=consumer` tile stays suppressed.
+
 ## Plan
 
 1. Investigation (read-only): trace the remote-tile path in both room pages,
@@ -189,6 +253,7 @@ ADR-053 is accepted; the earlier "Not yet pinned" line above stays as history):*
 | 2026-11-28 | Caller identity is derived from the verified booking read (`consumer_id`, then `provider_id`), fail-closed; no URL hint and no new ADR for this half (D1) | The verified booking read ALREADY carries `consumer_id` (`apps/gateway/src/booking/booking.controller.ts:474`; ADR-039a D1 gates Core's emit to `caller.Role == consumer && caller.ConsumerID == view.ConsumerID`; mapper gate `booking_grpc.go:348,353`; web type/read `lib/booking/api.ts:170-174,324-329`; BFF relays verbatim `app/api/booking/[...path]/route.ts:122,131`) and `provider_id` (`:468`, to any entitled reader). Derivation rule, fail-closed and with no URL hint: non-empty `consumer_id` → caller is the owning Consumer, my id = `consumer_id`; else non-empty `provider_id` → Provider, my id = `provider_id`; else refuse. Only additions OUTSIDE the guarded block are needed (`session/[roomId]/page.tsx:1862-1866`: derive role from one memoized verified read instead of `?role=`; `:1878-1882`: pass the derived role plus the same read as both `bookingRead` and `consumerBookingRead`). No contract invention → no new ADR for this half. Rejected: `?role=` URL hint (unverified, bypasses R3); a server-derived `caller_role` field for this half (a separate booking/gateway handoff — recorded as the Q8 residual, not invented here). |
 | 2026-11-28 | Producer-id carrier: new closed Signal `room:producers` event with ADR-053 prerequisite and a separate Signal handoff; `room:peers` stays byte-identical (D2) | The authoritative set already exists at `apps/signal/src/rtc/authorize.rs:195-201` (`ProducerRegistry::producers_in_room(tenant, room)`) but is never advertised. Proposed closed new event `room:producers` with `{room_id, producers:[{alias, producer_id, kind}]}`; alias from `PeerAliasRegistry` (`peer_discovery.rs:95-136`); full sorted/deduped snapshot on join and after Produce/removal; the client refuses producers whose alias is absent from the pinned `room:peers` set. This is a new cross-team wire contract → ADR REQUIRED (architect recommends ADR-053, tags architecture/backend/security, reviewers security + backend-lead + frontend-lead, B− floor, 10-round cap); the Signal lane owns implementation in a separate handoff ticket under ADR-053. Rejected: adding ids to the Join ack; reusing `room:peers` (breaks TKT-410 R3 byte identity); client-guessing ids (violates R3). |
 | 2026-11-28 | Corpus ownership reframe (by addition): TKT-413 is a legitimate separate implementation ticket for "Alice and Bob see each other's remote tiles," not a new feature — the OUTCOME is named and repeatedly handed off in the corpus but the IMPLEMENTATION OWNER is unowned; the ADR remains needed as the verdict-level amendment ADR-022d under the accepted ADR-022, not a standalone contract | User challenged whether a new ADR was needed, asking whether "Alice and Bob see each other's remote tiles" was already in the corpus. Read-only corpus check confirmed the outcome is named: TKT-207g (`docs/tickets/TKT-207g-integration-loop-close.md:9` Status `open`; Goal at `:2`/`:19` a 1-1 live end-to-end session on a real venue; Scope at `:46` "Media flows both ways; SFU-observed payload is ciphertext") is the e2e proof (Playwright loop driver on a live venue), currently NOT-RUN behind its venue STOP LINE (`:40`, `:101`), but its Scope at `:53` explicitly puts "Individual slice implementation (TKT-207b–TKT-207f)" OUT of scope and its Boundaries at `:74` say "This ticket owns the two spec files and their marker assertions only" — it is NOT the implementation owner. Three tickets hand the real peer map / `produce()` wiring to TKT-207g while TKT-207g disclaims slice implementation: `TKT-207n:387` and `TKT-207o:654` ("a real 2-1 session needs the server's participant/track events, which are TKT-207g's wiring. Named handoff, not a gap in this slice."); `TKT-207p:37` ("Publish path — unwired — the pages create send/recv transports, then run a probe round-trip only; no `produce()` call exists on either page") and `:104` ("the actual transmission is a named handoff to TKT-207g, never an AC"); `TKT-410a` (`done`) proved negotiation payloads only, with transport stubs "DISCLOSED, NOT FIXED (out of scope for this ticket)" at `:322`. This is an unowned handoff, so a separate implementation ticket is legitimate, not a new feature. The ADR is still needed because accepted ADR-022 settled SFU/signaling/room/E2EE/TURN but never decided how a late joiner learns which producers exist; per the user's ruling it is a verdict-level amendment under the accepted parent → ADR-022d, not a standalone contract (the ADR-053→ADR-022d relocation note already landed in `9061febe` and stands byte-identical, not duplicated here). Rejected: folding this into TKT-207g (it owns e2e specs only, is NOT-RUN behind a venue STOP LINE, and disclaims slice implementation at `:53`/`:74`); treating the gap as a corpus defect needing no ticket (three named handoffs already exist — the outcome is named, the owner is not); cutting a brand-new standalone ADR (the user ruled ADR-022d, a lettered verdict-level amendment under ADR-022, not a new standalone contract). No AC ticked or rewritten; Status stays `draft`; README row unchanged. |
+| 2026-11-28 | Fix pass 1 (by addition): record both draft pre-flight HOLD verdicts, the scope-narrowing ruling, and the later mint-rules-withdrawal ruling | The draft-ticket promotion pre-flight returned **HOLD** on both halves: the technical lane graded **C+** (AC1's bar was a bare `grep -Fq` with no positive file assertion; AC4 was prose-only with no exact command or expected output; AC3's `device.ts` byte bar was not zsh-safe; and no single-outcome bar proved the R4/AC24 narrowing) and the lifecycle lane returned **5 blockers** (a cross-ticket AC dependency on Signal/Core, stale ADR-022d `draft`/`reviewed` prose, an unowned Core-mint binding, no `(R#)` citations on AC1–AC5, and no operative AC tracing R8/R9). The user then ruled "cut two more 207 children; narrow this one", cutting TKT-207aj (Signal advertisement) and TKT-207ak (Core mint) and narrowing this ticket to the web slice. The user later ruled "Yes — withdraw mint rules, drop 207ak (Recommended)": ADR-022d D1b–D1e were withdrawn as operative by addition and TKT-207ak was closed, leaving the Core-mint binding owned by ADR-052 Deferred row 2 rather than by a ticket. Recorded by addition; every landed decision row, AC, reproduction byte and the Status line stand unchanged. |
 
 ## Acceptance criteria
 
@@ -208,6 +273,18 @@ ADR-053 is accepted; the earlier "Not yet pinned" line above stays as history):*
       fixture, with evidence pasted in `## Verification`.
 
 - [ ] **AC5 — AC2 clarified — real remote track at tile `srcObject`, not a jsdom `MediaStream` constructor.** Pass bar: `out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/late-joiner-tile.spec.tsx' --testNamePattern='LATE_JOINER_TILE' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    LATE_JOINER_TILE=1')" = 1 && grep -Fq 'new MediaStream([' apps/web/src/app/session/'[roomId]'/page.tsx && echo OK`. Recorded by addition 2026-11-28: this supersedes AC2's literal "real MediaStream" wording only — AC2 stays as history; no AC is ticked by this record.
+
+- [ ] **AC6 — R4/AC24 narrowing: carrier Consumer renders, alias-only tile suppressed (R3, R4, R9; by addition, 2026-11-28).** A single-outcome fixture proves a carrier-derived Consumer tile renders while an alias-only `?role=consumer` tile stays suppressed, and the `page.tsx:833` suppression is byte-identical. Pass bar (exit 0, `OK`): `out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/r4-narrowing.spec.tsx' --testNamePattern='R4_NARROWING_OK' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    R4_NARROWING_OK=1')" = 1 && test "$(git show 380a3a98788f32b61d9108b0ec1a068557b5300b:'apps/web/src/app/session/[roomId]/page.tsx' | sed -n '833p' | git hash-object --stdin)" = "$(sed -n '833p' 'apps/web/src/app/session/[roomId]/page.tsx' | git hash-object --stdin)" && echo OK`. Single outcome: exactly one fixture passes, its marker prints once, and line 833 of the session page hashes identically to baseline. No cross-ticket AC dependency — the carrier is injected on a fake socket, not produced by Signal or Core. AC4 stays as history.
+- [ ] **AC7 — No hardcoded stream (R4, R6; by addition, 2026-11-28).** Pass bar (exit 0, `OK`): `f='apps/web/src/app/session/[roomId]/page.tsx'; test -f "$f" && test "$(grep -cF 'setRemoteParticipants' "$f")" -ge 1 && test "$(grep -cF 'new MediaStream()' "$f")" = 0 && test "$(grep -cF 'new MediaStream([])' "$f")" = 0 && echo OK`. The `test -f` plus the positive `setRemoteParticipants` occurrence means an absent or emptied file cannot tick green. Single-outcome replacement for AC4's "no hardcoded stream" clause; AC4 stays as history.
+- [ ] **AC8 — No `stream: null` placeholder standing in for remote media (R4, R6; by addition, 2026-11-28).** Pass bar (exit 0, `OK`): `f='apps/web/src/app/session/[roomId]/page.tsx'; test -f "$f" && test "$(grep -cF 'setRemoteParticipants' "$f")" -ge 1 && test "$(grep -cF 'stream: null' "$f")" = 0 && echo OK`. The `test -f` plus the positive `setRemoteParticipants` occurrence means an absent or emptied file cannot tick green. Single-outcome replacement for AC4's "no `stream: null` placeholder" clause; AC4 stays as history.
+- [ ] **AC9 — No timeout extension as a symptom patch (R4, R6; by addition, 2026-11-28).** Pass bar (exit 0, `OK`): `f='apps/web/src/app/session/[roomId]/page.tsx'; test -f "$f" && test "$(grep -cF 'joinTimeout = d.joinTimeoutMs ?? 15000' "$f")" = 1 && test "$(grep -cE 'joinTimeoutMs \?\? (15001|[2-9][0-9]{4,})' "$f")" = 0 && echo OK`. The positive `= 1` on the baseline `15000` join-timeout default plus `test -f` means an absent or emptied file cannot tick green, and any larger default fails closed. Single-outcome replacement for AC4's "no timeout extension" clause; AC4 stays as history.
+- [ ] **AC10 — Seam byte identity, zsh-safe operative bar (R4, R8; by addition, 2026-11-28).** Pass bar (exit 0, `OK`): `set -e; head=380a3a98788f32b61d9108b0ec1a068557b5300b; f='apps/web/src/app/session/[roomId]/page.tsx'; m=apps/web/src/lib/rtc/media-negotiation.ts; d=apps/web/src/lib/rtc/device.ts; test -f "$f" && test -f "$m" && test -f "$d" || exit 1; test "$(git show "${head}:$f" | sed -n '726,851p' | git hash-object --stdin)" = "$(sed -n '726,851p' "$f" | git hash-object --stdin)" || exit 1; test "$(git show "${head}:$m" | grep '^export ' | git hash-object --stdin)" = "$(grep '^export ' "$m" | git hash-object --stdin)" || exit 1; test "$(git rev-parse "${head}:apps/web/src/lib/rtc/device.ts")" = "$(git hash-object "$d")" || exit 1; echo OK`. The `device.ts` comparison uses the zsh-safe `"${head}:apps/web/src/lib/rtc/device.ts"` form; the three `test -f` guards mean an absent file cannot tick green. AC3 stays as history; this is the operative byte bar.
+
+**By addition — 2026-11-28 R-citation assignments (AC1–AC5 are NOT rewritten; the `(R#)` tokens are assigned here without touching their text):**
+
+- AC1 → **R1**; AC2 → **R2, R5, R7**; AC5 → **R2, R7**. AC3 → R4 and AC4 → R6 remain the historical citations on those lines; AC3/AC4 stay as history and AC10 / AC7–AC9 are the operative bars that replace them.
+- Operative coverage: AC6 → R3, R4, R9; AC7 → R4, R6; AC8 → R4, R6; AC9 → R4, R6; AC10 → R4, R8.
+- Every requirement R1–R9 is traced by at least one operative AC: R1 (AC1), R2 (AC2, AC5), R3 (AC6), R4 (AC6–AC10), R5 (AC2), R6 (AC7–AC9), R7 (AC2, AC5), R8 (AC10), R9 (AC6). No AC box is ticked by this record.
 
 ## AC waivers
 
@@ -384,6 +461,7 @@ line and every landed row above are left byte-identical.
 | 2026-11-28 | project-manager | Record — user ruling: both D1 and D2 in scope | User answered "Both — full two-way media (Recommended)"; the scope decision-log row, R7, and Q6 were added by addition. No grade — ruling record only, not a QA or code-review row. |
 | 2026-11-28 | project-manager | Record — architecture ruling for D1/D2 | Architecture ruling recorded by addition at HEAD `0129aa1d` (byte guards `61e990d4…`, `e1884b0d…`, device `19715e77…` green): two decision-log rows, the architecture-ruling `## Verification` subsection, AC5, Q7/Q8 and the implementation-details pins were added. "AC2 and AC3 do not conflict; no AC3 supersession required." No grade — record only, not a QA or code-review row. |
 | 2026-11-28 | project-manager | Record — re-home to TKT-207ai | By-addition re-home of this draft from `TKT-413-late-joiner-remote-tile.md` to `TKT-207ai-late-joiner-remote-tile.md` at the user's 2026-11-28 ruling ("so it should be under 207 not 413"): title header, `## Files touched` heading and the AC1 pass-bar filename literal updated; README index row removed and replaced in the 207 family position. All prior `TKT-413` prose self-references stand as history resolving to this ticket; `- **Status:** draft` unchanged, all five ACs unticked, the user's reproduction and every decision row (including the corpus-ownership row) byte-identical. No grade — record only, not a QA or code-review row. |
+| 2026-11-28 | project-manager | Fix pass 1 — pre-flight blockers | Fix pass 1 — pre-flight blockers. Both draft pre-flight HOLD verdicts recorded (technical grade C+, lifecycle 5 blockers), the user's "cut two more 207 children; narrow this one" scope ruling and the later "withdraw mint rules, drop 207ak" ruling folded by addition; ADR-022d acceptance (authorizer `user`, HEAD `47221241`) and the D1b–D1e withdrawal noted; Scope/Implementation details narrowed to the web slice with Signal → TKT-207aj and Core mint → ADR-052 Deferred row 2; AC6 (R9) and AC7–AC10 (R4/R8) added as single-outcome operative bars; R1–R9 citation coverage assigned. No AC ticked, `- **Status:** draft` unchanged, no dispatch authorized. No grade — cutter record only, not a QA or code-review row. |
 
 ## Files touched (TKT-207ai)
 
