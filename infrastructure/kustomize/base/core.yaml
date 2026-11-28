@@ -30,6 +30,8 @@ spec:
                 configMapKeyRef:
                   name: core-config
                   key: PORT
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: otel-collector:4317
           livenessProbe:
             httpGet:
               path: /healthz
