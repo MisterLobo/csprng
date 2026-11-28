@@ -15,11 +15,13 @@
 #![cfg_attr(not(test), forbid(unsafe_code))]
 
 use std::env;
+use std::sync::Arc;
 
 use dotenv::dotenv;
 use loco_rs::cli;
 use rustls::crypto::CryptoProvider;
 use tracing::info;
+use tracing_subscriber::fmt::writer::{BoxMakeWriter, MakeWriterExt};
 
 use signal::app::App;
 use signal::rtc::signaling::debug_cause::{
@@ -49,11 +51,38 @@ async fn main() -> loco_rs::Result<()> {
 
     let is_json = env::var("LOG_FORMAT").as_deref() == Ok("json");
 
+    // TKT-412 R22: with DEBUG=1 in a non-production venue, tee the SAME
+    // formatted events to a dev-only file. The file is opened ONCE here at
+    // the composition root (append-or-create, no rotation/truncation policy
+    // in code); `tmp/` is already gitignored (root .gitignore:5). DEBUG=0
+    // opens nothing, and the production FATAL gate above has already exited
+    // before this point.
+    let debug_file: Option<Arc<std::fs::File>> = if debug_enabled {
+        std::fs::create_dir_all("tmp").expect("DEBUG=1: cannot create tmp/");
+        Some(Arc::new(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open("tmp/signal-debug.log")
+                .expect("DEBUG=1: cannot open tmp/signal-debug.log"),
+        ))
+    } else {
+        None
+    };
+    // Type-erased so both subscriber arms below use the same fanout shape:
+    // stdout always, plus the one open file when DEBUG=1. `.and()` is the
+    // `MakeWriterExt` composition from the already-pinned tracing-subscriber.
+    let make_writer = || match debug_file.as_ref() {
+        Some(file) => BoxMakeWriter::new(std::io::stdout.and(Arc::clone(file))),
+        None => BoxMakeWriter::new(std::io::stdout),
+    };
+
     // One subscriber configuration, installed in BOTH modes. `LOG_FORMAT`
     // changes the format only; console mode must still get a subscriber.
     if is_json {
         tracing_subscriber::fmt()
             .with_env_filter(log_filter)
+            .with_writer(make_writer())
             .with_target(true)
             .with_file(true)
             .with_line_number(true)
@@ -62,6 +91,7 @@ async fn main() -> loco_rs::Result<()> {
     } else {
         tracing_subscriber::fmt()
             .with_env_filter(log_filter)
+            .with_writer(make_writer())
             .with_target(true)
             .with_file(true)
             .with_line_number(true)
