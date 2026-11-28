@@ -101,17 +101,6 @@ export interface MediaTransportLike {
   readonly closed: boolean;
   on(event: 'connect', handler: TransportConnectHandler): void;
   close(): void;
-  /**
-   * Explicit DTLS connect on real-style transports. Optional: the dev-only
-   * auto-fire fixture has no such method, and handler-driven transports emit
-   * `connect` themselves. When present, `createMediaPlane` drives it from the
-   * Join ack before the page waits for `RtcTransport` to reach `connected`.
-   */
-  connect?(
-    dtlsParameters: types.DtlsParameters,
-    callback: () => void,
-    errback: (error: Error) => void,
-  ): void;
 }
 
 /** Send side produces; recv side consumes. Fixed at construction. */

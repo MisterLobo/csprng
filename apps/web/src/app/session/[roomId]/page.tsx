@@ -349,7 +349,7 @@ export function parseRoomPeers(
   return [...aliases];
 }
 
-async function waitForConnected(
+export async function waitForConnected(
   transports: RtcTransport[],
   timeoutMs: number,
 ): Promise<void> {
@@ -878,7 +878,6 @@ export function CallScreen({
         const sendTransport = media.send;
         const recvTransport = media.recv;
         transportsRef.current = [sendTransport, recvTransport];
-        await waitForConnected(transportsRef.current, joinTimeout);
         if (cancelJoinRef.current)
           throw new JoinError('join-failed', 'cancelled');
 
@@ -922,9 +921,17 @@ export function CallScreen({
         if (!media.device.loaded) {
           throw new JoinError('join-failed', COPY_JOIN_FAILED);
         }
+        // mediasoup-client fires its `connect` event only from produce or
+        // consume, so both transports are legitimately `new` here. Assert
+        // what is actually wired: a device loaded from the verified Join ack
+        // and transports constructed from that ack's ids (the injected dev
+        // seam has no ack, only constructed transport ids).
         if (
-          sendTransport.state !== 'connected' ||
-          recvTransport.state !== 'connected'
+          media.mode === 'join'
+            ? ack === null ||
+              sendTransport.id !== ack.producer_transport.transport_id ||
+              recvTransport.id !== ack.consumer_transport.transport_id
+            : sendTransport.id.length === 0 || recvTransport.id.length === 0
         ) {
           throw new JoinError('join-failed', COPY_JOIN_FAILED);
         }

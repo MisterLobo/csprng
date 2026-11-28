@@ -1,29 +1,40 @@
 /**
- * TKT-412 (R25/AC39) — explicit DTLS connect on a real-style native transport.
+ * TKT-412 (R27/AC41) — a mediasoup-client-shaped native transport has NO
+ * `connect()` method; its `connect` event is fired only by produce/consume.
+ * The join must therefore reach in-call while both `RtcTransport` instances
+ * are still `new`, and a later produce/consume must still drive the tagged
+ * `clientmessage` connect actions through `RtcTransport.handleConnect`.
  *
- * The native transport here registers the `connect` handler but never
- * auto-fires it (unlike `DevConnectNativeTransport`). Only an explicit
- * `connect(dtlsParameters, callback, errback)` from `createMediaPlane` may
- * turn the tagged `clientmessage` connect actions into the server ack that
- * moves both `RtcTransport` instances to `connected`. One TOP-LEVEL case so
- * the anchored `--testNamePattern` selects it; no venue, service, credential,
- * port-forward or browser RTC stack. Jest indents the marker by four spaces.
+ * One TOP-LEVEL case so the anchored `--testNamePattern` selects it; no
+ * venue, service, credential, port-forward or browser RTC stack. Jest
+ * indents the marker by four spaces.
  */
 
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { types } from 'mediasoup-client';
+import { CallScreen, type CallScreenDeps } from './[roomId]/page';
+
+jest.mock('@/lib/rtc/config', () => ({
+  SIGNAL_URL: 'wss://signal.stub/rtc',
+}));
+
 import {
-  createMediaPlane,
   readJoinMediaAck,
   type JoinTransportParams,
-  type MediaDeviceLike,
 } from '@/lib/rtc/media-negotiation';
+import type { DeviceLike } from '@/lib/rtc/device';
+import type { CryptoBackend } from '@/lib/crk/wasm-crypto';
 import type {
-  MediaTransportLike,
   SignalingAck,
   SignalingSocket,
   TransportConnectHandler,
 } from '@/lib/rtc/transport';
 
+const ROUTER_ID = 'router-no-preconnect';
+const ROOM_ID = 'alice-chen-1-1';
+const TICKET = 'ticket-no-preconnect';
+
+/** Non-empty caps: a complete, valid `type: "join"` ack is required. */
 const ROUTER_CAPS = {
   codecs: [
     {
@@ -37,15 +48,10 @@ const ROUTER_CAPS = {
   headerExtensions: [],
 } as unknown as types.RtpCapabilities;
 
-const EMPTY_CAPS = {
-  codecs: [],
-  headerExtensions: [],
-} as unknown as types.RtpCapabilities;
+const SEND_ID = 'srv-send-no-preconnect';
+const RECV_ID = 'srv-recv-no-preconnect';
 
-const SEND_ID = 'srv-send-real-connect';
-const RECV_ID = 'srv-recv-real-connect';
-
-/** Distinct DTLS parameter blobs so each direction's ack is identifiable. */
+/** DISTINCT DTLS blobs so each direction's connect action is identifiable. */
 const SEND_DTLS = {
   role: 'client',
   fingerprints: [{ algorithm: 'sha-256', value: 'AA:BB:SEND' }],
@@ -80,23 +86,23 @@ function transportParams(
   } as unknown as JoinTransportParams;
 }
 
-/** A complete, valid `type: "join"` ack with non-empty caps. */
 const JOIN_ACK = {
   type: 'join',
-  router_id: 'router-real-connect',
+  router_id: ROUTER_ID,
   rtp_capabilities: ROUTER_CAPS,
   producer_transport: transportParams(SEND_ID, SEND_DTLS),
   consumer_transport: transportParams(RECV_ID, RECV_DTLS),
 };
 
-class RealStyleNativeTransport implements MediaTransportLike {
+/**
+ * mediasoup-client shape: registers the `connect` handler but exposes no
+ * `connect()` method and NEVER auto-fires it. The event fires only when the
+ * fixture simulates a later produce/consume.
+ */
+class MediaSoupShapedTransport {
   closed = false;
   readonly handlers: TransportConnectHandler[] = [];
-  readonly connectCalls: {
-    readonly dtlsParameters: types.DtlsParameters;
-    readonly callback: () => void;
-    readonly errback: (error: Error) => void;
-  }[] = [];
+  readonly connectFirings: types.DtlsParameters[] = [];
 
   constructor(readonly id: string) {}
 
@@ -108,33 +114,33 @@ class RealStyleNativeTransport implements MediaTransportLike {
     this.closed = true;
   }
 
-  /**
-   * Register-only until called: no `queueMicrotask` auto-fire. The `connect`
-   * event is emitted exclusively from this explicit call, with the DTLS
-   * parameters and callback/errback pair supplied by `createMediaPlane`.
-   */
-  connect(
-    dtlsParameters: types.DtlsParameters,
-    callback: () => void,
-    errback: (error: Error) => void,
-  ): void {
-    this.connectCalls.push({ dtlsParameters, callback, errback });
-    queueMicrotask(() => {
-      if (this.closed) {
-        errback(new Error('native transport closed'));
-        return;
-      }
-      for (const handler of this.handlers) {
-        handler({ dtlsParameters }, callback, errback);
-      }
-    });
+  /** The real client fires `connect` from produce/consume, never pre-call. */
+  produce(dtls: types.DtlsParameters): void {
+    this.fireConnect(dtls);
+  }
+
+  consume(dtls: types.DtlsParameters): void {
+    this.fireConnect(dtls);
+  }
+
+  private fireConnect(dtls: types.DtlsParameters): void {
+    this.connectFirings.push(dtls);
+    for (const handler of this.handlers) {
+      handler(
+        { dtlsParameters: dtls },
+        () => undefined,
+        (error: Error) => {
+          throw error;
+        },
+      );
+    }
   }
 }
 
-class RealStyleDevice implements MediaDeviceLike {
+class MediaSoupShapedDevice implements DeviceLike {
   loaded = false;
-  sendNative: RealStyleNativeTransport | null = null;
-  recvNative: RealStyleNativeTransport | null = null;
+  sendNative: MediaSoupShapedTransport | null = null;
+  recvNative: MediaSoupShapedTransport | null = null;
 
   async load(): Promise<void> {
     this.loaded = true;
@@ -144,19 +150,19 @@ class RealStyleDevice implements MediaDeviceLike {
     return ROUTER_CAPS;
   }
 
-  createSendTransport(params: JoinTransportParams): MediaTransportLike {
-    this.sendNative = new RealStyleNativeTransport(params.transport_id);
+  createSendTransport(params: JoinTransportParams): MediaSoupShapedTransport {
+    this.sendNative = new MediaSoupShapedTransport(params.transport_id);
     return this.sendNative;
   }
 
-  createRecvTransport(params: JoinTransportParams): MediaTransportLike {
-    this.recvNative = new RealStyleNativeTransport(params.transport_id);
+  createRecvTransport(params: JoinTransportParams): MediaSoupShapedTransport {
+    this.recvNative = new MediaSoupShapedTransport(params.transport_id);
     return this.recvNative;
   }
 }
 
-/** Fake socket that acks only the two tagged `clientmessage` connect actions. */
-class AckingSocket implements SignalingSocket {
+/** Socket that acks the join, router caps and both tagged connect actions. */
+class JoinAckingSocket implements SignalingSocket {
   connected = true;
   readonly clientMessages: {
     readonly action: unknown;
@@ -173,6 +179,18 @@ class AckingSocket implements SignalingSocket {
     payload: Record<string, unknown>,
     ack?: (response: SignalingAck) => void,
   ): void {
+    if (event === 'join') {
+      ack?.(JOIN_ACK as unknown as SignalingAck);
+      return;
+    }
+    if (event === 'get-router-caps') {
+      ack?.({
+        ok: true,
+        routerId: ROUTER_ID,
+        routerRtpCapabilities: ROUTER_CAPS,
+      } as unknown as SignalingAck);
+      return;
+    }
     if (event === 'clientmessage') {
       this.clientMessages.push({
         action: payload.action,
@@ -210,62 +228,151 @@ class AckingSocket implements SignalingSocket {
   }
 }
 
-/** The page's `waitForConnected` loop, mirrored without importing the page. */
-async function waitForConnected(
-  transports: { readonly state: string }[],
-  timeoutMs: number,
-): Promise<void> {
-  const start = Date.now();
-  for (;;) {
-    if (transports.every((t) => t.state === 'connected')) return;
-    if (Date.now() - start > timeoutMs)
-      throw new Error('waitForConnected timed out');
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
+function makeStubBackend(): CryptoBackend {
+  let counter = 0;
+  const unused = (): never => {
+    throw new Error('stub: unused backend method');
+  };
+  return {
+    random32: () => {
+      counter += 1;
+      const out = new Uint8Array(32);
+      for (let i = 0; i < 32; i++) {
+        out[i] = (counter * 31 + i * 17 + 7) & 0xff;
+      }
+      return out;
+    },
+    x25519PublicFromPrivate: unused,
+    x25519Agree: unused,
+    hkdfSha256: unused,
+    aeadSeal: (key, nonce, plaintext, aad) => {
+      const safeAad = aad.length === 0 ? new Uint8Array([0]) : aad;
+      const out = new Uint8Array(plaintext.length + 16);
+      for (let i = 0; i < plaintext.length; i++) {
+        out[i] =
+          ((plaintext[i] ?? 0) ^
+            (key[i % key.length] ?? 0) ^
+            (nonce[i % nonce.length] ?? 0) ^
+            (safeAad[i % safeAad.length] ?? 0)) &
+          0xff;
+      }
+      for (let i = 0; i < 16; i++) {
+        out[plaintext.length + i] =
+          ((key[i % key.length] ?? 0) ^ (nonce[i % nonce.length] ?? 0) ^ 0x5a) &
+          0xff;
+      }
+      return out;
+    },
+    aeadOpen: (key, nonce, ciphertextAndTag, aad) => {
+      if (ciphertextAndTag.length < 16) {
+        throw new Error('stub: ciphertext too short');
+      }
+      const split = ciphertextAndTag.length - 16;
+      const ct = ciphertextAndTag.slice(0, split);
+      const tag = ciphertextAndTag.slice(split);
+      for (let i = 0; i < 16; i++) {
+        const expected =
+          ((key[i % key.length] ?? 0) ^ (nonce[i % nonce.length] ?? 0) ^ 0x5a) &
+          0xff;
+        if ((tag[i] ?? -1) !== expected) {
+          throw new Error('stub: authentication failed');
+        }
+      }
+      const safeAad = aad.length === 0 ? new Uint8Array([0]) : aad;
+      const pt = new Uint8Array(ct.length);
+      for (let i = 0; i < ct.length; i++) {
+        pt[i] =
+          ((ct[i] ?? 0) ^
+            (key[i % key.length] ?? 0) ^
+            (nonce[i % nonce.length] ?? 0) ^
+            (safeAad[i % safeAad.length] ?? 0)) &
+          0xff;
+      }
+      return pt;
+    },
+    ed25519PublicFromSeed: unused,
+    ed25519Sign: unused,
+    ed25519Verify: () => {
+      // Strict-verify success is a silent return; the stub never fails.
+    },
+  };
 }
 
-it('initiates explicit transport connect for a real-style native transport (REAL_TRANSPORT_CONNECT_INITIATED)', async () => {
-  const socket = new AckingSocket();
-  const device = new RealStyleDevice();
+const originalFetch = globalThis.fetch;
+let seenLogs: string[] = [];
+let logSpy: jest.SpyInstance | null = null;
 
-  const plane = await createMediaPlane({
-    ack: readJoinMediaAck(JOIN_ACK),
-    capabilities: EMPTY_CAPS,
-    socket,
+beforeEach(() => {
+  seenLogs = [];
+  globalThis.fetch = jest.fn(async () => ({
+    status: 200,
+    ok: true,
+    json: async () => ({ ticket: TICKET }),
+  })) as unknown as typeof fetch;
+  const original = console.log;
+  logSpy = jest
+    .spyOn(console, 'log')
+    .mockImplementation((...args: unknown[]) => {
+      seenLogs.push(args.map(String).join(' '));
+      (original as (...a: unknown[]) => void)(...args);
+    });
+});
+
+afterEach(() => {
+  logSpy?.mockRestore();
+  logSpy = null;
+  globalThis.fetch = originalFetch;
+});
+
+it('joins without pre-connect gating and connects on later produce (REAL_TRANSPORT_NO_PRECONNECT_DEADLOCK)', async () => {
+  const socket = new JoinAckingSocket();
+  const device = new MediaSoupShapedDevice();
+  const deps: CallScreenDeps = {
+    signalingConnector: () => socket,
     deviceFactory: () => device,
+    backendLoader: async () => makeStubBackend(),
+    sessionId: 'no-preconnect-session',
+    joinTimeoutMs: 1000,
+  };
+
+  render(<CallScreen roomId={ROOM_ID} preview deps={deps} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Join' }));
+
+  // (1) The join reaches in-call without waiting on `state === 'connected'`.
+  // The native transports have never fired `connect`, so RtcTransport has
+  // never flipped state and no tagged connect action exists yet.
+  await waitFor(() => {
+    expect(screen.getByText('connection_state: connected')).toBeTruthy();
+    expect(seenLogs).toContain('CALLSCREEN_JOIN_WIRED');
   });
+  expect(readJoinMediaAck(JOIN_ACK).producer_transport.transport_id).toBe(
+    SEND_ID,
+  );
+  expect(device.sendNative?.connectFirings).toEqual([]);
+  expect(device.recvNative?.connectFirings).toEqual([]);
+  expect(socket.clientMessages).toEqual([]);
 
-  // Both transports are already connected by createMediaPlane, so the page's
-  // wait loop resolves on its first poll instead of hitting the 15 s timer.
-  const started = Date.now();
-  await waitForConnected([plane.send, plane.recv], 1000);
-  expect(Date.now() - started).toBeLessThan(1000);
+  // (2) A later produce/consume fires the native `connect` event; the
+  // existing RtcTransport.handleConnect seam turns both into tagged
+  // `clientmessage` connect actions.
+  device.sendNative?.produce(SEND_DTLS);
+  device.recvNative?.consume(RECV_DTLS);
+  await waitFor(() => {
+    expect(socket.clientMessages).toEqual([
+      {
+        action: 'connect_producer_transport',
+        transport_id: SEND_ID,
+        dtls_parameters: SEND_DTLS,
+      },
+      {
+        action: 'connect_consumer_transport',
+        transport_id: RECV_ID,
+        dtls_parameters: RECV_DTLS,
+      },
+    ]);
+  });
+  expect(device.sendNative?.connectFirings).toEqual([SEND_DTLS]);
+  expect(device.recvNative?.connectFirings).toEqual([RECV_DTLS]);
 
-  // (1) Explicit connect invoked once per native transport with the ack's
-  // distinct DTLS parameters.
-  expect(device.sendNative?.connectCalls).toHaveLength(1);
-  expect(device.recvNative?.connectCalls).toHaveLength(1);
-  expect(device.sendNative?.connectCalls[0]?.dtlsParameters).toEqual(SEND_DTLS);
-  expect(device.recvNative?.connectCalls[0]?.dtlsParameters).toEqual(RECV_DTLS);
-
-  // (2) Both RtcTransport instances reach `connected`.
-  expect(plane.send.state).toBe('connected');
-  expect(plane.recv.state).toBe('connected');
-
-  // (3) Both tagged clientmessage actions reached the socket with the correct
-  // transport ids and DTLS parameters.
-  expect(socket.clientMessages).toEqual([
-    {
-      action: 'connect_producer_transport',
-      transport_id: SEND_ID,
-      dtls_parameters: SEND_DTLS,
-    },
-    {
-      action: 'connect_consumer_transport',
-      transport_id: RECV_ID,
-      dtls_parameters: RECV_DTLS,
-    },
-  ]);
-
-  console.log('REAL_TRANSPORT_CONNECT_INITIATED=1');
+  console.log('REAL_TRANSPORT_NO_PRECONNECT_DEADLOCK=1');
 });

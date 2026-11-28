@@ -103,12 +103,8 @@ class FakeTransport implements MediaTransportLike {
     this.closed = true;
   }
 
-  /**
-   * Drive the server's DTLS connect over the wired handler. This fixture
-   * models a handler-driven transport (no explicit `connect` method), so
-   * `createMediaPlane` leaves it to this explicit event trigger.
-   */
-  triggerConnect(dtlsParameters: types.DtlsParameters): void {
+  /** Drive the server's DTLS connect over the wired handler. */
+  connect(dtlsParameters: types.DtlsParameters): void {
     for (const handler of this.handlers) {
       handler(
         { dtlsParameters },
@@ -274,7 +270,7 @@ it('creates the receive transport from the loaded device (AC3_MEDIA_RECV_TRANSPO
 
 it('connects the send transport via clientmessage connect producer transport (AC4_MEDIA_CONNECT_PRODUCER_OK)', async () => {
   const world = await makeWorld();
-  world.device.sendTransport?.triggerConnect(DTLS);
+  world.device.sendTransport?.connect(DTLS);
   expect(clientMessages(world)).toEqual([
     {
       action: 'connect_producer_transport',
@@ -289,7 +285,7 @@ it('connects the send transport via clientmessage connect producer transport (AC
 
 it('connects the receive transport via clientmessage connect consumer transport (AC5_MEDIA_CONNECT_CONSUMER_OK)', async () => {
   const world = await makeWorld();
-  world.device.recvTransport?.triggerConnect(DTLS);
+  world.device.recvTransport?.connect(DTLS);
   expect(clientMessages(world)).toEqual([
     {
       action: 'connect_consumer_transport',
