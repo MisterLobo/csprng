@@ -50,7 +50,7 @@ data:
       split_queries_by_interval: 15m
       volume_enabled: true
     memberlist:
-      join_members: []
+      join_members: [loki-memberlist:7946]
     pattern_ingester:
       enabled: false
     query_range:
