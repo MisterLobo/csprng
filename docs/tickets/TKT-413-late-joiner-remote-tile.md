@@ -38,6 +38,14 @@ not a placeholder, not an absent tile. Both participants must see each other.
 - **R6 — Honest streaming.** The fix must wire real `produce`/`consume` and the
   tagged `clientmessage` transport/producer/consumer actions. No hardcoded media,
   no stub tile, no timeout extension as a symptom patch.
+- **R7 — Full two-way media in scope (user ruling 2026-11-28).** Full two-way
+  media is in scope: the fix must obtain real local tracks, call the real
+  `produce`/`consume` path, deliver a closed producer-id carrier to late joiners,
+  and attach a real remote track to the remote tile. No avatar-only placeholder
+  may satisfy AC2. This may require an architecture decision on (a) the verified
+  caller-participant carrier and (b) the closed producer-id carrier shape; an ADR
+  may be a prerequisite before dispatch. This requirement is added by addition;
+  no acceptance criterion is ticked or rewritten by this record.
 
 ## Background / context
 
@@ -114,6 +122,7 @@ Decision log before implementation is dispatched. The fix must respect R3–R6.
 | 2026-11-28 | Cut a separate bugfix ticket rather than fold this into the TKT-412 close | TKT-412 has its own CLOSE STOP LINE and is mid-close with QA gates in flight; a new symptom with a different code path deserves its own reproduction, ACs and review. Rejected: reopening TKT-412 again (would erase its review trail) or fixing silently with no ticket (violates ticket-first). |
 | 2026-11-28 | Verdict: the confirmed booked `/session/[roomId]` late-joiner flow is a DEFECT, not intended TKT-410 R4 behavior; the explicit `?role=consumer` branch is recorded as an open contract-amendment question | The booked Join link sets no `?role=`, so both participants are assigned `provider` and both mint the same `provider_id` as `peer_id`; R4 suppression (`if (role !== 'provider') return`, `page.tsx:833`) cannot fire in production. R4 applies only when a client is explicitly `role=consumer`, which is a test seam only. Rejected: declaring the missing tile intended (contradicted by the production carrier evidence, and Alice's own tile is `stream: null`); treating the `?role=consumer` branch as in-scope for this bugfix (resolving that branch needs a contract amendment, not a bugfix) — filed as an open question instead. |
 | 2026-11-28 | Mechanism: two defects — D1 peer-id collision and D2 no real media on either side | D1: both clients mint join tickets with the same `provider_id` (`page.tsx:754-775`, `:786-793`; `lib/rtc/join-ticket.ts:98`; API route `:144-165`; gateway `auth/backends.ts:952-955`; Core `auth_grpc_join_ticket.go:230`); Signal keys the alias registry on that `sub` and the second join overwrites the first. D2: the session page never calls `produce`/`consume` after `createMediaPlane` (`:867`) and Signal advertises no producer id, so even Alice's tile is `stream: null` (`:840`). Rejected: timeout extension (a symptom patch, forbidden by R6); `?role=consumer` URL hack (no verified caller-participant carrier, would bypass R3/R4); any change to the pinned TKT-410 R3 `room:peers` payload (violates R4 seam byte identity). |
+| 2026-11-28 | Scope ruling (by addition): fix BOTH D1 (distinct verified peer IDs so each client sees the other's tile) and D2 (real two-way media: `produce`/`consume` wired and a real remote `MediaStream` attached to the remote tile) | User was asked whether D1 and D2 — separate fixes of very different size — should both be covered, and answered "Both — full two-way media (Recommended)". The user's goal is that "Bob sees Alice" means actual video, not an avatar fallback; a D1-only fix would be cosmetic because the tile would appear but carry no real stream. Rejected: D1-only tile symmetry (cosmetic, leaves `stream: null`); diagnose-only / hold (does not deliver the user's goal); reopening TKT-412 (would erase its review trail and mix a different code path into a mid-close ticket). Recorded by addition; no AC ticked or rewritten, and Status stays `draft` pending the architecture ruling. |
 
 ## Acceptance criteria
 
@@ -231,6 +240,7 @@ MECHANISM_PINNED=1
 | ---- | ----- | ------------- | ------------- |
 | — | — | — | Pending. |
 | 2026-11-28 | project-manager | Investigation (read-only): late-joiner tile mechanism pinned | Investigation — late-joiner tile mechanism pinned; `MECHANISM_PINNED=1` recorded in `## Verification`; HEAD `598ff9f4e`, seam baseline `380a3a987`; AC3 byte bars green: `SEAM_SESSION_OK`, `SEAM_EXPORT_OK`, `SEAM_DEVICE_OK`. No grade — investigation record only, not a QA or code-review row. |
+| 2026-11-28 | project-manager | Record — user ruling: both D1 and D2 in scope | User answered "Both — full two-way media (Recommended)"; the scope decision-log row, R7, and Q6 were added by addition. No grade — ruling record only, not a QA or code-review row. |
 
 ## Files touched (TKT-413)
 
@@ -267,3 +277,16 @@ dispatch until answered):**
 - **Q5 — Hermetic fixture without a venue.** Is AC2's single-outcome Jest
   fixture possible with no venue and no service start, while still asserting a
   real remote `MediaStream`? If not, AC2 must be renegotiated before promotion.
+
+**By addition — 2026-11-28 user scope ruling (by addition, unresolved; do not
+dispatch until answered):**
+
+- **Q6 — AC2/AC3 conflict under the both-D1-and-D2 scope ruling.** The user's
+  scope ruling puts real two-way media in scope, which makes AC2 (real remote
+  stream) and AC3 (byte guards) potentially conflicting: obtaining a native
+  remote track may require changing `device.ts` or adding an `export` line to
+  `media-negotiation.ts`, both of which AC3 forbids. The architecture lane must
+  confirm a path that preserves `device.ts` byte identity and the `^export `
+  lines of `media-negotiation.ts`, or the ACs must be amended with a recorded
+  supersession (append-only decision-log row). No AC is ticked or rewritten by
+  this record.
