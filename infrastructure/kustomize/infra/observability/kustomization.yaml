@@ -8,6 +8,7 @@ namespace: csprng
 
 resources:
   - loki.yaml
+  - otel-collector.yaml
   - tempo.yaml
   - mimir.yaml
   - grafana.yaml

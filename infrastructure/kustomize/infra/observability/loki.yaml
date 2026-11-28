@@ -42,6 +42,7 @@ data:
     index_gateway:
       mode: simple
     limits_config:
+      allow_structured_metadata: false
       max_cache_freshness_per_query: 10m
       query_timeout: 300s
       reject_old_samples: true

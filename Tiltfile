@@ -235,8 +235,15 @@ k8s_resource(
 # Observability stack — loki -> tempo -> mimir -> grafana (TKT-413)
 k8s_resource(
     workload='tempo',
-    port_forwards='4317',
     resource_deps=['loki'],
+)
+
+# OTLP intake for both traces and logs (ADR-006a): host 4317 now targets the
+# Collector, which forwards traces to tempo and logs to loki.
+k8s_resource(
+    workload='otel-collector',
+    port_forwards='4317',
+    resource_deps=['tempo','loki'],
 )
 
 k8s_resource(

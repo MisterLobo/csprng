@@ -35,6 +35,3 @@ configMapGenerator:
   - name: ops-config
     literals:
       - PORT=8080
-  - name: otel-collector-config
-    files:
-      - otel-collector-config.yaml
