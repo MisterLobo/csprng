@@ -1,0 +1,150 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: TKT-207al — Mobile tiles stack instead of splitting: at ≤768px the grid must show one full-width tile, two equal halves, and an equal grid for 3+
+
+- **Type:** feature
+- **Priority:** P2
+- **Tags:** frontend, design
+- **Status:** draft
+- **Responsible agent:** frontend-dev (dispatch is a separate user ruling; this ticket is cut only)
+- **Agents (lifecycle):** project-manager (author/cutter, 2026-11-28); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-qa (QA, pending); frontend-lead (closer, pending)
+- **Created:** 2026-11-28
+- **Linked sessions:** `docs/sessions/2026-11-28.md`
+- **Parent:** [TKT-207](TKT-207-live-session-connect.md) — lettered child of the 207 family (`al`), cut after `ak`. The layout contract this ticket narrows is [TKT-207n](TKT-207n-live-room-real-participants.md)'s **desktop** count→layout rule (TKT-207n:59-60), which stays byte-identical. [TKT-207ai](TKT-207ai-late-joiner-remote-tile.md) is being implemented by another lane; this ticket touches neither that lane's code nor its scope.
+
+## Goal
+
+At a mobile viewport (≤768px) the participant tile grid (`ParticipantGrid`) shows **one full-width tile** when there is one participant, **two equal 50/50 tiles side by side** when there are two, and a **responsive equal grid** when there are three or more. The desktop rule pinned by TKT-207n — one full-stage participant, with two or more rendered as one stage plus fixed-width side tiles — stays byte-identical; this is a mobile-only change. Proof is hermetic: CSS-source assertions plus a Jest render that asserts the count hooks and the mobile class contract (jsdom has no layout, so the contract is classes and CSS, never pixels).
+
+## Requirements
+
+- **R1 — Desktop rule byte-identical.** The desktop portion of `ParticipantGrid.module.css` (everything before the `@media (max-width: 768px)` block) stays byte-identical to baseline HEAD `9008d6448018d0ec7c2b7bfefae3233d265221f4`: exactly one participant owns the full stage; two or more render one stage plus fixed-width `280px` side tiles. This is TKT-207n:59-60's pinned contract; no desktop byte may drift. Supersedes: none.
+- **R2 — Mobile-only equal split.** Inside `@media (max-width: 768px)` only: one participant renders a full-width tile; exactly two render two equal 50/50 tiles side by side; three or more render a responsive, wrapping, equal-basis grid. The old mobile stacking rule (`flex-direction: column` with the `.side { flex: 0 0 auto; width: 100% }` override) is removed. Supersedes: none.
+- **R3 — Hooks preserved.** The container keeps `aria-label="Participants"` and `data-participant-count={participants.length}`; every tile keeps `data-participant-id={id}`. The two hooks remain distinct attributes and neither substitutes for the other. Supersedes: none.
+- **R4 — No fabricated tiles.** The rendered `[data-participant-id]` count equals `participants.length` for every mobile case; the equal split adds no tile and invents no peer. Supersedes: none.
+- **R5 — Hermetic mechanical proof.** Every bar is a CSS-source `grep -cF` assertion or a Jest render whose marker prints only after all assertions pass; the mobile class contract is asserted through CSS-module classes, not pixels. The scoped suite runs with no browser, venue, credential or service start. Supersedes: none.
+
+## Background / context
+
+**Reported defect (user, 2026-11-28):** "fix the tiles must be mobile responsive, one tile full width, two tiles split equally, etc". The user clarified the rule: **mobile-only equal split** — keep TKT-207n's pinned desktop count→layout rule (one full stage + fixed-width side tiles) and at ≤768px make 1 tile full width, 2 tiles split 50/50 side by side, and 3+ a responsive equal grid.
+
+**Executed evidence at cut time (every anchor re-grepped 2026-11-28):**
+
+| Fact | Evidence |
+| --- | --- |
+| The grid's CSS already has a mobile block, but it STACKS rather than splits | `apps/web/src/components/call/ParticipantGrid.module.css:48` — `@media (max-width: 768px)`; `:49-53` sets `flex-direction: column` / `flex-wrap: nowrap` on both `.grid` and `.gridSingle`; `:55-58` overrides `.side` to `flex: 0 0 auto; width: 100%` |
+| The desktop rule is the pinned contract and stays | `ParticipantGrid.module.css:21-29` (`.grid` wraps, `.gridSingle` does not), `:31-46` (`.stage` `flex: 1 1 0`, `.side` `flex: 0 0 280px; width: 280px`); pinned in TKT-207n:59-60 and TKT-207n:90. R1 freezes everything before line 48. |
+| `ParticipantGrid.tsx` owns the count→layout rule and the hooks | `apps/web/src/components/call/ParticipantGrid.tsx:84` (`const single = participants.length === 1`), `:87-91` (`aria-label="Participants"`, `data-participant-count`, `className` from `styles.gridSingle`/`styles.grid`), `:96-100` (`data-participant-id`, `styles.tile` + `styles.stage`/`styles.side`) |
+| CSS home is the grid's own module, never per-page CSS | TKT-207n:59 and :90 pin it; the grid imports `./ParticipantGrid.module.css` at `ParticipantGrid.tsx:24` |
+| The existing grid spec is the no-fabrication precedent | `apps/web/src/components/call/participant-grid.spec.tsx:35-40,53-55` asserts the count hook AND the per-tile id count, and prints `GRID_ONE_PARTICIPANT` / `GRID_TWO_PARTICIPANTS` only after the assertions |
+
+**Web/TS QA constraint (mirrors TKT-207n's canonical web-gate block):** the repo's own web target runs through Nx — `npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='<regex>'` (the `test` target is `nx:run-commands` with `cwd: apps/web`, `command: jest`; the runner is Jest 30, whose path flag is `--testPathPatterns`). Jest pads its summary (`Tests:       3 passed, 3 total`), Nx injects ANSI colour, and the summary is emitted on stderr while spec `console.log` markers are on stdout — so every marker bar captures `2>&1` and strips ANSI with `sed 's/\x1b\[[0-9;]*m//g'`, and is judged on its PRINTED VALUE. The full web suite is foreign-red (TKT-207n discloses the set); every bar here is scoped through `--testPathPatterns`, never the whole suite. No bar is run at cut: all AC boxes stay unticked until the implementation lands.
+
+**The jsdom seam (TKT-207n precedent):** jsdom has no layout engine — it cannot measure a tile's width or verify a 50/50 split in pixels. The mechanical contract is therefore the CSS source (the media query, the two-up and three-up rules, the absence of the stack) plus the rendered class names: the spec imports `ParticipantGrid.module.css` and asserts `container.className` contains the module's class value, so it works whether the Jest CSS-module mapper returns the key or a hash. This ticket never asks for a pixel, screenshot or eyeball assertion.
+
+## Scope
+
+- **In scope:**
+  - `apps/web/src/components/call/ParticipantGrid.tsx` — class selection only: `gridSingle` for one participant, a new `gridTwo` for exactly two, a new `gridMany` for three or more. The per-tile `.tile`/`.stage`/`.side` class assignment stays as-is (R1's desktop half).
+  - `apps/web/src/components/call/ParticipantGrid.module.css` — inside the existing `@media (max-width: 768px)` block only: remove the stack, add the one-full-width, two-up 50/50 and three-up equal-grid rules. Everything before the media query stays byte-identical.
+  - `apps/web/src/components/call/participant-grid-mobile.spec.tsx` (NEW) — hermetic render spec for the 1- and 2-participant cases, asserting the hooks and the mobile class contract and printing `MOBILE_GRID_EQUAL_SPLIT=1`.
+- **Out of scope / non-goals:**
+  - The desktop layout bytes (R1) and any change outside the ≤768px media query.
+  - Per-page CSS: `apps/web/src/app/session/[roomId]/page.tsx`'s inline `ROOM_CSS`, `apps/web/src/app/conference/page.module.css`, or any other page-level rule. The grid's CSS home is its own module (TKT-207n:59, :90).
+  - `VideoTile.tsx` and its stream/variant contract; the mock-world injection seam; the reconnecting `renderOverlay` seam.
+  - TKT-207ai's late-joiner media/`produce`-`consume` wiring and its spec — another lane owns it; this ticket neither edits nor gates those files.
+  - Pixel/layout measurement, screenshots, manual UI confirmation, browser-e2e.
+  - ADRs, migrations, schema, backend, signaling, the mint plane, and the 207aj/207ak scopes.
+- **Interface boundary:**
+  - Consumes TKT-207n's grid contract byte-for-byte: the `ParticipantTile` shape, the `renderOverlay` seam, the `aria-label` / `data-participant-count` / `data-participant-id` hooks, and the desktop layout rule. This ticket changes only WHICH CSS-module class the `<ul>` receives at counts 1/2/3+ and what those classes mean inside the mobile media query.
+  - Consumes the CSS-module mapper supplied by `next/jest`; the spec asserts through the imported `styles` object, never through a hardcoded hashed name.
+  - TKT-207ai is a sequencing dependency (this slice builds on whatever that lane lands in `ParticipantGrid.tsx`), not a scope overlap: 207ai is late-joiner media, this is layout. No AC here waits on 207ai landing.
+
+## Implementation details
+
+- **Class selection (pinned, `ParticipantGrid.tsx`):** keep the existing `single = participants.length === 1` branch for `gridSingle`, and add exactly two count branches on the `<ul>`: `participants.length === 2` → `styles.gridTwo`; `participants.length >= 3` → `styles.gridMany`. The three classes are mutually exclusive and exactly one is applied. The per-tile class string (`styles.tile` + `styles.stage` for index 0, `styles.side` otherwise) is unchanged.
+- **Mobile CSS (pinned, inside `@media (max-width: 768px)` in `ParticipantGrid.module.css`):**
+  - Remove `flex-direction: column` and the `.side { flex: 0 0 auto; width: 100% }` override; the mobile container stays a row and wraps.
+  - `.gridSingle .tile { width: 100% }` — the one-participant tile owns the full row.
+  - `.gridTwo .tile { flex: 1 1 50%; width: 50%; max-width: 50% }` — two tiles share the row 50/50, side by side.
+  - `.gridMany { flex-wrap: wrap }` with `.gridMany .tile { flex: 1 1 33.333%; min-width: 0 }` — an equal-basis grid that wraps responsively at 3+.
+  - These names and values are pinned so the bars are deterministic; no new class is defined outside the media query (R1).
+- **Mobile spec (pinned, `participant-grid-mobile.spec.tsx`):** render `ParticipantGrid` directly with fabricated plain-object streams (`{ getTracks: () => [{ stop: () => undefined }] } as unknown as MediaStream`), as the existing grid spec does. Import `styles` from `./ParticipantGrid.module.css`. For 1 participant assert `aria-label="Participants"`, `data-participant-count === '1'`, exactly one `[data-participant-id]`, and `container.className` contains `styles.gridSingle`. For 2 participants assert `data-participant-count === '2'`, exactly two `[data-participant-id]` (R4), and `container.className` contains `styles.gridTwo`. Print `MOBILE_GRID_EQUAL_SPLIT=1` only after all assertions in those cases pass. No config mock, no venue, no `getUserMedia`, no `srcObject` assignment and no pixel assertion.
+- **Baseline anchor:** HEAD `9008d6448018d0ec7c2b7bfefae3233d265221f4` is the byte anchor for R1. The CSS file is clean at that HEAD; AC1 hashes the pre-media-query region of that version against the working tree.
+- **No new dependency, CLI, target or venue** is introduced. Lint/typecheck for the touched paths use the repo's existing `npx eslint` / `npx tsc --noEmit -p apps/web/tsconfig.json` instruments.
+
+## Plan
+
+1. Add the `gridTwo` / `gridMany` count branches to `ParticipantGrid.tsx` without touching the per-tile classes or the grid's props/hooks.
+2. Replace the stack rules inside `ParticipantGrid.module.css`'s `@media (max-width: 768px)` block with the pinned one-full-width, two-up 50/50 and three-up equal-grid rules; verify AC1's desktop byte guard first.
+3. Add `participant-grid-mobile.spec.tsx` with the pinned assertions and marker; run every AC bar verbatim and paste outputs into `## Verification`.
+4. QA gate (owner: frontend-testing + frontend-qa + frontend-lead): run the scoped `npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='participant-grid'` suite, `npx tsc --noEmit -p apps/web/tsconfig.json`, `cd apps/web && npx eslint src/components/call/ParticipantGrid.tsx src/components/call/participant-grid-mobile.spec.tsx --max-warnings=0`, and have the team lead perform the QA-stage code review — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`; then run the read-only doc-integrity gate.
+5. Lead close-out (owner: frontend-lead): verify 100% of ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` to `done` in the same commit.
+
+## Decision log (reasoning required)
+
+The responsible agent must record every material decision here WITH its reasoning. A decision without reasoning is incomplete — explain the why, not just the what.
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-28 | Cut this as the mobile-only child TKT-207al and keep TKT-207n's desktop rule byte-identical | The user's clarification is explicit: keep the pinned desktop count→layout rule (one full stage + fixed-width side tiles) and add an equal split only at ≤768px. R1 makes the boundary mechanical by hashing the pre-media-query region of the CSS against baseline HEAD, so a desktop drift cannot hide inside a mobile ticket. | Equal split at ALL widths (rejected: it overrides TKT-207n:59-60's accepted desktop pin and would change the fixed-width side-tile contract), keep the current mobile stack (rejected: the user reported it as the defect and explicitly rejected it), a numeric ticket (rejected: breaks 207-family letter sequencing) |
+| 2026-11-28 | Put the mobile rules in the grid's own CSS module and select classes in the grid component | The count→layout rule already lives in `ParticipantGrid.tsx` with its CSS in `ParticipantGrid.module.css` (TKT-207n:59, :90). Adding the mobile branch there keeps one owner for the rule and keeps it testable from a component render; the spec can assert the class contract without a page, a venue or a viewport. | Per-page CSS on the session or conference page (rejected: violates the grid's CSS-home rule and forks the layout in two places), a JS `matchMedia` branch in the component (rejected: invented runtime dependency and not jsdom-assertable), override via `!important` in a page file (rejected: same CSS-home violation plus specificity drift) |
+| 2026-11-28 | Pin exact class names (`gridSingle`, `gridTwo`, `gridMany`) and values (`50%`, `33.333%`) and assert classes, not pixels | Draft pre-flight executes every AC bar mechanically; a pixel or eyeball bar cannot run on a clean machine, and jsdom paints nothing (TKT-207n precedent). Pinning the class names and values makes the CSS-source greps deterministic and the Jest assertion stable whether the CSS-module mapper yields the key or a hash. | Screenshot or computed-width assertion (rejected: jsdom has no layout, so the bar is impossible), eyeball UI check (rejected: not mechanically checkable), leaving class names to the implementer (rejected: unpinned names let the AC drift from the implementation) |
+| 2026-11-28 | Leave TKT-207ai's in-flight `ParticipantGrid.tsx` edits to that lane and treat it as sequencing only | 207ai is being implemented concurrently by another lane and owns late-joiner media, not layout. This ticket pins the layout contract without touching that code or its scope, and no AC here depends on 207ai landing. | Editing the grid's media/stream code here (rejected: foreign scope and a live interleave), gating this ticket on 207ai landing (rejected: no AC needs 207ai's media path; order constrains start, not close), folding this into 207ai (rejected: cross-scope and would reopen a lane already in flight) |
+
+## Acceptance criteria
+
+- [ ] **AC1 — Desktop layout bytes unchanged. (R1, R5)** NO-REGRESSION GUARD (green at cut; must stay green). Pass bar: `d=apps/web/src/components/call/ParticipantGrid.module.css; head=9008d6448018d0ec7c2b7bfefae3233d265221f4; a=$(git show "$head:$d" | awk '/@media \(max-width: 768px\)/{exit} {print}'); b=$(awk '/@media \(max-width: 768px\)/{exit} {print}' "$d"); test -n "$a" && test "$a" = "$b" && echo OK` → exit 0 and `OK`. Supersedes: none.
+- [ ] **AC2 — The ≤768px media query exists and the old stack is gone. (R2, R5)** Pass bar: `d=apps/web/src/components/call/ParticipantGrid.module.css; test -f "$d" && test "$(grep -cF '@media (max-width: 768px)' "$d")" -ge 1 && test "$(grep -cF 'flex-direction: column' "$d")" -eq 0 && test "$(grep -cF 'flex: 0 0 auto' "$d")" -eq 0 && echo OK` → exit 0 and `OK` (pre-work: RED — both stack markers are present at cut). Supersedes: none.
+- [ ] **AC3 — Two tiles split 50/50 at mobile. (R2, R5)** Pass bar: `d=apps/web/src/components/call/ParticipantGrid.module.css; test -f "$d" && test "$(grep -cF 'gridTwo' "$d")" -ge 1 && test "$(grep -cF '50%' "$d")" -ge 1 && echo OK` → exit 0 and `OK` (pre-work: RED — neither marker exists at cut). Supersedes: none.
+- [ ] **AC4 — Three or more tiles form an equal wrapping grid at mobile. (R2, R5)** Pass bar: `d=apps/web/src/components/call/ParticipantGrid.module.css; test -f "$d" && test "$(grep -cF 'gridMany' "$d")" -ge 1 && test "$(grep -cF '33.333%' "$d")" -ge 1 && echo OK` → exit 0 and `OK` (pre-work: RED — neither marker exists at cut). Supersedes: none.
+- [ ] **AC5 — Hermetic Jest proof of hooks + mobile class contract for 1 and 2 participants. (R3, R5)** Pass bar: `f=apps/web/src/components/call/participant-grid-mobile.spec.tsx; test -f "$f" && out=$(NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='participant-grid-mobile\.spec' 2>&1) && clean=$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g') && printf '%s\n' "$clean" | grep -Fq 'MOBILE_GRID_EQUAL_SPLIT=1' && printf '%s\n' "$clean" | grep -Eq 'Tests: +[1-9][0-9]* passed, [1-9][0-9]* total' && echo OK` → exit 0 and `OK` (pre-work: RED — the spec file is absent). Supersedes: none.
+- [ ] **AC6 — No fabricated tiles in the existing grid contract. (R4, R5)** NO-REGRESSION GUARD (green at cut; must stay green). Pass bar: `out=$(NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='components/call/participant-grid\.spec' 2>&1) && clean=$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g') && printf '%s\n' "$clean" | grep -Fq 'GRID_ONE_PARTICIPANT' && printf '%s\n' "$clean" | grep -Fq 'GRID_TWO_PARTICIPANTS' && printf '%s\n' "$clean" | grep -Eq 'Tests: +3 passed, 3 total' && echo OK` → exit 0 and `OK`. Supersedes: none.
+
+## AC waivers
+
+None.
+
+## Verification
+
+Commands run and their evidence (implementer pastes outputs at close):
+
+```
+AC1 verbatim bar                         → exit 0 + OK (desktop bytes unchanged)
+AC2 verbatim bar                         → exit 0 + OK (media query present, stack markers absent)
+AC3 verbatim bar                         → exit 0 + OK (gridTwo + 50% present)
+AC4 verbatim bar                         → exit 0 + OK (gridMany + 33.333% present)
+AC5 verbatim bar                         → exit 0 + OK (MOBILE_GRID_EQUAL_SPLIT=1 after assertions)
+AC6 verbatim bar                         → exit 0 + OK (existing grid spec still green)
+npx tsc --noEmit -p apps/web/tsconfig.json, cd apps/web && npx eslint <touched paths> --max-warnings=0
+node scripts/gate-doc-integrity.mjs --quiet → exit 0, REGRESSION 0
+```
+
+No bar is run at cut; all six boxes stay unticked until the implementation lands and each printed value matches its pin.
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| — | — | — | Pending. |
+| — | frontend-testing | QA gate: scoped `participant-grid` suites | Pending: exit 0 + printed values |
+| — | frontend-qa | Static gate: `npx tsc --noEmit` + scoped `npx eslint` | Pending: exit 0, no findings |
+| — | frontend-lead | **Code review (QA stage) — grade <A\|A+>** | Pending: per-criterion findings with evidence |
+| — | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | Pending: exit 0, REGRESSION 0 |
+| — | frontend-lead | Close verdict + commit SHAs | Pending: ACs 6/6 ticked, Status → done |
+
+## Files touched (TKT-207al)
+
+| File | Date | Commit |
+| ---- | ---- | ------ |
+| apps/web/src/components/call/ParticipantGrid.tsx | pending | pending |
+| apps/web/src/components/call/ParticipantGrid.module.css | pending | pending |
+| apps/web/src/components/call/participant-grid-mobile.spec.tsx | pending | pending |
+
+## Risks / open questions
+
+- **jsdom has no layout.** A 50/50 split cannot be proven in pixels here — the bars assert the media query, the two-up and three-up CSS rules, and the rendered CSS-module class contract (TKT-207n precedent). A future browser-e2e may verify pixels; that is not this ticket's bar.
+- **Desktop contract must not drift.** AC1 is a no-regression guard on the pre-media-query CSS bytes. Any desktop edit made while landing this slice turns AC1 red and blocks close — the implementer must keep new rules inside the media query.
+- **TKT-207ai is in flight in the same file.** `ParticipantGrid.tsx` is being edited by another lane. This ticket touches only class selection and is sequenced after that lane's landing; no AC depends on 207ai's media path. An irreconcilable interleave is escalated to the Supervisor, never resolved by reverting another lane's work.
+- **Full web suite is foreign-red** (TKT-207n discloses the set). All bars are scoped through `--testPathPatterns`; a whole-suite red is not this ticket's finding.
+- **Not dispatched.** Promotion pre-flight (two read-only lanes, every bar executed, ACCEPT, max 10 passes) is a gate that runs before dispatch; a `draft → open` flip and the implementation dispatch remain separate user rulings.
