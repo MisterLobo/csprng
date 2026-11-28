@@ -66,6 +66,57 @@ byte-identical as history):**
   `page.tsx:833` is unchanged. Supersedes: ADR-022d D7 pin, via the 2026-11-28
   user acceptance record (authorizer `user`, HEAD `47221241`).
 
+## Requirements — operative restatement (2026-11-28)
+
+By addition — 2026-11-28 fix pass 2. R10–R18 below restate R1–R9 by addition;
+R1–R9 stand byte-identically as history and are not rewritten, edited or
+deleted. Each restated requirement carries a `Supersedes:` marker. R10–R18
+supersede R1–R9 for operative traceability only; no acceptance criterion is
+ticked and `- **Status:** draft` is unchanged.
+
+- **R10 — Reproduction is recorded** (restates R1). Supersedes: none. The exact
+  join order and the observed asymmetry are recorded in `## Reproduction`, with
+  `file:line` pointers to the responsible client and/or Signal path.
+- **R11 — Symmetric 1-1 visibility** (restates R2). Supersedes: none. After both
+  participants have joined, each client renders exactly one remote tile for the
+  other participant, carrying a real remote `MediaStream` (no fabricated stream,
+  no `stream: null` placeholder standing in for media).
+- **R12 — Fail-closed identity** (restates R3). Supersedes: none. No remote tile
+  is invented from an unverified alias; the tile's identity still comes from the
+  authoritative peer carrier (TKT-410 R3/R4, TKT-410e `consumer_id`), never from
+  a guess or a display name.
+- **R13 — No regression in the established seams** (restates R4). Supersedes:
+  none. TKT-410/410a/410e pinned seams (join emit before caps, `room:peers`
+  listener, real-media module exports) stay byte-identical. No change to the
+  Join ticket, auth envelope, or 401 path.
+- **R14 — R4/AC24 narrowing propagation** (restates the R4-narrowing content of
+  R9). Supersedes: ADR-022d D7 pin via the 2026-11-28 user acceptance record,
+  authorizer user, HEAD 47221241. A carrier-derived Consumer with a matching
+  `room:peers` alias and a real-media tile is allowed; an alias-only
+  `?role=consumer` tile stays suppressed and the byte-frozen suppression at
+  `page.tsx:833` is unchanged.
+- **R15 — Hermetic proof** (restates R5). Supersedes: none. A single-outcome
+  Jest fixture drives the exact join order (first joiner produces; second joiner
+  joins) and asserts the late joiner renders the first joiner's tile with a real
+  stream. No venue, no service start.
+- **R16 — Honest streaming** (restates R6). Supersedes: none. The fix wires real
+  `produce`/`consume` and the tagged `clientmessage`
+  transport/producer/consumer actions. No hardcoded media, no stub tile, no
+  timeout extension as a symptom patch.
+- **R17 — Full two-way media in scope (user ruling 2026-11-28)** (restates R7).
+  Supersedes: none. Full two-way media is in scope: the fix obtains real local
+  tracks, calls the real `produce`/`consume` path, delivers a closed producer-id
+  carrier to late joiners, and attaches a real remote track to the remote tile.
+  No avatar-only placeholder may satisfy AC12.
+- **R18 — Web slice only, no cross-ticket AC dependency** (restates R8).
+  Supersedes: none. This ticket's ACs are graded on a hermetic fake-socket seam
+  that injects the closed `room:producers` carrier defined by accepted ADR-022d;
+  they are never graded on Signal or Core production code. Signal advertisement
+  is owned by TKT-207aj and the Core-mint party binding by TKT-207ak; no AC here
+  waits on either landing.
+
+**By addition — 2026-11-28 operative coverage note (restated requirements → operative ACs):** R10 → AC11; R11 → AC12, AC13; R12 → AC6; R13 → AC7, AC8, AC9, AC10; R14 → AC6; R15 → AC12; R16 → AC7, AC8, AC9; R17 → AC12, AC13; R18 → AC10. Every restated requirement R10–R18 is cited by at least one operative AC (AC6–AC13), and every operative AC cites at least one restated requirement. No AC box is ticked by this record.
+
 ## Background / context
 
 User-reported on 2026-11-28, immediately after the TKT-412 join deadlock fix
@@ -286,9 +337,26 @@ ADR-053 is accepted; the earlier "Not yet pinned" line above stays as history):*
 - Operative coverage: AC6 → R3, R4, R9; AC7 → R4, R6; AC8 → R4, R6; AC9 → R4, R6; AC10 → R4, R8.
 - Every requirement R1–R9 is traced by at least one operative AC: R1 (AC1), R2 (AC2, AC5), R3 (AC6), R4 (AC6–AC10), R5 (AC2), R6 (AC7–AC9), R7 (AC2, AC5), R8 (AC10), R9 (AC6). No AC box is ticked by this record.
 
+**By addition — 2026-11-28 fix pass 2 (operative AC11–AC13; AC1, AC2 and AC5 stand byte-identically as history and are not ticked):**
+
+- [ ] **AC11 — Mechanism pinned (operative single-outcome bar; R1; by addition, 2026-11-28).** Pass bar (exit 0, `OK`): `awk '/^## Verification/,/^## Audit/' docs/tickets/TKT-207ai-late-joiner-remote-tile.md | grep -Fqx 'MECHANISM_PINNED=1' && awk '/^## Verification/,/^## Audit/' docs/tickets/TKT-207ai-late-joiner-remote-tile.md | grep -Fq 'VERDICT' && echo OK`. Scoped to the `## Verification`→`## Audit` slice so the bar is not self-referential to this AC section: the exact `MECHANISM_PINNED=1` line must print once and `VERDICT` must be present in that slice. AC1 stays as history; this bar supersedes AC1 as the operative mechanism bar.
+- [ ] **AC12 — Hermetic late-joiner fixture (R2, R5, R7; operative restatement of AC2; by addition, 2026-11-28).** A single-outcome Jest case drives first-joiner-then-second-joiner and prints `LATE_JOINER_TILE=1` after asserting the late joiner renders the first joiner's tile with a real stream. Pass bar (exact AC2 bar verbatim): `out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/late-joiner-tile.spec.tsx' --testNamePattern='LATE_JOINER_TILE' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    LATE_JOINER_TILE=1')" = 1 && echo OK`. AC2 stays as history; this is the operative bar.
+- [ ] **AC13 — AC2 clarified — real remote track at tile `srcObject`, not a jsdom `MediaStream` constructor (R2, R7; operative restatement of AC5; by addition, 2026-11-28).** Pass bar (exact AC5 bar verbatim): `out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/late-joiner-tile.spec.tsx' --testNamePattern='LATE_JOINER_TILE' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    LATE_JOINER_TILE=1')" = 1 && grep -Fq 'new MediaStream([' apps/web/src/app/session/'[roomId]'/page.tsx && echo OK`. AC5 stays as history; this is the operative bar.
+
+**By addition — 2026-11-28 operative-AC inline-citation note:** Every operative AC carries an inline `(R#)` token — AC6 `(R3, R4, R9)`, AC7 `(R4, R6)`, AC8 `(R4, R6)`, AC9 `(R4, R6)`, AC10 `(R4, R8)`, AC11 `(R1)`, AC12 `(R2, R5, R7)`, AC13 `(R2, R7)`. The final close/tick set after this fix pass is AC6–AC13: AC1 is superseded by AC11, AC2 by AC12, AC5 by AC13, and AC3/AC4 are waived in `## AC waivers`. The AC1 self-referential `grep -Fq` on the whole ticket file is retained as history only; AC11 is the operative mechanism bar. No AC box is ticked by this record and `- **Status:** draft` is unchanged.
+
 ## AC waivers
 
 None.
+
+**By addition — 2026-11-28 fix pass 2 (waiver rows; the `None.` line above stands byte-identically as history; no AC box is ticked by this record):**
+
+| AC | Reason | Approver | Date |
+| --- | ------ | -------- | ---- |
+| AC3 | zsh-unsafe byte bar (unbraced variable in the device.ts path form); operative replacement AC10 | project-manager | 2026-11-28 |
+| AC4 | prose-only bar (no exact command and no expected output); operative replacements AC7, AC8 and AC9 | project-manager | 2026-11-28 |
+
+**By addition — 2026-11-28 close/tick-set note (these waivers):** AC3 and AC4 are superseded for close/tick purposes and are never ticked. At this waiver record the close/tick set is AC1, AC2, AC5–AC10 only; the later fix-pass-2 operative-AC note in `## Acceptance criteria` supersedes AC1/AC2/AC5 with AC11/AC12/AC13, leaving the final operative set AC6–AC13. Status stays `draft` and no AC is ticked by this record.
 
 ## Verification
 
@@ -462,6 +530,7 @@ line and every landed row above are left byte-identical.
 | 2026-11-28 | project-manager | Record — architecture ruling for D1/D2 | Architecture ruling recorded by addition at HEAD `0129aa1d` (byte guards `61e990d4…`, `e1884b0d…`, device `19715e77…` green): two decision-log rows, the architecture-ruling `## Verification` subsection, AC5, Q7/Q8 and the implementation-details pins were added. "AC2 and AC3 do not conflict; no AC3 supersession required." No grade — record only, not a QA or code-review row. |
 | 2026-11-28 | project-manager | Record — re-home to TKT-207ai | By-addition re-home of this draft from `TKT-413-late-joiner-remote-tile.md` to `TKT-207ai-late-joiner-remote-tile.md` at the user's 2026-11-28 ruling ("so it should be under 207 not 413"): title header, `## Files touched` heading and the AC1 pass-bar filename literal updated; README index row removed and replaced in the 207 family position. All prior `TKT-413` prose self-references stand as history resolving to this ticket; `- **Status:** draft` unchanged, all five ACs unticked, the user's reproduction and every decision row (including the corpus-ownership row) byte-identical. No grade — record only, not a QA or code-review row. |
 | 2026-11-28 | project-manager | Fix pass 1 — pre-flight blockers | Fix pass 1 — pre-flight blockers. Both draft pre-flight HOLD verdicts recorded (technical grade C+, lifecycle 5 blockers), the user's "cut two more 207 children; narrow this one" scope ruling and the later "withdraw mint rules, drop 207ak" ruling folded by addition; ADR-022d acceptance (authorizer `user`, HEAD `47221241`) and the D1b–D1e withdrawal noted; Scope/Implementation details narrowed to the web slice with Signal → TKT-207aj and Core mint → ADR-052 Deferred row 2; AC6 (R9) and AC7–AC10 (R4/R8) added as single-outcome operative bars; R1–R9 citation coverage assigned. No AC ticked, `- **Status:** draft` unchanged, no dispatch authorized. No grade — cutter record only, not a QA or code-review row. |
+| 2026-11-28 | project-manager | Fix pass 2 — pre-flight formal blockers | Fix pass 2 — pre-flight formal blockers. All five ticket-local lifecycle blockers fixed by addition: (1) AC3 (zsh-unsafe byte bar, operative replacement AC10) and AC4 (prose-only bar, operative replacements AC7–AC9) waived in `## AC waivers` with reason, approver `project-manager` and date 2026-11-28; (2) AC11 added as the operative single-outcome mechanism bar scoped to the `## Verification`→`## Audit` slice, superseding the self-referential AC1 grep; (3) AC12 (exact AC2 bar, R2/R5/R7) and AC13 (exact AC5 bar, R2/R7) added as operative restatements, every operative AC now carrying an inline `(R#)` token; (4) `## Requirements — operative restatement (2026-11-28)` added, restating R1–R9 as R10–R18 each with a `Supersedes:` marker (R14 names the ADR-022d D7 pin via the 2026-11-28 user acceptance record, authorizer user, HEAD 47221241), with an operative-AC coverage note citing every R10–R18; (5) this audit row. All landed rows, AC text, decision rows, sections and the `- **Status:** draft` line preserved byte-identically; no AC ticked and no dispatch authorized. No grade — cutter record only, not a QA or code-review row. |
 
 ## Files touched (TKT-207ai)
 
