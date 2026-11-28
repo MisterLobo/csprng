@@ -10,7 +10,7 @@
 - **Agents (lifecycle):** project-manager (author/cutter, 2026-11-28); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-qa (QA, pending); frontend-lead (closer, pending)
 - **Created:** 2026-11-28
 - **Linked sessions:** `docs/sessions/2026-11-28.md`
-- **Parent:** [TKT-207](TKT-207-live-session-connect.md) — lettered child of the 207 family (`al`), cut after `ak`. The layout contract this ticket narrows is [TKT-207n](TKT-207n-live-room-real-participants.md)'s **desktop** count→layout rule (TKT-207n:59-60), which stays byte-identical. [TKT-207ai](TKT-207ai-late-joiner-remote-tile.md) is being implemented by another lane; this ticket touches neither that lane's code nor its scope.
+- **Parent:** [TKT-207](TKT-207-live-session-connect.md) — lettered child of the 207 family (`al`), cut after `ak`. The layout contract this ticket narrows is [TKT-207n](TKT-207n-live-room-real-participants.md)'s **desktop** count→layout rule (TKT-207n:59-60), which stays byte-identical. [TKT-207ai](TKT-207ai-late-joiner-remote-tile.md) is `done`; its layout-relevant 2-line change (`687d8f0b6`) is baseline in `ParticipantGrid.tsx`. This ticket adds class selection on top of that committed file and does not touch 207ai's media code or its scope. No AC here waits on 207ai landing.
 
 ## Goal
 
@@ -58,7 +58,7 @@ At a mobile viewport (≤768px) the participant tile grid (`ParticipantGrid`) sh
 - **Interface boundary:**
   - Consumes TKT-207n's grid contract byte-for-byte: the `ParticipantTile` shape, the `renderOverlay` seam, the `aria-label` / `data-participant-count` / `data-participant-id` hooks, and the desktop layout rule. This ticket changes only WHICH CSS-module class the `<ul>` receives at counts 1/2/3+ and what those classes mean inside the mobile media query.
   - Consumes the CSS-module mapper supplied by `next/jest`; the spec asserts through the imported `styles` object, never through a hardcoded hashed name.
-  - TKT-207ai is a sequencing dependency (this slice builds on whatever that lane lands in `ParticipantGrid.tsx`), not a scope overlap: 207ai is late-joiner media, this is layout. No AC here waits on 207ai landing.
+  - TKT-207ai is `done`; its layout-relevant 2-line change (`687d8f0b6`) is baseline in `ParticipantGrid.tsx`. This ticket adds class selection on top of that committed file and does not touch 207ai's media code or its scope: 207ai is late-joiner media, this is layout. No AC here waits on 207ai landing.
 
 ## Implementation details
 
@@ -91,6 +91,8 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-11-28 | Put the mobile rules in the grid's own CSS module and select classes in the grid component | The count→layout rule already lives in `ParticipantGrid.tsx` with its CSS in `ParticipantGrid.module.css` (TKT-207n:59, :90). Adding the mobile branch there keeps one owner for the rule and keeps it testable from a component render; the spec can assert the class contract without a page, a venue or a viewport. | Per-page CSS on the session or conference page (rejected: violates the grid's CSS-home rule and forks the layout in two places), a JS `matchMedia` branch in the component (rejected: invented runtime dependency and not jsdom-assertable), override via `!important` in a page file (rejected: same CSS-home violation plus specificity drift) |
 | 2026-11-28 | Pin exact class names (`gridSingle`, `gridTwo`, `gridMany`) and values (`50%`, `33.333%`) and assert classes, not pixels | Draft pre-flight executes every AC bar mechanically; a pixel or eyeball bar cannot run on a clean machine, and jsdom paints nothing (TKT-207n precedent). Pinning the class names and values makes the CSS-source greps deterministic and the Jest assertion stable whether the CSS-module mapper yields the key or a hash. | Screenshot or computed-width assertion (rejected: jsdom has no layout, so the bar is impossible), eyeball UI check (rejected: not mechanically checkable), leaving class names to the implementer (rejected: unpinned names let the AC drift from the implementation) |
 | 2026-11-28 | Leave TKT-207ai's in-flight `ParticipantGrid.tsx` edits to that lane and treat it as sequencing only | 207ai is being implemented concurrently by another lane and owns late-joiner media, not layout. This ticket pins the layout contract without touching that code or its scope, and no AC here depends on 207ai landing. | Editing the grid's media/stream code here (rejected: foreign scope and a live interleave), gating this ticket on 207ai landing (rejected: no AC needs 207ai's media path; order constrains start, not close), folding this into 207ai (rejected: cross-scope and would reopen a lane already in flight) |
+| 2026-11-28 | Supersede the 2026-11-28 "207ai in flight / sequencing only" decision row with the verified landed state | The prior row said 207ai was "being implemented concurrently by another lane" and treated this ticket as sequenced after that lane's landing. That premise is stale: 207ai is `Status: done` (ticket header + `docs/tickets/README.md:404`); its layout-relevant 2-line change landed at `687d8f0b6` on 2026-11-28T17:51:54+08:00 in `apps/web/src/components/call/ParticipantGrid.tsx` (stream made optional), after this ticket was cut at 17:43:14, and 207ai closed at `0cd25b410`. The three literal claims (Parent metadata, Interface boundary, Risks) are corrected to landed tense because this is a factual correction of tree state; this old row stays byte-identical as history under the append-only rule. The true statement "No AC here waits on 207ai landing" is unchanged — only its in-flight premise was wrong. | Rewriting or deleting the old row (rejected: decision logs are append-only), leaving the stale claims in place (rejected: technical pre-flight B1 HOLD), gating this ticket on 207ai (rejected: 207ai is done and its 2-line change is baseline) |
+| 2026-11-28 | Record the draft pre-flight PASS 1 HOLD and fix pass 1 | Technical pre-flight PASS 1 returned HOLD on blocker B1 only (the three stale 207ai in-flight claims); the lifecycle half returned ACCEPT. This fix rewrites those three claims to landed tense, appends the superseding row above, adds AC7 with a mechanically runnable source bar for the 3+ `styles.gridMany` selection (R2/R5), and files a dated project-manager Audit row with no code-review grade. No AC is ticked and `Status: draft` is unchanged — dispatch, QA and close remain separate rulings. A post-media-region byte guard was NOT creatable: the baseline CSS at `9008d6448018d0ec7c2b7bfefae3233d265221f4` ends at the media query's closing brace (59 lines, no trailing bytes), so there is no post-media region to anchor; R1's pre-media guard and AC2's stack-marker guard already cover the file. | Editing the old 207ai decision row or ticking ACs (rejected: append-only and no dispatch/close authority), adding a guard over an empty byte region (rejected: no anchor), changing AC1-AC6 bars (rejected: out of scope for this fix pass) |
 
 ## Acceptance criteria
 
@@ -100,6 +102,7 @@ The responsible agent must record every material decision here WITH its reasonin
 - [ ] **AC4 — Three or more tiles form an equal wrapping grid at mobile. (R2, R5)** Pass bar: `d=apps/web/src/components/call/ParticipantGrid.module.css; test -f "$d" && test "$(grep -cF 'gridMany' "$d")" -ge 1 && test "$(grep -cF '33.333%' "$d")" -ge 1 && echo OK` → exit 0 and `OK` (pre-work: RED — neither marker exists at cut). Supersedes: none.
 - [ ] **AC5 — Hermetic Jest proof of hooks + mobile class contract for 1 and 2 participants. (R3, R5)** Pass bar: `f=apps/web/src/components/call/participant-grid-mobile.spec.tsx; test -f "$f" && out=$(NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='participant-grid-mobile\.spec' 2>&1) && clean=$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g') && printf '%s\n' "$clean" | grep -Fq 'MOBILE_GRID_EQUAL_SPLIT=1' && printf '%s\n' "$clean" | grep -Eq 'Tests: +[1-9][0-9]* passed, [1-9][0-9]* total' && echo OK` → exit 0 and `OK` (pre-work: RED — the spec file is absent). Supersedes: none.
 - [ ] **AC6 — No fabricated tiles in the existing grid contract. (R4, R5)** NO-REGRESSION GUARD (green at cut; must stay green). Pass bar: `out=$(NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='components/call/participant-grid\.spec' 2>&1) && clean=$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g') && printf '%s\n' "$clean" | grep -Fq 'GRID_ONE_PARTICIPANT' && printf '%s\n' "$clean" | grep -Fq 'GRID_TWO_PARTICIPANTS' && printf '%s\n' "$clean" | grep -Eq 'Tests: +3 passed, 3 total' && echo OK` → exit 0 and `OK`. Supersedes: none.
+- [ ] **AC7 — Three or more participants select `styles.gridMany` in the grid component. (R2, R5)** Pass bar: `f=apps/web/src/components/call/ParticipantGrid.tsx; test -f "$f" && test "$(grep -cF 'participants.length >= 3' "$f")" -ge 1 && test "$(grep -cF 'styles.gridMany' "$f")" -ge 1 && echo OK` → exit 0 and `OK` (pre-work: RED — neither marker exists at cut; the current selector is `single ? styles.gridSingle : styles.grid`). Supersedes: none.
 
 ## AC waivers
 
@@ -116,11 +119,12 @@ AC3 verbatim bar                         → exit 0 + OK (gridTwo + 50% present)
 AC4 verbatim bar                         → exit 0 + OK (gridMany + 33.333% present)
 AC5 verbatim bar                         → exit 0 + OK (MOBILE_GRID_EQUAL_SPLIT=1 after assertions)
 AC6 verbatim bar                         → exit 0 + OK (existing grid spec still green)
+AC7 verbatim bar                         → exit 0 + OK (gridMany selected for 3+ participants)
 npx tsc --noEmit -p apps/web/tsconfig.json, cd apps/web && npx eslint <touched paths> --max-warnings=0
 node scripts/gate-doc-integrity.mjs --quiet → exit 0, REGRESSION 0
 ```
 
-No bar is run at cut; all six boxes stay unticked until the implementation lands and each printed value matches its pin.
+No bar is run at cut; all seven boxes stay unticked until the implementation lands and each printed value matches its pin.
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
@@ -131,7 +135,8 @@ No bar is run at cut; all six boxes stay unticked until the implementation lands
 | — | frontend-qa | Static gate: `npx tsc --noEmit` + scoped `npx eslint` | Pending: exit 0, no findings |
 | — | frontend-lead | **Code review (QA stage) — grade <A\|A+>** | Pending: per-criterion findings with evidence |
 | — | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | Pending: exit 0, REGRESSION 0 |
-| — | frontend-lead | Close verdict + commit SHAs | Pending: ACs 6/6 ticked, Status → done |
+| — | frontend-lead | Close verdict + commit SHAs | Pending: ACs 7/7 ticked, Status → done |
+| 2026-11-28 | project-manager | Fix pass 1 — stale 207ai status correction | Verifier: project-manager. No code-review grade issued (documentation fix pass, not QA close). |
 
 ## Files touched (TKT-207al)
 
@@ -145,6 +150,6 @@ No bar is run at cut; all six boxes stay unticked until the implementation lands
 
 - **jsdom has no layout.** A 50/50 split cannot be proven in pixels here — the bars assert the media query, the two-up and three-up CSS rules, and the rendered CSS-module class contract (TKT-207n precedent). A future browser-e2e may verify pixels; that is not this ticket's bar.
 - **Desktop contract must not drift.** AC1 is a no-regression guard on the pre-media-query CSS bytes. Any desktop edit made while landing this slice turns AC1 red and blocks close — the implementer must keep new rules inside the media query.
-- **TKT-207ai is in flight in the same file.** `ParticipantGrid.tsx` is being edited by another lane. This ticket touches only class selection and is sequenced after that lane's landing; no AC depends on 207ai's media path. An irreconcilable interleave is escalated to the Supervisor, never resolved by reverting another lane's work.
+- **TKT-207ai is `done` in the same file.** TKT-207ai is `done`; its layout-relevant 2-line change (`687d8f0b6`) is baseline in `ParticipantGrid.tsx`. This ticket adds class selection on top of that committed file and does not touch 207ai's media code or its scope. No AC here waits on 207ai landing; an irreconcilable interleave is escalated to the Supervisor, never resolved by reverting another lane's work.
 - **Full web suite is foreign-red** (TKT-207n discloses the set). All bars are scoped through `--testPathPatterns`; a whole-suite red is not this ticket's finding.
 - **Not dispatched.** Promotion pre-flight (two read-only lanes, every bar executed, ACCEPT, max 10 passes) is a gate that runs before dispatch; a `draft → open` flip and the implementation dispatch remain separate user rulings.
