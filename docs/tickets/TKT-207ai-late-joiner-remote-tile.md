@@ -1,6 +1,6 @@
 <!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
 
-# Ticket: Late joiner cannot see the first participant's remote tile
+# Ticket: TKT-207ai — Late joiner cannot see the first participant's remote tile
 
 - **Type:** bugfix
 - **Priority:** P1
@@ -10,6 +10,11 @@
 - **Agents (lifecycle):** supervisor (author/cutter); frontend-lead (research/lead, pending); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-lead (QA review, pending); frontend-lead (closer, pending)
 - **Created:** 2026-11-28
 - **Linked sessions:** `docs/sessions/2026-11-28.md`
+
+- **Responsible agent (by addition — 2026-11-28 re-home):** project-manager (re-home cutter only). The original `frontend-lead` field above stands byte-identical as history and remains the implementation owner; this note records the cutter of the re-home and changes no lifecycle assignment.
+- **Agents (lifecycle) (by addition — 2026-11-28 re-home):** project-manager (re-home cutter, this change only). The original list above stands byte-identical as history; no implementation, dispatch, QA or close role is altered by this note.
+
+**By addition — 2026-11-28 re-home to a lettered child of TKT-207 (user ruling):** This draft is re-homed from `TKT-413` at the user's 2026-11-28 ruling ("so it should be under 207 not 413"); the precedent is TKT-207:135, where the user directed a feature "under 207" and it was cut as lettered child TKT-207p. Every prior `TKT-413` self-reference in this ticket — including decision rows, implementation-detail pins and the old `## Files touched` heading — stands as history and resolves to this ticket. Only the title header, the `## Files touched` heading and the AC1 pass-bar filename literal are updated so the bar executes against the new path. No acceptance criterion is ticked or rewritten, the user's `## Reproduction` and all decision rows (including the 2026-11-28 corpus-ownership row) stay byte-identical, and `- **Status:** draft` is unchanged. Prior TKT-413 commits remain landed history and are not rewritten; only the current path is renamed.
 
 ## Goal
 
@@ -64,6 +69,25 @@ that a Consumer must not turn a display alias into a tile. If Bob is the
 Consumer role, Bob's missing tile may be the current intended behavior rather
 than a defect — the investigation must say which, with evidence, before any
 implementation is dispatched.
+
+**By addition — 2026-11-28 corpus-ownership notes (by addition; every landed line above stands as history):**
+
+- **(a) TKT-207g owns the live-venue e2e proof only.** Its Scope excludes
+  individual slice implementation; it owns the two spec files and their marker
+  assertions only, and the live proof is NOT-RUN behind its venue STOP LINE.
+  This ticket is therefore NOT folded into TKT-207g — the implementation owner
+  would otherwise remain unowned.
+- **(b) The handoff is real and unowned.** `TKT-207n:387` / `TKT-207o:654` /
+  `TKT-207p:37,104` hand the real peer map and `produce()` wiring to TKT-207g
+  while TKT-207g disclaims slice implementation. This child implements that
+  named corpus handoff; it does not invent a new feature.
+- **(c) TKT-410a (`done`) disclosed the transport stubs as out of scope**
+  ("DISCLOSED, NOT FIXED (out of scope for this ticket)", `:322`) — no
+  implementation owner was assigned by it.
+- **(d) ADR-022d is the governing contract** (the verdict-level amendment under
+  accepted ADR-022) and must be `accepted` (user-only) before dispatch. Earlier
+  `ADR-053` references above stand as history and resolve to ADR-022d per the
+  relocation note already landed in this ticket.
 
 ## Scope
 
@@ -164,13 +188,14 @@ ADR-053 is accepted; the earlier "Not yet pinned" line above stays as history):*
 | 2026-11-28 | Scope ruling (by addition): fix BOTH D1 (distinct verified peer IDs so each client sees the other's tile) and D2 (real two-way media: `produce`/`consume` wired and a real remote `MediaStream` attached to the remote tile) | User was asked whether D1 and D2 — separate fixes of very different size — should both be covered, and answered "Both — full two-way media (Recommended)". The user's goal is that "Bob sees Alice" means actual video, not an avatar fallback; a D1-only fix would be cosmetic because the tile would appear but carry no real stream. Rejected: D1-only tile symmetry (cosmetic, leaves `stream: null`); diagnose-only / hold (does not deliver the user's goal); reopening TKT-412 (would erase its review trail and mix a different code path into a mid-close ticket). Recorded by addition; no AC ticked or rewritten, and Status stays `draft` pending the architecture ruling. |
 | 2026-11-28 | Caller identity is derived from the verified booking read (`consumer_id`, then `provider_id`), fail-closed; no URL hint and no new ADR for this half (D1) | The verified booking read ALREADY carries `consumer_id` (`apps/gateway/src/booking/booking.controller.ts:474`; ADR-039a D1 gates Core's emit to `caller.Role == consumer && caller.ConsumerID == view.ConsumerID`; mapper gate `booking_grpc.go:348,353`; web type/read `lib/booking/api.ts:170-174,324-329`; BFF relays verbatim `app/api/booking/[...path]/route.ts:122,131`) and `provider_id` (`:468`, to any entitled reader). Derivation rule, fail-closed and with no URL hint: non-empty `consumer_id` → caller is the owning Consumer, my id = `consumer_id`; else non-empty `provider_id` → Provider, my id = `provider_id`; else refuse. Only additions OUTSIDE the guarded block are needed (`session/[roomId]/page.tsx:1862-1866`: derive role from one memoized verified read instead of `?role=`; `:1878-1882`: pass the derived role plus the same read as both `bookingRead` and `consumerBookingRead`). No contract invention → no new ADR for this half. Rejected: `?role=` URL hint (unverified, bypasses R3); a server-derived `caller_role` field for this half (a separate booking/gateway handoff — recorded as the Q8 residual, not invented here). |
 | 2026-11-28 | Producer-id carrier: new closed Signal `room:producers` event with ADR-053 prerequisite and a separate Signal handoff; `room:peers` stays byte-identical (D2) | The authoritative set already exists at `apps/signal/src/rtc/authorize.rs:195-201` (`ProducerRegistry::producers_in_room(tenant, room)`) but is never advertised. Proposed closed new event `room:producers` with `{room_id, producers:[{alias, producer_id, kind}]}`; alias from `PeerAliasRegistry` (`peer_discovery.rs:95-136`); full sorted/deduped snapshot on join and after Produce/removal; the client refuses producers whose alias is absent from the pinned `room:peers` set. This is a new cross-team wire contract → ADR REQUIRED (architect recommends ADR-053, tags architecture/backend/security, reviewers security + backend-lead + frontend-lead, B− floor, 10-round cap); the Signal lane owns implementation in a separate handoff ticket under ADR-053. Rejected: adding ids to the Join ack; reusing `room:peers` (breaks TKT-410 R3 byte identity); client-guessing ids (violates R3). |
+| 2026-11-28 | Corpus ownership reframe (by addition): TKT-413 is a legitimate separate implementation ticket for "Alice and Bob see each other's remote tiles," not a new feature — the OUTCOME is named and repeatedly handed off in the corpus but the IMPLEMENTATION OWNER is unowned; the ADR remains needed as the verdict-level amendment ADR-022d under the accepted ADR-022, not a standalone contract | User challenged whether a new ADR was needed, asking whether "Alice and Bob see each other's remote tiles" was already in the corpus. Read-only corpus check confirmed the outcome is named: TKT-207g (`docs/tickets/TKT-207g-integration-loop-close.md:9` Status `open`; Goal at `:2`/`:19` a 1-1 live end-to-end session on a real venue; Scope at `:46` "Media flows both ways; SFU-observed payload is ciphertext") is the e2e proof (Playwright loop driver on a live venue), currently NOT-RUN behind its venue STOP LINE (`:40`, `:101`), but its Scope at `:53` explicitly puts "Individual slice implementation (TKT-207b–TKT-207f)" OUT of scope and its Boundaries at `:74` say "This ticket owns the two spec files and their marker assertions only" — it is NOT the implementation owner. Three tickets hand the real peer map / `produce()` wiring to TKT-207g while TKT-207g disclaims slice implementation: `TKT-207n:387` and `TKT-207o:654` ("a real 2-1 session needs the server's participant/track events, which are TKT-207g's wiring. Named handoff, not a gap in this slice."); `TKT-207p:37` ("Publish path — unwired — the pages create send/recv transports, then run a probe round-trip only; no `produce()` call exists on either page") and `:104` ("the actual transmission is a named handoff to TKT-207g, never an AC"); `TKT-410a` (`done`) proved negotiation payloads only, with transport stubs "DISCLOSED, NOT FIXED (out of scope for this ticket)" at `:322`. This is an unowned handoff, so a separate implementation ticket is legitimate, not a new feature. The ADR is still needed because accepted ADR-022 settled SFU/signaling/room/E2EE/TURN but never decided how a late joiner learns which producers exist; per the user's ruling it is a verdict-level amendment under the accepted parent → ADR-022d, not a standalone contract (the ADR-053→ADR-022d relocation note already landed in `9061febe` and stands byte-identical, not duplicated here). Rejected: folding this into TKT-207g (it owns e2e specs only, is NOT-RUN behind a venue STOP LINE, and disclaims slice implementation at `:53`/`:74`); treating the gap as a corpus defect needing no ticket (three named handoffs already exist — the outcome is named, the owner is not); cutting a brand-new standalone ADR (the user ruled ADR-022d, a lettered verdict-level amendment under ADR-022, not a new standalone contract). No AC ticked or rewritten; Status stays `draft`; README row unchanged. |
 
 ## Acceptance criteria
 
 - [ ] **AC1 — Mechanism pinned.** An investigation note in `## Verification`
       records the exact break with `file:line` evidence and states whether the
       missing tile is a defect or the documented TKT-410 R4 Consumer behavior.
-      Pass bar: `grep -Fq 'MECHANISM_PINNED=1' docs/tickets/TKT-413-late-joiner-remote-tile.md && echo OK`.
+      Pass bar: `grep -Fq 'MECHANISM_PINNED=1' docs/tickets/TKT-207ai-late-joiner-remote-tile.md && echo OK`.
 - [ ] **AC2 — Hermetic late-joiner fixture.** A single-outcome Jest case drives
       first-joiner-then-second-joiner and prints `LATE_JOINER_TILE=1` after
       asserting the late joiner renders the first joiner's tile with a real
@@ -358,8 +383,9 @@ line and every landed row above are left byte-identical.
 | 2026-11-28 | project-manager | Investigation (read-only): late-joiner tile mechanism pinned | Investigation — late-joiner tile mechanism pinned; `MECHANISM_PINNED=1` recorded in `## Verification`; HEAD `598ff9f4e`, seam baseline `380a3a987`; AC3 byte bars green: `SEAM_SESSION_OK`, `SEAM_EXPORT_OK`, `SEAM_DEVICE_OK`. No grade — investigation record only, not a QA or code-review row. |
 | 2026-11-28 | project-manager | Record — user ruling: both D1 and D2 in scope | User answered "Both — full two-way media (Recommended)"; the scope decision-log row, R7, and Q6 were added by addition. No grade — ruling record only, not a QA or code-review row. |
 | 2026-11-28 | project-manager | Record — architecture ruling for D1/D2 | Architecture ruling recorded by addition at HEAD `0129aa1d` (byte guards `61e990d4…`, `e1884b0d…`, device `19715e77…` green): two decision-log rows, the architecture-ruling `## Verification` subsection, AC5, Q7/Q8 and the implementation-details pins were added. "AC2 and AC3 do not conflict; no AC3 supersession required." No grade — record only, not a QA or code-review row. |
+| 2026-11-28 | project-manager | Record — re-home to TKT-207ai | By-addition re-home of this draft from `TKT-413-late-joiner-remote-tile.md` to `TKT-207ai-late-joiner-remote-tile.md` at the user's 2026-11-28 ruling ("so it should be under 207 not 413"): title header, `## Files touched` heading and the AC1 pass-bar filename literal updated; README index row removed and replaced in the 207 family position. All prior `TKT-413` prose self-references stand as history resolving to this ticket; `- **Status:** draft` unchanged, all five ACs unticked, the user's reproduction and every decision row (including the corpus-ownership row) byte-identical. No grade — record only, not a QA or code-review row. |
 
-## Files touched (TKT-413)
+## Files touched (TKT-207ai)
 
 None yet.
 
@@ -438,3 +464,21 @@ ADR-022d is `draft`, so no implementation lane may be dispatched on the
 that "ADR-053 is accepted" is historical and does not satisfy that user-only
 gate. No acceptance criterion, checkbox, Status field or reproduction byte is
 changed by this note.
+
+**By addition — 2026-11-28 re-home risk notes (by addition; no landed line rewritten):**
+
+- **(a) Do not fold into TKT-207g.** Its Scope excludes slice implementation and
+  its live-venue e2e proof is NOT-RUN behind its venue STOP LINE; folding this
+  child into it would leave the implementation unowned and the proof unrunnable.
+- **(b) The unowned handoff is the risk.** `TKT-207n:387` / `TKT-207o:654` /
+  `TKT-207p:37,104` name TKT-207g as the owner of the real peer map and
+  `produce()` wiring while 207g disclaims implementation; this lettered child
+  closes that ownership gap, and the handoff lines stand as history.
+- **(c) TKT-410a's stubs remain disclosed, not fixed by it** (`:322`, "DISCLOSED,
+  NOT FIXED (out of scope for this ticket)") — the real-media wiring is this
+  child's work, not a reopening of TKT-410a.
+- **(d) Dispatch is gated on ADR-022d acceptance.** ADR-022d is the
+  verdict-level amendment under accepted ADR-022; until it is `accepted`
+  (user-only), no implementation lane may be dispatched on the `room:producers`
+  carrier. Earlier `ADR-053` references resolve to ADR-022d by the landed
+  relocation note above.
