@@ -611,3 +611,63 @@ it('overlapping carrier events produce exactly one produce per local track (NO_D
 
   process.stdout.write('    NO_DOUBLE_PUBLISH=1\n');
 });
+
+it('a Consumer consumes the Provider carrier into a real remote tile, not an alias-only tile (CONSUMER_CARRIER_TILE)', async () => {
+  previewTracks = [[BOB_LOCAL_AUDIO, BOB_LOCAL_VIDEO]];
+  const socket = new FakeSocket('bob');
+  // This is the only client in this fixture, so seed the alias counter to
+  // model a Provider that already joined: the Consumer's own alias is then
+  // BOB_ALIAS and ALICE_ALIAS really is the remote Provider's alias.
+  uuidCounter = 1;
+  // The Consumer role and its peer id come from the verified booking read —
+  // never from a caller-supplied label (TKT-410 R4/AC24, TKT-410e).
+  const deps = makeWorld('bob', socket);
+  const consumerRead = jest.fn(async () => ({ consumer_id: 'consumer-bob' }));
+  const view = render(
+    <CallScreen
+      roomId={ROOM_ID}
+      preview
+      deps={{ ...deps, consumerBookingRead: consumerRead }}
+    />,
+  );
+  await waitFor(() => {
+    expect(
+      view.container.querySelector('video[aria-label="Local video"]'),
+    ).not.toBeNull();
+  });
+  fireEvent.click(within(view.container).getByRole('button', { name: 'Join' }));
+  await waitFor(() => {
+    expect(
+      seenLogs.filter((args) => args[0] === 'CALLSCREEN_JOIN_WIRED'),
+    ).toHaveLength(1);
+    expect(socket.actions('produce')).toHaveLength(2);
+  });
+  expect(consumerRead).toHaveBeenCalledTimes(1);
+
+  // room:peers alone feeds only the carrier cross-check. Alias-only tiles
+  // stay Provider-only, so the Consumer renders nothing and consumes nothing.
+  receive(socket, 'room:peers', {
+    room_id: ROOM_ID,
+    peers: [{ alias: ALICE_ALIAS }],
+  });
+  expect(tileStream(view.container, ALICE_ALIAS).video).toBeNull();
+  expect(socket.actions('consume')).toHaveLength(0);
+
+  // The closed carrier supplies the authoritative producer id and kind.
+  receive(socket, 'room:producers', {
+    room_id: ROOM_ID,
+    producers: [
+      { alias: ALICE_ALIAS, producer_id: PRODUCER_ALICE_VIDEO, kind: 'video' },
+    ],
+  });
+  await waitFor(() => {
+    expect(remoteTrack(tileStream(view.container, ALICE_ALIAS).srcObject)).toBe(
+      ALICE_REMOTE_TRACK,
+    );
+  });
+  expect(socket.actions('consume')).toHaveLength(1);
+  expect(socket.actions('consume')[0]?.producer_id).toBe(PRODUCER_ALICE_VIDEO);
+  expect(socket.actions('produce')).toHaveLength(2);
+
+  process.stdout.write('    CONSUMER_CARRIER_TILE=1\n');
+});
