@@ -34,6 +34,7 @@ The security boundary is absolute: no join ticket or bearer, JWT claim value, te
 - **R9 — Byte-identity of the security surface.** The 401 envelope, `ServerMessage` shape and `error: e.to_string()` sites, [ADR-052](../../docs/adr/ADR-052-live-session-ownership.md), [ADR-022](../../docs/adr/ADR-022-webrtc-sfu-signaling.md)/[ADR-022b](../../docs/adr/ADR-022b-join-ticket-mint-authority.md), presence carrier, TKT-410/410a–410f behavior, and TKT-411 NATS UI are untouched. No new credential, no schema, no wire field. Supersedes: none.
 - **R10 — Hermetic proof only.** Every AC runs without database, NATS, TURN, SFU, port-forward, credential, or service start, using a scoped `tracing` subscriber over a capture writer; Rust bars use `cargo test -p signal --test <name> <case> -- --nocapture` with a fixture-printed marker, capture output before grepping, and never depend on `✓` or a bare piped grep. Supersedes: none.
 - **R11 — Toolchain clean and independent A-floor review.** `cargo fmt --check -p signal`, `cargo check -p signal --tests`, scoped `cargo clippy -p signal --all-targets` (with the two recorded pre-existing foreign allows), the read-only doc-integrity gate with `REGRESSION=0`, and a non-author team-lead code review graded `A`/`A+` in `## Audit`. Supersedes: none.
+- **R5a — Qualifier to R5 (fix pass 2026-11-28, by addition; supersedes the literal reading of "unmasked", never the R5 row itself).** "The raw error text stays unmasked" in R5 is **not** absolute: it means unmasked **except the single disclosed secret/PII redaction exception pinned in R8**. Where an error variant embeds a ticket, bearer, JWT claim, tenant secret, TURN secret value, cookie content, or participant PII, only that substring is redacted to `<redacted>` and the exception is disclosed in `## Decision log`. AC8's no-secrets/no-PII bar is unchanged and binding; R5's "unmasked" clause must never be read as authorizing those bytes. Supersedes: the literal, unqualified reading of R5 only.
 
 ## Background / context
 
@@ -76,8 +77,11 @@ All line pins below were verified read-only at cut, working-tree HEAD `71b4ffb0d
 
 - **Env read and filter (composition root only).** In [main.rs](../../apps/signal/src/bin/main.rs), read `std::env::var("DEBUG").as_deref() == Ok("1")` and the Loco environment; pass the resulting booleans into the pure seams. Define `pub fn debug_filter_directive(debug_flag: bool, rust_log: Option<&str>) -> String`: `Some(s) => s.to_owned()`, `None` + `true` => the literal `debug,signal=trace`, `None` + `false` => `info`. `signal=trace` matches the `signal` library target prefix, which covers `signal::rtc::*`; the binary target is covered by global `debug`. Keep `RUST_LOG` as the only filter override. Do not add an env name or CLI flag.
 - **Pure seams (TKT-409 pattern).** `pub fn signal_debug_enabled(debug_flag: bool) -> bool` mirrors the gate and is the single enable check used by the logger; `pub fn debug_fatal_reason(debug_flag: bool, is_production: bool) -> Option<&'static str>` returns a distinct non-empty reason only for `(true, true)`. Both are env-free, clock-free, IO-free, `#[must_use]`, and directly called by hermetic fixtures. Production boot calls `debug_fatal_reason` before subscriber install, listener, relay, or consumer start.
+- **Fix-pass alignment: single enable check (2026-11-28, by addition).** `signal_debug_enabled` is called at startup only — once, in the composition root `main.rs` — and the resulting boolean is threaded into every `debug_cause` call as its third argument. The landed phrase "the single enable check used by the logger" is pinned to mean: the logger consumes the boolean computed at startup; it performs no enable check of its own, reads no environment, and re-evaluates no gate. This keeps R1's "only enable switch is `DEBUG == "1"`, read at the composition root" literal and keeps every helper under `apps/signal/src/rtc/**` env-free.
 - **Subscriber install in both modes.** Build one `tracing_subscriber::fmt()` builder with `.with_env_filter(filter).with_target(true).with_file(true).with_line_number(true)`; in the JSON branch add `.json().init()`, in the console branch add `.init()` (two `.init()` call sites, one in each arm). Remove no other filter behavior. `LOG_FORMAT=json` changes format only; console mode must install a subscriber too. The misleading unconditional `info!("tracing subscriber initialized (OTLP + console)")` at `main.rs:48` must be moved after a confirmed install in both modes or corrected to state the actual mode.
+- **Fix-pass pin: if/else subscriber structure (2026-11-28, by addition; supersedes the landed "one builder" phrasing and AC2's landed `before/after` awk, both retained byte-identically as history).** The operative structure in `main.rs` is `if is_json { <json builder> .json().init() } else { <console builder> .init() }`. Both `.init()` calls are AFTER the `if is_json {` line — one in each arm — and `} else {` must exist. Each arm constructs its own builder carrying `.with_target(true).with_file(true).with_line_number(true)`, because `.init()` consumes the builder and one builder cannot be initialized twice. `LOG_FORMAT` therefore changes format only and console mode installs a subscriber too. The AC2 operative sub-bullet and AC13 assert this structure; the landed AC2 awk (one `.init()` before the `if is_json` line) is a superseded bar and is never rewritten.
 - **Debug logger and stack.** New helper `pub fn debug_cause(site: &'static str, err: &dyn std::fmt::Display)` under `apps/signal/src/rtc/signaling/`, gated by a passed-in `debug_enabled: bool`. When enabled it emits one `tracing::debug!` with fields: `site` (the closed token below), `cause = %err` (the raw unmasked `Display`), and `stack = %std::backtrace::Backtrace::force_capture()`. `file`, `line`, and `target` are supplied by tracing's existing metadata; the helper must not invent them. The backtrace is captured only on the enabled path. **No new dependency**: `std::backtrace` is std, and `tracing-error`, `anyhow`, and third-party backtrace crates are not adopted.
+- **Fix-pass signature pin (2026-11-28, by addition; supersedes the two-argument `debug_cause` sketch in the bullet above, retained byte-identically as history).** The exact implemented signature is `pub fn debug_cause(site: &'static str, err: &dyn Display, debug_enabled: bool)` (with `use std::fmt::Display;` at the helper module top; `&dyn std::fmt::Display` is the same type but the pinned token form is `&dyn Display`). The third argument is the startup boolean from `signal_debug_enabled`; the backtrace is captured only when it is true. The two-argument form in the landed Implementation details bullet is NOT the contract. AC14 asserts this exact source needle — RED at cut and greenable only with the pinned three-argument form.
 - **Closed `site` tokens (pinned, one per failure site).** `connect_middleware_ticket_rejected`, `join_room_lifecycle`, `join_turn_mint`, `join_producer_transport`, `join_consumer_transport`, `join_router_capability`, `join_peer_discovery`, `leave_disposal`, `disconnect_disposal`, `presence_join_publish`, `presence_leave_publish`, `room_lifecycle_leave`, `room_lifecycle_teardown`, `store_connect`, `store_create`, `store_get`, `store_put`, `store_delete`, `turn_mint`. Each named error-return or warn site calls `debug_cause` with its token; existing `ServerMessage::Error` returns and WARN lines stay byte-identical (the DEBUG call is additive).
 - **Secret boundary and disclosed exception.** The verified variants (`RoomLifecycleError::{CreateFailed, DestroyFailed, PeerNotInRoom}`, `StoreError::{Backend, Decode, Encode}`, `TurnMinterError::{UnsupportedAlg, EmptySecret}`) carry no ticket, bearer, JWT claim, tenant secret, or TURN secret value — `EmptySecret` renders the literal `empty secret`, never the secret. `PeerNotInRoom` embeds `room_id`/`peer_id`; if either can resolve to participant PII, the record logs the raw variant and `site` but redacts that substring to `<redacted>`, and the exception is recorded in `## Decision log`. No new credential is introduced and no PII is emitted.
 - **Hermetic fixture file (new).** `apps/signal/tests/rtc_signal_debug_logging.rs` with top-level tests, no `t.Run` equivalent, exact names: `console_subscriber_installs_with_file_line_target` (AC1), `debug_enabled_logs_raw_empty_secret` (AC3), `debug_enabled_logs_raw_create_failed` (AC4), `stack_field_is_nonempty_with_call_site` (AC5), `debug_off_emits_no_raw_or_stack` (AC6), `production_debug_fatal_is_fail_closed` (AC7), `captured_debug_has_no_ticket_secret_or_pii` (AC8), and `rust_log_override_and_trace_directive` (AC9). Each prints its marker with `println!` AFTER its assertions; markers are `CONSOLE_SUB_FILE_LINE_TARGET=1`, `RAW_CAUSE_EMPTY_SECRET=1`, `RAW_CAUSE_CREATE_FAILED=1`, `STACK_FIELD_HAS_CALL_SITE=1`, `DEBUG_OFF_NO_RAW_OR_STACK=1`, `PROD_DEBUG_FATAL=1`, `NO_SECRETS_IN_RAW=1`, `RUST_LOG_OVERRIDE_AND_FILTER=1`. Tests use a scoped subscriber (`tracing::subscriber::with_default`) over `tracing_subscriber::registry()` with a `fmt::Layer` writing into an in-memory capture, so no global subscriber is installed and no service, env census, wall-clock wait, or venue is involved.
@@ -116,6 +120,7 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-11-28 | Hermetic bars only; no live-venue AC | A diagnosis aid must be provable on a clean machine; a scoped in-memory capture subscriber exercises the behavior without NATS, TURN, SFU, or credential, and keeps this lane clear of TKT-207g's live proof. | A live-join reproduction AC rejected: flaky, needs infra, and crosses another lane's venue ownership. |
 | 2026-11-28 | Evidence pin correction disclosed, not silently applied | The task brief paraphrased `StoreError` as a `RoomLifecycleError` variant; the verified tree puts `StoreError` in jetstream_lifecycle.rs:136-155 and `RoomLifecycleError` in room_lifecycle.rs:33-46 with `CreateFailed`/`DestroyFailed`/`PeerNotInRoom`. The ticket cites the verified bytes so pre-flight grades real scope, not a paraphrase. | Repeating the brief's paraphrase rejected: a stale pin would make AC4 unverifiable against the tree. Rewriting the brief rejected: it is not a repo artifact. |
 | 2026-11-28 | Numeric-ID interleave disclosed at cut (no foreign scope staged) | The working-tree uniqueness gate passes because the old `TKT-412-signal-disconnect-presence.md` is deleted in the working tree, but that deletion is another lane's uncommitted change and HEAD still carries the old path. This cut stages only this ticket and the README row; the owner of the deletion must land it, after which the committed tree has exactly one TKT-412. Recorded here under the irreconcilable-interleave rule and reported to the Supervisor. | Staging the foreign deletion rejected: never commit another lane's scope. Reusing a different numeric ID rejected: explicit user instruction requires TKT-412. Reverting the deletion rejected: destroys another lane's work. |
+| 2026-11-28 | Pass-1 fix set applied by addition only (pre-flight HOLD remediation; Status stays `draft`, no box ticked) | Both pre-flight lanes returned HOLD (technical impl-detail C+, lifecycle C+). Eight blockers fixed in one pass with zero rewrites: (1) AC2's landed awk required a `.init()` before `if is_json {`, contradicting the pinned if/else design — the AC2 operative sub-bullet and AC13 now assert `} else {`, exactly one `.init()` per arm, and `with_target`/`with_file`/`with_line_number` in each arm; executed RED against current `main.rs` and OK against a synthetic if/else file; (2) the exact signature is pinned to `pub fn debug_cause(site: &'static str, err: &dyn Display, debug_enabled: bool)` with `signal_debug_enabled` called at startup only, and AC14 asserts that needle (RED at cut); (3) AC10's "four cause sites" was false — the tree has nine `error: e.to_string()` sites at 801/813/824/832/905/916/935/960/1121, four of them join-handler sites at 801/813/824/832 — prose corrected by addition with the `>=4` floor kept; (4) AC12 was compound and embedded a close-only `## Audit` grade row — split into single-outcome AC15 and AC16, with the `-lead grade A` row pinned as an L8 CLOSE gate, not a promotion bar, and the exact owner token fixed as `-lead` rather than `<team lead>`; (5) AC1/AC7 were fixture-only — AC1 re-scoped to hermetic metadata only and AC7 disclosed, with `main.rs` wiring moved to AC13; (6) R5's "unmasked" qualified by R5a to the single disclosed R8 redaction exception; (7) AC11's whole-file Cargo byte guard was RED on a foreign mediasoup 0.28.1 to 0.33.1 bump — a scoped no-new-dependency guard is operative and green at cut, foreign diff disclosed; (8) metadata refreshed: uniqueness is 703 files / 403 numeric IDs / 0 duplicates with exactly one TKT-412, the numeric-412 interleave RESOLVED by `d024ef19`, and the vacuous staged scope-clarity green replaced by an executed staged run. Landed rows, ACs and sections remain byte-identical; no box ticked, no promotion, no dispatch. | Keeping the before/init awk rejected: it asserts the opposite structure from the pinned if/else and stays RED on the correct implementation. Inventing a signature rejected: AC14 must match the pinned three-argument form or it grades the wrong contract. Treating the `-lead grade A` audit row as a promotion bar rejected: it cannot exist at `draft` and L8 is a close gate. Keeping whole-file Cargo byte identity rejected: it fails on foreign dirty paths and tests the wrong rule. In-place rewrites of landed rows, ACs or sections rejected: immutability protects the review trail; every change lands as an addition. Staging or repairing foreign paths rejected: never commit another lane's scope. |
 
 ## Acceptance criteria
 
@@ -125,6 +130,7 @@ The responsible agent must record every material decision here WITH its reasonin
   printf '%s\n' "$out" | grep -Fq -- 'CONSOLE_SUB_FILE_LINE_TARGET=1' && echo OK
   ```
   → exit 0, output `OK`; the fixture asserts the captured console event carries `target`, `file`, and `line`.
+  - **Fix-pass re-scope (2026-11-28, by addition; landed AC1 bar unchanged).** AC1 verifies the hermetic fixture's own scoped subscriber metadata only — `target`, `file` and `line` on the captured event. It does NOT prove that `main.rs` installs a subscriber in console mode. Production `main.rs` wiring is verified by the AC2 operative guard and AC13, both executed against `apps/signal/src/bin/main.rs`.
 - [ ] **AC2 — Subscriber installation is not JSON-gated (R2).** Pass bar:
   ```
   f=apps/signal/src/bin/main.rs
@@ -133,6 +139,33 @@ The responsible agent must record every material decision here WITH its reasonin
   awk '/if is_json \{/ { mark=NR } /\.init\(\)/ { if (mark>0 && NR>mark) after=1; else before=1 } END { if (before && after) print "OK"; else exit 1 }' "$f" | grep -Fq -- 'OK'
   ```
   → exit 0, output `OK`; one `.init()` before the `if is_json` line and one after it, so both modes install.
+  - **AC2 operative guard (fix pass 2026-11-28, by addition; supersedes the landed `before/after` awk above, retained byte-identically as superseded history).** The pinned design is the if/else two-arm form: `} else {` exists, both `.init()` calls are AFTER `if is_json {` (exactly one per arm), and each arm carries `with_target`, `with_file`, `with_line_number`. Verbatim pass bar (restated standalone as AC13):
+    ```
+    f=apps/signal/src/bin/main.rs
+    grep -Fq -- 'if is_json {' "$f" || exit 1
+    grep -Fq -- '} else {' "$f" || exit 1
+    awk '
+      index($0,"if is_json {") { mark=NR; arm="json"; next }
+      arm=="json" && index($0,"} else {") { arm="console"; next }
+      arm=="json" && index($0,".init()") { ji++ }
+      arm=="console" && index($0,".init()") { ci++ }
+      arm=="json" && index($0,"with_target(") { jt=1 }
+      arm=="json" && index($0,"with_file(") { jf=1 }
+      arm=="json" && index($0,"with_line_number(") { jl=1 }
+      arm=="console" && index($0,"with_target(") { ct=1 }
+      arm=="console" && index($0,"with_file(") { cf=1 }
+      arm=="console" && index($0,"with_line_number(") { cl=1 }
+      END {
+        e=0
+        if (mark==0) e=1
+        if (ji!=1 || ci!=1) e=1
+        if (!(jt && jf && jl && ct && cf && cl)) e=1
+        exit e
+      }
+    ' "$f" || exit 1
+    echo OK
+    ```
+    → exit 0, output `OK`; cut-time evidence: against current `main.rs` (`if is_json {` at line 38, sole `.init()` at line 45, no `else` arm) the guard exits 1 with no `OK` (RED — console arm absent); against a synthetic if/else file it prints `OK`, exit 0. Both executions are pasted in `## Verification`.
 - [ ] **AC3 — DEBUG=1 logs the raw TURN-mint cause (R1, R4).** Pass bar:
   ```
   out=$(cd apps/signal && cargo test -p signal --test rtc_signal_debug_logging debug_enabled_logs_raw_empty_secret -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -163,6 +196,7 @@ The responsible agent must record every material decision here WITH its reasonin
   printf '%s\n' "$out" | grep -Fq -- 'PROD_DEBUG_FATAL=1' && echo OK
   ```
   → exit 0, output `OK`; the fixture asserts `debug_fatal_reason(true, true)` is non-empty and the other three combinations are `None`.
+  - **Fix-pass disclosure (2026-11-28, by addition; landed AC7 bar unchanged).** AC7 exercises the pure `debug_fatal_reason` seam in the hermetic fixture only; it does not assert the production boot-path call site in `main.rs`. The boot-path wiring is pinned in `## Implementation details` and is graded at the QA-stage review, not by this fixture. Together with AC1's re-scope, no fixture AC is read as proof of `main.rs` wiring — that proof is AC2/AC13.
 - [ ] **AC8 — Captured raw logs contain no ticket, bearer, claim, TURN secret, cookie or PII (R8).** Pass bar:
   ```
   out=$(cd apps/signal && cargo test -p signal --test rtc_signal_debug_logging captured_debug_has_no_ticket_secret_or_pii -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
@@ -182,6 +216,7 @@ The responsible agent must record every material decision here WITH its reasonin
   echo OK
   ```
   → exit 0, output `OK`; no byte changed in the envelope, ADR, or gateway/web/core paths, and the four `ServerMessage::Error` cause sites remain.
+  - **AC10 count correction (fix pass 2026-11-28, by addition; the landed bar and its `>=4` guard stay byte-identical).** The landed prose "the four `ServerMessage::Error` cause sites remain" is false as a count of the whole file: the verified tree has **nine** `error: e.to_string()` sites in `apps/signal/src/rtc/signaling/endpoint.rs`, at lines **801, 813, 824, 832, 905, 916, 935, 960, 1121** (byte evidence: `grep -nF -- 'error: e.to_string()' apps/signal/src/rtc/signaling/endpoint.rs`, `grep -cF ...` = `9`, both pasted in `## Verification`). The **four join-handler** sites are **801, 813, 824, 832**, matching the Background ranges `:797-804`, `:806-816`, `:820-827`, `:828-835`; the other five (905, 916, 935, 960, 1121) are separate failure sites. The `>=4` guard is retained deliberately as a fail-closed floor, not as a claim of exactly four sites; it passes on the nine-site tree and would still catch the deletion of most sites.
 - [ ] **AC11 — No new Cargo dependency is authorized (R5, R10).** Pass bar:
   ```
   git diff HEAD --exit-code -- apps/signal/Cargo.toml || exit 1
@@ -190,6 +225,13 @@ The responsible agent must record every material decision here WITH its reasonin
   echo OK
   ```
   → exit 0, output `OK`; `Cargo.toml` is byte-identical to HEAD and no backtrace crate name is present.
+  - **AC11 scoped operative guard (fix pass 2026-11-28, by addition; the landed whole-file `git diff HEAD --exit-code` bar is retained byte-identically as superseded history).** The ticket's actual rule is "no NEW dependency line for `tracing-error`, `anyhow`, or a third-party backtrace crate" — not byte identity of a file that parallel lanes edit. Verbatim operative pass bar:
+    ```
+    grep -Fq -- 'tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }' apps/signal/Cargo.toml || exit 1
+    ! grep -Eq 'tracing-error|anyhow|backtrace' apps/signal/Cargo.toml || exit 1
+    echo OK
+    ```
+    → exit 0, output `OK`; executed verbatim at the fix pass against the current dirty tree (green). Disclosed: `git diff HEAD -- apps/signal/Cargo.toml` shows a FOREIGN mediasoup pin bump `=0.28.1` → `=0.33.1` (no new dependency line); that foreign edit makes the landed whole-file guard RED without this ticket adding anything, so the scoped guard is operative and the foreign diff is recorded, never repaired or staged here.
 - [ ] **AC12 — Toolchain gates are green and the A-floor review is filed (R11).** Pass bar:
   ```
   (cd apps/signal && cargo fmt --check -p signal && cargo check -p signal --tests) || exit 1
@@ -197,6 +239,52 @@ The responsible agent must record every material decision here WITH its reasonin
   awk '/^## Audit/{on=1} on && /-lead/ && /grade A/ {print "OK"; exit}' docs/tickets/TKT-412-signal-debug-cause-logging.md | grep -Fq -- 'OK'
   ```
   → exit 0, output `OK`; scoped clippy evidence and the two recorded foreign allows are pasted in `## Verification`, and the `## Audit` row carries a `-lead` owner with `grade A` or `grade A+`.
+  - **AC12 supersession (fix pass 2026-11-28, by addition; landed AC12 bar retained byte-identically).** AC12 is compound: it fuses a promotion-runnable toolchain bar, a promotion-runnable doc-integrity bar, and a **close-only** `## Audit` code-review grade row that cannot exist while this ticket is `draft`. The grade row is **not a promotion bar**: it is a CLOSE gate enforced by `scripts/gate-doc-integrity.mjs` check `L8` for tickets created on/after 2026-10-26, and it is filed only by the independent `backend-lead` at close after QA. The exact owner token is a concrete `-lead` role (for this ticket, `backend-lead`), never the literal `<team lead>` placeholder. The two promotion bars now stand alone as single-outcome AC15 and AC16; the AC12 row remains as superseded history and is never rewritten.
+- [ ] **AC13 — main.rs installs the subscriber in both console and JSON modes (R2; operative AC2 half).** Pass bar (byte-identical to the AC2 operative guard, run against the composition root):
+  ```
+  f=apps/signal/src/bin/main.rs
+  grep -Fq -- 'if is_json {' "$f" || exit 1
+  grep -Fq -- '} else {' "$f" || exit 1
+  awk '
+    index($0,"if is_json {") { mark=NR; arm="json"; next }
+    arm=="json" && index($0,"} else {") { arm="console"; next }
+    arm=="json" && index($0,".init()") { ji++ }
+    arm=="console" && index($0,".init()") { ci++ }
+    arm=="json" && index($0,"with_target(") { jt=1 }
+    arm=="json" && index($0,"with_file(") { jf=1 }
+    arm=="json" && index($0,"with_line_number(") { jl=1 }
+    arm=="console" && index($0,"with_target(") { ct=1 }
+    arm=="console" && index($0,"with_file(") { cf=1 }
+    arm=="console" && index($0,"with_line_number(") { cl=1 }
+    END {
+      e=0
+      if (mark==0) e=1
+      if (ji!=1 || ci!=1) e=1
+      if (!(jt && jf && jl && ct && cf && cl)) e=1
+      exit e
+    }
+  ' "$f" || exit 1
+  echo OK
+  ```
+  → exit 0, output `OK`; RED at cut (current `main.rs` has `if is_json {` at line 38, one `.init()` at line 45, no `} else {`), OK against the synthetic if/else file. This — not AC1 — is the `main.rs` wiring proof.
+- [ ] **AC14 — The pinned three-argument `debug_cause` signature is implemented (impl-detail pin).** Pass bar:
+  ```
+  grep -RFq -- "pub fn debug_cause(site: &'static str, err: &dyn Display, debug_enabled: bool)" apps/signal/src/rtc/signaling/ || exit 1
+  echo OK
+  ```
+  → exit 0, output `OK`; RED at cut (no helper module exists), greenable only with the exact pinned form. The `signal_debug_enabled` boolean is passed as the third argument and no per-call enable check is introduced.
+- [ ] **AC15 — Toolchain is clean for the touched package (R11; promotion bar split from AC12).** Pass bar:
+  ```
+  (cd apps/signal && cargo fmt --check -p signal && cargo check -p signal --tests) || exit 1
+  echo OK
+  ```
+  → exit 0, output `OK`; single outcome, no close-only grade row. Scoped clippy evidence and the two recorded foreign allows are pasted in `## Verification` at close.
+- [ ] **AC16 — Doc-integrity gate reports no REGRESSION (R11; promotion bar split from AC12).** Pass bar:
+  ```
+  node scripts/gate-doc-integrity.mjs --quiet | grep -Fq -- 'REGRESSION=0' || exit 1
+  echo OK
+  ```
+  → exit 0, output `OK`; single outcome. The `## Audit` `-lead grade A`/`grade A+` row is explicitly NOT part of this promotion bar (see the AC12 supersession note); it is the L8 close gate.
 
 ## AC waivers
 
@@ -218,6 +306,20 @@ The named fixture file is absent at cut by design, so AC1 and AC3–AC9 are nece
 
 **ADR-gate disclosure at cut:** `node scripts/gate-adr-review-integrity.mjs --staged` exits 0 with `REGRESSION=0`, but it scanned **0** ADRs and **0** tickets because this cut stages no ADR and no ADR-bound ticket — the green is vacuous, not proof of this ticket's ADR hygiene. The full-corpus form `node scripts/gate-adr-review-integrity.mjs` reports `REGRESSION=4`, all four `[F2]` findings on `ADR-039a-consumer-id-read-carrier.md` carriers pointing at `TKT-410e` AC1/AC2/AC8/AC11, which are foreign, another lane's files, and are not staged or repaired here. This ticket links no ADR and introduces no ADR pin, so the staged form is the applicable gate; the corpus drift is reported, never rewritten.
 
+### Fix-pass verification and metadata refresh (2026-11-28, by addition)
+
+Evidence executed at the fix pass, at HEAD `d024ef19` with this ticket staged. Landed cut-time evidence above is retained byte-identically; the refresh below supersedes its stale counts only.
+
+- **AC2 operative guard / AC13 — RED at cut:** the verbatim block with `f=apps/signal/src/bin/main.rs` exited **1**, no `OK`. Current `main.rs` has `if is_json {` at line 38, one `.init()` at line 45, and no `} else {`. **OK on synthetic:** the same block against a temporary file with `if is_json { … .init(); } else { … .init(); }` and all three metadata calls in each arm printed `OK`, exit **0**. A third probe with `.init()` before the `if` exited 1, confirming the landed AWK shape is rejected.
+- **AC14 needle — RED at cut:** the verbatim `grep -RFq -- "pub fn debug_cause(site: &'static str, err: &dyn Display, debug_enabled: bool)" apps/signal/src/rtc/signaling/` exited **1** (`RED`); no helper module exists. Greenable only with the pinned three-argument form.
+- **AC11 scoped guard — OK at cut:** the verbatim block printed `OK`, exit **0**. Foreign diff disclosed: `git diff HEAD -- apps/signal/Cargo.toml` shows only `-mediasoup = "=0.28.1"` / `+mediasoup = "=0.33.1"` — a foreign version bump, no new `tracing-error`/`anyhow`/third-party-backtrace dependency line. Untouched and unstaged here.
+- **AC10 byte evidence:** `grep -nF -- 'error: e.to_string()' apps/signal/src/rtc/signaling/endpoint.rs` → lines **801, 813, 824, 832, 905, 916, 935, 960, 1121**; `grep -cF` → **9**. The four join-handler sites are **801/813/824/832**.
+- **Uniqueness refresh:** `node scripts/gate-ticket-uniqueness.mjs` → `PASS — 703 ticket files, 403 unique numeric IDs, 0 duplicates`, exit 0. `git ls-tree -r --name-only HEAD docs/tickets/ | grep TKT-412` resolves to exactly one file, `docs/tickets/TKT-412-signal-debug-cause-logging.md`; the earlier "two numeric-412 files" disclosure is **RESOLVED** by `d024ef19` (old TKT-412/413/414 deletions landed), not merely uncommitted.
+- **Staged scope-clarity refresh (supersedes the vacuous claim):** before this fix pass `node scripts/gate-ticket-scope-clarity.mjs --staged --quiet` scanned **0** ticket files — a vacuous green. Executed with this ticket staged: `1 ticket file(s) scanned (1 gated, 0 pre-rule/grandfathered)`, `REGRESSION=0`, `VERDICT: PASS`, exit 0. After the commit the staged set is empty again, so a post-commit staged green is vacuous by construction and is not cited as evidence.
+- **Final gates at the fix-pass HEAD (ticket staged):** `node scripts/gate-doc-integrity.mjs --quiet` → `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1`, `VERDICT: PASS`, exit 0; `node scripts/gate-ticket-uniqueness.mjs` → PASS / 0 duplicates; `node scripts/gate-ticket-index-order.mjs --quiet` → `SCANNED=703 SKIPPED=62 VIOLATIONS=0`, PASS; `node scripts/gate-ticket-required-sections.mjs` → PASS; `node scripts/gate-ticket-scope-clarity.mjs --staged --quiet` → PASS, 1 ticket scanned; `node scripts/gate-session-stamp-order.mjs` → `2882 stamps across 86 file(s), 0 violation(s)`, PASS; `node scripts/gate-session-stamp-future.mjs` → `AHEAD=0 COMPARABLE=2881`, PASS; `node scripts/gate-adr-review-integrity.mjs --staged` → `REGRESSION=0`, PASS.
+- **ADR staged-form disclosure retained:** the staged ADR gate scans 0 ADRs and 0 tickets; it is the applicable form for this ADR-free ticket, not proof of corpus ADR hygiene. The full-corpus form's four foreign `[F2]` findings on `ADR-039a` / `TKT-410e` AC1/AC2/AC8/AC11 remain reported, never rewritten.
+- **State at the fix pass:** `Status: draft`, all 16 AC boxes unticked, no promotion, no dispatch, no code change, no foreign path staged or repaired.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -227,6 +329,8 @@ The named fixture file is absent at cut by design, so AC1 and AC3–AC9 are nece
 | <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings, each with its evidence> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA cited, Status → done> |
+
+**Fix-pass pin (2026-11-28, by addition; landed rows unchanged).** The code-review row's owner token is a concrete `-lead` role — for this ticket `backend-lead` — never the literal `<team lead>` placeholder. That row is a **CLOSE** gate enforced by `scripts/gate-doc-integrity.mjs` check `L8` for tickets created on/after 2026-10-26; it does not exist as a graded row at `draft` and is NOT a promotion bar. AC12's embedded audit-row bar is superseded for promotion by AC15 and AC16. The `<team lead>` and `<short SHA>` cells above are close-time placeholders, not promotion bars.
 
 ## Files touched (TKT-412)
 
@@ -239,6 +343,8 @@ The named fixture file is absent at cut by design, so AC1 and AC3–AC9 are nece
 
 - The old numeric-412 ticket file is deleted only in the working tree at cut; until that foreign deletion lands, the committed tree transiently carries two numeric-412 files. Escalated to the Supervisor at cut, not repaired here.
 - `git diff HEAD --exit-code -- apps/signal/Cargo.toml` in AC11 is a whole-file byte guard: a concurrent lane editing that file would make the bar red without this ticket adding a dependency. Re-run at close and record any foreign change as a disclosure, never repair it.
+- **RESOLVED by addition (2026-11-28 fix pass):** the first risk above (old numeric-412 file deleted only in the working tree) is closed by `d024ef19`, which landed the old TKT-412/413/414 deletions. `git ls-tree -r --name-only HEAD docs/tickets/ | grep TKT-412` and the working tree each now resolve to exactly one numeric-412 file; `gate-ticket-uniqueness.mjs` reports 0 duplicates. The prior row is retained as history and no longer blocks.
+- **AC11 guard superseded by addition (2026-11-28 fix pass):** the second risk above is real but no longer operative. The scoped "no NEW `tracing-error`/`anyhow`/third-party-backtrace dependency line" guard in AC11 is the promotion bar and is green at cut against the dirty tree; the foreign mediasoup `=0.28.1` → `=0.33.1` bump is disclosed evidence, not a defect to repair. The landed whole-file guard stays as history.
 - If a backtrace is not symbolized in the test profile, AC5 needs a recorded limitation rather than a synthesized stack string; the helper must still capture a real `std::backtrace::Backtrace`.
 - The two pre-existing foreign clippy findings at `apps/signal/src/rtc/signaling/auth.rs:167` and `apps/signal/tests/rtc_presence_bridge.rs:312-313` are carried forward, not fixed here.
 - No live join is reproduced by this ticket: the 15 s `JoinError` is motivation, not an AC. Live proof stays with TKT-207g.
