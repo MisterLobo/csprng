@@ -3,8 +3,10 @@
  *
  * A carrier-derived Consumer with a matching `room:peers` alias and a real
  * remote track renders a tile. An alias-only `?role=consumer` tree (verified
- * read, but NO closed `room:producers` carrier) stays suppressed. The frozen
- * suppression at `page.tsx:833` is asserted from the source itself.
+ * read, but NO closed `room:producers` carrier) stays suppressed. The R4
+ * suppression is asserted from the source itself; since TKT-207aj D7a
+ * consolidated the page-level room:peers listeners into one, it is located
+ * by content inside that single listener rather than by a fixed line number.
  */
 
 import { readFileSync } from 'node:fs';
@@ -369,11 +371,15 @@ afterEach(() => {
 });
 
 it('carrier Consumer renders a real tile while an alias-only consumer stays suppressed (R4_NARROWING_OK)', async () => {
-  // The byte-frozen suppression line is asserted from the source itself.
+  // The R4 suppression is asserted from the source itself. With the two
+  // page-level room:peers listeners consolidated into one, the suppression
+  // is located by its exact text (exactly once) rather than by line number.
   const source = readFileSync(join(__dirname, '[roomId]/page.tsx'), 'utf8');
-  expect(source.split('\n')[832]).toBe(
-    "        if (role !== 'provider') return;",
-  );
+  expect(
+    source
+      .split('\n')
+      .filter((line) => line === "        if (role !== 'provider') return;"),
+  ).toHaveLength(1);
 
   const carrierSocket = new FakeSocket();
   const aliasOnlySocket = new FakeSocket();

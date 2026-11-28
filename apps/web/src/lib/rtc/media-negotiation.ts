@@ -640,18 +640,10 @@ export async function createMediaPlane(
 export function joinAckChannel(socket: SignalingSocket): {
   readonly socket: SignalingSocket;
   readonly ack: Promise<unknown>;
-  readonly earlyRoomPeers: unknown[];
 } {
   let resolveAck!: (value: unknown) => void;
   const ack = new Promise<unknown>((resolve) => {
     resolveAck = resolve;
-  });
-  const earlyRoomPeers: unknown[] = [];
-  // Registered BEFORE the caller emits `join`: a room:peers arriving during
-  // the join handshake is buffered here instead of being lost to a listener
-  // that can only be installed after the async join completes.
-  socket.on('room:peers', (payload: unknown) => {
-    earlyRoomPeers.push(payload);
   });
   const wrapped: SignalingSocket = {
     get connected(): boolean {
@@ -674,7 +666,7 @@ export function joinAckChannel(socket: SignalingSocket): {
       socket.emit(event, payload, callback);
     },
   };
-  return { socket: wrapped, ack, earlyRoomPeers };
+  return { socket: wrapped, ack };
 }
 
 /** Await the captured join ack, fail-closed on a malformed or refused ack. */

@@ -827,12 +827,25 @@ export function CallScreen({
           setPhaseBoth('error');
         }
       });
+      // TKT-207aj D7a: ONE role-aware room:peers listener, registered before
+      // `join` so no peer set arriving during the handshake is lost. Every
+      // valid alias feeds the carrier cross-check for all roles (the D7a
+      // Consumer path); the R4 suppression below keeps alias-only tiles
+      // Provider-only.
+      const peerAliases = new Set<string>();
+      let drainCarrierRef: (() => void) | null = null;
       socket.on(ROOM_PEERS_EVENT, (payload: unknown) => {
-        // Only the Provider renders server-backed peers; no other role may
-        // turn a display alias into a tile (TKT-410 R4/AC24).
-        if (role !== 'provider') return;
         const aliases = parseRoomPeers(payload, roomId, alias);
         if (aliases === null) return;
+        for (const remoteAlias of aliases) peerAliases.add(remoteAlias);
+        // TEMPORARY diagnostic: sorted opaque aliases only.
+        console.debug('[rtc-diag] stage=peers', [...peerAliases].sort());
+        // The carrier drain is installed after the Join ack; a peer set that
+        // arrived before it stays in `peerAliases` and is consumed then.
+        drainCarrierRef?.();
+        // TKT-410 R4/AC24: only the Provider turns a display alias into a
+        // tile, and that tile carries no stream.
+        if (role !== 'provider') return;
         setRemoteParticipants(
           aliases.map((remoteAlias) => ({
             id: remoteAlias,
@@ -1021,18 +1034,6 @@ export function CallScreen({
           producer_id: string;
           kind: 'audio' | 'video';
         };
-        const peerAliases = new Set<string>();
-        // joinAckChannel installs its room:peers listener before `join` is
-        // emitted; drain anything observed during the handshake so a peer
-        // that arrived mid-join is still cross-checked against the carrier.
-        for (const payload of joinChannel.earlyRoomPeers) {
-          for (const remoteAlias of parseRoomPeers(payload, roomId, alias) ??
-            [])
-            peerAliases.add(remoteAlias);
-        }
-        // TEMPORARY diagnostic: the effective alias set drained from peers
-        // observed during the handshake (aliases only).
-        console.debug('[rtc-diag] stage=peers', [...peerAliases].sort());
         const remoteStreams = new Map<string, MediaStream>();
         let pendingProducers: ProducerEntry[] = [];
         let carrierApplying = false;
@@ -1116,15 +1117,12 @@ export function CallScreen({
             carrierApplying = false;
           }
         };
-
-        socket.on(ROOM_PEERS_EVENT, (payload: unknown) => {
-          for (const remoteAlias of parseRoomPeers(payload, roomId, alias) ??
-            [])
-            peerAliases.add(remoteAlias);
-          // TEMPORARY diagnostic: sorted opaque aliases only.
-          console.debug('[rtc-diag] stage=peers', [...peerAliases].sort());
+        // D7a: the single pre-join room:peers listener dispatches through
+        // this callback. It is inert until the drain exists after the ack.
+        drainCarrierRef = () => {
           void applyProducerCarrier();
-        });
+        };
+
         socket.on('room:producers', (payload: unknown) => {
           if (typeof payload !== 'object' || payload === null) return;
           const body = payload as { room_id?: unknown; producers?: unknown };
