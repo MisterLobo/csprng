@@ -371,7 +371,7 @@ for (const m of adrText.matchAll(CITE_RE)) {
 console.log(`PASS ADR ${adrRel}: ${seen} citation(s) parsed and resolved`);
 
 // ---- 3. declared corrections are present in the ADR -----------------------
-if (/^## Anchor corrections \(by addition\)/m.test(adrText)) {
+if (/^#{2,3} Anchor corrections \(by addition\)/m.test(adrText)) {
   for (const [oldCite, newCite] of CORRECTIONS) {
     if (!adrText.includes(oldCite) || !adrText.includes(newCite)) {
       findings.push(
