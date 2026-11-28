@@ -64,11 +64,17 @@ export default [
     // specs is out of 051e scope — recorded in the TKT-051e decision log.
     // TKT-307b: the new bookings-list adapter spec is added to this same
     // narrow list so AC11 can lint it without a projectService parse error.
+    // TKT-416c: the two auth route specs join this same list for the same
+    // reason (web tsconfig excludes `src/**/*.spec.ts`).
     files: [
       'apps/web/src/lib/provisional/api.spec.ts',
       'src/lib/provisional/api.spec.ts',
       'apps/web/src/lib/booking/list-bookings.spec.ts',
       'src/lib/booking/list-bookings.spec.ts',
+      'apps/web/src/app/api/auth/session/route.spec.ts',
+      'src/app/api/auth/session/route.spec.ts',
+      'apps/web/src/app/api/auth/refresh/route.spec.ts',
+      'src/app/api/auth/refresh/route.spec.ts',
     ],
     languageOptions: {
       parserOptions: {

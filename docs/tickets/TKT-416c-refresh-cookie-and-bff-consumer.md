@@ -115,6 +115,36 @@ Commands run and their evidence. At cut (executed 2026-11-29) every deliverable-
 
 Note: a bare jest exit 0 is not a pass bar here — on this tree jest exits 0 when a `-t` selection matches nothing. Every bar requires a `Tests:` summary line with a nonzero passed count and no `failed` token.
 
+### Delivery-time bars (2026-11-29)
+
+Implementation landed by `frontend-nextjs` under dispatch (416a landed first). Changed paths: `apps/web/src/app/api/auth/session/route.ts`, new `apps/web/src/app/api/auth/refresh/route.ts`, new colocated specs, this ticket's `## Verification`, `docs/sessions/2026-11-29.md`, and — by explicit user ruling after a scope question — two spec paths added to the existing narrow `projectService: false` list in root `eslint.config.mjs` (the pre-existing web-spec lint fault documented at TKT-051e / TKT-307b made AC11 impossible otherwise). No AC box was ticked, no status flipped, no close evidence line fabricated, and no ADR, index, parent, sibling, Gateway or Core byte was edited.
+
+What was built: (1) `POST /api/auth/session` accepts exactly `{ token, remember? }`, refuses every other field (including any client duration) and any non-boolean `remember` with a generic 400; tenancy is read from the Gateway-validated session only, refused generically with no cookies when absent or client-supplied. Cookies: access `Path=/` and refresh `csprng_refresh_token` `Path=/api/auth`, both `HttpOnly`/`SameSite=Lax`/`Secure`-on-HTTPS/host-only, no `Max-Age`; the refresh cookie is planted only for `remember === true` (416d's session-only mode has no refresh cookie). (2) `DELETE` clears both with `maxAge: 0`. (3) `GET` emits `access_token_expired` only on a Gateway 401 whose server-decoded access JWT `exp` is past; all other denials stay generic. (4) New `POST /api/auth/refresh` performs the inline `Origin`/`Referer` → `request.nextUrl.origin` comparison (403 on null, parse failure or mismatch, zero upstream traffic), proxies `{ token: <cookie> }` to Gateway `POST /api/v1/auth/refresh`, echoes the upstream status and non-credential JSON fields, and writes the returned cookies as HttpOnly; all other methods return 405. Core owns rotation; no mint symbol, IP/UA binding or numeric lifetime appears in either route.
+
+One interface limitation is recorded, not concealed: at establishment the login response carries a single Core credential, so the initial refresh cookie holds that server-planted value; the distinct rotated refresh credential arrives from the Gateway response on refresh. No client or JS-storage path supplies either credential. Numeric TTLs remain BLOCKED pending the ratified ADR-017 lettered sibling.
+
+All 15 AC pass bars were executed verbatim from this ticket (repo root, `bash -c`), at the implementation HEAD:
+
+| AC | Exit | stdout |
+| -- | ---- | ------ |
+| AC1 | 0 | `COOKIE_ATTRS_OK` |
+| AC2 | 0 | `REFRESH_COOKIE_OK` |
+| AC3 | 0 | `BOOLEAN_CONTRACT_OK` |
+| AC4 | 0 | `TENANCY_NEGATIVES_OK` |
+| AC5 | 0 | `NO_JS_STORAGE` |
+| AC6 | 0 | `POST_ONLY_SAME_ORIGIN_OK` |
+| AC7 | 0 | `CROSS_SITE_OK` |
+| AC8 | 0 | `DISCRIMINATOR_OK` |
+| AC9 | 0 | `NO_CLIENT_LIFETIME` |
+| AC10 | 1 | (empty) — **OWED at close**; no evidence line pasted, token not fabricated |
+| AC11 | 0 | `WEB_STATIC_OK` |
+| AC12 | 0 | `CLEAR_PATH_MAX_AGE_ZERO` |
+| AC13 | 0 | `SAME_SITE_ROTATION_OK` |
+| AC14 | 0 | `GENERIC_ERRORS_OK` |
+| AC15 | 0 | `NO_EXPIRY_CODE_ON_OTHER_FAILURES` |
+
+AC7's negative grep runs from `apps/web`, so its relative refresh path does not resolve there; the ban was additionally checked from the repo root (`grep -rni "csrf" apps/web/src/app/api/auth/refresh/` → exit 1, zero hits). Scoped jest: `2 passed, 2 total; Tests: 22 passed, 22 total` across both specs (session 17, refresh 5), hermetic `fetch` fakes only — no live Gateway, Core or venue. Static: `npx tsc --noEmit -p tsconfig.json` exit 0; `npx eslint <four paths>` exit 0 (`WEB_STATIC_OK`). `node scripts/gate-doc-integrity.mjs --quiet` exit 0. AC10 stays RED: it is the close-time composed-evidence bar owned by the lead after all other gates, and this slice does not fabricate it.
+
 ## Audit (QA result + close-out, binding on new tickets)
 
 | Date | Owner | Gate / commit | Result + refs |
