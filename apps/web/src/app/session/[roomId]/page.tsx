@@ -98,6 +98,14 @@ const COPY_TBD_STATS = 'Connection stats are unavailable in this build.';
 const COPY_TBD_ANNOTATE = 'Annotation tools are preview-only in this build.';
 const COPY_CONSUMED_TICKET = 'Ask the host for a new link';
 
+/**
+ * TKT-207aj: the seven browser RTC diagnostics are dev/test-only.
+ * Next.js inlines NODE_ENV at build time, so in a production bundle this
+ * folds to `false` and the guarded console.debug blocks are dropped with
+ * their literal strings. No functional behavior changes.
+ */
+const RTC_DEBUG = process.env.NODE_ENV !== 'production';
+
 const ANNOTATE_TOOLS = [
   'Pointer',
   'Draw',
@@ -839,7 +847,9 @@ export function CallScreen({
         if (aliases === null) return;
         for (const remoteAlias of aliases) peerAliases.add(remoteAlias);
         // TEMPORARY diagnostic: sorted opaque aliases only.
-        console.debug('[rtc-diag] stage=peers', [...peerAliases].sort());
+        if (RTC_DEBUG) {
+          console.debug('[rtc-diag] stage=peers', [...peerAliases].sort());
+        }
         // The carrier drain is installed after the Join ack; a peer set that
         // arrived before it stays in `peerAliases` and is consumed then.
         drainCarrierRef?.();
@@ -879,12 +889,14 @@ export function CallScreen({
         // TEMPORARY diagnostic: opaque correlation handles only. Never log
         // the ack object, TURN/ICE parameters, candidates or capabilities.
         if (ack !== null) {
-          console.debug(
-            '[rtc-diag] stage=ack',
-            ack.router_id ?? joinedRouterId,
-            alias,
-            roomId,
-          );
+          if (RTC_DEBUG) {
+            console.debug(
+              '[rtc-diag] stage=ack',
+              ack.router_id ?? joinedRouterId,
+              alias,
+              roomId,
+            );
+          }
         }
         // The injected stream seam keeps jsdom hermetic; production builds
         // the tile stream from the real track with the browser constructor.
@@ -932,11 +944,13 @@ export function CallScreen({
                 // TEMPORARY diagnostic: handles returned by the server,
                 // never the local track or any MediaStream contents.
                 if (produced !== undefined) {
-                  console.debug(
-                    '[rtc-diag] stage=published',
-                    produced.producer_id,
-                    produced.kind,
-                  );
+                  if (RTC_DEBUG) {
+                    console.debug(
+                      '[rtc-diag] stage=published',
+                      produced.producer_id,
+                      produced.kind,
+                    );
+                  }
                 }
               }
             } finally {
@@ -1065,22 +1079,26 @@ export function CallScreen({
                   // TEMPORARY diagnostic: only opaque media handles are
                   // printed; the returned MediaStream/track is never logged.
                   attempted = producer;
-                  console.debug(
-                    '[rtc-diag] stage=consume',
-                    producer.producer_id,
-                    producer.kind,
-                    producer.alias,
-                  );
+                  if (RTC_DEBUG) {
+                    console.debug(
+                      '[rtc-diag] stage=consume',
+                      producer.producer_id,
+                      producer.kind,
+                      producer.alias,
+                    );
+                  }
                   const stream = await media.attachRemote(
                     producer.producer_id,
                     producer.kind,
                   );
-                  console.debug(
-                    '[rtc-diag] stage=track',
-                    producer.producer_id,
-                    typeof stream?.getTracks === 'function' &&
-                      stream.getTracks().length > 0,
-                  );
+                  if (RTC_DEBUG) {
+                    console.debug(
+                      '[rtc-diag] stage=track',
+                      producer.producer_id,
+                      typeof stream?.getTracks === 'function' &&
+                        stream.getTracks().length > 0,
+                    );
+                  }
                   remoteStreams.set(producer.alias, stream);
                   attempted = null;
                 }
@@ -1153,12 +1171,14 @@ export function CallScreen({
           // TEMPORARY diagnostic: each carrier entry's opaque handles only;
           // the event payload itself is never logged.
           for (const entry of parsed) {
-            console.debug(
-              '[rtc-diag] stage=carrier',
-              entry.alias,
-              entry.producer_id,
-              entry.kind,
-            );
+            if (RTC_DEBUG) {
+              console.debug(
+                '[rtc-diag] stage=carrier',
+                entry.alias,
+                entry.producer_id,
+                entry.kind,
+              );
+            }
           }
           pendingProducers = parsed;
           void applyProducerCarrier();
@@ -2219,12 +2239,14 @@ async function acquirePreviewStream(
       // Device unavailable in this tab — try the next constraint set.
     }
   }
-  console.debug(
-    '[rtc-diag] stage=preview',
-    stream
-      ?.getTracks()
-      .map((t) => t.kind)
-      .join(',') || 'none',
-  );
+  if (RTC_DEBUG) {
+    console.debug(
+      '[rtc-diag] stage=preview',
+      stream
+        ?.getTracks()
+        .map((t) => t.kind)
+        .join(',') || 'none',
+    );
+  }
   return stream;
 }
