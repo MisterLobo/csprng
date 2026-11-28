@@ -153,7 +153,7 @@ data:
         {
           "id": 1,
           "type": "timeseries",
-          "title": "Mimir scrape targets",
+          "title": "Mimir active series",
           "datasource": {
             "type": "prometheus",
             "uid": "mimir"
@@ -167,7 +167,7 @@ data:
           "targets": [
             {
               "refId": "A",
-              "expr": "up"
+              "expr": "cortex_ingester_active_series"
             }
           ]
         }

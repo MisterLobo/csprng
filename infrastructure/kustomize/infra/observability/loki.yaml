@@ -25,7 +25,7 @@ metadata:
 data:
   config.yaml: |
 
-    auth_enabled: true
+    auth_enabled: false
     common:
       compactor_address: 'http://loki:3100'
       path_prefix: /var/loki
