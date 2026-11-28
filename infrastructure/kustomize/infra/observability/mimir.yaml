@@ -42,6 +42,8 @@ data:
         dir: /var/mimir/data/blocks
       tsdb:
         dir: /var/mimir/data/tsdb
+      bucket_store:
+        sync_dir: /var/mimir/data/tsdb-sync
     compactor:
       data_dir: /var/mimir/data/compactor
     ingester:
@@ -50,6 +52,8 @@ data:
         replication_factor: 1
     limits:
       max_global_series_per_user: 0
+    ruler:
+      rule_path: /var/mimir/data/ruler
 ---
 apiVersion: apps/v1
 kind: Deployment
