@@ -78,6 +78,13 @@ is the only server-initiated room event today. The Core-mint half of the same
 ADR is owned by [TKT-207ak](TKT-207ak-core-mint-party-binding.md); neither
 sibling's ACs gate this ticket's close.
 
+**By-addition ownership correction (2026-11-28):** the clause above naming
+[TKT-207ak](TKT-207ak-core-mint-party-binding.md) as owner of the Core-mint half
+is superseded. The 2026-11-28 user ruling withdrew ADR-022d's mint rules as
+operative (commit `8e6958011`), and TKT-207ak is `closed` as superseded; no mint
+work is in this ticket's scope. This ticket owns only the Signal advertisement
+half. The landed clause stays byte-identical as history.
+
 ## Scope
 
 - **In scope:**
@@ -89,6 +96,7 @@ sibling's ACs gate this ticket's close.
   - Web consumption, `consume` wiring and tile rendering (owned by TKT-207ai).
   - Core mint, booking-read port threading and subject→party resolution (owned
     by TKT-207ak).
+  - **By-addition scope correction (2026-11-28):** the "Core mint ... (owned by TKT-207ak)" bullet above is superseded — the mint half was withdrawn by the 2026-11-28 user ruling, TKT-207ak is `closed` as superseded, and no mint work is in this ticket's scope; this ticket owns only the Signal advertisement half.
   - Any change to `room:peers`, the Join ack, join-ticket signing, the auth
     envelope, the 401 path, `authorize_consume`, or ADR-039/039a.
   - Live-venue e2e proof (TKT-207g), conference-page parity and display names.
@@ -136,6 +144,11 @@ client-guessed producer id, asserted by AC7.
   `record` contract is owned and built by this ticket; TKT-207ai consumes only
   the resulting `room:producers` carrier through a fake socket. No contract
   decision is left to the implementer.
+- **By-addition module registration (N1):** declare the sibling module in
+  `apps/signal/src/rtc/mod.rs:39-44` as `pub mod producer_discovery;` alongside
+  `pub mod authorize;` … `pub mod worker;`. At HEAD that declaration is absent;
+  without it the AC1–AC8 test path `rtc::producer_discovery::tests::*` cannot
+  resolve, so every fixture-based AC fails closed until the module is registered.
 
 ## Plan
 
@@ -170,6 +183,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-11-28 | Emit an explicit empty `producers` array on removal-to-empty despite the ADR's general no-empty-emit rule | The accepted ADR's acceptance record names the "explicit empty-set tombstone" as part of the accepted scope; without it a client that already received a snapshot keeps a stale tile after the last producer leaves. R4 records the narrow supersession with an owner and reason. | Silent no-emit (stale tile), a delta removal event (new wire shape and ordering hazards), reusing `room:peers` (byte drift). |
 | 2026-11-28 | Thread the emit through a `ProducerDiscoveryPort` sibling with an in-memory fake | `PeerDiscoveryPort` already proves the two-mode seam (`peer_discovery.rs:161-168`) and TKT-410 R8 requires hermetic proof with no venue. A fake that could serve production is a data-loss hazard, so opt-in and production refusal are part of R6. | In-memory-only implementation (no production mode), `if env == "dev"` in emit logic (no seam), logging snapshots (ids on the paper trail). |
 | 2026-11-28 | Pin six named fixtures with marker lines instead of prose-only ACs | Draft pre-flight executes every AC bar mechanically; a bar with no exact command, no exit code or no positive file/test assertion is not checkable and is never dispatched. | Eyeball checks, venue-dependent tests, a single compound fixture that cannot isolate a failed rule. |
+| 2026-11-28 | Fix pass 1 for the TKT-258 pre-flight HOLD: add AC9, AC10, the mint-ownership supersession notes, the module-registration pin and four Files-touched rows, all by addition | Lifecycle lane ACCEPTed; technical lane HOLDed with implementation-detail grade B (B− floor cleared) on two blockers and three non-blocking fixes. B1: AC5 hashed only `endpoint.rs:483-497`/`:318-326` while R5 freezes the `room:peers` payload whose `RoomPeers`/`PeerAlias` definitions live at `peer_discovery.rs:50-64` — AC9 adds that exact third hash comparison, superseding AC5 as the operative peer-payload guard with AC5 kept as history. B2: Background/Scope still named `closed` TKT-207ak as mint owner though the 2026-11-28 user ruling withdrew ADR-022d's mint rules as operative (`8e6958011`) — by-addition notes supersede those clauses; no mint work is in scope. N1: the AC1–AC8 path `rtc::producer_discovery::tests::*` cannot resolve without `pub mod producer_discovery;` in `rtc/mod.rs:39-44` — pinned. N2: the four other files this ticket edits are now listed. N3: AC6's `grep -cF 'refuse'` was self-fulfilled inside the file it checks — AC10 asserts the real `debug_cause.rs:56-60` seam plus the production-refusal fixture. Every fix is additive; no landed row, AC, decision row, section or Status line was rewritten. | Rewriting AC5/AC6 or the Background/Scope clauses (forbidden by addition-only, destroys landed history); promoting or dispatching the draft on an unfixed HOLD (pre-flight gate); widening scope to the withdrawn Core-mint half (TKT-207ak is closed; contract withdrawn); leaving the test-path module undeclared or the refusal seam self-asserted (bars would close green on absent seams); editing the README index (Status stays `draft`). |
 
 ## Acceptance criteria
 
@@ -181,6 +195,10 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 - [ ] **AC6 — Two modes, fake refuses production, no ids in logs. (R6, R8)** Pass bar: `d=apps/signal/src/rtc/producer_discovery.rs; test -f "$d" && test "$(grep -cF 'refuse' "$d")" -ge 1 && out=$(cargo test -p signal --lib -- --exact rtc::producer_discovery::tests::fake_port_refuses_production --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'PRODUCER_PORT_TWO_MODES_OK' && test "$(printf '%s\n' "$out" | grep -cF 'test result: ok. 1 passed')" -ge 1 && echo OK`.
 - [ ] **AC7 — `authorize_consume` refuses a client-guessed id. (R7, R8)** Pass bar: `d=apps/signal/src/rtc/producer_discovery.rs; test -f "$d" && out=$(cargo test -p signal --lib -- --exact rtc::producer_discovery::tests::client_guessed_id_refused_by_consume_gate --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'CONSUME_FINAL_GATE_OK' && test "$(printf '%s\n' "$out" | grep -cF 'test result: ok. 1 passed')" -ge 1 && echo OK`.
 - [ ] **AC8 — Hermetic suite, no venue. (R8)** Pass bar: `d=apps/signal/src/rtc/producer_discovery.rs; test -f "$d" && test "$(grep -cF 'pgtest' "$d")" = 0 && test "$(grep -cF '15432' "$d")" = 0 && test "$(grep -cF '#[cfg(test)]' "$d")" -ge 1 && out=$(cargo test -p signal --lib producer_discovery::tests -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'test result: ok. 6 passed' && echo OK`.
+- [ ] **AC9 — Byte-frozen `room:peers` payload shape (`RoomPeers`/`PeerAlias`). (R5, R8)** Pass bar: `set -e; h=0129aa1d6; p=apps/signal/src/rtc/signaling/peer_discovery.rs; test "$(git show "$h:$p" | sed -n '50,64p' | git hash-object --stdin)" = "$(sed -n '50,64p' "$p" | git hash-object --stdin)" && echo OK`.
+**By-addition (B1):** AC9 supersedes AC5 as the operative byte guard for the `room:peers` payload; AC5 is retained as history. The `RoomPeers`/`PeerAlias` definitions at `peer_discovery.rs:50-64` are hash-compared against `0129aa1d6` (both sides hash `a53a0a502a8d5cfc59ece450f74bc48ec7f409cd` at HEAD; bar exits `OK` there).
+- [ ] **AC10 — Real refusal seam present and fixture refuses production. (R6, R8)** Pass bar: `set -e; s=apps/signal/src/rtc/signaling/debug_cause.rs; d=apps/signal/src/rtc/producer_discovery.rs; test -f "$s" && test -f "$d" && test "$(sed -n '56,60p' "$s" | grep -cF 'debug_fatal_reason')" -ge 1 && test "$(sed -n '56,60p' "$s" | grep -cF 'is_production')" -ge 1 && out=$(cargo test -p signal --lib -- --exact rtc::producer_discovery::tests::fake_port_refuses_production --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'PRODUCER_PORT_TWO_MODES_OK' && printf '%s\n' "$out" | grep -Fq 'test result: ok. 1 passed' && echo OK`.
+**By-addition (N3):** AC10 supersedes AC6's self-fulfilled `grep -cF 'refuse'` check; AC6 is retained as history. The real production-refusal seam is `apps/signal/src/rtc/signaling/debug_cause.rs:56-60` (`debug_fatal_reason`, refusing only on `(true, true)`); AC10 asserts that seam is present before running the `fake_port_refuses_production` fixture.
 
 ## AC waivers
 
@@ -199,12 +217,17 @@ Commands run and their evidence (implementer pastes outputs at close):
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | — | — | — | Pending. |
+| 2026-11-28 | project-manager | Fix pass 1 — pre-flight blockers | Lifecycle lane ACCEPT; technical lane HOLD (implementation-detail grade B, B− floor cleared). Fixes filed by addition only: B1 AC9 (R5) third byte guard on `peer_discovery.rs:50-64`; B2 by-addition supersession notes closing the stale TKT-207ak mint ownership; N1 module-registration pin in `rtc/mod.rs:39-44`; N2 four appended Files-touched rows; N3 AC10 (R6) real refusal-seam bar at `debug_cause.rs:56-60`. No grade assigned — this is a pre-flight fix record, not a sign-off. Status remains `draft`; no AC ticked. |
 
 ## Files touched (TKT-207aj)
 
 | File | Date | Commit |
 | ---- | ---- | ------ |
 | apps/signal/src/rtc/producer_discovery.rs | pending | pending |
+| apps/signal/src/rtc/authorize.rs | pending | pending |
+| apps/signal/src/rtc/signaling/peer_discovery.rs | pending | pending |
+| apps/signal/src/rtc/signaling/endpoint.rs | pending | pending |
+| apps/signal/src/rtc/mod.rs | pending | pending |
 
 ## Risks / open questions
 
