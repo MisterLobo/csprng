@@ -702,6 +702,125 @@ Aggregate suite: `running 8 tests` / `test result: ok. 8 passed; 0 failed; 0 ign
 
 **Disclosures:** the `apps/signal/Cargo.toml` mediasoup `=0.28.1` → `=0.33.1` bump, ADR edits, `apps/web/src/lib/rtc/media-negotiation.ts` debug line and gate-script edits are other lanes' work and were left untouched; no live venue, service, credential or port-forward was used — all proof is hermetic. Earlier reopen-time RED bars (AC17–AC24 marker count 0 while the fixture file was absent) and the superseded AC2/AC10/AC11/AC12 bars are retained as history and not claimed green here.
 
+### Testing-gate verification — live-session stage indicators (2026-11-28, by addition)
+
+Verifier `backend-testing`; verdict HEAD `9135daec22bc3a7f27bd65596771d8a00ac961e0` (delivered slice `df40098ad54fa100db32e5cb9e223f80622e5340`, footer verified `Refs: TKT-412`). This gate changes no code, stages no foreign path, files no code-review grade, and leaves `Status: open` and all 25 ticked AC boxes untouched. Every row below was executed verbatim at the verdict HEAD; both streams were captured before the exact-line count (`grep -cFx`), with `FORCE_COLOR=0`, `--nocapture`, exactly one exact-line marker and a single decisive `OK` per AC bar — no bare piped grep and no `✓` dependency.
+
+**Verification rows:**
+
+| Row | Evidence run verbatim | Observed outcome | Exit |
+| --- | --- | --- | --- |
+| LV1 | `cd apps/signal && cargo test -p signal --test rtc_live_session_indicators -- --nocapture` | `running 8 tests` → `test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`; all eight markers present exactly once | 0 |
+| LV2 | AC17 verbatim bar — `live_join_ack_indicator_is_emitted` | `running 1 test`, `1 passed; 0 failed; 7 filtered out`; `LIVE_SESSION_JOIN_ACK_OK=1` count 1; `OK` | 0 |
+| LV3 | AC18 verbatim bar — `live_room_lifecycle_indicator_is_emitted` | `running 1 test`, `1 passed; 0 failed; 7 filtered out`; `LIVE_SESSION_ROOM_LIFECYCLE_OK=1` count 1; `OK` | 0 |
+| LV4 | AC19 verbatim bar — `live_room_peers_emit_indicator_is_emitted` | `running 1 test`, `1 passed; 0 failed; 7 filtered out`; `LIVE_SESSION_PEERS_EMIT_OK=1` count 1; `OK` | 0 |
+| LV5 | AC20 verbatim bar — `live_presence_publish_indicator_is_emitted` | `running 1 test`, `1 passed; 0 failed; 7 filtered out`; `LIVE_SESSION_PRESENCE_PUBLISH_OK=1` count 1; `OK` | 0 |
+| LV6 | AC21 verbatim bar — `live_disposal_indicators_are_emitted` (both leave and disconnect paths) | `running 1 test`, `1 passed; 0 failed; 7 filtered out`; `LIVE_SESSION_DISPOSAL_OK=1` count 1; `OK` | 0 |
+| LV7 | AC22 verbatim bar — `live_stage_failure_logs_indicator_and_raw_cause` | `running 1 test`, `1 passed; 0 failed; 7 filtered out`; `LIVE_SESSION_ERROR_STAGE_AND_CAUSE=1` count 1; `OK` | 0 |
+| LV8 | AC23 verbatim bar — `live_session_indicators_silent_when_debug_off` | `running 1 test`, `1 passed; 0 failed; 7 filtered out`; `LIVE_SESSION_SILENT_WHEN_OFF=1` count 1; `OK` | 0 |
+| LV9 | AC24 verbatim bar — `live_session_indicators_carry_no_sensitive_bytes` | `running 1 test`, `1 passed; 0 failed; 7 filtered out`; `LIVE_SESSION_NO_SENSITIVE_BYTES=1` count 1; `OK` | 0 |
+| LV10 | AC25 static guard (byte-identity plus FATAL needle) | `OK` | 0 |
+| LV11 | `cd apps/signal && cargo test -p signal --lib -- --nocapture` | `running 71 tests` → `71 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out` | 0 |
+| LV12 | `cd apps/signal && cargo clippy -p signal --all-targets` | exit 0 with exactly the two recorded pre-existing foreign findings (`auth.rs:167` manual_contains; `rtc_presence_bridge.rs:312-313` doc_lazy_continuation) | 0 |
+| LV13 | `node scripts/gate-doc-integrity.mjs --quiet` | `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1`; `VERDICT: PASS` | 0 |
+| LV14 | `node scripts/gate-done-ac-ticked.mjs` | `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=59`; `VERDICT: PASS` | 0 |
+| LV15 | `node scripts/gate-audit-placeholder.mjs` | `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=43`; `VERDICT: PASS` | 0 |
+| LV16 | `node scripts/gate-ticket-uniqueness.mjs` | `PASS — 703 ticket files, 403 unique numeric IDs, 0 duplicates`; `VERDICT: PASS` | 0 |
+| LV17 | `node scripts/gate-ticket-index-order.mjs --quiet` | `TOTALS SCANNED=703 SKIPPED=62 VIOLATIONS=0`; `VERDICT: PASS` | 0 |
+
+**LV1 — aggregate suite, verbatim output:**
+
+```
+Finished `test` profile [unoptimized + debuginfo] target(s) in 0.55s
+     Running tests/rtc_live_session_indicators.rs (<repo>/target/debug/deps/rtc_live_session_indicators-c70dddd0d51d924d)
+
+running 8 tests
+LIVE_SESSION_JOIN_ACK_OK=1
+LIVE_SESSION_PEERS_EMIT_OK=1
+test live_join_ack_indicator_is_emitted ... ok
+test live_room_peers_emit_indicator_is_emitted ... ok
+LIVE_SESSION_DISPOSAL_OK=1
+test live_disposal_indicators_are_emitted ... ok
+LIVE_SESSION_PRESENCE_PUBLISH_OK=1
+test live_presence_publish_indicator_is_emitted ... ok
+LIVE_SESSION_ROOM_LIFECYCLE_OK=1
+test live_room_lifecycle_indicator_is_emitted ... ok
+LIVE_SESSION_NO_SENSITIVE_BYTES=1
+test live_session_indicators_carry_no_sensitive_bytes ... ok
+LIVE_SESSION_SILENT_WHEN_OFF=1
+test live_session_indicators_silent_when_debug_off ... ok
+LIVE_SESSION_ERROR_STAGE_AND_CAUSE=1
+test live_stage_failure_logs_indicator_and_raw_cause ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+
+EXIT=0
+```
+
+All eight markers observed: `LIVE_SESSION_JOIN_ACK_OK=1`, `LIVE_SESSION_ROOM_LIFECYCLE_OK=1`, `LIVE_SESSION_PEERS_EMIT_OK=1`, `LIVE_SESSION_PRESENCE_PUBLISH_OK=1`, `LIVE_SESSION_DISPOSAL_OK=1`, `LIVE_SESSION_ERROR_STAGE_AND_CAUSE=1`, `LIVE_SESSION_SILENT_WHEN_OFF=1`, `LIVE_SESSION_NO_SENSITIVE_BYTES=1`.
+
+**LV2–LV9 — each named case individually, verbatim result lines** (AC shell form: `out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_live_session_indicators <case> -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }`, then `test "$(grep -cFx -- '<MARKER>' <<< "$out")" -eq 1 && echo OK`):
+
+```
+AC17 live_join_ack_indicator_is_emitted           → LIVE_SESSION_JOIN_ACK_OK=1              → 1 passed; 0 failed; 7 filtered out; finished in 0.00s → OK, EXIT=0
+AC18 live_room_lifecycle_indicator_is_emitted     → LIVE_SESSION_ROOM_LIFECYCLE_OK=1        → 1 passed; 0 failed; 7 filtered out; finished in 0.01s → OK, EXIT=0
+AC19 live_room_peers_emit_indicator_is_emitted    → LIVE_SESSION_PEERS_EMIT_OK=1            → 1 passed; 0 failed; 7 filtered out; finished in 0.00s → OK, EXIT=0
+AC20 live_presence_publish_indicator_is_emitted   → LIVE_SESSION_PRESENCE_PUBLISH_OK=1      → 1 passed; 0 failed; 7 filtered out; finished in 0.01s → OK, EXIT=0
+AC21 live_disposal_indicators_are_emitted         → LIVE_SESSION_DISPOSAL_OK=1              → 1 passed; 0 failed; 7 filtered out; finished in 0.01s → OK, EXIT=0
+AC22 live_stage_failure_logs_indicator_and_raw_cause → LIVE_SESSION_ERROR_STAGE_AND_CAUSE=1 → 1 passed; 0 failed; 7 filtered out; finished in 0.29s → OK, EXIT=0
+AC23 live_session_indicators_silent_when_debug_off → LIVE_SESSION_SILENT_WHEN_OFF=1         → 1 passed; 0 failed; 7 filtered out; finished in 0.01s → OK, EXIT=0
+AC24 live_session_indicators_carry_no_sensitive_bytes → LIVE_SESSION_NO_SENSITIVE_BYTES=1   → 1 passed; 0 failed; 7 filtered out; finished in 0.28s → OK, EXIT=0
+```
+
+**LV6/LV7/LV8/LV9 — semantic confirmation of the four asserted behaviors (read-only fixture inspection, `apps/signal/tests/rtc_live_session_indicators.rs`):**
+
+- **AC21 — both paths:** the fixture drives the successful `handle_leave` path (`:341-347`, asserting `ServerMessage::Leave`) and the `dispose_peer` + `publish_disconnect_presence` disconnect path (`:350-351`), then asserts `LIVE_SESSION_LEAVE_OK` (`:355`) and `LIVE_SESSION_DISCONNECT_OK` (`:360`) in the same capture, plus a source pin that `LIVE_SESSION_DISCONNECT_OK` is wired inside the `on_disconnect` closure (`:364-374`). One box covers both paths as the user permits.
+- **AC22 — `_FAILED` stage plus raw cause at every failure branch:** the fixture drives the failure arms of all stages (`:390-411`), asserts all six `_FAILED` tokens (`:414-426`), asserts each exact raw `cause` including both redacted disposal variants (`:436-447`), and pairs every `_FAILED` token with its `debug_cause` site via `assert_paired` (`:449-457`). No class-only token replaces a cause; the marker literal contains no `FAIL` substring.
+- **AC23 — silence under DEBUG=0:** the fixture runs `with_debug_flag(false)` (`:464`) and passes `debug_enabled = false` to both helpers on success and failure paths (`:466-472`), then asserts no captured event carries a `live_session_stage` field (`:491-496`) and none carries a `cause` field (`:497-500`).
+- **AC24 — no sensitive bytes:** nine adversarial sentinels (join ticket, bearer, JWT claim, tenant secret, TURN secret, cookie, alias, PII room id, PII peer id) at `:506-514` are asserted absent from every captured field value (`:602-620`); both disposal `cause` values are asserted equal to `peer_not_in_room: <redacted>/<redacted>` (`:563-573`) with a source pin that both sites retain `RedactedRoomError` (`:577-588`).
+
+**LV10 — AC25 static guard, verbatim:**
+
+```
+===== AC25 static guard — VERBATIM =====
+OK
+EXIT=0
+```
+
+`apps/signal/src/bin/main.rs` and the five AC10 core security paths are byte-identical to HEAD, and `debug_fatal_reason(debug_enabled, is_production)` resolves in the FATAL block (`main.rs:41-44`), so prod + `DEBUG=1` still exits before any listener or subscriber.
+
+**LV11/LV12 — scoped lib suite and clippy, verbatim:**
+
+```
+running 71 tests
+test result: ok. 71 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.15s
+
+warning: using `contains()` instead of `iter().any()` is more efficient
+   --> apps/signal/src/rtc/signaling/auth.rs:167:13
+warning: `signal` (lib) generated 1 warning (run `cargo clippy --fix --lib -p signal` to apply 1 suggestion)
+warning: doc list item without indentation
+   --> apps/signal/tests/rtc_presence_bridge.rs:312:5
+warning: doc list item without indentation
+   --> apps/signal/tests/rtc_presence_bridge.rs:313:5
+warning: `signal` (test "rtc_presence_bridge") generated 2 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.52s
+CLIPPY_EXIT=0
+```
+
+Exactly the two recorded pre-existing foreign findings, carried forward, not repaired by this gate.
+
+**LV13–LV17 — gates, verbatim summaries (all exit 0):**
+
+```
+gate-doc-integrity --quiet : TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1 / VERDICT: PASS / EXIT=0
+gate-done-ac-ticked        : TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=59 / VERDICT: PASS / EXIT=0
+gate-audit-placeholder     : TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=43 / VERDICT: PASS / EXIT=0
+gate-ticket-uniqueness     : PASS — 703 ticket files, 403 unique numeric IDs, 0 duplicates / VERDICT: PASS / EXIT=0
+gate-ticket-index-order    : TOTALS SCANNED=703 SKIPPED=62 VIOLATIONS=0 / VERDICT: PASS / EXIT=0
+```
+
+**Disclosures (nothing repaired):** `scripts/gate-audit-placeholder.mjs`, `scripts/gate-done-ac-ticked.mjs` and `scripts/gate-ticket-uniqueness.mjs` are themselves foreign-modified in the working tree and were executed as-found; the two pre-existing foreign clippy findings (`auth.rs:167`, `rtc_presence_bridge.rs:312-313`), the foreign `apps/signal/Cargo.toml` mediasoup bump, the ADR edits and the `apps/web/src/lib/rtc/media-negotiation.ts` debug line were left untouched and unstaged; the single pasted `Running …` line redacts the machine-specific repo prefix to `<repo>` to satisfy the read-only `gate-path-leak.mjs`; no live venue, service, credential or port-forward was used — all proof is hermetic.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -718,6 +837,7 @@ Aggregate suite: `running 8 tests` / `test result: ok. 8 passed; 0 failed; 0 ign
 | 2026-11-28 | backend-lead | **Code review (QA stage, re-file) — PASS, grade A**; verdict HEAD `166d209b1`, fix commit reviewed `166d209b1` (full `166d209b15956add0bed51a1e0d9458f9297cd0c`, footer `Refs: TKT-412`), original commits `6ed11020c`, `5efb46cf8`, `0ea8c30f6` | Independent re-read of the current tree, NOT a carry-forward of the `cfc0c40a` REQUESTED-CHANGES verdict. The prior C blocker is cured at all three PII-bearing sites: `endpoint.rs:1089` now `debug_cause("disconnect_disposal", &RedactedRoomError(e), debug_enabled)`, `endpoint.rs:1136` now `debug_cause("leave_disposal", &RedactedRoomError(e), debug_enabled)`, and `room_lifecycle.rs:224-228` retains `&RedactedRoomError(&err)`. The other raw `&e` debug_cause sites are out of the PII path: `join_room_lifecycle` at `:805` receives only `CreateFailed` (`room_lifecycle.rs:150-165` cannot produce `PeerNotInRoom` from `join`), `:1097`/`:1152` carry presence-publish errors, and teardown `:247`/`:384` pass a string literal. The brief's `&RedactedRoomError(&e)` vs implemented `&RedactedRoomError(e)` difference is ACCEPTED, not a defect: `e` is already `&RoomLifecycleError`, the wrapper type and redaction output are identical, and the implemented form avoids a clippy `needless_borrow` warning (zero new warnings). The AC8 fixture now drives the real `handle_leave` and `publish_disconnect_presence` through a `RefusingLifecycle` double and asserts both `cause` values equal `peer_not_in_room: <redacted>/<redacted>`, plus an `include_str!` source pin across all three sites; all six sentinel classes and both PII ids are absent from capture text and every field value. Executed evidence: eight named fixtures each `1 passed; 0 failed` with its marker and the verbatim AC8 bar `OK`; aggregate `8 passed; 0 failed` with all eight markers; `cargo fmt --check -p signal` exit 0; `cargo check -p signal --tests` exit 0 (Finished dev in 0.82s); scoped `cargo clippy -p signal --all-targets` exit 0 with exactly the two recorded pre-existing foreign warnings (`auth.rs:167` manual_contains, `rtc_presence_bridge.rs:312-313` doc_lazy_continuation), both in untouched files; `node scripts/gate-doc-integrity.mjs --quiet` `REGRESSION=0`, `VERDICT: PASS`, exit 0. Seven criteria: A Quality A (minimal additive fix; fmt/check/clippy clean; no removed warn or error lines); B Pragmatic A (smallest repair of the three-site gap, no drive-by or scope creep); C Secure A (all three id-bearing sites redacted, prod fail-closed gate intact, no secrets or PII in logs); D Production-grade A (hermetic no-infra doubles are the exercised dev/test mode, real Loco boot is the prod mode; this change owns no datastore and service start is forbidden by scope, leaving the deterministic pre-listener FATAL as the only prod-specific behavior — reasoning accepted); E Testability A (eight deterministic fixtures with negative controls; AC8 asserts real handler behavior and pins source); F Goal and Scope conformance A (R8 gap closed, no out-of-scope work, no stub, wire and security surface unchanged); G Hygiene and currency A (no deprecated API in touched paths, zero new warnings, doc gate clean). Status, AC boxes and README index untouched by this review. |
 | 2026-11-28 | devops-qa | **Doc-integrity gate (FINAL gate, read-only)** — `node scripts/gate-doc-integrity.mjs` and `node scripts/gate-doc-integrity.mjs --quiet` | Both forms exit 0. `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=308  PLACEHOLDER=1  UNDATED=1`; `VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.` No REGRESSION finding to attribute to any file; the 308 HISTORICAL-DISCLOSED and 1 UNDATED findings are reported only, never rewritten. Status remains `open`; no AC box, decision row, session file or prior Audit row touched. |
 | 2026-11-28 | backend-dev | Implementation — Signal live-session stage indicators | Implementer evidence in `## Verification`; slice commit `df40098ad54fa100db32e5cb9e223f80622e5340` (short `df40098ad5`, `Refs: TKT-412`). AC17–AC24 ticked on their own bars and AC25 on its static guard; eight named fixtures 8/0 with all markers, every AC17–AC24 bar exit 0; pure `live_session_stage` with six success tokens and six exact `_FAILED` counterparts, raw cause retained at every failure; toolchain, doc-integrity, done-ac-ticked, audit-placeholder, uniqueness and index-order gates green. No grade — implementer row, not an independent `-lead` code review; `Status` remains `open`. |
+| 2026-11-28 | backend-testing | Testing gate — live-session indicator suite and AC17–AC25 | PASS at verdict HEAD `9135daec22bc3a7f27bd65596771d8a00ac961e0` (delivered slice `df40098ad54fa100db32e5cb9e223f80622e5340`, footer `Refs: TKT-412`); aggregate `cargo test -p signal --test rtc_live_session_indicators -- --nocapture` → 8 passed; 0 failed with all eight markers; each of the eight named cases individually 1 passed; 0 failed, one exact-line marker and `OK`, exit 0; AC17–AC24 bars verbatim exit 0 with `OK`, AC25 static guard `OK` exit 0; AC21 drives both leave and disconnect paths, AC22 pairs all six `_FAILED` indicators with raw causes at every failure branch, AC23 silent under DEBUG=0, AC24 nine sentinel classes absent with the disclosed `<redacted>` exception intact; scoped lib suite 71 passed; 0 failed; scoped clippy exit 0 with exactly the two pre-existing foreign findings at `auth.rs:167` and `rtc_presence_bridge.rs:312-313`; doc-integrity `--quiet` REGRESSION=0 PASS, done-ac-ticked REGRESSION=0 PASS, audit-placeholder REGRESSION=0 PASS, uniqueness 0 duplicates PASS, index-order VIOLATIONS=0 PASS. Full verbatim evidence in the testing-gate subsection of `## Verification`. No code-review grade filed — testing lane, not the independent `-lead` review; no Status change, `Status` remains `open`. |
 
 **Fix-pass pin (2026-11-28, by addition; landed rows unchanged).** The code-review row's owner token is a concrete `-lead` role — for this ticket `backend-lead` — never the literal `<team lead>` placeholder. That row is a **CLOSE** gate enforced by `scripts/gate-doc-integrity.mjs` check `L8` for tickets created on/after 2026-10-26; it does not exist as a graded row at `draft` and is NOT a promotion bar. AC12's embedded audit-row bar is superseded for promotion by AC15 and AC16. The `<team lead>` and `<short SHA>` cells above are close-time placeholders, not promotion bars.
 
