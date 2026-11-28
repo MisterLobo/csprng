@@ -5,9 +5,9 @@
 - **Type:** feature
 - **Priority:** P1
 - **Tags:** backend, security, dx
-- **Status:** open
+- **Status:** in-progress
 - **Responsible agent:** backend-dev (implementer accountable for the next action; ADR-006a accepted at `a7d72081`, pre-flight gate pending)
-- **Agents (lifecycle):** Supervisor — author/cutter, index row, round-1 fold; backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
+- **Agents (lifecycle):** Supervisor — author/cutter, index row, round-1 fold; backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending); backend-dev — implementer
 - **Created:** 2026-11-28
 - **Linked sessions:** `docs/sessions/2026-11-28.md`
 

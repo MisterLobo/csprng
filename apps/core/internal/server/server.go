@@ -66,6 +66,7 @@ import (
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/worker"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health/grpc_health_v1"
 )
@@ -983,6 +984,28 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		debugBootFatal("server: refusing production boot with DEBUG=1", zap.String("reason", reason))
 		return
 	}
+
+	// TKT-414a: attach the OTLP export leg to the package logger. The
+	// level filter lives on the exported core, so DEBUG never leaves the
+	// process. A missing/malformed endpoint or a failed exporter is a
+	// boot gate: one generic diagnostic, no fallback, no warn-and-continue
+	// (ADR-006a D7). The endpoint is the one Core already reads (R2).
+	logSink, err := observability.NewLogSink(cfg.OtelEndpoint)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, observability.BootDiagnostic)
+		os.Exit(1)
+		return
+	}
+	defer func() { _ = logSink.Close() }()
+	otlpCore, ok := observability.CoreOf(logSink)
+	if !ok {
+		fmt.Fprintln(os.Stderr, observability.BootDiagnostic)
+		os.Exit(1)
+		return
+	}
+	log = log.WithOptions(zap.WrapCore(func(c zapcore.Core) zapcore.Core {
+		return observability.TeeCore(c, otlpCore)
+	}))
 
 	// TKT-316o: the invite-accept decision is made in authz
 	// (AcceptInvite), not in the ops edge. Wire the same core logger into
