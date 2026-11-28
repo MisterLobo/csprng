@@ -213,6 +213,80 @@ Commands run and their evidence (implementer pastes outputs at close):
 - `cargo test -p signal --lib producer_discovery::tests -- --nocapture` → exit 0, six named fixtures green.
 - `cargo clippy -p signal` → exit 0, no findings in the touched module.
 
+### Testing + static gate evidence — 2026-11-28 (verifier: backend-testing)
+
+Every bar below was executed at HEAD
+`ca46629f5f0f867b4a0c428320010fa6aeccf2c3` (implementation commit, footer
+`Refs: TKT-207aj`). Each AC bar ran verbatim in its own subshell; `EXIT=` is the
+observed `$?`. No code changed, no venue used, no push.
+
+| Date | Check | Verbatim evidence (exact observed output) | Exit |
+| ---- | ----- | ------------------------------------------ | ---- |
+| 2026-11-28 | AC1 closed event shape and name | `OK`; `EXIT=0`; marker `ROOM_PRODUCERS_SHAPE_OK`; `test result: ok. 1 passed` | 0 |
+| 2026-11-28 | AC2 authoritative operands | `OK`; `EXIT=0`; marker `ROOM_PRODUCERS_SOURCE_OK`; `test result: ok. 1 passed` | 0 |
+| 2026-11-28 | AC3 sorted/deduped snapshot | `OK`; `EXIT=0`; marker `ROOM_PRODUCERS_SNAPSHOT_OK`; `test result: ok. 1 passed` | 0 |
+| 2026-11-28 | AC4 removal tombstone | `OK`; `EXIT=0`; marker `ROOM_PRODUCERS_TOMBSTONE_OK`; `test result: ok. 1 passed` | 0 |
+| 2026-11-28 | AC5 byte-frozen peers/ack | `OK`; `EXIT=0`; `endpoint.rs:483-497` hash `21980f72013e9a44a9c9a2c748141c74f3edda5e` and `:318-326` hash `83a280b6e30c1e2e5a8821881d45b1d0ed5f02dd`, identical on both sides vs `0129aa1d` | 0 |
+| 2026-11-28 | AC6 two modes / production refusal | `OK`; `EXIT=0`; marker `PRODUCER_PORT_TWO_MODES_OK`; `test result: ok. 1 passed` | 0 |
+| 2026-11-28 | AC7 consume final gate | `OK`; `EXIT=0`; marker `CONSUME_FINAL_GATE_OK`; `test result: ok. 1 passed` | 0 |
+| 2026-11-28 | AC8 hermetic suite / no venue | `OK`; `EXIT=0`; `test result: ok. 6 passed`; `pgtest` count 0, `15432` count 0, `#[cfg(test)]` count at least 1 | 0 |
+| 2026-11-28 | AC9 byte-frozen peers payload | `OK`; `EXIT=0`; `peer_discovery.rs:50-64` hash `a53a0a502a8d5cfc59ece450f74bc48ec7f409cd` on both sides vs `0129aa1d6` | 0 |
+| 2026-11-28 | AC10 real refusal seam | `OK`; `EXIT=0`; `debug_cause.rs:56-60` carries `debug_fatal_reason` and `is_production`; marker `PRODUCER_PORT_TWO_MODES_OK`; `test result: ok. 1 passed` | 0 |
+| 2026-11-28 | `cargo test -p signal --lib` | `test result: ok. 77 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.55s` | 0 |
+| 2026-11-28 | `cargo test -p signal --test rtc_authorize` | `test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s` | 0 |
+| 2026-11-28 | `cargo test -p signal --test rtc_media_plane` | `test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s` | 0 |
+| 2026-11-28 | `cargo test -p signal --test rtc_ws_event_logging` | `test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s` | 0 |
+| 2026-11-28 | `cargo test -p signal --test rtc_graceful_teardown` | `test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.09s` | 0 |
+| 2026-11-28 | `cargo test -p signal --test rtc_live_session_indicators` | `test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s` | 0 |
+| 2026-11-28 | `cargo test -p signal --test rtc_disconnect_presence` | `test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s` | 0 |
+| 2026-11-28 | `cargo test -p signal --test rtc_presence_bridge` | `harness = false` assertion binary: 9 marker bars printed (`PRESENCE_EMIT_JOIN_LEAVE`, `PRESENCE_SUBJECT_AND_PAYLOAD_CLOSED`, `PRESENCE_NO_EMIT_ON_FAILED_JOIN_OR_REFUSED_LEAVE`, `USE_JETSTREAM_STORE_DEFAULT_FALSE_OVERRIDES_IN_ANY_VENUE`, `USE_JETSTREAM_STORE_DEFAULT_TRUE_SELECTS_LIVE_IN_ANY_VENUE`, `USE_JETSTREAM_STORE_DEFAULT_UNSET_FOLLOWS_AMBIENT`, `USE_JETSTREAM_STORE_DEFAULT_INVALID_REFUSES`, `ROOM_LIFECYCLE_DEGRADES_TO_INMEM_WHEN_NATS_UNAVAILABLE`, `INVALID_FLAG_STILL_REFUSES`); exit 0 | 0 |
+| 2026-11-28 | `cargo fmt --check -p signal` | no output (clean) | 0 |
+| 2026-11-28 | `cargo check -p signal --tests` | `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 1.13s` | 0 |
+| 2026-11-28 | `cargo clippy -p signal --all-targets` | `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 27.95s`; only the two pre-existing foreign warnings disclosed below | 0 |
+| 2026-11-28 | `node scripts/gate-doc-integrity.mjs --quiet` | `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1`; `VERDICT: PASS` | 0 |
+| 2026-11-28 | done-ac-ticked / audit-placeholder / ticket-uniqueness / ticket-index-order | `REGRESSION=0` on both pinned-finding gates; `0 duplicates`; `VIOLATIONS=0`; all four `VERDICT: PASS` | 0 |
+| 2026-11-28 | session stamp order / future / format / filename | `0 violation(s)`; `AHEAD=0`; `REGRESSION=0`; every session filename canonical; all four `VERDICT: PASS` | 0 |
+
+Verbatim AC bar commands and observed output (each `EXIT=` line is the captured
+`$?` of the subshell that ran the bar):
+
+```
+AC1: d=apps/signal/src/rtc/producer_discovery.rs; test -f "$d" && test "$(grep -cF '"room:producers"' "$d")" -ge 1 && out=$(cargo test -p signal --lib -- --exact rtc::producer_discovery::tests::snapshot_shape_is_closed --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'ROOM_PRODUCERS_SHAPE_OK' && test "$(printf '%s\n' "$out" | grep -cF 'test result: ok. 1 passed')" -ge 1 && echo OK
+=> OK
+=> EXIT=0
+AC2: ... --exact rtc::producer_discovery::tests::ids_only_from_registry_and_alias_for ... -> OK / EXIT=0 (ROOM_PRODUCERS_SOURCE_OK)
+AC3: ... --exact rtc::producer_discovery::tests::snapshot_sorted_deduped_on_join_and_produce ... -> OK / EXIT=0 (ROOM_PRODUCERS_SNAPSHOT_OK)
+AC4: ... --exact rtc::producer_discovery::tests::removal_emits_clearing_tombstone ... -> OK / EXIT=0 (ROOM_PRODUCERS_TOMBSTONE_OK)
+AC5: head=0129aa1d; p=apps/signal/src/rtc/signaling/endpoint.rs; sed -n '483,497p' and '318,326p' hashed on both sides -> OK / EXIT=0
+AC6: ... --exact rtc::producer_discovery::tests::fake_port_refuses_production ... -> OK / EXIT=0 (PRODUCER_PORT_TWO_MODES_OK)
+AC7: ... --exact rtc::producer_discovery::tests::client_guessed_id_refused_by_consume_gate ... -> OK / EXIT=0 (CONSUME_FINAL_GATE_OK)
+AC8: ... cargo test -p signal --lib producer_discovery::tests -- --nocapture ... -> OK / EXIT=0 (test result: ok. 6 passed)
+AC9: set -e; h=0129aa1d6; p=apps/signal/src/rtc/signaling/peer_discovery.rs; sed -n '50,64p' hashed on both sides -> OK / EXIT=0
+AC10: set -e; s=apps/signal/src/rtc/signaling/debug_cause.rs; sed -n '56,60p' asserts debug_fatal_reason and is_production, then fake_port_refuses_production -> OK / EXIT=0
+```
+
+Disclosures (pre-existing, foreign, NOT repaired — both outside the five touched
+paths of this ticket):
+
+- `apps/signal/src/rtc/signaling/auth.rs:167:13` — clippy warning "using
+  `contains()` instead of `iter().any()` is more efficient" (reported once for
+  the lib and once as a lib-test duplicate). This is `signaling/auth.rs`, not
+  this ticket's `rtc/authorize.rs`.
+- `apps/signal/tests/rtc_presence_bridge.rs:312:5` and `:313:5` — clippy warning
+  "doc list item without indentation" (TKT-207ah's `harness = false` suite).
+
+- `node scripts/gate-session-stamp-same-date.mjs` (an extra, non-canonical gate)
+  reports 1 violation: `docs/sessions/2026-09-27.md:975` carries a `2026-09-28`
+  stamp in a 09-27 file. This is the same finding doc-integrity classifies
+  `HISTORICAL-DISCLOSED` under S3; no session file was touched by this run. The
+  canonical order / future / format / filename stamp gates all PASS.
+
+Footer ownership: all five delivered paths land at `ca46629f` with footer
+`Refs: TKT-207aj` (verified with `git log -1 --format='%h %s | %b' ca46629f --
+<path>`). The implementation commit changes no Cargo manifest or lockfile, and
+`producer_discovery.rs` contains zero `pgtest` / `15432` / `5432` / DSN strings.
+All six markers are present exactly once each in `producer_discovery.rs`.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -220,6 +294,7 @@ Commands run and their evidence (implementer pastes outputs at close):
 | — | — | — | Pending. |
 | 2026-11-28 | project-manager | Fix pass 1 — pre-flight blockers | Lifecycle lane ACCEPT; technical lane HOLD (implementation-detail grade B, B− floor cleared). Fixes filed by addition only: B1 AC9 (R5) third byte guard on `peer_discovery.rs:50-64`; B2 by-addition supersession notes closing the stale TKT-207ak mint ownership; N1 module-registration pin in `rtc/mod.rs:39-44`; N2 four appended Files-touched rows; N3 AC10 (R6) real refusal-seam bar at `debug_cause.rs:56-60`. No grade assigned — this is a pre-flight fix record, not a sign-off. Status remains `draft`; no AC ticked. |
 | 2026-11-28 | project-manager | Promotion — draft → open on dual pre-flight ACCEPT | Verdict: Promotion — draft → open on dual pre-flight ACCEPT. Pass 2 of 10; both read-only lanes ACCEPT at the same HEAD `b2418c6ef402f3da459845ea5673c36f8e858a43`. Status flipped `draft → open` and the README TKT-207aj status cell mirrored in this commit; all ten AC boxes unticked. No implementation, dispatch, QA or close performed; no ADR byte changed. No grade — cutter promotion record only, not a QA or code-review row. |
+| 2026-11-28 | backend-testing | Testing gate — TKT-207aj Signal advertisement | Verdict: Testing gate — TKT-207aj Signal advertisement. Verifier `backend-testing`, no grade issued by this lane, no AC ticked, `Status` unchanged (`open`). All ten AC bars verbatim `OK` / exit 0 with the six markers confirmed (`ROOM_PRODUCERS_SHAPE_OK`, `ROOM_PRODUCERS_SOURCE_OK`, `ROOM_PRODUCERS_SNAPSHOT_OK`, `ROOM_PRODUCERS_TOMBSTONE_OK`, `PRODUCER_PORT_TWO_MODES_OK`, `CONSUME_FINAL_GATE_OK`). `cargo test -p signal --lib`: 77 passed; integration suites green (rtc_authorize 8, rtc_media_plane 8, rtc_ws_event_logging 6, rtc_graceful_teardown 6, rtc_live_session_indicators 10, rtc_disconnect_presence 3, rtc_presence_bridge 9 marker bars, `harness = false`). `cargo fmt --check -p signal`, `cargo check -p signal --tests`, `cargo clippy -p signal --all-targets` all exit 0; the only findings are the two disclosed pre-existing foreign warnings (`signaling/auth.rs:167:13`, `tests/rtc_presence_bridge.rs:312-313`). Byte guards identical to baseline (`endpoint.rs:483-497`, `:318-326` vs `0129aa1d`; `peer_discovery.rs:50-64` vs `0129aa1d6`). Footer `Refs: TKT-207aj` on all five delivered paths at `ca46629f`; no new Cargo dependency; no venue. Gates: doc-integrity `REGRESSION=0` PASS; done-ac-ticked, audit-placeholder, uniqueness, index-order, session stamp order/future/format/filename all PASS. Evidence transcribed under `## Verification`; implementation commit `ca46629f5f0f867b4a0c428320010fa6aeccf2c3`. |
 
 ## Files touched (TKT-207aj)
 
