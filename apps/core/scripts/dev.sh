@@ -169,10 +169,22 @@ if [ "$DEBUG_MODE" -eq 1 ]; then
   LOG_DIR="$APP_DIR/logs"
   mkdir -p "$LOG_DIR"
   LOG_FILE="$LOG_DIR/core-debug.log"
-  (umask 077; : >>"$LOG_FILE")
-  printf 'dev.sh [core]: debug log -> %s (console output preserved)\n' "$LOG_FILE" >&2
+  LOG_MAX_BYTES=$((5 * 1024 * 1024))
+  LOG_KEEP_LINES=2000
+  # Fresh file per dev.sh run; Air rebuilds append to it within that run.
+  (umask 077; : >"$LOG_FILE")
+  printf 'dev.sh [core]: debug log -> %s (console output preserved, capped at %s bytes)\n' "$LOG_FILE" "$LOG_MAX_BYTES" >&2
   set +e
-  air -c .air.debug.toml 2>&1 | tee -a "$LOG_FILE"
+  lines=0
+  air -c .air.debug.toml 2>&1 | while IFS= read -r line || [ -n "$line" ]; do
+    printf '%s\n' "$line"
+    printf '%s\n' "$line" >>"$LOG_FILE"
+    lines=$((lines + 1))
+    if [ "$lines" -ge 200 ] && [ "$(wc -c <"$LOG_FILE")" -gt "$LOG_MAX_BYTES" ]; then
+      tail -n "$LOG_KEEP_LINES" "$LOG_FILE" >"$LOG_FILE.tmp" && mv "$LOG_FILE.tmp" "$LOG_FILE"
+      lines=0
+    fi
+  done
   status=$?
   set -e
   exit "$status"
