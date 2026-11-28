@@ -371,6 +371,85 @@ Footer ownership: all five delivered paths land at `ca46629f` with footer
 `producer_discovery.rs` contains zero `pgtest` / `15432` / `5432` / DSN strings.
 All six markers are present exactly once each in `producer_discovery.rs`.
 
+### Final independent testing gate — 2026-11-28 (verifier: frontend-testing)
+
+Executed at HEAD `c339f5f80f5ba4a27c2fe071e7b91facca451eca` (ticket amendment
+adding AC16); code HEADs `113beef90` (Signal stale-producer prune), `7d4545ca5`
+(single `room:peers` listener), `72e9936cb` (production-silent `rtc-diag`).
+Verifier `frontend-testing`, independent of the implementer. Read-only gate: no
+code changed, no AC ticked, `- **Status:** open` unchanged, no code-review grade
+issued, no push. Every bar ran verbatim in its own subshell from the repo root;
+`EXIT=` is the captured `$?`.
+
+Operative AC bars — verbatim command, exact output and exit:
+
+```
+AC1: d=apps/signal/src/rtc/producer_discovery.rs; test -f "$d" && test "$(grep -cF '"room:producers"' "$d")" -ge 1 && out=$(cargo test -p signal --lib -- --exact rtc::producer_discovery::tests::snapshot_shape_is_closed --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'ROOM_PRODUCERS_SHAPE_OK' && test "$(printf '%s\n' "$out" | grep -cF 'test result: ok. 1 passed')" -ge 1 && echo OK
+=> OK / EXIT=0
+AC2: d=apps/signal/src/rtc/producer_discovery.rs; test -f "$d" && test "$(grep -cF 'alias_for' "$d")" -ge 1 && out=$(cargo test -p signal --lib -- --exact rtc::producer_discovery::tests::ids_only_from_registry_and_alias_for --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'ROOM_PRODUCERS_SOURCE_OK' && test "$(printf '%s\n' "$out" | grep -cF 'test result: ok. 1 passed')" -ge 1 && echo OK
+=> OK / EXIT=0
+AC3: d=apps/signal/src/rtc/producer_discovery.rs; test -f "$d" && out=$(cargo test -p signal --lib -- --exact rtc::producer_discovery::tests::snapshot_sorted_deduped_on_join_and_produce --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'ROOM_PRODUCERS_SNAPSHOT_OK' && test "$(printf '%s\n' "$out" | grep -cF 'test result: ok. 1 passed')" -ge 1 && echo OK
+=> OK / EXIT=0
+AC4: d=apps/signal/src/rtc/producer_discovery.rs; test -f "$d" && out=$(cargo test -p signal --lib -- --exact rtc::producer_discovery::tests::removal_emits_clearing_tombstone --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'ROOM_PRODUCERS_TOMBSTONE_OK' && test "$(printf '%s\n' "$out" | grep -cF 'test result: ok. 1 passed')" -ge 1 && echo OK
+=> OK / EXIT=0
+AC5: head=0129aa1d; p=apps/signal/src/rtc/signaling/endpoint.rs; test -f "$p" && test "$(git show "$head:$p" | sed -n '483,497p' | git hash-object --stdin)" = "$(sed -n '483,497p' "$p" | git hash-object --stdin)" && test "$(git show "$head:$p" | sed -n '318,326p' | git hash-object --stdin)" = "$(sed -n '318,326p' "$p" | git hash-object --stdin)" && echo OK
+=> OK / EXIT=0
+AC6: d=apps/signal/src/rtc/producer_discovery.rs; test -f "$d" && test "$(grep -cF 'refuse' "$d")" -ge 1 && out=$(cargo test -p signal --lib -- --exact rtc::producer_discovery::tests::fake_port_refuses_production --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'PRODUCER_PORT_TWO_MODES_OK' && test "$(printf '%s\n' "$out" | grep -cF 'test result: ok. 1 passed')" -ge 1 && echo OK
+=> OK / EXIT=0
+AC7: d=apps/signal/src/rtc/producer_discovery.rs; test -f "$d" && out=$(cargo test -p signal --lib -- --exact rtc::producer_discovery::tests::client_guessed_id_refused_by_consume_gate --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'CONSUME_FINAL_GATE_OK' && test "$(printf '%s\n' "$out" | grep -cF 'test result: ok. 1 passed')" -ge 1 && echo OK
+=> OK / EXIT=0
+AC8: d=apps/signal/src/rtc/producer_discovery.rs; test -f "$d" && test "$(grep -cF 'pgtest' "$d")" = 0 && test "$(grep -cF '15432' "$d")" = 0 && test "$(grep -cF '#[cfg(test)]' "$d")" -ge 1 && out=$(cargo test -p signal --lib producer_discovery::tests -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'test result: ok. 6 passed' && echo OK
+=> OK / EXIT=0
+AC9: set -e; h=0129aa1d6; p=apps/signal/src/rtc/signaling/peer_discovery.rs; test "$(git show "$h:$p" | sed -n '50,64p' | git hash-object --stdin)" = "$(sed -n '50,64p' "$p" | git hash-object --stdin)" && echo OK
+=> OK / EXIT=0
+AC10: set -e; s=apps/signal/src/rtc/signaling/debug_cause.rs; d=apps/signal/src/rtc/producer_discovery.rs; test -f "$s" && test -f "$d" && test "$(sed -n '56,60p' "$s" | grep -cF 'debug_fatal_reason')" -ge 1 && test "$(sed -n '56,60p' "$s" | grep -cF 'is_production')" -ge 1 && out=$(cargo test -p signal --lib -- --exact rtc::producer_discovery::tests::fake_port_refuses_production --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq 'PRODUCER_PORT_TWO_MODES_OK' && printf '%s\n' "$out" | grep -Fq 'test result: ok. 1 passed' && echo OK
+=> OK / EXIT=0
+AC11: set -e; f='apps/web/src/app/session/[roomId]/page.tsx'; test -f "$f" || exit 1; test "$(grep -cF 'media.publishTrack' "$f")" -ge 2 || exit 1; p=$(grep -nF 'void publishLocalTracksOnce()' "$f" | head -1 | cut -d: -f1); a=$(grep -nF 'awaitJoinAck(' "$f" | head -1 | cut -d: -f1); l=$(grep -nF "socket.on('room:producers'" "$f" | head -1 | cut -d: -f1); test -n "$p" && test -n "$a" && test -n "$l" && test "$p" -gt "$a" && test "$p" -lt "$l" && echo OK
+=> OK / EXIT=0
+AC12: set -e; s=apps/web/src/app/session/first-joiner-publish.spec.tsx; test -f "$s" || exit 1; out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/first-joiner-publish.spec.tsx' --testNamePattern='FIRST_JOINER_PUBLISH' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    FIRST_JOINER_PUBLISH=1')" = 1 && echo OK
+=> OK / EXIT=0
+AC13: set -e; s=apps/web/src/app/session/first-joiner-publish.spec.tsx; test -f "$s" || exit 1; out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/first-joiner-publish.spec.tsx' --testNamePattern='TWO_PEER_BOTH_DIRECTIONS' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    TWO_PEER_BOTH_DIRECTIONS=1')" = 1 && echo OK
+=> OK / EXIT=0
+AC14 (surviving halves only): set -e; s=apps/web/src/app/session/first-joiner-publish.spec.tsx; f='apps/web/src/app/session/[roomId]/page.tsx'; m=apps/web/src/lib/rtc/media-negotiation.ts; d=apps/web/src/lib/rtc/device.ts; base=380a3a98788f32b61d9108b0ec1a068557b5300b; test -f "$s" && test -f "$f" && test -f "$m" && test -f "$d" || exit 1; out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/first-joiner-publish.spec.tsx' --testNamePattern='NO_DOUBLE_PUBLISH' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    NO_DOUBLE_PUBLISH=1')" = 1 && test "$(git show "${base}:$m" | grep '^export ' | git hash-object --stdin)" = "$(grep '^export ' "$m" | git hash-object --stdin)" && test "$(git rev-parse "${base}:apps/web/src/lib/rtc/device.ts")" = "$(git hash-object "$d")" && echo OK
+=> OK / EXIT=0
+AC16: set -e; b=72e9936cb50afc076bee65ce92dad82eeff0813b; f='apps/web/src/app/session/[roomId]/page.tsx'; test -f "$f" || exit 1; test "$(git show "${b}:$f" | sed -n '726,851p' | git hash-object --stdin)" = "$(sed -n '726,851p' "$f" | git hash-object --stdin)" || exit 1; test "$(git show "${b}:$f" | sed -n '845p' | git hash-object --stdin)" = "$(sed -n '845p' "$f" | git hash-object --stdin)" || exit 1; echo OK
+=> OK / EXIT=0
+```
+
+AC14 scope note: only the surviving halves ran as operative — the
+`NO_DOUBLE_PUBLISH` Jest fixture plus the `^export `/`device.ts` guards. The two
+page byte-guard halves withdrawn by the 2026-11-28 consolidation note were NOT
+run as operative; AC16 is the single operative page byte guard (AC15 is
+withdrawn as operative, retained byte-identically as history).
+
+Fixture-marker census — `grep -c` over `apps/signal`/`apps/web` source and tests
+prints exactly `1` for every literal below; each was also emitted exactly once
+by its fixture run:
+
+- Signal lib fixtures (`cargo test -p signal --lib producer_discovery::tests -- --nocapture` → exit 0, `test result: ok. 6 passed`): `ROOM_PRODUCERS_SHAPE_OK` (`producer_discovery.rs:341`), `ROOM_PRODUCERS_SOURCE_OK` (`:406`), `ROOM_PRODUCERS_SNAPSHOT_OK` (`:471`), `ROOM_PRODUCERS_TOMBSTONE_OK` (`:511`), `PRODUCER_PORT_TWO_MODES_OK` (`:531`), `CONSUME_FINAL_GATE_OK` (`:574`).
+- Signal fix fixtures: `STALE_PRODUCER_REFUSED_AND_PRUNED=1` (`src/rtc/tests/rtc_authorize.rs:477`; `--test rtc_authorize -- --exact a_stale_producer_is_refused_and_pruned --nocapture` → 1 passed) and `REFUSED_LEAVE_PRODUCERS_FORGOTTEN=1` (`tests/rtc_disconnect_presence.rs:176`; exact test → 1 passed).
+- Web fixtures: `FIRST_JOINER_PUBLISH=1` (`:503`), `TWO_PEER_BOTH_DIRECTIONS=1` (`:567`), `NO_DOUBLE_PUBLISH=1` (`:612`), `CONSUMER_CARRIER_TILE=1` (`:672`) in `first-joiner-publish.spec.tsx` (bare scoped run → `Test Suites: 1 passed, 1 total` / `Tests: 4 passed, 4 total`); `LATE_JOINER_TILE=1` (`late-joiner-tile.spec.tsx:566`, 2/2 passed); `R4_NARROWING_OK=1` (`r4-narrowing.spec.tsx:458`, 1/1 passed).
+
+Static gate — clean, with the two known foreign findings disclosed:
+
+- `cargo fmt --check -p signal` → exit 0, empty output.
+- `cargo check -p signal --tests` → exit 0, `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 0.77s`.
+- `cargo clippy -p signal --all-targets` → exit 0; only `apps/signal/src/rtc/signaling/auth.rs:167:13` (`manual_contains`, lib + lib-test duplicate) and `apps/signal/tests/rtc_presence_bridge.rs:312-313` (`doc_lazy_continuation`, 2) — both pre-existing and outside this ticket's paths.
+- `bunx tsc --noEmit -p apps/web/tsconfig.json` → exit 0, empty output.
+- `bunx eslint 'apps/web/src/app/session/[roomId]/page.tsx' 'apps/web/src/app/session/first-joiner-publish.spec.tsx'` → exit 0; only the tooling notice `ESLintIgnoreWarning: The ".eslintignore" file is no longer supported...`, no lint finding in either path.
+
+Live evidence (read-only inspection; no service started): `apps/signal/tmp/signal-debug.log` carries three exact `live_session_stage=WS_CLIENTMESSAGE_CONSUME` lines at `2026-11-28T13:45:28.954243Z`, `2026-11-28T13:45:38.669708Z` and `2026-11-28T13:45:38.700533Z` (plus a later one at `14:05:28.865674Z`). Zero `WS_CLIENTMESSAGE_CONSUME_FAILED` after the fix commit `113beef90` (2026-11-28T13:39:54Z): 26 such failures total, the last at `13:10:48.481420Z`, all before the fix. Residual post-fix `_FAILED` lines are only `LIVE_SESSION_PEERS_EMIT_FAILED` / `LIVE_SESSION_PRODUCERS_EMIT_FAILED` (disconnect-time emit diagnostics), not consume refusals — reported, not repaired. Production bundle: zero `rtc-diag` occurrences across the 321 executable JS files under `apps/web/.next/server` and `apps/web/.next/static`; the only 14 hits are under `apps/web/.next/dev/` (dev-build chunks), consistent with the production-build evidence recorded in this ticket's Decision log.
+
+Gates (all read-only, all exit 0): `node scripts/gate-doc-integrity.mjs --quiet` → `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=308  PLACEHOLDER=1  UNDATED=1`, `VERDICT: PASS`; `gate-done-ac-ticked` → `REGRESSION=0` PASS; `gate-audit-placeholder` → `REGRESSION=0` PASS; `gate-ticket-uniqueness` → `713 ticket files, 405 unique numeric IDs, 0 duplicates` PASS; `gate-ticket-index-order` → `VIOLATIONS=0` PASS; `gate-session-stamp-order` → `0 violation(s)` PASS; `gate-session-stamp-future` → `AHEAD=0` PASS; `gate-session-stamp-format` → `REGRESSION=0` PASS; `gate-session-filename` → `REGRESSION=0` PASS.
+
+Pre-existing foreign reds disclosed, NOT repaired (both outside this ticket's paths):
+
+- `cargo test -p signal --test rtc_interim_deny` → exit 101, `scan_scope_covers_adr_roots` FAILED at `apps/signal/tests/rtc_interim_deny.rs:307:5` ("scanner must exit 0 on clean repo"; scanner output `RESULT: 10 finding(s) — DENIED`); 18 passed / 1 failed.
+- `FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='room.callscreen' --runInBand --skip-nx-cache` → exit 1, 2 suites failed on `expect(minted.ticket).toBe(STUB_TICKET)` (conference spec `:429`, session spec `:356` — stale `/mint` stub); 2 failed / 5 passed.
+- Non-canonical `node scripts/gate-session-stamp-same-date.mjs` → exit 1, 1 historical violation (`docs/sessions/2026-09-27.md:975` carries a 09-28 stamp) — the same finding doc-integrity classifies HISTORICAL-DISCLOSED under S3; no session file touched by this gate.
+
+Footer ownership: `git log --format='%h %s | %b' -- <path>` shows the delivered paths landing with `Refs: TKT-207aj` (`producer_discovery.rs`: `113beef90`, `ca46629f5`; `page.tsx`: `72e9936cb`, `7d4545ca5`, `9c230fd38`; `first-joiner-publish.spec.tsx`: `1ec4f1ab4`, `2cd3689b0`). This gate staged no code, Cargo manifest or lockfile.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -383,6 +462,7 @@ All six markers are present exactly once each in `producer_discovery.rs`.
 | 2026-11-28 | project-manager | Amend — include first-joiner publish fix | Verdict: Amend — include first-joiner publish fix. Verifier `project-manager`, PM cutter only — no implementation, dispatch, QA, close or push. No grade issued by this row (it is an amendment record, not a code-review verdict). This ticket now owns the WEB publish trigger in addition to the landed Signal carrier half; AC11–AC14 added by addition; `- **Status:** open` unchanged and no AC box ticked. |
 | 2026-11-28 | project-manager | Record — supersede page byte guard after listener consolidation | Verdict: Record — supersede page byte guard after listener consolidation. Verifier `project-manager`, PM cutter only — no implementation, dispatch, QA, close or push. No grade issued by this row (it is a record, not a code-review verdict). AC15 added by addition as the operative page byte guard against consolidation commit `7d4545ca53c5c5033df7622a439fd6e0d776cef7`; AC14's two page byte-guard halves withdrawn as operative and retained byte-identically as history. AC15 bar executed verbatim: exit 0, `OK`; region `726,851` hash `2864a9b43caa57a66d3f23a3e31e83e3130d1bf3` on both sides, line `837` hash `8682e495843cab1e49f03b054f94ebf93a3c1df5` on both sides. No AC ticked; `- **Status:** open` unchanged. |
 | 2026-11-28 | project-manager | Record — final byte guard after prod-silent diagnostics | Verdict: Record — final byte guard after prod-silent diagnostics. Verifier `project-manager`, PM cutter only — no implementation, dispatch, QA, close or push. No grade issued by this row (it is a record, not a code-review verdict). AC16 added by addition as the final operative page byte guard against commit `72e9936cb50afc076bee65ce92dad82eeff0813b`; AC15 retained byte-identically as history and withdrawn as operative. AC16 bar executed verbatim: exit 0, `OK`; region `726,851` hash `f9003aec2b410677f48ebb549f22309c720d268b` on both sides, line `845` hash `8682e495843cab1e49f03b054f94ebf93a3c1df5` on both sides. No AC box ticked; `- **Status:** open` unchanged. |
+| 2026-11-28 | frontend-testing | Final testing gate — TKT-207aj at HEAD `c339f5f80` | Verdict: Final testing gate — TKT-207aj. Verifier `frontend-testing`, independent read-only lane; no code-review grade issued by this row, no AC ticked, `- **Status:** open` unchanged, no push. All 16 operative bars green verbatim (`OK` / exit 0): AC1–AC13 on their own bars, AC14 surviving `NO_DOUBLE_PUBLISH` + `^export `/`device.ts` halves (withdrawn page halves not run as operative), AC16 as the single operative page byte guard. All 14 fixture markers count exactly 1 in source and were emitted once at runtime. Static clean: `cargo fmt --check -p signal`, `cargo check -p signal --tests`, scoped clippy (only the two disclosed foreign findings), `bunx tsc --noEmit -p apps/web/tsconfig.json`, scoped eslint on the two touched web paths. Live log: three `WS_CLIENTMESSAGE_CONSUME` at 13:45:28/38Z and zero `WS_CLIENTMESSAGE_CONSUME_FAILED` after fix `113beef90`; prod `.next/server` + `.next/static` JS has zero `rtc-diag`. Gates: doc-integrity `--quiet` `REGRESSION=0` PASS; done-ac-ticked, audit-placeholder, uniqueness, index-order, session stamp order/future/format/filename all PASS. Two pre-existing foreign reds disclosed, not repaired (`rtc_interim_deny` `scan_scope_covers_adr_roots`; `room.callscreen.spec.tsx` stale `/mint` stub). Evidence transcribed under `## Verification`. |
 
 ### By-addition — QA-stage code review findings (2026-11-28, backend-lead, grade A)
 
