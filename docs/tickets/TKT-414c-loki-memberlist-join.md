@@ -29,9 +29,9 @@ Loki starts with a resolvable memberlist join target, stops polling a nonexisten
 
 **Expected:** Loki's `/ready` succeeds, no `8500` polling, Tilt releases the dependency chain, and `4317` binds. **Actual:** Loki falls back to default Consul ring kvstore because `memberlist.join_members: []` at `loki.yaml:52-53`; readiness never succeeds and the chain stalls.
 
-**Reproduces on:** [TKT-414b](../tickets/TKT-414b-otel-collector-tilt-wiring.md) close `6f8e1c3ec` / Tilt infra-only, 2026-11-28; log timestamps `13:39:09Z`–`13:39:11Z` (user-provided, `verify`).
+**Reproduces on:** [TKT-414b](../tickets/TKT-414b-otel-collector-tilt-wiring.md) implementation landing `6f8e1c3ec` (close `3d17675a8`) / Tilt infra-only, 2026-11-28; log timestamps `13:39:09Z`–`13:39:11Z` (user-provided, `verify`).
 
-**The fix:** change `memberlist.join_members: []` to a list containing `loki-memberlist:7946` in `infrastructure/kustomize/infra/observability/loki.yaml:52-53`. Loki docs: memberlist is auto-selected for ring kvstores only when at least one `join_members` entry is defined; the headless Service `loki-memberlist` already exposes TCP 7946 (`:106-122`) and `replication_factor: 1` is set.
+**The fix:** change `memberlist.join_members: []` to a list containing `loki-memberlist:7946` in `infrastructure/kustomize/infra/observability/loki.yaml:52-53`. Loki docs (source URL pending, tagged `verify` — not independently retrieved by this lane): memberlist is auto-selected for ring kvstores only when at least one `join_members` entry is defined; the headless Service `loki-memberlist` already exposes TCP 7946 (`:106-122`) and `replication_factor: 1` is set.
 
 ## Background / context
 
@@ -59,7 +59,7 @@ TKT-413 made the observability stack start in both Tilt modes; TKT-414b added th
 ## Plan
 
 1. devops-deploy: land the one-line config change in one scoped commit after pre-flight ACCEPT.
-2. devops-qa: run both AC bars verbatim; run doc-integrity gate; paste outputs.
+2. devops-qa: run AC1–AC10 bars verbatim; paste outputs.
 3. QA gate: `A`-floor code review by devops-lead with per-criterion findings in `## Audit`.
 4. Lead close-out: tick ACs from evidence, file SHAs, flip `Status` in the same commit.
 
@@ -69,14 +69,20 @@ TKT-413 made the observability stack start in both Tilt modes; TKT-414b added th
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-11-28 | Add `loki-memberlist:7946` as the sole memberlist join target. | Empty `join_members` leaves Loki's ring kvstore defaulting to Consul `localhost:8500`; the headless memberlist Service already exists and replication factor is 1, so a self-join is sufficient for single-binary dev. | Deploy Consul (rejected: new component, credential and port, out of scope); `inmemory` ring stores on each component (rejected: multiple explicit settings and divergence from the chart's memberlist setup); changing `scheduler_address` (rejected: doesn't address the ring kvstore default). |
 | 2026-11-28 | Consolidate the duplicate TKT-415 draft into this lettered child; free the `415` number for reuse. | User ruling. TKT-415 was cut at `15c8a03e1` for the identical Loki memberlist fix; keeping TKT-414c preserves the TKT-414 family link and releases the numeric ID. TKT-415's `loki:7946` value is self-contradictory — the `loki` ClusterIP Service exposes only 3100/9095 (`loki.yaml:167-177`) and does not carry 7946, while the headless `loki-memberlist` Service does (`loki.yaml:106-128`) — so this ticket keeps `loki-memberlist:7946` rather than importing the broken value. The TKT-415 file is deleted and its README row replaced by this ticket's row in the same commit. | Keeping both drafts (rejected: duplicate scope and two owners for one line); adopting TKT-415's `loki:7946` verbatim (rejected: unresolved DNS/port mismatch); closing TKT-415 as a done tombstone (rejected: the user wants the number freed and reusable). |
+| 2026-11-28 | Pre-flight pass-1 HOLD fold: repair AC1's vacuous negative branch, split every compound AC into one outcome, replace the self-attested no-live-action bar with an artifact check, pin `--no-renames` and allowlist the TKT-415 deletion, correct the 414b SHA label, and tag the unpinned Loki-docs claim `verify`. | Both read-only lanes HOLDed at HEAD `cd7bc682a`. Byte-verified: the old AC1 carried literal backslashes (`od -c`), and `printf 'join_members: []\n' \| grep -Fq 'join_members: \[\]'` exited 1 while the unescaped form exited 0 — the negative half could never fail, so AC1 would pass with the defect still present. AC3's green depended on git's rename heuristic (`--name-status` shows `R061 TKT-415 → TKT-414c`; `--no-renames` shows `A`/`D`), so a lower-similarity fix commit would turn it red on a pre-existing condition. AC4 grepped the ticket's own NO-LIVE-ACTIONS sentence (old lines 78 and 99) and proved no behavior. Lifecycle also flagged compound boxes and the `6f8e1c3ec` "close" mislabel (close is `3d17675a8`). All rulings adopted; web search returned HTTP 402, so the Loki-docs claim is tagged `verify` rather than given a fabricated URL. | Leaving the escaped grep (rejected: vacuous bar, §2 pitfall 4); relying on rename detection (rejected: heuristic-dependent green, §3a); keeping the self-attested marker (rejected: vacuous, §2 pitfall 5); folding the draft→open flip into this fix commit before re-review (rejected: status must not advance ahead of ACCEPT). |
 
 ## Acceptance criteria
 
-- [ ] **AC1 — Join target present. (R1/R3)** Pass bar: `grep -Fq 'loki-memberlist:7946' infrastructure/kustomize/infra/observability/loki.yaml && ! grep -Fq 'join_members: \[\]' infrastructure/kustomize/infra/observability/loki.yaml && echo OK` → exit `0`, output `OK`.
-- [ ] **AC2 — Rendered overlay carries it. (R1/R4)** Pass bar: `kubectl kustomize infrastructure/kustomize/overlays/infra > tmp/tkt414c-infra.yaml && grep -Fq 'loki-memberlist:7946' tmp/tkt414c-infra.yaml && echo OK` → exit `0`, output `OK`. Text-only fallback if `kubectl` absent: record `not-run` with exact missing command and use AC1.
-- [ ] **AC3 — No new substrate. (R2/R3)** Pass bar: `files=$(git log --format= --name-only --grep='^Refs: TKT-414c$' 113beef90..HEAD | sed '/^$/d' | sort -u); printf '%s\n' "$files" | grep -qF 'infrastructure/kustomize/infra/observability/loki.yaml' || exit 1; printf '%s\n' "$files" | grep -vE '^(infrastructure/kustomize/infra/observability/loki\.yaml|docs/tickets/TKT-414c-.*\.md|docs/tickets/README\.md|docs/sessions/.*\.md)$' | grep -q . && exit 1 || echo OK` → exit `0`, output `OK`.
-- [ ] **AC4 — No live action by agents. (R4)** Pass bar: `grep -Fq 'NO-LIVE-ACTIONS: no tilt trigger, no kubectl apply, no service start was executed by this lane.' docs/tickets/TKT-414c-loki-memberlist-join.md && echo OK` → exit `0`, output `OK`. User's post-fix readiness check is the live proof, not an agent bar.
-- [ ] **AC5 — Doc integrity + review. (R5)** Pass bar: `node scripts/gate-doc-integrity.mjs --quiet && sed -n '/^## Audit/,$p' docs/tickets/TKT-414c-loki-memberlist-join.md > tmp/tkt414c-audit.txt && ! grep -Fq 'To be filled' tmp/tkt414c-audit.txt && grep -Eq '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| devops-lead \| Code review — grade A' tmp/tkt414c-audit.txt && [ "$(grep -cE '\*\*[A-G] —' tmp/tkt414c-audit.txt)" -ge 7 ] && echo OK` → exit `0`, output `OK` at close; expected RED at draft on the placeholder.
+- [ ] **AC1 — Join target token present. (R1/R3)** Pass bar: `grep -Fq 'loki-memberlist:7946' infrastructure/kustomize/infra/observability/loki.yaml && echo OK` → exit `0`, output `OK`.
+- [ ] **AC2 — Empty join_members absent. (R3)** Pass bar: `! grep -Fq 'join_members: []' infrastructure/kustomize/infra/observability/loki.yaml && echo OK` → exit `0`, output `OK`. Fixed-string form with no backslashes: `grep -Fq 'join_members: \[\]'` is vacuous and never matches.
+- [ ] **AC3 — Rendered overlay carries it. (R1/R4)** Pass bar: `kubectl kustomize infrastructure/kustomize/overlays/infra > tmp/tkt414c-infra.yaml && grep -Fq 'loki-memberlist:7946' tmp/tkt414c-infra.yaml && echo OK` → exit `0`, output `OK`. Text-only fallback if `kubectl` absent: record `not-run` with exact missing command and use AC1.
+- [ ] **AC4 — Implementation commit lands the config line. (R2/R3)** Pass bar: `git log --format= --name-only --no-renames --grep='^Refs: TKT-414c$' 113beef90..HEAD | grep -qF 'infrastructure/kustomize/infra/observability/loki.yaml' && echo OK` → exit `0`, output `OK`. `--no-renames` is pinned so the bar does not depend on git's rename heuristic.
+- [ ] **AC5 — No out-of-scope paths under the Refs range. (R2/R3/R4)** Pass bar: `files=$(git log --format= --name-only --no-renames --grep='^Refs: TKT-414c$' 113beef90..HEAD | sed '/^$/d' | sort -u); printf '%s\n' "$files" | grep -vE '^(infrastructure/kustomize/infra/observability/loki\.yaml|docs/tickets/TKT-414c-.*\.md|docs/tickets/TKT-415-.*\.md|docs/tickets/README\.md|docs/sessions/.*\.md)$' | grep -q . && exit 1 || echo OK` → exit `0`, output `OK`. The TKT-415 path is allowlisted for the consolidation deletion.
+- [ ] **AC6 — No launch-path edits by this ticket. (R4)** Pass bar: `git log --format= --name-only --no-renames --grep='^Refs: TKT-414c$' 113beef90..HEAD | grep -E '(^|/)(Tiltfile|[^/]+\.sh|scripts/)' && exit 1 || echo OK` → exit `0`, output `OK`. Artifact-based replacement for a self-attested marker; the user's readiness check is the live proof, not an agent bar.
+- [ ] **AC7 — Doc-integrity gate clean. (R5)** Pass bar: `node scripts/gate-doc-integrity.mjs --quiet >/dev/null 2>&1 && echo OK` → exit `0`, output `OK`.
+- [ ] **AC8 — Audit placeholder replaced. (R5)** Pass bar: `sed -n '/^## Audit/,$p' docs/tickets/TKT-414c-loki-memberlist-join.md | grep -Fq 'To be filled' && exit 1 || echo OK` → exit `0`, output `OK`; expected RED at draft on the placeholder.
+- [ ] **AC9 — devops-lead grade A row filed. (R5)** Pass bar: `sed -n '/^## Audit/,$p' docs/tickets/TKT-414c-loki-memberlist-join.md | grep -Eq '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| devops-lead \| Code review — grade A' && echo OK` → exit `0`, output `OK`; expected RED at draft.
+- [ ] **AC10 — Seven per-criterion findings filed. (R5)** Pass bar: `[ "$(sed -n '/^## Audit/,$p' docs/tickets/TKT-414c-loki-memberlist-join.md | grep -cE '\*\*[A-G] —')" -ge 7 ] && echo OK` → exit `0`, output `OK`; expected RED at draft.
 
 ## Files touched (TKT-414c)
 
@@ -85,6 +91,7 @@ TKT-413 made the observability stack start in both Tilt modes; TKT-414b added th
 | `infrastructure/kustomize/infra/observability/loki.yaml` | one `join_members` line | pending |
 | `docs/tickets/TKT-414c-loki-memberlist-join.md` | cut + close evidence | pending |
 | `docs/tickets/README.md` | index row + status cells | pending |
+| `docs/sessions/2026-11-28.md` | Supervisor-owned session sections (not implementer scope) | `cd7bc682a` |
 
 ## Risks / open questions
 
