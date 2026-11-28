@@ -26,6 +26,8 @@ data:
   mimir.yaml: |
     target: all
     multitenancy_enabled: false
+    activity_tracker:
+      filepath: /var/mimir/data/metrics-activity.log
     server:
       http_listen_port: 8080
       grpc_listen_port: 9095
