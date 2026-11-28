@@ -174,6 +174,102 @@ AC13 verbatim bar  → exit 0 + OK (URL_CANONICAL_IN_CALL=1 printed once, replac
 
 **By-addition note (2026-11-28, stale-locator correction):** the live governing reference for the prefs/display-name boundary is the bullet **named `Prefs/display-name boundary`** in `## Scope → Interface boundaries`, not a line number. The numeric pin removed from the note had drifted by one at insertion (the named bullet sits at `:69`; `:68` is the `Existing lanes' half` bullet). Every operative reference in this ticket to that boundary is to the named bullet, never a line number; historical rows retain their cut-time numeric snapshots. This is a record-only correction: no AC bar changed, no box is ticked, and Status stays `draft`.
 
+### Final independent testing gate (2026-11-29, frontend-testing)
+
+Verifier: `frontend-testing`. Stable HEAD `9a1544a815dadcb3bfaa79ff5d4723445246eab8`; delivered slice commits `a58d3070` (`feat(session): persist verified rejoin and wire in-call call controls`) and `9a1544a8` (`fix(session): canonicalize in-call URL after verified join`), both carrying `Refs: TKT-207am`. **No code changed by this gate; no AC box ticked; Status stays `open`; no grade issued; no push.** AC4 was **not** executed: the 2026-11-29 by-addition note withdraws it as operative (its loose `grep -cF -- 'FAIL'` is self-contradictory) and AC12 is its operative replacement.
+
+Every operative bar below was executed **verbatim** from `## Acceptance criteria` at stable HEAD, each inside a subshell so its own `|| exit 1` cannot abort the runner. The runner was a temporary bash script outside the repository (not part of this slice); its full captured output is the evidence quoted here. Result summary: `AC1_EXIT=0 … AC13_EXIT=0`, all ten printed `OK`.
+
+`AC1`:
+```sh
+d='apps/web/src/app/session/[roomId]/page.tsx'; test -f "$d" && test "$(grep -cF 'csprng_rtc_room_state' "$d")" -ge 1 && echo OK
+```
+→ exit `0`, stdout `OK`.
+
+`AC2`:
+```sh
+d='apps/web/src/app/session/[roomId]/page.tsx'; test -f "$d" && grep -qF 'csprng_rtc_room_state' "$d" && lines=$(grep -E 'sessionStorage\.(setItem|getItem|removeItem)' "$d") && test -n "$lines" && test "$(printf '%s\n' "$lines" | grep -cEi 'ticket|peer|alias|producer|stream|auth')" -eq 0 && echo OK
+```
+→ exit `0`, stdout `OK`.
+
+`AC3`:
+```sh
+f=apps/web/src/app/session/room-reload-persistence.spec.tsx; test -f "$f" || exit 1; out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-reload-persistence\.spec' --testNamePattern='ROOM_RELOAD_PERSISTS' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }; clean=$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g'); printf '%s\n' "$clean" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$clean" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$clean" | grep -cF -- 'FAIL')" -eq 0 && test "$(printf '%s\n' "$clean" | grep -cFx -- '    ROOM_RELOAD_PERSISTS=1')" -eq 1 && echo OK
+```
+→ exit `0`, stdout `OK`.
+
+`AC5`:
+```sh
+set -e; head=380a3a98788f32b61d9108b0ec1a068557b5300b; for f in apps/web/src/app/api/rtc/join-ticket/route.ts apps/gateway/src/auth/auth.service.ts apps/core/internal/server/auth_grpc.go apps/core/internal/server/auth_grpc_join_ticket.go apps/signal/src/rtc/room_map.rs; do test "$(git hash-object "$f")" = "$(git rev-parse "$head:$f")" || exit 1; done; p='apps/web/src/app/session/[roomId]/page.tsx'; m=apps/web/src/lib/rtc/media-negotiation.ts; test "$(grep -cF 'const ack = await awaitJoinAck(' "$p")" -ge 1 && test "$(grep -cF 'export async function awaitJoinAck(' "$m")" -ge 1 && echo OK
+```
+→ exit `0`, stdout `OK`. Independently printed the five `git hash-object` / `git rev-parse 380a3a98…` pairs — all `MATCH`: `d5393ba2621185d8451f389fa934d18551fa688b` (`join-ticket/route.ts`), `242fa468b802660e95a948718c0c5127a9d3f369` (`auth.service.ts`), `e98e13004a1a4bab6faf208eedfb5f4a656e5e1c` (`auth_grpc.go`), `2c3d61b9dfea04d558d59b5d0272cdeba5116aca` (`auth_grpc_join_ticket.go`), `8fb4b6962d7e69d37369173718083f13d3f6213d` (`room_map.rs`). Join-ack needles: `const ack = await awaitJoinAck(` = 1 in `page.tsx`; `export async function awaitJoinAck(` = 1 in `media-negotiation.ts`.
+
+`AC8`:
+```sh
+f=apps/web/src/app/session/room-reload-persistence.spec.tsx; test -f "$f" || exit 1; out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-reload-persistence\.spec' --testNamePattern='MIC_CAMERA_TOGGLES' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }; clean=$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g'); printf '%s\n' "$clean" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$clean" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$clean" | grep -cF -- 'FAIL')" -eq 0 && test "$(printf '%s\n' "$clean" | grep -cFx -- '    MIC_CAMERA_TOGGLES=1')" -eq 1 && echo OK
+```
+→ exit `0`, stdout `OK`.
+
+`AC9`:
+```sh
+f=apps/web/src/app/session/room-reload-persistence.spec.tsx; test -f "$f" || exit 1; out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-reload-persistence\.spec' --testNamePattern='CAMERA_OFF_AVATAR' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }; clean=$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g'); printf '%s\n' "$clean" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$clean" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$clean" | grep -cF -- 'FAIL')" -eq 0 && test "$(printf '%s\n' "$clean" | grep -cFx -- '    CAMERA_OFF_AVATAR=1')" -eq 1 && echo OK
+```
+→ exit `0`, stdout `OK`.
+
+`AC10`:
+```sh
+f=apps/web/src/app/session/room-reload-persistence.spec.tsx; p=apps/signal/src/rtc/producer_discovery.rs; test -f "$f" && test -f "$p" || exit 1; out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-reload-persistence\.spec' --testNamePattern='REMOTE_MIC_INDICATOR' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }; clean=$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g'); printf '%s\n' "$clean" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$clean" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$clean" | grep -cF -- 'FAIL')" -eq 0 && test "$(printf '%s\n' "$clean" | grep -cFx -- '    REMOTE_MIC_INDICATOR=1')" -eq 1 && test "$(awk '/pub struct ProducerDescriptor/{g=1;next} g&&/^}/{g=0} g&&/pub [a-z_]+:/{print $2}' "$p" | sort | tr '\n' ' ')" = 'alias: kind: producer_id: ' && echo OK
+```
+→ exit `0`, stdout `OK` (producer payload guard `alias: kind: producer_id: ` unchanged).
+
+`AC11`:
+```sh
+f=apps/web/src/app/session/room-reload-persistence.spec.tsx; test -f "$f" || exit 1; out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-reload-persistence\.spec' --testNamePattern='LEAVE_END_EMIT' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }; clean=$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g'); printf '%s\n' "$clean" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$clean" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$clean" | grep -cF -- 'FAIL')" -eq 0 && test "$(printf '%s\n' "$clean" | grep -cFx -- '    LEAVE_END_EMIT=1')" -eq 1 && echo OK
+```
+→ exit `0`, stdout `OK`.
+
+`AC12` (operative AC4 replacement):
+```sh
+f=apps/web/src/app/session/room-reload-persistence.spec.tsx; test -f "$f" || exit 1; out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-reload-persistence\.spec' --testNamePattern='ROOM_RELOAD_FAILS_CLOSED' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }; clean=$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g'); printf '%s\n' "$clean" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$clean" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$clean" | grep -cE -- '^FAIL[[:space:]]')" -eq 0 && test "$(printf '%s\n' "$clean" | grep -cFx -- '    ROOM_RELOAD_FAILS_CLOSED=1')" -eq 1 && echo OK
+```
+→ exit `0`, stdout `OK` (zero column-anchored `FAIL` lines after ANSI stripping; marker printed once).
+
+`AC13`:
+```sh
+f=apps/web/src/app/session/room-reload-persistence.spec.tsx; p='apps/web/src/app/session/[roomId]/page.tsx'; test -f "$f" && test -f "$p" || exit 1; out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-reload-persistence\.spec' --testNamePattern='URL_CANONICAL_IN_CALL' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }; clean=$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g'); printf '%s\n' "$clean" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$clean" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$clean" | grep -cE -- '^FAIL[[:space:]]')" -eq 0 && test "$(printf '%s\n' "$clean" | grep -cFx -- '    URL_CANONICAL_IN_CALL=1')" -eq 1 && test "$(grep -cF -- 'window.history.replaceState' "$p")" -ge 1 && test "$(grep -F -- 'window.history.replaceState' "$p" | grep -cF -- 'preview=1')" -eq 0 && echo OK
+```
+→ exit `0`, stdout `OK`.
+
+Fixture census — each marker `grep -cF` = **1** exactly in `apps/web/src/app/session/room-reload-persistence.spec.tsx`: `ROOM_RELOAD_PERSISTS=1`, `ROOM_RELOAD_FAILS_CLOSED=1`, `MIC_CAMERA_TOGGLES=1`, `CAMERA_OFF_AVATAR=1`, `REMOTE_MIC_INDICATOR=1`, `LEAVE_END_EMIT=1`, `URL_CANONICAL_IN_CALL=1` (seven markers, each once; spec has exactly seven `it(` cases). Unfiltered scoped suite (`FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/room-reload-persistence\.spec' --runInBand --skip-nx-cache`) printed exactly:
+
+```
+Test Suites: 1 passed, 1 total
+Tests:       7 passed, 7 total
+Snapshots:   0 total
+Time:        1.495 s
+Ran all test suites matching session/room-reload-persistence\.spec.
+    ROOM_RELOAD_PERSISTS=1
+    ROOM_RELOAD_FAILS_CLOSED=1
+    MIC_CAMERA_TOGGLES=1
+    CAMERA_OFF_AVATAR=1
+    REMOTE_MIC_INDICATOR=1
+    LEAVE_END_EMIT=1
+    URL_CANONICAL_IN_CALL=1
+FULL_SUITE_EXIT=0
+```
+
+Canonical-URL confirmation (source + behavior): `grep -cF 'window.history.replaceState' page.tsx` = 1; the sole call is `window.history.replaceState(null, '', '/session/' + encodeURIComponent(roomId))` inside `canonicalizeRoomUrl(roomId)` (page.tsx:167-178), called once at :1114 immediately after `setPhaseBoth('in-call')` and `writeRoomJoinMarker(roomId)`; `preview=1` on replaceState lines = 0. Mode derivation stays `const preview = searchParams.get('preview') === '1' && marker === null` (:2308), so the marker is authoritative on reload. The `URL_CANONICAL_IN_CALL` case asserts no `preview` query after the ack, one `replaceState(null, '', canonical)` call, one socket/one tagged join/one mint on the first mount, no lobby paint at the remount, and exactly one rejoin with two distinct `jti` values on remount — no remount or join duplication from the URL rewrite.
+
+Static instruments: `bunx tsc --noEmit -p apps/web/tsconfig.json` → `TSC_EXIT=0` (no output); `bunx eslint 'apps/web/src/app/session/[roomId]/page.tsx' apps/web/src/app/session/room-reload-persistence.spec.tsx --max-warnings=0` → `ESLINT_EXIT=0` (only the pre-existing `.eslintignore` deprecation warning); `bunx prettier --check 'apps/web/src/app/session/[roomId]/page.tsx' apps/web/src/app/session/room-reload-persistence.spec.tsx` → `All matched files use Prettier code style!`, `PRETTIER_EXIT=0`.
+
+Other gates executed: `gate-done-ac-ticked` → `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=59`, PASS; `gate-audit-placeholder` → `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=43`, PASS; `gate-ticket-uniqueness` → `716 ticket files, 407 unique numeric IDs, 0 duplicates`, PASS; `gate-ticket-index-order` → `VIOLATIONS=0`, PASS; `gate-session-stamp-order` → `2906 stamps across 87 file(s), 0 violation(s)`, PASS; `gate-session-stamp-future` → `AHEAD=0 COMPARABLE=2905`, PASS; `gate-session-filename` → `REGRESSION=0`, PASS; `gate-session-stamp-format` → `REGRESSION=0 HISTORICAL-DISCLOSED=107`, PASS.
+
+**Disclosed, never repaired (foreign / pre-existing):** `node scripts/gate-doc-integrity.mjs --quiet` exits `1` with `TOTALS REGRESSION=4 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1` — all four are L2/C4+C6 findings on the **untracked foreign** tickets `docs/tickets/TKT-416-remembered-session-continuity-implementation.md` and `docs/tickets/TKT-416a-sid-claim-and-refresh-rotation.md` (no README index row, orphaned); none names TKT-207am and this gate adds no finding. `node scripts/gate-ticket-scope-clarity.mjs` (whole corpus) reports `REGRESSION=1` on the **foreign untracked** `docs/tickets/TKT-353-readonly-preconfigured-fields.md` (no `## Implementation details` section) — left to its owner. The pre-existing `/mint` stub failure in `apps/web/src/app/session/room.callscreen.spec.tsx` reproduces (`FAIL`, `Tests: 1 failed, 3 passed, 4 total`, case `CALLSCREEN_JOIN_WIRED`) and is unrelated to this slice's scoped spec. These are disclosed only; no foreign file, code path, AC box or Status value was changed.
+
+**By-addition note (2026-11-29, doc-integrity re-run after this edit):** the paragraph above is a measurement-time snapshot. Re-running `node scripts/gate-doc-integrity.mjs --quiet` after appending this subsection reported `TOTALS REGRESSION=8 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1`, exit `1`; the full run named eight L2/C4+C6 findings on four **untracked foreign** tickets — the original TKT-416 and TKT-416a plus TKT-416b (`auth-sessions-and-subject-bridge`) and TKT-416c (`refresh-cookie-and-bff-consumer`), which appeared concurrently during this gate. No finding names TKT-207am; this ticket's edit introduced zero REGRESSIONs. The register was 716 ticket files at first measurement and 718 at re-run, matching the two newcomers.
+
+**By-addition note (2026-11-29, doc-integrity restored green):** a later re-run at the same ticket bytes, after the owning lane indexed the foreign TKT-416 family, returned `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1` and `VERDICT: PASS` with exit `0`. The earlier 4 and 8 REGRESSION counts were foreign and were resolved by their owner; this gate never touched those files. This is the final doc-integrity state for this slice.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -191,6 +287,7 @@ AC13 verbatim bar  → exit 0 + OK (URL_CANONICAL_IN_CALL=1 printed once, replac
 | 2026-11-28 | project-manager | Promotion — draft → open on dual pre-flight ACCEPT | Verdict at HEAD `18c8feea9951e91bb60bb3d50bfc7fbf6629c446`: technical impl-detail grade A− (B− floor cleared), lifecycle ACCEPT with 0 blockers; four-pass fix chain `13663f318` → `c60398773` → `18c8feea9` → this flip. Executed bars: AC5 exit 0 + OK; AC1–AC4/AC8–AC10 red only for absent deliverables per §2a. PM cutter only — no QA code-review grade issued; dispatch remains a separate user ruling; 0 of 8 ACs ticked; README status cell mirrored in this commit; no push. |
 | 2026-11-29 | project-manager | Add — real leave/end scope (no grade) | By-addition R11 + AC11 (`LEAVE_END_EMIT=1`): explicit in-call End/Leave emits `leave` with an ack, clears the marker, closes transports, zeroizes the key, clears tiles, no auto-rejoin on reload, fail closed on refusal; decision row records supersession intent for AC5's `page.tsx` byte guard → AC12 to be pinned by PM after the implementation commit with that commit's real hashes. PM cutter only: no QA code-review grade issued, no AC ticked, Status stays `open`, implementation/spec paths untouched, no push. |
 | 2026-11-29 | project-manager | Add — AC4 supersession and canonical URL scope (no grade) | By-addition AC12 (operative AC4 replacement, column-anchored `^FAIL[[:space:]]` signal) and AC13 (`URL_CANONICAL_IN_CALL=1`, canonical in-call URL via `replaceState`, no `preview=1`); AC4 retained byte-identically as history, withdrawn as operative and never claimed green; both new boxes RED/unticked at cut; Status stays `open`; implementation/spec paths untouched; no push. |
+| 2026-11-29 | frontend-testing | Final testing gate — TKT-207am | Verbatim bars at stable HEAD 9a1544a8: AC1 AC2 AC3 AC5 AC8 AC9 AC10 AC11 AC12 AC13 each exit 0 + OK; AC4 withdrawn and not run. Seven fixture markers each exactly once; scoped suite 7 passed / 7 total; tsc eslint prettier exit 0; five AC5 security-file hashes MATCH baseline 380a3a98 and both Join-ack needles present; canonical in-call URL confirmed with no preview query and no remount or join duplication. No code change, no AC ticked, Status open, no grade issued, no push. Disclosed only, never repaired: foreign doc-integrity L2 REGRESSIONs on untracked TKT-416 family tickets (4 at first measurement, 8 after TKT-416b/416c landed concurrently), foreign scope-clarity TKT-353, pre-existing room.callscreen /mint stub failure. |
 
 **By-addition note (2026-11-29, close census):** The landed close-verdict row above and its `Pending: ACs 8/8 ticked` line are cut-time snapshots retained as history; the operative close census is **11 of 11 (AC1–AC5, AC8–AC13)**, all unticked at this cut. This row issues no grade: the QA-stage code-review `A` floor and the final doc-integrity gate remain owned by their own lanes, and no close verdict is filed here.
 
