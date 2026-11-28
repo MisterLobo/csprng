@@ -382,19 +382,19 @@ The responsible agent must record every material decision here WITH its reasonin
   ```
   → exit 0, output `OK`; `main.rs` byte-identity preserves the FATAL call at `main.rs:41-44` (prod + `DEBUG=1` exits before any listener or subscriber) and the five AC10 core security paths stay byte-identical. Foreign `ADR-022` edit is excluded here and disclosed by the AC10 ledger, never repaired. Single outcome: no regression of the existing prod/security surface.
 
-- [ ] **AC26 — With DEBUG=1 the raw cause is logged at ERROR level with the root-cause marker (R15).** Pass bar:
+- [x] **AC26 — With DEBUG=1 the raw cause is logged at ERROR level with the root-cause marker (R15).** Pass bar:
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_live_session_indicators debug_cause_emits_error_with_root_cause -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'LIVE_SESSION_ROOT_CAUSE_ERROR=1' <<< "$out")" -eq 1 && echo OK
   ```
   → exit 0, output `OK`; single outcome, hermetic. The fixture drives one failure through the pinned `debug_cause` seam with `debug_enabled = true` and a scoped capture subscriber, asserts the captured record is at ERROR level (not DEBUG), contains `root_cause=LIVE_SESSION_ROOT_CAUSE`, the exact raw `cause`, the `site`, and a non-empty `stack`, then prints the marker after its assertions. The marker contains no `FAIL` substring. RED at amendment: the fixture case and the ERROR-level body are both absent by design — the deliverable is not cut here.
-- [ ] **AC27 — With DEBUG=0 no ERROR record and no root-cause marker is emitted (R6, R14, R17).** Pass bar:
+- [x] **AC27 — With DEBUG=0 no ERROR record and no root-cause marker is emitted (R6, R14, R17).** Pass bar:
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_live_session_indicators debug_off_emits_no_error_record -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'LIVE_SESSION_NO_ERROR_WHEN_OFF=1' <<< "$out")" -eq 1 && echo OK
   ```
   → exit 0, output `OK`; single outcome, hermetic. The fixture replays the same failure with `debug_enabled = false` and asserts the capture contains no record at ERROR level, no `root_cause` field and no `LIVE_SESSION_ROOT_CAUSE` marker value, then prints the marker after its assertions. The marker contains no `FAIL` substring. RED at amendment: same absent-deliverable anchor as AC26.
-- [ ] **AC28 — Source byte guard: `debug_cause` uses `tracing::error!`, the AC14 signature needle is unchanged, and the prod FATAL call is byte-identical (R15, R1, R9, R7).** Pass bar:
+- [x] **AC28 — Source byte guard: `debug_cause` uses `tracing::error!`, the AC14 signature needle is unchanged, and the prod FATAL call is byte-identical (R15, R1, R9, R7).** Pass bar:
   ```
   f=apps/signal/src/rtc/signaling/debug_cause.rs
   awk '
@@ -873,6 +873,34 @@ PM cutter record only — no implementation, dispatch, QA, close or push. `Statu
 - **Gates executed with this ticket staged (all exit 0):** `node scripts/gate-doc-integrity.mjs --quiet` → `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1`, `VERDICT: PASS`; `node scripts/gate-ticket-uniqueness.mjs` → `PASS — 703 ticket files, 403 unique numeric IDs, 0 duplicates`; `node scripts/gate-ticket-index-order.mjs --quiet` → `SCANNED=703 SKIPPED=62 VIOLATIONS=0`, PASS; `node scripts/gate-ticket-required-sections.mjs` → `REGRESSION=0`, PASS; `node scripts/gate-ticket-scope-clarity.mjs --staged --quiet` → `1 ticket file(s) scanned (1 gated, 0 pre-rule/grandfathered)`, `REGRESSION=0`, PASS; `node scripts/gate-session-stamp-order.mjs` → `2885 stamps across 86 file(s), 0 violation(s)`, PASS; `node scripts/gate-session-stamp-future.mjs` → `AHEAD=0 COMPARABLE=2884 EXEMPT_EST=0 EXEMPT_OTHER_OFFSET=1`, PASS; `node scripts/gate-adr-review-integrity.mjs --staged` → `REGRESSION=0`, PASS. Disclosed: the staged ADR form scans 0 ADRs and 0 tickets — this amendment stages no ADR and no ADR-bound ticket, so the staged form is applicable, not proof of corpus-wide ADR hygiene; foreign corpus findings remain reported, never repaired.
 - **Foreign paths untouched:** the Cargo.toml mediasoup bump, ADR edits, `apps/web/src/lib/rtc/media-negotiation.ts` debug line and gate-script edits are other lanes' work; none was staged, repaired or swept. Only this ticket file is staged under `Refs: TKT-412`.
 
+### ERROR-level root-cause logging verification (2026-11-28, by addition; implementer)
+
+Implementer evidence for the root-cause ERROR amendment only. `Status` stays `open`; this pass files no close verdict and no code-review grade. AC1–AC25 remain ticked byte-identically; AC26–AC28 are ticked on their own bars below (28/28). No landed requirement, decision row, prior Verification byte or prior Audit row was rewritten.
+
+**Landing commit:** `2cf9364df171ec8b030ee135fef91387c1d07852` (short `2cf9364df1`) — `feat(signal): log raw causes at ERROR with root-cause marker`. `git show -s --format='%B' 2cf9364d` verifies the exact footer `Refs: TKT-412`. Two-path file list (`git show --name-status --format='' 2cf9364d`):
+
+- `apps/signal/src/rtc/signaling/debug_cause.rs` — body-only (`1` insertion, `1` deletion): `tracing::debug!(%site, cause = %err, stack = %stack)` → `tracing::error!(%site, cause = %err, stack = %stack, root_cause = "LIVE_SESSION_ROOT_CAUSE")`; signature byte-identical.
+- `apps/signal/tests/rtc_live_session_indicators.rs` — two new top-level cases (`69` insertions, `0` deletions): `debug_cause_emits_error_with_root_cause` and `debug_off_emits_no_error_record`.
+
+**AC26/AC27/AC28 bars — each executed verbatim, `OK`, exit 0:**
+
+- AC26 → case `debug_cause_emits_error_with_root_cause`, `LIVE_SESSION_ROOT_CAUSE_ERROR=1` counted exactly once (`grep -cFx`), `OK`, exit 0.
+- AC27 → case `debug_off_emits_no_error_record`, `LIVE_SESSION_NO_ERROR_WHEN_OFF=1` counted exactly once (`grep -cFx`), `OK`, exit 0.
+- AC28 → static source guard, `OK`, exit 0: the AWK confines its checks to the `debug_cause` function body (`tracing::error!` present, no `tracing::debug!`, `root_cause` present), and both greps re-resolve the unchanged AC14 signature needle and the prod FATAL call.
+
+**Aggregate hermetic fixture suite:** `cd apps/signal && cargo test -p signal --test rtc_live_session_indicators -- --nocapture` → `running 10 tests` / `test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out` (10/0). All ten markers observed exactly once, one per case: `LIVE_SESSION_JOIN_ACK_OK=1`, `LIVE_SESSION_ROOM_LIFECYCLE_OK=1`, `LIVE_SESSION_PEERS_EMIT_OK=1`, `LIVE_SESSION_PRESENCE_PUBLISH_OK=1`, `LIVE_SESSION_DISPOSAL_OK=1`, `LIVE_SESSION_ERROR_STAGE_AND_CAUSE=1`, `LIVE_SESSION_SILENT_WHEN_OFF=1`, `LIVE_SESSION_NO_SENSITIVE_BYTES=1`, `LIVE_SESSION_ROOT_CAUSE_ERROR=1`, `LIVE_SESSION_NO_ERROR_WHEN_OFF=1`. Each case was also run individually through the AC shell form (both streams captured before the exact-line `grep -cFx`, `FORCE_COLOR=0`, `--nocapture`, one decisive `OK`, no bare piped grep, no `✓`).
+
+**Field facts verified in the landed bytes:**
+
+- `apps/signal/src/rtc/signaling/debug_cause.rs:77` emits exactly one record at `ERROR` level (not DEBUG) with `cause = %err` (raw `Display`, unmasked except the disclosed `PeerNotInRoom` `<redacted>` exception of R8/R5a), `site = %site`, `stack = %stack` from `std::backtrace::Backtrace::force_capture()` (non-empty, captured only on the enabled path), and the constant `root_cause = "LIVE_SESSION_ROOT_CAUSE"`. `file`, `line` and `target` come from the subscriber.
+- With `debug_enabled == false` the body returns early at `:73-75` — no record at any level, including no ERROR record and no root-cause marker.
+- The `live_session_stage` helper keeps its own `tracing::debug!(live_session_stage = %token)` byte-identically; AC28's AWK is deliberately function-scoped, so a whole-file `debug!` check would be wrong.
+- Prod FATAL and redaction rules are unchanged: this commit touches no path other than the two listed above; `main.rs:41-44` still calls `debug_fatal_reason(debug_enabled, is_production)` and exits before any listener or subscriber, and the `RedactedRoomError` `<redacted>` wrapper is intact.
+
+**Gates:** `cargo fmt --check -p signal` exit 0; `cargo check -p signal --tests` exit 0; scoped `cargo clippy -p signal --all-targets` exit 0 with exactly the two pre-existing foreign findings (`apps/signal/src/rtc/signaling/auth.rs:167` manual_contains; `apps/signal/tests/rtc_presence_bridge.rs:312-313` doc_lazy_continuation), carried forward not repaired; `node scripts/gate-doc-integrity.mjs --quiet` → `REGRESSION=0`, `VERDICT: PASS`, exit 0; `node scripts/gate-done-ac-ticked.mjs` → `REGRESSION=0`, PASS; `node scripts/gate-audit-placeholder.mjs` → `REGRESSION=0`, PASS; `node scripts/gate-ticket-uniqueness.mjs` → 0 duplicates, PASS; `node scripts/gate-ticket-index-order.mjs --quiet` → `VIOLATIONS=0`, PASS.
+
+**Disclosures (nothing repaired):** the doc comment above `debug_cause` (`debug_cause.rs:68-71`) still reads "Emit exactly one DEBUG record ..." — the body-only pin left that comment stale; it is flagged here to the independent reviewer as a follow-up and is not edited here, since a comment edit would exceed the body-only authorization. Foreign `apps/signal/Cargo.toml` mediasoup `=0.28.1` → `=0.33.1` bump, ADR edits, the `apps/web/src/lib/rtc/media-negotiation.ts` debug line and gate-script edits are other lanes' work, left untouched and unstaged; no live venue, service, credential or port-forward was used — all proof is hermetic.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -890,6 +918,7 @@ PM cutter record only — no implementation, dispatch, QA, close or push. `Statu
 | 2026-11-28 | devops-qa | **Doc-integrity gate (FINAL gate, read-only)** — `node scripts/gate-doc-integrity.mjs` and `node scripts/gate-doc-integrity.mjs --quiet` | Both forms exit 0. `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=308  PLACEHOLDER=1  UNDATED=1`; `VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.` No REGRESSION finding to attribute to any file; the 308 HISTORICAL-DISCLOSED and 1 UNDATED findings are reported only, never rewritten. Status remains `open`; no AC box, decision row, session file or prior Audit row touched. |
 | 2026-11-28 | backend-dev | Implementation — Signal live-session stage indicators | Implementer evidence in `## Verification`; slice commit `df40098ad54fa100db32e5cb9e223f80622e5340` (short `df40098ad5`, `Refs: TKT-412`). AC17–AC24 ticked on their own bars and AC25 on its static guard; eight named fixtures 8/0 with all markers, every AC17–AC24 bar exit 0; pure `live_session_stage` with six success tokens and six exact `_FAILED` counterparts, raw cause retained at every failure; toolchain, doc-integrity, done-ac-ticked, audit-placeholder, uniqueness and index-order gates green. No grade — implementer row, not an independent `-lead` code review; `Status` remains `open`. |
 | 2026-11-28 | backend-testing | Testing gate — live-session indicator suite and AC17–AC25 | PASS at verdict HEAD `9135daec22bc3a7f27bd65596771d8a00ac961e0` (delivered slice `df40098ad54fa100db32e5cb9e223f80622e5340`, footer `Refs: TKT-412`); aggregate `cargo test -p signal --test rtc_live_session_indicators -- --nocapture` → 8 passed; 0 failed with all eight markers; each of the eight named cases individually 1 passed; 0 failed, one exact-line marker and `OK`, exit 0; AC17–AC24 bars verbatim exit 0 with `OK`, AC25 static guard `OK` exit 0; AC21 drives both leave and disconnect paths, AC22 pairs all six `_FAILED` indicators with raw causes at every failure branch, AC23 silent under DEBUG=0, AC24 nine sentinel classes absent with the disclosed `<redacted>` exception intact; scoped lib suite 71 passed; 0 failed; scoped clippy exit 0 with exactly the two pre-existing foreign findings at `auth.rs:167` and `rtc_presence_bridge.rs:312-313`; doc-integrity `--quiet` REGRESSION=0 PASS, done-ac-ticked REGRESSION=0 PASS, audit-placeholder REGRESSION=0 PASS, uniqueness 0 duplicates PASS, index-order VIOLATIONS=0 PASS. Full verbatim evidence in the testing-gate subsection of `## Verification`. No code-review grade filed — testing lane, not the independent `-lead` review; no Status change, `Status` remains `open`. |
+| 2026-11-28 | project-manager | Evidence — ERROR-level root-cause logging | Implementer evidence pasted in `## Verification`; landing commit `2cf9364df171ec8b030ee135fef91387c1d07852` (`Refs: TKT-412`, two paths: `debug_cause.rs`, `rtc_live_session_indicators.rs`). AC26/AC27/AC28 ticked on their own bars (each `OK`, exit 0); all ten hermetic cases `10 passed; 0 failed` with all ten markers; 28/28 ACs ticked. ERROR-level `cause`/`site`/`stack`/`root_cause` field facts, DEBUG=0 silence, function-scoped AC28 guard, prod FATAL and redaction rules all verified; fmt/check/clippy (two disclosed foreign findings), doc-integrity, done-ac-ticked, audit-placeholder, uniqueness and index-order gates green. Stale "DEBUG record" doc comment above `debug_cause` disclosed to the reviewer; foreign Cargo/ADR/media-negotiation/gate-script edits untouched; no live venue. No grade — implementer evidence row, not an independent `-lead` code review; `Status` remains `open`. |
 
 **Fix-pass pin (2026-11-28, by addition; landed rows unchanged).** The code-review row's owner token is a concrete `-lead` role — for this ticket `backend-lead` — never the literal `<team lead>` placeholder. That row is a **CLOSE** gate enforced by `scripts/gate-doc-integrity.mjs` check `L8` for tickets created on/after 2026-10-26; it does not exist as a graded row at `draft` and is NOT a promotion bar. AC12's embedded audit-row bar is superseded for promotion by AC15 and AC16. The `<team lead>` and `<short SHA>` cells above are close-time placeholders, not promotion bars.
 
@@ -900,14 +929,14 @@ Every file landed under a `Refs: TKT-412` footer, verified against `git log --na
 | File | Date | Commit |
 | ---- | ---- | ------ |
 | apps/signal/src/bin/main.rs | 2026-11-28 | `6ed11020c0` |
-| apps/signal/src/rtc/signaling/debug_cause.rs | 2026-11-28 | `6ed11020c0` |
+| apps/signal/src/rtc/signaling/debug_cause.rs | 2026-11-28 | `6ed11020c0`, `2cf9364df1` |
 | apps/signal/src/rtc/signaling/mod.rs | 2026-11-28 | `6ed11020c0` |
 | apps/signal/src/rtc/signaling/endpoint.rs | 2026-11-28 | `5efb46cf83` |
 | apps/signal/src/rtc/signaling/jetstream_lifecycle.rs | 2026-11-28 | `5efb46cf83` |
 | apps/signal/src/rtc/signaling/room_lifecycle.rs | 2026-11-28 | `5efb46cf83` |
 | apps/signal/src/rtc/signaling/turn_mint.rs | 2026-11-28 | `5efb46cf83` |
 | apps/signal/tests/rtc_signal_debug_logging.rs | 2026-11-28 | `0ea8c30f61` |
-| apps/signal/tests/rtc_live_session_indicators.rs | 2026-11-28 | `df40098ad5` |
+| apps/signal/tests/rtc_live_session_indicators.rs | 2026-11-28 | `df40098ad5`, `2cf9364df1` |
 | docs/tickets/TKT-412-signal-debug-cause-logging.md | 2026-11-28 | `5770e1b4bd` |
 | docs/tickets/README.md | 2026-11-27 | `9a80d16fb4` |
 | docs/sessions/2026-11-28.md | 2026-11-28 | `8fbbf282f8` |
