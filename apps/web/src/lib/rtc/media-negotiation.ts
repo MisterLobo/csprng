@@ -323,6 +323,31 @@ export interface MediaPlaneOptions {
 }
 
 /**
+ * Drive an explicit DTLS connect from the Join ack on a real-style native
+ * transport. The native `connect` event is the only carrier: `RtcTransport`
+ * registers its handler in the constructor and turns the event into the
+ * tagged `clientmessage` connect action. Transports without an explicit
+ * `connect` (the dev auto-fire fixture and handler-driven transports) keep
+ * their existing event path and are left untouched.
+ */
+function connectFromJoinAck(
+  transport: MediaTransportLike,
+  dtlsParameters: types.DtlsParameters,
+): Promise<void> {
+  const connect = transport.connect;
+  if (typeof connect !== 'function') return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    connect.call(
+      transport,
+      dtlsParameters,
+      () => resolve(),
+      (error: Error) =>
+        reject(error instanceof Error ? error : new Error(MEDIA_ACK_REFUSED)),
+    );
+  });
+}
+
+/**
  * Build the media plane. With a join ack this is the real path: load the
  * device from the ack's capabilities and create both transports from the
  * server's ids and parameters. With no ack and an explicitly injected fake
@@ -370,6 +395,22 @@ export async function createMediaPlane(
 
   const send = new RtcTransport(sendNative, 'send', socket);
   const recv = new RtcTransport(recvNative, 'recv', socket);
+
+  // The page enters `waitForConnected` only after this resolves, so both
+  // real transports are genuinely connected through their existing
+  // `RtcTransport.handleConnect` -> tagged `clientmessage` carrier first.
+  if (options.ack !== null) {
+    await Promise.all([
+      connectFromJoinAck(
+        sendNative,
+        options.ack.producer_transport.dtls_parameters,
+      ),
+      connectFromJoinAck(
+        recvNative,
+        options.ack.consumer_transport.dtls_parameters,
+      ),
+    ]);
+  }
 
   const request = (
     payload: Record<string, unknown>,
