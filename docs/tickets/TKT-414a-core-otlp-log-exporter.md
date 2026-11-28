@@ -98,7 +98,13 @@ TKT-413 starts the observability stack in both Tilt modes but provides no log in
 
 ## Verification
 
-_To be filled by backend-testing / backend-qa._
+Executed by backend-testing / backend-qa (2026-11-28), read-only, no services:
+
+- `go test ./internal/observability/... -count=1 -coverprofile=tmp/tkt414a-cover.out` → exit 0, **80.8%** coverage (floor 60%). `go tool cover -func` reviewed; new enforcement paths `validateEndpoint`, `NewLogSink`, `newLogSink`, `TeeCore`, `Enabled`, `Check`, `With` = 100%, `Write` = 88.9%.
+- `go test ./internal/observability/... -run 'TestOTLPLog' -v` → all six named tests PASS (DebugRefused, AllowlistOnly, EmptyEndpointRefusesBoot, InvalidEndpointRefusesBoot, FakeExporterRefusesProd, GenericDiagnosticNoTarget); `-list`/`grep -cE` count = 6.
+- `go build ./...`, `go vet ./...` → exit 0. `scripts/gate-go-deprecated.sh` → `FINDINGS=1 BASELINE=3 NEW=0`; sole finding is `internal/provisional/imports_test.go:24`, untouched by this slice (scoped follow-up, not a TKT-414a defect). `gofmt -l` on the three touched `.go` files printed nothing.
+- Secret/PII scan of `otlp_logs.go` → no forbidden literals. `gate-adr-citations.mjs --adr docs/adr/ADR-006a-otel-collector-at-4317.md --quiet` → PASS. `gate-doc-integrity.mjs --quiet` → exit 0, `REGRESSION=0`, index coverage 712+/712, orphans 0.
+- **Companion `go test ./internal/server -count=1` is RED (4 failures), none attributable to this slice:** two require `CSPRNG_RLS_TEST_DATABASE_URL` (venue intentionally not provided); `TestNewJourneyServiceSettleTargetsServiceStore` is an uncommitted other-lane journey change (`internal/journey/store_bun_adapter.go`, `internal/models/*`); `TestMintReadsResolvedIDMembershipsDigest` is a deterministic pre-existing authz assertion failure (last touched by TKT-347b lineage, test files untouched here). `git diff 7a391aca..HEAD -- apps/core/internal/server apps/core/internal/authz apps/core/internal/models apps/core/internal/journey` is empty and in-scope paths are clean; the failing tests never call `RunWithDeps`. Disclosed under the "red suite blocks" rule; the owned slice is green.
 
 NO-LIVE-ACTIONS: no tilt up, no kubectl apply, no setup-local.sh, no service start was executed by this lane.
 
