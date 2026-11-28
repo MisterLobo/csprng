@@ -328,3 +328,34 @@ All earlier `ADR-053` self-references in this document resolve to **this ADR-022
 - **Core mint party binding** — hermetic Core fixture with a fake `BookingReadPort`: org-admin/platform-admin with `provider_id` refused; Provider/`provider_id`, Consumer/`consumer_id` succeed; mismatch and absent row refused with unchanged `grpcAuthDenied`. Owner `backend-lead` + `security`.
 - **No payload/claim widening** — fixture asserts the request and claim sets stay closed. Owner `security`.
 - **Gate** — the extended anchor ledger (Core-mint anchors + `endpoint.rs:838-846 → 318-326` correction) passes against this file with zero findings; owner `architect`.
+
+## Round-4 blocking fold — D1d, operand naming and handoff labels (by addition, 2026-11-28)
+
+Round **4 of 10** stands as recorded in `## Review record`: `backend-lead` and `frontend-lead` ACCEPT A with no findings; `security` REQUEST-CHANGES C (EXPRESS ×1 + DESIGN ×1 blocking, MECHANIC ×1 + PROPAGATE ×1 non-blocking). Overall C; the `B−` floor is not cleared. No landed row or rule is rewritten here; each item names what it supersedes. `Status` remains `draft`.
+
+### Why D1c's fail-closed claim was false (EXPRESS ×1 / DESIGN ×1 — by addition)
+
+D1c supplied the **party-ID carrier** (`BookingReadPort`, `apps/core/internal/session/service.go:303-308`; snapshot ids at `:73-101`) but not the **caller→party carrier**. `claims.Roles` is a generic tenant role (`apps/core/internal/authz/matrix.go:20-44`; `c.provider` grants `ActBookingsRead` at `:273-275`), not a booking-party id. `authz.Claims.Subject` is a verified identity (`apps/core/internal/authz/claims.go:33`) and already reaches the mint (`apps/core/internal/server/auth_grpc_join_ticket.go:174,188,223,246` audit uses), but D1c never pinned it into the comparison. D1c's test at `ADR-022d:309` compares the **presented `peer_id`** (`auth_grpc_join_ticket.go:136`, request-supplied per `apps/core/internal/grpc/pb/csprng/auth/v1/auth.pb.go:1186-1198`) to `row.ProviderID`/`row.ConsumerID`; that is **client-satisfiable**: a second entitled `c.provider` can read `provider_id` (`apps/gateway/src/booking/booking.controller.ts:468`) and present it as `peer_id`, passing role, tenant and party checks to mint `sub` as the booked provider's id at `auth_grpc_join_ticket.go:230`. That is impersonation, so the claimed fail-closed property was false. D1c stands as history; D1d is operative.
+
+**Withdrawal by addition:** the D1c sentence at `ADR-022d:311` — "`peer_id` is the presented operand, NOT itself a party id — it is never trusted as proof of party, and a client-supplied assertion cannot satisfy the comparison" — is **withdrawn as an operative claim** in its "cannot satisfy" half and superseded by D1d's (b) below: a client-supplied `peer_id` *can* satisfy D1c's comparison. The text is retained byte-identically as history; the browser-side defense-in-depth half of that sentence still stands.
+
+### D1d — verified-subject binding at the Core mint (supersedes D1c's operand comparison)
+
+- **(a) Caller→party binding:** the mint must require `claims.Subject == row.ProviderID` for a Provider caller, or `claims.Subject == row.ConsumerID` for the owning Consumer (ADR-039a D1's role-and-row condition). `claims.Subject` (`apps/core/internal/authz/claims.go:33`) is verified from the bearer; a generic role from `apps/core/internal/authz/matrix.go:20-44` is **not** enough.
+- **(b) Mint operand binding:** the minted `peer_id` must equal `claims.Subject` or be derived server-side from it; it is **never a free client-supplied value**. The request remains closed at `apps/core/internal/grpc/pb/csprng/auth/v1/auth.pb.go:1186-1198` — no new client payload field and no new claim; `sub` at `apps/core/internal/server/auth_grpc_join_ticket.go:230` is the verified-subject-bound value.
+- **(c) Fail-closed:** absence of the port/row, a subject/party mismatch, an unknown role, an org-admin/platform-admin principal, or a request `peer_id` that is neither equal to nor server-derived from `claims.Subject` means **no mint** — unchanged `grpcAuthDenied`, no `sub`. No change to signing, the 401 envelope, tenant isolation or the browser's defense-in-depth refusal.
+- **(d) Negative fixture:** a second entitled `c.provider` with a verified subject that is **not** the booked party, presenting the booked `provider_id` as `peer_id`, must be refused (no `sub` minted); the matched Provider and owning Consumer succeed. The fixture is hermetic against a fake `BookingReadPort`; no venue, port or service start.
+
+### MECHANIC (non-blocking) — name the `bookingID` operand
+
+`LoadBooking(ctx, tenantScope, bookingID)` (`apps/core/internal/session/service.go:303-308`) needs an explicit `bookingID` operand. `IssueSessionTicketRequest` has `room_id` but no `booking_id` (`apps/core/internal/grpc/pb/csprng/auth/v1/auth.pb.go:1186-1198`); by `ADR-052:73` the room id **is** the server-derived booking id (`TKT-155g` passes the authoritative `getBooking` `id` as `/session/<roomId>`). D1d therefore passes the verified room id as the `bookingID` operand — no new request field, no client-supplied booking id, no change to the room key.
+
+### PROPAGATE (non-blocking) — consistent handoff labels
+
+Two distinct labels are now stated explicitly and applied consistently, superseding any earlier single-label phrasing without rewriting it: **`architect` authors the lettered amendment** of ADR-052; **`security + backend-lead` own the ruling** that triggers it (`ADR-052:132`, Deferred row 2: "Product ruling, then its own lettered amendment"). Trigger: the product/paired-party ruling. ADR-052 itself is **not edited** here, and D1d does not silently override `ADR-052:67` or `ADR-052:73`; no agent sets `accepted`.
+
+### Round-4 enforcement surfaces (by addition)
+
+- **Verified-subject binding** — Core fixture with a fake `BookingReadPort`: matched Provider/`claims.Subject == provider_id` and Consumer/`claims.Subject == consumer_id` mint; the second entitled provider presenting the booked id is refused with unchanged `grpcAuthDenied`; no `sub` on any mismatch. Owner `backend-lead` + `security`.
+- **Closed request and claims** — fixture asserts no new payload field and no new claim; `peer_id` is equal to or server-derived from `claims.Subject`. Owner `security`.
+- **Anchor gate** — the extended ledger (verified-identity anchors at `claims.go:33`, `matrix.go:20-44,273-275` and the four `claims.Subject` mint lines) passes against this file with zero findings; owner `architect`.
