@@ -43,6 +43,7 @@ const TICKET = 'ticket-late-joiner';
 const ALICE_ALIAS = '00000000-0000-4000-8000-000000000001';
 const BOB_ALIAS = '00000000-0000-4000-8000-000000000002';
 const PRODUCER_ALICE = 'producer-alice-video';
+const PRODUCER_ALICE_AUDIO = 'producer-alice-audio';
 const PRODUCER_BOB = 'producer-bob-video';
 
 /**
@@ -85,8 +86,10 @@ function makeTrack(id: string, kind: 'audio' | 'video'): Track {
 
 /** The exact objects the consume seam hands back — identity is asserted. */
 const ALICE_REMOTE_TRACK = makeTrack('alice-remote-video', 'video');
+const ALICE_REMOTE_AUDIO_TRACK = makeTrack('alice-remote-audio', 'audio');
 const BOB_REMOTE_TRACK = makeTrack('bob-remote-video', 'video');
 const ALICE_LOCAL_TRACK = makeTrack('alice-local-video', 'video');
+const ALICE_LOCAL_AUDIO_TRACK = makeTrack('alice-local-audio', 'audio');
 const BOB_LOCAL_TRACK = makeTrack('bob-local-video', 'video');
 
 function fakeStream(track: Track): MediaStream {
@@ -161,7 +164,8 @@ class FakeNativeTransport implements MediaTransportLike {
       );
     });
     const track =
-      producerId === PRODUCER_ALICE ? ALICE_REMOTE_TRACK : BOB_REMOTE_TRACK;
+      remoteTrackByProducer.get(producerId) ??
+      (producerId === PRODUCER_ALICE ? ALICE_REMOTE_TRACK : BOB_REMOTE_TRACK);
     return {
       id: `consumer-${this.owner}-${producerId}`,
       kind: params.kind,
@@ -359,6 +363,10 @@ let logSpy: jest.SpyInstance | null = null;
 let operationLog: string[] = [];
 let nativeConsumeCalls: { owner: Owner; params: NativeConsumeParams }[] = [];
 let malformedConsumeAck = false;
+/** Per-producer remote tracks injected by the reopen fixtures. */
+let remoteTrackByProducer = new Map<string, Track>();
+/** One-shot preview override: Alice's real audio+video preview (AC14 reopen). */
+let previewStreamFactory: (() => MediaStream) | null = null;
 
 function makeWorld(owner: Owner, socket: FakeSocket): CallScreenDeps {
   const connector: SignalingConnector = () => socket;
@@ -403,6 +411,8 @@ beforeEach(() => {
   operationLog = [];
   nativeConsumeCalls = [];
   malformedConsumeAck = false;
+  remoteTrackByProducer = new Map();
+  previewStreamFactory = null;
   const originalLog = console.log.bind(console);
   logSpy = jest
     .spyOn(console, 'log')
@@ -427,8 +437,14 @@ beforeEach(() => {
       enumerateDevices: async () => [
         { kind: 'videoinput', deviceId: 'cam-1', label: 'Cam', groupId: 'g' },
       ],
-      getUserMedia: async () =>
-        fakeStream(localTrackQueue.shift() ?? ALICE_LOCAL_TRACK),
+      getUserMedia: async () => {
+        const override = previewStreamFactory;
+        previewStreamFactory = null;
+        return (
+          override?.() ??
+          fakeStream(localTrackQueue.shift() ?? ALICE_LOCAL_TRACK)
+        );
+      },
     },
   });
   globalThis.fetch = jest.fn(async () => {
@@ -623,6 +639,227 @@ it('malformed consume ack fails closed without a native consume (CONSUME_ACK_REF
     )?.getTracks()[0],
   ).toBeUndefined();
   errorSpy.mockRestore();
+});
+
+it('Alice publishes audio and video under one alias; Bob consumes both and renders a video track (ALICE_AUDIO_VIDEO_BOB_GETS_VIDEO_TRACK)', async () => {
+  // Alice's REAL preview stream carries both media kinds: the one-shot
+  // publish path must emit one tagged produce action per track.
+  previewStreamFactory = () =>
+    ({
+      getTracks: () => [ALICE_LOCAL_AUDIO_TRACK, ALICE_LOCAL_TRACK],
+    }) as unknown as MediaStream;
+  remoteTrackByProducer.set(PRODUCER_ALICE_AUDIO, ALICE_REMOTE_AUDIO_TRACK);
+  remoteTrackByProducer.set(PRODUCER_ALICE, ALICE_REMOTE_TRACK);
+
+  const aliceSocket = new FakeSocket('alice');
+  const bobSocket = new FakeSocket('bob');
+  const alice = render(
+    <CallScreen
+      roomId={ROOM_ID}
+      preview
+      deps={makeWorld('alice', aliceSocket)}
+    />,
+  );
+  fireEvent.click(
+    within(alice.container).getByRole('button', { name: 'Join' }),
+  );
+  await waitFor(() => {
+    expect(
+      within(alice.container).getByText(`router_id: ${ROUTER_ID}`),
+    ).toBeTruthy();
+  });
+  const bob = render(
+    <CallScreen roomId={ROOM_ID} preview deps={makeWorld('bob', bobSocket)} />,
+  );
+  fireEvent.click(within(bob.container).getByRole('button', { name: 'Join' }));
+  await waitFor(() => {
+    expect(
+      within(bob.container).getByText(`router_id: ${ROUTER_ID}`),
+    ).toBeTruthy();
+  });
+  await waitFor(() => {
+    expect(
+      seenLogs.filter((args) => args[0] === 'CALLSCREEN_JOIN_WIRED').length,
+    ).toBe(2);
+  });
+
+  actReceive(bobSocket, 'room:peers', {
+    room_id: ROOM_ID,
+    peers: [{ alias: ALICE_ALIAS }],
+  });
+  // One alias, TWO producers — Signal sorts by (alias, producer_id), not by
+  // kind, so an implementation that skips the second producer goes blank.
+  actReceive(bobSocket, 'room:producers', {
+    room_id: ROOM_ID,
+    producers: [
+      { alias: ALICE_ALIAS, producer_id: PRODUCER_ALICE_AUDIO, kind: 'audio' },
+      { alias: ALICE_ALIAS, producer_id: PRODUCER_ALICE, kind: 'video' },
+    ],
+  });
+
+  // Alice really published both tracks from her preview.
+  await waitFor(() => {
+    const kinds = aliceSocket.actions('produce').map((entry) => entry.kind);
+    expect(kinds).toContain('audio');
+    expect(kinds).toContain('video');
+  });
+  const publishedTracks = aliceSocket
+    .actions('produce')
+    .map(
+      (entry) =>
+        (entry.rtp_parameters as { track?: unknown } | undefined)?.track,
+    );
+  expect(publishedTracks).toContain(ALICE_LOCAL_AUDIO_TRACK);
+  expect(publishedTracks).toContain(ALICE_LOCAL_TRACK);
+
+  // Bob's ONE tile for Alice carries BOTH native tracks, including video.
+  await waitFor(() => {
+    const bobTile = tileStream(bob.container, ALICE_ALIAS);
+    const tracks =
+      (
+        bobTile.srcObject as { getTracks(): Track[] } | undefined
+      )?.getTracks() ?? [];
+    expect(tracks).toContain(ALICE_REMOTE_AUDIO_TRACK);
+    expect(tracks).toContain(ALICE_REMOTE_TRACK);
+  });
+  expect(tileStream(bob.container, ALICE_ALIAS).video).not.toBeNull();
+  expect(
+    bob.container.querySelectorAll(`[data-participant-id="${ALICE_ALIAS}"]`),
+  ).toHaveLength(1);
+
+  process.stdout.write('    ALICE_VIDEO_TRACK_PRESENT=1\n');
+});
+
+it('an audio-only remote peer renders the avatar/off state, not a blank video (AUDIO_ONLY_REMOTE_RENDERS_AVATAR)', async () => {
+  // Bob's own alias must not collide with Alice's carrier alias.
+  uuidCounter = 1;
+  remoteTrackByProducer.set(PRODUCER_ALICE_AUDIO, ALICE_REMOTE_AUDIO_TRACK);
+
+  const bobSocket = new FakeSocket('bob');
+  const bob = render(
+    <CallScreen roomId={ROOM_ID} preview deps={makeWorld('bob', bobSocket)} />,
+  );
+  fireEvent.click(within(bob.container).getByRole('button', { name: 'Join' }));
+  await waitFor(() => {
+    expect(
+      within(bob.container).getByText(`router_id: ${ROUTER_ID}`),
+    ).toBeTruthy();
+  });
+  await waitFor(() => {
+    expect(
+      seenLogs.filter((args) => args[0] === 'CALLSCREEN_JOIN_WIRED').length,
+    ).toBe(1);
+  });
+
+  actReceive(bobSocket, 'room:peers', {
+    room_id: ROOM_ID,
+    peers: [{ alias: ALICE_ALIAS }],
+  });
+  actReceive(bobSocket, 'room:producers', {
+    room_id: ROOM_ID,
+    producers: [
+      { alias: ALICE_ALIAS, producer_id: PRODUCER_ALICE_AUDIO, kind: 'audio' },
+    ],
+  });
+
+  // The audio track IS really consumed, but with no video track the tile
+  // must show the avatar/off state and mount no <video> at all.
+  await waitFor(() => {
+    const tile = bob.container.querySelector(
+      `[data-participant-id="${ALICE_ALIAS}"]`,
+    );
+    expect(tile).not.toBeNull();
+    expect(tile?.querySelector('video')).toBeNull();
+    expect(tile?.querySelector('[role="img"]')).not.toBeNull();
+  });
+  expect(
+    nativeConsumeCalls.some(
+      (call) => call.params.producerId === PRODUCER_ALICE_AUDIO,
+    ),
+  ).toBe(true);
+
+  process.stdout.write('    AUDIO_ONLY_REMOTE_AVATAR=1\n');
+});
+
+it('a later full snapshot adding the missing video producer upgrades the tile in place (SNAPSHOT_UPGRADE_ADDS_MISSING_VIDEO_TRACK)', async () => {
+  uuidCounter = 1;
+  remoteTrackByProducer.set(PRODUCER_ALICE_AUDIO, ALICE_REMOTE_AUDIO_TRACK);
+  remoteTrackByProducer.set(PRODUCER_ALICE, ALICE_REMOTE_TRACK);
+
+  const bobSocket = new FakeSocket('bob');
+  const bob = render(
+    <CallScreen roomId={ROOM_ID} preview deps={makeWorld('bob', bobSocket)} />,
+  );
+  fireEvent.click(within(bob.container).getByRole('button', { name: 'Join' }));
+  await waitFor(() => {
+    expect(
+      within(bob.container).getByText(`router_id: ${ROUTER_ID}`),
+    ).toBeTruthy();
+  });
+  await waitFor(() => {
+    expect(
+      seenLogs.filter((args) => args[0] === 'CALLSCREEN_JOIN_WIRED').length,
+    ).toBe(1);
+  });
+
+  actReceive(bobSocket, 'room:peers', {
+    room_id: ROOM_ID,
+    peers: [{ alias: ALICE_ALIAS }],
+  });
+  // First snapshot: audio only — the tile starts on the avatar/off state.
+  actReceive(bobSocket, 'room:producers', {
+    room_id: ROOM_ID,
+    producers: [
+      { alias: ALICE_ALIAS, producer_id: PRODUCER_ALICE_AUDIO, kind: 'audio' },
+    ],
+  });
+  await waitFor(() => {
+    const tile = bob.container.querySelector(
+      `[data-participant-id="${ALICE_ALIAS}"]`,
+    );
+    expect(tile).not.toBeNull();
+    expect(tile?.querySelector('video')).toBeNull();
+  });
+  const originalTile = bob.container.querySelector(
+    `[data-participant-id="${ALICE_ALIAS}"]`,
+  );
+
+  // A LATER FULL snapshot adds that alias's video producer. The old code
+  // skipped it because the alias was already in remoteStreams.
+  actReceive(bobSocket, 'room:producers', {
+    room_id: ROOM_ID,
+    producers: [
+      { alias: ALICE_ALIAS, producer_id: PRODUCER_ALICE_AUDIO, kind: 'audio' },
+      { alias: ALICE_ALIAS, producer_id: PRODUCER_ALICE, kind: 'video' },
+    ],
+  });
+  await waitFor(() => {
+    const tile = bob.container.querySelector(
+      `[data-participant-id="${ALICE_ALIAS}"]`,
+    );
+    expect(tile?.querySelector('video')).not.toBeNull();
+    const tracks =
+      (
+        tile?.querySelector('video') as
+          | (HTMLVideoElement & {
+              srcObject: { getTracks(): Track[] };
+            })
+          | null
+      )?.srcObject?.getTracks() ?? [];
+    expect(tracks).toContain(ALICE_REMOTE_AUDIO_TRACK);
+    expect(tracks).toContain(ALICE_REMOTE_TRACK);
+  });
+
+  // No stuck alias: the SAME tile node carried the upgrade, and no duplicate
+  // tile was created for the peer.
+  expect(
+    bob.container.querySelector(`[data-participant-id="${ALICE_ALIAS}"]`),
+  ).toBe(originalTile);
+  expect(
+    bob.container.querySelectorAll(`[data-participant-id="${ALICE_ALIAS}"]`),
+  ).toHaveLength(1);
+
+  process.stdout.write('    SNAPSHOT_UPGRADE=1\n');
 });
 
 /** Synchronous server push to a fake socket (no timer, no venue). */

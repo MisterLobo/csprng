@@ -1151,8 +1151,39 @@ export function CallScreen({
           kind: 'audio' | 'video';
         };
         const remoteStreams = new Map<string, MediaStream>();
+        // TKT-207ai reopen: one `room:producers` snapshot can carry BOTH audio
+        // and video under a single alias. Keep every producer's stream so the
+        // alias's tile carries one merged stream and a later snapshot can add
+        // or drop tracks without an alias-skip leaving the tile audio-only.
+        const remoteProducerStreams = new Map<
+          string,
+          Map<string, MediaStream>
+        >();
         let pendingProducers: ProducerEntry[] = [];
         let carrierApplying = false;
+
+        // Merge every attached producer track into ONE stream. A real browser
+        // needs a MediaStream for <video>.srcObject; the hermetic fixture has
+        // no constructor, so a getTracks-only view keeps the attached track
+        // set observable without fabricating media.
+        const mergeRemoteStream = (streams: MediaStream[]): MediaStream => {
+          const tracks = streams.flatMap(
+            (stream) => stream.getTracks?.() ?? [],
+          );
+          if (typeof MediaStream === 'function') {
+            return new MediaStream([...tracks]);
+          }
+          return { getTracks: () => tracks } as unknown as MediaStream;
+        };
+        const stopStreamTracks = (stream: MediaStream): void => {
+          for (const track of stream.getTracks?.() ?? []) {
+            try {
+              track.stop();
+            } catch {
+              // A dropped producer must never break the surviving tiles.
+            }
+          }
+        };
 
         const applyProducerCarrier = async (): Promise<void> => {
           // Serialize overlapping room:peers / room:producers events. A single
@@ -1170,39 +1201,77 @@ export function CallScreen({
                 // Idempotent by construction: the post-ack publish above and
                 // every carrier event share the same one-shot helper.
                 await publishLocalTracksOnce();
+                // The event is a FULL snapshot. Group accepted producers by
+                // alias so ONE tile carries all of that peer's tracks.
+                const desiredByAlias = new Map<string, ProducerEntry[]>();
                 for (const producer of batch) {
                   if (
                     producer.alias === alias ||
-                    !peerAliases.has(producer.alias) ||
-                    remoteStreams.has(producer.alias)
+                    !peerAliases.has(producer.alias)
                   ) {
                     continue;
                   }
-                  // TEMPORARY diagnostic: only opaque media handles are
-                  // printed; the returned MediaStream/track is never logged.
-                  attempted = producer;
-                  if (RTC_DEBUG) {
-                    console.debug(
-                      '[rtc-diag] stage=consume',
+                  const entries = desiredByAlias.get(producer.alias) ?? [];
+                  entries.push(producer);
+                  desiredByAlias.set(producer.alias, entries);
+                }
+                for (const [remoteAlias, producers] of desiredByAlias) {
+                  const held =
+                    remoteProducerStreams.get(remoteAlias) ??
+                    new Map<string, MediaStream>();
+                  for (const producer of producers) {
+                    if (held.has(producer.producer_id)) continue;
+                    // TEMPORARY diagnostic: only opaque media handles are
+                    // printed; the returned MediaStream/track is never logged.
+                    attempted = producer;
+                    if (RTC_DEBUG) {
+                      console.debug(
+                        '[rtc-diag] stage=consume',
+                        producer.producer_id,
+                        producer.kind,
+                        producer.alias,
+                      );
+                    }
+                    const stream = await media.attachRemote(
                       producer.producer_id,
                       producer.kind,
-                      producer.alias,
                     );
+                    if (RTC_DEBUG) {
+                      console.debug(
+                        '[rtc-diag] stage=track',
+                        producer.producer_id,
+                        typeof stream?.getTracks === 'function' &&
+                          stream.getTracks().length > 0,
+                      );
+                    }
+                    held.set(producer.producer_id, stream);
+                    attempted = null;
                   }
-                  const stream = await media.attachRemote(
-                    producer.producer_id,
-                    producer.kind,
+                  // A full snapshot may drop a producer: stop its track and
+                  // rebuild the alias stream from what is still advertised.
+                  const desiredIds = new Set(
+                    producers.map((producer) => producer.producer_id),
                   );
-                  if (RTC_DEBUG) {
-                    console.debug(
-                      '[rtc-diag] stage=track',
-                      producer.producer_id,
-                      typeof stream?.getTracks === 'function' &&
-                        stream.getTracks().length > 0,
-                    );
+                  for (const [producerId, stream] of held) {
+                    if (!desiredIds.has(producerId)) {
+                      stopStreamTracks(stream);
+                      held.delete(producerId);
+                    }
                   }
-                  remoteStreams.set(producer.alias, stream);
-                  attempted = null;
+                  remoteProducerStreams.set(remoteAlias, held);
+                  remoteStreams.set(
+                    remoteAlias,
+                    mergeRemoteStream([...held.values()]),
+                  );
+                }
+                // An alias absent from the full snapshot loses its stream.
+                for (const [remoteAlias] of remoteStreams) {
+                  if (desiredByAlias.has(remoteAlias)) continue;
+                  const dropped =
+                    remoteProducerStreams.get(remoteAlias)?.values() ?? [];
+                  for (const stream of dropped) stopStreamTracks(stream);
+                  remoteProducerStreams.delete(remoteAlias);
+                  remoteStreams.delete(remoteAlias);
                 }
                 setRemoteParticipants((prev) => {
                   const byId = new Map(
@@ -1801,6 +1870,14 @@ export function CallScreen({
     return !tracks.some((track) => track.kind === 'audio' && track.enabled);
   };
 
+  /* TKT-207ai reopen: no video track means the peer published no camera.
+   * Deriving `videoOff` from the attached tracks keeps an audio-only remote
+   * peer on the avatar/off tile instead of painting a blank <video>. */
+  const remoteVideoOff = (stream: MediaStream | null | undefined): boolean => {
+    const tracks = stream?.getTracks?.() ?? [];
+    return !tracks.some((track) => track.kind === 'video');
+  };
+
   /*
    * ONE rule, two sources: the injected mock world IS the participant list
    * when it is present; otherwise the LIVE list is the local participant
@@ -1819,6 +1896,7 @@ export function CallScreen({
           ...remoteParticipants.map((participant) => ({
             ...participant,
             muted: remoteMuted(participant.stream),
+            videoOff: remoteVideoOff(participant.stream),
           })),
         ];
 
@@ -2000,6 +2078,7 @@ export function CallScreen({
                   name={realRemote.name}
                   variant="remote"
                   stream={realRemote.stream}
+                  videoOff={remoteVideoOff(realRemote.stream)}
                   muted={remoteMuted(realRemote.stream)}
                   speaking
                 />
