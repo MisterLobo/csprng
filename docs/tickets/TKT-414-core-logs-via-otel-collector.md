@@ -20,7 +20,7 @@ Core's server log records reach the **single OTEL endpoint on `localhost:4317`**
 - **R1 — ADR gate.** [ADR-006a](../../docs/adr/ADR-006a-otel-collector-at-4317.md) must reach `accepted` before either child is dispatched; it supersedes ADR-006's zero-translation pin by reference only. Supersedes: none.
 - **R2 — Two scoped children.** `TKT-414a` owns Core's OTLP log exporter; `TKT-414b` owns the Collector Deployment/config and Tilt wiring. This parent lands no code. Supersedes: none.
 - **R3 — One endpoint.** Core keeps `OTEL_EXPORTER_OTLP_ENDPOINT=localhost:4317` in native dev; the Tilt host port-forward retargets from Tempo to Collector. Fullstack Core uses the in-cluster Collector service. Supersedes: none.
-- **R4 — Redaction inherited.** TKT-401 R3's allowlist and TKT-409's DEBUG-only decoded claims are unchanged; only Info-and-above records are exported, and no claim/token/PII attribute crosses OTLP. Supersedes: none.
+- **R4 — Redaction inherited.** TKT-401 R3 is a **denylist** (`TKT-401:22`); TKT-409's DEBUG-only decoded claims are unchanged. Only the closed attribute set pinned in TKT-414a is exported, Info-and-above, with no claim/token/PII attribute crossing OTLP. Supersedes: none.
 - **R5 — No cluster shipper.** No Alloy/Promtail/Fluent Bit DaemonSet; no deployed-cluster manifests; no new PVC, credential or host port other than reusing 4317. Supersedes: none.
 - **R6 — Live proof by user.** Agents run hermetic/grep/render bars; the user runs the Grafana dashboard smoke check. Supersedes: none.
 
@@ -62,7 +62,7 @@ Parent closes only when both children close.
 
 ## Acceptance criteria
 
-- [ ] **AC1 — ADR accepted before dispatch. (R1)** Pass bar: `grep -Fq 'Status: accepted' docs/adr/ADR-006a-otel-collector-at-4317.md && echo OK` → exit `0`, output `OK`.
+- [ ] **AC1 — ADR accepted before dispatch. (R1)** Pass bar: `grep -Eq '^- \*\*Status:\*\* accepted' docs/adr/ADR-006a-otel-collector-at-4317.md && echo OK` → exit `0`, output `OK`.
 - [ ] **AC2 — Both children closed. (R2)** Pass bar: `grep -Fq 'Status: done' docs/tickets/TKT-414a-core-otlp-log-exporter.md && grep -Fq 'Status: done' docs/tickets/TKT-414b-otel-collector-tilt-wiring.md && echo OK` → exit `0`, output `OK`.
 - [ ] **AC3 — No cluster shipper / native file log intact. (R3/R5)** Pass bar: `! grep -Rqs 'kind: DaemonSet' infrastructure/kustomize/infra/observability && grep -Fq 'core-debug.log' apps/core/scripts/dev.sh && echo OK` → exit `0`, output `OK`.
 - [ ] **AC4 — Doc integrity. (R4)** Pass bar: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION=0`.
