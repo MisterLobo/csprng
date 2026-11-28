@@ -196,7 +196,7 @@ Round-2 ACCEPT verdicts. Each row carries the grade that reviewer set for THAT c
 | 2026-11-28 | `frontend-lead` | ACCEPT — frontend half, grade A | DESIGN ×0, REACH ×0, MECHANIC ×0 — round-1 frontend ledger discharged in full; five items re-verified at 5c06e95, no new findings. |
 | 2026-11-28 | architect | Re-open for user-directed trigger decision | DESIGN ×1 — D9 added; re-review pending |
 
-Append one row per review round. `Status: reviewed` requires an ACCEPT row here. The verdict cell carries the grade and the half; the disposition cell begins with the round's class token (`DESIGN` / `REACH` / `EXPRESS` / `PROPAGATE` / `MECHANIC` / `STALE`). Two rounds have run; all three reviewers returned ACCEPT in round 2 and the 10-round cap is not approached. The 10-round class-ledger section is intentionally omitted.
+Append one row per review round. `Status: reviewed` requires an ACCEPT row here. The verdict cell carries the grade and the half; the disposition cell begins with the round's class token (`DESIGN` / `REACH` / `EXPRESS` / `PROPAGATE` / `MECHANIC` / `STALE`). Two rounds concluded with three ACCEPT verdicts; round 3 is pending re-review and the 10-round cap is not approached. The 10-round class-ledger section is intentionally omitted.
 
 ## Decision log (append-only)
 
