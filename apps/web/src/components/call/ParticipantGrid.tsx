@@ -83,11 +83,25 @@ export default function ParticipantGrid({
   // fixed-width tiles.
   const single = participants.length === 1;
 
+  // Mobile-only split (TKT-207al): the three layout selectors below are
+  // mutually exclusive. The `.grid` base class stays on every non-single
+  // container so the desktop rule (which lives outside the media query)
+  // keeps applying at wide viewports.
+  const mobileLayout =
+    participants.length === 2
+      ? styles.gridTwo
+      : participants.length >= 3
+        ? styles.gridMany
+        : undefined;
+  const gridClassName = single
+    ? styles.gridSingle
+    : [styles.grid, mobileLayout].filter(Boolean).join(' ');
+
   return (
     <ul
       aria-label="Participants"
       data-participant-count={participants.length}
-      className={single ? styles.gridSingle : styles.grid}
+      className={gridClassName}
     >
       {participants.map((participant, index) => {
         // Locality is decided by the ID, and by nothing else.

@@ -46,14 +46,23 @@
 }
 
 @media (max-width: 768px) {
-  .grid,
-  .gridSingle {
-    flex-direction: column;
-    flex-wrap: nowrap;
+  /* Mobile stays a wrapping row — no stacking (TKT-207al). */
+  .gridSingle .tile {
+    width: 100%;
   }
 
-  .side {
-    flex: 0 0 auto;
-    width: 100%;
+  .gridTwo .tile {
+    flex: 1 1 50%;
+    width: 50%;
+    max-width: 50%;
+  }
+
+  .gridMany {
+    flex-wrap: wrap;
+  }
+
+  .gridMany .tile {
+    flex: 1 1 33.333%;
+    min-width: 0;
   }
 }
