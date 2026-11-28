@@ -24,6 +24,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
+use mediasoup::prelude::ProducerId;
 use serde::{Deserialize, Serialize};
 
 use crate::rtc::authorize::{ProducerKind, ProducerRegistry};
@@ -202,6 +203,25 @@ pub async fn on_removal(
     let payload = build_producer_snapshot(tenant_id, room_id, producers, aliases);
     discovery.emit_producer_snapshot(&room, &payload).await;
     Ok(())
+}
+
+/// Removal emit with a removal-driven gate. The async disposal callers use
+/// this instead of gating on the room lifecycle result: a refused leave
+/// (`PeerNotInRoom`) still forgets stale producers, and those survivors need
+/// the same clearing snapshot. Returns whether an emit actually happened.
+pub async fn on_removal_if_any(
+    removed: &[ProducerId],
+    tenant_id: &str,
+    room_id: &str,
+    producers: &ProducerRegistry,
+    aliases: &PeerAliasRegistry,
+    discovery: &dyn ProducerDiscoveryPort,
+) -> Result<bool, ProducerDiscoveryError> {
+    if removed.is_empty() {
+        return Ok(false);
+    }
+    on_removal(tenant_id, room_id, producers, aliases, discovery).await?;
+    Ok(true)
 }
 
 /// No-infra recorder: captures room names and emitted snapshots so hermetic

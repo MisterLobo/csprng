@@ -845,7 +845,7 @@ async fn connect_handler(socket: SocketRef) {
                 .ok();
                 return;
             };
-            let response = handle_leave(
+            let (response, disposal) = handle_leave_with_disposal(
                 &state,
                 &identity.tenant_id,
                 &identity.room_id,
@@ -869,23 +869,18 @@ async fn connect_handler(socket: SocketRef) {
                     debug_cause("ws_leave", &e, startup_debug_enabled());
                     tracing::warn!("room:peers leave discovery refused: {e}");
                 }
-                // TKT-207aj: the departing peer's producers are forgotten by
-                // `dispose_peer` inside `handle_leave`; emit the clearing
-                // snapshot (the empty tombstone when it was the last one).
-                let producer_discovery = SocketProducerDiscovery::new(socket.clone());
-                if let Err(e) = crate::rtc::producer_discovery::on_removal(
-                    &identity.tenant_id,
-                    &identity.room_id,
-                    &state.producers,
-                    &state.peer_transports.aliases,
-                    &producer_discovery,
-                )
-                .await
-                {
-                    debug_cause("producers_leave_discovery", &e, startup_debug_enabled());
-                    tracing::warn!("room:producers leave emit refused");
-                }
             }
+            // TKT-207aj: the clearing snapshot is gated on producers actually
+            // removed, not on the room result — a refused leave can still drop
+            // stale entries, and the survivors must see the empty tombstone.
+            emit_producer_removal(
+                &state,
+                &socket,
+                &identity.tenant_id,
+                &identity.room_id,
+                &disposal.producers_removed,
+            )
+            .await;
             ack.send(&response).ok();
         },
     );
@@ -941,27 +936,17 @@ async fn connect_handler(socket: SocketRef) {
                     debug_cause("ws_disconnect", &e, startup_debug_enabled());
                     tracing::warn!("room:peers disconnect discovery refused: {e}");
                 }
-                if disposal.room.is_ok() {
-                    // The async counterpart of the sync `forget_by_owner` in
-                    // `dispose_peer`: survivors get the clearing snapshot.
-                    let producer_discovery = SocketProducerDiscovery::new(socket.clone());
-                    if let Err(e) = crate::rtc::producer_discovery::on_removal(
-                        &identity.tenant_id,
-                        &identity.room_id,
-                        &state.producers,
-                        &state.peer_transports.aliases,
-                        &producer_discovery,
-                    )
-                    .await
-                    {
-                        debug_cause(
-                            "producers_disconnect_discovery",
-                            &e,
-                            startup_debug_enabled(),
-                        );
-                        tracing::warn!("room:producers disconnect emit refused");
-                    }
-                }
+                // The async counterpart of the sync `forget_by_owner` in
+                // `dispose_peer`: survivors get the clearing snapshot whenever
+                // producers were actually removed, even on a refused leave.
+                emit_producer_removal(
+                    &state,
+                    &socket,
+                    &identity.tenant_id,
+                    &identity.room_id,
+                    &disposal.producers_removed,
+                )
+                .await;
             }
         },
     );
@@ -1357,6 +1342,10 @@ pub struct PeerDisposal {
     /// with `remaining` peers, or the leave was refused because this peer
     /// never joined ([`RoomLifecycleError::PeerNotInRoom`]).
     pub room: Result<LeaveResult, RoomLifecycleError>,
+    /// Producer ids actually removed from the registry by this disposal.
+    /// Cleanup is unconditional, so a refused leave can still carry ids; the
+    /// async callers emit the clearing snapshot whenever this is non-empty.
+    pub producers_removed: Vec<ProducerId>,
 }
 
 /// Dispose a departing peer: close its tracked transports and release it
@@ -1383,12 +1372,13 @@ pub fn dispose_peer(
     }
 
     let room = state.room_lifecycle.leave(tenant_id, room_id, peer_id);
-    if room.is_ok() {
-        // TKT-207aj: a successful removal drops this peer's producers in the
-        // sync disposal path; the async callers emit the clearing snapshot
-        // after this function returns, gated on `PeerDisposal.room.is_ok()`.
-        state.producers.forget_by_owner(tenant_id, room_id, peer_id);
-    }
+    // TKT-207aj: producer cleanup is unconditional. A refused leave
+    // (`PeerNotInRoom`) still closes the peer's transports above, so any
+    // registry entry that survived must be dropped here too; otherwise its
+    // worker producer is gone while the id stays advertised and every consume
+    // fails. The removed ids travel in `PeerDisposal` so the async callers can
+    // emit the clearing snapshot even when the room mutation was refused.
+    let producers_removed = state.producers.forget_by_owner(tenant_id, room_id, peer_id);
     if matches!(room, Ok(LeaveResult::RoomDestroyed)) {
         state.turn_revoker.tombstone(tenant_id, room_id);
     }
@@ -1396,6 +1386,39 @@ pub fn dispose_peer(
     PeerDisposal {
         transports_disposed,
         room,
+        producers_removed,
+    }
+}
+
+/// Emit the authoritative clearing snapshot after a disposal that actually
+/// removed producers. Gated on the removal set, not the room result: a refused
+/// leave still forgets stale entries, so the survivors need the tombstone
+/// even when `PeerDisposal.room` is `Err(PeerNotInRoom)`. Refusals are logged
+/// as a class token only — no snapshot, producer id, peer id or tenant value.
+async fn emit_producer_removal(
+    state: &SignalingState,
+    socket: &SocketRef,
+    tenant_id: &str,
+    room_id: &str,
+    removed: &[ProducerId],
+) {
+    let discovery = SocketProducerDiscovery::new(socket.clone());
+    match crate::rtc::producer_discovery::on_removal_if_any(
+        removed,
+        tenant_id,
+        room_id,
+        &state.producers,
+        &state.peer_transports.aliases,
+        &discovery,
+    )
+    .await
+    {
+        Ok(true) => live_session_stage("LIVE_SESSION_PRODUCERS_EMIT_OK", startup_debug_enabled()),
+        Ok(false) => {}
+        Err(e) => {
+            debug_cause("producers_removal_discovery", &e, startup_debug_enabled());
+            tracing::warn!("room:producers removal emit refused");
+        }
     }
 }
 
@@ -1443,16 +1466,29 @@ pub async fn handle_leave(
     room_id: &str,
     peer_id: &str,
 ) -> ServerMessage {
-    let debug_enabled = startup_debug_enabled();
-    let PeerDisposal {
-        transports_disposed,
-        room,
-    } = dispose_peer(state, tenant_id, room_id, peer_id);
+    handle_leave_with_disposal(state, tenant_id, room_id, peer_id)
+        .await
+        .0
+}
 
-    if room.is_ok() {
+/// The socket-path variant: the ack plus the disposal that produced it, so
+/// the caller can gate the `room:producers` tombstone on producers actually
+/// removed even when the room mutation was refused. The ack and presence
+/// behavior are identical to [`handle_leave`].
+pub async fn handle_leave_with_disposal(
+    state: &SignalingState,
+    tenant_id: &str,
+    room_id: &str,
+    peer_id: &str,
+) -> (ServerMessage, PeerDisposal) {
+    let debug_enabled = startup_debug_enabled();
+    let disposal = dispose_peer(state, tenant_id, room_id, peer_id);
+    let transports_disposed = disposal.transports_disposed;
+
+    if disposal.room.is_ok() {
         live_session_stage("LIVE_SESSION_LEAVE_OK", debug_enabled);
     }
-    let response = match &room {
+    let response = match &disposal.room {
         Ok(LeaveResult::RoomDestroyed) => ServerMessage::Leave {
             revoked: true,
             remaining: 0,
@@ -1475,9 +1511,12 @@ pub async fn handle_leave(
             live_session_stage("WS_EVENT_LEAVE_FAILED", debug_enabled);
             debug_cause("leave_disposal", &RedactedRoomError(e), debug_enabled);
             debug_cause("ws_leave", &RedactedRoomError(e), debug_enabled);
-            return ServerMessage::Error {
-                error: e.to_string(),
-            };
+            return (
+                ServerMessage::Error {
+                    error: e.to_string(),
+                },
+                disposal,
+            );
         }
     };
 
@@ -1498,7 +1537,7 @@ pub async fn handle_leave(
     } else {
         live_session_stage("LIVE_SESSION_PRESENCE_PUBLISH_OK", debug_enabled);
     }
-    response
+    (response, disposal)
 }
 
 /// Create the signaling state from the config.

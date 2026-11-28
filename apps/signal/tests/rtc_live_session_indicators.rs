@@ -345,6 +345,7 @@ fn live_disposal_indicators_are_emitted() {
                 let disposal = PeerDisposal {
                     transports_disposed: 0,
                     room: Ok(LeaveResult::RoomDestroyed),
+                    producers_removed: Vec::new(),
                 };
                 publish_disconnect_presence(&state, &disposal, TENANT, BOOKING, PEER).await;
             });

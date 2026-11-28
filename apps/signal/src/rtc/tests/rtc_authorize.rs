@@ -410,6 +410,73 @@ async fn a_consume_on_another_rooms_transport_is_refused() {
     println!("unauthorized=true consume_rejected transport_scope err={refusal}");
 }
 
+/// A registry record whose worker producer is gone is refused as a typed
+/// stale producer and pruned, before `consume` is called. `release_handle`
+/// models the desync without any venue: the authorization record survives,
+/// the mediasoup handle does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stale_producer_is_refused_and_pruned() {
+    let sfu = Sfu::new(support::loopback_config(1));
+    let producers = ProducerRegistry::new();
+    sfu.create_room("tenant-1", "room-alpha")
+        .await
+        .expect("room is created");
+    let transport = sfu
+        .create_transport("tenant-1", "room-alpha")
+        .await
+        .expect("transport is created");
+
+    let authorizer = Authorizer::new(sfu.rooms(), sfu.transports(), &producers);
+    let publish = authorizer
+        .authorize_publish(
+            "tenant-1",
+            "room-alpha",
+            &transport.transport_id(),
+            audio_producer_options(),
+        )
+        .await
+        .expect("publish is authorized");
+    let producer_id = publish.producer.id();
+    assert!(producers.is_live_on_router(&producer_id));
+
+    // The desync: the registry still says "authorized", the Router no longer
+    // holds a live producer for this id.
+    assert!(producers.release_handle(&producer_id));
+    assert!(!producers.is_live_on_router(&producer_id));
+
+    let refusal = authorizer
+        .authorize_consume(
+            "tenant-1",
+            "room-alpha",
+            &transport.transport_id(),
+            &producer_id,
+            audio_consumer_capabilities(),
+        )
+        .await
+        .expect_err("a stale producer must be refused");
+
+    match &refusal {
+        AuthorizationError::StaleProducer {
+            room_id,
+            producer_id: named,
+        } => {
+            assert_eq!(room_id.as_str(), "room-alpha");
+            assert_eq!(*named, producer_id);
+        }
+        other => panic!("expected StaleProducer, got {other:?}"),
+    }
+    let rendered = refusal.to_string();
+    assert!(
+        rendered.contains("stale_producer"),
+        "the class token distinguishes this refusal for the web error path: {rendered}"
+    );
+    assert!(
+        producers.tenant_room_of(&producer_id).is_none(),
+        "the stale registry entry was pruned"
+    );
+    println!("STALE_PRODUCER_REFUSED_AND_PRUNED=1");
+}
+
 /// Removing a room from the map revokes its producers: a consume that was
 /// authorized before the removal is refused after it.
 #[tokio::test(flavor = "multi_thread")]

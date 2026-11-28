@@ -14,6 +14,9 @@
 
 use std::sync::Arc;
 
+use mediasoup::prelude::ProducerId;
+use signal::rtc::authorize::ProducerKind;
+use signal::rtc::producer_discovery::{InMemoryProducerDiscovery, on_produce, on_removal_if_any};
 use signal::rtc::signaling::endpoint::{
     ServerMessage, create_signaling_state, dispose_peer, handle_join, handle_leave,
     publish_disconnect_presence,
@@ -105,6 +108,72 @@ async fn refused_disposal_publishes_no_presence() {
     );
 
     println!("DISCONNECT_PRESENCE_PUBLISH_COUNT=0");
+}
+
+// TKT-207aj — a refused leave still forgets the owner's producers and the
+// async clearing emit fires. The peer never joined, so `room_lifecycle.leave`
+// returns `Err(PeerNotInRoom)`; cleanup and the tombstone are unconditional.
+#[tokio::test(flavor = "multi_thread")]
+async fn refused_leave_still_forgets_producers_and_emits_tombstone() {
+    let state = create_signaling_state(test_config());
+    let producer_id: ProducerId = "00000000-0000-4000-8000-000000000099"
+        .parse()
+        .expect("well-formed producer id");
+    state.producers.record(
+        producer_id,
+        TENANT,
+        signal::rtc::room_map::RoomId::new(ROOM),
+        Some(PEER),
+        ProducerKind::Video,
+    );
+    state
+        .peer_transports
+        .aliases
+        .insert(TENANT, ROOM, PEER, "opaque-alias");
+
+    let port = InMemoryProducerDiscovery::new();
+    on_produce(
+        TENANT,
+        ROOM,
+        &state.producers,
+        &state.peer_transports.aliases,
+        &port,
+    )
+    .await
+    .expect("produce snapshot");
+    assert_eq!(port.last_payload().expect("snapshot").producers.len(), 1);
+
+    let disposal = dispose_peer(&state, TENANT, ROOM, PEER);
+    assert!(
+        disposal.room.is_err(),
+        "a never-joined peer's leave is refused"
+    );
+    assert_eq!(
+        disposal.producers_removed,
+        vec![producer_id],
+        "the refused disposal still records the removed id"
+    );
+    assert!(
+        state.producers.tenant_room_of(&producer_id).is_none(),
+        "the stale registry entry is gone"
+    );
+
+    let emitted = on_removal_if_any(
+        &disposal.producers_removed,
+        TENANT,
+        ROOM,
+        &state.producers,
+        &state.peer_transports.aliases,
+        &port,
+    )
+    .await
+    .expect("removal emit");
+    assert!(emitted, "a non-empty removal set fires the emit");
+    assert!(
+        port.last_payload().expect("tombstone").producers.is_empty(),
+        "the last producer's removal carries the empty tombstone"
+    );
+    println!("REFUSED_LEAVE_PRODUCERS_FORGOTTEN=1");
 }
 
 // AC3 — the disconnect carrier is the closed four-field shape with the

@@ -37,8 +37,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use mediasoup::prelude::{
-    Consumer, ConsumerOptions, MediaKind, Producer, ProducerId, ProducerOptions, RtpCapabilities,
-    TransportId,
+    ConsumeError, Consumer, ConsumerOptions, MediaKind, Producer, ProducerId, ProducerOptions,
+    RtpCapabilities, TransportId,
 };
 use mediasoup::router::RouterId;
 use mediasoup::transport::Transport;
@@ -46,7 +46,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::rtc::lock;
 use crate::rtc::room_map::{RoomId, RoomRoute, RouterLookupError};
-use crate::rtc::signaling::debug_cause::startup_debug_enabled;
+use crate::rtc::signaling::debug_cause::{debug_cause, startup_debug_enabled};
 use crate::rtc::transport::{TransportError, WebRtcTransportHandle};
 use crate::rtc::{RoomRouterMap, TransportRegistry};
 
@@ -66,6 +66,16 @@ pub enum AuthorizationError {
         /// producer, when one did.
         producer_room: Option<(String, String)>,
         /// The producer the request named.
+        producer_id: ProducerId,
+    },
+    /// The producer was authorized in this room but is no longer on its
+    /// mediasoup Router: the registry record is stale and has been pruned.
+    /// Distinct from [`Self::CrossRoom`] (never authorized here) and from
+    /// [`Self::ConsumeRefused`] (authorized and present, but not negotiable).
+    StaleProducer {
+        /// The room the consume was attempted in.
+        room_id: RoomId,
+        /// The stale producer that was pruned.
         producer_id: ProducerId,
     },
     /// The publish was refused by mediasoup (bad RTP parameters, codec not
@@ -106,6 +116,18 @@ impl std::fmt::Display for AuthorizationError {
                     f,
                     "cross_room consume_rejected: producer \"{producer_id}\" {owner}, \
                      not in room \"{room_id}\""
+                )
+            }
+            AuthorizationError::StaleProducer {
+                room_id,
+                producer_id,
+            } => {
+                // Stable class token so the web error path can distinguish a
+                // stale producer from a cross-room or codec refusal without
+                // parsing the opaque ids. Only opaque ids are rendered.
+                write!(
+                    f,
+                    "stale_producer consume_rejected: producer \"{producer_id}\" is no longer on the router in room \"{room_id}\""
                 )
             }
             AuthorizationError::PublishRefused { room_id, reason } => {
@@ -193,14 +215,23 @@ impl From<MediaKind> for ProducerKind {
 }
 
 /// What the server knows about one authorized producer: the tenant/room that
-/// authorized it, the validated socket that published it (when there is one)
-/// and the server-retained track kind. No client payload contributes a field.
+/// authorized it, the validated socket that published it (when there is one),
+/// the server-retained track kind, and the strong mediasoup `Producer` handle
+/// that keeps the worker-side producer alive. No client payload contributes a
+/// field.
+///
+/// The handle is not incidental. mediasoup 0.33.1 closes a worker producer when
+/// its last strong `Producer` is dropped (`mediasoup-0.33.1/src/router/
+/// producer.rs:642-650`); without a retained copy the Produce handler drops the
+/// only handle at the end of its match arm and every id in this registry is
+/// stale. Holding it here ties the producer's lifetime to its authorization.
 #[derive(Debug, Clone)]
 struct ProducerRecord {
     tenant_id: String,
     room_id: String,
     owner_peer_id: Option<String>,
     kind: ProducerKind,
+    handle: Option<Producer>,
 }
 
 /// Producers this runtime authorized, and the room that authorized each.
@@ -286,8 +317,51 @@ impl ProducerRegistry {
                 room_id: room_id.as_str().to_string(),
                 owner_peer_id: owner_peer_id.map(str::to_owned),
                 kind,
+                handle: None,
             },
         );
+    }
+
+    /// Retain the mediasoup `Producer` created by an authorized publish, so the
+    /// worker-side producer lives exactly as long as its registry record.
+    /// Dropping the record (via [`Self::forget`] / [`Self::forget_by_owner`])
+    /// drops this handle and closes the producer.
+    pub fn retain(&self, producer_id: ProducerId, producer: Producer) -> bool {
+        let mut inner = lock(&self.inner);
+        let Some(record) = inner.get_mut(&producer_id) else {
+            return false;
+        };
+        record.handle = Some(producer);
+        true
+    }
+
+    /// Whether the mediasoup Router still holds this producer.
+    ///
+    /// mediasoup 0.33.1 keeps `Router::has_producer` / `Router::get_producer`
+    /// private (`src/router.rs:1708-1713`) and its public `can_consume` probe
+    /// conflates an absent producer with a codec mismatch, so the exact
+    /// answer comes from the strong `Producer` handle the Router tracks: once
+    /// the worker closes it, `Producer::closed()` is true. A metadata-only
+    /// record (no retained handle) is not live — it is either a fixture record
+    /// or a desynced entry, and the typed `ConsumeError::ProducerNotFound`
+    /// fallback below agrees.
+    #[must_use]
+    pub fn is_live_on_router(&self, producer_id: &ProducerId) -> bool {
+        lock(&self.inner)
+            .get(producer_id)
+            .and_then(|record| record.handle.as_ref())
+            .is_some_and(|producer| !producer.closed())
+    }
+
+    /// Release only the retained worker handle, leaving the authorization
+    /// record intact. This is the shape of the registry/Router desync the
+    /// stale gate defends against; production never calls it, fixtures do.
+    pub fn release_handle(&self, producer_id: &ProducerId) -> bool {
+        let mut inner = lock(&self.inner);
+        let Some(record) = inner.get_mut(producer_id) else {
+            return false;
+        };
+        record.handle.take().is_some()
     }
 
     /// Drop a producer from the registry.
@@ -465,6 +539,10 @@ impl<'a> Authorizer<'a> {
             owner_peer_id,
             kind,
         );
+        // mediasoup closes a producer when its last strong handle is dropped.
+        // Keep one here so the id above stays on the Router until the registry
+        // record is forgotten; the grant may be dropped by its caller.
+        self.producers.retain(producer_id, producer.clone());
 
         Ok(PublishGrant {
             room_id: route.room_id().clone(),
@@ -478,10 +556,13 @@ impl<'a> Authorizer<'a> {
     ///
     /// Gate 3 runs before the consumer is created: a producer this room did not
     /// authorize is refused with [`AuthorizationError::CrossRoom`], so a
-    /// cross-room consume never reaches the media path. mediasoup is only
-    /// consulted once all three gates have passed, and its refusal is reported
-    /// as [`AuthorizationError::ConsumeRefused`] — a distinct error, because it
-    /// means "authorized but not negotiable", not "unauthorized".
+    /// cross-room consume never reaches the media path. Gate 3b then checks the
+    /// retained worker handle against the Router: an authorized id whose
+    /// producer has been closed is pruned and refused as
+    /// [`AuthorizationError::StaleProducer`] before `consume` is called. Only
+    /// after both gates pass is mediasoup consulted, and a codec-level refusal
+    /// is reported as [`AuthorizationError::ConsumeRefused`] — a distinct
+    /// error, because it means "authorized and present, but not negotiable".
     pub async fn authorize_consume(
         &self,
         tenant_id: &str,
@@ -504,6 +585,20 @@ impl<'a> Authorizer<'a> {
                 producer_room,
                 producer_id: *producer_id,
             });
+        }
+
+        // Gate 3b — the registry can legitimately hold an id whose worker-side
+        // producer is gone (a transport close or room teardown closes it).
+        // Refuse with a typed class and prune the desynced record instead of
+        // letting mediasoup throw an opaque `ProducerNotFound`.
+        if !self.producers.is_live_on_router(producer_id) {
+            self.producers.forget(producer_id);
+            let refusal = AuthorizationError::StaleProducer {
+                room_id: route.room_id().clone(),
+                producer_id: *producer_id,
+            };
+            debug_cause("consume_stale_producer", &refusal, startup_debug_enabled());
+            return Err(refusal);
         }
 
         if startup_debug_enabled() {
@@ -529,9 +624,23 @@ impl<'a> Authorizer<'a> {
             .transport()
             .consume(ConsumerOptions::new(*producer_id, rtp_capabilities))
             .await
-            .map_err(|error| AuthorizationError::ConsumeRefused {
-                room_id: route.room_id().clone(),
-                reason: error.to_string(),
+            .map_err(|error| match error {
+                // Backstop for an entry whose handle was never retained (or a
+                // worker-side disappearance the handle has not observed yet):
+                // mediasoup's own typed answer is authoritative here.
+                ConsumeError::ProducerNotFound(stale) => {
+                    self.producers.forget(&stale);
+                    let refusal = AuthorizationError::StaleProducer {
+                        room_id: route.room_id().clone(),
+                        producer_id: stale,
+                    };
+                    debug_cause("consume_stale_producer", &refusal, startup_debug_enabled());
+                    refusal
+                }
+                other => AuthorizationError::ConsumeRefused {
+                    room_id: route.room_id().clone(),
+                    reason: other.to_string(),
+                },
             })?;
 
         Ok(ConsumeGrant {
