@@ -866,7 +866,7 @@ export function CallScreen({
         // TEMPORARY diagnostic: opaque correlation handles only. Never log
         // the ack object, TURN/ICE parameters, candidates or capabilities.
         if (ack !== null) {
-          console.log(
+          console.debug(
             '[rtc-diag] stage=ack',
             ack.router_id ?? joinedRouterId,
             alias,
@@ -919,7 +919,7 @@ export function CallScreen({
                 // TEMPORARY diagnostic: handles returned by the server,
                 // never the local track or any MediaStream contents.
                 if (produced !== undefined) {
-                  console.log(
+                  console.debug(
                     '[rtc-diag] stage=published',
                     produced.producer_id,
                     produced.kind,
@@ -1032,7 +1032,7 @@ export function CallScreen({
         }
         // TEMPORARY diagnostic: the effective alias set drained from peers
         // observed during the handshake (aliases only).
-        console.log('[rtc-diag] stage=peers', [...peerAliases].sort());
+        console.debug('[rtc-diag] stage=peers', [...peerAliases].sort());
         const remoteStreams = new Map<string, MediaStream>();
         let pendingProducers: ProducerEntry[] = [];
         let carrierApplying = false;
@@ -1064,7 +1064,7 @@ export function CallScreen({
                   // TEMPORARY diagnostic: only opaque media handles are
                   // printed; the returned MediaStream/track is never logged.
                   attempted = producer;
-                  console.log(
+                  console.debug(
                     '[rtc-diag] stage=consume',
                     producer.producer_id,
                     producer.kind,
@@ -1074,7 +1074,7 @@ export function CallScreen({
                     producer.producer_id,
                     producer.kind,
                   );
-                  console.log(
+                  console.debug(
                     '[rtc-diag] stage=track',
                     producer.producer_id,
                     typeof stream?.getTracks === 'function' &&
@@ -1122,7 +1122,7 @@ export function CallScreen({
             [])
             peerAliases.add(remoteAlias);
           // TEMPORARY diagnostic: sorted opaque aliases only.
-          console.log('[rtc-diag] stage=peers', [...peerAliases].sort());
+          console.debug('[rtc-diag] stage=peers', [...peerAliases].sort());
           void applyProducerCarrier();
         });
         socket.on('room:producers', (payload: unknown) => {
@@ -1155,7 +1155,7 @@ export function CallScreen({
           // TEMPORARY diagnostic: each carrier entry's opaque handles only;
           // the event payload itself is never logged.
           for (const entry of parsed) {
-            console.log(
+            console.debug(
               '[rtc-diag] stage=carrier',
               entry.alias,
               entry.producer_id,
