@@ -66,6 +66,8 @@ export default [
     // narrow list so AC11 can lint it without a projectService parse error.
     // TKT-416c: the two auth route specs join this same list for the same
     // reason (web tsconfig excludes `src/**/*.spec.ts`).
+    // TKT-416d: the single-flight, protected-request and sign-out specs
+    // join this same narrow list so AC10's scoped eslint can lint them.
     files: [
       'apps/web/src/lib/provisional/api.spec.ts',
       'src/lib/provisional/api.spec.ts',
@@ -75,6 +77,12 @@ export default [
       'src/app/api/auth/session/route.spec.ts',
       'apps/web/src/app/api/auth/refresh/route.spec.ts',
       'src/app/api/auth/refresh/route.spec.ts',
+      'apps/web/src/lib/auth/refresh.spec.ts',
+      'src/lib/auth/refresh.spec.ts',
+      'apps/web/src/lib/auth/refresh-single-flight.spec.ts',
+      'src/lib/auth/refresh-single-flight.spec.ts',
+      'apps/web/src/app/auth/signout.spec.ts',
+      'src/app/auth/signout.spec.ts',
     ],
     languageOptions: {
       parserOptions: {

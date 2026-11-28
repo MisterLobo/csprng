@@ -102,6 +102,26 @@ Commands run and their evidence. At cut (executed 2026-11-29 at HEAD `562ee6867`
 
 A bare jest or Go exit 0 is not a pass bar: an empty `-run` or `-t` selection exits 0 on this tree, so each bar requires actual `--- PASS` / `Tests: N passed` evidence.
 
+### Delivery-time bars (2026-11-29)
+
+Executed verbatim from the ticket's 11 pass bars by the `frontend-dev` implementer at implementation HEAD `6cd5a6422d8681b73c890be653635f6357c5b7c7`. AC6 is the genuine ADR-017b CRK citation invariant (green). AC9 stays RED/OWED by design: close-time composed evidence is not fabricated by the implementer. No AC box is ticked, no status flipped, no composed-evidence line pasted.
+
+| Bar | Exit | Stdout |
+| --- | ---- | ------ |
+| AC1 — expiry-only trigger | 0 | `EXPIRY_ONLY_OK` |
+| AC2 — single-flight | 0 | `SINGLE_FLIGHT_OK` |
+| AC3 — no replay / no token echo | 0 | `NO_REPLAY_OK` |
+| AC4 — failure clears both | 0 | `FAILURE_CLEAR_OK` |
+| AC5 — sign-out + narrow copy | 0 | `SIGNOUT_OK` |
+| AC6 — CRK memory-only citation | 0 | `PASS` |
+| AC7 — two named Core tests | 0 | *(empty — both `--- PASS:` lines present)* |
+| AC8 — no bypass / no device authz input | 0 | `NO_BYPASS_OK` |
+| AC9 — composed evidence line | 1 | *(empty — owed at close, not fabricated at delivery)* |
+| AC10 — scoped tsc + eslint + go vet | 0 | `GATES_OK` |
+| AC11 — revoke via BFF, gateway never initiates | 0 | `REVOKE_VIA_BFF_OK` |
+
+Supporting gates at the same state: the three web jest specs pass (`refresh.spec.ts` 9 passed, `refresh-single-flight.spec.ts` 2 passed, `signout.spec.ts` 3 passed; 0 failed); `npx tsc --noEmit -p apps/web/tsconfig.json` exit 0; scoped `npx eslint` over all six touched TS paths exit 0 (the three spec files are covered by the TKT-416d entry in the root `projectService: false` narrow list, the established TKT-416c pattern); `go vet ./...` from `apps/core` exit 0; `gofmt -l` over `apps/core/internal/authz/session_continuity_bypass_test.go` empty; no numeric TTL/duration literal and no timer in any changed implementation file. `node scripts/gate-doc-integrity.mjs --quiet` → `REGRESSION=0`, `VERDICT: PASS`. No AC box ticked, no status flipped, no composed-evidence line pasted.
+
 ## Audit (QA result + close-out, binding on new tickets)
 
 | Date | Owner | Gate / commit | Result + refs |
