@@ -1,7 +1,7 @@
 <!-- Structure: docs/adr/TEMPLATE.md — read before cutting, editing, or implementing -->
 # ADR-017b: Remembered-session continuity — refresh-only "Remember me", `sid` denylist, server-issued cookies, and a Core-written session store (lettered sibling of ADR-017)
 
-- **Status:** draft
+- **Status:** reviewed
 - **Tags:** security, backend, frontend
 - **Date:** 2026-11-28
 - **Linked ticket:** `docs/tickets/TKT-189-account-device-continuity.md` — **research parent, `draft`**, not an implementing ticket. Consuming build tickets are cut **only after** this ADR is `accepted`; this draft cuts no ticket, assigns no implementation lane and authorizes no dispatch.
@@ -93,6 +93,7 @@ This ADR **names and gates** these items; it decides none of their values and le
 | Consuming build tickets and their AC carriers | `Supervisor` / `project-manager` | All implementation and dispatch of D1–D8 | This ADR's `accepted` status plus every D8 surface named in a ticket AC | User acceptance of this ADR; until then TKT-189 remains the `draft` research parent and no build ticket is cut against it |
 | Rate-limit thresholds for mint/refresh | ADR-028 / TKT-147 / TKT-153 owners per [ADR-028](ADR-028-rate-limit-counter-dimensions.md) | Concrete limiter values in D7 | The ADR-028 counter-dimension contract and its TKT-206b build | Those owners ratify a threshold; this sibling pins only the presence of the control |
 | ADR-025 workspace-container / `rootKEK`-scope amendment | `architect` with `security` acceptor | Any cross-tenant workspace container or persisted sealed profile ([account-device-continuity.md:259-295](../architecture/account-device-continuity.md#L259-L295)) | A named security acceptor's ruling under ADR-025 §2 | TKT-189's scope ruling ([TKT-189:225-238](../tickets/TKT-189-account-device-continuity.md#L225-L238)); not part of this sibling |
+| Single-flight in-flight lock owner/location (client singleton vs BFF in-flight map vs Core) | `frontend-lead` + `backend-lead` | The post-acceptance D9 AC naming the lock seam | Ticket contract naming the lock seam | Consuming ticket written and reviewed | A per-tab client lock cannot coalesce cross-tab 401s; a per-instance BFF lock cannot coalesce across replicas. |
 
 ## References
 
@@ -183,6 +184,33 @@ Round-2 ACCEPT verdicts. Each row carries the grade that reviewer set for THAT c
 
 **Round-3 note (2026-11-28):** D9 adds the refresh-trigger ruling by user direction after `reviewed`; it is pending round-3 review. No round-1 or round-2 grade is changed by this note.
 
+## Review rubric (round 3)
+
+Round-3 ACCEPT verdicts. Each row carries the grade that reviewer set for THAT criterion; the half grades are recorded in the halves line below. This section supersedes the earlier "round 3 pending" note by addition; no prior grade is changed.
+
+| Criterion | Grade | The finding that sets it |
+| --------- | ----- | ------------------------ |
+| **A — Context** | A | `security`: D9 anchors re-verified; expiry-only trigger grounded in the HttpOnly/rehydration code. |
+| **B — Goal** | A | `security`: reactive expiry-401 trigger and single-flight invariant stated without ambiguity. |
+| **C — Substance** | B+ | `security`: six D8 surfaces and four rejections carried; lock seam remains a named Deferred item. |
+| **D — Alternatives** | A | `security`: timer, manual re-login, any-401/403 and replay each carry a reason. |
+| **E — Deferred** | A | `security`: added lock-owner item has owners, evidence and trigger. |
+| **F — Exposure** | A | `security`: fail-closed carrier covers non-expiry denials and concurrent-trigger coalescing. |
+| **A — Context** | A | `backend-lead`: D9 rests on ADR-017 §3 `jti` reuse detection and the existing BFF seam. |
+| **B — Goal** | A | `backend-lead`: one rotation per expiry event and no non-idempotent replay are explicit. |
+| **C — Substance** | B | `backend-lead`: lock owner/seam is non-blocking and Deferred; behavioral carrier and D8 negative present. |
+| **D — Alternatives** | A | `backend-lead`: timer burst hazard and authz-denial churn both argued. |
+| **E — Deferred** | A | `backend-lead`: lock seam row names `frontend-lead` + `backend-lead`, evidence and trigger. |
+| **F — Exposure** | A− | `backend-lead`: single-flight location is the only residual, carried as a Deferred item, not a blocker. |
+| **A — Context** | A | `frontend-lead`: cookie/rehydration/copy anchors re-verified at 5145118. |
+| **B — Goal** | A | `frontend-lead`: client trigger, single-flight and no-replay contract fully specified. |
+| **C — Substance** | A | `frontend-lead`: all six D9 D8-surfaces discharged. |
+| **D — Alternatives** | A | `frontend-lead`: proactive timer rejected with client-visibility and reliability reasoning. |
+| **E — Deferred** | A | `frontend-lead`: no new blocking deferral in the frontend/BFF half. |
+| **F — Exposure** | A | `frontend-lead`: generic failure clears both cookies; no cross-401 rotation burst. |
+
+**Halves and the overall grade:** security — B+; backend-lead — B; frontend-lead — A. Overall: B (lowest half grade; B− floor cleared).
+
 ## Review record
 
 | Date | Reviewer | Verdict | Items raised / disposition |
@@ -195,8 +223,11 @@ Round-2 ACCEPT verdicts. Each row carries the grade that reviewer set for THAT c
 | 2026-11-28 | `backend-lead` | ACCEPT — buildability half, grade B | REACH ×0, MECHANIC ×0, PROPAGATE ×0, STALE ×0 — 6/6 round-1 items discharged; no new round-2 findings; no writes. |
 | 2026-11-28 | `frontend-lead` | ACCEPT — frontend half, grade A | DESIGN ×0, REACH ×0, MECHANIC ×0 — round-1 frontend ledger discharged in full; five items re-verified at 5c06e95, no new findings. |
 | 2026-11-28 | architect | Re-open for user-directed trigger decision | DESIGN ×1 — D9 added; re-review pending |
+| 2026-11-28 | security | ACCEPT — security half, grade B+ | NONE ×0 — D9 expiry-only reactive trigger, mandatory single-flight, six D8 surfaces, four reasoned rejections and fail-closed carrier all verified; no new REACH/MECHANIC/STALE/DESIGN finding in the security half. |
+| 2026-11-28 | backend-lead | ACCEPT — buildability half, grade B (house floor B−) | REACH ×1 (non-blocking) — single-flight in-flight-lock owner/seam location must be named by the post-acceptance ticket under the unchanged one-AC-per-surface convention; behavioral carrier and D8 negative are present, no fabricated ticket ID; D1–D8 not re-litigated. |
+| 2026-11-28 | frontend-lead | ACCEPT — frontend half, grade A | NONE ×0 — D9 and all six D8 D9-surfaces discharged; no new DESIGN / REACH / EXPRESS / PROPAGATE / MECHANIC / STALE item in the frontend/BFF half. |
 
-Append one row per review round. `Status: reviewed` requires an ACCEPT row here. The verdict cell carries the grade and the half; the disposition cell begins with the round's class token (`DESIGN` / `REACH` / `EXPRESS` / `PROPAGATE` / `MECHANIC` / `STALE`). Two rounds concluded with three ACCEPT verdicts; round 3 is pending re-review and the 10-round cap is not approached. The 10-round class-ledger section is intentionally omitted.
+Append one row per review round. `Status: reviewed` requires an ACCEPT row here. The verdict cell carries the grade and the half; the disposition cell begins with the round's class token (`DESIGN` / `REACH` / `EXPRESS` / `PROPAGATE` / `MECHANIC` / `STALE`). Three rounds concluded with three ACCEPT verdicts in round 3 and the 10-round cap is not approached. The 10-round class-ledger section is intentionally omitted.
 
 ## Decision log (append-only)
 
@@ -210,3 +241,4 @@ Record each material decision as a new dated row; never rewrite, reorder, or del
 | 2026-11-28 | Correct the round-1 rubric record by addition: restore each reviewer's per-criterion grade token and fix the review-record round count. | The source is the three round-1 verdicts (security half C, backend-lead half C+, frontend-lead half B, overall C). The prior fold's explanatory sentence incorrectly equated every criterion row with the half grade, and the review-record boilerplate incorrectly said zero rounds had run. This row supersedes those two clauses by addition only; the halves/overall line, finding text, D1–D8 and `Status: draft` are unchanged. | **Rewrite the landed rubric or review-record rows** (rejected: decision log is append-only). **Add the 10-round ledger** (rejected: one round has run, cap not approached). **Change half grades or overall C** (rejected: the verdicts set them). |
 | 2026-11-28 | Promote `Status: draft → reviewed` on three round-2 ACCEPT verdicts, and mirror the status cell in `docs/adr/README.md`. | `security` ACCEPT B+, `backend-lead` ACCEPT B, `frontend-lead` ACCEPT A; overall B clears the B− floor ([docs/adr/README.md:23](README.md#L23)). Round-2 rubric, three dated ACCEPT rows and the two-round boilerplate are recorded above. `accepted` remains the user's decision alone ([docs/adr/README.md:13](README.md#L13)); no code, D1–D8 or finding text changed. | **Set `accepted`** (rejected: user-only). **Promote on a subset of reviewers** (rejected: all three ACCEPT required). **Close at `draft`** (rejected: review loop step 4 reached). |
 | 2026-11-28 | Add D9 — refresh trigger: reactive, single-flight, expiry-only — closing the previously unspecified refresh trigger; back-step `Status: reviewed → draft` and mirror the index cell. | The user asked whether refresh is automatic when the access token expires and directed this addition before acceptance; reactive expiry-401 triggering with mandatory single-flight is the standard-practice choice because concurrent presentations of the same single-use `jti` would trip family-wide reuse detection. D1–D8 substance, round-1/round-2 grades and verdict rows are unchanged; round-3 review is pending. | **Proactive timer** (rejected: no readable cookie expiry, new surface needed, unreliable background tabs, burst reuse hazard). **Manual re-login** (rejected: defeats the feature). **Any 401/403** (rejected: hides authz failures). **Automatic replay of non-idempotent requests** (rejected: double-submit). |
+| 2026-11-28 | Promote `Status: draft → reviewed` on three round-3 ACCEPT verdicts and mirror the index cell. | `security` ACCEPT B+, `backend-lead` ACCEPT B (house floor B−), `frontend-lead` ACCEPT A; overall B clears the floor. Three rounds concluded, cap not approached. D1–D9, round-1/round-2 grades and all verdict rows are unchanged; the backend REACH ×1 lock-seam item is Deferred, not blocking. `accepted` remains the user's decision alone. | **Set `accepted`** (rejected: user-only). **Leave at `draft`** (rejected: review loop step 4 met). **Change a prior grade** (rejected: append-only record). |
