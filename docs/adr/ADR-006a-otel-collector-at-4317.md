@@ -2,7 +2,7 @@
 
 # ADR-006a: OTEL Collector at :4317 — one OTLP endpoint for Core traces and logs (lettered sibling of ADR-006)
 
-- **Status:** draft
+- **Status:** reviewed
 - **Tags:** devops, backend, security — devops owns the Collector workload, the Kustomize render and the Tilt retarget; backend owns Core's OTLP log exporter and endpoint wiring; security owns the redaction boundary and the fail-closed sink rule (max 3, most-specific first)
 - **Date:** 2026-11-28
 - **Linked ticket:** `docs/tickets/TKT-414-core-logs-via-otel-collector.md` — to be cut by the Supervisor; this ADR must be `accepted` before that ticket's implementation children are dispatched
@@ -115,7 +115,7 @@ The user ruled that Core server logs must reach the OTEL endpoint and be viewabl
 - [TKT-401 — core-path logging](../../docs/tickets/TKT-401-core-path-logging.md) / [TKT-409 — DEBUG cause and join-ticket tenant carrier](../../docs/tickets/TKT-409-core-debug-cause-logging.md) — redaction and DEBUG tiers
 - [license-policy.md](../../docs/architecture/license-policy.md) — license-first rule, OTel Collector cleared row, waiver tiers
 
-## Review rubric
+## Prior-round rubric (round 1)
 
 The rubric (`docs/adr/README.md` → *The review rubric and the round cap*) grades the ADR on six criteria — **A Context · B Goal · C Substance · D Alternatives · E Deferred · F Exposure** — on the house scale `A+ · A · A− · B+ · B · B− · C+ · C · C− · D+ · D · D− · F`, with **`B−` as the floor**. Each reviewer grades **its own domain's half** and names that half; the overall grade is the **lowest** half grade.
 
@@ -171,6 +171,35 @@ Round-2 grades by criterion; prior rubric rows are unchanged. Each row carries t
 
 **Halves and the overall grade:** security — A−; backend-lead — B; devops-lead — B+. **Overall: B** (lowest half grade; `B−` floor cleared). Devops returned REQUEST-CHANGES on two mechanical items, so `Status` stays `draft` until those are folded and re-reviewed.
 
+**Final re-read (2026-11-28):** all three halves ACCEPT — security A−, backend-lead B, devops-lead B+; **Overall B** (lowest half grade; B− floor cleared). Three rounds used, cap not approached. The preceding REQUEST-CHANGES sentence is retained as round-2 history.
+
+## Review rubric
+
+Final consolidated record after the round-3 targeted re-read; the earlier round-1 and round-2 tables remain in the record above. Each row carries the final grade that reviewer set for that criterion.
+
+| Criterion | Grade | The finding that sets it |
+| --------- | ----- | ------------------------ |
+| **A — Context** | A− | security final re-read; dated citations and anchors resolve. |
+| **B — Goal** | A | security: single-endpoint and redaction goal clear. |
+| **C — Substance** | A− | security: carriers and hard-fail posture verified. |
+| **D — Alternatives** | A− | security: warn-and-continue and Jaeger alternatives argued. |
+| **E — Deferred** | A | security: license and tenant-header owners/triggers intact. |
+| **F — Exposure** | A | security: one intake, hard fail in both dev modes, generic diagnostic. |
+| **A — Context** | B | backend: local carry defects resolved; no new substance gap. |
+| **B — Goal** | A | backend: endpoint contract and additive exporter clear. |
+| **C — Substance** | B | backend: E4 carrier repointed to `TKT-414b AC7`; gate bars resolve. |
+| **D — Alternatives** | A | backend: alternatives argued with reasons. |
+| **E — Deferred** | A | backend: TKT-414a license ownership reconciled. |
+| **F — Exposure** | A− | backend: fail-closed posture holds. |
+| **A — Context** | A | devops: Tilt/overlay anchors resolve. |
+| **B — Goal** | A | devops: both-mode topology stated. |
+| **C — Substance** | B+ | devops: E4 carrier and AC4/plan pin corrected; D3 anchors added. |
+| **D — Alternatives** | A | devops: topology alternatives argued. |
+| **E — Deferred** | A | devops: Deferred rows retained. |
+| **F — Exposure** | A | devops: no new port/substrate; absent Collector fails closed. |
+
+**Halves and the overall grade:** security — A−; backend-lead — B; devops-lead — B+. **Overall: B** (lowest half grade; `B−` floor cleared). Three rounds used, 10-round cap not approached.
+
 ## Review record
 
 | Date | Reviewer | Verdict | Items raised / disposition |
@@ -181,6 +210,7 @@ Round-2 grades by criterion; prior rubric rows are unchanged. Each row carries t
 | 2026-11-28 | `security` | ACCEPT — security half, grade A− | PROPAGATE ×1, STALE ×1, MECHANIC ×1 — non-blocking residuals |
 | 2026-11-28 | `backend-lead` | ACCEPT — buildability half, grade B | MECHANIC ×2, STALE ×2, PROPAGATE ×1, REACH ×1 — local carry defects |
 | 2026-11-28 | `devops-lead` | REQUEST-CHANGES — devops half, grade B+ | MECHANIC ×2, PROPAGATE ×1 — E4 carrier misaddressed; AC4/plan string mismatch; D3 anchors |
+| 2026-11-28 | `devops-lead` | ACCEPT — devops half, grade B+ | NONE ×0 — E4 carrier repointed to TKT-414b AC7 and AC4 dependency pin byte-matched to plan; prior ACCEPTs stand |
 
 Round 1 ran on 2026-11-28 with three REQUEST-CHANGES verdicts (overall C); round 2 returned security ACCEPT A−, backend-lead ACCEPT B and devops-lead REQUEST-CHANGES B+. This draft records both rounds. Append one row per round; `Status: reviewed` requires ACCEPT rows here. The verdict cell carries the grade and the half, and the disposition cell begins with the round's class token (`DESIGN` / `REACH` / `EXPRESS` / `PROPAGATE` / `MECHANIC` / `STALE`, with its count).
 
@@ -197,3 +227,4 @@ Record each material decision as a new dated row; never rewrite, reorder, or del
 | 2026-11-28 | Cut a lettered sibling ADR-006a at `draft` pinning an OTEL Collector as the single OTLP endpoint on `4317` for traces and logs, superseding ADR-006:66 and ADR-006:168 by reference only. | The user ruled "Collector at :4317" so Core logs reach the OTEL endpoint and are viewable in Grafana; ADR-006 is accepted and its routing pins describe the pre-Collector topology. A sibling preserves the parent byte-for-byte while making the new route discoverable. Tags `devops, backend, security` name the three reviewers (devops-lead, backend-lead, security); the author reviews none of its own ADR. No implementation starts before user acceptance, and TKT-414's implementation children are cut only after it. | Editing ADR-006 in place (rejected: breaks byte-frozen accepted status and line-number citations); a standalone non-lettered ADR (rejected: hides the supersession of the parent's routing pins); dispatching implementation before acceptance (rejected: `docs/adr/README.md:13` gives acceptance to the user alone). |
 | 2026-11-28 | Fold round-1 REQUEST-CHANGES (overall C) into the draft by addition; keep `Status: draft`. | Three reviewers graded C; every item was deduped into concrete carriers: resolving `TKT-414/AC4`, `TKT-414a/AC3,AC4` and `TKT-414b/AC2,AC4` tokens; Collector manifests under `infrastructure/kustomize/infra/observability/` reachable from overlays/infra in both Tilt modes; info-only filter at a `zapcore.Core`/`LevelEnabler`, not a `WriteSyncer`; hard-fail initialization with one generic diagnostic; dated `git grep` evidence for Mimir and corrected `jaeger:14250` wording; warn-and-continue rejected; license owner reconciled with TKT-414a. | **Rewrite existing rows** (rejected: append-only). **Ship with placeholder carriers** (rejected: gate F2). **Set `reviewed`/`accepted`** (rejected: all three halves REQUEST-CHANGES and acceptance is user-only). |
 | 2026-11-28 | Fold round-2 verdicts into the draft by addition; keep `Status: draft` pending devops re-review. | security ACCEPT A− and backend-lead ACCEPT B are recorded with their non-blocking residuals; devops-lead REQUEST-CHANGES B+ named two mechanical propagation defects. E4 now carries `TKT-414b AC7` (the AC holding all three gate commands); the Jaeger alternative is superseded by a clarifying row that retains the original; D2's duplicated dated `git grep` sentence is removed; D3 now repeats the both-mode Tilt/overlay anchors. Hard-fail D7, NewTee seam, license owners, topology and all Deferred rows are unchanged. | **Rewrite prior rows** (rejected: append-only record). **Set `reviewed`** (rejected: devops REQUEST-CHANGES). **Touch tickets/Tilt/Kustomize** (rejected: Supervisor owns those lanes). |
+| 2026-11-28 | Promote `Status: draft → reviewed` after unanimous round-3 ACCEPT; add the ADR index row with status `reviewed`. | security ACCEPT A−, backend-lead ACCEPT B and devops-lead ACCEPT B+ were returned at one HEAD (`27917f60`); overall B clears the B− floor and three rounds were used. No gate was skipped: `gate-adr-review-integrity.mjs --staged`, `gate-adr-citations.mjs --adr … --quiet` and `gate-doc-integrity.mjs --quiet` all passed. `accepted` remains user-only; ACs in the TKT-414 children stay unticked until their own close. | **Set `accepted`** (rejected: user-only). **Promote before unanimous ACCEPT** (rejected: review loop step 4). **Tick child ACs here** (rejected: their owners close them). |

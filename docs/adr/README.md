@@ -88,6 +88,7 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | [ADR-004b-ephemeral-first-admin-scope](ADR-004b-ephemeral-first-admin-scope.md) | The ephemeral first-admin scope: a time-boxed passport valid only inside `/tenant-onboard/*`, transitioning atomically to permanent `b2.org_admin` at complete | architecture, security | accepted |
 | [ADR-005-http-grpc-dual-server](ADR-005-http-grpc-dual-server.md) | HTTP and gRPC dual-server runtime | backend, security | accepted |
 | [ADR-006-observability-stack](ADR-006-observability-stack.md) | Grafana Labs OSS observability stack | backend, security, devops | accepted |
+| [ADR-006a-otel-collector-at-4317](ADR-006a-otel-collector-at-4317.md) | OTEL Collector at 4317 — traces to Tempo, logs to Loki; supersedes ADR-006 zero-translation pin by reference | backend, devops, security | reviewed |
 | [ADR-007-booking-scheduling-engine](ADR-007-booking-scheduling-engine.md) | Booking and Scheduling Engine | backend, database, workflow | accepted |
 | [ADR-008-payment-provider](ADR-008-payment-provider.md) | Payment Provider | backend, security, database | accepted |
 | [ADR-008a-connect-adoption-tenant-marketplace](ADR-008a-connect-adoption-tenant-marketplace.md) | Connect adoption for the tenant→provider money leg (lettered sibling of ADR-008 …) | backend, security | accepted |
