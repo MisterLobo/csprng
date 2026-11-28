@@ -1,6 +1,6 @@
 <!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
 
-# Ticket: Loki memberlist join target — stop Consul KV polling and unblock Tilt
+# Ticket: TKT-414c — Loki memberlist join target (lettered child of TKT-414)
 
 - **Type:** bugfix
 - **Priority:** P1
@@ -17,7 +17,7 @@ Loki starts with a resolvable memberlist join target, stops polling a nonexisten
 
 ## Requirements
 
-- **R1 — Non-empty memberlist join.** `infrastructure/kustomize/infra/observability/loki.yaml` `memberlist.join_members` contains `loki:7946`, the existing headless `loki-memberlist` Service port. Supersedes: none.
+- **R1 — Non-empty memberlist join.** `infrastructure/kustomize/infra/observability/loki.yaml` `memberlist.join_members` contains `loki-memberlist:7946` — the headless `loki-memberlist` Service at `loki.yaml:106-128`, TCP 7946. The `loki` ClusterIP Service exposes only 3100/9095 (`loki.yaml:155-181`) and is explicitly not the join target. Supersedes: none.
 - **R2 — No Consul dependency.** No new Consul manifest, env var, hostname or port is introduced; Loki's documented memberlist auto-selection for ring kvstores is the mechanism. Supersedes: none.
 - **R3 — Byte-narrow fix.** Only the `join_members` value changes; no other Loki setting, TKT-414b collector config, Tilt stanza or dashboard is edited. Supersedes: none.
 - **R4 — Hermetic proof.** Agents run text greps and `kubectl kustomize` renders only; the live restart and readiness check are user-run. Supersedes: none.
@@ -29,7 +29,9 @@ Loki starts with a resolvable memberlist join target, stops polling a nonexisten
 
 **Expected:** Loki's `/ready` succeeds, no `8500` polling, Tilt releases the dependency chain, and `4317` binds. **Actual:** Loki falls back to default Consul ring kvstore because `memberlist.join_members: []` at `loki.yaml:52-53`; readiness never succeeds and the chain stalls.
 
-**The fix:** change `memberlist.join_members: []` to a list containing `loki:7946` in `infrastructure/kustomize/infra/observability/loki.yaml:52-53`. Loki docs: memberlist is auto-selected for ring kvstores only when at least one `join_members` entry is defined; the headless Service `loki-memberlist` already exposes TCP 7946 (`:106-122`) and `replication_factor: 1` is set.
+**Reproduces on:** [TKT-414b](../tickets/TKT-414b-otel-collector-tilt-wiring.md) close `6f8e1c3ec` / Tilt infra-only, 2026-11-28; log timestamps `13:39:09Z`–`13:39:11Z` (user-provided, `verify`).
+
+**The fix:** change `memberlist.join_members: []` to a list containing `loki-memberlist:7946` in `infrastructure/kustomize/infra/observability/loki.yaml:52-53`. Loki docs: memberlist is auto-selected for ring kvstores only when at least one `join_members` entry is defined; the headless Service `loki-memberlist` already exposes TCP 7946 (`:106-122`) and `replication_factor: 1` is set.
 
 ## Background / context
 
@@ -43,7 +45,7 @@ TKT-413 made the observability stack start in both Tilt modes; TKT-414b added th
 
 ## Implementation details
 
-- Exact edit: replace `      join_members: []` with `      join_members: [loki:7946]` (block-list form is also acceptable only if it renders the same scalar).
+- Exact edit: replace `      join_members: []` with `      join_members: [loki-memberlist:7946]`. No alternative spelling is accepted.
 - Do not add `consul:` config, a Consul Service, an env var, or a new port; memberlist auto-selection is the intended carrier.
 - User runs `tilt trigger loki` if Tilt does not reapply the ConfigMap automatically; agents do not start or restart services.
 - `http://localhost:4317/` is an OTLP gRPC endpoint; the correct user probe after unblocking is `nc -z localhost 4317`, not a browser GET.
@@ -65,22 +67,23 @@ TKT-413 made the observability stack start in both Tilt modes; TKT-414b added th
 
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
-| 2026-11-28 | Add `loki:7946` as the sole memberlist join target. | Empty `join_members` leaves Loki's ring kvstore defaulting to Consul `localhost:8500`; the headless memberlist Service already exists and replication factor is 1, so a self-join is sufficient for single-binary dev. | Deploy Consul (rejected: new component, credential and port, out of scope); `inmemory` ring stores on each component (rejected: multiple explicit settings and divergence from the chart's memberlist setup); changing `scheduler_address` (rejected: doesn't address the ring kvstore default). |
+| 2026-11-28 | Add `loki-memberlist:7946` as the sole memberlist join target. | Empty `join_members` leaves Loki's ring kvstore defaulting to Consul `localhost:8500`; the headless memberlist Service already exists and replication factor is 1, so a self-join is sufficient for single-binary dev. | Deploy Consul (rejected: new component, credential and port, out of scope); `inmemory` ring stores on each component (rejected: multiple explicit settings and divergence from the chart's memberlist setup); changing `scheduler_address` (rejected: doesn't address the ring kvstore default). |
+| 2026-11-28 | Consolidate the duplicate TKT-415 draft into this lettered child; free the `415` number for reuse. | User ruling. TKT-415 was cut at `15c8a03e1` for the identical Loki memberlist fix; keeping TKT-414c preserves the TKT-414 family link and releases the numeric ID. TKT-415's `loki:7946` value is self-contradictory — the `loki` ClusterIP Service exposes only 3100/9095 (`loki.yaml:167-177`) and does not carry 7946, while the headless `loki-memberlist` Service does (`loki.yaml:106-128`) — so this ticket keeps `loki-memberlist:7946` rather than importing the broken value. The TKT-415 file is deleted and its README row replaced by this ticket's row in the same commit. | Keeping both drafts (rejected: duplicate scope and two owners for one line); adopting TKT-415's `loki:7946` verbatim (rejected: unresolved DNS/port mismatch); closing TKT-415 as a done tombstone (rejected: the user wants the number freed and reusable). |
 
 ## Acceptance criteria
 
-- [ ] **AC1 — Join target present. (R1/R3)** Pass bar: `grep -Fq 'loki:7946' infrastructure/kustomize/infra/observability/loki.yaml && ! grep -Fq 'join_members: \[\]' infrastructure/kustomize/infra/observability/loki.yaml && echo OK` → exit `0`, output `OK`.
-- [ ] **AC2 — Rendered overlay carries it. (R1/R4)** Pass bar: `kubectl kustomize infrastructure/kustomize/overlays/infra > tmp/tkt415-infra.yaml && grep -Fq 'loki:7946' tmp/tkt415-infra.yaml && echo OK` → exit `0`, output `OK`. Text-only fallback if `kubectl` absent: record `not-run` with exact missing command and use AC1.
-- [ ] **AC3 — No new substrate. (R2/R3)** Pass bar: `files=$(git log --format= --name-only --grep='^Refs: TKT-415$' 113beef90..HEAD | sed '/^$/d' | sort -u); printf '%s\n' "$files" | grep -qF 'infrastructure/kustomize/infra/observability/loki.yaml' || exit 1; printf '%s\n' "$files" | grep -vE '^(infrastructure/kustomize/infra/observability/loki\.yaml|docs/tickets/TKT-415-.*\.md|docs/tickets/README\.md|docs/sessions/.*\.md)$' | grep -q . && exit 1 || echo OK` → exit `0`, output `OK`.
-- [ ] **AC4 — No live action by agents. (R4)** Pass bar: `grep -Fq 'NO-LIVE-ACTIONS: no tilt trigger, no kubectl apply, no service start was executed by this lane.' docs/tickets/TKT-415-loki-memberlist-join.md && echo OK` → exit `0`, output `OK`. User's post-fix readiness check is the live proof, not an agent bar.
-- [ ] **AC5 — Doc integrity + review. (R5)** Pass bar: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION=0`; `## Audit` carries a devops-lead `grade A` row with ≥7 per-criterion findings, verified with a `sed`/`grep` chain scoped to `## Audit`.
+- [ ] **AC1 — Join target present. (R1/R3)** Pass bar: `grep -Fq 'loki-memberlist:7946' infrastructure/kustomize/infra/observability/loki.yaml && ! grep -Fq 'join_members: \[\]' infrastructure/kustomize/infra/observability/loki.yaml && echo OK` → exit `0`, output `OK`.
+- [ ] **AC2 — Rendered overlay carries it. (R1/R4)** Pass bar: `kubectl kustomize infrastructure/kustomize/overlays/infra > tmp/tkt414c-infra.yaml && grep -Fq 'loki-memberlist:7946' tmp/tkt414c-infra.yaml && echo OK` → exit `0`, output `OK`. Text-only fallback if `kubectl` absent: record `not-run` with exact missing command and use AC1.
+- [ ] **AC3 — No new substrate. (R2/R3)** Pass bar: `files=$(git log --format= --name-only --grep='^Refs: TKT-414c$' 113beef90..HEAD | sed '/^$/d' | sort -u); printf '%s\n' "$files" | grep -qF 'infrastructure/kustomize/infra/observability/loki.yaml' || exit 1; printf '%s\n' "$files" | grep -vE '^(infrastructure/kustomize/infra/observability/loki\.yaml|docs/tickets/TKT-414c-.*\.md|docs/tickets/README\.md|docs/sessions/.*\.md)$' | grep -q . && exit 1 || echo OK` → exit `0`, output `OK`.
+- [ ] **AC4 — No live action by agents. (R4)** Pass bar: `grep -Fq 'NO-LIVE-ACTIONS: no tilt trigger, no kubectl apply, no service start was executed by this lane.' docs/tickets/TKT-414c-loki-memberlist-join.md && echo OK` → exit `0`, output `OK`. User's post-fix readiness check is the live proof, not an agent bar.
+- [ ] **AC5 — Doc integrity + review. (R5)** Pass bar: `node scripts/gate-doc-integrity.mjs --quiet && sed -n '/^## Audit/,$p' docs/tickets/TKT-414c-loki-memberlist-join.md > tmp/tkt414c-audit.txt && ! grep -Fq 'To be filled' tmp/tkt414c-audit.txt && grep -Eq '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| devops-lead \| Code review — grade A' tmp/tkt414c-audit.txt && [ "$(grep -cE '\*\*[A-G] —' tmp/tkt414c-audit.txt)" -ge 7 ] && echo OK` → exit `0`, output `OK` at close; expected RED at draft on the placeholder.
 
-## Files touched (TKT-415)
+## Files touched (TKT-414c)
 
 | Path | Change | Landing SHA |
 | ---- | ------ | ----------- |
 | `infrastructure/kustomize/infra/observability/loki.yaml` | one `join_members` line | pending |
-| `docs/tickets/TKT-415-loki-memberlist-join.md` | cut + close evidence | pending |
+| `docs/tickets/TKT-414c-loki-memberlist-join.md` | cut + close evidence | pending |
 | `docs/tickets/README.md` | index row + status cells | pending |
 
 ## Risks / open questions
