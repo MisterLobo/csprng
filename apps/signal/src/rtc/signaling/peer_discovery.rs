@@ -133,6 +133,17 @@ impl PeerAliasRegistry {
         aliases.dedup();
         aliases
     }
+
+    /// Resolve one peer's opaque alias on the same `(tenant, room, peer)` key
+    /// that [`Self::insert`] writes. Absence is refusal: a producer whose owner
+    /// has no alias in this room is omitted from the advertisement rather than
+    /// emitted with a guessed or empty alias.
+    #[must_use]
+    pub fn alias_for(&self, tenant_id: &str, room_id: &str, peer_id: &str) -> Option<String> {
+        lock(&self.aliases)
+            .get(&(tenant_id.to_owned(), room_id.to_owned(), peer_id.to_owned()))
+            .cloned()
+    }
 }
 
 /// Build the closed payload, or `None` when no peer remains (no emit).

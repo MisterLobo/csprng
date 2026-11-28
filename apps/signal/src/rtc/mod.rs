@@ -38,6 +38,7 @@ use mediasoup::worker::{WorkerId, WorkerLogLevel};
 
 pub mod authorize;
 pub mod codecs;
+pub mod producer_discovery;
 pub mod room_map;
 pub mod signaling;
 pub mod transport;

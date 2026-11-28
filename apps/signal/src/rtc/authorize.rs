@@ -37,10 +37,12 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use mediasoup::prelude::{
-    Consumer, ConsumerOptions, Producer, ProducerId, ProducerOptions, RtpCapabilities, TransportId,
+    Consumer, ConsumerOptions, MediaKind, Producer, ProducerId, ProducerOptions, RtpCapabilities,
+    TransportId,
 };
 use mediasoup::router::RouterId;
 use mediasoup::transport::Transport;
+use serde::{Deserialize, Serialize};
 
 use crate::rtc::lock;
 use crate::rtc::room_map::{RoomId, RoomRoute, RouterLookupError};
@@ -155,14 +157,60 @@ pub struct ConsumeGrant {
     pub consumer: Consumer,
 }
 
+/// The closed, server-retained track kind of an authorized producer.
+///
+/// This is the kind of the mediasoup `Producer` the server created, never a
+/// value echoed from a client payload. It is the exact two-value set the
+/// `room:producers` carrier pins (`audio`/`video`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProducerKind {
+    /// An audio track.
+    Audio,
+    /// A video track.
+    Video,
+}
+
+impl ProducerKind {
+    /// The closed wire literal.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Audio => "audio",
+            Self::Video => "video",
+        }
+    }
+}
+
+impl From<MediaKind> for ProducerKind {
+    fn from(kind: MediaKind) -> Self {
+        match kind {
+            MediaKind::Audio => Self::Audio,
+            MediaKind::Video => Self::Video,
+        }
+    }
+}
+
+/// What the server knows about one authorized producer: the tenant/room that
+/// authorized it, the validated socket that published it (when there is one)
+/// and the server-retained track kind. No client payload contributes a field.
+#[derive(Debug, Clone)]
+struct ProducerRecord {
+    tenant_id: String,
+    room_id: String,
+    owner_peer_id: Option<String>,
+    kind: ProducerKind,
+}
+
 /// Producers this runtime authorized, and the room that authorized each.
 ///
-/// Written only by [`Authorizer::authorize_publish`], read by
-/// [`Authorizer::authorize_consume`]. A producer id that is not in here has no
-/// authorized media path, whatever else is true of it.
+/// Written only by [`Authorizer::authorize_publish`] (and its socket-owned
+/// sibling), read by [`Authorizer::authorize_consume`] and the producer
+/// advertisement builder. A producer id that is not in here has no authorized
+/// media path, whatever else is true of it.
 #[derive(Debug, Default)]
 pub struct ProducerRegistry {
-    inner: Mutex<HashMap<ProducerId, (String, String)>>,
+    inner: Mutex<HashMap<ProducerId, ProducerRecord>>,
 }
 
 impl ProducerRegistry {
@@ -187,24 +235,57 @@ impl ProducerRegistry {
     /// The compound `(tenant, room)` that authorized a producer, if any.
     #[must_use]
     pub fn tenant_room_of(&self, producer_id: &ProducerId) -> Option<(String, String)> {
-        lock(&self.inner).get(producer_id).cloned()
+        lock(&self.inner)
+            .get(producer_id)
+            .map(|record| (record.tenant_id.clone(), record.room_id.clone()))
     }
 
-    /// Producers authorized in a room.
+    /// The server-side owner peer and retained kind of a producer, when one is
+    /// registered. The owner is `None` for the direct media-plane entry point,
+    /// which therefore advertises nothing (fail-closed).
+    #[must_use]
+    pub fn production_of(
+        &self,
+        producer_id: &ProducerId,
+    ) -> Option<(Option<String>, ProducerKind)> {
+        lock(&self.inner)
+            .get(producer_id)
+            .map(|record| (record.owner_peer_id.clone(), record.kind))
+    }
+
+    /// Producers authorized in a room. This is the sole source of producer ids
+    /// on the `room:producers` wire.
     #[must_use]
     pub fn producers_in_room(&self, tenant_id: &str, room_id: &RoomId) -> Vec<ProducerId> {
         lock(&self.inner)
             .iter()
-            .filter(|(_, owner)| owner.0 == tenant_id && owner.1 == room_id.as_str())
+            .filter(|(_, record)| {
+                record.tenant_id == tenant_id && record.room_id == room_id.as_str()
+            })
             .map(|(producer_id, _)| *producer_id)
             .collect()
     }
 
-    /// Record a producer as authorized in a room.
-    pub fn record(&self, producer_id: ProducerId, tenant_id: &str, room_id: RoomId) {
+    /// Record a producer as authorized in a room, retaining its validated
+    /// owner peer and the server-known track kind. A client payload supplies
+    /// neither operand: the peer id comes from the socket extension and the
+    /// kind from the mediasoup `Producer` the server created.
+    pub fn record(
+        &self,
+        producer_id: ProducerId,
+        tenant_id: &str,
+        room_id: RoomId,
+        owner_peer_id: Option<&str>,
+        kind: ProducerKind,
+    ) {
         lock(&self.inner).insert(
             producer_id,
-            (tenant_id.to_string(), room_id.as_str().to_string()),
+            ProducerRecord {
+                tenant_id: tenant_id.to_string(),
+                room_id: room_id.as_str().to_string(),
+                owner_peer_id: owner_peer_id.map(str::to_owned),
+                kind,
+            },
         );
     }
 
@@ -212,6 +293,45 @@ impl ProducerRegistry {
     pub fn forget(&self, producer_id: &ProducerId) -> bool {
         lock(&self.inner).remove(producer_id).is_some()
     }
+
+    /// Drop every producer a departing peer owned in one tenant-scoped room.
+    /// Called synchronously from the peer-disposal path; the caller emits the
+    /// clearing snapshot after the room mutation succeeds.
+    pub fn forget_by_owner(
+        &self,
+        tenant_id: &str,
+        room_id: &str,
+        owner_peer_id: &str,
+    ) -> Vec<ProducerId> {
+        let mut inner = lock(&self.inner);
+        let removed: Vec<ProducerId> = inner
+            .iter()
+            .filter(|(_, record)| {
+                record.tenant_id == tenant_id
+                    && record.room_id == room_id
+                    && record.owner_peer_id.as_deref() == Some(owner_peer_id)
+            })
+            .map(|(producer_id, _)| *producer_id)
+            .collect();
+        for producer_id in &removed {
+            inner.remove(producer_id);
+        }
+        removed
+    }
+}
+
+/// Gate 3 as a pure predicate: whether this producer was authorized in exactly
+/// this tenant-scoped room. [`Authorizer::authorize_consume`] runs this before
+/// mediasoup is consulted, so a guessed, stale or cross-room id is refused.
+#[must_use]
+pub fn producer_authorized_for(
+    producers: &ProducerRegistry,
+    tenant_id: &str,
+    room_id: &RoomId,
+    producer_id: &ProducerId,
+) -> bool {
+    let expected = (tenant_id.to_owned(), room_id.as_str().to_owned());
+    producers.tenant_room_of(producer_id).as_ref() == Some(&expected)
 }
 
 /// The authorization surface: every publish and consume in the SFU core passes
@@ -280,18 +400,49 @@ impl<'a> Authorizer<'a> {
         Ok(handle)
     }
 
-    /// Authorize and perform a publish.
-    ///
-    /// The transport must be registered to the room the request names; the
-    /// producer is created on that room's router through the map's route, and
-    /// only then recorded in [`ProducerRegistry`], so the media path exists
-    /// because the map authorized it and for no other reason.
+    /// Authorize and perform a publish from a caller with no validated socket
+    /// identity (direct media-plane fixtures). The producer is recorded with
+    /// no owner and is therefore omitted from `room:producers` — fail-closed.
     pub async fn authorize_publish(
         &self,
         tenant_id: &str,
         room_id: &str,
         transport_id: &TransportId,
         producer_options: ProducerOptions,
+    ) -> Result<PublishGrant, AuthorizationError> {
+        self.publish(tenant_id, room_id, transport_id, producer_options, None)
+            .await
+    }
+
+    /// Authorize and perform a publish owned by a validated socket peer. The
+    /// owner id is supplied by the signaling layer from the ticket-derived
+    /// socket extension, never from the client payload.
+    pub async fn authorize_publish_with_owner(
+        &self,
+        tenant_id: &str,
+        room_id: &str,
+        transport_id: &TransportId,
+        producer_options: ProducerOptions,
+        owner_peer_id: &str,
+    ) -> Result<PublishGrant, AuthorizationError> {
+        self.publish(
+            tenant_id,
+            room_id,
+            transport_id,
+            producer_options,
+            Some(owner_peer_id),
+        )
+        .await
+    }
+
+    /// The one publish path both entry points share.
+    async fn publish(
+        &self,
+        tenant_id: &str,
+        room_id: &str,
+        transport_id: &TransportId,
+        producer_options: ProducerOptions,
+        owner_peer_id: Option<&str>,
     ) -> Result<PublishGrant, AuthorizationError> {
         let (route, handle) = self.resolve(tenant_id, room_id, transport_id)?;
 
@@ -305,8 +456,14 @@ impl<'a> Authorizer<'a> {
             })?;
 
         let producer_id = producer.id();
-        self.producers
-            .record(producer_id, route.tenant_id(), route.room_id().clone());
+        let kind = ProducerKind::from(producer.kind());
+        self.producers.record(
+            producer_id,
+            route.tenant_id(),
+            route.room_id().clone(),
+            owner_peer_id,
+            kind,
+        );
 
         Ok(PublishGrant {
             room_id: route.room_id().clone(),
@@ -335,11 +492,12 @@ impl<'a> Authorizer<'a> {
         let (route, handle) = self.resolve(tenant_id, room_id, transport_id)?;
 
         let producer_room = self.producers.tenant_room_of(producer_id);
-        let route_key = (
-            route.tenant_id().to_string(),
-            route.room_id().as_str().to_string(),
-        );
-        if producer_room.as_ref() != Some(&route_key) {
+        if !producer_authorized_for(
+            self.producers,
+            route.tenant_id(),
+            route.room_id(),
+            producer_id,
+        ) {
             return Err(AuthorizationError::CrossRoom {
                 room_id: route.room_id().clone(),
                 producer_room,

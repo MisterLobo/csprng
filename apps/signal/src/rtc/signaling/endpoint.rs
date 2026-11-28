@@ -497,6 +497,55 @@ impl PeerDiscoveryPort for SocketPeerDiscovery {
     }
 }
 
+/// Production discovery adapter for `room:producers` (TKT-207aj). A sibling
+/// of [`SocketPeerDiscovery`] over the same tenant-scoped socket room. The
+/// closed payload is the only thing emitted; a refusal is logged as a class
+/// token only — never a snapshot, producer id, peer id or tenant value.
+#[derive(Clone)]
+struct SocketProducerDiscovery {
+    socket: SocketRef,
+}
+
+impl SocketProducerDiscovery {
+    fn new(socket: SocketRef) -> Self {
+        Self { socket }
+    }
+}
+
+impl std::fmt::Debug for SocketProducerDiscovery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SocketProducerDiscovery")
+            .finish_non_exhaustive()
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::rtc::producer_discovery::ProducerDiscoveryPort for SocketProducerDiscovery {
+    async fn emit_producer_snapshot(
+        &self,
+        room: &str,
+        payload: &crate::rtc::producer_discovery::RoomProducers,
+    ) {
+        let debug_enabled = startup_debug_enabled();
+        if self
+            .socket
+            .within(room.to_owned())
+            .emit(
+                crate::rtc::producer_discovery::ROOM_PRODUCERS_EVENT,
+                payload,
+            )
+            .await
+            .is_err()
+        {
+            live_session_stage("LIVE_SESSION_PRODUCERS_EMIT_FAILED", debug_enabled);
+            debug_cause("producers_emit", &"socket emit refused", debug_enabled);
+            tracing::warn!("room:producers socket emit refused");
+        } else {
+            live_session_stage("LIVE_SESSION_PRODUCERS_EMIT_OK", debug_enabled);
+        }
+    }
+}
+
 /// The connect handler: register the per-socket event handlers.
 ///
 /// Runs only after [`connect_middleware`] accepted the ticket, so the
@@ -556,6 +605,22 @@ async fn connect_handler(socket: SocketRef) {
                     debug_cause("join_peer_discovery", &e, debug_enabled);
                     tracing::warn!("room:peers join discovery refused: {e}");
                 }
+                // TKT-207aj: a successful verified join also receives the
+                // authoritative full producer snapshot. An empty room emits
+                // nothing here; id operands come only from the registries.
+                let producer_discovery = SocketProducerDiscovery::new(socket.clone());
+                if let Err(e) = crate::rtc::producer_discovery::on_join(
+                    &identity.tenant_id,
+                    &identity.room_id,
+                    &state.producers,
+                    &state.peer_transports.aliases,
+                    &producer_discovery,
+                )
+                .await
+                {
+                    debug_cause("producers_join_discovery", &e, debug_enabled);
+                    tracing::warn!("room:producers join emit refused");
+                }
                 live_session_stage("LIVE_SESSION_JOIN_ACK_OK", debug_enabled);
             } else {
                 live_session_stage("LIVE_SESSION_JOIN_ACK_FAILED", debug_enabled);
@@ -590,9 +655,16 @@ async fn connect_handler(socket: SocketRef) {
                 .ok();
                 return;
             };
-            let response =
-                handle_client_message(&state, &identity.tenant_id, &identity.room_id, message)
-                    .await;
+            let producer_discovery = SocketProducerDiscovery::new(socket.clone());
+            let response = handle_client_message_for_peer(
+                &state,
+                &identity.tenant_id,
+                &identity.room_id,
+                Some(&identity.peer_id),
+                Some(&producer_discovery),
+                message,
+            )
+            .await;
             ack.send(&response).ok();
         },
     );
@@ -785,6 +857,22 @@ async fn connect_handler(socket: SocketRef) {
                     debug_cause("ws_leave", &e, startup_debug_enabled());
                     tracing::warn!("room:peers leave discovery refused: {e}");
                 }
+                // TKT-207aj: the departing peer's producers are forgotten by
+                // `dispose_peer` inside `handle_leave`; emit the clearing
+                // snapshot (the empty tombstone when it was the last one).
+                let producer_discovery = SocketProducerDiscovery::new(socket.clone());
+                if let Err(e) = crate::rtc::producer_discovery::on_removal(
+                    &identity.tenant_id,
+                    &identity.room_id,
+                    &state.producers,
+                    &state.peer_transports.aliases,
+                    &producer_discovery,
+                )
+                .await
+                {
+                    debug_cause("producers_leave_discovery", &e, startup_debug_enabled());
+                    tracing::warn!("room:producers leave emit refused");
+                }
             }
             ack.send(&response).ok();
         },
@@ -840,6 +928,27 @@ async fn connect_handler(socket: SocketRef) {
                     live_session_stage("WS_EVENT_DISCONNECT_FAILED", startup_debug_enabled());
                     debug_cause("ws_disconnect", &e, startup_debug_enabled());
                     tracing::warn!("room:peers disconnect discovery refused: {e}");
+                }
+                if disposal.room.is_ok() {
+                    // The async counterpart of the sync `forget_by_owner` in
+                    // `dispose_peer`: survivors get the clearing snapshot.
+                    let producer_discovery = SocketProducerDiscovery::new(socket.clone());
+                    if let Err(e) = crate::rtc::producer_discovery::on_removal(
+                        &identity.tenant_id,
+                        &identity.room_id,
+                        &state.producers,
+                        &state.peer_transports.aliases,
+                        &producer_discovery,
+                    )
+                    .await
+                    {
+                        debug_cause(
+                            "producers_disconnect_discovery",
+                            &e,
+                            startup_debug_enabled(),
+                        );
+                        tracing::warn!("room:producers disconnect emit refused");
+                    }
                 }
             }
         },
@@ -962,6 +1071,23 @@ pub async fn handle_client_message(
     room_id: &str,
     message: ClientMessage,
 ) -> ServerMessage {
+    // Direct media-plane callers have no validated socket identity and no
+    // emit port: producers they publish are recorded owner-less and therefore
+    // omitted from `room:producers` (fail-closed).
+    handle_client_message_for_peer(state, tenant_id, room_id, None, None, message).await
+}
+
+/// The socket path of the same dispatcher. The owner peer id comes from the
+/// validated socket extension, and a successful Produce emits the full
+/// snapshot through the production discovery port.
+pub async fn handle_client_message_for_peer(
+    state: &SignalingState,
+    tenant_id: &str,
+    room_id: &str,
+    peer_id: Option<&str>,
+    producer_discovery: Option<&dyn crate::rtc::producer_discovery::ProducerDiscoveryPort>,
+    message: ClientMessage,
+) -> ServerMessage {
     let debug_enabled = startup_debug_enabled();
     let auth = Authorizer::new(state.sfu.rooms(), state.sfu.transports(), &state.producers);
 
@@ -1047,9 +1173,24 @@ pub async fn handle_client_message(
             rtp_parameters,
         } => {
             let options = ProducerOptions::new(kind, rtp_parameters);
-            let published = auth
-                .authorize_publish(tenant_id, room_id, &transport_id, options)
-                .await;
+            let published = match peer_id {
+                // The owner comes from the ticket-derived socket extension,
+                // never from the client's Produce payload.
+                Some(peer) => {
+                    auth.authorize_publish_with_owner(
+                        tenant_id,
+                        room_id,
+                        &transport_id,
+                        options,
+                        peer,
+                    )
+                    .await
+                }
+                None => {
+                    auth.authorize_publish(tenant_id, room_id, &transport_id, options)
+                        .await
+                }
+            };
             match &published {
                 Ok(_) => live_session_stage("WS_CLIENTMESSAGE_PRODUCE", debug_enabled),
                 Err(e) => {
@@ -1058,10 +1199,25 @@ pub async fn handle_client_message(
                 }
             }
             match published {
-                Ok(grant) => ServerMessage::Produce {
-                    producer_id: grant.producer.id(),
-                    kind,
-                },
+                Ok(grant) => {
+                    if let Some(discovery) = producer_discovery
+                        && let Err(e) = crate::rtc::producer_discovery::on_produce(
+                            tenant_id,
+                            room_id,
+                            &state.producers,
+                            &state.peer_transports.aliases,
+                            discovery,
+                        )
+                        .await
+                    {
+                        debug_cause("producers_produce_discovery", &e, debug_enabled);
+                        tracing::warn!("room:producers produce emit refused");
+                    }
+                    ServerMessage::Produce {
+                        producer_id: grant.producer.id(),
+                        kind,
+                    }
+                }
                 Err(e) => ServerMessage::Error {
                     error: e.to_string(),
                 },
@@ -1190,6 +1346,12 @@ pub fn dispose_peer(
     }
 
     let room = state.room_lifecycle.leave(tenant_id, room_id, peer_id);
+    if room.is_ok() {
+        // TKT-207aj: a successful removal drops this peer's producers in the
+        // sync disposal path; the async callers emit the clearing snapshot
+        // after this function returns, gated on `PeerDisposal.room.is_ok()`.
+        state.producers.forget_by_owner(tenant_id, room_id, peer_id);
+    }
     if matches!(room, Ok(LeaveResult::RoomDestroyed)) {
         state.turn_revoker.tombstone(tenant_id, room_id);
     }
