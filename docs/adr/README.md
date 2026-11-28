@@ -118,7 +118,7 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | [ADR-020-client-side-stt-wasm-parser](ADR-020-client-side-stt-wasm-parser.md) | Client-Side STT as WASM Parser Input | architecture, frontend, security | reviewed |
 | [ADR-021-encrypted-query-transport](ADR-021-encrypted-query-transport.md) | Encrypted Query Text Transport via Ephemeral DHKE | architecture, backend, security, crypto | draft |
 | [ADR-022-webrtc-sfu-signaling](ADR-022-webrtc-sfu-signaling.md) | WebRTC SFU + Signaling Architecture (mediasoup-rust, coturn, co-located socket.io …) | architecture, backend, security | accepted |
-| [ADR-022a-rtc-control-plane](ADR-022a-rtc-control-plane.md) | RTC control plane — socket.io signaling owns room lifecycle and TURN minting | architecture, backend, security | reviewed |
+| [ADR-022a-rtc-control-plane](ADR-022a-rtc-control-plane.md) | RTC control plane — socket.io signaling owns room lifecycle and TURN minting | architecture, backend, security | accepted |
 | [ADR-022b-join-ticket-mint-authority](ADR-022b-join-ticket-mint-authority.md) | Join-ticket mint authority — Core mints the join ticket, signal verifies locally | architecture, security, backend | accepted |
 | [ADR-022c-signal-core-action-validation](ADR-022c-signal-core-action-validation.md) | Signal → Core in-session action validation — scoped amendment to ADR-022b's never-transits-signal rule | security, backend | reviewed |
 | [ADR-023-valkey-service-cache](ADR-023-valkey-service-cache.md) | Service-level Valkey caching layer | backend, database, infrastructure | accepted |
