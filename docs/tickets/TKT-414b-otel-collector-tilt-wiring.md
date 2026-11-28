@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P1
 - **Tags:** devops, dx, backend
-- **Status:** in-progress
+- **Status:** qa
 - **Responsible agent:** devops-deploy (implementer accountable for the next action; blocked until ADR-006a is accepted)
 - **Agents (lifecycle):** Supervisor — author/cutter, index row, round-1 fold; devops-deploy (implementer, pending); devops-qa (testing + QA gates, pending); devops-lead (closer, pending); devops-deploy — implementer
 - **Created:** 2026-11-28
@@ -122,10 +122,41 @@ Expected: exit `0`, output `PASS`. The global count asserts a sole 4317 host for
 
 ## Verification
 
-_To be filled by devops-qa._
+QA owner: devops-qa; QA-PASS at `a69983a2b`, re-run at `9a42bf0dd` after the foreign web revert. Team-lead re-read at review HEAD `e5a083945` (a later concurrent web fix touched no TKT-414b path; `git status --short -- <ticket paths>` was empty). All implementation bars were re-run green at the review HEAD:
+
+- AC1 — `OK`, exit 0: ADR-006a `- **Status:** accepted (user, 2026-11-28)`.
+- AC2 — `OK`, exit 0: `kubectl kustomize infrastructure/kustomize/overlays/infra` rendered green; rendered ConfigMap `otel-collector-config` (line 456), Service `otel-collector` (line 1162), Deployment `otel-collector` (line 2104); `endpoint: tempo:4317` and `http://loki:3100/loki/api/v1/push` present; no `jaeger:14250`; base generator entry gone.
+- AC3 — `OK`, exit 0: receivers `0.0.0.0:4317`/`4318`, traces to `tempo:4317`, logs to the Loki push API, no jaeger/metrics exporter, digest pin and STOP LINE present, no `:latest`.
+- AC4 — `OK` and `PASS`, exit 0: 4317 pinned on the Collector `k8s_resource` (`Tiltfile:244-245`), absent from Tempo's (`:237`), global count 1; Grafana `3030:3000` (`:256`) unchanged; ports.md row carries the Collector purpose and `OTEL_EXPORTER_OTLP_ENDPOINT`.
+- AC5 — `OK`, exit 0: positive `Tiltfile` anchor present; every path under `Refs: TKT-414b` in `2ddf13fd..HEAD` is on the allowlist — no foreign substrate.
+- AC6 — `OK`, exit 0: NO-LIVE-ACTIONS line present; no agent ran `tilt up`, `kubectl apply`, `setup-local.sh` or started a service.
+- AC8 — `OK`, exit 0: `allow_structured_metadata: false` in `loki.yaml:45` and in the rendered overlays/infra output.
+- AC7 gate halves — exit 0 each: `node scripts/gate-doc-integrity.mjs --quiet` (REGRESSION 0, HISTORICAL-DISCLOSED 308, PLACEHOLDER 1, UNDATED 1 — reported only); `node scripts/gate-adr-review-integrity.mjs --staged` (REGRESSION 0); `node scripts/gate-adr-citations.mjs --adr docs/adr/ADR-006a-otel-collector-at-4317.md --quiet` (REGRESSION 0). The Audit-row half was red only until this review filed it.
+
+Image provenance: `otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f` (manifest `:104`) — upstream release `v0.166.0` (2026-11-24), multi-arch index digest from `registry-1.docker.io` on 2026-11-28, recorded with URL in the decision log; STOP LINE at `:5-9`. Apache-2.0 was already `cleared` at `license-policy.md:79`, so no new license row.
+
+Live proof is user-run (R6 and house rule 5): `setup-local`/Tilt boot in infra-only and fullstack, Core records visible in Grafana's Loki datasource, and the user's Loki restart after the R4 config lands. No credential, PVC, new host port or deployed-cluster manifest was added; `4318` remains the pre-existing HTTP receiver, untouched by this ticket.
 
 NO-LIVE-ACTIONS: no tilt up, no kubectl apply, no setup-local.sh, no service start was executed by this lane.
 
 ## Audit
 
-_To be filled by devops-lead at close with `grade A` and per-criterion findings._
+QA-stage code review (house rules → QA-stage code review): reviewer devops-lead, independent of the implementer devops-deploy and of the dev agent that wrote the change. Preconditions checked: ticket paths clean; every landing commit carries `Refs: TKT-414b`; toolchain green as recorded above. Grade: **A** — the A floor is cleared on all seven criteria.
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-11-28 | devops-qa | QA bars: AC1–AC6 and AC8 at `a69983a2b`, re-run at `9a42bf0dd` | exit 0, all bars green; see Verification |
+| 2026-11-28 | devops-qa | Static / render: `kubectl kustomize infrastructure/kustomize/overlays/infra` | exit 0, clean render, no warnings |
+| 2026-11-28 | devops-lead | Code review — grade A | Seven criteria A; per-criterion evidence below |
+| 2026-11-28 | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | exit 0; REGRESSION=0; HISTORICAL-DISCLOSED=308, PLACEHOLDER=1, UNDATED=1 reported only; no writes under docs/ |
+| 2026-11-28 | devops-lead | Landing commit `6f8e1c3ec38618032d69a49e13282fcbe19f6c1b` | feat(observability): wire OTEL Collector at 4317 into shared infra — manifest move, config, Tilt, Loki, port map, ticket, index |
+| 2026-11-28 | devops-lead | Landing commit `ae57368540cef0a4dbe7950a7ce1c5934c4b85b3` | docs(adr): citation-only ADR-006a amendment — no rule, grade or status change |
+| 2026-11-28 | devops-lead | Landing commit `a69983a2b213374efd16cfd858620dbffac839dc` | docs(tickets): AC5 allowlist correction for the ADR citation path |
+
+- **A — Quality:** New `otel-collector.yaml:11-139` follows the sibling `infra/observability/tempo.yaml:3-11` layout (ConfigMap, Service, Deployment with `app.kubernetes.io/{name,instance,managed-by}` labels) and renders cleanly (AC2 `OK`; rendered objects at lines 456, 1162, 2104). Config is coherent — `batch` on both pipelines, one exporter per signal — and dropped exporters carry recorded reasons at `:2-3` and `:35-36`. No dead manifest: the orphan `base/otel-collector-config.yaml` and its generator entry were removed in the same commit. No debug leftovers. Grade A.
+- **B — Pragmatic:** Diff is 9 files, +154/−45, and every path is named in Scope `:34-35`; AC5 confirms no foreign path under the `Refs: TKT-414b` range. The `Gate-Override` on `6f8e1c3ec` truthfully declares a single logical topology change that legitimately spans manifests, Tiltfile, Loki, ports.md, ticket and index — not a batch of unrelated fixes. No speculative abstraction or drive-by refactor: only one Loki line (`loki.yaml:45`) and one ports row (`ports.md:29`) changed. Grade A.
+- **C — Secure:** No credential or secret in any touched file. Image is digest-pinned (`:104`) with upstream release URL and multi-arch digest in the decision log and STOP LINE at `:5-9`; no `:latest` (AC3 `OK`). Rendered pod hardening at `tmp/tkt414b-infra.yaml:2122,2139-2152`: `runAsNonRoot`, uid/gid 10001, `readOnlyRootFilesystem`, `allowPrivilegeEscalation: false`, `capabilities.drop: ALL`. No PII path, authz bypass, new PVC, credential or port (AC5 `OK`). `tls.insecure: true` on `tempo:4317` is the ADR-006a D5 Tilt-dev-only topology, explicitly not a production claim; deployed-cluster rollout is Deferred at ADR-006a:99. Loki `auth_enabled: true` tenant header remains a named Deferred row with owner devops-lead and a fail-closed render-time trigger (ADR-006a:98) — not a silent bypass. ADR D7 fail-closed is Core-side (TKT-414a) and is not weakened here. Grade A.
+- **D — Production-grade:** Both authorized modes are exercised declaratively. Infra-only loads `overlays/infra` at `Tiltfile:68`, whose `kustomization.yaml:17` inherits `../../infra`; fullstack adds `base` at `Tiltfile:342` and still loads the same shared overlay, so the one green render (AC2 `OK`) proves ConfigMap, Service and Deployment are present in both modes. The rendered config carries real OTLP receivers, the `tempo:4317` trace exporter and the Loki push API log exporter (no stub or hardcoded data), a `batch` processor (`10s`/`1024`), named ports, requests/limits and an immutable image pin — deployable as committed. There is no prod mode by design: ADR-006a D5 defers deployed cluster to a lettered amendment with owner and trigger (`:99`), and R6 plus house rule 5 bar agents from booting services, so live proof is user-run. This deliberate non-production state is stated with its reasoning; hardening (TLS/mTLS/KMS/retention) is infrastructure and is not graded. Grade A.
+- **E — Testability:** Bars are deterministic and fail-closed: `kubectl kustomize` plus exact greps (AC2, AC8), and the AC4 heredoc asserts the 4317 forward is absent from Tempo's block, present on the Collector's, and occurs exactly once globally (output `PASS`, exit 0). Negative paths are covered (no jaeger, metrics, `:latest` or orphan base generator entry), and AC5's positive `Tiltfile` anchor prevents a vacuous pass when no `Refs:` commit exists. Every requirement R1–R6 maps to an AC; no new Go/TS logic was added, so no new unit coverage is owed. Grade A.
+- **F — Goal & Scope:** Goal at `:16` is delivered: one 4317 OTLP intake in both modes, traces to Tempo, logs to Loki; host port and Grafana `3030:3000` byte-identical (AC4 `OK`), native file log untouched, deployed cluster untouched (AC5 `OK`). Every in-scope item at `:34` landed in `6f8e1c3ec`; no stub or TODO; no contract drift — ports.md keeps `OTEL_EXPORTER_OTLP_ENDPOINT`. Companion close resolved: ADR-006a accepted (AC1 `OK`) with D7 fail-closed owned by TKT-414a and not weakened here; Loki tenant header Deferred with owner and trigger (ADR-006a:98); no new port, credential or PVC (AC5 `OK`); `4318` is the pre-existing HTTP receiver, explicitly out of scope (ADR-006a:101) and carried unchanged. Grade A.
+- **G — Hygiene & currency:** Touched paths are YAML, Tiltfile and docs, so no Go/TS/Rust deprecation instrument applies; the applicable instruments all passed: clean `kubectl kustomize` render, `gate-doc-integrity.mjs --quiet` exit 0 REGRESSION 0, `gate-adr-review-integrity.mjs --staged` exit 0 REGRESSION 0, `gate-adr-citations.mjs ... --quiet` exit 0 REGRESSION 0. No compiler/analyzer warning, stale API or `:latest` ref in touched paths; the two stale ADR citations were corrected by addition in `ae5736854` and their gate is green. No deliberate exception is taken. Grade A.
