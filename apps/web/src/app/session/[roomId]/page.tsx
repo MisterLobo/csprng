@@ -963,61 +963,87 @@ export function CallScreen({
           kind: 'audio' | 'video';
         };
         const peerAliases = new Set<string>();
+        // joinAckChannel installs its room:peers listener before `join` is
+        // emitted; drain anything observed during the handshake so a peer
+        // that arrived mid-join is still cross-checked against the carrier.
+        for (const payload of joinChannel.earlyRoomPeers) {
+          for (const remoteAlias of parseRoomPeers(payload, roomId, alias) ??
+            [])
+            peerAliases.add(remoteAlias);
+        }
         const remoteStreams = new Map<string, MediaStream>();
         let published = false;
         let pendingProducers: ProducerEntry[] = [];
+        let carrierApplying = false;
 
         const applyProducerCarrier = async (): Promise<void> => {
-          if (pendingProducers.length === 0) return;
+          // Serialize overlapping room:peers / room:producers events. A single
+          // in-flight drain owns the queue; each batch is detached (and the
+          // queue cleared) before any await, so a second event cannot re-apply
+          // the same producer.
+          if (carrierApplying) return;
+          carrierApplying = true;
           try {
-            if (!published) {
-              published = true;
-              for (const track of previewStreamRef.current?.getTracks() ?? []) {
-                await media.publishTrack(
-                  track.kind === 'audio' ? 'audio' : 'video',
-                  track,
+            while (pendingProducers.length > 0) {
+              const batch = pendingProducers;
+              pendingProducers = [];
+              try {
+                if (!published) {
+                  for (const track of previewStreamRef.current?.getTracks() ??
+                    []) {
+                    await media.publishTrack(
+                      track.kind === 'audio' ? 'audio' : 'video',
+                      track,
+                    );
+                  }
+                  published = true;
+                }
+                for (const producer of batch) {
+                  if (
+                    producer.alias === alias ||
+                    !peerAliases.has(producer.alias) ||
+                    remoteStreams.has(producer.alias)
+                  ) {
+                    continue;
+                  }
+                  remoteStreams.set(
+                    producer.alias,
+                    await media.attachRemote(
+                      producer.producer_id,
+                      producer.kind,
+                    ),
+                  );
+                }
+                setRemoteParticipants((prev) => {
+                  const byId = new Map(
+                    prev.map((participant) => [participant.id, participant]),
+                  );
+                  for (const [remoteAlias, stream] of remoteStreams) {
+                    const existing = byId.get(remoteAlias);
+                    byId.set(
+                      remoteAlias,
+                      existing === undefined
+                        ? {
+                            id: remoteAlias,
+                            name: REMOTE_TILE_NAME,
+                            stream,
+                          }
+                        : { ...existing, stream },
+                    );
+                  }
+                  return [...byId.values()];
+                });
+              } catch (error) {
+                // Fail closed: an unavailable native track leaves the existing
+                // tile untouched. No placeholder or guessed stream is emitted.
+                console.error(
+                  '[session media] remote track unavailable',
+                  error instanceof Error ? error.message : '',
                 );
               }
             }
-            for (const producer of pendingProducers) {
-              if (
-                producer.alias === alias ||
-                !peerAliases.has(producer.alias) ||
-                remoteStreams.has(producer.alias)
-              ) {
-                continue;
-              }
-              remoteStreams.set(
-                producer.alias,
-                await media.attachRemote(producer.producer_id, producer.kind),
-              );
-            }
-            setRemoteParticipants((prev) => {
-              const byId = new Map(
-                prev.map((participant) => [participant.id, participant]),
-              );
-              for (const [remoteAlias, stream] of remoteStreams) {
-                const existing = byId.get(remoteAlias);
-                byId.set(
-                  remoteAlias,
-                  existing === undefined
-                    ? {
-                        id: remoteAlias,
-                        name: REMOTE_TILE_NAME,
-                        stream,
-                      }
-                    : { ...existing, stream },
-                );
-              }
-              return [...byId.values()];
-            });
-          } catch (error) {
-            // Fail closed: an unavailable native track leaves the existing
-            // tile untouched. No placeholder or guessed stream is emitted.
-            console.error(
-              '[session media] remote track unavailable',
-              error instanceof Error ? error.message : '',
-            );
+          } finally {
+            carrierApplying = false;
           }
         };
 

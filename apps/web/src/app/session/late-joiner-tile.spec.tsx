@@ -45,6 +45,22 @@ const BOB_ALIAS = '00000000-0000-4000-8000-000000000002';
 const PRODUCER_ALICE = 'producer-alice-video';
 const PRODUCER_BOB = 'producer-bob-video';
 
+/**
+ * The exact object the signalling `consume` ack grants. Identity is asserted:
+ * the native consume call must carry THIS object, never device capabilities.
+ */
+const GRANTED_RTP_PARAMETERS = {
+  codecs: [
+    {
+      mimeType: 'video/VP8',
+      kind: 'video',
+      clockRate: 90000,
+      payloadType: 96,
+      parameters: {},
+    },
+  ],
+};
+
 const CAPS = {
   codecs: [
     {
@@ -126,6 +142,10 @@ class FakeNativeTransport implements MediaTransportLike {
   }
 
   async consume(params: NativeConsumeParams): Promise<NativeTrackHandle> {
+    operationLog.push(
+      `${this.owner}:native-consume:${params.producerId ?? ''}`,
+    );
+    nativeConsumeCalls.push({ owner: this.owner, params });
     const handler = this.handlers.get('consume');
     if (handler === undefined) throw new Error('no native consume listener');
     const producerId = params.producerId ?? '';
@@ -192,6 +212,10 @@ class FakeSocket implements SignalingSocket {
     ack?: (response: SignalingAck) => void,
   ): void {
     this.emitted.push({ event, payload });
+    if (event === 'clientmessage' && payload.action === 'consume')
+      operationLog.push(
+        `${this.owner}:signaling-consume:${String(payload.producer_id ?? '')}`,
+      );
     if (event === 'join') {
       ack?.({
         type: 'join',
@@ -230,7 +254,8 @@ class FakeSocket implements SignalingSocket {
           type: 'consume',
           consumer_id: `consumer-${this.owner}`,
           producer_id: payload.producer_id,
-          rtp_parameters: {},
+          kind: 'video',
+          rtp_parameters: malformedConsumeAck ? {} : GRANTED_RTP_PARAMETERS,
         } as unknown as SignalingAck;
       default:
         return {
@@ -330,6 +355,10 @@ let uuidCounter = 0;
 let localTrackQueue: Track[] = [];
 let seenLogs: unknown[][] = [];
 let logSpy: jest.SpyInstance | null = null;
+/** Ordered seam log: proves signaling consume precedes native consume. */
+let operationLog: string[] = [];
+let nativeConsumeCalls: { owner: Owner; params: NativeConsumeParams }[] = [];
+let malformedConsumeAck = false;
 
 function makeWorld(owner: Owner, socket: FakeSocket): CallScreenDeps {
   const connector: SignalingConnector = () => socket;
@@ -371,6 +400,9 @@ function tileStream(
 
 beforeEach(() => {
   seenLogs = [];
+  operationLog = [];
+  nativeConsumeCalls = [];
+  malformedConsumeAck = false;
   const originalLog = console.log.bind(console);
   logSpy = jest
     .spyOn(console, 'log')
@@ -509,8 +541,88 @@ it('first joiner produces, late joiner renders a real remote tile (LATE_JOINER_T
   ).toBe(ALICE_LOCAL_TRACK);
   expect(aliceSocket.actions('consume')[0]?.producer_id).toBe(PRODUCER_BOB);
 
+  // Production-path proof: signaling `consume` is issued FIRST, the native
+  // consume call follows, and it carries the server-granted rtp_parameters
+  // object BY IDENTITY — never router/device capabilities. The fake does not
+  // synthesize the tagged action, so this is the real media-negotiation path.
+  const bobSignaling = `bob:signaling-consume:${PRODUCER_ALICE}`;
+  const bobNative = `bob:native-consume:${PRODUCER_ALICE}`;
+  expect(operationLog.filter((entry) => entry === bobSignaling)).toHaveLength(
+    1,
+  );
+  expect(operationLog.indexOf(bobNative)).toBeGreaterThan(
+    operationLog.indexOf(bobSignaling),
+  );
+  const bobConsumeCall = nativeConsumeCalls.find(
+    (call) => call.owner === 'bob' && call.params.producerId === PRODUCER_ALICE,
+  );
+  expect(bobConsumeCall).toBeDefined();
+  expect(bobConsumeCall?.params.id).toBe('consumer-bob');
+  expect(bobConsumeCall?.params.kind).toBe('video');
+  expect(bobConsumeCall?.params.rtpParameters).toBe(GRANTED_RTP_PARAMETERS);
+  expect(bobConsumeCall?.params.rtpParameters).not.toBe(CAPS);
+
   // Assert-then-print: one exact, four-space-indented marker on stdout.
   process.stdout.write('    LATE_JOINER_TILE=1\n');
+});
+
+it('malformed consume ack fails closed without a native consume (CONSUME_ACK_REFUSED)', async () => {
+  malformedConsumeAck = true;
+  // Bob joins alone here; advance the alias counter so his own alias is not
+  // the remote ALICE_ALIAS (which the carrier cross-check must reject).
+  uuidCounter = 1;
+  const errorSpy = jest
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
+  const bobSocket = new FakeSocket('bob');
+  const bob = render(
+    <CallScreen roomId={ROOM_ID} preview deps={makeWorld('bob', bobSocket)} />,
+  );
+  fireEvent.click(within(bob.container).getByRole('button', { name: 'Join' }));
+  await waitFor(() => {
+    expect(
+      within(bob.container).getByText(`router_id: ${ROUTER_ID}`),
+    ).toBeTruthy();
+  });
+  await waitFor(() => {
+    expect(
+      seenLogs.filter((args) => args[0] === 'CALLSCREEN_JOIN_WIRED').length,
+    ).toBe(1);
+  });
+
+  actReceive(bobSocket, 'room:peers', {
+    room_id: ROOM_ID,
+    peers: [{ alias: ALICE_ALIAS }],
+  });
+  actReceive(bobSocket, 'room:producers', {
+    room_id: ROOM_ID,
+    producers: [
+      { alias: ALICE_ALIAS, producer_id: PRODUCER_ALICE, kind: 'video' },
+    ],
+  });
+
+  // Signaling consume was sent, but the empty rtp_parameters grant is refused
+  // before any native consume — no fabricated tile, no device-cap fallback.
+  await waitFor(() => {
+    expect(
+      errorSpy.mock.calls.some((args) =>
+        String(args[1] ?? '').includes('rtc: clientmessage refused'),
+      ),
+    ).toBe(true);
+  });
+  expect(operationLog).toContain(`bob:signaling-consume:${PRODUCER_ALICE}`);
+  expect(
+    nativeConsumeCalls.filter(
+      (call) => call.params.producerId === PRODUCER_ALICE,
+    ),
+  ).toHaveLength(0);
+  const bobTile = tileStream(bob.container, ALICE_ALIAS);
+  expect(
+    (
+      bobTile.srcObject as { getTracks(): unknown[] } | undefined
+    )?.getTracks()[0],
+  ).toBeUndefined();
+  errorSpy.mockRestore();
 });
 
 /** Synchronous server push to a fake socket (no timer, no venue). */

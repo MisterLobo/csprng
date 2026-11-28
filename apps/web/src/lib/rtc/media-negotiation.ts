@@ -329,6 +329,7 @@ export interface ConsumeResult {
   readonly consumer_id: string;
   readonly producer_id: string;
   readonly rtp_parameters: unknown;
+  readonly kind?: string;
 }
 
 /** The device-driven media plane shared by both room pages. */
@@ -396,6 +397,10 @@ export async function createMediaPlane(
   );
   const native = device.device() as unknown as MediaDeviceLike;
   const actions = new Map<string, string>();
+  // Grants obtained by the explicit signaling `consume` call. The native
+  // `consume` event is only a callback handshake for mediasoup; it must never
+  // invent an id or re-issue signaling once a server grant already exists.
+  const grantedConsumers = new Map<string, ConsumeResult>();
 
   let sendNative: MediaTransportLike;
   let recvNative: MediaTransportLike;
@@ -487,18 +492,14 @@ export async function createMediaPlane(
       const producerId = info.producerId;
       if (typeof producerId !== 'string' || producerId.length === 0)
         throw new Error(MEDIA_ACK_REFUSED);
-      const ack = await request(
-        {
-          action: 'consume',
-          transport_id: recv.id,
-          producer_id: producerId,
-          rtp_capabilities: native.rtpCapabilities,
-        },
-        'consume',
-      );
-      if (typeof ack.consumer_id !== 'string' || ack.consumer_id.length === 0)
-        throw new Error(MEDIA_ACK_REFUSED);
-      callback({ id: ack.consumer_id });
+      // The explicit `media.consume()` in attachRemote already obtained the
+      // server grant; the native event only resolves mediasoup's callback.
+      // mediasoup-client 3.x never emits this event on the real path and
+      // Signal grants a Consumer only on the tagged clientmessage, so a
+      // grant-less native event is refused rather than re-issuing signaling.
+      const granted = grantedConsumers.get(producerId);
+      if (granted === undefined) throw new Error(MEDIA_ACK_REFUSED);
+      callback({ id: granted.consumer_id });
     } catch (error) {
       errback(error instanceof Error ? error : new Error(MEDIA_ACK_REFUSED));
     }
@@ -516,7 +517,7 @@ export async function createMediaPlane(
     options.socket.emit(event, payload);
   };
 
-  return {
+  const plane: MediaPlane = {
     mode: options.ack === null ? 'dev' : 'join',
     device,
     send,
@@ -554,6 +555,7 @@ export async function createMediaPlane(
         producer_id:
           typeof ack.producer_id === 'string' ? ack.producer_id : producerId,
         rtp_parameters: ack.rtp_parameters,
+        ...(typeof ack.kind === 'string' ? { kind: ack.kind } : {}),
       };
     },
     async publishTrack(kind, track) {
@@ -574,11 +576,22 @@ export async function createMediaPlane(
         typeof recvNative.consume !== 'function'
       )
         throw new Error('rtc: native consume unavailable');
+      // Signal grants a Consumer ONLY on the tagged `consume` clientmessage.
+      // mediasoup-client 3.x has no grant-bearing `consume` event, and router
+      // capabilities are not consumable rtp_parameters — obtain the server's
+      // exact grant over signaling FIRST and fail closed if it is malformed.
+      const grant = await plane.consume(producerId);
+      if (
+        !isObject(grant.rtp_parameters) ||
+        Object.keys(grant.rtp_parameters).length === 0
+      )
+        throw new Error(MEDIA_ACK_REFUSED);
+      grantedConsumers.set(producerId, grant);
       const consumed = await recvNative.consume({
-        id: `pending-${producerId}`,
+        id: grant.consumer_id,
         producerId,
-        kind,
-        rtpParameters: native.rtpCapabilities,
+        kind: grant.kind ?? kind,
+        rtpParameters: grant.rtp_parameters,
       });
       const track = consumed.track;
       if (track === undefined)
@@ -617,6 +630,7 @@ export async function createMediaPlane(
       recv.close();
     },
   };
+  return plane;
 }
 
 /**
@@ -626,10 +640,18 @@ export async function createMediaPlane(
 export function joinAckChannel(socket: SignalingSocket): {
   readonly socket: SignalingSocket;
   readonly ack: Promise<unknown>;
+  readonly earlyRoomPeers: unknown[];
 } {
   let resolveAck!: (value: unknown) => void;
   const ack = new Promise<unknown>((resolve) => {
     resolveAck = resolve;
+  });
+  const earlyRoomPeers: unknown[] = [];
+  // Registered BEFORE the caller emits `join`: a room:peers arriving during
+  // the join handshake is buffered here instead of being lost to a listener
+  // that can only be installed after the async join completes.
+  socket.on('room:peers', (payload: unknown) => {
+    earlyRoomPeers.push(payload);
   });
   const wrapped: SignalingSocket = {
     get connected(): boolean {
@@ -652,7 +674,7 @@ export function joinAckChannel(socket: SignalingSocket): {
       socket.emit(event, payload, callback);
     },
   };
-  return { socket: wrapped, ack };
+  return { socket: wrapped, ack, earlyRoomPeers };
 }
 
 /** Await the captured join ack, fail-closed on a malformed or refused ack. */
