@@ -12,6 +12,7 @@ use hmac::{Hmac, Mac};
 use sha1::Sha1;
 use zeroize::Zeroize;
 
+use super::debug_cause::{debug_cause, startup_debug_enabled};
 use crate::rtc::signaling::SignalingConfig;
 
 type HmacSha1 = Hmac<Sha1>;
@@ -87,7 +88,9 @@ impl TurnMinter {
         now: u64,
     ) -> Result<TurnCredential, TurnMinterError> {
         if self.config.turn_secret.is_empty() {
-            return Err(TurnMinterError::EmptySecret);
+            let err = TurnMinterError::EmptySecret;
+            debug_cause("turn_mint", &err, startup_debug_enabled());
+            return Err(err);
         }
 
         let expiry = now + self.config.turn_ttl_secs - self.config.turn_skew_secs;
@@ -108,10 +111,16 @@ impl TurnMinter {
         use base64::Engine;
         let mut secret = self.config.turn_secret.clone();
 
+        let debug_enabled = startup_debug_enabled();
+        let unsupported_alg = |alg: &str| {
+            let err = TurnMinterError::UnsupportedAlg(alg.to_string());
+            debug_cause("turn_mint", &err, debug_enabled);
+            err
+        };
         let result = match self.config.turn_alg.as_str() {
             "hmac-sha1" => {
                 let mut mac = HmacSha1::new_from_slice(secret.as_bytes())
-                    .map_err(|_| TurnMinterError::UnsupportedAlg("hmac-sha1".to_string()))?;
+                    .map_err(|_| unsupported_alg("hmac-sha1"))?;
                 mac.update(username.as_bytes());
                 let tag = mac.finalize().into_bytes();
                 base64::engine::general_purpose::STANDARD.encode(tag)
@@ -121,12 +130,12 @@ impl TurnMinter {
                 use sha2::Sha256;
                 type HmacSha256 = Hmac<Sha256>;
                 let mut mac = HmacSha256::new_from_slice(secret.as_bytes())
-                    .map_err(|_| TurnMinterError::UnsupportedAlg("hmac-sha256".to_string()))?;
+                    .map_err(|_| unsupported_alg("hmac-sha256"))?;
                 mac.update(username.as_bytes());
                 let tag = mac.finalize().into_bytes();
                 base64::engine::general_purpose::STANDARD.encode(tag)
             }
-            other => return Err(TurnMinterError::UnsupportedAlg(other.to_string())),
+            other => return Err(unsupported_alg(other)),
         };
 
         secret.zeroize();

@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub use super::RoomLifecyclePort;
+use super::debug_cause::{RedactedRoomError, debug_cause, startup_debug_enabled};
 use crate::rtc::Sfu;
 
 /// Peer counts keyed by `((tenant_id, room_id), peer_id)` (TKT-207w).
@@ -212,10 +213,20 @@ impl RoomLifecycle {
             peer_id.to_string(),
         );
         let Some(count) = counts.get_mut(&key) else {
-            return Err(RoomLifecycleError::PeerNotInRoom {
+            let err = RoomLifecycleError::PeerNotInRoom {
                 room_id: room_id.to_string(),
                 peer_id: peer_id.to_string(),
-            });
+            };
+            // Disclosed exception: room/peer ids may resolve to participant
+            // PII, so only that substring is redacted; the raw variant is
+            // preserved. No ticket, bearer, JWT, tenant or TURN secret exists
+            // on this path.
+            debug_cause(
+                "room_lifecycle_leave",
+                &RedactedRoomError(&err),
+                startup_debug_enabled(),
+            );
+            return Err(err);
         };
 
         *count -= 1;
@@ -232,7 +243,13 @@ impl RoomLifecycle {
             if self.grace_period.is_zero() {
                 // Immediate teardown (TKT-207c AC8 parity; 0 = immediate).
                 // Remove from the room→router map.
-                self.sfu.rooms().remove_room(tenant_id, room_id);
+                if !self.sfu.rooms().remove_room(tenant_id, room_id) {
+                    debug_cause(
+                        "room_lifecycle_teardown",
+                        &"teardown found no room map entry",
+                        startup_debug_enabled(),
+                    );
+                }
                 self.run_teardown_hook(tenant_id, room_id);
                 Ok(LeaveResult::RoomDestroyed)
             } else {
@@ -363,7 +380,13 @@ impl PendingTeardownHandle {
             pending.remove(&key);
         }
         // Remove from the room→router map, then run the teardown hook.
-        self.sfu.rooms().remove_room(tenant_id, room_id);
+        if !self.sfu.rooms().remove_room(tenant_id, room_id) {
+            debug_cause(
+                "room_lifecycle_teardown",
+                &"teardown found no room map entry",
+                startup_debug_enabled(),
+            );
+        }
         let hook = self
             .teardown_hook
             .lock()

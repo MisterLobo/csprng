@@ -49,6 +49,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_nats::jetstream::kv::{Config as KvConfig, Store as KvStore};
 
 pub use super::RoomLifecyclePort;
+use super::debug_cause::{debug_cause, startup_debug_enabled};
 use super::room_lifecycle::{LeaveResult, RoomLifecycle, RoomLifecycleError};
 use crate::rtc::Sfu;
 
@@ -306,11 +307,16 @@ impl JetStreamSessionStore {
             }
             StoreBacking::JetStream(ctx) => {
                 let kv = kv_store(ctx, SESSIONS_BUCKET).await?;
-                let payload =
-                    serde_json::to_vec(state).map_err(|e| StoreError::Encode(e.to_string()))?;
+                let payload = serde_json::to_vec(state).map_err(|e| {
+                    debug_cause("store_put", &e, startup_debug_enabled());
+                    StoreError::Encode(e.to_string())
+                })?;
                 kv.put(session_subject(&state.session_id), payload.into())
                     .await
-                    .map_err(|e| StoreError::Backend(e.to_string()))?;
+                    .map_err(|e| {
+                        debug_cause("store_put", &e, startup_debug_enabled());
+                        StoreError::Backend(e.to_string())
+                    })?;
                 Ok(())
             }
             StoreBacking::Unavailable(reason) => Err(StoreError::Backend(reason.clone())),
@@ -330,14 +336,14 @@ impl JetStreamSessionStore {
                 .cloned()),
             StoreBacking::JetStream(ctx) => {
                 let kv = kv_store(ctx, SESSIONS_BUCKET).await?;
-                match kv
-                    .get(session_subject(session_id))
-                    .await
-                    .map_err(|e| StoreError::Backend(e.to_string()))?
-                {
-                    Some(bytes) => serde_json::from_slice(&bytes)
-                        .map(Some)
-                        .map_err(|e| StoreError::Decode(e.to_string())),
+                match kv.get(session_subject(session_id)).await.map_err(|e| {
+                    debug_cause("store_get", &e, startup_debug_enabled());
+                    StoreError::Backend(e.to_string())
+                })? {
+                    Some(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|e| {
+                        debug_cause("store_get", &e, startup_debug_enabled());
+                        StoreError::Decode(e.to_string())
+                    }),
                     None => Ok(None),
                 }
             }
@@ -356,9 +362,10 @@ impl JetStreamSessionStore {
             }
             StoreBacking::JetStream(ctx) => {
                 let kv = kv_store(ctx, SESSIONS_BUCKET).await?;
-                kv.delete(session_subject(session_id))
-                    .await
-                    .map_err(|e| StoreError::Backend(e.to_string()))
+                kv.delete(session_subject(session_id)).await.map_err(|e| {
+                    debug_cause("store_delete", &e, startup_debug_enabled());
+                    StoreError::Backend(e.to_string())
+                })
             }
             StoreBacking::Unavailable(reason) => Err(StoreError::Backend(reason.clone())),
         }
@@ -465,7 +472,10 @@ async fn kv_store(
         ..Default::default()
     })
     .await
-    .map_err(|e| StoreError::Backend(e.to_string()))
+    .map_err(|e| {
+        debug_cause("store_create", &e, startup_debug_enabled());
+        StoreError::Backend(e.to_string())
+    })
 }
 
 /// The JetStream production implementation of [`RoomLifecyclePort`].
@@ -572,7 +582,13 @@ impl JetStreamRoomLifecycle {
         sfu: Arc<Sfu>,
         grace_period: Duration,
     ) -> Result<Self, async_nats::Error> {
-        let context = connect_jetstream(server).await?;
+        let context = match connect_jetstream(server).await {
+            Ok(context) => context,
+            Err(e) => {
+                debug_cause("store_connect", &e, startup_debug_enabled());
+                return Err(e);
+            }
+        };
         Ok(Self::from_context_with_grace(context, sfu, grace_period))
     }
 

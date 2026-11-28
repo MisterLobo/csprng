@@ -49,6 +49,7 @@ use socketioxide::handler::ConnectHandler;
 
 use crate::rtc::Sfu;
 use crate::rtc::authorize::{Authorizer, ProducerRegistry};
+use crate::rtc::signaling::debug_cause::{debug_cause, startup_debug_enabled};
 use crate::rtc::signaling::jetstream_lifecycle::JetStreamRoomLifecycle;
 use crate::rtc::signaling::{InMemoryPresencePublisher, JetStreamPresencePublisher};
 use crate::rtc::signaling::{
@@ -425,10 +426,12 @@ async fn connect_middleware(
     // connect deadline either way.
     let auth = auth.map_err(|_| AuthError)?;
 
+    let debug_enabled = startup_debug_enabled();
     let claims = state
         .validator
         .validate_ticket(&auth.ticket, now_secs())
         .map_err(|e| {
+            debug_cause("connect_middleware_ticket_rejected", &e, debug_enabled);
             tracing::warn!("connect_middleware: ticket rejected: {:?}", e);
             AuthError
         })?;
@@ -536,6 +539,7 @@ async fn connect_handler(socket: SocketRef) {
                 )
                 .await
                 {
+                    debug_cause("join_peer_discovery", &e, startup_debug_enabled());
                     tracing::warn!("room:peers join discovery refused: {e}");
                 }
             }
@@ -794,9 +798,11 @@ pub async fn handle_join(
     tenant_id: &str,
     jti: &str,
 ) -> ServerMessage {
+    let debug_enabled = startup_debug_enabled();
     let router_id = match state.room_lifecycle.join(tenant_id, room_id, peer_id).await {
         Ok(router_id) => router_id,
         Err(e) => {
+            debug_cause("join_room_lifecycle", &e, debug_enabled);
             return ServerMessage::Error {
                 error: e.to_string(),
             };
@@ -809,6 +815,7 @@ pub async fn handle_join(
     {
         Ok(cred) => cred,
         Err(e) => {
+            debug_cause("join_turn_mint", &e, debug_enabled);
             return ServerMessage::Error {
                 error: e.to_string(),
             };
@@ -820,6 +827,7 @@ pub async fn handle_join(
     let producer = match state.sfu.create_transport(tenant_id, room_id).await {
         Ok(producer) => producer,
         Err(e) => {
+            debug_cause("join_producer_transport", &e, debug_enabled);
             return ServerMessage::Error {
                 error: e.to_string(),
             };
@@ -828,6 +836,7 @@ pub async fn handle_join(
     let consumer = match state.sfu.create_transport(tenant_id, room_id).await {
         Ok(consumer) => consumer,
         Err(e) => {
+            debug_cause("join_consumer_transport", &e, debug_enabled);
             return ServerMessage::Error {
                 error: e.to_string(),
             };
@@ -841,11 +850,13 @@ pub async fn handle_join(
         .peer_transports
         .record(room_id, peer_id, consumer.transport_id());
 
-    let rtp_capabilities = state
-        .sfu
-        .router_for(tenant_id, room_id)
-        .ok()
-        .map(|route| route.router().rtp_capabilities());
+    let rtp_capabilities = match state.sfu.router_for(tenant_id, room_id) {
+        Ok(route) => Some(route.router().rtp_capabilities()),
+        Err(e) => {
+            debug_cause("join_router_capability", &e, debug_enabled);
+            None
+        }
+    };
 
     let response = ServerMessage::Join {
         router_id,
@@ -867,6 +878,7 @@ pub async fn handle_join(
         .publish(PresenceKind::Join, tenant_id, room_id, peer_id)
         .await
     {
+        debug_cause("presence_join_publish", &e, debug_enabled);
         tracing::warn!("presence join publish failed: {e}");
     }
     response
@@ -1072,7 +1084,9 @@ pub async fn publish_disconnect_presence(
     room_id: &str,
     peer_id: &str,
 ) {
-    if disposal.room.is_err() {
+    let debug_enabled = startup_debug_enabled();
+    if let Err(e) = &disposal.room {
+        debug_cause("disconnect_disposal", e, debug_enabled);
         return;
     }
     if let Err(e) = state
@@ -1080,6 +1094,7 @@ pub async fn publish_disconnect_presence(
         .publish(PresenceKind::Leave, tenant_id, room_id, peer_id)
         .await
     {
+        debug_cause("presence_leave_publish", &e, debug_enabled);
         tracing::warn!("presence leave publish failed: {e}");
     }
 }
@@ -1093,6 +1108,7 @@ pub async fn handle_leave(
     room_id: &str,
     peer_id: &str,
 ) -> ServerMessage {
+    let debug_enabled = startup_debug_enabled();
     let PeerDisposal {
         transports_disposed,
         room,
@@ -1117,6 +1133,7 @@ pub async fn handle_leave(
             transports_disposed,
         },
         Err(e) => {
+            debug_cause("leave_disposal", &e, debug_enabled);
             return ServerMessage::Error {
                 error: e.to_string(),
             };
@@ -1132,6 +1149,7 @@ pub async fn handle_leave(
         .publish(PresenceKind::Leave, tenant_id, room_id, peer_id)
         .await
     {
+        debug_cause("presence_leave_publish", &e, debug_enabled);
         tracing::warn!("presence leave publish failed: {e}");
     }
     response
