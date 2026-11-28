@@ -583,10 +583,22 @@ export function CallScreen({
       // Enumeration failure: pickers render their own fallbacks.
     }
     try {
-      const stream = await media.getUserMedia({ audio: true, video: true });
+      const get = (c: MediaStreamConstraints) =>
+        media.getUserMedia(c).catch(() => null);
+      const stream =
+        (await get({ audio: true, video: true })) ??
+        (await get({ audio: true })) ??
+        (await get({ video: true }));
       previewStreamRef.current = stream;
       setPreviewStream(stream);
-      setPermission('granted');
+      setPermission(stream === null ? 'denied' : 'granted');
+      console.debug(
+        '[rtc-diag] stage=preview',
+        stream
+          ?.getTracks()
+          .map((t) => t.kind)
+          .join(',') || 'none',
+      );
     } catch {
       setPermission('denied');
     }
