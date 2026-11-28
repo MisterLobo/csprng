@@ -461,50 +461,50 @@ The responsible agent must record every material decision here WITH its reasonin
   ```
   → exit 0, output `OK`; the AWK scopes to the `debug_cause` function body only (the `live_session_stage` helper keeps its own `tracing::debug!` byte-identically, so a whole-file `debug!` check would be wrong): the body must contain `tracing::error!` and `root_cause`, and must contain no `tracing::debug!`. The two greps re-resolve the byte-identical AC14 signature needle and the prod FATAL call; `main.rs` and the five AC10 core security paths stay byte-identical under AC25's guard. RED at amendment: the landed body emits `tracing::debug!(%site, cause = %err, stack = %stack)` with no `root_cause`, so the AWK exits 1.
 
-- [ ] **AC29 — The `join` handler emits its DEBUG entry indicator (R18, R20).** Pass bar:
+- [x] **AC29 — The `join` handler emits its DEBUG entry indicator (R18, R20).** Pass bar:
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_ws_event_logging ws_join_handler_entry_is_logged -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'WS_EVENT_JOIN_RECEIVED=1' <<< "$out")" -eq 1 && echo OK
   ```
   → exit 0, output `OK`; single outcome, hermetic. The fake-socket fixture drives the `"join"` handler with `DEBUG=1`, asserts the captured `live_session_stage` field equals `WS_EVENT_JOIN_RECEIVED` on entry, asserts the captured record carries no id/alias/ticket/secret field, then prints the marker after its assertions. RED at amendment: the fixture file `apps/signal/tests/rtc_ws_event_logging.rs` is absent and the token has zero occurrences in `endpoint.rs`, so the cargo command fails closed with no marker and no `OK`.
-- [ ] **AC30 — The four media handlers emit their DEBUG entry indicators (R18, R20).** Pass bar:
+- [x] **AC30 — The four media handlers emit their DEBUG entry indicators (R18, R20).** Pass bar:
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_ws_event_logging ws_media_handler_entries_are_logged -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'WS_EVENT_MEDIA_ENTRIES_OK=1' <<< "$out")" -eq 1 && echo OK
   ```
   → exit 0, output `OK`; single outcome, hermetic. One fixture drives `offer`, `answer`, `ice` and `clientmessage` through the fake socket and asserts `WS_EVENT_OFFER_RECEIVED`, `WS_EVENT_ANSWER_RECEIVED`, `WS_EVENT_ICE_RECEIVED` and `WS_EVENT_CLIENTMESSAGE_RECEIVED` are each present in the capture (one box covers the four media entries as one outcome), then prints the marker. RED at amendment: same absent-fixture anchor as AC29. The marker contains no `FAIL` substring.
-- [ ] **AC31 — The two stub handlers emit their DEBUG entry indicators (R18, R20).** Pass bar:
+- [x] **AC31 — The two stub handlers emit their DEBUG entry indicators (R18, R20).** Pass bar:
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_ws_event_logging ws_stub_handler_entries_are_logged -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'WS_EVENT_STUB_ENTRIES_OK=1' <<< "$out")" -eq 1 && echo OK
   ```
   → exit 0, output `OK`; single outcome, hermetic. The fixture drives `get-router-caps` and `transport-connect` and asserts `WS_EVENT_GET_ROUTER_CAPS_RECEIVED` and `WS_EVENT_TRANSPORT_CONNECT_RECEIVED` are each present at least once (both registered closures emit the same token where the tree registers the name twice), with the ack/JSON shapes byte-identical, then prints the marker. RED at amendment: same absent-fixture anchor as AC29. The marker contains no `FAIL` substring.
-- [ ] **AC32 — The teardown handlers emit their DEBUG entry indicators (R18, R20).** Pass bar:
+- [x] **AC32 — The teardown handlers emit their DEBUG entry indicators (R18, R20).** Pass bar:
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_ws_event_logging ws_leave_and_disconnect_entries_are_logged -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'WS_EVENT_TEARDOWN_ENTRIES_OK=1' <<< "$out")" -eq 1 && echo OK
   ```
   → exit 0, output `OK`; single outcome, hermetic. One fixture drives the `leave` event and the `on_disconnect` callback and asserts `WS_EVENT_LEAVE_RECEIVED` and `WS_EVENT_DISCONNECT_RECEIVED` in the capture (one box covers both teardown entries as one outcome), then prints the marker. RED at amendment: same absent-fixture anchor as AC29. The marker contains no `FAIL` substring.
-- [ ] **AC33 — A handler-level failure logs its `_FAILED` token and the raw cause at ERROR (R19, R20).** Pass bar:
+- [x] **AC33 — A handler-level failure logs its `_FAILED` token and the raw cause at ERROR (R19, R20).** Pass bar:
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_ws_event_logging ws_handler_failure_logs_raw_cause -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'WS_EVENT_FAILURE_CAUSE_OK=1' <<< "$out")" -eq 1 && echo OK
   ```
   → exit 0, output `OK`; single outcome, hermetic. The fixture drives one handler failure (the `join` handler with a failing room-lifecycle double returning `RoomLifecycleError::CreateFailed("ws_cause_sentinel_do_not_log_pii")`) and asserts a `WS_EVENT_*_FAILED` token, a three-argument `debug_cause` record at ERROR with `site = ws_join`, the exact raw `cause`, a non-empty `stack` and no PII sentinel in the capture, then prints the marker after its assertions. RED at amendment: same absent-fixture anchor as AC29. **Marker-convention exception:** the literal `WS_EVENT_FAILURE_CAUSE_OK=1` is pinned verbatim by the user ruling and contains the substring `FAIL` only inside the word `FAILURE`; the no-`FAIL` convention is disclosed as excepted for this one marker in the amendment verification note and holds for AC30–AC32 and AC34.
-- [ ] **AC34 — Each dispatched `clientmessage` action logs its token and paired raw cause (R21, R20).** Pass bar:
+- [x] **AC34 — Each dispatched `clientmessage` action logs its token and paired raw cause (R21, R20).** Pass bar:
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_ws_event_logging ws_clientmessage_actions_are_logged -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'WS_CLIENTMESSAGE_ACTIONS_OK=1' <<< "$out")" -eq 1 && echo OK
   ```
   → exit 0, output `OK`; single outcome, hermetic. One fixture drives all four actions (`ConnectProducerTransport`, `ConnectConsumerTransport`, `Produce`, `Consume`) through a fake authorizer on both the success and failure paths; it asserts `WS_CLIENTMESSAGE_CONNECT_PRODUCER`, `WS_CLIENTMESSAGE_CONNECT_CONSUMER`, `WS_CLIENTMESSAGE_PRODUCE` and `WS_CLIENTMESSAGE_CONSUME` on success, and for each the matching `_FAILED` token paired with an ERROR `debug_cause("ws_clientmessage_<action>", &e, enabled)` carrying the exact raw cause, with ack shapes byte-identical and no transport/producer/consumer id, RTP parameter, room/peer id, alias, ticket, claim or secret in any indicator, then prints the marker after its assertions. RED at amendment: same absent-fixture anchor as AC29. The marker contains no `FAIL` substring.
 
-- [ ] **AC35 — With DEBUG=1 the file sink carries the root-cause ERROR and a live-session stage indicator (R22, R23).** Pass bar:
+- [x] **AC35 — With DEBUG=1 the file sink carries the root-cause ERROR and a live-session stage indicator (R22, R23).** Pass bar:
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_debug_file_sink debug_file_has_root_cause -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'DEBUG_FILE_HAS_ROOT_CAUSE=1' <<< "$out")" -eq 1 && echo OK
   ```
   → exit 0, output `OK`; single outcome, hermetic. With `debug_enabled = true` and a scoped file-writer subscriber, the fixture drives one `debug_cause("join_room_lifecycle", &RoomLifecycleError::CreateFailed("file_sink_root_cause_sentinel"), true)` and one `live_session_stage("LIVE_SESSION_JOIN_ACK_OK", true)`, then reads the scoped file and asserts it contains a line with `root_cause=LIVE_SESSION_ROOT_CAUSE`, the exact raw cause `create_failed: file_sink_root_cause_sentinel`, the `site=join_room_lifecycle`, and at least one `live_session_stage` indicator token `LIVE_SESSION_JOIN_ACK_OK`, printing the marker after its assertions. RED at amendment: `apps/signal/tests/rtc_debug_file_sink.rs` is absent, so `cargo test -p signal --test rtc_debug_file_sink debug_file_has_root_cause` fails closed with no marker and no `OK`.
-- [ ] **AC36 — With DEBUG=0 the sink creates and writes no file; prod FATAL stays byte-identical (R22, R24, R7).** Pass bar:
+- [x] **AC36 — With DEBUG=0 the sink creates and writes no file; prod FATAL stays byte-identical (R22, R24, R7).** Pass bar:
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_debug_file_sink debug_off_creates_no_file -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'DEBUG_FILE_OFF_NO_WRITE=1' <<< "$out")" -eq 1 || exit 1
@@ -512,13 +512,13 @@ The responsible agent must record every material decision here WITH its reasonin
   echo OK
   ```
   → exit 0, output `OK`; one decisive `OK`. The fixture drives the same failure and stage paths with `debug_enabled = false` and a scoped file writer at a scoped path, asserts that path has no file and no bytes written (`std::fs::metadata` returns `NotFound`), asserts `debug_fatal_reason(true, true)` is non-empty and the other three combinations are `None`, then prints the marker after its assertions; the bar's static grep re-resolves the FATAL boot call at `main.rs:41-44`. Single outcome: DEBUG=0 writes no file and prod + DEBUG=1 still exits before any file is opened. RED at amendment: same absent-fixture anchor as AC35. Marker contains no `FAIL` substring.
-- [ ] **AC37 — The file sink carries no secret or PII bytes (R23, R8, R5a).** Pass bar:
+- [x] **AC37 — The file sink carries no secret or PII bytes (R23, R8, R5a).** Pass bar:
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_debug_file_sink debug_file_has_no_secrets -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'DEBUG_FILE_NO_SECRETS=1' <<< "$out")" -eq 1 && echo OK
   ```
   → exit 0, output `OK`; single outcome, hermetic. With `debug_enabled = true` the fixture drives failures carrying adversarial sentinels for all seven classes — join ticket, bearer, JWT claim, tenant secret, TURN secret, cookie and participant-PII room/peer id — through the same seams, with `PeerNotInRoom` ids passed through `RedactedRoomError`, then reads the file bytes and asserts each sentinel is absent while the disclosed `peer_not_in_room: <redacted>/<redacted>` string is present, printing the marker after its assertions. RED at amendment: same absent-fixture anchor as AC35. Marker contains no `FAIL` substring.
-- [ ] **AC38 — The file sink is plain text: no ANSI escape bytes, root cause still present (R22, R23; by addition 2026-11-28).** Pass bar (pinned capture-then-`grep -cFx` form, one decisive `OK`, no `✓`, no bare piped grep):
+- [x] **AC38 — The file sink is plain text: no ANSI escape bytes, root cause still present (R22, R23; by addition 2026-11-28).** Pass bar (pinned capture-then-`grep -cFx` form, one decisive `OK`, no `✓`, no bare piped grep):
   ```
   out=$(cd apps/signal && FORCE_COLOR=0 cargo test -p signal --test rtc_debug_file_sink debug_file_has_no_ansi_escapes -- --nocapture 2>&1) || { printf '%s\n' "$out"; exit 1; }
   test "$(grep -cFx -- 'DEBUG_FILE_PLAIN_TEXT=1' <<< "$out")" -eq 1 && echo OK
@@ -1082,6 +1082,62 @@ PM cutter record only — no implementation, dispatch, QA, close or push. `Statu
 - **Gates executed with this ticket staged (all exit 0):** `node scripts/gate-doc-integrity.mjs --quiet` → `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=308  PLACEHOLDER=1  UNDATED=1`, `VERDICT: PASS`; `node scripts/gate-ticket-uniqueness.mjs` → `PASS — 703 ticket files, 403 unique numeric IDs, 0 duplicates`, `VERDICT: PASS`; `node scripts/gate-ticket-index-order.mjs --quiet` → `TOTALS SCANNED=703 SKIPPED=62 VIOLATIONS=0`, `VERDICT: PASS`; `node scripts/gate-ticket-required-sections.mjs` → `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=0`, `VERDICT: PASS`; `node scripts/gate-ticket-scope-clarity.mjs --staged --quiet` → `1 ticket file(s) scanned (1 gated, 0 pre-rule/grandfathered)`, `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=0`, `VERDICT: PASS`; `node scripts/gate-session-stamp-order.mjs` → `2885 stamps across 86 file(s), 0 violation(s)`, `VERDICT: PASS`; `node scripts/gate-session-stamp-future.mjs` → `AHEAD=0 COMPARABLE=2884 EXEMPT_EST=0 EXEMPT_OTHER_OFFSET=1`, `VERDICT: PASS`; `node scripts/gate-adr-review-integrity.mjs --staged` → `REGRESSION=0 HISTORICAL-DISCLOSED=0 ADVISORY=0`, `VERDICT: PASS`. Disclosed: the staged ADR form scans **0** ADRs and **0** tickets because this amendment stages no ADR and no ADR-bound ticket — the staged form is applicable, not proof of corpus-wide ADR hygiene; foreign corpus findings remain reported, never repaired.
 - **Foreign paths untouched:** the Cargo.toml mediasoup bump, ADR edits, `apps/web/src/lib/rtc/media-negotiation.ts` debug line, gate-script edits, the AC35–AC37 fixture file, the gitignored `apps/signal/tmp/signal-debug.log`, session files and infra YAMLs are other lanes' work; none was staged, repaired or swept. Only this ticket file is staged under `Refs: TKT-412`.
 
+### WS handler + plain-text file-sink implementation verification (2026-11-28, by addition; implementer)
+
+Implementer evidence for the WS-handler slice and the plain-text file-sink slice. `Status` stays `open`; this pass files no close verdict and no code-review grade. AC1–AC28 stay `[x]` byte-identically; AC29–AC38 are ticked on their own bars below — **38/38 ticked**. The CLOSE STOP LINE in `## Prerequisites` remains UNRESOLVED (no `root_cause` line from a real join has been supplied), so no closer may flip `done` on the strength of these bars.
+
+**New code commit (this slice):** `bd1964d22558de8da8679605d24de5fd186de3bc` (short `bd1964d225`) — `fix(signal): write plain-text DEBUG file via separate fmt layer`; `git show -s --format='%B'` verifies the exact footer `Refs: TKT-412`. Two-path file list (`git show --name-status --format=''`):
+
+- `apps/signal/src/bin/main.rs` — the `BoxMakeWriter`/`std::io::stdout.and(Arc<File>)` single-layer fanout is replaced by two layers composed into the SAME subscriber per arm: a console `fmt` layer on `std::io::stdout` keeping today's formatting (ANSI in the console arm, `.json()` in the JSON arm) and a file `fmt` layer on the already-open `Arc<File>` with `.with_ansi(false)`. Both arms keep `with_target(true).with_file(true).with_line_number(true)` and exactly one `.init()`; no second subscriber, no new dependency/env/path.
+- `apps/signal/tests/rtc_debug_file_sink.rs` — new top-level case `debug_file_has_no_ansi_escapes` (prints `DEBUG_FILE_PLAIN_TEXT=1` after all assertions); the three prior cases are byte-identical.
+
+**Prior landing commits verified by `git show -s --format='%B'` to carry the exact footer `Refs: TKT-412`:**
+
+- `fd800e9cad25f089077314a6a572b3483e0e420b` (short `fd800e9ca`) — `feat(signal): log WS handler stages and per-action raw causes`. File list: `apps/signal/src/rtc/signaling/endpoint.rs` (entry/`_FAILED` tokens and per-action `clientmessage` raw-cause pairs), `apps/signal/tests/rtc_ws_event_logging.rs` (new hermetic fixture).
+- `45f00eea1c7fa7af345011f2ea2fd25525acd44d` (short `45f00eea1`) — `test(signal): use distinct RTP mids in WS logging fixture`. File list: `apps/signal/tests/rtc_ws_event_logging.rs` only.
+- `74817bcafd23f0c1fb285bdb843b90d82d28db81` (short `74817bcaf`) — `feat(signal): tee DEBUG diagnostics to dev-only file sink`. File list: `apps/signal/src/bin/main.rs`, `apps/signal/tests/rtc_debug_file_sink.rs` (new hermetic fixture).
+
+**AC29–AC38 — all ten bars executed verbatim, capture-then-`grep -cFx`, one decisive `OK` each, `FORCE_COLOR=0`, `--nocapture`, no bare piped grep and no `✓` dependency.** Every case reported `running 1 test` / `test <case> ... ok` / `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; N filtered out`, one exact-line marker (`MARKER_COUNT=1`) and `EXIT=0`:
+
+| AC | Fixture | Case | Marker | Bar |
+| --- | --- | --- | --- | --- |
+| AC29 | `rtc_ws_event_logging` | `ws_join_handler_entry_is_logged` | `WS_EVENT_JOIN_RECEIVED=1` | `OK`, exit 0 |
+| AC30 | `rtc_ws_event_logging` | `ws_media_handler_entries_are_logged` | `WS_EVENT_MEDIA_ENTRIES_OK=1` | `OK`, exit 0 |
+| AC31 | `rtc_ws_event_logging` | `ws_stub_handler_entries_are_logged` | `WS_EVENT_STUB_ENTRIES_OK=1` | `OK`, exit 0 |
+| AC32 | `rtc_ws_event_logging` | `ws_leave_and_disconnect_entries_are_logged` | `WS_EVENT_TEARDOWN_ENTRIES_OK=1` | `OK`, exit 0 |
+| AC33 | `rtc_ws_event_logging` | `ws_handler_failure_logs_raw_cause` | `WS_EVENT_FAILURE_CAUSE_OK=1` | `OK`, exit 0 |
+| AC34 | `rtc_ws_event_logging` | `ws_clientmessage_actions_are_logged` | `WS_CLIENTMESSAGE_ACTIONS_OK=1` | `OK`, exit 0 |
+| AC35 | `rtc_debug_file_sink` | `debug_file_has_root_cause` | `DEBUG_FILE_HAS_ROOT_CAUSE=1` | `OK`, exit 0 |
+| AC36 | `rtc_debug_file_sink` | `debug_off_creates_no_file` | `DEBUG_FILE_OFF_NO_WRITE=1` | `OK`, exit 0 |
+| AC37 | `rtc_debug_file_sink` | `debug_file_has_no_secrets` | `DEBUG_FILE_NO_SECRETS=1` | `OK`, exit 0 |
+| AC38 | `rtc_debug_file_sink` | `debug_file_has_no_ansi_escapes` | `DEBUG_FILE_PLAIN_TEXT=1` | `OK`, exit 0 |
+
+All ten markers observed exactly once: `WS_EVENT_JOIN_RECEIVED=1`, `WS_EVENT_MEDIA_ENTRIES_OK=1`, `WS_EVENT_STUB_ENTRIES_OK=1`, `WS_EVENT_TEARDOWN_ENTRIES_OK=1`, `WS_EVENT_FAILURE_CAUSE_OK=1`, `WS_CLIENTMESSAGE_ACTIONS_OK=1`, `DEBUG_FILE_HAS_ROOT_CAUSE=1`, `DEBUG_FILE_OFF_NO_WRITE=1`, `DEBUG_FILE_NO_SECRETS=1`, `DEBUG_FILE_PLAIN_TEXT=1`. AC33's marker is the user's exact pin; `FAIL` occurs only inside `FAILURE` (disclosed convention exception in the WS amendment note).
+
+**AC38 bar — verbatim output:**
+
+```
+===== AC38 bar (verbatim) =====
+running 1 test
+DEBUG_FILE_PLAIN_TEXT=1
+test debug_file_has_no_ansi_escapes ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.40s
+MARKER_LINE=DEBUG_FILE_PLAIN_TEXT=1
+MARKER_COUNT=1
+OK
+EXIT=0
+```
+
+**Aggregate hermetic suites:** `cargo test -p signal --test rtc_ws_event_logging -- --nocapture` → `running 6 tests` / `test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`; all six WS markers observed. `cargo test -p signal --test rtc_debug_file_sink -- --nocapture` → `running 4 tests` / `test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`; all four file-sink markers (`DEBUG_FILE_OFF_NO_WRITE=1`, `DEBUG_FILE_HAS_ROOT_CAUSE=1`, `DEBUG_FILE_PLAIN_TEXT=1`, `DEBUG_FILE_NO_SECRETS=1`) observed. Nothing skipped, renamed or downloaded; no venue, service, credential or port-forward.
+
+**Field-boundary and no-ANSI proof:** the WS fixture's `assert_entry` checks each handler-entry record carries only the event token (no room/peer id, alias, ticket, bearer, claim, secret, transport id, RTP parameter or PII), `assert_failure_pair` checks the `_FAILED` token plus an ERROR `debug_cause` with the exact raw cause, non-empty `stack` and site `ws_*`, and `assert_no_sensitive` checks nine adversarial sentinel classes are absent. The file-sink fixture asserts the disclosed `RedactedRoomError` `peer_not_in_room: <redacted>/<redacted>` string survives and eight sentinel classes are absent (AC37), and AC38 reads the scoped file's raw bytes and asserts zero `0x1b` bytes, zero `\x1b[2m`/`\x1b[34m`/`\x1b[31m` sequences and zero bare `[2m`/`[34m`/`[31m` sequences while the plain-text `root_cause=LIVE_SESSION_ROOT_CAUSE` marker remains present. In production `main.rs`, the file layer is the only one with `.with_ansi(false)`; the console JSON/ANSI formatting is untouched. The `DEBUG == "1"` gate, `DEBUG=0` silence, prod + `DEBUG=1` FATAL before any open/listener/subscriber, and every R8/R5a/R23 redaction rule stay byte-identical.
+
+**Static guards re-run after the code commit:** AC2/AC13 if/else AWK guard → `OK`, exit 0 (`grep -cF '.init()'` → **2**, `} else {` present, `with_target(`/`with_file(`/`with_line_number(` in both arms); AC28 function-scoped `debug_cause` body guard → `OK`, exit 0; AC11 scoped no-new-dependency guard → `OK`, exit 0. No STOP condition was reached: the two-layer composition is expressible with the enabled `tracing-subscriber` features, keeps exactly one `.init()` per arm, and needs no new dependency.
+
+**Gates:** `cargo fmt --check -p signal` exit 0; `cargo check -p signal --tests` exit 0; scoped `cargo clippy -p signal --all-targets` exit 0 with exactly the two recorded pre-existing foreign findings (`apps/signal/src/rtc/signaling/auth.rs:167` `manual_contains`; `apps/signal/tests/rtc_presence_bridge.rs:312-313` `doc_lazy_continuation`), carried forward not repaired; `node scripts/gate-doc-integrity.mjs --quiet` → `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1`, `VERDICT: PASS`, exit 0; `node scripts/gate-done-ac-ticked.mjs --quiet` → `REGRESSION=0`, `VERDICT: PASS`; `node scripts/gate-audit-placeholder.mjs --quiet` → `REGRESSION=0`, `VERDICT: PASS`; `node scripts/gate-ticket-uniqueness.mjs` → `PASS — 703 ticket files, 403 unique numeric IDs, 0 duplicates`, `VERDICT: PASS`; `node scripts/gate-ticket-index-order.mjs --quiet` → `SCANNED=703 SKIPPED=62 VIOLATIONS=0`, `VERDICT: PASS`. All were re-run after both commits.
+
+**Disclosures (nothing repaired):** the foreign `apps/signal/Cargo.toml` mediasoup `=0.28.1` → `=0.33.1` bump, ADR edits, the `apps/web/src/lib/rtc/media-negotiation.ts` debug line, gate-script edits, Tiltfile, `ports.md`, session files, infra YAMLs and the gitignored `apps/signal/tmp/signal-debug.log` are other lanes' work and were left untouched and unstaged; the three code commits above plus this ticket are the only paths landed under `Refs: TKT-412` by this pass. No code-review grade is filed — this is an implementer row, not an independent `-lead` review; `Status` remains `open`.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -1100,6 +1156,7 @@ PM cutter record only — no implementation, dispatch, QA, close or push. `Statu
 | 2026-11-28 | backend-dev | Implementation — Signal live-session stage indicators | Implementer evidence in `## Verification`; slice commit `df40098ad54fa100db32e5cb9e223f80622e5340` (short `df40098ad5`, `Refs: TKT-412`). AC17–AC24 ticked on their own bars and AC25 on its static guard; eight named fixtures 8/0 with all markers, every AC17–AC24 bar exit 0; pure `live_session_stage` with six success tokens and six exact `_FAILED` counterparts, raw cause retained at every failure; toolchain, doc-integrity, done-ac-ticked, audit-placeholder, uniqueness and index-order gates green. No grade — implementer row, not an independent `-lead` code review; `Status` remains `open`. |
 | 2026-11-28 | backend-testing | Testing gate — live-session indicator suite and AC17–AC25 | PASS at verdict HEAD `9135daec22bc3a7f27bd65596771d8a00ac961e0` (delivered slice `df40098ad54fa100db32e5cb9e223f80622e5340`, footer `Refs: TKT-412`); aggregate `cargo test -p signal --test rtc_live_session_indicators -- --nocapture` → 8 passed; 0 failed with all eight markers; each of the eight named cases individually 1 passed; 0 failed, one exact-line marker and `OK`, exit 0; AC17–AC24 bars verbatim exit 0 with `OK`, AC25 static guard `OK` exit 0; AC21 drives both leave and disconnect paths, AC22 pairs all six `_FAILED` indicators with raw causes at every failure branch, AC23 silent under DEBUG=0, AC24 nine sentinel classes absent with the disclosed `<redacted>` exception intact; scoped lib suite 71 passed; 0 failed; scoped clippy exit 0 with exactly the two pre-existing foreign findings at `auth.rs:167` and `rtc_presence_bridge.rs:312-313`; doc-integrity `--quiet` REGRESSION=0 PASS, done-ac-ticked REGRESSION=0 PASS, audit-placeholder REGRESSION=0 PASS, uniqueness 0 duplicates PASS, index-order VIOLATIONS=0 PASS. Full verbatim evidence in the testing-gate subsection of `## Verification`. No code-review grade filed — testing lane, not the independent `-lead` review; no Status change, `Status` remains `open`. |
 | 2026-11-28 | project-manager | Evidence — ERROR-level root-cause logging | Implementer evidence pasted in `## Verification`; landing commit `2cf9364df171ec8b030ee135fef91387c1d07852` (`Refs: TKT-412`, two paths: `debug_cause.rs`, `rtc_live_session_indicators.rs`). AC26/AC27/AC28 ticked on their own bars (each `OK`, exit 0); all ten hermetic cases `10 passed; 0 failed` with all ten markers; 28/28 ACs ticked. ERROR-level `cause`/`site`/`stack`/`root_cause` field facts, DEBUG=0 silence, function-scoped AC28 guard, prod FATAL and redaction rules all verified; fmt/check/clippy (two disclosed foreign findings), doc-integrity, done-ac-ticked, audit-placeholder, uniqueness and index-order gates green. Stale "DEBUG record" doc comment above `debug_cause` disclosed to the reviewer; foreign Cargo/ADR/media-negotiation/gate-script edits untouched; no live venue. No grade — implementer evidence row, not an independent `-lead` code review; `Status` remains `open`. |
+| 2026-11-28 | backend-dev | Implementation — WS handler and plain-text file logging | Implementer evidence in `## Verification`; commits `fd800e9ca`, `45f00eea1`, `74817bcaf` and `bd1964d225` (all footer-verified `Refs: TKT-412`). AC29–AC38 ticked on their own bars (38/38 total); six WS cases plus four file-sink cases green with all ten markers; AC38 reads raw file bytes and proves zero ANSI escapes with the root-cause line intact; AC2/AC13, AC28 and AC11 static guards re-run green; fmt/check/clippy green with two disclosed foreign findings; doc-integrity, done-ac-ticked, audit-placeholder, uniqueness and index-order PASS. No grade — implementer row, not an independent `-lead` code review; `Status` remains `open`; CLOSE STOP LINE unresolved. |
 
 **Fix-pass pin (2026-11-28, by addition; landed rows unchanged).** The code-review row's owner token is a concrete `-lead` role — for this ticket `backend-lead` — never the literal `<team lead>` placeholder. That row is a **CLOSE** gate enforced by `scripts/gate-doc-integrity.mjs` check `L8` for tickets created on/after 2026-10-26; it does not exist as a graded row at `draft` and is NOT a promotion bar. AC12's embedded audit-row bar is superseded for promotion by AC15 and AC16. The `<team lead>` and `<short SHA>` cells above are close-time placeholders, not promotion bars.
 
@@ -1122,6 +1179,12 @@ Every file landed under a `Refs: TKT-412` footer, verified against `git log --na
 | docs/tickets/README.md | 2026-11-27 | `9a80d16fb4` |
 | docs/sessions/2026-11-28.md | 2026-11-28 | `8fbbf282f8` |
 | docs/tickets/TKT-412-signal-disconnect-presence.md | 2026-11-27 | `9a80d16fb4` |
+| apps/signal/src/bin/main.rs | 2026-11-28 | `74817bcaf`, `bd1964d225` |
+| apps/signal/src/rtc/signaling/endpoint.rs | 2026-11-28 | `fd800e9ca` |
+| apps/signal/tests/rtc_debug_file_sink.rs | 2026-11-28 | `74817bcaf`, `bd1964d225` |
+| apps/signal/tests/rtc_ws_event_logging.rs | 2026-11-28 | `fd800e9ca`, `45f00eea1` |
+
+**Files-touched by-addition note (2026-11-28):** the four rows above are additions recording the WS-handler and plain-text file-sink landings; every existing row is byte-identical and the first-landing SHAs above remain the first landing for `main.rs` and `endpoint.rs`.
 
 `docs/tickets/TKT-412-signal-disconnect-presence.md` is the superseded sibling cut from `9a80d16fb4`; it is listed because it landed under this footer and `git log --name-only` shows no omission. Files touched by several commits (`debug_cause.rs`, `endpoint.rs`, `rtc_signal_debug_logging.rs`, both ticket docs and the session file) carry only their first landing SHA here; every subsequent SHA is in the `## Audit` close-verdict row.
 
