@@ -527,6 +527,18 @@ impl crate::rtc::producer_discovery::ProducerDiscoveryPort for SocketProducerDis
         payload: &crate::rtc::producer_discovery::RoomProducers,
     ) {
         let debug_enabled = startup_debug_enabled();
+        if debug_enabled {
+            let entries = payload
+                .producers
+                .iter()
+                .map(|entry| format!("{}:{}", entry.alias, entry.producer_id))
+                .collect::<Vec<_>>()
+                .join(",");
+            tracing::debug!(
+                site = "diag_producers_emit",
+                cause = %format!("room={} producers=[{entries}]", payload.room_id)
+            );
+        }
         if self
             .socket
             .within(room.to_owned())
@@ -1032,6 +1044,13 @@ pub async fn handle_join(
         }
     };
 
+    if debug_enabled {
+        tracing::debug!(
+            site = "diag_join_router",
+            cause = %format!("room={room_id} router={router_id}")
+        );
+    }
+
     let response = ServerMessage::Join {
         router_id,
         turn_username: cred.username,
@@ -1200,6 +1219,24 @@ pub async fn handle_client_message_for_peer(
             }
             match published {
                 Ok(grant) => {
+                    if debug_enabled {
+                        let owner = peer_id
+                            .and_then(|peer| {
+                                state
+                                    .peer_transports
+                                    .aliases
+                                    .alias_for(tenant_id, room_id, peer)
+                            })
+                            .unwrap_or_else(|| "none".to_owned());
+                        tracing::debug!(
+                            site = "diag_produce",
+                            cause = %format!(
+                                "producer_id={} router_id={} owner={owner}",
+                                grant.producer.id(),
+                                grant.router_id
+                            )
+                        );
+                    }
                     if let Some(discovery) = producer_discovery
                         && let Err(e) = crate::rtc::producer_discovery::on_produce(
                             tenant_id,

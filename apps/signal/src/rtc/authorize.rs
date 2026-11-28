@@ -46,6 +46,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::rtc::lock;
 use crate::rtc::room_map::{RoomId, RoomRoute, RouterLookupError};
+use crate::rtc::signaling::debug_cause::startup_debug_enabled;
 use crate::rtc::transport::{TransportError, WebRtcTransportHandle};
 use crate::rtc::{RoomRouterMap, TransportRegistry};
 
@@ -503,6 +504,25 @@ impl<'a> Authorizer<'a> {
                 producer_room,
                 producer_id: *producer_id,
             });
+        }
+
+        if startup_debug_enabled() {
+            let producer_router = producer_room
+                .as_ref()
+                .and_then(|(tenant, room)| {
+                    self.rooms
+                        .lookup(tenant, room)
+                        .ok()
+                        .map(|route| route.router_id().to_string())
+                })
+                .unwrap_or_else(|| "none".to_owned());
+            tracing::debug!(
+                site = "diag_consume_route",
+                cause = %format!(
+                    "transport_id={transport_id} router_id={} producer_id={producer_id} producer_router_id={producer_router}",
+                    route.router_id()
+                )
+            );
         }
 
         let consumer = handle
