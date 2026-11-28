@@ -423,3 +423,18 @@ until answered):**
   classify them as Provider (ADR-039a D5 paired-party residual). Strict role
   fail-closed needs a server-derived `caller_role` field — a separate
   booking/gateway handoff, deferred from this ticket.
+
+**By addition — 2026-11-28 ADR relocation (user ruling; no landed line rewritten):**
+
+Every earlier `ADR-053` reference in this ticket — including the architecture
+ruling pins, the D2 handoff line, the R4 reconciliation note, the decision-log
+row, the plan step and Q7 — now resolves to **ADR-022d**
+(`docs/adr/ADR-022d-producer-advertisement-carrier.md`), the lettered sibling of
+the accepted ADR-022 in the WebRTC SFU signaling family. Those references stand
+as history and are **superseded** by this note, not edited. The **operative
+dispatch prerequisite is ADR-022d acceptance** (user-only, `docs/adr/README.md:13`):
+ADR-022d is `draft`, so no implementation lane may be dispatched on the
+`room:producers` carrier while it is `draft`/`reviewed`. Any landed line stating
+that "ADR-053 is accepted" is historical and does not satisfy that user-only
+gate. No acceptance criterion, checkbox, Status field or reproduction byte is
+changed by this note.
