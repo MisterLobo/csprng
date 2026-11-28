@@ -201,7 +201,7 @@ data:
           "targets": [
             {
               "refId": "A",
-              "query": "{ service.name=\"csprng-core\" }",
+              "query": "{ resource.service.name = \"csprng-core\" }",
               "queryType": "traceql"
             }
           ]
@@ -223,7 +223,7 @@ data:
           "targets": [
             {
               "refId": "A",
-              "query": "{ service.name=\"csprng-core\" }",
+              "query": "{ resource.service.name = \"csprng-core\" }",
               "queryType": "traceql",
               "limit": 20
             }
