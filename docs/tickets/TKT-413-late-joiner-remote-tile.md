@@ -112,6 +112,8 @@ Decision log before implementation is dispatched. The fix must respect R3–R6.
 | Date | Decision | Reasoning / alternatives rejected |
 | ---- | -------- | --------------------------------- |
 | 2026-11-28 | Cut a separate bugfix ticket rather than fold this into the TKT-412 close | TKT-412 has its own CLOSE STOP LINE and is mid-close with QA gates in flight; a new symptom with a different code path deserves its own reproduction, ACs and review. Rejected: reopening TKT-412 again (would erase its review trail) or fixing silently with no ticket (violates ticket-first). |
+| 2026-11-28 | Verdict: the confirmed booked `/session/[roomId]` late-joiner flow is a DEFECT, not intended TKT-410 R4 behavior; the explicit `?role=consumer` branch is recorded as an open contract-amendment question | The booked Join link sets no `?role=`, so both participants are assigned `provider` and both mint the same `provider_id` as `peer_id`; R4 suppression (`if (role !== 'provider') return`, `page.tsx:833`) cannot fire in production. R4 applies only when a client is explicitly `role=consumer`, which is a test seam only. Rejected: declaring the missing tile intended (contradicted by the production carrier evidence, and Alice's own tile is `stream: null`); treating the `?role=consumer` branch as in-scope for this bugfix (resolving that branch needs a contract amendment, not a bugfix) — filed as an open question instead. |
+| 2026-11-28 | Mechanism: two defects — D1 peer-id collision and D2 no real media on either side | D1: both clients mint join tickets with the same `provider_id` (`page.tsx:754-775`, `:786-793`; `lib/rtc/join-ticket.ts:98`; API route `:144-165`; gateway `auth/backends.ts:952-955`; Core `auth_grpc_join_ticket.go:230`); Signal keys the alias registry on that `sub` and the second join overwrites the first. D2: the session page never calls `produce`/`consume` after `createMediaPlane` (`:867`) and Signal advertises no producer id, so even Alice's tile is `stream: null` (`:840`). Rejected: timeout extension (a symptom patch, forbidden by R6); `?role=consumer` URL hack (no verified caller-participant carrier, would bypass R3/R4); any change to the pinned TKT-410 R3 `room:peers` payload (violates R4 seam byte identity). |
 
 ## Acceptance criteria
 
@@ -138,11 +140,97 @@ None.
 
 Investigation and QA evidence to be appended by the owning lanes.
 
+### Investigation — 2026-11-28 (read-only explore lane, by addition)
+
+Recorded from the completed read-only investigation. Evidence was captured at
+HEAD `598ff9f4e` (`598ff9f4e65b64ce5ee839254939f71d91099551`) against the AC3
+seam baseline `380a3a98788f32b61d9108b0ec1a068557b5300b` (`380a3a987`).
+The user's reproduction in `## Reproduction` is left byte-identical.
+
+**MECHANISM**
+
+The booked Join link `apps/web/src/app/bookings/[bookingId]/page.tsx:222-227`
+points at `/session/<bookingId>` with NO `?role=`, so
+`apps/web/src/app/session/[roomId]/page.tsx:1865-1866` assigns
+`sessionRole='provider'` to BOTH participants and gives both the same
+`bookingRead: () => getBooking(roomId)` (`:1878-1882`). The gateway returns
+`provider_id` unconditionally to any entitled reader
+(`apps/gateway/src/booking/booking.controller.ts:468`), so both clients mint
+join tickets with the SAME `provider_id` as `peer_id`
+(`page.tsx:754-775`, `:786-793`; `lib/rtc/join-ticket.ts:98`; API route
+`:144-165`; gateway `auth/backends.ts:952-955`; Core
+`auth_grpc_join_ticket.go:230`). Signal uses that `sub` as
+`PeerIdentity.peer_id` (`endpoint.rs:441-446`) and as the alias-registry key
+(`peer_discovery.rs:95-114`); the second join OVERWRITES the first joiner's
+alias (`:126-156`, emit `endpoint.rs:483-497`). Alice sees an alias different
+from her own and renders a tile; Bob filters the sole alias as his own and
+renders none.
+
+TKT-410 R4 Consumer suppression does NOT fire — `if (role !== 'provider') return`
+at `page.tsx:833` never triggers, because no production link sets `role=consumer`.
+Even Alice's tile has `stream: null` (`page.tsx:840`): the session page NEVER
+calls `media.produce()` / `media.consume()` after `createMediaPlane` (`:867`),
+no production web code creates a `MediaStream` or attaches a track, and Signal
+advertises no producer id (`authorize.rs:195-210`; only server emit is
+`room:peers`). `room_lifecycle.rs:145-190` counts duplicate peer ids rather
+than refusing them.
+
+**EVIDENCE**
+
+- `apps/web/src/app/bookings/[bookingId]/page.tsx:222-227` — booked Join link targets `/session/<bookingId>` with no `?role=` (route confirmed).
+- `apps/web/src/app/session/[roomId]/page.tsx:1865-1866` — both participants assigned `sessionRole='provider'`.
+- `apps/web/src/app/session/[roomId]/page.tsx:1878-1882` — both use the same `bookingRead: () => getBooking(roomId)`.
+- `apps/gateway/src/booking/booking.controller.ts:468` — `provider_id` returned unconditionally to any entitled reader.
+- `apps/web/src/app/session/[roomId]/page.tsx:754-775,786-793`; `apps/web/src/lib/rtc/join-ticket.ts:98`; API route `:144-165`; `apps/gateway/src/auth/backends.ts:952-955`; `apps/core/internal/server/auth_grpc_join_ticket.go:230` — both clients mint tickets with the same `provider_id` as `peer_id`.
+- `apps/signal/src/rtc/signaling/endpoint.rs:441-446` — `sub` becomes `PeerIdentity.peer_id`.
+- `apps/signal/src/rtc/signaling/peer_discovery.rs:95-114,126-156` — alias registry keyed on that `peer_id`; the second join overwrites the first joiner's alias.
+- `apps/signal/src/rtc/signaling/endpoint.rs:483-497` — alias emit after overwrite.
+- `apps/web/src/app/session/[roomId]/page.tsx:833,840,867` — R4 suppression unreachable; tile built with `stream: null`; no `produce`/`consume` after `createMediaPlane`.
+- `apps/signal/src/rtc/authorize.rs:195-210` — no producer id advertised; only server emit is `room:peers`.
+- `apps/signal/src/rtc/signaling/room_lifecycle.rs:145-190` — duplicate peer ids counted, not refused.
+- AC3 byte bars executed green at investigation HEAD: `SEAM_SESSION_OK`, `SEAM_EXPORT_OK`, `SEAM_DEVICE_OK`.
+
+**VERDICT**
+
+For the confirmed booked `/session/[roomId]` flow it is a DEFECT (two defects):
+D1 peer-id collision (both clients mint with the same `provider_id`), and D2
+no real media on either side. If a client were explicitly `?role=consumer`
+(test seam only), the missing tile WOULD be documented intended behavior under
+TKT-410 R4 — resolving that branch needs a contract amendment, not a bugfix.
+
+**PROPOSED FIX** (smallest honest locations)
+
+1. `page.tsx:1854-1885` (`SessionRoomRoute`, outside the guarded `726-851`
+   block): derive role and pick `bookingRead` vs `consumerBookingRead` from a
+   VERIFIED caller-participant carrier, not a URL hint. This requires a
+   server-derived identity carrier, currently absent — a contract question.
+2. Extend real media after `page.tsx:867`: call `media.produce(...)` /
+   `media.consume(producerId)` and write a real remote track into
+   `remoteParticipants`. `media-negotiation.ts` bodies may change, but its
+   `^export ` lines and all of `device.ts` must stay byte-identical.
+3. Signal handoff for a closed producer-id carrier — do NOT change the pinned
+   TKT-410 R3 `room:peers` payload.
+
+**SEAM IMPACT**
+
+Guarded blocks (`726-851`) are not crossed by (1)/(2) as placed. AC2 and AC3
+may conflict if obtaining a native track requires changing `device.ts` or
+adding an `export` line — this must be proven before dispatch.
+
+**RESIDUAL**
+
+`apps/web/src/app/conference/[roomId]/page.tsx:313-328,857` still awaits
+`waitForConnected` and builds `stream: null` tiles; out of scope per the
+user's route confirmation.
+
+MECHANISM_PINNED=1
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | — | — | — | Pending. |
+| 2026-11-28 | project-manager | Investigation (read-only): late-joiner tile mechanism pinned | Investigation — late-joiner tile mechanism pinned; `MECHANISM_PINNED=1` recorded in `## Verification`; HEAD `598ff9f4e`, seam baseline `380a3a987`; AC3 byte bars green: `SEAM_SESSION_OK`, `SEAM_EXPORT_OK`, `SEAM_DEVICE_OK`. No grade — investigation record only, not a QA or code-review row. |
 
 ## Files touched (TKT-413)
 
@@ -158,3 +246,24 @@ None yet.
   conference page still has one. If the user's flow uses the conference page,
   that gate may still block joining there and must be handled in this ticket or
   explicitly handed off.
+
+**By addition — 2026-11-28 investigation open questions (unresolved; do not
+dispatch until answered):**
+
+- **Q1 — Verified caller-participant carrier.** What server-derived identity
+  carrier proves the caller is the booked participant, from which `bookingRead`
+  vs `consumerBookingRead` can be chosen in `SessionRoomRoute`? None exists in
+  the tree today; a URL hint is not acceptable under R3.
+- **Q2 — Signal producer-id carrier ownership and closed shape.** Who owns the
+  producer-id carrier handed to the late joiner, and what is its exact closed
+  shape, given the pinned TKT-410 R3 `room:peers` payload must not change?
+- **Q3 — Native `consume` without seam breaks.** Can a real native remote track
+  be obtained without changing `device.ts` or adding an `export` line to
+  `media-negotiation.ts`? AC2 and AC3 conflict if not — must be proven before
+  dispatch.
+- **Q4 — TKT-410 R4 amendment.** Should R4/AC24 be amended for the explicit
+  `?role=consumer` branch, or is that branch permanently documented intended
+  behavior? This is a contract decision, not a bugfix step.
+- **Q5 — Hermetic fixture without a venue.** Is AC2's single-outcome Jest
+  fixture possible with no venue and no service start, while still asserting a
+  real remote `MediaStream`? If not, AC2 must be renegotiated before promotion.
