@@ -9,13 +9,26 @@ use std::fmt;
 use std::io;
 use std::sync::{Arc, Mutex};
 
+use async_trait::async_trait;
+use signal::rtc::RtcConfig;
+use signal::rtc::Sfu;
+use signal::rtc::authorize::ProducerRegistry;
 use signal::rtc::signaling::TurnMinterError;
 use signal::rtc::signaling::debug_cause::{
     RedactedRoomError, debug_cause, debug_fatal_reason, debug_filter_directive,
-    signal_debug_enabled,
+    install_startup_debug_enabled, signal_debug_enabled, startup_debug_enabled,
 };
+use signal::rtc::signaling::endpoint::{
+    PeerTransports, ServerMessage, dispose_peer, handle_leave, publish_disconnect_presence,
+};
+use signal::rtc::signaling::ice::IceTrickle;
 use signal::rtc::signaling::jetstream_lifecycle::StoreError;
-use signal::rtc::signaling::room_lifecycle::RoomLifecycleError;
+use signal::rtc::signaling::offer_answer::OfferAnswerState;
+use signal::rtc::signaling::room_lifecycle::{LeaveResult, RoomLifecycleError};
+use signal::rtc::signaling::{
+    InMemoryPresencePublisher, OriginAllowlist, PresencePublisher, RoomLifecyclePort,
+    SignalingConfig, SignalingState, TicketValidator, TurnMinter, TurnRevoker,
+};
 use tracing::Subscriber;
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, Layer};
@@ -161,6 +174,60 @@ fn hermetic_failing_call_site(site: &'static str, err: &dyn fmt::Display, debug_
     debug_cause(site, err, debug_enabled);
 }
 
+/// A lifecycle double that always refuses with the id-bearing variant, so the
+/// real `handle_leave` / `publish_disconnect_presence` sites are driven with a
+/// `PeerNotInRoom` instead of a manually wrapped error (TKT-412 AC8).
+#[derive(Debug)]
+struct RefusingLifecycle {
+    error: RoomLifecycleError,
+}
+
+#[async_trait]
+impl RoomLifecyclePort for RefusingLifecycle {
+    async fn join(
+        &self,
+        _tenant_id: &str,
+        _room_id: &str,
+        _peer_id: &str,
+    ) -> Result<String, RoomLifecycleError> {
+        Err(self.error.clone())
+    }
+
+    fn leave(
+        &self,
+        _tenant_id: &str,
+        _room_id: &str,
+        _peer_id: &str,
+    ) -> Result<LeaveResult, RoomLifecycleError> {
+        Err(self.error.clone())
+    }
+
+    fn peer_count(&self, _tenant_id: &str, _room_id: &str) -> usize {
+        0
+    }
+}
+
+/// Hermetic state: in-process SFU and in-memory presence recorder, with no
+/// venue, no network and no service start.
+fn state_with_refusing_lifecycle(error: RoomLifecycleError) -> SignalingState {
+    let config = SignalingConfig::default();
+    SignalingState {
+        validator: Arc::new(TicketValidator::new(&config)),
+        origin_allowlist: Arc::new(OriginAllowlist::empty()),
+        room_lifecycle: Arc::new(RefusingLifecycle { error }),
+        offer_answer: Arc::new(OfferAnswerState::new()),
+        ice: Arc::new(IceTrickle::new()),
+        turn_minter: Arc::new(TurnMinter::new(config.clone())),
+        turn_revoker: Arc::new(TurnRevoker::new()),
+        config: Arc::new(config),
+        sfu: Arc::new(Sfu::new(RtcConfig::default())),
+        producers: Arc::new(ProducerRegistry::new()),
+        peer_transports: Arc::new(PeerTransports::default()),
+        presence_publisher: Arc::new(InMemoryPresencePublisher::new())
+            as Arc<dyn PresencePublisher>,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Eight named fixtures (one marker each, printed after assertions).
 // ---------------------------------------------------------------------------
@@ -286,6 +353,14 @@ fn captured_debug_has_no_ticket_secret_or_pii() {
         room_id: pii_room.to_owned(),
         peer_id: pii_peer.to_owned(),
     };
+
+    // Drive the two real endpoint sites with a refused leave: a raw
+    // RoomLifecycleError at either one would place the PII sentinels in the
+    // capture and fail the scan below. The handlers read the startup boolean,
+    // so install it for the duration of this fixture and restore it after.
+    let state = state_with_refusing_lifecycle(pii_error.clone());
+    let previous_debug = startup_debug_enabled();
+    install_startup_debug_enabled(true);
     let (text, events) = with_console_capture(|| {
         hermetic_failing_call_site("turn_mint", &TurnMinterError::EmptySecret, true);
         hermetic_failing_call_site(
@@ -299,7 +374,23 @@ fn captured_debug_has_no_ticket_secret_or_pii() {
             true,
         );
         hermetic_failing_call_site("room_lifecycle_leave", &RedactedRoomError(&pii_error), true);
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("current-thread runtime");
+        runtime.block_on(async {
+            let reply = handle_leave(&state, "tenant-412", pii_room, pii_peer).await;
+            assert!(matches!(reply, ServerMessage::Error { .. }));
+            let disposal = dispose_peer(&state, "tenant-412", pii_room, pii_peer);
+            assert!(matches!(
+                disposal.room,
+                Err(RoomLifecycleError::PeerNotInRoom { .. })
+            ));
+            publish_disconnect_presence(&state, &disposal, "tenant-412", pii_room, pii_peer).await;
+        });
     });
+    install_startup_debug_enabled(previous_debug);
+
     let redacted = events
         .iter()
         .find(|event| event.field("site") == Some("room_lifecycle_leave"))
@@ -307,6 +398,43 @@ fn captured_debug_has_no_ticket_secret_or_pii() {
         .field("cause")
         .expect("no cause field");
     assert_eq!(redacted, "peer_not_in_room: <redacted>/<redacted>");
+    for site in ["leave_disposal", "disconnect_disposal"] {
+        let cause = events
+            .iter()
+            .find(|event| event.field("site") == Some(site))
+            .and_then(|event| event.field("cause"))
+            .unwrap_or_else(|| panic!("no DEBUG record for {site}"));
+        assert_eq!(
+            cause, "peer_not_in_room: <redacted>/<redacted>",
+            "{site} emitted an unredacted room/peer id: {cause}"
+        );
+    }
+    // Source-level pin for the third site: every debug_cause call that can
+    // receive a RoomLifecycleError must wrap it in RedactedRoomError.
+    for (src, site) in [
+        (
+            include_str!("../src/rtc/signaling/endpoint.rs"),
+            "disconnect_disposal",
+        ),
+        (
+            include_str!("../src/rtc/signaling/endpoint.rs"),
+            "leave_disposal",
+        ),
+        (
+            include_str!("../src/rtc/signaling/room_lifecycle.rs"),
+            "room_lifecycle_leave",
+        ),
+    ] {
+        let needle = format!("\"{site}\"");
+        let start = src
+            .find(&needle)
+            .unwrap_or_else(|| panic!("no debug_cause site {site}"));
+        let window: String = src[start..].chars().take(200).collect();
+        assert!(
+            window.contains("RedactedRoomError"),
+            "{site} does not wrap its RoomLifecycleError"
+        );
+    }
     for sentinel in [
         ticket_sentinel,
         bearer_sentinel,

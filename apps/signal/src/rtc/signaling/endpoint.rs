@@ -49,7 +49,7 @@ use socketioxide::handler::ConnectHandler;
 
 use crate::rtc::Sfu;
 use crate::rtc::authorize::{Authorizer, ProducerRegistry};
-use crate::rtc::signaling::debug_cause::{debug_cause, startup_debug_enabled};
+use crate::rtc::signaling::debug_cause::{RedactedRoomError, debug_cause, startup_debug_enabled};
 use crate::rtc::signaling::jetstream_lifecycle::JetStreamRoomLifecycle;
 use crate::rtc::signaling::{InMemoryPresencePublisher, JetStreamPresencePublisher};
 use crate::rtc::signaling::{
@@ -1086,7 +1086,7 @@ pub async fn publish_disconnect_presence(
 ) {
     let debug_enabled = startup_debug_enabled();
     if let Err(e) = &disposal.room {
-        debug_cause("disconnect_disposal", e, debug_enabled);
+        debug_cause("disconnect_disposal", &RedactedRoomError(e), debug_enabled);
         return;
     }
     if let Err(e) = state
@@ -1133,7 +1133,7 @@ pub async fn handle_leave(
             transports_disposed,
         },
         Err(e) => {
-            debug_cause("leave_disposal", &e, debug_enabled);
+            debug_cause("leave_disposal", &RedactedRoomError(e), debug_enabled);
             return ServerMessage::Error {
                 error: e.to_string(),
             };
