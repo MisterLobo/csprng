@@ -189,6 +189,7 @@ function jsonResponse(status: number, body: unknown): Response {
 }
 
 let servedBlobs: Record<string, string> = {};
+let sessionPostBodies: Array<Record<string, unknown>> = [];
 const mockFetch = jest.fn(
   async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -213,6 +214,7 @@ const mockFetch = jest.fn(
       });
     }
     if (url.includes('/api/auth/session')) {
+      if (init?.method === 'POST') sessionPostBodies.push(body);
       return jsonResponse(200, { ok: true });
     }
     if (url.includes('/api/v1/auth/wrapped-keys')) {
@@ -241,6 +243,7 @@ afterAll(() => {
 beforeEach(() => {
   mockRouterReplace.mockClear();
   servedBlobs = {};
+  sessionPostBodies = [];
   global.fetch = mockFetch as unknown as typeof fetch;
 });
 
@@ -298,5 +301,54 @@ describe('login page — served identity leg completes the unwrap (AC6a shape)',
       expect(screen.queryByText(/Secure key setup is deferred/)).toBeNull(),
     );
     expect(mockRouterReplace).toHaveBeenCalledWith('/dashboard');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// (c) TKT-416c fold-in: the session POST must carry exactly { token, remember }
+// with a boolean flag from the "Remember me" checkbox — never `maxAge`.
+// ---------------------------------------------------------------------------
+
+describe('login page — session POST uses the boolean remember contract (TKT-416c)', () => {
+  it('posts exactly { token, remember } with a boolean flag and no maxAge', async () => {
+    servedBlobs = servedWrappedKeys(backend, false);
+
+    await driveLogin();
+
+    expect(sessionPostBodies).toHaveLength(1);
+    const body = sessionPostBodies[0];
+    expect(Object.keys(body).sort()).toEqual(['remember', 'token']);
+    expect(typeof body['remember']).toBe('boolean');
+    expect(body['remember']).toBe(false);
+    expect(body['maxAge']).toBeUndefined();
+  });
+
+  it('a checked Remember me posts remember: true', async () => {
+    servedBlobs = servedWrappedKeys(backend, false);
+
+    render(<AuthLoginPage />);
+    await waitFor(() => {
+      const button = screen.getByRole('button', { name: /Sign In/ });
+      expect((button as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'enrollee@acme.test' },
+    });
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'correct-horse-battery' },
+    });
+    fireEvent.click(screen.getByLabelText('Remember me'));
+    fireEvent.click(screen.getByRole('button', { name: /Sign In/ }));
+    await waitFor(() =>
+      expect(screen.getByText('Sign in successful!')).toBeTruthy(),
+    );
+
+    expect(sessionPostBodies).toHaveLength(1);
+    expect(Object.keys(sessionPostBodies[0]).sort()).toEqual([
+      'remember',
+      'token',
+    ]);
+    expect(sessionPostBodies[0]['remember']).toBe(true);
+    expect(sessionPostBodies[0]['maxAge']).toBeUndefined();
   });
 });

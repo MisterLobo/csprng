@@ -84,6 +84,7 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-11-29 | Wave-1 re-flight fix: AC8 asserts `access_token_expired` in the session route only — drop the refresh-route grep conjunct and keep both `test -f` guards, the session-route grep, the `expiry_401_code` spec grep and `echo DISCRIMINATOR_OK`. | The discriminator is derived server-side from the access JWT's `exp` in `GET /api/auth/session` only (Implementation details); the refresh route proxies the Gateway's generic `invalid_or_expired` 401 (`apps/gateway/src/auth/auth.service.ts:128,519`), which collapses expiry with invalid credentials, so a refresh-route grep would assert a false carrier and could be satisfied by a comment. Generic refresh errors are already owned by AC14. | **Keep the refresh-route grep** (rejected: false ownership — that route emits no discriminator). **Invent a second discriminator in the refresh route** (rejected: a contract change beyond ADR-017b D9). **Rewrite the earlier row asserting two carriers** (rejected: decision logs are append-only; this row supersedes it by addition and that row stays byte-identical as history). |
 | 2026-11-29 | Promote TKT-416c from `draft` to `open` on wave-1 dual pre-flight ACCEPT at HEAD `ba4b68a85b49ca90723e11f4d43cbd1a41de7eb8` (frontend-nextjs technical A; devops-qa lifecycle A), under the standing draft-to-open auto-promotion ruling (TKT-258, 2026-11-14 directive). | Both read-only halves ACCEPTed at one HEAD with no fold between them. All AC bars were executed: deliverable-dependent bars RED solely under §2a, no vacuous green, no comment/token self-satisfaction. This flip rides the same commit as its README index row and parent `## Subtickets` status-cell mirror; AC boxes stay unticked because promotion is not close. Implementation dispatch remains the user's explicit ruling. | Promote on one half only (rejected: dual ACCEPT required at one HEAD). Tick ACs at promotion (rejected: AC boxes are close bars and deliverables are absent). Treat this flip as dispatch (rejected: implementation requires the user's explicit ruling). |
 | 2026-11-29 | Record the real basis for the root `eslint.config.mjs` exemption-list change landed in `5dfe24ef0`: the two new auth route specs were added to the existing narrow `projectService: false` list because AC11 requires scoped lint of all four touched paths to pass and `apps/web/tsconfig.json` excludes `src/**/*.spec.ts` — the pre-existing web-spec lint fault documented at TKT-051e and TKT-307b. This follows that established exemption-list pattern; the config change is retained on those merits. The earlier "explicit user ruling after a scope question" authorization attribution in the Delivery-time bars is NOT substantiated in the conversation record and is superseded by this row BY ADDITION — the earlier paragraph stays byte-identical as history. | Measured: before the exemption entries, the verbatim AC11 bar exited 1 with `Parsing error: ... was not found by the project service` on both new specs, while `tsc` and lint of the two route files alone exited 0; after adding only the two spec paths to the narrow list, AC11 exited 0 with `WEB_STATIC_OK`. The decision record must attribute the change to the checkable AC + established pattern, never to an unrecorded authorization. | **Revert the config change** (rejected: AC11 stays red, so an accepted AC cannot pass). **Type-aware lint the new specs via the app tsconfig** (rejected: its `src/**/*.spec.ts` exclusion makes that unsatisfiable without widening a second config path). **Leave the false attribution uncorrected** (rejected: an unsubstantiated authorization claim in the record is a governance defect; correction must be by addition, not a rewrite). |
+| 2026-11-29 | Fold the login-client contract repair into 416c before close after a live `POST /api/auth/session` 400: the client sends a boolean `remember` read from the existing "Remember me" checkbox instead of `maxAge`. | The user ruled to fold the fix into this ticket before close rather than leave login broken or cut a separate ticket. Root cause verified: `apps/web/src/app/auth/login/page.tsx:47,142` still posted `{ token, maxAge }` with `maxAge = tokenResult.expires_in`, while the 416c route accepts only `{ token, remember? }` and refuses every other field, so every live OPAQUE login 400s; the checkbox at `:385` was uncontrolled and unwired. R1 and R7 make the route's strict contract correct, so the CLIENT must carry the boolean flag. This supersedes the original Scope's client exclusion BY ADDITION — the login page and its spec were out of scope at cut — and every earlier decision-log row stays byte-identical as history. No numeric TTL was introduced, the route still refuses `maxAge`, and no token-in-JS-storage path changed beyond the existing `setCachedToken` flow. | **Revert the route's strict validation to accept `maxAge`** (rejected: reintroduces client-chosen lifetime, violating R1/R7). **Leave login broken and close 416c anyway** (rejected: a 400 on every live login is not a deliverable). **Cut a separate ticket for the client repair** (rejected: the user chose fold-in before close). |
 
 ## Acceptance criteria
 
@@ -148,6 +149,43 @@ AC7's negative grep runs from `apps/web`, so its relative refresh path does not 
 
 Correction (2026-11-29, by addition): the "by explicit user ruling after a scope question" authorization attribution in the first paragraph above was incorrect — no user scope-ruling is substantiated in the record. The root `eslint.config.mjs` exemption-list change is retained on its own merits (TKT-051e / TKT-307b narrow `projectService: false` pattern; AC11 is unsatisfiable without it) and is superseded by the appended decision-log row; this paragraph is added, not substituted, so the earlier text stays byte-identical.
 
+### Fold-in delivery-time bars (2026-11-29)
+
+Folded into this ticket before close on the user's ruling after a live `POST /api/auth/session` 400. This fold-in changed only `apps/web/src/app/auth/login/page.tsx` (`establishServerSession(token, remember)` posting exactly `{ token, remember }`, a `remember` state beside the other hooks, the `:142` call site, the `useCallback` dependency list that the new state read requires, and the controlled checkbox at `:385`) and `apps/web/src/app/auth/login/page.spec.tsx` (POST-body capture in the existing fetch mock plus two regression cases). No AC box was ticked, no Status flipped, no composed-evidence line pasted, and no route, route spec, auth dir, ADR, README, parent, sibling ticket, Gateway/Core or foreign byte was edited. Numeric TTLs remain BLOCKED; the route still refuses `maxAge`, and no token-in-JS-storage path changed beyond the existing `setCachedToken` flow.
+
+Exact commands and outputs (executed 2026-11-29; repo root unless the command changes directory):
+
+| Command | Exit | Output |
+| ------- | ---- | ------ |
+| `cd apps/web && NX_CLOUD=false npx jest --config jest.config.cts src/app/auth/login/page.spec.tsx --runInBand` | 0 | `Test Suites: 1 passed, 1 total`; `Tests: 4 passed, 4 total` (two pre-existing cases plus the two new regression cases); `Ran all test suites matching src/app/auth/login/page.spec.tsx` |
+| `npx tsc --noEmit -p apps/web/tsconfig.json` | 0 | (empty) |
+| `npx eslint apps/web/src/app/auth/login/page.tsx apps/web/src/app/auth/login/page.spec.tsx` | 0 | (empty) |
+| All 15 verbatim AC bars extracted from this ticket and executed as `bash -c` from the repo root via a throwaway local runner (no script path recorded); AC10 run separately — see below | 0 | per-AC exits and stdout in the table below |
+
+New spec cases, both passing: `posts exactly { token, remember } with a boolean flag and no maxAge` (asserts `Object.keys(body).sort()` equals `['remember','token']`, `typeof body.remember === 'boolean'`, `body.remember === false`, `body.maxAge === undefined`) and `a checked Remember me posts remember: true` (toggles the checkbox to checked, then asserts the same exact key set with `remember: true` and no `maxAge`). Existing mocks and assertions are intact.
+
+All 15 AC pass bars re-run verbatim at this fold-in HEAD:
+
+| AC | Exit | stdout |
+| -- | ---- | ------ |
+| AC1 | 0 | `COOKIE_ATTRS_OK` |
+| AC2 | 0 | `REFRESH_COOKIE_OK` |
+| AC3 | 0 | `BOOLEAN_CONTRACT_OK` |
+| AC4 | 0 | `TENANCY_NEGATIVES_OK` |
+| AC5 | 0 | `NO_JS_STORAGE` |
+| AC6 | 0 | `POST_ONLY_SAME_ORIGIN_OK` |
+| AC7 | 0 | `CROSS_SITE_OK` |
+| AC8 | 0 | `DISCRIMINATOR_OK` |
+| AC9 | 0 | `NO_CLIENT_LIFETIME` |
+| AC10 | 1 | (empty) — **OWED at close**; no evidence line pasted, no token fabricated |
+| AC11 | 0 | `WEB_STATIC_OK` |
+| AC12 | 0 | `CLEAR_PATH_MAX_AGE_ZERO` |
+| AC13 | 0 | `SAME_SITE_ROTATION_OK` |
+| AC14 | 0 | `GENERIC_ERRORS_OK` |
+| AC15 | 0 | `NO_EXPIRY_CODE_ON_OTHER_FAILURES` |
+
+AC10's bar is prose-led, so it was run directly: `bash -c 'awk "/^## Verification/{v=1;next} /^## /{v=0} v" docs/tickets/TKT-416c-refresh-cookie-and-bff-consumer.md | grep -Eq "^- Evidence: COMPOSED_416C_OK [0-9a-f]{7,40}$" && echo TOKEN_416C_PRESENT'` → exit 1, empty stdout. AC10 stays RED because it is the close-time composed-evidence bar owned by the lead after all other gates; this fold-in does not fabricate it. `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, `REGRESSION=0` (run after this doc append).
+
 ## Audit (QA result + close-out, binding on new tickets)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -168,6 +206,8 @@ Correction (2026-11-29, by addition): the "by explicit user ruling after a scope
 | apps/web/src/app/api/auth/refresh/route.ts | 2026-11-29 | <short SHA> |
 | apps/web/src/app/api/auth/refresh/route.spec.ts | 2026-11-29 | <short SHA> |
 | eslint.config.mjs | 2026-11-29 | 5dfe24ef0 |
+| apps/web/src/app/auth/login/page.tsx | 2026-11-29 | <short SHA> |
+| apps/web/src/app/auth/login/page.spec.tsx | 2026-11-29 | <short SHA> |
 
 ## Risks / open questions
 

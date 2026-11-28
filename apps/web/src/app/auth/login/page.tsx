@@ -46,12 +46,12 @@ function safeRedirectTarget(raw: string | null): string {
 /** Plant the session cookie server-side (HttpOnly requires Set-Cookie). */
 async function establishServerSession(
   token: string,
-  maxAge: number,
+  remember: boolean,
 ): Promise<void> {
   const res = await fetch('/api/auth/session', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token, maxAge }),
+    body: JSON.stringify({ token, remember }),
   });
   if (!res.ok) {
     throw new Error('Session could not be established.');
@@ -79,6 +79,7 @@ export default function AuthLoginPage() {
   const [success, setSuccess] = useState(false);
   const [opaqueReady, setOpaqueReady] = useState(false);
   const [ceremony, setCeremony] = useState<CeremonyState>('idle');
+  const [remember, setRemember] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -139,7 +140,7 @@ export default function AuthLoginPage() {
         );
 
         setCachedToken(tokenResult.token);
-        await establishServerSession(tokenResult.token, tokenResult.expires_in);
+        await establishServerSession(tokenResult.token, remember);
 
         // TKT-125i: post-login CRK unwrap ceremony (client-only).
         // Runs AFTER OPAQUE login succeeds; the protocol flow above is
@@ -228,7 +229,7 @@ export default function AuthLoginPage() {
         setLoading(false);
       }
     },
-    [sub, password, opaqueReady, router],
+    [sub, password, opaqueReady, remember, router],
   );
 
   const handleLogout = useCallback(async () => {
@@ -384,6 +385,8 @@ export default function AuthLoginPage() {
                   type="checkbox"
                   id="remember"
                   name="remember"
+                  checked={remember}
+                  onChange={(e) => setRemember(e.target.checked)}
                   className="w-4 h-4 rounded border-slate-300 text-[#667eea] focus:ring-[#667eea]/20 accent-violet-600"
                 />
                 <span>Remember me</span>
