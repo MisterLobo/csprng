@@ -1374,6 +1374,55 @@ PM cutter record only — no implementation, dispatch, QA, close or push. `Statu
 - **Disclosure:** a pre-existing unrelated failure in `apps/web/src/app/session/room.callscreen.spec.tsx` (stale `/mint` stub) is reported, not repaired. No live venue, service, credential or port-forward was used.
 - **CLOSE STOP LINE:** the identification half is MET (root cause recorded above in `## Decision log`) and the fix is now landed and recorded with `file:line`; QA review (an independent non-author `-lead` code review, `A` floor) and the final read-only doc-integrity gate are still required before close. This pass files no close verdict and no code-review grade, and does not flip `Status`.
 
+### Testing-gate verification — TKT-412 web deadlock fix (2026-11-28, by addition)
+
+Verifier `frontend-testing`; verdict HEAD `380a3a98788f32b61d9108b0ec1a068557b5300b` (evidence commit `380a3a98`). Delivered slice `90000feb8b8d95f0c92b5965caa218ee8147d8ca` (`fix(web): remove pre-in-call connect gate and no-op DTLS helper`, footer `Refs: TKT-412`, five web paths). This gate changes no code, files no code-review grade, neither closes nor marks done, and leaves `Status: open`, the 40 ticked AC boxes and the CLOSE STOP LINE untouched. Nothing was repaired, staged or committed except this ticket file. No live venue, service, credential or port-forward was used. The AC42 bar was executed verbatim under `bash`: the harness shell is `zsh`, where the `$head:apps` token expands via zsh's `:a` history modifier; the pinned bar text is unchanged and exits 0 with `OK` under bash, the dialect it was authored and recorded in.
+
+**Verification rows (each executed verbatim at the verdict HEAD):**
+
+| Row | Evidence run verbatim | Observed outcome | Exit |
+| --- | --- | --- | --- |
+| T412-W1 | AC41 pinned capture-then-grep bar (exact bar in block below) | `Test Suites: 1 passed, 1 total`; `Tests: 1 passed, 1 total`; marker `    REAL_TRANSPORT_NO_PRECONNECT_DEADLOCK=1` counted exactly once; zero `FAIL`; printed `OK` | 0 |
+| T412-W2 | AC42 pinned static bar (exact bar in block below, bash) | printed `OK`; `page.tsx:726-851` = `61e990d485f484992827fe51d034e7b83d5076fa`, `media-negotiation.ts` `^export ` lines = `e1884b0d54e5d3bc3355e6c218c340a42c138c77`, `device.ts` blob = `19715e77e74df90b012630bdf4ad4fc80ba8778b`; `.connect(` and `connect.call(` counts both 0 | 0 |
+| T412-W3 | `FORCE_COLOR=0 bunx nx test @csprng/web` with five `session/` path patterns, `--runInBand --skip-nx-cache` (exact command in block below) | `Test Suites: 5 passed, 5 total`; `Tests: 23 passed, 23 total`; `Snapshots: 0 total`; marker re-checked in the isolated real-transport-connect run: exact-line count 1 | 0 |
+| T412-W4 | `FORCE_COLOR=0 bunx nx test @csprng/web` on `session/room.callscreen.spec.tsx` (out-of-scope disclosure only) | `FAIL @csprng/web src/app/session/room.callscreen.spec.tsx`; `Test Suites: 1 failed, 1 total`; `Tests: 1 failed, 3 passed, 4 total`; `expect(received).toBe(expected)` at `room.callscreen.spec.tsx:356`, expected `"ticket-stub-1"`, received `undefined` (stale `/mint` stub); pre-existing, unrelated, not repaired | 1 (disclosed) |
+| T412-W5 | `bunx tsc --noEmit -p apps/web/tsconfig.json` | no output; type-clean | 0 |
+| T412-W6 | `bunx eslint` on the five touched paths | only the pre-existing `ESLintIgnoreWarning` about `.eslintignore`; zero errors and zero warnings in the touched paths; lint-clean. `@typescript-eslint/no-deprecated` is `'error'` at `eslint.config.mjs:53`; its `'off'` block at `:79` names only two unrelated spec files | 0 |
+| T412-W7 | `git show -s --format='%B'` and `git show --stat --format=''` on `90000feb8b8d95f0c92b5965caa218ee8147d8ca` | exact footer `Refs: TKT-412`; all five paths committed (`page.tsx`, `media-negotiation.ts`, `transport.ts`, `real-media-negotiation.spec.tsx`, `real-transport-connect.spec.tsx`; 229 insertions, 171 deletions) | 0 |
+| T412-W8 | `node scripts/gate-doc-integrity.mjs --quiet` | `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=308  PLACEHOLDER=1  UNDATED=1`; `VERDICT: PASS` | 0 |
+| T412-W9 | `node scripts/gate-done-ac-ticked.mjs` | `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=59`; `VERDICT: PASS` | 0 |
+| T412-W10 | `node scripts/gate-audit-placeholder.mjs` | `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=43`; `VERDICT: PASS` | 0 |
+| T412-W11 | `node scripts/gate-ticket-uniqueness.mjs` | `PASS — 703 ticket files, 403 unique numeric IDs, 0 duplicates`; `VERDICT: PASS` | 0 |
+| T412-W12 | `node scripts/gate-ticket-index-order.mjs --quiet` | `TOTALS SCANNED=703 SKIPPED=62 VIOLATIONS=0`; `VERDICT: PASS` | 0 |
+
+**Verbatim AC bars and suite command:**
+
+```
+AC41 (pinned bar, verbatim):
+  out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/real-transport-connect.spec.tsx' --testNamePattern='REAL_TRANSPORT_NO_PRECONNECT_DEADLOCK' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    REAL_TRANSPORT_NO_PRECONNECT_DEADLOCK=1')" = 1 && echo OK
+  → Test Suites: 1 passed, 1 total / Tests: 1 passed, 1 total / marker count 1 / zero FAIL / OK / exit 0
+
+AC42 (pinned bar, verbatim, executed under bash):
+  set -e
+  head=2a7c5fc2a46677f15c3fd6c2171f6406ce2f4080
+  f='apps/web/src/app/session/[roomId]/page.tsx'
+  m=apps/web/src/lib/rtc/media-negotiation.ts
+  test "$(git show "$head:$f" | sed -n '726,851p' | git hash-object --stdin)" = "$(sed -n '726,851p' "$f" | git hash-object --stdin)" || exit 1
+  test "$(git show "$head:$m" | grep '^export ' | git hash-object --stdin)" = "$(grep '^export ' "$m" | git hash-object --stdin)" || exit 1
+  test "$(git rev-parse "$head:apps/web/src/lib/rtc/device.ts")" = "$(git hash-object apps/web/src/lib/rtc/device.ts)" || exit 1
+  test "$(grep -cF '.connect(' "$m")" -eq 0 || exit 1
+  test "$(grep -cF 'connect.call(' "$m")" -eq 0 || exit 1
+  echo OK
+  → OK / exit 0
+
+Scoped five-suite run:
+  FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/(real-transport-connect|real-media-negotiation|room-connect-error|consumer-carrier|room-peer-discovery).spec.tsx' --runInBand --skip-nx-cache
+  → Test Suites: 5 passed, 5 total / Tests: 23 passed, 23 total / exit 0
+```
+
+**Precondition disclosure (code review blocked, no grade issued by this lane):** `git status --short -- <the five ticket paths>` is NOT empty — `apps/web/src/lib/rtc/media-negotiation.ts` carries a foreign uncommitted `console.log('ack value:', value)` at `:535`. That line is absent from `HEAD` (`git show HEAD:<path> | grep -cF` → 0) and from the delivered commit `90000feb` (count 0), so it is NOT part of the delivered diff; it was not staged, repaired or swept. The code-review precondition "nothing uncommitted on the ticket paths" therefore fails. The other foreign dirty paths (mediasoup `Cargo.toml` bump, ADR edits, gate-script edits, Tiltfile, infra YAMLs, sessions) were left untouched and unstaged. All proof is hermetic.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -1395,6 +1444,7 @@ PM cutter record only — no implementation, dispatch, QA, close or push. `Statu
 | 2026-11-28 | backend-dev | Implementation — WS handler and plain-text file logging | Implementer evidence in `## Verification`; commits `fd800e9ca`, `45f00eea1`, `74817bcaf` and `bd1964d225` (all footer-verified `Refs: TKT-412`). AC29–AC38 ticked on their own bars (38/38 total); six WS cases plus four file-sink cases green with all ten markers; AC38 reads raw file bytes and proves zero ANSI escapes with the root-cause line intact; AC2/AC13, AC28 and AC11 static guards re-run green; fmt/check/clippy green with two disclosed foreign findings; doc-integrity, done-ac-ticked, audit-placeholder, uniqueness and index-order PASS. No grade — implementer row, not an independent `-lead` code review; `Status` remains `open`; CLOSE STOP LINE unresolved. |
 | 2026-11-28 | backend-testing | Testing gate — WS/file slices and AC29–AC38 | PASS at verdict HEAD `250415c26d4e9b96113d17f79d43ec724b197838` (delivered slices `fd800e9ca`, `45f00eea1`, `74817bcaf`, `bd1964d225`, all footer-verified `Refs: TKT-412`); aggregate suites 6/0 WS, 4/0 file sink, 10/0 live indicators, 8/0 signal debug logging with all markers; AC29–AC38 ten verbatim bars each `OK` exit 0; AC1–AC28 spot-check green (18 fixture bars plus AC11-scoped/AC13/AC14/AC15/AC16/AC25/AC28 static bars), three superseded landed bars RED only from disclosed foreign ADR-022/Cargo.toml edits and the if/else structure; AC38 source proves zero `0x1b` bytes and ANSI sequences with the plain-text root-cause line intact; fmt/check green; scoped clippy green with two disclosed foreign findings; doc-integrity `REGRESSION=0`, done-ac-ticked/audit-placeholder/uniqueness/index-order PASS. No grade filed — testing lane, not independent `-lead` review; `Status` stays `open`; CLOSE STOP LINE unresolved (no real-join `root_cause` line supplied); no live venue. |
 | 2026-11-28 | project-manager | Evidence — remove pre-negotiation connect deadlock | Implementer evidence pasted in `## Verification`; landing commit `90000feb8b8d95f0c92b5965caa218ee8147d8ca` (`fix(web): remove pre-in-call connect gate and no-op DTLS helper`, footer `Refs: TKT-412`, five web paths: `page.tsx`, `media-negotiation.ts`, `transport.ts`, `real-media-negotiation.spec.tsx`, `real-transport-connect.spec.tsx`). AC41 and AC42 ticked on their own bars, both reported green with exit 0 + `OK`; scoped web suite 5 suites / 23 tests green, tsc/eslint clean; AC42's three byte halves (`61e990d4…`, `e1884b0d…`, `19715e77…`) unchanged and `.connect(` / `connect.call(` counts both 0, re-verified read-only by this pass. Root cause and fix recorded with `file:line`: gate removed at `page.tsx:881`, honest ack-based assertion at pre-fix `:926-929` (landed `:921-936`), no-op helper removed from `media-negotiation.ts`, optional `connect` removed from `transport.ts`, mediasoup-client 3.24.5 has no public `connect()` (`Transport.d.ts:110,209,230`), dev fixture masking via `media-negotiation.ts:263-273`. Foreign `console.log('ack value:', value)` line at `media-negotiation.ts:535` left uncommitted and byte-identical; stale `/mint` stub failure in `room.callscreen.spec.tsx` disclosed, not repaired; no live venue. No grade — implementer evidence row filed by `project-manager`, not an independent `-lead` code review; `Status` remains `open`; CLOSE STOP LINE requires QA review and the final doc-integrity gate before close. |
+| 2026-11-28 | frontend-testing | Testing gate — TKT-412 web deadlock fix | PASS at verdict HEAD `380a3a98788f32b61d9108b0ec1a068557b5300b` (delivered slice `90000feb8b8d95f0c92b5965caa218ee8147d8ca`, footer `Refs: TKT-412`, five web paths); AC41 and AC42 verbatim bars each exit 0 with `OK`; scoped web suites 5 / 5 suites and 23 / 23 tests green with `REAL_TRANSPORT_NO_PRECONNECT_DEADLOCK=1` counted once; `tsc --noEmit` and scoped eslint clean; five gates REGRESSION=0 / 0 violations PASS. Precondition disclosure: the foreign uncommitted `console.log('ack value:', value)` at `media-negotiation.ts:535` is NOT part of the delivered diff and blocks the code-review precondition; the stale `/mint` stub failure in `room.callscreen.spec.tsx` is disclosed out of scope; no live venue. No grade filed — testing lane, not an independent `-lead` review; `Status` stays `open`; CLOSE STOP LINE unresolved. |
 
 **Fix-pass pin (2026-11-28, by addition; landed rows unchanged).** The code-review row's owner token is a concrete `-lead` role — for this ticket `backend-lead` — never the literal `<team lead>` placeholder. That row is a **CLOSE** gate enforced by `scripts/gate-doc-integrity.mjs` check `L8` for tickets created on/after 2026-10-26; it does not exist as a graded row at `draft` and is NOT a promotion bar. AC12's embedded audit-row bar is superseded for promotion by AC15 and AC16. The `<team lead>` and `<short SHA>` cells above are close-time placeholders, not promotion bars.
 
