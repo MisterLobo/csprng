@@ -295,3 +295,32 @@ Round **2 of 10**. `backend-lead` returned **ACCEPT, grade A** on the Signal bui
 - **Async emit placement** — the removal snapshot is emitted from the async callers only on `PeerDisposal.room.is_ok()`; owner `backend-lead`.
 - **Web boundary** — `LATE_JOINER_TILE=1` fixture keeps the browser rule as defense-in-depth, with Core-side refusal proven independently; owner `frontend-lead`.
 - **Anchor gate** — `node scripts/gate-adr-anchor-check.mjs docs/adr/ADR-053-producer-advertisement-carrier.md` exits 0 with zero findings on this folded text; owner `architect`.
+
+## Round-3 blocking fold — D1c, ticket re-home and relocation notes (by addition, 2026-11-28)
+
+Round **3 of 10** stands as recorded in `## Review record`: `backend-lead` and `frontend-lead` ACCEPT A, `security` REQUEST-CHANGES C (EXPRESS ×1 + REACH ×1 blocking, MECHANIC ×1). The overall grade is the lowest half, `C`, so the `B−` floor is not cleared. No landed row or rule is rewritten below; every item names what it supersedes. `Status` remains `draft`.
+
+### Why D1b was insufficient (EXPRESS ×1, REACH ×1 — by addition)
+
+D1a named the bar at the presence verifier (role absent); D1b moved it to the Core mint and named `claims.Roles` (role **present**). But **one operand was present and the other absent**: the role now exists at `apps/core/internal/server/auth_grpc_join_ticket.go:163-178`, yet no carrier on the mint path holds the caller's **booked party**. Verified bytes: `IssueSessionTicketRequest` carries only `tenant_id`, `room_id`, `peer_id` (`apps/core/internal/grpc/pb/csprng/auth/v1/auth.pb.go:1186-1198`); `authz.Claims` carries no booking party ids (`apps/core/internal/authz/claims.go:29-69`); `AuthGRPCServer.Svc` has no booking reader (`apps/core/internal/server/auth_grpc.go:41-75`); `claims.Roles` is a known-role check, not a party match. The party ids live in `session.BookingSnapshot.ProviderID` / `ConsumerID` (`apps/core/internal/session/service.go:73-101`) behind `BookingReadPort` (`apps/core/internal/session/service.go:303-308`). That is EXPRESS (no seam on the request/claims/server can carry the party operand) and REACH (no carrier connects the mint to the authoritative booking row). D1b stands as history; D1c is operative.
+
+### D1c — REQUIRED server-sourced booking-reader port at the Core mint (supersedes D1b)
+
+- **REQUIRED change:** thread a **server-sourced booking-reader port** (`session.BookingReadPort`, `apps/core/internal/session/service.go:303-308`) into `AuthGRPCServer` (`apps/core/internal/server/auth_grpc.go:41-75`). The mint at `apps/core/internal/server/auth_grpc_join_ticket.go:136,163-178,230` must load the verified booking row and compare the **presented `peer_id` operand** (`:136`, minted as `sub` at `:230`) against the verified caller's booked party: a caller whose verified role is Provider must present the row's `provider_id`; an owning Consumer (ADR-039a D1's role-and-row condition) must present the row's `consumer_id`.
+- **Fail-closed:** absence of the port, absence of a booking row, an unknown role, a role/party mismatch, or an entitled org-admin/platform-admin principal means **no mint** — refusal with the unchanged `grpcAuthDenied` and no `sub` at `:230`. No new client payload field, no new claim, no change to join-ticket signing, the 401 envelope or tenant isolation.
+- **`peer_id` is the presented operand, NOT itself a party id** — it is never trusted as proof of party, and a client-supplied assertion cannot satisfy the comparison. The browser-side refusal stays **defense-in-depth only, never the trust root** (D1a/D1b).
+- **ADR-052 reconciliation (named handoff, not an override):** `ADR-052:67` pins the Core tenant+roles check byte-identical and discloses that a non-party tenant principal can mint for the room id. D1c narrows that by addition; it does **not** silently override it. The lettered-amendment owner is **`architect`**, trigger **the product/paired-party ruling**; ADR-052 itself is not edited here and no agent sets `accepted`.
+
+### Corpus handoff and ticket re-home (by addition)
+
+TKT-413 is being **re-homed to TKT-207ai** (`docs/tickets/TKT-207ai-late-joiner-remote-tile.md`, already in the corpus) under the user's ruling that this work sits **under 207, not 413**. The implementation is an **unowned corpus handoff**: `TKT-207n:387` and `TKT-207o:654` hand the real peer map / participant-and-track events to TKT-207g; `TKT-207p:37` states no `produce()` exists and `:104` names TKT-207g as the publish owner; but TKT-207g's Scope (`TKT-207g:42-50`) is the end-to-end venue proof and Playwright loop driver — **no slice implementation** — and TKT-410a discloses the stub paths as `DISCLOSED, NOT FIXED (out of scope for this ticket)` at `TKT-410a:322`. The landed `Linked ticket` field naming `docs/tickets/TKT-413-…md` stands as history and is **superseded by addition**: the operative implementation ticket is `TKT-207ai`. This ADR is a **verdict-level amendment to accepted ADR-022** (lettered sibling), not a new standalone architecture; no implementation is dispatched by it.
+
+### Relocation note (by addition)
+
+All earlier `ADR-053` self-references in this document resolve to **this ADR-022d** and stand as history; ADR-053 itself remains in the corpus marked superseded. **Operative anchor-gate command (by addition):** `node scripts/gate-adr-anchor-check.mjs docs/adr/ADR-022d-producer-advertisement-carrier.md` — the older `docs/adr/ADR-053-…` command strings in landed rows are historical.
+
+### Round-3 enforcement surfaces (by addition)
+
+- **Core mint party binding** — hermetic Core fixture with a fake `BookingReadPort`: org-admin/platform-admin with `provider_id` refused; Provider/`provider_id`, Consumer/`consumer_id` succeed; mismatch and absent row refused with unchanged `grpcAuthDenied`. Owner `backend-lead` + `security`.
+- **No payload/claim widening** — fixture asserts the request and claim sets stay closed. Owner `security`.
+- **Gate** — the extended anchor ledger (Core-mint anchors + `endpoint.rs:838-846 → 318-326` correction) passes against this file with zero findings; owner `architect`.
