@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P1
 - **Tags:** backend, security, dx
-- **Status:** qa
+- **Status:** done
 - **Responsible agent:** backend-dev (implementer accountable for the next action; ADR-006a accepted at `a7d72081`, pre-flight gate pending)
 - **Agents (lifecycle):** Supervisor — author/cutter, index row, round-1 fold; backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending); backend-dev — implementer
 - **Created:** 2026-11-28
@@ -71,24 +71,34 @@ TKT-413 starts the observability stack in both Tilt modes but provides no log in
 
 ## Acceptance criteria
 
-- [ ] **AC1 — ADR gate. (R1)** Pass bar: `grep -Eq '^- \*\*Status:\*\* accepted' docs/adr/ADR-006a-otel-collector-at-4317.md && echo OK` → exit `0`, output `OK`.
-- [ ] **AC2 — License GREEN before import. (R1)** Pass bar: `row=$(grep -F '| OTel Go log SDK' docs/architecture/license-policy.md); printf '%s\n' "$row" | grep -Eq '\|[[:space:]]*cleared[[:space:]]*\|' && printf '%s\n' "$row" | grep -Fq 'github.com/open-telemetry' && grep -Fq 'otlploggrpc' apps/core/internal/observability/otlp_logs.go && echo OK` → exit `0`, output `OK`.
-- [ ] **AC3 — Files exist and are wired. (R2/R3)** Pass bar: `test -s apps/core/internal/observability/otlp_logs.go && test -s apps/core/internal/observability/otlp_logs_test.go && grep -Fq 'NewTee' apps/core/internal/observability/otlp_logs.go && grep -Fq 'LevelEnablerFunc' apps/core/internal/observability/otlp_logs.go && grep -Fq 'WrapCore' apps/core/internal/server/server.go && grep -Fq 'OTEL_EXPORTER_OTLP_ENDPOINT' apps/core/internal/config/config.go && echo OK` → exit `0`, output `OK`.
-- [ ] **AC4 — Hermetic scoped suite with existence assertion. (R3/R4/R5/R6)** Pass bar: `cd apps/core && go test ./internal/observability -list 'TestOTLPLogDebugRefused|TestOTLPLogAllowlistOnly|TestOTLPLogEmptyEndpointRefusesBoot|TestOTLPLogInvalidEndpointRefusesBoot|TestOTLPLogFakeExporterRefusesProd|TestOTLPLogGenericDiagnosticNoTarget' | grep -cE '^Test(OTLPLogDebugRefused|OTLPLogAllowlistOnly|OTLPLogEmptyEndpointRefusesBoot|OTLPLogInvalidEndpointRefusesBoot|OTLPLogFakeExporterRefusesProd|OTLPLogGenericDiagnosticNoTarget)$' | grep -qx 6 && go test ./internal/observability -run 'TestOTLPLog' -count=1` → exit `0`.
-- [ ] **AC5 — No DEBUG/forbidden attributes shipped. (R3/R4)** Pass bar: `grep -Fq 'zapcore.InfoLevel' apps/core/internal/observability/otlp_logs.go && grep -Fq 'reason_code' apps/core/internal/observability/otlp_logs.go && grep -Fq 'cause_class' apps/core/internal/observability/otlp_logs.go && grep -Fq 'request_id' apps/core/internal/observability/otlp_logs.go && ! grep -Eqi 'claim|bearer|token|jwt|sql|stripe|display_name|email|UUID|external error|idempotency|secret|password' apps/core/internal/observability/otlp_logs.go && echo OK` → exit `0`, output `OK`.
-- [ ] **AC6 — Static + ADR gates. (R7)** Pass bar: `(cd apps/core && go build ./... && go vet ./...) && bash scripts/gate-go-deprecated.sh && for f in apps/core/internal/observability/otlp_logs.go apps/core/internal/observability/otlp_logs_test.go apps/core/internal/server/server.go; do test -s "$f" || exit 1; done && test -z "$(gofmt -l apps/core/internal/observability/otlp_logs.go apps/core/internal/observability/otlp_logs_test.go apps/core/internal/server/server.go 2>&1)" && node scripts/gate-adr-citations.mjs --adr docs/adr/ADR-006a-otel-collector-at-4317.md --quiet && node scripts/gate-adr-review-integrity.mjs --staged && echo OK` → exit `0`, output `OK`. The review-integrity gate is retained as a repo-wide regression check only (ADR-006a is accepted, so it scans 0 in-loop tickets here); the real bar enforcement is AC4's `-list`/`-run` assertion.
-- [ ] **AC7 — Fail-closed boot, no second env. (R2/R5)** Pass bar: `grep -Fq 'InvalidEndpointRefusesBoot' apps/core/internal/observability/otlp_logs_test.go && grep -Fq 'EmptyEndpointRefusesBoot' apps/core/internal/observability/otlp_logs_test.go && grep -Fq 'FakeExporterRefusesProd' apps/core/internal/observability/otlp_logs_test.go && ! grep -Eq 'CSPRNG_.*LOG|LOKI_PUSH' apps/core/internal/observability/otlp_logs.go apps/core/internal/config/config.go && echo OK` → exit `0`, output `OK`.
-- [ ] **AC8 — Doc integrity + review. (R7)** Pass bar: `node scripts/gate-doc-integrity.mjs --quiet && sed -n '/^## Audit/,$p' docs/tickets/TKT-414a-core-otlp-log-exporter.md > tmp/tkt414a-audit.txt && ! grep -Fq 'To be filled' tmp/tkt414a-audit.txt && grep -Eq '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| backend-lead \| Code review — grade A' tmp/tkt414a-audit.txt && [ "$(grep -cE '\*\*[A-G] —' tmp/tkt414a-audit.txt)" -ge 7 ] && echo OK` → exit `0`, output `OK`.
+- [x] **AC1 — ADR gate. (R1)** Pass bar: `grep -Eq '^- \*\*Status:\*\* accepted' docs/adr/ADR-006a-otel-collector-at-4317.md && echo OK` → exit `0`, output `OK`.
+  - Evidence (2026-11-28 reviewer re-run): exit `0`, output `OK`; `ADR-006a:5` `Status: accepted (user, 2026-11-28)`, accepted at `a7d72081`.
+- [x] **AC2 — License GREEN before import. (R1)** Pass bar: `row=$(grep -F '| OTel Go log SDK' docs/architecture/license-policy.md); printf '%s\n' "$row" | grep -Eq '\|[[:space:]]*cleared[[:space:]]*\|' && printf '%s\n' "$row" | grep -Fq 'github.com/open-telemetry' && grep -Fq 'otlploggrpc' apps/core/internal/observability/otlp_logs.go && echo OK` → exit `0`, output `OK`.
+  - Evidence: exit `0`, output `OK`; GREEN row at `license-policy.md:80` landed in `7b4bb4df`, import at `otlp_logs.go:13`, pins at `go.mod`.
+- [x] **AC3 — Files exist and are wired. (R2/R3)** Pass bar: `test -s apps/core/internal/observability/otlp_logs.go && test -s apps/core/internal/observability/otlp_logs_test.go && grep -Fq 'NewTee' apps/core/internal/observability/otlp_logs.go && grep -Fq 'LevelEnablerFunc' apps/core/internal/observability/otlp_logs.go && grep -Fq 'WrapCore' apps/core/internal/server/server.go && grep -Fq 'OTEL_EXPORTER_OTLP_ENDPOINT' apps/core/internal/config/config.go && echo OK` → exit `0`, output `OK`.
+  - Evidence: exit `0`, output `OK`; `NewTee` at `otlp_logs.go:171`, `LevelEnablerFunc` at `:156`, `WrapCore` at `server.go:1002`, endpoint at `config.go:137`.
+- [x] **AC4 — Hermetic scoped suite with existence assertion. (R3/R4/R5/R6)** Pass bar: `cd apps/core && go test ./internal/observability -list 'TestOTLPLogDebugRefused|TestOTLPLogAllowlistOnly|TestOTLPLogEmptyEndpointRefusesBoot|TestOTLPLogInvalidEndpointRefusesBoot|TestOTLPLogFakeExporterRefusesProd|TestOTLPLogGenericDiagnosticNoTarget' | grep -cE '^Test(OTLPLogDebugRefused|OTLPLogAllowlistOnly|OTLPLogEmptyEndpointRefusesBoot|OTLPLogInvalidEndpointRefusesBoot|OTLPLogFakeExporterRefusesProd|OTLPLogGenericDiagnosticNoTarget)$' | grep -qx 6 && go test ./internal/observability -run 'TestOTLPLog' -count=1` → exit `0`.
+  - Evidence: exit `0`; `ok github.com/csprng/core/internal/observability 0.009s`, `-list` count = 6; coverage 80.8% and six named PASS in `## Verification:103-104`.
+- [x] **AC5 — No DEBUG/forbidden attributes shipped. (R3/R4)** Pass bar: `grep -Fq 'zapcore.InfoLevel' apps/core/internal/observability/otlp_logs.go && grep -Fq 'reason_code' apps/core/internal/observability/otlp_logs.go && grep -Fq 'cause_class' apps/core/internal/observability/otlp_logs.go && grep -Fq 'request_id' apps/core/internal/observability/otlp_logs.go && ! grep -Eqi 'claim|bearer|token|jwt|sql|stripe|display_name|email|UUID|external error|idempotency|secret|password' apps/core/internal/observability/otlp_logs.go && echo OK` → exit `0`, output `OK`.
+  - Evidence: exit `0`, output `OK`; closed keys at `otlp_logs.go:37-45`, forbidden-pattern scan empty (fixtures confined to `otlp_logs_test.go:68-81`).
+- [x] **AC6 — Static + ADR gates. (R7)** Pass bar: `(cd apps/core && go build ./... && go vet ./...) && bash scripts/gate-go-deprecated.sh && for f in apps/core/internal/observability/otlp_logs.go apps/core/internal/observability/otlp_logs_test.go apps/core/internal/server/server.go; do test -s "$f" || exit 1; done && test -z "$(gofmt -l apps/core/internal/observability/otlp_logs.go apps/core/internal/observability/otlp_logs_test.go apps/core/internal/server/server.go 2>&1)" && node scripts/gate-adr-citations.mjs --adr docs/adr/ADR-006a-otel-collector-at-4317.md --quiet && node scripts/gate-adr-review-integrity.mjs --staged && echo OK` → exit `0`, output `OK`. The review-integrity gate is retained as a repo-wide regression check only (ADR-006a is accepted, so it scans 0 in-loop tickets here); the real bar enforcement is AC4's `-list`/`-run` assertion.
+  - Evidence: exit `0`, output `OK`; build/vet 0, gofmt empty, `gate-go-deprecated.sh` `FINDINGS=1 BASELINE=3 NEW=0`, ADR citations and review-integrity gates both `REGRESSION=0` PASS (outputs quoted in criterion G above).
+- [x] **AC7 — Fail-closed boot, no second env. (R2/R5)** Pass bar: `grep -Fq 'InvalidEndpointRefusesBoot' apps/core/internal/observability/otlp_logs_test.go && grep -Fq 'EmptyEndpointRefusesBoot' apps/core/internal/observability/otlp_logs_test.go && grep -Fq 'FakeExporterRefusesProd' apps/core/internal/observability/otlp_logs_test.go && ! grep -Eq 'CSPRNG_.*LOG|LOKI_PUSH' apps/core/internal/observability/otlp_logs.go apps/core/internal/config/config.go && echo OK` → exit `0`, output `OK`.
+  - Evidence: exit `0`, output `OK`; fixtures at `otlp_logs_test.go:199`, `:222`, `:240`; hard-fail path at `server.go:988-998`; no second env var.
+- [x] **AC8 — Doc integrity + review. (R7)** Pass bar: `node scripts/gate-doc-integrity.mjs --quiet && sed -n '/^## Audit/,$p' docs/tickets/TKT-414a-core-otlp-log-exporter.md > tmp/tkt414a-audit.txt && ! grep -Fq 'To be filled' tmp/tkt414a-audit.txt && grep -Eq '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| backend-lead \| Code review — grade A' tmp/tkt414a-audit.txt && [ "$(grep -cE '\*\*[A-G] —' tmp/tkt414a-audit.txt)" -ge 7 ] && echo OK` → exit `0`, output `OK`.
+  - Evidence: exit `0`, output `OK` on 2026-11-28 after the Audit row was filed: gate `REGRESSION=0`, `backend-lead` `grade A` row present, 7 criterion lines found, no placeholder.
 
 ## Files touched (TKT-414a)
 
 | Path | Change | Landing SHA |
 | ---- | ------ | ----------- |
-| `apps/core/internal/observability/otlp_logs.go` | new exporter + filtered Core | pending |
-| `apps/core/internal/observability/otlp_logs_test.go` | hermetic + adversarial tests | pending |
-| `apps/core/internal/server/server.go` | logger wiring (NewTee) | pending |
-| `docs/architecture/license-policy.md` | OTel Go log SDK cleared row | pending |
-| `docs/tickets/TKT-414a-core-otlp-log-exporter.md` | close evidence | pending |
+| `apps/core/internal/observability/otlp_logs.go` | new exporter + filtered Core | `7a391aca` |
+| `apps/core/internal/observability/otlp_logs_test.go` | hermetic + adversarial tests | `7a391aca` |
+| `apps/core/internal/server/server.go` | logger wiring (NewTee) | `7a391aca` |
+| `apps/core/go.mod`, `apps/core/go.sum` | SDK pins required by R1 | `7a391aca` |
+| `docs/architecture/license-policy.md` | OTel Go log SDK cleared row | `7b4bb4df` |
+| `docs/tickets/TKT-414a-core-otlp-log-exporter.md` | test/static evidence, review, close | `7a391aca`, `4caa411e`, `8400cd84`, this close commit (full SHAs in `## Audit`) |
+| `docs/tickets/README.md` | index row (mirrored at each flip) | `7a391aca`, `8400cd84`, this close commit |
 
 ## Risks / open questions
 
@@ -113,6 +123,7 @@ NO-LIVE-ACTIONS: no tilt up, no kubectl apply, no setup-local.sh, no service sta
 | Date | Reviewer | Verdict | Findings |
 | ---- | -------- | ------- | -------- |
 | 2026-11-28 | backend-lead | Code review — grade A | A Quality A; B Pragmatic A; C Secure A; D Production-grade A; E Testability A; F Goal & Scope A; G Hygiene A. Preconditions: ticket + delivered paths clean, all landed under `Refs: TKT-414a`, toolchain green. Companion `internal/server` red suite ruled non-blocking with cited evidence (see E/G). |
+| 2026-11-28 | backend-lead | Ticket close — grade A verified, 8/8 ACs ticked | Close verdict: QA stage green — owned suite 80.8% coverage with six named tests PASS, build/vet/gofmt clean, SA1019 `NEW=0`, ADR citations and review-integrity gates `REGRESSION=0`, doc-integrity `REGRESSION=0`, AC1–AC8 bars re-run green with evidence recorded above. Status `qa → done` and the README index cell mirror in this commit. All landing SHAs carry `Refs: TKT-414a`; no foreign path staged. Non-blocking residuals recorded in E/G and `## Verification:107` (companion `internal/server` red suite and the untouched SA1019 baseline hit). |
 
 Landing SHAs: `7a391acab1a97b18d49d6da094ed414debd26273` (exporter, tests, wiring, SDK pins), `7b4bb4df53e8250ec13510b13b2cc6ed6ceaae74` (license row), `4caa411ebd6e08e1ac0949424e0b9a64c2331674` (test/static evidence).
 
