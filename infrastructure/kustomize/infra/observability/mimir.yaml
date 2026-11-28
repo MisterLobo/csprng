@@ -37,7 +37,7 @@ data:
     blocks_storage:
       backend: filesystem
       filesystem:
-        dir: /var/mimir/data
+        dir: /var/mimir/data/blocks
       tsdb:
         dir: /var/mimir/data/tsdb
     compactor:
