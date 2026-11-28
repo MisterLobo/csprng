@@ -17,8 +17,8 @@ Core's server log records reach the **single OTEL endpoint on `localhost:4317`**
 
 ## Requirements
 
-- **R1 — ADR gate.** [ADR-006a](../../docs/adr/ADR-006a-otel-collector-at-4317.md) must reach `accepted` before either child is dispatched; it supersedes ADR-006's zero-translation pin by reference only. Supersedes: none.
-- **R2 — Two scoped children.** `TKT-414a` owns Core's OTLP log exporter; `TKT-414b` owns the Collector Deployment/config and Tilt wiring. This parent lands no code. Supersedes: none.
+- **R1 — ADR gate.** [ADR-006a](../../docs/adr/ADR-006a-otel-collector-at-4317.md) must reach `accepted` before any child is dispatched; it supersedes ADR-006's zero-translation pin by reference only. Supersedes: none.
+- **R2 — Three scoped children.** `TKT-414a` owns Core's OTLP log exporter; `TKT-414b` owns the Collector Deployment/config and Tilt wiring; `TKT-414c` owns the Loki memberlist join target (absorbs the former TKT-415). This parent lands no code. Supersedes: none.
 - **R3 — One endpoint.** Core keeps `OTEL_EXPORTER_OTLP_ENDPOINT=localhost:4317` in native dev; the Tilt host port-forward retargets from Tempo to Collector. Fullstack Core uses the in-cluster Collector service. Supersedes: none.
 - **R4 — Redaction inherited.** TKT-401 R3 is a **denylist** (`TKT-401:22`); TKT-409's DEBUG-only decoded claims are unchanged. Only the closed attribute set pinned in TKT-414a is exported, Info-and-above, with no claim/token/PII attribute crossing OTLP. Supersedes: none.
 - **R5 — No cluster shipper.** No Alloy/Promtail/Fluent Bit DaemonSet; no deployed-cluster manifests; no new PVC, credential or host port other than reusing 4317. Supersedes: none.
@@ -49,8 +49,8 @@ Parent closes only when all three children close.
 
 ## Implementation details
 
-- This parent commits **no code**; its deliverable is the goal, child map and boundary. The two children pin their own file-level contracts in their `## Implementation details` sections.
-- ADR-006a must be `accepted` before either child is dispatched; the parent's AC1 is the mechanical gate for that.
+- This parent commits **no code**; its deliverable is the goal, child map and boundary. The three children pin their own file-level contracts in their `## Implementation details` sections.
+- ADR-006a must be `accepted` before any child is dispatched; the parent's AC1 is the mechanical gate for that.
 - The 4317 endpoint value is inherited from `apps/core/internal/config/config.go:137` (`OTEL_EXPORTER_OTLP_ENDPOINT`, default `localhost:4317`); neither child invents a second log endpoint.
 - TKT-401's redaction allowlist and TKT-409's DEBUG-only claim tier are consumed as opaque rules; this family never widens them.
 
