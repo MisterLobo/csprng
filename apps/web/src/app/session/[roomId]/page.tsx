@@ -97,6 +97,66 @@ const COPY_TBD_TRANSCRIPT = 'Transcripts are unavailable in this build.';
 const COPY_TBD_STATS = 'Connection stats are unavailable in this build.';
 const COPY_TBD_ANNOTATE = 'Annotation tools are preview-only in this build.';
 const COPY_CONSUMED_TICKET = 'Ask the host for a new link';
+const COPY_LEAVE_UNCONFIRMED = 'The call server could not confirm your leave.';
+
+/* -------------------- refresh join marker (TKT-207am) --------------- */
+/*
+ * A room-id-scoped HINT that a justified join was attempted. It carries no
+ * ticket, credential, peer id, alias, media state or participant list: a
+ * reload re-runs the verified join and rebuilds every tile from the fresh
+ * socket's authoritative carrier. Never localStorage, never shared tabs.
+ */
+const ROOM_JOIN_MARKER_KEY = 'csprng_rtc_room_state';
+
+interface RoomJoinMarker {
+  room_id: string;
+  joined: true;
+}
+
+/** SSR-safe, strict `{ room_id, joined: true }` read; corrupt ⇒ no marker. */
+function readRoomJoinMarker(roomId: string): RoomJoinMarker | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(ROOM_JOIN_MARKER_KEY);
+    if (raw === null) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
+      return null;
+    const candidate = parsed as Record<string, unknown>;
+    const keys = Object.keys(candidate);
+    if (
+      keys.length !== 2 ||
+      !keys.includes('room_id') ||
+      !keys.includes('joined')
+    )
+      return null;
+    if (candidate.room_id !== roomId || candidate.joined !== true) return null;
+    return { room_id: roomId, joined: true };
+  } catch {
+    return null;
+  }
+}
+
+function writeRoomJoinMarker(roomId: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(
+      ROOM_JOIN_MARKER_KEY,
+      JSON.stringify({ room_id: roomId, joined: true }),
+    );
+  } catch {
+    // No storage: the next reload simply falls back to the URL default.
+  }
+}
+
+function clearRoomJoinMarker(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(ROOM_JOIN_MARKER_KEY);
+  } catch {
+    // Best effort: a later reload fails closed to the URL default.
+  }
+}
 
 /**
  * TKT-207aj: the seven browser RTC diagnostics are dev/test-only.
@@ -497,18 +557,24 @@ export function CallScreen({
   preview,
   deps,
   navigate,
+  autoJoin = false,
 }: {
   roomId: string;
   preview: boolean;
   deps?: CallScreenDeps;
   navigate?: (path: string) => void;
+  /** TKT-207am: a valid marker for this room skips the lobby at first paint. */
+  autoJoin?: boolean;
 }) {
   const d = deps ?? NO_DEPS;
   // TKT-207n: the LIVE title is the ROOM ID; the mock title survives only
   // inside the injected `mockRoom`.
   const roomTitle = d.mockRoom?.title ?? roomId;
 
-  const [phase, setPhase] = useState<Phase>('lobby');
+  // The reload path must never paint the lobby. phaseRef stays at 'lobby'
+  // until handleJoin flips both, so the verified join is still allowed to
+  // run (it early-returns when phaseRef is already 'joining').
+  const [phase, setPhase] = useState<Phase>(autoJoin ? 'joining' : 'lobby');
   const [errorKind, setErrorKind] = useState<ErrorKind>('join-failed');
   const [errorDetail, setErrorDetail] = useState('');
   const [muted, setMuted] = useState(false);
@@ -572,10 +638,15 @@ export function CallScreen({
 
   /* Lobby-first canonical URL (I2): the lobby owns first device request. */
   useEffect(() => {
-    if (!preview && phaseRef.current === 'lobby' && navigate !== undefined) {
+    if (
+      !autoJoin &&
+      !preview &&
+      phaseRef.current === 'lobby' &&
+      navigate !== undefined
+    ) {
       navigate(`/session/${roomId}?preview=1`);
     }
-  }, [preview, roomId, navigate]);
+  }, [autoJoin, preview, roomId, navigate]);
 
   /* Lobby camera preview (first permission request lives here, I2/I3). */
   const requestPreview = useCallback(async () => {
@@ -621,6 +692,7 @@ export function CallScreen({
   }, []);
 
   const teardownSilently = useCallback(() => {
+    clearRoomJoinMarker();
     clearTimers();
     const transports = transportsRef.current;
     transportsRef.current = [];
@@ -725,6 +797,7 @@ export function CallScreen({
     // would silently bind `dev-room` for an out-of-charset room id, so
     // the client refuses here instead of joining the wrong room.
     if (!isValidJoinRoom(roomId)) {
+      clearRoomJoinMarker();
       setErrorKind('join-failed');
       setErrorDetail('Invalid room id');
       setPhaseBoth('error');
@@ -738,6 +811,7 @@ export function CallScreen({
     if (role === 'consumer') {
       const read = d.consumerBookingRead;
       if (read === undefined) {
+        clearRoomJoinMarker();
         setErrorKind('join-failed');
         setErrorDetail(COPY_JOIN_FAILED);
         setPhaseBoth('error');
@@ -751,6 +825,7 @@ export function CallScreen({
         }
         authoritativePeerId = consumerId;
       } catch {
+        clearRoomJoinMarker();
         setErrorKind('join-failed');
         setErrorDetail(COPY_JOIN_FAILED);
         setPhaseBoth('error');
@@ -762,6 +837,7 @@ export function CallScreen({
     if (role === 'provider') {
       const read = d.bookingRead;
       if (read === undefined) {
+        clearRoomJoinMarker();
         setErrorKind('join-failed');
         setErrorDetail(COPY_JOIN_FAILED);
         setPhaseBoth('error');
@@ -775,6 +851,7 @@ export function CallScreen({
         }
         authoritativePeerId = providerId;
       } catch {
+        clearRoomJoinMarker();
         setErrorKind('join-failed');
         setErrorDetail(COPY_JOIN_FAILED);
         setPhaseBoth('error');
@@ -1010,6 +1087,9 @@ export function CallScreen({
         if (connectRefusedRef.current)
           throw new JoinError('connect-refused', COPY_CONNECT_REFUSED);
         setPhaseBoth('in-call');
+        // Only after the verified ack and the in-call transition does the
+        // tab-scoped hint become durable; any later failure clears it.
+        writeRoomJoinMarker(roomId);
 
         // Assert-then-print, never vacuous: the 207e stack is re-checked
         // before the marker fires (tile DOM attach is the shared VideoTile
@@ -1217,6 +1297,15 @@ export function CallScreen({
     }
   }, [roomId, d, setPhaseBoth, teardownSilently, clearTimers, pushToast]);
 
+  /* TKT-207am: one verified rejoin per remount for a valid marker. The ref
+   * guard keeps React's StrictMode double-effect from minting twice. */
+  const autoJoinStartedRef = useRef(false);
+  useEffect(() => {
+    if (!autoJoin || autoJoinStartedRef.current) return;
+    autoJoinStartedRef.current = true;
+    void handleJoin();
+  }, [autoJoin, handleJoin]);
+
   const handleCancelJoin = useCallback(() => {
     cancelJoinRef.current = true;
     teardownSilently();
@@ -1226,7 +1315,30 @@ export function CallScreen({
   const doLeave = useCallback(() => {
     const transports = [...transportsRef.current];
     const session = sessionRef.current;
+    const socket = socketRef.current;
     setFinalDuration(formatDuration(durationSecs));
+    // TKT-207am: ask Signal to dispose the peer and revoke TURN BEFORE the
+    // local teardown. A refused/unconfirmed ack never claims server success;
+    // local cleanup still completes so the user is never stranded in-call.
+    if (socket !== null) {
+      socket.emit(
+        'leave',
+        undefined as unknown as Record<string, unknown>,
+        (ack: unknown) => {
+          const confirmed =
+            typeof ack === 'object' &&
+            ack !== null &&
+            (ack as { type?: unknown }).type === 'leave';
+          if (!confirmed) {
+            // Defer past the synchronous teardown so the actionable toast
+            // survives its timer clearing.
+            void Promise.resolve().then(() => {
+              pushToast({ message: COPY_LEAVE_UNCONFIRMED });
+            });
+          }
+        },
+      );
+    }
     teardownSilently();
     // Assert-then-print: closed transports, zeroized key, cleared streams.
     if (!transports.every((t) => t.state === 'closed')) {
@@ -1272,6 +1384,35 @@ export function CallScreen({
     setSharing((s) => !s);
   }, []);
 
+  /*
+   * TKT-207am R8: the in-call controls flip `enabled` on the REAL acquired
+   * tracks; the tile/control state mirrors the track, never the reverse.
+   * No track (or a lobby surface) is an intentional no-op — a camera that
+   * was never granted cannot be switched on by a click.
+   */
+  const toggleMute = useCallback((): void => {
+    if (phaseRef.current !== 'in-call' && phaseRef.current !== 'reconnecting')
+      return;
+    const audio = (previewStreamRef.current?.getTracks() ?? []).find(
+      (track) => track.kind === 'audio',
+    );
+    if (audio === undefined) return;
+    const enabled = !audio.enabled;
+    audio.enabled = enabled;
+    setMuted(!enabled);
+  }, []);
+  const toggleCamera = useCallback((): void => {
+    if (phaseRef.current !== 'in-call' && phaseRef.current !== 'reconnecting')
+      return;
+    const video = (previewStreamRef.current?.getTracks() ?? []).find(
+      (track) => track.kind === 'video',
+    );
+    if (video === undefined) return;
+    const enabled = !video.enabled;
+    video.enabled = enabled;
+    setCameraOff(!enabled);
+  }, []);
+
   /* Keyboard shortcuts (M/V/S/C/L/?) — inert inside editable fields. */
   const actionsRef = useRef({
     toggleMute: () => {
@@ -1294,8 +1435,8 @@ export function CallScreen({
     },
   });
   actionsRef.current = {
-    toggleMute: () => setMuted((m) => !m),
-    toggleCamera: () => setCameraOff((c) => !c),
+    toggleMute,
+    toggleCamera,
     toggleShare: () => {
       toggleShare();
     },
@@ -1601,18 +1742,14 @@ export function CallScreen({
    * neither the tile nor the controls claim a mic or camera we never got.
    */
   const localTracks = previewStreamRef.current?.getTracks() ?? [];
-  const noAudio = !localTracks.some((track) => track.kind === 'audio');
-  const noVideo = !localTracks.some((track) => track.kind === 'video');
-  const effectiveMuted = noAudio || muted;
-  const effectiveVideoOff = noVideo || cameraOff;
-  const toggleMute = (): void => {
-    if (noAudio) return;
-    setMuted((m) => !m);
-  };
-  const toggleCamera = (): void => {
-    if (noVideo) return;
-    setCameraOff((c) => !c);
-  };
+  const audioTrack = localTracks.find((track) => track.kind === 'audio');
+  const videoTrack = localTracks.find((track) => track.kind === 'video');
+  const noAudio = audioTrack === undefined;
+  const noVideo = videoTrack === undefined;
+  // The real track's `enabled` is authoritative; the toggles mirror it.
+  const effectiveMuted = noAudio || muted || audioTrack?.enabled === false;
+  const effectiveVideoOff =
+    noVideo || cameraOff || videoTrack?.enabled === false;
 
   /*
    * The REAL participant set (TKT-207n).
@@ -1633,6 +1770,16 @@ export function CallScreen({
   };
 
   /*
+   * TKT-207am R10: a remote tile's mute cue comes ONLY from its attached
+   * tracks — no audio track (or a disabled one) is muted. No producer wire
+   * field, no server mute claim, no new component.
+   */
+  const remoteMuted = (stream: MediaStream | null | undefined): boolean => {
+    const tracks = stream?.getTracks?.() ?? [];
+    return !tracks.some((track) => track.kind === 'audio' && track.enabled);
+  };
+
+  /*
    * ONE rule, two sources: the injected mock world IS the participant list
    * when it is present; otherwise the LIVE list is the local participant
    * plus one entry per REAL remote stream.
@@ -1643,8 +1790,15 @@ export function CallScreen({
           id: participant.id,
           name: participant.name,
           stream: participant.stream,
+          muted: remoteMuted(participant.stream),
         }))
-      : [localParticipant, ...remoteParticipants];
+      : [
+          localParticipant,
+          ...remoteParticipants.map((participant) => ({
+            ...participant,
+            muted: remoteMuted(participant.stream),
+          })),
+        ];
 
   /*
    * The sharing branch and the shared-screen label render ONLY with a REAL
@@ -1824,6 +1978,7 @@ export function CallScreen({
                   name={realRemote.name}
                   variant="remote"
                   stream={realRemote.stream}
+                  muted={remoteMuted(realRemote.stream)}
                   speaking
                 />
                 <span
@@ -2123,7 +2278,12 @@ function SessionRoomRoute() {
   const roomId = Array.isArray(raw)
     ? (raw[0] ?? 'room-unknown')
     : (raw ?? 'room-unknown');
-  const preview = searchParams.get('preview') === '1';
+  /*
+   * TKT-207am: a valid, room-id-scoped join marker wins over the URL. The
+   * `?preview=1` default applies only when there is no marker for this room.
+   */
+  const marker = readRoomJoinMarker(roomId);
+  const preview = searchParams.get('preview') === '1' && marker === null;
   /*
    * TKT-207ai D1: role and mint operand come from ONE memoized verified
    * booking read. `?role=` is a hermetic test-seam hint only — it carries no
@@ -2195,6 +2355,7 @@ function SessionRoomRoute() {
     <CallScreen
       roomId={roomId}
       preview={preview}
+      autoJoin={marker !== null}
       navigate={navigate}
       deps={{
         bookingRead: verifiedBookingRead,
