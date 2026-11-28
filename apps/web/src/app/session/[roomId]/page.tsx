@@ -837,7 +837,6 @@ export function CallScreen({
           aliases.map((remoteAlias) => ({
             id: remoteAlias,
             name: REMOTE_TILE_NAME,
-            stream: null,
           })),
         );
       });
@@ -864,12 +863,23 @@ export function CallScreen({
           throw new JoinError('join-failed', 'cancelled');
         if (connectRefusedRef.current)
           throw new JoinError('connect-refused', COPY_CONNECT_REFUSED);
+        // The injected stream seam keeps jsdom hermetic; production builds
+        // the tile stream from the real track with the browser constructor.
+        const injectedFactory = (
+          d as CallScreenDeps & {
+            mediaStreamFactory?: (track: MediaStreamTrack) => MediaStream;
+          }
+        ).mediaStreamFactory;
+        const makeStream =
+          injectedFactory ??
+          ((track: MediaStreamTrack): MediaStream => new MediaStream([track]));
         const media = await createMediaPlane({
           ack,
           capabilities,
           socket,
           deviceFactory: d.deviceFactory,
           nativeTransportFactory: d.nativeTransportFactory,
+          mediaStreamFactory: makeStream,
         });
         deviceRef.current = media.device;
         if (cancelJoinRef.current)
@@ -939,6 +949,114 @@ export function CallScreen({
           throw new JoinError('join-failed', COPY_JOIN_FAILED);
         }
         console.log('CALLSCREEN_JOIN_WIRED');
+
+        /*
+         * TKT-207ai: the Join ack is the boundary for REAL media. Local
+         * tracks come only from the lobby's device stream; remote producer
+         * ids come only from the closed `room:producers` carrier and are
+         * cross-checked against the pinned `room:peers` alias set. No tile
+         * is built from an alias alone and no stream is fabricated.
+         */
+        type ProducerEntry = {
+          alias: string;
+          producer_id: string;
+          kind: 'audio' | 'video';
+        };
+        const peerAliases = new Set<string>();
+        const remoteStreams = new Map<string, MediaStream>();
+        let published = false;
+        let pendingProducers: ProducerEntry[] = [];
+
+        const applyProducerCarrier = async (): Promise<void> => {
+          if (pendingProducers.length === 0) return;
+          try {
+            if (!published) {
+              published = true;
+              for (const track of previewStreamRef.current?.getTracks() ?? []) {
+                await media.publishTrack(
+                  track.kind === 'audio' ? 'audio' : 'video',
+                  track,
+                );
+              }
+            }
+            for (const producer of pendingProducers) {
+              if (
+                producer.alias === alias ||
+                !peerAliases.has(producer.alias) ||
+                remoteStreams.has(producer.alias)
+              ) {
+                continue;
+              }
+              remoteStreams.set(
+                producer.alias,
+                await media.attachRemote(producer.producer_id, producer.kind),
+              );
+            }
+            setRemoteParticipants((prev) => {
+              const byId = new Map(
+                prev.map((participant) => [participant.id, participant]),
+              );
+              for (const [remoteAlias, stream] of remoteStreams) {
+                const existing = byId.get(remoteAlias);
+                byId.set(
+                  remoteAlias,
+                  existing === undefined
+                    ? {
+                        id: remoteAlias,
+                        name: REMOTE_TILE_NAME,
+                        stream,
+                      }
+                    : { ...existing, stream },
+                );
+              }
+              return [...byId.values()];
+            });
+          } catch (error) {
+            // Fail closed: an unavailable native track leaves the existing
+            // tile untouched. No placeholder or guessed stream is emitted.
+            console.error(
+              '[session media] remote track unavailable',
+              error instanceof Error ? error.message : '',
+            );
+          }
+        };
+
+        socket.on(ROOM_PEERS_EVENT, (payload: unknown) => {
+          for (const remoteAlias of parseRoomPeers(payload, roomId, alias) ??
+            [])
+            peerAliases.add(remoteAlias);
+          void applyProducerCarrier();
+        });
+        socket.on('room:producers', (payload: unknown) => {
+          if (typeof payload !== 'object' || payload === null) return;
+          const body = payload as { room_id?: unknown; producers?: unknown };
+          if (body.room_id !== roomId || !Array.isArray(body.producers)) return;
+          const parsed: ProducerEntry[] = [];
+          for (const entry of body.producers) {
+            if (typeof entry !== 'object' || entry === null) return;
+            const candidate = entry as {
+              alias?: unknown;
+              producer_id?: unknown;
+              kind?: unknown;
+            };
+            if (
+              typeof candidate.alias !== 'string' ||
+              candidate.alias.length === 0 ||
+              typeof candidate.producer_id !== 'string' ||
+              candidate.producer_id.length === 0 ||
+              (candidate.kind !== 'audio' && candidate.kind !== 'video')
+            ) {
+              return;
+            }
+            parsed.push({
+              alias: candidate.alias,
+              producer_id: candidate.producer_id,
+              kind: candidate.kind,
+            });
+          }
+          pendingProducers = parsed;
+          void applyProducerCarrier();
+        });
       })();
 
       await Promise.race([
@@ -1860,24 +1978,81 @@ function SessionRoomRoute() {
     ? (raw[0] ?? 'room-unknown')
     : (raw ?? 'room-unknown');
   const preview = searchParams.get('preview') === '1';
-  // TKT-410: the hint can only downgrade to the fail-closed Consumer path;
-  // it never supplies a participant id or an admission decision.
-  const sessionRole: SessionRole =
-    searchParams.get('role') === 'consumer' ? 'consumer' : 'provider';
+  /*
+   * TKT-207ai D1: role and mint operand come from ONE memoized verified
+   * booking read. `?role=` is a hermetic test-seam hint only — it carries no
+   * identity authority here. Fail closed: a non-empty `consumer_id` means
+   * the owning Consumer, else a non-empty `provider_id` means Provider,
+   * else no room is rendered and no socket or mint is attempted.
+   */
+  const bookingSourceRef = useRef<{
+    roomId: string;
+    read: Promise<SessionBookingRead>;
+  } | null>(null);
+  const verifiedBookingRead = useCallback((): Promise<SessionBookingRead> => {
+    const cached = bookingSourceRef.current;
+    if (cached === null || cached.roomId !== roomId) {
+      const read = getBooking(roomId);
+      bookingSourceRef.current = { roomId, read };
+      return read;
+    }
+    return cached.read;
+  }, [roomId]);
+  const [bookingChecked, setBookingChecked] = useState(false);
+  const [derivedRole, setDerivedRole] = useState<SessionRole | null>(null);
+  useEffect(() => {
+    let active = true;
+    setBookingChecked(false);
+    void verifiedBookingRead()
+      .then((booking) => {
+        if (!active) return;
+        if (
+          typeof booking?.consumer_id === 'string' &&
+          booking.consumer_id.length > 0
+        ) {
+          setDerivedRole('consumer');
+        } else if (
+          typeof booking?.provider_id === 'string' &&
+          booking.provider_id.length > 0
+        ) {
+          setDerivedRole('provider');
+        } else {
+          setDerivedRole(null);
+        }
+      })
+      .catch(() => {
+        if (active) setDerivedRole(null);
+      })
+      .finally(() => {
+        if (active) setBookingChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [verifiedBookingRead]);
   const navigate = useCallback(
     (path: string) => {
       router.replace(path);
     },
     [router],
   );
+  if (!bookingChecked || derivedRole === null) {
+    return (
+      <main className="cs-room">
+        <h1>{roomId}</h1>
+        <p>{COPY_JOIN_FAILED}</p>
+      </main>
+    );
+  }
+  const sessionRole: SessionRole = derivedRole;
   return (
     <CallScreen
       roomId={roomId}
       preview={preview}
       navigate={navigate}
       deps={{
-        bookingRead: () => getBooking(roomId),
-        consumerBookingRead: () => getBooking(roomId),
+        bookingRead: verifiedBookingRead,
+        consumerBookingRead: verifiedBookingRead,
         sessionRole,
       }}
     />

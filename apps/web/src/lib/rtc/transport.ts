@@ -95,12 +95,59 @@ export type TransportConnectHandler = (
   errback: (error: Error) => void,
 ) => void;
 
+/** Native mediasoup `produce`/`consume` event info (real media path). */
+export interface NativeMediaInfo {
+  readonly kind: string;
+  readonly rtpParameters: unknown;
+  readonly producerId?: string;
+}
+
+/** Native event callback/errback mediasoup supplies to produce/consume. */
+export type NativeMediaCallback = (params: { id: string }) => void;
+export type NativeMediaErrback = (error: Error) => void;
+export type NativeMediaHandler = (
+  info: NativeMediaInfo,
+  callback: NativeMediaCallback,
+  errback: NativeMediaErrback,
+) => void;
+
+/** The producer/consumer handle a native transport hands back. */
+export interface NativeTrackHandle {
+  readonly id: string;
+  readonly kind?: string;
+  readonly track?: MediaStreamTrack;
+}
+
+/** Real local track publication and remote attachment operands. */
+export interface NativeProduceParams {
+  readonly kind: string;
+  readonly track: MediaStreamTrack;
+}
+export interface NativeConsumeParams {
+  readonly id: string;
+  readonly producerId?: string;
+  readonly kind: string;
+  readonly rtpParameters: unknown;
+}
+
 /** Minimal structural view of the mediasoup client Transport driven here. */
 export interface MediaTransportLike {
   readonly id: string;
   readonly closed: boolean;
   on(event: 'connect', handler: TransportConnectHandler): void;
   close(): void;
+  /**
+   * Optional native event seam. Real mediasoup transports expose `.on`; fake
+   * transports may supply this adapter directly. Absent ⇒ signaling-only.
+   */
+  onMediaEvent?: (
+    event: 'produce' | 'consume',
+    handler: NativeMediaHandler,
+  ) => void;
+  /** Publish a real local track; returns the server-backed producer handle. */
+  produce?: (params: NativeProduceParams) => Promise<NativeTrackHandle>;
+  /** Attach a remote producer; the handle carries the real remote track. */
+  consume?: (params: NativeConsumeParams) => Promise<NativeTrackHandle>;
 }
 
 /** Send side produces; recv side consumes. Fixed at construction. */

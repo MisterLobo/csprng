@@ -33,7 +33,7 @@ import styles from './ParticipantGrid.module.css';
 export type ParticipantTile = {
   id: string;
   name: string;
-  stream: MediaStream | null;
+  stream?: MediaStream | null;
   isLocal?: boolean;
   speaking?: boolean;
   muted?: boolean;

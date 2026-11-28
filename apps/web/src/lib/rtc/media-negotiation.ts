@@ -23,6 +23,10 @@ import {
 import {
   RtcTransport,
   type MediaTransportLike,
+  type NativeMediaCallback,
+  type NativeMediaErrback,
+  type NativeMediaHandler,
+  type NativeMediaInfo,
   type SignalingAck,
   type SignalingSocket,
   type TransportConnectHandler,
@@ -130,6 +134,39 @@ function toTransportOptions(
   };
 }
 
+/**
+ * Adapt a real mediasoup Transport's `.on(event, handler)` into the optional
+ * `onMediaEvent` seam. mediasoup's Transport throws when `produce`/`consume`
+ * is called without a registered listener, so this runs before either native
+ * path is used. No `device.ts` change and no new module export is needed.
+ */
+function withMediaEvents(transport: MediaTransportLike): MediaTransportLike {
+  const emitter = transport as unknown as {
+    on?: (event: string, listener: (...args: unknown[]) => void) => void;
+  };
+  if (
+    typeof emitter.on === 'function' &&
+    transport.onMediaEvent === undefined
+  ) {
+    Object.defineProperty(transport, 'onMediaEvent', {
+      configurable: true,
+      value: (
+        event: 'produce' | 'consume',
+        handler: NativeMediaHandler,
+      ): void => {
+        emitter.on?.call(transport, event, (...args: unknown[]) => {
+          handler(
+            args[0] as NativeMediaInfo,
+            args[1] as NativeMediaCallback,
+            args[2] as NativeMediaErrback,
+          );
+        });
+      },
+    });
+  }
+  return transport;
+}
+
 /** Production device factory: the real `mediasoup-client` Device. */
 export function createRealMediaDevice(): MediaDeviceLike {
   const native = createRealDevice();
@@ -152,12 +189,16 @@ export function createRealMediaDevice(): MediaDeviceLike {
     createSendTransport: (params) => {
       if (typeof concrete.createSendTransport !== 'function')
         throw new Error(MEDIA_DEVICE_TRANSPORTS_UNAVAILABLE);
-      return concrete.createSendTransport(toTransportOptions(params));
+      return withMediaEvents(
+        concrete.createSendTransport(toTransportOptions(params)),
+      );
     },
     createRecvTransport: (params) => {
       if (typeof concrete.createRecvTransport !== 'function')
         throw new Error(MEDIA_DEVICE_TRANSPORTS_UNAVAILABLE);
-      return concrete.createRecvTransport(toTransportOptions(params));
+      return withMediaEvents(
+        concrete.createRecvTransport(toTransportOptions(params)),
+      );
     },
   };
 }
@@ -302,6 +343,16 @@ export interface MediaPlane {
     rtpParameters: unknown,
   ): Promise<ProduceResult>;
   consume(producerId: string): Promise<ConsumeResult>;
+  /** Publish a REAL local track through the native send transport. */
+  publishTrack(
+    kind: 'audio' | 'video',
+    track: MediaStreamTrack,
+  ): Promise<ProduceResult>;
+  /** Consume a remote producer through the native recv transport. */
+  attachRemote(
+    producerId: string,
+    kind: 'audio' | 'video',
+  ): Promise<MediaStream>;
   emitOffer(sdp: string): void;
   emitAnswer(sdp: string): void;
   emitIce(candidate: string, sdpMLineIndex: number, sdpMid: string): void;
@@ -320,6 +371,8 @@ export interface MediaPlaneOptions {
   readonly nativeTransportFactory?: (
     direction: TransportDirection,
   ) => MediaTransportLike;
+  /** Injected stream builder; production uses `new MediaStream([track])`. */
+  readonly mediaStreamFactory?: (track: MediaStreamTrack) => MediaStream;
 }
 
 /**
@@ -404,6 +457,61 @@ export async function createMediaPlane(
       }
     });
 
+  // mediasoup's Transport emits `produce`/`consume` and waits for a callback
+  // carrying the server's id. Register both listeners BEFORE any native call:
+  // without the `produce` listener Transport.js:327-328 throws outright.
+  const handleNativeEvent = async (
+    event: 'produce' | 'consume',
+    info: NativeMediaInfo,
+    callback: NativeMediaCallback,
+    errback: NativeMediaErrback,
+  ): Promise<void> => {
+    try {
+      if (event === 'produce') {
+        if (info.kind !== 'audio' && info.kind !== 'video')
+          throw new Error(MEDIA_ACK_REFUSED);
+        const ack = await request(
+          {
+            action: 'produce',
+            transport_id: send.id,
+            kind: info.kind,
+            rtp_parameters: info.rtpParameters,
+          },
+          'produce',
+        );
+        if (typeof ack.producer_id !== 'string' || ack.producer_id.length === 0)
+          throw new Error(MEDIA_ACK_REFUSED);
+        callback({ id: ack.producer_id });
+        return;
+      }
+      const producerId = info.producerId;
+      if (typeof producerId !== 'string' || producerId.length === 0)
+        throw new Error(MEDIA_ACK_REFUSED);
+      const ack = await request(
+        {
+          action: 'consume',
+          transport_id: recv.id,
+          producer_id: producerId,
+          rtp_capabilities: native.rtpCapabilities,
+        },
+        'consume',
+      );
+      if (typeof ack.consumer_id !== 'string' || ack.consumer_id.length === 0)
+        throw new Error(MEDIA_ACK_REFUSED);
+      callback({ id: ack.consumer_id });
+    } catch (error) {
+      errback(error instanceof Error ? error : new Error(MEDIA_ACK_REFUSED));
+    }
+  };
+  withMediaEvents(sendNative);
+  withMediaEvents(recvNative);
+  sendNative.onMediaEvent?.('produce', (info, callback, errback) => {
+    void handleNativeEvent('produce', info, callback, errback);
+  });
+  recvNative.onMediaEvent?.('consume', (info, callback, errback) => {
+    void handleNativeEvent('consume', info, callback, errback);
+  });
+
   const emitEvent = (event: string, payload: Record<string, unknown>): void => {
     options.socket.emit(event, payload);
   };
@@ -447,6 +555,36 @@ export async function createMediaPlane(
           typeof ack.producer_id === 'string' ? ack.producer_id : producerId,
         rtp_parameters: ack.rtp_parameters,
       };
+    },
+    async publishTrack(kind, track) {
+      if (
+        typeof sendNative.produce !== 'function' ||
+        (kind !== 'audio' && kind !== 'video')
+      )
+        throw new Error('rtc: native produce unavailable');
+      const produced = await sendNative.produce({ kind, track });
+      if (typeof produced.id !== 'string' || produced.id.length === 0)
+        throw new Error(MEDIA_ACK_REFUSED);
+      return { producer_id: produced.id, kind };
+    },
+    async attachRemote(producerId, kind) {
+      if (
+        typeof producerId !== 'string' ||
+        producerId.length === 0 ||
+        typeof recvNative.consume !== 'function'
+      )
+        throw new Error('rtc: native consume unavailable');
+      const consumed = await recvNative.consume({
+        id: `pending-${producerId}`,
+        producerId,
+        kind,
+        rtpParameters: native.rtpCapabilities,
+      });
+      const track = consumed.track;
+      if (track === undefined)
+        throw new Error('rtc: native remote track missing');
+      const factory = options.mediaStreamFactory;
+      return factory === undefined ? new MediaStream([track]) : factory(track);
     },
     emitOffer(sdp) {
       if (typeof sdp !== 'string' || sdp.length === 0)
