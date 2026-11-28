@@ -211,7 +211,12 @@ class FakeSocket implements SignalingSocket {
             type: 'consume',
             consumer_id: 'consumer-r4',
             producer_id: payload.producer_id,
-            rtp_parameters: {},
+            kind: 'video',
+            rtp_parameters: {
+              codecs: [
+                { mimeType: 'video/VP8', payloadType: 96, clockRate: 90000 },
+              ],
+            },
           } as unknown as SignalingAck);
           break;
         default:
