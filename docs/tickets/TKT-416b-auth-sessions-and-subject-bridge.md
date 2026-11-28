@@ -135,6 +135,33 @@ Pre-flight bar exits at draft HEAD `aecaa9d41` (executed verbatim 2026-11-29, co
 
 All 16 AC boxes remain unticked and `Status: draft`; no bar was made green by a `--- FAIL`, an absent file, or a token inside this owed-evidence table.
 
+### Delivery-time bars (2026-11-29)
+
+Executed verbatim from the ticket's pass bars by the `database-modeling` implementer after taking ownership of the stopped misrouted lane's uncommitted work. Recorded before the landing commit, so AC2 is honestly RED here — it flips to `SAME_COMMIT` once model + SQL land together; AC15 stays RED/OWED because close evidence is not fabricated at delivery time. AC7 is GREEN with the exact `MaxDeliver: 3` literal (a blank line and a comment pin isolate the field from gofmt's struct-literal alignment, so the byte form survives `gofmt -l`).
+
+| Bar | Exit | Stdout |
+| --- | ---- | ------ |
+| AC1a (family discovery probe) | 0 | `1` |
+| AC1b (ticket-owned parity gate) | 0 | `AUTH_SESSION_PARITY_OK` |
+| AC2 (same-commit model + SQL) | 1 | *(empty — model/SQL still untracked pre-commit; re-run green after landing)* |
+| AC3 (no tenant_id column) | 0 | `SCHEMA_IS_BOUNDARY` |
+| AC4 (boot refusal) | 0 | `BOOT_REFUSAL_OK` |
+| AC5 (error-deny + replica-unconfirmed-deny) | 0 | `DENY_PATHS_OK` |
+| AC6 (Core-only writer) | 0 | `GATEWAY_PROXY_ONLY` |
+| AC7 (stream/filter/durable/MaxDeliver/ack) | 0 | `BRIDGE_CONTRACT_OK` |
+| AC8 (ack-drop, no nack) | 0 | `ACK_DROP_OK` |
+| AC9 (validating SubjectFor + pinned segment) | 0 | `SUBJECT_HELPER_OK` |
+| AC10 (dot/wildcard/reserved negatives) | 0 | *(empty — all three pinned PASS labels found)* |
+| AC11 (closed vocabulary + dedup keys) | 0 | `VOCAB_OK` |
+| AC12 (per-sid family fan-out) | 0 | `FAMILY_FANOUT_OK` |
+| AC13 (multi-replica + cross-tenant, no duration literal) | 0 | `REPLICA_OK` |
+| AC14 (no Valkey key / no deployment / fake refuses prod) | 0 | `DEV_RULE_ONLY` |
+| AC15 (composed evidence line at close) | 1 | *(empty — close evidence is owed, not fabricated at delivery)* |
+| AC16a (`go vet ./internal/server/` + 11 pinned PASS) | 0 | `SCOPED_GATES_OK` |
+| AC16b (coverage, eight named foreign reds skipped) | 0 | `total: (statements) 68.6%` |
+
+Supporting gates at the same delivery state: `go build ./...` exit 0; `go vet ./...` exit 0; `gofmt -l` over all five touched Go files empty; `go tool staticcheck -checks SA1019 ./internal/models/ ./internal/provision/ ./internal/server/` exit 0 (the corpus-wide run's sole `SA1019` is a pre-existing `go/parser.ParseDir` in untouched `internal/provisional/imports_test.go`, recorded as a foreign follow-up, not this ticket's finding); `node scripts/gate-doc-integrity.mjs --quiet` → `REGRESSION=0`, `VERDICT: PASS`. No AC box ticked, no status flipped, no composed-evidence line pasted.
+
 ## Audit (QA result + close-out, binding on new tickets)
 
 | Date | Owner | Gate / commit | Result + refs |

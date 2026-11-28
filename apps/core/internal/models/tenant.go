@@ -467,6 +467,11 @@ func TenantModels() []any {
 		// the workflow start. Its UNIQUE (tenant_id, booking_id) is rendered
 		// from this model's UniqueConstraints() and carried in 000066.
 		(*LiveSessionTriggerJob)(nil),
+		// TKT-416b / ADR-017b D4: the durable revocation and
+		// refresh-family home (tenant.auth_sessions). The schema is
+		// the isolation boundary — this model carries no row-level
+		// discriminator.
+		(*AuthSession)(nil),
 		// TKT-404c: the non-blocking capability carrier (000068) and the
 		// per-device wrapped-rootKEK registry (000069). Both are tenant-only
 		// and carry no tenant_id and no SQL FK to public.* (ADR-050 D4-D6).
@@ -819,7 +824,7 @@ func insertTenantSentinelOrgsRow(ctx context.Context, tx bun.Tx, quotedSchema st
 // reaches the template). All six sets are consumed by their migration SQL
 // too, so the template shape and the runtime shape cannot drift.
 func tenantExtraIndexes() []TableIndex {
-	return append(append(append(append(append(append([]TableIndex{}, AvailabilityIndexes...), RecordingConsentIndexes...), PaymentEventIndexes...), BookingConfirmedOutboxIndexes...), LiveSessionTriggerJobIndexes...), SessionIndexes...)
+	return append(append(append(append(append(append(append([]TableIndex{}, AvailabilityIndexes...), RecordingConsentIndexes...), PaymentEventIndexes...), BookingConfirmedOutboxIndexes...), LiveSessionTriggerJobIndexes...), AuthSessionIndexes...), SessionIndexes...)
 }
 
 // tenantExtraExclusions returns every EXCLUDE constraint applied at

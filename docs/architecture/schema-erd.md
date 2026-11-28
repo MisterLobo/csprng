@@ -1163,6 +1163,23 @@ DEFAULT 15` is the §7 literal pending the timeout ruling — no other seeds.
   until this column); it never enters `ProvisionWorkflowInput` (TKT-008
   — the tenants row is the rendezvous, not the history).
 
+- `tenant.auth_sessions` (TKT-416b, 000070): the durable, replicated
+  revocation and refresh-family home for ADR-017b D4. One row per
+  `(sub, session_id)`; the tenant schema is the isolation boundary, so the
+  table carries no row-level discriminator. Columns: `session_id TEXT NN`
+  and `sub TEXT NN` (composite primary key; `sub` is tenant-local only),
+  `refresh_family_id TEXT NN`, `created_at` / `last_seen_at` TIMESTAMPTZ NN
+  DEFAULT now(), `expires_at TIMESTAMPTZ NN` (supplied by the validated
+  credential — no lifetime literal), `revoked_at TIMESTAMPTZ NULL`,
+  `revoke_reason` / `user_agent` / `last_ip` TEXT NULL (the last two are
+  informational hints only, never an authorization input or a device
+  fingerprint). `UNIQUE (sub, refresh_family_id)` plus indexes on
+  `(sub, revoked_at)` and `(expires_at)` are the single source in
+  `models.AuthSessionIndexes`, transcribed into 000070 and applied at
+  runtime by `tenantExtraIndexes()` for schemas that already exist. This
+  is a cache with a durable backing, never a second source of truth for
+  identity; the Core auth service is the sole writer.
+
 ## Footnotes (ERD-relevant discrepancies)
 
 - **F1/F2 resolved by TKT-154:** the effective template now includes all
