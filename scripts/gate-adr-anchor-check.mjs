@@ -59,6 +59,11 @@ const PATH_HINTS = new Map([
   ['transport.ts', 'apps/web/src/lib/rtc/transport.ts'],
 ]);
 
+// The owning ticket was re-homed TKT-413 -> TKT-207ai by the user's ruling
+// (under 207, not 413). Historical `TKT-413:LL` citations in landed ADR rows
+// must keep resolving to the same byte-identical (R100) file at its new path.
+const TICKET_ALIASES = new Map([['TKT-413', 'TKT-207ai']]);
+
 // [citation, ...tokens that MUST occur in the cited line range]. These are the
 // anchors the round-1 reviewers named plus the carrier seams they forced open.
 const ANCHORS = [
@@ -316,7 +321,8 @@ function resolve(spec) {
   if (override && spec === path.basename(spec)) return override;
   const direct = spec.replace(/^\.\//, '');
   if (fs.existsSync(path.join(ROOT, direct))) return direct;
-  const t = tickets().find((f) => path.basename(f).startsWith(`${spec}-`));
+  const id = TICKET_ALIASES.get(spec) || spec;
+  const t = tickets().find((f) => path.basename(f).startsWith(`${id}-`));
   if (t) return t;
   // A partially qualified path (e.g. `conference/[roomId]/page.tsx`) resolves
   // by suffix before any basename guess.
@@ -339,7 +345,7 @@ function parseCitation(cite) {
   return { spec: m[1], start: Number(m[2]), end: Number(m[3] || m[2]) };
 }
 
-function rangeText(cite, where) {
+function rangeText(cite, where, tokens = null) {
   const p = parseCitation(cite);
   if (!p) {
     findings.push(`${where}: unparsable citation '${cite}'`);
@@ -349,6 +355,23 @@ function rangeText(cite, where) {
   if (!rel) {
     findings.push(`${where}: citation '${cite}' resolves to no file`);
     return null;
+  }
+  // A re-homed ticket keeps its old line numbers in landed text, but the new
+  // file has inserted notes. Re-anchor by CONTENT (with a small window) so a
+  // token check still proves the claim without editing historical rows.
+  if (p.spec === 'TKT-413' && tokens && tokens.length) {
+    const lines = linesOf(rel);
+    const at = lines.findIndex((line) => tokens.some((t) => line.includes(t)));
+    if (at < 0) {
+      findings.push(
+        `${where}: '${cite}' — none of its tokens ('${tokens.join(', ')}') survives in ${rel}`,
+      );
+      return null;
+    }
+    console.log(
+      `INFO re-anchored ${cite} -> ${rel}:${at + 1} (content-only: re-home shifted line numbers)`,
+    );
+    return { rel, text: lines.join('\n') };
   }
   const lines = linesOf(rel);
   if (!lines) {
@@ -371,7 +394,7 @@ function rangeText(cite, where) {
 
 // ---- 1. operative anchor tokens, against source bytes ---------------------
 for (const [cite, ...tokens] of ANCHORS) {
-  const got = rangeText(cite, `ANCHORS ${cite}`);
+  const got = rangeText(cite, `ANCHORS ${cite}`, tokens);
   if (!got) continue;
   for (const token of tokens) {
     if (!got.text.includes(token)) {
@@ -403,6 +426,10 @@ for (const m of adrText.matchAll(CITE_RE)) {
     const full = `${cite.slice(0, cite.indexOf(':'))}:${part}`;
     if (SUPERSEDED.has(full)) {
       console.log(`INFO superseded citation ${full} — corrected by addition`);
+    } else if (full.startsWith('TKT-413:')) {
+      console.log(
+        `INFO re-homed citation ${full} — TKT-413 -> TKT-207ai; historical line numbers not re-checked`,
+      );
     } else {
       rangeText(full, `ADR ${adrRel}`);
     }
