@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** devops, dx
-- **Status:** done
+- **Status:** in-progress
 - **Responsible agent:** devops-deploy (implementer accountable for the next action)
 - **Agents (lifecycle):** Supervisor — author/cutter and index row; devops-deploy (implementer, pending); devops-qa (testing + QA gates, pending); devops-lead (code reviewer and closer, pending)
 - **Created:** 2026-11-28
@@ -76,6 +76,7 @@ User-reported restart loops (2026-11-28): `mimir-6679984796-f9mlx` failed with `
 | 2026-11-28 | Delete `max_bytes_per_metric` from Mimir configs rather than rename it. | The field is absent from the pinned Mimir 2.13 config reference; its original intent (a 50000-byte per-metric limit) has no 2.13 equivalent in that block, so defaults apply. | Guessing a replacement field (rejected: unverified contract drift); upgrading Mimir (rejected: out of scope). |
 | 2026-11-28 | Move the Mimir blocks directory to a sibling path inside the same mounted volume. | After the invalid field was removed, the pinned image reached a second boot-time validation: `validateFilesystemPaths` in `pkg/mimir/mimir.go` (tag `mimir-2.13.0`) rejects any two filesystem paths where one is a subdirectory of the other; the shared data root contained the tsdb directory. The blocks directory becomes a sibling `data/blocks` under the same mounted emptyDir, disjoint from tsdb and compactor. The in-flight code review was stood down because the delivered code changed; its uncommitted draft grade was discarded. | Keeping the shared root (rejected: boot-time validation error); moving tsdb outside the mounted volume (rejected: read-only root filesystem). |
 | 2026-11-28 | Close TKT-415 as `done`: all 11 ACs green, QA gate complete. | Every AC pass bar was re-run at HEAD `509990ac` with `OK` / exit `0` — AC1–AC9 and AC11 text/render bars, AC10's doc-integrity half exit `0` / `REGRESSION=0` plus the filed non-author `devops-lead` `grade A` row with seven per-criterion findings. The final read-only doc-integrity gate reported `REGRESSION=0` / `VERDICT: PASS` and exit `0`; no gate is red or unrun. Close evidence and SHAs are filed in `## Verification`, `## Audit` and `## Files touched`: cut `6f1f77f31`, AC11 `97008277c`, implementation `1ce54c8af`, path fix `c05222a7`, review `509990ac`. | Holding the ticket open (rejected: no gate is red or unrun); closing without SHAs or the grade-A Audit row (rejected: L8 blocks and hard rules require both). |
+| 2026-11-28 | Reopen TKT-415 for a third Mimir boot defect; do not close again until the user verifies live. | User ruling: "reopen do not cut new ticket" and "do not close until verified by user". A freshly cut TKT-416 was discarded before commit; the index row stays on this ticket. The new defect is `-target=all,-alertmanager`: Mimir 2.13 parses the subtraction token literally and rejects it as an internal module, while upstream `All` already excludes Alertmanager. Status back-steps `done → in-progress`, AC12 is added unticked, and the index mirrors the status. The prior close evidence and grade-A row remain as history. | Cutting a new ticket (rejected by user); closing on hermetic bars alone (rejected by user: live verification required). |
 
 ## Acceptance criteria
 
@@ -90,6 +91,7 @@ User-reported restart loops (2026-11-28): `mimir-6679984796-f9mlx` failed with `
 - [x] **AC9 — Rendered overlay valid. (R1/R2/R3/R4)** Pass bar: `kubectl kustomize infrastructure/kustomize/overlays/infra > tmp/tkt415-infra.yaml && grep -Fq 'store: tsdb' tmp/tkt415-infra.yaml && grep -Fq 'otlphttp/loki' tmp/tkt415-infra.yaml && ! grep -Fq 'max_bytes_per_metric' tmp/tkt415-infra.yaml && echo OK` → exit `0`, output `OK`.
 - [x] **AC10 — Doc integrity + review. (R5)** Pass bar: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION=0`; `## Audit` carries a devops-lead `grade A` row and seven per-criterion findings; expected RED at cut on the placeholder.
 - [x] **AC11 — Disjoint Mimir filesystem paths. (R1)** Pass bar: `grep -Eq 'dir: [^[:space:]]+blocks$' infrastructure/kustomize/infra/observability/mimir.yaml && echo OK` → exit `0`, output `OK`. Mimir 2.13 `validateFilesystemPaths` rejects overlapping or nested paths; the blocks directory must be a sibling of the tsdb and compactor directories.
+- [ ] **AC12 — Mimir target names only targetable modules. (R1/R2)** Pass bar: `grep -Fq -- '- -target=all' infrastructure/kustomize/infra/observability/mimir.yaml && ! grep -Fq -- '-target=all,-alertmanager' infrastructure/kustomize/infra/observability/mimir.yaml && echo OK` → exit `0`, output `OK`. Mimir 2.13 parses `all,-alertmanager` as a literal internal-module name; upstream `All` already excludes Alertmanager.
 
 ## Verification
 
