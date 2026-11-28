@@ -5,7 +5,7 @@
 - **Type:** fix
 - **Priority:** P1
 - **Tags:** backend, security, booking
-- **Status:** draft
+- **Status:** closed — Superseded/closed 2026-11-28 — the Core mint-party binding it would implement contradicts ADR-052 D5 (STANDING-only, participant binding rejected in v1) and ADR-022c S1; ADR-022d D1b–D1e withdrawn as operative by the 2026-11-28 user ruling; any future binding requires a product ruling then ADR-052's own lettered amendment.
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** project-manager (author/cutter); backend-lead (lead/review, pending); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (static/QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-28
@@ -194,6 +194,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-11-28 | Keep the Consumer arm subject-equal and keep `grpcAuthDenied` unchanged | `booking_wiring.go:82-95` already makes `claims.Subject == row.ConsumerID` correct; changing the denial envelope would break byte-frozen clients and create a second contract amendment. | A symmetric resolver for Consumer (invented behavior), a new denial code (envelope drift). |
 | 2026-11-28 | Reconcile ADR-052:67 by a named lettered-amendment handoff, not by overriding it | ADR-052:67 is an accepted, byte-frozen pin; the narrowing needs a product/paired-party ruling and an `architect`-owned lettered amendment with `security + backend-lead` owning the ruling. Silently rewriting it would break the ADR amendment protocol. | Editing ADR-052 here (foreign scope and no agent sets `accepted`), treating D1e as an override (misstates authority), deferring the handoff entirely (leaves the ruling unowned). |
 | 2026-11-28 | Pin four named hermetic fixtures rather than a live Core path | Draft pre-flight executes every AC bar mechanically; a venue-backed bar cannot run on a clean machine and a bar with no positive assertion ticks green on an absent file. | Live cluster test (venue dependency), prose-only verification (not mechanically checkable), one compound fixture (cannot isolate a failed rule). |
+| 2026-11-28 | Close this ticket as superseded — the Core-mint party binding is not implementable against standing accepted ADR rulings, and its ADR-022d source rules were withdrawn | The user ruled "Yes — withdraw mint rules, drop 207ak (Recommended)". The binding R1–R5 would add a participant binding at the Core mint, but [ADR-052](../adr/ADR-052-live-session-ownership.md):67 D5 pins Join admission to the ADR-022b **STANDING-only** check with no amendment owed and discloses the non-party-principal residual; :261 records the standing decision row "D5 STANDING-only mint; no ADR-022b amendment owed … Participant binding in v1 — rejected"; :132 Deferred row 2 assigns session-bound mint authorization to `security + backend-lead` with trigger "Product ruling, then its own lettered amendment". [ADR-022c](../adr/ADR-022c-signal-core-action-validation.md):63 D3 pins standing from the validated claims only with the `(tenant, room, peer)` binding signal-asserted; :179 S1 drops `sub` == peer equality and states "nothing reads a handle as a principal". With the 2026-11-28 user ruling, ADR-022d D1b–D1e are withdrawn as operative rules by addition (the text stays byte-identical as history), so no operative ADR contract remains for this slice to implement. The binding may be revisited only after a product ruling and ADR-052's own lettered amendment, owned by `architect` with `security + backend-lead` owning the ruling. This row is by addition: every landed requirement, reproduction, AC, decision row and section above stays byte-identical. | Dispatching it (would implement a binding two standing accepted ADRs reject in v1), leaving it `draft` (an empty draft whose requirements were withdrawn), rewriting the landed requirements or the ADRs (forbidden by addition-only), and folding the mint half into TKT-207ai or TKT-207aj (cross-language ACs plus a withdrawn contract). |
 
 ## Acceptance criteria
 
@@ -223,6 +224,7 @@ Commands run and their evidence (implementer pastes outputs at close):
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | — | — | — | Pending. |
+| 2026-11-28 | project-manager | Close verdict (by addition): supersede TKT-207ak | Close — contradictory to standing ADR ruling. User ruling "Yes — withdraw mint rules, drop 207ak (Recommended)"; ADR-052 D5 / Deferred row 2 and ADR-022c S1 reject participant binding in v1, and ADR-022d D1b–D1e are withdrawn as operative by addition. Status `draft → closed`; README index row mirrored in the same commit. No grade — no code was delivered by this ticket and this is not a QA or code-review row. |
 
 ## Files touched (TKT-207ak)
 
