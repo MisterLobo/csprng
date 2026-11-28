@@ -583,22 +583,10 @@ export function CallScreen({
       // Enumeration failure: pickers render their own fallbacks.
     }
     try {
-      const get = (c: MediaStreamConstraints) =>
-        media.getUserMedia(c).catch(() => null);
-      const stream =
-        (await get({ audio: true, video: true })) ??
-        (await get({ audio: true })) ??
-        (await get({ video: true }));
+      const stream = await acquirePreviewStream(media);
       previewStreamRef.current = stream;
       setPreviewStream(stream);
       setPermission(stream === null ? 'denied' : 'granted');
-      console.debug(
-        '[rtc-diag] stage=preview',
-        stream
-          ?.getTracks()
-          .map((t) => t.kind)
-          .join(',') || 'none',
-      );
     } catch {
       setPermission('denied');
     }
@@ -2187,4 +2175,38 @@ export default function SessionRoomPage() {
       </Suspense>
     </ClientOnly>
   );
+}
+
+/**
+ * TKT-207aj: a second tab cannot always open the physical camera already
+ * held by another tab. Try the combined request first, then each device
+ * alone, returning only tracks the browser actually granted — never a
+ * fabricated stream. Declared at file end (function declarations hoist)
+ * so the byte-frozen page.tsx line map above stays byte-identical.
+ */
+async function acquirePreviewStream(
+  media: MediaDevices,
+): Promise<MediaStream | null> {
+  const attempts: MediaStreamConstraints[] = [
+    { audio: true, video: true },
+    { audio: true },
+    { video: true },
+  ];
+  let stream: MediaStream | null = null;
+  for (const constraints of attempts) {
+    try {
+      stream = await media.getUserMedia(constraints);
+      break;
+    } catch {
+      // Device unavailable in this tab — try the next constraint set.
+    }
+  }
+  console.debug(
+    '[rtc-diag] stage=preview',
+    stream
+      ?.getTracks()
+      .map((t) => t.kind)
+      .join(',') || 'none',
+  );
+  return stream;
 }
