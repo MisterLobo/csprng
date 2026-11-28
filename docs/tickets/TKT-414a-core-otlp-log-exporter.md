@@ -7,97 +7,89 @@
 - **Tags:** backend, security, dx
 - **Status:** draft
 - **Responsible agent:** backend-dev (implementer accountable for the next action; blocked until ADR-006a is accepted)
-- **Agents (lifecycle):** Supervisor — author/cutter and index row; backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
+- **Agents (lifecycle):** Supervisor — author/cutter, index row, round-1 fold; backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-11-28
 - **Linked sessions:** `docs/sessions/2026-11-28.md`
 
 ## Goal
 
-Core emits its structured server log records as OTLP logs to the shared OTEL endpoint already named by `OTEL_EXPORTER_OTLP_ENDPOINT` (`localhost:4317` in native dev, in-cluster Collector service in fullstack). Only Info-and-above records are exported; no DEBUG claim values, tokens, PII or new environment variable. The native-dev file log is unchanged. Blocked on [ADR-006a](../../docs/adr/ADR-006a-otel-collector-at-4317.md) reaching `accepted`.
+Core emits its structured server log records as OTLP logs to the shared OTEL endpoint already named by `OTEL_EXPORTER_OTLP_ENDPOINT` (`localhost:4317` in native dev, in-cluster Collector service in fullstack). Only zap Info-and-above records are exported through a **separate `zapcore.Core` with a level filter**; DEBUG claim values, tokens, PII and slog observability records stay local. The native-dev file log is unchanged. Blocked on [ADR-006a](../../docs/adr/ADR-006a-otel-collector-at-4317.md) reaching `accepted`.
 
 ## Requirements
 
-- **R1 — Official SDK, license-first.** Use the OpenTelemetry Go OTLP log exporter (`otlploggrpc`) from the pinned module; verify Apache-2.0 from upstream LICENSE and record the source URL in the Decision log. Supersedes: none.
+- **R1 — Official SDK, license-first.** Use the OpenTelemetry Go OTLP log exporter (`otlploggrpc`) from a pinned module. `research-analyst` gathers the upstream LICENSE evidence, `backend-lead` adopts the pin, `Supervisor` files a `cleared` row in `docs/architecture/license-policy.md`; **no import before that row is GREEN**. Supersedes: none.
 - **R2 — Same endpoint, no new env.** Read `OTEL_EXPORTER_OTLP_ENDPOINT` via `apps/core/internal/config/config.go:137`; never introduce a second log endpoint variable. Supersedes: none.
-- **R3 — Info-and-above only.** The log exporter's `LevelEnabler` refuses `zapcore.DebugLevel`; TKT-409's decoded claim tier stays local. Supersedes: none.
-- **R4 — Redaction inherited.** Export only TKT-401 R3's allowlisted fields (`reason_code`, `cause_class`, `rpc`, status/error class, role, token fingerprint); no bearer, JWT claim value, email, UUID, Stripe reference, idempotency key, SQL text or raw external error prose in OTLP attributes or body. Supersedes: none.
-- **R5 — Fail-closed, non-blocking.** If exporter construction or push fails, report once to stderr and disable the log sink; never fall back to a different endpoint and never take down the server. Supersedes: none.
-- **R6 — Hermetic proof.** Tests use an in-memory/fake OTLP exporter and `httptest`-style seams; no DSN, cluster, port-forward or credential is needed. Supersedes: none.
-- **R7 — Toolchain clean.** `cd apps/core && go build ./... && go vet ./...`, `gofmt -l` on touched files, `bash scripts/gate-go-deprecated.sh` (SA1019) exit clean. Supersedes: none.
+- **R3 — Info-and-above at the Core seam.** The OTLP sink is a separate `zapcore.Core` with a `LevelEnabler` that refuses `DebugLevel` (e.g. `zapcore.NewTee` of the stderr core and the filtered OTLP core). A `WriteSyncer` alone cannot express this. TKT-409's decoded claim tier and slog `LogStageBoundary` records stay local; there is no runtime `slog.SetDefault`. Supersedes: none.
+- **R4 — Redaction inherited.** Export only TKT-401 R3's allowlisted fields; no bearer, JWT claim value, email, UUID, Stripe reference, idempotency key, SQL text or raw external error prose in OTLP attributes or body. Supersedes: none.
+- **R5 — Fail-closed at boot.** Missing/malformed endpoint or exporter-construction failure **refuses Core boot** with one generic stderr diagnostic (no target detail, token, claim or credential); no warn-and-continue, no fallback sink, no process that silently logs only locally. Supersedes: none.
+- **R6 — Hermetic proof.** Tests use an in-memory/fake OTLP exporter; no DSN, cluster, port-forward or credential. A fake exporter must refuse to boot when wired as the production exporter. Supersedes: none.
+- **R7 — Toolchain clean and gates pinned.** `cd apps/core && go build ./... && go vet ./...`, `gofmt -l` on touched files, SA1019 gate, plus `node scripts/gate-adr-review-integrity.mjs --staged` and `node scripts/gate-adr-citations.mjs --adr docs/adr/ADR-006a-otel-collector-at-4317.md --quiet`. Supersedes: none.
 
 ## Background / context
 
-TKT-413 starts Loki/Tempo/Mimir/Grafana in both Tilt modes but provides no log ingest. The user ruled that Core logs must reach the OTEL endpoint and be viewed in Grafana, choosing a Collector at `:4317` over a direct Loki push or a cluster log shipper. ADR-006a is being authored to supersede ADR-006's Tempo-zero-translation pin. Core already installs an OTLP **trace** exporter at `apps/core/internal/server/server.go:100-109`; this ticket adds the sibling log exporter at the same endpoint. TKT-401 and TKT-409 define what may be logged; this ticket does not widen either.
+TKT-413 starts the observability stack in both Tilt modes but provides no log ingest. Core emits **traces** through `otlptracegrpc` (`apps/core/internal/server/server.go:99-110`) and logs only to stderr via `zap.NewDevelopment()/NewProduction()` (`:453-466`, `:964-966`); `apps/core/internal/observability/logs.go` uses `slog.Logger.Info` locally with no runtime `slog.SetDefault`. A repo-wide grep finds no `otlplog`, `sdklog` or `LogExporter` import. The user chose a Collector at `:4317`; ADR-006a governs that topology. TKT-401/409 define the emitted bytes; this ticket adds a transport without widening them.
 
 ## Scope
 
-- In scope:
-  - New `apps/core/internal/observability/otlp_logs.go` and `otlp_logs_test.go`.
-  - Wiring in `apps/core/internal/server/server.go` beside the existing tracer setup (both `initLogger` and `RunWithDeps` paths as applicable).
-  - One `cleared` entry in `docs/architecture/license-policy.md` for the OTel Go log SDK module if not already covered by the OTel collector row.
-  - This ticket and its index row.
-- Out of scope / non-goals:
-  - Tiltfile, Kustomize, collector Deployment, Loki/Grafana manifests (TKT-414b).
-  - Changing emitted log content or the DEBUG file log (TKT-401/409, TKT-413).
-  - Starting services, live push proof, or cluster deployment.
-- Interface boundaries:
-  - TKT-414b owns the collector listening on 4317; this ticket consumes the endpoint value only.
-  - TKT-401/409 own log emission and redaction; this ticket consumes their records without changing fields.
-  - ADR-006a owns the collector topology; no implementation before acceptance.
+- In scope: new `apps/core/internal/observability/otlp_logs.go` and `otlp_logs_test.go`; wiring in `apps/core/internal/server/server.go`; `docs/architecture/license-policy.md` GREEN row (filed by Supervisor); this ticket and its index row.
+- Out of scope: Tiltfile/Kustomize/Collector (TKT-414b), log content changes (TKT-401/409), DEBUG file log, live proof, services.
+- Interface boundaries: TKT-414b owns the Collector receiving 4317; TKT-401/409 own redaction; ADR-006a owns topology; no dispatch before acceptance.
 
 ## Implementation details
 
-- `otlp_logs.go` exposes a constructor taking the endpoint string and returning `(io.Closer, error)`; it builds an `otlploggrpc` exporter with insecure dev transport, a `sdklog.LoggerProvider` with a batch processor, and a `zapcore.WriteSyncer`-equivalent bridge that converts each zap entry into one OTLP log record.
-- The bridge is installed via `zapcore.NewMultiWriteSyncer(zapcore.AddSync(os.Stderr), otlpSink)` in the same logger initialization that currently creates `zap.NewDevelopment()` / `zap.NewProduction()` (`server.go:445-460` and the `RunWithDeps` counterpart), so console/file logging continues.
-- Each OTLP record carries only allowlisted attributes and a body equal to the already-redacted zap message; no `DebugLevel` entry reaches the provider.
-- Empty or malformed endpoint: constructor returns an error; caller logs once to stderr and proceeds with the stderr-only logger. No default endpoint is invented in this file.
-- Tests: fake exporter captures records; assert (a) Info+ emitted, (b) Debug refused, (c) no forbidden key/value appears, (d) empty endpoint disables, (e) exporter failure is non-fatal, (f) endpoint comes from config only.
+- `otlp_logs.go` exposes a constructor taking the endpoint string and returning `(io.Closer, error)`; it builds an `otlploggrpc` exporter, an `sdklog.LoggerProvider` with a batch processor, and a `zapcore.Core` adapter that converts each allowed zap entry into one OTLP log record.
+- Wiring: replace the proposed `zapcore.NewMultiWriteSyncer(..., otlpSink)` with `zapcore.NewTee(stderrCore, otlpCore)` where `otlpCore` is built with `zap.LevelEnablerFunc(func(l zapcore.Level) bool { return l >= zapcore.InfoLevel })`. DEBUG entries therefore never enter the OTLP provider.
+- Each record carries only allowlisted attributes and the already-redacted zap message body. Empty/malformed endpoint or exporter-construction error returns an error; the caller logs one generic diagnostic and exits non-zero (fail-closed boot).
+- The fake exporter used in tests refuses to boot when the environment is production; it is never the wired production exporter.
+- Tests: `TestOTLPLogDebugRefused`, `TestOTLPLogAllowlistOnly`, `TestOTLPLogEmptyEndpointDisables`, `TestOTLPLogInvalidEndpointRefusesBoot`, `TestOTLPLogFakeExporterRefusesProd`, `TestOTLPLogGenericDiagnosticNoTarget`; plus an adversarial record scan for forbidden key/value patterns and a `go test -list` existence assertion.
 
 ## Prerequisites
 
-- WHAT infra: none. Hermetic Go tests only; no cluster, port-forward, DSN or credential.
+- WHAT infra: none. Hermetic Go tests only.
 - WHO provisions it: not applicable.
-- STOP LINE: if the OTel Go log SDK module is unavailable at the pinned version, record the exact module path/version and stop; never substitute a hand-rolled OTLP encoder or a second endpoint.
+- STOP LINE: if the Go log SDK module is unavailable at the pinned version or its license row is not GREEN, record exact module path/version and stop; never substitute a hand-rolled OTLP encoder.
 
 ## Plan
 
-1. backend-dev: land code + tests + license row in one scoped commit after ADR-006a is accepted.
-2. backend-testing: run the scoped suite with coverage; paste output.
-3. QA gate: `go vet`, SA1019 gate, `A`-floor review by backend-lead with per-criterion findings in `## Audit`.
-4. Lead close-out: tick all ACs from recorded evidence, file SHAs, flip `Status` in the same commit.
+1. research-analyst/backend-lead/Supervisor: license evidence + GREEN row before any import.
+2. backend-dev: land code + tests once ADR-006a is accepted.
+3. backend-testing: scoped suite with coverage; backend-qa: static gates; backend-lead: `A`-floor review in `## Audit`.
+4. Lead close-out: tick ACs, file SHAs, flip `Status` in same commit.
 
 ## Decision log (reasoning required)
 
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
-| 2026-11-28 | Add an OTLP log exporter in Core instead of a log shipper. | User chose the Collector at 4317; app-side export works in both Tilt modes with no new runtime tool. | Alloy/Promtail (rejected: cluster scope deferred); direct Loki HTTP push (rejected: user wants the OTEL endpoint). |
+| 2026-11-28 | Add an OTLP log exporter in Core instead of a log shipper. | User chose the Collector at 4317; app-side export works in both Tilt modes with no new runtime tool. | Alloy/Promtail (rejected: cluster scope deferred); direct Loki push (rejected: user wants the OTEL endpoint). |
 | 2026-11-28 | Info-and-above only; never export DEBUG records. | TKT-409's DEBUG tier deliberately logs decoded JWT claims for local diagnosis; Loki is a different custody surface. | Export all levels (rejected: claim/PII exposure); promote claim map to INFO (rejected: TKT-409 byte-frozen tier). |
+| 2026-11-28 | Round-1 fold: separate `zapcore.Core` with level filter; hard-refuse boot; license GREEN row before import; bind gate bars to real AC tokens. | Reviewers graded C: a `WriteSyncer` cannot express Info-and-above; warn-and-disable failed open against ADR D7; owner/license propagation drifted; placeholder carriers made F2 vacuous. | `NewMultiWriteSyncer` (rejected: DEBUG leaks to OTLP); warn-and-continue (rejected: fail-open); self-verified license (rejected: author is not acceptor). |
 
 ## Acceptance criteria
 
 - [ ] **AC1 — ADR gate. (R1)** Pass bar: `grep -Fq 'Status: accepted' docs/adr/ADR-006a-otel-collector-at-4317.md && echo OK` → exit `0`, output `OK`.
-- [ ] **AC2 — Files exist and are wired. (R1/R2)** Pass bar: `test -s apps/core/internal/observability/otlp_logs.go && test -s apps/core/internal/observability/otlp_logs_test.go && grep -Fq 'otlploggrpc' apps/core/internal/observability/otlp_logs.go && grep -Fq 'OTEL_EXPORTER_OTLP_ENDPOINT' apps/core/internal/config/config.go && echo OK` → exit `0`, output `OK`.
-- [ ] **AC3 — Hermetic scoped suite. (R3/R4/R5/R6)** Pass bar: `cd apps/core && go test ./internal/observability -run 'TestOTLPLog' -count=1` → exit `0`; test names must cover `DebugRefused`, `AllowlistOnly`, `EmptyEndpointDisables`, `ExporterFailureNonFatal`.
-- [ ] **AC4 — No DEBUG/forbidden attributes shipped. (R3/R4)** Pass bar: `grep -Fq 'DebugLevel' apps/core/internal/observability/otlp_logs.go && ! grep -Eq 'claim|bearer|password|idempotency_key|email' apps/core/internal/observability/otlp_logs.go && echo OK` → exit `0`, output `OK` (the `DebugLevel` reference is the refusal check).
-- [ ] **AC5 — Static gates. (R7)** Pass bar: `cd apps/core && go build ./... && go vet ./... && bash scripts/gate-go-deprecated.sh` → exit `0`; `gofmt -l` over touched `.go` prints nothing.
-- [ ] **AC6 — No second env / no new credential. (R2/R6)** Pass bar: `! grep -Eq 'CSPRNG_.*LOG|LOKI_PUSH' apps/core/internal/observability/otlp_logs.go apps/core/internal/config/config.go apps/core/internal/server/server.go && echo OK` → exit `0`, output `OK`.
-- [ ] **AC7 — Doc integrity + review. (R6/R7)** Pass bar: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION=0`, and `## Audit` carries a backend-lead `grade A` row with ≥7 per-criterion findings.
+- [ ] **AC2 — License GREEN before import. (R1)** Pass bar: `grep -Fq '| OTel Go log SDK' docs/architecture/license-policy.md && grep -Fq 'cleared' docs/architecture/license-policy.md && grep -Fq 'otlploggrpc' apps/core/internal/observability/otlp_logs.go && echo OK` → exit `0`, output `OK`.
+- [ ] **AC3 — Files exist and are wired. (R2/R3)** Pass bar: `test -s apps/core/internal/observability/otlp_logs.go && test -s apps/core/internal/observability/otlp_logs_test.go && grep -Fq 'NewTee' apps/core/internal/observability/otlp_logs.go && grep -Fq 'LevelEnablerFunc' apps/core/internal/observability/otlp_logs.go && grep -Fq 'OTEL_EXPORTER_OTLP_ENDPOINT' apps/core/internal/config/config.go && echo OK` → exit `0`, output `OK`.
+- [ ] **AC4 — Hermetic scoped suite with existence assertion. (R3/R4/R5/R6)** Pass bar: `cd apps/core && go test ./internal/observability -list 'TestOTLPLogDebugRefused|TestOTLPLogAllowlistOnly|TestOTLPLogEmptyEndpointDisables|TestOTLPLogInvalidEndpointRefusesBoot|TestOTLPLogFakeExporterRefusesProd|TestOTLPLogGenericDiagnosticNoTarget' | grep -cE '^Test(OTLPLogDebugRefused|OTLPLogAllowlistOnly|OTLPLogEmptyEndpointDisables|OTLPLogInvalidEndpointRefusesBoot|OTLPLogFakeExporterRefusesProd|OTLPLogGenericDiagnosticNoTarget)$' | grep -qx 6 && go test ./internal/observability -run 'TestOTLPLog' -count=1` → exit `0`.
+- [ ] **AC5 — No DEBUG/forbidden attributes shipped. (R3/R4)** Pass bar: `grep -Fq 'zapcore.InfoLevel' apps/core/internal/observability/otlp_logs.go && ! grep -Eq 'claim|bearer|password|idempotency_key|card_number|email' apps/core/internal/observability/otlp_logs.go && echo OK` → exit `0`, output `OK`.
+- [ ] **AC6 — Static + ADR gates. (R7)** Pass bar: `cd apps/core && go build ./... && go vet ./... && bash scripts/gate-go-deprecated.sh && node ../scripts/gate-adr-review-integrity.mjs --staged && node ../scripts/gate-adr-citations.mjs --adr ../docs/adr/ADR-006a-otel-collector-at-4317.md --quiet` → exit `0`; `gofmt -l` over touched `.go` prints nothing.
+- [ ] **AC7 — Fail-closed boot, no second env. (R2/R5)** Pass bar: `grep -Fq 'InvalidEndpointRefusesBoot' apps/core/internal/observability/otlp_logs_test.go && grep -Fq 'FakeExporterRefusesProd' apps/core/internal/observability/otlp_logs_test.go && ! grep -Eq 'CSPRNG_.*LOG|LOKI_PUSH' apps/core/internal/observability/otlp_logs.go apps/core/internal/config/config.go && echo OK` → exit `0`, output `OK`.
+- [ ] **AC8 — Doc integrity + review. (R7)** Pass bar: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION=0`, and `## Audit` carries a backend-lead `grade A` row with ≥7 per-criterion findings.
 
 ## Files touched (TKT-414a)
 
 | Path | Change | Landing SHA |
 | ---- | ------ | ----------- |
-| `apps/core/internal/observability/otlp_logs.go` | new exporter + bridge | pending |
-| `apps/core/internal/observability/otlp_logs_test.go` | hermetic tests | pending |
-| `apps/core/internal/server/server.go` | logger wiring | pending |
-| `docs/architecture/license-policy.md` | OTel Go log SDK row if needed | pending |
+| `apps/core/internal/observability/otlp_logs.go` | new exporter + filtered Core | pending |
+| `apps/core/internal/observability/otlp_logs_test.go` | hermetic + adversarial tests | pending |
+| `apps/core/internal/server/server.go` | logger wiring (NewTee) | pending |
+| `docs/architecture/license-policy.md` | OTel Go log SDK cleared row | pending |
 | `docs/tickets/TKT-414a-core-otlp-log-exporter.md` | close evidence | pending |
 
 ## Risks / open questions
 
-- **Live visibility is TKT-414b + user proof.** This child proves emission only; Grafana visibility needs the collector and the user's dashboard check.
-- **No DEBUG export by design.** Agents needing raw claims use the native-dev file log, not Grafana.
-- **Shared tree.** Stage only the listed paths; foreign hunks belong to other lanes.
+- **Boot refusal in dev.** If the Collector is not yet up, Core refuses boot; this is ADR D7's fail-closed posture, not a regression to warn-and-continue.
+- **Live visibility is TKT-414b + user proof.** This child proves emission only.
+- **Shared tree.** Stage only listed paths; foreign hunks belong to other lanes.
 
 ## Verification
 
