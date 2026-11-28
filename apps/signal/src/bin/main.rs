@@ -21,7 +21,7 @@ use dotenv::dotenv;
 use loco_rs::cli;
 use rustls::crypto::CryptoProvider;
 use tracing::info;
-use tracing_subscriber::fmt::writer::{BoxMakeWriter, MakeWriterExt};
+use tracing_subscriber::prelude::*;
 
 use signal::app::App;
 use signal::rtc::signaling::debug_cause::{
@@ -69,32 +69,53 @@ async fn main() -> loco_rs::Result<()> {
     } else {
         None
     };
-    // Type-erased so both subscriber arms below use the same fanout shape:
-    // stdout always, plus the one open file when DEBUG=1. `.and()` is the
-    // `MakeWriterExt` composition from the already-pinned tracing-subscriber.
-    let make_writer = || match debug_file.as_ref() {
-        Some(file) => BoxMakeWriter::new(std::io::stdout.and(Arc::clone(file))),
-        None => BoxMakeWriter::new(std::io::stdout),
-    };
-
+    // TKT-412 plain-text amendment: the file is its OWN fmt() layer with ANSI
+    // disabled, composed into the SAME subscriber as the stdout layer. The
+    // console layer keeps today's formatting (ANSI in the console arm, JSON in
+    // the JSON arm); only the durable copy is forced to plain text. Exactly
+    // one init call per arm (AC2/AC13) and no second subscriber. `Option<Layer>`
+    // writes nothing when DEBUG=0, because no file was opened above.
     // One subscriber configuration, installed in BOTH modes. `LOG_FORMAT`
     // changes the format only; console mode must still get a subscriber.
     if is_json {
-        tracing_subscriber::fmt()
-            .with_env_filter(log_filter)
-            .with_writer(make_writer())
+        let console_layer = tracing_subscriber::fmt::layer()
+            .with_writer(std::io::stdout)
             .with_target(true)
             .with_file(true)
             .with_line_number(true)
-            .json()
+            .json();
+        let file_layer = debug_file.as_ref().map(|file| {
+            tracing_subscriber::fmt::layer()
+                .with_writer(Arc::clone(file))
+                .with_ansi(false)
+                .with_target(true)
+                .with_file(true)
+                .with_line_number(true)
+                .json()
+        });
+        tracing_subscriber::registry()
+            .with(console_layer)
+            .with(file_layer)
+            .with(log_filter)
             .init();
     } else {
-        tracing_subscriber::fmt()
-            .with_env_filter(log_filter)
-            .with_writer(make_writer())
+        let console_layer = tracing_subscriber::fmt::layer()
+            .with_writer(std::io::stdout)
             .with_target(true)
             .with_file(true)
-            .with_line_number(true)
+            .with_line_number(true);
+        let file_layer = debug_file.as_ref().map(|file| {
+            tracing_subscriber::fmt::layer()
+                .with_writer(Arc::clone(file))
+                .with_ansi(false)
+                .with_target(true)
+                .with_file(true)
+                .with_line_number(true)
+        });
+        tracing_subscriber::registry()
+            .with(console_layer)
+            .with(file_layer)
+            .with(log_filter)
             .init();
     }
 

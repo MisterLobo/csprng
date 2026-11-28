@@ -1,4 +1,4 @@
-//! TKT-412 hermetic proof of the dev-only DEBUG file sink (AC35–AC37).
+//! TKT-412 hermetic proof of the dev-only DEBUG file sink (AC35–AC38).
 //!
 //! No venue, no network, no global subscriber: each fixture installs a scoped
 //! `tracing` subscriber over a `fmt::Layer` writing to a scoped file writer in
@@ -99,7 +99,7 @@ fn cleanup(path: &Path) {
 }
 
 // ---------------------------------------------------------------------------
-// Three top-level fixtures, each with one exact marker printed after asserts.
+// Four top-level fixtures, each with one exact marker printed after asserts.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -228,4 +228,48 @@ fn debug_file_has_no_secrets() {
 
     cleanup(&path);
     println!("DEBUG_FILE_NO_SECRETS=1");
+}
+
+#[test]
+fn debug_file_has_no_ansi_escapes() {
+    let (path, _text) = with_file_sink("plain-text", || {
+        debug_cause(
+            "join_room_lifecycle",
+            &RoomLifecycleError::CreateFailed("file_sink_plain_text_sentinel".to_owned()),
+            true,
+        );
+        live_session_stage("LIVE_SESSION_JOIN_ACK_OK", true);
+    });
+
+    // Read raw bytes: ANSI escapes are single 0x1b bytes followed by a CSI
+    // sequence. A UTF-8 String search could mask a malformed escape, so the
+    // proof is on the bytes exactly as an editor or grep would see them.
+    let bytes = fs::read(&path).expect("read hermetic sink bytes");
+    assert!(
+        !bytes.contains(&0x1b),
+        "file sink contains an ANSI ESC byte"
+    );
+    for seq in [&b"\x1b[2m"[..], &b"\x1b[34m"[..], &b"\x1b[31m"[..]] {
+        assert!(
+            !bytes.windows(seq.len()).any(|window| window == seq),
+            "file sink contains ANSI escape sequence {seq:?}"
+        );
+    }
+    for seq in [&b"[2m"[..], &b"[34m"[..], &b"[31m"[..]] {
+        assert!(
+            !bytes.windows(seq.len()).any(|window| window == seq),
+            "file sink contains ANSI byte sequence {seq:?}"
+        );
+    }
+
+    // The root-cause marker must survive the plain-text formatting change.
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(
+        text.contains("root_cause=\"LIVE_SESSION_ROOT_CAUSE\"")
+            || text.contains("root_cause=LIVE_SESSION_ROOT_CAUSE"),
+        "plain-text root-cause marker missing: {text}"
+    );
+
+    cleanup(&path);
+    println!("DEBUG_FILE_PLAIN_TEXT=1");
 }
