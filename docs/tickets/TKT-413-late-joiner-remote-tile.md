@@ -104,6 +104,45 @@ tile rendering, missing producer/consumer wiring, role-based tile suppression,
 or Signal's late-joiner peer advertisement) and record the mechanism in the
 Decision log before implementation is dispatched. The fix must respect R3–R6.
 
+**By addition — 2026-11-28 architecture ruling pins (do not dispatch until
+ADR-053 is accepted; the earlier "Not yet pinned" line above stays as history):**
+
+- Caller identity (D1): derive role from one memoized verified booking read in
+  `session/[roomId]/page.tsx:1862-1866` (no `?role=`), with the fail-closed rule
+  non-empty `consumer_id` → owning Consumer, else non-empty `provider_id` →
+  Provider, else refuse; pass that same read into both `bookingRead` and
+  `consumerBookingRead` at `:1878-1882`. Carriers: gateway
+  `booking.controller.ts:468,474`, mapper gate `booking_grpc.go:348,353`, web
+  `lib/booking/api.ts:170-174,324-329`, BFF
+  `app/api/booking/[...path]/route.ts:122,131`. No new ADR for this half.
+- Producer-id carrier (D2): Signal-only handoff under ADR-053 — closed
+  `room:producers` `{room_id, producers:[{alias, producer_id, kind}]}`, alias
+  from `PeerAliasRegistry` (`peer_discovery.rs:95-136`), full sorted/deduped
+  snapshot on join and after Produce/removal, client refuses aliases absent
+  from pinned `room:peers`; authoritative set at `authorize.rs:195-201`.
+- Native media: add methods to the BODIES of `MediaPlane`
+  (`media-negotiation.ts:294-309`) and `MediaPlaneOptions` (`:311-323`), e.g.
+  `publishTrack(kind, track)` / `attachRemote(producerId, kind)` over the
+  captured `sendNative`/`recvNative` (`:347-369`), plus an injected
+  `mediaStreamFactory` seam; add a native `produce` listener on the send
+  transport (mediasoup throws without one, `Transport.js:327-328`); widen
+  `MediaTransportLike` in `transport.ts:99-104` (unfrozen). NO `device.ts` edit
+  and NO `^export ` line change. Wire in `page.tsx:905-941` using
+  `previewStreamRef` tracks and `setRemoteParticipants`; `VideoTile` attaches
+  `srcObject` (`components/call/VideoTile.tsx:48-51`) and `realRemote` at
+  `page.tsx:1390` renders real streams.
+- Two modes: dev/test via injected `deviceFactory` + `nativeTransportFactory`
+  + fake socket + `CallScreenDeps`; prod via `createRealMediaDevice` → real
+  mediasoup + real `getUserMedia`. Hermetic fixture: two `CallScreen` trees on
+  an in-memory socket bus, asserting
+  `video.srcObject.getTracks()[0] === remoteTrack` on the late joiner's tile,
+  marker `LATE_JOINER_TILE=1`, no venue; production constructs
+  `new MediaStream([consumer.track])` (jsdom has no `MediaStream` constructor).
+- Split: TKT-413 is the WEB slice only. Signal `room:producers` plus the
+  `ProducerRegistry`/`PeerAliasRegistry` changes belong to a separate Signal
+  handoff ticket under ADR-053. TKT-410 R4 is narrowed to "alias-only tiles are
+  Provider-only" as part of ADR-053, not by a silent rule change.
+
 ## Plan
 
 1. Investigation (read-only): trace the remote-tile path in both room pages,
@@ -123,6 +162,8 @@ Decision log before implementation is dispatched. The fix must respect R3–R6.
 | 2026-11-28 | Verdict: the confirmed booked `/session/[roomId]` late-joiner flow is a DEFECT, not intended TKT-410 R4 behavior; the explicit `?role=consumer` branch is recorded as an open contract-amendment question | The booked Join link sets no `?role=`, so both participants are assigned `provider` and both mint the same `provider_id` as `peer_id`; R4 suppression (`if (role !== 'provider') return`, `page.tsx:833`) cannot fire in production. R4 applies only when a client is explicitly `role=consumer`, which is a test seam only. Rejected: declaring the missing tile intended (contradicted by the production carrier evidence, and Alice's own tile is `stream: null`); treating the `?role=consumer` branch as in-scope for this bugfix (resolving that branch needs a contract amendment, not a bugfix) — filed as an open question instead. |
 | 2026-11-28 | Mechanism: two defects — D1 peer-id collision and D2 no real media on either side | D1: both clients mint join tickets with the same `provider_id` (`page.tsx:754-775`, `:786-793`; `lib/rtc/join-ticket.ts:98`; API route `:144-165`; gateway `auth/backends.ts:952-955`; Core `auth_grpc_join_ticket.go:230`); Signal keys the alias registry on that `sub` and the second join overwrites the first. D2: the session page never calls `produce`/`consume` after `createMediaPlane` (`:867`) and Signal advertises no producer id, so even Alice's tile is `stream: null` (`:840`). Rejected: timeout extension (a symptom patch, forbidden by R6); `?role=consumer` URL hack (no verified caller-participant carrier, would bypass R3/R4); any change to the pinned TKT-410 R3 `room:peers` payload (violates R4 seam byte identity). |
 | 2026-11-28 | Scope ruling (by addition): fix BOTH D1 (distinct verified peer IDs so each client sees the other's tile) and D2 (real two-way media: `produce`/`consume` wired and a real remote `MediaStream` attached to the remote tile) | User was asked whether D1 and D2 — separate fixes of very different size — should both be covered, and answered "Both — full two-way media (Recommended)". The user's goal is that "Bob sees Alice" means actual video, not an avatar fallback; a D1-only fix would be cosmetic because the tile would appear but carry no real stream. Rejected: D1-only tile symmetry (cosmetic, leaves `stream: null`); diagnose-only / hold (does not deliver the user's goal); reopening TKT-412 (would erase its review trail and mix a different code path into a mid-close ticket). Recorded by addition; no AC ticked or rewritten, and Status stays `draft` pending the architecture ruling. |
+| 2026-11-28 | Caller identity is derived from the verified booking read (`consumer_id`, then `provider_id`), fail-closed; no URL hint and no new ADR for this half (D1) | The verified booking read ALREADY carries `consumer_id` (`apps/gateway/src/booking/booking.controller.ts:474`; ADR-039a D1 gates Core's emit to `caller.Role == consumer && caller.ConsumerID == view.ConsumerID`; mapper gate `booking_grpc.go:348,353`; web type/read `lib/booking/api.ts:170-174,324-329`; BFF relays verbatim `app/api/booking/[...path]/route.ts:122,131`) and `provider_id` (`:468`, to any entitled reader). Derivation rule, fail-closed and with no URL hint: non-empty `consumer_id` → caller is the owning Consumer, my id = `consumer_id`; else non-empty `provider_id` → Provider, my id = `provider_id`; else refuse. Only additions OUTSIDE the guarded block are needed (`session/[roomId]/page.tsx:1862-1866`: derive role from one memoized verified read instead of `?role=`; `:1878-1882`: pass the derived role plus the same read as both `bookingRead` and `consumerBookingRead`). No contract invention → no new ADR for this half. Rejected: `?role=` URL hint (unverified, bypasses R3); a server-derived `caller_role` field for this half (a separate booking/gateway handoff — recorded as the Q8 residual, not invented here). |
+| 2026-11-28 | Producer-id carrier: new closed Signal `room:producers` event with ADR-053 prerequisite and a separate Signal handoff; `room:peers` stays byte-identical (D2) | The authoritative set already exists at `apps/signal/src/rtc/authorize.rs:195-201` (`ProducerRegistry::producers_in_room(tenant, room)`) but is never advertised. Proposed closed new event `room:producers` with `{room_id, producers:[{alias, producer_id, kind}]}`; alias from `PeerAliasRegistry` (`peer_discovery.rs:95-136`); full sorted/deduped snapshot on join and after Produce/removal; the client refuses producers whose alias is absent from the pinned `room:peers` set. This is a new cross-team wire contract → ADR REQUIRED (architect recommends ADR-053, tags architecture/backend/security, reviewers security + backend-lead + frontend-lead, B− floor, 10-round cap); the Signal lane owns implementation in a separate handoff ticket under ADR-053. Rejected: adding ids to the Join ack; reusing `room:peers` (breaks TKT-410 R3 byte identity); client-guessing ids (violates R3). |
 
 ## Acceptance criteria
 
@@ -140,6 +181,8 @@ Decision log before implementation is dispatched. The fix must respect R3–R6.
       no `stream: null` placeholder standing in for the remote participant, and
       no timeout extension. Pass bar: a scoped source assertion plus the AC2
       fixture, with evidence pasted in `## Verification`.
+
+- [ ] **AC5 — AC2 clarified — real remote track at tile `srcObject`, not a jsdom `MediaStream` constructor.** Pass bar: `out=$(FORCE_COLOR=0 bunx nx test @csprng/web --testPathPatterns='session/late-joiner-tile.spec.tsx' --testNamePattern='LATE_JOINER_TILE' --runInBand --skip-nx-cache 2>&1) || { printf '%s\n' "$out"; exit 1; }; printf '%s\n' "$out" | grep -Fq -- 'Test Suites: 1 passed, 1 total' && printf '%s\n' "$out" | grep -Eq -- 'Tests:.*1 passed' && test "$(printf '%s\n' "$out" | grep -cF -- 'FAIL')" = 0 && test "$(printf '%s\n' "$out" | grep -cFx -- '    LATE_JOINER_TILE=1')" = 1 && grep -Fq 'new MediaStream([' apps/web/src/app/session/'[roomId]'/page.tsx && echo OK`. Recorded by addition 2026-11-28: this supersedes AC2's literal "real MediaStream" wording only — AC2 stays as history; no AC is ticked by this record.
 
 ## AC waivers
 
@@ -234,6 +277,79 @@ user's route confirmation.
 
 MECHANISM_PINNED=1
 
+### Architecture ruling — 2026-11-28 (read-only lane, by addition)
+
+Recorded from the completed architecture ruling at HEAD `0129aa1d`, with all
+three byte guards green: `61e990d4…` (session guarded block `726-851`),
+`e1884b0d…` (`^export ` lines of `media-negotiation.ts`), and device
+`19715e77…` (`device.ts`). The user's `## Reproduction`, AC1–AC4, the Status
+line and every landed row above are left byte-identical.
+
+1. **D1 — caller identity ALREADY EXISTS on the verified booking read; no URL
+   hint and no new ADR for this half.** `provider_id` is returned to any
+   entitled reader at `apps/gateway/src/booking/booking.controller.ts:468`;
+   `consumer_id` at `:474`, with ADR-039a D1 gating Core's emit to
+   `caller.Role == consumer && caller.ConsumerID == view.ConsumerID`, mapper gate
+   `booking_grpc.go:348,353`, web type/read `lib/booking/api.ts:170-174,324-329`,
+   and the BFF relaying verbatim at `app/api/booking/[...path]/route.ts:122,131`.
+   Derivation rule (fail-closed, no URL hint): non-empty `consumer_id` → caller
+   is the owning Consumer, my id = `consumer_id`; else non-empty `provider_id`
+   → Provider, my id = `provider_id`; else refuse. Only additions OUTSIDE the
+   guarded block are needed: `session/[roomId]/page.tsx:1862-1866` (derive role
+   from one memoized verified read instead of `?role=`) and `:1878-1882` (pass
+   the derived role plus the same read as both `bookingRead` and
+   `consumerBookingRead`). No contract invention; no new ADR for this half.
+   Residual: org-admin/platform-admin entitled readers also lack `consumer_id`
+   and would classify as Provider (ADR-039a D5 paired-party residual) — strict
+   role fail-closed would need a server-derived `caller_role` field, a separate
+   booking/gateway handoff (Q8).
+2. **D2 — producer-id carrier: a new closed Signal `room:producers` event; ADR
+   prerequisite; Signal handoff.** `ProducerRegistry::producers_in_room(tenant,
+   room)` already holds the authoritative set at
+   `apps/signal/src/rtc/authorize.rs:195-201` but never advertises it. Proposed
+   closed new event `room:producers` with
+   `{room_id, producers:[{alias, producer_id, kind}]}`; alias from
+   `PeerAliasRegistry` (`peer_discovery.rs:95-136`); emit a full sorted/deduped
+   snapshot on join and after Produce/removal; the client refuses producers
+   whose alias is absent from the pinned `room:peers` set. The `room:peers`
+   payload stays byte-identical (TKT-410 R3). A new cross-team wire contract →
+   ADR REQUIRED (architect recommends ADR-053, tags architecture/backend/
+   security, reviewers security + backend-lead + frontend-lead, B− floor,
+   10-round cap); the Signal lane owns implementation plus a separate handoff
+   ticket. Rejected: adding ids to the Join ack; reusing `room:peers`;
+   client-guessing ids.
+3. **Native media path EXISTS without crossing the byte guards — Q3 VERDICT:
+   "AC2 and AC3 do not conflict; no AC3 supersession required."**
+   `media.produce()`/`media.consume()` are already exported
+   (`media-negotiation.ts:300-304`, impl `:416-450`) but signaling-only. A
+   native `produce` listener is needed on the send transport (mediasoup throws
+   without one, `Transport.js:327-328`), and new methods go into the BODIES of
+   `export interface MediaPlane` (`:294-309`) and `MediaPlaneOptions`
+   (`:311-323`) — e.g. `publishTrack(kind, track)` and
+   `attachRemote(producerId, kind)` using the captured `sendNative`/`recvNative`
+   (`:347-369`), plus an injected `mediaStreamFactory` seam. Widen
+   `MediaTransportLike` in `transport.ts:99-104` (unfrozen). NO `device.ts` edit
+   and NO `^export ` line change. Wiring is in `page.tsx:905-941` (outside the
+   guard), using `previewStreamRef` tracks and `setRemoteParticipants`;
+   `VideoTile` attaches `srcObject` (`components/call/VideoTile.tsx:48-51`) and
+   `realRemote` at `page.tsx:1390` renders real streams.
+4. **AC2 wording caveat — jsdom has no `MediaStream` constructor**
+   (`session/room-real-participants.spec.tsx:188-193`). A hermetic fixture
+   cannot build a browser-native `MediaStream`; the checkable claim is "the
+   exact track object returned by the `consume` seam is carried to the tile's
+   `srcObject`", with production constructing `new MediaStream([consumer.track])`.
+   This is why AC5 was added by addition; AC2 stays as history.
+5. **TKT-410 R4 reconciliation (part of ADR-053, not a silent rule change).**
+   Narrow R4 to "alias-only tiles are Provider-only"; a carrier-derived
+   Consumer with a real-media tile is allowed. Alias-only `?role=consumer`
+   tiles stay suppressed.
+6. **Two modes and the hermetic fixture.** Dev/test: injected `deviceFactory`
+   + `nativeTransportFactory` + fake socket + `CallScreenDeps`; prod:
+   `createRealMediaDevice` → real mediasoup + real `getUserMedia`. Hermetic
+   fixture: two `CallScreen` trees on an in-memory socket bus, asserting
+   `video.srcObject.getTracks()[0] === remoteTrack` on the late joiner's tile,
+   marker `LATE_JOINER_TILE=1`, no venue.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -241,6 +357,7 @@ MECHANISM_PINNED=1
 | — | — | — | Pending. |
 | 2026-11-28 | project-manager | Investigation (read-only): late-joiner tile mechanism pinned | Investigation — late-joiner tile mechanism pinned; `MECHANISM_PINNED=1` recorded in `## Verification`; HEAD `598ff9f4e`, seam baseline `380a3a987`; AC3 byte bars green: `SEAM_SESSION_OK`, `SEAM_EXPORT_OK`, `SEAM_DEVICE_OK`. No grade — investigation record only, not a QA or code-review row. |
 | 2026-11-28 | project-manager | Record — user ruling: both D1 and D2 in scope | User answered "Both — full two-way media (Recommended)"; the scope decision-log row, R7, and Q6 were added by addition. No grade — ruling record only, not a QA or code-review row. |
+| 2026-11-28 | project-manager | Record — architecture ruling for D1/D2 | Architecture ruling recorded by addition at HEAD `0129aa1d` (byte guards `61e990d4…`, `e1884b0d…`, device `19715e77…` green): two decision-log rows, the architecture-ruling `## Verification` subsection, AC5, Q7/Q8 and the implementation-details pins were added. "AC2 and AC3 do not conflict; no AC3 supersession required." No grade — record only, not a QA or code-review row. |
 
 ## Files touched (TKT-413)
 
@@ -290,3 +407,19 @@ dispatch until answered):**
   lines of `media-negotiation.ts`, or the ACs must be amended with a recorded
   supersession (append-only decision-log row). No AC is ticked or rewritten by
   this record.
+
+**By addition — 2026-11-28 architecture ruling (unresolved; do not dispatch
+until answered):**
+
+- **Q7 — ADR-053 acceptance is a hard prerequisite before dispatch.** The new
+  cross-team `room:producers` wire contract requires ADR-053 (architect
+  recommends ADR-053, tags architecture/backend/security, reviewers security +
+  backend-lead + frontend-lead, B− floor, 10-round cap). No implementation lane
+  may be dispatched until ADR-053 is reviewed and accepted; `reviewed → accepted`
+  is user-only. The Signal `room:producers` and registry changes are a separate
+  handoff ticket, not this web slice.
+- **Q8 — Strict role fail-closed for org-admin/platform-admin readers.** Those
+  entitled readers also lack `consumer_id`, so the D1 derivation rule would
+  classify them as Provider (ADR-039a D5 paired-party residual). Strict role
+  fail-closed needs a server-derived `caller_role` field — a separate
+  booking/gateway handoff, deferred from this ticket.
